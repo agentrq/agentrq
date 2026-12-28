@@ -102,6 +102,40 @@ describe('the app shell and a question waiting in a terminal', () => {
   })
 })
 
+describe('the app shell and an agent that does not answer', () => {
+  it('keeps since when on its workspace, and lets it go once it answers', () => {
+    mountShell()
+    const store = useWorkspaceStore()
+    store.workspaces = [{ id: 'w1', name: 'Ops' }]
+
+    const quiet = { workspaceId: 'w1', noAnswerSince: '2026-01-01T10:00:00Z', noAnswerSessionId: 's1', noAnswerTaskIds: ['t1'] }
+    stream.handler({ type: 'agent.noAnswer', payload: quiet })
+    expect(store.getWorkspace('w1').noAnswerSince).toBe('2026-01-01T10:00:00Z')
+    expect(store.getWorkspace('w1').noAnswerSessionId).toBe('s1')
+
+    // Its agent gone, what was said of it goes too.
+    store.updateAgentStatus('w1', false)
+    store.updateAgentStatus('w1', true)
+    expect(store.getWorkspace('w1').noAnswerSince).toBeUndefined()
+    expect(store.getWorkspace('w1').noAnswerSessionId).toBeUndefined()
+    stream.handler({ type: 'agent.noAnswer', payload: quiet })
+
+    stream.handler({ type: 'agent.noAnswer', payload: { workspaceId: 'w1', noAnswerSince: null } })
+    expect(store.getWorkspace('w1').noAnswerSince).toBeUndefined()
+
+    // One that asks in its terminal waits for a person.
+    stream.handler({ type: 'agent.noAnswer', payload: quiet })
+    stream.handler({ type: 'agent.asking', payload: { workspaceId: 'w1', asking: false } })
+    expect(store.getWorkspace('w1').noAnswerTaskIds).toEqual(['t1'])
+    stream.handler({ type: 'agent.asking', payload: { workspaceId: 'w1', asking: true } })
+    expect(store.getWorkspace('w1').noAnswerSince).toBeUndefined()
+
+    // A workspace the store does not hold is left alone.
+    stream.handler({ type: 'agent.noAnswer', payload: { workspaceId: 'w9', noAnswerSince: 'x' } })
+    expect(store.getWorkspace('w9')).toBeUndefined()
+  })
+})
+
 // A reloaded admin page has no route until its code has loaded, and the
 // stream's 401 may come first: the auth guard decides then, not the stream.
 describe('the app shell and a signed-out stream', () => {

@@ -125,15 +125,39 @@ Free that lock by a `defer`. A request a panic cuts short waits on its card;
 with none shown it is denied, and the task and the agent are told the server
 denied it, never a person (`askCut`).
 
+**A request nobody can be asked about is refused at once** (`unasked.go`), never
+dropped, and nothing of it is kept to be asked or allowed later: a kept one was
+answered for the wrong task or after a Stop. Its task is only marked, and the
+poller tells the agent to ask again. A ping's answer must still pass while the
+database is away, or the stream is closed.
+
+**Nothing that waits is dropped.** A Stop marks it `not_delivered`: it stays in
+the thread, is handed over by nothing, and goes when somebody sends it. Send Now
+stops the running turn alone (`EndTurn`), so what waits goes next; cancelling
+the task's queued deliveries there lost messages the task then ended without.
+Sending a held one only makes it wait again: the hand-over gives it, reading
+each again before it goes, so a Stop holds a copy already read. Pushed by the request too, it outran a later Stop, or went twice. No
+prompt holds a held one, a follow-up included.
+
 **A completed or rejected task is not approved or rejected again.** The
 repository refuses that under the row lock (`DecideTask`, so approve through
 `RespondToTask`, never a status write) and closes the waiting permission cards
 in the same write (`taskClosed` on the card); their requests are refused. An
 allow kept for the agent can still be written after that: read `closedByTask`,
-not the status, before handing one out. A
-request asked after that is still put to the person: a session's task is partly
-a guess, and agents go on working after completing one. An answer for a deleted
+not the status, before handing one out. An answer for a deleted
 task is refused, one deleted by another server included (`settleFromCard`).
+
+**A task a person (or the supervisor) rejected or completed, or whose workspace
+they archived, is taken from its agent** (`takenBy`: who closed it, never the
+status alone). Its turn ends as at Stop and a later request gets no card; other
+tasks are untouched, and writing in it wakes the agent. Without cluster mode an
+agent on another server stops only at its next request. After its **own**
+completion requests are still asked: agents go on working. A close on another
+server finds nothing to close there: a rule, allow-all, a card and a question
+each read `takenBy` again after they write, and an answer once more, and
+allow nothing if it fails. What the close holds back (not delivered, as at Stop) or refuses is settled in the
+write itself (an agent's status write, the waiting messages), and only a tool
+offered here, never a native agent's, is still asked for.
 
 **An archived workspace is read-only for its agent too**: ask `ps.writable`
 before writing a question, a permission card, a memory or an approval, and
@@ -296,6 +320,9 @@ written since it was due is not made up.
 ## CRUD task controller (`backend/internal/controller/crud/task.go`)
 
 - Cron validation also lives here for the REST API path (same rules).
+- **Only `schedule.Parse` calls the cron library**, which panics on a time zone
+  with no fields (`TZ=`): a second caller ends a request, or the scheduler's
+  whole minute. Every refusal is a `schedule.ErrInvalid`, a 400 with its text.
 - `agenttask.CheckStatusChange` is the one status rule, the web's and the
   agent's: only `notstarted`, `ongoing`, `completed`, `rejected`, `cron` and
   `blocked`, in any case, and a scheduled task stays `cron`. It returns the
@@ -330,6 +357,9 @@ drops it, since every reply path (web, `/reply`, cards, Slack, follow-ups) ends
 there; checking in each caller left most of them pushing. **Nor does a
 message change its status**, whoever posts it: only a person does, by hand
 (`resumedByMessage`, and the agent's reply in `agenttask`).
+
+**Whether a message resumes a blocked task is decided by the row as the write
+holds it** (`ResumeIfBlocked`), or one blocked meanwhile stays blocked.
 
 **A task that names its agent (`Task.AgentID`) goes to that agent alone**, a
 link or MCP client matching by the id it was started as or the name it gave
@@ -408,6 +438,20 @@ Claude Code is doing.
 `crud.UpdateTaskBody`), is refused unless the task is `notstarted`
 (`entity.ErrTaskStarted`): once taken up, the body is the brief its agent
 works from.
+
+## Waiting for a person
+
+A task waits while it is open and holds a pending approval, or a pending
+question within its deadline, **however many messages came after**: asking only
+the newest message hid it as soon as anybody wrote. One rule in three places:
+`data/card` (Go), `pending_card.go` (SQL: Pending on Me, counts, lists,
+`awaitingReply`) and `useWaiting.js` (web). The SQL starts with
+`idx_messages_pending`'s condition word for word, or every message is read.
+
+Postgres builds that index `CONCURRENTLY`, after the migration lock: inside it,
+the build and a second starting server wait for each other, and a plain
+`CREATE INDEX` stops an older server's writes. No event says a deadline passed:
+the web app's `expiries` reruns the lists and fetches the counts again.
 
 ## Status history is written by the repository
 

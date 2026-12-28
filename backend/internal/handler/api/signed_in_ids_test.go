@@ -5,6 +5,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -180,6 +181,11 @@ func (l idLauncher) Launch(_ context.Context, rq agentlaunch.Request) (*entity.C
 	return nil, entity.ErrNotFound
 }
 
+func (l idLauncher) Restart(_ context.Context, rq agentlaunch.RestartRequest) (*entity.CreateSessionResponse, error) {
+	l.seen.note(rq)
+	return nil, entity.ErrNotFound
+}
+
 func (l idLauncher) SetClaudeOption(_ context.Context, rq agentlaunch.ClaudeOptionRequest) (*entity.SessionView, error) {
 	l.seen.note(rq)
 	return nil, entity.ErrNotFound
@@ -215,6 +221,8 @@ func (p idPubSub) Subscribe(context.Context, pubsub.SubscribeRequest) (*pubsub.S
 }
 
 func (p idPubSub) Unsubscribe(context.Context, pubsub.UnsubscribeRequest) error { return nil }
+
+func (p idPubSub) Close(context.Context) error { return nil }
 
 func (p idPubSub) Publish(_ context.Context, rq pubsub.PublishRequest) (*pubsub.PublishResponse, error) {
 	p.seen.note(rq.Event)
@@ -294,7 +302,7 @@ func (f idForks) Merge(_ context.Context, rq entity.MergeForkRequest) (*entity.M
 
 type idTerminals struct{ seen *seenIDs }
 
-func (r idTerminals) OfWorkspace(_ context.Context, userID, _, _ int64) entity.TerminalText {
+func (r idTerminals) OfWorkspace(_ context.Context, personID, userID, _, _ int64) entity.TerminalText {
 	r.seen.note(userID)
 	return entity.TerminalText{}
 }
@@ -327,6 +335,7 @@ func (idWorkspaceServer) AgentTaskBody(_ context.Context, _, _ int64, body strin
 }
 func (idWorkspaceServer) SendChannelNotification(context.Context, int64, string, ...entity.Attachment) {
 }
+func (idWorkspaceServer) HandOverSoon()                                       {}
 func (idWorkspaceServer) HasRoomFor(context.Context, int64) bool              { return false }
 func (idWorkspaceServer) HasRoomForFork(context.Context, int64) bool          { return false }
 func (idWorkspaceServer) PrepareTerminalForTask(context.Context, int64, bool) {}
@@ -336,6 +345,9 @@ func (idWorkspaceServer) UpdateArchivedAt(*time.Time)                         {}
 func (idWorkspaceServer) ReleaseTask(context.Context, int64)                  {}
 func (idWorkspaceServer) RunsTask(int64) bool                                 { return false }
 func (idWorkspaceServer) StopTask(context.Context, int64) mcpctrl.StopOutcome {
+	return mcpctrl.StopOutcome{}
+}
+func (idWorkspaceServer) EndTurn(context.Context, int64) mcpctrl.StopOutcome {
 	return mcpctrl.StopOutcome{}
 }
 func (idWorkspaceServer) SetAgentModel(context.Context, string, string) error  { return nil }
@@ -357,7 +369,7 @@ func (idWorkspaceServer) HoldElicitationAnswer(context.Context, int64, string, s
 
 // idServer is the server's own signed-in routes over db, with a person signed
 // in who works on another account.
-func idServer(t *testing.T, db *gorm.DB, asked bool) (*fiber.App, *seenIDs) {
+func idServer(t *testing.T, db *gorm.DB, asked bool, signIn ...fiber.Handler) (*fiber.App, *seenIDs) {
 	t.Helper()
 	seen := &seenIDs{}
 	note := func(tx *gorm.DB) { seen.note(tx.Statement.Vars...) }
@@ -406,11 +418,15 @@ func idServer(t *testing.T, db *gorm.DB, asked bool) (*fiber.App, *seenIDs) {
 	h.acpRegistry = fakeAcpRegistry{body: []byte(`{"agents":[]}`)}
 
 	app := fiber.New()
-	h.router = app.Group("/api/v1", func(c fiber.Ctx) error {
+	given := func(c fiber.Ctx) error {
 		signedin.Set(c, personText, accountText)
 		c.Locals(_localIdentity, auth.Identity{PersonID: personText})
 		return c.Next()
-	})
+	}
+	if len(signIn) > 0 {
+		given = signIn[0]
+	}
+	h.router = app.Group("/api/v1", given)
 	// An add-on that allows everything, so what a route's path names is
 	// looked up as it is when one decides.
 	if asked {
@@ -523,7 +539,9 @@ type idCase struct {
 	body  string
 	query string
 	// says is in the answer; {P} is the person's id and {A} the account's.
-	says string
+	// refused makes a credential of the account alone.
+	refused bool
+	says    string
 }
 
 // idCases is every route behind the sign-in, and sign-out. In a body or a
@@ -556,7 +574,7 @@ var idCases = map[string]idCase{
 	"GET /account/presets":                        {uses: usesAccount},
 	"GET /account/settings":                       {uses: usesPerson},
 	"GET /acp-registry/agents":                    {uses: usesNeither},
-	"GET /auth/user":                              {uses: usesPerson},
+	"GET /auth/user":                              {uses: usesBoth},
 	"GET /events":                                 {uses: usesAccount},
 	"GET /events/:id":                             {uses: usesAccount},
 	"GET /events/:id/tasks":                       {uses: usesAccount},
@@ -616,7 +634,7 @@ var idCases = map[string]idCase{
 	"GET /workspaces/:id/tasks/:taskID/plan":                      {uses: usesAccount},
 	"GET /workspaces/:id/tasks/:taskID/tool-calls":                {uses: usesAccount},
 	"GET /workspaces/:id/tasks/counts":                            {uses: usesAccount},
-	"GET /workspaces/:id/token":                                   {uses: usesAccount},
+	"GET /workspaces/:id/token":                                   {refused: true},
 	"PATCH /events/:id":                                           {uses: usesAccount, body: `{"payloadGuidelines":"g"}`},
 	"PATCH /events/:id/triggers/:triggerID":                       {uses: usesAccount, body: `{"workspaceId":"{W}","title":"t","body":"b","assignee":"agent"}`},
 	"PATCH /hooks/registrations/:id":                              {uses: usesAccount, body: `{"name":"n"}`},
@@ -634,23 +652,25 @@ var idCases = map[string]idCase{
 	"PATCH /workspaces/:id/tasks/:taskID/workspace":               {uses: usesAccount, body: `{"workspace":{"value":"{E}"}}`},
 	"POST /account/presets":                                       {uses: usesAccount, body: `{"name":"p","body":"b"}`},
 	"POST /auth/logout":                                           {uses: usesPerson},
-	"POST /browser/ticket":                                        {uses: usesBoth, says: "ticket:{P}:{A}"},
+	"POST /browser/ticket":                                        {refused: true},
 	"POST /events":                                                {uses: usesAccount, body: `{"name":"e_name"}`},
 	"POST /events/:id/triggers":                                   {uses: usesAccount, body: `{"workspaceId":"{W}","title":"t","body":"b","assignee":"agent"}`},
-	"POST /github/installations":                                  {uses: usesAccount, body: `{"code":"c","state":"s"}`},
-	"POST /gitlab/connection":                                     {uses: usesAccount, body: `{"code":"c","state":"s"}`},
+	"POST /github/installations":                                  {refused: true, body: `{"code":"c","state":"s"}`},
+	"POST /gitlab/connection":                                     {refused: true, body: `{"code":"c","state":"s"}`},
 	"POST /hooks":                                                 {uses: usesAccount, body: `module`},
-	"POST /hooks/registrations":                                   {uses: usesAccount, body: `{"hookId":"{H}","name":"n"}`},
+	"POST /hooks/registrations":                                   {refused: true},
 	"POST /hooks/registrations/:id/deliveries/:deliveryId/replay": {uses: usesAccount},
-	"POST /hooks/registrations/:id/rotateToken":                   {uses: usesAccount},
+	"POST /hooks/registrations/:id/rotateToken":                   {refused: true},
 	"POST /machines/:id/restart":                                  {uses: usesAccount},
 	"POST /machines/:id/update":                                   {uses: usesAccount, body: `{"version":"1.0.0"}`},
-	"POST /machines/codes":                                        {uses: usesAccount},
+	"POST /machines/codes":                                        {refused: true},
 	"POST /pano":                                                  {uses: usesAccount, body: `{"title":"t","markdown":"m"}`},
 	"POST /pano/:id/attachments":                                  {uses: usesAccount, body: `{"files":[{"filename":"a.txt","mimeType":"text/plain","data":"aGk="}]}`},
 	"POST /pano/:id/comments":                                     {uses: usesAccount, body: `{"body":"c"}`},
-	"POST /push/subscribe":                                        {uses: usesBoth, body: `{"endpoint":"https://push.example.invalid/1","keys":{"p256dh":"p","auth":"a"},"workspaceId":"{W}"}`},
+	"POST /push/subscribe":                                        {refused: true, body: `{"endpoint":"https://push.example.invalid/1","keys":{"p256dh":"p","auth":"a"},"workspaceId":"{W}"}`},
 	"POST /sentry":                                                {uses: usesNeither, body: `{}`},
+	"POST /sessions/:id/interrupt":                                {uses: usesAccount},
+	"POST /sessions/:id/restart":                                  {uses: usesAccount},
 	"POST /sessions/:id/terminal/ticket":                          {uses: usesBoth, says: "ticket:{P}:{A}"},
 	"POST /skills/import":                                         {uses: usesAccount, body: `{"url":"https://github.com/a/b"}`},
 	"POST /telemetry":                                             {uses: usesAccount, body: `{"action":"ui_search","workspaceId":"{W}"}`},
@@ -667,15 +687,17 @@ var idCases = map[string]idCase{
 	"POST /workspaces/:id/merge":                                  {uses: usesAccount},
 	"POST /workspaces/:id/presets":                                {uses: usesAccount, body: `{"name":"p","body":"b"}`},
 	"POST /workspaces/:id/reset-id":                               {uses: usesAccount},
-	"POST /workspaces/:id/slack":                                  {uses: usesAccount, body: `{"code":"c","state":"s"}`},
+	"POST /workspaces/:id/slack":                                  {refused: true, body: `{"code":"c","state":"s"}`},
 	"POST /workspaces/:id/tasks":                                  {uses: usesAccount, body: `{"task":{"title":"t","body":"b","createdBy":"human","assignee":"human"}}`},
 	"POST /workspaces/:id/tasks/:taskID/a2ui/actions":             {uses: usesAccount, body: `{"messageId":"{E}","surfaceId":"s","name":"n","sourceComponentId":"c"}`},
 	"POST /workspaces/:id/tasks/:taskID/elicitation":              {uses: usesAccount, body: `{"requestId":"r","action":"accept"}`},
 	"POST /workspaces/:id/tasks/:taskID/fork":                     {uses: usesAccount, body: `{"messageId":"{E}"}`},
 	"POST /workspaces/:id/tasks/:taskID/handoff":                  {uses: usesAccount, body: `{"agent":"codex","text":"x"}`},
 	"POST /workspaces/:id/tasks/:taskID/permission":               {uses: usesAccount, body: `{"messageId":"{E}","requestId":"r","behavior":"allow"}`},
+	"POST /workspaces/:id/tasks/:taskID/messages/:messageID/send": {uses: usesAccount},
 	"POST /workspaces/:id/tasks/:taskID/reply":                    {uses: usesAccount, body: `{"reply":{"text":"x"}}`},
 	"POST /workspaces/:id/tasks/:taskID/respond":                  {uses: usesAccount, body: `{"response":{"action":"allow"}}`},
+	"POST /workspaces/:id/tasks/:taskID/end-turn":                 {uses: usesAccount},
 	"POST /workspaces/:id/tasks/:taskID/stop":                     {uses: usesAccount},
 	"POST /workspaces/:id/unarchive":                              {uses: usesAccount},
 	"POST /workspaces/supervisor":                                 {uses: usesAccount},
@@ -687,9 +709,9 @@ var idCases = map[string]idCase{
 	"PUT /machines/:id/custom-agents/:agentId":                    {uses: usesAccount, body: `{"name":"n","command":["x"]}`},
 	"PUT /pano/:id":                                               {uses: usesAccount, body: `{"version":1,"title":"t","markdown":"m"}`},
 	"PUT /workflows/:id/text":                                     {uses: usesAccount, body: `{"text":"x"}`},
-	"PUT /workspaces/:id/git-sync":                                {uses: usesAccount, body: `{"provider":"github","repo":"a/b","branch":"main"}`},
+	"PUT /workspaces/:id/git-sync":                                {refused: true, body: `{"provider":"github","repo":"a/b","branch":"main"}`},
 	"PUT /workspaces/:id/presets/:name":                           {uses: usesAccount, body: `{"name":"p","body":"b"}`},
-	"PUT /workspaces/:id/slack":                                   {uses: usesAccount, body: `{"channelId":"C1","channelName":"c"}`},
+	"PUT /workspaces/:id/slack":                                   {refused: true, body: `{"channelId":"C1","channelName":"c"}`},
 	"PUT /workspaces/:id/tasks/:taskID/scheduled":                 {uses: usesAccount, body: `{"task":{"title":"t","body":"b","cronSchedule":"0 0 * * *"}}`},
 }
 
@@ -755,6 +777,14 @@ func walkIDRoutes(t *testing.T, db *gorm.DB, asked bool) {
 			status, body = res.StatusCode, string(b)
 		}
 		seen.note(body)
+		if tc.refused {
+			// Whether its object was looked up first depends on the route.
+			if got := seen.take(); status != http.StatusForbidden || !strings.Contains(body, auth.ErrOwnAccountOnly.Error()) || got != usesNeither && got != usesAccount {
+				t.Errorf("%s answers %d %s and works by %s, want it refused", route, status, body, got)
+			}
+			trail.buf.Reset()
+			continue
+		}
 		says := strings.NewReplacer("{P}", personText, "{A}", accountText).Replace(tc.says)
 		if !strings.Contains(body, says) {
 			t.Errorf("%s answers %s, want %q in it", route, body, says)
@@ -778,6 +808,69 @@ func walkIDRoutes(t *testing.T, db *gorm.DB, asked bool) {
 		if !slices.Contains(routes, route) {
 			t.Errorf("%s is in idCases and is not served", route)
 		}
+	}
+}
+
+// TestEveryRouteRefusesAPageOfAnotherAccount sends each signed-in route as a
+// person who works on another account, from a page that names none or the
+// person's own: only /auth/user and a file opened by its address answer.
+func TestEveryRouteRefusesAPageOfAnotherAccount(t *testing.T) {
+	databases := idDatabases(t)
+	db := openIDDatabase(t, databases["sqlite"])
+	signer := &handler{
+		authn:    onAccount{},
+		tokenSvc: auth.NewTokenService(auth.TokenConfig{APISecret: "api", MCPSecret: "mcp"}),
+	}
+	token, err := signer.tokenSvc.CreateToken(personText, personText, "p@example.com", "P", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The server's own sign-in, which holds the guard.
+	app, seen := idServer(t, db, false, signer.authMiddleware())
+	seedIDs(t, db)
+	refused, answered := 0, []string{}
+	for _, r := range app.GetRoutes(true) {
+		path, under := cutAPIPrefix(r.Path)
+		route := r.Method + " " + path
+		if !under || r.Method == fiber.MethodHead || publicRoutes[route] {
+			continue
+		}
+		for _, named := range []string{"", personText} {
+			req := httptest.NewRequest(r.Method, "/api/v1"+fillPath(path), nil)
+			req.AddCookie(&http.Cookie{Name: "at", Value: token})
+			if named != "" {
+				req.Header.Set(auth.PageAccountHeader, named)
+			}
+			seen.take()
+			res, err := app.Test(req, fiber.TestConfig{Timeout: 2 * time.Second, FailOnTimeout: false})
+			if err != nil || res == nil {
+				t.Fatalf("%s: %v", route, err)
+			}
+			if res.StatusCode != http.StatusConflict || res.Header.Get(auth.RefusalHeader) != auth.ErrPageAccount.Error() || res.Header.Get(auth.PageAccountHeader) != "account" {
+				answered = append(answered, route+" naming "+cmp.Or(named, "none"))
+				continue
+			}
+			refused++
+			if got := seen.take(); got != usesNeither {
+				t.Errorf("%s is refused and still works by %s", route, got)
+			}
+		}
+	}
+	slices.Sort(answered)
+	want := []string{
+		"GET /auth/user naming " + personText,
+		"GET /auth/user naming none",
+		"GET /pano/:id/files/:fileId naming none",
+		"GET /skills/:name/files/* naming none",
+		"GET /workspaces/:id/skills/:name/files/* naming none",
+		"GET /workspaces/:id/tasks/:taskID/attachments/:attachmentID naming none",
+	}
+	slices.Sort(want)
+	if !slices.Equal(answered, want) {
+		t.Errorf("answered %q, want %q", answered, want)
+	}
+	if refused == 0 {
+		t.Error("no route was walked")
 	}
 }
 

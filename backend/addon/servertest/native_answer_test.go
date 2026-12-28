@@ -77,12 +77,14 @@ func (n *native) connect(s *Server, offer string) {
 }
 
 // goOn has another server take the running turn over, which asks again.
-func (n *native) goOn(s *Server, taskID int64, asks string) {
+func (n *native) goOn(s *Server, taskID int64, asks ...string) {
 	s.t.Helper()
 	n.connect(s, fmt.Sprintf(`{"agentrqBridge":"turn","connectionId":%q,"taskId":%q,"sessionId":"s-1","turn":%q,"session":{}}`, n.id, b62(taskID), n.turn))
 	for f := n.read(); f.Kind != "turn"; f = n.read() {
 	}
-	n.write(asks)
+	for _, ask := range asks {
+		n.write(ask)
+	}
 	n.write(`{"jsonrpc":"2.0","method":"agentrq/caughtUp"}`)
 }
 
@@ -190,6 +192,7 @@ type away struct {
 	path  string // of the task
 	asks  string
 	asked model.Message // none for a request that a rule allows
+	turn  acpFrame      // the running turn's prompt
 }
 
 const awayWorkspace, elsewhere = int64(3001), int64(3002)
@@ -211,13 +214,19 @@ func newAwayOf(t *testing.T, owner int64, onPostgres bool, servers int, asks str
 // newAsking is newAwayOf with the agent still on line.
 func newAsking(t *testing.T, owner int64, onPostgres bool, servers int, asks string, rules ...string) *away {
 	t.Helper()
+	return newAskingWith(t, nil, owner, onPostgres, servers, asks, rules...)
+}
+
+// newAskingWith is newAsking on a server with addOns too.
+func newAskingWith(t *testing.T, addOns []addon.AddOn, owner int64, onPostgres bool, servers int, asks string, rules ...string) *away {
+	t.Helper()
 	db := map[string]string{"sqlite": "dsn: file:" + filepath.Join(t.TempDir(), "shared.db") + "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_txlock=immediate"}
 	if onPostgres {
 		db = map[string]string{"postgres": "enabled: true\ndsn: " + (&Server{t: t}).newPostgres()}
 	}
-	o := Options{Config: db}
+	o := Options{Config: db, AddOns: addOns}
 	if owner != addon.RootAccountID {
-		o.AddOns = []addon.AddOn{addontest.AccountsAddOn(), addontest.SignInAddOn()}
+		o.AddOns = append([]addon.AddOn{addontest.AccountsAddOn(), addontest.SignInAddOn()}, addOns...)
 	}
 	s := Start(t, o)
 	s.AddUser(addon.RootAccountID, "root")
@@ -238,7 +247,8 @@ func newAsking(t *testing.T, owner int64, onPostgres bool, servers int, asks str
 	a.path = "/workspaces/" + b62(awayWorkspace) + "/tasks/" + b62(a.task.ID)
 	a.n = s.native(owner, awayWorkspace)
 	a.do(http.MethodPost, "/respond", `{"response":{"action":"text","text":"go"}}`)
-	a.n.turn = a.n.call("session/prompt").Params.Meta.Turn.Turn
+	a.turn = a.n.call("session/prompt")
+	a.n.turn = a.turn.Params.Meta.Turn.Turn
 	a.n.write(asks)
 	if len(rules) == 0 {
 		a.until("the card is up", func() bool {
@@ -408,7 +418,9 @@ func TestANativeAgentsApprovalCountsWhileItsTaskIsOpen(t *testing.T) {
 							a.shows(k.card, k.row)
 							return
 						}
-						switch closed := name == "rejected" || name == "completed"; {
+						// Closing and archiving end the turn, so undoing them brings none of
+						// it back.
+						switch closed := name == "rejected" || name == "completed" || name == "completed and reopened" || name == "archived and out again"; {
 						case servers == 1 || !closed:
 							a.back(k.no)
 						case kind == "question":

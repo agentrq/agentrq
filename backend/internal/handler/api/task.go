@@ -25,6 +25,7 @@ import (
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
+	"github.com/agentrq/agentrq/backend/internal/service/dberr"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	"github.com/agentrq/agentrq/backend/internal/service/eventinstruction"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
@@ -49,12 +50,15 @@ const (
 	_routePathElicitation = "/workspaces/:id/tasks/:taskID/elicitation"
 	_routePathA2uiAction  = "/workspaces/:id/tasks/:taskID/a2ui/actions"
 	_routePathStop        = "/workspaces/:id/tasks/:taskID/stop"
-	_routePathHandOff     = "/workspaces/:id/tasks/:taskID/handoff"
-	_routePathEvents      = "/workspaces/:id/events"
-	_routePathAttachment  = "/workspaces/:id/tasks/:taskID/attachments/:attachmentID"
-	_routePathCounts      = "/workspaces/:id/tasks/counts"
-	_routePathToolCalls   = "/workspaces/:id/tasks/:taskID/tool-calls"
-	_routePathTaskPlan    = "/workspaces/:id/tasks/:taskID/plan"
+	// Send now: a route of its own, so that a server without it stops nothing.
+	_routePathEndTurn    = "/workspaces/:id/tasks/:taskID/end-turn"
+	_routePathSendHeld   = "/workspaces/:id/tasks/:taskID/messages/:messageID/send"
+	_routePathHandOff    = "/workspaces/:id/tasks/:taskID/handoff"
+	_routePathEvents     = "/workspaces/:id/events"
+	_routePathAttachment = "/workspaces/:id/tasks/:taskID/attachments/:attachmentID"
+	_routePathCounts     = "/workspaces/:id/tasks/counts"
+	_routePathToolCalls  = "/workspaces/:id/tasks/:taskID/tool-calls"
+	_routePathTaskPlan   = "/workspaces/:id/tasks/:taskID/plan"
 )
 
 func (h *handler) registerTaskRoutes() error {
@@ -80,7 +84,9 @@ func (h *handler) registerTaskRoutes() error {
 	h.router.Post(_routePathPermission, h.sendPermissionVerdict()).Name("task_permission:create")
 	h.router.Post(_routePathElicitation, h.respondToElicitation()).Name("task_elicitation:create")
 	h.router.Post(_routePathA2uiAction, h.sendA2uiAction()).Name("task_a2ui_action:create")
-	h.router.Post(_routePathStop, h.stopTask()).Name("task:stop")
+	h.router.Post(_routePathStop, h.stopTask(false)).Name("task:stop")
+	h.router.Post(_routePathEndTurn, h.stopTask(true)).Name("task:stop")
+	h.router.Post(_routePathSendHeld, h.sendHeldMessage()).Name("task_message:create")
 	h.router.Post(_routePathHandOff, h.handOffTask()).Name("task:hand_off")
 	h.router.Delete(_routePathTask, h.deleteTask()).Name("task:delete")
 	h.router.Get(_routePathEvents, h.sseEvents()).Name("workspace_stream:read")
@@ -528,6 +534,36 @@ func (h *handler) replyToTask() fiber.Handler {
 	}
 }
 
+// sendHeldMessage hands the agent a message a Stop left undelivered.
+func (h *handler) sendHeldMessage() fiber.Handler {
+	return func(c fiber.Ctx) error {
+		c.Set(_headerContentType, _mimeJSON)
+		rq := mapper.FromHTTPRequestToSendHeldMessageRequestEntity(c)
+		if rq == nil {
+			c.Status(http.StatusUnprocessableEntity)
+			return c.Send(_invalidPayload)
+		}
+		rq.UserID = signedin.AccountID(c)
+		ctx, cancel := newContext(c)
+		defer cancel()
+		// Before the server is made for it.
+		if ok, err := h.crud.CheckWorkspaceAccess(ctx, rq.WorkspaceID, rq.UserID); err != nil || !ok {
+			return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "forbidden"})
+		}
+		rs, err := h.crud.SendHeldMessage(ctx, *rq)
+		if err != nil {
+			e, status := mapper.FromErrorToHTTPResponse(err)
+			c.Status(status)
+			return c.Send(e)
+		}
+		// The one way a waiting message goes: it is read again there.
+		h.mcpManager.Get(rq.WorkspaceID, rq.UserID).HandOverSoon()
+
+		c.Status(http.StatusOK)
+		return c.Send(mapper.FromSendHeldMessageResponseEntityToHTTPResponse(rs))
+	}
+}
+
 // sendA2uiAction posts a click on a card's Button as the person's reply, and
 // hands it to the agent the way a typed reply is.
 func (h *handler) sendA2uiAction() fiber.Handler {
@@ -869,10 +905,10 @@ func (h *handler) sseEvents() fiber.Handler {
 		authCtx, cancelAuth := newContext(c)
 		defer cancelAuth()
 		if ok, err := h.crud.CheckWorkspaceAccess(authCtx, workspaceID, userID); err != nil || !ok {
-			return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "forbidden"})
+			return notChecked(c, err, "forbidden")
 		}
 
-		ch := h.bus.Subscribe(workspaceID, userID)
+		ch := h.bus.Subscribe(workspaceID, signedin.PersonID(c), userID)
 		who, _ := c.Locals(_localIdentity).(auth.Identity)
 		recheck := h.streamRecheck(c, who, workspaceID)
 
@@ -1051,7 +1087,7 @@ func (h *handler) sendPermissionVerdict() fiber.Handler {
 		ctx, cancel := newContext(c)
 		defer cancel()
 		if ok, err := h.crud.CheckWorkspaceAccess(ctx, workspaceID, userID); err != nil || !ok {
-			return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "forbidden"})
+			return notChecked(c, err, "forbidden")
 		}
 
 		srv := h.mcpManager.Get(workspaceID, userID)
@@ -1099,7 +1135,7 @@ const errNothingToStop = "the agent has nothing running for this task"
 // Claude Code speaking MCP directly, for one — would drop it without a word.
 // Such an agent is instead refused the approval it is standing at, which is as
 // close to a stop as it can be brought.
-func (h *handler) stopTask() fiber.Handler {
+func (h *handler) stopTask(endTurn bool) fiber.Handler {
 	return func(c fiber.Ctx) error {
 		workspaceID := monoflake.IDFromBase62(c.Params("id")).Int64()
 		userID := signedin.AccountID(c)
@@ -1107,7 +1143,7 @@ func (h *handler) stopTask() fiber.Handler {
 		ctx, cancel := newContext(c)
 		defer cancel()
 		if ok, err := h.crud.CheckWorkspaceAccess(ctx, workspaceID, userID); err != nil || !ok {
-			return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "forbidden"})
+			return notChecked(c, err, "forbidden")
 		}
 
 		taskID := monoflake.IDFromBase62(c.Params("taskID")).Int64()
@@ -1124,7 +1160,11 @@ func (h *handler) stopTask() fiber.Handler {
 		// the human is told which it was: reporting a plain success for an
 		// agent that never stopped would leave them believing a task had
 		// ended while it is still running.
-		outcome := srv.StopTask(c.Context(), taskID)
+		stop := srv.StopTask
+		if endTurn {
+			stop = srv.EndTurn
+		}
+		outcome := stop(c.Context(), taskID)
 		if !outcome.Acted() {
 			// An agent that can stop but had nothing to: the dashboard was
 			// wrong to think it was working, and says so (#1347).
@@ -1157,7 +1197,7 @@ func (h *handler) respondToElicitation() fiber.Handler {
 		ctx, cancel := newContext(c)
 		defer cancel()
 		if ok, err := h.crud.CheckWorkspaceAccess(ctx, workspaceID, userID); err != nil || !ok {
-			return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "forbidden"})
+			return notChecked(c, err, "forbidden")
 		}
 
 		srv := h.mcpManager.Get(workspaceID, userID)
@@ -1167,7 +1207,7 @@ func (h *handler) respondToElicitation() fiber.Handler {
 
 		if err := srv.RespondToElicitation(rq.RequestID, rq.Action, rq.Content); err != nil {
 			// Neither held for the agent nor closing the question.
-			if errors.Is(err, mcpctrl.ErrArchivedAnswer) || errors.Is(err, mcpctrl.ErrAnsweredBefore) {
+			if errors.Is(err, mcpctrl.ErrArchivedAnswer) || errors.Is(err, mcpctrl.ErrAnsweredBefore) || errors.Is(err, entity.ErrAnswerNotSaved) {
 				return c.Status(http.StatusConflict).JSON(fiber.Map{"error": err.Error()})
 			}
 			var refusal entity.AnswerRefusal
@@ -1188,6 +1228,9 @@ func (h *handler) respondToElicitation() fiber.Handler {
 				UserID:      userID,
 				RequestID:   rq.RequestID,
 			})
+			if dberr.Away(err) {
+				return notChecked(c, err, "")
+			}
 			if err == nil && rs.Closed {
 				h.bus.Publish(workspaceID, userID, eventbus.Event{
 					Type:    "task.updated",

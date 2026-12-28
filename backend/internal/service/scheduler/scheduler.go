@@ -29,7 +29,9 @@ import (
 )
 
 type Service interface {
-	Start(ctx context.Context)
+	// Start runs the schedules until ctx ends, and answers a channel closed
+	// once it has: the run under way then is finished first.
+	Start(ctx context.Context) <-chan struct{}
 }
 
 type scheduler struct {
@@ -37,29 +39,43 @@ type scheduler struct {
 	idgen  idgen.Service
 	bus    *eventbus.Bus
 	pubsub pubsub.Service
+	// closed is whether an account is closed, whose schedules make no run;
+	// nil, none is.
+	closed func(userID int64) bool
+	// unreadable is the schedule of each task the last tick skipped, told of
+	// already. Only the tick uses it.
+	unreadable map[int64]string
 }
 
-func New(repo base.Repository, idgen idgen.Service, bus *eventbus.Bus, ps pubsub.Service) Service {
-	return &scheduler{repo: repo, idgen: idgen, bus: bus, pubsub: ps}
+func New(repo base.Repository, idgen idgen.Service, bus *eventbus.Bus, ps pubsub.Service, closed func(userID int64) bool) Service {
+	return &scheduler{repo: repo, idgen: idgen, bus: bus, pubsub: ps, closed: closed}
 }
 
-func (s *scheduler) Start(ctx context.Context) {
+func (s *scheduler) Start(ctx context.Context) <-chan struct{} {
 	ticker := time.NewTicker(1 * time.Minute)
+	// Counted from the stop, whatever the tick is at then.
+	grace, end := context.WithCancel(context.WithoutCancel(ctx))
+	wait := stopGrace
+	context.AfterFunc(ctx, func() { time.AfterFunc(wait, end) })
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
+		defer ticker.Stop()
 		zlog.Info().Msg("scheduler: background poller started (interval: 1m)")
 		// At once: an edit before the first read would pass for one made
 		// since a missed minute, and the missed run would be dropped.
-		s.tick(ctx)
+		s.tick(grace)
 		for {
 			select {
 			case <-ctx.Done():
 				zlog.Info().Msg("scheduler: background poller stopped")
 				return
 			case <-ticker.C:
-				s.tick(ctx)
+				s.tick(grace)
 			}
 		}
 	}()
+	return done
 }
 
 func (s *scheduler) tick(ctx context.Context) {
@@ -67,22 +83,38 @@ func (s *scheduler) tick(ctx context.Context) {
 	s.tickAt(ctx, time.Now().UTC().Truncate(time.Minute))
 }
 
-// tickAt runs the schedules at the minute now.
-func (s *scheduler) tickAt(ctx context.Context, now time.Time) {
+// stopGrace is how long a tick under way goes on starting runs once the
+// scheduler is told to stop, inside the time a stopping server gives its jobs.
+var stopGrace = 4 * time.Second
+
+// tickAt runs the schedules at the minute now. Told to stop, the scheduler
+// finishes the minute, as a run left out is not made up while the next one is
+// near; only once grace ends does it start on no further schedule. The one it
+// is at is never cut short: a run is made and announced, or neither.
+func (s *scheduler) tickAt(grace context.Context, now time.Time) {
+	ctx := context.WithoutCancel(grace)
 	crons, err := s.repo.SystemListTasksByStatus(ctx, "cron")
 	if err != nil {
 		zlog.Error().Err(err).Msg("scheduler: failed to list crons")
 		return
 	}
 
+	told := s.unreadable
+	s.unreadable = map[int64]string{}
 	for _, c := range crons {
-		if c.CronSchedule == "" {
+		if grace.Err() != nil {
+			return
+		}
+		if c.CronSchedule == "" || s.closed != nil && s.closed(c.UserID) {
 			continue
 		}
 
 		sched, err := schedule.Parse(c.CronSchedule)
 		if err != nil {
-			zlog.Warn().Err(err).Int64("task_id", c.ID).Str("schedule", c.CronSchedule).Msg("scheduler: invalid cron schedule")
+			if told[c.ID] != c.CronSchedule {
+				zlog.Warn().Err(err).Int64("task_id", c.ID).Str("schedule", c.CronSchedule).Msg("scheduler: skipped a schedule that cannot be read")
+			}
+			s.unreadable[c.ID] = c.CronSchedule
 			continue
 		}
 

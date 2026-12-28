@@ -109,7 +109,7 @@ func signedIn(t *testing.T, a *App, userID int64, method, path string, body any)
 		email = rootaccount.Email // as a sign-in makes root's session
 	}
 	token, err := auth.NewTokenService(auth.TokenConfig{APISecret: "acp-test-secret", MCPSecret: "acp-test-secret"}).
-		CreateToken(monoflake.ID(userID).String(), email, "Pins", "")
+		CreateToken(monoflake.ID(userID).String(), monoflake.ID(userID).String(), email, "Pins", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +206,7 @@ func TestAnAddOnsPartsAreServed(t *testing.T) {
 	if p.host.Listening(pinUserID) || p.host.AnyListening() {
 		t.Error("listening with no page open")
 	}
-	ch := a.bus.Subscribe(0, user)
+	ch := a.bus.Subscribe(0, user, user)
 	defer a.bus.Unsubscribe(0, user, ch)
 	if !p.host.Listening(pinUserID) || !p.host.AnyListening() {
 		t.Error("not listening with a page open")

@@ -59,6 +59,7 @@ func LoadConfig(cfgSvc config.Service) (Config, error) {
 		}
 	}
 	orBuiltInKey(&cfg)
+	cfg.Auth.SecretsEncryptionOtherKey = config.SecretsOtherKey()
 	cfg.ConfigSvc = cfgSvc
 	return cfg, nil
 }
@@ -86,6 +87,7 @@ func Load(cfgSvc config.Service) (Config, error) {
 	check := func(next config.Service) error { return checkStoredConfig(next, regions) }
 	stored, err := appconfig.New(appconfig.Params{
 		DB: db, Base: cfgSvc, Key: yamlCfg.Auth.SecretsEncryptionKey, OtherKey: yamlCfg.Auth.SecretsEncryptionOtherKey, Check: check, AddOns: addOnBlocks(), Adopts: addOnAdoptions(), CheckAddOn: checkAddOnBlock, AppURL: appURL, SignInURLs: signInURLs, DefaultBaseURL: regionBaseURL,
+		ServerLicensed: func(block string) bool { return serverLicensed(lic, block) },
 		Saved: func(key string, next config.Service) bool {
 			return licenseSaved(lic, key, next, len(addon.Registered()) > 0)
 		},
@@ -158,7 +160,7 @@ func openMigratedDatabase(c config.Service) (dbconn.DBConn, error) {
 	}
 	// The migration runs the add-ons' AccountIDReset hooks.
 	base.SetHooks(migrationHooks(addon.Registered()))
-	if err := withMigrationLock(db.Conn(context.Background()), migrateSchema); err != nil {
+	if err := migrateDatabase(db.Conn(context.Background())); err != nil {
 		db.Close(context.Background())
 		return nil, fmt.Errorf("migrate db: %w", err)
 	}

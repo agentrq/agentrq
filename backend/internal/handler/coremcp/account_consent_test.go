@@ -5,24 +5,15 @@
 package coremcp
 
 import (
-	"bytes"
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strings"
 	"testing"
 
 	"github.com/mustafaturan/monoflake"
-	"github.com/rs/zerolog"
-	zlog "github.com/rs/zerolog/log"
 
-	"github.com/agentrq/agentrq/backend/addon"
-	"github.com/agentrq/agentrq/backend/audit"
-
-	"github.com/agentrq/agentrq/backend/internal/handler/oauthconsent/oauthconsenttest"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
-	"github.com/agentrq/agentrq/backend/internal/service/authz"
 )
 
 // onAccount signs a person in who works on another account than their own.
@@ -37,61 +28,30 @@ func (o onAccount) Authenticate(ctx context.Context, token string) (auth.Identit
 	return who, err
 }
 
-// codeFor records whose account a code is issued for.
-type codeFor struct {
-	authorizeTokenSvc
-	account *string
-}
-
-func (c codeFor) CreateOAuthCodeToken(userID, _, _ string) (string, error) {
-	*c.account = userID
-	return "code-token", nil
-}
-
-// The supervisor's grant is the account's: its code and its count.
-func TestAuthorizeGivesTheAccountAPersonWorksOn(t *testing.T) {
+// A grant names an account alone, so the supervisor's is not given while
+// working on another: no page, no code, nothing recorded.
+func TestNoSupervisorConsentWhileWorkingOnAnotherAccount(t *testing.T) {
 	account := monoflake.ID(9).String()
-	var issuedFor string
-	recorder := &consentRecorder{}
-	tokens := codeFor{account: &issuedFor}
-	h := &handler{crud: recorder, tokenSvc: tokens, authn: onAccount{auth.NewAuthenticator(tokens), account},
-		baseURL: "https://mcp.agentrq.com", cimd: &stubCIMD{}}
-	q := url.Values{"client_id": {"registered-client"}, "redirect_uri": {"http://localhost/callback"},
-		"state": {"s"}, "code_challenge": {"0NaoYO97xvCieUzBNq5AbkQuWRqFS12KVo_FHqxCJ1w"}, "code_challenge_method": {"S256"}}
-	req := httptest.NewRequest(http.MethodGet, "/mcp/oauth2/authorize?"+q.Encode(), nil)
-	req.Host = "mcp.agentrq.com"
-	req.AddCookie(&http.Cookie{Name: "at", Value: "valid-auth-cookie"})
-
-	if w := oauthconsenttest.AllowAs(h.oauthAuthorizeHandler(), req, levelReadWrite); w.Code != http.StatusFound {
-		t.Fatalf("authorize answered %d: %s", w.Code, w.Body.String())
-	}
-	if issuedFor != account {
-		t.Errorf("the code is for %q, want the account", issuedFor)
-	}
-	if len(recorder.consents) != 1 || recorder.consents[0].UserID != 9 {
-		t.Errorf("recorded %+v, want the account's", recorder.consents)
+	for name, authn := range map[string]func(auth.TokenService) auth.Authenticator{
+		"on another account": func(s auth.TokenService) auth.Authenticator { return onAccount{auth.NewAuthenticator(s), account} },
+		"not allowed there":  func(s auth.TokenService) auth.Authenticator { return refusedAccount{auth.NewAuthenticator(s)} },
+	} {
+		h, recorder := consentHandler()
+		h.authn = authn(h.tokenSvc)
+		w := httptest.NewRecorder()
+		h.oauthAuthorizeHandler().ServeHTTP(w, supervisorAuthorizeRequest())
+		if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), auth.ErrOwnAccountOnly.Error()) {
+			t.Errorf("%s: answered %d %s", name, w.Code, w.Body.String())
+		}
+		if len(recorder.consents) != 0 {
+			t.Errorf("%s: recorded %+v", name, recorder.consents)
+		}
 	}
 }
 
-// A refusal is audited as the person's, not the account's.
-func TestARefusedConsentOnAnotherAccountIsThePersons(t *testing.T) {
-	audit.ResetRefusalLimits()
-	old := zlog.Logger
-	var logged bytes.Buffer
-	zlog.Logger = zerolog.New(&logged)
-	t.Cleanup(func() { zlog.Logger = old })
-	account := monoflake.ID(9).String()
-	h, _ := consentHandler()
-	h.authn = onAccount{auth.NewAuthenticator(h.tokenSvc), account}
-	h.authz = authz.New(&addon.Authz{Check: func(context.Context, addon.AuthzRequest) (bool, error) { return false, nil }}, 0)
-	who, err := h.authn.Authenticate(t.Context(), "valid-auth-cookie")
-	if err != nil || who.PersonID == account {
-		t.Fatalf("signed in as %+v (%v)", who, err)
-	}
+// refusedAccount is a session on an account its person may not work on.
+type refusedAccount struct{ auth.Authenticator }
 
-	w := httptest.NewRecorder()
-	h.oauthAuthorizeHandler().ServeHTTP(w, supervisorAuthorizeRequest())
-	if w.Code != http.StatusForbidden || !strings.Contains(logged.String(), `"user_id":"`+who.PersonID+`"`) || strings.Contains(logged.String(), account) {
-		t.Errorf("answered %d and logged %s, want the person", w.Code, logged.String())
-	}
+func (refusedAccount) Authenticate(context.Context, string) (auth.Identity, error) {
+	return auth.Identity{}, auth.ErrAccountNotAllowed
 }

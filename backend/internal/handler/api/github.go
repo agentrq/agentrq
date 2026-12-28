@@ -35,12 +35,16 @@ func (h *handler) getGitHubConnection() fiber.Handler {
 		if err != nil {
 			return sendSkillError(c, err)
 		}
+		rs.InstallURL = h.ownLink(c, rs.InstallURL)
 		return c.Send(mapper.FromGitHubConnectionResponseEntityToHTTPResponse(rs))
 	}
 }
 
 func (h *handler) connectGitHub() fiber.Handler {
 	return func(c fiber.Ctx) error {
+		if onAnotherAccount(c) {
+			return refuseOtherAccount(c)
+		}
 		c.Set(_headerContentType, _mimeJSON)
 		rq := mapper.FromHTTPRequestToConnectGitHubRequestEntity(c)
 		if rq == nil {

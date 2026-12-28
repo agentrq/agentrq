@@ -65,6 +65,8 @@ type (
 		SetAgentEffort(ctx context.Context, agent, effort string) error
 		SetAgentMode(ctx context.Context, agent, modeID string) error
 		SendChannelNotification(ctx context.Context, taskID int64, content string, attachments ...entity.Attachment)
+		// HandOverSoon gives the agent what waits for it.
+		HandOverSoon()
 		// HasRoomFor reports whether the agent the task would go to is
 		// free, while another task is ongoing.
 		HasRoomFor(ctx context.Context, taskID int64) bool
@@ -81,9 +83,11 @@ type (
 		PrepareTerminalForTask(ctx context.Context, taskID int64, clearContext bool)
 		SendPermissionVerdict(ctx context.Context, v entity.PermissionVerdict) error
 		// SendCancelNotification stops the task's turn. StopTask is the person's
-		// own Stop: what waits for the agent is dropped with it.
+		// own Stop: what waits for the agent is kept as not delivered. EndTurn
+		// is their Send now: what waits goes next.
 		SendCancelNotification(ctx context.Context, taskID int64) mcpctrl.StopOutcome
 		StopTask(ctx context.Context, taskID int64) mcpctrl.StopOutcome
+		EndTurn(ctx context.Context, taskID int64) mcpctrl.StopOutcome
 		// ReleaseTask has the native agents forget their session for a task
 		// handed to another agent.
 		ReleaseTask(ctx context.Context, taskID int64)

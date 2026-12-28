@@ -34,6 +34,9 @@ type Lookup struct {
 	// machineID, and answers the watch an open terminal keeps; nil without an
 	// add-on that decides.
 	Allowed func(r *http.Request, who auth.Identity, workspaceID, machineID int64) (machine.Watch, error)
+	// Closed is whether an account is closed, which opens no terminal, not by
+	// a ticket made while it was open either. nil closes nobody.
+	Closed func(userID int64) bool
 }
 
 // viewer is the base62 ids of who is asking and of the account they work on,
@@ -68,6 +71,10 @@ func (l Lookup) viewer(r *http.Request, sessionID uint64) (personID, accountID s
 		return "", "", http.ErrNoCookie
 	}
 	who, err := l.Authn.Authenticate(r.Context(), token)
+	// A ticket names the account it was made for; a cookie's page says it here.
+	if err == nil && !who.ShowsAccount(auth.PageAccount(r)) {
+		err = auth.ErrPageAccount
+	}
 	return who.PersonID, who.AccountID(), err
 }
 
@@ -80,6 +87,23 @@ func (l Lookup) LookupSession(r *http.Request, sessionID uint64) (machine.Attach
 	accountID := monoflake.IDFromBase62(account).Int64()
 	if personID == 0 || accountID == 0 {
 		return machine.Attachment{}, fmt.Errorf("app: unreadable subject")
+	}
+	if l.Closed != nil && l.Closed(accountID) {
+		return machine.Attachment{}, fmt.Errorf("app: the account is closed")
+	}
+
+	// A ticket lives a minute: whether its person may still work on the account
+	// is asked before anything is attached. A cookie's session has been asked.
+	if accountID != personID && r.URL.Query().Get("ticket") != "" {
+		u, err := l.Repo.SystemGetUser(r.Context(), personID)
+		if err != nil {
+			return machine.Attachment{}, err
+		}
+		who := mapper.FromUserModelToIdentity(personID, u)
+		who.Account = account
+		if err := l.Authn.Recheck(r.Context(), who); err != nil {
+			return machine.Attachment{}, err
+		}
 	}
 
 	// Scoped to the account by the query itself rather than by a check after it.
@@ -107,6 +131,9 @@ func (l Lookup) LookupSession(r *http.Request, sessionID uint64) (machine.Attach
 			return machine.Attachment{}, userErr
 		}
 		who := mapper.FromUserModelToIdentity(personID, u)
+		if account != person {
+			who.Account = account
+		}
 		var refusal error
 		if watch, refusal = l.Allowed(r, who, sess.WorkspaceID, m.ID); refusal != nil {
 			return machine.Attachment{}, refusal

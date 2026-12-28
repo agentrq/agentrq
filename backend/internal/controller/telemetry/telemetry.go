@@ -293,6 +293,7 @@ func (c *controller) Start(ctx context.Context) error {
 
 	// Consume CRUD Events
 	go func() {
+		defer crudRes.Done()
 		for {
 			select {
 			case <-ctx.Done():
@@ -310,6 +311,7 @@ func (c *controller) Start(ctx context.Context) error {
 
 	// Consume MCP Events
 	go func() {
+		defer mcpRes.Done()
 		for {
 			select {
 			case <-ctx.Done():
@@ -667,6 +669,8 @@ func crudActionID(a entity.Action) (uint8, bool) {
 		action = model.ActionIDUIIssueReport
 	case entity.ActionAgentModeSelect:
 		action = model.ActionIDAgentModeSelect
+	case entity.ActionMessageSendHeld:
+		action = model.ActionIDMessageSendHeld
 	case entity.ActionACPV1TurnTakeOver:
 		action = model.ActionIDACPV1TurnTakeOver
 	default:
@@ -752,6 +756,7 @@ var subActionIDByToolName = map[string]uint8{
 	"machines":                model.SubActionIDMCPMachines,
 	"help":                    model.SubActionIDMCPHelp,
 	"stopAgent":               model.SubActionIDMCPStopAgent,
+	"restartAgent":            model.SubActionIDMCPRestartAgent,
 	"updateEvent":             model.SubActionIDMCPUpdateEvent,
 	"updateEventTrigger":      model.SubActionIDMCPUpdateEventTrigger,
 	"updateScheduledTask":     model.SubActionIDMCPUpdateScheduledTask,

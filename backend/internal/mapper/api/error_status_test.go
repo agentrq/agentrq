@@ -36,6 +36,8 @@ func TestFromErrorToHTTPResponse(t *testing.T) {
 		{"a stats window outside real dates", entity.ErrStatsWindow, http.StatusUnprocessableEntity, entity.ErrStatsWindow.Error()},
 		{"a locked title", fmt.Errorf("rename: %w", entity.ErrTaskTitleLocked), http.StatusConflict, "rename: " + entity.ErrTaskTitleLocked.Error()},
 		{"another task ongoing", entity.ErrAnotherTaskOngoing, http.StatusConflict, entity.ErrAnotherTaskOngoing.Error()},
+		{"a person's task", entity.ErrTaskWithPerson, http.StatusConflict, entity.ErrTaskWithPerson.Error()},
+		{"a task changed while sending", entity.ErrTaskChanged, http.StatusConflict, entity.ErrTaskChanged.Error()},
 		{"a task past editing", entity.ErrTaskNotEditable, http.StatusConflict, entity.ErrTaskNotEditable.Error()},
 		{"a closed task", fmt.Errorf("respond: %w", &entity.TaskClosedError{Status: "rejected"}), http.StatusConflict, "This task is already rejected, so nothing was changed. Reopen it first."},
 		{"allow-all, the person's", entity.ErrPersonSetsAllowAll, http.StatusForbidden, entity.ErrPersonSetsAllowAll.Error()},
@@ -46,6 +48,8 @@ func TestFromErrorToHTTPResponse(t *testing.T) {
 		{"Slack link of another account", entity.ErrSlackConnectAccount, http.StatusUnprocessableEntity, entity.ErrSlackConnectAccount.Error()},
 		{"Slack refuses", fmt.Errorf("%w: invalid_code", entity.ErrSlackConnectFailed), http.StatusBadGateway, entity.ErrSlackConnectFailed.Error()},
 		{"Slack channel taken", entity.ErrSlackChannelTaken, http.StatusConflict, entity.ErrSlackChannelTaken.Error()},
+		{"Slack added to another team", fmt.Errorf("%w: channel_not_found", entity.ErrSlackConnectOtherTeam), http.StatusConflict, entity.ErrSlackConnectOtherTeam.Error()},
+		{"Slack added with another bot", fmt.Errorf("%w: channel_not_found", entity.ErrSlackConnectOtherBot), http.StatusConflict, entity.ErrSlackConnectOtherBot.Error()},
 		{"Slack not authorized", entity.ErrSlackNotAuthorized, http.StatusConflict, entity.ErrSlackNotAuthorized.Error()},
 		// The cause is the storage's own, and stays in the log.
 		{"files not copied", fmt.Errorf("%w: %w", entity.ErrFilesNotCopied, errors.New("s3: access denied")), http.StatusConflict, entity.ErrFilesNotCopied.Error()},

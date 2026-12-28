@@ -214,6 +214,9 @@ func TestSwitchesAreTypedInTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, func() bool { return string(h.tty.written()) == "/model haiku\r\r" }, "the model's question was never answered")
+	// The Enter and the next switch watch for the question apart: cleared
+	// before the second has seen it, it waits out switchSettle.
+	time.Sleep(3 * modelSwitchPoll)
 	if _, err := h.tty.outW.Write([]byte("\x1b[2J")); err != nil {
 		t.Fatal(err)
 	}

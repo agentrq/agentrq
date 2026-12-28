@@ -9,9 +9,11 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // statusTasks makes a workspace of its own with a task of each status.
@@ -140,6 +142,50 @@ func TestAStatusWriteThatCannotLookForOthers(t *testing.T) {
 		}
 		if got := storedStatus(t, db, task.ID); got != "notstarted" {
 			t.Errorf("stored %q", got)
+		}
+	})
+}
+
+// Emptying a message's field and a start take the workspace and the task in
+// the same order, so neither is lost to a deadlock.
+func TestEmptyMessageFieldBesideAStart(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		if db.Name() != "postgres" {
+			t.Skip("SQLite has one writer at a time")
+		}
+		task := statusTasks(t, db, 1, "notstarted")[0]
+		if err := db.Create(&model.Message{ID: 1, TaskID: task.ID, Metadata: []byte(`{"deniedCommand":"rm"}`)}).Error; err != nil {
+			t.Fatal(err)
+		}
+		emptied := make(chan error, 1)
+		err := db.Transaction(func(tx *gorm.DB) error {
+			// What a start holds first.
+			if err := holdWorkspace(tx, 1, 7); err != nil {
+				return err
+			}
+			go func() {
+				emptied <- r.EmptyMessageField(context.Background(), 1, task.ID, 7, 1, "deniedCommand")
+			}()
+			for end := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+				var waiting int64
+				if err := db.Raw("SELECT COUNT(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'").Scan(&waiting).Error; err != nil {
+					return err
+				}
+				if waiting > 0 {
+					break
+				}
+				if time.Now().After(end) {
+					return errors.New("nothing waits for the workspace")
+				}
+			}
+			var held model.Task
+			return tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", task.ID).Take(&held).Error
+		})
+		if err != nil {
+			t.Errorf("the start: %v", err)
+		}
+		if err := <-emptied; err != nil {
+			t.Errorf("the emptying: %v", err)
 		}
 	})
 }

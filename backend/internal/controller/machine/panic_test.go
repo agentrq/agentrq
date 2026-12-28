@@ -61,7 +61,9 @@ func TestPingingEndsWithTheConnection(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*pingPeriod)
 		defer cancel()
 		(&Handler{}).ping(ctx, &wsConn{closed: true}, shut)
-		(&ViewerHandler{}).ping(ctx.Done(), nil, &viewerConn{closed: true}, shut)
+		closed := &viewerConn{}
+		closed.closed.Store(true)
+		(&ViewerHandler{}).ping(ctx.Done(), nil, closed, shut)
 		if err := ctx.Err(); err != nil {
 			t.Errorf("still pinging a closed connection: %v", err)
 		}

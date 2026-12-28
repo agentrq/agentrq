@@ -50,7 +50,7 @@ func TestStaticURLSignsInToTheChosenWorkspace(t *testing.T) {
 		}
 	}
 	tokens := auth.NewTokenService(keys)
-	session, err := tokens.CreateToken(monoflake.ID(owner).String(), "owner@example.com", "", "")
+	session, err := tokens.CreateToken(monoflake.ID(owner).String(), monoflake.ID(owner).String(), "owner@example.com", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -174,7 +174,7 @@ func TestPermissions(t *testing.T) {
 		rec, a, _ := midTurn(t, agentOpts{})
 		a.request(5, methodRequestPermission, request)
 		got := rec.permissionRequests(t, 1)[0]
-		want := agentlink.PermissionRequest{RequestID: "acp1:" + a.connID + ":sess-1:call-2", TaskID: b62(42),
+		want := agentlink.PermissionRequest{RequestID: "acp1:" + a.connID + "." + whatAsks(got, toolCallUpdate{}) + ":sess-1:call-2", TaskID: b62(42),
 			ToolName: "Unknown Tool", Description: "Unknown Tool", InputPreview: "{}", ToolCallRowID: 100, RuleName: "Unknown Tool"}
 		if got != want {
 			t.Fatalf("the workspace was asked %+v, want %+v", got, want)
@@ -344,6 +344,42 @@ func TestPermissions(t *testing.T) {
 		}
 		asked := rec.permissionRequests(t, 1)[0]
 		rec.wait(t, func() bool { return slices.Contains(rec.closed, asked.RequestID) })
+	})
+
+	t.Run("the timeout's clock stands while the account is closed, and starts anew once open", func(t *testing.T) {
+		const wait = 300 * time.Millisecond
+		shrink(t, &defaultPermissionWait, wait)
+		shrink(t, &closedLook, 5*time.Millisecond)
+		rec, a, _ := midTurn(t, agentOpts{})
+		a.request(5, methodRequestPermission, request)
+		rec.permissionRequests(t, 1)
+		rec.shut.Store(true)
+		time.Sleep(2 * wait)
+		a.quiet() // neither given nor refused
+		opened := time.Now()
+		rec.shut.Store(false)
+		a.expectParams(methodSessionCancel, `{"sessionId":"sess-1"}`)
+		if waited := time.Since(opened); waited < wait {
+			t.Errorf("cancelled %v after the account opened, want the whole %v", waited, wait)
+		}
+		if got := a.answerTo(5); string(got.Result) != answerCancelled {
+			t.Fatalf("the agent was answered %s, want %s", got.Result, answerCancelled)
+		}
+	})
+
+	t.Run("an account closed and opened again between two looks starts the timeout anew", func(t *testing.T) {
+		const wait = 400 * time.Millisecond
+		shrink(t, &defaultPermissionWait, wait)
+		rec, a, _ := midTurn(t, agentOpts{})
+		a.request(5, methodRequestPermission, request)
+		rec.permissionRequests(t, 1)
+		time.Sleep(wait * 3 / 4)
+		opened := time.Now()
+		rec.closeAndOpen()
+		a.expectParams(methodSessionCancel, `{"sessionId":"sess-1"}`)
+		if waited := time.Since(opened); waited < wait {
+			t.Errorf("cancelled %v after the account opened again, want the whole %v", waited, wait)
+		}
 	})
 
 	t.Run("a timeout answers the session's other waiting requests cancelled and closes their cards", func(t *testing.T) {

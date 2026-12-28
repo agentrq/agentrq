@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -188,8 +189,8 @@ func TestRepository_ListAndCountTasks_Filters(t *testing.T) {
 	}
 }
 
-// The pending-approval filter keeps the tasks whose newest message is a
-// permission request, oldest first.
+// The pending-approval filter keeps the tasks with an approval waiting,
+// whatever was written after it, oldest first.
 func TestRepository_ListTasks_PendingApproval(t *testing.T) {
 	ctx := context.Background()
 	db, repo := crudDB(t)
@@ -198,7 +199,7 @@ func TestRepository_ListTasks_PendingApproval(t *testing.T) {
 	mustCreate(t, db,
 		&model.Task{ID: 1, WorkspaceID: crudWS, UserID: crudUser, Status: "ongoing", CreatedAt: now},
 		&model.Task{ID: 2, WorkspaceID: crudWS, UserID: crudUser, Status: "ongoing", CreatedAt: now.Add(-time.Hour)},
-		&model.Task{ID: 3, WorkspaceID: crudWS, UserID: crudUser, Status: "ongoing", CreatedAt: now},
+		&model.Task{ID: 3, WorkspaceID: crudWS, UserID: crudUser, Status: "ongoing", CreatedAt: now.Add(time.Second)},
 		&model.Message{ID: 11, TaskID: 1, UserID: crudUser, CreatedAt: now, Metadata: request},
 		&model.Message{ID: 12, TaskID: 2, UserID: crudUser, CreatedAt: now, Metadata: request},
 		&model.Message{ID: 13, TaskID: 3, UserID: crudUser, CreatedAt: now.Add(-time.Minute), Metadata: request},
@@ -208,8 +209,8 @@ func TestRepository_ListTasks_PendingApproval(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListTasks: %v", err)
 	}
-	if len(got) != 2 || got[0].ID != 2 || got[1].ID != 1 {
-		t.Errorf("pending approval listed %+v, want tasks 2 then 1", got)
+	if len(got) != 3 || got[0].ID != 2 || got[1].ID != 1 || got[2].ID != 3 {
+		t.Errorf("pending approval listed %+v, want tasks 2, 1, 3", got)
 	}
 }
 
@@ -220,40 +221,43 @@ func TestRepository_PostgresBranches(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		call func(r Repository) error
+		// runsOnSQLite is the Postgres condition of a statement SQLite reads
+		// too, looked for in what was run.
+		runsOnSQLite string
 	}{
-		{"list pending approval", func(r Repository) error {
+		{name: "list pending approval", call: func(r Repository) error {
 			_, err := r.ListTasks(ctx, TaskFilter{Filter: "pending_approval"}, crudUser)
 			return err
-		}},
-		{"list notstarted in order", func(r Repository) error {
+		}, runsOnSQLite: pgPendingCard},
+		{name: "list notstarted in order", call: func(r Repository) error {
 			_, err := r.ListTasks(ctx, TaskFilter{Status: []string{"notstarted"}}, crudUser)
 			return err
 		}},
-		{"preload pending requests", func(r Repository) error {
+		{name: "preload pending requests", call: func(r Repository) error {
 			_, err := r.ListTasks(ctx, TaskFilter{Status: []string{"ongoing"}, PreloadMessages: true}, crudUser)
 			return err
-		}},
-		{"next task", func(r Repository) error {
+		}, runsOnSQLite: pgPendingCard},
+		{name: "next task", call: func(r Repository) error {
 			_, err := r.GetNextTask(ctx, crudWS, crudUser, []int64{0})
 			return err
 		}},
-		{"workspace stats", func(r Repository) error {
+		{name: "workspace stats", call: func(r Repository) error {
 			_, err := r.GetDetailedWorkspaceStats(ctx, crudWS, 0, 10)
 			return err
 		}},
-		{"stats of workspaces", func(r Repository) error {
+		{name: "stats of workspaces", call: func(r Repository) error {
 			_, err := r.GetDetailedStatsOfWorkspaces(ctx, []int64{crudWS}, 0, 10)
 			return err
 		}},
-		{"task counts by category", func(r Repository) error {
+		{name: "task counts by category", call: func(r Repository) error {
 			_, err := r.GetWorkspaceTaskCountsByCategory(ctx, crudWS, crudUser)
 			return err
-		}},
-		{"task counts by workspace", func(r Repository) error {
+		}, runsOnSQLite: pgPendingCard},
+		{name: "task counts by workspace", call: func(r Repository) error {
 			_, err := r.GetTaskCountsByWorkspace(ctx, crudUser)
 			return err
-		}},
-		{"task previews", func(r Repository) error {
+		}, runsOnSQLite: pgPendingCard},
+		{name: "task previews", call: func(r Repository) error {
 			_, err := r.ListTaskPreviews(ctx, crudUser, 4)
 			return err
 		}},
@@ -267,7 +271,23 @@ func TestRepository_PostgresBranches(t *testing.T) {
 				&model.Message{ID: 11, TaskID: 1, UserID: crudUser, CreatedAt: now},
 				&model.Telemetry{UserID: crudUser, WorkspaceID: crudWS, OccurredAt: 5, Action: model.ActionIDTaskComplete},
 			)
+			var ran []string
+			record := func(tx *gorm.DB) { ran = append(ran, tx.Statement.SQL.String()) }
+			for _, err := range []error{
+				db.Callback().Query().After("gorm:query").Register("test:ran", record),
+				db.Callback().Row().After("gorm:row").Register("test:ran", record),
+			} {
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
 			err := tc.call(repo)
+			if tc.runsOnSQLite != "" {
+				if !strings.Contains(strings.Join(ran, "\n"), tc.runsOnSQLite) {
+					t.Errorf("ran %q, want the Postgres condition", ran)
+				}
+				return
+			}
 			if err == nil || errors.Is(err, ErrNotFound) {
 				t.Errorf("err = %v, want SQLite to refuse the Postgres SQL", err)
 			}
@@ -443,9 +463,7 @@ func testUsers(t *testing.T, in func(*gorm.DB, Repository) Repository) {
 func TestRepository_Slack(t *testing.T) {
 	ctx := context.Background()
 	db, repo := crudDB(t)
-	if err := repo.UpsertSlackWorkspaceLink(ctx, model.SlackWorkspaceLink{WorkspaceID: crudWS, SlackChannelID: "C1"}); err != nil {
-		t.Fatalf("UpsertSlackWorkspaceLink: %v", err)
-	}
+	mustCreate(t, db, &model.SlackWorkspaceLink{WorkspaceID: crudWS, SlackChannelID: "C1"})
 	if l, err := repo.GetSlackWorkspaceLink(ctx, crudWS); err != nil || l.SlackChannelID != "C1" {
 		t.Errorf("GetSlackWorkspaceLink = %+v, %v", l, err)
 	}

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -110,6 +111,9 @@ func plainRows(t *testing.T, db *gorm.DB) map[string]string {
 func TestNewRefusesAKeyAESCannotUse(t *testing.T) {
 	if _, err := New(Params{Key: "short"}); err == nil || !strings.Contains(err.Error(), "must be 32 bytes, not 5") {
 		t.Fatalf("New with a short key: %v", err)
+	}
+	if _, err := New(Params{Key: testKey, OtherKey: "short"}); err == nil || !strings.Contains(err.Error(), "32 bytes, not 5") {
+		t.Fatalf("New with a short other key: %v", err)
 	}
 }
 
@@ -645,6 +649,42 @@ func TestAnAddOnsBlockNamesItsAddOn(t *testing.T) {
 	got, err := c.Update(ctx, entity.UpdateAppConfigurationRequest{Reason: "why", Key: "smtp", Value: json.RawMessage(`{"host":"mail2"}`)})
 	if err != nil || got.AddOn == nil || !reflect.DeepEqual(*got.AddOn, notes) {
 		t.Fatalf("Update = %+v, %v", got, err)
+	}
+}
+
+// Whether the server's license covers an add-on is asked at each read, never
+// kept, and only for one with a license key of its own.
+func TestTheServersLicenseIsAskedAtEachRead(t *testing.T) {
+	ctx := context.Background()
+	covered := false
+	var asked []string
+	c, err := New(Params{DB: dbConn{testDB(t)}, Base: testBase(t, baseYAML), Key: testKey, Check: func(config.Service) error { return nil },
+		AddOns:         map[string]entity.AppConfigurationAddOn{"smtp": {Name: "mail", LicenseField: "password"}, "memory": {Name: "memory"}},
+		ServerLicensed: func(block string) bool { asked = append(asked, block); return covered }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []bool{false, true, false} {
+		covered, asked = want, nil
+		list, err := c.List(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, b := range list {
+			if b.AddOn != nil && b.AddOn.ServerLicensed != (want && b.Key == "smtp") {
+				t.Errorf("covered %t: %s is sent %+v", want, b.Key, b.AddOn)
+			}
+		}
+		got, err := c.Update(ctx, entity.UpdateAppConfigurationRequest{Key: "smtp", Value: json.RawMessage(`{"host":"mail2"}`)})
+		if err != nil || got.AddOn.ServerLicensed != want || got.AddOn.LicenseField != "password" {
+			t.Errorf("covered %t: Update = %+v, %v", want, got, err)
+		}
+		if !slices.Equal(asked, []string{"smtp", "smtp"}) {
+			t.Errorf("asked of %v", asked)
+		}
 	}
 }
 

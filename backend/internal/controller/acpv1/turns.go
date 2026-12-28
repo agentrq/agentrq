@@ -6,6 +6,8 @@ package acpv1
 
 import (
 	"container/list"
+	"maps"
+	"slices"
 	"sync"
 	"time"
 
@@ -27,7 +29,9 @@ type delivery struct {
 	command     string             // content as typed, for when it opens with a command of the agent's; "" for no such message
 	taken       *takenTurn         // the running turn this one is, taken over; nil for any other
 	cut         *agentlink.CutTurn // the cut turn this one carries on; nil for a message
+	told        int64              // the note whose denial its prompt tells the agent of; 0 for none
 	offer       bool               // a task not yet started (agentlink.WithTaskOffer)
+	check       bool               // the server's status check (agentlink.WithStatusCheck)
 	brief       string             // what the offered task asks
 }
 
@@ -203,6 +207,26 @@ func (q *turnQueue) cancelTurn(taskID int64, seq uint64) {
 	}
 }
 
+// dropChecks drops the status checks waiting behind the task's turn.
+func (q *turnQueue) dropChecks(taskID int64) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if ch := q.chains[taskID]; ch != nil {
+		ch.parked = slices.DeleteFunc(ch.parked, func(d delivery) bool { return d.check })
+	}
+}
+
+// behind lists the messages of the task's waiting behind its turn.
+func (q *turnQueue) behind(taskID int64) []delivery {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	ch := q.chains[taskID]
+	if ch == nil {
+		return nil
+	}
+	return slices.DeleteFunc(slices.Clone(ch.parked), func(d delivery) bool { return d.restart || d.seq <= ch.cancelled })
+}
+
 // cancelledSince reports whether the task was cancelled after delivery seq.
 func (q *turnQueue) cancelledSince(taskID int64, seq uint64) bool {
 	q.mu.Lock()
@@ -216,6 +240,13 @@ func (q *turnQueue) free() bool {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	return q.active == 0 && q.waiting.Len() == 0
+}
+
+// tasks lists the tasks with a turn queued or running.
+func (q *turnQueue) tasks() []int64 {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return slices.Collect(maps.Keys(q.chains))
 }
 
 func (q *turnQueue) owns(taskID int64) bool {

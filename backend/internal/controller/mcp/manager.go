@@ -26,9 +26,21 @@ type Manager struct {
 
 	routed bool // see SetRouted
 
+	// up is servers again, read without mu: that is held while a server is
+	// built, which reads the database.
+	up sync.Map
+
 	openStreams  atomic.Int64
+	looks        looks
 	stopping     chan struct{} // closed by CloseQuestions
 	stoppingOnce sync.Once
+}
+
+// looks are the pollers' looks for a task on every server, one removed since
+// included: each holds underWay while it looks, and none begins once stopped.
+type looks struct {
+	underWay sync.RWMutex
+	stopped  atomic.Bool
 }
 
 func NewManager(newFn func(workspaceID int64, userID string) *WorkspaceServer) *Manager {
@@ -66,6 +78,18 @@ func (m *Manager) CloseQuestions() {
 	m.stoppingOnce.Do(func() { close(m.stopping) })
 }
 
+// StopPolling stops every server here from looking for tasks and pinging, and
+// returns once the looks under way are done, as the server shuts down.
+func (m *Manager) StopPolling() {
+	// First, so that Get closes a server made after those here are read.
+	m.looks.stopped.Store(true)
+	for _, srv := range m.all() {
+		srv.Close()
+	}
+	m.looks.underWay.Lock()
+	defer m.looks.underWay.Unlock()
+}
+
 // Get returns an existing server or creates one lazily.
 func (m *Manager) Get(workspaceID int64, userID string) *WorkspaceServer {
 	m.mu.RLock()
@@ -85,11 +109,24 @@ func (m *Manager) Get(workspaceID int64, userID string) *WorkspaceServer {
 	if srv != nil {
 		srv.stopping = m.stopping
 		srv.openStreams = &m.openStreams
+		srv.looks = &m.looks
 		srv.cardHeld = m.cardHeld
 		srv.routed = m.routed
+		if m.looks.stopped.Load() {
+			srv.Close()
+		}
 	}
 	m.servers[workspaceID] = srv
+	m.up.Store(workspaceID, srv)
 	return srv
+}
+
+// Running is the workspace's server if one is up, nil otherwise: unlike Get it
+// reads nothing, and waits for no server being built.
+func (m *Manager) Running(workspaceID int64) *WorkspaceServer {
+	srv, _ := m.up.Load(workspaceID)
+	running, _ := srv.(*WorkspaceServer)
+	return running
 }
 
 // cardHeld reports whether a server here has the request that waits on a card. A
@@ -197,6 +234,7 @@ func (m *Manager) remove(workspaceID int64) *WorkspaceServer {
 	m.mu.Lock()
 	srv := m.servers[workspaceID]
 	delete(m.servers, workspaceID)
+	m.up.Delete(workspaceID)
 	m.mu.Unlock()
 	if srv != nil {
 		srv.Close() // stop StartPing/StartPoller so they don't leak
@@ -246,6 +284,7 @@ func (m *Manager) RemoveAccount(userID string) int {
 		if srv != nil && srv.userID == userID {
 			removed = append(removed, srv)
 			delete(m.servers, id)
+			m.up.Delete(id)
 		}
 	}
 	m.mu.Unlock()
@@ -297,6 +336,22 @@ func (m *Manager) AllowOutstandingRequests(ctx context.Context, workspaceID, tas
 		return 0
 	}
 	return srv.AllowOutstandingRequests(ctx, taskID)
+}
+
+// EndTurn ends the agent's turn on a task a person took from it. As Stop, it
+// makes the server if there is none yet: after a restart a turn is on record
+// with nobody connected, and left there it would be handed back.
+func (m *Manager) EndTurn(ctx context.Context, workspaceID int64, userID string, taskID int64) {
+	if srv := m.Get(workspaceID, userID); srv != nil {
+		srv.EndTakenTurn(ctx, taskID)
+	}
+}
+
+// EndWorkspaceTurns is EndTurn for every task of an archived workspace.
+func (m *Manager) EndWorkspaceTurns(ctx context.Context, workspaceID int64, userID string) {
+	if srv := m.Get(workspaceID, userID); srv != nil {
+		srv.EndWorkspaceTurns(ctx)
+	}
 }
 
 // SupportsStop reports whether anything connected to the workspace can be asked

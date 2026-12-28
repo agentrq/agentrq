@@ -152,6 +152,31 @@ func (c Controller) Closings(ctx context.Context, taskID int64, since time.Time)
 	return n, err
 }
 
+// Taken is the closing that took a task from its agent, and the status it
+// closed it with, 0 for none: the task is completed or rejected, by other than
+// an agent of this workspace.
+func (c Controller) Taken(ctx context.Context, taskID int64) (int64, string, error) {
+	t, err := c.Repo.GetTaskRow(ctx, c.workspaceID, taskID, c.uid())
+	if err != nil || t.Status != "completed" && t.Status != "rejected" {
+		return 0, "", err
+	}
+	rows, err := c.Repo.ListTaskStateTransitions(ctx, taskID)
+	if err != nil {
+		return 0, "", err
+	}
+	// The last one written: each server stamps the time with its own clock.
+	var last model.TaskStateTransition
+	for _, r := range rows {
+		if r.ID > last.ID && (r.ToState == model.TaskStateCompleted || r.ToState == model.TaskStateRejected) {
+			last = r
+		}
+	}
+	if last.ID == 0 || last.ByWorkspaceID == c.workspaceID {
+		return 0, "", nil
+	}
+	return last.ID, t.Status, nil
+}
+
 // NextTask is the next task waiting for an agent going by names: one that
 // names no agent, or names it. With no names, one that names none.
 func (c Controller) NextTask(ctx context.Context, names []string) (entity.Task, error) {
@@ -199,6 +224,40 @@ func (c Controller) SetStatus(ctx context.Context, taskID int64, status string) 
 // statusTries bounds the reads of a task that keeps changing under a write.
 const statusTries = 3
 
+// BlockAfterDeny is repository.BlockUntouchedTask for a task of the
+// workspace's, announced when it was blocked.
+func (c Controller) BlockAfterDeny(ctx context.Context, taskID int64, since time.Time, except []int64) (bool, error) {
+	ctx = entity.WithAgentWorkspace(ctx, c.workspaceID)
+	updated, blocked, err := c.Repo.BlockUntouchedTask(ctx, c.workspaceID, taskID, c.uid(), since, except)
+	if blocked {
+		c.publishStatus(entity.ActionTaskUpdate, updated)
+	}
+	return blocked, err
+}
+
+// EmptyMessageField is repository.EmptyMessageField for a task of the
+// workspace's.
+func (c Controller) EmptyMessageField(ctx context.Context, taskID, messageID int64, field string) error {
+	return c.Repo.EmptyMessageField(ctx, c.workspaceID, taskID, c.uid(), messageID, field)
+}
+
+// publishStatus announces the agent's change of a task's status.
+func (c Controller) publishStatus(action entity.Action, t model.Task) {
+	c.PubSub.Publish(context.Background(), pubsub.PublishRequest{
+		PubSubID: entity.PubSubTopicCRUD,
+		Event: entity.CRUDEvent{
+			StatusChanged: t.StatusChanged,
+			Action:        action,
+			WorkspaceID:   c.workspaceID,
+			UserID:        c.uid(),
+			ResourceType:  entity.ResourceTask,
+			ResourceID:    t.ID,
+			Actor:         entity.ActorAgent,
+			Origin:        entity.OriginMCP,
+		},
+	})
+}
+
 func (c Controller) setStatus(ctx context.Context, taskID int64, status string) (model.Task, error) {
 	// The change is put down to the agent's workspace.
 	ctx = entity.WithAgentWorkspace(ctx, c.workspaceID)
@@ -224,34 +283,25 @@ func (c Controller) setStatus(ctx context.Context, taskID int64, status string) 
 		// meanwhile is read and ruled on in turn.
 		m.IfStatus, m.Status = m.Status, next
 
-		updated, err = c.Repo.UpdateTask(ctx, m, "Status")
+		updated, err = c.Repo.UpdateTaskByAgent(ctx, m, "Status")
 		if errors.Is(err, base.ErrVersionConflict) && try < statusTries {
 			continue
+		}
+		// A task a person closed is theirs to reopen: moved by its agent, it would
+		// no longer read as taken from it.
+		var closed *base.TaskClosedError
+		if errors.As(err, &closed) {
+			return model.Task{}, fmt.Errorf("the user %s this task, so only they can reopen it, as they do by writing in it", closed.Status)
 		}
 		if err != nil {
 			return updated, err
 		}
 		break
 	}
-	publish := func(action entity.Action) {
-		c.PubSub.Publish(context.Background(), pubsub.PublishRequest{
-			PubSubID: entity.PubSubTopicCRUD,
-			Event: entity.CRUDEvent{
-				StatusChanged: updated.StatusChanged,
-				Action:        action,
-				WorkspaceID:   c.workspaceID,
-				UserID:        uid,
-				ResourceType:  entity.ResourceTask,
-				ResourceID:    updated.ID,
-				Actor:         entity.ActorAgent,
-				Origin:        entity.OriginMCP,
-			},
-		})
-	}
 	if updated.Status == "completed" || updated.Status == "done" {
-		publish(entity.ActionTaskComplete)
+		c.publishStatus(entity.ActionTaskComplete, updated)
 	}
-	publish(entity.ActionTaskUpdate)
+	c.publishStatus(entity.ActionTaskUpdate, updated)
 	// The waiting cards this closed: open pages and Slack are told of each.
 	for _, id := range updated.ClosedCards {
 		c.PubSub.Publish(context.Background(), pubsub.PublishRequest{

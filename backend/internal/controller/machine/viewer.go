@@ -9,9 +9,11 @@ import (
 	"errors"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/agentrq/agentrq/backend/audit"
+	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/authz"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 	"github.com/gorilla/websocket"
@@ -64,13 +66,19 @@ type SessionLookup interface {
 type viewerConn struct {
 	ws   *websocket.Conn
 	name string
+	// personID is who is watching, and accountID whose terminal it is.
+	personID, accountID int64
 
+	// mu orders the writes. Closing does not take it: a write to a browser
+	// that stopped reading holds it until its deadline.
 	mu     sync.Mutex
-	closed bool
+	closed atomic.Bool
 }
 
 // Name is what the other viewers of this session are shown.
 func (c *viewerConn) Name() string { return c.name }
+
+func (c *viewerConn) heldBy(id int64) bool { return id == c.personID || id == c.accountID }
 
 func (c *viewerConn) Send(f wire.Frame) error {
 	b, err := f.Encode()
@@ -79,7 +87,7 @@ func (c *viewerConn) Send(f wire.Frame) error {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.closed {
+	if c.closed.Load() {
 		return websocket.ErrCloseSent
 	}
 	_ = c.ws.SetWriteDeadline(time.Now().Add(writeWait))
@@ -87,12 +95,9 @@ func (c *viewerConn) Send(f wire.Frame) error {
 }
 
 func (c *viewerConn) Close() error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.closed {
+	if c.closed.Swap(true) {
 		return nil
 	}
-	c.closed = true
 	return c.ws.Close()
 }
 
@@ -113,7 +118,10 @@ type ViewerHandler struct {
 	OnDetach func(r *http.Request, sessionID uint64, at Attachment)
 	// KeptOut closes its channel once a person with a terminal open may no
 	// longer be here, which closes the terminal. Optional too.
-	KeptOut func(ctx context.Context, personID int64) <-chan struct{}
+	KeptOut func(ctx context.Context, personID, accountID int64) <-chan struct{}
+	// Shut is also, closed too once the account whose session it is closes.
+	// Optional too.
+	Shut func(ctx context.Context, accountID int64, also <-chan struct{}) <-chan struct{}
 }
 
 // ServeHTTP attaches a browser to a session.
@@ -129,6 +137,18 @@ func (h *ViewerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, authz.ErrUnavailable):
 		log.Error().Err(err).Msg("[viewer] the add-on that decides what a person may do did not answer")
 		http.Error(w, authz.ErrUnavailable.Error(), http.StatusServiceUnavailable)
+		return
+	case errors.Is(err, auth.ErrUnavailable):
+		log.Error().Err(err).Msg("[viewer] the add-on that signs people in did not answer")
+		http.Error(w, auth.ErrUnavailable.Error(), http.StatusServiceUnavailable)
+		return
+	case errors.Is(err, auth.ErrAccountNotAllowed), errors.Is(err, auth.ErrPageAccount):
+		status := http.StatusForbidden
+		if errors.Is(err, auth.ErrPageAccount) {
+			status = http.StatusConflict
+		}
+		w.Header().Set(auth.RefusalHeader, err.Error())
+		http.Error(w, err.Error(), status)
 		return
 	case err != nil: // or authz.ErrForbidden, which must not stand out
 		// One that is not there and one the add-on refuses are answered here.
@@ -149,11 +169,23 @@ func (h *ViewerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	ctx, cancel := context.WithCancel(context.WithoutCancel(r.Context()))
+	defer cancel()
+	// Asked again before anything is attached: the lookup may have taken long.
+	if h.Shut != nil {
+		select {
+		case <-h.Shut(ctx, at.AccountID, nil):
+			http.Error(w, "the account is closed", http.StatusForbidden)
+			return
+		default:
+		}
+	}
+
 	ws, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		return
 	}
-	conn := &viewerConn{ws: ws, name: at.ViewerName}
+	conn := &viewerConn{ws: ws, name: at.ViewerName, personID: at.PersonID, accountID: at.AccountID}
 
 	if err := h.Relay.Attach(sessionID, at.MachineID, conn); err != nil {
 		_ = conn.Close()
@@ -207,11 +239,12 @@ func (h *ViewerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	done := make(chan struct{})
 	defer close(done)
-	ctx, cancel := context.WithCancel(context.WithoutCancel(r.Context()))
-	defer cancel()
 	var keptOut <-chan struct{}
 	if h.KeptOut != nil {
-		keptOut = h.KeptOut(ctx, at.PersonID)
+		keptOut = h.KeptOut(ctx, at.PersonID, at.AccountID)
+	}
+	if h.Shut != nil {
+		keptOut = h.Shut(ctx, at.AccountID, keptOut)
 	}
 	if at.Watch != nil {
 		keptOut = at.Watch(ctx, keptOut)
@@ -248,7 +281,7 @@ func (h *ViewerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (c *viewerConn) writePing(ws *websocket.Conn) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.closed {
+	if c.closed.Load() {
 		return false
 	}
 	_ = ws.SetWriteDeadline(time.Now().Add(writeWait))

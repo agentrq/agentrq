@@ -12,6 +12,8 @@ import (
 	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
+	"github.com/agentrq/agentrq/backend/internal/service/dberr"
+	"github.com/agentrq/agentrq/backend/internal/service/schedule"
 	"github.com/mustafaturan/monoflake"
 )
 
@@ -19,6 +21,8 @@ type httpError struct {
 	Error struct {
 		Message string `json:"message"`
 		Code    int    `json:"code"`
+		// Reason names what a page tells apart from other errors of its status.
+		Reason string `json:"reason,omitempty"`
 		// OngoingTask is the task in the way of a refused start or approval.
 		OngoingTask *view.OngoingTask `json:"ongoingTask,omitempty"`
 	} `json:"error"`
@@ -29,6 +33,9 @@ func FromErrorToHTTPResponse(err error) ([]byte, int) {
 	e := httpError{}
 	e.Error.Code = code
 	e.Error.Message = msg
+	if code == http.StatusServiceUnavailable && dberr.Away(err) {
+		e.Error.Reason = ReasonDatabaseAway
+	}
 	var ongoing *entity.OngoingTaskError
 	if errors.As(err, &ongoing) {
 		e.Error.OngoingTask = &view.OngoingTask{
@@ -43,18 +50,27 @@ func FromErrorToHTTPResponse(err error) ([]byte, int) {
 	return b, code
 }
 
+// ReasonDatabaseAway is the reason of every 503 for want of the database, by
+// which a page tells it from the server's other ones.
+const ReasonDatabaseAway = "databaseAway"
+
+// MsgDatabaseAway is what a person or an agent is told then.
+const MsgDatabaseAway = "The server could not reach its database. Try again in a moment."
+
 // FromWaitingMessageToHTTPResponse is a 503 saying message, in the API's
-// error shape.
+// error shape, for a server that waits for its database.
 func FromWaitingMessageToHTTPResponse(message string) []byte {
 	e := httpError{}
 	e.Error.Code = http.StatusServiceUnavailable
 	e.Error.Message = message
+	e.Error.Reason = ReasonDatabaseAway
 	b, _ := json.Marshal(e)
 	return b
 }
 
 // FromErrorToStatus is the status and message the REST API answers err
-// with: 500 and a message that says nothing for an error it does not know.
+// with: 503 while the database cannot be reached, 500 and a message that says
+// nothing for any other error it does not know.
 func FromErrorToStatus(err error) (int, string) {
 	code := http.StatusInternalServerError
 	msg := "internal server error"
@@ -162,6 +178,9 @@ func FromErrorToStatus(err error) (int, string) {
 	} else if errors.As(err, &triggerErr) {
 		code = http.StatusUnprocessableEntity
 		msg = triggerErr.Message
+	} else if errors.Is(err, schedule.ErrInvalid) {
+		code = http.StatusBadRequest
+		msg = err.Error()
 	} else if errors.Is(err, entity.ErrInvalidAssignee) || errors.Is(err, entity.ErrStatsWindow) || errors.Is(err, entity.ErrTitleRequired) ||
 		errors.Is(err, entity.ErrInvalidTaskStatus) || errors.Is(err, entity.ErrPushEndpoint) {
 		code = http.StatusUnprocessableEntity
@@ -169,12 +188,19 @@ func FromErrorToStatus(err error) (int, string) {
 	} else if errors.As(err, &ongoingErr) {
 		code = http.StatusConflict
 		msg = ongoingErr.Sentence(ongoingErr.Name())
-	} else if errors.Is(err, entity.ErrTaskTitleLocked) || errors.Is(err, entity.ErrAnotherTaskOngoing) ||
+	} else if errors.Is(err, entity.ErrTaskTitleLocked) || errors.Is(err, entity.ErrAnotherTaskOngoing) || errors.Is(err, entity.ErrTaskWithPerson) || errors.Is(err, entity.ErrTaskChanged) ||
 		errors.Is(err, entity.ErrTaskNotEditable) || errors.Is(err, entity.ErrSlackNotAuthorized) ||
 		errors.Is(err, entity.ErrSlackChannelTaken) || errors.Is(err, entity.ErrSlackConnectUsed) ||
 		errors.Is(err, entity.ErrSlackConnectOff) || errors.Is(err, entity.ErrTaskScheduled) {
 		code = http.StatusConflict
 		msg = err.Error()
+	} else if errors.Is(err, entity.ErrSlackConnectOtherTeam) {
+		// Without the cause, which is Slack's own.
+		code = http.StatusConflict
+		msg = entity.ErrSlackConnectOtherTeam.Error()
+	} else if errors.Is(err, entity.ErrSlackConnectOtherBot) {
+		code = http.StatusConflict
+		msg = entity.ErrSlackConnectOtherBot.Error()
 	} else if errors.Is(err, entity.ErrSlackConnectExpired) {
 		// Without the cause, which is the token's own.
 		code = http.StatusUnprocessableEntity
@@ -193,6 +219,9 @@ func FromErrorToStatus(err error) (int, string) {
 	} else if err.Error() == "rate limit exceeded" {
 		code = http.StatusTooManyRequests
 		msg = "rate limit exceeded"
+	} else if dberr.Away(err) {
+		code = http.StatusServiceUnavailable
+		msg = MsgDatabaseAway
 	}
 	return code, msg
 }

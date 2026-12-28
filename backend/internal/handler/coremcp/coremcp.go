@@ -34,6 +34,14 @@ import (
 	zlog "github.com/rs/zerolog/log"
 )
 
+// ClosedAccounts is what the server and its consent page ask of the closed
+// accounts.
+type ClosedAccounts interface {
+	mcpevent.Closing
+	oauthconsent.Closed
+	Watch(ctx context.Context, userID int64) <-chan struct{}
+}
+
 type Params struct {
 	Crud crud.Controller
 	// Pano is the Pano the supervisor reads and writes; Crud's when nil.
@@ -76,11 +84,14 @@ type Params struct {
 	TaskListeners *TaskListeners
 	// AddOns are what the add-ons that are on add to the server.
 	AddOns AddOns
+	// Closed are the closed accounts, whose apps are refused; nil, none.
+	Closed ClosedAccounts
 }
 
 type Handler interface{}
 
 type handler struct {
+	closed        oauthconsent.Closed
 	coremcpServer *WorkspaceServer
 	crud          crud.Controller
 	tokenSvc      auth.TokenService
@@ -137,6 +148,7 @@ func New(p Params) (Handler, error) {
 	}
 
 	srv := newServer(p.Crud, p.Deployment.AppURL(), p.PubSub, cmp.Or(p.TaskListeners, NewTaskListeners()), p.AddOns)
+	srv.setClosed(p.Closed)
 	srv.forks = p.ForkMerger
 	srv.launcher = p.Launcher
 	srv.agents = p.Agents
@@ -154,6 +166,7 @@ func New(p Params) (Handler, error) {
 		authn:         p.Authn,
 		authz:         p.Authz,
 		cimd:          cimd,
+		closed:        p.Closed,
 		baseURL:       p.Deployment.AppURL(),
 		deployment:    p.Deployment,
 		addOns:        p.AddOns,
@@ -623,6 +636,11 @@ func (h *handler) oauthAuthorizeHandler() http.Handler {
 				http.Error(w, auth.ErrUnavailable.Error(), http.StatusServiceUnavailable)
 				return
 			}
+			// A grant names an account alone, so one is made on one's own only.
+			if errors.Is(err, auth.ErrAccountNotAllowed) || err == nil && signedIn.Account != "" {
+				http.Error(w, auth.ErrOwnAccountOnly.Error(), http.StatusForbidden)
+				return
+			}
 			if err == nil {
 				who = signedIn
 				personID, accountID = who.PersonID, who.AccountID()
@@ -680,6 +698,10 @@ func (h *handler) oauthAuthorizeHandler() http.Handler {
 				returnURL += "?" + r.URL.RawQuery
 			}
 			http.Redirect(w, r, oauthconsent.LoginURL(h.baseURL, returnURL), http.StatusFound)
+			return
+		}
+
+		if oauthconsent.Refused(w, h.closed, accountID) {
 			return
 		}
 

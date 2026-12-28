@@ -43,14 +43,21 @@ func (h *handler) pushSubscribe(pushCtrl pushctrl.Controller) fiber.Handler {
 		}
 
 		rq.UserID = monoflake.IDFromBase62(signedin.PersonID(c)).Int64()
+		// What an account does is sent to its own person's subscriptions alone,
+		// so one made on another account would never be sent anything.
+		if onAnotherAccount(c) {
+			return refuseOtherAccount(c)
+		}
 
 		ctx, cancel := newContext(c)
 		defer cancel()
 
 		// The subscription is the person's; the workspace must be the account's.
 		if _, err := h.crud.GetWorkspace(ctx, entity.GetWorkspaceRequest{ID: rq.WorkspaceID, UserID: signedin.AccountID(c)}); err != nil {
-			c.Status(http.StatusForbidden)
-			return c.JSON(fiber.Map{"error": "access denied"})
+			if errors.Is(err, entity.ErrNotFound) {
+				err = nil
+			}
+			return notChecked(c, err, "access denied")
 		}
 
 		if err := pushCtrl.SaveSubscription(ctx, entity.SavePushSubscriptionRequest{
@@ -118,8 +125,10 @@ func (h *handler) getPushSubscription(pushCtrl pushctrl.Controller) fiber.Handle
 
 		// Verify user owns this workspace before returning subscription data.
 		if _, err := h.crud.GetWorkspace(ctx, entity.GetWorkspaceRequest{ID: workspaceID, UserID: signedin.AccountID(c)}); err != nil {
-			c.Status(http.StatusForbidden)
-			return c.JSON(fiber.Map{"error": "access denied"})
+			if errors.Is(err, entity.ErrNotFound) {
+				err = nil
+			}
+			return notChecked(c, err, "access denied")
 		}
 
 		subscribed, err := pushCtrl.CheckSubscription(ctx, entity.CheckPushSubscriptionRequest{
@@ -152,8 +161,10 @@ func (h *handler) pushUnsubscribeByWorkspace(pushCtrl pushctrl.Controller) fiber
 
 		// Verify user owns this workspace.
 		if _, err := h.crud.GetWorkspace(ctx, entity.GetWorkspaceRequest{ID: rq.WorkspaceID, UserID: signedin.AccountID(c)}); err != nil {
-			c.Status(http.StatusForbidden)
-			return c.JSON(fiber.Map{"error": "access denied"})
+			if errors.Is(err, entity.ErrNotFound) {
+				err = nil
+			}
+			return notChecked(c, err, "access denied")
 		}
 
 		if err := pushCtrl.DeleteSubscriptionByWorkspace(ctx, entity.DeletePushSubscriptionByWorkspaceRequest{

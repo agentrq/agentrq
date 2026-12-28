@@ -55,9 +55,7 @@ These stay in env vars and are never stored: the database (`AGENTRQ_POSTGRES_*`,
 (`AGENTRQ_AUTH_ROOT_ACCESS_TOKEN`) and the encryption key
 (`AGENTRQ_SECRETS_ENCRYPTION_KEY`, 32 bytes). Replacing the encryption key
 alone leaves the stored settings unreadable, and the server refuses to start:
-[change it with `rekey`](ENCRYPTION_KEY.md). Up to
-v0.28.2 it is named `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY`, which later releases
-still accept: to rename it, keep the same value. The node id is named
+[change it with `rekey`](ENCRYPTION_KEY.md). The node id is named
 `MONOFLAKE_NODE` up to v0.28.2, and that name still works too.
 
 ### 2. Enable PostgreSQL (Recommended)
@@ -641,7 +639,11 @@ orchestrator's termination grace period.
 
 After the delay, live-update and agent event streams are ended, so their
 clients reconnect to another instance at once. Other requests get up to 15
-seconds to finish, and emails already queued are sent, before the process exits.
+seconds to finish, then background work and queued events, such as emails, get
+up to 15 more, before the process exits. Set the platform's stop limit (Docker's
+`stop_grace_period`, ECS's `stopTimeout`, Kubernetes'
+`terminationGracePeriodSeconds`) to at least the drain delay plus 30 seconds: a
+process killed sooner leaves that work undone.
 
 ### A database outage in cluster mode
 
@@ -881,6 +883,8 @@ The server always serves `/api/acp/v1`, the only way acp-gateway connects.
 - pass `Upgrade` and `Connection` for `/api/acp/`.
 - keep its read timeout above 25 seconds, since the server pings an idle socket every 25 seconds.
 - with more than one instance, send a gateway back to the same instance. A dropped connection resumes without loss only on the instance that holds it. On another instance the gateway starts over with a fresh connection, and its agent restarts.
+
+With more than one instance and no cluster mode, rejecting or completing a task, or archiving its workspace, on another instance than its agent's does not interrupt a command already running: the agent's turn ends at its next request.
 
 ## Behind a Load Balancer or Proxy
 

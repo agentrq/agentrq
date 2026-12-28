@@ -76,9 +76,16 @@ func TestCreateTask_Refusals(t *testing.T) {
 	})
 	t.Run("cron without a schedule", func(t *testing.T) {
 		e := newTestController(t)
-		e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
 		_, err := e.controller.CreateTask(context.Background(), entity.CreateTaskRequest{UserID: testUserIDStr, Task: entity.Task{Assignee: "agent", WorkspaceID: 1, Status: "cron"}})
-		wantErrText(t, "CreateTask", err, "cron_schedule is required")
+		wantErrText(t, "CreateTask", err, "cronSchedule is required")
+	})
+	t.Run("a schedule that cannot be read costs no quota", func(t *testing.T) {
+		e := newTestController(t)
+		e.controller.(*controller).limiter = &denyTaskLimiter{}
+		for _, status := range []string{"", "cron", "notstarted"} {
+			_, err := e.controller.CreateTask(context.Background(), entity.CreateTaskRequest{UserID: testUserIDStr, Task: entity.Task{Assignee: "agent", WorkspaceID: 1, Status: status, CronSchedule: "TZ="}})
+			wantErrText(t, "CreateTask", err, "cron schedule must have exactly 5 fields")
+		}
 	})
 }
 
@@ -343,7 +350,7 @@ func TestReplyToTask_Failures(t *testing.T) {
 		reads(e)
 		e.idgen.EXPECT().NextID().Return(int64(101))
 		e.repo.EXPECT().CreateMessage(gomock.Any(), gomock.Any()).Return(nil)
-		e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any()).Return(model.Task{}, errDBDown)
+		e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), base.ResumeIfBlocked).Return(model.Task{}, errDBDown)
 		_, err := e.controller.ReplyToTask(context.Background(), req)
 		wantErrIs(t, "ReplyToTask", err, errDBDown)
 	})

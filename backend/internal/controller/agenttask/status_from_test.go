@@ -20,7 +20,7 @@ import (
 func TestSetStatusOverAChangedTask(t *testing.T) {
 	row := func(status string) model.Task { return model.Task{ID: 101, WorkspaceID: memParent, Status: status} }
 	write := func(e env, from string, err error) *gomock.Call {
-		return e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), "Status").DoAndReturn(func(_ context.Context, m model.Task, _ ...string) (model.Task, error) {
+		return e.repo.EXPECT().UpdateTaskByAgent(gomock.Any(), gomock.Any(), "Status").DoAndReturn(func(_ context.Context, m model.Task, _ ...string) (model.Task, error) {
 			if m.IfStatus != from {
 				t.Errorf("written over %q, want %q", m.IfStatus, from)
 			}

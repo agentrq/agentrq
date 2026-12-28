@@ -315,8 +315,33 @@ func TestTakenRequest(t *testing.T) {
 		}
 	})
 
+	t.Run("a card that says what it asks is only for that request", func(t *testing.T) {
+		for asked, asks := range map[string]string{"acp1:old.aa:s1:c1": "aa", "acp1:old:s1:c1": "aa", "acp1:old.bb:s1:c1": ""} {
+			m := newMoving(t)
+			attachLink(m.ps, "acp1:new")
+			m.says(5, 1, "agent", strings.Replace(lsCard, "acp1:old:s1:c1", asked, 1))
+			if asks != "" {
+				p := lsCall
+				p.RequestID = "acp1:new.other:s1:c1"
+				if id, _ := m.ps.TakenRequest(ctx, "acp1:new", m.turn, "s1:c1", p, noWait); (id == "") != (requestMark(asked) != "") {
+					t.Errorf("%s: another request took %q", asked, id)
+				}
+			}
+			p := lsCall
+			if asks != "" {
+				p.RequestID = "acp1:new." + asks + ":s1:c1"
+			}
+			if id, _ := m.ps.TakenRequest(ctx, "acp1:new", m.turn, "s1:c1", p, noWait); id != asked {
+				t.Errorf("%s: its request took %q", asked, id)
+			}
+		}
+	})
+
 	if got := requestKey("r1"); got != "r1" {
 		t.Errorf("requestKey(r1) = %q", got)
+	}
+	if got := requestMark("r1"); got != "" {
+		t.Errorf("requestMark(r1) = %q", got)
 	}
 }
 
@@ -440,6 +465,8 @@ func TestWrittenSince(t *testing.T) {
 	m.says(4, 3, "human", "")
 	m.msgs[3].Attachments = []entity.Attachment{{ID: "a1", Filename: "x.png", MimeType: "image/png"}}
 	m.says(5, 50, "human", "")
+	m.says(6, 4, "human", "") // a Stop held it as the turn was taken over
+	m.msgs[len(m.msgs)-1].NotDelivered = true
 	got, err := m.ps.WrittenSince(context.Background(), 42, at, at.Add(10*time.Second))
 	if err != nil || len(got) != 2 || got[0].Text != "message 3\n[A2UI action] {\"name\":\"go\"}" || !got[0].At.Equal(at.Add(2*time.Second)) || !strings.Contains(got[1].Text, "name=x.png") {
 		t.Fatalf("WrittenSince = %+v, %v; want messages 3 and 4, oldest first", got, err)
@@ -474,6 +501,21 @@ func TestCloseCutTurn(t *testing.T) {
 		}
 		if !slices.Equal(m.statuses, []string{"7|cancelled", "8|cancelled"}) {
 			t.Fatalf("rows moved %q, want the one waiting and the one running", m.statuses)
+		}
+	})
+
+	// The mark is what stops the turn as it arrives.
+	t.Run("Send now as the turn moves does the same, and takes the mark", func(t *testing.T) {
+		m := newMoving(t)
+		fill(m)
+		if o := m.ps.EndTurn(ctx, 42); !o.Stopped || m.store.running != nil {
+			t.Fatalf("outcome %+v, still marked %v", o, m.store.running)
+		}
+		if got := m.ps.HolderOfTurn(ctx, m.turn); got != agentlink.TurnOver {
+			t.Fatalf("the turn is held by %v, want over", got)
+		}
+		if m.card(t, 5)["status"] != "cancelled" || m.card(t, 2)["turnStartedAt"] != nil {
+			t.Fatalf("card %v, footer %v", m.card(t, 5), m.card(t, 2))
 		}
 	})
 

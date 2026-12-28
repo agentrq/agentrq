@@ -56,7 +56,7 @@ func signedInApp(t *testing.T) (http.Handler, func(*http.Request)) {
 		sqlDB.Close()
 	}
 	token, err := auth.NewTokenService(auth.TokenConfig{APISecret: "acp-test-secret", MCPSecret: "acp-test-secret"}).
-		CreateToken(monoflake.ID(contractUser).String(), "contract@example.com", "Contract", "")
+		CreateToken(monoflake.ID(contractUser).String(), monoflake.ID(contractUser).String(), "contract@example.com", "Contract", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,6 +170,7 @@ func TestOpenAPIContract(t *testing.T) {
 	c.Call(http.MethodPost, "/workspaces/"+ws+"/tasks/"+task+"/a2ui/actions", map[string]any{"messageId": thread.Task.Messages[0].ID, "surfaceId": "s", "name": "go", "sourceComponentId": "go"})
 	c.Call(http.MethodPost, "/workspaces/"+ws+"/tasks/"+task+"/respond", map[string]any{"response": map[string]any{"action": "allow"}})
 	c.Call(http.MethodPost, "/workspaces/"+ws+"/tasks/"+task+"/stop", nil)
+	c.Call(http.MethodPost, "/workspaces/"+ws+"/tasks/"+task+"/end-turn", nil)
 	c.Call(http.MethodPost, "/workspaces/"+ws+"/tasks/"+task+"/handoff", map[string]any{"agent": "codex"})
 	c.Call(http.MethodPost, "/workspaces/"+ws+"/agent/effort", map[string]any{"effort": "high"})
 	c.Call(http.MethodGet, "/workspaces/"+ws+"/tasks/"+task+"/attachments/no-such-file", nil)

@@ -50,6 +50,7 @@ func (c *controller) Stop() {
 
 func (c *controller) readCRUD() {
 	defer c.done.Done()
+	defer c.sub.Done()
 	for msg := range c.sub.Events {
 		if ev, ok := msg.(entity.CRUDEvent); ok {
 			c.offerCRUD(ev)

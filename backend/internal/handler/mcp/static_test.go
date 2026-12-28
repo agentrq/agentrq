@@ -6,6 +6,7 @@ package mcp
 
 import (
 	"context"
+	"database/sql/driver"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -65,7 +66,8 @@ func TestStatic_AGoneWorkspaceIsAChallenge(t *testing.T) {
 		challenge bool
 	}{
 		"gone":           {&accessCrud{}, msgWorkspaceGone, http.StatusUnauthorized, true},
-		"a failed check": {&accessCrud{err: errors.New("database down")}, "forbidden", http.StatusForbidden, false},
+		"a failed check": {&accessCrud{err: errors.New("no such table")}, "internal server error", http.StatusInternalServerError, false},
+		"no database":    {&accessCrud{err: driver.ErrBadConn}, "could not reach its database", http.StatusServiceUnavailable, false},
 	} {
 		mux, _ := streamRouter(t, streamTokens, c.crud)
 		w := serveStatic(mux, "http://localhost/mcp/workspace", mintWorkspaceToken(t, streamWorkspaceID, "access"), initializeBody)
@@ -103,7 +105,7 @@ func TestStatic_Refusals(t *testing.T) {
 		"a token signed by another server": {mint(other.CreateMCPToken(streamUser, streamWorkspaceID, "access")), msgUnauthorized, http.StatusUnauthorized},
 		"a refresh token":                  {mintWorkspaceToken(t, streamWorkspaceID, "refresh"), msgUnauthorized, http.StatusUnauthorized},
 		"an authorization code":            {mint(streamTokens.CreateOAuthCodeToken(streamUser, streamWorkspaceID, "")), msgUnauthorized, http.StatusUnauthorized},
-		"a person's session":               {mint(streamTokens.CreateToken(streamUser, "a@b.com", "A", "")), msgUnauthorized, http.StatusUnauthorized},
+		"a person's session":               {mint(streamTokens.CreateToken(streamUser, streamUser, "a@b.com", "A", "")), msgUnauthorized, http.StatusUnauthorized},
 		"a token with no workspace":        {signed(streamUser, "access"), msgUnauthorized, http.StatusUnauthorized},
 		"a token with no user":             {signed("", streamWorkspaceID, "access"), msgUnauthorized, http.StatusUnauthorized},
 		"a supervisor token":               {mint(streamTokens.CreateSupervisorToken(streamUser, auth.SupervisorResource, "access")), msgUseSupervisor, http.StatusForbidden},

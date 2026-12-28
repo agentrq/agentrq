@@ -33,6 +33,15 @@ import (
 )
 
 type (
+	// Turns are the agents' turns a person's change can end. Whether an agent
+	// closed a task of its own, and so keeps its turn, is for them to tell.
+	Turns interface {
+		// EndTurn is the person's Stop for a task they completed or rejected.
+		EndTurn(ctx context.Context, workspaceID int64, userID string, taskID int64)
+		// EndWorkspaceTurns is EndTurn for every task of an archived workspace.
+		EndWorkspaceTurns(ctx context.Context, workspaceID int64, userID string)
+	}
+
 	Params struct {
 		IDGen      idgen.Service
 		Repository base.Repository
@@ -88,6 +97,9 @@ type (
 		// GitSyncDelay is how long a queued push waits for more changes to
 		// join it; 0 is 3 seconds.
 		GitSyncDelay time.Duration
+		// Closed is whether an account is closed: nothing of it is pushed
+		// until it is open. nil closes nobody.
+		Closed func(userID int64) bool
 		// MemoryPeers is the workspaces whose memory a workspace's agent
 		// reads, such as its team workspace's members'. Nil pushes only the
 		// workspace's own. MemoryPeersBy names the add-on that gives them:
@@ -121,6 +133,9 @@ type (
 		// AccountIDs reads an account id kept outside the database, root's
 		// former one included. Nil knows of no former id.
 		AccountIDs AccountIDs
+		// Turns ends agents' turns on what a person takes from them; nil for
+		// none.
+		Turns Turns
 		// SlackLinks ends the tokens of the Slack links a deletion takes;
 		// nil ends none.
 		SlackLinks slacklinks.Controller
@@ -141,6 +156,7 @@ type (
 		Efforts(ctx context.Context, ids []int64) (map[int64]string, error)
 		RegisterMode(ctx context.Context, name string) int64
 		Modes(ctx context.Context, ids []int64) (map[int64]string, error)
+		AgentID(name string) int64
 	}
 
 	Controller interface {
@@ -175,6 +191,10 @@ type (
 	}
 
 	controller struct {
+		turns Turns // see Params.Turns
+		// started is when this server did: what it heard of agents begins then.
+		started time.Time
+
 		shown      *shownFiles
 		idgen      idgen.Service
 		repository base.Repository
@@ -204,7 +224,9 @@ type (
 		otherKey      string
 		taskAgents    TaskAgentNames
 
-		gitSync        gitsync.Service
+		gitSync gitsync.Service
+		// workers are those StartAccountDeletions and StartGitSync started.
+		workers        sync.WaitGroup
 		queue          fq.FileQueue
 		gitSyncStarted atomic.Bool
 		gitSyncOnJoin  bool
@@ -213,14 +235,18 @@ type (
 		gitSyncJoined  sync.Map
 		gitSyncNotify  chan struct{}
 		gitSyncPending sync.Map
-		gitSyncDelay   time.Duration
-		gitBreakerMu   sync.Mutex
-		gitBreakers    map[string]gitBreaker
-		memoryPeers    MemoryPeers
-		memoryPeersBy  string
-		gitLegacyBy    string
-		gitSyncAddOns  []*GitSyncAddOn
-		addOns         AddOns
+		closed         func(userID int64) bool
+		// gitSyncHeld are the pushes this process has put by until their
+		// account is open.
+		gitSyncHeld   sync.Map
+		gitSyncDelay  time.Duration
+		gitBreakerMu  sync.Mutex
+		gitBreakers   map[string]gitBreaker
+		memoryPeers   MemoryPeers
+		memoryPeersBy string
+		gitLegacyBy   string
+		gitSyncAddOns []*GitSyncAddOn
+		addOns        AddOns
 
 		accountDeleted func(userID int64)
 		accountIDs     AccountIDs
@@ -256,6 +282,7 @@ func New(p Params) Controller {
 	}
 	return &controller{
 		shown:      newShownFiles(),
+		started:    time.Now(),
 		idgen:      p.IDGen,
 		repository: p.Repository,
 		storage:    p.Storage,
@@ -276,9 +303,11 @@ func New(p Params) Controller {
 		tokenKey:         p.TokenKey,
 		otherKey:         p.TokenOtherKey,
 		taskAgents:       p.TaskAgents,
+		turns:            p.Turns,
 		gitSync:          p.GitSync,
 		queue:            p.Queue,
 		gitSyncOnJoin:    p.GitSyncRetryOnJoin,
+		closed:           p.Closed,
 		gitSyncNotify:    make(chan struct{}, 1),
 		gitSyncDelay:     cmp.Or(p.GitSyncDelay, gitSyncDelay),
 		memoryPeers:      p.MemoryPeers,
@@ -386,6 +415,9 @@ type TaskController interface {
 	// on is left out.
 	MessageWriters(ctx context.Context, msgs []model.Message) (map[int64]entity.TaskAgent, error)
 	RespondToTask(ctx context.Context, req entity.RespondToTaskRequest) (*entity.RespondToTaskResponse, error)
+	// SendHeldMessage has a message a Stop left undelivered wait for the
+	// agent again, reopening its task as a reply does.
+	SendHeldMessage(ctx context.Context, req entity.SendHeldMessageRequest) (*entity.SendHeldMessageResponse, error)
 	ForkTask(ctx context.Context, req entity.ForkTaskRequest) (*entity.ForkTaskResponse, error)
 	UpdateTaskStatus(ctx context.Context, req entity.UpdateTaskStatusRequest) (*entity.UpdateTaskStatusResponse, error)
 	UpdateTaskOrder(ctx context.Context, req entity.UpdateTaskOrderRequest) (*entity.UpdateTaskOrderResponse, error)

@@ -5,6 +5,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net"
@@ -46,6 +47,7 @@ import (
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/authz"
+	"github.com/agentrq/agentrq/backend/internal/service/dberr"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	"github.com/agentrq/agentrq/backend/internal/service/hosts"
 	"github.com/agentrq/agentrq/backend/internal/service/license"
@@ -125,6 +127,11 @@ type (
 		AddOnRoutes []AddOnRoutes
 		// AddOnAdminRoutes are those for their admin pages.
 		AddOnAdminRoutes []AddOnRoutes
+		// AddOnPublicRoutes are those that need no sign-in.
+		AddOnPublicRoutes []AddOnRoutes
+		// Closed are the closed accounts; nil, without an add-on that closes
+		// any.
+		Closed ClosedAccounts
 		// AppConfig is the stored config, for the admin pages; nil, they have
 		// no config page.
 		AppConfig appconfig.Controller
@@ -151,6 +158,7 @@ type (
 	// share.
 	agentLauncher interface {
 		Launch(ctx context.Context, rq agentlaunch.Request) (*entity.CreateSessionResponse, error)
+		Restart(ctx context.Context, rq agentlaunch.RestartRequest) (*entity.CreateSessionResponse, error)
 		SetClaudeOption(ctx context.Context, rq agentlaunch.ClaudeOptionRequest) (*entity.SessionView, error)
 		SignInWays(ctx context.Context, rq agentlaunch.SignInWaysRequest) (*entity.AgentSignIn, error)
 		SaveAgentKey(ctx context.Context, rq agentlaunch.SaveAgentKeyRequest) (*entity.AgentSignIn, error)
@@ -172,6 +180,7 @@ type (
 		addOnSignInOff   bool
 		noProviders      bool
 		authz            *authz.Checker
+		closed           ClosedAccounts
 		addOnRoutes      map[string]bool // "GET /api/v1/..." of the add-ons' own
 		mcpManager       mcpManager
 		clusterStatus    clusterstatus.Controller
@@ -218,12 +227,15 @@ const (
 	// every API call the app makes.
 	_accessCookie  = "at"
 	_refreshCookie = "rt"
+	// _deviceCookie keeps the account a browser works on, for renewals.
+	_deviceCookie = "dev"
 
 	_accessTokenTTL = 24 * time.Hour
 
 	_headerContentType = fiber.HeaderContentType
 	_mimeJSON          = fiber.MIMEApplicationJSON
 	_mimeEventStream   = "text/event-stream"
+	_routeNameAuthUser = "auth_user:read"
 )
 
 var _invalidPayload = []byte(`{"error":{"message":"invalid request payload","code":400}}`)
@@ -237,6 +249,7 @@ func New(p Params) (Handler, error) {
 		addOnSignInOff:   p.AddOnSignInOff,
 		noProviders:      p.NoProviders,
 		authz:            p.Authz,
+		closed:           p.Closed,
 		mcpManager:       liveMCPManager{p.MCPManager},
 		clusterStatus:    p.ClusterStatus,
 		machineRegistry:  p.MachineRegistry,
@@ -274,6 +287,7 @@ func New(p Params) (Handler, error) {
 		return nil, err
 	}
 
+	h.router.Use(tryAgainSoon)
 	h.registerPublicAuthRoutes()
 	// Enrolment cannot be authenticated: a daemon enrolling for the first time
 	// has only its code. Registered here, before the middleware below, because
@@ -286,9 +300,13 @@ func New(p Params) (Handler, error) {
 		h.registerPublicFileRoutes(p.Root)
 		h.registerAdminRoutes(p.Root, p.AddOnAdminRoutes...)
 	}
+	h.registerAddOnPublicRoutes(p.AddOnPublicRoutes)
 
 	// Protected routes
 	h.router.Use(h.authMiddleware())
+	if h.closed != nil {
+		h.router.Use(h.closedMiddleware())
+	}
 	if h.authz != nil {
 		h.router.Use(h.authzMiddleware())
 	}
@@ -383,7 +401,7 @@ func (h *handler) registerPublicAuthRoutes() {
 
 func (h *handler) registerProtectedAuthRoutes() {
 	r := h.router.Group("/auth")
-	r.Get("/user", h.getAuthenticatedUser()).Name("auth_user:read")
+	r.Get("/user", h.getAuthenticatedUser()).Name(_routeNameAuthUser)
 }
 
 // refreshCookiePath scopes the refresh cookie to the route that reads it.
@@ -533,13 +551,38 @@ func (h *handler) refreshToken(c fiber.Ctx) string {
 	return auth.OwnCookie(cookieValues(c, _refreshCookie), func(token string) (*auth.Claims, error) { return h.tokenSvc.ValidateRefreshToken(token) })
 }
 
+// chosenAccount is the account this browser keeps personID working on, their
+// own with none.
+func (h *handler) chosenAccount(c fiber.Ctx, personID string) string {
+	for _, token := range cookieValues(c, _deviceCookie) {
+		// The first this server signed: a parent domain's comes first.
+		kept, err := h.tokenSvc.ValidateDeviceToken(token)
+		if err != nil {
+			continue
+		}
+		for _, d := range kept {
+			if d.Person == personID {
+				return cmp.Or(d.Account, personID)
+			}
+		}
+		break
+	}
+	return personID
+}
+
 // refreshSession answers the web app's refresh of its session.
 func (h *handler) refreshSession() fiber.Handler {
 	return func(c fiber.Ctx) error {
 		c.Set(_headerContentType, _mimeJSON)
-		switch err := h.renewSession(c); {
+		person, account, err := h.renew(c)
+		switch {
+		case errors.Is(err, auth.ErrAccountNotAllowed):
+			// Kept as they are: a renewal never turns to another account.
+			return refuseAccount(c, http.StatusForbidden, err)
 		case errors.Is(err, addon.ErrNotSignedIn):
 			return c.Status(http.StatusUnauthorized).JSON(fiber.Map{"error": "session expired"})
+		case dberr.Away(err):
+			return notChecked(c, err, "")
 		case errors.Is(err, auth.ErrUnavailable):
 			zlog.Error().Err(err).Msg("the add-on that signs people in did not answer")
 			return c.Status(http.StatusServiceUnavailable).JSON(fiber.Map{"error": auth.ErrUnavailable.Error()})
@@ -547,7 +590,11 @@ func (h *handler) refreshSession() fiber.Handler {
 			zlog.Error().Err(err).Msg("Failed to refresh session")
 			return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"error": "could not refresh session"})
 		}
-		return c.JSON(fiber.Map{"status": "ok"})
+		out := fiber.Map{"status": "ok"}
+		if account != person {
+			out["accountId"] = account
+		}
+		return c.JSON(out)
 	}
 }
 
@@ -557,6 +604,12 @@ func (h *handler) refreshSession() fiber.Handler {
 // Both cookies are reissued, so a session in regular use never reaches the idle
 // limit while one that is genuinely abandoned still expires.
 func (h *handler) renewSession(c fiber.Ctx) error {
+	_, _, err := h.renew(c)
+	return err
+}
+
+// renew is renewSession, answering who was renewed and on which account.
+func (h *handler) renew(c fiber.Ctx) (string, string, error) {
 	claims, err := h.tokenSvc.ValidateRefreshToken(h.refreshToken(c))
 	if err != nil || claims == nil {
 		// Missing or expired is the ordinary end of a session, not a fault.
@@ -565,7 +618,7 @@ func (h *handler) renewSession(c fiber.Ctx) error {
 		if !h.anotherSitesForm(c) {
 			h.clearSession(c)
 		}
-		return addon.ErrNotSignedIn
+		return "", "", addon.ErrNotSignedIn
 	}
 
 	ctx, cancel := newContext(c)
@@ -576,41 +629,53 @@ func (h *handler) renewSession(c fiber.Ctx) error {
 		// With the add-on that signs people in not running, nobody but root can
 		// be read, so the session is not over: it holds again once that runs.
 		if h.addOnSignInOff {
-			return auth.ErrUnavailable
+			return "", "", auth.ErrUnavailable
 		}
 		// A token that outlived the account it names.
 		h.clearSession(c)
-		return addon.ErrNotSignedIn
+		return "", "", addon.ErrNotSignedIn
 	}
 	// A database that could not answer has not ended the session.
 	if err != nil {
-		return err
+		return "", "", err
 	}
 	// Closed root sign-in is closed to a session from before it, too.
 	if h.rootToken == "" && rootaccount.IsEmail(user.Email) {
 		h.clearSession(c)
-		return addon.ErrNotSignedIn
+		return "", "", addon.ErrNotSignedIn
 	}
 
-	// Renewal names the person alone.
 	personID := monoflake.ID(user.ID).String()
+	who := auth.Identity{PersonID: personID, Email: user.Email, Name: user.Name, Picture: user.Picture}
+	// The account the browser works on is kept, and asked about again.
+	account := h.chosenAccount(c, personID)
+	if account != personID {
+		_, err := h.crud.FindUserByID(ctx, monoflake.IDFromBase62(account).Int64())
+		if errors.Is(err, entity.ErrNotFound) {
+			return "", "", auth.ErrAccountNotAllowed
+		}
+		if err != nil {
+			return "", "", err
+		}
+		who.Account = account
+	}
 	// A session is not renewed for a person kept out. Only a clear refusal ends
 	// it: an add-on that fails to answer leaves the cookies for another try.
-	err = auth.AuthenticatorOr(h.authn, h.tokenSvc).Recheck(ctx, auth.Identity{PersonID: personID, Email: user.Email, Name: user.Name, Picture: user.Picture})
+	err = auth.AuthenticatorOr(h.authn, h.tokenSvc).Recheck(ctx, who)
 	if errors.Is(err, addon.ErrNotSignedIn) {
 		h.clearSession(c)
-		return addon.ErrNotSignedIn
+		return "", "", addon.ErrNotSignedIn
 	}
 	if err != nil {
-		return err
+		return "", "", err
 	}
-	accessToken, err := h.tokenSvc.CreateToken(personID, user.Email, user.Name, user.Picture)
+	accessToken, err := h.tokenSvc.CreateToken(personID, account, user.Email, user.Name, user.Picture)
 	if err != nil {
-		return err
+		return "", "", err
 	}
 
 	h.issueSession(c, accessToken, personID)
-	return nil
+	return personID, account, nil
 }
 
 func (h *handler) logout() fiber.Handler {
@@ -692,6 +757,10 @@ func (h *handler) getAuthenticatedUser() fiber.Handler {
 			// A link at any of them is to this server, the app's own page.
 			"appOrigins": h.appOrigins(),
 		}
+		// The account worked on, only when it is not the person's own.
+		if accountID := signedin.AccountID(c); accountID != userID {
+			out["accountId"] = accountID
+		}
 		// Root has one id on every server, and one browser may be used with
 		// several: only the id it had before names its cache.
 		if id := monoflake.IDFromBase62(userID).Int64(); id == rootaccount.ID {
@@ -700,6 +769,11 @@ func (h *handler) getAuthenticatedUser() fiber.Handler {
 				name = ""
 			}
 			out["cacheKey"] = name
+		}
+		if h.closed != nil {
+			if no := h.closed.Notice(accountWorkedOn(c)); no != nil {
+				out["closed"] = mapper.FromAccountClosedEntityToView(*no)
+			}
 		}
 		if r := h.accountRegion(); r != nil {
 			out["region"] = r
@@ -727,13 +801,23 @@ func (h *handler) authMiddleware() fiber.Handler {
 		if errors.Is(err, auth.ErrOtherRegion) {
 			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": err.Error()})
 		}
+		if dberr.Away(err) {
+			return notChecked(c, err, "")
+		}
 		if errors.Is(err, auth.ErrUnavailable) {
 			// Not a 401, which the web app takes for signed out.
 			zlog.Error().Err(err).Msg("the add-on that signs people in did not answer")
 			return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"error": auth.ErrUnavailable.Error()})
 		}
+		if errors.Is(err, auth.ErrAccountNotAllowed) {
+			return refuseAccount(c, fiber.StatusForbidden, err)
+		}
 		if err != nil {
 			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "unauthorized"})
+		}
+		if !pageMayAsk(c, who) {
+			c.Set(auth.PageAccountHeader, who.AccountID())
+			return refuseAccount(c, fiber.StatusConflict, auth.ErrPageAccount)
 		}
 
 		// A picture saved at a bucket that is private now reads at the server.
@@ -747,6 +831,41 @@ func (h *handler) authMiddleware() fiber.Handler {
 		c.SetContext(audit.ContextWithClient(c.Context(), auditClient(c)))
 		return c.Next()
 	}
+}
+
+// refuseAccount answers a refusal about the account, which its header marks
+// apart from every other answer of the status.
+func refuseAccount(c fiber.Ctx, status int, err error) error {
+	c.Set(auth.RefusalHeader, err.Error())
+	return c.Status(status).JSON(fiber.Map{"error": err.Error()})
+}
+
+// refuseOtherAccount answers a request for a credential made while working on
+// another account.
+func refuseOtherAccount(c fiber.Ctx) error {
+	return refuseAccount(c, fiber.StatusForbidden, auth.ErrOwnAccountOnly)
+}
+
+// pageMayAsk keeps a page loaded for one account out of another's: a session on
+// another account answers only a request that names it, and no session answers
+// one that names another. /auth/user says which account the session is on, and
+// a file opened by its address names none.
+func pageMayAsk(c fiber.Ctx, who auth.Identity) bool {
+	var route string
+	if e := c.Endpoint(); e != nil {
+		route = e.Name
+	}
+	if route == _routeNameAuthUser {
+		return true
+	}
+	named := c.Get(auth.PageAccountHeader)
+	if named == "" && c.Method() == fiber.MethodGet {
+		named = c.Query(auth.PageAccountParam)
+		if named == "" && (strings.HasSuffix(route, "_file:read") || strings.HasSuffix(route, "_attachment:read")) {
+			return true
+		}
+	}
+	return who.ShowsAccount(named)
 }
 
 func (h *handler) authConfig() fiber.Handler {
@@ -835,7 +954,7 @@ func (h *handler) rootLogin() fiber.Handler {
 
 		userID := monoflake.ID(dbUser.User.ID).String()
 
-		tokenString, err := h.tokenSvc.CreateToken(userID, rootaccount.Email, "Root Administrator", "")
+		tokenString, err := h.tokenSvc.CreateToken(userID, userID, rootaccount.Email, "Root Administrator", "")
 		if err != nil {
 			signInFailed(c, _methodRoot, "", "token_sign_failed")
 			zlog.Error().Err(err).Msg("Failed to sign root token")
@@ -959,7 +1078,7 @@ func (h *handler) setAgentModel() fiber.Handler {
 		ctx, cancel := newContext(c)
 		defer cancel()
 		if ok, err := h.crud.CheckWorkspaceAccess(ctx, workspaceID, userID); err != nil || !ok {
-			return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "forbidden"})
+			return notChecked(c, err, "forbidden")
 		}
 
 		srv := h.mcpManager.Get(workspaceID, userID)
@@ -1044,7 +1163,7 @@ func (h *handler) setAgentMode() fiber.Handler {
 		ctx, cancel := newContext(c)
 		defer cancel()
 		if ok, err := h.crud.CheckWorkspaceAccess(ctx, workspaceID, userID); err != nil || !ok {
-			return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "forbidden"})
+			return notChecked(c, err, "forbidden")
 		}
 
 		srv := h.mcpManager.Get(workspaceID, userID)
@@ -1093,7 +1212,7 @@ func (h *handler) setAgentEffort() fiber.Handler {
 		ctx, cancel := newContext(c)
 		defer cancel()
 		if ok, err := h.crud.CheckWorkspaceAccess(ctx, workspaceID, userID); err != nil || !ok {
-			return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "forbidden"})
+			return notChecked(c, err, "forbidden")
 		}
 
 		srv := h.mcpManager.Get(workspaceID, userID)
@@ -1158,7 +1277,7 @@ func (h *handler) createWorkspace() fiber.Handler {
 		rs.Workspace.AgentCommands = agentCommandsEntity(h.mcpManager.AgentCommands(rs.Workspace.ID))
 		rs.Workspace.AgentClient = agentClientEntity(h.mcpManager.AgentClient(rs.Workspace.ID))
 		rs.Workspace.Agents = agentClientEntities(h.mcpManager.Agents(rs.Workspace.ID))
-		h.enrichWorkspaceSlack(ctx, &rs.Workspace, signedin.AccountID(c))
+		h.enrichWorkspaceSlack(ctx, &rs.Workspace, signedin.PersonID(c), signedin.AccountID(c))
 
 		c.Status(http.StatusCreated)
 		return c.Send(mapper.FromCreateWorkspaceResponseEntityToHTTPResponse(rs, h.mcpURL()))
@@ -1192,7 +1311,7 @@ func (h *handler) getWorkspace() fiber.Handler {
 		rs.Workspace.AgentCommands = agentCommandsEntity(h.mcpManager.AgentCommands(rs.Workspace.ID))
 		rs.Workspace.AgentClient = agentClientEntity(h.mcpManager.AgentClient(rs.Workspace.ID))
 		rs.Workspace.Agents = agentClientEntities(h.mcpManager.Agents(rs.Workspace.ID))
-		h.enrichWorkspaceSlack(ctx, &rs.Workspace, signedin.AccountID(c))
+		h.enrichWorkspaceSlack(ctx, &rs.Workspace, signedin.PersonID(c), signedin.AccountID(c))
 
 		c.Status(http.StatusOK)
 		return c.Send(mapper.FromGetWorkspaceResponseEntityToHTTPResponse(rs, h.mcpURL()))
@@ -1249,7 +1368,7 @@ func (h *handler) listWorkspaces() fiber.Handler {
 			rs.Workspaces[i].AgentCommands = agentCommandsEntity(h.mcpManager.AgentCommands(rs.Workspaces[i].ID))
 			rs.Workspaces[i].AgentClient = agentClientEntity(h.mcpManager.AgentClient(rs.Workspaces[i].ID))
 			rs.Workspaces[i].Agents = agentClientEntities(h.mcpManager.Agents(rs.Workspaces[i].ID))
-			h.enrichWorkspaceSlack(ctx, &rs.Workspaces[i], signedin.AccountID(c))
+			h.enrichWorkspaceSlack(ctx, &rs.Workspaces[i], signedin.PersonID(c), signedin.AccountID(c))
 		}
 
 		c.Status(http.StatusOK)
@@ -1360,7 +1479,7 @@ func (h *handler) forkWorkspace() fiber.Handler {
 			c.Status(status)
 			return c.Send(e)
 		}
-		h.enrichWorkspaceSlack(ctx, &rs.Workspace, signedin.AccountID(c))
+		h.enrichWorkspaceSlack(ctx, &rs.Workspace, signedin.PersonID(c), signedin.AccountID(c))
 		c.Status(http.StatusCreated)
 		return c.Send(mapper.FromForkWorkspaceResponseEntityToHTTPResponse(rs, h.mcpURL()))
 	}
@@ -1458,7 +1577,7 @@ func (h *handler) updateWorkspace() fiber.Handler {
 		rs.Workspace.AgentCommands = agentCommandsEntity(h.mcpManager.AgentCommands(rq.Workspace.ID))
 		rs.Workspace.AgentClient = agentClientEntity(h.mcpManager.AgentClient(rq.Workspace.ID))
 		rs.Workspace.Agents = agentClientEntities(h.mcpManager.Agents(rq.Workspace.ID))
-		h.enrichWorkspaceSlack(ctx, &rs.Workspace, signedin.AccountID(c))
+		h.enrichWorkspaceSlack(ctx, &rs.Workspace, signedin.PersonID(c), signedin.AccountID(c))
 
 		c.Status(http.StatusOK)
 		return c.Send(mapper.FromUpdateWorkspaceResponseEntityToHTTPResponse(&rs.Workspace, h.mcpURL()))
@@ -1490,6 +1609,11 @@ func (h *handler) getWorkspaceToken() fiber.Handler {
 			e, status := mapper.FromErrorToHTTPResponse(err)
 			c.Status(status)
 			return c.Send(e)
+		}
+
+		// A token names the account alone.
+		if userID != signedin.PersonID(c) {
+			return refuseOtherAccount(c)
 		}
 
 		token, err := h.tokenSvc.CreateMCPToken(userID, workspaceID, "access")
@@ -1718,6 +1842,9 @@ func (h *handler) deleteWorkspacePreset() fiber.Handler {
 
 func (h *handler) setWorkspaceSlackChannel() fiber.Handler {
 	return func(c fiber.Ctx) error {
+		if onAnotherAccount(c) {
+			return refuseOtherAccount(c)
+		}
 		workspaceID := monoflake.IDFromBase62(c.Params("id")).Int64()
 		if workspaceID == 0 {
 			c.Status(http.StatusUnprocessableEntity)
@@ -1772,6 +1899,11 @@ func (h *handler) connectWorkspaceSlack() fiber.Handler {
 			return c.Status(http.StatusUnprocessableEntity).Send(_invalidPayload)
 		}
 		rq.UserID = signedin.AccountID(c)
+		// Whoever holds the Slack keeps a say in the workspace after their
+		// membership.
+		if onAnotherAccount(c) {
+			return refuseOtherAccount(c)
+		}
 		if h.slackCtrl == nil {
 			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "Slack integration is not enabled"})
 		}
@@ -1819,12 +1951,16 @@ func (h *handler) removeWorkspaceSlackChannel() fiber.Handler {
 
 // enrichWorkspaceSlack adds what the workspace's Slack tab shows, with the link
 // userID connects it with.
-func (h *handler) enrichWorkspaceSlack(ctx context.Context, ws *entity.Workspace, userID string) {
+func (h *handler) enrichWorkspaceSlack(ctx context.Context, ws *entity.Workspace, personID, userID string) {
 	if h.slackCtrl == nil || ws == nil {
 		return
 	}
 	cfg, err := h.slackCtrl.GetWorkspaceSlackConfig(ctx, ws.ID, userID)
 	if err == nil && cfg != nil {
+		// No link to connect with while working on another account.
+		if personID != userID {
+			cfg.AuthURL = ""
+		}
 		ws.Slack = cfg
 	}
 }
@@ -1930,4 +2066,19 @@ func agentClientEntities(cs []agentlink.AgentState) []entity.AgentClient {
 		out[i].Commands = agentCommandsEntity(cs[i].Commands)
 	}
 	return out
+}
+
+// onAnotherAccount reports a session working on an account that is not the
+// person's own. Nothing that keeps working after they leave is made there: a
+// credential of the account alone, or a way out of it that they choose.
+func onAnotherAccount(c fiber.Ctx) bool {
+	return signedin.AccountID(c) != signedin.PersonID(c)
+}
+
+// ownLink is url, a link to connect something with, on one's own account only.
+func (h *handler) ownLink(c fiber.Ctx, url string) string {
+	if onAnotherAccount(c) {
+		return ""
+	}
+	return url
 }

@@ -277,8 +277,9 @@ func init() {
   which is no one account's. An add-on that was not linked when some were
   made reads those from the server's tables when it starts.
   `AgentStarting` follows the session of an agent about to be started on a
-  machine, before the machine is asked. An agent started again after it
-  ended runs none, and neither does an agent's sign-in; one waiting to start
+  machine, before the machine is asked. An agent that is restarted, or
+  started again after it ended, runs none, since it has its place already,
+  and neither does an agent's sign-in; one waiting to start
   again keeps its session with `restart_at` set, so a hook that counts agents
   counts it too.
   A hook holds its change's transaction open, on SQLite with the database's
@@ -398,6 +399,47 @@ func init() {
   - `h.SendFile(c, file)` answers a file as a task's attachment is answered:
     a type a page could run is downloaded, and what is shown inline is
     sandboxed.
+
+### Requests from outside
+
+A route that takes a request from outside, with no one signed in, goes in
+`Parts.PublicRoutes`, on a router at `/api/v1/public/addons/<name>`:
+
+```go
+PublicRoutes: func(r fiber.Router) { // under /api/v1/public/addons/notes
+	r.Post("/events", func(c fiber.Ctx) error {
+		body := c.BodyRaw()
+		if !signed(c.Get("X-Signature"), body) {
+			return c.SendStatus(fiber.StatusUnauthorized)
+		}
+		return take(h, c, body)
+	})
+},
+```
+
+- **Anybody can call it.** Check the sender's proof, such as a signature over
+  `c.BodyRaw()`, before the route does anything, and expect a request twice.
+- Nothing of a session reaches it: cookies are removed, `h.PersonID(c)` and
+  `h.AccountID(c)` are empty, and no scope or name is asked of the route. An `Authorization` that holds
+  `Bearer …`, or a value with no scheme, alone or in a list, is removed,
+  whatever it says: a sender proves itself in a header of its own, or under
+  another scheme.
+- Its answer starts no session: any `Set-Cookie` is removed.
+- A body over 1 MiB is refused with 413, and one with a `Content-Encoding`
+  with 415. A sender has 30 s to send the body (408). The server's rate limits
+  count the request as any other, and a server with a locked license refuses it.
+- A panic is answered with 500, and only its type is logged, as its text may
+  quote the request. Go's own errors, such as an index out of range, are kept.
+  An error the route returns is answered and logged as written: keep the
+  request out of it.
+- `h.Audit(c, action)` names an outside service, and no user, and so does an
+  audit line written from `c.Context()`.
+- With the add-on off, its paths are not found (404).
+- In cluster mode any instance may answer, whichever account the request is
+  about: keep nothing in memory that only one instance would know, and make a
+  task with `CreateTask`, not `PostTask`, which offers it to the agent from the
+  instance it runs on. A signed-in route under `/public` stops the start.
+- Describe it in the add-on's `openapi.yaml` with `security: []`.
 
 ### The config page
 
@@ -701,6 +743,53 @@ A fork is asked about as itself; what it reads from the workspace it forked
 from (memory, skills, files) is not asked about that workspace. A website
 shared into a fork is filed under that workspace, so sharing it, and the later
 questions, ask about both.
+
+### Closing an account
+
+An add-on with `Parts.ClosedAccounts` says which accounts are closed. One
+add-on may.
+
+```go
+ClosedAccounts: &addon.ClosedAccounts{
+	List:    closedAccountIDs,                       // the accounts closed now
+	Pages:   []string{"/billing"},                   // what such a person can use
+	Message: "This account is closed. Open Billing.", // what every refusal says
+	Open:    []string{"billing:read"},               // the routes those pages call
+},
+```
+
+A closed account's person can sign in and out, read their account settings, use
+the pages `Pages` names, export their data and delete their account. Admins and
+root are never closed.
+
+- **REST**: every other signed-in route, a new one included, answers 403 with
+  `{"error":{"code":403,"message":…,"page":…,"reason":"account_closed"}}` and
+  the header `X-AgentRQ-Account-State: closed`. `/auth/user` adds
+  `"closed":{"message":…,"pages":[…]}`, and the web app goes to the first page.
+- **Agents and apps**: a tool call answers the message as a tool error, and so
+  does any other request but the few an MCP client needs to stay connected. No
+  app can be allowed in. A permission an agent is waiting for is neither given
+  nor refused: the time it may wait starts anew once the account is open.
+- **What runs by itself stops**: the live events, the terminal, the Chrome
+  extension, schedules, events, workflows, hooks and Slack. All of it starts
+  again once the account is open. A one-time schedule that fell due meanwhile
+  runs if that was less than a day before. A repeating one makes one run in all
+  for those it missed, unless its next run is an hour away or less. A push of
+  Git Sync waits, and is made then. What a
+  Slack channel would have been told meanwhile is posted then, a message a
+  second and at most the first 500, unless the server restarted in between.
+  That an agent has a question in its terminal is not kept: it is of its
+  moment.
+
+The server holds the list in memory and reads it every 30 seconds, giving
+`List` 2 seconds. One call of `List` runs at a time, so it has to return when
+its context ends: until it does, no other is made. Call `Host.ClosedAccountsChanged` after opening an account:
+every instance then reads the list within seconds. While `List` fails or does
+not answer, the last list holds for 5 minutes, and then nobody is closed: an
+account is never closed by a failure. A list holds from when it was asked for.
+
+`Pages` are paths of the web app, without a query. A route `Open` names is open
+to closed accounts, so name only what the pages need.
 
 ## Testing one
 

@@ -531,6 +531,9 @@ type (
 		// to have it. Positive, so that the rows of an older server, which
 		// does not know the column, wait for nobody.
 		WaitsForAgent bool `gorm:"not null;default:false"`
+		// NotDelivered is set on a message that waited for the agent when the
+		// person pressed Stop, until they send it or the agent reads it.
+		NotDelivered bool `gorm:"not null;default:false"`
 	}
 
 	// Telemetry record for user and workspace actions
@@ -785,6 +788,11 @@ type (
 		// Asking is the agent's question waiting on its terminal for a person,
 		// as its daemon last said.
 		Asking bool `gorm:"default:false"`
+		// QuietSince is since when the daemon's heartbeat has said the turn on
+		// screen shows no sign of life; nil while it does.
+		QuietSince *time.Time
+		// HeardAt is when a heartbeat last said anything of this session.
+		HeardAt *time.Time
 		// What the daemon's heartbeat last said of the terminal: when it last
 		// printed, and whether a usage-limit notice is on it, until when.
 		LastOutputAt  *time.Time
@@ -807,7 +815,8 @@ type (
 		// again. Its row is kept as away, which an older release deletes.
 		RestartAt *time.Time
 		// RestartClaim and RestartUntil are the claim of whoever is starting it,
-		// so that several instances start it once.
+		// so that several instances start it once. With no RestartAt they mark
+		// a live session a person or a supervisor is restarting.
 		RestartClaim string `gorm:"type:varchar(32)"`
 		RestartUntil *time.Time
 	}
@@ -819,6 +828,9 @@ type (
 		LastOutputAt  time.Time
 		UsageLimited  bool
 		UsageResetsAt *time.Time
+		Quiet         bool
+		At            time.Time // when the server heard it
+		Anew          bool      // a quiet turn is counted from At
 	}
 
 	// User represents a human user
@@ -880,6 +892,9 @@ type (
 		WorkspaceID    int64  `gorm:"index"`
 		SlackChannelID string `gorm:"type:varchar(32)"`
 		ThreadTS       string `gorm:"type:varchar(32)"` // Slack message ts that anchors the thread
+		// FilesNoticeSent is that the thread was told, once, that files need
+		// Slack connected again.
+		FilesNoticeSent bool `gorm:"not null;default:false"`
 	}
 )
 
@@ -1183,6 +1198,9 @@ const (
 	// A native ACP v1 turn taken over from another server or connection while
 	// it ran; emitted by the backend.
 	ActionIDACPV1TurnTakeOver
+	// A message a Stop left undelivered, sent by the person; emitted by the
+	// backend.
+	ActionIDMessageSendHeld
 )
 
 // SubActionID names which tool, resource or prompt an ActionIDMCPToolCall,
@@ -1312,6 +1330,8 @@ const (
 	SubActionIDMCPUpdateTaskBody
 	// A tool of an add-on's, which only Prometheus names.
 	SubActionIDMCPAddOnTool
+	// The supervisor machines tool's restartAgent action.
+	SubActionIDMCPRestartAgent
 )
 
 // ForkSettings is the one list of what a workspace fork inherits from its

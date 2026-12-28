@@ -430,6 +430,21 @@ func FromHTTPRequestToRespondToTaskRequestEntity(c fiber.Ctx) *entity.RespondToT
 	}
 }
 
+func FromHTTPRequestToSendHeldMessageRequestEntity(c fiber.Ctx) *entity.SendHeldMessageRequest {
+	workspaceID := monoflake.IDFromBase62(c.Params("id")).Int64()
+	taskID := monoflake.IDFromBase62(c.Params("taskID")).Int64()
+	messageID := monoflake.IDFromBase62(c.Params("messageID")).Int64()
+	if workspaceID == 0 || taskID == 0 || messageID == 0 {
+		return nil
+	}
+	return &entity.SendHeldMessageRequest{WorkspaceID: workspaceID, TaskID: taskID, MessageID: messageID}
+}
+
+func FromSendHeldMessageResponseEntityToHTTPResponse(rs *entity.SendHeldMessageResponse) []byte {
+	payload, _ := json.Marshal(view.RespondToTaskResponse{Task: FromEntityTaskToView(rs.Task)})
+	return payload
+}
+
 func FromHTTPRequestToForkTaskRequestEntity(c fiber.Ctx) *entity.ForkTaskRequest {
 	var payload view.ForkTaskRequest
 	if err := json.Unmarshal(c.BodyRaw(), &payload); err != nil {
@@ -792,6 +807,7 @@ func fromEntityMessagesToView(msgs []entity.Message) []view.Message {
 			ClientKey:   m.ClientKey,
 
 			WaitsForAgent: m.WaitsForAgent,
+			NotDelivered:  m.NotDelivered,
 		}
 	}
 	return res

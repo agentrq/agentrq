@@ -103,7 +103,7 @@ func reportChange(out io.Writer, res rekey.Result, err error) error {
 	for _, t := range res.Tables {
 		changed, unreadable = changed+t.Other, unreadable+t.Unreadable
 	}
-	fmt.Fprintf(out, "Encrypted %d values again with AGENTRQ_SECRETS_ENCRYPTION_KEY.\n", changed)
+	fmt.Fprintf(out, "Encrypted %d values again with the new key.\n", changed)
 	if res.Cleared > 0 {
 		fmt.Fprintf(out, "Emptied old values no release reads, in %d rows.\n", res.Cleared)
 	}
@@ -122,10 +122,10 @@ func reportChange(out io.Writer, res rekey.Result, err error) error {
 	// Run again after a change, or with the keys the wrong way round: only the
 	// operator knows which.
 	if changed == 0 {
-		fmt.Fprintln(out, "Nothing was under the other key. If you ran this before, remove AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY and restart the server. If not, the two keys are the wrong way round: put the new one in AGENTRQ_SECRETS_ENCRYPTION_KEY and the old one in AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY, restart the server and run this again.")
+		fmt.Fprintln(out, "Nothing was under the old key. If you ran this before, remove the old key and the comma from AGENTRQ_SECRETS_ENCRYPTION_KEY and restart the server. If not, the two keys are the wrong way round: put the new key first and the old one after a comma, restart the server and run this again.")
 		return nil
 	}
-	fmt.Fprintln(out, "Nothing is left under the other key: remove AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY and restart the server.")
+	fmt.Fprintln(out, "Nothing is left under the old key: remove the old key and the comma from AGENTRQ_SECRETS_ENCRYPTION_KEY and restart the server.")
 	return nil
 }
 

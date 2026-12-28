@@ -54,6 +54,12 @@ func (s *stubSlackService) DownloadFile(context.Context, string, string, int64) 
 }
 func (s *stubSlackService) RevokeToken(context.Context, string) error { return nil }
 
+func (s *stubSlackService) FileInfo(context.Context, string, string) (slacksvc.File, error) {
+	return slacksvc.File{}, nil
+}
+
+func (s *stubSlackService) CheckChannel(context.Context, string, string) error { return nil }
+
 func (s *stubSlackService) OrganisationTeams(context.Context, string) ([]string, error) {
 	return nil, nil
 }

@@ -31,7 +31,7 @@ func (ps *WorkspaceServer) followUpBlock(ctx context.Context, t entity.Task) str
 	}
 	var followUps []entity.Message
 	for _, m := range msgs {
-		if crud.IsFollowUp(m) {
+		if crud.IsFollowUp(m) && !m.NotDelivered { // a Stop holds it
 			followUps = append(followUps, m)
 		}
 	}
@@ -39,6 +39,10 @@ func (ps *WorkspaceServer) followUpBlock(ctx context.Context, t entity.Task) str
 		return ""
 	}
 	sort.Slice(followUps, func(i, j int) bool { return followUps[i].ID < followUps[j].ID })
+	// One sent again waits: offered with its task, it is not handed over too.
+	if t.Status == "notstarted" {
+		ps.given(context.WithoutCancel(ctx), t.ID, waitingIn(followUps))
+	}
 	var sb strings.Builder
 	sb.WriteString("\n" + followUpHeader)
 	for _, m := range followUps {

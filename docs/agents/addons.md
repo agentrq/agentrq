@@ -45,6 +45,16 @@ are in agentrq-pro.
   variables must match.
 - **Its routes are added after every core route.** Fiber matches in order, so
   an add-on's path or `Use` registered earlier takes a core route over.
+- **`PublicRoutes` go under `/api/v1/public/addons/<name>`, before the sign-in
+  middleware**, and the 404 for the rest of `/public` stays between them: a
+  core route under `/public` would be open to anybody.
+- **A public route's `Authorization` is dropped by how it is written**
+  (a bearer or a schemeless credential, anywhere in its list), never by what it
+  holds: comparing it with a token shows a right guess apart from a wrong one.
+- **A public route's body is bounded in net/http** (`PublicDeadline`,
+  `PublicBody`): Fiber reads it whole, and for ever, before any route runs.
+  The deadline wraps every gate that may refuse one; neither touches an MCP
+  host, where every path is MCP's.
 - **`AdminRoutes` go under `/admin/v1/addons/<name>`, never on `/admin/v1`
   itself**: a `Use` there runs on core's admin routes, config among them.
 - **The admin pages read which add-ons are on from `/admin/v1/session`**, not
@@ -146,6 +156,9 @@ are in agentrq-pro.
 - **`LicenseURL` must be https**: the admin page puts it in an `href`. So
   does a `mailto:` of `LicenseEmail` and `LicenseSubject`, which is why the
   email must be a bare address and the subject one line.
+- **`LicensedBy` is asked at every read of the config, never kept**, as a saved
+  license counts at once. While it says yes the page hides `LicenseField`, still
+  sends it, and shows it once a refused save may be about it.
 - **A `textLinks` link is a relative path marked `data-app-link`, which
   `App.vue` hands to the router.** An absolute URL breaks the desktop app,
   and any other relative link is drawn as dead text on purpose.
@@ -205,6 +218,21 @@ are in agentrq-pro.
   (`groupSkills` in `internal/app`). The team tables' moves are core's for
   good, since a server may be upgraded from one that had Teams, and tested on
   the old tables written out, with no add-on linked.
+- **A closed account (`ClosedAccounts`) is refused by default**: what stays
+  open is listed in `controller/closedaccounts`, so a new route needs nothing.
+  A new way into an account outside REST and MCP, or work that runs by itself,
+  must ask `closed.Closed`, or it goes on for a closed account.
+- **Ask before a connection is opened, not only watch it after**: watching
+  ends it too late, once something was attached, stored or sent. And a wait
+  timed against closure takes the notice (`Watch`), since a look every so
+  often misses a close and reopen in between.
+- **An allow reaches no agent of a closed account, on any way out**: it is
+  checked where MCP delivers one, and again where a native agent is answered,
+  resumed or taken over.
+- **A release that knows no closed accounts closes nobody**: during a rolling
+  upgrade its instances still run what a new one holds, a hook's too.
+- **Closing fails open**: a list not read for 5 minutes closes nobody, since a
+  broken add-on must not lock everyone out.
 - **A signed-in route is named by its scope**, or an add-on's `Authz` is never
   asked about it. A new door a session opens outside Fiber asks
   `service/authz` itself; a new write says in `namedInRequest` what else its
@@ -217,3 +245,32 @@ are in agentrq-pro.
   `TestARefusedObjectIsAnsweredAsOneThatIsNotThere`.
 - **A yes of `Authz` only narrows**: the queries still hold each person to their
   own, which is why one that does not run asks nothing.
+
+## Working on another account
+
+- **A session on another account than its person's is asked of `Authn.WorksOn`
+  at every request and on every open connection.** No answer is a 503, never a
+  turn to the person's own account. Root never switches.
+- **Going back to a release without this is not safe once somebody has
+  switched**: it renews their session as their own account, under a page that
+  still shows the other.
+- **Its tokens have an audience of their own** (`audienceFor`), so a server that
+  does not know `acc` refuses them instead of serving the person's own.
+- **A page names the account it was loaded for** (`X-AgentRQ-Page-Account`, or
+  `pageAccount`), and another account's session answers no request without it,
+  bar `/auth/user` and files (`_file:read`, `_attachment:read` routes). A new
+  door outside REST checks `Identity.ShowsAccount`.
+- **Nothing that keeps working after the person has left is made on another
+  account** (`onAnotherAccount`): no credential of the account alone (consent,
+  workspace token, enrolment code, browser ticket, hook URL), and no way out of
+  it that they choose (Slack, GitHub, GitLab, Git sync). A new one refuses too,
+  until it names the person. **An add-on's route that keeps either** (a webhook,
+  a share link) refuses where `Host.PersonID` differs from `Host.AccountID`.
+- **What the refusals do not cover**: whoever can open a terminal on the
+  account's machine, or save an agent program there, can keep something, and a
+  launched agent's token is on that machine for up to a year.
+- **A renewal keeps the account** the device cookie names, and asks again; it
+  never turns to the person's own by itself.
+- **Upgrade every instance before anything issues such a session**: an older one
+  beside a newer renews it as the person's own account, under a page that still
+  shows the other.

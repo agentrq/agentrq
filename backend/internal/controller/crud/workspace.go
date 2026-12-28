@@ -126,7 +126,9 @@ func (c *controller) GetWorkspace(ctx context.Context, req entity.GetWorkspaceRe
 		return nil, err
 	}
 	w := modelMapper.FromWorkspaceModelToWorkspaceEntity(m)
-	w.AgentAsking = c.agentsAsking(ctx, uid)[w.ID]
+	asking, noAnswer := c.liveAgents(ctx, uid)
+	w.AgentAsking = asking[w.ID]
+	setNoAnswer(&w, noAnswer)
 	if !req.TeamTexts {
 		return &entity.GetWorkspaceResponse{Workspace: w}, nil
 	}
@@ -178,9 +180,10 @@ func (c *controller) ListWorkspaces(ctx context.Context, req entity.ListWorkspac
 		return nil, err
 	}
 	if len(workspaces) > 0 {
-		asking := c.agentsAsking(ctx, uid)
+		asking, noAnswer := c.liveAgents(ctx, uid)
 		for i := range workspaces {
 			workspaces[i].AgentAsking = asking[workspaces[i].ID]
+			setNoAnswer(&workspaces[i], noAnswer)
 		}
 	}
 	return &entity.ListWorkspacesResponse{Workspaces: workspaces}, nil
@@ -437,6 +440,9 @@ func (c *controller) ArchiveWorkspace(ctx context.Context, req entity.ArchiveWor
 	m.ArchivedAt = &now
 	updated, err := c.repository.ArchiveWorkspace(ctx, m)
 	if err == nil {
+		if c.turns != nil {
+			c.turns.EndWorkspaceTurns(context.WithoutCancel(ctx), updated.ID, req.UserID)
+		}
 		c.emitEvent(ctx, entity.CRUDEvent{
 			Action:       entity.ActionWorkspaceUpdate,
 			WorkspaceID:  updated.ID,
@@ -810,4 +816,11 @@ func (c *controller) GetDetailedUserStats(ctx context.Context, req entity.GetUse
 		})
 	}
 	return &out, nil
+}
+
+// setNoAnswer marks a workspace whose agent does not answer.
+func setNoAnswer(w *entity.Workspace, quiet map[int64]quietAgent) {
+	if q, ok := quiet[w.ID]; ok {
+		w.NoAnswerSessionID, w.NoAnswerSince, w.NoAnswerTaskIDs = q.session, &q.since, q.tasks
+	}
 }

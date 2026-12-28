@@ -120,6 +120,18 @@ type Repository interface {
 	ListStatusChanges(ctx context.Context, taskIDs []int64, since time.Time, excludeWorkspaceID int64) (changed, moved map[int64]time.Time, err error)
 	// UpdateTask writes only the columns of t it names, and UpdatedAt.
 	UpdateTask(ctx context.Context, t model.Task, columns ...string) (model.Task, error)
+	// UpdateTaskByAgent is UpdateTask for an agent of t's workspace: a
+	// *TaskClosedError, and nothing written, for a task somebody else closed,
+	// by the row and its history as they are when written.
+	UpdateTaskByAgent(ctx context.Context, t model.Task, columns ...string) (model.Task, error)
+	// BlockUntouchedTask moves the task to blocked, only while it is ongoing,
+	// assigned to the agent and in workspaceID, the workspace is not archived,
+	// and the person has written nothing on it since since but the messages in
+	// except. False for any other, with nothing written.
+	BlockUntouchedTask(ctx context.Context, workspaceID, taskID, userID int64, since time.Time, except []int64) (model.Task, bool, error)
+	// EmptyMessageField empties a field of a task's message's metadata, only
+	// while the task is still the workspace's and it is not archived.
+	EmptyMessageField(ctx context.Context, workspaceID, taskID, userID, messageID int64, field string) error
 	DeleteTask(ctx context.Context, workspaceID, taskID int64, userID int64) ([]model.TaskAttachment, error)
 	// These read who may still name a file: its task, the runs of it, the
 	// runs of a run, and, for one kept flat, any task of the account.
@@ -152,8 +164,15 @@ type Repository interface {
 	// AgentHasMessages records that the task's agent has these messages, and
 	// returns how many still waited.
 	AgentHasMessages(ctx context.Context, taskID int64, ids []int64) (int64, error)
-	// DropWaitingMessages has none of the task's messages wait any more.
-	DropWaitingMessages(ctx context.Context, taskID int64) (int64, error)
+	// HoldWaitingMessages has none of the task's messages wait any more, and
+	// marks each as not delivered. It returns how many waited.
+	HoldWaitingMessages(ctx context.Context, taskID int64) (int64, error)
+	// SendHeldMessage takes the not delivered mark off a message and writes
+	// the columns of its task t in one transaction; waits says whether the
+	// message now waits for the agent. ErrNotFound, and nothing written, for
+	// a message without the mark.
+	// It answers ErrVersionConflict when the task is no longer as was.
+	SendHeldMessage(ctx context.Context, t, was model.Task, messageID int64, columns ...string) (model.Task, error)
 	ListMessages(ctx context.Context, taskID int64) ([]model.Message, error)
 	UpdateMessageMetadata(ctx context.Context, taskID int64, messageID int64, metadata []byte) error
 	// MergeMessageMetadata changes what a message's metadata holds, with what
@@ -233,6 +252,7 @@ type Repository interface {
 	CountQueuedHookDeliveries(ctx context.Context, registrationID int64) (int64, error)
 	ListDueHookDeliveries(ctx context.Context, now time.Time, busyHooks []int64, limit int) ([]model.DueHookDelivery, error)
 	ReleaseHookDelivery(ctx context.Context, id int64, claims int32, now time.Time) error
+	HoldHookDelivery(ctx context.Context, id int64, claims int32, until time.Time) error
 	PublishHookDelivery(ctx context.Context, d model.HookDelivery, tasks []model.Task) error
 	ListHooksInUse(ctx context.Context, limit int) ([]model.Hook, error)
 	ClaimHookDelivery(ctx context.Context, id int64, claims int32, now, leaseUntil time.Time) (bool, error)
@@ -327,6 +347,9 @@ type Repository interface {
 	TouchMachine(ctx context.Context, id int64, at time.Time, instanceID string) error
 	ReleaseMachine(ctx context.Context, id int64, instanceID string) error
 	CreateSession(ctx context.Context, s model.Session, again bool) (model.Session, error)
+	MarkSessionRestarting(ctx context.Context, id, userID int64, holder string, stopAsked bool, now, until time.Time) (bool, error)
+	ReplaceSession(ctx context.Context, old int64, holder string, s model.Session) (model.Session, bool, error)
+	AbandonSessionRestart(ctx context.Context, id int64, holder string) error
 	GetSession(ctx context.Context, id, userID int64) (model.Session, error)
 	RecordMachineMetrics(ctx context.Context, m model.Machine) error
 	RecordAvailableVersion(ctx context.Context, id int64, version string) error
@@ -361,6 +384,8 @@ type Repository interface {
 	RecordSessionAsking(ctx context.Context, id, machineID int64, asking bool) (model.Session, bool, error)
 	ListLiveSessionsByUser(ctx context.Context, userID int64) ([]model.Session, error)
 	LatestOngoingAgentTasks(ctx context.Context, userID int64) (map[int64]int64, error)
+	ListOngoingAgentTasks(ctx context.Context, userID int64, workspaceIDs []int64) ([]model.Task, error)
+	TasksAwaitingAPerson(ctx context.Context, userID int64, taskIDs []int64) ([]int64, error)
 
 	// ToolCall
 	CreateToolCall(ctx context.Context, tc model.ToolCall, userID int64) (model.ToolCall, error)
@@ -461,7 +486,11 @@ type Repository interface {
 	GetGlobalTaskStats(ctx context.Context, userID int64) (pending, scheduled int64, err error)
 
 	// Slack integration
-	UpsertSlackWorkspaceLink(ctx context.Context, link model.SlackWorkspaceLink) error
+	// ReplaceSlackWorkspaceLink writes link over old, the link as it was read:
+	// ErrNotFound when that one is no longer there, so that one disconnected or
+	// changed meanwhile is never written back. A new team or channel is claimed
+	// as ClaimSlackWorkspaceLink claims it, and false is one taken.
+	ReplaceSlackWorkspaceLink(ctx context.Context, link, old model.SlackWorkspaceLink) (bool, error)
 	SetSlackWorkspaceChannel(ctx context.Context, workspaceID int64, channelID, name string, autoCreated bool) error
 	// SetSlackWorkspaceTeam gives a link saved without its team or its
 	// organisation both, and leaves any other as it is, one that has another
@@ -497,6 +526,12 @@ type Repository interface {
 	DeleteSlackWorkspaceLinkTo(ctx context.Context, workspaceID int64, channelID string) error
 	UpsertSlackTaskThread(ctx context.Context, thread model.SlackTaskThread) error
 	UpdateSlackTaskThreadWorkspaceID(ctx context.Context, taskID int64, workspaceID int64) error
+	// ClaimSlackFilesNotice reports whether the caller is the one to say in
+	// the task's thread that files cannot be read: true once a thread.
+	ClaimSlackFilesNotice(ctx context.Context, taskID int64) (bool, error)
+	// ReleaseSlackFilesNotice gives the claim back, for a notice Slack did not
+	// take.
+	ReleaseSlackFilesNotice(ctx context.Context, taskID int64) error
 	GetSlackTaskThreadByTask(ctx context.Context, taskID int64) (model.SlackTaskThread, error)
 	GetSlackTaskThreadByChannel(ctx context.Context, channelID, threadTS string) (model.SlackTaskThread, error)
 
@@ -1507,8 +1542,8 @@ type TaskFilter struct {
 	CreatedBy   string
 	Assignee    string
 	Status      []string
-	// Filter "pending_approval" keeps the tasks whose newest message asks for
-	// a permission.
+	// Filter "pending_approval" keeps the open tasks with a card waiting for a
+	// person: an approval or a question, whatever was written after it.
 	Filter string
 	// Search keeps the tasks whose title or body contains it, ignoring case.
 	Search               string
@@ -1520,6 +1555,9 @@ type TaskFilter struct {
 	// them; PreloadReplyMessages loads only the messages that rule reads.
 	AwaitingReply        bool
 	PreloadReplyMessages bool
+	// AsOf is when the question's deadlines are judged, for the filters and
+	// the cards a list carries alike; zero is now.
+	AsOf time.Time
 }
 
 func (r *repository) ListTasks(ctx context.Context, req TaskFilter, userID int64) ([]model.Task, error) {
@@ -1564,20 +1602,18 @@ func (r *repository) listTasks(ctx context.Context, q *gorm.DB, req TaskFilter, 
 		q = q.Where(`(LOWER(title) LIKE ? ESCAPE '\' OR LOWER(body) LIKE ? ESCAPE '\')`, pattern, pattern)
 	}
 
+	// One cutoff, or a question could expire between choosing its task and
+	// loading its card.
+	asOf := req.AsOf
+	if asOf.IsZero() {
+		asOf = time.Now()
+	}
+
 	if req.Filter == "pending_approval" {
-		// Find tasks whose most recent message is a permission_request.
-		// PostgreSQL: JSONB columns don't support LIKE; cast to text or use @> containment.
-		// SQLite: metadata is plain text, LIKE works fine.
-		var metadataExpr string
-		if r.conn(ctx).Dialector.Name() == "postgres" {
-			metadataExpr = "metadata @> '{\"type\":\"permission_request\"}'::jsonb"
-		} else {
-			metadataExpr = "metadata LIKE '%\"type\":\"permission_request\"%'"
-		}
-		q = q.Where("id IN (SELECT task_id FROM messages m1 WHERE created_at = (SELECT MAX(created_at) FROM messages m2 WHERE m2.task_id = m1.task_id) AND " + metadataExpr + ")")
+		q = tasksWithPendingCard(q.Where("status NOT IN ?", finishedStatuses), asOf)
 	}
 	if req.AwaitingReply {
-		q = q.Where(awaitingReplyClause(r.conn(ctx)), endsWithQuestionMark)
+		q = q.Where(awaitingReplyClause(r.conn(ctx)), append(pendingCardArgs(asOf), endsWithQuestionMark)...)
 	}
 
 	orderBy := "created_at desc"
@@ -1632,12 +1668,7 @@ func (r *repository) listTasks(ctx context.Context, q *gorm.DB, req TaskFilter, 
 	}
 
 	if req.PreloadMessages && len(tasks) > 0 {
-		var metadataExpr string
-		if r.conn(ctx).Dialector.Name() == "postgres" {
-			metadataExpr = "metadata @> '{\"type\":\"permission_request\",\"status\":\"pending\"}'::jsonb"
-		} else {
-			metadataExpr = "metadata LIKE '%\"type\":\"permission_request\"%' AND metadata LIKE '%\"status\":\"pending\"%'"
-		}
+		args := pendingCardArgs(asOf)
 
 		taskIDs := make([]int64, len(tasks))
 		taskMap := make(map[int64]*model.Task, len(tasks))
@@ -1657,7 +1688,7 @@ func (r *repository) listTasks(ctx context.Context, q *gorm.DB, req TaskFilter, 
 			var batchMessages []model.Message
 			err := r.conn(ctx).
 				Where("task_id IN ?", batch).
-				Where("id = (SELECT MAX(id) FROM messages m2 WHERE m2.task_id = messages.task_id) OR (" + metadataExpr + ")").
+				Where(lastOrPendingCardClause(r.conn(ctx)), args...).
 				Order("created_at asc").
 				Find(&batchMessages).Error
 			if err != nil {
@@ -1780,12 +1811,97 @@ func asRead(tx *gorm.DB, t, stored model.Task) error {
 	return nil
 }
 
+func (r *repository) UpdateTaskByAgent(ctx context.Context, t model.Task, columns ...string) (model.Task, error) {
+	return r.updateTask(ctx, t, columns, notClosedByAnother(t.WorkspaceID), nil)
+}
+
+func (r *repository) BlockUntouchedTask(ctx context.Context, workspaceID, taskID, userID int64, since time.Time, except []int64) (model.Task, bool, error) {
+	res, err := r.updateTask(ctx, model.Task{ID: taskID, Status: "blocked", UpdatedAt: time.Now()}, []string{"Status"},
+		func(_ *gorm.DB, t model.Task) error {
+			if t.WorkspaceID != workspaceID || t.UserID != userID || t.Status != "ongoing" || t.Assignee != "agent" {
+				return errTaskTouched
+			}
+			return nil
+		},
+		// Read in the write's own transaction, which holds the task's row.
+		func(tx *gorm.DB) error {
+			var archived int64
+			if err := tx.Model(&model.Workspace{}).Where("id = ? AND archived_at IS NOT NULL", workspaceID).Count(&archived).Error; err != nil {
+				return err
+			}
+			// The newest message for the agent, a person's on the web or in
+			// Slack and no supervisor's comment. Its time is compared here:
+			// SQLite compares times as text, whatever their zones.
+			q := tx.Model(&model.Message{}).Select("id", "created_at").Where("task_id = ? AND waits_for_agent = ?", taskID, true)
+			if len(except) > 0 {
+				q = q.Where("id NOT IN ?", except)
+			}
+			var newest []model.Message
+			if err := q.Order("id DESC").Limit(1).Find(&newest).Error; err != nil {
+				return err
+			}
+			if archived > 0 || len(newest) > 0 && newest[0].CreatedAt.After(since) {
+				return errTaskTouched
+			}
+			return nil
+		})
+	if errors.Is(err, errTaskTouched) || errors.Is(err, ErrNotFound) {
+		return model.Task{}, false, nil
+	}
+	return res, err == nil, err
+}
+
+// EmptyMessageField empties a field of the metadata of a task's message, only
+// while the task is workspaceID's and userID's and the workspace is not
+// archived, all held by the one write. Nothing is written otherwise.
+func (r *repository) EmptyMessageField(ctx context.Context, workspaceID, taskID, userID, messageID int64, field string) error {
+	return r.change(ctx, func(tx *gorm.DB) error {
+		m, err := heldMessage(tx, taskID, messageID)
+		if err != nil {
+			return err
+		}
+		// Held so that neither a move nor an archive lands before the write. The
+		// workspace first, the order a start takes them in.
+		var held, open int64
+		err = tx.Model(&model.Workspace{}).Clauses(clause.Locking{Strength: "SHARE"}).
+			Where("id = ? AND archived_at IS NULL", workspaceID).
+			Select("id").Scan(&open).Error
+		if err != nil || open == 0 {
+			return err
+		}
+		err = tx.Model(&model.Task{}).Clauses(clause.Locking{Strength: "SHARE"}).
+			Where("id = ? AND workspace_id = ? AND user_id = ?", taskID, workspaceID, userID).
+			Select("id").Scan(&held).Error
+		if err != nil || held == 0 {
+			return err
+		}
+		metadata := map[string]any{}
+		if err := json.Unmarshal(m.Metadata, &metadata); err != nil {
+			return fmt.Errorf("message %d metadata: %w", messageID, err)
+		}
+		metadata[field] = ""
+		b, err := json.Marshal(metadata)
+		if err != nil {
+			return err
+		}
+		if err := tx.Model(&model.Message{}).Where("id = ?", messageID).Update("metadata", datatypes.JSON(b)).Error; err != nil {
+			return err
+		}
+		return messageEdited(tx, taskID)
+	})
+}
+
 // updateTask is UpdateTask, with what first writes, if any, in the same
 // transaction. allow, if any, refuses the write by the row as it is stored,
 // which no other change moves until this one ends.
-func (r *repository) updateTask(ctx context.Context, t model.Task, columns []string, allow func(stored model.Task) error, first func(tx *gorm.DB) error) (model.Task, error) {
+func (r *repository) updateTask(ctx context.Context, t model.Task, columns []string, allow func(tx *gorm.DB, stored model.Task) error, first func(tx *gorm.DB) error) (model.Task, error) {
 	selected := []string{"UpdatedAt"}
+	resume := false
 	for _, c := range columns {
+		if c == ResumeIfBlocked {
+			resume = true
+			continue
+		}
 		if !taskColumns[c] {
 			return model.Task{}, fmt.Errorf("update task: %q is not a column it may write", c)
 		}
@@ -1809,7 +1925,7 @@ func (r *repository) updateTask(ctx context.Context, t model.Task, columns []str
 			return err
 		}
 		if allow != nil {
-			if err := allow(prev); err != nil {
+			if err := allow(tx, prev); err != nil {
 				return err
 			}
 		}
@@ -1817,11 +1933,26 @@ func (r *repository) updateTask(ctx context.Context, t model.Task, columns []str
 		if err := asRead(tx, t, prev); err != nil {
 			return err
 		}
-		if err := tx.Model(&model.Task{ID: t.ID}).Select(selected).Updates(&t).Error; err != nil {
+		write := selected
+		// Decided by the row as it is held: it may have been blocked since the
+		// caller read it.
+		if resume && prev.Status == "blocked" && prev.Assignee != "human" {
+			t.Status, write = "ongoing", append(slices.Clone(selected), "Status")
+		}
+		if err := tx.Model(&model.Task{ID: t.ID}).Select(write).Updates(&t).Error; err != nil {
 			return err
 		}
 		if err := tx.Where("id = ?", t.ID).Take(&res).Error; err != nil {
 			return err
+		}
+		// Somebody else's close ends the turn what waited was for: kept, marked
+		// not delivered, as at Stop. Before
+		// first, which writes the words sent with it: those are kept.
+		if prev.Status != res.Status && isFinished(res.Status) && attribution.Workspace(tx.Statement.Context) != res.WorkspaceID {
+			if err := tx.Model(&model.Message{}).Where("task_id = ?", t.ID).Where(waiting).
+				UpdateColumns(map[string]any{"waits_for_agent": false, "not_delivered": true}).Error; err != nil {
+				return err
+			}
 		}
 		if first != nil {
 			if err := first(tx); err != nil {
@@ -2987,10 +3118,6 @@ func (r *repository) UpdateUser(ctx context.Context, u model.User) (model.User, 
 
 // ── Slack Integration ─────────────────────────────────────────────────────────
 
-func (r *repository) UpsertSlackWorkspaceLink(ctx context.Context, link model.SlackWorkspaceLink) error {
-	return r.conn(ctx).Save(&link).Error
-}
-
 // SetSlackWorkspaceChannel changes the channel of a workspace's link and
 // leaves its token alone; ErrNotFound when the link is gone.
 func (r *repository) SetSlackWorkspaceChannel(ctx context.Context, workspaceID int64, channelID, name string, autoCreated bool) error {
@@ -3069,6 +3196,28 @@ func (r *repository) claimSlackChannel(ctx context.Context, claim func(tx *gorm.
 		return err
 	})
 	return claimed && err == nil, err
+}
+
+func (r *repository) ReplaceSlackWorkspaceLink(ctx context.Context, link, old model.SlackWorkspaceLink) (bool, error) {
+	claims := link.TeamID != old.TeamID || link.SlackChannelID != old.SlackChannelID
+	return r.claimSlackChannel(ctx, func(tx *gorm.DB) (bool, error) {
+		if claims {
+			if taken, err := slackChannelTaken(tx, link, false); taken || err != nil {
+				return false, err
+			}
+		}
+		res := tx.Model(&model.SlackWorkspaceLink{}).
+			Where("workspace_id = ? AND access_token = ? AND slack_channel_id = ?", old.WorkspaceID, old.AccessToken, old.SlackChannelID).
+			Updates(map[string]any{
+				"access_token": link.AccessToken, "token_nonce": link.TokenNonce, "team_id": link.TeamID,
+				"enterprise_id": link.EnterpriseID, "bot_user_id": link.BotUserID, "slack_channel_id": link.SlackChannelID,
+				"slack_channel_name": link.SlackChannelName, "auto_created": link.AutoCreated,
+			})
+		if res.Error == nil && res.RowsAffected == 0 {
+			return false, ErrNotFound
+		}
+		return true, res.Error
+	})
 }
 
 // slackChannelTaken reports whether another account has link's channel; with
@@ -3165,6 +3314,16 @@ func (r *repository) UpdateSlackTaskThreadWorkspaceID(ctx context.Context, taskI
 	return r.conn(ctx).Model(&model.SlackTaskThread{}).Where("task_id = ?", taskID).Update("workspace_id", workspaceID).Error
 }
 
+func (r *repository) ClaimSlackFilesNotice(ctx context.Context, taskID int64) (bool, error) {
+	res := r.conn(ctx).Model(&model.SlackTaskThread{}).Where("task_id = ? AND files_notice_sent = ?", taskID, false).Update("files_notice_sent", true)
+	// A row counted by a write that did not commit is nobody's claim.
+	return res.RowsAffected == 1 && res.Error == nil, res.Error
+}
+
+func (r *repository) ReleaseSlackFilesNotice(ctx context.Context, taskID int64) error {
+	return r.conn(ctx).Model(&model.SlackTaskThread{}).Where("task_id = ?", taskID).Update("files_notice_sent", false).Error
+}
+
 func (r *repository) GetSlackTaskThreadByTask(ctx context.Context, taskID int64) (model.SlackTaskThread, error) {
 	var t model.SlackTaskThread
 	err := r.conn(ctx).First(&t, "task_id = ?", taskID).Error
@@ -3234,8 +3393,7 @@ func newTaskCategoryCounts() map[string]int64 {
 // taskCountsByCategory counts the user's tasks by workspace and category, in
 // one workspace or, when workspaceID is 0, in all of them. Categories
 // collapse statuses the way the task feed groups them, and pending counts the
-// open tasks whose newest message is a permission request still waiting for
-// an answer. Blocked (also counted in
+// open tasks with a card waiting for a person. Blocked (also counted in
 // ongoing) and queued, the not started tasks the agent will pick up, are what
 // the sidebar marks a workspace with.
 func (r *repository) taskCountsByCategory(ctx context.Context, userID, workspaceID int64) (map[int64]map[string]int64, error) {
@@ -3289,17 +3447,9 @@ func (r *repository) taskCountsByCategory(ctx context.Context, userID, workspace
 	}
 
 	// Pending (Action Required)
-	var metadataExpr string
-	if r.conn(ctx).Dialector.Name() == "postgres" {
-		metadataExpr = "metadata @> '{\"type\":\"permission_request\",\"status\":\"pending\"}'::jsonb"
-	} else {
-		metadataExpr = "metadata LIKE '%\"type\":\"permission_request\"%' AND metadata LIKE '%\"status\":\"pending\"%'"
-	}
 	var pending []statusCount
-	if err := scope().
+	if err := tasksWithPendingCard(scope().Where("status NOT IN ?", finishedStatuses), time.Now()).
 		Select("workspace_id, count(*) as count").
-		Where("status NOT IN ?", []string{"completed", "rejected"}).
-		Where("id IN (SELECT task_id FROM messages m1 WHERE created_at = (SELECT MAX(created_at) FROM messages m2 WHERE m2.task_id = m1.task_id) AND " + metadataExpr + ")").
 		Group("workspace_id").
 		Scan(&pending).Error; err != nil {
 		return nil, err

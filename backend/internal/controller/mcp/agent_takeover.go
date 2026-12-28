@@ -53,6 +53,7 @@ type cardMetadata struct {
 	TaskClosed    string         `json:"taskClosed"`
 	AnsweredAt    time.Time      `json:"answeredAt"`
 	HadAt         time.Time      `json:"hadAnswerAt"`
+	DecidedBy     string         `json:"decidedBy"`
 }
 
 // closedByTask reports whether a permission card was refused because its task
@@ -145,7 +146,8 @@ func (ps *WorkspaceServer) TakenRequest(ctx context.Context, linkID string, t ag
 		// Its card may be on its way still.
 		ps.awaitPosting(func(c *permissionCall) bool { return c.taskID == t.TaskID })
 		m, _, ok := ps.lastCard(ctx, t, messageTypePermission, func(c cardMetadata) bool {
-			return requestKey(c.RequestID) == key && c.asksFor(p)
+			asked, asks := requestMark(c.RequestID), requestMark(p.RequestID)
+			return requestKey(c.RequestID) == key && c.asksFor(p) && (asked == asks || asked == "" || asks == "")
 		})
 		if !ok {
 			return "", ""
@@ -319,6 +321,17 @@ func requestKey(requestID string) string {
 		return requestID
 	}
 	return parts[2]
+}
+
+// requestMark is what a native request's id says of what it asks,
+// "acp1:<id>.<mark>:", "" in one of an earlier release.
+func requestMark(requestID string) string {
+	parts := strings.SplitN(requestID, ":", 3)
+	if len(parts) < 3 {
+		return ""
+	}
+	_, mark, _ := strings.Cut(parts[1], ".")
+	return mark
 }
 
 // TakenQuestion finds the card of a question asked in the turn t, taken over
@@ -519,7 +532,8 @@ func (ps *WorkspaceServer) WrittenSince(ctx context.Context, taskID int64, after
 	var written []agentlink.Message
 	for _, m := range oldestFirst(t) {
 		// A turn's start is its message's time as a queue keeps it.
-		if m.Sender == "agent" || !m.CreatedAt.Truncate(time.Microsecond).After(after) || m.CreatedAt.After(until) {
+		// One a Stop held is the person's to send.
+		if m.Sender == "agent" || m.NotDelivered || !m.CreatedAt.Truncate(time.Microsecond).After(after) || m.CreatedAt.After(until) {
 			continue
 		}
 		text := m.Text
@@ -686,6 +700,7 @@ func (ps *WorkspaceServer) CloseCutTurn(ctx context.Context, t agentlink.CutTurn
 	}
 	var footer int64
 	marked, asked := false, false
+	var refused []agentlink.ToolCall
 	for _, m := range oldestFirst(task) {
 		c := cardOf(m)
 		switch {
@@ -704,6 +719,10 @@ func (ps *WorkspaceServer) CloseCutTurn(ctx context.Context, t agentlink.CutTurn
 			}
 			update(m.ID, map[string]any{"status": "cancelled", messageMetadataHeld: nil})
 			ps.closeLeftRow(ctx, t.TaskID, m.ID, "allowed", "cancelled")
+		// Refused by the close, and perhaps by a server that runs its turn and
+		// is yet to say so: no cancel of this one's is to take that over.
+		case c.Type == messageTypePermission && c.Status == "deny" && c.TaskClosed != "":
+			refused = append(refused, agentlink.ToolCall{ToolName: c.ToolName, Description: c.Description, InputPreview: c.InputPreview})
 		case c.Status != "pending":
 		case c.Type == messageTypePermission && nativeRequest(c.RequestID): // an MCP agent waits on its own
 			asked = true
@@ -727,7 +746,11 @@ func (ps *WorkspaceServer) CloseCutTurn(ctx context.Context, t agentlink.CutTurn
 	for _, rows := range calls {
 		for _, c := range rows {
 			if c.Status == "pending" || ended && c.Status == "running" {
-				ps.SetToolCallStatus(ctx, c.Row, "cancelled", "")
+				status := "cancelled"
+				if slices.ContainsFunc(refused, c.Records) {
+					status = "denied"
+				}
+				ps.SetToolCallStatus(ctx, c.Row, status, "")
 			}
 		}
 	}

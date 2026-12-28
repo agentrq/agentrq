@@ -39,7 +39,7 @@ type mockTokenSvc struct {
 	createMCPTokenFunc func(userID, workspaceID, tokenType string) (string, error)
 }
 
-func (m *mockTokenSvc) CreateToken(userID, email, name, picture string) (string, error) {
+func (m *mockTokenSvc) CreateToken(userID, accountID, email, name, picture string) (string, error) {
 	return m.createTokenFunc(userID, email, name, picture)
 }
 
@@ -351,7 +351,7 @@ func TestStopTask_RequiresWorkspaceAccess(t *testing.T) {
 
 	app.Post("/api/v1/workspaces/:id/tasks/:taskID/stop", func(c fiber.Ctx) error {
 		signedin.Set(c, userID, userID)
-		return h.stopTask()(c)
+		return h.stopTask(false)(c)
 	})
 
 	crudCtrl.checkWorkspaceAccessFunc = func(ctx context.Context, id int64, gotUserID string) (bool, error) {
@@ -384,7 +384,7 @@ func TestStopTask_RejectsATaskIDThatIsNotOne(t *testing.T) {
 
 	app.Post("/api/v1/workspaces/:id/tasks/:taskID/stop", func(c fiber.Ctx) error {
 		signedin.Set(c, monoflake.ID(100).String(), monoflake.ID(100).String())
-		return h.stopTask()(c)
+		return h.stopTask(false)(c)
 	})
 
 	req := httptest.NewRequest(
@@ -476,7 +476,7 @@ func TestStopTask_RefusesWhenTheAgentCannotBeStopped(t *testing.T) {
 
 	app.Post("/api/v1/workspaces/:id/tasks/:taskID/stop", func(c fiber.Ctx) error {
 		signedin.Set(c, monoflake.ID(100).String(), monoflake.ID(100).String())
-		return h.stopTask()(c)
+		return h.stopTask(false)(c)
 	})
 
 	req := httptest.NewRequest(
@@ -510,7 +510,7 @@ func TestStopTask_NothingRunningOnAnAgentThatCanStop(t *testing.T) {
 	h := &handler{crud: crudCtrl, mcpManager: &fakeMCPManager{server: srv, supportStop: true}}
 	app.Post("/api/v1/workspaces/:id/tasks/:taskID/stop", func(c fiber.Ctx) error {
 		signedin.Set(c, monoflake.ID(100).String(), monoflake.ID(100).String())
-		return h.stopTask()(c)
+		return h.stopTask(false)(c)
 	})
 	resp, err := app.Test(httptest.NewRequest(http.MethodPost,
 		"/api/v1/workspaces/"+monoflake.ID(1).String()+"/tasks/"+monoflake.ID(2).String()+"/stop", nil))
@@ -543,7 +543,7 @@ func TestStopTask_WithoutAWorkspaceServer(t *testing.T) {
 
 	app.Post("/api/v1/workspaces/:id/tasks/:taskID/stop", func(c fiber.Ctx) error {
 		signedin.Set(c, monoflake.ID(100).String(), monoflake.ID(100).String())
-		return h.stopTask()(c)
+		return h.stopTask(false)(c)
 	})
 
 	req := httptest.NewRequest(
@@ -653,7 +653,7 @@ func (m *refreshTokenSvc) ValidateRefreshToken(tokenStr string) (*auth.Claims, e
 	return m.validateRefreshFunc(tokenStr)
 }
 
-func (m *refreshTokenSvc) CreateToken(userID, email, name, picture string) (string, error) {
+func (m *refreshTokenSvc) CreateToken(userID, accountID, email, name, picture string) (string, error) {
 	return m.createTokenFunc(userID, email, name, picture)
 }
 

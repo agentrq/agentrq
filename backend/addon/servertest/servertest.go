@@ -387,7 +387,8 @@ func (s *Server) SignIn(r *http.Request, userID int64) {
 	if userID == addon.RootAccountID {
 		email = rootaccount.Email
 	}
-	token, err := s.tokens.CreateToken(monoflake.ID(userID).String(), email, "", "")
+	id := monoflake.ID(userID).String()
+	token, err := s.tokens.CreateToken(id, id, email, "", "")
 	s.must(err)
 	r.AddCookie(&http.Cookie{Name: "at", Value: token})
 }

@@ -278,7 +278,7 @@ func newTestTokenService(t *testing.T) auth.TokenService {
 
 func newTestToken(t *testing.T, svc auth.TokenService, userID string) string {
 	t.Helper()
-	token, err := svc.CreateToken(userID, userID+"@example.com", "Test User", "")
+	token, err := svc.CreateToken(userID, userID, userID+"@example.com", "Test User", "")
 	if err != nil {
 		t.Fatalf("CreateToken: %v", err)
 	}
@@ -352,5 +352,21 @@ func TestAMissingSessionIsAskedAbout(t *testing.T) {
 		if _, err := l.LookupSession(r, 500); !errors.Is(err, want) {
 			t.Errorf("%v: %v, want %v", refusal, err, want)
 		}
+	}
+}
+
+// Nobody opens a terminal of a closed account, and nothing is read for it, by
+// a ticket made while it was open either.
+func TestLookupRefusesAClosedAccount(t *testing.T) {
+	const personID, accountID int64 = 9, 3
+	tokens := newTestTokenService(t)
+	ticket, err := tokens.CreateTerminalTicket(monoflake.ID(personID).String(), monoflake.ID(accountID).String(), "500")
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := mock_repository.NewMockRepository(gomock.NewController(t))
+	l := Lookup{Repo: repo, Tokens: tokens, Authn: auth.NewAuthenticator(tokens), Closed: func(id int64) bool { return id == accountID }}
+	if _, err := l.LookupSession(httptest.NewRequest(http.MethodGet, "/x?ticket="+ticket, nil), 500); err == nil {
+		t.Error("a closed account was let in")
 	}
 }

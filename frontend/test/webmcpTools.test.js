@@ -79,6 +79,8 @@ describe('the catalogue as a whole', () => {
         'deleteWorkspace',
         'deleteSkill',
         'deletePanoDoc',
+        // Not a delete, but it cuts off what the agent was doing.
+        'interruptSession',
         // Not a delete, but it replaces what agents wrote.
         'updatePanoDoc',
         // Not deletes, but each can take away what an agent relied on: an
@@ -98,6 +100,8 @@ describe('the catalogue as a whole', () => {
         // closes its connection at once, and stopping a session loses whatever
         // the agent had not saved.
         'killSession',
+        // The same loss: the agent is stopped before it is started again.
+        'restartSession',
         'setMachineEnabled',
         'replaceWorkflowFromText',
         // Archiving keeps the tasks but deletes the triggers and workflow
@@ -504,6 +508,7 @@ describe('each tool calls the interface the way the UI does', () => {
       ['ws1', 't1', true],
     ],
     ['stopTask', { workspaceId: 'ws1', taskId: 't1' }, 'stopTask', ['ws1', 't1']],
+    ['sendHeldMessage', { workspaceId: 'ws1', taskId: 't1', messageId: 'm1' }, 'sendHeldMessage', ['ws1', 't1', 'm1']],
     ['handOffTask', { workspaceId: 'ws1', taskId: 't1', agent: 'codex-acp', text: 'go' }, 'handOffTask', ['ws1', 't1', { agent: 'codex-acp', model: undefined, effort: undefined, text: 'go' }]],
     ['deleteTask', { workspaceId: 'ws1', taskId: 't1' }, 'deleteTask', ['ws1', 't1']],
     [

@@ -7,6 +7,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"database/sql/driver"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -46,7 +47,7 @@ func postElicitationAnswerOf(t *testing.T, refused error, closeFunc func(ctx con
 	crudCtrl := &mockCrudElicitation{closeFunc: closeFunc}
 	crudCtrl.checkWorkspaceAccessFunc = func(ctx context.Context, id int64, userID string) (bool, error) { return true, nil }
 	bus := eventbus.New()
-	events := bus.Subscribe(1, userID)
+	events := bus.Subscribe(1, userID, userID)
 	h := &handler{
 		crud:       crudCtrl,
 		mcpManager: &fakeMCPManager{server: &fakeWorkspaceServer{elicitHeld: len(held) > 0, elicitErr: refused}},
@@ -251,5 +252,24 @@ func TestRespondToElicitation_NotHeldHere(t *testing.T) {
 	_ = json.NewDecoder(resp.Body).Decode(&body)
 	if resp.StatusCode != http.StatusConflict || body.Error != mcpctrl.ErrNotHeld.Error() || body.Closed {
 		t.Errorf("%d %+v", resp.StatusCode, body)
+	}
+}
+
+// An answer that could not be checked leaves the question open: it is waited
+// on still, and may be answered again.
+func TestRespondToElicitation_AnAnswerToGiveAgain(t *testing.T) {
+	status, body, published := postElicitationAnswerOf(t, entity.ErrAnswerNotSaved, nil)
+	if status != http.StatusConflict || body.Error != entity.ErrAnswerNotSaved.Error() || body.Closed || len(published) != 0 {
+		t.Errorf("got %d %+v %q", status, body, published)
+	}
+}
+
+// A question that could not be closed for want of the database has not expired.
+func TestRespondToElicitation_WithNoDatabase(t *testing.T) {
+	status, _, _ := postElicitationAnswer(t, func(context.Context, entity.CloseExpiredElicitationRequest) (*entity.CloseExpiredElicitationResponse, error) {
+		return nil, driver.ErrBadConn
+	})
+	if status != http.StatusServiceUnavailable {
+		t.Errorf("answered %d, want 503", status)
 	}
 }

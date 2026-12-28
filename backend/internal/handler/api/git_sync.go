@@ -47,6 +47,9 @@ func (h *handler) gitSync(run func(c crudctl.Controller, ctx context.Context, rq
 
 func (h *handler) saveGitSync() fiber.Handler {
 	return func(c fiber.Ctx) error {
+		if onAnotherAccount(c) {
+			return refuseOtherAccount(c)
+		}
 		c.Set(_headerContentType, _mimeJSON)
 		rq := mapper.FromHTTPRequestToSaveGitSyncRequestEntity(c)
 		if rq == nil {

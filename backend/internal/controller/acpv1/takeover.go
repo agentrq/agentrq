@@ -222,6 +222,9 @@ func (e *engineV1) claim(offer control) (*takenTurn, error) {
 	}
 	t := &takenTurn{turn: taken.Turn, s: s, await: e.peer.adopt(), ready: make(chan struct{})}
 	t.seq = e.q.takeOver(t)
+	e.mu.Lock()
+	s.seq = t.seq // Send now may come before the turn is awaited
+	e.mu.Unlock()
 	return t, nil
 }
 
@@ -293,7 +296,10 @@ func (e *engineV1) runTaken(d delivery) {
 	if t.s.modes != nil {
 		e.settleMode(e.ctx, t.s, "")
 	}
-	e.awaitTurn(t.s, d, t.await)
+	e.awaitTurn(t.s, d, func(ctx context.Context, result any, sent func()) error {
+		sent() // its prompt went out on an earlier connection
+		return t.await(ctx, result)
+	})
 }
 
 // replayedCtx marks a request the bridge replayed of a turn taken over.
@@ -375,7 +381,21 @@ func (pr *projector) adoptFrom(p *past, callID string) {
 	}
 	c := p.calls[key][0]
 	p.calls[key] = p.calls[key][1:]
-	pr.adopt(callID, c, p.asked[callID])
+	// The id may be used again later in the turn: a row between this use's and
+	// the next one's is of another request of this one.
+	others, prefix := map[string]agentlink.TakenCall{}, agentlink.RequestCallID(callID, "")
+	for k, rows := range p.calls {
+		asks, ok := strings.CutPrefix(k, prefix)
+		if !ok {
+			continue
+		}
+		for _, r := range rows {
+			if r.Row > c.Row && (len(p.calls[key]) == 0 || r.Row < p.calls[key][0].Row) {
+				others[asks] = r
+			}
+		}
+	}
+	pr.adopt(callID, c, p.asked[callID], others)
 }
 
 // leavingTurn decides whether the turn the connection's end cuts off

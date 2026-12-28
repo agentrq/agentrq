@@ -31,6 +31,12 @@ const (
 // is declared here, not shared, so acpv1 depends on no other ACP package and on
 // nothing from MCP.
 type Workspace interface {
+	// AccountClosed is whether the workspace's account is closed, whose agent
+	// is given nothing.
+	AccountClosed() bool
+	// AccountClosing is closed once it is, at once if it is already, until ctx
+	// ends; nil where no account is closed.
+	AccountClosing(ctx context.Context) <-chan struct{}
 	AttachAgentLink(link agentlink.Link)
 	DetachAgentLink(ctx context.Context, id string)
 	HandleAgentIdentity(ctx context.Context, sessionID string, p agentlink.IdentityReport)
@@ -117,6 +123,22 @@ type Workspace interface {
 	// CarryOnTask is a task and its newest messages, for an agent that
 	// carries it on.
 	CarryOnTask(ctx context.Context, taskID int64) (string, error)
+	// DeniedCommand is the command of the last approval answered in a turn of
+	// the task's prompted at since, when that answer was a no; zero for any
+	// other turn.
+	DeniedCommand(ctx context.Context, taskID int64, since time.Time) agentlink.Denial
+	// BlockAfterDeny moves the task to blocked, only while it is still the
+	// agent's and ongoing, its workspace is not archived, and the person has
+	// written nothing since since but the messages in except.
+	BlockAfterDeny(ctx context.Context, linkID string, taskID int64, since time.Time, except []int64) (bool, error)
+	// PostDeniedNote posts the note of a turn the agent ended over that no,
+	// which keeps the command.
+	PostDeniedNote(ctx context.Context, linkID string, taskID int64, note string, denial agentlink.Denial) error
+	// StoppedOnDeny is that denial, and its note, while the agent has not been
+	// told of it; zero for none.
+	StoppedOnDeny(ctx context.Context, taskID int64) (denial agentlink.Denial, note int64)
+	// ToldOfDeny records that the agent has been told of the note's command.
+	ToldOfDeny(ctx context.Context, taskID, note int64)
 	// RaiseCarryOns counts a cut turn's carry-ons as at least atLeast.
 	RaiseCarryOns(ctx context.Context, taskID int64, atLeast int)
 	ToolNames() map[string]struct{}

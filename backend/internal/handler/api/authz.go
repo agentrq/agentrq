@@ -26,6 +26,7 @@ import (
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/authz"
+	"github.com/agentrq/agentrq/backend/internal/service/dberr"
 	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
@@ -103,6 +104,8 @@ func (h *handler) authzMiddleware() fiber.Handler {
 			}
 			// As one that is not there: a 403 would tell which ids exist.
 			err = cmp.Or(missing, error(entity.ErrNotFound))
+		case dberr.Away(err):
+			return notChecked(c, err, "")
 		case err != nil:
 			zlog.Error().Err(err).Str("scope", route.Name).Msg("the add-on that decides what a person may do did not answer")
 			c.Set(_headerContentType, _mimeJSON)
@@ -236,6 +239,11 @@ func (h *handler) addAddOnRoutes(app *fiber.App, routes []AddOnRoutes) error {
 		for _, route := range added {
 			if len(route.Handlers) == 0 {
 				return fmt.Errorf("add-on %s: an app is mounted at %s: add its routes one by one, each named by its scope", r.AddOn, route.Path)
+			}
+			// Never reached there: what is under it and needs no sign-in is all
+			// that is answered. Here, as these hold what Use added too.
+			if underPublic(route.Path) {
+				return fmt.Errorf("add-on %s: the route %s %s is under %s, which is for Parts.PublicRoutes: use another path", r.AddOn, route.Method, route.Path, _publicPath)
 			}
 		}
 		was := map[string]bool{}

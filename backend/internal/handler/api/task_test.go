@@ -735,7 +735,7 @@ func (m *mockCrudHasIt) RespondToTask(_ context.Context, req entity.RespondToTas
 func TestRespondToTask_TellsNobodyTwice(t *testing.T) {
 	app := fiber.New()
 	srv, bus := &fakeWorkspaceServer{}, eventbus.New()
-	events := bus.Subscribe(1, monoflake.ID(100).String())
+	events := bus.Subscribe(1, monoflake.ID(100).String(), monoflake.ID(100).String())
 	h := &handler{crud: &mockCrudHasIt{}, mcpManager: &fakeMCPManager{server: srv}, bus: bus}
 	app.Post("/api/v1/workspaces/:id/tasks/:taskID", func(c fiber.Ctx) error {
 		signedin.Set(c, monoflake.ID(100).String(), monoflake.ID(100).String())

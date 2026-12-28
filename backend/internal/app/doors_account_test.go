@@ -8,6 +8,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -76,7 +77,7 @@ func TestAStreamListensToTheAccountAPersonWorksOn(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	resp, cancel, _ := connect(t, srv, "/", newTestToken(t, tokens, person), 3*time.Second)
+	resp, cancel, _ := connect(t, srv, "/?pageAccount="+account, newTestToken(t, tokens, person), 3*time.Second)
 	defer cancel()
 	defer resp.Body.Close()
 
@@ -93,7 +94,7 @@ func TestAStreamListensToTheAccountAPersonWorksOn(t *testing.T) {
 	// The stream of everything, which the bus keys by whose it is.
 	all := httptest.NewServer(handler)
 	defer all.Close()
-	resp, cancel, _ = connect(t, all, "/", newTestToken(t, tokens, person), 3*time.Second)
+	resp, cancel, _ = connect(t, all, "/?pageAccount="+account, newTestToken(t, tokens, person), 3*time.Second)
 	defer cancel()
 	defer resp.Body.Close()
 	bus.Publish(0, account, eventbus.Event{Type: "task.created"})
@@ -110,6 +111,28 @@ func TestAStreamListensToTheAccountAPersonWorksOn(t *testing.T) {
 	}
 }
 
+// Deleting the person ends their stream of another account, though the account
+// stays.
+func TestAStreamOfAnotherAccountEndsWithThePerson(t *testing.T) {
+	tokens := newTestTokenService(t)
+	person, account := monoflake.ID(5).String(), monoflake.ID(9).String()
+	bus := eventbus.New()
+	srv := httptest.NewServer(eventsHandler(nil, bus, onAccount{auth.NewAuthenticator(tokens), person, account, nil}, tokens))
+	defer srv.Close()
+	resp, cancel, _ := connect(t, srv, "/?pageAccount="+account, newTestToken(t, tokens, person), 5*time.Second)
+	defer cancel()
+	defer resp.Body.Close()
+	for until := time.Now().Add(5 * time.Second); !bus.UserSubscribed(account); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(until) {
+			t.Fatal("never subscribed")
+		}
+	}
+	bus.CloseUser(person)
+	if _, err := io.ReadAll(resp.Body); err != nil {
+		t.Errorf("the stream did not end: %v", err)
+	}
+}
+
 // A stream refused to a person on another account is audited as the person's.
 func TestARefusedStreamIsThePersons(t *testing.T) {
 	audit.ResetRefusalLimits()
@@ -122,7 +145,7 @@ func TestARefusedStreamIsThePersons(t *testing.T) {
 	checker := authz.New(&addon.Authz{Check: func(context.Context, addon.AuthzRequest) (bool, error) { return false, nil }}, 0)
 	handler := eventsHandler(nil, eventbus.New(), onAccount{auth.NewAuthenticator(tokens), person, account, nil}, tokens, checker)
 
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req := httptest.NewRequest(http.MethodGet, "/?pageAccount="+account, nil)
 	req.AddCookie(&http.Cookie{Name: "at", Value: newTestToken(t, tokens, person)})
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, req)
@@ -130,4 +153,38 @@ func TestARefusedStreamIsThePersons(t *testing.T) {
 	if w.Code != http.StatusForbidden || !strings.Contains(logged.String(), `"user_id":"`+person+`"`) || strings.Contains(logged.String(), account) {
 		t.Errorf("answered %d and logged %s, want the person", w.Code, logged.String())
 	}
+}
+
+// A stream of a page that shows another account than the session's is refused,
+// as is one its person may no longer work on.
+func TestAStreamRefusedForItsAccount(t *testing.T) {
+	tokens := newTestTokenService(t)
+	person, account := monoflake.ID(5).String(), monoflake.ID(9).String()
+	on := onAccount{auth.NewAuthenticator(tokens), person, account, nil}
+	for name, tc := range map[string]struct {
+		authn   auth.Authenticator
+		path    string
+		status  int
+		refusal error
+		named   string
+	}{
+		"names none":        {on, "/", http.StatusConflict, auth.ErrPageAccount, account},
+		"names the person":  {on, "/?pageAccount=" + person, http.StatusConflict, auth.ErrPageAccount, account},
+		"not allowed there": {notAllowed{on.Authenticator}, "/", http.StatusForbidden, auth.ErrAccountNotAllowed, ""},
+	} {
+		req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+		req.AddCookie(&http.Cookie{Name: "at", Value: newTestToken(t, tokens, person)})
+		w := httptest.NewRecorder()
+		eventsHandler(nil, eventbus.New(), tc.authn, tokens).ServeHTTP(w, req)
+		if w.Code != tc.status || w.Header().Get(auth.RefusalHeader) != tc.refusal.Error() || w.Header().Get(auth.PageAccountHeader) != tc.named {
+			t.Errorf("%s: %d %v", name, w.Code, w.Header())
+		}
+	}
+}
+
+// notAllowed is a session on an account its person may not work on.
+type notAllowed struct{ auth.Authenticator }
+
+func (notAllowed) Authenticate(context.Context, string) (auth.Identity, error) {
+	return auth.Identity{}, auth.ErrAccountNotAllowed
 }

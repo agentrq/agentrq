@@ -101,13 +101,14 @@ func (c *controller) Start(ctx context.Context) error {
 	zlog.Info().Msg("[notification] started controller")
 
 	go func() {
+		defer res.Done()
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case msg, ok := <-res.Events:
 				if !ok {
-					zlog.Warn().Msg("[notification] pubsub channel closed")
+					zlog.Info().Msg("[notification] pubsub channel closed")
 					return
 				}
 

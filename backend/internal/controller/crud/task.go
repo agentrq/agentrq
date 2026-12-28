@@ -75,6 +75,14 @@ func (c *controller) createTaskStoring(ctx context.Context, req entity.CreateTas
 	if !agenttask.ValidAssignee(req.Task.Assignee) {
 		return nil, entity.ErrInvalidAssignee
 	}
+	if req.Task.Status == "cron" && req.Task.CronSchedule == "" {
+		return nil, schedule.ErrMissing
+	}
+	if req.Task.CronSchedule != "" {
+		if err := validateCronForContext(ctx, req.Task.CronSchedule); err != nil {
+			return nil, err
+		}
+	}
 	userID := monoflake.IDFromBase62(req.UserID).Int64()
 	if c.limiter != nil && !c.limiter.AllowTask(userID) {
 		return nil, entity.ErrRateLimited
@@ -107,15 +115,6 @@ func (c *controller) createTaskStoring(ctx context.Context, req entity.CreateTas
 	}
 	if !isValidTaskStatus(status) {
 		return nil, fmt.Errorf("%w: %s", entity.ErrInvalidTaskStatus, status)
-	}
-
-	if status == "cron" {
-		if req.Task.CronSchedule == "" {
-			return nil, fmt.Errorf("cron_schedule is required for chronic tasks")
-		}
-		if err := validateCronForContext(ctx, req.Task.CronSchedule); err != nil {
-			return nil, err
-		}
 	}
 
 	if req.Task.ParentID != 0 {
@@ -402,6 +401,7 @@ func taskFilterOf(req entity.ListTasksRequest) base.TaskFilter {
 		PreloadMessages:      req.PreloadMessages,
 		AwaitingReply:        req.AwaitingReply,
 		PreloadReplyMessages: req.PreloadReplyMessages,
+		AsOf:                 req.AsOf,
 	}
 }
 
@@ -548,6 +548,9 @@ func resumedByMessage(m *model.Task) []string {
 		return nil
 	}
 	switch m.Status {
+	case "ongoing":
+		// It may be blocked by the time the message is written.
+		return []string{base.ResumeIfBlocked}
 	case "blocked", "completed", "rejected":
 		m.Status = "ongoing"
 		return []string{"Status"}
@@ -715,6 +718,8 @@ func (c *controller) RespondToTask(ctx context.Context, req entity.RespondToTask
 		c.unsaveIfTaskGone(ctx, req.TaskID, uid, req.Attachments, unsave)
 		return nil, err
 	}
+	// Before the words of a rejection are sent on, which start a turn of their own.
+	c.endTurn(ctx, updated)
 	if decision {
 		c.emitEvent(ctx, entity.CRUDEvent{
 			Action:       decided,
@@ -761,6 +766,50 @@ func (c *controller) RespondToTask(ctx context.Context, req entity.RespondToTask
 	return rs, nil
 }
 
+func (c *controller) SendHeldMessage(ctx context.Context, req entity.SendHeldMessageRequest) (*entity.SendHeldMessageResponse, error) {
+	if _, err := c.ensureActiveWorkspace(ctx, req.WorkspaceID, req.UserID); err != nil {
+		return nil, err
+	}
+	uid := monoflake.IDFromBase62(req.UserID).Int64()
+	m, err := c.repository.GetTaskRow(ctx, req.WorkspaceID, req.TaskID, uid)
+	if err != nil {
+		return nil, err
+	}
+	if m.Assignee != "agent" {
+		return nil, entity.ErrTaskWithPerson
+	}
+	was := m
+	changed := resumedByMessage(&m)
+	m.UpdatedAt = time.Now()
+	updated, err := c.repository.SendHeldMessage(ctx, m, was, req.MessageID, changed...)
+	rs := &entity.SendHeldMessageResponse{}
+	switch {
+	case errors.Is(err, base.ErrNotFound): // sent already, by another press
+	case errors.Is(err, base.ErrVersionConflict):
+		return nil, entity.ErrTaskChanged
+	case err != nil:
+		return nil, err
+	default:
+		for _, action := range []entity.Action{entity.ActionTaskUpdate, entity.ActionMessageSendHeld} {
+			c.emitEvent(ctx, entity.CRUDEvent{
+				Action:        action,
+				WorkspaceID:   req.WorkspaceID,
+				UserID:        uid,
+				ResourceType:  entity.ResourceTask,
+				ResourceID:    req.TaskID,
+				Actor:         entity.ActorHuman,
+				StatusChanged: action == entity.ActionTaskUpdate && updated.StatusChanged,
+			})
+		}
+	}
+	latest, err := c.repository.GetTask(ctx, req.WorkspaceID, req.TaskID, uid)
+	if err != nil {
+		return nil, err
+	}
+	rs.Task = modelMapper.FromTaskModelToTaskEntity(latest)
+	return rs, nil
+}
+
 // stillOpenTask refuses an approval or a rejection of a task that is completed
 // or rejected: an old button must not move it. A person reopens one by setting
 // its status, or by replying in an agent's one.
@@ -769,6 +818,13 @@ func stillOpenTask(status string) error {
 		return &entity.TaskClosedError{Status: status}
 	}
 	return nil
+}
+
+// endTurn ends the agent's turn on a task this write completed or rejected.
+func (c *controller) endTurn(ctx context.Context, t model.Task) {
+	if c.turns != nil && t.StatusChanged && stillOpenTask(t.Status) != nil {
+		c.turns.EndTurn(context.WithoutCancel(ctx), t.WorkspaceID, monoflake.ID(t.UserID).String(), t.ID)
+	}
 }
 
 // tellClosedCards announces the waiting cards a write of t closed. Never as
@@ -833,6 +889,7 @@ func (c *controller) UpdateTaskStatus(ctx context.Context, req entity.UpdateTask
 		return nil, err
 	}
 
+	c.endTurn(ctx, updated)
 	c.emitEvent(ctx, entity.CRUDEvent{
 		Action:        entity.ActionTaskUpdate,
 		WorkspaceID:   updated.WorkspaceID,

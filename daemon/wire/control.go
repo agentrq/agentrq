@@ -59,6 +59,9 @@ const (
 	// OpSessionLimit is the most agents the server lets this machine's
 	// account run there. An older daemon ignores it and keeps its own caps.
 	OpSessionLimit Op = "sessionLimit" // backend → daemon
+	// OpInterruptSession asks for Esc to be typed into a session: see
+	// [CapabilityInterrupt].
+	OpInterruptSession Op = "interruptSession" // backend → daemon
 	// How an agent can be signed in from another device, and an API key kept
 	// for it, both answered with [OpAgentSignIn]. Need [CapabilityAgentSignIn].
 	OpListAgentSignIn Op = "listAgentSignIn" // backend → daemon, correlated by ID
@@ -154,6 +157,9 @@ const CapabilityAgentSignIn = "agentSignIn"
 // CapabilityStopResult is a daemon that answers [OpKillSession] with an
 // [OpStopResult]. An older one is only asked, and says nothing when it fails.
 const CapabilityStopResult = "stopResult"
+
+// CapabilityInterrupt is a daemon that honours [OpInterruptSession].
+const CapabilityInterrupt = "interrupt"
 
 // CapabilityRestart is a daemon that honours [OpRestart], and CapabilityUpdate
 // one that can also install an [OpUpdateNow]. An older daemon ignores the op,
@@ -283,6 +289,9 @@ type SessionActivity struct {
 	// and ResetsAt when it said the limit lifts, nil when it did not say.
 	UsageLimited bool       `json:"usageLimited,omitempty"`
 	ResetsAt     *time.Time `json:"resetsAt,omitempty"`
+	// Quiet is a turn whose screen showed no sign of life since the last
+	// heartbeat. An agentrqd that cannot tell never says so.
+	Quiet bool `json:"quiet,omitempty"`
 }
 
 // SessionAsking is the payload of [OpSessionAsking].
@@ -465,6 +474,11 @@ func (s StartSession) Redacted() StartSession {
 
 // KillSession asks the daemon to end one.
 type KillSession struct {
+	SessionID uint64 `json:"sessionId"`
+}
+
+// InterruptSession is the payload of [OpInterruptSession].
+type InterruptSession struct {
 	SessionID uint64 `json:"sessionId"`
 }
 

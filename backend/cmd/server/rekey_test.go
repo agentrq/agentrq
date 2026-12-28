@@ -17,7 +17,7 @@ func TestRekeyCommand(t *testing.T) {
 	t.Setenv("ENV", "development")
 	t.Setenv("AGENTRQ_SQLITE_ENABLED", "true")
 	t.Setenv("AGENTRQ_SQLITE_DSN", filepath.Join(t.TempDir(), "agentrq.db"))
-	t.Setenv("AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY", "")
+	t.Setenv("AGENTRQ_SECRETS_ENCRYPTION_KEY", "a-key-of-this-test-servers-own-x")
 	var out, errOut bytes.Buffer
 	if code := rekey([]string{"-h"}, &out, &errOut); code != 0 || !strings.Contains(out.String(), "-check") || errOut.Len() != 0 {
 		t.Errorf("-h = %d, %q, %q", code, out.String(), errOut.String())

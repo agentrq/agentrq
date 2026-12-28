@@ -83,9 +83,14 @@ type Handler struct {
 	Auth      func(r *http.Request) (personID, accountID int64, err error)
 	OnShare   func(accountID, workspaceID int64, origin string)
 	OnUnshare func(accountID, workspaceID int64, origin string)
+	// Closed is whether an account is closed, whose browser is not connected.
+	// Optional.
+	Closed func(accountID int64) bool
 	// KeptOut closes its channel once a person with a browser connected may no
 	// longer be here, which closes the socket. Optional.
-	KeptOut func(ctx context.Context, personID int64) <-chan struct{}
+	KeptOut func(ctx context.Context, personID, accountID int64) <-chan struct{}
+	// Shut is also, closed too once the account worked on is. Optional.
+	Shut func(ctx context.Context, accountID int64, also <-chan struct{}) <-chan struct{}
 	// MayShare asks whether the person may share a site into a workspace, r
 	// being their socket's request; authz.ErrForbidden is no. It is asked at
 	// each share and about what is shared while the socket is open, and a share
@@ -178,10 +183,25 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
+	// Asked before anything is stored or sent: its ticket may be from before.
+	if h.Closed != nil && h.Closed(accountID) {
+		http.Error(w, "the account is closed", http.StatusForbidden)
+		return
+	}
 	browserID := r.URL.Query().Get("browser")
 	if !browserIDPattern.MatchString(browserID) {
 		http.Error(w, "browser must be 1-64 characters of A-Z, a-z, 0-9 and -", http.StatusBadRequest)
 		return
+	}
+
+	// Outlives the request's context, which ends when ServeHTTP would.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	// Watched from before anything is stored, and asked again before the
+	// browser is admitted: the store may take long.
+	var shut <-chan struct{}
+	if h.Shut != nil {
+		shut = h.Shut(ctx, accountID, nil)
 	}
 
 	connecting, connected := context.WithTimeout(r.Context(), storeWait)
@@ -192,25 +212,29 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "try again", http.StatusServiceUnavailable)
 		return
 	}
+	select {
+	case <-shut:
+		http.Error(w, "the account is closed", http.StatusForbidden)
+		return
+	default:
+	}
 	ws, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		return // Upgrade has written its own response.
 	}
 	conn := &wsConn{ws: ws}
-	if old := h.Hub.Add(accountID, browserID, conn); old != nil {
+	if old := h.Hub.Add(personID, accountID, browserID, conn); old != nil {
 		_ = old.Close()
 	}
 	s := newSocket(h, r, conn, personID, accountID, browserID)
 	s.connectionID = by.ConnectionID
 	defer func() {
+		// First: what runs in the background may hold what finish waits for.
+		cancel()
 		h.Hub.Remove(accountID, browserID, conn)
 		_ = conn.Close()
 		s.finish()
 	}()
-
-	// Outlives the request's context, which ends when ServeHTTP would.
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 
 	if err := s.greet(ctx); err != nil {
 		// An empty list would make the extension forget its shares.
@@ -230,7 +254,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	})
 	var keptOut <-chan struct{}
 	if h.KeptOut != nil {
-		keptOut = h.KeptOut(ctx, personID)
+		keptOut = h.KeptOut(ctx, personID, accountID)
+	}
+	if h.Shut != nil {
+		keptOut = h.Shut(ctx, accountID, keptOut)
 	}
 	go keepalive(ctx, keptOut, conn, pingPeriod)
 

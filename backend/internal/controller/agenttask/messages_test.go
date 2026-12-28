@@ -32,7 +32,7 @@ func TestReply(t *testing.T) {
 		e := newEnv(t, model.Workspace{})
 		e.repo.EXPECT().SystemGetTask(ctx, int64(101)).Return(row("notstarted"), nil)
 		e.ids.EXPECT().NextID().Return(int64(8))
-		e.repo.EXPECT().UpdateTask(ctx, gomock.Any(), "Status").DoAndReturn(func(_ context.Context, m model.Task, _ ...string) (model.Task, error) {
+		e.repo.EXPECT().UpdateTaskByAgent(ctx, gomock.Any(), "Status").DoAndReturn(func(_ context.Context, m model.Task, _ ...string) (model.Task, error) {
 			// Over a task still not started: one rejected meanwhile stays so.
 			if m.Status != "ongoing" || m.IfStatus != "notstarted" {
 				t.Errorf("status = %q over %q, want ongoing over notstarted", m.Status, m.IfStatus)
