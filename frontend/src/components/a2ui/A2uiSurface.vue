@@ -41,6 +41,8 @@ const props = defineProps({
   busy: Boolean,
   /** Draw the text above the card too, unless the card shows it. */
   withText: Boolean,
+  /** The message's id, which tells its card from one alike. */
+  cardId: { type: [String, Number], default: '' },
 })
 const emit = defineEmits(['action'])
 
@@ -69,6 +71,7 @@ watchEffect(() => {
   ui.answered = cardAnswer(props.metadata)
   ui.readOnly = props.readOnly || !!ui.answered
   ui.busy = props.busy
+  ui.cardId = props.cardId
 })
 
 const showText = computed(() => props.withText && !cardShowsText(surface.value, props.text))

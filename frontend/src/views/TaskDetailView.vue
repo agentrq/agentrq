@@ -345,7 +345,7 @@
                </div>
                <!-- A card the agent drew, or its question drawn as one, under its text unless the card shows it (folded: the card alone); the raw toggle shows the text alone. -->
                <A2uiSurface v-if="isCardMetadata(m.metadata) && !rawMessages.has(m.id)" :metadata="m.metadata" :text="m.text"
-                            :attachments="m.attachments" :workspace-id="workspaceId" class="text-[13px] text-gray-800 dark:text-zinc-200"
+                            :attachments="m.attachments" :workspace-id="workspaceId" :card-id="m.id" class="text-[13px] text-gray-800 dark:text-zinc-200"
                             :read-only="cardReadOnly(m)" :busy="cardsSending.has(m.id)" @action="sendCardAction(m, $event)"
                             :with-text="!(isProgressCard(m) && cardPins.isCollapsed(m.id))"
                             :class="isProgressCard(m) && cardPins.isCollapsed(m.id) ? FOLDED_CARD : ''" :data-collapsed="isProgressCard(m) && cardPins.isCollapsed(m.id) ? 'true' : undefined" data-quote-source />

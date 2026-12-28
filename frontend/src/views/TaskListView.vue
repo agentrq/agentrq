@@ -158,7 +158,7 @@
                   <!-- Quick actions for Pending -->
                   <div v-if="filterType === 'pending' && !readOnly" class="mt-3" @click.stop>
                     <PermissionAnswer v-if="isAgentConnected(task.workspaceId) && asksToRun(task)" :task="task" name="list" @allow="handleAction(task, 'allow')" @deny="handleAction(task, 'deny')">
-                      <button data-test="list-open" @click="openTask(task)" class="px-2.5 py-1.5 bg-white dark:bg-zinc-800 text-gray-700 dark:text-zinc-200 border border-gray-100 dark:border-zinc-700 rounded-lg text-[9px] font-black uppercase tracking-widest hover:bg-gray-50 dark:hover:bg-zinc-700 transition-all shadow-sm">
+                      <button data-test="list-open" data-not-an-answer @click="openTask(task)" class="px-2.5 py-1.5 bg-white dark:bg-zinc-800 text-gray-700 dark:text-zinc-200 border border-gray-100 dark:border-zinc-700 rounded-lg text-[9px] font-black uppercase tracking-widest hover:bg-gray-50 dark:hover:bg-zinc-700 transition-all shadow-sm">
                         Review
                       </button>
                     </PermissionAnswer>
@@ -171,7 +171,7 @@
                           Deny
                         </button>
                       </template>
-                      <button @click="openTask(task)" class="px-2.5 py-1.5 bg-white dark:bg-zinc-800 text-gray-700 dark:text-zinc-200 border border-gray-100 dark:border-zinc-700 rounded-lg text-[9px] font-black uppercase tracking-widest hover:bg-gray-50 dark:hover:bg-zinc-700 transition-all shadow-sm">
+                      <button data-not-an-answer @click="openTask(task)" class="px-2.5 py-1.5 bg-white dark:bg-zinc-800 text-gray-700 dark:text-zinc-200 border border-gray-100 dark:border-zinc-700 rounded-lg text-[9px] font-black uppercase tracking-widest hover:bg-gray-50 dark:hover:bg-zinc-700 transition-all shadow-sm">
                         Review
                       </button>
                     </div>

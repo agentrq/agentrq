@@ -11,6 +11,14 @@ import { apiPort } from '../lib/settings.js'
 // answer meant for one may reach the other.
 const STOOD = 700
 
+// The page's clock stands still meanwhile, so what follows a card's move is at
+// once however slow the machine is. Needs page.clock.install() before goto.
+async function atOnce(page, act) {
+  await page.clock.pauseAt(await page.evaluate(() => Date.now()) + 5_000)
+  await act()
+  await page.clock.resume()
+}
+
 const screens = {
   'a mouse': { use: {} },
   'a finger on a phone': { use: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }, touch: true },
@@ -46,6 +54,7 @@ for (const [hand, { use, touch }] of Object.entries(screens)) {
       const traffic = watchTraffic(page)
       const inputs = page.getByTestId('list-input')
       const allow = page.getByTestId('list-allow').first()
+      await page.clock.install()
       await page.goto('/tasks/pending')
       await expect.poll(async () => (await inputs.allTextContents()).slice(0, 3).sort()).toEqual(['run a', 'run b', 'run c'])
       const [first, second, third] = (await inputs.allTextContents()).map((command) => cards.find((c) => c.command === command))
@@ -60,14 +69,18 @@ for (const [hand, { use, touch }] of Object.entries(screens)) {
         await page.mouse.down({ clickCount: count })
         await page.mouse.up({ clickCount: count })
       }
-      // As soon as a card has gone, before the next has stood.
-      const gone = (card) => page.waitForFunction((command) => ![...document.querySelectorAll('[data-test="list-input"]')]
-        .some((el) => el.textContent === command), card.command, { polling: 'raf' })
+      // The card has gone and another one's Allow is under the spot, seen in
+      // one look: the list is blank for a moment while it is read again.
+      const gone = (card) => expect.poll(() => page.evaluate(([command, x, y]) => {
+        if ([...document.querySelectorAll('[data-test="list-input"]')].some((el) => el.textContent === command)) return null
+        return document.elementFromPoint(x, y)?.closest('[data-test="list-allow"]')?.getBoundingClientRect().toJSON() ?? null
+      }, [card.command, ...at]), 'the next card, under the same spot').toMatchObject(box)
 
-      await press(1)
-      await gone(first)
-      expect(await allow.boundingBox(), 'the next card, under the same spot').toEqual(box)
-      await press(2)
+      await atOnce(page, async () => {
+        await press(1)
+        await gone(first)
+        await press(2)
+      })
       await page.waitForTimeout(STOOD)
       await page.screenshot({ path: test.info().outputPath('after-a-double-click.png') })
       expect(await verdict(first)).toBe('allow')
@@ -75,17 +88,15 @@ for (const [hand, { use, touch }] of Object.entries(screens)) {
 
       // Answered elsewhere just before a single click: the card under the
       // pointer is another one by then.
-      await page.request.post(`/api/v1/workspaces/${workspace.id}/tasks/${second.task.id}/permission`, {
-        headers: { 'X-Requested-With': 'XMLHttpRequest' },
-        data: { requestId: `twice-${second.task.id}`, behavior: 'deny' },
-      }).then((res) => expect(res.ok(), 'answered elsewhere').toBe(true))
-      // Clicked in the page, so it is in the very frame the card moved.
-      await page.waitForFunction(([command, x, y]) => {
-        if ([...document.querySelectorAll('[data-test="list-input"]')].some((el) => el.textContent === command)) return false
-        const there = document.elementFromPoint(x, y)?.closest('[data-test="list-allow"]')
-        there?.click()
-        return !!there
-      }, [second.command, ...at], { polling: 'raf' })
+      await atOnce(page, async () => {
+        const res = await page.request.post(`/api/v1/workspaces/${workspace.id}/tasks/${second.task.id}/permission`, {
+          headers: { 'X-Requested-With': 'XMLHttpRequest' },
+          data: { requestId: `twice-${second.task.id}`, behavior: 'deny' },
+        })
+        expect(res.ok(), 'answered elsewhere').toBe(true)
+        await gone(second)
+        await press(1)
+      })
       await page.waitForTimeout(STOOD)
       expect(await verdict(third), 'a click as the card moved there').toBe('pending')
 
@@ -117,21 +128,20 @@ test('the keyboard follows the same rule, on the page of a task', async ({ page,
   await expect.poll(verdicts).toEqual(['pending', 'pending'])
 
   const traffic = watchTraffic(page)
+  await page.clock.install()
   await page.goto(`/workspaces/${workspace.id}/tasks/${task.id}`)
   const allow = page.getByRole('button', { name: 'Allow Once' })
   await expect(allow).toHaveCount(2)
   await page.waitForTimeout(STOOD)
-  await allow.first().press('Enter')
-  // The other card has moved up; Enter pressed at once is not for it yet.
-  await page.waitForFunction(() => {
-    const left = [...document.querySelectorAll('button')].filter((b) => b.textContent.trim() === 'Allow Once')
-    if (left.length !== 1) return false
-    left[0].focus({ preventScroll: true })
-    return true
-  }, null, { polling: 'raf' })
-  await page.keyboard.press('Enter')
+  await atOnce(page, async () => {
+    await allow.first().press('Enter')
+    await expect(allow).toHaveCount(1)
+    // The other card has moved up; Enter pressed at once is not for it yet.
+    await allow.press('Enter')
+  })
   await page.waitForTimeout(STOOD)
-  expect(await verdicts()).toEqual(['allow', 'pending'])
+  // Sent at once, the two may be stored in either order.
+  expect((await verdicts()).sort(), 'one answered, one still waiting').toEqual(['allow', 'pending'])
   await allow.press('Enter')
   await expect.poll(verdicts).toEqual(['allow', 'allow'])
   stream.close()

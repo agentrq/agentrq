@@ -5,14 +5,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp, h, nextTick, reactive, withDirectives } from 'vue'
 
-import { cardsMoved, settle, vSettled } from '../src/composables/useSettledAnswer'
+import { settle, vSettled } from '../src/composables/useSettledAnswer'
 
 const Cards = {
   props: { cards: { type: Array, required: true }, tick: { type: Number, default: 0 } },
   emits: ['answer'],
   setup: (props, { emit }) => () => h('div', props.cards.map((c) => withDirectives(
     h('section', { key: c.key ?? c.id, 'data-id': c.id, 'data-tick': props.tick },
-      [h('button', { type: 'button', onClick: () => emit('answer', c.id) }, 'Allow')]),
+      [h('button', { type: 'button', onClick: () => emit('answer', c.id) }, 'Allow'),
+        h('button', { type: 'button', 'data-not-an-answer': '', onClick: () => emit('answer', 'opened') }, 'Open')]),
     [[vSettled, c.id]],
   ))),
 }
@@ -153,21 +154,89 @@ describe('an answer button on a card', () => {
     expect(answers()).toEqual(['a'])
   })
 
-  it('is not moved by the person scrolling, and is by a scroll of the app', () => {
-    show([{ id: 'a' }, { id: 'b' }])
+  it('is not moved by a scroll alone', () => {
+    show([{ id: 'a' }])
     wait(1000)
-    // Scrolled by 40: up on the screen, at the same place in the content.
+    // Scrolled by 40: up on the screen, at the same place in as much content.
     list().scrollTop = 40
-    tops = { a: -40, b: -40 }
+    tops = { a: -40 }
+    click('a')
+    // Seen by the sampling too, and scrolled back.
+    wait(100)
+    list().scrollTop = 0
+    tops = { a: 0 }
+    click('a')
+    expect(answers()).toEqual(['a', 'a'])
+  })
+
+  it('is moved when the content shrinks and the scroll is pulled up with it', () => {
+    let height = 900
+    show([{ id: 'a' }])
+    Object.defineProperty(list(), 'scrollHeight', { get: () => height })
+    wait(1000)
+    list().scrollTop = 200
+    tops = { a: -200 }
+    wait(1000)
+    // What was below goes: the browser scrolls back, the card slides down.
+    height = 800
+    list().scrollTop = 100
+    tops = { a: -100 }
+    click('a')
+    expect(answers()).toEqual([])
+    wait(500)
     click('a')
     expect(answers()).toEqual(['a'])
+  })
 
-    cardsMoved(list())
+  it('is not moved by content that changes and leaves it where it was', () => {
+    let height = 900
+    show([{ id: 'a' }])
+    Object.defineProperty(list(), 'scrollHeight', { get: () => height })
+    wait(1000)
+    height = 1200
+    wait(100)
+    // What was above grows and the scroll keeps the card where it stood.
+    list().scrollTop = 60
+    click('a')
+    // A scroll after it is still a scroll.
+    wait(100)
+    list().scrollTop = 90
+    tops = { a: -30 }
+    click('a')
+    expect(answers()).toEqual(['a', 'a'])
+  })
+
+  it('keeps its age when the list is rebuilt and it is back where it was', async () => {
+    show([{ id: 'a' }, { id: 'b' }])
+    tops = { a: 0, b: 40 }
+    wait(1000)
+    await redraw({ cards: [] })
+    wait(200)
+    await redraw({ cards: [{ id: 'a' }, { id: 'b' }] })
     click('b')
-    cardsMoved(document.createElement('div'))
-    wait(500)
+    expect(answers()).toEqual(['b'])
+
+    // Back somewhere else, or back late, it is a new card.
+    await redraw({ cards: [] })
+    tops = { a: 0, b: 0 }
+    await redraw({ cards: [{ id: 'b' }] })
     click('b')
-    expect(answers()).toEqual(['a', 'b'])
+    wait(1000)
+    await redraw({ cards: [] })
+    wait(1000)
+    await redraw({ cards: [{ id: 'b' }] })
+    click('b')
+    expect(answers()).toEqual(['b'])
+  })
+
+  it('leaves a button beside the answers alone', () => {
+    show([{ id: 'a' }])
+    const open = root.querySelectorAll('button')[1]
+    open.click()
+    const repeat = new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true })
+    open.dispatchEvent(repeat)
+    expect(answers()).toEqual(['opened'])
+    expect(repeat.defaultPrevented).toBe(false)
   })
 
   it('lets a held Enter click nothing', () => {

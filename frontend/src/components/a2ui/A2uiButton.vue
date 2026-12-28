@@ -30,7 +30,7 @@ const problems = computed(() => (props.ctx.ui.readOnly ? [] : failedChecks(props
 const checkId = `a2ui-check-${useId()}`
 // Only a button that sends an answer waits for its card to stand still; an
 // update that changes what it sends makes it another one.
-const answers = computed(() => (props.c.action.event ? JSON.stringify([props.ctx.surface.surfaceId, props.c.id, props.c.action]) : null))
+const answers = computed(() => (props.c.action.event ? JSON.stringify([props.ctx.ui.cardId, props.ctx.surface.surfaceId, props.c.id, props.c.action]) : null))
 
 function click() {
   if (trigger.value) props.ctx.modal.open()

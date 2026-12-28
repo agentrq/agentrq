@@ -16,7 +16,7 @@
       <button v-if="whole" type="button" @click="$emit('allow')" :data-test="`${name}-allow`" :class="CHAT_PRIMARY_BUTTON">Allow</button>
       <button type="button" @click="$emit('deny')" :data-test="`${name}-deny`" :class="CHAT_DANGER_BUTTON">Deny</button>
       <slot>
-        <button v-if="!whole" type="button" @click="$emit('open')" :data-test="`${name}-open`" :class="CHAT_SECONDARY_BUTTON">Open to review</button>
+        <button v-if="!whole" type="button" @click="$emit('open')" :data-test="`${name}-open`" data-not-an-answer :class="CHAT_SECONDARY_BUTTON">Open to review</button>
       </slot>
     </div>
   </div>
