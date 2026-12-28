@@ -410,6 +410,9 @@ func upgradeRoot(t *testing.T, configure func(*Config)) {
 			if err == nil {
 				// Open until the end: a terminal needs its machine there.
 				t.Cleanup(func() { ws.Close() })
+				if strings.HasSuffix(path, "/daemon/connect") {
+					registered(t, ws)
+				}
 			}
 			if res == nil {
 				t.Fatal(err)
@@ -690,5 +693,28 @@ func TestAnAddOnThatWouldMissARootMoveIsLogged(t *testing.T) {
 	}
 	if !ran || len(named) != 1 || !strings.Contains(named[0], `"addon":"missing"`) {
 		t.Errorf("hook ran %v, named %q in %s", ran, named, out)
+	}
+}
+
+// registered waits for the server to have registered an agentrqd's socket,
+// which the dial returns before: a pong comes only afterwards.
+func registered(t *testing.T, ws *websocket.Conn) {
+	t.Helper()
+	pong := make(chan struct{}, 1)
+	ws.SetPongHandler(func(string) error { pong <- struct{}{}; return nil })
+	go func() {
+		for {
+			if _, _, err := ws.ReadMessage(); err != nil {
+				return
+			}
+		}
+	}()
+	if err := ws.WriteControl(websocket.PingMessage, nil, time.Now().Add(5*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-pong:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the server never registered the machine")
 	}
 }
