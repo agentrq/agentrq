@@ -24,6 +24,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/service/auth"
 )
 
 // team is what an add-on says of bob working on alice's account.
@@ -150,6 +151,11 @@ func TestAMembersTokensEndWithTheirMembership(t *testing.T) {
 		}
 	}
 	check(http.StatusOK, "while a member")
+	// An enrolled machine would outlast the membership.
+	code := as(s, http.MethodPost, "/mcp", wide, "application/json", `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"machines","arguments":{"action":"createEnrolmentCode"}}}`)
+	if !strings.Contains(code.Body.String(), auth.ErrOwnAccountOnly.Error()) || strings.Contains(code.Body.String(), "agentrqd enroll") {
+		t.Errorf("a member enrolling a machine: %d %s", code.Code, code.Body)
+	}
 
 	// An older server checks a token with the first key alone, as
 	// ValidateToken does.
@@ -249,10 +255,31 @@ func TestARemovedMembersAgentsAreCutOff(t *testing.T) {
 		}
 		return ended(func() error { _, err := res.Body.Read(make([]byte, 1<<10)); return err })
 	}
+	// question is a call that waits for a person's answer.
+	question := func() <-chan struct{} {
+		t.Helper()
+		id := as(s, http.MethodPost, "/mcp/workspace", token, "application/json", initialize).Header().Get("Mcp-Session-Id")
+		r, err := http.NewRequest(http.MethodPost, srv.URL+"/mcp/workspace", strings.NewReader(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"elicit","arguments":{`+
+			`"taskId":"`+b62(task)+`","message":"which?","mode":"url","url":"https://example.com"}}}`))
+		s.must(err)
+		r.Host = "localhost"
+		for name, value := range map[string]string{"Authorization": "Bearer " + token, "Content-Type": "application/json",
+			"Accept": "application/json, text/event-stream", "Mcp-Session-Id": id} {
+			r.Header.Set(name, value)
+		}
+		res, err := (&http.Client{Transport: &http.Transport{}}).Do(r)
+		s.must(err)
+		t.Cleanup(func() { res.Body.Close() })
+		if res.StatusCode != http.StatusOK {
+			t.Fatalf("the question: %d", res.StatusCode)
+		}
+		return ended(func() error { _, err := res.Body.Read(make([]byte, 1<<10)); return err })
+	}
 	open := map[string]<-chan struct{}{
 		"the workspace stream":  stream("/mcp/workspace", token),
 		"the account's listen":  listen(),
 		"the native connection": ended(func() error { _, _, err := ws.ReadMessage(); return err }),
+		"a waiting question":    question(),
 	}
 
 	m.set(true, errors.New("down"))

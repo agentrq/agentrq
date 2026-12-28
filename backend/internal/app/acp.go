@@ -102,7 +102,9 @@ func (a acpV1Auth) WorkspaceForToken(ctx context.Context, token string) (int64, 
 // Gone closes once the member a connection's token was made for may no longer
 // work on its account; nil for the account's own.
 func (a acpV1Auth) Gone(ctx context.Context, token string) <-chan struct{} {
-	claims, err := a.tokens.ValidateAgentToken(ctx, token)
+	// Not asked again here: the watch asks at once, and only a no ends it, where
+	// an add-on that failed just now would look like one.
+	claims, err := a.tokens.AgentClaimsUnasked(token)
 	if err != nil {
 		closed := make(chan struct{})
 		close(closed)

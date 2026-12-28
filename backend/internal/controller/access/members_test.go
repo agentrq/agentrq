@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
@@ -56,5 +57,16 @@ func TestMembersAnswerAsASessionWould(t *testing.T) {
 	}
 	if asked.PersonID == "" || asked.Account != "1" {
 		t.Errorf("asked about %+v", asked)
+	}
+}
+
+// A member whose own account is deleted keeps nothing open either.
+func TestADeletedMembersConnectionIsClosed(t *testing.T) {
+	m := NewMembers()
+	m.Use(auth.NewAddOnAuthenticator(nil, 0, nil, nil), memberAccounts{entity.ErrNotFound})
+	select {
+	case <-m.Gone(context.Background(), "2", "1"):
+	case <-time.After(5 * time.Second):
+		t.Error("still open")
 	}
 }

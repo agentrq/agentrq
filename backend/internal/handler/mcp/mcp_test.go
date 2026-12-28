@@ -36,6 +36,10 @@ func (m *mockTokenSvc) ValidateAgentToken(_ context.Context, token string) (*aut
 	return m.ValidateToken(token)
 }
 
+func (m *mockTokenSvc) AgentClaimsUnasked(token string) (*auth.Claims, error) {
+	return m.ValidateToken(token)
+}
+
 func (m *mockTokenSvc) MemberGone(context.Context, *auth.Claims) <-chan struct{} { return nil }
 
 func (m *mockTokenSvc) ValidateToken(tokenStr string) (*auth.Claims, error) {

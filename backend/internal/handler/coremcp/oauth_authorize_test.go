@@ -97,6 +97,10 @@ func (a authorizeTokenSvc) ValidateAgentToken(_ context.Context, token string) (
 	return a.ValidateToken(token)
 }
 
+func (s authorizeTokenSvc) AgentClaimsUnasked(token string) (*auth.Claims, error) {
+	return s.ValidateToken(token)
+}
+
 func (authorizeTokenSvc) MemberGone(context.Context, *auth.Claims) <-chan struct{} { return nil }
 func (authorizeTokenSvc) ValidateSessionToken(tokenStr string) (*auth.Claims, error) {
 	if tokenStr == "valid-auth-cookie" {

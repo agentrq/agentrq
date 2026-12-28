@@ -35,15 +35,10 @@ func (m *Members) Check(ctx context.Context, member, account string) error {
 	if m.authn == nil {
 		return auth.ErrAccountNotAllowed
 	}
-	who, err := identityOf(ctx, m.accounts, monoflake.IDFromBase62(member).Int64())
-	switch {
-	case errors.Is(err, entity.ErrNotFound):
-		return auth.ErrAccountNotAllowed
-	// No answer about who they are is no answer, not a no.
-	case err != nil:
-		return fmt.Errorf("%w: %w", auth.ErrUnavailable, err)
+	who, err := m.identity(ctx, member, account)
+	if err != nil {
+		return err
 	}
-	who.Account = account
 	return m.authn.Recheck(ctx, who)
 }
 
@@ -52,5 +47,22 @@ func (m *Members) Gone(ctx context.Context, member, account string) <-chan struc
 	if m.authn == nil {
 		return nil
 	}
-	return KeptOut(m.authn, m.accounts)(ctx, monoflake.IDFromBase62(member).Int64(), monoflake.IDFromBase62(account).Int64())
+	return m.authn.Watch(ctx, func(ctx context.Context) (auth.Identity, error) {
+		return m.identity(ctx, member, account)
+	})
+}
+
+// identity is the member working on account. One whose own account is gone is
+// a member no longer.
+func (m *Members) identity(ctx context.Context, member, account string) (auth.Identity, error) {
+	who, err := identityOf(ctx, m.accounts, monoflake.IDFromBase62(member).Int64())
+	switch {
+	case errors.Is(err, entity.ErrNotFound):
+		return who, auth.ErrAccountNotAllowed
+	// No answer about who they are is no answer, not a no.
+	case err != nil:
+		return who, fmt.Errorf("%w: %w", auth.ErrUnavailable, err)
+	}
+	who.Account = account
+	return who, nil
 }

@@ -43,6 +43,22 @@ func (s *tokenService) signAgent(claims Claims, by Member) (string, error) {
 // ValidateAgentToken is ValidateToken for the doors a member's token opens: it
 // takes one too, while the member may still work on its account.
 func (s *tokenService) ValidateAgentToken(ctx context.Context, tokenStr string) (*Claims, error) {
+	claims, err := s.AgentClaimsUnasked(tokenStr)
+	if err != nil || claims.Member == "" {
+		return claims, err
+	}
+	if s.members == nil {
+		return nil, ErrAccountNotAllowed
+	}
+	if err := s.members.Check(ctx, claims.Member, claims.Subject); err != nil {
+		return nil, err
+	}
+	return claims, nil
+}
+
+// AgentClaimsUnasked reads a token ValidateAgentToken takes without asking
+// about its member: only to watch, with MemberGone, a connection it let in.
+func (s *tokenService) AgentClaimsUnasked(tokenStr string) (*Claims, error) {
 	claims, err := s.ValidateToken(tokenStr)
 	if !errors.Is(err, jwt.ErrTokenSignatureInvalid) {
 		return claims, err
@@ -55,11 +71,6 @@ func (s *tokenService) ValidateAgentToken(ctx context.Context, tokenStr string) 
 		return nil, merr
 	case members.Member == "" || members.Member == members.Subject:
 		return nil, errInvalidToken
-	case s.members == nil:
-		return nil, ErrAccountNotAllowed
-	}
-	if err := s.members.Check(ctx, members.Member, members.Subject); err != nil {
-		return nil, err
 	}
 	return members, nil
 }

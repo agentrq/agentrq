@@ -325,6 +325,7 @@ type TokenService interface {
 	CreateSupervisorLaunchToken(userID string, by Member, workspaceID string) (string, error)
 	CreateOAuthCodeToken(userID string, by Member, workspaceID, codeChallenge string) (string, error)
 	ValidateAgentToken(ctx context.Context, tokenStr string) (*Claims, error)
+	AgentClaimsUnasked(tokenStr string) (*Claims, error)
 	MemberGone(ctx context.Context, claims *Claims) <-chan struct{}
 	CreateTerminalTicket(personID, accountID, sessionID string) (string, error)
 	ValidateTerminalTicket(tokenStr, sessionID string) (*Claims, error)

@@ -370,12 +370,10 @@ func (h *handler) serveWorkspace(w http.ResponseWriter, r *http.Request, workspa
 	srv := h.mcpManager.Get(workspaceID, userID)
 	zlog.Debug().Int64("workspace_id", workspaceID).Str("user_id", userID).Str("method", r.Method).Msg("MCP streamable handler")
 	ctx := agentContext(r, claims)
-	// The push stream stays open, so a member's is watched.
-	if r.Method == http.MethodGet {
-		var stop context.CancelFunc
-		ctx, stop = auth.WhileMember(ctx, h.tokenSvc, claims)
-		defer stop()
-	}
+	// A member's is watched: the push stream stays open, and a call may wait an
+	// hour for a person's answer.
+	ctx, stop := auth.WhileMember(ctx, h.tokenSvc, claims)
+	defer stop()
 
 	if r.Method == http.MethodPost {
 		body, _ := io.ReadAll(r.Body)

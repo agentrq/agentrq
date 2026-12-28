@@ -324,10 +324,12 @@ func (a addOnAuthenticator) Watch(ctx context.Context, who func(ctx context.Cont
 		for {
 			id, err := who(ctx)
 			if err == nil {
-				if err := a.Recheck(ctx, id); errors.Is(err, addon.ErrNotSignedIn) || errors.Is(err, ErrAccountNotAllowed) {
-					close(out)
-					return
-				}
+				err = a.Recheck(ctx, id)
+			}
+			// who may refuse too, as for a member whose account is gone.
+			if errors.Is(err, addon.ErrNotSignedIn) || errors.Is(err, ErrAccountNotAllowed) {
+				close(out)
+				return
 			}
 			select {
 			case <-ctx.Done():

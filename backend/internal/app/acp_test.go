@@ -345,3 +345,32 @@ func TestTheAppServesACPV1(t *testing.T) {
 		t.Fatalf("GET /api/acp/v1 answered %d %q, want %d %q", rr.Code, body, http.StatusUnauthorized, want)
 	}
 }
+
+// downMembers is a member nobody can answer about just now.
+type downMembers struct{}
+
+func (downMembers) Check(context.Context, string, string) error { return auth.ErrUnavailable }
+func (downMembers) Gone(context.Context, string, string) <-chan struct{} {
+	return make(chan struct{})
+}
+
+// A new connection is closed for a token that reads as nothing, and not for an
+// add-on that failed since the connection was let in.
+func TestAMembersNativeConnectionOutlastsAFailingAddOn(t *testing.T) {
+	tokens := auth.NewTokenService(auth.TokenConfig{APISecret: "api", MCPSecret: "mcp", Members: downMembers{}})
+	token, err := tokens.CreateMCPToken("owner", "member", "space", "access")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := acpV1Auth{acpTokenAuth{tokens: tokens}}
+	select {
+	case <-a.Gone(context.Background(), token):
+		t.Error("closed though nobody said no")
+	default:
+	}
+	select {
+	case <-a.Gone(context.Background(), "nothing"):
+	default:
+		t.Error("open for a token that reads as nothing")
+	}
+}
