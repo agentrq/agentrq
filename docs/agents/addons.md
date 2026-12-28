@@ -255,6 +255,9 @@ are in agentrq-pro.
 - **A session on another account than its person's is asked of `Authn.WorksOn`
   at every request and on every open connection.** No answer is a 503, never a
   turn to the person's own account. Root never switches.
+- **`Authn.StartsIn` is asked only at a sign-in**, of a browser that keeps no
+  choice or one that no longer holds. A renewal that asked would move somebody
+  mid-use. No answer refuses, never their own instead.
 - **Going back to a release without this is not safe once somebody has
   switched**: it renews their session as their own account, under a page that
   still shows the other.
@@ -286,8 +289,9 @@ are in agentrq-pro.
   owner sees them.
 - **A renewal keeps the account** the device cookie names, and asks again; it
   never turns to the person's own by itself. A sign-in takes it up too, or where
-  they may no longer, takes their own and drops the choice.
-- **Only a switch chooses**, by writing that cookie: `POST /api/v1/auth/refresh/account`
+  they may no longer, starts again as with no choice.
+- **A switch chooses** (with `StartsIn`, so does a sign-in), by writing that
+  cookie: `POST /api/v1/auth/refresh/account`
   with `{accountId}`, `""` for one's own, which is what an add-on's menu calls.
   It is under the refresh cookie's path, so it works with the access token
   expired and the account refused.

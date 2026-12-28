@@ -59,6 +59,13 @@ type Authn struct {
 	// account, and about its open connections, so it should be quick: an
 	// error is no yes, and is answered with a 503. Nil lets nobody.
 	WorksOn func(ctx context.Context, personID, accountID int64) (bool, error)
+	// StartsIn is the account a sign-in puts personID on, in a browser that
+	// keeps no choice for them, or one that no longer holds: personID for their
+	// own, or another, which WorksOn must then say yes to. The answer is kept in
+	// the browser. A renewal never asks, so it moves nobody. An error refuses the
+	// sign-in, and so does 0: never their own instead. It is not asked about
+	// root. Nil starts everyone on their own.
+	StartsIn func(ctx context.Context, personID int64) (accountID int64, err error)
 	// LoginPage is what the login page offers besides the root access token,
 	// read each time the page opens. ctx ends after 5 s: answer what there is
 	// then, since root signs in on the same page.

@@ -10,6 +10,7 @@ package access
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync/atomic"
 	"time"
 
@@ -52,6 +53,32 @@ func NewAuthenticator(tokens auth.TokenService, a *addon.Authn, recheckEvery tim
 		}
 		return mapper.FromAddOnIdentityToIdentity(id), nil
 	}, worksOn)
+}
+
+// startsInWait bounds the question of where a person starts.
+const startsInWait = 10 * time.Second
+
+// StartsIn says which account a browser that keeps no choice for personID
+// starts on, as the add-on that signs people in answers it: nil with none that
+// does. No answer, and no account, are ErrUnavailable, never their own.
+func StartsIn(a *addon.Authn) func(ctx context.Context, personID string) (string, error) {
+	if a == nil || a.StartsIn == nil {
+		return nil
+	}
+	return func(ctx context.Context, personID string) (string, error) {
+		account, err := auth.AskAddOn(ctx, startsInWait, func(ctx context.Context) (int64, error) {
+			return a.StartsIn(ctx, monoflake.IDFromBase62(personID).Int64())
+		})
+		if err != nil {
+			// Not wrapped: an ErrNotSignedIn from here must not pass for one of
+			// Authenticate's, which signs them in on their own.
+			return "", fmt.Errorf("%w: %v", auth.ErrUnavailable, err)
+		}
+		if account <= 0 {
+			return "", fmt.Errorf("%w: it starts them on no account", auth.ErrUnavailable)
+		}
+		return monoflake.ID(account).String(), nil
+	}
 }
 
 // KeptOut watches over a person's open connection to accountID, and closes the
