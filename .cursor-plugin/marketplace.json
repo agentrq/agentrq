@@ -5,7 +5,7 @@
     "email": "hi@agentrq.com"
   },
   "metadata": {
-    "description": "Task manager and orchestrator for AI agents. Trigger agentic flows with events on your desired language."
+    "description": "Task manager and orchestrator for AI agents. Trigger agentic flows with events in your desired language."
   },
   "plugins": [
     {
