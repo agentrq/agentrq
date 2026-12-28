@@ -277,11 +277,9 @@ func TestAnAddOnThatRanWithNothingTakenOverIsNeverHeldBack(t *testing.T) {
 			u.save(cfg, "authn", `{"enabled":false,"google":{"clientId":"","clientSecret":""},"github":{"clientId":"half-id","clientSecret":""},"oauth2Providers":[]}`)
 		})
 		u.t.Setenv(authnEnv, "true")
-		u.start(withProviders, linked, func(cfg Config) {
-			if _, _, err := buildAddOns(cfg.ConfigSvc, noHost); err == nil || !strings.Contains(err.Error(), "authn.github needs both") {
-				u.t.Errorf("the start: %v", err)
-			}
-		})
+		u.refused(withProviders, linked, "authn.github needs both")
+		u.t.Setenv(authnEnv, "")
+		u.start(withProviders, linked, nil)
 	})
 }
 
@@ -296,11 +294,7 @@ func TestAnAddOnThatRanBeforeItAdoptedIsNeverHeldBack(t *testing.T) {
 			u.wantOn(cfg, false, true, authnEnv)
 			u.served(cfg)
 		})
-		u.start(withProviders, after, func(cfg Config) {
-			if _, _, err := buildAddOns(cfg.ConfigSvc, noHost); err == nil || !strings.Contains(err.Error(), "authn.google needs both") {
-				u.t.Errorf("the start: %v", err)
-			}
-		})
+		u.refused(withProviders, after, "authn.google needs both")
 	})
 }
 
@@ -510,11 +504,7 @@ func TestAnAddOnSavedAsOnIsNotHeldBack(t *testing.T) {
 		})
 		for _, val := range []string{"", "true"} {
 			u.t.Setenv(authnEnv, val)
-			u.start(withProviders, picky, func(cfg Config) {
-				if _, _, err := buildAddOns(cfg.ConfigSvc, noHost); err == nil || !strings.Contains(err.Error(), "authn.google needs both") {
-					u.t.Errorf("with %q, the start: %v", val, err)
-				}
-			})
+			u.refused(withProviders, picky, "authn.google needs both")
 		}
 		if strings.Contains(u.log.String(), "the server starts without it") {
 			u.t.Errorf("the log says it starts:\n%s", u.log)

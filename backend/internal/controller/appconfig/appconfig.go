@@ -103,6 +103,10 @@ type (
 		OtherKey string
 		// Check refuses a config the server could not start with.
 		Check func(config.Service) error
+		// Starts, when set, refuses what the server would not start on. Load
+		// asks it before it writes, inside its transaction: it reads no
+		// database.
+		Starts func(config.Service) error
 		// AddOns are the add-ons' blocks, by key. One with an EnabledEnv is
 		// on in every config the controller makes, whatever is stored.
 		AddOns map[string]entity.AppConfigurationAddOn
@@ -138,6 +142,7 @@ type (
 		key    string
 		other  string
 		check  func(config.Service) error
+		starts func(config.Service) error
 		addOns map[string]entity.AppConfigurationAddOn
 		// built guards what AddOnsBuilt writes in addOns.
 		built sync.RWMutex
@@ -178,7 +183,7 @@ func New(p Params) (Controller, error) {
 	if p.OtherKey != "" && len(p.OtherKey) != 32 {
 		return nil, fmt.Errorf("the other encryption key: what it opens was encrypted with a key of 32 bytes, not %d", len(p.OtherKey))
 	}
-	return &controller{other: p.OtherKey, db: p.DB, repo: appconfigs.New(p.DB), base: p.Base, key: p.Key, check: p.Check, addOns: maps.Clone(p.AddOns), adopts: p.Adopts, checkAddOn: p.CheckAddOn, licensed: p.ServerLicensed, appURL: p.AppURL, signIn: p.SignInURLs, defURL: p.DefaultBaseURL, saved: p.Saved}, nil
+	return &controller{other: p.OtherKey, db: p.DB, repo: appconfigs.New(p.DB), base: p.Base, key: p.Key, check: p.Check, starts: p.Starts, addOns: maps.Clone(p.AddOns), adopts: p.Adopts, checkAddOn: p.CheckAddOn, licensed: p.ServerLicensed, appURL: p.AppURL, signIn: p.SignInURLs, defURL: p.DefaultBaseURL, saved: p.Saved}, nil
 }
 
 // Keys lists the blocks kept in the database.
@@ -203,6 +208,10 @@ func (c *controller) Load(ctx context.Context) (config.Service, error) {
 	var logs []func()
 	err := c.repo.Change(ctx, func(rows []model.AppConfiguration) ([]model.AppConfiguration, error) {
 		up, err := c.settled(ctx, rows)
+		if err == nil && len(up.changed) > 0 {
+			// Refused, nothing is written.
+			err = c.startsOn(append(slices.Clone(rows), up.changed...))
+		}
 		logs, c.renewed = up.logs, up.renewed
 		return up.changed, err
 	})
@@ -795,6 +804,13 @@ func (c *controller) stored(ctx context.Context) ([]model.AppConfiguration, map[
 	if err != nil {
 		return nil, nil, err
 	}
+	c.read(blocks)
+	return rows, blocks, nil
+}
+
+// read leaves of blocks what the server reads: no row that is no block, and no
+// setting yaml has dropped.
+func (c *controller) read(blocks map[string][]byte) {
 	delete(blocks, setAsideKey)
 	delete(blocks, adoptedKey)
 	for _, key := range c.keys() {
@@ -806,7 +822,24 @@ func (c *controller) stored(ctx context.Context) ([]model.AppConfiguration, map[
 			blocks[key], _ = json.Marshal(known(block, yaml))
 		}
 	}
-	return rows, blocks, nil
+}
+
+// startsOn refuses rows, a later one of a key taking the earlier's place, that
+// the server would not start on.
+func (c *controller) startsOn(rows []model.AppConfiguration) error {
+	if c.starts == nil {
+		return nil
+	}
+	blocks, err := c.decrypt(rows)
+	if err != nil {
+		return err
+	}
+	c.read(blocks)
+	next, err := c.overlay(blocks)
+	if err != nil {
+		return err
+	}
+	return c.starts(next)
 }
 
 // revision names the block key as it is stored now: its row's nonce, which is

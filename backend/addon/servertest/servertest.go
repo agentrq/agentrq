@@ -128,7 +128,9 @@ func tryStart(t testing.TB, o Options) (*Server, error) {
 	s.ownProcess(conf)
 
 	cfg, err := app.Load(conf)
-	s.must(err)
+	if err != nil {
+		return s, err
+	}
 	t.Cleanup(func() { cfg.DB.Close(context.Background()) })
 	s.db = cfg.DB.Conn(context.Background())
 	s.watchDB()
