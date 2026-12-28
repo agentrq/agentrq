@@ -102,15 +102,15 @@ func TestStatic_Refusals(t *testing.T) {
 		"no token":                         {"", msgTokenRequired, http.StatusUnauthorized},
 		"nonsense":                         {"not.a.token", msgUnauthorized, http.StatusUnauthorized},
 		"an expired token":                 {expired, msgUnauthorized, http.StatusUnauthorized},
-		"a token signed by another server": {mint(other.CreateMCPToken(streamUser, streamWorkspaceID, "access")), msgUnauthorized, http.StatusUnauthorized},
+		"a token signed by another server": {mint(other.CreateMCPToken(streamUser, "", streamWorkspaceID, "access")), msgUnauthorized, http.StatusUnauthorized},
 		"a refresh token":                  {mintWorkspaceToken(t, streamWorkspaceID, "refresh"), msgUnauthorized, http.StatusUnauthorized},
-		"an authorization code":            {mint(streamTokens.CreateOAuthCodeToken(streamUser, streamWorkspaceID, "")), msgUnauthorized, http.StatusUnauthorized},
+		"an authorization code":            {mint(streamTokens.CreateOAuthCodeToken(streamUser, "", streamWorkspaceID, "")), msgUnauthorized, http.StatusUnauthorized},
 		"a person's session":               {mint(streamTokens.CreateToken(streamUser, streamUser, "a@b.com", "A", "")), msgUnauthorized, http.StatusUnauthorized},
 		"a token with no workspace":        {signed(streamUser, "access"), msgUnauthorized, http.StatusUnauthorized},
 		"a token with no user":             {signed("", streamWorkspaceID, "access"), msgUnauthorized, http.StatusUnauthorized},
-		"a supervisor token":               {mint(streamTokens.CreateSupervisorToken(streamUser, auth.SupervisorResource, "access")), msgUseSupervisor, http.StatusForbidden},
-		"a read-only supervisor token":     {mint(streamTokens.CreateSupervisorToken(streamUser, auth.SupervisorResourceReadOnly, "access")), msgUseSupervisor, http.StatusForbidden},
-		"a launch token":                   {mint(streamTokens.CreateSupervisorLaunchToken(streamUser, streamWorkspaceID)), msgUseSupervisor, http.StatusForbidden},
+		"a supervisor token":               {mint(streamTokens.CreateSupervisorToken(streamUser, "", auth.SupervisorResource, "access")), msgUseSupervisor, http.StatusForbidden},
+		"a read-only supervisor token":     {mint(streamTokens.CreateSupervisorToken(streamUser, "", auth.SupervisorResourceReadOnly, "access")), msgUseSupervisor, http.StatusForbidden},
+		"a launch token":                   {mint(streamTokens.CreateSupervisorLaunchToken(streamUser, "", streamWorkspaceID)), msgUseSupervisor, http.StatusForbidden},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := serveStatic(mux, "http://localhost/mcp/workspace", c.token, initializeBody)
@@ -154,6 +154,10 @@ func (r refusingTokens) ValidateToken(token string) (*auth.Claims, error) {
 		return nil, err
 	}
 	return claims, jwt.ErrTokenExpired
+}
+
+func (r refusingTokens) ValidateAgentToken(_ context.Context, token string) (*auth.Claims, error) {
+	return r.ValidateToken(token)
 }
 
 // The validator's error alone refuses a token, whatever claims come with it.

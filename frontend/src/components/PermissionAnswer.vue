@@ -12,11 +12,11 @@
     <pre v-if="args.text" :data-test="`${name}-args`" :class="CODE"><CodeText :text="args.text" /></pre>
     <p v-if="!whole" class="text-amber-700 dark:text-amber-500">{{ main.text || args.text ? 'This is not all of it. Open the task to read the rest.' : 'The agent did not send what it will do. Open the task to decide.' }}</p>
     <p v-if="input.agent" class="break-words">The agent's own words: {{ input.agent }}</p>
-    <div class="flex flex-wrap gap-2 mt-1">
+    <div v-settled="card?.id" class="flex flex-wrap gap-2 mt-1">
       <button v-if="whole" type="button" @click="$emit('allow')" :data-test="`${name}-allow`" :class="CHAT_PRIMARY_BUTTON">Allow</button>
       <button type="button" @click="$emit('deny')" :data-test="`${name}-deny`" :class="CHAT_DANGER_BUTTON">Deny</button>
       <slot>
-        <button v-if="!whole" type="button" @click="$emit('open')" :data-test="`${name}-open`" :class="CHAT_SECONDARY_BUTTON">Open to review</button>
+        <button v-if="!whole" type="button" @click="$emit('open')" :data-test="`${name}-open`" data-not-an-answer :class="CHAT_SECONDARY_BUTTON">Open to review</button>
       </slot>
     </div>
   </div>
@@ -26,6 +26,7 @@
 import { computed } from 'vue';
 import CodeText from './CodeText';
 import { pendingCard } from '../composables/usePendingPermission';
+import { vSettled } from '../composables/useSettledAnswer';
 import { cutInput, readToolInput } from '../composables/useToolInput';
 import { CHAT_DANGER_BUTTON, CHAT_PRIMARY_BUTTON, CHAT_SECONDARY_BUTTON } from '../utils/formStyles';
 
@@ -41,7 +42,8 @@ const props = defineProps({
 defineEmits(['allow', 'deny', 'open']);
 
 // The very card that answerPendingPermission answers.
-const input = computed(() => readToolInput(pendingCard(props.task)?.metadata));
+const card = computed(() => pendingCard(props.task));
+const input = computed(() => readToolInput(card.value?.metadata));
 const main = computed(() => cutInput(input.value.main, ROWS));
 const args = computed(() => cutInput(input.value.args, ROWS));
 const whole = computed(() => input.value.whole && main.value.whole && args.value.whole);

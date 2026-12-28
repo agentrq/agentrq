@@ -356,6 +356,36 @@ func TestTaskAgentSession_ForgottenOnMoveAndMerge(t *testing.T) {
 	}
 }
 
+// A move forgets the session in the write that moves the task: at no moment
+// is the task in the new workspace with the old agent's session, which an
+// agent offered it then would be handed. Other writes keep it.
+func TestTaskAgentSession_ForgottenAsTheTaskMoves(t *testing.T) {
+	db, repo := forkDB(t)
+	ctx := context.Background()
+	seedForkTask(t, db, wfParent, 200, "ongoing")
+	if err := repo.SaveTaskAgentSession(ctx, model.TaskAgentSession{ID: 200, SessionID: "s-1"}, wfParent, wfUser); err != nil {
+		t.Fatal(err)
+	}
+	m, err := repo.GetTaskRow(ctx, wfParent, 200, wfUser)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Title = "renamed"
+	if _, err := repo.UpdateTask(ctx, m, "Title"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.GetTaskAgentSession(ctx, 200, wfParent, wfUser); err != nil {
+		t.Fatalf("after a rename: %v, want the session kept", err)
+	}
+	m.WorkspaceID = wfParent + 1
+	if _, err := repo.UpdateTask(ctx, m, "WorkspaceID"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := repo.GetTaskAgentSession(ctx, 200, wfParent+1, wfUser); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("right after the move: %+v, %v; want ErrNotFound", got, err)
+	}
+}
+
 // The agent that took up a task is recorded only on a task naming none, its
 // column NULL on rows from before it existed or zero, and only for its owner.
 func TestNameTaskAgent(t *testing.T) {

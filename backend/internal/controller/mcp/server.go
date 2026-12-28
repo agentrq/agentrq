@@ -2888,11 +2888,33 @@ func (ps *WorkspaceServer) resolveTaskID(ctx context.Context, sessID, payloadTas
 // knownTask is the task a request names, else the one its session is on; 0 for
 // neither. One that cannot be read is still the one named.
 func (ps *WorkspaceServer) knownTask(ctx context.Context, sessID, payloadTaskID string) int64 {
+	return ps.namedOrMapped(ctx, sessID, payloadTaskID, func(int64) bool { return false })
+}
+
+// requestTask is knownTask for a permission request: a task moved away, or that
+// cannot be said not to be, is still the one, so that what is asked is refused
+// and never put on another. Not for this server's own tools, by which the agent
+// takes up its next task, nor a session on a task its agent had completed: that
+// one is on no task.
+func (ps *WorkspaceServer) requestTask(ctx context.Context, sessID string, p agentlink.PermissionRequest) int64 {
+	if ps.ownTool(sessID, p) {
+		return ps.knownTask(ctx, sessID, p.TaskID)
+	}
+	named := monoflake.IDFromBase62(p.TaskID).Int64()
+	return ps.namedOrMapped(ctx, sessID, p.TaskID, func(id int64) bool {
+		closing, status := ps.takenBy(ctx, id)
+		return closing < 0 || status == taskMovedAway && (closing > 0 || id == named)
+	})
+}
+
+// namedOrMapped is knownTask, kept saying whether a task not found here is
+// still the one.
+func (ps *WorkspaceServer) namedOrMapped(ctx context.Context, sessID, payloadTaskID string, kept func(int64) bool) int64 {
 	if payloadTaskID != "" {
 		if id := monoflake.IDFromBase62(payloadTaskID); id != 0 {
 			// One that cannot be read is still the one named, or no check
 			// of it is made at all.
-			if _, err := ps.taskRow(ctx, id.Int64()); !errors.Is(err, entity.ErrNotFound) {
+			if _, err := ps.taskRow(ctx, id.Int64()); !errors.Is(err, entity.ErrNotFound) || kept(id.Int64()) {
 				return id.Int64()
 			}
 		}
@@ -2900,7 +2922,7 @@ func (ps *WorkspaceServer) knownTask(ctx context.Context, sessID, payloadTaskID 
 
 	// One deleted since is none: a request sent there would reach nobody.
 	if taskID, ok := ps.mappedTask(sessID); ok {
-		if _, err := ps.taskRow(ctx, taskID); !errors.Is(err, entity.ErrNotFound) {
+		if _, err := ps.taskRow(ctx, taskID); !errors.Is(err, entity.ErrNotFound) || kept(taskID) {
 			return taskID
 		}
 	}

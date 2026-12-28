@@ -237,7 +237,7 @@ func (ps *WorkspaceServer) relayPermissionRequest(ctx context.Context, sessionID
 	// Another request may have the id now, and must not get the last one's answer.
 	// A native agent's says which answer it has, and may have the last one yet.
 	ps.forgetLastAnswer(sessionID, p.RequestID)
-	taskID := ps.knownTask(ctx, sessionID, p.TaskID)
+	taskID := ps.requestTask(ctx, sessionID, p)
 	for ps.fileAndAsk(ctx, sessionID, taskID, p, client) {
 		zlog.Info().Str("request_id", p.RequestID).Msg("a permission request was closed as it was asked again; asking anew")
 	}
@@ -1220,7 +1220,7 @@ const ErrNotHeld entity.AnswerRefusal = "Your answer did not reach the agent: tr
 const ErrAnsweredBefore entity.AnswerRefusal = "This question was already answered or closed, so this answer was not used."
 
 // taskMovedAway is what a card says closed it when its task was moved.
-const taskMovedAway = "moved"
+const taskMovedAway = entity.TakenMoved
 
 // errTaskClosed refuses an answer to a request that closing its task, to
 // status, or moving it, already refused. It is shown to the person as it is.

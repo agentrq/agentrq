@@ -42,7 +42,7 @@ func TestASupervisorsForkWorksAsItselfUntilItIsMerged(t *testing.T) {
 	userID := monoflake.ID(user).String()
 	launch := func(ws int64) string {
 		t.Helper()
-		token, err := tokens.CreateSupervisorLaunchToken(userID, monoflake.ID(ws).String())
+		token, err := tokens.CreateSupervisorLaunchToken(userID, "", monoflake.ID(ws).String())
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -270,7 +270,7 @@ func TestAPublicRouteReadsNoTokenOfTheServers(t *testing.T) {
 	s.must(err)
 	refresh, err := s.tokens.CreateRefreshToken(b62(alice))
 	s.must(err)
-	agent, err := s.tokens.CreateMCPToken(b62(alice), b62(alice), "access")
+	agent, err := s.tokens.CreateMCPToken(b62(alice), "", b62(alice), "access")
 	s.must(err)
 	removed := func(name, value string) {
 		t.Helper()

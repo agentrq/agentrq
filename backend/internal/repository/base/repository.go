@@ -1861,10 +1861,14 @@ func (r *repository) EmptyMessageField(ctx context.Context, workspaceID, taskID,
 // which no other change moves until this one ends.
 func (r *repository) updateTask(ctx context.Context, t model.Task, columns []string, allow func(tx *gorm.DB, stored model.Task) error, first func(tx *gorm.DB) error) (model.Task, error) {
 	selected := []string{"UpdatedAt"}
-	resume := false
+	resume, restart := false, false
 	for _, c := range columns {
 		if c == ResumeIfBlocked {
 			resume = true
+			continue
+		}
+		if c == RestartIfOngoing {
+			restart = true
 			continue
 		}
 		if !taskColumns[c] {
@@ -1892,6 +1896,9 @@ func (r *repository) updateTask(ctx context.Context, t model.Task, columns []str
 		// caller read it.
 		if resume && prev.Status == "blocked" && prev.Assignee != "human" {
 			t.Status, write = "ongoing", append(slices.Clone(selected), "Status")
+		}
+		if restart && prev.Status == "ongoing" && prev.Assignee == "agent" {
+			t.Status, write = "notstarted", append(slices.Clone(selected), "Status")
 		}
 		if err := tx.Model(&model.Task{ID: t.ID}).Select(write).Updates(&t).Error; err != nil {
 			return err
@@ -1923,6 +1930,20 @@ func (r *repository) updateTask(ctx context.Context, t model.Task, columns []str
 			if err := tx.Model(&model.TaskLatency{}).
 				Where("task_id = ?", t.ID).
 				Update("workspace_id", res.WorkspaceID).Error; err != nil {
+				return err
+			}
+			// What the old workspace's agent did is the new one's to answer
+			// for: a task it completed is not one a person took from them.
+			if err := tx.Model(&model.TaskStateTransition{}).
+				Where("task_id = ? AND by_workspace_id = ?", t.ID, prev.WorkspaceID).
+				Update("by_workspace_id", res.WorkspaceID).Error; err != nil {
+				return err
+			}
+			// The agent session is the old workspace's agent's: the new one's
+			// would take up a stranger's conversation, or be told to carry on a
+			// turn it never ran. Here, as the task may be offered to it the
+			// moment this write is seen.
+			if err := tx.Where("id = ?", t.ID).Delete(&model.TaskAgentSession{}).Error; err != nil {
 				return err
 			}
 			if err := taskMoved(tx, res, prev.WorkspaceID); err != nil {
@@ -2384,7 +2405,7 @@ func (r *repository) GetTaskAgentSession(ctx context.Context, taskID, workspaceI
 }
 
 // DeleteTaskAgentSession forgets the agent session a task ran on, as a task
-// moved to another workspace must: that workspace's agent runs elsewhere.
+// handed to another agent does. A move forgets it in its own write.
 func (r *repository) DeleteTaskAgentSession(ctx context.Context, taskID int64) error {
 	return r.conn(ctx).Where("id = ?", taskID).Delete(&model.TaskAgentSession{}).Error
 }

@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 import { test, expect } from '../lib/fixtures.js'
-import { agentSession, createTask, getTask, unique, watchTraffic } from '../lib/app.js'
+import { answerCard, agentSession, createTask, getTask, unique, watchTraffic } from '../lib/app.js'
 import { canRestartBackend, mcpPost, openSession, restartBackend, workspaceToken } from '../lib/mcp.js'
 import { apiPort } from '../lib/settings.js'
 
@@ -33,7 +33,7 @@ test('answering a question shows it answered without a reload', async ({ page, w
   await page.goto(`/workspaces/${workspace.id}/tasks/${task.id}`)
   const done = page.getByRole('button', { name: "I'm Done" })
   await expect(done, 'the question').toBeVisible()
-  await done.click()
+  await answerCard(done)
 
   expect(await asked, 'what the agent was told').toContain('accept')
   await expect(page.getByText('Answered', { exact: true }), 'the card, answered').toBeVisible()

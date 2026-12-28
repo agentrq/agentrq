@@ -126,7 +126,7 @@
               <!-- Quick actions for Pending -->
               <div v-if="!readOnly && waitsOnPerson(t) && requiresAllowDeny(t)" class="mt-3" @click.stop>
                 <PermissionAnswer v-if="isAgentConnected(t) && asksToRun(t)" :task="t" name="card" @allow="handleAction(t, 'allow')" @deny="handleAction(t, 'deny')" @open="openTask(t)" />
-                <div class="flex flex-wrap gap-2" v-else-if="isAgentConnected(t)">
+                <div v-settled="t.id" class="flex flex-wrap gap-2" v-else-if="isAgentConnected(t)">
                   <button @click="handleAction(t, 'allow')" data-test="card-allow" :class="CHAT_PRIMARY_BUTTON">
                     Assign to agent
                   </button>
@@ -185,7 +185,9 @@ import { CHAT_DANGER_BUTTON, CHAT_PRIMARY_BUTTON, COUNT_BADGE } from '../utils/f
 import { ongoingTaskLink } from '../utils/ongoingTask';
 import { useRoute, useRouter } from 'vue-router';
 import { fetchTasks, fetchGlobalTasks, updateTaskStatus, updateTaskOrder, moveTask, updateTaskAssignee, respondToTask } from '../api';
+import { moveNotice } from '../utils/moveNotice';
 import PermissionAnswer from '../components/PermissionAnswer.vue';
+import { vSettled } from '../composables/useSettledAnswer';
 import { answerPendingPermission, pendingCard } from '../composables/usePendingPermission';
 import { waitsOnPerson } from '../composables/useWaiting';
 import { useEventBus } from '../useEventBus';
@@ -669,12 +671,12 @@ async function onMoveConfirm(destinationWorkspaceId) {
   const taskId = taskToMoveId.value;
   if (!taskId) return;
   try {
-    await moveTask(taskToMoveWorkspaceId.value, taskId, destinationWorkspaceId);
+    const moved = await moveTask(taskToMoveWorkspaceId.value, taskId, destinationWorkspaceId);
     // A moved task leaves a workspace's board, but is still on the board of
     // every workspace, now under its new one.
-    if (isGlobal.value) upsert({ id: taskId, workspaceId: destinationWorkspaceId });
+    if (isGlobal.value) upsert(moved.task);
     else removeTask(taskId);
-    notifySuccess('Task moved');
+    notifySuccess(moveNotice(moved));
   } catch (err) {
     notifyError('Move Error: ' + err.message);
   } finally {

@@ -4,6 +4,8 @@
 
 import { nextTick } from 'vue';
 
+import { scrollByApp } from './useSettledAnswer';
+
 /**
  * Pin a chat pane to its newest message.
  *
@@ -27,7 +29,7 @@ export function scrollToBottom(getContainer, schedule = nextTick) {
   return schedule(() => {
     const el = getContainer();
     if (!el) return;
-    el.scrollTop = el.scrollHeight;
+    scrollByApp(el, el.scrollHeight);
   });
 }
 

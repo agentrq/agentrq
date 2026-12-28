@@ -55,10 +55,10 @@ func mcpHostApp(t *testing.T, mcpHost string) (a *App, workspace int64, wsToken,
 	tokens := auth.NewTokenService(auth.TokenConfig{APISecret: "acp-test-secret", MCPSecret: "acp-test-secret"})
 	userID := monoflake.ID(user).String()
 	var err error
-	if wsToken, err = tokens.CreateMCPToken(userID, monoflake.ID(ws).String(), "access"); err != nil {
+	if wsToken, err = tokens.CreateMCPToken(userID, "", monoflake.ID(ws).String(), "access"); err != nil {
 		t.Fatal(err)
 	}
-	if supervisor, err = tokens.CreateSupervisorToken(userID, auth.SupervisorResource, "access"); err != nil {
+	if supervisor, err = tokens.CreateSupervisorToken(userID, "", auth.SupervisorResource, "access"); err != nil {
 		t.Fatal(err)
 	}
 	return a, ws, wsToken, supervisor, newTestToken(t, tokens, userID)
