@@ -592,7 +592,7 @@ func (h *handler) authorizeRequest(w http.ResponseWriter, r *http.Request) (req 
 
 // consentAccess says what an app allowed in workspace will be able to do.
 func consentAccess(workspace string) string {
-	return "Work as the agent of " + workspace + ": create and update its tasks, message you, change its memory and skills, and use the websites you shared with it."
+	return "Work as the agent of " + workspace + ": create and update its tasks, send messages in them, change its memory and skills, and use the websites shared with it."
 }
 
 // oauthTokenHandler redeems a code or a refresh token for the workspace it was
