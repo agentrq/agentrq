@@ -421,8 +421,21 @@ func deleteAccountRows(tx *gorm.DB, userID int64, at time.Time, keep []any, done
 			return out, err
 		}
 	}
-	// AccountDeletion says the person is gone, wherever they worked.
+	// AccountDeletion says the person is gone, wherever they worked. A row that
+	// names nobody stays, so those accounts still know that somebody left.
 	if !keeps(keep, &model.AccountLeaver{}) {
+		var left []model.AccountLeaver
+		if err := tx.Where("member_user_id = ? AND user_id <> ?", userID, userID).Find(&left).Error; err != nil {
+			return out, err
+		}
+		if len(left) > 0 {
+			for i := range left {
+				left[i].MemberUserID = 0
+			}
+			if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&left).Error; err != nil {
+				return out, err
+			}
+		}
 		if err := tx.Where("member_user_id = ?", userID).Delete(&model.AccountLeaver{}).Error; err != nil {
 			return out, err
 		}

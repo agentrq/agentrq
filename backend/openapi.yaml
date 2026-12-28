@@ -1014,6 +1014,101 @@ paths:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
         '422': { $ref: '#/components/responses/InvalidPayload' }
 
+  /account/paused-work:
+    get:
+      tags: [Account]
+      summary: The account's paused triggers and steps
+      description: >
+        The event triggers and workflow steps paused when somebody stopped
+        working on the account, the longest paused first. While several people
+        work in it, `agentMade` lists what an agent made that nobody is known
+        for, which runs. Once somebody has left it, `hooks` and
+        `slackChannels` list what they may know or reach, which goes on as it
+        is until changed. At most 500 triggers and 500 steps are listed.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  paused:
+                    type: array
+                    items: { $ref: '#/components/schemas/Automation' }
+                  total:
+                    type: integer
+                    description: How many triggers and steps wait, past those listed.
+                  agentMade:
+                    type: array
+                    items: { $ref: '#/components/schemas/Automation' }
+                  hooks:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string }
+                        name: { type: string }
+                        enabled: { type: boolean }
+                  slackChannels:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        workspaceId: { type: string }
+                        name: { type: string }
+        '403':
+          description: The person is not an admin of the account.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '503':
+          description: The add-on that signs people in did not answer; try again.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /account/paused-work/start:
+    post:
+      tags: [Account]
+      summary: Start paused triggers and steps again
+      description: >
+        Starts the triggers and steps it is sent, or all of them with `all`.
+        They belong to whoever starts them from then on. What an event set off
+        while they were paused is not made up for. One that is not paused is
+        left out of the answer.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: Either `triggerIds` and `stepIds`, at most 500 together, or `all`.
+              properties:
+                triggerIds: { type: array, maxItems: 500, items: { type: string } }
+                stepIds: { type: array, maxItems: 500, items: { type: string } }
+                all: { type: boolean }
+      responses:
+        '200':
+          description: The ids of those started
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  started: { type: array, items: { type: string } }
+        '403':
+          description: The person is not an admin of the account.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '503':
+          description: The add-on that signs people in did not say whether they are; try again.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '422': { $ref: '#/components/responses/InvalidPayload' }
+
   /account/presets:
     get:
       tags: [Account]
@@ -4997,6 +5092,23 @@ components:
         madeBy: { $ref: '#/components/schemas/PausedTaskPerson' }
         changedBy: { $ref: '#/components/schemas/PausedTaskPerson' }
 
+    Automation:
+      type: object
+      description: An event trigger, a workflow step or a schedule.
+      properties:
+        id: { type: string }
+        kind: { type: string, enum: [trigger, step, schedule] }
+        title: { type: string }
+        workspaceId: { type: string, description: Left out on a trigger into an add-on's target. }
+        eventId: { type: string }
+        eventName: { type: string }
+        workflowId: { type: string }
+        workflowName: { type: string }
+        cronSchedule: { type: string, description: Set on a schedule. }
+        pausedAt: { type: string, format: date-time, description: Left out on what runs. }
+        madeBy: { $ref: '#/components/schemas/PausedTaskPerson' }
+        changedBy: { $ref: '#/components/schemas/PausedTaskPerson' }
+
     Task:
       type: object
       properties:
@@ -5425,6 +5537,7 @@ components:
         left out. A trigger into a target has no assignee, schedule,
         command rule or event to emit.
       properties:
+        status: { type: string, enum: [paused], description: "Set while it waits for an admin since somebody left; the event makes nothing of it." }
         id: { type: string }
         createdAt: { type: string, format: date-time }
         eventId: { type: string }
@@ -5491,6 +5604,7 @@ components:
         body: { type: string }
         assignee: { type: string, enum: [human, agent] }
         allowAllCommands: { type: boolean }
+        status: { type: string, enum: [paused], description: "Set while it waits for an admin since somebody left; the event makes nothing of it." }
 
 security:
   - sessionCookie: []

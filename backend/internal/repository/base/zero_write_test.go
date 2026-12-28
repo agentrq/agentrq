@@ -35,7 +35,7 @@ func TestANamedFieldIsEmptied(t *testing.T) {
 				return r.UpdateEvent(ctx, e.ID, e.UserID, e.PayloadGuidelines)
 			})
 		emptied(t, db, eventTriggerColumns, model.EventTrigger{ID: 4, UserID: cwUser, EventID: 3, WorkspaceID: 2, Title: "t", Body: "b",
-			Assignee: "agent", CronSchedule: "0 9 * * *", AllowAllCommands: true, EmitEventID: 3, TargetKind: "k", TargetID: 9, MadeForUserID: 7, ChangedForUserID: 8},
+			Assignee: "agent", CronSchedule: "0 9 * * *", AllowAllCommands: true, EmitEventID: 3, TargetKind: "k", TargetID: 9, MadeForUserID: 7, ChangedForUserID: 8, Status: "paused"},
 			func(e model.EventTrigger, c string) (model.EventTrigger, error) {
 				// Not UpdateEventTrigger: a move names how it runs too.
 				return updateRow(db, e, owned(e.ID, e.UserID), eventTriggerColumns, []string{c})

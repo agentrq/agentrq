@@ -67,6 +67,9 @@
  *   `read(workspaceId, source, name)` reads one, as the workspace's own are.
  * - `panoDocParts`: components drawn on a Pano doc's page, below its
  *   details, given `doc`.
+ * - `pausedWorkParts`: components drawn at the end of the paused work page,
+ *   each with its own heading and reads, for what else somebody who left the
+ *   account may still reach.
  * - `signIn`: `{ offered, component }`, its ways to sign in, on the login and
  *   sign-up pages and never the admins': `offered(config)` says whether it
  *   has any now, from the server's answer to GET /auth/config, since nobody
@@ -239,6 +242,11 @@ export async function skillGroupsOn() {
 /** Their memory sources. */
 export function memorySources(addOns) {
   return addOns.flatMap((a) => a.memorySources ?? [])
+}
+
+/** Their parts of the paused work page. */
+export function pausedWorkParts(addOns) {
+  return addOns.flatMap((a) => a.pausedWorkParts ?? [])
 }
 
 /** Their parts of a Pano doc's page. */

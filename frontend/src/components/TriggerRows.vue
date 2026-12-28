@@ -21,6 +21,7 @@ import { shortAgo } from '../composables/useCardTiming'
 import { useShortcuts } from '../composables/useKeyboardShortcuts'
 import { focusFirstRow, onListKeydown } from '../composables/useListKeys'
 import { WORKSPACE_ICON } from '../utils/icons'
+import { PAUSED_SINCE_LEFT } from '../utils/pausedWork'
 import { fullTime } from '../utils/runRows'
 import { article } from '../utils/triggerTargets'
 import ListGroup from './ListGroup.vue'
@@ -145,7 +146,8 @@ const firesText = (fires, deleted) => (fires.loading ? '…' : fires.deleted ? d
                    of its box whatever the font's ascent. -->
               <span v-if="row.yolo" data-test="trigger-yolo" title="The agent runs every command without asking"
                 class="shrink-0 inline-flex items-center h-4 px-1 rounded text-[10px] font-semibold leading-none bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300"><span class="[text-box:trim-both_cap_alphabetic]">YOLO</span></span>
-              <span v-if="row.paused" data-test="trigger-paused" :title="`The ${g.source.label} is archived: it makes nothing until the ${g.source.label} is unarchived`"
+              <span v-if="row.paused" data-test="trigger-paused"
+                :title="row.pausedSinceLeft ? PAUSED_SINCE_LEFT : `The ${g.source.label} is archived: it makes nothing until the ${g.source.label} is unarchived`"
                 class="shrink-0 inline-flex items-center h-4 px-1 rounded text-[10px] font-semibold leading-none bg-gray-100 text-gray-600 dark:bg-zinc-800 dark:text-zinc-300"><span class="[text-box:trim-both_cap_alphabetic]">Paused</span></span>
               <span v-if="row.detail" class="hidden @min-[40rem]:block flex-1 min-w-0 truncate text-xs text-gray-500 dark:text-zinc-400 [text-box:trim-both_cap_alphabetic] py-1 -my-1" data-test="trigger-detail">{{ row.detail }}</span>
             </span>

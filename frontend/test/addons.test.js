@@ -14,7 +14,7 @@ const fetchUser = vi.fn()
 vi.mock('../src/api', () => ({ fetchUser: () => fetchUser() }))
 
 const {
-  accountList, accountSettingsTabs, addOnApi, addOnIsOn, agentTextOf, memorySources, skillGroups, skillGroupsOn, workspaceTextNotices, addOnWebMCP, addOnsOn, adminConfig, linkPaths, panoDocParts, textLinks, onAddOns, pageRoutes, registeredAddOns, shortcutGroups,
+  accountList, accountSettingsTabs, addOnApi, addOnIsOn, agentTextOf, memorySources, skillGroups, skillGroupsOn, workspaceTextNotices, addOnWebMCP, addOnsOn, adminConfig, linkPaths, panoDocParts, pausedWorkParts, textLinks, onAddOns, pageRoutes, registeredAddOns, shortcutGroups,
   triggerTargets, useAddOns, whileOn, workspaceSettingsTabs,
 } = await import('../src/addons')
 const { bundledAddOns } = await import('../src/addOnRegistry')
@@ -138,6 +138,7 @@ describe('add-on slots', () => {
     expect(Object.keys(addOnApi([boards, lists, notes]))).toEqual(['listBoards', 'listLists'])
     expect(addOnApi([])).toEqual({})
     expect(panoDocParts([notes, { name: 'docs', panoDocParts: [Part] }])).toEqual([Part])
+    expect(pausedWorkParts([notes, { name: 'teams', pausedWorkParts: [Part] }])).toEqual([Part])
     expect(shortcutGroups([notes, boards]).map((g) => g.scope)).toEqual(['boards'])
     expect(triggerTargets([notes, boards]).map((t) => t.kind)).toEqual(['board'])
     expect(triggerTargets([])).toEqual([])

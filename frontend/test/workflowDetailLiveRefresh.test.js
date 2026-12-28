@@ -115,6 +115,21 @@ describe('the open workflow page', () => {
     expect(nodes()[1]).toContain('Payments')
   })
 
+  it('marks a step that waits since its person left', async () => {
+    server.workflow.startEventId = 'e1'
+    server.steps = [
+      { id: 'st1', eventId: 'e1', workspaceId: 'ws1', emitEventId: '', title: 'Ship it', status: 'paused' },
+      { id: 'st2', eventId: 'e1', workspaceId: 'ws1', emitEventId: '', title: 'Tell them' },
+    ]
+    const none = api.fetchEventTriggers.getMockImplementation()
+    api.fetchEventTriggers.mockImplementation(async (id) => ({ eventTriggers: id === 'e1' ? [{ id: 't1', eventId: 'e1', workspaceId: 'ws1', title: 'Global', status: 'paused' }] : [] }))
+    const el = await mount()
+    api.fetchEventTriggers.mockImplementation(none)
+    const marked = [...el.querySelectorAll('[data-test=workflow-node]')].filter((n) => n.querySelector('[data-test=node-paused]'))
+    expect(marked.map((n) => n.querySelector('[data-test=node-title]').textContent.trim()).sort()).toEqual(['Global', 'Ship it'])
+    expect(el.querySelector('[data-test=node-paused]').title).toContain('Paused since its person left the account')
+  })
+
   it('re-reads in place, without the loading screen', async () => {
     const el = await mount()
 

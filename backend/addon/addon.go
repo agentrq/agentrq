@@ -322,9 +322,10 @@ type Host struct {
 	// it. A machine of another account named in Ask is left alone. A code to add a
 	// machine that was not used yet adds none any more.
 	//
-	// The schedules they made or changed last there, and the agents' tasks of
-	// theirs not begun, are paused with it, and so is what is made for them
-	// there from then on. A task under way goes on.
+	// The schedules, event triggers and workflow steps they made or changed
+	// last there, and the agents' tasks of theirs not begun, are paused with
+	// it, and so is what is made for them there from then on. A task under way
+	// goes on.
 	MemberRemoved func(ctx context.Context, m MemberLeft) error
 	// MemberRemovedIn is MemberRemoved as part of tx, the write that ends the
 	// membership: nobody is taken out without it, and nothing is raised or
