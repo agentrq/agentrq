@@ -706,6 +706,8 @@ type (
 		// ContestedAt when one last took the machine from another.
 		ConnectedFrom string `gorm:"type:varchar(64);not null;default:''"`
 		ContestedAt   *time.Time
+		// ConfirmedAt is when the account's person last let RenewFrom in.
+		ConfirmedAt *time.Time
 
 		// RenewNumber is the account's number this machine may renew its
 		// token for, from RenewFrom alone: it was connected from there when

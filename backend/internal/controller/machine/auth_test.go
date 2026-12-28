@@ -50,7 +50,7 @@ func (s *fakeStore) AgentTokenNumber(context.Context, int64) (int64, error) {
 	return s.number, s.numberErr
 }
 
-func (s *fakeStore) RecordMachineConnection(_ context.Context, _ int64, from, _ string, _ time.Time) error {
+func (s *fakeStore) RecordMachineConnection(_ context.Context, _ int64, from, _ string, _, _ time.Time) error {
 	s.connectedFrom = append(s.connectedFrom, from)
 	return s.connectErr
 }

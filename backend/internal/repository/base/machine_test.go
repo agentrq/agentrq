@@ -121,7 +121,7 @@ func TestTouchAndReleaseMachine(t *testing.T) {
 	if _, err := repo.CreateMachine(ctx, model.Machine{ID: 1, UserID: memUserID, TokenHash: "t"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.RecordMachineConnection(ctx, 1, "10.0.0.1", "inst-a", time.Now()); err != nil {
+	if err := repo.RecordMachineConnection(ctx, 1, "10.0.0.1", "inst-a", time.Now(), time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	before, _ := repo.GetMachine(ctx, 1, memUserID)

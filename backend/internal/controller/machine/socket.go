@@ -119,11 +119,20 @@ type Session struct {
 // until the account's person confirms the machine.
 func (s *Session) Held() bool { return s.held.Load() }
 
-// SetHeld records it, where senders look too.
-func (s *Session) SetHeld(held bool) {
+// Holds is Registry.Holds of this machine's account.
+func (s *Session) Holds() uint64 {
+	if s.registry == nil {
+		return 0
+	}
+	return s.registry.Holds(s.Identity.UserID)
+}
+
+// SetHeld records it, where senders look too. holds is what Holds answered
+// before it was asked.
+func (s *Session) SetHeld(held bool, holds uint64) {
 	s.held.Store(held)
 	if s.registry != nil {
-		s.registry.Hold(s.Identity.MachineID, s.conn, held)
+		s.registry.Hold(s.Identity.MachineID, s.conn, held, holds)
 	}
 }
 
@@ -142,13 +151,14 @@ func NewSession(ctx context.Context, r *Registry, auth Authenticator, id Identit
 	s := &Session{Identity: id, conn: c, registry: r, auth: auth}
 
 	// Asked before it is registered: a held connection is never one to send to.
+	holds := r.Holds(id.UserID)
 	held, err := auth.Connect(ctx, id, r.InstanceID())
 	if err != nil {
 		return nil, fmt.Errorf("machine: record connection: %w", err)
 	}
 	s.held.Store(held)
 
-	if displaced := r.add(id.MachineID, id.UserID, c, held); displaced != nil {
+	if displaced := r.add(id.MachineID, id.UserID, c, held, holds); displaced != nil {
 		// The daemon reconnected while we still held a socket we thought was
 		// live. The old one is almost always a dead TCP connection nobody has
 		// noticed; closing it here is what stops it lingering.
@@ -171,15 +181,16 @@ func NewSession(ctx context.Context, r *Registry, auth Authenticator, id Identit
 // Heartbeat records that the daemon is still there, and asks again whether it
 // is one to send to: a client says nothing but its pongs if it likes.
 func (s *Session) Heartbeat(ctx context.Context) error {
+	holds := s.Holds()
 	held, heldErr := s.auth.Held(ctx, s.Identity)
 	if errors.Is(heldErr, ErrUnknownToken) {
 		// Its token was renewed on another connection: this one ends, and is
 		// not recorded as there.
-		s.SetHeld(true)
+		s.SetHeld(true, holds)
 		return errors.Join(heldErr, s.conn.Close())
 	}
 	if heldErr == nil {
-		s.SetHeld(held)
+		s.SetHeld(held, holds)
 	}
 	return errors.Join(heldErr, s.auth.Touch(ctx, s.Identity.MachineID, time.Now(), s.registry.InstanceID()))
 }

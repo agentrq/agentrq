@@ -145,7 +145,7 @@ func (n *Numbers) RaiseIn(ctx context.Context, userID int64, raise func(heardSin
 // A machine renews by itself only if heard from since heardSince, and taken
 // from no other socket since calmSince.
 func heardSince() time.Time { return time.Now().Add(-machine.OnlineThreshold) }
-func calmSince() time.Time  { return time.Now().Add(-machine.ContestedFor) }
+func calmSince() time.Time  { return time.Now().UTC().Add(-machine.ContestedFor) }
 
 // Load reads the numbers, before the first request and then by Start.
 func (n *Numbers) Load(ctx context.Context) error {

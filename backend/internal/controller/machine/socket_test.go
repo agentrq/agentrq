@@ -338,7 +338,7 @@ func TestAHeldConnectionIsNotSentTo(t *testing.T) {
 	if len(auth.contested) != 0 {
 		t.Errorf("contested with nobody: %v", auth.contested)
 	}
-	s.SetHeld(false)
+	s.SetHeld(false, s.Holds())
 	if _, err := r.Get(7); err != nil {
 		t.Errorf("confirmed, and still not sent to: %v", err)
 	}
@@ -349,7 +349,7 @@ func TestAHeldConnectionIsNotSentTo(t *testing.T) {
 		t.Fatalf("%v, contested %v", err, auth.contested)
 	}
 	// The one it took the machine from has no say in it any more.
-	s.SetHeld(true)
+	s.SetHeld(true, s.Holds())
 	if _, err := r.Get(7); err != nil {
 		t.Errorf("held by the connection before: %v", err)
 	}

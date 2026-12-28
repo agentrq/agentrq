@@ -129,7 +129,7 @@ func TestRaisingLetsTheConnectedMachinesRenew(t *testing.T) {
 
 		// The next leaves out one that has not taken the last and has since
 		// moved, and keeps one that has not yet, as an older daemon cannot.
-		if err := r.RecordMachineConnection(ctx, 5, "192.0.2.9", "a", now); err != nil {
+		if err := r.RecordMachineConnection(ctx, 5, "192.0.2.9", "a", now, now); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := r.RaiseAgentTokenNumber(ctx, 5, heard, calm, nil); err != nil || !slices.Equal(let(), []int64{1}) {
@@ -203,7 +203,7 @@ func TestANewConnectionEndsAWaitingRenewal(t *testing.T) {
 		if _, err := r.RaiseAgentTokenNumber(ctx, 5, now.Add(-time.Minute), now.Add(-time.Minute), nil); err != nil {
 			t.Fatal(err)
 		}
-		if err := r.RecordMachineConnection(ctx, 1, "10.0.0.1", "a", now); err != nil {
+		if err := r.RecordMachineConnection(ctx, 1, "10.0.0.1", "a", now, now); err != nil {
 			t.Fatal(err)
 		}
 		if m, err := r.GetMachine(ctx, 1, 5); err != nil || m.RenewNumber != 0 || m.ConnectedAt == nil {
@@ -235,12 +235,106 @@ func TestAMachineHeldByAnotherServerIsContested(t *testing.T) {
 			mustCreate(t, db, &model.Machine{ID: id, UserID: 5, InstanceID: tc.held, LastSeenAt: &tc.heard, TokenHash: strconv.Itoa(i)})
 			var err error
 			if tc.connects {
-				err = r.RecordMachineConnection(ctx, id, "10.0.0.1", "a", since)
+				err = r.RecordMachineConnection(ctx, id, "10.0.0.1", "a", since, since)
 			} else {
 				err = r.TouchMachine(ctx, id, now, since, "a")
 			}
 			if m, gerr := r.GetMachine(ctx, id, 5); err != nil || gerr != nil || (m.ContestedAt != nil) != tc.contested {
 				t.Errorf("%+v: contested %v, %v %v", tc, m.ContestedAt, err, gerr)
+			}
+		}
+	})
+}
+
+// The yes of the account's person stands for its address whoever else
+// connects, for a while, and not past a later raise.
+func TestAConfirmationStandsWhileACopyKeepsConnecting(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		migrateAll(t, db)
+		ctx := context.Background()
+		now := time.Now().UTC()
+		seen := time.Now()
+		mustCreate(t, db, &model.Machine{ID: 1, UserID: 5, InstanceID: "a", LastSeenAt: &seen, TokenHash: "1", ConnectedFrom: "10.0.0.1"})
+		renew := func(since time.Time) int64 {
+			t.Helper()
+			if err := r.RecordMachineConnection(ctx, 1, "10.0.0.66", "a", seen, since); err != nil {
+				t.Fatal(err)
+			}
+			m, err := r.GetMachine(ctx, 1, 5)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return m.RenewNumber
+		}
+		confirm := func() {
+			t.Helper()
+			db.Model(&model.Machine{}).Where("id = 1").UpdateColumn("connected_from", "10.0.0.1")
+			if ok, err := r.ConfirmMachine(ctx, 1, 5, "10.0.0.1", 3); err != nil || !ok {
+				t.Fatal(ok, err)
+			}
+		}
+		confirm()
+		if got := renew(now.Add(-time.Minute)); got != 3 {
+			t.Errorf("a copy connecting ended the yes: %d", got)
+		}
+		if got := renew(now.Add(time.Minute)); got != 0 {
+			t.Errorf("a yes long past still stands: %d", got)
+		}
+		confirm()
+		// Somebody else leaves: the yes was for before.
+		db.Model(&model.Machine{}).Where("id = 1").UpdateColumn("connected_from", "10.0.0.1")
+		if _, err := r.RaiseAgentTokenNumber(ctx, 5, seen.Add(-time.Minute), now.Add(-time.Minute), nil); err != nil {
+			t.Fatal(err)
+		}
+		if got := renew(now.Add(-time.Minute)); got != 0 {
+			t.Errorf("a yes outlived a raise: %d", got)
+		}
+	})
+}
+
+// A code made before somebody left adds no machine; one already used stays, and
+// so do other accounts'.
+func TestARaiseEndsUnusedEnrolmentCodes(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		migrateAll(t, db)
+		ctx := context.Background()
+		now := time.Now().UTC()
+		for i, c := range []model.EnrolmentCode{{UserID: 5}, {UserID: 5, UsedAt: &now}, {UserID: 6}} {
+			c.ID, c.CodeHash, c.ExpiresAt = int64(i+1), strconv.Itoa(i), now.Add(time.Hour)
+			mustCreate(t, db, &c)
+		}
+		if _, err := r.RaiseAgentTokenNumber(ctx, 5, now, now, nil); err != nil {
+			t.Fatal(err)
+		}
+		var left []int64
+		if err := db.Model(&model.EnrolmentCode{}).Order("id").Pluck("id", &left).Error; err != nil || !slices.Equal(left, []int64{2, 3}) {
+			t.Errorf("left %v, %v", left, err)
+		}
+	})
+}
+
+// A second holder is seen as such on a server whose clock is not on UTC.
+func TestContestedIsComparedInOneZone(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		migrateAll(t, db)
+		ctx := context.Background()
+		seen := time.Now()
+		west := time.FixedZone("west", -8*60*60)
+		for id := int64(1); id <= 2; id++ {
+			mustCreate(t, db, &model.Machine{ID: id, UserID: 5, InstanceID: "b", LastSeenAt: &seen, TokenHash: strconv.FormatInt(id, 10)})
+		}
+		if err := r.RecordMachineContested(ctx, 1, time.Now().In(west)); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.TouchMachine(ctx, 2, time.Now().In(west), seen.Add(-time.Minute), "a"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.RaiseAgentTokenNumber(ctx, 5, seen.Add(-time.Minute), time.Now().UTC().Add(-time.Minute), nil); err != nil {
+			t.Fatal(err)
+		}
+		for id := int64(1); id <= 2; id++ {
+			if m, err := r.GetMachine(ctx, id, 5); err != nil || m.RenewNumber != 0 {
+				t.Errorf("machine %d, two holding it, was let renew: %d, %v", id, m.RenewNumber, err)
 			}
 		}
 	})

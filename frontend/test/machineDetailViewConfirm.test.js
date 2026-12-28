@@ -133,6 +133,6 @@ describe('MachineDetailView: a held machine', () => {
     machine = { ...HELD, needsConfirmation: false, credentialStale: true }
     await mount()
     expect(banner()).toBeNull()
-    expect(stale().textContent).toContain('Update agentrqd')
+    expect(stale().textContent).toContain('update agentrqd')
   })
 })

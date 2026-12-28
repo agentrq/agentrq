@@ -439,7 +439,7 @@ function confirmSession() {
           </button>
         </div>
         <p v-else-if="machine.credentialStale" data-test="machine-stale" class="text-xs text-red-600 dark:text-red-400">
-          Somebody left this account and this machine still has its old token. Update agentrqd there to replace it.
+          Somebody left this account and this machine still has its old token. It gets a new one at its next report; if this stays, update agentrqd there.
         </p>
 
         <!-- Down, usually because the computer restarted: nothing here works

@@ -26,7 +26,7 @@ type Store interface {
 	PromoteMachineToken(ctx context.Context, id int64, tokenHash string) error
 	GetMachine(ctx context.Context, id, userID int64) (model.Machine, error)
 	AgentTokenNumber(ctx context.Context, userID int64) (int64, error)
-	RecordMachineConnection(ctx context.Context, id int64, from, instanceID string, heardSince time.Time) error
+	RecordMachineConnection(ctx context.Context, id int64, from, instanceID string, heardSince, confirmedSince time.Time) error
 	RecordMachineContested(ctx context.Context, id int64, at time.Time) error
 	TouchMachine(ctx context.Context, id int64, at, heardSince time.Time, instanceID string) error
 	ReleaseMachine(ctx context.Context, id int64, instanceID string) error
@@ -84,7 +84,8 @@ func (a StoreAuthenticator) AuthenticateMachine(ctx context.Context, token strin
 
 // Connect is Authenticator.Connect.
 func (a StoreAuthenticator) Connect(ctx context.Context, id Identity, instanceID string) (bool, error) {
-	if err := a.Store.RecordMachineConnection(ctx, id.MachineID, id.From, instanceID, time.Now().Add(-OnlineThreshold)); err != nil {
+	if err := a.Store.RecordMachineConnection(ctx, id.MachineID, id.From, instanceID,
+		time.Now().Add(-OnlineThreshold), time.Now().UTC().Add(-ConfirmedFor)); err != nil {
 		return false, err
 	}
 	return a.Held(ctx, id)

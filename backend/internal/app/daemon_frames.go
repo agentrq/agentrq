@@ -286,6 +286,7 @@ func sendSessionLimit(ctx context.Context, rec daemonRecorder, id machine.Identi
 // sent a new token, as it connects again with that.
 func checkMachine(ctx context.Context, rec daemonRecorder, s *machine.Session) bool {
 	line := zlog.With().Int64("machine_id", s.Identity.MachineID).Logger()
+	holds := s.Holds()
 	rs, err := rec.MachineCredential(ctx, entity.MachineCredentialRequest{
 		MachineID: s.Identity.MachineID, UserID: s.Identity.UserID, From: s.Identity.From,
 		TokenHash: s.Identity.TokenHash,
@@ -297,7 +298,7 @@ func checkMachine(ctx context.Context, rec daemonRecorder, s *machine.Session) b
 		line.Warn().Err(err).Msg("[machine] could not check the machine's credential; asked again at the next heartbeat")
 		return !s.Held()
 	}
-	s.SetHeld(rs.Held)
+	s.SetHeld(rs.Held, holds)
 	if rs.Held {
 		return false
 	}

@@ -10,6 +10,11 @@ import "time"
 // machine is not taken to be the one that was there when somebody left.
 const ContestedFor = 2 * time.Minute
 
+// ConfirmedFor is how long the yes of the account's person stands for the
+// address it was given for, whoever else connects: a copy that keeps
+// connecting would otherwise end it before the machine is back.
+const ConfirmedFor = 5 * time.Minute
+
 // Standing is what a machine's row says of its token: the account's number it
 // was made under, and the number it may be renewed for, from that address.
 type Standing struct {

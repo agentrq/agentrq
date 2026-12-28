@@ -438,7 +438,7 @@ func TestHoldAccount(t *testing.T) {
 		if id == 3 {
 			c = gone
 		}
-		r.add(id, user, c, false)
+		r.add(id, user, c, false, 0)
 	}
 	r.Remove(3, gone)
 	r.HoldAccount(5)
@@ -449,5 +449,44 @@ func TestHoldAccount(t *testing.T) {
 	}
 	if len(r.users) != 2 {
 		t.Errorf("kept %v", r.users)
+	}
+}
+
+// What was read before an account's machines were held lets none of them in.
+func TestAHoldIsNotLiftedByAnOlderAnswer(t *testing.T) {
+	r, c := NewRegistry("pod-a"), &fakeConn{}
+	before := r.Holds(5)
+	r.HoldAccount(5)
+	sends := func() bool { _, err := r.Get(1); return err == nil }
+	r.add(1, 5, c, false, before)
+	if sends() {
+		t.Error("registered after the hold on an answer from before it")
+	}
+	r.Hold(1, c, false, before)
+	if sends() {
+		t.Error("let in on an answer from before the hold")
+	}
+	r.Hold(1, c, false, r.Holds(5))
+	if !sends() {
+		t.Error("not let in on a newer answer")
+	}
+}
+
+// A machine nothing else is sent to is still told to stop its agents.
+func TestAHeldMachineIsToldToStop(t *testing.T) {
+	r, c := NewRegistry("pod-a"), &fakeConn{}
+	r.add(1, 5, c, true, 0)
+	if err := KillSession(r, 1, "1"); err != nil || len(c.sent) != 1 {
+		t.Errorf("%v, sent %d", err, len(c.sent))
+	}
+	r.SetCapabilities(1, c, []string{wire.CapabilityStopResult})
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	// Its answer is not listened to, so nothing comes.
+	if err := Stop(ctx, r, 1, "1"); !errors.Is(err, ErrStopUnanswered) || len(c.sent) != 2 {
+		t.Errorf("%v, sent %d", err, len(c.sent))
+	}
+	if err := KillSession(r, 2, "1"); !errors.Is(err, ErrNotConnected) {
+		t.Errorf("a machine that is not here: %v", err)
 	}
 }

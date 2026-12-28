@@ -342,7 +342,7 @@ type Repository interface {
 	GetMachineByTokenHash(ctx context.Context, tokenHash string) (model.Machine, error)
 	SetNextMachineToken(ctx context.Context, id int64, tokenHash string, number int64) error
 	PromoteMachineToken(ctx context.Context, id int64, tokenHash string) error
-	RecordMachineConnection(ctx context.Context, id int64, from, instanceID string, heardSince time.Time) error
+	RecordMachineConnection(ctx context.Context, id int64, from, instanceID string, heardSince, confirmedSince time.Time) error
 	RecordMachineContested(ctx context.Context, id int64, at time.Time) error
 	ConfirmMachine(ctx context.Context, id, userID int64, from string, number int64) (bool, error)
 	GetMachine(ctx context.Context, id, userID int64) (model.Machine, error)

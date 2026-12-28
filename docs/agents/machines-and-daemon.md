@@ -448,7 +448,7 @@ Signing an agent in from another device runs the agent's own login on the machin
 
 ## Somebody leaving renews only the machines connected right then
 
-A machine's token is readable by its agents, so a leaver may hold a copy. A renewal is let to the connection there at the raise, and any new one ends it: renewing at a next connect would give it to whichever copy comes first. A second server holding the machine marks it contested, a socket is judged by the token it came in with, and a raise stops sending at once, or a copy is renewed or sent to.
+A machine's token is readable by its agents, so a leaver may hold a copy. A renewal is let to the connection there at the raise, and any new one ends it: renewing at a next connect would give it to whichever copy comes first. The owner's yes does stand for its address for a few minutes, or a reconnecting copy keeps them out. A second server holding the machine marks it contested, a socket is judged by the token it came in with, and a raise stops sending at once, or a copy is renewed or sent to.
 
 ## The terminal must never size itself
 

@@ -58,6 +58,8 @@ func (s *WorkspaceServer) handleListMachines(ctx context.Context, req *mcp.CallT
 	}
 	s.fillMachineAgents(res.Machines, activity, time.Now())
 	for i := range res.Machines {
+		// The person's network address, which no agent asked for.
+		res.Machines[i].ConnectedFrom = ""
 		for j := range res.Machines[i].Agents {
 			a := &res.Machines[i].Agents[j]
 			a.Terminal = s.agentTerminal(ctx, getUserID(ctx), parseID(a.WorkspaceID), parseID(a.MachineID), false)

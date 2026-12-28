@@ -294,7 +294,8 @@ type Host struct {
 	// new ones at their machine's next heartbeat. A machine connected just then
 	// gets a new token of its own by itself, unless it is in ask: that one,
 	// like every other, is let in no more until the account's person confirms
-	// it. A machine of another account named in ask is left alone.
+	// it. A machine of another account named in ask is left alone. A code to add a
+	// machine that was not used yet adds none any more.
 	MemberRemoved func(ctx context.Context, accountID int64, ask ...int64) error
 	// MemberRemovedIn is MemberRemoved as part of tx, the write that ends the
 	// membership: nobody is taken out without it, and nothing is raised if it
