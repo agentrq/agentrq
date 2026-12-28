@@ -9,11 +9,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -61,8 +64,7 @@ func (e *echoEngine) seenStates() []bool {
 	return append([]bool(nil), e.states...)
 }
 
-func serveHub(t *testing.T) (*httptest.Server, chan *echoEngine, *Handler) {
-	t.Helper()
+func echoHandler() (chan *echoEngine, *Handler) {
 	engines := make(chan *echoEngine, 8)
 	h := &Handler{Hub: NewHub(), Auth: fakeAuth{},
 		NewEngine: func(c *connection) engine {
@@ -72,6 +74,12 @@ func serveHub(t *testing.T) (*httptest.Server, chan *echoEngine, *Handler) {
 			engines <- e
 			return e
 		}}
+	return engines, h
+}
+
+func serveHub(t *testing.T) (*httptest.Server, chan *echoEngine, *Handler) {
+	t.Helper()
+	engines, h := echoHandler()
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
 	return srv, engines, h
@@ -81,6 +89,49 @@ func serve(t *testing.T) (*httptest.Server, chan *echoEngine) {
 	t.Helper()
 	srv, engines, _ := serveHub(t)
 	return srv, engines
+}
+
+// pipeListener accepts the server ends of in-memory connections: a goroutine
+// waiting on a real socket would hold a synctest bubble's clock still.
+type pipeListener struct {
+	conns  chan net.Conn
+	closed chan struct{}
+	once   sync.Once
+}
+
+func (l *pipeListener) Accept() (net.Conn, error) {
+	select {
+	case c := <-l.conns:
+		return c, nil
+	case <-l.closed:
+		return nil, net.ErrClosed
+	}
+}
+
+func (l *pipeListener) Close() error   { l.once.Do(func() { close(l.closed) }); return nil }
+func (l *pipeListener) Addr() net.Addr { return &net.TCPAddr{} }
+
+// dialInBubble connects a bridge to a server of its own, both in the caller's
+// synctest bubble, and gives the connection's engine.
+func dialInBubble(t *testing.T) (*websocket.Conn, *echoEngine) {
+	t.Helper()
+	engines, h := echoHandler()
+	l := &pipeListener{conns: make(chan net.Conn), closed: make(chan struct{})}
+	srv := &http.Server{Handler: h}
+	go func() { _ = srv.Serve(l) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	d := websocket.Dialer{Subprotocols: []string{bridgeSubprotocol}, NetDial: func(string, string) (net.Conn, error) {
+		ours, theirs := net.Pipe()
+		l.conns <- theirs
+		return ours, nil
+	}}
+	ws, _, err := d.Dial("ws://server/api/acp/v1", bridgeHeader(""))
+	if err != nil {
+		t.Fatalf("dial failed: %v", err)
+	}
+	e := <-engines
+	t.Cleanup(func() { e.c.End(nil); _ = ws.Close() })
+	return ws, e
 }
 
 // newRawServer upgrades every request and hands the socket to fn.
@@ -512,22 +563,22 @@ func TestSocket(t *testing.T) {
 	})
 
 	t.Run("bye ends the connection at once, with no grace", func(t *testing.T) {
-		srv, engines := serve(t)
-		ws := dial(t, srv, "")
-		readFrame(t, ws)
-		e := <-engines
-		_ = ws.WriteMessage(websocket.TextMessage, []byte(`{"agentrqBridge":"bye"}`))
-		select {
-		case <-e.c.Done():
-		case <-time.After(100 * time.Millisecond):
-			t.Fatal("the connection was still open 100 ms after bye")
-		}
-		if !errors.Is(e.c.Err(), errBridgeBye) {
-			t.Fatalf("Err was %v, want %v", e.c.Err(), errBridgeBye)
-		}
-		if code := closeCodeOf(t, ws); code != websocket.CloseNormalClosure {
-			t.Fatalf("the socket closed with %d, want 1000", code)
-		}
+		synctest.Test(t, func(t *testing.T) {
+			ws, e := dialInBubble(t)
+			readFrame(t, ws)
+			start := time.Now()
+			_ = ws.WriteMessage(websocket.TextMessage, []byte(`{"agentrqBridge":"bye"}`))
+			<-e.c.Done()
+			if took := time.Since(start); took != 0 {
+				t.Fatalf("the connection ended %v after bye, want at once", took)
+			}
+			if !errors.Is(e.c.Err(), errBridgeBye) {
+				t.Fatalf("Err was %v, want %v", e.c.Err(), errBridgeBye)
+			}
+			if code := closeCodeOf(t, ws); code != websocket.CloseNormalClosure {
+				t.Fatalf("the socket closed with %d, want 1000", code)
+			}
+		})
 	})
 
 	t.Run("an engine that stops ends the connection and closes the socket", func(t *testing.T) {
@@ -568,31 +619,48 @@ func TestSocket(t *testing.T) {
 	})
 
 	t.Run("a socket that stops answering pings is dropped into grace", func(t *testing.T) {
-		shrink(t, &pingEvery, 10*time.Millisecond)
-		shrink(t, &pongWait, 100*time.Millisecond)
-		srv, engines := serve(t)
-		ws := dial(t, srv, "")
-		e := <-engines
-		reading := make(chan struct{})
-		go func() { // answers pings while it reads
-			defer close(reading)
-			_ = ws.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
-			for {
-				if _, _, err := ws.ReadMessage(); err != nil {
-					return
+		synctest.Test(t, func(t *testing.T) {
+			ws, e := dialInBubble(t)
+			var silent atomic.Bool
+			var answered atomic.Int64 // when, in Unix nanoseconds
+			pong := ws.PingHandler()
+			ws.SetPingHandler(func(data string) error {
+				if silent.Load() {
+					return nil
 				}
+				answered.Store(time.Now().UnixNano())
+				return pong(data)
+			})
+			go func() { // reads all along, so only the pongs stop
+				for {
+					if _, _, err := ws.ReadMessage(); err != nil {
+						return
+					}
+				}
+			}()
+			time.Sleep(3 * pongWait)
+			synctest.Wait()
+			if !attachedNow(e.c) {
+				t.Fatal("a bridge that answered every ping was dropped")
 			}
-		}()
-		<-reading
-		if !attachedNow(e.c) {
-			t.Fatal("a bridge that answered every ping was dropped")
-		}
-		waitFor(t, func() bool { return !attachedNow(e.c) })
-		select {
-		case <-e.c.Done():
-			t.Fatalf("the connection ended with %v, want it held for its grace window", e.c.Err())
-		default:
-		}
+			silent.Store(true)
+			dropAt := time.Unix(0, answered.Load()).Add(pongWait)
+			time.Sleep(time.Until(dropAt) - 1)
+			synctest.Wait()
+			if !attachedNow(e.c) {
+				t.Fatalf("the socket was dropped before it was silent for %v", pongWait)
+			}
+			time.Sleep(1)
+			synctest.Wait()
+			if attachedNow(e.c) {
+				t.Fatalf("the socket was still attached after %v of silence", pongWait)
+			}
+			select {
+			case <-e.c.Done():
+				t.Fatalf("the connection ended with %v, want it held for its grace window", e.c.Err())
+			default:
+			}
+		})
 	})
 }
 

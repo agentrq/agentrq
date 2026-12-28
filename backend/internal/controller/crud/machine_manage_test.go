@@ -254,3 +254,21 @@ func TestMachineViewSessionLimit(t *testing.T) {
 		}
 	}
 }
+
+// Who is about to stop an agent needs the count itself, not none in its place.
+func TestGetMachine_NeedSessions(t *testing.T) {
+	env := newTestController(t)
+	uid := monoflake.IDFromBase62(testUserBase62).Int64()
+	failed := errors.New("the counting query failed")
+	env.repo.EXPECT().GetMachine(gomock.Any(), int64(1), uid).Return(model.Machine{ID: 1, UserID: uid}, nil).Times(2)
+	env.repo.EXPECT().CountLiveSessionsByUser(gomock.Any(), uid).Return(nil, failed).Times(2)
+
+	rq := entity.GetMachineRequest{UserID: testUserBase62, MachineID: monoflake.ID(1).String()}
+	if _, err := env.controller.GetMachine(t.Context(), rq); err != nil {
+		t.Errorf("for a page: %v", err)
+	}
+	rq.NeedSessions = true
+	if _, err := env.controller.GetMachine(t.Context(), rq); !errors.Is(err, failed) {
+		t.Errorf("to restart: %v", err)
+	}
+}

@@ -665,6 +665,44 @@ the button to find out whether they could press the button. It is never the
 authority: two people can press at once, and only the server sees both.
 
 **Every launch gate lives in `controller/agentlaunch`**, which the REST route
-and the supervisor's `launchAgent`/`stopAgent` both call. A gate added to the
+and the supervisor's `launchAgent`/`restartAgent` both call. A gate added to the
 handler instead is one the supervisor walks straight past.
+
+**A restart is one call (`Launcher.Restart`), never a stop and then a launch**:
+apart, the server takes the second for a new agent, and a limit lowered below
+what runs stops the agent and refuses its return. A gate that counts agents must
+leave a restart out, and every gate runs before anything is stopped.
+
+**The old agent keeps its row until its machine says it ended.** Never write a
+second row, or free the first, before that: a fork merge, a stop, a reconnect
+and every count must see one agent, the real one.
+
+- The row is marked (`restart_claim` and `restart_until`, with no `restart_at`):
+  one write, so of two restarts one gets it. The mark takes off a stop asked
+  before the restart read the row (a refused stop leaves its wish on a running
+  agent); one asked since keeps the row from being marked.
+- The end of a marked row sets `ended_at` and leaves its status, whether a state
+  report says it or a heartbeat without the session. One asked to stop is not
+  held.
+- One transaction then puts the new row in its place (`ReplaceSession`: no
+  `AgentStarting` hook), only while the old one is still ended under this mark
+  and in the same workspace, and tried again after a write conflict. The stop
+  and the start both go out on the connection the gates checked.
+- A restart is refused for a fork's agent that is still `starting` (the daemon
+  answers a stop before the checkout has gone), and where what the machine runs
+  cannot be counted.
+- A refused or unanswered stop takes the mark off. A mark past `restart_until`
+  is no mark: an agent never told to stop lives on, and an ended row goes at the
+  next heartbeat, or at the sweep when its machine is not heard from. A server
+  that stops in the middle leaves nothing else behind.
+- The server's own restart after a replaced secret does not use the mark: while
+  it waits, its `away` row fills no place.
+
+**Every start looks for a stop before it is sent and again after.** A stop can
+find the new row before the machine has the start, and the daemon answers
+"killed" for a session it has not heard of: the start then looks and follows
+itself with a kill. So a stop must keep its wish (`RecordStopAsked`) before it
+sends its kill, and one path that stops must look again for a session a restart
+put in place of the one it listed (`Launcher.Stop`, the fork merge, the page's
+`DELETE /sessions/{id}`).
 

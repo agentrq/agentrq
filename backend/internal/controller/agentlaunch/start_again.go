@@ -37,14 +37,7 @@ const (
 // session: nothing was started, and it may be by a later call. Any other error
 // is final.
 func (l *Launcher) StartAgain(ctx context.Context, userID string, s entity.SessionView) error {
-	rq := Request{
-		UserID: userID, WorkspaceID: s.WorkspaceID, MachineID: s.MachineID, Kind: s.Kind,
-		Model: s.Model, Effort: s.Effort, Autocompact: s.Autocompact, Mode: s.Mode, AllowUnverified: s.AllowUnverified,
-		Cols: uint16(s.Cols), Rows: uint16(s.Rows),
-	}
-	if s.Kind == "acp-gateway" {
-		rq.Agent = s.Agent // Claude Code's is its kind
-	}
+	rq := requestOf(userID, s)
 	wait, poll := l.AgainWait, l.AgainPoll
 	if wait == 0 {
 		wait, poll = startAgainWait, startAgainPoll
@@ -73,7 +66,7 @@ func (l *Launcher) StartAgain(ctx context.Context, userID string, s entity.Sessi
 			l.Crud.ReleaseRestart(ctx, s.ID, holder)
 			return entity.ErrStartLater
 		}
-		_, err := l.launch(ctx, rq, claim)
+		_, err := l.launch(ctx, rq, claim, nil)
 		switch {
 		case err == nil:
 			return nil
@@ -93,6 +86,20 @@ func (l *Launcher) StartAgain(ctx context.Context, userID string, s entity.Sessi
 		case <-time.After(poll):
 		}
 	}
+}
+
+// requestOf is the launch of a session's agent again, on its machine and with
+// what it was launched with.
+func requestOf(userID string, s entity.SessionView) Request {
+	rq := Request{
+		UserID: userID, WorkspaceID: s.WorkspaceID, MachineID: s.MachineID, Kind: s.Kind,
+		Model: s.Model, Effort: s.Effort, Autocompact: s.Autocompact, Mode: s.Mode, AllowUnverified: s.AllowUnverified,
+		Cols: uint16(s.Cols), Rows: uint16(s.Rows),
+	}
+	if s.Kind == "acp-gateway" {
+		rq.Agent = s.Agent // Claude Code's is its kind
+	}
+	return rq
 }
 
 // reaches reports whether this instance holds the machine's socket.

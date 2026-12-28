@@ -152,6 +152,7 @@ var routeScopes = map[string]string{
 	"GET /machines/:id/sessions":                  "machine_session:list",
 	"GET /sessions/:id":                           "session:read",
 	"DELETE /sessions/:id":                        "session:delete",
+	"POST /sessions/:id/restart":                  "session:restart",
 	"POST /sessions/:id/terminal/ticket":          "session_terminal:create",
 	// Typing Esc there is opening the terminal.
 	"POST /sessions/:id/interrupt": "session_terminal:create",
@@ -297,6 +298,7 @@ var namedInRequest = map[string]string{
 	"DELETE /machines/:id/custom-agents/:agentId": "",
 	"PUT /machines/:id/agent-sign-in/key":         "",
 	"DELETE /sessions/:id":                        "",
+	"POST /sessions/:id/restart":                  "",
 	"POST /sessions/:id/terminal/ticket":          "",
 	"POST /sessions/:id/interrupt":                "",
 

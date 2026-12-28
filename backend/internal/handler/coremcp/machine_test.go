@@ -124,6 +124,7 @@ func TestListMachines_PropagatesError(t *testing.T) {
 type fakeLauncher struct {
 	launch  agentlaunch.Request
 	stop    agentlaunch.StopRequest
+	restart agentlaunch.StopRequest
 	session *entity.SessionView
 	err     error
 }
@@ -138,6 +139,11 @@ func (f *fakeLauncher) Launch(_ context.Context, rq agentlaunch.Request) (*entit
 
 func (f *fakeLauncher) Stop(_ context.Context, rq agentlaunch.StopRequest) (*entity.SessionView, error) {
 	f.stop = rq
+	return f.session, f.err
+}
+
+func (f *fakeLauncher) RestartAgents(_ context.Context, rq agentlaunch.StopRequest) (*entity.SessionView, error) {
+	f.restart = rq
 	return f.session, f.err
 }
 
@@ -207,6 +213,28 @@ func TestStopAgent_Refused(t *testing.T) {
 	l := &fakeLauncher{err: entity.NewLaunchError(entity.ErrLaunchBusy, "that machine is not connected")}
 	r := toolResult((&WorkspaceServer{launcher: l}).handleStopAgent(authedContext(), nil, StopAgentParams{WorkspaceID: "w1"}))
 	if !r.isError || r.text != "that machine is not connected" {
+		t.Errorf("result = %+v", r)
+	}
+}
+
+func TestRestartAgent(t *testing.T) {
+	l := &fakeLauncher{session: &entity.SessionView{ID: "s2", Status: "starting"}}
+	s := &WorkspaceServer{launcher: l}
+
+	body := textOf(t, toolResult(s.handleRestartAgent(authedContext(), nil, RestartAgentParams{WorkspaceID: "w1"})))
+	if l.restart != (agentlaunch.StopRequest{UserID: testUserID, WorkspaceID: "w1"}) {
+		t.Errorf("request = %+v", l.restart)
+	}
+	if !strings.Contains(body, `"restarted":true`) || !strings.Contains(body, `"id":"s2"`) {
+		t.Errorf("body = %s", body)
+	}
+
+	l.session = nil
+	if body := textOf(t, toolResult(s.handleRestartAgent(authedContext(), nil, RestartAgentParams{WorkspaceID: "w1"}))); body != `{"restarted":false,"session":null}` {
+		t.Errorf("body = %s", body)
+	}
+	l.err = entity.NewLaunchError(entity.ErrLaunchBusy, "that machine is not connected")
+	if r := toolResult(s.handleRestartAgent(authedContext(), nil, RestartAgentParams{WorkspaceID: "w1"})); !r.isError || r.text != "that machine is not connected" {
 		t.Errorf("result = %+v", r)
 	}
 }
