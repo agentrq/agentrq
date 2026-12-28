@@ -80,7 +80,7 @@ func (h *handler) setMachineAcpGateway() fiber.Handler {
 		// The machine keeps the program, and runs it after they leave.
 		// Clearing it keeps nothing.
 		if payload.Program != "" && onAnotherAccount(c) {
-			return refuseOtherAccount(c)
+			return refuseNotHolder(c)
 		}
 		switch h.acpGatewayUnavailable(machineID) {
 		case _customAgentsOffline:

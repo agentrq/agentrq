@@ -264,8 +264,8 @@ are in agentrq-pro.
   door outside REST checks `Identity.ShowsAccount`.
 - **Nothing that keeps working after the person has left is made on another
   account** (`onAnotherAccount`): no credential of the account alone (consent,
-  workspace token, enrolment code, browser ticket, hook URL), no program a
-  machine keeps (clearing or removing one is allowed), and no way out of
+  workspace token, enrolment code, browser ticket, hook URL), no program or
+  agent sign-in a machine keeps (clearing or removing one is allowed), and no way out of
   it that they choose (Slack, GitHub, GitLab, Git sync). A new one refuses too,
   until it names the person. **An add-on's route that keeps either** (a webhook,
   a share link) refuses where `Host.PersonID` differs from `Host.AccountID`.

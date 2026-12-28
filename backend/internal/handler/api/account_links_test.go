@@ -64,8 +64,8 @@ func TestNoGitConnectLinkOnAnotherAccount(t *testing.T) {
 	}
 }
 
-// A machine is given no program to keep from another's account: it is not asked.
-// A setting can still be cleared there, which keeps nothing.
+// A machine is given nothing to keep from another's account: it is not asked.
+// What it keeps can still be cleared there.
 func TestNoProgramIsSavedOnAnotherAccount(t *testing.T) {
 	reg := machinectrl.NewRegistry("pod-a")
 	conn := &answeringConn{reg: reg, replyOp: wire.OpAcpGateway, body: wire.AcpGateway{}}
@@ -77,17 +77,21 @@ func TestNoProgramIsSavedOnAnotherAccount(t *testing.T) {
 	h.router = app
 	h.registerMachineAcpGatewayRoutes()
 	h.registerMachineCustomAgentRoutes()
+	h.registerAgentSignInRoutes()
 
-	for path, body := range map[string]string{
-		acpGatewayOf11: `{"program":"/x"}`,
-		"/machines/" + monoflake.ID(11).String() + "/custom-agents/mine": `{"name":"n","command":["x"]}`,
+	machine := "/machines/" + monoflake.ID(11).String()
+	for _, tc := range []struct{ method, path, body string }{
+		{http.MethodPut, acpGatewayOf11, `{"program":"/x"}`},
+		{http.MethodPut, machine + "/custom-agents/mine", `{"name":"n","command":["x"]}`},
+		{http.MethodPut, machine + "/agent-sign-in/key", `{"agent":"claude","way":"apiKey","key":"k"}`},
+		{http.MethodPost, "/workspaces/" + monoflake.ID(1).String() + "/agent/sign-in", `{}`},
 	} {
-		status, answer := callCustomAgents(t, app, http.MethodPut, path, body)
-		if status != http.StatusForbidden || answer != `{"error":"`+auth.ErrOwnAccountOnly.Error()+`"}` {
-			t.Errorf("PUT %s = %d %s, want it refused", path, status, answer)
+		status, answer := callCustomAgents(t, app, tc.method, tc.path, tc.body)
+		if status != http.StatusForbidden || answer != `{"error":"`+auth.ErrAccountHolderOnly.Error()+`"}` {
+			t.Errorf("%s %s = %d %s, want it refused", tc.method, tc.path, status, answer)
 		}
 		if conn.got.Op != "" {
-			t.Errorf("PUT %s asked the machine %q", path, conn.got.Op)
+			t.Errorf("%s %s asked the machine %q", tc.method, tc.path, conn.got.Op)
 		}
 	}
 	if status, answer := callCustomAgents(t, app, http.MethodPut, acpGatewayOf11, `{"program":""}`); status != http.StatusOK || conn.got.Op != wire.OpSetAcpGateway {

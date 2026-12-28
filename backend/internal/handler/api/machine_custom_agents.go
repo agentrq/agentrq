@@ -74,7 +74,7 @@ func (h *handler) saveMachineCustomAgent() fiber.Handler {
 	return func(c fiber.Ctx) error {
 		// The machine keeps the program, and runs it after they leave.
 		if onAnotherAccount(c) {
-			return refuseOtherAccount(c)
+			return refuseNotHolder(c)
 		}
 		// A foreign machine is 404 whatever the body holds.
 		machineID, ok := h.ownedMachine(c)
