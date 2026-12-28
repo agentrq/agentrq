@@ -385,6 +385,13 @@
                 </div>
               </div>
 
+              <!-- The accounts an add-on lets this person work on. -->
+              <template v-if="showAccounts">
+                <div class="h-px bg-gray-100 dark:bg-zinc-800 mx-1 my-1"></div>
+                <AccountList :accounts="accounts" :current="currentAccount" :disabled="switchingAccount" :failed="listFailed"
+                             @choose="chooseAccount" @retry="readAccountList(user)" />
+              </template>
+
               <!-- Other profiles. Desktop only: each is a separate session, which
                    a browser tab cannot give us. Not on macOS, where the title
                    bar's profile card switches them instead. -->
@@ -448,7 +455,7 @@
             </Transition>
 
             <!-- User Profile Button -->
-            <button @click="isUserMenuOpen = !isUserMenuOpen" :aria-expanded="isUserMenuOpen"
+            <button @click="isUserMenuOpen = !isUserMenuOpen" :aria-expanded="isUserMenuOpen" data-test="user-menu"
                     class="flex items-center gap-2.5 w-full px-2 py-1.5 rounded-md text-left transition-colors group outline-none focus-visible:ring-2 focus-visible:ring-gray-300 dark:focus-visible:ring-zinc-600"
                     :class="[
                       (isCollapsed && !isMobileMenuOpen) ? 'justify-center' : '',
@@ -652,7 +659,10 @@ import { useExtensionShortcuts } from './composables/useExtensionShortcuts'
 import ExtensionViewPanel from './components/ExtensionViewPanel.vue'
 import LicenseGraceBanner from './components/LicenseGraceBanner.vue'
 import PageAccountBanner from './components/PageAccountBanner.vue'
-import { accountShown } from './utils/pageAccount'
+import AccountList from './components/AccountList.vue'
+import { useAccountList } from './composables/useAccountList'
+import { switchAccount } from './composables/useAccountSwitch'
+import { accountShown, refusal as accountRefusal } from './utils/pageAccount'
 import ClosedAccountBanner from './components/ClosedAccountBanner.vue'
 import { closedAccount } from './utils/closedAccount'
 
@@ -885,6 +895,47 @@ const isCollapsed = ref(true);
 const isMobileMenuOpen = ref(false);
 const workspaceDropdownRef = ref(null)
 const userMenuRef = ref(null)
+
+// The accounts to work on, where an add-on lists any.
+const { accounts, failed: accountsFailed, read: readAccounts } = useAccountList()
+const currentAccount = computed(() => user.value?.accountId || user.value?.id || '')
+// A tab left on another account is refused the read, so there is none to retry.
+const listFailed = computed(() => accountsFailed.value && !accountRefusal.value)
+// With no other to go to there is nothing to choose.
+const showAccounts = computed(() => listFailed.value || accounts.value.some((a) => a.id !== currentAccount.value))
+const switchingAccount = ref(false)
+// Once switched, a page that stays shows the account left behind.
+let switched = false
+function readAccountList(of) {
+  if (!accountRefusal.value) readAccounts(addOnsOn(of))
+}
+watch(isUserMenuOpen, (open) => { if (open) readAccountList(user.value) })
+
+async function chooseAccount({ id, to }) {
+  if (to) {
+    isUserMenuOpen.value = false
+    router.push(to)
+    return
+  }
+  // Left behind by another tab's switch, the one ticked is not the session's.
+  if (id === currentAccount.value && !switched && !accountRefusal.value) {
+    isUserMenuOpen.value = false
+    return
+  }
+  if (switchingAccount.value) return
+  switchingAccount.value = true
+  try {
+    await switchAccount(id)
+    switched = true
+  } catch {
+    notifyError('Could not switch account. Please try again.')
+    // Refused, it may be listed no longer.
+    readAccountList(user.value)
+  } finally {
+    // The page loads again, unless they chose to stay for a save still going.
+    switchingAccount.value = false
+  }
+}
 const themeStore = useThemeStore()
 const tooltipStore = useTooltipStore()
 const workspaceStore = useWorkspaceStore()
@@ -1482,6 +1533,8 @@ const loadUser = async ({ beside = false } = {}) => {
     user.value = read
     // A locked server refuses everything that follows.
     if (read?.license?.locked) return stopShell()
+    // Before the account is found closed: another is the way out of it.
+    readAccountList(read)
     // So is a closed account, all but its settings, its clock among them.
     if (read?.closed) {
       stopShell()
