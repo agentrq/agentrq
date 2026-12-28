@@ -89,22 +89,25 @@ type people struct {
 
 // peopleBehind are the people behind the request tx's context carries, writing
 // in accountID: the person themselves, or those of the task the asking agent
-// is on. The own client of the account's person, on none, asks for them. Ask before holding a task: PauseTasksOf holds the person first.
+// is on. The own client of the account's person asks for them, unless it is an
+// agent at work on a task. Ask before holding a task: PauseTasksOf holds the
+// person first.
 func peopleBehind(tx *gorm.DB, accountID int64) (people, error) {
 	ctx := tx.Statement.Context
 	if person := attribution.WorkOf(ctx); person != 0 {
 		return withLeft(tx, accountID, people{created: person, changed: person})
 	}
 	at := attribution.AtOf(ctx)
-	if own := attribution.ClientOf(ctx); own != 0 && at.TaskID == 0 {
-		return withLeft(tx, accountID, people{created: own, changed: own})
-	}
+	own := attribution.ClientOf(ctx)
 	if at.WorkspaceID == 0 {
-		return people{}, nil
+		return withLeft(tx, accountID, people{created: own, changed: own})
 	}
 	row, err := agentsTask(tx, at)
 	if err != nil {
 		return people{}, err
+	}
+	if own != 0 && at.TaskID == 0 && (at.AgentID == 0 || row.AgentID != at.AgentID || row.Status != "ongoing") {
+		return withLeft(tx, accountID, people{created: own, changed: own})
 	}
 	return withLeft(tx, accountID, people{created: row.MadeFor(), changed: row.ChangedForUserID})
 }
@@ -113,7 +116,7 @@ func peopleBehind(tx *gorm.DB, accountID int64) (people, error) {
 // names, whatever became of it, else one of its own, else one its workspace has
 // under way. The zero value when there is none.
 func agentsTask(tx *gorm.DB, at attribution.At) (model.Task, error) {
-	q := tx.Select("id", "made_for_user_id", "changed_for_user_id", "created_by_user_id").Where("workspace_id = ?", at.WorkspaceID)
+	q := tx.Select("id", "status", "agent_id", "made_for_user_id", "changed_for_user_id", "created_by_user_id").Where("workspace_id = ?", at.WorkspaceID)
 	if at.TaskID != 0 {
 		q = q.Where("id = ?", at.TaskID)
 	} else {
@@ -179,6 +182,9 @@ func inherit(tx *gorm.DB, accountID int64, was, by people) (people, error) {
 	if by.changed == 0 || by.gone {
 		return was, nil
 	}
+	if by.created == 0 {
+		by.created = by.changed
+	}
 	for _, id := range []int64{was.created, was.changed} {
 		if id == 0 || id == accountID {
 			continue
@@ -219,12 +225,20 @@ func namePeople(tx *gorm.DB, t *model.Task) (err error) {
 // agent moving it along, which leaves it whose it was.
 func theirsStill(tx *gorm.DB, t model.Task, columns []string) (by people, moved bool, err error) {
 	var now []model.Task
-	if err := tx.Select("id", "user_id", "made_for_user_id", "changed_for_user_id", "created_by_user_id").
+	if err := tx.Select("id", "user_id", "workspace_id", "made_for_user_id", "changed_for_user_id", "created_by_user_id").
 		Where("id = ?", t.ID).Limit(1).Find(&now).Error; err != nil || len(now) == 0 {
 		return people{}, false, err
 	}
 	ctx := tx.Statement.Context
-	if attribution.WorkOf(ctx) == 0 && attribution.AtOf(ctx).WorkspaceID != 0 && !slices.ContainsFunc(columns, func(c string) bool { return c != "Status" && c != "UpdatedAt" }) {
+	// The supervisor's agent, or a client of the account's, is not at work on a
+	// task of another workspace: it changes that for somebody.
+	at := attribution.AtOf(ctx).WorkspaceID
+	if at != now[0].WorkspaceID {
+		if by, err = peopleBehind(tx, now[0].UserID); err != nil || by != (people{}) || at == 0 {
+			return by, false, err
+		}
+	}
+	if attribution.WorkOf(ctx) == 0 && !slices.ContainsFunc(columns, func(c string) bool { return c != "Status" && c != "UpdatedAt" }) {
 		by, err = withLeft(tx, now[0].UserID, people{created: now[0].MadeFor(), changed: now[0].ChangedForUserID})
 		return by, true, err
 	}

@@ -321,6 +321,10 @@ func (ps *WorkspaceServer) atWork(ctx context.Context, req *mcp.CallToolRequest)
 	if name := launchName(ps.callerInfo(req)); name != "" && ps.agentSessions != nil {
 		agentID = ps.agentSessions.AgentID(name)
 	}
+	// agentrq-ws acts for the agent at work here, whoever its token is of.
+	if req != nil && req.Session != nil && isCLI(clientInfoFrom(req.Session.InitializeParams())) {
+		ctx = entity.WithoutClientOf(ctx)
+	}
 	return entity.WithAgentAt(ctx, ps.workspaceID, ps.placeOf(sessionIDOf(req)).taskID, agentID)
 }
 

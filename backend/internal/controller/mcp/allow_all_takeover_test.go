@@ -379,6 +379,11 @@ func TestAnAgentIsAtWorkOnItsOwnTask(t *testing.T) {
 		if at.TaskID != id || at.WorkspaceID != b.ps.workspaceID {
 			t.Errorf("at %+v, want task %d", at, id)
 		}
+		// So is what it makes through an add-on's tool.
+		ctx, _ := b.ps.asAgent(t.Context(), callOn(ss))
+		if got := attribution.AtOf(ctx); got != at {
+			t.Errorf("an add-on is told of %+v, want %+v", got, at)
+		}
 	}
 	if at := attribution.AtOf(b.ps.atWork(t.Context(), nil)); at != (attribution.At{WorkspaceID: b.ps.workspaceID}) {
 		t.Errorf("with no session, at %+v", at)

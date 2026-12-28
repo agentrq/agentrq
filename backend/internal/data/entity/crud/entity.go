@@ -2055,6 +2055,12 @@ func WithTokensPerson(ctx context.Context, member, account string, byHand bool) 
 	return WithAgentPerson(ctx, monoflake.IDFromBase62(member).Int64())
 }
 
+// WithoutClientOf has what is written under ctx be work of the people whose
+// task the workspace's agent is on, though the token is the person's own.
+func WithoutClientOf(ctx context.Context) context.Context {
+	return attribution.WithClientOf(ctx, 0)
+}
+
 // WithAgentPerson says whose agent makes the request, as its token names them.
 func WithAgentPerson(ctx context.Context, personID int64) context.Context {
 	return attribution.WithAgentPerson(ctx, personID)

@@ -880,3 +880,51 @@ func TestATaskOpenedAgainIsTakenOver(t *testing.T) {
 		}
 	})
 }
+
+// The account's person asks with their own client, unless it is an agent at
+// work on a task of the workspace's.
+func TestTheOwnersClientWorksForThemUnlessItIsAnAgentAtWork(t *testing.T) {
+	pauseDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		mustCreate(t, db, &model.AccountLeaver{UserID: pauseAccount, MemberUserID: pauseLeaver, LeftAt: dbT0},
+			&model.Task{ID: 1, UserID: pauseAccount, WorkspaceID: 10, Assignee: "agent", Status: "ongoing", AgentID: 7, MadeForUserID: pauseStays, ChangedForUserID: pauseStays},
+			&model.Task{ID: 2, UserID: pauseAccount, WorkspaceID: 10, Assignee: "agent", Status: "completed", AgentID: 8, MadeForUserID: pauseStays, ChangedForUserID: pauseStays},
+			&model.Task{ID: 3, UserID: pauseAccount, WorkspaceID: 10, Assignee: "agent", Status: "completed", MadeForUserID: pauseLeaver, ChangedForUserID: pauseLeaver},
+			&model.Task{ID: 4, UserID: pauseAccount, WorkspaceID: 10, Assignee: "agent", Status: "completed", MadeForUserID: pauseLeaver, ChangedForUserID: pauseLeaver},
+			&model.Task{ID: 5, UserID: pauseAccount, WorkspaceID: 11, Assignee: "agent", Status: "ongoing", ChangedForUserID: pauseStays},
+			&model.Task{ID: 6, UserID: pauseAccount, WorkspaceID: 10, Assignee: "agent", Status: "completed", CreatedByUserID: pauseLeaver, MadeForUserID: pauseLeaver})
+		own := attribution.WithClientOf(t.Context(), pauseAccount)
+		id := int64(100)
+		for name, c := range map[string]struct {
+			at   attribution.At
+			want int64
+		}{
+			"on a task":               {attribution.At{WorkspaceID: 10, TaskID: 1}, pauseStays},
+			"an agent at work on one": {attribution.At{WorkspaceID: 10, AgentID: 7}, pauseStays},
+			"an agent done with its":  {attribution.At{WorkspaceID: 10, AgentID: 8}, pauseAccount},
+			"on none":                 {attribution.At{WorkspaceID: 10}, pauseAccount},
+			"on the whole account":    {attribution.At{}, pauseAccount},
+		} {
+			id++
+			made, err := r.CreateTask(attribution.WithAt(own, c.at), model.Task{ID: id, UserID: pauseAccount, WorkspaceID: 12, Assignee: "agent", Status: "notstarted"})
+			if err != nil || made.MadeForUserID != c.want {
+				t.Errorf("%s: work of %d, %v, want %d", name, made.MadeForUserID, err, c.want)
+			}
+		}
+		for _, c := range []struct {
+			what   string
+			ctx    context.Context
+			id     int64
+			made   int64
+			status string
+		}{
+			{"opened again by the owner's client", attribution.WithWorkspace(own, 11), 3, pauseAccount, "notstarted"},
+			{"by an agent on a task nobody is known to have made", attribution.WithAt(attribution.WithWorkspace(t.Context(), 11), attribution.At{WorkspaceID: 11, TaskID: 5}), 6, pauseStays, "notstarted"},
+			{"by an agent on no task", attribution.WithWorkspace(t.Context(), 13), 4, pauseLeaver, "paused"},
+		} {
+			got, err := r.UpdateTask(c.ctx, model.Task{ID: c.id, Status: "notstarted"}, "Status")
+			if err != nil || got.MadeForUserID != c.made || got.Status != c.status {
+				t.Errorf("%s: %s and %d's, %v, want %s and %d's", c.what, got.Status, got.MadeForUserID, err, c.status, c.made)
+			}
+		}
+	})
+}

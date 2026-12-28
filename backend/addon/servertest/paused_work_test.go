@@ -214,7 +214,10 @@ func TestARemovalThatCannotPauseFails(t *testing.T) {
 		t.Error("removed in a transaction, though nothing could be paused")
 	}
 	raises(0)
-	if err := m.host.MemberRemoved(t.Context(), left); err == nil {
+	// Out of time too, the tokens end.
+	late, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := m.host.MemberRemoved(late, left); err == nil {
 		t.Error("nothing is said of what could not be paused")
 	}
 	raises(1)
@@ -306,7 +309,18 @@ func TestTheOwnersClientMakesTheirWork(t *testing.T) {
 	if w := as(s, http.MethodPost, "/mcp", wide, "application/json", `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"task","arguments":{"action":"create","payload":{"workspaceId":"`+b62(api)+`","title":"account client","body":"b","assignee":"agent"}}}}`); !strings.Contains(w.Body.String(), "account client") {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
+	// The workspace's agent runs agentrq-ws, for whoever's task it is on.
+	cli := &Agent{s: s, token: one}
+	cli.call("initialize", map[string]any{"protocolVersion": "2025-06-18", "capabilities": map[string]any{}, "clientInfo": map[string]any{"name": "agentrq-ws", "version": "1"}})
+	if text, refused := cli.Tool("task", "create", map[string]any{"title": "command line", "body": "b", "assignee": "agent"}); refused {
+		t.Fatal(text)
+	}
 	s.must(m.host.MemberRemoved(t.Context(), addon.MemberLeft{AccountID: alice, PersonID: bob}))
+	var ran model.Task
+	s.must(s.db.Where("title = ?", "command line").First(&ran).Error)
+	if ran.Status != "paused" || ran.MadeForUserID != bob {
+		t.Errorf("the command line's is %s and %d's, want paused and bob's", ran.Status, ran.MadeForUserID)
+	}
 	var rows []model.Task
 	s.must(s.db.Where("title LIKE ?", "% client").Find(&rows).Error)
 	if len(rows) != 2 {

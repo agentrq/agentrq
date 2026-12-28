@@ -141,7 +141,10 @@ func (s *addOnServices) host(a addon.AddOn) (addon.Host, error) {
 				return err
 			})
 			done(err)
-			// They are out already: the tokens end whatever became of the pausing.
+			// They are out already: the tokens end whatever became of the pausing,
+			// also when that took all the time ctx had.
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			defer cancel()
 			return errors.Join(err, s.numbers.Raise(ctx, m.AccountID, m.Ask...))
 		},
 		MemberRemovedIn: func(tx *gorm.DB, m addon.MemberLeft) error {
