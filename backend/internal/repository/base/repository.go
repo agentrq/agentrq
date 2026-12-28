@@ -1536,8 +1536,13 @@ func (r *repository) CreateTaskWithMessages(ctx context.Context, t model.Task, m
 	return t, nil
 }
 
+// asMade orders messages as they were made, the id deciding between two of the
+// same time. Without an order a database answers them as it finds them.
+const asMade = "created_at asc, id asc"
+
 func (r *repository) GetTask(ctx context.Context, workspaceID, taskID int64, userID int64) (model.Task, error) {
-	t, err := getTask(r.conn(ctx).Preload("Messages"), workspaceID, taskID, userID)
+	ordered := func(db *gorm.DB) *gorm.DB { return db.Order(asMade) }
+	t, err := getTask(r.conn(ctx).Preload("Messages", ordered), workspaceID, taskID, userID)
 	if err != nil {
 		return t, err
 	}
@@ -1729,7 +1734,7 @@ func (r *repository) listTasks(ctx context.Context, q *gorm.DB, req TaskFilter, 
 			err := r.conn(ctx).
 				Where("task_id IN ?", batch).
 				Where(lastOrPendingCardClause(r.conn(ctx)), args...).
-				Order("created_at asc").
+				Order(asMade).
 				Find(&batchMessages).Error
 			if err != nil {
 				return nil, err
@@ -2233,7 +2238,7 @@ func (r *repository) HasMessage(ctx context.Context, taskID int64, clientKey str
 
 func (r *repository) ListMessages(ctx context.Context, taskID int64) ([]model.Message, error) {
 	var msgs []model.Message
-	err := r.conn(ctx).Where("task_id = ?", taskID).Order("created_at asc").Find(&msgs).Error
+	err := r.conn(ctx).Where("task_id = ?", taskID).Order(asMade).Find(&msgs).Error
 	return msgs, err
 }
 
