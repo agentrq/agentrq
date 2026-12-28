@@ -29,8 +29,6 @@ import (
 	"github.com/glebarez/sqlite"
 	"github.com/gorilla/websocket"
 	"github.com/mustafaturan/monoflake"
-	"github.com/rs/zerolog"
-	zlog "github.com/rs/zerolog/log"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
@@ -668,10 +666,7 @@ func (ownedItem) TableName() string { return "addon_owned_items" }
 // An add-on whose tables name accounts and that has no hook is named in the
 // log; one whose tables name none, or that has the hook, is not.
 func TestAnAddOnThatWouldMissARootMoveIsLogged(t *testing.T) {
-	var out bytes.Buffer
-	before := zlog.Logger
-	zlog.Logger = zerolog.New(&out)
-	defer func() { zlog.Logger = before }()
+	out := captureLog(t)
 	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "a.db")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
@@ -686,7 +681,14 @@ func TestAnAddOnThatWouldMissARootMoveIsLogged(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if log := out.String(); !ran || strings.Count(log, "\n") != 1 || !strings.Contains(log, `"addon":"missing"`) {
-		t.Errorf("hook ran %v, logged %s", ran, log)
+	// Jobs that earlier tests left running write to the same log.
+	var named []string
+	for line := range strings.Lines(out.String()) {
+		if strings.Contains(line, "has no AccountIDReset hook") {
+			named = append(named, line)
+		}
+	}
+	if !ran || len(named) != 1 || !strings.Contains(named[0], `"addon":"missing"`) {
+		t.Errorf("hook ran %v, named %q in %s", ran, named, out)
 	}
 }
