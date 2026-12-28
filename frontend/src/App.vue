@@ -703,8 +703,8 @@ const { addToast, notifySuccess, notifyInfo, notifyError, notifyEvent } = useToa
 const isPublicRoute = () => (route.matched.length ? route : router.resolve(router.options.history.location)).meta.public === true
 const onNoAccountPage = () => !!noAccount.value && openWithNoAccount(route.path, noAccount.value.pages)
 const isLoginPage = computed(() => isPublicRoute() || onAdminPage(router) || onNoAccountPage())
-const panoChatOpen = computed(() => isPanoChatRoute(route))
 const user = ref(null)
+const panoChatOpen = computed(() => isPanoChatRoute(route, user.value))
 const isUserMenuOpen = ref(false)
 
 const platformStore = usePlatformStore()
@@ -1657,7 +1657,6 @@ watch(() => route.fullPath, (fullPath) => {
   else if (path.startsWith('/skills')) document.title = 'Skills | AgentRQ';
   else if (path.startsWith('/sessions/')) document.title = 'Terminal | AgentRQ';
   else if (path === '/settings') document.title = 'Settings | AgentRQ';
-  else if (route.meta.notFound) document.title = 'Page not found | AgentRQ';
   else if (path.startsWith('/tasks/')) {
     const filter = route.params.filter || '';
     const title = filter ? filter.charAt(0).toUpperCase() + filter.slice(1) : 'All';

@@ -30,6 +30,15 @@ describe('an unknown address', () => {
     app.unmount()
   })
 
+  it('names the tab so, and not after the section its address starts with', async () => {
+    const { router, app } = await shown('/kanban/nothing-here')
+    await vi.waitFor(() => expect(document.title).toBe('Page not found | AgentRQ'))
+    document.title = 'Kanban | AgentRQ'
+    await router.push('/events/a/b')
+    await vi.waitFor(() => expect(document.title).toBe('Page not found | AgentRQ'))
+    app.unmount()
+  })
+
   it('is what a page of an add-on that is off draws too', async () => {
     const off = await whileOn('boards', async () => ({ name: 'Boards' }), async () => false)()
     expect(off.name).toBe('NotFoundView')

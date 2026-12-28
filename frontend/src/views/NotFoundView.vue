@@ -15,7 +15,15 @@
 </template>
 
 <script setup>
+import { watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { PRIMARY_BUTTON } from '../utils/formStyles'
 
 defineOptions({ name: 'NotFoundView' })
+
+// Set here: the shell names a tab by its section, and an add-on's page that is
+// off has a section's address. After the shell's own, and again at each
+// address this page is drawn for.
+const route = useRoute()
+watch(() => route.fullPath, () => { document.title = 'Page not found | AgentRQ' }, { immediate: true, flush: 'post' })
 </script>
