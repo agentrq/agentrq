@@ -86,7 +86,7 @@ func (c *controller) SendA2uiAction(ctx context.Context, req entity.SendA2uiActi
 		ResourceID:   req.MessageID,
 		Actor:        entity.ActorHuman,
 	})
-	t, err := c.humanMessagePosted(ctx, req.WorkspaceID, m, msg)
+	t, reopened, err := c.humanMessagePosted(ctx, req.WorkspaceID, m, msg)
 	if err != nil {
 		return nil, err
 	}
@@ -98,7 +98,7 @@ func (c *controller) SendA2uiAction(ctx context.Context, req entity.SendA2uiActi
 		ResourceID:   msg.ID,
 		Actor:        entity.ActorHuman,
 	})
-	return &entity.SendA2uiActionResponse{Task: t, MessageID: msg.ID, Text: msg.Text, Reopened: reopenedByMessage(m)}, nil
+	return &entity.SendA2uiActionResponse{Task: t, MessageID: msg.ID, Text: msg.Text, Reopened: reopened}, nil
 }
 
 // clickText checks a click against the card stored as metadata, and is the

@@ -253,6 +253,9 @@ func (c Controller) SetStatus(ctx context.Context, taskID int64, status string) 
 	return modelMapper.FromTaskModelToTaskEntity(m), err
 }
 
+// statusTries bounds the reads of a task that keeps changing under a write.
+const statusTries = 3
+
 // BlockAfterDeny is repository.BlockUntouchedTask for a task of the
 // workspace's, announced when it was blocked.
 func (c Controller) BlockAfterDeny(ctx context.Context, taskID int64, since time.Time, except []int64) (bool, error) {
@@ -291,29 +294,46 @@ func (c Controller) setStatus(ctx context.Context, taskID int64, status string) 
 	// The change is put down to the agent's workspace.
 	ctx = entity.WithAgentWorkspace(ctx, c.workspaceID)
 	uid := c.uid()
-	m, err := c.Repo.GetTaskRow(ctx, c.workspaceID, taskID, uid)
-	if err != nil {
-		return model.Task{}, err
-	}
-	// The web's rule, before "unchanged": neither is a change to take.
-	status, err = CheckStatusChange(m.Status, status)
-	if err != nil {
-		return model.Task{}, err
-	}
-	if m.Status == status {
-		return m, nil
-	}
-	m.Status = status
+	var updated model.Task
+	for try := 1; ; try++ {
+		m, err := c.Repo.GetTaskRow(ctx, c.workspaceID, taskID, uid)
+		if err != nil {
+			return model.Task{}, err
+		}
+		if from := entity.GetStatusFrom(ctx); from != "" && m.Status != from {
+			return m, nil
+		}
+		// The web's rule, before "unchanged": neither is a change to take.
+		next, err := CheckStatusChange(m.Status, status)
+		if err != nil {
+			return model.Task{}, err
+		}
+		if m.Status == next {
+			return m, nil
+		}
+		// Written only over the status ruled on: a person's answer given
+		// meanwhile is read and ruled on in turn.
+		m.IfStatus, m.Status = m.Status, next
 
-	updated, err := c.Repo.UpdateTaskByAgent(ctx, m, "Status")
-	// A task a person closed is theirs to reopen: moved by its agent, it would
-	// no longer read as taken from it.
-	var closed *base.TaskClosedError
-	if errors.As(err, &closed) {
-		return model.Task{}, fmt.Errorf("the user %s this task, so only they can reopen it, as they do by writing in it", closed.Status)
-	}
-	if err != nil {
-		return updated, err
+		updated, err = c.Repo.UpdateTaskByAgent(ctx, m, "Status")
+		if errors.Is(err, base.ErrVersionConflict) && try < statusTries {
+			continue
+		}
+		// A task a person closed is theirs to reopen: moved by its agent, it would
+		// no longer read as taken from it.
+		var closed *base.TaskClosedError
+		if errors.As(err, &closed) {
+			// The server's own change is only from the status it names: read
+			// again, the task has another and is left alone.
+			if entity.GetStatusFrom(ctx) != "" && try < statusTries {
+				continue
+			}
+			return model.Task{}, fmt.Errorf("the user %s this task, so only they can reopen it, as they do by writing in it", closed.Status)
+		}
+		if err != nil {
+			return updated, err
+		}
+		break
 	}
 	if updated.Status == "completed" || updated.Status == "done" {
 		c.publishStatus(entity.ActionTaskComplete, updated)

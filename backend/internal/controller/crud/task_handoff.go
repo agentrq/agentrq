@@ -95,9 +95,15 @@ func (c *controller) HandOffTask(ctx context.Context, req entity.HandOffTaskRequ
 	}
 
 	putTaskChoice(&m, to)
-	m.Status = "notstarted"
-	m.UpdatedAt = time.Now()
-	updated, err := c.repository.UpdateTask(ctx, m, "AgentID", "AgentModelID", "AgentEffortID", "AgentModeID", "Status")
+	updated, err := c.asItStands(ctx, m, func(next *model.Task) ([]string, error) {
+		if next.Status == "cron" {
+			return nil, errHandOffCron
+		}
+		next.Status, next.UpdatedAt = "notstarted", time.Now()
+		return []string{"AgentID", "AgentModelID", "AgentEffortID", "AgentModeID", "Status"}, nil
+	}, func(next model.Task, columns []string) (model.Task, error) {
+		return c.repository.UpdateTask(ctx, next, columns...)
+	})
 	if err != nil {
 		return nil, err
 	}

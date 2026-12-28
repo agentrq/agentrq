@@ -392,6 +392,10 @@ func TestTaskStateTransitions_StatementFailures(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db := deleteTaskDB(t)
+			// Deleting a workspace holds its row before anything else.
+			if err := db.AutoMigrate(&model.Workspace{}); err != nil {
+				t.Fatal(err)
+			}
 			repo := New(&mockDB{db: db})
 			task := seed(t, repo)
 			failOn(t, db, tc.kind, tc.table)

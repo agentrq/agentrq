@@ -207,3 +207,32 @@ func equalMaps(a, b map[string]string) bool {
 	}
 	return true
 }
+
+// The task changed as it was being handed off is read again: one scheduled
+// since is refused, and one that cannot be read is not written.
+func TestHandOffTask_Overtaken(t *testing.T) {
+	down := errors.New("database unavailable")
+	for name, tc := range map[string]struct {
+		again model.Task
+		err   error
+		want  error
+	}{
+		"scheduled since": {again: model.Task{ID: 10, Status: "cron"}, want: errHandOffCron},
+		"not to be read":  {err: down, want: down},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newTestController(t)
+			withTaskAgents(e)
+			e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
+			read := e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(model.Task{ID: 10, WorkspaceID: 1, UserID: testUserID, Status: "ongoing", Assignee: "agent"}, nil)
+			e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(tc.again, tc.err).After(read)
+			e.idgen.EXPECT().NextID().Return(int64(101)).AnyTimes()
+			e.repo.EXPECT().CreateMessage(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+			e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(model.Task{}, base.ErrVersionConflict)
+
+			if _, err := e.controller.HandOffTask(context.Background(), handOffRequest()); !errors.Is(err, tc.want) {
+				t.Fatalf("got %v, want %v", err, tc.want)
+			}
+		})
+	}
+}

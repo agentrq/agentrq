@@ -1984,6 +1984,20 @@ type TaskAgent struct {
 
 const TaskAgentContextKey contextKey = "task_agent"
 
+type statusFromKey struct{}
+
+// WithStatusFrom makes a status change apply only to a task still in from: a
+// change the server itself makes, decided on what it had read.
+func WithStatusFrom(ctx context.Context, from string) context.Context {
+	return context.WithValue(ctx, statusFromKey{}, from)
+}
+
+// GetStatusFrom is the status WithStatusFrom attached, or "".
+func GetStatusFrom(ctx context.Context) string {
+	from, _ := ctx.Value(statusFromKey{}).(string)
+	return from
+}
+
 // WithTaskAgent attaches the agent, and its ids as the repository reads them:
 // through attribution, which records them on the rows the request writes.
 func WithTaskAgent(ctx context.Context, a TaskAgent) context.Context {
