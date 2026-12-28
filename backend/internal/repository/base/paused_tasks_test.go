@@ -547,6 +547,10 @@ func TestAFailureWhilePausingChangesNothing(t *testing.T) {
 				_, err := r.UpdateEventTrigger(agent, 1, pauseAccount, model.EventTrigger{Title: "u"}, "Title")
 				return err
 			},
+			"a task another made": func() error {
+				_, err := r.UpdateTask(attribution.WithPerson(t.Context(), pauseStays), model.Task{ID: 1, Title: "new"}, "Title")
+				return err
+			},
 			"a trigger another made": func() error {
 				if err := db.Model(&model.EventTrigger{ID: 1}).UpdateColumn("made_for_user_id", pauseLeaver).Error; err != nil {
 					return err
@@ -830,6 +834,49 @@ func TestATriggerAndAStepNameTheirPeople(t *testing.T) {
 		}
 		if got := statuses(t, db); got[20] != "paused" || got[21] != "notstarted" {
 			t.Errorf("of the tasks of triggers, %v", got)
+		}
+	})
+}
+
+// A task of somebody gone that another opens again is theirs, and so is what
+// its agent then makes. One still paused stays as it is until it is started.
+func TestATaskOpenedAgainIsTakenOver(t *testing.T) {
+	pauseDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		owner := attribution.WithPerson(t.Context(), pauseAccount)
+		mustCreate(t, db, &model.AccountLeaver{UserID: pauseAccount, MemberUserID: pauseLeaver, LeftAt: dbT0},
+			&model.Task{ID: 1, UserID: pauseAccount, WorkspaceID: 10, Assignee: "agent", Status: "completed", MadeForUserID: pauseLeaver, ChangedForUserID: pauseLeaver},
+			&model.Task{ID: 2, UserID: pauseAccount, WorkspaceID: 10, Assignee: "agent", Status: "paused", MadeForUserID: pauseLeaver, ChangedForUserID: pauseLeaver},
+			&model.Task{ID: 4, UserID: pauseAccount, WorkspaceID: 10, Assignee: "agent", Status: "completed", MadeForUserID: pauseStays, ChangedForUserID: pauseStays},
+			&model.Task{ID: 5, UserID: pauseAccount, WorkspaceID: 10, Assignee: "human", Status: "notstarted", MadeForUserID: pauseLeaver})
+		people := func(id int64) [2]int64 {
+			t.Helper()
+			var row model.Task
+			if err := db.First(&row, id).Error; err != nil {
+				t.Fatal(err)
+			}
+			return [2]int64{row.MadeForUserID, row.ChangedForUserID}
+		}
+		for _, id := range []int64{1, 4} {
+			if _, err := r.UpdateTask(owner, model.Task{ID: id, Status: "ongoing"}, "Status"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := people(1); got != [2]int64{pauseAccount, pauseAccount} {
+			t.Errorf("the task opened again is %v's, want the owner's", got)
+		}
+		if got := people(4); got != [2]int64{pauseStays, pauseAccount} {
+			t.Errorf("the task of somebody still there is %v's", got)
+		}
+		if _, err := r.CreateTask(attribution.WithAt(t.Context(), attribution.At{WorkspaceID: 10, TaskID: 1}),
+			model.Task{ID: 3, UserID: pauseAccount, WorkspaceID: 10, Assignee: "agent", Status: "notstarted"}); err != nil {
+			t.Fatal(err)
+		}
+		// Handed to an agent for somebody gone, it waits like any other of theirs.
+		if _, err := r.UpdateTask(attribution.WithAgentPerson(t.Context(), pauseLeaver), model.Task{ID: 5, Assignee: "agent"}, "Assignee"); err != nil {
+			t.Fatal(err)
+		}
+		if got := statuses(t, db); got[3] != "notstarted" || got[2] != "paused" || got[5] != "paused" {
+			t.Errorf("got %v", got)
 		}
 	})
 }

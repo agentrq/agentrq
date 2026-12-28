@@ -89,13 +89,16 @@ type people struct {
 
 // peopleBehind are the people behind the request tx's context carries, writing
 // in accountID: the person themselves, or those of the task the asking agent
-// is on. Ask before holding a task: PauseTasksOf holds the person first.
+// is on. The own client of the account's person, on none, asks for them. Ask before holding a task: PauseTasksOf holds the person first.
 func peopleBehind(tx *gorm.DB, accountID int64) (people, error) {
 	ctx := tx.Statement.Context
 	if person := attribution.WorkOf(ctx); person != 0 {
 		return withLeft(tx, accountID, people{created: person, changed: person})
 	}
 	at := attribution.AtOf(ctx)
+	if own := attribution.ClientOf(ctx); own != 0 && at.TaskID == 0 {
+		return withLeft(tx, accountID, people{created: own, changed: own})
+	}
 	if at.WorkspaceID == 0 {
 		return people{}, nil
 	}

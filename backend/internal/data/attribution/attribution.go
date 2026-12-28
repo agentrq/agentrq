@@ -19,6 +19,7 @@ const (
 	answerKey
 	agentPersonKey
 	agentAtKey
+	clientOfKey
 )
 
 // Agent is the registered agent behind a request: the ids of its row, of the
@@ -106,6 +107,21 @@ func WorkOf(ctx context.Context) int64 {
 		return id
 	}
 	return Person(ctx)
+}
+
+// WithClientOf says that the request comes from the own client of the account's
+// person: on no task of the workspace's, it works for them.
+func WithClientOf(ctx context.Context, personID int64) context.Context {
+	return context.WithValue(ctx, clientOfKey, personID)
+}
+
+// ClientOf is the person WithClientOf attached, or 0.
+func ClientOf(ctx context.Context) int64 {
+	if ctx == nil {
+		return 0
+	}
+	id, _ := ctx.Value(clientOfKey).(int64)
+	return id
 }
 
 // At is where the agent that asked is at work: its workspace, the task its

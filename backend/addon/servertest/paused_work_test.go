@@ -21,6 +21,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/service/auth"
 )
 
 // pausedList is what GET /account/paused-tasks answers.
@@ -194,23 +195,29 @@ func TestAMembersOwnClientMakesTheirWork(t *testing.T) {
 	}
 }
 
-// Work that could not be paused fails the removal, and ends no token alone.
+// Work that could not be paused fails the removal, which ends no token alone
+// where that is part of it. After it, the tokens end all the same.
 func TestARemovalThatCannotPauseFails(t *testing.T) {
 	m := &team{}
 	s := m.start(t)
 	s.must(s.db.Migrator().DropTable(&model.AccountLeaver{}))
 	left := addon.MemberLeft{AccountID: alice, PersonID: bob}
-	if err := m.host.MemberRemoved(t.Context(), left); err == nil {
-		t.Error("removed, though nothing could be paused")
+	raises := func(want int64) {
+		t.Helper()
+		var raised int64
+		s.must(s.db.Model(&model.AgentTokenNumber{}).Where("number > 0").Count(&raised).Error)
+		if raised != want {
+			t.Errorf("%d numbers are raised, want %d", raised, want)
+		}
 	}
 	if err := s.db.Transaction(func(tx *gorm.DB) error { return m.host.MemberRemovedIn(tx, left) }); err == nil {
 		t.Error("removed in a transaction, though nothing could be paused")
 	}
-	var raised int64
-	s.must(s.db.Model(&model.AgentTokenNumber{}).Where("number > 0").Count(&raised).Error)
-	if raised != 0 {
-		t.Error("the tokens ended without the removal")
+	raises(0)
+	if err := m.host.MemberRemoved(t.Context(), left); err == nil {
+		t.Error("nothing is said of what could not be paused")
 	}
+	raises(1)
 }
 
 // The supervisor's agent, launched with a token that names nobody, makes the
@@ -274,5 +281,40 @@ func TestHooksHearOfPausedWorkAfterTheCommit(t *testing.T) {
 	s.must(m.host.MemberRemoved(t.Context(), left))
 	if len(seen) != 1 || seen[0] != "paused" {
 		t.Errorf("heard %q", seen)
+	}
+}
+
+// The own client of the account's person works for them, not for whoever has a
+// task under way in the workspace.
+func TestTheOwnersClientMakesTheirWork(t *testing.T) {
+	m := &team{}
+	s := m.start(t)
+	const supervisor = 900
+	s.AddWorkspace(supervisor, alice, model.SupervisorWorkspaceName)
+	for id, workspace := range map[int64]int64{901: api, 902: supervisor} {
+		s.must(s.db.Create(&model.Task{ID: id, UserID: alice, WorkspaceID: workspace, Assignee: "agent", Status: "ongoing", Title: "bob asks", MadeForUserID: bob, ChangedForUserID: bob}).Error)
+	}
+	one, err := s.tokens.CreateMCPToken(b62(alice), "", b62(api), "access")
+	s.must(err)
+	wide, err := s.tokens.CreateSupervisorToken(b62(alice), "", auth.SupervisorResource, "access")
+	s.must(err)
+	client := &Agent{s: s, token: one}
+	client.call("initialize", map[string]any{"protocolVersion": "2025-06-18", "capabilities": map[string]any{}, "clientInfo": map[string]any{"name": "alice's own", "version": "1"}})
+	if text, refused := client.Tool("task", "create", map[string]any{"title": "workspace client", "body": "b", "assignee": "agent"}); refused {
+		t.Fatal(text)
+	}
+	if w := as(s, http.MethodPost, "/mcp", wide, "application/json", `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"task","arguments":{"action":"create","payload":{"workspaceId":"`+b62(api)+`","title":"account client","body":"b","assignee":"agent"}}}}`); !strings.Contains(w.Body.String(), "account client") {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	s.must(m.host.MemberRemoved(t.Context(), addon.MemberLeft{AccountID: alice, PersonID: bob}))
+	var rows []model.Task
+	s.must(s.db.Where("title LIKE ?", "% client").Find(&rows).Error)
+	if len(rows) != 2 {
+		t.Fatalf("%d tasks, want 2", len(rows))
+	}
+	for _, row := range rows {
+		if row.Status != "notstarted" || row.MadeForUserID != alice {
+			t.Errorf("%s is %s and %d's, want not started and alice's", row.Title, row.Status, row.MadeForUserID)
+		}
 	}
 }

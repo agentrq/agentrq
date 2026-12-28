@@ -14,7 +14,6 @@
         <h1 class="text-lg md:text-2xl font-black text-gray-800 dark:text-zinc-200 truncate leading-tight">Paused work</h1>
         <p class="text-xs text-gray-500 dark:text-zinc-400 mt-0.5">
           Schedules and waiting tasks of people who left. What you start again is yours from then on.
-          A task that was to run once, at a time now past, then runs at once.
         </p>
       </div>
       <button v-if="tasks.length > 1" type="button" :class="PRIMARY_BUTTON" :disabled="starting" data-test="start-all" @click="startAll">
@@ -28,7 +27,7 @@
        class="mx-4 py-4 px-4 border border-dashed border-gray-200 dark:border-zinc-800 rounded-xl text-[11px] text-gray-500 dark:text-zinc-500 font-medium">
       Nothing is paused.
     </p>
-    <ul v-else class="px-4 pb-20 space-y-2">
+    <ul v-else class="px-4 space-y-2">
       <li v-for="t in tasks" :key="t.id" data-test="paused-task"
           class="p-4 flex flex-col sm:flex-row sm:items-center gap-3 bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-xl">
         <div class="min-w-0 flex-1">
@@ -49,6 +48,10 @@
         The {{ tasks.length }} longest paused of {{ total }}.
       </li>
     </ul>
+    <p v-if="!loading && !error" data-test="paused-notes" class="px-4 pt-3 pb-20 text-[11px] text-gray-500 dark:text-zinc-400">
+      A task that was to run once, at a time now past, runs at once when you start it.
+      What waits in an archived workspace is listed here once you unarchive that.
+    </p>
   </div>
 </template>
 

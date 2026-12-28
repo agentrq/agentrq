@@ -141,10 +141,8 @@ func (s *addOnServices) host(a addon.AddOn) (addon.Host, error) {
 				return err
 			})
 			done(err)
-			if err != nil {
-				return err
-			}
-			return s.numbers.Raise(ctx, m.AccountID, m.Ask...)
+			// They are out already: the tokens end whatever became of the pausing.
+			return errors.Join(err, s.numbers.Raise(ctx, m.AccountID, m.Ask...))
 		},
 		MemberRemovedIn: func(tx *gorm.DB, m addon.MemberLeft) error {
 			if _, err := base.PauseTasksOf(tx, m.AccountID, m.PersonID, time.Now()); err != nil {

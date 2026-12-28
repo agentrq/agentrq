@@ -69,6 +69,16 @@ func TestWorkOf(t *testing.T) {
 	}
 }
 
+func TestClientOf(t *testing.T) {
+	own := WithClientOf(context.Background(), 7)
+	if ClientOf(nil) != 0 || ClientOf(context.Background()) != 0 || ClientOf(own) != 7 {
+		t.Error("the client's person is not the one attached")
+	}
+	if got := WorkOf(own); got != 0 {
+		t.Errorf("work of %d before the task is asked for", got)
+	}
+}
+
 func TestAt(t *testing.T) {
 	background := context.Background()
 	at := At{WorkspaceID: 3, TaskID: 4, AgentID: 5}

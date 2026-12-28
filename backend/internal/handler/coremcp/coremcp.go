@@ -556,7 +556,7 @@ func (h *handler) streamableHandler() http.Handler {
 		ctx, stop := auth.WhileMember(ctx, h.tokenSvc, claims)
 		defer stop()
 		ctx = context.WithValue(ctx, auth.CtxKeyMCPClaims, claims)
-		ctx = entity.WithAgentPerson(ctx, monoflake.IDFromBase62(claims.Member).Int64())
+		ctx = entity.WithTokensPerson(ctx, claims.Member, claims.Subject, claims.ByHand)
 		ctx = entity.WithAccountServer(ctx)
 		// Every write a tool makes is audited as the supervisor's agent's.
 		ctx = audit.ContextWithClient(ctx, audit.ClientFromRequest(r, audit.ActorAgent, audit.RequestSourceCoreMCP, userID))

@@ -397,7 +397,7 @@ func (h *handler) serveWorkspace(w http.ResponseWriter, r *http.Request, workspa
 // write it makes is audited as the agent's, for the token's user.
 func agentContext(r *http.Request, claims *auth.Claims) context.Context {
 	ctx := context.WithValue(r.Context(), auth.CtxKeyMCPClaims, claims)
-	ctx = entity.WithAgentPerson(ctx, monoflake.IDFromBase62(claims.Member).Int64())
+	ctx = entity.WithTokensPerson(ctx, claims.Member, claims.Subject, claims.ByHand)
 	return audit.ContextWithClient(ctx, audit.ClientFromRequest(r, audit.ActorAgent, audit.RequestSourceMCP, claims.Subject))
 }
 

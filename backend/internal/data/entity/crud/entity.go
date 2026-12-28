@@ -15,6 +15,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	"github.com/agentrq/agentrq/backend/internal/data/attribution"
 	"github.com/agentrq/agentrq/backend/internal/data/dataerr"
+	"github.com/mustafaturan/monoflake"
 )
 
 type (
@@ -2042,6 +2043,16 @@ func GetAgentWorkspace(ctx context.Context) int64 {
 // It is kept in attribution, where the repository reads it.
 func WithPerson(ctx context.Context, personID int64) context.Context {
 	return attribution.WithPerson(ctx, personID)
+}
+
+// WithTokensPerson says whose client asks, as its token's claims name them:
+// member, or, for a token the account's person made by hand, that person. One
+// of an agent launched for the account names nobody.
+func WithTokensPerson(ctx context.Context, member, account string, byHand bool) context.Context {
+	if member == "" && byHand {
+		return attribution.WithClientOf(ctx, monoflake.IDFromBase62(account).Int64())
+	}
+	return WithAgentPerson(ctx, monoflake.IDFromBase62(member).Int64())
 }
 
 // WithAgentPerson says whose agent makes the request, as its token names them.

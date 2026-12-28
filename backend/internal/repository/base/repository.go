@@ -2001,6 +2001,16 @@ func (r *repository) updateTask(ctx context.Context, t model.Task, columns []str
 		if by != (people{}) && changesTask(write) {
 			if by.changed != 0 && !moved {
 				t.ChangedForUserID, write = by.changed, append(slices.Clone(write), "ChangedForUserID")
+				// One still paused is taken over as it is started again.
+				if prev.Status != pausedStatus {
+					is, err := inherit(tx, prev.UserID, people{created: prev.MadeFor(), changed: by.changed}, by)
+					if err != nil {
+						return err
+					}
+					if is.created != prev.MadeFor() {
+						t.MadeForUserID, write = is.created, append(write, "MadeForUserID")
+					}
+				}
 			}
 			next := prev
 			if slices.Contains(write, "Status") {

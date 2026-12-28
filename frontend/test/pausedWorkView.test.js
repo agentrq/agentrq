@@ -75,6 +75,7 @@ describe('Paused work', () => {
     expect(rows()[2]).toContain('Last changed by somebody whose account was deleted')
     expect(rows()[3]).toContain('Made by Bo · paused')
     expect(el.querySelector('a').getAttribute('href')).toBe('/workspaces/w1/tasks/t1')
+    expect(el.querySelector('[data-test="paused-notes"]').textContent).toContain('in an archived workspace is listed here once you unarchive')
   })
 
   it('starts one, and drops it', async () => {
