@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"regexp"
 	"time"
 
 	"github.com/mustafaturan/monoflake"
@@ -36,6 +37,7 @@ type daemonRecorder interface {
 	RecordSessionAsking(ctx context.Context, req entity.RecordSessionAskingRequest) (*entity.RecordSessionAskingResponse, error)
 	MachineSessionLimit(ctx context.Context, req entity.MachineSessionLimitRequest) (*entity.MachineSessionLimitResponse, error)
 	MachineCredential(ctx context.Context, req entity.MachineCredentialRequest) (*entity.MachineCredentialResponse, error)
+	MachineTokenNotKept(ctx context.Context, req entity.MachineTokenNotKeptRequest) (bool, error)
 }
 
 // notifier tells the browser something changed, so a page showing machines
@@ -71,9 +73,10 @@ func daemonFrames(relay *machine.Relay, rec daemonRecorder, notify notifier, aga
 			return nil
 		}
 		// A held machine's daemon may be a copy: only what says it is there,
-		// and its answers to a stop, which it is still sent.
+		// its answers to a stop, which it is still sent, and the release it
+		// offers, so that the button is there once it is confirmed.
 		held := s.Held()
-		if held && c.Op != wire.OpHello && c.Op != wire.OpHeartbeat && c.Op != wire.OpSessionState && c.Op != wire.OpStopResult {
+		if held && c.Op != wire.OpHello && c.Op != wire.OpHeartbeat && c.Op != wire.OpSessionState && c.Op != wire.OpStopResult && c.Op != wire.OpTokenNotKept && c.Op != wire.OpUpdateAvailable {
 			return nil
 		}
 		switch c.Op {
@@ -103,10 +106,18 @@ func daemonFrames(relay *machine.Relay, rec daemonRecorder, notify notifier, aga
 			reconcile(ctx, rec, s.Identity, s.HasCapability(wire.CapabilityProfileSessions), s.Send, notify, again, hello.Sessions)
 			announceVersion(notify, s.Identity, hello.Version)
 			return nil
+		case wire.OpTokenNotKept:
+			tokenNotKept(ctx, rec, s, notify)
+			return nil
 		case wire.OpUpdateAvailable:
 			var offer wire.UpdateAvailable
 			if err := json.Unmarshal(c.Body, &offer); err != nil {
 				zlog.Warn().Err(err).Int64("machine_id", s.Identity.MachineID).Msg("[machine] unreadable update offer")
+				return nil
+			}
+			// A held connection may be a copy's: it can name a release, not
+			// clear the offer or put words of its own on the page.
+			if held && !releaseNumber.MatchString(offer.Version) {
 				return nil
 			}
 			recordAvailable(ctx, rec, s.Identity, offer.Version, notify)
@@ -303,6 +314,38 @@ func sendSessionLimit(ctx context.Context, rec daemonRecorder, id machine.Identi
 	return res
 }
 
+// releaseNumber is how agentrqd writes a release.
+var releaseNumber = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$`)
+
+// tokenNotKept takes back the token this connection was sent, which its daemon
+// could not store, and tells the machine's page.
+func tokenNotKept(ctx context.Context, rec daemonRecorder, s *machine.Session, notify notifier) {
+	hash := s.SentTokenHash()
+	if hash == "" {
+		return
+	}
+	given, err := rec.MachineTokenNotKept(ctx, entity.MachineTokenNotKeptRequest{
+		MachineID: s.Identity.MachineID, UserID: s.Identity.UserID, TokenHash: hash,
+	})
+	if err != nil {
+		zlog.Warn().Err(err).Int64("machine_id", s.Identity.MachineID).Msg("[machine] could not take back the token it did not keep")
+		return
+	}
+	s.ForgetTokenSent()
+	checkMachine(ctx, rec, s)
+	// Nothing taken back: a newer decision stands, and no page is told.
+	if given && s.Held() && notify != nil {
+		notify(monoflake.ID(s.Identity.UserID).String(), eventbus.Event{
+			Type: "machine.updated",
+			Payload: map[string]any{
+				"id":                monoflake.ID(s.Identity.MachineID).String(),
+				"needsConfirmation": true,
+				"tokenNotKept":      true,
+			},
+		})
+	}
+}
+
 // checkMachine reports whether to go on with what a daemon said: not while its
 // machine is held, when nothing is sent to it either, nor right after it was
 // sent a new token, as it connects again with that.
@@ -320,18 +363,16 @@ func checkMachine(ctx context.Context, rec daemonRecorder, s *machine.Session) b
 		line.Warn().Err(err).Msg("[machine] could not check the machine's credential; asked again at the next heartbeat")
 		return !s.Held()
 	}
-	s.SetHeld(rs.Held, holds)
-	if rs.Held {
-		return false
+	letIn := s.SetHeld(rs.Held, holds)
+	if rs.Token == "" || rs.Held {
+		return letIn
 	}
-	if rs.Token == "" {
-		return true
-	}
+	// Sent though a newer answer holds the machine: it is stored as sent.
 	if err := s.Send(machine.RenewTokenFrame(rs.Token)); err != nil {
 		line.Warn().Err(err).Msg("[machine] could not send the new token")
 		return true
 	}
-	s.MarkTokenSent()
+	s.MarkTokenSent(rs.Token)
 	return false
 }
 

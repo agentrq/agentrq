@@ -738,6 +738,9 @@ type (
 		ContestedAt   *time.Time
 		// ConfirmedAt is when the account's person last let RenewFrom in.
 		ConfirmedAt *time.Time
+		// TokenNotKeptAt is when the machine said it could not store the token
+		// it was sent: said on its page until it is confirmed again.
+		TokenNotKeptAt *time.Time
 
 		// RenewNumber is the account's number this machine may renew its
 		// token for, from RenewFrom alone: it was connected from there when

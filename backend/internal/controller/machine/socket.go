@@ -114,37 +114,78 @@ type Session struct {
 	gone     func(machineID int64)
 
 	closeOnce sync.Once
-	tokenSent atomic.Bool
+	tokenSent atomic.Pointer[string]
 	held      atomic.Bool
+
+	// holding orders the answers to whether it is held, and heldHere counts
+	// those that held it.
+	holding  sync.Mutex
+	heldHere uint64
+
+	// checked is when maySend last asked of a machine it found one to send to,
+	// or last failed to ask, with checkErr.
+	checking sync.Mutex
+	checked  time.Time
+	checkErr error
 }
 
 // Held is a connection nothing is sent to, and whose daemon is not listened to,
 // until the account's person confirms the machine.
 func (s *Session) Held() bool { return s.held.Load() }
 
-// Holds is Registry.Holds of this machine's account.
-func (s *Session) Holds() uint64 {
-	if s.registry == nil {
-		return 0
+// Holds is how often a connection was held, by its account and by itself.
+type Holds struct{ account, here uint64 }
+
+// Holds is read before asking whether the connection is held, and given to
+// SetHeld with the answer.
+func (s *Session) Holds() Holds {
+	s.holding.Lock()
+	defer s.holding.Unlock()
+	h := Holds{here: s.heldHere}
+	if s.registry != nil {
+		h.account = s.registry.Holds(s.Identity.UserID)
 	}
-	return s.registry.Holds(s.Identity.UserID)
+	return h
 }
 
-// SetHeld records it, where senders look too. holds is what Holds answered
-// before it was asked.
-func (s *Session) SetHeld(held bool, holds uint64) {
-	s.held.Store(held)
-	if s.registry != nil {
-		s.registry.Hold(s.Identity.MachineID, s.conn, held, holds)
+// SetHeld records it, where senders look too, and reports whether the machine
+// is let in. It is not by an answer older than one that held it.
+func (s *Session) SetHeld(held bool, holds Holds) bool {
+	s.holding.Lock()
+	defer s.holding.Unlock()
+	if held {
+		s.heldHere++
+	} else if s.heldHere != holds.here {
+		return false
 	}
+	if s.registry != nil && !s.registry.Hold(s.Identity.MachineID, s.conn, held, holds.account) {
+		return false
+	}
+	s.held.Store(held)
+	return !held
 }
 
 // TokenSent is a connection already sent a new token: it connects again with
 // that one, and another made meanwhile would end it.
-func (s *Session) TokenSent() bool { return s.tokenSent.Load() }
+func (s *Session) TokenSent() bool { return s.tokenSent.Load() != nil }
 
-// MarkTokenSent records that it was sent.
-func (s *Session) MarkTokenSent() { s.tokenSent.Store(true) }
+// SentTokenHash is of the token sent on this connection, "" with none.
+func (s *Session) SentTokenHash() string {
+	if h := s.tokenSent.Load(); h != nil {
+		return *h
+	}
+	return ""
+}
+
+// MarkTokenSent records that token was sent.
+func (s *Session) MarkTokenSent(token string) {
+	hash := HashSecret(token)
+	s.tokenSent.Store(&hash)
+}
+
+// ForgetTokenSent lets the connection be sent one again: its daemon could not
+// store the last.
+func (s *Session) ForgetTokenSent() { s.tokenSent.Store(nil) }
 
 // NewSession registers a freshly authenticated daemon.
 //
@@ -153,10 +194,11 @@ func (s *Session) MarkTokenSent() { s.tokenSent.Store(true) }
 func NewSession(ctx context.Context, r *Registry, auth Authenticator, id Identity, c Conn) (*Session, error) {
 	// As a database keeps it, so a release finds its own.
 	id.Since = time.Now().UTC().Truncate(time.Microsecond)
-	s := &Session{Identity: id, conn: c, registry: r, auth: auth}
+	s := &Session{Identity: id, registry: r, auth: auth}
+	s.conn = &gated{Conn: c, session: s}
 
 	// Asked before it is registered: a held connection is never one to send to.
-	holds := r.Holds(id.UserID)
+	holds, asked := r.Holds(id.UserID), time.Now()
 	// The row may be written though something after it failed. Taken back, or
 	// it names a server with no socket.
 	fail := func(err error) (*Session, error) {
@@ -168,22 +210,25 @@ func NewSession(ctx context.Context, r *Registry, auth Authenticator, id Identit
 		return fail(err)
 	}
 	s.held.Store(held)
+	if !held {
+		s.checked = asked
+	}
 
-	if displaced := r.add(id.MachineID, id.UserID, c, held, holds); displaced != nil {
+	if displaced := r.add(id.MachineID, id.UserID, s.conn, held, holds); displaced != nil {
 		// The daemon reconnected while we still held a socket we thought was
 		// live. The old one is almost always a dead TCP connection nobody has
 		// noticed; closing it here is what stops it lingering.
 		_ = displaced.Close()
 		if err := auth.Contest(ctx, id.MachineID); err != nil {
-			r.Remove(id.MachineID, c)
+			r.Remove(id.MachineID, s.conn)
 			return fail(err)
 		}
 	}
 
-	if err := auth.Touch(ctx, id, held, time.Now(), r.InstanceID()); err != nil {
+	if err := s.touch(ctx, held); err != nil {
 		// Registered but unrecorded: another instance would not find us. Undo
 		// rather than serve a machine nothing can route to.
-		r.Remove(id.MachineID, c)
+		r.Remove(id.MachineID, s.conn)
 		return fail(err)
 	}
 	return s, nil
@@ -203,7 +248,16 @@ func (s *Session) Heartbeat(ctx context.Context) error {
 	if heldErr == nil {
 		s.SetHeld(held, holds)
 	}
-	return errors.Join(heldErr, s.auth.Touch(ctx, s.Identity, s.Held(), time.Now(), s.registry.InstanceID()))
+	return errors.Join(heldErr, s.touch(ctx, s.Held()))
+}
+
+// touch records that this connection was heard from. Not one displaced here:
+// the row would name a closed connection over the one that replaced it.
+func (s *Session) touch(ctx context.Context, held bool) error {
+	if !s.registry.current(s.Identity.MachineID, s.conn) {
+		return nil
+	}
+	return s.auth.Touch(ctx, s.Identity, held, time.Now(), s.registry.InstanceID())
 }
 
 // Send writes a frame to this daemon.

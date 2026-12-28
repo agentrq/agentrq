@@ -27,6 +27,8 @@ type fakeStore struct {
 
 	promoted   []int64
 	promoteErr error
+	// lost, when set, is run in place of a promotion, which then writes nothing.
+	lost func()
 
 	number                            int64
 	numberErr, connectErr, contestErr error
@@ -60,12 +62,16 @@ func (s *fakeStore) RecordMachineContested(_ context.Context, id int64, _ time.T
 	return s.contestErr
 }
 
-func (s *fakeStore) PromoteMachineToken(_ context.Context, id int64, _ string) error {
+func (s *fakeStore) PromoteMachineToken(_ context.Context, id int64, _, _ string) (bool, error) {
 	if s.promoteErr != nil {
-		return s.promoteErr
+		return false, s.promoteErr
+	}
+	if s.lost != nil {
+		s.lost()
+		return false, nil
 	}
 	s.promoted = append(s.promoted, id)
-	return nil
+	return true, nil
 }
 
 func (s *fakeStore) GetMachineByTokenHash(_ context.Context, hash string) (model.Machine, error) {
@@ -281,6 +287,29 @@ func TestASocketWithARenewedTokenIsStale(t *testing.T) {
 	}{{"a", "a", "", false}, {"b", "a", "b", false}, {"c", "a", "b", true}, {"", "a", "", false}} {
 		if got := Stale(tc.token, tc.current, tc.next); got != tc.want {
 			t.Errorf("%+v: %v", tc, got)
+		}
+	}
+}
+
+// A promotion that wrote nothing lets in only a token that is the current one
+// by then: another connection with it got there first.
+func TestAuthenticateMachineAfterAPromotionThatWroteNothing(t *testing.T) {
+	row := model.Machine{ID: 7, UserID: 5, TokenHash: HashSecret("old"), NextTokenHash: HashSecret("new"), Enabled: true}
+	for name, tt := range map[string]struct {
+		current string
+		want    error
+	}{
+		"promoted by another": {current: "new"},
+		"no longer waiting":   {current: "old", want: ErrUnknownToken},
+	} {
+		st := &fakeStore{byHash: map[string]model.Machine{HashSecret("new"): row}}
+		st.lost = func() {
+			now := row
+			now.TokenHash = HashSecret(tt.current)
+			st.byHash[HashSecret("new")] = now
+		}
+		if _, err := (StoreAuthenticator{Store: st}).AuthenticateMachine(t.Context(), "new"); !errors.Is(err, tt.want) {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 }

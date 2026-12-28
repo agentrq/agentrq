@@ -6,6 +6,9 @@ package machine
 
 import (
 	"encoding/json"
+	"errors"
+	"maps"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -116,7 +119,16 @@ func (r *Relay) Attach(sessionID uint64, machineID int64, v Viewer) error {
 	if !first {
 		return nil
 	}
-	return r.control(machineID, wire.OpAttach, wire.KillSession{SessionID: sessionID})
+	if err := r.control(machineID, wire.OpAttach, wire.KillSession{SessionID: sessionID}); err != nil {
+		// Or the next viewer would not be the first, and nothing would ever
+		// ask the daemon for the terminal.
+		r.Detach(sessionID, v)
+		// One who joined meanwhile was not the first and would stay blank:
+		// closed, it connects and asks again.
+		r.closeSession(sessionID)
+		return err
+	}
+	return nil
 }
 
 // Detach removes a viewer, and tells the daemon when the last one leaves.
@@ -160,6 +172,16 @@ func (r *Relay) CloseAccount(id int64) {
 	r.gone[id] = true
 	r.mu.Unlock()
 	r.CloseOpen(id)
+}
+
+// closeSession closes a session's viewers, which end their own watching.
+func (r *Relay) closeSession(sessionID uint64) {
+	r.mu.Lock()
+	viewers := slices.Collect(maps.Keys(r.viewers[sessionID]))
+	r.mu.Unlock()
+	for _, v := range viewers {
+		_ = v.Close()
+	}
 }
 
 // CloseOpen closes what CloseAccount closes, of an account that stays: its
@@ -297,11 +319,20 @@ func (r *Relay) FromViewer(sessionID uint64, v Viewer, f wire.Frame) error {
 		if !attached {
 			return nil
 		}
-		return r.resize(machineID, sessionID, size)
+		return dropUnchecked(r.resize(machineID, sessionID, size))
 	default:
 		return errViewerInput
 	}
-	return r.registry.Send(machineID, f)
+	return dropUnchecked(r.registry.Send(machineID, f))
+}
+
+// dropUnchecked lets go what a viewer sent while the machine could not be
+// checked: an error would close the terminal.
+func dropUnchecked(err error) error {
+	if errors.Is(err, errNotChecked) {
+		return nil
+	}
+	return err
 }
 
 // resize tells the daemon a session's terminal size.

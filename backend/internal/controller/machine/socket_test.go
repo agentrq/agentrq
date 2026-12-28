@@ -31,6 +31,8 @@ type fakeAuth struct {
 	heldErr                error
 	connectErr, contestErr error
 	contested              []int64
+	// asked counts the questions whether a connection is held.
+	asked int
 }
 
 func (a *fakeAuth) Connect(_ context.Context, _ Identity, _ string) (bool, error) {
@@ -42,6 +44,7 @@ func (a *fakeAuth) Connect(_ context.Context, _ Identity, _ string) (bool, error
 func (a *fakeAuth) Held(context.Context, Identity) (bool, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.asked++
 	return a.held, a.heldErr
 }
 
@@ -462,5 +465,26 @@ func TestATouchSaysWhetherTheConnectionIsHeld(t *testing.T) {
 	}
 	if !slices.Equal(auth.touchedHeld, []bool{true, false}) {
 		t.Errorf("touched as %v", auth.touchedHeld)
+	}
+}
+
+// A displaced connection's beat writes nothing: the row is the new one's.
+func TestADisplacedConnectionIsNotTouched(t *testing.T) {
+	auth := &fakeAuth{}
+	reg := NewRegistry("a")
+	first, err := NewSession(t.Context(), reg, auth, Identity{MachineID: 7}, &fakeConn{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := NewSession(t.Context(), reg, auth, Identity{MachineID: 7}, &fakeConn{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := len(auth.touched)
+	if err := first.Heartbeat(t.Context()); err != nil || len(auth.touched) != before {
+		t.Errorf("the displaced one: %v, touched %d times", err, len(auth.touched)-before)
+	}
+	if err := second.Heartbeat(t.Context()); err != nil || len(auth.touched) != before+1 {
+		t.Errorf("the one in its place: %v, touched %d times", err, len(auth.touched)-before)
 	}
 }

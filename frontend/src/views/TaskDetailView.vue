@@ -1068,7 +1068,7 @@
         <!-- A staged handoff is what Send does now, whatever the agent it leaves is doing. -->
         <ComposerNotice v-if="databaseAway && waiting" tone="amber" role="status" data-test="database-away">{{ DATABASE_AWAY }}</ComposerNotice>
         <ComposerNotice v-else-if="stagedHandoff" tone="gray" data-test="handoff-notice">{{ handoffNotice(workspace, stagedHandoff) }}</ComposerNotice>
-        <ComposerNotice v-else-if="!workspace.agentConnected && task.assignee !== 'human'" tone="red" pulse>Agent Offline. Messages cannot be delivered.</ComposerNotice>
+        <AgentOfflineNotice v-else-if="!workspace.agentConnected && task.assignee !== 'human'" :workspace="workspace" />
 
         <!-- Said rather than left for someone to work out: a Send that does
              not send needs to say where the message went, and the queue is
@@ -1149,6 +1149,7 @@ import {
 import { belongsInThread, messagesSince, recentToolCalls } from '../composables/useTrajectory';
 import { copyOfInput, foldedOnCard, readToolInput, visible } from '../composables/useToolInput';
 import ApprovalInput from '../components/ApprovalInput.vue';
+import AgentOfflineNotice from '../components/AgentOfflineNotice.vue';
 import { vSettled } from '../composables/useSettledAnswer';
 import { groupTurns, summarize, useActivityShown } from '../composables/useToolActivity';
 import { agentIsWorking, agentIsBusy, turnStartedAt, NOTHING_TO_STOP, activitySince, formatElapsed, workDurations, workingPlaceholder } from '../composables/useAgentTurn';

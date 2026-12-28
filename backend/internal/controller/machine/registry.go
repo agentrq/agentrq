@@ -143,13 +143,16 @@ func (r *Registry) Holds(userID int64) uint64 {
 
 // Hold keeps a machine's connection, while it is still this one, from those who
 // would send to it: to them it is not connected. It lets one in only if the
-// account's machines were not held since holds was read.
-func (r *Registry) Hold(machineID int64, c Conn, held bool, holds uint64) {
+// account's machines were not held since holds was read, and reports whether
+// the answer was taken.
+func (r *Registry) Hold(machineID int64, c Conn, held bool, holds uint64) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.conns[machineID] == c && (held || r.holds[r.users[machineID]] == holds) {
-		r.held[machineID] = held
+	if r.conns[machineID] != c || (!held && r.holds[r.users[machineID]] != holds) {
+		return held
 	}
+	r.held[machineID] = held
+	return true
 }
 
 // Get returns a machine's socket if this instance holds it.
@@ -180,6 +183,13 @@ func (r *Registry) HasCapability(machineID int64, capability string) bool {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	return slices.Contains(r.caps[machineID], capability)
+}
+
+// current reports whether c is the connection held here for the machine.
+func (r *Registry) current(machineID int64, c Conn) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.conns[machineID] == c
 }
 
 // Says is what the machine's connection here, held or not, has said of
@@ -226,6 +236,13 @@ func (r *Registry) sendEnding(machineID int64, f wire.Frame) error {
 	return c.Send(f)
 }
 
+// isHeld is whether the machine's connection here is held.
+func (r *Registry) isHeld(machineID int64) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.held[machineID]
+}
+
 // Recheck has a machine's daemon answer now, so that a held one just let in is
 // looked at again at once.
 func (r *Registry) Recheck(machineID int64) {
@@ -270,6 +287,8 @@ func (r *Registry) Drop(machineID int64) bool {
 	if ok {
 		delete(r.conns, machineID)
 		delete(r.caps, machineID)
+		delete(r.held, machineID)
+		delete(r.users, machineID)
 	}
 	r.mu.Unlock()
 

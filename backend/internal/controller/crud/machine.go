@@ -17,6 +17,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/column"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
 )
 
 // MachineController is enrolment: handing out a code, and trading it for a
@@ -189,20 +190,38 @@ func (c *controller) MachineCredential(ctx context.Context, req entity.MachineCr
 	if err != nil {
 		return nil, err
 	}
-	kept, err := c.repository.SetNextMachineToken(ctx, m.ID, tokenHash, number)
+	renewal := base.MachineRenewal{MachineID: m.ID, TokenHash: m.TokenHash, Number: number, From: req.From, ConfirmedAt: m.ConfirmedAt}
+	kept, err := c.repository.SetNextMachineToken(ctx, renewal, tokenHash)
 	if err != nil {
 		return nil, err
 	}
-	// One token is made for a renewal. Somebody else asking for it gets none,
-	// and the machine waits for the account's person again.
 	if !kept {
-		rs.Held = true
-		return rs, c.repository.EndMachineRenewal(ctx, m.ID)
+		// One token is made for a renewal. Somebody else asking for it gets
+		// none, and the machine waits for the account's person again.
+		if rs.Held, err = c.repository.EndMachineRenewal(ctx, renewal); err != nil || rs.Held {
+			return rs, err
+		}
+		// Or the row moved on since it was read: say what holds now.
+		req.CanKeep = false
+		return c.MachineCredential(ctx, req)
 	}
 	auditedFor(ctx, audit.MachineCredentialSend, req.UserID).
-		Str("machine_id", monoflake.ID(m.ID).String()).Msg("machine sent a new credential")
+		Str("machine_id", monoflake.ID(m.ID).String()).Msg("made a new credential for a machine")
 	rs.Token = token
 	return rs, nil
+}
+
+// MachineTokenNotKept takes back a token the machine could not store: it keeps
+// the one it has and waits to be confirmed again, which makes another. It says
+// whether one was taken back.
+func (c *controller) MachineTokenNotKept(ctx context.Context, req entity.MachineTokenNotKeptRequest) (bool, error) {
+	given, err := c.repository.MachineTokenNotKept(ctx, req.MachineID, req.UserID, req.TokenHash)
+	if err != nil || !given {
+		return false, err
+	}
+	auditedFor(ctx, audit.MachineCredentialRevoke, req.UserID).
+		Str("machine_id", monoflake.ID(req.MachineID).String()).Msg("machine could not store its new credential")
+	return true, nil
 }
 
 // ConfirmMachine lets a held machine in again: the account's person says the

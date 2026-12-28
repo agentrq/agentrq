@@ -17,6 +17,7 @@ import (
 	machinerules "github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/daemon/wire"
 )
 
@@ -317,8 +318,9 @@ func TestMachineCredential(t *testing.T) {
 	rq.CanKeep = true
 	reads(let)
 	var stored string
-	env.repo.EXPECT().SetNextMachineToken(gomock.Any(), int64(9), gomock.Any(), int64(2)).
-		DoAndReturn(func(_ context.Context, _ int64, hash string, _ int64) (bool, error) {
+	made := base.MachineRenewal{MachineID: 9, Number: 2, From: "10.0.0.1"}
+	env.repo.EXPECT().SetNextMachineToken(gomock.Any(), made, gomock.Any()).
+		DoAndReturn(func(_ context.Context, _ base.MachineRenewal, hash string) (bool, error) {
 			stored = hash
 			return true, nil
 		})
@@ -336,15 +338,25 @@ func TestMachineCredential(t *testing.T) {
 
 	// One was already made: none for whoever else asks, and the machine waits.
 	reads(let)
-	env.repo.EXPECT().SetNextMachineToken(gomock.Any(), int64(9), gomock.Any(), int64(2)).Return(false, nil)
-	env.repo.EXPECT().EndMachineRenewal(gomock.Any(), int64(9))
+	env.repo.EXPECT().SetNextMachineToken(gomock.Any(), made, gomock.Any()).Return(false, nil)
+	env.repo.EXPECT().EndMachineRenewal(gomock.Any(), made).Return(true, nil)
 	if rs := check(); !rs.Held || rs.Token != "" {
 		t.Errorf("a second token: %+v", rs)
 	}
 
+	// The row moved on between the read and the write: nothing is made or taken
+	// back, and the answer is what holds now.
+	reads(let)
+	env.repo.EXPECT().SetNextMachineToken(gomock.Any(), made, gomock.Any()).Return(false, nil)
+	env.repo.EXPECT().EndMachineRenewal(gomock.Any(), made).Return(false, nil)
+	reads(model.Machine{ID: 9, UserID: uid, TokenNumber: 2})
+	if rs := check(); rs.Held || rs.Token != "" {
+		t.Errorf("renewed meanwhile: %+v", rs)
+	}
+
 	failed := errors.New("down")
 	reads(let)
-	env.repo.EXPECT().SetNextMachineToken(gomock.Any(), int64(9), gomock.Any(), int64(2)).Return(false, failed)
+	env.repo.EXPECT().SetNextMachineToken(gomock.Any(), made, gomock.Any()).Return(false, failed)
 	if rs, err := env.controller.MachineCredential(t.Context(), rq); !errors.Is(err, failed) || rs != nil {
 		t.Errorf("a token nobody kept was handed out: %+v, %v", rs, err)
 	}

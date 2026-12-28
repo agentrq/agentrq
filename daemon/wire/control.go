@@ -62,6 +62,9 @@ const (
 	// OpRenewToken hands the daemon a new machine token: see
 	// [CapabilityRenewToken].
 	OpRenewToken Op = "renewToken" // backend → daemon
+	// OpTokenNotKept says the token an [OpRenewToken] carried could not be
+	// stored: the machine goes on with the one it has.
+	OpTokenNotKept Op = "tokenNotKept" // daemon → backend
 	// OpInterruptSession asks for Esc to be typed into a session: see
 	// [CapabilityInterrupt].
 	OpInterruptSession Op = "interruptSession" // backend → daemon

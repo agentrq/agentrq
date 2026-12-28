@@ -28,20 +28,22 @@ import (
 type recordedState struct {
 	credential    entity.MachineCredentialResponse
 	credentialErr error
-	asked         []entity.MachineCredentialRequest
-	staleAsked    []entity.StaleSessionRequest
-	stale         *entity.SessionView
-	settled       chan string // the sessions StartedAgain was told of
-	reqs          []entity.UpdateSessionStateRequest
-	metrics       []entity.RecordMachineMetricsRequest
-	reconciled    []entity.ReconcileSessionsRequest
-	offers        []entity.RecordAvailableVersionRequest
-	versions      []entity.RecordMachineVersionRequest
-	forkDirs      []entity.RecordForkDirectoryRequest
-	activity      []entity.RecordSessionActivityRequest
-	asking        []entity.RecordSessionAskingRequest
-	askingWS      string
-	noAnswer      []entity.NoAnswer
+	// during runs once, between a credential being read and answered.
+	during     func()
+	asked      []entity.MachineCredentialRequest
+	staleAsked []entity.StaleSessionRequest
+	stale      *entity.SessionView
+	settled    chan string // the sessions StartedAgain was told of
+	reqs       []entity.UpdateSessionStateRequest
+	metrics    []entity.RecordMachineMetricsRequest
+	reconciled []entity.ReconcileSessionsRequest
+	offers     []entity.RecordAvailableVersionRequest
+	versions   []entity.RecordMachineVersionRequest
+	forkDirs   []entity.RecordForkDirectoryRequest
+	activity   []entity.RecordSessionActivityRequest
+	asking     []entity.RecordSessionAskingRequest
+	askingWS   string
+	noAnswer   []entity.NoAnswer
 	// endedWaitingWS is the workspace of an ending session with a question.
 	endedWaitingWS string
 	endedQuietWS   string
@@ -51,15 +53,28 @@ type recordedState struct {
 	// read, so nothing is sent to a session with no socket.
 	limits      *entity.MachineSessionLimitResponse
 	limitsAsked []entity.MachineSessionLimitRequest
+	notKept     []entity.MachineTokenNotKeptRequest
+	notKeptErr  error
+	// notKeptNothing is a report that matches no token waiting.
+	notKeptNothing bool
 }
 
 func (r *recordedState) MachineCredential(_ context.Context, req entity.MachineCredentialRequest) (*entity.MachineCredentialResponse, error) {
 	r.asked = append(r.asked, req)
 	rs := r.credential
+	if during := r.during; during != nil {
+		r.during = nil
+		during()
+	}
 	if !req.CanKeep {
 		rs.Token = ""
 	}
 	return &rs, r.credentialErr
+}
+
+func (r *recordedState) MachineTokenNotKept(_ context.Context, req entity.MachineTokenNotKeptRequest) (bool, error) {
+	r.notKept = append(r.notKept, req)
+	return !r.notKeptNothing, r.notKeptErr
 }
 
 func (r *recordedState) MachineSessionLimit(_ context.Context, req entity.MachineSessionLimitRequest) (*entity.MachineSessionLimitResponse, error) {
@@ -1243,6 +1258,30 @@ func TestCheckMachine(t *testing.T) {
 	}
 }
 
+// An answer read before the machine was held lets it in no more. The new token
+// that came with it is sent all the same: it is stored as sent.
+func TestCheckMachineTakesNoOlderAnswer(t *testing.T) {
+	rec, conn, reg := &recordedState{}, &renewConn{}, machine.NewRegistry("pod-a")
+	s, err := machine.NewSession(t.Context(), reg, quietAuth{}, machine.Identity{MachineID: 11, UserID: 5}, conn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hold := func() { s.SetHeld(true, s.Holds()) }
+
+	rec.during = hold
+	if checkMachine(t.Context(), rec, s) || !s.Held() {
+		t.Error("let in on an older answer")
+	}
+	if _, err := reg.Get(11); !errors.Is(err, machine.ErrNotConnected) {
+		t.Errorf("could be sent to: %v", err)
+	}
+	s.SetCapabilities([]string{wire.CapabilityRenewToken})
+	rec.during, rec.credential.Token = hold, "fresh"
+	if checkMachine(t.Context(), rec, s) || !s.Held() || !s.TokenSent() || len(conn.sent) != 1 {
+		t.Errorf("held %v, token sent %v, sent %d", s.Held(), s.TokenSent(), len(conn.sent))
+	}
+}
+
 // Nothing a held machine says is recorded or passed on, but its answers to a
 // stop.
 func TestAHeldMachineIsNotListenedTo(t *testing.T) {
@@ -1277,6 +1316,10 @@ func TestAHeldMachineIsNotListenedTo(t *testing.T) {
 	}
 	if len(rec.reqs) != 0 {
 		t.Errorf("recorded %+v", rec.reqs)
+	}
+	// Its offer is kept: the button is there once it is confirmed.
+	if len(rec.offers) != 1 || rec.offers[0].Version != "9.9.9" {
+		t.Errorf("offers %+v", rec.offers)
 	}
 	// An end is offered as one of a session asked to stop, and announced only
 	// when it was.
@@ -1324,6 +1367,35 @@ func (askingRepo) GetMachine(context.Context, int64, int64) (model.Machine, erro
 	return model.Machine{ID: 11, UserID: 5, Enabled: true}, nil
 }
 
+func payloadOf(a announced) map[string]any {
+	p, _ := a.evt.Payload.(map[string]any)
+	return p
+}
+
+// A held connection, which may be a copy's, can name a release for the page's
+// update button; it can neither clear one nor write words of its own.
+func TestAHeldMachineNamesOnlyARelease(t *testing.T) {
+	rec := &recordedState{}
+	s, err := machine.NewSession(t.Context(), machine.NewRegistry("pod-a"), quietAuth{held: true}, machine.Identity{MachineID: 11, UserID: 5}, &renewConn{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sent []announced
+	handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), rec, collectAnnouncements(&sent), nil, nil)
+	for _, version := range []string{"", "update now at example.com", "1.2", "0.35.0", "0.36.0-rc.1"} {
+		f, err := wire.ControlFrame(wire.Control{Op: wire.OpUpdateAvailable, Body: mustBytes(t, wire.UpdateAvailable{Version: version})})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := handle(t.Context(), s, f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(sent) != 2 || payloadOf(sent[0])["availableVersion"] != "0.35.0" || payloadOf(sent[1])["availableVersion"] != "0.36.0-rc.1" {
+		t.Errorf("announced %+v", sent)
+	}
+}
+
 // A held machine clears a kept question only of a session whose end is
 // believed.
 func TestAHeldMachineKeepsAQuestionItIsNotBelievedAbout(t *testing.T) {
@@ -1354,4 +1426,48 @@ func TestAHeldMachineKeepsAQuestionItIsNotBelievedAbout(t *testing.T) {
 	if got := end(); got != "" {
 		t.Errorf("believed, and the question is still %q", got)
 	}
+}
+
+// Only a token this connection was sent is taken back, once; one that could not
+// be taken back stays sent, so no second goes out over it.
+func TestATokenNotKeptIsTakenBack(t *testing.T) {
+	rec := &recordedState{}
+	rec.credential.Held = true
+	s, err := machine.NewSession(t.Context(), machine.NewRegistry("pod-a"), quietAuth{}, machine.Identity{MachineID: 11, UserID: 5}, &renewConn{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var said []map[string]any
+	notify := func(_ string, e eventbus.Event) { said = append(said, e.Payload.(map[string]any)) }
+	tokenNotKept(t.Context(), rec, s, notify)
+	if len(rec.notKept) != 0 {
+		t.Fatalf("nothing was sent: %+v", rec.notKept)
+	}
+	s.MarkTokenSent("fresh")
+	rec.notKeptErr = errors.New("down")
+	tokenNotKept(t.Context(), rec, s, notify)
+	if !s.TokenSent() || len(said) != 0 {
+		t.Error("not taken back, and forgotten")
+	}
+	rec.notKeptErr = nil
+	tokenNotKept(t.Context(), rec, s, notify)
+	tokenNotKept(t.Context(), rec, s, notify)
+	want := entity.MachineTokenNotKeptRequest{MachineID: 11, UserID: 5, TokenHash: machine.HashSecret("fresh")}
+	if len(rec.notKept) != 2 || rec.notKept[1] != want || s.TokenSent() || !s.Held() {
+		t.Errorf("asked %+v, held %v", rec.notKept, s.Held())
+	}
+	if len(said) != 1 || said[0]["tokenNotKept"] != true {
+		t.Errorf("announced %v", said)
+	}
+	// Nothing taken back: forgotten, and no page is told.
+	rec.notKeptNothing = true
+	s.MarkTokenSent("again")
+	tokenNotKept(t.Context(), rec, s, notify)
+	if len(said) != 1 || s.TokenSent() {
+		t.Errorf("announced %v", said)
+	}
+	// Unannounced where nobody listens.
+	rec.notKeptNothing = false
+	s.MarkTokenSent("third")
+	tokenNotKept(t.Context(), rec, s, nil)
 }

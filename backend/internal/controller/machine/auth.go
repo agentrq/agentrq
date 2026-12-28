@@ -23,7 +23,7 @@ import (
 // persistence layer a daemon connection can reach.
 type Store interface {
 	GetMachineByTokenHash(ctx context.Context, tokenHash string) (model.Machine, error)
-	PromoteMachineToken(ctx context.Context, id int64, tokenHash string) error
+	PromoteMachineToken(ctx context.Context, id int64, current, next string) (bool, error)
 	GetMachine(ctx context.Context, id, userID int64) (model.Machine, error)
 	AgentTokenNumber(ctx context.Context, userID int64) (int64, error)
 	RecordMachineConnection(ctx context.Context, id int64, from, instanceID string, at, heardSince, confirmedSince time.Time) error
@@ -72,11 +72,23 @@ func (a StoreAuthenticator) AuthenticateMachine(ctx context.Context, token strin
 
 	// The token it was sent has arrived: the one before it ends here.
 	if renewed {
-		if err := a.Store.PromoteMachineToken(ctx, m.ID, HashSecret(token)); err != nil {
+		done, err := a.Store.PromoteMachineToken(ctx, m.ID, m.TokenHash, HashSecret(token))
+		if err != nil {
 			return Identity{}, err
 		}
-		audit.SuccessFromContext(ctx, audit.MachineCredentialReplace).Str("user_id", monoflake.ID(m.UserID).String()).
-			Str("machine_id", monoflake.ID(m.ID).String()).Msg("machine credential replaced")
+		if done {
+			audit.SuccessFromContext(ctx, audit.MachineCredentialReplace).Str("user_id", monoflake.ID(m.UserID).String()).
+				Str("machine_id", monoflake.ID(m.ID).String()).Msg("machine credential replaced")
+		} else {
+			// Another connection with it may have got there first.
+			now, err := a.Store.GetMachineByTokenHash(ctx, HashSecret(token))
+			if dberr.Away(err) {
+				return Identity{}, err
+			}
+			if err != nil || !SecretMatches(now.TokenHash, token) {
+				return Identity{}, ErrUnknownToken
+			}
+		}
 	}
 
 	return Identity{MachineID: m.ID, UserID: m.UserID, TokenHash: HashSecret(token)}, nil

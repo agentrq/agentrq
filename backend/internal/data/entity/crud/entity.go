@@ -2949,6 +2949,13 @@ type (
 )
 
 type (
+	// MachineTokenNotKeptRequest is a machine saying it could not store the
+	// token it was sent.
+	MachineTokenNotKeptRequest struct {
+		MachineID, UserID int64
+		TokenHash         string
+	}
+
 	// MachineCredentialRequest names a connected machine, from its socket.
 	MachineCredentialRequest struct {
 		MachineID int64
@@ -2999,7 +3006,9 @@ type (
 		// NeedsConfirmation is one nothing is sent to until the account's
 		// person confirms it, shown where it connects from.
 		// WillNeedConfirmation is one that would, if somebody left now.
-		NeedsConfirmation    bool       `json:"needsConfirmation,omitempty"`
+		NeedsConfirmation bool `json:"needsConfirmation,omitempty"`
+		// TokenNotKept is one that could not store the token it was sent.
+		TokenNotKept         bool       `json:"tokenNotKept,omitempty"`
 		ConnectedFrom        string     `json:"connectedFrom,omitempty"`
 		ConnectedSince       *time.Time `json:"connectedSince,omitempty"`
 		WillNeedConfirmation bool       `json:"willNeedConfirmation,omitempty"`
