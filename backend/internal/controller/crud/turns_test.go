@@ -125,7 +125,6 @@ func TestMovingATaskEndsItsTurn(t *testing.T) {
 			})
 			e.repo.EXPECT().UpdateToolCallsWorkspaceID(gomock.Any(), int64(10), int64(2)).Return(nil)
 			e.repo.EXPECT().UpdateSlackTaskThreadWorkspaceID(gomock.Any(), int64(10), int64(2)).Return(nil)
-			e.repo.EXPECT().DeleteTaskAgentSession(gomock.Any(), int64(10)).Return(nil)
 
 			res, err := e.controller.MoveTask(context.Background(), entity.MoveTaskRequest{WorkspaceID: 1, TaskID: 10, DestinationWorkspaceID: 2, UserID: testUserIDStr})
 			if err != nil {

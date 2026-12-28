@@ -1937,6 +1937,13 @@ func (r *repository) updateTask(ctx context.Context, t model.Task, columns []str
 				Update("by_workspace_id", res.WorkspaceID).Error; err != nil {
 				return err
 			}
+			// The agent session is the old workspace's agent's: the new one's
+			// would take up a stranger's conversation, or be told to carry on a
+			// turn it never ran. Here, as the task may be offered to it the
+			// moment this write is seen.
+			if err := tx.Where("id = ?", t.ID).Delete(&model.TaskAgentSession{}).Error; err != nil {
+				return err
+			}
 			if err := taskMoved(tx, res, prev.WorkspaceID); err != nil {
 				return err
 			}
@@ -2396,7 +2403,7 @@ func (r *repository) GetTaskAgentSession(ctx context.Context, taskID, workspaceI
 }
 
 // DeleteTaskAgentSession forgets the agent session a task ran on, as a task
-// moved to another workspace must: that workspace's agent runs elsewhere.
+// handed to another agent does. A move forgets it in its own write.
 func (r *repository) DeleteTaskAgentSession(ctx context.Context, taskID int64) error {
 	return r.conn(ctx).Where("id = ?", taskID).Delete(&model.TaskAgentSession{}).Error
 }
