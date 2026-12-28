@@ -20,10 +20,11 @@ const HELD = {
 let machine
 const confirmMachine = vi.fn()
 let unreadable = false
+let running = []
 
 vi.mock('../src/api', () => ({
   getMachine: () => (unreadable ? Promise.reject(new Error('down')) : Promise.resolve({ machine })),
-  fetchMachineSessions: () => Promise.resolve({ sessions: [] }),
+  fetchMachineSessions: () => Promise.resolve({ sessions: running }),
   fetchWorkspaces: () => Promise.resolve({ workspaces: [] }),
   fetchAcpAgents: () => Promise.resolve({ agents: [] }),
   fetchAcpModels: () => Promise.resolve({ agent: '', models: [] }),
@@ -59,6 +60,7 @@ async function mount() {
 beforeEach(() => {
   localStorage.clear()
   machine = HELD
+  running = []
   confirmMachine.mockReset()
   useToasts().toasts.value = []
 })
@@ -82,7 +84,7 @@ describe('MachineDetailView: a held machine', () => {
     await settle()
     expect(confirmMachine).toHaveBeenCalledWith('m1', '192.0.2.7')
     expect(banner()).toBeNull()
-    expect(useToasts().toasts.value.map((t) => t.message)).toContain('Machine confirmed')
+    expect(useToasts().toasts.value.map((t) => t.message)).toContain('Confirmed. The new login comes with its next connection')
   })
 
   it('says why it could not, and asks again', async () => {
@@ -146,5 +148,45 @@ describe('MachineDetailView: a held machine', () => {
     await mount()
     expect(banner()).toBeNull()
     expect(stale().textContent).toContain('update agentrqd')
+  })
+
+  it('says what is paused and what goes on', async () => {
+    await mount()
+    expect(banner().textContent).toContain('New work and terminals are paused')
+    expect(banner().textContent).toContain('may go on; you can stop them')
+  })
+
+  it('says a failed save and tries again', async () => {
+    machine = { ...HELD, tokenNotKept: true }
+    await mount()
+    expect(document.body.querySelector('[data-test="machine-not-kept"]').textContent).toContain('could not save')
+    expect(button().textContent).toContain('Try again')
+  })
+
+  it('says to update an older agentrqd, before and after the yes', async () => {
+    machine = { ...HELD, needsUpdate: true, availableVersion: '0.35.0' }
+    confirmMachine.mockImplementation(() => {
+      machine = { ...machine, needsConfirmation: false, credentialStale: true }
+      return Promise.resolve(true)
+    })
+    await mount()
+    const update = () => document.body.querySelector('button[aria-label="Update daemon"]')
+    expect(banner().textContent).toContain('then update it now, or it asks again')
+    // The server sends a held machine nothing, an update included.
+    expect(update().disabled).toBe(true)
+    button().click()
+    await settle()
+    expect(stale().textContent).toContain('agentrqd update')
+    expect(update().disabled).toBe(false)
+    expect(useToasts().toasts.value.map((t) => t.message)).toContain('Confirmed. Now update agentrqd there')
+  })
+
+  it('shows no agent of a held machine as fine, and still stops it', async () => {
+    running = [{ id: 's1', machineId: 'm1', workspaceId: 'w1', kind: 'claude-code', status: 'running' }]
+    await mount()
+    const named = (label) => document.body.querySelector(`button[aria-label="${label}"]`)
+    expect(document.body.textContent).toContain('waits for the machine to be confirmed')
+    expect(named('Open the terminal').disabled).toBe(true)
+    expect(named('Stop this session').disabled).toBe(false)
   })
 })

@@ -2974,6 +2974,9 @@ type (
 		ConnectedFrom        string     `json:"connectedFrom,omitempty"`
 		ConnectedSince       *time.Time `json:"connectedSince,omitempty"`
 		WillNeedConfirmation bool       `json:"willNeedConfirmation,omitempty"`
+		// NeedsUpdate is a connected machine whose agentrqd cannot keep a new
+		// token, known to the server it is connected to.
+		NeedsUpdate bool `json:"needsUpdate,omitempty"`
 
 		// Sessions is how many are still running on this machine. Zero is a
 		// real answer here, unlike Metrics: a machine with no agents on it is

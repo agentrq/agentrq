@@ -182,6 +182,15 @@ func (r *Registry) HasCapability(machineID int64, capability string) bool {
 	return slices.Contains(r.caps[machineID], capability)
 }
 
+// Lacks reports whether the machine's connection here has said what it can do
+// and did not name capability. A held connection counts.
+func (r *Registry) Lacks(machineID int64, capability string) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	caps, said := r.caps[machineID]
+	return said && !slices.Contains(caps, capability)
+}
+
 // Holding is the machine's connection and whether it said it can do
 // capability, read at once: a reconnect may be another daemon version.
 func (r *Registry) Holding(machineID int64, capability string) (Conn, bool, error) {

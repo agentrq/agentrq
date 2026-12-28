@@ -72,9 +72,10 @@ func daemonFrames(relay *machine.Relay, rec daemonRecorder, notify notifier, aga
 			return nil
 		}
 		// A held machine's daemon may be a copy: only what says it is there,
-		// and its answers to a stop, which it is still sent.
+		// its answers to a stop, which it is still sent, and the release it
+		// offers, so that the button is there once it is confirmed.
 		held := s.Held()
-		if held && c.Op != wire.OpHello && c.Op != wire.OpHeartbeat && c.Op != wire.OpSessionState && c.Op != wire.OpStopResult && c.Op != wire.OpTokenNotKept {
+		if held && c.Op != wire.OpHello && c.Op != wire.OpHeartbeat && c.Op != wire.OpSessionState && c.Op != wire.OpStopResult && c.Op != wire.OpTokenNotKept && c.Op != wire.OpUpdateAvailable {
 			return nil
 		}
 		switch c.Op {

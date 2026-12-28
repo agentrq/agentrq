@@ -1283,6 +1283,10 @@ func TestAHeldMachineIsNotListenedTo(t *testing.T) {
 	if len(rec.reqs) != 0 {
 		t.Errorf("recorded %+v", rec.reqs)
 	}
+	// Its offer is kept: the button is there once it is confirmed.
+	if len(rec.offers) != 1 || rec.offers[0].Version != "9.9.9" {
+		t.Errorf("offers %+v", rec.offers)
+	}
 	// An end is offered as one of a session asked to stop, and announced only
 	// when it was.
 	var said []string
@@ -1359,4 +1363,40 @@ func TestAHeldMachineKeepsAQuestionItIsNotBelievedAbout(t *testing.T) {
 	if got := end(); got != "" {
 		t.Errorf("believed, and the question is still %q", got)
 	}
+}
+
+// Only a token this connection was sent is taken back, once; one that could not
+// be taken back stays sent, so no second goes out over it.
+func TestATokenNotKeptIsTakenBack(t *testing.T) {
+	rec := &recordedState{}
+	rec.credential.Held = true
+	s, err := machine.NewSession(t.Context(), machine.NewRegistry("pod-a"), quietAuth{}, machine.Identity{MachineID: 11, UserID: 5}, &renewConn{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var said []map[string]any
+	notify := func(_ string, e eventbus.Event) { said = append(said, e.Payload.(map[string]any)) }
+	tokenNotKept(t.Context(), rec, s, notify)
+	if len(rec.notKept) != 0 {
+		t.Fatalf("nothing was sent: %+v", rec.notKept)
+	}
+	s.MarkTokenSent("fresh")
+	rec.notKeptErr = errors.New("down")
+	tokenNotKept(t.Context(), rec, s, notify)
+	if !s.TokenSent() || len(said) != 0 {
+		t.Error("not taken back, and forgotten")
+	}
+	rec.notKeptErr = nil
+	tokenNotKept(t.Context(), rec, s, notify)
+	tokenNotKept(t.Context(), rec, s, notify)
+	want := entity.MachineTokenNotKeptRequest{MachineID: 11, UserID: 5, TokenHash: machine.HashSecret("fresh")}
+	if len(rec.notKept) != 2 || rec.notKept[1] != want || s.TokenSent() || !s.Held() {
+		t.Errorf("asked %+v, held %v", rec.notKept, s.Held())
+	}
+	if len(said) != 1 || said[0]["tokenNotKept"] != true {
+		t.Errorf("announced %v", said)
+	}
+	// Unannounced where nobody listens.
+	s.MarkTokenSent("again")
+	tokenNotKept(t.Context(), rec, s, nil)
 }

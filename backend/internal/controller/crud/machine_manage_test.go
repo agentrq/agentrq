@@ -470,7 +470,13 @@ func TestMachineViewOfAnOlderDaemonHere(t *testing.T) {
 	c := env.controller.(*controller)
 	now := time.Now()
 	m := model.Machine{ID: 9, InstanceID: "a", LastSeenAt: &now}
-	will := func() bool { return c.machineView(m, now, 0, 0).WillNeedConfirmation }
+	will := func() bool {
+		v := c.machineView(m, now, 0, 0)
+		if v.NeedsUpdate != v.WillNeedConfirmation {
+			t.Errorf("needs update %v, will need confirmation %v", v.NeedsUpdate, v.WillNeedConfirmation)
+		}
+		return v.WillNeedConfirmation
+	}
 	if will() {
 		t.Error("with no connections to ask")
 	}
@@ -480,8 +486,17 @@ func TestMachineViewOfAnOlderDaemonHere(t *testing.T) {
 		t.Error("connected to another server")
 	}
 	c.machines.Add(9, conn)
+	if will() {
+		t.Error("before it has said anything")
+	}
+	c.machines.SetCapabilities(9, conn, nil)
 	if !will() {
 		t.Error("an older agentrqd is said to renew by itself")
+	}
+	// Held, it is still the older one.
+	c.machines.Hold(9, conn, true, c.machines.Holds(0))
+	if !will() {
+		t.Error("a held older agentrqd is not said to need an update")
 	}
 	c.machines.SetCapabilities(9, conn, []string{wire.CapabilityRenewToken})
 	if will() {
