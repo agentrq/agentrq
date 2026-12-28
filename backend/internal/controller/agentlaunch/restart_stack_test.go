@@ -47,6 +47,8 @@ type daemon struct {
 	frames  []string // "start:<id>" and "kill:<id>", as they arrived
 	// beforeStart runs as a start is on its way, before the daemon has it.
 	beforeStart func()
+	// answers are the kills still being reported, which write to the database.
+	answers sync.WaitGroup
 }
 
 // killed reports session id as ended.
@@ -96,7 +98,7 @@ func (d *daemon) Send(f wire.Frame) error {
 		d.stopped = append(d.stopped, k.SessionID)
 		d.frames = append(d.frames, fmt.Sprintf("kill:%d", k.SessionID))
 		if !d.frozen {
-			go d.killed(k.SessionID)
+			d.answers.Go(func() { d.killed(k.SessionID) })
 		}
 	}
 	return nil
@@ -174,6 +176,8 @@ func newRig(t *testing.T) *rig {
 	}
 	c := crud.New(crud.Params{Repository: base.New(database{db}), IDGen: ids})
 	agent := &daemon{crud: c}
+	// Before t.TempDir's cleanup: a write during it leaves a journal behind.
+	t.Cleanup(agent.answers.Wait)
 	// Each a server instance of its own, sharing the database.
 	server := func() *Launcher {
 		reg := machinectrl.NewRegistry("test-instance")
