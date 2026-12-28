@@ -42,7 +42,8 @@ describe('the paused triggers and steps API', () => {
 
   it('reads them and starts by id or all, at relative URLs', async () => {
     const fetch = serve(200, { paused: [] })
-    expect(await fetchPausedWork()).toEqual({ paused: [] })
+    // An older server names nobody who left.
+    expect(await fetchPausedWork()).toEqual({ paused: [], leftUserIds: [] })
     await startPausedWork({ triggerIds: ['a'] }).catch(() => {})
     await startPausedWork({ stepIds: ['b'] }).catch(() => {})
     await startPausedWork({ all: true }).catch(() => {})
