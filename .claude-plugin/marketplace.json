@@ -1,6 +1,6 @@
 {
   "name": "agentrq",
-  "description": "Task manager for AI agents. Orchestrate multiple agents, trigger agentic flows with events on your desired language.",
+  "description": "Task manager and orchestrator for AI agents. Trigger agentic flows with events on your desired language.",
   "owner": {
     "name": "AgentRQ",
     "email": "hi@agentrq.com"
@@ -9,7 +9,7 @@
     {
       "name": "agentrq",
       "source": "./plugins/claude/agentrq",
-      "description": "Human-in-the-loop agent orchestration for managing multiple agents with specialized tasks.",
+      "description": "Task manager and orchestrator for AI agents",
       "author": {
         "name": "Mustafa Turan",
         "email": "dev@agentrq.com",
@@ -19,7 +19,7 @@
     {
       "name": "agentrq-custom-supervisor",
       "source": "./plugins/claude/agentrq-custom-supervisor",
-      "description": "Human-in-the-loop agent orchestration for a self-hosted AgentRQ server: the supervisor plugin, pointed at your own server's URL.",
+      "description": "Task manager and orchestrator for AI agents, for a self-hosted server",
       "author": {
         "name": "Mustafa Turan",
         "email": "dev@agentrq.com",
@@ -29,7 +29,7 @@
     {
       "name": "agentrq-workspace",
       "source": "./plugins/claude/agentrq-workspace",
-      "description": "Human-in-the-loop task manager for AI agents",
+      "description": "Task manager and orchestrator for AI agents, in one workspace",
       "author": {
         "name": "Mustafa Turan",
         "email": "dev@agentrq.com",

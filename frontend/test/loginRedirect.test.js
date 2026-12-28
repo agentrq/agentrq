@@ -147,7 +147,7 @@ describe('the login page', () => {
   it('carries the tagline and no figures', async () => {
     const el = await mount({ config: { githubLoginEnabled: true } })
     expect(el.querySelector('aside').textContent.replace(/\s+/g, ' ')).toContain(
-      'Self-learning task manager and orchestrator for AI agents, with distributed memory, shared skills and built-in project management.',
+      'Self-learning, with distributed memory, shared skills and built-in project management.',
     )
     expect(el.querySelector('dl')).toBeNull()
   })

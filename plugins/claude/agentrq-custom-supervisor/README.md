@@ -32,7 +32,7 @@ offers, including any added later:
 }
 ```
 
-Human-in-the-loop task manager for agents. Connects to the AgentRQ supervisor MCP server (account-level — manage workspaces and tasks across all of them).
+Task manager and orchestrator for AI agents, for a self-hosted server. Connects to the AgentRQ supervisor MCP server (account-level — manage workspaces and tasks across all of them).
 
 **Tools:**
 

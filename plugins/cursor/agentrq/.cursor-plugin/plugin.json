@@ -2,7 +2,7 @@
   "name": "agentrq",
   "displayName": "AgentRQ",
   "version": "1.0.17",
-  "description": "Human-in-the-loop task supervisor for AI agents",
+  "description": "Task manager and orchestrator for AI agents",
   "author": {
     "name": "Mustafa Turan",
     "email": "dev@agentrq.com"

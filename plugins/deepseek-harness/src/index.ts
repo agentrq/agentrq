@@ -2,7 +2,7 @@
 // This notice may not be modified or removed.
 
 /**
- * AgentRQ task manager for DeepSeek Harness.
+ * AgentRQ in DeepSeek Harness.
  *
  * One row, one endpoint. The plugin mounts `@deepseek-ai/dsh-mcp-client` as a
  * child so the workspace URL is configured once, and owns the parts a
