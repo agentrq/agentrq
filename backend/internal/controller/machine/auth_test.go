@@ -50,7 +50,7 @@ func (s *fakeStore) AgentTokenNumber(context.Context, int64) (int64, error) {
 	return s.number, s.numberErr
 }
 
-func (s *fakeStore) RecordMachineConnection(_ context.Context, _ int64, from, _ string, _, _ time.Time) error {
+func (s *fakeStore) RecordMachineConnection(_ context.Context, _ int64, from, _ string, _, _, _ time.Time) error {
 	s.connectedFrom = append(s.connectedFrom, from)
 	return s.connectErr
 }
@@ -79,7 +79,7 @@ func (s *fakeStore) GetMachineByTokenHash(_ context.Context, hash string) (model
 	return m, nil
 }
 
-func (s *fakeStore) TouchMachine(_ context.Context, id int64, _, _ time.Time, inst string) error {
+func (s *fakeStore) TouchMachine(_ context.Context, id int64, _ string, _ time.Time, _ bool, _, _ time.Time, inst string) error {
 	if s.touchErr != nil {
 		return s.touchErr
 	}
@@ -87,7 +87,7 @@ func (s *fakeStore) TouchMachine(_ context.Context, id int64, _, _ time.Time, in
 	return nil
 }
 
-func (s *fakeStore) ReleaseMachine(_ context.Context, id int64, inst string) error {
+func (s *fakeStore) ReleaseMachine(_ context.Context, id int64, inst string, _ time.Time) error {
 	if s.releaseErr != nil {
 		return s.releaseErr
 	}
@@ -173,14 +173,14 @@ func TestTouchAndReleasePassThroughToTheStore(t *testing.T) {
 	st := storeWith("tok", model.Machine{ID: 7, Enabled: true})
 	a := StoreAuthenticator{Store: st}
 
-	if err := a.Touch(t.Context(), 7, time.Now(), "pod-a"); err != nil {
+	if err := a.Touch(t.Context(), Identity{MachineID: 7}, false, time.Now(), "pod-a"); err != nil {
 		t.Fatalf("Touch: %v", err)
 	}
 	if len(st.touched) != 1 || st.touched[0].instanceID != "pod-a" {
 		t.Errorf("touched = %+v", st.touched)
 	}
 
-	if err := a.Release(t.Context(), 7, "pod-a"); err != nil {
+	if err := a.Release(t.Context(), 7, "pod-a", time.Now()); err != nil {
 		t.Fatalf("Release: %v", err)
 	}
 	if len(st.released) != 1 || st.released[0].instanceID != "pod-a" {
@@ -188,11 +188,11 @@ func TestTouchAndReleasePassThroughToTheStore(t *testing.T) {
 	}
 
 	st.touchErr = errors.New("database unavailable")
-	if err := a.Touch(t.Context(), 7, time.Now(), "pod-a"); err == nil {
+	if err := a.Touch(t.Context(), Identity{MachineID: 7}, false, time.Now(), "pod-a"); err == nil {
 		t.Error("Touch swallowed a store failure")
 	}
 	st.releaseErr = errors.New("database unavailable")
-	if err := a.Release(t.Context(), 7, "pod-a"); err == nil {
+	if err := a.Release(t.Context(), 7, "pod-a", time.Now()); err == nil {
 		t.Error("Release swallowed a store failure")
 	}
 }

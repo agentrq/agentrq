@@ -15,12 +15,14 @@ import (
 
 	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/agentrq/agentrq/backend/internal/controller/machine"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 )
 
 // NumberStore keeps the accounts' numbers.
 type NumberStore interface {
 	RaiseAgentTokenNumber(ctx context.Context, userID int64, heardSince, calmSince time.Time, ask []int64) (int64, error)
+	RaiseAgentTokenNumberSeen(ctx context.Context, userID int64, heardSince, calmSince time.Time, ask []int64, seen []base.Connection) (int64, error)
 	AgentTokenNumber(ctx context.Context, userID int64) (int64, error)
 	ListAgentTokenNumbers(ctx context.Context) (map[int64]int64, error)
 }
@@ -116,6 +118,18 @@ func (n *Numbers) Read(ctx context.Context, account string) (int64, error) {
 // who may have taken a copy no longer works on the account.
 func (n *Numbers) Raise(ctx context.Context, userID int64, ask ...int64) error {
 	to, err := n.store.RaiseAgentTokenNumber(ctx, userID, heardSince(), calmSince(), ask)
+	return n.raised(ctx, userID, to, err)
+}
+
+// RaiseSeen is Raise that renews by itself only a machine still on a
+// connection in seen.
+func (n *Numbers) RaiseSeen(ctx context.Context, userID int64, ask []int64, seen []base.Connection) error {
+	to, err := n.store.RaiseAgentTokenNumberSeen(ctx, userID, heardSince(), calmSince(), ask, seen)
+	return n.raised(ctx, userID, to, err)
+}
+
+// raised learns a number this server has just raised.
+func (n *Numbers) raised(ctx context.Context, userID, to int64, err error) error {
 	if err != nil {
 		return err
 	}

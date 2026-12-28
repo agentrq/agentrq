@@ -7,6 +7,7 @@ package machine
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -16,11 +17,15 @@ import (
 
 // fakeAuth records what the socket asked it to do.
 type fakeAuth struct {
-	mu         sync.Mutex
-	touched    []touch
-	released   []release
-	touchErr   error
-	releaseErr error
+	mu      sync.Mutex
+	touched []touch
+	// touchedHeld says of each touch whether its connection was held.
+	touchedHeld []bool
+	released    []release
+	// releasedSince is the last release\'s.
+	releasedSince time.Time
+	touchErr      error
+	releaseErr    error
 
 	held                   bool
 	heldErr                error
@@ -60,23 +65,25 @@ func (a *fakeAuth) AuthenticateMachine(context.Context, string) (Identity, error
 	return Identity{}, ErrUnknownToken
 }
 
-func (a *fakeAuth) Touch(_ context.Context, id int64, _ time.Time, inst string) error {
+func (a *fakeAuth) Touch(_ context.Context, who Identity, held bool, _ time.Time, inst string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.touchErr != nil {
 		return a.touchErr
 	}
-	a.touched = append(a.touched, touch{id, inst})
+	a.touched = append(a.touched, touch{who.MachineID, inst})
+	a.touchedHeld = append(a.touchedHeld, held)
 	return nil
 }
 
-func (a *fakeAuth) Release(_ context.Context, id int64, inst string) error {
+func (a *fakeAuth) Release(_ context.Context, id int64, inst string, since time.Time) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.releaseErr != nil {
 		return a.releaseErr
 	}
 	a.released = append(a.released, release{id, inst})
+	a.releasedSince = since
 	return nil
 }
 
@@ -404,5 +411,56 @@ func TestAStaleSocketIsClosed(t *testing.T) {
 	auth.mu.Unlock()
 	if err := s.Heartbeat(t.Context()); !errors.Is(err, ErrUnknownToken) || !s.Held() || !c.closed || len(auth.touched) != 0 {
 		t.Errorf("%v, held %v, closed %v, touched %v", err, s.Held(), c.closed, auth.touched)
+	}
+}
+
+// A close releases what its own connection wrote, at the time it connected.
+func TestAReleaseNamesItsOwnConnection(t *testing.T) {
+	auth := &fakeAuth{}
+	s, err := NewSession(t.Context(), NewRegistry("a"), auth, Identity{MachineID: 7}, &fakeConn{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	since := s.Identity.Since
+	if since.IsZero() || !since.Equal(since.Truncate(time.Microsecond)) || !auth.releasedSince.Equal(since) {
+		t.Errorf("connected at %v, released %v", since, auth.releasedSince)
+	}
+}
+
+// What fails after the row was written takes it back, as its own connection.
+func TestAFailedConnectionReleasesWhatItWrote(t *testing.T) {
+	down := errors.New("down")
+	for name, auth := range map[string]*fakeAuth{
+		"connect": {connectErr: down},
+		"contest": {contestErr: down},
+		"touch":   {touchErr: down},
+	} {
+		reg := NewRegistry("a")
+		reg.Add(7, &fakeConn{}) // so that the one failing displaces another
+		if _, err := NewSession(t.Context(), reg, auth, Identity{MachineID: 7}, &fakeConn{}); !errors.Is(err, down) {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if len(auth.released) != 1 || auth.released[0] != (release{7, "a"}) || auth.releasedSince.IsZero() {
+			t.Errorf("%s: released %v at %v", name, auth.released, auth.releasedSince)
+		}
+	}
+}
+
+// Each touch says whether its connection is held, the first one too.
+func TestATouchSaysWhetherTheConnectionIsHeld(t *testing.T) {
+	auth := &fakeAuth{held: true}
+	s, err := NewSession(t.Context(), NewRegistry("a"), auth, Identity{MachineID: 7}, &fakeConn{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth.held = false
+	if err := s.Heartbeat(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(auth.touchedHeld, []bool{true, false}) {
+		t.Errorf("touched as %v", auth.touchedHeld)
 	}
 }

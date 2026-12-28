@@ -139,6 +139,19 @@ type MemberLeft struct {
 	// Ask are the account's machines that wait to be confirmed even if they
 	// are connected.
 	Ask []int64
+	// Renew, when somebody decided the removal with the account's machines in
+	// front of them, are the connections they saw: only a machine still on one
+	// of them gets a new token by itself, and only where it would without
+	// Renew. Every other one waits to be confirmed, all of them when the list
+	// is empty. Nil leaves the rest as it is.
+	Renew *[]Connection
+}
+
+// Connection is one connection of a machine: its id, and the connectedSince
+// GET /api/v1/machines gave for it, as it was given.
+type Connection struct {
+	MachineID int64
+	Since     time.Time
 }
 
 // Host is what the server builds an add-on's parts from.
