@@ -59,6 +59,7 @@ const (
 	_routePathCounts     = "/workspaces/:id/tasks/counts"
 	_routePathToolCalls  = "/workspaces/:id/tasks/:taskID/tool-calls"
 	_routePathTaskPlan   = "/workspaces/:id/tasks/:taskID/plan"
+	_routePathTaskPeople = "/workspaces/:id/tasks/:taskID/people"
 )
 
 func (h *handler) registerTaskRoutes() error {
@@ -71,6 +72,7 @@ func (h *handler) registerTaskRoutes() error {
 	h.router.Get(_routePathTask, h.getTask()).Name("task:read")
 	h.router.Get(_routePathToolCalls, h.listTaskToolCalls()).Name("task_tool_call:list")
 	h.router.Get(_routePathTaskPlan, h.getTaskPlan()).Name("task_plan:read")
+	h.router.Get(_routePathTaskPeople, h.getTaskPeople()).Name("task:read")
 	h.router.Post(_routePathRespond, h.respondToTask()).Name("task:respond")
 	h.router.Post(_routePathFork, h.forkTask()).Name("task:fork")
 	h.router.Post(_routePathReply, h.replyToTask()).Name("task_message:create")
@@ -342,6 +344,30 @@ func (h *handler) getTaskPlan() fiber.Handler {
 		}
 		c.Status(http.StatusOK)
 		return c.Send(mapper.FromGetTaskPlanResponseEntityToHTTPResponse(rs))
+	}
+}
+
+// getTaskPeople names the people a task's history names, for a page that
+// shows someone else's words or changes.
+func (h *handler) getTaskPeople() fiber.Handler {
+	return func(c fiber.Ctx) error {
+		c.Set(_headerContentType, _mimeJSON)
+		rq := mapper.FromHTTPRequestToGetTaskPeopleRequestEntity(c)
+		if rq == nil {
+			c.Status(http.StatusUnprocessableEntity)
+			return c.Send(_invalidPayload)
+		}
+		rq.UserID = signedin.AccountID(c)
+		ctx, cancel := newContext(c)
+		defer cancel()
+		rs, err := h.crud.GetTaskPeople(ctx, *rq)
+		if err != nil {
+			e, status := mapper.FromErrorToHTTPResponse(err)
+			c.Status(status)
+			return c.Send(e)
+		}
+		c.Status(http.StatusOK)
+		return c.Send(mapper.FromGetTaskPeopleResponseEntityToHTTPResponse(rs))
 	}
 }
 
@@ -1095,7 +1121,8 @@ func (h *handler) sendPermissionVerdict() fiber.Handler {
 			return c.Status(http.StatusNotFound).JSON(fiber.Map{"error": "mcp server not found"})
 		}
 
-		if err := srv.SendPermissionVerdict(c.Context(), *verdict); err != nil {
+		// Not ended with the request, and naming the person who answers.
+		if err := srv.SendPermissionVerdict(context.WithoutCancel(ctx), *verdict); err != nil {
 			if strings.Contains(err.Error(), "(expired)") {
 				return c.Status(http.StatusGone).JSON(fiber.Map{"error": "This action request has expired (server was likely restarted). The agent must re-request this action."})
 			}
@@ -1164,7 +1191,7 @@ func (h *handler) stopTask(endTurn bool) fiber.Handler {
 		if endTurn {
 			stop = srv.EndTurn
 		}
-		outcome := stop(c.Context(), taskID)
+		outcome := stop(context.WithoutCancel(ctx), taskID)
 		if !outcome.Acted() {
 			// An agent that can stop but had nothing to: the dashboard was
 			// wrong to think it was working, and says so (#1347).
@@ -1205,7 +1232,7 @@ func (h *handler) respondToElicitation() fiber.Handler {
 			return c.Status(http.StatusNotFound).JSON(fiber.Map{"error": "mcp server not found"})
 		}
 
-		if err := srv.RespondToElicitation(rq.RequestID, rq.Action, rq.Content); err != nil {
+		if err := srv.RespondToElicitation(ctx, rq.RequestID, rq.Action, rq.Content); err != nil {
 			// Neither held for the agent nor closing the question.
 			if errors.Is(err, mcpctrl.ErrArchivedAnswer) || errors.Is(err, mcpctrl.ErrAnsweredBefore) || errors.Is(err, entity.ErrAnswerNotSaved) {
 				return c.Status(http.StatusConflict).JSON(fiber.Map{"error": err.Error()})

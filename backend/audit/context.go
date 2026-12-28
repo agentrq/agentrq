@@ -22,6 +22,9 @@ type Client struct {
 	RequestSource string
 	// UserID is the person signed in, base62; "" when there is none.
 	UserID string
+	// AccountID is the account whose things they work on, base62, written as
+	// account_id; "" when there is none, as for an admin.
+	AccountID string
 	// IP is the client's address, as the trusted-proxy middleware resolved
 	// it; UserAgent the one it gave.
 	IP        string
@@ -83,6 +86,9 @@ func clientOf(ctx context.Context) Client {
 func withClient(e *zerolog.Event, c Client) *zerolog.Event {
 	if c.UserID != "" {
 		e = e.Str("user_id", c.UserID)
+	}
+	if c.AccountID != "" {
+		e = e.Str("account_id", c.AccountID)
 	}
 	if c.IP != "" {
 		e = e.Str("ip", c.IP)

@@ -165,9 +165,9 @@ func TestRefused(t *testing.T) {
 		{}:                                   "",
 	} {
 		log.Reset()
-		Refused(httptest.NewRequest(http.MethodGet, "/x", nil), audit.RequestSourceAPI, "u", "a:read", o)
+		Refused(httptest.NewRequest(http.MethodGet, "/x", nil), audit.RequestSourceAPI, "u", "a", "a:read", o)
 		got := log.String()
-		if !strings.Contains(got, `"user_id":"u","scope":"a:read"`) || !strings.Contains(got, about) ||
+		if !strings.Contains(got, `"user_id":"u","account_id":"a","scope":"a:read"`) || !strings.Contains(got, about) ||
 			strings.Contains(got, "object_") != (about != "") {
 			t.Errorf("refusing %+v logged %s", o, got)
 		}

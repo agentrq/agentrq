@@ -810,7 +810,7 @@ func (ps *WorkspaceServer) sayAnswer(ctx context.Context, call *permissionCall, 
 		update["slack_user_id"] = call.answer.SlackUserID
 		update["slack_user_name"] = call.answer.SlackUserName
 	}
-	err := ps.patchMessage(ctx, taskID, cardID, update)
+	err := ps.patchMessage(entity.WithAnswer(ctx, call.answer.PersonID), taskID, cardID, update)
 	var closed *entity.TaskClosedError
 	switch {
 	case err == nil:
@@ -929,6 +929,10 @@ func (ps *WorkspaceServer) answerCall(ctx context.Context, call *permissionCall,
 	// extension may turn a person's deny into an allow.
 	if call.answer.Behavior != "" && origin != verdictFromHuman {
 		return fmt.Errorf("request already answered: %s", call.p.RequestID)
+	}
+	v.PersonID = 0 // allow-all is nobody's answer
+	if origin != verdictAutomatic {
+		v.PersonID = entity.GetPerson(ctx)
 	}
 	call.answer, call.answeredAt = v, time.Now()
 	behavior := verdictFor(v.Behavior)

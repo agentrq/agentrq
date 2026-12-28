@@ -303,6 +303,7 @@ func (c *controller) GetTask(ctx context.Context, req entity.GetTaskRequest) (*e
 			ToState:    r.ToState.String(),
 			Agent:      agents[r.AgentID],
 			AgentModel: models[r.AgentModelID],
+			ByUserID:   r.ByUserID,
 			CreatedAt:  r.CreatedAt,
 		}
 	}

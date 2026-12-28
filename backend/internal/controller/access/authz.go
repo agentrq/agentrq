@@ -54,7 +54,7 @@ func AsPerson(checker *authz.Checker, authn auth.Authenticator, r *http.Request,
 		}
 		refused, err := checker.Allow(ctx, now, scope, objects...)
 		if errors.Is(err, authz.ErrForbidden) {
-			authz.Refused(r, audit.RequestSourceAPI, now.PersonID, scope, refused)
+			authz.Refused(r, audit.RequestSourceAPI, now.PersonID, now.AccountID(), scope, refused)
 		}
 		return err
 	}

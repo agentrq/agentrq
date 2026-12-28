@@ -7,6 +7,7 @@ package crud
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -166,9 +167,35 @@ func (c *controller) appendExportTasks(ctx context.Context, out *entity.AccountE
 	if err != nil {
 		return err
 	}
+	// The ids are from the account's own rows, so whoever is named worked on
+	// this account.
+	var people []int64
+	for _, t := range tasks {
+		people = append(people, t.CreatedByUserID)
+	}
+	for _, m := range messages {
+		people = append(people, m.ByUserID)
+	}
+	slices.Sort(people)
+	people = slices.DeleteFunc(slices.Compact(people), func(id int64) bool { return id == 0 })
+	var named map[int64]model.User
+	if len(people) > 0 {
+		if named, err = c.peopleByID(ctx, people); err != nil {
+			return err
+		}
+	}
+	name := func(id int64) string {
+		if id == 0 {
+			return ""
+		}
+		if u, ok := named[id]; ok {
+			return u.Name
+		}
+		return entity.FormerMember
+	}
 	byTask := make(map[int64][]entity.AccountExportMessage, len(tasks))
 	for _, m := range messages {
-		byTask[m.TaskID] = append(byTask[m.TaskID], entity.AccountExportMessage{Sender: m.Sender, Text: m.Text, CreatedAt: m.CreatedAt})
+		byTask[m.TaskID] = append(byTask[m.TaskID], entity.AccountExportMessage{Sender: m.Sender, PersonName: name(m.ByUserID), Text: m.Text, CreatedAt: m.CreatedAt})
 	}
 	for _, t := range tasks {
 		msgs := byTask[t.ID]
@@ -177,7 +204,7 @@ func (c *controller) appendExportTasks(ctx context.Context, out *entity.AccountE
 		}
 		out.Tasks = append(out.Tasks, entity.AccountExportTask{
 			ID: t.ID, WorkspaceID: t.WorkspaceID, ParentID: t.ParentID, Title: t.Title, Body: t.Body,
-			Status: t.Status, CreatedBy: t.CreatedBy, Assignee: t.Assignee, CronSchedule: t.CronSchedule,
+			Status: t.Status, CreatedBy: t.CreatedBy, CreatedByName: name(t.CreatedByUserID), Assignee: t.Assignee, CronSchedule: t.CronSchedule,
 			CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt, Messages: msgs,
 		})
 	}

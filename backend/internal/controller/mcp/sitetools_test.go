@@ -114,7 +114,7 @@ func newSiteServer(t *testing.T, backend *fakeSiteTools, action string, content 
 			s.asked = append(s.asked, meta)
 			s.texts = append(s.texts, text)
 			if action != "" {
-				go func() { _ = s.RespondToElicitation(meta["requestId"].(string), action, content) }()
+				go func() { _ = s.RespondToElicitation(context.Background(), meta["requestId"].(string), action, content) }()
 			}
 			return 1, nil
 		},

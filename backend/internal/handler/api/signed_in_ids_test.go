@@ -360,7 +360,7 @@ func (idWorkspaceServer) SendCancelNotification(context.Context, int64) mcpctrl.
 	return mcpctrl.StopOutcome{}
 }
 func (idWorkspaceServer) CloseCutTurn(context.Context, agentlink.CutTurn, bool) {}
-func (idWorkspaceServer) RespondToElicitation(string, string, map[string]any) error {
+func (idWorkspaceServer) RespondToElicitation(context.Context, string, string, map[string]any) error {
 	return nil
 }
 func (idWorkspaceServer) HoldElicitationAnswer(context.Context, int64, string, string, map[string]any) (bool, error) {
@@ -632,6 +632,7 @@ var idCases = map[string]idCase{
 	"GET /workspaces/:id/tasks/:taskID":                           {uses: usesAccount},
 	"GET /workspaces/:id/tasks/:taskID/attachments/:attachmentID": {uses: usesAccount},
 	"GET /workspaces/:id/tasks/:taskID/plan":                      {uses: usesAccount},
+	"GET /workspaces/:id/tasks/:taskID/people":                    {uses: usesAccount},
 	"GET /workspaces/:id/tasks/:taskID/tool-calls":                {uses: usesAccount},
 	"GET /workspaces/:id/tasks/counts":                            {uses: usesAccount},
 	"GET /workspaces/:id/token":                                   {refused: true},
@@ -647,7 +648,7 @@ var idCases = map[string]idCase{
 	"PATCH /workspaces/:id/tasks/:taskID/allow_all":               {uses: usesAccount, body: `{"allowAll":{"value":true}}`},
 	"PATCH /workspaces/:id/tasks/:taskID/assignee":                {uses: usesAccount, body: `{"assignee":{"value":"agent"}}`},
 	"PATCH /workspaces/:id/tasks/:taskID/order":                   {uses: usesAccount, body: `{"order":{"sortOrder":2}}`},
-	"PATCH /workspaces/:id/tasks/:taskID/status":                  {uses: usesAccount, body: `{"status":{"value":"completed"}}`},
+	"PATCH /workspaces/:id/tasks/:taskID/status":                  {uses: usesBoth, body: `{"status":{"value":"completed"}}`},
 	"PATCH /workspaces/:id/tasks/:taskID/title":                   {uses: usesAccount, body: `{"title":{"value":"x"}}`},
 	"PATCH /workspaces/:id/tasks/:taskID/workspace":               {uses: usesAccount, body: `{"workspace":{"value":"{E}"}}`},
 	"POST /account/presets":                                       {uses: usesAccount, body: `{"name":"p","body":"b"}`},
@@ -688,15 +689,15 @@ var idCases = map[string]idCase{
 	"POST /workspaces/:id/presets":                                {uses: usesAccount, body: `{"name":"p","body":"b"}`},
 	"POST /workspaces/:id/reset-id":                               {uses: usesAccount},
 	"POST /workspaces/:id/slack":                                  {refused: true, body: `{"code":"c","state":"s"}`},
-	"POST /workspaces/:id/tasks":                                  {uses: usesAccount, body: `{"task":{"title":"t","body":"b","createdBy":"human","assignee":"human"}}`},
+	"POST /workspaces/:id/tasks":                                  {uses: usesBoth, body: `{"task":{"title":"t","body":"b","createdBy":"human","assignee":"human"}}`},
 	"POST /workspaces/:id/tasks/:taskID/a2ui/actions":             {uses: usesAccount, body: `{"messageId":"{E}","surfaceId":"s","name":"n","sourceComponentId":"c"}`},
 	"POST /workspaces/:id/tasks/:taskID/elicitation":              {uses: usesAccount, body: `{"requestId":"r","action":"accept"}`},
 	"POST /workspaces/:id/tasks/:taskID/fork":                     {uses: usesAccount, body: `{"messageId":"{E}"}`},
 	"POST /workspaces/:id/tasks/:taskID/handoff":                  {uses: usesAccount, body: `{"agent":"codex","text":"x"}`},
 	"POST /workspaces/:id/tasks/:taskID/permission":               {uses: usesAccount, body: `{"messageId":"{E}","requestId":"r","behavior":"allow"}`},
 	"POST /workspaces/:id/tasks/:taskID/messages/:messageID/send": {uses: usesAccount},
-	"POST /workspaces/:id/tasks/:taskID/reply":                    {uses: usesAccount, body: `{"reply":{"text":"x"}}`},
-	"POST /workspaces/:id/tasks/:taskID/respond":                  {uses: usesAccount, body: `{"response":{"action":"allow"}}`},
+	"POST /workspaces/:id/tasks/:taskID/reply":                    {uses: usesBoth, body: `{"reply":{"text":"x"}}`},
+	"POST /workspaces/:id/tasks/:taskID/respond":                  {uses: usesBoth, body: `{"response":{"action":"allow"}}`},
 	"POST /workspaces/:id/tasks/:taskID/end-turn":                 {uses: usesAccount},
 	"POST /workspaces/:id/tasks/:taskID/stop":                     {uses: usesAccount},
 	"POST /workspaces/:id/unarchive":                              {uses: usesAccount},
@@ -712,7 +713,7 @@ var idCases = map[string]idCase{
 	"PUT /workspaces/:id/git-sync":                                {refused: true, body: `{"provider":"github","repo":"a/b","branch":"main"}`},
 	"PUT /workspaces/:id/presets/:name":                           {uses: usesAccount, body: `{"name":"p","body":"b"}`},
 	"PUT /workspaces/:id/slack":                                   {refused: true, body: `{"channelId":"C1","channelName":"c"}`},
-	"PUT /workspaces/:id/tasks/:taskID/scheduled":                 {uses: usesAccount, body: `{"task":{"title":"t","body":"b","cronSchedule":"0 0 * * *"}}`},
+	"PUT /workspaces/:id/tasks/:taskID/scheduled":                 {uses: usesBoth, body: `{"task":{"title":"t","body":"b","cronSchedule":"0 0 * * *"}}`},
 }
 
 // TestEveryRouteWorksByThePersonOrTheAccount sends each route as a person who
@@ -793,11 +794,11 @@ func walkIDRoutes(t *testing.T, db *gorm.DB, asked bool) {
 		if got := seen.take(); got != tc.uses {
 			t.Errorf("%s works by %s, want %s (%d %s)", route, got, tc.uses, status, body)
 		}
-		// The audit log names who did it: the person, never the account.
+		// The audit log names who did it, the person, and whose account.
 		for _, line := range trail.lines() {
 			audited++
-			if line["user_id"] != personText || strings.Contains(fmt.Sprint(line), accountText) {
-				t.Errorf("%s is audited as %v, want the person", route, line)
+			if line["user_id"] != personText || line["account_id"] != accountText {
+				t.Errorf("%s is audited as %v, want the person and the account", route, line)
 			}
 		}
 		trail.buf.Reset()

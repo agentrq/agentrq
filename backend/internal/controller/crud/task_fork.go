@@ -107,6 +107,7 @@ func (c *controller) ForkTask(ctx context.Context, req entity.ForkTaskRequest) (
 			Text:          m.Text,
 			Attachments:   copyAtts(m.Attachments),
 			Metadata:      forkMetadata(m.Metadata),
+			ByUserID:      m.ByUserID,
 			AgentID:       m.AgentID,
 			AgentModelID:  m.AgentModelID,
 			AgentEffortID: m.AgentEffortID,

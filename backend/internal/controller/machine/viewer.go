@@ -203,6 +203,7 @@ func (h *ViewerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		audit.RequestSuccess(r, audit.MachineTerminalDetach, audit.ActorUser, audit.RequestSourceAPI).
 			Str("user_id", monoflake.ID(at.PersonID).String()).
+			Str("account_id", monoflake.ID(at.AccountID).String()).
 			Uint64("session_id", sessionID).
 			Str("machine_id", monoflake.ID(at.MachineID).String()).
 			Msg("terminal detached")
@@ -222,6 +223,7 @@ func (h *ViewerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// this session, and when they left, is the fact worth keeping.
 	audit.RequestSuccess(r, audit.MachineTerminalAttach, audit.ActorUser, audit.RequestSourceAPI).
 		Str("user_id", monoflake.ID(at.PersonID).String()).
+		Str("account_id", monoflake.ID(at.AccountID).String()).
 		Uint64("session_id", sessionID).
 		Str("machine_id", monoflake.ID(at.MachineID).String()).
 		Msg("terminal attached")

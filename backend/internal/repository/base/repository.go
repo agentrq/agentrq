@@ -406,6 +406,7 @@ type Repository interface {
 	TakeOverTaskAgentTurn(ctx context.Context, taskID, workspaceID, userID int64, startedAt time.Time, carryOns int) (bool, error)
 	EndTaskAgentTurn(ctx context.Context, taskID, workspaceID, userID int64, startedAt time.Time, carryOns int) (bool, error)
 	ListTaskStateTransitions(ctx context.Context, taskID int64) ([]model.TaskStateTransition, error)
+	ListTaskPersonIDs(ctx context.Context, taskID int64) ([]int64, error)
 	ListLastTaskAgents(ctx context.Context, taskIDs []int64) (map[int64]int64, error)
 	ListTaskHistories(ctx context.Context, taskIDs []int64) (map[int64][]model.TaskStateTransition, error)
 	CreateAgents(ctx context.Context, agents []model.Agent) error
@@ -1431,6 +1432,7 @@ func (r *repository) CreateTask(ctx context.Context, t model.Task) (model.Task, 
 // transaction once the task's row is written: an error from store creates
 // nothing.
 func (r *repository) CreateTaskStoring(ctx context.Context, t model.Task, store func(tx *gorm.DB, t model.Task) error) (model.Task, error) {
+	attributeTask(ctx, &t)
 	err := r.change(ctx, func(tx *gorm.DB) error {
 		if err := createTask(tx, t); err != nil || store == nil {
 			return err
@@ -1470,6 +1472,13 @@ func createTasks(tx *gorm.DB, tasks []model.Task) error {
 	return nil
 }
 
+// attributeTask puts a new task down to the person whose request creates it.
+func attributeTask(ctx context.Context, t *model.Task) {
+	if t.CreatedByUserID == 0 {
+		t.CreatedByUserID = attribution.Person(ctx)
+	}
+}
+
 // createTask writes a new task's row and its first state in tx.
 func createTask(tx *gorm.DB, t model.Task) error {
 	// Only the task row: a task copied from a loaded one must not take that
@@ -1481,6 +1490,7 @@ func createTask(tx *gorm.DB, t model.Task) error {
 }
 
 func (r *repository) CreateTaskWithMessages(ctx context.Context, t model.Task, msgs []model.Message) (model.Task, error) {
+	attributeTask(ctx, &t)
 	err := r.change(ctx, func(tx *gorm.DB) error {
 		// Only the task row: a task copied from a loaded one must not take
 		// that task's messages and tool calls (#921).
@@ -2053,6 +2063,11 @@ func attributeMessage(ctx context.Context, m *model.Message) {
 	if m.ByWorkspaceID == 0 {
 		m.ByWorkspaceID = attribution.Workspace(ctx)
 	}
+	// A person's words, or words written for what they did: an agent's message
+	// stays the agent's.
+	if m.Sender != "agent" && m.ByUserID == 0 {
+		m.ByUserID = attribution.Person(ctx)
+	}
 	if m.Sender == "agent" && m.AgentID == 0 {
 		agent := attribution.AgentOf(ctx)
 		m.AgentID, m.AgentModelID, m.AgentEffortID = agent.ID, agent.ModelID, agent.EffortID
@@ -2149,7 +2164,15 @@ func (r *repository) MergeMessageMetadata(ctx context.Context, taskID, messageID
 			return err
 		}
 		m.Metadata = b
-		if err := tx.Model(&model.Message{}).Where("id = ?", messageID).Update("metadata", m.Metadata).Error; err != nil {
+		columns := map[string]any{"metadata": m.Metadata}
+		// Who answered the card, written with the answer; a card that waits
+		// again has no answer.
+		if by, is := attribution.Answer(ctx); is {
+			m.ByUserID, columns["by_user_id"] = by, by
+		} else if m.ByUserID != 0 && m.Sender == "agent" && metadata["status"] == "pending" {
+			m.ByUserID, columns["by_user_id"] = 0, 0
+		}
+		if err := tx.Model(&model.Message{}).Where("id = ?", messageID).Updates(columns).Error; err != nil {
 			return err
 		}
 		if err := messageEdited(tx, taskID); err != nil {
@@ -2177,12 +2200,13 @@ func (r *repository) AnswerCard(ctx context.Context, taskID int64, messageID int
 			return err
 		}
 		if err := tx.Model(&model.Message{}).Where("id = ?", messageID).
-			Update("metadata", gorm.Expr(setAnsweredExpr(tx), string(answered))).Error; err != nil {
+			Updates(map[string]any{
+				"metadata":   gorm.Expr(setAnsweredExpr(tx), string(answered)),
+				"by_user_id": attribution.Person(ctx),
+			}).Error; err != nil {
 			return err
 		}
-		if reply.ByWorkspaceID == 0 {
-			reply.ByWorkspaceID = attribution.Workspace(ctx)
-		}
+		attributeMessage(ctx, &reply)
 		return tx.Create(&reply).Error
 	})
 }

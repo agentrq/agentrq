@@ -659,7 +659,7 @@ func (ps *WorkspaceServer) HoldElicitationAnswer(ctx context.Context, taskID int
 	}
 	ps.takingMu.Lock()
 	defer ps.takingMu.Unlock()
-	switch err := ps.RespondToElicitation(requestID, action, content); {
+	switch err := ps.RespondToElicitation(ctx, requestID, action, content); {
 	case err == nil:
 		return true, nil // its turn was taken over a moment ago
 	case errors.Is(err, ErrAnsweredBefore):
@@ -679,7 +679,7 @@ func (ps *WorkspaceServer) HoldElicitationAnswer(ctx context.Context, taskID int
 	if content != nil {
 		update["content"] = content
 	}
-	return ps.updateMessageMetadata(ctx, taskID, msgID, update) == nil, nil
+	return ps.updateMessageMetadata(entity.WithAnswer(ctx, entity.GetPerson(ctx)), taskID, msgID, update) == nil, nil
 }
 
 // CloseCutTurn closes what a cut turn left for the next one to take over, when

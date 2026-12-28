@@ -365,7 +365,12 @@ func newContext(c fiber.Ctx) (context.Context, context.CancelFunc) {
 		if !ok {
 			client = auditClient(c)
 		}
-		return audit.ContextWithClient(ctx, client)
+		ctx = audit.ContextWithClient(ctx, client)
+		// Who is signed in, for what the request writes: an admin's is 0.
+		if signedin.AccountID(c) != "" {
+			ctx = entity.WithPerson(ctx, monoflake.IDFromBase62(signedin.PersonID(c)).Int64())
+		}
+		return ctx
 	}
 	deadline, ok := c.RequestCtx().Deadline()
 	if ok {

@@ -419,8 +419,10 @@ type (
 		MetadataJSON []byte `json:"-"`
 		// Agent, AgentModel and AgentEffort name what wrote an agent's
 		// message, as AgentID, AgentModelID and AgentEffortID file them.
-		AgentID       int64
-		AgentModelID  int64
+		AgentID      int64
+		AgentModelID int64
+		// ByUserID is model.Message's.
+		ByUserID      int64
 		AgentEffortID int64
 		Agent         string
 		AgentModel    string
@@ -494,6 +496,8 @@ type (
 		WorkflowDepth         int
 		CompletionTriggerType int16
 		CreatedByWorkspaceID  int64
+		// CreatedByUserID is model.Task's.
+		CreatedByUserID int64
 		// AgentNoteID is the note the agent was last handed the task with,
 		// zero when none was recorded; AgentNote is its text, filled only by
 		// GetTask.
@@ -610,6 +614,8 @@ type (
 		Agent      string // the agent that made the change; "" when none did
 		AgentModel string
 		CreatedAt  time.Time
+		// ByUserID is model.TaskStateTransition's.
+		ByUserID int64
 	}
 
 	// TaskTiming is what a task's state transitions add up to. A state the
@@ -2005,6 +2011,24 @@ func WithAgentWorkspace(ctx context.Context, workspaceID int64) context.Context 
 // GetAgentWorkspace is the workspace WithAgentWorkspace attached, or 0.
 func GetAgentWorkspace(ctx context.Context) int64 {
 	return attribution.Workspace(ctx)
+}
+
+// WithPerson says which signed-in person made the request, from their session.
+// It is kept in attribution, where the repository reads it.
+func WithPerson(ctx context.Context, personID int64) context.Context {
+	return attribution.WithPerson(ctx, personID)
+}
+
+// GetPerson is the person WithPerson attached, or 0, also under an agent's
+// workspace.
+func GetPerson(ctx context.Context) int64 {
+	return attribution.Person(ctx)
+}
+
+// WithAnswer says that what is written under ctx is personID's answer to a
+// card; 0 is an answer no person gave.
+func WithAnswer(ctx context.Context, personID int64) context.Context {
+	return attribution.WithAnswer(ctx, personID)
 }
 
 const callingSupervisorKey contextKey = "calling_supervisor"
@@ -4012,7 +4036,37 @@ type PermissionVerdict struct {
 	DecidedBy string
 	// Who pressed the button, for an answer given in Slack.
 	SlackUserID, SlackUserName string
+	// PersonID is the signed-in person who answered, 0 for none: taken from
+	// the request's context, never from what was sent, and kept with the
+	// answer for a card written again later.
+	PersonID int64
 }
 
 // ErrPushEndpoint refuses a subscription whose address no push service has.
 const ErrPushEndpoint err = "a push subscription needs the https address of a public push service"
+
+// Who did something on a task, for the person's screen.
+type (
+	// TaskPerson is a signed-in person a task's history names. Former is one
+	// whose account was deleted: no name or picture is left of it.
+	TaskPerson struct {
+		ID      int64
+		Name    string
+		Picture string
+		Former  bool
+	}
+
+	GetTaskPeopleRequest struct {
+		UserID      string
+		WorkspaceID int64
+		TaskID      int64
+	}
+
+	GetTaskPeopleResponse struct {
+		People []TaskPerson
+	}
+)
+
+// FormerMember is what stands for the name of a person whose account was
+// deleted.
+const FormerMember = "Former member"

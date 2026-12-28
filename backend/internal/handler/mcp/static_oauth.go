@@ -93,7 +93,7 @@ func (h *handler) staticAuthorizeHandler() http.Handler {
 			req.MayPick = func(workspaceID string) error {
 				refused, err := h.authz.Allow(r.Context(), who, scopeWorkspaceToken, authz.Object{Type: addon.ObjectWorkspace, ID: monoflake.IDFromBase62(workspaceID).Int64()})
 				if errors.Is(err, authz.ErrForbidden) {
-					authz.Refused(r, audit.RequestSourceMCP, req.PersonID, scopeWorkspaceToken, refused)
+					authz.Refused(r, audit.RequestSourceMCP, req.PersonID, req.AccountID, scopeWorkspaceToken, refused)
 					return oauthconsent.ErrWorkspaceRefused
 				}
 				if err != nil {

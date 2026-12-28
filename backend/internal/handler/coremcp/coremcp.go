@@ -707,7 +707,7 @@ func (h *handler) oauthAuthorizeHandler() http.Handler {
 
 		// The app is given the whole account, which no REST route does.
 		if refused, err := h.authz.Allow(r.Context(), who, scopeSupervisorToken); err != nil {
-			authzanswer.Answer(w, r, audit.RequestSourceCoreMCP, personID, scopeSupervisorToken, refused, err)
+			authzanswer.Answer(w, r, audit.RequestSourceCoreMCP, personID, accountID, scopeSupervisorToken, refused, err)
 			return
 		}
 

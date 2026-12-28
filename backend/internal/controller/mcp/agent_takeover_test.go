@@ -358,7 +358,7 @@ func TestTakenQuestion(t *testing.T) {
 		}
 		answered := make(chan agentlink.Answer, 1)
 		go func() { a, _ := m.ps.AskHuman(ctx, 42, q); answered <- a }()
-		for m.ps.RespondToElicitation("q1", "accept", map[string]any{"a": "b"}) != nil {
+		for m.ps.RespondToElicitation(context.Background(), "q1", "accept", map[string]any{"a": "b"}) != nil {
 			time.Sleep(time.Millisecond)
 		}
 		if a := <-answered; a.Action != "accept" || a.Content["a"] != "b" || len(m.postedMessages()) != 0 || m.card(t, 6)["status"] != "accept" {

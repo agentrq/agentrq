@@ -17,9 +17,9 @@ import (
 
 // Answer answers a request authz's Allow did not say yes to: for a no its
 // audit line, and NotFound about an object or a 403 about none; else a 503.
-func Answer(w http.ResponseWriter, r *http.Request, source, userID, scope string, o authz.Object, err error) {
+func Answer(w http.ResponseWriter, r *http.Request, source, userID, accountID, scope string, o authz.Object, err error) {
 	if errors.Is(err, authz.ErrForbidden) {
-		authz.Refused(r, source, userID, scope, o)
+		authz.Refused(r, source, userID, accountID, scope, o)
 		if o.Type != "" {
 			NotFound(w)
 			return

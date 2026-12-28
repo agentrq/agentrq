@@ -293,11 +293,14 @@ type (
 	}
 
 	Message struct {
-		ID          string       `json:"id"`
-		CreatedAt   time.Time    `json:"createdAt"`
-		TaskID      string       `json:"taskId"`
-		UserID      string       `json:"userId"`
-		Sender      string       `json:"sender"`
+		ID        string    `json:"id"`
+		CreatedAt time.Time `json:"createdAt"`
+		TaskID    string    `json:"taskId"`
+		UserID    string    `json:"userId"`
+		Sender    string    `json:"sender"`
+		// ByUserID is the signed-in person who wrote a person's message, or who
+		// answered an agent's card.
+		ByUserID    string       `json:"byUserId,omitempty"`
 		Text        string       `json:"text"`
 		Attachments []Attachment `json:"attachments,omitempty"`
 		Metadata    any          `json:"metadata,omitempty"`
@@ -424,6 +427,8 @@ type (
 		// CreatedByWorkspaceID is the workspace that delegated the task through
 		// the supervisor's task tool.
 		CreatedByWorkspaceID string `json:"createdByWorkspaceId,omitempty"`
+		// CreatedByUserID is the signed-in person who created the task.
+		CreatedByUserID string `json:"createdByUserId,omitempty"`
 		// Agent is the agent that last changed the task's status, as it
 		// named itself: the one working on it, or the one that did.
 		Agent string `json:"agent,omitempty"`
@@ -628,8 +633,10 @@ type (
 	}
 
 	TaskStateTransition struct {
-		FromState  string    `json:"fromState"`
-		ToState    string    `json:"toState"`
+		FromState string `json:"fromState"`
+		ToState   string `json:"toState"`
+		// ByUserID is the signed-in person who made the change.
+		ByUserID   string    `json:"byUserId,omitempty"`
 		Agent      string    `json:"agent,omitempty"`
 		AgentModel string    `json:"agentModel,omitempty"`
 		CreatedAt  time.Time `json:"createdAt"`
@@ -1595,4 +1602,18 @@ type SaveAgentKeyRequest struct {
 	Agent string `json:"agent"`
 	Way   string `json:"way"`
 	Key   string `json:"key"`
+}
+
+// TaskPerson names a signed-in person a task's history names by id. Former is
+// one whose account was deleted, shown as a former member.
+type TaskPerson struct {
+	ID      string `json:"id"`
+	Name    string `json:"name,omitempty"`
+	Picture string `json:"picture,omitempty"`
+	Former  bool   `json:"former,omitempty"`
+}
+
+// TaskPeopleResponse is the people of one task.
+type TaskPeopleResponse struct {
+	People []TaskPerson `json:"people"`
 }

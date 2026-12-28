@@ -229,7 +229,7 @@ func Serve(w http.ResponseWriter, r *http.Request, tokens auth.TokenService, acc
 		if err := tokens.ValidateOAuthConsentToken(r.PostForm.Get("consent"), req.PersonID, consent); err != nil {
 			zlog.Warn().Err(err).Msg("OAuth consent refused: the posted token is expired, forged or for another request")
 			audit.RequestFailure(r, audit.AuthOAuthConsentDecide, audit.ActorUser, via(req), "invalid_consent_token").
-				Str("user_id", req.PersonID).Str("client_id", req.Client.ID).Msg("OAuth consent refused")
+				Str("user_id", req.PersonID).Str("account_id", req.AccountID).Str("client_id", req.Client.ID).Msg("OAuth consent refused")
 			http.Error(w, "This approval has expired or does not match this request. Go back to the app and connect again.", http.StatusBadRequest)
 			return
 		}
@@ -304,7 +304,7 @@ func via(req Request) string {
 // decided audits the person's choice and tells the caller of it. Denying is
 // an outcome the person chose, so it is a success with allowed false.
 func decided(r *http.Request, req Request, allowed bool, choice string) {
-	audit.RequestSuccess(r, audit.AuthOAuthConsentDecide, audit.ActorUser, via(req)).Str("user_id", req.PersonID).
+	audit.RequestSuccess(r, audit.AuthOAuthConsentDecide, audit.ActorUser, via(req)).Str("user_id", req.PersonID).Str("account_id", req.AccountID).
 		Str("client_id", req.Client.ID).Str("resource", req.Resource).Bool("allowed", allowed).
 		Str("access", choice).Msg("OAuth consent decided")
 	if req.Decided != nil {

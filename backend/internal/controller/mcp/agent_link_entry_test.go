@@ -343,7 +343,7 @@ func TestAgentLinkEntryPoints(t *testing.T) {
 		go func() {
 			m := <-rec.posts
 			id, _ := m.metadata["requestId"].(string)
-			_ = rec.ps.RespondToElicitation(id, "accept", map[string]any{"ok": true})
+			_ = rec.ps.RespondToElicitation(context.Background(), id, "accept", map[string]any{"ok": true})
 		}()
 
 		got, err := rec.ps.AskHuman(ctx, 42, agentlink.Question{
@@ -367,7 +367,7 @@ func TestAgentLinkEntryPoints(t *testing.T) {
 		go func() {
 			m := <-rec.posts
 			id, _ := m.metadata["requestId"].(string)
-			_ = rec.ps.RespondToElicitation(id, "decline", nil)
+			_ = rec.ps.RespondToElicitation(context.Background(), id, "decline", nil)
 		}()
 
 		got, err := rec.ps.AskHuman(ctx, 42, agentlink.Question{Mode: "url", Message: "Sign in", URL: "https://example.com/login"})

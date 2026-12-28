@@ -62,23 +62,25 @@ type (
 	}
 
 	AccountExportTask struct {
-		ID           string                 `json:"id"`
-		WorkspaceID  string                 `json:"workspaceId"`
-		ParentID     string                 `json:"parentId"`
-		Title        string                 `json:"title"`
-		Body         string                 `json:"body"`
-		Status       string                 `json:"status"`
-		CreatedBy    string                 `json:"createdBy"`
-		Assignee     string                 `json:"assignee"`
-		CronSchedule string                 `json:"cronSchedule"`
-		CreatedAt    time.Time              `json:"createdAt"`
-		UpdatedAt    time.Time              `json:"updatedAt"`
-		Messages     []AccountExportMessage `json:"messages"`
+		ID            string                 `json:"id"`
+		WorkspaceID   string                 `json:"workspaceId"`
+		ParentID      string                 `json:"parentId"`
+		Title         string                 `json:"title"`
+		Body          string                 `json:"body"`
+		Status        string                 `json:"status"`
+		CreatedBy     string                 `json:"createdBy"`
+		CreatedByName string                 `json:"createdByName,omitempty"`
+		Assignee      string                 `json:"assignee"`
+		CronSchedule  string                 `json:"cronSchedule"`
+		CreatedAt     time.Time              `json:"createdAt"`
+		UpdatedAt     time.Time              `json:"updatedAt"`
+		Messages      []AccountExportMessage `json:"messages"`
 	}
 
 	AccountExportMessage struct {
-		Sender    string    `json:"sender"`
-		Text      string    `json:"text"`
-		CreatedAt time.Time `json:"createdAt"`
+		Sender     string    `json:"sender"`
+		PersonName string    `json:"personName,omitempty"`
+		Text       string    `json:"text"`
+		CreatedAt  time.Time `json:"createdAt"`
 	}
 )

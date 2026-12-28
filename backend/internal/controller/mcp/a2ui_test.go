@@ -377,7 +377,7 @@ func answer(t *testing.T, ps *WorkspaceServer, action string, content map[string
 		requestID := monoflake.ID(900).String()
 		// The first question compiles the A2UI schemas: seconds under -race.
 		for range 5000 {
-			if ps.RespondToElicitation(requestID, action, content) == nil {
+			if ps.RespondToElicitation(context.Background(), requestID, action, content) == nil {
 				return
 			}
 			time.Sleep(2 * time.Millisecond)
