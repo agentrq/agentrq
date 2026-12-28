@@ -41,12 +41,13 @@ describe('add-ons', () => {
     expect(await skillGroupsOn()).toEqual([])
   })
 
-  it('joins the accounts of the add-ons into one list, read when asked', async () => {
+  it('reads the accounts from the one add-on that lists them, when asked', async () => {
     const a = { name: 'a', accounts: vi.fn(async () => [{ id: '1', name: 'Ada' }]) }
     const b = { name: 'b', accounts: async () => [{ id: '2', name: 'Grace', note: 'Member' }] }
     const read = accountList([notes, a, b])
     expect(a.accounts).not.toHaveBeenCalled()
-    expect(await read()).toEqual([{ id: '1', name: 'Ada' }, { id: '2', name: 'Grace', note: 'Member' }])
+    // Each list holds the person's own, so two would name it twice.
+    expect(await read()).toEqual([{ id: '1', name: 'Ada' }])
     expect(accountList([notes])).toBeNull()
   })
 

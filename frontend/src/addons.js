@@ -101,7 +101,9 @@
  *   lists them while there is another to work on, a tick at the current one,
  *   and choosing one switches to it. An entry with `to`, a path of the app, is
  *   not an account to work on yet, such as an invitation to answer: choosing it
- *   opens that page, and its `id` is one no account has.
+ *   opens that page, and its `id` is one no account has. One add-on's alone:
+ *   a second's is not read. Where accounts can be closed, the route behind it
+ *   is in `ClosedAccounts.Open`, or a closed one is offered no other.
  * - `shortcutGroups`: `[{ scope, title, shortcuts: [{ id, key, label, hint? }] }]`.
  * - `triggerTargets`: where else an event's trigger may create its work, see
  *   `triggerTargets` below.
@@ -281,11 +283,9 @@ export function adminPageRoutes(all = registeredAddOns()) {
   }))
 }
 
-/** Their accounts as one list, read by a call; null when none gives any. */
+/** The read of the accounts, the first add-on's that lists them; else null. */
 export function accountList(addOns) {
-  const from = addOns.filter((a) => a.accounts)
-  if (!from.length) return null
-  return async () => (await Promise.all(from.map((a) => a.accounts()))).flat()
+  return addOns.find((a) => a.accounts)?.accounts ?? null
 }
 
 /** Their keyboard shortcuts' groups. */

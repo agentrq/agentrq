@@ -133,6 +133,36 @@ describe('the accounts in the profile menu', () => {
     expect(menuButton().getAttribute('aria-expanded')).toBe('false')
   })
 
+  // The tab did not leave, as when a save held it: what it ticks is no longer
+  // the session's.
+  it('switches back to the ticked account after a switch the page stayed through', async () => {
+    mount()
+    await openMenu()
+    await vi.waitFor(() => expect(rows()).toHaveLength(2))
+    rows()[1].click()
+    await settled()
+    rows()[0].click()
+    expect(switchAccount.mock.calls).toEqual([['u2'], ['u1']])
+  })
+
+  // The server refuses the read of such a tab.
+  it('keeps the list it has on a tab left on another account, and reads no more', async () => {
+    const read = vi.spyOn(boards, 'accounts')
+    mount()
+    await openMenu()
+    await vi.waitFor(() => expect(rows()).toHaveLength(2))
+    menuButton().click()
+    await nextTick()
+    refusal.value = ANOTHER_ACCOUNT
+    read.mockClear()
+    read.mockRejectedValue(new Error('refused'))
+    await openMenu()
+    await settled()
+    expect(read).not.toHaveBeenCalled()
+    expect(rows()).toHaveLength(2)
+    expect(el.querySelector('[data-test="account-list-failed"]')).toBeNull()
+  })
+
   // Such as an invitation still to be accepted: there is nothing to switch to yet.
   it('opens the page of an entry that has one, and switches nothing', async () => {
     boardAccounts.splice(1, 1, { id: 'invitation-7', name: 'Acme', note: 'Invited', to: '/invitation' })
@@ -174,7 +204,7 @@ describe('the accounts in the profile menu', () => {
     rows()[1].click()
     await vi.waitFor(() => expect(rows().map((r) => r.title)).toEqual(['Ada Lovelace', 'Alan Turing']))
     expect(rows().every((r) => !r.disabled)).toBe(true)
-    expect(useToasts().toasts.value.map((t) => t.message)).toContain('Could not switch account: try later')
+    expect(useToasts().toasts.value.map((t) => t.message)).toContain('Could not switch account. Please try again.')
   })
 
   it('shows nothing where there is no other account to work on', async () => {

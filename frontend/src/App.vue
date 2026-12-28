@@ -388,8 +388,8 @@
               <!-- The accounts an add-on lets this person work on. -->
               <template v-if="showAccounts">
                 <div class="h-px bg-gray-100 dark:bg-zinc-800 mx-1 my-1"></div>
-                <AccountList :accounts="accounts" :current="currentAccount" :disabled="switchingAccount" :failed="accountsFailed"
-                             @choose="chooseAccount" @retry="readAccounts(addOnsOn(user))" />
+                <AccountList :accounts="accounts" :current="currentAccount" :disabled="switchingAccount" :failed="listFailed"
+                             @choose="chooseAccount" @retry="readAccountList(user)" />
               </template>
 
               <!-- Other profiles. Desktop only: each is a separate session, which
@@ -899,10 +899,17 @@ const userMenuRef = ref(null)
 // The accounts to work on, where an add-on lists any.
 const { accounts, failed: accountsFailed, read: readAccounts } = useAccountList()
 const currentAccount = computed(() => user.value?.accountId || user.value?.id || '')
+// A tab left on another account is refused the read, so there is none to retry.
+const listFailed = computed(() => accountsFailed.value && !accountRefusal.value)
 // With no other to go to there is nothing to choose.
-const showAccounts = computed(() => accountsFailed.value || accounts.value.some((a) => a.id !== currentAccount.value))
+const showAccounts = computed(() => listFailed.value || accounts.value.some((a) => a.id !== currentAccount.value))
 const switchingAccount = ref(false)
-watch(isUserMenuOpen, (open) => { if (open) readAccounts(addOnsOn(user.value)) })
+// Once switched, a page that stays shows the account left behind.
+let switched = false
+function readAccountList(of) {
+  if (!accountRefusal.value) readAccounts(addOnsOn(of))
+}
+watch(isUserMenuOpen, (open) => { if (open) readAccountList(user.value) })
 
 async function chooseAccount({ id, to }) {
   if (to) {
@@ -911,7 +918,7 @@ async function chooseAccount({ id, to }) {
     return
   }
   // Left behind by another tab's switch, the one ticked is not the session's.
-  if (id === currentAccount.value && !accountRefusal.value) {
+  if (id === currentAccount.value && !switched && !accountRefusal.value) {
     isUserMenuOpen.value = false
     return
   }
@@ -919,10 +926,11 @@ async function chooseAccount({ id, to }) {
   switchingAccount.value = true
   try {
     await switchAccount(id)
-  } catch (err) {
-    notifyError('Could not switch account: ' + err.message)
+    switched = true
+  } catch {
+    notifyError('Could not switch account. Please try again.')
     // Refused, it may be listed no longer.
-    readAccounts(addOnsOn(user.value))
+    readAccountList(user.value)
   } finally {
     // The page loads again, unless they chose to stay for a save still going.
     switchingAccount.value = false
@@ -1526,7 +1534,7 @@ const loadUser = async ({ beside = false } = {}) => {
     // A locked server refuses everything that follows.
     if (read?.license?.locked) return stopShell()
     // Before the account is found closed: another is the way out of it.
-    readAccounts(addOnsOn(read))
+    readAccountList(read)
     // So is a closed account, all but its settings, its clock among them.
     if (read?.closed) {
       stopShell()
