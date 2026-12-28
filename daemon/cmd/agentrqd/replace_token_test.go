@@ -6,6 +6,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -39,67 +40,47 @@ func TestReplaceToken(t *testing.T) {
 	}
 }
 
-// failingStore fails each Set the test names, keeping what it was given where
-// the failure came after the write.
+// failingStore fails each Set the test names. One that fails only to sync has
+// written what it was given.
 type failingStore struct {
-	held    string
-	fails   map[string]error
-	written bool
+	held  string
+	fails map[string]error
 }
 
 func (s *failingStore) Get(string) (string, error) { return s.held, nil }
 func (s *failingStore) Set(_, token string) error {
-	if s.fails[token] == nil || s.written {
-		s.held = token
+	if err := s.fails[token]; err != nil && !errors.Is(err, secret.ErrNotSynced) {
+		return err
 	}
+	s.held = token
 	return s.fails[token]
 }
 func (s *failingStore) Delete(string) error { return nil }
 func (s *failingStore) Describe() string    { return "a test" }
 
 // A token not safely stored is a failure that leaves the old one stored. Where
-// that cannot be told, the server must not give the new one up.
+// that cannot be said, also of a power cut, the server must not give the new
+// one up.
 func TestReplaceTokenThatCannotBeStored(t *testing.T) {
 	full := errors.New("no space left")
+	unsynced := fmt.Errorf("%w: input/output error", secret.ErrNotSynced)
 	for name, tc := range map[string]struct {
-		store   *failingStore
+		fails   map[string]error
 		unknown bool
 		holds   string
 	}{
-		"not written":                       {&failingStore{fails: map[string]error{"new": full}}, false, "old"},
-		"written, not synced, old put back": {&failingStore{written: true, fails: map[string]error{"new": full}}, false, "old"},
-		"old put back, not synced":          {&failingStore{written: true, fails: map[string]error{"new": full, "old": full}}, false, "old"},
-		"old cannot be put back":            {&failingStore{fails: map[string]error{"new": full, "old": full}, written: false}, false, "old"},
+		"not written":                 {map[string]error{"new": full, "old": full}, false, "old"},
+		"not synced, old put back":    {map[string]error{"new": unsynced}, false, "old"},
+		"old put back, not synced":    {map[string]error{"new": unsynced, "old": unsynced}, true, "old"},
+		"old cannot be written again": {map[string]error{"new": unsynced, "old": full}, true, "new"},
 	} {
-		tc.store.held = "old"
-		err := replaceToken(tc.store, "p", "old", "new")
-		if !errors.Is(err, full) || errors.Is(err, link.ErrKeptUnknown) != tc.unknown || tc.store.held != tc.holds {
-			t.Errorf("%s: %v, holds %q", name, err, tc.store.held)
+		store := &failingStore{held: "old", fails: tc.fails}
+		err := replaceToken(store, "p", "old", "new")
+		if !errors.Is(err, tc.fails["new"]) || errors.Is(err, link.ErrKeptUnknown) != tc.unknown || store.held != tc.holds {
+			t.Errorf("%s: %v, holds %q", name, err, store.held)
 		}
 	}
-	// The new one stays stored: which is, is not known.
-	stuck := &stuckStore{held: "old"}
-	if err := replaceToken(stuck, "p", "old", "new"); !errors.Is(err, link.ErrKeptUnknown) || stuck.held != "new" {
-		t.Errorf("stuck: %v, holds %q", err, stuck.held)
-	}
 }
-
-// stuckStore writes the first token it is given and nothing after it.
-type stuckStore struct {
-	held string
-	sets int
-}
-
-func (s *stuckStore) Get(string) (string, error) { return s.held, nil }
-func (s *stuckStore) Set(_, token string) error {
-	s.sets++
-	if s.sets == 1 {
-		s.held = token
-	}
-	return errors.New("input/output error")
-}
-func (s *stuckStore) Delete(string) error { return nil }
-func (s *stuckStore) Describe() string    { return "a test" }
 
 // One command writes the folder's tokens at a time.
 func TestLockState(t *testing.T) {

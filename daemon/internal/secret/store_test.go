@@ -255,7 +255,7 @@ func TestSetFailsWhenTheFolderCannotBeSynced(t *testing.T) {
 	broken := errors.New("input/output error")
 	syncDir = func(string) error { return broken }
 	t.Cleanup(func() { syncDir = syncFolder })
-	if err := s.Set("p", "t"); !errors.Is(err, broken) {
+	if err := s.Set("p", "t"); !errors.Is(err, broken) || !errors.Is(err, ErrNotSynced) {
 		t.Errorf("Set = %v", err)
 	}
 }

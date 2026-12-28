@@ -261,8 +261,14 @@ func (l *Link) once(ctx context.Context) error {
 // bringPending starts the agents waiting for a connection the server takes.
 func (l *Link) bringPending(ctx context.Context, conn *Conn) {
 	// Marked before they are taken, so no restart begins in between and leaves
-	// them out of its note.
-	defer l.Supervisor.Restoring()()
+	// them out of its note. With one claimed, they are left for the note, and
+	// taken should it not happen.
+	done, ok := l.Supervisor.RestoringUnlessRestarting()
+	if !ok {
+		l.Supervisor.AfterRestart(func() { l.bringBack(l.takeOwed()) })
+		return
+	}
+	defer done()
 	// Taken once: a reconnect is not a restart, and restoring again would start
 	// a second copy of everything.
 	for _, s := range l.takeOwed() {

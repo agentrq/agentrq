@@ -102,3 +102,36 @@ func TestARestartKeepsTheAgentsStillWaiting(t *testing.T) {
 		t.Errorf("%d started, waiting %+v", len(h.link.Supervisor.Live()), got)
 	}
 }
+
+// Accepted while a restart is being made, the saved agents stay where its note
+// is made of them, and start should it be called off.
+func TestAcceptedDuringARestartStartsNothingUntilItIsCalledOff(t *testing.T) {
+	b := newBackend(t)
+	b.answer = http.Header{wire.AcceptsHeader: {"1"}}
+	dir := t.TempDir()
+	if _, _, err := supervisor.WriteMCPConfig(dir, supervisor.MCPEntry{Name: "agentrq-workspace", URL: "https://agentrq.example/mcp/ws?token=test"}); err != nil {
+		t.Fatal(err)
+	}
+	saved := restore.Session{ID: 9, Profile: "work", Kind: string(supervisor.KindACPGateway), Dir: dir, ServerName: "agentrq-workspace", Model: "m", Agent: "a"}
+	siblings := &Siblings{}
+	h := start(t, b, func(l *Link) {
+		siblings.Join(l)
+		l.Supervisor.Expect("work", 9)
+		l.Pending = []restore.Session{saved}
+	})
+	calledOff, err := h.link.Supervisor.BeginRestart()
+	if err != nil {
+		t.Fatal(err)
+	}
+	accept, err := wire.ControlFrame(wire.Control{Op: wire.OpAccepted})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.send(t, accept)
+	time.Sleep(50 * time.Millisecond)
+	if got := siblings.Waiting(); len(got) != 1 || len(h.link.Supervisor.Live()) != 0 {
+		t.Fatalf("waiting %+v, %d started", got, len(h.link.Supervisor.Live()))
+	}
+	calledOff()
+	waitFor(t, func() bool { return len(h.link.Supervisor.Live()) == 1 }, "not started once the restart was off")
+}

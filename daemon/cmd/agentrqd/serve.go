@@ -738,8 +738,9 @@ func keepToken(st *store, profile, was, token string) error {
 
 // replaceToken stores token for profile in place of was. Enrolled again
 // meanwhile, the stored one is that enrolment's, and stays. A token that could
-// not be stored safely is a failure, after which was is put back: the server
-// gives the new one up. Where that cannot be told, [link.ErrKeptUnknown].
+// not be stored safely is a failure, after which was is what is stored, also
+// after a power cut: the server gives the new one up. Where that cannot be
+// said, [link.ErrKeptUnknown].
 func replaceToken(tokens secret.Store, profile, was, token string) error {
 	held, err := tokens.Get(profile)
 	if err != nil {
@@ -749,12 +750,12 @@ func replaceToken(tokens secret.Store, profile, was, token string) error {
 		return fmt.Errorf("%w: this profile was enrolled again; restart to use that", link.ErrKeptUnknown)
 	}
 	failed := tokens.Set(profile, token)
-	if failed == nil {
-		return nil
+	// Short of a sync, a failed Set has changed nothing.
+	if !errors.Is(failed, secret.ErrNotSynced) {
+		return failed
 	}
-	back := tokens.Set(profile, was)
-	if held, err := tokens.Get(profile); err != nil || held != was {
-		return fmt.Errorf("%w: %w", link.ErrKeptUnknown, errors.Join(failed, back, err))
+	if back := tokens.Set(profile, was); back != nil {
+		return fmt.Errorf("%w: %w", link.ErrKeptUnknown, errors.Join(failed, back))
 	}
 	return failed
 }
