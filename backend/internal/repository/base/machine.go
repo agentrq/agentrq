@@ -220,19 +220,27 @@ func (r *repository) DeleteMachine(ctx context.Context, id, userID int64) error 
 // seconds per machine, and writing every column each time would overwrite a
 // rename or a disable that landed in between.
 //
-// A heartbeat that takes the row from another server writes where and since
-// when its own connection is, so the row always names one connection and a
-// raise never renews one by what was shown of another.
-func (r *repository) TouchMachine(ctx context.Context, id int64, from string, since, at, heardSince time.Time, instanceID string) error {
+// A beat writes its server, address and time together, so the row always names
+// one connection and a raise never renews one by what was shown of another. A
+// held connection's does so only where the row names no other server heard
+// from since heardSince: its address is what the account's person is asked to
+// confirm, and another's must not be replaced by it.
+func (r *repository) TouchMachine(ctx context.Context, id int64, from string, since time.Time, held bool, at, heardSince time.Time, instanceID string) error {
+	beat := map[string]any{"instance_id": instanceID, "connected_from": from, "connected_at": since.UTC(), "last_seen_at": at}
+	if held {
+		// Left alone, last_seen_at too, or a copy keeps a silent machine online.
+		const takes = "CASE WHEN instance_id IN ('', ?) OR last_seen_at IS NULL OR last_seen_at < ? THEN ? ELSE "
+		beat = map[string]any{
+			"instance_id":    gorm.Expr(takes+"instance_id END", instanceID, heardSince, instanceID),
+			"connected_from": gorm.Expr(takes+"connected_from END", instanceID, heardSince, from),
+			"connected_at":   gorm.Expr(takes+"connected_at END", instanceID, heardSince, since.UTC()),
+			"last_seen_at":   gorm.Expr(takes+"last_seen_at END", instanceID, heardSince, at),
+		}
+	}
+	beat["contested_at"] = contestedElsewhere(instanceID, heardSince, at)
 	return r.conn(ctx).Model(&model.Machine{}).
 		Where("id = ?", id).
-		Updates(map[string]any{
-			"last_seen_at":   at,
-			"instance_id":    instanceID,
-			"contested_at":   contestedElsewhere(instanceID, heardSince, at),
-			"connected_at":   gorm.Expr("CASE WHEN instance_id <> ? THEN ? ELSE connected_at END", instanceID, since.UTC()),
-			"connected_from": gorm.Expr("CASE WHEN instance_id <> ? THEN ? ELSE connected_from END", instanceID, from),
-		}).Error
+		Updates(beat).Error
 }
 
 // ReleaseMachine clears the instance pairing when a socket closes.

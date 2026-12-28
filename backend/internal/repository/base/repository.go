@@ -350,7 +350,7 @@ type Repository interface {
 	ListMachines(ctx context.Context, userID int64) ([]model.Machine, error)
 	UpdateMachine(ctx context.Context, m model.Machine, columns ...string) (model.Machine, error)
 	DeleteMachine(ctx context.Context, id, userID int64) error
-	TouchMachine(ctx context.Context, id int64, from string, since, at, heardSince time.Time, instanceID string) error
+	TouchMachine(ctx context.Context, id int64, from string, since time.Time, held bool, at, heardSince time.Time, instanceID string) error
 	ReleaseMachine(ctx context.Context, id int64, instanceID string, since time.Time) error
 	CreateSession(ctx context.Context, s model.Session, again bool) (model.Session, error)
 	MarkSessionRestarting(ctx context.Context, id, userID int64, holder string, stopAsked bool, now, until time.Time) (bool, error)

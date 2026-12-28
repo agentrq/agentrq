@@ -28,7 +28,7 @@ type Store interface {
 	AgentTokenNumber(ctx context.Context, userID int64) (int64, error)
 	RecordMachineConnection(ctx context.Context, id int64, from, instanceID string, at, heardSince, confirmedSince time.Time) error
 	RecordMachineContested(ctx context.Context, id int64, at time.Time) error
-	TouchMachine(ctx context.Context, id int64, from string, since, at, heardSince time.Time, instanceID string) error
+	TouchMachine(ctx context.Context, id int64, from string, since time.Time, held bool, at, heardSince time.Time, instanceID string) error
 	ReleaseMachine(ctx context.Context, id int64, instanceID string, since time.Time) error
 }
 
@@ -113,8 +113,8 @@ func (a StoreAuthenticator) Contest(ctx context.Context, machineID int64) error 
 }
 
 // Touch records a heartbeat and which instance holds the socket.
-func (a StoreAuthenticator) Touch(ctx context.Context, id Identity, at time.Time, instanceID string) error {
-	return a.Store.TouchMachine(ctx, id.MachineID, id.From, id.Since, at, at.Add(-OnlineThreshold), instanceID)
+func (a StoreAuthenticator) Touch(ctx context.Context, id Identity, held bool, at time.Time, instanceID string) error {
+	return a.Store.TouchMachine(ctx, id.MachineID, id.From, id.Since, held, at, at.Add(-OnlineThreshold), instanceID)
 }
 
 // Release clears the pairing, conditional on it still being that connection's.

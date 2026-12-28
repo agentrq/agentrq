@@ -7,6 +7,7 @@ package machine
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -16,9 +17,11 @@ import (
 
 // fakeAuth records what the socket asked it to do.
 type fakeAuth struct {
-	mu       sync.Mutex
-	touched  []touch
-	released []release
+	mu      sync.Mutex
+	touched []touch
+	// touchedHeld says of each touch whether its connection was held.
+	touchedHeld []bool
+	released    []release
 	// releasedSince is the last release\'s.
 	releasedSince time.Time
 	touchErr      error
@@ -62,13 +65,14 @@ func (a *fakeAuth) AuthenticateMachine(context.Context, string) (Identity, error
 	return Identity{}, ErrUnknownToken
 }
 
-func (a *fakeAuth) Touch(_ context.Context, who Identity, _ time.Time, inst string) error {
+func (a *fakeAuth) Touch(_ context.Context, who Identity, held bool, _ time.Time, inst string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.touchErr != nil {
 		return a.touchErr
 	}
 	a.touched = append(a.touched, touch{who.MachineID, inst})
+	a.touchedHeld = append(a.touchedHeld, held)
 	return nil
 }
 
@@ -442,5 +446,21 @@ func TestAFailedConnectionReleasesWhatItWrote(t *testing.T) {
 		if len(auth.released) != 1 || auth.released[0] != (release{7, "a"}) || auth.releasedSince.IsZero() {
 			t.Errorf("%s: released %v at %v", name, auth.released, auth.releasedSince)
 		}
+	}
+}
+
+// Each touch says whether its connection is held, the first one too.
+func TestATouchSaysWhetherTheConnectionIsHeld(t *testing.T) {
+	auth := &fakeAuth{held: true}
+	s, err := NewSession(t.Context(), NewRegistry("a"), auth, Identity{MachineID: 7}, &fakeConn{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth.held = false
+	if err := s.Heartbeat(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(auth.touchedHeld, []bool{true, false}) {
+		t.Errorf("touched as %v", auth.touchedHeld)
 	}
 }

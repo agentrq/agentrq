@@ -36,7 +36,7 @@ type Authenticator interface {
 	// Contest records that one socket took a machine from another.
 	Contest(ctx context.Context, machineID int64) error
 	// Touch records a heartbeat and which instance holds the socket.
-	Touch(ctx context.Context, id Identity, at time.Time, instanceID string) error
+	Touch(ctx context.Context, id Identity, held bool, at time.Time, instanceID string) error
 	// Release clears the pairing, but only if it is still the one of the
 	// connection this instance made at since.
 	Release(ctx context.Context, machineID int64, instanceID string, since time.Time) error
@@ -180,7 +180,7 @@ func NewSession(ctx context.Context, r *Registry, auth Authenticator, id Identit
 		}
 	}
 
-	if err := auth.Touch(ctx, id, time.Now(), r.InstanceID()); err != nil {
+	if err := auth.Touch(ctx, id, held, time.Now(), r.InstanceID()); err != nil {
 		// Registered but unrecorded: another instance would not find us. Undo
 		// rather than serve a machine nothing can route to.
 		r.Remove(id.MachineID, c)
@@ -203,7 +203,7 @@ func (s *Session) Heartbeat(ctx context.Context) error {
 	if heldErr == nil {
 		s.SetHeld(held, holds)
 	}
-	return errors.Join(heldErr, s.auth.Touch(ctx, s.Identity, time.Now(), s.registry.InstanceID()))
+	return errors.Join(heldErr, s.auth.Touch(ctx, s.Identity, s.Held(), time.Now(), s.registry.InstanceID()))
 }
 
 // Send writes a frame to this daemon.

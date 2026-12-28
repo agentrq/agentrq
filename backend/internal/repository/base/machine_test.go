@@ -125,7 +125,7 @@ func TestTouchAndReleaseMachine(t *testing.T) {
 		t.Fatal(err)
 	}
 	before, _ := repo.GetMachine(ctx, 1, memUserID)
-	if err := repo.TouchMachine(ctx, 1, "10.0.0.1", time.Now(), time.Now().Add(time.Hour), time.Now(), "inst-a"); err != nil {
+	if err := repo.TouchMachine(ctx, 1, "10.0.0.1", *before.ConnectedAt, false, time.Now().Add(time.Hour), time.Now(), "inst-a"); err != nil {
 		t.Fatal(err)
 	}
 	// Since when it is connected is no heartbeat's to move.
