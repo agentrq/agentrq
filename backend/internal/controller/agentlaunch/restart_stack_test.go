@@ -139,7 +139,7 @@ func newRig(t *testing.T) *rig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.Workspace{}, &model.Machine{}, &model.Session{}, &model.ForkFolder{}); err != nil {
+	if err := db.AutoMigrate(&model.Workspace{}, &model.Machine{}, &model.Session{}, &model.ForkFolder{}, &model.AgentTokenNumber{}); err != nil {
 		t.Fatal(err)
 	}
 	const user = int64(7)

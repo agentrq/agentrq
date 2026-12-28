@@ -602,6 +602,9 @@ func New(cfg Config) (*App, error) {
 	// each workspace's MCP server, which sends /clear down a session's terminal
 	// before pushing a task that asked for a clean context.
 	machineRegistry := machine.NewRegistry(processID)
+	// Nothing more goes to a machine of an account somebody just left, until it
+	// is checked again.
+	numbers.OnRaise = machineRegistry.HoldAccount
 
 	queue, err := newQueues(cfg.Storage.StorageDir)
 	if err != nil {
@@ -718,10 +721,11 @@ func New(cfg Config) (*App, error) {
 		License:            cfg.LicenseSvc,
 		Region:             signUpRegion(cfg.Regions),
 		HookStorage:        hookStorageSvc,
-		AccountDeleted:     deletedAccounts.Add,
-		AccountEmptied:     func(userID int64, workspaceIDs []int64) { onEmptied(userID, workspaceIDs) },
-		AccountIDs:         accountIDs,
-		Closed:             closed.Closed,
+		// An add-on may have taken them out of others' accounts as it was deleted.
+		AccountDeleted: func(userID int64) { deletedAccounts.Add(userID); numbers.Refresh(appCtx) },
+		AccountEmptied: func(userID int64, workspaceIDs []int64) { onEmptied(userID, workspaceIDs) },
+		AccountIDs:     accountIDs,
+		Closed:         closed.Closed,
 	})
 	members.Use(authn, crudCtrl)
 	// Before Git Sync, whose workers call the add-ons.

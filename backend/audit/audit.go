@@ -106,6 +106,11 @@ const (
 	MachineEnrol               Action = "machine.enrol"
 	MachineSettingsUpdate      Action = "machine.settings.update"
 	MachineDelete              Action = "machine.delete"
+	// Sent after somebody left the account, and replaced once it is used.
+	MachineCredentialSend    Action = "machine.credential.send"
+	MachineCredentialReplace Action = "machine.credential.replace"
+	// The account's person said a held machine is theirs.
+	MachineAccept Action = "machine.accept"
 	// MachineConnect is an agentrqd connecting with its machine token, or
 	// refused; MachineDisconnect its connection ending.
 	MachineConnect    Action = "machine.connect"

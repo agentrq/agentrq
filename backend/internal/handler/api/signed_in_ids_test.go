@@ -662,6 +662,7 @@ var idCases = map[string]idCase{
 	"POST /hooks/registrations":                                   {refused: true},
 	"POST /hooks/registrations/:id/deliveries/:deliveryId/replay": {uses: usesAccount},
 	"POST /hooks/registrations/:id/rotateToken":                   {refused: true},
+	"POST /machines/:id/confirm":                                  {refused: true, says: auth.ErrAccountHolderOnly.Error(), body: `{"connectedFrom":"192.0.2.1"}`},
 	"POST /machines/:id/restart":                                  {uses: usesAccount},
 	"POST /machines/:id/update":                                   {uses: usesAccount, body: `{"version":"1.0.0"}`},
 	"POST /machines/codes":                                        {refused: true},

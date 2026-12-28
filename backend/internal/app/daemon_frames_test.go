@@ -24,19 +24,22 @@ import (
 )
 
 type recordedState struct {
-	staleAsked []entity.StaleSessionRequest
-	stale      *entity.SessionView
-	settled    chan string // the sessions StartedAgain was told of
-	reqs       []entity.UpdateSessionStateRequest
-	metrics    []entity.RecordMachineMetricsRequest
-	reconciled []entity.ReconcileSessionsRequest
-	offers     []entity.RecordAvailableVersionRequest
-	versions   []entity.RecordMachineVersionRequest
-	forkDirs   []entity.RecordForkDirectoryRequest
-	activity   []entity.RecordSessionActivityRequest
-	asking     []entity.RecordSessionAskingRequest
-	askingWS   string
-	noAnswer   []entity.NoAnswer
+	credential    entity.MachineCredentialResponse
+	credentialErr error
+	asked         []entity.MachineCredentialRequest
+	staleAsked    []entity.StaleSessionRequest
+	stale         *entity.SessionView
+	settled       chan string // the sessions StartedAgain was told of
+	reqs          []entity.UpdateSessionStateRequest
+	metrics       []entity.RecordMachineMetricsRequest
+	reconciled    []entity.ReconcileSessionsRequest
+	offers        []entity.RecordAvailableVersionRequest
+	versions      []entity.RecordMachineVersionRequest
+	forkDirs      []entity.RecordForkDirectoryRequest
+	activity      []entity.RecordSessionActivityRequest
+	asking        []entity.RecordSessionAskingRequest
+	askingWS      string
+	noAnswer      []entity.NoAnswer
 	// endedWaitingWS is the workspace of an ending session with a question.
 	endedWaitingWS string
 	endedQuietWS   string
@@ -46,6 +49,15 @@ type recordedState struct {
 	// read, so nothing is sent to a session with no socket.
 	limits      *entity.MachineSessionLimitResponse
 	limitsAsked []entity.MachineSessionLimitRequest
+}
+
+func (r *recordedState) MachineCredential(_ context.Context, req entity.MachineCredentialRequest) (*entity.MachineCredentialResponse, error) {
+	r.asked = append(r.asked, req)
+	rs := r.credential
+	if !req.CanKeep {
+		rs.Token = ""
+	}
+	return &rs, r.credentialErr
 }
 
 func (r *recordedState) MachineSessionLimit(_ context.Context, req entity.MachineSessionLimitRequest) (*entity.MachineSessionLimitResponse, error) {
@@ -766,14 +778,20 @@ func TestAHelloWithNoVersionAnnouncesNothing(t *testing.T) {
 	}
 }
 
-// quietAuth accepts every connection, for a session built the real way.
-type quietAuth struct{}
+// quietAuth accepts every connection, for a session built the real way, and
+// holds it when held.
+type quietAuth struct{ held bool }
 
 func (quietAuth) AuthenticateMachine(context.Context, string) (machine.Identity, error) {
 	return machine.Identity{}, nil
 }
-func (quietAuth) Touch(context.Context, int64, time.Time, string) error { return nil }
-func (quietAuth) Release(context.Context, int64, string) error          { return nil }
+func (a quietAuth) Connect(context.Context, machine.Identity, string) (bool, error) {
+	return a.held, nil
+}
+func (a quietAuth) Held(context.Context, machine.Identity) (bool, error) { return a.held, nil }
+func (quietAuth) Contest(context.Context, int64) error                   { return nil }
+func (quietAuth) Touch(context.Context, int64, time.Time, string) error  { return nil }
+func (quietAuth) Release(context.Context, int64, string) error           { return nil }
 
 // What the hello says it can do is what the launch gate asks the registry.
 func TestTheHellosCapabilitiesReachTheRegistry(t *testing.T) {
@@ -1151,6 +1169,110 @@ func TestAHeartbeatTellsWhetherAnAgentAnswers(t *testing.T) {
 // A server with nobody to tell says nothing.
 func TestAnnounceNoAnswerWithoutANotifier(t *testing.T) {
 	announceNoAnswer(nil, machine.Identity{UserID: 3}, entity.NoAnswer{WorkspaceID: "w7"})
+}
+
+// renewConn keeps what the server sent, and fails while fail is set.
+type renewConn struct {
+	quietConn
+	sent []wire.Control
+	fail error
+}
+
+func (c *renewConn) Send(f wire.Frame) error {
+	if c.fail != nil {
+		return c.fail
+	}
+	ctl, err := wire.ParseControl(f)
+	c.sent = append(c.sent, ctl)
+	return err
+}
+
+// A held machine is sent nothing and not listened to. One that can keep a new
+// token is sent one once a connection, and nothing else with it: it connects
+// again.
+func TestCheckMachine(t *testing.T) {
+	rec, conn := &recordedState{}, &renewConn{}
+	reg := machine.NewRegistry("pod-a")
+	s, err := machine.NewSession(t.Context(), reg, quietAuth{}, machine.Identity{MachineID: 11, UserID: 5, From: "10.0.0.1"}, conn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reachable := func() bool {
+		_, err := reg.Get(11)
+		return err == nil
+	}
+
+	rec.credential.Held = true
+	if checkMachine(t.Context(), rec, s) || !s.Held() || reachable() {
+		t.Error("a held machine was taken at its word, or could be sent to")
+	}
+	// What cannot be checked stays as it was.
+	rec.credentialErr = errors.New("down")
+	if checkMachine(t.Context(), rec, s) || !s.Held() {
+		t.Error("let in by an error")
+	}
+	rec.credentialErr, rec.credential.Held = nil, false
+	if !checkMachine(t.Context(), rec, s) || s.Held() || !reachable() {
+		t.Error("confirmed, and still held")
+	}
+
+	s.SetCapabilities([]string{wire.CapabilityRenewToken})
+	rec.credential.Token, conn.fail = "fresh", errors.New("gone")
+	if !checkMachine(t.Context(), rec, s) || s.TokenSent() {
+		t.Error("a token that never left counts as sent")
+	}
+	conn.fail = nil
+	if checkMachine(t.Context(), rec, s) || !s.TokenSent() {
+		t.Error("went on with a socket about to be replaced")
+	}
+	// The daemon could not keep it and stays: no second one, and it is heard.
+	if !checkMachine(t.Context(), rec, s) {
+		t.Error("never heard again")
+	}
+	var got wire.RenewToken
+	if len(conn.sent) != 1 || conn.sent[0].Op != wire.OpRenewToken || json.Unmarshal(conn.sent[0].Body, &got) != nil || got.Token != "fresh" {
+		t.Fatalf("sent %+v", conn.sent)
+	}
+	want := entity.MachineCredentialRequest{MachineID: 11, UserID: 5, From: "10.0.0.1"}
+	if rec.asked[0] != want {
+		t.Errorf("asked %+v", rec.asked[0])
+	}
+}
+
+// Nothing a held machine says is recorded or passed on.
+func TestAHeldMachineIsNotListenedTo(t *testing.T) {
+	rec := &recordedState{}
+	rec.credential.Held = true
+	conn := &renewConn{}
+	s, err := machine.NewSession(t.Context(), machine.NewRegistry("pod-a"), quietAuth{held: true}, machine.Identity{MachineID: 11, UserID: 5}, conn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), rec, func(string, eventbus.Event) {}, nil, nil)
+	control := func(op wire.Op, body string) {
+		t.Helper()
+		f, err := wire.ControlFrame(wire.Control{Op: op, Body: []byte(body)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := handle(t.Context(), s, f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	control(wire.OpSessionState, `{"sessionId":1,"state":"exited"}`)
+	control(wire.OpUpdateAvailable, `{"version":"9.9.9"}`)
+	control(wire.OpSessionScreen, `{"sessionId":1,"text":"x"}`)
+	control(wire.OpHeartbeat, `{"sessions":[1]}`)
+	control(wire.OpHello, `{"version":"9.9.9"}`)
+	if err := handle(t.Context(), s, wire.Frame{Type: wire.TypeOutput, SessionID: 1, Payload: []byte("x")}); err != nil {
+		t.Fatal(err)
+	}
+	if len(conn.sent) != 0 || len(rec.asked) != 2 {
+		t.Errorf("sent %+v, asked %d times", conn.sent, len(rec.asked))
+	}
+	if len(rec.reqs) != 0 {
+		t.Errorf("recorded %+v", rec.reqs)
+	}
 }
 
 // keptConfig is a stored config, there and never read.

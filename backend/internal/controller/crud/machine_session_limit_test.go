@@ -75,7 +75,7 @@ func TestTheLimitThatApplies(t *testing.T) {
 		{"a machine never heard from is not", 24, nil, nil, entity.SessionLimitFromServer, 24, ""},
 	} {
 		setCeiling(t, tc.ceiling)
-		v := toMachineView(model.Machine{MaxSessions: tc.own, DaemonLimit: tc.daemon, DaemonLimitFrom: uint8(tc.from)}, time.Now(), 0)
+		v := toMachineView(model.Machine{MaxSessions: tc.own, DaemonLimit: tc.daemon, DaemonLimitFrom: uint8(tc.from)}, time.Now(), 0, 0)
 		if v.SessionLimit != tc.want || v.SessionLimitFrom != tc.wantSrc {
 			t.Errorf("%s: %d from %q, want %d from %q", tc.name, v.SessionLimit, v.SessionLimitFrom, tc.want, tc.wantSrc)
 		}

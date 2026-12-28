@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -20,9 +21,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentrq/agentrq/daemon/wire"
 	"github.com/gorilla/websocket"
+	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/internal/controller/machine"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 )
@@ -33,6 +38,8 @@ type team struct {
 	mu   sync.Mutex
 	in   bool
 	down error
+	// deleting is the add-on's Hooks.AccountDeleting, nil for none.
+	deleting func(tx *gorm.DB, userID int64) error
 }
 
 func (m *team) set(in bool, down error) {
@@ -57,6 +64,9 @@ func (m *team) start(t *testing.T) *Server {
 			return m.in && person == bob && account == alice, m.down
 		}
 		return parts, err
+	}
+	if m.deleting != nil {
+		a.Hooks.AccountDeleting = func(tx *gorm.DB, userID int64, _ string, _ time.Time) error { return m.deleting(tx, userID) }
 	}
 	m.set(true, nil)
 	s := Start(t, Options{AddOns: keeping(a), Hosts: map[string]http.Handler{idHost: provider(&g.email)}})
@@ -425,4 +435,212 @@ func TestSomebodyLeavingEndsLaunchedAgentsTokens(t *testing.T) {
 	opens("one launched before", before, http.StatusUnauthorized)
 	opens("one launched since", launch(1), http.StatusOK)
 	opens("one a person was given", byHand.Token, http.StatusOK)
+}
+
+// Somebody who deletes their own account leaves every account they worked on
+// with it: the add-on ends those accounts' tokens in the same transaction.
+func TestDeletingAnAccountEndsTheTokensOfThoseItWorkedOn(t *testing.T) {
+	const carol, web = 99, 98
+	m := &team{}
+	var mu sync.Mutex
+	var deletions int
+	var refuse error = errors.New("not now")
+	m.deleting = func(tx *gorm.DB, userID int64) error {
+		mu.Lock()
+		defer mu.Unlock()
+		deletions++
+		for _, account := range []int64{alice, carol} {
+			if err := m.host.MemberRemovedIn(tx, account); err != nil {
+				return err
+			}
+		}
+		return refuse
+	}
+	s := m.start(t)
+	s.AddUser(carol, "Carol")
+	s.AddWorkspace(web, carol, "web")
+	old := map[string]string{}
+	for account, workspace := range map[int64]int64{alice: api, carol: web} {
+		token, err := s.tokens.CreateLaunchToken(b62(account), b62(workspace), 0)
+		s.must(err)
+		old[b62(account)] = token
+	}
+	opens := func(what string, status int) {
+		t.Helper()
+		for account, token := range old {
+			if w := as(s, http.MethodPost, "/mcp/workspace", token, "application/json", initialize); w.Code != status {
+				t.Errorf("%s, account %s: %d %s, want %d", what, account, w.Code, w.Body, status)
+			}
+		}
+	}
+	remove := func() int {
+		status, _ := s.Call(bob, http.MethodDelete, "/account", `{"confirmation":"`+entity.AccountDeletionPhrase+`"}`)
+		return status
+	}
+
+	if status := remove(); status < http.StatusBadRequest {
+		t.Fatalf("deleted though the add-on refused: %d", status)
+	}
+	opens("after a deletion rolled back", http.StatusOK)
+
+	mu.Lock()
+	refuse = nil
+	mu.Unlock()
+	if status := remove(); status >= http.StatusMultipleChoices {
+		t.Fatalf("not deleted: %d", status)
+	}
+	// At once, not at the next read of the numbers.
+	opens("after the deletion", http.StatusUnauthorized)
+	mu.Lock()
+	defer mu.Unlock()
+	if deletions != 2 {
+		t.Errorf("asked %d times", deletions)
+	}
+}
+
+// Nothing more goes to a connected machine of an account somebody just left,
+// until it is checked again, however little it says.
+func TestNothingIsSentToASilentMachineAfterSomebodyLeaves(t *testing.T) {
+	m := &team{}
+	s := m.start(t)
+	s.must(s.db.Create(&model.Machine{ID: machineID, UserID: alice, Name: "box", TokenHash: machine.HashSecret("old"), Enabled: true}).Error)
+	srv := httptest.NewServer(s)
+	t.Cleanup(srv.Close)
+	ws, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/api/v1/daemon/connect", http.Header{"Authorization": {"Bearer old"}})
+	s.must(err)
+	t.Cleanup(func() { ws.Close() })
+	registered, sent := make(chan struct{}), make(chan struct{}, 8)
+	ws.SetPongHandler(func(string) error { close(registered); return nil })
+	go func() {
+		for {
+			if _, _, err := ws.ReadMessage(); err != nil {
+				return
+			}
+			sent <- struct{}{}
+		}
+	}()
+	s.must(ws.WriteControl(websocket.PingMessage, nil, time.Now().Add(5*time.Second)))
+	select {
+	case <-registered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the server never registered the machine")
+	}
+	got := func(limit string) bool {
+		s.Call(alice, "PATCH", "/machines/"+b62(machineID), `{"maxSessions":`+limit+`}`)
+		select {
+		case <-sent:
+			return true
+		case <-time.After(time.Second):
+			return false
+		}
+	}
+	if !got("3") {
+		t.Fatal("a connected machine was not told of its limit")
+	}
+	s.must(m.host.MemberRemoved(t.Context(), alice, machineID))
+	if got("4") {
+		t.Error("a machine that waits to be confirmed was sent to")
+	}
+}
+
+// dialDaemon is an agentrqd's socket from an address: it says what it can do, and
+// keeps the token it is sent.
+func dialDaemon(t *testing.T, url, from, token string) (say func(wire.Op), sent func() string, code int) {
+	t.Helper()
+	dialer := websocket.Dialer{NetDial: (&net.Dialer{LocalAddr: &net.TCPAddr{IP: net.ParseIP(from)}}).Dial}
+	ws, res, err := dialer.Dial("ws"+strings.TrimPrefix(url, "http")+"/api/v1/daemon/connect", http.Header{"Authorization": {"Bearer " + token}})
+	if err != nil {
+		if res == nil {
+			t.Fatal(err)
+		}
+		return nil, nil, res.StatusCode
+	}
+	t.Cleanup(func() { ws.Close() })
+	var mu sync.Mutex
+	var renewed string
+	pong := make(chan struct{}, 1)
+	ws.SetPongHandler(func(string) error { pong <- struct{}{}; return nil })
+	go func() {
+		for {
+			_, b, err := ws.ReadMessage()
+			if err != nil {
+				return
+			}
+			f, err := wire.Decode(b)
+			if err != nil {
+				continue
+			}
+			c, err := wire.ParseControl(f)
+			var r wire.RenewToken
+			if err == nil && c.Op == wire.OpRenewToken && json.Unmarshal(c.Body, &r) == nil {
+				mu.Lock()
+				renewed = r.Token
+				mu.Unlock()
+			}
+		}
+	}()
+	// settled waits for the server to have read everything said so far.
+	settled := func() {
+		t.Helper()
+		if err := ws.WriteControl(websocket.PingMessage, nil, time.Now().Add(5*time.Second)); err != nil {
+			return
+		}
+		select {
+		case <-pong:
+		case <-time.After(5 * time.Second):
+		}
+	}
+	say = func(op wire.Op) {
+		t.Helper()
+		body, _ := json.Marshal(wire.Hello{Version: "9.9.9", Capabilities: []string{wire.CapabilityRenewToken}})
+		if op != wire.OpHello {
+			body = []byte("{}")
+		}
+		f, err := wire.ControlFrame(wire.Control{Op: op, Body: body})
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := f.Encode()
+		_ = ws.WriteMessage(websocket.BinaryMessage, raw)
+		settled()
+		// The answer is on its way once the pong is.
+		time.Sleep(100 * time.Millisecond)
+	}
+	settled()
+	say(wire.OpHello)
+	return say, func() string { mu.Lock(); defer mu.Unlock(); return renewed }, http.StatusSwitchingProtocols
+}
+
+// After the account's person confirms an address, one token goes out. A second
+// connection from there gets none, and the machine that was sent one gets in.
+func TestAConfirmationBringsOneToken(t *testing.T) {
+	m := &team{}
+	s := m.start(t)
+	s.must(s.db.Create(&model.Machine{ID: machineID, UserID: alice, Name: "box", TokenHash: machine.HashSecret("old"), Enabled: true}).Error)
+	srv := httptest.NewServer(s)
+	t.Cleanup(srv.Close)
+	say, sent, _ := dialDaemon(t, srv.URL, "127.0.0.1", "old")
+	s.must(m.host.MemberRemoved(t.Context(), alice, machineID))
+	say(wire.OpHeartbeat)
+	if sent() != "" {
+		t.Fatal("renewed unasked")
+	}
+	if code, body := s.Call(alice, "POST", "/machines/"+b62(machineID)+"/confirm", `{"connectedFrom":"127.0.0.1"}`); code != http.StatusNoContent {
+		t.Fatal(code, body)
+	}
+	say(wire.OpHeartbeat)
+	token := sent()
+	if token == "" {
+		t.Fatal("no token after the yes")
+	}
+	_, second, _ := dialDaemon(t, srv.URL, "127.0.0.1", "old")
+	if got := second(); got != "" {
+		t.Error("a second connection was sent a token")
+	}
+	if _, page := s.Call(alice, "GET", "/machines/"+b62(machineID), ""); !strings.Contains(page, `"needsConfirmation":true`) {
+		t.Error("the machine does not wait again:", page)
+	}
+	if _, _, code := dialDaemon(t, srv.URL, "127.0.0.1", token); code != http.StatusSwitchingProtocols {
+		t.Error("the machine that was sent a token is answered", code)
+	}
 }

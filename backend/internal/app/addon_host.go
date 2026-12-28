@@ -134,18 +134,25 @@ func (s *addOnServices) host(a addon.AddOn) (addon.Host, error) {
 	return addon.Host{
 		Config: s.cfg.ConfigSvc, DB: s.db, NextID: s.nextID,
 		ClosedAccountsChanged: func(ctx context.Context) error { return s.closed.Changed(ctx) },
-		MemberRemoved:         func(ctx context.Context, accountID int64) error { return s.numbers.Raise(ctx, accountID) },
-		Origin:                s.deployment.AppURL(),
-		Origins:               s.deployment.AppOrigins(),
-		Domain:                s.deployment.LicenseDomain(),
-		LicenseNames:          licenseNamesOf(s.cfg.LicenseSvc),
-		LicenseKey:            licenseKey(s.cfg.LicenseSvc),
-		LicenseEdition:        licenseEdition(s.cfg.LicenseSvc),
-		PersonID:              signedin.PersonID,
-		AccountID:             signedin.AccountID,
-		Identity:              signedInIdentity,
-		Authorize:             access.HostAuthorize(func() *authz.Checker { return s.authz }, func() access.Accounts { return s.workspaces }),
-		SignIn:                s.signIn(),
+		MemberRemoved: func(ctx context.Context, accountID int64, ask ...int64) error {
+			return s.numbers.Raise(ctx, accountID, ask...)
+		},
+		MemberRemovedIn: func(tx *gorm.DB, accountID int64, ask ...int64) error {
+			return s.numbers.RaiseIn(tx.Statement.Context, accountID, func(heardSince, calmSince time.Time) (int64, error) {
+				return base.RaiseAgentTokenNumberIn(tx, accountID, heardSince, calmSince, ask)
+			})
+		},
+		Origin:         s.deployment.AppURL(),
+		Origins:        s.deployment.AppOrigins(),
+		Domain:         s.deployment.LicenseDomain(),
+		LicenseNames:   licenseNamesOf(s.cfg.LicenseSvc),
+		LicenseKey:     licenseKey(s.cfg.LicenseSvc),
+		LicenseEdition: licenseEdition(s.cfg.LicenseSvc),
+		PersonID:       signedin.PersonID,
+		AccountID:      signedin.AccountID,
+		Identity:       signedInIdentity,
+		Authorize:      access.HostAuthorize(func() *authz.Checker { return s.authz }, func() access.Accounts { return s.workspaces }),
+		SignIn:         s.signIn(),
 		CanOpenWorkspace: func(ctx context.Context, userID string, workspaceID int64) error {
 			return workspaceOpener(s.workspaces)(ctx, userID, workspaceID)
 		},

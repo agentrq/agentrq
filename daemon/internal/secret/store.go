@@ -135,6 +135,11 @@ func (s *FileStore) Set(profileID, token string) error {
 		_ = tmp.Close()
 		return fmt.Errorf("secret: write temp: %w", err)
 	}
+	// On disk before it takes the old one's place, which may stop working then.
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("secret: sync temp: %w", err)
+	}
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("secret: close temp: %w", err)
 	}

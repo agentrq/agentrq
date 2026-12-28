@@ -291,8 +291,19 @@ type Host struct {
 	// account accountID, whether they left or were removed, after WorksOn says
 	// so. Every token of an agent launched for it so far is then refused, as
 	// they may have taken a copy, and the running ones are started again with
-	// new ones at their machine's next heartbeat.
-	MemberRemoved func(ctx context.Context, accountID int64) error
+	// new ones at their machine's next heartbeat. A machine connected just then
+	// gets a new token of its own by itself, unless it is in ask: that one,
+	// like every other, is let in no more until the account's person confirms
+	// it. A machine of another account named in ask is left alone. A code to add a
+	// machine that was not used yet adds none any more.
+	MemberRemoved func(ctx context.Context, accountID int64, ask ...int64) error
+	// MemberRemovedIn is MemberRemoved as part of tx, the write that ends the
+	// membership: nobody is taken out without it, and nothing is raised if it
+	// is rolled back. It takes no other connection. Use it from
+	// Hooks.AccountDeleting, for each account the deleted person worked on,
+	// never from AccountDeleted, which runs again. This server reads the number
+	// within seconds of the commit, and at once after an account's deletion.
+	MemberRemovedIn func(tx *gorm.DB, accountID int64, ask ...int64) error
 	// Seats are the accounts the server's license allows, and those taken.
 	Seats func(ctx context.Context) (Seats, error)
 	// Seal encrypts a secret the add-on stores and must read back, with the

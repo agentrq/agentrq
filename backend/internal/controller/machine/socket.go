@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/agentrq/agentrq/daemon/wire"
@@ -27,6 +28,13 @@ type Authenticator interface {
 	// token" must not confirm anything to whoever presented it. Any other
 	// error is a token that could not be checked.
 	AuthenticateMachine(ctx context.Context, token string) (Identity, error)
+	// Connect records where a daemon connects from, and says whether the
+	// connection is held until the account's person confirms the machine.
+	Connect(ctx context.Context, id Identity, instanceID string) (held bool, err error)
+	// Held asks that again of a connection that is open.
+	Held(ctx context.Context, id Identity) (bool, error)
+	// Contest records that one socket took a machine from another.
+	Contest(ctx context.Context, machineID int64) error
 	// Touch records a heartbeat and which instance holds the socket.
 	Touch(ctx context.Context, machineID int64, at time.Time, instanceID string) error
 	// Release clears the pairing, but only if this instance still holds it.
@@ -37,6 +45,10 @@ type Authenticator interface {
 type Identity struct {
 	MachineID int64
 	UserID    int64
+	// From is the address the daemon connects from.
+	From string
+	// TokenHash is of the token it came in with.
+	TokenHash string
 }
 
 // Errors from authenticating a socket.
@@ -99,7 +111,37 @@ type Session struct {
 	gone     func(machineID int64)
 
 	closeOnce sync.Once
+	tokenSent atomic.Bool
+	held      atomic.Bool
 }
+
+// Held is a connection nothing is sent to, and whose daemon is not listened to,
+// until the account's person confirms the machine.
+func (s *Session) Held() bool { return s.held.Load() }
+
+// Holds is Registry.Holds of this machine's account.
+func (s *Session) Holds() uint64 {
+	if s.registry == nil {
+		return 0
+	}
+	return s.registry.Holds(s.Identity.UserID)
+}
+
+// SetHeld records it, where senders look too. holds is what Holds answered
+// before it was asked.
+func (s *Session) SetHeld(held bool, holds uint64) {
+	s.held.Store(held)
+	if s.registry != nil {
+		s.registry.Hold(s.Identity.MachineID, s.conn, held, holds)
+	}
+}
+
+// TokenSent is a connection already sent a new token: it connects again with
+// that one, and another made meanwhile would end it.
+func (s *Session) TokenSent() bool { return s.tokenSent.Load() }
+
+// MarkTokenSent records that it was sent.
+func (s *Session) MarkTokenSent() { s.tokenSent.Store(true) }
 
 // NewSession registers a freshly authenticated daemon.
 //
@@ -108,11 +150,23 @@ type Session struct {
 func NewSession(ctx context.Context, r *Registry, auth Authenticator, id Identity, c Conn) (*Session, error) {
 	s := &Session{Identity: id, conn: c, registry: r, auth: auth}
 
-	if displaced := r.Add(id.MachineID, c); displaced != nil {
+	// Asked before it is registered: a held connection is never one to send to.
+	holds := r.Holds(id.UserID)
+	held, err := auth.Connect(ctx, id, r.InstanceID())
+	if err != nil {
+		return nil, fmt.Errorf("machine: record connection: %w", err)
+	}
+	s.held.Store(held)
+
+	if displaced := r.add(id.MachineID, id.UserID, c, held, holds); displaced != nil {
 		// The daemon reconnected while we still held a socket we thought was
 		// live. The old one is almost always a dead TCP connection nobody has
 		// noticed; closing it here is what stops it lingering.
 		_ = displaced.Close()
+		if err := auth.Contest(ctx, id.MachineID); err != nil {
+			r.Remove(id.MachineID, c)
+			return nil, fmt.Errorf("machine: record connection: %w", err)
+		}
 	}
 
 	if err := auth.Touch(ctx, id.MachineID, time.Now(), r.InstanceID()); err != nil {
@@ -124,9 +178,21 @@ func NewSession(ctx context.Context, r *Registry, auth Authenticator, id Identit
 	return s, nil
 }
 
-// Heartbeat records that the daemon is still there.
+// Heartbeat records that the daemon is still there, and asks again whether it
+// is one to send to: a client says nothing but its pongs if it likes.
 func (s *Session) Heartbeat(ctx context.Context) error {
-	return s.auth.Touch(ctx, s.Identity.MachineID, time.Now(), s.registry.InstanceID())
+	holds := s.Holds()
+	held, heldErr := s.auth.Held(ctx, s.Identity)
+	if errors.Is(heldErr, ErrUnknownToken) {
+		// Its token was renewed on another connection: this one ends, and is
+		// not recorded as there.
+		s.SetHeld(true, holds)
+		return errors.Join(heldErr, s.conn.Close())
+	}
+	if heldErr == nil {
+		s.SetHeld(held, holds)
+	}
+	return errors.Join(heldErr, s.auth.Touch(ctx, s.Identity.MachineID, time.Now(), s.registry.InstanceID()))
 }
 
 // Send writes a frame to this daemon.

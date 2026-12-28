@@ -154,6 +154,25 @@ export function useMachineDetail(deps = {}) {
     }
   }
 
+  /** Let a held machine in again, then read it as it is now. */
+  async function confirm() {
+    busy.value = true
+    error.value = ''
+    try {
+      await api.confirmMachine(machineId, machine.value.connectedFrom)
+      machine.value = (await api.getMachine(machineId)).machine
+      return true
+    } catch (e) {
+      error.value = e?.message || 'Failed to confirm this machine'
+      // Read again: refused often because it connects from elsewhere by now.
+      const now = await api.getMachine(machineId).catch(() => null)
+      machine.value = now?.machine ?? machine.value
+      return false
+    } finally {
+      busy.value = false
+    }
+  }
+
   async function remove() {
     busy.value = true
     error.value = ''
@@ -268,6 +287,7 @@ export function useMachineDetail(deps = {}) {
     rename,
     setEnabled,
     setMaxSessions,
+    confirm,
     remove,
     stop,
     updating,

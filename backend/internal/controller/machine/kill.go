@@ -54,10 +54,11 @@ func KillSession(r *Registry, machineID int64, sessionID string) error {
 	if r == nil {
 		return ErrNoConnections
 	}
-	if _, err := r.Get(machineID); err != nil {
+	err := r.sendStop(machineID, killFrame(monoflake.IDFromBase62(sessionID).Int64()))
+	if errors.Is(err, ErrNotConnected) {
 		return err
 	}
-	if err := r.Send(machineID, killFrame(monoflake.IDFromBase62(sessionID).Int64())); err != nil {
+	if err != nil {
 		zlog.Error().Err(err).Str("session", sessionID).Msg("[session] could not reach the machine")
 		return ErrUnreachable
 	}
@@ -102,7 +103,7 @@ func Stop(ctx context.Context, r *Registry, machineID int64, sessionID string) e
 	}
 	ctx, cancel := context.WithTimeout(ctx, stopTimeout)
 	defer cancel()
-	reply, err := r.Ask(ctx, machineID, killControl(monoflake.IDFromBase62(sessionID).Int64()), stopTimeout)
+	reply, err := r.ask(ctx, machineID, killControl(monoflake.IDFromBase62(sessionID).Int64()), stopTimeout, r.sendStop)
 	switch {
 	case errors.Is(err, ErrRequestTimeout), errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
 		return ErrStopUnanswered

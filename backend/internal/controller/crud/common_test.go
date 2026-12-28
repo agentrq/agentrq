@@ -5,6 +5,7 @@
 package crud
 
 import (
+	"context"
 	"testing"
 
 	"github.com/agentrq/agentrq/backend/internal/data/model"
@@ -25,6 +26,10 @@ type testEnv struct {
 	storage    *mock_storage.MockService
 	image      *mock_image.MockService
 	pubsub     *mock_pubsub.MockService
+	// number and numberErr are the account's number, as the repository
+	// answers it.
+	number    int64
+	numberErr error
 }
 
 func newTestController(t *testing.T) *testEnv {
@@ -47,7 +52,7 @@ func newTestController(t *testing.T) *testEnv {
 		PubSub:     psSvc,
 	})
 
-	return &testEnv{
+	env := &testEnv{
 		controller: c,
 		repo:       repo,
 		idgen:      idgen,
@@ -55,6 +60,9 @@ func newTestController(t *testing.T) *testEnv {
 		image:      img,
 		pubsub:     psSvc,
 	}
+	repo.EXPECT().AgentTokenNumber(gomock.Any(), gomock.Any()).
+		DoAndReturn(func(context.Context, int64) (int64, error) { return env.number, env.numberErr }).AnyTimes()
+	return env
 }
 
 const (

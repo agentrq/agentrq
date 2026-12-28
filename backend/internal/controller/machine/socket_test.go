@@ -21,6 +21,30 @@ type fakeAuth struct {
 	released   []release
 	touchErr   error
 	releaseErr error
+
+	held                   bool
+	heldErr                error
+	connectErr, contestErr error
+	contested              []int64
+}
+
+func (a *fakeAuth) Connect(_ context.Context, _ Identity, _ string) (bool, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.held, a.connectErr
+}
+
+func (a *fakeAuth) Held(context.Context, Identity) (bool, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.held, a.heldErr
+}
+
+func (a *fakeAuth) Contest(_ context.Context, id int64) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.contested = append(a.contested, id)
+	return a.contestErr
 }
 
 type touch struct {
@@ -292,5 +316,93 @@ func TestSessionHasCapability(t *testing.T) {
 	}
 	if (&Session{}).HasCapability(wire.CapabilityProfileSessions) {
 		t.Error("a session with no registry has a capability")
+	}
+}
+
+// A held connection is never one to send to, from the moment it is there, and
+// one that takes a machine from another is recorded.
+func TestAHeldConnectionIsNotSentTo(t *testing.T) {
+	r := NewRegistry("pod-a")
+	auth := &fakeAuth{held: true}
+	id := Identity{MachineID: 7, UserID: 5}
+	s, err := NewSession(t.Context(), r, auth, id, &fakeConn{})
+	if err != nil || !s.Held() {
+		t.Fatal(err)
+	}
+	if _, err := r.Get(7); !errors.Is(err, ErrNotConnected) {
+		t.Errorf("sent to: %v", err)
+	}
+	if _, _, err := r.Holding(7, "x"); !errors.Is(err, ErrNotConnected) {
+		t.Errorf("held for a launch: %v", err)
+	}
+	if len(auth.contested) != 0 {
+		t.Errorf("contested with nobody: %v", auth.contested)
+	}
+	s.SetHeld(false, s.Holds())
+	if _, err := r.Get(7); err != nil {
+		t.Errorf("confirmed, and still not sent to: %v", err)
+	}
+
+	auth.held = false
+	second, err := NewSession(t.Context(), r, auth, id, &fakeConn{})
+	if err != nil || len(auth.contested) != 1 {
+		t.Fatalf("%v, contested %v", err, auth.contested)
+	}
+	// The one it took the machine from has no say in it any more.
+	s.SetHeld(true, s.Holds())
+	if _, err := r.Get(7); err != nil {
+		t.Errorf("held by the connection before: %v", err)
+	}
+	_ = second
+
+	down := errors.New("down")
+	auth.contestErr = down
+	if _, err := NewSession(t.Context(), r, auth, id, &fakeConn{}); !errors.Is(err, down) {
+		t.Errorf("served though unrecorded: %v", err)
+	}
+	auth.contestErr, auth.connectErr = nil, down
+	if _, err := NewSession(t.Context(), r, auth, id, &fakeConn{}); !errors.Is(err, down) {
+		t.Errorf("served though unrecorded: %v", err)
+	}
+}
+
+// A client that says nothing is held from its next pong, and a question that
+// cannot be answered changes nothing.
+func TestAPongAsksAgainWhetherToSend(t *testing.T) {
+	r, auth := NewRegistry("pod-a"), &fakeAuth{}
+	s, err := NewSession(t.Context(), r, auth, Identity{MachineID: 9}, &fakeConn{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	down := errors.New("down")
+	for _, tc := range []struct {
+		held bool
+		err  error
+		want bool
+	}{{true, nil, true}, {false, down, true}, {false, nil, false}} {
+		auth.mu.Lock()
+		auth.held, auth.heldErr = tc.held, tc.err
+		auth.mu.Unlock()
+		if err := s.Heartbeat(t.Context()); !errors.Is(err, tc.err) {
+			t.Errorf("heartbeat: %v", err)
+		}
+		if _, err := r.Get(9); s.Held() != tc.want || errors.Is(err, ErrNotConnected) != tc.want {
+			t.Errorf("%+v: held %v, sending %v", tc, s.Held(), err)
+		}
+	}
+}
+
+// A stale socket ends, and its pong records no machine as there.
+func TestAStaleSocketIsClosed(t *testing.T) {
+	r, auth, c := NewRegistry("pod-a"), &fakeAuth{}, &fakeConn{}
+	s, err := NewSession(t.Context(), r, auth, Identity{MachineID: 9}, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth.mu.Lock()
+	auth.heldErr, auth.touched = ErrUnknownToken, nil
+	auth.mu.Unlock()
+	if err := s.Heartbeat(t.Context()); !errors.Is(err, ErrUnknownToken) || !s.Held() || !c.closed || len(auth.touched) != 0 {
+		t.Errorf("%v, held %v, closed %v, touched %v", err, s.Held(), c.closed, auth.touched)
 	}
 }

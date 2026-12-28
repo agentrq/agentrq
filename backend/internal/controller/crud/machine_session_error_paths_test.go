@@ -44,6 +44,14 @@ func TestEnrolMachine_PassesOnWriteFailures(t *testing.T) {
 		_, err := env.controller.EnrolMachine(t.Context(), entity.EnrolMachineRequest{Code: "ABCD-2345"})
 		wantErrIs(t, "EnrolMachine", err, errDBDown)
 	})
+	t.Run("the account's number", func(t *testing.T) {
+		env := newTestController(t)
+		env.numberErr = errDBDown
+		stored := codeFor(t, "ABCD-2345", uid, time.Now().Add(time.Minute), nil)
+		env.repo.EXPECT().GetEnrolmentCode(gomock.Any(), gomock.Any()).Return(stored, nil)
+		_, err := env.controller.EnrolMachine(t.Context(), entity.EnrolMachineRequest{Code: "ABCD-2345"})
+		wantErrIs(t, "EnrolMachine", err, errDBDown)
+	})
 }
 
 func TestListMachines_PassesOnAFailure(t *testing.T) {

@@ -7,6 +7,7 @@ package machine
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"sync"
 	"time"
@@ -154,6 +155,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		// Upgrade has already written its own response.
 		return
+	}
+
+	// The peer's address, or what a trusted proxy said it is (clientip).
+	if id.From, _, err = net.SplitHostPort(r.RemoteAddr); err != nil {
+		id.From = r.RemoteAddr
 	}
 
 	conn := &wsConn{ws: ws}

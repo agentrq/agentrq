@@ -449,6 +449,7 @@ var plainColumns = map[string]string{
 	"hook_delivery_keys.dedup_key":      "an id a request carries, or a hash of it",
 	"hook_registrations.token_hash":     "a bcrypt hash",
 	"machines.token_hash":               "a bcrypt hash",
+	"machines.next_token_hash":          "a bcrypt hash",
 	"messages.client_key":               "a random id the page gives a message, not a secret",
 	"sessions.token_key":                "a fingerprint, made again at the next start",
 	"telemetry_aggregations.period_key": "a date",
