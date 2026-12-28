@@ -8,8 +8,8 @@
  * An agent with a task that has shown no sign of life for some minutes, and
  * what a person can do about it. Nothing is done by itself.
  *
- * Kept mounted by its page and shown by `since`: a Start again counts down
- * here while the old agent ends, and one unmounted would start nothing.
+ * Kept mounted by its page and shown by `since`: a Start again says here that
+ * it is under way, though the old agent's silence has been taken back.
  */
 import { computed, onUnmounted, ref, watch } from 'vue'
 import * as api from '../api'
@@ -29,10 +29,9 @@ const props = defineProps({
 })
 
 const { notifySuccess, notifyError } = useToasts()
-// Confirmed, it goes through though the page is left: the old agent is
-// stopped by then.
+// Confirmed, the person is told how it went though the page is left.
 const restarter = useSessionRestart({ leaveEnds: false })
-const { countdown, session: restarting } = restarter
+const { session: restarting } = restarter
 
 // This workspace's: the view stays when another one is opened.
 const here = computed(() => (restarting.value?.workspaceId === props.workspaceId ? restarting.value : null))
@@ -114,7 +113,7 @@ function confirmAction() {
        class="shrink-0 flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-2 border-b border-yellow-200 dark:border-yellow-900 bg-yellow-50 dark:bg-yellow-950/30 text-[11px] font-medium text-yellow-700 dark:text-yellow-400">
     <span class="flex items-center gap-2 min-w-0">
       <span class="w-1.5 h-1.5 shrink-0 rounded-full bg-yellow-500" aria-hidden="true"></span>
-      <span v-if="here" data-testid="no-answer-text">{{ restartLabel(here, countdown) }}</span>
+      <span v-if="here" data-testid="no-answer-text">{{ restartLabel(here) }}</span>
       <span v-else data-testid="no-answer-text">No answer for {{ minutes }} minutes</span>
     </span>
     <span v-if="!here" class="flex flex-wrap items-center gap-2">

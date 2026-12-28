@@ -164,7 +164,11 @@ func (l *Launcher) SignIn(ctx context.Context, rq SignInRequest) (*entity.Create
 		Cols:            rq.Cols,
 		Rows:            rq.Rows,
 	}
-	if err := l.sendStart(machineID, start); err != nil {
+	conn, err := l.Machines.Get(machineID)
+	if err == nil {
+		err = sendStart(conn, start)
+	}
+	if err != nil {
 		l.markSessionFailed(machineID, session.Session.ID, err.Error())
 		zlog.Error().Err(err).Interface("start", start.Redacted()).Msg("[launch] could not reach the machine to sign in")
 		return nil, entity.NewLaunchError(entity.ErrLaunchUnreachable, "could not reach that machine")
