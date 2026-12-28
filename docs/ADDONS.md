@@ -286,7 +286,9 @@ func init() {
   `AccountDeleted` follows in the background, once everything core keeps on
   the account is gone, and runs again for a week after and then monthly, for
   what was written meanwhile. Delete every row the add-on has on the account
-  there: the person was told that only an anonymous record stays.
+  there: the person was told that only an anonymous record stays. What an
+  add-on has to keep, its web add-on says in one sentence, `keptAtDeletion`,
+  shown before the deletion is confirmed.
   `AccountEmptied` follows `Host.EmptyAccount`, inside its change: delete
   what the add-on keeps that the account owns, and keep who the person is
   and what they belong to. `AccountDeleted` does not run then, so an add-on

@@ -110,9 +110,7 @@
     <DeleteModal :show="confirmingDelete" title="Delete your account?" :confirm-text="DELETE_ACCOUNT_PHRASE" confirm-label="Delete my account"
                  @close="confirmingDelete = false" @confirm="removeAccount">
       <p>Your workspaces, tasks, messages, files, memories, skills, Pano docs, machines and connections are deleted for good. Agents on your machines that are online stop, and you are signed out everywhere.</p>
-      <p data-test="delete-account-kept">
-        Your name, email address and picture are erased too. Only an anonymous record that an account was deleted stays.
-      </p>
+      <p data-test="delete-account-kept">{{ keptText }}</p>
     </DeleteModal>
   </div>
 </template>
@@ -120,7 +118,7 @@
 <script setup>
 import { computed, inject, onMounted, ref, shallowRef } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { accountSettingsTabs, onAddOns } from '../addons';
+import { accountSettingsTabs, keptAtDeletion, onAddOns } from '../addons';
 import { deleteAccount, exportAccountData, fetchUser, getGitHubConnection, getGitLabConnection } from '../api';
 import DeleteModal from '../components/DeleteModal.vue';
 import GitHubConnection from '../components/GitHubConnection.vue';
@@ -170,7 +168,15 @@ const { notifyError, notifySuccess } = useToasts();
 const connectionsOffered = ref(null);
 // null until the server says which add-ons are on.
 const addOnTabs = shallowRef(null);
-onAddOns().then((on) => { addOnTabs.value = accountSettingsTabs(on); });
+const addOnsKeep = ref('');
+onAddOns().then((on) => {
+  addOnTabs.value = accountSettingsTabs(on);
+  addOnsKeep.value = keptAtDeletion(on);
+});
+// The record is not the only thing that stays where an add-on keeps something.
+const keptText = computed(() => 'Your name, email address and picture are erased too. '
+  + (addOnsKeep.value ? `An anonymous record that an account was deleted stays. ${addOnsKeep.value}`
+    : 'Only an anonymous record that an account was deleted stays.'));
 const TABS = computed(() => [
   // A closed account has no presets to read.
   ...withAddOnTabs(BUILT_IN_TABS, addOnTabs.value ?? []).filter((t) => (t.id !== 'connections' || connectionsOffered.value)

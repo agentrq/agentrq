@@ -98,4 +98,26 @@ describe('an add-on\'s account settings tab', () => {
     await settle()
     expect([page.picked(), page.drawn()]).toEqual([['Notes'], ['Notes']])
   })
+
+  it('says what the add-ons that are on keep when the account is deleted, and then no "only"', async () => {
+    const said = async () => {
+      const page = await mount('danger')
+      page.el.querySelector('[data-test=delete-account]').click()
+      await settle()
+      const text = document.querySelector('[data-test=delete-account-kept]').textContent.trim()
+      app.unmount()
+      document.body.innerHTML = ''
+      return text
+    }
+    const erased = 'Your name, email address and picture are erased too. '
+    setRegisteredAddOns([
+      { name: 'notes', keptAtDeletion: 'What you sent is kept for a year.' },
+      { name: 'pins', keptAtDeletion: 'Pins are kept for a day.' },
+      { name: 'off', keptAtDeletion: 'Nothing of this one.' },
+    ])
+    expect(await said()).toBe(`${erased}An anonymous record that an account was deleted stays. What you sent is kept for a year. Pins are kept for a day.`)
+    fetchUser.mockResolvedValue({ id: 'u1', addons: [] })
+    expect(await said()).toBe(`${erased}Only an anonymous record that an account was deleted stays.`)
+    await mount()
+  })
 })
