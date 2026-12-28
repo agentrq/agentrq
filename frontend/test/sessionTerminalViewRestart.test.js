@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 /**
- * Restarting a session from its terminal: Restart beside Stop, both icons, a countdown
- * that stays on screen after the old session has ended, and the new
+ * Restarting a session from its terminal: Restart beside Stop, both icons, what it says
+ * staying on screen after the old session has ended, and the new
  * terminal it ends at. The restart itself is tested in sessionRestart.test.js.
  */
 
@@ -26,20 +26,17 @@ vi.mock('../src/useEventBus', () => ({
 // xterm needs a real canvas; nothing here is about the terminal itself.
 vi.mock('../src/components/SessionTerminal.vue', () => ({ default: { render: () => h('div') } }))
 
-let step
-vi.mock('../src/composables/useSessionRestart', async (importOriginal) => {
-  const real = await importOriginal()
-  return { ...real, useSessionRestart: () => real.useSessionRestart({ wait: () => step() }) }
-})
 
 let session
 const getSession = vi.fn(() => Promise.resolve({ session }))
 const killSession = vi.fn()
 const launchAgent = vi.fn()
+const restartSession = vi.fn()
 vi.mock('../src/api', () => ({
   getSession: (...a) => getSession(...a),
   killSession: (...a) => killSession(...a),
   launchAgent: (...a) => launchAgent(...a),
+  restartSession: (...a) => restartSession(...a),
   recordTelemetry: vi.fn(),
   TELEMETRY_UI_SESSION_RESTART: 'ui_session_restart',
   API_BASE_URL: '/api/v1',
@@ -79,8 +76,8 @@ beforeEach(() => {
   session = { id: 'sess-1', machineId: 'm1', kind: 'claude-code', status: 'running', workspaceId: 'ws1', workspaceName: 'Billing' }
   push.mockReset()
   killSession.mockReset().mockResolvedValue(true)
-  launchAgent.mockReset().mockResolvedValue({ session: { id: 'sess-2' } })
-  step = () => Promise.resolve()
+  launchAgent.mockReset()
+  restartSession.mockReset().mockResolvedValue({ session: { id: 'sess-2' } })
   getSession.mockReset().mockImplementation(() => Promise.resolve({ session }))
 })
 afterEach(() => {
@@ -90,56 +87,52 @@ afterEach(() => {
 })
 
 describe('SessionTerminalView: restarting the session', () => {
-  it('stops it, starts it again, and opens the new terminal', async () => {
+  it('has the server restart it, and opens the new terminal', async () => {
     await mount()
     expect(iconButton(STOP)).toBeTruthy()
     await restartConfirmed()
     await settle()
 
-    expect(killSession).toHaveBeenCalledWith('sess-1')
-    expect(launchAgent).toHaveBeenCalledWith('ws1', expect.objectContaining({ machineId: 'm1', kind: 'claude-code' }))
+    expect(restartSession).toHaveBeenCalledWith('sess-1', expect.objectContaining({ cols: expect.any(Number) }))
+    expect(killSession).not.toHaveBeenCalled()
     expect(push).toHaveBeenCalledWith('/sessions/sess-2')
   })
 
-  it('keeps counting down after the old session has ended, and hides Stop meanwhile', async () => {
-    let next
-    step = () => new Promise((resolve) => (next = resolve))
+  it('keeps saying so after the old session has ended, and hides Stop meanwhile', async () => {
+    restartSession.mockImplementation(() => new Promise(() => {}))
     await mount()
     await restartConfirmed()
     await settle()
-    expect(iconButton(RESTART).textContent.trim()).toBe('Restarting in 10')
+    expect(iconButton(RESTART).textContent.trim()).toBe('Restarting…')
     expect(iconButton(RESTART).disabled).toBe(true)
     expect(iconButton(STOP)).toBeFalsy()
 
     streamHandler({ type: 'session.updated', payload: { id: 'sess-1', status: 'killed' } })
     await settle()
-    next()
-    await settle()
-    expect(iconButton(RESTART).textContent.trim()).toBe('Restarting in 9')
+    expect(iconButton(RESTART).textContent.trim()).toBe('Restarting…')
   })
 
-  it('says why when the start is refused', async () => {
-    launchAgent.mockRejectedValue(new Error('this workspace already has an agent'))
+  it('says why when the restart is refused', async () => {
+    restartSession.mockRejectedValue(new Error('that machine is not connected'))
     await mount()
     await restartConfirmed()
     await settle()
 
     expect(push).not.toHaveBeenCalled()
-    expect(useToasts().toasts.value.at(-1)?.message).toBe('this workspace already has an agent')
+    expect(useToasts().toasts.value.at(-1)?.message).toBe('that machine is not connected')
   })
 
-  it('starts nothing, and says nothing, once the page is left mid-countdown', async () => {
-    let next
-    step = () => new Promise((resolve) => (next = resolve))
+  it('goes nowhere, and says nothing, once the page is left meanwhile', async () => {
+    let answer
+    restartSession.mockImplementation(() => new Promise((resolve) => (answer = resolve)))
     await mount()
     await restartConfirmed()
     await settle()
     const toasts = useToasts().toasts.value.length
     app.unmount()
     app = null
-    next()
+    answer({ session: { id: 'sess-2' } })
     await settle()
-    expect(launchAgent).not.toHaveBeenCalled()
     expect(push).not.toHaveBeenCalled()
     expect(useToasts().toasts.value.length).toBe(toasts)
   })
@@ -167,13 +160,13 @@ describe('SessionTerminalView: Restart and Stop ask first (#1832)', () => {
     expect(dialogText()).toContain('Restart this session')
     // The row's arrow, not DeleteModal's bin: this is no delete.
     expect(document.body.querySelector('[role="dialog"] polyline')).not.toBe(null)
-    expect(dialogText()).toContain('Billing stops now and starts again in 10 seconds')
-    expect(killSession).not.toHaveBeenCalled()
+    expect(dialogText()).toContain('Billing stops now and starts again as a new session')
+    expect(restartSession).not.toHaveBeenCalled()
 
     button('Cancel').click()
     await settle()
+    expect(restartSession).not.toHaveBeenCalled()
     expect(killSession).not.toHaveBeenCalled()
-    expect(launchAgent).not.toHaveBeenCalled()
   })
 
   it('stops the session only after the confirm', async () => {
@@ -218,12 +211,12 @@ describe('SessionTerminalView: Restart and Stop are icons', () => {
     expect(stop.classList.contains('text-red-600')).toBe(true)
   })
 
-  it('names the countdown in its tooltip while a restart is on its way', async () => {
-    step = () => new Promise(() => {})
+  it('says so in its tooltip while a restart is on its way', async () => {
+    restartSession.mockImplementation(() => new Promise(() => {}))
     await mount()
     await restartConfirmed()
     await settle()
-    expect(iconButton(RESTART).title).toBe('Restarting in 10')
+    expect(iconButton(RESTART).title).toBe('Restarting…')
   })
 })
 

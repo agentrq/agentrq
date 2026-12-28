@@ -30,6 +30,8 @@ var (
 // fakeCrud answers what a launch or a stop reads, and keeps what it writes.
 type fakeCrud struct {
 	stopAsked    []string
+	numbered     bool // each session saved gets its own ID
+	onStopAsked  func(sessionID string)
 	forgotten    []string // workspace/agent, in order
 	claims       []string // the holders that asked for a session
 	notHeld      bool
@@ -64,6 +66,38 @@ type fakeCrud struct {
 
 	liveAgents int
 	runningErr error
+
+	// read answers GetSession; marked are the sessions a restart marked, by
+	// holder, and abandoned those whose mark it took off.
+	read      func(id string) (entity.SessionView, error)
+	marked    map[string]string
+	abandoned []string
+	refuse    func(sessionID string) (bool, error)
+}
+
+func (f *fakeCrud) GetSession(_ context.Context, req entity.GetSessionRequest) (*entity.GetSessionResponse, error) {
+	s, err := f.read(req.SessionID)
+	if err != nil {
+		return nil, err
+	}
+	return &entity.GetSessionResponse{Session: s}, nil
+}
+
+func (f *fakeCrud) MarkSessionRestarting(_ context.Context, _, sessionID, holder string, _ bool, hold time.Duration) (bool, error) {
+	if f.refuse != nil {
+		if ok, err := f.refuse(sessionID); !ok || err != nil {
+			return ok, err
+		}
+	}
+	if f.marked == nil {
+		f.marked = map[string]string{}
+	}
+	f.marked[sessionID] = holder
+	return holder != "" && hold > 0, nil
+}
+
+func (f *fakeCrud) AbandonRestart(_ context.Context, sessionID, _ string) {
+	f.abandoned = append(f.abandoned, sessionID)
 }
 
 func (f *fakeCrud) CountRunningAgents(context.Context, string) (int, error) {
@@ -130,7 +164,11 @@ func (f *fakeCrud) CreateSession(_ context.Context, req entity.CreateSessionRequ
 		return nil, f.createErr
 	}
 	f.created = append(f.created, req)
-	return &entity.CreateSessionResponse{Session: entity.SessionView{ID: session9, Kind: req.Kind, MachineID: req.MachineID}}, nil
+	id := session9
+	if f.numbered {
+		id = monoflake.ID(1000 + len(f.created)).String()
+	}
+	return &entity.CreateSessionResponse{Session: entity.SessionView{ID: id, Kind: req.Kind, MachineID: req.MachineID}}, nil
 }
 
 func (f *fakeCrud) UpdateSessionState(_ context.Context, req entity.UpdateSessionStateRequest) error {
@@ -145,6 +183,9 @@ func (f *fakeCrud) RecordTelemetry(_ context.Context, rq entity.RecordTelemetryR
 
 func (f *fakeCrud) RecordStopAsked(_ context.Context, _, sessionID string) {
 	f.stopAsked = append(f.stopAsked, sessionID)
+	if f.onStopAsked != nil {
+		f.onStopAsked(sessionID)
+	}
 }
 
 func (f *fakeCrud) ClaimRestart(_ context.Context, _, holder string, hold time.Duration) (bool, error) {
@@ -254,6 +295,9 @@ func launcher(caps ...string) (*Launcher, *fakeCrud, *conn) {
 		machine:   entity.MachineView{ID: machine5, Enabled: true, Version: wire.MinForkVersion},
 	}
 	c := &conn{}
+	crud.read = func(id string) (entity.SessionView, error) {
+		return entity.SessionView{ID: id, Status: machinectrl.SessionStarting}, nil
+	}
 	reg := machinectrl.NewRegistry("test-instance")
 	reg.Add(5, c)
 	reg.SetCapabilities(5, c, caps)
@@ -757,6 +801,28 @@ func TestStop_AnAnswerNobodyCanReadIsNotAStop(t *testing.T) {
 	// The kill was sent: it is counted as one.
 	if len(crud.killed) != 1 {
 		t.Errorf("counted %+v", crud.killed)
+	}
+}
+
+// A restart can put a new session in the place of one already listed, before
+// that one is asked to stop: the new one is stopped too.
+func TestStop_StopsWhatReplacedASessionMeanwhile(t *testing.T) {
+	l, crud, c := launcher()
+	old := entity.SessionView{ID: session9, MachineID: machine5, WorkspaceID: workspace1, Kind: "claude-code", Status: "running"}
+	next := old
+	next.ID = monoflake.ID(10).String()
+	crud.active = &old
+	crud.onStopAsked = func(id string) {
+		if id == old.ID {
+			crud.active = &next
+		}
+	}
+	got, err := l.Stop(t.Context(), StopRequest{UserID: "user-1", WorkspaceID: workspace1})
+	if err != nil || got.ID != old.ID {
+		t.Fatalf("stopped %+v, %v", got, err)
+	}
+	if !slices.Equal(crud.stopAsked, []string{old.ID, next.ID}) || len(c.sent) != 2 {
+		t.Errorf("asked to stop %v, sent %v", crud.stopAsked, ops(c))
 	}
 }
 

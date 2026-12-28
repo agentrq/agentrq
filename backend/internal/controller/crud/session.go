@@ -30,6 +30,8 @@ type SessionController interface {
 	StaleSession(ctx context.Context, req entity.StaleSessionRequest) (*entity.SessionView, error)
 	RecordStopAsked(ctx context.Context, userID, sessionID string)
 	KeepStopped(ctx context.Context, userID string, s entity.SessionView)
+	MarkSessionRestarting(ctx context.Context, userID, sessionID, holder string, stopAsked bool, hold time.Duration) (bool, error)
+	AbandonRestart(ctx context.Context, sessionID, holder string)
 	StartedAgain(ctx context.Context, sessionID string) error
 	ClaimRestart(ctx context.Context, sessionID, holder string, hold time.Duration) (bool, error)
 	ReleaseRestart(ctx context.Context, sessionID, holder string)
@@ -69,6 +71,8 @@ func toSessionView(s model.Session) entity.SessionView {
 		Autocompact:     s.Autocompact,
 		Mode:            s.Mode,
 		AllowUnverified: s.AllowUnverified,
+		StopAsked:       s.StopAsked,
+		Restarting:      restarting(s),
 	}
 	if s.WorkspaceID != 0 {
 		v.WorkspaceID = monoflake.ID(s.WorkspaceID).String()
@@ -110,7 +114,7 @@ func (c *controller) CreateSession(ctx context.Context, req entity.CreateSession
 		AllowUnverified: req.AllowUnverified,
 		TokenKey:        req.TokenKey,
 	}
-	created, err := c.repository.CreateSession(ctx, m, req.Restart)
+	created, err := c.saveSession(ctx, m, req)
 	if err != nil {
 		return nil, err
 	}
@@ -132,6 +136,39 @@ func (c *controller) CreateSession(ctx context.Context, req entity.CreateSession
 		})
 	}
 	return &entity.CreateSessionResponse{Session: toSessionView(created)}, nil
+}
+
+// saveSession writes the row of a session about to be started: a new one, or
+// one in the place of the session it replaces.
+func (c *controller) saveSession(ctx context.Context, m model.Session, req entity.CreateSessionRequest) (model.Session, error) {
+	if req.Replaces == "" {
+		return c.repository.CreateSession(ctx, m, req.Restart)
+	}
+	created, replaced, err := c.repository.ReplaceSession(ctx, monoflake.IDFromBase62(req.Replaces).Int64(), req.ReplacesHolder, m)
+	if err == nil && !replaced {
+		err = entity.NewLaunchError(entity.ErrLaunchBusy, entity.NotRestartable)
+	}
+	return created, err
+}
+
+// MarkSessionRestarting marks a session as being restarted, for hold at most,
+// and says whether it did: not where another restart of it is under way.
+func (c *controller) MarkSessionRestarting(ctx context.Context, userID, sessionID, holder string, stopAsked bool, hold time.Duration) (bool, error) {
+	now := time.Now().UTC()
+	return c.repository.MarkSessionRestarting(ctx, monoflake.IDFromBase62(sessionID).Int64(), monoflake.IDFromBase62(userID).Int64(), holder, stopAsked, now, now.Add(hold))
+}
+
+// AbandonRestart takes the mark off a session that was not restarted. Best
+// effort: the mark runs out by itself.
+func (c *controller) AbandonRestart(ctx context.Context, sessionID, holder string) {
+	if err := c.repository.AbandonSessionRestart(ctx, monoflake.IDFromBase62(sessionID).Int64(), holder); err != nil {
+		zlog.Warn().Err(err).Str("session", sessionID).Msg("[session] could not give up restarting it")
+	}
+}
+
+// restarting reports whether s is marked as being restarted.
+func restarting(s model.Session) bool {
+	return s.RestartAt == nil && s.RestartUntil != nil && s.RestartUntil.After(time.Now())
 }
 
 // UpdateSessionState records what the daemon reported.
@@ -168,7 +205,8 @@ func (c *controller) UpdateSessionState(ctx context.Context, req entity.UpdateSe
 				if s.QuietSince != nil && s.MachineID == req.MachineID && machinerules.SessionTerminal(req.Status) {
 					quiet = s.WorkspaceID
 				}
-				if s.RestartAt == nil {
+				// Nor one held for a restart, which has been counted.
+				if s.RestartAt == nil && s.EndedAt == nil {
 					counted = &s
 				}
 			}
@@ -432,8 +470,9 @@ func (c *controller) ReconcileSessions(ctx context.Context, req entity.Reconcile
 			}
 			continue
 		}
-		// One never known to have run is left to end as any other.
-		if s.StopAsked || (s.Status != machinerules.SessionRunning && s.RestartAt == nil) {
+		// One never known to have run is left to end as any other, and one
+		// being restarted to that restart.
+		if s.StopAsked || restarting(s) || (s.Status != machinerules.SessionRunning && s.RestartAt == nil) {
 			continue
 		}
 		if s.RestartAt == nil {
@@ -519,7 +558,7 @@ func (c *controller) StaleSession(ctx context.Context, req entity.StaleSessionRe
 		return nil, err
 	}
 	for _, s := range stale {
-		if s.ID == req.SessionID && !s.StopAsked && (s.Status == machinerules.SessionRunning || s.RestartAt != nil) {
+		if s.ID == req.SessionID && !s.StopAsked && !restarting(s) && (s.Status == machinerules.SessionRunning || s.RestartAt != nil) {
 			v := toSessionView(s)
 			return &v, nil
 		}

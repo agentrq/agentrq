@@ -70,7 +70,7 @@ const machineId = String(route.params.id ?? '')
 const detail = useMachineDetail({ machineId })
 const { machine, sessions, liveSessions, canControl, updating, loading, error, busy } = detail
 const restarter = useSessionRestart()
-const { session: restarting, countdown: restartIn } = restarter
+const { session: restarting } = restarter
 
 const { connect, disconnect, onEvent, isConnected } = useEventBus(undefined, { buffer: false })
 useStreamReconnect(isConnected, () => detail.load({ quiet: true }))
@@ -503,7 +503,7 @@ function confirmSession() {
               <div class="min-w-0 flex-1">
                 <p class="text-xs font-bold text-gray-900 dark:text-zinc-100 truncate">{{ sessionLabel(restarting) }}</p>
                 <p class="text-[10px] mt-0.5 tabular-nums truncate" :class="TONES.pending">
-                  {{ restartLabel(restarting, restartIn) }}
+                  {{ restartLabel(restarting) }}
                 </p>
               </div>
             </div>

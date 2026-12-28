@@ -437,6 +437,11 @@ func (f *fakeLaunchCrud) GetMachine(ctx context.Context, req entity.GetMachineRe
 	return &entity.GetMachineResponse{Machine: f.machine}, nil
 }
 
+// GetSession is the launcher looking, around the start, for a stop.
+func (f *fakeLaunchCrud) GetSession(_ context.Context, req entity.GetSessionRequest) (*entity.GetSessionResponse, error) {
+	return &entity.GetSessionResponse{Session: entity.SessionView{ID: req.SessionID, Status: "starting"}}, nil
+}
+
 func (f *fakeLaunchCrud) CreateSession(ctx context.Context, req entity.CreateSessionRequest) (*entity.CreateSessionResponse, error) {
 	if f.createErr != nil {
 		return nil, f.createErr

@@ -131,7 +131,7 @@ export const SUPERVISOR_ACTIONS = Object.freeze({
     'deleteStep',
     'listTasks',
   ),
-  machines: actions('list', 'createEnrolmentCode', 'launchAgent', 'stopAgent'),
+  machines: actions('list', 'createEnrolmentCode', 'launchAgent', 'stopAgent', 'restartAgent'),
   pano: PANO_ACTIONS,
 })
 
