@@ -141,6 +141,16 @@ describe('the offline workspace introduction', () => {
     expect(setUpMachine()).toBeNull()
   })
 
+  it('still says to start one, on another account, when a machine is free', async () => {
+    startPageAccount('ada')
+    await mount()
+    emitPanel('availability', true)
+    emitPanel('confirm-machine', { id: 'm1', name: 'Build box' })
+    await nextTick()
+    expect(text()).toContain('No agent is running here. Start one on your machine.')
+    expect(text()).not.toContain('has to confirm')
+  })
+
   // After a restart the machine is down, not missing: it is named, with the
   // command that starts it again, and nobody is sent to set one up.
   it('names a machine that is only down, with the command to start it again', async () => {

@@ -204,7 +204,9 @@ export function useMachines(deps = {}) {
       const held = machines.value.some((m) => m.id === id && m.needsConfirmation)
       machines.value = applyMachineEvent(machines.value, event)
       reads.changed()
-      if (held) return load({ quiet: true })
+      // Not while a code is on screen: a machine read here would never be
+      // noticed as the one that enrolled.
+      if (held && !enrolmentCode.value) return load({ quiet: true })
       return
     }
     if (event?.type === 'session.updated') {

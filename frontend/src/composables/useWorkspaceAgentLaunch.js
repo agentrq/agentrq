@@ -245,13 +245,14 @@ export function useWorkspaceAgentLaunch(deps = {}) {
     try {
       const data = await reads.read(fetchMachines)
       machines.value = data?.machines ?? []
-      await lookForAgents()
       if (!machineId.value) {
         const start = launchStart(workspace?.value?.id, launchableMachines(machines.value))
         machineId.value = start.machineId
         if (start.kind) kind.value = start.kind
       }
       loaded.value = true
+      // Last: a slow read of the sessions holds nothing else up.
+      await lookForAgents()
     } catch (e) {
       error.value = e?.message || 'Failed to load machines'
     } finally {

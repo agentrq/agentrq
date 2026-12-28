@@ -187,4 +187,17 @@ describe('a held machine in the list', () => {
     await settle()
     expect(mark()).toBeNull()
   })
+
+  // A machine enrolled just now must still be missing from the list when its
+  // first event comes.
+  it('is not read again while a code is on screen', async () => {
+    machines = [{ ...base, id: 'm1', name: 'box', needsConfirmation: true }]
+    const el = await mount()
+    ;[...el.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Add machine').click()
+    await settle()
+    const asked = fetchMachines.mock.calls.length
+    stream.handler({ type: 'machine.updated', payload: { id: 'm1', online: true } })
+    await settle()
+    expect(fetchMachines).toHaveBeenCalledTimes(asked)
+  })
 })

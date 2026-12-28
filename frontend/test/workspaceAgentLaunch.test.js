@@ -141,6 +141,16 @@ describe('machineChoiceEligibility', () => {
     expect(calm.deps.fetchSessions).not.toHaveBeenCalled()
   })
 
+  it('offers Start without waiting for the sessions to be read', async () => {
+    const held = { id: 'held', enabled: true, online: true, needsConfirmation: true }
+    const fetchSessions = vi.fn(() => new Promise(() => {}))
+    const { l } = harness({ machines: [held, READY_MACHINE], deps: { fetchSessions } })
+    l.load()
+    await vi.waitFor(() => expect(fetchSessions).toHaveBeenCalled())
+    expect(l.offered.value).toBe(true)
+    expect(l.machineId.value).toBe('m1')
+  })
+
   it('names the machine to confirm, and reads again until it is', async () => {
     const held = { id: 'held', enabled: true, online: true, needsConfirmation: true }
     const down = { id: 'down', enabled: true, online: false }
