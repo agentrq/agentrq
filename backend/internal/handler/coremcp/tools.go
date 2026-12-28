@@ -227,8 +227,9 @@ func (s *WorkspaceServer) machinesActions() []mcpevent.ToolAction {
 		mcpevent.NewToolAction("list", "List the account's machines: name, OS, agentrqd version, whether each is enabled and online, and its agents.", s.handleListMachines).
 			WithDetails("agents names each agent's workspace and what it is doing. " + agentStateHelp).
 			ReadOnly(),
-		mcpevent.NewToolAction("createEnrolmentCode", "Mint a one-time code for enrolling a new machine with agentrqd.", s.handleCreateEnrolmentCode).
-			WithDetails("It is shown once and expires shortly, so hand it to the human right away; the agentrq://guides/agentrqd-setup resource has the rest of the setup."),
+		// A machine stays enrolled after whoever asked for the code has gone.
+		ownAccountOnly(mcpevent.NewToolAction("createEnrolmentCode", "Mint a one-time code for enrolling a new machine with agentrqd.", s.handleCreateEnrolmentCode)).
+			WithDetails("It is shown once and expires shortly, so hand it to the human right away; the agentrq://guides/agentrqd-setup resource has the rest of the setup. Where several people work in the account it is refused: its own person makes the code in the app."),
 		mcpevent.NewToolAction("launchAgent", "Start an agent for a workspace on one of the account's machines.", s.handleLaunchAgent).
 			WithDetails("It runs in the workspace's working directory (a fork's folder is made from its parent's). Refused while the workspace already has an agent, when it has no working directory, or when the machine is disabled, offline or runs an agentrqd too old for what was asked. The agent connects a few seconds later and picks up its tasks.").
 			WithExample(`{"workspaceId": "0ZzhYQG2qtl", "machineId": "0kMch4rT8uV", "kind": "claude-code", "model": "opus"}`),
@@ -261,7 +262,7 @@ func (s *WorkspaceServer) runTool(ctx context.Context, req *mcp.CallToolRequest,
 	if !mcpevent.IsAction(actions, action) {
 		s.emitTelemetry(ctx, mcpevent.ActionMCPToolCall, tool, 0)
 	}
-	return mcpevent.RunAction(ctx, req, tool, actions, action, payload)
+	return mcpevent.RunAction(ctx, req, s.own, tool, actions, action, payload)
 }
 
 func (s *WorkspaceServer) handleWorkspaceTool(ctx context.Context, req *mcp.CallToolRequest, p WorkspaceToolParams) (*mcp.CallToolResult, any, error) {

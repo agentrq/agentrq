@@ -349,7 +349,10 @@ func init() {
     agent calling, and an error is the tool's answer. A tool's `Reference`
     is served beside the built-in skill as `references/<name>.md`. A name is
     lower case letters, and no tool's of either server, nor another
-    add-on's; a call is counted as `<add-on>.<tool>`.
+    add-on's; a call is counted as `<add-on>.<tool>`. Set an action's
+    `OwnAccountOnly` when somebody working on another's account may not do
+    it, or ask `call.OwnAccount` where only some of its payloads are so: see
+    [`Shared`](#signing-people-in).
   - `WorkspaceGet`, a line of the workspace tool's `get`.
     `SupervisorInstructions`, a line of the supervisor's instructions.
   - `Triggers`, a target an event trigger may name in place of a workspace,
@@ -603,6 +606,13 @@ func callback(c fiber.Ctx) error {
   push or email notifications. Any other error, and no answer
   within 10 seconds, refuses only that request, with a 503: an add-on whose
   database is down signs nobody out.
+- `WorksOn` lets a person work on another's account. An add-on that sets it
+  sets `Shared` too, which says whether anyone besides an account can: while
+  someone can, none of its agents' tokens has more than a member's rights,
+  whoever launched the agent, since whoever gave it its task would act through
+  it. The server asks at every such call, for agents already running too, and
+  refuses an `OwnAccountOnly` action with a sentence that sends the agent's
+  user to the app. No answer refuses as well.
 - `LoginPage` has 5 seconds: root signs in on the same page.
 - MCP and agent tokens are not sessions, and neither is a linked Slack channel,
   so the add-on is not asked about them: an MCP client a person connected, and
@@ -612,8 +622,10 @@ func callback(c fiber.Ctx) error {
   needs, only root can sign in, and the login page and the start log say why.
   Everyone else gets a 503, and their session works again once it runs.
   Workspaces still send their owners push notifications, but email only root:
-  the others' addresses are with the add-on that keeps them. Turned off, the
-  add-on leaves only root able to sign in, and notified.
+  the others' addresses are with the add-on that keeps them. Who else works on
+  an account is not known either, so an agent is refused every
+  `OwnAccountOnly` action meanwhile. Turned off, the add-on leaves only root
+  able to sign in, and notified.
 - `/auth/config`, `/auth/root/login`, `/auth/refresh`, `/auth/user` and
   `/auth/logout` stay the server's. So does root: it signs in with its token
   while `auth.rootLoginEnabled` is on, and always while no add-on is signing

@@ -283,12 +283,15 @@ are in agentrq-pro.
   code, browser ticket, hook URL), no program or agent sign-in a machine keeps
   and no hook module (clearing or removing one is allowed), and no way out of
   it that they choose (Slack, GitHub, GitLab, Git sync). A new one refuses too,
-  until it names the person. **An add-on's route or tool that keeps either** (a
+  until it names the person. **An add-on's route that keeps either** (a
   webhook, a share link) refuses where `Host.PersonID` differs from
-  `Host.AccountID`, or `ToolCall.MemberID` is set.
+  `Host.AccountID`, and its tool's action says `OwnAccountOnly`.
 - **A page sends none of those there on its own** (`pageAccount()`): Machines
   asks for no code, and no page offers a machine or sends anybody to add one.
   Asked anyway, the refusal reads as a broken page to somebody new.
+- **While `Authn.Shared` says so, the account's own agents have a member's
+  rights too** (a member can task them): mark such an action `OwnAccountOnly`,
+  or ask `ToolCall.OwnAccount`; a `MemberOf` check alone lets the own token through.
 - **An agent token made by a member names them and is signed with its own key**,
   so a server without this refuses it, and only `ValidateAgentToken` takes it,
   asking `WorksOn` each time, not `Authz`, which is asked when it is made. A
