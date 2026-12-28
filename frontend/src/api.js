@@ -490,6 +490,24 @@ export async function restartDaemon(machineId, version = '') {
 }
 
 /**
+ * Say a machine held after somebody left the account is yours. connectedFrom is
+ * the address that was shown: it is refused if the machine connects from
+ * elsewhere by now.
+ */
+export async function confirmMachine(machineId, connectedFrom) {
+  const res = await apiFetch(`${API_BASE_URL}/machines/${machineId}/confirm`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ connectedFrom })
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    throw new Error(body?.error?.message || body?.error || 'Failed to confirm the machine');
+  }
+  return true;
+}
+
+/**
  * One agent session.
  *
  * The terminal page reads this so it can say what it is showing and whether it

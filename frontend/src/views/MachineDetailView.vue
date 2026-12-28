@@ -285,6 +285,14 @@ async function saveLimit() {
   }
 }
 
+async function confirmMine() {
+  if (await detail.confirm()) {
+    notifySuccess('Machine confirmed')
+  } else {
+    notifyError(error.value)
+  }
+}
+
 async function confirmDelete() {
   showDelete.value = false
   if (await detail.remove()) {
@@ -407,6 +415,33 @@ function confirmSession() {
       <div v-if="loading" class="text-xs text-gray-400 dark:text-zinc-500">Loading…</div>
 
       <template v-else-if="machine">
+        <!-- Held since somebody left the account: whoever holds a copy of this
+             machine's token connects just as it does, so the person says. -->
+        <div
+          v-if="machine.needsConfirmation"
+          data-test="machine-confirm"
+          class="border border-red-200 dark:border-red-900 rounded-xl p-4 bg-white dark:bg-zinc-900 flex items-start justify-between gap-4"
+        >
+          <div class="min-w-0">
+            <p class="text-sm font-bold text-gray-900 dark:text-zinc-100">Confirm this machine</p>
+            <p class="text-[11px] text-gray-500 dark:text-zinc-400 mt-1">
+              Somebody left this account. Nothing is sent to this machine, and no agent starts there, until you say
+              it is yours. Do not confirm it if you do not recognise where it connects from.
+            </p>
+            <p class="text-[11px] text-gray-900 dark:text-zinc-100 mt-1 break-all">
+              {{ machine.name || machine.hostname }} · connects from
+              <span class="font-mono">{{ machine.connectedFrom || 'an unknown address' }}</span> ·
+              {{ machine.online ? 'online' : offlineLabel(machine) }}
+            </p>
+          </div>
+          <button v-if="canControl" :disabled="busy || !machine.online" @click="confirmMine" :class="ICON_TEXT_PRIMARY">
+            It is mine
+          </button>
+        </div>
+        <p v-else-if="machine.credentialStale" data-test="machine-stale" class="text-xs text-red-600 dark:text-red-400">
+          Somebody left this account and this machine still has its old token. Update agentrqd there to replace it.
+        </p>
+
         <!-- Down, usually because the computer restarted: nothing here works
              until the daemon is back, so how to start it leads the page. It
              goes by itself when the daemon's hello arrives. -->

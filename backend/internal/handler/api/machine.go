@@ -30,6 +30,7 @@ const (
 	_routePathMachineCodes   = "/machines/codes"
 	_routePathMachineUpdate  = "/machines/:id/update"
 	_routePathMachineRestart = "/machines/:id/restart"
+	_routePathMachineConfirm = "/machines/:id/confirm"
 )
 
 // registerPublicMachineRoutes exposes the one machine route that cannot be
@@ -53,6 +54,7 @@ func (h *handler) registerMachineRoutes() {
 	h.router.Delete(_routePathMachines+"/:id", h.deleteMachine()).Name("machine:delete")
 	h.router.Post(_routePathMachineUpdate, h.approveMachineUpdate()).Name("machine_daemon:update")
 	h.router.Post(_routePathMachineRestart, h.restartDaemon()).Name("machine_daemon:restart")
+	h.router.Post(_routePathMachineConfirm, h.confirmMachine()).Name("machine:confirm")
 	h.registerMachineCustomAgentRoutes()
 	h.registerMachineAcpGatewayRoutes()
 }
@@ -334,6 +336,35 @@ func (h *handler) deleteMachine() fiber.Handler {
 
 		c.Status(http.StatusNoContent)
 		return nil
+	}
+}
+
+// confirmMachine lets a held machine in again. The account's own person alone:
+// anybody else's yes is what the hold is there to keep out.
+func (h *handler) confirmMachine() fiber.Handler {
+	return func(c fiber.Ctx) error {
+		c.Set(_headerContentType, _mimeJSON)
+		if signedin.PersonID(c) != signedin.AccountID(c) {
+			return c.Status(fiber.StatusForbidden).Send(mapper.FromMessageToHTTPResponse("Only the account's own person can confirm a machine.", fiber.StatusForbidden))
+		}
+		var payload struct {
+			ConnectedFrom string `json:"connectedFrom"`
+		}
+		if err := c.Bind().Body(&payload); err != nil {
+			c.Status(http.StatusUnprocessableEntity)
+			return c.Send(_invalidPayload)
+		}
+		ctx, cancel := newContext(c)
+		defer cancel()
+
+		if err := h.crud.ConfirmMachine(ctx, entity.ConfirmMachineRequest{
+			UserID: signedin.AccountID(c), MachineID: c.Params("id"), ConnectedFrom: payload.ConnectedFrom,
+		}); err != nil {
+			e, status := mapper.FromErrorToHTTPResponse(err)
+			c.Status(status)
+			return c.Send(e)
+		}
+		return c.SendStatus(http.StatusNoContent)
 	}
 }
 
