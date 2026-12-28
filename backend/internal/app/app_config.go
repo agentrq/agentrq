@@ -6,7 +6,6 @@ package app
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
 	"github.com/agentrq/agentrq/backend/addon"
@@ -36,6 +35,7 @@ const (
 	errNoDatabase  err = "neither postgres nor sqlite must be enabled in config"
 	errNoAPISecret err = "auth: API JWT secret must be configured"
 	errNoMCPSecret err = "auth: MCP JWT secret must be configured"
+	errNoSSLDomain err = "ssl.enabled: app.domain is not set"
 )
 
 // coreBlocks are the blocks the server reads itself, each with where in cfg
@@ -293,7 +293,7 @@ func checkListener(cfg Config, d hosts.Deployment) error {
 		return fmt.Errorf("app.sslPort: %d is not a port", p)
 	}
 	if d.Domain == "" {
-		return errors.New("ssl.enabled: app.domain is not set")
+		return errNoSSLDomain
 	}
 	return nil
 }
