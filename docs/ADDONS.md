@@ -277,8 +277,9 @@ func init() {
   which is no one account's. An add-on that was not linked when some were
   made reads those from the server's tables when it starts.
   `AgentStarting` follows the session of an agent about to be started on a
-  machine, before the machine is asked. An agent started again after it
-  ended runs none, and neither does an agent's sign-in; one waiting to start
+  machine, before the machine is asked. An agent that is restarted, or
+  started again after it ended, runs none, since it has its place already,
+  and neither does an agent's sign-in; one waiting to start
   again keeps its session with `restart_at` set, so a hook that counts agents
   counts it too.
   A hook holds its change's transaction open, on SQLite with the database's

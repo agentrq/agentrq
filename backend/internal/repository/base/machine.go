@@ -182,6 +182,93 @@ func (r *repository) CreateSession(ctx context.Context, s model.Session, again b
 	return s, nil
 }
 
+// A restart marks the session it replaces, in the columns a claim to start one
+// again is in: restart_until, with no restart_at. The row stays as it is, and
+// keeps its place, until the restart takes it or the mark runs out.
+
+// MarkSessionRestarting marks a session as being restarted by holder until
+// until, and says whether it did. One write, so of two callers one does: it
+// must be its account's, starting or running, not ended, and under no mark
+// that has yet to run out. stopAsked is what the caller read: the mark takes
+// that earlier wish off, the restart being asked after it, and a stop asked
+// since the read keeps the row from being marked.
+func (r *repository) MarkSessionRestarting(ctx context.Context, id, userID int64, holder string, stopAsked bool, now, until time.Time) (bool, error) {
+	res := r.conn(ctx).Model(&model.Session{}).
+		Where("id = ? AND user_id = ? AND status IN ? AND stop_asked = ?", id, userID, []string{"starting", "running"}, stopAsked).
+		Where("ended_at IS NULL AND restart_at IS NULL AND (restart_until IS NULL OR restart_until <= ?)", now).
+		UpdateColumns(map[string]any{"restart_claim": holder, "restart_until": until, "stop_asked": false})
+	// On Postgres at REPEATABLE READ, the one who came second is told so.
+	if writtenMeanwhile(res.Error) {
+		return false, nil
+	}
+	return res.RowsAffected == 1, res.Error
+}
+
+// holdEnded records that a session being restarted has ended, without ending
+// its row, and says whether it was one: the place is the new agent's to take.
+// One somebody asked to stop is not held.
+func (r *repository) holdEnded(ctx context.Context, id, machineID int64, exitCode *int, endedAt time.Time) (bool, error) {
+	// Ended, it is not an agent that does not answer, though its row stays.
+	fields := map[string]any{"ended_at": endedAt.UTC(), "updated_at": time.Now(), "quiet_since": nil}
+	if exitCode != nil {
+		fields["exit_code"] = *exitCode
+	}
+	res := r.conn(ctx).Model(&model.Session{}).
+		Where("id = ? AND machine_id = ? AND stop_asked = ? AND restart_at IS NULL AND restart_until > ?", id, machineID, false, time.Now().UTC()).
+		Updates(fields)
+	return res.RowsAffected == 1, res.Error
+}
+
+// ReplaceSession puts s where the ended session old was, which holder marked,
+// and says whether it did: not once somebody asked old to stop, or its row is
+// gone or another's. It runs no AgentStarting hook: the agent keeps its place,
+// and no reader sees two rows of it, or none.
+func (r *repository) ReplaceSession(ctx context.Context, old int64, holder string, s model.Session) (model.Session, bool, error) {
+	var replaced bool
+	var err error
+	// Tried again when another write came between: the old one's end may be
+	// reported while it is taken, and what the delete asks is then asked anew.
+	for range 3 {
+		replaced = false
+		err = r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+			// Still ended under this mark, not yet run out, and in the workspace
+			// the new one is made for.
+			res := tx.Where("id = ? AND user_id = ? AND workspace_id = ? AND restart_claim = ? AND stop_asked = ? AND ended_at IS NOT NULL AND restart_at IS NULL AND restart_until > ?",
+				old, s.UserID, s.WorkspaceID, holder, false, time.Now().UTC()).
+				Delete(&model.Session{})
+			if res.Error != nil || res.RowsAffected == 0 {
+				return res.Error
+			}
+			replaced = true
+			return tx.Create(&s).Error
+		})
+		if !writtenMeanwhile(err) {
+			break
+		}
+	}
+	if writtenMeanwhile(err) {
+		return model.Session{}, false, nil
+	}
+	if err != nil || !replaced {
+		return model.Session{}, false, err
+	}
+	return s, true, nil
+}
+
+// AbandonSessionRestart takes holder's mark off a session that was not
+// restarted. One that has ended meanwhile goes with it.
+func (r *repository) AbandonSessionRestart(ctx context.Context, id int64, holder string) error {
+	return r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		// The mark first: a report of its end from here on ends it as any.
+		res := tx.Model(&model.Session{}).Where("id = ? AND restart_claim = ? AND restart_at IS NULL", id, holder).
+			UpdateColumns(map[string]any{"restart_claim": "", "restart_until": nil})
+		if res.Error != nil || res.RowsAffected == 0 {
+			return res.Error
+		}
+		return tx.Where("id = ? AND ended_at IS NOT NULL", id).Delete(&model.Session{}).Error
+	})
+}
+
 // GetSession reads one session belonging to a user.
 //
 // Scoped by the query rather than by a check after it, so a session belonging
@@ -417,7 +504,16 @@ func (r *repository) LatestOngoingAgentTasks(ctx context.Context, userID int64) 
 // Scoped to the machine that reports it, so a daemon can only ever change its
 // own sessions. An away session takes only an end: making it live again is
 // ResumeSession's, after the server's own checks, never a daemon's report.
+//
+// The end of one being restarted leaves its status as it was, so it goes on
+// filling its place until the restart takes it.
 func (r *repository) UpdateSessionState(ctx context.Context, id, machineID int64, status string, exitCode *int, endedAt *time.Time, restored bool) error {
+	terminal := slices.Contains([]string{"exited", "killed", "failed"}, status)
+	if terminal && endedAt != nil {
+		if held, err := r.holdEnded(ctx, id, machineID, exitCode, *endedAt); held || err != nil {
+			return err
+		}
+	}
 	fields := map[string]any{"status": status, "updated_at": time.Now()}
 	if exitCode != nil {
 		fields["exit_code"] = *exitCode
@@ -433,7 +529,7 @@ func (r *repository) UpdateSessionState(ctx context.Context, id, machineID int64
 		fields["restored"] = true
 	}
 	q := r.conn(ctx).Model(&model.Session{}).Where("id = ? AND machine_id = ?", id, machineID)
-	if !slices.Contains([]string{"exited", "killed", "failed"}, status) {
+	if !terminal {
 		q = q.Where("status <> ?", "away")
 	}
 	return q.Updates(fields).Error
@@ -508,8 +604,11 @@ func (r *repository) DeleteFinishedSession(ctx context.Context, id int64) error 
 // catches the rows whose delete failed, and those written before sessions
 // were deleted at all.
 func (r *repository) DeleteFinishedSessions(ctx context.Context) (int64, error) {
+	// And the ended ones whose restart never took their place: a server that
+	// stopped in the middle of one.
 	res := r.conn(ctx).
-		Where("status IN ?", []string{"exited", "killed", "failed"}).
+		Where("status IN ? OR (restart_at IS NULL AND ended_at IS NOT NULL AND restart_until <= ?)",
+			[]string{"exited", "killed", "failed"}, time.Now().UTC()).
 		Delete(&model.Session{})
 	return res.RowsAffected, res.Error
 }
@@ -528,16 +627,28 @@ func (r *repository) DeleteFinishedSessions(ctx context.Context) (int64, error) 
 //
 // Scoped to one machine, so a daemon can only ever correct its own rows.
 func (r *repository) ReconcileSessions(ctx context.Context, machineID int64, running []int64, startedAfter time.Time) error {
-	q := r.conn(ctx).
-		Where("machine_id = ? AND status IN ? AND restart_at IS NULL", machineID, []string{"starting", "running", "away"}).
-		Where("NOT (status = ? AND created_at > ?)", "starting", startedAfter)
-	if len(running) > 0 {
-		q = q.Where("id NOT IN ?", running)
+	now := time.Now().UTC()
+	unnamed := func() *gorm.DB {
+		q := r.conn(ctx).Model(&model.Session{}).
+			Where("machine_id = ? AND status IN ? AND restart_at IS NULL", machineID, []string{"starting", "running", "away"}).
+			Where("NOT (status = ? AND created_at > ?)", "starting", startedAfter)
+		if len(running) > 0 {
+			q = q.Where("id NOT IN ?", running)
+		}
+		return q
+	}
+	// One being restarted has ended, though its report was lost: kept for the
+	// restart to take, as one reported is.
+	err := unnamed().Where("stop_asked = ? AND ended_at IS NULL AND restart_until > ?", false, now).
+		Updates(map[string]any{"ended_at": now, "updated_at": time.Now(), "quiet_since": nil}).Error
+	if err != nil {
+		return err
 	}
 	// Deleted rather than marked exited, for the same reason a session is
 	// removed when it ends: these are rows for agents that are definitely not
 	// running, on a page whose question is "what is running here".
-	return q.Delete(&model.Session{}).Error
+	return unnamed().Where("stop_asked = ? OR restart_until IS NULL OR restart_until <= ?", true, now).
+		Delete(&model.Session{}).Error
 }
 
 // SessionsOnMachine reads the sessions among ids that belong to a machine.
@@ -567,6 +678,10 @@ func (r *repository) StaleSessions(ctx context.Context, machineID, userID int64,
 // KeepSessionForRestart ends a session and keeps its row until its agent has
 // been started again. The first time it is kept stands.
 func (r *repository) KeepSessionForRestart(ctx context.Context, id, machineID int64, exitCode *int, endedAt time.Time, restored bool) error {
+	// One a person is restarting is that restart's to start.
+	if held, err := r.holdEnded(ctx, id, machineID, exitCode, endedAt); held || err != nil {
+		return err
+	}
 	fields := map[string]any{"status": "away", "ended_at": endedAt, "updated_at": time.Now(),
 		// A person may have asked for the stop since the row was read.
 		"restart_at": gorm.Expr("CASE WHEN stop_asked THEN NULL ELSE COALESCE(restart_at, ?) END", endedAt)}

@@ -388,6 +388,9 @@ func (c *controller) GetMachine(ctx context.Context, req entity.GetMachineReques
 	}
 	counts, err := c.repository.CountLiveSessionsByUser(ctx, uid)
 	if err != nil {
+		if req.NeedSessions {
+			return nil, err
+		}
 		counts = nil
 	}
 	return &entity.GetMachineResponse{Machine: toMachineView(m, time.Now(), counts[m.ID])}, nil

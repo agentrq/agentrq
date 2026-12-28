@@ -746,6 +746,25 @@ export async function interruptSession(sessionId) {
 }
 
 /**
+ * Stop a session's agent and start it again in its place.
+ *
+ * One call, so the server knows it is a restart: it takes no new place under a
+ * limit on how many agents run, and whatever would refuse the start does so
+ * before anything is stopped. Answers once the old agent has ended, with the
+ * new session.
+ */
+export async function restartSession(sessionId, size = {}) {
+  const res = await apiFetch(`${API_BASE_URL}/sessions/${sessionId}/restart`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(size),
+  });
+  const body = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(body?.error?.message || body?.error || 'Failed to restart the session');
+  return body;
+}
+
+/**
  * Where the server actually is.
  *
  * Almost nothing needs this — the API is addressed with same-origin relative

@@ -114,10 +114,9 @@ async function stop() {
 }
 
 const restarter = useSessionRestart()
-const { countdown: restartIn, session: restarting } = restarter
+const { session: restarting } = restarter
 
-// Stopped, a countdown, then started again; the new session is a new
-// terminal, so the page moves to it.
+// The new session is a new terminal, so the page moves to it.
 async function restart() {
   const next = await restarter.restart(session.value)
   if (next) router.push(terminalPath(next))
@@ -204,20 +203,20 @@ function confirmAction() {
       </div>
 
       <!-- Icons, as the session's row on the machine page and the confirms
-           they open: the arrow restarts, the square stops. The countdown
-           stays on screen after the old session has ended: it is what says
-           another one is on its way. -->
+           they open: the arrow restarts, the square stops. What the
+           restart says stays on screen after the old session has ended: it is
+           what says another one is on its way. -->
       <div class="shrink-0 flex items-center gap-2">
         <button
           v-if="restarting || (!ended && !loading && canRestart(session))"
           :disabled="Boolean(restarting)"
           @click="ask('restart')"
           :class="[ICON_BUTTON, SECONDARY_COLORS, restarting && 'pr-3']"
-          :title="restarting ? restartLabel(restarting, restartIn) : 'Restart this session'"
+          :title="restarting ? restartLabel(restarting) : 'Restart this session'"
           aria-label="Restart this session"
         >
           <SessionActionIcon action="restart" />
-          <span v-if="restarting">{{ restartLabel(restarting, restartIn) }}</span>
+          <span v-if="restarting">{{ restartLabel(restarting) }}</span>
         </button>
         <button
           v-if="!ended && !loading && !restarting"
