@@ -117,6 +117,11 @@ type Session struct {
 	tokenSent atomic.Pointer[string]
 	held      atomic.Bool
 
+	// holding orders the answers to whether it is held, and heldHere counts
+	// those that held it.
+	holding  sync.Mutex
+	heldHere uint64
+
 	// checked is when maySend last asked of a machine it found one to send to,
 	// or last failed to ask, with checkErr.
 	checking sync.Mutex
@@ -145,21 +150,36 @@ func (s *Session) Accept() error {
 // until the account's person confirms the machine.
 func (s *Session) Held() bool { return s.held.Load() }
 
-// Holds is Registry.Holds of this machine's account.
-func (s *Session) Holds() uint64 {
-	if s.registry == nil {
-		return 0
+// Holds is how often a connection was held, by its account and by itself.
+type Holds struct{ account, here uint64 }
+
+// Holds is read before asking whether the connection is held, and given to
+// SetHeld with the answer.
+func (s *Session) Holds() Holds {
+	s.holding.Lock()
+	defer s.holding.Unlock()
+	h := Holds{here: s.heldHere}
+	if s.registry != nil {
+		h.account = s.registry.Holds(s.Identity.UserID)
 	}
-	return s.registry.Holds(s.Identity.UserID)
+	return h
 }
 
-// SetHeld records it, where senders look too. holds is what Holds answered
-// before it was asked.
-func (s *Session) SetHeld(held bool, holds uint64) {
-	s.held.Store(held)
-	if s.registry != nil {
-		s.registry.Hold(s.Identity.MachineID, s.conn, held, holds)
+// SetHeld records it, where senders look too, and reports whether the machine
+// is let in. It is not by an answer older than one that held it.
+func (s *Session) SetHeld(held bool, holds Holds) bool {
+	s.holding.Lock()
+	defer s.holding.Unlock()
+	if held {
+		s.heldHere++
+	} else if s.heldHere != holds.here {
+		return false
 	}
+	if s.registry != nil && !s.registry.Hold(s.Identity.MachineID, s.conn, held, holds.account) {
+		return false
+	}
+	s.held.Store(held)
+	return !held
 }
 
 // TokenSent is a connection already sent a new token: it connects again with

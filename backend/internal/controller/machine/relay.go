@@ -6,6 +6,7 @@ package machine
 
 import (
 	"encoding/json"
+	"errors"
 	"maps"
 	"slices"
 	"sort"
@@ -318,11 +319,20 @@ func (r *Relay) FromViewer(sessionID uint64, v Viewer, f wire.Frame) error {
 		if !attached {
 			return nil
 		}
-		return r.resize(machineID, sessionID, size)
+		return dropUnchecked(r.resize(machineID, sessionID, size))
 	default:
 		return errViewerInput
 	}
-	return r.registry.Send(machineID, f)
+	return dropUnchecked(r.registry.Send(machineID, f))
+}
+
+// dropUnchecked lets go what a viewer sent while the machine could not be
+// checked: an error would close the terminal.
+func dropUnchecked(err error) error {
+	if errors.Is(err, errNotChecked) {
+		return nil
+	}
+	return err
 }
 
 // resize tells the daemon a session's terminal size.

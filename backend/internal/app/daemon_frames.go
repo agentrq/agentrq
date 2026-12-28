@@ -363,16 +363,16 @@ func checkMachine(ctx context.Context, rec daemonRecorder, s *machine.Session) b
 		line.Warn().Err(err).Msg("[machine] could not check the machine's credential; asked again at the next heartbeat")
 		return !s.Held()
 	}
-	s.SetHeld(rs.Held, holds)
-	if rs.Held {
-		return false
-	}
-	if rs.Token == "" {
-		if err := s.Accept(); err != nil {
-			line.Warn().Err(err).Msg("[machine] could not say the machine is accepted; said again at the next heartbeat")
+	letIn := s.SetHeld(rs.Held, holds)
+	if rs.Token == "" || rs.Held {
+		if letIn {
+			if err := s.Accept(); err != nil {
+				line.Warn().Err(err).Msg("[machine] could not say the machine is accepted; said again at the next heartbeat")
+			}
 		}
-		return true
+		return letIn
 	}
+	// Sent though a newer answer holds the machine: it is stored as sent.
 	if err := s.Send(machine.RenewTokenFrame(rs.Token)); err != nil {
 		line.Warn().Err(err).Msg("[machine] could not send the new token")
 		return true

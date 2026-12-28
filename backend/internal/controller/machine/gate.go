@@ -7,6 +7,7 @@ package machine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/agentrq/agentrq/daemon/wire"
@@ -19,6 +20,9 @@ const (
 	checkedFor   = time.Second
 	checkTimeout = 5 * time.Second
 )
+
+// errNotChecked is a machine it could not be asked about: nothing was sent.
+const errNotChecked err = "machine: could not be checked"
 
 // gated is a session's connection as the registry hands it out: every send is
 // checked, however long ago the connection was taken from it.
@@ -35,11 +39,6 @@ func (g *gated) Send(f wire.Frame) error {
 		return g.Conn.Send(f)
 	}
 	if err := g.session.maySend(); err != nil {
-		// What is typed while it cannot be told is dropped, and the terminal
-		// stays open.
-		if !errors.Is(err, ErrNotConnected) && (f.Type == wire.TypeInput || f.Type == wire.TypeResize) {
-			return nil
-		}
 		return err
 	}
 	return g.Conn.Send(f)
@@ -78,11 +77,10 @@ func (s *Session) maySend() error {
 	}
 	if err != nil {
 		// From now, or a read that timed out is made again by each in turn.
-		s.checked, s.checkErr = time.Now(), err
-		return err
+		s.checked, s.checkErr = time.Now(), fmt.Errorf("%w: %w", errNotChecked, err)
+		return s.checkErr
 	}
-	s.SetHeld(held, holds)
-	if held {
+	if !s.SetHeld(held, holds) {
 		s.checked, s.checkErr = time.Time{}, nil
 		return ErrNotConnected
 	}
