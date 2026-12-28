@@ -120,12 +120,12 @@ describe('a call refused for its account', () => {
   })
 
   it.each([
-    ['the renewal is for another', [answer(409, 'another_account'), answer(200, '', { accountId: 'b' })], 'another_account', 409],
-    ['the renewal fails', [answer(409, 'another_account'), answer(503)], 'another_account', 409],
+    ['the renewal is for another', [answer(409, 'another_account'), answer(200, '', { accountId: 'b' })], 'another_account', 421],
+    ['the renewal fails', [answer(409, 'another_account'), answer(503)], 'another_account', 421],
     ['a session that aged out renews on another', [answer(401), answer(200, '', { accountId: 'b' })], 'another_account', 401],
     ['the account is no longer theirs', [answer(403, 'account_not_allowed')], 'account_not_allowed', 403],
     ['the renewal says so', [answer(401), answer(403, 'account_not_allowed')], 'account_not_allowed', 401],
-    ['the replay is refused too', [answer(401), answer(200, '', { accountId: 'a' }), answer(409, 'another_account')], 'another_account', 409],
+    ['the replay is refused too', [answer(401), answer(200, '', { accountId: 'a' }), answer(409, 'another_account')], 'another_account', 421],
   ])('is not replayed where %s', async (_, answers, reason, status) => {
     notePageAccount({ accountId: 'a' })
     const { fetch, fetchImpl } = setup(...answers)

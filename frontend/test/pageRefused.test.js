@@ -230,10 +230,11 @@ describe('the account a tab is told of', () => {
     wrote(null)
     expect(refusal.value).toBe('')
 
-    // Switching back does not give a right to work there again.
+    // Removed from the account the browser was on, and back on their own.
+    wrote('a')
     refusal.value = 'account_not_allowed'
     wrote(null)
-    expect(refusal.value).toBe('account_not_allowed')
+    expect(refusal.value).toBe('')
     stop()
   })
 
@@ -339,5 +340,43 @@ describe('renewals and switches of two tabs', () => {
     await authed('/x')
 
     expect(fetch.mock.calls.map(([url]) => url)).toEqual(['/x', '/refresh', '/x'])
+  })
+})
+
+// Pages take a 409 for a conflict over what they sent.
+describe('a call refused for the page\'s account', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it.each([
+    ['a card\'s answer', (api) => api.sendPermissionVerdict('w', 't', 'r', 'allow')],
+    ['a saved note', (api) => api.updatePanoDoc('d', { text: 'x', version: 1 })],
+    ['a workspace\'s new id', (api) => api.resetWorkspaceId('w')],
+  ])('is no conflict over %s', async (_, call) => {
+    const refused = () => new Response('{}', { status: 409, headers: { 'X-AgentRQ-Refusal': 'another_account' } })
+    vi.stubGlobal('fetch', vi.fn(async (url) => (String(url).endsWith('/auth/refresh') ? new Response('{}', { status: 503 }) : refused())))
+    vi.resetModules()
+    const api = await import('../src/api')
+
+    await expect(call(api)).rejects.toMatchObject({ status: 421 })
+  })
+})
+
+describe('signing out where the databases cannot be listed', () => {
+  it('deletes their own, the page\'s account\'s and the stored one by name', async () => {
+    const deleted = []
+    const factory = {
+      deleteDatabase: (name) => {
+        deleted.push(name)
+        const request = {}
+        queueMicrotask(() => request.onsuccess())
+        return request
+      },
+    }
+    localStorage.setItem(ACCOUNT_KEY, 'b')
+    notePageAccount({ id: 'p', accountId: 'a' })
+
+    await forgetPerson({ signedOut: true, userId: 'p', env: { storage: localStorage, session: sessionStorage, factory } })
+
+    expect(deleted.sort()).toEqual(['agentrq-cache:p', 'agentrq-cache:p+a', 'agentrq-cache:p+b'])
   })
 })
