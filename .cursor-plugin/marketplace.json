@@ -5,18 +5,18 @@
     "email": "hi@agentrq.com"
   },
   "metadata": {
-    "description": "Task manager for AI agents. Orchestrate multiple agents, trigger agentic flows with events on your desired language."
+    "description": "Task manager and orchestrator for AI agents. Trigger agentic flows with events in your desired language."
   },
   "plugins": [
     {
       "name": "agentrq",
       "source": "./plugins/cursor/agentrq",
-      "description": "Human-in-the-loop agent orchestration for managing multiple agents with specialized tasks."
+      "description": "Task manager and orchestrator for AI agents"
     },
     {
       "name": "agentrq-workspace",
       "source": "./plugins/cursor/agentrq-workspace",
-      "description": "Human-in-the-loop task manager for AI agents"
+      "description": "Task manager and orchestrator for AI agents, in one workspace"
     }
   ]
 }

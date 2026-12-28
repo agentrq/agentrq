@@ -43,6 +43,11 @@ func (h *handler) closedMiddleware() fiber.Handler {
 		if route == nil || route.Name == "" && route.Path == "/*" {
 			return c.Next()
 		}
+		// What is open to somebody with no account of their own is, whatever
+		// became of the one they had.
+		if noAccountOf(c) != nil {
+			return c.Next()
+		}
 		no := h.closed.RefusesRoute(accountWorkedOn(c), route.Name)
 		if no == nil {
 			return c.Next()
@@ -73,9 +78,9 @@ func ClosedStreams(closed ClosedAccounts, authn auth.Authenticator, tokens auth.
 			http.Error(w, auth.ErrUnavailable.Error(), http.StatusServiceUnavailable)
 			return
 		}
-		if errors.Is(err, auth.ErrAccountNotAllowed) {
-			w.Header().Set(auth.RefusalHeader, err.Error())
-			http.Error(w, err.Error(), http.StatusForbidden)
+		if reason := auth.AccountRefused(err); reason != "" {
+			w.Header().Set(auth.RefusalHeader, reason)
+			http.Error(w, reason, http.StatusForbidden)
 			return
 		}
 		if err != nil {

@@ -31,27 +31,7 @@
 
 import { ANOTHER_ACCOUNT, refusal, refusalOf, renewedForThisPage } from '../utils/pageAccount';
 import { lastShown, stillTheirs } from '../utils/personState';
-
-// One lock for every tab, so no renewal answers after a switch of account that
-// went out later and puts the old one back.
-const SESSION_LOCK = 'agentrq:session'
-/** How long another tab's hung renewal is waited for. */
-export const LOCK_WAIT_MS = 10000
-
-async function inTurn(locks, run) {
-  if (!locks) return run()
-  let ran = false
-  try {
-    return await locks.request(SESSION_LOCK, { signal: AbortSignal.timeout(LOCK_WAIT_MS) }, () => {
-      ran = true
-      return run()
-    })
-  } catch (err) {
-    // Not granted: a page that may not use them, or one waited too long for.
-    if (ran) throw err
-    return run()
-  }
-}
+import { inTurn } from '../utils/sessionLock';
 
 // Pages read a 409 as their own conflict, a note saved over or a card already
 // answered: a refusal for the account reaches them under a status none reads.

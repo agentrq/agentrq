@@ -23,6 +23,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/authz"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 )
@@ -86,6 +87,9 @@ type Handler struct {
 	// Closed is whether an account is closed, whose browser is not connected.
 	// Optional.
 	Closed func(accountID int64) bool
+	// Admit asks before a browser is let in whether its person still may be
+	// here, as its ticket may be from before. Optional.
+	Admit func(ctx context.Context, personID, accountID int64) error
 	// KeptOut closes its channel once a person with a browser connected may no
 	// longer be here, which closes the socket. Optional.
 	KeptOut func(ctx context.Context, personID, accountID int64) <-chan struct{}
@@ -187,6 +191,16 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if h.Closed != nil && h.Closed(accountID) {
 		http.Error(w, "the account is closed", http.StatusForbidden)
 		return
+	}
+	if h.Admit != nil {
+		switch err := h.Admit(r.Context(), personID, accountID); {
+		case errors.Is(err, auth.ErrUnavailable):
+			http.Error(w, "try again", http.StatusServiceUnavailable)
+			return
+		case err != nil:
+			http.Error(w, "not allowed", http.StatusForbidden)
+			return
+		}
 	}
 	browserID := r.URL.Query().Get("browser")
 	if !browserIDPattern.MatchString(browserID) {

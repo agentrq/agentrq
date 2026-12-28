@@ -32,6 +32,10 @@ const errNoEmail err = "a person who signs in needs an email address"
 // _localIdentity holds who the auth middleware let in.
 const _localIdentity = "identity"
 
+// _localNoAccount holds what is open to somebody it let in with no account of
+// their own, nothing for anyone else.
+const _localNoAccount = "no_account"
+
 // SignedIn is who is signed in, in a request behind the auth middleware.
 func SignedIn(c fiber.Ctx) auth.Identity {
 	id, _ := c.Locals(_localIdentity).(auth.Identity)
@@ -178,8 +182,9 @@ func (h *handler) takenUp(ctx context.Context, c fiber.Ctx, who auth.Identity) (
 	person := who.PersonID
 	account, kept := h.chosenAccount(c, person)
 	if kept {
-		err := h.mayWorkOn(ctx, who, account)
-		if !errors.Is(err, entity.ErrNotFound) && !errors.Is(err, auth.ErrAccountNotAllowed) {
+		who.Account = otherThan(person, account)
+		err := h.mayWorkOn(ctx, who)
+		if !errors.Is(err, entity.ErrNotFound) && auth.AccountRefused(err) == "" {
 			return h.takenAs(person, account, err)
 		}
 	} else if h.startsIn == nil {
@@ -187,30 +192,52 @@ func (h *handler) takenUp(ctx context.Context, c fiber.Ctx, who auth.Identity) (
 	}
 	// A choice that no longer holds goes: kept, the first renewal would ask for
 	// it again and be refused.
-	account, err := person, error(nil)
-	if h.startsIn != nil {
-		account, err = h.startsIn(ctx, person)
-	}
-	if err == nil {
-		err = h.mayWorkOn(ctx, who, account)
-		// The add-on's answer, not the person, is what is not there.
-		if errors.Is(err, entity.ErrNotFound) {
-			err = fmt.Errorf("%w: it starts them on an account that is not there", auth.ErrUnavailable)
-		}
-	}
+	who.Account = ""
+	account, err := h.startingAccount(ctx, who)
 	if err != nil {
 		return h.takenAs(person, account, err)
 	}
 	return account, h.keepAccount(c, person, account)
 }
 
-// mayWorkOn is nil when who may work on account, as their own always is.
-func (h *handler) mayWorkOn(ctx context.Context, who auth.Identity, account string) error {
-	if account == who.PersonID {
-		return nil
+// otherThan is account as an Identity holds it: "" for the person's own.
+func otherThan(person, account string) string {
+	if account == person {
+		return ""
 	}
-	who.Account = account
-	if _, err := h.crud.FindUserByID(ctx, monoflake.IDFromBase62(account).Int64()); err != nil {
+	return account
+}
+
+// startingAccount is where the add-on starts who, and they may work: their own
+// account with no add-on that says, also when it is none to work in.
+func (h *handler) startingAccount(ctx context.Context, who auth.Identity) (string, error) {
+	if h.startsIn == nil {
+		return who.PersonID, nil
+	}
+	account, err := h.startsIn(ctx, who.PersonID)
+	if err != nil {
+		return account, err
+	}
+	who.Account = otherThan(who.PersonID, account)
+	err = h.mayWorkOn(ctx, who)
+	switch {
+	case errors.Is(err, auth.ErrNoAccount):
+		err = nil
+	// The add-on's answer, not the person, is what is not there.
+	case errors.Is(err, entity.ErrNotFound):
+		err = fmt.Errorf("%w: it starts them on an account that is not there", auth.ErrUnavailable)
+	}
+	return account, err
+}
+
+// mayWorkOn is nil when who may work on the account they are on. Their own is
+// asked about only where somebody may have none.
+func (h *handler) mayWorkOn(ctx context.Context, who auth.Identity) error {
+	if who.Account == "" {
+		if h.addOnAuthn == nil || h.addOnAuthn.NoAccount == nil {
+			return nil
+		}
+	} else if _, err := h.crud.FindUserByID(ctx, monoflake.IDFromBase62(who.Account).Int64()); err != nil {
 		return err
 	}
 	return auth.AuthenticatorOr(h.authn, h.tokenSvc).Recheck(ctx, who)

@@ -21,6 +21,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -72,6 +73,8 @@ type signer struct {
 	down error
 	// startsIn is where it starts a person, nil for on their own.
 	startsIn func(ctx context.Context, personID int64) (int64, error)
+	// noAccount is for those with none of their own, nil where all have one.
+	noAccount *addon.NoAccount
 	// unlicensed is one that is on but does not run.
 	unlicensed bool
 	// push is told of each push notification sent to pushHost.
@@ -123,7 +126,7 @@ func (g *signer) addOn() addon.AddOn {
 		}
 		g.host = h
 		return addon.Parts{
-			Authn: &addon.Authn{Routes: g.routes, Authenticate: g.authenticate, WorksOn: g.worksOn, Shared: g.shared, StartsIn: g.startsIn, LoginPage: func(context.Context) addon.LoginPage {
+			Authn: &addon.Authn{Routes: g.routes, Authenticate: g.authenticate, WorksOn: g.worksOn, Shared: g.shared, StartsIn: g.startsIn, NoAccount: g.noAccount, LoginPage: func(context.Context) addon.LoginPage {
 				return addon.LoginPage{Google: true, Providers: []addon.LoginProvider{{ID: "acme", Name: "Acme"}}}
 			}},
 			Routes: func(r fiber.Router) {
@@ -733,8 +736,20 @@ func TestAnAddOnsSignOutBackFromAnotherSiteEndsTheSession(t *testing.T) {
 // What a person has open is closed once the add-on keeps them out, and not
 // while it only fails: an event stream, a terminal and the Chrome extension.
 func TestAPersonKeptOutLosesWhatTheyHaveOpen(t *testing.T) {
+	losesWhatTheyHaveOpen(t, &signer{email: "alice@example.com"}, func(g *signer) { g.keepOut(nil, alice) })
+}
+
+// So does somebody whose own account is no longer one to work in.
+func TestAPersonWithNoAccountLosesWhatTheyHaveOpen(t *testing.T) {
+	var none atomic.Bool
+	losesWhatTheyHaveOpen(t, &signer{email: "alice@example.com", noAccount: &addon.NoAccount{
+		Is:    func(context.Context, int64) (bool, error) { return none.Load(), nil },
+		Pages: []string{"/none"},
+	}}, func(g *signer) { g.keepOut(nil); none.Store(true) })
+}
+
+func losesWhatTheyHaveOpen(t *testing.T, g *signer, lose func(*signer)) {
 	const daemon = "machine-token"
-	g := &signer{email: "alice@example.com"}
 	s := g.start(t, nil)
 	s.must(s.db.Model(&model.Machine{}).Where("id = ?", machineID).Update("token_hash", machine.HashSecret(daemon)).Error)
 	srv := httptest.NewServer(s)
@@ -817,7 +832,7 @@ func TestAPersonKeptOutLosesWhatTheyHaveOpen(t *testing.T) {
 		default:
 		}
 	}
-	g.keepOut(nil, alice)
+	lose(g)
 	for name, over := range open {
 		select {
 		case <-over:

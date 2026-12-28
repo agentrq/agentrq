@@ -62,7 +62,8 @@ type Authn struct {
 	// StartsIn is the account a sign-in puts personID on, in a browser that
 	// keeps no choice for them, or one that no longer holds: personID for their
 	// own, or another, which WorksOn must then say yes to. The answer is kept in
-	// the browser. A renewal never asks, so it moves nobody. An error refuses the
+	// the browser. A renewal asks only about somebody NoAccount.Is says yes to,
+	// who can work nowhere, so it moves nobody mid-use. An error refuses the
 	// sign-in, and so does 0: never their own instead. It is not asked about
 	// root. Nil starts everyone on their own.
 	StartsIn func(ctx context.Context, personID int64) (accountID int64, err error)
@@ -71,10 +72,32 @@ type Authn struct {
 	// whoever started them: it is asked at their calls, so it should be quick,
 	// and keep no answer. An error refuses the call. Give it with WorksOn.
 	Shared func(ctx context.Context, accountID int64) (bool, error)
+	// NoAccount is for people with no account of their own to work in; nil,
+	// everyone has one.
+	NoAccount *NoAccount
 	// LoginPage is what the login page offers besides the root access token,
 	// read each time the page opens. ctx ends after 5 s: answer what there is
 	// then, since root signs in on the same page.
 	LoginPage func(ctx context.Context) LoginPage
+}
+
+// NoAccount is what a person with no account of their own to work in still
+// reaches: who they are, their export, deleting their account, signing out, and
+// what is named here. Every other route, server, stream and file refuses them.
+type NoAccount struct {
+	// Is says whether personID has none, or one they no longer work in. It is
+	// asked after Authenticate, at every request of a session on the person's own account, and
+	// about its open connections, so it should be quick; never about root, or
+	// a session on another account. An error is neither yes nor no, and is
+	// answered with a 503.
+	Is func(ctx context.Context, personID int64) (bool, error)
+	// Pages are the web app's paths they can use, such as "/no-account"; they
+	// are sent to the first.
+	Pages []string
+	// Open are the names of the add-ons' signed-in routes that stay open to
+	// them, such as those the pages call. The server's log warns of one no
+	// running add-on has.
+	Open []string
 }
 
 // Identity is who a session stands for.

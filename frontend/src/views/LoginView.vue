@@ -21,9 +21,9 @@
       </p>
       <div>
         <p class="mb-3.5 text-[10px] font-extrabold uppercase tracking-[0.18em] text-zinc-400">Claude Code · ACP · MCP</p>
-        <h2 class="mb-4 max-w-[22rem] text-[40px] font-bold leading-[1.05] tracking-tight">Task manager for AI agents.</h2>
+        <h2 class="mb-4 max-w-[22rem] text-[40px] font-bold leading-[1.05] tracking-tight">Task manager and orchestrator for AI&nbsp;agents.</h2>
         <p class="max-w-[27rem] text-[15px] leading-relaxed text-pretty text-zinc-400">
-          Self-learning task manager and orchestrator for AI&nbsp;agents, with distributed memory, shared skills and built-in project management.
+          Self-learning, with distributed memory, shared skills and built-in project management.
         </p>
       </div>
       <p class="font-mono text-xs text-zinc-500">you → task → agent → you</p>
@@ -42,7 +42,7 @@
           </div>
           <h2 class="text-3xl font-black text-gray-900 dark:text-zinc-50 tracking-tight mb-2">AgentRQ</h2>
           <p class="text-gray-500 dark:text-zinc-400 text-sm leading-relaxed">
-            Autonomous Workspace Pipeline
+            Task manager and orchestrator for AI agents
           </p>
         </div>
         <div class="hidden lg:block mb-8">

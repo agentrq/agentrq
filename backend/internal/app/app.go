@@ -768,7 +768,7 @@ func New(cfg Config) (*App, error) {
 	terminalTexts = terminaltext.New(terminaltext.Params{
 		Repo:    repo,
 		Allowed: access.TerminalStillAllowed(checker, authn, crudCtrl),
-		KeptOut: ofAccount(access.KeptOut(authn, crudCtrl)),
+		KeptOut: access.AccountKeptOut(authn, crudCtrl),
 	})
 
 	// The agent launch, built below once the MCP manager it needs exists; the
@@ -1232,6 +1232,7 @@ func New(cfg Config) (*App, error) {
 		Hub:       siteHub,
 		Store:     siteshare.Store{Repo: repo, IDs: ids},
 		Auth:      browserTicketAuth(tokenSvc),
+		Admit:     access.StillAdmitted(authn, crudCtrl),
 		Closed:    closed.Closed,
 		KeptOut:   access.KeptOut(authn, crudCtrl),
 		Shut:      access.OrClosed(closed),
@@ -1564,11 +1565,6 @@ func skipStaticHandler(path string) bool {
 	return !namesAFile(path)
 }
 
-// ofAccount watches over an account on its own behalf.
-func ofAccount(keptOut func(ctx context.Context, personID, accountID int64) <-chan struct{}) func(ctx context.Context, userID int64) <-chan struct{} {
-	return func(ctx context.Context, userID int64) <-chan struct{} { return keptOut(ctx, userID, userID) }
-}
-
 // terminalViewCounter is the one thing the terminal hooks need.
 //
 // Narrow rather than the whole controller, so the hook can be tested with four
@@ -1625,9 +1621,9 @@ func eventsHandler(ctrl crud.Controller, bus *eventbus.Bus, authn auth.Authentic
 			http.Error(w, auth.ErrUnavailable.Error(), http.StatusServiceUnavailable)
 			return
 		}
-		if errors.Is(err, auth.ErrAccountNotAllowed) {
-			w.Header().Set(auth.RefusalHeader, err.Error())
-			http.Error(w, err.Error(), http.StatusForbidden)
+		if reason := auth.AccountRefused(err); reason != "" {
+			w.Header().Set(auth.RefusalHeader, reason)
+			http.Error(w, reason, http.StatusForbidden)
 			return
 		}
 		if err != nil {

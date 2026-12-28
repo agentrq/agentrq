@@ -30,7 +30,7 @@ supervisor MCP URL to `~/.cursor/mcp.json` yourself instead:
 To try a change locally, copy this folder to `~/.cursor/plugins/local/agentrq` and run
 **Developer: Reload Window**.
 
-Human-in-the-loop task manager for agents. Connects to the AgentRQ supervisor MCP server (account-level — manage workspaces and tasks across all of them).
+Task manager and orchestrator for AI agents. Connects to the AgentRQ supervisor MCP server (account-level — manage workspaces and tasks across all of them).
 
 **Tools:**
 

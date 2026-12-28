@@ -12,6 +12,7 @@ import (
 	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/internal/controller/closedaccounts"
 	handlerapi "github.com/agentrq/agentrq/backend/internal/handler/api"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
@@ -44,6 +45,13 @@ func checkAddOnAuthn(a addon.AddOn, authn *addon.Authn) error {
 	// Without it, agents would keep every right beside the people let in.
 	case authn != nil && authn.WorksOn != nil && authn.Shared == nil:
 		return fmt.Errorf("add-on %s: Authn.WorksOn needs Authn.Shared", a.Name)
+	case authn == nil || authn.NoAccount == nil:
+		return nil
+	case authn.NoAccount.Is == nil || len(authn.NoAccount.Pages) == 0:
+		return fmt.Errorf("add-on %s: NoAccount needs Is and Pages", a.Name)
+	}
+	if err := closedaccounts.CheckPages("NoAccount", authn.NoAccount.Pages); err != nil {
+		return fmt.Errorf("add-on %s: %w", a.Name, err)
 	}
 	return nil
 }

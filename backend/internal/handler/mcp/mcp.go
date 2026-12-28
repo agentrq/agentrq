@@ -508,8 +508,8 @@ func (h *handler) authorizeRequest(w http.ResponseWriter, r *http.Request) (req 
 			http.Error(w, auth.ErrUnavailable.Error(), http.StatusServiceUnavailable)
 			return oauthconsent.Request{}, "", auth.Identity{}, false
 		}
-		if errors.Is(err, auth.ErrAccountNotAllowed) {
-			http.Error(w, auth.ErrAccountNotAllowed.Error(), http.StatusForbidden)
+		if reason := auth.AccountRefused(err); reason != "" {
+			http.Error(w, reason, http.StatusForbidden)
 			return oauthconsent.Request{}, "", auth.Identity{}, false
 		}
 		if err == nil {
