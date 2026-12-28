@@ -34,6 +34,9 @@ type (
 		// KeptOut is whether an account is kept from signing in, which is then
 		// sent nothing; nil keeps nobody out.
 		KeptOut func(ctx context.Context, userID int64) bool
+		// ClosedWelcome is what the welcome email says in place of the account
+		// being ready, of an add-on that closes new accounts; empty without one.
+		ClosedWelcome string
 	}
 
 	Controller interface {
@@ -50,7 +53,9 @@ type (
 
 		smtpEnabled bool
 		keptOut     func(ctx context.Context, userID int64) bool
-		retryDelays []time.Duration
+
+		closedWelcome string
+		retryDelays   []time.Duration
 		// waiting is the emails held to be sent again.
 		waiting atomic.Int64
 	}
@@ -76,7 +81,9 @@ func New(p Params) (Controller, error) {
 
 		smtpEnabled: p.SMTPEnabled,
 		keptOut:     p.KeptOut,
-		retryDelays: retryDelays,
+
+		closedWelcome: p.ClosedWelcome,
+		retryDelays:   retryDelays,
 	}
 
 	// Add workers for email queue

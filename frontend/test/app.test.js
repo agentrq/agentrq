@@ -83,6 +83,7 @@ describe('routes', () => {
       '/login',
       '/signup',
       '/license-locked',
+      '/:pathMatch(.*)*',
     ])
   })
 
@@ -165,7 +166,8 @@ describe('routes', () => {
     expect(resolved.length).toBe(flatten(routes.filter((r) => !r.redirect)).length + extraViews)
     for (const [path, module] of resolved) {
       expect(module.default, `${path} resolved to a module with no default export`).toBeTruthy()
-      expect(module.default.name, `${path} resolved to the page of an add-on that is off`).not.toBe('AddOnOff')
+      // The last route is what an unknown address shows, as such a page does.
+      if (path !== '/:pathMatch(.*)*') expect(module.default.name, `${path} resolved to the page of an add-on that is off`).not.toBe('NotFoundView')
     }
     signedInUser.mockResolvedValue(null)
   }, 30_000)
@@ -448,8 +450,8 @@ describe('createAgentRQApp', () => {
     const web = createAgentRQApp({ history: createMemoryHistory() }).router
     const desktop = createAgentRQApp({ history: createMemoryHistory(), platform: 'desktop' }).router
     for (const path of ['/admin/login', '/admin/hooks']) {
-      expect(web.resolve(path).matched).toHaveLength(1)
-      expect(desktop.resolve(path).matched).toHaveLength(0)
+      expect(web.resolve(path).meta.notFound).toBeUndefined()
+      expect(desktop.resolve(path).meta.notFound).toBe(true)
     }
   })
 

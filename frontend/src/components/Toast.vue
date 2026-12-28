@@ -167,6 +167,13 @@ function pillsFor(toast) {
   }
 }
 
+/* Where the Menu button is (under Tailwind's md), a message stands above it. */
+@media (max-width: 767px) {
+  .toast-container {
+    bottom: calc(env(safe-area-inset-bottom) + 52px);
+  }
+}
+
 .dark .toast {
   background: #1f1f1e;
   color: #f4f4f5;

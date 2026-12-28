@@ -5,6 +5,7 @@
 package link
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -1251,6 +1252,16 @@ func TestAnUnreadableLimitChangesNothing(t *testing.T) {
 	l.sessionLimit(wire.Control{Op: wire.OpSessionLimit, Body: json.RawMessage(`{"limit":0}`)})
 	if own, _ := sup.Caps("work"); own != (supervisor.Cap{Limit: 0, From: "server"}) {
 		t.Errorf("after the server's 0, the cap = %+v; want no cap, from the server", own)
+	}
+}
+
+// The log says the limit itself, not where it is held in memory.
+func TestTheSessionLimitIsLoggedAsANumber(t *testing.T) {
+	var logged bytes.Buffer
+	l := New("work", "ws://unused", Identity{}, realDialer{}, supervisor.New(nil, 8, 0), slog.New(slog.NewTextHandler(&logged, nil)))
+	l.sessionLimit(wire.Control{Op: wire.OpSessionLimit, Body: json.RawMessage(`{"limit":24}`)})
+	if !strings.Contains(logged.String(), "limit=24\n") {
+		t.Errorf("logged %q, want limit=24", logged.String())
 	}
 }
 

@@ -866,6 +866,7 @@ describe('the page every write tool shows', () => {
       for (const result of results) {
         const path = t.screen.before ? t.screen.before(EVERY_FIELD) : t.screen.after(EVERY_FIELD, result);
         expect(router.resolve(path).matched.length, `${t.name} -> ${path}`).toBeGreaterThan(0);
+        expect(router.resolve(path).meta.notFound, `${t.name} -> ${path}`).toBeUndefined();
         expect(path, t.name).not.toMatch(/undefined|\/\/|\.\./);
       }
     }

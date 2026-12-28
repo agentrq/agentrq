@@ -712,7 +712,7 @@ func (c *controller) RespondToTask(ctx context.Context, req entity.RespondToTask
 		}
 		return nil, err
 	}
-	if errors.Is(err, entity.ErrAnotherTaskOngoing) || errors.Is(err, base.ErrVersionConflict) {
+	if errors.Is(err, entity.ErrAnotherTaskOngoing) || errors.Is(err, entity.ErrTaskPaused) || errors.Is(err, base.ErrVersionConflict) {
 		unsave() // refused, so not stored
 		return nil, err
 	}

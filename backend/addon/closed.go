@@ -27,6 +27,11 @@ type ClosedAccounts struct {
 	Pages []string
 	// Message is what a refusal says, to a person and to an agent.
 	Message string
+	// Welcome is for an add-on whose new accounts are closed until their owner
+	// has done something: the welcome email says it in place of telling a new
+	// account it is ready and to create a task. Plain text, one paragraph;
+	// empty keeps the email as it is.
+	Welcome string
 	// Open are the names of the signed-in routes that stay open besides the
 	// server's own for the person, such as those the pages call.
 	Open []string

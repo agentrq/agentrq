@@ -310,9 +310,9 @@ export function serverLinkFromEvent(event, origin, router) {
   const url = messageLinkFromEvent(event);
   if (!url || ![].concat(origin).includes(url.origin)) return '';
   const to = url.pathname + url.search + url.hash;
-  // The server's files and API are no page, and match no route.
+  // The server's files and API are no page: only the not-found one fits them.
   const { matched, meta } = router.resolve(to);
-  return matched.length && !meta.signedOut ? to : '';
+  return matched.length && !meta.notFound && !meta.signedOut ? to : '';
 }
 
 /**

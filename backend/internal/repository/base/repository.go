@@ -456,7 +456,7 @@ type Repository interface {
 	// The tasks PauseTasksOf paused, until StartPausedTasks starts them again.
 	ListPausedTasks(ctx context.Context, accountID int64, limit int) ([]PausedTask, error)
 	CountPausedTasks(ctx context.Context, accountID int64) (int64, error)
-	StartPausedTasks(ctx context.Context, accountID, personID int64, ids []int64, at time.Time, again func(cronSchedule string, dueAt int64) (string, int64)) ([]model.Task, error)
+	StartPausedTasks(ctx context.Context, accountID, personID int64, ids []int64, at time.Time, again func(cronSchedule string, dueAt int64, paused time.Time) (string, int64)) ([]model.Task, error)
 	// The triggers and steps PauseTasksOf paused too, what an agent made that
 	// nobody is known for, and what somebody who left may still reach.
 	ListPausedAutomations(ctx context.Context, accountID int64, limit int) (PausedAutomations, error)

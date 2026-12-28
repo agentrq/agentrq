@@ -6,7 +6,7 @@
 
 <template>
   <aside ref="asideRef" data-side-panel :data-full="panel.state.full || undefined"
-         :class="['relative h-full min-h-0 flex pb-4 pr-4', flushTop ? '' : 'pt-4', panel.state.full ? 'flex-1 min-w-0' : 'shrink-0']"
+         :class="['relative h-full min-h-0 flex pb-4 pr-4', flushTop ? '' : 'pt-[var(--page-top,1rem)]', panel.state.full ? 'flex-1 min-w-0' : 'shrink-0']"
          :style="panel.state.full ? null : { width: `${width}px` }"
          @keydown="onKeydown">
 
