@@ -344,8 +344,8 @@ func (h *handler) deleteMachine() fiber.Handler {
 func (h *handler) confirmMachine() fiber.Handler {
 	return func(c fiber.Ctx) error {
 		c.Set(_headerContentType, _mimeJSON)
-		if signedin.PersonID(c) != signedin.AccountID(c) {
-			return c.Status(fiber.StatusForbidden).Send(mapper.FromMessageToHTTPResponse("Only the account's own person can confirm a machine.", fiber.StatusForbidden))
+		if onAnotherAccount(c) {
+			return refuseNotHolder(c)
 		}
 		var payload struct {
 			ConnectedFrom string `json:"connectedFrom"`

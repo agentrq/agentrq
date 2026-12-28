@@ -167,8 +167,10 @@ func toMachineView(m model.Machine, now time.Time, sessions int, number int64) e
 		SessionCeiling:   MachineMaxSessions,
 		Metrics:          toMetricsView(m),
 	}
-	if view.NeedsConfirmation = machinerules.Held(standing(m), number, m.ConnectedFrom); view.NeedsConfirmation {
-		view.ConnectedFrom = m.ConnectedFrom
+	view.NeedsConfirmation = machinerules.Held(standing(m), number, m.ConnectedFrom)
+	// Where from, for whoever is asked whether a machine is theirs.
+	if view.Online || view.NeedsConfirmation {
+		view.ConnectedFrom, view.ConnectedSince = m.ConnectedFrom, m.ConnectedAt
 	}
 	view.CredentialStale = !view.NeedsConfirmation && m.TokenNumber < number
 	view.WillNeedConfirmation = view.NeedsConfirmation || !view.Online || machinerules.Contested(m.ContestedAt, now)

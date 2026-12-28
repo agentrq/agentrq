@@ -354,12 +354,12 @@ func TestMachineViewOfAHeldMachine(t *testing.T) {
 		number int64
 		want   said
 	}{
-		"nobody left":        {func(*model.Machine) {}, 0, said{}},
-		"made since":         {func(*model.Machine) {}, 1, said{}},
+		"nobody left":        {func(*model.Machine) {}, 0, said{from: "10.0.0.1"}},
+		"made since":         {func(*model.Machine) {}, 1, said{from: "10.0.0.1"}},
 		"offline":            {func(m *model.Machine) { m.LastSeenAt = &longAgo }, 0, said{will: true}},
-		"two sockets lately": {func(m *model.Machine) { m.ContestedAt = &seen }, 1, said{will: true}},
-		"two sockets once":   {func(m *model.Machine) { m.ContestedAt = &longAgo }, 1, said{}},
-		"let renew":          {func(m *model.Machine) { m.RenewNumber, m.RenewFrom = 2, "10.0.0.1" }, 2, said{stale: true}},
+		"two sockets lately": {func(m *model.Machine) { m.ContestedAt = &seen }, 1, said{will: true, from: "10.0.0.1"}},
+		"two sockets once":   {func(m *model.Machine) { m.ContestedAt = &longAgo }, 1, said{from: "10.0.0.1"}},
+		"let renew":          {func(m *model.Machine) { m.RenewNumber, m.RenewFrom = 2, "10.0.0.1" }, 2, said{stale: true, from: "10.0.0.1"}},
 		"held":               {func(*model.Machine) {}, 2, said{needs: true, will: true, from: "10.0.0.1"}},
 	} {
 		m := on

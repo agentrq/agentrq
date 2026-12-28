@@ -18,7 +18,7 @@ import (
 // the machines connected now renew their tokens for it: those heard from since
 // heardSince, let in until now, and no second socket since calmSince. In one
 // transaction, so no server sees the number without them.
-func (r *repository) RaiseAgentTokenNumber(ctx context.Context, userID int64, heardSince, calmSince time.Time) (int64, error) {
+func (r *repository) RaiseAgentTokenNumber(ctx context.Context, userID int64, heardSince, calmSince time.Time, ask []int64) (int64, error) {
 	row := model.AgentTokenNumber{UserID: userID, Number: 1, UpdatedAt: time.Now().UTC()}
 	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
 		// One statement adds it: two servers raising at once raise it twice.
@@ -29,7 +29,11 @@ func (r *repository) RaiseAgentTokenNumber(ctx context.Context, userID int64, he
 		if err != nil {
 			return err
 		}
-		return tx.Model(&model.Machine{}).
+		renewed := tx.Model(&model.Machine{})
+		if len(ask) > 0 {
+			renewed = renewed.Where("id NOT IN ?", ask)
+		}
+		return renewed.
 			Where("user_id = ? AND instance_id <> '' AND last_seen_at >= ?", userID, heardSince).
 			Where("contested_at IS NULL OR contested_at < ?", calmSince).
 			Where("token_number >= ? OR (renew_number >= ? AND renew_from = connected_from)", row.Number-1, row.Number-1).

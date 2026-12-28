@@ -26,7 +26,7 @@ func TestAgentTokenNumbers(t *testing.T) {
 		}
 		for i, userID := range []int64{5, 5, 7} {
 			want := []int64{1, 2, 1}[i]
-			if n, err := r.RaiseAgentTokenNumber(ctx, userID, time.Time{}, time.Time{}); err != nil || n != want {
+			if n, err := r.RaiseAgentTokenNumber(ctx, userID, time.Time{}, time.Time{}, nil); err != nil || n != want {
 				t.Errorf("account %d raised to %d, %v; want %d", userID, n, err, want)
 			}
 		}
@@ -123,7 +123,7 @@ func TestRaisingLetsTheConnectedMachinesRenew(t *testing.T) {
 			}
 			return ids
 		}
-		if n, err := r.RaiseAgentTokenNumber(ctx, 5, heard, calm); err != nil || n != 1 || !slices.Equal(let(), []int64{1, 5}) {
+		if n, err := r.RaiseAgentTokenNumber(ctx, 5, heard, calm, nil); err != nil || n != 1 || !slices.Equal(let(), []int64{1, 5}) {
 			t.Fatalf("number %d, %v, let %v", n, err, let())
 		}
 
@@ -132,7 +132,7 @@ func TestRaisingLetsTheConnectedMachinesRenew(t *testing.T) {
 		if err := r.RecordMachineConnection(ctx, 5, "192.0.2.9"); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := r.RaiseAgentTokenNumber(ctx, 5, heard, calm); err != nil || !slices.Equal(let(), []int64{1}) {
+		if _, err := r.RaiseAgentTokenNumber(ctx, 5, heard, calm, nil); err != nil || !slices.Equal(let(), []int64{1}) {
 			t.Errorf("%v, let %v", err, let())
 		}
 
@@ -149,17 +149,45 @@ func TestRaisingLetsTheConnectedMachinesRenew(t *testing.T) {
 		if err := r.RecordMachineContested(ctx, 1, now); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := r.RaiseAgentTokenNumber(ctx, 5, heard, calm); err != nil || len(let()) != 0 {
+		if _, err := r.RaiseAgentTokenNumber(ctx, 5, heard, calm, nil); err != nil || len(let()) != 0 {
 			t.Errorf("after two sockets: %v, let %v", err, let())
 		}
 		if err := db.Migrator().DropTable(&model.Machine{}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := r.RaiseAgentTokenNumber(ctx, 5, heard, calm); err == nil {
+		if _, err := r.RaiseAgentTokenNumber(ctx, 5, heard, calm, nil); err == nil {
 			t.Error("raised though the machines could not be told")
 		}
 		if n, _ := r.AgentTokenNumber(ctx, 5); n != 3 {
 			t.Errorf("the number moved without them: %d", n)
+		}
+	})
+}
+
+// A machine the person asked about is not renewed by itself, then or later, and
+// one of another account is left alone.
+func TestRaisingLeavesOutTheMachinesAskedAbout(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		migrateAll(t, db)
+		ctx := context.Background()
+		now := time.Now().UTC()
+		for _, id := range []int64{1, 2} {
+			mustCreate(t, db, &model.Machine{ID: id, UserID: 5, InstanceID: "a", LastSeenAt: &now, TokenHash: strconv.FormatInt(id, 10), ConnectedFrom: "10.0.0.1"})
+		}
+		for _, ask := range [][]int64{{2, 999}, nil} {
+			number, err := r.RaiseAgentTokenNumber(ctx, 5, now.Add(-time.Minute), now.Add(-time.Minute), ask)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for id, renewed := range map[int64]bool{1: true, 2: false} {
+				m, err := r.GetMachine(ctx, id, 5)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := m.RenewNumber == number; got != renewed {
+					t.Errorf("raise %d leaving out %v: machine %d renewed %v", number, ask, id, got)
+				}
+			}
 		}
 	})
 }

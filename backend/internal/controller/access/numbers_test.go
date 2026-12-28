@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -16,12 +17,14 @@ import (
 )
 
 type numberStore struct {
-	mu   sync.Mutex
-	all  map[int64]int64
-	fail error
+	mu    sync.Mutex
+	all   map[int64]int64
+	fail  error
+	asked []int64
 }
 
-func (s *numberStore) RaiseAgentTokenNumber(_ context.Context, userID int64, _, _ time.Time) (int64, error) {
+func (s *numberStore) RaiseAgentTokenNumber(_ context.Context, userID int64, _, _ time.Time, ask []int64) (int64, error) {
+	s.asked = ask
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.fail != nil {
@@ -63,7 +66,7 @@ func TestNumbers(t *testing.T) {
 	if closedChan(waiting) {
 		t.Fatal("ended before anybody left")
 	}
-	if err := n.Raise(ctx, 5); err != nil || n.Of(account) != 1 || !closedChan(waiting) {
+	if err := n.Raise(ctx, 5, 7, 8); err != nil || !slices.Equal(store.asked, []int64{7, 8}) || n.Of(account) != 1 || !closedChan(waiting) {
 		t.Fatalf("raised: %v, number %d, told %v", err, n.Of(account), closedChan(waiting))
 	}
 	// Asked about an older number: ended already.

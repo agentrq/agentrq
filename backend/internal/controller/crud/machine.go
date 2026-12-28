@@ -216,7 +216,7 @@ func (c *controller) ConfirmMachine(ctx context.Context, req entity.ConfirmMachi
 	if !ok {
 		return entity.ErrNotFound
 	}
-	auditedFor(ctx, audit.MachineConfirm, uid).
+	auditedFor(ctx, audit.MachineAccept, uid).
 		Str("machine_id", monoflake.ID(id).String()).Msg("machine confirmed")
 	return nil
 }

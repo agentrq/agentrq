@@ -294,6 +294,7 @@ var namedInRequest = map[string]string{
 	"POST /machines/codes":                        "",
 	"POST /machines/:id/update":                   "",
 	"POST /machines/:id/restart":                  "",
+	"POST /machines/:id/confirm":                  "",
 	"PUT /machines/:id/acp-gateway":               "",
 	"PUT /machines/:id/custom-agents/:agentId":    "",
 	"DELETE /machines/:id/custom-agents/:agentId": "",

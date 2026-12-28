@@ -103,7 +103,7 @@ const (
 	MachineCredentialSend    Action = "machine.credential.send"
 	MachineCredentialReplace Action = "machine.credential.replace"
 	// The account's person said a held machine is theirs.
-	MachineConfirm Action = "machine.confirm"
+	MachineAccept Action = "machine.accept"
 	// MachineConnect is an agentrqd connecting with its machine token, or
 	// refused; MachineDisconnect its connection ending.
 	MachineConnect    Action = "machine.connect"

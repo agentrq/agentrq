@@ -2935,9 +2935,10 @@ type (
 		// NeedsConfirmation is one nothing is sent to until the account's
 		// person confirms it, shown where it connects from.
 		// WillNeedConfirmation is one that would, if somebody left now.
-		NeedsConfirmation    bool   `json:"needsConfirmation,omitempty"`
-		ConnectedFrom        string `json:"connectedFrom,omitempty"`
-		WillNeedConfirmation bool   `json:"willNeedConfirmation,omitempty"`
+		NeedsConfirmation    bool       `json:"needsConfirmation,omitempty"`
+		ConnectedFrom        string     `json:"connectedFrom,omitempty"`
+		ConnectedSince       *time.Time `json:"connectedSince,omitempty"`
+		WillNeedConfirmation bool       `json:"willNeedConfirmation,omitempty"`
 
 		// Sessions is how many are still running on this machine. Zero is a
 		// real answer here, unlike Metrics: a machine with no agents on it is
