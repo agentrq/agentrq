@@ -175,8 +175,8 @@ func takenRefusalText(taskID int64, status, toolName string) string {
 
 // movedAway reports whether a task is the account's but in another workspace.
 func (ps *WorkspaceServer) movedAway(ctx context.Context, taskID int64) bool {
-	closing, status := ps.takenBy(ctx, taskID)
-	return closing > 0 && status == taskMovedAway
+	_, status := ps.takenBy(ctx, taskID)
+	return status == taskMovedAway
 }
 
 // refuseTaken answers a request made for a task a person took from its agent:

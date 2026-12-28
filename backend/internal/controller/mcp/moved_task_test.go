@@ -216,3 +216,37 @@ func TestAMovedTurnIsEndedThoughItsTaskCannotBeRead(t *testing.T) {
 	}
 	wantStops(t, one, 42)
 }
+
+// A session whose agent completed its task, then moved by a person, is one on
+// no task: what names none is asked as ever, and what names it is still no.
+func TestAMovedTaskItsAgentCompletedHoldsNothing(t *testing.T) {
+	for _, named := range []bool{false, true} {
+		t.Run(map[bool]string{false: "by its session", true: "by name"}[named], func(t *testing.T) {
+			c := newCards(t)
+			session, log := withMCPSession(t, c.ps)
+			movedOut(c)
+			c.ps.SetTaken(func(_ context.Context, id int64) (int64, string, error) {
+				if id != 42 {
+					return 0, "", nil
+				}
+				return 0, entity.TakenMoved, nil
+			})
+			c.postErr = nil
+			c.ps.listTasks = func(context.Context, ListTasksFilter) ([]entity.Task, error) {
+				return []entity.Task{{ID: 43, Status: "ongoing", Assignee: "agent"}}, nil
+			}
+			c.ps.sessionTasks[session] = 42
+			p := bash("r", "ls")
+			if !named {
+				c.ask(session, p)
+				c.want(t, 43, "pending")
+				return
+			}
+			c.postErr = entity.ErrNotFound
+			p.TaskID = monoflake.ID(42).String()
+			c.ask(session, p)
+			said(t, log, `"behavior":"deny"`)
+			c.want(t, 43, "")
+		})
+	}
+}

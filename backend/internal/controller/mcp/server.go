@@ -2894,14 +2894,16 @@ func (ps *WorkspaceServer) knownTask(ctx context.Context, sessID, payloadTaskID 
 // requestTask is knownTask for a permission request: a task moved away, or that
 // cannot be said not to be, is still the one, so that what is asked is refused
 // and never put on another. Not for this server's own tools, by which the agent
-// takes up its next task.
+// takes up its next task, nor a session on a task its agent had completed: that
+// one is on no task.
 func (ps *WorkspaceServer) requestTask(ctx context.Context, sessID string, p agentlink.PermissionRequest) int64 {
 	if ps.ownTool(sessID, p) {
 		return ps.knownTask(ctx, sessID, p.TaskID)
 	}
+	named := monoflake.IDFromBase62(p.TaskID).Int64()
 	return ps.namedOrMapped(ctx, sessID, p.TaskID, func(id int64) bool {
 		closing, status := ps.takenBy(ctx, id)
-		return closing < 0 || status == taskMovedAway
+		return closing < 0 || status == taskMovedAway && (closing > 0 || id == named)
 	})
 }
 
