@@ -175,6 +175,7 @@ type (
 		AccountSettingsController
 		AccountExportController
 		AccountDeletionController
+		PausedTaskController
 		SkillController
 		GitHubController
 		GitLabController

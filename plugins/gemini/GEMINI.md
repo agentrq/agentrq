@@ -62,7 +62,8 @@ them only when the tool list has them.
    `blocked` and say what you need with `task.reply`. `blocked` is the status the
    interface surfaces as needing attention.
 5. **Track status honestly.** Valid statuses are `notstarted`, `ongoing`, `blocked`,
-   `completed` and `rejected`; `cron` is set by the server for scheduled tasks. There is
+   `completed` and `rejected`; `cron` is set by the server for scheduled tasks, and
+   `paused` on one that waits for an admin of the account. There is
    no failure status: explain what went wrong in the thread and leave the task `blocked`.
 6. **Leave permission requests to the person.** They answer one on its card in
    AgentRQ. `task.respond` sets the task itself ongoing (`allow`, `allow_all`) or rejected

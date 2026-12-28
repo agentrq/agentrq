@@ -181,6 +181,20 @@ describe('KanbanBoardView', () => {
       expect(card('Task c1').textContent).not.toContain('ago')
     })
 
+    // The server answers a paused schedule among the scheduled tasks.
+    it('shows a paused schedule there and a paused task as not started, neither to be dragged', async () => {
+      byStatus.cron.push(task('p1', 'paused', { cronSchedule: '0 9 * * *' }))
+      byStatus.notstarted = [task('p2', 'paused')]
+      const { el, inColumn, card } = await mount()
+      expect(inColumn('Scheduled', 'Task p1')).toBe(true)
+      expect(inColumn('Not Started', 'Task p2')).toBe(true)
+      for (const id of ['p1', 'p2']) {
+        expect(card(`Task ${id}`).getAttribute('draggable')).toBe('false')
+        expect(card(`Task ${id}`).querySelector('[data-test=card-paused]').textContent).toBe('Paused')
+      }
+      expect(el.querySelectorAll('[data-test=card-next-run]')).toHaveLength(1)
+    })
+
     it('is always first on one workspace\'s board', async () => {
       const { el } = await mount()
       expect(titles(el)).toEqual(['Scheduled', 'Not Started', 'Ongoing', 'Blocked', 'Done'])

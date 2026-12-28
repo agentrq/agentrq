@@ -41,10 +41,11 @@ vi.mock('../src/composables/useCachedTasks', () => ({
 }))
 
 let createdAt = new Date().toISOString()
+let status = 'ongoing'
 const task = () => ({
   id: 't1',
   title: 'Untitled',
-  status: 'ongoing',
+  status,
   assignee: 'agent',
   body: 'Fix the login page redirect',
   createdAt,
@@ -207,5 +208,18 @@ describe('a status the server refuses', () => {
       message: 'Failed to update status: «Fix the login» is still ongoing',
       link: { taskId: 't9', workspaceId: 'w1' },
     })
+  })
+})
+
+describe('a paused task', () => {
+  it('says who can start it again, and offers no other status', async () => {
+    status = 'paused'
+    await mount()
+    status = 'ongoing'
+    const notices = [...document.querySelectorAll('[data-test=paused-notice]')]
+    expect(notices.at(-1).textContent).toContain('An admin of the account can start it again.')
+    const trigger = [...document.querySelectorAll('[data-test=status-trigger]')].at(-1)
+    expect(trigger.disabled).toBe(true)
+    expect(trigger.textContent).toContain('paused')
   })
 })

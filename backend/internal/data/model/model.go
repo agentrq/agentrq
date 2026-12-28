@@ -56,7 +56,7 @@ type (
 		WorkspaceID int64  `gorm:"index:idx_tasks_workspace_id;index:idx_tasks_dequeue,priority:1"`
 		CreatedBy   string `gorm:"type:varchar(16)"`                                       // "human" | "agent"
 		Assignee    string `gorm:"type:varchar(16)"`                                       // "human" | "agent"
-		Status      string `json:"status" gorm:"index;index:idx_tasks_dequeue,priority:3"` // notstarted, ongoing, completed, rejected, cron, blocked
+		Status      string `json:"status" gorm:"index;index:idx_tasks_dequeue,priority:3"` // notstarted, ongoing, completed, rejected, cron, blocked, paused
 		Title       string `gorm:"type:varchar(255)"`
 		Body        string `gorm:"type:text"`
 		Response    string `gorm:"type:text"`
@@ -136,6 +136,12 @@ type (
 		AgentModelID  int64
 		AgentEffortID int64
 		AgentModeID   int64 `gorm:"not null;default:0"`
+		// MadeForUserID and ChangedForUserID are whose work the task is: who
+		// made it and who changed it last, themselves or by an agent working
+		// for them; a run has its schedule's. 0 when nobody is known, as on
+		// older rows: it counts as the account's own person's.
+		MadeForUserID    int64 `gorm:"not null;default:0"`
+		ChangedForUserID int64 `gorm:"not null;default:0"`
 	}
 
 	// TaskAttachment names an attachment of a task or of one of its

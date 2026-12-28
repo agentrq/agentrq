@@ -489,3 +489,32 @@ func TestAnUnreadableScheduleIsSkippedAndToldOfOnce(t *testing.T) {
 		})
 	}
 }
+
+// A run is its schedule's people's, and a paused schedule makes none.
+func TestARunIsItsSchedulesPeoples(t *testing.T) {
+	for _, d := range dialects(t) {
+		t.Run(d.name, func(t *testing.T) {
+			db := freshDB(t, d)
+			tmpl := seedTemplate(t, db, 1, "0 9 * * *")
+			tmpl.MadeForUserID, tmpl.ChangedForUserID = 7, 8
+			a := newInstance(t, gomock.NewController(t), base.New(testConn{db}), 1, eventbus.New())
+			a.s.spawn(context.Background(), tmpl, spawnAt)
+			var runs []model.Task
+			if err := db.Where("parent_id = ?", tmpl.ID).Find(&runs).Error; err != nil || len(runs) != 1 {
+				t.Fatalf("%d runs, %v, want 1", len(runs), err)
+			}
+			if runs[0].MadeForUserID != 7 || runs[0].ChangedForUserID != 8 {
+				t.Errorf("the run is %d's and %d's, want 7 and 8", runs[0].MadeForUserID, runs[0].ChangedForUserID)
+			}
+
+			if err := db.Model(&model.Task{}).Where("1 = 1").UpdateColumn("status", "paused").Error; err != nil {
+				t.Fatal(err)
+			}
+			a.s.spawn(context.Background(), tmpl, spawnAt.Add(24*time.Hour))
+			var n int64
+			if err := db.Model(&model.Task{}).Where("parent_id = ?", tmpl.ID).Count(&n).Error; err != nil || n != 1 {
+				t.Errorf("%d runs, %v, want no other of a paused schedule", n, err)
+			}
+		})
+	}
+}

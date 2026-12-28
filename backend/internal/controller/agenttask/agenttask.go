@@ -83,7 +83,8 @@ func (c Controller) CreateTask(ctx context.Context, task entity.Task) (entity.Ta
 		return entity.Task{}, entity.ErrInvalidAssignee
 	}
 	row := c.withDefaults(ctx, modelMapper.FromTaskEntityToTaskModel(task))
-	res, err := c.Repo.CreateTask(ctx, row)
+	// The task is its person's whose task the agent is on.
+	res, err := c.Repo.CreateTask(entity.WithAgentWorkspace(ctx, c.workspaceID), row)
 	if err != nil {
 		if gone := c.Repo.CheckTaskOwner(context.WithoutCancel(ctx), row.ID, c.uid()); !errors.Is(gone, entity.ErrNotFound) {
 			err = entity.MayBeStoredError{Err: err}

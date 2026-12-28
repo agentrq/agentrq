@@ -386,7 +386,7 @@ type (
 	}
 
 	// CreatedBy: "human" | "agent"
-	// Status:    "notstarted" | "ongoing" | "completed" | "rejected" | "cron" | "blocked"
+	// Status:    "notstarted" | "ongoing" | "completed" | "rejected" | "cron" | "blocked" | "paused"
 	Task struct {
 		ID        string    `json:"id"`
 		CreatedAt time.Time `json:"createdAt"`

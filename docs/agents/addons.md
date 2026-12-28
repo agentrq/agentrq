@@ -301,9 +301,13 @@ are in agentrq-pro.
   membership.
 - **What the refusals do not cover**: whoever can open a terminal on the
   account's machine can keep something, and a launched agent's token is on that
-  machine for up to a year. Scheduled tasks, event triggers, workflow steps and
-  allow-all settings written there go on acting on the account's machines; the
-  owner sees them.
+  machine for up to a year. Event triggers, workflow steps and allow-all
+  settings written there go on acting on the account's machines; the owner sees
+  them.
+- **Whoever removes a member calls `Host.PauseWork` in the same transaction**,
+  and `Host.MemberAdded` in the one that lets somebody in. Forgotten, the first
+  leaves their schedules running, the second keeps pausing the work of somebody
+  who came back. `Authn.Admin` says who may start paused work again.
 - **A renewal writes the device cookie again only once it is 30 days old**: at
   each, one answered after a switch would put the old choice back.
 - **A renewal keeps the account** the device cookie names, and asks again; it

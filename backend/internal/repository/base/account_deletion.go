@@ -37,7 +37,7 @@ var userIDTables = []any{
 	&model.SiteShare{}, &model.SiteShareEnd{}, &model.SiteBrowser{}, &model.EnrolmentCode{}, &model.Session{}, &model.ForkFolder{}, &model.Machine{},
 	&model.WorkspaceIDReset{}, &model.HookDelivery{}, &model.HookRegistration{}, &model.Hook{}, &model.AgentNote{},
 	&model.Telemetry{}, &model.HourlyTelemetry{}, &model.DailyTelemetry{}, &model.MonthlyTelemetry{},
-	&model.AgentTokenNumber{},
+	&model.AgentTokenNumber{}, &model.AccountLeaver{},
 }
 
 // childRows are the tables whose rows name their account through another row,
@@ -69,9 +69,9 @@ type Tx = *gorm.DB
 
 // keptWhenEmptied are the userIDTables an emptied account keeps: what its
 // person set, when they last exported, so emptying resets no limit, their
-// agents' token number, so one that ended stays ended, and the service emails to
-// them: the account stays, and is still to be told.
-var keptWhenEmptied = []any{&model.AccountSetting{}, &model.AccountExport{}, &model.AgentTokenNumber{}, &model.MailingDelivery{}}
+// agents' token number, so one that ended stays ended, who left it, and the
+// service emails to them: the account stays, and is still to be told.
+var keptWhenEmptied = []any{&model.AccountSetting{}, &model.AccountExport{}, &model.AgentTokenNumber{}, &model.AccountLeaver{}, &model.MailingDelivery{}}
 
 // liveSessions are the statuses of a session whose process may still run.
 var liveSessions = []string{"starting", "running", "away"}
@@ -105,6 +105,11 @@ func (r *repository) DeleteAccount(ctx context.Context, userID int64, at time.Ti
 		}
 		// The last anyone knows of the address.
 		if err := runHooks(hooks.accountDeleting, func(f func(*gorm.DB, int64, string, time.Time) error) error { return f(tx, u.ID, u.Email, at) }); err != nil {
+			return err
+		}
+		// Before anything says the person is gone: what they left waiting in
+		// other people's accounts does not start.
+		if err := pauseEverywhere(tx, userID, at); err != nil {
 			return err
 		}
 		// Beside the store's row, which a server that runs without the add-on
@@ -402,6 +407,12 @@ func deleteAccountRows(tx *gorm.DB, userID int64, at time.Time, keep []any, done
 			continue
 		}
 		if err := tx.Where("user_id = ?", userID).Delete(m).Error; err != nil {
+			return out, err
+		}
+	}
+	// AccountDeletion says the person is gone, wherever they worked.
+	if !keeps(keep, &model.AccountLeaver{}) {
+		if err := tx.Where("member_user_id = ?", userID).Delete(&model.AccountLeaver{}).Error; err != nil {
 			return out, err
 		}
 	}

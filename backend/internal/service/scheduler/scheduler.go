@@ -304,6 +304,8 @@ func (s *scheduler) spawn(ctx context.Context, parent model.Task, at time.Time) 
 		// whatever spawned the template.
 		WorkflowID:            parent.WorkflowID,
 		CompletionTriggerType: parent.CompletionTriggerType,
+		MadeForUserID:         parent.MadeForUserID,
+		ChangedForUserID:      parent.ChangedForUserID,
 	}
 
 	created, err := s.repo.SystemCreateCronRun(ctx, child)

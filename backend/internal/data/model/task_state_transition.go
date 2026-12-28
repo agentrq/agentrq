@@ -24,6 +24,7 @@ const (
 	// into it while a question to the human is pending in its thread, and out
 	// of it when the last one is answered.
 	TaskStateNeedsInput
+	TaskStatePaused
 )
 
 var taskStateByStatus = map[string]TaskState{
@@ -34,6 +35,7 @@ var taskStateByStatus = map[string]TaskState{
 	"rejected":   TaskStateRejected,
 	"cron":       TaskStateCron,
 	"needsinput": TaskStateNeedsInput,
+	"paused":     TaskStatePaused,
 }
 
 // TaskStateFromStatus maps a task's status string to its stored state.

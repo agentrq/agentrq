@@ -113,7 +113,7 @@ func TestCreateTaskReadsTheWorkspaceFresh(t *testing.T) {
 	e.repo.EXPECT().SystemGetWorkspace(ctx, memParent).Return(model.Workspace{
 		ID: memParent, SelfLearningLoopNote: "Save what you learned.", AllowAllCommands: true, ClearContextDefault: true,
 	}, nil)
-	e.repo.EXPECT().CreateTask(ctx, gomock.Any()).DoAndReturn(func(_ context.Context, m model.Task) (model.Task, error) {
+	e.repo.EXPECT().CreateTask(entity.WithAgentWorkspace(ctx, memParent), gomock.Any()).DoAndReturn(func(_ context.Context, m model.Task) (model.Task, error) {
 		if m.Body != "Do it." || m.Assignee != "agent" || m.AgentID != 3 || string(m.Attachments) != `[{"id":"a1","filename":"a.txt","mimeType":"text/plain","data":""}]` {
 			t.Errorf("stored %+v, want the task as given", m)
 		}
@@ -140,7 +140,7 @@ func TestCreateTaskFallsBackWhenTheWorkspaceCannotBeRead(t *testing.T) {
 	e := newEnv(t, model.Workspace{ID: memParent, AllowAllCommands: true})
 	ctx := context.Background()
 	e.repo.EXPECT().SystemGetWorkspace(ctx, memParent).Return(model.Workspace{}, errRepo)
-	e.repo.EXPECT().CreateTask(ctx, gomock.Any()).DoAndReturn(func(_ context.Context, m model.Task) (model.Task, error) {
+	e.repo.EXPECT().CreateTask(entity.WithAgentWorkspace(ctx, memParent), gomock.Any()).DoAndReturn(func(_ context.Context, m model.Task) (model.Task, error) {
 		if !m.AllowAllCommands || !m.ClearContext {
 			t.Errorf("stored allowAll=%v clearContext=%v, want the startup copy's and the explicit request", m.AllowAllCommands, m.ClearContext)
 		}
@@ -155,7 +155,7 @@ func TestCreateTaskAnnouncesNothingItDidNotStore(t *testing.T) {
 	e := newEnv(t, model.Workspace{ID: memParent})
 	ctx := context.Background()
 	e.repo.EXPECT().SystemGetWorkspace(ctx, memParent).Return(model.Workspace{ID: memParent}, nil)
-	e.repo.EXPECT().CreateTask(ctx, gomock.Any()).Return(model.Task{}, errRepo)
+	e.repo.EXPECT().CreateTask(entity.WithAgentWorkspace(ctx, memParent), gomock.Any()).Return(model.Task{}, errRepo)
 	e.repo.EXPECT().CheckTaskOwner(gomock.Any(), int64(0), memUser).Return(base.ErrNotFound)
 	if _, err := e.c.CreateTask(ctx, entity.Task{Assignee: "agent", Body: "Do it."}); err != errRepo {
 		t.Errorf("err = %v, want %v", err, errRepo)

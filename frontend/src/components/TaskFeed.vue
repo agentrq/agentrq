@@ -134,6 +134,7 @@
                 <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
                 <span>{{ getNextRunLabel(t.cronSchedule, t.missedAt) }}</span>
               </div>
+              <div v-else-if="t.status === 'paused'" data-test="task-paused" class="mt-2 text-[9px] text-orange-600 dark:text-orange-400 font-medium uppercase tracking-tight">{{ PAUSED_LABEL }}</div>
             </div>
             </TaskSwipeRow>
           </div>
@@ -161,7 +162,7 @@ import { answerPendingPermission, pendingCard } from '../composables/usePendingP
 import { vSettled } from '../composables/useSettledAnswer';
 import { expiries, waitsOnPerson } from '../composables/useWaiting';
 import { useCron } from '../composables/useCron';
-import { taskDotClass } from '../composables/useTaskStatusStyle';
+import { PAUSED_LABEL, listedAs, taskDotClass } from '../composables/useTaskStatusStyle';
 import { menuItemsFor, parseSelection } from '../composables/useTaskContextMenu';
 import { useExtensionSurfaces } from '../composables/useExtensionSurfaces';
 import ExtensionViewPanel from './ExtensionViewPanel.vue';
@@ -485,7 +486,7 @@ watch(() => props.liveEvents.length, (newLen, oldLen) => {
           return [];
         };
 
-        const targetList = getListForStatus(t.status);
+        const targetList = getListForStatus(listedAs(t));
         const existing = targetList.find(x => String(x.id) === String(t.id));
         if (existing && new Date(existing.updatedAt).getTime() > new Date(t.updatedAt).getTime()) {
           return;
@@ -497,11 +498,11 @@ watch(() => props.liveEvents.length, (newLen, oldLen) => {
         pendingTasks.value = pendingTasks.value.filter(x => String(x.id) !== String(t.id));
         completedTasks.value = completedTasks.value.filter(x => String(x.id) !== String(t.id));
 
-        if (t.status === 'cron') {
+        if (listedAs(t) === 'cron') {
           scheduledTasks.value.push(t);
         } else if (['completed', 'rejected'].includes(t.status)) {
           completedTasks.value.push(t);
-        } else if (t.status === 'notstarted') {
+        } else if (listedAs(t) === 'notstarted') {
           notStartedTasks.value.push(t);
         } else if (['ongoing', 'blocked'].includes(t.status)) {
           ongoingTasks.value.push(t);
@@ -691,7 +692,7 @@ function startCreate() {
 
 function openTask(task) {
   const query = router.currentRoute.value.query;
-  if (task.status === 'cron') {
+  if (listedAs(task) === 'cron') {
     router.push({
       path: `/workspaces/${props.workspaceId}/tasks/${task.id}/instances`,
       query

@@ -61,6 +61,9 @@ func (c *controller) HandOffTask(ctx context.Context, req entity.HandOffTaskRequ
 	if m.Status == "cron" {
 		return nil, errHandOffCron
 	}
+	if m.Status == "paused" {
+		return nil, entity.ErrTaskPaused
+	}
 	to := entity.Task{ChosenAgent: req.Agent, ChosenModel: req.Model, ChosenEffort: req.Effort}
 	c.fileTaskChoice(ctx, &to)
 	if to.ChosenAgentID == 0 {

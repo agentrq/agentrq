@@ -129,6 +129,9 @@ type Config interface {
 	Populate(block string, v any) error
 }
 
+// PausedWorkPath is the web app's page of an account's paused work.
+const PausedWorkPath = "/tasks/paused"
+
 // Host is what the server builds an add-on's parts from.
 type Host struct {
 	Config Config
@@ -293,6 +296,23 @@ type Host struct {
 	// they may have taken a copy, and the running ones are started again with
 	// new ones at their machine's next heartbeat.
 	MemberRemoved func(ctx context.Context, accountID int64) error
+	// PauseWork is to be called in the transaction tx in which personID stops
+	// working on accountID, whether they leave or are removed. It pauses the
+	// schedules they made or changed last there, and the agents' tasks of
+	// theirs not begun, and answers how many; what is made for them there from
+	// then on is paused too. A task under way goes on. Deleting their own
+	// account does it by itself. In their own account it does nothing.
+	PauseWork func(tx *gorm.DB, accountID, personID int64) (int64, error)
+	// MemberAdded is to be called in the transaction in which somebody starts
+	// to work on an account, again or for the first time: without it, what
+	// somebody who came back makes stays paused. What was paused as they left
+	// waits until it is started again.
+	MemberAdded func(tx *gorm.DB, accountID, personID int64) error
+	// CountWorkToPause is how many PauseWork would pause now, and
+	// CountPausedWork how many wait in the account, whoever left. The page at
+	// PausedWorkPath lists them for its admins.
+	CountWorkToPause func(ctx context.Context, accountID, personID int64) (int64, error)
+	CountPausedWork  func(ctx context.Context, accountID int64) (int64, error)
 	// Seats are the accounts the server's license allows, and those taken.
 	Seats func(ctx context.Context) (Seats, error)
 	// Seal encrypts a secret the add-on stores and must read back, with the

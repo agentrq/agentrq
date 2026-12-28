@@ -33,6 +33,8 @@ type team struct {
 	mu   sync.Mutex
 	in   bool
 	down error
+	// admin says bob is an admin of the account; postgres is Options.Postgres.
+	admin, postgres bool
 }
 
 func (m *team) set(in bool, down error) {
@@ -56,10 +58,13 @@ func (m *team) start(t *testing.T) *Server {
 			defer m.mu.Unlock()
 			return m.in && person == bob && account == alice, m.down
 		}
+		parts.Authn.Admin = func(_ context.Context, person, account int64) (bool, error) {
+			return m.admin && person == bob && account == alice, nil
+		}
 		return parts, err
 	}
 	m.set(true, nil)
-	s := Start(t, Options{AddOns: keeping(a), Hosts: map[string]http.Handler{idHost: provider(&g.email)}})
+	s := Start(t, Options{AddOns: keeping(a), Hosts: map[string]http.Handler{idHost: provider(&g.email)}, Postgres: m.postgres})
 	s.AddUser(alice, "Alice")
 	s.AddUser(bob, "Bob")
 	s.AddWorkspace(api, alice, "api")

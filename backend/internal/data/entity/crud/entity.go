@@ -462,7 +462,7 @@ type (
 
 	// Task entity
 	// CreatedBy: "human" | "agent"
-	// Status:    "notstarted" | "ongoing" | "completed" | "rejected" | "cron" | "blocked"
+	// Status:    "notstarted" | "ongoing" | "completed" | "rejected" | "cron" | "blocked" | "paused"
 	Task struct {
 		ID            int64
 		CreatedAt     time.Time
@@ -496,8 +496,10 @@ type (
 		WorkflowDepth         int
 		CompletionTriggerType int16
 		CreatedByWorkspaceID  int64
-		// CreatedByUserID is model.Task's.
-		CreatedByUserID int64
+		// CreatedByUserID, MadeForUserID and ChangedForUserID are model.Task's.
+		CreatedByUserID  int64
+		MadeForUserID    int64
+		ChangedForUserID int64
 		// AgentNoteID is the note the agent was last handed the task with,
 		// zero when none was recorded; AgentNote is its text, filled only by
 		// GetTask.
@@ -651,6 +653,10 @@ type (
 		AsOf time.Time
 		// PreloadAgents names each task's latest agent, as Task.Agent.
 		PreloadAgents bool
+		// WithPaused lists a paused schedule among the scheduled tasks, and
+		// another paused task among the not started ones: a web app that does
+		// not know the status asks for those two.
+		WithPaused bool
 	}
 
 	ListTasksResponse struct {
@@ -2036,6 +2042,11 @@ func GetAgentWorkspace(ctx context.Context) int64 {
 // It is kept in attribution, where the repository reads it.
 func WithPerson(ctx context.Context, personID int64) context.Context {
 	return attribution.WithPerson(ctx, personID)
+}
+
+// WithAgentPerson says whose agent makes the request, as its token names them.
+func WithAgentPerson(ctx context.Context, personID int64) context.Context {
+	return attribution.WithAgentPerson(ctx, personID)
 }
 
 // GetPerson is the person WithPerson attached, or 0, also under an agent's
@@ -3808,6 +3819,9 @@ const ErrWorkspaceArchived err = "workspace is archived and read-only"
 // ErrTaskScheduled refuses a status change to a scheduled task, which stays
 // one.
 const ErrTaskScheduled err = "cannot update status of a chronic task template; it must remain in 'cron' state"
+
+// ErrTaskPaused refuses to move a paused task, which only starting it again does.
+const ErrTaskPaused = dataerr.ErrTaskPaused
 
 // ErrInvalidTaskStatus refuses a state no task can hold; the state sent
 // follows its text.

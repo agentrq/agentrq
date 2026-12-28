@@ -15,7 +15,8 @@ import (
 // The rules a task keeps, whoever changes it: the CRUD controller applies them
 // too.
 
-// Statuses is every status a task can hold.
+// Statuses is every status a task can be given. Beside them a task may be
+// "paused", which the server alone sets and ends.
 var Statuses = []string{
 	"notstarted",
 	"ongoing",
@@ -36,6 +37,9 @@ const useStatuses = "Use ongoing, blocked, completed, rejected or notstarted"
 func CheckStatusChange(from, to string) (string, error) {
 	if from == "cron" {
 		return "", entity.ErrTaskScheduled
+	}
+	if from == "paused" {
+		return "", entity.ErrTaskPaused
 	}
 	// "cron" set by hand would have no schedule to run by, and could not be
 	// changed back.

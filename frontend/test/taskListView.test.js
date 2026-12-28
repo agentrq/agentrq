@@ -679,3 +679,18 @@ describe('on a phone', () => {
     })
   }
 })
+
+describe('a paused task', () => {
+  it('stays in its list, marked, and a schedule opens on its runs', async () => {
+    route.params = { filter: 'active' }
+    pages = [[{ ...task('s', 'w1', 'paused'), cronSchedule: '0 9 * * *' }, task('n', 'w1', 'paused')]]
+    const el = await mount(TaskListView)
+    expect(rows(el)).toEqual(['task n', 'task s'])
+    expect([...el.querySelectorAll('[data-test=task-paused]')].map((n) => n.textContent)).toEqual(['Paused', 'Paused'])
+    expect(rowOf(el, 'task n').querySelector('[title="Edit Task"]')).toBeNull()
+    rowOf(el, 'task s').click()
+    expect(push).toHaveBeenLastCalledWith('/tasks/active/w1/s/instances')
+    rowOf(el, 'task n').click()
+    expect(push.mock.lastCall[0].path ?? push.mock.lastCall[0]).toBe('/tasks/active/w1/n')
+  })
+})

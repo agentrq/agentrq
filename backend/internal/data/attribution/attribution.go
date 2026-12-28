@@ -17,6 +17,7 @@ const (
 	agentKey
 	personKey
 	answerKey
+	agentPersonKey
 )
 
 // Agent is the registered agent behind a request: the ids of its row, of the
@@ -86,4 +87,22 @@ func Answer(ctx context.Context) (personID int64, is bool) {
 	}
 	personID, is = ctx.Value(answerKey).(int64)
 	return personID, is
+}
+
+// WithAgentPerson says whose agent makes the request, as its token names them.
+// What it writes stays the agent's, but is work of that person's.
+func WithAgentPerson(ctx context.Context, personID int64) context.Context {
+	return context.WithValue(ctx, agentPersonKey, personID)
+}
+
+// WorkOf is whose work the request's writes are: the person's whose agent
+// asked, or the signed-in one's; 0 when neither is known.
+func WorkOf(ctx context.Context) int64 {
+	if ctx == nil {
+		return 0
+	}
+	if id, _ := ctx.Value(agentPersonKey).(int64); id != 0 {
+		return id
+	}
+	return Person(ctx)
 }

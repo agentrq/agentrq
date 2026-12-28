@@ -337,6 +337,7 @@ export default defineConfig({
         'src/components/OwnerAvatar.vue',
         'src/components/CopyField.vue',
         'src/views/AccountSettingsView.vue',
+        'src/views/PausedWorkView.vue',
         'src/components/ClockInput.vue',
         'src/components/DateTimeInput.vue',
         'src/components/TaskViewSwitcher.vue',

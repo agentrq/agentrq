@@ -403,6 +403,7 @@ func taskFilterOf(req entity.ListTasksRequest) base.TaskFilter {
 		AwaitingReply:        req.AwaitingReply,
 		PreloadReplyMessages: req.PreloadReplyMessages,
 		AsOf:                 req.AsOf,
+		WithPaused:           req.WithPaused,
 	}
 }
 
@@ -564,7 +565,7 @@ func resumedByMessage(m *model.Task) []string {
 // offered whole, until its agent takes it. The supervisor's own reply or
 // response is no such message: its agent hears of a followUp alone.
 func waitsForAgent(m model.Task) bool {
-	return m.Assignee == "agent" && m.Status != "notstarted" && m.Status != "cron"
+	return m.Assignee == "agent" && m.Status != "notstarted" && m.Status != "cron" && m.Status != "paused"
 }
 
 // reopenedByMessage says whether a message posted to m, as it was before the
@@ -1461,6 +1462,9 @@ func (c *controller) UpdateScheduledTask(ctx context.Context, req entity.UpdateS
 	m, err := c.repository.GetTaskRow(ctx, req.WorkspaceID, req.TaskID, uid)
 	if err != nil {
 		return nil, err
+	}
+	if m.Status == "paused" {
+		return nil, entity.ErrTaskPaused
 	}
 	if m.Status != "cron" && m.Status != "notstarted" {
 		return nil, entity.ErrTaskNotEditable

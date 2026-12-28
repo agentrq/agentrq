@@ -4,9 +4,14 @@
 
 package base
 
+import "github.com/agentrq/agentrq/backend/internal/data/dataerr"
+
 type err string
 
 func (e err) Error() string { return string(e) }
+
+// ErrTaskPaused is any change of a paused task's status but StartPausedTasks'.
+const ErrTaskPaused = dataerr.ErrTaskPaused
 
 // errTaskTouched rolls back BlockUntouchedTask.
 const errTaskTouched err = "the task is not to be blocked"

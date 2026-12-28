@@ -57,6 +57,9 @@ export const routes = [
   { path: '/', component: WorkspaceView },
   // Ranked above /workspaces/:id by the router, since a static segment wins.
   { path: '/workspaces/new', component: () => import('./views/WorkspaceFormView.vue') },
+  // An account's paused work, ranked above the lists by its static segment.
+  // An add-on links here: addon.PausedWorkPath.
+  { path: '/tasks/paused', component: () => import('./views/PausedWorkView.vue') },
   {
     path: '/tasks/:filter',
     component: TaskListView,

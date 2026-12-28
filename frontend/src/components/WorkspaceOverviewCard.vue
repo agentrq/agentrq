@@ -102,7 +102,7 @@ import { timeAgo } from '../composables/usePano';
 import { agentDetails, agentSummary } from '../composables/useAgentSummary';
 import { canChooseModel } from '../composables/useAgentModelPicker';
 import { canChooseEffort } from '../composables/useAgentEffortPicker';
-import { taskDotClass } from '../composables/useTaskStatusStyle';
+import { PAUSED_LABEL, taskDotClass } from '../composables/useTaskStatusStyle';
 import { OVERVIEW_TASKS, OVERVIEW_TASKS_NARROW, countChips, isFinished, workspaceDot } from '../composables/useWorkspaceOverview';
 
 const props = defineProps({
@@ -126,6 +126,7 @@ const statusDot = computed(() => workspaceDot(counts.value, props.workspace.agen
 
 // A scheduled task is about when it runs next; anything else, when it last moved.
 function when(t) {
+  if (t.status === 'paused') return PAUSED_LABEL;
   return t.status === 'cron' ? getNextRunLabel(t.cronSchedule, t.missedAt) : timeAgo(t.updatedAt);
 }
 </script>

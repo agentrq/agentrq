@@ -72,6 +72,11 @@ type Authn struct {
 	// whoever started them: it is asked at their calls, so it should be quick,
 	// and keep no answer. An error refuses the call. Give it with WorksOn.
 	Shared func(ctx context.Context, accountID int64) (bool, error)
+	// Admin says whether personID, who works on the account accountID and is
+	// not its own person, may start again what somebody who left had waiting
+	// there. An error is neither yes nor no, answered with a 503. Nil, only the
+	// account's own person may.
+	Admin func(ctx context.Context, personID, accountID int64) (bool, error)
 	// NoAccount is for people with no account of their own to work in; nil,
 	// everyone has one.
 	NoAccount *NoAccount

@@ -28,7 +28,7 @@ A task is the atomic unit of work. Key fields:
 | `WorkspaceID` | The workspace this task belongs to |
 | `CreatedBy` | `human` or `agent` |
 | `Assignee` | `human` or `agent` |
-| `Status` | `notstarted`, `ongoing`, `completed`, `rejected`, `blocked`, `cron` |
+| `Status` | `notstarted`, `ongoing`, `completed`, `rejected`, `blocked`, `cron`, `paused` (what somebody who left the account had waiting, until an admin starts it again) |
 | `Title` / `Body` | Task description |
 | `CronSchedule` | 5-field cron string (for scheduled task templates) |
 | `ParentID` | Set when a task is spawned from a cron template |
