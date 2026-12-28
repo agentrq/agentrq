@@ -325,7 +325,7 @@ func (ps *WorkspaceServer) atWork(ctx context.Context, req *mcp.CallToolRequest)
 	if req != nil && req.Session != nil && isCLI(clientInfoFrom(req.Session.InitializeParams())) {
 		ctx = entity.WithoutClientOf(ctx)
 	}
-	return entity.WithAgentAt(ctx, ps.workspaceID, ps.placeOf(sessionIDOf(req)).taskID, agentID)
+	return entity.WithAgentAt(ctx, ps.workspaceID, ps.workOf(req), agentID)
 }
 
 // taskOwnAgent is the agent a task names: the attached session running it,

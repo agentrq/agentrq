@@ -773,10 +773,12 @@ func (a *agent) expect(method string) rpcMessage {
 	}
 }
 
-// expectParams is expect, also checking the params byte for byte.
+// expectParams is expect, also checking the params byte for byte, with the
+// agent's own link for <link>.
 func (a *agent) expectParams(method, params string) rpcMessage {
 	a.t.Helper()
 	m := a.expect(method)
+	params = strings.ReplaceAll(params, "<link>", "acp1:"+a.connID)
 	if string(m.Params) != params {
 		a.t.Fatalf("%s params were\n%s\nwant\n%s", method, m.Params, params)
 	}
@@ -966,7 +968,7 @@ func TestEngine(t *testing.T) {
 	t.Run("the idle session gets the workspace MCP server and no folder", func(t *testing.T) {
 		a := startAgent(t, &recorder{})
 		a.answer(a.expect("initialize"), string(fixture(t, "initialize.response.json")))
-		a.expectParams("session/new", `{"mcpServers":[{"type":"http","name":"agentrq-workspace","url":"https://agentrq.test/mcp/ws1","headers":[{"name":"Authorization","value":"Bearer t"}]}]}`)
+		a.expectParams("session/new", `{"mcpServers":`+workspaceServers+`}`)
 	})
 
 	t.Run("an agent that refuses http MCP gets no MCP servers", func(t *testing.T) {

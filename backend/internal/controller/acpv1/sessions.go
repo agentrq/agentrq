@@ -114,7 +114,7 @@ func (e *engineV1) mcpServers() []mcpServerHTTP {
 		return nil
 	}
 	return []mcpServerHTTP{{Type: "http", Name: mcpServerName, URL: e.deps.MCPURL,
-		Headers: []httpHeader{{Name: "Authorization", Value: "Bearer " + e.c.Token()}}}}
+		Headers: []httpHeader{{Name: "Authorization", Value: "Bearer " + e.c.Token()}, {Name: agentlink.LinkHeader, Value: e.linkID}}}}
 }
 
 func isAuthRequired(err error) bool {

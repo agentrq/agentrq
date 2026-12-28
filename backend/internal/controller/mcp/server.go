@@ -267,6 +267,8 @@ type WorkspaceServer struct {
 	linksMu sync.RWMutex
 	leftTo  map[string][]int64 // tasks BlockEndedTask left ongoing for a link, by link; under linksMu
 	links   []agentlink.Link
+	// linkTurns is the turn each link started last; under linksMu.
+	linkTurns map[string]linkTurn
 	// connected is the value last published as agent.connected, shared by
 	// MCP streams and links so they make one 0↔1 edge between them.
 	connectedMu sync.Mutex

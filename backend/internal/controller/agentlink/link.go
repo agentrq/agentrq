@@ -62,3 +62,8 @@ type Attachment struct {
 	MimeType string
 	URL      string
 }
+
+// LinkHeader names, on every request of an agent's connection for the
+// workspace's tools, the link whose session it was handed to: a token can be
+// several agents'.
+const LinkHeader = "X-AgentRQ-Link"
