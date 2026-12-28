@@ -23,6 +23,9 @@
  *   in the account's settings, after the built-in tab `after` names or else
  *   after every built-in one, the Danger Zone always last. In `?tab=` it is
  *   `addon-<name>-<id>`.
+ * - `keptAtDeletion`: one sentence, about what the add-on still keeps once an
+ *   account, or everything it holds, is deleted. Wherever a person is asked to
+ *   confirm such a deletion reads it (see `keptAtDeletion`).
  * - `api`: `{ name: fn }`, the REST calls its WebMCP tools make; WebMCP gets
  *   them beside src/api.js's, and its tools mirror them as core's mirror
  *   api.js (test/webmcpTools.test.js).
@@ -152,6 +155,11 @@ export function workspaceSettingsTabs(addOns) {
 /** The account's settings tabs from the add-ons that are on, each id the add-on's own. */
 export function accountSettingsTabs(addOns) {
   return addOns.flatMap((a) => (a.accountSettingsTabs ?? []).map((t) => ({ ...t, id: addOnTabId(a, t) })))
+}
+
+/** What the add-ons that are on keep at a deletion, sentence after sentence; '' for nothing. */
+export function keptAtDeletion(addOns) {
+  return addOns.flatMap((a) => a.keptAtDeletion ?? []).join(' ')
 }
 
 const addOnTabId = (addOn, tab) => `addon-${addOn.name}-${tab.id}`
