@@ -644,3 +644,18 @@ func TestAConfirmationBringsOneToken(t *testing.T) {
 		t.Error("the machine that was sent a token is answered", code)
 	}
 }
+
+// A removal made in addon.WithAfterCommit holds here as soon as it commits.
+func TestARemovalHoldsAsItCommits(t *testing.T) {
+	m := &team{}
+	s := m.start(t)
+	token, err := s.tokens.CreateLaunchToken(b62(alice), b62(api), 0)
+	s.must(err)
+	ctx, done := addon.WithAfterCommit(t.Context())
+	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error { return m.host.MemberRemovedIn(tx, alice) })
+	done(err)
+	s.must(err)
+	if w := as(s, http.MethodPost, "/mcp/workspace", token, "application/json", initialize); w.Code != http.StatusUnauthorized {
+		t.Error("right after the commit:", w.Code, w.Body)
+	}
+}

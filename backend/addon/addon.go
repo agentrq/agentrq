@@ -301,8 +301,9 @@ type Host struct {
 	// membership: nobody is taken out without it, and nothing is raised if it
 	// is rolled back. It takes no other connection. Use it from
 	// Hooks.AccountDeleting, for each account the deleted person worked on,
-	// never from AccountDeleted, which runs again. This server reads the number
-	// within seconds of the commit, and at once after an account's deletion.
+	// never from AccountDeleted, which runs again. This server reads the number at
+	// once after an account's deletion, and after the commit where tx's context
+	// is from WithAfterCommit; otherwise within seconds of it.
 	MemberRemovedIn func(tx *gorm.DB, accountID int64, ask ...int64) error
 	// Seats are the accounts the server's license allows, and those taken.
 	Seats func(ctx context.Context) (Seats, error)
