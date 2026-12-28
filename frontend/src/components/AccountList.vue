@@ -5,12 +5,14 @@
 -->
 
 <!-- The accounts in the profile menu, a tick at the current one. The tick's
-     column is the one the menu's icons stand in. -->
+     column is the one the menu's icons stand in. An entry with a page of its
+     own is a plain item: there is nothing to tick. -->
 <template>
   <div data-test="account-list" role="group" aria-label="Accounts">
     <div v-if="accounts.length" class="max-h-44 overflow-y-auto">
-      <button v-for="a in accounts" :key="a.id" type="button" role="menuitemradio" :aria-checked="a.id === current"
-              :disabled="disabled" :title="a.name" @click="$emit('choose', a.id)"
+      <button v-for="a in accounts" :key="a.id" type="button" :role="a.to ? 'menuitem' : 'menuitemradio'"
+              :aria-checked="a.to ? undefined : a.id === current"
+              :disabled="disabled" :title="a.name" @click="$emit('choose', a)"
               class="w-full flex items-center gap-2.5 px-[3px] py-1.5 pointer-coarse:min-h-11 rounded-lg text-[13px] text-left text-gray-700 dark:text-zinc-200 hover:bg-gray-100 dark:hover:bg-zinc-800 transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
         <span class="w-4 h-4 shrink-0" aria-hidden="true">
           <svg v-if="a.id === current" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75">
@@ -30,7 +32,7 @@
 
 <script setup>
 defineProps({
-  /** `[{ id, name, note? }]` */
+  /** `[{ id, name, note?, to? }]` */
   accounts: { type: Array, default: () => [] },
   current: { type: String, default: '' },
   disabled: { type: Boolean, default: false },

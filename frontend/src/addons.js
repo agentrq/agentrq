@@ -95,11 +95,13 @@
  *   core's do. Its calls go to `/admin/v1/addons/<name>`, the server
  *   add-on's AdminRoutes: a 401 there means signed out, and the page goes to
  *   `/admin/login`.
- * - `accounts`: `() => Promise<[{ id, name, note? }]>`, the accounts its
+ * - `accounts`: `() => Promise<[{ id, name, note?, to? }]>`, the accounts its
  *   signed-in person can work on, their own among them, `id` as `/auth/user`
  *   names one; `note` says their part in it, such as a role. The profile menu
  *   lists them while there is another to work on, a tick at the current one,
- *   and choosing one switches to it.
+ *   and choosing one switches to it. An entry with `to`, a path of the app, is
+ *   not an account to work on yet, such as an invitation to answer: choosing it
+ *   opens that page, and its `id` is one no account has.
  * - `shortcutGroups`: `[{ scope, title, shortcuts: [{ id, key, label, hint? }] }]`.
  * - `triggerTargets`: where else an event's trigger may create its work, see
  *   `triggerTargets` below.

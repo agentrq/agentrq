@@ -133,6 +133,24 @@ describe('the accounts in the profile menu', () => {
     expect(menuButton().getAttribute('aria-expanded')).toBe('false')
   })
 
+  // Such as an invitation still to be accepted: there is nothing to switch to yet.
+  it('opens the page of an entry that has one, and switches nothing', async () => {
+    boardAccounts.splice(1, 1, { id: 'invitation-7', name: 'Acme', note: 'Invited', to: '/invitation' })
+    const push = vi.spyOn(router, 'push')
+    mount()
+    await openMenu()
+    await vi.waitFor(() => expect(list()).toBeTruthy())
+    const link = list().querySelector('[role="menuitem"]')
+    expect(link.textContent).toContain('Acme')
+    expect(link.textContent).toContain('Invited')
+    expect(link.hasAttribute('aria-checked')).toBe(false)
+    link.click()
+    await nextTick()
+    expect(push.mock.calls).toEqual([['/invitation']])
+    expect(switchAccount).not.toHaveBeenCalled()
+    expect(menuButton().getAttribute('aria-expanded')).toBe('false')
+  })
+
   // Another tab switched: this one shows an account the session has left.
   it('switches back to the account a left-behind tab still shows', async () => {
     mount()

@@ -905,7 +905,12 @@ const showAccounts = computed(() => accountsFailed.value || accounts.value.some(
 const switchingAccount = ref(false)
 watch(isUserMenuOpen, (open) => { if (open) readAccounts(addOnsOn(user.value)) })
 
-async function chooseAccount(id) {
+async function chooseAccount({ id, to }) {
+  if (to) {
+    isUserMenuOpen.value = false
+    router.push(to)
+    return
+  }
   // Left behind by another tab's switch, the one ticked is not the session's.
   if (id === currentAccount.value && !accountRefusal.value) {
     isUserMenuOpen.value = false
