@@ -14,6 +14,7 @@
  */
 import { computed, nextTick, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
+import { ONLY_HOLDER_ADDS_MACHINES, pageAccount } from '../utils/pageAccount';
 
 import {
   machineLabel,
@@ -38,6 +39,8 @@ const inputRef = ref(null);
 
 const results = computed(() => matchMachines(machines.value, query.value, 10));
 const hasMachines = computed(() => machines.value.length > 0);
+// Drawn with the shell, maybe before the account is read, so asked each time.
+const mayAdd = computed(() => !pageAccount());
 
 watch(
   () => props.show,
@@ -126,7 +129,8 @@ const isCurrent = (machine) => !!props.currentMachineId && String(machine.id) ==
             <p v-else-if="error" class="text-[12px] text-red-600 dark:text-red-400">{{ error }}</p>
             <p v-else-if="!hasMachines" class="text-[12px] text-gray-500 dark:text-zinc-400">
               No machines yet.
-              <button type="button" @click="openList" class="block mx-auto mt-1 text-gray-400 dark:text-zinc-500 underline hover:text-gray-600 dark:hover:text-zinc-300">Set one up from the machines page.</button>
+              <button v-if="mayAdd" type="button" @click="openList" class="block mx-auto mt-1 text-gray-400 dark:text-zinc-500 underline hover:text-gray-600 dark:hover:text-zinc-300">Set one up from the machines page.</button>
+              <span v-else class="block mt-1">{{ ONLY_HOLDER_ADDS_MACHINES }}</span>
             </p>
             <p v-else class="text-[12px] text-gray-500 dark:text-zinc-400">
               No machine matches &ldquo;{{ query }}&rdquo;.

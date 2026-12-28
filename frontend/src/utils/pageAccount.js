@@ -29,6 +29,9 @@ const account = ref(null)
 /** The account to name, '' for one's own. */
 export const pageAccount = () => account.value ?? ''
 
+/** Said wherever a machine would be offered on another's account. */
+export const ONLY_HOLDER_ADDS_MACHINES = 'Only the person whose account this is can add a machine.'
+
 /** The account the page was read on, null before it is. */
 export const pageAccountRead = () => account.value
 
