@@ -156,6 +156,7 @@
               </p>
               <AdminMailStatus v-if="current.key === 'smtp'" @signed-out="router.replace('/admin/login')" />
               <AdminConfigFields v-if="current.key !== REGIONS" :fields="drafts[current.key]" :original="current.value" :path="current.key" :without="hiddenField(current)" :enabled-env="current.addon?.enabledEnv" />
+              <AdminMailingPanel v-if="current.key === 'smtp'" :draft="mailingDraft" @signed-out="router.replace('/admin/login')" />
             </template>
             <template v-if="editable" #actions>
               <!-- What is wrong has a line of its own, above the reason. -->
@@ -199,6 +200,7 @@ import AdminLicensePanel from '../components/AdminLicensePanel.vue'
 import AdminRegionFields from '../components/AdminRegionFields.vue'
 import AdminClusterPanel from '../components/AdminClusterPanel.vue'
 import AdminMailStatus from '../components/AdminMailStatus.vue'
+import AdminMailingPanel from '../components/AdminMailingPanel.vue'
 import AdminConfigHistory from '../components/AdminConfigHistory.vue'
 import ConfigReasonField from '../components/ConfigReasonField.vue'
 import SettingsTabs from '../components/SettingsTabs.vue'
@@ -225,6 +227,8 @@ const layout = ref(null)
 const { addToast } = useToasts()
 const blocks = ref(null)
 const drafts = reactive({})
+// What is written for every account, kept while another tab is open.
+const mailingDraft = reactive({ kind: '', subject: '', body: '' })
 const active = ref('')
 const error = ref('')
 const busy = ref(false)

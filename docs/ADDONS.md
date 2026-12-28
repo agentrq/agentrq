@@ -320,7 +320,9 @@ func init() {
   its own goroutine or timer ends the server, so each one recovers.
 - `Parts` may also add:
   - `Accounts`, the server's accounts kept in the add-on's own table: rows to
-    read and write, as `addon.Accounts` describes each method. Sign-up's rules
+    read and write, as `addon.Accounts` describes each method. `IDs` lists them
+    page by page: an email to every account reaches exactly what it answers.
+    Sign-up's rules
     (seats, region, picture, first workspace, events, emails), deletion and
     every hook stay the server's. Root's account is `addon.RootAccountID` on
     every server and is never in the add-on's table: the server answers for it.

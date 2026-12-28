@@ -89,6 +89,7 @@ func FromErrorToStatus(err error) (int, string) {
 	var adminErr *entity.AppAdminError
 	var ongoingErr *entity.OngoingTaskError
 	var mailErr *entity.TestEmailError
+	var mailingErr *entity.MailingError
 	var closedErr *entity.TaskClosedError
 	if errors.Is(err, entity.ErrLicenseUserLimit) || errors.Is(err, entity.ErrRootAccountEmail) || errors.Is(err, entity.ErrNoSignUp) ||
 		errors.Is(err, entity.ErrPersonSetsAllowAll) || errors.Is(err, entity.ErrPersonNamesSupervisor) {
@@ -113,6 +114,9 @@ func FromErrorToStatus(err error) (int, string) {
 	} else if errors.As(err, &mailErr) {
 		code = http.StatusUnprocessableEntity
 		msg = mailErr.Message
+	} else if errors.As(err, &mailingErr) {
+		code = http.StatusUnprocessableEntity
+		msg = mailingErr.Message
 	} else if errors.As(err, &closedErr) {
 		code = http.StatusConflict
 		msg = closedErr.Error()

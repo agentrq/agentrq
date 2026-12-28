@@ -92,6 +92,12 @@ func (Accounts) ByEmailFold(db *gorm.DB, email string) (addon.Account, error) {
 	return first(active(db).Where("LOWER(email) = ?", strings.ToLower(email)))
 }
 
+func (Accounts) IDs(db *gorm.DB, after int64, limit int) ([]int64, error) {
+	var ids []int64
+	err := active(db).Where("id > ?", after).Order("id").Limit(limit).Pluck("id", &ids).Error
+	return ids, err
+}
+
 func (Accounts) Count(db *gorm.DB) (int64, error) {
 	var n int64
 	err := active(db).Count(&n).Error
