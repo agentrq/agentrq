@@ -46,7 +46,10 @@ func (authorizeTokenSvc) CreateMCPToken(userID string, _ auth.Member, workspaceI
 func (authorizeTokenSvc) CreateSupervisorToken(userID string, _ auth.Member, resource, tokenType string) (string, error) {
 	return "supervisor-token", nil
 }
-func (authorizeTokenSvc) CreateSupervisorLaunchToken(userID string, _ auth.Member, workspaceID string) (string, error) {
+func (authorizeTokenSvc) CreateLaunchToken(string, string, int64) (string, error) {
+	return "launch-token", nil
+}
+func (authorizeTokenSvc) CreateSupervisorLaunchToken(userID string, _ auth.Member, workspaceID string, _ int64) (string, error) {
 	return "launch-token", nil
 }
 func (authorizeTokenSvc) CreateOAuthCodeToken(userID string, _ auth.Member, workspaceID, codeChallenge string) (string, error) {

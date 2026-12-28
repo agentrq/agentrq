@@ -120,7 +120,7 @@ func TestWhileOthersWorkInAnAccountItsAgentsHaveAMembersRights(t *testing.T) {
 			token := func(of int64, launched bool) string {
 				got, err := s.tokens.CreateSupervisorToken(b62(of), "", auth.SupervisorResource, "access")
 				if launched {
-					got, err = s.tokens.CreateSupervisorLaunchToken(b62(of), "", b62(supervisor))
+					got, err = s.tokens.CreateSupervisorLaunchToken(b62(of), "", b62(supervisor), 0)
 				}
 				s.must(err)
 				return got

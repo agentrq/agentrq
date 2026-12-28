@@ -57,6 +57,7 @@ func toSessionView(s model.Session) entity.SessionView {
 		Kind:      s.Kind,
 		Agent:     s.Agent,
 		Model:     s.Model,
+		TokenKey:  s.TokenKey,
 		Effort:    s.Effort,
 		Asking:    s.Asking,
 		Status:    s.Status,

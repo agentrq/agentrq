@@ -38,6 +38,7 @@ const (
 // is final.
 func (l *Launcher) StartAgain(ctx context.Context, userID string, s entity.SessionView) error {
 	rq := requestOf(userID, s)
+	rq.startedFor, _ = stoppedFor(s.TokenKey, l.TokenKey)
 	wait, poll := l.AgainWait, l.AgainPoll
 	if wait == 0 {
 		wait, poll = startAgainWait, startAgainPoll

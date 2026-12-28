@@ -26,9 +26,9 @@ type Members interface {
 	Gone(ctx context.Context, member, account string) <-chan struct{}
 }
 
-// memberKeyLabel derives the key a member's token is signed with. A key of its
-// own, so a server that knows nothing of members refuses their tokens instead
-// of serving the whole account for them.
+// memberKeyLabel derives the key a member's token is signed with, and a
+// numbered one. A key of its own, so a server that knows nothing of them refuses
+// them instead of serving the whole account, or a token since ended.
 const memberKeyLabel = "agentrq member token"
 
 // signAgent signs an agent's token for claims' account, and for by.
@@ -36,6 +36,9 @@ func (s *tokenService) signAgent(claims Claims, by Member) (string, error) {
 	key := s.mcpSecret
 	if by != "" && string(by) != claims.Subject {
 		claims.Member, key = string(by), s.memberKey
+	}
+	if claims.Number > 0 {
+		key = s.memberKey
 	}
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(key)
 }
@@ -59,6 +62,15 @@ func (s *tokenService) ValidateAgentToken(ctx context.Context, tokenStr string) 
 // AgentClaimsUnasked reads a token ValidateAgentToken takes without asking
 // about its member: only to watch, with MemberGone, a connection it let in.
 func (s *tokenService) AgentClaimsUnasked(tokenStr string) (*Claims, error) {
+	claims, err := s.agentClaims(tokenStr)
+	if err == nil && s.retired(claims) {
+		return nil, errInvalidToken
+	}
+	return claims, err
+}
+
+// agentClaims reads an agent's token signed with either key.
+func (s *tokenService) agentClaims(tokenStr string) (*Claims, error) {
 	claims, err := s.ValidateToken(tokenStr)
 	if !errors.Is(err, jwt.ErrTokenSignatureInvalid) {
 		return claims, err
@@ -69,7 +81,7 @@ func (s *tokenService) AgentClaimsUnasked(tokenStr string) (*Claims, error) {
 		return nil, err
 	case merr != nil:
 		return nil, merr
-	case members.Member == "" || members.Member == members.Subject:
+	case members.Member == members.Subject || members.Member == "" && members.Number == 0:
 		return nil, errInvalidToken
 	}
 	return members, nil
@@ -95,12 +107,21 @@ func WhileMember(ctx context.Context, tokens TokenService, claims *Claims) (cont
 }
 
 // MemberGone closes its channel once the member claims name may no longer work
-// on their account; nil for the account's own token.
+// on their account, or once the number of a launched agent's token is raised;
+// nil for a token nothing ends.
 func (s *tokenService) MemberGone(ctx context.Context, claims *Claims) <-chan struct{} {
-	if claims == nil || claims.Member == "" || s.members == nil {
+	switch {
+	case claims == nil:
+		return nil
+	case claims.Member != "":
+		if s.members == nil {
+			return nil
+		}
+		return s.members.Gone(ctx, claims.Member, claims.Subject)
+	case claims.ByHand || s.numbers == nil:
 		return nil
 	}
-	return s.members.Gone(ctx, claims.Member, claims.Subject)
+	return s.numbers.Raised(claims.Subject, claims.Number)
 }
 
 // MemberOf is who the token of the agent calling was made for, empty for the

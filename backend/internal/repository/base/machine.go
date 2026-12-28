@@ -732,9 +732,10 @@ func (r *repository) DeleteSessionStartedAgain(ctx context.Context, id int64) er
 func (r *repository) FillSessionTokenKeys(ctx context.Context, tokenKey, otherKey string) error {
 	if otherKey != "" {
 		// Its first 8 characters become tokenKey's, which it is compared by. The
-		// rest is no secret's under this encryption key.
+		// rest is no secret's under this encryption key. A fingerprint is 24
+		// characters, and what may follow it is the account's number.
 		err := r.conn(ctx).Model(&model.Session{}).
-			Where("substr(token_key, 1, 8) = substr(?, 1, 8) AND token_key <> ?", otherKey, otherKey).
+			Where("substr(token_key, 1, 8) = substr(?, 1, 8) AND substr(token_key, 1, 24) <> ?", otherKey, otherKey).
 			UpdateColumn("token_key", gorm.Expr("substr(?, 1, 8) || substr(token_key, 9)", tokenKey)).Error
 		if err != nil {
 			return err
@@ -742,7 +743,7 @@ func (r *repository) FillSessionTokenKeys(ctx context.Context, tokenKey, otherKe
 	}
 	return r.conn(ctx).Model(&model.Session{}).
 		Where("token_key = '' OR token_key IS NULL OR substr(token_key, 1, 8) <> substr(?, 1, 8)", tokenKey).
-		UpdateColumn("token_key", tokenKey).Error
+		UpdateColumn("token_key", gorm.Expr("? || COALESCE(substr(token_key, 25), '')", tokenKey)).Error
 }
 
 // RecordStopAsked marks a session its owner asked to stop, and drops a

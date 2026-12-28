@@ -8,6 +8,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/mustafaturan/monoflake"
@@ -44,7 +46,9 @@ type (
 		Secret string
 		// Fingerprint is a secret's, under the key the server encrypts with.
 		Fingerprint func(secret string) string
-		Sessions    RestartSessions
+		// Number is Launcher.Number.
+		Number   func(ctx context.Context, userID string) (int64, error)
+		Sessions RestartSessions
 		// Launch is Launcher.StartAgain.
 		Launch func(ctx context.Context, userID string, s entity.SessionView) error
 		// Closed is whether an account is closed, whose agents are not started;
@@ -52,9 +56,10 @@ type (
 		Closed func(userID int64) bool
 	}
 
-	// Restarter starts the agents on a machine again whose token is signed
-	// with a secret that was replaced since: this server refuses them, and a
-	// new session gets a new token. Nil starts none.
+	// Restarter starts the agents on a machine again whose token this server
+	// refuses since: signed with a secret that was replaced, or made before
+	// its account's number was raised. A new session gets a new token. Nil
+	// starts none.
 	Restarter struct {
 		p RestarterParams
 		// tokenKey is the fingerprint of the secret this process signs with.
@@ -107,13 +112,40 @@ func KeepTokenKeys(ctx context.Context, c StoredConfig, keys security.Keys, repo
 	return repo.FillSessionTokenKeys(ctx, security.SecretFingerprint(keys.Current, secret), other)
 }
 
-// TokenKey is the fingerprint of the secret this process signs with, blank on
-// a server that starts none again.
-func (a *Restarter) TokenKey() string {
+// TokenKey is what a session of userID keeps when its agent's token still
+// holds, blank on a server that starts none again.
+func (a *Restarter) TokenKey(ctx context.Context, userID string) (string, error) {
 	if a == nil {
-		return ""
+		return "", nil
 	}
-	return a.tokenKey
+	var number int64
+	if a.p.Number != nil {
+		var err error
+		if number, err = a.p.Number(ctx, userID); err != nil {
+			return "", err
+		}
+	}
+	return sessionTokenKey(a.tokenKey, number), nil
+}
+
+// stoppedFor is why the agent of a session made under made was stopped, by a
+// server whose secret's key is tokenKey: made with that one, only the account's
+// number can have ended its token.
+func stoppedFor(made, tokenKey string) (cause, why string) {
+	if tokenKey != "" && strings.HasPrefix(made, tokenKey) {
+		return "member_removed", "somebody left its account"
+	}
+	return "secret_replaced", "the secret of its token was replaced"
+}
+
+// sessionTokenKey is what a session keeps of the token its agent got: the
+// secret it was signed with and, once somebody has left the account, the
+// account's number.
+func sessionTokenKey(key string, number int64) string {
+	if key == "" || number == 0 {
+		return key
+	}
+	return key + "." + strconv.FormatInt(number, 10)
 }
 
 // InUse reports whether this process signs with the stored secret. One that
@@ -135,8 +167,10 @@ func (a *Restarter) RecordState(ctx context.Context, id machinectrl.Identity, se
 	record func(context.Context, entity.UpdateSessionStateRequest) error) *entity.SessionView {
 	var ended *entity.SessionView
 	if a != nil && req.EndedAt != nil {
-		var err error
-		ended, err = a.p.Sessions.StaleSession(ctx, entity.StaleSessionRequest{MachineID: id.MachineID, UserID: id.UserID, SessionID: sessionID, TokenKey: a.tokenKey, InUse: a.InUse})
+		key, err := a.TokenKey(ctx, monoflake.ID(id.UserID).String())
+		if err == nil {
+			ended, err = a.p.Sessions.StaleSession(ctx, entity.StaleSessionRequest{MachineID: id.MachineID, UserID: id.UserID, SessionID: sessionID, TokenKey: key, InUse: a.InUse})
+		}
 		if err != nil {
 			zlog.Warn().Err(err).Int64("machine_id", id.MachineID).Msg("[machine] could not read whether the session starts again")
 			return nil
@@ -161,10 +195,11 @@ func (a *Restarter) Reconciled(ctx context.Context, id machinectrl.Identity, res
 		if !machinectrl.StopSession(id.MachineID, monoflake.IDFromBase62(v.ID).Int64(), send) {
 			continue
 		}
+		cause, why := stoppedFor(v.TokenKey, a.tokenKey)
 		if _, said := a.stopped.LoadOrStore(v.ID, true); !said {
 			audit.SuccessFromContext(ctx, audit.MachineTerminalStop).Str("user_id", monoflake.ID(id.UserID).String()).
 				Str("workspace_id", v.WorkspaceID).Str("machine_id", v.MachineID).Str("session_id", v.ID).
-				Str("cause", "secret_replaced").Msg("terminal stopped, the secret of its token was replaced")
+				Str("cause", cause).Msg("terminal stopped, " + why)
 		}
 	}
 	for _, v := range res.Ended {
@@ -193,10 +228,10 @@ func (a *Restarter) Start(id machinectrl.Identity, s entity.SessionView, announc
 			line.Warn().Err(err).Msg("[machine] could not start an agent again yet")
 			return
 		case err != nil:
-			line.Error().Err(err).Msg("[machine] could not start an agent again after the secret was replaced: start it from its workspace")
+			line.Error().Err(err).Msg("[machine] could not start an agent again with a new token: start it from its workspace")
 			announce(s.ID, wire.SessionState{State: machinectrl.SessionFailed, Kind: s.Kind, Error: "the agent could not be started again: " + err.Error()})
 		default:
-			line.Info().Msg("[machine] started an agent again, with a token signed with the new secret")
+			line.Info().Msg("[machine] started an agent again, with a new token")
 		}
 		if err := a.p.Sessions.StartedAgain(context.Background(), s.ID); err != nil {
 			zlog.Warn().Err(err).Str("session", s.ID).Msg("[machine] could not forget a session that was started again")
