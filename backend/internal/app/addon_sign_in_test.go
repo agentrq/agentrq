@@ -127,6 +127,11 @@ func TestAddOnAuthn(t *testing.T) {
 	if page := closed.LoginPage(context.Background()); page.Google || page.GitHub || page.Providers != nil {
 		t.Errorf("the login page offers %+v", page)
 	}
+	// An agent's token goes on working, so what only the account's own person
+	// may do stays refused to it.
+	if err := auth.NewAgentRights(sharedAccounts(closed)).Own(context.Background(), 3); !errors.Is(err, auth.ErrAgentRightsUnknown) {
+		t.Errorf("an agent: %v", err)
+	}
 	tokens := newTestTokenService(t)
 	authn := access.NewAuthenticator(tokens, closed, 0)
 	if _, err := authn.Authenticate(context.Background(), newTestToken(t, tokens, "00000000003")); !errors.Is(err, auth.ErrUnavailable) || errors.Is(err, addon.ErrNotSignedIn) {

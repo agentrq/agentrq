@@ -91,7 +91,7 @@ func (s *WorkspaceServer) promptSetupAgentrqd(ctx context.Context, req *mcp.GetP
 	text := fmt.Sprintf(
 		"Help me set up agentrqd on %s.\n\n"+
 			"1. Read the %s resource for the install steps.\n"+
-			"2. Call machines action createEnrolmentCode to mint a fresh one-time code.\n"+
+			"2. Call machines action createEnrolmentCode to mint a fresh one-time code; if it is refused, ask me for one from the app.\n"+
 			"3. Give me the install command from the guide and the enrol command with that code filled in, "+
 			"in the order I should run them.\n"+
 			"4. Remind me I have to run these myself, on that machine — there is no remote enrolment.",

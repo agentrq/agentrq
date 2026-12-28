@@ -275,12 +275,9 @@ are in agentrq-pro.
   until it names the person. **An add-on's route that keeps either** (a
   webhook, a share link) refuses where `Host.PersonID` differs from
   `Host.AccountID`, and its tool's action says `OwnAccountOnly`.
-- **While `Authn.Shared` says others work in an account, every agent token of it
-  has a member's rights**, the account's own too: whoever among them wrote a
-  task would act through its agent. So an action refused to a member is marked
-  (`OwnAccountOnly`, `ownAccountOnly` in CoreMCP), never checked by
-  `MemberOf` alone; `RunAction` asks at every call. A test lists each action of
-  the supervisor's tools as anyone's or the own person's.
+- **While `Authn.Shared` says so, the account's own agents have a member's
+  rights too** (a member can task them): mark such an action `OwnAccountOnly`;
+  a `MemberOf` check alone lets the own token through.
 - **An agent token made by a member names them and is signed with its own key**,
   so a server without this refuses it, and only `ValidateAgentToken` takes it,
   asking `WorksOn` each time, not `Authz`, which is asked when it is made. A

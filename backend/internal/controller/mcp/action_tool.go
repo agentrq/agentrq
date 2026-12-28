@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
 	"github.com/google/jsonschema-go/jsonschema"
 )
@@ -211,8 +212,8 @@ func ToolsHelp(tools []ActionTool, topic string) *mcp.CallToolResult {
 }
 
 // RunAction runs one call of the action tool tool: help, or one of actions.
-// own is nil when the caller may run what only the account's own person may,
-// and is asked for those actions alone.
+// own says whether the caller may run what only the account's own person may,
+// and is asked for those actions alone; with none to ask, they are refused.
 func RunAction(ctx context.Context, req *mcp.CallToolRequest, own func(context.Context) error, tool string, actions []ToolAction, action string, payload map[string]any) (*mcp.CallToolResult, any, error) {
 	if action == "help" {
 		var p struct {
@@ -230,7 +231,11 @@ func RunAction(ctx context.Context, req *mcp.CallToolRequest, own func(context.C
 				return toolError("%s.%s changes something, and this connection is read-only: connect again and choose Read and write to run it", tool, action), nil, nil
 			}
 			if a.OwnAccountOnly {
-				if err := own(ctx); err != nil {
+				err := error(auth.ErrAgentRightsUnknown)
+				if own != nil {
+					err = own(ctx)
+				}
+				if err != nil {
 					return toolError("%s.%s: %v", tool, action, err), nil, nil
 				}
 			}

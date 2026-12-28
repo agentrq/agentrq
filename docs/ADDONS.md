@@ -619,8 +619,10 @@ func callback(c fiber.Ctx) error {
   needs, only root can sign in, and the login page and the start log say why.
   Everyone else gets a 503, and their session works again once it runs.
   Workspaces still send their owners push notifications, but email only root:
-  the others' addresses are with the add-on that keeps them. Turned off, the
-  add-on leaves only root able to sign in, and notified.
+  the others' addresses are with the add-on that keeps them. Who else works on
+  an account is not known either, so an agent is refused every
+  `OwnAccountOnly` action meanwhile. Turned off, the add-on leaves only root
+  able to sign in, and notified.
 - `/auth/config`, `/auth/root/login`, `/auth/refresh`, `/auth/user` and
   `/auth/logout` stay the server's. So does root: it signs in with its token
   while `auth.rootLoginEnabled` is on, and always while no add-on is signing

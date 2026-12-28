@@ -249,6 +249,9 @@ func TestAnAddOnsOwnAccountActionIsAskedAbout(t *testing.T) {
 		func(ctx context.Context, _ *mcp.CallToolRequest) (context.Context, addon.ToolCall, error) {
 			return ctx, addon.ToolCall{}, nil
 		})
+	if res, _, _ := RunAction(context.Background(), nil, nil, "vault", actions, "keep", nil); !res.IsError || ran {
+		t.Errorf("with nobody to ask: %+v, ran %v", res, ran)
+	}
 	refuse := func(context.Context) error { return auth.ErrAgentNotOwner }
 	res, _, _ := RunAction(context.Background(), nil, refuse, "vault", actions, "keep", nil)
 	if text := res.Content[0].(*mcp.TextContent).Text; !res.IsError || ran || text != "vault.keep: "+auth.ErrAgentNotOwner.Error() {

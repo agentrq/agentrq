@@ -70,6 +70,9 @@ func addOnAuthn(c config.Service, built []builtAddOn, moved bool) (authn *addon.
 				Routes:       func(fiber.Router) {},
 				Authenticate: func(context.Context, string) (addon.Identity, error) { return addon.Identity{}, auth.ErrUnavailable },
 				LoginPage:    func(context.Context) addon.LoginPage { return addon.LoginPage{} },
+				// Nor is it known who else works on an account, and an agent's
+				// token outlives the start that ran the add-on.
+				Shared: func(context.Context, int64) (bool, error) { return false, auth.ErrUnavailable },
 			}, true
 		}
 	}
