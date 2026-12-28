@@ -45,6 +45,7 @@ const {
   error,
   enrolmentCode,
   enrolCommand,
+  mayAdd,
   load,
   requestCode,
   dismissCode,
@@ -87,7 +88,7 @@ onWebMCPChange(() => load({ quiet: true }))
           Computers running agentrqd that can host agents for your workspaces.
         </p>
       </div>
-      <PageActionButton @click="requestCode">
+      <PageActionButton v-if="mayAdd" @click="requestCode">
         Add machine
       </PageActionButton>
     </div>
@@ -163,25 +164,33 @@ onWebMCPChange(() => load({ quiet: true }))
         v-else-if="machines.length === 0 && !enrolmentCode"
         class="border border-gray-100 dark:border-zinc-800 rounded-xl p-8 text-center"
       >
-        <p class="text-sm font-bold text-gray-800 dark:text-zinc-200">No machines yet</p>
-        <p class="text-xs text-gray-500 dark:text-zinc-400 mt-1">
-          A machine is a computer running <span class="font-mono">agentrqd</span>. Enrol one and you
-          can run agents on it, and watch their terminals from here.
-        </p>
-        <!-- The empty state is the other moment somebody needs to know where
-             the daemon comes from: they have arrived at this page and there is
-             nothing on it to explain what one even is. -->
-        <button
-          @click="requestCode"
-          :class="['mt-4', PRIMARY_BUTTON]"
-        >
-          Add your first machine
-        </button>
-        <p class="text-[11px] text-gray-400 dark:text-zinc-500 mt-3">
-          <a :href="DAEMON_DOCS_URL" target="_blank" rel="noopener noreferrer" class="underline"
-            >What enrolling a machine means</a
+        <template v-if="mayAdd">
+          <p class="text-sm font-bold text-gray-800 dark:text-zinc-200">No machines yet</p>
+          <p class="text-xs text-gray-500 dark:text-zinc-400 mt-1">
+            A machine is a computer running <span class="font-mono">agentrqd</span>. Enrol one and you
+            can run agents on it, and watch their terminals from here.
+          </p>
+          <!-- The empty state is the other moment somebody needs to know where
+               the daemon comes from: they have arrived at this page and there is
+               nothing on it to explain what one even is. -->
+          <button
+            @click="requestCode"
+            :class="['mt-4', PRIMARY_BUTTON]"
           >
-        </p>
+            Add your first machine
+          </button>
+          <p class="text-[11px] text-gray-400 dark:text-zinc-500 mt-3">
+            <a :href="DAEMON_DOCS_URL" target="_blank" rel="noopener noreferrer" class="underline"
+              >What enrolling a machine means</a
+            >
+          </p>
+        </template>
+        <template v-else>
+          <p class="text-sm font-bold text-gray-800 dark:text-zinc-200">Nothing here yet</p>
+          <p class="text-xs text-gray-500 dark:text-zinc-400 mt-1">
+            Only the person whose account this is can add a machine.
+          </p>
+        </template>
       </div>
 
       <!-- Laid out as a column: a button centres what it holds, and in a row
