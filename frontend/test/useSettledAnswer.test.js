@@ -248,6 +248,19 @@ describe('an answer button on a card', () => {
     expect(answers()).toEqual(['b'])
   })
 
+  it('keeps its age when the chat scrolls a box it is not in', () => {
+    show([{ id: 'a' }])
+    wait(1000)
+    let scrolled = 0
+    const box = document.body.appendChild(document.createElement('div'))
+    Object.defineProperty(box, 'scrollTop', { get: () => scrolled, set: (v) => { scrolled = v } })
+    Object.defineProperty(box, 'scrollHeight', { get: () => 400 })
+    scrollToBottom(() => box, (fn) => fn())
+    box.remove()
+    click('a')
+    expect(answers()).toEqual(['a'])
+  })
+
   it('is moved when the box scrolls sideways because its content got narrower', async () => {
     let width = 300
     let scrolled = 100
