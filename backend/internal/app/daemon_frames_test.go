@@ -28,20 +28,22 @@ import (
 type recordedState struct {
 	credential    entity.MachineCredentialResponse
 	credentialErr error
-	asked         []entity.MachineCredentialRequest
-	staleAsked    []entity.StaleSessionRequest
-	stale         *entity.SessionView
-	settled       chan string // the sessions StartedAgain was told of
-	reqs          []entity.UpdateSessionStateRequest
-	metrics       []entity.RecordMachineMetricsRequest
-	reconciled    []entity.ReconcileSessionsRequest
-	offers        []entity.RecordAvailableVersionRequest
-	versions      []entity.RecordMachineVersionRequest
-	forkDirs      []entity.RecordForkDirectoryRequest
-	activity      []entity.RecordSessionActivityRequest
-	asking        []entity.RecordSessionAskingRequest
-	askingWS      string
-	noAnswer      []entity.NoAnswer
+	// during runs once, between a credential being read and answered.
+	during     func()
+	asked      []entity.MachineCredentialRequest
+	staleAsked []entity.StaleSessionRequest
+	stale      *entity.SessionView
+	settled    chan string // the sessions StartedAgain was told of
+	reqs       []entity.UpdateSessionStateRequest
+	metrics    []entity.RecordMachineMetricsRequest
+	reconciled []entity.ReconcileSessionsRequest
+	offers     []entity.RecordAvailableVersionRequest
+	versions   []entity.RecordMachineVersionRequest
+	forkDirs   []entity.RecordForkDirectoryRequest
+	activity   []entity.RecordSessionActivityRequest
+	asking     []entity.RecordSessionAskingRequest
+	askingWS   string
+	noAnswer   []entity.NoAnswer
 	// endedWaitingWS is the workspace of an ending session with a question.
 	endedWaitingWS string
 	endedQuietWS   string
@@ -60,6 +62,10 @@ type recordedState struct {
 func (r *recordedState) MachineCredential(_ context.Context, req entity.MachineCredentialRequest) (*entity.MachineCredentialResponse, error) {
 	r.asked = append(r.asked, req)
 	rs := r.credential
+	if during := r.during; during != nil {
+		r.during = nil
+		during()
+	}
 	if !req.CanKeep {
 		rs.Token = ""
 	}
@@ -1249,6 +1255,30 @@ func TestCheckMachine(t *testing.T) {
 	want := entity.MachineCredentialRequest{MachineID: 11, UserID: 5, From: "10.0.0.1"}
 	if rec.asked[0] != want {
 		t.Errorf("asked %+v", rec.asked[0])
+	}
+}
+
+// An answer read before the machine was held lets it in no more. The new token
+// that came with it is sent all the same: it is stored as sent.
+func TestCheckMachineTakesNoOlderAnswer(t *testing.T) {
+	rec, conn, reg := &recordedState{}, &renewConn{}, machine.NewRegistry("pod-a")
+	s, err := machine.NewSession(t.Context(), reg, quietAuth{}, machine.Identity{MachineID: 11, UserID: 5}, conn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hold := func() { s.SetHeld(true, s.Holds()) }
+
+	rec.during = hold
+	if checkMachine(t.Context(), rec, s) || !s.Held() {
+		t.Error("let in on an older answer")
+	}
+	if _, err := reg.Get(11); !errors.Is(err, machine.ErrNotConnected) {
+		t.Errorf("could be sent to: %v", err)
+	}
+	s.SetCapabilities([]string{wire.CapabilityRenewToken})
+	rec.during, rec.credential.Token = hold, "fresh"
+	if checkMachine(t.Context(), rec, s) || !s.Held() || !s.TokenSent() || len(conn.sent) != 1 {
+		t.Errorf("held %v, token sent %v, sent %d", s.Held(), s.TokenSent(), len(conn.sent))
 	}
 }
 

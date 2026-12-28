@@ -143,13 +143,16 @@ func (r *Registry) Holds(userID int64) uint64 {
 
 // Hold keeps a machine's connection, while it is still this one, from those who
 // would send to it: to them it is not connected. It lets one in only if the
-// account's machines were not held since holds was read.
-func (r *Registry) Hold(machineID int64, c Conn, held bool, holds uint64) {
+// account's machines were not held since holds was read, and reports whether
+// the answer was taken.
+func (r *Registry) Hold(machineID int64, c Conn, held bool, holds uint64) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.conns[machineID] == c && (held || r.holds[r.users[machineID]] == holds) {
-		r.held[machineID] = held
+	if r.conns[machineID] != c || (!held && r.holds[r.users[machineID]] != holds) {
+		return held
 	}
+	r.held[machineID] = held
+	return true
 }
 
 // Get returns a machine's socket if this instance holds it.

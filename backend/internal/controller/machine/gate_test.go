@@ -74,18 +74,11 @@ func TestNothingNewIsSentToAHeldMachine(t *testing.T) {
 	if err := conn.Send(frame); !errors.Is(err, ErrNotConnected) {
 		t.Errorf("a token renewed since: %v", err)
 	}
-	// Not knowing is not sending: typing is dropped, anything else refused.
+	// Not knowing is not sending, and is said.
 	down := errors.New("down")
 	heldIs(false, down)
-	if err := conn.Send(frame); err != nil || raw.count() != 4 {
-		t.Errorf("typing while not knowing: %v, %d", err, raw.count())
-	}
-	other, err := wire.ControlFrame(wire.Control{Op: wire.OpStartSession})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := conn.Send(other); !errors.Is(err, down) || raw.count() != 4 {
-		t.Errorf("a start while not knowing: %v, %d", err, raw.count())
+	if err := conn.Send(frame); !errors.Is(err, down) || raw.count() != 4 {
+		t.Errorf("while not knowing: %v, %d", err, raw.count())
 	}
 }
 
@@ -104,7 +97,7 @@ func TestANewTokenGoesAndAFailureIsAskedOnce(t *testing.T) {
 		t.Errorf("the token: %v, sent %d, asked %d", err, raw.count(), auth.asked)
 	}
 	for range 3 {
-		if err := s.Send(wire.Frame{Type: wire.TypeInput, SessionID: 1}); err != nil {
+		if err := s.Send(wire.Frame{Type: wire.TypeInput, SessionID: 1}); !errors.Is(err, errNotChecked) {
 			t.Fatal(err)
 		}
 	}
@@ -183,5 +176,120 @@ func TestAViewerWhoJoinedAFailedAttachIsClosed(t *testing.T) {
 	}
 	if !second.closed {
 		t.Error("left watching a terminal nobody asked for")
+	}
+}
+
+// What the server types itself, a /clear or another model, is not taken as
+// typed while the machine cannot be checked. A viewer's key is dropped, and
+// the terminal stays open.
+func TestWhatTheServerTypesIsNotLostUnsaid(t *testing.T) {
+	reg := NewRegistry("a")
+	raw, auth := &fakeConn{}, &fakeAuth{}
+	s, err := NewSession(t.Context(), reg, auth, Identity{MachineID: 7, UserID: 5}, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	relay, v := NewRelay(reg), &fakeViewer{}
+	if err := relay.Attach(1, 7, v); err != nil {
+		t.Fatal(err)
+	}
+	down := errors.New("down")
+	auth.heldErr = down
+	s.checked = time.Time{}
+	before := raw.count()
+
+	if err := relay.SendInput(7, 1, []byte("/clear\r")); !errors.Is(err, down) {
+		t.Errorf("the server's own: %v", err)
+	}
+	for _, f := range []wire.Frame{
+		{Type: wire.TypeInput, SessionID: 1, Payload: []byte("l")},
+		{Type: wire.TypeResize, SessionID: 1, Payload: []byte(`{"cols":80,"rows":24}`)},
+	} {
+		if err := relay.FromViewer(1, v, f); err != nil {
+			t.Errorf("a viewer's: %v", err)
+		}
+	}
+	if raw.count() != before {
+		t.Errorf("sent %d unchecked", raw.count()-before)
+	}
+
+	// A connection that is gone is no failed check: the terminal ends.
+	auth.heldErr = nil
+	s.checked = time.Time{}
+	raw.sendErr = errors.New("gone")
+	if err := relay.FromViewer(1, v, wire.Frame{Type: wire.TypeInput, SessionID: 1}); err == nil {
+		t.Error("typing into a connection that is gone")
+	}
+}
+
+// slowAuth answers one question late: what it read, it read before during ran.
+type slowAuth struct {
+	*fakeAuth
+	during func()
+}
+
+func (a *slowAuth) Held(ctx context.Context, id Identity) (bool, error) {
+	held, err := a.fakeAuth.Held(ctx, id)
+	if during := a.during; during != nil {
+		a.during = nil
+		during()
+	}
+	return held, err
+}
+
+// An answer read before a newer one held the machine lets nothing in, whoever
+// asked for it.
+func TestAnOlderAnswerDoesNotLetAHeldMachineIn(t *testing.T) {
+	key := wire.Frame{Type: wire.TypeInput, SessionID: 1}
+	for name, tc := range map[string]struct {
+		asks func(*Session) error
+		// hold is how the newer answer comes.
+		hold func(*Session)
+	}{
+		"a pong, held by a send": {
+			func(s *Session) error { return s.Heartbeat(context.Background()) },
+			func(s *Session) { _ = s.Send(key) },
+		},
+		"a send, held by a pong": {
+			func(s *Session) error { return s.Send(key) },
+			func(s *Session) { _ = s.Heartbeat(context.Background()) },
+		},
+		"a send, held by the account": {
+			func(s *Session) error { return s.Send(key) },
+			func(s *Session) { s.registry.HoldAccount(5) },
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			reg, raw, auth := NewRegistry("a"), &fakeConn{}, &slowAuth{fakeAuth: &fakeAuth{}}
+			s, err := NewSession(t.Context(), reg, auth, Identity{MachineID: 7, UserID: 5}, raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.checked = time.Time{}
+			auth.during = func() {
+				auth.fakeAuth.mu.Lock()
+				auth.held = true
+				auth.fakeAuth.mu.Unlock()
+				tc.hold(s)
+			}
+			_ = tc.asks(s)
+			if _, err := reg.Get(7); !errors.Is(err, ErrNotConnected) {
+				t.Errorf("let in: %v", err)
+			}
+			if raw.count() != 0 {
+				t.Errorf("sent %d", raw.count())
+			}
+
+			// An answer from after it does.
+			auth.fakeAuth.mu.Lock()
+			auth.held = false
+			auth.fakeAuth.mu.Unlock()
+			if err := s.Heartbeat(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := reg.Get(7); err != nil || s.Held() {
+				t.Errorf("confirmed, and still held: %v", err)
+			}
+		})
 	}
 }
