@@ -59,7 +59,7 @@ func (r *repository) HoldWaitingMessages(ctx context.Context, taskID int64) (int
 func (r *repository) SendHeldMessage(ctx context.Context, t, was model.Task, messageID int64, columns ...string) (model.Task, error) {
 	// What goes with the message was decided from was: given to a person or
 	// moved since, the task is left, and the message keeps its mark.
-	unchanged := func(now model.Task) error {
+	unchanged := func(_ *gorm.DB, now model.Task) error {
 		if now.WorkspaceID != was.WorkspaceID || now.UserID != was.UserID || now.Assignee != was.Assignee || now.AgentID != was.AgentID || now.Status != was.Status {
 			return ErrVersionConflict
 		}

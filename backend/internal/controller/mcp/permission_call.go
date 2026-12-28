@@ -392,18 +392,22 @@ func (ps *WorkspaceServer) answerArchived(ctx context.Context, call *permissionC
 		}
 	}
 	if !ps.ownReading(call.p) {
-		ps.markArchivedRow(ctx, call, "cancelled")
+		session, _ := ps.waitsOn(call)
+		ps.markUnaskedRow(ctx, call, "cancelled")
 		ps.refuseArchived(ctx, call)
+		if taskID != 0 { // archived on another server, unheard here
+			ps.endTurnLater(ctx, session, taskID, ps.stopArchived)
+		}
 		return
 	}
-	ps.markArchivedRow(ctx, call, "auto_allowed")
+	ps.markUnaskedRow(ctx, call, "auto_allowed")
 	call.answer = entity.PermissionVerdict{Behavior: "allow"}
 	_ = ps.giveAnswer(ctx, call)
 }
 
-// markArchivedRow moves on the row a call came with, which otherwise says that
-// it waits for a person.
-func (ps *WorkspaceServer) markArchivedRow(ctx context.Context, call *permissionCall, status string) {
+// markUnaskedRow moves on the row a call came with, which otherwise says that
+// it waits for a person, as nobody will be asked.
+func (ps *WorkspaceServer) markUnaskedRow(ctx context.Context, call *permissionCall, status string) {
 	if row := cmp.Or(call.row, call.p.ToolCallRowID); row != 0 {
 		ps.markRow(ctx, row, status)
 		call.row = 0
@@ -413,10 +417,8 @@ func (ps *WorkspaceServer) markArchivedRow(ctx context.Context, call *permission
 // ownReading is whether p asks for an action of this server that changes
 // nothing. The action is read from the preview, so one cut short is not.
 func (ps *WorkspaceServer) ownReading(p agentlink.PermissionRequest) bool {
-	rest, mcpTool := strings.CutPrefix(p.ToolName, "mcp__")
-	server, name, named := strings.Cut(rest, "__")
-	own := []string{"agentrq", "agentrq-workspace", "agentrq-" + monoflake.ID(ps.workspaceID).String()}
-	if !mcpTool || !named || !slices.Contains(own, server) {
+	name, own := ps.ownToolName(p.ToolName)
+	if !own {
 		return false
 	}
 	if name == "help" {
@@ -433,6 +435,14 @@ func (ps *WorkspaceServer) ownReading(p agentlink.PermissionRequest) bool {
 			return in.Action == "help" || a.Name == in.Action && a.Reads
 		})
 	})
+}
+
+// ownToolName is the tool's name, and whether it is one of this server's.
+func (ps *WorkspaceServer) ownToolName(toolName string) (string, bool) {
+	rest, mcpTool := strings.CutPrefix(toolName, "mcp__")
+	server, name, named := strings.Cut(rest, "__")
+	own := []string{"agentrq", "agentrq-workspace", "agentrq-" + monoflake.ID(ps.workspaceID).String()}
+	return name, mcpTool && named && slices.Contains(own, server)
 }
 
 // refuseArchived has the server refuse a call made in an archived workspace.
@@ -490,8 +500,17 @@ func (ps *WorkspaceServer) askCall(ctx context.Context, call *permissionCall, cl
 			return false, err
 		}
 	}
+	// Before any rule or allow-all. This server's own tools stay as they are:
+	// refused, an agent could not take up its next task.
+	session, _ := ps.waitsOn(call)
+	closing, status := ps.takenBy(ctx, taskID)
+	if closing > 0 && !ps.ownTool(session, p) {
+		ps.placeCall(call, taskID, 0)
+		ps.refuseTaken(ctx, call, taskID, status)
+		return false, nil
+	}
 	// A closed account's calls wait on its person: nothing allows them by itself.
-	if !ps.AccountClosed() && ps.autoAllows(p.AutoAllowName(), p.InputPreview) {
+	if closing >= 0 && !ps.AccountClosed() && ps.autoAllows(p.AutoAllowName(), p.InputPreview) {
 		ps.allowUnasked(ctx, call, taskID, client)
 		return false, nil
 	}
@@ -506,7 +525,7 @@ func (ps *WorkspaceServer) askCall(ctx context.Context, call *permissionCall, cl
 		if cardID = openCard(task, p); cardID != 0 { // from before a restart
 			ps.placeCall(call, taskID, cardID)
 		}
-		if ps.allowsAll(ctx, sessionID, p, task) && !waitedForHuman(task, p.RequestID) {
+		if closing >= 0 && ps.allowsAll(ctx, sessionID, p, task) && !waitedForHuman(task, p.RequestID) {
 			ps.allowUnasked(ctx, call, taskID, client)
 			return false, nil
 		}
@@ -527,6 +546,14 @@ func (ps *WorkspaceServer) askCall(ctx context.Context, call *permissionCall, cl
 			"status":       "pending",
 		})
 		ps.placeCall(call, taskID, cardID)
+	}
+	// Closed on another server since it was read: that close found no card.
+	if closing, status := ps.takenBy(ctx, taskID); closing > 0 && !ps.ownTool(session, p) {
+		if cardID != 0 {
+			_ = ps.patchMessage(ctx, taskID, cardID, map[string]any{"status": "cancelled", "taskClosed": status})
+		}
+		ps.refuseTaken(ctx, call, taskID, status)
+		return false, nil
 	}
 	// Its task may have closed or moved as the card was posted, or found: that
 	// found no request waiting on the card.
@@ -598,14 +625,24 @@ const autoAllowDelay = 100 * time.Millisecond
 func (ps *WorkspaceServer) allowUnasked(ctx context.Context, call *permissionCall, taskID int64, client clientIdentity) {
 	zlog.Info().Str("request_id", call.p.RequestID).Str("tool", call.p.ToolName).Int64("task_id", taskID).Msg("auto-allowing permission request")
 	call.answer, call.answeredAt = entity.PermissionVerdict{Behavior: "allow"}, time.Now()
-	ps.emitTelemetry(context.Background(), ActionMCPNotification, "permission_auto_allow", client)
 	if taskID != 0 {
 		call.row = ps.persistToolCall(ctx, taskID, call.p, "auto_allowed")
 		var err error
 		if call.closings, err = ps.closingsOf(ctx, taskID, time.Time{}); err != nil {
 			call.closings = -1 // as many as it never has: nobody can say that it is open
 		}
+		// Read after the count: a close since then changes it, and the allow is
+		// not given.
+		session, _ := ps.waitsOn(call)
+		switch closing, status := ps.takenBy(ctx, taskID); {
+		case closing > 0 && !ps.ownTool(session, call.p):
+			ps.refuseTaken(ctx, call, taskID, status)
+			return
+		case closing < 0:
+			call.closings = -1
+		}
 	}
+	ps.emitTelemetry(context.Background(), ActionMCPNotification, "permission_auto_allow", client)
 	go func() {
 		defer recovery.Log("mcp: automatic verdict")
 		time.Sleep(autoAllowDelay)
@@ -697,6 +734,15 @@ func (ps *WorkspaceServer) sayAnswer(ctx context.Context, call *permissionCall, 
 	taskID, cardID := ps.cardPlace(call)
 	if permits(call.answer.Behavior) {
 		archived, err := ps.archivedSince(ctx, call, call.answeredAt)
+		// A close on another server, while its card was on the way up and the
+		// read after it failed, marked nothing: asked once more as it is given.
+		var closing int64
+		var closedAs string
+		if session, _ := ps.waitsOn(call); err == nil && !archived && !ps.ownTool(session, call.p) {
+			if closing, closedAs = ps.takenBy(ctx, taskID); closing < 0 {
+				err = errTakenUnread
+			}
+		}
 		if err != nil && cardID != 0 {
 			call.unsaved = true
 			return "", false
@@ -705,6 +751,8 @@ func (ps *WorkspaceServer) sayAnswer(ctx context.Context, call *permissionCall, 
 			lost = taskUnread
 		} else if archived {
 			lost = taskArchived
+		} else if closing > 0 {
+			lost = closedAs
 		}
 		if lost != "" {
 			call.answer = entity.PermissionVerdict{Behavior: "deny"}
@@ -949,8 +997,13 @@ func (ps *WorkspaceServer) allowAlways(ctx context.Context, call *permissionCall
 	if call.answer.Behavior != "allow_always" || call.ruled || tool == "" || ps.allowTool == nil {
 		return
 	}
-	call.ruled = true
 	taskID, _ := ps.cardPlace(call)
+	// None for a task taken from its agent, or one that cannot be read: an
+	// answer held for the agent has had no such check.
+	if closing, _ := ps.takenBy(ctx, taskID); closing != 0 {
+		return
+	}
+	call.ruled = true
 	rule := ps.buildAutoAllowRule(tool, &call.p)
 	ps.autoAllowedToolsMu.Lock()
 	defer ps.autoAllowedToolsMu.Unlock()
@@ -1070,6 +1123,11 @@ func (ps *WorkspaceServer) recheckAllowAll(ctx context.Context, call *permission
 	}
 	t, err := ps.getTask(ctx, taskID)
 	if err != nil || waitedForHuman(t, call.p.RequestID) || !ps.allowsAllCall(ctx, call, t) {
+		return
+	}
+	// Allow all does not outlast the task: none of it for one taken, or one
+	// that cannot be said not to be.
+	if closing, _ := ps.takenBy(ctx, taskID); closing != 0 {
 		return
 	}
 	if ps.answerCall(ctx, call, entity.PermissionVerdict{Behavior: "allow"}, verdictAutomatic) == nil {
@@ -1197,6 +1255,9 @@ func (ps *WorkspaceServer) closedBy(ctx context.Context, v entity.PermissionVerd
 // taskClosedSince is what became of a task that was closed since a rule allowed
 // a command, open again or not.
 const taskClosedSince = "closed"
+
+// errTakenUnread is takenBy's failure, for an answer that waits on it.
+const errTakenUnread err = "could not read whether the task was taken from its agent"
 
 // errAnswerNotSaved refuses an answer that could not be written on its card.
 const errAnswerNotSaved = entity.ErrAnswerNotSaved

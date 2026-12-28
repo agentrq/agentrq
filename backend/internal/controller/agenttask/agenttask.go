@@ -152,6 +152,31 @@ func (c Controller) Closings(ctx context.Context, taskID int64, since time.Time)
 	return n, err
 }
 
+// Taken is the closing that took a task from its agent, and the status it
+// closed it with, 0 for none: the task is completed or rejected, by other than
+// an agent of this workspace.
+func (c Controller) Taken(ctx context.Context, taskID int64) (int64, string, error) {
+	t, err := c.Repo.GetTaskRow(ctx, c.workspaceID, taskID, c.uid())
+	if err != nil || t.Status != "completed" && t.Status != "rejected" {
+		return 0, "", err
+	}
+	rows, err := c.Repo.ListTaskStateTransitions(ctx, taskID)
+	if err != nil {
+		return 0, "", err
+	}
+	// The last one written: each server stamps the time with its own clock.
+	var last model.TaskStateTransition
+	for _, r := range rows {
+		if r.ID > last.ID && (r.ToState == model.TaskStateCompleted || r.ToState == model.TaskStateRejected) {
+			last = r
+		}
+	}
+	if last.ID == 0 || last.ByWorkspaceID == c.workspaceID {
+		return 0, "", nil
+	}
+	return last.ID, t.Status, nil
+}
+
 // NextTask is the next task waiting for an agent going by names: one that
 // names no agent, or names it. With no names, one that names none.
 func (c Controller) NextTask(ctx context.Context, names []string) (entity.Task, error) {
@@ -248,7 +273,13 @@ func (c Controller) setStatus(ctx context.Context, taskID int64, status string) 
 	}
 	m.Status = status
 
-	updated, err := c.Repo.UpdateTask(ctx, m, "Status")
+	updated, err := c.Repo.UpdateTaskByAgent(ctx, m, "Status")
+	// A task a person closed is theirs to reopen: moved by its agent, it would
+	// no longer read as taken from it.
+	var closed *base.TaskClosedError
+	if errors.As(err, &closed) {
+		return model.Task{}, fmt.Errorf("the user %s this task, so only they can reopen it, as they do by writing in it", closed.Status)
+	}
 	if err != nil {
 		return updated, err
 	}

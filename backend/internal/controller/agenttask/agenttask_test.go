@@ -284,7 +284,7 @@ func TestSetStatus(t *testing.T) {
 		t.Run(tc.status, func(t *testing.T) {
 			e := newEnv(t, model.Workspace{})
 			e.repo.EXPECT().GetTaskRow(gomock.Any(), memParent, int64(101), memUser).Return(row, nil)
-			e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), "Status").DoAndReturn(func(ctx context.Context, m model.Task, _ ...string) (model.Task, error) {
+			e.repo.EXPECT().UpdateTaskByAgent(gomock.Any(), gomock.Any(), "Status").DoAndReturn(func(ctx context.Context, m model.Task, _ ...string) (model.Task, error) {
 				// The change is put down to the agent's workspace.
 				if by := entity.GetAgentWorkspace(ctx); by != memParent {
 					t.Errorf("changed as workspace %d, want %d", by, memParent)
@@ -312,7 +312,7 @@ func TestSetStatus(t *testing.T) {
 	t.Run("says which permission cards it closed", func(t *testing.T) {
 		e := newEnv(t, model.Workspace{})
 		e.repo.EXPECT().GetTaskRow(gomock.Any(), memParent, int64(101), memUser).Return(row, nil)
-		e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), "Status").DoAndReturn(func(_ context.Context, m model.Task, _ ...string) (model.Task, error) {
+		e.repo.EXPECT().UpdateTaskByAgent(gomock.Any(), gomock.Any(), "Status").DoAndReturn(func(_ context.Context, m model.Task, _ ...string) (model.Task, error) {
 			m.ClosedCards = []int64{7, 8}
 			return m, nil
 		})
@@ -345,7 +345,7 @@ func TestSetStatus(t *testing.T) {
 	t.Run("not saved", func(t *testing.T) {
 		e := newEnv(t, model.Workspace{})
 		e.repo.EXPECT().GetTaskRow(gomock.Any(), memParent, int64(101), memUser).Return(row, nil)
-		e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), "Status").Return(model.Task{}, errRepo)
+		e.repo.EXPECT().UpdateTaskByAgent(gomock.Any(), gomock.Any(), "Status").Return(model.Task{}, errRepo)
 		if _, err := e.c.SetStatus(context.Background(), 101, "completed"); err != errRepo || len(*e.events) != 0 {
 			t.Errorf("err = %v, published %v; want %v and nothing", err, e.actions(), errRepo)
 		}
@@ -491,7 +491,7 @@ func TestSetStatusTakesAStatusInAnyCase(t *testing.T) {
 	for sent, stored := range map[string]string{"Completed": "completed", "ONGOING": "ongoing", "NotStarted": "notstarted"} {
 		e := newEnv(t, model.Workspace{})
 		e.repo.EXPECT().GetTaskRow(gomock.Any(), memParent, int64(101), memUser).Return(model.Task{ID: 101, Status: "blocked"}, nil)
-		e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), "Status").DoAndReturn(func(_ context.Context, m model.Task, _ ...string) (model.Task, error) {
+		e.repo.EXPECT().UpdateTaskByAgent(gomock.Any(), gomock.Any(), "Status").DoAndReturn(func(_ context.Context, m model.Task, _ ...string) (model.Task, error) {
 			return m, nil
 		})
 		if got, err := e.c.SetStatus(context.Background(), 101, sent); err != nil || got.Status != stored {

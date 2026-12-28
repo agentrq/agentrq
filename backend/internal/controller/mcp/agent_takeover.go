@@ -700,6 +700,7 @@ func (ps *WorkspaceServer) CloseCutTurn(ctx context.Context, t agentlink.CutTurn
 	}
 	var footer int64
 	marked, asked := false, false
+	var refused []agentlink.ToolCall
 	for _, m := range oldestFirst(task) {
 		c := cardOf(m)
 		switch {
@@ -718,6 +719,10 @@ func (ps *WorkspaceServer) CloseCutTurn(ctx context.Context, t agentlink.CutTurn
 			}
 			update(m.ID, map[string]any{"status": "cancelled", messageMetadataHeld: nil})
 			ps.closeLeftRow(ctx, t.TaskID, m.ID, "allowed", "cancelled")
+		// Refused by the close, and perhaps by a server that runs its turn and
+		// is yet to say so: no cancel of this one's is to take that over.
+		case c.Type == messageTypePermission && c.Status == "deny" && c.TaskClosed != "":
+			refused = append(refused, agentlink.ToolCall{ToolName: c.ToolName, Description: c.Description, InputPreview: c.InputPreview})
 		case c.Status != "pending":
 		case c.Type == messageTypePermission && nativeRequest(c.RequestID): // an MCP agent waits on its own
 			asked = true
@@ -741,7 +746,11 @@ func (ps *WorkspaceServer) CloseCutTurn(ctx context.Context, t agentlink.CutTurn
 	for _, rows := range calls {
 		for _, c := range rows {
 			if c.Status == "pending" || ended && c.Status == "running" {
-				ps.SetToolCallStatus(ctx, c.Row, "cancelled", "")
+				status := "cancelled"
+				if slices.ContainsFunc(refused, c.Records) {
+					status = "denied"
+				}
+				ps.SetToolCallStatus(ctx, c.Row, status, "")
 			}
 		}
 	}

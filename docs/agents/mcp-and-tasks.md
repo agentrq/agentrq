@@ -144,10 +144,20 @@ repository refuses that under the row lock (`DecideTask`, so approve through
 `RespondToTask`, never a status write) and closes the waiting permission cards
 in the same write (`taskClosed` on the card); their requests are refused. An
 allow kept for the agent can still be written after that: read `closedByTask`,
-not the status, before handing one out. A
-request asked after that is still put to the person: a session's task is partly
-a guess, and agents go on working after completing one. An answer for a deleted
+not the status, before handing one out. An answer for a deleted
 task is refused, one deleted by another server included (`settleFromCard`).
+
+**A task a person (or the supervisor) rejected or completed, or whose workspace
+they archived, is taken from its agent** (`takenBy`: who closed it, never the
+status alone). Its turn ends as at Stop and a later request gets no card; other
+tasks are untouched, and writing in it wakes the agent. Without cluster mode an
+agent on another server stops only at its next request. After its **own**
+completion requests are still asked: agents go on working. A close on another
+server finds nothing to close there: a rule, allow-all, a card and a question
+each read `takenBy` again after they write, and an answer once more, and
+allow nothing if it fails. What the close holds back (not delivered, as at Stop) or refuses is settled in the
+write itself (an agent's status write, the waiting messages), and only a tool
+offered here, never a native agent's, is still asked for.
 
 **An archived workspace is read-only for its agent too**: ask `ps.writable`
 before writing a question, a permission card, a memory or an approval, and

@@ -33,6 +33,15 @@ import (
 )
 
 type (
+	// Turns are the agents' turns a person's change can end. Whether an agent
+	// closed a task of its own, and so keeps its turn, is for them to tell.
+	Turns interface {
+		// EndTurn is the person's Stop for a task they completed or rejected.
+		EndTurn(ctx context.Context, workspaceID int64, userID string, taskID int64)
+		// EndWorkspaceTurns is EndTurn for every task of an archived workspace.
+		EndWorkspaceTurns(ctx context.Context, workspaceID int64, userID string)
+	}
+
 	Params struct {
 		IDGen      idgen.Service
 		Repository base.Repository
@@ -124,6 +133,9 @@ type (
 		// AccountIDs reads an account id kept outside the database, root's
 		// former one included. Nil knows of no former id.
 		AccountIDs AccountIDs
+		// Turns ends agents' turns on what a person takes from them; nil for
+		// none.
+		Turns Turns
 		// SlackLinks ends the tokens of the Slack links a deletion takes;
 		// nil ends none.
 		SlackLinks slacklinks.Controller
@@ -179,6 +191,7 @@ type (
 	}
 
 	controller struct {
+		turns Turns // see Params.Turns
 		// started is when this server did: what it heard of agents begins then.
 		started time.Time
 
@@ -290,6 +303,7 @@ func New(p Params) Controller {
 		tokenKey:         p.TokenKey,
 		otherKey:         p.TokenOtherKey,
 		taskAgents:       p.TaskAgents,
+		turns:            p.Turns,
 		gitSync:          p.GitSync,
 		queue:            p.Queue,
 		gitSyncOnJoin:    p.GitSyncRetryOnJoin,

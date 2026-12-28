@@ -549,6 +549,16 @@ func TestWhenTheWordOfARefusalIsQueued(t *testing.T) {
 	})
 }
 
+// An archive ends the turn as a Stop does, and takes the word with it.
+func TestAnArchiveDropsTheWordOfARefusal(t *testing.T) {
+	c := newCards(t)
+	c.ps.checkSoon(42)
+	c.ps.stopArchived(context.Background(), 42)
+	if c.marked() != 0 {
+		t.Error("still marked")
+	}
+}
+
 // With its task unread, the word is for the task the session was last on.
 func TestTheWordForARequestWhoseTaskIsUnread(t *testing.T) {
 	c := newCards(t)
