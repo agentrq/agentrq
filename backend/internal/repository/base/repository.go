@@ -340,11 +340,12 @@ type Repository interface {
 	ConsumeEnrolmentCode(ctx context.Context, id, machineID int64, at time.Time) (bool, error)
 	CreateMachine(ctx context.Context, m model.Machine) (model.Machine, error)
 	GetMachineByTokenHash(ctx context.Context, tokenHash string) (model.Machine, error)
-	SetNextMachineToken(ctx context.Context, id int64, tokenHash string, number int64) error
+	EndMachineRenewal(ctx context.Context, id int64) error
+	SetNextMachineToken(ctx context.Context, id int64, tokenHash string, number int64) (bool, error)
 	PromoteMachineToken(ctx context.Context, id int64, tokenHash string) error
 	RecordMachineConnection(ctx context.Context, id int64, from, instanceID string, heardSince, confirmedSince time.Time) error
 	RecordMachineContested(ctx context.Context, id int64, at time.Time) error
-	ConfirmMachine(ctx context.Context, id, userID int64, from string, number int64) (bool, error)
+	ConfirmMachine(ctx context.Context, id, userID int64, from string, number int64, confirmedSince time.Time) (bool, error)
 	GetMachine(ctx context.Context, id, userID int64) (model.Machine, error)
 	ListMachines(ctx context.Context, userID int64) ([]model.Machine, error)
 	UpdateMachine(ctx context.Context, m model.Machine, columns ...string) (model.Machine, error)

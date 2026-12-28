@@ -306,7 +306,7 @@ func checkMachine(ctx context.Context, rec daemonRecorder, s *machine.Session) b
 		return true
 	}
 	if err := s.Send(machine.RenewTokenFrame(rs.Token)); err != nil {
-		line.Warn().Err(err).Msg("[machine] could not send the new token; made again at the next heartbeat")
+		line.Warn().Err(err).Msg("[machine] could not send the new token")
 		return true
 	}
 	s.MarkTokenSent()

@@ -56,8 +56,14 @@ func TestMachineTokenRenewal(t *testing.T) {
 		migrateAll(t, db)
 		ctx := context.Background()
 		mustCreate(t, db, &model.Machine{ID: 9, UserID: 5, TokenHash: "old", Enabled: true}, &model.Machine{ID: 10, UserID: 5, TokenHash: "other", Enabled: true})
-		if err := r.SetNextMachineToken(ctx, 9, "new", 3); err != nil {
-			t.Fatal(err)
+		// A row from before the column holds no value in it.
+		db.Exec("UPDATE machines SET next_token_hash = NULL")
+		if kept, err := r.SetNextMachineToken(ctx, 9, "new", 3); err != nil || !kept {
+			t.Fatal(kept, err)
+		}
+		// Another connection's would take the place of the one saved.
+		if kept, err := r.SetNextMachineToken(ctx, 9, "second", 3); err != nil || kept {
+			t.Errorf("a second token under one number: %v, %v", kept, err)
 		}
 		for _, hash := range []string{"old", "new"} {
 			if m, err := r.GetMachineByTokenHash(ctx, hash); err != nil || m.ID != 9 || m.TokenNumber != 0 {
@@ -142,7 +148,7 @@ func TestRaisingLetsTheConnectedMachinesRenew(t *testing.T) {
 			from     string
 			want     bool
 		}{{2, 5, "10.0.0.1", false}, {5, 5, "10.0.0.1", false}, {5, 7, "192.0.2.9", false}, {5, 5, "192.0.2.9", true}} {
-			if ok, err := r.ConfirmMachine(ctx, tc.id, tc.user, tc.from, 2); err != nil || ok != tc.want {
+			if ok, err := r.ConfirmMachine(ctx, tc.id, tc.user, tc.from, 2, time.Now().UTC()); err != nil || ok != tc.want {
 				t.Errorf("confirming %+v: %v, %v", tc, ok, err)
 			}
 		}
@@ -226,7 +232,8 @@ func TestAMachineHeldByAnotherServerIsContested(t *testing.T) {
 			connects  bool
 			contested bool
 		}{
-			{"a", now, true, false}, {"a", now, false, false},
+			// A connect finds any holder another connection; a heartbeat another server.
+			{"a", now, true, true}, {"a", now, false, false},
 			{"b", now, true, true}, {"b", now, false, true},
 			{"b", old, true, false}, {"b", old, false, false},
 			{"", now, true, false}, {"", now, false, false},
@@ -269,7 +276,7 @@ func TestAConfirmationStandsWhileACopyKeepsConnecting(t *testing.T) {
 		confirm := func() {
 			t.Helper()
 			db.Model(&model.Machine{}).Where("id = 1").UpdateColumn("connected_from", "10.0.0.1")
-			if ok, err := r.ConfirmMachine(ctx, 1, 5, "10.0.0.1", 3); err != nil || !ok {
+			if ok, err := r.ConfirmMachine(ctx, 1, 5, "10.0.0.1", 3, now.Add(-time.Minute)); err != nil || !ok {
 				t.Fatal(ok, err)
 			}
 		}
@@ -336,6 +343,127 @@ func TestContestedIsComparedInOneZone(t *testing.T) {
 			if m, err := r.GetMachine(ctx, id, 5); err != nil || m.RenewNumber != 0 {
 				t.Errorf("machine %d, two holding it, was let renew: %d, %v", id, m.RenewNumber, err)
 			}
+		}
+	})
+}
+
+// A token sent and never used gives way to another after a later raise, and
+// after the account's person lets the machine in again.
+func TestAnUnusedTokenIsGivenUp(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		migrateAll(t, db)
+		ctx := context.Background()
+		mustCreate(t, db, &model.Machine{ID: 1, UserID: 5, InstanceID: "a", TokenHash: "old", ConnectedFrom: "10.0.0.1"})
+		set := func(hash string, number int64) bool {
+			t.Helper()
+			kept, err := r.SetNextMachineToken(ctx, 1, hash, number)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return kept
+		}
+		if !set("a", 1) || set("b", 1) || !set("c", 2) || set("d", 2) {
+			t.Error("not one token a number")
+		}
+		yes := func(since time.Time) {
+			t.Helper()
+			if ok, err := r.ConfirmMachine(ctx, 1, 5, "10.0.0.1", 2, since); err != nil || !ok {
+				t.Fatal(ok, err)
+			}
+		}
+		yes(time.Now().UTC().Add(-time.Minute))
+		if !set("e", 2) {
+			t.Error("none sent after a new yes")
+		}
+		// Clicked twice: the token the first brought may still be on its way.
+		yes(time.Now().UTC().Add(-time.Minute))
+		if set("f", 2) {
+			t.Error("a second yes gave up the token just sent")
+		}
+		// Long after it, another one.
+		yes(time.Now().UTC().Add(time.Minute))
+		if !set("g", 2) {
+			t.Error("none sent after a yes long after")
+		}
+	})
+}
+
+// After the yes of the account's person one token is made. A second connection
+// from that address ends the yes, one from elsewhere does not, and the token
+// made stays good.
+func TestASecondConnectionFromTheAddressEndsTheYes(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		migrateAll(t, db)
+		ctx := context.Background()
+		now := time.Now().UTC()
+		since := now.Add(-time.Minute)
+		mustCreate(t, db, &model.Machine{ID: 1, UserID: 5, InstanceID: "a", TokenHash: "old", ConnectedFrom: "10.0.0.1"})
+		yes := func() {
+			t.Helper()
+			db.Model(&model.Machine{}).Where("id = 1").UpdateColumn("connected_from", "10.0.0.1")
+			if ok, err := r.ConfirmMachine(ctx, 1, 5, "10.0.0.1", 3, since); err != nil || !ok {
+				t.Fatal(ok, err)
+			}
+		}
+		connect := func(from string) model.Machine {
+			t.Helper()
+			if err := r.RecordMachineConnection(ctx, 1, from, "a", since, since); err != nil {
+				t.Fatal(err)
+			}
+			m, err := r.GetMachine(ctx, 1, 5)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return m
+		}
+		yes()
+		// No token made yet: the machine may connect again to fetch it.
+		if m := connect("10.0.0.1"); m.RenewNumber != 3 {
+			t.Errorf("ended before a token was made: %d", m.RenewNumber)
+		}
+		if kept, err := r.SetNextMachineToken(ctx, 1, "new", 3); err != nil || !kept {
+			t.Fatal(kept, err)
+		}
+		if m := connect("10.0.0.66"); m.RenewNumber != 3 || m.ConfirmedAt == nil {
+			t.Errorf("another address ended it: %d, %v", m.RenewNumber, m.ConfirmedAt)
+		}
+		if m := connect("10.0.0.1"); m.RenewNumber != 0 || m.ConfirmedAt != nil || m.NextTokenHash != "new" {
+			t.Errorf("a second connection: renew %d, confirmed %v, token %q", m.RenewNumber, m.ConfirmedAt, m.NextTokenHash)
+		}
+		// A new yes, for a machine that never got it, may make another.
+		yes()
+		if kept, err := r.SetNextMachineToken(ctx, 1, "again", 3); err != nil || !kept {
+			t.Errorf("no token after a new yes: %v, %v", kept, err)
+		}
+		if err := r.EndMachineRenewal(ctx, 1); err != nil {
+			t.Fatal(err)
+		}
+		if m, err := r.GetMachine(ctx, 1, 5); err != nil || m.RenewNumber != 0 || m.ConfirmedAt != nil {
+			t.Errorf("not ended: %d, %v, %v", m.RenewNumber, m.ConfirmedAt, err)
+		}
+	})
+}
+
+// A raise made while a second connection is being taken finds its address and
+// the contest written together, and renews neither.
+func TestARaiseSeesAllOfAConnectionOrNone(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		migrateAll(t, db)
+		ctx := context.Background()
+		now := time.Now().UTC()
+		since := now.Add(-time.Minute)
+		mustCreate(t, db, &model.Machine{ID: 1, UserID: 5, TokenHash: "old"})
+		// Neither has said anything yet but its connect.
+		for _, from := range []string{"10.0.0.1", "10.0.0.66"} {
+			if err := r.RecordMachineConnection(ctx, 1, from, "a", since, since); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := r.RaiseAgentTokenNumber(ctx, 5, since, since, nil); err != nil {
+			t.Fatal(err)
+		}
+		if m, err := r.GetMachine(ctx, 1, 5); err != nil || m.RenewNumber != 0 {
+			t.Errorf("renewed for %q: %d, %v", m.RenewFrom, m.RenewNumber, err)
 		}
 	})
 }

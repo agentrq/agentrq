@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -20,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentrq/agentrq/daemon/wire"
 	"github.com/gorilla/websocket"
 	"gorm.io/gorm"
 
@@ -538,5 +540,107 @@ func TestNothingIsSentToASilentMachineAfterSomebodyLeaves(t *testing.T) {
 	s.must(m.host.MemberRemoved(t.Context(), alice, machineID))
 	if got("4") {
 		t.Error("a machine that waits to be confirmed was sent to")
+	}
+}
+
+// daemon is an agentrqd's socket from an address: it says what it can do, and
+// keeps the token it is sent.
+func daemon(t *testing.T, url, from, token string) (say func(wire.Op), sent func() string, code int) {
+	t.Helper()
+	dialer := websocket.Dialer{NetDial: (&net.Dialer{LocalAddr: &net.TCPAddr{IP: net.ParseIP(from)}}).Dial}
+	ws, res, err := dialer.Dial("ws"+strings.TrimPrefix(url, "http")+"/api/v1/daemon/connect", http.Header{"Authorization": {"Bearer " + token}})
+	if err != nil {
+		if res == nil {
+			t.Fatal(err)
+		}
+		return nil, nil, res.StatusCode
+	}
+	t.Cleanup(func() { ws.Close() })
+	var mu sync.Mutex
+	var renewed string
+	pong := make(chan struct{}, 1)
+	ws.SetPongHandler(func(string) error { pong <- struct{}{}; return nil })
+	go func() {
+		for {
+			_, b, err := ws.ReadMessage()
+			if err != nil {
+				return
+			}
+			f, err := wire.Decode(b)
+			if err != nil {
+				continue
+			}
+			c, err := wire.ParseControl(f)
+			var r wire.RenewToken
+			if err == nil && c.Op == wire.OpRenewToken && json.Unmarshal(c.Body, &r) == nil {
+				mu.Lock()
+				renewed = r.Token
+				mu.Unlock()
+			}
+		}
+	}()
+	// settled waits for the server to have read everything said so far.
+	settled := func() {
+		t.Helper()
+		if err := ws.WriteControl(websocket.PingMessage, nil, time.Now().Add(5*time.Second)); err != nil {
+			return
+		}
+		select {
+		case <-pong:
+		case <-time.After(5 * time.Second):
+		}
+	}
+	say = func(op wire.Op) {
+		t.Helper()
+		body, _ := json.Marshal(wire.Hello{Version: "9.9.9", Capabilities: []string{wire.CapabilityRenewToken}})
+		if op != wire.OpHello {
+			body = []byte("{}")
+		}
+		f, err := wire.ControlFrame(wire.Control{Op: op, Body: body})
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := f.Encode()
+		_ = ws.WriteMessage(websocket.BinaryMessage, raw)
+		settled()
+		// The answer is on its way once the pong is.
+		time.Sleep(100 * time.Millisecond)
+	}
+	settled()
+	say(wire.OpHello)
+	return say, func() string { mu.Lock(); defer mu.Unlock(); return renewed }, http.StatusSwitchingProtocols
+}
+
+// After the account's person confirms an address, one token goes out. A second
+// connection from there gets none, and the machine that was sent one gets in.
+func TestAConfirmationBringsOneToken(t *testing.T) {
+	m := &team{}
+	s := m.start(t)
+	s.must(s.db.Create(&model.Machine{ID: machineID, UserID: alice, Name: "box", TokenHash: machine.HashSecret("old"), Enabled: true}).Error)
+	srv := httptest.NewServer(s)
+	t.Cleanup(srv.Close)
+	say, sent, _ := daemon(t, srv.URL, "127.0.0.1", "old")
+	s.must(m.host.MemberRemoved(t.Context(), alice, machineID))
+	say(wire.OpHeartbeat)
+	if sent() != "" {
+		t.Fatal("renewed unasked")
+	}
+	if code, body := s.Call(alice, "POST", "/machines/"+b62(machineID)+"/confirm", `{"connectedFrom":"127.0.0.1"}`); code != http.StatusNoContent {
+		t.Fatal(code, body)
+	}
+	say(wire.OpHeartbeat)
+	token := sent()
+	if token == "" {
+		t.Fatal("no token after the yes")
+	}
+	_, second, _ := daemon(t, srv.URL, "127.0.0.1", "old")
+	if got := second(); got != "" {
+		t.Error("a second connection was sent a token")
+	}
+	if _, page := s.Call(alice, "GET", "/machines/"+b62(machineID), ""); !strings.Contains(page, `"needsConfirmation":true`) {
+		t.Error("the machine does not wait again:", page)
+	}
+	if _, _, code := daemon(t, srv.URL, "127.0.0.1", token); code != http.StatusSwitchingProtocols {
+		t.Error("the machine that was sent a token is answered", code)
 	}
 }

@@ -83,28 +83,46 @@ func (r *repository) GetMachineByTokenHash(ctx context.Context, tokenHash string
 	return m, nil
 }
 
-// SetNextMachineToken keeps the token a machine was just sent, made under the
-// account's number. The one it connects with stays.
-func (r *repository) SetNextMachineToken(ctx context.Context, id int64, tokenHash string, number int64) error {
-	return r.conn(ctx).Model(&model.Machine{}).Where("id = ?", id).
-		UpdateColumns(map[string]any{"next_token_hash": tokenHash, "next_token_number": number}).Error
+// SetNextMachineToken keeps the token a machine is to be sent, made under the
+// account's number, and says whether it was kept: not while one made under that
+// number waits to be used, or another connection's would take the place of the
+// one the machine saved. The one it connects with stays.
+func (r *repository) SetNextMachineToken(ctx context.Context, id int64, tokenHash string, number int64) (bool, error) {
+	res := r.conn(ctx).Model(&model.Machine{}).
+		Where("id = ? AND (COALESCE(next_token_hash, '') = '' OR next_token_number <> ?)", id, number).
+		UpdateColumns(map[string]any{"next_token_hash": tokenHash, "next_token_number": number})
+	return res.RowsAffected == 1, res.Error
 }
 
-// RecordMachineConnection keeps where and since when a machine is connected. A
-// renewal let to an earlier connection ends with it, unless the account's
-// person let it in since confirmedSince. Held by another server heard from since
-// heardSince, the machine is contested.
+// RecordMachineConnection keeps where and since when a machine is connected,
+// and by which server: in one statement, so a raise sees all of it or none. A
+// machine another connection held and was heard from since heardSince is
+// contested. A renewal let to an earlier connection ends, unless the account's
+// person let it in since confirmedSince and this is not a second connection
+// from that address once a token was made for it.
 func (r *repository) RecordMachineConnection(ctx context.Context, id int64, from, instanceID string, heardSince, confirmedSince time.Time) error {
 	now := time.Now().UTC()
+	const stands = "confirmed_at >= ? AND NOT (renew_from = ? AND COALESCE(next_token_hash, '') <> '' AND next_token_number = renew_number)"
 	return r.conn(ctx).Model(&model.Machine{}).Where("id = ?", id).
 		UpdateColumns(map[string]any{"connected_from": from, "connected_at": now,
-			"renew_number": gorm.Expr("CASE WHEN confirmed_at >= ? THEN renew_number ELSE 0 END", confirmedSince),
-			"contested_at": contestedElsewhere(instanceID, heardSince, now)}).Error
+			"instance_id": instanceID, "last_seen_at": time.Now(),
+			// No instance is named: whoever held it is another connection.
+			"contested_at": contestedElsewhere("", heardSince, now),
+			"renew_number": gorm.Expr("CASE WHEN "+stands+" THEN renew_number ELSE 0 END", confirmedSince, from),
+			"confirmed_at": gorm.Expr("CASE WHEN "+stands+" THEN confirmed_at ELSE NULL END", confirmedSince, from),
+		}).Error
 }
 
-// contestedElsewhere is contested_at of a row being written by instanceID: at,
-// when another server holds the machine and heard from it since heardSince, as
-// two then present its token.
+// EndMachineRenewal takes back what a machine was let renew: it waits again for
+// the account's person.
+func (r *repository) EndMachineRenewal(ctx context.Context, id int64) error {
+	return r.conn(ctx).Model(&model.Machine{}).Where("id = ?", id).
+		UpdateColumns(map[string]any{"renew_number": 0, "confirmed_at": nil}).Error
+}
+
+// contestedElsewhere is contested_at of a row being written: at, when a server
+// other than instanceID holds the machine and heard from it since heardSince,
+// as two then present its token.
 func contestedElsewhere(instanceID string, heardSince, at time.Time) clause.Expr {
 	return gorm.Expr("CASE WHEN instance_id <> '' AND instance_id <> ? AND last_seen_at >= ? THEN ? ELSE contested_at END",
 		instanceID, heardSince, at.UTC())
@@ -118,10 +136,15 @@ func (r *repository) RecordMachineContested(ctx context.Context, id int64, at ti
 // ConfirmMachine lets a connected machine renew its token for number from the
 // address the account's person was shown, and says whether that is still where
 // it connects from.
-func (r *repository) ConfirmMachine(ctx context.Context, id, userID int64, from string, number int64) (bool, error) {
+func (r *repository) ConfirmMachine(ctx context.Context, id, userID int64, from string, number int64, confirmedSince time.Time) (bool, error) {
 	res := r.conn(ctx).Model(&model.Machine{}).
 		Where("id = ? AND user_id = ? AND connected_from = ? AND instance_id <> ''", id, userID, from).
-		UpdateColumns(map[string]any{"renew_number": number, "renew_from": from, "contested_at": nil, "confirmed_at": time.Now().UTC()})
+		UpdateColumns(map[string]any{"renew_number": number, "renew_from": from, "contested_at": nil, "confirmed_at": time.Now().UTC(),
+			// A token sent and never used is given up, so another may be
+			// sent. Not by the same yes given twice: the machine may still be
+			// saving the one the first brought.
+			"next_token_hash":   gorm.Expr("CASE WHEN confirmed_at >= ? AND renew_from = ? THEN next_token_hash ELSE '' END", confirmedSince, from),
+			"next_token_number": gorm.Expr("CASE WHEN confirmed_at >= ? AND renew_from = ? THEN next_token_number ELSE 0 END", confirmedSince, from)})
 	return res.RowsAffected == 1, res.Error
 }
 

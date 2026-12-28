@@ -317,9 +317,9 @@ func TestMachineCredential(t *testing.T) {
 	reads(let)
 	var stored string
 	env.repo.EXPECT().SetNextMachineToken(gomock.Any(), int64(9), gomock.Any(), int64(2)).
-		DoAndReturn(func(_ context.Context, _ int64, hash string, _ int64) error {
+		DoAndReturn(func(_ context.Context, _ int64, hash string, _ int64) (bool, error) {
 			stored = hash
-			return nil
+			return true, nil
 		})
 	if rs := check(); rs.Held || !machinerules.SecretMatches(stored, rs.Token) {
 		t.Errorf("let renew: %+v", rs)
@@ -333,9 +333,17 @@ func TestMachineCredential(t *testing.T) {
 	}
 	rq.TokenHash = ""
 
+	// One was already made: none for whoever else asks, and the machine waits.
+	reads(let)
+	env.repo.EXPECT().SetNextMachineToken(gomock.Any(), int64(9), gomock.Any(), int64(2)).Return(false, nil)
+	env.repo.EXPECT().EndMachineRenewal(gomock.Any(), int64(9))
+	if rs := check(); !rs.Held || rs.Token != "" {
+		t.Errorf("a second token: %+v", rs)
+	}
+
 	failed := errors.New("down")
 	reads(let)
-	env.repo.EXPECT().SetNextMachineToken(gomock.Any(), int64(9), gomock.Any(), int64(2)).Return(failed)
+	env.repo.EXPECT().SetNextMachineToken(gomock.Any(), int64(9), gomock.Any(), int64(2)).Return(false, failed)
 	if rs, err := env.controller.MachineCredential(t.Context(), rq); !errors.Is(err, failed) || rs != nil {
 		t.Errorf("a token nobody kept was handed out: %+v, %v", rs, err)
 	}
@@ -386,7 +394,7 @@ func TestConfirmMachine(t *testing.T) {
 	rq := entity.ConfirmMachineRequest{UserID: testUserBase62, MachineID: monoflake.ID(9).String(), ConnectedFrom: "10.0.0.1"}
 	confirm := func() error { return env.controller.ConfirmMachine(t.Context(), rq) }
 	stored := func(ok bool, err error) {
-		env.repo.EXPECT().ConfirmMachine(gomock.Any(), int64(9), uid, "10.0.0.1", int64(3)).Return(ok, err)
+		env.repo.EXPECT().ConfirmMachine(gomock.Any(), int64(9), uid, "10.0.0.1", int64(3), gomock.Any()).Return(ok, err)
 	}
 
 	stored(true, nil)

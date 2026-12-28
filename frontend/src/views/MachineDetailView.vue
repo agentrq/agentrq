@@ -426,7 +426,8 @@ function confirmSession() {
             <p class="text-sm font-bold text-gray-900 dark:text-zinc-100">Confirm this machine</p>
             <p class="text-[11px] text-gray-500 dark:text-zinc-400 mt-1">
               Somebody left this account. Nothing is sent to this machine, and no agent starts there, until you say
-              it is yours. Do not confirm it if you do not recognise where it connects from.
+              it is yours. Do not confirm it if you do not recognise where it connects from. If somebody else could have
+              copied this machine's login, delete the machine and add it again.
             </p>
             <p class="text-[11px] text-gray-900 dark:text-zinc-100 mt-1 break-all">
               {{ machine.name || machine.hostname }} · connects from

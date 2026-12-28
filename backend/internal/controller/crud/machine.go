@@ -189,8 +189,15 @@ func (c *controller) MachineCredential(ctx context.Context, req entity.MachineCr
 	if err != nil {
 		return nil, err
 	}
-	if err := c.repository.SetNextMachineToken(ctx, m.ID, tokenHash, number); err != nil {
+	kept, err := c.repository.SetNextMachineToken(ctx, m.ID, tokenHash, number)
+	if err != nil {
 		return nil, err
+	}
+	// One token is made for a renewal. Somebody else asking for it gets none,
+	// and the machine waits for the account's person again.
+	if !kept {
+		rs.Held = true
+		return rs, c.repository.EndMachineRenewal(ctx, m.ID)
 	}
 	auditedFor(ctx, audit.MachineCredentialSend, req.UserID).
 		Str("machine_id", monoflake.ID(m.ID).String()).Msg("machine sent a new credential")
@@ -210,7 +217,8 @@ func (c *controller) ConfirmMachine(ctx context.Context, req entity.ConfirmMachi
 	if err != nil {
 		return err
 	}
-	ok, err := c.repository.ConfirmMachine(ctx, id, uid, req.ConnectedFrom, number)
+	ok, err := c.repository.ConfirmMachine(ctx, id, uid, req.ConnectedFrom, number,
+		time.Now().UTC().Add(-machinerules.ConfirmedFor))
 	if err != nil {
 		return err
 	}
