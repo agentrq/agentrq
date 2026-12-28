@@ -175,3 +175,29 @@ describe('MachinesView: the stream reconnecting', () => {
     expect(fetchMachines).toHaveBeenCalledTimes(asked + 1)
   })
 })
+
+describe('a held machine in the list', () => {
+  it('is marked, and read again at its next event', async () => {
+    machines = [{ ...base, id: 'm1', name: 'box', needsConfirmation: true }]
+    const el = await mount()
+    const mark = () => el.querySelector('[data-test="machine-held"]')
+    expect(mark().textContent).toBe('Confirm')
+    machines = [{ ...base, id: 'm1', name: 'box' }]
+    stream.handler({ type: 'machine.updated', payload: { id: 'm1', online: true } })
+    await settle()
+    expect(mark()).toBeNull()
+  })
+
+  // A machine enrolled just now must still be missing from the list when its
+  // first event comes.
+  it('is not read again while a code is on screen', async () => {
+    machines = [{ ...base, id: 'm1', name: 'box', needsConfirmation: true }]
+    const el = await mount()
+    ;[...el.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Add machine').click()
+    await settle()
+    const asked = fetchMachines.mock.calls.length
+    stream.handler({ type: 'machine.updated', payload: { id: 'm1', online: true } })
+    await settle()
+    expect(fetchMachines).toHaveBeenCalledTimes(asked)
+  })
+})

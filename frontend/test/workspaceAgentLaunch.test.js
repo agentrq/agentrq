@@ -101,6 +101,56 @@ describe('machineChoiceEligibility', () => {
     expect(theirs).toEqual({ ok: false, reason: 'The person whose account this is has to confirm a machine first.' })
   })
 
+  it('names the machine this workspace\'s agent waits on, though another is free', async () => {
+    const held = { id: 'held', enabled: true, online: true, needsConfirmation: true }
+    const fetchSessions = vi.fn().mockResolvedValue([
+      { machineId: 'held', status: 'exited' },
+      { machineId: 'held', status: 'running' },
+    ])
+    const { l } = harness({ machines: [held, READY_MACHINE], deps: { fetchSessions } })
+    await l.load()
+    expect(fetchSessions).toHaveBeenCalledWith('ws1')
+    expect(l.toConfirm.value.id).toBe('held')
+
+    // Only agents still there count, and a read that fails names none.
+    for (const answer of [Promise.resolve([{ machineId: 'held', status: 'exited' }]), Promise.reject(new Error('down'))]) {
+      fetchSessions.mockReturnValue(answer)
+      await l.load()
+      expect(l.toConfirm.value).toBeNull()
+    }
+
+    // Stopped from elsewhere: its machine sends nothing, the session says so.
+    fetchSessions.mockResolvedValue([{ machineId: 'held', status: 'running' }])
+    await l.load()
+    fetchSessions.mockResolvedValue([])
+    await l.handleEvent({ type: 'session.updated', payload: { id: 's1', machineId: 'held' } })
+    expect(l.toConfirm.value).toBeNull()
+
+    // Gone offline it is one to start, not to confirm.
+    fetchSessions.mockResolvedValue([{ machineId: 'held', status: 'running' }])
+    const gone = harness({ machines: [held], deps: { fetchSessions } })
+    await gone.l.load()
+    gone.deps.fetchMachines.mockResolvedValue({ machines: [{ ...held, online: false }] })
+    await gone.l.load()
+    expect(gone.l.toConfirm.value).toBeNull()
+    expect(gone.l.offlineMachine.value.id).toBe('held')
+
+    // With none held, nothing more is asked.
+    const calm = harness({ deps: { fetchSessions: vi.fn() } })
+    await calm.l.load()
+    expect(calm.deps.fetchSessions).not.toHaveBeenCalled()
+  })
+
+  it('offers Start without waiting for the sessions to be read', async () => {
+    const held = { id: 'held', enabled: true, online: true, needsConfirmation: true }
+    const fetchSessions = vi.fn(() => new Promise(() => {}))
+    const { l } = harness({ machines: [held, READY_MACHINE], deps: { fetchSessions } })
+    l.load()
+    await vi.waitFor(() => expect(fetchSessions).toHaveBeenCalled())
+    expect(l.offered.value).toBe(true)
+    expect(l.machineId.value).toBe('m1')
+  })
+
   it('names the machine to confirm, and reads again until it is', async () => {
     const held = { id: 'held', enabled: true, online: true, needsConfirmation: true }
     const down = { id: 'down', enabled: true, online: false }

@@ -595,6 +595,10 @@ func TestLaunch_Refusals(t *testing.T) {
 			entity.ErrLaunchBusy, "this workspace already has an agent connected"},
 		{"an agent is starting", nil, func(_ *Launcher, f *fakeCrud, _ *Request) { f.active = &entity.SessionView{Status: "starting"} },
 			entity.ErrLaunchBusy, "this workspace already has an agent starting on a machine"},
+		{"an agent on a machine that waits", nil, func(_ *Launcher, f *fakeCrud, _ *Request) {
+			f.active = &entity.SessionView{Status: "running", MachineID: "m"}
+			f.machine.Name, f.machine.NeedsConfirmation = "build-box", true
+		}, entity.ErrLaunchBusy, "this workspace already has an agent on build-box, which waits to be confirmed on its page"},
 		{"no folder", nil, func(_ *Launcher, f *fakeCrud, _ *Request) { f.workspace.WorkingDirectory = "" },
 			entity.ErrLaunchNoFolder, "set this workspace's working directory before launching an agent"},
 		{"a fork whose parent has no folder", nil, func(_ *Launcher, f *fakeCrud, _ *Request) {
