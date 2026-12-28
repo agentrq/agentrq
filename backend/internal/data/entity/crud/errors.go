@@ -12,6 +12,10 @@ func (e err) Error() string { return string(e) }
 // rejected already. It is shown to the person as it is.
 type TaskClosedError struct{ Status string }
 
+// TakenMoved says, in the place of a status, that a task was taken from a
+// workspace's agent by moving it away.
+const TakenMoved = "moved"
+
 func (e *TaskClosedError) Error() string {
 	return "This task is already " + e.Status + ", so nothing was changed. Reopen it first."
 }

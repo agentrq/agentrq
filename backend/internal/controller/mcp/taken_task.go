@@ -18,8 +18,8 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 )
 
-// A person takes a task from its agent by rejecting or completing it, or by
-// archiving its workspace: the agent's turn on it ends as at their Stop, and
+// A person takes a task from its agent by rejecting or completing it, by
+// moving it to another workspace, or by archiving its workspace: the agent's turn on it ends as at their Stop, and
 // what it asks afterwards is put to nobody. An agent closing a task of its own
 // workspace takes nothing from itself.
 
@@ -46,6 +46,12 @@ func (ps *WorkspaceServer) takenBy(ctx context.Context, taskID int64) (int64, st
 
 // EndTakenTurn ends the agent's turn on a task, if a person took it from it.
 func (ps *WorkspaceServer) EndTakenTurn(ctx context.Context, taskID int64) {
+	ps.endTaken(ctx, taskID)
+}
+
+// endTaken is EndTakenTurn, and reports how far the stop got: the zero outcome
+// for none made.
+func (ps *WorkspaceServer) endTaken(ctx context.Context, taskID int64) StopOutcome {
 	// Held from the read to the stop, and passed by every message on its way
 	// to the agent: the stop never reaches what was sent after the close, and a
 	// closing is stopped once.
@@ -53,22 +59,41 @@ func (ps *WorkspaceServer) EndTakenTurn(ctx context.Context, taskID int64) {
 	defer ps.endingMu.Unlock()
 	// Read first: a turn marked before the task was found closed is the one.
 	turn := ps.seenTurn(ctx, taskID)
-	closing, _ := ps.takenBy(ctx, taskID)
-	if closing <= 0 || ps.ended[taskID] == closing {
-		return
+	closing, status := ps.takenBy(ctx, taskID)
+	// No turn on a task that has moved away is a wanted one, so it is never
+	// remembered as ended: it may come back, and leave again.
+	moved := status == taskMovedAway
+	if closing <= 0 || !moved && ps.ended[taskID] == closing {
+		return StopOutcome{}
 	}
-	if ps.ended == nil {
-		ps.ended = make(map[int64]int64)
+	if !moved {
+		if ps.ended == nil {
+			ps.ended = make(map[int64]int64)
+		}
+		ps.ended[taskID] = closing
 	}
-	ps.ended[taskID] = closing
+	return ps.stopTaken(ctx, taskID, turn)
+}
+
+// endMoved ends the turn on a task just moved out. That is known, so it ends
+// though nothing of the task can be read.
+func (ps *WorkspaceServer) endMoved(ctx context.Context, taskID int64) StopOutcome {
+	ps.endingMu.Lock()
+	defer ps.endingMu.Unlock()
+	return ps.stopTaken(ctx, taskID, ps.seenTurn(ctx, taskID))
+}
+
+// stopTaken stops the turn on a taken task. The caller has endingMu.
+func (ps *WorkspaceServer) stopTaken(ctx context.Context, taskID int64, turn *agentlink.CutTurn) StopOutcome {
 	// A card the close refused keeps saying so: the Stop would call it
 	// cancelled.
 	for _, call := range ps.outstandingCalls(taskID) {
 		ps.settleClosed(ctx, call)
 	}
 	// Not StopTask: the close marked what waited for this turn not delivered,
-	// as it was written, and what waits now was written since.
-	ps.cancel(ctx, taskID, true, turn)
+	// as it was written, and what waits now was written since. What waits on a
+	// moved task goes with it.
+	return ps.cancel(ctx, taskID, true, turn)
 }
 
 // seenTurn is the task's marked turn, the zero one, which ends none, for none.
@@ -140,8 +165,18 @@ func (ps *WorkspaceServer) endTurnLater(ctx context.Context, sessionID string, t
 
 // takenRefusalText says to an agent why its request got a no.
 func takenRefusalText(taskID int64, status, toolName string) string {
-	return fmt.Sprintf("Task %s was %s by the user, so the server refused the request to use %s. Stop working on that task. If this was for another task, reply on that one first and ask again.",
-		monoflake.ID(taskID).String(), status, toolName)
+	how := "was " + status + " by the user"
+	if status == taskMovedAway {
+		how = "is no longer in this workspace"
+	}
+	return fmt.Sprintf("Task %s %s, so the server refused the request to use %s. Stop working on that task. If this was for another task, reply on that one first and ask again.",
+		monoflake.ID(taskID).String(), how, toolName)
+}
+
+// movedAway reports whether a task is the account's but in another workspace.
+func (ps *WorkspaceServer) movedAway(ctx context.Context, taskID int64) bool {
+	_, status := ps.takenBy(ctx, taskID)
+	return status == taskMovedAway
 }
 
 // refuseTaken answers a request made for a task a person took from its agent:

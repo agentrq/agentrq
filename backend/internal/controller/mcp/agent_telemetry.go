@@ -56,6 +56,11 @@ func (ps *WorkspaceServer) HandleAgentTelemetry(ctx context.Context, sessionID s
 		// it names, even one deleted meanwhile, never one a fallback below picks.
 		defer ps.dropAgentDraft(monoflake.IDFromBase62(p.TaskID).Int64())
 	}
+	// Dropped for a task moved away: posted on another, a footer would end that
+	// one's turn.
+	if ps.movedAway(ctx, monoflake.IDFromBase62(p.TaskID).Int64()) {
+		return
+	}
 	taskID, ok := ps.resolveTaskID(ctx, sessionID, p.TaskID)
 	if !ok {
 		zlog.Warn().Str("session_id", svclog.Mark(sessionID)).Str("kind", p.Kind).

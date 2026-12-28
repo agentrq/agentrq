@@ -13,6 +13,7 @@ import (
 
 	"github.com/golang/mock/gomock"
 
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 )
@@ -58,6 +59,35 @@ func TestTaken(t *testing.T) {
 	}
 }
 
+var errAway = errors.New("away")
+
+// A task of the account's that is not in the workspace was moved out of it,
+// whatever its status; one deleted is in none.
+func TestTakenOfATaskNotHere(t *testing.T) {
+	for name, c := range map[string]struct {
+		owner   error
+		closing int64
+		status  string
+	}{
+		"moved":   {closing: 1, status: entity.TakenMoved},
+		"deleted": {owner: base.ErrNotFound},
+		"unread":  {owner: errAway},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, model.Workspace{ID: memParent, UserID: memUser})
+			e.repo.EXPECT().GetTaskRow(gomock.Any(), memParent, int64(7), memUser).Return(model.Task{}, base.ErrNotFound)
+			e.repo.EXPECT().CheckTaskOwner(gomock.Any(), int64(7), memUser).Return(c.owner)
+			if c.owner == nil {
+				e.repo.EXPECT().ListTaskStateTransitions(gomock.Any(), int64(7)).Return(nil, nil)
+			}
+			closing, status, err := e.c.Taken(context.Background(), 7)
+			if closing != c.closing || status != c.status || (err == nil) != (c.closing != 0) || c.owner == errAway && !errors.Is(err, errAway) {
+				t.Errorf("Taken = %d %q %v, want %d %q", closing, status, err, c.closing, c.status)
+			}
+		})
+	}
+}
+
 // Whose close it was is the repository's to say, under the row's lock.
 func TestAnAgentCannotReopenWhatAPersonClosed(t *testing.T) {
 	e := newEnv(t, model.Workspace{ID: memParent, UserID: memUser})
@@ -65,5 +95,39 @@ func TestAnAgentCannotReopenWhatAPersonClosed(t *testing.T) {
 	e.repo.EXPECT().UpdateTaskByAgent(gomock.Any(), gomock.Any(), "Status").Return(model.Task{}, &base.TaskClosedError{Status: "rejected"})
 	if _, err := e.c.SetStatus(context.Background(), 7, "ongoing"); err == nil || !strings.Contains(err.Error(), "the user rejected this task") {
 		t.Errorf("SetStatus = %v", err)
+	}
+}
+
+// One an agent of the workspace it was in had completed took nothing from that
+// agent: no closing. A move takes the history with it, so the close reads as
+// one of the workspace the task is in now.
+func TestTakenOfAMovedTaskItsAgentClosed(t *testing.T) {
+	closed := model.TaskStateTransition{ID: 2, WorkspaceID: 9, ByWorkspaceID: 9, ToState: model.TaskStateCompleted}
+	byAPerson := closed
+	byAPerson.ByWorkspaceID = 0
+	for name, c := range map[string]struct {
+		rows    []model.TaskStateTransition
+		unread  error
+		closing int64
+	}{
+		"by its agent":     {rows: []model.TaskStateTransition{closed, {ID: 1, WorkspaceID: 9, ToState: model.TaskStateOngoing}}},
+		"by a person":      {rows: []model.TaskStateTransition{byAPerson}, closing: 1},
+		"taken up again":   {rows: []model.TaskStateTransition{closed, {ID: 3, WorkspaceID: 9, ByWorkspaceID: 9, ToState: model.TaskStateOngoing}}, closing: 1},
+		"history not read": {unread: errAway},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, model.Workspace{ID: memParent, UserID: memUser})
+			e.repo.EXPECT().GetTaskRow(gomock.Any(), memParent, int64(7), memUser).Return(model.Task{}, base.ErrNotFound)
+			e.repo.EXPECT().CheckTaskOwner(gomock.Any(), int64(7), memUser).Return(nil)
+			e.repo.EXPECT().ListTaskStateTransitions(gomock.Any(), int64(7)).Return(c.rows, c.unread)
+			closing, status, err := e.c.Taken(context.Background(), 7)
+			want := entity.TakenMoved
+			if c.unread != nil {
+				want = ""
+			}
+			if closing != c.closing || status != want || !errors.Is(err, c.unread) {
+				t.Errorf("Taken = %d %q %v, want %d %q", closing, status, err, c.closing, want)
+			}
+		})
 	}
 }

@@ -154,9 +154,19 @@ func (c Controller) Closings(ctx context.Context, taskID int64, since time.Time)
 
 // Taken is the closing that took a task from its agent, and the status it
 // closed it with, 0 for none: the task is completed or rejected, by other than
-// an agent of this workspace.
+// an agent of this workspace. One of the account's that is not in this
+// workspace is "moved", and taken by takenByMove's rule.
 func (c Controller) Taken(ctx context.Context, taskID int64) (int64, string, error) {
 	t, err := c.Repo.GetTaskRow(ctx, c.workspaceID, taskID, c.uid())
+	if errors.Is(err, base.ErrNotFound) {
+		// One deleted is not the account's in any workspace.
+		switch owned := c.Repo.CheckTaskOwner(ctx, taskID, c.uid()); {
+		case owned == nil:
+			return c.takenByMove(ctx, taskID)
+		case !errors.Is(owned, base.ErrNotFound):
+			return 0, "", owned
+		}
+	}
 	if err != nil || t.Status != "completed" && t.Status != "rejected" {
 		return 0, "", err
 	}
@@ -175,6 +185,28 @@ func (c Controller) Taken(ctx context.Context, taskID int64) (int64, string, err
 		return 0, "", nil
 	}
 	return last.ID, t.Status, nil
+}
+
+// takenByMove is Taken for a task moved out of the workspace. One that its
+// agent there had closed took nothing from that agent: no closing.
+func (c Controller) takenByMove(ctx context.Context, taskID int64) (int64, string, error) {
+	rows, err := c.Repo.ListTaskStateTransitions(ctx, taskID)
+	if err != nil {
+		return 0, "", err
+	}
+	var last model.TaskStateTransition
+	for _, r := range rows {
+		if r.ID > last.ID {
+			last = r
+		}
+	}
+	// A move takes the history with it, so that agent's close reads as one of
+	// the workspace the task is in.
+	closed := last.ToState == model.TaskStateCompleted || last.ToState == model.TaskStateRejected
+	if closed && last.ByWorkspaceID == last.WorkspaceID {
+		return 0, entity.TakenMoved, nil
+	}
+	return 1, entity.TakenMoved, nil
 }
 
 // NextTask is the next task waiting for an agent going by names: one that

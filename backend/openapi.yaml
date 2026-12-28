@@ -2526,6 +2526,11 @@ paths:
     patch:
       tags: [Tasks]
       summary: Move a task to another workspace
+      description: >-
+        The agent the task leaves has its turn on it stopped, as at Stop, and
+        anything more it asks for the task is refused. An ongoing task of an
+        agent goes back to notstarted and is offered to the destination's agent.
+        Messages still waiting for an agent go with it.
       requestBody:
         required: true
         content:
@@ -2544,7 +2549,16 @@ paths:
           description: OK
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/TaskEnvelope' }
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/TaskEnvelope'
+                  - type: object
+                    properties:
+                      turnGoesOn:
+                        type: boolean
+                        description: >-
+                          Sent as true when the agent the task left cannot be
+                          stopped, and may still be in a turn on it.
         '422': { $ref: '#/components/responses/InvalidPayload' }
 
   /workspaces/{id}/tasks/{taskID}/handoff:

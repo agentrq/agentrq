@@ -615,7 +615,11 @@ describe('KanbanBoardView across every workspace', () => {
   })
 
   it('keeps a moved card on the board, under its new workspace', async () => {
-    const { el, card } = await mount({ workspaces })
+    // Ongoing, so the move starts it over: the answer says so before any live update does.
+    byStatus.ongoing = byStatus.notstarted.filter((t) => t.id === 'b1').map((t) => ({ ...t, status: 'ongoing' }))
+    byStatus.notstarted = byStatus.notstarted.filter((t) => t.id !== 'b1')
+    moveTask.mockImplementationOnce(() => Promise.resolve({ task: task('b1', 'notstarted', { workspaceId: 'ws1' }) }))
+    const { el, card, inColumn } = await mount({ workspaces })
     card('Task b1').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
     await settle()
     ;[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Move Task').click()
@@ -628,6 +632,7 @@ describe('KanbanBoardView across every workspace', () => {
     expect(moveTask).toHaveBeenCalledWith('ws2', 'b1', 'ws1')
     expect(chip(card('Task b1')).textContent.trim()).toBe('alpha')
     expect(el.contains(card('Task b1'))).toBe(true)
+    expect(inColumn('Not Started', 'Task b1')).toBe(true)
   })
 
   it('takes live updates from every workspace', async () => {

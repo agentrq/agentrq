@@ -778,6 +778,8 @@ type (
 
 	MoveTaskResponse struct {
 		Task Task `json:"task"`
+		// TurnGoesOn says that the agent the task left cannot be stopped.
+		TurnGoesOn bool `json:"turnGoesOn,omitempty"`
 	}
 
 	ReplyToTaskRequest struct {
