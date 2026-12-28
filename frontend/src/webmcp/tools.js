@@ -198,7 +198,7 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
       description:
         'Go to an in-app path (?query ok); IDs: getCurrentPage, lists.\n' +
         '- "/" workspaces, "/workspaces/new".\n' +
-        '- "/kanban", "/tasks/<filter>" (active|notstarted|pending|ongoing|completed|scheduled, or paused for what people who left had waiting) of all ' +
+        '- "/kanban", "/tasks/<filter>" (active|notstarted|pending|ongoing|completed|scheduled|paused) of all ' +
         'workspaces; + "/<w>/<t>[/instances]".\n' +
         '- "/workspaces/<id>" ("?filter=" as above); under it "/{board[/chat/<t>],analytics,settings}", ' +
         '"/settings/skills/<n>", "/tasks/{new,<t>}" + "/instances"|"/edit". Its ' +
