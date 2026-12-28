@@ -203,9 +203,9 @@ func (r *Registry) Send(machineID int64, f wire.Frame) error {
 	return c.Send(f)
 }
 
-// sendStop is Send for a frame that stops an agent, which a held machine is
-// sent too: left running, nothing else would end it.
-func (r *Registry) sendStop(machineID int64, f wire.Frame) error {
+// sendEnding is Send for a frame that ends something, an agent or a terminal's
+// stream, which a held machine is sent too: nothing else would end it.
+func (r *Registry) sendEnding(machineID int64, f wire.Frame) error {
 	r.mu.RLock()
 	c, ok := r.conns[machineID]
 	r.mu.RUnlock()
@@ -213,6 +213,17 @@ func (r *Registry) sendStop(machineID int64, f wire.Frame) error {
 		return ErrNotConnected
 	}
 	return c.Send(f)
+}
+
+// Recheck has a machine's daemon answer now, so that a held one just let in is
+// looked at again at once.
+func (r *Registry) Recheck(machineID int64) {
+	r.mu.RLock()
+	c := r.conns[machineID]
+	r.mu.RUnlock()
+	if p, ok := c.(interface{ Ping() }); ok {
+		p.Ping()
+	}
 }
 
 // Count is how many daemons this instance is holding, for metrics and for

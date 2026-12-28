@@ -194,3 +194,31 @@ func TestRecordSessionAsking_SaysWhetherAnotherStillAsks(t *testing.T) {
 		}
 	}
 }
+
+// A held machine is believed only of a session its account asked it to stop.
+func TestUpdateSessionState_OnlyOneAskedToStop(t *testing.T) {
+	down := errors.New("down")
+	for name, tc := range map[string]struct {
+		row  model.Session
+		err  error
+		want error
+	}{
+		"asked to stop":    {model.Session{ID: 9, UserID: 3, MachineID: 11, StopAsked: true}, nil, nil},
+		"not asked":        {model.Session{ID: 9, UserID: 3, MachineID: 11}, nil, entity.ErrNotFound},
+		"another machines": {model.Session{ID: 9, UserID: 3, MachineID: 12, StopAsked: true}, nil, entity.ErrNotFound},
+		"unreadable":       {model.Session{}, down, down},
+	} {
+		env := newMachineTelemetryEnv(t)
+		env.repo.EXPECT().GetSession(gomock.Any(), int64(9), int64(3)).Return(tc.row, tc.err).MinTimes(1)
+		if tc.want == nil {
+			env.repo.EXPECT().UpdateSessionState(gomock.Any(), int64(9), int64(11), "killed", nil, nil, false).Return(nil)
+			env.repo.EXPECT().DeleteFinishedSession(gomock.Any(), int64(9)).Return(nil)
+		}
+		err := env.controller.UpdateSessionState(t.Context(), entity.UpdateSessionStateRequest{
+			SessionID: monoflake.ID(9).String(), MachineID: 11, UserID: monoflake.ID(3).String(), Status: "killed", OnlyStopAsked: true,
+		})
+		if !errors.Is(err, tc.want) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

@@ -3545,6 +3545,9 @@ type (
 
 	UpdateSessionStateRequest struct {
 		SessionID string
+		// OnlyStopAsked records it only of a session asked to stop, and answers
+		// ErrNotFound for any other.
+		OnlyStopAsked bool
 		// MachineID is the machine reporting, from its authenticated socket
 		// (or the launch that just sent to it), never a payload: a session
 		// of any other machine is left alone.

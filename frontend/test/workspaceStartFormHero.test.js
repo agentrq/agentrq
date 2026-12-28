@@ -39,7 +39,7 @@ let emitOpen
 let emitPanel
 vi.mock('../src/components/StartAgentPanel.vue', () => ({
   default: {
-    emits: ['open', 'availability', 'no-machine', 'offline-machine'],
+    emits: ['open', 'availability', 'no-machine', 'offline-machine', 'confirm-machine'],
     setup(_, { emit }) {
       emitOpen = (v) => emit('open', v)
       emitPanel = emit
@@ -103,6 +103,30 @@ describe('the offline workspace introduction', () => {
     emitPanel('no-machine', true)
     await nextTick()
     expect(text()).toContain('This workspace is offline. Only the person whose account this is can add a machine to run its agent.')
+    expect(setUpMachine()).toBeNull()
+  })
+
+  it('leads to a machine that waits to be confirmed, and sets none up', async () => {
+    await mount()
+    emitPanel('no-machine', true)
+    emitPanel('confirm-machine', { id: 'm1', name: '', hostname: 'build-box' })
+    await nextTick()
+    expect(text()).toContain('build-box has to be confirmed before an agent can start there.')
+    expect(el.querySelector('[data-test="confirm-machine"]').getAttribute('href')).toBe('/machines/m1')
+    expect(setUpMachine()).toBeNull()
+    emitPanel('confirm-machine', { id: 'm1', name: 'Build box' })
+    await nextTick()
+    expect(text()).toContain('Build box has to be confirmed')
+  })
+
+  it('says whose it is to confirm, and offers nothing, on another account', async () => {
+    startPageAccount('ada')
+    await mount()
+    emitPanel('no-machine', true)
+    emitPanel('confirm-machine', { id: 'm1', name: 'Build box' })
+    await nextTick()
+    expect(text()).toContain('The person whose account this is has to confirm a machine first.')
+    expect(el.querySelector('[data-test="confirm-machine"]')).toBeNull()
     expect(setUpMachine()).toBeNull()
   })
 

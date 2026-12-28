@@ -187,6 +187,17 @@ func (c *controller) UpdateSessionState(ctx context.Context, req entity.UpdateSe
 	if req.MachineID == 0 {
 		return fmt.Errorf("invalid machine id")
 	}
+	// A held machine may be a copy: it is believed only of a session its
+	// account asked it to stop.
+	if req.OnlyStopAsked {
+		s, err := c.repository.GetSession(ctx, id, monoflake.IDFromBase62(req.UserID).Int64())
+		if err != nil {
+			return err
+		}
+		if s.MachineID != req.MachineID || !s.StopAsked {
+			return entity.ErrNotFound
+		}
+	}
 	// Read before the update, and before the delete below, because a session
 	// that has finished is removed — after that there is nothing left to ask
 	// which workspace it was working in. Only when there is a user to scope

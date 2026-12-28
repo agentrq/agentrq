@@ -88,6 +88,34 @@ describe('machineChoiceEligibility', () => {
     expect(machineChoiceEligibility('m1', [READY_MACHINE]).ok).toBe(true)
   })
 
+  it('offers no held machine, and says where to confirm it', () => {
+    const held = { id: 'held', enabled: true, online: true, needsConfirmation: true }
+    expect(launchableMachines([held, READY_MACHINE]).map((m) => m.id)).toEqual(['m1'])
+    const e = machineChoiceEligibility('', [held])
+    expect(e.reason).toMatch(/Confirm your machine/)
+    expect(e.fix).toEqual({ label: 'Open its page', to: '/machines/held' })
+    expect(machineChoiceEligibility('', undefined).ok).toBe(false)
+    startPageAccount('ada')
+    const theirs = machineChoiceEligibility('', [held])
+    startPageAccount(null)
+    expect(theirs).toEqual({ ok: false, reason: 'The person whose account this is has to confirm a machine first.' })
+  })
+
+  it('names the machine to confirm, and reads again until it is', async () => {
+    const held = { id: 'held', enabled: true, online: true, needsConfirmation: true }
+    const down = { id: 'down', enabled: true, online: false }
+    const { l, deps } = harness({ machines: [held, down] })
+    expect(l.toConfirm.value).toBeNull()
+    await l.load()
+    expect(l.toConfirm.value.id).toBe('held')
+    expect(l.offlineMachine.value).toBeNull()
+    // Confirmed elsewhere: its next event says nothing of that.
+    deps.fetchMachines.mockResolvedValue({ machines: [{ ...held, needsConfirmation: false }, down] })
+    await l.handleEvent({ type: 'machine.updated', payload: { id: 'held', online: true } })
+    expect(l.toConfirm.value).toBeNull()
+    expect(l.machineId.value).toBe('held')
+  })
+
   it('points at the machines page when there is nowhere to run', () => {
     // The fix matters more than the refusal: somebody with no machine needs to
     // go and make one, not read that they cannot launch.

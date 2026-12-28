@@ -17,6 +17,7 @@ import (
 	machinerules "github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/daemon/wire"
 )
 
 // MachineManageController is the control panel's view of enrolled machines.
@@ -140,6 +141,19 @@ func sameLimit(a, b *int) bool {
 	return *a == *b
 }
 
+// machineView is toMachineView with what only this server's connection says:
+// an agentrqd that cannot keep a new token is asked about at its next connect,
+// however it is renewed.
+func (c *controller) machineView(m model.Machine, now time.Time, sessions int, number int64) entity.MachineView {
+	v := toMachineView(m, now, sessions, number)
+	if c.machines != nil {
+		if _, can, err := c.machines.Holding(m.ID, wire.CapabilityRenewToken); err == nil && !can {
+			v.WillNeedConfirmation = true
+		}
+	}
+	return v
+}
+
 // toMachineView renders a machine for the API, deriving online from the last
 // heartbeat rather than reading a stored flag.
 func toMachineView(m model.Machine, now time.Time, sessions int, number int64) entity.MachineView {
@@ -173,7 +187,7 @@ func toMachineView(m model.Machine, now time.Time, sessions int, number int64) e
 		view.ConnectedFrom, view.ConnectedSince = m.ConnectedFrom, m.ConnectedAt
 	}
 	view.CredentialStale = !view.NeedsConfirmation && m.TokenNumber < number
-	view.WillNeedConfirmation = view.NeedsConfirmation || !view.Online || machinerules.Contested(m.ContestedAt, now)
+	view.WillNeedConfirmation = view.NeedsConfirmation || !view.Online || m.InstanceID == "" || machinerules.Contested(m.ContestedAt, now)
 	return view
 }
 
@@ -388,7 +402,7 @@ func (c *controller) ListMachines(ctx context.Context, req entity.ListMachinesRe
 	now := time.Now()
 	out := make([]entity.MachineView, 0, len(rows))
 	for _, m := range rows {
-		out = append(out, toMachineView(m, now, counts[m.ID], number))
+		out = append(out, c.machineView(m, now, counts[m.ID], number))
 	}
 	return &entity.ListMachinesResponse{Machines: out}, nil
 }
@@ -414,7 +428,7 @@ func (c *controller) GetMachine(ctx context.Context, req entity.GetMachineReques
 	if err != nil {
 		return nil, err
 	}
-	return &entity.GetMachineResponse{Machine: toMachineView(m, time.Now(), counts[m.ID], number)}, nil
+	return &entity.GetMachineResponse{Machine: c.machineView(m, time.Now(), counts[m.ID], number)}, nil
 }
 
 func (c *controller) CountRunningAgents(ctx context.Context, userID string) (int, error) {
@@ -513,7 +527,7 @@ func (c *controller) UpdateMachine(ctx context.Context, req entity.UpdateMachine
 	// The change is made: a number that cannot be read leaves only its mark
 	// off this answer.
 	number, _ := c.repository.AgentTokenNumber(ctx, uid)
-	return &entity.UpdateMachineResponse{Machine: toMachineView(updated, time.Now(), 0, number)}, nil
+	return &entity.UpdateMachineResponse{Machine: c.machineView(updated, time.Now(), 0, number)}, nil
 }
 
 // DeleteMachine removes a machine, which is how its token is revoked.

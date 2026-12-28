@@ -7,6 +7,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/mustafaturan/monoflake"
@@ -69,8 +70,10 @@ func daemonFrames(relay *machine.Relay, rec daemonRecorder, notify notifier, aga
 			zlog.Warn().Err(err).Int64("machine_id", s.Identity.MachineID).Msg("[machine] unreadable control frame")
 			return nil
 		}
-		// A held machine's daemon may be a copy: only what says it is there.
-		if s.Held() && c.Op != wire.OpHello && c.Op != wire.OpHeartbeat {
+		// A held machine's daemon may be a copy: only what says it is there,
+		// and its answers to a stop, which it is still sent.
+		held := s.Held()
+		if held && c.Op != wire.OpHello && c.Op != wire.OpHeartbeat && c.Op != wire.OpSessionState && c.Op != wire.OpStopResult {
 			return nil
 		}
 		switch c.Op {
@@ -199,11 +202,30 @@ func daemonFrames(relay *machine.Relay, rec daemonRecorder, notify notifier, aga
 		if machine.SessionTerminal(st.State) {
 			now := time.Now()
 			req.EndedAt = &now
-			texts.Answered(s.Identity.MachineID, int64(st.SessionID))
 			req.QuestionEnded = func(workspaceID string) { announceAsking(notify, s.Identity, workspaceID, false) }
 			req.NoAnswerEnded = func(workspaceID string) {
 				announceNoAnswer(notify, s.Identity, entity.NoAnswer{WorkspaceID: workspaceID})
 			}
+		}
+		if held {
+			if !machine.SessionTerminal(st.State) {
+				return nil
+			}
+			req.OnlyStopAsked = true
+			if err := rec.UpdateSessionState(ctx, req); err != nil {
+				line := zlog.Warn()
+				if errors.Is(err, entity.ErrNotFound) {
+					line = zlog.Debug()
+				}
+				line.Err(err).Int64("machine_id", s.Identity.MachineID).Msg("[machine] a held machine's session state was not recorded")
+				return nil
+			}
+			texts.Answered(s.Identity.MachineID, int64(st.SessionID))
+			announceSession(notify, s.Identity, req, st)
+			return nil
+		}
+		if req.EndedAt != nil {
+			texts.Answered(s.Identity.MachineID, int64(st.SessionID))
 		}
 		ended := again.RecordState(ctx, s.Identity, int64(st.SessionID), req, rec.UpdateSessionState)
 		// The folder a daemon made for a fork is the fork's from now on.

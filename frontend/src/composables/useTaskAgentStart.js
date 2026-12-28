@@ -18,7 +18,7 @@ import { CLAUDE_CODE, agentTitle, isAgentAttached } from './useAgentPicker'
 import { useAcpRegistry } from './useAcpRegistry'
 import { launchTerminalSize } from './useLaunchTerminalSize'
 import { isSessionLive } from './useMachineFormat'
-import { launchableMachines } from './useWorkspaceAgentLaunch'
+import { heldMachine, launchableMachines } from './useWorkspaceAgentLaunch'
 
 /**
  * Starts `agent` for the workspace unless it runs or is starting there.
@@ -39,10 +39,14 @@ export async function startTaskAgent(workspace, agent, deps = {}) {
   try {
     const live = (await fetchSessions(workspace.id)).filter((s) => isSessionLive(s.status))
     if (live.some((s) => s.agent === agent)) return { state: 'starting' }
-    const online = launchableMachines((await fetchMachines())?.machines ?? [])
+    const machines = (await fetchMachines())?.machines ?? []
+    const online = launchableMachines(machines)
     const beside = live.find((s) => online.some((m) => m.id === s.machineId))
     const machineId = beside?.machineId || launchStart(workspace.id, online).machineId
-    if (!machineId) return { state: 'ask', reason: `Pick a machine to start ${name} on.` }
+    if (!machineId) {
+      const confirm = !online.length && heldMachine(machines)
+      return { state: 'ask', reason: confirm ? `Confirm your machine on its page, then start ${name}.` : `Pick a machine to start ${name} on.` }
+    }
     const kind = agent === CLAUDE_CODE.id ? 'claude-code' : 'acp-gateway'
     const { cols, rows } = await terminalSize()
     await launchAgent(workspace.id, { machineId, kind, agent: kind === 'acp-gateway' ? agent : '', cols, rows })
