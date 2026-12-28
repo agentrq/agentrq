@@ -343,11 +343,21 @@ func refuseOtherRegion(w http.ResponseWriter, err error) bool {
 // stream), POST (messages) and DELETE, through its Streamable HTTP handler.
 func (h *handler) serveWorkspace(w http.ResponseWriter, r *http.Request, workspaceID int64, claims *auth.Claims) {
 	userID := claims.Subject
-	ok, err := h.crud.CheckWorkspaceAccess(r.Context(), workspaceID, userID)
+	check := r.Context()
+	if isPingAnswer(peekBody(r)) {
+		// The server waits only so long for it: a database that hangs must not
+		// cost the agent its stream.
+		var cancel context.CancelFunc
+		check, cancel = context.WithTimeout(check, pingCheckTimeout)
+		defer cancel()
+	}
+	ok, err := h.crud.CheckWorkspaceAccess(check, workspaceID, userID)
 	if err != nil {
-		// Nobody was refused: a client that is stops trying.
-		status, msg := mapper.FromErrorToStatus(err)
-		sendJSONRPCError(w, msg, jsonrpc.CodeInternalError, status)
+		if !h.serveUnchecked(w, r, workspaceID, claims) {
+			// Nobody was refused: a client that is stops trying.
+			status, msg := mapper.FromErrorToStatus(err)
+			sendJSONRPCError(w, msg, jsonrpc.CodeInternalError, status)
+		}
 		return
 	}
 	if !ok {
@@ -359,15 +369,13 @@ func (h *handler) serveWorkspace(w http.ResponseWriter, r *http.Request, workspa
 
 	srv := h.mcpManager.Get(workspaceID, userID)
 	zlog.Debug().Int64("workspace_id", workspaceID).Str("user_id", userID).Str("method", r.Method).Msg("MCP streamable handler")
-	ctx := context.WithValue(r.Context(), auth.CtxKeyMCPClaims, claims)
+	ctx := agentContext(r, claims)
 	// The push stream stays open, so a member's is watched.
 	if r.Method == http.MethodGet {
 		var stop context.CancelFunc
 		ctx, stop = auth.WhileMember(ctx, h.tokenSvc, claims)
 		defer stop()
 	}
-	// Every write a tool makes is audited as this agent's, for the token's user.
-	ctx = audit.ContextWithClient(ctx, audit.ClientFromRequest(r, audit.ActorAgent, audit.RequestSourceMCP, userID))
 
 	if r.Method == http.MethodPost {
 		body, _ := io.ReadAll(r.Body)
@@ -384,6 +392,62 @@ func (h *handler) serveWorkspace(w http.ResponseWriter, r *http.Request, workspa
 		}
 	}
 	srv.Handler().ServeHTTP(w, r.WithContext(ctx))
+}
+
+// agentContext is the context a request of a token's agent is served in: every
+// write it makes is audited as the agent's, for the token's user.
+func agentContext(r *http.Request, claims *auth.Claims) context.Context {
+	ctx := context.WithValue(r.Context(), auth.CtxKeyMCPClaims, claims)
+	return audit.ContextWithClient(ctx, audit.ClientFromRequest(r, audit.ActorAgent, audit.RequestSourceMCP, claims.Subject))
+}
+
+// pingCheckTimeout is how long the access check of an answer to a ping may
+// take, less than a client has to answer one. A test may shorten it.
+var pingCheckTimeout = 2 * time.Second
+
+// peekBody reads a POST's body and puts it back.
+func peekBody(r *http.Request) []byte {
+	if r.Method != http.MethodPost {
+		return nil
+	}
+	body, _ := io.ReadAll(r.Body)
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	return body
+}
+
+// serveUnchecked serves the two things a connected agent may send while the
+// access check cannot be made, and reports whether this was one. A permission
+// request is refused, as an agent sends it once and would wait for ever. An answer to the server's ping goes through: refused, the
+// server closes the agent's stream, and it does not come back to hear the answer.
+func (h *handler) serveUnchecked(w http.ResponseWriter, r *http.Request, workspaceID int64, claims *auth.Claims) bool {
+	srv := h.mcpManager.Running(workspaceID)
+	sessionID := r.Header.Get("Mcp-Session-Id")
+	if srv == nil || r.Method != http.MethodPost || !srv.Connected(sessionID) {
+		return false
+	}
+	body := peekBody(r)
+	if isPingAnswer(body) {
+		srv.Handler().ServeHTTP(w, r.WithContext(agentContext(r, claims)))
+		return true
+	}
+	taken := srv.RefuseUnchecked(agentContext(r, claims), sessionID, body)
+	if taken {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+	}
+	return taken
+}
+
+// isPingAnswer reports whether a message is an answer to a ping: an id and an
+// empty result, which is nothing to act on.
+func isPingAnswer(body []byte) bool {
+	var msg struct {
+		ID     json.RawMessage `json:"id"`
+		Method string          `json:"method"`
+		Result map[string]any  `json:"result"`
+	}
+	return json.Unmarshal(body, &msg) == nil && len(msg.ID) > 0 && msg.Method == "" &&
+		msg.Result != nil && len(msg.Result) == 0
 }
 
 // writeProtectedResource answers with id's RFC 9728 metadata.

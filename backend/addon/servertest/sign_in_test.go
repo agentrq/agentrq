@@ -75,6 +75,24 @@ type signer struct {
 	push chan struct{}
 	// asked is how often it was asked about each session token.
 	asked map[string]int
+	// accounts are those it lets a person work on besides their own.
+	accounts map[int64]bool
+}
+
+// lets changes which accounts it lets a person work on.
+func (g *signer) lets(ids ...int64) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.accounts = map[int64]bool{}
+	for _, id := range ids {
+		g.accounts[id] = true
+	}
+}
+
+func (g *signer) worksOn(_ context.Context, _, accountID int64) (bool, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.accounts[accountID], g.down
 }
 
 // keepOut changes whom it keeps out, and how it fails to answer.
@@ -102,7 +120,7 @@ func (g *signer) addOn() addon.AddOn {
 		}
 		g.host = h
 		return addon.Parts{
-			Authn: &addon.Authn{Routes: g.routes, Authenticate: g.authenticate, LoginPage: func(context.Context) addon.LoginPage {
+			Authn: &addon.Authn{Routes: g.routes, Authenticate: g.authenticate, WorksOn: g.worksOn, LoginPage: func(context.Context) addon.LoginPage {
 				return addon.LoginPage{Google: true, Providers: []addon.LoginProvider{{ID: "acme", Name: "Acme"}}}
 			}},
 			Routes: func(r fiber.Router) {
@@ -1050,4 +1068,71 @@ func TestWhatAnAddOnsSignInRefuses(t *testing.T) {
 		res.Request.URL.Query().Get("redirect_url") != "/workspaces" {
 		t.Errorf("signing in as root: %v %v", res, err)
 	}
+}
+
+// Over the server's own routes and the add-on's sign-in: the switch, and what
+// keeps the account through a renewal and another sign-in.
+func TestAnAddOnsPersonWorksOnAnotherAccount(t *testing.T) {
+	g := &signer{email: "alice@example.com"}
+	s := g.start(t, nil)
+	b := s.Browser()
+	signIn := func() {
+		res, err := b.Get(Origin + "/api/v1/auth/google/login?redirect_url=/workspaces")
+		body(t, res, err)
+	}
+	// ask answers the status and the account the answer names, for a page
+	// loaded for page.
+	ask := func(method, path, page, sent string) (int, string) {
+		req, err := http.NewRequest(method, Origin+path, strings.NewReader(sent))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Requested-With", "AgentRQ")
+		if page != "" {
+			req.Header.Set("X-AgentRQ-Page-Account", page)
+		}
+		res, err := b.Do(req)
+		var out struct {
+			AccountID string `json:"accountId"`
+		}
+		_ = json.Unmarshal([]byte(body(t, res, err)), &out)
+		return res.StatusCode, out.AccountID
+	}
+	check := func(what, method, path, page, sent string, status int, account string) {
+		t.Helper()
+		if got, on := ask(method, path, page, sent); got != status || on != account {
+			t.Errorf("%s: %d on %q, want %d on %q", what, got, on, status, account)
+		}
+	}
+	other := b62(bob)
+	to := func(account string) string { return `{"accountId":"` + account + `"}` }
+
+	signIn()
+	check("to one not let in", "POST", "/api/v1/auth/refresh/account", "", to(other), 403, "")
+	g.lets(bob)
+	check("to one let in", "POST", "/api/v1/auth/refresh/account", "", to(other), 200, other)
+	check("the account", "GET", "/api/v1/auth/user", "", "", 200, other)
+	check("a page of it", "GET", "/api/v1/workspaces", other, "", 200, "")
+	check("a page of their own", "GET", "/api/v1/workspaces", "", "", 409, "")
+	check("a renewal", "POST", "/api/v1/auth/refresh", "", "", 200, other)
+
+	check("signing out", "POST", "/api/v1/auth/logout", "", "", 204, "")
+	signIn()
+	check("signing in again", "GET", "/api/v1/auth/user", "", "", 200, other)
+
+	g.lets()
+	check("no longer let in", "GET", "/api/v1/workspaces", other, "", 403, "")
+	check("nor renewed", "POST", "/api/v1/auth/refresh", "", "", 403, "")
+	check("back to their own", "POST", "/api/v1/auth/refresh/account", "", to(""), 200, "")
+	check("their own", "GET", "/api/v1/workspaces", "", "", 200, "")
+
+	// Removed while signed out: the sign-in is their own, and so is what follows.
+	g.lets(bob)
+	check("to it again", "POST", "/api/v1/auth/refresh/account", "", to(other), 200, other)
+	check("signing out", "POST", "/api/v1/auth/logout", "", "", 204, "")
+	g.lets()
+	signIn()
+	check("signing in without it", "GET", "/api/v1/auth/user", "", "", 200, "")
+	check("the renewal after", "POST", "/api/v1/auth/refresh", "", "", 200, "")
 }

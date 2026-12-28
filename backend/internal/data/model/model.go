@@ -810,7 +810,8 @@ type (
 		// again. Its row is kept as away, which an older release deletes.
 		RestartAt *time.Time
 		// RestartClaim and RestartUntil are the claim of whoever is starting it,
-		// so that several instances start it once.
+		// so that several instances start it once. With no RestartAt they mark
+		// a live session a person or a supervisor is restarting.
 		RestartClaim string `gorm:"type:varchar(32)"`
 		RestartUntil *time.Time
 	}
@@ -1324,6 +1325,8 @@ const (
 	SubActionIDMCPUpdateTaskBody
 	// A tool of an add-on's, which only Prometheus names.
 	SubActionIDMCPAddOnTool
+	// The supervisor machines tool's restartAgent action.
+	SubActionIDMCPRestartAgent
 )
 
 // ForkSettings is the one list of what a workspace fork inherits from its

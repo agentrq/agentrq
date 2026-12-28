@@ -1384,6 +1384,16 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
       screen: before(() => '/machines'),
       run: ({ sessionId }) => api.killSession(sessionId),
     }),
+    tool({
+      name: 'restartSession',
+      description:
+        "Stop a session's agent and start it again in its place, as it was started. The new session is answered. Anything the agent has not saved is lost.",
+      properties: { sessionId: str('The session ID (base62), as it appears in the URL.') },
+      required: ['sessionId'],
+      destructive: true,
+      screen: before(() => '/machines'),
+      run: ({ sessionId }) => api.restartSession(sessionId),
+    }),
 
     // ---- Events ------------------------------------------------------------
     tool({

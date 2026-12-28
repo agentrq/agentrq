@@ -181,6 +181,11 @@ func (l idLauncher) Launch(_ context.Context, rq agentlaunch.Request) (*entity.C
 	return nil, entity.ErrNotFound
 }
 
+func (l idLauncher) Restart(_ context.Context, rq agentlaunch.RestartRequest) (*entity.CreateSessionResponse, error) {
+	l.seen.note(rq)
+	return nil, entity.ErrNotFound
+}
+
 func (l idLauncher) SetClaudeOption(_ context.Context, rq agentlaunch.ClaudeOptionRequest) (*entity.SessionView, error) {
 	l.seen.note(rq)
 	return nil, entity.ErrNotFound
@@ -629,7 +634,7 @@ var idCases = map[string]idCase{
 	"GET /workspaces/:id/tasks/:taskID/plan":                      {uses: usesAccount},
 	"GET /workspaces/:id/tasks/:taskID/tool-calls":                {uses: usesAccount},
 	"GET /workspaces/:id/tasks/counts":                            {uses: usesAccount},
-	"GET /workspaces/:id/token": {uses: usesBoth, says: "token"},
+	"GET /workspaces/:id/token":                                   {uses: usesBoth, says: "token"},
 	"PATCH /events/:id":                                           {uses: usesAccount, body: `{"payloadGuidelines":"g"}`},
 	"PATCH /events/:id/triggers/:triggerID":                       {uses: usesAccount, body: `{"workspaceId":"{W}","title":"t","body":"b","assignee":"agent"}`},
 	"PATCH /hooks/registrations/:id":                              {uses: usesAccount, body: `{"name":"n"}`},
@@ -665,6 +670,7 @@ var idCases = map[string]idCase{
 	"POST /push/subscribe":                                        {refused: true, body: `{"endpoint":"https://push.example.invalid/1","keys":{"p256dh":"p","auth":"a"},"workspaceId":"{W}"}`},
 	"POST /sentry":                                                {uses: usesNeither, body: `{}`},
 	"POST /sessions/:id/interrupt":                                {uses: usesAccount},
+	"POST /sessions/:id/restart":                                  {uses: usesAccount},
 	"POST /sessions/:id/terminal/ticket":                          {uses: usesBoth, says: "ticket:{P}:{A}"},
 	"POST /skills/import":                                         {uses: usesAccount, body: `{"url":"https://github.com/a/b"}`},
 	"POST /telemetry":                                             {uses: usesAccount, body: `{"action":"ui_search","workspaceId":"{W}"}`},
