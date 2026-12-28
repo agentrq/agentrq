@@ -133,6 +133,9 @@
         <!-- Tasks Sidebar (Left Pane) -->
         <div v-show="!isFullPane && (!selectedTaskId || !isMobile) && !(startAgentShown && isMobile)" class="w-full @min-[48rem]:w-96 shrink-0 h-full flex flex-col min-h-0 bg-transparent @min-[48rem]:border-r border-gray-100 dark:border-zinc-800">
           
+          <!-- A wide screen's start panel says it beside the list. -->
+          <AgentOfflineNotice v-if="isMobile && !isAgentConnected" :workspace="workspace" only-held class="mx-3 mb-2" />
+
           <!-- Task Feed Area -->
           <div class="flex-1 flex flex-col min-h-0 overflow-hidden">
           <TaskFeed
@@ -180,7 +183,7 @@
                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M13 10V3L4 14h7v7l9-11h-7z" />
              </svg>
            </div>
-           <h3 class="text-xl font-black text-gray-800 dark:text-zinc-100 tracking-tight">{{ tasks.length === 0 ? 'Start your first agent' : 'Agent is Offline' }}</h3>
+           <h3 class="text-xl font-black text-gray-800 dark:text-zinc-100 tracking-tight">{{ tasks.length === 0 && !toConfirm ? 'Start your first agent' : 'Agent is Offline' }}</h3>
            <p class="text-sm text-gray-500 dark:text-zinc-400 mt-2 max-w-[420px] leading-relaxed font-medium">
             {{ offlineIntro }}
            </p>
@@ -270,6 +273,7 @@ import { usePageMode } from '../composables/usePageMode';
 import { SERVER_AWAY, useServerWait } from '../composables/useServerWait';
 import { skillsTabPath } from '../composables/useSkills';
 import ExtensionViewPanel from '../components/ExtensionViewPanel.vue';
+import AgentOfflineNotice from '../components/AgentOfflineNotice.vue';
 import TaskFeed from '../components/TaskFeed.vue';
 import TaskViewSwitcher from '../components/TaskViewSwitcher.vue';
 import ToolbarDivider from '../components/ToolbarDivider.vue';

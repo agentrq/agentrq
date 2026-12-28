@@ -114,6 +114,8 @@ describe('the offline workspace introduction', () => {
     expect(text()).toContain('build-box waits to be confirmed, and no agent runs there until then.')
     expect(el.querySelector('[data-test="confirm-machine"]').getAttribute('href')).toBe('/machines/m1')
     expect(setUpMachine()).toBeNull()
+    // One has run here before, so it is not offered as the first.
+    expect(text()).toContain('Agent is Offline')
     emitPanel('confirm-machine', { id: 'm1', name: 'Build box' })
     await nextTick()
     expect(text()).toContain('Build box waits to be confirmed')
