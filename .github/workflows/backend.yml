@@ -121,7 +121,8 @@ jobs:
 
       - name: Test
         run: |
-          go test ./internal/app/
+          # Up to 9.5 minutes here, and go test stops a package at 10.
+          go test -timeout 20m ./internal/app/
           go test ./internal/repository/nodelease/ ./internal/controller/nodelease/
           go test ./internal/repository/clustermembers/ ./internal/controller/clustermembers/
           go test ./internal/repository/clusternotices/ ./internal/service/pglisten/ ./internal/controller/clusternotify/
