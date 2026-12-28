@@ -16,6 +16,8 @@ type Numbers interface {
 }
 
 // retired reports whether claims are of a token its account's number ended.
+// A member's is none of those: no launch makes one, and it ends with their
+// membership.
 func (s *tokenService) retired(claims *Claims) bool {
-	return s.numbers != nil && !claims.ByHand && claims.Number < s.numbers.Of(claims.Subject)
+	return s.numbers != nil && !claims.ByHand && claims.Member == "" && claims.Number < s.numbers.Of(claims.Subject)
 }

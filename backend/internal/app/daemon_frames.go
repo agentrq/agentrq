@@ -324,7 +324,7 @@ func reconcile(ctx context.Context, rec daemonRecorder, id machine.Identity, sco
 		UserID:    id.UserID,
 		Running:   ids,
 		Scoped:    scoped,
-		TokenKey:  again.TokenKey(monoflake.ID(id.UserID).String()),
+		TokenKey:  again.TokenKey(ctx, monoflake.ID(id.UserID).String()),
 		InUse:     again.InUse,
 	})
 	if err != nil {

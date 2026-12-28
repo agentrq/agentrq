@@ -1010,7 +1010,7 @@ func New(cfg Config) (*App, error) {
 
 	// One agent launch for REST and CoreMCP, so both keep every gate.
 	launcher = newLauncher(cfg, deployment, crudCtrl, mcpManager, machineRegistry, tokenSvc)
-	launcher.Number = numbers.Of
+	launcher.Number = numbers.Read
 
 	// CoreMCP Handler
 	if _, err := handlercoremcp.New(handlercoremcp.Params{

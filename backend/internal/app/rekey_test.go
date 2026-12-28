@@ -129,7 +129,7 @@ func TestRekeyMovesAServerToANewKey(t *testing.T) {
 			oidc.ClientSecret, oidc.Nonce = seal("oidc")
 			db := cfg.DB.Conn(ctx)
 			// An agent that keeps running throughout.
-			agent := model.Session{ID: 1, UserID: 1, MachineID: 1, WorkspaceID: 1, Status: "running", TokenKey: newRestarter(cfg, nil, &agentlaunch.Launcher{}, nil).TokenKey("")}
+			agent := model.Session{ID: 1, UserID: 1, MachineID: 1, WorkspaceID: 1, Status: "running", TokenKey: newRestarter(cfg, nil, &agentlaunch.Launcher{}, nil).TokenKey(t.Context(), "")}
 			for _, row := range []any{&link, &conn, &oidc, &model.HookRegistration{ID: 1, Name: "h", Inputs: hookInputs, Routes: "{}"}, &vaultItem{ID: 1, Secret: vaulted}, &agent} {
 				if err := db.Create(row).Error; err != nil {
 					t.Fatal(err)
@@ -139,7 +139,7 @@ func TestRekeyMovesAServerToANewKey(t *testing.T) {
 			// Its secret is the same one, so no start is to start it again.
 			keepsRunning := func(cfg Config) {
 				t.Helper()
-				key := newRestarter(cfg, nil, &agentlaunch.Launcher{}, nil).TokenKey("")
+				key := newRestarter(cfg, nil, &agentlaunch.Launcher{}, nil).TokenKey(t.Context(), "")
 				stale, err := base.New(cfg.DB).StaleSessions(ctx, 1, 1, key, time.Time{})
 				var got model.Session
 				if err == nil {

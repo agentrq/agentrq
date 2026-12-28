@@ -37,6 +37,12 @@ func (s *numberStore) ListAgentTokenNumbers(context.Context) (map[int64]int64, e
 	return maps.Clone(s.all), s.fail
 }
 
+func (s *numberStore) AgentTokenNumber(_ context.Context, userID int64) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.all[userID], s.fail
+}
+
 func closedChan(c <-chan struct{}) bool {
 	select {
 	case <-c:
@@ -71,8 +77,16 @@ func TestNumbers(t *testing.T) {
 		t.Errorf("lowered to %d, %v", n.Of(account), err)
 	}
 
+	// Asked for now, another server's raise is read at once.
+	store.mu.Lock()
+	store.all[5] = 2
+	store.mu.Unlock()
+	if got := n.Read(ctx, account); got != 2 || n.Of(account) != 2 {
+		t.Errorf("read now: %d, %d", got, n.Of(account))
+	}
+
 	// Another server's raise is read in its time.
-	waiting = n.Raised(account, 1)
+	waiting = n.Raised(account, 2)
 	store.mu.Lock()
 	store.all[5] = 4
 	store.mu.Unlock()
@@ -93,6 +107,9 @@ func TestNumbers(t *testing.T) {
 
 	if err := n.Raise(ctx, 5); err == nil || n.Of(account) != 4 {
 		t.Errorf("a raise that was not stored: %v, number %d", err, n.Of(account))
+	}
+	if got := n.Read(ctx, account); got != 4 {
+		t.Errorf("unreadable, it answered %d, want what it knows", got)
 	}
 	if err := n.Load(ctx); err == nil {
 		t.Error("a failed read answered none")

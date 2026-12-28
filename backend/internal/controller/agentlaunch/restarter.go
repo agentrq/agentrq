@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/mustafaturan/monoflake"
@@ -46,7 +47,7 @@ type (
 		// Fingerprint is a secret's, under the key the server encrypts with.
 		Fingerprint func(secret string) string
 		// Number is Launcher.Number.
-		Number   func(userID string) int64
+		Number   func(ctx context.Context, userID string) int64
 		Sessions RestartSessions
 		// Launch is Launcher.StartAgain.
 		Launch func(ctx context.Context, userID string, s entity.SessionView) error
@@ -113,18 +114,15 @@ func KeepTokenKeys(ctx context.Context, c StoredConfig, keys security.Keys, repo
 
 // TokenKey is what a session of userID keeps when its agent's token still
 // holds, blank on a server that starts none again.
-func (a *Restarter) TokenKey(userID string) string {
+func (a *Restarter) TokenKey(ctx context.Context, userID string) string {
 	if a == nil {
 		return ""
 	}
-	return sessionTokenKey(a.tokenKey, a.number(userID))
-}
-
-func (a *Restarter) number(userID string) int64 {
-	if a.p.Number == nil {
-		return 0
+	var number int64
+	if a.p.Number != nil {
+		number = a.p.Number(ctx, userID)
 	}
-	return a.p.Number(userID)
+	return sessionTokenKey(a.tokenKey, number)
 }
 
 // sessionTokenKey is what a session keeps of the token its agent got: the
@@ -157,7 +155,7 @@ func (a *Restarter) RecordState(ctx context.Context, id machinectrl.Identity, se
 	var ended *entity.SessionView
 	if a != nil && req.EndedAt != nil {
 		var err error
-		ended, err = a.p.Sessions.StaleSession(ctx, entity.StaleSessionRequest{MachineID: id.MachineID, UserID: id.UserID, SessionID: sessionID, TokenKey: a.TokenKey(monoflake.ID(id.UserID).String()), InUse: a.InUse})
+		ended, err = a.p.Sessions.StaleSession(ctx, entity.StaleSessionRequest{MachineID: id.MachineID, UserID: id.UserID, SessionID: sessionID, TokenKey: a.TokenKey(ctx, monoflake.ID(id.UserID).String()), InUse: a.InUse})
 		if err != nil {
 			zlog.Warn().Err(err).Int64("machine_id", id.MachineID).Msg("[machine] could not read whether the session starts again")
 			return nil
@@ -178,18 +176,20 @@ func (a *Restarter) Reconciled(ctx context.Context, id machinectrl.Identity, res
 	if a == nil {
 		return
 	}
-	cause, said := "secret_replaced", "the secret of its token was replaced"
-	if a.number(monoflake.ID(id.UserID).String()) > 0 {
-		cause, said = "token_refused", "its token is refused"
-	}
 	for _, v := range res.Stale {
 		if !machinectrl.StopSession(id.MachineID, monoflake.IDFromBase62(v.ID).Int64(), send) {
 			continue
 		}
-		if _, before := a.stopped.LoadOrStore(v.ID, true); !before {
+		// Signed with this secret, only the account's number can have ended
+		// its token.
+		cause, why := "secret_replaced", "the secret of its token was replaced"
+		if strings.HasPrefix(v.TokenKey, a.tokenKey) {
+			cause, why = "member_removed", "somebody left its account"
+		}
+		if _, said := a.stopped.LoadOrStore(v.ID, true); !said {
 			audit.SuccessFromContext(ctx, audit.MachineTerminalStop).Str("user_id", monoflake.ID(id.UserID).String()).
 				Str("workspace_id", v.WorkspaceID).Str("machine_id", v.MachineID).Str("session_id", v.ID).
-				Str("cause", cause).Msg("terminal stopped, " + said)
+				Str("cause", cause).Msg("terminal stopped, " + why)
 		}
 	}
 	for _, v := range res.Ended {

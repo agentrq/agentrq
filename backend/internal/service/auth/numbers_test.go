@@ -7,6 +7,7 @@ package auth
 import (
 	"context"
 	"testing"
+	"time"
 )
 
 // fixedNumbers is every account's number; raised is what Raised answers.
@@ -41,9 +42,17 @@ func TestARaisedNumberEndsLaunchedTokens(t *testing.T) {
 		"launched supervisor": mint(s.CreateSupervisorLaunchToken("u", "", "0inioPIhhbt", 0)),
 	}
 	byHand := map[string]string{
-		"a workspace's":    mint(s.CreateMCPToken("u", "", "0inioPIhhbt", "access")),
-		"a supervisor's":   mint(s.CreateSupervisorToken("u", "", SupervisorResource, "access")),
-		"a member's by me": mint(s.CreateMCPToken("u", "u", "0inioPIhhbt", "access")),
+		"a workspace's":         mint(s.CreateMCPToken("u", "", "0inioPIhhbt", "access")),
+		"a supervisor's":        mint(s.CreateSupervisorToken("u", "", SupervisorResource, "access")),
+		"an OAuth code":         mint(s.CreateOAuthCodeToken("u", "", "0inioPIhhbt", "challenge")),
+		"the account's by name": mint(s.CreateMCPToken("u", "u", "0inioPIhhbt", "access")),
+	}
+	// A member's, from before tokens said who was given them: it ends with
+	// their membership, not with the number.
+	impl := s.(*tokenService)
+	members, err := impl.AgentClaimsUnasked(mint(impl.signAgent(impl.mcpClaims("u", "0inioPIhhbt", "access", time.Hour), "bob")))
+	if err != nil {
+		t.Fatal(err)
 	}
 	holds := func(what string, token string, want bool) *Claims {
 		t.Helper()
@@ -66,6 +75,9 @@ func TestARaisedNumberEndsLaunchedTokens(t *testing.T) {
 	}
 
 	n = 1
+	if impl.retired(members) {
+		t.Error("a member's token ended with the number")
+	}
 	for what, token := range before {
 		holds(what+" once raised", token, false)
 		if _, err := s.AgentClaimsUnasked(token); err == nil {

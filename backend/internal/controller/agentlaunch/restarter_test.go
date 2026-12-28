@@ -170,13 +170,13 @@ func TestInUse(t *testing.T) {
 		if got != tc.want || (err != nil) != tc.fails {
 			t.Errorf("%s: %v, %v", name, got, err)
 		}
-		if a.TokenKey("u") != printOf("new") {
-			t.Errorf("signs with key %q", a.TokenKey("u"))
+		if a.TokenKey(t.Context(), "u") != printOf("new") {
+			t.Errorf("signs with key %q", a.TokenKey(t.Context(), "u"))
 		}
 		// Somebody left u's account twice: what was launched before is stale.
-		a.p.Number = func(userID string) int64 { return map[string]int64{"u": 2}[userID] }
-		if a.TokenKey("u") != printOf("new")+".2" || a.TokenKey("v") != printOf("new") {
-			t.Errorf("after two left: %q and %q", a.TokenKey("u"), a.TokenKey("v"))
+		a.p.Number = func(_ context.Context, userID string) int64 { return map[string]int64{"u": 2}[userID] }
+		if a.TokenKey(t.Context(), "u") != printOf("new")+".2" || a.TokenKey(t.Context(), "v") != printOf("new") {
+			t.Errorf("after two left: %q and %q", a.TokenKey(t.Context(), "u"), a.TokenKey(t.Context(), "v"))
 		}
 	}
 }
@@ -270,6 +270,15 @@ func TestReconciled(t *testing.T) {
 			if want := map[bool]int{true: 1}[sendErr == nil]; audited != want || strings.Count(said, `"cause":"secret_replaced"`) != want {
 				t.Errorf("audited %d times, want %d: %s", audited, want, said)
 			}
+
+			// One made with this secret was ended by the account's number.
+			a.Reconciled(t.Context(), restartID, &entity.ReconcileSessionsResponse{
+				Stale: []entity.SessionView{{ID: monoflake.ID(3).String(), TokenKey: a.tokenKey}},
+			}, send, nil)
+			said = drain(lines)
+			if want := map[bool]int{true: 1}[sendErr == nil]; strings.Count(said, `"cause":"member_removed"`) != want {
+				t.Errorf("why it stopped: %s", said)
+			}
 		})
 	}
 }
@@ -352,7 +361,7 @@ func TestTokenKeysAreKeptBeforeTheSecretIsReplaced(t *testing.T) {
 	ended := none.RecordState(t.Context(), restartID, 1, entity.UpdateSessionStateRequest{EndedAt: &now},
 		func(context.Context, entity.UpdateSessionStateRequest) error { recorded++; return nil })
 	none.Reconciled(t.Context(), restartID, &entity.ReconcileSessionsResponse{Ended: []entity.SessionView{{}}}, nil, nil)
-	if none != nil || none.TokenKey("u") != "" || ended != nil || recorded != 1 {
+	if none != nil || none.TokenKey(t.Context(), "u") != "" || ended != nil || recorded != 1 {
 		t.Error("a server without a stored config starts agents again")
 	}
 }

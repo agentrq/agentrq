@@ -19,6 +19,7 @@ import (
 // NumberStore keeps the accounts' numbers.
 type NumberStore interface {
 	RaiseAgentTokenNumber(ctx context.Context, userID int64) (int64, error)
+	AgentTokenNumber(ctx context.Context, userID int64) (int64, error)
 	ListAgentTokenNumbers(ctx context.Context) (map[int64]int64, error)
 }
 
@@ -84,6 +85,20 @@ func (n *Numbers) learn(userID, to int64) {
 	e.n = to
 	close(e.raised)
 	e.raised = make(chan struct{})
+}
+
+// Read is the account's number as it is stored now: for what must not go by
+// another server's raise being read late, as launching and stopping agents
+// does. It answers what is known here when it cannot be read.
+func (n *Numbers) Read(ctx context.Context, account string) int64 {
+	userID := monoflake.IDFromBase62(account).Int64()
+	to, err := n.store.AgentTokenNumber(ctx, userID)
+	if err != nil {
+		zlog.Warn().Err(err).Msg("access: could not read an account's number")
+		return n.Of(account)
+	}
+	n.learn(userID, to)
+	return n.Of(account)
 }
 
 // Raise ends the tokens of every agent launched for userID so far: somebody

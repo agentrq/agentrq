@@ -25,6 +25,13 @@ func (r *repository) RaiseAgentTokenNumber(ctx context.Context, userID int64) (i
 	return row.Number, err
 }
 
+// AgentTokenNumber is an account's number, 0 while nobody has left it.
+func (r *repository) AgentTokenNumber(ctx context.Context, userID int64) (int64, error) {
+	var row model.AgentTokenNumber
+	err := r.conn(ctx).Where("user_id = ?", userID).Limit(1).Find(&row).Error
+	return row.Number, err
+}
+
 // ListAgentTokenNumbers lists the accounts somebody has left, with their
 // numbers.
 func (r *repository) ListAgentTokenNumbers(ctx context.Context) (map[int64]int64, error) {

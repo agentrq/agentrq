@@ -28,6 +28,11 @@ func TestAgentTokenNumbers(t *testing.T) {
 		if all, err := r.ListAgentTokenNumbers(ctx); err != nil || !maps.Equal(all, map[int64]int64{5: 2, 7: 1}) {
 			t.Errorf("listed %v, %v", all, err)
 		}
+		for userID, want := range map[int64]int64{5: 2, 9: 0} {
+			if n, err := r.AgentTokenNumber(ctx, userID); err != nil || n != want {
+				t.Errorf("account %d is at %d, %v; want %d", userID, n, err, want)
+			}
+		}
 		raw, err := db.DB()
 		if err != nil {
 			t.Fatal(err)

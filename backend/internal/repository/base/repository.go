@@ -437,6 +437,7 @@ type Repository interface {
 	CountAccountData(ctx context.Context, userID int64) (map[string]int64, error)
 	ListAccountsDeletedSince(ctx context.Context, since time.Time) ([]int64, error)
 	RaiseAgentTokenNumber(ctx context.Context, userID int64) (int64, error)
+	AgentTokenNumber(ctx context.Context, userID int64) (int64, error)
 	ListAgentTokenNumbers(ctx context.Context) (map[int64]int64, error)
 	ListAccountsToClear(ctx context.Context, since, clearedBefore time.Time) ([]int64, error)
 	ListDeletedFiles(ctx context.Context, store, after string, limit int) ([]model.DeletedFile, error)

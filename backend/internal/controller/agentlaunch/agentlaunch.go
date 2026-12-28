@@ -88,9 +88,9 @@ type (
 		// TokenKey is the fingerprint of the secret Tokens signs with, kept
 		// on each session.
 		TokenKey string
-		// Number is the account's number an agent's token is made under; nil,
-		// 0 for every account.
-		Number func(userID string) int64
+		// Number is the account's number an agent's token is made under, as
+		// it is now; nil, 0 for every account.
+		Number func(ctx context.Context, userID string) int64
 		// AgainWait and AgainPoll are StartAgain's; zero, its defaults.
 		AgainWait, AgainPoll time.Duration
 		// EndWait and EndPoll are how long, and how often, a restart looks
@@ -336,7 +336,7 @@ func (l *Launcher) launch(ctx context.Context, rq Request, wanted func() error, 
 	// Read once: raised meanwhile, the agent is refused and started again.
 	var number int64
 	if l.Number != nil {
-		number = l.Number(rq.UserID)
+		number = l.Number(ctx, rq.UserID)
 	}
 	token, err := l.Tokens.CreateLaunchToken(rq.UserID, rq.WorkspaceID, number)
 	if err != nil {

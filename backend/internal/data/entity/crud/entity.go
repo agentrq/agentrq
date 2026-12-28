@@ -3323,6 +3323,9 @@ type (
 		Autocompact     string `json:"-"`
 		Mode            string `json:"-"`
 		AllowUnverified bool   `json:"-"`
+		// TokenKey says what the agent's token was made under, for why it
+		// was stopped.
+		TokenKey string `json:"-"`
 		// StopAsked is a session somebody asked to stop; no page reads it.
 		StopAsked bool `json:"-"`
 		// Restarting is a session a restart has marked, and not yet replaced.

@@ -631,6 +631,7 @@ func (s *tokenService) CreateOAuthCodeToken(userID string, by Member, workspaceI
 		},
 		WorkspaceClaims: s.workspaceClaims(workspaceID),
 		CodeChallenge:   codeChallenge,
+		ByHand:          true,
 	}
 
 	if workspaceID != "" {
