@@ -131,3 +131,27 @@ func TestNumbers(t *testing.T) {
 		t.Error("a failed read answered none")
 	}
 }
+
+// A raise made in the caller's write is learnt once it is committed, and read.
+func TestRaiseIn(t *testing.T) {
+	ctx, account := context.Background(), monoflake.ID(5).String()
+	store := &numberStore{all: map[int64]int64{}}
+	n := NewNumbers(store)
+	raise := func(heardSince, calmSince time.Time) (int64, error) {
+		if !heardSince.Before(time.Now()) || !calmSince.Before(heardSince) {
+			t.Errorf("since %v and %v", heardSince, calmSince)
+		}
+		return store.RaiseAgentTokenNumber(ctx, 5, heardSince, calmSince, nil)
+	}
+	if err := n.RaiseIn(ctx, 5, raise); err != nil || n.Of(account) != 0 {
+		t.Fatalf("%v, learnt before the commit: %d", err, n.Of(account))
+	}
+	n.Refresh(ctx)
+	if n.Of(account) != 1 {
+		t.Errorf("read %d", n.Of(account))
+	}
+	down := errors.New("down")
+	if err := n.RaiseIn(ctx, 5, func(time.Time, time.Time) (int64, error) { return 0, down }); !errors.Is(err, down) {
+		t.Errorf("%v", err)
+	}
+}

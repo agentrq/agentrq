@@ -87,6 +87,11 @@ func (a StoreAuthenticator) Connect(ctx context.Context, id Identity) (bool, err
 	if err := a.Store.RecordMachineConnection(ctx, id.MachineID, id.From); err != nil {
 		return false, err
 	}
+	return a.held(ctx, id)
+}
+
+// held is whether the connection of id is one to send nothing to.
+func (a StoreAuthenticator) held(ctx context.Context, id Identity) (bool, error) {
 	number, err := a.Store.AgentTokenNumber(ctx, id.UserID)
 	if err != nil || number == 0 {
 		return false, err
@@ -99,8 +104,11 @@ func (a StoreAuthenticator) Connect(ctx context.Context, id Identity) (bool, err
 }
 
 // Contest is Authenticator.Contest.
-func (a StoreAuthenticator) Contest(ctx context.Context, machineID int64) error {
-	return a.Store.RecordMachineContested(ctx, machineID, time.Now())
+func (a StoreAuthenticator) Contest(ctx context.Context, id Identity) (bool, error) {
+	if err := a.Store.RecordMachineContested(ctx, id.MachineID, time.Now()); err != nil {
+		return false, err
+	}
+	return a.held(ctx, id)
 }
 
 // Touch records a heartbeat and which instance holds the socket.

@@ -109,7 +109,7 @@ func (n *Numbers) Read(ctx context.Context, account string) (int64, error) {
 // Raise ends the tokens of every agent launched for userID so far: somebody
 // who may have taken a copy no longer works on the account.
 func (n *Numbers) Raise(ctx context.Context, userID int64, ask ...int64) error {
-	to, err := n.store.RaiseAgentTokenNumber(ctx, userID, time.Now().Add(-machine.OnlineThreshold), time.Now().Add(-machine.ContestedFor), ask)
+	to, err := n.store.RaiseAgentTokenNumber(ctx, userID, heardSince(), calmSince(), ask)
 	if err != nil {
 		return err
 	}
@@ -118,6 +118,23 @@ func (n *Numbers) Raise(ctx context.Context, userID int64, ask ...int64) error {
 		Int64("number", to).Msg("agent tokens retired")
 	return nil
 }
+
+// RaiseIn is Raise as part of a write of the caller's, which raise does it in.
+// This server learns the number at its next read, once that is committed.
+func (n *Numbers) RaiseIn(ctx context.Context, userID int64, raise func(heardSince, calmSince time.Time) (int64, error)) error {
+	to, err := raise(heardSince(), calmSince())
+	if err != nil {
+		return err
+	}
+	audit.SuccessFromContext(ctx, audit.AccountAgentTokensRevoke).Str("user_id", monoflake.ID(userID).String()).
+		Int64("number", to).Msg("agent tokens retiring with the caller's write")
+	return nil
+}
+
+// A machine renews by itself only if heard from since heardSince, and taken
+// from no other socket since calmSince.
+func heardSince() time.Time { return time.Now().Add(-machine.OnlineThreshold) }
+func calmSince() time.Time  { return time.Now().Add(-machine.ContestedFor) }
 
 // Load reads the numbers, before the first request and then by Start.
 func (n *Numbers) Load(ctx context.Context) error {
@@ -144,14 +161,15 @@ func (n *Numbers) Start(ctx context.Context, every time.Duration) <-chan struct{
 			case <-ctx.Done():
 				return
 			case <-tick.C:
-				n.read(ctx)
+				n.Refresh(ctx)
 			}
 		}
 	}()
 	return done
 }
 
-func (n *Numbers) read(ctx context.Context) {
+// Refresh is Load where there is nobody to tell of a failure.
+func (n *Numbers) Refresh(ctx context.Context) {
 	defer recovery.Log("access: reading the accounts' numbers")
 	if err := n.Load(ctx); err != nil && ctx.Err() == nil {
 		zlog.Warn().Err(err).Msg("access: could not read the accounts' numbers; retried shortly")

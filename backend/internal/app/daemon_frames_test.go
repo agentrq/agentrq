@@ -786,7 +786,7 @@ func (quietAuth) AuthenticateMachine(context.Context, string) (machine.Identity,
 	return machine.Identity{}, nil
 }
 func (a quietAuth) Connect(context.Context, machine.Identity) (bool, error) { return a.held, nil }
-func (quietAuth) Contest(context.Context, int64) error                      { return nil }
+func (a quietAuth) Contest(context.Context, machine.Identity) (bool, error) { return a.held, nil }
 func (quietAuth) Touch(context.Context, int64, time.Time, string) error     { return nil }
 func (quietAuth) Release(context.Context, int64, string) error              { return nil }
 

@@ -137,6 +137,11 @@ func (s *addOnServices) host(a addon.AddOn) (addon.Host, error) {
 		MemberRemoved: func(ctx context.Context, accountID int64, ask ...int64) error {
 			return s.numbers.Raise(ctx, accountID, ask...)
 		},
+		MemberRemovedIn: func(tx *gorm.DB, accountID int64, ask ...int64) error {
+			return s.numbers.RaiseIn(tx.Statement.Context, accountID, func(heardSince, calmSince time.Time) (int64, error) {
+				return base.RaiseAgentTokenNumberIn(tx, accountID, heardSince, calmSince, ask)
+			})
+		},
 		Origin:         s.deployment.AppURL(),
 		Origins:        s.deployment.AppOrigins(),
 		Domain:         s.deployment.LicenseDomain(),

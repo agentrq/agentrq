@@ -146,8 +146,12 @@ func TestRaisingLetsTheConnectedMachinesRenew(t *testing.T) {
 				t.Errorf("confirming %+v: %v, %v", tc, ok, err)
 			}
 		}
+		// Two holders of one machine's token: the renewal it was let is over.
 		if err := r.RecordMachineContested(ctx, 1, now); err != nil {
 			t.Fatal(err)
+		}
+		if got := let(); slices.Contains(got, 1) {
+			t.Errorf("still let renew after two sockets: %v", got)
 		}
 		if _, err := r.RaiseAgentTokenNumber(ctx, 5, heard, calm, nil); err != nil || len(let()) != 0 {
 			t.Errorf("after two sockets: %v, let %v", err, let())

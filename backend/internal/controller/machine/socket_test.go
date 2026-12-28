@@ -22,7 +22,7 @@ type fakeAuth struct {
 	touchErr   error
 	releaseErr error
 
-	held                   bool
+	held, heldOnContest    bool
 	connectErr, contestErr error
 	contested              []int64
 }
@@ -33,11 +33,11 @@ func (a *fakeAuth) Connect(context.Context, Identity) (bool, error) {
 	return a.held, a.connectErr
 }
 
-func (a *fakeAuth) Contest(_ context.Context, id int64) error {
+func (a *fakeAuth) Contest(_ context.Context, id Identity) (bool, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.contested = append(a.contested, id)
-	return a.contestErr
+	a.contested = append(a.contested, id.MachineID)
+	return a.held || a.heldOnContest, a.contestErr
 }
 
 type touch struct {
@@ -356,5 +356,21 @@ func TestAHeldConnectionIsNotSentTo(t *testing.T) {
 	auth.contestErr, auth.connectErr = nil, down
 	if _, err := NewSession(t.Context(), r, auth, id, &fakeConn{}); !errors.Is(err, down) {
 		t.Errorf("served though unrecorded: %v", err)
+	}
+}
+
+// A second holder of a machine's token is not sent to, though the first
+// question, asked before the two met, would have let it.
+func TestTheSecondOfTwoHoldersIsHeld(t *testing.T) {
+	r, auth := NewRegistry("pod-a"), &fakeAuth{heldOnContest: true}
+	if _, err := NewSession(t.Context(), r, auth, Identity{MachineID: 9}, &fakeConn{}); err != nil {
+		t.Fatal(err)
+	}
+	s, err := NewSession(t.Context(), r, auth, Identity{MachineID: 9}, &fakeConn{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Get(9); !s.Held() || !errors.Is(err, ErrNotConnected) {
+		t.Errorf("held %v, sending %v", s.Held(), err)
 	}
 }

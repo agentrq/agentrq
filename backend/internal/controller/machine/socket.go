@@ -32,8 +32,9 @@ type Authenticator interface {
 	// Connect records where a daemon connects from, and says whether the
 	// connection is held until the account's person confirms the machine.
 	Connect(ctx context.Context, id Identity) (held bool, err error)
-	// Contest records that one socket took a machine from another.
-	Contest(ctx context.Context, machineID int64) error
+	// Contest records that one socket took a machine from another, and says
+	// whether that leaves the new one held.
+	Contest(ctx context.Context, id Identity) (held bool, err error)
 	Touch(ctx context.Context, machineID int64, at time.Time, instanceID string) error
 	// Release clears the pairing, but only if this instance still holds it.
 	Release(ctx context.Context, machineID int64, instanceID string) error
@@ -149,10 +150,13 @@ func NewSession(ctx context.Context, r *Registry, auth Authenticator, id Identit
 		// live. The old one is almost always a dead TCP connection nobody has
 		// noticed; closing it here is what stops it lingering.
 		_ = displaced.Close()
-		if err := auth.Contest(ctx, id.MachineID); err != nil {
+		held, err = auth.Contest(ctx, id)
+		if err != nil {
 			r.Remove(id.MachineID, c)
 			return nil, fmt.Errorf("machine: record connection: %w", err)
 		}
+		s.held.Store(held)
+		r.Hold(id.MachineID, c, held)
 	}
 
 	if err := auth.Touch(ctx, id.MachineID, time.Now(), r.InstanceID()); err != nil {

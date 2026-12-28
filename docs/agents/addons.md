@@ -314,7 +314,10 @@ are in agentrq-pro.
 - **`Host.MemberRemoved` raises the account's number** (`access.Numbers`), which
   refuses every launched agent's token made before and restarts the agents; a
   person's own tokens say `ByHand`. A new door for agents reads tokens through
-  `AgentClaimsUnasked`, or a copied one stays good there.
+  `AgentClaimsUnasked`, or a copied one stays good there. Where the
+  membership goes in a write of its own, call `MemberRemovedIn` in that write,
+  `AccountDeleting` included: a call after the commit is lost with a server
+  that stops between. Never from `AccountDeleted`, which runs again.
 - **Upgrade every instance before anything issues such a session**: an older one
   beside a newer renews it as the person's own account, under a page that still
   shows the other.
