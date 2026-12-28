@@ -68,8 +68,8 @@ const serve = (...tasks) => fetchPausedTasks.mockResolvedValue({ tasks, total: t
 const rows = () => section('tasks')
 const button = (name) => el.querySelector(`[data-test=${name}]`)
 
-const nothing = { paused: [], agentMade: [], hooks: [], slackChannels: [] }
-const serveWork = (work) => fetchPausedWork.mockResolvedValue({ ...nothing, ...work })
+const nothing = { paused: [], total: 0, agentMade: [], hooks: [], slackChannels: [] }
+const serveWork = (work) => fetchPausedWork.mockResolvedValue({ ...nothing, total: work.paused?.length ?? 0, ...work })
 const section = (key) => [...el.querySelectorAll(`[data-test=row-${key}]`)].map((r) => r.textContent.replace(/\s+/g, ' ').trim())
 
 beforeEach(() => {
@@ -296,6 +296,28 @@ describe('What somebody who left may still reach', () => {
     expect(removeWorkspaceSlackChannel).toHaveBeenCalledWith('w1')
     expect(toasts()).toEqual(['Disconnected #eng'])
     expect(section('slack')).toEqual([])
+  })
+
+  it('changes nothing when the question is cancelled', async () => {
+    serve()
+    serveWork({ hooks: [hooks[0]], slackChannels })
+    await mount()
+    for (const ask of ['new-secret', 'disconnect']) {
+      el.querySelector(`[data-test=${ask}]`).click()
+      await settled()
+      modalButton('Cancel').click()
+      await settled()
+    }
+    expect(rotateHookToken).not.toHaveBeenCalled()
+    expect(removeWorkspaceSlackChannel).not.toHaveBeenCalled()
+  })
+
+  it('says when the triggers are more than those listed', async () => {
+    serve()
+    serveWork({ paused: [{ id: 'a1', kind: 'trigger', title: 't', eventId: 'e1', pausedAt: new Date().toISOString(), madeBy: { id: 'u1', name: 'Bo' }, changedBy: { id: 'u1', name: 'Bo' } }], total: 700 })
+    await mount()
+    expect(el.querySelector('[data-test=paused-more]').textContent).toBe('1 of 700 are listed.')
+    expect(el.textContent).toContain('Start all 700')
   })
 
   it('tells an admin that the owner changes them', async () => {

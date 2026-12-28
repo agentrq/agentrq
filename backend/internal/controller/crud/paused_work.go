@@ -25,8 +25,12 @@ func (c *controller) ListPausedWork(ctx context.Context, req entity.ListPausedWo
 	if err != nil {
 		return nil, err
 	}
+	total, err := c.repository.CountPausedAutomations(ctx, accountID)
+	if err != nil {
+		return nil, err
+	}
 	var agents base.PausedAutomations
-	rs := &entity.ListPausedWorkResponse{}
+	rs := &entity.ListPausedWorkResponse{Total: total}
 	if req.Shared {
 		if agents, err = c.repository.ListAgentAutomations(ctx, accountID, maxPausedTasks); err != nil {
 			return nil, err

@@ -4154,31 +4154,50 @@ func (r *repository) ListTasksByWorkflowID(ctx context.Context, workflowID int64
 	return tasks, err
 }
 
-// nameStep says whose work the step s is, which replaces one of were, and
-// whether it is paused. The same one as before is left as it was; a paused one
-// with the same event, workspace and next event stays paused, or a save of the
-// text would start what waits. Any other is by's. It answers were without the
-// step s replaces.
-func nameStep(s *model.WorkflowStep, were []model.WorkflowStep, by people, createdBy string) []model.WorkflowStep {
-	s.CreatedBy, s.MadeForUserID, s.ChangedForUserID = createdBy, by.created, by.changed
-	sameRoute := func(o model.WorkflowStep) bool {
-		return o.EventID == s.EventID && o.WorkspaceID == s.WorkspaceID && o.EmitEventID == s.EmitEventID
+// nameSteps says whose work each of steps is, which replace were, and whether
+// it is paused. The same one as before is left as it was. Another stays paused
+// when a paused one had its event in its workspace, or when a paused one that is
+// gone had its words and one of those two: a save of the text would start what
+// waits. Any other is by's.
+func nameSteps(steps, were []model.WorkflowStep, by people, createdBy string) {
+	words := func(a, b model.WorkflowStep) bool { return a.Title == b.Title && a.Body == b.Body }
+	left, kept := slices.Clone(were), make([]bool, len(steps))
+	// The unchanged ones first, so that an edited one takes none of their places.
+	for i := range steps {
+		s := &steps[i]
+		s.CreatedBy, s.MadeForUserID, s.ChangedForUserID = createdBy, by.created, by.changed
+		at := slices.IndexFunc(left, func(o model.WorkflowStep) bool {
+			return o.EventID == s.EventID && o.WorkspaceID == s.WorkspaceID && o.EmitEventID == s.EmitEventID &&
+				words(o, *s) && o.Assignee == s.Assignee && o.AllowAllCommands == s.AllowAllCommands
+		})
+		if at >= 0 {
+			old := left[at]
+			s.CreatedBy, s.MadeForUserID, s.ChangedForUserID, s.Status = old.CreatedBy, old.MadeForUserID, old.ChangedForUserID, old.Status
+			left, kept[i] = slices.Delete(left, at, at+1), true
+		}
 	}
-	at := slices.IndexFunc(were, func(o model.WorkflowStep) bool {
-		return sameRoute(o) && o.Title == s.Title && o.Body == s.Body && o.Assignee == s.Assignee && o.AllowAllCommands == s.AllowAllCommands
-	})
-	if at >= 0 {
-		old := were[at]
-		s.CreatedBy, s.MadeForUserID, s.ChangedForUserID, s.Status = old.CreatedBy, old.MadeForUserID, old.ChangedForUserID, old.Status
-	} else if at = slices.IndexFunc(were, func(o model.WorkflowStep) bool { return sameRoute(o) && o.Status == pausedStatus }); at >= 0 {
-		old := were[at]
-		s.CreatedBy, s.MadeForUserID, s.Status = old.CreatedBy, old.MadeForUserID, old.Status
-		s.ChangedForUserID = cmp.Or(by.changed, old.ChangedForUserID)
+	for i := range steps {
+		s := &steps[i]
+		if kept[i] {
+			continue
+		}
+		pool := were
+		at := slices.IndexFunc(pool, func(o model.WorkflowStep) bool {
+			return o.Status == pausedStatus && o.EventID == s.EventID && o.WorkspaceID == s.WorkspaceID
+		})
+		if at < 0 {
+			// Moved: to another workspace, or under another event.
+			pool = left
+			at = slices.IndexFunc(pool, func(o model.WorkflowStep) bool {
+				return o.Status == pausedStatus && words(o, *s) && (o.EventID == s.EventID || o.WorkspaceID == s.WorkspaceID)
+			})
+		}
+		if at >= 0 {
+			old := pool[at]
+			s.CreatedBy, s.MadeForUserID, s.Status = old.CreatedBy, old.MadeForUserID, old.Status
+			s.ChangedForUserID = cmp.Or(by.changed, old.ChangedForUserID)
+		}
 	}
-	if at < 0 {
-		return were
-	}
-	return slices.Delete(slices.Clone(were), at, at+1)
 }
 
 // holdPeopleOfSteps keeps those a workflow's steps name from leaving until tx
@@ -4221,6 +4240,10 @@ func (r *repository) ReplaceWorkflow(ctx context.Context, w model.Workflow, step
 		if err != nil {
 			return err
 		}
+		// Again for a step made meanwhile: with the workflow held, no more can be.
+		if err := holdPeopleOfSteps(tx, w.ID, w.UserID); err != nil {
+			return err
+		}
 		ofIt := func(db *gorm.DB) *gorm.DB { return db.Where("workflow_id = ? AND user_id = ?", w.ID, w.UserID) }
 		var was []model.WorkflowStep
 		// Held too: a step is deleted without holding the workflow.
@@ -4232,10 +4255,9 @@ func (r *repository) ReplaceWorkflow(ctx context.Context, w model.Workflow, step
 				return err
 			}
 		}
-		left := was
+		nameSteps(steps, was, by, madeBy(ctx))
 		for i := range steps {
 			s := &steps[i]
-			left = nameStep(s, left, by, madeBy(ctx))
 			if s.Status == pausedStatus {
 				continue
 			}

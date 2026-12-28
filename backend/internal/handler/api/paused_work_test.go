@@ -36,6 +36,7 @@ func (a *automationCrud) ListPausedWork(_ context.Context, rq entity.ListPausedW
 	return &entity.ListPausedWorkResponse{
 		Paused: []entity.Automation{{ID: 5, Kind: entity.AutomationStep, Title: "s", WorkspaceID: 1, EventID: 2, EventName: "built",
 			WorkflowID: 3, WorkflowName: "release", PausedAt: time.Unix(1, 0).UTC(), MadeBy: entity.PausedTaskPerson{ID: 9, Name: "Bo"}}},
+		Total:         1,
 		AgentMade:     []entity.Automation{{ID: 6, Kind: entity.AutomationSchedule, Title: "n", CronSchedule: "0 9 * * *"}},
 		Hooks:         []entity.HookAddress{{ID: 7, Name: "ci", Enabled: true}},
 		SlackChannels: []entity.SlackChannel{{WorkspaceID: 1, Name: "ops"}},
@@ -72,7 +73,7 @@ func TestPausedTriggersAndStepsOverREST(t *testing.T) {
 	_, body := sendWork(t, h, automationAccount, http.MethodGet, "")
 	for _, want := range []string{
 		`{"paused":[{"id":"00000000005","kind":"step","title":"s","workspaceId":"00000000001","eventId":"00000000002","eventName":"built",`,
-		`"workflowId":"00000000003","workflowName":"release","pausedAt":"1970-01-01T00:00:01Z","madeBy":{"id":"00000000009","name":"Bo","email":""},"changedBy":{"id":"","name":"","email":""}}]`,
+		`"workflowId":"00000000003","workflowName":"release","pausedAt":"1970-01-01T00:00:01Z","madeBy":{"id":"00000000009","name":"Bo","email":""},"changedBy":{"id":"","name":"","email":""}}],"total":1,`,
 		`"agentMade":[{"id":"00000000006","kind":"schedule","title":"n","cronSchedule":"0 9 * * *"}],`,
 		`"hooks":[{"id":"00000000007","name":"ci","enabled":true}],"slackChannels":[{"workspaceId":"00000000001","name":"ops"}]}`,
 	} {

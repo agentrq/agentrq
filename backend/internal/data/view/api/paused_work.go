@@ -25,6 +25,7 @@ type (
 
 	ListPausedWorkResponse struct {
 		Paused        []Automation   `json:"paused"`
+		Total         int64          `json:"total"`
 		AgentMade     []Automation   `json:"agentMade"`
 		Hooks         []HookAddress  `json:"hooks"`
 		SlackChannels []SlackChannel `json:"slackChannels"`

@@ -22,7 +22,7 @@ import (
 
 func TestFromListPausedWorkResponseEntityToHTTPResponse(t *testing.T) {
 	if got, want := string(FromListPausedWorkResponseEntityToHTTPResponse(&entity.ListPausedWorkResponse{})),
-		`{"paused":[],"agentMade":[],"hooks":[],"slackChannels":[]}`; got != want {
+		`{"paused":[],"total":0,"agentMade":[],"hooks":[],"slackChannels":[]}`; got != want {
 		t.Errorf("nothing paused: %s", got)
 	}
 	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)

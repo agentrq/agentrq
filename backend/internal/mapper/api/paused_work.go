@@ -39,7 +39,7 @@ func fromAutomationEntitiesToView(as []entity.Automation) []view.Automation {
 
 func FromListPausedWorkResponseEntityToHTTPResponse(rs *entity.ListPausedWorkResponse) []byte {
 	out := view.ListPausedWorkResponse{
-		Paused: fromAutomationEntitiesToView(rs.Paused), AgentMade: fromAutomationEntitiesToView(rs.AgentMade),
+		Paused: fromAutomationEntitiesToView(rs.Paused), Total: rs.Total, AgentMade: fromAutomationEntitiesToView(rs.AgentMade),
 		Hooks: []view.HookAddress{}, SlackChannels: []view.SlackChannel{},
 	}
 	for _, h := range rs.Hooks {

@@ -1299,7 +1299,7 @@ export async function startPausedTasks({ taskIds, all } = {}) {
 // route has none of them.
 export async function fetchPausedWork() {
   const res = await apiFetch(`${API_BASE_URL}/account/paused-work`);
-  if (res.status === 404) return { paused: [], agentMade: [], hooks: [], slackChannels: [] };
+  if (res.status === 404) return { paused: [], total: 0, agentMade: [], hooks: [], slackChannels: [] };
   if (!res.ok) throw await refusal(res, 'Failed to load the paused work');
   return res.json();
 }

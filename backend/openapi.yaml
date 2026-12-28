@@ -1036,6 +1036,9 @@ paths:
                   paused:
                     type: array
                     items: { $ref: '#/components/schemas/Automation' }
+                  total:
+                    type: integer
+                    description: How many triggers and steps wait, past those listed.
                   agentMade:
                     type: array
                     items: { $ref: '#/components/schemas/Automation' }

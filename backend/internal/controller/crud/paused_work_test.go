@@ -26,6 +26,7 @@ func TestListPausedWorkNamesWhatItIsAndWhose(t *testing.T) {
 		Triggers: []model.EventTrigger{{ID: 1, Title: "t", EventID: 3, WorkspaceID: 4, UpdatedAt: now, MadeForUserID: gone, ChangedForUserID: kept}},
 		Steps:    []model.WorkflowStep{{ID: 2, Title: "s", EventID: 3, WorkflowID: 5, WorkspaceID: 4, UpdatedAt: now, MadeForUserID: gone, ChangedForUserID: gone}},
 	}, nil)
+	e.repo.EXPECT().CountPausedAutomations(gomock.Any(), testUserID).Return(int64(700), nil)
 	e.repo.EXPECT().ListAgentAutomations(gomock.Any(), testUserID, maxPausedTasks).Return(base.PausedAutomations{
 		Triggers: []model.EventTrigger{{ID: 6, Title: "a", EventID: 3, WorkspaceID: 4}},
 	}, nil)
@@ -51,6 +52,9 @@ func TestListPausedWorkNamesWhatItIsAndWhose(t *testing.T) {
 	}; !reflect.DeepEqual(rs.Paused, want) {
 		t.Errorf("paused %+v", rs.Paused)
 	}
+	if rs.Total != 700 {
+		t.Errorf("total %d", rs.Total)
+	}
 	// What an agent made runs: it has no time it was paused at.
 	if got := rs.AgentMade; len(got) != 2 || got[0].ID != 6 || got[0].MadeBy != nobody ||
 		got[1] != (entity.Automation{ID: 7, Kind: entity.AutomationSchedule, Title: "nightly", WorkspaceID: 4, CronSchedule: "0 9 * * *"}) {
@@ -67,6 +71,7 @@ func TestListPausedWorkNamesWhatItIsAndWhose(t *testing.T) {
 func TestListPausedWorkOfOnePerson(t *testing.T) {
 	e := newTestController(t)
 	e.repo.EXPECT().ListPausedAutomations(gomock.Any(), testUserID, maxPausedTasks).Return(base.PausedAutomations{}, nil)
+	e.repo.EXPECT().CountPausedAutomations(gomock.Any(), testUserID).Return(int64(0), nil)
 	e.repo.EXPECT().HasLeavers(gomock.Any(), testUserID).Return(false, nil)
 	rs, err := e.controller.ListPausedWork(t.Context(), entity.ListPausedWorkRequest{UserID: testUserIDStr})
 	if err != nil || rs.Paused != nil || rs.AgentMade != nil || rs.Hooks != nil || rs.SlackChannels != nil {
@@ -77,10 +82,11 @@ func TestListPausedWorkOfOnePerson(t *testing.T) {
 func TestListPausedWorkFails(t *testing.T) {
 	for failing := range 9 {
 		e := newTestController(t)
-		errs := [9]error{}
+		errs := [10]error{}
 		errs[failing] = errors.New("boom")
 		one := base.PausedAutomations{Steps: []model.WorkflowStep{{ID: 2}}}
 		e.repo.EXPECT().ListPausedAutomations(gomock.Any(), gomock.Any(), gomock.Any()).Return(one, errs[0])
+		e.repo.EXPECT().CountPausedAutomations(gomock.Any(), gomock.Any()).Return(int64(1), errs[9]).MaxTimes(1)
 		e.repo.EXPECT().ListAgentAutomations(gomock.Any(), gomock.Any(), gomock.Any()).Return(one, errs[1]).MaxTimes(1)
 		e.repo.EXPECT().ListAgentSchedules(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, errs[2]).MaxTimes(1)
 		e.repo.EXPECT().ListEventsByUser(gomock.Any(), gomock.Any()).Return(nil, errs[3]).MaxTimes(1)

@@ -40,6 +40,7 @@ type (
 	// is: the hook addresses and the Slack channels.
 	ListPausedWorkResponse struct {
 		Paused        []Automation
+		Total         int64 // of the paused ones, past those listed
 		AgentMade     []Automation
 		Hooks         []HookAddress
 		SlackChannels []SlackChannel

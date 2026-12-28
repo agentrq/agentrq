@@ -5,6 +5,7 @@
 package base
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"maps"
@@ -186,10 +187,14 @@ func TestAnAgentsScheduleNobodyIsKnownForIsListed(t *testing.T) {
 			4: {Status: "cron", CreatedBy: "agent", ChangedForUserID: pauseStays},
 			5: {Status: "cron", CreatedBy: "agent", CreatedByUserID: pauseStays},
 			6: {Status: "notstarted", CreatedBy: "agent"},
+			// The scheduler skips an archived workspace's.
+			7: {Status: "cron", CreatedBy: "agent", WorkspaceID: 99},
 		} {
-			task.ID, task.UserID, task.WorkspaceID, task.Assignee = id, pauseAccount, 10, "agent"
+			task.ID, task.UserID, task.Assignee = id, pauseAccount, "agent"
+			task.WorkspaceID = cmp.Or(task.WorkspaceID, int64(10))
 			mustCreate(t, db, &task)
 		}
+		mustCreate(t, db, &model.Workspace{ID: 99, UserID: pauseAccount, ArchivedAt: &dbT0})
 		got, err := r.ListAgentSchedules(t.Context(), pauseAccount, 10)
 		if err != nil || len(got) != 1 || got[0].ID != 1 {
 			t.Errorf("listed %+v, %v, want task 1", got, err)
@@ -272,7 +277,7 @@ func TestSavingAWorkflowAsTextKeepsWhatItsStepsWere(t *testing.T) {
 			}
 		}
 		saver := attribution.WithPerson(t.Context(), pauseAccount)
-		// The same, one with another title, two alike, and a new one.
+		// The same, one with another title, two alike, and one of the same words.
 		// A paused one with another title stays paused all the same.
 		save(saver, step(21, 10, "t"), step(22, 11, "other"), step(23, 12, "t"), step(24, 12, "t"), step(25, 13, "t"), step(26, 15, "other"))
 		if got, want := automationsOf(t, db), map[int64]held{
@@ -280,7 +285,9 @@ func TestSavingAWorkflowAsTextKeepsWhatItsStepsWere(t *testing.T) {
 			22: {"human", "", pauseAccount, pauseAccount},
 			23: {"human", "", pauseLeaver, pauseLeaver},
 			24: {"human", "", pauseStays, pauseStays},
-			25: {"human", "", pauseAccount, pauseAccount},
+			// It has the words of one that no longer stands as it was, so it may
+			// be that one, moved.
+			25: {"human", pausedStatus, pauseLeaver, pauseAccount},
 			26: {"human", pausedStatus, pauseLeaver, pauseAccount},
 		}; !maps.Equal(got, want) {
 			t.Errorf("got  %+v\nwant %+v", got, want)
@@ -299,6 +306,44 @@ func TestSavingAWorkflowAsTextKeepsWhatItsStepsWere(t *testing.T) {
 }
 
 // A step saved as text while its person leaves is paused all the same.
+// A paused step stays paused while it keeps two of its event, its workspace and
+// its words, whatever else a save of the text makes of it.
+func TestAPausedStepEditedAsTextStaysPaused(t *testing.T) {
+	automationDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		step := func(id, event, workspace, emit int64, title string) model.WorkflowStep {
+			return model.WorkflowStep{ID: id, UserID: pauseAccount, WorkflowID: autoWorkflow, EventID: event, WorkspaceID: workspace, EmitEventID: emit, Title: title, Assignee: "agent"}
+		}
+		paused := step(1, autoEvent, 10, 0, "t")
+		paused.Status, paused.MadeForUserID, paused.ChangedForUserID = pausedStatus, pauseLeaver, pauseLeaver
+		saver := attribution.WithPerson(t.Context(), pauseAccount)
+		for _, c := range []struct {
+			name  string
+			steps []model.WorkflowStep
+			want  []int64
+		}{
+			{"a child added under it", []model.WorkflowStep{step(21, autoEvent, 10, 500, "t"), step(22, 500, 11, 0, "child")}, []int64{21}},
+			{"moved to another workspace", []model.WorkflowStep{step(31, autoEvent, 12, 0, "t")}, []int64{31}},
+			{"moved under another event", []model.WorkflowStep{step(41, 500, 10, 0, "t")}, []int64{41}},
+			{"a second child of the same words", []model.WorkflowStep{step(51, autoEvent, 10, 0, "t"), step(52, autoEvent, 10, 500, "t")}, []int64{51, 52}},
+			// The unchanged one is matched first, whatever order they come in.
+			{"another before it", []model.WorkflowStep{step(61, autoEvent, 10, 500, "new"), step(62, autoEvent, 10, 0, "t")}, []int64{61, 62}},
+			{"another step altogether", []model.WorkflowStep{step(71, 500, 12, 0, "new")}, nil},
+		} {
+			if err := db.Where("1 = 1").Delete(&model.WorkflowStep{}).Error; err != nil {
+				t.Fatal(err)
+			}
+			was := paused
+			mustCreate(t, db, &was)
+			if _, err := r.ReplaceWorkflow(saver, model.Workflow{ID: autoWorkflow, UserID: pauseAccount, Name: "w"}, c.steps, nil); err != nil {
+				t.Fatal(err)
+			}
+			if got := pausedIDs(t, db); !slices.Equal(got, c.want) {
+				t.Errorf("%s: paused %v, want %v", c.name, got, c.want)
+			}
+		}
+	})
+}
+
 func TestAWorkflowSavedWhileAPersonLeavesKeepsNoStepOfTheirsRunning(t *testing.T) {
 	automationDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
 		saver := attribution.WithPerson(t.Context(), pauseAccount)

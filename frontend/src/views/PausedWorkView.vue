@@ -108,7 +108,7 @@ const starting = ref(false)
 const error = ref('')
 const tasks = ref([])
 const total = ref(0)
-const work = ref({ paused: [], agentMade: [], hooks: [], slackChannels: [] })
+const work = ref({ paused: [], total: 0, agentMade: [], hooks: [], slackChannels: [] })
 const renewing = ref(null)
 const disconnecting = ref(null)
 
@@ -172,6 +172,7 @@ const sections = computed(() => {
       key: 'triggers',
       title: 'Event triggers and workflow steps',
       help: 'Their events make nothing of these until you start them.',
+      more: work.value.total > paused.length ? `${paused.length} of ${work.value.total} are listed.` : '',
       rows: paused.map((a) => ({
         key: a.id, title: a.title, to: PAGES[a.kind](a), pausedAt: a.pausedAt, people: people(a), detail: starts(a),
         ...startButton(() => startAutomation(a)),
@@ -206,7 +207,7 @@ const sections = computed(() => {
   ].filter((s) => s.rows.length)
 })
 
-const waitingCount = computed(() => total.value + work.value.paused.length)
+const waitingCount = computed(() => total.value + work.value.total)
 
 // Runs one change, says how it went, and reads the page again.
 async function change(run) {

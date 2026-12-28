@@ -119,11 +119,12 @@ func (r *repository) listAutomations(ctx context.Context, limit int, query strin
 }
 
 // ListAgentSchedules are the account's running schedules an agent made and
-// nobody is known for.
+// nobody is known for. The scheduler skips an archived workspace's.
 func (r *repository) ListAgentSchedules(ctx context.Context, accountID int64, limit int) ([]model.Task, error) {
 	var tasks []model.Task
 	err := r.conn(ctx).Where("user_id = ? AND status = ? AND created_by = ?", accountID, "cron", "agent").
 		Where("made_for_user_id = 0 AND changed_for_user_id = 0 AND created_by_user_id = 0").
+		Where("workspace_id NOT IN (?)", r.conn(ctx).Model(&model.Workspace{}).Select("id").Where("user_id = ? AND archived_at IS NOT NULL", accountID)).
 		Order("created_at, id").Limit(limit).Find(&tasks).Error
 	return tasks, err
 }
