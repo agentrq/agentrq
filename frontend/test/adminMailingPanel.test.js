@@ -131,6 +131,23 @@ describe('the email to all accounts', () => {
     expect(p.find('mailing-tested')).toBeNull()
   })
 
+  it('sends news to those who asked for it, and says how many that is', async () => {
+    const seen = serve({
+      [LIST]: [[page({ newsRecipients: 2 }), 200]], [PREVIEW]: [[shown, 200]],
+      [TEST]: [[{ ...tested, recipients: 2 }, 200]], [SEND]: [[{}, 200]],
+    })
+    const p = await mount()
+    expect(p.find('mailing-news-count')).toBeNull()
+    await p.write()
+    await p.type('mailing-kind', 'news')
+    expect(p.text('mailing-news-count')).toBe('2 accounts asked for news. Each email carries an unsubscribe link.')
+    await p.click('mailing-test')
+    expect(seen.find((c) => c.key === TEST).body.kind).toBe('news')
+    expect(p.text('mailing-ask')).toBe('Send to subscribers…')
+    await p.click('mailing-ask')
+    expect(p.text('mailing-confirm')).toContain('to 2 accounts?')
+  })
+
   it('takes an address for an admin who has none', async () => {
     const seen = serve({ [LIST]: [[page({ testAddress: undefined, recipients: 1 }), 200]], [PREVIEW]: [[shown, 200]], [TEST]: [[{ ...tested, sentTo: 'me@example.org', recipients: 1 }, 200]] })
     const p = await mount()

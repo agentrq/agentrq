@@ -114,7 +114,7 @@ func forEachWorld(t *testing.T, accounts int, fn func(t *testing.T, w *world)) {
 	}
 	for name, db := range dbs {
 		store := addontest.Accounts{}
-		if err := errors.Join(store.Migrate(db), db.AutoMigrate(&model.Mailing{}, &model.MailingDelivery{}, &model.MailingPace{}, &model.MailFailure{}, &model.AppAdmin{})); err != nil {
+		if err := errors.Join(store.Migrate(db), db.AutoMigrate(&model.Mailing{}, &model.MailingDelivery{}, &model.MailingPace{}, &model.MailFailure{}, &model.AppAdmin{}, &model.AccountSetting{})); err != nil {
 			t.Fatalf("%s: migrate: %v", name, err)
 		}
 		for i := range accounts {
@@ -142,7 +142,11 @@ func (w *world) server(setUp bool) *controller {
 		Admins:   appadmins.New(conn{w.db}),
 	})
 	repo := mailings.New(conn{w.db}, func() addon.Accounts { return addontest.Accounts{} })
-	return New(Params{Mail: sender, Repository: repo, NextID: func() int64 { return w.ids.Add(1) }, SetUp: setUp}).(*controller)
+	return New(Params{
+		Mail: sender, Repository: repo, NextID: func() int64 { return w.ids.Add(1) }, SetUp: setUp,
+		Secret: "secret", BaseURL: "https://agentrq.example.com",
+		KeptOut: func(context.Context, int64) bool { return false },
+	}).(*controller)
 }
 
 var text = entity.MailingText{Kind: entity.MailingTerms, Subject: "New terms", Body: "They start in January.\n\nRead https://example.com/terms."}
@@ -431,7 +435,7 @@ func TestWhatIsRefused(t *testing.T) {
 			change func(*entity.MailingText)
 			want   string
 		}{
-			"no kind":       {func(m *entity.MailingText) { m.Kind = "news" }, "Choose"},
+			"no kind":       {func(m *entity.MailingText) { m.Kind = "offers" }, "Choose"},
 			"no subject":    {func(m *entity.MailingText) { m.Subject = "  " }, "Enter a subject"},
 			"no text":       {func(m *entity.MailingText) { m.Body = "\r\n" }, "Enter a subject"},
 			"two lines":     {func(m *entity.MailingText) { m.Subject = "a\nBcc: b@example.com" }, "one line"},
@@ -511,7 +515,7 @@ func TestRenderEndsALinkAtItsSentence(t *testing.T) {
 }
 
 func TestRender(t *testing.T) {
-	plain, html := render("A <subject>", "One <b>line</b>\nsee (https://en.example.org/a_(b)) and https://example.com/?x=1&y=2.\n\n\n\nBye: http://example.com/bye!")
+	plain, html := render("A <subject>", "One <b>line</b>\nsee (https://en.example.org/a_(b)) and https://example.com/?x=1&y=2.\n\n\n\nBye: http://example.com/bye!", "")
 	if !strings.HasPrefix(plain, "One <b>line</b>\nsee (https://") || !strings.HasSuffix(plain, "-- \n"+_footer+"\n") {
 		t.Errorf("text:\n%s", plain)
 	}

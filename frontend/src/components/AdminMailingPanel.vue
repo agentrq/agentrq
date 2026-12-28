@@ -8,9 +8,10 @@
   <!-- One email to every account: written, previewed, sent to oneself, then to all. -->
   <section data-test="mailing" aria-labelledby="mailing-heading" class="flex flex-col gap-4 py-5 border-t border-gray-100 dark:border-zinc-800">
     <div>
-      <h3 id="mailing-heading" class="text-sm font-bold text-gray-900 dark:text-white">Email to all accounts</h3>
+      <h3 id="mailing-heading" class="text-sm font-bold text-gray-900 dark:text-white">Email to accounts</h3>
       <p class="mt-1 text-xs/5 text-quiet">
-        Only for what everyone must know: changed terms, security, changes to the service. Every account gets it and cannot unsubscribe.
+        Changed terms, security and changes to the service go to every account and cannot be unsubscribed from. Use them only for what everyone must know.
+        News about features goes only to those who turned it on in their settings.
       </p>
     </div>
 
@@ -32,6 +33,9 @@
             <option v-for="(label, kind) in KINDS" :key="kind" :value="kind">{{ label }}</option>
           </select>
         </label>
+        <p v-if="news" data-test="mailing-news-count" class="-mt-2 text-xs/5 text-quiet">
+          {{ people(page.newsRecipients) }} asked for news. Each email carries an unsubscribe link.
+        </p>
         <label class="flex flex-col gap-1.5">
           <span :class="LABEL">Subject</span>
           <!-- Enter would save the config this panel sits in. -->
@@ -76,7 +80,7 @@
             </div>
           </div>
           <button v-else type="button" data-test="mailing-ask" :disabled="busy || !tested.recipients" :class="PRIMARY_BUTTON" @click="confirming = true">
-            Send to everyone…
+            Send to {{ news ? 'subscribers' : 'everyone' }}…
           </button>
         </div>
 
@@ -118,7 +122,7 @@ import { SERVER_AWAY, useServerWait } from '../composables/useServerWait'
 import { withClock } from '../composables/useTimeFormat'
 import { CANCEL_BUTTON, ERROR, FIELD, HELP, LABEL, PRIMARY_BUTTON, QUIET_DANGER_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles'
 
-const KINDS = { terms: 'Changed terms', security: 'Security', change: 'Change to the service' }
+const KINDS = { terms: 'Changed terms', security: 'Security', change: 'Change to the service', news: 'News about features' }
 const REFRESH_MS = 5000
 
 // The page holds the text, so it stays while another tab of it is open.
@@ -138,6 +142,7 @@ const { read, waiting } = useServerWait()
 let timer = null
 let gone = false
 
+const news = computed(() => props.draft.kind === 'news')
 const written = computed(() => Boolean(props.draft.kind && props.draft.subject.trim() && props.draft.body.trim()))
 // A changed text has had no test, and its preview is of the old one.
 watch(() => [props.draft.kind, props.draft.subject, props.draft.body], () => {

@@ -21,6 +21,20 @@ const (
 	TimeFormat24h     = "24h"
 )
 
+const (
+	// SettingsEmail is what the account is written to about, beyond what
+	// every account is.
+	SettingsEmail = "email_settings"
+	// SettingNews, in SettingsEmail, is whether news of new features is sent.
+	SettingNews = "news"
+)
+
+// The values of SettingNews.
+const (
+	NewsOff = "off"
+	NewsOn  = "on"
+)
+
 // AccountSettings are an account's settings: group name to field name to
 // value.
 type AccountSettings map[string]map[string]string

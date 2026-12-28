@@ -1,10 +1,20 @@
-# Email to all accounts
+# Email to accounts
 
-> Read before changing `controller/mailing`, `repository/mailings` or how
-> `service/smtp` reports a failure.
+> Read before changing `controller/mailing`, `repository/mailings`, the
+> unsubscribe link or how `service/smtp` reports a failure.
 
-- **Service messages only.** No unsubscribe, so nothing optional goes this way.
-- **Every account but a deleted one gets it**, a closed one and one that cannot
+- **Two sorts, never mixed.** A service message (terms, security, changes) has no
+  unsubscribe, so nothing optional goes that way. News goes only to an account
+  whose `email_settings.news` is `on`, off until its owner turns it on.
+- **News is asked about again as each email goes out**, so a no counts at once;
+  a closed account and one that cannot sign in (`access.SentNothing`) get none.
+  Either way the row is dropped, not failed.
+- **The unsubscribe link takes no session and never expires**: its token is the
+  account id signed with a key made from the API's JWT secret, and can do
+  nothing else. A `GET` only asks, as mail scanners open links; a `POST`
+  unsubscribes, the page's button or a mail program's (RFC 8058). The licence
+  lock lets it through. It writes no row where none said yes.
+- **Every account but a deleted one gets a service email**, a closed one and one that cannot
   sign in too: what it says binds them. So it asks neither `closed.Closed` nor
   `access.SentNothing`, as other email does. An emptied account keeps its rows.
 - **A claimed row is never claimed again.** Sent twice is worse than not known:

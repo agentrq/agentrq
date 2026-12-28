@@ -7,6 +7,7 @@ package crud
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -22,8 +23,9 @@ func displayRow(value string) model.AccountSetting {
 
 func timeFormatOf(t *testing.T, rs *entity.AccountSettingsResponse) string {
 	t.Helper()
-	if len(rs.Settings) != 1 || len(rs.Settings[displayGroup]) != 1 {
-		t.Fatalf("the settings are %v, want only display_settings with only timeFormat", rs.Settings)
+	if len(rs.Settings) != 2 || len(rs.Settings[displayGroup]) != 1 ||
+		rs.Settings[entity.SettingsEmail][entity.SettingNews] != entity.NewsOff {
+		t.Fatalf("the settings are %v, want timeFormat and news off", rs.Settings)
 	}
 	return rs.Settings[displayGroup][entity.SettingTimeFormat]
 }
@@ -278,4 +280,32 @@ func TestAccountPresets_NeedNoWorkspaceAndKeepToWorkspaceZero(t *testing.T) {
 			t.Fatalf("returned %v, want \"invalid request\"", err)
 		}
 	})
+}
+
+func TestUpdateAccountSettings_NewsIsOnOrOff(t *testing.T) {
+	e := newMachineTelemetryEnv(t)
+	e.repo.EXPECT().ListAccountSettings(gomock.Any(), testUserID).Return(nil, nil)
+	var saved model.AccountSetting
+	e.repo.EXPECT().SaveAccountSetting(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, s model.AccountSetting) error {
+		saved = s
+		return nil
+	})
+	rs, err := e.controller.UpdateAccountSettings(context.Background(), entity.UpdateAccountSettingsRequest{
+		UserID: testUserIDStr, Settings: entity.AccountSettings{entity.SettingsEmail: {entity.SettingNews: entity.NewsOn}},
+	})
+	if err != nil || rs.Settings[entity.SettingsEmail][entity.SettingNews] != entity.NewsOn {
+		t.Fatalf("%v, %v", rs, err)
+	}
+	// What the mailings look for in the row.
+	if saved.Name != model.NewsSettings || !strings.Contains(saved.Value, model.NewsWanted) {
+		t.Fatalf("saved %+v", saved)
+	}
+
+	_, err = e.controller.UpdateAccountSettings(context.Background(), entity.UpdateAccountSettingsRequest{
+		UserID: testUserIDStr, Settings: entity.AccountSettings{entity.SettingsEmail: {entity.SettingNews: "yes"}},
+	})
+	var refused *entity.AccountSettingsError
+	if !errors.As(err, &refused) {
+		t.Fatalf("a news of yes: %v", err)
+	}
 }

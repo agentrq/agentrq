@@ -11,8 +11,12 @@ import (
 	"strings"
 )
 
-// _footer says why the email came: there is no switching these off.
-const _footer = "You get this email because you have an account on this server. It is a service message and goes to every account."
+// The footers say why the email came: a service one cannot be switched off,
+// news can, at the link after it.
+const (
+	_footer     = "You get this email because you have an account on this server. It is a service message and goes to every account."
+	_newsFooter = "You get this email because you asked for news about new features. Unsubscribe: "
+)
 
 //go:embed mailing.html.tmpl
 var mailingHTML string
@@ -26,8 +30,9 @@ var links = regexp.MustCompile(`https?://[^\s<>"“”‘’«»…。、，．�
 type part struct{ Text, Href string }
 
 // render is the email of a subject and body, in plain text and in HTML. The
-// HTML says what the text says: its only links are the addresses written there.
-func render(subject, body string) (text, html string) {
+// HTML says what the text says: its only links are the addresses written there
+// and unsubscribe, which news has and a service email, given "", has not.
+func render(subject, body, unsubscribe string) (text, html string) {
 	var paragraphs [][][]part
 	for _, paragraph := range strings.Split(body, "\n\n") {
 		if paragraph = strings.Trim(paragraph, "\n"); paragraph == "" {
@@ -39,13 +44,22 @@ func render(subject, body string) (text, html string) {
 		}
 		paragraphs = append(paragraphs, lines)
 	}
+	footer := []part{{Text: _footer}}
+	if unsubscribe != "" {
+		footer = []part{{Text: _newsFooter}, {Text: unsubscribe, Href: unsubscribe}}
+	}
+	said := ""
+	for _, p := range footer {
+		said += p.Text
+	}
 	var out strings.Builder
 	// It writes to memory, from data the template always takes.
 	_ = htmlTemplate.Execute(&out, struct {
-		Subject, Footer string
-		Paragraphs      [][][]part
-	}{subject, _footer, paragraphs})
-	return body + "\n\n-- \n" + _footer + "\n", out.String()
+		Subject    string
+		Footer     []part
+		Paragraphs [][][]part
+	}{subject, footer, paragraphs})
+	return body + "\n\n-- \n" + said + "\n", out.String()
 }
 
 // parts splits a line at its web addresses. Punctuation after one is the

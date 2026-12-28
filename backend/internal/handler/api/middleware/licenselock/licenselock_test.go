@@ -35,7 +35,7 @@ func TestALockedServerRefusesTheUsersAPIAndTheAgents(t *testing.T) {
 			t.Errorf("%s = %d %q %s", p, rec.Code, rec.Header().Get(Header), rec.Body)
 		}
 	}
-	for _, p := range []string{"/api/v1/auth/user", "/API/v1/Auth/refresh", "/admin/v1/license", "/auth/admin/login", "/", "/workspaces", "/mcpx", "/slack/callback"} {
+	for _, p := range []string{"/api/v1/auth/user", "/API/v1/Auth/refresh", "/admin/v1/license", "/auth/admin/login", "/", "/workspaces", "/mcpx", "/slack/callback", "/api/v1/email/unsubscribe", "/API/v1/Email/unsubscribe"} {
 		if rec := serve(h, p); rec.Code != http.StatusTeapot {
 			t.Errorf("%s = %d, want it through", p, rec.Code)
 		}

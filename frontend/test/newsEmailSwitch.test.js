@@ -1,0 +1,74 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+/**
+ * The switch for news emails: it shows what the account saved, off until
+ * turned on, moves only once saved, and says why when it could not be.
+ */
+
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createApp } from 'vue'
+
+const fetchAccountSettings = vi.fn()
+const updateAccountSettings = vi.fn()
+const notifyError = vi.fn()
+vi.mock('../src/api', () => ({
+  fetchAccountSettings: (...a) => fetchAccountSettings(...a),
+  updateAccountSettings: (...a) => updateAccountSettings(...a),
+}))
+vi.mock('../src/composables/useToasts', () => ({ useToasts: () => ({ notifyError }) }))
+
+const { default: NewsEmailSwitch } = await import('../src/components/NewsEmailSwitch.vue')
+
+const settle = () => new Promise((r) => setTimeout(r, 10))
+const answer = (news) => ({ settings: { display: { timeFormat: 'browser' }, email: { news } } })
+let app
+
+async function mount() {
+  const el = document.body.appendChild(document.createElement('div'))
+  app = createApp(NewsEmailSwitch)
+  app.mount(el)
+  await settle()
+  return { el, toggle: () => el.querySelector('[role=switch]') }
+}
+
+afterEach(() => {
+  app.unmount()
+  document.body.innerHTML = ''
+  vi.resetAllMocks()
+})
+
+describe('NewsEmailSwitch', () => {
+  it('shows what was saved, and saves a turn of it', async () => {
+    fetchAccountSettings.mockResolvedValue(answer('off'))
+    updateAccountSettings.mockResolvedValueOnce(answer('on')).mockResolvedValueOnce(answer('off'))
+    const { toggle } = await mount()
+    expect(toggle().getAttribute('aria-checked')).toBe('false')
+    toggle().click()
+    await settle()
+    expect(updateAccountSettings).toHaveBeenLastCalledWith({ email: { news: 'on' } })
+    expect(toggle().getAttribute('aria-checked')).toBe('true')
+    toggle().click()
+    await settle()
+    expect(updateAccountSettings).toHaveBeenLastCalledWith({ email: { news: 'off' } })
+    expect(toggle().getAttribute('aria-checked')).toBe('false')
+  })
+
+  it('stays where it was when the save is refused', async () => {
+    fetchAccountSettings.mockResolvedValue(answer('off'))
+    updateAccountSettings.mockRejectedValue(new Error('refused'))
+    const { toggle } = await mount()
+    toggle().click()
+    await settle()
+    expect(toggle().getAttribute('aria-checked')).toBe('false')
+    expect(notifyError).toHaveBeenCalledWith('refused')
+  })
+
+  it('cannot be turned before it is read, or when that failed', async () => {
+    fetchAccountSettings.mockRejectedValue(new Error('no'))
+    const { el, toggle } = await mount()
+    expect(toggle().disabled).toBe(true)
+    expect(el.textContent).toContain('Could not read this setting.')
+  })
+})

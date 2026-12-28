@@ -981,6 +981,14 @@ type (
 	// AccountSettings hold in every workspace of an account, in groups.
 	AccountSettings struct {
 		Display DisplaySettings `json:"display"`
+		Email   EmailSettings   `json:"email"`
+	}
+
+	// EmailSettings are what the account is written to about, beyond what
+	// every account is.
+	EmailSettings struct {
+		// News is "off" or "on": news of new features.
+		News string `json:"news"`
 	}
 
 	// DisplaySettings are how the app shows things.
@@ -999,6 +1007,11 @@ type (
 	// field left out keeps its value.
 	UpdateAccountSettingsRequest struct {
 		Display *UpdateDisplaySettings `json:"display"`
+		Email   *UpdateEmailSettings   `json:"email"`
+	}
+
+	UpdateEmailSettings struct {
+		News *string `json:"news"`
 	}
 
 	UpdateDisplaySettings struct {
@@ -1280,11 +1293,13 @@ type (
 	}
 
 	AdminMailings struct {
-		SetUp       bool           `json:"setUp"`
-		TestAddress string         `json:"testAddress,omitempty"`
-		Recipients  int64          `json:"recipients"`
-		PerMinute   int            `json:"perMinute"`
-		Mailings    []AdminMailing `json:"mailings"`
+		SetUp       bool   `json:"setUp"`
+		TestAddress string `json:"testAddress,omitempty"`
+		Recipients  int64  `json:"recipients"`
+		// NewsRecipients is how many accounts said yes to news.
+		NewsRecipients int64          `json:"newsRecipients"`
+		PerMinute      int            `json:"perMinute"`
+		Mailings       []AdminMailing `json:"mailings"`
 	}
 
 	AdminMailingRate struct {
