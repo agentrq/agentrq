@@ -28,7 +28,7 @@ var mailingAt = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 
 func (f *fakeMailing) Overview(context.Context, int64) (entity.MailingOverview, error) {
 	return entity.MailingOverview{SetUp: true, TestAddress: "ada@example.com", Recipients: 3, PerMinute: 10, Mailings: []entity.Mailing{
-		{ID: 42, Kind: "terms", Subject: "s", StartedAt: mailingAt, StoppedAt: mailingAt, Recipients: 3, Sent: 1, Open: 1, Failed: 1},
+		{ID: 42, Kind: "terms", Subject: "s", StartedAt: mailingAt, StoppedAt: mailingAt, Recipients: 3, Sent: 1, Open: 1, Sending: 4, Failed: 1},
 		{ID: 43, Kind: "change", Subject: "t", StartedAt: mailingAt, Unsure: 2},
 	}}, f.err
 }
@@ -74,7 +74,7 @@ func TestAdminMailingRoutes(t *testing.T) {
 		{http.MethodPost, "/preview", `{"kind":"terms","subject":"s","body":"b"}`, `{"subject":"s","text":"b","html":"\u003cp\u003eh\u003c/p\u003e"}`},
 		{http.MethodPost, "/test", `{"kind":"terms","subject":"s","body":"b","to":"me@example.org"}`, `{"id":"` + id + `","sentTo":"ada@example.com","recipients":3}`},
 		{http.MethodPut, "/rate", `{"perMinute":30}`, `{}`},
-		{http.MethodPost, "/" + id + "/send", "", `{"id":"` + id + `","kind":"terms","subject":"s","startedAt":"2026-01-02T03:04:05Z","recipients":3,"sent":0,"open":3,"failed":0,"unsure":0}`},
+		{http.MethodPost, "/" + id + "/send", "", `{"id":"` + id + `","kind":"terms","subject":"s","startedAt":"2026-01-02T03:04:05Z","recipients":3,"sent":0,"open":3,"sending":0,"failed":0,"unsure":0}`},
 		{http.MethodPost, "/" + id + "/stop", "", `{}`},
 	}
 
@@ -118,8 +118,8 @@ func TestAdminMailingRoutes(t *testing.T) {
 	}
 
 	list := `{"setUp":true,"testAddress":"ada@example.com","recipients":3,"perMinute":10,"mailings":[` +
-		`{"id":"` + id + `","kind":"terms","subject":"s","startedAt":"2026-01-02T03:04:05Z","stoppedAt":"2026-01-02T03:04:05Z","recipients":3,"sent":1,"open":1,"failed":1,"unsure":0},` +
-		`{"id":"` + monoflake.ID(43).String() + `","kind":"change","subject":"t","startedAt":"2026-01-02T03:04:05Z","recipients":0,"sent":0,"open":0,"failed":0,"unsure":2}]}`
+		`{"id":"` + id + `","kind":"terms","subject":"s","startedAt":"2026-01-02T03:04:05Z","stoppedAt":"2026-01-02T03:04:05Z","recipients":3,"sent":1,"open":1,"sending":4,"failed":1,"unsure":0},` +
+		`{"id":"` + monoflake.ID(43).String() + `","kind":"change","subject":"t","startedAt":"2026-01-02T03:04:05Z","recipients":0,"sent":0,"open":0,"sending":0,"failed":0,"unsure":2}]}`
 	if code, body := call(http.MethodGet, "", ""); code != http.StatusOK || body != list {
 		t.Errorf("list: %d %s", code, body)
 	}
