@@ -515,9 +515,10 @@ func New(cfg Config) (*App, error) {
 		return nil, fmt.Errorf("memq: %w", err)
 	}
 	// Every email goes through it, so the admin pages can say when none does.
+	mailSetUp := cfg.SMTP.Enabled && cfg.SMTP.Host != ""
 	mailCtrl := maildelivery.New(maildelivery.Params{
 		SMTP:     smtp.New(cfg.SMTP),
-		SetUp:    cfg.SMTP.Enabled && cfg.SMTP.Host != "",
+		SetUp:    mailSetUp,
 		Failures: mailfailuresrepo.New(db),
 		Admins:   appadminsrepo.New(db),
 	})
@@ -893,6 +894,7 @@ func New(cfg Config) (*App, error) {
 		Mail:       mailCtrl,
 		Repository: mailingsrepo.New(db, kept.Store),
 		NextID:     ids.NextID,
+		SetUp:      mailSetUp,
 	})
 
 	sendsNothing := access.SentNothing(access.IsKeptOut(signInAddOn, authn, crudCtrl, access.SendWait), closed)
@@ -903,7 +905,7 @@ func New(cfg Config) (*App, error) {
 		SMTP:       mailCtrl,
 		BaseURL:    cfg.App.BaseURL,
 
-		SMTPEnabled: cfg.SMTP.Enabled && cfg.SMTP.Host != "",
+		SMTPEnabled: mailSetUp,
 		KeptOut:     sendsNothing,
 	})
 	if err != nil {

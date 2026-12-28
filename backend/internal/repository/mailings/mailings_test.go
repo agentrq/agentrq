@@ -417,3 +417,23 @@ func TestAFailingDatabaseIsAnError(t *testing.T) {
 		}
 	}
 }
+
+// One put back comes after those never tried, so it holds none of them up.
+func TestAClaimTakesTheUntriedFirst(t *testing.T) {
+	forEachDB(t, []int64{100, 101}, func(t *testing.T, db *gorm.DB, r Repository) {
+		started(t, r, 1)
+		first, err := r.Claim(bg)
+		if err != nil || first == nil || first.UserID != 100 {
+			t.Fatalf("%+v, %v", first, err)
+		}
+		if err := r.Finish(bg, *first, model.DeliveryOpen, 0, true); err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []int64{101, 100} {
+			c, err := r.Claim(bg)
+			if err != nil || c == nil || c.UserID != want {
+				t.Fatalf("claimed %+v, %v, want account %d", c, err, want)
+			}
+		}
+	})
+}

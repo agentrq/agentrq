@@ -81,19 +81,22 @@ type Params struct {
 	Mail       Mail
 	Repository mailings.Repository
 	NextID     func() int64
+	// SetUp is whether this instance has a mail server to send through.
+	SetUp bool
 }
 
 type controller struct {
 	mail   Mail
 	repo   mailings.Repository
 	nextID func() int64
+	setUp  bool
 	// wake ends the wait for something to send.
 	wake chan struct{}
 }
 
 // New returns the controller.
 func New(p Params) Controller {
-	return &controller{mail: p.Mail, repo: p.Repository, nextID: p.NextID, wake: make(chan struct{}, 1)}
+	return &controller{mail: p.Mail, repo: p.Repository, nextID: p.NextID, setUp: p.SetUp, wake: make(chan struct{}, 1)}
 }
 
 // checked is rq with its subject trimmed and its lines ended alike, refused
@@ -265,6 +268,10 @@ func (c *controller) Run(ctx context.Context) <-chan struct{} {
 func (c *controller) step(ctx context.Context) (wait time.Duration) {
 	wait = _idle
 	defer recovery.Log("[mailing] sending")
+	// An instance that cannot send leaves the rows and the pace to the others.
+	if !c.setUp {
+		return wait
+	}
 	if due, err := c.repo.Due(ctx); err != nil || !due {
 		logFailed(err, "look for what is due")
 		return wait
@@ -336,16 +343,24 @@ func (c *controller) send(ctx context.Context, claim entity.MailingClaim) {
 	}
 	// The sender took the addresses out.
 	zlog.Warn().Err(err).Int64("mailingID", claim.MailingID).Int64("userID", claim.UserID).Msg("[mailing] failed to send an email")
-	switch smtp.OutcomeOf(err) {
-	case smtp.NoServer:
-		finish(entity.EmailOpen, _faultDelay, false)
-		logFailed(c.repo.Pause(ctx, _faultPause), "pause")
-	case smtp.Later:
+	later := func() {
 		if claim.Tries < len(_laterDelays) {
 			finish(entity.EmailOpen, _laterDelays[claim.Tries], true)
 			return
 		}
 		finish(entity.EmailFailed, 0, true)
+	}
+	switch smtp.OutcomeOf(err) {
+	case smtp.NoServer:
+		finish(entity.EmailOpen, _faultDelay, false)
+		logFailed(c.repo.Pause(ctx, _faultPause), "pause")
+	case smtp.Dropped:
+		// Counted, or one address that hangs the server is tried for ever;
+		// paused, or a server that fails them all spends their tries fast.
+		later()
+		logFailed(c.repo.Pause(ctx, _faultPause), "pause")
+	case smtp.Later:
+		later()
 	case smtp.Refused:
 		finish(entity.EmailFailed, 0, false)
 	default:

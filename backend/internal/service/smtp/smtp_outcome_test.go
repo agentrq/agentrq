@@ -56,6 +56,10 @@ func TestSend_TextAndHTML(t *testing.T) {
 	}
 }
 
+func refuse(verb, reply string) func(s *fakeServer) {
+	return func(s *fakeServer) { s.failOn, s.failCode = verb, reply }
+}
+
 func TestOutcomeOf(t *testing.T) {
 	for name, tc := range map[string]struct {
 		setup func(s *fakeServer)
@@ -70,7 +74,19 @@ func TestOutcomeOf(t *testing.T) {
 		"data refused":         {func(s *fakeServer) { s.failOn, s.failCode = "DATA", "554" }, Refused},
 		"message refused":      {func(s *fakeServer) { s.failOn, s.failCode = ".", "554" }, Refused},
 		"message for later":    {func(s *fakeServer) { s.failOn, s.failCode = ".", "452" }, Later},
-		"gone before the body": {func(s *fakeServer) { s.hangUp = "DATA" }, NoServer},
+		"gone before the body": {func(s *fakeServer) { s.hangUp = "DATA" }, Dropped},
+		// What a mail server says of the sender, not of who it is for.
+		"relaying refused":    {refuse("RCPT", "554 5.7.1 Relay access denied:"), NoServer},
+		"a quota by code":     {refuse(".", "454 Throttling failure: Daily message quota exceeded."), NoServer},
+		"a quota by status":   {refuse(".", "550 5.4.5 Daily user sending limit exceeded."), NoServer},
+		"a quota in words":    {refuse(".", "554 5.2.0 STOREDRV.Submission.Exception:SubmissionQuotaExceededException"), NoServer},
+		"a rate limit":        {refuse("RCPT", "450 Rate limit exceeded, slow down:"), NoServer},
+		"closing for now":     {refuse("RCPT", "421 try again later:"), NoServer},
+		"the system is full":  {refuse(".", "452 4.3.1 Insufficient system storage:"), NoServer},
+		"a full mailbox":      {refuse("RCPT", "552 5.2.2 Mailbox over quota:"), Refused},
+		"an unknown address":  {refuse("RCPT", "550 5.1.1 No such user:"), Refused},
+		"a busy mailbox":      {refuse("RCPT", "450 4.2.1 Mailbox busy:"), Later},
+		"no status, no words": {refuse("RCPT", "550 no thanks:"), Refused},
 	} {
 		srv := newFakeServer(t, listenPlain(t))
 		tc.setup(srv)

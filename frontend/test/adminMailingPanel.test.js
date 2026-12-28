@@ -276,4 +276,15 @@ describe('the email to all accounts', () => {
     await settle()
     expect(q.find('mailing-waiting')).not.toBeNull()
   })
+
+  it('shows what the server started even where the answer to it failed', async () => {
+    serve({ [LIST]: [[page(), 200], [page({ mailings: [running] }), 200]], [PREVIEW]: [[shown, 200]], [TEST]: [[tested, 200]], [SEND]: [[null, 504]] })
+    const p = await mount()
+    await p.write()
+    await p.click('mailing-test')
+    await p.click('mailing-ask')
+    await p.click('mailing-send')
+    expect(p.find('mailing-error')).not.toBeNull()
+    expect(p.find('mailing-stop')).not.toBeNull()
+  })
 })

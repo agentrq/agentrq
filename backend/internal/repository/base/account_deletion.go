@@ -67,8 +67,9 @@ type AccountCheck = func(tx Tx) error
 type Tx = *gorm.DB
 
 // keptWhenEmptied are the userIDTables an emptied account keeps: what its
-// person set, and when they last exported, so emptying resets no limit.
-var keptWhenEmptied = []any{&model.AccountSetting{}, &model.AccountExport{}}
+// person set, when they last exported, so emptying resets no limit, and the
+// service emails to them: the account stays, and is still to be told.
+var keptWhenEmptied = []any{&model.AccountSetting{}, &model.AccountExport{}, &model.MailingDelivery{}}
 
 // liveSessions are the statuses of a session whose process may still run.
 var liveSessions = []string{"starting", "running", "away"}

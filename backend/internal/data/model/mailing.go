@@ -38,12 +38,13 @@ const (
 // that is read from the account as the email goes out.
 type MailingDelivery struct {
 	MailingID int64  `gorm:"primaryKey;autoIncrement:false;index:idx_app_mailing_deliveries_state,priority:2"`
-	UserID    int64  `gorm:"primaryKey;autoIncrement:false;index:idx_app_mailing_deliveries_user"`
+	UserID    int64  `gorm:"primaryKey;autoIncrement:false;index:idx_app_mailing_deliveries_user;index:idx_app_mailing_deliveries_state,priority:4"`
 	State     string `gorm:"type:varchar(8);not null;index:idx_app_mailing_deliveries_state,priority:1"`
 	// Tries counts the times it was refused for a while.
 	Tries int `gorm:"not null"`
 	// NotBefore and ClaimedAt are the database's time, in microseconds.
-	NotBefore int64 `gorm:"not null"`
+	// The state index ends in the order claims are made in.
+	NotBefore int64 `gorm:"not null;index:idx_app_mailing_deliveries_state,priority:3"`
 	ClaimedAt int64 `gorm:"not null"`
 }
 

@@ -269,13 +269,35 @@ func (r *repository) SetPerMinute(ctx context.Context, n int) error {
 	return db.Model(&model.MailingPace{}).Where("id = ?", _pace).UpdateColumn("per_minute", n).Error
 }
 
-// due is the open rows of running mailings whose time has come. Naming the
-// running ones keeps a stopped one's unsent rows out of the index's way.
-func due(db *gorm.DB, at int64) *gorm.DB {
-	running := db.Session(&gorm.Session{NewDB: true}).Model(&model.Mailing{}).Select("id").
-		Where("started_at IS NOT NULL AND stopped_at IS NULL")
+// running is the mailings started and not stopped.
+func running(db *gorm.DB) *gorm.DB {
+	return db.Session(&gorm.Session{NewDB: true}).Model(&model.Mailing{}).Where("started_at IS NOT NULL AND stopped_at IS NULL")
+}
+
+// due is the open rows of mailing id whose time has come.
+func due(db *gorm.DB, id, at int64) *gorm.DB {
 	return db.Model(&model.MailingDelivery{}).
-		Where("state = ? AND mailing_id IN (?) AND not_before <= ?", model.DeliveryOpen, running, at)
+		Where("state = ? AND mailing_id = ? AND not_before <= ?", model.DeliveryOpen, id, at)
+}
+
+// next is the row to claim next, nil when none is due: the oldest running
+// mailing's, those never tried first. Each mailing is asked alone, so the index
+// answers however many rows the others hold.
+func next(db *gorm.DB, at int64) (*model.MailingDelivery, error) {
+	var ids []int64
+	if err := running(db).Order("id").Pluck("id", &ids).Error; err != nil {
+		return nil, err
+	}
+	for _, id := range ids {
+		var rows []model.MailingDelivery
+		if err := due(db, id, at).Order("not_before, user_id").Limit(1).Find(&rows).Error; err != nil {
+			return nil, err
+		}
+		if len(rows) > 0 {
+			return &rows[0], nil
+		}
+	}
+	return nil, nil
 }
 
 func (r *repository) Due(ctx context.Context) (bool, error) {
@@ -284,9 +306,8 @@ func (r *repository) Due(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	var ids []int64
-	err = due(db, at).Limit(1).Pluck("user_id", &ids).Error
-	return len(ids) > 0, err
+	row, err := next(db, at)
+	return row != nil, err
 }
 
 func (r *repository) TakeSlot(ctx context.Context) (bool, time.Duration, error) {
@@ -332,12 +353,13 @@ func (r *repository) Claim(ctx context.Context) (*model.MailingClaim, error) {
 		if err != nil {
 			return nil, err
 		}
-		var rows []model.MailingDelivery
-		if err := due(db, at).Order("mailing_id, user_id").Limit(1).Find(&rows).Error; err != nil || len(rows) == 0 {
+		row, err := next(db, at)
+		if err != nil || row == nil {
 			return nil, err
 		}
-		row := rows[0]
-		claimed := due(db, at).Where("mailing_id = ? AND user_id = ?", row.MailingID, row.UserID).
+		// Only a row still open, of a mailing still running, is taken.
+		claimed := due(db, row.MailingID, at).
+			Where("user_id = ? AND mailing_id IN (?)", row.UserID, running(db).Select("id")).
 			UpdateColumns(map[string]any{"state": model.DeliverySending, "claimed_at": at})
 		if claimed.Error != nil {
 			return nil, claimed.Error

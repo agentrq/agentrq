@@ -142,7 +142,7 @@ func (w *world) server(setUp bool) *controller {
 		Admins:   appadmins.New(conn{w.db}),
 	})
 	repo := mailings.New(conn{w.db}, func() addon.Accounts { return addontest.Accounts{} })
-	return New(Params{Mail: sender, Repository: repo, NextID: func() int64 { return w.ids.Add(1) }}).(*controller)
+	return New(Params{Mail: sender, Repository: repo, NextID: func() int64 { return w.ids.Add(1) }, SetUp: setUp}).(*controller)
 }
 
 var text = entity.MailingText{Kind: entity.MailingTerms, Subject: "New terms", Body: "They start in January.\n\nRead https://example.com/terms."}
@@ -485,6 +485,31 @@ func TestWhatIsRefused(t *testing.T) {
 	})
 }
 
+// An address ends where the sentence around it goes on.
+func TestRenderEndsALinkAtItsSentence(t *testing.T) {
+	for written, want := range map[string]string{
+		"[https://example.com/a]":            "https://example.com/a",
+		"{https://example.com/a}.":           "https://example.com/a",
+		"https://example.com/a。次":            "https://example.com/a",
+		"（https://example.com/a）、":           "https://example.com/a",
+		"“https://example.com/a”":            "https://example.com/a",
+		"https://example.com/a…":             "https://example.com/a",
+		"https://example.com/a?x[0]=1":       "https://example.com/a?x[0]=1",
+		"https://example.com/a?x={y} then":   "https://example.com/a?x={y}",
+		"https://example.com/Grüße, and on.": "https://example.com/Grüße",
+	} {
+		var got []string
+		for _, p := range parts(written) {
+			if p.Href != "" {
+				got = append(got, p.Href)
+			}
+		}
+		if !slices.Equal(got, []string{want}) {
+			t.Errorf("%q links %q, want %q", written, got, want)
+		}
+	}
+}
+
 func TestRender(t *testing.T) {
 	plain, html := render("A <subject>", "One <b>line</b>\nsee (https://en.example.org/a_(b)) and https://example.com/?x=1&y=2.\n\n\n\nBye: http://example.com/bye!")
 	if !strings.HasPrefix(plain, "One <b>line</b>\nsee (https://") || !strings.HasSuffix(plain, "-- \n"+_footer+"\n") {
@@ -506,4 +531,26 @@ func TestRender(t *testing.T) {
 	if n := strings.Count(html, "<p "); n != 3 {
 		t.Errorf("%d paragraphs", n)
 	}
+}
+
+// An instance with no mail server set up, as one not yet restarted, leaves the
+// rows and the pace to those that have one.
+func TestAnInstanceWithoutEmailTakesNothing(t *testing.T) {
+	forEachWorld(t, 2, func(t *testing.T, w *world) {
+		c := w.server(true)
+		w.started(c)
+		w.now()
+		w.server(false).step(bg)
+		var pace model.MailingPace
+		var sending int64
+		if err := errors.Join(w.db.Limit(1).Find(&pace, "id = ?", 1).Error,
+			w.db.Model(&model.MailingDelivery{}).Where("state <> ? OR not_before > 0", model.DeliveryOpen).Count(&sending).Error); err != nil {
+			t.Fatal(err)
+		}
+		if pace.NextAt != 0 || sending != 0 {
+			t.Errorf("it took a slot (%d) or %d rows", pace.NextAt, sending)
+		}
+		w.sendAll(c)
+		w.is(c, 2, 0, 0, 0)
+	})
 }

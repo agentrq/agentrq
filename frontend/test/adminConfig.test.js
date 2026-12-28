@@ -48,7 +48,7 @@ function serve(replies) {
     // The SMTP tab's delivery status has tests of its own.
     if (url === '/admin/v1/email' && !replies[`GET ${url}`]) return Promise.resolve(new Response(JSON.stringify({ setUp: false }), { status: 200 }))
     // As do the emails to all accounts.
-    if (url === '/admin/v1/email/mailings') return Promise.resolve(new Response(JSON.stringify({ setUp: false, mailings: [] }), { status: 200 }))
+    if (url === '/admin/v1/email/mailings' && !replies[`GET ${url}`]) return Promise.resolve(new Response(JSON.stringify({ setUp: false, mailings: [] }), { status: 200 }))
     seen.push({ url, init })
     const key = `${init.method || 'GET'} ${url}`
     const [body, status] = replies[key]?.shift() ?? [{ error: { message: 'not found' } }, 404]
@@ -1066,6 +1066,14 @@ describe('AdminConfigView', () => {
 
   it('goes there too when reading how email stands finds it ended', async () => {
     serve({ [`GET ${CONFIGS}`]: [[{ configurations: blocks() }, 200]], 'GET /admin/v1/email': [[{ error: 'admin session required' }, 401]] })
+    const el = await mount()
+    await openTab(el, 'smtp')
+    await settle()
+    expect(replace).toHaveBeenCalledWith('/admin/login')
+  })
+
+  it('goes there too when reading the emails to all accounts finds it ended', async () => {
+    serve({ [`GET ${CONFIGS}`]: [[{ configurations: blocks() }, 200]], 'GET /admin/v1/email/mailings': [[{ error: 'admin session required' }, 401]] })
     const el = await mount()
     await openTab(el, 'smtp')
     await settle()

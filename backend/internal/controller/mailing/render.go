@@ -20,7 +20,7 @@ var mailingHTML string
 var htmlTemplate = template.Must(template.New("mailing").Parse(mailingHTML))
 
 // links is a web address as written in a text.
-var links = regexp.MustCompile(`https?://[^\s<>"]+`)
+var links = regexp.MustCompile(`https?://[^\s<>"“”‘’«»…。、，．！？；：（）【】「」『』]+`)
 
 // part is a run of a line: text, or a link to Href.
 type part struct{ Text, Href string }
@@ -57,8 +57,12 @@ func parts(line string) []part {
 		link := line[m[0]:m[1]]
 		for {
 			trimmed := strings.TrimRight(link, ".,;:!?'")
-			if strings.HasSuffix(trimmed, ")") && strings.Count(trimmed, ")") > strings.Count(trimmed, "(") {
-				trimmed = strings.TrimSuffix(trimmed, ")")
+			// A closing bracket with no opening one is the sentence's.
+			for _, pair := range []string{"()", "[]", "{}"} {
+				open, shut := pair[:1], pair[1:]
+				if strings.HasSuffix(trimmed, shut) && strings.Count(trimmed, shut) > strings.Count(trimmed, open) {
+					trimmed = strings.TrimSuffix(trimmed, shut)
+				}
 			}
 			if trimmed == link {
 				break

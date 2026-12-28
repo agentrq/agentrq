@@ -225,8 +225,8 @@ async function test() {
 async function send() {
   const answer = await ask(() => sendAdminMailing(tested.value.id))
   confirming.value = false
-  if (!answer) return
-  props.draft.kind = props.draft.subject = props.draft.body = ''
+  if (answer) props.draft.kind = props.draft.subject = props.draft.body = ''
+  // A failed call may have started it all the same: only the list says.
   await refresh()
 }
 
