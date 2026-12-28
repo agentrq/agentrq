@@ -41,6 +41,9 @@ func checkAddOnAuthn(a addon.AddOn, authn *addon.Authn) error {
 		return fmt.Errorf("add-on %s: SignsIn and Parts.Authn go together", a.Name)
 	case authn != nil && (authn.Routes == nil || authn.Authenticate == nil || authn.LoginPage == nil):
 		return fmt.Errorf("add-on %s: Authn needs Routes, Authenticate and LoginPage", a.Name)
+	// Without it, agents would keep every right beside the people let in.
+	case authn != nil && authn.WorksOn != nil && authn.Shared == nil:
+		return fmt.Errorf("add-on %s: Authn.WorksOn needs Authn.Shared", a.Name)
 	}
 	return nil
 }
@@ -71,6 +74,14 @@ func addOnAuthn(c config.Service, built []builtAddOn, moved bool) (authn *addon.
 		}
 	}
 	return nil, false
+}
+
+// sharedAccounts is what a says of who else can work on an account; nil, nobody.
+func sharedAccounts(a *addon.Authn) func(ctx context.Context, accountID int64) (bool, error) {
+	if a == nil {
+		return nil
+	}
+	return a.Shared
 }
 
 // signIn is Host.SignIn. All but Authenticate is the REST handler's, which is

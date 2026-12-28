@@ -40,7 +40,7 @@ func AddOnActions(t addon.Tool, count func(ctx context.Context, req *mcp.CallToo
 			}
 			return textResult("%s", text), nil, nil
 		})
-		out[i].Details, out[i].Example, out[i].Reads = a.Details, a.Example, a.Reads
+		out[i].Details, out[i].Example, out[i].Reads, out[i].OwnAccountOnly = a.Details, a.Example, a.Reads, a.OwnAccountOnly
 	}
 	return out
 }

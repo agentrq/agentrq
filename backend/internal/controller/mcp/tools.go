@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
 	"github.com/agentrq/agentrq/backend/internal/service/skill"
 )
@@ -190,8 +191,15 @@ func (ps *WorkspaceServer) runTool(ctx context.Context, req *mcp.CallToolRequest
 	if !IsAction(actions, action) {
 		ps.emitTelemetry(ctx, ActionMCPToolCall, tool, clientIdentityFromRequest(req))
 	}
-	return RunAction(ctx, req, tool, actions, action, payload)
+	return RunAction(ctx, req, ps.own, tool, actions, action, payload)
 }
+
+// SetAgentRights gives the server who says what its agents may do. It is
+// called before the server is served.
+func (ps *WorkspaceServer) SetAgentRights(r *auth.AgentRights) { ps.rights = r }
+
+// own is nil when the agent calling has the rights of the account's own person.
+func (ps *WorkspaceServer) own(ctx context.Context) error { return ps.rights.Own(ctx, ps.ownerID()) }
 
 func (ps *WorkspaceServer) handleMemory(ctx context.Context, req *mcp.CallToolRequest, p MemoryParams) (*mcp.CallToolResult, any, error) {
 	return ps.runTool(ctx, req, "memory", ps.memoryActions(), p.Action, p.Payload)

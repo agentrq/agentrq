@@ -47,6 +47,12 @@ type ToolAction struct {
 	// Reads is true for an action that changes nothing, the only kind a
 	// read-only connection may run.
 	Reads bool
+	// OwnAccountOnly is true for an action an agent may run only where its
+	// token has the rights of the account's own person: not one made for a
+	// member, and nobody else able to work in the account. The server refuses
+	// the others before the action runs, as a route refuses a person while
+	// Host.PersonID is not Host.AccountID.
+	OwnAccountOnly bool
 
 	payload reflect.Type
 	run     func(ctx context.Context, call ToolCall, payload any) (string, error)
@@ -75,9 +81,8 @@ type ToolCall struct {
 	// UserID is the account the server serves.
 	UserID int64
 	// MemberID is who the calling agent's token was made for, when that is
-	// not the account itself; 0 then. Refuse such an agent whatever would
-	// outlive the membership, as a route does while Host.PersonID is not
-	// Host.AccountID.
+	// not the account itself; 0 then. It does not say what the agent may do:
+	// an action a member may not run says OwnAccountOnly.
 	MemberID int64
 	// WorkspaceID is the server's workspace; the supervisor's own, or 0
 	// when the account has none, for a supervisor tool.

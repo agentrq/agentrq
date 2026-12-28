@@ -34,6 +34,9 @@ type ToolAction struct {
 	// Reads is true for an action that changes nothing, the only kind a
 	// read-only connection may run.
 	Reads bool
+	// OwnAccountOnly is true for an action only the account's own person may
+	// run through an agent; RunAction asks.
+	OwnAccountOnly bool
 	// payload is the type the payload decodes into, nil when it takes none.
 	payload reflect.Type
 	// alias is the one other name the payload takes for a field; see WithAlias.
@@ -208,7 +211,9 @@ func ToolsHelp(tools []ActionTool, topic string) *mcp.CallToolResult {
 }
 
 // RunAction runs one call of the action tool tool: help, or one of actions.
-func RunAction(ctx context.Context, req *mcp.CallToolRequest, tool string, actions []ToolAction, action string, payload map[string]any) (*mcp.CallToolResult, any, error) {
+// own is nil when the caller may run what only the account's own person may,
+// and is asked for those actions alone.
+func RunAction(ctx context.Context, req *mcp.CallToolRequest, own func(context.Context) error, tool string, actions []ToolAction, action string, payload map[string]any) (*mcp.CallToolResult, any, error) {
 	if action == "help" {
 		var p struct {
 			Topic string `json:"topic,omitempty"`
@@ -223,6 +228,11 @@ func RunAction(ctx context.Context, req *mcp.CallToolRequest, tool string, actio
 		if a.Name == action {
 			if !a.Reads && IsReadOnly(ctx) {
 				return toolError("%s.%s changes something, and this connection is read-only: connect again and choose Read and write to run it", tool, action), nil, nil
+			}
+			if a.OwnAccountOnly {
+				if err := own(ctx); err != nil {
+					return toolError("%s.%s: %v", tool, action, err), nil, nil
+				}
 			}
 			return a.run(ctx, req, a, payload)
 		}

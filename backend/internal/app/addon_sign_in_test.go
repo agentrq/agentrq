@@ -52,6 +52,13 @@ func TestCheckAddOnAuthn(t *testing.T) {
 		"no routes":       {true, without(func(a *addon.Authn) { a.Routes = nil }), "Authn needs"},
 		"no authenticate": {true, without(func(a *addon.Authn) { a.Authenticate = nil }), "Authn needs"},
 		"no login page":   {true, without(func(a *addon.Authn) { a.LoginPage = nil }), "Authn needs"},
+		"others let in, and said": {true, without(func(a *addon.Authn) {
+			a.WorksOn = func(context.Context, int64, int64) (bool, error) { return true, nil }
+			a.Shared = func(context.Context, int64) (bool, error) { return true, nil }
+		}), ""},
+		"others let in, unsaid": {true, without(func(a *addon.Authn) {
+			a.WorksOn = func(context.Context, int64, int64) (bool, error) { return true, nil }
+		}), "Authn.WorksOn needs Authn.Shared"},
 	} {
 		withAddOns(t, addon.AddOn{Name: "sso", Block: "sso", SignsIn: tc.signsIn, Build: func(addon.Host) (addon.Parts, error) {
 			return addon.Parts{Authn: tc.authn}, nil
