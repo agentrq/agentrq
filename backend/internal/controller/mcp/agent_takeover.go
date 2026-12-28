@@ -48,6 +48,7 @@ type cardMetadata struct {
 	TurnStartedAt string         `json:"turnStartedAt"`
 	Held          bool           `json:"heldForAgent"`
 	Expired       bool           `json:"expired"`
+	AskedAgain    bool           `json:"askedAgain"`
 	Native        bool           `json:"nativeAgent"`
 	Schema        map[string]any `json:"requestedSchema"`
 	TaskClosed    string         `json:"taskClosed"`

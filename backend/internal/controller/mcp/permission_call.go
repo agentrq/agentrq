@@ -581,7 +581,7 @@ func (ps *WorkspaceServer) askCall(ctx context.Context, call *permissionCall, cl
 	}
 	if posted {
 		// The agent went on to something new. A native one's cards close with its turn.
-		ps.closeLeftCards(ctx, taskID, func(_ entity.Message, c cardMetadata) bool { return !nativeRequest(c.RequestID) })
+		ps.closeLeftCards(ctx, taskID, func(_ entity.Message, c cardMetadata) bool { return !nativeRequest(c.RequestID) }, nil)
 	}
 	return true, nil
 }
@@ -671,10 +671,16 @@ func (ps *WorkspaceServer) giveKept(ctx context.Context, call *permissionCall) e
 }
 
 // unsavedStill gives a call's answer again, unless it has another by now, and
-// reports whether that could not be saved either.
+// reports whether that could not be saved either. A server closed or let go
+// gives nothing: an allow would reach the agent after the interruption.
 func (ps *WorkspaceServer) unsavedStill(call *permissionCall, answer entity.PermissionVerdict) bool {
 	call.lock(nil)
 	defer call.unlock()
+	select {
+	case <-ps.done:
+		return false
+	default:
+	}
 	if call.end != callOpen || call.answer != answer {
 		return false
 	}
@@ -1159,6 +1165,7 @@ func (ps *WorkspaceServer) streamOpened(stream context.Context, sessID string) {
 	ctx := context.WithoutCancel(stream)
 	ps.streamedSince(sessID)
 	ps.tellUnheard(ctx, sessID)
+	ps.tellLeft(ctx)
 	var waiting []*permissionCall
 	for _, call := range ps.callsWhere(func(c *permissionCall) bool { return c.session == sessID }) {
 		// An answer under way may have missed the stream. Not waited for once the
@@ -1301,9 +1308,12 @@ func (ps *WorkspaceServer) notHeld(ctx context.Context, v entity.PermissionVerdi
 
 // closeAnsweredCard closes the card a refused answer was for: nobody waits on
 // it, and left pending it would ask the person for good. Only in cluster mode,
-// where every answer reaches the server that holds the request.
-func (ps *WorkspaceServer) closeAnsweredCard(ctx context.Context, v entity.PermissionVerdict) {
-	ps.closeLeftCards(ctx, v.TaskID, func(m entity.Message, c cardMetadata) bool {
+// where every answer reaches the server that holds the request, so an MCP agent
+// may still wait: it is sent a no, after an allow with the word to ask again.
+// told reports that it was, now or by an earlier word; waits, that the card is
+// left pending as no agent took it.
+func (ps *WorkspaceServer) closeAnsweredCard(ctx context.Context, v entity.PermissionVerdict) (told, waits bool) {
+	closed := ps.closeLeftCards(ctx, v.TaskID, func(m entity.Message, c cardMetadata) bool {
 		if v.CardID != 0 && m.ID != v.CardID || v.CardID == 0 && c.RequestID != v.RequestID {
 			return false
 		}
@@ -1312,37 +1322,95 @@ func (ps *WorkspaceServer) closeAnsweredCard(ctx context.Context, v entity.Permi
 		}
 		moves, err := ps.readTurnMoves(ctx, v.TaskID)
 		return err == nil && !moves // else whoever takes the turn over may wait on it
+	}, func(own *permissionCall, c cardMetadata) bool {
+		// Nothing to say to a native agent, nor under an id that another
+		// request now waits under.
+		if nativeRequest(c.RequestID) || len(ps.callsWhere(func(o *permissionCall) bool { return o != own && o.p.RequestID == c.RequestID })) > 0 {
+			return true
+		}
+		t, err := ps.taskRow(ctx, v.TaskID)
+		if errors.Is(err, entity.ErrNotFound) || err == nil && (t.Status != "ongoing" || t.Assignee != "agent") {
+			return true
+		}
+		word := ""
+		if permits(v.Behavior) {
+			word = lostWord
+		}
+		told = err == nil && ps.tellAgent(ctx, t, c.RequestID, word)
+		waits = !told
+		return told
 	})
+	if told && permits(v.Behavior) {
+		ps.markAskedAgain(ctx, v)
+	}
+	if !told && !waits && len(closed) == 0 {
+		told = ps.toldToAskAgain(ctx, v)
+	}
+	return told, waits
+}
+
+// markAskedAgain has the card an answer was for say that its agent was told.
+func (ps *WorkspaceServer) markAskedAgain(ctx context.Context, v entity.PermissionVerdict) {
+	if m, ok := ps.answeredCard(ctx, v); ok {
+		_ = ps.patchMessage(ctx, v.TaskID, m.ID, map[string]any{messageMetadataAskedAgain: true})
+	}
+}
+
+// toldToAskAgain reports whether the card an answer was for says that its
+// agent was told to ask again.
+func (ps *WorkspaceServer) toldToAskAgain(ctx context.Context, v entity.PermissionVerdict) bool {
+	m, ok := ps.answeredCard(ctx, v)
+	return ok && cardOf(m).AskedAgain
+}
+
+// answeredCard is the newest card an answer may be for.
+func (ps *WorkspaceServer) answeredCard(ctx context.Context, v entity.PermissionVerdict) (entity.Message, bool) {
+	if v.TaskID == 0 {
+		return entity.Message{}, false
+	}
+	t, err := ps.getTask(ctx, v.TaskID)
+	if err != nil {
+		return entity.Message{}, false
+	}
+	for _, m := range slices.Backward(oldestFirst(t)) {
+		if c := cardOf(m); c.Type == messageTypePermission && (m.ID == v.CardID || v.CardID == 0 && c.RequestID == v.RequestID) {
+			return m, true
+		}
+	}
+	return entity.Message{}, false
 }
 
 // closeLeftCards closes the pending cards of a task that which picks and no
-// call waits on: a restart forgot their calls.
-func (ps *WorkspaceServer) closeLeftCards(ctx context.Context, taskID int64, which func(entity.Message, cardMetadata) bool) {
+// call waits on, a restart having forgotten their calls, and returns the
+// request ids of those it closed. tell, if any, is asked before each closes:
+// false leaves it pending.
+func (ps *WorkspaceServer) closeLeftCards(ctx context.Context, taskID int64, which func(entity.Message, cardMetadata) bool, tell func(*permissionCall, cardMetadata) bool) (closed []string) {
 	if taskID == 0 || ps.updateMessageMetadata == nil {
-		return
+		return nil
 	}
 	t, err := ps.getTask(ctx, taskID)
 	if err != nil {
 		zlog.Warn().Err(err).Int64("task_id", taskID).Msg("could not read the permission cards left open")
-		return
+		return nil
 	}
 	for _, m := range oldestFirst(t) {
-		if c := cardOf(m); c.Type == messageTypePermission && c.Status == "pending" && which(m, c) {
-			ps.closeLeftCard(ctx, taskID, m.ID)
+		if c := cardOf(m); c.Type == messageTypePermission && c.Status == "pending" && which(m, c) && ps.closeLeftCard(ctx, taskID, m.ID, tell) {
+			closed = append(closed, c.RequestID)
 		}
 	}
+	return closed
 }
 
 // closeLeftCard files the card's call while it closes it, so an agent asking
 // again meanwhile waits, and then asks anew. It never waits for another call:
 // its caller may hold one.
-func (ps *WorkspaceServer) closeLeftCard(ctx context.Context, taskID, cardID int64) {
+func (ps *WorkspaceServer) closeLeftCard(ctx context.Context, taskID, cardID int64, tell func(*permissionCall, cardMetadata) bool) (closed bool) {
 	if ps.cardHeld != nil && ps.cardHeld(cardID) {
-		return // by this server, or by the one a moved task left
+		return false // by this server, or by the one a moved task left
 	}
 	call, c, filed := ps.fileCardCall(ctx, taskID, cardID)
 	if !filed {
-		return
+		return false
 	}
 	defer call.unlock()
 	defer ps.endCall(call, callClosed)
@@ -1351,10 +1419,12 @@ func (ps *WorkspaceServer) closeLeftCard(ctx context.Context, taskID, cardID int
 	again := ps.callsWhere(func(o *permissionCall) bool {
 		return o != call && (o.cardID == cardID || o.cardID == 0 && len(o.busy) > 0 && o.p.RequestID == c.RequestID && c.asksFor(o.p))
 	})
-	if c.Status == "pending" && len(again) == 0 {
-		_ = ps.patchMessage(ctx, taskID, cardID, map[string]any{"status": "cancelled", messageMetadataExpired: true})
-		ps.closeLeftRow(ctx, taskID, cardID, "pending", "cancelled")
+	if c.Status != "pending" || len(again) > 0 || tell != nil && !tell(call, c) {
+		return false
 	}
+	err := ps.patchMessage(ctx, taskID, cardID, map[string]any{"status": "cancelled", messageMetadataExpired: true})
+	ps.closeLeftRow(ctx, taskID, cardID, "pending", "cancelled")
+	return err == nil
 }
 
 // closeLeftRow has the tool call row of a card closed with no call, which

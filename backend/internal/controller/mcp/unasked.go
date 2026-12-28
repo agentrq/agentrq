@@ -59,7 +59,7 @@ func (ps *WorkspaceServer) refuseUnasked(ctx context.Context, call *permissionCa
 		})
 	} else {
 		// With the task unread, the one its session was last on.
-		ps.checkSoon(cmp.Or(taskID, ps.lastTaskOf(session)))
+		ps.checkSoon(cmp.Or(taskID, ps.lastTaskOf(session)), session)
 	}
 	// One that did not reach the agent is held for its stream.
 	_ = ps.giveAnswer(ctx, call)
@@ -114,18 +114,19 @@ func (ps *WorkspaceServer) lastTaskOf(sessID string) int64 {
 	return ps.sessionGuesses[sessID].taskID
 }
 
-// checkSoon marks a task for the poller to tell its agent of a refusal.
-func (ps *WorkspaceServer) checkSoon(taskID int64) {
+// checkSoon marks a task for the poller to tell its agent of a refusal. The
+// session is whose request it was, told should the server be let go first.
+func (ps *WorkspaceServer) checkSoon(taskID int64, session string) {
 	if taskID == 0 {
 		return // the hourly check comes as ever
 	}
 	ps.checksMu.Lock()
 	defer ps.checksMu.Unlock()
 	if ps.checks == nil {
-		ps.checks, ps.checked = map[int64]bool{}, map[int64]time.Time{}
+		ps.checks, ps.checked = map[int64]string{}, map[int64]time.Time{}
 	}
 	if time.Since(ps.checked[taskID]) > refusalEvery {
-		ps.checks[taskID] = true
+		ps.checks[taskID] = session
 	}
 }
 
@@ -139,12 +140,21 @@ func (ps *WorkspaceServer) dropCheck(taskID int64) {
 func (ps *WorkspaceServer) takeCheck(taskID int64) bool {
 	ps.checksMu.Lock()
 	defer ps.checksMu.Unlock()
-	if !ps.checks[taskID] {
+	if _, marked := ps.checks[taskID]; !marked {
 		return false
 	}
 	delete(ps.checks, taskID)
 	ps.checked[taskID] = time.Now()
 	return true
+}
+
+// takeChecks takes every mark.
+func (ps *WorkspaceServer) takeChecks() map[int64]string {
+	ps.checksMu.Lock()
+	defer ps.checksMu.Unlock()
+	taken := ps.checks
+	ps.checks = nil // made anew, with checked, by the next mark
+	return taken
 }
 
 // wantedKey carries, on a message's context, whether it is still to be sent,
