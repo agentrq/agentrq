@@ -47,7 +47,7 @@ func TestEveryRouteIsClosedByDefault(t *testing.T) {
 	ownRoutes := []string{"auth_user:read", "account_settings:read", "account:export", "account:delete", "push_subscription:delete"}
 
 	tokens := auth.NewTokenService(auth.TokenConfig{APISecret: "closed-api-secret", MCPSecret: "closed-mcp-secret"})
-	session, err := tokens.CreateToken(monoflake.ID(42).String(), "a@example.com", "A", "")
+	session, err := tokens.CreateToken(monoflake.ID(42).String(), monoflake.ID(42).String(), "a@example.com", "A", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,6 +148,42 @@ func TestClosedStreamsServesNobodyItCouldNotAsk(t *testing.T) {
 		h.ServeHTTP(w, httptest.NewRequest("GET", "/api/v1/events/stream", nil))
 		if served || w.Code != tc.want {
 			t.Errorf("%s: %d, served %v", name, w.Code, served)
+		}
+	}
+}
+
+// On another account the stream is refused as at its own door: for the account
+// that is no longer theirs, and before a page of another account is told that
+// this one is closed.
+func TestClosedStreamsOnAnotherAccount(t *testing.T) {
+	tokens := auth.NewTokenService(auth.TokenConfig{APISecret: "a", MCPSecret: "m"})
+	person, account := monoflake.ID(5).String(), monoflake.ID(7).String()
+	session, err := tokens.CreateToken(person, account, "a@example.com", "A", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	refusing := auth.NewAddOnAuthenticator(tokens, 0, func(context.Context, string) (auth.Identity, error) {
+		return auth.Identity{PersonID: person}, nil
+	}, func(context.Context, string, string) (bool, error) { return false, nil })
+	for name, tc := range map[string]struct {
+		authn   auth.Authenticator
+		query   string
+		status  int
+		refusal string
+		served  bool
+	}{
+		"not theirs":                {refusing, "?pageAccount=" + account, http.StatusForbidden, "account_not_allowed", false},
+		"a page of another account": {auth.NewAuthenticator(tokens), "", http.StatusOK, "", true},
+		"the account's, and closed": {auth.NewAuthenticator(tokens), "?pageAccount=" + account, http.StatusForbidden, "", false},
+	} {
+		served := false
+		h := ClosedStreams(closedSeven{}, tc.authn, tokens, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { served = true }))
+		r := httptest.NewRequest(http.MethodGet, "/api/v1/events/stream"+tc.query, nil)
+		r.AddCookie(&http.Cookie{Name: "at", Value: session})
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if served != tc.served || w.Code != tc.status || w.Header().Get(auth.RefusalHeader) != tc.refusal {
+			t.Errorf("%s: %d %v, served %v", name, w.Code, w.Header(), served)
 		}
 	}
 }

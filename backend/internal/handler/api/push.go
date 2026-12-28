@@ -43,6 +43,11 @@ func (h *handler) pushSubscribe(pushCtrl pushctrl.Controller) fiber.Handler {
 		}
 
 		rq.UserID = monoflake.IDFromBase62(signedin.PersonID(c)).Int64()
+		// What an account does is sent to its own person's subscriptions alone,
+		// so one made on another account would never be sent anything.
+		if onAnotherAccount(c) {
+			return refuseOtherAccount(c)
+		}
 
 		ctx, cancel := newContext(c)
 		defer cancel()

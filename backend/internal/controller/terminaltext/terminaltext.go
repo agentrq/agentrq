@@ -53,7 +53,7 @@ type Params struct {
 	Repo base.Repository
 	// Allowed asks what opening the terminal is asked; authz.ErrUnavailable
 	// when it cannot be answered. Nil without an add-on that decides.
-	Allowed func(ctx context.Context, userID, workspaceID, machineID int64) error
+	Allowed func(ctx context.Context, personID, accountID, workspaceID, machineID int64) error
 	// KeptOut closes its channel once a person may no longer be here. Optional.
 	KeptOut func(ctx context.Context, userID int64) <-chan struct{}
 	// Every overrides recheckEvery, for tests.
@@ -180,11 +180,11 @@ func (s *Store) Close() {
 	}
 }
 
-// OfWorkspace is what userID may read of a workspace's terminals: the newest
+// OfWorkspace is what personID, working on the account userID, may read of a workspace's terminals: the newest
 // session's waiting question, and the newest last screen; of one machine's
 // terminals alone unless machineID is zero. Only what this server holds: the
 // server with the machine's connection.
-func (s *Store) OfWorkspace(ctx context.Context, userID, workspaceID, machineID int64) entity.TerminalText {
+func (s *Store) OfWorkspace(ctx context.Context, personID, userID, workspaceID, machineID int64) entity.TerminalText {
 	var out entity.TerminalText
 	if s == nil {
 		return out
@@ -200,9 +200,11 @@ func (s *Store) OfWorkspace(ctx context.Context, userID, workspaceID, machineID 
 	s.mu.Unlock()
 
 	for id, h := range mine {
-		live, err := s.may(ctx, id, h)
+		live, err := s.may(ctx, id, h, personID)
 		if err != nil {
-			if !errors.Is(err, authz.ErrUnavailable) {
+			// A no to someone else working on the account is no reason to
+			// forget what the account may still read.
+			if !errors.Is(err, authz.ErrUnavailable) && personID == userID {
 				s.drop(id)
 			}
 			continue
@@ -226,11 +228,11 @@ func (s *Store) session(ctx context.Context, userID, machineID, sessionID int64)
 	return sess.WorkspaceID, sess.Status, true
 }
 
-// may asks whether h's person may still read it: the machine is theirs and on,
+// may asks whether personID may still read it: the machine is theirs and on,
 // and the terminal may be opened. live is that the session still waits. An
 // ended one's row is removed, and its screen is read all the same: whose it was
 // was checked as it arrived. An error that is not authz.ErrUnavailable is a no.
-func (s *Store) may(ctx context.Context, sessionID int64, h held) (live bool, err error) {
+func (s *Store) may(ctx context.Context, sessionID int64, h held, personID int64) (live bool, err error) {
 	m, err := s.p.Repo.GetMachine(ctx, h.machineID, h.userID)
 	if err == nil && !m.Enabled {
 		err = base.ErrNotFound
@@ -239,7 +241,7 @@ func (s *Store) may(ctx context.Context, sessionID int64, h held) (live bool, er
 		return false, unavailable(err)
 	}
 	if s.p.Allowed != nil {
-		if err := s.p.Allowed(ctx, h.userID, h.workspaceID, h.machineID); err != nil {
+		if err := s.p.Allowed(ctx, personID, h.userID, h.workspaceID, h.machineID); err != nil {
 			return false, err
 		}
 	}
@@ -317,7 +319,7 @@ func (s *Store) recheck(ctx context.Context, sessionID int64) {
 	if !ok {
 		return
 	}
-	switch live, err := s.may(ctx, sessionID, was); {
+	switch live, err := s.may(ctx, sessionID, was, was.userID); {
 	case errors.Is(err, authz.ErrUnavailable):
 	case err != nil:
 		s.drop(sessionID)

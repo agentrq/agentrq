@@ -69,7 +69,7 @@ func TestAWorkspaceArchivedOnOneServerIsArchivedOnTheOther(t *testing.T) {
 	agents, people := newTestApp(t, accounts, signIn), newTestApp(t, accounts, signIn)
 	env := newPinEnvOn(t, agents, "claude-code")
 	tokens := auth.NewTokenService(auth.TokenConfig{APISecret: "acp-test-secret", MCPSecret: "acp-test-secret"})
-	token, err := tokens.CreateToken(monoflake.ID(pinUserID).String(), "pins@example.com", "Pins", "")
+	token, err := tokens.CreateToken(monoflake.ID(pinUserID).String(), monoflake.ID(pinUserID).String(), "pins@example.com", "Pins", "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -27,6 +27,10 @@ func (h *handler) registerBrowserRoutes() {
 // this cookie-authenticated POST is how it trades the cookie for one.
 func (h *handler) browserTicket() fiber.Handler {
 	return func(c fiber.Ctx) error {
+		// The extension does not yet tell two accounts apart.
+		if onAnotherAccount(c) {
+			return refuseOtherAccount(c)
+		}
 		ticket, err := h.tokenSvc.CreateBrowserTicket(signedin.PersonID(c), signedin.AccountID(c))
 		if err != nil {
 			e, status := mapper.FromErrorToHTTPResponse(err)

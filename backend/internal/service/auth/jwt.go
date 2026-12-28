@@ -34,8 +34,10 @@ const ErrConnectStateExpired err = "connect state expired"
 type ctxKey uint8
 
 const (
-	CtxKeyMCPClaims    ctxKey = 1
-	ActorHumanAudience        = "actor:human"
+	CtxKeyMCPClaims ctxKey = 1
+	// accountAudience ends the audience of a token that names another account.
+	accountAudience    = ":account"
+	ActorHumanAudience = "actor:human"
 
 	// RefreshHumanAudience marks a browser/desktop refresh token. Deliberately
 	// distinct from the MCP flow's "refresh": that one is an agent credential
@@ -167,9 +169,65 @@ type Claims struct {
 	// CodeChallenge is the PKCE challenge an authorization code was issued
 	// for; the token endpoint redeems the code only with its verifier.
 	CodeChallenge string `json:"cch,omitempty"`
-	// Account is the account a ticket's person works on, when it is not
-	// their own. AccountID reads it.
+	// Account is the account the person of a session or a ticket works on,
+	// when it is not their own. AccountID reads it.
 	Account string `json:"acc,omitempty"`
+	// Devices is a device token's: who works on which account in one browser.
+	Devices []DeviceAccount `json:"devs,omitempty"`
+}
+
+// DeviceAccount is the account a person last chose to work on in a browser.
+type DeviceAccount struct {
+	Person  string `json:"p"`
+	Account string `json:"a"`
+}
+
+// A device token keeps that choice for as long as a browser keeps a cookie.
+const (
+	DeviceAudience = "device"
+	DeviceTokenTTL = 400 * 24 * time.Hour
+)
+
+func (s *tokenService) CreateDeviceToken(accounts []DeviceAccount) (string, error) {
+	claims := Claims{
+		Devices: accounts,
+		RegisteredClaims: jwt.RegisteredClaims{
+			ExpiresAt: jwt.NewNumericDate(time.Now().Add(DeviceTokenTTL)),
+			Audience:  jwt.ClaimStrings{DeviceAudience},
+		},
+		WorkspaceClaims: WorkspaceClaims{Region: s.region.ID},
+	}
+	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(s.apiSecret)
+}
+
+// ValidateDeviceToken accepts only a token minted by CreateDeviceToken. It is
+// no credential: it says which account to renew a session for, once the person
+// is signed in by their own.
+func (s *tokenService) ValidateDeviceToken(tokenStr string) ([]DeviceAccount, error) {
+	claims, err := s.validate(s.apiSecret, tokenStr)
+	if err != nil {
+		return nil, err
+	}
+	if !HasAudience(claims, DeviceAudience) {
+		return nil, errInvalidToken
+	}
+	// Ids from before a server's root moved name it still.
+	if s.current != nil {
+		for i, d := range claims.Devices {
+			claims.Devices[i] = DeviceAccount{s.current(d.Person), s.current(d.Account)}
+		}
+	}
+	return claims.Devices, nil
+}
+
+// audienceFor is the audience of a token of kind aud: its own when it names
+// another account than the person's, so a server that does not know `acc`
+// refuses it instead of serving the person's own account.
+func audienceFor(aud, account string) string {
+	if account == "" {
+		return aud
+	}
+	return aud + accountAudience
 }
 
 // AccountID is the account whose things the ticket's subject works on.
@@ -252,7 +310,9 @@ type MCPSession struct {
 }
 
 type TokenService interface {
-	CreateToken(userID, email, name, picture string) (string, error)
+	CreateDeviceToken(accounts []DeviceAccount) (string, error)
+	ValidateDeviceToken(token string) ([]DeviceAccount, error)
+	CreateToken(personID, accountID, email, name, picture string) (string, error)
 	CreateRefreshToken(userID string) (string, error)
 	ValidateRefreshToken(tokenStr string) (*Claims, error)
 	CreateMCPToken(userID, workspaceID, tokenType string) (string, error)
@@ -314,12 +374,14 @@ func (s *tokenService) readSubject(claims *jwt.RegisteredClaims) {
 	}
 }
 
-func (s *tokenService) CreateToken(userID, email, name, picture string) (string, error) {
+func (s *tokenService) CreateToken(personID, accountID, email, name, picture string) (string, error) {
+	other := otherAccount(personID, accountID)
 	claims := Claims{
+		Account: other,
 		RegisteredClaims: jwt.RegisteredClaims{
-			Subject:   userID,
+			Subject:   personID,
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(24 * time.Hour)),
-			Audience:  jwt.ClaimStrings{ActorHumanAudience},
+			Audience:  jwt.ClaimStrings{audienceFor(ActorHumanAudience, other)},
 		},
 		WorkspaceClaims: WorkspaceClaims{Region: s.region.ID},
 		Email:           email,
@@ -551,12 +613,13 @@ func (s *tokenService) CreateOAuthCodeToken(userID, workspaceID, codeChallenge s
 // what the socket handler has in its hand — it is given a uint64 by the router
 // and never sees the base62 spelling.
 func (s *tokenService) CreateTerminalTicket(personID, accountID, sessionID string) (string, error) {
+	other := otherAccount(personID, accountID)
 	claims := Claims{
-		Account: otherAccount(personID, accountID),
+		Account: other,
 		RegisteredClaims: jwt.RegisteredClaims{
 			Subject:   personID,
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(TerminalTicketTTL)),
-			Audience:  jwt.ClaimStrings{sessionID, TerminalTicketAudience},
+			Audience:  jwt.ClaimStrings{sessionID, audienceFor(TerminalTicketAudience, other)},
 		},
 		WorkspaceClaims: WorkspaceClaims{Region: s.region.ID},
 	}
@@ -580,7 +643,7 @@ func (s *tokenService) ValidateTerminalTicket(tokenStr, sessionID string) (*Clai
 	if err != nil {
 		return nil, err
 	}
-	if !HasAudience(claims, TerminalTicketAudience) {
+	if !HasAudience(claims, audienceFor(TerminalTicketAudience, claims.Account)) {
 		return nil, errNotTerminalTicket
 	}
 	if sessionID == "" || !HasAudience(claims, sessionID) {
@@ -592,12 +655,13 @@ func (s *tokenService) ValidateTerminalTicket(tokenStr, sessionID string) (*Clai
 // CreateBrowserTicket mints the credential the extension presents when it
 // opens the browser socket.
 func (s *tokenService) CreateBrowserTicket(personID, accountID string) (string, error) {
+	other := otherAccount(personID, accountID)
 	claims := Claims{
-		Account: otherAccount(personID, accountID),
+		Account: other,
 		RegisteredClaims: jwt.RegisteredClaims{
 			Subject:   personID,
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(BrowserTicketTTL)),
-			Audience:  jwt.ClaimStrings{BrowserTicketAudience},
+			Audience:  jwt.ClaimStrings{audienceFor(BrowserTicketAudience, other)},
 		},
 		WorkspaceClaims: WorkspaceClaims{Region: s.region.ID},
 	}
@@ -611,7 +675,7 @@ func (s *tokenService) ValidateBrowserTicket(tokenStr string) (*Claims, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !HasAudience(claims, BrowserTicketAudience) {
+	if !HasAudience(claims, audienceFor(BrowserTicketAudience, claims.Account)) {
 		return nil, errNotBrowserTicket
 	}
 	return claims, nil
@@ -704,7 +768,7 @@ func (s *tokenService) ValidateSessionToken(tokenStr string) (*Claims, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !HasAudience(claims, ActorHumanAudience) {
+	if !HasAudience(claims, audienceFor(ActorHumanAudience, claims.Account)) {
 		return nil, errNotSessionToken
 	}
 	return claims, nil

@@ -54,6 +54,11 @@ type Authn struct {
 	// ctx ends. It is asked about open connections too, with a token made for
 	// the question.
 	Authenticate func(ctx context.Context, token string) (Identity, error)
+	// WorksOn says whether personID may work on the account accountID, which
+	// is not their own. It is asked at every request of a session on another
+	// account, and about its open connections, so it should be quick: an
+	// error is no yes, and is answered with a 503. Nil lets nobody.
+	WorksOn func(ctx context.Context, personID, accountID int64) (bool, error)
 	// LoginPage is what the login page offers besides the root access token,
 	// read each time the page opens. ctx ends after 5 s: answer what there is
 	// then, since root signs in on the same page.
@@ -98,6 +103,8 @@ type SignIn struct {
 	// Authenticate is the server's own check of a session's token: signed by
 	// this server for a session, in this region, not expired, of an account
 	// that was not deleted. It answers no organization.
+	// It says nothing of the account a session is on: a route behind the
+	// sign-in goes by Host.AccountID.
 	Authenticate func(ctx context.Context, token string) (Identity, error)
 	// Begin starts a sign-in with provider, a name of the add-on's own, and
 	// answers the state to send to it. It binds the sign-in to this browser

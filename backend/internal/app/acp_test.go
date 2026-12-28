@@ -87,7 +87,7 @@ func TestACPTokenAuth(t *testing.T) {
 	})
 
 	unauthorized := map[string]func() (string, error){
-		"a person's session token is unauthorized": func() (string, error) { return tokens.CreateToken(user, "a@b.c", "A", "") },
+		"a person's session token is unauthorized": func() (string, error) { return tokens.CreateToken(user, user, "a@b.c", "A", "") },
 		"a terminal ticket is unauthorized":        func() (string, error) { return tokens.CreateTerminalTicket(user, user, "123") },
 		"a refresh token is unauthorized":          func() (string, error) { return tokens.CreateMCPToken(user, ws7, "refresh") },
 		"an OAuth code is unauthorized":            func() (string, error) { return tokens.CreateOAuthCodeToken(user, ws7, "") },

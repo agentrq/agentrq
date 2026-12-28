@@ -335,7 +335,7 @@ func TestStreamRecheck(t *testing.T) {
 		return answer, nil
 	}}, 0)
 	open()
-	want := addon.AuthzRequest{UserID: 5, OrganizationID: 9, Scope: "workspace_stream:read", ObjectType: addon.ObjectWorkspace, ObjectID: 10}
+	want := addon.AuthzRequest{UserID: 5, AccountID: 9, OrganizationID: 9, Scope: "workspace_stream:read", ObjectType: addon.ObjectWorkspace, ObjectID: 10}
 	if err := recheck(t.Context()); err != nil || len(asked) != 1 || asked[0] != want {
 		t.Errorf("asked %+v %v", asked, err)
 	}
