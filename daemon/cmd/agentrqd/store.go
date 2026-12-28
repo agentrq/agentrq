@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/agentrq/agentrq/daemon/internal/config"
@@ -135,4 +136,21 @@ func noDowngrade(req *http.Request, via []*http.Request) error {
 		return fmt.Errorf("refused a redirect from https to %s", req.URL.Scheme)
 	}
 	return nil
+}
+
+// lockState holds this folder's profiles and tokens for one command: another
+// that writes them waits until unlock is called.
+func lockState(dir string) (unlock func(), err error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(filepath.Join(dir, ".lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := lockFile(f); err != nil {
+		_ = f.Close()
+		return nil, fmt.Errorf("lock %s: %w", dir, err)
+	}
+	return func() { _ = f.Close() }, nil
 }

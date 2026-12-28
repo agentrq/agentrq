@@ -119,6 +119,23 @@ type Session struct {
 	checking sync.Mutex
 	checked  time.Time
 	checkErr error
+
+	accepted atomic.Bool
+}
+
+// Accept tells a daemon that waits to hear it that its machine is one to send
+// to, once a connection.
+func (s *Session) Accept() error {
+	if !s.HasCapability(wire.CapabilityAwaitsAccept) || s.accepted.Swap(true) {
+		return nil
+	}
+	// Cannot fail: a control message with its op and no body.
+	f, _ := wire.ControlFrame(wire.Control{Op: wire.OpAccepted})
+	if err := s.Send(f); err != nil {
+		s.accepted.Store(false)
+		return err
+	}
+	return nil
 }
 
 // Held is a connection nothing is sent to, and whose daemon is not listened to,

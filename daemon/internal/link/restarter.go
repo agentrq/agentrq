@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"time"
 
@@ -85,6 +86,9 @@ type Restarter struct {
 
 	Supervisor *supervisor.Supervisor
 	Log        *slog.Logger
+	// Waiting are the sessions named to come back that nothing has started,
+	// such as on a machine the server holds. Nil has none.
+	Waiting func() []restore.Session
 
 	// Mode is how the daemon comes back, resolved at construction from the
 	// environment the supervisor sets.
@@ -152,8 +156,19 @@ func (r *Restarter) handOver(ctx context.Context, reason, to string, install, un
 		}
 		done()
 	}()
-	if waiting := r.Supervisor.Unstarted(); len(waiting) > 0 {
-		r.Log.Warn("agents still waiting for their connection are not started again after this restart", "sessions", waiting)
+	var waiting []restore.Session
+	if r.Waiting != nil {
+		waiting = r.Waiting()
+	}
+	// Those of them written to the note: the links still hold them, so a
+	// restart called off has nothing of theirs to bring back.
+	kept := map[uint64]bool{}
+	for _, s := range waiting {
+		kept[s.ID] = !r.Supervisor.Dropped(s.Profile, s.ID)
+	}
+	waiting = slices.DeleteFunc(waiting, func(s restore.Session) bool { return !kept[s.ID] })
+	if lost := slices.DeleteFunc(r.Supervisor.Unstarted(), func(id uint64) bool { return kept[id] }); len(lost) > 0 {
+		r.Log.Warn("agents still waiting for their connection are not started again after this restart", "sessions", lost)
 	}
 	live := r.Supervisor.Live()
 	note := restore.File{
@@ -185,6 +200,7 @@ func (r *Restarter) handOver(ctx context.Context, reason, to string, install, un
 			Rows:            sess.Rows,
 		})
 	}
+	note.Sessions = append(note.Sessions, waiting...)
 	if err := restore.Write(r.StateDir, note); err != nil {
 		// Refused rather than pressed on with: stopping sessions that have
 		// not been written down loses them.
@@ -205,7 +221,7 @@ func (r *Restarter) handOver(ctx context.Context, reason, to string, install, un
 	// Only what was stopped to be started again stays in the note: not one
 	// somebody asked to stop, and not one that would not go, which started
 	// again would be two in one folder.
-	back := map[uint64]bool{}
+	back := maps.Clone(kept)
 	var why []error
 	var stayed []stuckAgent
 	for _, sess := range live {
@@ -217,7 +233,8 @@ func (r *Restarter) handOver(ctx context.Context, reason, to string, install, un
 		}
 	}
 	off := func(cause error) error {
-		return &calledOff{sessions: note.Sessions, stuck: stayed, cause: cause}
+		stopped := slices.DeleteFunc(slices.Clone(note.Sessions), func(s restore.Session) bool { return kept[s.ID] })
+		return &calledOff{sessions: stopped, stuck: stayed, cause: cause}
 	}
 	// prune takes out of the note what must not come back, as it stands now. A
 	// note that cannot be rewritten still names them: nothing restarts on it.

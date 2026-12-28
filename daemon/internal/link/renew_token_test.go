@@ -6,6 +6,7 @@ package link
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"sync"
 	"testing"
@@ -59,12 +60,24 @@ func TestRenewToken(t *testing.T) {
 	send(`{"token":"lost"}`)
 	waitFor(t, func() bool { return asked() == 1 }, "never asked to keep it")
 
+	said := func() int { return len(b.controls(t, wire.OpTokenNotKept)) }
+	waitFor(t, func() bool { return said() == 1 }, "the failure was not said")
+	// Where it may be stored after all, the server is not told to give it up.
+	mu.Lock()
+	fail = fmt.Errorf("%w: who knows", ErrKeptUnknown)
+	mu.Unlock()
+	send(`{"token":"maybe"}`)
+	waitFor(t, func() bool { return asked() == 2 }, "never asked again")
+
 	mu.Lock()
 	fail = nil
 	mu.Unlock()
 	send(`{"token":"fresh"}`)
 	waitFor(t, func() bool { return authorization() == "Bearer fresh" }, "never connected with the new token")
-	if b.connections() != 2 || !slices.Equal(kept, []string{"lost", "fresh"}) {
+	if said() != 1 {
+		t.Errorf("said %d times", said())
+	}
+	if b.connections() != 2 || !slices.Equal(kept, []string{"lost", "maybe", "fresh"}) {
 		t.Errorf("connected %d times, kept %v", b.connections(), kept)
 	}
 }

@@ -368,6 +368,9 @@ func checkMachine(ctx context.Context, rec daemonRecorder, s *machine.Session) b
 		return false
 	}
 	if rs.Token == "" {
+		if err := s.Accept(); err != nil {
+			line.Warn().Err(err).Msg("[machine] could not say the machine is accepted; said again at the next heartbeat")
+		}
 		return true
 	}
 	if err := s.Send(machine.RenewTokenFrame(rs.Token)); err != nil {

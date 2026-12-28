@@ -33,6 +33,9 @@ import (
 // ── a backend, close enough to the real one to be worth testing against ──────
 
 type fakeBackend struct {
+	// answer is added to the answer that connects a daemon.
+	answer http.Header
+
 	srv *httptest.Server
 
 	mu       sync.Mutex
@@ -59,7 +62,7 @@ func newBackend(t *testing.T) *fakeBackend {
 			return
 		}
 
-		ws, err := up.Upgrade(w, r, nil)
+		ws, err := up.Upgrade(w, r, b.answer)
 		if err != nil {
 			return
 		}

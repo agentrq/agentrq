@@ -5,6 +5,7 @@
 package link
 
 import (
+	"slices"
 	"sync"
 
 	"github.com/agentrq/agentrq/daemon/internal/restore"
@@ -48,11 +49,12 @@ func (l *Link) peer(profile string) *Link {
 func (l *Link) bringBack(sessions []restore.Session) {
 	l.mu.Lock()
 	live := l.live
-	if live == nil {
+	wait := live == nil || live.waiting
+	if wait {
 		l.owed = append(l.owed, sessions...)
 	}
 	l.mu.Unlock()
-	if live == nil {
+	if wait {
 		return
 	}
 	defer l.Supervisor.Restoring()()
@@ -61,10 +63,31 @@ func (l *Link) bringBack(sessions []restore.Session) {
 	}
 }
 
+// takeOwed takes what waits to be started.
 func (l *Link) takeOwed() []restore.Session {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	owed := l.owed
-	l.owed = nil
+	owed := l.waitingLocked()
+	l.Pending, l.owed = nil, nil
 	return owed
+}
+
+// waitingLocked are this profile's sessions that nothing has started yet.
+func (l *Link) waitingLocked() []restore.Session {
+	return slices.DeleteFunc(slices.Concat(l.Pending, l.owed), func(s restore.Session) bool { return s.Profile != l.Profile })
+}
+
+// Waiting are the sessions of every link that nothing has started yet, for a
+// restart to keep.
+func (s *Siblings) Waiting() []restore.Session {
+	s.mu.Lock()
+	links := slices.Clone(s.links)
+	s.mu.Unlock()
+	var out []restore.Session
+	for _, l := range links {
+		l.mu.Lock()
+		out = append(out, l.waitingLocked()...)
+		l.mu.Unlock()
+	}
+	return out
 }
