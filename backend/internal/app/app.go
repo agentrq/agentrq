@@ -567,8 +567,11 @@ func New(cfg Config) (*App, error) {
 	}
 	// Members' agent tokens are answered for once there is somebody to ask.
 	members := access.NewMembers()
+	// Launched agents' tokens end when somebody leaves their account.
+	numbers := access.NewNumbers(repo)
 	tokenSvc := auth.NewTokenService(auth.TokenConfig{
 		Members:        members,
+		Numbers:        numbers,
 		APISecret:      cfg.Auth.APIJWTSecret,
 		MCPSecret:      cfg.Auth.MCPJWTSecret,
 		Region:         tokenRegion(hostsConfig(cfg, deployment)),
@@ -600,6 +603,7 @@ func New(cfg Config) (*App, error) {
 		cfg: cfg, deployment: deployment, db: db.Conn, nextID: ids.NextID, repo: repo, pubsub: pubsubSvc, bus: bus, names: taskAgentCtrl,
 		mailer: smtpMailer(cfg.SMTP, mailCtrl), storageDir: cfg.Storage.StorageDir, tokenKey: cfg.Auth.SecretsEncryptionKey, otherKey: cfg.Auth.SecretsEncryptionOtherKey,
 		accounts: kept.Store,
+		numbers:  numbers,
 		authn:    auth.NewAuthenticator(tokenSvc),
 	}
 	addOns, addOnsOff, err := buildAddOns(cfg.ConfigSvc, addOnSvc.host)
@@ -618,6 +622,11 @@ func New(cfg Config) (*App, error) {
 	if err := deletedAccounts.Load(appCtx); err != nil {
 		return nil, fmt.Errorf("deleted accounts: %w", err)
 	}
+	if err := numbers.Load(appCtx); err != nil {
+		return nil, fmt.Errorf("accounts' numbers: %w", err)
+	}
+	// As soon as a test may ask.
+	jobs = append(jobs, numbers.Start(jobsCtx, cmp.Or(recheckEvery, numbersEvery)))
 	// One check of a session for every reader of its cookie.
 	unused := unusedAccounts(appCtx, db, kept.Store())
 	signInAddOn, signInOff := addOnAuthn(cfg.ConfigSvc, addOns, unused.Moved)
@@ -1001,6 +1010,7 @@ func New(cfg Config) (*App, error) {
 
 	// One agent launch for REST and CoreMCP, so both keep every gate.
 	launcher = newLauncher(cfg, deployment, crudCtrl, mcpManager, machineRegistry, tokenSvc)
+	launcher.Number = numbers.Of
 
 	// CoreMCP Handler
 	if _, err := handlercoremcp.New(handlercoremcp.Params{
@@ -1404,10 +1414,14 @@ func newLauncher(cfg Config, d hosts.Deployment, c agentlaunch.Crud, agents agen
 	}
 }
 
-// newRestarter builds what starts agents again after their secret is replaced.
+// numbersEvery is how long after another server raised an account's number
+// this one still takes the tokens it ended.
+const numbersEvery = 10 * time.Second
+
+// newRestarter builds what starts agents again after their token is refused.
 func newRestarter(cfg Config, sessions agentlaunch.RestartSessions, l *agentlaunch.Launcher, closed func(int64) bool) *agentlaunch.Restarter {
 	return agentlaunch.NewRestarter(agentlaunch.RestarterParams{
-		Config: cfg.AppConfig, Secret: cfg.Auth.MCPJWTSecret, Sessions: sessions, Launch: l.StartAgain, Closed: closed,
+		Config: cfg.AppConfig, Secret: cfg.Auth.MCPJWTSecret, Sessions: sessions, Launch: l.StartAgain, Closed: closed, Number: l.Number,
 		Fingerprint: func(secret string) string {
 			return security.SecretFingerprint(cfg.Auth.SecretsEncryptionKey, secret)
 		},

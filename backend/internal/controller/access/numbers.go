@@ -1,0 +1,139 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package access
+
+import (
+	"context"
+	"sync"
+	"time"
+
+	"github.com/mustafaturan/monoflake"
+	zlog "github.com/rs/zerolog/log"
+
+	"github.com/agentrq/agentrq/backend/audit"
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
+)
+
+// NumberStore keeps the accounts' numbers.
+type NumberStore interface {
+	RaiseAgentTokenNumber(ctx context.Context, userID int64) (int64, error)
+	ListAgentTokenNumbers(ctx context.Context) (map[int64]int64, error)
+}
+
+// Numbers holds the accounts' numbers in memory, as every agent's request asks
+// for one. A number only goes up, so a read that began before it was raised
+// lowers nothing. It is auth.Numbers.
+type Numbers struct {
+	store NumberStore
+
+	mu  sync.Mutex
+	all map[string]*number
+}
+
+type number struct {
+	n int64
+	// raised is closed, and made anew, each time n goes up.
+	raised chan struct{}
+}
+
+// NewNumbers returns the numbers of store, none of them read yet.
+func NewNumbers(store NumberStore) *Numbers {
+	return &Numbers{store: store, all: map[string]*number{}}
+}
+
+// of is the account's entry. The lock is held.
+func (n *Numbers) of(account string) *number {
+	e := n.all[account]
+	if e == nil {
+		e = &number{raised: make(chan struct{})}
+		n.all[account] = e
+	}
+	return e
+}
+
+func (n *Numbers) Of(account string) int64 {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if e := n.all[account]; e != nil {
+		return e.n
+	}
+	return 0
+}
+
+func (n *Numbers) Raised(account string, than int64) <-chan struct{} {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	e := n.of(account)
+	if e.n <= than {
+		return e.raised
+	}
+	gone := make(chan struct{})
+	close(gone)
+	return gone
+}
+
+func (n *Numbers) learn(userID, to int64) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	e := n.of(monoflake.ID(userID).String())
+	if to <= e.n {
+		return
+	}
+	e.n = to
+	close(e.raised)
+	e.raised = make(chan struct{})
+}
+
+// Raise ends the tokens of every agent launched for userID so far: somebody
+// who may have taken a copy no longer works on the account.
+func (n *Numbers) Raise(ctx context.Context, userID int64) error {
+	to, err := n.store.RaiseAgentTokenNumber(ctx, userID)
+	if err != nil {
+		return err
+	}
+	n.learn(userID, to)
+	audit.SuccessFromContext(ctx, audit.AccountAgentTokensRetire).Str("user_id", monoflake.ID(userID).String()).
+		Int64("number", to).Msg("agent tokens retired")
+	return nil
+}
+
+// Load reads the numbers, before the first request and then by Start.
+func (n *Numbers) Load(ctx context.Context) error {
+	all, err := n.store.ListAgentTokenNumbers(ctx)
+	if err != nil {
+		return err
+	}
+	for userID, to := range all {
+		n.learn(userID, to)
+	}
+	return nil
+}
+
+// Start reads them again every while, for what another server raised, until
+// ctx is done. The channel it answers is closed once that has ended.
+func (n *Numbers) Start(ctx context.Context, every time.Duration) <-chan struct{} {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		tick := time.NewTicker(every)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+				n.read(ctx)
+			}
+		}
+	}()
+	return done
+}
+
+func (n *Numbers) read(ctx context.Context) {
+	defer recovery.Log("access: reading the accounts' numbers")
+	if err := n.Load(ctx); err != nil && ctx.Err() == nil {
+		zlog.Warn().Err(err).Msg("access: could not read the accounts' numbers; retried shortly")
+	}
+}

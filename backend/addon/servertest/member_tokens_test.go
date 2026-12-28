@@ -29,6 +29,7 @@ import (
 
 // team is what an add-on says of bob working on alice's account.
 type team struct {
+	host addon.Host
 	mu   sync.Mutex
 	in   bool
 	down error
@@ -47,6 +48,7 @@ func (m *team) start(t *testing.T) *Server {
 	a := g.addOn()
 	build := a.Build
 	a.Build = func(h addon.Host) (addon.Parts, error) {
+		m.host = h
 		parts, err := build(h)
 		parts.Authn.WorksOn = func(_ context.Context, person, account int64) (bool, error) {
 			m.mu.Lock()
@@ -373,4 +375,53 @@ func TestAMemberCannotResumeTheOwnersNativeConnection(t *testing.T) {
 			t.Errorf("%s: its own resume answered %v %q", name, resumed, got)
 		}
 	}
+}
+
+// Once somebody has left an account, the tokens of the agents launched for it
+// are refused, and what they had open closes: a copy may have left with them.
+func TestSomebodyLeavingEndsLaunchedAgentsTokens(t *testing.T) {
+	m := &team{}
+	s := m.start(t)
+	srv := httptest.NewServer(s)
+	t.Cleanup(srv.Close)
+	launch := func(number int64) string {
+		token, err := s.tokens.CreateLaunchToken(b62(alice), b62(api), number)
+		s.must(err)
+		return token
+	}
+	before := launch(0)
+	var byHand struct{ Token string }
+	s.must(json.Unmarshal(as(s, http.MethodGet, "/api/v1/workspaces/"+b62(api)+"/token", "", "", "").Body.Bytes(), &byHand))
+	opens := func(what, token string, status int) {
+		t.Helper()
+		if w := as(s, http.MethodPost, "/mcp/workspace", token, "application/json", initialize); w.Code != status {
+			t.Errorf("%s: %d %s, want %d", what, w.Code, w.Body, status)
+		}
+	}
+	opens("a launched agent's", before, http.StatusOK)
+	ws, res, err := (&websocket.Dialer{Subprotocols: []string{"agentrq.bridge.1"}}).Dial(
+		"ws"+strings.TrimPrefix(srv.URL, "http")+"/api/acp/v1", http.Header{"Authorization": {"Bearer " + before}})
+	if err != nil {
+		t.Fatal(res, err)
+	}
+	t.Cleanup(func() { ws.Close() })
+	over := make(chan struct{})
+	go func() {
+		defer close(over)
+		for {
+			if _, _, err := ws.ReadMessage(); err != nil {
+				return
+			}
+		}
+	}()
+
+	s.must(m.host.MemberRemoved(t.Context(), alice))
+	select {
+	case <-over:
+	case <-time.After(5 * time.Second):
+		t.Error("the native connection stayed")
+	}
+	opens("one launched before", before, http.StatusUnauthorized)
+	opens("one launched since", launch(1), http.StatusOK)
+	opens("one a person was given", byHand.Token, http.StatusOK)
 }

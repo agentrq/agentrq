@@ -51,6 +51,7 @@ const (
 	AccountHookRegistrationCreate Action = "account.hook.registration.create"
 	AccountHookRegistrationDelete Action = "account.hook.registration.delete"
 	AccountHookTokenRotate        Action = "account.hook.token.rotate"
+	AccountAgentTokensRetire      Action = "account.agent_tokens.retire"
 	AccountGitHubConnect          Action = "account.github.connect"
 	AccountGitHubDisconnect       Action = "account.github.disconnect"
 	AccountGitLabConnect          Action = "account.gitlab.connect"

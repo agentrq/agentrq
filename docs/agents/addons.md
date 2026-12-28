@@ -291,6 +291,10 @@ are in agentrq-pro.
   with `{accountId}`, `""` for one's own, which is what an add-on's menu calls.
   It is under the refresh cookie's path, so it works with the access token
   expired and the account refused.
+- **`Host.MemberRemoved` raises the account's number** (`access.Numbers`), which
+  refuses every launched agent's token made before and restarts the agents; a
+  person's own tokens say `ByHand`. A new door for agents reads tokens through
+  `AgentClaimsUnasked`, or a copied one stays good there.
 - **Upgrade every instance before anything issues such a session**: an older one
   beside a newer renews it as the person's own account, under a page that still
   shows the other.

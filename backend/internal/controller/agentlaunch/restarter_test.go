@@ -170,8 +170,13 @@ func TestInUse(t *testing.T) {
 		if got != tc.want || (err != nil) != tc.fails {
 			t.Errorf("%s: %v, %v", name, got, err)
 		}
-		if a.TokenKey() != printOf("new") {
-			t.Errorf("signs with key %q", a.TokenKey())
+		if a.TokenKey("u") != printOf("new") {
+			t.Errorf("signs with key %q", a.TokenKey("u"))
+		}
+		// Somebody left u's account twice: what was launched before is stale.
+		a.p.Number = func(userID string) int64 { return map[string]int64{"u": 2}[userID] }
+		if a.TokenKey("u") != printOf("new")+".2" || a.TokenKey("v") != printOf("new") {
+			t.Errorf("after two left: %q and %q", a.TokenKey("u"), a.TokenKey("v"))
 		}
 	}
 }
@@ -280,7 +285,7 @@ func TestStart(t *testing.T) {
 		fails   bool
 	}{
 		"started":                  {says: "started an agent again", forgets: true},
-		"the launch fails":         {err: errors.New("no folder"), says: "could not start an agent again after the secret was replaced", forgets: true, fails: true},
+		"the launch fails":         {err: errors.New("no folder"), says: "could not start an agent again with a new token", forgets: true, fails: true},
 		"another is starting it":   {err: entity.ErrStartLater},
 		"it cannot be started yet": {err: fmt.Errorf("%w: %w", entity.ErrStartLater, errors.New("no database")), says: "could not start an agent again yet"},
 	} {
@@ -347,7 +352,7 @@ func TestTokenKeysAreKeptBeforeTheSecretIsReplaced(t *testing.T) {
 	ended := none.RecordState(t.Context(), restartID, 1, entity.UpdateSessionStateRequest{EndedAt: &now},
 		func(context.Context, entity.UpdateSessionStateRequest) error { recorded++; return nil })
 	none.Reconciled(t.Context(), restartID, &entity.ReconcileSessionsResponse{Ended: []entity.SessionView{{}}}, nil, nil)
-	if none != nil || none.TokenKey() != "" || ended != nil || recorded != 1 {
+	if none != nil || none.TokenKey("u") != "" || ended != nil || recorded != 1 {
 		t.Error("a server without a stored config starts agents again")
 	}
 }
