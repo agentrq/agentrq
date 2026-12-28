@@ -118,7 +118,7 @@ describe('the account settings API', () => {
   it('reports a failed read', async () => {
     const api = await import('../src/api');
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}', { status: 500 }));
-    await expect(api.fetchAccountSettings()).rejects.toThrow('Failed to fetch account settings');
+    await expect(api.fetchAccountSettings()).rejects.toMatchObject({ message: 'Failed to fetch account settings', status: 500 });
   });
 
   it('lists the three clocks', () => {

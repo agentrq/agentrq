@@ -26,6 +26,22 @@ const (
 	MailingChange = "change"
 )
 
+// UnsubscribeState is what the page of an unsubscribe link says.
+type UnsubscribeState int
+
+const (
+	// UnsubscribeAsk asks whether to unsubscribe.
+	UnsubscribeAsk UnsubscribeState = iota
+	UnsubscribeDone
+	UnsubscribeFailed
+	UnsubscribeBadLink
+	// UnsubscribeTestLink is the link of a test email, which is nobody's.
+	UnsubscribeTestLink
+)
+
+// MailingNews is news of new features: only to those who said yes to it.
+const MailingNews = "news"
+
 type (
 	// MailingText is what an admin writes.
 	MailingText struct {
@@ -75,10 +91,12 @@ type (
 		// SetUp is false where no mail server is set.
 		SetUp       bool
 		TestAddress string
-		// Recipients is how many accounts a mailing started now would go to.
-		Recipients int64
-		PerMinute  int
-		Mailings   []Mailing
+		// Recipients is how many accounts a service email started now would
+		// go to, NewsRecipients how many a news one would.
+		Recipients     int64
+		NewsRecipients int64
+		PerMinute      int
+		Mailings       []Mailing
 	}
 
 	// MailingClaim is an email this instance is to send now.

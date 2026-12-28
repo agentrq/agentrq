@@ -79,7 +79,7 @@ func FromMailingEntityToHTTPResponse(m entity.Mailing) []byte {
 // FromMailingOverviewEntityToHTTPResponse is the admin page of the mailings.
 func FromMailingOverviewEntityToHTTPResponse(o entity.MailingOverview) []byte {
 	out := view.AdminMailings{
-		SetUp: o.SetUp, TestAddress: o.TestAddress, Recipients: o.Recipients, PerMinute: o.PerMinute,
+		SetUp: o.SetUp, TestAddress: o.TestAddress, Recipients: o.Recipients, NewsRecipients: o.NewsRecipients, PerMinute: o.PerMinute,
 		Mailings: make([]view.AdminMailing, len(o.Mailings)),
 	}
 	for i, m := range o.Mailings {

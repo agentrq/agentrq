@@ -25,9 +25,7 @@ func FromAccountExportResponseEntityToHTTPResponse(rs *entity.AccountExport) []b
 		Version:    rs.Version,
 		ExportedAt: rs.ExportedAt,
 		Profile:    view.AccountExportProfile{ID: exportID(rs.Profile.ID), Email: rs.Profile.Email, Name: rs.Profile.Name},
-		Settings: view.AccountSettings{Display: view.DisplaySettings{
-			TimeFormat: rs.Settings[entity.SettingsDisplay][entity.SettingTimeFormat],
-		}},
+		Settings:   accountSettingsView(rs.Settings),
 		Presets:    make([]view.AccountExportPreset, len(rs.Presets)),
 		Workspaces: make([]view.AccountExportWorkspace, len(rs.Workspaces)),
 		Memories:   make([]view.AccountExportMemory, len(rs.Memories)),

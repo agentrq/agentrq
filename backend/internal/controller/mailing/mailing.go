@@ -2,9 +2,10 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-// Package mailing writes to every account about the service: its terms, its
-// security and what else a person must know. An admin sends a text to
-// themselves first, then to everyone, a few a minute. Every instance sends,
+// Package mailing writes to the accounts: to every one about the service's
+// terms, security and what else a person must know, and to those who said yes
+// about new features, with a link that takes the yes back. An admin sends a
+// text to themselves first, then to the others, a few a minute. Every instance sends,
 // and nobody gets a mailing twice: a row is claimed before its email goes out
 // and is never claimed again once it may have.
 package mailing
@@ -17,6 +18,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq/backend/audit"
@@ -24,6 +26,7 @@ import (
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/mailings"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
+	"github.com/agentrq/agentrq/backend/internal/service/security"
 	"github.com/agentrq/agentrq/backend/internal/service/smtp"
 )
 
@@ -46,6 +49,12 @@ const (
 	// _unclearAfter is when a claimed email with no outcome is taken to have
 	// lost its sender, well past _sendTimeout.
 	_unclearAfter = 3 * time.Minute
+
+	// UnsubscribePath is where an unsubscribe link leads on this server.
+	UnsubscribePath = "/api/v1/email/unsubscribe"
+	// TestToken is the token in a test email's link, which is nobody's: the
+	// test goes to an address, and an admin's id may be another's account.
+	TestToken = "test"
 
 	_errNotSetUp = "Email is not set up. Turn it on and set an SMTP host, then restart the server."
 )
@@ -73,6 +82,10 @@ type Controller interface {
 	Test(ctx context.Context, rq entity.TestMailingRequest) (entity.TestedMailing, error)
 	// Send starts sending the admin's tested text id to every account.
 	Send(ctx context.Context, adminID, id int64) (entity.Mailing, error)
+	// Unsubscribable is whether token is one of the links news carries, and
+	// Unsubscribe turns that account's news off: ErrNotFound for any other.
+	Unsubscribable(token string) bool
+	Unsubscribe(ctx context.Context, token string) error
 	// Stop sends no more of a mailing.
 	Stop(ctx context.Context, id int64) error
 	SetRate(ctx context.Context, perMinute int) error
@@ -87,6 +100,11 @@ type Params struct {
 	NextID     func() int64
 	// SetUp is whether this instance has a mail server to send through.
 	SetUp bool
+	// Secret signs the unsubscribe links, and BaseURL is where they lead.
+	Secret, BaseURL string
+	// KeptOut is whether an account is closed or cannot sign in, so no news
+	// goes to it.
+	KeptOut func(ctx context.Context, userID int64) bool
 }
 
 type controller struct {
@@ -94,13 +112,21 @@ type controller struct {
 	repo   mailings.Repository
 	nextID func() int64
 	setUp  bool
+	secret string
+	// unsubscribeAt is the address of an unsubscribe link, but for its token.
+	unsubscribeAt string
+	keptOut       func(ctx context.Context, userID int64) bool
 	// wake ends the wait for something to send.
 	wake chan struct{}
 }
 
 // New returns the controller.
 func New(p Params) Controller {
-	return &controller{mail: p.Mail, repo: p.Repository, nextID: p.NextID, setUp: p.SetUp, wake: make(chan struct{}, 1)}
+	return &controller{
+		mail: p.Mail, repo: p.Repository, nextID: p.NextID, setUp: p.SetUp, wake: make(chan struct{}, 1),
+		secret: p.Secret, unsubscribeAt: strings.TrimSuffix(p.BaseURL, "/") + UnsubscribePath + "?token=",
+		keptOut: p.KeptOut,
+	}
 }
 
 // checked is rq with its subject trimmed and its lines ended alike, refused
@@ -110,7 +136,7 @@ func checked(rq entity.MailingText) (entity.MailingText, error) {
 	rq.Body = strings.TrimSpace(strings.ReplaceAll(rq.Body, "\r\n", "\n"))
 	var why string
 	switch {
-	case rq.Kind != entity.MailingTerms && rq.Kind != entity.MailingSecurity && rq.Kind != entity.MailingChange:
+	case rq.Kind != entity.MailingTerms && rq.Kind != entity.MailingSecurity && rq.Kind != entity.MailingChange && rq.Kind != entity.MailingNews:
 		why = "Choose what the email is about."
 	case rq.Subject == "" || rq.Body == "":
 		why = "Enter a subject and a text."
@@ -133,7 +159,12 @@ func (c *controller) Preview(rq entity.MailingText) (entity.MailingPreview, erro
 	if err != nil {
 		return entity.MailingPreview{}, err
 	}
-	text, html := render(rq.Subject, rq.Body)
+	link := ""
+	if rq.Kind == entity.MailingNews {
+		// Each account's own link has its token.
+		link = c.unsubscribeAt + "…"
+	}
+	text, html := render(rq.Subject, rq.Body, link)
 	return entity.MailingPreview{Subject: rq.Subject, Text: text, HTML: html}, nil
 }
 
@@ -144,6 +175,9 @@ func (c *controller) Overview(ctx context.Context, adminID int64) (entity.Mailin
 	}
 	out := entity.MailingOverview{SetUp: status.SetUp, TestAddress: status.TestAddress}
 	if out.Recipients, err = c.repo.Recipients(ctx); err != nil {
+		return out, err
+	}
+	if out.NewsRecipients, err = c.repo.Subscribers(ctx); err != nil {
 		return out, err
 	}
 	if out.PerMinute, err = c.repo.PerMinute(ctx); err != nil {
@@ -178,14 +212,22 @@ func (c *controller) Test(ctx context.Context, rq entity.TestMailingRequest) (en
 		}
 		to = parsed.Address
 	}
-	if err := c.mail.Send(ctx, message(to, text.Subject, text.Body)); err != nil {
+	link := ""
+	if text.Kind == entity.MailingNews {
+		link = c.unsubscribeAt + TestToken
+	}
+	if err := c.mail.Send(ctx, message(to, text, link)); err != nil {
 		return entity.TestedMailing{}, &entity.MailingError{Message: "The test email did not go out: " + err.Error()}
 	}
 	out := entity.TestedMailing{ID: c.nextID(), SentTo: to}
 	if err := c.repo.Draft(ctx, mapper.FromMailingTextEntityToDraftModel(out.ID, rq.AdminID, text)); err != nil {
 		return entity.TestedMailing{}, err
 	}
-	if out.Recipients, err = c.repo.Recipients(ctx); err != nil {
+	count := c.repo.Recipients
+	if text.Kind == entity.MailingNews {
+		count = c.repo.Subscribers
+	}
+	if out.Recipients, err = count(ctx); err != nil {
 		return entity.TestedMailing{}, err
 	}
 	audit.SuccessFromContext(ctx, audit.AdminMailingTestSend).Int64("mailing_id", out.ID).Str("kind", text.Kind).Msg("mailing test sent")
@@ -206,6 +248,8 @@ func (c *controller) Send(ctx context.Context, adminID, id int64) (entity.Mailin
 		return entity.Mailing{}, &entity.MailingError{Message: "Send yourself a test of this text first."}
 	case errors.Is(err, mailings.ErrStarted):
 		return entity.Mailing{}, &entity.MailingError{Message: "This email is being sent already."}
+	case errors.Is(err, mailings.ErrNobody) && m.Kind == entity.MailingNews:
+		return entity.Mailing{}, &entity.MailingError{Message: "Nobody has said yes to news yet."}
 	case errors.Is(err, mailings.ErrNobody):
 		return entity.Mailing{}, &entity.MailingError{Message: "There is no account to send this to."}
 	case err != nil:
@@ -245,9 +289,38 @@ func (c *controller) SetRate(ctx context.Context, perMinute int) error {
 	return nil
 }
 
-func message(to, subject, body string) smtp.SendRequest {
-	text, html := render(subject, body)
-	return smtp.SendRequest{To: []string{to}, Subject: subject, Body: text, HTML: html}
+// message is the email of mail to to; news carries the unsubscribe link.
+func message(to string, mail entity.MailingText, unsubscribe string) smtp.SendRequest {
+	text, html := render(mail.Subject, mail.Body, unsubscribe)
+	return smtp.SendRequest{To: []string{to}, Subject: mail.Subject, Body: text, HTML: html, Unsubscribe: unsubscribe}
+}
+
+func (c *controller) Unsubscribable(token string) bool {
+	_, ok := security.NewsAccount(c.secret, token)
+	return ok
+}
+
+func (c *controller) Unsubscribe(ctx context.Context, token string) error {
+	userID, ok := security.NewsAccount(c.secret, token)
+	if !ok {
+		return entity.ErrNotFound
+	}
+	ended, err := c.repo.EndNews(ctx, userID)
+	if err == nil && ended {
+		audit.SuccessFromContext(ctx, audit.AccountSettingsUpdate).Str("user_id", monoflake.ID(userID).String()).
+			Strs("groups", []string{entity.SettingsEmail}).Msg("unsubscribed from news by its link")
+	}
+	return err
+}
+
+// unwanted is whether a news email to userID is to be left out: asked as it
+// goes out, so a no counts at once.
+func (c *controller) unwanted(ctx context.Context, userID int64) (bool, error) {
+	wants, err := c.repo.WantsNews(ctx, userID)
+	if err != nil || !wants {
+		return err == nil, err
+	}
+	return c.keptOut(ctx, userID), nil
 }
 
 func (c *controller) Run(ctx context.Context) <-chan struct{} {
@@ -329,6 +402,13 @@ func (c *controller) send(ctx context.Context, claim entity.MailingClaim) {
 		m, readErr := c.repo.Get(ctx, claim.MailingID)
 		text, err = mapper.FromMailingModelToTextEntity(m), readErr
 	}
+	if err == nil && text.Kind == entity.MailingNews {
+		var left bool
+		if left, err = c.unwanted(ctx, claim.UserID); left {
+			logFailed(c.repo.Drop(ctx, held), "drop an email nobody wants")
+			return
+		}
+	}
 	if err != nil {
 		logFailed(err, "read an email")
 		finish(entity.EmailOpen, _faultDelay)
@@ -340,7 +420,11 @@ func (c *controller) send(ctx context.Context, claim entity.MailingClaim) {
 		return
 	}
 
-	err = c.mail.Send(ctx, message(to.Address, text.Subject, text.Body))
+	link := ""
+	if text.Kind == entity.MailingNews {
+		link = c.unsubscribeAt + security.NewsToken(c.secret, claim.UserID)
+	}
+	err = c.mail.Send(ctx, message(to.Address, text, link))
 	if err == nil {
 		finish(entity.EmailSent, 0)
 		return

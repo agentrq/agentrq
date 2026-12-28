@@ -39,6 +39,8 @@
             </div>
 
             <div v-else-if="tab === 'notifications'" data-test="settings-notifications" class="space-y-8 animate-in fade-in slide-in-from-bottom-2 duration-300">
+              <!-- A closed account is sent no news, and may not save settings. -->
+              <NewsEmailSwitch v-if="!closedAccount" />
               <ToastSilence />
             </div>
 
@@ -123,6 +125,7 @@ import { deleteAccount, exportAccountData, fetchUser, getGitHubConnection, getGi
 import DeleteModal from '../components/DeleteModal.vue';
 import GitHubConnection from '../components/GitHubConnection.vue';
 import GitLabConnection from '../components/GitLabConnection.vue';
+import NewsEmailSwitch from '../components/NewsEmailSwitch.vue';
 import SegmentedControl from '../components/SegmentedControl.vue';
 import SettingsTabs from '../components/SettingsTabs.vue';
 import ToastSilence from '../components/ToastSilence.vue';

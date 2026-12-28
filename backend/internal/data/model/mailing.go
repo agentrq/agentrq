@@ -6,7 +6,18 @@ package model
 
 import "time"
 
-// Mailing is an email an admin writes to every account. Until it is started
+// MailingNews is the kind of Mailing that is news of new features: it goes to
+// those who said yes, where every other kind goes to every account.
+const MailingNews = "news"
+
+// NewsSettings is the group of account settings that says whether an account
+// is sent news, and NewsWanted what its stored object holds where it is.
+const (
+	NewsSettings = "email_settings"
+	NewsWanted   = `"news":"on"`
+)
+
+// Mailing is an email an admin writes to the accounts. Until it is started
 // it is a draft, saved once its test has gone to the admin.
 type Mailing struct {
 	ID        int64  `gorm:"primaryKey;autoIncrement:false"`

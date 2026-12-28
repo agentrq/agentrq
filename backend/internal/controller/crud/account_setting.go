@@ -29,6 +29,9 @@ var accountSettingGroups = map[string]map[string]accountSettingRule{
 	entity.SettingsDisplay: {
 		entity.SettingTimeFormat: {entity.TimeFormatBrowser, entity.TimeFormat12h, entity.TimeFormat24h},
 	},
+	entity.SettingsEmail: {
+		entity.SettingNews: {entity.NewsOff, entity.NewsOn},
+	},
 }
 
 // AccountSettingsController keeps the settings that hold in every workspace

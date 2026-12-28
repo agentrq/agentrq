@@ -908,16 +908,19 @@ func New(cfg Config) (*App, error) {
 		slackLinks.Sweep(jobsCtx)
 	}))
 
-	// Service emails to every account, sent by each instance, a row claimed
-	// before its email goes.
+	sendsNothing := access.SentNothing(access.IsKeptOut(signInAddOn, authn, crudCtrl, access.SendWait), closed)
+	// Emails to the accounts, sent by each instance, a row claimed before its
+	// email goes.
 	mailingCtrl := mailing.New(mailing.Params{
 		Mail:       mailCtrl,
 		Repository: mailingsrepo.New(db, kept.Store),
 		NextID:     ids.NextID,
 		SetUp:      mailSetUp,
+		Secret:     cfg.Auth.APIJWTSecret,
+		BaseURL:    cfg.App.BaseURL,
+		KeptOut:    sendsNothing,
 	})
 
-	sendsNothing := access.SentNothing(access.IsKeptOut(signInAddOn, authn, crudCtrl, access.SendWait), closed)
 	notificationSvc, err := notification.New(notification.Params{
 		Repository: repo,
 		PubSub:     pubsubSvc,

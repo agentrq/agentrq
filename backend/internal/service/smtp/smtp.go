@@ -44,6 +44,9 @@ type (
 		Body    string
 		// HTML, when set, goes beside Body as the same message in HTML.
 		HTML string
+		// Unsubscribe, when set, is the address that takes the recipient off
+		// what this was sent to them by, with one POST and no sign-in.
+		Unsubscribe string
 	}
 
 	service struct {
@@ -68,6 +71,13 @@ func (s *service) Send(ctx context.Context, req SendRequest) error {
 	// line break in it cannot end the header and start headers or a body of
 	// its own, and a non-ASCII one reaches the reader as written.
 	head := fmt.Sprintf("From: %s\r\nTo: %s\r\nSubject: %s\r\n", s.cfg.From, to, subjectHeader(req.Subject))
+	if req.Unsubscribe != "" {
+		if strings.ContainsAny(req.Unsubscribe, "\r\n<>") {
+			return &stageError{err: fmt.Errorf("unsubscribe address has characters a header cannot hold")}
+		}
+		// Both, or a mail program offers no button of its own (RFC 8058).
+		head += fmt.Sprintf("List-Unsubscribe: <%s>\r\nList-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n", req.Unsubscribe)
+	}
 	msg := []byte(head + "Content-Type: text/plain; charset=UTF-8\r\n\r\n" + req.Body)
 	if req.HTML != "" {
 		msg = alternative(head, req.Body, req.HTML)

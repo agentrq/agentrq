@@ -35,7 +35,7 @@ func (a *accountCrud) GetAccountSettings(_ context.Context, req entity.GetAccoun
 	if a.settingsErr != nil {
 		return nil, a.settingsErr
 	}
-	return &entity.AccountSettingsResponse{Settings: entity.AccountSettings{entity.SettingsDisplay: {entity.SettingTimeFormat: "browser"}}}, nil
+	return &entity.AccountSettingsResponse{Settings: entity.AccountSettings{entity.SettingsDisplay: {entity.SettingTimeFormat: "browser"}, entity.SettingsEmail: {entity.SettingNews: entity.NewsOff}}}, nil
 }
 
 func (a *accountCrud) UpdateAccountSettings(_ context.Context, req entity.UpdateAccountSettingsRequest) (*entity.AccountSettingsResponse, error) {
@@ -43,6 +43,7 @@ func (a *accountCrud) UpdateAccountSettings(_ context.Context, req entity.Update
 	if a.settingsErr != nil {
 		return nil, a.settingsErr
 	}
+	req.Settings[entity.SettingsEmail] = map[string]string{entity.SettingNews: entity.NewsOn}
 	return &entity.AccountSettingsResponse{Settings: req.Settings}, nil
 }
 
@@ -80,7 +81,7 @@ func accountRequest(t *testing.T, c crud.Controller, method, path, body string) 
 func TestGetAccountSettings(t *testing.T) {
 	c := &accountCrud{}
 	status, body := accountRequest(t, c, http.MethodGet, "/account/settings", "")
-	if status != http.StatusOK || body != `{"settings":{"display":{"timeFormat":"browser"}}}` {
+	if status != http.StatusOK || body != `{"settings":{"display":{"timeFormat":"browser"},"email":{"news":"off"}}}` {
 		t.Fatalf("answered %d %s, want 200 with the browser clock", status, body)
 	}
 	if c.sawGetSettings.UserID != "user-1" {
@@ -91,10 +92,10 @@ func TestGetAccountSettings(t *testing.T) {
 func TestUpdateAccountSettings(t *testing.T) {
 	c := &accountCrud{}
 	status, body := accountRequest(t, c, http.MethodPut, "/account/settings", `{"display":{"timeFormat":"12h"}}`)
-	if status != http.StatusOK || body != `{"settings":{"display":{"timeFormat":"12h"}}}` {
+	if status != http.StatusOK || body != `{"settings":{"display":{"timeFormat":"12h"},"email":{"news":"on"}}}` {
 		t.Fatalf("answered %d %s, want 200 with 12h", status, body)
 	}
-	if c.sawUpdateSettings.UserID != "user-1" || len(c.sawUpdateSettings.Settings) != 1 || c.sawUpdateSettings.Settings[entity.SettingsDisplay][entity.SettingTimeFormat] != "12h" {
+	if c.sawUpdateSettings.UserID != "user-1" || len(c.sawUpdateSettings.Settings) != 2 || c.sawUpdateSettings.Settings[entity.SettingsDisplay][entity.SettingTimeFormat] != "12h" {
 		t.Errorf("the controller was asked for %+v", c.sawUpdateSettings)
 	}
 }

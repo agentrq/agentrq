@@ -2,7 +2,7 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-// Package mailings keeps the emails an admin writes to every account: the
+// Package mailings keeps the emails an admin writes to the accounts: the
 // mailing, a row for each account's email, and the pace they go at. Every
 // instance sends from it, so a row is claimed before its email goes out, and
 // the time that counts is the database's.
@@ -10,6 +10,7 @@ package mailings
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -46,10 +47,16 @@ type Repository interface {
 	Draft(ctx context.Context, m model.Mailing) error
 	// Get is a mailing, a draft too.
 	Get(ctx context.Context, id int64) (model.Mailing, error)
-	// Recipients is how many accounts a mailing started now would go to.
+	// Recipients is how many accounts a service email started now would go
+	// to, and Subscribers how many news would.
 	Recipients(ctx context.Context) (int64, error)
-	// Start writes a row for every account and marks the admin's draft
-	// started, once: ErrNotFound, ErrStarted or ErrNobody.
+	Subscribers(ctx context.Context) (int64, error)
+	// WantsNews is whether the account says yes to news now.
+	WantsNews(ctx context.Context, userID int64) (bool, error)
+	// EndNews takes the account's yes back; ended is false where it had none.
+	EndNews(ctx context.Context, userID int64) (ended bool, err error)
+	// Start writes a row for every account the draft's kind goes to and marks
+	// the admin's draft started, once: ErrNotFound, ErrStarted or ErrNobody.
 	Start(ctx context.Context, id, adminID int64) (model.Mailing, error)
 	// Stop ends a started mailing's sending: its open rows stay unsent.
 	Stop(ctx context.Context, id int64) error
@@ -133,6 +140,59 @@ func (r *repository) Recipients(ctx context.Context) (int64, error) {
 	return r.accounts().Count(r.conn(ctx))
 }
 
+// subscribed is the rows of the accounts that say yes to news.
+func subscribed(db *gorm.DB) *gorm.DB {
+	return db.Model(&model.AccountSetting{}).Where("name = ? AND value LIKE ?", model.NewsSettings, "%"+model.NewsWanted+"%")
+}
+
+func (r *repository) Subscribers(ctx context.Context) (int64, error) {
+	var n int64
+	err := subscribed(r.conn(ctx)).Count(&n).Error
+	return n, err
+}
+
+func (r *repository) WantsNews(ctx context.Context, userID int64) (bool, error) {
+	var n int64
+	err := subscribed(r.conn(ctx)).Where("user_id = ?", userID).Count(&n).Error
+	return n > 0, err
+}
+
+// EndNews only ever changes a row that is there: none is written for an
+// account that never said yes, or is deleted.
+func (r *repository) EndNews(ctx context.Context, userID int64) (bool, error) {
+	ended := false
+	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		var rows []model.AccountSetting
+		if err := subscribed(tx).Where("user_id = ?", userID).Find(&rows).Error; err != nil || len(rows) == 0 {
+			return err
+		}
+		fields := map[string]any{}
+		if err := json.Unmarshal([]byte(rows[0].Value), &fields); err != nil {
+			return err
+		}
+		fields["news"] = "off"
+		value, err := json.Marshal(fields)
+		if err != nil {
+			return err
+		}
+		ended = true
+		return tx.Model(&model.AccountSetting{}).Where("user_id = ? AND name = ?", userID, model.NewsSettings).
+			UpdateColumns(map[string]any{"value": string(value), "updated_at": time.Now()}).Error
+	})
+	return ended && err == nil, err
+}
+
+// recipients are the ids of up to pageSize accounts above after that a mailing
+// of kind goes to, ascending.
+func (r *repository) recipients(tx *gorm.DB, kind string, after int64) ([]int64, error) {
+	if kind != model.MailingNews {
+		return r.accounts().IDs(tx, after, pageSize)
+	}
+	var ids []int64
+	err := subscribed(tx).Where("user_id > ?", after).Order("user_id").Limit(pageSize).Pluck("user_id", &ids).Error
+	return ids, err
+}
+
 func (r *repository) Start(ctx context.Context, id, adminID int64) (model.Mailing, error) {
 	var m model.Mailing
 	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
@@ -151,9 +211,14 @@ func (r *repository) Start(ctx context.Context, id, adminID int64) (model.Mailin
 			}
 			return ErrStarted
 		}
+		// Returned with ErrNobody too, which says nothing without the kind.
+		var err error
+		if m, err = get(tx, id); err != nil {
+			return err
+		}
 		var total, after int64
 		for {
-			ids, err := r.accounts().IDs(tx, after, pageSize)
+			ids, err := r.recipients(tx, m.Kind, after)
 			if err != nil {
 				return err
 			}
@@ -178,7 +243,6 @@ func (r *repository) Start(ctx context.Context, id, adminID int64) (model.Mailin
 		if err := tx.Model(&model.Mailing{}).Where("id = ?", id).UpdateColumn("recipients", total).Error; err != nil {
 			return err
 		}
-		var err error
 		m, err = get(tx, id)
 		return err
 	})

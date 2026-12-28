@@ -1,10 +1,12 @@
-# Email to all accounts
+# Email to accounts
 
-> Read before changing `controller/mailing`, `repository/mailings` or how
-> `service/smtp` reports a failure.
+> Read before changing `controller/mailing`, `repository/mailings`, the
+> unsubscribe link or how `service/smtp` reports a failure.
 
-- **Service messages only.** No unsubscribe, so nothing optional goes this way.
-- **Every account but a deleted one gets it**, a closed one and one that cannot
+- **News goes only to a saved yes**, asked again as each email goes out, and
+  never to a closed or kept-out account. A service email has no unsubscribe.
+- **Opening an unsubscribe link only asks**, as mail scanners open links.
+- **Every account but a deleted one gets a service email**, a closed one and one that cannot
   sign in too: what it says binds them. So it asks neither `closed.Closed` nor
   `access.SentNothing`, as other email does. An emptied account keeps its rows.
 - **A claimed row is never claimed again.** Sent twice is worse than not known:

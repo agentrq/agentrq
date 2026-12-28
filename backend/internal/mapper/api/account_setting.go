@@ -25,6 +25,13 @@ func FromHTTPRequestToUpdateAccountSettingsRequestEntity(c fiber.Ctx) *entity.Up
 		}
 		settings[entity.SettingsDisplay] = display
 	}
+	if e := payload.Email; e != nil {
+		email := map[string]string{}
+		if e.News != nil {
+			email[entity.SettingNews] = *e.News
+		}
+		settings[entity.SettingsEmail] = email
+	}
 	return &entity.UpdateAccountSettingsRequest{Settings: settings}
 }
 
@@ -37,9 +44,13 @@ func FromHTTPRequestToDeleteAccountRequestEntity(c fiber.Ctx) *entity.DeleteAcco
 }
 
 func FromAccountSettingsResponseEntityToHTTPResponse(rs *entity.AccountSettingsResponse) []byte {
-	display := rs.Settings[entity.SettingsDisplay]
-	payload, _ := json.Marshal(view.AccountSettingsResponse{Settings: view.AccountSettings{
-		Display: view.DisplaySettings{TimeFormat: display[entity.SettingTimeFormat]},
-	}})
+	payload, _ := json.Marshal(view.AccountSettingsResponse{Settings: accountSettingsView(rs.Settings)})
 	return payload
+}
+
+func accountSettingsView(s entity.AccountSettings) view.AccountSettings {
+	return view.AccountSettings{
+		Display: view.DisplaySettings{TimeFormat: s[entity.SettingsDisplay][entity.SettingTimeFormat]},
+		Email:   view.EmailSettings{News: s[entity.SettingsEmail][entity.SettingNews]},
+	}
 }

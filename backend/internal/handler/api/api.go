@@ -315,6 +315,8 @@ func New(p Params) (Handler, error) {
 	h.registerPublicMachineRoutes()
 	// A hook URL carries its own credential, its token; see registerPublicHookRoutes.
 	h.registerPublicHookRoutes()
+	// An unsubscribe link carries its own credential, its token.
+	h.registerPublicMailRoutes()
 	// A public link carries its own credential; see registerPublicFileRoutes.
 	if p.Root != nil {
 		h.registerPublicFileRoutes(p.Root)

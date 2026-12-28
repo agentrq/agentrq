@@ -154,6 +154,7 @@ describe('the account settings page', () => {
     await settle()
     expect(replace).toHaveBeenCalledWith({ path: '/settings', query: { tab: 'notifications' } })
     expect(q('settings-notifications')).not.toBeNull()
+    expect(q('news-email')).not.toBeNull()
     q('toast-silence-start').click()
     await settle()
     expect(q('toast-silence-until')).not.toBeNull()
