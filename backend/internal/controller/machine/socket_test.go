@@ -62,13 +62,13 @@ func (a *fakeAuth) AuthenticateMachine(context.Context, string) (Identity, error
 	return Identity{}, ErrUnknownToken
 }
 
-func (a *fakeAuth) Touch(_ context.Context, id int64, _ time.Time, inst string) error {
+func (a *fakeAuth) Touch(_ context.Context, who Identity, _ time.Time, inst string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.touchErr != nil {
 		return a.touchErr
 	}
-	a.touched = append(a.touched, touch{id, inst})
+	a.touched = append(a.touched, touch{who.MachineID, inst})
 	return nil
 }
 
@@ -423,5 +423,24 @@ func TestAReleaseNamesItsOwnConnection(t *testing.T) {
 	since := s.Identity.Since
 	if since.IsZero() || !since.Equal(since.Truncate(time.Microsecond)) || !auth.releasedSince.Equal(since) {
 		t.Errorf("connected at %v, released %v", since, auth.releasedSince)
+	}
+}
+
+// What fails after the row was written takes it back, as its own connection.
+func TestAFailedConnectionReleasesWhatItWrote(t *testing.T) {
+	down := errors.New("down")
+	for name, auth := range map[string]*fakeAuth{
+		"connect": {connectErr: down},
+		"contest": {contestErr: down},
+		"touch":   {touchErr: down},
+	} {
+		reg := NewRegistry("a")
+		reg.Add(7, &fakeConn{}) // so that the one failing displaces another
+		if _, err := NewSession(t.Context(), reg, auth, Identity{MachineID: 7}, &fakeConn{}); !errors.Is(err, down) {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if len(auth.released) != 1 || auth.released[0] != (release{7, "a"}) || auth.releasedSince.IsZero() {
+			t.Errorf("%s: released %v at %v", name, auth.released, auth.releasedSince)
+		}
 	}
 }

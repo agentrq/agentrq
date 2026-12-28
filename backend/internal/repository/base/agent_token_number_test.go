@@ -245,7 +245,7 @@ func TestAMachineHeldByAnotherServerIsContested(t *testing.T) {
 			if tc.connects {
 				err = r.RecordMachineConnection(ctx, id, "10.0.0.1", "a", time.Now(), since, since)
 			} else {
-				err = r.TouchMachine(ctx, id, now, since, "a")
+				err = r.TouchMachine(ctx, id, "10.0.0.1", since, now, since, "a")
 			}
 			if m, gerr := r.GetMachine(ctx, id, 5); err != nil || gerr != nil || (m.ContestedAt != nil) != tc.contested {
 				t.Errorf("%+v: contested %v, %v %v", tc, m.ContestedAt, err, gerr)
@@ -334,7 +334,7 @@ func TestContestedIsComparedInOneZone(t *testing.T) {
 		if err := r.RecordMachineContested(ctx, 1, time.Now().In(west)); err != nil {
 			t.Fatal(err)
 		}
-		if err := r.TouchMachine(ctx, 2, time.Now().In(west), seen.Add(-time.Minute), "a"); err != nil {
+		if err := r.TouchMachine(ctx, 2, "10.0.0.1", time.Now(), time.Now().In(west), seen.Add(-time.Minute), "a"); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := r.RaiseAgentTokenNumber(ctx, 5, seen.Add(-time.Minute), time.Now().UTC().Add(-time.Minute), nil); err != nil {
@@ -579,5 +579,51 @@ func TestASlowReleaseLeavesTheNewConnection(t *testing.T) {
 		if m := release(second); m.InstanceID != "" || m.ConnectedAt != nil {
 			t.Errorf("its own: %q, %v", m.InstanceID, m.ConnectedAt)
 		}
+	})
+}
+
+// A heartbeat that takes the row from another server makes it name its own
+// connection: what was shown of the other no longer matches, and nothing
+// renews by it.
+func TestAHeartbeatThatTakesTheRowNamesItsOwnConnection(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		migrateAll(t, db)
+		ctx := t.Context()
+		mustCreate(t, db, &model.Machine{ID: 1, UserID: 5, TokenHash: "t"})
+		first := time.Now().UTC().Truncate(time.Microsecond)
+		second := first.Add(time.Microsecond)
+		if err := r.RecordMachineConnection(ctx, 1, "192.0.2.66", "a", first, first, first); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.RecordMachineConnection(ctx, 1, "10.0.0.1", "b", second, first, first); err != nil {
+			t.Fatal(err)
+		}
+		beat := func(from, instance string, since time.Time) {
+			t.Helper()
+			if err := r.TouchMachine(ctx, 1, from, since, time.Now(), first, instance); err != nil {
+				t.Fatal(err)
+			}
+			m, err := r.GetMachine(ctx, 1, 5)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if m.InstanceID != instance || m.ConnectedFrom != from || m.ConnectedAt == nil || !m.ConnectedAt.Equal(since) {
+				t.Errorf("after %s's beat: %q, %q, %v", instance, m.InstanceID, m.ConnectedFrom, m.ConnectedAt)
+			}
+		}
+		beat("192.0.2.66", "a", first)
+		// Again from the same server: nothing of the connection changes.
+		if err := r.TouchMachine(ctx, 1, "other", second, time.Now(), first, "a"); err != nil {
+			t.Fatal(err)
+		}
+		if m, err := r.GetMachine(ctx, 1, 5); err != nil || m.ConnectedFrom != "192.0.2.66" || !m.ConnectedAt.Equal(first) {
+			t.Errorf("a second beat: %q, %v, %v", m.ConnectedFrom, m.ConnectedAt, err)
+		}
+		beat("10.0.0.1", "b", second)
+		// And after a release, the row names whoever beats next.
+		if err := r.ReleaseMachine(ctx, 1, "b", second); err != nil {
+			t.Fatal(err)
+		}
+		beat("192.0.2.66", "a", first)
 	})
 }

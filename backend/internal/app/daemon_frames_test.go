@@ -790,9 +790,11 @@ func (quietAuth) AuthenticateMachine(context.Context, string) (machine.Identity,
 func (a quietAuth) Connect(context.Context, machine.Identity, string) (bool, error) {
 	return a.held, nil
 }
-func (a quietAuth) Held(context.Context, machine.Identity) (bool, error)  { return a.held, nil }
-func (quietAuth) Contest(context.Context, int64) error                    { return nil }
-func (quietAuth) Touch(context.Context, int64, time.Time, string) error   { return nil }
+func (a quietAuth) Held(context.Context, machine.Identity) (bool, error) { return a.held, nil }
+func (quietAuth) Contest(context.Context, int64) error                   { return nil }
+func (quietAuth) Touch(context.Context, machine.Identity, time.Time, string) error {
+	return nil
+}
 func (quietAuth) Release(context.Context, int64, string, time.Time) error { return nil }
 
 // What the hello says it can do is what the launch gate asks the registry.

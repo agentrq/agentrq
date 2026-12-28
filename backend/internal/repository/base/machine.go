@@ -219,13 +219,19 @@ func (r *repository) DeleteMachine(ctx context.Context, id, userID int64) error 
 // A narrow update rather than a full Save: a heartbeat arrives every few
 // seconds per machine, and writing every column each time would overwrite a
 // rename or a disable that landed in between.
-func (r *repository) TouchMachine(ctx context.Context, id int64, at, heardSince time.Time, instanceID string) error {
+//
+// A heartbeat that takes the row from another server writes where and since
+// when its own connection is, so the row always names one connection and a
+// raise never renews one by what was shown of another.
+func (r *repository) TouchMachine(ctx context.Context, id int64, from string, since, at, heardSince time.Time, instanceID string) error {
 	return r.conn(ctx).Model(&model.Machine{}).
 		Where("id = ?", id).
 		Updates(map[string]any{
-			"last_seen_at": at,
-			"instance_id":  instanceID,
-			"contested_at": contestedElsewhere(instanceID, heardSince, at),
+			"last_seen_at":   at,
+			"instance_id":    instanceID,
+			"contested_at":   contestedElsewhere(instanceID, heardSince, at),
+			"connected_at":   gorm.Expr("CASE WHEN instance_id <> ? THEN ? ELSE connected_at END", instanceID, since.UTC()),
+			"connected_from": gorm.Expr("CASE WHEN instance_id <> ? THEN ? ELSE connected_from END", instanceID, from),
 		}).Error
 }
 
