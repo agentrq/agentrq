@@ -176,3 +176,32 @@ func TestLoggerLeavesValuesOut(t *testing.T) {
 		t.Errorf("log lacks the statements: %s", got)
 	}
 }
+
+// A query of an attempt that is repeated is no error when it fails so, and is
+// one when it fails otherwise, or outside such an attempt.
+func TestLoggerRetried(t *testing.T) {
+	again := errors.New("again")
+	ctx := Retried(context.Background(), func(err error) bool { return errors.Is(err, again) })
+	buf := captureLog(t)
+	for _, c := range []struct {
+		name  string
+		ctx   context.Context
+		err   error
+		level string
+	}{
+		{"repeated", ctx, again, "debug"},
+		{"another failure", ctx, errors.New("broken"), "error"},
+		{"not repeated", context.Background(), again, "error"},
+	} {
+		buf.Reset()
+		Logger.Trace(c.ctx, time.Now(), query, c.err)
+		if got := buf.String(); !strings.Contains(got, `"level":"`+c.level+`"`) {
+			t.Errorf("%s: %s", c.name, got)
+		}
+	}
+	buf.Reset()
+	Logger.LogMode(logger.Silent).Trace(ctx, time.Now(), query, again)
+	if buf.Len() != 0 {
+		t.Errorf("silent, it logged %s", buf.String())
+	}
+}
