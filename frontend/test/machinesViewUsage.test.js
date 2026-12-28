@@ -175,3 +175,16 @@ describe('MachinesView: the stream reconnecting', () => {
     expect(fetchMachines).toHaveBeenCalledTimes(asked + 1)
   })
 })
+
+describe('a held machine in the list', () => {
+  it('is marked, and read again at its next event', async () => {
+    machines = [{ ...base, id: 'm1', name: 'box', needsConfirmation: true }]
+    const el = await mount()
+    const mark = () => el.querySelector('[data-test="machine-held"]')
+    expect(mark().textContent).toBe('Confirm')
+    machines = [{ ...base, id: 'm1', name: 'box' }]
+    stream.handler({ type: 'machine.updated', payload: { id: 'm1', online: true } })
+    await settle()
+    expect(mark()).toBeNull()
+  })
+})

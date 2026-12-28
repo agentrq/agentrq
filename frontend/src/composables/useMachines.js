@@ -200,8 +200,11 @@ export function useMachines(deps = {}) {
       if (id && (enrolmentCode.value || !mayAdd) && !machines.value.some((m) => m.id === id)) {
         return checkEnrolled(id)
       }
+      // No event says a held machine was confirmed, so the list is read again.
+      const held = machines.value.some((m) => m.id === id && m.needsConfirmation)
       machines.value = applyMachineEvent(machines.value, event)
       reads.changed()
+      if (held) return load({ quiet: true })
       return
     }
     if (event?.type === 'session.updated') {

@@ -34,7 +34,7 @@ import {
 } from './useAgentLaunch'
 import { launchTerminalSize } from './useLaunchTerminalSize'
 import { applyMachineEvent } from './useMachines'
-import { needsServe } from './useMachineFormat'
+import { isSessionLive, needsServe } from './useMachineFormat'
 import { freshReads } from './useStreamReconnect'
 import { pageAccount } from '../utils/pageAccount'
 
@@ -120,6 +120,8 @@ export function useWorkspaceAgentLaunch(deps = {}) {
     // fork's is made from, so it decides whether the launch can work.
     parent,
     fetchMachines = api.fetchMachines,
+    // Read when called, so a test's partial mock of the API never trips here.
+    fetchSessions = (...a) => api.fetchWorkspaceSessions(...a),
     launchAgent = api.launchAgent,
     measureTerminalSize = launchTerminalSize,
     fetchAcpAgents,
@@ -179,8 +181,25 @@ export function useWorkspaceAgentLaunch(deps = {}) {
    */
   const noMachine = computed(() => loaded.value && available.value.length === 0)
 
-  /** With none to run on, the one to confirm, if one is waiting for that. */
-  const toConfirm = computed(() => (noMachine.value ? heldMachine(machines.value) : null))
+  /** The machines this workspace's agents run on, read while one waits. */
+  const running = ref([])
+
+  async function lookForAgents() {
+    const id = workspace?.value?.id
+    if (!id || !heldMachine(machines.value)) return
+    const sessions = await fetchSessions(id).catch(() => [])
+    running.value = sessions.filter((s) => isSessionLive(s.status)).map((s) => s.machineId)
+  }
+
+  /**
+   * The one to confirm: where this workspace's agent stays until then, and
+   * with none to run on, whichever is waiting.
+   */
+  const toConfirm = computed(
+    () =>
+      machines.value.find((m) => m.needsConfirmation && running.value.includes(m.id)) ??
+      (noMachine.value ? heldMachine(machines.value) : null)
+  )
 
   /** With none online, the one to start again, if there is one to start. */
   const offlineMachine = computed(() =>
@@ -226,6 +245,7 @@ export function useWorkspaceAgentLaunch(deps = {}) {
     try {
       const data = await reads.read(fetchMachines)
       machines.value = data?.machines ?? []
+      await lookForAgents()
       if (!machineId.value) {
         const start = launchStart(workspace?.value?.id, launchableMachines(machines.value))
         machineId.value = start.machineId

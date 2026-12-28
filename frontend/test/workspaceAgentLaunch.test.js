@@ -101,6 +101,30 @@ describe('machineChoiceEligibility', () => {
     expect(theirs).toEqual({ ok: false, reason: 'The person whose account this is has to confirm a machine first.' })
   })
 
+  it('names the machine this workspace\'s agent waits on, though another is free', async () => {
+    const held = { id: 'held', enabled: true, online: true, needsConfirmation: true }
+    const fetchSessions = vi.fn().mockResolvedValue([
+      { machineId: 'held', status: 'exited' },
+      { machineId: 'held', status: 'running' },
+    ])
+    const { l } = harness({ machines: [held, READY_MACHINE], deps: { fetchSessions } })
+    await l.load()
+    expect(fetchSessions).toHaveBeenCalledWith('ws1')
+    expect(l.toConfirm.value.id).toBe('held')
+
+    // Only agents still there count, and a read that fails names none.
+    for (const answer of [Promise.resolve([{ machineId: 'held', status: 'exited' }]), Promise.reject(new Error('down'))]) {
+      fetchSessions.mockReturnValue(answer)
+      await l.load()
+      expect(l.toConfirm.value).toBeNull()
+    }
+
+    // With none held, nothing more is asked.
+    const calm = harness({ deps: { fetchSessions: vi.fn() } })
+    await calm.l.load()
+    expect(calm.deps.fetchSessions).not.toHaveBeenCalled()
+  })
+
   it('names the machine to confirm, and reads again until it is', async () => {
     const held = { id: 'held', enabled: true, online: true, needsConfirmation: true }
     const down = { id: 'down', enabled: true, online: false }
