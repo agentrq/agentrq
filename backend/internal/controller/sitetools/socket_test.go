@@ -769,7 +769,7 @@ func TestTheSocketClosesForADeletedPersonOnAnotherAccount(t *testing.T) {
 func TestTheSocketClosesForAPersonKeptOut(t *testing.T) {
 	out := make(chan struct{})
 	r := newRig(t, newMemStore(), func(h *Handler) {
-		h.KeptOut = func(_ context.Context, userID int64) <-chan struct{} {
+		h.KeptOut = func(_ context.Context, userID, _ int64) <-chan struct{} {
 			if userID != testUser {
 				t.Errorf("watching over account %d", userID)
 			}

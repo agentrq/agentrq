@@ -74,7 +74,7 @@ func TestOpeningReachesEveryServer(t *testing.T) {
 			}
 
 			token, err := auth.NewTokenService(auth.TokenConfig{APISecret: "acp-test-secret", MCPSecret: "acp-test-secret"}).
-				CreateToken(monoflake.ID(alice).String(), "a@example.com", "A", "")
+				CreateToken(monoflake.ID(alice).String(), monoflake.ID(alice).String(), "a@example.com", "A", "")
 			if err != nil {
 				t.Fatal(err)
 			}

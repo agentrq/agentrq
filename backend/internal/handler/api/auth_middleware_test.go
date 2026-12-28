@@ -43,7 +43,7 @@ func TestAuthMiddleware_AcceptsOnlyASession(t *testing.T) {
 	}
 
 	t.Run("a session is let in", func(t *testing.T) {
-		session, _ := tokens.CreateToken("user-1", "a@b.com", "A", "")
+		session, _ := tokens.CreateToken("user-1", "user-1", "a@b.com", "A", "")
 		if got := get(t, session); got != http.StatusOK {
 			t.Errorf("status = %d, want 200", got)
 		}
@@ -52,7 +52,7 @@ func TestAuthMiddleware_AcceptsOnlyASession(t *testing.T) {
 	t.Run("a picture saved at a bucket that is private now is shown from the server", func(t *testing.T) {
 		storedlink.SetMoves(storedlink.Move{From: "https://s3/b", To: "https://app/storage"})
 		defer storedlink.SetMoves()
-		session, _ := tokens.CreateToken("user-1", "a@b.com", "A", "https://s3/b/avatars/u-1/a.png")
+		session, _ := tokens.CreateToken("user-1", "user-1", "a@b.com", "A", "https://s3/b/avatars/u-1/a.png")
 		req := httptest.NewRequest(http.MethodGet, "/auth/user", nil)
 		req.AddCookie(&http.Cookie{Name: "at", Value: session})
 		res, err := app.Test(req)
@@ -130,7 +130,7 @@ func TestAuthMiddleware_AnotherRegionsSessionIsToldItsURL(t *testing.T) {
 	h := &handler{tokenSvc: tokens(auth.Region{ID: "us", Others: map[string]auth.RegionURLs{"eu": {App: "https://eu.app.example.com"}}})}
 	app := fiber.New()
 	app.Use(h.authMiddleware())
-	session, _ := tokens(auth.Region{ID: "eu"}).CreateToken("user-1", "a@b.com", "A", "")
+	session, _ := tokens(auth.Region{ID: "eu"}).CreateToken("user-1", "user-1", "a@b.com", "A", "")
 	req := httptest.NewRequest(http.MethodGet, "/auth/user", nil)
 	req.AddCookie(&http.Cookie{Name: "at", Value: session})
 	res, err := app.Test(req)

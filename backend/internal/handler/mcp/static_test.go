@@ -105,7 +105,7 @@ func TestStatic_Refusals(t *testing.T) {
 		"a token signed by another server": {mint(other.CreateMCPToken(streamUser, streamWorkspaceID, "access")), msgUnauthorized, http.StatusUnauthorized},
 		"a refresh token":                  {mintWorkspaceToken(t, streamWorkspaceID, "refresh"), msgUnauthorized, http.StatusUnauthorized},
 		"an authorization code":            {mint(streamTokens.CreateOAuthCodeToken(streamUser, streamWorkspaceID, "")), msgUnauthorized, http.StatusUnauthorized},
-		"a person's session":               {mint(streamTokens.CreateToken(streamUser, "a@b.com", "A", "")), msgUnauthorized, http.StatusUnauthorized},
+		"a person's session":               {mint(streamTokens.CreateToken(streamUser, streamUser, "a@b.com", "A", "")), msgUnauthorized, http.StatusUnauthorized},
 		"a token with no workspace":        {signed(streamUser, "access"), msgUnauthorized, http.StatusUnauthorized},
 		"a token with no user":             {signed("", streamWorkspaceID, "access"), msgUnauthorized, http.StatusUnauthorized},
 		"a supervisor token":               {mint(streamTokens.CreateSupervisorToken(streamUser, auth.SupervisorResource, "access")), msgUseSupervisor, http.StatusForbidden},

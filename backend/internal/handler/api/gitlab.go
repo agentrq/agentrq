@@ -35,12 +35,16 @@ func (h *handler) getGitLabConnection() fiber.Handler {
 		if err != nil {
 			return sendSkillError(c, err)
 		}
+		rs.AuthorizeURL, rs.WriteAuthorizeURL = h.ownLink(c, rs.AuthorizeURL), h.ownLink(c, rs.WriteAuthorizeURL)
 		return c.Send(mapper.FromGitLabConnectionResponseEntityToHTTPResponse(rs))
 	}
 }
 
 func (h *handler) connectGitLab() fiber.Handler {
 	return func(c fiber.Ctx) error {
+		if onAnotherAccount(c) {
+			return refuseOtherAccount(c)
+		}
 		c.Set(_headerContentType, _mimeJSON)
 		rq := mapper.FromHTTPRequestToConnectGitLabRequestEntity(c)
 		if rq == nil {

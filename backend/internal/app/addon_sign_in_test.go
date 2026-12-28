@@ -125,7 +125,7 @@ func TestAddOnAuthn(t *testing.T) {
 	if _, err := authn.Authenticate(context.Background(), newTestToken(t, tokens, "00000000003")); !errors.Is(err, auth.ErrUnavailable) || errors.Is(err, addon.ErrNotSignedIn) {
 		t.Errorf("a person: %v", err)
 	}
-	root, _ := tokens.CreateToken("00000000001", rootaccount.Email, "Root", "")
+	root, _ := tokens.CreateToken("00000000001", "00000000001", rootaccount.Email, "Root", "")
 	if _, err := authn.Authenticate(context.Background(), root); err != nil {
 		t.Errorf("root: %v", err)
 	}

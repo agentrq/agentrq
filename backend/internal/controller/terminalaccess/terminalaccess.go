@@ -71,6 +71,10 @@ func (l Lookup) viewer(r *http.Request, sessionID uint64) (personID, accountID s
 		return "", "", http.ErrNoCookie
 	}
 	who, err := l.Authn.Authenticate(r.Context(), token)
+	// A ticket names the account it was made for; a cookie's page says it here.
+	if err == nil && !who.ShowsAccount(auth.PageAccount(r)) {
+		err = auth.ErrPageAccount
+	}
 	return who.PersonID, who.AccountID(), err
 }
 
@@ -86,6 +90,20 @@ func (l Lookup) LookupSession(r *http.Request, sessionID uint64) (machine.Attach
 	}
 	if l.Closed != nil && l.Closed(accountID) {
 		return machine.Attachment{}, fmt.Errorf("app: the account is closed")
+	}
+
+	// A ticket lives a minute: whether its person may still work on the account
+	// is asked before anything is attached. A cookie's session has been asked.
+	if accountID != personID && r.URL.Query().Get("ticket") != "" {
+		u, err := l.Repo.SystemGetUser(r.Context(), personID)
+		if err != nil {
+			return machine.Attachment{}, err
+		}
+		who := mapper.FromUserModelToIdentity(personID, u)
+		who.Account = account
+		if err := l.Authn.Recheck(r.Context(), who); err != nil {
+			return machine.Attachment{}, err
+		}
 	}
 
 	// Scoped to the account by the query itself rather than by a check after it.
@@ -113,6 +131,9 @@ func (l Lookup) LookupSession(r *http.Request, sessionID uint64) (machine.Attach
 			return machine.Attachment{}, userErr
 		}
 		who := mapper.FromUserModelToIdentity(personID, u)
+		if account != person {
+			who.Account = account
+		}
 		var refusal error
 		if watch, refusal = l.Allowed(r, who, sess.WorkspaceID, m.ID); refusal != nil {
 			return machine.Attachment{}, refusal

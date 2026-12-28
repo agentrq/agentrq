@@ -73,8 +73,19 @@ func ClosedStreams(closed ClosedAccounts, authn auth.Authenticator, tokens auth.
 			http.Error(w, auth.ErrUnavailable.Error(), http.StatusServiceUnavailable)
 			return
 		}
+		if errors.Is(err, auth.ErrAccountNotAllowed) {
+			w.Header().Set(auth.RefusalHeader, err.Error())
+			http.Error(w, err.Error(), http.StatusForbidden)
+			return
+		}
 		if err != nil {
 			http.Error(w, "Unauthorized", http.StatusUnauthorized)
+			return
+		}
+		// A page of another account is refused for that by next, which opens
+		// it no stream.
+		if !who.ShowsAccount(auth.PageAccount(r)) {
+			next.ServeHTTP(w, r)
 			return
 		}
 		userID := monoflake.IDFromBase62(who.AccountID()).Int64()

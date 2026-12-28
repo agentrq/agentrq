@@ -750,7 +750,7 @@ func New(cfg Config) (*App, error) {
 	terminalTexts = terminaltext.New(terminaltext.Params{
 		Repo:    repo,
 		Allowed: access.TerminalStillAllowed(checker, authn, crudCtrl),
-		KeptOut: access.KeptOut(authn, crudCtrl),
+		KeptOut: ofAccount(access.KeptOut(authn, crudCtrl)),
 	})
 
 	// The agent launch, built below once the MCP manager it needs exists; the
@@ -1272,6 +1272,8 @@ func New(cfg Config) (*App, error) {
 			}
 		}()
 		// Outside clients.Middleware, so it sees the proxy's own address.
+		// Inside record, whose stamp it reads.
+		finalRouter = sessionHome(tokenSvc, finalRouter)
 		finalRouter = cluster.record(finalRouter)
 		cluster.formerAccounts = accountIDs.All()
 		if lease != nil {
@@ -1535,6 +1537,11 @@ func skipStaticHandler(path string) bool {
 	return !namesAFile(path)
 }
 
+// ofAccount watches over an account on its own behalf.
+func ofAccount(keptOut func(ctx context.Context, personID, accountID int64) <-chan struct{}) func(ctx context.Context, userID int64) <-chan struct{} {
+	return func(ctx context.Context, userID int64) <-chan struct{} { return keptOut(ctx, userID, userID) }
+}
+
 // terminalViewCounter is the one thing the terminal hooks need.
 //
 // Narrow rather than the whole controller, so the hook can be tested with four
@@ -1591,8 +1598,19 @@ func eventsHandler(ctrl crud.Controller, bus *eventbus.Bus, authn auth.Authentic
 			http.Error(w, auth.ErrUnavailable.Error(), http.StatusServiceUnavailable)
 			return
 		}
+		if errors.Is(err, auth.ErrAccountNotAllowed) {
+			w.Header().Set(auth.RefusalHeader, err.Error())
+			http.Error(w, err.Error(), http.StatusForbidden)
+			return
+		}
 		if err != nil {
 			http.Error(w, "Unauthorized", http.StatusUnauthorized)
+			return
+		}
+		if !who.ShowsAccount(auth.PageAccount(r)) {
+			w.Header().Set(auth.RefusalHeader, auth.ErrPageAccount.Error())
+			w.Header().Set(auth.PageAccountHeader, who.AccountID())
+			http.Error(w, auth.ErrPageAccount.Error(), http.StatusConflict)
 			return
 		}
 		// Who may is the person's; what is watched is the account's.

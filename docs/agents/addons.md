@@ -245,3 +245,32 @@ are in agentrq-pro.
   `TestARefusedObjectIsAnsweredAsOneThatIsNotThere`.
 - **A yes of `Authz` only narrows**: the queries still hold each person to their
   own, which is why one that does not run asks nothing.
+
+## Working on another account
+
+- **A session on another account than its person's is asked of `Authn.WorksOn`
+  at every request and on every open connection.** No answer is a 503, never a
+  turn to the person's own account. Root never switches.
+- **Going back to a release without this is not safe once somebody has
+  switched**: it renews their session as their own account, under a page that
+  still shows the other.
+- **Its tokens have an audience of their own** (`audienceFor`), so a server that
+  does not know `acc` refuses them instead of serving the person's own.
+- **A page names the account it was loaded for** (`X-AgentRQ-Page-Account`, or
+  `pageAccount`), and another account's session answers no request without it,
+  bar `/auth/user` and files (`_file:read`, `_attachment:read` routes). A new
+  door outside REST checks `Identity.ShowsAccount`.
+- **Nothing that keeps working after the person has left is made on another
+  account** (`onAnotherAccount`): no credential of the account alone (consent,
+  workspace token, enrolment code, browser ticket, hook URL), and no way out of
+  it that they choose (Slack, GitHub, GitLab, Git sync). A new one refuses too,
+  until it names the person. **An add-on's route that keeps either** (a webhook,
+  a share link) refuses where `Host.PersonID` differs from `Host.AccountID`.
+- **What the refusals do not cover**: whoever can open a terminal on the
+  account's machine, or save an agent program there, can keep something, and a
+  launched agent's token is on that machine for up to a year.
+- **A renewal keeps the account** the device cookie names, and asks again; it
+  never turns to the person's own by itself.
+- **Upgrade every instance before anything issues such a session**: an older one
+  beside a newer renews it as the person's own account, under a page that still
+  shows the other.

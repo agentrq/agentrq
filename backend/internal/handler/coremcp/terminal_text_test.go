@@ -20,7 +20,7 @@ type fakeTerminals struct {
 	machine int64
 }
 
-func (f fakeTerminals) OfWorkspace(_ context.Context, userID, workspaceID, machineID int64) entity.TerminalText {
+func (f fakeTerminals) OfWorkspace(_ context.Context, _, userID, workspaceID, machineID int64) entity.TerminalText {
 	if userID == 0 || workspaceID != 7 {
 		f.t.Errorf("asked for user %d, workspace %d", userID, workspaceID)
 	}

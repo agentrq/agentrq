@@ -250,7 +250,7 @@ func TestWorkspaceMCP_PermissionAnswer(t *testing.T) {
 
 	heard := env.agent.listen(t)
 	tokens := auth.NewTokenService(auth.TokenConfig{APISecret: "acp-test-secret", MCPSecret: "acp-test-secret"})
-	token, err := tokens.CreateToken(monoflake.ID(pinUserID).String(), "pins@example.com", "Pins", "")
+	token, err := tokens.CreateToken(monoflake.ID(pinUserID).String(), monoflake.ID(pinUserID).String(), "pins@example.com", "Pins", "")
 	if err != nil {
 		t.Fatal(err)
 	}

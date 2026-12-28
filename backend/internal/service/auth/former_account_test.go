@@ -47,7 +47,7 @@ func TestATokenOfAFormerIDIsItsAccountsNow(t *testing.T) {
 		// misused reads it as another kind.
 		misused func(token string) (string, error)
 	}{
-		"session":          {func(s TokenService, u string) (string, error) { return s.CreateToken(u, "e", "n", "") }, session, refresh},
+		"session":          {func(s TokenService, u string) (string, error) { return s.CreateToken(u, u, "e", "n", "") }, session, refresh},
 		"session refresh":  {func(s TokenService, u string) (string, error) { return s.CreateRefreshToken(u) }, refresh, session},
 		"workspace":        {func(s TokenService, u string) (string, error) { return s.CreateMCPToken(u, ws, "access") }, any, session},
 		"workspace client": {func(s TokenService, u string) (string, error) { return s.CreateMCPToken(u, ws, "refresh") }, any, session},

@@ -527,7 +527,7 @@ func TestAddOnHost(t *testing.T) {
 func signedInGet(t *testing.T, a *App, path string) (int, string) {
 	t.Helper()
 	token, err := auth.NewTokenService(auth.TokenConfig{APISecret: "acp-test-secret", MCPSecret: "acp-test-secret"}).
-		CreateToken(monoflake.ID(482467435371298817).String(), "oss@example.com", "OSS", "")
+		CreateToken(monoflake.ID(482467435371298817).String(), monoflake.ID(482467435371298817).String(), "oss@example.com", "OSS", "")
 	if err != nil {
 		t.Fatal(err)
 	}
