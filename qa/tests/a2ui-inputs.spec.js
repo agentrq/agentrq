@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 import { test, expect } from '../lib/fixtures.js'
-import { agentSession, createTask, finishOngoingTasks, getTask, setTaskStatus, unique, watchTraffic } from '../lib/app.js'
+import { answerCard, agentSession, createTask, finishOngoingTasks, getTask, setTaskStatus, unique, watchTraffic } from '../lib/app.js'
 
 const CATALOG = 'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json'
 
@@ -79,7 +79,7 @@ test('a choice card in a reply: picking and pressing a Button answers it once', 
   await expect(surface.getByText('Pick an environment first'), "the check's message, gone").toHaveCount(0)
   await shots(page, surface, 'a2ui-choice')
 
-  await deploy.click()
+  await answerCard(deploy)
   await expect(surface, 'the card, answered').toHaveAttribute('data-answered', 'true')
   await expect(deploy, 'the chosen Button').toHaveAttribute('data-chosen', 'true')
   await expect(surface.getByRole('button', { name: 'Hold' }), 'the other Button').toBeDisabled()
@@ -164,7 +164,7 @@ test('a question asked as a form card: what is entered answers the waiting agent
   await surface.getByLabel('Notify the channel').check()
   await shots(page, surface, 'a2ui-form')
 
-  await release.click()
+  await answerCard(release)
   const told = result(await asked)
   expect(told.refused, 'the elicit').toBe(false)
   const answer = JSON.parse(told.text.slice(told.text.indexOf('{')))

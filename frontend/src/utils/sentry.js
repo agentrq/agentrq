@@ -2,7 +2,8 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-import { API_BASE_URL } from '../api'
+import { API_BASE_URL, apiFetch } from '../api'
+import { namePageAccount } from './pageAccount'
 import { isReloadingForStaleChunk } from './staleChunk'
 
 /**
@@ -16,7 +17,7 @@ import { isReloadingForStaleChunk } from './staleChunk'
  */
 export async function startSentry(app, { load = () => import('@sentry/vue') } = {}) {
   try {
-    const res = await fetch(`${API_BASE_URL}/sentry`)
+    const res = await apiFetch(`${API_BASE_URL}/sentry`)
     if (!res.ok) return false
     const cfg = await res.json()
     if (!cfg?.dsn) return false
@@ -27,6 +28,8 @@ export async function startSentry(app, { load = () => import('@sentry/vue') } = 
       environment: cfg.environment,
       release: __APP_VERSION__,
       tunnel: `${API_BASE_URL}/sentry`,
+      // Named, but on its own: a relay Sentry refuses must not hold the app's calls back.
+    transport: (options) => Sentry.makeFetchTransport(options, namePageAccount((input, init) => fetch(input, init), API_BASE_URL)),
       integrations: (defaults) => defaults.filter((i) => i.name !== 'BrowserSession'),
       beforeSend: (event, hint) => (isReloadingForStaleChunk(hint.originalException) ? null : event),
     })

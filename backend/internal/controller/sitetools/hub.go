@@ -119,6 +119,14 @@ func (h *Hub) Remove(userID int64, browserID string, c Conn) {
 func (h *Hub) CloseAccount(userID int64) {
 	h.mu.Lock()
 	h.gone[userID] = true
+	h.mu.Unlock()
+	h.CloseOpen(userID)
+}
+
+// CloseOpen closes what CloseAccount closes, of an account that stays: its
+// browsers may connect again.
+func (h *Hub) CloseOpen(userID int64) {
+	h.mu.Lock()
 	var conns []Conn
 	for k, c := range h.conns {
 		if k.userID == userID || h.persons[k] == userID {

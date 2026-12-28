@@ -16,7 +16,7 @@ import { useEscapeKey } from '../composables/useEscapeKey'
 import { useToasts } from '../composables/useToasts'
 import { recordUiAction } from '../composables/useUiTelemetry'
 import { writeClipboard } from '../composables/useMarkdownLinks'
-import { TELEMETRY_UI_COPY_LINK } from '../api'
+import { apiFetch, TELEMETRY_UI_COPY_LINK } from '../api'
 import { usePlatformStore } from '../stores/platformStore'
 import HtmlPageFrame from './HtmlPageFrame.vue'
 import CopiedIcon from './CopiedIcon.vue'
@@ -47,7 +47,7 @@ const gone = ref(false)
 // The headers alone say it: the file itself is not read a second time.
 async function checkGone() {
   const att = props.attachment
-  const res = await fetch(props.src, { method: 'HEAD' }).catch(() => null)
+  const res = await apiFetch(props.src, { method: 'HEAD' }).catch(() => null)
   if (res?.status === 404 && att === props.attachment) gone.value = true
 }
 

@@ -173,7 +173,8 @@ are in agentrq-pro.
 - **An add-on with a `user_id` column needs an `AccountDeleted` hook, and one
   with an email address an `AccountDeleting` hook**: core deletes only its own
   tables, the person was told all their data goes, and by `AccountDeleted` the
-  address is erased and matches nothing.
+  address is erased and matches nothing. One that keeps what an account owns
+  needs `AccountEmptied` too.
 - **`addon/servertest` starts the released server in a test**, not one put
   together for it: what it changes goes through `app.Config.InTest` and is
   only what paces people (write limits, the Git Sync wait, how soon an add-on is asked

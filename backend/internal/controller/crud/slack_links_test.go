@@ -17,8 +17,9 @@ import (
 
 // endedLinks records which of its links a deletion asked to end.
 type endedLinks struct {
-	links []entity.SlackLink
-	ended []int64 // their workspaces
+	links    []entity.SlackLink
+	ended    []int64 // their workspaces
+	replaced []int64
 }
 
 func (e *endedLinks) End(_ context.Context, going func(entity.SlackLink) bool) {
@@ -29,8 +30,10 @@ func (e *endedLinks) End(_ context.Context, going func(entity.SlackLink) bool) {
 	}
 }
 
-func (e *endedLinks) EndReplaced(context.Context, entity.SlackLink) {}
-func (e *endedLinks) Sweep(context.Context)                         {}
+func (e *endedLinks) EndReplaced(_ context.Context, l entity.SlackLink) {
+	e.replaced = append(e.replaced, l.WorkspaceID)
+}
+func (e *endedLinks) Sweep(context.Context) {}
 
 func linkedWorkspaces(account int64, ids ...int64) *endedLinks {
 	e := &endedLinks{links: []entity.SlackLink{{WorkspaceID: 999, UserID: account + 1}}}

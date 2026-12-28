@@ -32,6 +32,7 @@ type hookSet struct {
 	panoDocDeleted    []func(*gorm.DB, int64) error
 	accountDeleting   []func(*gorm.DB, int64, string, time.Time) error
 	accountDeleted    []func(*gorm.DB, int64, time.Time) error
+	accountEmptied    []func(*gorm.DB, int64, time.Time) error
 	accountCreated    []func(*gorm.DB, addon.Account) error
 	objectCreated     []func(*gorm.DB, addon.Object) error
 	agentStarting     []func(*gorm.DB, addon.AgentSession) error
@@ -61,6 +62,7 @@ func hookSetOf(all []addon.Hooks) hookSet {
 		s.panoDocDeleted = withHook(s.panoDocDeleted, h.PanoDocDeleted)
 		s.accountDeleting = withHook(s.accountDeleting, h.AccountDeleting)
 		s.accountDeleted = withHook(s.accountDeleted, h.AccountDeleted)
+		s.accountEmptied = withHook(s.accountEmptied, h.AccountEmptied)
 		s.accountCreated = withHook(s.accountCreated, h.AccountCreated)
 		s.objectCreated = withHook(s.objectCreated, h.ObjectCreated)
 		s.agentStarting = withHook(s.agentStarting, h.AgentStarting)
@@ -108,6 +110,9 @@ func Hooks() addon.Hooks {
 		},
 		AccountDeleted: func(tx *gorm.DB, userID int64, at time.Time) error {
 			return runHooks(hooks.accountDeleted, func(f func(*gorm.DB, int64, time.Time) error) error { return f(tx, userID, at) })
+		},
+		AccountEmptied: func(tx *gorm.DB, userID int64, at time.Time) error {
+			return runHooks(hooks.accountEmptied, func(f func(*gorm.DB, int64, time.Time) error) error { return f(tx, userID, at) })
 		},
 		AccountCreated: func(tx *gorm.DB, a addon.Account) error {
 			return runHooks(hooks.accountCreated, func(f func(*gorm.DB, addon.Account) error) error { return f(tx, a) })

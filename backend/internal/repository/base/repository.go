@@ -432,6 +432,8 @@ type Repository interface {
 	// AccountDeleted reports whether the account was deleted.
 	AccountDeleted(ctx context.Context, userID int64) (bool, error)
 	ClearDeletedAccount(ctx context.Context, userID int64, at time.Time) (model.DeletedAccount, error)
+	EmptyAccount(ctx context.Context, userID int64, at time.Time, stillDue AccountCheck) (model.DeletedAccount, error)
+	CountAccountData(ctx context.Context, userID int64) (map[string]int64, error)
 	ListAccountsDeletedSince(ctx context.Context, since time.Time) ([]int64, error)
 	ListAccountsToClear(ctx context.Context, since, clearedBefore time.Time) ([]int64, error)
 	ListDeletedFiles(ctx context.Context, store, after string, limit int) ([]model.DeletedFile, error)

@@ -345,7 +345,7 @@
                </div>
                <!-- A card the agent drew, or its question drawn as one, under its text unless the card shows it (folded: the card alone); the raw toggle shows the text alone. -->
                <A2uiSurface v-if="isCardMetadata(m.metadata) && !rawMessages.has(m.id)" :metadata="m.metadata" :text="m.text"
-                            :attachments="m.attachments" :workspace-id="workspaceId" class="text-[13px] text-gray-800 dark:text-zinc-200"
+                            :attachments="m.attachments" :workspace-id="workspaceId" :card-id="m.id" class="text-[13px] text-gray-800 dark:text-zinc-200"
                             :read-only="cardReadOnly(m)" :busy="cardsSending.has(m.id)" @action="sendCardAction(m, $event)"
                             :with-text="!(isProgressCard(m) && cardPins.isCollapsed(m.id))"
                             :class="isProgressCard(m) && cardPins.isCollapsed(m.id) ? FOLDED_CARD : ''" :data-collapsed="isProgressCard(m) && cardPins.isCollapsed(m.id) ? 'true' : undefined" data-quote-source />
@@ -384,7 +384,7 @@
                      <p v-if="toolInput(m).agent" data-test="agent-words" class="text-[11px] text-gray-600 dark:text-zinc-400 break-words">The agent's own words: {{ toolInput(m).agent }}</p>
 
                      <!-- Pending verdict buttons -->
-                     <div v-if="!readOnly" class="flex flex-wrap gap-2 pt-2 border-t border-gray-100 dark:border-zinc-800">
+                     <div v-if="!readOnly" v-settled="m.id" class="flex flex-wrap gap-2 pt-2 border-t border-gray-100 dark:border-zinc-800">
                         <button @click="handleVerdict(m, 'allow')"
                                 :disabled="!!workspace.archivedAt || notRead(m)"
                                 :aria-describedby="notRead(m) ? `allow-waits-${m.id}` : undefined"
@@ -468,7 +468,7 @@
                  <div class="p-3 flex flex-col gap-3 min-w-0">
                    <template v-if="m.metadata.status === 'pending' && isElicitExpired(m, elicitNow)">
                      <p class="text-[11px] text-gray-600 dark:text-zinc-400">The agent stopped waiting for this answer. It has to ask again.</p>
-                     <div v-if="!readOnly" data-test="elicit-actions" :class="[BUTTON_ROW, 'pt-2 border-t border-gray-100 dark:border-zinc-800']">
+                     <div v-if="!readOnly" v-settled="m.id" data-test="elicit-actions" :class="[BUTTON_ROW, 'pt-2 border-t border-gray-100 dark:border-zinc-800']">
                         <button @click="submitElicitation(m, 'cancel')" :disabled="!!workspace.archivedAt"
                                 :class="CHAT_SECONDARY_BUTTON">
                           Dismiss
@@ -537,7 +537,7 @@
                                 :value="getElicitFormValue(m, field.name)" @input="setElicitFormValue(m, field.name, $event.target.value)"
                                 :class="['mt-0.5', ELICIT_FIELD]" />
                        </div>
-                       <div v-if="!readOnly" data-test="elicit-actions" :class="[BUTTON_ROW, 'pt-2 border-t border-gray-100 dark:border-zinc-800']">
+                       <div v-if="!readOnly" v-settled="m.id" data-test="elicit-actions" :class="[BUTTON_ROW, 'pt-2 border-t border-gray-100 dark:border-zinc-800']">
                           <button @click="submitElicitation(m, 'decline')" :disabled="!!workspace.archivedAt"
                                   :class="CHAT_SECONDARY_BUTTON">
                             Decline
@@ -551,7 +551,7 @@
                      <template v-else>
                        <a :href="m.metadata.url" target="_blank" rel="noopener noreferrer"
                           class="text-[11px] text-blue-600 dark:text-blue-400 underline break-all">{{ m.metadata.url }}</a>
-                       <div v-if="!readOnly" data-test="elicit-actions" :class="[BUTTON_ROW, 'pt-2 border-t border-gray-100 dark:border-zinc-800']">
+                       <div v-if="!readOnly" v-settled="m.id" data-test="elicit-actions" :class="[BUTTON_ROW, 'pt-2 border-t border-gray-100 dark:border-zinc-800']">
                           <button @click="submitElicitation(m, 'cancel')" :disabled="!!workspace.archivedAt"
                                   :class="CHAT_SECONDARY_BUTTON">
                             Cancel
@@ -1138,6 +1138,7 @@ import {
 import { belongsInThread, messagesSince, recentToolCalls } from '../composables/useTrajectory';
 import { copyOfInput, foldedOnCard, readToolInput, visible } from '../composables/useToolInput';
 import ApprovalInput from '../components/ApprovalInput.vue';
+import { vSettled } from '../composables/useSettledAnswer';
 import { groupTurns, summarize, useActivityShown } from '../composables/useToolActivity';
 import { agentIsWorking, agentIsBusy, turnStartedAt, NOTHING_TO_STOP, activitySince, formatElapsed, workDurations, workingPlaceholder } from '../composables/useAgentTurn';
 import { agentDisplayName, messageWriter } from '../composables/useAgentPicker';

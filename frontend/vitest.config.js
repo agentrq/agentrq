@@ -33,6 +33,7 @@ export default defineConfig({
     // works on `document` — both need a DOM even for non-component tests.
     environment: 'jsdom',
     include: ['test/**/*.test.js', 'addons/*/test/**/*.test.js'],
+    setupFiles: ['./test/setupSettledAnswer.js'],
     // Styles are irrelevant to behaviour here, and processing them would drag
     // the whole Tailwind pipeline into every run.
     css: false,
@@ -42,6 +43,8 @@ export default defineConfig({
         'serviceWorker.vite.js',
         'src/app.js',
         'src/addons.js',
+        'src/components/AccountList.vue',
+        'src/composables/useAccountList.js',
         'src/addOnRegistry.js',
         'src/pageModes.js',
         'addons/**/*.{js,vue}',
@@ -50,12 +53,14 @@ export default defineConfig({
         'src/utils/databaseAway.js',
         'src/utils/personCaches.js',
         'src/composables/useForgetPerson.js',
+        'src/composables/useAccountSwitch.js',
         'src/utils/prefetchPages.js',
         'src/useEventBus.js',
         'src/stores/platformStore.js',
         'src/stores/workspaceStore.js',
         'src/desktop/*.js',
         'src/composables/useChatScroll.js',
+        'src/composables/useSettledAnswer.js',
         'src/composables/taskListPath.js',
         'src/composables/useSelectionQuote.js',
         'src/composables/useChatMinimap.js',

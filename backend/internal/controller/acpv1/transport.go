@@ -244,6 +244,7 @@ type connection struct {
 	unacked   int
 	grace     *time.Timer
 	graceGen  int  // which detach the running grace timer belongs to
+	resumes   int  // how often a socket was put under it
 	attached  bool // the state onState last learned, or is about to
 	ended     bool
 	err       error
@@ -370,16 +371,39 @@ type outgoing struct {
 // Send queues one ACP frame for the bridge. It never blocks: while detached the
 // frame waits in the ring, and a socket that cannot keep up is dropped into
 // the grace window rather than allowed to stall the engine.
-func (c *connection) Send(frame []byte) error { return c.send(&kept{frame: frame}) }
-
-// SendAnswer is Send for an answer that stands only for now: see kept.
-func (c *connection) SendAnswer(frame []byte, now func(context.Context) []byte, had func()) error {
-	return c.send(&kept{frame: frame, now: now, had: had})
-}
-
-func (c *connection) send(k *kept) error {
+func (c *connection) Send(frame []byte) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.sendLocked(&kept{frame: frame})
+}
+
+// Resumes is how often a socket was put under the connection so far.
+func (c *connection) Resumes() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.resumes
+}
+
+// SendAnswer is Send for an answer that stands only for now: see kept. since is
+// what Resumes was before frame was settled. If the bridge came back meanwhile,
+// renew has not seen the answer, and what it stands on may have gone while the
+// line was down: now is asked first.
+func (c *connection) SendAnswer(since int, frame []byte, now func(context.Context) []byte, had func()) error {
+	for {
+		c.mu.Lock()
+		if c.resumes == since || c.ended {
+			defer c.mu.Unlock()
+			return c.sendLocked(&kept{frame: frame, now: now, had: had})
+		}
+		since = c.resumes
+		c.mu.Unlock()
+		ctx, cancel := context.WithTimeout(context.Background(), renewWithin)
+		frame = now(ctx)
+		cancel()
+	}
+}
+
+func (c *connection) sendLocked(k *kept) error {
 	if c.ended {
 		return errPeerClosed
 	}
@@ -484,6 +508,7 @@ func (c *connection) renew(peerReceived int64) error {
 		c.grace = nil
 		c.graceGen++ // it may have fired already
 	}
+	c.resumes++
 	c.mu.Unlock()
 	defer recovery.Log("acp: looking at the answers kept for an agent", c.fail)
 	ctx, cancel := context.WithTimeout(context.Background(), renewWithin)

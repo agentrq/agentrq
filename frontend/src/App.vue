@@ -385,6 +385,13 @@
                 </div>
               </div>
 
+              <!-- The accounts an add-on lets this person work on. -->
+              <template v-if="showAccounts">
+                <div class="h-px bg-gray-100 dark:bg-zinc-800 mx-1 my-1"></div>
+                <AccountList :accounts="accounts" :current="currentAccount" :disabled="switchingAccount" :failed="listFailed"
+                             @choose="chooseAccount" @retry="readAccountList(user)" />
+              </template>
+
               <!-- Other profiles. Desktop only: each is a separate session, which
                    a browser tab cannot give us. Not on macOS, where the title
                    bar's profile card switches them instead. -->
@@ -448,7 +455,7 @@
             </Transition>
 
             <!-- User Profile Button -->
-            <button @click="isUserMenuOpen = !isUserMenuOpen" :aria-expanded="isUserMenuOpen"
+            <button @click="isUserMenuOpen = !isUserMenuOpen" :aria-expanded="isUserMenuOpen" data-test="user-menu"
                     class="flex items-center gap-2.5 w-full px-2 py-1.5 rounded-md text-left transition-colors group outline-none focus-visible:ring-2 focus-visible:ring-gray-300 dark:focus-visible:ring-zinc-600"
                     :class="[
                       (isCollapsed && !isMobileMenuOpen) ? 'justify-center' : '',
@@ -477,6 +484,8 @@
 
     <!-- Login View -->
     <main v-if="isLoginPage" class="grow h-full bg-white dark:bg-zinc-950 flex flex-col overflow-hidden">
+      <!-- Where somebody refused their account lands on a reload. -->
+      <PageAccountBanner />
       <router-view class="grow flex flex-col" />
     </main>
 
@@ -488,6 +497,7 @@
          follow, so their tops stay level with the page's. -->
     <main v-else :class="['grow min-w-0 p-0 md:pb-4 md:pr-4 h-full min-h-0', titleBarTabs.length ? '' : 'md:pt-4', 'flex-col relative bg-white md:bg-zinc-100 dark:bg-zinc-950', showSidePanel && sidePanel.state.full ? 'hidden' : panoChatOpen ? 'hidden lg:flex' : 'flex']">
       <div class="h-full overflow-y-auto min-w-0 md:rounded-sm scroll-smooth page-surface md:border border-gray-200 dark:border-zinc-800 no-scrollbar flex flex-col">
+        <PageAccountBanner />
         <LicenseGraceBanner />
         <ClosedAccountBanner />
         <!-- Never unmounted by a route change — router-view is swapped inside
@@ -648,6 +658,11 @@ import { useExtensionPages } from './composables/useExtensionPages'
 import { useExtensionShortcuts } from './composables/useExtensionShortcuts'
 import ExtensionViewPanel from './components/ExtensionViewPanel.vue'
 import LicenseGraceBanner from './components/LicenseGraceBanner.vue'
+import PageAccountBanner from './components/PageAccountBanner.vue'
+import AccountList from './components/AccountList.vue'
+import { useAccountList } from './composables/useAccountList'
+import { switchAccount } from './composables/useAccountSwitch'
+import { accountShown, refusal as accountRefusal } from './utils/pageAccount'
 import ClosedAccountBanner from './components/ClosedAccountBanner.vue'
 import { closedAccount } from './utils/closedAccount'
 
@@ -880,6 +895,47 @@ const isCollapsed = ref(true);
 const isMobileMenuOpen = ref(false);
 const workspaceDropdownRef = ref(null)
 const userMenuRef = ref(null)
+
+// The accounts to work on, where an add-on lists any.
+const { accounts, failed: accountsFailed, read: readAccounts } = useAccountList()
+const currentAccount = computed(() => user.value?.accountId || user.value?.id || '')
+// A tab left on another account is refused the read, so there is none to retry.
+const listFailed = computed(() => accountsFailed.value && !accountRefusal.value)
+// With no other to go to there is nothing to choose.
+const showAccounts = computed(() => listFailed.value || accounts.value.some((a) => a.id !== currentAccount.value))
+const switchingAccount = ref(false)
+// Once switched, a page that stays shows the account left behind.
+let switched = false
+function readAccountList(of) {
+  if (!accountRefusal.value) readAccounts(addOnsOn(of))
+}
+watch(isUserMenuOpen, (open) => { if (open) readAccountList(user.value) })
+
+async function chooseAccount({ id, to }) {
+  if (to) {
+    isUserMenuOpen.value = false
+    router.push(to)
+    return
+  }
+  // Left behind by another tab's switch, the one ticked is not the session's.
+  if (id === currentAccount.value && !switched && !accountRefusal.value) {
+    isUserMenuOpen.value = false
+    return
+  }
+  if (switchingAccount.value) return
+  switchingAccount.value = true
+  try {
+    await switchAccount(id)
+    switched = true
+  } catch {
+    notifyError('Could not switch account. Please try again.')
+    // Refused, it may be listed no longer.
+    readAccountList(user.value)
+  } finally {
+    // The page loads again, unless they chose to stay for a save still going.
+    switchingAccount.value = false
+  }
+}
 const themeStore = useThemeStore()
 const tooltipStore = useTooltipStore()
 const workspaceStore = useWorkspaceStore()
@@ -1306,7 +1362,8 @@ onMounted(() => {
   // Nothing on a public page. Leaving it for the app loads (below). Somebody
   // read as signed in here lately still is: their load does not wait to be
   // told who they are.
-  const beside = !isLoginPage.value && signedInLately()
+  // On another account than their own it waits for the read, which names it.
+  const beside = !isLoginPage.value && signedInLately() && !accountShown()
   if (beside) loadShell()
   loadUser({ beside })
   // A session that ran out with no tab open is seen only by asking, and what
@@ -1351,7 +1408,7 @@ async function logout({ accountGone = false } = {}) {
   // agent holding the last person's session.
   webmcp?.unregister()
   webmcp = null
-  const userId = cacheUser(user.value)
+  const userId = user.value?.cacheKey ?? user.value?.id
   const forget = () => forgetPerson({ signedOut: true, userId })
   // Before the request: the push DELETE needs the cookie.
   await unsubscribePush()
@@ -1476,6 +1533,8 @@ const loadUser = async ({ beside = false } = {}) => {
     user.value = read
     // A locked server refuses everything that follows.
     if (read?.license?.locked) return stopShell()
+    // Before the account is found closed: another is the way out of it.
+    readAccountList(read)
     // So is a closed account, all but its settings, its clock among them.
     if (read?.closed) {
       stopShell()

@@ -16,6 +16,7 @@ import { createMemoryHistory, createRouter, RouterView } from 'vue-router';
 import { useShortcuts, resetShortcuts } from '../src/composables/useKeyboardShortcuts';
 
 const api = vi.hoisted(() => ({
+  apiFetch: (...args) => fetch(...args),
   fetchWorkspaces: vi.fn(),
   listPanoDocs: vi.fn(),
   getPanoDoc: vi.fn(),
