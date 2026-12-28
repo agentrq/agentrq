@@ -315,6 +315,9 @@ are in agentrq-pro.
   refuses every launched agent's token made before and restarts the agents; a
   person's own tokens say `ByHand`. A new door for agents reads tokens through
   `AgentClaimsUnasked`, or a copied one stays good there.
+- **A page loaded on an account no longer theirs goes to their own**
+  (`useLostAccount.js`), or a reload ends on the sign-in page with nothing
+  said. Only before the page has read a user: one that has keeps its banner.
 - **Upgrade every instance before anything issues such a session**: an older one
   beside a newer renews it as the person's own account, under a page that still
   shows the other.

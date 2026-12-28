@@ -19,6 +19,7 @@ import { browserOwner, forgetPersonState, lastShown, OWNER_KEY } from '../utils/
 import { forgetInParts } from '../shellParts'
 import { GITHUB_RETURN_KEY } from '../utils/githubConnect'
 import { GITLAB_RETURN_KEY } from '../utils/gitlabConnect'
+import { LOST_ACCOUNT_KEY } from './useLostAccount'
 import { forgetEverything, tellShellToForgetAll } from './useCacheStorage'
 import { cachedUsers, cacheUser, destroyCache } from './useLocalCache'
 import { countUnsaved, forgetUnsaved, isUnsaved } from './useQueuedMessages'
@@ -47,7 +48,7 @@ export const PERSON_KEYS = [
   ACCOUNT_KEY,
 ]
 export const PERSON_PREFIXES = ['auto_title_', 'agentrq.cardPins.']
-export const PERSON_SESSION_KEYS = [GITHUB_RETURN_KEY, GITLAB_RETURN_KEY]
+export const PERSON_SESSION_KEYS = [GITHUB_RETURN_KEY, GITLAB_RETURN_KEY, LOST_ACCOUNT_KEY]
 
 /**
  * The browser's own. `local_cache_` is the choice not to keep a copy of a
