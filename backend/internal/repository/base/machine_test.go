@@ -121,7 +121,7 @@ func TestTouchAndReleaseMachine(t *testing.T) {
 	if _, err := repo.CreateMachine(ctx, model.Machine{ID: 1, UserID: memUserID, TokenHash: "t"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.RecordMachineConnection(ctx, 1, "10.0.0.1", "inst-a", time.Now(), time.Now()); err != nil {
+	if err := repo.RecordMachineConnection(ctx, 1, "10.0.0.1", "inst-a", time.Now(), time.Now(), time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	before, _ := repo.GetMachine(ctx, 1, memUserID)
@@ -132,14 +132,14 @@ func TestTouchAndReleaseMachine(t *testing.T) {
 	if after, _ := repo.GetMachine(ctx, 1, memUserID); before.ConnectedAt == nil || !after.ConnectedAt.Equal(*before.ConnectedAt) {
 		t.Errorf("connected at %v, then %v", before.ConnectedAt, after.ConnectedAt)
 	}
-	if err := repo.ReleaseMachine(ctx, 1, "inst-b"); err != nil {
+	if err := repo.ReleaseMachine(ctx, 1, "inst-b", *before.ConnectedAt); err != nil {
 		t.Fatal(err)
 	}
 	m, _ := repo.GetMachine(ctx, 1, memUserID)
 	if m.InstanceID != "inst-a" || m.LastSeenAt == nil || m.ConnectedAt == nil {
 		t.Errorf("after another instance's release = %+v, want still held by inst-a", m)
 	}
-	if err := repo.ReleaseMachine(ctx, 1, "inst-a"); err != nil {
+	if err := repo.ReleaseMachine(ctx, 1, "inst-a", *before.ConnectedAt); err != nil {
 		t.Fatal(err)
 	}
 	m, _ = repo.GetMachine(ctx, 1, memUserID)

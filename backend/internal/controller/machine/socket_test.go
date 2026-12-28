@@ -16,11 +16,13 @@ import (
 
 // fakeAuth records what the socket asked it to do.
 type fakeAuth struct {
-	mu         sync.Mutex
-	touched    []touch
-	released   []release
-	touchErr   error
-	releaseErr error
+	mu       sync.Mutex
+	touched  []touch
+	released []release
+	// releasedSince is the last release\'s.
+	releasedSince time.Time
+	touchErr      error
+	releaseErr    error
 
 	held                   bool
 	heldErr                error
@@ -70,13 +72,14 @@ func (a *fakeAuth) Touch(_ context.Context, id int64, _ time.Time, inst string) 
 	return nil
 }
 
-func (a *fakeAuth) Release(_ context.Context, id int64, inst string) error {
+func (a *fakeAuth) Release(_ context.Context, id int64, inst string, since time.Time) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.releaseErr != nil {
 		return a.releaseErr
 	}
 	a.released = append(a.released, release{id, inst})
+	a.releasedSince = since
 	return nil
 }
 
@@ -404,5 +407,21 @@ func TestAStaleSocketIsClosed(t *testing.T) {
 	auth.mu.Unlock()
 	if err := s.Heartbeat(t.Context()); !errors.Is(err, ErrUnknownToken) || !s.Held() || !c.closed || len(auth.touched) != 0 {
 		t.Errorf("%v, held %v, closed %v, touched %v", err, s.Held(), c.closed, auth.touched)
+	}
+}
+
+// A close releases what its own connection wrote, at the time it connected.
+func TestAReleaseNamesItsOwnConnection(t *testing.T) {
+	auth := &fakeAuth{}
+	s, err := NewSession(t.Context(), NewRegistry("a"), auth, Identity{MachineID: 7}, &fakeConn{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	since := s.Identity.Since
+	if since.IsZero() || !since.Equal(since.Truncate(time.Microsecond)) || !auth.releasedSince.Equal(since) {
+		t.Errorf("connected at %v, released %v", since, auth.releasedSince)
 	}
 }

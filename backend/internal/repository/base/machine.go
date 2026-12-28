@@ -100,8 +100,8 @@ func (r *repository) SetNextMachineToken(ctx context.Context, id int64, tokenHas
 // contested. A renewal let to an earlier connection ends, unless the account's
 // person let it in since confirmedSince and this is not a second connection
 // from that address once a token was made for it.
-func (r *repository) RecordMachineConnection(ctx context.Context, id int64, from, instanceID string, heardSince, confirmedSince time.Time) error {
-	now := time.Now().UTC()
+func (r *repository) RecordMachineConnection(ctx context.Context, id int64, from, instanceID string, at, heardSince, confirmedSince time.Time) error {
+	now := at.UTC()
 	const stands = "confirmed_at >= ? AND NOT (renew_from = ? AND COALESCE(next_token_hash, '') <> '' AND next_token_number = renew_number)"
 	return r.conn(ctx).Model(&model.Machine{}).Where("id = ?", id).
 		UpdateColumns(map[string]any{"connected_from": from, "connected_at": now,
@@ -231,13 +231,13 @@ func (r *repository) TouchMachine(ctx context.Context, id int64, at, heardSince 
 
 // ReleaseMachine clears the instance pairing when a socket closes.
 //
-// Conditional on still being the holder: an instance that lost the socket to a
-// reconnect elsewhere must not clear the pairing the new holder just wrote.
-// Without the guard, a slow disconnect on the old instance silently unroutes a
-// machine that is connected and healthy.
-func (r *repository) ReleaseMachine(ctx context.Context, id int64, instanceID string) error {
+// Conditional on the row still naming the connection that closed, made at
+// since: a slow disconnect must not clear what a reconnect wrote, to another
+// instance or to this one, which would leave a connected machine unrouted or
+// with no time it has been connected since.
+func (r *repository) ReleaseMachine(ctx context.Context, id int64, instanceID string, since time.Time) error {
 	return r.conn(ctx).Model(&model.Machine{}).
-		Where("id = ? AND instance_id = ?", id, instanceID).
+		Where("id = ? AND instance_id = ? AND connected_at = ?", id, instanceID, since.UTC()).
 		Updates(map[string]any{"instance_id": "", "connected_at": nil}).Error
 }
 

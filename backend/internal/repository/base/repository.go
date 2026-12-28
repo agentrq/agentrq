@@ -343,7 +343,7 @@ type Repository interface {
 	EndMachineRenewal(ctx context.Context, id int64) error
 	SetNextMachineToken(ctx context.Context, id int64, tokenHash string, number int64) (bool, error)
 	PromoteMachineToken(ctx context.Context, id int64, tokenHash string) error
-	RecordMachineConnection(ctx context.Context, id int64, from, instanceID string, heardSince, confirmedSince time.Time) error
+	RecordMachineConnection(ctx context.Context, id int64, from, instanceID string, at, heardSince, confirmedSince time.Time) error
 	RecordMachineContested(ctx context.Context, id int64, at time.Time) error
 	ConfirmMachine(ctx context.Context, id, userID int64, from string, number int64, confirmedSince time.Time) (bool, error)
 	GetMachine(ctx context.Context, id, userID int64) (model.Machine, error)
@@ -351,7 +351,7 @@ type Repository interface {
 	UpdateMachine(ctx context.Context, m model.Machine, columns ...string) (model.Machine, error)
 	DeleteMachine(ctx context.Context, id, userID int64) error
 	TouchMachine(ctx context.Context, id int64, at, heardSince time.Time, instanceID string) error
-	ReleaseMachine(ctx context.Context, id int64, instanceID string) error
+	ReleaseMachine(ctx context.Context, id int64, instanceID string, since time.Time) error
 	CreateSession(ctx context.Context, s model.Session, again bool) (model.Session, error)
 	MarkSessionRestarting(ctx context.Context, id, userID int64, holder string, stopAsked bool, now, until time.Time) (bool, error)
 	ReplaceSession(ctx context.Context, old int64, holder string, s model.Session) (model.Session, bool, error)

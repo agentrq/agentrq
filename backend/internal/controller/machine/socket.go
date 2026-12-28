@@ -37,8 +37,9 @@ type Authenticator interface {
 	Contest(ctx context.Context, machineID int64) error
 	// Touch records a heartbeat and which instance holds the socket.
 	Touch(ctx context.Context, machineID int64, at time.Time, instanceID string) error
-	// Release clears the pairing, but only if this instance still holds it.
-	Release(ctx context.Context, machineID int64, instanceID string) error
+	// Release clears the pairing, but only if it is still the one of the
+	// connection this instance made at since.
+	Release(ctx context.Context, machineID int64, instanceID string, since time.Time) error
 }
 
 // Identity is the machine behind a token.
@@ -49,6 +50,8 @@ type Identity struct {
 	From string
 	// TokenHash is of the token it came in with.
 	TokenHash string
+	// Since is when this connection was made, set by [NewSession].
+	Since time.Time
 }
 
 // Errors from authenticating a socket.
@@ -148,6 +151,8 @@ func (s *Session) MarkTokenSent() { s.tokenSent.Store(true) }
 // Any connection it displaces is closed **after** the registry lock is
 // released, which is why Add hands it back rather than closing it itself.
 func NewSession(ctx context.Context, r *Registry, auth Authenticator, id Identity, c Conn) (*Session, error) {
+	// As a database keeps it, so a release finds its own.
+	id.Since = time.Now().UTC().Truncate(time.Microsecond)
 	s := &Session{Identity: id, conn: c, registry: r, auth: auth}
 
 	// Asked before it is registered: a held connection is never one to send to.
@@ -232,7 +237,7 @@ func (s *Session) Close(ctx context.Context) error {
 			s.gone(s.Identity.MachineID)
 		}
 		if removed {
-			releaseErr = s.auth.Release(ctx, s.Identity.MachineID, s.registry.InstanceID())
+			releaseErr = s.auth.Release(ctx, s.Identity.MachineID, s.registry.InstanceID(), s.Identity.Since)
 		}
 		err = errors.Join(closeErr, releaseErr)
 	})

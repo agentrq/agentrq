@@ -136,7 +136,7 @@ func TestRaisingLetsTheConnectedMachinesRenew(t *testing.T) {
 
 		// The next leaves out one that has not taken the last and has since
 		// moved, and keeps one that has not yet, as an older daemon cannot.
-		if err := r.RecordMachineConnection(ctx, 5, "192.0.2.9", "a", now, now); err != nil {
+		if err := r.RecordMachineConnection(ctx, 5, "192.0.2.9", "a", time.Now(), now, now); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := r.RaiseAgentTokenNumber(ctx, 5, heard, calm, nil); err != nil || !slices.Equal(let(), []int64{1}) {
@@ -210,7 +210,7 @@ func TestANewConnectionEndsAWaitingRenewal(t *testing.T) {
 		if _, err := r.RaiseAgentTokenNumber(ctx, 5, now.Add(-time.Minute), now.Add(-time.Minute), nil); err != nil {
 			t.Fatal(err)
 		}
-		if err := r.RecordMachineConnection(ctx, 1, "10.0.0.1", "a", now, now); err != nil {
+		if err := r.RecordMachineConnection(ctx, 1, "10.0.0.1", "a", time.Now(), now, now); err != nil {
 			t.Fatal(err)
 		}
 		if m, err := r.GetMachine(ctx, 1, 5); err != nil || m.RenewNumber != 0 || m.ConnectedAt == nil {
@@ -243,7 +243,7 @@ func TestAMachineHeldByAnotherServerIsContested(t *testing.T) {
 			mustCreate(t, db, &model.Machine{ID: id, UserID: 5, InstanceID: tc.held, LastSeenAt: &tc.heard, TokenHash: strconv.Itoa(i)})
 			var err error
 			if tc.connects {
-				err = r.RecordMachineConnection(ctx, id, "10.0.0.1", "a", since, since)
+				err = r.RecordMachineConnection(ctx, id, "10.0.0.1", "a", time.Now(), since, since)
 			} else {
 				err = r.TouchMachine(ctx, id, now, since, "a")
 			}
@@ -265,7 +265,7 @@ func TestAConfirmationStandsWhileACopyKeepsConnecting(t *testing.T) {
 		mustCreate(t, db, &model.Machine{ID: 1, UserID: 5, InstanceID: "a", LastSeenAt: &seen, TokenHash: "1", ConnectedFrom: "10.0.0.1"})
 		renew := func(since time.Time) int64 {
 			t.Helper()
-			if err := r.RecordMachineConnection(ctx, 1, "10.0.0.66", "a", seen, since); err != nil {
+			if err := r.RecordMachineConnection(ctx, 1, "10.0.0.66", "a", time.Now(), seen, since); err != nil {
 				t.Fatal(err)
 			}
 			m, err := r.GetMachine(ctx, 1, 5)
@@ -408,7 +408,7 @@ func TestASecondConnectionFromTheAddressEndsTheYes(t *testing.T) {
 		}
 		connect := func(from string) model.Machine {
 			t.Helper()
-			if err := r.RecordMachineConnection(ctx, 1, from, "a", since, since); err != nil {
+			if err := r.RecordMachineConnection(ctx, 1, from, "a", time.Now(), since, since); err != nil {
 				t.Fatal(err)
 			}
 			m, err := r.GetMachine(ctx, 1, 5)
@@ -456,7 +456,7 @@ func TestARaiseSeesAllOfAConnectionOrNone(t *testing.T) {
 		mustCreate(t, db, &model.Machine{ID: 1, UserID: 5, TokenHash: "old"})
 		// Neither has said anything yet but its connect.
 		for _, from := range []string{"10.0.0.1", "10.0.0.66"} {
-			if err := r.RecordMachineConnection(ctx, 1, from, "a", since, since); err != nil {
+			if err := r.RecordMachineConnection(ctx, 1, from, "a", time.Now(), since, since); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -478,12 +478,12 @@ func TestOnlyTheConnectionsSeenAreRenewed(t *testing.T) {
 		since := now.Add(-time.Minute)
 		for id := int64(1); id <= 4; id++ {
 			mustCreate(t, db, &model.Machine{ID: id, UserID: 5, TokenHash: fmt.Sprint("old", id)})
-			if err := r.RecordMachineConnection(ctx, id, "10.0.0.1", "a", since, since); err != nil {
+			if err := r.RecordMachineConnection(ctx, id, "10.0.0.1", "a", time.Now(), since, since); err != nil {
 				t.Fatal(err)
 			}
 		}
 		mustCreate(t, db, &model.Machine{ID: 5, UserID: 6, TokenHash: "old5"})
-		if err := r.RecordMachineConnection(ctx, 5, "10.0.0.1", "a", since, since); err != nil {
+		if err := r.RecordMachineConnection(ctx, 5, "10.0.0.1", "a", time.Now(), since, since); err != nil {
 			t.Fatal(err)
 		}
 		// As a list gives it, and reads it back.
@@ -503,7 +503,7 @@ func TestOnlyTheConnectionsSeenAreRenewed(t *testing.T) {
 		// shown, and the last is another account's.
 		seen := []Connection{{1, made(1, 5)}, {2, made(2, 5)}, {4, made(4, 5)}, {5, made(5, 6)}}
 		time.Sleep(2 * time.Millisecond)
-		if err := r.RecordMachineConnection(ctx, 2, "10.0.0.1", "a", since, since); err != nil {
+		if err := r.RecordMachineConnection(ctx, 2, "10.0.0.1", "a", time.Now(), since, since); err != nil {
 			t.Fatal(err)
 		}
 		// Today's rules hold for one that was shown too.
@@ -545,6 +545,39 @@ func TestOnlyTheConnectionsSeenAreRenewed(t *testing.T) {
 		n, err := r.RaiseAgentTokenNumberSeen(ctx, 5, since, since, []int64{1}, append(many, Connection{3, made(3, 5)}))
 		if err != nil || n != 3 || !slices.Equal(renewed(), []int64{3}) {
 			t.Errorf("number %d, renewed %v, %v", n, renewed(), err)
+		}
+	})
+}
+
+// A connection that closes late takes back only what it wrote itself.
+func TestASlowReleaseLeavesTheNewConnection(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		migrateAll(t, db)
+		ctx := t.Context()
+		mustCreate(t, db, &model.Machine{ID: 1, UserID: 5, TokenHash: "t"})
+		first := time.Now().UTC().Truncate(time.Microsecond)
+		second := first.Add(time.Microsecond)
+		for _, at := range []time.Time{first, second} {
+			if err := r.RecordMachineConnection(ctx, 1, "10.0.0.1", "a", at, at, at); err != nil {
+				t.Fatal(err)
+			}
+		}
+		release := func(since time.Time) model.Machine {
+			t.Helper()
+			if err := r.ReleaseMachine(ctx, 1, "a", since); err != nil {
+				t.Fatal(err)
+			}
+			m, err := r.GetMachine(ctx, 1, 5)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return m
+		}
+		if m := release(first); m.InstanceID != "a" || m.ConnectedAt == nil || !m.ConnectedAt.Equal(second) {
+			t.Errorf("the first one's release: %q, %v", m.InstanceID, m.ConnectedAt)
+		}
+		if m := release(second); m.InstanceID != "" || m.ConnectedAt != nil {
+			t.Errorf("its own: %q, %v", m.InstanceID, m.ConnectedAt)
 		}
 	})
 }

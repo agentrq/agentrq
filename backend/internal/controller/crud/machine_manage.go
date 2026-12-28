@@ -141,13 +141,17 @@ func sameLimit(a, b *int) bool {
 	return *a == *b
 }
 
-// machineView is toMachineView with what only this server's connection says:
-// an agentrqd that cannot keep a new token is asked about at its next connect,
-// however it is renewed.
+// machineView is toMachineView with what only this server's connection says,
+// asked only of a machine whose row names this server: an agentrqd that cannot
+// keep a new token is asked about at its next connect, however it is renewed.
+// One that has not said what it can do may be such a one, and only one that
+// has said so is told to update.
 func (c *controller) machineView(m model.Machine, now time.Time, sessions int, number int64) entity.MachineView {
 	v := toMachineView(m, now, sessions, number)
-	if c.machines != nil && c.machines.Lacks(m.ID, wire.CapabilityRenewToken) {
-		v.NeedsUpdate, v.WillNeedConfirmation = true, true
+	if c.machines != nil && m.InstanceID == c.machines.InstanceID() {
+		if connected, said, can := c.machines.Says(m.ID, wire.CapabilityRenewToken); connected && !can {
+			v.WillNeedConfirmation, v.NeedsUpdate = true, said
+		}
 	}
 	return v
 }

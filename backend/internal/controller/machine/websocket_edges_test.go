@@ -25,7 +25,7 @@ type releaseWatch struct {
 	released chan struct{}
 }
 
-func (a *releaseWatch) Release(context.Context, int64, string) error {
+func (a *releaseWatch) Release(context.Context, int64, string, time.Time) error {
 	a.released <- struct{}{}
 	return a.err
 }
