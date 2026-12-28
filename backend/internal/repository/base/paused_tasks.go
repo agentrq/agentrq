@@ -43,6 +43,7 @@ func PauseTasksOf(tx *gorm.DB, accountID, personID int64, at time.Time) ([]model
 	if personID == 0 || personID == accountID {
 		return nil, nil
 	}
+	tx = tx.Session(&gorm.Session{NewDB: true}) // whatever tx was last asked, none of it applies here
 	if err := holdPerson(tx, personID, true); err != nil {
 		return nil, err
 	}
@@ -113,11 +114,17 @@ func peopleBehind(tx *gorm.DB, accountID int64) (people, error) {
 }
 
 // agentsTask is the task an agent at at is on, or was last: the one its session
-// names, whatever became of it, else one of its own, else one its workspace has
-// under way or, of an agent not known, had last. The zero value when there is none.
+// names, else one of its own, else one its workspace has under way or, of an
+// agent not known, had last. One it finished gives way to its own under way, or
+// what it does for somebody else would be the earlier person's. The zero value
+// when there is none.
 func agentsTask(tx *gorm.DB, at attribution.At) (model.Task, error) {
 	q := tx.Select("id", "status", "agent_id", "made_for_user_id", "changed_for_user_id", "created_by_user_id").Where("workspace_id = ?", at.WorkspaceID)
-	if at.TaskID != 0 {
+	if at.TaskID != 0 && at.AgentID != 0 {
+		q = q.Where(tx.Where("id = ?", at.TaskID).Or("assignee = ? AND status = ? AND agent_id = ?", "agent", "ongoing", at.AgentID)).
+			Order(clause.OrderBy{Expression: clause.Expr{SQL: "CASE WHEN id = ? AND status NOT IN ('completed', 'rejected') THEN 0 WHEN id <> ? THEN 1 ELSE 2 END, updated_at DESC, id DESC",
+				Vars: []any{at.TaskID, at.TaskID}, WithoutParentheses: true}})
+	} else if at.TaskID != 0 {
 		q = q.Where("id = ?", at.TaskID)
 	} else {
 		had := tx.Where("status IN ?", []string{"blocked", "completed", "rejected"})
@@ -252,7 +259,7 @@ func theirsStill(tx *gorm.DB, t model.Task, columns []string) (by people, moved 
 // MemberAdded notes in tx that personID works on accountID again. What was
 // paused as they left stays so.
 func MemberAdded(tx *gorm.DB, accountID, personID int64) error {
-	return tx.Where("user_id = ? AND member_user_id = ?", accountID, personID).Delete(&model.AccountLeaver{}).Error
+	return tx.Session(&gorm.Session{NewDB: true}).Where("user_id = ? AND member_user_id = ?", accountID, personID).Delete(&model.AccountLeaver{}).Error
 }
 
 // changesTask reports whether a write of columns changes a task itself, and
@@ -323,9 +330,9 @@ func CountTasksToPause(tx *gorm.DB, accountID, personID int64) (int64, error) {
 
 // StartPausedTasks starts the account's paused tasks ids again, as personID's
 // from then on, and answers those it started. again is a schedule and when it
-// is due, given what they were. Somebody who left meanwhile starts none: it is
-// ErrTaskPaused.
-func (r *repository) StartPausedTasks(ctx context.Context, accountID, personID int64, ids []int64, at time.Time, again func(cronSchedule string, dueAt int64) (string, int64)) ([]model.Task, error) {
+// is due, given what they were and when the task was made. Somebody who left
+// meanwhile starts none: it is ErrTaskPaused.
+func (r *repository) StartPausedTasks(ctx context.Context, accountID, personID int64, ids []int64, at time.Time, again func(cronSchedule string, dueAt int64, created time.Time) (string, int64)) ([]model.Task, error) {
 	var started []model.Task
 	err := r.change(ctx, func(tx *gorm.DB) error {
 		started = nil
@@ -342,7 +349,7 @@ func (r *repository) StartPausedTasks(ctx context.Context, accountID, personID i
 			t.MadeForUserID, t.ChangedForUserID = personID, personID
 			if t.CronSchedule != "" {
 				t.Status = "cron"
-				t.CronSchedule, t.CronDueAt = again(t.CronSchedule, t.CronDueAt)
+				t.CronSchedule, t.CronDueAt = again(t.CronSchedule, t.CronDueAt, t.CreatedAt)
 			}
 			if err := tx.Model(&model.Task{ID: t.ID}).
 				Select("Status", "UpdatedAt", "MadeForUserID", "ChangedForUserID", "CronSchedule", "CronDueAt").Updates(&t).Error; err != nil {

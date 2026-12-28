@@ -81,17 +81,9 @@ func TestStartPausedTasks(t *testing.T) {
 					started = append(started, model.Task{ID: id, WorkspaceID: 1, UserID: testUserID, Status: "cron"})
 				}
 				e.repo.EXPECT().StartPausedTasks(gomock.Any(), testUserID, int64(7), tc.ids, gomock.Any(), gomock.Any()).
-					DoAndReturn(func(_ context.Context, _, _ int64, _ []int64, at time.Time, again func(string, int64) (string, int64)) ([]model.Task, error) {
-						if spec, next := again("0 9 * * *", 5); spec != "0 9 * * *" || next <= at.Unix() || next > at.Add(24*time.Hour).Unix() {
+					DoAndReturn(func(_ context.Context, _, _ int64, _ []int64, at time.Time, again func(string, int64, time.Time) (string, int64)) ([]model.Task, error) {
+						if spec, next := again("0 9 * * *", 5, at); spec != "0 9 * * *" || next <= at.Unix() || next > at.Add(24*time.Hour).Unix() {
 							t.Errorf("a repeating schedule goes on as %q at %d, not at its next time", spec, next)
-						}
-						if spec, once := again("0 9 1 11 *", at.Unix()+60); spec != "0 9 1 11 *" || once != at.Unix()+60 {
-							t.Errorf("a one-time schedule still to come goes on as %q at %d", spec, once)
-						}
-						// Its time passed while it was paused: it runs in a moment.
-						spec, soon := again("0 9 1 11 *", 5)
-						if wait := time.Unix(soon, 0).Sub(at); !schedule.OneTime(spec) || schedule.DueAt(spec, at) != soon || wait <= time.Minute || wait > 2*time.Minute {
-							t.Errorf("a one-time schedule that is over goes on as %q in %s", spec, wait)
 						}
 						return started, tc.start
 					})
@@ -107,6 +99,33 @@ func TestStartPausedTasks(t *testing.T) {
 				t.Errorf("started %+v, %v, events %+v", rs, err, events)
 			}
 		})
+	}
+}
+
+// A one-time schedule keeps its minute while that is still to come, whatever an
+// older server noted for it. One over while it was paused runs in a moment.
+func TestAOneTimeScheduleStartedAgain(t *testing.T) {
+	now := time.Now()
+	soon, soonAt := schedule.Once(now.Add(time.Minute))
+	next, nextAt := schedule.Once(now.Add(48 * time.Hour))
+	past, pastAt := schedule.Once(now.Add(-48 * time.Hour))
+	for name, tc := range map[string]struct {
+		spec     string
+		noted    int64
+		want     string
+		wantedAt int64
+	}{
+		"to come":                             {next, nextAt, next, nextAt},
+		"to come, none noted":                 {next, 0, next, nextAt},
+		"to come, another's minute noted":     {next, pastAt, next, nextAt},
+		"over":                                {past, pastAt, soon, soonAt},
+		"over, none noted":                    {past, 0, soon, soonAt},
+		"over, another's minute noted for it": {past, nextAt, soon, soonAt},
+	} {
+		spec, at := startAgain(tc.spec, tc.noted, now.Add(-72*time.Hour), now)
+		if spec != tc.want || at != tc.wantedAt {
+			t.Errorf("%s: goes on as %q at %d, want %q at %d", name, spec, at, tc.want, tc.wantedAt)
+		}
 	}
 }
 

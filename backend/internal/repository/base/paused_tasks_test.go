@@ -35,7 +35,7 @@ func pauseDB(t *testing.T, fn func(t *testing.T, db *gorm.DB, r Repository)) {
 	})
 }
 
-func dueAsBefore(spec string, dueAt int64) (string, int64) { return spec, dueAt }
+func dueAsBefore(spec string, dueAt int64, _ time.Time) (string, int64) { return spec, dueAt }
 
 func statuses(t *testing.T, db *gorm.DB) map[int64]string {
 	t.Helper()
@@ -120,6 +120,22 @@ func TestTheWaitingWorkOfSomebodyWhoLeavesIsPaused(t *testing.T) {
 		}
 		if n := pause(); n != 0 {
 			t.Errorf("paused %d again, want none", n)
+		}
+	})
+}
+
+// An add-on may hand over a tx it has asked something with.
+func TestPausingAsksNothingOfTheCallersTx(t *testing.T) {
+	pauseDB(t, func(t *testing.T, db *gorm.DB, _ Repository) {
+		mustCreate(t, db, &model.Task{ID: 1, UserID: pauseAccount, WorkspaceID: 10, Assignee: "agent", Status: "cron", MadeForUserID: pauseLeaver})
+		if paused, err := PauseTasksOf(db.Where("1 = 0"), pauseAccount, pauseLeaver, dbT0); len(paused) != 1 || err != nil {
+			t.Errorf("paused %d, %v, want 1", len(paused), err)
+		}
+		if err := MemberAdded(db.Where("1 = 0"), pauseAccount, pauseLeaver); err != nil {
+			t.Fatal(err)
+		}
+		if n := countRows(db, &model.AccountLeaver{}, "user_id = ?", pauseAccount); n != 0 {
+			t.Errorf("%d still noted as gone, want none", n)
 		}
 	})
 }
@@ -239,7 +255,9 @@ func TestAPausedTaskGoesOnOnlyWhenStartedAgain(t *testing.T) {
 			t.Errorf("listed %+v, %v, want 1 and 3", listed, err)
 		}
 
-		started, err := r.StartPausedTasks(ctx, pauseAccount, pauseStays, []int64{1, 2, 3, 4, 5}, dbT0, func(spec string, dueAt int64) (string, int64) { return spec, dueAt + int64(len(spec)) })
+		started, err := r.StartPausedTasks(ctx, pauseAccount, pauseStays, []int64{1, 2, 3, 4, 5}, dbT0, func(spec string, dueAt int64, created time.Time) (string, int64) {
+			return spec, dueAt + created.Unix() - dbT0.Unix()
+		})
 		if err != nil || len(started) != 3 {
 			t.Fatalf("started %d, %v, want 3", len(started), err)
 		}
@@ -255,7 +273,7 @@ func TestAPausedTaskGoesOnOnlyWhenStartedAgain(t *testing.T) {
 				t.Errorf("task %d is %d's and %d's, want its starter's", task.ID, task.MadeForUserID, task.ChangedForUserID)
 			}
 		}
-		if tasks[0].CronDueAt != old+int64(len(daily)) || tasks[1].CronDueAt != old+int64(len(once)) || tasks[2].CronDueAt != old {
+		if tasks[0].CronDueAt != old+1 || tasks[1].CronDueAt != old+2 || tasks[2].CronDueAt != old {
 			t.Errorf("due at %d, %d and %d, want the schedules as told and the other as it was", tasks[0].CronDueAt, tasks[1].CronDueAt, tasks[2].CronDueAt)
 		}
 		if again, err := r.StartPausedTasks(ctx, pauseAccount, pauseStays, []int64{1, 2, 3}, dbT0, dueAsBefore); len(again) != 0 || err != nil {
@@ -698,7 +716,10 @@ func TestAnAgentsWorkIsThePeoplesOfTheTaskItIsOn(t *testing.T) {
 		mustCreate(t, db, &model.Task{ID: 5, UserID: pauseAccount, WorkspaceID: 13, Assignee: "agent", Status: "blocked", AgentID: 8, MadeForUserID: pauseLeaver, ChangedForUserID: pauseLeaver})
 		// Ids fill 64 bits, and Postgres takes a parameter for the size of what it is compared with.
 		const realID = int64(7123456789012345678)
-		mustCreate(t, db, &model.Task{ID: 6, UserID: pauseAccount, WorkspaceID: 14, Assignee: "agent", Status: "completed", AgentID: realID, MadeForUserID: pauseStays, ChangedForUserID: pauseStays})
+		mustCreate(t, db, &model.Task{ID: 6, UserID: pauseAccount, WorkspaceID: 14, Assignee: "agent", Status: "completed", AgentID: realID, MadeForUserID: pauseStays, ChangedForUserID: pauseStays},
+			&model.Task{ID: 7, UserID: pauseAccount, WorkspaceID: 15, Assignee: "agent", Status: "completed", AgentID: realID, MadeForUserID: pauseLeaver, ChangedForUserID: pauseLeaver},
+			&model.Task{ID: 8, UserID: pauseAccount, WorkspaceID: 15, Assignee: "agent", Status: "ongoing", AgentID: realID, MadeForUserID: pauseStays, ChangedForUserID: pauseStays},
+			&model.Task{ID: 9, UserID: pauseAccount, WorkspaceID: 15, Assignee: "agent", Status: "blocked", AgentID: realID, MadeForUserID: pauseLeaver, ChangedForUserID: pauseLeaver})
 		id := int64(100)
 		for name, c := range map[string]struct {
 			at   attribution.At
@@ -711,6 +732,9 @@ func TestAnAgentsWorkIsThePeoplesOfTheTaskItIsOn(t *testing.T) {
 			"the workspace's, for want of one": {attribution.At{WorkspaceID: 10}, pauseLeaver},
 			"a task of another workspace":      {attribution.At{WorkspaceID: 11, TaskID: 1}, 0},
 			"the last it had, for want of one": {attribution.At{WorkspaceID: 13}, pauseLeaver},
+			"one it has under way since":       {attribution.At{WorkspaceID: 15, TaskID: 7, AgentID: realID}, pauseStays},
+			"one it was asked to go on with":   {attribution.At{WorkspaceID: 15, TaskID: 9, AgentID: realID}, pauseLeaver},
+			"one it has finished, and no more": {attribution.At{WorkspaceID: 15, TaskID: 7, AgentID: 8}, pauseLeaver},
 			"finished, by a real agent's id":   {attribution.At{WorkspaceID: 14, AgentID: realID}, pauseStays},
 			"the last, of a real agent's id":   {attribution.At{WorkspaceID: 14}, pauseStays},
 			"of an agent that had none":        {attribution.At{WorkspaceID: 13, AgentID: 7}, 0},
