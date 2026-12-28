@@ -452,6 +452,10 @@ type Repository interface {
 	ClaimFlatAttachments(ctx context.Context, files []model.FlatFile) error
 	FlatAttachmentOwner(ctx context.Context, id string) (int64, error)
 	SystemListTasksByStatus(ctx context.Context, status string) ([]model.Task, error)
+	// The tasks PauseTasksOf paused, until StartPausedTasks starts them again.
+	ListPausedTasks(ctx context.Context, accountID int64, limit int) ([]PausedTask, error)
+	CountPausedTasks(ctx context.Context, accountID int64) (int64, error)
+	StartPausedTasks(ctx context.Context, accountID, personID int64, ids []int64, at time.Time, again func(cronSchedule string, dueAt int64) (string, int64)) ([]model.Task, error)
 	SystemCheckTaskExists(ctx context.Context, workspaceID, parentID int64, status string) (bool, error)
 	SystemCreateCronRun(ctx context.Context, t model.Task) (bool, error)
 	SystemStartOneTimeTask(ctx context.Context, t, read model.Task) (bool, error)
@@ -873,8 +877,9 @@ func (r *repository) CountForks(ctx context.Context, parentID, userID int64) (in
 }
 
 // forkFinishedStatuses are the statuses a merge takes back. A cron template
-// is not a piece of work, it is a schedule, so it goes back and keeps running.
-var forkFinishedStatuses = []string{"completed", "rejected", "cron"}
+// is not a piece of work, it is a schedule, so it goes back and keeps running;
+// a paused task goes back paused, as only an admin could finish it.
+var forkFinishedStatuses = []string{"completed", "rejected", "cron", "paused"}
 
 func (r *repository) CountUnfinishedTasks(ctx context.Context, workspaceIDs []int64) (map[int64]int64, error) {
 	out := make(map[int64]int64)
@@ -1453,7 +1458,7 @@ func (r *repository) CreateTask(ctx context.Context, t model.Task) (model.Task, 
 func (r *repository) CreateTaskStoring(ctx context.Context, t model.Task, store func(tx *gorm.DB, t model.Task) error) (model.Task, error) {
 	attributeTask(ctx, &t)
 	err := r.change(ctx, func(tx *gorm.DB) error {
-		if err := createTask(tx, t); err != nil || store == nil {
+		if err := createTask(tx, &t); err != nil || store == nil {
 			return err
 		}
 		return store(tx, t)
@@ -1484,7 +1489,7 @@ func (r *repository) CreateTasks(ctx context.Context, tasks []model.Task) error 
 
 func createTasks(tx *gorm.DB, tasks []model.Task) error {
 	for _, t := range tasks {
-		if err := createTask(tx, t); err != nil {
+		if err := createTask(tx, &t); err != nil {
 			return err
 		}
 	}
@@ -1498,25 +1503,24 @@ func attributeTask(ctx context.Context, t *model.Task) {
 	}
 }
 
-// createTask writes a new task's row and its first state in tx.
-func createTask(tx *gorm.DB, t model.Task) error {
+// createTask writes a new task's row, whose work it is and its first state in
+// tx.
+func createTask(tx *gorm.DB, t *model.Task) error {
 	// Only the task row: a task copied from a loaded one must not take that
 	// task's messages and tool calls (#921).
-	if err := tx.Omit(clause.Associations).Create(&t).Error; err != nil {
+	if err := tx.Omit(clause.Associations).Create(t).Error; err != nil {
 		return err
 	}
-	return recordTaskStateTransition(tx, t, model.TaskStateNone, model.TaskStateFromStatus(t.Status))
+	if err := namePeople(tx, t); err != nil {
+		return err
+	}
+	return recordTaskStateTransition(tx, *t, model.TaskStateNone, model.TaskStateFromStatus(t.Status))
 }
 
 func (r *repository) CreateTaskWithMessages(ctx context.Context, t model.Task, msgs []model.Message) (model.Task, error) {
 	attributeTask(ctx, &t)
 	err := r.change(ctx, func(tx *gorm.DB) error {
-		// Only the task row: a task copied from a loaded one must not take
-		// that task's messages and tool calls (#921).
-		if err := tx.Omit(clause.Associations).Create(&t).Error; err != nil {
-			return err
-		}
-		if err := recordTaskStateTransition(tx, t, model.TaskStateNone, model.TaskStateFromStatus(t.Status)); err != nil {
+		if err := createTask(tx, &t); err != nil {
 			return err
 		}
 		if len(msgs) == 0 {
@@ -1585,6 +1589,9 @@ type TaskFilter struct {
 	// AsOf is when the question's deadlines are judged, for the filters and
 	// the cards a list carries alike; zero is now.
 	AsOf time.Time
+	// WithPaused lists a paused schedule among the scheduled tasks Status asks
+	// for, and another paused task among the not started ones.
+	WithPaused bool
 }
 
 func (r *repository) ListTasks(ctx context.Context, req TaskFilter, userID int64) ([]model.Task, error) {
@@ -1618,7 +1625,13 @@ func (r *repository) listTasks(ctx context.Context, q *gorm.DB, req TaskFilter, 
 	if req.Assignee != "" {
 		q = q.Where("assignee = ?", req.Assignee)
 	}
-	if len(req.Status) == 1 {
+	schedules, others := req.WithPaused && slices.Contains(req.Status, "cron"), req.WithPaused && slices.Contains(req.Status, "notstarted")
+	if (schedules || others) && !slices.Contains(req.Status, pausedStatus) {
+		q = q.Where("status IN ?", append(slices.Clone(req.Status), pausedStatus))
+		if !schedules || !others {
+			q = q.Where("status <> ? OR (COALESCE(cron_schedule, '') <> '') = ?", pausedStatus, schedules)
+		}
+	} else if len(req.Status) == 1 {
 		q = q.Where("status = ?", req.Status[0])
 	} else if len(req.Status) > 0 {
 		q = q.Where("status IN ?", req.Status)
@@ -1947,6 +1960,14 @@ func (r *repository) updateTask(ctx context.Context, t model.Task, columns []str
 				return err
 			}
 		}
+		var by people
+		var moved bool
+		if resume || restart || changesTask(selected) {
+			var err error
+			if by, moved, err = theirsStill(tx, t, selected); err != nil {
+				return err
+			}
+		}
 		var prev model.Task
 		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", t.ID).Take(&prev).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -1972,6 +1993,35 @@ func (r *repository) updateTask(ctx context.Context, t model.Task, columns []str
 		}
 		if restart && prev.Status == "ongoing" && prev.Assignee == "agent" {
 			t.Status, write = "notstarted", append(slices.Clone(selected), "Status")
+		}
+		if prev.Status == pausedStatus && t.Status != pausedStatus && slices.Contains(write, "Status") {
+			return ErrTaskPaused
+		}
+		// A message that moves nothing changes nothing.
+		if by != (people{}) && changesTask(write) {
+			if by.changed != 0 && !moved {
+				t.ChangedForUserID, write = by.changed, append(slices.Clone(write), "ChangedForUserID")
+				// One still paused is taken over as it is started again.
+				if prev.Status != pausedStatus {
+					is, err := inherit(tx, prev.UserID, people{created: prev.MadeFor(), changed: by.changed}, by)
+					if err != nil {
+						return err
+					}
+					if is.created != prev.MadeFor() {
+						t.MadeForUserID, write = is.created, append(write, "MadeForUserID")
+					}
+				}
+			}
+			next := prev
+			if slices.Contains(write, "Status") {
+				next.Status = t.Status
+			}
+			if slices.Contains(write, "Assignee") {
+				next.Assignee = t.Assignee
+			}
+			if by.gone && waits(next) {
+				t.Status, write = pausedStatus, append(write, "Status")
+			}
 		}
 		if err := tx.Model(&model.Task{ID: t.ID}).Select(write).Updates(&t).Error; err != nil {
 			return err
@@ -3407,17 +3457,17 @@ func (r *repository) GetSlackTaskThreadByChannel(ctx context.Context, channelID,
 }
 
 // GetGlobalTaskStats counts the user's tasks still to finish and its
-// scheduled ones.
+// scheduled ones, what is paused among them as in the lists.
 func (r *repository) GetGlobalTaskStats(ctx context.Context, userID int64) (pending, scheduled int64, err error) {
 	err = r.conn(ctx).Model(&model.Task{}).
-		Where("user_id = ? AND status IN ?", userID, []string{"notstarted", "ongoing", "blocked"}).
+		Where("user_id = ? AND (status IN ? OR (status = ? AND COALESCE(cron_schedule, '') = ''))", userID, []string{"notstarted", "ongoing", "blocked"}, pausedStatus).
 		Count(&pending).Error
 	if err != nil {
 		return 0, 0, err
 	}
 
 	err = r.conn(ctx).Model(&model.Task{}).
-		Where("user_id = ? AND status = ?", userID, "cron").
+		Where("user_id = ? AND (status = ? OR (status = ? AND COALESCE(cron_schedule, '') <> ''))", userID, "cron", pausedStatus).
 		Count(&scheduled).Error
 	if err != nil {
 		return 0, 0, err
@@ -3459,7 +3509,8 @@ func newTaskCategoryCounts() map[string]int64 {
 // collapse statuses the way the task feed groups them, and pending counts the
 // open tasks with a card waiting for a person. Blocked (also counted in
 // ongoing) and queued, the not started tasks the agent will pick up, are what
-// the sidebar marks a workspace with.
+// the sidebar marks a workspace with. A paused task counts where the lists
+// show it: a schedule as scheduled, another as not started, and not as queued.
 func (r *repository) taskCountsByCategory(ctx context.Context, userID, workspaceID int64) (map[int64]map[string]int64, error) {
 	scope := func() *gorm.DB {
 		q := r.conn(ctx).Model(&model.Task{}).Where("user_id = ?", userID)
@@ -3480,12 +3531,13 @@ func (r *repository) taskCountsByCategory(ctx context.Context, userID, workspace
 		WorkspaceID int64
 		Status      string
 		Assignee    string
+		Scheduled   bool
 		Count       int64
 	}
 	var results []statusCount
 	if err := scope().
-		Select("workspace_id, status, assignee, count(*) as count").
-		Group("workspace_id, status, assignee").
+		Select("workspace_id, status, assignee, COALESCE(cron_schedule, '') <> '' as scheduled, count(*) as count").
+		Group("workspace_id, status, assignee, COALESCE(cron_schedule, '') <> ''").
 		Scan(&results).Error; err != nil {
 		return nil, err
 	}
@@ -3505,6 +3557,12 @@ func (r *repository) taskCountsByCategory(ctx context.Context, userID, workspace
 			}
 		case "cron":
 			counts["scheduled"] += res.Count
+		case "paused":
+			if res.Scheduled {
+				counts["scheduled"] += res.Count
+			} else {
+				counts["notstarted"] += res.Count
+			}
 		case "completed", "rejected":
 			counts["completed"] += res.Count
 		}
@@ -3541,7 +3599,7 @@ func (r *repository) ListTaskPreviews(ctx context.Context, userID int64, perWork
 		tasks.cron_schedule, tasks.cron_due_at, tasks.created_at, tasks.updated_at
 		FROM tasks JOIN (
 			SELECT id, ROW_NUMBER() OVER (PARTITION BY workspace_id ORDER BY
-				CASE status WHEN 'ongoing' THEN 0 WHEN 'blocked' THEN 1 WHEN 'notstarted' THEN 2 WHEN 'cron' THEN 3 ELSE 4 END,
+				CASE status WHEN 'ongoing' THEN 0 WHEN 'blocked' THEN 1 WHEN 'notstarted' THEN 2 WHEN 'cron' THEN 3 WHEN 'paused' THEN 4 ELSE 5 END,
 				CASE WHEN status = 'notstarted' THEN (CASE WHEN sort_order > 0 THEN sort_order ELSE `+queueExpr+` END) END ASC,
 				updated_at DESC, id DESC) AS rn
 			FROM tasks WHERE user_id = ?
@@ -3783,7 +3841,15 @@ func (r *repository) SystemDeleteOrphanedEventRouting(ctx context.Context) (int6
 // ── EventTriggers ──────────────────────────────────────────────────────────────
 
 func (r *repository) CreateEventTrigger(ctx context.Context, t model.EventTrigger) (model.EventTrigger, error) {
-	if err := r.conn(ctx).Create(&t).Error; err != nil {
+	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		by, err := peopleBehind(tx, t.UserID)
+		if err != nil {
+			return err
+		}
+		t.MadeForUserID, t.ChangedForUserID = by.created, by.changed
+		return tx.Create(&t).Error
+	})
+	if err != nil {
 		return model.EventTrigger{}, err
 	}
 	return t, nil
@@ -3838,8 +3904,12 @@ func (r *repository) SystemListEventTriggersByEventID(ctx context.Context, event
 func (r *repository) UpdateEventTrigger(ctx context.Context, id int64, userID int64, t model.EventTrigger, columns ...string) (model.EventTrigger, error) {
 	var out model.EventTrigger
 	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		by, err := peopleBehind(tx, userID)
+		if err != nil {
+			return err
+		}
 		var now model.EventTrigger
-		err := owned(id, userID)(tx.Clauses(clause.Locking{Strength: "UPDATE"})).Take(&now).Error
+		err = owned(id, userID)(tx.Clauses(clause.Locking{Strength: "UPDATE"})).Take(&now).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return ErrNotFound
 		}
@@ -3849,6 +3919,14 @@ func (r *repository) UpdateEventTrigger(ctx context.Context, id int64, userID in
 		if slices.Contains(columns, "WorkspaceID") &&
 			(now.WorkspaceID != t.WorkspaceID || now.TargetKind != t.TargetKind || now.TargetID != t.TargetID) {
 			columns = append(slices.Clone(columns), "Assignee", "CronSchedule", "AllowAllCommands")
+		}
+		if by.changed != 0 {
+			is, err := inherit(tx, userID, people{created: now.MadeForUserID, changed: by.changed}, by)
+			if err != nil {
+				return err
+			}
+			t.MadeForUserID, t.ChangedForUserID = is.created, is.changed
+			columns = append(slices.Clone(columns), "MadeForUserID", "ChangedForUserID")
 		}
 		out, err = updateRowIn(tx, t, owned(id, userID), eventTriggerColumns, columns)
 		return err
@@ -3951,6 +4029,11 @@ func (r *repository) CreateWorkflowStep(ctx context.Context, s model.WorkflowSte
 		if err := check(steps); err != nil {
 			return err
 		}
+		by, err := peopleBehind(tx, s.UserID)
+		if err != nil {
+			return err
+		}
+		s.MadeForUserID, s.ChangedForUserID = by.created, by.changed
 		return tx.Create(&s).Error
 	})
 	if err != nil {
@@ -3983,6 +4066,18 @@ func (r *repository) UpdateWorkflowStep(ctx context.Context, s model.WorkflowSte
 		columns, err := columnsOver(now, slices.Delete(others, at, at+1))
 		if err != nil {
 			return err
+		}
+		by, err := peopleBehind(tx, s.UserID)
+		if err != nil {
+			return err
+		}
+		if by.changed != 0 {
+			is, err := inherit(tx, s.UserID, people{created: now.MadeForUserID, changed: by.changed}, by)
+			if err != nil {
+				return err
+			}
+			s.MadeForUserID, s.ChangedForUserID = is.created, is.changed
+			columns = append(slices.Clone(columns), "MadeForUserID", "ChangedForUserID")
 		}
 		out, err = updateRowIn(tx, s, owned(s.ID, s.UserID), workflowStepColumns, columns)
 		return err
@@ -4031,6 +4126,19 @@ func (r *repository) ListTasksByWorkflowID(ctx context.Context, workflowID int64
 	return tasks, err
 }
 
+// nameStep says whose work the step s is, which replaces those that were: the
+// same one's as before when it is unchanged, else by's.
+func nameStep(s *model.WorkflowStep, were []model.WorkflowStep, by people) {
+	s.MadeForUserID, s.ChangedForUserID = by.created, by.changed
+	same := func(o model.WorkflowStep) bool {
+		return o.EventID == s.EventID && o.WorkspaceID == s.WorkspaceID && o.EmitEventID == s.EmitEventID &&
+			o.Title == s.Title && o.Body == s.Body && o.Assignee == s.Assignee && o.AllowAllCommands == s.AllowAllCommands
+	}
+	if i := slices.IndexFunc(were, same); i >= 0 {
+		s.MadeForUserID, s.ChangedForUserID = were[i].MadeForUserID, were[i].ChangedForUserID
+	}
+}
+
 // ReplaceWorkflow swaps a workflow's name, start event and whole edge set in
 // one transaction. check, when given, sees the workflow and its steps as they
 // stand, held until the write, and refuses it with an error.
@@ -4048,15 +4156,27 @@ func (r *repository) ReplaceWorkflow(ctx context.Context, w model.Workflow, step
 			return err
 		}
 		ofIt := func(db *gorm.DB) *gorm.DB { return db.Where("workflow_id = ? AND user_id = ?", w.ID, w.UserID) }
+		var was []model.WorkflowStep
+		// Held too: a step is deleted without holding the workflow.
+		if err := ofIt(tx.Clauses(clause.Locking{Strength: "UPDATE"})).Find(&was).Error; err != nil {
+			return err
+		}
 		if check != nil {
-			var was []model.WorkflowStep
-			// Held too: a step is deleted without holding the workflow.
-			if err := ofIt(tx.Clauses(clause.Locking{Strength: "UPDATE"})).Find(&was).Error; err != nil {
-				return err
-			}
 			if err := check(now, was); err != nil {
 				return err
 			}
+		}
+		by, err := peopleBehind(tx, w.UserID)
+		if err != nil {
+			return err
+		}
+		for i := range steps {
+			nameStep(&steps[i], was, by)
+			is, err := inherit(tx, w.UserID, people{created: steps[i].MadeForUserID, changed: steps[i].ChangedForUserID}, by)
+			if err != nil {
+				return err
+			}
+			steps[i].MadeForUserID, steps[i].ChangedForUserID = is.created, is.changed
 		}
 		if err := ofIt(tx).Delete(&model.WorkflowStep{}).Error; err != nil {
 			return err

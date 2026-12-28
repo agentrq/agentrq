@@ -12,7 +12,9 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
+	"github.com/agentrq/agentrq/backend/internal/data/attribution"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/service/mcp"
 	"github.com/mustafaturan/monoflake"
 )
 
@@ -361,5 +363,29 @@ func TestWaitedForHuman(t *testing.T) {
 		if got := waitedForHuman(task, "req-1"); got != tc.want {
 			t.Errorf("%s: waited for the human %v, want %v", name, got, tc.want)
 		}
+	}
+}
+
+// Each session's writes are for the task it is on, and it stays on it once it
+// is done.
+func TestAnAgentIsAtWorkOnItsOwnTask(t *testing.T) {
+	b := newTaskBoard(t)
+	other := namedSession(t, b.ps, "sess-two")
+	b.ps.SetAgentSessions(&fakeSessions{})
+	b.ps.takeUp(callOn(b.ss), entity.Task{ID: 1})
+	b.ps.takeUp(callOn(other), entity.Task{ID: 2})
+	for id, ss := range map[int64]*mcp.ServerSession{1: b.ss, 2: other} {
+		at := attribution.AtOf(b.ps.atWork(t.Context(), callOn(ss)))
+		if at.TaskID != id || at.WorkspaceID != b.ps.workspaceID {
+			t.Errorf("at %+v, want task %d", at, id)
+		}
+		// So is what it makes through an add-on's tool.
+		ctx, _ := b.ps.asAgent(t.Context(), callOn(ss))
+		if got := attribution.AtOf(ctx); got != at {
+			t.Errorf("an add-on is told of %+v, want %+v", got, at)
+		}
+	}
+	if at := attribution.AtOf(b.ps.atWork(t.Context(), nil)); at != (attribution.At{WorkspaceID: b.ps.workspaceID}) {
+		t.Errorf("with no session, at %+v", at)
 	}
 }

@@ -15,6 +15,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	"github.com/agentrq/agentrq/backend/internal/data/attribution"
 	"github.com/agentrq/agentrq/backend/internal/data/dataerr"
+	"github.com/mustafaturan/monoflake"
 )
 
 type (
@@ -462,7 +463,7 @@ type (
 
 	// Task entity
 	// CreatedBy: "human" | "agent"
-	// Status:    "notstarted" | "ongoing" | "completed" | "rejected" | "cron" | "blocked"
+	// Status:    "notstarted" | "ongoing" | "completed" | "rejected" | "cron" | "blocked" | "paused"
 	Task struct {
 		ID            int64
 		CreatedAt     time.Time
@@ -496,8 +497,10 @@ type (
 		WorkflowDepth         int
 		CompletionTriggerType int16
 		CreatedByWorkspaceID  int64
-		// CreatedByUserID is model.Task's.
-		CreatedByUserID int64
+		// CreatedByUserID, MadeForUserID and ChangedForUserID are model.Task's.
+		CreatedByUserID  int64
+		MadeForUserID    int64
+		ChangedForUserID int64
 		// AgentNoteID is the note the agent was last handed the task with,
 		// zero when none was recorded; AgentNote is its text, filled only by
 		// GetTask.
@@ -651,6 +654,10 @@ type (
 		AsOf time.Time
 		// PreloadAgents names each task's latest agent, as Task.Agent.
 		PreloadAgents bool
+		// WithPaused lists a paused schedule among the scheduled tasks, and
+		// another paused task among the not started ones: a web app that does
+		// not know the status asks for those two.
+		WithPaused bool
 	}
 
 	ListTasksResponse struct {
@@ -2036,6 +2043,33 @@ func GetAgentWorkspace(ctx context.Context) int64 {
 // It is kept in attribution, where the repository reads it.
 func WithPerson(ctx context.Context, personID int64) context.Context {
 	return attribution.WithPerson(ctx, personID)
+}
+
+// WithTokensPerson says whose client asks, as its token's claims name them:
+// member, or, for a token the account's person made by hand, that person. One
+// of an agent launched for the account names nobody.
+func WithTokensPerson(ctx context.Context, member, account string, byHand bool) context.Context {
+	if member == "" && byHand {
+		return attribution.WithClientOf(ctx, monoflake.IDFromBase62(account).Int64())
+	}
+	return WithAgentPerson(ctx, monoflake.IDFromBase62(member).Int64())
+}
+
+// WithoutClientOf has what is written under ctx be work of the people whose
+// task the workspace's agent is on, though the token is the person's own.
+func WithoutClientOf(ctx context.Context) context.Context {
+	return attribution.WithClientOf(ctx, 0)
+}
+
+// WithAgentPerson says whose agent makes the request, as its token names them.
+func WithAgentPerson(ctx context.Context, personID int64) context.Context {
+	return attribution.WithAgentPerson(ctx, personID)
+}
+
+// WithAgentAt says which task the agent that asked is on, for whose work it
+// makes; 0 for a task or an agent not known.
+func WithAgentAt(ctx context.Context, workspaceID, taskID, agentID int64) context.Context {
+	return attribution.WithAt(ctx, attribution.At{WorkspaceID: workspaceID, TaskID: taskID, AgentID: agentID})
 }
 
 // GetPerson is the person WithPerson attached, or 0, also under an agent's
@@ -3847,6 +3881,9 @@ const ErrWorkspaceArchived err = "workspace is archived and read-only"
 // ErrTaskScheduled refuses a status change to a scheduled task, which stays
 // one.
 const ErrTaskScheduled err = "cannot update status of a chronic task template; it must remain in 'cron' state"
+
+// ErrTaskPaused refuses to move a paused task, which only starting it again does.
+const ErrTaskPaused = dataerr.ErrTaskPaused
 
 // ErrInvalidTaskStatus refuses a state no task can hold; the state sent
 // follows its text.

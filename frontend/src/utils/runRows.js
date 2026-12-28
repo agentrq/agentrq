@@ -17,7 +17,7 @@ export function fullTime(iso) {
 
 // A task's statuses, in the order work moves through them, each with the
 // run mark it is drawn with.
-const TASK_GLYPHS = { notstarted: 'waiting', ongoing: 'running', blocked: 'stuck', completed: 'done', rejected: 'refused', cron: 'scheduled' }
+const TASK_GLYPHS = { notstarted: 'waiting', ongoing: 'running', blocked: 'stuck', completed: 'done', rejected: 'refused', cron: 'scheduled', paused: 'waiting' }
 export const TASK_RUN_STATUSES = Object.entries(TASK_GLYPHS).map(([value, glyph]) => ({
   value,
   label: STATUS_LABELS[value],

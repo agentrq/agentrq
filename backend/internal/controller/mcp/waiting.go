@@ -323,7 +323,7 @@ func (ps *WorkspaceServer) handOverWith(ctx context.Context, taskID int64) bool 
 // went too. One that does not wait, as an approval, is still to be pushed.
 // Called with handOverMu held.
 func (ps *WorkspaceServer) handOver(ctx context.Context, t entity.Task, with int64) bool {
-	if t.Status == "notstarted" || t.Status == "cron" {
+	if t.Status == "notstarted" || t.Status == "cron" || t.Status == "paused" {
 		return false // offered whole, once it is its turn
 	}
 	if _, held := ps.linkHolding(t.ID); held || ps.waitsToCarryOn(ctx, t.ID) || ps.awaitsItsAgent(t) {

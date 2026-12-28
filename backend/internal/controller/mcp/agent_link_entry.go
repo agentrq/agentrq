@@ -182,11 +182,15 @@ func (ps *WorkspaceServer) CreateHumanTask(ctx context.Context, title, body stri
 }
 
 // MarkTaskOngoing records that a native agent has started a task: the moment
-// its prompt is sent. Anything already past notstarted is left alone.
+// its prompt is sent. Anything already past notstarted is left alone. A task
+// paused since it was offered is entity.ErrTaskPaused: it is not to be prompted.
 func (ps *WorkspaceServer) MarkTaskOngoing(ctx context.Context, linkID string, taskID int64) error {
 	t, err := ps.getTask(ctx, taskID)
 	if err != nil {
 		return err
+	}
+	if t.Status == "paused" {
+		return entity.ErrTaskPaused
 	}
 	if t.Status != "notstarted" {
 		return nil
@@ -194,6 +198,9 @@ func (ps *WorkspaceServer) MarkTaskOngoing(ctx context.Context, linkID string, t
 	updated, err := ps.updateStatus(entity.WithStatusFrom(ps.linkTaskAgentContext(ctx, linkID), "notstarted"), taskID, "ongoing")
 	if err != nil {
 		return err
+	}
+	if updated.Status == "paused" {
+		return entity.ErrTaskPaused
 	}
 	// Still ongoing: a person may have rejected it since it was read.
 	if updated.Status == "ongoing" {

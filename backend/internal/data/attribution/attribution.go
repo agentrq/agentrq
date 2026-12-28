@@ -17,6 +17,9 @@ const (
 	agentKey
 	personKey
 	answerKey
+	agentPersonKey
+	agentAtKey
+	clientOfKey
 )
 
 // Agent is the registered agent behind a request: the ids of its row, of the
@@ -86,4 +89,59 @@ func Answer(ctx context.Context) (personID int64, is bool) {
 	}
 	personID, is = ctx.Value(answerKey).(int64)
 	return personID, is
+}
+
+// WithAgentPerson says whose agent makes the request, as its token names them.
+// What it writes stays the agent's, but is work of that person's.
+func WithAgentPerson(ctx context.Context, personID int64) context.Context {
+	return context.WithValue(ctx, agentPersonKey, personID)
+}
+
+// WorkOf is whose work the request's writes are: the person's whose agent
+// asked, or the signed-in one's; 0 when neither is known.
+func WorkOf(ctx context.Context) int64 {
+	if ctx == nil {
+		return 0
+	}
+	if id, _ := ctx.Value(agentPersonKey).(int64); id != 0 {
+		return id
+	}
+	return Person(ctx)
+}
+
+// WithClientOf says that the request comes from the own client of the account's
+// person: on no task of the workspace's, it works for them.
+func WithClientOf(ctx context.Context, personID int64) context.Context {
+	return context.WithValue(ctx, clientOfKey, personID)
+}
+
+// ClientOf is the person WithClientOf attached, or 0.
+func ClientOf(ctx context.Context) int64 {
+	if ctx == nil {
+		return 0
+	}
+	id, _ := ctx.Value(clientOfKey).(int64)
+	return id
+}
+
+// At is where the agent that asked is at work: its workspace, the task its
+// session is on and its registered id, 0 for what is not known.
+type At struct{ WorkspaceID, TaskID, AgentID int64 }
+
+// WithAt says where the agent that asked is at work. It tells whose work its
+// writes are, and changes nothing about who they are put down to.
+func WithAt(ctx context.Context, at At) context.Context {
+	return context.WithValue(ctx, agentAtKey, at)
+}
+
+// AtOf is where the agent that asked is at work, no more than its workspace
+// when only WithWorkspace was called, or the zero value for no agent.
+func AtOf(ctx context.Context) At {
+	if ctx == nil {
+		return At{}
+	}
+	if at, ok := ctx.Value(agentAtKey).(At); ok {
+		return at
+	}
+	return At{WorkspaceID: Workspace(ctx)}
 }

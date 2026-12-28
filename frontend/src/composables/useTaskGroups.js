@@ -26,6 +26,7 @@
  * no component-test harness.
  */
 
+import { listedAs } from './useTaskStatusStyle';
 import { waitsOnPerson } from './useWaiting';
 
 /**
@@ -48,7 +49,7 @@ export function pendingOnHuman(tasks) {
 export function buildTaskGroups(tasks, filter, { nextRunAt } = {}) {
   const all = Array.isArray(tasks) ? tasks : [];
   const f = filter || 'active';
-  const withStatus = (status) => all.filter((t) => t.status === status);
+  const withStatus = (status) => all.filter((t) => listedAs(t) === status);
 
   const blocked = withStatus('blocked');
   const rejected = withStatus('rejected');

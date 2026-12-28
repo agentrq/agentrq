@@ -38,7 +38,11 @@ type team struct {
 	mu   sync.Mutex
 	in   bool
 	down error
+	// admin says bob is an admin of the account; postgres is Options.Postgres.
+	admin, postgres bool
 	// deleting is the add-on's Hooks.AccountDeleting, nil for none.
+	// changed is its Hooks.TaskChanged.
+	changed  func(tx *gorm.DB, t addon.Task) error
 	deleting func(tx *gorm.DB, userID int64) error
 }
 
@@ -63,13 +67,17 @@ func (m *team) start(t *testing.T) *Server {
 			defer m.mu.Unlock()
 			return m.in && person == bob && account == alice, m.down
 		}
+		parts.Authn.Admin = func(_ context.Context, person, account int64) (bool, error) {
+			return m.admin && person == bob && account == alice, nil
+		}
 		return parts, err
 	}
 	if m.deleting != nil {
 		a.Hooks.AccountDeleting = func(tx *gorm.DB, userID int64, _ string, _ time.Time) error { return m.deleting(tx, userID) }
 	}
+	a.Hooks.TaskChanged = m.changed
 	m.set(true, nil)
-	s := Start(t, Options{AddOns: keeping(a), Hosts: map[string]http.Handler{idHost: provider(&g.email)}})
+	s := Start(t, Options{AddOns: keeping(a), Hosts: map[string]http.Handler{idHost: provider(&g.email)}, Postgres: m.postgres})
 	s.AddUser(alice, "Alice")
 	s.AddUser(bob, "Bob")
 	s.AddWorkspace(api, alice, "api")
@@ -426,7 +434,7 @@ func TestSomebodyLeavingEndsLaunchedAgentsTokens(t *testing.T) {
 		}
 	}()
 
-	s.must(m.host.MemberRemoved(t.Context(), alice))
+	s.must(m.host.MemberRemoved(t.Context(), addon.MemberLeft{AccountID: alice, PersonID: bob}))
 	select {
 	case <-over:
 	case <-time.After(5 * time.Second):
@@ -450,7 +458,7 @@ func TestDeletingAnAccountEndsTheTokensOfThoseItWorkedOn(t *testing.T) {
 		defer mu.Unlock()
 		deletions++
 		for _, account := range []int64{alice, carol} {
-			if err := m.host.MemberRemovedIn(tx, account); err != nil {
+			if err := m.host.MemberRemovedIn(tx, addon.MemberLeft{AccountID: account, PersonID: userID}); err != nil {
 				return err
 			}
 		}
@@ -537,7 +545,7 @@ func TestNothingIsSentToASilentMachineAfterSomebodyLeaves(t *testing.T) {
 	if !got("3") {
 		t.Fatal("a connected machine was not told of its limit")
 	}
-	s.must(m.host.MemberRemoved(t.Context(), alice, machineID))
+	s.must(m.host.MemberRemoved(t.Context(), addon.MemberLeft{AccountID: alice, PersonID: bob, Ask: []int64{machineID}}))
 	if got("4") {
 		t.Error("a machine that waits to be confirmed was sent to")
 	}
@@ -620,7 +628,7 @@ func TestAConfirmationBringsOneToken(t *testing.T) {
 	srv := httptest.NewServer(s)
 	t.Cleanup(srv.Close)
 	say, sent, _ := dialDaemon(t, srv.URL, "127.0.0.1", "old")
-	s.must(m.host.MemberRemoved(t.Context(), alice, machineID))
+	s.must(m.host.MemberRemoved(t.Context(), addon.MemberLeft{AccountID: alice, PersonID: bob, Ask: []int64{machineID}}))
 	say(wire.OpHeartbeat)
 	if sent() != "" {
 		t.Fatal("renewed unasked")
@@ -652,7 +660,9 @@ func TestARemovalHoldsAsItCommits(t *testing.T) {
 	token, err := s.tokens.CreateLaunchToken(b62(alice), b62(api), 0)
 	s.must(err)
 	ctx, done := addon.WithAfterCommit(t.Context())
-	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error { return m.host.MemberRemovedIn(tx, alice) })
+	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return m.host.MemberRemovedIn(tx, addon.MemberLeft{AccountID: alice, PersonID: bob})
+	})
 	done(err)
 	s.must(err)
 	if w := as(s, http.MethodPost, "/mcp/workspace", token, "application/json", initialize); w.Code != http.StatusUnauthorized {

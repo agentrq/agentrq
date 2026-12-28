@@ -165,7 +165,7 @@ func TestReads(t *testing.T) {
 	ts, err := r.Tasks(ctx, addon.TaskQuery{WorkspaceIDs: []int64{5, 6}, Status: []string{"ongoing"}, Limit: 20, Offset: 40})
 	want, _ := json.Marshal(mapper.FromEntityTaskToView(entity.Task{ID: 1, WorkspaceID: 5}))
 	if err != nil || len(ts) != 2 || string(ts[0]) != string(want) || !slices.Equal(o.listed, []int64{5, 6}) ||
-		!slices.Equal(o.list.Status, []string{"ongoing"}) || o.list.Limit != 20 || o.list.Offset != 40 || !o.list.PreloadMessages || !o.list.PreloadAgents {
+		!slices.Equal(o.list.Status, []string{"ongoing"}) || o.list.Limit != 20 || o.list.Offset != 40 || !o.list.PreloadMessages || !o.list.PreloadAgents || !o.list.WithPaused {
 		t.Errorf("tasks %s, %v; asked %+v in %v", ts, err, o.list, o.listed)
 	}
 	o.listed = nil

@@ -175,6 +175,7 @@ type (
 		AccountSettingsController
 		AccountExportController
 		AccountDeletionController
+		PausedTaskController
 		SkillController
 		GitHubController
 		GitLabController
@@ -343,7 +344,9 @@ func (c *controller) emitEvent(ctx context.Context, e entity.CRUDEvent) {
 
 // EmitEvent publishes a change on the CRUD topic, as the controller does,
 // its origin the context's when it names none; nil ps publishes nothing.
-func EmitEvent(ctx context.Context, ps pubsub.Service, e entity.CRUDEvent) {
+func EmitEvent(ctx context.Context, ps interface {
+	Publish(context.Context, pubsub.PublishRequest) (*pubsub.PublishResponse, error)
+}, e entity.CRUDEvent) {
 	if ps == nil {
 		return
 	}

@@ -101,8 +101,10 @@ type Task struct {
 	UserID      int64
 	WorkspaceID int64
 	Title       string
-	// Status is one of notstarted, ongoing, blocked, completed, rejected
-	// and cron.
+	// Status is one of notstarted, ongoing, blocked, completed, rejected,
+	// cron and paused: a schedule, or a task not begun, of somebody who left.
+	// A task made for them while an agent of theirs still runs is so from the
+	// start.
 	Status    string
 	CreatedAt time.Time
 	UpdatedAt time.Time

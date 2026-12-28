@@ -47,7 +47,7 @@ func (ps *WorkspaceServer) handleUpdateTaskBody(ctx context.Context, req *mcp.Ca
 	if ps.updateBody == nil {
 		return toolError("this server cannot change a task's body"), nil, nil
 	}
-	updated, err := ps.updateBody(ctx, id.Int64(), params.Body)
+	updated, err := ps.updateBody(ps.atWork(ctx, req), id.Int64(), params.Body)
 	if err != nil {
 		return toolError("failed to update task body: %v", err), nil, nil
 	}

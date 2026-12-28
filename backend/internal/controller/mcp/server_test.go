@@ -110,9 +110,22 @@ func TestWorkspaceServer_HandleGetWorkspace(t *testing.T) {
 	}
 
 	text := res.Content[0].(*mcp.TextContent).Text
-	if !contains(text, "Workspace: My Workspace") || !contains(text, "Ongoing: 1") || !contains(text, "Completed: 1") {
+	if !contains(text, "Workspace: My Workspace") || !contains(text, "Ongoing: 1") || !contains(text, "Completed: 1") || contains(text, "Paused") {
 		t.Errorf("unexpected content: %s", text)
 	}
+
+	count := ps.countTasks
+	ps.countTasks = func(_ context.Context, f ListTasksFilter) (int64, error) {
+		if f.Status[0] == "paused" {
+			return 2, nil
+		}
+		return 0, nil
+	}
+	res, _, _ = ps.handleGetWorkspace(context.Background(), nil, nil)
+	if text := res.Content[0].(*mcp.TextContent).Text; !contains(text, "- Paused until an admin starts them again: 2") {
+		t.Errorf("with paused tasks, workspace get answered %s", text)
+	}
+	ps.countTasks = count
 
 	// The mission it answers is the one read for its agent now: a team's.
 	ps.SetWorkspaceMission(func(context.Context) string { return "The team's mission." })

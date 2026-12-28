@@ -198,7 +198,7 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
       description:
         'Go to an in-app path (?query ok); IDs: getCurrentPage, lists.\n' +
         '- "/" workspaces, "/workspaces/new".\n' +
-        '- "/kanban", "/tasks/<filter>" (active|notstarted|pending|ongoing|completed|scheduled) of all ' +
+        '- "/kanban", "/tasks/<filter>" (active|notstarted|pending|ongoing|completed|scheduled|paused) of all ' +
         'workspaces; + "/<w>/<t>[/instances]".\n' +
         '- "/workspaces/<id>" ("?filter=" as above); under it "/{board[/chat/<t>],analytics,settings}", ' +
         '"/settings/skills/<n>", "/tasks/{new,<t>}" + "/instances"|"/edit". Its ' +
@@ -780,7 +780,8 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
       name: 'listTasks',
       description:
         'Tasks in one workspace, or across every workspace when workspaceId is omitted. ' +
-        'Statuses are notstarted, ongoing, completed, rejected, cron and blocked.',
+        'Statuses are notstarted, ongoing, completed, rejected, cron, blocked and paused; a paused task waits for ' +
+        'an admin of the account (startPausedTasks).',
       properties: {
         workspaceId: str('Restrict to one workspace. Omit for all workspaces.'),
         status: str('Filter by status.'),
@@ -791,6 +792,26 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
       readOnly: true,
       run: ({ workspaceId, ...options } = {}) =>
         workspaceId ? api.fetchTasks(workspaceId, options) : api.fetchGlobalTasks(options),
+    }),
+    tool({
+      name: 'fetchPausedTasks',
+      description:
+        'The schedules and waiting tasks of people who left this account, paused until one of its admins starts ' +
+        'them again: who made each, who changed it last and since when it is paused. For admins only.',
+      readOnly: true,
+      run: () => api.fetchPausedTasks(),
+    }),
+    tool({
+      name: 'startPausedTasks',
+      description:
+        'Start paused tasks again: those of taskIds, or all. They belong to the signed-in person from then on. ' +
+        'For admins of the account only.',
+      properties: {
+        taskIds: { type: 'array', items: { type: 'string' }, description: 'The tasks to start. Omit with all.' },
+        all: { type: 'boolean', description: 'Start every paused task.' },
+      },
+      screen: before(() => '/tasks/paused'),
+      run: ({ taskIds, all } = {}) => api.startPausedTasks({ taskIds, all }),
     }),
     tool({
       name: 'getTask',

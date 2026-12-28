@@ -553,6 +553,22 @@ func TestAgentLinkEntryPoints(t *testing.T) {
 		}
 	})
 
+	t.Run("MarkTaskOngoing says that a task is paused, or was meanwhile", func(t *testing.T) {
+		rec := newEntryServer(t)
+		status := map[int64]string{1: "paused", 2: "notstarted"}
+		rec.ps.getTask = func(_ context.Context, taskID int64) (entity.Task, error) {
+			return entity.Task{ID: taskID, Status: status[taskID]}, nil
+		}
+		rec.ps.updateStatus = func(_ context.Context, taskID int64, _ string) (entity.Task, error) {
+			return entity.Task{ID: taskID, Status: "paused"}, nil
+		}
+		for id := range status {
+			if err := rec.ps.MarkTaskOngoing(ctx, "acp1:a", id); !errors.Is(err, entity.ErrTaskPaused) {
+				t.Errorf("task %d: %v, want ErrTaskPaused", id, err)
+			}
+		}
+	})
+
 	t.Run("MarkTaskOngoing reports a task it cannot read", func(t *testing.T) {
 		rec := newEntryServer(t)
 		errDown := errors.New("database unavailable")

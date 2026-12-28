@@ -118,3 +118,19 @@ describe('An agent creating a task, on the task list', () => {
     expect(useToasts().toasts.value).toEqual([])
   })
 })
+
+describe('a task paused while the list is open', () => {
+  it('stays, a schedule among the scheduled and another among the not started', async () => {
+    const paused = (id, extra) => ({ type: 'task.updated', payload: {
+      id, workspaceId: 'p1', title: `Paused ${id}`, status: 'paused', assignee: 'agent', createdBy: 'human', messages: [],
+      createdAt: '2026-10-04T19:00:00Z', updatedAt: '2026-10-04T20:00:00Z', ...extra,
+    } })
+    for (const [filter, shown] of [['scheduled', 'Paused s'], ['notstarted', 'Paused n']]) {
+      const { props, titles } = await mountFeed({ filter })
+      props.liveEvents.push(paused('s', { cronSchedule: '0 9 * * *' }), paused('n'))
+      await settle()
+      expect(titles().filter((t) => t.startsWith('Paused '))).toEqual([shown])
+      app.unmount()
+    }
+  })
+})

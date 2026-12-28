@@ -359,6 +359,7 @@ func FromHTTPRequestToListTasksRequestEntity(c fiber.Ctx) *entity.ListTasksReque
 		Offset:          offset,
 		PreloadMessages: true,
 		PreloadAgents:   true,
+		WithPaused:      true,
 	}
 }
 

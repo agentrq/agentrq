@@ -35,6 +35,8 @@ func (h *handler) registerAccountRoutes() {
 	r.Delete("/presets/:name", h.deleteWorkspacePreset()).Name("account_preset:delete")
 	r.Get("/export", h.exportAccountData()).Name("account:export")
 	r.Delete("", h.deleteAccount()).Name("account:delete")
+	r.Get("/paused-tasks", h.listPausedTasks()).Name("paused_task:list")
+	r.Post("/paused-tasks/start", h.startPausedTasks()).Name("paused_task:start")
 }
 
 // deleteAccount deletes the signed-in person's account and signs them out;

@@ -135,6 +135,13 @@ func DueAt(spec string, t time.Time) int64 {
 	return 0
 }
 
+// Once is the schedule that runs once, at the first minute after t's, and that
+// minute as Unix seconds.
+func Once(t time.Time) (string, int64) {
+	at := t.UTC().Truncate(time.Minute).Add(time.Minute)
+	return fmt.Sprintf("%d %d %d %d *", at.Minute(), at.Hour(), at.Day(), int(at.Month())), at.Unix()
+}
+
 // Missed is when a one-time task that was never started was due, or nil: it is
 // still a schedule, and dueAt, its due minute in Unix seconds, is more than
 // CatchUp before now.

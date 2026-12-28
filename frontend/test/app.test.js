@@ -39,6 +39,7 @@ describe('routes', () => {
     expect(flatten(routes)).toEqual([
       '/',
       '/workspaces/new',
+      '/tasks/paused',
       '/tasks/:filter',
       '/tasks/:filter/:workspaceId/:taskId',
       '/tasks/:filter/:workspaceId/:taskId/instances',

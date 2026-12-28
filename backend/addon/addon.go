@@ -129,6 +129,18 @@ type Config interface {
 	Populate(block string, v any) error
 }
 
+// PausedWorkPath is the web app's page of an account's paused work.
+const PausedWorkPath = "/tasks/paused"
+
+// MemberLeft is somebody who no longer works on an account.
+type MemberLeft struct {
+	// AccountID is the account, and PersonID who left it.
+	AccountID, PersonID int64
+	// Ask are the account's machines that wait to be confirmed even if they
+	// are connected.
+	Ask []int64
+}
+
 // Host is what the server builds an add-on's parts from.
 type Host struct {
 	Config Config
@@ -292,19 +304,34 @@ type Host struct {
 	// so. Every token of an agent launched for it so far is then refused, as
 	// they may have taken a copy, and the running ones are started again with
 	// new ones at their machine's next heartbeat. A machine connected just then
-	// gets a new token of its own by itself, unless it is in ask: that one,
+	// gets a new token of its own by itself, unless it is in Ask: that one,
 	// like every other, is let in no more until the account's person confirms
-	// it. A machine of another account named in ask is left alone. A code to add a
+	// it. A machine of another account named in Ask is left alone. A code to add a
 	// machine that was not used yet adds none any more.
-	MemberRemoved func(ctx context.Context, accountID int64, ask ...int64) error
+	//
+	// The schedules they made or changed last there, and the agents' tasks of
+	// theirs not begun, are paused with it, and so is what is made for them
+	// there from then on. A task under way goes on.
+	MemberRemoved func(ctx context.Context, m MemberLeft) error
 	// MemberRemovedIn is MemberRemoved as part of tx, the write that ends the
-	// membership: nobody is taken out without it, and nothing is raised if it
-	// is rolled back. It takes no other connection. Use it from
+	// membership: nobody is taken out without it, and nothing is raised or
+	// paused if it is rolled back. It takes no other connection. It runs the
+	// hooks on tasks, so make tx in a context from WithAfterCommit. Use it from
 	// Hooks.AccountDeleting, for each account the deleted person worked on,
 	// never from AccountDeleted, which runs again. This server reads the number at
 	// once after an account's deletion, and after the commit where tx's context
 	// is from WithAfterCommit; otherwise within seconds of it.
-	MemberRemovedIn func(tx *gorm.DB, accountID int64, ask ...int64) error
+	MemberRemovedIn func(tx *gorm.DB, m MemberLeft) error
+	// MemberAdded is to be called in the transaction in which somebody starts
+	// to work on an account, again or for the first time: without it, what
+	// somebody who came back makes stays paused. What was paused as they left
+	// waits until it is started again.
+	MemberAdded func(tx *gorm.DB, accountID, personID int64) error
+	// CountWorkToPause is how many MemberRemoved would pause now, and
+	// CountPausedWork how many wait in the account, whoever left. The page at
+	// PausedWorkPath lists them for its admins.
+	CountWorkToPause func(ctx context.Context, accountID, personID int64) (int64, error)
+	CountPausedWork  func(ctx context.Context, accountID int64) (int64, error)
 	// Seats are the accounts the server's license allows, and those taken.
 	Seats func(ctx context.Context) (Seats, error)
 	// Seal encrypts a secret the add-on stores and must read back, with the

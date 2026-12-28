@@ -127,10 +127,10 @@ func (h *handler) createTask() fiber.Handler {
 
 // offerHumanTask hands a task a person just created to the workspace's agent
 // via the MCP channel, ONLY if status is NOT 'cron' (don't notify for template
-// creation) and the task is assigned to the agent: a task the human made for
+// creation) or 'paused' and the task is assigned to the agent: a task the human made for
 // themselves is theirs to do, and pushing it started the agent on it.
 func (h *handler) offerHumanTask(ctx context.Context, userID string, t entity.Task) {
-	if t.Assignee == "agent" && t.Status != "cron" {
+	if t.Assignee == "agent" && t.Status != "cron" && t.Status != "paused" {
 		if h.agentHasRoom(ctx, t.WorkspaceID, userID, t.ID) {
 			h.pushTaskToAgent(ctx, userID, t)
 		}
@@ -753,7 +753,7 @@ func (h *handler) updateTaskAssignee() fiber.Handler {
 		})
 
 		// Notify agent if reassigned to agent
-		if rq.Assignee == "agent" {
+		if rq.Assignee == "agent" && rs.Task.Status != "paused" {
 			srv := h.mcpManager.Get(rq.WorkspaceID, rq.UserID)
 			// With the workspace's notes: a task reassigned while ongoing is
 			// read back without them, so this push is the agent's only copy.
