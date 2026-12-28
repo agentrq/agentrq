@@ -120,8 +120,11 @@ func agentsTask(tx *gorm.DB, at attribution.At) (model.Task, error) {
 	if at.TaskID != 0 {
 		q = q.Where("id = ?", at.TaskID)
 	} else {
-		q = q.Where("assignee = ? AND (status = ? OR ((agent_id = ? OR ? = 0) AND status IN ?))", "agent", "ongoing", at.AgentID, at.AgentID,
-			[]string{"blocked", "completed", "rejected"}).
+		had := tx.Where("status IN ?", []string{"blocked", "completed", "rejected"})
+		if at.AgentID != 0 {
+			had = had.Where("agent_id = ?", at.AgentID)
+		}
+		q = q.Where("assignee = ?", "agent").Where(tx.Where("status = ?", "ongoing").Or(had)).
 			Order(clause.OrderBy{Expression: clause.Expr{SQL: "CASE WHEN agent_id = ? AND agent_id <> 0 THEN 0 ELSE 1 END, CASE WHEN status = 'ongoing' THEN 0 ELSE 1 END, updated_at DESC, id DESC", Vars: []any{at.AgentID}, WithoutParentheses: true}})
 	}
 	var rows []model.Task

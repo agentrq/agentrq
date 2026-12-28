@@ -696,6 +696,9 @@ func TestAnAgentsWorkIsThePeoplesOfTheTaskItIsOn(t *testing.T) {
 		add(3, 9, pauseStays, "completed")
 		add(4, 0, pauseLeaver, "completed")
 		mustCreate(t, db, &model.Task{ID: 5, UserID: pauseAccount, WorkspaceID: 13, Assignee: "agent", Status: "blocked", AgentID: 8, MadeForUserID: pauseLeaver, ChangedForUserID: pauseLeaver})
+		// Ids fill 64 bits, and Postgres takes a parameter for the size of what it is compared with.
+		const realID = int64(7123456789012345678)
+		mustCreate(t, db, &model.Task{ID: 6, UserID: pauseAccount, WorkspaceID: 14, Assignee: "agent", Status: "completed", AgentID: realID, MadeForUserID: pauseStays, ChangedForUserID: pauseStays})
 		id := int64(100)
 		for name, c := range map[string]struct {
 			at   attribution.At
@@ -708,6 +711,8 @@ func TestAnAgentsWorkIsThePeoplesOfTheTaskItIsOn(t *testing.T) {
 			"the workspace's, for want of one": {attribution.At{WorkspaceID: 10}, pauseLeaver},
 			"a task of another workspace":      {attribution.At{WorkspaceID: 11, TaskID: 1}, 0},
 			"the last it had, for want of one": {attribution.At{WorkspaceID: 13}, pauseLeaver},
+			"finished, by a real agent's id":   {attribution.At{WorkspaceID: 14, AgentID: realID}, pauseStays},
+			"the last, of a real agent's id":   {attribution.At{WorkspaceID: 14}, pauseStays},
 			"of an agent that had none":        {attribution.At{WorkspaceID: 13, AgentID: 7}, 0},
 			"no agent at all":                  {attribution.At{}, 0},
 		} {
