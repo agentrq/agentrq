@@ -270,7 +270,12 @@ are in agentrq-pro.
   account's machine, or save an agent program there, can keep something, and a
   launched agent's token is on that machine for up to a year.
 - **A renewal keeps the account** the device cookie names, and asks again; it
-  never turns to the person's own by itself.
+  never turns to the person's own by itself. A sign-in takes it up too, or where
+  they may no longer, takes their own and drops the choice.
+- **Only a switch chooses**, by writing that cookie: `POST /api/v1/auth/refresh/account`
+  with `{accountId}`, `""` for one's own, which is what an add-on's menu calls.
+  It is under the refresh cookie's path, so it works with the access token
+  expired and the account refused.
 - **Upgrade every instance before anything issues such a session**: an older one
   beside a newer renews it as the person's own account, under a page that still
   shows the other.

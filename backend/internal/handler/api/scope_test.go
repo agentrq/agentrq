@@ -26,9 +26,11 @@ var publicRoutes = map[string]bool{
 	"GET /auth/config":      true,
 	"POST /auth/root/login": true,
 	"POST /auth/refresh":    true,
-	"POST /auth/logout":     true,
-	"POST /machines/enroll": true,
-	"POST /hooks/in/:id":    true,
+	// Signed in by the refresh cookie, as a refresh is.
+	"POST /auth/refresh/account": true,
+	"POST /auth/logout":          true,
+	"POST /machines/enroll":      true,
+	"POST /hooks/in/:id":         true,
 }
 
 // routeScopes is every route behind the sign-in, with its scope. A route's
