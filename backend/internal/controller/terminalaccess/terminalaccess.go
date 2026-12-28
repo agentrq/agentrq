@@ -15,6 +15,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/internal/controller/machine"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/data/rootaccount"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
@@ -93,14 +94,17 @@ func (l Lookup) LookupSession(r *http.Request, sessionID uint64) (machine.Attach
 	}
 
 	// A ticket lives a minute: whether its person may still work on the account
-	// is asked before anything is attached. A cookie's session has been asked.
-	if accountID != personID && r.URL.Query().Get("ticket") != "" {
+	// is asked before anything is attached. A cookie's session has been asked,
+	// and root is never kept from its own.
+	if !(personID == rootaccount.ID && accountID == personID) && r.URL.Query().Get("ticket") != "" {
 		u, err := l.Repo.SystemGetUser(r.Context(), personID)
 		if err != nil {
 			return machine.Attachment{}, err
 		}
 		who := mapper.FromUserModelToIdentity(personID, u)
-		who.Account = account
+		if accountID != personID {
+			who.Account = account
+		}
 		if err := l.Authn.Recheck(r.Context(), who); err != nil {
 			return machine.Attachment{}, err
 		}

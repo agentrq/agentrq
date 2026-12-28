@@ -40,6 +40,8 @@ func TestCheckAddOnAuthn(t *testing.T) {
 		drop(a)
 		return a
 	}
+	none := func(context.Context, int64) (bool, error) { return true, nil }
+	with := func(n addon.NoAccount) *addon.Authn { return without(func(a *addon.Authn) { a.NoAccount = &n }) }
 	for name, tc := range map[string]struct {
 		signsIn bool
 		authn   *addon.Authn
@@ -52,6 +54,10 @@ func TestCheckAddOnAuthn(t *testing.T) {
 		"no routes":       {true, without(func(a *addon.Authn) { a.Routes = nil }), "Authn needs"},
 		"no authenticate": {true, without(func(a *addon.Authn) { a.Authenticate = nil }), "Authn needs"},
 		"no login page":   {true, without(func(a *addon.Authn) { a.LoginPage = nil }), "Authn needs"},
+		"none, whole":     {true, with(addon.NoAccount{Is: none, Pages: []string{"/none"}}), ""},
+		"none, unasked":   {true, with(addon.NoAccount{Pages: []string{"/none"}}), "NoAccount needs"},
+		"none, no page":   {true, with(addon.NoAccount{Is: none}), "NoAccount needs"},
+		"none, elsewhere": {true, with(addon.NoAccount{Is: none, Pages: []string{"//evil.example"}}), "not a path of the web app"},
 	} {
 		withAddOns(t, addon.AddOn{Name: "sso", Block: "sso", SignsIn: tc.signsIn, Build: func(addon.Host) (addon.Parts, error) {
 			return addon.Parts{Authn: tc.authn}, nil

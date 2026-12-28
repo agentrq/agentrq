@@ -326,6 +326,7 @@ func New(p Params) (Handler, error) {
 	if err := h.addAddOnRoutes(app, p.AddOnRoutes); err != nil {
 		return nil, err
 	}
+	h.checkNoAccountRoutes(app)
 
 	return h, nil
 }
@@ -563,21 +564,26 @@ func (h *handler) refreshToken(c fiber.Ctx) string {
 	return auth.OwnCookie(cookieValues(c, _refreshCookie), func(token string) (*auth.Claims, error) { return h.tokenSvc.ValidateRefreshToken(token) })
 }
 
+// keptAccounts is what this browser's device cookie holds, and the token it is
+// in, "" with none: the first this server signed, as a parent domain's comes
+// first.
+func (h *handler) keptAccounts(c fiber.Ctx) ([]auth.DeviceAccount, string) {
+	for _, token := range cookieValues(c, _deviceCookie) {
+		if kept, err := h.tokenSvc.ValidateDeviceToken(token); err == nil {
+			return kept, token
+		}
+	}
+	return nil, ""
+}
+
 // chosenAccount is the account this browser keeps personID working on, and
 // whether it keeps one at all: their own with none.
 func (h *handler) chosenAccount(c fiber.Ctx, personID string) (string, bool) {
-	for _, token := range cookieValues(c, _deviceCookie) {
-		// The first this server signed: a parent domain's comes first.
-		kept, err := h.tokenSvc.ValidateDeviceToken(token)
-		if err != nil {
-			continue
+	kept, _ := h.keptAccounts(c)
+	for _, d := range kept {
+		if d.Person == personID {
+			return cmp.Or(d.Account, personID), true
 		}
-		for _, d := range kept {
-			if d.Person == personID {
-				return cmp.Or(d.Account, personID), true
-			}
-		}
-		break
 	}
 	return personID, false
 }
@@ -638,13 +644,7 @@ func (h *handler) changeAccount() fiber.Handler {
 // own is no entry, unless the add-on says where to start: then one is what
 // stops it being asked again.
 func (h *handler) keepAccount(c fiber.Ctx, personID, account string) error {
-	var kept []auth.DeviceAccount
-	for _, token := range cookieValues(c, _deviceCookie) {
-		if held, err := h.tokenSvc.ValidateDeviceToken(token); err == nil {
-			kept = held
-			break
-		}
-	}
+	kept, _ := h.keptAccounts(c)
 	kept = slices.DeleteFunc(kept, func(d auth.DeviceAccount) bool { return d.Person == personID })
 	if account != personID || h.startsIn != nil {
 		kept = append(kept, auth.DeviceAccount{Person: personID, Account: account})
@@ -674,7 +674,7 @@ func renewed(c fiber.Ctx, person, account string) error {
 func renewalRefused(c fiber.Ctx, err error) error {
 	switch {
 	case errors.Is(err, auth.ErrAccountNotAllowed):
-		return refuseAccount(c, http.StatusForbidden, auth.ErrAccountNotAllowed)
+		return refuseAccount(c, http.StatusForbidden, auth.ErrAccountNotAllowed.Error())
 	case errors.Is(err, addon.ErrNotSignedIn):
 		return c.Status(http.StatusUnauthorized).JSON(fiber.Map{"error": "session expired"})
 	case dberr.Away(err):
@@ -698,17 +698,18 @@ func (h *handler) renewSession(c fiber.Ctx) error {
 }
 
 // renew is renewSession, answering who was renewed and on which account: the
-// one the browser works on. It never asks where to start: only a sign-in does,
-// so nobody is moved while they are using the app.
+// one the browser works on. Only somebody with no account of their own is asked
+// about where to start, so nobody is moved while they are using the app.
 func (h *handler) renew(c fiber.Ctx) (string, string, error) {
-	kept := false
+	chosen, kept := "", false
 	return h.renewOn(c, func(person string) string {
-		account, ok := h.chosenAccount(c, person)
-		kept = ok
-		return account
+		chosen, kept = h.chosenAccount(c, person)
+		return chosen
 	}, func(token, person, account string) error {
-		// Written again, or it ends by itself while the session goes on.
-		if kept {
+		// Written again now and then, or it ends by itself while the session
+		// goes on.
+		_, device := h.keptAccounts(c)
+		if account != chosen || kept && h.tokenSvc.DeviceTokenAged(device) {
 			if err := h.keepAccount(c, person, account); err != nil {
 				return err
 			}
@@ -778,6 +779,11 @@ func (h *handler) renewOn(c fiber.Ctx, choose func(person string) string, issue 
 	// A session is not renewed for a person kept out. Only a clear refusal ends
 	// it: an add-on that fails to answer leaves the cookies for another try.
 	err = auth.AuthenticatorOr(h.authn, h.tokenSvc).Recheck(ctx, who)
+	if errors.Is(err, auth.ErrNoAccount) {
+		// They can work nowhere: where they belong, if anywhere, is asked anew.
+		// With nowhere, the session is their own still, and as empty.
+		account, err = h.startingAccount(ctx, who)
+	}
 	if errors.Is(err, addon.ErrNotSignedIn) {
 		h.clearSession(c)
 		return "", "", addon.ErrNotSignedIn
@@ -875,6 +881,9 @@ func (h *handler) getAuthenticatedUser() fiber.Handler {
 			// A link at any of them is to this server, the app's own page.
 			"appOrigins": h.appOrigins(),
 		}
+		if none := noAccountOf(c); none != nil {
+			out["noAccount"] = fiber.Map{"pages": none.Pages}
+		}
 		// The account worked on, only when it is not the person's own.
 		if accountID := signedin.AccountID(c); accountID != userID {
 			out["accountId"] = accountID
@@ -888,7 +897,7 @@ func (h *handler) getAuthenticatedUser() fiber.Handler {
 			}
 			out["cacheKey"] = name
 		}
-		if h.closed != nil {
+		if h.closed != nil && noAccountOf(c) == nil {
 			if no := h.closed.Notice(accountWorkedOn(c)); no != nil {
 				out["closed"] = mapper.FromAccountClosedEntityToView(*no)
 			}
@@ -927,15 +936,16 @@ func (h *handler) authMiddleware() fiber.Handler {
 			zlog.Error().Err(err).Msg("the add-on that signs people in did not answer")
 			return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"error": auth.ErrUnavailable.Error()})
 		}
-		if errors.Is(err, auth.ErrAccountNotAllowed) {
-			return refuseAccount(c, fiber.StatusForbidden, err)
+		none := errors.Is(err, auth.ErrNoAccount)
+		if reason := auth.AccountRefused(err); reason != "" && !(none && h.openWithNoAccount(c)) {
+			return refuseAccount(c, fiber.StatusForbidden, reason)
 		}
-		if err != nil {
+		if err != nil && !none {
 			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "unauthorized"})
 		}
 		if !pageMayAsk(c, who) {
 			c.Set(auth.PageAccountHeader, who.AccountID())
-			return refuseAccount(c, fiber.StatusConflict, auth.ErrPageAccount)
+			return refuseAccount(c, fiber.StatusConflict, auth.ErrPageAccount.Error())
 		}
 
 		// A picture saved at a bucket that is private now reads at the server.
@@ -946,6 +956,9 @@ func (h *handler) authMiddleware() fiber.Handler {
 		c.Locals("user_picture", who.Picture)
 		c.Locals("claims", who.Claims())
 		c.Locals(_localIdentity, who)
+		if none {
+			c.Locals(_localNoAccount, h.addOnAuthn.NoAccount)
+		}
 		c.SetContext(audit.ContextWithClient(c.Context(), auditClient(c)))
 		return c.Next()
 	}
@@ -953,21 +966,41 @@ func (h *handler) authMiddleware() fiber.Handler {
 
 // refuseAccount answers a refusal about the account, which its header marks
 // apart from every other answer of the status.
-func refuseAccount(c fiber.Ctx, status int, err error) error {
-	c.Set(auth.RefusalHeader, err.Error())
-	return c.Status(status).JSON(fiber.Map{"error": err.Error()})
+func refuseAccount(c fiber.Ctx, status int, reason string) error {
+	c.Set(auth.RefusalHeader, reason)
+	return c.Status(status).JSON(fiber.Map{"error": reason})
+}
+
+// personsRoutes are the server's routes for somebody with no account of their
+// own: what is the person's alone. The add-on names its own.
+var personsRoutes = map[string]bool{_routeNameAuthUser: true, "account:export": true, "account:delete": true}
+
+// openWithNoAccount reports whether the route about to run is one of those.
+func (h *handler) openWithNoAccount(c fiber.Ctx) bool {
+	route := c.Endpoint()
+	if route == nil || route.Name == "" {
+		return false
+	}
+	return personsRoutes[route.Name] || h.addOnRoutes[route.Method+" "+route.Path] && slices.Contains(h.addOnAuthn.NoAccount.Open, route.Name)
+}
+
+// noAccountOf is what is open to whoever asks when they have no account of
+// their own, nil when they have one.
+func noAccountOf(c fiber.Ctx) *addon.NoAccount {
+	none, _ := c.Locals(_localNoAccount).(*addon.NoAccount)
+	return none
 }
 
 // refuseOtherAccount answers a request for a credential made while working on
 // another account.
 func refuseOtherAccount(c fiber.Ctx) error {
-	return refuseAccount(c, fiber.StatusForbidden, auth.ErrOwnAccountOnly)
+	return refuseAccount(c, fiber.StatusForbidden, auth.ErrOwnAccountOnly.Error())
 }
 
 // refuseNotHolder answers a request to have another's account, or a machine of
 // it, keep a program or a sign-in, which would work after its maker has left.
 func refuseNotHolder(c fiber.Ctx) error {
-	return refuseAccount(c, fiber.StatusForbidden, auth.ErrAccountHolderOnly)
+	return refuseAccount(c, fiber.StatusForbidden, auth.ErrAccountHolderOnly.Error())
 }
 
 // pageMayAsk keeps a page loaded for one account out of another's: a session on

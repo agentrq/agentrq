@@ -692,6 +692,15 @@ describe('useEventBus', () => {
       expect(FakeEventSource.instances).toHaveLength(1)
     })
 
+    it('opens nothing for a component left while it loaded', () => {
+      let bus
+      const app = createApp(defineComponent({ setup() { bus = useEventBus(); return () => h('div') } }))
+      app.mount(document.createElement('div'))
+      app.unmount()
+      bus.connect()
+      expect(FakeEventSource.instances).toHaveLength(0)
+    })
+
     // The workspace page unmounts while the API is backing off: the old
     // workspace's stream must not come back after it is gone.
     it('does not reopen the stream after its component unmounts', async () => {
