@@ -66,6 +66,7 @@ export default defineConfig({
         'src/composables/useToastSilence.js',
         'src/composables/useWaitingMessages.js',
         'src/components/ToastSilence.vue',
+        'src/components/NotDeliveredRow.vue',
         'src/composables/useHiddenTabNotifications.js',
         'src/composables/useNotificationClick.js',
         'src/composables/useAppBadge.js',

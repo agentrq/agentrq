@@ -71,14 +71,16 @@ function canReact(m) {
  * @param {M[]} messages in thread order
  * @param {(m: M) => boolean} [canCarry] whether a message can be reacted to;
  *   one that cannot (a plan card) is skipped over, not reacted to
+ * @param {(m: M) => boolean} [onItsOwn] a reaction to show as a message all
+ *   the same
  * @returns {{ thread: M[], reactions: Record<string, M[]> }} the thread without
  *   its reactions, and the reactions on each message by its id
  */
-export function foldReactions(messages, canCarry = () => true) {
+export function foldReactions(messages, canCarry = () => true, onItsOwn = () => false) {
   const thread = [];
   const reactions = {};
   for (const m of messages) {
-    if (canReact(m)) {
+    if (canReact(m) && !onItsOwn(m)) {
       const side = sideOf(m);
       const target = thread.findLast((t) => sideOf(t) !== side && canCarry(t));
       if (target) {

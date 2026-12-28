@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/golang/mock/gomock"
 	"github.com/mustafaturan/monoflake"
 
 	"github.com/agentrq/agentrq/backend/internal/data/model"
@@ -63,14 +64,40 @@ func TestWaiting(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 	told()
-	e.repo.EXPECT().DropWaitingMessages(ctx, int64(1)).Return(int64(2), nil)
-	if err := w.Drop(ctx, 1); err != nil {
+	// A hold sends the page the task, its messages marked.
+	sent := func(want bool) {
+		t.Helper()
+		select {
+		case raw := <-e.stream:
+			if got := string(raw); !want || !strings.Contains(got, `"task.updated"`) || !strings.Contains(got, `"notDelivered":true`) {
+				t.Fatalf("told %s, want a task: %v", got, want)
+			}
+		default:
+			if want {
+				t.Fatal("the page was not sent the task")
+			}
+		}
+	}
+	held := model.Task{ID: 1, WorkspaceID: memParent, Messages: []model.Message{{ID: 7, TaskID: 1, Sender: "human", NotDelivered: true}}}
+	e.repo.EXPECT().HoldWaitingMessages(ctx, int64(1)).Return(int64(1), nil)
+	e.repo.EXPECT().GetTask(ctx, int64(memParent), int64(1), gomock.Any()).Return(held, nil)
+	if err := w.Hold(ctx, 1); err != nil {
 		t.Fatal(err)
 	}
-	told("[]")
-	e.repo.EXPECT().DropWaitingMessages(ctx, int64(1)).Return(int64(0), down)
-	if err := w.Drop(ctx, 1); !errors.Is(err, down) {
+	sent(true)
+	e.repo.EXPECT().HoldWaitingMessages(ctx, int64(1)).Return(int64(0), nil)
+	if err := w.Hold(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	sent(false) // nothing waited
+	e.repo.EXPECT().HoldWaitingMessages(ctx, int64(1)).Return(int64(0), down)
+	if err := w.Hold(ctx, 1); !errors.Is(err, down) {
 		t.Fatalf("got %v", err)
 	}
-	told()
+	e.repo.EXPECT().HoldWaitingMessages(ctx, int64(1)).Return(int64(1), nil)
+	e.repo.EXPECT().GetTask(ctx, int64(memParent), int64(1), gomock.Any()).Return(model.Task{}, down)
+	if err := w.Hold(ctx, 1); !errors.Is(err, down) {
+		t.Fatalf("got %v", err)
+	}
+	sent(false)
 }

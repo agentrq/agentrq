@@ -35,12 +35,21 @@ describe('useWaitingMessages', () => {
     expect(notWithAgent(message('b'))).toBe(true);
   });
 
-  it('forgets all of them when none is named', () => {
+  it('forgets none when none is named', () => {
     for (const ids of [[], undefined]) {
       const { onEvent, notWithAgent } = setup();
       onEvent(event(ids));
-      expect(notWithAgent(message('b'))).toBe(false);
+      expect(notWithAgent(message('b'))).toBe(true);
     }
+  });
+
+  it('names a message a Stop kept from the agent, until the agent has it', () => {
+    const { onEvent, notDelivered } = setup({ status: 'completed' });
+    const held = message('a', { waitsForAgent: undefined, notDelivered: true });
+    expect(notDelivered(held)).toBe(true);
+    expect(notDelivered(message('b'))).toBe(false);
+    onEvent(event(['a']));
+    expect(notDelivered(held)).toBe(false);
   });
 
   it('heeds nothing about another task, nor another event', () => {
@@ -57,7 +66,7 @@ describe('useWaitingMessages', () => {
     }
     const { s, onEvent, notWithAgent } = setup({ status: 'blocked', messages: undefined });
     expect(notWithAgent(message('a'))).toBe(true);
-    onEvent(event([]));
+    onEvent(event(['b']));
     s.task = null;
     onEvent(event(['a']));
     expect(notWithAgent(message('a'))).toBe(false);

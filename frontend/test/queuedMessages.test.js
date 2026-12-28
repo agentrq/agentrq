@@ -153,6 +153,52 @@ describe('moving a queued message to the front', () => {
   })
 })
 
+describe('holding the queue', () => {
+  it('passes over what is held, until it is moved to the front', () => {
+    queue.enqueue({ text: 'first' })
+    queue.enqueue({ text: 'second' })
+    queue.hold()
+    expect(queue.next()).toBeNull()
+    queue.enqueue({ text: 'third' })
+    expect(queue.next().item.text).toBe('third')
+    queue.promote(queue.queued.value[1].id)
+    expect(queue.next().item.text).toBe('second')
+    expect(stored().map((m) => !!m.held)).toEqual([false, true, false])
+  })
+
+  it('stays held when it is rewritten', () => {
+    queue.enqueue({ text: 'first' })
+    queue.hold()
+    queue.edit(queue.queued.value[0].id, 'first, again')
+    expect(queue.queued.value[0]).toMatchObject({ text: 'first, again', held: true })
+    expect(queue.next()).toBeNull()
+  })
+
+  it('is passed over by a tab that knows only refused', () => {
+    queue.enqueue({ text: 'first' })
+    queue.hold()
+    queue.edit(queue.queued.value[0].id, 'first, again')
+    expect(stored().find((m) => !m.refused)).toBeUndefined()
+  })
+
+  it('keeps what was refused refused when it lets go', () => {
+    storage.setItem(KEY_A, JSON.stringify([{ id: 1, key: 'a', text: 'too big', atts: [], refused: true }]))
+    queue = useQueuedMessages({ target: () => target.value, storage })
+    queue.enqueue({ text: 'second' })
+    queue.hold()()
+    expect(queue.queued.value.map((m) => [!!m.refused, !!m.held])).toEqual([[true, false], [false, false]])
+  })
+
+  it('lets go of only what it held itself', () => {
+    queue.enqueue({ text: 'first' })
+    queue.hold()
+    queue.enqueue({ text: 'second' })
+    const release = queue.hold()
+    release()
+    expect(queue.queued.value.map((m) => !!m.held)).toEqual([true, false])
+  })
+})
+
 describe('the next message', () => {
   it('is the first one alone, addressed to the task it was written in, and still queued', () => {
     const atts = [{ filename: 'a.png' }]
@@ -406,6 +452,41 @@ describe('sending', () => {
     looking.resolve({ task: { messages: [] } })
     expect(await sent).toEqual({})
     expect(post).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('a tab whose copy is late', () => {
+  it('does not post what another tab has held meanwhile', async () => {
+    queue.enqueue({ text: 'mine' })
+    const { item, target: to } = queue.next()
+    // Written by the other tab, its storage event not yet here.
+    storage.setItem(KEY_A, JSON.stringify(stored().map((m) => ({ ...m, held: true, refused: true }))))
+    const post = vi.fn()
+
+    expect(await queue.send(item, to, { post, messages: [] })).toEqual({})
+    expect(post).not.toHaveBeenCalled()
+    expect(texts()).toEqual(['mine'])
+  })
+})
+
+describe('two tabs stopping', () => {
+  it('holds nothing already on its way', () => {
+    queue.enqueue({ text: 'going' })
+    const { item, target: to } = queue.next()
+    queue.send(item, to, { post: () => new Promise(() => {}), messages: [] })
+    queue.hold()
+    expect(stored()[0].held).toBeUndefined()
+  })
+
+  // The other's Stop may have worked: the refused one must not let its hold go.
+  it('lets go of nothing the other holds too', () => {
+    const other = useQueuedMessages({ target: () => target.value, storage })
+    queue.enqueue({ text: 'mine' })
+    const release = queue.hold()
+    other.hold()
+    release()
+    expect(stored()[0].held).toBeTruthy()
+    expect(queue.next()).toBeNull()
   })
 })
 

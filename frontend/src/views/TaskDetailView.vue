@@ -669,6 +669,7 @@
                </div>
                <MarkdownBody v-if="!rawMessages.has(m.id)" :text="m.text" :workspace-id="workspaceId" class="text-[13px] text-gray-800 dark:text-zinc-200" />
                <div v-else class="text-[13px] font-medium leading-relaxed whitespace-pre-wrap text-right break-words text-gray-800 dark:text-zinc-200">{{ m.text }}</div>
+               <NotDeliveredRow v-if="notDelivered(m)" :working="agentWorking" :can-send="canSendHeld" :busy="sendingHeld !== null" @send="sendHeld(m)" />
                <!-- Attachments on slack message -->
                <div v-if="m.attachments && m.attachments.length > 0" class="flex flex-wrap gap-2 mt-3 pt-3 border-t border-gray-200 dark:border-zinc-600 justify-end">
                  <div v-for="(att, i) in m.attachments" :key="i"
@@ -772,6 +773,7 @@
                    <button type="button" @click="sendQueuedNow(m)" title="Stop the agent and send this next" :class="CHAT_PRIMARY_BUTTON">Send Now</button>
                  </template>
                </div>
+               <NotDeliveredRow v-else-if="notDelivered(m)" :working="agentWorking" :can-send="canSendHeld" :busy="sendingHeld !== null" @send="sendHeld(m)" />
                <!-- Attachments on human message -->
                <div v-if="m.attachments && m.attachments.length > 0" class="flex flex-wrap gap-2 mt-3 pt-3 border-t border-gray-300 dark:border-zinc-600 justify-end">
                  <div v-for="(att, i) in m.attachments" :key="i"
@@ -1043,7 +1045,7 @@
             <template #actions>
               <button v-if="agentWorking"
                       type="button"
-                      @click.stop="stopRunningTask"
+                      @click.stop="stopRunningTask()"
                       @mouseenter="tooltipStore.show($event, 'Stop the agent working on this task', 'top')"
                       @mouseleave="tooltipStore.hide()"
                       class="h-6 w-6 rounded-full bg-gray-100 dark:bg-zinc-700/50 text-red-500 dark:text-red-400 hover:bg-gray-200 dark:hover:bg-zinc-700 transition-all flex items-center justify-center shrink-0"
@@ -1100,17 +1102,18 @@ import { useEscapeKey } from '../composables/useEscapeKey';
 import { isInlineImage } from '../composables/useAttachmentDownload';
 import AttachmentPreview from '../components/AttachmentPreview.vue';
 import LoadingState from '../components/LoadingState.vue';
+import NotDeliveredRow from '../components/NotDeliveredRow.vue';
 import { SERVER_AWAY, useServerWait } from '../composables/useServerWait';
 import { DATABASE_AWAY, DATABASE_AWAY_EVENT, databaseAway } from '../utils/databaseAway';
 import CopiedIcon from '../components/CopiedIcon.vue';
 import { useRoute, useRouter } from 'vue-router';
-import { getWorkspace, fetchTasks, archiveWorkspace, unarchiveWorkspace, updateWorkspace, getWorkspaceToken, getTask, listTaskToolCalls, updateTaskStatus, respondToTask, getAttachmentUrl, sendPermissionVerdict, respondToElicitation, sendA2uiAction, stopTask, updateTaskAllowAllCommands, fetchUser, forkTask, TELEMETRY_UI_COPY_MARKDOWN, TELEMETRY_UI_SHORTCUT_USE, TELEMETRY_UI_TRAJECTORY_VIEW, TELEMETRY_UI_MESSAGE_REACT, TELEMETRY_UI_PLAN_COMMENT, TELEMETRY_UI_TASK_LINK_OPEN, TELEMETRY_UI_AUTOSCROLL_PAUSE, TELEMETRY_UI_SELECTION_QUOTE, TELEMETRY_UI_SELECTION_COPY, TELEMETRY_UI_TOOL_ACTIVITY_INSPECT, TELEMETRY_UI_TOOL_ACTIVITY_VISIBILITY } from '../api';
+import { getWorkspace, fetchTasks, archiveWorkspace, unarchiveWorkspace, updateWorkspace, getWorkspaceToken, getTask, listTaskToolCalls, updateTaskStatus, respondToTask, getAttachmentUrl, sendPermissionVerdict, respondToElicitation, sendA2uiAction, stopTask, sendHeldMessage, updateTaskAllowAllCommands, fetchUser, forkTask, TELEMETRY_UI_COPY_MARKDOWN, TELEMETRY_UI_SHORTCUT_USE, TELEMETRY_UI_TRAJECTORY_VIEW, TELEMETRY_UI_MESSAGE_REACT, TELEMETRY_UI_PLAN_COMMENT, TELEMETRY_UI_TASK_LINK_OPEN, TELEMETRY_UI_AUTOSCROLL_PAUSE, TELEMETRY_UI_SELECTION_QUOTE, TELEMETRY_UI_SELECTION_COPY, TELEMETRY_UI_TOOL_ACTIVITY_INSPECT, TELEMETRY_UI_TOOL_ACTIVITY_VISIBILITY } from '../api';
 import { useTooltipStore } from '../stores/tooltipStore';
 import { useToasts } from '../composables/useToasts';
 import { useViewport } from '../composables/useViewport';
 import { useSpeechToText } from '../composables/useSpeechToText';
 import { usePendingSend } from '../composables/usePendingSend';
-import { useQueuedMessages } from '../composables/useQueuedMessages';
+import { useQueuedMessages, stopRefused } from '../composables/useQueuedMessages';
 import { useWaitingMessages } from '../composables/useWaitingMessages';
 import { scrollToBottom as scrollContainerToBottom, shouldScrollOnViewChange } from '../composables/useChatScroll';
 import { useEventBus } from '../useEventBus';
@@ -1347,6 +1350,7 @@ const {
   edit: editQueuedMessage,
   remove: removeQueuedMessage,
   promote: promoteQueuedMessage,
+  hold: holdQueued,
   next: nextQueued,
   put: putMessage,
   settle: settleQueue,
@@ -1741,7 +1745,7 @@ watch(agentBusy, (busy) => {
 });
 const busyClockTimer = setInterval(() => { busyClock.value = Date.now(); }, 1000);
 // Not on somebody else's task: that page is not told when the agent has them.
-const { onEvent: givenToAgent, notWithAgent } = useWaitingMessages({ task: () => (inMode.value ? null : task.value), now: () => busyClock.value });
+const { onEvent: givenToAgent, notWithAgent, notDelivered } = useWaitingMessages({ task: () => (inMode.value ? null : task.value), now: () => busyClock.value });
 onUnmounted(() => clearInterval(busyClockTimer));
 // What it is doing, in words: its last three tool calls since the turn began or
 // the agent last spoke, newest at the foot. The trajectory has them all, filterable; this is the glance.
@@ -1799,15 +1803,17 @@ const queuedBubbles = computed(() => queuedMessages.value.filter((m) => !(m.dire
   attachments: m.atts,
   _queued: true,
   _queuedId: m.id,
-  _queuedNext: m === queuedMessages.value.find((q) => !q.refused),
+  _queuedNext: m === queuedMessages.value.find((q) => !q.refused && !q.held),
   _sending: messageUnderWay(m),
   _tried: !!m.tried,
   _refused: !!m.refused,
+  _held: !!m.held,
 })));
 
 // Says what it is waiting for.
 function queuedLabel(m) {
   if (m._sending) return 'Sending…';
+  if (m._held) return 'Not delivered · Send Now sends it';
   if (m._refused) return 'Not accepted · Edit it, or Send Now tries again';
   if (!m._queuedNext) return 'Queued · sends after the one before it';
   if (m._tried && !agentWorking.value) return 'Not sent yet · Send Now tries again';
@@ -1837,7 +1843,9 @@ const displayMessages = computed(() => {
 // The thread as drawn: a reply of a single emoji is a reaction, shown as a
 // badge on the message it answers rather than as a bubble. The plan card is
 // not something said, so it is never what a reaction answers.
-const shownThread = computed(() => foldReactions(displayMessages.value, (m) => !isThreadTelemetry(m)));
+// A held emoji stays a message of its own, where its Send is.
+const shownThread = computed(() => foldReactions(displayMessages.value, (m) => !isThreadTelemetry(m), notDelivered));
+const canSendHeld = computed(() => !readOnly.value && !workspace.value.archivedAt && task.value?.assignee !== 'human');
 
 // The agent's answer as it writes it, until the message that stands for it
 // arrives: that message takes its place in the same render, without the
@@ -2374,16 +2382,31 @@ async function updateStatus(newStatus) {
 //
 // An agent whose turn cannot be ended is refused the command it was standing
 // at instead, which is a different thing to have happened and is said so.
-const stopRunningTask = async () => {
+// What has been asked and not answered. A second Stop would hold nothing, and
+// the first's refusal would then send what the second holds.
+const stopsUnderWay = new Set();
+const stopRunningTask = async ({ keepWaiting = false } = {}) => {
   if (!task.value) return;
+  const asking = `${taskId.value} ${keepWaiting}`;
+  if (stopsUnderWay.has(asking)) return;
+  stopsUnderWay.add(asking);
+  // A Stop holds what is queued here, and before it asks: the turn's end,
+  // which sends the next, can be heard before the answer.
+  const release = keepWaiting ? undefined : holdQueued();
+  const stopping = taskId.value;
   try {
-    const result = await stopTask(workspaceId.value, taskId.value);
+    const result = await stopTask(workspaceId.value, taskId.value, ...(keepWaiting ? [{ keepWaiting }] : []))
+      .finally(() => stopsUnderWay.delete(asking));
     if (result?.stopped) {
       notifySuccess("Asked the agent to stop this task.");
     } else {
       notifySuccess("This agent cannot be stopped, so the command it was waiting on was refused.");
     }
   } catch (err) {
+    // Only a refusal says nothing was stopped. With the answer lost, or a
+    // server error, the queue stays held, for the person to send.
+    const refused = stopRefused(err);
+    if (refused) release?.();
     if (err.message === NOTHING_TO_STOP && agentWorking.value) {
       // Releasing the composer sends the next queued message.
       nothingRunningFor.value = { taskId: taskId.value, at: turnStartedAt(sortedMessages.value) };
@@ -2391,6 +2414,8 @@ const stopRunningTask = async () => {
       return;
     }
     notifyError("Failed to stop the task: " + err.message);
+    // A turn that ended meanwhile found the queue held, and sends nothing more.
+    if (refused && release && !agentWorking.value && stopping === taskId.value) await sendNextQueued();
   }
 };
 
@@ -2587,7 +2612,25 @@ async function sendQueuedNow(m) {
     await sendNextQueued();
     return;
   }
-  await stopRunningTask();
+  await stopRunningTask({ keepWaiting: true });
+}
+
+// The one being sent after a Stop kept it from the agent, one at a time.
+const sendingHeld = ref(null);
+async function sendHeld(m) {
+  if (sendingHeld.value) return;
+  sendingHeld.value = m.id;
+  const to = { workspaceId: workspaceId.value, taskId: taskId.value };
+  const shown = task.value;
+  try {
+    const res = await sendHeldMessage(to.workspaceId, to.taskId, m.id);
+    // A change heard meanwhile, a Stop's say, is newer than this answer.
+    if (to.taskId === taskId.value && task.value === shown) task.value = applyTaskUpdate(task.value, res.task);
+  } catch (err) {
+    notifyError('Failed to send the message: ' + err.message);
+  } finally {
+    sendingHeld.value = null;
+  }
 }
 
 function sendPendingNow() {

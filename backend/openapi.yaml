@@ -2761,7 +2761,8 @@ paths:
       summary: Ask the agent to stop working on a task
       description: |
         A message to the agent, not a state change: the task's own status is
-        untouched, and the agent decides what happens next.
+        untouched, and the agent decides what happens next. The messages
+        waiting for the agent stay in the task marked `notDelivered`.
       responses:
         '200':
           description: The agent acted on the request
@@ -2794,6 +2795,92 @@ paths:
               schema: { $ref: '#/components/schemas/SimpleError' }
 
   # ── Attachments ─────────────────────────────────────────────────────────────
+  /workspaces/{id}/tasks/{taskID}/end-turn:
+    parameters:
+      - $ref: '#/components/parameters/WorkspaceId'
+      - $ref: '#/components/parameters/TaskId'
+    post:
+      tags: [Tasks]
+      summary: Stop the running turn (Send Now)
+      description: |
+        A message to the agent, not a state change: the task's own status is
+        untouched, and the agent decides what happens next. The messages
+        waiting for the agent go next, in their order.
+      responses:
+        '200':
+          description: The agent acted on the request
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  stopped: { type: boolean }
+                  approvalsDenied: { type: integer }
+        '400':
+          description: Invalid task id
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SimpleError' }
+        '403':
+          description: Not your task
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SimpleError' }
+        '404':
+          description: No agent connected for this workspace
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SimpleError' }
+        '409':
+          description: Nothing was stopped, either because the connected agent cannot be stopped or because it has nothing running for this task
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SimpleError' }
+
+  # ── Attachments ─────────────────────────────────────────────────────────────
+  /workspaces/{id}/tasks/{taskID}/messages/{messageID}/send:
+    parameters:
+      - $ref: '#/components/parameters/WorkspaceId'
+      - $ref: '#/components/parameters/TaskId'
+      - name: messageID
+        in: path
+        required: true
+        schema: { type: string }
+    post:
+      tags: [Tasks]
+      summary: Send the agent a message a Stop left undelivered
+      description: |
+        Hands over one message marked `notDelivered`, and reopens a task that
+        is blocked, completed or rejected, as a reply does. A message sent
+        already changes nothing. A task assigned to a person is refused with
+        409, and the message keeps its mark.
+      responses:
+        '200':
+          description: The task as it is now
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  task: { $ref: '#/components/schemas/Task' }
+        '404':
+          description: No such workspace or task
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SimpleError' }
+        '409':
+          description: |
+            The task is assigned to a person, or was reassigned, moved or
+            closed meanwhile. The message keeps its mark.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SimpleError' }
+        '422':
+          description: An id is not valid
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SimpleError' }
+
   /workspaces/{id}/tasks/{taskID}/attachments/{attachmentID}:
     parameters:
       - $ref: '#/components/parameters/WorkspaceId'
@@ -4922,6 +5009,8 @@ components:
         agent: { type: string, description: "The agent that wrote an agent's message." }
         agentModel: { type: string }
         agentEffort: { type: string }
+        waitsForAgent: { type: boolean, description: "The agent is not known to have the message yet." }
+        notDelivered: { type: boolean, description: "A Stop kept the message from the agent; it can be sent." }
 
     ToolCall:
       type: object

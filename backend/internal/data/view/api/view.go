@@ -311,6 +311,9 @@ type (
 		ClientKey string `json:"clientKey,omitempty"`
 		// WaitsForAgent says the agent is not known to have the message yet.
 		WaitsForAgent bool `json:"waitsForAgent,omitempty"`
+		// NotDelivered says a Stop kept the message from the agent; the
+		// person can send it.
+		NotDelivered bool `json:"notDelivered,omitempty"`
 	}
 
 	// Status: "auto_allowed" | "pending" | "allowed" | "denied" | "running" |

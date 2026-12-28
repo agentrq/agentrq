@@ -158,8 +158,15 @@ type Repository interface {
 	// AgentHasMessages records that the task's agent has these messages, and
 	// returns how many still waited.
 	AgentHasMessages(ctx context.Context, taskID int64, ids []int64) (int64, error)
-	// DropWaitingMessages has none of the task's messages wait any more.
-	DropWaitingMessages(ctx context.Context, taskID int64) (int64, error)
+	// HoldWaitingMessages has none of the task's messages wait any more, and
+	// marks each as not delivered. It returns how many waited.
+	HoldWaitingMessages(ctx context.Context, taskID int64) (int64, error)
+	// SendHeldMessage takes the not delivered mark off a message and writes
+	// the columns of its task t in one transaction; waits says whether the
+	// message now waits for the agent. ErrNotFound, and nothing written, for
+	// a message without the mark.
+	// It answers ErrVersionConflict when the task is no longer as was.
+	SendHeldMessage(ctx context.Context, t, was model.Task, messageID int64, columns ...string) (model.Task, error)
 	ListMessages(ctx context.Context, taskID int64) ([]model.Message, error)
 	UpdateMessageMetadata(ctx context.Context, taskID int64, messageID int64, metadata []byte) error
 	// MergeMessageMetadata changes what a message's metadata holds, with what

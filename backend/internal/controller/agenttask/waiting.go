@@ -57,16 +57,22 @@ func (w Waiting) Given(ctx context.Context, taskID int64, ids []int64) error {
 	return err
 }
 
-// Drop has none of the task's messages wait any more, and tells the page.
-func (w Waiting) Drop(ctx context.Context, taskID int64) error {
-	n, err := w.c.Repo.DropWaitingMessages(ctx, taskID)
-	if n > 0 {
-		w.publish(taskID, nil)
+// Hold has none of the task's messages wait any more, marks each as not
+// delivered, and sends the page the task.
+func (w Waiting) Hold(ctx context.Context, taskID int64) error {
+	n, err := w.c.Repo.HoldWaitingMessages(ctx, taskID)
+	if err != nil || n == 0 {
+		return err
 	}
-	return err
+	t, err := w.c.Repo.GetTask(ctx, w.c.workspaceID, taskID, w.c.uid())
+	if err != nil {
+		return err
+	}
+	w.c.publishTask(w.c.taskView(ctx, t))
+	return nil
 }
 
-// publish names the messages that wait no more, none for all of the task's.
+// publish names the messages that wait no more.
 func (w Waiting) publish(taskID int64, ids []int64) {
 	named := make([]string, len(ids))
 	for i, id := range ids {

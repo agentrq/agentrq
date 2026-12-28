@@ -465,6 +465,8 @@ func TestWrittenSince(t *testing.T) {
 	m.says(4, 3, "human", "")
 	m.msgs[3].Attachments = []entity.Attachment{{ID: "a1", Filename: "x.png", MimeType: "image/png"}}
 	m.says(5, 50, "human", "")
+	m.says(6, 4, "human", "") // a Stop held it as the turn was taken over
+	m.msgs[len(m.msgs)-1].NotDelivered = true
 	got, err := m.ps.WrittenSince(context.Background(), 42, at, at.Add(10*time.Second))
 	if err != nil || len(got) != 2 || got[0].Text != "message 3\n[A2UI action] {\"name\":\"go\"}" || !got[0].At.Equal(at.Add(2*time.Second)) || !strings.Contains(got[1].Text, "name=x.png") {
 		t.Fatalf("WrittenSince = %+v, %v; want messages 3 and 4, oldest first", got, err)
@@ -499,6 +501,21 @@ func TestCloseCutTurn(t *testing.T) {
 		}
 		if !slices.Equal(m.statuses, []string{"7|cancelled", "8|cancelled"}) {
 			t.Fatalf("rows moved %q, want the one waiting and the one running", m.statuses)
+		}
+	})
+
+	// The mark is what stops the turn as it arrives.
+	t.Run("Send now as the turn moves does the same, and takes the mark", func(t *testing.T) {
+		m := newMoving(t)
+		fill(m)
+		if o := m.ps.EndTurn(ctx, 42); !o.Stopped || m.store.running != nil {
+			t.Fatalf("outcome %+v, still marked %v", o, m.store.running)
+		}
+		if got := m.ps.HolderOfTurn(ctx, m.turn); got != agentlink.TurnOver {
+			t.Fatalf("the turn is held by %v, want over", got)
+		}
+		if m.card(t, 5)["status"] != "cancelled" || m.card(t, 2)["turnStartedAt"] != nil {
+			t.Fatalf("card %v, footer %v", m.card(t, 5), m.card(t, 2))
 		}
 	})
 

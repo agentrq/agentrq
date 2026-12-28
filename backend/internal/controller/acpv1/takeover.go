@@ -222,6 +222,9 @@ func (e *engineV1) claim(offer control) (*takenTurn, error) {
 	}
 	t := &takenTurn{turn: taken.Turn, s: s, await: e.peer.adopt(), ready: make(chan struct{})}
 	t.seq = e.q.takeOver(t)
+	e.mu.Lock()
+	s.seq = t.seq // Send now may come before the turn is awaited
+	e.mu.Unlock()
 	return t, nil
 }
 
@@ -293,7 +296,10 @@ func (e *engineV1) runTaken(d delivery) {
 	if t.s.modes != nil {
 		e.settleMode(e.ctx, t.s, "")
 	}
-	e.awaitTurn(t.s, d, t.await)
+	e.awaitTurn(t.s, d, func(ctx context.Context, result any, sent func()) error {
+		sent() // its prompt went out on an earlier connection
+		return t.await(ctx, result)
+	})
 }
 
 // replayedCtx marks a request the bridge replayed of a turn taken over.

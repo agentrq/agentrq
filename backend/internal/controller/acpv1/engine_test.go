@@ -106,6 +106,7 @@ type recorder struct {
 	left         []int64 // tasks whose turn was left to another connection
 	cutClosed    []int64 // tasks CloseCutTurn was asked about
 	written      []agentlink.Message
+	onWritten    func() // called as a taken turn is redelivered
 	writtenAfter time.Time
 	writtenErr   error
 	has          []int64                           // the person's messages the agent is known to have
@@ -531,6 +532,9 @@ func (r *recorder) AgentHasMessages(_ context.Context, taskID int64, ids []int64
 }
 
 func (r *recorder) WrittenSince(_ context.Context, _ int64, after, _ time.Time) ([]agentlink.Message, error) {
+	if r.onWritten != nil {
+		r.onWritten()
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.writtenAfter = after
