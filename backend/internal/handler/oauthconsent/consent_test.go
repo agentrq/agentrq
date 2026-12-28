@@ -66,7 +66,7 @@ func newRequest(o *outcome) Request {
 // handlerFor serves req as an authorize handler would once it has validated
 // the request.
 func handlerFor(tokens auth.TokenService, req Request) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { Serve(w, r, tokens, req) })
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { Serve(w, r, tokens, &accounts{}, req) })
 }
 
 func authorizeGET() *http.Request {
@@ -462,7 +462,7 @@ func (brokenWriter) Write([]byte) (int, error) { return 0, errors.New("socket cl
 func TestAPageThatCannotBeWrittenDoesNotPanic(t *testing.T) {
 	var o outcome
 	w := brokenWriter{httptest.NewRecorder()}
-	Serve(w, authorizeGET(), newTokens(), newRequest(&o))
+	Serve(w, authorizeGET(), newTokens(), nil, newRequest(&o))
 	if w.Code != http.StatusOK {
 		t.Errorf("the status before the failed write was %d, want 200", w.Code)
 	}

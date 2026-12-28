@@ -713,7 +713,7 @@ func (h *handler) oauthAuthorizeHandler() http.Handler {
 
 		// Being signed in is not consent: the person sees who is asking and
 		// for what, and the code is issued only when they press Allow.
-		oauthconsent.Serve(w, r, h.tokenSvc, oauthconsent.Request{
+		oauthconsent.Serve(w, r, h.tokenSvc, h.crud, oauthconsent.Request{
 			PersonID:               personID,
 			AccountID:              accountID,
 			Email:                  email,
