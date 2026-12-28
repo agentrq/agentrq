@@ -130,6 +130,9 @@ type (
 		// AccountDeleted hears of an account deleted here, as soon as it is:
 		// its tokens stop working. Nil tells nobody.
 		AccountDeleted func(userID int64)
+		// AccountEmptied closes what this instance holds open for an account
+		// just emptied, whose workspaces were workspaceIDs.
+		AccountEmptied func(userID int64, workspaceIDs []int64)
 		// AccountIDs reads an account id kept outside the database, root's
 		// former one included. Nil knows of no former id.
 		AccountIDs AccountIDs
@@ -249,6 +252,7 @@ type (
 		addOns        AddOns
 
 		accountDeleted func(userID int64)
+		accountEmptied func(userID int64, workspaceIDs []int64)
 		accountIDs     AccountIDs
 		machines       *machine.Registry
 		machineGone    func(machineID int64)
@@ -318,6 +322,7 @@ func New(p Params) Controller {
 		license:          p.License,
 		region:           p.Region,
 		accountDeleted:   p.AccountDeleted,
+		accountEmptied:   p.AccountEmptied,
 		accountIDs:       p.AccountIDs,
 		machines:         p.Machines,
 		machineGone:      p.MachineGone,

@@ -512,3 +512,16 @@ describe('a browser that was somebody else\'s', () => {
   })
 })
 
+
+// Refused their account, they land here on a reload: the way back to their own
+// is on this page too.
+describe('somebody refused the account they worked on', () => {
+  it('is told on the login page, and offered their own', async () => {
+    server.override['auth/user'] = () => Promise.resolve(new Response('{}', { status: 403, headers: { 'X-AgentRQ-Refusal': 'account_not_allowed' } }))
+    await open('/')
+
+    expect(router.currentRoute.value.path).toBe('/login')
+    expect(el.textContent).toContain('You can no longer work in this account.')
+    expect(el.textContent).toContain('Go to your own account')
+  })
+})

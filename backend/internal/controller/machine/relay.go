@@ -157,6 +157,14 @@ func (r *Relay) Detach(sessionID uint64, v Viewer) {
 func (r *Relay) CloseAccount(id int64) {
 	r.mu.Lock()
 	r.gone[id] = true
+	r.mu.Unlock()
+	r.CloseOpen(id)
+}
+
+// CloseOpen closes what CloseAccount closes, of an account that stays: its
+// terminals may be opened again.
+func (r *Relay) CloseOpen(id int64) {
+	r.mu.Lock()
 	var held []Viewer
 	for _, vs := range r.viewers {
 		for v := range vs {

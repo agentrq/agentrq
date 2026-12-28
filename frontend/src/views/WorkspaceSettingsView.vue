@@ -660,7 +660,7 @@ import { ACTIONS, CANCEL_BUTTON, DANGER_BUTTON, FIELD, HELP, LABEL, PRIMARY_BUTT
 import { DANGER_TAB, withAddOnTabs } from '../utils/settingsTabs';
 import { useRoute, useRouter } from 'vue-router';
 import { useAddOns, workspaceSettingsTabs, workspaceTextNotices } from '../addons';
-import { API_BASE_URL, getWorkspace, updateWorkspace, archiveWorkspace, unarchiveWorkspace, deleteWorkspace, resetWorkspaceId, setWorkspaceSlackChannel, removeWorkspaceSlackChannel } from '../api';
+import { API_BASE_URL, apiFetch, getWorkspace, updateWorkspace, archiveWorkspace, unarchiveWorkspace, deleteWorkspace, resetWorkspaceId, setWorkspaceSlackChannel, removeWorkspaceSlackChannel } from '../api';
 import { useToasts } from '../composables/useToasts';
 import { usePushNotifications } from '../composables/usePushNotifications';
 import { needsHomeScreen } from '../utils/iosHomeScreen';
@@ -861,7 +861,7 @@ async function refreshPushStatus() {
 async function initPushAvailability() {
   if (!('serviceWorker' in navigator) || !('PushManager' in window)) return;
   try {
-    const res = await fetch(`${API_BASE_URL}/push/vapid-public-key`);
+    const res = await apiFetch(`${API_BASE_URL}/push/vapid-public-key`);
     if (!res.ok) return;
     const data = await res.json();
     isPushAvailable.value = !!data.publicKey;

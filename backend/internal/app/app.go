@@ -659,6 +659,8 @@ func New(cfg Config) (*App, error) {
 	})
 	// The workspace servers, made further down, end turns for the CRUD controller.
 	turns := &agentTurns{}
+	// Set once what it closes is there, before any add-on can empty one.
+	var onEmptied func(userID int64, workspaceIDs []int64)
 	crudCtrl := crud.New(crud.Params{
 		Turns:            turns,
 		SlackLinks:       slackLinks,
@@ -695,6 +697,7 @@ func New(cfg Config) (*App, error) {
 		Region:             signUpRegion(cfg.Regions),
 		HookStorage:        hookStorageSvc,
 		AccountDeleted:     deletedAccounts.Add,
+		AccountEmptied:     func(userID int64, workspaceIDs []int64) { onEmptied(userID, workspaceIDs) },
 		AccountIDs:         accountIDs,
 		Closed:             closed.Closed,
 	})
@@ -1237,6 +1240,7 @@ func New(cfg Config) (*App, error) {
 		appVersion:   strings.TrimPrefix(cfg.ConfigSvc.Version(), "v"),
 	})
 
+	onEmptied = closeEmptied(acpV1Hub, mcpManager, siteHub, machineRelay)
 	crudCtrl.StartAccountDeletions(jobsCtx)
 	jobs = append(jobs, deletedAccounts.Start(jobsCtx, deletedaccounts.Work{
 		Clear: crudCtrl.ClearDeletedAccount, RemoveFiles: crudCtrl.RemoveDeletedFiles, EraseAdmins: appAdmins.EraseDeleted,

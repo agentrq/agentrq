@@ -19,6 +19,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/addon/addontest"
+	"github.com/agentrq/agentrq/backend/internal/controller/sitetools"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
 
@@ -120,6 +121,7 @@ type closes struct{ got []string }
 func (c *closes) CloseAccount(id, _ string) int { c.got = append(c.got, "acp "+id); return 0 }
 func (c *closes) RemoveAccount(id string) int   { c.got = append(c.got, "mcp "+id); return 0 }
 func (c *closes) CloseUser(id string)           { c.got = append(c.got, "pages "+id) }
+func (c *closes) Delete(id int64)               { c.got = append(c.got, "gone "+monoflake.ID(id).String()) }
 
 type closesBrowsers struct{ *closes }
 
@@ -127,7 +129,11 @@ func (c closesBrowsers) CloseAccount(id int64) {
 	c.got = append(c.got, "browsers "+monoflake.ID(id).String())
 }
 
+func (c closesBrowsers) CloseOpen(id int64) { c.CloseAccount(id) }
+
 type closesTerminals struct{ *closes }
+
+func (c closesTerminals) CloseOpen(id int64) { c.CloseAccount(id) }
 
 func (c closesTerminals) CloseAccount(id int64) {
 	c.got = append(c.got, "terminals "+monoflake.ID(id).String())
@@ -141,3 +147,29 @@ func TestCloseAccount(t *testing.T) {
 		t.Errorf("closed %v, want %v", c.got, want)
 	}
 }
+
+// An emptied account's workspaces are gone, so what an agent waits on there is
+// answered, and its pages stay to hear of it: the person is still signed in.
+func TestCloseEmptied(t *testing.T) {
+	c := &closes{}
+	closeEmptied(c, c, closesBrowsers{c}, closesTerminals{c})(5, []int64{3, 4})
+	id, ws := monoflake.ID(5).String(), func(n int64) string { return "gone " + monoflake.ID(n).String() }
+	if want := []string{"acp " + id, ws(3), ws(4), "mcp " + id, "browsers " + id, "terminals " + id}; !slices.Equal(c.got, want) {
+		t.Errorf("closed %v, want %v", c.got, want)
+	}
+}
+
+// An emptied account's person goes on using the server: what was closed may
+// open again, unlike a deleted account's.
+func TestAnEmptiedAccountsBrowserMayComeBack(t *testing.T) {
+	c := &closes{}
+	hub := sitetools.NewHub("one", func() string { return "call" })
+	closeEmptied(c, c, hub, closesTerminals{c})(5, nil)
+	conn := &noConn{}
+	if displaced := hub.Add(5, 5, "b", conn); displaced != nil || !hub.Online(5, "b") {
+		t.Error("its browser is refused from then on")
+	}
+}
+
+// noConn is a browser's socket that goes nowhere.
+type noConn struct{ sitetools.Conn }
