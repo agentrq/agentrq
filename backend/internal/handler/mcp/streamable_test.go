@@ -33,7 +33,7 @@ var streamTokens = auth.NewTokenService(auth.TokenConfig{APISecret: "streamable-
 
 func mintWorkspaceToken(t *testing.T, workspaceID, tokenType string) string {
 	t.Helper()
-	tok, err := streamTokens.CreateMCPToken(streamUser, workspaceID, tokenType)
+	tok, err := streamTokens.CreateMCPToken(streamUser, "", workspaceID, tokenType)
 	if err != nil {
 		t.Fatalf("minting a %s token: %v", tokenType, err)
 	}

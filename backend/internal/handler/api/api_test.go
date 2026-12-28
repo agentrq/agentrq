@@ -43,7 +43,7 @@ func (m *mockTokenSvc) CreateToken(userID, accountID, email, name, picture strin
 	return m.createTokenFunc(userID, email, name, picture)
 }
 
-func (m *mockTokenSvc) CreateMCPToken(userID, workspaceID, tokenType string) (string, error) {
+func (m *mockTokenSvc) CreateMCPToken(userID string, _ auth.Member, workspaceID, tokenType string) (string, error) {
 	return m.createMCPTokenFunc(userID, workspaceID, tokenType)
 }
 

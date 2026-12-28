@@ -110,7 +110,7 @@ func (h *handler) staticAuthorizeHandler() http.Handler {
 			if !allowed {
 				return "", oauthconsent.ErrWorkspaceRefused
 			}
-			return h.tokenSvc.CreateOAuthCodeToken(req.AccountID, workspaceID, codeChallenge)
+			return h.tokenSvc.CreateOAuthCodeToken(req.AccountID, auth.Member(req.PersonID), workspaceID, codeChallenge)
 		}
 		req.Decided = func(allowed bool, workspaceID string) {
 			h.crud.RecordOAuthConsent(r.Context(), entity.RecordOAuthConsentRequest{

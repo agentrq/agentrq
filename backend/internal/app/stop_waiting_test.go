@@ -44,7 +44,7 @@ type bridgePrompt struct {
 func connectBridgeAgent(t *testing.T, a *App) *bridgeAgent {
 	t.Helper()
 	tokens := auth.NewTokenService(auth.TokenConfig{APISecret: "acp-test-secret", MCPSecret: "acp-test-secret"})
-	token, err := tokens.CreateMCPToken(monoflake.ID(stopUser).String(), monoflake.ID(stopWorkspace).String(), "access")
+	token, err := tokens.CreateMCPToken(monoflake.ID(stopUser).String(), "", monoflake.ID(stopWorkspace).String(), "access")
 	if err != nil {
 		t.Fatal(err)
 	}

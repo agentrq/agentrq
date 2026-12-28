@@ -565,7 +565,10 @@ func New(cfg Config) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("account ids: %w", err)
 	}
+	// Members' agent tokens are answered for once there is somebody to ask.
+	members := access.NewMembers()
 	tokenSvc := auth.NewTokenService(auth.TokenConfig{
+		Members:        members,
 		APISecret:      cfg.Auth.APIJWTSecret,
 		MCPSecret:      cfg.Auth.MCPJWTSecret,
 		Region:         tokenRegion(hostsConfig(cfg, deployment)),
@@ -698,6 +701,7 @@ func New(cfg Config) (*App, error) {
 		AccountIDs:         accountIDs,
 		Closed:             closed.Closed,
 	})
+	members.Use(authn, crudCtrl)
 	// Before Git Sync, whose workers call the add-ons.
 	addOnSvc.workspaces = crudCtrl
 	// Its workers stop with the app context; what is still queued then

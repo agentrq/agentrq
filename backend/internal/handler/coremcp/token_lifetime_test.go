@@ -91,7 +91,7 @@ func TestSupervisorToken_ARefreshIssuesAnEightHourAccessTokenAndASevenDayRefresh
 func TestSupervisorToken_RefusesARefreshTokenThatOutlivesSevenDays(t *testing.T) {
 	h := &handler{tokenSvc: supervisorTokens}
 	for name, refresh := range map[string]string{
-		"a 365-day token":    mustMint(t)(supervisorTokens.CreateMCPToken("user-1", resourceSupervisor, "refresh")),
+		"a 365-day token":    mustMint(t)(supervisorTokens.CreateMCPToken("user-1", "", resourceSupervisor, "refresh")),
 		"one past 7 days":    signSupervisorToken(t, "refresh", time.Now().Add(7*24*time.Hour+2*time.Minute)),
 		"one with no expiry": signSupervisorToken(t, "refresh", time.Time{}),
 	} {
@@ -107,7 +107,7 @@ func TestSupervisorToken_RefusesARefreshTokenThatOutlivesSevenDays(t *testing.T)
 func TestSupervisorStreamable_ChallengesAnAccessTokenThatOutlivesEightHours(t *testing.T) {
 	h := supervisorStreamHandler()
 	for name, token := range map[string]string{
-		"a 365-day token":    mustMint(t)(supervisorTokens.CreateMCPToken("user-1", resourceSupervisor, "access")),
+		"a 365-day token":    mustMint(t)(supervisorTokens.CreateMCPToken("user-1", "", resourceSupervisor, "access")),
 		"one past 8 hours":   signSupervisorToken(t, "access", time.Now().Add(8*time.Hour+2*time.Minute)),
 		"one with no expiry": signSupervisorToken(t, "access", time.Time{}),
 	} {
@@ -162,9 +162,9 @@ func TestSupervisorStreamable_ALaunchTokenLastsThirtyDaysWhileItsWorkspaceIsASup
 		token string
 		want  int
 	}{
-		"a launch token":              {mustMint(t)(supervisorTokens.CreateSupervisorLaunchToken("user-1", id)), http.StatusOK},
-		"one for a workspace gone":    {mustMint(t)(supervisorTokens.CreateSupervisorLaunchToken("user-1", monoflake.ID(gone).String())), http.StatusUnauthorized},
-		"another account's":           {mustMint(t)(supervisorTokens.CreateSupervisorLaunchToken("user-2", id)), http.StatusUnauthorized},
+		"a launch token":              {mustMint(t)(supervisorTokens.CreateSupervisorLaunchToken("user-1", "", id)), http.StatusOK},
+		"one for a workspace gone":    {mustMint(t)(supervisorTokens.CreateSupervisorLaunchToken("user-1", "", monoflake.ID(gone).String())), http.StatusUnauthorized},
+		"another account's":           {mustMint(t)(supervisorTokens.CreateSupervisorLaunchToken("user-2", "", id)), http.StatusUnauthorized},
 		"one naming no workspace":     {signSupervisorToken(t, auth.SupervisorLaunchToken, time.Now().Add(time.Hour)), http.StatusUnauthorized},
 		"one naming an unreadable id": {signLaunchToken(t, "", time.Now().Add(time.Hour)), http.StatusUnauthorized},
 		"one past 30 days":            {signLaunchToken(t, id, time.Now().Add(30*24*time.Hour+2*time.Minute)), http.StatusUnauthorized},
@@ -186,7 +186,7 @@ func TestSupervisorStreamable_ALaunchTokenEndsAtOnceWithItsWorkspace(t *testing.
 	c := &launchCrud{supervisors: map[int64]bool{fork: true}}
 	h := supervisorStreamHandler()
 	h.crud = c
-	token := mustMint(t)(supervisorTokens.CreateSupervisorLaunchToken("user-1", monoflake.ID(fork).String()))
+	token := mustMint(t)(supervisorTokens.CreateSupervisorLaunchToken("user-1", "", monoflake.ID(fork).String()))
 	call := func() *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
 		h.streamableHandler().ServeHTTP(w, supervisorStreamRequest(token))
@@ -208,7 +208,7 @@ func TestSupervisorStreamable_ALaunchTokenThatCannotBeCheckedIsNotChallenged(t *
 	h := supervisorStreamHandler()
 	h.crud = c
 	w := httptest.NewRecorder()
-	h.streamableHandler().ServeHTTP(w, supervisorStreamRequest(mustMint(t)(supervisorTokens.CreateSupervisorLaunchToken("user-1", monoflake.ID(1000).String()))))
+	h.streamableHandler().ServeHTTP(w, supervisorStreamRequest(mustMint(t)(supervisorTokens.CreateSupervisorLaunchToken("user-1", "", monoflake.ID(1000).String()))))
 	if w.Code != http.StatusServiceUnavailable || w.Header().Get("WWW-Authenticate") != "" ||
 		!strings.Contains(w.Body.String(), msgTokenUnchecked) || strings.Contains(w.Body.String(), "database unavailable") {
 		t.Errorf("answered %d %s", w.Code, w.Body)

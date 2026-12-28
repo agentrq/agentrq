@@ -57,7 +57,7 @@ func TestTokenService(t *testing.T) {
 		userID := "user123"
 		workspaceID := "ws456"
 
-		token, err := s.CreateMCPToken(userID, workspaceID, "access")
+		token, err := s.CreateMCPToken(userID, "", workspaceID, "access")
 		if err != nil {
 			t.Fatalf("failed to create MCP token: %v", err)
 		}
@@ -82,7 +82,7 @@ func TestTokenService(t *testing.T) {
 		userID := "user123"
 		workspaceID := "ws456"
 
-		token, err := s.CreateMCPToken(userID, workspaceID, "refresh")
+		token, err := s.CreateMCPToken(userID, "", workspaceID, "refresh")
 		if err != nil {
 			t.Fatalf("failed to create MCP token: %v", err)
 		}
@@ -101,7 +101,7 @@ func TestTokenService(t *testing.T) {
 		userID := "user123"
 		workspaceID := "ws456"
 
-		token, err := s.CreateOAuthCodeToken(userID, workspaceID, "the-challenge")
+		token, err := s.CreateOAuthCodeToken(userID, "", workspaceID, "the-challenge")
 		if err != nil {
 			t.Fatalf("failed to create OAuth code token: %v", err)
 		}
@@ -232,9 +232,9 @@ func TestSeparateSecrets(t *testing.T) {
 	terminal := must(s.CreateTerminalTicket("u", "u", "7"))
 	browser := must(s.CreateBrowserTicket("u", "u"))
 	state := must(s.CreateOAuthStateToken("/back", "google"))
-	mcp := must(s.CreateMCPToken("u", "ws", "access"))
-	supervisor := must(s.CreateSupervisorToken("u", "coremcp", "access"))
-	code := must(s.CreateOAuthCodeToken("u", "ws", "challenge"))
+	mcp := must(s.CreateMCPToken("u", "", "ws", "access"))
+	supervisor := must(s.CreateSupervisorToken("u", "", "coremcp", "access"))
+	code := must(s.CreateOAuthCodeToken("u", "", "ws", "challenge"))
 	client := must(s.CreateClientRegistrationToken([]string{"https://x"}, "c"))
 	consentTok := must(s.CreateOAuthConsentToken("u", consent))
 
@@ -341,7 +341,7 @@ func TestRefreshTokens(t *testing.T) {
 	t.Run("rejects an agent refresh token", func(t *testing.T) {
 		// The MCP flow mints its own "refresh" tokens for one workspace. They
 		// stand for an agent, not a person, and must not open a human session.
-		mcp, err := s.CreateMCPToken("user123", "workspace1", "refresh")
+		mcp, err := s.CreateMCPToken("user123", "", "workspace1", "refresh")
 		if err != nil {
 			t.Fatalf("CreateMCPToken: %v", err)
 		}
@@ -405,10 +405,10 @@ func TestSessionToken(t *testing.T) {
 	})
 
 	others := map[string]func() (string, error){
-		"workspace MCP access token":  func() (string, error) { return s.CreateMCPToken("user123", "workspace1", "access") },
-		"workspace MCP refresh token": func() (string, error) { return s.CreateMCPToken("user123", "workspace1", "refresh") },
-		"supervisor MCP access token": func() (string, error) { return s.CreateMCPToken("user123", "coremcp", "access") },
-		"OAuth authorization code":    func() (string, error) { return s.CreateOAuthCodeToken("user123", "workspace1", "") },
+		"workspace MCP access token":  func() (string, error) { return s.CreateMCPToken("user123", "", "workspace1", "access") },
+		"workspace MCP refresh token": func() (string, error) { return s.CreateMCPToken("user123", "", "workspace1", "refresh") },
+		"supervisor MCP access token": func() (string, error) { return s.CreateMCPToken("user123", "", "coremcp", "access") },
+		"OAuth authorization code":    func() (string, error) { return s.CreateOAuthCodeToken("user123", "", "workspace1", "") },
 		"human refresh token":         func() (string, error) { return s.CreateRefreshToken("user123") },
 		"terminal ticket":             func() (string, error) { return s.CreateTerminalTicket("user123", "user123", "42") },
 		"browser ticket":              func() (string, error) { return s.CreateBrowserTicket("user123", "user123") },
@@ -501,7 +501,7 @@ func TestTerminalTicket(t *testing.T) {
 		// Audiences are a flat list, and an MCP token's audience is an id. A
 		// check that only looked for the session id in the audience would
 		// accept this — the marker is what separates the two.
-		mcp, err := svc.CreateMCPToken("user-1", "500", "access")
+		mcp, err := svc.CreateMCPToken("user-1", "", "500", "access")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -627,7 +627,7 @@ func TestOAuthConsentToken(t *testing.T) {
 	refused := map[string]func() (string, error){
 		"a token signed with another secret": func() (string, error) { return other.CreateOAuthConsentToken("user-1", consent) },
 		"an access token":                    func() (string, error) { return svc.CreateToken("user-1", "user-1", "a@b.c", "A", "") },
-		"an authorization code":              func() (string, error) { return svc.CreateOAuthCodeToken("user-1", "ws1", "") },
+		"an authorization code":              func() (string, error) { return svc.CreateOAuthCodeToken("user-1", "", "ws1", "") },
 		"a browser ticket":                   func() (string, error) { return svc.CreateBrowserTicket("user-1", "user-1") },
 		"an empty string":                    func() (string, error) { return "", nil },
 	}
@@ -695,12 +695,12 @@ func TestMCPTokenLifetimes(t *testing.T) {
 		audience []string
 		want     time.Duration
 	}{
-		"supervisor access":           {func() (string, error) { return s.CreateSupervisorToken("user-1", "coremcp", "access") }, []string{"coremcp", "access"}, 8 * time.Hour},
-		"supervisor read-only access": {func() (string, error) { return s.CreateSupervisorToken("user-1", "coremcp:read", "access") }, []string{"coremcp:read", "access"}, 8 * time.Hour},
-		"supervisor refresh":          {func() (string, error) { return s.CreateSupervisorToken("user-1", "coremcp", "refresh") }, []string{"coremcp", "refresh"}, 7 * 24 * time.Hour},
-		"supervisor launch":           {func() (string, error) { return s.CreateSupervisorLaunchToken("user-1", "0inioPIhhbt") }, []string{"coremcp", "launch", "workspace:0inioPIhhbt"}, 30 * 24 * time.Hour},
-		"workspace access":            {func() (string, error) { return s.CreateMCPToken("user-1", "ws1", "access") }, []string{"ws1", "access"}, 365 * 24 * time.Hour},
-		"workspace refresh":           {func() (string, error) { return s.CreateMCPToken("user-1", "ws1", "refresh") }, []string{"ws1", "refresh"}, 365 * 24 * time.Hour},
+		"supervisor access":           {func() (string, error) { return s.CreateSupervisorToken("user-1", "", "coremcp", "access") }, []string{"coremcp", "access"}, 8 * time.Hour},
+		"supervisor read-only access": {func() (string, error) { return s.CreateSupervisorToken("user-1", "", "coremcp:read", "access") }, []string{"coremcp:read", "access"}, 8 * time.Hour},
+		"supervisor refresh":          {func() (string, error) { return s.CreateSupervisorToken("user-1", "", "coremcp", "refresh") }, []string{"coremcp", "refresh"}, 7 * 24 * time.Hour},
+		"supervisor launch":           {func() (string, error) { return s.CreateSupervisorLaunchToken("user-1", "", "0inioPIhhbt") }, []string{"coremcp", "launch", "workspace:0inioPIhhbt"}, 30 * 24 * time.Hour},
+		"workspace access":            {func() (string, error) { return s.CreateMCPToken("user-1", "", "ws1", "access") }, []string{"ws1", "access"}, 365 * 24 * time.Hour},
+		"workspace refresh":           {func() (string, error) { return s.CreateMCPToken("user-1", "", "ws1", "refresh") }, []string{"ws1", "refresh"}, 365 * 24 * time.Hour},
 	} {
 		tok, err := tc.mint()
 		if err != nil {

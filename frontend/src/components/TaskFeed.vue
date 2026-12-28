@@ -155,6 +155,7 @@ import { CHAT_DANGER_BUTTON, CHAT_PRIMARY_BUTTON, COUNT_BADGE } from '../utils/f
 import { useRouter } from 'vue-router';
 import cronParser from 'cron-parser';
 import { deleteTask, respondToTask, updateTaskOrder, updateTaskStatus, updateTaskAssignee, moveTask, fetchTasks, fetchTaskCounts } from '../api';
+import { moveNotice } from '../utils/moveNotice';
 import PermissionAnswer from './PermissionAnswer.vue';
 import { answerPendingPermission, pendingCard } from '../composables/usePendingPermission';
 import { vSettled } from '../composables/useSettledAnswer';
@@ -813,7 +814,7 @@ async function onMoveConfirm(destinationWorkspaceId) {
   const taskId = taskToMoveId.value;
   if (!taskId) return;
   try {
-    await moveTask(props.workspaceId, taskId, destinationWorkspaceId);
+    const moved = await moveTask(props.workspaceId, taskId, destinationWorkspaceId);
     ongoingTasks.value = ongoingTasks.value.filter(x => x.id !== taskId);
     notStartedTasks.value = notStartedTasks.value.filter(x => x.id !== taskId);
     scheduledTasks.value = scheduledTasks.value.filter(x => x.id !== taskId);
@@ -821,7 +822,7 @@ async function onMoveConfirm(destinationWorkspaceId) {
     completedTasks.value = completedTasks.value.filter(x => x.id !== taskId);
     emitUpdatedTasks();
     loadCounts();
-    notifySuccess('Task moved');
+    notifySuccess(moveNotice(moved));
     if (String(props.selectedTaskId) === String(taskId)) {
       router.push(`/workspaces/${props.workspaceId}`);
     }

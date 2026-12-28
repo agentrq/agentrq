@@ -139,8 +139,8 @@ func (t idTokens) CreateTerminalTicket(personID, accountID, _ string) (string, e
 	return "ticket:" + personID + ":" + accountID, nil
 }
 
-func (t idTokens) CreateMCPToken(userID, _, _ string) (string, error) {
-	t.seen.note(userID)
+func (t idTokens) CreateMCPToken(userID string, by auth.Member, _, _ string) (string, error) {
+	t.seen.note(string(by), userID)
 	return "token", nil
 }
 
@@ -635,7 +635,7 @@ var idCases = map[string]idCase{
 	"GET /workspaces/:id/tasks/:taskID/people":                    {uses: usesAccount},
 	"GET /workspaces/:id/tasks/:taskID/tool-calls":                {uses: usesAccount},
 	"GET /workspaces/:id/tasks/counts":                            {uses: usesAccount},
-	"GET /workspaces/:id/token":                                   {refused: true},
+	"GET /workspaces/:id/token":                                   {uses: usesBoth, says: "token"},
 	"PATCH /events/:id":                                           {uses: usesAccount, body: `{"payloadGuidelines":"g"}`},
 	"PATCH /events/:id/triggers/:triggerID":                       {uses: usesAccount, body: `{"workspaceId":"{W}","title":"t","body":"b","assignee":"agent"}`},
 	"PATCH /hooks/registrations/:id":                              {uses: usesAccount, body: `{"name":"n"}`},

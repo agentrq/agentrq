@@ -38,7 +38,7 @@ func TestSupervisorStreamable_MarksEveryCallAsItsOwn(t *testing.T) {
 	h.crud, h.coremcpServer = c, NewServer(c, "https://agentrq.example", nil)
 	for name, token := range map[string]string{
 		"an account's token": signSupervisorToken(t, "access", time.Now().Add(time.Hour)),
-		"a launch token":     mustMint(t)(supervisorTokens.CreateSupervisorLaunchToken("user-1", monoflake.ID(workspace).String())),
+		"a launch token":     mustMint(t)(supervisorTokens.CreateSupervisorLaunchToken("user-1", "", monoflake.ID(workspace).String())),
 	} {
 		req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(
 			`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"task","arguments":{"action":"updateAllowAll","payload":{"workspaceId":"0ZzhYQG2qtl","taskId":"0kGogHmaqvZ","allowAll":true}}}}`))

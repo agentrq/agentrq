@@ -89,7 +89,7 @@ func TestGetTokenVal_PrefersTheCredentialTheClientNamed(t *testing.T) {
 // on a parent domain put first.
 func TestGetTokenVal_TakesItsOwnCookie(t *testing.T) {
 	tokens := auth.NewTokenService(auth.TokenConfig{APISecret: "a", MCPSecret: "m"})
-	own, err := tokens.CreateSupervisorToken("00000000003", auth.SupervisorResource, "access")
+	own, err := tokens.CreateSupervisorToken("00000000003", "", auth.SupervisorResource, "access")
 	if err != nil {
 		t.Fatal(err)
 	}

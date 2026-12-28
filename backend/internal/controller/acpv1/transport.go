@@ -205,6 +205,9 @@ type engine interface {
 type bridgeMeta struct {
 	BridgeVersion, Agent, Model, Effort, Mode, AuthMethod, Platform string
 	PermissionTimeout                                               time.Duration // <0 means the default; 0 means none
+	// member is who the bridge's token was made for, empty for the account's
+	// own: from the token, never a header.
+	member string
 }
 
 // timing is a connection's copy of the package's timings, taken when it is

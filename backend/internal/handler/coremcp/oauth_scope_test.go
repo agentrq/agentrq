@@ -5,6 +5,7 @@
 package coremcp
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -31,6 +32,10 @@ func (codeTokenSvc) ValidateToken(tokenStr string) (*auth.Claims, error) {
 		}}, nil
 	}
 	return nil, jwt.ErrSignatureInvalid
+}
+
+func (c codeTokenSvc) ValidateAgentToken(_ context.Context, token string) (*auth.Claims, error) {
+	return c.ValidateToken(token)
 }
 
 func wellKnownRequest(path string) *http.Request {

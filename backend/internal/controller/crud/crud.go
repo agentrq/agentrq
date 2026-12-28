@@ -38,6 +38,9 @@ type (
 	Turns interface {
 		// EndTurn is the person's Stop for a task they completed or rejected.
 		EndTurn(ctx context.Context, workspaceID int64, userID string, taskID int64)
+		// EndMovedTurn is EndTurn for a task they moved out of the workspace,
+		// true for an agent that cannot be stopped and may still be on it.
+		EndMovedTurn(ctx context.Context, workspaceID int64, userID string, taskID int64) bool
 		// EndWorkspaceTurns is EndTurn for every task of an archived workspace.
 		EndWorkspaceTurns(ctx context.Context, workspaceID int64, userID string)
 	}

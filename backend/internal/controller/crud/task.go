@@ -1042,10 +1042,14 @@ func (c *controller) MoveTask(ctx context.Context, req entity.MoveTaskRequest) (
 	m.WorkspaceID = req.DestinationWorkspaceID
 	m.UpdatedAt = time.Now()
 
-	updated, err := c.repository.UpdateTask(ctx, m, "WorkspaceID")
+	updated, err := c.repository.UpdateTask(ctx, m, "WorkspaceID", base.RestartIfOngoing)
 	if err != nil {
 		return nil, err
 	}
+	// The agent that had started it stays behind: the new one is offered it.
+	restarted := updated.StatusChanged && updated.Status == "notstarted"
+	// Ahead of the writes below, so that it ends even if one fails.
+	goesOn := c.turns != nil && c.turns.EndMovedTurn(context.WithoutCancel(ctx), req.WorkspaceID, req.UserID, updated.ID)
 	// The requests the move cancelled: their agent is told, and open pages,
 	// even if a write below fails.
 	defer c.tellClosedCards(ctx, updated)
@@ -1064,13 +1068,6 @@ func (c *controller) MoveTask(ctx context.Context, req entity.MoveTaskRequest) (
 		return nil, err
 	}
 
-	// The agent session it ran on belongs to the old workspace's agent and
-	// folder: the new one's agent would take up a stranger's conversation, or
-	// be told to carry on a turn it never ran.
-	if err := c.repository.DeleteTaskAgentSession(ctx, updated.ID); err != nil {
-		return nil, err
-	}
-
 	c.emitEvent(ctx, entity.CRUDEvent{
 		Action:       entity.ActionTaskUpdate,
 		WorkspaceID:  updated.WorkspaceID,
@@ -1078,9 +1075,12 @@ func (c *controller) MoveTask(ctx context.Context, req entity.MoveTaskRequest) (
 		ResourceType: entity.ResourceTask,
 		ResourceID:   updated.ID,
 		Actor:        entity.ActorHuman,
+		// An ongoing one is not started where it now is.
+		StatusChanged: updated.StatusChanged,
 	})
 
-	return &entity.MoveTaskResponse{Task: modelMapper.FromTaskModelToTaskEntity(updated), LeftTurn: left}, nil
+	return &entity.MoveTaskResponse{Task: modelMapper.FromTaskModelToTaskEntity(updated), LeftTurn: left,
+		Restarted: restarted, TurnGoesOn: restarted && goesOn}, nil
 }
 
 func (c *controller) updateTaskAllowAllCommands(ctx context.Context, req entity.UpdateTaskAllowAllCommandsRequest) (*entity.UpdateTaskAllowAllCommandsResponse, error) {

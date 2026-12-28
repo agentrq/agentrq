@@ -56,7 +56,7 @@ const noTurn = `{"agentrqBridge":"turn"}`
 
 func (s *Server) native(userID, workspaceID int64) *native {
 	s.t.Helper()
-	token, err := s.tokens.CreateMCPToken(monoflake.ID(userID).String(), monoflake.ID(workspaceID).String(), "access")
+	token, err := s.tokens.CreateMCPToken(monoflake.ID(userID).String(), "", monoflake.ID(workspaceID).String(), "access")
 	s.must(err)
 	n := &native{token: token}
 	n.connect(s, noTurn)

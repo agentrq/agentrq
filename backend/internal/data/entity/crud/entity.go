@@ -845,7 +845,12 @@ type (
 	}
 
 	MoveTaskResponse struct {
-		Task Task
+		// Restarted says that the task was ongoing, and is to be offered anew.
+		Restarted bool
+		// TurnGoesOn says that the agent it left cannot be stopped, and may
+		// still be in a turn on it.
+		TurnGoesOn bool
+		Task       Task
 		// LeftTurn is the turn that was marked as running on the task, nil for none.
 		LeftTurn *agentlink.CutTurn
 	}

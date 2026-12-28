@@ -603,7 +603,7 @@ func FromHTTPRequestToMoveTaskRequestEntity(c fiber.Ctx) *entity.MoveTaskRequest
 }
 
 func FromMoveTaskResponseEntityToHTTPResponse(rs *entity.MoveTaskResponse) []byte {
-	payload, _ := json.Marshal(view.MoveTaskResponse{Task: FromEntityTaskToView(rs.Task)})
+	payload, _ := json.Marshal(view.MoveTaskResponse{Task: FromEntityTaskToView(rs.Task), TurnGoesOn: rs.TurnGoesOn})
 	return payload
 }
 
