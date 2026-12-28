@@ -57,6 +57,7 @@ export default defineConfig({
         'src/utils/personCaches.js',
         'src/composables/useForgetPerson.js',
         'src/composables/useAccountSwitch.js',
+        'src/composables/useLostAccount.js',
         'src/utils/prefetchPages.js',
         'src/useEventBus.js',
         'src/stores/platformStore.js',

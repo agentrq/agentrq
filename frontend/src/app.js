@@ -22,6 +22,7 @@ import App from './App.vue'
 import { BASE_PATH, fetchUser, forgetUser } from './api'
 import { alreadySignedOut, forgetPerson, noteSignedIn, watchOtherTabs } from './composables/useForgetPerson'
 import { reopenStreams } from './useEventBus'
+import { leaveLostAccount, sayLostAccount } from './composables/useLostAccount'
 import { forgetPersonState, onSessionEnded, personEpoch } from './utils/personState'
 import { usePlatformStore } from './stores/platformStore'
 import { firstMachineLanding } from './composables/useFirstMachine'
@@ -226,7 +227,9 @@ export function createAuthGuard(fetchUserFn = fetchUser, onSignedIn = () => {}) 
         if (!(closed || none) || since !== personEpoch()) throw err
         return none ? { noAccount: none } : { closed }
       })
-      if (!user) return signIn
+      // Off an account they may no longer work on, on to their own.
+      if (!user) return (await leaveLostAccount()) ? false : signIn
+      sayLostAccount()
       if (user.license?.locked) {
         lockMessage.value = user.license.message
         return LOCKED_PATH
@@ -239,6 +242,7 @@ export function createAuthGuard(fetchUserFn = fetchUser, onSignedIn = () => {}) 
       noteAccount(user.closed)
       if (user.closed && !openWhileClosed(to.path, user.closed.pages)) return user.closed.pages[0]
     } catch (err) {
+      if (await leaveLostAccount()) return false
       if (err?.status !== 503) return signIn
       return { path: '/login', query: { error: SIGN_IN_UNAVAILABLE, redirect_url: BASE_PATH + to.fullPath } }
     }
