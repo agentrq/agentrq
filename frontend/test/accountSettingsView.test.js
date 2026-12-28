@@ -344,6 +344,8 @@ describe('deleting the account', () => {
       await open()
       expect(said()).toContain('Your own workspaces, tasks, messages, files, memories, skills, Pano docs, machines and connections are deleted for good.')
       expect(said()).toContain('What you wrote or made in Northwind Robotics stays there.')
+      // So the record is not all that stays.
+      expect(said()).not.toContain('Only')
     })
 
     it('names each, and no invitation still to be answered', async () => {
@@ -366,7 +368,7 @@ describe('deleting the account', () => {
     const signOut = vi.fn(() => { useToasts().toasts.value = [] })
     const { q } = await open({ signOut })
     expect(document.querySelector('[data-test=delete-account-kept]').textContent.replace(/\s+/g, ' ')).toContain(
-      'Your name, email address and picture are erased too. Only an anonymous record that an account was deleted stays.')
+      'Your name, email address and picture are erased too. An anonymous record that an account was deleted stays.')
     expect(document.querySelector('[role=dialog]').textContent).not.toContain('@deleted')
     expect(confirm().disabled).toBe(true)
     await type('delete all my data')

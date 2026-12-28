@@ -181,10 +181,10 @@ onAddOns().then((on) => {
 // The other accounts they work on: theirs to leave, not to delete. One with a
 // page of its own (`to`) is an invitation still to be answered.
 const elsewhere = computed(() => inWords.format(accounts.value.filter((a) => !a.to && a.id !== user.value?.id).map((a) => a.name)));
-// The record is not the only thing that stays where an add-on keeps something.
-const keptText = computed(() => 'Your name, email address and picture are erased too. '
-  + (addOnsKeep.value ? `An anonymous record that an account was deleted stays. ${addOnsKeep.value}`
-    : 'Only an anonymous record that an account was deleted stays.'));
+// Never "only the record": what they wrote in another organization stays too,
+// also in one they have left, and so may what an add-on keeps.
+const keptText = computed(() => ['Your name, email address and picture are erased too. An anonymous record that an account was deleted stays.',
+  addOnsKeep.value].filter(Boolean).join(' '));
 const TABS = computed(() => [
   // A closed account has no presets to read.
   ...withAddOnTabs(BUILT_IN_TABS, addOnTabs.value ?? []).filter((t) => (t.id !== 'connections' || connectionsOffered.value)
