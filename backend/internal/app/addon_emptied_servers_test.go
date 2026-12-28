@@ -103,7 +103,7 @@ func TestEmptyingOnTwoServers(t *testing.T) {
 			}
 
 			token, err := auth.NewTokenService(auth.TokenConfig{APISecret: "acp-test-secret", MCPSecret: "acp-test-secret"}).
-				CreateToken(monoflake.ID(alice).String(), "0@example.com", "", "")
+				CreateToken(monoflake.ID(alice).String(), monoflake.ID(alice).String(), "0@example.com", "", "")
 			if err != nil {
 				t.Fatal(err)
 			}
