@@ -273,7 +273,7 @@ are in agentrq-pro.
   webhook, a share link) refuses where `Host.PersonID` differs from
   `Host.AccountID`, or `ToolCall.MemberID` is set.
 - **A page sends none of those there on its own** (`pageAccount()`): Machines
-  asks for no code and offers no machine, and nobody is sent to it on arrival.
+  asks for no code, and no page offers a machine or sends anybody to add one.
   Asked anyway, the refusal reads as a broken page to somebody new.
 - **An agent token made by a member names them and is signed with its own key**,
   so a server without this refuses it, and only `ValidateAgentToken` takes it,

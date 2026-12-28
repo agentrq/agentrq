@@ -23,6 +23,7 @@ import {
   offlineLabel,
 } from '../composables/useMachineFormat'
 import { useEventBus } from '../useEventBus'
+import { ONLY_HOLDER_ADDS_MACHINES } from '../utils/pageAccount'
 import { useStreamReconnect } from '../composables/useStreamReconnect'
 import { onWebMCPChange } from '../composables/useWebMCPChanges'
 import {
@@ -187,9 +188,7 @@ onWebMCPChange(() => load({ quiet: true }))
         </template>
         <template v-else>
           <p class="text-sm font-bold text-gray-800 dark:text-zinc-200">Nothing here yet</p>
-          <p class="text-xs text-gray-500 dark:text-zinc-400 mt-1">
-            Only the person whose account this is can add a machine.
-          </p>
+          <p class="text-xs text-gray-500 dark:text-zinc-400 mt-1">{{ ONLY_HOLDER_ADDS_MACHINES }}</p>
         </template>
       </div>
 

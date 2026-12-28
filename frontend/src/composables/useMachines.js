@@ -195,7 +195,9 @@ export function useMachines(deps = {}) {
   function handleEvent(event) {
     if (event?.type === 'machine.updated') {
       const id = event.payload?.id
-      if (id && enrolmentCode.value && !machines.value.some((m) => m.id === id)) {
+      // No code is ever on screen where none may be added, so there a machine
+      // the account's own person adds is read at its first heartbeat.
+      if (id && (enrolmentCode.value || !mayAdd) && !machines.value.some((m) => m.id === id)) {
         return checkEnrolled(id)
       }
       machines.value = applyMachineEvent(machines.value, event)
