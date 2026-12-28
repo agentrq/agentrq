@@ -54,7 +54,7 @@ func TestATokenOfAFormerIDIsItsAccountsNow(t *testing.T) {
 		"supervisor": {func(s TokenService, u string) (string, error) {
 			return s.CreateSupervisorToken(u, "", SupervisorResource, "access")
 		}, any, session},
-		"supervisor launch":  {func(s TokenService, u string) (string, error) { return s.CreateSupervisorLaunchToken(u, "", ws) }, any, session},
+		"supervisor launch":  {func(s TokenService, u string) (string, error) { return s.CreateSupervisorLaunchToken(u, "", ws, 0) }, any, session},
 		"authorization code": {func(s TokenService, u string) (string, error) { return s.CreateOAuthCodeToken(u, "", ws, "c") }, any, session},
 		"terminal ticket": {func(s TokenService, u string) (string, error) { return s.CreateTerminalTicket(u, u, "7") },
 			func(token string) (string, error) { return subject(s.ValidateTerminalTicket(token, "7")) },

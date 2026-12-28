@@ -12,6 +12,7 @@ import (
 	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/internal/controller/closedaccounts"
 	handlerapi "github.com/agentrq/agentrq/backend/internal/handler/api"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
@@ -41,6 +42,13 @@ func checkAddOnAuthn(a addon.AddOn, authn *addon.Authn) error {
 		return fmt.Errorf("add-on %s: SignsIn and Parts.Authn go together", a.Name)
 	case authn != nil && (authn.Routes == nil || authn.Authenticate == nil || authn.LoginPage == nil):
 		return fmt.Errorf("add-on %s: Authn needs Routes, Authenticate and LoginPage", a.Name)
+	case authn == nil || authn.NoAccount == nil:
+		return nil
+	case authn.NoAccount.Is == nil || len(authn.NoAccount.Pages) == 0:
+		return fmt.Errorf("add-on %s: NoAccount needs Is and Pages", a.Name)
+	}
+	if err := closedaccounts.CheckPages("NoAccount", authn.NoAccount.Pages); err != nil {
+		return fmt.Errorf("add-on %s: %w", a.Name, err)
 	}
 	return nil
 }

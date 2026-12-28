@@ -37,6 +37,17 @@ describe('an account closed behind a shared stream', () => {
     expect(a.closed.closedAccount.value).toEqual(closed)
   })
 
+  it('has every tab told that the person has no account', async () => {
+    await twoTabs()
+    const told = vi.fn()
+    window.addEventListener('agentrq:no-account', told)
+    tabs.fetchMock.mockResolvedValue({ ...user(), json: () => Promise.resolve({ id: 'u', noAccount: { pages: ['/nowhere'] } }) })
+
+    FakeEventSource.live(ws('w'))[0].fail()
+    await vi.waitFor(() => expect(told).toHaveBeenCalledTimes(2))
+    window.removeEventListener('agentrq:no-account', told)
+  })
+
   it('is not noted for whoever is signed in after the check began', async () => {
     const [a, b] = await twoTabs()
     let answer

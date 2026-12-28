@@ -4188,6 +4188,18 @@ components:
         email: { type: string }
         name: { type: string }
         picture: { type: string }
+        noAccount:
+          type: object
+          description: >-
+            Only for a person who has no account of their own to work in, as an
+            add-on may say. Every other request but their export, deleting the
+            account and the add-on's own is then refused with a 403,
+            `X-AgentRQ-Refusal: no_account`.
+          properties:
+            pages:
+              type: array
+              items: { type: string }
+              description: The web app's paths they can use. They are sent to the first.
         cacheKey:
           type: string
           description: >-

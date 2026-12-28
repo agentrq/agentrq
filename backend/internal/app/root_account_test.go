@@ -375,7 +375,7 @@ func upgradeRoot(t *testing.T, configure func(*Config)) {
 	t.Run("the supervisor's tokens", func(t *testing.T) {
 		for kind, token := range map[string]string{
 			"access": must(tokens.CreateSupervisorToken(b62(formerRoot), "", auth.SupervisorResource, "access")),
-			"launch": must(tokens.CreateSupervisorLaunchToken(b62(formerRoot), "", b62(rootWS))),
+			"launch": must(tokens.CreateSupervisorLaunchToken(b62(formerRoot), "", b62(rootWS), 0)),
 		} {
 			sup := &pinAgent{t: t, handler: a.server.(http.Handler), path: "/mcp", token: token}
 			sup.call("initialize", map[string]any{"protocolVersion": "2025-06-18", "capabilities": map[string]any{}, "clientInfo": map[string]any{"name": kind, "version": "1"}})

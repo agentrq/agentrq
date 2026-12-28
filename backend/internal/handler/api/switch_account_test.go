@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -240,6 +241,95 @@ func TestSigningInTakesUpTheKeptAccount(t *testing.T) {
 	}
 }
 
+// Somebody with no account of their own goes where they belong, at a sign-in, a
+// renewal and a switch, and stays with none when that is nowhere. No failure
+// leaves them on an account, and a browser that keeps their own is no choice.
+func TestSomebodyWithNoAccountGoesWhereTheyBelong(t *testing.T) {
+	down := errors.New("down")
+	gone := monoflake.ID(404).String()
+	type want struct {
+		account string // of the session issued, "" for none
+		kept    string // the choice written, "" for none
+		status  int
+		err     error
+	}
+	for name, tc := range map[string]struct {
+		starts          string
+		failing, isFail error
+		may             bool
+		renewed, signed want
+	}{
+		"nowhere": {starts: switchPerson,
+			renewed: want{account: switchPerson, status: 200}, signed: want{account: switchPerson, kept: switchPerson}},
+		"an organization": {starts: switchAccount, may: true,
+			renewed: want{account: switchAccount, kept: switchAccount, status: 200}, signed: want{account: switchAccount, kept: switchAccount}},
+		"one that refuses them": {starts: switchAccount,
+			renewed: want{status: 403}, signed: want{err: auth.ErrAccountNotAllowed}},
+		"one not there": {starts: gone, may: true,
+			renewed: want{status: 503}, signed: want{err: auth.ErrUnavailable}},
+		"no answer where": {failing: fmt.Errorf("%w: %w", auth.ErrUnavailable, down),
+			renewed: want{status: 503}, signed: want{err: auth.ErrUnavailable}},
+		"no answer whether": {starts: switchPerson, isFail: down,
+			renewed: want{status: 503}, signed: want{err: auth.ErrUnavailable}},
+	} {
+		for _, keeps := range []string{"", switchPerson} {
+			for _, route := range []string{"renewal", "switch", "sign-in"} {
+				t.Run(fmt.Sprintf("%s/keeps %q/%s", name, keeps, route), func(t *testing.T) {
+					h, tokens := switchHandler(&tc.may, new(error), new(int))
+					h.startsIn = func(context.Context, string) (string, error) { return tc.starts, tc.failing }
+					h.addOnAuthn = &addon.Authn{NoAccount: &addon.NoAccount{}}
+					h.authn = auth.NewAddOnAuthenticator(tokens, 0, func(context.Context, string) (auth.Identity, error) {
+						return auth.Identity{PersonID: switchPerson}, nil
+					}, func(context.Context, string, string) (bool, error) { return tc.may, nil },
+						func(context.Context, string) (bool, error) { return true, tc.isFail })
+					req := httptest.NewRequest(http.MethodPost, "/r", strings.NewReader(`{"accountId":""}`))
+					req.Header.Set(fiber.HeaderContentType, "application/json")
+					rt, err := tokens.CreateRefreshToken(switchPerson)
+					if err != nil {
+						t.Fatal(err)
+					}
+					req.AddCookie(&http.Cookie{Name: "rt", Value: rt})
+					if keeps != "" {
+						dev, err := tokens.CreateDeviceToken([]auth.DeviceAccount{{Person: switchPerson, Account: keeps}})
+						if err != nil {
+							t.Fatal(err)
+						}
+						req.AddCookie(&http.Cookie{Name: _deviceCookie, Value: dev})
+					}
+					wants, status, got := tc.renewed, 0, error(nil)
+					var res *http.Response
+					if route == "sign-in" {
+						wants = tc.signed
+						res = during(t, req, func(c fiber.Ctx) error {
+							got = h.SignIn().Start(c, addon.NewSession{User: addon.User{ID: 5, Email: "a@b.com"}, Method: "oidc"})
+							return nil
+						})
+					} else {
+						app := fiber.New()
+						app.Post("/r", map[string]fiber.Handler{"renewal": h.refreshSession(), "switch": h.changeAccount()}[route])
+						if res, err = app.Test(req); err != nil {
+							t.Fatal(err)
+						}
+						status = res.StatusCode
+						// A switch keeps what it chose, their own too.
+						if route == "switch" && status == 200 {
+							wants.kept = wants.account
+						}
+					}
+					account, kept, _ := sessionsSet(t, tokens, res)
+					var choice string
+					if len(kept) > 0 {
+						choice = kept[0].Account
+					}
+					if account != wants.account || choice != wants.kept || status != wants.status || !errors.Is(got, wants.err) {
+						t.Errorf("a session on %q keeping %q, %d, %v; want %+v", account, choice, status, got, wants)
+					}
+				})
+			}
+		}
+	}
+}
+
 // With an add-on that says where a person starts, a sign-in of a browser that
 // keeps no choice takes its answer and keeps it, their own account too.
 func TestAPersonStartsWhereTheAddOnSays(t *testing.T) {
@@ -273,7 +363,7 @@ func TestAPersonStartsWhereTheAddOnSays(t *testing.T) {
 		"signing in to one not there":  {route: signingIn, starts: gone, may: true, want: auth.ErrUnavailable, asked: 1},
 		"signing in kept out":          {route: signingIn, starts: switchAccount, may: true, keptOut: true, want: addon.ErrNotSignedIn, asked: 1},
 		"a renewal never asks":         {route: renewing, starts: switchAccount, may: true, status: 200, account: switchPerson},
-		"a renewal keeps the choice":   {route: renewing, keeps: switchAccount, may: true, status: 200, account: switchAccount, kept: mine(switchAccount)},
+		"a renewal keeps the choice":   {route: renewing, keeps: switchAccount, may: true, status: 200, account: switchAccount},
 		"switching back to their own":  {route: switching, keeps: switchAccount, starts: switchAccount, status: 200, account: switchPerson, kept: mine(switchPerson)},
 	} {
 		t.Run(name, func(t *testing.T) {

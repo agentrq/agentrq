@@ -110,7 +110,7 @@ func TestStatic_Refusals(t *testing.T) {
 		"a token with no user":             {signed("", streamWorkspaceID, "access"), msgUnauthorized, http.StatusUnauthorized},
 		"a supervisor token":               {mint(streamTokens.CreateSupervisorToken(streamUser, "", auth.SupervisorResource, "access")), msgUseSupervisor, http.StatusForbidden},
 		"a read-only supervisor token":     {mint(streamTokens.CreateSupervisorToken(streamUser, "", auth.SupervisorResourceReadOnly, "access")), msgUseSupervisor, http.StatusForbidden},
-		"a launch token":                   {mint(streamTokens.CreateSupervisorLaunchToken(streamUser, "", streamWorkspaceID)), msgUseSupervisor, http.StatusForbidden},
+		"a launch token":                   {mint(streamTokens.CreateSupervisorLaunchToken(streamUser, "", streamWorkspaceID, 0)), msgUseSupervisor, http.StatusForbidden},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := serveStatic(mux, "http://localhost/mcp/workspace", c.token, initializeBody)

@@ -4,6 +4,7 @@
 
 import { accountShown, notePageAccount, pageAccountRead, refusal, withPageAccountParam } from './utils/pageAccount';
 import { accountNoter, noteAccount } from './utils/closedAccount';
+import { tellNoAccount } from './utils/noAccount';
 import { ref, onUnmounted, unref, getCurrentInstance, watch } from 'vue';
 import { API_BASE_URL, apiFetch } from './api';
 import { apiBreaker, spread } from './utils/circuitBreaker';
@@ -52,8 +53,12 @@ async function checkAuth() {
       const user = res.ok ? await res.json().catch(() => null) : null;
       const closed = user?.closed || null;
       // Forgotten meanwhile, it may be the last person's.
-      if (user?.id && since === personEpoch()) notePageAccount(user);
+      if (user?.id && since === personEpoch()) {
+        notePageAccount(user);
+        if (user.noAccount) tellNoAccount();
+      }
       // `account` is what to pass on to the other tabs; null, nothing.
+      if (user?.noAccount) return { status: res.status, account: { none: true } };
       return { status: res.status, account: user && note(closed) ? { closed } : null };
     })
     .catch(() => ({ status: null, account: null }))
@@ -255,7 +260,7 @@ function createConnection(url, sink) {
       const { status, account } = await checkAuth();
       // Closed while it asked: another tab leads now, or nobody needs it.
       if (closed) return;
-      if (account) sink.account(account.closed);
+      if (account) sink.account(account);
       if (status === 401) {
         sink.unauthorized();
         return;
@@ -643,9 +648,9 @@ function sinkFor(url) {
       post({ t: 'unauthorized', url });
     },
     // Only this tab asks who is signed in after a stream is cut: the others
-    // hear from it that the account closed, or opened.
-    account(closed) {
-      post({ t: 'account', closed });
+    // hear from it that the account closed, or opened, or is none of theirs.
+    account(account) {
+      post({ t: 'account', ...account });
     },
   };
 }
@@ -715,7 +720,8 @@ function receive(message) {
     return;
   }
   if (message.t === 'account') {
-    noteAccount(message.closed);
+    if (message.none) tellNoAccount();
+    else noteAccount(message.closed);
     return;
   }
   if (message.pinging || message.t === 'alive') pingingUrls.add(message.url);
@@ -830,6 +836,8 @@ export function useEventBus(workspaceId, { buffer = true, isPublicPage = () => f
   const handlers = new Set();
   // The stream joined, from connect() until disconnect().
   let stream = null;
+  // A component left while it still loaded connects too late to disconnect.
+  let gone = false;
 
   const sub = {
     events,
@@ -863,6 +871,7 @@ export function useEventBus(workspaceId, { buffer = true, isPublicPage = () => f
   }
 
   function connect() {
+    if (gone) return;
     if (!stream) {
       const url = streamUrl(unref(workspaceId));
       stream = streams.get(url);
@@ -889,6 +898,7 @@ export function useEventBus(workspaceId, { buffer = true, isPublicPage = () => f
   });
 
   onUnmounted(() => {
+    gone = true;
     disconnect();
   });
 

@@ -299,6 +299,14 @@ type (
 		UpdatedAt time.Time
 	}
 
+	// AgentTokenNumber is an account's number, which goes up when somebody
+	// leaves it: an agent's token from before is refused. No row is 0.
+	AgentTokenNumber struct {
+		UserID    int64 `gorm:"primaryKey;autoIncrement:false"`
+		Number    int64 `gorm:"not null;default:0"`
+		UpdatedAt time.Time
+	}
+
 	// AccountExport is one download of an account's data, kept to count them
 	// against account.maxExportsPerDay.
 	AccountExport struct {

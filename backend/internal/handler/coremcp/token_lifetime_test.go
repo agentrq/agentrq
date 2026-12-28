@@ -162,9 +162,9 @@ func TestSupervisorStreamable_ALaunchTokenLastsThirtyDaysWhileItsWorkspaceIsASup
 		token string
 		want  int
 	}{
-		"a launch token":              {mustMint(t)(supervisorTokens.CreateSupervisorLaunchToken("user-1", "", id)), http.StatusOK},
-		"one for a workspace gone":    {mustMint(t)(supervisorTokens.CreateSupervisorLaunchToken("user-1", "", monoflake.ID(gone).String())), http.StatusUnauthorized},
-		"another account's":           {mustMint(t)(supervisorTokens.CreateSupervisorLaunchToken("user-2", "", id)), http.StatusUnauthorized},
+		"a launch token":              {mustMint(t)(supervisorTokens.CreateSupervisorLaunchToken("user-1", "", id, 0)), http.StatusOK},
+		"one for a workspace gone":    {mustMint(t)(supervisorTokens.CreateSupervisorLaunchToken("user-1", "", monoflake.ID(gone).String(), 0)), http.StatusUnauthorized},
+		"another account's":           {mustMint(t)(supervisorTokens.CreateSupervisorLaunchToken("user-2", "", id, 0)), http.StatusUnauthorized},
 		"one naming no workspace":     {signSupervisorToken(t, auth.SupervisorLaunchToken, time.Now().Add(time.Hour)), http.StatusUnauthorized},
 		"one naming an unreadable id": {signLaunchToken(t, "", time.Now().Add(time.Hour)), http.StatusUnauthorized},
 		"one past 30 days":            {signLaunchToken(t, id, time.Now().Add(30*24*time.Hour+2*time.Minute)), http.StatusUnauthorized},
@@ -186,7 +186,7 @@ func TestSupervisorStreamable_ALaunchTokenEndsAtOnceWithItsWorkspace(t *testing.
 	c := &launchCrud{supervisors: map[int64]bool{fork: true}}
 	h := supervisorStreamHandler()
 	h.crud = c
-	token := mustMint(t)(supervisorTokens.CreateSupervisorLaunchToken("user-1", "", monoflake.ID(fork).String()))
+	token := mustMint(t)(supervisorTokens.CreateSupervisorLaunchToken("user-1", "", monoflake.ID(fork).String(), 0))
 	call := func() *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
 		h.streamableHandler().ServeHTTP(w, supervisorStreamRequest(token))
@@ -208,7 +208,7 @@ func TestSupervisorStreamable_ALaunchTokenThatCannotBeCheckedIsNotChallenged(t *
 	h := supervisorStreamHandler()
 	h.crud = c
 	w := httptest.NewRecorder()
-	h.streamableHandler().ServeHTTP(w, supervisorStreamRequest(mustMint(t)(supervisorTokens.CreateSupervisorLaunchToken("user-1", "", monoflake.ID(1000).String()))))
+	h.streamableHandler().ServeHTTP(w, supervisorStreamRequest(mustMint(t)(supervisorTokens.CreateSupervisorLaunchToken("user-1", "", monoflake.ID(1000).String(), 0))))
 	if w.Code != http.StatusServiceUnavailable || w.Header().Get("WWW-Authenticate") != "" ||
 		!strings.Contains(w.Body.String(), msgTokenUnchecked) || strings.Contains(w.Body.String(), "database unavailable") {
 		t.Errorf("answered %d %s", w.Code, w.Body)

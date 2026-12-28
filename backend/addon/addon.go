@@ -287,6 +287,12 @@ type Host struct {
 	// change is committed, as after an account is opened. An error leaves the
 	// list to be read in its time.
 	ClosedAccountsChanged func(ctx context.Context) error
+	// MemberRemoved is to be called once somebody no longer works on the
+	// account accountID, whether they left or were removed, after WorksOn says
+	// so. Every token of an agent launched for it so far is then refused, as
+	// they may have taken a copy, and the running ones are started again with
+	// new ones at their machine's next heartbeat.
+	MemberRemoved func(ctx context.Context, accountID int64) error
 	// Seats are the accounts the server's license allows, and those taken.
 	Seats func(ctx context.Context) (Seats, error)
 	// Seal encrypts a secret the add-on stores and must read back, with the

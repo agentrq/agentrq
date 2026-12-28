@@ -225,11 +225,11 @@ func (a fakeAgents) IsAgentConnectedAs(_ int64, agent string) bool {
 
 type fakeTokens struct{ err, supervisorErr error }
 
-func (t fakeTokens) CreateMCPToken(userID string, _ auth.Member, workspaceID, tokenType string) (string, error) {
+func (t fakeTokens) CreateLaunchToken(userID, workspaceID string, _ int64) (string, error) {
 	return "tok-" + workspaceID, t.err
 }
 
-func (t fakeTokens) CreateSupervisorLaunchToken(userID string, _ auth.Member, workspaceID string) (string, error) {
+func (t fakeTokens) CreateSupervisorLaunchToken(userID string, _ auth.Member, workspaceID string, _ int64) (string, error) {
 	return "sup-" + userID + "-" + workspaceID, t.supervisorErr
 }
 

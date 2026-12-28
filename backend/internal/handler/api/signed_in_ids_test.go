@@ -876,6 +876,54 @@ func TestEveryRouteRefusesAPageOfAnotherAccount(t *testing.T) {
 	}
 }
 
+// TestEveryRouteRefusesSomebodyWithNoAccount sends each signed-in route as a
+// person with no account of their own: only what is theirs alone answers.
+func TestEveryRouteRefusesSomebodyWithNoAccount(t *testing.T) {
+	db := openIDDatabase(t, idDatabases(t)["sqlite"])
+	tokens := auth.NewTokenService(auth.TokenConfig{APISecret: "api", MCPSecret: "mcp"})
+	signer := &handler{
+		authn: auth.NewAddOnAuthenticator(tokens, 0, func(context.Context, string) (auth.Identity, error) {
+			return auth.Identity{PersonID: personText}, nil
+		}, nil, func(context.Context, string) (bool, error) { return true, nil }),
+		tokenSvc: tokens,
+		// Named like an add-on's, a route of the server's own is not opened.
+		addOnAuthn: &addon.Authn{NoAccount: &addon.NoAccount{Pages: []string{"/none"}, Open: []string{"workspace:list"}}},
+	}
+	token, err := tokens.CreateToken(personText, personText, "p@example.com", "P", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, seen := idServer(t, db, false, signer.authMiddleware())
+	answered, refused := []string{}, 0
+	for _, r := range app.GetRoutes(true) {
+		path, under := cutAPIPrefix(r.Path)
+		route := r.Method + " " + path
+		if !under || r.Method == fiber.MethodHead || publicRoutes[route] {
+			continue
+		}
+		seedIDs(t, db)
+		req := httptest.NewRequest(r.Method, "/api/v1"+fillPath(path), nil)
+		req.AddCookie(&http.Cookie{Name: "at", Value: token})
+		seen.take()
+		res, err := app.Test(req, fiber.TestConfig{Timeout: 2 * time.Second, FailOnTimeout: false})
+		if err != nil || res == nil {
+			t.Fatalf("%s: %v", route, err)
+		}
+		if res.StatusCode != http.StatusForbidden || res.Header.Get(auth.RefusalHeader) != auth.ErrNoAccount.Error() {
+			answered = append(answered, route)
+			continue
+		}
+		refused++
+		if got := seen.take(); got != usesNeither {
+			t.Errorf("%s is refused and still works by %s", route, got)
+		}
+	}
+	slices.Sort(answered)
+	if want := []string{"DELETE /account", "GET /account/export", "GET /auth/user"}; !slices.Equal(answered, want) || refused < 100 {
+		t.Errorf("answered %q and refused %d, want %q", answered, refused, want)
+	}
+}
+
 // fillPath puts the seeded objects' ids, or one nothing has, into a route's
 // path.
 func fillPath(path string) string {
