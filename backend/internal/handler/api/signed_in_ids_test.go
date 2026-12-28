@@ -657,7 +657,7 @@ var idCases = map[string]idCase{
 	"POST /events/:id/triggers":                                   {uses: usesAccount, body: `{"workspaceId":"{W}","title":"t","body":"b","assignee":"agent"}`},
 	"POST /github/installations":                                  {refused: true, body: `{"code":"c","state":"s"}`},
 	"POST /gitlab/connection":                                     {refused: true, body: `{"code":"c","state":"s"}`},
-	"POST /hooks":                                                 {uses: usesAccount, body: `module`},
+	"POST /hooks":                                                 {refused: true, says: auth.ErrAccountHolderOnly.Error(), body: `module`},
 	"POST /hooks/registrations":                                   {refused: true},
 	"POST /hooks/registrations/:id/deliveries/:deliveryId/replay": {uses: usesAccount},
 	"POST /hooks/registrations/:id/rotateToken":                   {refused: true},
@@ -681,7 +681,7 @@ var idCases = map[string]idCase{
 	"POST /workspaces/:id/agent/effort":                           {uses: usesAccount, body: `{"effort":"high"}`},
 	"POST /workspaces/:id/agent/mode":                             {uses: usesAccount, body: `{"mode":"m"}`},
 	"POST /workspaces/:id/agent/model":                            {uses: usesAccount, body: `{"modelId":"m"}`},
-	"POST /workspaces/:id/agent/sign-in":                          {uses: usesAccount, body: `{"machineId":"{M}","agent":"a","way":"w"}`},
+	"POST /workspaces/:id/agent/sign-in":                          {refused: true, says: auth.ErrAccountHolderOnly.Error(), body: `{"machineId":"{M}","agent":"a","way":"w"}`},
 	"POST /workspaces/:id/archive":                                {uses: usesAccount},
 	"POST /workspaces/:id/forks":                                  {uses: usesAccount},
 	"POST /workspaces/:id/merge":                                  {uses: usesAccount},
@@ -703,10 +703,10 @@ var idCases = map[string]idCase{
 	"POST /workspaces/supervisor":                                 {uses: usesAccount},
 	"PUT /account/presets/:name":                                  {uses: usesAccount, body: `{"name":"p","body":"b"}`},
 	"PUT /account/settings":                                       {uses: usesPerson, body: `{"display":{"timeFormat":"12h"}}`},
-	"PUT /hooks/:id":                                              {uses: usesAccount, body: `module`},
-	"PUT /machines/:id/acp-gateway":                               {uses: usesAccount, body: `{"program":"npx"}`},
-	"PUT /machines/:id/agent-sign-in/key":                         {uses: usesAccount, body: `{"agent":"claude","way":"apiKey","key":"k"}`},
-	"PUT /machines/:id/custom-agents/:agentId":                    {uses: usesAccount, body: `{"name":"n","command":["x"]}`},
+	"PUT /hooks/:id":                                              {refused: true, says: auth.ErrAccountHolderOnly.Error(), body: `module`},
+	"PUT /machines/:id/acp-gateway":                               {refused: true, says: auth.ErrAccountHolderOnly.Error(), body: `{"program":"npx"}`},
+	"PUT /machines/:id/agent-sign-in/key":                         {refused: true, says: auth.ErrAccountHolderOnly.Error(), body: `{"agent":"claude","way":"apiKey","key":"k"}`},
+	"PUT /machines/:id/custom-agents/:agentId":                    {refused: true, says: auth.ErrAccountHolderOnly.Error(), body: `{"name":"n","command":["x"]}`},
 	"PUT /pano/:id":                                               {uses: usesAccount, body: `{"version":1,"title":"t","markdown":"m"}`},
 	"PUT /workflows/:id/text":                                     {uses: usesAccount, body: `{"text":"x"}`},
 	"PUT /workspaces/:id/git-sync":                                {refused: true, body: `{"provider":"github","repo":"a/b","branch":"main"}`},
@@ -779,7 +779,8 @@ func walkIDRoutes(t *testing.T, db *gorm.DB, asked bool) {
 		seen.note(body)
 		if tc.refused {
 			// Whether its object was looked up first depends on the route.
-			if got := seen.take(); status != http.StatusForbidden || !strings.Contains(body, auth.ErrOwnAccountOnly.Error()) || got != usesNeither && got != usesAccount {
+			sentence := cmp.Or(tc.says, auth.ErrOwnAccountOnly.Error())
+			if got := seen.take(); status != http.StatusForbidden || !strings.Contains(body, sentence) || got != usesNeither && got != usesAccount {
 				t.Errorf("%s answers %d %s and works by %s, want it refused", route, status, body, got)
 			}
 			trail.buf.Reset()

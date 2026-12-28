@@ -60,6 +60,11 @@ func (h *handler) saveAgentKey() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
+		// The machine keeps the key, and its agents run on it after they
+		// leave. Removing one keeps nothing.
+		if payload.Key != "" && onAnotherAccount(c) {
+			return refuseNotHolder(c)
+		}
 		ctx, cancel := newContext(c)
 		defer cancel()
 		out, err := h.launcher.SaveAgentKey(ctx, agentlaunch.SaveAgentKeyRequest{
@@ -84,6 +89,10 @@ func (h *handler) saveAgentKey() fiber.Handler {
 func (h *handler) startAgentSignIn() fiber.Handler {
 	return func(c fiber.Ctx) error {
 		c.Set(_headerContentType, _mimeJSON)
+		// The machine stays signed in as whoever signed it in.
+		if onAnotherAccount(c) {
+			return refuseNotHolder(c)
+		}
 		var payload view.StartAgentSignInRequest
 		if err := c.Bind().Body(&payload); err != nil {
 			c.Status(http.StatusUnprocessableEntity)

@@ -121,6 +121,10 @@ func (h *handler) listAvailableHooks() fiber.Handler {
 // admin upload is: application/wasm, gzipped when large.
 func (h *handler) createOwnHook() fiber.Handler {
 	return func(c fiber.Ctx) error {
+		// The account keeps the module, and runs it after they leave.
+		if onAnotherAccount(c) {
+			return refuseNotHolder(c)
+		}
 		wasm, ok := hookModule(c)
 		if !ok {
 			return c.Status(fiber.StatusBadRequest).Send(_invalidPayload)
@@ -138,6 +142,10 @@ func (h *handler) createOwnHook() fiber.Handler {
 
 func (h *handler) upgradeOwnHook() fiber.Handler {
 	return func(c fiber.Ctx) error {
+		// As an upload: the registrations run the new module.
+		if onAnotherAccount(c) {
+			return refuseNotHolder(c)
+		}
 		id := monoflake.IDFromBase62(c.Params("id")).Int64()
 		wasm, ok := hookModule(c)
 		if id == 0 || !ok {
