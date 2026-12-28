@@ -204,6 +204,8 @@ paths:
       description: |
         Public by design — the whole point is that the access token has already
         expired. Reads the `rt` cookie, which is scoped to this path.
+        A browser that keeps no choice of account starts on the one the add-on
+        that signs people in says, and a cookie keeps it.
       security: []
       responses:
         '200':

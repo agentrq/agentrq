@@ -255,6 +255,9 @@ are in agentrq-pro.
 - **A session on another account than its person's is asked of `Authn.WorksOn`
   at every request and on every open connection.** No answer is a 503, never a
   turn to the person's own account. Root never switches.
+- **`Authn.StartsIn` is asked only of a browser that keeps no choice** (or, at
+  sign-in, one that no longer holds). Its answer is kept, their own too, so no
+  later renewal moves anybody. No answer refuses, never their own instead.
 - **Going back to a release without this is not safe once somebody has
   switched**: it renews their session as their own account, under a page that
   still shows the other.

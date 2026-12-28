@@ -10,6 +10,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -69,6 +70,8 @@ type signer struct {
 	out map[int64]bool
 	// down is how it fails to answer.
 	down error
+	// startsIn is where it starts a person, nil for on their own.
+	startsIn func(ctx context.Context, personID int64) (int64, error)
 	// unlicensed is one that is on but does not run.
 	unlicensed bool
 	// push is told of each push notification sent to pushHost.
@@ -120,7 +123,7 @@ func (g *signer) addOn() addon.AddOn {
 		}
 		g.host = h
 		return addon.Parts{
-			Authn: &addon.Authn{Routes: g.routes, Authenticate: g.authenticate, WorksOn: g.worksOn, LoginPage: func(context.Context) addon.LoginPage {
+			Authn: &addon.Authn{Routes: g.routes, Authenticate: g.authenticate, WorksOn: g.worksOn, StartsIn: g.startsIn, LoginPage: func(context.Context) addon.LoginPage {
 				return addon.LoginPage{Google: true, Providers: []addon.LoginProvider{{ID: "acme", Name: "Acme"}}}
 			}},
 			Routes: func(r fiber.Router) {
@@ -1135,4 +1138,94 @@ func TestAnAddOnsPersonWorksOnAnotherAccount(t *testing.T) {
 	signIn()
 	check("signing in without it", "GET", "/api/v1/auth/user", "", "", 200, "")
 	check("the renewal after", "POST", "/api/v1/auth/refresh", "", "", 200, "")
+}
+
+// A browser that keeps no choice starts where the add-on says, at sign-in and
+// at a renewal, and is not asked about again.
+func TestAnAddOnSaysWhereAPersonStarts(t *testing.T) {
+	var (
+		mu     sync.Mutex
+		where  int64
+		failed error
+		asked  int
+	)
+	g := &signer{email: "alice@example.com", startsIn: func(context.Context, int64) (int64, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		asked++
+		return where, failed
+	}}
+	starts := func(account int64, err error) {
+		mu.Lock()
+		defer mu.Unlock()
+		where, failed, asked = account, err, 0
+	}
+	s := g.start(t, nil)
+	g.lets(bob)
+	b := s.Browser()
+	// ask answers the status and the account the answer names, for a page
+	// loaded for page.
+	ask := func(method, path, page string) (int, string) {
+		req, err := http.NewRequest(method, Origin+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("X-Requested-With", "AgentRQ")
+		if page != "" {
+			req.Header.Set("X-AgentRQ-Page-Account", page)
+		}
+		res, err := b.Do(req)
+		var out struct {
+			AccountID string `json:"accountId"`
+		}
+		_ = json.Unmarshal([]byte(body(t, res, err)), &out)
+		return res.StatusCode, out.AccountID
+	}
+	check := func(what, method, path, page string, status int, account string, askedTimes int) {
+		t.Helper()
+		got, on := ask(method, path, page)
+		mu.Lock()
+		defer mu.Unlock()
+		if got != status || on != account || asked != askedTimes {
+			t.Errorf("%s: %d on %q, asked %d times; want %d on %q, %d", what, got, on, asked, status, account, askedTimes)
+		}
+		asked = 0
+	}
+	signIn := func() {
+		res, err := b.Get(Origin + "/api/v1/auth/google/login?redirect_url=/workspaces")
+		body(t, res, err)
+	}
+	other := b62(bob)
+
+	starts(bob, nil)
+	signIn()
+	check("signed in where it says", "GET", "/api/v1/auth/user", "", 200, other, 1)
+	starts(0, errors.New("down"))
+	check("renewed where it is kept", "POST", "/api/v1/auth/refresh", "", 200, other, 0)
+
+	// A browser that keeps nothing, with a session from before.
+	b = s.Browser()
+	starts(bob, nil)
+	signIn()
+	kept := b.Jar
+	u, err := url.Parse(Origin + "/api/v1/auth/refresh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	forget := func() {
+		for _, c := range kept.Cookies(u) {
+			if c.Name == "dev" {
+				kept.SetCookies(u, []*http.Cookie{{Name: "dev", Path: "/api/v1/auth", MaxAge: -1}})
+			}
+		}
+	}
+	forget()
+	starts(0, errors.New("down"))
+	check("no answer", "POST", "/api/v1/auth/refresh", "", 503, "", 1)
+	starts(0, nil)
+	check("no account", "POST", "/api/v1/auth/refresh", "", 503, "", 1)
+	starts(alice, nil)
+	check("their own", "POST", "/api/v1/auth/refresh", "", 200, "", 1)
+	starts(bob, nil)
+	check("their own is kept", "POST", "/api/v1/auth/refresh", "", 200, "", 0)
 }

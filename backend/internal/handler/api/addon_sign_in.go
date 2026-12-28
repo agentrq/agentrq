@@ -171,27 +171,51 @@ func (h *handler) startAddOnSession(c fiber.Ctx, s addon.NewSession) error {
 }
 
 // takenUp is the account who, signing in, works on: the one this browser keeps
-// for them while they may, else their own. No answer is an error, as at every
-// other question about an account.
+// for them while they may, else the one they start on. No answer is an error,
+// as at every other question about an account.
 func (h *handler) takenUp(ctx context.Context, c fiber.Ctx, who auth.Identity) (string, error) {
-	who.Account = h.chosenAccount(c, who.PersonID)
-	if who.Account == who.PersonID {
-		return who.PersonID, nil
+	person := who.PersonID
+	account, kept := h.chosenAccount(c, person)
+	if kept {
+		err := h.mayWorkOn(ctx, who, account)
+		if !errors.Is(err, entity.ErrNotFound) && !errors.Is(err, auth.ErrAccountNotAllowed) {
+			return takenAs(person, account, err)
+		}
+	} else if !h.asksWhereToStart(person) {
+		return person, nil
 	}
-	_, err := h.crud.FindUserByID(ctx, monoflake.IDFromBase62(who.Account).Int64())
-	if err == nil {
-		err = auth.AuthenticatorOr(h.authn, h.tokenSvc).Recheck(ctx, who)
-	}
-	switch {
 	// A choice that no longer holds goes: kept, the first renewal would ask for
 	// it again and be refused.
-	case errors.Is(err, entity.ErrNotFound) || errors.Is(err, auth.ErrAccountNotAllowed):
-		return who.PersonID, h.keepAccount(c, who.PersonID, who.PersonID)
-	// Kept out altogether, every request of the session is refused all the same.
-	case errors.Is(err, addon.ErrNotSignedIn):
-		return who.PersonID, nil
+	account, err := h.startingAccount(ctx, person)
+	if err == nil {
+		err = h.mayWorkOn(ctx, who, account)
 	}
-	return who.Account, err
+	if err != nil {
+		return takenAs(person, account, err)
+	}
+	return account, h.keepAccount(c, person, account)
+}
+
+// mayWorkOn is nil when who may work on account, as their own always is.
+func (h *handler) mayWorkOn(ctx context.Context, who auth.Identity, account string) error {
+	if account == who.PersonID {
+		return nil
+	}
+	who.Account = account
+	if _, err := h.crud.FindUserByID(ctx, monoflake.IDFromBase62(account).Int64()); err != nil {
+		return err
+	}
+	return auth.AuthenticatorOr(h.authn, h.tokenSvc).Recheck(ctx, who)
+}
+
+// takenAs is the account a sign-in takes up after asking about account: the
+// person's own when they are kept out altogether, as every request of the
+// session is then refused all the same.
+func takenAs(person, account string, err error) (string, error) {
+	if errors.Is(err, addon.ErrNotSignedIn) {
+		return person, nil
+	}
+	return account, err
 }
 
 // endSession signs out whoever is signed in. A public route has nobody in its
