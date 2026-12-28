@@ -154,9 +154,16 @@ func (c Controller) Closings(ctx context.Context, taskID int64, since time.Time)
 
 // Taken is the closing that took a task from its agent, and the status it
 // closed it with, 0 for none: the task is completed or rejected, by other than
-// an agent of this workspace.
+// an agent of this workspace. One of the account's that is not in this
+// workspace was taken too: it is "moved", whatever its status.
 func (c Controller) Taken(ctx context.Context, taskID int64) (int64, string, error) {
 	t, err := c.Repo.GetTaskRow(ctx, c.workspaceID, taskID, c.uid())
+	if errors.Is(err, base.ErrNotFound) {
+		// One deleted is not the account's in any workspace.
+		if c.Repo.CheckTaskOwner(ctx, taskID, c.uid()) == nil {
+			return 1, entity.TakenMoved, nil
+		}
+	}
 	if err != nil || t.Status != "completed" && t.Status != "rejected" {
 		return 0, "", err
 	}

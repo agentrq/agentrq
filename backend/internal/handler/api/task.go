@@ -810,6 +810,14 @@ func (h *handler) moveTask() fiber.Handler {
 			closeLeftTurn(ctx, h.mcpManager.Get(rq.WorkspaceID, rq.UserID), h.mcpManager.Get(rq.DestinationWorkspaceID, rq.UserID), rs.LeftTurn)
 		}
 
+		// An ongoing task had been started: its new agent is given it now,
+		// ahead of the queue the poller offers.
+		if rs.Restarted {
+			if srv := h.mcpManager.Get(rq.DestinationWorkspaceID, rq.UserID); srv != nil && h.agentHasRoom(ctx, rq.DestinationWorkspaceID, rq.UserID, rq.TaskID) {
+				h.pushTaskToAgent(ctx, rq.UserID, rs.Task)
+			}
+		}
+
 		// The task leaves the source workspace and appears in the destination one.
 		h.bus.Publish(rq.WorkspaceID, rq.UserID, eventbus.Event{
 			Type:    "task.deleted",

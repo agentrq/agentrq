@@ -13,6 +13,7 @@ import (
 
 	"github.com/golang/mock/gomock"
 
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 )
@@ -53,6 +54,29 @@ func TestTaken(t *testing.T) {
 			}
 			if closing != c.closing || status != want || !errors.Is(err, cmp.Or(c.taskErr, c.read)) {
 				t.Errorf("Taken = %d %q %v, want %d %q", closing, status, err, c.closing, want)
+			}
+		})
+	}
+}
+
+// A task of the account's that is not in the workspace was moved out of it,
+// whatever its status; one deleted is in none.
+func TestTakenOfATaskNotHere(t *testing.T) {
+	for name, c := range map[string]struct {
+		owner   error
+		closing int64
+		status  string
+	}{
+		"moved":   {closing: 1, status: entity.TakenMoved},
+		"deleted": {owner: base.ErrNotFound},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, model.Workspace{ID: memParent, UserID: memUser})
+			e.repo.EXPECT().GetTaskRow(gomock.Any(), memParent, int64(7), memUser).Return(model.Task{}, base.ErrNotFound)
+			e.repo.EXPECT().CheckTaskOwner(gomock.Any(), int64(7), memUser).Return(c.owner)
+			closing, status, err := e.c.Taken(context.Background(), 7)
+			if closing != c.closing || status != c.status || (err == nil) != (c.closing != 0) {
+				t.Errorf("Taken = %d %q %v, want %d %q", closing, status, err, c.closing, c.status)
 			}
 		})
 	}

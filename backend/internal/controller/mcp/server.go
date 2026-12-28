@@ -2878,15 +2878,16 @@ func (ps *WorkspaceServer) knownTask(ctx context.Context, sessID, payloadTaskID 
 		if id := monoflake.IDFromBase62(payloadTaskID); id != 0 {
 			// One that cannot be read is still the one named, or no check
 			// of it is made at all.
-			if _, err := ps.taskRow(ctx, id.Int64()); !errors.Is(err, entity.ErrNotFound) {
+			if _, err := ps.taskRow(ctx, id.Int64()); !errors.Is(err, entity.ErrNotFound) || ps.movedAway(ctx, id.Int64()) {
 				return id.Int64()
 			}
 		}
 	}
 
-	// One deleted since is none: a request sent there would reach nobody.
+	// One deleted since is none: a request sent there would reach nobody. One
+	// moved away is still the session's, so that what it asks is refused.
 	if taskID, ok := ps.mappedTask(sessID); ok {
-		if _, err := ps.taskRow(ctx, taskID); !errors.Is(err, entity.ErrNotFound) {
+		if _, err := ps.taskRow(ctx, taskID); !errors.Is(err, entity.ErrNotFound) || ps.movedAway(ctx, taskID) {
 			return taskID
 		}
 	}

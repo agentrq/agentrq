@@ -185,6 +185,7 @@ import { CHAT_DANGER_BUTTON, CHAT_PRIMARY_BUTTON, COUNT_BADGE } from '../utils/f
 import { ongoingTaskLink } from '../utils/ongoingTask';
 import { useRoute, useRouter } from 'vue-router';
 import { fetchTasks, fetchGlobalTasks, updateTaskStatus, updateTaskOrder, moveTask, updateTaskAssignee, respondToTask } from '../api';
+import { moveNotice } from '../utils/moveNotice';
 import PermissionAnswer from '../components/PermissionAnswer.vue';
 import { answerPendingPermission, pendingCard } from '../composables/usePendingPermission';
 import { waitsOnPerson } from '../composables/useWaiting';
@@ -669,12 +670,12 @@ async function onMoveConfirm(destinationWorkspaceId) {
   const taskId = taskToMoveId.value;
   if (!taskId) return;
   try {
-    await moveTask(taskToMoveWorkspaceId.value, taskId, destinationWorkspaceId);
+    const moved = await moveTask(taskToMoveWorkspaceId.value, taskId, destinationWorkspaceId);
     // A moved task leaves a workspace's board, but is still on the board of
     // every workspace, now under its new one.
     if (isGlobal.value) upsert({ id: taskId, workspaceId: destinationWorkspaceId });
     else removeTask(taskId);
-    notifySuccess('Task moved');
+    notifySuccess(moveNotice(moved));
   } catch (err) {
     notifyError('Move Error: ' + err.message);
   } finally {

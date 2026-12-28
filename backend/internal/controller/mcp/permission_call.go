@@ -1192,7 +1192,7 @@ const ErrNotHeld entity.AnswerRefusal = "Your answer did not reach the agent: tr
 const ErrAnsweredBefore entity.AnswerRefusal = "This question was already answered or closed, so this answer was not used."
 
 // taskMovedAway is what a card says closed it when its task was moved.
-const taskMovedAway = "moved"
+const taskMovedAway = entity.TakenMoved
 
 // errTaskClosed refuses an answer to a request that closing its task, to
 // status, or moving it, already refused. It is shown to the person as it is.

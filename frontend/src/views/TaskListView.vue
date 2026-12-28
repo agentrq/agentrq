@@ -219,6 +219,7 @@ import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
 import { CHAT_DANGER_BUTTON, CHAT_PRIMARY_BUTTON, COUNT_BADGE } from '../utils/formStyles';
 import { useRoute, useRouter } from 'vue-router';
 import { fetchGlobalTasks, updateTaskAssignee, updateTaskStatus, updateTaskOrder, deleteTask, moveTask, respondToTask } from '../api';
+import { moveNotice } from '../utils/moveNotice';
 import PermissionAnswer from '../components/PermissionAnswer.vue';
 import { answerPendingPermission, pendingCard } from '../composables/usePendingPermission';
 import { useToasts } from '../composables/useToasts';
@@ -384,9 +385,9 @@ const onMoveConfirm = async (destinationWorkspaceId) => {
   const task = taskToMove.value;
   if (!task) return;
   try {
-    await moveTask(task.workspaceId, task.id, destinationWorkspaceId);
+    const moved = await moveTask(task.workspaceId, task.id, destinationWorkspaceId);
     dropTask(task.id);
-    notifySuccess('Task moved');
+    notifySuccess(moveNotice(moved));
   } catch (err) {
     notifyError('Move Error: ' + err.message);
   } finally {

@@ -332,6 +332,19 @@ func (m *Manager) EndTurn(ctx context.Context, workspaceID int64, userID string,
 	}
 }
 
+// EndMovedTurn ends the turn on a task moved out of the workspace, and has its
+// agent let go of it. True for an agent that cannot be stopped, and may still
+// be on it.
+func (m *Manager) EndMovedTurn(ctx context.Context, workspaceID int64, userID string, taskID int64) bool {
+	srv := m.Get(workspaceID, userID)
+	if srv == nil {
+		return false
+	}
+	out := srv.endTaken(ctx, taskID)
+	srv.ReleaseTask(ctx, taskID)
+	return !out.Stopped && !out.NothingRunning && srv.IsAgentConnected()
+}
+
 // EndWorkspaceTurns is EndTurn for every task of an archived workspace.
 func (m *Manager) EndWorkspaceTurns(ctx context.Context, workspaceID int64, userID string) {
 	if srv := m.Get(workspaceID, userID); srv != nil {

@@ -1920,6 +1920,13 @@ func (r *repository) updateTask(ctx context.Context, t model.Task, columns []str
 				Update("workspace_id", res.WorkspaceID).Error; err != nil {
 				return err
 			}
+			// What the old workspace's agent did is the new one's to answer
+			// for: a task it completed is not one a person took from them.
+			if err := tx.Model(&model.TaskStateTransition{}).
+				Where("task_id = ? AND by_workspace_id = ?", t.ID, prev.WorkspaceID).
+				Update("by_workspace_id", res.WorkspaceID).Error; err != nil {
+				return err
+			}
 			if err := taskMoved(tx, res, prev.WorkspaceID); err != nil {
 				return err
 			}

@@ -1,0 +1,121 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package mcp
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/mustafaturan/monoflake"
+)
+
+// movedOut has task 42 moved to another workspace: not found here, and taken.
+func movedOut(c *cards) {
+	takes(c.ps, entity.TakenMoved, nil)
+	row, get := c.ps.getTaskRow, c.ps.getTask
+	c.ps.getTaskRow = func(ctx context.Context, id int64) (entity.Task, error) {
+		if id == 42 {
+			return entity.Task{}, entity.ErrNotFound
+		}
+		return row(ctx, id)
+	}
+	c.ps.getTask = func(ctx context.Context, id int64) (entity.Task, error) {
+		if id == 42 {
+			return entity.Task{}, entity.ErrNotFound
+		}
+		return get(ctx, id)
+	}
+}
+
+func said(t *testing.T, log *syncBuffer, words ...string) {
+	t.Helper()
+	for end := time.Now().Add(5 * time.Second); !strings.Contains(log.String(), words[0]) && time.Now().Before(end); {
+		time.Sleep(time.Millisecond)
+	}
+	for _, want := range words {
+		if !strings.Contains(log.String(), want) {
+			t.Errorf("the agent did not read %q", want)
+		}
+	}
+}
+
+// What a session on a moved task asks is refused, not asked on another task.
+func TestARequestOfAMovedTaskIsRefused(t *testing.T) {
+	for _, named := range []bool{false, true} {
+		t.Run(map[bool]string{false: "by its session", true: "by name"}[named], func(t *testing.T) {
+			c := newCards(t, "Bash")
+			session, log := withMCPSession(t, c.ps)
+			movedOut(c)
+			p := bash("r", "ls")
+			if named {
+				p.TaskID = monoflake.ID(42).String()
+				c.ps.sessionTasks[session] = 43
+			} else {
+				c.ps.sessionTasks[session] = 42
+			}
+			c.ask(session, p)
+			said(t, log, `"behavior":"deny"`, "is no longer in this workspace")
+			c.want(t, 42, "")
+			c.want(t, 43, "")
+		})
+	}
+	t.Run("a question", func(t *testing.T) {
+		c := newCards(t)
+		movedOut(c)
+		got, err := c.ps.askHuman(context.Background(), 42, "which?", map[string]any{}, time.Minute)
+		if err != nil || got.Action != "cancel" || !strings.Contains(got.Reason, "moved") {
+			t.Errorf("answered %+v, %v", got, err)
+		}
+		c.want(t, 42, "")
+	})
+}
+
+// A moved task's turn is ended every time, as it may come back and leave again,
+// and the move says when the agent may still be on it.
+func TestEndingAMovedTasksTurn(t *testing.T) {
+	ctx := context.Background()
+	t.Run("an agent that stops", func(t *testing.T) {
+		c := newCards(t)
+		movedOut(c)
+		one := attachLink(c.ps, "one")
+		one.hasTask = map[int64]bool{42: true}
+		for range 2 {
+			if serversOf(c.ps).EndMovedTurn(ctx, 100, "", 42) {
+				t.Error("the agent was stopped, not left on the task")
+			}
+		}
+		wantStops(t, one, 42, 42)
+		one.mu.Lock()
+		defer one.mu.Unlock()
+		if !slices.Equal(one.released, []int64{42, 42}) {
+			t.Errorf("released %v", one.released)
+		}
+	})
+	t.Run("one that cannot be stopped", func(t *testing.T) {
+		c := newCards(t)
+		movedOut(c)
+		withMCPSession(t, c.ps)
+		c.ps.agentConnections.Store(1)
+		if !serversOf(c.ps).EndMovedTurn(ctx, 100, "", 42) {
+			t.Error("its turn goes on, and nothing said so")
+		}
+	})
+	t.Run("nobody connected", func(t *testing.T) {
+		c := newCards(t)
+		movedOut(c)
+		if serversOf(c.ps).EndMovedTurn(ctx, 100, "", 42) {
+			t.Error("nobody is on the task")
+		}
+	})
+	t.Run("no server", func(t *testing.T) {
+		if NewManager(func(int64, string) *WorkspaceServer { return nil }).EndMovedTurn(ctx, 1, "", 42) {
+			t.Error("nobody is on the task")
+		}
+	})
+}
