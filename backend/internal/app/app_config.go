@@ -6,6 +6,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/agentrq/agentrq/backend/addon"
@@ -13,6 +14,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/appconfig"
 	regionctrl "github.com/agentrq/agentrq/backend/internal/controller/region"
 	"github.com/agentrq/agentrq/backend/internal/controller/rekey"
+	handlerapi "github.com/agentrq/agentrq/backend/internal/handler/api"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/clientip"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/repository/dbconn"
@@ -216,7 +218,7 @@ func checkConfig(c config.Service) error {
 
 // checkStart refuses what New would refuse to start with. Load asks it before
 // it stores a value from an env var, which would then win over the mended one:
-// so it reads no database, and refuses nothing New lets through.
+// so it reads no database, and refuses nothing the server would run with.
 func checkStart(c config.Service) error {
 	cfg, err := LoadConfig(c)
 	if err != nil {
@@ -240,7 +242,14 @@ func checkStart(c config.Service) error {
 	if _, err := cfg.Hooks.Settings(); err != nil {
 		return err
 	}
-	if _, err := hosts.New(hostsConfig(cfg, newDeployment(cfg))); err != nil {
+	deployment := newDeployment(cfg)
+	if _, err := hosts.New(hostsConfig(cfg, deployment)); err != nil {
+		return err
+	}
+	if err := handlerapi.CheckRedirectDomains(cfg.Auth.AllowedRedirectDomains, deployment); err != nil {
+		return err
+	}
+	if err := checkListener(cfg, deployment); err != nil {
 		return err
 	}
 	if cfg.App.DrainDelay < 0 {
@@ -271,6 +280,25 @@ func checkStart(c config.Service) error {
 	}
 	return nil
 }
+
+// checkListener refuses what the listener would, which is after New.
+func checkListener(cfg Config, d hosts.Deployment) error {
+	if p := cfg.App.Port; p < 0 || p > maxPort {
+		return fmt.Errorf("app.port: %d is not a port", p)
+	}
+	if !cfg.SSL.Enabled {
+		return nil
+	}
+	if p := cfg.App.SSLPort; p < 0 || p > maxPort {
+		return fmt.Errorf("app.sslPort: %d is not a port", p)
+	}
+	if d.Domain == "" {
+		return errors.New("ssl.enabled: app.domain is not set")
+	}
+	return nil
+}
+
+const maxPort = 65535
 
 // noStorage stands in for a local store, which checkConfig must not create.
 func noStorage() (storage.Service, error) { return nil, nil }
