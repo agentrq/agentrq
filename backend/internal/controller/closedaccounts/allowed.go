@@ -73,9 +73,14 @@ func Check(p Params, first string) error {
 	if p.List == nil || p.Message == "" || len(p.Pages) == 0 {
 		return errIncomplete
 	}
-	for _, page := range p.Pages {
+	return CheckPages("ClosedAccounts", p.Pages)
+}
+
+// CheckPages refuses one of who's pages that is no path of the web app.
+func CheckPages(who string, pages []string) error {
+	for _, page := range pages {
 		if !strings.HasPrefix(page, "/") || strings.HasPrefix(page, "//") || strings.ContainsAny(page, "?#") {
-			return fmt.Errorf("ClosedAccounts names the page %q, which is not a path of the web app", page)
+			return fmt.Errorf("%s names the page %q, which is not a path of the web app", who, page)
 		}
 	}
 	return nil

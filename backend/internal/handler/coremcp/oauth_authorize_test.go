@@ -31,6 +31,8 @@ func (authorizeTokenSvc) CreateDeviceToken([]auth.DeviceAccount) (string, error)
 
 func (authorizeTokenSvc) ValidateDeviceToken(string) ([]auth.DeviceAccount, error) { return nil, nil }
 
+func (authorizeTokenSvc) DeviceTokenAged(string) bool { return false }
+
 func (authorizeTokenSvc) CreateRefreshToken(userID string) (string, error) { return "refresh", nil }
 
 func (authorizeTokenSvc) ValidateRefreshToken(tokenStr string) (*auth.Claims, error) {

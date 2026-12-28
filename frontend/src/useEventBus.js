@@ -4,6 +4,7 @@
 
 import { accountShown, notePageAccount, pageAccountRead, refusal, withPageAccountParam } from './utils/pageAccount';
 import { accountNoter, noteAccount } from './utils/closedAccount';
+import { tellNoAccount } from './utils/noAccount';
 import { ref, onUnmounted, unref, getCurrentInstance, watch } from 'vue';
 import { API_BASE_URL, apiFetch } from './api';
 import { apiBreaker, spread } from './utils/circuitBreaker';
@@ -52,7 +53,10 @@ async function checkAuth() {
       const user = res.ok ? await res.json().catch(() => null) : null;
       const closed = user?.closed || null;
       // Forgotten meanwhile, it may be the last person's.
-      if (user?.id && since === personEpoch()) notePageAccount(user);
+      if (user?.id && since === personEpoch()) {
+        notePageAccount(user);
+        if (user.noAccount) tellNoAccount();
+      }
       // `account` is what to pass on to the other tabs; null, nothing.
       return { status: res.status, account: user && note(closed) ? { closed } : null };
     })
@@ -830,6 +834,8 @@ export function useEventBus(workspaceId, { buffer = true, isPublicPage = () => f
   const handlers = new Set();
   // The stream joined, from connect() until disconnect().
   let stream = null;
+  // A component left while it still loaded connects too late to disconnect.
+  let gone = false;
 
   const sub = {
     events,
@@ -863,6 +869,7 @@ export function useEventBus(workspaceId, { buffer = true, isPublicPage = () => f
   }
 
   function connect() {
+    if (gone) return;
     if (!stream) {
       const url = streamUrl(unref(workspaceId));
       stream = streams.get(url);
@@ -889,6 +896,7 @@ export function useEventBus(workspaceId, { buffer = true, isPublicPage = () => f
   });
 
   onUnmounted(() => {
+    gone = true;
     disconnect();
   });
 

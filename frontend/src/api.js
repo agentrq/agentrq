@@ -17,6 +17,7 @@ import { watchForLock } from './utils/licenseLock';
 import { namePageAccount, notePageAccount } from './utils/pageAccount';
 import { watchForDatabase } from './utils/databaseAway';
 import { watchForClosed } from './utils/closedAccount';
+import { watchForNoAccount } from './utils/noAccount';
 import { onForgetPerson, sessionEnded } from './utils/personState';
 import { tooManyAttempts } from './utils/tooManyAttempts';
 
@@ -32,7 +33,7 @@ import { tooManyAttempts } from './utils/tooManyAttempts';
  * rather than hammering it.
  */
 const authedFetch = createAuthedFetch({
-  fetchImpl: watchForClosed(watchForLock(apiBreaker.wrap(watchForDatabase(namePageAccount((input, init) => fetch(input, init), API_BASE_URL))))),
+  fetchImpl: watchForNoAccount(watchForClosed(watchForLock(apiBreaker.wrap(watchForDatabase(namePageAccount((input, init) => fetch(input, init), API_BASE_URL)))))),
   refreshUrl: `${API_BASE_URL}/auth/refresh`,
   onSessionEnded: sessionEnded,
 });

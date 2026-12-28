@@ -52,7 +52,18 @@ func NewAuthenticator(tokens auth.TokenService, a *addon.Authn, recheckEvery tim
 			return auth.Identity{}, err
 		}
 		return mapper.FromAddOnIdentityToIdentity(id), nil
-	}, worksOn)
+	}, worksOn, noAccount(a))
+}
+
+// noAccount asks the add-on who has no account of their own; nil with none
+// that says.
+func noAccount(a *addon.Authn) auth.NoAccount {
+	if a.NoAccount == nil {
+		return nil
+	}
+	return func(ctx context.Context, personID string) (bool, error) {
+		return a.NoAccount.Is(ctx, monoflake.IDFromBase62(personID).Int64())
+	}
 }
 
 // startsInWait bounds the question of where a person starts.

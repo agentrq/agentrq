@@ -225,6 +225,17 @@ func (s *tokenService) ValidateDeviceToken(tokenStr string) ([]DeviceAccount, er
 	return claims.Devices, nil
 }
 
+// deviceTokenKeeps is how old a device token gets before a renewal writes it
+// again. Not at each: one answered after a switch would put the old choice back.
+const deviceTokenKeeps = 30 * 24 * time.Hour
+
+// DeviceTokenAged reports whether a token ValidateDeviceToken takes is due to
+// be written again, long before it ends.
+func (s *tokenService) DeviceTokenAged(tokenStr string) bool {
+	claims, err := s.validate(s.apiSecret, tokenStr)
+	return err == nil && HasAudience(claims, DeviceAudience) && time.Until(claims.ExpiresAt.Time) < DeviceTokenTTL-deviceTokenKeeps
+}
+
 // audienceFor is the audience of a token of kind aud: its own when it names
 // another account than the person's, so a server that does not know `acc`
 // refuses it instead of serving the person's own account.
@@ -317,6 +328,7 @@ type MCPSession struct {
 type TokenService interface {
 	CreateDeviceToken(accounts []DeviceAccount) (string, error)
 	ValidateDeviceToken(token string) ([]DeviceAccount, error)
+	DeviceTokenAged(token string) bool
 	CreateToken(personID, accountID, email, name, picture string) (string, error)
 	CreateRefreshToken(userID string) (string, error)
 	ValidateRefreshToken(tokenStr string) (*Claims, error)

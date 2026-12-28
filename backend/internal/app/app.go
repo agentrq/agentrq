@@ -1606,9 +1606,9 @@ func eventsHandler(ctrl crud.Controller, bus *eventbus.Bus, authn auth.Authentic
 			http.Error(w, auth.ErrUnavailable.Error(), http.StatusServiceUnavailable)
 			return
 		}
-		if errors.Is(err, auth.ErrAccountNotAllowed) {
-			w.Header().Set(auth.RefusalHeader, err.Error())
-			http.Error(w, err.Error(), http.StatusForbidden)
+		if reason := auth.AccountRefused(err); reason != "" {
+			w.Header().Set(auth.RefusalHeader, reason)
+			http.Error(w, reason, http.StatusForbidden)
 			return
 		}
 		if err != nil {

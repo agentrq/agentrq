@@ -277,6 +277,26 @@ func (h *handler) addAddOnRoutes(app *fiber.App, routes []AddOnRoutes) error {
 	return nil
 }
 
+// checkNoAccountRoutes refuses a route left open to somebody with no account of
+// their own that no add-on has: a page would call it and be refused.
+func (h *handler) checkNoAccountRoutes(app *fiber.App) error {
+	if app == nil || h.addOnAuthn == nil || h.addOnAuthn.NoAccount == nil {
+		return nil
+	}
+	named := map[string]bool{}
+	for _, route := range app.GetRoutes(true) {
+		if h.addOnRoutes[route.Method+" "+route.Path] {
+			named[route.Name] = true
+		}
+	}
+	for _, name := range h.addOnAuthn.NoAccount.Open {
+		if !named[name] {
+			return fmt.Errorf("NoAccount leaves %q open, which is the name of no add-on's route", name)
+		}
+	}
+	return nil
+}
+
 // newRoutes are the routes of after that before lacks, and those of before
 // that after names otherwise. A method's routes are listed as they were added,
 // and Fiber makes one of a method's last path added again, so a new name there

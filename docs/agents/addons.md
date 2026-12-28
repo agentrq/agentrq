@@ -256,8 +256,16 @@ are in agentrq-pro.
   at every request and on every open connection.** No answer is a 503, never a
   turn to the person's own account. Root never switches.
 - **`Authn.StartsIn` is asked only at a sign-in**, of a browser that keeps no
-  choice or one that no longer holds. A renewal that asked would move somebody
-  mid-use. No answer refuses, never their own instead.
+  choice or one that no longer holds, and of somebody `NoAccount.Is` says yes
+  to. A renewal that asked about others would move them mid-use. No answer
+  refuses, never their own instead.
+- **Somebody with no account of their own (`Authn.NoAccount`) is refused by
+  default**: `Authenticate` answers `auth.ErrNoAccount`, an error at every door,
+  and only the REST middleware opens `personsRoutes` and the add-on's `Open`. A
+  new door needs nothing; never read the identity that comes with the error. It
+  is asked each time and kept in no token, so an older session is covered.
+- **It asks about the person, never an account**: an account's agents and
+  notifications go on, whoever is asked about.
 - **Going back to a release without this is not safe once somebody has
   switched**: it renews their session as their own account, under a page that
   still shows the other.
@@ -287,6 +295,8 @@ are in agentrq-pro.
   machine for up to a year. Scheduled tasks, event triggers, workflow steps and
   allow-all settings written there go on acting on the account's machines; the
   owner sees them.
+- **A renewal writes the device cookie again only once it is 30 days old**: at
+  each, one answered after a switch would put the old choice back.
 - **A renewal keeps the account** the device cookie names, and asks again; it
   never turns to the person's own by itself. A sign-in takes it up too, or where
   they may no longer, starts again as with no choice.

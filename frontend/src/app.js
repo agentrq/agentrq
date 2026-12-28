@@ -28,6 +28,7 @@ import { firstMachineLanding } from './composables/useFirstMachine'
 import { onAdminPage } from './utils/adminPages'
 import { SIGN_IN_UNAVAILABLE } from './utils/loginRedirect'
 import { LOCKED_EVENT, LOCKED_PATH, lockMessage } from './utils/licenseLock'
+import { NO_ACCOUNT_EVENT, noAccount, noteNoAccount, openWithNoAccount } from './utils/noAccount'
 import { CLOSED_EVENT, accountNoter, closedAccount, noteAccount, openWhileClosed } from './utils/closedAccount'
 import { startSentry } from './utils/sentry'
 import { adminPageRoutes } from './addons'
@@ -213,20 +214,27 @@ export function createAuthGuard(fetchUserFn = fetchUser, onSignedIn = () => {}) 
 
     const signIn = to.meta.resume ? { path: '/login', query: { redirect_url: BASE_PATH + to.fullPath } } : '/login'
     try {
-      // A closed account may be open by now: asked again, not remembered.
+      // A closed account may be open by now, and somebody with none may have
+      // one: asked again, not remembered.
       const closed = closedAccount.value
+      const none = noAccount.value
       const since = personEpoch()
-      if (closed) forgetUser()
+      if (closed || none) forgetUser()
       // A read that fails, as over a network drop, is no sign-out: a 401 is none.
       const user = await fetchUserFn().catch((err) => {
         // Nor is the closing of a person who left while it was read.
-        if (!closed || since !== personEpoch()) throw err
-        return { closed }
+        if (!(closed || none) || since !== personEpoch()) throw err
+        return none ? { noAccount: none } : { closed }
       })
       if (!user) return signIn
       if (user.license?.locked) {
         lockMessage.value = user.license.message
         return LOCKED_PATH
+      }
+      noteNoAccount(user.noAccount)
+      if (user.noAccount) {
+        if (!openWithNoAccount(to.path, user.noAccount.pages)) return user.noAccount.pages[0]
+        return
       }
       noteAccount(user.closed)
       if (user.closed && !openWhileClosed(to.path, user.closed.pages)) return user.closed.pages[0]
@@ -295,6 +303,13 @@ export function createAgentRQApp({ history, platform = 'web', os = '' } = {}) {
     const { pages } = closedAccount.value
     if (!openWhileClosed(page.path, pages)) router.replace(pages[0])
   }
+  // The same for somebody with no account.
+  const leaveWithNoAccount = () => {
+    const page = router.currentRoute.value
+    if (!noAccount.value || page.meta.public || onAdminPage(router)) return
+    const { pages } = noAccount.value
+    if (!openWithNoAccount(page.path, pages)) router.replace(pages[0])
+  }
   // Ahead of the guards, so a refusal met while a page is opened is left to
   // them, and to afterEach for one met past them.
   let opening = false
@@ -302,6 +317,7 @@ export function createAgentRQApp({ history, platform = 'web', os = '' } = {}) {
   router.afterEach(() => {
     opening = false
     leaveClosed()
+    leaveWithNoAccount()
   })
   router.beforeEach(createAuthGuard(readUser, () => {
     if (!sentryStarted) {
@@ -356,6 +372,24 @@ export function createAgentRQApp({ history, platform = 'web', os = '' } = {}) {
       }, CLOSED_RECHECK_MS)
     }
     leaveClosed()
+  })
+
+  // Refused as somebody with no account while a page was on screen, or while
+  // it was opened beside the first read. Read again: that names the pages.
+  let reading = false
+  window.addEventListener(NO_ACCOUNT_EVENT, async () => {
+    if (reading) return
+    reading = true
+    try {
+      const since = personEpoch()
+      forgetUser()
+      const user = await fetchUser().catch(() => null)
+      if (!user?.noAccount || since !== personEpoch()) return
+      noteNoAccount(user.noAccount)
+      if (!opening) leaveWithNoAccount()
+    } finally {
+      reading = false
+    }
   })
 
   const pinia = createPinia()

@@ -665,6 +665,7 @@ import { switchAccount } from './composables/useAccountSwitch'
 import { accountShown, refusal as accountRefusal } from './utils/pageAccount'
 import ClosedAccountBanner from './components/ClosedAccountBanner.vue'
 import { closedAccount } from './utils/closedAccount'
+import { noAccount, noteNoAccount, openWithNoAccount } from './utils/noAccount'
 
 const appVersion = __APP_VERSION__
 // Desktop progress comes from the app's updater, the web's from the service worker.
@@ -694,11 +695,13 @@ const router = useRouter()
 const { addToast, notifySuccess, notifyInfo, notifyError, notifyEvent } = useToasts()
 // Public pages — the login, and the operator's admin pages — are drawn without
 // the app around them: there is no signed-in user to build it for, and nothing
-// of theirs is asked for.
+// of theirs is asked for. So are the pages of somebody with no account, once
+// on one: the page they are moved off would load again if drawn anew.
 // A page is known by its address, before it has loaded: until the first
 // navigation ends the router has no route.
 const isPublicRoute = () => (route.matched.length ? route : router.resolve(router.options.history.location)).meta.public === true
-const isLoginPage = computed(() => isPublicRoute() || onAdminPage(router))
+const onNoAccountPage = () => !!noAccount.value && openWithNoAccount(route.path, noAccount.value.pages)
+const isLoginPage = computed(() => isPublicRoute() || onAdminPage(router) || onNoAccountPage())
 const panoChatOpen = computed(() => isPanoChatRoute(route))
 const user = ref(null)
 const isUserMenuOpen = ref(false)
@@ -1482,6 +1485,14 @@ watch(closedAccount, (closed, was) => {
   }
 })
 
+// Somebody found to have no account: nothing the shell asks for is theirs.
+watch(noAccount, (none) => {
+  if (!none) return
+  stopShell()
+  webmcp?.unregister()
+  webmcp = null
+})
+
 const loadWorkspaces = () => workspaceStore.fetchWorkspaces()
 
 /** What the shell keeps loaded for its user, on every page of theirs. */
@@ -1533,6 +1544,9 @@ const loadUser = async ({ beside = false } = {}) => {
     user.value = read
     // A locked server refuses everything that follows.
     if (read?.license?.locked) return stopShell()
+    // Refused everything too, but the add-on's pages, which load their own.
+    noteNoAccount(read?.noAccount)
+    if (read?.noAccount) return stopShell()
     // Before the account is found closed: another is the way out of it.
     readAccountList(read)
     // So is a closed account, all but its settings, its clock among them.
@@ -1575,14 +1589,14 @@ async function offerWebMCPTools() {
   const epoch = personEpoch()
   // Registered, or being registered for this person: a second would replace the
   // first one's handle and leave its tools behind.
-  if (webmcp || offeringFor === epoch || closedAccount.value) return
+  if (webmcp || offeringFor === epoch || closedAccount.value || noAccount.value) return
   offeringFor = epoch
   try {
     // The add-ons' calls and tools too, of those that are on.
     const addOns = addOnsOn(user.value)
     const offered = await connectWebMCP({ api: { ...api, ...addOnApi(addOns) }, router, addOns })
     // Signed out, or closed, while they were registered.
-    if (epoch !== personEpoch() || closedAccount.value) return offered.unregister()
+    if (epoch !== personEpoch() || closedAccount.value || noAccount.value) return offered.unregister()
     webmcp = offered
   } catch (err) {
     // An agent-facing extra must never cost the person their interface.
