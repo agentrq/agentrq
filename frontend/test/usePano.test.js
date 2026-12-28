@@ -1335,6 +1335,13 @@ describe('the chat with the supervisor', () => {
     expect(isPanoChatRoute({ matched: [{ components: { default: {}, chat: {} } }] })).toBe(true);
     expect(isPanoChatRoute({ matched: [{ components: { default: {} } }] })).toBe(false);
     expect(isPanoChatRoute({ matched: [] })).toBe(false);
+    // A page of an add-on that is off says once that there is no such page,
+    // not once more in the chat's column.
+    const chat = { meta: { addOn: 'rooms' }, matched: [{ components: { default: {}, chat: {} } }] };
+    expect(isPanoChatRoute(chat, { addons: [] })).toBe(false);
+    expect(isPanoChatRoute(chat, { addons: ['rooms'] })).toBe(true);
+    // Until the user is read, taken as on.
+    expect(isPanoChatRoute(chat, null)).toBe(true);
     expect(isPanoChatRoute(undefined)).toBe(false);
   });
 

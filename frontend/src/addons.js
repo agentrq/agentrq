@@ -31,10 +31,10 @@
  *   api.js (test/webmcpTools.test.js).
  * - `pages`: top-level route records, such as `/team/new`. Registered for
  *   every add-on the bundle holds: while the add-on is off, a page of it
- *   shows what an unknown path does, nothing. One with `meta.public` renders
- *   signed out, without asking whether the add-on is on, so the page tells an
- *   add-on that is off by its own reads, such as an invitation's preview
- *   answering 404. A page's `meta.addOn` is the add-on's name unless the page
+ *   shows the not-found page, as an unknown path does. One with `meta.public`
+ *   renders signed out, without asking whether the add-on is on, so the page
+ *   tells an add-on that is off by its own reads, such as an invitation's
+ *   preview answering 404. A page's `meta.addOn` is the add-on's name unless the page
  *   names another, as a page an add-on registers for another does (see
  *   `whileOn` in src/addOnRegistry.js).
  * - `shell`: `{ switcher, landing, visited, signedIn, signInPaths }`, its part
@@ -398,8 +398,8 @@ function joinWebMCP(parts) {
 // add-on's own modules read it: an import of this file from one would run
 // before the add-on is. Their shortcuts and page modes too, to the modules
 // that read them, for the same reason: an add-on's own modules import those.
-// A page of an add-on that is off draws nothing, so its keys are never
-// reached; the help sheet shows only those on. The shell parts are read
+// A page of an add-on that is off shows the not-found page, so its keys are
+// never reached; the help sheet shows only those on. The shell parts are read
 // from here instead, once asked for (src/shellParts.js).
 setRegisteredAddOns(registeredAddOns())
 addShortcutGroups(shortcutGroups(registeredAddOns()))

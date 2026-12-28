@@ -703,8 +703,8 @@ const { addToast, notifySuccess, notifyInfo, notifyError, notifyEvent } = useToa
 const isPublicRoute = () => (route.matched.length ? route : router.resolve(router.options.history.location)).meta.public === true
 const onNoAccountPage = () => !!noAccount.value && openWithNoAccount(route.path, noAccount.value.pages)
 const isLoginPage = computed(() => isPublicRoute() || onAdminPage(router) || onNoAccountPage())
-const panoChatOpen = computed(() => isPanoChatRoute(route))
 const user = ref(null)
+const panoChatOpen = computed(() => isPanoChatRoute(route, user.value))
 const isUserMenuOpen = ref(false)
 
 const platformStore = usePlatformStore()
@@ -1522,8 +1522,8 @@ function stopShell() {
 // parts (shellParts.js) of the add-ons that are on and of core's own code.
 const { mode: pageMode, inMode, readOnly: modeReadOnly, link: modeLink, workspaces: modeWorkspaces } = usePageMode()
 const partsOn = computed(() => shellPartsOn((user.value?.addons) || []))
-// The mode's own parts, while its add-on is on: off, its pages draw nothing,
-// as an unknown path, and the shell stays your own.
+// The mode's own parts, while its add-on is on: off, its pages show the
+// not-found page, as an unknown path does, and the shell stays your own.
 const modeParts = computed(() => {
   const mode = pageMode.value
   return mode && (!mode.addOn || (user.value?.addons || []).includes(mode.addOn)) ? (mode.parts || {}) : {}

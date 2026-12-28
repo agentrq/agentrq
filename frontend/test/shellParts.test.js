@@ -119,10 +119,10 @@ describe('the shell part registry', () => {
     expect(page('/rooms/new').meta).toEqual({ addOn: 'rooms' })
     expect((await resolved(page('/rooms/new'))).render).toBeTypeOf('function')
     user.value = { id: 'u1', addons: [] }
-    expect((await resolved(page('/rooms/new'))).name).toBe('AddOnOff')
+    expect((await resolved(page('/rooms/new'))).name).toBe('NotFoundView')
     user.value = null
     expect(page('/join').meta).toEqual({ public: true, addOn: 'rooms' })
-    expect((await resolved(page('/join'))).name).not.toBe('AddOnOff')
+    expect((await resolved(page('/join'))).name).not.toBe('NotFoundView')
   })
 
   it('runs an add-on\'s guards only while it is on, and never on a public page', async () => {

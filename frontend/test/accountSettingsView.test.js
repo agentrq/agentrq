@@ -46,6 +46,7 @@ const { default: AccountSettingsView } = await import('../src/views/AccountSetti
 const { timeFormat } = await import('../src/composables/useTimeFormat')
 const { notifyWebMCPChange } = await import('../src/composables/useWebMCPChanges')
 const { useToasts } = await import('../src/composables/useToasts')
+const { useAccountList } = await import('../src/composables/useAccountList')
 
 const settle = () => new Promise((r) => setTimeout(r, 30))
 let app
@@ -331,12 +332,43 @@ describe('deleting the account', () => {
     expect(useToasts().toasts.value.map((t) => t.message)).toEqual(['Your account is deleted'])
   })
 
+  // Who also works in another's account loses only their own.
+  describe('for who also works on another account', () => {
+    const { read } = useAccountList()
+    const listing = (...others) => read([{ accounts: async () => [{ id: 'u1', name: 'Ada Lovelace' }, ...others] }])
+    const said = () => document.querySelector('[role=dialog]').textContent.replace(/\s+/g, ' ')
+    afterEach(() => read([]))
+
+    it('says only their own is deleted, and that what they did there stays', async () => {
+      await listing({ id: 'a2', name: 'Northwind Robotics' })
+      await open()
+      expect(said()).toContain('Your own workspaces, tasks, messages, files, memories, skills, Pano docs, machines and connections are deleted for good.')
+      expect(said()).toContain('What you wrote or made in Northwind Robotics stays there.')
+      // So the record is not all that stays.
+      expect(said()).not.toContain('Only')
+    })
+
+    it('names each, and no invitation still to be answered', async () => {
+      await listing({ id: 'a2', name: 'Northwind' }, { id: 'a3', name: 'Acme' }, { id: 'invitation-1', name: 'Initech', to: '/invited' })
+      await open()
+      expect(said()).toContain('What you wrote or made in Northwind and Acme stays there.')
+      expect(said()).not.toContain('Initech')
+    })
+
+    it('says nothing of another where there is none', async () => {
+      await listing({ id: 'invitation-1', name: 'Initech', to: '/invited' })
+      await open()
+      expect(said()).toContain('Your workspaces, tasks,')
+      expect(said()).not.toContain('stays there')
+    })
+  })
+
   it('says what goes and what is kept, and waits for the sentence', async () => {
     // Signing out clears the messages on screen.
     const signOut = vi.fn(() => { useToasts().toasts.value = [] })
     const { q } = await open({ signOut })
     expect(document.querySelector('[data-test=delete-account-kept]').textContent.replace(/\s+/g, ' ')).toContain(
-      'Your name, email address and picture are erased too. Only an anonymous record that an account was deleted stays.')
+      'Your name, email address and picture are erased too. An anonymous record that an account was deleted stays.')
     expect(document.querySelector('[role=dialog]').textContent).not.toContain('@deleted')
     expect(confirm().disabled).toBe(true)
     await type('delete all my data')

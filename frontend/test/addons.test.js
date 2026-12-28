@@ -199,8 +199,7 @@ describe('add-on slots', () => {
 
     on.clear()
     const off = await routes[0].component()
-    expect(off.name).toBe('AddOnOff')
-    expect(off.render()).toBe(null)
+    expect(off.name).toBe('NotFoundView')
   })
 
   it('knows which are on from the user', async () => {
