@@ -107,6 +107,12 @@ paths:
                   region:
                     type: string
                     description: The id of the region this deployment is in. Empty when there are no regions.
+                  termsUrl:
+                    type: string
+                    description: The https address of the operator's terms of service, which a page that signs people in says they agree to by going on. Empty when none are named, and the page then says nothing.
+                  privacyUrl:
+                    type: string
+                    description: The https address of the operator's privacy policy, named together with the terms. Empty when none is set.
 
   /sentry:
     get:

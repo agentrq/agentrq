@@ -38,6 +38,8 @@ export const CONFIG_HELP = {
   'app.proxyDomain': { help: 'Another host a reverse proxy reaches the app at.', more: 'Such as example.com. It is accepted like the domain.', empty: 'None' },
   'app.allowedHosts': { help: 'Other hosts the web app is served at, comma separated.', more: 'Such as 192.168.1.5 or agentrq.internal. *.example.com allows every subdomain of example.com. Each is accepted like the domain.', empty: 'None' },
   'app.drainDelay': { help: 'How long an instance keeps serving on shutdown, such as 10s.', more: 'Its readiness check fails meanwhile, so a load balancer stops sending it traffic first. 0s stops at once.', short: true },
+  'app.termsUrl': { url: true, help: 'The https address of your terms of service.', more: 'With it set, the sign-in and sign-up pages say that whoever goes on agrees to them.', empty: 'None' },
+  'app.privacyUrl': { url: true, help: 'The https address of your privacy policy.', more: 'The sign-in and sign-up pages name it together with the terms, so it shows only when those are set too.', empty: 'None' },
 
   regions: { help: 'Separate deployments of the server that a person chooses between when they sign up.', more: 'Each has its own database. With none listed, nobody is asked to choose.' },
   'regions.list': 'Enter the same list on every region\'s server. It must include the region this server is in.',

@@ -355,6 +355,8 @@ docker logs --tail 100 agentrq
 | `AGENTRQ_BASE_PATH` | No | — | Base path prefix when behind a reverse proxy (e.g., `/abc/def`) |
 | `AGENTRQ_PROXY_DOMAIN` | No | — | Public domain name of the reverse proxy (e.g., `example.com`) |
 | `AGENTRQ_APP_ALLOWED_HOSTS` | No | — | Other hosts the web app is served at, comma separated (e.g., `192.168.1.5,*.example.com`) |
+| `AGENTRQ_APP_TERMS_URL` | No | — | The https address of your terms of service. The sign-in and sign-up pages then say that whoever goes on agrees to them |
+| `AGENTRQ_APP_PRIVACY_URL` | No | — | The https address of your privacy policy, named together with the terms |
 | `AGENTRQ_COOKIE_SECURE` | No | — | Force cookie Secure flag for TLS-terminating proxies (`true`/`false`) |
 | `AGENTRQ_MCP_HOST` | No | — | The MCP servers' host in full; `AGENTRQ_BASE_URL`'s host puts the app and MCP on [one host](docs/SETUP_PRODUCTION.md#one-host-for-the-app-and-mcp). Regions are off with it; empty keeps `mcp.<domain>` |
 | `AGENTRQ_REGION` | No | — | This server's [region](docs/SETUP_PRODUCTION.md#regions-optional), such as `us`. Can't change once the region has accounts |

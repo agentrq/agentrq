@@ -112,7 +112,10 @@ type (
 		RootToken        string
 		// RedirectDomains are the hosts besides BaseURL's a sign-in may return to.
 		RedirectDomains []string
-		Router          fiber.Router
+		// TermsURL and PrivacyURL are the operator's, "" for none.
+		TermsURL   string
+		PrivacyURL string
+		Router     fiber.Router
 		// Root is the router outside Router's prefix, for the public file routes.
 		Root      fiber.Router
 		SlackCtrl slackctrl.Controller // optional; nil = Slack disabled
@@ -210,6 +213,8 @@ type (
 		rootLogins       loginAttempts
 		redirectDomains  []string
 		redirectHosts    map[string]struct{}
+		termsURL         string
+		privacyURL       string
 		router           fiber.Router
 		slackCtrl        slackctrl.Controller
 		pushCtrl         pushctrl.Controller
@@ -280,6 +285,8 @@ func New(p Params) (Handler, error) {
 		rootLoginEnabled: access.RootSignInOn(p.RootLoginEnabled, p.AddOnAuthn != nil, p.AddOnSignInOff),
 		rootToken:        ownRootToken(p.RootToken),
 		redirectDomains:  withOwnHosts(p.RedirectDomains, p.Deployment),
+		termsURL:         p.TermsURL,
+		privacyURL:       p.PrivacyURL,
 		router:           p.Router,
 		slackCtrl:        p.SlackCtrl,
 		pushCtrl:         p.PushCtrl,
@@ -1053,6 +1060,9 @@ func (h *handler) authConfig() fiber.Handler {
 			// The regions there are, and this server's own: [] and "" with none.
 			"regions": mapper.FromRegionEntitiesToViews(regions.List, h.deployment.RegionAppURL),
 			"region":  regions.Current,
+			// What going on agrees to; "" where the operator names none.
+			"termsUrl":   h.termsURL,
+			"privacyUrl": h.privacyURL,
 		}
 		// Said to anybody: no number or name of an account goes with it.
 		out["providerSignInUnavailable"] = h.noProviders
