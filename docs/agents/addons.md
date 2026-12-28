@@ -157,8 +157,9 @@ are in agentrq-pro.
   does a `mailto:` of `LicenseEmail` and `LicenseSubject`, which is why the
   email must be a bare address and the subject one line.
 - **`LicensedBy` is asked at every read of the config, never kept**, as a saved
-  license counts at once. While it says yes the page hides `LicenseField`, still
-  sends it, and shows it once a refused save may be about it.
+  license counts at once. While it says yes and no key is saved there, the page
+  hides `LicenseField`, still sends it, and shows it once a refused save may be
+  about it. A saved key is shown, to be changed or removed.
 - **A `textLinks` link is a relative path marked `data-app-link`, which
   `App.vue` hands to the router.** An absolute URL breaks the desktop app,
   and any other relative link is drawn as dead text on purpose.
