@@ -446,6 +446,10 @@ A fork's folder is `~/.agentrq/forks/<id>` (or `<serve --forks-dir>/<id>`), a wo
 
 Signing an agent in from another device runs the agent's own login on the machine (`--login <method>` through the gateway) as an `acp-login` session, and the dialog lifts the link and code out of its terminal and writes the code back. It is no agent: the repository queries, telemetry and add-on events (its stop included), machine counts and toasts all leave `kind = acp-login` out, and the daemon skips the session cap and the restart handover for it: a restart stops a login and reports its end, since a handed-over session's end is never reported and the new process does not start a login again. Its end comes as its session's state on the account stream, which carries `kind` so pages can tell — hide that event and the dialog never learns the login finished. Input typed while its terminal reconnects is lost, so the dialog keeps a code `sendInput` could not send. Only a daemon whose hello lists `agentSignIn` is asked, and a key is kept on the machine, never in the database.
 
+## Somebody leaving renews only the machines connected right then
+
+A machine's token is readable by its agents, so a leaver may have a copy, which connects just as the machine does. Those connected at the raise are sent a new one, bound to the address they had then; every other is held (nothing sent, no launch) until the account's own person confirms it. Never renew one at its next connect: a copy that connects first would get it. **Still open:** a copy connected at that moment while the real machine is off is renewed, which is why the removal can name machines to ask (`MemberRemoved`'s `ask`), and a machine a leaver enrolled from a copy stays enrolled.
+
 ## The terminal must never size itself
 
 The fit addon reads the host element's box and sets the terminal's rows to
