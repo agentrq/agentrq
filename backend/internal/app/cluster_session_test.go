@@ -32,7 +32,8 @@ func TestSessionHome(t *testing.T) {
 	session := monoflake.ID(500).String()
 	ticket, _ := tokens.CreateTerminalTicket(person, account, "500")
 	mine, _ := tokens.CreateTerminalTicket(person, person, "500")
-	served := clusteraccount.New(noRecord{}, func(net.IP) bool { return true }, func() bool { return false })(
+	never := func() bool { return false }
+	served := clusteraccount.New(noRecord{}, func(net.IP) bool { return true }, never, never)(
 		sessionHome(tokens, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })))
 	for name, tc := range map[string]struct {
 		path, token string

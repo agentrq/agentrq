@@ -113,7 +113,7 @@ func TestSigningInWithNoDatabaseIsAnOutage(t *testing.T) {
 	_, h, own, _ := parentDomainApp(t)
 	h.authn = auth.NewAddOnAuthenticator(h.tokenSvc, 0, func(context.Context, string) (auth.Identity, error) {
 		return auth.Identity{}, fmt.Errorf("add-on: %w", driver.ErrBadConn)
-	})
+	}, nil)
 	deciding := &handler{authz: authz.New(&addon.Authz{Check: func(context.Context, addon.AuthzRequest) (bool, error) {
 		return false, fmt.Errorf("add-on: %w", driver.ErrBadConn)
 	}}, 0)}
