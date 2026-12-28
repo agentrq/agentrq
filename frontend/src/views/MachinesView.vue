@@ -120,8 +120,8 @@ onWebMCPChange(() => load({ quiet: true }))
         <!-- Before the commands, because enrolling is a grant rather than a
              setup step, and this is the last moment it is easy to stop. -->
         <p class="text-[11px] text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 rounded-lg px-3 py-2">
-          Enrolling lets anyone who can sign in to this AgentRQ account run commands on that
-          machine, as the user who starts the daemon.
+          Everyone who works in this AgentRQ account can use this machine: they can start agents,
+          open terminals and run commands on it, as the user who starts the daemon.
           <a :href="DAEMON_DOCS_URL" target="_blank" rel="noopener noreferrer" class="underline"
             >What this means</a
           >.

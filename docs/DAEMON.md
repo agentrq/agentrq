@@ -22,6 +22,9 @@ can write, reach every network your machine can reach, and use every credential
 sitting in your home directory — because it *is* you, as far as the operating
 system is concerned.
 
+If an add-on lets several people work in one account, every one of them can use
+its machines: start agents, open terminals and run commands there.
+
 So:
 
 - Enrol machines you would be comfortable giving that account a shell on.
@@ -301,9 +304,10 @@ one is refused.
 It will not run a shell. A launch asks for a *kind* — one of those two names —
 and an agent by its id, and the daemon decides what that means from its own
 configuration. The one exception is a custom ACP agent (below): adding one from
-the machine page sends the daemon the program it is to start, so anyone who can
-sign in to the account can add one, exactly as they can already type into an
-agent's terminal. The daemon refuses a program not given by its full path, one
+the machine page sends the daemon the program it is to start, so whoever signs
+in to the account can add one, exactly as they can already type into an agent's
+terminal. Somebody an add-on lets work on another's account can remove one, but
+not add one, set the acp-gateway program, or sign an agent in there. The daemon refuses a program not given by its full path, one
 that is not on the machine, and any shell or `cmd.exe` metacharacter, and logs
 every change.
 

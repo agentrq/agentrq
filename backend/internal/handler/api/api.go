@@ -947,6 +947,12 @@ func refuseOtherAccount(c fiber.Ctx) error {
 	return refuseAccount(c, fiber.StatusForbidden, auth.ErrOwnAccountOnly)
 }
 
+// refuseNotHolder answers a request to have another's account, or a machine of
+// it, keep a program or a sign-in, which would work after its maker has left.
+func refuseNotHolder(c fiber.Ctx) error {
+	return refuseAccount(c, fiber.StatusForbidden, auth.ErrAccountHolderOnly)
+}
+
 // pageMayAsk keeps a page loaded for one account out of another's: a session on
 // another account answers only a request that names it, and no session answers
 // one that names another. /auth/user says which account the session is on, and
