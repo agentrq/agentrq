@@ -1198,6 +1198,8 @@ type (
 		CronSchedule     string    `json:"cronSchedule,omitempty"`
 		AllowAllCommands bool      `json:"allowAllCommands"`
 		EmitEventID      string    `json:"emitEventId,omitempty"`
+		// Status is "paused" while it waits for an admin, as on a task.
+		Status string `json:"status,omitempty"`
 	}
 
 	CreateEventTriggerRequest struct {
@@ -1387,6 +1389,8 @@ type (
 		Body             string    `json:"body"`
 		Assignee         string    `json:"assignee"`
 		AllowAllCommands bool      `json:"allowAllCommands"`
+		// Status is "paused" while it waits for an admin, as on a task.
+		Status string `json:"status,omitempty"`
 	}
 
 	CreateWorkflowStepRequest struct {

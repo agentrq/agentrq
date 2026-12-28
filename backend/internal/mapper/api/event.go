@@ -234,6 +234,7 @@ func fromEntityEventTriggerToView(t entity.EventTrigger) view.EventTrigger {
 		Assignee:         t.Assignee,
 		CronSchedule:     t.CronSchedule,
 		AllowAllCommands: t.AllowAllCommands,
+		Status:           t.Status,
 	}
 	if t.EmitEventID != 0 {
 		v.EmitEventID = monoflake.ID(t.EmitEventID).String()

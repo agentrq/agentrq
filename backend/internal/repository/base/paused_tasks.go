@@ -77,7 +77,8 @@ func PauseTasksOf(tx *gorm.DB, accountID, personID int64, at time.Time) ([]model
 			paused = append(paused, t)
 		}
 	}
-	return paused, nil
+	automations, err := pauseAutomationsOf(tx, accountID, personID, at)
+	return paused + automations, err
 }
 
 // people are whose work something is: who made it and who changed it last; 0
@@ -318,7 +319,11 @@ func CountTasksToPause(tx *gorm.DB, accountID, personID int64) (int64, error) {
 	var n int64
 	err := theirWork(tx, accountID, personID).
 		Where(tx.Where("status = ?", "cron").Or("status = ? AND assignee = ?", "notstarted", "agent")).Count(&n).Error
-	return n, err
+	if err != nil {
+		return 0, err
+	}
+	automations, err := countAutomationsToPause(tx, accountID, personID)
+	return n + automations, err
 }
 
 // StartPausedTasks starts the account's paused tasks ids again, as personID's
@@ -375,7 +380,11 @@ func pauseEverywhere(tx *gorm.DB, personID int64, at time.Time) error {
 		Order("user_id").Pluck("user_id", &accounts).Error; err != nil {
 		return err
 	}
-	for _, id := range accounts {
+	automated, err := accountsAutomatedBy(tx, personID)
+	if err != nil {
+		return err
+	}
+	for _, id := range slices.Compact(slices.Sorted(slices.Values(append(accounts, automated...)))) {
 		if _, err := PauseTasksOf(tx, id, personID, at); err != nil {
 			return err
 		}

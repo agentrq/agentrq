@@ -28,7 +28,7 @@ const (
 func pauseDB(t *testing.T, fn func(t *testing.T, db *gorm.DB, r Repository)) {
 	t.Helper()
 	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
-		if err := db.AutoMigrate(&model.Task{}, &model.Message{}, &model.ToolCall{}, &model.TaskStateTransition{}, &model.TaskLatency{}, &model.AccountLeaver{}, &model.AccountDeletion{}, &model.Workspace{}); err != nil {
+		if err := db.AutoMigrate(&model.Task{}, &model.Message{}, &model.ToolCall{}, &model.TaskStateTransition{}, &model.TaskLatency{}, &model.AccountLeaver{}, &model.AccountDeletion{}, &model.EventTrigger{}, &model.WorkflowStep{}, &model.Workspace{}); err != nil {
 			t.Fatal(err)
 		}
 		fn(t, db, r)
@@ -830,10 +830,14 @@ func TestATriggerAndAStepNameTheirPeople(t *testing.T) {
 		mustCreate(t, db, &model.AccountLeaver{UserID: pauseAccount, MemberUserID: pauseLeaver, LeftAt: dbT0})
 		// Whoever is still there and saves one that somebody gone made takes it
 		// over, or its tasks would be paused for good.
-		trigger, err = r.UpdateEventTrigger(theirs, 1, pauseAccount, model.EventTrigger{Title: "w"}, "Title")
-		check("a trigger changed for somebody gone", trigger.MadeForUserID, trigger.ChangedForUserID, pauseLeaver, pauseLeaver, err)
 		trigger, err = r.UpdateEventTrigger(others, 1, pauseAccount, model.EventTrigger{Title: "x"}, "Title")
 		check("a trigger taken over", trigger.MadeForUserID, trigger.ChangedForUserID, pauseStays, pauseStays, err)
+		// A request of the one gone, still under way, pauses it.
+		trigger, err = r.UpdateEventTrigger(theirs, 1, pauseAccount, model.EventTrigger{Title: "w"}, "Title")
+		check("a trigger changed for somebody gone", trigger.MadeForUserID, trigger.ChangedForUserID, pauseStays, pauseLeaver, err)
+		if trigger.Status != pausedStatus {
+			t.Errorf("a trigger changed for somebody gone runs")
+		}
 		step, err = r.UpdateWorkflowStep(others, model.WorkflowStep{ID: 5, WorkflowID: 3, UserID: pauseAccount, Title: "s3"}, title)
 		check("a step taken over", step.MadeForUserID, step.ChangedForUserID, pauseStays, pauseStays, err)
 		if err := db.Model(&model.WorkflowStep{}).Where("id IN ?", []int64{5, 6}).Update("made_for_user_id", pauseLeaver).Error; err != nil {

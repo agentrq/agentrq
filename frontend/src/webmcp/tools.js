@@ -814,6 +814,28 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
       run: ({ taskIds, all } = {}) => api.startPausedTasks({ taskIds, all }),
     }),
     tool({
+      name: 'fetchPausedWork',
+      description:
+        'The event triggers and workflow steps paused since somebody left this account, what an agent made that ' +
+        'nobody is known for, and, once somebody has left, the hook addresses and Slack channels they may know or ' +
+        'reach. For admins only.',
+      readOnly: true,
+      run: () => api.fetchPausedWork(),
+    }),
+    tool({
+      name: 'startPausedWork',
+      description:
+        'Start paused event triggers and workflow steps again: those of triggerIds and stepIds, or all. They ' +
+        'belong to the signed-in person from then on. For admins of the account only.',
+      properties: {
+        triggerIds: { type: 'array', items: { type: 'string' }, description: 'The triggers to start. Omit with all.' },
+        stepIds: { type: 'array', items: { type: 'string' }, description: 'The workflow steps to start. Omit with all.' },
+        all: { type: 'boolean', description: 'Start every paused trigger and step.' },
+      },
+      screen: before(() => '/tasks/paused'),
+      run: ({ triggerIds, stepIds, all } = {}) => api.startPausedWork({ triggerIds, stepIds, all }),
+    }),
+    tool({
       name: 'getTask',
       description:
         'One task in full, including its conversation. It carries only its latest tool calls; ' +

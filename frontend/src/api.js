@@ -1293,6 +1293,29 @@ export async function startPausedTasks({ taskIds, all } = {}) {
   return res.json();
 }
 
+// The paused event triggers and workflow steps, what an agent made that nobody
+// is known for, and, once somebody has left, the hook addresses and Slack
+// channels: { paused, agentMade, hooks, slackChannels }. A server without the
+// route has none of them.
+export async function fetchPausedWork() {
+  const res = await apiFetch(`${API_BASE_URL}/account/paused-work`);
+  if (res.status === 404) return { paused: [], agentMade: [], hooks: [], slackChannels: [] };
+  if (!res.ok) throw await refusal(res, 'Failed to load the paused work');
+  return res.json();
+}
+
+// Starts paused triggers and steps again, as the signed-in person's from then
+// on: the ids given, or all of them. Answers { started }, the ids that were.
+export async function startPausedWork({ triggerIds, stepIds, all } = {}) {
+  const res = await apiFetch(`${API_BASE_URL}/account/paused-work/start`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(all ? { all: true } : { triggerIds, stepIds }),
+  });
+  if (!res.ok) throw await refusal(res, 'Failed to start the paused work');
+  return res.json();
+}
+
 // Deletes the account with everything it owns, for good. `confirmation` is what
 // the person typed, which the server checks too. Every session of the account
 // stops working, this one included.

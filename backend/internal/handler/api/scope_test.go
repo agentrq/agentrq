@@ -48,6 +48,8 @@ var routeScopes = map[string]string{
 	"GET /account/presets":             "account_preset:list",
 	"GET /account/paused-tasks":        "paused_task:list",
 	"POST /account/paused-tasks/start": "paused_task:start",
+	"GET /account/paused-work":         "paused_work:list",
+	"POST /account/paused-work/start":  "paused_work:start",
 	"POST /account/presets":            "account_preset:create",
 	"PUT /account/presets/:name":       "account_preset:update",
 	"DELETE /account/presets/:name":    "account_preset:delete",
@@ -234,6 +236,7 @@ var routeScopes = map[string]string{
 var namedInRequest = map[string]string{
 	"PUT /account/settings":            "",
 	"POST /account/paused-tasks/start": "",
+	"POST /account/paused-work/start":  "",
 	"POST /account/presets":            "",
 	"PUT /account/presets/:name":       "",
 	"DELETE /account/presets/:name":    "",

@@ -157,6 +157,13 @@ describe('the Triggers list', () => {
     expect(q(lost, 'trigger-who').querySelector('[role="img"]').title).toBe('It makes a card')
   })
 
+  it('says a trigger waits since its person left', () => {
+    const [group] = triggerGroups([trigger({ status: 'paused' })], { ...ctx, eventsById: ctx.eventsById })
+    expect(group.rows[0]).toMatchObject({ paused: true, pausedSinceLeft: true })
+    const el = mount({ groups: [group] })
+    expect(q(el, 'trigger-paused').title).toContain('Paused since its person left the account')
+  })
+
   it('names what a trigger fires as … until the events are read', () => {
     const el = mount({ groups: triggerGroups([trigger({ emitEventId: 'ev2' })], { ...ctx, eventsById: null }) })
     expect(q(el, 'trigger-fires').textContent).toBe('…')
