@@ -212,6 +212,8 @@ are in agentrq-pro.
   from its own loop, which a slow add-on would stall. Only
   `addon.ErrNotSignedIn` ends it or a session; the add-on failing is
   `auth.ErrUnavailable`, a 503, since the web app takes a 401 for signed out.
+  `access.KeptOut` answers a person not found so too, for a server that did not
+  hear of the deletion; another read error ends nothing.
 - **`Host.SignIn.Account` and `Start` refuse root's address**: a session with
   it is root's, whoever's id it carries.
 - **Core's own tests name no add-on**: what an add-on gives is a stand-in's
@@ -262,13 +264,14 @@ are in agentrq-pro.
   door outside REST checks `Identity.ShowsAccount`.
 - **Nothing that keeps working after the person has left is made on another
   account** (`onAnotherAccount`): no credential of the account alone (consent,
-  workspace token, enrolment code, browser ticket, hook URL), and no way out of
+  workspace token, enrolment code, browser ticket, hook URL), no program a
+  machine keeps (clearing or removing one is allowed), and no way out of
   it that they choose (Slack, GitHub, GitLab, Git sync). A new one refuses too,
   until it names the person. **An add-on's route that keeps either** (a webhook,
   a share link) refuses where `Host.PersonID` differs from `Host.AccountID`.
 - **What the refusals do not cover**: whoever can open a terminal on the
-  account's machine, or save an agent program there, can keep something, and a
-  launched agent's token is on that machine for up to a year.
+  account's machine can keep something, and a launched agent's token is on that
+  machine for up to a year.
 - **A renewal keeps the account** the device cookie names, and asks again; it
   never turns to the person's own by itself.
 - **Upgrade every instance before anything issues such a session**: an older one

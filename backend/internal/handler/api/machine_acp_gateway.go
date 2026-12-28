@@ -77,6 +77,11 @@ func (h *handler) setMachineAcpGateway() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
+		// The machine keeps the program, and runs it after they leave.
+		// Clearing it keeps nothing.
+		if payload.Program != "" && onAnotherAccount(c) {
+			return refuseOtherAccount(c)
+		}
 		switch h.acpGatewayUnavailable(machineID) {
 		case _customAgentsOffline:
 			return refuse(http.StatusConflict, "that machine is not connected")

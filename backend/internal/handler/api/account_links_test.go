@@ -10,9 +10,12 @@ import (
 	"testing"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/mustafaturan/monoflake"
 
+	machinectrl "github.com/agentrq/agentrq/backend/internal/controller/machine"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/signedin"
+	"github.com/agentrq/agentrq/daemon/wire"
 )
 
 // A file read is let through without a name, never with another account's.
@@ -58,5 +61,36 @@ func TestNoGitConnectLinkOnAnotherAccount(t *testing.T) {
 		if got := string(body[:n]) == `{"url":"u"}`; got != tc.want {
 			t.Errorf("on %s: %s", tc.account, body[:n])
 		}
+	}
+}
+
+// A machine is given no program to keep from another's account: it is not asked.
+// A setting can still be cleared there, which keeps nothing.
+func TestNoProgramIsSavedOnAnotherAccount(t *testing.T) {
+	reg := machinectrl.NewRegistry("pod-a")
+	conn := &answeringConn{reg: reg, replyOp: wire.OpAcpGateway, body: wire.AcpGateway{}}
+	reg.Add(11, conn)
+	reg.SetCapabilities(11, conn, []string{wire.CapabilityAcpGateway, wire.CapabilityCustomAgents})
+	h := &handler{crud: &customAgentsCrud{}, machineRegistry: reg, acpLookups: machinectrl.NewLookupCache(machinectrl.LookupCacheTTL)}
+	app := fiber.New()
+	app.Use(func(c fiber.Ctx) error { signedin.Set(c, "p", "a"); return c.Next() })
+	h.router = app
+	h.registerMachineAcpGatewayRoutes()
+	h.registerMachineCustomAgentRoutes()
+
+	for path, body := range map[string]string{
+		acpGatewayOf11: `{"program":"/x"}`,
+		"/machines/" + monoflake.ID(11).String() + "/custom-agents/mine": `{"name":"n","command":["x"]}`,
+	} {
+		status, answer := callCustomAgents(t, app, http.MethodPut, path, body)
+		if status != http.StatusForbidden || answer != `{"error":"`+auth.ErrOwnAccountOnly.Error()+`"}` {
+			t.Errorf("PUT %s = %d %s, want it refused", path, status, answer)
+		}
+		if conn.got.Op != "" {
+			t.Errorf("PUT %s asked the machine %q", path, conn.got.Op)
+		}
+	}
+	if status, answer := callCustomAgents(t, app, http.MethodPut, acpGatewayOf11, `{"program":""}`); status != http.StatusOK || conn.got.Op != wire.OpSetAcpGateway {
+		t.Errorf("clearing = %d %s, asked %q", status, answer, conn.got.Op)
 	}
 }

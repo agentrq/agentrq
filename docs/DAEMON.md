@@ -16,6 +16,9 @@ from, and how to turn it off.
 > account run commands on it as the user who started the daemon. Compromise of
 > the account is compromise of every enrolled machine.**
 
+If an add-on lets several people work in one account, every one of them can use
+its machines: start agents, open terminals and run commands there.
+
 That is the whole trust model in one sentence, and it is not a caveat. An agent
 started on your machine can read every file you can read, write every file you
 can write, reach every network your machine can reach, and use every credential

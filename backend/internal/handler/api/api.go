@@ -839,8 +839,8 @@ func refuseAccount(c fiber.Ctx, status int, err error) error {
 	return c.Status(status).JSON(fiber.Map{"error": err.Error()})
 }
 
-// refuseOtherAccount answers a request for a credential made while working on
-// another account.
+// refuseOtherAccount answers a request for something that keeps working after
+// its maker has left the account.
 func refuseOtherAccount(c fiber.Ctx) error {
 	return refuseAccount(c, fiber.StatusForbidden, auth.ErrOwnAccountOnly)
 }
