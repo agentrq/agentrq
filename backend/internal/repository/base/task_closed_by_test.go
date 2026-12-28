@@ -106,6 +106,14 @@ func TestAPersonsCloseDropsWhatWaited(t *testing.T) {
 			if !slices.Equal(got, tc.want) {
 				t.Errorf("%s: waiting %v, want %v", tc.name, got, tc.want)
 			}
+			// What no longer waits is kept, marked, for the person to send.
+			var earlier model.Message
+			if err := db.Take(&earlier, "id = ?", base+2).Error; err != nil {
+				t.Fatal(err)
+			}
+			if dropped := !slices.Contains(tc.want, 2); earlier.NotDelivered != dropped {
+				t.Errorf("%s: not delivered %v, want %v", tc.name, earlier.NotDelivered, dropped)
+			}
 		}
 	})
 }

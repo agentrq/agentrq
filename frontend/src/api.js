@@ -913,15 +913,26 @@ export async function setAgentEffort(workspaceId, effort, agent) {
   return res.json();
 }
 
-export async function stopTask(workspaceId, taskId) {
-  const res = await apiFetch(`${API_BASE_URL}/workspaces/${workspaceId}/tasks/${taskId}/stop`, {
-    method: 'POST'
-  });
+export async function stopTask(workspaceId, taskId, { keepWaiting } = {}) {
+  // Send Now has a route of its own: an older server must not read it as a Stop.
+  const res = await apiFetch(`${API_BASE_URL}/workspaces/${workspaceId}/tasks/${taskId}/${keepWaiting ? 'end-turn' : 'stop'}`, { method: 'POST' });
   if (!res.ok) {
     // The server says why when it refuses — most usefully that whatever is
     // connected has no stop — and that reason is worth more than "failed".
     const body = await res.json().catch(() => null);
-    throw new Error(body?.error?.message || body?.error || 'Failed to stop the task');
+    throw Object.assign(new Error(body?.error?.message || body?.error || 'Failed to stop the task'), { status: res.status });
+  }
+  return res.json();
+}
+
+// Sends the agent a message a Stop left undelivered.
+export async function sendHeldMessage(workspaceId, taskId, messageId) {
+  const res = await apiFetch(`${API_BASE_URL}/workspaces/${workspaceId}/tasks/${taskId}/messages/${messageId}/send`, {
+    method: 'POST'
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    throw new Error(body?.error?.message || body?.error || 'Failed to send the message');
   }
   return res.json();
 }

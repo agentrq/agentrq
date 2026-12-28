@@ -532,7 +532,8 @@ func (ps *WorkspaceServer) WrittenSince(ctx context.Context, taskID int64, after
 	var written []agentlink.Message
 	for _, m := range oldestFirst(t) {
 		// A turn's start is its message's time as a queue keeps it.
-		if m.Sender == "agent" || !m.CreatedAt.Truncate(time.Microsecond).After(after) || m.CreatedAt.After(until) {
+		// One a Stop held is the person's to send.
+		if m.Sender == "agent" || m.NotDelivered || !m.CreatedAt.Truncate(time.Microsecond).After(after) || m.CreatedAt.After(until) {
 			continue
 		}
 		text := m.Text

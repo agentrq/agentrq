@@ -2,7 +2,7 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-import { getCurrentScope, onScopeDispose, reactive, ref, watch } from 'vue';
+import { getCurrentScope, onScopeDispose, reactive, ref, watch, effectScope } from 'vue';
 import { randomHex } from '../utils/hooks';
 import { lastShown, personEpoch, stillTheirs } from '../utils/personState';
 
@@ -38,6 +38,8 @@ import { lastShown, personEpoch, stillTheirs } from '../utils/personState';
  *   try (`arrived`).
  * - **They arrive as written.** One sent at once goes behind any still unsent,
  *   or "no, don't" reaches the agent before what it takes back.
+ * - **A Stop holds what is here.** The turn it ends would otherwise send the
+ *   first at once; each waits for its own Send Now.
  */
 
 const KEY_PREFIX = 'agentrq:queued';
@@ -59,6 +61,13 @@ globalThis.addEventListener?.('pagehide', () => sending.forEach((giveUp) => give
 // 10 kB. Past it, that tab crashed: one closed says so. Not renewed on a timer:
 // a hidden tab's are held back, and each write could undo another tab's.
 const overdueAt = (item) => Date.now() + 35000 + new Blob([JSON.stringify(item)]).size / 10;
+
+// A tab open since an earlier release knows no `held`, so a held message is
+// also marked as refused, which it passes over.
+
+// Not sent by itself: the server refused it, or a Stop holds it back.
+const HELD = { held: true, refused: true };
+const stuck = (m) => m.refused || m.held;
 
 // No longer on its way, and queued like any other.
 const LANDED = { direct: undefined, overdueAt: undefined };
@@ -284,7 +293,7 @@ export function useQueuedMessages({ target, storage = globalThis.localStorage, o
     update(loadedKey, (items) => items.flatMap((m) => {
       if (m.id !== id || m.text === text) return [m];
       if (!text.trim() && m.atts.length === 0) return [];
-      return [{ id, key: randomHex(), text, atts: m.atts }];
+      return [{ id, key: randomHex(), text, atts: m.atts, ...(m.held && HELD) }];
     }));
   }
 
@@ -304,8 +313,29 @@ export function useQueuedMessages({ target, storage = globalThis.localStorage, o
   function promote(id) {
     update(loadedKey, (items) => {
       const chosen = items.find((m) => m.id === id);
-      return chosen ? [{ ...chosen, refused: undefined }, ...items.filter((m) => m.id !== id)] : items;
+      return chosen ? [{ ...chosen, refused: undefined, held: undefined }, ...items.filter((m) => m.id !== id)] : items;
     });
+  }
+
+  /**
+   * Hold back every message not on its way, as Stop does.
+   *
+   * @returns {() => void} lets go of those it held, for a Stop that failed
+   */
+  function hold() {
+    const key = loadedKey;
+    const token = randomHex();
+    const mine = new Map(); // key → what was refused before
+    update(key, (items) => items.map((m) => {
+      if (underWay(m)) return m;
+      // Held by two Stops, it is let go by neither: the other may have worked.
+      if (m.held) return { ...m, held: true };
+      mine.set(m.key, m.refused);
+      return { ...m, refused: true, held: token };
+    }));
+    return () => update(key, (items) => items.map((m) => (
+      m.held === token ? { ...m, held: undefined, refused: mine.get(m.key) } : m
+    )));
   }
 
   /**
@@ -313,14 +343,15 @@ export function useQueuedMessages({ target, storage = globalThis.localStorage, o
    *
    * One, not all of them: each starts a turn of its own, so the next goes when
    * that turn ends. Everything still queued therefore stays editable until its
-   * own moment comes. None while one is on its way. One the server refused is
-   * passed over until it is edited or promoted, or it would hold up the rest.
+   * own moment comes. None while one is on its way. One the server refused, or
+   * a Stop holds, is passed over until it is promoted (a refused one, or
+   * edited), or it would hold up the rest.
    *
    * @returns {{item: object, target: object} | null}
    */
   function next() {
     const items = queued.value;
-    const item = items.find((m) => !m.refused);
+    const item = items.find((m) => !stuck(m));
     if (!item || items.some((m) => underWay(m))) return null;
     return { item, target: loadedTarget };
   }
@@ -339,7 +370,7 @@ export function useQueuedMessages({ target, storage = globalThis.localStorage, o
     const items = read(key);
     if (!has(key, item)) return undefined;
     if (items.some((m) => underWay(m))) return null;
-    return items.find((m) => !m.refused);
+    return items.find((m) => !stuck(m));
   }
 
   /** Drop what the thread shows has arrived. */
@@ -387,15 +418,16 @@ export function useQueuedMessages({ target, storage = globalThis.localStorage, o
         // where it cannot be changed. That turn's end sends it.
         if (!idle(task)) return { task };
       }
-      // Never as whoever is signed in by now. Or another tab has sent it, or it
-      // was deleted there.
-      if (left() || !has(key, item)) return {};
+      // Never as whoever is signed in by now. Or another tab has sent it, deleted
+      // it or held it, maybe before its event reached this one.
+      const kept = read(key).find((m) => m.key === item.key);
+      if (left() || !kept || stuck(kept)) return {};
       // Kept before it goes: the tab may be closed before the answer.
       update(key, patch(item.key, { tried: true, overdueAt: overdueAt(item), alike: thread && alike(item, thread) }));
       const { task } = await post(to, item);
       update(key, without(item.key));
       // One sent since, held behind this, is still to go.
-      return left() ? {} : { task, next: !!read(key).find((m) => !m.refused)?.direct };
+      return left() ? {} : { task, next: !!read(key).find((m) => !stuck(m))?.direct };
     } catch (error) {
       // The thread has shown it since: only its answer was lost.
       if (!has(key, item)) return {};
@@ -407,5 +439,23 @@ export function useQueuedMessages({ target, storage = globalThis.localStorage, o
     }
   }
 
-  return { queued, underWay, enqueue, edit, remove, promote, next, put, settle, send };
+  return { queued, underWay, enqueue, edit, remove, promote, hold, next, put, settle, send };
+}
+
+/** Whether a failed Stop says nothing was stopped: with the answer lost, or a
+ *  server error, the turn may well have been. */
+export const stopRefused = (err) => err.status >= 400 && err.status < 500 && err.status !== 408;
+
+/** Stops a task with what this browser has queued for it held, as the task
+ *  page's own button does, for a Stop asked from outside the page. */
+export async function stopHoldingQueued(to, stop) {
+  const scope = effectScope();
+  const release = scope.run(() => useQueuedMessages({ target: () => to }).hold());
+  scope.stop();
+  try {
+    return await stop();
+  } catch (err) {
+    if (stopRefused(err)) release();
+    throw err;
+  }
 }

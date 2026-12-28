@@ -49,7 +49,15 @@ again before it went ongoing, the agent ran it twice.
 **Send Now on a queued message never posts it mid-turn.** It moves the message
 to the head and stops the turn, and the turn's end sends it. Posted at once, the
 engine chains it behind the cancelled turn, and that turn's end then sends the
-next queued message into it.
+next queued message into it. It asks `/end-turn`, so what already waits on the
+server runs first: a flag on `/stop` is read as a Stop by an older server.
+
+**Stop holds the queue before it asks the server** (`hold`), or the turn's end
+it causes sends the head at once. A held message goes only by its own Send Now.
+It is released only on a refusal (4xx): with the answer lost, the turn may well
+have been stopped. It is marked `refused` too, for a tab of an earlier release.
+Held by two Stops, a message is let go by neither, and the site tool's Stop
+holds through the same `stopHoldingQueued`.
 
 The classic gateway sends the footer only when the agent reported usage, and
 ends an early stop with a note instead, so its notes end a turn too

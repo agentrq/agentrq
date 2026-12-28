@@ -455,7 +455,7 @@ type droppedWaiting struct {
 	drops int
 }
 
-func (d *droppedWaiting) Drop(context.Context, int64) error { d.drops++; return nil }
+func (d *droppedWaiting) Hold(context.Context, int64) error { d.drops++; return nil }
 
 // A refusal an archive made waits for a client that lost its stream.
 func TestAnArchivesRefusalOutlastsADroppedStream(t *testing.T) {

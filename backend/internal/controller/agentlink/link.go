@@ -24,6 +24,9 @@ type Link interface {
 	// CancelTask stops the task's turn, reporting whether the link had one
 	// running or waiting.
 	CancelTask(ctx context.Context, taskID int64) bool
+	// CancelTurn stops the task's running turn alone, reporting whether
+	// there was one: what is queued behind it goes next, in its order.
+	CancelTurn(ctx context.Context, taskID int64) bool
 	// ReleaseTask forgets the session the link holds for the task, which
 	// went to another agent: handed back, it starts afresh.
 	ReleaseTask(ctx context.Context, taskID int64)

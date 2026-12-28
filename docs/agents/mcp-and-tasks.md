@@ -125,6 +125,14 @@ Free that lock by a `defer`. A request a panic cuts short waits on its card;
 with none shown it is denied, and the task and the agent are told the server
 denied it, never a person (`askCut`).
 
+**Nothing that waits is dropped.** A Stop marks it `not_delivered`: it stays in
+the thread, is handed over by nothing, and goes when somebody sends it. Send Now
+stops the running turn alone (`EndTurn`), so what waits goes next; cancelling
+the task's queued deliveries there lost messages the task then ended without.
+Sending a held one only makes it wait again: the hand-over gives it, reading
+each again before it goes, so a Stop holds a copy already read. Pushed by the request too, it outran a later Stop, or went twice. No
+prompt holds a held one, a follow-up included.
+
 **A completed or rejected task is not approved or rejected again.** The
 repository refuses that under the row lock (`DecideTask`, so approve through
 `RespondToTask`, never a status write) and closes the waiting permission cards
@@ -141,7 +149,7 @@ agent on another server stops only at its next request. After its **own**
 completion requests are still asked: agents go on working. A close on another
 server finds nothing to close there: a rule, allow-all, a card and a question
 each read `takenBy` again after they write, and an answer once more, and
-allow nothing if it fails. What the close drops or refuses is settled in the
+allow nothing if it fails. What the close holds back (not delivered, as at Stop) or refuses is settled in the
 write itself (an agent's status write, the waiting messages), and only a tool
 offered here, never a native agent's, is still asked for.
 

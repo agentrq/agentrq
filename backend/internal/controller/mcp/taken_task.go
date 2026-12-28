@@ -66,9 +66,9 @@ func (ps *WorkspaceServer) EndTakenTurn(ctx context.Context, taskID int64) {
 	for _, call := range ps.outstandingCalls(taskID) {
 		ps.settleClosed(ctx, call)
 	}
-	// Not StopTask: the close dropped what waited for this turn, as it was
-	// written, and what waits now was written since.
-	ps.cancelTurn(ctx, taskID, turn)
+	// Not StopTask: the close marked what waited for this turn not delivered,
+	// as it was written, and what waits now was written since.
+	ps.cancel(ctx, taskID, true, turn)
 }
 
 // seenTurn is the task's marked turn, the zero one, which ends none, for none.
@@ -101,8 +101,8 @@ func (ps *WorkspaceServer) stopArchived(ctx context.Context, taskID int64) {
 	if ps.unarchived(ctx) {
 		return
 	}
-	if ps.cancelTurn(ctx, taskID, turn).Acted() {
-		ps.dropWaiting(ctx, taskID)
+	if ps.cancel(ctx, taskID, true, turn).Acted() {
+		ps.holdWaiting(ctx, taskID)
 	}
 }
 

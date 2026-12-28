@@ -1053,13 +1053,20 @@ type StopOutcome struct {
 // Acted reports whether the stop request changed anything at all.
 func (o StopOutcome) Acted() bool { return o.Stopped || o.ApprovalsDenied > 0 }
 
-// StopTask is the person's Stop: what they sent before it starts nothing after.
+// StopTask is the person's Stop: what waits for the agent stays in the task,
+// marked not delivered, until they send it.
 func (ps *WorkspaceServer) StopTask(ctx context.Context, taskID int64) StopOutcome {
 	out := ps.SendCancelNotification(ctx, taskID)
 	if out.Acted() {
-		ps.dropWaiting(ctx, taskID)
+		ps.holdWaiting(ctx, taskID)
 	}
 	return out
+}
+
+// EndTurn is the person's Send now: the running turn is stopped, and what
+// waits for the agent goes next, in its order.
+func (ps *WorkspaceServer) EndTurn(ctx context.Context, taskID int64) StopOutcome {
+	return ps.cancel(ctx, taskID, false, nil)
 }
 
 // SendCancelNotification asks whatever is working on a task to stop, reporting
@@ -1076,31 +1083,43 @@ func (ps *WorkspaceServer) StopTask(ctx context.Context, taskID int64) StopOutco
 // A turn cut off earlier ends here too, or a stopped task would carry on once
 // its agent is back.
 func (ps *WorkspaceServer) SendCancelNotification(ctx context.Context, taskID int64) StopOutcome {
-	return ps.cancelTurn(ctx, taskID, nil)
+	return ps.cancel(ctx, taskID, true, nil)
 }
 
-// cancelTurn is SendCancelNotification. With seen, the turn that was marked as
-// the task was found closed, only that one's mark is cleared and its cards
-// closed: another server may have marked a newer one since.
-func (ps *WorkspaceServer) cancelTurn(ctx context.Context, taskID int64, seen *agentlink.CutTurn) StopOutcome {
+// cancel is SendCancelNotification, and, without stop, EndTurn. A Stop takes
+// the turn's mark. Send now takes it only from a turn on its way, which that
+// stops on arrival; a link takes it from the running one it cancels. One still
+// queued to be carried on keeps it, or it would be dropped with no footer.
+//
+// With seen, the turn that was marked as the task was found closed, only that
+// one's mark is cleared and its cards closed: another server may have marked a
+// newer one since.
+func (ps *WorkspaceServer) cancel(ctx context.Context, taskID int64, stop bool, seen *agentlink.CutTurn) StopOutcome {
 	var cut agentlink.CutTurn
 	moving := ps.turnMoves(ctx, taskID)
 	if moving {
 		cut, _, _ = ps.agentSessions.Turn(ctx, taskID)
 	}
-	if seen == nil {
-		ps.MarkAgentTurn(ctx, taskID, time.Time{})
-	} else if !ps.endSeenTurn(ctx, *seen) {
-		moving = false
+	ask := agentlink.Link.CancelTurn
+	if stop {
+		ask = agentlink.Link.CancelTask
+		if seen == nil {
+			ps.MarkAgentTurn(ctx, taskID, time.Time{})
+		} else if !ps.endSeenTurn(ctx, *seen) {
+			moving = false
+		}
 	}
 	ps.refuseUnheard(ctx, taskID)
 	sent := 0
 	for _, link := range ps.agentLinks() {
-		if link.CancelTask(ctx, taskID) {
+		if ask(link, ctx, taskID) {
 			sent++
 		}
 	}
 	if sent == 0 && moving {
+		if !stop {
+			ps.MarkAgentTurn(ctx, taskID, time.Time{})
+		}
 		// Its agent is on its way, and is told to stop as it arrives. An MCP
 		// agent may have the task since, and is refused what it waits on.
 		denied := ps.denyOutstandingRequests(ctx, taskID, func(id string) bool { return !nativeRequest(id) })
@@ -2647,7 +2666,7 @@ func (ps *WorkspaceServer) handleGetTask(ctx context.Context, req *mcp.CallToolR
 		sb.WriteString(buildConversationJSON(task, params.Cursor, params.Limit))
 		read, _, _ := conversationPage(task, params.Cursor, params.Limit)
 		if ps.mayRun(ps.readerOf(req), task) { // another agent may only be looking
-			ps.given(ctx, task.ID, waitingIn(read))
+			ps.given(ctx, task.ID, unseenIn(read))
 		}
 	}
 

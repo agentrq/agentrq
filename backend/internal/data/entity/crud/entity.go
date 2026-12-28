@@ -431,6 +431,8 @@ type (
 		// WaitsForAgent says the task's agent is not known to have the
 		// person's message yet.
 		WaitsForAgent bool
+		// NotDelivered says a Stop kept the message from the agent.
+		NotDelivered bool
 	}
 
 	// ToolCall entity
@@ -740,6 +742,19 @@ type (
 		// BySupervisor says the supervisor's task tool is making the change:
 		// it is put down to the account's supervisor workspace.
 		BySupervisor bool
+	}
+
+	// SendHeldMessageRequest sends the agent a message a Stop left
+	// undelivered.
+	SendHeldMessageRequest struct {
+		WorkspaceID int64
+		TaskID      int64
+		MessageID   int64
+		UserID      string
+	}
+
+	SendHeldMessageResponse struct {
+		Task Task
 	}
 
 	RespondToTaskResponse struct {
@@ -2404,6 +2419,9 @@ const (
 	// A native ACP v1 turn taken over from another server or connection while
 	// it ran, the agent asked nothing again. Emitted by the backend.
 	ActionACPV1TurnTakeOver Action = 178
+	// A message a Stop left undelivered, sent by the person. Emitted by the
+	// backend.
+	ActionMessageSendHeld Action = 179
 )
 
 // HookReceiveOutcomes are how a request to a hook URL ends: the sub-actions
@@ -2799,6 +2817,8 @@ func (a Action) String() string {
 		return "machine_acp_gateway_set"
 	case ActionAddOn:
 		return "addon"
+	case ActionMessageSendHeld:
+		return "message_send_held"
 	case ActionACPV1TurnTakeOver:
 		return "acp_v1_turn_takeover"
 	}
@@ -3647,6 +3667,14 @@ var ErrVersionConflict = dataerr.ErrVersionConflict
 // ErrInvalidAssignee is a task given to neither "human" nor "agent": every
 // caller but the REST API fills in a default, so an empty one is refused too.
 const ErrInvalidAssignee err = "assignee must be human or agent"
+
+// ErrTaskWithPerson refuses to send the agent a message of a task that is a
+// person's now: nobody would be given it, and its mark would be gone.
+const ErrTaskWithPerson err = "the task is assigned to a person"
+
+// ErrTaskChanged refuses to send a held message of a task that was given to
+// somebody else, moved or closed while it was being sent.
+const ErrTaskChanged err = "the task changed meanwhile: look at it, and send again"
 
 // ErrTitleRequired refuses an update that empties a title.
 const ErrTitleRequired err = "title is required"

@@ -506,6 +506,7 @@ describe('each tool calls the interface the way the UI does', () => {
       ['ws1', 't1', true],
     ],
     ['stopTask', { workspaceId: 'ws1', taskId: 't1' }, 'stopTask', ['ws1', 't1']],
+    ['sendHeldMessage', { workspaceId: 'ws1', taskId: 't1', messageId: 'm1' }, 'sendHeldMessage', ['ws1', 't1', 'm1']],
     ['handOffTask', { workspaceId: 'ws1', taskId: 't1', agent: 'codex-acp', text: 'go' }, 'handOffTask', ['ws1', 't1', { agent: 'codex-acp', model: undefined, effort: undefined, text: 'go' }]],
     ['deleteTask', { workspaceId: 'ws1', taskId: 't1' }, 'deleteTask', ['ws1', 't1']],
     [

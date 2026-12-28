@@ -38,8 +38,9 @@ type WaitingMessages interface {
 	Read(taskID int64, ids []int64)
 	// Given has these messages wait no more, and tells the page.
 	Given(ctx context.Context, taskID int64, ids []int64) error
-	// Drop has none of the task's messages wait any more.
-	Drop(ctx context.Context, taskID int64) error
+	// Hold has none of the task's messages wait any more, and marks each as
+	// not delivered.
+	Hold(ctx context.Context, taskID int64) error
 }
 
 // SetWaitingMessages gives the server where messages wait. Called before the
@@ -194,13 +195,24 @@ func (ps *WorkspaceServer) given(ctx context.Context, taskID int64, ids []int64)
 	}
 }
 
-func (ps *WorkspaceServer) dropWaiting(ctx context.Context, taskID int64) {
+func (ps *WorkspaceServer) holdWaiting(ctx context.Context, taskID int64) {
 	if ps.waiting == nil {
 		return
 	}
-	if err := ps.waiting.Drop(context.WithoutCancel(ctx), taskID); err != nil {
-		zlog.Warn().Err(err).Int64("task_id", taskID).Msg("could not drop the messages waiting for the agent")
+	if err := ps.waiting.Hold(context.WithoutCancel(ctx), taskID); err != nil {
+		zlog.Warn().Err(err).Int64("task_id", taskID).Msg("could not mark the messages waiting for the agent as not delivered")
 	}
+}
+
+// unseenIn is the ids of the messages the agent does not have: those that wait,
+// and those a Stop held. Once it reads one, sending it would give it twice.
+func unseenIn(messages []entity.Message) (ids []int64) {
+	for _, m := range messages {
+		if m.WaitsForAgent || m.NotDelivered {
+			ids = append(ids, m.ID)
+		}
+	}
+	return ids
 }
 
 // waitingIn is the ids of the messages that wait for the agent.
@@ -220,7 +232,7 @@ func (ps *WorkspaceServer) handOverOnStream(sessID string) {
 	if ps.waiting == nil {
 		return
 	}
-	ps.handOverSoon()
+	ps.HandOverSoon()
 	for sess := range ps.mcpServer.Sessions() {
 		if sess.ID() == sessID && !sess.Answered() {
 			recovery.Go("mcp: asking a new client", func() {
@@ -231,9 +243,9 @@ func (ps *WorkspaceServer) handOverOnStream(sessID string) {
 	}
 }
 
-// handOverSoon hands over what waits, once the requests that stored the newest
+// HandOverSoon hands over what waits, once the requests that stored the newest
 // of it have pushed it.
-func (ps *WorkspaceServer) handOverSoon() {
+func (ps *WorkspaceServer) HandOverSoon() {
 	if ps.waiting == nil {
 		return
 	}
@@ -326,7 +338,7 @@ func (ps *WorkspaceServer) handOver(ctx context.Context, t entity.Task, with int
 	}
 	pushed = append(pushed, ps.onTheirWay()...)
 	messages = slices.DeleteFunc(messages, func(m entity.Message) bool {
-		return m.ID != with && time.Since(m.CreatedAt) < ps.handOverAge || slices.Contains(pushed, m.ID)
+		return m.ID != with && (time.Since(m.CreatedAt) < ps.handOverAge || slices.Contains(pushed, m.ID))
 	})
 	went := slices.ContainsFunc(messages, func(m entity.Message) bool { return m.ID == with })
 	if len(messages) == 0 || went && len(messages) == 1 {
@@ -346,6 +358,19 @@ func (ps *WorkspaceServer) handOver(ctx context.Context, t entity.Task, with int
 	left := max(0, len(messages)-carryOnMessages)
 	older, messages := messages[:left], messages[left:]
 	for len(messages) > 0 {
+		// Read again at each: a push can take a minute, and a Stop holds what
+		// was read before it too.
+		still, err := ps.waiting.Messages(ctx, t.ID)
+		if err != nil {
+			zlog.Warn().Err(err).Int64("task_id", t.ID).Msg("could not read the messages waiting for the agent")
+			break
+		}
+		gone := func(m entity.Message) bool {
+			return !slices.ContainsFunc(still, func(s entity.Message) bool { return s.ID == m.ID })
+		}
+		if older, messages = slices.DeleteFunc(older, gone), slices.DeleteFunc(messages, gone); len(messages) == 0 {
+			break
+		}
 		// One that may be a slash command goes by itself: it is one only at the
 		// start of a prompt.
 		n := 1

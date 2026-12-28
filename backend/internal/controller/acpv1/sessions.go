@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
@@ -41,6 +42,9 @@ type session struct {
 	modesShown  bool // the workspace was last told the session offers modes
 	proj        *projector
 	stopTurn    context.CancelFunc // gives up on the running turn's prompt; nil between turns
+	seq         uint64             // the running turn's place in the queue
+	messages    []int64            // what the running turn was prompted with, still marked waiting
+	turnMu      sync.Mutex         // held by Send now while it cancels, so no next turn is prompted under it
 	since       time.Time          // when the running turn was prompted; zero for one carried on
 	stopSent    bool               // AgentRQ told the running turn to stop, so the agent did not end it
 	replaying   bool               // a load is replaying the conversation, which the task already has
