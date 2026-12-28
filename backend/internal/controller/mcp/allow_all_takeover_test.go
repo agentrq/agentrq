@@ -389,3 +389,35 @@ func TestAnAgentIsAtWorkOnItsOwnTask(t *testing.T) {
 		t.Errorf("with no session, at %+v", at)
 	}
 }
+
+// Agents of one name share an id, so while another is attached a session's task
+// alone says whose work it is.
+func TestTheTaskOfAnAgentOfTheSameNameIsNotTaken(t *testing.T) {
+	b := newTaskBoard(t)
+	namedSession(t, b.ps, "sess-two")
+	agents := &fakeSessions{}
+	b.ps.SetAgentSessions(agents)
+	id := agents.AgentID("claude-code")
+	alike := func(attached int) {
+		b.ps.streamingMu.Lock()
+		defer b.ps.streamingMu.Unlock()
+		b.ps.streaming = map[string]int{b.ss.ID(): 1, "sess-two": attached}
+	}
+	for _, tc := range []struct {
+		what            string
+		on              int64
+		attached        int
+		wantTask, agent int64
+	}{
+		{"on no task, another attached", 0, 1, 0, id},
+		{"on a task, alone", 1, 0, 1, id},
+		{"on a task, another attached", 1, 1, 1, 0},
+	} {
+		if alike(tc.attached); tc.on != 0 {
+			b.ps.takeUp(callOn(b.ss), entity.Task{ID: tc.on})
+		}
+		if at := attribution.AtOf(b.ps.atWork(t.Context(), callOn(b.ss))); at.TaskID != tc.wantTask || at.AgentID != tc.agent {
+			t.Errorf("%s: at %+v, want task %d of agent %d", tc.what, at, tc.wantTask, tc.agent)
+		}
+	}
+}

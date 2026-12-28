@@ -115,14 +115,14 @@ func peopleBehind(tx *gorm.DB, accountID int64) (people, error) {
 
 // agentsTask is the task an agent at at is on, or was last: the one its session
 // names, else one of its own, else one its workspace has under way or, of an
-// agent not known, had last. One it finished gives way to its own under way, or
-// what it does for somebody else would be the earlier person's. The zero value
-// when there is none.
+// agent not known, had last. One the session names that is not under way gives
+// way to its agent's that is, or what it does for somebody else would be the
+// earlier person's. The zero value when there is none.
 func agentsTask(tx *gorm.DB, at attribution.At) (model.Task, error) {
 	q := tx.Select("id", "status", "agent_id", "made_for_user_id", "changed_for_user_id", "created_by_user_id").Where("workspace_id = ?", at.WorkspaceID)
 	if at.TaskID != 0 && at.AgentID != 0 {
 		q = q.Where(tx.Where("id = ?", at.TaskID).Or("assignee = ? AND status = ? AND agent_id = ?", "agent", "ongoing", at.AgentID)).
-			Order(clause.OrderBy{Expression: clause.Expr{SQL: "CASE WHEN id = ? AND status NOT IN ('completed', 'rejected') THEN 0 WHEN id <> ? THEN 1 ELSE 2 END, updated_at DESC, id DESC",
+			Order(clause.OrderBy{Expression: clause.Expr{SQL: "CASE WHEN id = ? AND status = 'ongoing' THEN 0 WHEN id <> ? THEN 1 ELSE 2 END, updated_at DESC, id DESC",
 				Vars: []any{at.TaskID, at.TaskID}, WithoutParentheses: true}})
 	} else if at.TaskID != 0 {
 		q = q.Where("id = ?", at.TaskID)
@@ -294,6 +294,11 @@ func (r *repository) ListPausedTasks(ctx context.Context, accountID int64, limit
 		Vars: []any{model.TaskStatePaused}, WithoutParentheses: true}}).Limit(limit).Find(&tasks).Error; err != nil || len(tasks) == 0 {
 		return nil, err
 	}
+	return withPausedAt(r.conn(ctx), tasks)
+}
+
+// withPausedAt says since when tasks are paused.
+func withPausedAt(tx *gorm.DB, tasks []model.Task) ([]PausedTask, error) {
 	out, place := make([]PausedTask, len(tasks)), map[int64]int{}
 	ids := make([]int64, len(tasks))
 	for i, t := range tasks {
@@ -301,7 +306,7 @@ func (r *repository) ListPausedTasks(ctx context.Context, accountID int64, limit
 		out[i], place[t.ID], ids[i] = PausedTask{Task: t, PausedAt: t.UpdatedAt}, i, t.ID
 	}
 	var history []model.TaskStateTransition
-	if err := r.conn(ctx).Select("task_id", "created_at").Where("task_id IN ? AND to_state = ?", ids, model.TaskStatePaused).
+	if err := tx.Select("task_id", "created_at").Where("task_id IN ? AND to_state = ?", ids, model.TaskStatePaused).
 		Order("created_at, id").Find(&history).Error; err != nil {
 		return nil, err
 	}
@@ -330,9 +335,9 @@ func CountTasksToPause(tx *gorm.DB, accountID, personID int64) (int64, error) {
 
 // StartPausedTasks starts the account's paused tasks ids again, as personID's
 // from then on, and answers those it started. again is a schedule and when it
-// is due, given what they were and when the task was made. Somebody who left
+// is due, given what they were and when it was paused. Somebody who left
 // meanwhile starts none: it is ErrTaskPaused.
-func (r *repository) StartPausedTasks(ctx context.Context, accountID, personID int64, ids []int64, at time.Time, again func(cronSchedule string, dueAt int64, created time.Time) (string, int64)) ([]model.Task, error) {
+func (r *repository) StartPausedTasks(ctx context.Context, accountID, personID int64, ids []int64, at time.Time, again func(cronSchedule string, dueAt int64, paused time.Time) (string, int64)) ([]model.Task, error) {
 	var started []model.Task
 	err := r.change(ctx, func(tx *gorm.DB) error {
 		started = nil
@@ -344,12 +349,17 @@ func (r *repository) StartPausedTasks(ctx context.Context, accountID, personID i
 			Where("id IN ?", ids).Order("id").Find(&tasks).Error; err != nil {
 			return err
 		}
-		for _, t := range tasks {
+		paused, err := withPausedAt(tx, tasks)
+		if err != nil {
+			return err
+		}
+		for _, p := range paused {
+			t := p.Task
 			t.Status, t.UpdatedAt = "notstarted", at
 			t.MadeForUserID, t.ChangedForUserID = personID, personID
 			if t.CronSchedule != "" {
 				t.Status = "cron"
-				t.CronSchedule, t.CronDueAt = again(t.CronSchedule, t.CronDueAt, t.CreatedAt)
+				t.CronSchedule, t.CronDueAt = again(t.CronSchedule, t.CronDueAt, p.PausedAt)
 			}
 			if err := tx.Model(&model.Task{ID: t.ID}).
 				Select("Status", "UpdatedAt", "MadeForUserID", "ChangedForUserID", "CronSchedule", "CronDueAt").Updates(&t).Error; err != nil {

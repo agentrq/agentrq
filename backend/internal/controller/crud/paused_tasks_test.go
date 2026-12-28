@@ -109,6 +109,8 @@ func TestAOneTimeScheduleStartedAgain(t *testing.T) {
 	soon, soonAt := schedule.Once(now.Add(time.Minute))
 	next, nextAt := schedule.Once(now.Add(48 * time.Hour))
 	past, pastAt := schedule.Once(now.Add(-48 * time.Hour))
+	before, _ := schedule.Once(now.Add(-100 * time.Hour))
+	beforeAt := schedule.DueAt(before, now)
 	for name, tc := range map[string]struct {
 		spec     string
 		noted    int64
@@ -121,6 +123,7 @@ func TestAOneTimeScheduleStartedAgain(t *testing.T) {
 		"over":                                {past, pastAt, soon, soonAt},
 		"over, none noted":                    {past, 0, soon, soonAt},
 		"over, another's minute noted for it": {past, nextAt, soon, soonAt},
+		"to come, its date passed before":     {before, nextAt, before, beforeAt},
 	} {
 		spec, at := startAgain(tc.spec, tc.noted, now.Add(-72*time.Hour), now)
 		if spec != tc.want || at != tc.wantedAt {

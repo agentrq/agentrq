@@ -255,8 +255,8 @@ func TestAPausedTaskGoesOnOnlyWhenStartedAgain(t *testing.T) {
 			t.Errorf("listed %+v, %v, want 1 and 3", listed, err)
 		}
 
-		started, err := r.StartPausedTasks(ctx, pauseAccount, pauseStays, []int64{1, 2, 3, 4, 5}, dbT0, func(spec string, dueAt int64, created time.Time) (string, int64) {
-			return spec, dueAt + created.Unix() - dbT0.Unix()
+		started, err := r.StartPausedTasks(ctx, pauseAccount, pauseStays, []int64{1, 2, 3, 4, 5}, dbT0, func(spec string, dueAt int64, paused time.Time) (string, int64) {
+			return spec, dueAt + dbT0.Unix() - paused.Unix()
 		})
 		if err != nil || len(started) != 3 {
 			t.Fatalf("started %d, %v, want 3", len(started), err)
@@ -273,7 +273,7 @@ func TestAPausedTaskGoesOnOnlyWhenStartedAgain(t *testing.T) {
 				t.Errorf("task %d is %d's and %d's, want its starter's", task.ID, task.MadeForUserID, task.ChangedForUserID)
 			}
 		}
-		if tasks[0].CronDueAt != old+1 || tasks[1].CronDueAt != old+2 || tasks[2].CronDueAt != old {
+		if tasks[0].CronDueAt != old+3*24*3600 || tasks[1].CronDueAt != old+24*3600 || tasks[2].CronDueAt != old {
 			t.Errorf("due at %d, %d and %d, want the schedules as told and the other as it was", tasks[0].CronDueAt, tasks[1].CronDueAt, tasks[2].CronDueAt)
 		}
 		if again, err := r.StartPausedTasks(ctx, pauseAccount, pauseStays, []int64{1, 2, 3}, dbT0, dueAsBefore); len(again) != 0 || err != nil {
@@ -719,7 +719,8 @@ func TestAnAgentsWorkIsThePeoplesOfTheTaskItIsOn(t *testing.T) {
 		mustCreate(t, db, &model.Task{ID: 6, UserID: pauseAccount, WorkspaceID: 14, Assignee: "agent", Status: "completed", AgentID: realID, MadeForUserID: pauseStays, ChangedForUserID: pauseStays},
 			&model.Task{ID: 7, UserID: pauseAccount, WorkspaceID: 15, Assignee: "agent", Status: "completed", AgentID: realID, MadeForUserID: pauseLeaver, ChangedForUserID: pauseLeaver},
 			&model.Task{ID: 8, UserID: pauseAccount, WorkspaceID: 15, Assignee: "agent", Status: "ongoing", AgentID: realID, MadeForUserID: pauseStays, ChangedForUserID: pauseStays},
-			&model.Task{ID: 9, UserID: pauseAccount, WorkspaceID: 15, Assignee: "agent", Status: "blocked", AgentID: realID, MadeForUserID: pauseLeaver, ChangedForUserID: pauseLeaver})
+			&model.Task{ID: 9, UserID: pauseAccount, WorkspaceID: 15, Assignee: "agent", Status: "blocked", AgentID: realID, MadeForUserID: pauseLeaver, ChangedForUserID: pauseLeaver},
+			&model.Task{ID: 10, UserID: pauseAccount, WorkspaceID: 15, Assignee: "agent", Status: "ongoing", AgentID: realID, UpdatedAt: dbT0.Add(-time.Hour), MadeForUserID: pauseLeaver, ChangedForUserID: pauseLeaver})
 		id := int64(100)
 		for name, c := range map[string]struct {
 			at   attribution.At
@@ -733,7 +734,9 @@ func TestAnAgentsWorkIsThePeoplesOfTheTaskItIsOn(t *testing.T) {
 			"a task of another workspace":      {attribution.At{WorkspaceID: 11, TaskID: 1}, 0},
 			"the last it had, for want of one": {attribution.At{WorkspaceID: 13}, pauseLeaver},
 			"one it has under way since":       {attribution.At{WorkspaceID: 15, TaskID: 7, AgentID: realID}, pauseStays},
-			"one it was asked to go on with":   {attribution.At{WorkspaceID: 15, TaskID: 9, AgentID: realID}, pauseLeaver},
+			"one under way, not the blocked":   {attribution.At{WorkspaceID: 15, TaskID: 9, AgentID: realID}, pauseStays},
+			"the one its session is on of two": {attribution.At{WorkspaceID: 15, TaskID: 10, AgentID: realID}, pauseLeaver},
+			"its session's, of agents alike":   {attribution.At{WorkspaceID: 15, TaskID: 7}, pauseLeaver},
 			"one it has finished, and no more": {attribution.At{WorkspaceID: 15, TaskID: 7, AgentID: 8}, pauseLeaver},
 			"finished, by a real agent's id":   {attribution.At{WorkspaceID: 14, AgentID: realID}, pauseStays},
 			"the last, of a real agent's id":   {attribution.At{WorkspaceID: 14}, pauseStays},

@@ -69,16 +69,16 @@ func (c *controller) ListPausedTasks(ctx context.Context, req entity.ListPausedT
 	return rs, nil
 }
 
-// startAgain is the schedule of a task made at created, and when it is due,
+// startAgain is the schedule of a task paused at paused, and when it is due,
 // started again now. due is what was noted for it.
-func startAgain(cronSchedule string, due int64, created, now time.Time) (string, int64) {
+func startAgain(cronSchedule string, due int64, paused, now time.Time) (string, int64) {
 	if schedule.Repeats(cronSchedule) {
 		return cronSchedule, schedule.DueAt(cronSchedule, now)
 	}
-	// None noted, or a minute that is not this schedule's, as an older server
-	// leaves it: the first since the task was made.
+	// None noted, or a minute that is not this schedule's: an older server wrote
+	// it just before the pause, as a running one notes it within a minute.
 	if due == 0 || schedule.DueAt(cronSchedule, time.Unix(due, 0)) != due {
-		due = schedule.DueAt(cronSchedule, created)
+		due = schedule.DueAt(cronSchedule, paused)
 	}
 	if due > now.Unix() {
 		return cronSchedule, due
@@ -104,8 +104,8 @@ func (c *controller) StartPausedTasks(ctx context.Context, req entity.StartPause
 		}
 	}
 	now := time.Now()
-	started, err := c.repository.StartPausedTasks(ctx, accountID, monoflake.IDFromBase62(req.PersonID).Int64(), ids, now, func(cronSchedule string, dueAt int64, created time.Time) (string, int64) {
-		return startAgain(cronSchedule, dueAt, created, now)
+	started, err := c.repository.StartPausedTasks(ctx, accountID, monoflake.IDFromBase62(req.PersonID).Int64(), ids, now, func(cronSchedule string, dueAt int64, paused time.Time) (string, int64) {
+		return startAgain(cronSchedule, dueAt, paused, now)
 	})
 	if err != nil {
 		return nil, err

@@ -455,7 +455,7 @@ type Repository interface {
 	// The tasks PauseTasksOf paused, until StartPausedTasks starts them again.
 	ListPausedTasks(ctx context.Context, accountID int64, limit int) ([]PausedTask, error)
 	CountPausedTasks(ctx context.Context, accountID int64) (int64, error)
-	StartPausedTasks(ctx context.Context, accountID, personID int64, ids []int64, at time.Time, again func(cronSchedule string, dueAt int64, created time.Time) (string, int64)) ([]model.Task, error)
+	StartPausedTasks(ctx context.Context, accountID, personID int64, ids []int64, at time.Time, again func(cronSchedule string, dueAt int64, paused time.Time) (string, int64)) ([]model.Task, error)
 	SystemCheckTaskExists(ctx context.Context, workspaceID, parentID int64, status string) (bool, error)
 	SystemCreateCronRun(ctx context.Context, t model.Task) (bool, error)
 	SystemStartOneTimeTask(ctx context.Context, t, read model.Task) (bool, error)
