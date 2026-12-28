@@ -45,7 +45,7 @@ func (c *controller) ForkTask(ctx context.Context, req entity.ForkTaskRequest) (
 		return nil, err
 	}
 
-	// GetTask preloads messages in no particular order.
+	// The cut below needs them in the order they were made.
 	msgs := append([]model.Message(nil), src.Messages...)
 	sort.SliceStable(msgs, func(i, j int) bool {
 		if !msgs[i].CreatedAt.Equal(msgs[j].CreatedAt) {

@@ -6,6 +6,7 @@ package base
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"slices"
 	"strconv"
@@ -137,7 +138,7 @@ func TestRaisingLetsTheConnectedMachinesRenew(t *testing.T) {
 
 		// The next leaves out one that has not taken the last and has since
 		// moved, and keeps one that has not yet, as an older daemon cannot.
-		if err := r.RecordMachineConnection(ctx, 5, "192.0.2.9", "a", now, now); err != nil {
+		if err := r.RecordMachineConnection(ctx, 5, "192.0.2.9", "a", time.Now(), now, now); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := r.RaiseAgentTokenNumber(ctx, 5, heard, calm, nil); err != nil || !slices.Equal(let(), []int64{1}) {
@@ -211,7 +212,7 @@ func TestANewConnectionEndsAWaitingRenewal(t *testing.T) {
 		if _, err := r.RaiseAgentTokenNumber(ctx, 5, now.Add(-time.Minute), now.Add(-time.Minute), nil); err != nil {
 			t.Fatal(err)
 		}
-		if err := r.RecordMachineConnection(ctx, 1, "10.0.0.1", "a", now, now); err != nil {
+		if err := r.RecordMachineConnection(ctx, 1, "10.0.0.1", "a", time.Now(), now, now); err != nil {
 			t.Fatal(err)
 		}
 		if m, err := r.GetMachine(ctx, 1, 5); err != nil || m.RenewNumber != 0 || m.ConnectedAt == nil {
@@ -244,9 +245,9 @@ func TestAMachineHeldByAnotherServerIsContested(t *testing.T) {
 			mustCreate(t, db, &model.Machine{ID: id, UserID: 5, InstanceID: tc.held, LastSeenAt: &tc.heard, TokenHash: strconv.Itoa(i)})
 			var err error
 			if tc.connects {
-				err = r.RecordMachineConnection(ctx, id, "10.0.0.1", "a", since, since)
+				err = r.RecordMachineConnection(ctx, id, "10.0.0.1", "a", time.Now(), since, since)
 			} else {
-				err = r.TouchMachine(ctx, id, now, since, "a")
+				err = r.TouchMachine(ctx, id, "10.0.0.1", since, false, now, since, "a")
 			}
 			if m, gerr := r.GetMachine(ctx, id, 5); err != nil || gerr != nil || (m.ContestedAt != nil) != tc.contested {
 				t.Errorf("%+v: contested %v, %v %v", tc, m.ContestedAt, err, gerr)
@@ -267,7 +268,7 @@ func TestAConfirmationStandsWhileACopyKeepsConnecting(t *testing.T) {
 			&model.AgentTokenNumber{UserID: 5, Number: 3})
 		renew := func(since time.Time) int64 {
 			t.Helper()
-			if err := r.RecordMachineConnection(ctx, 1, "10.0.0.66", "a", seen, since); err != nil {
+			if err := r.RecordMachineConnection(ctx, 1, "10.0.0.66", "a", time.Now(), seen, since); err != nil {
 				t.Fatal(err)
 			}
 			m, err := r.GetMachine(ctx, 1, 5)
@@ -336,7 +337,7 @@ func TestContestedIsComparedInOneZone(t *testing.T) {
 		if err := r.RecordMachineContested(ctx, 1, time.Now().In(west)); err != nil {
 			t.Fatal(err)
 		}
-		if err := r.TouchMachine(ctx, 2, time.Now().In(west), seen.Add(-time.Minute), "a"); err != nil {
+		if err := r.TouchMachine(ctx, 2, "10.0.0.1", time.Now(), false, time.Now().In(west), seen.Add(-time.Minute), "a"); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := r.RaiseAgentTokenNumber(ctx, 5, seen.Add(-time.Minute), time.Now().UTC().Add(-time.Minute), nil); err != nil {
@@ -415,7 +416,7 @@ func TestASecondConnectionFromTheAddressEndsTheYes(t *testing.T) {
 		}
 		connect := func(from string) model.Machine {
 			t.Helper()
-			if err := r.RecordMachineConnection(ctx, 1, from, "a", since, since); err != nil {
+			if err := r.RecordMachineConnection(ctx, 1, from, "a", time.Now(), since, since); err != nil {
 				t.Fatal(err)
 			}
 			m, err := r.GetMachine(ctx, 1, 5)
@@ -463,7 +464,7 @@ func TestARaiseSeesAllOfAConnectionOrNone(t *testing.T) {
 		mustCreate(t, db, &model.Machine{ID: 1, UserID: 5, TokenHash: "old"})
 		// Neither has said anything yet but its connect.
 		for _, from := range []string{"10.0.0.1", "10.0.0.66"} {
-			if err := r.RecordMachineConnection(ctx, 1, from, "a", since, since); err != nil {
+			if err := r.RecordMachineConnection(ctx, 1, from, "a", time.Now(), since, since); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -473,5 +474,180 @@ func TestARaiseSeesAllOfAConnectionOrNone(t *testing.T) {
 		if m, err := r.GetMachine(ctx, 1, 5); err != nil || m.RenewNumber != 0 {
 			t.Errorf("renewed for %q: %d, %v", m.RenewFrom, m.RenewNumber, err)
 		}
+	})
+}
+
+// A removal that names what was shown renews only those connections.
+func TestOnlyTheConnectionsSeenAreRenewed(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		migrateAll(t, db)
+		ctx := context.Background()
+		now := time.Now().UTC()
+		since := now.Add(-time.Minute)
+		for id := int64(1); id <= 4; id++ {
+			mustCreate(t, db, &model.Machine{ID: id, UserID: 5, TokenHash: fmt.Sprint("old", id)})
+			if err := r.RecordMachineConnection(ctx, id, "10.0.0.1", "a", time.Now(), since, since); err != nil {
+				t.Fatal(err)
+			}
+		}
+		mustCreate(t, db, &model.Machine{ID: 5, UserID: 6, TokenHash: "old5"})
+		if err := r.RecordMachineConnection(ctx, 5, "10.0.0.1", "a", time.Now(), since, since); err != nil {
+			t.Fatal(err)
+		}
+		// As a list gives it, and reads it back.
+		made := func(id, user int64) time.Time {
+			t.Helper()
+			m, err := r.GetMachine(ctx, id, user)
+			if err != nil || m.ConnectedAt == nil {
+				t.Fatal(m, err)
+			}
+			at, err := time.Parse(time.RFC3339Nano, m.ConnectedAt.Format(time.RFC3339Nano))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return at
+		}
+		// The second has connected again since it was shown, the third was not
+		// shown, and the last is another account's.
+		seen := []Connection{{1, made(1, 5)}, {2, made(2, 5)}, {4, made(4, 5)}, {5, made(5, 6)}}
+		time.Sleep(2 * time.Millisecond)
+		if err := r.RecordMachineConnection(ctx, 2, "10.0.0.1", "a", time.Now(), since, since); err != nil {
+			t.Fatal(err)
+		}
+		// Today's rules hold for one that was shown too.
+		db.Model(&model.Machine{}).Where("id = 4").UpdateColumn("contested_at", now)
+		renewed := func() []int64 {
+			t.Helper()
+			var ids []int64
+			if err := db.Model(&model.Machine{}).Where("renew_number > 0").Order("id").Pluck("id", &ids).Error; err != nil {
+				t.Fatal(err)
+			}
+			return ids
+		}
+		raise := func(seen []Connection) int64 {
+			t.Helper()
+			var n int64
+			err := db.Transaction(func(tx *gorm.DB) (err error) {
+				n, err = RaiseAgentTokenNumberSeenIn(tx, 5, since, since, []int64{3}, seen)
+				return err
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return n
+		}
+		if n := raise(seen); n != 1 || !slices.Equal(renewed(), []int64{1}) {
+			t.Errorf("number %d, renewed %v", n, renewed())
+		}
+		db.Model(&model.Machine{}).Where("1 = 1").UpdateColumn("renew_number", 0)
+		if n := raise(nil); n != 2 || len(renewed()) != 0 {
+			t.Errorf("number %d, renewed %v with nothing shown", n, renewed())
+		}
+		// Shown and asked about: it asks. Outside a transaction of the caller's.
+		db.Model(&model.Machine{}).Where("user_id = 5").UpdateColumn("token_number", 2)
+		// More than one statement can name.
+		many := []Connection{{1, made(1, 5)}}
+		for id := int64(100); id < 1600; id++ {
+			many = append(many, Connection{id, now})
+		}
+		n, err := r.RaiseAgentTokenNumberSeen(ctx, 5, since, since, []int64{1}, append(many, Connection{3, made(3, 5)}))
+		if err != nil || n != 3 || !slices.Equal(renewed(), []int64{3}) {
+			t.Errorf("number %d, renewed %v, %v", n, renewed(), err)
+		}
+	})
+}
+
+// A connection that closes late takes back only what it wrote itself.
+func TestASlowReleaseLeavesTheNewConnection(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		migrateAll(t, db)
+		ctx := t.Context()
+		mustCreate(t, db, &model.Machine{ID: 1, UserID: 5, TokenHash: "t"})
+		first := time.Now().UTC().Truncate(time.Microsecond)
+		second := first.Add(time.Microsecond)
+		for _, at := range []time.Time{first, second} {
+			if err := r.RecordMachineConnection(ctx, 1, "10.0.0.1", "a", at, at, at); err != nil {
+				t.Fatal(err)
+			}
+		}
+		release := func(since time.Time) model.Machine {
+			t.Helper()
+			if err := r.ReleaseMachine(ctx, 1, "a", since); err != nil {
+				t.Fatal(err)
+			}
+			m, err := r.GetMachine(ctx, 1, 5)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return m
+		}
+		if m := release(first); m.InstanceID != "a" || m.ConnectedAt == nil || !m.ConnectedAt.Equal(second) {
+			t.Errorf("the first one's release: %q, %v", m.InstanceID, m.ConnectedAt)
+		}
+		if m := release(second); m.InstanceID != "" || m.ConnectedAt != nil {
+			t.Errorf("its own: %q, %v", m.InstanceID, m.ConnectedAt)
+		}
+	})
+}
+
+// A beat writes its server, address and time together. A held connection's
+// leaves a row that another server, heard from lately, is named in: its address
+// is the one the account's person is asked about.
+func TestAHeartbeatNamesOneConnection(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		migrateAll(t, db)
+		ctx := t.Context()
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		heard := now.Add(-time.Minute)
+		real, stolen := now.Add(-2*time.Second), now.Add(-time.Second)
+		mustCreate(t, db, &model.Machine{ID: 1, UserID: 5, TokenHash: "t"})
+		if err := r.RecordMachineConnection(ctx, 1, "10.0.0.1", "b", real, heard, heard); err != nil {
+			t.Fatal(err)
+		}
+		row := func() model.Machine {
+			t.Helper()
+			m, err := r.GetMachine(ctx, 1, 5)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return m
+		}
+		beat := func(from, instance string, since time.Time, held bool, at time.Time) {
+			t.Helper()
+			if err := r.TouchMachine(ctx, 1, from, since, held, at, at.Add(-time.Minute), instance); err != nil {
+				t.Fatal(err)
+			}
+		}
+		names := func(what, instance, from string, since time.Time) {
+			t.Helper()
+			if m := row(); m.InstanceID != instance || m.ConnectedFrom != from || m.ConnectedAt == nil || !m.ConnectedAt.Equal(since) {
+				t.Errorf("%s: %q, %q, %v", what, m.InstanceID, m.ConnectedFrom, m.ConnectedAt)
+			}
+		}
+		seen := *row().LastSeenAt
+		beat("192.0.2.66", "a", stolen, true, time.Now())
+		names("a held copy's beat", "b", "10.0.0.1", real)
+		if m := row(); !m.LastSeenAt.Equal(seen) || m.ContestedAt == nil {
+			t.Errorf("a held copy's beat: seen %v, then %v, contested %v", seen, m.LastSeenAt, m.ContestedAt)
+		}
+		// A copy that connects takes the row, and the one let in takes it back.
+		if err := r.RecordMachineConnection(ctx, 1, "192.0.2.66", "a", stolen, heard, heard); err != nil {
+			t.Fatal(err)
+		}
+		beat("10.0.0.1", "b", real, false, time.Now())
+		names("the let in one's beat", "b", "10.0.0.1", real)
+		// A held machine long silent elsewhere can still be asked about.
+		beat("192.0.2.66", "a", stolen, true, time.Now().Add(2*time.Minute))
+		names("a held beat after a silence", "a", "192.0.2.66", stolen)
+		// Two connects to one server, the earlier one kept: its beat names it.
+		beat("10.0.0.2", "a", real, false, time.Now())
+		names("the kept one's beat", "a", "10.0.0.2", real)
+		beat("10.0.0.3", "a", stolen, true, time.Now())
+		names("a held beat of the same server", "a", "10.0.0.3", stolen)
+		if err := r.ReleaseMachine(ctx, 1, "a", stolen); err != nil {
+			t.Fatal(err)
+		}
+		beat("10.0.0.1", "b", real, true, time.Now())
+		names("a held beat on a row that names nobody", "b", "10.0.0.1", real)
 	})
 }

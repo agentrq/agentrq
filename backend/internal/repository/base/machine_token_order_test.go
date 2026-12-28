@@ -43,7 +43,7 @@ func TestLateMachineTokenWrites(t *testing.T) {
 			return m
 		}
 		since := time.Now().UTC().Add(-time.Minute)
-		if err := r.RecordMachineConnection(ctx, 9, "10.0.0.1", "a", since, since); err != nil {
+		if err := r.RecordMachineConnection(ctx, 9, "10.0.0.1", "a", since, since, since); err != nil {
 			t.Fatal(err)
 		}
 		for range 2 {
@@ -147,27 +147,57 @@ func TestLateMachineTokenWrites(t *testing.T) {
 	})
 }
 
-// That a token was not kept is said of the address it went to: at another, the
-// account's person is asked the whole question again.
-func TestAnotherAddressAsksTheWholeQuestionAgain(t *testing.T) {
+// That a token was not kept is said of the connection it went to: once the row
+// names another, the account's person is asked the whole question again.
+func TestAnotherConnectionAsksTheWholeQuestionAgain(t *testing.T) {
 	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
 		migrateAll(t, db)
 		ctx := context.Background()
-		at := time.Now().UTC()
-		mustCreate(t, db, &model.Machine{ID: 9, UserID: 5, TokenHash: "old", ConnectedFrom: "10.0.0.1", TokenNotKeptAt: &at})
-		for _, tc := range []struct {
-			from string
-			said bool
-		}{{"10.0.0.1", true}, {"192.0.2.66", false}, {"10.0.0.1", false}} {
-			if err := r.RecordMachineConnection(ctx, 9, tc.from, "a", at, at); err != nil {
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		heard := now.Add(-time.Minute)
+		first, second := now.Add(-2*time.Second), now.Add(-time.Second)
+		mustCreate(t, db, &model.Machine{ID: 9, UserID: 5, TokenHash: "old"})
+		if err := r.RecordMachineConnection(ctx, 9, "10.0.0.1", "a", first, heard, heard); err != nil {
+			t.Fatal(err)
+		}
+		for name, tc := range map[string]struct {
+			write func() error
+			said  bool
+		}{
+			"its own beat": {func() error {
+				return r.TouchMachine(ctx, 9, "10.0.0.1", first, false, time.Now(), heard, "a")
+			}, true},
+			"its own held beat": {func() error {
+				return r.TouchMachine(ctx, 9, "10.0.0.1", first, true, time.Now(), heard, "a")
+			}, true},
+			"another's held beat that leaves the row": {func() error {
+				return r.TouchMachine(ctx, 9, "192.0.2.66", second, true, time.Now(), heard, "b")
+			}, true},
+			"another's beat that takes it": {func() error {
+				return r.TouchMachine(ctx, 9, "192.0.2.66", second, false, time.Now(), heard, "b")
+			}, false},
+			"another's held beat that takes it": {func() error {
+				return r.TouchMachine(ctx, 9, "192.0.2.66", second, true, time.Now().Add(time.Hour), time.Now().Add(time.Minute), "b")
+			}, false},
+			"a connect, from the same address": {func() error {
+				return r.RecordMachineConnection(ctx, 9, "10.0.0.1", "a", second, heard, heard)
+			}, false},
+		} {
+			at := time.Now().UTC()
+			if err := db.Model(&model.Machine{}).Where("id = 9").UpdateColumns(map[string]any{
+				"instance_id": "a", "connected_from": "10.0.0.1", "connected_at": first, "last_seen_at": at, "token_not_kept_at": at,
+			}).Error; err != nil {
 				t.Fatal(err)
+			}
+			if err := tc.write(); err != nil {
+				t.Fatal(name, err)
 			}
 			m, err := r.GetMachine(ctx, 9, 5)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if (m.TokenNotKeptAt != nil) != tc.said {
-				t.Errorf("from %s: not kept at %v", tc.from, m.TokenNotKeptAt)
+				t.Errorf("%s: not kept at %v", name, m.TokenNotKeptAt)
 			}
 		}
 	})

@@ -670,6 +670,54 @@ func TestARemovalHoldsAsItCommits(t *testing.T) {
 	}
 }
 
+// The connectedSince the list gives names the connection to renew.
+func TestARemovalRenewsTheConnectionsShown(t *testing.T) {
+	m := &team{}
+	s := m.start(t)
+	s.must(s.db.Create(&model.Machine{ID: machineID, UserID: alice, Name: "box", TokenHash: machine.HashSecret("old"), Enabled: true}).Error)
+	srv := httptest.NewServer(s)
+	t.Cleanup(srv.Close)
+	say, sent, _ := dialDaemon(t, srv.URL, "127.0.0.1", "old")
+	code, body := s.Call(alice, "GET", "/machines", "")
+	var list struct {
+		Machines []struct{ ConnectedSince time.Time }
+	}
+	s.must(json.Unmarshal([]byte(body), &list))
+	if code != http.StatusOK || len(list.Machines) != 1 || list.Machines[0].ConnectedSince.IsZero() {
+		t.Fatal(code, body)
+	}
+	ctx, done := addon.WithAfterCommit(t.Context())
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		shown := []addon.Connection{{MachineID: machineID, Since: list.Machines[0].ConnectedSince}}
+		return m.host.MemberRemovedIn(tx, addon.MemberLeft{AccountID: alice, PersonID: bob, Renew: &shown})
+	})
+	done(err)
+	s.must(err)
+	say(wire.OpHeartbeat)
+	if sent() == "" {
+		t.Error("the machine shown was not renewed")
+	}
+}
+
+// The call of its own transaction takes what was shown too: with nothing
+// shown, a connected machine waits.
+func TestARemovalShowingNoMachineRenewsNone(t *testing.T) {
+	m := &team{}
+	s := m.start(t)
+	s.must(s.db.Create(&model.Machine{ID: machineID, UserID: alice, Name: "box", TokenHash: machine.HashSecret("old"), Enabled: true}).Error)
+	srv := httptest.NewServer(s)
+	t.Cleanup(srv.Close)
+	say, sent, _ := dialDaemon(t, srv.URL, "127.0.0.1", "old")
+	s.must(m.host.MemberRemoved(t.Context(), addon.MemberLeft{AccountID: alice, PersonID: bob, Renew: &[]addon.Connection{}}))
+	say(wire.OpHeartbeat)
+	if sent() != "" {
+		t.Error("renewed though not shown")
+	}
+	if _, page := s.Call(alice, "GET", "/machines/"+b62(machineID), ""); !strings.Contains(page, `"needsConfirmation":true`) {
+		t.Error(page)
+	}
+}
+
 // A machine that could not store its new token keeps the one it has and says
 // so: it waits again, and the next yes makes another.
 func TestATokenNotKeptIsSaidAndCanBeTriedAgain(t *testing.T) {
