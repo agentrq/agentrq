@@ -120,12 +120,22 @@ func TestAnAccountIsNamedByItsAddressFirst(t *testing.T) {
 	}
 }
 
-// Nothing to name it by would read as one's own account.
-func TestNoConsentPageForAnAccountWithNoAddress(t *testing.T) {
-	var o outcome
-	w := showAccountPage(t, &accounts{user: entity.User{Name: "Grace Hopper"}}, onAccountRequest(&o))
-	if w.Code != http.StatusInternalServerError || strings.Contains(w.Body.String(), `name="consent"`) {
-		t.Errorf("answered %d %s, want 500 and no form", w.Code, w.Body.String())
+// With nothing to name it by it would read as one's own account, and an
+// address that reorders or hides text as another one.
+func TestNoConsentPageForAnAccountWithNoAddressToShow(t *testing.T) {
+	for name, address := range map[string]string{
+		"no address":           "",
+		"one that reorders":    "grace@\u202emoc.elpmaxe",
+		"one that hides":       "gra\u200bce@example.com",
+		"one of two lines":     "grace@example.com\u2028you@example.com",
+		"one with a tab in it": "grace\t@example.com",
+	} {
+		var o outcome
+		of := &accounts{user: entity.User{Name: "Grace Hopper", Email: address}}
+		w := showAccountPage(t, of, onAccountRequest(&o))
+		if w.Code != http.StatusInternalServerError || strings.Contains(w.Body.String(), `name="consent"`) {
+			t.Errorf("%s: answered %d %s, want 500 and no form", name, w.Code, w.Body.String())
+		}
 	}
 }
 

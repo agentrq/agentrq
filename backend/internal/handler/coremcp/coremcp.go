@@ -311,7 +311,7 @@ const (
 )
 
 var supervisorLevels = []oauthconsent.Level{
-	{Value: levelReadWrite, Label: "Read and write", Access: "Act as your supervisor across every workspace on this account: create, change and fork workspaces, and read, create, change and delete their tasks."},
+	{Value: levelReadWrite, Label: "Read and write", Access: "Act as the supervisor of every workspace on this account: create, change and fork workspaces, and read, create, change and delete their tasks."},
 	{Value: levelReadOnly, Label: "Read only", Access: "See every workspace on this account, with its tasks, messages, memory, skills, events, workflows, machines and Pano docs, but change nothing."},
 }
 

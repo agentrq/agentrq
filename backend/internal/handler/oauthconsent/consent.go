@@ -19,6 +19,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/mustafaturan/monoflake"
 
@@ -156,13 +157,15 @@ type Accounts interface {
 }
 
 // accountName is what the page calls account: its verified address, and after
-// it the name, unless that could mislead. With no address there is no name.
+// it the name, unless that could mislead. With no address, or one that could,
+// there is no name.
 func accountName(ctx context.Context, accounts Accounts, account string) (string, error) {
 	user, err := accounts.FindUserByID(ctx, monoflake.IDFromBase62(account).Int64())
 	if err != nil {
 		return "", err
 	}
-	if user.Email == "" {
+	// Sign-in checks no characters: one may reorder, hide or break the text.
+	if user.Email == "" || strings.ContainsFunc(user.Email, func(r rune) bool { return !unicode.IsPrint(r) }) {
 		return "", ErrAccountUnnamed
 	}
 	name, err := auth.ValidateDisplayName(user.Name)
