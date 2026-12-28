@@ -148,7 +148,7 @@ func NewEngineFactory(d EngineDeps) func(c *connection) engine {
 		e.link = &link{e: e}
 		e.ws = d.Workspace(c.WorkspaceID(), c.UserID())
 		e.peer = newPeer(c.Send, e)
-		e.peer.sendAnswer = c.SendAnswer
+		e.peer.sendAnswer, e.peer.resumes = c.SendAnswer, c.Resumes
 		e.q = newTurnQueue(e.runTurn, e.askForWork)
 		c.OnFrame(e.peer.receive)
 		c.OnControl(e.onControl)
