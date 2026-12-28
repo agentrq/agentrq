@@ -258,8 +258,10 @@ func (p *peer) serve(msg rpcMessage) {
 
 // standing is a result that stands only for now: a connection back from a drop
 // sends what now says instead, and had is called once the agent's side has it,
-// or left when the agent withdrew its request first.
+// or left when the agent withdrew its request first. shut is whether result may
+// not go out even now, so that now is asked for the first send too.
 type standing struct {
+	shut   func() bool
 	result any
 	now    func(context.Context) any
 	had    func()
@@ -268,6 +270,9 @@ type standing struct {
 
 func (p *peer) reply(id json.RawMessage, result any, rerr *rpcError) {
 	s, ok := result.(standing)
+	if ok && rerr == nil && s.shut != nil && s.shut() {
+		s.result = s.now(context.Background())
+	}
 	if !ok || rerr != nil || p.sendAnswer == nil {
 		if ok {
 			result = s.result

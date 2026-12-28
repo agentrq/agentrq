@@ -24,9 +24,10 @@ import (
 )
 
 const (
-	_routePathMachineSessions = "/machines/:id/sessions"
-	_routePathSession         = "/sessions/:id"
-	_routePathSessionRestart  = "/sessions/:id/restart"
+	_routePathMachineSessions  = "/machines/:id/sessions"
+	_routePathSession          = "/sessions/:id"
+	_routePathSessionRestart   = "/sessions/:id/restart"
+	_routePathSessionInterrupt = "/sessions/:id/interrupt"
 	// Deliberately a child of the socket's own path rather than a sibling.
 	// The socket lives on the stdlib mux, which matches exact paths only, so
 	// this longer path falls through to Fiber — see the routing note in
@@ -40,6 +41,7 @@ func (h *handler) registerSessionRoutes() {
 	h.router.Get(_routePathSession, h.getSession()).Name("session:read")
 	h.router.Delete(_routePathSession, h.killSession()).Name("session:delete")
 	h.router.Post(_routePathSessionRestart, h.restartSession()).Name("session:restart")
+	h.router.Post(_routePathSessionInterrupt, h.interruptSession()).Name("session_terminal:create")
 	h.router.Post(_routePathSessionTerminalTicket, h.terminalTicket()).Name("session_terminal:create")
 }
 
@@ -286,6 +288,44 @@ func (h *handler) killSession() fiber.Handler {
 			c.Status(http.StatusBadGateway)
 			return c.Send(mapper.FromMessageToHTTPResponse(err.Error(), http.StatusBadGateway))
 		}
+		c.Status(http.StatusAccepted)
+		return nil
+	}
+}
+
+// interruptSession types Esc into a running session's terminal, for whoever
+// may open it.
+func (h *handler) interruptSession() fiber.Handler {
+	return func(c fiber.Ctx) error {
+		c.Set(_headerContentType, _mimeJSON)
+		ctx, cancel := newContext(c)
+		defer cancel()
+
+		rs, err := h.crud.GetSession(ctx, entity.GetSessionRequest{
+			UserID:    signedin.AccountID(c),
+			SessionID: c.Params("id"),
+		})
+		if err != nil {
+			e, status := mapper.FromErrorToHTTPResponse(err)
+			c.Status(status)
+			return c.Send(e)
+		}
+		err = machinectrl.Interrupt(h.machineRegistry, monoflake.IDFromBase62(rs.Session.MachineID).Int64(), rs.Session.ID, rs.Session.Status)
+		if err != nil {
+			status, msg := http.StatusBadGateway, err.Error()
+			switch {
+			case errors.Is(err, machinectrl.ErrCannotInterrupt), errors.Is(err, machinectrl.ErrStopped):
+				status = http.StatusConflict
+			case errors.Is(err, machinectrl.ErrNoConnections):
+				status = http.StatusServiceUnavailable
+			case errors.Is(err, machinectrl.ErrNotConnected):
+				status, msg = http.StatusConflict, "that machine is not connected"
+			}
+			c.Status(status)
+			return c.Send(mapper.FromMessageToHTTPResponse(msg, status))
+		}
+		auditOK(c, audit.MachineTerminalInterrupt).Str("session_id", rs.Session.ID).Str("workspace_id", rs.Session.WorkspaceID).
+			Str("machine_id", rs.Session.MachineID).Msg("terminal interrupt sent")
 		c.Status(http.StatusAccepted)
 		return nil
 	}

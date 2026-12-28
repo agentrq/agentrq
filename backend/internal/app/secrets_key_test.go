@@ -273,6 +273,9 @@ func TestSetupScriptsKey(t *testing.T) {
 		"too short, a server has run":    {newKeyEnv + "=your-32-byte-key-here", "\n", "your-32-byte-key-here"},
 		"in quotes, a comment after it":  {newKeyEnv + `="` + own + `" # keep`, "", `"` + own + `" # keep`},
 		"in single quotes":               {newKeyEnv + "='" + own + "'", "", "'" + own + "'"},
+		"two keys":                       {newKeyEnv + "=" + own + "," + example, "", own + "," + example},
+		"two keys, an example first":     {newKeyEnv + "=" + example + "," + own, "", example + "," + own},
+		"two keys, in quotes":            {newKeyEnv + `="` + own + "," + example + `"`, "", `"` + own + "," + example + `"`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -333,7 +336,7 @@ func TestSetupScriptsKey(t *testing.T) {
 // A key shown in a guide or a script ends up in somebody's server. None shows
 // one, and one that does has to be on the list the server goes by.
 func TestNoGuideShowsAKeyThatIsNotListed(t *testing.T) {
-	set := regexp.MustCompile(`(?m)^\s*(?:-\s+|-e\s+)?AGENTRQ_SECRETS_ENCRYPTION_(?:OTHER_)?KEY["']?[ \t]*[=:][ \t]*([^\s"'$<\\#]{8,})`)
+	set := regexp.MustCompile(`(?m)^\s*(?:-\s+|-e\s+)?AGENTRQ_SECRETS_ENCRYPTION_KEY["']?[ \t]*[=:][ \t]*([^\s"'$<\\#]{8,})`)
 	for _, file := range []string{
 		".env.example", "backend/cmd/server/_config/.env.example", "docker-compose.yml", "README.md", "README.zh-CN.md", "DOCKER.md", "SETUP.md",
 		"docs/SETUP_PRODUCTION.md", "docs/SETUP_QUICK_START.md", "docs/SETUP_TROUBLESHOOTING.md", "docs/ENCRYPTION_KEY.md", "scripts/setup.sh",
@@ -341,6 +344,10 @@ func TestNoGuideShowsAKeyThatIsNotListed(t *testing.T) {
 		b, err := os.ReadFile("../../../" + file)
 		if err != nil {
 			t.Fatal(err)
+		}
+		// These two take the old name from an .env that has it.
+		if file != "docker-compose.yml" && file != "scripts/setup.sh" && strings.Contains(string(b), oldKeyEnv) {
+			t.Errorf("%s names the key's old variable", file)
 		}
 		for _, m := range set.FindAllStringSubmatch(string(b), -1) {
 			if !security.IsPublishedKey(m[1]) {

@@ -19,6 +19,9 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/clusterauth"
 )
 
+// HeaderReason says why, to a browser, where the body may not.
+const HeaderReason = "X-AgentRQ-Reason"
+
 // Recorder takes an account the proxy routed here.
 type Recorder interface {
 	Record(account int64)
@@ -34,12 +37,20 @@ type Recorder interface {
 // proxy stamped with one is account owner's work it must not do: it is
 // refused with 503 cluster_fenced, before anything holds state for the
 // account here. A request with no stamp is served as ever.
-func New(owned Recorder, trusted func(peer net.IP) bool, fenced func() bool) func(http.Handler) http.Handler {
+//
+// The proxy knows that refusal by its exact body and else passes it on to the
+// browser, so a lost database, while databaseAway reports true, is said in
+// HeaderReason.
+func New(owned Recorder, trusted func(peer net.IP) bool, fenced, databaseAway func() bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if account, ok := ownedaccounts.ParseAccount(r.Header.Get(clusterauth.HeaderAccount)); ok && trusted(peer(r)) {
 				if fenced() {
 					w.Header().Set("Content-Type", "application/json")
+					if databaseAway() {
+						w.Header().Set(HeaderReason, mapper.ReasonDatabaseAway)
+						w.Header().Set("Retry-After", "5")
+					}
 					w.WriteHeader(http.StatusServiceUnavailable)
 					_, _ = w.Write(mapper.FromClusterErrorToHTTPResponse(internalapi.ErrorFenced))
 					return

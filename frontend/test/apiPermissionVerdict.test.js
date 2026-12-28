@@ -27,6 +27,11 @@ describe('a permission answer that fails', () => {
     expect(await answer(409, { error: { code: 409, message: 'Your answer is kept.' } })).toBe('Your answer is kept.');
   });
 
+  it('says when to try again, and that it was not taken, for a server without its database', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: { code: 503, message: 'Try again in a moment.' } }), { status: 503 })));
+    await expect(sendPermissionVerdict('w', 't', 'r', 'allow')).rejects.toMatchObject({ message: 'Try again in a moment.', status: 503 });
+  });
+
   it('says only that it failed when the server broke', async () => {
     expect(await answer(500, { error: { code: 500, message: 'internal server error' } })).toBe('Failed to send verdict');
   });

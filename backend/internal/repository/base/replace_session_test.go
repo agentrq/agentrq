@@ -139,8 +139,9 @@ func TestTheEndOfASessionBeingRestarted(t *testing.T) {
 				base = 11
 			}
 			held, stopped, expired := base, base+1, base+2
+			quiet := time.Now().Add(-time.Hour)
 			for _, id := range []int64{held, stopped, expired} {
-				s.add(model.Session{ID: id})
+				s.add(model.Session{ID: id, QuietSince: &quiet})
 			}
 			s.mark(held, "a", time.Minute)
 			s.mark(stopped, "a", time.Minute)
@@ -152,7 +153,7 @@ func TestTheEndOfASessionBeingRestarted(t *testing.T) {
 				s.report(id, again)
 				s.report(id, again) // a killed one is reported twice
 			}
-			if got := s.get(held); got.Status != "running" || got.EndedAt == nil || got.RestartAt != nil || got.ExitCode == nil || *got.ExitCode != 3 {
+			if got := s.get(held); got.Status != "running" || got.EndedAt == nil || got.RestartAt != nil || got.ExitCode == nil || *got.ExitCode != 3 || got.QuietSince != nil {
 				t.Errorf("again %v: held %+v", again, got)
 			}
 			for _, id := range []int64{stopped, expired} {
@@ -372,8 +373,9 @@ func TestAbandonSessionRestart(t *testing.T) {
 // its row is kept for the restart, until the mark runs out.
 func TestReconcileASessionBeingRestarted(t *testing.T) {
 	onSessions(t, func(t *testing.T, s sessions) {
+		quiet := time.Now().Add(-time.Hour)
 		for id := int64(1); id <= 4; id++ {
-			s.add(model.Session{ID: id})
+			s.add(model.Session{ID: id, QuietSince: &quiet})
 		}
 		s.add(model.Session{ID: 5, Status: "starting", CreatedAt: time.Now()})
 		s.mark(1, "a", time.Minute)  // named by the machine
@@ -390,7 +392,8 @@ func TestReconcileASessionBeingRestarted(t *testing.T) {
 		if got := s.get(1); got.ID == 0 || got.EndedAt != nil {
 			t.Errorf("named %+v", got)
 		}
-		if got := s.get(2); got.Status != "running" || got.EndedAt == nil {
+		// An ended one is not said to be silent.
+		if got := s.get(2); got.Status != "running" || got.EndedAt == nil || got.QuietSince != nil {
 			t.Errorf("not named %+v", got)
 		}
 		if s.get(3).ID != 0 || s.get(4).ID != 0 {

@@ -15,6 +15,7 @@
 import { ref, onUnmounted } from 'vue'
 import * as api from '../api'
 import { launchTerminalSize } from './useLaunchTerminalSize'
+import { personEpoch } from '../utils/personState'
 
 /** Whether a session names everything a restart needs to start it again. */
 export function canRestart(session) {
@@ -22,13 +23,15 @@ export function canRestart(session) {
 }
 
 /**
- * @param {object} [deps] the API functions and the terminal's size, swapped in tests
+ * @param {object} [deps] the API functions and the terminal's size, swapped in
+ *   tests; `leaveEnds: false` is told how it went though the page is left
  */
 export function useSessionRestart(deps = {}) {
   const {
     restartSession = (...a) => api.restartSession(...a),
     recordTelemetry = (...a) => api.recordTelemetry(...a),
     measureTerminalSize = launchTerminalSize,
+    leaveEnds = true,
   } = deps
 
   // The session being restarted.
@@ -39,7 +42,7 @@ export function useSessionRestart(deps = {}) {
   // A page left meanwhile is taken nowhere, and told nothing: the restart goes
   // on without it.
   onUnmounted(() => {
-    gone = true
+    gone = leaveEnds
   })
 
   /** Answers the new session, or null with `error` set. */
@@ -47,17 +50,22 @@ export function useSessionRestart(deps = {}) {
     if (session.value || !canRestart(target)) return null
     session.value = target
     error.value = ''
+    // Signed out meanwhile, it starts nothing: the session was another person's.
+    const epoch = personEpoch()
+    const over = () => gone || personEpoch() !== epoch
     try {
       const { cols, rows } = await measureTerminalSize()
+      // Nothing is stopped yet: somebody signed out meanwhile restarts nothing.
+      if (personEpoch() !== epoch) return null
       const created = await restartSession(target.id, { cols, rows })
       if (!created?.session) {
         error.value = 'Failed to restart the session'
         return null
       }
-      recordTelemetry(api.TELEMETRY_UI_SESSION_RESTART, target.workspaceId)
-      return gone ? null : created.session
+      if (personEpoch() === epoch) recordTelemetry(api.TELEMETRY_UI_SESSION_RESTART, target.workspaceId)
+      return over() ? null : created.session
     } catch (e) {
-      if (!gone) error.value = e?.message || 'Failed to restart the session'
+      if (!over()) error.value = e?.message || 'Failed to restart the session'
       return null
     } finally {
       session.value = null

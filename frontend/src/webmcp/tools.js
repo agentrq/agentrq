@@ -1358,6 +1358,15 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
       run: ({ machineId, version = '' }) => api.restartDaemon(machineId, version),
     }),
     tool({
+      name: 'interruptSession',
+      description: 'Press Esc in an agent session\'s terminal, which ends what the agent is doing now. It stays running.',
+      properties: { sessionId: str('The session ID (base62), as it appears in the URL.') },
+      required: ['sessionId'],
+      destructive: true,
+      screen: before(() => '/machines'),
+      run: ({ sessionId }) => api.interruptSession(sessionId),
+    }),
+    tool({
       name: 'killSession',
       description: 'Ask a machine to end an agent session. Anything the agent has not saved is lost.',
       properties: { sessionId: str('The session ID (base62), as it appears in the URL.') },

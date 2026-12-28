@@ -206,7 +206,8 @@ func (s *service) Get(ctx context.Context, namespace, key string) ([]byte, error
 	defer o.Body.Close()
 	buf := new(bytes.Buffer)
 	if _, err := buf.ReadFrom(o.Body); err != nil {
-		return nil, err
+		// As the client's own failures are, or it reads as the database's.
+		return nil, &url.Error{Op: "Get", URL: actualKey, Err: err}
 	}
 	return buf.Bytes(), nil
 }

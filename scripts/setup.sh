@@ -146,16 +146,18 @@ own_key() {
         \"*) key=${key#\"}; key=${key%%\"*} ;;
         \'*) key=${key#\'}; key=${key%%\'*} ;;
     esac
-    [ "$(printf '%s' "$key" | wc -c)" -eq 32 ] || return 1
+    local LC_ALL=C # counts bytes
+    # Two keys with a comma between are a server's own, while its key changes.
+    if [ "${#key}" -eq 65 ] && [ "${key:32:1}" = , ]; then return 0; fi
+    [ "${#key}" -eq 32 ] || return 1
     ! printf '%s' "$key" | grep -qiE 'change-me|^(0123456789abcdef|fedcba9876543210){2}$'
 }
 TOKEN_KEY=$(env_value AGENTRQ_SECRETS_ENCRYPTION_KEY || true)
 if ! own_key "$TOKEN_KEY"; then
-    # Up to v0.28.2 the server reads the old name alone.
+    # An existing .env may have it under this name.
     OLD_KEY=$(env_value AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY || true)
     TOKEN_KEY=${OLD_KEY:-$TOKEN_KEY}
 fi
-OTHER_KEY=$(env_value AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY || true)
 if ! own_key "$TOKEN_KEY"; then
     # Always asked: data in a volume or at another path cannot be seen from
     # here. What Enter answers follows what can.
@@ -222,7 +224,6 @@ AGENTRQ_REGION_HOME=$REGION_HOME
 # Authentication
 AGENTRQ_AUTH_JWT_SECRET=$JWT_SECRET
 AGENTRQ_SECRETS_ENCRYPTION_KEY=$TOKEN_KEY
-AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY=$OTHER_KEY
 # Images before v0.31.0 leave root sign-in off without this. Newer ones have it
 # on anyway unless an add-on signs people in: with such an add-on (AgentRQ
 # Pro's), set false before the first start.

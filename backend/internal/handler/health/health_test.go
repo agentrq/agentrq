@@ -9,7 +9,9 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
+	"time"
 )
 
 func probe(t *testing.T, h http.Handler, path string) *httptest.ResponseRecorder {
@@ -100,5 +102,45 @@ func TestReadinessWhileWaiting(t *testing.T) {
 	waiting = false
 	if rr := probe(t, h, ReadyPath); rr.Code != http.StatusOK || pings != 1 {
 		t.Errorf("readiness = %d after %d pings", rr.Code, pings)
+	}
+}
+
+// One missed answer is a slow one; from the second in a row on, each is told,
+// and none once the database answers again.
+func TestWatchDatabase(t *testing.T) {
+	old := watchInterval
+	watchInterval = time.Millisecond
+	t.Cleanup(func() { watchInterval = old })
+	answers := []bool{true, false, true, false, false, false, true, false}
+	asked := 0
+	var toldAt []int
+	var h *Handler
+	ctx, cancel := context.WithCancel(t.Context())
+	h = New(func(context.Context) error {
+		if want := asked > 0 && !answers[asked-1]; h.Away() != want {
+			t.Errorf("after ask %d: away = %v", asked, !want)
+		}
+		asked++
+		if asked >= len(answers) {
+			cancel()
+		}
+		if asked <= len(answers) && !answers[asked-1] {
+			return errors.New("away")
+		}
+		return nil
+	})
+	h.WatchDatabase(ctx, func() { toldAt = append(toldAt, asked) })
+	if !slices.Equal(toldAt, []int{5, 6}) {
+		t.Errorf("told at %v, want 5 and 6", toldAt)
+	}
+
+	// Waiting for its database, the server does not ask it.
+	ctx, cancel = context.WithCancel(t.Context())
+	h = New(func(context.Context) error { t.Error("asked"); return nil })
+	h.WaitWhile(func() bool { return true })
+	told := 0
+	h.WatchDatabase(ctx, func() { told++; cancel() })
+	if told != 1 {
+		t.Errorf("told %d times", told)
 	}
 }

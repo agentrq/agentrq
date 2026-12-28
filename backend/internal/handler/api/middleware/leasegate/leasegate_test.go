@@ -34,9 +34,9 @@ func TestGate(t *testing.T) {
 	lapsed = true
 	for _, tc := range []struct{ method, path, accept, contentType, body string }{
 		{http.MethodPost, "/api/v1/workspaces", "application/json", "application/json",
-			`{"error":{"message":"The server is waiting for its database and is not taking changes. Try again shortly.","code":503}}`},
+			`{"error":{"message":"The server is waiting for its database and is not taking changes. Try again shortly.","code":503,"reason":"databaseAway"}}`},
 		{http.MethodPost, "/mcp/workspace", "application/json, text/event-stream", "application/json",
-			`{"error":{"message":"The server is waiting for its database and is not taking changes. Try again shortly.","code":503}}`},
+			`{"error":{"message":"The server is waiting for its database and is not taking changes. Try again shortly.","code":503,"reason":"databaseAway"}}`},
 		{http.MethodGet, "/workspaces", "text/html,application/xhtml+xml", "text/plain; charset=utf-8", Message},
 	} {
 		rr := call(tc.method, tc.path, tc.accept)

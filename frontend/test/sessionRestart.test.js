@@ -21,6 +21,7 @@ const api = await import('../src/api')
 const { useSessionRestart, canRestart, restartLabel, sessionConfirm } = await import(
   '../src/composables/useSessionRestart'
 )
+const { forgetPersonState } = await import('../src/utils/personState')
 
 const SESSION = { id: 's1', workspaceId: 'ws1', machineId: 'm1', kind: 'claude-code' }
 
@@ -158,5 +159,34 @@ describe('sessionConfirm', () => {
       message: 'Billing stops now. Whatever it is doing is cut off, and its terminal is not kept.',
       confirmLabel: 'Stop',
     })
+  })
+})
+
+describe('a restart whose person has left', () => {
+  it('starts nothing once they sign out as the terminal is measured', async () => {
+    const { d, restarter } = deps({
+      measureTerminalSize: vi.fn(async () => {
+        forgetPersonState()
+        return { cols: 100, rows: 30 }
+      }),
+    })
+    expect(await restarter.restart(SESSION)).toBeNull()
+    expect(d.restartSession).not.toHaveBeenCalled()
+    expect(restarter.error.value).toBe('')
+  })
+
+  it.each([
+    ['answered', async () => ({ session: { id: 's2' } })],
+    ['refused', async () => { throw new Error('gone') }],
+  ])('tells them nothing of one %s after they signed out', async (_, answer) => {
+    const { d, restarter } = deps({
+      restartSession: vi.fn(() => {
+        forgetPersonState()
+        return answer()
+      }),
+    })
+    expect(await restarter.restart(SESSION)).toBeNull()
+    expect(d.recordTelemetry).not.toHaveBeenCalled()
+    expect(restarter.error.value).toBe('')
   })
 })

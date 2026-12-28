@@ -208,7 +208,8 @@ func (r *repository) MarkSessionRestarting(ctx context.Context, id, userID int64
 // its row, and says whether it was one: the place is the new agent's to take.
 // One somebody asked to stop is not held.
 func (r *repository) holdEnded(ctx context.Context, id, machineID int64, exitCode *int, endedAt time.Time) (bool, error) {
-	fields := map[string]any{"ended_at": endedAt.UTC(), "updated_at": time.Now()}
+	// Ended, it is not an agent that does not answer, though its row stays.
+	fields := map[string]any{"ended_at": endedAt.UTC(), "updated_at": time.Now(), "quiet_since": nil}
 	if exitCode != nil {
 		fields["exit_code"] = *exitCode
 	}
@@ -391,18 +392,49 @@ func (r *repository) ForkFolderMachines(ctx context.Context, workspaceID, userID
 // terminal, scoped to the machine that sent it.
 func (r *repository) RecordSessionActivity(ctx context.Context, machineID int64, sessions []model.SessionActivity) error {
 	for _, a := range sessions {
+		var quietSince any
+		if a.Quiet {
+			// The first of an unbroken run is the one kept.
+			quietSince = gorm.Expr("COALESCE(quiet_since, ?)", a.At)
+			if a.Anew {
+				quietSince = a.At
+			}
+		}
 		err := r.conn(ctx).Model(&model.Session{}).
 			Where("id = ? AND machine_id = ?", a.SessionID, machineID).
 			Updates(map[string]any{
 				"last_output_at":  a.LastOutputAt,
 				"usage_limited":   a.UsageLimited,
 				"usage_resets_at": a.UsageResetsAt,
+				"quiet_since":     quietSince,
+				"heard_at":        a.At,
 			}).Error
 		if err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// ListOngoingAgentTasks is the ongoing tasks of the agent's in the given
+// workspaces, each with the agent it names, the one updated last first.
+func (r *repository) ListOngoingAgentTasks(ctx context.Context, userID int64, workspaceIDs []int64) ([]model.Task, error) {
+	var out []model.Task
+	err := r.conn(ctx).Model(&model.Task{}).Select("id, workspace_id, agent_id").
+		Where("user_id = ? AND workspace_id IN ? AND status = ? AND assignee = ?", userID, workspaceIDs, "ongoing", "agent").
+		Order("updated_at DESC, id DESC").Find(&out).Error
+	return out, err
+}
+
+// TasksAwaitingAPerson is those of the given tasks with a request still to be
+// answered: their agent waits for us then.
+func (r *repository) TasksAwaitingAPerson(ctx context.Context, userID int64, taskIDs []int64) ([]int64, error) {
+	db := r.conn(ctx)
+	mine := db.Model(&model.Task{}).Select("id").Where("user_id = ? AND id IN ?", userID, taskIDs)
+	var out []int64
+	err := r.conn(ctx).Model(&model.Message{}).Where("task_id IN (?)", mine).Where(pendingRequestClause(db)).
+		Distinct().Pluck("task_id", &out).Error
+	return out, err
 }
 
 // RecordSessionOptions keeps the model or effort last asked of a running
@@ -608,7 +640,7 @@ func (r *repository) ReconcileSessions(ctx context.Context, machineID int64, run
 	// One being restarted has ended, though its report was lost: kept for the
 	// restart to take, as one reported is.
 	err := unnamed().Where("stop_asked = ? AND ended_at IS NULL AND restart_until > ?", false, now).
-		Updates(map[string]any{"ended_at": now, "updated_at": time.Now()}).Error
+		Updates(map[string]any{"ended_at": now, "updated_at": time.Now(), "quiet_since": nil}).Error
 	if err != nil {
 		return err
 	}

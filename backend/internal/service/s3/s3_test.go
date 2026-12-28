@@ -13,8 +13,10 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/internal/service/dberr"
 	configmocks "github.com/agentrq/agentrq/backend/internal/service/mocks/config"
 	mocks "github.com/agentrq/agentrq/backend/internal/service/mocks/s3"
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -316,6 +318,17 @@ func TestS3(t *testing.T) {
 		assert.Equal(t, "ak", creds.AccessKeyID)
 		assert.Equal(t, "sk", creds.SecretAccessKey)
 	})
+}
+
+// Cut short, an object's body fails with what a cut database connection does.
+func TestGet_ACutBodyIsNotTheDatabases(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	client := mocks.NewMockS3API(ctrl)
+	client.EXPECT().GetObject(gomock.Any(), gomock.Any()).Return(&awss3.GetObjectOutput{Body: io.NopCloser(iotest.ErrReader(io.ErrUnexpectedEOF))}, nil)
+	_, err := (&service{client: client, bucket: "b"}).Get(t.Context(), "ns", "key")
+	if !errors.Is(err, io.ErrUnexpectedEOF) || dberr.Is(err) {
+		t.Errorf("got %v, the database's: %v", err, dberr.Is(err))
+	}
 }
 
 // roundTripper answers every request with an empty 200, keeping the last.

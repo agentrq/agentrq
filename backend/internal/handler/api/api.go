@@ -46,6 +46,7 @@ import (
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/authz"
+	"github.com/agentrq/agentrq/backend/internal/service/dberr"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	"github.com/agentrq/agentrq/backend/internal/service/hosts"
 	"github.com/agentrq/agentrq/backend/internal/service/license"
@@ -127,6 +128,9 @@ type (
 		AddOnAdminRoutes []AddOnRoutes
 		// AddOnPublicRoutes are those that need no sign-in.
 		AddOnPublicRoutes []AddOnRoutes
+		// Closed are the closed accounts; nil, without an add-on that closes
+		// any.
+		Closed ClosedAccounts
 		// AppConfig is the stored config, for the admin pages; nil, they have
 		// no config page.
 		AppConfig appconfig.Controller
@@ -175,6 +179,7 @@ type (
 		addOnSignInOff   bool
 		noProviders      bool
 		authz            *authz.Checker
+		closed           ClosedAccounts
 		addOnRoutes      map[string]bool // "GET /api/v1/..." of the add-ons' own
 		mcpManager       mcpManager
 		clusterStatus    clusterstatus.Controller
@@ -240,6 +245,7 @@ func New(p Params) (Handler, error) {
 		addOnSignInOff:   p.AddOnSignInOff,
 		noProviders:      p.NoProviders,
 		authz:            p.Authz,
+		closed:           p.Closed,
 		mcpManager:       liveMCPManager{p.MCPManager},
 		clusterStatus:    p.ClusterStatus,
 		machineRegistry:  p.MachineRegistry,
@@ -277,6 +283,7 @@ func New(p Params) (Handler, error) {
 		return nil, err
 	}
 
+	h.router.Use(tryAgainSoon)
 	h.registerPublicAuthRoutes()
 	// Enrolment cannot be authenticated: a daemon enrolling for the first time
 	// has only its code. Registered here, before the middleware below, because
@@ -293,6 +300,9 @@ func New(p Params) (Handler, error) {
 
 	// Protected routes
 	h.router.Use(h.authMiddleware())
+	if h.closed != nil {
+		h.router.Use(h.closedMiddleware())
+	}
 	if h.authz != nil {
 		h.router.Use(h.authzMiddleware())
 	}
@@ -544,6 +554,8 @@ func (h *handler) refreshSession() fiber.Handler {
 		switch err := h.renewSession(c); {
 		case errors.Is(err, addon.ErrNotSignedIn):
 			return c.Status(http.StatusUnauthorized).JSON(fiber.Map{"error": "session expired"})
+		case dberr.Away(err):
+			return notChecked(c, err, "")
 		case errors.Is(err, auth.ErrUnavailable):
 			zlog.Error().Err(err).Msg("the add-on that signs people in did not answer")
 			return c.Status(http.StatusServiceUnavailable).JSON(fiber.Map{"error": auth.ErrUnavailable.Error()})
@@ -705,6 +717,11 @@ func (h *handler) getAuthenticatedUser() fiber.Handler {
 			}
 			out["cacheKey"] = name
 		}
+		if h.closed != nil {
+			if no := h.closed.Notice(accountWorkedOn(c)); no != nil {
+				out["closed"] = mapper.FromAccountClosedEntityToView(*no)
+			}
+		}
 		if r := h.accountRegion(); r != nil {
 			out["region"] = r
 		}
@@ -730,6 +747,9 @@ func (h *handler) authMiddleware() fiber.Handler {
 		who, err := authn.Authenticate(c.Context(), tokenStr)
 		if errors.Is(err, auth.ErrOtherRegion) {
 			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": err.Error()})
+		}
+		if dberr.Away(err) {
+			return notChecked(c, err, "")
 		}
 		if errors.Is(err, auth.ErrUnavailable) {
 			// Not a 401, which the web app takes for signed out.
@@ -963,7 +983,7 @@ func (h *handler) setAgentModel() fiber.Handler {
 		ctx, cancel := newContext(c)
 		defer cancel()
 		if ok, err := h.crud.CheckWorkspaceAccess(ctx, workspaceID, userID); err != nil || !ok {
-			return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "forbidden"})
+			return notChecked(c, err, "forbidden")
 		}
 
 		srv := h.mcpManager.Get(workspaceID, userID)
@@ -1048,7 +1068,7 @@ func (h *handler) setAgentMode() fiber.Handler {
 		ctx, cancel := newContext(c)
 		defer cancel()
 		if ok, err := h.crud.CheckWorkspaceAccess(ctx, workspaceID, userID); err != nil || !ok {
-			return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "forbidden"})
+			return notChecked(c, err, "forbidden")
 		}
 
 		srv := h.mcpManager.Get(workspaceID, userID)
@@ -1097,7 +1117,7 @@ func (h *handler) setAgentEffort() fiber.Handler {
 		ctx, cancel := newContext(c)
 		defer cancel()
 		if ok, err := h.crud.CheckWorkspaceAccess(ctx, workspaceID, userID); err != nil || !ok {
-			return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "forbidden"})
+			return notChecked(c, err, "forbidden")
 		}
 
 		srv := h.mcpManager.Get(workspaceID, userID)

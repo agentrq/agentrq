@@ -125,12 +125,19 @@ type WorkspaceServer struct {
 	registerTaskAgent  RegisterTaskAgentFunc
 	getTask            GetTaskFunc
 	getTaskRow         GetTaskFunc
-	closings           func(ctx context.Context, taskID int64, since time.Time) (int, error) // see SetClosings
-	workspaceNotes     WorkspaceNotesFunc
-	workspaceMission   WorkspaceNotesFunc
-	supervisor         func(context.Context) bool
-	memoryHelp         MemoryHelp
-	skillGroups        addon.WorkspaceSkills
+	// emptyField empties what ToldOfDeny ticks off; nil ticks nothing off.
+	emptyField func(ctx context.Context, taskID, messageID int64, field string) error
+	// blockAfterDeny is BlockAfterDeny's write; nil blocks nothing.
+	blockAfterDeny   func(ctx context.Context, taskID int64, since time.Time, except []int64) (bool, error)
+	closings         func(ctx context.Context, taskID int64, since time.Time) (int, error) // see SetClosings
+	workspaceNotes   WorkspaceNotesFunc
+	workspaceMission WorkspaceNotesFunc
+	supervisor       func(context.Context) bool
+	// accountClosed, when set, is SetClosed's.
+	accountClosed  func() bool
+	accountClosing func(context.Context) <-chan struct{}
+	memoryHelp     MemoryHelp
+	skillGroups    addon.WorkspaceSkills
 	// a2ui validates cards; nil uses sharedA2UI.
 	a2ui                  a2ui.Service
 	recordAgentNote       AgentNoteRecorder
@@ -159,24 +166,26 @@ type WorkspaceServer struct {
 	plans                TaskPlanStore
 	agentSessions        AgentSessionStore
 	waiting              WaitingMessages
-	confirmingMu         sync.Mutex
-	confirming           map[string]*confirming // by session id
-	pushing              map[int64]int          // the messages being written now, under confirmingMu
-	unheard              []*unheardVerdict      // answers the client may not have; guarded by confirmingMu
-	answers              atomic.Int64           // gives each answer to a native agent its id
-	handOverMu           sync.Mutex             // one hand-over at a time, or two would give a message twice
-	away                 map[int64]away         // the waiting tasks whose agent is missing; guarded by handOverMu
-	handOverAge          time.Duration          // handOverAge; set with waiting, as is the next
-	confirmTimeout       time.Duration          // sessionPingTimeout
-	bus                  *eventbus.Bus
-	idgen                idgen.Service
-	storage              storage.Service
-	pubsub               pubsub.Service
-	tokenSvc             auth.TokenService
-	stopping             <-chan struct{} // the Manager's: closed as the server shuts down
-	autoAllowedToolsMu   sync.RWMutex
-	autoAllowedTools     []string
-	startedAt            time.Time // when this server was made
+	// heldWhileClosed is set as an answer is kept back from a closed account.
+	heldWhileClosed    atomic.Bool
+	confirmingMu       sync.Mutex
+	confirming         map[string]*confirming // by session id
+	pushing            map[int64]int          // the messages being written now, under confirmingMu
+	unheard            []*unheardVerdict      // answers the client may not have; guarded by confirmingMu
+	answers            atomic.Int64           // gives each answer to a native agent its id
+	handOverMu         sync.Mutex             // one hand-over at a time, or two would give a message twice
+	away               map[int64]away         // the waiting tasks whose agent is missing; guarded by handOverMu
+	handOverAge        time.Duration          // handOverAge; set with waiting, as is the next
+	confirmTimeout     time.Duration          // sessionPingTimeout
+	bus                *eventbus.Bus
+	idgen              idgen.Service
+	storage            storage.Service
+	pubsub             pubsub.Service
+	tokenSvc           auth.TokenService
+	stopping           <-chan struct{} // the Manager's: closed as the server shuts down
+	autoAllowedToolsMu sync.RWMutex
+	autoAllowedTools   []string
+	startedAt          time.Time // when this server was made
 
 	// callsMu is only ever held for a look: never while a call's own lock is
 	// waited for.
@@ -821,6 +830,11 @@ func (ps *WorkspaceServer) SendChannelNotification(ctx context.Context, taskID i
 	// that happens to be free; one naming none, with several attached, to one.
 	// An ongoing task whose agent has gone goes to one still here: the human
 	// switched agents, and a message for the one that left reaches nobody.
+	// Nothing reaches a closed account's agent: the poller offers what waits
+	// once it is open.
+	if ps.AccountClosed() {
+		return
+	}
 	t := ps.routedTask(ctx, taskID)
 	// A task assigned to the human is theirs: a message on it would start
 	// an agent on it, and a not started one would even be claimed.
@@ -1454,9 +1468,13 @@ func (ps *WorkspaceServer) pollOnce(tasks TaskLister) int64 {
 			return 0
 		}
 	}
+	if !ps.AccountClosed() && ps.heldWhileClosed.CompareAndSwap(true, false) {
+		ps.giveHeld(context.Background())
+	}
 	ps.pollMu.Lock()
 	defer ps.pollMu.Unlock()
-	if ps.writable(context.Background()) != nil {
+	// A closed account's tasks are left as they are.
+	if ps.AccountClosed() || ps.writable(context.Background()) != nil {
 		return 0
 	}
 
@@ -1487,7 +1505,7 @@ func (ps *WorkspaceServer) pollOnce(tasks TaskLister) int64 {
 			if rows, err := tasks.ListTasks(context.Background(), checkReq); err == nil && len(rows) > 0 && !ps.waitsToCarryOn(context.Background(), rows[0].ID) {
 				ongoingTask := rows[0]
 				msg := statusCheckMessage(ongoingTask)
-				ps.SendChannelNotification(context.Background(), ongoingTask.ID, msg)
+				ps.SendChannelNotification(agentlink.WithStatusCheck(context.Background()), ongoingTask.ID, msg)
 				ps.lastUpdateCheckAt = time.Now()
 			}
 		}
@@ -2974,6 +2992,11 @@ func (ps *WorkspaceServer) SendPermissionVerdict(ctx context.Context, v entity.P
 // that asked: a native link by its own call, an MCP session by the permission
 // channel notification.
 func (ps *WorkspaceServer) deliverVerdict(ctx context.Context, sessID string, p agentlink.PermissionRequest, behavior string) bool {
+	// Nothing lets a closed account's agent run a command: the answer is kept.
+	if permits(behavior) && ps.AccountClosed() {
+		ps.heldWhileClosed.Store(true)
+		return false
+	}
 	if link, ok := ps.agentLink(sessID); ok {
 		return link.DeliverVerdict(ctx, p, behavior)
 	}

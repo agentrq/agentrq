@@ -87,7 +87,7 @@ func TestFromErrorToHTTPResponse_RootAccountEmail(t *testing.T) {
 }
 
 func TestFromWaitingMessageToHTTPResponse(t *testing.T) {
-	want := `{"error":{"message":"wait","code":503}}`
+	want := `{"error":{"message":"wait","code":503,"reason":"databaseAway"}}`
 	if got := string(FromWaitingMessageToHTTPResponse("wait")); got != want {
 		t.Errorf("got %s", got)
 	}

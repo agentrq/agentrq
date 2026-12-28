@@ -22,12 +22,13 @@ import App from './App.vue'
 import { BASE_PATH, fetchUser, forgetUser } from './api'
 import { alreadySignedOut, forgetPerson, noteSignedIn, watchOtherTabs } from './composables/useForgetPerson'
 import { reopenStreams } from './useEventBus'
-import { forgetPersonState, onSessionEnded } from './utils/personState'
+import { forgetPersonState, onSessionEnded, personEpoch } from './utils/personState'
 import { usePlatformStore } from './stores/platformStore'
 import { firstMachineLanding } from './composables/useFirstMachine'
 import { onAdminPage } from './utils/adminPages'
 import { SIGN_IN_UNAVAILABLE } from './utils/loginRedirect'
 import { LOCKED_EVENT, LOCKED_PATH, lockMessage } from './utils/licenseLock'
+import { CLOSED_EVENT, accountNoter, closedAccount, noteAccount, openWhileClosed } from './utils/closedAccount'
 import { startSentry } from './utils/sentry'
 import { adminPageRoutes } from './addons'
 import { pageModeRoutes } from './pageModes'
@@ -189,6 +190,9 @@ export const clickOutside = {
   },
 }
 
+/** How long after a refusal read as open the user is read again. */
+export const CLOSED_RECHECK_MS = 10_000
+
 /**
  * Navigation guard: every route except those marked `meta.public` requires a
  * signed-in user.
@@ -196,6 +200,8 @@ export const clickOutside = {
  * A failed lookup is treated the same as no user — if we cannot confirm who is
  * signed in, the login page is the safe destination. A 503 is a server that
  * cannot tell right now: the page says so, and keeps where they were going.
+ * Except while the account is closed, when the user is read at every page:
+ * then only a 401 signs them out, and a failed read keeps what was last heard.
  *
  * `fetchUserFn` is a parameter so the guard can be tested without a network.
  */
@@ -207,12 +213,23 @@ export function createAuthGuard(fetchUserFn = fetchUser, onSignedIn = () => {}) 
 
     const signIn = to.meta.resume ? { path: '/login', query: { redirect_url: BASE_PATH + to.fullPath } } : '/login'
     try {
-      const user = await fetchUserFn()
+      // A closed account may be open by now: asked again, not remembered.
+      const closed = closedAccount.value
+      const since = personEpoch()
+      if (closed) forgetUser()
+      // A read that fails, as over a network drop, is no sign-out: a 401 is none.
+      const user = await fetchUserFn().catch((err) => {
+        // Nor is the closing of a person who left while it was read.
+        if (!closed || since !== personEpoch()) throw err
+        return { closed }
+      })
       if (!user) return signIn
       if (user.license?.locked) {
         lockMessage.value = user.license.message
         return LOCKED_PATH
       }
+      noteAccount(user.closed)
+      if (user.closed && !openWhileClosed(to.path, user.closed.pages)) return user.closed.pages[0]
     } catch (err) {
       if (err?.status !== 503) return signIn
       return { path: '/login', query: { error: SIGN_IN_UNAVAILABLE, redirect_url: BASE_PATH + to.fullPath } }
@@ -246,7 +263,11 @@ export function createAgentRQApp({ history, platform = 'web', os = '' } = {}) {
   // Whatever another person left in this browser goes before a page draws. A
   // stream another tab still holds is of their session, so it is reopened.
   const readUser = async () => {
-    const user = await fetchUser()
+    // Asked around the read alone: noting a sign-in over somebody else forgets
+    // them, which is no reason to drop what this read says of its own person.
+    const since = personEpoch()
+    const read = await fetchUser()
+    const user = read && since !== personEpoch() ? { ...read, closed: undefined } : read
     if (user) await noteSignedIn(user, { onOtherPerson: reopenStreams })
     return user
   }
@@ -267,6 +288,21 @@ export function createAgentRQApp({ history, platform = 'web', os = '' } = {}) {
     }
   })
   watchOtherTabs(leave)
+  // Off a page a closed account cannot use, to the add-on's.
+  const leaveClosed = () => {
+    const page = router.currentRoute.value
+    if (!closedAccount.value || page.meta.public || onAdminPage(router)) return
+    const { pages } = closedAccount.value
+    if (!openWhileClosed(page.path, pages)) router.replace(pages[0])
+  }
+  // Ahead of the guards, so a refusal met while a page is opened is left to
+  // them, and to afterEach for one met past them.
+  let opening = false
+  router.beforeEach(() => { opening = true })
+  router.afterEach(() => {
+    opening = false
+    leaveClosed()
+  })
   router.beforeEach(createAuthGuard(readUser, () => {
     if (!sentryStarted) {
       sentryStarted = true
@@ -292,6 +328,34 @@ export function createAgentRQApp({ history, platform = 'web', os = '' } = {}) {
   // but the admin's, where a new key is saved.
   window.addEventListener(LOCKED_EVENT, () => {
     if (router.currentRoute.value.path !== LOCKED_PATH && !onAdminPage(router)) router.replace(LOCKED_PATH)
+  })
+
+  let recheck = null
+  /** The signed-in user read anew, with `note` to record what they say; null if unread. */
+  const readAgain = async () => {
+    forgetUser()
+    const note = accountNoter()
+    const user = await fetchUser().catch(() => null)
+    return user && { closed: user.closed, note }
+  }
+
+  // The account closed while a page was on screen.
+  window.addEventListener(CLOSED_EVENT, async () => {
+    if (opening) return
+    // A refusal names one page; the signed-in user names them all.
+    const user = await readAgain()
+    if (user?.closed) user.note(user.closed)
+    // Refused, and yet read as open: another server of the deployment may not
+    // have heard. Asked again later, or the shell would load at once to be
+    // refused again, for as long as they disagree.
+    else if (user) {
+      recheck ??= setTimeout(async () => {
+        recheck = null
+        const later = await readAgain()
+        if (later) later.note(later.closed)
+      }, CLOSED_RECHECK_MS)
+    }
+    leaveClosed()
   })
 
   const pinia = createPinia()

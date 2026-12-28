@@ -368,3 +368,15 @@ func TestAStoredSecretOfDigitsIsReadAsTheServersOwn(t *testing.T) {
 		t.Errorf("read %q, %v", got, err)
 	}
 }
+
+// A closed account's agents are not started again until it is open.
+func TestRestarterLeavesAClosedAccount(t *testing.T) {
+	a, launched := restarter(storedSecret{secret: "new"}, nil, nil)
+	a.p.Closed = func(userID int64) bool { return userID == restartID.UserID }
+	a.Start(restartID, entity.SessionView{ID: "s1"}, nil)
+	select {
+	case got := <-launched:
+		t.Errorf("started %s", got)
+	case <-time.After(100 * time.Millisecond):
+	}
+}
