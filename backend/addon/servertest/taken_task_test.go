@@ -206,12 +206,14 @@ func TestAnotherTasksTurnIsNotTouched(t *testing.T) {
 			}
 			a.n.write(askAgain)
 			a.until("the next command has a card", func() bool { return a.cards() == 2 })
-			// It may be sent only the server's receipt of its own frames ("ack"),
-			// which goes out each second: watch for longer, so that a fast machine
-			// meets one as a slow one does.
+			// Only the server's receipt of the agent's own frames ("ack") may come.
+			// It goes out each second, so watch longer: a fast machine meets one too.
 			for end := time.After(1500 * time.Millisecond); ; {
 				select {
-				case f := <-sent:
+				case f, open := <-sent:
+					if !open {
+						t.Fatal("the line closed")
+					}
 					if f.Kind != "ack" {
 						t.Fatalf("the agent was sent %+v", f)
 					}
