@@ -285,9 +285,8 @@ func TestSavingAWorkflowAsTextKeepsWhatItsStepsWere(t *testing.T) {
 			22: {"human", "", pauseAccount, pauseAccount},
 			23: {"human", "", pauseLeaver, pauseLeaver},
 			24: {"human", "", pauseStays, pauseStays},
-			// It has the words of one that no longer stands as it was, so it may
-			// be that one, moved.
-			25: {"human", pausedStatus, pauseLeaver, pauseAccount},
+			// The one on 15 took the place of the paused one there.
+			25: {"human", "", pauseAccount, pauseAccount},
 			26: {"human", pausedStatus, pauseLeaver, pauseAccount},
 		}; !maps.Equal(got, want) {
 			t.Errorf("got  %+v\nwant %+v", got, want)

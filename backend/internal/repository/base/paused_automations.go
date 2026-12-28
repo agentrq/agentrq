@@ -97,22 +97,25 @@ type PausedAutomations struct {
 // ListPausedAutomations are the account's paused triggers and steps, the
 // longest paused first.
 func (r *repository) ListPausedAutomations(ctx context.Context, accountID int64, limit int) (PausedAutomations, error) {
-	return r.listAutomations(ctx, limit, "user_id = ? AND status = ?", accountID, pausedStatus)
+	return r.listAutomations(ctx, limit, func(db *gorm.DB) *gorm.DB {
+		return db.Where("user_id = ? AND status = ?", accountID, pausedStatus)
+	})
 }
 
 // ListAgentAutomations are the account's running triggers and steps an agent
 // made and nobody is known for.
 func (r *repository) ListAgentAutomations(ctx context.Context, accountID int64, limit int) (PausedAutomations, error) {
-	return r.listAutomations(ctx, limit,
-		"user_id = ? AND status <> ? AND created_by = ? AND made_for_user_id = 0 AND changed_for_user_id = 0", accountID, pausedStatus, "agent")
+	return r.listAutomations(ctx, limit, func(db *gorm.DB) *gorm.DB {
+		return db.Where("user_id = ? AND status <> ? AND created_by = ? AND made_for_user_id = 0 AND changed_for_user_id = 0", accountID, pausedStatus, "agent")
+	})
 }
 
-func (r *repository) listAutomations(ctx context.Context, limit int, query string, args ...any) (PausedAutomations, error) {
+func (r *repository) listAutomations(ctx context.Context, limit int, only func(*gorm.DB) *gorm.DB) (PausedAutomations, error) {
 	var out PausedAutomations
-	if err := r.conn(ctx).Where(query, args...).Order("updated_at, id").Limit(limit).Find(&out.Triggers).Error; err != nil {
+	if err := r.conn(ctx).Scopes(only).Order("updated_at, id").Limit(limit).Find(&out.Triggers).Error; err != nil {
 		return PausedAutomations{}, err
 	}
-	if err := r.conn(ctx).Where(query, args...).Order("updated_at, id").Limit(limit).Find(&out.Steps).Error; err != nil {
+	if err := r.conn(ctx).Scopes(only).Order("updated_at, id").Limit(limit).Find(&out.Steps).Error; err != nil {
 		return PausedAutomations{}, err
 	}
 	return out, nil

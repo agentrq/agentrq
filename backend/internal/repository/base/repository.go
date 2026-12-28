@@ -4155,49 +4155,82 @@ func (r *repository) ListTasksByWorkflowID(ctx context.Context, workflowID int64
 }
 
 // nameSteps says whose work each of steps is, which replace were, and whether
-// it is paused. The same one as before is left as it was. Another stays paused
-// when a paused one had its event in its workspace, or when a paused one that is
-// gone had its words and one of those two: a save of the text would start what
-// waits. Any other is by's.
-func nameSteps(steps, were []model.WorkflowStep, by people, createdBy string) {
-	words := func(a, b model.WorkflowStep) bool { return a.Title == b.Title && a.Body == b.Body }
-	left, kept := slices.Clone(were), make([]bool, len(steps))
+// it is paused, and answers which of them are as one of were was. Those are left
+// as they were. The others are by's, unless the pause of one of were passes to
+// them, or a save of the text would start what waits. The text carries no words,
+// so what a step is goes by its event, workspace and next event first.
+func nameSteps(steps, were []model.WorkflowStep, by people, createdBy string) (kept []bool) {
+	left := slices.Clone(were)
+	kept, done := make([]bool, len(steps)), make([]bool, len(steps))
+	take := func(like func(model.WorkflowStep) bool) (model.WorkflowStep, bool) {
+		at := slices.IndexFunc(left, like)
+		if at < 0 {
+			return model.WorkflowStep{}, false
+		}
+		old := left[at]
+		left = slices.Delete(left, at, at+1)
+		return old, true
+	}
+	paused := func(i int, old model.WorkflowStep) {
+		s := &steps[i]
+		s.CreatedBy, s.MadeForUserID, s.Status = old.CreatedBy, old.MadeForUserID, old.Status
+		s.ChangedForUserID, done[i] = cmp.Or(by.changed, old.ChangedForUserID), true
+	}
+	sameRoute := func(a, b model.WorkflowStep) bool {
+		return a.EventID == b.EventID && a.WorkspaceID == b.WorkspaceID && a.EmitEventID == b.EmitEventID
+	}
 	// The unchanged ones first, so that an edited one takes none of their places.
 	for i := range steps {
 		s := &steps[i]
 		s.CreatedBy, s.MadeForUserID, s.ChangedForUserID = createdBy, by.created, by.changed
-		at := slices.IndexFunc(left, func(o model.WorkflowStep) bool {
-			return o.EventID == s.EventID && o.WorkspaceID == s.WorkspaceID && o.EmitEventID == s.EmitEventID &&
-				words(o, *s) && o.Assignee == s.Assignee && o.AllowAllCommands == s.AllowAllCommands
+		old, ok := take(func(o model.WorkflowStep) bool {
+			return sameRoute(o, *s) && o.Title == s.Title && o.Body == s.Body && o.Assignee == s.Assignee && o.AllowAllCommands == s.AllowAllCommands
 		})
-		if at >= 0 {
-			old := left[at]
+		if ok {
 			s.CreatedBy, s.MadeForUserID, s.ChangedForUserID, s.Status = old.CreatedBy, old.MadeForUserID, old.ChangedForUserID, old.Status
-			left, kept[i] = slices.Delete(left, at, at+1), true
+			kept[i], done[i] = true, true
 		}
 	}
+	// Then those with other words: a running one runs, a paused one waits.
 	for i := range steps {
-		s := &steps[i]
-		if kept[i] {
+		if done[i] {
 			continue
 		}
-		pool := were
-		at := slices.IndexFunc(pool, func(o model.WorkflowStep) bool {
-			return o.Status == pausedStatus && o.EventID == s.EventID && o.WorkspaceID == s.WorkspaceID
-		})
-		if at < 0 {
-			// Moved: to another workspace, or under another event.
-			pool = left
-			at = slices.IndexFunc(pool, func(o model.WorkflowStep) bool {
-				return o.Status == pausedStatus && words(o, *s) && (o.EventID == s.EventID || o.WorkspaceID == s.WorkspaceID)
-			})
-		}
-		if at >= 0 {
-			old := pool[at]
-			s.CreatedBy, s.MadeForUserID, s.Status = old.CreatedBy, old.MadeForUserID, old.Status
-			s.ChangedForUserID = cmp.Or(by.changed, old.ChangedForUserID)
+		if old, ok := take(func(o model.WorkflowStep) bool { return sameRoute(o, steps[i]) }); ok {
+			done[i] = true
+			if old.Status == pausedStatus {
+				paused(i, old)
+			}
 		}
 	}
+	// A new one beside a paused one, on its event in its workspace, waits too.
+	for i := range steps {
+		if done[i] {
+			continue
+		}
+		beside := func(o model.WorkflowStep) bool {
+			return o.Status == pausedStatus && o.EventID == steps[i].EventID && o.WorkspaceID == steps[i].WorkspaceID
+		}
+		if old, ok := take(beside); ok {
+			paused(i, old)
+		} else if at := slices.IndexFunc(were, beside); at >= 0 {
+			paused(i, were[at])
+		}
+	}
+	// A paused one that is gone was moved: a new one on its event or in its
+	// workspace takes its pause, once.
+	for i := range steps {
+		if done[i] {
+			continue
+		}
+		old, ok := take(func(o model.WorkflowStep) bool {
+			return o.Status == pausedStatus && (o.EventID == steps[i].EventID || o.WorkspaceID == steps[i].WorkspaceID)
+		})
+		if ok {
+			paused(i, old)
+		}
+	}
+	return kept
 }
 
 // holdPeopleOfSteps keeps those a workflow's steps name from leaving until tx
@@ -4255,7 +4288,7 @@ func (r *repository) ReplaceWorkflow(ctx context.Context, w model.Workflow, step
 				return err
 			}
 		}
-		nameSteps(steps, was, by, madeBy(ctx))
+		kept := nameSteps(steps, was, by, madeBy(ctx))
 		for i := range steps {
 			s := &steps[i]
 			if s.Status == pausedStatus {
@@ -4267,7 +4300,7 @@ func (r *repository) ReplaceWorkflow(ctx context.Context, w model.Workflow, step
 			}
 			s.MadeForUserID, s.ChangedForUserID = is.created, is.changed
 			// Saved by somebody gone: what it adds or changes waits.
-			if by.gone && s.ChangedForUserID == by.changed {
+			if by.gone && !kept[i] {
 				s.Status = pausedStatus
 			}
 		}

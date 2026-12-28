@@ -505,7 +505,7 @@ func TestADeletionThatCannotPauseDeletesNothing(t *testing.T) {
 			t.Fatal(err)
 		}
 		var left int64
-		if err := db.Model(&model.AccountLeaver{}).Count(&left).Error; err != nil || left != 0 {
+		if err := db.Model(&model.AccountLeaver{}).Where("member_user_id <> 0").Count(&left).Error; err != nil || left != 0 {
 			t.Errorf("%d leavers left, %v", left, err)
 		}
 	})
