@@ -26,10 +26,12 @@ type Action string
 
 // Authentication.
 const (
-	AuthLogin   Action = "auth.login"
-	AuthLogout  Action = "auth.logout"
-	AdminLogin  Action = "admin.login"
-	AdminLogout Action = "admin.logout"
+	AuthLogin  Action = "auth.login"
+	AuthLogout Action = "auth.logout"
+	// The session put on another account the person may work on, or back.
+	AuthAccountSwitch Action = "auth.account.switch"
+	AdminLogin        Action = "admin.login"
+	AdminLogout       Action = "admin.logout"
 )
 
 // A signed-in person refused by the add-on that decides what they may do;
