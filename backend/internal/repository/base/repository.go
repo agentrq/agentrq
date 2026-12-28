@@ -1056,6 +1056,12 @@ func (r *repository) DeleteWorkspace(ctx context.Context, id int64, userID int64
 
 // deleteWorkspaceRows deletes a workspace and everything in it, inside tx.
 func deleteWorkspaceRows(tx *gorm.DB, id int64, userID int64) ([]model.TaskAttachment, error) {
+	// The workspace is held before its tasks, the order a start takes them in.
+	// One that is not there is left to what follows.
+	if _, err := lockWorkspace(tx, id, userID); err != nil && !errors.Is(err, ErrNotFound) {
+		return nil, err
+	}
+
 	// 0. What an add-on keeps on it goes first.
 	if err := runHooks(hooks.workspaceDeleting, func(f func(*gorm.DB, int64, int64, time.Time) error) error {
 		return f(tx, id, userID, time.Now().UTC())

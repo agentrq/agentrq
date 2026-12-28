@@ -1607,8 +1607,11 @@ func (c *controller) asItStands(ctx context.Context, m model.Task, decide func(*
 		}
 		updated, err := write(next, columns)
 		if errors.Is(err, base.ErrOtherOngoing) {
-			// Named, unless it has moved on since.
-			if err := c.anotherOngoing(ctx, next, next.UserID); err != nil {
+			// Named, unless it has moved on since. This one counts by the status
+			// it has, not the one refused.
+			refused := next
+			refused.Status = m.Status
+			if err := c.anotherOngoing(ctx, refused, next.UserID); err != nil {
 				return model.Task{}, err
 			}
 			return model.Task{}, entity.ErrAnotherTaskOngoing
@@ -1620,7 +1623,8 @@ func (c *controller) asItStands(ctx context.Context, m model.Task, decide func(*
 		if err != nil {
 			return model.Task{}, err
 		}
-		m.Status = now.Status
+		// What decide reads.
+		m.Status, m.Assignee, m.CronSchedule = now.Status, now.Assignee, now.CronSchedule
 	}
 }
 

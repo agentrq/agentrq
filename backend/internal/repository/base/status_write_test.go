@@ -146,46 +146,59 @@ func TestAStatusWriteThatCannotLookForOthers(t *testing.T) {
 	})
 }
 
-// Emptying a message's field and a start take the workspace and the task in
-// the same order, so neither is lost to a deadlock.
-func TestEmptyMessageFieldBesideAStart(t *testing.T) {
-	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
-		if db.Name() != "postgres" {
-			t.Skip("SQLite has one writer at a time")
-		}
-		task := statusTasks(t, db, 1, "notstarted")[0]
-		if err := db.Create(&model.Message{ID: 1, TaskID: task.ID, Metadata: []byte(`{"deniedCommand":"rm"}`)}).Error; err != nil {
-			t.Fatal(err)
-		}
-		emptied := make(chan error, 1)
-		err := db.Transaction(func(tx *gorm.DB) error {
-			// What a start holds first.
-			if err := holdWorkspace(tx, 1, 7); err != nil {
-				return err
-			}
-			go func() {
-				emptied <- r.EmptyMessageField(context.Background(), 1, task.ID, 7, 1, "deniedCommand")
-			}()
-			for end := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-				var waiting int64
-				if err := db.Raw("SELECT COUNT(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'").Scan(&waiting).Error; err != nil {
-					return err
+// Whatever else takes a workspace and its tasks takes them in the order a
+// start does, the workspace first, so neither is lost to a deadlock.
+func TestBesideAStart(t *testing.T) {
+	for name, other := range map[string]func(r Repository, task model.Task) error{
+		"a message's field is emptied": func(r Repository, task model.Task) error {
+			return r.EmptyMessageField(context.Background(), task.WorkspaceID, task.ID, 7, 1, "deniedCommand")
+		},
+		"the workspace is deleted": func(r Repository, task model.Task) error {
+			_, err := r.DeleteWorkspace(context.Background(), task.WorkspaceID, 7)
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+				if db.Name() != "postgres" {
+					t.Skip("SQLite has one writer at a time")
 				}
-				if waiting > 0 {
-					break
+				if err := db.AutoMigrate(model.Migrated()...); err != nil {
+					t.Fatal(err)
 				}
-				if time.Now().After(end) {
-					return errors.New("nothing waits for the workspace")
+				task := statusTasks(t, db, 1, "notstarted")[0]
+				if err := db.Create(&model.Message{ID: 1, TaskID: task.ID, Metadata: []byte(`{"deniedCommand":"rm"}`)}).Error; err != nil {
+					t.Fatal(err)
 				}
-			}
-			var held model.Task
-			return tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", task.ID).Take(&held).Error
+				done := make(chan error, 1)
+				err := db.Transaction(func(tx *gorm.DB) error {
+					// What a start holds first.
+					if err := holdWorkspace(tx, 1, 7); err != nil {
+						return err
+					}
+					go func() { done <- other(r, task) }()
+					for end := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+						var waiting int64
+						if err := db.Raw("SELECT COUNT(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'").Scan(&waiting).Error; err != nil {
+							return err
+						}
+						if waiting > 0 {
+							break
+						}
+						if time.Now().After(end) {
+							return errors.New("nothing waits for the workspace")
+						}
+					}
+					var held model.Task
+					return tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", task.ID).Take(&held).Error
+				})
+				if err != nil {
+					t.Errorf("the start: %v", err)
+				}
+				if err := <-done; err != nil {
+					t.Errorf("the other: %v", err)
+				}
+			})
 		})
-		if err != nil {
-			t.Errorf("the start: %v", err)
-		}
-		if err := <-emptied; err != nil {
-			t.Errorf("the emptying: %v", err)
-		}
-	})
+	}
 }

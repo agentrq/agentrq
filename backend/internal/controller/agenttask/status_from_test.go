@@ -51,6 +51,20 @@ func TestSetStatusOverAChangedTask(t *testing.T) {
 		}
 	})
 
+	// So does one the person closed first, which the write refuses as such.
+	t.Run("closed while writing", func(t *testing.T) {
+		e := newEnv(t, model.Workspace{})
+		gomock.InOrder(
+			read(e, "notstarted"),
+			write(e, "notstarted", &base.TaskClosedError{Status: "rejected"}),
+			read(e, "rejected"),
+		)
+		got, err := e.c.SetStatus(entity.WithStatusFrom(context.Background(), "notstarted"), 101, "ongoing")
+		if err != nil || got.Status != "rejected" || len(e.actions()) != 0 {
+			t.Fatalf("got %q, %v, published %v", got.Status, err, e.actions())
+		}
+	})
+
 	// A change meant for a task still as it was leaves a changed one alone.
 	for name, stored := range map[string][]string{"changed before": {"rejected"}, "changed while writing": {"notstarted", "rejected"}} {
 		t.Run(name, func(t *testing.T) {

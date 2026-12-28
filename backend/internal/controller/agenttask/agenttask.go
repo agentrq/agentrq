@@ -291,6 +291,11 @@ func (c Controller) setStatus(ctx context.Context, taskID int64, status string) 
 		// no longer read as taken from it.
 		var closed *base.TaskClosedError
 		if errors.As(err, &closed) {
+			// The server's own change is only from the status it names: read
+			// again, the task has another and is left alone.
+			if entity.GetStatusFrom(ctx) != "" && try < statusTries {
+				continue
+			}
 			return model.Task{}, fmt.Errorf("the user %s this task, so only they can reopen it, as they do by writing in it", closed.Status)
 		}
 		if err != nil {
