@@ -554,3 +554,30 @@ func TestAnInstanceWithoutEmailTakesNothing(t *testing.T) {
 		w.is(c, 2, 0, 0, 0)
 	})
 }
+
+// An address the server hangs up on spends tries, so it is given up on, and
+// each time the pace pauses.
+func TestAServerThatHangsUpOnAnAddress(t *testing.T) {
+	forEachWorld(t, 1, func(t *testing.T, w *world) {
+		logged(t)
+		c := w.server(true)
+		w.started(c)
+		w.mails.HangUp(address(100))
+		for try := range len(_laterDelays) + 1 {
+			if err := w.db.Model(&model.MailingDelivery{}).Where("user_id = ?", 100).Update("not_before", 0).Error; err != nil {
+				t.Fatal(err)
+			}
+			w.now()
+			c.step(bg)
+			var pace model.MailingPace
+			if err := w.db.First(&pace, "id = ?", 1).Error; err != nil {
+				t.Fatal(err)
+			}
+			// Further off than the pace alone would put the next one.
+			if pause := time.Until(time.UnixMicro(pace.NextAt)); pause < _faultPause/2 {
+				t.Errorf("try %d: paused for %v", try, pause)
+			}
+		}
+		w.is(c, 0, 0, 1, 0)
+	})
+}

@@ -28,6 +28,9 @@ type Catcher struct {
 	silent   map[string]bool
 }
 
+// _hangUp is what Refuse never says: HangUp's mark.
+const _hangUp = "hang up"
+
 // Message is one the Catcher was sent.
 type Message struct{ To, Data string }
 
@@ -79,6 +82,13 @@ func (c *Catcher) MailSays(reply string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.mailSays = reply
+}
+
+// HangUp closes the connection at the RCPT of to, with no answer.
+func (c *Catcher) HangUp(to string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.refuse[to] = _hangUp
 }
 
 // Silent takes the message to to and hangs up with no answer.
@@ -143,6 +153,9 @@ func (c *Catcher) serve(conn net.Conn) {
 			c.mu.Lock()
 			reply := c.refuse[to]
 			c.mu.Unlock()
+			if reply == _hangUp {
+				return
+			}
 			if reply == "" {
 				reply = "250 ok"
 			}
