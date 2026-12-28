@@ -34,7 +34,7 @@ func TestListPausedWorkNamesWhatItIsAndWhose(t *testing.T) {
 	e.repo.EXPECT().ListEventsByUser(gomock.Any(), testUserID).Return([]model.Event{{ID: 3, Name: "built"}}, nil)
 	e.repo.EXPECT().SystemListUsers(gomock.Any(), []int64{gone, kept, gone, gone, 0, 0}).Return([]model.User{{ID: kept, Name: "K", Email: "k@example.com"}}, nil)
 	e.repo.EXPECT().ListWorkflowsByUser(gomock.Any(), testUserID).Return([]model.Workflow{{ID: 5, Name: "release"}}, nil)
-	e.repo.EXPECT().HasLeavers(gomock.Any(), testUserID).Return(true, nil)
+	e.repo.EXPECT().ListLeavers(gomock.Any(), testUserID).Return([]int64{0, gone}, nil)
 	e.repo.EXPECT().ListHookRegistrations(gomock.Any(), testUserID).Return([]model.HookRegistration{{ID: 8, Name: "ci", Enabled: true}}, nil)
 	e.repo.EXPECT().ListAccountSlackChannels(gomock.Any(), testUserID).Return([]model.SlackChannelLink{
 		{SlackWorkspaceLink: model.SlackWorkspaceLink{WorkspaceID: 4, SlackChannelID: "C1", SlackChannelName: "ops"}},
@@ -64,6 +64,10 @@ func TestListPausedWorkNamesWhatItIsAndWhose(t *testing.T) {
 		!slices.Equal(rs.SlackChannels, []entity.SlackChannel{{WorkspaceID: 4, Name: "ops"}, {WorkspaceID: 5, Name: "C2"}}) {
 		t.Errorf("may reach %+v %+v", rs.Hooks, rs.SlackChannels)
 	}
+	// Somebody whose account is gone is not named.
+	if !slices.Equal(rs.LeftUserIDs, []int64{gone}) {
+		t.Errorf("who left %v", rs.LeftUserIDs)
+	}
 }
 
 // Where nobody left, nothing is listed to look at again, and an empty list
@@ -72,7 +76,7 @@ func TestListPausedWorkOfOnePerson(t *testing.T) {
 	e := newTestController(t)
 	e.repo.EXPECT().ListPausedAutomations(gomock.Any(), testUserID, maxPausedTasks).Return(base.PausedAutomations{}, nil)
 	e.repo.EXPECT().CountPausedAutomations(gomock.Any(), testUserID).Return(int64(0), nil)
-	e.repo.EXPECT().HasLeavers(gomock.Any(), testUserID).Return(false, nil)
+	e.repo.EXPECT().ListLeavers(gomock.Any(), testUserID).Return(nil, nil)
 	rs, err := e.controller.ListPausedWork(t.Context(), entity.ListPausedWorkRequest{UserID: testUserIDStr})
 	if err != nil || rs.Paused != nil || rs.AgentMade != nil || rs.Hooks != nil || rs.SlackChannels != nil {
 		t.Errorf("listed %+v, %v", rs, err)
@@ -92,7 +96,7 @@ func TestListPausedWorkFails(t *testing.T) {
 		e.repo.EXPECT().ListEventsByUser(gomock.Any(), gomock.Any()).Return(nil, errs[3]).MaxTimes(1)
 		e.repo.EXPECT().SystemListUsers(gomock.Any(), gomock.Any()).Return(nil, errs[4]).MaxTimes(1)
 		e.repo.EXPECT().ListWorkflowsByUser(gomock.Any(), gomock.Any()).Return(nil, errs[5]).MaxTimes(1)
-		e.repo.EXPECT().HasLeavers(gomock.Any(), gomock.Any()).Return(true, errs[6]).MaxTimes(1)
+		e.repo.EXPECT().ListLeavers(gomock.Any(), gomock.Any()).Return([]int64{1}, errs[6]).MaxTimes(1)
 		e.repo.EXPECT().ListHookRegistrations(gomock.Any(), gomock.Any()).Return(nil, errs[7]).MaxTimes(1)
 		e.repo.EXPECT().ListAccountSlackChannels(gomock.Any(), gomock.Any()).Return(nil, errs[8]).MaxTimes(1)
 		if _, err := e.controller.ListPausedWork(t.Context(), entity.ListPausedWorkRequest{UserID: testUserIDStr, Shared: true}); !errors.Is(err, errs[failing]) {

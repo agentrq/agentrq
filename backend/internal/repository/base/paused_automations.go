@@ -181,11 +181,15 @@ func (r *repository) StartPausedAutomations(ctx context.Context, accountID, pers
 	return triggers, steps, nil
 }
 
-// HasLeavers reports whether somebody who worked on the account has left it.
-func (r *repository) HasLeavers(ctx context.Context, accountID int64) (bool, error) {
-	var n int64
-	err := r.conn(ctx).Model(&model.AccountLeaver{}).Where("user_id = ?", accountID).Count(&n).Error
-	return n > 0, err
+// ListLeavers are the people who have left the account and not come back, 0
+// for each who has deleted their account since, cleared or not.
+func (r *repository) ListLeavers(ctx context.Context, accountID int64) ([]int64, error) {
+	var ids []int64
+	db := r.conn(ctx)
+	err := db.Model(&model.AccountLeaver{}).
+		Select("CASE WHEN member_user_id IN (?) THEN 0 ELSE member_user_id END", db.Model(&model.AccountDeletion{}).Select("user_id")).
+		Where("user_id = ?", accountID).Order("member_user_id").Scan(&ids).Error
+	return ids, err
 }
 
 // ListAccountSlackChannels are the channels the account's workspaces are

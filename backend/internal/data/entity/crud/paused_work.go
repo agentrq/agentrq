@@ -37,13 +37,15 @@ type (
 	// ListPausedWorkResponse holds the paused triggers and steps, and what an
 	// agent made that nobody is known for, which runs. Once somebody has left
 	// the account it holds what they may know or reach too, which goes on as it
-	// is: the hook addresses and the Slack channels.
+	// is: the hook addresses and the Slack channels. LeftUserIDs says who left,
+	// so that an add-on's part of the page can list what else they are part of.
 	ListPausedWorkResponse struct {
 		Paused        []Automation
 		Total         int64 // of the paused ones, past those listed
 		AgentMade     []Automation
 		Hooks         []HookAddress
 		SlackChannels []SlackChannel
+		LeftUserIDs   []int64
 	}
 
 	HookAddress struct {

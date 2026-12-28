@@ -58,7 +58,7 @@ describe('the paused triggers and steps API', () => {
 
   it('has none on a server without the route', async () => {
     serve(404, {})
-    expect(await fetchPausedWork()).toEqual({ paused: [], total: 0, agentMade: [], hooks: [], slackChannels: [] })
+    expect(await fetchPausedWork()).toEqual({ paused: [], total: 0, agentMade: [], hooks: [], slackChannels: [], leftUserIds: [] })
   })
 
   it('refuses with what the server said, and its status', async () => {

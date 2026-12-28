@@ -5,6 +5,7 @@
 package base
 
 import (
+	"slices"
 	"testing"
 
 	"gorm.io/gorm"
@@ -49,15 +50,16 @@ func TestReadALeaverWhoDeletedTheirAccountCounts(t *testing.T) {
 		if _, err := PauseTasksOf(db, pauseAccount, pauseLeaver, dbT0); err != nil {
 			t.Fatal(err)
 		}
-		before, _ := r.HasLeavers(t.Context(), pauseAccount)
+		before, _ := r.ListLeavers(t.Context(), pauseAccount)
 		if err := r.DeleteAccount(t.Context(), pauseLeaver, dbT0); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := r.ClearDeletedAccount(t.Context(), pauseLeaver, dbT0); err != nil {
 			t.Fatal(err)
 		}
-		if left, err := r.HasLeavers(t.Context(), pauseAccount); !left || err != nil {
-			t.Errorf("HasLeavers %v before they deleted their account, %v after, %v", before, left, err)
+		// Somebody still left, but nobody is named any more.
+		if after, err := r.ListLeavers(t.Context(), pauseAccount); !slices.Equal(after, []int64{0}) || err != nil {
+			t.Errorf("leavers %v before they deleted their account, %v after, %v", before, after, err)
 		}
 	})
 }
