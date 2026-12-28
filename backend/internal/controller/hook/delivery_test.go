@@ -940,6 +940,67 @@ func TestAnAddOnFailingDuringAStopIsAskedAgain(t *testing.T) {
 	}
 }
 
+// The dispatcher may still be listing as a stop cuts a publish short. What is
+// released then is the next server's, not this one's to take again.
+func TestAStoppingServerDoesNotTakeBackWhatItReleased(t *testing.T) {
+	onEachDB(t, func(t *testing.T, f qFixture) {
+		ctx := context.Background()
+		f.fire.addOns, f.fire.makeErr = []int64{7}, errBoom
+		f.run.res = hookrunner.Result{Accept: true, Events: []hookrunner.EventOut{{Name: "push", Payload: "p"}}}
+		id := f.receive(t)
+		stopping, stop := context.WithCancel(ctx)
+		r := &listsLate{Repository: f.repo, t: t, listing: make(chan struct{}), released: make(chan struct{})}
+		f.ctl().repo = r
+		f.fire.during = func() { await(t, r.listing); stop() }
+		f.ctl().dispatch(stopping)
+		f.ctl().q.running.Wait()
+		if d := f.delivery(t, id); d.Claims != 1 || !slices.Equal(f.fire.made, []int64{7}) {
+			t.Fatalf("delivery = %+v, made %v", d, f.fire.made)
+		}
+
+		// The next server takes it at once.
+		f.fire.during, f.fire.makeErr = nil, nil
+		f.another().drain(ctx)
+		if d := f.delivery(t, id); d.Status != model.HookDeliveryPublished || f.tasks(t) != 1 || !slices.Equal(f.fire.made, []int64{7, 7}) {
+			t.Errorf("delivery = %+v, %d tasks, made %v", d, f.tasks(t), f.fire.made)
+		}
+	})
+}
+
+// await waits for a step of an order a test forces, and fails the test rather
+// than hang it when that step no longer happens.
+func await(t *testing.T, step <-chan struct{}) {
+	select {
+	case <-step:
+	case <-time.After(10 * time.Second):
+		t.Error("the forced order did not happen")
+	}
+}
+
+// listsLate holds the dispatcher's second list until a delivery has been
+// released, as a dispatcher slower than its own worker would.
+type listsLate struct {
+	Repository
+	t                 *testing.T
+	lists             int // the dispatcher's alone
+	listing, released chan struct{}
+	once              sync.Once
+}
+
+func (r *listsLate) ListDueHookDeliveries(ctx context.Context, now time.Time, busy []int64, limit int) ([]model.DueHookDelivery, error) {
+	if r.lists++; r.lists == 2 {
+		close(r.listing)
+		await(r.t, r.released)
+	}
+	return r.Repository.ListDueHookDeliveries(ctx, now, busy, limit)
+}
+
+func (r *listsLate) ReleaseHookDelivery(ctx context.Context, id int64, claims int32, now time.Time) error {
+	err := r.Repository.ReleaseHookDelivery(ctx, id, claims, now)
+	r.once.Do(func() { close(r.released) })
+	return err
+}
+
 // A task that cannot be stored keeps the mark off too: a second try stores
 // them all, once.
 func TestPublishStoresTheTasksWithTheMarkOrNothing(t *testing.T) {
