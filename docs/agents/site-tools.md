@@ -44,6 +44,9 @@ Workspace agents list and call the WebMCP tools of websites the human shares fro
   Until then it runs no call there: the call is the stopped share's, even when
   the site is shared again. After 30 days (`STOP_LIFE`) a stop no longer opens
   a connection but is kept: dropped, sharing again brings old approvals back.
+- **The extension tells accounts apart by the account worked on** (the ticket's
+  `acc`, `/auth/user`'s `accountId`), never by the person: one person's stop
+  for one account would go to another and be forgotten there.
 - **Only a browser's latest connection writes**, checked in each write's
   transaction: a dropped one the server still holds would undo a later stop.
 - **A refusal that is not about the tools carries `retry`**, or the popup stops
