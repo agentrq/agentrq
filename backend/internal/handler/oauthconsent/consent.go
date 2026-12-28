@@ -155,18 +155,21 @@ type Accounts interface {
 	FindUserByID(ctx context.Context, id int64) (entity.User, error)
 }
 
-// accountName is what the page calls account: its name and address, or the
-// address alone when the name could mislead.
+// accountName is what the page calls account: its verified address, and after
+// it the name, unless that could mislead. With no address there is no name.
 func accountName(ctx context.Context, accounts Accounts, account string) (string, error) {
 	user, err := accounts.FindUserByID(ctx, monoflake.IDFromBase62(account).Int64())
 	if err != nil {
 		return "", err
 	}
+	if user.Email == "" {
+		return "", ErrAccountUnnamed
+	}
 	name, err := auth.ValidateDisplayName(user.Name)
 	if err != nil || name == "" {
 		return user.Email, nil
 	}
-	return name + " (" + user.Email + ")", nil
+	return user.Email + " (" + name + ")", nil
 }
 
 // Serve shows the consent page on GET and acts on the person's choice on
@@ -248,7 +251,7 @@ func Serve(w http.ResponseWriter, r *http.Request, tokens auth.TokenService, acc
 						answerNo(w, req, ErrWorkspaceRefused)
 						return
 					}
-					http.Error(w, "Choose one of your workspaces for the app to work in. Go back and choose again.", http.StatusBadRequest)
+					http.Error(w, "Choose a workspace for the app to work in. Go back and choose again.", http.StatusBadRequest)
 					return
 				}
 			}

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/handler/oauthconsent/oauthconsenttest"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/authz"
@@ -66,7 +67,9 @@ func newRequest(o *outcome) Request {
 // handlerFor serves req as an authorize handler would once it has validated
 // the request.
 func handlerFor(tokens auth.TokenService, req Request) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { Serve(w, r, tokens, &accounts{}, req) })
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		Serve(w, r, tokens, &accounts{user: entity.User{Email: "grace@example.com"}}, req)
+	})
 }
 
 func authorizeGET() *http.Request {

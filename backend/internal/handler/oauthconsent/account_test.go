@@ -50,7 +50,7 @@ func TestConsentPageNamesAnAccountThatIsNotThePersonsOwn(t *testing.T) {
 	body := showAccountPage(t, of, onAccountRequest(&o)).Body.String()
 
 	for _, want := range []string{
-		`data-test="consent-owner">Grace Hopper (grace@example.com)<`,
+		`data-test="consent-owner">grace@example.com (Grace Hopper)<`,
 		"wants to connect to another account, not your own.",
 		// The person is still named apart from the account.
 		`data-test="consent-account">ada@example.com<`,
@@ -105,8 +105,27 @@ func TestConsentPageEscapesTheAccountsName(t *testing.T) {
 	if strings.Contains(body, "<img src=x>") {
 		t.Fatal("the account's name reached the page as markup")
 	}
-	if !strings.Contains(body, "&lt;img src=x&gt; (grace@example.com)") {
+	if !strings.Contains(body, "grace@example.com (&lt;img src=x&gt;)") {
 		t.Error("the account's name is not shown as text")
+	}
+}
+
+// A name may look like an address: the verified one comes first.
+func TestAnAccountIsNamedByItsAddressFirst(t *testing.T) {
+	var o outcome
+	of := &accounts{user: entity.User{Name: "ada@example.com", Email: "grace@example.com"}}
+	body := showAccountPage(t, of, onAccountRequest(&o)).Body.String()
+	if !strings.Contains(body, `data-test="consent-owner">grace@example.com (ada@example.com)<`) {
+		t.Error("the account's name comes before its address")
+	}
+}
+
+// Nothing to name it by would read as one's own account.
+func TestNoConsentPageForAnAccountWithNoAddress(t *testing.T) {
+	var o outcome
+	w := showAccountPage(t, &accounts{user: entity.User{Name: "Grace Hopper"}}, onAccountRequest(&o))
+	if w.Code != http.StatusInternalServerError || strings.Contains(w.Body.String(), `name="consent"`) {
+		t.Errorf("answered %d %s, want 500 and no form", w.Code, w.Body.String())
 	}
 }
 
