@@ -2,8 +2,9 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
+import { forgetPersonState } from '../src/utils/personState'
 
 const fetchWorkspaces = vi.fn()
 const getWorkspace = vi.fn()
@@ -625,6 +626,62 @@ describe('workspaceStore', () => {
 
       expect(store.isAgentConnected('a')).toBe(false)
     })
+  })
+})
+
+describe('workspaceStore and an agent that is not said quiet again', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    fetchWorkspaces.mockReset()
+    vi.useFakeTimers()
+  })
+  afterEach(() => vi.useRealTimers())
+
+  const since = '2026-01-01T10:00:00Z'
+  const read = async (store, ws) => {
+    fetchWorkspaces.mockResolvedValue({ workspaces: [{ id: 'w1', name: 'Ops', ...ws }] })
+    await store.fetchWorkspaces()
+  }
+
+  it('drops it after a while, unless a heartbeat says it again', async () => {
+    const store = useWorkspaceStore()
+    await read(store, {})
+    store.updateNoAnswer('w1', since, 's1', ['t1'])
+    await vi.advanceTimersByTimeAsync(60_000)
+    store.updateNoAnswer('w1', since, 's1', ['t1'])
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(store.getWorkspace('w1').noAnswerSince).toBe(since)
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(store.getWorkspace('w1').noAnswerSince).toBeUndefined()
+    expect(store.getWorkspace('w1').noAnswerTaskIds).toBeUndefined()
+  })
+
+  it.each([
+    ['the list', (store) => read(store, { noAnswerSince: since })],
+    ['one workspace', (store) => store.updateWorkspaceMetadata({ id: 'w1', name: 'Ops', noAnswerSince: since })],
+  ])('drops one a read of %s said', async (_, say) => {
+    const store = useWorkspaceStore()
+    await read(store, {})
+    await say(store)
+    expect(store.getWorkspace('w1').noAnswerSince).toBe(since)
+    await vi.advanceTimersByTimeAsync(75_000)
+    expect(store.getWorkspace('w1').noAnswerSince).toBeUndefined()
+  })
+
+  it('drops all of it once the agent is gone', async () => {
+    const store = useWorkspaceStore()
+    await read(store, {})
+    store.updateNoAnswer('w1', since, 's1', ['t1'])
+    store.updateAgentStatus('w1', false)
+    const gone = store.getWorkspace('w1')
+    expect([gone.noAnswerSince, gone.noAnswerSessionId, gone.noAnswerTaskIds]).toEqual([undefined, undefined, undefined])
+  })
+
+  it('keeps no clock for the person who left', async () => {
+    const store = useWorkspaceStore()
+    await read(store, { noAnswerSince: since })
+    forgetPersonState()
+    expect(vi.getTimerCount()).toBe(0)
   })
 })
 

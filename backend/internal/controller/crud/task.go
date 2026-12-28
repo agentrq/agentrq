@@ -548,6 +548,9 @@ func resumedByMessage(m *model.Task) []string {
 		return nil
 	}
 	switch m.Status {
+	case "ongoing":
+		// It may be blocked by the time the message is written.
+		return []string{base.ResumeIfBlocked}
 	case "blocked", "completed", "rejected":
 		m.Status = "ongoing"
 		return []string{"Status"}
@@ -748,6 +751,50 @@ func (c *controller) RespondToTask(ctx context.Context, req entity.RespondToTask
 	latest, err := c.repository.GetTask(ctx, req.WorkspaceID, req.TaskID, uid)
 	if err != nil {
 		latest = updated
+	}
+	rs.Task = modelMapper.FromTaskModelToTaskEntity(latest)
+	return rs, nil
+}
+
+func (c *controller) SendHeldMessage(ctx context.Context, req entity.SendHeldMessageRequest) (*entity.SendHeldMessageResponse, error) {
+	if _, err := c.ensureActiveWorkspace(ctx, req.WorkspaceID, req.UserID); err != nil {
+		return nil, err
+	}
+	uid := monoflake.IDFromBase62(req.UserID).Int64()
+	m, err := c.repository.GetTaskRow(ctx, req.WorkspaceID, req.TaskID, uid)
+	if err != nil {
+		return nil, err
+	}
+	if m.Assignee != "agent" {
+		return nil, entity.ErrTaskWithPerson
+	}
+	was := m
+	changed := resumedByMessage(&m)
+	m.UpdatedAt = time.Now()
+	updated, err := c.repository.SendHeldMessage(ctx, m, was, req.MessageID, changed...)
+	rs := &entity.SendHeldMessageResponse{}
+	switch {
+	case errors.Is(err, base.ErrNotFound): // sent already, by another press
+	case errors.Is(err, base.ErrVersionConflict):
+		return nil, entity.ErrTaskChanged
+	case err != nil:
+		return nil, err
+	default:
+		for _, action := range []entity.Action{entity.ActionTaskUpdate, entity.ActionMessageSendHeld} {
+			c.emitEvent(ctx, entity.CRUDEvent{
+				Action:        action,
+				WorkspaceID:   req.WorkspaceID,
+				UserID:        uid,
+				ResourceType:  entity.ResourceTask,
+				ResourceID:    req.TaskID,
+				Actor:         entity.ActorHuman,
+				StatusChanged: action == entity.ActionTaskUpdate && updated.StatusChanged,
+			})
+		}
+	}
+	latest, err := c.repository.GetTask(ctx, req.WorkspaceID, req.TaskID, uid)
+	if err != nil {
+		return nil, err
 	}
 	rs.Task = modelMapper.FromTaskModelToTaskEntity(latest)
 	return rs, nil

@@ -57,7 +57,7 @@ func (c Controller) Reply(ctx context.Context, chatID string, text string, attac
 	// ongoing before it prompts, and a delivery stopped before its turn began
 	// still ends with one (#1351), which must leave the task to be sent again.
 	// A task assigned to the human changes status only by hand.
-	if m.Status == "notstarted" && m.Assignee != "human" && !isUsageFooter(metadataJSON) {
+	if m.Status == "notstarted" && m.Assignee != "human" && !isUsageFooter(metadataJSON) && !isDenialNote(metadataJSON) {
 		m.Status = "ongoing"
 		_, _ = c.Repo.UpdateTask(ctx, m, "Status")
 	}
@@ -175,6 +175,16 @@ func (c Controller) UpdateMessageMetadata(ctx context.Context, taskID int64, mes
 		},
 	})
 	return nil
+}
+
+// isDenialNote is whether a message's metadata makes it the note of a turn
+// ended on a denial, which starts nothing either: its task may have been handed
+// to another agent meanwhile.
+func isDenialNote(metadata datatypes.JSON) bool {
+	var m struct {
+		Command *string `json:"deniedCommand"`
+	}
+	return len(metadata) > 0 && json.Unmarshal(metadata, &m) == nil && m.Command != nil
 }
 
 // isUsageFooter is whether a message's metadata makes it the task's usage

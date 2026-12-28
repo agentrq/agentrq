@@ -12,5 +12,6 @@ const (
 	// errSlow is a read that did not answer in readWait.
 	errSlow       err = "no answer in time"
 	errPanicked   err = "the add-on panicked"
+	errStopped    err = "the server is stopping"
 	errIncomplete err = "ClosedAccounts needs List, Message and Pages"
 )

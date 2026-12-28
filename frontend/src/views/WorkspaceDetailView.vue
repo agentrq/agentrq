@@ -126,6 +126,7 @@
            agent's last screen. -->
       <TerminalText :asking="questionHere" :question="terminalQuestion" :screen="terminalScreen"
                     :screen-at="terminalScreenAt" :to="terminalQuestionPath || (terminalOffered ? terminalPath : '')" class="shrink-0" />
+      <NoAnswer :workspace-id="workspaceId" :since="noAnswerSince" :session-id="workspace?.noAnswerSessionId" />
 
       <!-- Content Area (Split Pane) -->
       <div class="flex flex-col @min-[48rem]:flex-row flex-1 min-h-0 w-full bg-transparent">
@@ -152,7 +153,7 @@
     <!-- Task Detail / Analytics Pane (Right) -->
     <div v-show="selectedTaskId || isFullPane || !isMobile || startAgentShown"
          class="flex-1 min-w-0 flex flex-col h-full bg-transparent">
-      <router-view v-if="selectedTaskId || isFullPane" @shows-question="taskShowsQuestion = $event" />
+      <router-view v-if="selectedTaskId || isFullPane" @shows-question="taskShowsQuestion = $event" @shows-no-answer="taskShowsNoAnswer = $event" />
       
       <!-- Empty state when no task is selected -->
       <!-- On a phone that opened it from the toolbar, a page of its own like
@@ -259,6 +260,7 @@ import { shortcutHint, usesCommandKey } from '../composables/useKeyboardShortcut
 import { usePlatformStore } from '../stores/platformStore';
 import { useExtensionPages } from '../composables/useExtensionPages';
 import { useWorkspaceTerminal } from '../composables/useWorkspaceTerminal';
+import NoAnswer from '../components/NoAnswer.vue';
 import { usePageMode } from '../composables/usePageMode';
 import { SERVER_AWAY, useServerWait } from '../composables/useServerWait';
 import { skillsTabPath } from '../composables/useSkills';
@@ -355,6 +357,13 @@ const terminalWaiting = computed(() => workspace.value?.agentAsking === true);
 // An open task that says it under its own working line is left to say it, so
 // it is not said twice.
 const taskShowsQuestion = ref(false);
+// Likewise for an agent that does not answer.
+const taskShowsNoAnswer = ref(false);
+// From the store alone, which drops a warning no heartbeat repeats: a copy read
+// for this page would keep it for good.
+const listed = computed(() => workspaceStore.getWorkspace(workspaceId.value));
+const noAnswerSince = computed(() => (isAgentConnected.value && !(selectedTaskId.value && taskShowsNoAnswer.value)
+  ? listed.value?.noAnswerSince : null));
 const questionHere = computed(() => terminalWaiting.value && !(selectedTaskId.value && taskShowsQuestion.value));
 const { question: terminalQuestion, questionPath: terminalQuestionPath, screen: terminalScreen, screenAt: terminalScreenAt } = useTerminalText({
   workspaceId,

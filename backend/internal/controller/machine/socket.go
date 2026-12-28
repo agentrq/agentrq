@@ -24,7 +24,8 @@ type Authenticator interface {
 	// for a token nobody holds and ErrMachineDisabled for a machine that has
 	// been turned off — the caller tells the daemon apart only in the second
 	// case, because "your machine was disabled" is actionable and "no such
-	// token" must not confirm anything to whoever presented it.
+	// token" must not confirm anything to whoever presented it. Any other
+	// error is a token that could not be checked.
 	AuthenticateMachine(ctx context.Context, token string) (Identity, error)
 	// Touch records a heartbeat and which instance holds the socket.
 	Touch(ctx context.Context, machineID int64, at time.Time, instanceID string) error

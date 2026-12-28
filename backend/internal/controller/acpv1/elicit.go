@@ -95,9 +95,14 @@ func (e *engineV1) elicited(ans agentlink.Answer) any {
 		return elicited(ans)
 	}
 	return standing{
+		shut:   func() bool { return ans.Action == "accept" && e.ws.AccountClosed() },
 		result: elicited(ans),
 		now: func(ctx context.Context) any {
-			if action, ok := e.ws.AnswerNow(ctx, e.linkID, ans.ID); ok && action != ans.Action {
+			action, ok := e.ws.AnswerNow(ctx, e.linkID, ans.ID)
+			if !ok && ans.Action == "accept" && e.ws.AccountClosed() {
+				action, ok = "cancel", true
+			}
+			if ok && action != ans.Action {
 				return createElicitationResponse{Action: action}
 			}
 			return elicited(ans)

@@ -16,6 +16,7 @@ import { ref, onUnmounted } from 'vue'
 import * as api from '../api'
 import { launchTerminalSize } from './useLaunchTerminalSize'
 import { initialParams, launchParamsPayload } from './useAgentLaunch'
+import { personEpoch } from '../utils/personState'
 
 /** How long a restart waits between stopping and starting. */
 export const RESTART_DELAY_SECONDS = 10
@@ -28,7 +29,8 @@ export function canRestart(session) {
 }
 
 /**
- * @param {object} [deps] the API functions and the one-second wait, swapped in tests
+ * @param {object} [deps] the API functions and the one-second wait, swapped in
+ *   tests; `leaveEnds: false` starts the agent again though the page is left
  */
 export function useSessionRestart(deps = {}) {
   const {
@@ -37,6 +39,7 @@ export function useSessionRestart(deps = {}) {
     recordTelemetry = (...a) => api.recordTelemetry(...a),
     measureTerminalSize = launchTerminalSize,
     wait = second,
+    leaveEnds = true,
   } = deps
 
   // The session being restarted, and the seconds left before it starts again.
@@ -47,7 +50,7 @@ export function useSessionRestart(deps = {}) {
 
   // A page left mid-countdown starts nothing: nobody is there to see it.
   onUnmounted(() => {
-    gone = true
+    gone = leaveEnds
   })
 
   /** Answers the new session, or null with `error` set. */
@@ -55,16 +58,20 @@ export function useSessionRestart(deps = {}) {
     if (session.value || !canRestart(target)) return null
     session.value = target
     error.value = ''
+    // Signed out meanwhile, it starts nothing: the session was another person's.
+    const epoch = personEpoch()
+    const over = () => gone || personEpoch() !== epoch
     try {
       await killSession(target.id)
       for (let left = RESTART_DELAY_SECONDS; left > 0; left--) {
         countdown.value = left
         await wait()
-        if (gone) return null
+        if (over()) return null
       }
       countdown.value = 0
       const { workspaceId, machineId, kind } = target
       const { cols, rows } = await measureTerminalSize()
+      if (over()) return null
       const created = await launchAgent(workspaceId, {
         machineId,
         kind,
@@ -79,7 +86,7 @@ export function useSessionRestart(deps = {}) {
       error.value = 'Failed to restart the session'
       return null
     } catch (e) {
-      error.value = e?.message || 'Failed to restart the session'
+      if (!over()) error.value = e?.message || 'Failed to restart the session'
       return null
     } finally {
       session.value = null

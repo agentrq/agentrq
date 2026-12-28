@@ -6,6 +6,7 @@ package base
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -19,7 +20,7 @@ import (
 
 func forEachWaitingDB(t *testing.T, fn func(t *testing.T, db *gorm.DB, r Repository)) {
 	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
-		if err := db.AutoMigrate(&model.Task{}, &model.Message{}, &model.ToolCall{}); err != nil {
+		if err := db.AutoMigrate(&model.Task{}, &model.Message{}, &model.ToolCall{}, &model.TaskStateTransition{}, &model.TaskLatency{}); err != nil {
 			t.Fatal(err)
 		}
 		fn(t, db, r)
@@ -103,12 +104,87 @@ func TestWaitingMessages(t *testing.T) {
 			t.Fatalf("still waiting: %v", messageIDs(msgs))
 		}
 		for _, want := range []int64{1, 0} {
-			if n, err := r.DropWaitingMessages(ctx, 1); err != nil || n != want {
-				t.Fatalf("dropped %d, %v; want %d", n, err, want)
+			if n, err := r.HoldWaitingMessages(ctx, 1); err != nil || n != want {
+				t.Fatalf("held %d, %v; want %d", n, err, want)
 			}
 		}
 		if tasks, _ := r.ListTasksWaitedOn(ctx, []int64{5, 6}); len(tasks) != 1 || tasks[0].ID != 2 {
 			t.Fatalf("still waited on %+v", tasks)
+		}
+		marked := func(id int64, waits, held bool) {
+			t.Helper()
+			var m model.Message
+			if err := db.Where("id = ?", id).Take(&m).Error; err != nil || m.WaitsForAgent != waits || m.NotDelivered != held {
+				t.Fatalf("message %d waits=%v notDelivered=%v, %v; want %v and %v", id, m.WaitsForAgent, m.NotDelivered, err, waits, held)
+			}
+		}
+		marked(13, false, true)
+		marked(12, false, false) // the agent had it
+
+		was, err := r.SystemGetTask(ctx, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		row := was
+		row.Status, row.UpdatedAt = "blocked", dbT0.Add(time.Hour)
+		// Given to a person, moved or closed since it was read, the task is
+		// left and the message keeps its mark.
+		for name, change := range map[string]map[string]any{
+			"a person's now":  {"assignee": "human"},
+			"moved":           {"workspace_id": 6},
+			"closed":          {"status": "completed"},
+			"another's":       {"user_id": 8},
+			"another agent's": {"agent_id": 8},
+		} {
+			if err := db.Model(&model.Task{}).Where("id = ?", 1).UpdateColumns(change).Error; err != nil {
+				t.Fatal(err)
+			}
+			if _, err := r.SendHeldMessage(ctx, row, was, 13, "Status"); !errors.Is(err, ErrVersionConflict) {
+				t.Fatalf("%s: %v, want a conflict", name, err)
+			}
+			marked(13, false, true)
+			now, err := r.SystemGetTask(ctx, 1)
+			if err != nil || now.Status == "blocked" {
+				t.Fatalf("%s: the task was written: %+v, %v", name, now, err)
+			}
+			if err := db.Model(&model.Task{}).Where("id = ?", 1).UpdateColumns(map[string]any{"assignee": was.Assignee,
+				"workspace_id": was.WorkspaceID, "status": was.Status, "user_id": was.UserID, "agent_id": was.AgentID}).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		// Nothing is written, the task's columns included, for a message
+		// without the mark, or another task's.
+		for _, id := range []int64{12, 21} {
+			if _, err := r.SendHeldMessage(ctx, row, was, id, "Status"); !errors.Is(err, ErrNotFound) {
+				t.Fatalf("sending %d: %v", id, err)
+			}
+		}
+		if got, err := r.SystemGetTask(ctx, 1); err != nil || got.Status != "ongoing" {
+			t.Fatalf("the task was written: %q, %v", got.Status, err)
+		}
+		got, err := r.SendHeldMessage(ctx, row, was, 13, "Status")
+		if err != nil || got.Status != "blocked" {
+			t.Fatalf("sent %+v, %v", got, err)
+		}
+		marked(13, true, false)
+
+		// The agent has one it was not sent, as when it reads the task.
+		if n, err := r.HoldWaitingMessages(ctx, 1); err != nil || n != 1 {
+			t.Fatalf("held %d, %v", n, err)
+		}
+		has(1, 1, 13)
+		marked(13, false, false)
+
+		// A database that refuses the write says so, and the task stays.
+		now, err := r.SystemGetTask(ctx, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Migrator().DropTable(&model.Message{}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.SendHeldMessage(ctx, row, now, 13, "Status"); err == nil || errors.Is(err, ErrNotFound) || errors.Is(err, ErrVersionConflict) {
+			t.Fatalf("sending without the table: %v", err)
 		}
 	})
 }

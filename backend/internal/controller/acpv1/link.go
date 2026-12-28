@@ -23,7 +23,8 @@ func (l *link) Token() string { return l.e.c.Token() }
 func (l *link) DeliverTask(ctx context.Context, taskID int64, content string, attachments ...agentlink.Attachment) {
 	brief, offer := agentlink.TaskOfferOf(ctx)
 	l.e.q.queue(delivery{taskID: taskID, content: content, command: agentlink.TypedOf(ctx),
-		messages: agentlink.MessagesOf(ctx), attachments: attachments, offer: offer, brief: brief})
+		messages: agentlink.MessagesOf(ctx), attachments: attachments, offer: offer, brief: brief,
+		check: agentlink.IsStatusCheck(ctx)})
 }
 
 // CancelTask is Stop: anything queued for the task is skipped, and a running
@@ -37,11 +38,56 @@ func (l *link) CancelTask(_ context.Context, taskID int64) bool {
 	return had
 }
 
+// CancelTurn is Send now: the running turn is told to stop, as by Stop, and
+// what is queued for the task stays. A turn not yet prompted is left to run,
+// and is no reason to refuse: what waits goes in its turn.
+func (l *link) CancelTurn(_ context.Context, taskID int64) bool {
+	if s := l.e.busySession(taskID); s != nil && l.e.cancelRunning(s, taskID) {
+		return true
+	}
+	return l.e.q.owns(taskID)
+}
+
+// cancelRunning cancels the turn s is in, and no later one, and reports whether
+// it had one: one prompted here, or one taken over, which the agent is in
+// before it is awaited here.
+func (e *engineV1) cancelRunning(s *session, taskID int64) bool {
+	s.turnMu.Lock()
+	defer s.turnMu.Unlock()
+	e.mu.Lock()
+	running, seq, turn, messages := s.stopTurn != nil || s.taken, s.seq, s.turn, s.messages
+	e.mu.Unlock()
+	if !running {
+		return false
+	}
+	e.q.cancelTurn(taskID, seq) // answered with an error, it is still the person's stop
+	// Cut before its answer, the turn must be neither carried on nor its
+	// messages handed over again. Only this turn's mark: the next may be marked.
+	ctx := context.WithoutCancel(e.ctx)
+	if len(messages) > 0 {
+		e.ws.AgentHasMessages(ctx, taskID, messages)
+	}
+	if turn != nil {
+		e.ws.EndAgentTurn(ctx, *turn)
+	}
+	e.cancelTurn(s)
+	return true
+}
+
 // cancelTurn asks the agent to stop the session's running turn.
 func (e *engineV1) cancelTurn(s *session) {
-	_ = e.peer.notify(methodSessionCancel, sessionIDParams{SessionID: s.id})
+	e.sendCancel(s)
 	e.settlePermissions(s.id)
 	e.settleAfterCancel(s)
+}
+
+// sendCancel tells the agent to stop, and notes that the turn's end is then
+// not the agent's own.
+func (e *engineV1) sendCancel(s *session) {
+	e.mu.Lock()
+	s.stopSent = true
+	e.mu.Unlock()
+	_ = e.peer.notify(methodSessionCancel, sessionIDParams{SessionID: s.id})
 }
 
 // ReleaseTask forgets the task's session; a turn still running on it is to

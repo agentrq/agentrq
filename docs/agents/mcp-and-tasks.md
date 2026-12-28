@@ -125,6 +125,14 @@ Free that lock by a `defer`. A request a panic cuts short waits on its card;
 with none shown it is denied, and the task and the agent are told the server
 denied it, never a person (`askCut`).
 
+**Nothing that waits is dropped.** A Stop marks it `not_delivered`: it stays in
+the thread, is handed over by nothing, and goes when somebody sends it. Send Now
+stops the running turn alone (`EndTurn`), so what waits goes next; cancelling
+the task's queued deliveries there lost messages the task then ended without.
+Sending a held one only makes it wait again: the hand-over gives it, reading
+each again before it goes, so a Stop holds a copy already read. Pushed by the request too, it outran a later Stop, or went twice. No
+prompt holds a held one, a follow-up included.
+
 **A completed or rejected task is not approved or rejected again.** The
 repository refuses that under the row lock (`DecideTask`, so approve through
 `RespondToTask`, never a status write) and closes the waiting permission cards
@@ -333,6 +341,9 @@ drops it, since every reply path (web, `/reply`, cards, Slack, follow-ups) ends
 there; checking in each caller left most of them pushing. **Nor does a
 message change its status**, whoever posts it: only a person does, by hand
 (`resumedByMessage`, and the agent's reply in `agenttask`).
+
+**Whether a message resumes a blocked task is decided by the row as the write
+holds it** (`ResumeIfBlocked`), or one blocked meanwhile stays blocked.
 
 **A task that names its agent (`Task.AgentID`) goes to that agent alone**, a
 link or MCP client matching by the id it was started as or the name it gave

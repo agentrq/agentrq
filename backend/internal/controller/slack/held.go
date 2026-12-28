@@ -93,7 +93,8 @@ func (c *controller) post(ctx context.Context, userID int64, b *backlog) {
 		if !ok {
 			return
 		}
-		c.handle(ctx, event, true)
+		// One on its way is finished: cut off, it may be posted and not recorded.
+		c.handle(context.WithoutCancel(ctx), event, true)
 		c.posted(userID, b, event)
 		select {
 		case <-ctx.Done():

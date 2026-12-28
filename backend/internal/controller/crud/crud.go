@@ -144,6 +144,7 @@ type (
 		Efforts(ctx context.Context, ids []int64) (map[int64]string, error)
 		RegisterMode(ctx context.Context, name string) int64
 		Modes(ctx context.Context, ids []int64) (map[int64]string, error)
+		AgentID(name string) int64
 	}
 
 	Controller interface {
@@ -178,6 +179,9 @@ type (
 	}
 
 	controller struct {
+		// started is when this server did: what it heard of agents begins then.
+		started time.Time
+
 		shown      *shownFiles
 		idgen      idgen.Service
 		repository base.Repository
@@ -265,6 +269,7 @@ func New(p Params) Controller {
 	}
 	return &controller{
 		shown:      newShownFiles(),
+		started:    time.Now(),
 		idgen:      p.IDGen,
 		repository: p.Repository,
 		storage:    p.Storage,
@@ -396,6 +401,9 @@ type TaskController interface {
 	// on is left out.
 	MessageWriters(ctx context.Context, msgs []model.Message) (map[int64]entity.TaskAgent, error)
 	RespondToTask(ctx context.Context, req entity.RespondToTaskRequest) (*entity.RespondToTaskResponse, error)
+	// SendHeldMessage has a message a Stop left undelivered wait for the
+	// agent again, reopening its task as a reply does.
+	SendHeldMessage(ctx context.Context, req entity.SendHeldMessageRequest) (*entity.SendHeldMessageResponse, error)
 	ForkTask(ctx context.Context, req entity.ForkTaskRequest) (*entity.ForkTaskResponse, error)
 	UpdateTaskStatus(ctx context.Context, req entity.UpdateTaskStatusRequest) (*entity.UpdateTaskStatusResponse, error)
 	UpdateTaskOrder(ctx context.Context, req entity.UpdateTaskOrderRequest) (*entity.UpdateTaskOrderResponse, error)

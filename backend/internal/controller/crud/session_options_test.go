@@ -105,6 +105,37 @@ func TestRecordSessionAsking_AnnouncesANewQuestion(t *testing.T) {
 	}
 }
 
+// A quiet session's end is told, as no heartbeat names it again.
+func TestUpdateSessionState_SaysAQuietSessionEnded(t *testing.T) {
+	since := time.Now().Add(-time.Hour)
+	quiet := model.Session{ID: 9, UserID: 3, MachineID: 11, WorkspaceID: 7, QuietSince: &since}
+	elsewhere := quiet
+	elsewhere.MachineID = 12
+	for name, tc := range map[string]struct {
+		row    model.Session
+		status string
+		want   bool
+	}{
+		"it ends":                  {quiet, "killed", true},
+		"it runs":                  {quiet, "running", false},
+		"not quiet":                {model.Session{ID: 9, UserID: 3, MachineID: 11, WorkspaceID: 7}, "killed", false},
+		"another machine's, named": {elsewhere, "killed", false},
+	} {
+		env := newMachineTelemetryEnv(t)
+		env.repo.EXPECT().GetSession(gomock.Any(), int64(9), int64(3)).Return(tc.row, nil)
+		env.repo.EXPECT().UpdateSessionState(gomock.Any(), int64(9), int64(11), tc.status, nil, nil, false).Return(nil)
+		env.repo.EXPECT().DeleteFinishedSession(gomock.Any(), int64(9)).Return(nil).AnyTimes()
+		var told []string
+		_ = env.controller.UpdateSessionState(t.Context(), entity.UpdateSessionStateRequest{
+			SessionID: monoflake.ID(9).String(), MachineID: 11, UserID: monoflake.ID(3).String(), Status: tc.status,
+			NoAnswerEnded: func(ws string) { told = append(told, ws) },
+		})
+		if tc.want != (len(told) == 1) || tc.want && told[0] != monoflake.ID(7).String() {
+			t.Errorf("%s: told %v", name, told)
+		}
+	}
+}
+
 // A session that ends with a question waiting says so, once its end is kept.
 func TestUpdateSessionState_SaysAWaitingQuestionEnded(t *testing.T) {
 	waits := model.Session{ID: 9, UserID: 3, MachineID: 11, WorkspaceID: 7, Asking: true}

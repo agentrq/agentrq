@@ -42,7 +42,7 @@ type SessionController interface {
 	ForkFolderMachines(ctx context.Context, req entity.ActiveSessionRequest) ([]string, error)
 	RecordTerminalView(ctx context.Context, req entity.RecordTerminalViewRequest)
 	RecordSessionKill(ctx context.Context, req entity.RecordSessionKillRequest)
-	RecordSessionActivity(ctx context.Context, req entity.RecordSessionActivityRequest) error
+	RecordSessionActivity(ctx context.Context, req entity.RecordSessionActivityRequest) (*entity.RecordSessionActivityResponse, error)
 	RecordSessionOptions(ctx context.Context, req entity.RecordSessionOptionsRequest) error
 	RecordSessionAsking(ctx context.Context, req entity.RecordSessionAskingRequest) (*entity.RecordSessionAskingResponse, error)
 	ListAgentActivity(ctx context.Context, req entity.ListAgentActivityRequest) (*entity.ListAgentActivityResponse, error)
@@ -155,7 +155,7 @@ func (c *controller) UpdateSessionState(ctx context.Context, req entity.UpdateSe
 	// the read to, and only for the two states worth counting: the report
 	// itself must not fail over telemetry, so this never returns an error.
 	var counted *model.Session
-	var waiting, waitingUser int64
+	var waiting, waitingUser, quiet int64
 	if req.UserID != "" && (req.Status == machinerules.SessionRunning || machinerules.SessionTerminal(req.Status)) {
 		if uid := monoflake.IDFromBase62(req.UserID).Int64(); uid != 0 {
 			// A sign-in is no agent's session, and is not counted as one. One
@@ -164,6 +164,9 @@ func (c *controller) UpdateSessionState(ctx context.Context, req entity.UpdateSe
 			if s, err := c.repository.GetSession(ctx, id, uid); err == nil && s.Kind != model.SessionKindACPLogin {
 				if s.Asking && s.MachineID == req.MachineID && machinerules.SessionTerminal(req.Status) {
 					waiting, waitingUser = s.WorkspaceID, uid
+				}
+				if s.QuietSince != nil && s.MachineID == req.MachineID && machinerules.SessionTerminal(req.Status) {
+					quiet = s.WorkspaceID
 				}
 				if s.RestartAt == nil {
 					counted = &s
@@ -182,6 +185,9 @@ func (c *controller) UpdateSessionState(ctx context.Context, req entity.UpdateSe
 	}
 	if waiting != 0 && req.QuestionEnded != nil && !c.otherAsking(ctx, waitingUser, waiting, id) {
 		req.QuestionEnded(monoflake.ID(waiting).String())
+	}
+	if quiet != 0 && req.NoAnswerEnded != nil {
+		req.NoAnswerEnded(monoflake.ID(quiet).String())
 	}
 	if counted != nil {
 		action := entity.ActionMachineSessionOpen

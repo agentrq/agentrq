@@ -330,6 +330,7 @@ func (idWorkspaceServer) AgentTaskBody(_ context.Context, _, _ int64, body strin
 }
 func (idWorkspaceServer) SendChannelNotification(context.Context, int64, string, ...entity.Attachment) {
 }
+func (idWorkspaceServer) HandOverSoon()                                       {}
 func (idWorkspaceServer) HasRoomFor(context.Context, int64) bool              { return false }
 func (idWorkspaceServer) HasRoomForFork(context.Context, int64) bool          { return false }
 func (idWorkspaceServer) PrepareTerminalForTask(context.Context, int64, bool) {}
@@ -339,6 +340,9 @@ func (idWorkspaceServer) UpdateArchivedAt(*time.Time)                         {}
 func (idWorkspaceServer) ReleaseTask(context.Context, int64)                  {}
 func (idWorkspaceServer) RunsTask(int64) bool                                 { return false }
 func (idWorkspaceServer) StopTask(context.Context, int64) mcpctrl.StopOutcome {
+	return mcpctrl.StopOutcome{}
+}
+func (idWorkspaceServer) EndTurn(context.Context, int64) mcpctrl.StopOutcome {
 	return mcpctrl.StopOutcome{}
 }
 func (idWorkspaceServer) SetAgentModel(context.Context, string, string) error  { return nil }
@@ -660,6 +664,7 @@ var idCases = map[string]idCase{
 	"POST /pano/:id/comments":                                     {uses: usesAccount, body: `{"body":"c"}`},
 	"POST /push/subscribe":                                        {refused: true, body: `{"endpoint":"https://push.example.invalid/1","keys":{"p256dh":"p","auth":"a"},"workspaceId":"{W}"}`},
 	"POST /sentry":                                                {uses: usesNeither, body: `{}`},
+	"POST /sessions/:id/interrupt":                                {uses: usesAccount},
 	"POST /sessions/:id/terminal/ticket":                          {uses: usesBoth, says: "ticket:{P}:{A}"},
 	"POST /skills/import":                                         {uses: usesAccount, body: `{"url":"https://github.com/a/b"}`},
 	"POST /telemetry":                                             {uses: usesAccount, body: `{"action":"ui_search","workspaceId":"{W}"}`},
@@ -683,8 +688,10 @@ var idCases = map[string]idCase{
 	"POST /workspaces/:id/tasks/:taskID/fork":                     {uses: usesAccount, body: `{"messageId":"{E}"}`},
 	"POST /workspaces/:id/tasks/:taskID/handoff":                  {uses: usesAccount, body: `{"agent":"codex","text":"x"}`},
 	"POST /workspaces/:id/tasks/:taskID/permission":               {uses: usesAccount, body: `{"messageId":"{E}","requestId":"r","behavior":"allow"}`},
+	"POST /workspaces/:id/tasks/:taskID/messages/:messageID/send": {uses: usesAccount},
 	"POST /workspaces/:id/tasks/:taskID/reply":                    {uses: usesAccount, body: `{"reply":{"text":"x"}}`},
 	"POST /workspaces/:id/tasks/:taskID/respond":                  {uses: usesAccount, body: `{"response":{"action":"allow"}}`},
+	"POST /workspaces/:id/tasks/:taskID/end-turn":                 {uses: usesAccount},
 	"POST /workspaces/:id/tasks/:taskID/stop":                     {uses: usesAccount},
 	"POST /workspaces/:id/unarchive":                              {uses: usesAccount},
 	"POST /workspaces/supervisor":                                 {uses: usesAccount},

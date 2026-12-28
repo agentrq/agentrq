@@ -33,6 +33,8 @@ func (c *stubDaemonConn) Close() error          { return nil }
 type killCrud struct {
 	crud.Controller
 	session entity.SessionView
+	// unread is what reading the session answers, when set.
+	unread error
 	// kills records what the handler asked to be counted, so the test can
 	// check it was counted once and with the right scope.
 	kills []entity.RecordSessionKillRequest
@@ -41,6 +43,9 @@ type killCrud struct {
 }
 
 func (k *killCrud) GetSession(_ context.Context, _ entity.GetSessionRequest) (*entity.GetSessionResponse, error) {
+	if k.unread != nil {
+		return nil, k.unread
+	}
 	return &entity.GetSessionResponse{Session: k.session}, nil
 }
 
@@ -229,5 +234,65 @@ func TestKillSessionSaysTheAgentIsStillRunning(t *testing.T) {
 	}
 	if len(c.kills) != 0 {
 		t.Errorf("counted %+v, want nothing", c.kills)
+	}
+}
+
+// A daemon that takes an interrupt, and keeps what it was sent.
+type interruptDaemon struct{ sent []wire.Frame }
+
+func (c *interruptDaemon) Send(f wire.Frame) error { c.sent = append(c.sent, f); return nil }
+func (c *interruptDaemon) Close() error            { return nil }
+
+// Esc goes to a running session's machine, and the person reads why when it
+// could not.
+func TestInterruptSession(t *testing.T) {
+	registry := func(conn machinectrl.Conn, capabilities ...string) *machinectrl.Registry {
+		reg := machinectrl.NewRegistry("pod-a")
+		if conn != nil {
+			reg.Add(11, conn)
+			reg.SetCapabilities(11, conn, capabilities)
+		}
+		return reg
+	}
+	trail := captureAudit(t)
+	takes := &interruptDaemon{}
+	ended := runningSession()
+	ended.Status = machinectrl.SessionExited
+	for name, tc := range map[string]struct {
+		reg     *machinectrl.Registry
+		session entity.SessionView
+		want    int
+	}{
+		"sent":                   {registry(takes, wire.CapabilityInterrupt), runningSession(), http.StatusAccepted},
+		"it has stopped":         {registry(takes, wire.CapabilityInterrupt), ended, http.StatusConflict},
+		"an older agentrqd":      {registry(&interruptDaemon{}), runningSession(), http.StatusConflict},
+		"not connected":          {registry(nil), runningSession(), http.StatusConflict},
+		"no machine connections": {nil, runningSession(), http.StatusServiceUnavailable},
+		"socket broken":          {registry(&brokenDaemonConn{}, wire.CapabilityInterrupt), runningSession(), http.StatusBadGateway},
+	} {
+		h := &handler{crud: &killCrud{session: tc.session}, machineRegistry: tc.reg}
+		app := fiber.New()
+		app.Use(func(c fiber.Ctx) error { signedin.Set(c, "user-1", "user-1"); return c.Next() })
+		app.Post(_routePathSessionInterrupt, h.interruptSession())
+		res, err := app.Test(httptest.NewRequest(http.MethodPost, "/sessions/"+monoflake.ID(500).String()+"/interrupt", nil))
+		if err != nil || res.StatusCode != tc.want {
+			t.Errorf("%s: status = %v, %v; want %d", name, res.StatusCode, err, tc.want)
+		}
+	}
+	// A session that cannot be read, as another account's, is interrupted by nobody.
+	app := fiber.New()
+	app.Use(func(c fiber.Ctx) error { signedin.Set(c, "user-1", "user-1"); return c.Next() })
+	app.Post(_routePathSessionInterrupt, (&handler{crud: &killCrud{unread: entity.ErrNotFound}, machineRegistry: registry(takes, wire.CapabilityInterrupt)}).interruptSession())
+	if res, err := app.Test(httptest.NewRequest(http.MethodPost, "/sessions/"+monoflake.ID(500).String()+"/interrupt", nil)); err != nil || res.StatusCode != http.StatusNotFound {
+		t.Errorf("unread: status = %v, %v", res.StatusCode, err)
+	}
+	// Only the one that was sent.
+	trail.one(map[string]any{"action": "machine.terminal.interrupt", "outcome": "success", "user_id": "user-1"})
+	if len(takes.sent) != 1 {
+		t.Fatalf("sent %d frames", len(takes.sent))
+	}
+	ctl, err := wire.ParseControl(takes.sent[0])
+	if err != nil || ctl.Op != wire.OpInterruptSession || string(ctl.Body) != `{"sessionId":500}` {
+		t.Errorf("sent %s %s, %v", ctl.Op, ctl.Body, err)
 	}
 }

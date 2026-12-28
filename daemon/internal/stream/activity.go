@@ -14,7 +14,8 @@ import (
 )
 
 // What the heartbeat says about a session's agent: how long its terminal has
-// been quiet, and whether a usage-limit notice is on screen. A paused agent
+// been quiet, whether a usage-limit notice is on screen, and whether it shows a
+// turn with no sign of life. A paused agent
 // calls nothing and prints nothing more, so its screen is the only place the
 // pause shows.
 
@@ -36,6 +37,7 @@ var (
 // reading it at 6pm would move it to tomorrow.
 func (p *Pump) Activity() wire.SessionActivity {
 	line := p.Screen.UsageLimitNotice()
+	sign, still := p.Screen.stillTurn()
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	now := p.Now()
@@ -43,6 +45,7 @@ func (p *Pump) Activity() wire.SessionActivity {
 		p.limitLine, p.limitSeen = line, now
 	}
 	a := wire.SessionActivity{SessionID: p.SessionID, IdleSec: int64(now.Sub(p.lastOutput) / time.Second)}
+	a.Quiet = p.quietLocked(sign, still, now)
 	if line != "" {
 		a.UsageLimited = true
 		a.ResetsAt = ResetTime(line, p.limitSeen)

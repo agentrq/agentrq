@@ -118,6 +118,14 @@ type Repository interface {
 	ListStatusChanges(ctx context.Context, taskIDs []int64, since time.Time, excludeWorkspaceID int64) (changed, moved map[int64]time.Time, err error)
 	// UpdateTask writes only the columns of t it names, and UpdatedAt.
 	UpdateTask(ctx context.Context, t model.Task, columns ...string) (model.Task, error)
+	// BlockUntouchedTask moves the task to blocked, only while it is ongoing,
+	// assigned to the agent and in workspaceID, the workspace is not archived,
+	// and the person has written nothing on it since since but the messages in
+	// except. False for any other, with nothing written.
+	BlockUntouchedTask(ctx context.Context, workspaceID, taskID, userID int64, since time.Time, except []int64) (model.Task, bool, error)
+	// EmptyMessageField empties a field of a task's message's metadata, only
+	// while the task is still the workspace's and it is not archived.
+	EmptyMessageField(ctx context.Context, workspaceID, taskID, userID, messageID int64, field string) error
 	DeleteTask(ctx context.Context, workspaceID, taskID int64, userID int64) ([]model.TaskAttachment, error)
 	// These read who may still name a file: its task, the runs of it, the
 	// runs of a run, and, for one kept flat, any task of the account.
@@ -150,8 +158,15 @@ type Repository interface {
 	// AgentHasMessages records that the task's agent has these messages, and
 	// returns how many still waited.
 	AgentHasMessages(ctx context.Context, taskID int64, ids []int64) (int64, error)
-	// DropWaitingMessages has none of the task's messages wait any more.
-	DropWaitingMessages(ctx context.Context, taskID int64) (int64, error)
+	// HoldWaitingMessages has none of the task's messages wait any more, and
+	// marks each as not delivered. It returns how many waited.
+	HoldWaitingMessages(ctx context.Context, taskID int64) (int64, error)
+	// SendHeldMessage takes the not delivered mark off a message and writes
+	// the columns of its task t in one transaction; waits says whether the
+	// message now waits for the agent. ErrNotFound, and nothing written, for
+	// a message without the mark.
+	// It answers ErrVersionConflict when the task is no longer as was.
+	SendHeldMessage(ctx context.Context, t, was model.Task, messageID int64, columns ...string) (model.Task, error)
 	ListMessages(ctx context.Context, taskID int64) ([]model.Message, error)
 	UpdateMessageMetadata(ctx context.Context, taskID int64, messageID int64, metadata []byte) error
 	// MergeMessageMetadata changes what a message's metadata holds, with what
@@ -360,6 +375,8 @@ type Repository interface {
 	RecordSessionAsking(ctx context.Context, id, machineID int64, asking bool) (model.Session, bool, error)
 	ListLiveSessionsByUser(ctx context.Context, userID int64) ([]model.Session, error)
 	LatestOngoingAgentTasks(ctx context.Context, userID int64) (map[int64]int64, error)
+	ListOngoingAgentTasks(ctx context.Context, userID int64, workspaceIDs []int64) ([]model.Task, error)
+	TasksAwaitingAPerson(ctx context.Context, userID int64, taskIDs []int64) ([]int64, error)
 
 	// ToolCall
 	CreateToolCall(ctx context.Context, tc model.ToolCall, userID int64) (model.ToolCall, error)
@@ -1751,12 +1768,92 @@ func (r *repository) UpdateTask(ctx context.Context, t model.Task, columns ...st
 	return r.updateTask(ctx, t, columns, nil, nil)
 }
 
+func (r *repository) BlockUntouchedTask(ctx context.Context, workspaceID, taskID, userID int64, since time.Time, except []int64) (model.Task, bool, error) {
+	res, err := r.updateTask(ctx, model.Task{ID: taskID, Status: "blocked", UpdatedAt: time.Now()}, []string{"Status"},
+		func(t model.Task) error {
+			if t.WorkspaceID != workspaceID || t.UserID != userID || t.Status != "ongoing" || t.Assignee != "agent" {
+				return errTaskTouched
+			}
+			return nil
+		},
+		// Read in the write's own transaction, which holds the task's row.
+		func(tx *gorm.DB) error {
+			var archived int64
+			if err := tx.Model(&model.Workspace{}).Where("id = ? AND archived_at IS NOT NULL", workspaceID).Count(&archived).Error; err != nil {
+				return err
+			}
+			// The newest message for the agent, a person's on the web or in
+			// Slack and no supervisor's comment. Its time is compared here:
+			// SQLite compares times as text, whatever their zones.
+			q := tx.Model(&model.Message{}).Select("id", "created_at").Where("task_id = ? AND waits_for_agent = ?", taskID, true)
+			if len(except) > 0 {
+				q = q.Where("id NOT IN ?", except)
+			}
+			var newest []model.Message
+			if err := q.Order("id DESC").Limit(1).Find(&newest).Error; err != nil {
+				return err
+			}
+			if archived > 0 || len(newest) > 0 && newest[0].CreatedAt.After(since) {
+				return errTaskTouched
+			}
+			return nil
+		})
+	if errors.Is(err, errTaskTouched) || errors.Is(err, ErrNotFound) {
+		return model.Task{}, false, nil
+	}
+	return res, err == nil, err
+}
+
+// EmptyMessageField empties a field of the metadata of a task's message, only
+// while the task is workspaceID's and userID's and the workspace is not
+// archived, all held by the one write. Nothing is written otherwise.
+func (r *repository) EmptyMessageField(ctx context.Context, workspaceID, taskID, userID, messageID int64, field string) error {
+	return r.change(ctx, func(tx *gorm.DB) error {
+		m, err := heldMessage(tx, taskID, messageID)
+		if err != nil {
+			return err
+		}
+		// Held so that neither a move nor an archive lands before the write.
+		var held, open int64
+		err = tx.Model(&model.Task{}).Clauses(clause.Locking{Strength: "SHARE"}).
+			Where("id = ? AND workspace_id = ? AND user_id = ?", taskID, workspaceID, userID).
+			Select("id").Scan(&held).Error
+		if err != nil || held == 0 {
+			return err
+		}
+		err = tx.Model(&model.Workspace{}).Clauses(clause.Locking{Strength: "SHARE"}).
+			Where("id = ? AND archived_at IS NULL", workspaceID).
+			Select("id").Scan(&open).Error
+		if err != nil || open == 0 {
+			return err
+		}
+		metadata := map[string]any{}
+		if err := json.Unmarshal(m.Metadata, &metadata); err != nil {
+			return fmt.Errorf("message %d metadata: %w", messageID, err)
+		}
+		metadata[field] = ""
+		b, err := json.Marshal(metadata)
+		if err != nil {
+			return err
+		}
+		if err := tx.Model(&model.Message{}).Where("id = ?", messageID).Update("metadata", datatypes.JSON(b)).Error; err != nil {
+			return err
+		}
+		return messageEdited(tx, taskID)
+	})
+}
+
 // updateTask is UpdateTask, with what first writes, if any, in the same
 // transaction. allow, if any, refuses the write by the row as it is stored,
 // which no other change moves until this one ends.
 func (r *repository) updateTask(ctx context.Context, t model.Task, columns []string, allow func(stored model.Task) error, first func(tx *gorm.DB) error) (model.Task, error) {
 	selected := []string{"UpdatedAt"}
+	resume := false
 	for _, c := range columns {
+		if c == ResumeIfBlocked {
+			resume = true
+			continue
+		}
 		if !taskColumns[c] {
 			return model.Task{}, fmt.Errorf("update task: %q is not a column it may write", c)
 		}
@@ -1777,7 +1874,13 @@ func (r *repository) updateTask(ctx context.Context, t model.Task, columns []str
 				return err
 			}
 		}
-		if err := tx.Model(&model.Task{ID: t.ID}).Select(selected).Updates(&t).Error; err != nil {
+		write := selected
+		// Decided by the row as it is held: it may have been blocked since the
+		// caller read it.
+		if resume && prev.Status == "blocked" && prev.Assignee != "human" {
+			t.Status, write = "ongoing", append(slices.Clone(selected), "Status")
+		}
+		if err := tx.Model(&model.Task{ID: t.ID}).Select(write).Updates(&t).Error; err != nil {
 			return err
 		}
 		if err := tx.Where("id = ?", t.ID).Take(&res).Error; err != nil {

@@ -1314,7 +1314,7 @@ func TestReplyToTask_Success(t *testing.T) {
 	e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(task, nil)
 	e.idgen.EXPECT().NextID().Return(int64(101))
 	e.repo.EXPECT().CreateMessage(gomock.Any(), gomock.Any()).Return(nil)
-	e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any()).Return(task, nil)
+	e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), base.ResumeIfBlocked).Return(task, nil)
 	e.repo.EXPECT().GetTask(gomock.Any(), int64(1), int64(10), testUserID).Return(task, nil)
 
 	resp, err := e.controller.ReplyToTask(context.Background(), entity.ReplyToTaskRequest{
@@ -1885,7 +1885,7 @@ func TestRespondToTask_AttachmentOnly(t *testing.T) {
 	e.idgen.EXPECT().NextID().Return(int64(200)) // attachment ID
 	e.idgen.EXPECT().NextID().Return(int64(201)) // message ID
 	e.storage.EXPECT().Save(gomock.Any(), "base64data").Return(nil)
-	e.repo.EXPECT().PostMessage(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+	e.repo.EXPECT().PostMessage(gomock.Any(), gomock.Any(), gomock.Any(), base.ResumeIfBlocked).DoAndReturn(
 		func(_ context.Context, m model.Message, _ model.Task, _ ...string) (model.Task, error) {
 			if len(m.Attachments) == 0 {
 				return model.Task{}, fmt.Errorf("expected attachments to be stored in message")

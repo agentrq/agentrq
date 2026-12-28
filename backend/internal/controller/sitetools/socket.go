@@ -194,6 +194,16 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Outlives the request's context, which ends when ServeHTTP would.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	// Watched from before anything is stored, and asked again before the
+	// browser is admitted: the store may take long.
+	var shut <-chan struct{}
+	if h.Shut != nil {
+		shut = h.Shut(ctx, accountID, nil)
+	}
+
 	connecting, connected := context.WithTimeout(r.Context(), storeWait)
 	by, err := h.Store.Connect(connecting, accountID, browserID)
 	connected()
@@ -201,6 +211,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		log.Warn().Err(err).Int64("user_id", personID).Msg("[sitetools] connect")
 		http.Error(w, "try again", http.StatusServiceUnavailable)
 		return
+	}
+	select {
+	case <-shut:
+		http.Error(w, "the account is closed", http.StatusForbidden)
+		return
+	default:
 	}
 	ws, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
@@ -213,14 +229,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s := newSocket(h, r, conn, personID, accountID, browserID)
 	s.connectionID = by.ConnectionID
 	defer func() {
+		// First: what runs in the background may hold what finish waits for.
+		cancel()
 		h.Hub.Remove(accountID, browserID, conn)
 		_ = conn.Close()
 		s.finish()
 	}()
-
-	// Outlives the request's context, which ends when ServeHTTP would.
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 
 	if err := s.greet(ctx); err != nil {
 		// An empty list would make the extension forget its shares.
