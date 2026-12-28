@@ -260,12 +260,12 @@ func keeps(keep []any, m any) bool {
 func (r *repository) clearing(ctx context.Context, userID int64, clearRows func(*gorm.DB) (model.DeletedAccount, error)) (model.DeletedAccount, error) {
 	for attempt := 1; ; attempt++ {
 		var out model.DeletedAccount
-		// A clash is no error while another attempt follows.
-		in := ctx
-		if attempt < clearAttempts {
-			in = dbconn.Retried(ctx, clashed)
-		}
-		err := r.change(in, func(tx *gorm.DB) error {
+		err := r.change(ctx, func(tx *gorm.DB) error {
+			// A clash is no error while another attempt follows. Marked here, so
+			// that what runs after the commit, and is not tried again, is not.
+			if attempt < clearAttempts {
+				tx = tx.WithContext(dbconn.Retried(tx.Statement.Context, clashed))
+			}
 			// The tasks are held, and first, as this is when the snapshot is
 			// taken: an agent's message to one either is in it or waits, then
 			// fails, instead of refusing the task its delete.
@@ -280,7 +280,7 @@ func (r *repository) clearing(ctx context.Context, userID int64, clearRows func(
 			var err error
 			out, err = clearRows(tx)
 			return err
-		}, snapshot(r.conn(in))...)
+		}, snapshot(r.conn(ctx))...)
 		if err == nil {
 			return out, nil
 		}

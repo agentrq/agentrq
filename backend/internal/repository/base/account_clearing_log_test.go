@@ -16,6 +16,7 @@ import (
 	zlog "github.com/rs/zerolog/log"
 	"gorm.io/gorm"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/dbconn"
 )
@@ -80,6 +81,19 @@ func TestClearingAgainIsNoError(t *testing.T) {
 			if got := logged(); len(got) != c.errors {
 				t.Errorf("%s: %d errors logged, want %d: %q", c.name, len(got), c.errors, got)
 			}
+		}
+
+		// What runs after the commit is not tried again, so its clash is one.
+		clashes = 0
+		_, err := r.EmptyAccount(ctx, delUser, dbT0, func(tx *gorm.DB) error {
+			addon.AfterCommit(tx, func(ctx context.Context) {
+				clashes, with = 1, serialization
+				_ = db.Session(&gorm.Session{Logger: dbconn.Logger}).WithContext(ctx).Where("1 = 0").Delete(&model.Task{})
+			})
+			return nil
+		})
+		if got := logged(); err != nil || len(got) != 1 {
+			t.Errorf("after the commit: %v, errors logged: %q", err, got)
 		}
 	})
 }
