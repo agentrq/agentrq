@@ -466,7 +466,7 @@ type Repository interface {
 	ListAgentSchedules(ctx context.Context, accountID int64, limit int) ([]model.Task, error)
 	CountPausedAutomations(ctx context.Context, accountID int64) (int64, error)
 	StartPausedAutomations(ctx context.Context, accountID, personID int64, triggerIDs, stepIDs []int64, all bool, at time.Time) ([]int64, []int64, error)
-	HasLeavers(ctx context.Context, accountID int64) (bool, error)
+	ListLeavers(ctx context.Context, accountID int64) ([]int64, error)
 	ListAccountSlackChannels(ctx context.Context, accountID int64) ([]model.SlackChannelLink, error)
 	SystemCheckTaskExists(ctx context.Context, workspaceID, parentID int64, status string) (bool, error)
 	SystemCreateCronRun(ctx context.Context, t model.Task) (bool, error)

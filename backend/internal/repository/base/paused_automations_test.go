@@ -537,8 +537,8 @@ func TestWhatSomebodyWhoLeftMayReachIsFound(t *testing.T) {
 		}
 		left := func(want bool) {
 			t.Helper()
-			if got, err := r.HasLeavers(ctx, pauseAccount); got != want || err != nil {
-				t.Errorf("has leavers %v, %v, want %v", got, err, want)
+			if got, err := r.ListLeavers(ctx, pauseAccount); (len(got) > 0) != want || err != nil || want && !slices.Equal(got, []int64{pauseLeaver}) {
+				t.Errorf("leavers %v, %v, want any %v", got, err, want)
 			}
 		}
 		left(false)
@@ -560,5 +560,38 @@ func TestWhatSomebodyWhoLeftMayReachIsFound(t *testing.T) {
 		if err != nil || len(links) != 1 || links[0].WorkspaceID != 10 || links[0].SlackChannelName != "ops" {
 			t.Errorf("channels %+v, %v, want workspace 10's", links, err)
 		}
+	})
+}
+
+// Each account is told of its own people alone, and names nobody whose account
+// is deleted, cleared or not.
+func TestLeaversAreTheAccountsOwn(t *testing.T) {
+	forEachKept(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		migrateAll(t, db)
+		const other, elsewhere = int64(4000), int64(5000)
+		mustCreate(t, db, &model.User{ID: pauseLeaver, Email: "l@example.com"}, &model.User{ID: pauseStays, Email: "s@example.com"},
+			&model.User{ID: elsewhere, Email: "e@example.com"}, &model.User{ID: pauseAccount, Email: "a@example.com"}, &model.User{ID: other, Email: "o@example.com"})
+		for _, left := range [][2]int64{{pauseAccount, pauseLeaver}, {pauseAccount, pauseStays}, {other, pauseLeaver}, {other, elsewhere}} {
+			if _, err := PauseTasksOf(db, left[0], left[1], dbT0); err != nil {
+				t.Fatal(err)
+			}
+		}
+		check := func(when string, account int64, want ...int64) {
+			t.Helper()
+			got, err := r.ListLeavers(t.Context(), account)
+			slices.Sort(got)
+			slices.Sort(want)
+			if err != nil || !slices.Equal(got, want) {
+				t.Errorf("%s: %d is told of %v, %v, want %v", when, account, got, err, want)
+			}
+		}
+		check("all left", pauseAccount, pauseLeaver, pauseStays)
+		check("all left", other, pauseLeaver, elsewhere)
+		check("all left", pauseLeaver)
+		if err := r.DeleteAccount(t.Context(), pauseLeaver, dbT0); err != nil {
+			t.Fatal(err)
+		}
+		check("deleted, not cleared", pauseAccount, 0, pauseStays)
+		check("deleted, not cleared", other, 0, elsewhere)
 	})
 }

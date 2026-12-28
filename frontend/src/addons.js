@@ -69,7 +69,7 @@
  *   details, given `doc`.
  * - `pausedWorkParts`: components drawn at the end of the paused work page,
  *   each with its own heading and reads, for what else somebody who left the
- *   account may still reach.
+ *   account may still reach. Who that is: `leftUserIds` of `fetchPausedWork`.
  * - `signIn`: `{ offered, component }`, its ways to sign in, on the login and
  *   sign-up pages and never the admins': `offered(config)` says whether it
  *   has any now, from the server's answer to GET /auth/config, since nobody

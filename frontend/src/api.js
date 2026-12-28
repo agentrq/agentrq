@@ -1295,13 +1295,13 @@ export async function startPausedTasks({ taskIds, all } = {}) {
 
 // The paused event triggers and workflow steps, what an agent made that nobody
 // is known for, and, once somebody has left, the hook addresses and Slack
-// channels: { paused, agentMade, hooks, slackChannels }. A server without the
-// route has none of them.
+// channels: { paused, agentMade, hooks, slackChannels, leftUserIds }. A server without the
+// route has none of them, and an older one sends no leftUserIds.
 export async function fetchPausedWork() {
   const res = await apiFetch(`${API_BASE_URL}/account/paused-work`);
-  if (res.status === 404) return { paused: [], total: 0, agentMade: [], hooks: [], slackChannels: [] };
+  if (res.status === 404) return { paused: [], total: 0, agentMade: [], hooks: [], slackChannels: [], leftUserIds: [] };
   if (!res.ok) throw await refusal(res, 'Failed to load the paused work');
-  return res.json();
+  return { leftUserIds: [], ...(await res.json()) };
 }
 
 // Starts paused triggers and steps again, as the signed-in person's from then

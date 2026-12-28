@@ -40,13 +40,16 @@ func fromAutomationEntitiesToView(as []entity.Automation) []view.Automation {
 func FromListPausedWorkResponseEntityToHTTPResponse(rs *entity.ListPausedWorkResponse) []byte {
 	out := view.ListPausedWorkResponse{
 		Paused: fromAutomationEntitiesToView(rs.Paused), Total: rs.Total, AgentMade: fromAutomationEntitiesToView(rs.AgentMade),
-		Hooks: []view.HookAddress{}, SlackChannels: []view.SlackChannel{},
+		Hooks: []view.HookAddress{}, SlackChannels: []view.SlackChannel{}, LeftUserIDs: []string{},
 	}
 	for _, h := range rs.Hooks {
 		out.Hooks = append(out.Hooks, view.HookAddress{ID: monoflake.ID(h.ID).String(), Name: h.Name, Enabled: h.Enabled})
 	}
 	for _, s := range rs.SlackChannels {
 		out.SlackChannels = append(out.SlackChannels, view.SlackChannel{WorkspaceID: monoflake.ID(s.WorkspaceID).String(), Name: s.Name})
+	}
+	for _, id := range rs.LeftUserIDs {
+		out.LeftUserIDs = append(out.LeftUserIDs, monoflake.ID(id).String())
 	}
 	b, _ := json.Marshal(out)
 	return b

@@ -1024,7 +1024,9 @@ paths:
         work in it, `agentMade` lists what an agent made that nobody is known
         for, which runs. Once somebody has left it, `hooks` and
         `slackChannels` list what they may know or reach, which goes on as it
-        is until changed. At most 500 triggers and 500 steps are listed.
+        is until changed, and `leftUserIds` says who left, but for those who
+        have since deleted their account. At most 500 triggers and 500 steps
+        are listed.
       responses:
         '200':
           description: OK
@@ -1057,6 +1059,9 @@ paths:
                       properties:
                         workspaceId: { type: string }
                         name: { type: string }
+                  leftUserIds:
+                    type: array
+                    items: { type: string }
         '403':
           description: The person is not an admin of the account.
           content:

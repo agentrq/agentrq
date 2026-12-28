@@ -75,7 +75,7 @@ func TestPausedTriggersAndStepsOverREST(t *testing.T) {
 		`{"paused":[{"id":"00000000005","kind":"step","title":"s","workspaceId":"00000000001","eventId":"00000000002","eventName":"built",`,
 		`"workflowId":"00000000003","workflowName":"release","pausedAt":"1970-01-01T00:00:01Z","madeBy":{"id":"00000000009","name":"Bo","email":""},"changedBy":{"id":"","name":"","email":""}}],"total":1,`,
 		`"agentMade":[{"id":"00000000006","kind":"schedule","title":"n","cronSchedule":"0 9 * * *"}],`,
-		`"hooks":[{"id":"00000000007","name":"ci","enabled":true}],"slackChannels":[{"workspaceId":"00000000001","name":"ops"}]}`,
+		`"hooks":[{"id":"00000000007","name":"ci","enabled":true}],"slackChannels":[{"workspaceId":"00000000001","name":"ops"}],"leftUserIds":[]}`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("listed %s, want %s in it", body, want)

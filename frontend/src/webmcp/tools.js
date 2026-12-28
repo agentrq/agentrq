@@ -818,7 +818,7 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
       description:
         'The event triggers and workflow steps paused since somebody left this account, what an agent made that ' +
         'nobody is known for, and, once somebody has left, the hook addresses and Slack channels they may know or ' +
-        'reach. For admins only.',
+        'reach, with who left (leftUserIds, but for those who have deleted their account). For admins only.',
       readOnly: true,
       run: () => api.fetchPausedWork(),
     }),

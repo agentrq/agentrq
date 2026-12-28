@@ -29,6 +29,7 @@ type (
 		AgentMade     []Automation   `json:"agentMade"`
 		Hooks         []HookAddress  `json:"hooks"`
 		SlackChannels []SlackChannel `json:"slackChannels"`
+		LeftUserIDs   []string       `json:"leftUserIds"`
 	}
 
 	// HookAddress is a hook registration, without its address.

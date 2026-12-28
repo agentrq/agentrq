@@ -7,6 +7,7 @@ package crud
 import (
 	"cmp"
 	"context"
+	"slices"
 	"time"
 
 	"github.com/mustafaturan/monoflake"
@@ -54,10 +55,12 @@ func (c *controller) ListPausedWork(ctx context.Context, req entity.ListPausedWo
 }
 
 func (c *controller) listWhatALeaverMayReach(ctx context.Context, accountID int64, rs *entity.ListPausedWorkResponse) error {
-	left, err := c.repository.HasLeavers(ctx, accountID)
-	if err != nil || !left {
+	left, err := c.repository.ListLeavers(ctx, accountID)
+	if err != nil || len(left) == 0 {
 		return err
 	}
+	// 0 is somebody whose account is gone: they left, and nobody can be named.
+	rs.LeftUserIDs = slices.DeleteFunc(left, func(id int64) bool { return id == 0 })
 	hooks, err := c.repository.ListHookRegistrations(ctx, accountID)
 	if err != nil {
 		return err

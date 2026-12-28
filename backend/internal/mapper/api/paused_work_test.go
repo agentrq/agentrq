@@ -22,7 +22,7 @@ import (
 
 func TestFromListPausedWorkResponseEntityToHTTPResponse(t *testing.T) {
 	if got, want := string(FromListPausedWorkResponseEntityToHTTPResponse(&entity.ListPausedWorkResponse{})),
-		`{"paused":[],"total":0,"agentMade":[],"hooks":[],"slackChannels":[]}`; got != want {
+		`{"paused":[],"total":0,"agentMade":[],"hooks":[],"slackChannels":[],"leftUserIds":[]}`; got != want {
 		t.Errorf("nothing paused: %s", got)
 	}
 	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
@@ -32,6 +32,7 @@ func TestFromListPausedWorkResponseEntityToHTTPResponse(t *testing.T) {
 		AgentMade:     []entity.Automation{{ID: 6, Kind: entity.AutomationSchedule, Title: "c", CronSchedule: "0 3 * * *"}},
 		Hooks:         []entity.HookAddress{{ID: 7, Name: "h", Enabled: true}},
 		SlackChannels: []entity.SlackChannel{{WorkspaceID: 8, Name: "releases"}},
+		LeftUserIDs:   []int64{9},
 	}))
 	id := func(n int64) string { return monoflake.ID(n).String() }
 	for _, want := range []string{
@@ -40,6 +41,7 @@ func TestFromListPausedWorkResponseEntityToHTTPResponse(t *testing.T) {
 		`"agentMade":[{"id":"` + id(6) + `","kind":"schedule","title":"c","cronSchedule":"0 3 * * *"}]`,
 		`"hooks":[{"id":"` + id(7) + `","name":"h","enabled":true}]`,
 		`"slackChannels":[{"workspaceId":"` + id(8) + `","name":"releases"}]`,
+		`"leftUserIds":["` + id(9) + `"]`,
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("no %s in %s", want, got)
