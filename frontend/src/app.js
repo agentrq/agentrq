@@ -148,14 +148,18 @@ export const routes = [
   { path: '/login', component: () => import('./views/LoginView.vue'), meta: { public: true, signedOut: true } },
   { path: '/signup', component: () => import('./views/LoginView.vue'), props: { signUp: true }, meta: { public: true, signedOut: true } },
   // Public, so the guard lets it through while everything else is refused.
-  { path: LOCKED_PATH, component: () => import('./views/LicenseLockedView.vue'), meta: { public: true, signedOut: true } }
+  { path: LOCKED_PATH, component: () => import('./views/LicenseLockedView.vue'), meta: { public: true, signedOut: true } },
+
+  // Every other address. The router ranks it below any path that fits, so a
+  // page added elsewhere is not shadowed; `meta.notFound` tells it from a page.
+  { path: '/:pathMatch(.*)*', component: () => import('./views/NotFoundView.vue'), meta: { notFound: true } }
 ]
 
 // The pages a page mode shows too, under its prefix: the same page, of its
 // work, such as a team's shared work under /teams/<teamId>. Of a workspace's
 // pages only its task, which the mode's board opens. Then the mode's own
-// pages, such as a team's Skills. A mode's add-on that is off draws nothing
-// there, as an unknown path.
+// pages, such as a team's Skills. While a mode's add-on is off they show the
+// not-found page, as an unknown path does.
 routes.push(...pageModeRoutes(routes))
 
 /**

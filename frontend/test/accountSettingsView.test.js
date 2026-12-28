@@ -46,6 +46,7 @@ const { default: AccountSettingsView } = await import('../src/views/AccountSetti
 const { timeFormat } = await import('../src/composables/useTimeFormat')
 const { notifyWebMCPChange } = await import('../src/composables/useWebMCPChanges')
 const { useToasts } = await import('../src/composables/useToasts')
+const { useAccountList } = await import('../src/composables/useAccountList')
 
 const settle = () => new Promise((r) => setTimeout(r, 30))
 let app
@@ -329,6 +330,35 @@ describe('deleting the account', () => {
     confirm().click()
     await settle()
     expect(useToasts().toasts.value.map((t) => t.message)).toEqual(['Your account is deleted'])
+  })
+
+  // Who also works in another's account loses only their own.
+  describe('for who also works on another account', () => {
+    const { read } = useAccountList()
+    const listing = (...others) => read([{ accounts: async () => [{ id: 'u1', name: 'Ada Lovelace' }, ...others] }])
+    const said = () => document.querySelector('[role=dialog]').textContent.replace(/\s+/g, ' ')
+    afterEach(() => read([]))
+
+    it('says only their own is deleted, and that what they did there stays', async () => {
+      await listing({ id: 'a2', name: 'Northwind Robotics' })
+      await open()
+      expect(said()).toContain('Your own workspaces, tasks, messages, files, memories, skills, Pano docs, machines and connections are deleted for good.')
+      expect(said()).toContain('What you wrote or made in Northwind Robotics stays there.')
+    })
+
+    it('names each, and no invitation still to be answered', async () => {
+      await listing({ id: 'a2', name: 'Northwind' }, { id: 'a3', name: 'Acme' }, { id: 'invitation-1', name: 'Initech', to: '/invited' })
+      await open()
+      expect(said()).toContain('What you wrote or made in Northwind and Acme stays there.')
+      expect(said()).not.toContain('Initech')
+    })
+
+    it('says nothing of another where there is none', async () => {
+      await listing({ id: 'invitation-1', name: 'Initech', to: '/invited' })
+      await open()
+      expect(said()).toContain('Your workspaces, tasks,')
+      expect(said()).not.toContain('stays there')
+    })
   })
 
   it('says what goes and what is kept, and waits for the sentence', async () => {

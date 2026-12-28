@@ -109,7 +109,8 @@
 
     <DeleteModal :show="confirmingDelete" title="Delete your account?" :confirm-text="DELETE_ACCOUNT_PHRASE" confirm-label="Delete my account"
                  @close="confirmingDelete = false" @confirm="removeAccount">
-      <p>Your workspaces, tasks, messages, files, memories, skills, Pano docs, machines and connections are deleted for good. Agents on your machines that are online stop, and you are signed out everywhere.</p>
+      <p>{{ elsewhere ? 'Your own' : 'Your' }} workspaces, tasks, messages, files, memories, skills, Pano docs, machines and connections are deleted for good. Agents on your machines that are online stop, and you are signed out everywhere.</p>
+      <p v-if="elsewhere" data-test="delete-account-elsewhere">What you wrote or made in {{ elsewhere }} stays there.</p>
       <p data-test="delete-account-kept">{{ keptText }}</p>
     </DeleteModal>
   </div>
@@ -133,6 +134,7 @@ import { DANGER_TAB, withAddOnTabs } from '../utils/settingsTabs';
 import WorkspacePresetsPanel from '../components/WorkspacePresetsPanel.vue';
 import { useServerWait } from '../composables/useServerWait';
 import { useToasts } from '../composables/useToasts';
+import { useAccountList } from '../composables/useAccountList';
 import { onWebMCPChange } from '../composables/useWebMCPChanges';
 import {
   TIME_FORMAT_12H, TIME_FORMAT_24H, TIME_FORMAT_BROWSER, loadTimeFormat, saveTimeFormat, timeFormat, withClock,
@@ -162,6 +164,9 @@ const TIME_FORMAT_OPTIONS = [
 const route = useRoute();
 const router = useRouter();
 const { notifyError, notifySuccess } = useToasts();
+// Read by the shell, for its profile menu.
+const { accounts } = useAccountList();
+const inWords = new Intl.ListFormat('en', { type: 'conjunction' });
 
 // null until both are read. A connection that fails to read counts as not
 // offered, as the components themselves take it.
@@ -173,6 +178,9 @@ onAddOns().then((on) => {
   addOnTabs.value = accountSettingsTabs(on);
   addOnsKeep.value = keptAtDeletion(on);
 });
+// The other accounts they work on: theirs to leave, not to delete. One with a
+// page of its own (`to`) is an invitation still to be answered.
+const elsewhere = computed(() => inWords.format(accounts.value.filter((a) => !a.to && a.id !== user.value?.id).map((a) => a.name)));
 // The record is not the only thing that stays where an add-on keeps something.
 const keptText = computed(() => 'Your name, email address and picture are erased too. '
   + (addOnsKeep.value ? `An anonymous record that an account was deleted stays. ${addOnsKeep.value}`

@@ -304,12 +304,14 @@ describe('the navigate tool\'s map of the interface', () => {
 
   it.each(DESCRIBED)('%s is a real page', (path) => {
     expect(router.resolve(path).matched.length).toBeGreaterThan(0);
+    expect(router.resolve(path).meta.notFound).toBeUndefined();
   });
 
   it('covers every page except sign-in', () => {
     const reached = new Set(DESCRIBED.map((path) => router.resolve(path).matched.at(-1).path));
     // Where GitHub, GitLab and Slack return after a connect, with a one-time code: no page to send anyone to.
-    const NOT_DESTINATIONS = ['/github/callback', '/gitlab/callback', '/slack/callback'];
+    // Nor is what an address no page answers shows.
+    const NOT_DESTINATIONS = ['/github/callback', '/gitlab/callback', '/slack/callback', '/:pathMatch(.*)*'];
     const pages = router.getRoutes().filter((r) => !r.meta?.public && r.components && !NOT_DESTINATIONS.includes(r.path)).map((r) => r.path);
 
     expect(pages.filter((p) => !reached.has(p))).toEqual([]);

@@ -1522,8 +1522,8 @@ function stopShell() {
 // parts (shellParts.js) of the add-ons that are on and of core's own code.
 const { mode: pageMode, inMode, readOnly: modeReadOnly, link: modeLink, workspaces: modeWorkspaces } = usePageMode()
 const partsOn = computed(() => shellPartsOn((user.value?.addons) || []))
-// The mode's own parts, while its add-on is on: off, its pages draw nothing,
-// as an unknown path, and the shell stays your own.
+// The mode's own parts, while its add-on is on: off, its pages show the
+// not-found page, as an unknown path does, and the shell stays your own.
 const modeParts = computed(() => {
   const mode = pageMode.value
   return mode && (!mode.addOn || (user.value?.addons || []).includes(mode.addOn)) ? (mode.parts || {}) : {}
@@ -1657,6 +1657,7 @@ watch(() => route.fullPath, (fullPath) => {
   else if (path.startsWith('/skills')) document.title = 'Skills | AgentRQ';
   else if (path.startsWith('/sessions/')) document.title = 'Terminal | AgentRQ';
   else if (path === '/settings') document.title = 'Settings | AgentRQ';
+  else if (route.meta.notFound) document.title = 'Page not found | AgentRQ';
   else if (path.startsWith('/tasks/')) {
     const filter = route.params.filter || '';
     const title = filter ? filter.charAt(0).toUpperCase() + filter.slice(1) : 'All';
