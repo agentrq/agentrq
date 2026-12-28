@@ -5,6 +5,7 @@
 package servertest
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -209,5 +210,69 @@ func TestARemovalThatCannotPauseFails(t *testing.T) {
 	s.must(s.db.Model(&model.AgentTokenNumber{}).Where("number > 0").Count(&raised).Error)
 	if raised != 0 {
 		t.Error("the tokens ended without the removal")
+	}
+}
+
+// The supervisor's agent, launched with a token that names nobody, makes the
+// work of the people whose task it is on, whichever of its tools it uses.
+func TestALaunchedSupervisorsWorkIsOfItsTasksPeople(t *testing.T) {
+	m := &team{}
+	s := m.start(t)
+	const supervisor, schedule = 900, 901
+	s.AddWorkspace(supervisor, alice, model.SupervisorWorkspaceName)
+	s.must(s.db.Create(&model.Task{ID: 902, UserID: alice, WorkspaceID: supervisor, Assignee: "agent", Status: "ongoing", Title: "bob asks", MadeForUserID: bob, ChangedForUserID: bob}).Error)
+	s.must(s.db.Create(&model.Task{ID: schedule, UserID: alice, WorkspaceID: api, Assignee: "agent", Status: "cron", CronSchedule: "0 9 1 1 *", Title: "nightly", MadeForUserID: alice, ChangedForUserID: alice}).Error)
+	s.must(s.db.Create(&model.Event{ID: 903, UserID: alice, Name: "shipped"}).Error)
+	token, err := s.tokens.CreateSupervisorLaunchToken(b62(alice), "", b62(supervisor), 0)
+	s.must(err)
+	for tool, args := range map[string]string{
+		"task":   `{"action":"updateSchedule","payload":{"workspaceId":"` + b62(api) + `","taskId":"` + b62(schedule) + `","title":"nightly, by bob's agent"}}`,
+		"events": `{"action":"createTrigger","payload":{"eventId":"` + b62(903) + `","workspaceId":"` + b62(api) + `","title":"t","body":"b","assignee":"agent"}}`,
+	} {
+		w := as(s, http.MethodPost, "/mcp", token, "application/json", `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"`+tool+`","arguments":`+args+`}}`)
+		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"result"`) || strings.Contains(w.Body.String(), `"isError":true`) {
+			t.Fatalf("%s: %d %s", tool, w.Code, w.Body)
+		}
+	}
+	var row model.Task
+	s.must(s.db.First(&row, schedule).Error)
+	var trigger model.EventTrigger
+	s.must(s.db.First(&trigger).Error)
+	if row.ChangedForUserID != bob || trigger.MadeForUserID != bob {
+		t.Errorf("the schedule was changed for %d and the trigger made for %d, want bob", row.ChangedForUserID, trigger.MadeForUserID)
+	}
+	s.must(m.host.MemberRemoved(t.Context(), addon.MemberLeft{AccountID: alice, PersonID: bob}))
+	s.must(s.db.First(&row, schedule).Error)
+	if row.Status != "paused" {
+		t.Errorf("the schedule is %s, want paused", row.Status)
+	}
+}
+
+// What a hook leaves for after the commit runs once all is paused, and never
+// when nothing was.
+func TestHooksHearOfPausedWorkAfterTheCommit(t *testing.T) {
+	var s *Server
+	var seen []string
+	var fail error
+	m := &team{}
+	m.changed = func(tx *gorm.DB, task addon.Task) error {
+		addon.AfterCommit(tx, func(ctx context.Context) {
+			var status string
+			s.must(s.db.WithContext(ctx).Model(&model.Task{}).Where("id = ?", task.ID).Pluck("status", &status).Error)
+			seen = append(seen, status)
+		})
+		return fail
+	}
+	s = m.start(t)
+	s.must(s.db.Create(&model.Task{ID: 901, UserID: alice, WorkspaceID: api, Assignee: "agent", Status: "notstarted", Title: "bob's", MadeForUserID: bob}).Error)
+	left := addon.MemberLeft{AccountID: alice, PersonID: bob}
+	fail = errors.New("the add-on cannot")
+	if err := m.host.MemberRemoved(t.Context(), left); err == nil || len(seen) != 0 {
+		t.Errorf("rolled back: %v, heard %q", err, seen)
+	}
+	fail = nil
+	s.must(m.host.MemberRemoved(t.Context(), left))
+	if len(seen) != 1 || seen[0] != "paused" {
+		t.Errorf("heard %q", seen)
 	}
 }

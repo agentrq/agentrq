@@ -41,6 +41,8 @@ type team struct {
 	// admin says bob is an admin of the account; postgres is Options.Postgres.
 	admin, postgres bool
 	// deleting is the add-on's Hooks.AccountDeleting, nil for none.
+	// changed is its Hooks.TaskChanged.
+	changed  func(tx *gorm.DB, t addon.Task) error
 	deleting func(tx *gorm.DB, userID int64) error
 }
 
@@ -73,6 +75,7 @@ func (m *team) start(t *testing.T) *Server {
 	if m.deleting != nil {
 		a.Hooks.AccountDeleting = func(tx *gorm.DB, userID int64, _ string, _ time.Time) error { return m.deleting(tx, userID) }
 	}
+	a.Hooks.TaskChanged = m.changed
 	m.set(true, nil)
 	s := Start(t, Options{AddOns: keeping(a), Hosts: map[string]http.Handler{idHost: provider(&g.email)}, Postgres: m.postgres})
 	s.AddUser(alice, "Alice")

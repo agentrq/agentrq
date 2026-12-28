@@ -135,10 +135,12 @@ func (s *addOnServices) host(a addon.AddOn) (addon.Host, error) {
 		Config: s.cfg.ConfigSvc, DB: s.db, NextID: s.nextID,
 		ClosedAccountsChanged: func(ctx context.Context) error { return s.closed.Changed(ctx) },
 		MemberRemoved: func(ctx context.Context, m addon.MemberLeft) error {
-			err := s.db(ctx).Transaction(func(tx *gorm.DB) error {
+			ctx, done := addon.WithAfterCommit(ctx)
+			err := s.db(ctx).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 				_, err := base.PauseTasksOf(tx, m.AccountID, m.PersonID, time.Now())
 				return err
 			})
+			done(err)
 			if err != nil {
 				return err
 			}

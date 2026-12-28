@@ -315,7 +315,8 @@ type Host struct {
 	MemberRemoved func(ctx context.Context, m MemberLeft) error
 	// MemberRemovedIn is MemberRemoved as part of tx, the write that ends the
 	// membership: nobody is taken out without it, and nothing is raised or
-	// paused if it is rolled back. It takes no other connection. Use it from
+	// paused if it is rolled back. It takes no other connection. It runs the
+	// hooks on tasks, so make tx in a context from WithAfterCommit. Use it from
 	// Hooks.AccountDeleting, for each account the deleted person worked on,
 	// never from AccountDeleted, which runs again. This server reads the number
 	// within seconds of the commit, and at once after an account's deletion.

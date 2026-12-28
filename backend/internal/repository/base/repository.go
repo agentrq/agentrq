@@ -3911,7 +3911,12 @@ func (r *repository) UpdateEventTrigger(ctx context.Context, id int64, userID in
 			columns = append(slices.Clone(columns), "Assignee", "CronSchedule", "AllowAllCommands")
 		}
 		if by.changed != 0 {
-			t.ChangedForUserID, columns = by.changed, append(slices.Clone(columns), "ChangedForUserID")
+			is, err := inherit(tx, userID, people{created: now.MadeForUserID, changed: by.changed}, by)
+			if err != nil {
+				return err
+			}
+			t.MadeForUserID, t.ChangedForUserID = is.created, is.changed
+			columns = append(slices.Clone(columns), "MadeForUserID", "ChangedForUserID")
 		}
 		out, err = updateRowIn(tx, t, owned(id, userID), eventTriggerColumns, columns)
 		return err
@@ -4057,7 +4062,12 @@ func (r *repository) UpdateWorkflowStep(ctx context.Context, s model.WorkflowSte
 			return err
 		}
 		if by.changed != 0 {
-			s.ChangedForUserID, columns = by.changed, append(slices.Clone(columns), "ChangedForUserID")
+			is, err := inherit(tx, s.UserID, people{created: now.MadeForUserID, changed: by.changed}, by)
+			if err != nil {
+				return err
+			}
+			s.MadeForUserID, s.ChangedForUserID = is.created, is.changed
+			columns = append(slices.Clone(columns), "MadeForUserID", "ChangedForUserID")
 		}
 		out, err = updateRowIn(tx, s, owned(s.ID, s.UserID), workflowStepColumns, columns)
 		return err
@@ -4152,6 +4162,11 @@ func (r *repository) ReplaceWorkflow(ctx context.Context, w model.Workflow, step
 		}
 		for i := range steps {
 			nameStep(&steps[i], was, by)
+			is, err := inherit(tx, w.UserID, people{created: steps[i].MadeForUserID, changed: steps[i].ChangedForUserID}, by)
+			if err != nil {
+				return err
+			}
+			steps[i].MadeForUserID, steps[i].ChangedForUserID = is.created, is.changed
 		}
 		if err := ofIt(tx).Delete(&model.WorkflowStep{}).Error; err != nil {
 			return err

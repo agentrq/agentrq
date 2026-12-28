@@ -549,6 +549,8 @@ func (h *handler) streamableHandler() http.Handler {
 				return
 			}
 			ctx = entity.WithCallingSupervisor(ctx, id)
+			// Its token names nobody: what it makes is work of its task's people.
+			ctx = entity.WithAgentAt(ctx, id, 0, 0)
 		}
 		// A member's listen stays open, so it is watched.
 		ctx, stop := auth.WhileMember(ctx, h.tokenSvc, claims)

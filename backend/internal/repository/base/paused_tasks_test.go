@@ -28,7 +28,7 @@ const (
 func pauseDB(t *testing.T, fn func(t *testing.T, db *gorm.DB, r Repository)) {
 	t.Helper()
 	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
-		if err := db.AutoMigrate(&model.Task{}, &model.Message{}, &model.ToolCall{}, &model.TaskStateTransition{}, &model.TaskLatency{}, &model.AccountLeaver{}, &model.AccountDeletion{}); err != nil {
+		if err := db.AutoMigrate(&model.Task{}, &model.Message{}, &model.ToolCall{}, &model.TaskStateTransition{}, &model.TaskLatency{}, &model.AccountLeaver{}, &model.AccountDeletion{}, &model.Workspace{}); err != nil {
 			t.Fatal(err)
 		}
 		fn(t, db, r)
@@ -613,6 +613,35 @@ func TestAFailureWhilePausingChangesNothing(t *testing.T) {
 	})
 }
 
+// An archived workspace is only read: what is paused there waits until it is in
+// use again.
+func TestWhatIsPausedInAnArchivedWorkspaceIsLeft(t *testing.T) {
+	pauseDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		mustCreate(t, db, &model.Workspace{ID: 10, UserID: pauseAccount, Name: "in use"}, &model.Workspace{ID: 11, UserID: pauseAccount, Name: "archived", ArchivedAt: &dbT0},
+			&model.Task{ID: 1, UserID: pauseAccount, WorkspaceID: 10, Assignee: "agent", Status: "paused"},
+			&model.Task{ID: 2, UserID: pauseAccount, WorkspaceID: 11, Assignee: "agent", Status: "paused"})
+		check := func(want int64) {
+			t.Helper()
+			n, err := r.CountPausedTasks(t.Context(), pauseAccount)
+			listed, listErr := r.ListPausedTasks(t.Context(), pauseAccount, 10)
+			if n != want || int64(len(listed)) != want || err != nil || listErr != nil {
+				t.Errorf("%d counted and %d listed, %v, %v, want %d", n, len(listed), err, listErr, want)
+			}
+		}
+		check(1)
+		if started, err := r.StartPausedTasks(t.Context(), pauseAccount, pauseStays, []int64{1, 2}, dbT0, dueAsBefore); err != nil || len(started) != 1 {
+			t.Errorf("started %d, %v, want 1", len(started), err)
+		}
+		if got := statuses(t, db); got[1] != "notstarted" || got[2] != "paused" {
+			t.Errorf("got %v", got)
+		}
+		if err := db.Model(&model.Workspace{ID: 11}).Update("archived_at", nil).Error; err != nil {
+			t.Fatal(err)
+		}
+		check(1)
+	})
+}
+
 // With several agents at work in a workspace, what one makes is work of the
 // people whose task that one is on.
 func TestAnAgentsWorkIsThePeoplesOfTheTaskItIsOn(t *testing.T) {
@@ -749,6 +778,27 @@ func TestATriggerAndAStepNameTheirPeople(t *testing.T) {
 		}
 
 		mustCreate(t, db, &model.AccountLeaver{UserID: pauseAccount, MemberUserID: pauseLeaver, LeftAt: dbT0})
+		// Whoever is still there and saves one that somebody gone made takes it
+		// over, or its tasks would be paused for good.
+		trigger, err = r.UpdateEventTrigger(theirs, 1, pauseAccount, model.EventTrigger{Title: "w"}, "Title")
+		check("a trigger changed for somebody gone", trigger.MadeForUserID, trigger.ChangedForUserID, pauseLeaver, pauseLeaver, err)
+		trigger, err = r.UpdateEventTrigger(others, 1, pauseAccount, model.EventTrigger{Title: "x"}, "Title")
+		check("a trigger taken over", trigger.MadeForUserID, trigger.ChangedForUserID, pauseStays, pauseStays, err)
+		step, err = r.UpdateWorkflowStep(others, model.WorkflowStep{ID: 5, WorkflowID: 3, UserID: pauseAccount, Title: "s3"}, title)
+		check("a step taken over", step.MadeForUserID, step.ChangedForUserID, pauseStays, pauseStays, err)
+		if err := db.Model(&model.WorkflowStep{}).Where("id IN ?", []int64{5, 6}).Update("made_for_user_id", pauseLeaver).Error; err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.ReplaceWorkflow(others, model.Workflow{ID: 3, UserID: pauseAccount, Name: "w"}, []model.WorkflowStep{
+			{ID: 7, WorkflowID: 3, UserID: pauseAccount, EventID: 2, WorkspaceID: 10, Title: "s3"},
+		}, nil); err != nil {
+			t.Fatal(err)
+		}
+		step = model.WorkflowStep{}
+		if err := db.First(&step, 7).Error; err != nil {
+			t.Fatal(err)
+		}
+		check("an unchanged step taken over", step.MadeForUserID, step.ChangedForUserID, pauseStays, pauseStays, nil)
 		if err := r.CreateTasks(t.Context(), []model.Task{
 			{ID: 20, CreatedAt: dbT0, UserID: pauseAccount, WorkspaceID: 10, Assignee: "agent", Status: "notstarted", MadeForUserID: pauseLeaver},
 			{ID: 21, CreatedAt: dbT0, UserID: pauseAccount, WorkspaceID: 10, Assignee: "agent", Status: "notstarted", MadeForUserID: pauseStays},

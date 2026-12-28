@@ -170,6 +170,23 @@ func hasLeft(tx *gorm.DB, accountID, personID int64) (bool, error) {
 	return n > 0, err
 }
 
+// inherit is whose something of was's is once by saved it: by's altogether when
+// one of was has left, or the tasks it makes would be paused for good.
+func inherit(tx *gorm.DB, accountID int64, was, by people) (people, error) {
+	if by.changed == 0 || by.gone {
+		return was, nil
+	}
+	for _, id := range []int64{was.created, was.changed} {
+		if id == 0 || id == accountID {
+			continue
+		}
+		if left, err := hasLeft(tx, accountID, id); err != nil || left {
+			return by, err
+		}
+	}
+	return was, nil
+}
+
 // waits reports whether t runs by itself later: a schedule, or an agent's task
 // not begun.
 func waits(t model.Task) bool {
@@ -229,16 +246,23 @@ func changesTask(columns []string) bool {
 	return false
 }
 
+// pausedOf are the account's paused tasks that can be started again: those of an
+// archived workspace wait until it is in use again.
+func pausedOf(db *gorm.DB, accountID int64) *gorm.DB {
+	return db.Where("user_id = ? AND status = ? AND workspace_id NOT IN (?)", accountID, pausedStatus,
+		db.Model(&model.Workspace{}).Select("id").Where("user_id = ? AND archived_at IS NOT NULL", accountID))
+}
+
 // ListPausedTasks are the account's paused tasks, the longest paused first.
 func (r *repository) ListPausedTasks(ctx context.Context, accountID int64, limit int) ([]model.Task, error) {
 	var tasks []model.Task
-	err := r.conn(ctx).Where("user_id = ? AND status = ?", accountID, pausedStatus).Order("updated_at, id").Limit(limit).Find(&tasks).Error
+	err := pausedOf(r.conn(ctx), accountID).Order("updated_at, id").Limit(limit).Find(&tasks).Error
 	return tasks, err
 }
 
 func (r *repository) CountPausedTasks(ctx context.Context, accountID int64) (int64, error) {
 	var n int64
-	err := r.conn(ctx).Model(&model.Task{}).Where("user_id = ? AND status = ?", accountID, pausedStatus).Count(&n).Error
+	err := pausedOf(r.conn(ctx), accountID).Model(&model.Task{}).Count(&n).Error
 	return n, err
 }
 
@@ -265,8 +289,8 @@ func (r *repository) StartPausedTasks(ctx context.Context, accountID, personID i
 			return cmp.Or(err, error(ErrTaskPaused))
 		}
 		var tasks []model.Task
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			Where("id IN ? AND user_id = ? AND status = ?", ids, accountID, pausedStatus).Order("id").Find(&tasks).Error; err != nil {
+		if err := pausedOf(tx, accountID).Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("id IN ?", ids).Order("id").Find(&tasks).Error; err != nil {
 			return err
 		}
 		for _, t := range tasks {
