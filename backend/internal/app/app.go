@@ -1279,6 +1279,7 @@ func New(cfg Config) (*App, error) {
 				_ = cluster.listener.Close()
 			}
 		}()
+		mcpManager.SetAway(cluster.away)
 		// Outside clients.Middleware, so it sees the proxy's own address.
 		// Inside record, whose stamp it reads.
 		finalRouter = sessionHome(tokenSvc, finalRouter)
