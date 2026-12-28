@@ -9,14 +9,14 @@ beside this file.
 
 **Summary** (from the manifest, at most 132 characters):
 
-> Task manager for AI agents: orchestrate many agents at once and open Claude Code terminal right in the extension.
+> Task manager and orchestrator for AI agents, with an agent's Claude Code terminal right in the extension.
 
 **Description:**
 
 ```
-AgentRQ is a task manager for AI agents. Give your agents tasks, orchestrate many of them at once, and open the Claude Code terminal an agent is running in, all from a popup on your Chrome toolbar.
+AgentRQ is a task manager and orchestrator for AI agents. Give your agents tasks, orchestrate many of them at once, and open the Claude Code terminal an agent is running in, all from a popup on your Chrome toolbar.
 
-TASK MANAGER FOR AI AGENTS
+TASK MANAGER AND ORCHESTRATOR FOR AI AGENTS
 • Create tasks and assign them to an agent or to yourself, one-off or on a schedule.
 • See every task by status: not started, ongoing, blocked, done.
 • Answer the questions agents are blocked on, and approve the steps they ask permission for.
@@ -74,7 +74,7 @@ Open source: https://github.com/agentrq/agentrq
 **Single purpose:**
 
 ```
-Shows the user's AgentRQ workspace (a task manager for AI agents) in the toolbar popup, where they can manage tasks, orchestrate their agents and open an agent's Claude Code terminal, opens AgentRQ full size in a tab, and lets the user's agents use a website they choose to share: its pages, and its WebMCP tools.
+Shows the user's AgentRQ workspace (a task manager and orchestrator for AI agents) in the toolbar popup, where they can manage tasks, orchestrate their agents and open an agent's Claude Code terminal, opens AgentRQ full size in a tab, and lets the user's agents use a website they choose to share: its pages, and its WebMCP tools.
 ```
 
 **Permission justifications:**

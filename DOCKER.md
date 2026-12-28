@@ -1,6 +1,6 @@
 # AgentRQ Docker Image
 
-AgentRQ is an agent-human collaboration platform built on the Model Context Protocol (MCP). This image runs the full stack — Go backend API + Vue.js frontend — in a single, minimal container.
+AgentRQ is a task manager and orchestrator for AI agents, built on the Model Context Protocol (MCP). This image runs the full stack — Go backend API + Vue.js frontend — in a single, minimal container.
 
 ## Quick Start
 

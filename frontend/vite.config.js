@@ -25,7 +25,7 @@ export const manifest = {
   id: '/',
   name: 'AgentRQ',
   short_name: 'AgentRQ',
-  description: 'Self-learning task manager and orchestrator for AI agents',
+  description: 'Task manager and orchestrator for AI agents',
   theme_color: '#000000',
   background_color: '#fafafa',
   display: 'standalone',
