@@ -28,7 +28,7 @@ func TestAnswer(t *testing.T) {
 		{workspace, authz.ErrUnavailable, http.StatusServiceUnavailable, authz.ErrUnavailable.Error()},
 	} {
 		w := httptest.NewRecorder()
-		Answer(w, r, audit.RequestSourceAPI, "u", "a:read", tc.o, tc.err)
+		Answer(w, r, audit.RequestSourceAPI, "u", "u", "a:read", tc.o, tc.err)
 		if w.Code != tc.code || w.Body.String() != tc.body+"\n" {
 			t.Errorf("%v about %v: %d %s", tc.err, tc.o, w.Code, w.Body)
 		}

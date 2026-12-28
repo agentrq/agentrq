@@ -13,7 +13,7 @@
       <li v-for="(s, i) in shown" :key="i"
           class="flex flex-col min-w-0"
           :class="[i < shown.length - 1 ? 'flex-1' : 'shrink-0', compact ? 'min-w-5' : 'min-w-[4.5rem]']"
-          :title="`${stateLabel(s)} · ${formatTransitionTime(s.start, now)}${s.closed ? '' : ` · ${formatDuration(s.seconds)}`}`">
+          :title="`${stateLabel(s)} · ${formatTransitionTime(s.start, now)}${s.closed ? '' : ` · ${formatDuration(s.seconds)}`}${s.by ? ` · by ${s.by}` : ''}`">
         <div class="flex items-center h-4">
           <span class="relative flex items-center justify-center w-3 h-3 shrink-0">
             <span v-if="s.current && !s.closed" class="absolute inset-0 rounded-full animate-ping opacity-40" :class="dotClass(s)"></span>

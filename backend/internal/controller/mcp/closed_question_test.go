@@ -86,7 +86,7 @@ func TestAClosedTaskCancelsItsWaitingQuestion(t *testing.T) {
 			// Reopened, the task is asked on again; the old card stays closed.
 			delete(c.closed, 42)
 			again := c.question(t, 42)
-			if err := c.ps.RespondToElicitation(c.waited(t, 702), "accept", nil); err != nil {
+			if err := c.ps.RespondToElicitation(context.Background(), c.waited(t, 702), "accept", nil); err != nil {
 				t.Fatal(err)
 			}
 			got(t, again, "accept")
@@ -129,7 +129,7 @@ func TestAnAnswerAfterItsTaskClosedIsNotUsed(t *testing.T) {
 				c.mu.Unlock()
 			}
 			var closed *entity.TaskClosedError
-			if err := c.ps.RespondToElicitation(id, "accept", map[string]any{"a": "b"}); !errors.As(err, &closed) || closed.Status != "rejected" {
+			if err := c.ps.RespondToElicitation(context.Background(), id, "accept", map[string]any{"a": "b"}); !errors.As(err, &closed) || closed.Status != "rejected" {
 				t.Errorf("the person is told %v", err)
 			}
 			if r := <-answer; r.Action != "cancel" || !strings.Contains(r.Reason, "was rejected") {
@@ -171,7 +171,7 @@ func TestAnAnswerWrittenAsItsTaskClosesIsNotUsed(t *testing.T) {
 				}
 				return write(ctx, task, id, metadata)
 			}
-			if err := c.ps.RespondToElicitation(id, "accept", nil); err != nil {
+			if err := c.ps.RespondToElicitation(context.Background(), id, "accept", nil); err != nil {
 				t.Fatal(err)
 			}
 			if r := <-answer; r.Action != tc.want || !strings.Contains(r.Reason, tc.reason) || (tc.reason == "") != (r.Reason == "") {
@@ -235,7 +235,7 @@ func TestAnAnswerWhoseTaskLeftTheWorkspace(t *testing.T) {
 				}
 				return merge(ctx, task, card, metadata)
 			}
-			err := c.ps.RespondToElicitation(id, "accept", nil)
+			err := c.ps.RespondToElicitation(context.Background(), id, "accept", nil)
 			var closed *entity.TaskClosedError
 			if name == "moved" && !errors.Is(err, ErrTaskGone) || name == "deleted" && (!errors.As(err, &closed) || closed.Status != "deleted") {
 				t.Errorf("the person is told %v", err)
@@ -314,7 +314,7 @@ func TestAQuestionAskedOnAClosedTaskIsAsked(t *testing.T) {
 	c := newClosing(t)
 	c.closed[42] = "completed"
 	answer := c.question(t, 42)
-	if err := c.ps.RespondToElicitation(c.waited(t, 701), "accept", nil); err != nil {
+	if err := c.ps.RespondToElicitation(context.Background(), c.waited(t, 701), "accept", nil); err != nil {
 		t.Fatal(err)
 	}
 	got(t, answer, "accept")

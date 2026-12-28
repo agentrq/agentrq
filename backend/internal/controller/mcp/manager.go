@@ -267,7 +267,7 @@ func (m *Manager) cancelQuestions(which func(askedQuestion) bool) {
 func (ps *WorkspaceServer) cancelQuestions(which func(askedQuestion) bool) {
 	for _, requestID := range ps.questionsWhere(which) {
 		// An error is a question answered or given up meanwhile.
-		_ = ps.RespondToElicitation(requestID, "cancel", nil)
+		_ = ps.RespondToElicitation(context.Background(), requestID, "cancel", nil)
 	}
 }
 

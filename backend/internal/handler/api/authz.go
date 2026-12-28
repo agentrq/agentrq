@@ -175,7 +175,7 @@ func (h *handler) streamRecheck(c fiber.Ctx, who auth.Identity, workspaceID int6
 		}
 		refused, err := h.authz.Allow(ctx, now, scope, authz.Object{Type: addon.ObjectWorkspace, ID: workspaceID})
 		if errors.Is(err, authz.ErrForbidden) {
-			authz.Refused(r, audit.RequestSourceAPI, now.PersonID, scope, refused)
+			authz.Refused(r, audit.RequestSourceAPI, now.PersonID, now.AccountID(), scope, refused)
 		}
 		return err
 	}

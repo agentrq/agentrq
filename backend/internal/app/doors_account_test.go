@@ -133,7 +133,8 @@ func TestAStreamOfAnotherAccountEndsWithThePerson(t *testing.T) {
 	}
 }
 
-// A stream refused to a person on another account is audited as the person's.
+// A stream refused to a person on another account is audited as the person's,
+// naming the account.
 func TestARefusedStreamIsThePersons(t *testing.T) {
 	audit.ResetRefusalLimits()
 	old := zlog.Logger
@@ -150,8 +151,8 @@ func TestARefusedStreamIsThePersons(t *testing.T) {
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, req)
 
-	if w.Code != http.StatusForbidden || !strings.Contains(logged.String(), `"user_id":"`+person+`"`) || strings.Contains(logged.String(), account) {
-		t.Errorf("answered %d and logged %s, want the person", w.Code, logged.String())
+	if w.Code != http.StatusForbidden || !strings.Contains(logged.String(), `"user_id":"`+person+`","account_id":"`+account+`"`) {
+		t.Errorf("answered %d and logged %s, want the person and the account", w.Code, logged.String())
 	}
 }
 

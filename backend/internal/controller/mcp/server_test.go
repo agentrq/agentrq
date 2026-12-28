@@ -1198,7 +1198,7 @@ func TestWorkspaceServer_HandleElicit_FormAccept(t *testing.T) {
 	requestID := monoflake.ID(123).String()
 	go func() {
 		time.Sleep(20 * time.Millisecond)
-		if err := ps.RespondToElicitation(requestID, "accept", map[string]any{"name": "Alice"}); err != nil {
+		if err := ps.RespondToElicitation(context.Background(), requestID, "accept", map[string]any{"name": "Alice"}); err != nil {
 			t.Errorf("RespondToElicitation failed: %v", err)
 		}
 	}()
@@ -1273,7 +1273,7 @@ func TestWorkspaceServer_HandleElicit_URLDecline(t *testing.T) {
 	requestID := monoflake.ID(456).String()
 	go func() {
 		time.Sleep(20 * time.Millisecond)
-		_ = ps.RespondToElicitation(requestID, "decline", nil)
+		_ = ps.RespondToElicitation(context.Background(), requestID, "decline", nil)
 	}()
 
 	params := ElicitParams{
@@ -1456,7 +1456,7 @@ func TestWorkspaceServer_HandleElicit_ContextCancelledWithoutMetadataUpdater(t *
 
 func TestWorkspaceServer_RespondToElicitation_NotFound(t *testing.T) {
 	ps := &WorkspaceServer{elicitations: map[string]chan elicitationResponse{}}
-	err := ps.RespondToElicitation("does-not-exist", "accept", nil)
+	err := ps.RespondToElicitation(context.Background(), "does-not-exist", "accept", nil)
 	if err == nil {
 		t.Fatal("expected error for unknown request ID")
 	}
@@ -1471,7 +1471,7 @@ func TestWorkspaceServer_RespondToElicitation_AlreadyAnswered(t *testing.T) {
 	ps := &WorkspaceServer{elicitations: map[string]chan elicitationResponse{"req-1": ch}}
 
 	// The buffer is already full: a second send must not block, and is refused.
-	if err := ps.RespondToElicitation("req-1", "decline", nil); !errors.Is(err, ErrAnsweredBefore) {
+	if err := ps.RespondToElicitation(context.Background(), "req-1", "decline", nil); !errors.Is(err, ErrAnsweredBefore) {
 		t.Fatalf("answered with %v", err)
 	}
 }
@@ -1496,7 +1496,7 @@ func TestWorkspaceServer_HandleElicit_ZeroMessageID(t *testing.T) {
 	requestID := monoflake.ID(987).String()
 	go func() {
 		time.Sleep(20 * time.Millisecond)
-		_ = ps.RespondToElicitation(requestID, "accept", map[string]any{"ok": true})
+		_ = ps.RespondToElicitation(context.Background(), requestID, "accept", map[string]any{"ok": true})
 	}()
 
 	params := ElicitParams{
@@ -1538,7 +1538,7 @@ func TestWorkspaceServer_HandleElicit_TimeoutClampedToMax(t *testing.T) {
 	requestID := monoflake.ID(111).String()
 	go func() {
 		time.Sleep(20 * time.Millisecond)
-		_ = ps.RespondToElicitation(requestID, "accept", nil)
+		_ = ps.RespondToElicitation(context.Background(), requestID, "accept", nil)
 	}()
 
 	// Requesting far more than the 1-hour cap must not make the handler

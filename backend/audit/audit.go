@@ -6,7 +6,8 @@
 // so a log pipeline can keep them apart with one filter. Each line says who
 // (user_id, base62, or actor), did what (action), to what, from where (ip)
 // and with what outcome; never an email, a name, a token, a secret or a
-// config value.
+// config value. A signed-in person's line also says whose account they work
+// on (account_id), which an add-on can make another than their own.
 //
 // Public, not internal, so an add-on in another module logs the same way.
 package audit

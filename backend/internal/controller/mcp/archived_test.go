@@ -113,10 +113,10 @@ func TestAnArchivedWorkspaceTakesNoAnswer(t *testing.T) {
 	c := newCards(t)
 	ch := c.ps.awaitAnswer("q")
 	archive(c.ps)
-	if err := c.ps.RespondToElicitation("q", "accept", nil); !errors.Is(err, ErrArchivedAnswer) {
+	if err := c.ps.RespondToElicitation(context.Background(), "q", "accept", nil); !errors.Is(err, ErrArchivedAnswer) {
 		t.Errorf("accept: %v", err)
 	}
-	if err := c.ps.RespondToElicitation("q", "decline", nil); err != nil {
+	if err := c.ps.RespondToElicitation(context.Background(), "q", "decline", nil); err != nil {
 		t.Errorf("decline: %v", err)
 	}
 	select {
@@ -465,7 +465,7 @@ func TestAnAllowFromBeforeTheArchive(t *testing.T) {
 			m.says(6, 1, "agent", `{"type":"elicitation_request","requestId":"q1","mode":"url","message":"m","url":"u","status":"pending","expiresAt":"2999-01-01T00:00:00Z"}`)
 			q := agentlink.Question{Mode: "url", Message: "m", URL: "u", LinkID: lineID}
 			q.Card = m.ps.TakenQuestion(ctx, m.turn, q)
-			if err := m.ps.RespondToElicitation("q1", "accept", nil); err != nil {
+			if err := m.ps.RespondToElicitation(context.Background(), "q1", "accept", nil); err != nil {
 				t.Fatal(err)
 			}
 			(&archiving{until: until}).of(m.ps)
@@ -505,7 +505,7 @@ func TestAnAnswerIsStampedAsItIsGiven(t *testing.T) {
 	m.says(6, 1, "agent", `{"type":"elicitation_request","requestId":"q1","mode":"url","message":"m","url":"u","status":"pending","expiresAt":"2999-01-01T00:00:00Z"}`)
 	q := agentlink.Question{Mode: "url", Message: "m", URL: "u", LinkID: lineID}
 	q.Card = m.ps.TakenQuestion(ctx, m.turn, q)
-	if err := m.ps.RespondToElicitation("q1", "accept", nil); err != nil {
+	if err := m.ps.RespondToElicitation(context.Background(), "q1", "accept", nil); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(time.Millisecond)

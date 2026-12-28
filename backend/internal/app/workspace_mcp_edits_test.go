@@ -244,7 +244,13 @@ func TestWorkspaceMCP_PermissionAnswer(t *testing.T) {
 		t.Fatalf("%d messages (%v), want the request's one", len(ms), err)
 	}
 	asked := ms[0]
-	if want := `{"description":"List files","inputPreview":"ls","requestId":"req-3","status":"pending","toolName":"Bash","type":"permission_request"}`; string(asked.Metadata) != want {
+	// The card says which recorded call it asks about.
+	recorded, err := env.repo.ListToolCalls(ctx, id, 0, 10)
+	if err != nil || len(recorded) != 1 {
+		t.Fatalf("tool calls %+v (%v), want the request's one", recorded, err)
+	}
+	call := `"toolCallId":"` + monoflake.ID(recorded[0].ID).String() + `",`
+	if want := `{"description":"List files","inputPreview":"ls","requestId":"req-3","status":"pending",` + call + `"toolName":"Bash","type":"permission_request"}`; string(asked.Metadata) != want {
 		t.Fatalf("request stored as %s, want %s", asked.Metadata, want)
 	}
 
@@ -283,7 +289,7 @@ func TestWorkspaceMCP_PermissionAnswer(t *testing.T) {
 			break
 		}
 	}
-	if want := `{"description":"List files","inputPreview":"ls","requestId":"req-3","status":"allow","toolName":"Bash","type":"permission_request"}`; string(ms[0].Metadata) != want || ms[0].Text != asked.Text {
+	if want := `{"description":"List files","inputPreview":"ls","requestId":"req-3","status":"allow",` + call + `"toolName":"Bash","type":"permission_request"}`; string(ms[0].Metadata) != want || ms[0].Text != asked.Text {
 		t.Errorf("request now %q %s, want %q %s", ms[0].Text, ms[0].Metadata, asked.Text, want)
 	}
 	tcs, err := env.repo.ListToolCalls(ctx, id, 0, 10)

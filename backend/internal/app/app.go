@@ -1667,7 +1667,7 @@ func eventsHandler(ctrl crud.Controller, bus *eventbus.Bus, authn auth.Authentic
 		// is not there, and an add-on failing too.
 		scope, objects := access.StreamQuestion(workspaceID)
 		if refused, err := checker.Allow(r.Context(), who, scope, objects...); err != nil {
-			authzanswer.Answer(w, r, audit.RequestSourceAPI, personID, scope, refused, err)
+			authzanswer.Answer(w, r, audit.RequestSourceAPI, personID, accountID, scope, refused, err)
 			return
 		}
 		if workspaceID != 0 {

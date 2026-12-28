@@ -419,12 +419,12 @@ func TestAnAllowIsNotGivenForATaskTakenUnseen(t *testing.T) {
 				c.ps.elicitationsMu.Unlock()
 			}
 			unread.Store(down)
-			if err := c.ps.RespondToElicitation(id, "accept", nil); err == nil {
+			if err := c.ps.RespondToElicitation(context.Background(), id, "accept", nil); err == nil {
 				t.Error("the answer was taken")
 			}
 			if down {
 				unread.Store(false)
-				if err := c.ps.RespondToElicitation(id, "decline", nil); err != nil {
+				if err := c.ps.RespondToElicitation(context.Background(), id, "decline", nil); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -627,7 +627,7 @@ func TestAnEarlyAnswerIsCheckedLikeALateOne(t *testing.T) {
 					id = requestID
 				}
 				c.ps.elicitationsMu.Unlock()
-				if err := c.ps.RespondToElicitation(id, "accept", nil); err != nil {
+				if err := c.ps.RespondToElicitation(context.Background(), id, "accept", nil); err != nil {
 					t.Error(err)
 				}
 			}

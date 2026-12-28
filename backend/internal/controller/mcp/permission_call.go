@@ -537,14 +537,18 @@ func (ps *WorkspaceServer) askCall(ctx context.Context, call *permissionCall, cl
 	posted := cardID == 0
 	var postErr error
 	if posted {
-		cardID, postErr = ps.reply(ctx, monoflake.ID(taskID).String(), permissionRequestMessageText(p.ToolName, p.Description), nil, map[string]any{
+		asked := map[string]any{
 			"type":         messageTypePermission,
 			"requestId":    p.RequestID,
 			"toolName":     p.ToolName,
 			"description":  p.Description,
 			"inputPreview": p.InputPreview,
 			"status":       "pending",
-		})
+		}
+		if call.row != 0 { // which recorded call this asks about
+			asked["toolCallId"] = monoflake.ID(call.row).String()
+		}
+		cardID, postErr = ps.reply(ctx, monoflake.ID(taskID).String(), permissionRequestMessageText(p.ToolName, p.Description), nil, asked)
 		ps.placeCall(call, taskID, cardID)
 	}
 	// Closed on another server since it was read: that close found no card.
@@ -816,7 +820,7 @@ func (ps *WorkspaceServer) sayAnswer(ctx context.Context, call *permissionCall, 
 		update["slack_user_id"] = call.answer.SlackUserID
 		update["slack_user_name"] = call.answer.SlackUserName
 	}
-	err := ps.patchMessage(ctx, taskID, cardID, update)
+	err := ps.patchMessage(entity.WithAnswer(ctx, call.answer.PersonID), taskID, cardID, update)
 	var closed *entity.TaskClosedError
 	switch {
 	case err == nil:
@@ -935,6 +939,10 @@ func (ps *WorkspaceServer) answerCall(ctx context.Context, call *permissionCall,
 	// extension may turn a person's deny into an allow.
 	if call.answer.Behavior != "" && origin != verdictFromHuman {
 		return fmt.Errorf("request already answered: %s", call.p.RequestID)
+	}
+	v.PersonID = 0 // allow-all is nobody's answer
+	if origin != verdictAutomatic {
+		v.PersonID = entity.GetPerson(ctx)
 	}
 	call.answer, call.answeredAt = v, time.Now()
 	behavior := verdictFor(v.Behavior)

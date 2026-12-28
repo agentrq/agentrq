@@ -275,7 +275,7 @@ func TestAQuestionStoppedAsItIsAnswered(t *testing.T) {
 			}
 			return update(ctx, task, id, md)
 		}
-		if err := m.ps.RespondToElicitation("q1", "accept", nil); err != nil {
+		if err := m.ps.RespondToElicitation(context.Background(), "q1", "accept", nil); err != nil {
 			t.Fatal(err)
 		}
 		a, err := m.ps.AskHuman(ctx, 42, q)
@@ -294,7 +294,7 @@ func TestAQuestionStoppedAsItIsAnswered(t *testing.T) {
 	m.ps.elicitations = map[string]chan elicitationResponse{"q1": make(chan elicitationResponse, 1)}
 	m.ps.placeQuestion("q1", askedQuestion{taskID: 42, cardID: 6, link: lineID})
 	for i := range 2 {
-		if err := m.ps.RespondToElicitation("q1", "accept", nil); errors.Is(err, ErrAnsweredBefore) != (i == 1) {
+		if err := m.ps.RespondToElicitation(context.Background(), "q1", "accept", nil); errors.Is(err, ErrAnsweredBefore) != (i == 1) {
 			t.Fatalf("answer %d: %v", i+1, err)
 		}
 	}
@@ -565,19 +565,19 @@ func TestASecondAnswerToAQuestion(t *testing.T) {
 	m.ps.updateMessageMetadata = func(ctx context.Context, task, id int64, md any) error {
 		if first { // the first answer is taken, and on its way to the card
 			first = false
-			if err := m.ps.RespondToElicitation("q1", "accept", nil); !errors.Is(err, ErrAnsweredBefore) {
+			if err := m.ps.RespondToElicitation(context.Background(), "q1", "accept", nil); !errors.Is(err, ErrAnsweredBefore) {
 				t.Errorf("the second answer: %v", err)
 			}
 			if held, err := m.ps.HoldElicitationAnswer(ctx, 42, "q1", "accept", nil); held || !errors.Is(err, ErrAnsweredBefore) {
 				t.Errorf("the second answer, held: %v, %v", held, err)
 			}
-			if err := m.ps.RespondToElicitation("q1", "cancel", nil); err != nil {
+			if err := m.ps.RespondToElicitation(context.Background(), "q1", "cancel", nil); err != nil {
 				t.Errorf("a cancel: %v", err)
 			}
 		}
 		return write(ctx, task, id, md)
 	}
-	if err := m.ps.RespondToElicitation("q1", "decline", nil); err != nil {
+	if err := m.ps.RespondToElicitation(context.Background(), "q1", "decline", nil); err != nil {
 		t.Fatal(err)
 	}
 	if a, err := m.ps.AskHuman(ctx, 42, ask); err != nil || a.Action != "decline" {
@@ -708,7 +708,7 @@ func TestAQuestionStoppedOnceItIsAnswered(t *testing.T) {
 		m.ps.refuseUnheard(ctx, 42)
 		return err
 	}
-	if err := m.ps.RespondToElicitation("q1", "accept", nil); err != nil {
+	if err := m.ps.RespondToElicitation(context.Background(), "q1", "accept", nil); err != nil {
 		t.Fatal(err)
 	}
 	if a, err := m.ps.AskHuman(ctx, 42, q); err != nil || a.Action != "cancel" {
@@ -724,7 +724,7 @@ func TestAQuestionStoppedOnceItIsAnswered(t *testing.T) {
 	m.ps.placeQuestion("q2", askedQuestion{taskID: 42, cardID: 6, link: lineID})
 	full <- elicitationResponse{Action: "cancel"}
 	_ = write(ctx, 42, 6, map[string]any{"status": "pending", "taskClosed": nil})
-	if err := m.ps.RespondToElicitation("q2", "accept", nil); !errors.Is(err, ErrAnsweredBefore) || m.ps.unheardLen() != 0 {
+	if err := m.ps.RespondToElicitation(context.Background(), "q2", "accept", nil); !errors.Is(err, ErrAnsweredBefore) || m.ps.unheardLen() != 0 {
 		t.Fatalf("%v, %d answers kept", err, m.ps.unheardLen())
 	}
 }
@@ -738,7 +738,7 @@ func TestASecondAnswerWhileTheFirstIsSavedIsRefused(t *testing.T) {
 	next := m.ps.updateMessageMetadata
 	m.ps.updateMessageMetadata = func(ctx context.Context, task, msg int64, md any) error {
 		if update, _ := md.(map[string]any); update["status"] == "accept" {
-			second = m.ps.RespondToElicitation(id, "accept", nil)
+			second = m.ps.RespondToElicitation(context.Background(), id, "accept", nil)
 		}
 		return next(ctx, task, msg, md)
 	}
@@ -755,7 +755,7 @@ func TestASecondAnswerWhileTheFirstIsSavedIsRefused(t *testing.T) {
 		}
 		return id != ""
 	})
-	if err := m.ps.RespondToElicitation(id, "accept", nil); err != nil {
+	if err := m.ps.RespondToElicitation(context.Background(), id, "accept", nil); err != nil {
 		t.Fatal(err)
 	}
 	<-answered

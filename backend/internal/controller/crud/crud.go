@@ -412,6 +412,7 @@ type TaskController interface {
 	GetTask(ctx context.Context, req entity.GetTaskRequest) (*entity.GetTaskResponse, error)
 	ListTaskToolCalls(ctx context.Context, req entity.ListTaskToolCallsRequest) (*entity.ListTaskToolCallsResponse, error)
 	GetTaskPlan(ctx context.Context, req entity.GetTaskPlanRequest) (*entity.GetTaskPlanResponse, error)
+	GetTaskPeople(ctx context.Context, req entity.GetTaskPeopleRequest) (*entity.GetTaskPeopleResponse, error)
 	ListTasks(ctx context.Context, req entity.ListTasksRequest) (*entity.ListTasksResponse, error)
 	// ListTaskChanges answers the tasks that changed after req.Since.
 	ListTaskChanges(ctx context.Context, req entity.ListTaskChangesRequest) (*entity.ListTaskChangesResponse, error)

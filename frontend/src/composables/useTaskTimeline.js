@@ -47,6 +47,8 @@ export function timelineSegments(transitions, now) {
       seconds: Math.max(0, Math.floor((end - start) / 1000)),
       current: !next,
       closed: CLOSED.has(tr.toState),
+      // The name of who made the change, when it was someone else.
+      by: tr.by,
     };
   });
 }

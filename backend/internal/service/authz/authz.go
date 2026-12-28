@@ -146,9 +146,9 @@ func (c *Checker) Watch(ctx context.Context, also <-chan struct{}, ask func(ctx 
 }
 
 // Refused writes the audit line of a request r, from source, refused for o.
-func Refused(r *http.Request, source, userID, scope string, o Object) {
+func Refused(r *http.Request, source, userID, accountID, scope string, o Object) {
 	e := audit.RequestFailure(r, audit.AuthAccessDecide, audit.ActorUser, source, "not_allowed").
-		Str("user_id", userID).Str("scope", scope)
+		Str("user_id", userID).Str("account_id", accountID).Str("scope", scope)
 	if o.Type != "" {
 		e = e.Str("object_type", string(o.Type)).Str("object_id", monoflake.ID(o.ID).String())
 	}

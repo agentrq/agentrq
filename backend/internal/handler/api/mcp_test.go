@@ -235,7 +235,7 @@ func (f *fakeWorkspaceServer) SendPermissionVerdict(_ context.Context, v entity.
 	return nil
 }
 
-func (f *fakeWorkspaceServer) RespondToElicitation(requestID, action string, content map[string]any) error {
+func (f *fakeWorkspaceServer) RespondToElicitation(_ context.Context, requestID, action string, content map[string]any) error {
 	f.elicitAction, f.elicitContent = action, content
 	return f.elicitErr
 }

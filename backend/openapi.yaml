@@ -2308,6 +2308,41 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/InvalidPayload' }
 
+  /workspaces/{id}/tasks/{taskID}/people:
+    parameters:
+      - $ref: '#/components/parameters/WorkspaceId'
+      - $ref: '#/components/parameters/TaskId'
+    get:
+      tags: [Tasks]
+      summary: Name the people a task's messages and status changes name
+      description: >-
+        An add-on can let several people work in one account. Messages, status
+        changes and tasks then carry a person's id, which this names. Only ids
+        the task itself holds are named.
+      responses:
+        '200':
+          description: The people, empty when the task names none
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [people]
+                properties:
+                  people:
+                    type: array
+                    items:
+                      type: object
+                      required: [id]
+                      properties:
+                        id: { type: string }
+                        name: { type: string }
+                        picture: { type: string }
+                        former:
+                          type: boolean
+                          description: Their account was deleted; no name or picture is left.
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/InvalidPayload' }
+
   /workspaces/{id}/tasks/{taskID}/respond:
     parameters:
       - $ref: '#/components/parameters/WorkspaceId'
@@ -4487,6 +4522,9 @@ components:
               body: { type: string }
               status: { type: string }
               createdBy: { type: string }
+              createdByName:
+                type: string
+                description: The person who created it, when one did.
               assignee: { type: string }
               cronSchedule: { type: string }
               missedAt: { type: string, format: date-time }
@@ -4498,6 +4536,9 @@ components:
                   type: object
                   properties:
                     sender: { type: string }
+                    personName:
+                      type: string
+                      description: Who wrote it, or answered it, when a person did.
                     text: { type: string }
                     createdAt: { type: string, format: date-time }
     AccountSettings:
@@ -4920,6 +4961,10 @@ components:
           description: |
             The workspace that delegated this task through the supervisor's
             task tool. Absent for a task created any other way.
+        createdByUserId:
+          type: string
+          readOnly: true
+          description: The signed-in person who created the task. Absent for any other.
         agent:
           type: string
           readOnly: true
@@ -5007,6 +5052,9 @@ components:
         toState:
           type: string
           description: A task status, or needsinput while a question to the human is pending.
+        byUserId:
+          type: string
+          description: The signed-in person who made the change. Absent for any other.
         agent:
           type: string
           description: The agent that made the change, as it names itself (e.g. claude-code). Absent when a person or the server made it.
@@ -5083,6 +5131,9 @@ components:
         taskId: { type: string }
         userId: { type: string }
         sender: { type: string }
+        byUserId:
+          type: string
+          description: The signed-in person who wrote a person's message, or answered an agent's card.
         text: { type: string }
         attachments:
           type: array
