@@ -28,6 +28,11 @@ func browserTicketAuth(tokens auth.TokenService) func(*http.Request) (int64, int
 		if personID == 0 || accountID == 0 {
 			return 0, 0, fmt.Errorf("app: unreadable subject")
 		}
+		// No server makes such a ticket: the extension does not yet tell two
+		// accounts apart.
+		if accountID != personID {
+			return 0, 0, auth.ErrOwnAccountOnly
+		}
 		return personID, accountID, nil
 	}
 }

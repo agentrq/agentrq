@@ -5,7 +5,6 @@
 package servertest
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -20,27 +19,14 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/mustafaturan/monoflake"
 
-	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/addon/addontest"
 )
 
-// anyAccount is the stand-in sign-in add-on, letting everyone work on every
-// account.
-func anyAccount() addon.AddOn {
-	a := addontest.SignInAddOn()
-	build := a.Build
-	a.Build = func(h addon.Host) (addon.Parts, error) {
-		parts, err := build(h)
-		parts.Authn.WorksOn = func(context.Context, int64, int64) (bool, error) { return true, nil }
-		return parts, err
-	}
-	return a
-}
-
-// Deleting a person closes the socket they hold on another account, on the
-// server that deletes them and on another one with the same database.
-func TestADeletedPersonsSocketOnAnotherAccountEnds(t *testing.T) {
-	const person, owner = int64(5), int64(9)
+// Deleting a person closes the socket they hold, on the server that deletes
+// them and at once on another one with the same database. The socket is the
+// extension's, on their own account: none opens on another's.
+func TestADeletedPersonsSocketEnds(t *testing.T) {
+	const person = int64(5)
 	for _, onPostgres := range []bool{false, true} {
 		for _, servers := range []int{1, 2} {
 			t.Run(fmt.Sprintf("postgres=%v/servers=%d", onPostgres, servers), func(t *testing.T) {
@@ -48,20 +34,17 @@ func TestADeletedPersonsSocketOnAnotherAccountEnds(t *testing.T) {
 				if onPostgres {
 					db = map[string]string{"postgres": "enabled: true\ndsn: " + (&Server{t: t}).newPostgres()}
 				}
-				options := Options{AddOns: keeping(anyAccount()), Config: db}
+				options := Options{AddOns: keeping(addontest.SignInAddOn()), Config: db}
 				deletes := Start(t, options)
 				holds := deletes
 				if servers == 2 {
 					holds = Start(t, options)
 				}
 				deletes.AddUser(person, "Pat")
-				deletes.AddUser(owner, "Olive")
 				srv := httptest.NewServer(holds)
 				t.Cleanup(srv.Close)
 
-				// The extension gets no ticket for another account; this is the
-				// socket of one all the same.
-				ticket, err := holds.tokens.CreateBrowserTicket(monoflake.ID(person).String(), monoflake.ID(owner).String())
+				ticket, err := holds.tokens.CreateBrowserTicket(monoflake.ID(person).String(), monoflake.ID(person).String())
 				holds.must(err)
 				ws, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/api/v1/browser/connect?browser=b&ticket="+url.QueryEscape(ticket),
 					http.Header{"Host": {strings.TrimPrefix(Origin, "http://")}})
