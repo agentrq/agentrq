@@ -38,8 +38,8 @@ func (c *company) runs(tool string) int {
 	return c.ran[tool]
 }
 
-// vault is a tool with one action for anyone working in the account and one
-// for its own person alone.
+// vault is a tool with one action for anyone working in the account, one for
+// its own person alone, and one that is theirs alone for some payloads.
 func (c *company) vault(name string) addon.Tool {
 	run := func(string) func(context.Context, addon.ToolCall, struct{}) (string, error) {
 		return func(context.Context, addon.ToolCall, struct{}) (string, error) {
@@ -53,7 +53,17 @@ func (c *company) vault(name string) addon.Tool {
 	keep.OwnAccountOnly = true
 	peek := addon.NewToolAction("peek", "Look.", func(context.Context, addon.ToolCall, struct{}) (string, error) { return "seen", nil })
 	peek.Reads = true
-	return addon.Tool{Name: name, Summary: "A vault.", Description: "A vault.", Title: "Vault", Actions: []addon.ToolAction{keep, peek}}
+	lend := addon.NewToolAction("lend", "Lend a paper, or a key.", func(ctx context.Context, call addon.ToolCall, p struct {
+		Key bool `json:"key,omitempty"`
+	}) (string, error) {
+		if p.Key {
+			if err := call.OwnAccount(ctx); err != nil {
+				return "", err
+			}
+		}
+		return "lent", nil
+	})
+	return addon.Tool{Name: name, Summary: "A vault.", Description: "A vault.", Title: "Vault", Actions: []addon.ToolAction{keep, peek, lend}}
 }
 
 func (c *company) start(t *testing.T, postgres bool) *Server {
@@ -147,6 +157,20 @@ func TestWhileOthersWorkInAnAccountItsAgentsHaveAMembersRights(t *testing.T) {
 						t.Errorf("%s, %s: %s, want %q", when, what, got, refusal)
 					}
 				}
+				// An action that asks for itself hears the same.
+				lent := map[string]string{
+					"the supervisor's": account(s, launched, "vault", `{"action":"lend","payload":{"key":true}}`),
+				}
+				if text, refused := running.Tool("drawer", "lend", map[string]any{"key": true}); refused {
+					lent["the workspace's"] = `"isError":true ` + text
+				} else {
+					lent["the workspace's"] = text
+				}
+				for whose, got := range lent {
+					if refusal == "" && strings.Contains(got, `"isError":true`) || refusal != "" && !strings.Contains(got, refusal) {
+						t.Errorf("%s, %s own ask: %s, want %q", when, whose, got, refusal)
+					}
+				}
 				after := [2]int{c.runs("vault"), c.runs("drawer")}
 				var made int64
 				s.must(s.db.Table("enrolment_codes").Count(&made).Error)
@@ -174,6 +198,7 @@ func TestWhileOthersWorkInAnAccountItsAgentsHaveAMembersRights(t *testing.T) {
 				"an event":    account(s, launched, "events", `{"action":"create","payload":{"name":"release_tagged"}}`),
 				"machines":    account(s, launched, "machines", `{"action":"list"}`),
 				"a look":      account(s, launched, "vault", `{"action":"peek"}`),
+				"a paper":     account(s, launched, "vault", `{"action":"lend"}`),
 			} {
 				if strings.Contains(got, `"isError":true`) || strings.Contains(got, `"error":`) {
 					t.Errorf("while others work in the account, %s: %s", what, got)

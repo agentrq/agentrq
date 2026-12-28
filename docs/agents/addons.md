@@ -279,8 +279,8 @@ are in agentrq-pro.
   asks for no code, and no page offers a machine or sends anybody to add one.
   Asked anyway, the refusal reads as a broken page to somebody new.
 - **While `Authn.Shared` says so, the account's own agents have a member's
-  rights too** (a member can task them): mark such an action `OwnAccountOnly`;
-  a `MemberOf` check alone lets the own token through.
+  rights too** (a member can task them): mark such an action `OwnAccountOnly`,
+  or ask `ToolCall.OwnAccount`; a `MemberOf` check alone lets the own token through.
 - **An agent token made by a member names them and is signed with its own key**,
   so a server without this refuses it, and only `ValidateAgentToken` takes it,
   asking `WorksOn` each time, not `Authz`, which is asked when it is made. A

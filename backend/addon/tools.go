@@ -92,6 +92,12 @@ type ToolCall struct {
 	ContentID int64
 	// TaskID is the task the calling session works on; 0 when none.
 	TaskID int64
+	// OwnAccount answers nil when the call may do what only the account's own
+	// person may, and else an error for the agent, as an OwnAccountOnly action
+	// is refused with: for an action that is theirs alone for some payloads.
+	// It reads the database, so ask before a transaction. It is nil only in a
+	// call a test makes.
+	OwnAccount func(ctx context.Context) error
 }
 
 // WorkspaceGet is an add-on's part in what a workspace's get action answers.

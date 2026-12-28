@@ -349,7 +349,8 @@ func init() {
     lower case letters, and no tool's of either server, nor another
     add-on's; a call is counted as `<add-on>.<tool>`. Set an action's
     `OwnAccountOnly` when somebody working on another's account may not do
-    it: see [`Shared`](#signing-people-in).
+    it, or ask `call.OwnAccount` where only some of its payloads are so: see
+    [`Shared`](#signing-people-in).
   - `WorkspaceGet`, a line of the workspace tool's `get`.
     `SupervisorInstructions`, a line of the supervisor's instructions.
   - `Triggers`, a target an event trigger may name in place of a workspace,

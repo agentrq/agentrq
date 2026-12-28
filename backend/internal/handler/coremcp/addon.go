@@ -79,7 +79,7 @@ func (s *WorkspaceServer) supervisor(ctx context.Context, userID string, archive
 func (s *WorkspaceServer) asSupervisor(ctx context.Context, req *mcp.CallToolRequest) (context.Context, addon.ToolCall, error) {
 	ctx = entity.WithOrigin(ctx, entity.OriginMCP)
 	userID := getUserID(ctx)
-	call := addon.ToolCall{UserID: parseID(userID), MemberID: parseID(string(auth.MemberOf(ctx)))}
+	call := addon.ToolCall{UserID: parseID(userID), MemberID: parseID(string(auth.MemberOf(ctx))), OwnAccount: s.own}
 	w, err := s.supervisor(ctx, userID, false)
 	if err != nil || w.ID == 0 {
 		return ctx, call, err
