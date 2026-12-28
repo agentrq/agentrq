@@ -104,6 +104,8 @@ func (ms *membership) lapse() {
 // read after a beat that lands unfences again.
 func (ms *membership) lapseLocked() {
 	ms.lapsed = true
+	// Before the fence, which asks it of each server it lets go.
+	ms.away.Store(true)
 	ms.disarmLocked()
 	ms.fenceLocked(FenceHeartbeat)
 }
@@ -137,5 +139,6 @@ func (ms *membership) unfenceLocked() {
 	ms.fencer.Unfence()
 	ms.metrics.FencedNow(false)
 	ms.fenced.Store(false)
+	ms.away.Store(false)
 	zlog.Info().Str("instance", ms.self.ID).Msg("[cluster] in the list in force: this instance serves its accounts")
 }

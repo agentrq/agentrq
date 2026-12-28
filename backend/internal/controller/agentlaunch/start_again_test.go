@@ -16,6 +16,8 @@ import (
 	machinectrl "github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/daemon/wire"
+
+	"github.com/agentrq/agentrq/backend/audit"
 )
 
 // agentsGone is a workspace whose ended agent stays connected for a few asks.
@@ -44,6 +46,11 @@ func TestStartAgain_LaunchesWhatEnded(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			l, crud, c := tc.make(wire.CapabilityClaudeOptions, wire.CapabilityAutocompact, wire.CapabilityACPVersion)
 			l.TokenKey = "key-2"
+			audits := auditCapture(t)
+			// One made with this secret, and so ended by the account's number.
+			if tc.name == "gateway" {
+				tc.s.TokenKey = "key-2"
+			}
 			tc.s.WorkspaceID, tc.s.MachineID = workspace1, machine5
 			if err := l.StartAgain(t.Context(), request("").UserID, tc.s); err != nil {
 				t.Fatal(err)
@@ -63,6 +70,8 @@ func TestStartAgain_LaunchesWhatEnded(t *testing.T) {
 			if !crud.created[0].Restart || len(crud.counted) != 0 {
 				t.Errorf("counted as a person's launch: %+v, %+v", crud.created[0], crud.counted)
 			}
+			cause := map[string]string{"claude": "secret_replaced", "gateway": "member_removed"}[tc.name]
+			audits.only(t, audit.MachineTerminalStart, map[string]any{"cause": cause})
 		})
 	}
 }

@@ -111,6 +111,9 @@ type Controller interface {
 	// and waits until it is fenced, no other instance can take over, or ctx
 	// ends.
 	Drain(ctx context.Context)
+	// Away reports that the beats failed and no list in force names this
+	// instance since: it has lost the database, not left the cluster.
+	Away() bool
 }
 
 // Params sets up a membership.
@@ -143,6 +146,9 @@ type membership struct {
 	started atomic.Bool
 	// fenced is read on every internal call; written under mu.
 	fenced atomic.Bool
+	// away is set by a lapse and cleared as the instance serves again;
+	// written under mu.
+	away atomic.Bool
 
 	mu sync.Mutex
 	// armed is the epoch of the waiting list whose switch timer will fence
@@ -272,6 +278,8 @@ func (ms *membership) view(ctx context.Context, limit time.Duration) (entity.Clu
 	v, err := ms.repo.View(ctx)
 	return mapper.FromClusterMemberListsModelToClusterMembersEntity(v), err
 }
+
+func (ms *membership) Away() bool { return ms.away.Load() }
 
 func (ms *membership) Instances(ctx context.Context) (entity.ClusterInstances, error) {
 	ctx, cancel := context.WithTimeout(ctx, ms.t.Tick)

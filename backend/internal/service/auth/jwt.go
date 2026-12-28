@@ -160,6 +160,8 @@ type TokenConfig struct {
 	CurrentAccount func(userID string) string
 	// Members answers for members' agent tokens; nil refuses them all.
 	Members Members
+	// Numbers ends launched agents' tokens; nil ends none.
+	Numbers Numbers
 }
 
 type Claims struct {
@@ -177,6 +179,11 @@ type Claims struct {
 	// Member is who an agent's token is made for on an account not theirs.
 	// Only a token signed with the members' key carries it.
 	Member string `json:"mbr,omitempty"`
+	// Number is the account's number a launched agent's token was made under.
+	Number int64 `json:"num,omitempty"`
+	// ByHand marks a token a person was given, which no number ends. One from
+	// before the mark has none, and counts as launched.
+	ByHand bool `json:"hnd,omitempty"`
 	// Devices is a device token's: who works on which account in one browser.
 	Devices []DeviceAccount `json:"devs,omitempty"`
 }
@@ -223,6 +230,17 @@ func (s *tokenService) ValidateDeviceToken(tokenStr string) ([]DeviceAccount, er
 		}
 	}
 	return claims.Devices, nil
+}
+
+// deviceTokenKeeps is how old a device token gets before a renewal writes it
+// again. Not at each: one answered after a switch would put the old choice back.
+const deviceTokenKeeps = 30 * 24 * time.Hour
+
+// DeviceTokenAged reports whether a token ValidateDeviceToken takes is due to
+// be written again, long before it ends.
+func (s *tokenService) DeviceTokenAged(tokenStr string) bool {
+	claims, err := s.validate(s.apiSecret, tokenStr)
+	return err == nil && HasAudience(claims, DeviceAudience) && time.Until(claims.ExpiresAt.Time) < DeviceTokenTTL-deviceTokenKeeps
 }
 
 // audienceFor is the audience of a token of kind aud: its own when it names
@@ -317,12 +335,14 @@ type MCPSession struct {
 type TokenService interface {
 	CreateDeviceToken(accounts []DeviceAccount) (string, error)
 	ValidateDeviceToken(token string) ([]DeviceAccount, error)
+	DeviceTokenAged(token string) bool
 	CreateToken(personID, accountID, email, name, picture string) (string, error)
 	CreateRefreshToken(userID string) (string, error)
 	ValidateRefreshToken(tokenStr string) (*Claims, error)
 	CreateMCPToken(userID string, by Member, workspaceID, tokenType string) (string, error)
 	CreateSupervisorToken(userID string, by Member, resource, tokenType string) (string, error)
-	CreateSupervisorLaunchToken(userID string, by Member, workspaceID string) (string, error)
+	CreateSupervisorLaunchToken(userID string, by Member, workspaceID string, number int64) (string, error)
+	CreateLaunchToken(userID, workspaceID string, number int64) (string, error)
 	CreateOAuthCodeToken(userID string, by Member, workspaceID, codeChallenge string) (string, error)
 	ValidateAgentToken(ctx context.Context, tokenStr string) (*Claims, error)
 	AgentClaimsUnasked(tokenStr string) (*Claims, error)
@@ -352,8 +372,10 @@ type tokenService struct {
 	// rather than being it, so a session id never verifies as a token and no
 	// token verifies as a session id.
 	sessionKey []byte
-	// memberKey signs a member's agent tokens, derived likewise.
+	// memberKey signs a member's agent tokens and the numbered ones, derived
+	// likewise.
 	memberKey []byte
+	numbers   Numbers
 	members   Members
 	region    Region
 	deleted   func(userID string) bool
@@ -371,6 +393,7 @@ func NewTokenService(cfg TokenConfig) TokenService {
 		mcpSecret:  []byte(cfg.MCPSecret),
 		sessionKey: deriveKey([]byte(cfg.MCPSecret), mcpSessionKeyLabel),
 		memberKey:  deriveKey([]byte(cfg.MCPSecret), memberKeyLabel),
+		numbers:    cfg.Numbers,
 		members:    cfg.Members,
 		region:     cfg.Region,
 		deleted:    cfg.AccountDeleted,
@@ -459,7 +482,7 @@ func (s *tokenService) CreateSupervisorToken(userID string, by Member, resource,
 
 // CreateSupervisorLaunchToken mints the supervisor token agentrqd writes for
 // the agent it launches in workspaceID (base62), the supervisor workspace.
-func (s *tokenService) CreateSupervisorLaunchToken(userID string, by Member, workspaceID string) (string, error) {
+func (s *tokenService) CreateSupervisorLaunchToken(userID string, by Member, workspaceID string, number int64) (string, error) {
 	claims := Claims{
 		RegisteredClaims: jwt.RegisteredClaims{
 			Subject:   userID,
@@ -467,11 +490,27 @@ func (s *tokenService) CreateSupervisorLaunchToken(userID string, by Member, wor
 			Audience:  jwt.ClaimStrings{SupervisorResource, SupervisorLaunchToken, launchWorkspacePrefix + workspaceID},
 		},
 		WorkspaceClaims: s.workspaceClaims(workspaceID),
+		Number:          number,
 	}
 	return s.signAgent(claims, by)
 }
 
+// CreateLaunchToken mints the workspace token agentrqd writes for an agent it
+// launches, under the account's number.
+func (s *tokenService) CreateLaunchToken(userID, workspaceID string, number int64) (string, error) {
+	claims := s.mcpClaims(userID, workspaceID, "access", WorkspaceMCPTokenTTL)
+	claims.Number = number
+	return s.signAgent(claims, "")
+}
+
+// createMCPToken mints a token a person is given, which no number ends.
 func (s *tokenService) createMCPToken(userID string, by Member, workspaceID, tokenType string, ttl time.Duration) (string, error) {
+	claims := s.mcpClaims(userID, workspaceID, tokenType, ttl)
+	claims.ByHand = true
+	return s.signAgent(claims, by)
+}
+
+func (s *tokenService) mcpClaims(userID, workspaceID, tokenType string, ttl time.Duration) Claims {
 	claims := Claims{
 		RegisteredClaims: jwt.RegisteredClaims{
 			Subject:   userID,
@@ -486,8 +525,7 @@ func (s *tokenService) createMCPToken(userID string, by Member, workspaceID, tok
 	if tokenType != "" {
 		claims.Audience = append(claims.Audience, tokenType)
 	}
-
-	return s.signAgent(claims, by)
+	return claims
 }
 
 func HasAudience(claims *Claims, audience string) bool {
@@ -605,6 +643,7 @@ func (s *tokenService) CreateOAuthCodeToken(userID string, by Member, workspaceI
 		},
 		WorkspaceClaims: s.workspaceClaims(workspaceID),
 		CodeChallenge:   codeChallenge,
+		ByHand:          true,
 	}
 
 	if workspaceID != "" {

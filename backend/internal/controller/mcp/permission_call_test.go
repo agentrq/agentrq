@@ -686,7 +686,7 @@ func TestAskedAgainAsItsCardExpires(t *testing.T) {
 			}
 			go c.ask("one", bash("r", "ls"))
 			synctest.Wait()
-			c.ps.closeLeftCard(ctx, 42, 701)
+			c.ps.closeLeftCard(ctx, 42, 701, nil)
 			close(goOn)
 			check(t, c, one, 701, "pending")
 		})

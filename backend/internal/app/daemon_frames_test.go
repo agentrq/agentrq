@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/internal/controller/agentlaunch"
+
 	"github.com/mustafaturan/monoflake"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/machine"
@@ -1149,4 +1151,22 @@ func TestAHeartbeatTellsWhetherAnAgentAnswers(t *testing.T) {
 // A server with nobody to tell says nothing.
 func TestAnnounceNoAnswerWithoutANotifier(t *testing.T) {
 	announceNoAnswer(nil, machine.Identity{UserID: 3}, entity.NoAnswer{WorkspaceID: "w7"})
+}
+
+// keptConfig is a stored config, there and never read.
+type keptConfig struct{ agentlaunch.StoredConfig }
+
+// While the account's number cannot be read, nothing is reconciled: that would
+// forget the agents that are to be started again.
+func TestReconcileWaitsForTheNumber(t *testing.T) {
+	rec := &recordedState{}
+	again := agentlaunch.NewRestarter(agentlaunch.RestarterParams{
+		Config:      keptConfig{},
+		Fingerprint: func(string) string { return "key" },
+		Number:      func(context.Context, string) (int64, error) { return 0, errors.New("down") },
+	})
+	reconcile(t.Context(), rec, machine.Identity{MachineID: 11, UserID: 5}, true, nil, nil, again, []uint64{2})
+	if len(rec.reconciled) != 0 {
+		t.Errorf("reconciled %+v", rec.reconciled)
+	}
 }

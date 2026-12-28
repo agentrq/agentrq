@@ -11,11 +11,10 @@
  * another. On one's own account nothing is added to any request.
  */
 import { ref } from 'vue'
-import { PAGE_ACCOUNT_HEADER, PAGE_ACCOUNT_PARAM } from './pageAccountNames'
+import { PAGE_ACCOUNT_HEADER, PAGE_ACCOUNT_PARAM, REFUSAL_HEADER } from './pageAccountNames'
 import { onForgetPerson } from './personState'
 
-export { PAGE_ACCOUNT_HEADER, PAGE_ACCOUNT_PARAM }
-export const REFUSAL_HEADER = 'X-AgentRQ-Refusal'
+export { PAGE_ACCOUNT_HEADER, PAGE_ACCOUNT_PARAM, REFUSAL_HEADER }
 export const ANOTHER_ACCOUNT = 'another_account'
 export const ACCOUNT_NOT_ALLOWED = 'account_not_allowed'
 /** The account the browser last read its person on, '' or none for their own. */

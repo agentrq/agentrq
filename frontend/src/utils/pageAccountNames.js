@@ -7,6 +7,8 @@
 
 export const PAGE_ACCOUNT_HEADER = 'X-AgentRQ-Page-Account'
 export const PAGE_ACCOUNT_PARAM = 'pageAccount'
+/** Marks a refusal about the account, with its reason. */
+export const REFUSAL_HEADER = 'X-AgentRQ-Refusal'
 
 /**
  * The key a read is cached under: the answer of one account must never be

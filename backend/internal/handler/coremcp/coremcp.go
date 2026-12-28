@@ -644,8 +644,8 @@ func (h *handler) oauthAuthorizeHandler() http.Handler {
 				http.Error(w, auth.ErrUnavailable.Error(), http.StatusServiceUnavailable)
 				return
 			}
-			if errors.Is(err, auth.ErrAccountNotAllowed) {
-				http.Error(w, auth.ErrAccountNotAllowed.Error(), http.StatusForbidden)
+			if reason := auth.AccountRefused(err); reason != "" {
+				http.Error(w, reason, http.StatusForbidden)
 				return
 			}
 			if err == nil {

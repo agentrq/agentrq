@@ -112,6 +112,8 @@ type addOnServices struct {
 	// closed are the closed accounts, set once the add-ons are built; nil,
 	// none.
 	closed *closedaccounts.Accounts
+	// numbers ends an account's launched agents' tokens.
+	numbers *access.Numbers
 }
 
 // addOnDataDir is the storage dir's folder that holds each add-on's own.
@@ -132,6 +134,7 @@ func (s *addOnServices) host(a addon.AddOn) (addon.Host, error) {
 	return addon.Host{
 		Config: s.cfg.ConfigSvc, DB: s.db, NextID: s.nextID,
 		ClosedAccountsChanged: func(ctx context.Context) error { return s.closed.Changed(ctx) },
+		MemberRemoved:         func(ctx context.Context, accountID int64) error { return s.numbers.Raise(ctx, accountID) },
 		Origin:                s.deployment.AppURL(),
 		Origins:               s.deployment.AppOrigins(),
 		Domain:                s.deployment.LicenseDomain(),

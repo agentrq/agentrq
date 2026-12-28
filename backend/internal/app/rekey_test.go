@@ -27,6 +27,7 @@ import (
 	"gorm.io/gorm/schema"
 
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/internal/controller/agentlaunch"
 	"github.com/agentrq/agentrq/backend/internal/controller/rekey"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
@@ -128,7 +129,11 @@ func TestRekeyMovesAServerToANewKey(t *testing.T) {
 			oidc.ClientSecret, oidc.Nonce = seal("oidc")
 			db := cfg.DB.Conn(ctx)
 			// An agent that keeps running throughout.
-			agent := model.Session{ID: 1, UserID: 1, MachineID: 1, WorkspaceID: 1, Status: "running", TokenKey: newRestarter(cfg, nil, nil, nil).TokenKey()}
+			key, err := newRestarter(cfg, nil, &agentlaunch.Launcher{}, nil).TokenKey(ctx, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			agent := model.Session{ID: 1, UserID: 1, MachineID: 1, WorkspaceID: 1, Status: "running", TokenKey: key}
 			for _, row := range []any{&link, &conn, &oidc, &model.HookRegistration{ID: 1, Name: "h", Inputs: hookInputs, Routes: "{}"}, &vaultItem{ID: 1, Secret: vaulted}, &agent} {
 				if err := db.Create(row).Error; err != nil {
 					t.Fatal(err)
@@ -138,7 +143,10 @@ func TestRekeyMovesAServerToANewKey(t *testing.T) {
 			// Its secret is the same one, so no start is to start it again.
 			keepsRunning := func(cfg Config) {
 				t.Helper()
-				key := newRestarter(cfg, nil, nil, nil).TokenKey()
+				key, err := newRestarter(cfg, nil, &agentlaunch.Launcher{}, nil).TokenKey(ctx, "")
+				if err != nil {
+					t.Fatal(err)
+				}
 				stale, err := base.New(cfg.DB).StaleSessions(ctx, 1, 1, key, time.Time{})
 				var got model.Session
 				if err == nil {

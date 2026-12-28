@@ -128,6 +128,52 @@ func TestKeptOutAndNewAuthenticator(t *testing.T) {
 	}
 }
 
+// Somebody with no account of their own is refused at a door, and the account
+// itself, where others may work, goes on.
+func TestAnAccountWhoseHolderHasNone(t *testing.T) {
+	a := wholeAuthn()
+	a.Authenticate = func(context.Context, string) (addon.Identity, error) { return addon.Identity{UserID: 3}, nil }
+	asked := make(chan struct{}, 100)
+	a.NoAccount = &addon.NoAccount{Is: func(_ context.Context, id int64) (bool, error) { return id == 3, nil }}
+	a.WorksOn = func(context.Context, int64, int64) (bool, error) { return true, nil }
+	authn := NewAuthenticator(newTestTokenService(t), a, time.Millisecond)
+	inner := a.Authenticate
+	a.Authenticate = func(ctx context.Context, token string) (addon.Identity, error) {
+		select {
+		case asked <- struct{}{}:
+		default:
+		}
+		return inner(ctx, token)
+	}
+	out := AccountKeptOut(authn, anyUser{})(t.Context(), 3)
+	for range 5 {
+		<-asked
+	}
+	select {
+	case <-out:
+		t.Error("what the account's agents show is dropped")
+	default:
+	}
+	may := StillAdmitted(authn, anyUser{})
+	for name, tc := range map[string]struct {
+		person, account int64
+		want            error
+	}{
+		"their own":     {3, 3, auth.ErrNoAccount},
+		"another's":     {3, 4, nil},
+		"root, its own": {rootaccount.ID, rootaccount.ID, nil},
+	} {
+		if err := may(t.Context(), tc.person, tc.account); !errors.Is(err, tc.want) {
+			t.Errorf("%s: %v, want %v", name, err, tc.want)
+		}
+	}
+	for want, failing := range map[error]error{addon.ErrNotSignedIn: entity.ErrNotFound, auth.ErrUnavailable: errors.New("no database")} {
+		if err := StillAdmitted(authn, anyUser{err: failing})(t.Context(), 3, 3); !errors.Is(err, want) {
+			t.Errorf("%v: %v, want %v", failing, err, want)
+		}
+	}
+}
+
 // The add-on's WorksOn is asked by id, and an open connection to another
 // account closes on its no.
 func TestKeptOutOfAnotherAccount(t *testing.T) {

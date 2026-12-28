@@ -31,6 +31,8 @@ func (authorizeTokenSvc) CreateDeviceToken([]auth.DeviceAccount) (string, error)
 
 func (authorizeTokenSvc) ValidateDeviceToken(string) ([]auth.DeviceAccount, error) { return nil, nil }
 
+func (authorizeTokenSvc) DeviceTokenAged(string) bool { return false }
+
 func (authorizeTokenSvc) CreateRefreshToken(userID string) (string, error) { return "refresh", nil }
 
 func (authorizeTokenSvc) ValidateRefreshToken(tokenStr string) (*auth.Claims, error) {
@@ -46,7 +48,10 @@ func (authorizeTokenSvc) CreateMCPToken(userID string, _ auth.Member, workspaceI
 func (authorizeTokenSvc) CreateSupervisorToken(userID string, _ auth.Member, resource, tokenType string) (string, error) {
 	return "supervisor-token", nil
 }
-func (authorizeTokenSvc) CreateSupervisorLaunchToken(userID string, _ auth.Member, workspaceID string) (string, error) {
+func (authorizeTokenSvc) CreateLaunchToken(string, string, int64) (string, error) {
+	return "launch-token", nil
+}
+func (authorizeTokenSvc) CreateSupervisorLaunchToken(userID string, _ auth.Member, workspaceID string, _ int64) (string, error) {
 	return "launch-token", nil
 }
 func (authorizeTokenSvc) CreateOAuthCodeToken(userID string, _ auth.Member, workspaceID, codeChallenge string) (string, error) {

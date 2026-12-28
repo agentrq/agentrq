@@ -51,6 +51,8 @@ export default defineConfig({
         'src/pageKey.js',
         'src/utils/personState.js',
         'src/utils/databaseAway.js',
+        'src/utils/noAccount.js',
+        'src/utils/sessionLock.js',
         'src/utils/moveNotice.js',
         'src/utils/personCaches.js',
         'src/composables/useForgetPerson.js',

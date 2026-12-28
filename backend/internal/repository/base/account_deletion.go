@@ -37,6 +37,7 @@ var userIDTables = []any{
 	&model.SiteShare{}, &model.SiteShareEnd{}, &model.SiteBrowser{}, &model.EnrolmentCode{}, &model.Session{}, &model.ForkFolder{}, &model.Machine{},
 	&model.WorkspaceIDReset{}, &model.HookDelivery{}, &model.HookRegistration{}, &model.Hook{}, &model.AgentNote{},
 	&model.Telemetry{}, &model.HourlyTelemetry{}, &model.DailyTelemetry{}, &model.MonthlyTelemetry{},
+	&model.AgentTokenNumber{},
 }
 
 // childRows are the tables whose rows name their account through another row,
@@ -67,9 +68,10 @@ type AccountCheck = func(tx Tx) error
 type Tx = *gorm.DB
 
 // keptWhenEmptied are the userIDTables an emptied account keeps: what its
-// person set, when they last exported, so emptying resets no limit, and the
-// service emails to them: the account stays, and is still to be told.
-var keptWhenEmptied = []any{&model.AccountSetting{}, &model.AccountExport{}, &model.MailingDelivery{}}
+// person set, when they last exported, so emptying resets no limit, their
+// agents' token number, so one that ended stays ended, and the service emails to
+// them: the account stays, and is still to be told.
+var keptWhenEmptied = []any{&model.AccountSetting{}, &model.AccountExport{}, &model.AgentTokenNumber{}, &model.MailingDelivery{}}
 
 // liveSessions are the statuses of a session whose process may still run.
 var liveSessions = []string{"starting", "running", "away"}

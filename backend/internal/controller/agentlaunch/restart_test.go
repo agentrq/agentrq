@@ -295,11 +295,11 @@ func mustGet(t *testing.T, l *Launcher) machinectrl.Conn {
 // checks.
 type dropping struct{ l *Launcher }
 
-func (d dropping) CreateMCPToken(string, auth.Member, string, string) (string, error) {
+func (d dropping) CreateLaunchToken(string, string, int64) (string, error) {
 	d.l.Machines.Drop(5)
 	return "tok", nil
 }
-func (dropping) CreateSupervisorLaunchToken(string, auth.Member, string) (string, error) {
+func (dropping) CreateSupervisorLaunchToken(string, auth.Member, string, int64) (string, error) {
 	return "", nil
 }
 

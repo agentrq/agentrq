@@ -52,7 +52,18 @@ func NewAuthenticator(tokens auth.TokenService, a *addon.Authn, recheckEvery tim
 			return auth.Identity{}, err
 		}
 		return mapper.FromAddOnIdentityToIdentity(id), nil
-	}, worksOn)
+	}, worksOn, noAccount(a))
+}
+
+// noAccount asks the add-on who has no account of their own; nil with none
+// that says.
+func noAccount(a *addon.Authn) auth.NoAccount {
+	if a.NoAccount == nil {
+		return nil
+	}
+	return func(ctx context.Context, personID string) (bool, error) {
+		return a.NoAccount.Is(ctx, monoflake.IDFromBase62(personID).Int64())
+	}
 }
 
 // startsInWait bounds the question of where a person starts.
@@ -103,6 +114,45 @@ func KeptOut(authn auth.Authenticator, accounts Accounts) func(ctx context.Conte
 			}
 			return who, err
 		})
+	}
+}
+
+// AccountKeptOut is KeptOut about an account and not about who holds it: what
+// its agents show goes on for those who work there.
+func AccountKeptOut(authn auth.Authenticator, accounts Accounts) func(ctx context.Context, accountID int64) <-chan struct{} {
+	return func(ctx context.Context, accountID int64) <-chan struct{} {
+		return KeptOut(ofItsAccount{authn}, accounts)(ctx, accountID, accountID)
+	}
+}
+
+type ofItsAccount struct{ auth.Authenticator }
+
+func (a ofItsAccount) Watch(ctx context.Context, who func(ctx context.Context) (auth.Identity, error)) <-chan struct{} {
+	return a.Authenticator.Watch(ctx, func(ctx context.Context) (auth.Identity, error) {
+		id, err := who(ctx)
+		id.ForItsAccount = true
+		return id, err
+	})
+}
+
+// StillAdmitted asks once, before a connection a ticket opens, what KeptOut
+// asks while it is open: the ticket may be from before.
+func StillAdmitted(authn auth.Authenticator, accounts Accounts) func(ctx context.Context, personID, accountID int64) error {
+	return func(ctx context.Context, personID, accountID int64) error {
+		if personID == rootaccount.ID && accountID == personID {
+			return nil
+		}
+		who, err := identityOf(ctx, accounts, personID)
+		if errors.Is(err, entity.ErrNotFound) {
+			return addon.ErrNotSignedIn
+		}
+		if err != nil {
+			return fmt.Errorf("%w: %w", auth.ErrUnavailable, err)
+		}
+		if accountID != personID {
+			who.Account = monoflake.ID(accountID).String()
+		}
+		return authn.Recheck(ctx, who)
 	}
 }
 
