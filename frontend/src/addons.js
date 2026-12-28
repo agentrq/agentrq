@@ -95,6 +95,15 @@
  *   core's do. Its calls go to `/admin/v1/addons/<name>`, the server
  *   add-on's AdminRoutes: a 401 there means signed out, and the page goes to
  *   `/admin/login`.
+ * - `accounts`: `() => Promise<[{ id, name, note?, to? }]>`, the accounts its
+ *   signed-in person can work on, their own among them, `id` as `/auth/user`
+ *   names one; `note` says their part in it, such as a role. The profile menu
+ *   lists them while there is another to work on, a tick at the current one,
+ *   and choosing one switches to it. An entry with `to`, a path of the app, is
+ *   not an account to work on yet, such as an invitation to answer: choosing it
+ *   opens that page, and its `id` is one no account has. One add-on's alone:
+ *   a second's is not read. Where accounts can be closed, the route behind it
+ *   is in `ClosedAccounts.Open`, or a closed one is offered no other.
  * - `shortcutGroups`: `[{ scope, title, shortcuts: [{ id, key, label, hint? }] }]`.
  * - `triggerTargets`: where else an event's trigger may create its work, see
  *   `triggerTargets` below.
@@ -272,6 +281,11 @@ export function adminPageRoutes(all = registeredAddOns()) {
   return bundledAdminPages(all).map(({ to, component, addOn }) => ({
     path: to, component, beforeEnter: () => enterAdminPage(addOn), meta: { public: true },
   }))
+}
+
+/** The read of the accounts, the first add-on's that lists them; else null. */
+export function accountList(addOns) {
+  return addOns.find((a) => a.accounts)?.accounts ?? null
 }
 
 /** Their keyboard shortcuts' groups. */
