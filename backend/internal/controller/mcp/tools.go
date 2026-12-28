@@ -160,13 +160,6 @@ func (ps *WorkspaceServer) workspaceActions() []ToolAction {
 }
 
 func (ps *WorkspaceServer) siteToolsActions() []ToolAction {
-	// A shared site runs signed in as whoever shared it, the account's own
-	// person, and the agent's question before it can be answered by anyone
-	// working in the account: reading too.
-	call := NewToolAction("call", "Run a site tool in the human's own Chrome, signed in as them.", ps.handleCallSiteTool).
-		WithDetails("Tools the site does not mark readOnlyHint ask the human in the task first, so pass the taskId you are working on. If no tab of the site is open, one is opened in the background. Refused while several people work in the account.").
-		WithExample(`{"taskId": "0kGogHmaqvZ", "site": "https://github.com", "tool": "search_issues", "arguments": {"query": "is:open label:bug"}}`)
-	call.OwnAccountOnly = true
 	return []ToolAction{
 		NewToolAction("search", "Find the shared websites' tools: every site, and the names and descriptions of the matching tools.", ps.handleListSiteTools).
 			WithDetails("With q (3 to 16 characters) tools are ranked by BM25 over name and description, and only those sharing a word with q are kept; with pattern (an RE2 expression, 3 to 16 characters, ignoring case) only matching tools are kept. " +
@@ -174,7 +167,13 @@ func (ps *WorkspaceServer) siteToolsActions() []ToolAction {
 			WithExample(`{"q": "search issues"}`).ReadOnly(),
 		NewToolAction("getDefinition", "Get one site tool in full: its input schema and annotations. Call it before call.", ps.handleGetSiteToolDefinition).
 			WithExample(`{"site": "https://github.com", "tool": "search_issues"}`).ReadOnly(),
-		call,
+		// A shared site runs signed in as whoever shared it, the account's own
+		// person, and the agent's question before it can be answered by anyone
+		// working in the account: reading too.
+		NewToolAction("call", "Run a site tool in the human's own Chrome, signed in as them.", ps.handleCallSiteTool).
+			WithDetails("Tools the site does not mark readOnlyHint ask the human in the task first, so pass the taskId you are working on. If no tab of the site is open, one is opened in the background. Refused while several people work in the account.").
+			WithExample(`{"taskId": "0kGogHmaqvZ", "site": "https://github.com", "tool": "search_issues", "arguments": {"query": "is:open label:bug"}}`).
+			OwnPersonOnly(),
 	}
 }
 

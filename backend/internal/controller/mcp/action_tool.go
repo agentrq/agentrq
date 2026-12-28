@@ -139,6 +139,12 @@ func (a ToolAction) WithDetails(details string) ToolAction {
 	return a
 }
 
+// OwnPersonOnly is the action marked as OwnAccountOnly.
+func (a ToolAction) OwnPersonOnly() ToolAction {
+	a.OwnAccountOnly = true
+	return a
+}
+
 // ReadOnly is the action marked as one that changes nothing.
 func (a ToolAction) ReadOnly() ToolAction {
 	a.Reads = true
