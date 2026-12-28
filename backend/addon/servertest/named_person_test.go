@@ -180,8 +180,10 @@ func TestWhoDidItIsNamed(t *testing.T) {
 				// The card says which recorded call it asks about.
 				var recorded model.ToolCall
 				s.must(s.DB().Where("task_id = ?", asked.TaskID).Order("id DESC").Take(&recorded).Error)
-				if want := `"toolCallId":"` + b62(recorded.ID) + `"`; !strings.Contains(string(asked.Metadata), want) {
-					t.Errorf("the card holds %s, want %s", asked.Metadata, want)
+				var holds struct{ ToolCallID string }
+				s.must(json.Unmarshal(asked.Metadata, &holds))
+				if holds.ToolCallID != b62(recorded.ID) {
+					t.Errorf("the card names call %q, want %q", holds.ToolCallID, b62(recorded.ID))
 				}
 
 				n.write(askWhich)
