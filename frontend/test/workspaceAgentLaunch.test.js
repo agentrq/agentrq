@@ -119,6 +119,22 @@ describe('machineChoiceEligibility', () => {
       expect(l.toConfirm.value).toBeNull()
     }
 
+    // Stopped from elsewhere: its machine sends nothing, the session says so.
+    fetchSessions.mockResolvedValue([{ machineId: 'held', status: 'running' }])
+    await l.load()
+    fetchSessions.mockResolvedValue([])
+    await l.handleEvent({ type: 'session.updated', payload: { id: 's1', machineId: 'held' } })
+    expect(l.toConfirm.value).toBeNull()
+
+    // Gone offline it is one to start, not to confirm.
+    fetchSessions.mockResolvedValue([{ machineId: 'held', status: 'running' }])
+    const gone = harness({ machines: [held], deps: { fetchSessions } })
+    await gone.l.load()
+    gone.deps.fetchMachines.mockResolvedValue({ machines: [{ ...held, online: false }] })
+    await gone.l.load()
+    expect(gone.l.toConfirm.value).toBeNull()
+    expect(gone.l.offlineMachine.value.id).toBe('held')
+
     // With none held, nothing more is asked.
     const calm = harness({ deps: { fetchSessions: vi.fn() } })
     await calm.l.load()

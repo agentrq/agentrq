@@ -197,7 +197,7 @@ export function useWorkspaceAgentLaunch(deps = {}) {
    */
   const toConfirm = computed(
     () =>
-      machines.value.find((m) => m.needsConfirmation && running.value.includes(m.id)) ??
+      heldMachine(machines.value.filter((m) => running.value.includes(m.id))) ??
       (noMachine.value ? heldMachine(machines.value) : null)
   )
 
@@ -267,6 +267,8 @@ export function useWorkspaceAgentLaunch(deps = {}) {
    * else, a heartbeat's numbers, is merged in place.
    */
   function handleEvent(event) {
+    // A held machine sends no heartbeat: an agent stopped there says so alone.
+    if (event?.type === 'session.updated' && running.value.includes(event.payload?.machineId)) return lookForAgents()
     const id = event?.type === 'machine.updated' ? event.payload?.id : ''
     if (!id || !loaded.value) return
     const known = machines.value.find((m) => m.id === id)
