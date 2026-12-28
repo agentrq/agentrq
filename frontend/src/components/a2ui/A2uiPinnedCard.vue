@@ -7,7 +7,7 @@
 <template>
   <section class="relative w-full min-w-0" data-test="pinned-card" :data-message-id="message.id" :data-collapsed="collapsed ? 'true' : undefined">
     <div class="min-w-0" :class="collapsed ? FOLDED_CARD : 'max-h-[45vh] overflow-y-auto'" data-test="pinned-card-body">
-      <A2uiSurface :metadata="message.metadata" :text="message.text" :attachments="message.attachments" :workspace-id="workspaceId"
+      <A2uiSurface :metadata="message.metadata" :text="message.text" :attachments="message.attachments" :workspace-id="workspaceId" :card-id="message.id"
                    class="text-[13px] text-gray-800 dark:text-zinc-200" :read-only="readOnly" :busy="busy" @action="emit('action', $event)" />
     </div>
     <!-- Over the card's top-right corner, clear of its title. -->

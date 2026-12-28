@@ -158,11 +158,11 @@
                   <!-- Quick actions for Pending -->
                   <div v-if="filterType === 'pending' && !readOnly" class="mt-3" @click.stop>
                     <PermissionAnswer v-if="isAgentConnected(task.workspaceId) && asksToRun(task)" :task="task" name="list" @allow="handleAction(task, 'allow')" @deny="handleAction(task, 'deny')">
-                      <button data-test="list-open" @click="openTask(task)" class="px-2.5 py-1.5 bg-white dark:bg-zinc-800 text-gray-700 dark:text-zinc-200 border border-gray-100 dark:border-zinc-700 rounded-lg text-[9px] font-black uppercase tracking-widest hover:bg-gray-50 dark:hover:bg-zinc-700 transition-all shadow-sm">
+                      <button data-test="list-open" data-not-an-answer @click="openTask(task)" class="px-2.5 py-1.5 bg-white dark:bg-zinc-800 text-gray-700 dark:text-zinc-200 border border-gray-100 dark:border-zinc-700 rounded-lg text-[9px] font-black uppercase tracking-widest hover:bg-gray-50 dark:hover:bg-zinc-700 transition-all shadow-sm">
                         Review
                       </button>
                     </PermissionAnswer>
-                    <div class="flex flex-wrap gap-2" v-else-if="isAgentConnected(task.workspaceId)">
+                    <div v-settled="task.id" class="flex flex-wrap gap-2" v-else-if="isAgentConnected(task.workspaceId)">
                       <template v-if="requiresAllowDeny(task)">
                         <button @click="handleAction(task, 'allow')" data-test="list-allow" :class="CHAT_PRIMARY_BUTTON">
                           Assign to agent
@@ -171,7 +171,7 @@
                           Deny
                         </button>
                       </template>
-                      <button @click="openTask(task)" class="px-2.5 py-1.5 bg-white dark:bg-zinc-800 text-gray-700 dark:text-zinc-200 border border-gray-100 dark:border-zinc-700 rounded-lg text-[9px] font-black uppercase tracking-widest hover:bg-gray-50 dark:hover:bg-zinc-700 transition-all shadow-sm">
+                      <button data-not-an-answer @click="openTask(task)" class="px-2.5 py-1.5 bg-white dark:bg-zinc-800 text-gray-700 dark:text-zinc-200 border border-gray-100 dark:border-zinc-700 rounded-lg text-[9px] font-black uppercase tracking-widest hover:bg-gray-50 dark:hover:bg-zinc-700 transition-all shadow-sm">
                         Review
                       </button>
                     </div>
@@ -221,6 +221,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { fetchGlobalTasks, updateTaskAssignee, updateTaskStatus, updateTaskOrder, deleteTask, moveTask, respondToTask } from '../api';
 import PermissionAnswer from '../components/PermissionAnswer.vue';
 import { answerPendingPermission, pendingCard } from '../composables/usePendingPermission';
+import { vSettled } from '../composables/useSettledAnswer';
 import { useToasts } from '../composables/useToasts';
 import { useCron } from '../composables/useCron';
 import { buildTaskGroups, pendingOnHuman } from '../composables/useTaskGroups';

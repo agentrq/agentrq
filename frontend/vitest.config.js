@@ -33,6 +33,7 @@ export default defineConfig({
     // works on `document` — both need a DOM even for non-component tests.
     environment: 'jsdom',
     include: ['test/**/*.test.js', 'addons/*/test/**/*.test.js'],
+    setupFiles: ['./test/setupSettledAnswer.js'],
     // Styles are irrelevant to behaviour here, and processing them would drag
     // the whole Tailwind pipeline into every run.
     css: false,
@@ -59,6 +60,7 @@ export default defineConfig({
         'src/stores/workspaceStore.js',
         'src/desktop/*.js',
         'src/composables/useChatScroll.js',
+        'src/composables/useSettledAnswer.js',
         'src/composables/taskListPath.js',
         'src/composables/useSelectionQuote.js',
         'src/composables/useChatMinimap.js',
