@@ -26,6 +26,8 @@ type fakeAuth struct {
 	heldErr                error
 	connectErr, contestErr error
 	contested              []int64
+	// asked counts the questions whether a connection is held.
+	asked int
 }
 
 func (a *fakeAuth) Connect(_ context.Context, _ Identity, _ string) (bool, error) {
@@ -37,6 +39,7 @@ func (a *fakeAuth) Connect(_ context.Context, _ Identity, _ string) (bool, error
 func (a *fakeAuth) Held(context.Context, Identity) (bool, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.asked++
 	return a.held, a.heldErr
 }
 

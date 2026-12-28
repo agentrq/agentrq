@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"regexp"
 	"time"
 
 	"github.com/mustafaturan/monoflake"
@@ -112,6 +113,11 @@ func daemonFrames(relay *machine.Relay, rec daemonRecorder, notify notifier, aga
 			var offer wire.UpdateAvailable
 			if err := json.Unmarshal(c.Body, &offer); err != nil {
 				zlog.Warn().Err(err).Int64("machine_id", s.Identity.MachineID).Msg("[machine] unreadable update offer")
+				return nil
+			}
+			// A held connection may be a copy's: it can name a release, not
+			// clear the offer or put words of its own on the page.
+			if held && !releaseNumber.MatchString(offer.Version) {
 				return nil
 			}
 			recordAvailable(ctx, rec, s.Identity, offer.Version, notify)
@@ -308,6 +314,9 @@ func sendSessionLimit(ctx context.Context, rec daemonRecorder, id machine.Identi
 	return res
 }
 
+// releaseNumber is how agentrqd writes a release.
+var releaseNumber = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$`)
+
 // tokenNotKept takes back the token this connection was sent, which its daemon
 // could not store, and tells the machine's page.
 func tokenNotKept(ctx context.Context, rec daemonRecorder, s *machine.Session, notify notifier) {
@@ -325,7 +334,7 @@ func tokenNotKept(ctx context.Context, rec daemonRecorder, s *machine.Session, n
 	s.ForgetTokenSent()
 	checkMachine(ctx, rec, s)
 	// Nothing taken back: a newer decision stands, and no page is told.
-	if given && notify != nil {
+	if given && s.Held() && notify != nil {
 		notify(monoflake.ID(s.Identity.UserID).String(), eventbus.Event{
 			Type: "machine.updated",
 			Payload: map[string]any{

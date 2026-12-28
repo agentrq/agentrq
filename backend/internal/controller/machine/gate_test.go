@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/agentrq/agentrq/daemon/wire"
 )
@@ -85,6 +86,30 @@ func TestNothingNewIsSentToAHeldMachine(t *testing.T) {
 	}
 	if err := conn.Send(other); !errors.Is(err, down) || raw.count() != 4 {
 		t.Errorf("a start while not knowing: %v, %d", err, raw.count())
+	}
+}
+
+// A new token was stored as sent by the check just made, so no second one can
+// leave it stored and unsent; a failed check is not made again for each key.
+func TestANewTokenGoesAndAFailureIsAskedOnce(t *testing.T) {
+	reg := NewRegistry("a")
+	raw, auth := &fakeConn{}, &fakeAuth{}
+	s, err := NewSession(context.Background(), reg, auth, Identity{MachineID: 7, UserID: 5}, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth.heldErr = errors.New("down")
+	s.checked = time.Time{}
+	if err := s.Send(RenewTokenFrame("fresh")); err != nil || raw.count() != 1 || auth.asked != 0 {
+		t.Errorf("the token: %v, sent %d, asked %d", err, raw.count(), auth.asked)
+	}
+	for range 3 {
+		if err := s.Send(wire.Frame{Type: wire.TypeInput, SessionID: 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if auth.asked != 1 || raw.count() != 1 {
+		t.Errorf("asked %d times, sent %d", auth.asked, raw.count())
 	}
 }
 

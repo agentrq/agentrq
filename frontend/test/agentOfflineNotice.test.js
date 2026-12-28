@@ -13,8 +13,12 @@ vi.mock('../src/api', () => ({
 }))
 let account = ''
 let heard
+let reconnected
 vi.mock('../src/useEventBus', () => ({
-  useEventBus: () => ({ connect() {}, disconnect() {}, onEvent: (fn) => (heard = fn) }),
+  useEventBus: () => ({ connect() {}, disconnect() {}, onEvent: (fn) => (heard = fn), isConnected: { value: false } }),
+}))
+vi.mock('../src/composables/useStreamReconnect', () => ({
+  useStreamReconnect: (_, fn) => (reconnected = fn),
 }))
 vi.mock('../src/utils/pageAccount', () => ({ pageAccount: () => account }))
 
@@ -38,7 +42,7 @@ const said = () => document.body.textContent.replace(/\s+/g, ' ').trim()
 beforeEach(() => {
   account = ''
   fetchMachines.mockReset().mockResolvedValue({ machines: [held] })
-  fetchWorkspaceSessions.mockReset().mockResolvedValue({ sessions: [] })
+  fetchWorkspaceSessions.mockReset().mockResolvedValue([])
 })
 afterEach(() => {
   app?.unmount()
@@ -61,14 +65,14 @@ describe('AgentOfflineNotice', () => {
 
   it('speaks of the machine the agent is on, though another is free', async () => {
     fetchMachines.mockResolvedValue({ machines: [free, held] })
-    fetchWorkspaceSessions.mockResolvedValue({ sessions: [{ machineId: 'm1', status: 'running' }] })
+    fetchWorkspaceSessions.mockResolvedValue([{ machineId: 'm1', status: 'running' }])
     await mount({ workspace: { id: 'w1' } })
     expect(said()).toContain('box waits')
   })
 
   it('says only that it is offline with a machine free to start on', async () => {
     fetchMachines.mockResolvedValue({ machines: [free, held] })
-    fetchWorkspaceSessions.mockResolvedValue({})
+    fetchWorkspaceSessions.mockResolvedValue([])
     await mount({ workspace: { id: 'w1' } })
     expect(said()).toBe('Agent Offline. Messages cannot be delivered.')
   })
@@ -106,5 +110,14 @@ describe('AgentOfflineNotice', () => {
     heard({ type: 'machine.updated', payload: { id: 'm1' } })
     await settle()
     expect(said()).toBe('')
+  })
+
+  it('reads again once the server is back', async () => {
+    fetchMachines.mockRejectedValueOnce(new Error('restarting'))
+    await mount({ workspace: { id: 'w1' }, onlyHeld: true })
+    expect(said()).toBe('')
+    reconnected()
+    await settle()
+    expect(said()).not.toBe('')
   })
 })

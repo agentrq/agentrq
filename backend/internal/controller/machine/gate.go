@@ -27,10 +27,11 @@ type gated struct {
 	session *Session
 }
 
-// Send checks everything but what ends something, an agent or a terminal's
-// stream, which a held machine is sent too: nothing else would end it.
+// Send checks everything but two things: what ends something, an agent or a
+// terminal's stream, which a held machine is sent too, as nothing else would
+// end it; and a new token, stored as sent by the check made just before.
 func (g *gated) Send(f wire.Frame) error {
-	if ending(f) {
+	if unchecked(f) {
 		return g.Conn.Send(f)
 	}
 	if err := g.session.maySend(); err != nil {
@@ -44,12 +45,12 @@ func (g *gated) Send(f wire.Frame) error {
 	return g.Conn.Send(f)
 }
 
-func ending(f wire.Frame) bool {
+func unchecked(f wire.Frame) bool {
 	if f.Type != wire.TypeControl {
 		return false
 	}
 	c, err := wire.ParseControl(f)
-	return err == nil && (c.Op == wire.OpKillSession || c.Op == wire.OpDetach)
+	return err == nil && (c.Op == wire.OpKillSession || c.Op == wire.OpDetach || c.Op == wire.OpRenewToken)
 }
 
 // Ping is the connection's, where it has one.
@@ -60,28 +61,31 @@ func (g *gated) Ping() {
 }
 
 // maySend asks whether the machine is one to send to, and again once the last
-// answer is checkedFor old. Not knowing is not sending.
+// answer is checkedFor old, counted from when it was asked. Not knowing is not
+// sending, and a failure answers those who waited behind it too.
 func (s *Session) maySend() error {
 	s.checking.Lock()
 	defer s.checking.Unlock()
 	if time.Since(s.checked) < checkedFor && !s.registry.isHeld(s.Identity.MachineID) {
-		return nil
+		return s.checkErr
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), checkTimeout)
 	defer cancel()
-	holds := s.Holds()
+	holds, asked := s.Holds(), time.Now()
 	held, err := s.auth.Held(ctx, s.Identity)
 	if errors.Is(err, ErrUnknownToken) {
 		held, err = true, nil
 	}
 	if err != nil {
+		// From now, or a read that timed out is made again by each in turn.
+		s.checked, s.checkErr = time.Now(), err
 		return err
 	}
 	s.SetHeld(held, holds)
 	if held {
-		s.checked = time.Time{}
+		s.checked, s.checkErr = time.Time{}, nil
 		return ErrNotConnected
 	}
-	s.checked = time.Now()
+	s.checked, s.checkErr = asked, nil
 	return nil
 }

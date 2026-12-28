@@ -114,9 +114,11 @@ type Session struct {
 	tokenSent atomic.Pointer[string]
 	held      atomic.Bool
 
-	// checked is when maySend last found the machine one to send to.
+	// checked is when maySend last asked of a machine it found one to send to,
+	// or last failed to ask, with checkErr.
 	checking sync.Mutex
 	checked  time.Time
+	checkErr error
 }
 
 // Held is a connection nothing is sent to, and whose daemon is not listened to,
@@ -171,14 +173,14 @@ func NewSession(ctx context.Context, r *Registry, auth Authenticator, id Identit
 	s.conn = &gated{Conn: c, session: s}
 
 	// Asked before it is registered: a held connection is never one to send to.
-	holds := r.Holds(id.UserID)
+	holds, asked := r.Holds(id.UserID), time.Now()
 	held, err := auth.Connect(ctx, id, r.InstanceID())
 	if err != nil {
 		return nil, fmt.Errorf("machine: record connection: %w", err)
 	}
 	s.held.Store(held)
 	if !held {
-		s.checked = time.Now()
+		s.checked = asked
 	}
 
 	if displaced := r.add(id.MachineID, id.UserID, s.conn, held, holds); displaced != nil {

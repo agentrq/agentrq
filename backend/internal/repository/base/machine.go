@@ -142,8 +142,10 @@ func (r *repository) RecordMachineConnection(ctx context.Context, id int64, from
 			"instance_id": instanceID, "last_seen_at": time.Now(),
 			// No instance is named: whoever held it is another connection.
 			"contested_at": contestedElsewhere("", heardSince, now),
-			"renew_number": gorm.Expr("CASE WHEN "+stands+" THEN renew_number ELSE 0 END", confirmedSince, from),
-			"confirmed_at": gorm.Expr("CASE WHEN "+stands+" THEN confirmed_at ELSE NULL END", confirmedSince, from),
+			// Said of the address it was sent to: another gets the whole question.
+			"token_not_kept_at": gorm.Expr("CASE WHEN connected_from = ? THEN token_not_kept_at ELSE NULL END", from),
+			"renew_number":      gorm.Expr("CASE WHEN "+stands+" THEN renew_number ELSE 0 END", confirmedSince, from),
+			"confirmed_at":      gorm.Expr("CASE WHEN "+stands+" THEN confirmed_at ELSE NULL END", confirmedSince, from),
 		}).Error
 }
 

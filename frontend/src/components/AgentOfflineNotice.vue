@@ -12,6 +12,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import * as api from '../api'
 import { useEventBus } from '../useEventBus'
+import { useStreamReconnect } from '../composables/useStreamReconnect'
 import ComposerNotice from './ComposerNotice.vue'
 import { heldMachine, launchableMachines } from '../composables/useWorkspaceAgentLaunch'
 import { isSessionLive } from '../composables/useMachineFormat'
@@ -36,7 +37,7 @@ async function look(id) {
     return
   }
   try {
-    const [{ machines = [] }, { sessions = [] }] = await Promise.all([api.fetchMachines(), api.fetchWorkspaceSessions(id)])
+    const [{ machines = [] }, sessions] = await Promise.all([api.fetchMachines(), api.fetchWorkspaceSessions(id)])
     if (id !== offline.value) return
     const running = sessions.filter((s) => isSessionLive(s.status)).map((s) => s.machineId)
     held.value =
@@ -57,7 +58,9 @@ watch(
 
 // A held machine says nothing of itself to a page, so any word of this one is
 // that something changed: it was confirmed, say from another device.
-const { connect, disconnect, onEvent } = useEventBus(undefined, { buffer: false })
+const { connect, disconnect, onEvent, isConnected } = useEventBus(undefined, { buffer: false })
+// Read again once the server is back, so a read that failed is not the last.
+useStreamReconnect(isConnected, () => look(offline.value))
 onMounted(() => {
   onEvent((event) => {
     if (event?.type === 'machine.updated' && event.payload?.id === held.value?.id) look(offline.value)

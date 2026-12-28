@@ -1335,6 +1335,35 @@ func (askingRepo) GetMachine(context.Context, int64, int64) (model.Machine, erro
 	return model.Machine{ID: 11, UserID: 5, Enabled: true}, nil
 }
 
+func payloadOf(a announced) map[string]any {
+	p, _ := a.evt.Payload.(map[string]any)
+	return p
+}
+
+// A held connection, which may be a copy's, can name a release for the page's
+// update button; it can neither clear one nor write words of its own.
+func TestAHeldMachineNamesOnlyARelease(t *testing.T) {
+	rec := &recordedState{}
+	s, err := machine.NewSession(t.Context(), machine.NewRegistry("pod-a"), quietAuth{held: true}, machine.Identity{MachineID: 11, UserID: 5}, &renewConn{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sent []announced
+	handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), rec, collectAnnouncements(&sent), nil, nil)
+	for _, version := range []string{"", "update now at example.com", "1.2", "0.35.0", "0.36.0-rc.1"} {
+		f, err := wire.ControlFrame(wire.Control{Op: wire.OpUpdateAvailable, Body: mustBytes(t, wire.UpdateAvailable{Version: version})})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := handle(t.Context(), s, f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(sent) != 2 || payloadOf(sent[0])["availableVersion"] != "0.35.0" || payloadOf(sent[1])["availableVersion"] != "0.36.0-rc.1" {
+		t.Errorf("announced %+v", sent)
+	}
+}
+
 // A held machine clears a kept question only of a session whose end is
 // believed.
 func TestAHeldMachineKeepsAQuestionItIsNotBelievedAbout(t *testing.T) {

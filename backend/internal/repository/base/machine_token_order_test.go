@@ -146,3 +146,29 @@ func TestLateMachineTokenWrites(t *testing.T) {
 		}
 	})
 }
+
+// That a token was not kept is said of the address it went to: at another, the
+// account's person is asked the whole question again.
+func TestAnotherAddressAsksTheWholeQuestionAgain(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		migrateAll(t, db)
+		ctx := context.Background()
+		at := time.Now().UTC()
+		mustCreate(t, db, &model.Machine{ID: 9, UserID: 5, TokenHash: "old", ConnectedFrom: "10.0.0.1", TokenNotKeptAt: &at})
+		for _, tc := range []struct {
+			from string
+			said bool
+		}{{"10.0.0.1", true}, {"192.0.2.66", false}, {"10.0.0.1", false}} {
+			if err := r.RecordMachineConnection(ctx, 9, tc.from, "a", at, at); err != nil {
+				t.Fatal(err)
+			}
+			m, err := r.GetMachine(ctx, 9, 5)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if (m.TokenNotKeptAt != nil) != tc.said {
+				t.Errorf("from %s: not kept at %v", tc.from, m.TokenNotKeptAt)
+			}
+		}
+	})
+}
