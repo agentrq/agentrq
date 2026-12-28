@@ -134,16 +134,17 @@ func (r *repository) MachineTokenNotKept(ctx context.Context, id, userID int64, 
 // contested. A renewal let to an earlier connection ends, unless the account's
 // person let it in since confirmedSince and this is not a second connection
 // from that address once a token was made for it.
-func (r *repository) RecordMachineConnection(ctx context.Context, id int64, from, instanceID string, heardSince, confirmedSince time.Time) error {
-	now := time.Now().UTC()
+func (r *repository) RecordMachineConnection(ctx context.Context, id int64, from, instanceID string, at, heardSince, confirmedSince time.Time) error {
+	now := at.UTC()
 	const stands = "confirmed_at >= ? AND NOT (renew_from = ? AND COALESCE(next_token_hash, '') <> '' AND next_token_number = renew_number)"
 	return r.conn(ctx).Model(&model.Machine{}).Where("id = ?", id).
 		UpdateColumns(map[string]any{"connected_from": from, "connected_at": now,
 			"instance_id": instanceID, "last_seen_at": time.Now(),
 			// No instance is named: whoever held it is another connection.
 			"contested_at": contestedElsewhere("", heardSince, now),
-			// Said of the address it was sent to: another gets the whole question.
-			"token_not_kept_at": gorm.Expr("CASE WHEN connected_from = ? THEN token_not_kept_at ELSE NULL END", from),
+			// Said of the connection the token went to: another one gets the
+			// whole question.
+			"token_not_kept_at": nil,
 			"renew_number":      gorm.Expr("CASE WHEN "+stands+" THEN renew_number ELSE 0 END", confirmedSince, from),
 			"confirmed_at":      gorm.Expr("CASE WHEN "+stands+" THEN confirmed_at ELSE NULL END", confirmedSince, from),
 		}).Error
@@ -264,25 +265,44 @@ func (r *repository) DeleteMachine(ctx context.Context, id, userID int64) error 
 // A narrow update rather than a full Save: a heartbeat arrives every few
 // seconds per machine, and writing every column each time would overwrite a
 // rename or a disable that landed in between.
-func (r *repository) TouchMachine(ctx context.Context, id int64, at, heardSince time.Time, instanceID string) error {
+//
+// A beat writes its server, address and time together, so the row always names
+// one connection and a raise never renews one by what was shown of another. A
+// held connection's does so only where the row names no other server heard
+// from since heardSince: its address is what the account's person is asked to
+// confirm, and another's must not be replaced by it.
+func (r *repository) TouchMachine(ctx context.Context, id int64, from string, since time.Time, held bool, at, heardSince time.Time, instanceID string) error {
+	beat := map[string]any{"instance_id": instanceID, "connected_from": from, "connected_at": since.UTC(), "last_seen_at": at,
+		// As a connect does, for the connection the row comes to name.
+		"token_not_kept_at": gorm.Expr("CASE WHEN connected_at = ? THEN token_not_kept_at ELSE NULL END", since.UTC())}
+	if held {
+		// Left alone, last_seen_at too, or a copy keeps a silent machine online.
+		const takes = "CASE WHEN instance_id IN ('', ?) OR last_seen_at IS NULL OR last_seen_at < ? THEN ? ELSE "
+		beat = map[string]any{
+			"instance_id":    gorm.Expr(takes+"instance_id END", instanceID, heardSince, instanceID),
+			"connected_from": gorm.Expr(takes+"connected_from END", instanceID, heardSince, from),
+			"connected_at":   gorm.Expr(takes+"connected_at END", instanceID, heardSince, since.UTC()),
+			"last_seen_at":   gorm.Expr(takes+"last_seen_at END", instanceID, heardSince, at),
+			// Kept where the row is left, and where it already names this one.
+			"token_not_kept_at": gorm.Expr("CASE WHEN connected_at = ? OR NOT (instance_id IN ('', ?) OR last_seen_at IS NULL OR last_seen_at < ?) "+
+				"THEN token_not_kept_at ELSE NULL END", since.UTC(), instanceID, heardSince),
+		}
+	}
+	beat["contested_at"] = contestedElsewhere(instanceID, heardSince, at)
 	return r.conn(ctx).Model(&model.Machine{}).
 		Where("id = ?", id).
-		Updates(map[string]any{
-			"last_seen_at": at,
-			"instance_id":  instanceID,
-			"contested_at": contestedElsewhere(instanceID, heardSince, at),
-		}).Error
+		Updates(beat).Error
 }
 
 // ReleaseMachine clears the instance pairing when a socket closes.
 //
-// Conditional on still being the holder: an instance that lost the socket to a
-// reconnect elsewhere must not clear the pairing the new holder just wrote.
-// Without the guard, a slow disconnect on the old instance silently unroutes a
-// machine that is connected and healthy.
-func (r *repository) ReleaseMachine(ctx context.Context, id int64, instanceID string) error {
+// Conditional on the row still naming the connection that closed, made at
+// since: a slow disconnect must not clear what a reconnect wrote, to another
+// instance or to this one, which would leave a connected machine unrouted or
+// with no time it has been connected since.
+func (r *repository) ReleaseMachine(ctx context.Context, id int64, instanceID string, since time.Time) error {
 	return r.conn(ctx).Model(&model.Machine{}).
-		Where("id = ? AND instance_id = ?", id, instanceID).
+		Where("id = ? AND instance_id = ? AND connected_at = ?", id, instanceID, since.UTC()).
 		Updates(map[string]any{"instance_id": "", "connected_at": nil}).Error
 }
 

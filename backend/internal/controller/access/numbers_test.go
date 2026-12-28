@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/mustafaturan/monoflake"
+
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
 )
 
 type numberStore struct {
@@ -21,6 +23,7 @@ type numberStore struct {
 	all   map[int64]int64
 	fail  error
 	asked []int64
+	seen  []base.Connection
 }
 
 func (s *numberStore) RaiseAgentTokenNumber(_ context.Context, userID int64, _, _ time.Time, ask []int64) (int64, error) {
@@ -32,6 +35,11 @@ func (s *numberStore) RaiseAgentTokenNumber(_ context.Context, userID int64, _, 
 	}
 	s.all[userID]++
 	return s.all[userID], nil
+}
+
+func (s *numberStore) RaiseAgentTokenNumberSeen(ctx context.Context, userID int64, heardSince, calmSince time.Time, ask []int64, seen []base.Connection) (int64, error) {
+	s.seen = seen
+	return s.RaiseAgentTokenNumber(ctx, userID, heardSince, calmSince, ask)
 }
 
 func (s *numberStore) ListAgentTokenNumbers(context.Context) (map[int64]int64, error) {
@@ -176,5 +184,18 @@ func TestOnRaise(t *testing.T) {
 	raise := func(time.Time, time.Time) (int64, error) { return 3, nil }
 	if err := n.RaiseIn(ctx, 6, raise); err != nil || !slices.Equal(told, []int64{5, 5, 6}) {
 		t.Errorf("%v, told of %v", err, told)
+	}
+}
+
+func TestRaisingWithWhatWasSeen(t *testing.T) {
+	store := &numberStore{all: map[int64]int64{}}
+	n := NewNumbers(store)
+	seen := []base.Connection{{MachineID: 1, Since: time.Now()}}
+	if err := n.RaiseSeen(t.Context(), 5, []int64{2}, seen); err != nil || len(store.seen) != 1 || !slices.Equal(store.asked, []int64{2}) || n.Of(monoflake.ID(5).String()) != 1 {
+		t.Errorf("%v: seen %v, asked %v", err, store.seen, store.asked)
+	}
+	store.fail = errors.New("down")
+	if err := n.RaiseSeen(t.Context(), 5, nil, seen); !errors.Is(err, store.fail) {
+		t.Errorf("unstored: %v", err)
 	}
 }

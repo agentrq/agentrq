@@ -6,6 +6,8 @@ package machine
 
 import (
 	"encoding/json"
+	"maps"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -120,6 +122,9 @@ func (r *Relay) Attach(sessionID uint64, machineID int64, v Viewer) error {
 		// Or the next viewer would not be the first, and nothing would ever
 		// ask the daemon for the terminal.
 		r.Detach(sessionID, v)
+		// One who joined meanwhile was not the first and would stay blank:
+		// closed, it connects and asks again.
+		r.closeSession(sessionID)
 		return err
 	}
 	return nil
@@ -166,6 +171,16 @@ func (r *Relay) CloseAccount(id int64) {
 	r.gone[id] = true
 	r.mu.Unlock()
 	r.CloseOpen(id)
+}
+
+// closeSession closes a session's viewers, which end their own watching.
+func (r *Relay) closeSession(sessionID uint64) {
+	r.mu.Lock()
+	viewers := slices.Collect(maps.Keys(r.viewers[sessionID]))
+	r.mu.Unlock()
+	for _, v := range viewers {
+		_ = v.Close()
+	}
 }
 
 // CloseOpen closes what CloseAccount closes, of an account that stays: its

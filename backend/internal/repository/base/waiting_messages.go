@@ -37,7 +37,8 @@ func (r *repository) ListTasksWaitedOn(ctx context.Context, workspaceIDs []int64
 
 func (r *repository) ListWaitingMessages(ctx context.Context, taskID int64) ([]model.Message, error) {
 	var msgs []model.Message
-	err := r.conn(ctx).Where("task_id = ?", taskID).Where(waiting).Order("created_at, id").Find(&msgs).Error
+	err := r.conn(ctx).Where("task_id = ?", taskID).Where(waiting).Find(&msgs).Error
+	inTheOrderMade(msgs)
 	return msgs, err
 }
 

@@ -189,3 +189,39 @@ func TestTheAnswerToADaemonSaysItWillBeTold(t *testing.T) {
 		t.Errorf("headers %v", resp.Header)
 	}
 }
+
+// joiningConn has somebody else join while the first send is out, then fails.
+type joiningConn struct {
+	fakeConn
+	join func()
+}
+
+func (c *joiningConn) Send(f wire.Frame) error {
+	if join := c.join; join != nil {
+		c.join = nil
+		join()
+		return errors.New("gone")
+	}
+	return c.fakeConn.Send(f)
+}
+
+func TestAViewerWhoJoinedAFailedAttachIsClosed(t *testing.T) {
+	reg := NewRegistry("a")
+	raw := &joiningConn{}
+	if _, err := NewSession(context.Background(), reg, &fakeAuth{}, Identity{MachineID: 7}, raw); err != nil {
+		t.Fatal(err)
+	}
+	relay := NewRelay(reg)
+	second := &fakeViewer{}
+	raw.join = func() {
+		if err := relay.Attach(1, 7, second); err != nil {
+			t.Error(err)
+		}
+	}
+	if err := relay.Attach(1, 7, &fakeViewer{}); err == nil {
+		t.Fatal("attached")
+	}
+	if !second.closed {
+		t.Error("left watching a terminal nobody asked for")
+	}
+}

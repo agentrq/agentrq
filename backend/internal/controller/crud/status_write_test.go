@@ -200,6 +200,7 @@ func TestARefusedApprovalKeepsNoFile(t *testing.T) {
 		another   bool
 	}{
 		"the task settled meanwhile":     {meanwhile: "rejected"},
+		"the task paused meanwhile":      {meanwhile: "paused"},
 		"another task started meanwhile": {another: true},
 	} {
 		t.Run(name, func(t *testing.T) {

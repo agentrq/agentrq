@@ -5,6 +5,7 @@
 package base
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -344,15 +345,15 @@ type Repository interface {
 	SetNextMachineToken(ctx context.Context, renewal MachineRenewal, tokenHash string) (bool, error)
 	PromoteMachineToken(ctx context.Context, id int64, current, next string) (bool, error)
 	MachineTokenNotKept(ctx context.Context, id, userID int64, sentHash string) (bool, error)
-	RecordMachineConnection(ctx context.Context, id int64, from, instanceID string, heardSince, confirmedSince time.Time) error
+	RecordMachineConnection(ctx context.Context, id int64, from, instanceID string, at, heardSince, confirmedSince time.Time) error
 	RecordMachineContested(ctx context.Context, id int64, at time.Time) error
 	ConfirmMachine(ctx context.Context, id, userID int64, from string, number int64, confirmedSince time.Time) (bool, error)
 	GetMachine(ctx context.Context, id, userID int64) (model.Machine, error)
 	ListMachines(ctx context.Context, userID int64) ([]model.Machine, error)
 	UpdateMachine(ctx context.Context, m model.Machine, columns ...string) (model.Machine, error)
 	DeleteMachine(ctx context.Context, id, userID int64) error
-	TouchMachine(ctx context.Context, id int64, at, heardSince time.Time, instanceID string) error
-	ReleaseMachine(ctx context.Context, id int64, instanceID string) error
+	TouchMachine(ctx context.Context, id int64, from string, since time.Time, held bool, at, heardSince time.Time, instanceID string) error
+	ReleaseMachine(ctx context.Context, id int64, instanceID string, since time.Time) error
 	CreateSession(ctx context.Context, s model.Session, again bool) (model.Session, error)
 	MarkSessionRestarting(ctx context.Context, id, userID int64, holder string, stopAsked bool, now, until time.Time) (bool, error)
 	ReplaceSession(ctx context.Context, old int64, holder string, s model.Session) (model.Session, bool, error)
@@ -445,6 +446,7 @@ type Repository interface {
 	CountAccountData(ctx context.Context, userID int64) (map[string]int64, error)
 	ListAccountsDeletedSince(ctx context.Context, since time.Time) ([]int64, error)
 	RaiseAgentTokenNumber(ctx context.Context, userID int64, heardSince, calmSince time.Time, ask []int64) (int64, error)
+	RaiseAgentTokenNumberSeen(ctx context.Context, userID int64, heardSince, calmSince time.Time, ask []int64, seen []Connection) (int64, error)
 	AgentTokenNumber(ctx context.Context, userID int64) (int64, error)
 	ListAgentTokenNumbers(ctx context.Context) (map[int64]int64, error)
 	ListAccountsToClear(ctx context.Context, since, clearedBefore time.Time) ([]int64, error)
@@ -456,7 +458,7 @@ type Repository interface {
 	// The tasks PauseTasksOf paused, until StartPausedTasks starts them again.
 	ListPausedTasks(ctx context.Context, accountID int64, limit int) ([]PausedTask, error)
 	CountPausedTasks(ctx context.Context, accountID int64) (int64, error)
-	StartPausedTasks(ctx context.Context, accountID, personID int64, ids []int64, at time.Time, again func(cronSchedule string, dueAt int64) (string, int64)) ([]model.Task, error)
+	StartPausedTasks(ctx context.Context, accountID, personID int64, ids []int64, at time.Time, again func(cronSchedule string, dueAt int64, paused time.Time) (string, int64)) ([]model.Task, error)
 	SystemCheckTaskExists(ctx context.Context, workspaceID, parentID int64, status string) (bool, error)
 	SystemCreateCronRun(ctx context.Context, t model.Task) (bool, error)
 	SystemStartOneTimeTask(ctx context.Context, t, read model.Task) (bool, error)
@@ -1537,11 +1539,22 @@ func (r *repository) CreateTaskWithMessages(ctx context.Context, t model.Task, m
 	return t, nil
 }
 
+// inTheOrderMade sorts msgs by task, and each task's as they were made, the id
+// deciding between two of the same time. Here and not in SQL: SQLite keeps a
+// time as text with its zone, which orders wrongly across a change of the
+// server's clock. Without any order a database answers rows as it finds them.
+func inTheOrderMade(msgs []model.Message) {
+	slices.SortFunc(msgs, func(a, b model.Message) int {
+		return cmp.Or(cmp.Compare(a.TaskID, b.TaskID), a.CreatedAt.Compare(b.CreatedAt), cmp.Compare(a.ID, b.ID))
+	})
+}
+
 func (r *repository) GetTask(ctx context.Context, workspaceID, taskID int64, userID int64) (model.Task, error) {
 	t, err := getTask(r.conn(ctx).Preload("Messages"), workspaceID, taskID, userID)
 	if err != nil {
 		return t, err
 	}
+	inTheOrderMade(t.Messages)
 	if t.ToolCalls, err = r.ListToolCalls(ctx, taskID, 0, TaskToolCallsPage); err != nil {
 		return model.Task{}, err
 	}
@@ -1730,11 +1743,11 @@ func (r *repository) listTasks(ctx context.Context, q *gorm.DB, req TaskFilter, 
 			err := r.conn(ctx).
 				Where("task_id IN ?", batch).
 				Where(lastOrPendingCardClause(r.conn(ctx)), args...).
-				Order("created_at asc").
 				Find(&batchMessages).Error
 			if err != nil {
 				return nil, err
 			}
+			inTheOrderMade(batchMessages)
 
 			for _, msg := range batchMessages {
 				if t, ok := taskMap[msg.TaskID]; ok {
@@ -2234,7 +2247,8 @@ func (r *repository) HasMessage(ctx context.Context, taskID int64, clientKey str
 
 func (r *repository) ListMessages(ctx context.Context, taskID int64) ([]model.Message, error) {
 	var msgs []model.Message
-	err := r.conn(ctx).Where("task_id = ?", taskID).Order("created_at asc").Find(&msgs).Error
+	err := r.conn(ctx).Where("task_id = ?", taskID).Find(&msgs).Error
+	inTheOrderMade(msgs)
 	return msgs, err
 }
 
