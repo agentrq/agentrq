@@ -686,6 +686,7 @@ describe('every storage key is somebody\'s', () => {
     'composables/useCacheStorage.js': ['local_cache_w'],
     'composables/useCardPins.js': ['agentrq.cardPins.t'],
     'composables/useForgetPerson.js': ['agentrq:side-panel', OWNER_KEY, SIGNED_IN_KEY, SEEN_KEY],
+    'composables/useLostAccount.js': ['agentrq:lostAccount'],
     'composables/usePano.js': ['agentrq:pano-chat-width', 'agentrq:pano-enlarged'],
     'composables/useQueuedMessages.js': [QUEUED],
     'composables/useSidePanel.js': ['agentrq:side-panel'],

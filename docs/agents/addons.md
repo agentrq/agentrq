@@ -318,6 +318,9 @@ are in agentrq-pro.
   membership goes in a write of its own, call `MemberRemovedIn` in that write,
   `AccountDeleting` included: a call after the commit is lost with a server
   that stops between. Never from `AccountDeleted`, which runs again.
+- **A page loaded on an account no longer theirs goes to their own**
+  (`useLostAccount.js`), or a reload ends on the sign-in page with nothing
+  said. Only before the page has read a user: one that has keeps its banner.
 - **Upgrade every instance before anything issues such a session**: an older one
   beside a newer renews it as the person's own account, under a page that still
   shows the other.
