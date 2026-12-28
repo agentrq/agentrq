@@ -188,10 +188,11 @@ export function databaseName(userId) {
 /**
  * The name `user`'s database goes by: `cacheKey` where the server gives one,
  * as it does for root, whose id is the same on every server. Empty, nothing
- * is cached.
+ * is cached. Another account worked on has a database of its own.
  */
 export function cacheUser(user) {
-  return user?.cacheKey ?? user?.id;
+  const person = user?.cacheKey ?? user?.id;
+  return person && user.accountId ? `${person}+${user.accountId}` : person;
 }
 
 const DATABASE_PREFIX = 'agentrq-cache:';

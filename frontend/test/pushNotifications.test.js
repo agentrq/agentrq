@@ -4,7 +4,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('../src/api', () => ({ API_BASE_URL: '/api/v1' }))
+vi.mock('../src/api', () => ({ API_BASE_URL: '/api/v1', apiFetch: (...args) => fetch(...args) }))
 
 import { usePushNotifications } from '../src/composables/usePushNotifications'
 

@@ -7,7 +7,8 @@ import { createApp, defineComponent, h, nextTick, ref } from 'vue'
 
 import { RESUME_RECONNECT_MS, STALL_MS, reopenStreams, useEventBus as realUseEventBus } from '../src/useEventBus'
 import { apiBreaker } from '../src/utils/circuitBreaker'
-import { onSessionEnded } from '../src/utils/personState'
+import { forgetPersonState, onSessionEnded } from '../src/utils/personState'
+import { notePageAccount, refusal } from '../src/utils/pageAccount'
 
 /**
  * A stand-in for the browser's EventSource that lets a test drive the stream:
@@ -1045,5 +1046,63 @@ describe('useEventBus', () => {
 
       expect(streams('online-off')).toHaveLength(1)
     })
+  })
+})
+
+describe('a stream of a page on another account', () => {
+  afterEach(() => forgetPersonState())
+
+  const user = (accountId) => new Response(JSON.stringify({ id: 'p', accountId }), { status: 200 })
+
+  it('names the account it was loaded for', () => {
+    notePageAccount({ accountId: 'a' })
+    useEventBus().connect()
+    expect(FakeEventSource.last().url).toBe('/api/v1/events/stream?pageAccount=a')
+  })
+
+  // Refused for its account it would be refused for ever.
+  it('stops asking once the session is on another, and says so', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    notePageAccount({ accountId: 'a' })
+    fetchMock.mockImplementation(async () => user('b'))
+    useEventBus().connect()
+    FakeEventSource.last().fail()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(refusal.value).toBe('another_account')
+    expect(FakeEventSource.instances).toHaveLength(1)
+  })
+
+  it('goes on reconnecting while the session is on the page\'s', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    notePageAccount({ accountId: 'a' })
+    fetchMock.mockImplementation(async () => user('a'))
+    useEventBus().connect()
+    FakeEventSource.last().fail()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(refusal.value).toBe('')
+    expect(FakeEventSource.instances.length).toBeGreaterThan(1)
+  })
+
+  it('goes on where the answer cannot be read', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    notePageAccount({ accountId: 'a' })
+    fetchMock.mockImplementation(async () => new Response('not json', { status: 200 }))
+    useEventBus().connect()
+    FakeEventSource.last().fail()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(FakeEventSource.instances.length).toBeGreaterThan(1)
+  })
+
+  it('shares its streams with the tabs of its account alone', async () => {
+    const names = []
+    vi.stubGlobal('BroadcastChannel', class { constructor(name) { names.push(name) } postMessage() {} close() {} })
+    localStorage.setItem('agentrq:ownerAccount', 'a')
+    vi.resetModules()
+    const fresh = await import('../src/useEventBus')
+    const bus = fresh.useEventBus()
+    bus.connect()
+    expect(names).toEqual(['agentrq-events:a'])
+    bus.disconnect()
+    localStorage.removeItem('agentrq:ownerAccount')
   })
 })

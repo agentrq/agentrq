@@ -2,6 +2,7 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
+import { accountShown, notePageAccount, refusal, withPageAccountParam } from './utils/pageAccount';
 import { accountNoter, noteAccount } from './utils/closedAccount';
 import { ref, onUnmounted, unref, getCurrentInstance, watch } from 'vue';
 import { API_BASE_URL, apiFetch } from './api';
@@ -38,6 +39,8 @@ export const RESUME_PING_MS = 40000;
 
 // Through apiFetch, so an access token that aged out is renewed here like on
 // any other call: a plain fetch would send a still-renewable session to login.
+// It also tells of a session on another account than the page's: this read is
+// answered on whichever it is.
 async function checkAuth() {
   if (sharedAuthCheckPromise) return sharedAuthCheckPromise;
   const note = accountNoter();
@@ -47,6 +50,7 @@ async function checkAuth() {
       // asks nothing else.
       const user = res.ok ? await res.json().catch(() => null) : null;
       const closed = user?.closed || null;
+      if (user?.id) notePageAccount(user);
       // `account` is what to pass on to the other tabs; null, nothing.
       return { status: res.status, account: user && note(closed) ? { closed } : null };
     })
@@ -215,7 +219,7 @@ function createConnection(url, sink) {
     reconnectTimer = null;
     if (eventSource) return;
 
-    eventSource = new EventSource(url);
+    eventSource = new EventSource(withPageAccountParam(url));
     // Held to the ping from the start: a stream that never opens is as dead.
     if (heard()) sink.alive();
 
@@ -254,6 +258,8 @@ function createConnection(url, sink) {
         sink.unauthorized();
         return;
       }
+      // Refused for its account, it would be refused for ever: the page says so.
+      if (refusal.value) return;
 
       reconnectIn(spread(reconnectDelay));
     };
@@ -365,7 +371,10 @@ function initHub() {
     return;
   }
   locks = navigator.locks ?? null;
-  hubName = `agentrq-events${basePath()}`;
+  // Each account's tabs share among themselves: a stream is answered for the
+  // account its leader names, and is another's to nobody else.
+  const account = accountShown();
+  hubName = `agentrq-events${basePath()}${account && `:${account}`}`;
   channel = new BroadcastChannel(hubName);
   channel.onmessage = (e) => receive(e.data);
   document.addEventListener('visibilitychange', onTabVisibilityChange);

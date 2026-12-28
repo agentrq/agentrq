@@ -10,7 +10,7 @@ import { join, resolve } from 'node:path'
 import {
   BROWSER_KEYS,
   BROWSER_PREFIXES,
-  OWNER_KEY,
+  ACCOUNT_KEY, OWNER_KEY,
   PERSON_KEYS,
   PERSON_PREFIXES,
   PERSON_SESSION_KEYS,
@@ -25,11 +25,13 @@ import {
   forgetWorkerCaches,
   noteSignedIn,
   watchOtherTabs,
+  switchedAccount,
 } from '../src/composables/useForgetPerson'
 import { useQueuedMessages } from '../src/composables/useQueuedMessages'
 import { addShellParts } from '../src/shellParts'
 import { cachedUsers, openCache } from '../src/composables/useLocalCache'
 import { forgetPersonState, onForgetPerson, onSessionEnded, personEpoch, sessionEnded, stillTheirs } from '../src/utils/personState'
+import { refusal } from '../src/utils/pageAccount'
 
 const LAPSED = 'agentrq-push-lapsed'
 const DROP = 'agentrq-push-drop'
@@ -713,5 +715,111 @@ describe('every storage key is somebody\'s', () => {
       || [...PERSON_KEYS, ...BROWSER_KEYS, ...PERSON_SESSION_KEYS].includes(key)
       || [...PERSON_PREFIXES, ...BROWSER_PREFIXES, UNSENT_PREFIX].some((p) => key.startsWith(p))
     expect(Object.values(WRITES).flat().filter((key) => !known(key))).toEqual([])
+  })
+})
+
+// The same person on another account: the copies go, what is theirs stays.
+describe('switching accounts', () => {
+  it('drops the last account\'s copies and keeps the person\'s own', async () => {
+    const w = world()
+    await noteSignedIn({ id: 'alice' }, { env: w.env })
+    await open(w.env, 'alice')
+    fill()
+    w.deleted.length = 0
+
+    await noteSignedIn({ id: 'alice', accountId: 'team' }, { env: w.env })
+
+    expect(w.deleted).toEqual(['attachment-cache', 'api-cache'])
+    expect(await held(w.env)).toEqual([])
+    for (const key of [...PERSONS, QUEUED]) expect(localStorage.getItem(key), key).toBe('x')
+    expect(w.subscription.unsubscribe).not.toHaveBeenCalled()
+    expect(w.bridge.attachments.forgetAll).toHaveBeenCalled()
+    expect(localStorage.getItem(ACCOUNT_KEY)).toBe('team')
+
+    // Read again on the same account, nothing goes.
+    await open(w.env, 'alice+team')
+    w.deleted.length = 0
+    await noteSignedIn({ id: 'alice', accountId: 'team' }, { env: w.env })
+    expect(w.deleted).toEqual([])
+    expect(await held(w.env)).toEqual(['alice+team'])
+
+    await noteSignedIn({ id: 'alice' }, { env: w.env })
+    expect(await held(w.env)).toEqual([])
+    expect(localStorage.getItem(ACCOUNT_KEY)).toBeNull()
+  })
+
+  it('is made ready by the switch itself, before the page is loaded again', async () => {
+    const w = world()
+    await switchedAccount('team', { env: w.env })
+    expect(localStorage.getItem(ACCOUNT_KEY)).toBeNull()
+
+    await noteSignedIn({ id: 'alice' }, { env: w.env })
+    await open(w.env, 'alice')
+    w.deleted.length = 0
+
+    await switchedAccount('team', { env: w.env })
+
+    expect(localStorage.getItem(ACCOUNT_KEY)).toBe('team')
+    expect(w.deleted).toEqual(['attachment-cache', 'api-cache'])
+    expect(await held(w.env)).toEqual([])
+
+    w.deleted.length = 0
+    await switchedAccount('team', { env: w.env })
+    expect(w.deleted).toEqual([])
+
+    // With the browser's own storage, as the banner calls it.
+    await switchedAccount('')
+    expect(localStorage.getItem(ACCOUNT_KEY)).toBeNull()
+  })
+
+  it('lets a tab left on the last account write nothing', async () => {
+    const w = world()
+    await noteSignedIn({ id: 'alice' }, { env: w.env })
+    await open(w.env, 'alice+team')
+    localStorage.setItem(ACCOUNT_KEY, 'team')
+    refusal.value = 'another_account'
+    w.deleted.length = 0
+
+    await noteSignedIn({ id: 'alice' }, { env: w.env })
+
+    expect(w.deleted).toEqual([])
+    expect(await held(w.env)).toContain('alice+team')
+    expect(localStorage.getItem(ACCOUNT_KEY)).toBe('team')
+    forgetPersonState()
+  })
+
+  it('drops the last account\'s database where the browser cannot list them', async () => {
+    const w = world()
+    w.env.factory.databases = undefined
+    const gone = vi.spyOn(w.env.factory, 'deleteDatabase')
+    const names = () => gone.mock.calls.map(([name]) => name)
+    await noteSignedIn({ id: 'alice' }, { env: w.env })
+    await noteSignedIn({ id: 'alice', accountId: 'team' }, { env: w.env })
+    expect(names()).toContain('agentrq-cache:alice')
+
+    gone.mockClear()
+    await forgetPerson({ env: w.env })
+    expect(names()).toEqual(expect.arrayContaining(['agentrq-cache:alice', 'agentrq-cache:alice+team']))
+  })
+
+  it('says so in a tab that shows another account', async () => {
+    const w = world()
+    const stop = watchOtherTabs(vi.fn(), { env: w.env })
+    await noteSignedIn({ id: 'alice' }, { env: w.env })
+    const changed = (newValue) => window.dispatchEvent(new StorageEvent('storage', { key: ACCOUNT_KEY, newValue }))
+
+    changed(null)
+    expect(refusal.value).toBe('')
+    changed('team')
+    expect(refusal.value).toBe('another_account')
+    stop()
+    forgetPersonState()
+
+    // With the browser's own storage, as the app watches.
+    const plain = watchOtherTabs(vi.fn())
+    changed('team')
+    expect(refusal.value).toBe('another_account')
+    plain()
+    forgetPersonState()
   })
 })

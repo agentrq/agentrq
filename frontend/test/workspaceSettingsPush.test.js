@@ -85,7 +85,7 @@ describe('workspace settings push availability probe', () => {
 
     const { pushButton } = await mount()
 
-    expect(fetchSpy).toHaveBeenCalledWith('/subpath/api/v1/push/vapid-public-key')
+    expect(fetchSpy).toHaveBeenCalledWith('/subpath/api/v1/push/vapid-public-key', undefined)
     expect(pushButton()).not.toBeUndefined()
     expect(text(pushButton())).toBe('Enable Push')
     expect(checkWorkspaceSubscription).toHaveBeenCalledWith('ws1')
@@ -100,7 +100,7 @@ describe('workspace settings push availability probe', () => {
 
     const { pushButton } = await mount()
 
-    expect(fetchSpy).toHaveBeenCalledWith('/subpath/api/v1/push/vapid-public-key')
+    expect(fetchSpy).toHaveBeenCalledWith('/subpath/api/v1/push/vapid-public-key', undefined)
     expect(pushButton()).toBeUndefined()
     expect(checkWorkspaceSubscription).not.toHaveBeenCalled()
     fetchSpy.mockRestore()

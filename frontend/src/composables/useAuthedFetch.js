@@ -23,8 +23,13 @@
  *   simply saying no.
  * - **A write is replayed only for whoever made it.** Somebody else may have
  *   signed in from another tab meanwhile, and the renewed session is theirs.
+ * - **And only on the account the page shows.** A page refused because the
+ *   session is on another account renews once too, as a renewal that raced
+ *   with a switch can leave the wrong one; if it still is not the page's, the
+ *   refusal stands.
  */
 
+import { ANOTHER_ACCOUNT, refusal, refusalOf, renewedForThisPage } from '../utils/pageAccount';
 import { lastShown, stillTheirs } from '../utils/personState';
 
 const unavailable = () => new Response(
@@ -45,9 +50,10 @@ export function createAuthedFetch({ fetchImpl, refreshUrl, onSessionEnded = () =
   let ended = 0;
   let answer = null;
 
-  function refreshOnce() {
+  function refreshOnce(after) {
     if (!inFlight) {
-      inFlight = fetchImpl(refreshUrl, { method: 'POST' })
+      const post = () => fetchImpl(refreshUrl, { method: 'POST' })
+      inFlight = (after ? after.then(post) : post())
         .then((res) => {
           // Refused, not failed: the server has ended the session.
           if (res?.status === 401) onSessionEnded();
@@ -66,20 +72,61 @@ export function createAuthedFetch({ fetchImpl, refreshUrl, onSessionEnded = () =
     return inFlight;
   }
 
-  return async function authedFetch(input, init) {
+  // A refusal the person can do nothing about by renewing is shown at once.
+  function noteRefusal(res) {
+    const reason = refusalOf(res);
+    if (reason && reason !== ANOTHER_ACCOUNT) refusal.value = reason;
+    return res;
+  }
+
+  async function authedFetch(input, init) {
     const writer = init?.method && init.method !== 'GET' ? lastShown.person : null;
     const endedBefore = ended;
-    const res = await fetchImpl(input, init);
-    if (res?.status !== 401) return res;
+    const res = noteRefusal(await fetchImpl(input, init));
+    const elsewhere = refusalOf(res) === ANOTHER_ACCOUNT;
+    if (res?.status !== 401 && !elsewhere) return res;
 
     // Refreshing the refresh call would be a loop with extra steps.
     if (input === refreshUrl) return res;
 
     const refreshed = ended === endedBefore ? await refreshOnce() : answer;
-    if (refreshed?.ok) return stillTheirs(writer) ? fetchImpl(input, init) : res;
+    // Not renewed, as the account is no longer the person's to work on.
+    if (refusalOf(refreshed)) {
+      refusal.value = refusalOf(refreshed);
+      return res;
+    }
+    if (refreshed?.ok && await renewedForThisPage(refreshed)) {
+      if (!stillTheirs(writer)) return res;
+      const replayed = noteRefusal(await fetchImpl(input, init));
+      if (refusalOf(replayed)) refusal.value = refusalOf(replayed);
+      return replayed;
+    }
+    // Renewed on another account, or no answer about it: not replayed.
+    if (refreshed?.ok || elsewhere) {
+      refusal.value = ANOTHER_ACCOUNT;
+      return res;
+    }
     // Only a 401 ends the session: the callers then forget the person. Each
     // gets a body of its own.
     if (refreshed?.status === 401) return res;
     return refreshed?.status === 503 ? refreshed.clone() : unavailable();
+  }
+
+  /**
+   * Runs `change`, a switch of account, where a renewal would be: one that went
+   * out before it and answered after would put the session back. The renewal
+   * that follows it leaves the session on the new account.
+   */
+  authedFetch.switching = async (change) => {
+    while (inFlight) await inFlight;
+    const changed = change();
+    const renewed = refreshOnce(changed.then(() => {}, () => {}));
+    try {
+      return await changed;
+    } finally {
+      await renewed;
+    }
   };
+
+  return authedFetch;
 }

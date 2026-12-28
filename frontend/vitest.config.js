@@ -50,6 +50,7 @@ export default defineConfig({
         'src/utils/databaseAway.js',
         'src/utils/personCaches.js',
         'src/composables/useForgetPerson.js',
+        'src/composables/useAccountSwitch.js',
         'src/utils/prefetchPages.js',
         'src/useEventBus.js',
         'src/stores/platformStore.js',

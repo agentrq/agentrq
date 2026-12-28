@@ -477,6 +477,8 @@
 
     <!-- Login View -->
     <main v-if="isLoginPage" class="grow h-full bg-white dark:bg-zinc-950 flex flex-col overflow-hidden">
+      <!-- Where somebody refused their account lands on a reload. -->
+      <PageAccountBanner />
       <router-view class="grow flex flex-col" />
     </main>
 
@@ -488,6 +490,7 @@
          follow, so their tops stay level with the page's. -->
     <main v-else :class="['grow min-w-0 p-0 md:pb-4 md:pr-4 h-full min-h-0', titleBarTabs.length ? '' : 'md:pt-4', 'flex-col relative bg-white md:bg-zinc-100 dark:bg-zinc-950', showSidePanel && sidePanel.state.full ? 'hidden' : panoChatOpen ? 'hidden lg:flex' : 'flex']">
       <div class="h-full overflow-y-auto min-w-0 md:rounded-sm scroll-smooth page-surface md:border border-gray-200 dark:border-zinc-800 no-scrollbar flex flex-col">
+        <PageAccountBanner />
         <LicenseGraceBanner />
         <ClosedAccountBanner />
         <!-- Never unmounted by a route change — router-view is swapped inside
@@ -648,6 +651,8 @@ import { useExtensionPages } from './composables/useExtensionPages'
 import { useExtensionShortcuts } from './composables/useExtensionShortcuts'
 import ExtensionViewPanel from './components/ExtensionViewPanel.vue'
 import LicenseGraceBanner from './components/LicenseGraceBanner.vue'
+import PageAccountBanner from './components/PageAccountBanner.vue'
+import { accountShown } from './utils/pageAccount'
 import ClosedAccountBanner from './components/ClosedAccountBanner.vue'
 import { closedAccount } from './utils/closedAccount'
 
@@ -1306,7 +1311,8 @@ onMounted(() => {
   // Nothing on a public page. Leaving it for the app loads (below). Somebody
   // read as signed in here lately still is: their load does not wait to be
   // told who they are.
-  const beside = !isLoginPage.value && signedInLately()
+  // On another account than their own it waits for the read, which names it.
+  const beside = !isLoginPage.value && signedInLately() && !accountShown()
   if (beside) loadShell()
   loadUser({ beside })
   // A session that ran out with no tab open is seen only by asking, and what
