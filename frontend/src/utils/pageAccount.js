@@ -25,15 +25,18 @@ export const ACCOUNT_KEY = 'agentrq:ownerAccount'
 export const refusal = ref('')
 
 // null until the first user is read, then '' for their own account.
-let account = null
+const account = ref(null)
 
 /** The account to name, '' for one's own. */
-export const pageAccount = () => account ?? ''
+export const pageAccount = () => account.value ?? ''
+
+/** The account the page was read on, null before it is. */
+export const pageAccountRead = () => account.value
 
 /** This page's account, or before it has read one, the one last read here. */
 export function accountShown(storage = globalThis.localStorage) {
   try {
-    return account ?? storage.getItem(ACCOUNT_KEY) ?? ''
+    return account.value ?? storage.getItem(ACCOUNT_KEY) ?? ''
   } catch {
     return ''
   }
@@ -45,14 +48,20 @@ export function accountShown(storage = globalThis.localStorage) {
  */
 export function notePageAccount(user) {
   const read = user?.accountId ?? ''
-  if (account === null) account = read
-  else if (account !== read) refusal.value = ANOTHER_ACCOUNT
+  if (account.value === null) account.value = read
+  else if (account.value !== read) refusal.value = ANOTHER_ACCOUNT
 }
 
-onForgetPerson(() => {
-  account = null
+/**
+ * A sign-in on a page that shows nobody: it is `read`'s from here on, and a
+ * refusal left on it was somebody else's session.
+ */
+export function startPageAccount(read) {
+  account.value = read
   refusal.value = ''
-})
+}
+
+onForgetPerson(() => startPageAccount(null))
 
 /** The reason a response was refused for, about the account, or ''. */
 export function refusalOf(res) {
@@ -66,23 +75,24 @@ export function refusalOf(res) {
 export async function renewedForThisPage(res) {
   const body = await res.clone?.().json().catch(() => null)
   // Nothing read yet, so nothing shown: the page is that account's.
-  if (account === null && body) account = body.accountId ?? ''
+  if (account.value === null && body) account.value = body.accountId ?? ''
   // A server that says nothing of it renewed the person's own.
   return (body?.accountId ?? '') === pageAccount()
 }
 
 /** `url` naming the page's account, for what cannot send a header. */
 export function withPageAccountParam(url) {
-  if (!account) return url
-  return `${url}${url.includes('?') ? '&' : '?'}${PAGE_ACCOUNT_PARAM}=${encodeURIComponent(account)}`
+  const named = account.value
+  if (!named) return url
+  return `${url}${url.includes('?') ? '&' : '?'}${PAGE_ACCOUNT_PARAM}=${encodeURIComponent(named)}`
 }
 
 /** Wraps a fetch so a call to the API, under `apiUrl`, names the page's account. */
 export function namePageAccount(fetchImpl, apiUrl) {
   return (input, init) => {
-    if (!account || !String(input).includes(`${apiUrl}/`)) return fetchImpl(input, init)
+    if (!account.value || !String(input).includes(`${apiUrl}/`)) return fetchImpl(input, init)
     const headers = new Headers(init?.headers)
-    headers.set(PAGE_ACCOUNT_HEADER, account)
+    headers.set(PAGE_ACCOUNT_HEADER, account.value)
     return fetchImpl(input, { ...init, headers })
   }
 }
