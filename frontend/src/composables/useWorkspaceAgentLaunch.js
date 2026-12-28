@@ -50,7 +50,8 @@ import { pageAccount } from '../utils/pageAccount'
 export function launchableMachines(machines) {
   const nameOf = (m) => String(m.name ?? '')
   return (machines ?? [])
-    .filter((m) => m?.enabled && m?.online)
+    // A held machine takes no session until it is confirmed on its page.
+    .filter((m) => m?.enabled && m?.online && !m.needsConfirmation)
     .sort((a, b) => nameOf(a).localeCompare(nameOf(b), undefined, { numeric: true, sensitivity: 'base' }))
 }
 
@@ -75,6 +76,9 @@ export function offlineMachineToStart(machines) {
 export function machineChoiceEligibility(machineId, machines) {
   const available = launchableMachines(machines)
   if (available.length === 0) {
+    if (machines?.some((m) => m?.enabled && m?.online && m.needsConfirmation)) {
+      return { ok: false, reason: 'Confirm your machine on its page before an agent can start there.', fix: { label: 'Open Machines', to: '/machines' } }
+    }
     return {
       ok: false,
       reason: 'No machine is online to run an agent on.',

@@ -146,6 +146,11 @@ func (s *FileStore) Set(profileID, token string) error {
 	if err := os.Rename(tmpName, p); err != nil {
 		return fmt.Errorf("secret: replace token for %q: %w", profileID, err)
 	}
+	// The new name on disk too. Not every system can sync a folder.
+	if dir, err := os.Open(s.Dir); err == nil {
+		_ = dir.Sync()
+		_ = dir.Close()
+	}
 	return nil
 }
 

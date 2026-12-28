@@ -17,6 +17,7 @@ import (
 	machinerules "github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/daemon/wire"
 )
 
 // A stored flag says "online" forever when a daemon is killed, which is
@@ -360,7 +361,7 @@ func TestMachineCredential(t *testing.T) {
 func TestMachineViewOfAHeldMachine(t *testing.T) {
 	now := time.Now()
 	seen, longAgo := now.Add(-time.Second), now.Add(-time.Hour)
-	on := model.Machine{ID: 9, TokenNumber: 1, LastSeenAt: &seen, ConnectedFrom: "10.0.0.1"}
+	on := model.Machine{ID: 9, TokenNumber: 1, InstanceID: "a", LastSeenAt: &seen, ConnectedFrom: "10.0.0.1"}
 	type said struct {
 		stale, needs, will bool
 		from               string
@@ -374,6 +375,7 @@ func TestMachineViewOfAHeldMachine(t *testing.T) {
 		"made since":         {func(*model.Machine) {}, 1, said{from: "10.0.0.1"}},
 		"offline":            {func(m *model.Machine) { m.LastSeenAt = &longAgo }, 0, said{will: true}},
 		"two sockets lately": {func(m *model.Machine) { m.ContestedAt = &seen }, 1, said{will: true, from: "10.0.0.1"}},
+		"stopped just now":   {func(m *model.Machine) { m.InstanceID = "" }, 1, said{will: true, from: "10.0.0.1"}},
 		"two sockets once":   {func(m *model.Machine) { m.ContestedAt = &longAgo }, 1, said{from: "10.0.0.1"}},
 		"let renew":          {func(m *model.Machine) { m.RenewNumber, m.RenewFrom = 2, "10.0.0.1" }, 2, said{stale: true, from: "10.0.0.1"}},
 		"held":               {func(*model.Machine) {}, 2, said{needs: true, will: true, from: "10.0.0.1"}},
@@ -400,6 +402,15 @@ func TestConfirmMachine(t *testing.T) {
 	stored(true, nil)
 	if err := confirm(); err != nil {
 		t.Error(err)
+	}
+	// The socket here is asked to answer, so it is let in at once.
+	conn := &pinged{}
+	machines := machinerules.NewRegistry("a")
+	machines.Add(9, conn)
+	env.controller.(*controller).machines = machines
+	stored(true, nil)
+	if err := confirm(); err != nil || conn.pings != 1 {
+		t.Errorf("%v, asked %d times", err, conn.pings)
 	}
 	stored(false, nil)
 	if err := confirm(); !errors.Is(err, entity.ErrNotFound) {
@@ -434,3 +445,9 @@ func TestMachinesAreNotShownWithoutTheNumber(t *testing.T) {
 		t.Errorf("shown without knowing whether it is held: %v", err)
 	}
 }
+
+type pinged struct{ pings int }
+
+func (p *pinged) Send(wire.Frame) error { return nil }
+func (p *pinged) Close() error          { return nil }
+func (p *pinged) Ping()                 { p.pings++ }

@@ -173,7 +173,7 @@ func toMachineView(m model.Machine, now time.Time, sessions int, number int64) e
 		view.ConnectedFrom, view.ConnectedSince = m.ConnectedFrom, m.ConnectedAt
 	}
 	view.CredentialStale = !view.NeedsConfirmation && m.TokenNumber < number
-	view.WillNeedConfirmation = view.NeedsConfirmation || !view.Online || machinerules.Contested(m.ContestedAt, now)
+	view.WillNeedConfirmation = view.NeedsConfirmation || !view.Online || m.InstanceID == "" || machinerules.Contested(m.ContestedAt, now)
 	return view
 }
 

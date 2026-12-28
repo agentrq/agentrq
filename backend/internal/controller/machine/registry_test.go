@@ -490,3 +490,35 @@ func TestAHeldMachineIsToldToStop(t *testing.T) {
 		t.Errorf("a machine that is not here: %v", err)
 	}
 }
+
+type pingedConn struct {
+	fakeConn
+	pings int
+}
+
+func (c *pingedConn) Ping() { c.pings++ }
+
+// A held machine is sent what ends something, and can be asked to answer now.
+func TestAHeldMachineIsStillSentADetach(t *testing.T) {
+	r := NewRegistry("pod-a")
+	relay := NewRelay(r)
+	c := &pingedConn{}
+	r.add(7, 5, c, false, r.Holds(5))
+	v := &fakeViewer{}
+	if err := relay.Attach(1, 7, v); err != nil {
+		t.Fatal(err)
+	}
+	r.HoldAccount(5)
+	before := c.count()
+	relay.Detach(1, v)
+	if c.count() != before+1 {
+		t.Error("the machine goes on streaming")
+	}
+	r.Recheck(7)
+	r.Recheck(8)
+	r.add(9, 5, &fakeConn{}, false, r.Holds(5))
+	r.Recheck(9)
+	if c.pings != 1 {
+		t.Errorf("asked %d times", c.pings)
+	}
+}

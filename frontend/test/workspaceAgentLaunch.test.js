@@ -88,6 +88,14 @@ describe('machineChoiceEligibility', () => {
     expect(machineChoiceEligibility('m1', [READY_MACHINE]).ok).toBe(true)
   })
 
+  it('offers no held machine, and says where to confirm it', () => {
+    const held = { id: 'held', enabled: true, online: true, needsConfirmation: true }
+    expect(launchableMachines([held, READY_MACHINE]).map((m) => m.id)).toEqual(['m1'])
+    const e = machineChoiceEligibility('', [held])
+    expect(e.reason).toMatch(/Confirm your machine/)
+    expect(e.fix).toEqual({ label: 'Open Machines', to: '/machines' })
+  })
+
   it('points at the machines page when there is nowhere to run', () => {
     // The fix matters more than the refusal: somebody with no machine needs to
     // go and make one, not read that they cannot launch.

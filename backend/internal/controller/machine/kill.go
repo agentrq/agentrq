@@ -54,7 +54,7 @@ func KillSession(r *Registry, machineID int64, sessionID string) error {
 	if r == nil {
 		return ErrNoConnections
 	}
-	err := r.sendStop(machineID, killFrame(monoflake.IDFromBase62(sessionID).Int64()))
+	err := r.sendEnding(machineID, killFrame(monoflake.IDFromBase62(sessionID).Int64()))
 	if errors.Is(err, ErrNotConnected) {
 		return err
 	}
@@ -103,7 +103,7 @@ func Stop(ctx context.Context, r *Registry, machineID int64, sessionID string) e
 	}
 	ctx, cancel := context.WithTimeout(ctx, stopTimeout)
 	defer cancel()
-	reply, err := r.ask(ctx, machineID, killControl(monoflake.IDFromBase62(sessionID).Int64()), stopTimeout, r.sendStop)
+	reply, err := r.ask(ctx, machineID, killControl(monoflake.IDFromBase62(sessionID).Int64()), stopTimeout, r.sendEnding)
 	switch {
 	case errors.Is(err, ErrRequestTimeout), errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
 		return ErrStopUnanswered

@@ -1239,7 +1239,8 @@ func TestCheckMachine(t *testing.T) {
 	}
 }
 
-// Nothing a held machine says is recorded or passed on.
+// Nothing a held machine says is recorded or passed on, but its answers to a
+// stop.
 func TestAHeldMachineIsNotListenedTo(t *testing.T) {
 	rec := &recordedState{}
 	rec.credential.Held = true
@@ -1259,7 +1260,7 @@ func TestAHeldMachineIsNotListenedTo(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	control(wire.OpSessionState, `{"sessionId":1,"state":"exited"}`)
+	control(wire.OpSessionState, `{"sessionId":1,"state":"running"}`)
 	control(wire.OpUpdateAvailable, `{"version":"9.9.9"}`)
 	control(wire.OpSessionScreen, `{"sessionId":1,"text":"x"}`)
 	control(wire.OpHeartbeat, `{"sessions":[1]}`)
@@ -1272,6 +1273,21 @@ func TestAHeldMachineIsNotListenedTo(t *testing.T) {
 	}
 	if len(rec.reqs) != 0 {
 		t.Errorf("recorded %+v", rec.reqs)
+	}
+	// An end is offered as one of a session asked to stop, and announced only
+	// when it was.
+	var said []string
+	handle = daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), rec, func(_ string, e eventbus.Event) { said = append(said, e.Type) }, nil, nil)
+	rec.err = entity.ErrNotFound
+	control(wire.OpSessionState, `{"sessionId":1,"state":"exited"}`)
+	if len(said) != 0 {
+		t.Errorf("announced %v", said)
+	}
+	rec.err = nil
+	control(wire.OpSessionState, `{"sessionId":1,"state":"killed"}`)
+	control(wire.OpStopResult, `{}`)
+	if len(rec.reqs) != 2 || !rec.reqs[1].OnlyStopAsked || rec.reqs[1].EndedAt == nil || len(said) == 0 {
+		t.Errorf("recorded %+v, announced %v", rec.reqs, said)
 	}
 }
 

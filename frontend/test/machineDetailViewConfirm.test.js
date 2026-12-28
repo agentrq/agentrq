@@ -121,6 +121,18 @@ describe('MachineDetailView: a held machine', () => {
     unreadable = false
   })
 
+  it('takes the yes even when the machine cannot be read after it', async () => {
+    await mount()
+    confirmMachine.mockImplementation(() => {
+      unreadable = true
+      return Promise.resolve()
+    })
+    button().click()
+    await settle()
+    expect(document.body.textContent).not.toContain('Failed to confirm')
+    unreadable = false
+  })
+
   it('cannot be confirmed while it is not connected', async () => {
     machine = { ...HELD, online: false, connectedFrom: '' }
     await mount()

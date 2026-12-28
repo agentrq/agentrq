@@ -50,6 +50,22 @@ describe('the catalogue as a whole', () => {
     }
   });
 
+  it('gives an agent no machine\'s network address', async () => {
+    const machine = { id: 'm1', connectedFrom: '192.0.2.7' };
+    const tools = build({
+      api: {
+        fetchMachines: async () => ({ machines: [machine] }),
+        getMachine: async () => ({ machine }),
+        updateMachine: async () => ({ machine }),
+      },
+    });
+    for (const name of ['listMachines', 'getMachine', 'renameMachine', 'setMachineMaxSessions', 'setMachineEnabled']) {
+      const answered = JSON.stringify(await tools.find((t) => t.name === name).execute({ machineId: 'm1', name: 'pi', enabled: true }, {}));
+      expect(answered, name).toContain('m1');
+      expect(answered, name).not.toContain('192.0.2.7');
+    }
+  });
+
   it('annotates reads as read-only and nothing else', () => {
     const readOnly = catalogue.filter((t) => t.annotations.readOnlyHint).map((t) => t.name);
 

@@ -138,7 +138,8 @@ func (r *Relay) Detach(sessionID uint64, v Viewer) {
 	r.mu.Unlock()
 
 	if last && machineID != 0 {
-		_ = r.control(machineID, wire.OpDetach, wire.KillSession{SessionID: sessionID})
+		// A held machine too: it would go on streaming to nobody.
+		_ = r.controlBy(r.registry.sendEnding, machineID, wire.OpDetach, wire.KillSession{SessionID: sessionID})
 		return
 	}
 	// Somebody left and somebody is still here. They are told, so a terminal
@@ -356,6 +357,10 @@ func (r *Relay) Viewers(sessionID uint64) int {
 }
 
 func (r *Relay) control(machineID int64, op wire.Op, body any) error {
+	return r.controlBy(r.registry.Send, machineID, op, body)
+}
+
+func (r *Relay) controlBy(send func(int64, wire.Frame) error, machineID int64, op wire.Op, body any) error {
 	b, err := jsonMarshal(body)
 	if err != nil {
 		return err
@@ -364,7 +369,7 @@ func (r *Relay) control(machineID int64, op wire.Op, body any) error {
 	if err != nil {
 		return err
 	}
-	return r.registry.Send(machineID, f)
+	return send(machineID, f)
 }
 
 // rate is a simple fixed-window counter.

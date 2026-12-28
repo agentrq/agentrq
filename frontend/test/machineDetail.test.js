@@ -436,3 +436,16 @@ describe('defaults', () => {
     expect(d.error.value).not.toBe('')
   })
 })
+
+describe('a held or stale machine', () => {
+  // No event says either has passed, so the page reads the machine again.
+  it.each(['needsConfirmation', 'credentialStale'])('is read again at its next event while it says %s', async (field) => {
+    const { deps, d } = harness()
+    deps.getMachine.mockResolvedValueOnce({ machine: { ...MACHINE, [field]: true } })
+    await d.load()
+    d.handleEvent({ type: 'machine.updated', payload: { id: MACHINE.id, online: true } })
+    await vi.waitFor(() => expect(d.machine.value[field]).toBeUndefined())
+    d.handleEvent({ type: 'machine.updated', payload: { id: MACHINE.id, online: true } })
+    expect(deps.getMachine).toHaveBeenCalledTimes(2)
+  })
+})
