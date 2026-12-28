@@ -18,15 +18,15 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
 
-// team is an add-on that lets the people in members work on founder's account.
-type team struct {
+// workers is an add-on that lets the people in members work on founder's account.
+type workers struct {
 	founder int64
 
 	mu      sync.Mutex
 	members map[int64]bool
 }
 
-func (g *team) lets(ids ...int64) {
+func (g *workers) lets(ids ...int64) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.members = map[int64]bool{}
@@ -35,8 +35,8 @@ func (g *team) lets(ids ...int64) {
 	}
 }
 
-func (g *team) addOn() addon.AddOn {
-	return addon.AddOn{Name: "team", Block: "team", SignsIn: true, Build: func(h addon.Host) (addon.Parts, error) {
+func (g *workers) addOn() addon.AddOn {
+	return addon.AddOn{Name: "workers", Block: "workers", SignsIn: true, Build: func(h addon.Host) (addon.Parts, error) {
 		return addon.Parts{Authn: &addon.Authn{
 			Routes:       func(fiber.Router) {},
 			Authenticate: h.SignIn.Authenticate,
@@ -76,7 +76,7 @@ func TestWhoDidItIsNamed(t *testing.T) {
 				if onPostgres {
 					db = map[string]string{"postgres": "enabled: true\ndsn: " + (&Server{t: t}).newPostgres()}
 				}
-				g := &team{founder: ada}
+				g := &workers{founder: ada}
 				o := Options{AddOns: keeping(g.addOn()), Config: db}
 				s := Start(t, o)
 				s.AddUser(ada, "Adaline")
