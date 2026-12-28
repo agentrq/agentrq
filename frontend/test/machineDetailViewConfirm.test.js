@@ -190,3 +190,18 @@ describe('MachineDetailView: a held machine', () => {
     expect(named('Stop this session').disabled).toBe(false)
   })
 })
+
+// jsdom lays nothing out, so what keeps a phone's box readable is read from
+// the classes.
+describe('the box of a held machine on a phone', () => {
+  it('has its button under the text, and breaks no address in two', async () => {
+    machine = { ...HELD }
+    await mount()
+    expect([...banner().classList]).toEqual(expect.arrayContaining(['flex-col', 'sm:flex-row', 'sm:items-start']))
+    expect([...banner().classList]).not.toContain('items-start')
+    const address = [...banner().querySelectorAll('p')].at(-1)
+    expect(address.textContent).toContain('192.0.2.7')
+    expect([...address.classList]).toContain('break-words')
+    expect([...address.classList]).not.toContain('break-all')
+  })
+})

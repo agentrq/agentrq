@@ -117,7 +117,7 @@ describe('an add-on\'s account settings tab', () => {
     ])
     expect(await said()).toBe(`${erased}An anonymous record that an account was deleted stays. What you sent is kept for a year. Pins are kept for a day.`)
     fetchUser.mockResolvedValue({ id: 'u1', addons: [] })
-    expect(await said()).toBe(`${erased}Only an anonymous record that an account was deleted stays.`)
+    expect(await said()).toBe(`${erased}An anonymous record that an account was deleted stays.`)
     await mount()
   })
 })

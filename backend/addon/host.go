@@ -150,6 +150,8 @@ type TaskQuery struct {
 	// none.
 	WorkspaceIDs []int64
 	// Status keeps the tasks in any of these statuses; none keeps them all.
+	// As in the REST list, a paused schedule is among the cron ones and any
+	// other paused task among the notstarted.
 	Status []string
 	// Limit and Offset page them, as the REST task list's do.
 	Limit, Offset int

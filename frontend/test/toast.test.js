@@ -297,3 +297,21 @@ describe('Toast', () => {
     expect(source).toMatch(/\.toast\.error\.clickable \.toast-message \{\s*-webkit-line-clamp: 6;\s*line-clamp: 6;/)
   })
 })
+
+// Under Tailwind's md the Menu button sits at the middle of the bottom edge,
+// and a message there, such as the one to add the app to the home screen,
+// must leave it in reach.
+describe('a toast on a phone', () => {
+  it('stands above the Menu button', () => {
+    const rem = 16
+    const app = readFileSync('src/App.vue', 'utf8')
+    const button = app.slice(app.indexOf('Global Mobile Menu Toggle'), app.indexOf('Overlay for mobile menu'))
+    expect(button).toContain('md:hidden fixed bottom-3 ')
+    // Its own offset, padding and one line of text.
+    const top = 0.75 * rem + 2 * 0.375 * rem + 15
+    const sfc = readFileSync('src/components/Toast.vue', 'utf8')
+    const rule = sfc.match(/@media \(max-width: 767px\) \{\s*\.toast-container \{\s*bottom: calc\(env\(safe-area-inset-bottom\) \+ (\d+)px\)/)
+    expect(rule).not.toBeNull()
+    expect(Number(rule[1])).toBeGreaterThanOrEqual(top + 8)
+  })
+})

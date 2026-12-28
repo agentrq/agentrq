@@ -134,12 +134,27 @@ func (s *addOnServices) host(a addon.AddOn) (addon.Host, error) {
 	return addon.Host{
 		Config: s.cfg.ConfigSvc, DB: s.db, NextID: s.nextID,
 		ClosedAccountsChanged: func(ctx context.Context) error { return s.closed.Changed(ctx) },
-		MemberRemoved: func(ctx context.Context, accountID int64, ask ...int64) error {
-			return s.numbers.Raise(ctx, accountID, ask...)
+		MemberRemoved: func(ctx context.Context, m addon.MemberLeft) error {
+			ctx, done := addon.WithAfterCommit(ctx)
+			err := s.db(ctx).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+				paused, err := base.PauseTasksOf(tx, m.AccountID, m.PersonID, time.Now())
+				addon.AfterCommit(tx, func(ctx context.Context) { s.tellPaused(ctx, paused) })
+				return err
+			})
+			done(err)
+			// They are out already: the tokens end whatever became of the pausing,
+			// also when that took all the time ctx had.
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			defer cancel()
+			return errors.Join(err, s.numbers.Raise(ctx, m.AccountID, m.Ask...))
 		},
-		MemberRemovedIn: func(tx *gorm.DB, accountID int64, ask ...int64) error {
-			err := s.numbers.RaiseIn(tx.Statement.Context, accountID, func(heardSince, calmSince time.Time) (int64, error) {
-				return base.RaiseAgentTokenNumberIn(tx, accountID, heardSince, calmSince, ask)
+		MemberRemovedIn: func(tx *gorm.DB, m addon.MemberLeft) error {
+			paused, err := base.PauseTasksOf(tx, m.AccountID, m.PersonID, time.Now())
+			if err != nil {
+				return err
+			}
+			err = s.numbers.RaiseIn(tx.Statement.Context, m.AccountID, func(heardSince, calmSince time.Time) (int64, error) {
+				return base.RaiseAgentTokenNumberIn(tx, m.AccountID, heardSince, calmSince, m.Ask)
 			})
 			if err != nil {
 				return err
@@ -149,11 +164,19 @@ func (s *addOnServices) host(a addon.AddOn) (addon.Host, error) {
 			queued := false
 			addon.AfterCommit(tx, func(ctx context.Context) {
 				if queued {
-					_, _ = s.numbers.Read(ctx, monoflake.ID(accountID).String())
+					_, _ = s.numbers.Read(ctx, monoflake.ID(m.AccountID).String())
+					s.tellPaused(ctx, paused)
 				}
 			})
 			queued = true
 			return nil
+		},
+		MemberAdded: base.MemberAdded,
+		CountWorkToPause: func(ctx context.Context, accountID, personID int64) (int64, error) {
+			return base.CountTasksToPause(s.db(ctx), accountID, personID)
+		},
+		CountPausedWork: func(ctx context.Context, accountID int64) (int64, error) {
+			return s.workspaces.CountPausedTasks(ctx, accountID)
 		},
 		Origin:         s.deployment.AppURL(),
 		Origins:        s.deployment.AppOrigins(),
@@ -250,6 +273,15 @@ type addOnAgentNames interface {
 func (s *addOnServices) agentNames(ctx context.Context, agentIDs []int64) (map[int64]string, error) {
 	names, _, err := s.names.Names(ctx, agentIDs, nil)
 	return names, err
+}
+
+// tellPaused has open pages, and whoever else follows tasks, hear that these
+// are paused.
+func (s *addOnServices) tellPaused(ctx context.Context, paused []model.Task) {
+	for _, t := range paused {
+		crud.EmitEvent(ctx, s.pubsub, entity.CRUDEvent{Action: entity.ActionTaskUpdate, WorkspaceID: t.WorkspaceID, UserID: t.UserID,
+			ResourceType: entity.ResourceTask, ResourceID: t.ID, Actor: entity.ActorHuman, StatusChanged: true})
+	}
 }
 
 // addOnBus is the bus the users' open pages follow.

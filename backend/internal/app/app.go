@@ -935,8 +935,9 @@ func New(cfg Config) (*App, error) {
 		SMTP:       mailCtrl,
 		BaseURL:    cfg.App.BaseURL,
 
-		SMTPEnabled: mailSetUp,
-		KeptOut:     sendsNothing,
+		SMTPEnabled:   mailSetUp,
+		KeptOut:       sendsNothing,
+		ClosedWelcome: closedWelcome(closing),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("notification: %w", err)

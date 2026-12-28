@@ -1017,8 +1017,14 @@ export function panoSupervisor(workspaces = []) {
   return workspaces.find(isSupervisor)
 }
 
-/** Whether a route shows a Pano chat: the one whose page has a `chat` view. */
-export function isPanoChatRoute(route) {
+/**
+ * Whether a route shows a Pano chat: the one whose page has a `chat` view.
+ * Not one of an add-on that `user` is known to have off: its page is the
+ * not-found one, which the chat's column would draw a second time.
+ */
+export function isPanoChatRoute(route, user) {
+  const { addOn } = route?.meta ?? {}
+  if (addOn && user && !user.addons?.includes(addOn)) return false
   return !!route?.matched?.at(-1)?.components?.chat
 }
 

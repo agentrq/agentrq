@@ -80,7 +80,7 @@ type Hooks struct {
 	AccountDeleting func(tx *gorm.DB, userID int64, email string, at time.Time) error
 	// AccountDeleted deletes every row the add-on keeps on the account
 	// userID, deleted at at: its memberships, what it wrote. The person was
-	// told that only an anonymous record stays, and what the web add-on's
+	// told that an anonymous record stays, and what the web add-on's
 	// keptAtDeletion says. It runs once the
 	// account's workspaces, docs and other rows are gone and their hooks have run,
 	// and again in the days after and monthly, for what a request under way wrote
@@ -101,8 +101,10 @@ type Task struct {
 	UserID      int64
 	WorkspaceID int64
 	Title       string
-	// Status is one of notstarted, ongoing, blocked, completed, rejected
-	// and cron.
+	// Status is one of notstarted, ongoing, blocked, completed, rejected,
+	// cron and paused: a schedule, or a task not begun, of somebody who left.
+	// A task made for them while an agent of theirs still runs is so from the
+	// start.
 	Status    string
 	CreatedAt time.Time
 	UpdatedAt time.Time

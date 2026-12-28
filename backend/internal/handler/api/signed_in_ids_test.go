@@ -437,6 +437,11 @@ func idServer(t *testing.T, db *gorm.DB, asked bool, signIn ...fiber.Handler) (*
 	if err := h.registerSignedInRoutes(); err != nil {
 		t.Fatal(err)
 	}
+	// Who is an admin is asked of the add-on, by both ids.
+	h.addOnAuthn = &addon.Authn{Admin: func(_ context.Context, person, account int64) (bool, error) {
+		seen.note(person, account)
+		return true, nil
+	}}
 	return app, seen
 }
 
@@ -572,6 +577,8 @@ var idCases = map[string]idCase{
 	"DELETE /workspaces/:id/tasks/:taskID":        {uses: usesAccount},
 	"GET /account/export":                         {uses: usesPerson},
 	"GET /account/presets":                        {uses: usesAccount},
+	"GET /account/paused-tasks":                   {uses: usesBoth},
+	"POST /account/paused-tasks/start":            {uses: usesBoth, body: `{"all":true}`},
 	"GET /account/settings":                       {uses: usesPerson},
 	"GET /acp-registry/agents":                    {uses: usesNeither},
 	"GET /auth/user":                              {uses: usesBoth},
@@ -637,25 +644,25 @@ var idCases = map[string]idCase{
 	"GET /workspaces/:id/tasks/counts":                            {uses: usesAccount},
 	"GET /workspaces/:id/token":                                   {uses: usesBoth, says: "token"},
 	"PATCH /events/:id":                                           {uses: usesAccount, body: `{"payloadGuidelines":"g"}`},
-	"PATCH /events/:id/triggers/:triggerID":                       {uses: usesAccount, body: `{"workspaceId":"{W}","title":"t","body":"b","assignee":"agent"}`},
+	"PATCH /events/:id/triggers/:triggerID":                       {uses: usesBoth, body: `{"workspaceId":"{W}","title":"t","body":"b","assignee":"agent"}`},
 	"PATCH /hooks/registrations/:id":                              {uses: usesAccount, body: `{"name":"n"}`},
 	"PATCH /machines/:id":                                         {uses: usesAccount, body: `{"name":"m"}`},
 	"PATCH /skills/:name":                                         {uses: usesAccount, body: `{"enabled":true}`},
 	"PATCH /workflows/:id":                                        {uses: usesAccount, body: `{"name":"w"}`},
-	"PATCH /workflows/:id/steps/:stepID":                          {uses: usesAccount, body: `{"title":"t"}`},
+	"PATCH /workflows/:id/steps/:stepID":                          {uses: usesBoth, body: `{"title":"t"}`},
 	"PATCH /workspaces/:id":                                       {uses: usesAccount, body: `{"workspace":{"name":"w"}}`},
 	"PATCH /workspaces/:id/skills/:name":                          {uses: usesAccount, body: `{"enabled":true}`},
-	"PATCH /workspaces/:id/tasks/:taskID/allow_all":               {uses: usesAccount, body: `{"allowAll":{"value":true}}`},
-	"PATCH /workspaces/:id/tasks/:taskID/assignee":                {uses: usesAccount, body: `{"assignee":{"value":"agent"}}`},
+	"PATCH /workspaces/:id/tasks/:taskID/allow_all":               {uses: usesBoth, body: `{"allowAll":{"value":true}}`},
+	"PATCH /workspaces/:id/tasks/:taskID/assignee":                {uses: usesBoth, body: `{"assignee":{"value":"agent"}}`},
 	"PATCH /workspaces/:id/tasks/:taskID/order":                   {uses: usesAccount, body: `{"order":{"sortOrder":2}}`},
 	"PATCH /workspaces/:id/tasks/:taskID/status":                  {uses: usesBoth, body: `{"status":{"value":"completed"}}`},
-	"PATCH /workspaces/:id/tasks/:taskID/title":                   {uses: usesAccount, body: `{"title":{"value":"x"}}`},
+	"PATCH /workspaces/:id/tasks/:taskID/title":                   {uses: usesBoth, body: `{"title":{"value":"x"}}`},
 	"PATCH /workspaces/:id/tasks/:taskID/workspace":               {uses: usesAccount, body: `{"workspace":{"value":"{E}"}}`},
 	"POST /account/presets":                                       {uses: usesAccount, body: `{"name":"p","body":"b"}`},
 	"POST /auth/logout":                                           {uses: usesPerson},
 	"POST /browser/ticket":                                        {refused: true},
 	"POST /events":                                                {uses: usesAccount, body: `{"name":"e_name"}`},
-	"POST /events/:id/triggers":                                   {uses: usesAccount, body: `{"workspaceId":"{W}","title":"t","body":"b","assignee":"agent"}`},
+	"POST /events/:id/triggers":                                   {uses: usesBoth, body: `{"workspaceId":"{W}","title":"t","body":"b","assignee":"agent"}`},
 	"POST /github/installations":                                  {refused: true, body: `{"code":"c","state":"s"}`},
 	"POST /gitlab/connection":                                     {refused: true, body: `{"code":"c","state":"s"}`},
 	"POST /hooks":                                                 {refused: true, says: auth.ErrAccountHolderOnly.Error(), body: `module`},
@@ -677,7 +684,7 @@ var idCases = map[string]idCase{
 	"POST /skills/import":                                         {uses: usesAccount, body: `{"url":"https://github.com/a/b"}`},
 	"POST /telemetry":                                             {uses: usesAccount, body: `{"action":"ui_search","workspaceId":"{W}"}`},
 	"POST /workflows":                                             {uses: usesAccount, body: `{"name":"w"}`},
-	"POST /workflows/:id/steps":                                   {uses: usesAccount, body: `{"eventId":"{V}","workspaceId":"{W}","assignee":"agent","title":"t"}`},
+	"POST /workflows/:id/steps":                                   {uses: usesBoth, body: `{"eventId":"{V}","workspaceId":"{W}","assignee":"agent","title":"t"}`},
 	"POST /workspaces":                                            {uses: usesAccount, body: `{"workspace":{"name":"w"}}`},
 	"POST /workspaces/:id/agent":                                  {uses: usesAccount, body: `{"machineId":"{M}","kind":"claude-code"}`},
 	"POST /workspaces/:id/agent/effort":                           {uses: usesAccount, body: `{"effort":"high"}`},

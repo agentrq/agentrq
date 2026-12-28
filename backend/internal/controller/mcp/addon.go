@@ -128,7 +128,7 @@ func (ps *WorkspaceServer) asAgent(ctx context.Context, req *mcp.CallToolRequest
 		sessID = req.Session.ID()
 	}
 	taskID, _ := ps.resolveTaskID(ctx, sessID, "")
-	ctx = ps.withTaskAgent(ctx, req, taskID)
+	ctx = ps.atWork(ps.withTaskAgent(ctx, req, taskID), req)
 	return ctx, addon.ToolCall{UserID: ps.ownerID(), MemberID: monoflake.IDFromBase62(string(auth.MemberOf(ctx))).Int64(), WorkspaceID: ps.workspaceID, ContentID: ps.contentID(), TaskID: taskID, OwnAccount: ps.own}
 }
 

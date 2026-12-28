@@ -115,11 +115,11 @@ describe('SidePanel', () => {
 
   it('keeps its top level with the page: flush under the title bar\'s tabs, spaced otherwise', () => {
     mount()
-    expect($('[data-side-panel]').classList).toContain('pt-4')
+    expect($('[data-side-panel]').classList).toContain('pt-[var(--page-top,1rem)]')
     app.unmount()
     el.remove()
     mount({ flushTop: true })
-    expect($('[data-side-panel]').classList).not.toContain('pt-4')
+    expect($('[data-side-panel]').classList).not.toContain('pt-[var(--page-top,1rem)]')
     expect($('[data-side-panel]').classList).toContain('pb-4')
   })
 

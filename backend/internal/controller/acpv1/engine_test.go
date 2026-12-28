@@ -23,6 +23,7 @@ import (
 	"github.com/mustafaturan/monoflake"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
+	"github.com/agentrq/agentrq/backend/internal/data/dataerr"
 )
 
 // recorder is a Workspace that writes down everything the engine asked of it.
@@ -1838,6 +1839,26 @@ func TestEngine(t *testing.T) {
 			}
 			if len(rec.blocked) != 0 {
 				t.Fatalf("tasks marked blocked were %v, want none: a stop reason is not an error", rec.blocked)
+			}
+		})
+	})
+
+	t.Run("a task paused since it was offered is not prompted", func(t *testing.T) {
+		rec := &recorder{failMark: dataerr.ErrTaskPaused}
+		a := startAgent(t, rec)
+		l := a.ready(rec, `{"sessionId":"idle-1"}`)
+		l.DeliverTask(context.Background(), 42, "paused")
+		rec.wait(t, func() bool { return len(rec.ongoing) == 1 })
+		rec.mu.Lock()
+		rec.failMark = nil
+		rec.mu.Unlock()
+		l.DeliverTask(context.Background(), 42, "goes on")
+		if p := string(a.expect("session/prompt").Params); !strings.Contains(p, "goes on") {
+			t.Fatalf("prompted with %s", p)
+		}
+		rec.read(func() {
+			if len(rec.replies) != 0 || len(rec.blocked) != 0 {
+				t.Fatalf("it was given %q and blocked %v", rec.replies, rec.blocked)
 			}
 		})
 	})

@@ -101,6 +101,7 @@
                  label is hidden and the dot alone leaves it shorter. -->
             <div class="relative self-stretch flex">
               <button ref="statusTrigger" @click.stop="toggleStatusMenu()" data-test="status-trigger"
+                      :disabled="task.status === 'paused'"
                       aria-haspopup="menu" :aria-expanded="isStatusMenuOpen"
                       @mouseenter="tooltipStore.show($event, 'Change Task Status', 'bottom')"
                       @mouseleave="tooltipStore.hide()"
@@ -944,7 +945,7 @@
           :disabled="offline || (!stagedHandoff && !workspace.agentConnected && task.assignee !== 'human' && task.status !== 'pending')"
           :placeholder="offline ? 'Offline — reconnect to reply' : stagedHandoff ? handoffPlaceholder(workspace, stagedHandoff) : agentWorking ? workingPlaceholder() : ((!workspace.agentConnected && task.assignee !== 'human' && task.status !== 'pending') ? 'Waiting for agent...' : 'Type instructions... (Cmd ⌘ + Enter to send)')"
           :send-title="stagedHandoff ? 'Hand the task over' : agentWorking ? 'Queue this message until the agent finishes' : 'Send Message'"
-          :send-disabled="stagedHandoff ? handingOff : ((!replyText.trim() && replyAttachments.length === 0) || (task.assignee !== 'human' && (!workspace.agentConnected || task.status === 'notstarted' || task.status === 'pending')))">
+          :send-disabled="stagedHandoff ? handingOff : ((!replyText.trim() && replyAttachments.length === 0) || (task.assignee !== 'human' && (!workspace.agentConnected || notBegun)))">
             <!-- Left actions (Attachment paperclip & Mode info badge). The
                  emoji picker opens from this row's left edge rather than from
                  its own button, so it fits a phone's width. -->
@@ -1074,7 +1075,9 @@
              only trustworthy if its rule is stated. -->
         <ComposerNotice v-else-if="agentWorking" tone="gray" pulse>The agent is working. Messages are queued here and sent one at a time, each editable until its turn to go. Press stop to interrupt it.</ComposerNotice>
 
-        <ComposerNotice v-else-if="task.assignee !== 'human' && (task.status === 'notstarted' || task.status === 'pending')" tone="amber">Task must be started before messaging.</ComposerNotice>
+        <ComposerNotice v-else-if="task.status === 'paused'" tone="amber" data-test="paused-notice">Paused, since the person it was from left. An admin of the account can start it again.</ComposerNotice>
+
+        <ComposerNotice v-else-if="task.assignee !== 'human' && notBegun" tone="amber">Task must be started before messaging.</ComposerNotice>
       </form>
     </footer>
 
@@ -1911,9 +1914,12 @@ const reactionBadges = computed(() => Object.fromEntries(
 const reactTargetId = computed(() => shownThread.value.thread
   .findLast((m) => m.sender === 'agent' && !isThreadTelemetry(m))?.id ?? null);
 
+// Not taken up yet: a message has no turn to go to.
+const notBegun = computed(() => ['notstarted', 'pending', 'paused'].includes(task.value?.status));
+
 // Whether a reply can go out at all, by the same rules as the send button.
 const canReply = computed(() => !readOnly.value && !offline.value && !workspace.value?.archivedAt
-  && !(task.value?.assignee !== 'human' && (!workspace.value?.agentConnected || task.value?.status === 'notstarted' || task.value?.status === 'pending')));
+  && !(task.value?.assignee !== 'human' && (!workspace.value?.agentConnected || notBegun.value)));
 
 const reactPickerOpen = ref(false);
 const composerPickerOpen = ref(false);

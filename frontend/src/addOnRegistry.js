@@ -79,8 +79,6 @@ export function bundledAdminPages(all = bundle) {
 /** Those of the add-ons that are on, once read. */
 export const adminPagesOn = () => bundledAdminPages().filter((p) => adminOn.value?.includes(p.addOn))
 
-// What a page of an add-on that is off draws: nothing, as an unknown path.
-const OFF_PAGE = { name: 'AddOnOff', render: () => null }
 
 // A page's component, from `() => import(...)`, or the component itself.
 async function pageComponent(c) {
@@ -92,8 +90,8 @@ async function pageComponent(c) {
 /**
  * A page's component (`() => import(...)`, or the component), loaded once
  * the server is known to have add-on `name` on; while it is off, the page
- * draws what an unknown path does: nothing.
+ * draws what an unknown path does: that there is no such page.
  */
 export function whileOn(name, component, isOn = addOnIsOn) {
-  return async () => ((await isOn(name)) ? pageComponent(component) : OFF_PAGE)
+  return async () => pageComponent((await isOn(name)) ? component : () => import('./views/NotFoundView.vue'))
 }

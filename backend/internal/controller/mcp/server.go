@@ -368,7 +368,7 @@ type UpdateTaskStatusParams struct {
 	// server sets on a task that has a schedule, not a state an agent moves a
 	// task into. The other five are the agent's to use, and `blocked` is how it
 	// asks a human for something.
-	Status string `json:"status" jsonschema:"New status: 'ongoing', 'blocked' (waiting on the human), 'completed', 'rejected', or 'notstarted'. Scheduled tasks are set to 'cron' by the server; you do not need to set it."`
+	Status string `json:"status" jsonschema:"New status: 'ongoing', 'blocked' (waiting on the human), 'completed', 'rejected', or 'notstarted'. Scheduled tasks are set to 'cron' by the server; you do not need to set it. A 'paused' task waits for an admin of the account and cannot be moved."`
 }
 
 // ReplyParams is the input to the reply tool.
@@ -869,8 +869,9 @@ func (ps *WorkspaceServer) SendChannelNotification(ctx context.Context, taskID i
 	}
 	t := ps.routedTask(ctx, taskID)
 	// A task assigned to the human is theirs: a message on it would start
-	// an agent on it, and a not started one would even be claimed.
-	if t.Assignee == "human" {
+	// an agent on it, and a not started one would even be claimed. A paused one
+	// waits for an admin.
+	if t.Assignee == "human" || t.Status == "paused" {
 		return
 	}
 	if t.Status == "ongoing" {
@@ -1863,7 +1864,7 @@ func (ps *WorkspaceServer) handleCreateTask(ctx context.Context, req *mcp.CallTo
 		ClearContext: params.ClearContext,
 	}
 
-	created, err := ps.createTask(ctx, t)
+	created, err := ps.createTask(ps.atWork(ctx, req), t)
 	if err != nil {
 		// A task that may be stored all the same names them.
 		if !errors.As(err, &entity.MayBeStoredError{}) {
@@ -2642,7 +2643,7 @@ func (ps *WorkspaceServer) handleGetWorkspace(ctx context.Context, req *mcp.Call
 
 	// Counted, not listed: a list holds only the newest 100.
 	stats := map[string]int64{}
-	for _, status := range []string{"notstarted", "ongoing", "completed", "rejected", "blocked"} {
+	for _, status := range []string{"notstarted", "ongoing", "completed", "rejected", "blocked", "paused"} {
 		n, err := ps.taskCount(ctx, ListTasksFilter{Status: []string{status}})
 		if err != nil {
 			return toolError("failed to fetch stats: %v", err), nil, nil
@@ -2652,6 +2653,9 @@ func (ps *WorkspaceServer) handleGetWorkspace(ctx context.Context, req *mcp.Call
 
 	content := fmt.Sprintf("Workspace: %s\nDescription: %s\n\nTask Statistics:\n- Not Started: %d\n- Ongoing: %d\n- Completed: %d\n- Rejected: %d\n- Blocked: %d",
 		name, desc, stats["notstarted"], stats["ongoing"], stats["completed"], stats["rejected"], stats["blocked"])
+	if n := stats["paused"]; n > 0 {
+		content += fmt.Sprintf("\n- Paused until an admin starts them again: %d", n)
+	}
 	more, err := ps.addOnGetText(ctx, req)
 	if err != nil {
 		return toolError("%v", err), nil, nil

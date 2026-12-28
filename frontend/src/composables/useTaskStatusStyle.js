@@ -32,7 +32,7 @@ import { waitsOnPerson } from './useWaiting';
  * keys below.
  *
  * @param {object|string} task
- * @returns {'pending'|'ongoing'|'notstarted'|'completed'|'rejected'|'blocked'|'cron'|'unknown'}
+ * @returns {'pending'|'ongoing'|'notstarted'|'completed'|'rejected'|'blocked'|'cron'|'paused'|'unknown'}
  */
 export function taskStatusTone(task) {
   if (waitsOnPerson(task)) return 'pending';
@@ -46,6 +46,7 @@ export function taskStatusTone(task) {
     case 'rejected':
     case 'blocked':
     case 'cron':
+    case 'paused':
       return status;
     default:
       return 'unknown';
@@ -60,6 +61,7 @@ const DOT_CLASSES = {
   rejected: 'bg-red-500',
   blocked: 'bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.4)]',
   cron: 'bg-cyan-300 shadow-[0_0_8px_rgba(103,232,249,0.4)]',
+  paused: 'bg-orange-300 dark:bg-orange-400',
   unknown: 'bg-gray-300 dark:bg-zinc-600',
 };
 
@@ -80,6 +82,7 @@ const ACCENT_CLASSES = {
   rejected: 'bg-red-500',
   blocked: 'bg-red-500',
   cron: 'bg-cyan-400',
+  paused: 'bg-orange-300 dark:bg-orange-400',
   unknown: 'bg-gray-200 dark:bg-zinc-700',
 };
 
@@ -94,8 +97,22 @@ const RING_CLASSES = {
   rejected: 'border-red-500',
   blocked: 'border-red-500',
   cron: 'border-cyan-400',
+  paused: 'border-orange-300 dark:border-orange-400',
   unknown: 'border-gray-300 dark:border-zinc-600',
 };
+
+/** What a paused task's row says in place of its next run. */
+export const PAUSED_LABEL = 'Paused';
+
+/**
+ * The status a task is listed under: a paused schedule stays among the
+ * scheduled tasks, and another paused one among the not started, as the server
+ * lists and counts them.
+ */
+export function listedAs(task) {
+  if (task?.status !== 'paused') return task?.status;
+  return task.cronSchedule ? 'cron' : 'notstarted';
+}
 
 /**
  * Tailwind classes for a task's status dot.

@@ -1273,6 +1273,26 @@ export async function exportAccountData() {
   return { blob: await res.blob(), filename: named?.[1] || 'agentrq-export.json.gz' };
 }
 
+// What people who left the account had waiting, for its admins:
+// { tasks, total }, the longest paused first.
+export async function fetchPausedTasks() {
+  const res = await apiFetch(`${API_BASE_URL}/account/paused-tasks`);
+  if (!res.ok) throw await refusal(res, 'Failed to load the paused work');
+  return res.json();
+}
+
+// Starts paused tasks again, as the signed-in person's from then on: the ids
+// given, or all of them. Answers { started }, the ids that were.
+export async function startPausedTasks({ taskIds, all } = {}) {
+  const res = await apiFetch(`${API_BASE_URL}/account/paused-tasks/start`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(all ? { all: true } : { taskIds }),
+  });
+  if (!res.ok) throw await refusal(res, 'Failed to start the paused work');
+  return res.json();
+}
+
 // Deletes the account with everything it owns, for good. `confirmation` is what
 // the person typed, which the server checks too. Every session of the account
 // stops working, this one included.

@@ -88,6 +88,7 @@
                     <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
                     {{ getNextRunLabel(t.cronSchedule, t.missedAt) }}
                   </span>
+                  <span v-else-if="t.status === 'paused'" data-test="card-paused" class="text-[10px] text-orange-600 dark:text-orange-400 font-medium uppercase tracking-wider">{{ PAUSED_LABEL }}</span>
                   <span v-else class="text-[10px] text-gray-500 dark:text-zinc-400 font-medium uppercase tracking-wider tabular-nums">
                     {{ formatTime(t.createdAt) }}
                   </span>
@@ -206,7 +207,7 @@ import SpinUpPopover from '../components/SpinUpPopover.vue';
 import { canSpinUp, useSpinUp } from '../composables/useSpinUp';
 import { cacheTasks, sharedCache } from '../composables/useCachedTasks';
 import { readCachedTasks, readAllCachedTasks, shouldPaintCache } from '../composables/useCachedReads';
-import { taskAccentClass } from '../composables/useTaskStatusStyle';
+import { PAUSED_LABEL, listedAs, taskAccentClass } from '../composables/useTaskStatusStyle';
 import { cardFooter, timingAfterMove } from '../composables/useCardTiming';
 import { getOrder, sortColumn, orderBetween } from '../composables/useKanbanOrder';
 import { useCron } from '../composables/useCron';
@@ -238,7 +239,7 @@ const readOnly = computed(() => isGlobal.value && pageMode.readOnly.value);
 const isArchived = (t) => !!workspaceStore.getWorkspace(workspaceOf(t))?.archivedAt;
 // Across every workspace, the cards may be there before the list that says which are archived.
 const isKnown = (t) => inMode.value || !isGlobal.value || !!workspaceStore.getWorkspace(workspaceOf(t));
-const canDrag = (t) => !readOnly.value && isKnown(t) && !isArchived(t) && t.status !== 'cron';
+const canDrag = (t) => !readOnly.value && isKnown(t) && !isArchived(t) && t.status !== 'cron' && t.status !== 'paused';
 const isAgentConnected = (t) => workspaceStore.isAgentConnected(workspaceOf(t));
 const workspaceName = (t) => (inMode.value
   ? pageMode.cardWorkspace(t) || '...'
@@ -429,7 +430,7 @@ async function loadColumn(colId, isLoadMore = false) {
     const fetched = res.tasks || [];
     if (!isLoadMore) {
       // Drop any locally-known tasks for this column that no longer exist server-side.
-      tasks.value = tasks.value.filter(t => !col.statuses.includes(t.status));
+      tasks.value = tasks.value.filter(t => !col.statuses.includes(listedAs(t)));
     }
     fetched.forEach(upsert);
     offsets.value[colId] = offset + fetched.length;

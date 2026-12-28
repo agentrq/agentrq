@@ -19,6 +19,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
+	"github.com/agentrq/agentrq/backend/internal/data/dataerr"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 	"github.com/agentrq/agentrq/backend/internal/service/unidiff"
 	zlog "github.com/rs/zerolog/log"
@@ -643,7 +644,12 @@ func (e *engineV1) runTurn(d delivery) {
 		e.setIdle(s)
 		return
 	}
-	if err := e.ws.MarkTaskOngoing(e.ctx, e.linkID, d.taskID); err != nil {
+	err = e.ws.MarkTaskOngoing(e.ctx, e.linkID, d.taskID)
+	if skipped = errors.Is(err, dataerr.ErrTaskPaused); skipped {
+		e.setIdle(s)
+		return // offered before it was paused: it waits to be started again
+	}
+	if err != nil {
 		zlog.Warn().Err(err).Int64("task_id", d.taskID).Msg("acp v1: could not mark the task ongoing; prompting anyway")
 	}
 	if d.cut == nil {

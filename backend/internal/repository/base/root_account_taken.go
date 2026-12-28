@@ -49,6 +49,7 @@ var takenKeys = []takenKey{
 	{model: &model.AccountDeletion{}},
 	{model: &model.MailingDelivery{}, by: []string{"mailing_id"}},
 	{model: &model.AgentTokenNumber{}},
+	{model: &model.AccountLeaver{}, by: []string{"member_user_id"}},
 	{model: &model.GitLabConnection{}},
 	{model: &model.GitHubInstallation{}, by: []string{"installation_id"}},
 	{model: &model.SiteShare{}, by: []string{"origin"}},

@@ -62,6 +62,9 @@ func (c *controller) FollowUpTask(ctx context.Context, req entity.FollowUpTaskRe
 	if m.Status == "cron" {
 		return nil, errFollowUpCron
 	}
+	if m.Status == "paused" {
+		return nil, entity.ErrTaskPaused
+	}
 	if ctx, _, err = c.asSupervisor(ctx, req.BySupervisor, uid); err != nil {
 		return nil, err
 	}

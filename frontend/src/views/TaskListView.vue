@@ -182,6 +182,7 @@
                     <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
                     <span>{{ getNextRunLabel(task.cronSchedule, task.missedAt) }}</span>
                   </div>
+                  <div v-else-if="task.status === 'paused'" data-test="task-paused" class="mt-2 text-[9px] text-orange-600 dark:text-orange-400 font-medium uppercase tracking-tight">{{ PAUSED_LABEL }}</div>
                 </div>
                 </TaskSwipeRow>
               </template>
@@ -227,7 +228,7 @@ import { useToasts } from '../composables/useToasts';
 import { useCron } from '../composables/useCron';
 import { buildTaskGroups, pendingOnHuman } from '../composables/useTaskGroups';
 import { orderForStep } from '../composables/useKanbanOrder';
-import { taskDotClass } from '../composables/useTaskStatusStyle';
+import { PAUSED_LABEL, listedAs, taskDotClass } from '../composables/useTaskStatusStyle';
 import { useEventBus } from '../useEventBus';
 import { useStreamReconnect } from '../composables/useStreamReconnect';
 import { useWorkspaceStore } from '../stores/workspaceStore';
@@ -617,7 +618,7 @@ const selectedTaskId = computed(() => route.params.taskId);
 
 const openTask = (task) => {
   const query = inMode.value ? { ...route.query } : {};
-  if (task.status === 'cron' && !inMode.value) {
+  if (listedAs(task) === 'cron' && !inMode.value) {
     router.push(`/tasks/${filterType.value}/${task.workspaceId}/${task.id}/instances`);
   } else {
     router.push(link({ path: `/tasks/${filterType.value}/${task.workspaceId}/${task.id}`, query }));

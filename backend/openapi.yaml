@@ -942,6 +942,78 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
 
+  /account/paused-tasks:
+    get:
+      tags: [Account]
+      summary: The account's paused work
+      description: >
+        When somebody stops working on an account, the schedules they made or
+        changed last there are paused, and so are the agents' tasks of theirs
+        not begun. They wait here, the longest paused first, until an admin of
+        the account starts them again. At most 500 are listed.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tasks:
+                    type: array
+                    items: { $ref: '#/components/schemas/PausedTask' }
+                  total: { type: integer, format: int64, description: 'All of them, those past the limit too.' }
+        '403':
+          description: The person is not an admin of the account.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '503':
+          description: The add-on that signs people in did not say whether they are; try again.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /account/paused-tasks/start:
+    post:
+      tags: [Account]
+      summary: Start paused work again
+      description: >
+        Starts the tasks it is sent, or up to 500 with `all`. They belong to
+        whoever starts them from then on. A repeating schedule goes on with
+        its next time; the runs it missed are not made up for. A task that is
+        not paused is left out of the answer.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: Either `taskIds`, at most 500, or `all`.
+              properties:
+                taskIds: { type: array, maxItems: 500, items: { type: string } }
+                all: { type: boolean }
+      responses:
+        '200':
+          description: The tasks started
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  started: { type: array, items: { type: string } }
+        '403':
+          description: The person is not an admin of the account.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '503':
+          description: The add-on that signs people in did not say whether they are; try again.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '422': { $ref: '#/components/responses/InvalidPayload' }
+
   /account/presets:
     get:
       tags: [Account]
@@ -2218,7 +2290,8 @@ paths:
         Categories collapse several statuses: `ongoing` also counts `blocked`,
         `scheduled` counts `cron`, and `completed` counts `rejected`.
         `blocked` counts blocked tasks on their own, and `queued` the
-        not started tasks assigned to the agent.
+        not started tasks assigned to the agent. A `paused` schedule
+        counts as scheduled, and another paused task as not started.
       responses:
         '200':
           description: OK
@@ -4897,7 +4970,32 @@ components:
 
     TaskStatus:
       type: string
-      enum: [notstarted, ongoing, completed, rejected, cron, blocked]
+      enum: [notstarted, ongoing, completed, rejected, cron, blocked, paused]
+      description: >
+        `paused` is set by the server alone, on what somebody who left the
+        account had waiting; it ends when an admin starts the task again. A list
+        asked for `cron` has the paused schedules too, and one asked for
+        `notstarted` the other paused tasks.
+
+    PausedTaskPerson:
+      type: object
+      description: Who made or changed a task. Name and email are empty when their account was deleted.
+      properties:
+        id: { type: string }
+        name: { type: string }
+        email: { type: string }
+
+    PausedTask:
+      type: object
+      properties:
+        id: { type: string }
+        workspaceId: { type: string }
+        title: { type: string }
+        cronSchedule: { type: string, description: Set on a schedule. }
+        createdAt: { type: string, format: date-time }
+        pausedAt: { type: string, format: date-time }
+        madeBy: { $ref: '#/components/schemas/PausedTaskPerson' }
+        changedBy: { $ref: '#/components/schemas/PausedTaskPerson' }
 
     Task:
       type: object

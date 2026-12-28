@@ -430,7 +430,7 @@ function confirmSession() {
         <div
           v-if="machine.needsConfirmation"
           data-test="machine-confirm"
-          class="border border-red-200 dark:border-red-900 rounded-xl p-4 bg-white dark:bg-zinc-900 flex items-start justify-between gap-4"
+          class="border border-red-200 dark:border-red-900 rounded-xl p-4 bg-white dark:bg-zinc-900 flex flex-col sm:flex-row sm:items-start justify-between gap-3 sm:gap-4"
         >
           <div class="min-w-0">
             <p class="text-sm font-bold text-gray-900 dark:text-zinc-100">Confirm this machine</p>
@@ -446,7 +446,7 @@ function confirmSession() {
             <p v-if="machine.needsUpdate" data-test="machine-update-first" class="text-[11px] text-red-600 dark:text-red-400 mt-1">
               This agentrqd is too old to get a new login. Confirm it, then update it now, or it asks again.
             </p>
-            <p class="text-[11px] text-gray-900 dark:text-zinc-100 mt-1 break-all">
+            <p class="text-[11px] text-gray-900 dark:text-zinc-100 mt-1 break-words">
               {{ machine.name || machine.hostname }} · connects from
               <span class="font-mono">{{ machine.connectedFrom || 'an unknown address' }}</span> ·
               {{ machine.online ? 'online' : offlineLabel(machine) }}

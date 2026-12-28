@@ -229,12 +229,7 @@ func (r *repository) CreateTaskLinkingPanoDoc(ctx context.Context, t model.Task,
 		if err := panoDocExists(tx, t.UserID, link.DocID, now); err != nil {
 			return err
 		}
-		// Only the task row: a task copied from a loaded one must not take
-		// that task's messages and tool calls (#921).
-		if err := tx.Omit(clause.Associations).Create(&t).Error; err != nil {
-			return err
-		}
-		if err := recordTaskStateTransition(tx, t, model.TaskStateNone, model.TaskStateFromStatus(t.Status)); err != nil {
+		if err := createTask(tx, &t); err != nil {
 			return err
 		}
 		_, err := linkPanoDocTasks(tx, []model.PanoDocTask{link})

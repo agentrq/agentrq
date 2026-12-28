@@ -56,7 +56,7 @@ type (
 		WorkspaceID int64  `gorm:"index:idx_tasks_workspace_id;index:idx_tasks_dequeue,priority:1"`
 		CreatedBy   string `gorm:"type:varchar(16)"`                                       // "human" | "agent"
 		Assignee    string `gorm:"type:varchar(16)"`                                       // "human" | "agent"
-		Status      string `json:"status" gorm:"index;index:idx_tasks_dequeue,priority:3"` // notstarted, ongoing, completed, rejected, cron, blocked
+		Status      string `json:"status" gorm:"index;index:idx_tasks_dequeue,priority:3"` // notstarted, ongoing, completed, rejected, cron, blocked, paused
 		Title       string `gorm:"type:varchar(255)"`
 		Body        string `gorm:"type:text"`
 		Response    string `gorm:"type:text"`
@@ -136,6 +136,12 @@ type (
 		AgentModelID  int64
 		AgentEffortID int64
 		AgentModeID   int64 `gorm:"not null;default:0"`
+		// MadeForUserID and ChangedForUserID are whose work the task is: who
+		// made it and who changed it last, themselves or by an agent working
+		// for them; a run has its schedule's. 0 when nobody is known, as on
+		// older rows: it counts as the account's own person's.
+		MadeForUserID    int64 `gorm:"not null;default:0"`
+		ChangedForUserID int64 `gorm:"not null;default:0"`
 	}
 
 	// TaskAttachment names an attachment of a task or of one of its
@@ -241,6 +247,10 @@ type (
 		// for a workspace's trigger.
 		TargetKind string `gorm:"type:varchar(32);not null;default:'';index:idx_event_triggers_target,priority:1"`
 		TargetID   int64  `gorm:"not null;default:0;index:idx_event_triggers_target,priority:2"`
+		// MadeForUserID and ChangedForUserID are Task's: whose work the tasks
+		// it makes are.
+		MadeForUserID    int64 `gorm:"not null;default:0"`
+		ChangedForUserID int64 `gorm:"not null;default:0"`
 	}
 
 	// Workflow is a named, self-contained graph of events and workspaces
@@ -286,6 +296,10 @@ type (
 		Body             string `gorm:"type:text"`
 		Assignee         string `gorm:"type:varchar(16)"`
 		AllowAllCommands bool   `gorm:"default:false"`
+		// MadeForUserID and ChangedForUserID are Task's: whose work the tasks
+		// it makes are.
+		MadeForUserID    int64 `gorm:"not null;default:0"`
+		ChangedForUserID int64 `gorm:"not null;default:0"`
 	}
 
 	// AccountSetting is one group of an account's settings, by name, such as

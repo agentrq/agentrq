@@ -618,7 +618,7 @@ func (l *Link) sessionLimit(c wire.Control) {
 	if !l.Supervisor.SetServerLimit(l.Profile, *req.Limit) {
 		return
 	}
-	l.Log.Info("the server set this account's session limit", "limit", req.Limit)
+	l.Log.Info("the server set this account's session limit", "limit", *req.Limit)
 	select {
 	case l.beat <- struct{}{}:
 	default:

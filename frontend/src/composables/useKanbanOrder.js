@@ -2,6 +2,8 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
+import { listedAs } from './useTaskStatusStyle';
+
 /**
  * How the board orders the cards in a column, and where a dropped card goes.
  *
@@ -26,7 +28,7 @@ function updatedAtMs(t) {
 
 /** The tasks that belong in `col`, in the order the column shows them. */
 export function sortColumn(col, tasks) {
-  const cards = tasks.filter(t => col.statuses.includes(t.status));
+  const cards = tasks.filter(t => col.statuses.includes(listedAs(t)));
   if (col.sortBy === 'recent') return cards.sort((a, b) => updatedAtMs(b) - updatedAtMs(a));
   return cards.sort((a, b) => getOrder(a) - getOrder(b));
 }

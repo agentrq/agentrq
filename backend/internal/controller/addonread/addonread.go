@@ -95,6 +95,8 @@ func (r Reads) Tasks(ctx context.Context, q addon.TaskQuery) ([]json.RawMessage,
 	}
 	rs, err := r.owner().SystemListTasksInWorkspaces(ctx, entity.ListTasksRequest{
 		Status: q.Status, Limit: q.Limit, Offset: q.Offset, PreloadMessages: true, PreloadAgents: true,
+		// As the REST task list answers them.
+		WithPaused: true,
 	}, q.WorkspaceIDs)
 	if err != nil {
 		return nil, Error(err)

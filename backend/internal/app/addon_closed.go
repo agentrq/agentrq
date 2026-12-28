@@ -51,6 +51,14 @@ func addOnClosedAccounts(built []builtAddOn) *addon.ClosedAccounts {
 	return nil
 }
 
+// closedWelcome is what c's welcome email says; nothing without it.
+func closedWelcome(c *addon.ClosedAccounts) string {
+	if c == nil {
+		return ""
+	}
+	return c.Welcome
+}
+
 // newClosedAccounts holds c's list; nil, closing nobody, without it. A test
 // does not wait for people's pace.
 func newClosedAccounts(c *addon.ClosedAccounts, db dbconn.DBConn, ids idgen.Service, inTest bool) *closedaccounts.Accounts {
