@@ -90,16 +90,16 @@ func (r *repository) SetNextMachineToken(ctx context.Context, id int64, tokenHas
 		UpdateColumns(map[string]any{"next_token_hash": tokenHash, "next_token_number": number}).Error
 }
 
-// RecordMachineConnection keeps the address a machine connects from.
+// RecordMachineConnection keeps where and since when a machine is connected. A
+// renewal let to an earlier connection ends with it.
 func (r *repository) RecordMachineConnection(ctx context.Context, id int64, from string) error {
-	return r.conn(ctx).Model(&model.Machine{}).Where("id = ?", id).UpdateColumn("connected_from", from).Error
+	return r.conn(ctx).Model(&model.Machine{}).Where("id = ?", id).
+		UpdateColumns(map[string]any{"connected_from": from, "connected_at": time.Now().UTC(), "renew_number": 0}).Error
 }
 
-// RecordMachineContested keeps when one socket took a machine from another, and
-// ends a renewal still waiting: with two holders, neither is renewed unasked.
+// RecordMachineContested keeps when one socket took a machine from another.
 func (r *repository) RecordMachineContested(ctx context.Context, id int64, at time.Time) error {
-	return r.conn(ctx).Model(&model.Machine{}).Where("id = ?", id).
-		UpdateColumns(map[string]any{"contested_at": at, "renew_number": 0}).Error
+	return r.conn(ctx).Model(&model.Machine{}).Where("id = ?", id).UpdateColumn("contested_at", at).Error
 }
 
 // ConfirmMachine lets a connected machine renew its token for number from the
@@ -189,7 +189,6 @@ func (r *repository) TouchMachine(ctx context.Context, id int64, at time.Time, i
 		Updates(map[string]any{
 			"last_seen_at": at,
 			"instance_id":  instanceID,
-			"connected_at": at,
 		}).Error
 }
 

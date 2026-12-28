@@ -2887,11 +2887,6 @@ type (
 )
 
 type (
-	// MachineView is one machine as the control panel sees it.
-	//
-	// Online is **derived** here rather than stored, from LastSeenAt against a
-	// threshold. A stored flag says "online" forever when a daemon is killed,
-	// which is exactly the moment somebody is looking at the screen to find out.
 	// MachineCredentialRequest names a connected machine, from its socket.
 	MachineCredentialRequest struct {
 		MachineID int64
@@ -2916,6 +2911,11 @@ type (
 		ConnectedFrom string
 	}
 
+	// MachineView is one machine as the control panel sees it.
+	//
+	// Online is **derived** here rather than stored, from LastSeenAt against a
+	// threshold. A stored flag says "online" forever when a daemon is killed,
+	// which is exactly the moment somebody is looking at the screen to find out.
 	MachineView struct {
 		ID         string     `json:"id"`
 		Name       string     `json:"name"`

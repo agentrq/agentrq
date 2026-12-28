@@ -146,12 +146,8 @@ func TestRaisingLetsTheConnectedMachinesRenew(t *testing.T) {
 				t.Errorf("confirming %+v: %v, %v", tc, ok, err)
 			}
 		}
-		// Two holders of one machine's token: the renewal it was let is over.
 		if err := r.RecordMachineContested(ctx, 1, now); err != nil {
 			t.Fatal(err)
-		}
-		if got := let(); slices.Contains(got, 1) {
-			t.Errorf("still let renew after two sockets: %v", got)
 		}
 		if _, err := r.RaiseAgentTokenNumber(ctx, 5, heard, calm, nil); err != nil || len(let()) != 0 {
 			t.Errorf("after two sockets: %v, let %v", err, let())
@@ -192,6 +188,26 @@ func TestRaisingLeavesOutTheMachinesAskedAbout(t *testing.T) {
 					t.Errorf("raise %d leaving out %v: machine %d renewed %v", number, ask, id, got)
 				}
 			}
+		}
+	})
+}
+
+// A renewal is let to the connection that was there: any later one, from the
+// same address too, is asked about.
+func TestANewConnectionEndsAWaitingRenewal(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		migrateAll(t, db)
+		ctx := context.Background()
+		now := time.Now().UTC()
+		mustCreate(t, db, &model.Machine{ID: 1, UserID: 5, InstanceID: "a", LastSeenAt: &now, TokenHash: "1", ConnectedFrom: "10.0.0.1"})
+		if _, err := r.RaiseAgentTokenNumber(ctx, 5, now.Add(-time.Minute), now.Add(-time.Minute), nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.RecordMachineConnection(ctx, 1, "10.0.0.1"); err != nil {
+			t.Fatal(err)
+		}
+		if m, err := r.GetMachine(ctx, 1, 5); err != nil || m.RenewNumber != 0 || m.ConnectedAt == nil {
+			t.Errorf("renew %d, connected %v, %v", m.RenewNumber, m.ConnectedAt, err)
 		}
 	})
 }

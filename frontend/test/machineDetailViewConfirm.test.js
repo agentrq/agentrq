@@ -96,6 +96,18 @@ describe('MachineDetailView: a held machine', () => {
     expect(useToasts().toasts.value.map((t) => t.message)).toContain('Failed to confirm this machine')
   })
 
+  it('reads the address again after a refusal, whatever its agentrqd is', async () => {
+    machine = { ...HELD, version: '0.8.0' }
+    confirmMachine.mockImplementation(() => {
+      machine = { ...machine, connectedFrom: '192.0.2.8' }
+      return Promise.reject(new Error('it connects from elsewhere now'))
+    })
+    await mount()
+    button().click()
+    await settle()
+    expect(banner().textContent).toContain('192.0.2.8')
+  })
+
   it('cannot be confirmed while it is not connected', async () => {
     machine = { ...HELD, online: false, connectedFrom: '' }
     await mount()

@@ -164,6 +164,9 @@ export function useMachineDetail(deps = {}) {
       return true
     } catch (e) {
       error.value = e?.message || 'Failed to confirm this machine'
+      // Read again: refused often because it connects from elsewhere by now.
+      const now = await api.getMachine(machineId).catch(() => null)
+      machine.value = now?.machine ?? machine.value
       return false
     } finally {
       busy.value = false

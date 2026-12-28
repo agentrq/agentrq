@@ -434,7 +434,7 @@ function confirmSession() {
               {{ machine.online ? 'online' : offlineLabel(machine) }}
             </p>
           </div>
-          <button v-if="canControl" :disabled="busy || !machine.online" @click="confirmMine" :class="ICON_TEXT_PRIMARY">
+          <button :disabled="busy || !machine.online" @click="confirmMine" :class="ICON_TEXT_PRIMARY">
             It is mine
           </button>
         </div>

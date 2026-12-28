@@ -448,7 +448,7 @@ Signing an agent in from another device runs the agent's own login on the machin
 
 ## Somebody leaving renews only the machines connected right then
 
-A machine's token is readable by its agents, so a leaver may have a copy, which connects just as the machine does. Those connected at the raise are sent a new one, bound to the address they had then; every other is held (nothing sent, no launch) until the account's own person confirms it. Never renew one at its next connect: a copy that connects first would get it. **Still open:** a copy connected at that moment while the real machine is off is renewed, which is why the removal can name machines to ask (`MemberRemoved`'s `ask`), and a machine a leaver enrolled from a copy stays enrolled.
+A machine's token is readable by its agents, so a leaver may hold a copy. A renewal is let to the connection there at the raise, and any new one ends it: renewing at a next connect would give it to whichever copy comes first.
 
 ## The terminal must never size itself
 

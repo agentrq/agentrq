@@ -22,7 +22,8 @@ type fakeAuth struct {
 	touchErr   error
 	releaseErr error
 
-	held, heldOnContest    bool
+	held                   bool
+	heldErr                error
 	connectErr, contestErr error
 	contested              []int64
 }
@@ -33,11 +34,17 @@ func (a *fakeAuth) Connect(context.Context, Identity) (bool, error) {
 	return a.held, a.connectErr
 }
 
-func (a *fakeAuth) Contest(_ context.Context, id Identity) (bool, error) {
+func (a *fakeAuth) Held(context.Context, Identity) (bool, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.contested = append(a.contested, id.MachineID)
-	return a.held || a.heldOnContest, a.contestErr
+	return a.held, a.heldErr
+}
+
+func (a *fakeAuth) Contest(_ context.Context, id int64) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.contested = append(a.contested, id)
+	return a.contestErr
 }
 
 type touch struct {
@@ -359,18 +366,28 @@ func TestAHeldConnectionIsNotSentTo(t *testing.T) {
 	}
 }
 
-// A second holder of a machine's token is not sent to, though the first
-// question, asked before the two met, would have let it.
-func TestTheSecondOfTwoHoldersIsHeld(t *testing.T) {
-	r, auth := NewRegistry("pod-a"), &fakeAuth{heldOnContest: true}
-	if _, err := NewSession(t.Context(), r, auth, Identity{MachineID: 9}, &fakeConn{}); err != nil {
-		t.Fatal(err)
-	}
+// A client that says nothing is held from its next pong, and a question that
+// cannot be answered changes nothing.
+func TestAPongAsksAgainWhetherToSend(t *testing.T) {
+	r, auth := NewRegistry("pod-a"), &fakeAuth{}
 	s, err := NewSession(t.Context(), r, auth, Identity{MachineID: 9}, &fakeConn{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.Get(9); !s.Held() || !errors.Is(err, ErrNotConnected) {
-		t.Errorf("held %v, sending %v", s.Held(), err)
+	down := errors.New("down")
+	for _, tc := range []struct {
+		held bool
+		err  error
+		want bool
+	}{{true, nil, true}, {false, down, true}, {false, nil, false}} {
+		auth.mu.Lock()
+		auth.held, auth.heldErr = tc.held, tc.err
+		auth.mu.Unlock()
+		if err := s.Heartbeat(t.Context()); !errors.Is(err, tc.err) {
+			t.Errorf("heartbeat: %v", err)
+		}
+		if _, err := r.Get(9); s.Held() != tc.want || errors.Is(err, ErrNotConnected) != tc.want {
+			t.Errorf("%+v: held %v, sending %v", tc, s.Held(), err)
+		}
 	}
 }

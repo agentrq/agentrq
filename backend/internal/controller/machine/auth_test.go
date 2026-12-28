@@ -248,14 +248,8 @@ func TestConnectHoldsAMachineSomebodyLeftSince(t *testing.T) {
 	if len(st.connectedFrom) != 5 || st.connectedFrom[0] != "10.0.0.2" {
 		t.Errorf("recorded %v", st.connectedFrom)
 	}
-	st.number = 2
-	if held, err := a.Contest(t.Context(), Identity{MachineID: 7, UserID: 5, From: "10.0.0.2"}); err != nil || !held || len(st.contested) != 1 {
-		t.Errorf("contested %v, held %v, %v", st.contested, held, err)
-	}
-
-	st.contestErr = errors.New("down")
-	if _, err := a.Contest(t.Context(), Identity{MachineID: 7, UserID: 5}); !errors.Is(err, st.contestErr) {
-		t.Errorf("unrecorded: %v", err)
+	if err := a.Contest(t.Context(), 7); err != nil || len(st.contested) != 1 {
+		t.Errorf("contested %v, %v", st.contested, err)
 	}
 
 	// What cannot be read lets nobody in.
