@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -41,6 +42,9 @@ type recorder struct {
 	effort     []agentlink.EffortReport
 	commands   []agentlink.CommandsReport
 	ongoing    []int64
+	turnsOf    []string // each TurnStarted: link, session, task
+	opening    []string // each ToolsOpening: the session's name
+	givenUp    []string // each TurnGivenUp: the session's name
 	offers     int
 	identity   []agentlink.IdentityReport
 	detached   []string
@@ -333,6 +337,24 @@ func (r *recorder) MarkTaskOngoing(_ context.Context, _ string, taskID int64) er
 	defer r.mu.Unlock()
 	r.ongoing = append(r.ongoing, taskID)
 	return r.failMark
+}
+
+func (r *recorder) ToolsOpening(_, toolsID string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.opening = append(r.opening, toolsID)
+}
+
+func (r *recorder) TurnGivenUp(_, toolsID string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.givenUp = append(r.givenUp, toolsID)
+}
+
+func (r *recorder) TurnStarted(linkID, toolsID string, taskID int64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.turnsOf = append(r.turnsOf, fmt.Sprintf("%s %s %d", linkID, toolsID, taskID))
 }
 
 func (r *recorder) MarkTaskBlocked(_ context.Context, _ string, taskID int64) error {
@@ -773,12 +795,14 @@ func (a *agent) expect(method string) rpcMessage {
 	}
 }
 
-// expectParams is expect, also checking the params byte for byte.
+// expectParams is expect, also checking the params byte for byte, but for which
+// of the agent's sessions its tools are told they are for: <session>.
 func (a *agent) expectParams(method, params string) rpcMessage {
 	a.t.Helper()
 	m := a.expect(method)
-	if string(m.Params) != params {
-		a.t.Fatalf("%s params were\n%s\nwant\n%s", method, m.Params, params)
+	got := regexp.MustCompile(regexp.QuoteMeta("acp1:"+a.connID)+`/\d+`).ReplaceAllString(string(m.Params), "<session>")
+	if got != params {
+		a.t.Fatalf("%s params were\n%s\nwant\n%s", method, got, params)
 	}
 	return m
 }
@@ -966,7 +990,7 @@ func TestEngine(t *testing.T) {
 	t.Run("the idle session gets the workspace MCP server and no folder", func(t *testing.T) {
 		a := startAgent(t, &recorder{})
 		a.answer(a.expect("initialize"), string(fixture(t, "initialize.response.json")))
-		a.expectParams("session/new", `{"mcpServers":[{"type":"http","name":"agentrq-workspace","url":"https://agentrq.test/mcp/ws1","headers":[{"name":"Authorization","value":"Bearer t"}]}]}`)
+		a.expectParams("session/new", `{"mcpServers":`+workspaceServers+`}`)
 	})
 
 	t.Run("an agent that refuses http MCP gets no MCP servers", func(t *testing.T) {

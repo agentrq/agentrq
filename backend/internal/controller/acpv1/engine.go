@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"maps"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
@@ -114,6 +115,8 @@ type engineV1 struct {
 	agent       agentlink.IdentityReport
 	caps        agentCapabilities
 	authMethods []authMethod
+
+	opened atomic.Uint64 // sessions asked for, to name each to the workspace's MCP server
 
 	mu              sync.Mutex
 	sessions        sessionSet

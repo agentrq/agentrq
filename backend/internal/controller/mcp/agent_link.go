@@ -33,6 +33,7 @@ func (ps *WorkspaceServer) DetachAgentLink(ctx context.Context, id string) {
 	i := slices.IndexFunc(ps.links, func(l agentlink.Link) bool { return l.ID() == id })
 	if i >= 0 {
 		ps.links = slices.Delete(ps.links, i, i+1)
+		delete(ps.linkWork, id)
 	}
 	ps.linksMu.Unlock()
 	if i < 0 {

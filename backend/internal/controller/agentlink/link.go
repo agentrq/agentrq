@@ -62,3 +62,9 @@ type Attachment struct {
 	MimeType string
 	URL      string
 }
+
+// SessionHeader names, on every request of an agent's connection for the
+// workspace's tools, the session of a link it was handed to: a token can be
+// several agents'. An agent may send one session's name from all of them, so
+// the name alone does not say which session calls.
+const SessionHeader = "X-AgentRQ-Session"

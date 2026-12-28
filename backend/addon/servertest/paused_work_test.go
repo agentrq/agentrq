@@ -137,6 +137,62 @@ func TestTheWorkOfAMemberWhoLeaves(t *testing.T) {
 	}
 }
 
+// A native agent has a session for each task, with tools of its own. What it
+// makes in a turn is that task's person's, though it never says which task it is
+// on, and also when it keeps one tools connection for all its sessions, that of
+// the one opened last.
+func TestWhatANativeAgentMakesIsItsTasksPersons(t *testing.T) {
+	for name, postgres := range map[string]bool{"sqlite": false, "postgres": true} {
+		t.Run(name, func(t *testing.T) {
+			m := &team{postgres: postgres}
+			s := m.start(t)
+			n := s.native(alice, api)
+			opened, tools := n.opened, map[int64]*Agent{}
+			// turnOf has the person write in the task, and is the prompt of the
+			// turn that starts.
+			turnOf := func(id int64) acpFrame {
+				t.Helper()
+				if status, body := s.Call(alice, http.MethodPost, "/workspaces/"+b62(api)+"/tasks/"+b62(id)+"/respond", `{"response":{"action":"text","text":"go"}}`); status >= 300 {
+					t.Fatal(status, body)
+				}
+				turn := n.read()
+				for ; turn.Method != "session/prompt"; turn = n.read() {
+					if turn.Method == "session/new" {
+						opened = turn
+						n.answer(turn, `{"sessionId":"s-2"}`)
+					}
+				}
+				return turn
+			}
+			create := func(agent *Agent, title string) {
+				t.Helper()
+				if text, refused := agent.Tool("task", "create", map[string]any{"title": title, "body": "b", "assignee": "agent", "cronSchedule": "0 9 1 1 *"}); refused {
+					t.Fatal(text)
+				}
+			}
+			for i, person := range []int64{bob, alice} {
+				id := int64(911 + i)
+				s.must(s.db.Create(&model.Task{ID: id, UserID: alice, WorkspaceID: api, Assignee: "agent", Status: "ongoing", Title: "asked", MadeForUserID: person, ChangedForUserID: person}).Error)
+				turn := turnOf(id)
+				tools[person] = n.toolsOf(opened)
+				create(tools[person], "made for "+b62(person))
+				n.answer(turn, `{"stopReason":"cancelled"}`)
+			}
+			turn := turnOf(911)
+			create(tools[alice], "made over one connection")
+			n.answer(turn, `{"stopReason":"end_turn"}`)
+			s.must(m.host.MemberRemoved(t.Context(), addon.MemberLeft{AccountID: alice, PersonID: bob}))
+			for title, person := range map[string]int64{"made for " + b62(bob): bob, "made for " + b62(alice): alice, "made over one connection": bob} {
+				var row model.Task
+				s.must(s.db.Where("title = ?", title).First(&row).Error)
+				if want := map[int64]string{bob: "paused", alice: "cron"}[person]; row.Status != want || row.MadeForUserID != person {
+					t.Errorf("%s is %s and %d's, want %s and %d's", row.Title, row.Status, row.MadeForUserID, want, person)
+				}
+			}
+		})
+	}
+}
+
 func TestOnlyAnAdminSeesThePausedWork(t *testing.T) {
 	for admin, want := range map[bool]int{true: http.StatusOK, false: http.StatusForbidden} {
 		s := (&team{admin: admin}).start(t)

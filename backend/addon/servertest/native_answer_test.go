@@ -31,8 +31,9 @@ type native struct {
 	srv      *httptest.Server
 	token    string
 	ws       *websocket.Conn
-	id       string // the connection's
-	turn     string // the running one's
+	id       string   // the connection's
+	turn     string   // the running one's
+	opened   acpFrame // the call that opened its first session
 	received int
 	reading  *websocket.Conn // the one readOn reads
 }
@@ -45,8 +46,11 @@ type acpFrame struct {
 	ID           json.RawMessage
 	Method       string
 	Params       struct {
-		SessionID string
-		Meta      struct {
+		SessionID  string
+		MCPServers []struct {
+			Headers []struct{ Name, Value string }
+		}
+		Meta struct {
 			Turn struct{ Turn string } `json:"agentrq.com/turn"`
 		} `json:"_meta"`
 	}
@@ -61,8 +65,21 @@ func (s *Server) native(userID, workspaceID int64) *native {
 	s.must(err)
 	n := &native{token: token}
 	n.connect(s, noTurn)
-	n.answer(n.call("session/new"), `{"sessionId":"s-1"}`)
+	n.opened = n.call("session/new")
+	n.answer(n.opened, `{"sessionId":"s-1"}`)
 	return n
+}
+
+// toolsOf is the connection for the workspace's tools the agent opens as it is
+// told to for a new session.
+func (n *native) toolsOf(opened acpFrame) *Agent {
+	n.s.t.Helper()
+	a := &Agent{s: n.s, token: n.token, headers: map[string]string{}}
+	for _, h := range opened.Params.MCPServers[0].Headers {
+		a.headers[h.Name] = h.Value
+	}
+	a.call("initialize", map[string]any{"protocolVersion": "2025-06-18", "capabilities": map[string]any{}, "clientInfo": map[string]any{"name": "its tools", "version": "1"}})
+	return a
 }
 
 // connect starts a connection to a server, and offers it the turn its agent is
@@ -73,7 +90,7 @@ func (n *native) connect(s *Server, offer string) {
 	s.t.Cleanup(n.srv.Close)
 	n.dial("")
 	s.t.Cleanup(func() { _ = n.ws.Close() })
-	n.answer(n.call("initialize"), `{"protocolVersion":1,"agentCapabilities":{"loadSession":true},"agentInfo":{"name":"servertest","version":"1.0.0"}}`)
+	n.answer(n.call("initialize"), `{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"mcpCapabilities":{"http":true}},"agentInfo":{"name":"servertest","version":"1.0.0"}}`)
 	n.write(offer)
 }
 
