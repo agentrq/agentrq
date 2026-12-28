@@ -13,6 +13,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/appconfig"
 	regionctrl "github.com/agentrq/agentrq/backend/internal/controller/region"
 	"github.com/agentrq/agentrq/backend/internal/controller/rekey"
+	handlerapi "github.com/agentrq/agentrq/backend/internal/handler/api"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/clientip"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/repository/dbconn"
@@ -34,6 +35,7 @@ const (
 	errNoDatabase  err = "neither postgres nor sqlite must be enabled in config"
 	errNoAPISecret err = "auth: API JWT secret must be configured"
 	errNoMCPSecret err = "auth: MCP JWT secret must be configured"
+	errNoSSLDomain err = "ssl.enabled: app.domain is not set"
 )
 
 // coreBlocks are the blocks the server reads itself, each with where in cfg
@@ -76,10 +78,6 @@ func Load(cfgSvc config.Service) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	// Before they are stored, or mending the env var would change nothing.
-	if err := checkLegalLinks(yamlCfg); err != nil {
-		return Config{}, err
-	}
 	db, err := openMigratedDatabase(cfgSvc)
 	if err != nil {
 		return Config{}, err
@@ -90,7 +88,7 @@ func Load(cfgSvc config.Service) (Config, error) {
 	regions := regionctrl.New(regionrepo.New(db))
 	check := func(next config.Service) error { return checkStoredConfig(next, regions) }
 	stored, err := appconfig.New(appconfig.Params{
-		DB: db, Base: cfgSvc, Key: yamlCfg.Auth.SecretsEncryptionKey, OtherKey: yamlCfg.Auth.SecretsEncryptionOtherKey, Check: check, AddOns: addOnBlocks(), Adopts: addOnAdoptions(), CheckAddOn: checkAddOnBlock, AppURL: appURL, SignInURLs: signInURLs, DefaultBaseURL: regionBaseURL,
+		DB: db, Base: cfgSvc, Key: yamlCfg.Auth.SecretsEncryptionKey, OtherKey: yamlCfg.Auth.SecretsEncryptionOtherKey, Check: check, Starts: checkStart, AddOns: addOnBlocks(), Adopts: addOnAdoptions(), CheckAddOn: checkAddOnBlock, AppURL: appURL, SignInURLs: signInURLs, DefaultBaseURL: regionBaseURL,
 		ServerLicensed: func(block string) bool { return serverLicensed(lic, block) },
 		Saved: func(key string, next config.Service) bool {
 			return licenseSaved(lic, key, next, len(addon.Registered()) > 0)
@@ -191,10 +189,37 @@ func recordRegion(ctx context.Context, regions regionctrl.Controller) func() err
 	return func() error { return regions.Record(ctx) }
 }
 
-// checkConfig refuses a config New would refuse to start with, short of
-// connecting to anything, so a block the operator saves cannot keep the
-// server from starting again.
+// checkConfig refuses a config the server could not start with, or whose
+// settings could not work, short of connecting to anything, so a block the
+// operator saves cannot keep the server from starting again.
 func checkConfig(c config.Service) error {
+	if err := checkStart(c); err != nil {
+		return err
+	}
+	cfg, err := LoadConfig(c)
+	if err != nil {
+		return err
+	}
+	// The server starts with these refused: it locks, or leaves the thing off.
+	if err := license.Check(cfg.License); err != nil {
+		return err
+	}
+	if err := githubapp.Check(cfg.GitHubApp); err != nil {
+		return err
+	}
+	if err := gitlabapp.Check(cfg.GitLabApp); err != nil {
+		return err
+	}
+	if err := checkSentry("sentryFrontend", cfg.SentryFrontend); err != nil {
+		return err
+	}
+	return checkPrometheus(cfg.Prometheus)
+}
+
+// checkStart refuses what New would refuse to start with. Load asks it before
+// it stores a value from an env var, which would then win over the mended one:
+// so it reads no database, and refuses nothing the server would run with.
+func checkStart(c config.Service) error {
 	cfg, err := LoadConfig(c)
 	if err != nil {
 		return err
@@ -211,22 +236,20 @@ func checkConfig(c config.Service) error {
 	if err := checkAddOns(c); err != nil {
 		return err
 	}
-	if err := license.Check(cfg.License); err != nil {
-		return err
-	}
 	if err := region.Check(cfg.Regions); err != nil {
 		return err
 	}
 	if _, err := cfg.Hooks.Settings(); err != nil {
 		return err
 	}
-	if err := githubapp.Check(cfg.GitHubApp); err != nil {
+	deployment := newDeployment(cfg)
+	if _, err := hosts.New(hostsConfig(cfg, deployment)); err != nil {
 		return err
 	}
-	if err := gitlabapp.Check(cfg.GitLabApp); err != nil {
+	if err := handlerapi.CheckRedirectDomains(cfg.Auth.AllowedRedirectDomains, deployment); err != nil {
 		return err
 	}
-	if _, err := hosts.New(hostsConfig(cfg, newDeployment(cfg))); err != nil {
+	if err := checkListener(cfg, deployment); err != nil {
 		return err
 	}
 	if cfg.App.DrainDelay < 0 {
@@ -236,12 +259,6 @@ func checkConfig(c config.Service) error {
 		return err
 	}
 	if err := checkSentry("sentry", cfg.Sentry); err != nil {
-		return err
-	}
-	if err := checkSentry("sentryFrontend", cfg.SentryFrontend); err != nil {
-		return err
-	}
-	if err := checkPrometheus(cfg.Prometheus); err != nil {
 		return err
 	}
 	if _, err := clientip.New(cfg.Network.TrustedProxies, cfg.Network.ClientIPHeader); err != nil {
@@ -263,6 +280,25 @@ func checkConfig(c config.Service) error {
 	}
 	return nil
 }
+
+// checkListener refuses what the listener would, which is after New.
+func checkListener(cfg Config, d hosts.Deployment) error {
+	if p := cfg.App.Port; p < 0 || p > maxPort {
+		return fmt.Errorf("app.port: %d is not a port", p)
+	}
+	if !cfg.SSL.Enabled {
+		return nil
+	}
+	if p := cfg.App.SSLPort; p < 0 || p > maxPort {
+		return fmt.Errorf("app.sslPort: %d is not a port", p)
+	}
+	if d.Domain == "" {
+		return errNoSSLDomain
+	}
+	return nil
+}
+
+const maxPort = 65535
 
 // noStorage stands in for a local store, which checkConfig must not create.
 func noStorage() (storage.Service, error) { return nil, nil }

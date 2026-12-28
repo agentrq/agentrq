@@ -53,8 +53,10 @@
   (`Follow`), and for any other block goes on saying that it waits.
 - **A new block or setting needs no admin page work**: it is seeded and shows
   on `/admin/config`, whose forms are built from the stored JSON. A new
-  startup check goes in `checkConfig` too, or an admin save can stop the next
-  start.
+  startup check goes in `checkStart`, which `Load` also asks before it stores
+  anything: a refused env value, once stored, wins over the mended one. What
+  only a save should refuse, as the server starts with it, goes in
+  `checkConfig`. `checkStart` runs in `Load`'s transaction: it reads no database.
 - **A secret is masked by its setting's name, never by its value's type**: an
   env var of digits reads as a number. `keepsText` keeps one yaml would change
   (`0012345` reads as 5349) as text.

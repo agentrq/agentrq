@@ -53,6 +53,13 @@ func withOwnHosts(domains []string, d hosts.Deployment) []string {
 	return out
 }
 
+// CheckRedirectDomains refuses what New would: a name in domains, or a host of
+// d's own, that is not a bare host. A bad app.domain shows as one of those.
+func CheckRedirectDomains(domains []string, d hosts.Deployment) error {
+	_, err := redirectHosts(withOwnHosts(domains, d))
+	return err
+}
+
 // redirectHosts checks each name is a bare host, optionally with a port, and
 // returns them lowercased as a set. A scheme or path is refused rather than
 // stripped, so a typo stops startup instead of allowing something unintended.

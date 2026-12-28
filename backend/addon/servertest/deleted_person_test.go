@@ -22,6 +22,15 @@ import (
 	"github.com/agentrq/agentrq/backend/addon/addontest"
 )
 
+// sharedDatabase is the config of a new database two servers can be on.
+func sharedDatabase(t *testing.T, onPostgres bool) map[string]string {
+	t.Helper()
+	if onPostgres {
+		return map[string]string{"postgres": "enabled: true\ndsn: " + (&Server{t: t}).newPostgres()}
+	}
+	return map[string]string{"sqlite": "dsn: file:" + filepath.Join(t.TempDir(), "shared.db") + "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_txlock=immediate"}
+}
+
 // Deleting a person closes the socket they hold, on the server that deletes
 // them and at once on another one with the same database. The socket is the
 // extension's, on their own account: none opens on another's.
@@ -30,11 +39,7 @@ func TestADeletedPersonsSocketEnds(t *testing.T) {
 	for _, onPostgres := range []bool{false, true} {
 		for _, servers := range []int{1, 2} {
 			t.Run(fmt.Sprintf("postgres=%v/servers=%d", onPostgres, servers), func(t *testing.T) {
-				db := map[string]string{"sqlite": "dsn: file:" + filepath.Join(t.TempDir(), "shared.db") + "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_txlock=immediate"}
-				if onPostgres {
-					db = map[string]string{"postgres": "enabled: true\ndsn: " + (&Server{t: t}).newPostgres()}
-				}
-				options := Options{AddOns: keeping(addontest.SignInAddOn()), Config: db}
+				options := Options{AddOns: keeping(addontest.SignInAddOn()), Config: sharedDatabase(t, onPostgres)}
 				deletes := Start(t, options)
 				holds := deletes
 				if servers == 2 {

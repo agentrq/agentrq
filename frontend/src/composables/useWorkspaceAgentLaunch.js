@@ -50,7 +50,8 @@ import { pageAccount } from '../utils/pageAccount'
 export function launchableMachines(machines) {
   const nameOf = (m) => String(m.name ?? '')
   return (machines ?? [])
-    .filter((m) => m?.enabled && m?.online)
+    // A held machine takes no session until it is confirmed on its page.
+    .filter((m) => m?.enabled && m?.online && !m.needsConfirmation)
     .sort((a, b) => nameOf(a).localeCompare(nameOf(b), undefined, { numeric: true, sensitivity: 'base' }))
 }
 
@@ -64,6 +65,11 @@ export function offlineMachineToStart(machines) {
   return (machines ?? []).filter(needsServe).reduce((best, m) => (!best || seen(m) > seen(best) ? m : best), null)
 }
 
+/** The machine that is here and waits to be confirmed, if there is one. */
+export function heldMachine(machines) {
+  return (machines ?? []).find((m) => m?.enabled && m?.online && m.needsConfirmation) ?? null
+}
+
 /**
  * Whether a machine has been chosen that can actually run this.
  *
@@ -75,6 +81,16 @@ export function offlineMachineToStart(machines) {
 export function machineChoiceEligibility(machineId, machines) {
   const available = launchableMachines(machines)
   if (available.length === 0) {
+    const held = heldMachine(machines)
+    if (held) {
+      // Only the account's own person can confirm it.
+      if (pageAccount()) return { ok: false, reason: 'The person whose account this is has to confirm a machine first.' }
+      return {
+        ok: false,
+        reason: 'Confirm your machine on its page before an agent can start there.',
+        fix: { label: 'Open its page', to: `/machines/${held.id}` },
+      }
+    }
     return {
       ok: false,
       reason: 'No machine is online to run an agent on.',
@@ -163,8 +179,13 @@ export function useWorkspaceAgentLaunch(deps = {}) {
    */
   const noMachine = computed(() => loaded.value && available.value.length === 0)
 
+  /** With none to run on, the one to confirm, if one is waiting for that. */
+  const toConfirm = computed(() => (noMachine.value ? heldMachine(machines.value) : null))
+
   /** With none online, the one to start again, if there is one to start. */
-  const offlineMachine = computed(() => (noMachine.value ? offlineMachineToStart(machines.value) : null))
+  const offlineMachine = computed(() =>
+    noMachine.value && !toConfirm.value ? offlineMachineToStart(machines.value) : null
+  )
 
   /**
    * Every reason this launch would be refused, worst first.
@@ -230,7 +251,8 @@ export function useWorkspaceAgentLaunch(deps = {}) {
     if (!id || !loaded.value) return
     const known = machines.value.find((m) => m.id === id)
     reads.changed()
-    if (!known || (event.payload.online && !known.online)) return load()
+    // No event says a held machine was confirmed, so it is read again.
+    if (!known || known.needsConfirmation || (event.payload.online && !known.online)) return load()
     machines.value = applyMachineEvent(machines.value, event)
   }
 
@@ -281,6 +303,7 @@ export function useWorkspaceAgentLaunch(deps = {}) {
     offered,
     noMachine,
     offlineMachine,
+    toConfirm,
     blockers,
     canLaunch,
     canQuickLaunch,

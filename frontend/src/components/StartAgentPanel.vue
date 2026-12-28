@@ -43,7 +43,7 @@ const props = defineProps({
   bare: { type: Boolean, default: false },
 })
 
-const emit = defineEmits(['started', 'availability', 'no-machine', 'offline-machine', 'open'])
+const emit = defineEmits(['started', 'availability', 'no-machine', 'offline-machine', 'confirm-machine', 'open'])
 
 const router = useRouter()
 const workspace = computed(() => props.workspace)
@@ -66,6 +66,7 @@ const {
   offered,
   noMachine,
   offlineMachine,
+  toConfirm,
   blockers,
   canLaunch,
   canQuickLaunch,
@@ -112,6 +113,8 @@ watch(offered, (value) => emit('availability', value), { immediate: true })
 watch(noMachine, (value) => emit('no-machine', value), { immediate: true })
 // Unless one of them is only down: then the page names it, to start it again.
 watch(offlineMachine, (value) => emit('offline-machine', value), { immediate: true })
+// Or waits to be confirmed: then the page leads to it.
+watch(toConfirm, (value) => emit('confirm-machine', value), { immediate: true })
 // So the page can fold its own introduction away while the form is open: the
 // form's heading says the same thing, and the room is better spent on it.
 watch(

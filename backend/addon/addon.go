@@ -318,8 +318,9 @@ type Host struct {
 	// paused if it is rolled back. It takes no other connection. It runs the
 	// hooks on tasks, so make tx in a context from WithAfterCommit. Use it from
 	// Hooks.AccountDeleting, for each account the deleted person worked on,
-	// never from AccountDeleted, which runs again. This server reads the number
-	// within seconds of the commit, and at once after an account's deletion.
+	// never from AccountDeleted, which runs again. This server reads the number at
+	// once after an account's deletion, and after the commit where tx's context
+	// is from WithAfterCommit; otherwise within seconds of it.
 	MemberRemovedIn func(tx *gorm.DB, m MemberLeft) error
 	// MemberAdded is to be called in the transaction in which somebody starts
 	// to work on an account, again or for the first time: without it, what

@@ -45,6 +45,14 @@ const MACHINE_ID = str('The machine ID (base62), as it appears in the URL.')
 // What the machines pages show in red next to an old version.
 const DAEMON_VERSION_NOTE = ` An agentrqd older than ${MIN_FORK_VERSION} should be updated to use new features such as workspace forks.`
 
+// The person's network address is for their own page, not for an agent.
+const withoutAddress = ({ connectedFrom: _, ...machine }) => machine
+const withoutAddresses = (res) => ({
+  ...res,
+  ...(res?.machine && { machine: withoutAddress(res.machine) }),
+  ...(res?.machines && { machines: res.machines.map(withoutAddress) }),
+})
+
 /**
  * Build a WebMCP tool descriptor.
  *
@@ -1199,7 +1207,7 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
         'Computers enrolled against this account that can host agents, with whether each is online and what it has left.' +
         DAEMON_VERSION_NOTE,
       readOnly: true,
-      run: () => api.fetchMachines(),
+      run: async () => withoutAddresses(await api.fetchMachines()),
     }),
     tool({
       name: 'getMachine',
@@ -1207,7 +1215,7 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
       properties: { machineId: MACHINE_ID },
       required: ['machineId'],
       readOnly: true,
-      run: ({ machineId }) => api.getMachine(machineId),
+      run: async ({ machineId }) => withoutAddresses(await api.getMachine(machineId)),
     }),
     tool({
       name: 'getSession',
@@ -1248,7 +1256,7 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
       properties: { machineId: MACHINE_ID, name: str('The new name.') },
       required: ['machineId', 'name'],
       screen: before(machinePage),
-      run: ({ machineId, name }) => api.updateMachine(machineId, { name }),
+      run: async ({ machineId, name }) => withoutAddresses(await api.updateMachine(machineId, { name })),
     }),
     tool({
       name: 'setMachineMaxSessions',
@@ -1260,7 +1268,7 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
       },
       required: ['machineId'],
       screen: before(machinePage),
-      run: ({ machineId, maxSessions }) => api.updateMachine(machineId, { maxSessions: maxSessions ?? null }),
+      run: async ({ machineId, maxSessions }) => withoutAddresses(await api.updateMachine(machineId, { maxSessions: maxSessions ?? null })),
     }),
     tool({
       name: 'setMachineEnabled',
@@ -1273,7 +1281,7 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
       required: ['machineId', 'enabled'],
       destructive: true,
       screen: before(machinePage),
-      run: ({ machineId, enabled }) => api.updateMachine(machineId, { enabled }),
+      run: async ({ machineId, enabled }) => withoutAddresses(await api.updateMachine(machineId, { enabled })),
     }),
     tool({
       name: 'deleteMachine',

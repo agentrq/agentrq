@@ -511,7 +511,8 @@ func TestAFailureWhilePausingChangesNothing(t *testing.T) {
 			t.Fatal(err)
 		}
 		mustCreate(t, db, &model.EventTrigger{ID: 1, UserID: pauseAccount, EventID: 2, WorkspaceID: 10, Title: "t"},
-			&model.Workflow{ID: 3, UserID: pauseAccount, Name: "w"}, &model.Workflow{ID: 5, UserID: pauseAccount, Name: "x"},
+			&model.Workflow{ID: 3, UserID: pauseAccount, Name: "w"}, &model.Workflow{ID: 5, UserID: pauseAccount, Name: "x"}, &model.Workflow{ID: 6, UserID: pauseAccount, Name: "y"},
+			&model.WorkflowStep{ID: 10, WorkflowID: 6, UserID: pauseAccount, EventID: 2, WorkspaceID: 10, Title: "s"},
 			&model.WorkflowStep{ID: 4, WorkflowID: 3, UserID: pauseAccount, EventID: 2, WorkspaceID: 10, Title: "s"})
 		before := statuses(t, db)
 		boom := errors.New("boom")
@@ -544,6 +545,28 @@ func TestAFailureWhilePausingChangesNothing(t *testing.T) {
 			},
 			"a changed trigger": func() error {
 				_, err := r.UpdateEventTrigger(agent, 1, pauseAccount, model.EventTrigger{Title: "u"}, "Title")
+				return err
+			},
+			"a trigger another made": func() error {
+				if err := db.Model(&model.EventTrigger{ID: 1}).UpdateColumn("made_for_user_id", pauseLeaver).Error; err != nil {
+					return err
+				}
+				_, err := r.UpdateEventTrigger(attribution.WithPerson(t.Context(), pauseStays), 1, pauseAccount, model.EventTrigger{Title: "u"}, "Title")
+				return err
+			},
+			"a step another made": func() error {
+				if err := db.Model(&model.WorkflowStep{ID: 4}).UpdateColumn("made_for_user_id", pauseLeaver).Error; err != nil {
+					return err
+				}
+				_, err := r.UpdateWorkflowStep(attribution.WithPerson(t.Context(), pauseStays), model.WorkflowStep{ID: 4, WorkflowID: 3, UserID: pauseAccount, Title: "u"},
+					func(model.WorkflowStep, []model.WorkflowStep) ([]string, error) { return []string{"Title"}, nil })
+				return err
+			},
+			"a replaced workflow another made": func() error {
+				if err := db.Model(&model.WorkflowStep{ID: 10}).UpdateColumn("made_for_user_id", pauseLeaver).Error; err != nil {
+					return err
+				}
+				_, err := r.ReplaceWorkflow(attribution.WithPerson(t.Context(), pauseStays), model.Workflow{ID: 6, UserID: pauseAccount, Name: "y"}, []model.WorkflowStep{{ID: 11, WorkflowID: 6, UserID: pauseAccount, EventID: 2, WorkspaceID: 10, Title: "s"}}, nil)
 				return err
 			},
 			"a new step": func() error {

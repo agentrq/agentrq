@@ -392,3 +392,34 @@ func TestSocketWithNoDatabaseIsAnOutage(t *testing.T) {
 		t.Errorf("answered %v, %v, want 503", res, err)
 	}
 }
+
+func TestRecheckPingsTheDaemon(t *testing.T) {
+	r := NewRegistry("pod-a")
+	auth := &liveAuth{token: "good", identity: Identity{MachineID: 7, UserID: 42}}
+	srv := newServer(t, testHandler(auth, r, nil))
+	ws, _, err := dial(t, srv, http.Header{"Authorization": {"Bearer good"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ws.Close() })
+	pinged := make(chan struct{}, 1)
+	ws.SetPingHandler(func(string) error { pinged <- struct{}{}; return nil })
+	go func() {
+		for {
+			if _, _, err := ws.ReadMessage(); err != nil {
+				return
+			}
+		}
+	}()
+	deadline := time.After(5 * time.Second)
+	for {
+		r.Recheck(7)
+		select {
+		case <-pinged:
+			return
+		case <-deadline:
+			t.Fatal("no ping")
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}

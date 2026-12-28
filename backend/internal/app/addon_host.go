@@ -150,9 +150,22 @@ func (s *addOnServices) host(a addon.AddOn) (addon.Host, error) {
 			if _, err := base.PauseTasksOf(tx, m.AccountID, m.PersonID, time.Now()); err != nil {
 				return err
 			}
-			return s.numbers.RaiseIn(tx.Statement.Context, m.AccountID, func(heardSince, calmSince time.Time) (int64, error) {
+			err := s.numbers.RaiseIn(tx.Statement.Context, m.AccountID, func(heardSince, calmSince time.Time) (int64, error) {
 				return base.RaiseAgentTokenNumberIn(tx, m.AccountID, heardSince, calmSince, m.Ask)
 			})
+			if err != nil {
+				return err
+			}
+			// Read as soon as the change commits. With nothing to wait for,
+			// AfterCommit runs at once, inside tx: left to the next read then.
+			queued := false
+			addon.AfterCommit(tx, func(ctx context.Context) {
+				if queued {
+					_, _ = s.numbers.Read(ctx, monoflake.ID(m.AccountID).String())
+				}
+			})
+			queued = true
+			return nil
 		},
 		MemberAdded: base.MemberAdded,
 		CountWorkToPause: func(ctx context.Context, accountID, personID int64) (int64, error) {

@@ -250,6 +250,9 @@ func (c *wsConn) writePing(ws *websocket.Conn) bool {
 	return ws.WriteMessage(websocket.PingMessage, nil) == nil
 }
 
+// Ping asks the daemon to answer now.
+func (c *wsConn) Ping() { c.writePing(c.ws) }
+
 // ping keeps the connection warm and notices a daemon that has gone silent.
 //
 // A TCP connection to a machine that has been unplugged stays open on this
