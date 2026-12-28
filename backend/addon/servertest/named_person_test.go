@@ -50,6 +50,11 @@ func (g *workers) addOn() addon.AddOn {
 				defer g.mu.Unlock()
 				return account == g.founder && g.members[person], nil
 			},
+			Shared: func(_ context.Context, account int64) (bool, error) {
+				g.mu.Lock()
+				defer g.mu.Unlock()
+				return account == g.founder && len(g.members) > 0, nil
+			},
 		}}, nil
 	}}
 }
