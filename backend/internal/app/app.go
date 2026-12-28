@@ -271,6 +271,9 @@ type (
 		// copies sign-in pictures over the process's default transport, which
 		// the test answers for.
 		InTest bool `yaml:"-"`
+		// DeletedRefresh is how soon this server reads of an account deleted
+		// on another one; 0 for deletedaccounts' own. A test sets it.
+		DeletedRefresh time.Duration `yaml:"-"`
 	}
 
 	App struct {
@@ -571,7 +574,7 @@ func New(cfg Config) (*App, error) {
 		clusterNodeLeaseMetrics(clusterStats, lease)
 	}
 	// Read once the add-ons are built, before anything asks.
-	deletedAccounts := deletedaccounts.New(deletedaccounts.Params{Repository: repo})
+	deletedAccounts := deletedaccounts.New(deletedaccounts.Params{Repository: repo, RefreshEvery: cfg.DeletedRefresh})
 	accountIDs, err := accountids.Load(appCtx, repo)
 	if err != nil {
 		return nil, fmt.Errorf("account ids: %w", err)
