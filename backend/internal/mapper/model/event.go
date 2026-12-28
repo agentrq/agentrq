@@ -36,5 +36,6 @@ func FromEventTriggerModelToEventTriggerEntity(m model.EventTrigger) entity.Even
 		EmitEventID:      m.EmitEventID,
 		TargetKind:       m.TargetKind,
 		TargetID:         m.TargetID,
+		Status:           m.Status,
 	}
 }

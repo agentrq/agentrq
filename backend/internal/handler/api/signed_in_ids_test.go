@@ -579,6 +579,8 @@ var idCases = map[string]idCase{
 	"GET /account/presets":                        {uses: usesAccount},
 	"GET /account/paused-tasks":                   {uses: usesBoth},
 	"POST /account/paused-tasks/start":            {uses: usesBoth, body: `{"all":true}`},
+	"GET /account/paused-work":                    {uses: usesBoth},
+	"POST /account/paused-work/start":             {uses: usesBoth, body: `{"all":true}`},
 	"GET /account/settings":                       {uses: usesPerson},
 	"GET /acp-registry/agents":                    {uses: usesNeither},
 	"GET /auth/user":                              {uses: usesBoth},

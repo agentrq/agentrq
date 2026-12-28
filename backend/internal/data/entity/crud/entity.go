@@ -1567,6 +1567,8 @@ type (
 		// its work in, when WorkspaceID is 0.
 		TargetKind string
 		TargetID   int64
+		// Status is model.EventTrigger's.
+		Status string
 	}
 
 	CreateEventTriggerRequest struct {
@@ -1748,6 +1750,8 @@ type (
 		Body             string
 		Assignee         string
 		AllowAllCommands bool
+		// Status is model.EventTrigger's.
+		Status string
 	}
 
 	CreateWorkflowStepRequest struct {

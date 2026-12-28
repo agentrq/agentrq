@@ -25,6 +25,10 @@ type PausedTaskController interface {
 	ListPausedTasks(ctx context.Context, req entity.ListPausedTasksRequest) (*entity.ListPausedTasksResponse, error)
 	StartPausedTasks(ctx context.Context, req entity.StartPausedTasksRequest) (*entity.StartPausedTasksResponse, error)
 	CountPausedTasks(ctx context.Context, accountID int64) (int64, error)
+	// The event triggers and workflow steps, which pause as schedules do.
+	ListPausedWork(ctx context.Context, req entity.ListPausedWorkRequest) (*entity.ListPausedWorkResponse, error)
+	StartPausedWork(ctx context.Context, req entity.StartPausedWorkRequest) (*entity.StartPausedWorkResponse, error)
+	CountPausedAutomations(ctx context.Context, accountID int64) (int64, error)
 }
 
 func (c *controller) CountPausedTasks(ctx context.Context, accountID int64) (int64, error) {

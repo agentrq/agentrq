@@ -251,6 +251,11 @@ type (
 		// it makes are.
 		MadeForUserID    int64 `gorm:"not null;default:0"`
 		ChangedForUserID int64 `gorm:"not null;default:0"`
+		// CreatedBy is "human" or "agent", '' on older rows.
+		CreatedBy string `gorm:"type:varchar(16);not null;default:''"`
+		// Status is "paused" while it waits for an admin since somebody left,
+		// and '' while it runs.
+		Status string `gorm:"type:varchar(16);not null;default:''"`
 	}
 
 	// Workflow is a named, self-contained graph of events and workspaces
@@ -300,6 +305,11 @@ type (
 		// it makes are.
 		MadeForUserID    int64 `gorm:"not null;default:0"`
 		ChangedForUserID int64 `gorm:"not null;default:0"`
+		// CreatedBy is "human" or "agent", '' on older rows.
+		CreatedBy string `gorm:"type:varchar(16);not null;default:''"`
+		// Status is "paused" while it waits for an admin since somebody left,
+		// and '' while it runs.
+		Status string `gorm:"type:varchar(16);not null;default:''"`
 	}
 
 	// AccountSetting is one group of an account's settings, by name, such as

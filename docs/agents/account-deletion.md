@@ -28,6 +28,8 @@
   answers: refuse a deleted account by its token, not by a missing row.
 - **An account is never written with `Save`**: finding no row it inserts one, so a
   sign-in under way would bring a deleted account back.
+- **Who left an account turns into a row for member 0** as they are cleared:
+  their id goes, and the account still lists what somebody who left may reach.
 - **Tokens name an account, and nothing is stored for them**, so
   `TokenConfig.AccountDeleted` is what stops them, from a list each instance
   holds in memory: at once here, within 30 seconds on another instance. The

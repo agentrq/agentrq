@@ -6,6 +6,7 @@
 
 <script setup>
 import { ref, shallowRef, computed, watch, nextTick, onMounted } from 'vue';
+import { PAUSED_SINCE_LEFT } from '../utils/pausedWork';
 import { CANCEL_BUTTON, HELP, LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON, fieldClass } from '../utils/formStyles';
 import { useRoute, useRouter } from 'vue-router';
 import {
@@ -1103,6 +1104,8 @@ onWebMCPChange(async () => {
                   <span v-if="node.trigger?.targetKind" data-test="node-badge" class="shrink-0 text-[9px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded text-gray-500 dark:text-zinc-400 bg-gray-100 dark:bg-zinc-800">{{ kindOf(node.trigger).makes }}</span>
                   <AgentLogo v-else-if="agentOf(node)" :name="agentOf(node)" :size="18" />
                   <span data-test="node-name" class="min-w-0 truncate">{{ node.label }}</span>
+                  <span v-if="(node.step ?? node.trigger)?.status === 'paused'" data-test="node-paused" :title="PAUSED_SINCE_LEFT"
+                    class="shrink-0 text-[9px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded text-gray-600 dark:text-zinc-300 bg-gray-100 dark:bg-zinc-800">Paused</span>
                 </template>
 
                 <button

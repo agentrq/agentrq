@@ -459,6 +459,15 @@ type Repository interface {
 	ListPausedTasks(ctx context.Context, accountID int64, limit int) ([]PausedTask, error)
 	CountPausedTasks(ctx context.Context, accountID int64) (int64, error)
 	StartPausedTasks(ctx context.Context, accountID, personID int64, ids []int64, at time.Time, again func(cronSchedule string, dueAt int64, paused time.Time) (string, int64)) ([]model.Task, error)
+	// The triggers and steps PauseTasksOf paused too, what an agent made that
+	// nobody is known for, and what somebody who left may still reach.
+	ListPausedAutomations(ctx context.Context, accountID int64, limit int) (PausedAutomations, error)
+	ListAgentAutomations(ctx context.Context, accountID int64, limit int) (PausedAutomations, error)
+	ListAgentSchedules(ctx context.Context, accountID int64, limit int) ([]model.Task, error)
+	CountPausedAutomations(ctx context.Context, accountID int64) (int64, error)
+	StartPausedAutomations(ctx context.Context, accountID, personID int64, triggerIDs, stepIDs []int64, all bool, at time.Time) ([]int64, []int64, error)
+	HasLeavers(ctx context.Context, accountID int64) (bool, error)
+	ListAccountSlackChannels(ctx context.Context, accountID int64) ([]model.SlackChannelLink, error)
 	SystemCheckTaskExists(ctx context.Context, workspaceID, parentID int64, status string) (bool, error)
 	SystemCreateCronRun(ctx context.Context, t model.Task) (bool, error)
 	SystemStartOneTimeTask(ctx context.Context, t, read model.Task) (bool, error)
@@ -3861,7 +3870,10 @@ func (r *repository) CreateEventTrigger(ctx context.Context, t model.EventTrigge
 		if err != nil {
 			return err
 		}
-		t.MadeForUserID, t.ChangedForUserID = by.created, by.changed
+		t.CreatedBy, t.MadeForUserID, t.ChangedForUserID = madeBy(ctx), by.created, by.changed
+		if by.gone {
+			t.Status = pausedStatus
+		}
 		return tx.Create(&t).Error
 	})
 	if err != nil {
@@ -3908,7 +3920,7 @@ func (r *repository) ListEventTriggerEventIDsByUser(ctx context.Context, userID 
 
 func (r *repository) SystemListEventTriggersByEventID(ctx context.Context, eventID int64) ([]model.EventTrigger, error) {
 	var triggers []model.EventTrigger
-	err := r.conn(ctx).Where("event_id = ?", eventID).Find(&triggers).Error
+	err := r.conn(ctx).Where("event_id = ? AND status <> ?", eventID, pausedStatus).Find(&triggers).Error
 	return triggers, err
 }
 
@@ -3936,12 +3948,18 @@ func (r *repository) UpdateEventTrigger(ctx context.Context, id int64, userID in
 			columns = append(slices.Clone(columns), "Assignee", "CronSchedule", "AllowAllCommands")
 		}
 		if by.changed != 0 {
-			is, err := inherit(tx, userID, people{created: now.MadeForUserID, changed: by.changed}, by)
-			if err != nil {
-				return err
+			is := people{created: now.MadeForUserID, changed: by.changed}
+			// A paused one is taken over as it is started again.
+			if now.Status != pausedStatus {
+				if is, err = inherit(tx, userID, is, by); err != nil {
+					return err
+				}
 			}
 			t.MadeForUserID, t.ChangedForUserID = is.created, is.changed
 			columns = append(slices.Clone(columns), "MadeForUserID", "ChangedForUserID")
+			if by.gone {
+				t.Status, columns = pausedStatus, append(columns, "Status")
+			}
 		}
 		out, err = updateRowIn(tx, t, owned(id, userID), eventTriggerColumns, columns)
 		return err
@@ -4034,6 +4052,10 @@ func holdWorkflow(tx *gorm.DB, id, userID int64) (model.Workflow, error) {
 // steps as stored, with the workflow held meanwhile, and may refuse.
 func (r *repository) CreateWorkflowStep(ctx context.Context, s model.WorkflowStep, check func(steps []model.WorkflowStep) error) (model.WorkflowStep, error) {
 	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		by, err := peopleBehind(tx, s.UserID)
+		if err != nil {
+			return err
+		}
 		if _, err := holdWorkflow(tx, s.WorkflowID, s.UserID); err != nil {
 			return err
 		}
@@ -4044,11 +4066,10 @@ func (r *repository) CreateWorkflowStep(ctx context.Context, s model.WorkflowSte
 		if err := check(steps); err != nil {
 			return err
 		}
-		by, err := peopleBehind(tx, s.UserID)
-		if err != nil {
-			return err
+		s.CreatedBy, s.MadeForUserID, s.ChangedForUserID = madeBy(ctx), by.created, by.changed
+		if by.gone {
+			s.Status = pausedStatus
 		}
-		s.MadeForUserID, s.ChangedForUserID = by.created, by.changed
 		return tx.Create(&s).Error
 	})
 	if err != nil {
@@ -4064,6 +4085,10 @@ func (r *repository) CreateWorkflowStep(ctx context.Context, s model.WorkflowSte
 func (r *repository) UpdateWorkflowStep(ctx context.Context, s model.WorkflowStep, columnsOver func(now model.WorkflowStep, others []model.WorkflowStep) ([]string, error)) (model.WorkflowStep, error) {
 	var out model.WorkflowStep
 	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		by, err := peopleBehind(tx, s.UserID)
+		if err != nil {
+			return err
+		}
 		if _, err := holdWorkflow(tx, s.WorkflowID, s.UserID); err != nil {
 			return err
 		}
@@ -4082,17 +4107,19 @@ func (r *repository) UpdateWorkflowStep(ctx context.Context, s model.WorkflowSte
 		if err != nil {
 			return err
 		}
-		by, err := peopleBehind(tx, s.UserID)
-		if err != nil {
-			return err
-		}
 		if by.changed != 0 {
-			is, err := inherit(tx, s.UserID, people{created: now.MadeForUserID, changed: by.changed}, by)
-			if err != nil {
-				return err
+			is := people{created: now.MadeForUserID, changed: by.changed}
+			// A paused one is taken over as it is started again.
+			if now.Status != pausedStatus {
+				if is, err = inherit(tx, s.UserID, is, by); err != nil {
+					return err
+				}
 			}
 			s.MadeForUserID, s.ChangedForUserID = is.created, is.changed
 			columns = append(slices.Clone(columns), "MadeForUserID", "ChangedForUserID")
+			if by.gone {
+				s.Status, columns = pausedStatus, append(columns, "Status")
+			}
 		}
 		out, err = updateRowIn(tx, s, owned(s.ID, s.UserID), workflowStepColumns, columns)
 		return err
@@ -4131,7 +4158,7 @@ func (r *repository) DeleteWorkflowStep(ctx context.Context, id int64, userID in
 
 func (r *repository) SystemListWorkflowStepsByEvent(ctx context.Context, workflowID int64, eventID int64) ([]model.WorkflowStep, error) {
 	var steps []model.WorkflowStep
-	err := r.conn(ctx).Where("workflow_id = ? AND event_id = ?", workflowID, eventID).Find(&steps).Error
+	err := r.conn(ctx).Where("workflow_id = ? AND event_id = ? AND status <> ?", workflowID, eventID, pausedStatus).Find(&steps).Error
 	return steps, err
 }
 
@@ -4141,17 +4168,98 @@ func (r *repository) ListTasksByWorkflowID(ctx context.Context, workflowID int64
 	return tasks, err
 }
 
-// nameStep says whose work the step s is, which replaces those that were: the
-// same one's as before when it is unchanged, else by's.
-func nameStep(s *model.WorkflowStep, were []model.WorkflowStep, by people) {
-	s.MadeForUserID, s.ChangedForUserID = by.created, by.changed
-	same := func(o model.WorkflowStep) bool {
-		return o.EventID == s.EventID && o.WorkspaceID == s.WorkspaceID && o.EmitEventID == s.EmitEventID &&
-			o.Title == s.Title && o.Body == s.Body && o.Assignee == s.Assignee && o.AllowAllCommands == s.AllowAllCommands
+// nameSteps says whose work each of steps is, which replace were, and whether
+// it is paused, and answers which of them are as one of were was. Those are left
+// as they were. The others are by's, unless the pause of one of were passes to
+// them, or a save of the text would start what waits. The text carries no words,
+// so what a step is goes by its event, workspace and next event first.
+func nameSteps(steps, were []model.WorkflowStep, by people, createdBy string) (kept []bool) {
+	left := slices.Clone(were)
+	kept, done := make([]bool, len(steps)), make([]bool, len(steps))
+	take := func(like func(model.WorkflowStep) bool) (model.WorkflowStep, bool) {
+		at := slices.IndexFunc(left, like)
+		if at < 0 {
+			return model.WorkflowStep{}, false
+		}
+		old := left[at]
+		left = slices.Delete(left, at, at+1)
+		return old, true
 	}
-	if i := slices.IndexFunc(were, same); i >= 0 {
-		s.MadeForUserID, s.ChangedForUserID = were[i].MadeForUserID, were[i].ChangedForUserID
+	paused := func(i int, old model.WorkflowStep) {
+		s := &steps[i]
+		s.CreatedBy, s.MadeForUserID, s.Status = old.CreatedBy, old.MadeForUserID, old.Status
+		s.ChangedForUserID, done[i] = cmp.Or(by.changed, old.ChangedForUserID), true
 	}
+	sameRoute := func(a, b model.WorkflowStep) bool {
+		return a.EventID == b.EventID && a.WorkspaceID == b.WorkspaceID && a.EmitEventID == b.EmitEventID
+	}
+	// The unchanged ones first, so that an edited one takes none of their places.
+	for i := range steps {
+		s := &steps[i]
+		s.CreatedBy, s.MadeForUserID, s.ChangedForUserID = createdBy, by.created, by.changed
+		old, ok := take(func(o model.WorkflowStep) bool {
+			return sameRoute(o, *s) && o.Title == s.Title && o.Body == s.Body && o.Assignee == s.Assignee && o.AllowAllCommands == s.AllowAllCommands
+		})
+		if ok {
+			s.CreatedBy, s.MadeForUserID, s.ChangedForUserID, s.Status = old.CreatedBy, old.MadeForUserID, old.ChangedForUserID, old.Status
+			kept[i], done[i] = true, true
+		}
+	}
+	// Then those with other words: a running one runs, a paused one waits.
+	for i := range steps {
+		if done[i] {
+			continue
+		}
+		if old, ok := take(func(o model.WorkflowStep) bool { return sameRoute(o, steps[i]) }); ok {
+			done[i] = true
+			if old.Status == pausedStatus {
+				paused(i, old)
+			}
+		}
+	}
+	// A new one beside a paused one, on its event in its workspace, waits too.
+	for i := range steps {
+		if done[i] {
+			continue
+		}
+		beside := func(o model.WorkflowStep) bool {
+			return o.Status == pausedStatus && o.EventID == steps[i].EventID && o.WorkspaceID == steps[i].WorkspaceID
+		}
+		if old, ok := take(beside); ok {
+			paused(i, old)
+		} else if at := slices.IndexFunc(were, beside); at >= 0 {
+			paused(i, were[at])
+		}
+	}
+	// A paused one that is gone was moved: a new one on its event or in its
+	// workspace takes its pause, once.
+	for i := range steps {
+		if done[i] {
+			continue
+		}
+		old, ok := take(func(o model.WorkflowStep) bool {
+			return o.Status == pausedStatus && (o.EventID == steps[i].EventID || o.WorkspaceID == steps[i].WorkspaceID)
+		})
+		if ok {
+			paused(i, old)
+		}
+	}
+	return kept
+}
+
+// holdPeopleOfSteps keeps those a workflow's steps name from leaving until tx
+// ends.
+func holdPeopleOfSteps(tx *gorm.DB, workflowID, accountID int64) error {
+	var steps []model.WorkflowStep
+	if err := tx.Where("workflow_id = ? AND user_id = ?", workflowID, accountID).Find(&steps).Error; err != nil {
+		return err
+	}
+	for _, s := range steps {
+		if _, err := withLeft(tx, accountID, people{created: s.MadeForUserID, changed: s.ChangedForUserID}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ReplaceWorkflow swaps a workflow's name, start event and whole edge set in
@@ -4165,9 +4273,22 @@ func nameStep(s *model.WorkflowStep, were []model.WorkflowStep, by people) {
 func (r *repository) ReplaceWorkflow(ctx context.Context, w model.Workflow, steps []model.WorkflowStep, check func(model.Workflow, []model.WorkflowStep) error) (model.Workflow, error) {
 	var out model.Workflow
 	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		// The people are held before any step is, as PauseTasksOf holds the
+		// person first: it would miss the steps this writes anew.
+		by, err := peopleBehind(tx, w.UserID)
+		if err != nil {
+			return err
+		}
+		if err := holdPeopleOfSteps(tx, w.ID, w.UserID); err != nil {
+			return err
+		}
 		// A workflow deleted meanwhile must not get its steps back.
 		now, err := holdWorkflow(tx, w.ID, w.UserID)
 		if err != nil {
+			return err
+		}
+		// Again for a step made meanwhile: with the workflow held, no more can be.
+		if err := holdPeopleOfSteps(tx, w.ID, w.UserID); err != nil {
 			return err
 		}
 		ofIt := func(db *gorm.DB) *gorm.DB { return db.Where("workflow_id = ? AND user_id = ?", w.ID, w.UserID) }
@@ -4181,17 +4302,21 @@ func (r *repository) ReplaceWorkflow(ctx context.Context, w model.Workflow, step
 				return err
 			}
 		}
-		by, err := peopleBehind(tx, w.UserID)
-		if err != nil {
-			return err
-		}
+		kept := nameSteps(steps, was, by, madeBy(ctx))
 		for i := range steps {
-			nameStep(&steps[i], was, by)
-			is, err := inherit(tx, w.UserID, people{created: steps[i].MadeForUserID, changed: steps[i].ChangedForUserID}, by)
+			s := &steps[i]
+			if s.Status == pausedStatus {
+				continue
+			}
+			is, err := inherit(tx, w.UserID, people{created: s.MadeForUserID, changed: s.ChangedForUserID}, by)
 			if err != nil {
 				return err
 			}
-			steps[i].MadeForUserID, steps[i].ChangedForUserID = is.created, is.changed
+			s.MadeForUserID, s.ChangedForUserID = is.created, is.changed
+			// Saved by somebody gone: what it adds or changes waits.
+			if by.gone && !kept[i] {
+				s.Status = pausedStatus
+			}
 		}
 		if err := ofIt(tx).Delete(&model.WorkflowStep{}).Error; err != nil {
 			return err
