@@ -22,19 +22,23 @@ export const KEEPALIVE = 20e3
 // it (300 ms), so a site shared again is announced no sooner.
 export const SETTLE = 500
 
-// The account a ticket is for, its JWT subject; a stop is sent to no other.
+// The account a ticket is for, as `user` in what is stored; a stop is sent to
+// no other. `acc` names one that is not the person's own, `sub` the person.
 function ticketUser(ticket) {
   try {
-    return JSON.parse(atob(ticket.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).sub ?? null
+    const { sub, acc } = JSON.parse(atob(ticket.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')))
+    return acc ?? sub ?? null
   } catch {
     return null
   }
 }
 
-// Who the cookie signs in as, or null when that is not known.
+// The account the cookie's session is on, or null when that is not known.
 async function signedInAs(fetchImpl, server) {
   const res = await fetchImpl(`${server}/api/v1/auth/user`, { credentials: 'include' })
-  return res.ok ? (await res.json()).id : null
+  if (!res.ok) return null
+  const { id, accountId } = await res.json()
+  return accountId ?? id
 }
 
 async function fetchTicket(fetchImpl, server) {
@@ -155,7 +159,7 @@ export function createSocket({ chrome, fetchImpl, WebSocketImpl, getServer, onFr
       const owed = (await listStops(chrome)).some((s) => sameAccount(s, whose))
       // Read again: a site may have been shared while the ticket was on its way.
       onlyStops = !(await anyShared())
-      // Signed in as somebody else: the stops wait for their own account.
+      // On another account: the stops wait for their own.
       if (onlyStops && !owed) {
         attempt = 0
         return

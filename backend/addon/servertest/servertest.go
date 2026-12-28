@@ -82,6 +82,8 @@ type Options struct {
 	// AGENTRQ_TEST_POSTGRES_DSN names, and skips the test when it names none.
 	// The database is SQLite otherwise.
 	Postgres bool
+	// deletedRefresh is app.Config.DeletedRefresh, for a test with two servers.
+	deletedRefresh time.Duration
 }
 
 // Server is a running server. It serves requests itself, so that a test can
@@ -135,6 +137,7 @@ func tryStart(t testing.TB, o Options) (*Server, error) {
 	s.db = cfg.DB.Conn(context.Background())
 	s.watchDB()
 	cfg.InTest = true
+	cfg.DeletedRefresh = o.deletedRefresh
 	cfg.Web = fstest.MapFS{"index.html": {Data: []byte("<html><head></head><body></body></html>")}}
 	a, err := app.New(cfg)
 	if err != nil {

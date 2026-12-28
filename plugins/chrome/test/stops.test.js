@@ -29,7 +29,8 @@ const sharedBy = (user, origin = GH) => ({ [origin]: { workspaceId: 'ws1', lastU
 
 /**
  * A worker over `local`, the storage an earlier one left. `world` is what it
- * cannot control: whether the network is up and who the cookie signs in as.
+ * cannot control: whether the network is up, who the cookie signs in as, and
+ * the `account` they work on when it is not their own.
  */
 const start = async (local = {}, world = { online: true, user: 'ann' }) => {
   const chrome = fakeChrome()
@@ -46,7 +47,9 @@ const start = async (local = {}, world = { online: true, user: 'ann' }) => {
       await world.onTicket?.()
     }
     const status = world.user && !(world.expired && url.endsWith('/auth/user')) ? 200 : 401
-    return { status, ok: status === 200, json: async () => ({ id: world.user, ticket: world.ticket ?? jwt({ sub: world.user }) }) }
+    const { user: id, account } = world
+    const other = (name) => account && { [name]: account }
+    return { status, ok: status === 200, json: async () => ({ id, ...other('accountId'), ticket: world.ticket ?? jwt({ sub: id, ...other('acc') }) }) }
   }
   install(chrome, { error: () => {} }, { fetchImpl, WebSocketImpl, timers })
   await settle()
@@ -73,8 +76,8 @@ const start = async (local = {}, world = { online: true, user: 'ann' }) => {
 }
 
 /** A worker with GitHub shared, and its socket lost to the network. */
-const offline = async (local = { shares: sharedBy('ann') }) => {
-  const run = await start(local)
+const offline = async (local = { shares: sharedBy('ann') }, world) => {
+  const run = await start(local, world)
   await run.open()
   run.world.online = false
   run.ws().drop()
@@ -82,8 +85,8 @@ const offline = async (local = { shares: sharedBy('ann') }) => {
 }
 
 /** The same, then `origin` stopped and the retry that was under way run out. */
-const stoppedOffline = async (local) => {
-  const run = await offline(local)
+const stoppedOffline = async (local, world) => {
+  const run = await offline(local, world)
   await run.stop()
   await run.advance(60e3)
   return run
@@ -210,6 +213,49 @@ test('a stop pressed while the socket is another account’s is not said there',
   await run.open()
   assert.deepEqual(run.frames(), [`announce ${B}`])
   assert.deepEqual(await listStops(run.chrome), owed)
+})
+
+test('one person on two accounts: a stop waits for the account that shared the site', async () => {
+  const world = { online: true, user: 'ann', account: 'team' }
+  const run = await start({ shares: { [GH]: { workspaceId: 'ws1', lastUrl: GH } } }, world)
+  await run.open()
+  world.online = false
+  run.ws().drop()
+  await run.stop()
+  await run.advance(60e3)
+
+  // Back on their own account, with a site shared there.
+  Object.assign(world, { online: true, account: undefined })
+  await share(run.chrome, B, 'ws2', B)
+  await settle()
+  await run.open()
+  await run.advance(KEEPALIVE)
+  assert.deepEqual(run.frames(), [`announce ${B}`, 'ping'])
+  assert.deepEqual(await listStops(run.chrome), [{ origin: GH, server: SERVER, user: 'team' }])
+
+  world.account = 'team'
+  run.ws().drop()
+  await run.advance(1e3)
+  await run.open()
+  assert.deepEqual(run.ws().sent.filter((f) => f.type === 'withdraw'), [{ type: 'withdraw', origin: GH }])
+  await run.answer()
+  assert.deepEqual(await listStops(run.chrome), [])
+})
+
+test('with only stops waiting, the account worked on decides whether to connect', async () => {
+  const run = await stoppedOffline({ shares: sharedBy('team') }, { online: true, user: 'ann', account: 'team' })
+  Object.assign(run.world, { online: true, account: 'other' })
+  const asked = run.tickets.length
+  await run.alarm()
+  assert.equal(run.tickets.length, asked)
+  assert.equal(run.sockets.length, 1)
+
+  run.world.account = 'team'
+  await run.alarm()
+  await run.open()
+  await run.answer()
+  assert.equal(run.sockets.length, 2)
+  assert.deepEqual(await listStops(run.chrome), [])
 })
 
 test('another server is not sent the stop, nor asked for a ticket for it', async () => {
