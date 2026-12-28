@@ -38,6 +38,9 @@ func (l *link) CancelTask(_ context.Context, taskID int64) bool {
 	return had
 }
 
+// Tasks lists the tasks with a turn queued or running here.
+func (l *link) Tasks() []int64 { return l.e.q.tasks() }
+
 // CancelTurn is Send now: the running turn is told to stop, as by Stop, and
 // what is queued for the task stays. A turn not yet prompted is left to run,
 // and is no reason to refuse: what waits goes in its turn.

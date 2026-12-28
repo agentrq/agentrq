@@ -214,7 +214,7 @@ func TestAgentLinkEntryPoints(t *testing.T) {
 	t.Run("a link's permission request with no task to show it in posts nothing", func(t *testing.T) {
 		rec := newEntryServer(t)
 		rec.ps.getTask = func(ctx context.Context, taskID int64) (entity.Task, error) {
-			return entity.Task{}, errors.New("task not found")
+			return entity.Task{}, entity.ErrNotFound
 		}
 		rec.ps.sessionTasks["sess-other"] = 9
 		rec.ps.HandlePermissionRequest(ctx, "acp1:a", agentlink.PermissionRequest{

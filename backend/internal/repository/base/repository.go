@@ -118,6 +118,10 @@ type Repository interface {
 	ListStatusChanges(ctx context.Context, taskIDs []int64, since time.Time, excludeWorkspaceID int64) (changed, moved map[int64]time.Time, err error)
 	// UpdateTask writes only the columns of t it names, and UpdatedAt.
 	UpdateTask(ctx context.Context, t model.Task, columns ...string) (model.Task, error)
+	// UpdateTaskByAgent is UpdateTask for an agent of t's workspace: a
+	// *TaskClosedError, and nothing written, for a task somebody else closed,
+	// by the row and its history as they are when written.
+	UpdateTaskByAgent(ctx context.Context, t model.Task, columns ...string) (model.Task, error)
 	// BlockUntouchedTask moves the task to blocked, only while it is ongoing,
 	// assigned to the agent and in workspaceID, the workspace is not archived,
 	// and the person has written nothing on it since since but the messages in
@@ -1768,9 +1772,13 @@ func (r *repository) UpdateTask(ctx context.Context, t model.Task, columns ...st
 	return r.updateTask(ctx, t, columns, nil, nil)
 }
 
+func (r *repository) UpdateTaskByAgent(ctx context.Context, t model.Task, columns ...string) (model.Task, error) {
+	return r.updateTask(ctx, t, columns, notClosedByAnother(t.WorkspaceID), nil)
+}
+
 func (r *repository) BlockUntouchedTask(ctx context.Context, workspaceID, taskID, userID int64, since time.Time, except []int64) (model.Task, bool, error) {
 	res, err := r.updateTask(ctx, model.Task{ID: taskID, Status: "blocked", UpdatedAt: time.Now()}, []string{"Status"},
-		func(t model.Task) error {
+		func(_ *gorm.DB, t model.Task) error {
 			if t.WorkspaceID != workspaceID || t.UserID != userID || t.Status != "ongoing" || t.Assignee != "agent" {
 				return errTaskTouched
 			}
@@ -1846,7 +1854,7 @@ func (r *repository) EmptyMessageField(ctx context.Context, workspaceID, taskID,
 // updateTask is UpdateTask, with what first writes, if any, in the same
 // transaction. allow, if any, refuses the write by the row as it is stored,
 // which no other change moves until this one ends.
-func (r *repository) updateTask(ctx context.Context, t model.Task, columns []string, allow func(stored model.Task) error, first func(tx *gorm.DB) error) (model.Task, error) {
+func (r *repository) updateTask(ctx context.Context, t model.Task, columns []string, allow func(tx *gorm.DB, stored model.Task) error, first func(tx *gorm.DB) error) (model.Task, error) {
 	selected := []string{"UpdatedAt"}
 	resume := false
 	for _, c := range columns {
@@ -1870,7 +1878,7 @@ func (r *repository) updateTask(ctx context.Context, t model.Task, columns []str
 			return err
 		}
 		if allow != nil {
-			if err := allow(prev); err != nil {
+			if err := allow(tx, prev); err != nil {
 				return err
 			}
 		}
@@ -1885,6 +1893,15 @@ func (r *repository) updateTask(ctx context.Context, t model.Task, columns []str
 		}
 		if err := tx.Where("id = ?", t.ID).Take(&res).Error; err != nil {
 			return err
+		}
+		// Somebody else's close ends the turn what waited was for: kept, marked
+		// not delivered, as at Stop. Before
+		// first, which writes the words sent with it: those are kept.
+		if prev.Status != res.Status && isFinished(res.Status) && attribution.Workspace(tx.Statement.Context) != res.WorkspaceID {
+			if err := tx.Model(&model.Message{}).Where("task_id = ?", t.ID).Where(waiting).
+				UpdateColumns(map[string]any{"waits_for_agent": false, "not_delivered": true}).Error; err != nil {
+				return err
+			}
 		}
 		if first != nil {
 			if err := first(tx); err != nil {
