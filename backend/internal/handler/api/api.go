@@ -582,20 +582,6 @@ func (h *handler) chosenAccount(c fiber.Ctx, personID string) (string, bool) {
 	return personID, false
 }
 
-// asksWhereToStart reports whether the add-on says where personID starts. Root
-// is on its own account alone.
-func (h *handler) asksWhereToStart(personID string) bool {
-	return h.startsIn != nil && personID != monoflake.ID(rootaccount.ID).String()
-}
-
-// startingAccount is where a browser that keeps no choice starts personID.
-func (h *handler) startingAccount(ctx context.Context, personID string) (string, error) {
-	if !h.asksWhereToStart(personID) {
-		return personID, nil
-	}
-	return h.startsIn(ctx, personID)
-}
-
 // refreshSession answers the web app's refresh of its session.
 func (h *handler) refreshSession() fiber.Handler {
 	return func(c fiber.Ctx) error {
@@ -624,12 +610,12 @@ func (h *handler) changeAccount() fiber.Handler {
 		if err := c.Bind().Body(&req); err != nil {
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid payload"})
 		}
-		person, account, err := h.renewOn(c, func(_ context.Context, person string) (string, error) {
+		person, account, err := h.renewOn(c, func(person string) string {
 			if req.AccountID == "" {
-				return person, nil
+				return person
 			}
 			// As the server writes ids, or one's own could pass for another's.
-			return monoflake.ID(monoflake.IDFromBase62(req.AccountID).Int64()).String(), nil
+			return monoflake.ID(monoflake.IDFromBase62(req.AccountID).Int64()).String()
 		}, func(token, person, account string) error {
 			if err := h.keepAccount(c, person, account); err != nil {
 				return err
@@ -660,7 +646,7 @@ func (h *handler) keepAccount(c fiber.Ctx, personID, account string) error {
 		}
 	}
 	kept = slices.DeleteFunc(kept, func(d auth.DeviceAccount) bool { return d.Person == personID })
-	if account != personID || h.asksWhereToStart(personID) {
+	if account != personID || h.startsIn != nil {
 		kept = append(kept, auth.DeviceAccount{Person: personID, Account: account})
 	}
 	kept = kept[max(0, len(kept)-_deviceAccounts):]
@@ -712,21 +698,13 @@ func (h *handler) renewSession(c fiber.Ctx) error {
 }
 
 // renew is renewSession, answering who was renewed and on which account: the
-// one the browser works on, or with none kept the one it starts on.
+// one the browser works on. It never asks where to start: only a sign-in does,
+// so nobody is moved while they are using the app.
 func (h *handler) renew(c fiber.Ctx) (string, string, error) {
-	started := false
-	return h.renewOn(c, func(ctx context.Context, person string) (string, error) {
-		if account, kept := h.chosenAccount(c, person); kept {
-			return account, nil
-		}
-		started = h.asksWhereToStart(person)
-		return h.startingAccount(ctx, person)
-	}, func(token, person, account string) error {
-		if started {
-			if err := h.keepAccount(c, person, account); err != nil {
-				return err
-			}
-		}
+	return h.renewOn(c, func(person string) string {
+		account, _ := h.chosenAccount(c, person)
+		return account
+	}, func(token, person, _ string) error {
 		h.issueSession(c, token, person)
 		return nil
 	})
@@ -735,7 +713,7 @@ func (h *handler) renew(c fiber.Ctx) (string, string, error) {
 // renewOn signs the person of the refresh cookie in again, on the account
 // choose names for them, and has issue set the session's cookies. Refused that
 // account, it still says who asked for which.
-func (h *handler) renewOn(c fiber.Ctx, choose func(ctx context.Context, person string) (string, error), issue func(token, person, account string) error) (string, string, error) {
+func (h *handler) renewOn(c fiber.Ctx, choose func(person string) string, issue func(token, person, account string) error) (string, string, error) {
 	claims, err := h.tokenSvc.ValidateRefreshToken(h.refreshToken(c))
 	if err != nil || claims == nil {
 		// Missing or expired is the ordinary end of a session, not a fault.
@@ -774,10 +752,7 @@ func (h *handler) renewOn(c fiber.Ctx, choose func(ctx context.Context, person s
 	personID := monoflake.ID(user.ID).String()
 	who := auth.Identity{PersonID: personID, Email: user.Email, Name: user.Name, Picture: user.Picture}
 	// Another account than their own is asked about again, every time.
-	account, err := choose(ctx, personID)
-	if err != nil {
-		return personID, "", err
-	}
+	account := choose(personID)
 	if account != personID {
 		// Root works on its own account alone.
 		if rootaccount.IsEmail(user.Email) {

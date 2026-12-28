@@ -70,7 +70,9 @@ func StartsIn(a *addon.Authn) func(ctx context.Context, personID string) (string
 			return a.StartsIn(ctx, monoflake.IDFromBase62(personID).Int64())
 		})
 		if err != nil {
-			return "", fmt.Errorf("%w: %w", auth.ErrUnavailable, err)
+			// Not wrapped: an ErrNotSignedIn from here must not pass for one of
+			// Authenticate's, which signs them in on their own.
+			return "", fmt.Errorf("%w: %v", auth.ErrUnavailable, err)
 		}
 		if account <= 0 {
 			return "", fmt.Errorf("%w: it starts them on no account", auth.ErrUnavailable)

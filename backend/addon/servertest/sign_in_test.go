@@ -1140,8 +1140,8 @@ func TestAnAddOnsPersonWorksOnAnotherAccount(t *testing.T) {
 	check("the renewal after", "POST", "/api/v1/auth/refresh", "", "", 200, "")
 }
 
-// A browser that keeps no choice starts where the add-on says, at sign-in and
-// at a renewal, and is not asked about again.
+// A sign-in of a browser that keeps no choice starts where the add-on says. A
+// renewal keeps that and asks nothing.
 func TestAnAddOnSaysWhereAPersonStarts(t *testing.T) {
 	var (
 		mu     sync.Mutex
@@ -1163,31 +1163,24 @@ func TestAnAddOnSaysWhereAPersonStarts(t *testing.T) {
 	s := g.start(t, nil)
 	g.lets(bob)
 	b := s.Browser()
-	// ask answers the status and the account the answer names, for a page
-	// loaded for page.
-	ask := func(method, path, page string) (int, string) {
+	// check asks method of path, and what the answer's account and the number
+	// of questions are.
+	check := func(what, method, path string, status int, account string, askedTimes int) {
+		t.Helper()
 		req, err := http.NewRequest(method, Origin+path, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
 		req.Header.Set("X-Requested-With", "AgentRQ")
-		if page != "" {
-			req.Header.Set("X-AgentRQ-Page-Account", page)
-		}
 		res, err := b.Do(req)
 		var out struct {
 			AccountID string `json:"accountId"`
 		}
 		_ = json.Unmarshal([]byte(body(t, res, err)), &out)
-		return res.StatusCode, out.AccountID
-	}
-	check := func(what, method, path, page string, status int, account string, askedTimes int) {
-		t.Helper()
-		got, on := ask(method, path, page)
 		mu.Lock()
 		defer mu.Unlock()
-		if got != status || on != account || asked != askedTimes {
-			t.Errorf("%s: %d on %q, asked %d times; want %d on %q, %d", what, got, on, asked, status, account, askedTimes)
+		if res.StatusCode != status || out.AccountID != account || asked != askedTimes {
+			t.Errorf("%s: %d on %q, asked %d times; want %d on %q, %d", what, res.StatusCode, out.AccountID, asked, status, account, askedTimes)
 		}
 		asked = 0
 	}
@@ -1199,33 +1192,21 @@ func TestAnAddOnSaysWhereAPersonStarts(t *testing.T) {
 
 	starts(bob, nil)
 	signIn()
-	check("signed in where it says", "GET", "/api/v1/auth/user", "", 200, other, 1)
+	check("signed in where it says", "GET", "/api/v1/auth/user", 200, other, 1)
 	starts(0, errors.New("down"))
-	check("renewed where it is kept", "POST", "/api/v1/auth/refresh", "", 200, other, 0)
+	check("renewed where it is kept", "POST", "/api/v1/auth/refresh", 200, other, 0)
+	signIn()
+	check("signed in again where it is kept", "GET", "/api/v1/auth/user", 200, other, 0)
 
-	// A browser that keeps nothing, with a session from before.
+	// Another browser, and no answer: no session at all.
 	b = s.Browser()
+	starts(0, errors.New("down"))
+	signIn()
+	check("no answer", "GET", "/api/v1/auth/user", 401, "", 1)
+	starts(alice, nil)
+	signIn()
+	check("their own", "GET", "/api/v1/auth/user", 200, "", 1)
 	starts(bob, nil)
 	signIn()
-	kept := b.Jar
-	u, err := url.Parse(Origin + "/api/v1/auth/refresh")
-	if err != nil {
-		t.Fatal(err)
-	}
-	forget := func() {
-		for _, c := range kept.Cookies(u) {
-			if c.Name == "dev" {
-				kept.SetCookies(u, []*http.Cookie{{Name: "dev", Path: "/api/v1/auth", MaxAge: -1}})
-			}
-		}
-	}
-	forget()
-	starts(0, errors.New("down"))
-	check("no answer", "POST", "/api/v1/auth/refresh", "", 503, "", 1)
-	starts(0, nil)
-	check("no account", "POST", "/api/v1/auth/refresh", "", 503, "", 1)
-	starts(alice, nil)
-	check("their own", "POST", "/api/v1/auth/refresh", "", 200, "", 1)
-	starts(bob, nil)
-	check("their own is kept", "POST", "/api/v1/auth/refresh", "", 200, "", 0)
+	check("their own is kept", "GET", "/api/v1/auth/user", 200, "", 0)
 }

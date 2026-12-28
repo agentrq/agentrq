@@ -181,12 +181,15 @@ func (h *handler) takenUp(ctx context.Context, c fiber.Ctx, who auth.Identity) (
 		if !errors.Is(err, entity.ErrNotFound) && !errors.Is(err, auth.ErrAccountNotAllowed) {
 			return takenAs(person, account, err)
 		}
-	} else if !h.asksWhereToStart(person) {
+	} else if h.startsIn == nil {
 		return person, nil
 	}
 	// A choice that no longer holds goes: kept, the first renewal would ask for
 	// it again and be refused.
-	account, err := h.startingAccount(ctx, person)
+	account, err := person, error(nil)
+	if h.startsIn != nil {
+		account, err = h.startsIn(ctx, person)
+	}
 	if err == nil {
 		err = h.mayWorkOn(ctx, who, account)
 	}
