@@ -12,12 +12,12 @@
          'relative flex flex-col md:flex-row h-[100dvh] bg-white md:bg-zinc-100 dark:bg-zinc-950 font-inter overflow-hidden',
          isMacDesktop ? 'pt-10' : ''
        ]"
-       :style="nameAbovePage ? { '--page-top': '2.25rem' } : null">
+       :style="pageLowered ? { '--page-top': '2.25rem' } : null">
 
     <!-- The account worked on, above the page, for who has more than one. -->
-    <OrganizationName v-if="nameAbovePage" :name="organizationName" :accounts="accounts" :current="currentAccount"
+    <OrganizationName v-if="pageLowered && organizationName" :name="organizationName" :accounts="accounts" :current="currentAccount"
                       :disabled="switchingAccount" :failed="listFailed"
-                      class="hidden md:block absolute top-1 z-[120] transition-[left] duration-300"
+                      class="hidden md:block absolute top-1 transition-[left] duration-300"
                       :style="{ left: isCollapsed ? '73px' : '265px' }"
                       @open="readAccountList(user)" @choose="chooseAccount" />
 
@@ -926,9 +926,10 @@ const userMenuRef = ref(null)
 const { accounts, failed: accountsFailed, known: accountsKnown, read: readAccounts } = useAccountList()
 const currentAccount = computed(() => user.value?.accountId || user.value?.id || '')
 // Named on screen only for who can work on more than one.
-const organizationName = useOrganizationName(accounts, accountsKnown, currentAccount)
-// On the macOS desktop the title bar names it instead.
-const nameAbovePage = computed(() => !!organizationName.value && !isLoginPage.value && !isMacDesktop.value)
+const { name: organizationName, room: organizationRoom } = useOrganizationName(accounts, accountsKnown, currentAccount)
+// Room for it above the page, from before it is read, so nothing moves. On the
+// macOS desktop the title bar names it instead.
+const pageLowered = computed(() => organizationRoom.value && !isLoginPage.value && !isMacDesktop.value)
 // A tab left on another account is refused the read, so there is none to retry.
 const listFailed = computed(() => accountsFailed.value && !accountRefusal.value)
 // With no other to go to there is nothing to choose.

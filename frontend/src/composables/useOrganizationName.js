@@ -4,9 +4,9 @@
 
 /**
  * The name of the account being worked on, for somebody who can work on more
- * than one; '' for everybody else. Kept in this browser, so it is there when a
- * page is loaded and nothing moves once the accounts are read again. Said once
- * after a switch, which is also how joining one ends.
+ * than one; '' for everybody else. Kept in this browser, so that a page being
+ * loaded keeps room for it and nothing moves once it is read. Said once after
+ * a switch, which is also how joining one ends.
  */
 import { computed, watch } from 'vue'
 import { ARRIVED_KEY, ORGANIZATION_KEY } from '../utils/organizationKeys'
@@ -25,6 +25,7 @@ function attempt(run) {
  * @param {import('vue').Ref<Array<{id: string, name: string, to?: string}>>} accounts
  * @param {import('vue').Ref<boolean>} known  whether `accounts` has been read
  * @param {import('vue').Ref<string>} current  the id of the one worked on, '' until known
+ * @returns `name` to show, and `room`: whether there is, or is about to be, one
  */
 export function useOrganizationName(accounts, known, current) {
   const { addToast } = useToasts()
@@ -33,12 +34,15 @@ export function useOrganizationName(accounts, known, current) {
     const mine = accounts.value.filter((a) => !a.to)
     return mine.length > 1 ? mine.find((a) => a.id === current.value)?.name ?? '' : ''
   })
+  const kept = () => attempt(() => JSON.parse(globalThis.localStorage.getItem(ORGANIZATION_KEY)))
+  const listed = () => known.value && !!current.value
   const name = computed(() => {
-    if (!current.value) return ''
-    if (known.value) return read.value
-    const kept = attempt(() => JSON.parse(globalThis.localStorage.getItem(ORGANIZATION_KEY)))
-    return kept?.account === current.value ? kept.name : ''
+    if (listed()) return read.value
+    const last = kept()
+    return current.value && last?.account === current.value ? last.name : ''
   })
+  // Kept for any account: somebody who was shown one is on one of several.
+  const room = computed(() => (listed() ? !!read.value : !!kept()))
 
   watch([known, current, read], () => {
     if (!known.value || !current.value) return
@@ -52,5 +56,5 @@ export function useOrganizationName(accounts, known, current) {
     if (read.value) addToast(`You are now in ${read.value}.`)
   }, { immediate: true })
 
-  return name
+  return { name, room }
 }

@@ -31,8 +31,8 @@ let scope
 function named({ accounts = [own, other], known = true, current = 'a2' } = {}) {
   const list = ref(accounts), read = ref(known), at = ref(current)
   scope = effectScope()
-  const name = scope.run(() => useOrganizationName(list, read, at))
-  return { name, list, read, at }
+  const { name, room } = scope.run(() => useOrganizationName(list, read, at))
+  return { name, room, list, read, at }
 }
 
 beforeEach(() => {
@@ -76,6 +76,23 @@ describe('useOrganizationName', () => {
     await nextTick()
     expect(next.name.value).toBe('')
     expect(localStorage.getItem(ORGANIZATION_KEY)).toBeNull()
+  })
+
+  it('keeps room for the name while the page loads, so nothing moves', async () => {
+    expect(named({ accounts: [], known: false, current: '' }).room.value).toBe(false)
+    scope.stop()
+    named()
+    scope.stop()
+    // Before the person is read, and after a switch before the list is: no
+    // name yet, and the room for one all the same.
+    const next = named({ accounts: [], known: false, current: '' })
+    expect([next.name.value, next.room.value]).toEqual(['', true])
+    next.at.value = 'u1'
+    expect([next.name.value, next.room.value]).toEqual(['', true])
+    next.list.value = [own]
+    next.read.value = true
+    await nextTick()
+    expect(next.room.value).toBe(false)
   })
 
   it('says once where a switch arrived, when the list is read', async () => {
@@ -158,6 +175,29 @@ describe('the name on screen', () => {
     await press(button())
     expect(menu()).toBeNull()
     expect(events.open).toHaveBeenCalledTimes(1)
+  })
+
+  // Everything that covers the window stands at 50 or more: the closed name
+  // is under all of it, and over the page's edge. Its open list is also over
+  // the notice at the top of a page, at 60.
+  it('stays under what covers the window, and over the page while open', async () => {
+    mount()
+    const root = button().parentElement
+    expect([...root.classList]).toContain('z-10')
+    await press(button())
+    expect([...root.classList]).toContain('z-[70]')
+    expect([...root.classList]).not.toContain('z-10')
+  })
+
+  it('says it is loading where the accounts are not read yet', async () => {
+    mount({ accounts: [] })
+    await press(button())
+    expect(menu().querySelector('[data-test=organization-loading]').textContent.trim()).toBe('Loading…')
+    app.unmount()
+    el.remove()
+    mount({ accounts: [], failed: true })
+    await press(button())
+    expect(menu().querySelector('[data-test=organization-loading]')).toBeNull()
   })
 
   it('closes on a choice, on Escape and on a click elsewhere', async () => {

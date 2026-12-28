@@ -295,6 +295,15 @@ describe('the name of the account worked on', () => {
     expect(el.querySelector('#app').style.getPropertyValue('--page-top')).toBe('2.25rem')
   })
 
+  it('has its room before the accounts are read, so the page does not move', async () => {
+    localStorage.setItem('agentrq:organizationName', JSON.stringify({ account: 'u2', name: 'Grace Hopper' }))
+    vi.spyOn(boards, 'accounts').mockReturnValue(new Promise(() => {}))
+    mount()
+    expect(el.querySelector('#app').style.getPropertyValue('--page-top')).toBe('2.25rem')
+    await vi.waitFor(() => expect(above()).toBeTruthy())
+    expect(above().title).toBe('Grace Hopper')
+  })
+
   it('switches from there', async () => {
     mount()
     await vi.waitFor(() => expect(above()).toBeTruthy())
