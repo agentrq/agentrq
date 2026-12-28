@@ -9,8 +9,9 @@
  * Why a workspace's agent is offline, where it is because a machine waits to
  * be confirmed: a phone has no start panel on screen to say it.
  */
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import * as api from '../api'
+import { useEventBus } from '../useEventBus'
 import ComposerNotice from './ComposerNotice.vue'
 import { heldMachine, launchableMachines } from '../composables/useWorkspaceAgentLaunch'
 import { isSessionLive } from '../composables/useMachineFormat'
@@ -30,8 +31,10 @@ const offline = computed(() =>
 
 // The machine its agent is on, or any when there is none to start it on.
 async function look(id) {
-  held.value = null
-  if (!id) return
+  if (!id) {
+    held.value = null
+    return
+  }
   try {
     const [{ machines = [] }, { sessions = [] }] = await Promise.all([api.fetchMachines(), api.fetchWorkspaceSessions(id)])
     if (id !== offline.value) return
@@ -43,7 +46,25 @@ async function look(id) {
     // What it says without knowing is still true.
   }
 }
-watch(offline, look, { immediate: true })
+watch(
+  offline,
+  (id) => {
+    held.value = null
+    look(id)
+  },
+  { immediate: true }
+)
+
+// A held machine says nothing of itself to a page, so any word of this one is
+// that something changed: it was confirmed, say from another device.
+const { connect, disconnect, onEvent } = useEventBus(undefined, { buffer: false })
+onMounted(() => {
+  onEvent((event) => {
+    if (event?.type === 'machine.updated' && event.payload?.id === held.value?.id) look(offline.value)
+  })
+  connect()
+})
+onUnmounted(disconnect)
 </script>
 
 <template>

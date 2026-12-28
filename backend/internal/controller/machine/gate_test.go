@@ -50,13 +50,16 @@ func TestNothingNewIsSentToAHeldMachine(t *testing.T) {
 	if _, err := reg.Get(7); !errors.Is(err, ErrNotConnected) {
 		t.Error("the other senders were not told")
 	}
-	// What ends something still goes.
-	if err := reg.sendEnding(7, frame); err != nil || raw.count() != 2 {
+	// What ends something still goes, also over a connection taken earlier.
+	if err := reg.sendEnding(7, killFrame(1)); err != nil || raw.count() != 2 {
 		t.Errorf("an end: %v, %d", err, raw.count())
+	}
+	if !StopSession(7, 1, conn.Send) || raw.count() != 3 {
+		t.Errorf("a stop: %d", raw.count())
 	}
 
 	heldIs(false, nil)
-	if err := conn.Send(frame); err != nil || raw.count() != 3 {
+	if err := conn.Send(frame); err != nil || raw.count() != 4 {
 		t.Errorf("let in again: %v, %d", err, raw.count())
 	}
 	// Told here: no waiting for the answer to grow old.
@@ -70,10 +73,18 @@ func TestNothingNewIsSentToAHeldMachine(t *testing.T) {
 	if err := conn.Send(frame); !errors.Is(err, ErrNotConnected) {
 		t.Errorf("a token renewed since: %v", err)
 	}
+	// Not knowing is not sending: typing is dropped, anything else refused.
 	down := errors.New("down")
 	heldIs(false, down)
-	if err := conn.Send(frame); !errors.Is(err, down) || raw.count() != 3 {
-		t.Errorf("not knowing: %v, %d", err, raw.count())
+	if err := conn.Send(frame); err != nil || raw.count() != 4 {
+		t.Errorf("typing while not knowing: %v, %d", err, raw.count())
+	}
+	other, err := wire.ControlFrame(wire.Control{Op: wire.OpStartSession})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.Send(other); !errors.Is(err, down) || raw.count() != 4 {
+		t.Errorf("a start while not knowing: %v, %d", err, raw.count())
 	}
 }
 
@@ -93,5 +104,23 @@ func TestAGatedConnectionIsPinged(t *testing.T) {
 	reg.Recheck(7)
 	if raw.n != 1 {
 		t.Errorf("pinged %d times", raw.n)
+	}
+}
+
+// An attach that could not be sent leaves no viewer behind: the next one asks
+// again.
+func TestAnAttachNotSentLeavesNoViewer(t *testing.T) {
+	reg := NewRegistry("a")
+	raw := &fakeConn{sendErr: errors.New("gone")}
+	if _, err := NewSession(context.Background(), reg, &fakeAuth{}, Identity{MachineID: 7}, raw); err != nil {
+		t.Fatal(err)
+	}
+	relay := NewRelay(reg)
+	if err := relay.Attach(1, 7, &fakeViewer{}); err == nil {
+		t.Fatal("attached")
+	}
+	raw.sendErr = nil
+	if err := relay.Attach(1, 7, &fakeViewer{}); err != nil || raw.count() != 1 {
+		t.Errorf("the next one: %v, sent %d", err, raw.count())
 	}
 }

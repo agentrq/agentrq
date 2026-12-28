@@ -27,15 +27,30 @@ type gated struct {
 	session *Session
 }
 
+// Send checks everything but what ends something, an agent or a terminal's
+// stream, which a held machine is sent too: nothing else would end it.
 func (g *gated) Send(f wire.Frame) error {
+	if ending(f) {
+		return g.Conn.Send(f)
+	}
 	if err := g.session.maySend(); err != nil {
+		// What is typed while it cannot be told is dropped, and the terminal
+		// stays open.
+		if !errors.Is(err, ErrNotConnected) && (f.Type == wire.TypeInput || f.Type == wire.TypeResize) {
+			return nil
+		}
 		return err
 	}
 	return g.Conn.Send(f)
 }
 
-// sendEnding is Send for what ends something, which a held machine is sent too.
-func (g *gated) sendEnding(f wire.Frame) error { return g.Conn.Send(f) }
+func ending(f wire.Frame) bool {
+	if f.Type != wire.TypeControl {
+		return false
+	}
+	c, err := wire.ParseControl(f)
+	return err == nil && (c.Op == wire.OpKillSession || c.Op == wire.OpDetach)
+}
 
 // Ping is the connection's, where it has one.
 func (g *gated) Ping() {

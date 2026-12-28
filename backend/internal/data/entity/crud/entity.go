@@ -2911,7 +2911,6 @@ type (
 )
 
 type (
-	// MachineCredentialRequest names a connected machine, from its socket.
 	// MachineTokenNotKeptRequest is a machine saying it could not store the
 	// token it was sent.
 	MachineTokenNotKeptRequest struct {
@@ -2919,6 +2918,7 @@ type (
 		TokenHash         string
 	}
 
+	// MachineCredentialRequest names a connected machine, from its socket.
 	MachineCredentialRequest struct {
 		MachineID int64
 		UserID    int64

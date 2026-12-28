@@ -12,6 +12,10 @@ vi.mock('../src/api', () => ({
   fetchWorkspaceSessions: (id) => fetchWorkspaceSessions(id),
 }))
 let account = ''
+let heard
+vi.mock('../src/useEventBus', () => ({
+  useEventBus: () => ({ connect() {}, disconnect() {}, onEvent: (fn) => (heard = fn) }),
+}))
 vi.mock('../src/utils/pageAccount', () => ({ pageAccount: () => account }))
 
 const { default: AgentOfflineNotice } = await import('../src/components/AgentOfflineNotice.vue')
@@ -91,5 +95,16 @@ describe('AgentOfflineNotice', () => {
     await settle()
     expect(said()).toBe('')
     expect(fetchMachines).toHaveBeenCalledTimes(1)
+  })
+
+  it('reads again at a word of the machine it names', async () => {
+    await mount({ workspace: { id: 'w1' }, onlyHeld: true })
+    heard({ type: 'machine.updated', payload: { id: 'other' } })
+    heard({ type: 'session.updated', payload: { id: 'm1' } })
+    expect(fetchMachines).toHaveBeenCalledTimes(1)
+    fetchMachines.mockResolvedValue({ machines: [{ ...held, needsConfirmation: false }] })
+    heard({ type: 'machine.updated', payload: { id: 'm1' } })
+    await settle()
+    expect(said()).toBe('')
   })
 })

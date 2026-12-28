@@ -53,6 +53,8 @@ type recordedState struct {
 	limitsAsked []entity.MachineSessionLimitRequest
 	notKept     []entity.MachineTokenNotKeptRequest
 	notKeptErr  error
+	// notKeptNothing is a report that matches no token waiting.
+	notKeptNothing bool
 }
 
 func (r *recordedState) MachineCredential(_ context.Context, req entity.MachineCredentialRequest) (*entity.MachineCredentialResponse, error) {
@@ -64,9 +66,9 @@ func (r *recordedState) MachineCredential(_ context.Context, req entity.MachineC
 	return &rs, r.credentialErr
 }
 
-func (r *recordedState) MachineTokenNotKept(_ context.Context, req entity.MachineTokenNotKeptRequest) error {
+func (r *recordedState) MachineTokenNotKept(_ context.Context, req entity.MachineTokenNotKeptRequest) (bool, error) {
 	r.notKept = append(r.notKept, req)
-	return r.notKeptErr
+	return !r.notKeptNothing, r.notKeptErr
 }
 
 func (r *recordedState) MachineSessionLimit(_ context.Context, req entity.MachineSessionLimitRequest) (*entity.MachineSessionLimitResponse, error) {
@@ -1396,7 +1398,15 @@ func TestATokenNotKeptIsTakenBack(t *testing.T) {
 	if len(said) != 1 || said[0]["tokenNotKept"] != true {
 		t.Errorf("announced %v", said)
 	}
-	// Unannounced where nobody listens.
+	// Nothing taken back: forgotten, and no page is told.
+	rec.notKeptNothing = true
 	s.MarkTokenSent("again")
+	tokenNotKept(t.Context(), rec, s, notify)
+	if len(said) != 1 || s.TokenSent() {
+		t.Errorf("announced %v", said)
+	}
+	// Unannounced where nobody listens.
+	rec.notKeptNothing = false
+	s.MarkTokenSent("third")
 	tokenNotKept(t.Context(), rec, s, nil)
 }

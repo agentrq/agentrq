@@ -221,9 +221,6 @@ func (r *Registry) sendEnding(machineID int64, f wire.Frame) error {
 	if !ok {
 		return ErrNotConnected
 	}
-	if g, ok := c.(interface{ sendEnding(wire.Frame) error }); ok {
-		return g.sendEnding(f)
-	}
 	return c.Send(f)
 }
 

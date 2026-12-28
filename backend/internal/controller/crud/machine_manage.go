@@ -42,7 +42,7 @@ type MachineManageController interface {
 	// MachineCredential is whether a connected machine is held, and the new
 	// token to send it; the daemon socket calls it.
 	MachineCredential(ctx context.Context, req entity.MachineCredentialRequest) (*entity.MachineCredentialResponse, error)
-	MachineTokenNotKept(ctx context.Context, req entity.MachineTokenNotKeptRequest) error
+	MachineTokenNotKept(ctx context.Context, req entity.MachineTokenNotKeptRequest) (bool, error)
 	ConfirmMachine(ctx context.Context, req entity.ConfirmMachineRequest) error
 	// MachineSessionLimit is the limit to send a machine's daemon, and the
 	// one that applies there; the daemon socket calls it.

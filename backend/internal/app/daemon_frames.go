@@ -36,7 +36,7 @@ type daemonRecorder interface {
 	RecordSessionAsking(ctx context.Context, req entity.RecordSessionAskingRequest) (*entity.RecordSessionAskingResponse, error)
 	MachineSessionLimit(ctx context.Context, req entity.MachineSessionLimitRequest) (*entity.MachineSessionLimitResponse, error)
 	MachineCredential(ctx context.Context, req entity.MachineCredentialRequest) (*entity.MachineCredentialResponse, error)
-	MachineTokenNotKept(ctx context.Context, req entity.MachineTokenNotKeptRequest) error
+	MachineTokenNotKept(ctx context.Context, req entity.MachineTokenNotKeptRequest) (bool, error)
 }
 
 // notifier tells the browser something changed, so a page showing machines
@@ -315,15 +315,17 @@ func tokenNotKept(ctx context.Context, rec daemonRecorder, s *machine.Session, n
 	if hash == "" {
 		return
 	}
-	if err := rec.MachineTokenNotKept(ctx, entity.MachineTokenNotKeptRequest{
+	given, err := rec.MachineTokenNotKept(ctx, entity.MachineTokenNotKeptRequest{
 		MachineID: s.Identity.MachineID, UserID: s.Identity.UserID, TokenHash: hash,
-	}); err != nil {
+	})
+	if err != nil {
 		zlog.Warn().Err(err).Int64("machine_id", s.Identity.MachineID).Msg("[machine] could not take back the token it did not keep")
 		return
 	}
 	s.ForgetTokenSent()
 	checkMachine(ctx, rec, s)
-	if notify != nil {
+	// Nothing taken back: a newer decision stands, and no page is told.
+	if given && notify != nil {
 		notify(monoflake.ID(s.Identity.UserID).String(), eventbus.Event{
 			Type: "machine.updated",
 			Payload: map[string]any{

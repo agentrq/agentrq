@@ -116,7 +116,13 @@ func (r *Relay) Attach(sessionID uint64, machineID int64, v Viewer) error {
 	if !first {
 		return nil
 	}
-	return r.control(machineID, wire.OpAttach, wire.KillSession{SessionID: sessionID})
+	if err := r.control(machineID, wire.OpAttach, wire.KillSession{SessionID: sessionID}); err != nil {
+		// Or the next viewer would not be the first, and nothing would ever
+		// ask the daemon for the terminal.
+		r.Detach(sessionID, v)
+		return err
+	}
+	return nil
 }
 
 // Detach removes a viewer, and tells the daemon when the last one leaves.

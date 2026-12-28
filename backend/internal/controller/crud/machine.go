@@ -212,15 +212,16 @@ func (c *controller) MachineCredential(ctx context.Context, req entity.MachineCr
 }
 
 // MachineTokenNotKept takes back a token the machine could not store: it keeps
-// the one it has and waits to be confirmed again, which makes another.
-func (c *controller) MachineTokenNotKept(ctx context.Context, req entity.MachineTokenNotKeptRequest) error {
+// the one it has and waits to be confirmed again, which makes another. It says
+// whether one was taken back.
+func (c *controller) MachineTokenNotKept(ctx context.Context, req entity.MachineTokenNotKeptRequest) (bool, error) {
 	given, err := c.repository.MachineTokenNotKept(ctx, req.MachineID, req.UserID, req.TokenHash)
 	if err != nil || !given {
-		return err
+		return false, err
 	}
 	auditedFor(ctx, audit.MachineCredentialRevoke, req.UserID).
 		Str("machine_id", monoflake.ID(req.MachineID).String()).Msg("machine could not store its new credential")
-	return nil
+	return true, nil
 }
 
 // ConfirmMachine lets a held machine in again: the account's person says the
