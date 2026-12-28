@@ -543,9 +543,9 @@ func TestNothingIsSentToASilentMachineAfterSomebodyLeaves(t *testing.T) {
 	}
 }
 
-// daemon is an agentrqd's socket from an address: it says what it can do, and
+// dialDaemon is an agentrqd's socket from an address: it says what it can do, and
 // keeps the token it is sent.
-func daemon(t *testing.T, url, from, token string) (say func(wire.Op), sent func() string, code int) {
+func dialDaemon(t *testing.T, url, from, token string) (say func(wire.Op), sent func() string, code int) {
 	t.Helper()
 	dialer := websocket.Dialer{NetDial: (&net.Dialer{LocalAddr: &net.TCPAddr{IP: net.ParseIP(from)}}).Dial}
 	ws, res, err := dialer.Dial("ws"+strings.TrimPrefix(url, "http")+"/api/v1/daemon/connect", http.Header{"Authorization": {"Bearer " + token}})
@@ -619,7 +619,7 @@ func TestAConfirmationBringsOneToken(t *testing.T) {
 	s.must(s.db.Create(&model.Machine{ID: machineID, UserID: alice, Name: "box", TokenHash: machine.HashSecret("old"), Enabled: true}).Error)
 	srv := httptest.NewServer(s)
 	t.Cleanup(srv.Close)
-	say, sent, _ := daemon(t, srv.URL, "127.0.0.1", "old")
+	say, sent, _ := dialDaemon(t, srv.URL, "127.0.0.1", "old")
 	s.must(m.host.MemberRemoved(t.Context(), alice, machineID))
 	say(wire.OpHeartbeat)
 	if sent() != "" {
@@ -633,14 +633,14 @@ func TestAConfirmationBringsOneToken(t *testing.T) {
 	if token == "" {
 		t.Fatal("no token after the yes")
 	}
-	_, second, _ := daemon(t, srv.URL, "127.0.0.1", "old")
+	_, second, _ := dialDaemon(t, srv.URL, "127.0.0.1", "old")
 	if got := second(); got != "" {
 		t.Error("a second connection was sent a token")
 	}
 	if _, page := s.Call(alice, "GET", "/machines/"+b62(machineID), ""); !strings.Contains(page, `"needsConfirmation":true`) {
 		t.Error("the machine does not wait again:", page)
 	}
-	if _, _, code := daemon(t, srv.URL, "127.0.0.1", token); code != http.StatusSwitchingProtocols {
+	if _, _, code := dialDaemon(t, srv.URL, "127.0.0.1", token); code != http.StatusSwitchingProtocols {
 		t.Error("the machine that was sent a token is answered", code)
 	}
 }
