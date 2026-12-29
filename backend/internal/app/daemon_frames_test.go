@@ -861,7 +861,7 @@ func TestTheForksFolderIsRecordedWhenItsSessionRuns(t *testing.T) {
 		t.Fatalf("recorded %d folders, want the running one only: %+v", len(rec.forkDirs), rec.forkDirs)
 	}
 	want := entity.RecordForkDirectoryRequest{
-		UserID: monoflake.ID(42).String(), SessionID: monoflake.ID(9).String(), Dir: "/home/u/.agentrq/forks/abc",
+		UserID: monoflake.ID(42).String(), MachineID: 11, SessionID: monoflake.ID(9).String(), Dir: "/home/u/.agentrq/forks/abc",
 	}
 	if rec.forkDirs[0] != want {
 		t.Errorf("recorded %+v, want %+v", rec.forkDirs[0], want)
@@ -873,6 +873,26 @@ func TestTheForksFolderIsRecordedWhenItsSessionRuns(t *testing.T) {
 		SessionID: 9, State: machine.SessionRunning, Dir: "/x",
 	})); err != nil {
 		t.Errorf("a folder that could not be recorded ended the connection: %v", err)
+	}
+}
+
+// What a machine says of a session another runs reaches no page and no folder.
+func TestAnotherMachinesSessionReportIsNotUsed(t *testing.T) {
+	rec := &recordedState{err: entity.ErrOtherMachine}
+	var events []eventbus.Event
+	notify := func(_ string, e eventbus.Event) { events = append(events, e) }
+	handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), rec, notify, nil, nil)
+	session := &machine.Session{Identity: machine.Identity{MachineID: 12, UserID: 42}}
+	for _, st := range []wire.SessionState{
+		{SessionID: 9, State: machine.SessionRunning, Dir: "/elsewhere"},
+		{SessionID: 9, State: machine.SessionFailed, Error: "not this machine's to say"},
+	} {
+		if err := handle(t.Context(), session, controlFrame(t, st)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(rec.reqs) != 2 || len(rec.forkDirs) != 0 || len(events) != 0 {
+		t.Errorf("states %d, folders %+v, events %+v", len(rec.reqs), rec.forkDirs, events)
 	}
 }
 

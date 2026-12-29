@@ -241,11 +241,20 @@ func daemonFrames(relay *machine.Relay, rec daemonRecorder, notify notifier, aga
 		if req.EndedAt != nil {
 			texts.Answered(s.Identity.MachineID, int64(st.SessionID))
 		}
-		ended := again.RecordState(ctx, s.Identity, int64(st.SessionID), req, rec.UpdateSessionState)
+		var elsewhere bool
+		ended := again.RecordState(ctx, s.Identity, int64(st.SessionID), req, func(ctx context.Context, req entity.UpdateSessionStateRequest) error {
+			err := rec.UpdateSessionState(ctx, req)
+			elsewhere = errors.Is(err, entity.ErrOtherMachine)
+			return err
+		})
+		// Another machine's session: nothing of the report is used.
+		if elsewhere {
+			return nil
+		}
 		// The folder a daemon made for a fork is the fork's from now on.
 		if st.State == machine.SessionRunning && st.Dir != "" {
 			if err := rec.RecordForkDirectory(ctx, entity.RecordForkDirectoryRequest{
-				UserID: req.UserID, SessionID: req.SessionID, Dir: st.Dir,
+				UserID: req.UserID, MachineID: s.Identity.MachineID, SessionID: req.SessionID, Dir: st.Dir,
 			}); err != nil {
 				zlog.Warn().Err(err).Int64("machine_id", s.Identity.MachineID).Msg("[machine] could not record the fork's folder")
 			}

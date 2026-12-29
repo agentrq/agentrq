@@ -343,9 +343,11 @@ type (
 	}
 
 	// RecordForkDirectoryRequest is a daemon reporting the folder it made
-	// for a fork's session. The user comes from the machine's socket.
+	// for a fork's session. The user and the machine come from the machine's
+	// socket.
 	RecordForkDirectoryRequest struct {
 		UserID    string
+		MachineID int64
 		SessionID string
 		Dir       string
 	}

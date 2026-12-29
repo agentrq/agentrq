@@ -49,8 +49,10 @@ const RateLimit = 2 << 20 // 2 MiB/s
 const RateWindow = time.Second
 
 // A daemon normally batches output every 25 ms per terminal. Count even
-// empty and unwatched frames against a single budget on the connection.
-const daemonFrameLimit = 4096
+// empty and unwatched frames against a single budget on the connection, wide
+// enough for what queued up while the server was slow to read: a frame dropped
+// here is not repainted.
+const daemonFrameLimit = 1 << 15
 
 // Relay carries frames between the viewers of a session and its daemon.
 //

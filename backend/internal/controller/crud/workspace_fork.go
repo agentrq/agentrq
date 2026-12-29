@@ -317,6 +317,10 @@ func (c *controller) RecordForkDirectory(ctx context.Context, req entity.RecordF
 	if err != nil {
 		return err
 	}
+	// The folder is used on the session's machine: only that one may say it.
+	if session.MachineID != req.MachineID {
+		return entity.ErrOtherMachine
+	}
 	// A sign-in runs in the parent's folder with no fork made: the folder it
 	// reports is no fork's.
 	if session.Kind == model.SessionKindACPLogin {

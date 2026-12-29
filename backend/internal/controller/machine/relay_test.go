@@ -303,6 +303,26 @@ func TestRelayRatesFollowViewers(t *testing.T) {
 	}
 }
 
+// Twenty busy terminals held up for ten seconds arrive all at once.
+func TestABacklogOfOutputIsNotDropped(t *testing.T) {
+	sender := &Session{Identity: Identity{MachineID: 11}}
+	r, _, _ := relayWithMachine(t)
+	const terminals, frames = 20, 10 * 40
+	v := &fakeViewer{}
+	for id := range uint64(terminals) {
+		if err := r.Attach(id+1, 11, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := len(v.frames())
+	for i := range terminals * frames {
+		r.FromDaemon(sender, outFrame(t, uint64(i%terminals+1), []byte("x")))
+	}
+	if got := len(v.frames()) - before; got != terminals*frames {
+		t.Fatalf("delivered %d of %d queued frames", got, terminals*frames)
+	}
+}
+
 func TestRelayFrameLimitIsPerConnection(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		r, _, _ := relayWithMachine(t)

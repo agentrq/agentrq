@@ -27,6 +27,9 @@ pseudo-terminals, and streams them to the browser.
   reason written into the exemption in `frontend/test/webmcpTools.test.js`:
   raw keystroke access to a remote shell is a materially different grant from
   "anything the interface can do".
+- **A machine speaks only of its own sessions.** Check the row's machine, not
+  just its account, before a daemon's frame or report is relayed, stored or
+  announced; otherwise one machine writes into another's terminal page.
 - **The attach is audited; the keystrokes are not.** A test types a password
   into a terminal and asserts it appears nowhere in the log.
 - **The session caps count what is running, not what is remembered.** A
