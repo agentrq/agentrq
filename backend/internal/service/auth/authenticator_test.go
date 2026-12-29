@@ -14,6 +14,7 @@ import (
 	"go/token"
 	"io/fs"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -211,6 +212,50 @@ func TestWatch(t *testing.T) {
 	}
 	if after.Load() != n {
 		t.Error("still watching a connection that ended")
+	}
+}
+
+// The organization a recheck answers is the selected account's, asked for only
+// once the person may work there.
+func TestIdentifyAnswersTheSelectedAccountsOrganization(t *testing.T) {
+	const person, second = "0000000000A", "0000000000C"
+	tokens := newAuthenticatorTokens()
+	may, fails := true, error(nil)
+	var asked []string
+	a := NewAddOnAuthenticator(tokens, 0, func(_ context.Context, token string) (Identity, error) {
+		claims, err := tokens.ValidateSessionToken(token)
+		if err != nil {
+			return Identity{}, err
+		}
+		asked = append(asked, claims.Account)
+		if claims.Account == second {
+			return Identity{PersonID: person, OrganizationID: 2, OrganizationName: "Second"}, fails
+		}
+		return Identity{PersonID: person, OrganizationID: 1, OrganizationName: "First"}, nil
+	}, func(context.Context, string, string) (bool, error) { return may, nil })
+	who := Identity{PersonID: person, Account: second, Email: "a@b.com"}
+
+	got, err := a.Identify(t.Context(), who)
+	if err != nil || got.Account != second || got.OrganizationID != 2 || got.OrganizationName != "Second" {
+		t.Errorf("a second account: %+v, %v", got, err)
+	}
+	if got, err := a.Identify(t.Context(), Identity{PersonID: person}); err != nil || got.OrganizationID != 1 {
+		t.Errorf("their own: %+v, %v", got, err)
+	}
+
+	asked = nil
+	if err := a.Recheck(t.Context(), who); err != nil || !slices.Equal(asked, []string{""}) {
+		t.Errorf("a recheck asked about %q, %v", asked, err)
+	}
+
+	fails = errors.New("no database")
+	if _, err := a.Identify(t.Context(), who); !errors.Is(err, ErrUnavailable) {
+		t.Errorf("no organization to be had: %v", err)
+	}
+
+	may, asked = false, nil
+	if _, err := a.Identify(t.Context(), who); !errors.Is(err, ErrAccountNotAllowed) || !slices.Equal(asked, []string{""}) {
+		t.Errorf("once refused: asked about %q, %v", asked, err)
 	}
 }
 

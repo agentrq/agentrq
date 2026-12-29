@@ -168,8 +168,9 @@ func Serve(w http.ResponseWriter, r *http.Request, tokens auth.TokenService, req
 
 	switch r.Method {
 	case http.MethodGet, http.MethodHead:
-		organization, err := auth.ValidateDisplayName(req.OrganizationName)
-		if err != nil || (organization == "" && req.AccountID != req.PersonID) {
+		// A name that cannot be shown is "", which only another account needs.
+		organization, _ := auth.ValidateDisplayName(req.OrganizationName)
+		if organization == "" && req.AccountID != req.PersonID {
 			http.Error(w, "cannot identify the organization", http.StatusInternalServerError)
 			return
 		}

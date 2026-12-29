@@ -9,6 +9,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/agentrq/agentrq/backend/internal/service/auth"
 )
 
 func TestConsentNamesTheSelectedOrganization(t *testing.T) {
@@ -27,8 +29,14 @@ func TestConsentNamesTheSelectedOrganization(t *testing.T) {
 			}
 		}
 	}
-	for _, name := range []string{"", "North\u202eWest"} {
+	for _, name := range []string{"", "North\u202eWest", strings.Repeat("n", auth.DisplayNameMaxRunes+1)} {
 		req.OrganizationName = name
+		// Their own account needs no name, so one that cannot be shown is left out.
+		req.AccountID = req.PersonID
+		if body := showPage(t, newTokens(), req).Body.String(); strings.Contains(body, "consent-organization") {
+			t.Errorf("%q is shown", name)
+		}
+		req.AccountID = "second"
 		w := httptest.NewRecorder()
 		Serve(w, authorizeGET(), newTokens(), req)
 		if w.Code != http.StatusInternalServerError || strings.Contains(w.Body.String(), "name=\"consent\"") {

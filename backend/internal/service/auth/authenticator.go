@@ -334,11 +334,26 @@ func AskAddOn[T any](ctx context.Context, wait time.Duration, ask func(ctx conte
 // Recheck asks with a token of its own: the add-on knows a person by one, and
 // theirs may have expired.
 func (a addOnAuthenticator) Recheck(ctx context.Context, who Identity) error {
-	_, err := a.Identify(ctx, who)
+	_, err := a.aboutPerson(ctx, who)
 	return err
 }
 
 func (a addOnAuthenticator) Identify(ctx context.Context, who Identity) (Identity, error) {
+	now, err := a.aboutPerson(ctx, who)
+	if err != nil || now.Account == "" {
+		return now, err
+	}
+	// The organization is the account's, so asked again with a token on it: only
+	// now, as the server refuses one on an account that is gone.
+	token, err := a.tokens.CreateToken(now.PersonID, now.Account, now.Email, now.Name, now.Picture)
+	if err != nil {
+		return Identity{}, err
+	}
+	return a.askAbout(ctx, now, token)
+}
+
+// aboutPerson asks whether who may stay, on the account they are on.
+func (a addOnAuthenticator) aboutPerson(ctx context.Context, who Identity) (Identity, error) {
 	if who.IsRoot() {
 		return a.onAccount(ctx, who)
 	}

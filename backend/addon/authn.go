@@ -54,8 +54,10 @@ type Authn struct {
 	// ctx ends. It is asked about open connections too, with a token made for
 	// the question.
 	Authenticate func(ctx context.Context, token string) (Identity, error)
-	// WorksOn says whether personID may work on the account accountID, which
-	// differs from personID. It is asked at every request of a session on another
+	// WorksOn says whether the account accountID, which differs from personID,
+	// is personID's own: answer yes for no other, as whoever works on an
+	// account may do all its person may, including what outlives their access,
+	// such as enrolling a machine. It is asked at every request of a session on another
 	// account, and about its open connections, so it should be quick: an
 	// error is no yes, and is answered with a 503. Nil lets nobody.
 	WorksOn func(ctx context.Context, personID, accountID int64) (bool, error)
@@ -67,7 +69,9 @@ type Authn struct {
 	// sign-in, and so does 0: never their own instead. It is not asked about
 	// root. Nil starts everyone on their own.
 	StartsIn func(ctx context.Context, personID int64) (accountID int64, err error)
-	// Shared includes agent-created automations in the paused work report.
+	// Shared says whether anyone besides the account accountID itself can work
+	// on it. While someone can, the paused work report also lists what agents
+	// made. It is asked when the report is read.
 	Shared func(ctx context.Context, accountID int64) (bool, error)
 	// Admin says whether personID, who works on the account accountID and is
 	// not its own person, may start again what somebody who left had waiting
