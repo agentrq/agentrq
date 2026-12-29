@@ -32,6 +32,9 @@ type (
 		// event. Close ends the highest first, so that what it publishes
 		// still reaches those below it.
 		Tells int
+		// Buffer is how many events wait for a subscriber that may take longer
+		// over one than the service waits to deliver the next.
+		Buffer int
 	}
 
 	// SubscribeResponse is a subscriber's events. Who reads them calls Done

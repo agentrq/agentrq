@@ -14,6 +14,7 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
+	"github.com/agentrq/agentrq/backend/internal/repository/noticerepo"
 	"github.com/agentrq/agentrq/backend/internal/service/memq"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
@@ -100,7 +101,7 @@ func New(p Params) (Controller, error) {
 }
 
 func (c *controller) Start(ctx context.Context) error {
-	res, err := c.pubsub.Subscribe(ctx, pubsub.SubscribeRequest{PubSubID: entity.PubSubTopicCRUD})
+	res, err := c.pubsub.Subscribe(ctx, pubsub.SubscribeRequest{PubSubID: entity.PubSubTopicCRUD, Buffer: noticerepo.Buffer})
 	if err != nil {
 		return fmt.Errorf("failed to subscribe to global topic: %w", err)
 	}
@@ -135,6 +136,7 @@ func (c *controller) Start(ctx context.Context) error {
 
 func (c *controller) processEvent(ctx context.Context, event entity.CRUDEvent) {
 	defer recovery.Log("[notification] handling an event")
+	ctx = noticerepo.Event(ctx)
 	switch event.ResourceType {
 	case entity.ResourceTask:
 		c.handleTaskEvent(ctx, event)

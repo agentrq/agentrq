@@ -179,7 +179,7 @@ func (c *service) Subscribe(ctx context.Context, req SubscribeRequest) (*Subscri
 
 	freshCtx, freshCancel := context.WithCancel(context.Background())
 	subscriber := subscriber{
-		channel: make(chan any),
+		channel: make(chan any, req.Buffer),
 		id:      id,
 		ctx:     freshCtx,
 		cancel:  freshCancel,

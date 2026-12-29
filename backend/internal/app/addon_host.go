@@ -34,6 +34,7 @@ import (
 	modelmapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/accounts"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
+	"github.com/agentrq/agentrq/backend/internal/repository/noticerepo"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/authz"
 	"github.com/agentrq/agentrq/backend/internal/service/egress"
@@ -461,7 +462,7 @@ func (s *addOnServices) readEvent(ctx context.Context, ev entity.CRUDEvent) (e a
 func (s *addOnServices) toAddOnEvent(ctx context.Context, ev entity.CRUDEvent) (addon.Event, error) {
 	wsID := ev.WorkspaceID
 	if wsID == 0 && ev.ResourceType == entity.ResourcePano {
-		id, err := s.repo.PanoDocWorkspace(ctx, ev.UserID, ev.ResourceID)
+		id, err := noticerepo.Read(noticerepo.Event(ctx), func() (int64, error) { return s.repo.PanoDocWorkspace(ctx, ev.UserID, ev.ResourceID) })
 		if err != nil && !errors.Is(err, entity.ErrNotFound) {
 			return addon.Event{}, err
 		}

@@ -24,6 +24,7 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
+	"github.com/agentrq/agentrq/backend/internal/repository/noticerepo"
 	mock_idgen "github.com/agentrq/agentrq/backend/internal/service/mocks/idgen"
 	mock_pubsub "github.com/agentrq/agentrq/backend/internal/service/mocks/pubsub"
 	mock_repo "github.com/agentrq/agentrq/backend/internal/service/mocks/repository"
@@ -2004,7 +2005,7 @@ func TestStartDoesNothingWhenSlackIsDisabled(t *testing.T) {
 
 func TestStartFailsWhenItCannotSubscribe(t *testing.T) {
 	f := newFlowFixture(t)
-	f.pubsub.EXPECT().Subscribe(gomock.Any(), pubsub.SubscribeRequest{PubSubID: entity.PubSubTopicCRUD, Tells: 1}).Return(nil, errors.New("closed"))
+	f.pubsub.EXPECT().Subscribe(gomock.Any(), pubsub.SubscribeRequest{PubSubID: entity.PubSubTopicCRUD, Tells: 1, Buffer: noticerepo.Buffer}).Return(nil, errors.New("closed"))
 	if err := f.controller().Start(context.Background()); err == nil {
 		t.Fatal("expected an error")
 	}
@@ -2253,4 +2254,20 @@ func TestHandleTaskApprovalNamesNoTaskInAChannelNoLongerLinked(t *testing.T) {
 	if want := []string{"C1/5.5 ⚠️ Action failed: " + entity.ErrAnotherTaskOngoing.Error()}; !slices.Equal(f.slack.replies, want) {
 		t.Errorf("replies = %q, want %q", f.slack.replies, want)
 	}
+}
+
+// One lost connection is no reason to leave a message out of its thread.
+func TestAMessageOutlastsALostConnection(t *testing.T) {
+	cut := errors.New("terminating connection")
+	f := newFlowFixture(t)
+	f.params.Repository = noticerepo.New(f.repo)
+	gomock.InOrder(
+		f.repo.EXPECT().SystemGetTask(gomock.Any(), int64(9)).Return(model.Task{}, cut),
+		f.repo.EXPECT().SystemGetTask(gomock.Any(), int64(9)).Return(model.Task{ID: 9, WorkspaceID: 42}, nil),
+		f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(model.SlackWorkspaceLink{}, cut),
+		f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(model.SlackWorkspaceLink{}, base.ErrNotFound),
+	)
+	c := f.controller()
+	c.processEvent(context.Background(), entity.CRUDEvent{Action: entity.ActionTaskCreate, ResourceType: entity.ResourceTask, ResourceID: 9})
+	c.telling.Wait()
 }
