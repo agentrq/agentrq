@@ -117,7 +117,8 @@ func (ps *WorkspaceServer) owes() bool {
 	ps.checksMu.Lock()
 	marked := len(ps.checks)
 	ps.checksMu.Unlock()
-	return marked > 0 || len(ps.callsWhere(func(*permissionCall) bool { return true })) > 0
+	return marked > 0 || len(ps.callsWhere(func(*permissionCall) bool { return true })) > 0 ||
+		len(ps.questionsWhere(func(q askedQuestion) bool { return q.link == "" })) > 0
 }
 
 // tellLost tells every MCP agent waiting here that its request is lost, and
@@ -258,25 +259,32 @@ func (ps *WorkspaceServer) expireLost(card lostCard) {
 	write := func() bool {
 		ctx, cancel := context.WithTimeout(context.Background(), lostWriteWait)
 		defer cancel()
-		t, err := ps.getTask(ctx, card.taskID)
-		if err != nil {
-			return errors.Is(err, entity.ErrNotFound)
+		done, there := ps.closeWaiting(ctx, card.taskID, card.cardID, map[string]any{
+			"status": "cancelled", messageMetadataExpired: true, messageMetadataAskedAgain: true,
+		})
+		if there {
+			// With the card, as the database that refused the one refuses both.
+			row(ctx)
 		}
-		// Only one still waiting: another server may have closed it since.
-		for _, m := range t.Messages {
-			if m.ID == card.cardID && cardOf(m).Status == "pending" {
-				if !written(ps.patchMessage(ctx, card.taskID, card.cardID, map[string]any{
-					"status": "cancelled", messageMetadataExpired: true, messageMetadataAskedAgain: true,
-				})) {
-					return false
-				}
-			}
-		}
-		// With the card, as the database that refused the one refuses both.
-		row(ctx)
-		return true
+		return done
 	}
 	if !write() {
 		ps.tryAgain("mcp: closing the card of a lost request", write)
 	}
+}
+
+// closeWaiting writes update on a card that still waits: another server may have
+// closed it, or taken its answer, since. done is false for a write to try
+// again, and there for a task that is gone too.
+func (ps *WorkspaceServer) closeWaiting(ctx context.Context, taskID, cardID int64, update map[string]any) (done, there bool) {
+	t, err := ps.getTask(ctx, taskID)
+	if err != nil {
+		return errors.Is(err, entity.ErrNotFound), false
+	}
+	for _, m := range t.Messages {
+		if m.ID == cardID && cardOf(m).Status == "pending" && !written(ps.patchMessage(ctx, taskID, cardID, update)) {
+			return false, false
+		}
+	}
+	return true, true
 }

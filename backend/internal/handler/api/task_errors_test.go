@@ -682,6 +682,16 @@ func TestStopAndAnswerWhileTheTurnCannotBeRead(t *testing.T) {
 	}
 }
 
+// The page closes the question, as for one closed past its deadline.
+func TestAnAnswerThatClosesAQuestionLeftBehind(t *testing.T) {
+	app := errPathTaskApp(&handler{crud: &errPathCrud{access: true}, mcpManager: &fakeMCPManager{server: &fakeWorkspaceServer{
+		elicitErr: errors.New("not found (expired)"), elicitNotHeld: mcpctrl.ErrQuestionLeft}}})
+	resp, b := errPathDo(t, app, http.MethodPost, "/workspaces/"+errPathWorkspace+"/tasks/"+errPathTask+"/elicitation", `{"requestId":"r1","action":"cancel"}`)
+	if resp.StatusCode != http.StatusGone || !strings.Contains(b, `"closed":true`) {
+		t.Errorf("status = %d, want 410 and closed (body %s)", resp.StatusCode, b)
+	}
+}
+
 func TestRespondToElicitation_ServerPaths(t *testing.T) {
 	path := "/workspaces/" + errPathWorkspace + "/tasks/" + errPathTask + "/elicitation"
 	body := `{"requestId":"r1","action":"accept","content":{"answer":"yes"}}`
