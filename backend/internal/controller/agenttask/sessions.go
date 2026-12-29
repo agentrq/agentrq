@@ -117,12 +117,21 @@ func (s Sessions) SetTurn(ctx context.Context, taskID int64, at time.Time) (bool
 // CutTurns lists the ongoing tasks whose turn on agent's session was cut off
 // before it could end, the longest cut first.
 func (s Sessions) CutTurns(ctx context.Context, agent string) ([]agentlink.CutTurn, error) {
-	rows, err := s.c.Repo.ListCutTaskAgentTurns(ctx, s.c.workspaceID, s.c.uid(), s.c.Names.AgentID(agent))
-	cut := make([]agentlink.CutTurn, 0, len(rows))
+	return turnsOf(s.c.Repo.ListCutTaskAgentTurns(ctx, s.c.workspaceID, s.c.uid(), s.c.Names.AgentID(agent)))
+}
+
+// MovableTurns lists the turns on agent's sessions that another connection may
+// take over while they run, whatever status the agent has set in them.
+func (s Sessions) MovableTurns(ctx context.Context, agent string) ([]agentlink.CutTurn, error) {
+	return turnsOf(s.c.Repo.ListMovableTaskAgentTurns(ctx, s.c.workspaceID, s.c.uid(), s.c.Names.AgentID(agent)))
+}
+
+func turnsOf(rows []model.TaskAgentSession, err error) ([]agentlink.CutTurn, error) {
+	turns := make([]agentlink.CutTurn, 0, len(rows))
 	for _, m := range rows {
-		cut = append(cut, MarkedTurn(m))
+		turns = append(turns, MarkedTurn(m))
 	}
-	return cut, err
+	return turns, err
 }
 
 // MarkedTurn is the turn marked on a session.

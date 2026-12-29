@@ -112,7 +112,8 @@ type recorder struct {
 	keysAsked    []string                      // what TakenRequest was asked for
 	takenAsks    []agentlink.PermissionRequest // as TakenRequest was asked for them
 	leftClosed   int                           // times CloseLeftTurns was called
-	unmovable    bool                          // CutAgentTurns lists nothing: the tasks are not ongoing
+	unmovable    bool                          // no turn is listed: a person took the tasks from the agent
+	agentClosed  bool                          // CutAgentTurns lists nothing: the agent completed the tasks
 	openQuestion *agentlink.TakenQuestion
 	left         []int64 // tasks whose turn was left to another connection
 	cutClosed    []int64 // tasks CloseCutTurn was asked about
@@ -643,6 +644,22 @@ func (r *recorder) CutAgentTurns(_ context.Context, _, agent string) ([]agentlin
 	if err := r.fails("CutAgentTurns"); err != nil {
 		return nil, err
 	}
+	if r.agentClosed {
+		return nil, nil
+	}
+	return r.listed()
+}
+
+func (r *recorder) MovableAgentTurns(context.Context, string, string) ([]agentlink.CutTurn, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err := r.fails("MovableAgentTurns"); err != nil {
+		return nil, err
+	}
+	return r.listed()
+}
+
+func (r *recorder) listed() ([]agentlink.CutTurn, error) {
 	if r.cutErr != nil {
 		return nil, r.cutErr
 	}

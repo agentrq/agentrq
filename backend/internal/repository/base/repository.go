@@ -410,6 +410,7 @@ type Repository interface {
 	DeleteTaskAgentSession(ctx context.Context, taskID int64) error
 	SetTaskAgentTurn(ctx context.Context, taskID, workspaceID, userID int64, startedAt *time.Time) (bool, error)
 	ListCutTaskAgentTurns(ctx context.Context, workspaceID, userID, agentID int64) ([]model.TaskAgentSession, error)
+	ListMovableTaskAgentTurns(ctx context.Context, workspaceID, userID, agentID int64) ([]model.TaskAgentSession, error)
 	ListMarkedTaskAgentTurns(ctx context.Context, workspaceID, userID int64) ([]model.TaskAgentSession, error)
 	StartTaskAgentCarryOn(ctx context.Context, taskID, workspaceID, userID int64, startedAt time.Time, carryOns int, at time.Time) (bool, error)
 	RaiseTaskAgentCarryOns(ctx context.Context, taskID, workspaceID, userID int64, atLeast int) error
@@ -2604,10 +2605,37 @@ func (r *repository) ListMarkedTaskAgentTurns(ctx context.Context, workspaceID, 
 // turn marked started: one cut off before it could end, or still running.
 func (r *repository) ListCutTaskAgentTurns(ctx context.Context, workspaceID, userID, agentID int64) ([]model.TaskAgentSession, error) {
 	tasks := r.conn(ctx).Model(&model.Task{}).Select("id").Where("workspace_id = ? AND user_id = ? AND status = ? AND assignee = ?", workspaceID, userID, "ongoing", "agent")
-	var cut []model.TaskAgentSession
+	return r.markedTurns(ctx, agentID, tasks)
+}
+
+// ListMovableTaskAgentTurns is ListCutTaskAgentTurns for the turns another
+// connection may take over while they run (movableTasks).
+func (r *repository) ListMovableTaskAgentTurns(ctx context.Context, workspaceID, userID, agentID int64) ([]model.TaskAgentSession, error) {
+	return r.markedTurns(ctx, agentID, r.movableTasks(ctx, workspaceID, userID))
+}
+
+// markedTurns lists agentID's sessions of these tasks with a turn marked
+// started, the first started first.
+func (r *repository) markedTurns(ctx context.Context, agentID int64, tasks *gorm.DB) ([]model.TaskAgentSession, error) {
+	var marked []model.TaskAgentSession
 	err := r.conn(ctx).Where("turn_started_at IS NOT NULL AND agent_id = ? AND id IN (?)", agentID, tasks).
-		Order("turn_started_at").Find(&cut).Error
-	return cut, err
+		Order("turn_started_at").Find(&marked).Error
+	return marked, err
+}
+
+// notTaken is a task closed last by its own workspace's agent, or by nobody
+// known: what the agenttask controller's Taken calls not taken from it.
+const notTaken = `COALESCE((SELECT by_workspace_id FROM task_state_transitions
+	WHERE task_id = tasks.id AND to_state IN ? ORDER BY id DESC LIMIT 1), tasks.workspace_id) = tasks.workspace_id`
+
+// movableTasks picks the ids of the tasks whose running turn may change hands:
+// still the agent's, whatever status it has set in the turn itself, and not
+// closed by somebody else, whose close ends the turn.
+func (r *repository) movableTasks(ctx context.Context, workspaceID, userID int64) *gorm.DB {
+	closed := []model.TaskState{model.TaskStateCompleted, model.TaskStateRejected}
+	return r.conn(ctx).Model(&model.Task{}).Select("id").
+		Where("workspace_id = ? AND user_id = ? AND assignee = ?", workspaceID, userID, "agent").
+		Where("status IN ? OR (status IN ? AND "+notTaken+")", []string{"ongoing", "blocked"}, []string{"completed", "rejected"}, closed)
 }
 
 // StartTaskAgentCarryOn counts one more carry-on of a task's cut turn, and
@@ -2631,12 +2659,12 @@ func (r *repository) RaiseTaskAgentCarryOns(ctx context.Context, taskID, workspa
 }
 
 // TakeOverTaskAgentTurn moves a running turn to the caller, false when it is
-// not the caller's to take: it ended, its task is no longer the agent's or
-// ongoing, or somebody took it or carried it on since startedAt and carryOns
+// not the caller's to take: it ended, its task is not one of movableTasks any
+// more, or somebody took it or carried it on since startedAt and carryOns
 // were read. It counts as StartTaskAgentCarryOn does, so the two never both
 // win, but leaves carried_on_at alone: the agent was asked nothing again.
 func (r *repository) TakeOverTaskAgentTurn(ctx context.Context, taskID, workspaceID, userID int64, startedAt time.Time, carryOns int) (bool, error) {
-	task := r.conn(ctx).Model(&model.Task{}).Select("id").Where("id = ? AND workspace_id = ? AND user_id = ? AND status = ? AND assignee = ?", taskID, workspaceID, userID, "ongoing", "agent")
+	task := r.movableTasks(ctx, workspaceID, userID).Where("id = ?", taskID)
 	res := r.conn(ctx).Model(&model.TaskAgentSession{}).Where("id IN (?) AND turn_started_at = ? AND carry_ons = ?", task, startedAt, carryOns).
 		Update("carry_ons", carryOns+1)
 	return res.RowsAffected == 1, res.Error

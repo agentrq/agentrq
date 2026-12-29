@@ -205,6 +205,36 @@ func TestTakeOver(t *testing.T) {
 		a.expectPrompt("old-1", "/compact now")
 	})
 
+	// The agent set its task completed before it had seen the message.
+	t.Run("a turn whose task its agent has completed, with the message that waits behind it", func(t *testing.T) {
+		rec := running()
+		rec.agentClosed = true
+		rec.written = []agentlink.Message{{ID: 8, Text: "one more thing", At: turnStart.Add(time.Second)}}
+		a, l := takenOver(t, rec)
+		a.caughtUp()
+		a.chunk("old-1", "agent_message_chunk", "All done.")
+		a.ends(`{"stopReason":"end_turn"}`)
+		p := a.expectPrompt("old-1", "[Reply to task "+b62(42)+"] one more thing")
+		a.answer(p, `{"stopReason":"end_turn"}`)
+		rec.wait(t, func() bool { return rec.ends(42) == 2 })
+		a.sync(l)
+		rec.read(func() {
+			if !slices.Equal(rec.replies, []string{"42|All done."}) || !slices.Equal(rec.has, []int64{8}) {
+				t.Errorf("replies %q, messages the agent has %v; want its closing words and message 8", rec.replies, rec.has)
+			}
+		})
+		a.quiet() // given once
+	})
+
+	t.Run("one whose task its agent has completed is not carried on when nobody offers it", func(t *testing.T) {
+		rec := running()
+		rec.agentClosed = true
+		a := startAgentWith(t, rec, agentOpts{newer: true})
+		a.control(`{"agentrqBridge":"turn"}`)
+		a.ready(rec, `{"sessionId":"idle-1"}`)
+		a.quiet()
+	})
+
 	t.Run("a turn carried on before is taken over with what was written since that prompt", func(t *testing.T) {
 		rec := running()
 		rec.cut[0].CarryOns, rec.cut[0].CarriedOnAt = 1, turnStart.Add(time.Minute)
@@ -256,7 +286,7 @@ func TestTakeOver(t *testing.T) {
 // A database that fails for a moment costs a take-over a moment: an error read
 // as "no such turn" cancels the agent's work and has it done again.
 func TestTakeOverWaitsForTheDatabase(t *testing.T) {
-	for _, method := range []string{"AgentSession", "CutAgentTurns", "TakeOverTurn", "TakeOverTurn's answer", "WrittenSince"} {
+	for _, method := range []string{"AgentSession", "MovableAgentTurns", "TakeOverTurn", "TakeOverTurn's answer", "WrittenSince"} {
 		t.Run(method, func(t *testing.T) {
 			shrink(t, &readWait, time.Millisecond)
 			rec := running()
@@ -342,9 +372,9 @@ func TestTakeOverWaitsForTheDatabase(t *testing.T) {
 	t.Run("nor while its bridge has no socket here", func(t *testing.T) {
 		shrink(t, &readWait, 10*time.Millisecond)
 		rec := running()
-		rec.failures = map[string]int{"CutAgentTurns": 1 << 30}
+		rec.failures = map[string]int{"MovableAgentTurns": 1 << 30}
 		a := offering(t, rec, offerOf("gone"))
-		rec.wait(t, func() bool { return rec.failures["CutAgentTurns"] < 1<<30 })
+		rec.wait(t, func() bool { return rec.failures["MovableAgentTurns"] < 1<<30 })
 		c := connectionOf(a)
 		a.drop()
 		for c.reaches() {
@@ -366,9 +396,9 @@ func TestTakeOverWaitsForTheDatabase(t *testing.T) {
 
 	t.Run("no longer than the connection stands", func(t *testing.T) {
 		rec := running()
-		rec.failures = map[string]int{"CutAgentTurns": 1 << 30}
+		rec.failures = map[string]int{"MovableAgentTurns": 1 << 30}
 		a := offering(t, rec, offerOf("gone"))
-		rec.wait(t, func() bool { return rec.failures["CutAgentTurns"] < 1<<30 })
+		rec.wait(t, func() bool { return rec.failures["MovableAgentTurns"] < 1<<30 })
 		done := make(chan struct{})
 		go func() { a.hub.CloseAll("bye"); close(done) }()
 		select {
@@ -377,10 +407,10 @@ func TestTakeOverWaitsForTheDatabase(t *testing.T) {
 			t.Fatal("still reading for a connection that is gone")
 		}
 		left := 0
-		rec.read(func() { left = rec.failures["CutAgentTurns"] })
+		rec.read(func() { left = rec.failures["MovableAgentTurns"] })
 		time.Sleep(20 * time.Millisecond)
 		rec.read(func() {
-			if rec.failures["CutAgentTurns"] != left {
+			if rec.failures["MovableAgentTurns"] != left {
 				t.Error("it reads on")
 			}
 			if len(rec.replies) != 0 {
@@ -440,6 +470,7 @@ func TestTakeOverRefused(t *testing.T) {
 		"no session named":                      {offer: func(o string) string { return strings.Replace(o, "old-1", "", 1) }},
 		"a task id that is none":                {offer: func(o string) string { return strings.Replace(o, b62(42), "no-task", 1) }},
 		"a turn another connection took first":  {rec: func(r *recorder) { r.taken = true }},
+		"a task a person took from the agent":   {rec: func(r *recorder) { r.unmovable = true }},
 	} {
 		t.Run(name, func(t *testing.T) {
 			rec, offer := running(), offerOf("gone")
@@ -465,7 +496,7 @@ func TestTakeOverRefused(t *testing.T) {
 	t.Run("one that could not be read for long is, and the task is told", func(t *testing.T) {
 		shrink(t, &readWait, time.Millisecond)
 		shrink(t, &readMost, 20*time.Millisecond)
-		for _, method := range []string{"AgentSession", "CutAgentTurns", "TakeOverTurn"} {
+		for _, method := range []string{"AgentSession", "MovableAgentTurns", "TakeOverTurn"} {
 			rec := running()
 			rec.failures = map[string]int{method: 1 << 30}
 			a := offering(t, rec, offerOf("gone"))

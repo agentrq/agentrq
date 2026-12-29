@@ -356,10 +356,12 @@ func (ps *WorkspaceServer) handOver(ctx context.Context, t entity.Task, with int
 			return false
 		}
 	}
-	if t.Assignee != "agent" || !isOpen(t) {
+	if t.Assignee != "agent" {
 		ps.given(ctx, t.ID, waitingIn(messages)) // nobody is to have them
 		return false
 	}
+	// A closed task's go too: somebody else's close holds what waits, so its
+	// agent closed it without having seen these.
 	left := max(0, len(messages)-carryOnMessages)
 	older, messages := messages[:left], messages[left:]
 	for len(messages) > 0 {

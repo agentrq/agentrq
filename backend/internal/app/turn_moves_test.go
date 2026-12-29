@@ -1,0 +1,137 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package app
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"path"
+	"testing"
+	"time"
+
+	"github.com/mustafaturan/monoflake"
+
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/data/model"
+)
+
+// A person writes while the agent works, and the agent, which has not seen it,
+// sets its task completed. Its turn still runs as its server is replaced.
+func TestAMessageBehindACompletedTasksTurnOutlivesItsServer(t *testing.T) {
+	const (
+		noTurn  = `{"agentrqBridge":"turn"}`
+		written = "one more thing"
+	)
+	move := func(t *testing.T, meanwhile func(*stopRig), offered bool) (r *stopRig, work bridgePrompt) {
+		cfg := testConfig(t, keepingAccounts(t), signingIn(t))
+		serve := func() *App {
+			a, err := New(cfg)
+			if err != nil {
+				t.Fatalf("New failed: %v", err)
+			}
+			return a
+		}
+		stop := func(a *App) {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if err := a.Shutdown(ctx); err != nil {
+				t.Errorf("Shutdown returned %v", err)
+			}
+		}
+		r, work = workingRigOn(t, serve(), func(t *testing.T, a *App) *bridgeAgent { return connectMovingAgent(t, a, noTurn) })
+		meanwhile(r)
+		stop(r.app)
+
+		r.app = serve()
+		t.Cleanup(func() { stop(r.app) })
+		offer := noTurn
+		if offered {
+			offer = fmt.Sprintf(`{"agentrqBridge":"turn","connectionId":"gone","taskId":%q,"sessionId":%q,"turn":%q}`, path.Base(r.path), work.session, work.turn)
+		}
+		r.agent = connectMovingAgent(t, r.app, offer)
+		return r, work
+	}
+	completes := func(r *stopRig) { r.agentSets("completed") }
+	writes := func(r *stopRig) { r.say(written); completes(r) }
+
+	t.Run("its turn goes on, and it has the message next", func(t *testing.T) {
+		onBothDatabases(t, func(t *testing.T) {
+			r, work := move(t, writes, true)
+			if !<-r.agent.taken {
+				t.Fatal("the running turn was refused")
+			}
+			r.agent.write(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"` + work.session + `","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"All done."}}}}`)
+			r.agent.write(`{"jsonrpc":"2.0","method":"agentrq/caughtUp"}`)
+			r.agent.answer([]byte("0"), `{"stopReason":"end_turn"}`)
+			r.agent.end(r.agent.prompted(written), "end_turn")
+			r.message("All done.")
+			r.waits(written, false, false)
+			r.agent.notPrompted() // once, and no question of the server's
+		})
+	})
+	t.Run("its turn is gone, and it has the message all the same", func(t *testing.T) {
+		onBothDatabases(t, func(t *testing.T) {
+			r, _ := move(t, writes, false)
+			r.agent.end(r.agent.prompted(written), "end_turn")
+			r.waits(written, false, false)
+			r.agent.notPrompted()
+		})
+	})
+	t.Run("with no message, the task stays as the agent left it", func(t *testing.T) {
+		r, _ := move(t, completes, true)
+		if !<-r.agent.taken {
+			t.Fatal("the running turn was refused")
+		}
+		r.agent.write(`{"jsonrpc":"2.0","method":"agentrq/caughtUp"}`)
+		r.agent.answer([]byte("0"), `{"stopReason":"end_turn"}`)
+		r.agent.notPrompted()
+		if s := r.status(); s != "completed" {
+			t.Errorf("the task is %s", s)
+		}
+	})
+	for name, closes := range map[string]func(*stopRig){
+		"rejected":      func(r *stopRig) { r.personSets("rejected") },
+		"stopped":       func(r *stopRig) { r.call(http.MethodPost, r.path+"/stop", nil, http.StatusOK, nil) },
+		"then rejected": func(r *stopRig) { completes(r); r.personSets("rejected") },
+	} {
+		t.Run("a turn the person has "+name+" does not come back", func(t *testing.T) {
+			onBothDatabases(t, func(t *testing.T) {
+				r, _ := move(t, func(r *stopRig) { r.say(written); closes(r) }, true)
+				if <-r.agent.taken {
+					t.Fatal("the turn was taken over")
+				}
+				r.agent.notPrompted()
+				r.waits(written, false, true)
+			})
+		})
+	}
+}
+
+// agentSets sets the task's status as its own agent does.
+func (r *stopRig) agentSets(status string) {
+	r.t.Helper()
+	ctx := entity.WithAgentWorkspace(r.t.Context(), stopWorkspace)
+	id := monoflake.IDFromBase62(path.Base(r.path)).Int64()
+	if _, err := testRepo(r.app).UpdateTaskByAgent(ctx, model.Task{ID: id, WorkspaceID: stopWorkspace, UserID: stopUser, Status: status, UpdatedAt: time.Now()}, "Status"); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+func (r *stopRig) personSets(status string) {
+	r.t.Helper()
+	r.call(http.MethodPatch, r.path+"/status", map[string]any{"status": map[string]any{"value": status}}, http.StatusOK, nil)
+}
+
+func (r *stopRig) status() string {
+	r.t.Helper()
+	var got struct {
+		Task struct {
+			Status string `json:"status"`
+		} `json:"task"`
+	}
+	r.call(http.MethodGet, r.path, nil, http.StatusOK, &got)
+	return got.Task.Status
+}

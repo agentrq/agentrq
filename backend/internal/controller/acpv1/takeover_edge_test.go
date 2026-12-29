@@ -59,7 +59,7 @@ func TestTurnBeingPostedIsNotLeft(t *testing.T) {
 	}
 }
 
-// A turn nobody could take over, its task done or blocked, ends where it ran.
+// A turn nobody could take over, its task taken from the agent, ends where it ran.
 func TestTurnNobodyCanTakeEndsHere(t *testing.T) {
 	rec := &recorder{}
 	a := askingMidTurn(t, rec, true)
