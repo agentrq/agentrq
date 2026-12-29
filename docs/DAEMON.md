@@ -243,9 +243,11 @@ for the service itself keeps its value. Restart the daemon after you change
 your profile.
 
 When `npx` starts the ACP gateway, agentrqd first checks `node --version`
-in the launch folder. If the launch fails this check, select Node.js 22 or
-newer in that folder and restart agentrqd after changing your PATH. A gateway
-configured by full path can supply its own runtime.
+in the launch folder, or for a fork in its parent's folder. If the launch
+fails this check, select Node.js 22 or newer in that folder and restart
+agentrqd after changing your PATH. A version it cannot tell within 5 seconds
+does not stop the launch. A gateway configured by full path can supply its own
+runtime.
 
 `INSTALL.md` in the archive is the same instructions, for when you have the
 archive and not this page.

@@ -25,6 +25,13 @@ type ProgressReporter interface {
 	Progress() Progress
 }
 
+// ReservedReporter is a Reporter told once a start holds its session; see
+// [Request.Reserved].
+type ReservedReporter interface {
+	Reporter
+	Reserved()
+}
+
 // Handle acts on a control message from the backend.
 //
 // Every outcome is reported, including refusals. A start that is rejected and
@@ -104,6 +111,10 @@ func (s *Supervisor) handleStart(ctx context.Context, profile string, req wire.S
 		return nil
 	}
 
+	var reserved func()
+	if rr, ok := r.(ReservedReporter); ok {
+		reserved = rr.Reserved
+	}
 	sess, err := s.Start(ctx, profile, Request{
 		ID:   req.SessionID,
 		Kind: Kind(req.Kind),
@@ -124,6 +135,7 @@ func (s *Supervisor) handleStart(ctx context.Context, profile string, req wire.S
 		CoreMCPURL: req.CoreMCPURL,
 		Fork:       req.Fork,
 		Progress:   progressOf(r),
+		Reserved:   reserved,
 		Cols:       req.Cols,
 		Rows:       req.Rows,
 	})

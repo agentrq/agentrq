@@ -71,6 +71,9 @@ type Request struct {
 	// fork's folder prints, before the agent has a terminal. Nil keeps the
 	// notices for [Session.Notices] only.
 	Progress Progress
+	// Reserved is called once the session is held, when a stop can find it and
+	// before anything slow. Not called for a start refused earlier.
+	Reserved func()
 	// Resume picks a restored claude-code session's conversation back up,
 	// when there is one saved.
 	Resume bool
@@ -468,6 +471,27 @@ func (s *Supervisor) Start(ctx context.Context, profile string, req Request) (*S
 		s.mu.Unlock()
 	}
 
+	if req.Reserved != nil {
+		req.Reserved()
+	}
+
+	// A configured gateway can bring its own runtime; only npx needs Node on
+	// the launch PATH. Checked before anything is written, so a fork is
+	// checked in its parent's folder: refused later, it would leave a checkout
+	// the server never heard of. A restored agent has passed already, and is
+	// started on the link's frame loop, which must not wait for this.
+	env := gitEnv()
+	if cmd.Argv[0] == gatewayNpx[0] && !req.Restored {
+		dir := req.Dir
+		if req.Fork != nil {
+			dir = req.Fork.From
+		}
+		if err := checkGatewayNode(prepCtx, dir, env); err != nil {
+			release()
+			return nil, err
+		}
+	}
+
 	if req.Fork != nil {
 		prepare := s.PrepareDir
 		if prepare == nil {
@@ -491,16 +515,6 @@ func (s *Supervisor) Start(ctx context.Context, profile string, req Request) (*S
 		sess.Dir = dir
 		s.mu.Unlock()
 		req.Dir = dir
-	}
-
-	// A configured gateway can bring its own runtime. Only npx needs
-	// Node on the launch PATH. Probe before writing credentials or trust.
-	env := gitEnv()
-	if cmd.Argv[0] == gatewayNpx[0] {
-		if err := checkGatewayNode(prepCtx, req.Dir, env); err != nil {
-			release()
-			return nil, err
-		}
 	}
 
 	// A login waits on a person's code; one left behind, by a closed tab, is

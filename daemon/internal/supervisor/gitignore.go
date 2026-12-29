@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // GitIgnoreName is the file git reads its exclusions from.
@@ -21,6 +22,10 @@ const GitIgnoreName = ".gitignore"
 // gitIgnoreBanner introduces the lines this daemon adds, so somebody reading
 // the file later knows what put them there and can delete them knowingly.
 const gitIgnoreBanner = "# Added by agentrqd: written per launch, and it holds this workspace's token"
+
+// folderMu keeps two launches in one folder from losing each other's changes
+// to the files written there.
+var folderMu sync.Mutex
 
 // EnsureGitIgnored keeps a file this daemon writes out of a repository, and
 // reports whether it changed anything.
@@ -48,6 +53,8 @@ const gitIgnoreBanner = "# Added by agentrqd: written per launch, and it holds t
 // that changes nothing; the cost of reading it too broadly is a token in a
 // commit.
 func EnsureGitIgnored(dir string, paths ...string) (bool, error) {
+	folderMu.Lock()
+	defer folderMu.Unlock()
 	// dir is absolute and clean (workspaceDir), so ".." can only be part of a
 	// name; refusing it outright, before the walk up to the repository's top,
 	// is what lets every folder from root down to dir be read and written

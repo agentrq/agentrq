@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/agentrq/agentrq/daemon/wire"
 )
@@ -263,9 +264,12 @@ func TestGatewayNodeVersions(t *testing.T) {
 		{"v24.11.1\r\n", ""},
 		{"v21.7.3", "Found v21.7.3"},
 		{"v9.0.0", "Found v9.0.0"},
-		{"v22.0.0-rc.1", "node --version"},
-		{"v22.bad", "node --version"},
-		{"", "node --version"},
+		{"v25.0.0-nightly20250901abcdef\n", ""},
+		{"Using node v18.0.0\nv22.11.0\n", ""},
+		{"v21.0.0-custom-secret", "Found v21.0.0."},
+		{"v99999999999999999999.0.0", "Found v9999"},
+		{"v22.bad", ""},
+		{"", ""},
 	} {
 		GatewayNodeVersion = func(context.Context, string, []string) ([]byte, error) {
 			return []byte(tt.version), nil
@@ -279,6 +283,76 @@ func TestGatewayNodeVersions(t *testing.T) {
 			t.Errorf("%q: got %v, want %q", tt.version, err, tt.want)
 		}
 	}
+}
+
+// A check that ran out of time says nothing about Node, so npx still starts.
+func TestASlowNodeCheckRefusesNothing(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("writes a POSIX shell script")
+	}
+	was := gatewayNodeWait
+	gatewayNodeWait = 50 * time.Millisecond
+	t.Cleanup(func() { gatewayNodeWait = was })
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "node"), []byte("#!/bin/sh\nsleep 30\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	env := []string{"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH")}
+	if _, err := realGatewayNodeVersion(t.Context(), bin, env); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("a check that ran out of time = %v", err)
+	}
+	use(t, realGatewayNodeVersion)
+	if err := checkGatewayNode(t.Context(), bin, env); err != nil {
+		t.Fatalf("a slow check refused the launch: %v", err)
+	}
+}
+
+func use(t *testing.T, version func(context.Context, string, []string) ([]byte, error)) {
+	t.Helper()
+	was := GatewayNodeVersion
+	GatewayNodeVersion = version
+	t.Cleanup(func() { GatewayNodeVersion = was })
+}
+
+// Refused before its folder is made: the server never hears of a folder left
+// by a launch that did not run, so nothing would remove it.
+func TestAForkRefusedForItsNodeLeavesNoFolder(t *testing.T) {
+	parent := t.TempDir()
+	var asked string
+	use(t, func(_ context.Context, dir string, _ []string) ([]byte, error) {
+		asked = dir
+		return []byte("v20.19.0"), nil
+	})
+	s := New(nil, 0, 0)
+	s.Home = t.TempDir()
+	s.PrepareDir = func(context.Context, string, string, string, Progress) (string, error) {
+		t.Error("made the folder of a fork that was then refused")
+		return "", errors.New("made")
+	}
+	req := gatewayRequest(t, 1)
+	req.Dir, req.Fork = "", &wire.ForkSpec{ID: "0jUM5wEc1Hl", From: parent}
+	if _, err := s.Start(t.Context(), "work", req); err == nil || !strings.Contains(err.Error(), "v20.19.0") {
+		t.Fatalf("Start = %v", err)
+	}
+	if asked != parent || s.Count() != 0 {
+		t.Fatalf("checked %q, want %q; sessions = %d", asked, parent, s.Count())
+	}
+}
+
+// Restores run on the link's frame loop, which must not wait for Node.
+func TestARestoredGatewayIsNotCheckedAgain(t *testing.T) {
+	use(t, func(context.Context, string, []string) ([]byte, error) {
+		t.Error("asked Node its version for a restored agent")
+		return nil, nil
+	})
+	st := &recordingStarter{}
+	req := gatewayRequest(t, 1)
+	req.Restored = true
+	if _, err := New(st.start, 0, 0).Start(t.Context(), "work", req); err != nil {
+		t.Fatal(err)
+	}
+	_, tty := st.last()
+	tty.exit(0, nil)
 }
 
 func TestGatewayChecksNodeBeforeLaunch(t *testing.T) {
