@@ -166,3 +166,24 @@ func TestGetAttachment_MovesALinkSavedAtTheBucket(t *testing.T) {
 		t.Fatalf("got %+v, %v", got, err)
 	}
 }
+
+func TestRawAttachmentIsStoredAndRemovedWithTheReply(t *testing.T) {
+	e := newTestController(t)
+	c := e.controller.(*controller)
+	store := newPublicStore(t)
+	c.storage = storage.WithFlatOwners(store, store, nil)
+	e.idgen.EXPECT().NextID().Return(int64(62))
+	atts := []entity.Attachment{{ID: "mine", Raw: &[]byte{0, 255}, URL: "https://example.org"}}
+	unsave := c.saveAttachments(1, 2, atts)
+	key := storage.AttachmentKey(1, 2, "00000000010")
+	if atts[0].Raw != nil || atts[0].Data != "" || atts[0].URL != filesURL+"/"+key {
+		t.Fatalf("metadata %+v", atts)
+	}
+	if data, err := store.LoadRaw(key); err != nil || string(data) != "\x00\xff" {
+		t.Fatalf("stored %q, %v", data, err)
+	}
+	unsave()
+	if _, err := store.LoadRaw(key); !storage.NoFile(err) {
+		t.Errorf("after cleanup: %v", err)
+	}
+}

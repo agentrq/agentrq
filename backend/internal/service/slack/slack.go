@@ -81,10 +81,10 @@ type Service interface {
 	// threadTS, if the message was in one.
 	Respond(ctx context.Context, responseURL, threadTS, text string) error
 
-	// DownloadFile reads a file Slack keeps, at most maxBytes of it, with the
+	// DownloadFile reads a file Slack keeps within the shared budget, with the
 	// bot token. An address that is not Slack's file host is ErrNotFileHost, a
 	// longer file ErrFileTooLarge. A redirect off the host is not followed.
-	DownloadFile(ctx context.Context, token, fileURL string, maxBytes int64) ([]byte, error)
+	DownloadFile(ctx context.Context, token, fileURL string, budget *FileBudget) ([]byte, error)
 	// FileInfo asks Slack about a file. A token that may not read files is
 	// ErrNoFileAccess.
 	FileInfo(ctx context.Context, token, fileID string) (File, error)

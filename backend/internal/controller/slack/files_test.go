@@ -81,12 +81,12 @@ func TestAFileThatIsLeftDoesNotStopTheMessage(t *testing.T) {
 		SlackFile{ID: "F2", Name: "odd\n.txt", URLPrivateDownload: "odd"},
 		SlackFile{ID: "F3", Name: "a.txt", MimeType: "text/plain", URLPrivateDownload: "ok"},
 	)
-	want := "see\n[File not downloaded: \"big.zip\" is over 4 MB] https://team.slack.com/files/big" +
+	want := "see\n[File not downloaded: \"big.zip\" would exceed the 4 MiB limit for this message] https://team.slack.com/files/big" +
 		"\n[File not downloaded: \"odd\\n.txt\" has an address that is not Slack's]"
 	if got.Text != want {
 		t.Errorf("text %q, want %q", got.Text, want)
 	}
-	if len(got.Attachments) != 1 || got.Attachments[0].Filename != "a.txt" || got.Attachments[0].Data != "aGVsbG8=" {
+	if len(got.Attachments) != 1 || got.Attachments[0].Filename != "a.txt" || got.Attachments[0].Raw == nil || string(*got.Attachments[0].Raw) != "hello" {
 		t.Errorf("attachments %+v", got.Attachments)
 	}
 	if len(f.slack.downloads) != 3 || f.slack.downloads[2] != "xoxb-bot ok 4194304" {
@@ -489,5 +489,37 @@ func TestAddingTheSameBotAgainChecksNoChannel(t *testing.T) {
 	}
 	if len(f.slack.checked) != 0 {
 		t.Errorf("asked %v", f.slack.checked)
+	}
+}
+
+func TestMentionLimitsFilesBeforeLookingThemUp(t *testing.T) {
+	f := newFlowFixture(t)
+	f.slack.files = map[string]string{"ok": "content"}
+	files := make([]SlackFile, 10)
+	for i := range files {
+		files[i] = SlackFile{URLPrivateDownload: "ok"}
+	}
+	files = append(files, SlackFile{ID: "metadata"}, SlackFile{URLPrivateDownload: "extra"})
+	got := replyOfFiles(t, f, files...)
+	if len(got.Attachments) != 10 || len(f.slack.downloads) != 10 || len(f.slack.infoAsked) != 0 {
+		t.Fatalf("attached %d, downloaded %v, asked %v", len(got.Attachments), f.slack.downloads, f.slack.infoAsked)
+	}
+	if got.Text != "see\n[Files not downloaded: only the first 10 files are considered]" {
+		t.Error(got.Text)
+	}
+}
+
+func TestMentionStopsAtFourMiBInTotal(t *testing.T) {
+	f := newFlowFixture(t)
+	f.slack.files = map[string]string{"first": strings.Repeat("x", 4<<20-1), "last": "y"}
+	got := replyOfFiles(t, f, SlackFile{URLPrivateDownload: "first"}, SlackFile{URLPrivateDownload: "last"}, SlackFile{ID: "next", Name: "extra"})
+	if len(got.Attachments) != 2 || got.Attachments[0].Raw == nil || got.Attachments[1].Raw == nil || len(*got.Attachments[0].Raw) != 4<<20-1 || string(*got.Attachments[1].Raw) != "y" {
+		t.Fatalf("expected two whole files, got %d", len(got.Attachments))
+	}
+	if !slices.Equal(f.slack.downloads, []string{"xoxb-bot first 4194304", "xoxb-bot last 1"}) || len(f.slack.infoAsked) != 0 {
+		t.Errorf("downloads %v, asked %v", f.slack.downloads, f.slack.infoAsked)
+	}
+	if got.Text != "see\n[File not downloaded: \"extra\" would exceed the 4 MiB limit for this message]" {
+		t.Error(got.Text)
 	}
 }

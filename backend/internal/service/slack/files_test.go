@@ -49,7 +49,7 @@ func TestDownloadFileTakesSlacksFile(t *testing.T) {
 		}
 		_, _ = w.Write([]byte("12345"))
 	})
-	b, err := s.DownloadFile(context.Background(), "tok", fileAt, 5)
+	b, err := s.DownloadFile(context.Background(), "tok", fileAt, &FileBudget{Remaining: 5})
 	if err != nil || string(b) != "12345" {
 		t.Fatalf("%q, %v", b, err)
 	}
@@ -77,7 +77,7 @@ func TestDownloadFileAsksOnlyTheFileHost(t *testing.T) {
 		"",
 	} {
 		s, asked := filesFrom(func(http.ResponseWriter, *http.Request) {})
-		if _, err := s.DownloadFile(context.Background(), "tok", address, 10); !errors.Is(err, ErrNotFileHost) {
+		if _, err := s.DownloadFile(context.Background(), "tok", address, &FileBudget{Remaining: 10}); !errors.Is(err, ErrNotFileHost) {
 			t.Errorf("%q: %v", address, err)
 		}
 		if len(*asked) != 0 {
@@ -97,7 +97,7 @@ func TestDownloadFileTakesOnlyPathAndQueryFromAnAddress(t *testing.T) {
 		}
 	})
 	address := "https://user:pass@files.slack.com/a%2Fb%20c?t=1#part"
-	if _, err := s.DownloadFile(context.Background(), "tok", address, 5); err != nil {
+	if _, err := s.DownloadFile(context.Background(), "tok", address, &FileBudget{Remaining: 5}); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{
@@ -132,7 +132,7 @@ func TestDownloadFileChecksEveryRedirect(t *testing.T) {
 				hops = hops[1:]
 				w.WriteHeader(http.StatusFound)
 			})
-			_, err := s.DownloadFile(context.Background(), "tok", fileAt, 10)
+			_, err := s.DownloadFile(context.Background(), "tok", fileAt, &FileBudget{Remaining: 10})
 			if !errors.Is(err, tc.want) {
 				t.Errorf("err = %v, want %v", err, tc.want)
 			}
@@ -173,7 +173,7 @@ func TestDownloadFileTakesNoMoreThanAsked(t *testing.T) {
 				}
 				return http.DefaultTransport.RoundTrip(to)
 			})
-			if _, err := s.DownloadFile(context.Background(), "tok", fileAt, 5); !errors.Is(err, ErrFileTooLarge) {
+			if _, err := s.DownloadFile(context.Background(), "tok", fileAt, &FileBudget{Remaining: 5}); !errors.Is(err, ErrFileTooLarge) {
 				t.Errorf("err = %v", err)
 			}
 		})
@@ -186,13 +186,13 @@ func (cutShort) Read([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }
 
 func TestDownloadFileFailures(t *testing.T) {
 	s, _ := filesFrom(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusForbidden) })
-	if _, err := s.DownloadFile(context.Background(), "tok", fileAt, 5); err == nil || !strings.Contains(err.Error(), "403") {
+	if _, err := s.DownloadFile(context.Background(), "tok", fileAt, &FileBudget{Remaining: 5}); err == nil || !strings.Contains(err.Error(), "403") {
 		t.Errorf("refused: %v", err)
 	}
 	s.files = roundTripper(func(*http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: http.StatusOK, ContentLength: -1, Body: io.NopCloser(cutShort{})}, nil
 	})
-	if _, err := s.DownloadFile(context.Background(), "tok", fileAt, 5); !errors.Is(err, io.ErrUnexpectedEOF) {
+	if _, err := s.DownloadFile(context.Background(), "tok", fileAt, &FileBudget{Remaining: 5}); !errors.Is(err, io.ErrUnexpectedEOF) {
 		t.Errorf("cut short: %v", err)
 	}
 	s.files = roundTripper(func(r *http.Request) (*http.Response, error) {
@@ -201,10 +201,10 @@ func TestDownloadFileFailures(t *testing.T) {
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), time.Millisecond)
 	defer cancel()
-	if _, err := s.DownloadFile(ctx, "tok", fileAt, 5); !errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), "a.txt") {
+	if _, err := s.DownloadFile(ctx, "tok", fileAt, &FileBudget{Remaining: 5}); !errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), "a.txt") {
 		t.Errorf("out of time: %v", err)
 	}
-	if _, err := New(Config{}).DownloadFile(context.Background(), "tok", fileAt, 5); !errors.Is(err, errDisabled) {
+	if _, err := New(Config{}).DownloadFile(context.Background(), "tok", fileAt, &FileBudget{Remaining: 5}); !errors.Is(err, errDisabled) {
 		t.Errorf("disabled: %v", err)
 	}
 }
@@ -216,13 +216,13 @@ func TestDownloadFileErrorsNameNoAddress(t *testing.T) {
 		w.Header().Set("Location", "%zz-secret")
 		w.WriteHeader(http.StatusFound)
 	})
-	_, err := s.DownloadFile(context.Background(), "tok", fileAt, 5)
+	_, err := s.DownloadFile(context.Background(), "tok", fileAt, &FileBudget{Remaining: 5})
 	if !errors.Is(err, errRequest) || strings.Contains(err.Error(), "secret") {
 		t.Errorf("a Location that does not parse: %v", err)
 	}
 	refused := &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")}
 	s.files = roundTripper(func(*http.Request) (*http.Response, error) { return nil, refused })
-	if _, err := s.DownloadFile(context.Background(), "tok", fileAt, 5); !errors.Is(err, refused) || strings.Contains(err.Error(), "a.txt") {
+	if _, err := s.DownloadFile(context.Background(), "tok", fileAt, &FileBudget{Remaining: 5}); !errors.Is(err, refused) || strings.Contains(err.Error(), "a.txt") {
 		t.Errorf("no connection: %v", err)
 	}
 }
@@ -245,5 +245,27 @@ func TestIsRefusal(t *testing.T) {
 		if got := IsRefusal(tc.err); got != tc.want {
 			t.Errorf("%s: %v", name, got)
 		}
+	}
+}
+
+func TestFileBudgetIncludesFailedReads(t *testing.T) {
+	s, _ := filesFrom(nil)
+	budget := &FileBudget{Remaining: 5}
+	s.files = roundTripper(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 200, ContentLength: -1, Body: io.NopCloser(io.MultiReader(strings.NewReader("abc"), cutShort{}))}, nil
+	})
+	if data, err := s.DownloadFile(t.Context(), "tok", fileAt, budget); !errors.Is(err, io.ErrUnexpectedEOF) || data != nil || budget.Remaining != 2 {
+		t.Fatalf("partial read returned %q, %v, %d bytes left", data, err, budget.Remaining)
+	}
+	s, _ = filesFrom(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "3")
+		_, _ = w.Write([]byte("abc"))
+	})
+	if data, err := s.DownloadFile(t.Context(), "tok", fileAt, budget); !errors.Is(err, ErrFileTooLarge) || data != nil || budget.Remaining != 2 {
+		t.Fatalf("known length returned %q, %v, %d bytes left", data, err, budget.Remaining)
+	}
+	s, _ = filesFrom(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("abc")) })
+	if data, err := s.DownloadFile(t.Context(), "tok", fileAt, budget); !errors.Is(err, ErrFileTooLarge) || data != nil || budget.Remaining != 0 {
+		t.Fatalf("unknown length returned %q, %v, %d bytes left", data, err, budget.Remaining)
 	}
 }

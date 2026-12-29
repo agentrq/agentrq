@@ -95,6 +95,10 @@ func (s *s3Service) put(id, dataBase64, contentType string) error {
 	if err != nil {
 		return fmt.Errorf("decode base64: %w", err)
 	}
+	return s.saveRaw(id, data, contentType)
+}
+
+func (s *s3Service) saveRaw(id string, data []byte, contentType string) error {
 	if err := validKey(id); err != nil {
 		return err
 	}
@@ -102,7 +106,7 @@ func (s *s3Service) put(id, dataBase64, contentType string) error {
 	defer cancel()
 	// A reader sent to the bucket gets the object as stored, without the
 	// headers sandboxFile adds, so it is stored as a type no browser runs.
-	_, err = s.client.PutPrivate(ctx, s.namespace, id, data, SafeContentType(contentType))
+	_, err := s.client.PutPrivate(ctx, s.namespace, id, data, SafeContentType(contentType))
 	return err
 }
 

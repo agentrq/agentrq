@@ -115,7 +115,7 @@ func (f *fakeSlack) FileInfo(_ context.Context, token, fileID string) (slacksvc.
 	return slacksvc.File{}, cmp.Or(f.infoErr, errors.New("file_not_found"))
 }
 
-func (f *fakeSlack) DownloadFile(ctx context.Context, token, fileURL string, maxBytes int64) ([]byte, error) {
+func (f *fakeSlack) DownloadFile(ctx context.Context, token, fileURL string, budget *slacksvc.FileBudget) ([]byte, error) {
 	if f.stuck[fileURL] {
 		<-ctx.Done()
 	}
@@ -124,7 +124,8 @@ func (f *fakeSlack) DownloadFile(ctx context.Context, token, fileURL string, max
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.downloads = append(f.downloads, fmt.Sprintf("%s %s %d", token, fileURL, maxBytes))
+	f.downloads = append(f.downloads, fmt.Sprintf("%s %s %d", token, fileURL, budget.Remaining))
+	budget.Remaining -= int64(len(f.files[fileURL]))
 	return []byte(f.files[fileURL]), f.fileErrs[fileURL]
 }
 
