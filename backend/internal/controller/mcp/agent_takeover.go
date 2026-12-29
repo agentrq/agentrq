@@ -705,8 +705,12 @@ func (ps *WorkspaceServer) HoldElicitationAnswer(ctx context.Context, taskID int
 		return false, nil
 	}
 	if ps.routed {
-		if moves, err := ps.turnMoves(ctx, taskID); err != nil || !moves {
+		moves, err := ps.turnMoves(ctx, taskID)
+		if err != nil {
 			return false, err
+		}
+		if !moves {
+			return false, ps.closeLeftQuestion(ctx, taskID, requestID)
 		}
 	}
 	ps.takingMu.Lock()
@@ -739,6 +743,21 @@ func (ps *WorkspaceServer) HoldElicitationAnswer(ctx context.Context, taskID int
 		return false, err
 	}
 	return err == nil, nil
+}
+
+// closeLeftQuestion closes an MCP agent's question that nobody waits on, its
+// server having ended, for an answer to it: left pending it would ask the person
+// for good. Only in cluster mode, where every answer reaches the server that
+// holds the question.
+func (ps *WorkspaceServer) closeLeftQuestion(ctx context.Context, taskID int64, requestID string) error {
+	msgID, c, ok, err := ps.pendingQuestion(ctx, taskID, requestID)
+	if err != nil || !ok || c.Native || ps.awaitsAnswer(requestID) {
+		return err
+	}
+	if err := ps.patchMessage(ctx, taskID, msgID, map[string]any{"status": "cancel"}); !written(err) {
+		return err
+	}
+	return nil
 }
 
 // CloseCutTurn closes what a cut turn left for the next one to take over, when

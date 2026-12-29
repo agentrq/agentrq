@@ -204,6 +204,52 @@ func TestAServerLetGoTellsItsAgents(t *testing.T) {
 	}
 }
 
+// A question ends with the server that asked it: answers go to another one now.
+// Its agent hears once this instance is back, to ask again, and its card closes
+// though the database is slower than that.
+func TestAServerLetGoEndsItsQuestions(t *testing.T) {
+	defer func(d time.Duration) { sayAgain = d }(sayAgain)
+	sayAgain = 10 * time.Millisecond
+	for _, moved := range []bool{false, true} {
+		c := lostBench(t)
+		away := databaseOf(c)
+		var fenced atomic.Bool
+		c.ps.dbAway = fenced.Load
+		done, up := make(chan error, 1), make(chan struct{})
+		go func() {
+			_, err := c.ps.askOnCard(context.Background(), 42, "Which?", map[string]any{"type": "elicitation_request", "mode": "url", "status": "pending"}, time.Hour, nil, "", nil, func() { close(up) })
+			done <- err
+		}()
+		<-up
+		m := &Manager{servers: map[int64]*WorkspaceServer{100: c.ps}, away: func() bool { return !moved }}
+		for len(c.ps.questionsWhere(func(askedQuestion) bool { return true })) == 0 {
+			time.Sleep(time.Millisecond)
+		}
+		away.Store(true)
+		fenced.Store(!moved)
+		m.LetGoAccount("12345")
+		if !moved {
+			select {
+			case err := <-done:
+				t.Fatalf("ended with %v while nobody could be asked again", err)
+			case <-time.After(20 * time.Millisecond):
+			}
+			fenced.Store(false)
+		}
+		select {
+		case err := <-done:
+			if !errors.Is(err, errAskStopping) {
+				t.Errorf("moved %v: ended with %v, want word to ask again", moved, err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("moved %v: the agent still waits", moved)
+		}
+		c.want(t, 42, "pending")
+		away.Store(false)
+		c.waitStatuses(t, 42, "cancel")
+	}
+}
+
 // What the database being away refused is told too, as the word for it goes
 // with the server.
 func TestAServerLetGoTellsOfARefusalNotYetTold(t *testing.T) {

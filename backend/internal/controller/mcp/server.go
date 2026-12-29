@@ -2399,6 +2399,11 @@ func (ps *WorkspaceServer) askOnCard(ctx context.Context, taskID int64, message 
 		return cancelledWith(status), nil
 	}
 
+	// A native agent's turn hears by its own connection that it moves.
+	var letGo <-chan struct{}
+	if link == "" {
+		letGo = ps.streamsEnded
+	}
 	select {
 	case resp := <-ch:
 		// One given before the question was placed was checked by nobody.
@@ -2471,6 +2476,10 @@ func (ps *WorkspaceServer) askOnCard(ctx context.Context, taskID int64, message 
 	case <-ps.stopping:
 		ps.dropQuestion(ctx, taskID, msgID)
 		return elicitationResponse{}, errAskStopping
+	case <-letGo:
+		// Another server has the account by now, and answers go there.
+		ps.closeQuestion(taskID, msgID, "cancel")
+		return elicitationResponse{}, errAskStopping
 	}
 }
 
@@ -2491,8 +2500,14 @@ func turnMoving(ctx context.Context) bool {
 // closeQuestion marks an elicitation nobody is waiting on any more with
 // status: "cancel", or "accept" when the agent completed it by itself.
 func (ps *WorkspaceServer) closeQuestion(taskID, msgID int64, status string) {
-	if msgID != 0 && ps.updateMessageMetadata != nil {
-		_ = ps.patchMessage(context.Background(), taskID, msgID, map[string]any{"status": status})
+	if msgID == 0 || ps.updateMessageMetadata == nil {
+		return
+	}
+	closed := func() bool {
+		return written(ps.patchMessage(context.Background(), taskID, msgID, map[string]any{"status": status}))
+	}
+	if !closed() { // left pending, it would ask the person for good
+		ps.tryAgain("mcp: closing a question", closed)
 	}
 }
 
@@ -2561,7 +2576,8 @@ func (ps *WorkspaceServer) RespondToElicitation(ctx context.Context, requestID, 
 func (ps *WorkspaceServer) deliverAnswer(requestID string, ch chan elicitationResponse, resp elicitationResponse) bool {
 	ps.elicitationsMu.Lock()
 	defer ps.elicitationsMu.Unlock()
-	if resp.Action != "cancel" && ps.answered[requestID] {
+	// Nor one no longer waited on: its answer is with the agent, or it is closed.
+	if resp.Action != "cancel" && (ps.answered[requestID] || ps.elicitations[requestID] != ch) {
 		return false
 	}
 	select {

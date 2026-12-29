@@ -198,6 +198,46 @@ func TestMarkLeftBehindAnMCPAgent(t *testing.T) {
 	})
 }
 
+// An answer to a question whose server has ended closes it: nobody waits on it
+// in the whole cluster. Not one that is waited on here, nor a native agent's.
+func TestAnAnswerClosesAQuestionNobodyWaitsOn(t *testing.T) {
+	ctx := context.Background()
+	const left = `{"type":"elicitation_request","requestId":"q1","status":"pending","expiresAt":"2999-01-01T00:00:00Z"}`
+	for name, tc := range map[string]struct {
+		card, want string
+		set        func(*moving)
+		fails      bool
+	}{
+		"left":         {card: left, want: "cancel"},
+		"native":       {card: whichOne, want: "pending"},
+		"waited on":    {card: left, want: "pending", set: func(m *moving) { m.ps.awaitAnswer("q1") }},
+		"not written":  {card: left, want: "pending", set: func(m *moving) { m.writeErr = errNoDatabase }, fails: true},
+		"not readable": {card: left, want: "pending", set: func(m *moving) { m.readErr = errNoDatabase }, fails: true},
+	} {
+		m := newMoving(t)
+		m.store.running = nil
+		m.says(6, 1, "agent", tc.card)
+		if tc.set != nil {
+			tc.set(m)
+		}
+		held, err := m.ps.HoldElicitationAnswer(ctx, 42, "q1", "accept", nil)
+		if held || errors.Is(err, errNoDatabase) != tc.fails || m.card(t, 6)["status"] != tc.want {
+			t.Errorf("%s: held %v, %v, the card %v; want it %s", name, held, err, m.card(t, 6)["status"], tc.want)
+		}
+	}
+}
+
+// Of two answers one is used, and the other is told so though the question
+// ended between its two looks at it.
+func TestAnAnswerToAQuestionThatJustEnded(t *testing.T) {
+	m := newMoving(t)
+	ch := m.ps.awaitAnswer("q1")
+	delete(m.ps.elicitations, "q1")
+	if m.ps.deliverAnswer("q1", ch, elicitationResponse{Action: "decline"}) {
+		t.Error("an answer nobody reads was taken")
+	}
+}
+
 // A turn replaced by a later one is over, its end still its runner's to post,
 // and leaving it does not take the later one's footer.
 func TestTurnReplacedByAnother(t *testing.T) {

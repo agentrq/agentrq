@@ -117,7 +117,8 @@ func (ps *WorkspaceServer) owes() bool {
 	ps.checksMu.Lock()
 	marked := len(ps.checks)
 	ps.checksMu.Unlock()
-	return marked > 0 || len(ps.callsWhere(func(*permissionCall) bool { return true })) > 0
+	return marked > 0 || len(ps.callsWhere(func(*permissionCall) bool { return true })) > 0 ||
+		len(ps.questionsWhere(func(q askedQuestion) bool { return q.link == "" })) > 0
 }
 
 // tellLost tells every MCP agent waiting here that its request is lost, and
