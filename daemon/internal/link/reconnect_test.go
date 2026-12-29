@@ -135,14 +135,17 @@ func TestTheWaitStartsOverOnlyAfterAConnectionThatWorked(t *testing.T) {
 }
 
 // A server that moves a machine to another one says so, often right after an
-// outage and before the first keepalive: that outage's long wait is over.
-func TestAMachineToldToMoveComesBackSoon(t *testing.T) {
+// outage and before the first keepalive: that outage's long wait is over. One
+// that only ever sends it on is backed off.
+func TestAMachineSentOnComesBackSoon(t *testing.T) {
+	const ms = time.Millisecond
+	// After five refused dials, with the random part at one half.
 	for name, tc := range map[string]struct {
 		code int
-		want []time.Duration // with the random part at one half
+		want []time.Duration
 	}{
-		"told to go elsewhere": {websocket.CloseGoingAway, []time.Duration{3 * time.Second, 1500 * time.Millisecond}},
-		"turned away":          {websocket.ClosePolicyViolation, []time.Duration{24 * time.Second, 45 * time.Second}},
+		"sent on":     {websocket.CloseGoingAway, []time.Duration{3000 * ms, 1500 * ms, 3000 * ms, 6000 * ms}},
+		"turned away": {websocket.ClosePolicyViolation, []time.Duration{24000 * ms, 45000 * ms, 45000 * ms, 45000 * ms}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			b := newBackend(t)
@@ -155,11 +158,13 @@ func TestAMachineToldToMoveComesBackSoon(t *testing.T) {
 			for range 5 {
 				clock.next(t)
 			}
-			waitFor(t, func() bool { return len(b.controls(t, wire.OpHello)) > 0 }, "it did not connect")
-			b.refuseNext(1)
-			b.closeSocket(t, tc.code)
-
-			if got := []time.Duration{clock.next(t), clock.next(t)}; !slices.Equal(got, tc.want) {
+			var got []time.Duration
+			for i := range tc.want {
+				waitFor(t, func() bool { return len(b.controls(t, wire.OpHello)) > i }, "it did not come back")
+				b.closeSocket(t, tc.code)
+				got = append(got, clock.next(t))
+			}
+			if !slices.Equal(got, tc.want) {
 				t.Fatalf("waits = %v, want %v", got, tc.want)
 			}
 		})

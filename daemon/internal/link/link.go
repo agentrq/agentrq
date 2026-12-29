@@ -133,7 +133,7 @@ func New(profile, url string, id Identity, d Dialer, s *supervisor.Supervisor, l
 
 // Run connects, serves, and reconnects until the context ends.
 func (l *Link) Run(ctx context.Context) error {
-	attempt := 0
+	attempt, sentOn := 0, false
 	for {
 		l.answered = false
 		err := l.once(ctx)
@@ -146,8 +146,11 @@ func (l *Link) Run(ctx context.Context) error {
 		// The first ping goes out PingEvery after the dial, so an answer means
 		// the server kept this daemon that long and was still there. One that
 		// refuses it, or stays silent, is backed off as before. One that sends
-		// it elsewhere (1001) may do so sooner, and worked too.
-		if l.answered || websocket.IsCloseError(err, websocket.CloseGoingAway) {
+		// it elsewhere (1001) may do so sooner, and worked too: once, or two
+		// that disagree on whose machine it is are dialled for ever.
+		again := sentOn
+		sentOn = websocket.IsCloseError(err, websocket.CloseGoingAway)
+		if l.answered || sentOn && !again {
 			attempt, wait = 1, Resume(l.Rand)
 		}
 		// Logged at the level it deserves: a machine that cannot reach its
