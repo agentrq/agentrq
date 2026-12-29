@@ -7,6 +7,7 @@ package base
 import (
 	"context"
 	"errors"
+	"fmt"
 	"iter"
 	"slices"
 	"time"
@@ -50,6 +51,10 @@ type (
 	}
 )
 
+// ErrNoAccount is an import into an account that is gone. It is ErrNotFound
+// too, which alone may be anything else that is missing.
+const ErrNoAccount err = "the account is gone"
+
 // errRolledBack rolls a check back.
 const errRolledBack err = "an account import's check is rolled back"
 
@@ -57,16 +62,21 @@ const errRolledBack err = "an account import's check is rolled back"
 // other and it is not deleted meanwhile, reads its AccountImportState, and
 // writes the rows run's Plan makes of it, all in one transaction: an error of
 // Plan, Finish or an add-on's hook is ImportAccount's, as it is, and nothing is
-// written. ErrNotFound when there is no account.
+// written. ErrNoAccount when there is no account.
 func (r *repository) ImportAccount(ctx context.Context, run AccountImportRun) error {
 	err := r.change(ctx, func(tx *gorm.DB) error {
 		if err := accounts.Share(tx); err != nil {
 			return err
 		}
-		if err := r.accounts().Lock(tx, run.UserID); err != nil {
+		if err := r.lockAccount(tx, run.UserID); err != nil {
 			return err
 		}
-		if _, err := r.accounts().Get(tx, run.UserID); err != nil {
+		// The workspaces what comes in may land in: none is deleted, merged or
+		// given another id meanwhile, and their settings may still change.
+		var held []int64
+		err := tx.Model(&model.Workspace{}).Clauses(clause.Locking{Strength: "KEY SHARE"}).
+			Where("user_id = ?", run.UserID).Order("id asc").Pluck("id", &held).Error
+		if err != nil {
 			return err
 		}
 		state, err := accountImportState(tx, run.UserID, run.PersonID, run.IDs)
@@ -100,6 +110,18 @@ func (r *repository) ImportAccount(ctx context.Context, run AccountImportRun) er
 	})
 	if errors.Is(err, errRolledBack) {
 		return nil
+	}
+	return err
+}
+
+// lockAccount holds an account until tx ends, ErrNoAccount when it is gone.
+func (r *repository) lockAccount(tx *gorm.DB, userID int64) error {
+	err := r.accounts().Lock(tx, userID)
+	if err == nil {
+		_, err = r.accounts().Get(tx, userID)
+	}
+	if errors.Is(err, ErrNotFound) {
+		return fmt.Errorf("%w: %w", ErrNoAccount, err)
 	}
 	return err
 }

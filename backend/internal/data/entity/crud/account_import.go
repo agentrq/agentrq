@@ -28,6 +28,9 @@ const (
 	// AccountImportMaxRecordBytes is about how much JSON one record may be, a
 	// task's messages counted one by one: it is held whole to be read.
 	AccountImportMaxRecordBytes = 16 << 20
+	// AccountImportMaxSectionBytes is how much JSON an add-on's section may
+	// be: a larger one is left out, and the rest of the file comes in.
+	AccountImportMaxSectionBytes = 64 << 20
 )
 
 // AccountImportRefused is an import refused before anything was written:

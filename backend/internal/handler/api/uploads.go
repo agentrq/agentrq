@@ -23,8 +23,12 @@ const (
 	// _uploadHeader names a held upload to its handler. A client's own is
 	// dropped, and it could name none: each is random.
 	_uploadHeader = "X-Agentrq-Upload"
-	// _uploadWait is how long an upload is read for.
-	_uploadWait = 5 * time.Minute
+	// _uploadWait is how long an upload is read for at most, and _uploadGrace
+	// and _uploadRate (bytes a second) how long what has come of it may have
+	// taken.
+	_uploadWait  = 5 * time.Minute
+	_uploadGrace = 30 * time.Second
+	_uploadRate  = 32 << 10
 )
 
 // Uploads keeps the body of an import's request out of Fiber, which reads a
@@ -40,6 +44,26 @@ type upload struct {
 	size int64
 }
 
+// steady is a body that is to keep coming: its connection's reads end once it
+// is slower than _uploadRate, so none holds its place for want of sending.
+type steady struct {
+	body     io.Reader
+	deadline func(time.Time) error
+	start    time.Time
+	n        int64
+}
+
+func (s *steady) Read(p []byte) (int, error) {
+	if s.start.IsZero() {
+		s.start = time.Now()
+	}
+	// Fails only on a writer with no connection behind it.
+	_ = s.deadline(s.start.Add(min(_uploadWait, _uploadGrace+time.Duration(s.n/_uploadRate)*time.Second)))
+	n, err := s.body.Read(p)
+	s.n += int64(n)
+	return n, err
+}
+
 // Handler is next, Fiber, with those bodies held back.
 func (u *Uploads) Handler(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -48,9 +72,10 @@ func (u *Uploads) Handler(next http.Handler) http.Handler {
 			return
 		}
 		// Fails only on a writer with no connection behind it.
-		_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(_uploadWait))
+		conn := http.NewResponseController(w)
+		_ = conn.SetReadDeadline(time.Now().Add(_uploadWait))
 		// One byte more than is taken, for its reader to tell.
-		body := http.MaxBytesReader(w, r.Body, entity.AccountImportMaxUpload+1)
+		body := &steady{body: http.MaxBytesReader(w, r.Body, entity.AccountImportMaxUpload+1), deadline: conn.SetReadDeadline}
 		name := rand.Text()
 		u.held.Store(name, upload{body: body, size: r.ContentLength})
 		defer u.held.Delete(name)

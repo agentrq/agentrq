@@ -67,3 +67,10 @@ func FromAccountExportResponseEntityToHTTPResponse(rs *entity.AccountExport) []b
 	payload, _ := json.Marshal(out)
 	return payload
 }
+
+// FromAccountExportNotesToHeader is notes, in plain ASCII, as a JSON list for
+// a header.
+func FromAccountExportNotesToHeader(notes []string) []byte {
+	b, _ := json.Marshal(notes)
+	return b
+}

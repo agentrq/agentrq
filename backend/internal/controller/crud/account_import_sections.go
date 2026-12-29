@@ -7,6 +7,7 @@ package crud
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"time"
@@ -76,7 +77,12 @@ func (a *accountImport) checkSections(tx base.Tx) error {
 	before := maps.Clone(a.sectionCutoffs)
 	for _, s := range a.c.addOns.AccountData {
 		known[s.Name] = true
-		if in, there := a.file.Sections[s.Name]; there && (in.Version < 1 || in.Version > s.Version) {
+		in, there := a.file.Sections[s.Name]
+		switch {
+		case !there:
+		case in.TooLarge:
+			a.skip("section %q is left out: it is larger than %d MB, the most an import takes of one", s.Name, entity.AccountImportMaxSectionBytes>>20)
+		case in.Version < 1 || in.Version > s.Version:
 			a.skip("section %q is left out: it is version %d, and this server reads up to version %d", s.Name, in.Version, s.Version)
 		}
 	}
@@ -140,7 +146,7 @@ func (a *accountImport) runSections(cutoffs map[string]time.Time, step func(Acco
 	a.sections = map[string]addon.AccountDataResult{}
 	for _, s := range a.c.addOns.AccountData {
 		in, there := a.file.Sections[s.Name]
-		if !there || in.Version < 1 || in.Version > s.Version {
+		if !there || in.TooLarge || in.Version < 1 || in.Version > s.Version {
 			continue
 		}
 		var out addon.AccountDataResult
@@ -157,6 +163,10 @@ func (a *accountImport) runSections(cutoffs map[string]time.Time, step func(Acco
 			})
 			return err
 		})
+		if errors.Is(err, entity.ErrNotFound) {
+			// What the add-on missed is no account, nor a page, that is gone.
+			return fmt.Errorf("the %s section: %v", s.Name, err)
+		}
 		if err != nil {
 			return fmt.Errorf("the %s section: %w", s.Name, err)
 		}

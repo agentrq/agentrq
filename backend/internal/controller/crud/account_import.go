@@ -21,6 +21,7 @@ import (
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/idgen"
+	"github.com/agentrq/agentrq/backend/internal/service/image"
 	"github.com/agentrq/agentrq/backend/internal/service/schedule"
 )
 
@@ -40,6 +41,9 @@ type AccountImportController interface {
 	CheckAccountImport(ctx context.Context, req entity.AccountImportRequest) (entity.AccountImported, error)
 	ImportAccountData(ctx context.Context, req entity.AccountImportRequest) (entity.AccountImported, error)
 }
+
+// cronScheduleMaxChars is the width of the tasks.cron_schedule column.
+const cronScheduleMaxChars = 64
 
 // accountImportClockSkew is how far past this server's clock a file's export
 // time may be, for another server's clock: no further, or the account's next
@@ -354,19 +358,28 @@ func stamp(t time.Time) string {
 	return t.UTC().Format("2006-01-02 15:04:05.000 UTC")
 }
 
-// checkIDs refuses every id of the file that is not one AgentRQ made before
-// the file was exported, and answers whether there were none. Its reader
-// marks one that is not written as AgentRQ writes them (negative); 0 is
-// none. An id kept as it is must be one this server will never make.
-func (a *accountImport) checkIDs(file *entity.AccountExport) bool {
-	// The hour a file's export time may be ahead by is no id's.
+// later is whether id was made after the file was exported: an export of
+// v0.35.1 or before has what was made while it read. Such a record stays out,
+// as a later file brings it in, and no id of this server's future is kept.
+func (a *accountImport) later(id int64) bool {
 	until := a.exportedAt
 	if until.After(a.now) {
+		// The hour a file's export time may be ahead by is no id's.
 		until = a.now
 	}
+	return idgen.Time(id).After(until)
+}
+
+// madeLater is why a later record stays out.
+const madeLater = "it was made while the file was exported; a later export has it"
+
+// checkIDs refuses every id of the file that is not one AgentRQ makes, and
+// answers whether there were none. Its reader marks one that is not written
+// as AgentRQ writes them (negative); 0 is none.
+func (a *accountImport) checkIDs(file *entity.AccountExport) bool {
 	bad := func(what string, ids ...int64) {
-		if slices.ContainsFunc(ids, func(id int64) bool { return id != 0 && !idgen.Made(id, until) }) {
-			a.refuse("%s has an id that is not one AgentRQ made before the file was exported", what)
+		if slices.ContainsFunc(ids, func(id int64) bool { return id != 0 && !idgen.Made(id, idgen.Time(id)) }) {
+			a.refuse("%s has an id that is not one AgentRQ makes", what)
 		}
 	}
 	for _, w := range file.Workspaces {
@@ -402,12 +415,13 @@ func hasNUL(s ...string) bool {
 
 // isSupervisor is whether w is an account's supervisor workspace.
 func isSupervisor(w entity.AccountExportWorkspace) bool {
-	return w.Name == entity.SupervisorWorkspaceName && w.ForkOfID == 0 && w.ArchivedAt == nil
+	return strings.TrimSpace(w.Name) == entity.SupervisorWorkspaceName && w.ForkOfID == 0 && w.ArchivedAt == nil
 }
 
 // planWorkspaces finds where each workspace of the file lands here, and
 // makes the rows of those that come in new. The file's supervisor merges into
-// the account's; a workspace from before the cutoff is the one the file's
+// the account's, and a fork of it into it, as a merge would: a file makes no
+// supervisor beside the account's. A workspace from before the cutoff is the one the file's
 // tasks in it that the account has are in, when they are all in one, and
 // lands nowhere otherwise; any other is new.
 func (a *accountImport) planWorkspaces(workspaces []entity.AccountExportWorkspace, tasks []entity.AccountExportTask) {
@@ -457,6 +471,12 @@ func (a *accountImport) planWorkspaces(workspaces []entity.AccountExportWorkspac
 			switch {
 			case isSupervisor(w) && a.state.SupervisorID != 0:
 				a.dest[w.ID], a.existing[w.ID] = a.state.SupervisorID, true
+			case a.mergedFork(w):
+				a.dest[w.ID], a.existing[w.ID] = a.dest[w.ForkOfID], a.existing[w.ForkOfID]
+				a.skip("workspace %q is left out, as a fork of the supervisor: its tasks come into the supervisor", w.Name)
+			case a.later(w.ID):
+				a.unplaced[w.ID] = fmt.Sprintf("workspace %q: %s", w.Name, madeLater)
+				a.skip("%s", a.unplaced[w.ID])
 			case !a.old(w.CreatedAt):
 				a.planWorkspace(w)
 			case len(here[w.ID]) == 1:
@@ -470,6 +490,13 @@ func (a *accountImport) planWorkspaces(workspaces []entity.AccountExportWorkspac
 			}
 		}
 	}
+}
+
+// mergedFork is whether w is a fork of the file's supervisor, whose place here
+// is known.
+func (a *accountImport) mergedFork(w entity.AccountExportWorkspace) bool {
+	_, placed := a.dest[w.ForkOfID]
+	return placed && isSupervisor(a.workspaces[w.ForkOfID])
 }
 
 // planWorkspace makes the row of a workspace that comes in new; a fork's,
@@ -498,9 +525,6 @@ func (a *accountImport) planWorkspace(w entity.AccountExportWorkspace) {
 			return
 		case parent.ID == w.ID || parent.ForkOfID != 0:
 			a.refuse("%s is a fork of a fork", label)
-			return
-		case parent.Name == entity.SupervisorWorkspaceName:
-			a.refuse("%s is a fork of the supervisor workspace", label)
 			return
 		case w.ArchivedAt != nil:
 			a.refuse("%s is an archived fork; a fork is never archived", label)
@@ -552,7 +576,8 @@ func (a *accountImport) planWorkspace(w entity.AccountExportWorkspace) {
 		ForkOfID:              forkOf,
 	}
 	// An icon that is not an image is left out, as a new workspace's is.
-	if w.Icon != "" && a.c.image != nil {
+	// One the server exported is no larger than it keeps them.
+	if w.Icon != "" && a.c.image != nil && image.Within(w.Icon, 32) {
 		if icon, err := a.c.image.ResizeBase64(w.Icon, 32, 32); err == nil {
 			m.Icon = icon
 		}
@@ -738,6 +763,9 @@ func (a *accountImport) planPanoDocs(docs []entity.AccountExportPanoDoc) {
 		case taken:
 			a.skip("%s is left out: another account holds its id", what)
 			continue
+		case a.later(d.ID):
+			a.skip("%s is left out: %s", what, madeLater)
+			continue
 		case title == "":
 			a.refuse("a Pano doc has no title")
 			continue
@@ -791,15 +819,15 @@ type taskPlan struct {
 	a     *accountImport
 	byID  map[int64]entity.AccountExportTask
 	fates map[int64]taskFate
-	// runs are when the subtasks coming in under each parent were made.
-	runs map[int64][]time.Time
+	// runs are when each parent's subtasks were made, to the microsecond, as
+	// Postgres keeps it: true for one the account has.
+	runs map[int64]map[int64]bool
 }
 
 // planTasks makes the rows of the tasks that come in, and their messages'.
-// A subtask's parent is in the file, in the same workspace, and no task is its
-// own ancestor.
+// No task is its own ancestor.
 func (a *accountImport) planTasks(tasks []entity.AccountExportTask) {
-	p := &taskPlan{a: a, byID: make(map[int64]entity.AccountExportTask, len(tasks)), fates: map[int64]taskFate{}, runs: map[int64][]time.Time{}}
+	p := &taskPlan{a: a, byID: make(map[int64]entity.AccountExportTask, len(tasks)), fates: map[int64]taskFate{}, runs: map[int64]map[int64]bool{}}
 	var order []int64
 	for _, t := range tasks {
 		if t.ID == 0 {
@@ -814,21 +842,55 @@ func (a *accountImport) planTasks(tasks []entity.AccountExportTask) {
 		order = append(order, t.ID)
 	}
 	for _, id := range order {
-		p.fate(p.byID[id])
+		p.settle(id)
 	}
 }
 
-// fate decides what comes of t, once, and of its parent first.
-func (p *taskPlan) fate(t entity.AccountExportTask) taskFate {
-	if f, done := p.fates[t.ID]; done {
-		return f
+// parentOf is the task of the file t is under, 0 for none: one that was
+// deleted, or that is in another workspace, is no parent of t's here.
+func (p *taskPlan) parentOf(t entity.AccountExportTask) int64 {
+	if parent, ok := p.byID[t.ParentID]; ok && parent.WorkspaceID == t.WorkspaceID {
+		return t.ParentID
 	}
-	f := p.decide(t)
-	p.fates[t.ID] = f
-	return f
+	return 0
 }
 
-// decide is fate's: it makes t's rows when t comes in.
+// runsOf is p.runs of parent, with those the account has.
+func (p *taskPlan) runsOf(parent int64) map[int64]bool {
+	runs, ok := p.runs[parent]
+	if !ok {
+		runs = map[int64]bool{}
+		for _, at := range p.a.state.Runs[parent] {
+			runs[at.UnixMicro()] = true
+		}
+		p.runs[parent] = runs
+	}
+	return runs
+}
+
+// settle decides what comes of the task id, and first of its ancestors, from
+// the top: each once, and in a loop, however deep a file nests them.
+func (p *taskPlan) settle(id int64) {
+	var line []int64
+	seen := map[int64]bool{}
+	for ; id != 0 && p.fates[id] == 0; id = p.parentOf(p.byID[id]) {
+		if seen[id] {
+			p.a.refuse("task %q is its own ancestor", p.byID[id].Title)
+			for _, member := range line {
+				p.fates[member] = taskRefused
+			}
+			return
+		}
+		seen[id] = true
+		line = append(line, id)
+	}
+	for _, id := range slices.Backward(line) {
+		p.fates[id] = p.decide(p.byID[id])
+	}
+}
+
+// decide is what comes of t, its parent's fate known: it makes t's rows when
+// t comes in.
 func (p *taskPlan) decide(t entity.AccountExportTask) taskFate {
 	a := p.a
 	what := fmt.Sprintf("task %q", t.Title)
@@ -844,6 +906,9 @@ func (p *taskPlan) decide(t entity.AccountExportTask) taskFate {
 	case taken:
 		a.skip("%s is left out: another account holds its id", what)
 		return taskSkipped
+	case a.later(t.ID):
+		a.skip("%s is left out: %s", what, madeLater)
+		return taskSkipped
 	}
 	if _, ok := a.workspaces[t.WorkspaceID]; !ok {
 		a.refuse("%s belongs to a workspace the file does not have", what)
@@ -858,25 +923,26 @@ func (p *taskPlan) decide(t entity.AccountExportTask) taskFate {
 		// Its workspace is refused, its problem already named.
 		return taskRefused
 	}
-	m, ok := a.planTask(t)
+	m, unscheduled, ok := a.planTask(t)
 	if !ok {
 		return taskRefused
 	}
-	m.WorkspaceID = ws
-	if t.ParentID != 0 {
-		if f := p.parent(t, ws); f != taskNew {
+	m.WorkspaceID, m.ParentID = ws, p.parentOf(t)
+	if m.ParentID != 0 {
+		if f := p.under(t, ws); f != taskNew {
 			return f
 		}
 		// The scheduler writes a run once per parent and moment.
-		if slices.ContainsFunc(p.runs[t.ParentID], m.CreatedAt.Equal) {
+		runs, moment := p.runsOf(m.ParentID), m.CreatedAt.UnixMicro()
+		switch here, twice := runs[moment]; {
+		case here:
+			a.skip("%s is left out: its parent here has another subtask created at the same moment", what)
+			return taskSkipped
+		case twice:
 			a.refuse("%s: its parent has another subtask created at the same moment", what)
 			return taskRefused
 		}
-		if slices.ContainsFunc(a.state.Runs[t.ParentID], m.CreatedAt.Equal) {
-			a.skip("%s is left out: its parent here has another subtask created at the same moment", what)
-			return taskSkipped
-		}
-		p.runs[t.ParentID] = append(p.runs[t.ParentID], m.CreatedAt)
+		runs[moment] = false
 	}
 	a.rows.Tasks = append(a.rows.Tasks, m)
 	switch {
@@ -884,8 +950,8 @@ func (p *taskPlan) decide(t entity.AccountExportTask) taskFate {
 		a.schedules++
 	case m.Status == "cron":
 		a.n.Schedules = append(a.n.Schedules, m.Title)
-	case t.Status == pausedTaskStatus && t.CronSchedule != "":
-		a.skip("the schedule of %s is left out, as it was paused: %s", what, t.CronSchedule)
+	case unscheduled != "":
+		a.skip("the schedule of %s is left out, as %s: %.64s", what, unscheduled, t.CronSchedule)
 	}
 	for _, msg := range t.Messages {
 		if msg.Sender != "human" && msg.Sender != "agent" {
@@ -900,34 +966,17 @@ func (p *taskPlan) decide(t entity.AccountExportTask) taskFate {
 	return taskNew
 }
 
-// parent decides t's parent, which t lands in ws under: taskNew when t may
-// come in under it, a coming task or one of the account's in ws; any other
-// fate is t's, its problem added or said.
-func (p *taskPlan) parent(t entity.AccountExportTask, ws int64) taskFate {
+// under decides by t's parent, which has one, whether t may come into ws:
+// taskNew under a coming task, or one of the account's in ws; any other fate
+// is t's, said why.
+func (p *taskPlan) under(t entity.AccountExportTask, ws int64) taskFate {
 	a := p.a
 	what := fmt.Sprintf("task %q", t.Title)
-	parent, ok := p.byID[t.ParentID]
-	switch {
-	case !ok:
-		a.refuse("%s is a subtask of a task the file does not have", what)
-		return taskRefused
-	case parent.WorkspaceID != t.WorkspaceID:
-		a.refuse("%s is a subtask of a task in another workspace", what)
-		return taskRefused
-	}
-	seen := map[int64]bool{t.ID: true}
-	for q := parent; q.ParentID != 0; q = p.byID[q.ParentID] {
-		if seen[q.ID] {
-			a.refuse("%s is its own ancestor", what)
-			return taskRefused
-		}
-		seen[q.ID] = true
-	}
-	switch p.fate(parent) {
+	switch p.fates[t.ParentID] {
 	case taskNew:
 		return taskNew
 	case taskHere:
-		if a.state.Tasks[parent.ID].WorkspaceID == ws {
+		if a.state.Tasks[t.ParentID].WorkspaceID == ws {
 			return taskNew
 		}
 		a.skip("%s is left out: its parent task is in another of your workspaces", what)
@@ -942,9 +991,10 @@ func (p *taskPlan) parent(t entity.AccountExportTask, ws int64) taskFate {
 	return taskSkipped
 }
 
-// planTask is t as it comes in, all but its workspace; ok is false, with the
-// problem added, when it cannot.
-func (a *accountImport) planTask(t entity.AccountExportTask) (m entity.AccountImportTask, ok bool) {
+// planTask is t as it comes in, all but its workspace and parent, and why its
+// schedule stays out, if it does; ok is false, with the problem added, when it
+// cannot.
+func (a *accountImport) planTask(t entity.AccountExportTask) (m entity.AccountImportTask, unscheduled string, ok bool) {
 	what := fmt.Sprintf("task %q", t.Title)
 	title := strings.TrimSpace(t.Title)
 	if title == "" {
@@ -953,46 +1003,62 @@ func (a *accountImport) planTask(t entity.AccountExportTask) (m entity.AccountIm
 	status, cronSchedule := t.Status, t.CronSchedule
 	if status == pausedTaskStatus {
 		// Who it worked for had left, and nobody started it again.
-		status, cronSchedule = "blocked", ""
+		status = "blocked"
+		if cronSchedule != "" {
+			unscheduled = "it was paused"
+		}
+	}
+	if len(cronSchedule) > cronScheduleMaxChars {
+		// SQLite kept what Postgres has no room for.
+		unscheduled = fmt.Sprintf("it is longer than %d characters", cronScheduleMaxChars)
 	}
 	switch {
 	case utf8.RuneCountInString(title) > taskTitleMaxChars:
 		a.refuse("%s: the title is longer than %d characters", what, taskTitleMaxChars)
-		return m, false
+		return m, "", false
 	case hasNUL(t.Title, t.Body, t.CronSchedule):
 		a.refuse("%s holds a NUL character", what)
-		return m, false
+		return m, "", false
 	case !isValidTaskStatus(status):
 		a.refuse("%s: %q is not a task status", what, status)
-		return m, false
+		return m, "", false
 	case !agenttask.ValidAssignee(t.CreatedBy) || !agenttask.ValidAssignee(t.Assignee):
 		a.refuse("%s: its creator and assignee are each human or agent", what)
-		return m, false
+		return m, "", false
 	}
 	var due int64
-	if status == "cron" {
+	if status == "cron" && unscheduled == "" {
 		if cronSchedule == "" {
 			a.refuse("%s is scheduled with no schedule", what)
-			return m, false
+			return m, "", false
 		}
 		if err := schedule.ValidateCronSyntax(cronSchedule); err != nil {
 			a.refuse("%s: %v", what, err)
-			return m, false
+			return m, "", false
 		}
 		from := a.now
 		if schedule.OneTime(cronSchedule) {
-			// Its one minute may have passed: then it was missed, and is not
-			// due again in a year.
+			// Its one minute may have passed: it is not due again in a year.
 			from = a.at(t.UpdatedAt)
 		}
 		due = schedule.DueAt(cronSchedule, from)
+		if due != 0 && due <= a.now.Unix() {
+			// The other server ran it, or missed it: it must not run here too.
+			due, unscheduled = 0, "its time has passed"
+		}
+	}
+	if unscheduled != "" {
+		cronSchedule = ""
+		if status == "cron" {
+			status = "blocked"
+		}
 	}
 	if slices.Contains(openTaskStatuses, status) {
 		status = "blocked"
 	}
 	t.Title, t.Status, t.CronSchedule = title, status, cronSchedule
 	t.CreatedAt, t.UpdatedAt = a.at(t.CreatedAt), a.at(t.UpdatedAt)
-	return entity.AccountImportTask{AccountExportTask: t, CronDueAt: due}, true
+	return entity.AccountImportTask{AccountExportTask: t, CronDueAt: due}, unscheduled, true
 }
 
 // planSettings makes the settings' rows: each group the importing person

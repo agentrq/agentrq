@@ -7,3 +7,6 @@ package accountimport
 type err string
 
 func (e err) Error() string { return string(e) }
+
+// errGivenUp is a job claimed past its attempts.
+const errGivenUp err = "none of its attempts came to an end"

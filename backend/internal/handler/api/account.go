@@ -16,6 +16,7 @@ import (
 	"github.com/gofiber/fiber/v3"
 
 	"github.com/agentrq/agentrq/backend/audit"
+	"github.com/agentrq/agentrq/backend/internal/controller/accountimport"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
@@ -70,6 +71,10 @@ func (h *handler) deleteAccount() fiber.Handler {
 	}
 }
 
+// _exportNotesHeader names what an import would not take of an exported file,
+// for the page to say: the body is the file.
+const _exportNotesHeader = "X-Agentrq-Export-Notes"
+
 // exportAccountData answers everything the account worked on owns, which the
 // middleware has checked the person may work on, as a gzipped JSON
 // file to save, named for the day it was taken. The file itself is gzip, not
@@ -97,8 +102,11 @@ func (h *handler) exportAccountData() fiber.Handler {
 		auditOK(c, audit.AccountExport).Msg("account data exported")
 		var file bytes.Buffer
 		zw := gzip.NewWriter(&file)
-		_, _ = zw.Write(mapper.FromAccountExportResponseEntityToHTTPResponse(rs))
+		unpacked, _ := zw.Write(mapper.FromAccountExportResponseEntityToHTTPResponse(rs))
 		_ = zw.Close() // into memory, which cannot fail
+		if notes := accountimport.TooLargeToImport(rs, file.Len(), unpacked); len(notes) > 0 {
+			c.Set(_exportNotesHeader, string(mapper.FromAccountExportNotesToHeader(notes)))
+		}
 		c.Set(_headerContentType, "application/gzip")
 		c.Set(fiber.HeaderContentDisposition, contentDisposition("attachment", "agentrq-export-"+rs.ExportedAt.Format("2006-01-02")+".json.gz"))
 		c.Set(fiber.HeaderCacheControl, "no-store")

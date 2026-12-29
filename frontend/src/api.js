@@ -1256,8 +1256,18 @@ export async function updateAccountSettings(settings) {
   return res.json();
 }
 
+// What an import would not take of an exported file: sentences, none when it
+// takes it all.
+function exportNotes(res) {
+  try {
+    return JSON.parse(res.headers.get('X-Agentrq-Export-Notes')) ?? [];
+  } catch {
+    return [];
+  }
+}
+
 // Everything the account owns, as the gzipped JSON file the server names:
-// { blob, filename }. Read through the session like every other call, so it
+// { blob, filename, notes }. Read through the session like every other call, so it
 // downloads in the desktop app too, where a plain link carries no cookie.
 // Past the server's daily cap the error carries `retryAt`, a Date, from the
 // Retry-After the server answers with.
@@ -1270,7 +1280,7 @@ export async function exportAccountData() {
     throw err;
   }
   const named = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') || '');
-  return { blob: await res.blob(), filename: named?.[1] || 'agentrq-export.json.gz' };
+  return { blob: await res.blob(), filename: named?.[1] || 'agentrq-export.json.gz', notes: exportNotes(res) };
 }
 
 // The most an import's file may be: entity.AccountImportMaxUpload.

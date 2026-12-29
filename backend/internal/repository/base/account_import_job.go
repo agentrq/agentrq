@@ -12,30 +12,46 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/accounts"
 )
 
 // accountImportClaimTries is how many jobs a claim tries before it gives up
 // for now: each one it loses, another instance took first.
 const accountImportClaimTries = 5
 
-// CreateAccountImportJob stores a job, its file with it.
-func (r *repository) CreateAccountImportJob(ctx context.Context, j model.AccountImportJob) error {
-	return r.conn(ctx).Create(&j).Error
+// CreateAccountImportJob stores a job, its file with it, holding the account:
+// of two at once one is stored. It answers false, storing nothing, while the
+// account has one queued or running.
+func (r *repository) CreateAccountImportJob(ctx context.Context, j model.AccountImportJob) (bool, error) {
+	created := false
+	err := r.change(ctx, func(tx *gorm.DB) error {
+		if err := accounts.Share(tx); err != nil {
+			return err
+		}
+		if err := r.lockAccount(tx, j.UserID); err != nil {
+			return err
+		}
+		active, err := hasAccountImportJob(tx, j.UserID)
+		if err != nil || active {
+			return err
+		}
+		created = true
+		return tx.Create(&j).Error
+	})
+	return created && err == nil, err
 }
 
-// DeleteAccountImportJob removes a job.
-func (r *repository) DeleteAccountImportJob(ctx context.Context, id int64) error {
-	return r.conn(ctx).Where("id = ?", id).Delete(&model.AccountImportJob{}).Error
+// HasAccountImportJob is whether an account has a job queued or running.
+func (r *repository) HasAccountImportJob(ctx context.Context, userID int64) (bool, error) {
+	return hasAccountImportJob(r.conn(ctx), userID)
 }
 
-// ActiveAccountImportJobs are the ids of an account's jobs that are queued or
-// running, smallest first.
-func (r *repository) ActiveAccountImportJobs(ctx context.Context, userID int64) ([]int64, error) {
-	ids := []int64{}
-	err := r.conn(ctx).Model(&model.AccountImportJob{}).
+func hasAccountImportJob(db *gorm.DB, userID int64) (bool, error) {
+	var ids []int64
+	err := db.Model(&model.AccountImportJob{}).
 		Where("user_id = ? AND status IN ?", userID, []int16{model.AccountImportQueued, model.AccountImportRunning}).
-		Order("id asc").Pluck("id", &ids).Error
-	return ids, err
+		Limit(1).Pluck("id", &ids).Error
+	return len(ids) > 0, err
 }
 
 // LastAccountImportJob is an account's newest job, without its file, or
@@ -96,10 +112,10 @@ func (r *repository) FinishAccountImportJob(ctx context.Context, id int64, attem
 	return r.claimedAccountImportJob(ctx, id, attempts, map[string]any{"status": status, "file": nil, "result": result, "finished_at": now, "updated_at": now})
 }
 
-// RequeueAccountImportJob puts a job a worker claimed back in the queue, for
-// another attempt; false as FinishAccountImportJob.
-func (r *repository) RequeueAccountImportJob(ctx context.Context, id int64, attempts int, now time.Time) (bool, error) {
-	return r.claimedAccountImportJob(ctx, id, attempts, map[string]any{"status": model.AccountImportQueued, "updated_at": now})
+// RequeueAccountImportJob puts a job a worker claimed back in the queue, with
+// spent of its attempts used up; false as FinishAccountImportJob.
+func (r *repository) RequeueAccountImportJob(ctx context.Context, id int64, attempts, spent int, now time.Time) (bool, error) {
+	return r.claimedAccountImportJob(ctx, id, attempts, map[string]any{"status": model.AccountImportQueued, "attempts": spent, "updated_at": now})
 }
 
 // HeartbeatAccountImportJob says the job's instance is still at it, while the

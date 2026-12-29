@@ -217,14 +217,13 @@ type Repository interface {
 	ExportTasks(ctx context.Context, userID, afterID int64, limit int) ([]model.Task, error)
 	ExportMessages(ctx context.Context, taskIDs []int64) ([]model.Message, error)
 	ImportAccount(ctx context.Context, run AccountImportRun) error
-	CreateAccountImportJob(ctx context.Context, j model.AccountImportJob) error
-	DeleteAccountImportJob(ctx context.Context, id int64) error
-	ActiveAccountImportJobs(ctx context.Context, userID int64) ([]int64, error)
+	CreateAccountImportJob(ctx context.Context, j model.AccountImportJob) (bool, error)
+	HasAccountImportJob(ctx context.Context, userID int64) (bool, error)
 	LastAccountImportJob(ctx context.Context, userID int64) (model.AccountImportJob, error)
 	AccountImportJobTimes(ctx context.Context, userID int64, since time.Time) ([]time.Time, error)
 	ClaimAccountImportJob(ctx context.Context, now, staleBefore time.Time) (model.AccountImportJob, bool, error)
 	FinishAccountImportJob(ctx context.Context, id int64, attempts int, status int16, result string, now time.Time) (bool, error)
-	RequeueAccountImportJob(ctx context.Context, id int64, attempts int, now time.Time) (bool, error)
+	RequeueAccountImportJob(ctx context.Context, id int64, attempts, spent int, now time.Time) (bool, error)
 	HeartbeatAccountImportJob(ctx context.Context, id int64, attempts int, now time.Time) error
 	// GitHub App installations an account imports private skills through.
 	ListGitHubInstallations(ctx context.Context, userID int64) ([]model.GitHubInstallation, error)

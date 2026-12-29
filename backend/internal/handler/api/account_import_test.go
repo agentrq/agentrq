@@ -227,6 +227,28 @@ func TestUploadsReadNoMoreThanAnImportTakes(t *testing.T) {
 	}
 }
 
+// A body that keeps coming is read for up to _uploadWait; one that stalls gives
+// its place up after _uploadGrace.
+func TestAnUploadThatStallsIsCut(t *testing.T) {
+	var until []time.Time
+	s := &steady{body: &counted{}, deadline: func(at time.Time) error { until = append(until, at); return nil }}
+	read := func(n int) time.Duration {
+		if _, err := s.Read(make([]byte, n)); err != nil {
+			t.Fatal(err)
+		}
+		return until[len(until)-1].Sub(s.start)
+	}
+	if d := read(10 * _uploadRate); d != _uploadGrace {
+		t.Errorf("the first read may take %v", d)
+	}
+	if d := read(1 << 30); d != _uploadGrace+10*time.Second {
+		t.Errorf("after ten seconds' worth: %v", d)
+	}
+	if d := read(1); d != _uploadWait {
+		t.Errorf("after a lot: %v, want no more than %v", d, _uploadWait)
+	}
+}
+
 type counted struct{ n int64 }
 
 func (c *counted) Read(p []byte) (int, error) { c.n += int64(len(p)); return len(p), nil }

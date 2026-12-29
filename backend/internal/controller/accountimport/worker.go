@@ -16,6 +16,7 @@ import (
 	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 )
 
@@ -97,7 +98,16 @@ func (c *controller) next(ctx context.Context) bool {
 func (c *controller) run(ctx context.Context, j entity.AccountImportJob) bool {
 	gz := j.File
 	j.File = nil
+	over := j.Attempts > maxAttempts
+	if over {
+		// Each attempt ended its server, or it would have ended here. Without
+		// its file it writes nothing, and says if one of them committed.
+		gz = nil
+	}
 	imported, err := c.bringIn(ctx, j, gz)
+	if over && err != nil && !errors.Is(err, base.ErrNoAccount) {
+		err = errGivenUp
+	}
 	// What ends the run is written even when the worker is stopping.
 	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), writeTimeout)
 	defer cancel()
@@ -109,15 +119,19 @@ func (c *controller) run(ctx context.Context, j entity.AccountImportJob) bool {
 	case errors.As(err, &refused):
 		j.Status, j.Reasons = entity.AccountImportFailed, shortened(refused.Problems)
 		c.end(wctx, j, entity.AccountImportOutcomeRefused, failedSubject, refusedTemplate)
-	case errors.Is(err, entity.ErrNotFound):
-		// The account is gone: nobody to tell.
+	case errors.Is(err, base.ErrNoAccount):
+		// Nobody to tell.
 		j.Status = entity.AccountImportFailed
 		c.end(wctx, j, entity.AccountImportOutcomeFailed, "", nil)
 	case j.Attempts < maxAttempts || ctx.Err() != nil:
-		// Cut short by a stop, it is not the job's fault: another instance, or
-		// the next start, runs it again.
+		// Cut short by a stop, it is not the job's fault, nor one of its
+		// attempts: another instance, or the next start, runs it again.
+		spent := j.Attempts
+		if ctx.Err() != nil {
+			spent--
+		}
 		zlog.Warn().Err(err).Int64("jobID", j.ID).Int("attempt", j.Attempts).Msg("[accountimport] an import failed; it is queued again")
-		if _, err := c.Repository.RequeueAccountImportJob(wctx, j.ID, j.Attempts, time.Now().UTC()); err != nil {
+		if _, err := c.Repository.RequeueAccountImportJob(wctx, j.ID, j.Attempts, spent, time.Now().UTC()); err != nil {
 			zlog.Error().Err(err).Int64("jobID", j.ID).Msg("[accountimport] failed to queue an import again")
 		}
 		return false

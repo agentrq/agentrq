@@ -924,6 +924,9 @@ paths:
           headers:
             Content-Disposition:
               schema: { type: string, example: 'attachment; filename="agentrq-export-2026-11-28.json.gz"' }
+            X-Agentrq-Export-Notes:
+              description: What an import would not take of this file, as a JSON list of sentences; left out when it takes it all.
+              schema: { type: string }
           content:
             application/gzip:
               schema:
@@ -963,7 +966,8 @@ paths:
         With `confirm=true` it is checked again and imported in the background;
         the person is emailed how it ended when SMTP is set up. Asks for the
         `account:export` scope too. A file may be 32 MB, 128 MB unpacked, and
-        hold 500,000 messages and 100,000 of everything else. An account may
+        hold 500,000 messages and 100,000 of everything else; an add-on's
+        section over 64 MB is left out. An account may
         start account.maxImportsPerDay imports in any 24 hours.
       parameters:
         - name: confirm
@@ -987,7 +991,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/AccountImportResponse' }
         '409':
-          description: Another import into the account is under way
+          description: Another import into the account is under way, or another file of it is being checked
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }

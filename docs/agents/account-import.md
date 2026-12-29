@@ -9,7 +9,12 @@ transaction in `repository/base`.
 
 - **The file is untrusted.** The account and the person are the session's, and
   nothing in the file names either. An id in it is believed only if a server
-  could have made it before the export, and nobody else holds it.
+  could have made it before the export, and nobody else holds it. Nor may its
+  shape cost anything: no walk per task, no icon decoded before its size is
+  read, no second supervisor by a name or a fork.
+- **An ordinary file has odd ends, and is never refused for one**: runs of a
+  deleted schedule, what was made while it was written, a one-time schedule
+  that ran since. Leave that part out and say so.
 - **The export only grows.** A file of v0.28.5 imports, with no `sections` and
   without what came after it. A new field is optional at import; a field never
   changes its meaning.
@@ -22,12 +27,17 @@ transaction in `repository/base`.
   one file at a time on a server** are what keeps an import within 400 MB on a
   1 GB server. The counts matter as much as the bytes: many empty records cost
   more memory than a few large ones. Measure before raising one.
+- **An add-on's section may be 64 MB, any other record 16 MB.** A larger section
+  is read to nowhere, so it never costs the rest of the file. The export says
+  what an import would not take (`TooLargeToImport`): a new limit goes there too.
 - **It is held in memory, never in a temp file**: the image has no `/tmp`.
 - **Nothing is kept before the person approves**, so the file is sent twice,
   and checked again the second time and when it is imported.
 - **The job's id names the run.** The transaction stores it with the account's
   cutoff, so an attempt after one that committed writes nothing and answers
   that one's counts.
+- **A job is claimed once more than it is tried**, to end it: each try may have
+  killed its server, so that claim never unpacks the file.
 - **Every write that ends a run names its attempt**: a server whose claim was
   taken over ends nothing and emails nobody.
 - **A refusal says when to come back in `retryAt`, never in a `Retry-After`**:

@@ -13,6 +13,7 @@ import (
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/service/idgen"
 	"github.com/mustafaturan/monoflake"
 )
 
@@ -125,6 +126,7 @@ func (c *controller) ExportAccountData(ctx context.Context, req entity.ExportAcc
 	if out.Sections, err = c.exportSections(ctx, uid); err != nil {
 		return nil, err
 	}
+	dropLater(out)
 	// Who asked, the person, is emailed that the data was taken, from this
 	// event.
 	c.emitEvent(ctx, entity.CRUDEvent{
@@ -135,6 +137,18 @@ func (c *controller) ExportAccountData(ctx context.Context, req entity.ExportAcc
 		Actor:        entity.ActorHuman,
 	})
 	return out, nil
+}
+
+// dropLater takes out of e what was made while it was read, after its export
+// time: the next file has it. In this one, an import would bring it in and
+// then again from the next, as it is newer than the cutoff this one leaves.
+func dropLater(e *entity.AccountExport) {
+	later := func(id int64) bool { return idgen.Time(id).After(e.ExportedAt) }
+	e.Workspaces = slices.DeleteFunc(e.Workspaces, func(w entity.AccountExportWorkspace) bool { return later(w.ID) })
+	e.Presets = slices.DeleteFunc(e.Presets, func(p entity.AccountExportPreset) bool { return later(p.WorkspaceID) })
+	e.Memories = slices.DeleteFunc(e.Memories, func(m entity.AccountExportMemory) bool { return later(m.WorkspaceID) })
+	e.PanoDocs = slices.DeleteFunc(e.PanoDocs, func(d entity.AccountExportPanoDoc) bool { return later(d.ID) })
+	e.Tasks = slices.DeleteFunc(e.Tasks, func(t entity.AccountExportTask) bool { return later(t.ID) })
 }
 
 // countAccountExport keeps this download and refuses it when it is past the

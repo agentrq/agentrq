@@ -66,6 +66,9 @@ type (
 	AccountExportSection struct {
 		Version int
 		Data    json.RawMessage
+		// TooLarge marks a section of an imported file whose data was not
+		// read, as it is over AccountImportMaxSectionBytes.
+		TooLarge bool
 	}
 
 	AccountExportProfile struct {

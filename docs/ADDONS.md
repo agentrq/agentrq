@@ -799,6 +799,10 @@ file with no `sections`, from an older server, imports as any other.
   address or an invitation link. Say in `Skipped` what has to be set up again.
 - **An error of `Export` fails the whole export**, so no file looks whole that
   is not.
+- **Keep a section under 64 MB of JSON.** An import leaves a larger one out and
+  brings in the rest; the export tells the person so. Read `Data` once in each
+  of `Check` and `Write`, and keep nothing of it after: the server has about
+  400 MB for the whole import.
 - **Believe nothing in the file.** Anybody can write one. It names no account
   and no person: `AccountID` and `PersonID` come from the session, and an email
   address in the file is text, never a member. Hold what comes in to the rules

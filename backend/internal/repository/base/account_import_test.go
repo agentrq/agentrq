@@ -346,8 +346,8 @@ func TestImportAccount_NoAccountIsNotFound(t *testing.T) {
 				t.Error("planned an import for no account")
 				return model.AccountImportRows{}, nil
 			}))
-			if !errors.Is(err, ErrNotFound) {
-				t.Errorf("ImportAccount returned %v, want ErrNotFound", err)
+			if !errors.Is(err, ErrNoAccount) || !errors.Is(err, ErrNotFound) {
+				t.Errorf("ImportAccount returned %v, want ErrNoAccount", err)
 			}
 		})
 	}
@@ -695,6 +695,47 @@ func TestImportAccount_AFailedDefaultWritesNothing(t *testing.T) {
 	}))
 	if n := countRows(db, &model.Workspace{}, "id = ?", 1000); !errors.Is(err, boom) || n != 0 {
 		t.Errorf("ImportAccount returned %v and left %d", err, n)
+	}
+}
+
+// On Postgres, whose transactions run at once, a workspace the account has
+// waits to be deleted until the import that may write into it is over, and
+// takes other changes meanwhile.
+func TestImportAccount_HoldsTheAccountsWorkspaces(t *testing.T) {
+	if os.Getenv("AGENTRQ_TEST_POSTGRES_DSN") == "" {
+		t.Skip("needs Postgres")
+	}
+	db := accountImportDBs(t)[1].db
+	seedAccountImport(t, db)
+	var ws model.Workspace
+	if err := db.Where("user_id = ?", aiUser).Take(&ws).Error; err != nil {
+		t.Fatal(err)
+	}
+	impatient := func(change func(tx *gorm.DB) error) error {
+		return db.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Exec("SET LOCAL lock_timeout = '100ms'").Error; err != nil {
+				return err
+			}
+			return change(tx)
+		})
+	}
+	remove := func(tx *gorm.DB) error { _, err := lockWorkspace(tx, ws.ID, aiUser); return err }
+	err := keptByAddOn(t, db).ImportAccount(context.Background(), importRun(func(model.AccountImportState) (model.AccountImportRows, error) {
+		if err := impatient(func(tx *gorm.DB) error {
+			return tx.Model(&model.Workspace{}).Where("id = ?", ws.ID).Update("description", "changed").Error
+		}); err != nil {
+			t.Errorf("a change of its settings waited: %v", err)
+		}
+		if err := impatient(remove); err == nil {
+			t.Error("it could be deleted while the import writes into it")
+		}
+		return model.AccountImportRows{}, nil
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := impatient(remove); err != nil {
+		t.Errorf("after the import: %v", err)
 	}
 }
 

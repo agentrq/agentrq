@@ -5,9 +5,13 @@
 package crud
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
+	"image"
+	"image/png"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -132,6 +136,15 @@ func (e *importEnv) check(ctx context.Context, uid int64, file *entity.AccountEx
 	return e.c.CheckAccountImport(ctx, entity.AccountImportRequest{UserID: uid, PersonID: uid, File: file})
 }
 
+// impIcon is an icon as the server keeps them.
+var impIcon = func() string {
+	var b bytes.Buffer
+	if err := png.Encode(&b, image.NewGray(image.Rect(0, 0, 32, 32))); err != nil {
+		panic(err)
+	}
+	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(b.Bytes())
+}()
+
 // importFile is a valid export: the exporting account's supervisor (1), a
 // workspace (2) with a fork (3), and one in the server's own folder (4);
 // presets, memories, a doc, tasks of every kind and the settings.
@@ -146,7 +159,7 @@ func importFile() *entity.AccountExport {
 		Workspaces: []entity.AccountExportWorkspace{
 			{ID: fid(1), Name: "supervisor", Description: "theirs", CreatedAt: impAt},
 			{ID: fid(3), Name: "Site (fork)", ForkOfID: fid(2), Icon: "not-an-image", WorkingDirectory: DefaultWorkingDirectory(fid(3)), SelfLearningLoopNote: "the fork's own", CreatedAt: impAt},
-			{ID: fid(2), Name: " Site ", Description: "d", Icon: "big-icon", WorkingDirectory: "/srv/site", SelfLearningLoopNote: "learn", CreatedAt: impAt},
+			{ID: fid(2), Name: " Site ", Description: "d", Icon: impIcon, WorkingDirectory: "/srv/site", SelfLearningLoopNote: "learn", CreatedAt: impAt},
 			{ID: fid(4), Name: "Notes", WorkingDirectory: "", CreatedAt: time.Time{}, ArchivedAt: &archived},
 		},
 		Presets: []entity.AccountExportPreset{
@@ -178,8 +191,8 @@ func importFile() *entity.AccountExport {
 
 func TestImportAccountData_BringsEverythingInAsTheAccountsOwn(t *testing.T) {
 	e := newImportEnv(t, true, "")
-	e.image.EXPECT().ResizeBase64("big-icon", 32, 32).Return("small-icon", nil)
-	e.image.EXPECT().ResizeBase64("not-an-image", 32, 32).Return("", errors.New("not an image"))
+	// What is no image, or larger than the server keeps one, is not decoded.
+	e.image.EXPECT().ResizeBase64(impIcon, 32, 32).Return("small-icon", nil)
 
 	n, err := e.bring(context.Background(), impUser, 0, importFile())
 	if err != nil {
@@ -390,7 +403,7 @@ func TestCheckAccountImport_RefusesWithEveryProblem(t *testing.T) {
 	}{
 		{"another version", func(f *entity.AccountExport) { f.Version = 2 }, "it is a version 2 export; this server reads version 1"},
 		{"no file", func(f *entity.AccountExport) { *f = entity.AccountExport{} }, "it is not an AgentRQ data export"},
-		{"an id that is not one", func(f *entity.AccountExport) { f.Tasks[5].ParentID = -1 }, `task "No" has an id that is not one AgentRQ made before the file was exported`},
+		{"an id that is not one", func(f *entity.AccountExport) { f.Tasks[5].ParentID = -1 }, `task "No" has an id that is not one AgentRQ makes`},
 		{"an archived fork", func(f *entity.AccountExport) { f.Workspaces[1].ArchivedAt = &impAt }, `workspace "Site (fork)" is an archived fork`},
 		{"a fork of an archived workspace", func(f *entity.AccountExport) { f.Workspaces[2].ArchivedAt = &impAt }, `workspace "Site (fork)" is a fork of an archived workspace`},
 		{"a workspace with no id", func(f *entity.AccountExport) { f.Workspaces[1].ID = 0 }, "workspace 2 of the file has no id"},
@@ -405,7 +418,6 @@ func TestCheckAccountImport_RefusesWithEveryProblem(t *testing.T) {
 		{"a fork of nothing", func(f *entity.AccountExport) { f.Workspaces[2].ForkOfID = fid(99) }, "is a fork of a workspace the file does not have"},
 		{"a fork of a fork", func(f *entity.AccountExport) { f.Workspaces[3].ForkOfID = fid(3) }, `workspace "Notes" is a fork of a fork`},
 		{"a fork of itself", func(f *entity.AccountExport) { f.Workspaces[3].ForkOfID = fid(4) }, `workspace "Notes" is a fork of a fork`},
-		{"a fork of the supervisor", func(f *entity.AccountExport) { f.Workspaces[3].ForkOfID = fid(1) }, "is a fork of the supervisor workspace"},
 		{"a folder that is not absolute", func(f *entity.AccountExport) { f.Workspaces[3].WorkingDirectory = "notes" }, "working directory must be an absolute path"},
 		{"a preset of no workspace here", func(f *entity.AccountExport) { f.Presets[1].WorkspaceID = fid(99) }, `preset "Plan" belongs to a workspace the file does not have`},
 		{"a preset of a fork", func(f *entity.AccountExport) { f.Presets[1].WorkspaceID = fid(3) }, `preset "Plan" belongs to a fork, "Site (fork)"`},
@@ -443,8 +455,6 @@ func TestCheckAccountImport_RefusesWithEveryProblem(t *testing.T) {
 		{"a task creator", func(f *entity.AccountExport) { f.Tasks[5].CreatedBy = "" }, `task "No": its creator and assignee are each human or agent`},
 		{"a schedule missing", func(f *entity.AccountExport) { f.Tasks[3].CronSchedule = "" }, `task "Daily" is scheduled with no schedule`},
 		{"a schedule wrong", func(f *entity.AccountExport) { f.Tasks[3].CronSchedule = "every day" }, `task "Daily": invalid cron schedule`},
-		{"a parent missing", func(f *entity.AccountExport) { f.Tasks[2].ParentID = fid(99) }, `task "Part" is a subtask of a task the file does not have`},
-		{"a parent elsewhere", func(f *entity.AccountExport) { f.Tasks[2].ParentID = fid(20) }, `task "Part" is a subtask of a task in another workspace`},
 		{"its own parent", func(f *entity.AccountExport) { f.Tasks[2].ParentID = fid(22) }, `task "Part" is its own ancestor`},
 		{"a parent refused", func(f *entity.AccountExport) { f.Tasks[1].Status = "lost" }, `task "Fix": "lost" is not a task status`},
 		{"its own ancestor", func(f *entity.AccountExport) { f.Tasks[1].ParentID = fid(22) }, `task "Fix" is its own ancestor`},

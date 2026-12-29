@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -197,19 +198,26 @@ func TestCheckAccountImport_AHooksRefusalIsTheChecks(t *testing.T) {
 	}
 }
 
-// Paused work comes in blocked, its schedule left out and named; a one-time
-// schedule whose minute passed is due then, not in a year; no time is later
+// Paused work comes in blocked, its schedule left out and named, and so does a
+// one-time schedule whose minute passed, which the other server may have run,
+// and a schedule longer than its column; one still to come is due then; no time is later
 // than now; and whose schedules they are is the person's.
 func TestImportAccountData_SchedulesAndTimes(t *testing.T) {
 	e := newCutoffEnv(t)
 	f := mondayFile()
-	paused, daily, once := mfID(mon09, 20), mfID(mon09, 21), mfID(mon09, 22)
+	paused, daily, once, long, next := mfID(mon09, 20), mfID(mon09, 21), mfID(mon09, 22), mfID(mon09, 24), mfID(mon09, 25)
+	minutes := "0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25 9 * * *"
+	soon := time.Now().UTC().Add(48 * time.Hour)
+	nextSpec := fmt.Sprintf("0 9 %d %d *", soon.Day(), soon.Month())
 	for _, c := range []struct {
 		id              int64
 		title, st, spec string
-	}{{paused, "Paused", "paused", "0 9 * * *"}, {mfID(mon09, 23), "Paused once", "paused", ""}, {daily, "Daily", "cron", "0 9 * * *"}, {once, "Once", "cron", "0 9 8 12 *"}} {
+	}{{paused, "Paused", "paused", "0 9 * * *"}, {mfID(mon09, 23), "Paused once", "paused", ""}, {daily, "Daily", "cron", "0 9 * * *"}, {once, "Once", "cron", "0 9 8 12 *"}, {long, "Long", "cron", minutes}, {next, "Next", "cron", nextSpec}} {
 		task := cutoffTask(c.id, monSite, 0, c.title, mon09)
 		task.Status, task.CronSchedule = c.st, c.spec
+		if c.id == next {
+			task.UpdatedAt = time.Now()
+		}
 		f.Tasks = append(f.Tasks, task)
 	}
 	f.Tasks[0].UpdatedAt = time.Now().Add(100 * 24 * time.Hour)
@@ -218,7 +226,11 @@ func TestImportAccountData_SchedulesAndTimes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(n.Schedules, []string{"Daily", "Once"}) || !reflect.DeepEqual(n.Skipped, []string{`the schedule of task "Paused" is left out, as it was paused: 0 9 * * *`}) {
+	if !reflect.DeepEqual(n.Schedules, []string{"Daily", "Next"}) || !reflect.DeepEqual(n.Skipped, []string{
+		`the schedule of task "Paused" is left out, as it was paused: 0 9 * * *`,
+		`the schedule of task "Once" is left out, as its time has passed: 0 9 8 12 *`,
+		`the schedule of task "Long" is left out, as it is longer than 64 characters: ` + minutes[:64],
+	}) {
 		t.Errorf("schedules %q, skipped %q", n.Schedules, n.Skipped)
 	}
 	tasks := map[int64]model.Task{}
@@ -233,14 +245,16 @@ func TestImportAccountData_SchedulesAndTimes(t *testing.T) {
 			t.Errorf("task %q changed at %v, still to come", r.Title, r.UpdatedAt)
 		}
 	}
-	if p := tasks[paused]; p.Status != "blocked" || p.CronSchedule != "" || p.CronDueAt != 0 {
-		t.Errorf("paused came in as %+v", p)
+	for _, id := range []int64{paused, once, long} {
+		if p := tasks[id]; p.Status != "blocked" || p.CronSchedule != "" || p.CronDueAt != 0 {
+			t.Errorf("%s came in as %+v", p.Title, p)
+		}
 	}
 	if d := tasks[daily]; d.Status != "cron" || d.CronDueAt == 0 {
 		t.Errorf("daily came in as %+v", d)
 	}
-	if o := tasks[once]; o.CronDueAt == 0 || o.CronDueAt == tasks[daily].CronDueAt {
-		t.Errorf("once is due %d", o.CronDueAt)
+	if o := tasks[next]; o.Status != "cron" || o.CronDueAt != time.Date(soon.Year(), soon.Month(), soon.Day(), 9, 0, 0, 0, time.UTC).Unix() {
+		t.Errorf("next came in as %+v", o)
 	}
 }
 
@@ -293,8 +307,7 @@ func TestCheckAccountImport_AnotherServersClock(t *testing.T) {
 		t.Errorf("a clock that is ahead: %v", err)
 	}
 	f.Workspaces[0].ID = mfID(now.Add(20*time.Minute), 1)
-	var refused *entity.AccountImportRefused
-	if _, err := e.check(context.Background(), impUser, f); !errors.As(err, &refused) || !strings.Contains(err.Error(), "has an id that is not one AgentRQ made") {
-		t.Errorf("an id of a time to come: %v", err)
+	if n, err := e.check(context.Background(), impUser, f); err != nil || n.Workspaces != 0 || len(n.Skipped) != 1 {
+		t.Errorf("an id of a time to come: %+v, %v", n, err)
 	}
 }

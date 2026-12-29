@@ -388,9 +388,7 @@ func TestCheckAccountImport_RefusesAFileItCannotTimeOrWhoseIDsAreNotAgentRQs(t *
 	}{
 		{"no export time", func(f *entity.AccountExport) { f.ExportedAt = time.Time{} }, "it has no export time"},
 		{"an export time ahead", func(f *entity.AccountExport) { f.ExportedAt = now.Add(2 * time.Hour) }, "later than this server's clock"},
-		{"an id before inception", func(f *entity.AccountExport) { f.Tasks[0].ID = mfID(time.Date(2026, 2, 28, 0, 0, 0, 0, time.UTC), 1) }, `task "Fix" has an id that is not one AgentRQ made before the file was exported`},
-		{"an id after the export", func(f *entity.AccountExport) { f.PanoDocs[0].ID = mfID(mon12, 1) }, `Pano doc "Plan" has an id that is not one AgentRQ made`},
-		{"a workspace id after the export", func(f *entity.AccountExport) { f.Tasks[1].WorkspaceID = mfID(mon12, 1) }, `task "Part" has an id that is not one`},
+		{"an id before inception", func(f *entity.AccountExport) { f.Tasks[0].ID = mfID(time.Date(2026, 2, 28, 0, 0, 0, 0, time.UTC), 1) }, `task "Fix" has an id that is not one AgentRQ makes`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			e := newCutoffEnv(t)

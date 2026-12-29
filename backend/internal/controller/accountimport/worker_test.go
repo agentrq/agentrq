@@ -16,6 +16,7 @@ import (
 	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
 )
 
 func (e *env) brings(err error) {
@@ -41,7 +42,8 @@ func TestHowAJobEnds(t *testing.T) {
 		"refused":           {err: &entity.AccountImportRefused{Problems: []string{"it names an id twice"}}, runs: 1, reasons: 1, counted: "refused", subject: failedSubject, says: "The reason:\n\n  - it names an id twice\n"},
 		"refused at length": {err: &entity.AccountImportRefused{Problems: problems}, runs: 1, reasons: entity.AccountImportMaxProblems + 1, counted: "refused", subject: failedSubject, says: "The reasons:"},
 		"closed meanwhile":  {closed: true, runs: 1, reasons: 1, counted: "refused", subject: failedSubject, says: reasonClosed},
-		"gone":              {err: entity.ErrNotFound, runs: 1, counted: "failed"},
+		"gone":              {err: base.ErrNoAccount, runs: 1, counted: "failed"},
+		"something missing": {err: entity.ErrNotFound, runs: maxAttempts, counted: "failed", subject: failedSubject, says: "failed on our side"},
 		"failed for good":   {err: boom, runs: maxAttempts, counted: "failed", subject: failedSubject, says: "failed on our side"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -125,11 +127,11 @@ func TestTheImportNamesWhoAsked(t *testing.T) {
 }
 
 // A stop while a file is brought in is not the job's fault: it is queued
-// again whatever its attempts, and never fails for it.
+// again, with that attempt given back, and never fails for it.
 func TestAStopQueuesTheJobAgain(t *testing.T) {
 	e := newEnv(t)
 	e.queued(t)
-	if err := e.db.Model(&model.AccountImportJob{}).Where("true").Update("attempts", 9).Error; err != nil {
+	if err := e.db.Model(&model.AccountImportJob{}).Where("true").Update("attempts", maxAttempts-1).Error; err != nil {
 		t.Fatal(err)
 	}
 	ctx, stop := context.WithCancel(context.Background())
@@ -141,10 +143,47 @@ func TestAStopQueuesTheJobAgain(t *testing.T) {
 	if s := e.last(t).Status; s != entity.AccountImportQueued || len(e.emails) != 0 {
 		t.Errorf("it is %v, emailed %v", s, e.emails)
 	}
+	var j model.AccountImportJob
+	if err := e.db.Take(&j).Error; err != nil || j.Attempts != maxAttempts-1 {
+		t.Errorf("%d attempts, %v: want the one that was stopped given back", j.Attempts, err)
+	}
 	// Stopped, it takes no more.
 	e.work <- struct{}{}
 	if e.next(ctx) {
 		t.Error("a stopped worker goes on")
+	}
+}
+
+// A job whose every attempt ended its server is not tried again: it fails, and
+// only one that had committed is done.
+func TestAJobPastItsAttempts(t *testing.T) {
+	for name, tc := range map[string]struct {
+		err     error
+		want    entity.AccountImportStatus
+		subject string
+	}{
+		"none came to an end": {err: &entity.AccountImportRefused{Problems: []string{"it is not an AgentRQ data export"}}, want: entity.AccountImportFailed, subject: failedSubject},
+		"one had committed":   {want: entity.AccountImportDone, subject: doneSubject},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			e.queued(t)
+			if err := e.db.Model(&model.AccountImportJob{}).Where("true").
+				Updates(map[string]any{"attempts": maxAttempts, "status": model.AccountImportRunning, "claimed_at": time.Now().UTC().Add(-staleAfter - time.Minute)}).Error; err != nil {
+				t.Fatal(err)
+			}
+			e.importer.bring = func(_ context.Context, req entity.AccountImportRequest) (entity.AccountImported, error) {
+				if req.File != nil {
+					t.Error("its file was read again")
+				}
+				return entity.AccountImported{}, tc.err
+			}
+			e.workQueue(context.Background())
+			got := e.last(t)
+			if got.Status != tc.want || len(got.Reasons) != 0 || len(e.emails) != 1 || e.emails[0].subject != tc.subject {
+				t.Errorf("ended as %+v, emailed %+v", got, e.emails)
+			}
+		})
 	}
 }
 

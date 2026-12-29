@@ -89,8 +89,8 @@ func importID(s string) int64 {
 // AccountImportMaxMessages it stops one after, for the controller to refuse. The names of people in the
 // file are not read: nothing here may be taken for theirs.
 func FromAccountImportFileToEntity(file io.Reader) *entity.AccountExport {
-	in := &importFile{bounded: boundedReader{r: file, left: entity.AccountImportMaxRecordBytes}}
-	in.dec = json.NewDecoder(&in.bounded)
+	in := &importFile{}
+	in.read(file)
 	out := &entity.AccountExport{Settings: entity.AccountSettings{}, Sections: map[string]entity.AccountExportSection{}}
 	err := in.object(func(key string) error { return in.field(key, out) })
 	if errors.Is(err, errEnoughRecords) {
@@ -136,6 +136,12 @@ type importFile struct {
 	dec     *json.Decoder
 	// records and messages count what was read.
 	records, messages int
+}
+
+// read goes on with r.
+func (f *importFile) read(r io.Reader) {
+	f.bounded = boundedReader{r: r, left: entity.AccountImportMaxRecordBytes}
+	f.dec = json.NewDecoder(&f.bounded)
 }
 
 // value reads the next value into v.
@@ -281,14 +287,7 @@ func (f *importFile) field(key string, out *entity.AccountExport) error {
 			return err
 		})
 	case "sections":
-		return f.object(func(name string) error {
-			var s view.AccountExportSection
-			if err := f.value(&s); err != nil {
-				return err
-			}
-			out.Sections[name] = entity.AccountExportSection{Version: s.Version, Data: s.Data}
-			return counted(&f.records, entity.AccountImportMaxRecords)
-		})
+		return f.sections(out.Sections)
 	}
 	return f.skip()
 }

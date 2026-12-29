@@ -9,6 +9,7 @@ import (
 	"compress/gzip"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"path/filepath"
@@ -23,6 +24,8 @@ import (
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 
+	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/addon/addontest"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
@@ -45,16 +48,16 @@ func (c conn) Close(context.Context)         {}
 type store struct {
 	base.Repository
 	fail map[string]error
-	// created runs once a job is stored.
-	created func()
-	beats   atomic.Int64
+	// creating runs before a job is stored.
+	creating func()
+	beats    atomic.Int64
 }
 
-func (s *store) ActiveAccountImportJobs(ctx context.Context, userID int64) ([]int64, error) {
+func (s *store) HasAccountImportJob(ctx context.Context, userID int64) (bool, error) {
 	if err := s.fail["active"]; err != nil {
-		return nil, err
+		return false, err
 	}
-	return s.Repository.ActiveAccountImportJobs(ctx, userID)
+	return s.Repository.HasAccountImportJob(ctx, userID)
 }
 
 func (s *store) AccountImportJobTimes(ctx context.Context, userID int64, since time.Time) ([]time.Time, error) {
@@ -64,19 +67,14 @@ func (s *store) AccountImportJobTimes(ctx context.Context, userID int64, since t
 	return s.Repository.AccountImportJobTimes(ctx, userID, since)
 }
 
-func (s *store) CreateAccountImportJob(ctx context.Context, j model.AccountImportJob) error {
+func (s *store) CreateAccountImportJob(ctx context.Context, j model.AccountImportJob) (bool, error) {
 	if err := s.fail["create"]; err != nil {
-		return err
+		return false, err
 	}
-	err := s.Repository.CreateAccountImportJob(ctx, j)
-	if s.created != nil {
-		s.created()
+	if s.creating != nil {
+		s.creating()
 	}
-	return err
-}
-
-func (s *store) DeleteAccountImportJob(ctx context.Context, id int64) error {
-	return errors.Join(s.fail["delete"], s.Repository.DeleteAccountImportJob(ctx, id))
+	return s.Repository.CreateAccountImportJob(ctx, j)
 }
 
 func (s *store) ClaimAccountImportJob(ctx context.Context, now, stale time.Time) (model.AccountImportJob, bool, error) {
@@ -93,9 +91,9 @@ func (s *store) FinishAccountImportJob(ctx context.Context, id int64, attempts i
 	return s.Repository.FinishAccountImportJob(ctx, id, attempts, status, result, now)
 }
 
-func (s *store) RequeueAccountImportJob(ctx context.Context, id int64, attempts int, now time.Time) (bool, error) {
+func (s *store) RequeueAccountImportJob(ctx context.Context, id int64, attempts, spent int, now time.Time) (bool, error) {
 	return true, errors.Join(s.fail["requeue"], func() error {
-		_, err := s.Repository.RequeueAccountImportJob(ctx, id, attempts, now)
+		_, err := s.Repository.RequeueAccountImportJob(ctx, id, attempts, spent, now)
 		return err
 	}())
 }
@@ -156,14 +154,15 @@ func newEnv(t *testing.T) *env {
 			_ = c.Close()
 		}
 	})
-	if err := db.AutoMigrate(&model.AccountImportJob{}); err != nil {
+	if err := errors.Join(db.AutoMigrate(&model.AccountImportJob{}), addontest.Accounts{}.Migrate(db),
+		addontest.Accounts{}.Create(db, addon.Account{ID: account, Email: "ada@example.com"})); err != nil {
 		t.Fatal(err)
 	}
 	return newEnvOn(db)
 }
 
 func newEnvOn(db *gorm.DB) *env {
-	e := &env{db: db, store: &store{Repository: base.New(conn{db}), fail: map[string]error{}}, importer: &importer{}}
+	e := &env{db: db, store: &store{Repository: base.NewWithAccounts(conn{db}, func() addon.Accounts { return addontest.Accounts{} }), fail: map[string]error{}}, importer: &importer{}}
 	var id atomic.Int64
 	id.Store(time.Now().UnixNano())
 	e.controller = New(Params{
@@ -371,16 +370,17 @@ func TestOneImportAtATimeAndSoManyADay(t *testing.T) {
 	}
 }
 
-// Two uploads that both found no job under way are never both imported.
+// Of two uploads that both found no job under way one is stored: here the
+// other's, which a worker has claimed already.
 func TestTwoUploadsAtOnce(t *testing.T) {
 	e := newEnv(t)
-	e.store.created = func() {
-		e.store.created = nil
-		e.db.Create(&model.AccountImportJob{ID: 1, UserID: account, Status: model.AccountImportQueued})
+	e.store.creating = func() {
+		e.db.Create(&model.AccountImportJob{ID: 1, UserID: account, Status: model.AccountImportRunning})
 	}
 	_, err := e.Upload(context.Background(), upload(export(t), true))
 	refusedAs(t, err, http.StatusConflict, msgBusy)
-	if ids, err := e.store.ActiveAccountImportJobs(context.Background(), account); err != nil || !slices.Equal(ids, []int64{1}) {
+	var ids []int64
+	if err := e.db.Model(&model.AccountImportJob{}).Pluck("id", &ids).Error; err != nil || !slices.Equal(ids, []int64{1}) {
 		t.Errorf("left %v, %v", ids, err)
 	}
 	if len(e.events) != 0 {
@@ -396,14 +396,66 @@ func TestAnUploadWithTheDatabaseAway(t *testing.T) {
 			t.Errorf("%s: %v", op, err)
 		}
 	}
-	e := newEnv(t)
-	e.store.created = func() { e.store.fail["active"], e.store.fail["delete"] = boom, err("nor that") }
-	if _, err := e.Upload(context.Background(), upload(export(t), true)); !errors.Is(err, boom) || !errors.Is(err, err2("nor that")) {
-		t.Errorf("answered %v, want both failures", err)
+}
+
+// An account has one upload in at a time, so it cannot take all the room.
+func TestOneUploadAnAccount(t *testing.T) {
+	e, ctx := newEnv(t), context.Background()
+	reading, sent := make(chan struct{}), make(chan struct{})
+	gz := export(t)
+	u := upload(gz, false)
+	u.File = io.MultiReader(readerFunc(func([]byte) (int, error) { close(reading); <-sent; return 0, io.EOF }), bytes.NewReader(gz))
+	var first sync.WaitGroup
+	first.Go(func() {
+		if _, err := e.Upload(ctx, u); err != nil {
+			t.Error(err)
+		}
+	})
+	<-reading
+	_, err := e.Upload(ctx, upload(gz, false))
+	refusedAs(t, err, http.StatusConflict, msgOneFile)
+	other := upload(gz, false)
+	other.UserID = account + 1
+	otherDone := make(chan struct{})
+	go func() {
+		defer close(otherDone)
+		if _, err := e.Upload(ctx, other); err != nil {
+			t.Errorf("another account's: %v", err)
+		}
+	}()
+	<-otherDone
+	close(sent)
+	first.Wait()
+	if _, err := e.Upload(ctx, upload(gz, false)); err != nil {
+		t.Errorf("the next one: %v", err)
 	}
 }
 
-func err2(s string) error { return err(s) }
+type readerFunc func([]byte) (int, error)
+
+func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
+
+// An export says what an import would not take of it, and nothing of one that
+// comes in whole.
+func TestTooLargeToImport(t *testing.T) {
+	e := &entity.AccountExport{Sections: map[string]entity.AccountExportSection{"teams": {Data: []byte("{}")}}}
+	if notes := TooLargeToImport(e, entity.AccountImportMaxUpload, entity.AccountImportMaxUnpacked); notes != nil {
+		t.Errorf("an ordinary file has %q", notes)
+	}
+	e.Tasks = make([]entity.AccountExportTask, entity.AccountImportMaxRecords)
+	e.Tasks[0].Messages = make([]entity.AccountExportMessage, entity.AccountImportMaxMessages+1)
+	e.Sections["projects"] = entity.AccountExportSection{Data: make([]byte, entity.AccountImportMaxSectionBytes+1)}
+	want := []string{
+		"This file cannot be imported: it is larger than 32 MB, and an import takes no more",
+		"This file cannot be imported: it unpacks to more than 128 MB, and an import takes no more",
+		"This file cannot be imported: it has 500001 messages, and an import takes up to 500000",
+		"This file cannot be imported: it has 100002 tasks, docs, memories and presets, and an import takes up to 100000",
+		fmt.Sprintf("An import would leave out the projects of this file: they are larger than %d MB", entity.AccountImportMaxSectionBytes>>20),
+	}
+	if notes := TooLargeToImport(e, entity.AccountImportMaxUpload+1, entity.AccountImportMaxUnpacked+1); !slices.Equal(notes, want) {
+		t.Errorf("notes %q", notes)
+	}
+}
 
 // A server reads one file at a time, checks and imports alike, and holds two
 // uploads at most; the next is asked to come back.
