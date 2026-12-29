@@ -47,6 +47,7 @@ var carryOnLook = time.Minute
 
 var (
 	closedLook            = 2 * time.Second  // how often a turn held for a closed account looks again
+	askAfter              = 3 * time.Second  // what the person has queued goes before the question after an outage
 	ackEvery              = time.Second      // acknowledge at least this often
 	pingEvery             = 25 * time.Second // keeps proxies from closing an idle socket
 	pongWait              = 60 * time.Second // a socket silent this long is dead

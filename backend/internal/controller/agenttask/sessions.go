@@ -130,7 +130,7 @@ func (s Sessions) CutTurns(ctx context.Context, agent string) ([]agentlink.CutTu
 
 // MarkedTurn is the turn marked on a session.
 func MarkedTurn(m model.TaskAgentSession) agentlink.CutTurn {
-	t := agentlink.CutTurn{TaskID: m.ID, StartedAt: *m.TurnStartedAt, CarryOns: m.CarryOns}
+	t := agentlink.CutTurn{TaskID: m.ID, StartedAt: *m.TurnStartedAt, CarryOns: m.CarryOns, Asked: m.Asked}
 	if m.CarriedOnAt != nil {
 		t.CarriedOnAt = *m.CarriedOnAt
 	}
@@ -171,6 +171,12 @@ func (s Sessions) TakeOver(ctx context.Context, t agentlink.CutTurn) (bool, erro
 // EndTurn marks the turn t ended, false when it is not the turn marked.
 func (s Sessions) EndTurn(ctx context.Context, t agentlink.CutTurn) (bool, error) {
 	return s.c.Repo.EndTaskAgentTurn(ctx, t.TaskID, s.c.workspaceID, s.c.uid(), t.StartedAt.UTC(), t.CarryOns)
+}
+
+// StartQuestion marks the server's own question, asked at at, as the turn
+// running on a task's session, false when it is not the caller's to ask.
+func (s Sessions) StartQuestion(ctx context.Context, taskID int64, at time.Time) (bool, error) {
+	return s.c.Repo.StartTaskAgentQuestion(ctx, taskID, s.c.workspaceID, s.c.uid(), at.UTC())
 }
 
 // TurnCalls are the rows of the calls the agent made in the turn t, by its own

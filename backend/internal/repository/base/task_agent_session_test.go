@@ -155,6 +155,9 @@ func TestTaskAgentSession_Failures(t *testing.T) {
 	if ok, err := repo.TakeOverTaskAgentTurn(ctx, dtTaskID, dtWorkspaceID, dtUserID, time.Now(), 0); err == nil || ok {
 		t.Error("taking a turn over with no table: no error, want the database's")
 	}
+	if ok, err := repo.StartTaskAgentQuestion(ctx, dtTaskID, dtWorkspaceID, dtUserID, time.Now()); err == nil || ok {
+		t.Fatalf("StartTaskAgentQuestion with no table = %v, %v; want an error", ok, err)
+	}
 	if ok, err := repo.EndTaskAgentTurn(ctx, dtTaskID, dtWorkspaceID, dtUserID, time.Now(), 0); err == nil || ok {
 		t.Error("ending a turn with no table: no error, want the database's")
 	}
@@ -564,5 +567,109 @@ func seedOpenWorkspace(t *testing.T, db *gorm.DB) {
 	}
 	if err := db.Create(&model.Workspace{ID: dtWorkspaceID, UserID: dtUserID, Name: "w"}).Error; err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The server's question about a task left ongoing is one caller's to ask, only
+// while no turn is marked, and is known for what it is until its turn ends.
+func TestStartTaskAgentQuestion(t *testing.T) {
+	for _, d := range historyDBs(t) {
+		t.Run(d.name, func(t *testing.T) {
+			ctx := context.Background()
+			repo := New(&mockDB{db: d.db})
+			seedPlanTask(t, repo) // ongoing
+			seedOpenWorkspace(t, d.db)
+			assign(t, d.db, "agent")
+			at := time.Now().UTC().Truncate(time.Microsecond)
+			ask := func(workspaceID, userID int64) bool {
+				t.Helper()
+				ok, err := repo.StartTaskAgentQuestion(ctx, dtTaskID, workspaceID, userID, at)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return ok
+			}
+			if ask(dtWorkspaceID, dtUserID) {
+				t.Fatal("asked with no session kept")
+			}
+			if err := repo.SaveTaskAgentSession(ctx, model.TaskAgentSession{ID: dtTaskID, UpdatedAt: at, AgentID: 11, SessionID: "s-1"}, dtWorkspaceID, dtUserID); err != nil {
+				t.Fatal(err)
+			}
+			set := func(m any, id int64, column string, value any) {
+				t.Helper()
+				if err := d.db.Model(m).Where("id = ?", id).Update(column, value).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			if ask(dtWorkspaceID+1, dtUserID) || ask(dtWorkspaceID, dtUserID+1) {
+				t.Fatal("somebody else's task was asked about")
+			}
+			set(&model.Task{}, dtTaskID, "status", "blocked")
+			if ask(dtWorkspaceID, dtUserID) {
+				t.Fatal("a blocked task was asked about")
+			}
+			set(&model.Task{}, dtTaskID, "status", "ongoing")
+			set(&model.Workspace{}, dtWorkspaceID, "archived_at", at)
+			if ask(dtWorkspaceID, dtUserID) {
+				t.Fatal("an archived workspace's task was asked about")
+			}
+			set(&model.Workspace{}, dtWorkspaceID, "archived_at", nil)
+
+			// Several servers at once, on Postgres: SQLite in memory has one
+			// connection's database each.
+			callers := 1
+			if d.name == "postgres" {
+				callers = 8
+			}
+			won, failed := make(chan bool, callers), make(chan error, callers)
+			for range callers {
+				go func() {
+					ok, err := repo.StartTaskAgentQuestion(ctx, dtTaskID, dtWorkspaceID, dtUserID, at)
+					failed <- err
+					won <- ok
+				}()
+			}
+			n := 0
+			for range callers {
+				if err := <-failed; err != nil {
+					t.Error(err)
+				}
+				if <-won {
+					n++
+				}
+			}
+			if n != 1 {
+				t.Fatalf("%d of %d callers ask, want one", n, callers)
+			}
+			if ask(dtWorkspaceID, dtUserID) {
+				t.Fatal("asked into a running turn")
+			}
+
+			read := func() model.TaskAgentSession {
+				t.Helper()
+				got, err := repo.GetTaskAgentSession(ctx, dtTaskID, dtWorkspaceID, dtUserID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return got
+			}
+			// Taken over, it is still the question.
+			if ok, err := repo.TakeOverTaskAgentTurn(ctx, dtTaskID, dtWorkspaceID, dtUserID, at, 0); err != nil || !ok {
+				t.Fatalf("not taken over: %v, %v", ok, err)
+			}
+			if got := read(); !got.Asked || got.TurnStartedAt == nil || !got.TurnStartedAt.Equal(at) || got.CarryOns != 1 {
+				t.Fatalf("kept %+v, want the question marked", got)
+			}
+			if ok, err := repo.EndTaskAgentTurn(ctx, dtTaskID, dtWorkspaceID, dtUserID, at, 1); err != nil || !ok || read().Asked {
+				t.Fatalf("ended: %v, %v, still the question: %v", ok, err, read().Asked)
+			}
+			// Nor is the next turn, one a message starts, taken for it.
+			if !ask(dtWorkspaceID, dtUserID) {
+				t.Fatal("a later question was not asked")
+			}
+			if ok, err := repo.SetTaskAgentTurn(ctx, dtTaskID, dtWorkspaceID, dtUserID, &at); err != nil || !ok || read().Asked {
+				t.Fatalf("marked: %v, %v, still the question: %v", ok, err, read().Asked)
+			}
+		})
 	}
 }

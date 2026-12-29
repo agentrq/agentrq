@@ -557,6 +557,7 @@ func (e *engineV1) sessionFor(ctx context.Context, taskID int64) (s *session, fr
 		e.counted(e.deps.OnRestore)
 		return s, false, nil
 	}
+	e.sawEnd(lost) // no session lost, but the connection
 	s, err = e.openFor(ctx, taskID, lost)
 	return s, true, err
 }

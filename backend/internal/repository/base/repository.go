@@ -415,6 +415,7 @@ type Repository interface {
 	RaiseTaskAgentCarryOns(ctx context.Context, taskID, workspaceID, userID int64, atLeast int) error
 	TakeOverTaskAgentTurn(ctx context.Context, taskID, workspaceID, userID int64, startedAt time.Time, carryOns int) (bool, error)
 	EndTaskAgentTurn(ctx context.Context, taskID, workspaceID, userID int64, startedAt time.Time, carryOns int) (bool, error)
+	StartTaskAgentQuestion(ctx context.Context, taskID, workspaceID, userID int64, at time.Time) (bool, error)
 	ListTaskStateTransitions(ctx context.Context, taskID int64) ([]model.TaskStateTransition, error)
 	ListTaskPersonIDs(ctx context.Context, taskID int64) ([]int64, error)
 	ListLastTaskAgents(ctx context.Context, taskIDs []int64) (map[int64]int64, error)
@@ -2584,7 +2585,7 @@ func (r *repository) SetTaskAgentTurn(ctx context.Context, taskID, workspaceID, 
 		promptedAt = &now
 	}
 	res := r.conn(ctx).Model(&model.TaskAgentSession{}).Where("id IN (?)", task).
-		Updates(map[string]any{"turn_started_at": startedAt, "carry_ons": 0, "carried_on_at": nil, "prompted_at": promptedAt})
+		Updates(map[string]any{"turn_started_at": startedAt, "carry_ons": 0, "carried_on_at": nil, "prompted_at": promptedAt, "asked": false})
 	return res.RowsAffected > 0, res.Error
 }
 
@@ -2647,7 +2648,19 @@ func (r *repository) TakeOverTaskAgentTurn(ctx context.Context, taskID, workspac
 func (r *repository) EndTaskAgentTurn(ctx context.Context, taskID, workspaceID, userID int64, startedAt time.Time, carryOns int) (bool, error) {
 	task := r.conn(ctx).Model(&model.Task{}).Select("id").Where("id = ? AND workspace_id = ? AND user_id = ?", taskID, workspaceID, userID)
 	res := r.conn(ctx).Model(&model.TaskAgentSession{}).Where("id IN (?) AND turn_started_at = ? AND carry_ons = ?", task, startedAt, carryOns).
-		Updates(map[string]any{"turn_started_at": nil, "carry_ons": 0, "carried_on_at": nil, "prompted_at": nil})
+		Updates(map[string]any{"turn_started_at": nil, "carry_ons": 0, "carried_on_at": nil, "prompted_at": nil, "asked": false})
+	return res.RowsAffected == 1, res.Error
+}
+
+// StartTaskAgentQuestion marks the server's own question as the turn running
+// on a task's agent session, and reports whether it is the caller's to ask: not
+// while a turn is marked, nor when the task is no longer the agent's or
+// ongoing, or its workspace is archived.
+func (r *repository) StartTaskAgentQuestion(ctx context.Context, taskID, workspaceID, userID int64, at time.Time) (bool, error) {
+	open := r.conn(ctx).Model(&model.Workspace{}).Select("id").Where("id = ? AND archived_at IS NULL", workspaceID)
+	task := r.conn(ctx).Model(&model.Task{}).Select("id").Where("id = ? AND workspace_id IN (?) AND user_id = ? AND status = ? AND assignee = ?", taskID, open, userID, "ongoing", "agent")
+	res := r.conn(ctx).Model(&model.TaskAgentSession{}).Where("id IN (?) AND turn_started_at IS NULL", task).
+		Updates(map[string]any{"turn_started_at": at, "carry_ons": 0, "carried_on_at": nil, "prompted_at": at, "asked": true})
 	return res.RowsAffected == 1, res.Error
 }
 

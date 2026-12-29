@@ -197,7 +197,8 @@ type (
 	// CarryOns counts the times that turn was handed back to the agent, and
 	// CarriedOnAt is the last of them; both are cleared with the mark.
 	// PromptedAt is when the turn's prompt was sent, which its message may
-	// have waited for: what the turn did came after it.
+	// have waited for: what the turn did came after it. Asked says that the
+	// turn is the server's own question after an outage, which is asked once.
 	TaskAgentSession struct {
 		ID            int64 `gorm:"primaryKey;autoIncrement:false"`
 		UpdatedAt     time.Time
@@ -209,6 +210,7 @@ type (
 		CarryOns      int `gorm:"not null;default:0"`
 		CarriedOnAt   *time.Time
 		PromptedAt    *time.Time
+		Asked         bool `gorm:"not null;default:false"`
 	}
 
 	// Event defines a named event that agents can publish after completing a task.

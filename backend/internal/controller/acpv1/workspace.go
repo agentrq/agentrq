@@ -88,8 +88,16 @@ type Workspace interface {
 	// reports whether it could.
 	MarkAgentTurn(ctx context.Context, taskID int64, at time.Time) bool
 	// EndAgentTurn marks a turn ended, false when another link or server took
-	// it, whose end is then theirs to post.
-	EndAgentTurn(ctx context.Context, t agentlink.CutTurn) bool
+	// it, whose end is then theirs to post. marked is whether this ended it,
+	// rather than a Stop before.
+	EndAgentTurn(ctx context.Context, t agentlink.CutTurn) (ours, marked bool)
+	// AskAfterOutage is the question to put to the agent once a turn that was
+	// taken over has ended, marked as the task's running turn; false when the
+	// task is not left unfinished, or another asks. LeftUnfinished is whether
+	// it still is: ongoing, with nothing in it waiting for the person or the
+	// agent.
+	AskAfterOutage(ctx context.Context, taskID int64) (turn agentlink.CutTurn, question string, ok bool)
+	LeftUnfinished(ctx context.Context, taskID int64) bool
 	// HolderOfTurn is who the task's turn is marked as run by.
 	HolderOfTurn(ctx context.Context, t agentlink.CutTurn) agentlink.TurnHolder
 	// TakeOverTurn moves a running turn to the link, false when it is not the

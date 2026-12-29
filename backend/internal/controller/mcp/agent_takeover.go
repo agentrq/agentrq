@@ -511,16 +511,17 @@ func (ps *WorkspaceServer) HolderOfTurn(ctx context.Context, t agentlink.CutTurn
 // EndAgentTurn marks the turn t ended, and reports whether its end is the
 // caller's to post: false only when another took the turn, since a mark that
 // is gone (the person's Stop) or cannot be read must not cost the answer.
-func (ps *WorkspaceServer) EndAgentTurn(ctx context.Context, t agentlink.CutTurn) bool {
+// marked is whether the mark was there, and this ended it.
+func (ps *WorkspaceServer) EndAgentTurn(ctx context.Context, t agentlink.CutTurn) (ours, marked bool) {
 	if ps.agentSessions == nil {
-		return true
+		return true, false
 	}
 	ended, err := ps.agentSessions.EndTurn(ctx, t)
 	if err != nil {
 		zlog.Warn().Err(err).Int64("task_id", t.TaskID).Msg("could not mark the task's agent turn ended")
-		return true
+		return true, false
 	}
-	return ended || ps.HolderOfTurn(ctx, t) != agentlink.TurnOthers
+	return ended || ps.HolderOfTurn(ctx, t) != agentlink.TurnOthers, ended
 }
 
 // WrittenSince is what the person wrote in a task after after and until until,
