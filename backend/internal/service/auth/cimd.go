@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/agentrq/agentrq/backend/internal/service/egress"
 	"golang.org/x/net/idna"
@@ -34,6 +35,7 @@ type ClientMetadata struct {
 }
 
 const (
+	cimdMaxHostChars = 254      // a DNS name's 253 and the root's dot
 	cimdMaxBodyBytes = 5 * 1024 // draft-ietf-oauth-client-id-metadata-document §2: "recommended maximum size to read is 5 kilobytes"
 	cimdFetchTimeout = 5 * time.Second
 	cimdDefaultTTL   = 10 * time.Minute
@@ -221,6 +223,10 @@ func (r *cimdResolver) Resolve(ctx context.Context, clientID, caller string) (*C
 	// authorization fails here instead of trying another registration method.
 	// The name judged and counted is the one net/http dials, in punycode.
 	host := u.Hostname()
+	// Encoding takes time quadratic in the length, and no limit below holds yet.
+	if utf8.RuneCountInString(host) > cimdMaxHostChars {
+		return nil, fmt.Errorf("cimd: client_id has too long a host")
+	}
 	if ascii, err := idna.Lookup.ToASCII(host); err == nil {
 		host = ascii
 	}
