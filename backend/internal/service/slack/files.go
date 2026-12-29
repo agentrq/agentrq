@@ -54,6 +54,7 @@ type File struct {
 	// Mode and IsExternal say a file is kept outside Slack.
 	Mode       string
 	IsExternal bool
+	Size       int64
 }
 
 // FileInfo asks Slack about a file. A token that may not read files is
@@ -75,7 +76,7 @@ func (s *service) FileInfo(ctx context.Context, token, fileID string) (File, err
 		return File{}, fmt.Errorf("slack: ask about a file: %w", cause(err))
 	}
 	return File{Name: f.Name, MimeType: f.Mimetype, URLPrivateDownload: f.URLPrivateDownload,
-		URLPrivate: f.URLPrivate, Permalink: f.Permalink, Mode: f.Mode, IsExternal: f.IsExternal}, nil
+		URLPrivate: f.URLPrivate, Permalink: f.Permalink, Mode: f.Mode, IsExternal: f.IsExternal, Size: int64(f.Size)}, nil
 }
 
 func isFileURL(u *url.URL) bool { return u.Scheme == "https" && u.Host == fileHost }

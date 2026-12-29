@@ -7,6 +7,7 @@ package slack
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -512,14 +513,48 @@ func TestMentionLimitsFilesBeforeLookingThemUp(t *testing.T) {
 func TestMentionStopsAtFourMiBInTotal(t *testing.T) {
 	f := newFlowFixture(t)
 	f.slack.files = map[string]string{"first": strings.Repeat("x", 4<<20-1), "last": "y"}
-	got := replyOfFiles(t, f, SlackFile{URLPrivateDownload: "first"}, SlackFile{URLPrivateDownload: "last"}, SlackFile{ID: "next", Name: "extra"})
+	f.slack.infos = map[string]slacksvc.File{"next": {Name: "extra", URLPrivateDownload: "last", Permalink: "https://team.slack.com/files/extra", Size: 1}}
+	// The third came with its id alone: it is still named and linked.
+	got := replyOfFiles(t, f, SlackFile{URLPrivateDownload: "first"}, SlackFile{URLPrivateDownload: "last"}, SlackFile{ID: "next"},
+		SlackFile{Name: "drive", IsExternal: true, URLPrivate: "https://drive.example/d"})
 	if len(got.Attachments) != 2 || got.Attachments[0].Raw == nil || got.Attachments[1].Raw == nil || len(*got.Attachments[0].Raw) != 4<<20-1 || string(*got.Attachments[1].Raw) != "y" {
 		t.Fatalf("expected two whole files, got %d", len(got.Attachments))
 	}
-	if !slices.Equal(f.slack.downloads, []string{"xoxb-bot first 4194304", "xoxb-bot last 1"}) || len(f.slack.infoAsked) != 0 {
+	if !slices.Equal(f.slack.downloads, []string{"xoxb-bot first 4194304", "xoxb-bot last 1"}) || !slices.Equal(f.slack.infoAsked, []string{"xoxb-bot next"}) {
 		t.Errorf("downloads %v, asked %v", f.slack.downloads, f.slack.infoAsked)
 	}
-	if got.Text != "see\n[File not downloaded: \"extra\" would exceed the 4 MiB limit for this message]" {
-		t.Error(got.Text)
+	want := "see\n[File not downloaded: \"extra\" would exceed the 4 MiB limit for this message] https://team.slack.com/files/extra" +
+		"\n[File not downloaded: \"drive\" is kept outside Slack] https://drive.example/d"
+	if got.Text != want {
+		t.Errorf("text %q, want %q", got.Text, want)
+	}
+}
+
+// A file too big for what is left is not read, so the ordinary ones after it
+// still arrive.
+func TestAFileTooBigForTheMessageLeavesRoomForTheRest(t *testing.T) {
+	f := newFlowFixture(t)
+	f.slack.files = map[string]string{"shot": "png", "page": "log"}
+	f.slack.infos = map[string]slacksvc.File{"shared": {Name: "shared.log", URLPrivateDownload: "shared", Size: 5 << 20}}
+	// As Slack sends it, so that its name for the size is checked too.
+	var big SlackFile
+	if err := json.Unmarshal([]byte(`{"name":"big.log","url_private_download":"big","size":4194305}`), &big); err != nil {
+		t.Fatal(err)
+	}
+	got := replyOfFiles(t, f, big,
+		SlackFile{ID: "shared"},
+		SlackFile{Name: "shot.png", URLPrivateDownload: "shot", Size: 3},
+		SlackFile{Name: "page.log", URLPrivateDownload: "page", Size: 3},
+	)
+	if len(got.Attachments) != 2 || got.Attachments[0].Filename != "shot.png" || got.Attachments[1].Filename != "page.log" {
+		t.Fatalf("attachments %+v", got.Attachments)
+	}
+	if !slices.Equal(f.slack.downloads, []string{"xoxb-bot shot 4194304", "xoxb-bot page 4194301"}) {
+		t.Errorf("downloads %v", f.slack.downloads)
+	}
+	want := "see\n[File not downloaded: \"big.log\" would exceed the 4 MiB limit for this message]" +
+		"\n[File not downloaded: \"shared.log\" would exceed the 4 MiB limit for this message]"
+	if got.Text != want {
+		t.Errorf("text %q, want %q", got.Text, want)
 	}
 }

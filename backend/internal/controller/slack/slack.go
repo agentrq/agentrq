@@ -116,6 +116,7 @@ type SlackFile struct {
 	IsExternal bool   `json:"is_external"`
 	URLPrivate string `json:"url_private"`
 	Permalink  string `json:"permalink"`
+	Size       int64  `json:"size"`
 }
 
 // SlackEventPayload is the subset of Slack's Events API payload we need.
@@ -1350,17 +1351,13 @@ func (c *controller) slackFiles(ctx context.Context, token string, files []Slack
 			left = append(left, fmt.Sprintf("[Files not downloaded: only the first %d files are considered]", maxFiles))
 			break
 		}
-		if budget.Remaining == 0 {
-			leave(f, tooLarge, f.Permalink)
-			continue
-		}
 		// A file uploaded in a channel shared with another organisation
 		// comes with its id alone: the rest is asked for.
 		if f.URLPrivateDownload == "" && !f.IsExternal && f.Mode != "external" && token != "" && f.ID != "" && !noAccess {
 			if info, err := ask(f); err == nil {
 				f.Name, f.MimeType = info.Name, info.MimeType
 				f.URLPrivateDownload, f.URLPrivate, f.Permalink = info.URLPrivateDownload, info.URLPrivate, info.Permalink
-				f.Mode, f.IsExternal = info.Mode, info.IsExternal
+				f.Mode, f.IsExternal, f.Size = info.Mode, info.IsExternal, info.Size
 			}
 		}
 		if f.IsExternal || f.Mode == "external" {
@@ -1369,6 +1366,12 @@ func (c *controller) slackFiles(ctx context.Context, token string, files []Slack
 		}
 		if token == "" || f.URLPrivateDownload == "" {
 			leave(f, failed, f.Permalink)
+			continue
+		}
+		// A file Slack says cannot fit is not read, so it takes nothing from
+		// the files after it.
+		if budget.Remaining == 0 || f.Size > budget.Remaining {
+			leave(f, tooLarge, f.Permalink)
 			continue
 		}
 		data, err := c.slack.DownloadFile(ctx, token, f.URLPrivateDownload, &budget)

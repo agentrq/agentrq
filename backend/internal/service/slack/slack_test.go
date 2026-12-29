@@ -804,8 +804,8 @@ func TestFileInfo(t *testing.T) {
 		fails        bool
 		says         string
 	}{
-		{name: "a file", answer: `{"ok":true,"file":{"id":"F1","name":"a.txt","mimetype":"text/plain","url_private_download":"https://files.slack.com/a","permalink":"https://team.slack.com/a"}}`,
-			want: File{Name: "a.txt", MimeType: "text/plain", URLPrivateDownload: "https://files.slack.com/a", Permalink: "https://team.slack.com/a"}},
+		{name: "a file", answer: `{"ok":true,"file":{"id":"F1","name":"a.txt","mimetype":"text/plain","url_private_download":"https://files.slack.com/a","permalink":"https://team.slack.com/a","size":7}}`,
+			want: File{Name: "a.txt", MimeType: "text/plain", URLPrivateDownload: "https://files.slack.com/a", Permalink: "https://team.slack.com/a", Size: 7}},
 		{name: "a token that may not read files", answer: `{"ok":false,"error":"missing_scope","needed":"files:read"}`, is: ErrNoFileAccess, fails: true},
 		{name: "no such file", answer: `{"ok":false,"error":"file_not_found"}`, fails: true, says: "file_not_found"},
 		{name: "no answer of Slack's", answer: `<html>`, fails: true, says: "the request failed"},
