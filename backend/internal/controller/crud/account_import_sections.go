@@ -75,6 +75,9 @@ func (a *accountImport) checkSections(tx base.Tx) error {
 		maps.Copy(a.sectionCutoffs, a.state.Last.Sections)
 	}
 	before := maps.Clone(a.sectionCutoffs)
+	if a.file.HasEvents {
+		a.sectionCutoffs[eventsCutoff] = a.exportedAt
+	}
 	for _, s := range a.c.addOns.AccountData {
 		known[s.Name] = true
 		in, there := a.file.Sections[s.Name]

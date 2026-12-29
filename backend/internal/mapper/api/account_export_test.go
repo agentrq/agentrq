@@ -50,13 +50,14 @@ func TestAccountExportResponse(t *testing.T) {
 			CronSchedule: "0 9 * * *", CreatedAt: at, UpdatedAt: at,
 			Messages: []view.AccountExportMessage{{Sender: "agent", Text: "done", CreatedAt: at}},
 		}},
+		Events: []view.AccountExportEvent{}, Triggers: []view.AccountExportTrigger{}, Workflows: []view.AccountExportWorkflow{}, WorkflowSteps: []view.AccountExportWorkflowStep{},
 		Sections: map[string]view.AccountExportSection{"teams": {Version: 2, Data: json.RawMessage(`{"teams":[]}`)}},
 	})
 }
 
 func TestAccountExportResponse_AnEmptyAccountIsEmptyLists(t *testing.T) {
 	raw := FromAccountExportResponseEntityToHTTPResponse(&entity.AccountExport{})
-	for _, key := range []string{`"presets":[]`, `"workspaces":[]`, `"memories":[]`, `"panoDocs":[]`, `"tasks":[]`, `"sections":{}`} {
+	for _, key := range []string{`"presets":[]`, `"workspaces":[]`, `"memories":[]`, `"panoDocs":[]`, `"tasks":[]`, `"events":[]`, `"triggers":[]`, `"workflows":[]`, `"workflowSteps":[]`, `"sections":{}`} {
 		if !strings.Contains(string(raw), key) {
 			t.Errorf("%s has no %s", raw, key)
 		}

@@ -82,6 +82,12 @@ type AccountImported struct {
 	Presets    int `json:"presets"`
 	PanoDocs   int `json:"panoDocs"`
 	Settings   int `json:"settings"`
+	Events     int `json:"events,omitempty"`
+	Triggers   int `json:"triggers,omitempty"`
+	Workflows  int `json:"workflows,omitempty"`
+	// ActiveTriggers name the triggers that make tasks here, each with its
+	// event and workspace, up to AccountImportMaxProblems, then how many more.
+	ActiveTriggers []string `json:"activeTriggers,omitempty"`
 	// AddOns are what the add-ons' sections bring in.
 	AddOns []AccountImportedCount `json:"addOns,omitempty"`
 	// Schedules are the titles of the scheduled tasks that run again here, up
@@ -142,6 +148,8 @@ type AccountImportJob struct {
 	// its claim.
 	File     []byte
 	Attempts int
+	// Notes are what to know before approving it, a sentence each.
+	Notes []string
 	AccountImportResult
 }
 
@@ -182,6 +190,11 @@ type (
 		Tasks    map[int64]AccountImportHeld
 		Runs     map[int64][]time.Time
 		PanoDocs map[int64]AccountImportHeld
+		// Events and Workflows are the account's, a workflow with its start
+		// event alone; Triggers are the ids of its triggers.
+		Events    []AccountExportEvent
+		Workflows []AccountExportWorkflow
+		Triggers  map[int64]bool
 	}
 
 	// AccountImportWorkspace is one of the account's workspaces.
@@ -222,6 +235,11 @@ type (
 		Memories   []AccountImportMemory
 		Presets    []AccountImportPreset
 		PanoDocs   []AccountImportPanoDoc
+		// Events and what follows from them name the account's own rows.
+		Events        []AccountExportEvent
+		Triggers      []AccountExportTrigger
+		Workflows     []AccountExportWorkflow
+		WorkflowSteps []AccountExportWorkflowStep
 		// Settings are whole groups of the person's.
 		Settings AccountSettings
 		// Last is what the account keeps of the import, asked once all else is

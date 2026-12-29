@@ -13,6 +13,7 @@ import (
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	mapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/service/idgen"
 	"github.com/mustafaturan/monoflake"
 )
@@ -39,7 +40,8 @@ type AccountExportController interface {
 
 // ExportAccountData counts the download against AccountMaxExportsPerDay,
 // then reads the account's settings, presets, workspaces
-// (archived too), memories, Pano docs and every task with its conversation.
+// (archived too), memories, Pano docs, events with their triggers and
+// workflows, and every task with its conversation.
 // Attachments and skill files are left out: their public links are their
 // credential, and they are downloaded where they are shown.
 func (c *controller) ExportAccountData(ctx context.Context, req entity.ExportAccountDataRequest) (*entity.AccountExport, error) {
@@ -84,11 +86,7 @@ func (c *controller) ExportAccountData(ctx context.Context, req entity.ExportAcc
 		return nil, err
 	}
 	for _, w := range workspaces {
-		out.Workspaces = append(out.Workspaces, entity.AccountExportWorkspace{
-			ID: w.ID, Name: w.Name, Description: w.Description, Icon: w.Icon,
-			WorkingDirectory: w.WorkingDirectory, SelfLearningLoopNote: w.SelfLearningLoopNote,
-			ForkOfID: w.ForkOfID, CreatedAt: w.CreatedAt, ArchivedAt: w.ArchivedAt,
-		})
+		out.Workspaces = append(out.Workspaces, mapper.FromWorkspaceEntityToAccountExport(mapper.FromWorkspaceModelToWorkspaceEntity(w)))
 	}
 
 	memories, err := c.repository.ExportMemories(ctx, uid)
@@ -105,6 +103,10 @@ func (c *controller) ExportAccountData(ctx context.Context, req entity.ExportAcc
 	}
 	for _, d := range docs {
 		out.PanoDocs = append(out.PanoDocs, entity.AccountExportPanoDoc{ID: d.ID, Title: d.Title, Markdown: d.Markdown, CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt})
+	}
+
+	if err := c.exportEvents(ctx, uid, out); err != nil {
+		return nil, err
 	}
 
 	for after := int64(0); ; {
@@ -139,6 +141,40 @@ func (c *controller) ExportAccountData(ctx context.Context, req entity.ExportAcc
 	return out, nil
 }
 
+// exportEvents adds the account's events, their triggers and its workflows.
+func (c *controller) exportEvents(ctx context.Context, uid int64, out *entity.AccountExport) error {
+	out.HasEvents = true
+	events, err := c.repository.ListEventsByUser(ctx, uid)
+	if err != nil {
+		return err
+	}
+	for _, e := range events {
+		out.Events = append(out.Events, mapper.FromEventModelToAccountExport(e))
+	}
+	triggers, err := c.repository.ExportEventTriggers(ctx, uid)
+	if err != nil {
+		return err
+	}
+	for _, t := range triggers {
+		out.Triggers = append(out.Triggers, mapper.FromEventTriggerModelToAccountExport(t))
+	}
+	workflows, err := c.repository.ListWorkflowsByUser(ctx, uid)
+	if err != nil {
+		return err
+	}
+	for _, w := range workflows {
+		out.Workflows = append(out.Workflows, mapper.FromWorkflowModelToAccountExport(w))
+	}
+	steps, err := c.repository.ExportWorkflowSteps(ctx, uid)
+	if err != nil {
+		return err
+	}
+	for _, s := range steps {
+		out.WorkflowSteps = append(out.WorkflowSteps, mapper.FromWorkflowStepModelToAccountExport(s))
+	}
+	return nil
+}
+
 // dropLater takes out of e what was made while it was read, after its export
 // time: the next file has it. In this one, an import would bring it in and
 // then again from the next, as it is newer than the cutoff this one leaves.
@@ -148,6 +184,10 @@ func dropLater(e *entity.AccountExport) {
 	e.Presets = slices.DeleteFunc(e.Presets, func(p entity.AccountExportPreset) bool { return later(p.WorkspaceID) })
 	e.Memories = slices.DeleteFunc(e.Memories, func(m entity.AccountExportMemory) bool { return later(m.WorkspaceID) })
 	e.PanoDocs = slices.DeleteFunc(e.PanoDocs, func(d entity.AccountExportPanoDoc) bool { return later(d.ID) })
+	e.Events = slices.DeleteFunc(e.Events, func(v entity.AccountExportEvent) bool { return later(v.ID) })
+	e.Triggers = slices.DeleteFunc(e.Triggers, func(t entity.AccountExportTrigger) bool { return later(t.ID) })
+	e.Workflows = slices.DeleteFunc(e.Workflows, func(w entity.AccountExportWorkflow) bool { return later(w.ID) })
+	e.WorkflowSteps = slices.DeleteFunc(e.WorkflowSteps, func(s entity.AccountExportWorkflowStep) bool { return later(s.ID) || later(s.WorkflowID) })
 	e.Tasks = slices.DeleteFunc(e.Tasks, func(t entity.AccountExportTask) bool { return later(t.ID) })
 }
 
@@ -228,6 +268,7 @@ func (c *controller) appendExportTasks(ctx context.Context, out *entity.AccountE
 			ID: t.ID, WorkspaceID: t.WorkspaceID, ParentID: t.ParentID, Title: t.Title, Body: t.Body,
 			Status: t.Status, CreatedBy: t.CreatedBy, CreatedByName: name(t.CreatedByUserID), Assignee: t.Assignee, CronSchedule: t.CronSchedule,
 			CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt, Messages: msgs,
+			CompletionTriggerType: t.CompletionTriggerType, EventID: t.EventID, WorkflowID: t.WorkflowID, WorkflowDepth: t.WorkflowDepth, FromEventID: t.TriggerID,
 		})
 	}
 	return nil

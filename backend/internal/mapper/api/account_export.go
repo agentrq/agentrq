@@ -45,8 +45,10 @@ func FromAccountExportResponseEntityToHTTPResponse(rs *entity.AccountExport) []b
 			ID: exportID(w.ID), Name: w.Name, Description: w.Description, Icon: w.Icon,
 			WorkingDirectory: w.WorkingDirectory, SelfLearningLoopNote: w.SelfLearningLoopNote,
 			ForkOfID: exportID(w.ForkOfID), CreatedAt: w.CreatedAt, ArchivedAt: w.ArchivedAt,
+			Notifications: (*view.AccountExportNotifications)(w.Notifications), ClearContextDefault: w.ClearContextDefault, InputSendDelaySeconds: w.InputSendDelaySeconds,
 		}
 	}
+	exportEventsView(&out, rs)
 	for i, m := range rs.Memories {
 		out.Memories[i] = view.AccountExportMemory{WorkspaceID: exportID(m.WorkspaceID), Name: m.Name, Content: m.Content, UpdatedAt: m.UpdatedAt}
 	}
@@ -62,6 +64,7 @@ func FromAccountExportResponseEntityToHTTPResponse(rs *entity.AccountExport) []b
 			ID: exportID(t.ID), WorkspaceID: exportID(t.WorkspaceID), ParentID: exportID(t.ParentID),
 			Title: t.Title, Body: t.Body, Status: t.Status, CreatedBy: t.CreatedBy, CreatedByName: t.CreatedByName, Assignee: t.Assignee,
 			CronSchedule: t.CronSchedule, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt, Messages: msgs,
+			CompletionTriggerType: t.CompletionTriggerType, EventID: exportID(t.EventID), WorkflowID: exportID(t.WorkflowID), WorkflowDepth: t.WorkflowDepth, FromEventID: exportID(t.FromEventID),
 		}
 	}
 	payload, _ := json.Marshal(out)

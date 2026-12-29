@@ -913,9 +913,10 @@ paths:
       description: >
         Everything the account owns, as a gzipped JSON file to save, named
         agentrq-export-YYYY-MM-DD.json.gz: its profile, settings, presets,
-        workspaces (archived ones too), memories, Pano docs, and every task
-        with its messages. Attachments and skill files are left out; their
-        public links are their only credential. An account may download it
+        workspaces (archived ones too), memories, Pano docs, events with their
+        triggers and workflows, and every task with its messages. Attachments
+        and skill files are left out; their public links are their only
+        credential. An account may download it
         account.maxExportsPerDay times in any 24 hours, and is emailed each
         time when SMTP is set up.
       responses:
@@ -4831,6 +4832,13 @@ components:
                 presets: { type: integer }
                 panoDocs: { type: integer }
                 settings: { type: integer }
+                events: { type: integer }
+                triggers: { type: integer }
+                workflows: { type: integer }
+                activeTriggers:
+                  type: array
+                  description: The triggers that make tasks here, each with its event and workspace.
+                  items: { type: string }
                 addOns:
                   type: array
                   description: What the add-ons' sections bring in.
@@ -4851,6 +4859,10 @@ components:
             reasons:
               type: array
               description: Why it was refused; none when it failed on the server's side.
+              items: { type: string }
+            notes:
+              type: array
+              description: What to know before approving a file that was checked.
               items: { type: string }
 
     AccountSettings:

@@ -29,7 +29,7 @@ import (
 // SQLite, and on Postgres too when AGENTRQ_TEST_POSTGRES_DSN names a
 // throwaway database: their tables are dropped and recreated.
 
-var accountImportTables = []any{&model.Workspace{}, &model.Task{}, &model.Message{}, &model.Memory{}, &model.Preset{}, &model.PanoDoc{}, &model.AccountSetting{}, &model.TaskStateTransition{}, &model.AccountImport{}, &model.AccountImportJob{}, &model.ToolCall{}, &model.TaskPlan{}, &model.PanoDocTask{}, &model.SlackTaskThread{}, &model.TaskAgentSession{}}
+var accountImportTables = []any{&model.Event{}, &model.EventTrigger{}, &model.Workflow{}, &model.WorkflowStep{}, &model.Workspace{}, &model.Task{}, &model.Message{}, &model.Memory{}, &model.Preset{}, &model.PanoDoc{}, &model.AccountSetting{}, &model.TaskStateTransition{}, &model.AccountImport{}, &model.AccountImportJob{}, &model.ToolCall{}, &model.TaskPlan{}, &model.PanoDocTask{}, &model.SlackTaskThread{}, &model.TaskAgentSession{}}
 
 type accountImportDB struct {
 	name string
@@ -126,6 +126,10 @@ func seedAccountImport(t *testing.T, db *gorm.DB) {
 			{ID: 2, UserID: aiUser, WorkspaceID: 13, Name: "memory.md", Content: "site"},
 			{ID: 3, UserID: aiOther, WorkspaceID: 20, Name: "memory.md", Content: "theirs"},
 		},
+		&[]model.Event{{ID: 31, UserID: aiUser, Name: "deployed", PayloadGuidelines: "g"}, {ID: 32, UserID: aiOther, Name: "deployed"}},
+		&[]model.EventTrigger{{ID: 33, UserID: aiUser, EventID: 31, WorkspaceID: 13, Title: "T"}, {ID: 34, UserID: aiOther, EventID: 32, WorkspaceID: 20, Title: "T"}},
+		&[]model.Workflow{{ID: 35, UserID: aiUser, Name: "release", StartEventID: 31}, {ID: 36, UserID: aiOther, Name: "release"}},
+		&[]model.WorkflowStep{{ID: 37, UserID: aiUser, WorkflowID: 35, EventID: 31, WorkspaceID: 13, Title: "S"}, {ID: 38, UserID: aiOther, WorkflowID: 36, EventID: 32, WorkspaceID: 20, Title: "S"}},
 		&[]model.AccountSetting{
 			{UserID: aiUser, Name: "display", Value: `{"timeFormat":"24h"}`},
 			{UserID: aiOther, Name: "display", Value: `{"timeFormat":"12h"}`},
@@ -174,6 +178,30 @@ func TestAccountImportState_ReadsWhereTheSupervisorMerges(t *testing.T) {
 	}
 }
 
+// An import is planned on, and an export has, the account's own events and
+// what follows from them.
+func TestAccountEventsAreItsOwn(t *testing.T) {
+	for _, d := range accountImportDBs(t) {
+		t.Run(d.name, func(t *testing.T) {
+			seedAccountImport(t, d.db)
+			state, err := accountImportState(d.db, aiUser, aiUser, AccountImportIDs{})
+			if err != nil || len(state.Events) != 1 || state.Events[0].ID != 31 || state.Events[0].PayloadGuidelines != "g" ||
+				len(state.Workflows) != 1 || state.Workflows[0].StartEventID != 31 || !slices.Equal(state.Triggers, []int64{33}) {
+				t.Errorf("planned on %+v, %+v, %v, %v", state.Events, state.Workflows, state.Triggers, err)
+			}
+			repo := keptByAddOn(t, d.db)
+			triggers, err := repo.ExportEventTriggers(context.Background(), aiUser)
+			if err != nil || len(triggers) != 1 || triggers[0].ID != 33 {
+				t.Errorf("triggers %+v, %v", triggers, err)
+			}
+			steps, err := repo.ExportWorkflowSteps(context.Background(), aiUser)
+			if err != nil || len(steps) != 1 || steps[0].ID != 37 {
+				t.Errorf("steps %+v, %v", steps, err)
+			}
+		})
+	}
+}
+
 func TestAccountImportState_AnAccountWithNoSupervisor(t *testing.T) {
 	for _, d := range accountImportDBs(t) {
 		t.Run(d.name, func(t *testing.T) {
@@ -203,14 +231,18 @@ func importRows(at time.Time) model.AccountImportRows {
 		transitions = append(transitions, model.TaskStateTransition{UserID: aiUser, WorkspaceID: 1000, TaskID: id, ToState: model.TaskStateCompleted, CreatedAt: at})
 	}
 	return model.AccountImportRows{
-		Workspaces:  []model.Workspace{{ID: 1000, UserID: aiUser, Name: strings.Repeat("w", 128), CreatedAt: at, UpdatedAt: at, ClearContextDefault: true}},
-		Tasks:       slices.Values(tasks),
-		Messages:    slices.Values(messages),
-		Transitions: slices.Values(transitions),
-		Memories:    slices.Values([]model.Memory{{ID: 3000, UserID: aiUser, WorkspaceID: 1000, Name: strings.Repeat("m", 29) + ".md", Content: "m", Version: 1}}),
-		Presets:     slices.Values([]model.Preset{{ID: 4000, UserID: aiUser, WorkspaceID: 0, Name: strings.Repeat("p", 64), Body: "b"}}),
-		PanoDocs:    slices.Values([]model.PanoDoc{{ID: 6000, UserID: aiUser, Title: strings.Repeat("d", 200), Markdown: "# d", Excerpt: "# d", Version: 1, ExpiresAt: at.AddDate(1, 0, 0)}}),
-		Settings:    []model.AccountSetting{{UserID: aiUser, Name: "display", Value: `{"timeFormat":"12h"}`, UpdatedAt: at}},
+		Workspaces:    []model.Workspace{{ID: 1000, UserID: aiUser, Name: strings.Repeat("w", 128), CreatedAt: at, UpdatedAt: at, ClearContextDefault: true}},
+		Tasks:         slices.Values(tasks),
+		Messages:      slices.Values(messages),
+		Transitions:   slices.Values(transitions),
+		Memories:      slices.Values([]model.Memory{{ID: 3000, UserID: aiUser, WorkspaceID: 1000, Name: strings.Repeat("m", 29) + ".md", Content: "m", Version: 1}}),
+		Presets:       slices.Values([]model.Preset{{ID: 4000, UserID: aiUser, WorkspaceID: 0, Name: strings.Repeat("p", 64), Body: "b"}}),
+		PanoDocs:      slices.Values([]model.PanoDoc{{ID: 6000, UserID: aiUser, Title: strings.Repeat("d", 200), Markdown: "# d", Excerpt: "# d", Version: 1, ExpiresAt: at.AddDate(1, 0, 0)}}),
+		Settings:      []model.AccountSetting{{UserID: aiUser, Name: "display", Value: `{"timeFormat":"12h"}`, UpdatedAt: at}},
+		Events:        []model.Event{{ID: 7000, UserID: aiUser, Name: strings.Repeat("e", 129)}},
+		Workflows:     []model.Workflow{{ID: 7100, UserID: aiUser, Name: strings.Repeat("w", 129), StartEventID: 7000, Layout: []byte(`{}`)}},
+		Triggers:      slices.Values([]model.EventTrigger{{ID: 7200, UserID: aiUser, EventID: 7000, WorkspaceID: 1000, Title: strings.Repeat("t", 255), Assignee: "agent"}}),
+		WorkflowSteps: slices.Values([]model.WorkflowStep{{ID: 7300, UserID: aiUser, WorkflowID: 7100, EventID: 7000, WorkspaceID: 1000, Title: strings.Repeat("s", 255), Assignee: "agent"}}),
 	}
 }
 
@@ -242,7 +274,8 @@ func TestImportAccount_WritesEveryRowInOneGo(t *testing.T) {
 				t.Errorf("plan saw %+v, want the account's state", seen)
 			}
 			counts := map[string]int64{}
-			for name, m := range map[string]any{"workspaces": &model.Workspace{}, "tasks": &model.Task{}, "messages": &model.Message{}, "memories": &model.Memory{}, "presets": &model.Preset{}, "docs": &model.PanoDoc{}} {
+			for name, m := range map[string]any{"workspaces": &model.Workspace{}, "tasks": &model.Task{}, "messages": &model.Message{}, "memories": &model.Memory{}, "presets": &model.Preset{}, "docs": &model.PanoDoc{},
+				"events": &model.Event{}, "workflows": &model.Workflow{}, "triggers": &model.EventTrigger{}, "steps": &model.WorkflowStep{}} {
 				var n int64
 				d.db.Model(m).Where("user_id = ? AND id >= 1000", aiUser).Count(&n)
 				counts[name] = n
@@ -252,7 +285,7 @@ func TestImportAccount_WritesEveryRowInOneGo(t *testing.T) {
 			if history != accountImportBatch+1 {
 				t.Errorf("%d history rows, want one a task", history)
 			}
-			want := map[string]int64{"workspaces": 1, "tasks": accountImportBatch + 1, "messages": accountImportBatch + 1, "memories": 1, "presets": 1, "docs": 1}
+			want := map[string]int64{"workspaces": 1, "tasks": accountImportBatch + 1, "messages": accountImportBatch + 1, "memories": 1, "presets": 1, "docs": 1, "events": 1, "workflows": 1, "triggers": 1, "steps": 1}
 			if fmt.Sprint(counts) != fmt.Sprint(want) {
 				t.Errorf("wrote %v, want %v", counts, want)
 			}
@@ -559,7 +592,7 @@ func TestImportAccount_ACheckRunsTheHooksAndWritesNothing(t *testing.T) {
 			if err := repo.ImportAccount(context.Background(), run); err != nil || finished != 1 {
 				t.Fatalf("the check: %v, finished %d times", err, finished)
 			}
-			if got, want := rec.took(), "ObjectCreated workspace 1000 501; ObjectCreated pano 6000 501"; got != want {
+			if got, want := rec.took(), "ObjectCreated workspace 1000 501; ObjectCreated event 7000 501; ObjectCreated workflow 7100 501; ObjectCreated pano 6000 501"; got != want {
 				t.Errorf("the check ran %q, want %q", got, want)
 			}
 			if n := countRows(d.db, &model.Workspace{}, "id = ?", 1000) + countRows(d.db, &model.PanoDoc{}, "id = ?", 6000) + countRows(d.db, &model.AccountImport{}, "1 = 1"); n != 0 {
@@ -765,7 +798,7 @@ func TestImportAccount_AnyFailedStatementWritesNothing(t *testing.T) {
 			}), model.AccountImport{UserID: aiUser, ExportedAt: at, ImportedAt: at})
 			left := func() (left int64) {
 				fails = 0
-				for _, m := range []any{&model.Workspace{}, &model.Task{}, &model.Message{}, &model.Memory{}, &model.Preset{}, &model.PanoDoc{}} {
+				for _, m := range []any{&model.Workspace{}, &model.Task{}, &model.Message{}, &model.Memory{}, &model.Preset{}, &model.PanoDoc{}, &model.Event{}, &model.Workflow{}, &model.EventTrigger{}, &model.WorkflowStep{}} {
 					left += countRows(d.db, m, "id >= ?", 1000)
 				}
 				return left + countRows(d.db, &model.AccountImport{}, "user_id = ?", aiUser)

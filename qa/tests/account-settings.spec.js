@@ -190,18 +190,24 @@ test('an account\'s export is imported once it is approved', async ({ page }) =>
     for (; n > 0n; n /= 62n) text = digits[Number(n % 62n)] + text
     return text.padStart(11, '0')
   }
-  const [site, task, daily] = [id(), id(), id()]
+  const [site, task, daily, event, trigger, workflow, step] = Array.from({ length: 7 }, id)
   const ago = (minutes) => new Date(Date.now() - minutes * 60_000).toISOString()
   const name = unique('moved')
+  const deployed = `deployed_${event.toLowerCase()}`
+  const work = { eventId: event, emitEventId: '', workspaceId: site, title: 'Check the site', body: '{{EVENT_PAYLOAD}}', assignee: 'agent', createdBy: 'human', allowAllCommands: true, paused: false }
   const data = gzipSync(JSON.stringify({
     version: 1,
     exportedAt: ago(5),
     workspaces: [{ id: site, name, description: 'From the old server', createdAt: ago(59) }],
     memories: [{ workspaceId: site, name: 'memory.md', content: '# Index', updatedAt: ago(30) }],
     tasks: [
-      { id: task, workspaceId: site, title: 'Moved here', body: 'As it was', status: 'notstarted', assignee: 'agent', createdBy: 'human', createdAt: ago(58), updatedAt: ago(58), messages: [{ sender: 'human', text: 'Hello from there', createdAt: ago(57) }] },
+      { id: task, workspaceId: site, title: 'Moved here', body: 'As it was', status: 'notstarted', completionTriggerType: 2, eventId: event, workflowId: workflow, assignee: 'agent', createdBy: 'human', createdAt: ago(58), updatedAt: ago(58), messages: [{ sender: 'human', text: 'Hello from there', createdAt: ago(57) }] },
       { id: daily, workspaceId: site, title: 'Daily report', body: 'Write it', status: 'cron', cronSchedule: '0 9 * * *', assignee: 'agent', createdBy: 'human', createdAt: ago(58), updatedAt: ago(58), messages: [] },
     ],
+    events: [{ id: event, name: deployed, payloadGuidelines: 'The version' }],
+    triggers: [{ id: trigger, ...work }],
+    workflows: [{ id: workflow, name: `flow_${workflow.toLowerCase()}`, description: '', startEventId: event, layout: { [`event:${event}`]: { x: 40, y: 40 } } }],
+    workflowSteps: [{ id: step, workflowId: workflow, ...work }],
     sections: { gone: { version: 1, data: [] } },
   }))
   const file = { name: 'agentrq-export.json.gz', mimeType: 'application/gzip', buffer: data }
@@ -211,6 +217,8 @@ test('an account\'s export is imported once it is approved', async ({ page }) =>
   await expect(page.getByTestId('import-counts')).toContainText('2 tasks')
   await expect(page.getByTestId('import-schedules')).toContainText('Daily report')
   await expect(page.getByTestId('import-skipped')).toContainText('gone')
+  await expect(page.getByTestId('import-triggers')).toContainText(`Check the site, on event ${deployed} in ${name}`)
+  await expect(page.getByTestId('import-skipped')).toContainText('Allow all commands of trigger "Check the site"')
   await shots(page, 'account-settings-import', page.getByTestId('import-confirm'))
   const workspaces = async () => (await (await page.request.get('/api/v1/workspaces')).json()).workspaces
   expect((await workspaces()).map((w) => w.name), 'before it is approved').not.toContain(name)
@@ -221,6 +229,13 @@ test('an account\'s export is imported once it is approved', async ({ page }) =>
   const moved = (await workspaces()).find((w) => w.name === name)
   await page.goto(`/workspaces/${moved.id}/tasks/${task}`)
   await expect(page.getByText('Hello from there')).toBeVisible()
+  const { events } = await (await page.request.get('/api/v1/events')).json()
+  const { eventTriggers } = await (await page.request.get(`/api/v1/events/${events.find((e) => e.name === deployed).id}/triggers`)).json()
+  expect(eventTriggers.map((t) => [t.title, t.workspaceId, t.allowAllCommands ?? false])).toEqual([['Check the site', moved.id, false]])
+  const { workflows } = await (await page.request.get('/api/v1/workflows')).json()
+  await page.goto(`/workflows/${workflows.find((w) => w.name.startsWith('flow_')).id}`)
+  await expect(page.getByText('Check the site').first()).toBeVisible()
+  await shots(page, 'account-settings-imported-workflow', page.getByText('Check the site').first())
 
   await page.goto('/settings?tab=profile')
   await page.getByTestId('import-file').setInputFiles(file)

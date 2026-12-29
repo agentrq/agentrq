@@ -1291,7 +1291,7 @@ export const IMPORT_TOO_LARGE = 'Imports take up to 32 MB; this file is larger';
 // Sends file, the .json.gz Export my data downloads, as it is, for the server
 // to check: { status: 'checked', counts }, where counts says what it would
 // bring in, how many records it leaves as they are (`unchanged`) and why it
-// leaves out each of `skipped`. With confirm, once the person approved that,
+// leaves out each of `skipped`; `notes` say what to know before. With confirm, once the person approved that,
 // the server checks it again and imports it in the background: { id, status:
 // 'queued' }. A refusal carries every reason the file has (`reasons`), and,
 // when it may be tried again later, when (`retryAt`).

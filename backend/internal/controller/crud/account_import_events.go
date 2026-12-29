@@ -1,0 +1,402 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package crud
+
+import (
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/mustafaturan/monoflake"
+
+	"github.com/agentrq/agentrq/backend/internal/controller/agenttask"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/service/idgen"
+)
+
+const (
+	// eventsCutoff is the cutoff of the events, triggers and workflows, kept
+	// beside the add-ons' sections': an account that imported a file from
+	// before exports had them still gets them from a later one. No add-on's
+	// name has a dot.
+	eventsCutoff = "core.events"
+	// workflowLayoutMaxBytes is the largest layout an import reads: a larger
+	// one is left out, and the page places the boxes itself.
+	workflowLayoutMaxBytes = 256 << 10
+)
+
+// eventImport is what an import knows of the file's events, triggers and
+// workflows once they are planned.
+type eventImport struct {
+	cutoff time.Time
+	// events, triggers, workflows and steps are what each of the file's ids
+	// is here; one that is missing is left out.
+	events, triggers, workflows, steps map[int64]int64
+	// names are the file's events', and starts the start event here of each
+	// workflow here.
+	names  map[int64]string
+	starts map[int64]int64
+	// active counts the triggers past those ActiveTriggers names.
+	active int
+}
+
+// known is whether a record made as its id says is from before the last file
+// that had events.
+func (e *eventImport) known(id int64) bool {
+	return !e.cutoff.IsZero() && !idgen.Time(id).After(e.cutoff)
+}
+
+// planEvents makes the rows of the events, triggers and workflows. None of
+// them ever refuses the file: what cannot come in is left out and said so,
+// and an event or workflow whose name the account has stays as it is, for
+// what names it to use.
+func (a *accountImport) planEvents(file *entity.AccountExport) {
+	a.ev = eventImport{
+		events: map[int64]int64{}, triggers: map[int64]int64{}, workflows: map[int64]int64{}, steps: map[int64]int64{},
+		names: map[int64]string{}, starts: map[int64]int64{},
+	}
+	if a.state.Last != nil {
+		a.ev.cutoff = a.state.Last.Sections[eventsCutoff]
+	}
+	a.planEventRows(file.Events)
+	a.planTriggers(file.Triggers)
+	a.planWorkflows(file.Workflows, file.WorkflowSteps)
+	a.n.Events, a.n.Triggers, a.n.Workflows = len(a.rows.Events), len(a.rows.Triggers), len(a.rows.Workflows)
+}
+
+func (a *accountImport) planEventRows(events []entity.AccountExportEvent) {
+	here := make(map[string]entity.AccountExportEvent, len(a.state.Events))
+	for _, e := range a.state.Events {
+		here[e.Name] = e
+	}
+	for _, e := range events {
+		mine, taken := here[e.Name]
+		_, twice := a.ev.names[e.ID]
+		a.ev.names[e.ID] = e.Name
+		switch {
+		case e.ID == 0 || twice:
+			a.skip("event %q is left out: its id is missing, or another event's", e.Name)
+		case taken:
+			a.ev.events[e.ID] = mine.ID
+			a.n.Unchanged++
+			if mine.PayloadGuidelines != e.PayloadGuidelines && !a.ev.known(e.ID) {
+				a.skip("event %q is here already and stays as it is, with your payload guidelines", e.Name)
+			}
+		case a.ev.known(e.ID):
+			// Even when the account deleted it.
+			a.n.Unchanged++
+		case a.later(e.ID):
+			a.skip("event %q is left out: %s", e.Name, madeLater)
+		case !isValidResourceName(e.Name):
+			a.skip("event %q is left out: it is not a name an event may have", e.Name)
+		case hasNUL(e.PayloadGuidelines):
+			a.skip("event %q is left out: it holds a NUL character", e.Name)
+		default:
+			id := a.c.idgen.NextID()
+			a.ev.events[e.ID] = id
+			e.ID = id
+			here[e.Name] = e
+			a.rows.Events = append(a.rows.Events, e)
+		}
+	}
+}
+
+// planWork is w as it comes in, naming the account's own event and workspace,
+// or why it stays out. It runs no command unasked, whatever the file says.
+func (a *accountImport) planWork(what string, w entity.AccountExportWork) (out entity.AccountExportWork, why string) {
+	event, ok := a.ev.events[w.EventID]
+	if !ok {
+		return out, fmt.Sprintf("its event%s is not in your account", a.eventName(w.EventID))
+	}
+	workspace, why := a.workPlace(w.WorkspaceID)
+	if why != "" {
+		return out, why
+	}
+	title := strings.TrimSpace(w.Title)
+	switch {
+	case title == "" || utf8.RuneCountInString(title) > taskTitleMaxChars:
+		return out, fmt.Sprintf("its title is empty, or longer than %d characters", taskTitleMaxChars)
+	case hasNUL(w.Title, w.Body):
+		return out, "it holds a NUL character"
+	case !agenttask.ValidAssignee(w.Assignee):
+		return out, "its assignee is neither human nor agent"
+	}
+	if !agenttask.ValidAssignee(w.CreatedBy) {
+		// Not known, as on older rows.
+		w.CreatedBy = ""
+	}
+	if w.EmitEventID != 0 {
+		emit, ok := a.ev.events[w.EmitEventID]
+		if !ok {
+			a.skip("%s publishes no event when its task is done: event%s is not in your account", what, a.eventName(w.EmitEventID))
+		}
+		w.EmitEventID = emit
+	}
+	if w.AllowAllCommands {
+		a.skip("Allow all commands of %s is left out: turn it on here if you want it", what)
+	}
+	if w.Paused {
+		a.skip("%s comes in paused, as whoever it worked for had left", what)
+	}
+	w.EventID, w.WorkspaceID, w.Title, w.AllowAllCommands = event, workspace, title, false
+	return w, ""
+}
+
+// eventName names an event of the file in a sentence, "" for one it does not
+// have.
+func (a *accountImport) eventName(id int64) string {
+	if name, ok := a.ev.names[id]; ok {
+		return fmt.Sprintf(" %q", name)
+	}
+	return ""
+}
+
+// workPlace is where the tasks made in a workspace of the file are made here,
+// or why they are not: an archived workspace and a fork take none.
+func (a *accountImport) workPlace(id int64) (workspace int64, why string) {
+	w, found := a.workspaces[id]
+	if !found {
+		return 0, "its workspace is not in the file"
+	}
+	if why, gone := a.unplaced[id]; gone {
+		return 0, why
+	}
+	workspace, placed := a.dest[id]
+	row := a.accountWorkspaces[workspace]
+	switch {
+	case !placed:
+		// Its workspace is refused, and so is the file.
+		return 0, "its workspace cannot come in"
+	case w.ForkOfID != 0 || row.ForkOfID != 0:
+		return 0, fmt.Sprintf("its workspace, %q, is a fork", w.Name)
+	case w.ArchivedAt != nil || row.Archived:
+		return 0, fmt.Sprintf("its workspace, %q, is archived", w.Name)
+	}
+	return workspace, ""
+}
+
+func (a *accountImport) planTriggers(triggers []entity.AccountExportTrigger) {
+	seen := make(map[int64]bool, len(triggers))
+	for _, t := range triggers {
+		what := fmt.Sprintf("trigger %q", t.Title)
+		twice := seen[t.ID]
+		seen[t.ID] = true
+		switch {
+		case t.ID == 0 || twice:
+			a.skip("%s is left out: its id is missing, or another trigger's", what)
+			continue
+		case a.state.Triggers[t.ID] || a.ev.known(t.ID):
+			a.n.Unchanged++
+			continue
+		case a.later(t.ID):
+			a.skip("%s is left out: %s", what, madeLater)
+			continue
+		case t.TargetKind != "":
+			a.skip("%s is left out: it starts work in a %.32q, which an import does not set up; make it again here", what, t.TargetKind)
+			continue
+		}
+		w, why := a.planWork(what, t.AccountExportWork)
+		if why != "" {
+			a.skip("%s is left out: %s", what, why)
+			continue
+		}
+		event, workspace := a.ev.names[t.EventID], a.workspaces[t.WorkspaceID].Name
+		id := a.c.idgen.NextID()
+		a.ev.triggers[t.ID] = id
+		a.rows.Triggers = append(a.rows.Triggers, entity.AccountExportTrigger{ID: id, AccountExportWork: w})
+		switch {
+		case w.Paused:
+		case len(a.n.ActiveTriggers) == entity.AccountImportMaxProblems:
+			a.ev.active++
+		default:
+			a.n.ActiveTriggers = append(a.n.ActiveTriggers, fmt.Sprintf("%s, on event %s in %s", w.Title, event, workspace))
+		}
+	}
+}
+
+func (a *accountImport) planWorkflows(workflows []entity.AccountExportWorkflow, steps []entity.AccountExportWorkflowStep) {
+	here := make(map[string]entity.AccountExportWorkflow, len(a.state.Workflows))
+	for _, w := range a.state.Workflows {
+		here[w.Name] = w
+		a.ev.starts[w.ID] = w.StartEventID
+	}
+	of := map[int64][]entity.AccountExportWorkflowStep{}
+	for _, s := range steps {
+		of[s.WorkflowID] = append(of[s.WorkflowID], s)
+	}
+	seen := make(map[int64]bool, len(workflows))
+	for _, w := range workflows {
+		what := fmt.Sprintf("workflow %q", w.Name)
+		mine, taken := here[w.Name]
+		twice := seen[w.ID]
+		seen[w.ID] = true
+		switch {
+		case w.ID == 0 || twice:
+			a.skip("%s is left out: its id is missing, or another workflow's", what)
+			continue
+		case taken:
+			a.ev.workflows[w.ID] = mine.ID
+			a.n.Unchanged++
+			if !a.ev.known(w.ID) {
+				a.skip("%s is left out: you have one by that name, which stays as it is", what)
+			}
+			continue
+		case a.ev.known(w.ID):
+			a.n.Unchanged++
+			continue
+		case a.later(w.ID):
+			a.skip("%s is left out: %s", what, madeLater)
+			continue
+		case !isValidResourceName(w.Name):
+			a.skip("%s is left out: it is not a name a workflow may have", what)
+			continue
+		case hasNUL(w.Description):
+			a.skip("%s is left out: it holds a NUL character", what)
+			continue
+		case loops(of[w.ID]):
+			a.skip("%s is left out: its steps go round in a circle", what)
+			continue
+		}
+		start, ok := a.ev.events[w.StartEventID]
+		if !ok && w.StartEventID != 0 {
+			a.skip("%s has no start event: event%s is not in your account", what, a.eventName(w.StartEventID))
+		}
+		id := a.c.idgen.NextID()
+		a.ev.workflows[w.ID], a.ev.starts[id] = id, start
+		for _, s := range of[w.ID] {
+			a.planStep(what, id, s)
+		}
+		w.ID, w.StartEventID, w.Layout = id, start, a.planLayout(w.Layout)
+		here[w.Name] = w
+		a.rows.Workflows = append(a.rows.Workflows, w)
+	}
+}
+
+// planStep makes the row of a step of the workflow here.
+func (a *accountImport) planStep(of string, workflow int64, s entity.AccountExportWorkflowStep) {
+	what := fmt.Sprintf("step %q of %s", s.Title, of)
+	if s.ID == 0 || a.ev.steps[s.ID] != 0 {
+		a.skip("%s is left out: its id is missing, or another step's", what)
+		return
+	}
+	if a.later(s.ID) {
+		a.skip("%s is left out: %s", what, madeLater)
+		return
+	}
+	w, why := a.planWork(what, s.AccountExportWork)
+	if why != "" {
+		a.skip("%s is left out: %s", what, why)
+		return
+	}
+	id := a.c.idgen.NextID()
+	a.ev.steps[s.ID] = id
+	a.rows.WorkflowSteps = append(a.rows.WorkflowSteps, entity.AccountExportWorkflowStep{ID: id, WorkflowID: workflow, AccountExportWork: w})
+}
+
+// loops is whether a run through steps could come back to an event it was at,
+// which no workflow may. It takes away each event nothing leads to, until none
+// is left or the rest go round.
+func loops(steps []entity.AccountExportWorkflowStep) bool {
+	into, next := map[int64]int{}, map[int64][]int64{}
+	for _, s := range steps {
+		if s.EmitEventID != 0 {
+			into[s.EmitEventID]++
+			next[s.EventID] = append(next[s.EventID], s.EmitEventID)
+		}
+	}
+	var free []int64
+	for event := range next {
+		if into[event] == 0 {
+			free = append(free, event)
+		}
+	}
+	for len(free) > 0 {
+		event := free[len(free)-1]
+		free = free[:len(free)-1]
+		for _, to := range next[event] {
+			if into[to]--; into[to] == 0 {
+				free = append(free, to)
+			}
+		}
+		delete(next, event)
+	}
+	return len(next) > 0
+}
+
+// planLayout is a workflow's layout with the ids here, nil for none: what it
+// says of a box that stayed out goes, and the page places the rest itself.
+func (a *accountImport) planLayout(layout json.RawMessage) json.RawMessage {
+	type place struct {
+		X float64 `json:"x"`
+		Y float64 `json:"y"`
+	}
+	var boxes map[string]place
+	if len(layout) > workflowLayoutMaxBytes || json.Unmarshal(layout, &boxes) != nil {
+		return nil
+	}
+	became := map[string]map[int64]int64{"event": a.ev.events, "global-event": a.ev.events, "global": a.ev.triggers, "step": a.ev.steps}
+	out := map[string]place{}
+	for key, at := range boxes {
+		kind, id, _ := strings.Cut(key, ":")
+		if here := became[kind][monoflake.IDFromBase62(id).Int64()]; here != 0 {
+			out[kind+":"+monoflake.ID(here).String()] = at
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	b, _ := json.Marshal(out) // finite numbers, as JSON has no other: it cannot fail
+	return b
+}
+
+// linkTask has t name the events and the workflow here. A task still to be
+// done whose link stays out says so; of one that is over it is history.
+func (a *accountImport) linkTask(what string, t *entity.AccountExportTask) {
+	event, workflow, kind := t.EventID, t.WorkflowID, t.CompletionTriggerType
+	t.FromEventID = a.ev.events[t.FromEventID]
+	t.EventID, t.WorkflowID, t.CompletionTriggerType, t.WorkflowDepth = 0, 0, entity.CompletionTriggerNone, max(t.WorkflowDepth, 0)
+	if event == 0 && workflow == 0 {
+		return
+	}
+	eventHere, workflowHere := a.ev.events[event], a.ev.workflows[workflow]
+	if kind == entity.CompletionTriggerWorkflow {
+		// It starts the workflow, with whatever event that starts on here.
+		eventHere = a.ev.starts[workflowHere]
+	}
+	if eventHere == 0 || workflow != 0 && workflowHere == 0 {
+		// A deleted event the file does not have did nothing there either.
+		if _, named := a.ev.names[event]; named && !slices.Contains([]string{"completed", "rejected"}, t.Status) {
+			a.skip("%s no longer publishes event%s when it is done: that, or its workflow, is not in your account", what, a.eventName(event))
+		}
+		return
+	}
+	t.EventID, t.WorkflowID = eventHere, workflowHere
+	if kind == entity.CompletionTriggerWorkflow && workflowHere != 0 || kind == entity.CompletionTriggerEvent {
+		t.CompletionTriggerType = kind
+	}
+}
+
+// eventIDsMade holds the file's ids of events, triggers and workflows, and
+// those a task names, to bad, as checkIDs does all others.
+func eventIDsMade(file *entity.AccountExport, bad func(what string, ids ...int64)) {
+	for _, e := range file.Events {
+		bad(fmt.Sprintf("event %q", e.Name), e.ID)
+	}
+	work := func(what string, w entity.AccountExportWork, ids ...int64) {
+		bad(fmt.Sprintf("%s %q", what, w.Title), append(ids, w.EventID, w.EmitEventID, w.WorkspaceID)...)
+	}
+	for _, t := range file.Triggers {
+		work("trigger", t.AccountExportWork, t.ID)
+	}
+	for _, w := range file.Workflows {
+		bad(fmt.Sprintf("workflow %q", w.Name), w.ID, w.StartEventID)
+	}
+	for _, s := range file.WorkflowSteps {
+		work("workflow step", s.AccountExportWork, s.ID, s.WorkflowID)
+	}
+}

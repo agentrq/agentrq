@@ -26,6 +26,9 @@ func TestAccountImportPlannerWorksOnEntities(t *testing.T) {
 		Tasks:      map[int64]model.AccountImportHeld{5: {Mine: true, WorkspaceID: 2}},
 		PanoDocs:   map[int64]model.AccountImportHeld{6: {}},
 		Runs:       map[int64][]time.Time{5: {at}},
+		Events:     []model.Event{{ID: 7, Name: "deployed", PayloadGuidelines: "g"}},
+		Workflows:  []model.Workflow{{ID: 8, Name: "release", StartEventID: 7}},
+		Triggers:   []int64{9},
 		Last:       &model.AccountImport{ExportedAt: at, JobID: 9, Sections: `{"teams":"2026-12-07T10:00:00Z"}`, Result: `{"tasks":4}`},
 	}
 	want := entity.AccountImportState{
@@ -37,6 +40,9 @@ func TestAccountImportPlannerWorksOnEntities(t *testing.T) {
 		Tasks:        map[int64]entity.AccountImportHeld{5: {Mine: true, WorkspaceID: 2}},
 		PanoDocs:     map[int64]entity.AccountImportHeld{6: {}},
 		Runs:         map[int64][]time.Time{5: {at}},
+		Events:       []entity.AccountExportEvent{{ID: 7, Name: "deployed", PayloadGuidelines: "g"}},
+		Workflows:    []entity.AccountExportWorkflow{{ID: 8, Name: "release", StartEventID: 7}},
+		Triggers:     map[int64]bool{9: true},
 		Last:         &entity.AccountImportLast{ExportedAt: at, JobID: 9, Sections: map[string]time.Time{"teams": at}, Imported: entity.AccountImported{Tasks: 4}},
 	}
 	failing := error(errors.New("refused"))

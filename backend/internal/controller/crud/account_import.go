@@ -86,6 +86,10 @@ func (c *controller) CheckAccountImport(ctx context.Context, req entity.AccountI
 // their next time, but for one that was paused. Each task's history starts at
 // its status, as of when it last changed.
 //
+// Events, triggers and workflows come in as new, or, of a name the account
+// has, stay as they are, and no trigger or step runs commands unasked; see
+// planEvents.
+//
 // Then come the add-ons' sections, each with a cutoff of its own, so one that
 // no add-on here read can still come in from a later file.
 //
@@ -129,7 +133,8 @@ func (c *controller) ImportAccountData(ctx context.Context, req entity.AccountIm
 	auditedFor(ctx, audit.AccountImport, req.UserID).
 		Int("workspaces", n.Workspaces).Int("tasks", n.Tasks).Int("messages", n.Messages).Int("memories", n.Memories).
 		Int("presets", n.Presets).Int("pano_docs", n.PanoDocs).Int("settings", n.Settings).
-		Int("sections", len(a.sectionCutoffs)).Int("unchanged", n.Unchanged).Int("skipped", len(n.Skipped)).
+		Int("events", n.Events).Int("triggers", n.Triggers).Int("workflows", n.Workflows).
+		Int("sections", len(a.sections)).Int("unchanged", n.Unchanged).Int("skipped", len(n.Skipped)).
 		Msg("account data imported")
 	// The supervisor's memories may be synced to a repository.
 	c.GitSyncChanged(ctx, req.UserID)
@@ -207,6 +212,7 @@ type accountImport struct {
 	dest     map[int64]int64
 	existing map[int64]bool
 	unplaced map[int64]string
+	ev       eventImport
 }
 
 // refuse adds a problem, up to entity.AccountImportMaxProblems.
@@ -251,7 +257,7 @@ func (a *accountImport) plan(state entity.AccountImportState) (entity.AccountImp
 	case file.Version != entity.AccountExportVersion:
 		a.refuse("it is a version %d export; this server reads version %d", file.Version, entity.AccountExportVersion)
 	case file.Records() > entity.AccountImportMaxRecords:
-		a.refuse("it holds more than %d tasks, docs, memories and presets, the most an import takes", entity.AccountImportMaxRecords)
+		a.refuse("it holds more than %d records beside its messages, the most an import takes", entity.AccountImportMaxRecords)
 	case file.Messages() > entity.AccountImportMaxMessages:
 		a.refuse("it holds more than %d messages, the most an import takes", entity.AccountImportMaxMessages)
 	case !a.checkCutoff(file.ExportedAt):
@@ -263,6 +269,7 @@ func (a *accountImport) plan(state entity.AccountImportState) (entity.AccountImp
 		a.planPresets(file.Presets)
 		a.planMemories(file.Memories)
 		a.planPanoDocs(file.PanoDocs)
+		a.planEvents(file)
 		a.planTasks(file.Tasks)
 		a.planSettings(file.Settings)
 	}
@@ -298,6 +305,9 @@ func (a *accountImport) imported() entity.AccountImported {
 	if a.schedules > 0 {
 		n.Schedules = append(slices.Clone(n.Schedules), fmt.Sprintf("and %d more", a.schedules))
 	}
+	if a.ev.active > 0 {
+		n.ActiveTriggers = append(slices.Clone(n.ActiveTriggers), fmt.Sprintf("and %d more", a.ev.active))
+	}
 	return n
 }
 
@@ -328,7 +338,7 @@ func (a *accountImport) nothing() bool {
 			return false
 		}
 	}
-	return len(r.Workspaces)+len(r.Tasks)+len(r.Memories)+len(r.Presets)+len(r.PanoDocs)+len(r.Settings) == 0
+	return len(r.Workspaces)+len(r.Tasks)+len(r.Memories)+len(r.Presets)+len(r.PanoDocs)+len(r.Settings)+len(r.Events)+len(r.Triggers)+len(r.Workflows) == 0
 }
 
 // checkCutoff takes the file's export time, refusing the file when it has
@@ -395,8 +405,9 @@ func (a *accountImport) checkIDs(file *entity.AccountExport) bool {
 		bad(fmt.Sprintf("Pano doc %q", d.Title), d.ID)
 	}
 	for _, t := range file.Tasks {
-		bad(fmt.Sprintf("task %q", t.Title), t.ID, t.WorkspaceID, t.ParentID)
+		bad(fmt.Sprintf("task %q", t.Title), t.ID, t.WorkspaceID, t.ParentID, t.EventID, t.WorkflowID, t.FromEventID)
 	}
+	eventIDsMade(file, bad)
 	return len(a.problems) == 0
 }
 
@@ -574,6 +585,21 @@ func (a *accountImport) planWorkspace(w entity.AccountExportWorkspace) {
 		InputSendDelaySeconds: defaultInputSendDelaySeconds,
 		WorkingDirectory:      dir,
 		ForkOfID:              forkOf,
+	}
+	if w.ClearContextDefault != nil {
+		m.ClearContextDefault = *w.ClearContextDefault
+	}
+	if s := w.InputSendDelaySeconds; s != nil && validInputSendDelaySeconds[*s] {
+		m.InputSendDelaySeconds = *s
+	}
+	if s := w.Notifications; s != nil {
+		m.NotificationSettings = &entity.NotificationSettings{
+			TaskCreated: s.TaskCreated, TaskStatusUpdated: s.TaskStatusUpdated, TaskReceivedMessage: s.TaskReceivedMessage,
+			WorkspaceArchived: s.WorkspaceArchived, WorkspaceUnarchived: s.WorkspaceUnarchived, AgentNeedsInput: s.AgentNeedsInput, Channels: []string{},
+		}
+		if s.Email {
+			m.NotificationSettings.Channels = []string{entity.NotificationEmail}
+		}
 	}
 	// An icon that is not an image is left out, as a new workspace's is.
 	// One the server exported is no larger than it keeps them.
@@ -1058,6 +1084,7 @@ func (a *accountImport) planTask(t entity.AccountExportTask) (m entity.AccountIm
 	}
 	t.Title, t.Status, t.CronSchedule = title, status, cronSchedule
 	t.CreatedAt, t.UpdatedAt = a.at(t.CreatedAt), a.at(t.UpdatedAt)
+	a.linkTask(what, &t)
 	return entity.AccountImportTask{AccountExportTask: t, CronDueAt: due}, unscheduled, true
 }
 

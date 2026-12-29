@@ -93,6 +93,8 @@ func TestDropLater(t *testing.T) {
 		Memories:   []entity.AccountExportMemory{{WorkspaceID: late}, {WorkspaceID: was}},
 		PanoDocs:   []entity.AccountExportPanoDoc{{ID: late}, {ID: was}},
 		Tasks:      []entity.AccountExportTask{{ID: was}, {ID: late}},
+		Events:     []entity.AccountExportEvent{{ID: late}, {ID: was}}, Triggers: []entity.AccountExportTrigger{{ID: late}, {ID: was}},
+		Workflows: []entity.AccountExportWorkflow{{ID: was}, {ID: late}}, WorkflowSteps: []entity.AccountExportWorkflowStep{{ID: late, WorkflowID: was}, {ID: was, WorkflowID: was}, {ID: was, WorkflowID: late}},
 	}
 	dropLater(e)
 	want := &entity.AccountExport{
@@ -102,6 +104,8 @@ func TestDropLater(t *testing.T) {
 		Memories:   []entity.AccountExportMemory{{WorkspaceID: was}},
 		PanoDocs:   []entity.AccountExportPanoDoc{{ID: was}},
 		Tasks:      []entity.AccountExportTask{{ID: was}},
+		Events:     []entity.AccountExportEvent{{ID: was}}, Triggers: []entity.AccountExportTrigger{{ID: was}},
+		Workflows: []entity.AccountExportWorkflow{{ID: was}}, WorkflowSteps: []entity.AccountExportWorkflowStep{{ID: was, WorkflowID: was}},
 	}
 	if !reflect.DeepEqual(e, want) {
 		t.Errorf("left %+v", e)

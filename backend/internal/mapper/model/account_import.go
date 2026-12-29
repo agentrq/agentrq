@@ -10,6 +10,8 @@ import (
 	"maps"
 	"slices"
 
+	"gorm.io/datatypes"
+
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
@@ -23,6 +25,7 @@ func FromAccountImportStateModelToEntity(m model.AccountImportState) entity.Acco
 		Tasks:        fromHeldModelsToEntities(m.Tasks),
 		Runs:         m.Runs,
 		PanoDocs:     fromHeldModelsToEntities(m.PanoDocs),
+		Triggers:     make(map[int64]bool, len(m.Triggers)),
 	}
 	if m.Last != nil {
 		out.Last = &entity.AccountImportLast{ExportedAt: m.Last.ExportedAt, JobID: m.Last.JobID}
@@ -32,6 +35,15 @@ func FromAccountImportStateModelToEntity(m model.AccountImportState) entity.Acco
 	}
 	for _, w := range m.Workspaces {
 		out.Workspaces = append(out.Workspaces, entity.AccountImportWorkspace{ID: w.ID, Name: w.Name, ForkOfID: w.ForkOfID, Archived: w.ArchivedAt != nil})
+	}
+	for _, e := range m.Events {
+		out.Events = append(out.Events, FromEventModelToAccountExport(e))
+	}
+	for _, w := range m.Workflows {
+		out.Workflows = append(out.Workflows, entity.AccountExportWorkflow{ID: w.ID, Name: w.Name, StartEventID: w.StartEventID})
+	}
+	for _, id := range m.Triggers {
+		out.Triggers[id] = true
 	}
 	for _, p := range m.Presets {
 		out.Presets = append(out.Presets, entity.AccountExportPreset{WorkspaceID: p.WorkspaceID, Name: p.Name, Body: p.Body, CreatedAt: p.CreatedAt})
@@ -80,8 +92,11 @@ func FromAccountImportPlanEntityToRows(p entity.AccountImportPlan, nextID func()
 				// Whoever brings it in is who its schedule runs for: with them
 				// gone from the account, it pauses.
 				MadeForUserID: p.PersonID, ChangedForUserID: p.PersonID,
+				CompletionTriggerType: t.CompletionTriggerType, EventID: t.EventID, WorkflowID: t.WorkflowID, WorkflowDepth: t.WorkflowDepth, TriggerID: t.FromEventID,
 			}
 		}),
+		Triggers:      each(p.Triggers, func(t entity.AccountExportTrigger) model.EventTrigger { return fromImportedTriggerToModel(p, t) }),
+		WorkflowSteps: each(p.WorkflowSteps, func(s entity.AccountExportWorkflowStep) model.WorkflowStep { return fromImportedStepToModel(p, s) }),
 		// A task's history starts where the file leaves it, as of its last
 		// change.
 		Transitions: each(p.Tasks, func(t entity.AccountImportTask) model.TaskStateTransition {
@@ -117,11 +132,25 @@ func FromAccountImportPlanEntityToRows(p entity.AccountImportPlan, nextID func()
 			}
 		}),
 	}
+	for _, e := range p.Events {
+		rows.Events = append(rows.Events, model.Event{ID: e.ID, CreatedAt: p.Now, UpdatedAt: p.Now, UserID: p.UserID, Name: e.Name, PayloadGuidelines: e.PayloadGuidelines})
+	}
+	for _, w := range p.Workflows {
+		rows.Workflows = append(rows.Workflows, model.Workflow{
+			ID: w.ID, CreatedAt: p.Now, UpdatedAt: p.Now, UserID: p.UserID, Name: w.Name, Description: w.Description, StartEventID: w.StartEventID, Layout: datatypes.JSON(w.Layout),
+		})
+	}
 	for _, w := range p.Workspaces {
+		var notifications datatypes.JSON
+		if w.NotificationSettings != nil {
+			b, _ := json.Marshal(w.NotificationSettings) // switches and strings: it cannot fail
+			notifications = b
+		}
 		rows.Workspaces = append(rows.Workspaces, model.Workspace{
 			ID: w.ID, CreatedAt: w.CreatedAt, UpdatedAt: w.UpdatedAt, UserID: w.UserID, Name: w.Name, Description: w.Description, Icon: w.Icon,
 			ArchivedAt: w.ArchivedAt, ClearContextDefault: w.ClearContextDefault, SelfLearningLoopNote: w.SelfLearningLoopNote,
 			InputSendDelaySeconds: w.InputSendDelaySeconds, WorkingDirectory: w.WorkingDirectory, ForkOfID: w.ForkOfID,
+			NotificationSettings: notifications,
 		})
 	}
 	for _, name := range slices.Sorted(maps.Keys(p.Settings)) {

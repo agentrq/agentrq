@@ -235,6 +235,19 @@ func refusedAs(t *testing.T, err error, status int, message string) *entity.Acco
 	return refused
 }
 
+// Whoever approves an import into a server on SQLite reads first that others
+// wait for it.
+func TestACheckSaysWhatAnImportCostsAServerWithOneWriter(t *testing.T) {
+	e := newEnv(t)
+	for _, one := range []bool{false, true} {
+		e.OneWriter = one
+		checked, err := e.Upload(context.Background(), upload(export(t), false))
+		if err != nil || slices.Contains(checked.Notes, noteOneWriter) != one || len(checked.Notes) > 1 {
+			t.Errorf("one writer %v: checked %+v, %v", one, checked, err)
+		}
+	}
+}
+
 func TestAnImportFromUploadToEmail(t *testing.T) {
 	e := newEnv(t)
 	if _, err := e.Last(context.Background(), account); !errors.Is(err, entity.ErrNotFound) {
@@ -252,7 +265,8 @@ func TestAnImportFromUploadToEmail(t *testing.T) {
 		if req.UserID != account || req.PersonID != person || req.JobID != job.ID || len(req.File.Tasks) != 2 {
 			t.Errorf("imported %+v", req)
 		}
-		return entity.AccountImported{Tasks: 2, Unchanged: 3, Skipped: []string{`task "c" is left out`}, Schedules: []string{"Daily"}, AddOns: []entity.AccountImportedCount{{Label: "Teams", Count: 4}}}, nil
+		return entity.AccountImported{Tasks: 2, Unchanged: 3, Skipped: []string{`task "c" is left out`}, Schedules: []string{"Daily"}, AddOns: []entity.AccountImportedCount{{Label: "Teams", Count: 4}},
+			Triggers: 1, ActiveTriggers: []string{"Test it, on event deployed in Site"}}, nil
 	}
 	e.workQueue(context.Background())
 	got := e.last(t)
@@ -269,7 +283,7 @@ func TestAnImportFromUploadToEmail(t *testing.T) {
 	if len(e.emails) != 1 || e.emails[0].to != person || e.emails[0].subject != doneSubject {
 		t.Fatalf("emailed %+v", e.emails)
 	}
-	for _, want := range []string{"\n  Tasks: 2\n", "\n  Teams: 4\n", "3 records were left as they were", "  - task \"c\" is left out\n", "  - Daily\n", "Attachments, skills and secrets are not part of an export."} {
+	for _, want := range []string{"\n  Tasks: 2\n", "\n  Teams: 4\n", "3 records were left as they were", "  - task \"c\" is left out\n", "  - Daily\n", "\n  Triggers: 1\n", "\n  - Test it, on event deployed in Site\n", "Some things do not come along"} {
 		if !strings.Contains(e.emails[0].body, want) {
 			t.Errorf("the email misses %q:\n%s", want, e.emails[0].body)
 		}
@@ -449,7 +463,7 @@ func TestTooLargeToImport(t *testing.T) {
 		"This file cannot be imported: it is larger than 32 MB, and an import takes no more",
 		"This file cannot be imported: it unpacks to more than 128 MB, and an import takes no more",
 		"This file cannot be imported: it has 500001 messages, and an import takes up to 500000",
-		"This file cannot be imported: it has 100002 tasks, docs, memories and presets, and an import takes up to 100000",
+		"This file cannot be imported: it has 100002 records beside its messages, and an import takes up to 100000",
 		fmt.Sprintf("An import would leave out the projects of this file: they are larger than %d MB", entity.AccountImportMaxSectionBytes>>20),
 	}
 	if notes := TooLargeToImport(e, entity.AccountImportMaxUpload+1, entity.AccountImportMaxUnpacked+1); !slices.Equal(notes, want) {

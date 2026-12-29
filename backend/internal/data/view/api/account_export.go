@@ -24,7 +24,13 @@ type (
 		Workspaces       []AccountExportWorkspace `json:"workspaces"`
 		Memories         []AccountExportMemory    `json:"memories"`
 		PanoDocs         []AccountExportPanoDoc   `json:"panoDocs"`
-		Tasks            []AccountExportTask      `json:"tasks"`
+		// Events, triggers, workflows and steps came after v0.35.1: a file
+		// without them does not say the account had none.
+		Events        []AccountExportEvent        `json:"events"`
+		Triggers      []AccountExportTrigger      `json:"triggers"`
+		Workflows     []AccountExportWorkflow     `json:"workflows"`
+		WorkflowSteps []AccountExportWorkflowStep `json:"workflowSteps"`
+		Tasks         []AccountExportTask         `json:"tasks"`
 		// Sections are what the server's add-ons keep of the account, by the
 		// add-on's name; {} on a server with none.
 		Sections map[string]AccountExportSection `json:"sections"`
@@ -60,6 +66,63 @@ type (
 		ForkOfID             string     `json:"forkOfId"`
 		CreatedAt            time.Time  `json:"createdAt"`
 		ArchivedAt           *time.Time `json:"archivedAt"`
+
+		Notifications         *AccountExportNotifications `json:"notifications,omitempty"`
+		ClearContextDefault   *bool                       `json:"clearContextDefault,omitempty"`
+		InputSendDelaySeconds *int                        `json:"inputSendDelaySeconds,omitempty"`
+	}
+
+	// AccountExportNotifications has the channels as switches, never as a
+	// list, whose length a file could choose.
+	AccountExportNotifications struct {
+		TaskCreated         bool `json:"taskCreated"`
+		TaskStatusUpdated   bool `json:"taskStatusUpdated"`
+		TaskReceivedMessage bool `json:"taskReceivedMessage"`
+		WorkspaceArchived   bool `json:"workspaceArchived"`
+		WorkspaceUnarchived bool `json:"workspaceUnarchived"`
+		AgentNeedsInput     bool `json:"agentNeedsInput"`
+		Email               bool `json:"email"`
+	}
+
+	AccountExportEvent struct {
+		ID                string `json:"id"`
+		Name              string `json:"name"`
+		PayloadGuidelines string `json:"payloadGuidelines"`
+	}
+
+	// AccountExportWork is the task a trigger or a workflow step makes when
+	// the event is published.
+	AccountExportWork struct {
+		EventID          string `json:"eventId"`
+		EmitEventID      string `json:"emitEventId"`
+		WorkspaceID      string `json:"workspaceId"`
+		Title            string `json:"title"`
+		Body             string `json:"body"`
+		Assignee         string `json:"assignee"`
+		CreatedBy        string `json:"createdBy"`
+		AllowAllCommands bool   `json:"allowAllCommands"`
+		Paused           bool   `json:"paused"`
+	}
+
+	AccountExportTrigger struct {
+		ID string `json:"id"`
+		AccountExportWork
+		TargetKind string `json:"targetKind,omitempty"`
+		TargetID   string `json:"targetId,omitempty"`
+	}
+
+	AccountExportWorkflow struct {
+		ID           string          `json:"id"`
+		Name         string          `json:"name"`
+		Description  string          `json:"description"`
+		StartEventID string          `json:"startEventId"`
+		Layout       json.RawMessage `json:"layout,omitempty"`
+	}
+
+	AccountExportWorkflowStep struct {
+		ID         string `json:"id"`
+		WorkflowID string `json:"workflowId"`
+		AccountExportWork
 	}
 
 	AccountExportMemory struct {
@@ -78,19 +141,25 @@ type (
 	}
 
 	AccountExportTask struct {
-		ID            string                 `json:"id"`
-		WorkspaceID   string                 `json:"workspaceId"`
-		ParentID      string                 `json:"parentId"`
-		Title         string                 `json:"title"`
-		Body          string                 `json:"body"`
-		Status        string                 `json:"status"`
-		CreatedBy     string                 `json:"createdBy"`
-		CreatedByName string                 `json:"createdByName,omitempty"`
-		Assignee      string                 `json:"assignee"`
-		CronSchedule  string                 `json:"cronSchedule"`
-		CreatedAt     time.Time              `json:"createdAt"`
-		UpdatedAt     time.Time              `json:"updatedAt"`
-		Messages      []AccountExportMessage `json:"messages"`
+		ID            string    `json:"id"`
+		WorkspaceID   string    `json:"workspaceId"`
+		ParentID      string    `json:"parentId"`
+		Title         string    `json:"title"`
+		Body          string    `json:"body"`
+		Status        string    `json:"status"`
+		CreatedBy     string    `json:"createdBy"`
+		CreatedByName string    `json:"createdByName,omitempty"`
+		Assignee      string    `json:"assignee"`
+		CronSchedule  string    `json:"cronSchedule"`
+		CreatedAt     time.Time `json:"createdAt"`
+		UpdatedAt     time.Time `json:"updatedAt"`
+		// What the task publishes when it is done, and the event that made it.
+		CompletionTriggerType int16                  `json:"completionTriggerType,omitempty"`
+		EventID               string                 `json:"eventId,omitempty"`
+		WorkflowID            string                 `json:"workflowId,omitempty"`
+		WorkflowDepth         int                    `json:"workflowDepth,omitempty"`
+		FromEventID           string                 `json:"fromEventId,omitempty"`
+		Messages              []AccountExportMessage `json:"messages"`
 	}
 
 	AccountExportMessage struct {

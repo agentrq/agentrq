@@ -290,6 +290,13 @@ describe('the account settings page', () => {
     }
   })
 
+  it('says what does not come along, before the machines are enrolled elsewhere', async () => {
+    route.query = { tab: 'profile' }
+    const { q } = await mount()
+    const text = q('left-behind').textContent
+    for (const part of ['Before you leave the old server', 'write down the id, name and command of every custom agent', 'Attachments', 'Hooks', 'Allow all commands']) expect(text).toContain(part)
+  })
+
   it('says what an import would not take of the file, until the next one', async () => {
     vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => 'blob:export', revokeObjectURL: () => {} }))
     const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})

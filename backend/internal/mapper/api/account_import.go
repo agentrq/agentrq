@@ -26,7 +26,7 @@ func FromHTTPRequestToAccountImportUploadRequestEntity(c fiber.Ctx) *entity.Acco
 func FromAccountImportJobEntityToHTTPResponse(j *entity.AccountImportJob) []byte {
 	out := view.AccountImportResponse{}
 	if j != nil {
-		v := view.AccountImport{Status: fromAccountImportStatusEntityToView(j.Status), FinishedAt: j.FinishedAt, Reasons: append([]string{}, j.Reasons...)}
+		v := view.AccountImport{Status: fromAccountImportStatusEntityToView(j.Status), FinishedAt: j.FinishedAt, Reasons: append([]string{}, j.Reasons...), Notes: append([]string{}, j.Notes...)}
 		if j.ID != 0 {
 			v.ID, v.CreatedAt = monoflake.ID(j.ID).String(), &j.CreatedAt
 		}
@@ -59,6 +59,7 @@ func fromAccountImportedEntityToView(n entity.AccountImported) *view.AccountImpo
 	out := &view.AccountImportCounts{
 		Workspaces: n.Workspaces, Tasks: n.Tasks, Messages: n.Messages, Memories: n.Memories,
 		Presets: n.Presets, PanoDocs: n.PanoDocs, Settings: n.Settings, Unchanged: n.Unchanged,
+		Events: n.Events, Triggers: n.Triggers, Workflows: n.Workflows, ActiveTriggers: append([]string{}, n.ActiveTriggers...),
 		AddOns: make([]view.AccountImportAddOnCount, len(n.AddOns)), Schedules: append([]string{}, n.Schedules...), Skipped: append([]string{}, n.Skipped...),
 	}
 	for i, a := range n.AddOns {
@@ -250,6 +251,7 @@ func (f *importFile) field(key string, out *entity.AccountExport) error {
 				ID: importID(w.ID), Name: w.Name, Description: w.Description, Icon: w.Icon,
 				WorkingDirectory: w.WorkingDirectory, SelfLearningLoopNote: w.SelfLearningLoopNote,
 				ForkOfID: importID(w.ForkOfID), CreatedAt: w.CreatedAt, ArchivedAt: w.ArchivedAt,
+				Notifications: (*entity.AccountExportNotifications)(w.Notifications), ClearContextDefault: w.ClearContextDefault, InputSendDelaySeconds: w.InputSendDelaySeconds,
 			})
 			return nil
 		})
@@ -289,17 +291,21 @@ func (f *importFile) field(key string, out *entity.AccountExport) error {
 	case "sections":
 		return f.sections(out.Sections)
 	}
+	if known, err := f.eventField(key, out); known {
+		return err
+	}
 	return f.skip()
 }
 
 // task reads a task, its messages one by one.
 func (f *importFile) task() (entity.AccountExportTask, error) {
 	var t entity.AccountExportTask
-	var id, workspaceID, parentID string
+	var id, workspaceID, parentID, eventID, workflowID, fromEventID string
 	fields := map[string]any{
 		"id": &id, "workspaceId": &workspaceID, "parentId": &parentID,
 		"title": &t.Title, "body": &t.Body, "status": &t.Status, "createdBy": &t.CreatedBy, "assignee": &t.Assignee,
 		"cronSchedule": &t.CronSchedule, "createdAt": &t.CreatedAt, "updatedAt": &t.UpdatedAt,
+		"completionTriggerType": &t.CompletionTriggerType, "eventId": &eventID, "workflowId": &workflowID, "workflowDepth": &t.WorkflowDepth, "fromEventId": &fromEventID,
 	}
 	err := f.object(func(key string) error {
 		if v, ok := fields[key]; ok {
@@ -318,5 +324,6 @@ func (f *importFile) task() (entity.AccountExportTask, error) {
 		})
 	})
 	t.ID, t.WorkspaceID, t.ParentID = importID(id), importID(workspaceID), importID(parentID)
+	t.EventID, t.WorkflowID, t.FromEventID = importID(eventID), importID(workflowID), importID(fromEventID)
 	return t, err
 }
