@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/agentrq/agentrq/backend/internal/controller/accountimport"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	"github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
@@ -26,6 +27,7 @@ func resetLimits(t *testing.T) {
 		crud.PanoDefaultTTLDays = crud.DefaultPanoMaxTTLDays
 		crud.MachineMaxSessions = crud.DefaultMachineMaxSessions
 		crud.AccountMaxExportsPerDay = crud.DefaultAccountMaxExportsPerDay
+		accountimport.MaxPerDay = accountimport.DefaultMaxPerDay
 	})
 }
 
@@ -60,7 +62,7 @@ func TestLimitsDefaultWhenNoEnvIsSet(t *testing.T) {
 		t.Setenv(env, "")
 	}
 	// Unset, not empty: an empty value reads 0, which is no cap here.
-	for _, env := range []string{"AGENTRQ_MACHINES_MAX_SESSIONS", "AGENTRQ_ACCOUNT_MAX_EXPORTS_PER_DAY"} {
+	for _, env := range []string{"AGENTRQ_MACHINES_MAX_SESSIONS", "AGENTRQ_ACCOUNT_MAX_EXPORTS_PER_DAY", "AGENTRQ_ACCOUNT_MAX_IMPORTS_PER_DAY"} {
 		t.Setenv(env, "")
 		os.Unsetenv(env)
 	}
@@ -80,8 +82,27 @@ func TestLimitsDefaultWhenNoEnvIsSet(t *testing.T) {
 	if crud.MachineMaxSessions != crud.DefaultMachineMaxSessions {
 		t.Errorf("machines.maxSessions = %d, want the default %d", crud.MachineMaxSessions, crud.DefaultMachineMaxSessions)
 	}
-	if crud.AccountMaxExportsPerDay != 2 {
-		t.Errorf("account.maxExportsPerDay = %d, want the default 2", crud.AccountMaxExportsPerDay)
+	if crud.AccountMaxExportsPerDay != 2 || accountimport.MaxPerDay != 2 {
+		t.Errorf("account.maxExportsPerDay = %d and maxImportsPerDay = %d, want the default 2", crud.AccountMaxExportsPerDay, accountimport.MaxPerDay)
+	}
+}
+
+// 0 is no cap, not "use the default".
+func TestAccountMaxImportsPerDayIsReadFromItsEnvVar(t *testing.T) {
+	for _, n := range []string{"5", "0"} {
+		resetLimits(t)
+		t.Setenv("ENV", "development")
+		t.Setenv("AGENTRQ_ACCOUNT_MAX_IMPORTS_PER_DAY", n)
+		cfg, err := loadLimits(t)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := applyLimits(cfg); err != nil {
+			t.Fatal(err)
+		}
+		if got := strconv.Itoa(accountimport.MaxPerDay); got != n {
+			t.Errorf("account.maxImportsPerDay = %s, want the %s set in AGENTRQ_ACCOUNT_MAX_IMPORTS_PER_DAY", got, n)
+		}
 	}
 }
 
@@ -209,8 +230,8 @@ func TestLimitsRefuseAValueThatIsNotANumber(t *testing.T) {
 func TestApplyLimitsRefusesValuesItCannotHonour(t *testing.T) {
 	resetLimits(t)
 	for name, tc := range map[string]struct {
-		mem, size, files, ttl, defTTL, sessions, exports int
-		want                                             string
+		mem, size, files, ttl, defTTL, sessions, exports, imports int
+		want                                                      string
 	}{
 		"memory over the database cap":      {mem: model.MaxMemoryContentBytes + 1, want: "memory.maxFileSize"},
 		"negative memory":                   {mem: -1, want: "memory.maxFileSize"},
@@ -222,12 +243,13 @@ func TestApplyLimitsRefusesValuesItCannotHonour(t *testing.T) {
 		"Pano default over the default max": {defTTL: crud.DefaultPanoMaxTTLDays + 1, want: "pano.defaultTtlDays"},
 		"negative machine cap":              {sessions: -1, want: "machines.maxSessions"},
 		"negative export cap":               {exports: -1, want: "account.maxExportsPerDay"},
+		"negative import cap":               {imports: -1, want: "account.maxImportsPerDay"},
 	} {
 		var cfg Config
 		cfg.Memory.MaxFileSize, cfg.Skills.MaxFileSize, cfg.Skills.MaxFiles, cfg.Pano.MaxTTLDays = tc.mem, tc.size, tc.files, tc.ttl
 		cfg.Pano.DefaultTTLDays = tc.defTTL
 		cfg.Machines.MaxSessions = tc.sessions
-		cfg.Account.MaxExportsPerDay = tc.exports
+		cfg.Account.MaxExportsPerDay, cfg.Account.MaxImportsPerDay = tc.exports, tc.imports
 		if err := applyLimits(cfg); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: err = %v, want one naming %s", name, err, tc.want)
 		}

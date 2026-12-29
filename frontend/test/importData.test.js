@@ -1,0 +1,217 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+/**
+ * Import data on the settings page: a file is checked, shown for approval,
+ * imported behind the page, and how it ended is said there.
+ */
+
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { createApp, h } from 'vue'
+import { createPinia } from 'pinia'
+
+import { getAccountImport, importAccountData, IMPORT_TOO_LARGE } from '../src/api'
+import ImportData from '../src/components/ImportData.vue'
+import { useToasts } from '../src/composables/useToasts'
+
+const none = { workspaces: 0, tasks: 0, messages: 0, memories: 0, presets: 0, panoDocs: 0, settings: 0, addOns: [], schedules: [], unchanged: 0, skipped: [] }
+const json = (status, body, headers) => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status, headers })
+
+let calls
+let answers // by "METHOD /path?query": a list, the last answering every later call
+let app
+beforeEach(() => {
+  vi.useFakeTimers({ now: new Date('2026-12-29T12:00:00Z'), toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+  calls = []
+  answers = { 'GET /account/import': [[200, { import: null }]], 'GET /workspaces': [[200, { workspaces: [] }]] }
+  vi.stubGlobal('fetch', vi.fn(async (url, init = {}) => {
+    const call = `${init.method || 'GET'} ${String(url).replace('/api/v1', '')}`
+    calls.push({ call, body: init.body, type: init.headers?.['Content-Type'] })
+    const list = answers[call]
+    if (!list) throw new Error(`unexpected ${call}`)
+    return json(...(list.length > 1 ? list.shift() : list[0]))
+  }))
+})
+afterEach(() => {
+  app?.unmount()
+  app = null
+  document.body.innerHTML = ''
+  useToasts().toasts.value = []
+  vi.unstubAllGlobals()
+  vi.useRealTimers()
+})
+
+// A response's body is read outside the faked timers.
+const settle = async (ms = 0) => {
+  await vi.advanceTimersByTimeAsync(ms)
+  for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r))
+}
+async function mount() {
+  const el = document.createElement('div')
+  document.body.appendChild(el)
+  app = createApp({ render: () => h(ImportData) })
+  app.use(createPinia())
+  app.mount(el)
+  await settle()
+  const q = (t) => el.querySelector(`[data-test=${t}]`)
+  const text = (t) => q(t)?.textContent.replace(/\s+/g, ' ').trim()
+  const pick = async (file) => {
+    const input = q('import-file')
+    Object.defineProperty(input, 'files', { value: file ? [file] : [], configurable: true })
+    Object.defineProperty(input, 'value', { value: '', writable: true, configurable: true })
+    input.dispatchEvent(new Event('change'))
+    await settle()
+  }
+  const click = async (t) => {
+    q(t).click()
+    await settle()
+  }
+  return { el, q, text, pick, click }
+}
+const file = () => new File(['gz'], 'agentrq-export.json.gz')
+const toasts = () => useToasts().toasts.value.map((t) => t.message ?? t.text ?? JSON.stringify(t))
+
+describe('Import data', () => {
+  it('checks a file, imports it once approved, and says how it ended', async () => {
+    const counts = {
+      ...none, workspaces: 1, tasks: 1200, memories: 2, unchanged: 1, skipped: ['task "x" is left out'], schedules: ['Daily'], addOns: [{ label: 'Teams', count: 3 }, { label: 'Hooks', count: 0 }],
+    }
+    answers['POST /account/import'] = [[200, { import: { status: 'checked', counts, reasons: [] } }]]
+    answers['POST /account/import?confirm=true'] = [[202, { import: { id: 'a', status: 'queued', counts: null, reasons: [] } }]]
+    const { q, text, pick, click } = await mount()
+    const opened = vi.spyOn(q('import-file'), 'click').mockImplementation(() => {})
+    await click('import-data')
+    expect(opened).toHaveBeenCalled()
+
+    await pick(null)
+    expect(calls.filter((c) => c.call.startsWith('POST'))).toEqual([])
+    const f = file()
+    await pick(f)
+    expect(calls.at(-1)).toEqual({ call: 'POST /account/import', body: f, type: 'application/gzip' })
+    expect([...q('import-counts').children].map((li) => li.textContent)).toEqual(['1 workspace', '1,200 tasks', '2 memories', 'Teams: 3'])
+    expect(text('import-unchanged')).toContain('1 record older')
+    expect(text('import-skipped')).toContain('task "x" is left out')
+    expect(text('import-skipped')).toContain('cannot be imported later')
+    expect(text('import-schedules')).toContain('Daily')
+
+    await click('import-cancel')
+    expect(q('import-plan')).toBeNull()
+    await pick(f)
+    answers['GET /account/import'] = [
+      [200, { import: { id: 'a', status: 'running', counts: null, reasons: [] } }],
+      [200, { import: { id: 'a', status: 'done', finishedAt: '2026-12-29T12:00:06Z', counts, reasons: [] } }],
+    ]
+    await click('import-confirm')
+    expect(calls.at(-1)).toMatchObject({ call: 'POST /account/import?confirm=true', body: f })
+    expect(q('import-plan')).toBeNull()
+    expect(text('import-status')).toContain('under way')
+    expect(q('import-data').disabled).toBe(true)
+    await settle(3000)
+    expect(text('import-status')).toContain('under way')
+    await settle(3000)
+    expect(text('import-status')).toMatch(/^Your import of Dec 29.* is done: 1 workspace, 1,200 tasks, 2 memories, and Teams: 3\.$/)
+    expect(q('import-data').disabled).toBe(false)
+    // The sidebar shows what came in, and nobody asks any more.
+    expect(calls.at(-1).call).toBe('GET /workspaces')
+    const asked = calls.length
+    await settle(60_000)
+    expect(calls.length).toBe(asked)
+  })
+
+  it('says when a file brings in nothing', async () => {
+    answers['POST /account/import'] = [[200, { import: { status: 'checked', counts: none, reasons: [] } }]]
+    answers['GET /account/import'] = [[200, { import: { status: 'done', finishedAt: '2026-12-29T11:00:00Z', counts: none, reasons: [] } }]]
+    const { q, text, pick } = await mount()
+    expect(text('import-status')).toContain('nothing was new')
+    await pick(file())
+    expect(text('import-plan')).toContain('brings in nothing new')
+    expect(q('import-skipped')).toBeNull()
+    expect(q('import-status')).toBeNull()
+  })
+
+  it('shows every reason a file is refused for, until the next one', async () => {
+    answers['POST /account/import'] = [
+      [422, { error: { message: 'no: a (and 1 more)', code: 422, reasons: ['a', 'b'] } }],
+      [200, { import: { status: 'checked', counts: none, reasons: [] } }],
+    ]
+    const { q, text, pick } = await mount()
+    await pick(file())
+    expect(text('import-reasons')).toBe('This file cannot be imported.ab')
+    await pick(file())
+    expect(q('import-reasons')).toBeNull()
+    expect(q('import-plan')).not.toBeNull()
+  })
+
+  it('says any other refusal as the server does, and when to try again', async () => {
+    answers['POST /account/import'] = [
+      [429, { error: { message: 'You can import 2 times a day', code: 429, retryAt: '2026-12-29T13:00:00Z' } }],
+      [409, { error: { message: 'Another import is running', code: 409 } }],
+    ]
+    const { pick } = await mount()
+    await pick(file())
+    expect(toasts().join()).toMatch(/You can import 2 times a day\. Try again after \w{3},? \d{2}:\d{2}/)
+    await pick(file())
+    expect(toasts().join()).toContain('Another import is running')
+  })
+
+  it('sends no file that is too large', async () => {
+    const { pick } = await mount()
+    await pick({ size: 32 * 1024 * 1024 + 1 })
+    expect(toasts().join()).toContain(IMPORT_TOO_LARGE)
+    expect(calls).toHaveLength(1)
+  })
+
+  it('keeps the plan away when the approval is refused', async () => {
+    answers['POST /account/import'] = [[200, { import: { status: 'checked', counts: none, reasons: [] } }]]
+    answers['POST /account/import?confirm=true'] = [[422, { error: { message: 'x', reasons: ['too late'] } }]]
+    const { q, text, pick, click } = await mount()
+    await pick(file())
+    await click('import-confirm')
+    expect(q('import-plan')).toBeNull()
+    expect(text('import-reasons')).toContain('too late')
+  })
+
+  it('says why the last one brought nothing in, for a week', async () => {
+    const failed = (reasons, finishedAt = '2026-12-28T11:00:00Z') => [[200, { import: { status: 'failed', finishedAt, counts: null, reasons } }]]
+    answers['GET /account/import'] = failed(['the account is closed'])
+    let page = await mount()
+    expect(page.text('import-reasons')).toMatch(/^Your import of Dec 28.* brought nothing in\.the account is closed$/)
+    app.unmount()
+    answers['GET /account/import'] = failed([])
+    page = await mount()
+    expect(page.text('import-reasons')).toContain('It failed on our side')
+    app.unmount()
+    answers['GET /account/import'] = failed([], '2026-12-01T11:00:00Z')
+    page = await mount()
+    expect(page.q('import-reasons')).toBeNull()
+  })
+
+  it('is not there on a server without it, and is for one who may not read the last', async () => {
+    answers['GET /account/import'] = [[404, 'Not Found']]
+    expect((await mount()).q('import')).toBeNull()
+    app.unmount()
+    answers['GET /account/import'] = [[403, { error: { message: 'no' } }]]
+    expect((await mount()).q('import')).not.toBeNull()
+  })
+
+  it('stops asking once the page is left', async () => {
+    answers['GET /account/import'] = [[200, { import: { status: 'running', counts: null, reasons: [] } }]]
+    await mount()
+    app.unmount()
+    app = null
+    const asked = calls.length
+    await settle(60_000)
+    expect(calls.length).toBe(asked)
+  })
+})
+
+describe('the import API', () => {
+  it('has words of its own for an answer that has none', async () => {
+    answers['POST /account/import'] = [[413, '<html>'], [500, '<html>']]
+    await expect(importAccountData(file())).rejects.toMatchObject({ message: IMPORT_TOO_LARGE, status: 413, reasons: [] })
+    await expect(importAccountData(file())).rejects.toMatchObject({ message: 'Failed to import your data', status: 500 })
+    answers['GET /account/import'] = [[500, '']]
+    await expect(getAccountImport()).rejects.toMatchObject({ message: 'Failed to read your import', status: 500 })
+  })
+})

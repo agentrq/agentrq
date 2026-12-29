@@ -3,10 +3,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 import { readFileSync } from 'node:fs'
-import { gunzipSync } from 'node:zlib'
+import { gunzipSync, gzipSync } from 'node:zlib'
 
 import { test, expect } from '../lib/fixtures.js'
-import { createTask, nextResponse, openSidebar, watchTraffic } from '../lib/app.js'
+import { createTask, nextResponse, openSidebar, unique, watchTraffic } from '../lib/app.js'
 
 const theme = (page, dark) => page.evaluate((d) => {
   localStorage.setItem('theme', d ? 'dark' : 'light')
@@ -176,4 +176,56 @@ test('account settings connect GitHub and download the account\'s data', async (
   await page.getByTestId('settings-tab-presets').click()
   expect((await presets).status(), 'the presets, past the limit').toBe(200)
   traffic.expectClean({ allow: ['429 /account/export'] })
+})
+
+// Another server's export, brought into an account: checked and shown, brought
+// in only once approved, and refused the second time.
+test('an account\'s export is imported once it is approved', async ({ page }) => {
+  const traffic = watchTraffic(page)
+  // Ids a server made a while ago, and others for each run.
+  const id = () => {
+    const digits = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
+    let n = (BigInt(Date.now() - 1717200000000 - 3_600_000) << 23n) + BigInt(Math.floor(Math.random() * 2 ** 23))
+    let text = ''
+    for (; n > 0n; n /= 62n) text = digits[Number(n % 62n)] + text
+    return text.padStart(11, '0')
+  }
+  const [site, task, daily] = [id(), id(), id()]
+  const ago = (minutes) => new Date(Date.now() - minutes * 60_000).toISOString()
+  const name = unique('moved')
+  const data = gzipSync(JSON.stringify({
+    version: 1,
+    exportedAt: ago(5),
+    workspaces: [{ id: site, name, description: 'From the old server', createdAt: ago(59) }],
+    memories: [{ workspaceId: site, name: 'memory.md', content: '# Index', updatedAt: ago(30) }],
+    tasks: [
+      { id: task, workspaceId: site, title: 'Moved here', body: 'As it was', status: 'notstarted', assignee: 'agent', createdBy: 'human', createdAt: ago(58), updatedAt: ago(58), messages: [{ sender: 'human', text: 'Hello from there', createdAt: ago(57) }] },
+      { id: daily, workspaceId: site, title: 'Daily report', body: 'Write it', status: 'cron', cronSchedule: '0 9 * * *', assignee: 'agent', createdBy: 'human', createdAt: ago(58), updatedAt: ago(58), messages: [] },
+    ],
+    sections: { gone: { version: 1, data: [] } },
+  }))
+  const file = { name: 'agentrq-export.json.gz', mimeType: 'application/gzip', buffer: data }
+
+  await page.goto('/settings?tab=profile')
+  await page.getByTestId('import-file').setInputFiles(file)
+  await expect(page.getByTestId('import-counts')).toContainText('2 tasks')
+  await expect(page.getByTestId('import-schedules')).toContainText('Daily report')
+  await expect(page.getByTestId('import-skipped')).toContainText('gone')
+  await shots(page, 'account-settings-import', page.getByTestId('import-confirm'))
+  const workspaces = async () => (await (await page.request.get('/api/v1/workspaces')).json()).workspaces
+  expect((await workspaces()).map((w) => w.name), 'before it is approved').not.toContain(name)
+
+  await page.getByTestId('import-confirm').click()
+  await expect(page.getByTestId('import-status')).toContainText('is done: 1 workspace, 2 tasks, 1 message', { timeout: 30_000 })
+  await shots(page, 'account-settings-imported', page.getByTestId('import-status'))
+  const moved = (await workspaces()).find((w) => w.name === name)
+  await page.goto(`/workspaces/${moved.id}/tasks/${task}`)
+  await expect(page.getByText('Hello from there')).toBeVisible()
+
+  await page.goto('/settings?tab=profile')
+  await page.getByTestId('import-file').setInputFiles(file)
+  await expect(page.getByTestId('import-reasons')).toContainText('no later than the file you imported last')
+  await page.getByTestId('import-file').setInputFiles({ ...file, name: 'export.json', buffer: Buffer.from('{"version":1}') })
+  await expect(page.getByText('Upload the .json.gz file that Export my data downloads')).toBeVisible()
+  traffic.expectClean({ allow: ['422 /account/import'] })
 })

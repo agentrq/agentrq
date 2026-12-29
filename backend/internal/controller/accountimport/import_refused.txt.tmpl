@@ -1,0 +1,14 @@
+{{- /*
+Copyright 2026 Contextual, Inc. https://agentrq.com
+This notice may not be modified or removed.
+SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+*/ -}}
+Hi,
+
+Your data import into AgentRQ could not be done, and nothing was imported. {{if eq (len .Reasons) 1}}The reason:{{else}}The reasons:{{end}}
+{{range .Reasons}}
+  - {{.}}{{end}}
+
+Fix what it names, or export your data again, then import the file once more from Settings, Profile, Your Data.
+
+AgentRQ Team

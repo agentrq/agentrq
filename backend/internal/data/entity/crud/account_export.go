@@ -5,6 +5,7 @@
 package crud
 
 import (
+	"encoding/json"
 	"fmt"
 	"time"
 )
@@ -56,6 +57,18 @@ type (
 		Memories         []AccountExportMemory
 		PanoDocs         []AccountExportPanoDoc
 		Tasks            []AccountExportTask
+		// Sections are the add-ons', by name.
+		Sections map[string]AccountExportSection
+	}
+
+	// AccountExportSection is what an add-on keeps of the account, as JSON of
+	// its own, in the shape Version names.
+	AccountExportSection struct {
+		Version int
+		Data    json.RawMessage
+		// TooLarge marks a section of an imported file whose data was not
+		// read, as it is over AccountImportMaxSectionBytes.
+		TooLarge bool
 	}
 
 	AccountExportProfile struct {
@@ -124,3 +137,17 @@ type (
 		CreatedAt  time.Time
 	}
 )
+
+// Records is how many records e holds but for the tasks' messages.
+func (e *AccountExport) Records() int {
+	return len(e.Presets) + len(e.Workspaces) + len(e.Memories) + len(e.PanoDocs) + len(e.Tasks) + len(e.Sections)
+}
+
+// Messages is how many messages e's tasks have.
+func (e *AccountExport) Messages() int {
+	n := 0
+	for _, t := range e.Tasks {
+		n += len(t.Messages)
+	}
+	return n
+}

@@ -341,6 +341,54 @@ type (
 		CreatedAt time.Time `gorm:"index:idx_account_exports_user_id_created_at,priority:2"`
 	}
 
+	// AccountImport is the last import into an account: the export time of
+	// its file, which a later file must be past, and of which records are
+	// imported only those past it; and the run that wrote it, by its job's
+	// id, with what it brought in, so a retry of that run finds it done. One
+	// row an account, replaced by each import in the import's own
+	// transaction: no history of imports, nor of the ids they brought, is
+	// kept.
+	AccountImport struct {
+		UserID     int64 `gorm:"primaryKey;autoIncrement:false"`
+		ExportedAt time.Time
+		// Sections are the export times of the last files whose add-on
+		// sections came in, a JSON object by the section's name.
+		Sections string `gorm:"type:text"`
+		JobID    int64  `gorm:"not null;default:0"`
+		Result   string `gorm:"type:text"`
+		// ImportedAt is when, in UTC: the cleanup of finished tasks takes the
+		// account's as touched then, so what came in with old dates stays.
+		ImportedAt time.Time
+	}
+
+	// AccountImportJob is one import a person approved: the file they
+	// uploaded, until a worker of any instance brings it in.
+	AccountImportJob struct {
+		ID int64 `gorm:"primaryKey;autoIncrement:false"`
+		// idx_account_import_jobs_user_id_created_at serves the count against
+		// account.maxImportsPerDay.
+		UserID    int64     `gorm:"not null;index:idx_account_import_jobs_user_id_created_at,priority:1"`
+		CreatedAt time.Time `gorm:"index:idx_account_import_jobs_user_id_created_at,priority:2"`
+		UpdatedAt time.Time
+		// ByUserID is the person who asked, whose settings the file's are and
+		// who is emailed how it ended.
+		ByUserID int64 `gorm:"not null;default:0"`
+		// Status is one of the AccountImport* statuses below.
+		Status int16 `gorm:"not null;index:idx_account_import_jobs_status"`
+		// File is the upload as it came, gzipped; nil once the job ended.
+		File []byte
+		// Attempts counts the claims of the job: each run, and each run an
+		// instance that died left behind.
+		Attempts int `gorm:"not null;default:0"`
+		// ClaimedAt is when its instance last said it is at it; a running job
+		// not heard of for long is taken by another.
+		ClaimedAt  *time.Time
+		FinishedAt *time.Time
+		// Result is what the import brought in, or why it was refused, as
+		// JSON; empty until the job ended, and for one that failed.
+		Result string `gorm:"type:text"`
+	}
+
 	// Preset is a message kept for a workspace, which the composer puts in
 	// place of #name. A fork uses its parent's, so a merge moves none.
 	// Workspace 0 is the account's own, offered in every workspace.
@@ -1264,6 +1312,9 @@ const (
 	// A message a Stop left undelivered, sent by the person; emitted by the
 	// backend.
 	ActionIDMessageSendHeld
+	// An account's data imported: only one that is done is stored. Emitted by
+	// the backend, workspace 0.
+	ActionIDAccountImport
 )
 
 // SubActionID names which tool, resource or prompt an ActionIDMCPToolCall,
@@ -1442,3 +1493,11 @@ func (w Workspace) IsSupervisor() bool {
 // ToolCallOutputMaxLen caps ToolCall.Output, in characters: the repository
 // trims anything longer before it is written.
 const ToolCallOutputMaxLen = 2000
+
+// An AccountImportJob's Status. Stored, so never renumbered or reused.
+const (
+	AccountImportQueued  int16 = 1
+	AccountImportRunning int16 = 2
+	AccountImportDone    int16 = 3
+	AccountImportFailed  int16 = 4
+)

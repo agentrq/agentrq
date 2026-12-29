@@ -31,6 +31,7 @@ import (
 	"github.com/mustafaturan/monoflake"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/access"
+	"github.com/agentrq/agentrq/backend/internal/controller/accountimport"
 	"github.com/agentrq/agentrq/backend/internal/controller/acpregistry"
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlaunch"
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
@@ -155,6 +156,10 @@ type (
 		Mail maildelivery.Controller
 		// Mailing writes to every account, nil for no such page.
 		Mailing mailing.Controller
+		// Imports bring an account's data export into an account, and Uploads
+		// holds those uploads back from Fiber; nil, Fiber reads them.
+		Imports accountimport.Controller
+		Uploads *Uploads
 		// Sentry is where the web app reports its errors; zero, nowhere.
 		Sentry Sentry
 	}
@@ -228,6 +233,8 @@ type (
 		appAdmins        appadmin.Controller
 		mail             maildelivery.Controller
 		mailing          mailing.Controller
+		imports          accountimport.Controller
+		uploads          *Uploads
 		sentry           sentryRelay
 	}
 )
@@ -300,6 +307,8 @@ func New(p Params) (Handler, error) {
 		appAdmins:        p.AppAdmins,
 		mail:             p.Mail,
 		mailing:          p.Mailing,
+		imports:          p.Imports,
+		uploads:          p.Uploads,
 		sentry:           newSentryRelay(p.Sentry),
 	}
 	var err error

@@ -1,0 +1,185 @@
+<!--
+  Copyright 2026 Contextual, Inc. https://agentrq.com
+  This notice may not be modified or removed.
+  SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+-->
+
+<!-- Import data, under Export my data in the account's Your Data: the file
+     that one downloads, from this server or another, brought into the account.
+     The server checks it at once and says what it would bring in, leave as it
+     is and leave out; only once the person approves that is it imported, in
+     the background, and how it ended is shown here, since a server may send no
+     email. -->
+<template>
+  <div v-if="offered" class="space-y-2" data-test="import">
+    <p :class="HELP" class="max-w-prose" data-test="import-rules">
+      Bring in a file that Export my data downloaded, from this server or another. What is in your account stays. Your first import brings in everything in the file; after that, a file brings in only what was made after the file you imported last was exported. Imports take up to 32 MB.
+    </p>
+    <input ref="input" type="file" accept=".gz,application/gzip" class="hidden" data-test="import-file" @change="picked">
+    <button v-if="!plan" type="button" data-test="import-data" :disabled="busy || underWay" :class="SECONDARY_BUTTON" @click="input.click()">
+      <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M17 9l-5-5m0 0L7 9m5-5v12" /></svg>
+      {{ busy ? 'Checking…' : 'Import data' }}
+    </button>
+    <div v-if="plan" data-test="import-plan" role="region" aria-label="What this import does" class="text-xs text-gray-600 dark:text-zinc-300 max-w-prose space-y-1.5 break-words">
+      <p class="font-bold">{{ lines(plan.counts).length ? 'This file brings in:' : 'This file brings in nothing new.' }}</p>
+      <ul class="list-disc pl-4 space-y-0.5" data-test="import-counts">
+        <li v-for="line in lines(plan.counts)" :key="line">{{ line }}</li>
+      </ul>
+      <div v-if="plan.counts.schedules.length" data-test="import-schedules">
+        <p class="font-bold">These scheduled tasks run again here. Stop them on the old server, or they run on both:</p>
+        <ul class="list-disc pl-4 space-y-0.5 max-h-40 overflow-y-auto">
+          <li v-for="(title, i) in plan.counts.schedules" :key="i">{{ title }}</li>
+        </ul>
+      </div>
+      <p v-if="plan.counts.unchanged" data-test="import-unchanged">
+        Left as they are: {{ plural(plan.counts.unchanged, 'record') }} older than the file you imported last, or already in your account.
+      </p>
+      <div v-if="plan.counts.skipped.length" data-test="import-skipped">
+        <p class="font-bold">Left out:</p>
+        <ul class="list-disc pl-4 space-y-0.5 max-h-40 overflow-y-auto">
+          <li v-for="(why, i) in plan.counts.skipped" :key="i">{{ why }}</li>
+        </ul>
+        <p class="font-bold">What this import leaves out cannot be imported later.</p>
+      </div>
+      <div class="flex gap-2">
+        <button type="button" data-test="import-confirm" :disabled="busy" :class="PRIMARY_BUTTON" @click="confirm">
+          {{ busy ? 'Starting…' : 'Import' }}
+        </button>
+        <button type="button" data-test="import-cancel" :disabled="busy" :class="CANCEL_BUTTON" @click="plan = null">
+          Cancel
+        </button>
+      </div>
+    </div>
+    <p v-if="status" data-test="import-status" role="status" class="text-xs text-gray-600 dark:text-zinc-300 max-w-prose">{{ status }}</p>
+    <div v-if="refusal" data-test="import-reasons" role="alert" class="text-xs text-red-600 dark:text-red-400 max-w-prose space-y-1 break-words">
+      <p class="font-bold">{{ refusal.message }}</p>
+      <ul v-if="refusal.reasons.length" class="list-disc pl-4 space-y-0.5 max-h-40 overflow-y-auto">
+        <li v-for="(reason, i) in refusal.reasons" :key="i">{{ reason }}</li>
+      </ul>
+    </div>
+  </div>
+</template>
+
+<script setup>
+import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { getAccountImport, importAccountData, IMPORT_MAX_UPLOAD, IMPORT_TOO_LARGE } from '../api'
+import { useServerWait } from '../composables/useServerWait'
+import { withClock } from '../composables/useTimeFormat'
+import { useToasts } from '../composables/useToasts'
+import { useWorkspaceStore } from '../stores/workspaceStore'
+import { CANCEL_BUTTON, HELP, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles'
+
+const POLL_MS = 3000
+// How long the page says how the last import ended.
+const TOLD_MS = 7 * 24 * 60 * 60 * 1000
+
+const { notifyError } = useToasts()
+const { read } = useServerWait()
+const workspaceStore = useWorkspaceStore()
+
+const input = ref(null)
+const busy = ref(false)
+// Not on a server from before it: the desktop app talks to any.
+const offered = ref(false)
+// A file the server checked, waiting for approval: the file, to send again,
+// and what the server said it would do.
+const plan = ref(null)
+// A file the server refused at once: its message and every reason.
+const refused = ref(null)
+// The account's last import, null for none.
+const last = ref(null)
+
+const underWay = computed(() => ['queued', 'running'].includes(last.value?.status))
+
+const ended = computed(() => (plan.value || !last.value?.finishedAt || Date.now() - new Date(last.value.finishedAt) > TOLD_MS ? null : last.value))
+
+const KINDS = [
+  ['workspaces', 'workspace'], ['tasks', 'task'], ['messages', 'message'], ['memories', 'memory', 'memories'],
+  ['presets', 'preset'], ['panoDocs', 'Pano doc'], ['settings', 'setting'],
+]
+const plural = (n, one, many = `${one}s`) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`
+const lines = (counts) => [
+  ...KINDS.filter(([key]) => counts[key]).map(([key, one, many]) => plural(counts[key], one, many)),
+  ...counts.addOns.filter((a) => a.count).map((a) => `${a.label}: ${a.count.toLocaleString('en-US')}`),
+]
+
+const inWords = new Intl.ListFormat('en', { type: 'conjunction' })
+const at = (time, day) => new Date(time).toLocaleString('en-US', withClock({ ...day, hour: '2-digit', minute: '2-digit' }))
+
+const status = computed(() => {
+  if (underWay.value) return 'Your import is under way. You can leave this page.'
+  if (ended.value?.status !== 'done') return ''
+  return `Your import of ${at(ended.value.finishedAt, { month: 'short', day: 'numeric' })} is done: ${inWords.format(lines(ended.value.counts)) || 'nothing was new'}.`
+})
+const refusal = computed(() => {
+  if (refused.value || ended.value?.status !== 'failed') return refused.value
+  const { finishedAt, reasons } = ended.value
+  return {
+    message: `Your import of ${at(finishedAt, { month: 'short', day: 'numeric' })} brought nothing in.${reasons.length ? '' : ' It failed on our side: try again.'}`,
+    reasons,
+  }
+})
+
+let timer
+let gone = false
+onUnmounted(() => {
+  gone = true
+  clearTimeout(timer)
+})
+
+// follow reads how the last import is until it has ended.
+async function follow() {
+  const before = underWay.value
+  try {
+    last.value = await read(getAccountImport)
+    offered.value = true
+  } catch (e) {
+    // One that may not read it may still be let import.
+    offered.value ||= e?.status !== 404
+    return
+  }
+  if (underWay.value) {
+    timer = gone ? null : setTimeout(follow, POLL_MS)
+  } else if (before) {
+    workspaceStore.fetchWorkspaces()
+  }
+}
+onMounted(follow)
+
+// send sends the file, checked only or approved, and shows how it went.
+async function send(file, confirm) {
+  busy.value = true
+  try {
+    return await importAccountData(file, { confirm })
+  } catch (e) {
+    plan.value = null
+    if (e.reasons?.length) refused.value = { message: 'This file cannot be imported.', reasons: e.reasons }
+    else notifyError(e.retryAt ? `${e.message}. Try again after ${at(e.retryAt, { weekday: 'short' })}.` : e.message)
+    return null
+  } finally {
+    busy.value = false
+  }
+}
+
+async function picked(event) {
+  const file = event.target.files[0]
+  // The same file picked again must fire change again.
+  event.target.value = ''
+  if (!file) return
+  refused.value = null
+  if (file.size > IMPORT_MAX_UPLOAD) {
+    notifyError(IMPORT_TOO_LARGE)
+    return
+  }
+  const checked = await send(file, false)
+  if (checked) plan.value = { file, counts: checked.counts }
+}
+
+async function confirm() {
+  const queued = await send(plan.value.file, true)
+  if (!queued) return
+  plan.value = null
+  last.value = queued
+  timer = setTimeout(follow, POLL_MS)
+}
+</script>

@@ -4,7 +4,10 @@
 
 package api
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 // AccountExport is the file an account's data is downloaded as. Ids are the
 // API's; a workspaceId of "" is the account's own.
@@ -22,6 +25,16 @@ type (
 		Memories         []AccountExportMemory    `json:"memories"`
 		PanoDocs         []AccountExportPanoDoc   `json:"panoDocs"`
 		Tasks            []AccountExportTask      `json:"tasks"`
+		// Sections are what the server's add-ons keep of the account, by the
+		// add-on's name; {} on a server with none.
+		Sections map[string]AccountExportSection `json:"sections"`
+	}
+
+	// AccountExportSection is an add-on's: Data is in a shape of its own,
+	// which Version names.
+	AccountExportSection struct {
+		Version int             `json:"version"`
+		Data    json.RawMessage `json:"data"`
 	}
 
 	AccountExportProfile struct {

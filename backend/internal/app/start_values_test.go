@@ -24,6 +24,7 @@ func TestARefusedEnvValueIsNotStored(t *testing.T) {
 		{"AGENTRQ_PANO_MAX_TTL_DAYS", "-1", "30", "pano.maxTtlDays", nil},
 		{"AGENTRQ_MACHINES_MAX_SESSIONS", "-1", "2", "machines.maxSessions", nil},
 		{"AGENTRQ_ACCOUNT_MAX_EXPORTS_PER_DAY", "-1", "1", "account.maxExportsPerDay", nil},
+		{"AGENTRQ_ACCOUNT_MAX_IMPORTS_PER_DAY", "-1", "1", "account.maxImportsPerDay", nil},
 		{"AGENTRQ_HOOKS_DELIVERY_RETENTION", "soon", "7d", "hooks.", nil},
 		{"AGENTRQ_TRUSTED_PROXIES", "nonsense", "10.0.0.2", "network.trustedProxies", nil},
 		{"AGENTRQ_SENTRY_ENABLED", "true", "false", "sentry.", nil},

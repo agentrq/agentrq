@@ -318,6 +318,13 @@ func TestCheckAddOnParts(t *testing.T) {
 		"no fire":      {addon.Parts{Triggers: &addon.TriggerTarget{Kind: "crate", Check: check}}, "needs Check and Fire"},
 		"made, no key": {addon.Parts{Triggers: &addon.TriggerTarget{Kind: "crate", Check: check, Fire: fire, Made: made}}, "names Made and Key together"},
 		"another kind": {addon.Parts{Triggers: &addon.TriggerTarget{Kind: "box", Check: check, Fire: fire}}, "first already has the trigger target box"},
+		"no version":   {addon.Parts{AccountData: &addon.AccountData{}}, "AccountData needs a Version from 1, Export, Check and Write"},
+		"no write": {addon.Parts{AccountData: &addon.AccountData{Version: 1,
+			Export: func(context.Context, int64) (json.RawMessage, error) { return nil, nil },
+			Check: func(*gorm.DB, addon.AccountDataImport) (addon.AccountDataResult, error) {
+				return addon.AccountDataResult{}, nil
+			},
+		}}, "AccountData needs"},
 	} {
 		err := checkAddOnParts("second", tc.parts, before)
 		if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
@@ -334,6 +341,18 @@ func TestCheckAddOnParts(t *testing.T) {
 	}})
 	if _, _, err := buildAddOns(svc, noHost); err == nil || !strings.Contains(err.Error(), "own task tool") {
 		t.Errorf("a clashing add-on was built: %v", err)
+	}
+}
+
+// The sections reach the controller in the order their add-ons registered,
+// each under its add-on's name.
+func TestAddOnAccountData(t *testing.T) {
+	got := addOnCrud([]builtAddOn{
+		{name: "teams", parts: addon.Parts{AccountData: &addon.AccountData{Version: 2}}}, {name: "none"},
+		{name: "projects", parts: addon.Parts{AccountData: &addon.AccountData{Version: 1}}},
+	}).AccountData
+	if len(got) != 2 || got[0].Name != "teams" || got[0].Version != 2 || got[1].Name != "projects" {
+		t.Errorf("sections %+v", got)
 	}
 }
 

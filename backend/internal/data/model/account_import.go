@@ -1,0 +1,67 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package model
+
+import (
+	"iter"
+	"time"
+)
+
+// What an import into an account reads and writes: no table's.
+type (
+	// AccountImportState is what of an account an import is checked
+	// against.
+	AccountImportState struct {
+		// Last is the account's last import; nil when it has none.
+		Last *AccountImport
+		// Supervisor is the account's supervisor workspace; ID 0 when it has
+		// none, and the file's comes in as a new one.
+		Supervisor Workspace
+		// Workspaces are all the account's.
+		Workspaces []Workspace
+		// Presets and Memories are all the account's.
+		Presets  []Preset
+		Memories []Memory
+		// Settings are the importing person's stored settings.
+		Settings []AccountSetting
+		// Tasks are those of the file's task ids some row holds, the
+		// account's or another's: only an account's own tell their
+		// workspace.
+		Tasks map[int64]AccountImportHeld
+		// Runs are when each of the account's tasks among them had a
+		// subtask made, as the scheduler keeps one a moment.
+		Runs map[int64][]time.Time
+		// PanoDocs are those of the file's doc ids some row holds.
+		PanoDocs map[int64]AccountImportHeld
+	}
+
+	// AccountImportHeld is a row holding an id of the file: whether it is
+	// the account's, and if so, the workspace it is in.
+	AccountImportHeld struct {
+		Mine        bool
+		WorkspaceID int64
+	}
+
+	// AccountImportRows are the rows an import writes, every one new and the
+	// account's. The many of a large file are made as they are written, never
+	// all at once.
+	AccountImportRows struct {
+		// Workspaces have parents before their forks, whose settings are
+		// taken from the parent's row.
+		Workspaces []Workspace
+		Tasks      iter.Seq[Task]
+		// Transitions start each task's history.
+		Transitions iter.Seq[TaskStateTransition]
+		Messages    iter.Seq[Message]
+		Memories    iter.Seq[Memory]
+		Presets     iter.Seq[Preset]
+		PanoDocs    iter.Seq[PanoDoc]
+		// Settings replace the person's groups of the same name.
+		Settings []AccountSetting
+		// Last is what the account keeps of the import, asked once all else
+		// is written; nil keeps nothing new.
+		Last func() AccountImport
+	}
+)

@@ -52,6 +52,8 @@ func Migrated() []any {
 		&Preset{},
 		&AccountSetting{},
 		&AccountExport{},
+		&AccountImport{},
+		&AccountImportJob{},
 		&GitHubInstallation{},
 		&GitLabConnection{},
 		&WorkspaceGitSync{},

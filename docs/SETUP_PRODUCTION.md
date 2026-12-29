@@ -840,6 +840,7 @@ more people is saved or accounts are removed.
 | Variable | Default | Description |
 |---|---|---|
 | `AGENTRQ_ACCOUNT_MAX_EXPORTS_PER_DAY` | `2` | How many times one account may download all its data in any 24 hours. `0` is no cap. |
+| `AGENTRQ_ACCOUNT_MAX_IMPORTS_PER_DAY` | `2` | How many such files one account may import in any 24 hours. `0` is no cap. |
 
 A person deletes their account in Settings › Danger Zone. They are signed out at once, and their workspaces, tasks, files, connections and everything else are deleted right after, from a queue in the storage directory that a restart does not lose. Their name, email address and picture are erased at once: the account's row stays with only its id, its dates and `<account id>@deleted` in place of the email. Backups and logs outside the server are yours to expire. The same address can sign up again, as a new account.
 
@@ -898,6 +899,7 @@ reverse proxy in front all the same, it must:
   server answers only its own hosts.
 - pass WebSockets (`Upgrade` and `Connection`), with a read timeout above 25
   seconds, as for [native ACP](#native-acp).
+- take request bodies of up to 32 MB, the largest data import.
 - with SSL off on the server, since the proxy ends TLS, set
   `AGENTRQ_COOKIE_SECURE=true`, or the server hands out `http://` addresses.
 - on the same host, reaching the server over loopback (`localhost` or

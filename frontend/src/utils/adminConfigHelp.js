@@ -150,6 +150,7 @@ export const CONFIG_HELP = {
   'machines.maxSessions': { help: 'The most agents one account may run on one machine.', more: 'A machine page can set a lower cap, never a higher one. Counted across all instances. agentrqd still applies its own --max-per-profile.', unit: 'agents a machine', empty: 'No cap' },
   account: 'What an account may do with its own data.',
   'account.maxExportsPerDay': { help: 'How often one account may download all its data, from Settings › Profile.', more: 'In any 24 hours, counted across all instances. Each download is emailed to the account when SMTP is set up.', unit: 'times a day', empty: 'No cap' },
+  'account.maxImportsPerDay': { help: 'How often one account may import such a file, from Settings › Profile.', more: 'In any 24 hours, counted across all instances. Checking a file is not counted.', unit: 'times a day', empty: 'No cap' },
 
   mcp: 'The MCP servers agents connect to.',
   'mcp.openaiAppsChallenge': { help: 'The domain verification token for an OpenAI plugin submission.', more: 'Served at /.well-known/openai-apps-challenge. With none, that address answers 404.', empty: 'None' },

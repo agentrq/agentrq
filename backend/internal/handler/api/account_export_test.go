@@ -28,8 +28,9 @@ import (
 
 type exportCrud struct {
 	crud.Controller
-	err error
-	saw entity.ExportAccountDataRequest
+	err      error
+	saw      entity.ExportAccountDataRequest
+	sections map[string]entity.AccountExportSection
 }
 
 func (e *exportCrud) ExportAccountData(_ context.Context, req entity.ExportAccountDataRequest) (*entity.AccountExport, error) {
@@ -38,6 +39,7 @@ func (e *exportCrud) ExportAccountData(_ context.Context, req entity.ExportAccou
 		return nil, e.err
 	}
 	return &entity.AccountExport{
+		Sections:   e.sections,
 		Version:    entity.AccountExportVersion,
 		ExportedAt: time.Date(2026, 11, 28, 18, 0, 0, 0, time.UTC),
 		Profile:    entity.AccountExportProfile{Email: req.Email, Name: req.Name},
@@ -194,5 +196,20 @@ func TestExportAccountData_IsOfTheAccountWorkedOn(t *testing.T) {
 				t.Errorf("the page is told %q, want %q: %v", user.OrganizationName, tc.says, err)
 			}
 		})
+	}
+}
+
+// What an import would not take of the file is said beside it; an ordinary one
+// says nothing.
+func TestExportAccountData_SaysWhatAnImportWouldNotTake(t *testing.T) {
+	sections := map[string]entity.AccountExportSection{"teams": {Version: 1, Data: []byte("{}")}}
+	if got := exportRequest(t, &exportCrud{sections: sections}, nil).Header.Values(_exportNotesHeader); len(got) != 0 {
+		t.Errorf("an ordinary file says %q", got)
+	}
+	sections["projects"] = entity.AccountExportSection{Version: 1, Data: []byte(`"` + strings.Repeat("a", entity.AccountImportMaxSectionBytes) + `"`)}
+	res := exportRequest(t, &exportCrud{sections: sections}, nil)
+	var notes []string
+	if err := json.Unmarshal([]byte(res.Header.Get(_exportNotesHeader)), &notes); err != nil || len(notes) != 1 || !strings.Contains(notes[0], "leave out the projects") {
+		t.Errorf("answered %d with %q, %v", res.StatusCode, notes, err)
 	}
 }

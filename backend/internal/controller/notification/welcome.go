@@ -45,6 +45,22 @@ func (c *controller) handleUserEvent(ctx context.Context, event entity.CRUDEvent
 	}
 }
 
+// EmailAccount sends an account an email about itself in the background, when
+// SMTP is set up and it has an address.
+func (c *controller) EmailAccount(ctx context.Context, userID int64, subject, body string) error {
+	if !c.smtpEnabled {
+		return nil
+	}
+	u, err := c.repo.SystemGetUser(ctx, userID)
+	if err != nil || u.Email == "" {
+		return err
+	}
+	return c.memq.AddTask(ctx, memq.AddTaskRequest{
+		QueueID: c.queueID,
+		Task:    memq.Task{Val: emailTask{To: u.Email, Subject: subject, Body: body, Account: userID}},
+	})
+}
+
 func (c *controller) sendWelcome(ctx context.Context, event entity.CRUDEvent) {
 	u, err := c.repo.SystemGetUser(ctx, event.ResourceID)
 	if err != nil {

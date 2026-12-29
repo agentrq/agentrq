@@ -23,7 +23,8 @@ describe('exportAccountData', () => {
       status: 200,
       headers: { 'Content-Type': 'application/gzip', 'Content-Disposition': 'attachment; filename="agentrq-export-2026-11-28.json.gz"' },
     }));
-    const { blob, filename } = await exportAccountData();
+    const { blob, filename, notes } = await exportAccountData();
+    expect(notes).toEqual([]);
     expect(seen).toEqual(['/api/v1/account/export']);
     expect(filename).toBe('agentrq-export-2026-11-28.json.gz');
     expect(await blob.text()).toBe('gz');
@@ -32,6 +33,14 @@ describe('exportAccountData', () => {
   it('names the file itself when the server does not', async () => {
     serve(new Response('gz', { status: 200 }));
     await expect(exportAccountData()).resolves.toMatchObject({ filename: 'agentrq-export.json.gz' });
+  });
+
+  it('passes on what an import would not take of the file', async () => {
+    const said = ['An import would leave out the projects of this file: they are larger than 64 MB'];
+    serve(new Response('gz', { status: 200, headers: { 'X-Agentrq-Export-Notes': JSON.stringify(said) } }));
+    expect((await exportAccountData()).notes).toEqual(said);
+    serve(new Response('gz', { status: 200, headers: { 'X-Agentrq-Export-Notes': 'not a list' } }));
+    expect((await exportAccountData()).notes).toEqual([]);
   });
 
   it('throws the server\'s sentence, or its own', async () => {

@@ -42,6 +42,7 @@ type (
 
 	Controller interface {
 		Start(ctx context.Context) error
+		EmailAccount(ctx context.Context, userID int64, subject, body string) error
 	}
 
 	controller struct {

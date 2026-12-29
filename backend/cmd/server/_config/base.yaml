@@ -210,9 +210,11 @@ machines:
 
 # What an account may do with its own data. One account may download all its data at
 # most maxExportsPerDay times in any 24 hours; 0 is no cap. Each download is emailed
-# to the account when SMTP is set up.
+# to the account when SMTP is set up. It may import such a file at most
+# maxImportsPerDay times in any 24 hours; 0 is no cap.
 account:
   maxExportsPerDay: ${AGENTRQ_ACCOUNT_MAX_EXPORTS_PER_DAY:2}
+  maxImportsPerDay: ${AGENTRQ_ACCOUNT_MAX_IMPORTS_PER_DAY:2}
 
 # The token OpenAI gives a plugin submission to prove the MCP server's domain,
 # served at /.well-known/openai-apps-challenge. Empty serves 404.

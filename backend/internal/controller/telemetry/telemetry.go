@@ -206,13 +206,17 @@ func (c *controller) primeHook(hook string) {
 
 // notStored are the actions counted on Prometheus only, never written to the
 // database: ones so frequent that a row each would outgrow what they tell,
-// a failed git sync push, so a stored push is always one that happened, and
-// an account's deletion, whose row would be the account's.
+// a failed git sync push, so a stored push is always one that happened, as is
+// a stored data import, and an account's deletion, whose row would be the
+// account's.
 var notStored = map[fmt.Stringer]struct{}{
 	entity.ActionHookReceive:   {},
 	entity.ActionAccountDelete: {},
-	crudSubAction{entity.ActionGitSyncPush, entity.GitSyncPushFailed}:     {},
-	crudSubAction{entity.ActionTeamGitSyncPush, entity.GitSyncPushFailed}: {},
+	crudSubAction{entity.ActionGitSyncPush, entity.GitSyncPushFailed}:             {},
+	crudSubAction{entity.ActionTeamGitSyncPush, entity.GitSyncPushFailed}:         {},
+	crudSubAction{entity.ActionAccountImport, entity.AccountImportOutcomeQueued}:  {},
+	crudSubAction{entity.ActionAccountImport, entity.AccountImportOutcomeRefused}: {},
+	crudSubAction{entity.ActionAccountImport, entity.AccountImportOutcomeFailed}:  {},
 }
 
 // crudSubActions are the sub-action labels a CRUD action may be counted
@@ -221,6 +225,7 @@ var crudSubActions = map[entity.Action][]string{
 	entity.ActionHookReceive:     entity.HookReceiveOutcomes,
 	entity.ActionGitSyncPush:     entity.GitSyncPushOutcomes,
 	entity.ActionTeamGitSyncPush: entity.GitSyncPushOutcomes,
+	entity.ActionAccountImport:   entity.AccountImportOutcomes,
 }
 
 // crudSubAction is the label a CRUD event's sub-action is counted under.
@@ -637,6 +642,8 @@ func crudActionID(a entity.Action) (uint8, bool) {
 		action = model.ActionIDAccountSettingsUpdate
 	case entity.ActionAccountExport:
 		action = model.ActionIDAccountExport
+	case entity.ActionAccountImport:
+		action = model.ActionIDAccountImport
 	case entity.ActionAccountDelete:
 		action = model.ActionIDAccountDelete
 	case entity.ActionUISessionRestart:

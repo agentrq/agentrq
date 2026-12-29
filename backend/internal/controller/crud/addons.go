@@ -37,6 +37,9 @@ type AddOns struct {
 	// WorkspaceTexts are the missions and notes the add-ons give a
 	// workspace's agent, as Parts.WorkspaceTexts answers them; nil, none.
 	WorkspaceTexts func(ctx context.Context, workspaceID int64) ([]addon.WorkspaceText, error)
+	// AccountData are the add-ons' sections of an account's data, in the
+	// order they registered.
+	AccountData []AccountDataSection
 }
 
 // seatsTaken counts the seats a license's user limit holds apart from

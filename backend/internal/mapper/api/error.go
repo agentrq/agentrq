@@ -24,7 +24,9 @@ type httpError struct {
 		Code    int    `json:"code"`
 		// Reason names what a page tells apart from other errors of its status.
 		Reason string `json:"reason,omitempty"`
-		// RetryAt is when a refused export may be tried again. Never a
+		// Reasons are every problem of a refused import's file.
+		Reasons []string `json:"reasons,omitempty"`
+		// RetryAt is when a refused export or import may be tried again. Never a
 		// Retry-After: the web app stops all its calls on a 429 with one.
 		RetryAt *time.Time `json:"retryAt,omitempty"`
 		// OngoingTask is the task in the way of a refused start or approval.
@@ -39,6 +41,14 @@ func FromErrorToHTTPResponse(err error) ([]byte, int) {
 	e.Error.Message = msg
 	if code == http.StatusServiceUnavailable && dberr.Away(err) {
 		e.Error.Reason = ReasonDatabaseAway
+	}
+	var refused *entity.AccountImportRefused
+	if errors.As(err, &refused) {
+		e.Error.Reasons = refused.Problems
+	}
+	var later *entity.AccountImportError
+	if errors.As(err, &later) && !later.RetryAt.IsZero() {
+		e.Error.RetryAt = &later.RetryAt
 	}
 	var throttled *entity.AccountExportThrottled
 	if errors.As(err, &throttled) {
@@ -99,6 +109,8 @@ func FromErrorToStatus(err error) (int, string) {
 	var mailErr *entity.TestEmailError
 	var mailingErr *entity.MailingError
 	var closedErr *entity.TaskClosedError
+	var importErr *entity.AccountImportError
+	var importRefused *entity.AccountImportRefused
 	if errors.Is(err, entity.ErrLicenseUserLimit) || errors.Is(err, entity.ErrRootAccountEmail) || errors.Is(err, entity.ErrNoSignUp) ||
 		errors.Is(err, entity.ErrPersonSetsAllowAll) || errors.Is(err, entity.ErrPersonNamesSupervisor) {
 		return http.StatusForbidden, err.Error()
@@ -125,6 +137,12 @@ func FromErrorToStatus(err error) (int, string) {
 	} else if errors.As(err, &mailingErr) {
 		code = http.StatusUnprocessableEntity
 		msg = mailingErr.Message
+	} else if errors.As(err, &importErr) {
+		code = importErr.Status
+		msg = importErr.Message
+	} else if errors.As(err, &importRefused) {
+		code = http.StatusUnprocessableEntity
+		msg = importRefused.Error()
 	} else if errors.As(err, &closedErr) {
 		code = http.StatusConflict
 		msg = closedErr.Error()

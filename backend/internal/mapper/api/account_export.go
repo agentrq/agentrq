@@ -32,6 +32,10 @@ func FromAccountExportResponseEntityToHTTPResponse(rs *entity.AccountExport) []b
 		Memories:         make([]view.AccountExportMemory, len(rs.Memories)),
 		PanoDocs:         make([]view.AccountExportPanoDoc, len(rs.PanoDocs)),
 		Tasks:            make([]view.AccountExportTask, len(rs.Tasks)),
+		Sections:         make(map[string]view.AccountExportSection, len(rs.Sections)),
+	}
+	for name, s := range rs.Sections {
+		out.Sections[name] = view.AccountExportSection{Version: s.Version, Data: s.Data}
 	}
 	for i, p := range rs.Presets {
 		out.Presets[i] = view.AccountExportPreset{WorkspaceID: exportID(p.WorkspaceID), Name: p.Name, Body: p.Body, CreatedAt: p.CreatedAt}
@@ -62,4 +66,11 @@ func FromAccountExportResponseEntityToHTTPResponse(rs *entity.AccountExport) []b
 	}
 	payload, _ := json.Marshal(out)
 	return payload
+}
+
+// FromAccountExportNotesToHeader is notes, in plain ASCII, as a JSON list for
+// a header.
+func FromAccountExportNotesToHeader(notes []string) []byte {
+	b, _ := json.Marshal(notes)
+	return b
 }

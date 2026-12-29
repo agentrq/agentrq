@@ -924,6 +924,9 @@ paths:
           headers:
             Content-Disposition:
               schema: { type: string, example: 'attachment; filename="agentrq-export-2026-11-28.json.gz"' }
+            X-Agentrq-Export-Notes:
+              description: What an import would not take of this file, as a JSON list of sentences; left out when it takes it all.
+              schema: { type: string }
           content:
             application/gzip:
               schema:
@@ -935,6 +938,81 @@ paths:
             The account already downloaded its data account.maxExportsPerDay
             times in the last 24 hours. `error.retryAt` says when the next
             download is allowed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /account/import:
+    get:
+      tags: [Account]
+      summary: The account's newest import
+      description: How far the last import into the account is, or how it ended; `import` is null when it has none.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccountImportResponse' }
+    post:
+      tags: [Account]
+      summary: Check, then import, an account's data
+      description: >
+        Brings a file GET /account/export answered, by this server or another,
+        v0.28.5 or later, into the account. Without `confirm` the file is only
+        checked: the answer says what it would bring in, and nothing is kept.
+        With `confirm=true` it is checked again and imported in the background;
+        the person is emailed how it ended when SMTP is set up. Asks for the
+        `account:export` scope too. A file may be 32 MB, 128 MB unpacked, and
+        hold 500,000 messages and 100,000 of everything else; an add-on's
+        section over 64 MB is left out. An account may
+        start account.maxImportsPerDay imports in any 24 hours.
+      parameters:
+        - name: confirm
+          in: query
+          description: The person approved what the check found.
+          schema: { type: boolean, default: false }
+      requestBody:
+        required: true
+        content:
+          application/gzip:
+            schema: { type: string, format: binary, description: 'The .json.gz file, as it was downloaded.' }
+      responses:
+        '200':
+          description: Checked; nothing was imported
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccountImportResponse' }
+        '202':
+          description: Approved, and queued
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccountImportResponse' }
+        '409':
+          description: Another import into the account is under way, or another file of it is being checked
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '413':
+          description: The upload is over 32 MB
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '422':
+          description: >
+            The file cannot be imported. `error.reasons` names every problem
+            the account's rules found.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '429':
+          description: >
+            The account already started account.maxImportsPerDay imports in the
+            last 24 hours. `error.retryAt` says when the next one is taken.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '503':
+          description: The server is busy with other imports; `error.retryAt` says when to try again
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -4347,7 +4425,11 @@ components:
             message: { type: string }
             code: { type: integer }
             reason: { type: string, description: 'Set on a refusal a screen tells apart from others of its status, as an add-on may name one.' }
-            retryAt: { type: string, format: date-time, description: When a refused export may be tried again. }
+            reasons:
+              type: array
+              description: Every problem of a file POST /account/import refuses.
+              items: { type: string }
+            retryAt: { type: string, format: date-time, description: When a refused export or import may be tried again. }
 
     SimpleError:
       type: object
@@ -4717,6 +4799,60 @@ components:
                       description: Who wrote it, or answered it, when a person did.
                     text: { type: string }
                     createdAt: { type: string, format: date-time }
+        sections:
+          type: object
+          description: What the server's add-ons keep of the account, by the add-on's name.
+          additionalProperties:
+            type: object
+            properties:
+              version: { type: integer, description: The shape of `data`. }
+              data: { description: In a shape of the add-on's own. }
+
+    AccountImportResponse:
+      type: object
+      properties:
+        import:
+          type: object
+          nullable: true
+          properties:
+            id: { type: string, description: Not there for a file only checked. }
+            status: { type: string, enum: [checked, queued, running, done, failed] }
+            createdAt: { type: string, format: date-time }
+            finishedAt: { type: string, format: date-time }
+            counts:
+              type: object
+              nullable: true
+              description: What it brings in, or brought in; null while it waits or runs, and once it failed.
+              properties:
+                workspaces: { type: integer, description: 'Those it adds; the supervisor''s merges and is not counted.' }
+                tasks: { type: integer }
+                messages: { type: integer }
+                memories: { type: integer }
+                presets: { type: integer }
+                panoDocs: { type: integer }
+                settings: { type: integer }
+                addOns:
+                  type: array
+                  description: What the add-ons' sections bring in.
+                  items:
+                    type: object
+                    properties:
+                      label: { type: string }
+                      count: { type: integer }
+                schedules:
+                  type: array
+                  description: The titles of the scheduled tasks that run again here.
+                  items: { type: string }
+                unchanged: { type: integer, description: 'Records left as they are: older than the file imported last, or already here.' }
+                skipped:
+                  type: array
+                  description: Why each record that is left out is.
+                  items: { type: string }
+            reasons:
+              type: array
+              description: Why it was refused; none when it failed on the server's side.
+              items: { type: string }
+
     AccountSettings:
       type: object
       description: >
