@@ -105,6 +105,9 @@ type NoAccount struct {
 // Identity is who a session stands for.
 type Identity struct {
 	UserID int64
+	// AccountID is the session's selected account, zero for the default.
+	// Only the signed token sets it. WorksOn must still authorize it.
+	AccountID int64
 	// OrganizationID is the organization the person works in, as the add-on
 	// that signs people in answers it; 0 without one, and for root.
 	OrganizationID int64
@@ -142,8 +145,8 @@ type SignIn struct {
 	// Authenticate is the server's own check of a session's token: signed by
 	// this server for a session, in this region, not expired, of an account
 	// that was not deleted. It answers no organization.
-	// It says nothing of the account a session is on: a route behind the
-	// sign-in goes by Host.AccountID.
+	// Use AccountID to look up the organization. Routes use Host.AccountID
+	// after the server has checked access.
 	Authenticate func(ctx context.Context, token string) (Identity, error)
 	// Begin starts a sign-in with provider, a name of the add-on's own, and
 	// answers the state to send to it. It binds the sign-in to this browser

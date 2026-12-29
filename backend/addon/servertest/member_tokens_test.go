@@ -116,7 +116,7 @@ func allow(t *testing.T, s *Server, prefix string, form url.Values) (access, ref
 	query := consentQuery + "&code_challenge_method=S256&code_challenge=" + base64.RawURLEncoding.EncodeToString(sum[:])
 	page := as(s, http.MethodGet, prefix+"/oauth2/authorize"+query, "", "", "")
 	consent := regexp.MustCompile(`name="consent" value="([^"]+)"`).FindStringSubmatch(page.Body.String())
-	if page.Code != http.StatusOK || consent == nil || !strings.Contains(page.Body.String(), `data-test="consent-organization">Acme<`) {
+	if page.Code != http.StatusOK || consent == nil || !strings.Contains(page.Body.String(), `data-test="consent-organization">Northwind<`) {
 		t.Fatalf("the consent page: %d %s", page.Code, page.Body)
 	}
 	form.Set("consent", consent[1])

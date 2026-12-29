@@ -601,7 +601,8 @@ func callback(c fiber.Ctx) error {
 
 - `Authenticate` is asked about every session, wherever one is read, once the
   server has checked its token. It may refuse the session or supply
-  the selected account's `OrganizationID` and `OrganizationName`. The OAuth
+  the selected account's `OrganizationID` and `OrganizationName`. Read the
+  selection from `h.SignIn.Authenticate`'s `AccountID` (zero for the default). The OAuth
   consent page shows that name and requires it for a second account.
 - `addon.ErrNotSignedIn` from `Authenticate` keeps a person out: their session
   is not renewed, and what they have open (event streams, terminals, the

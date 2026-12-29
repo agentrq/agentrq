@@ -158,6 +158,9 @@ func (g *signer) authenticate(ctx context.Context, token string) (addon.Identity
 	}
 	who.OrganizationID = acme
 	who.OrganizationName = "Acme"
+	if who.AccountID == alice {
+		who.OrganizationName = "Northwind"
+	}
 	return who, nil
 }
 
