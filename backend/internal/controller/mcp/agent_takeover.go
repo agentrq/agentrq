@@ -616,9 +616,31 @@ func (ps *WorkspaceServer) CloseLeftTurns(ctx context.Context) {
 			continue
 		}
 		ps.CloseCutTurn(ctx, m.Turn, true)
-		if !waits {
-			ps.EndAgentTurn(ctx, m.Turn)
+		if waits {
+			continue
 		}
+		if _, ended := ps.EndAgentTurn(ctx, m.Turn); ended && task.Assignee == "agent" {
+			ps.tellTurnLost(ctx, m, task)
+		}
+	}
+}
+
+// noteTurnLost is posted for a turn nobody took over in a task its agent had
+// closed or blocked: no carry-on finishes what it was saying.
+const noteTurnLost = "⚠️ The agent stopped: AgentRQ moved to another server, and this turn was cut off. Reply to have it go on."
+
+// tellTurnLost says that a turn of the task was cut off, unless somebody took
+// the task from its agent: they ended it.
+func (ps *WorkspaceServer) tellTurnLost(ctx context.Context, m agentlink.MarkedTurn, t entity.Task) {
+	if t.Status == "notstarted" {
+		return // it is offered whole again
+	}
+	if closing, _ := ps.takenBy(ctx, t.ID); closing != 0 {
+		return
+	}
+	ctx = entity.WithTaskAgent(ctx, entity.TaskAgent{ID: m.AgentID})
+	if _, err := ps.reply(ctx, monoflake.ID(t.ID).String(), noteTurnLost, nil, nil); err != nil {
+		zlog.Warn().Err(err).Int64("task_id", t.ID).Msg("could not say that a turn was cut off")
 	}
 }
 

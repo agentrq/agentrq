@@ -360,8 +360,23 @@ func (ps *WorkspaceServer) handOver(ctx context.Context, t entity.Task, with int
 		ps.given(ctx, t.ID, waitingIn(messages)) // nobody is to have them
 		return false
 	}
-	// A closed task's go too: somebody else's close holds what waits, so its
-	// agent closed it without having seen these.
+	if !isOpen(t) {
+		// Its agent closed it without having seen these. Somebody else's close
+		// holds what waits, but a release before 0.35 left it waiting.
+		switch closing, _ := ps.takenBy(ctx, t.ID); {
+		case closing < 0:
+			return went
+		case closing > 0:
+			if with == 0 {
+				ps.holdWaiting(ctx, t.ID)
+			}
+			return false
+		}
+		// The push moves an ongoing task only off an agent that is gone.
+		if t.ChosenAgentID != 0 {
+			ps.takeOverTask(ctx, t.ID, t.ChosenAgentID)
+		}
+	}
 	left := max(0, len(messages)-carryOnMessages)
 	older, messages := messages[:left], messages[left:]
 	for len(messages) > 0 {

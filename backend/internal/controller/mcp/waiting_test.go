@@ -486,6 +486,26 @@ func TestHandOver(t *testing.T) {
 			}
 		}
 	})
+	// v0.34's close left what waited waiting.
+	t.Run("nothing of a task somebody else closed", func(t *testing.T) {
+		r := newWaitingRig(t)
+		l := link(t, r)
+		r.rows.set(func() { r.rows.tasks[0].Status = "rejected" })
+		r.rows.add(waitedTask, 1)
+		fail := errors.New("down")
+		r.ps.SetTaken(func(context.Context, int64) (int64, string, error) { return 7, "rejected", fail })
+		if hand(r); len(l.tasks) != 0 || len(r.rows.waiting()) != 1 {
+			t.Fatalf("not known who closed it: pushed %q, waiting %v", l.tasks, r.rows.waiting())
+		}
+		fail = nil
+		r.rows.add(waitedTask, 2)
+		if r.push(2); len(l.tasks) != 1 || strings.Contains(l.tasks[0], "text-1.") {
+			t.Fatalf("the person's new message: pushed %q, want it alone", l.tasks)
+		}
+		if hand(r); len(l.tasks) != 1 || len(r.rows.waiting()) != 0 || !slices.Contains(r.rows.notDelivered(), 1) {
+			t.Fatalf("pushed %q, waiting %v, not delivered %v", l.tasks, r.rows.waiting(), r.rows.notDelivered())
+		}
+	})
 	t.Run("nothing of a task that is the person's own", func(t *testing.T) {
 		for _, task := range []entity.Task{{Status: "completed", Assignee: "human"}, {Status: "ongoing", Assignee: "human"}} {
 			r := newWaitingRig(t)
@@ -696,7 +716,14 @@ func (l *fakeLink) got() []string {
 // After a restart another agent may be back first: a message waits for the
 // agent its task names, until that one has been missing for a while.
 func TestAWaitingMessageStaysItsAgents(t *testing.T) {
+	for _, status := range []string{"ongoing", "completed"} {
+		t.Run(status, func(t *testing.T) { waitingMessageStaysItsAgents(t, status) })
+	}
+}
+
+func waitingMessageStaysItsAgents(t *testing.T, status string) {
 	r := newWaitingRig(t)
+	r.rows.set(func() { r.rows.tasks[0].Status = status })
 	sessions := &fakeSessions{}
 	r.ps.SetAgentSessions(sessions)
 	r.rows.set(func() { r.rows.tasks[0].ChosenAgentID = sessions.AgentID("mine") })

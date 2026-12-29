@@ -96,6 +96,12 @@ func TestAMessageBehindACompletedTasksTurnOutlivesItsServer(t *testing.T) {
 		"rejected":      func(r *stopRig) { r.personSets("rejected") },
 		"stopped":       func(r *stopRig) { r.call(http.MethodPost, r.path+"/stop", nil, http.StatusOK, nil) },
 		"then rejected": func(r *stopRig) { completes(r); r.personSets("rejected") },
+		"rejected on v0.34": func(r *stopRig) { // whose close left what waited waiting
+			r.personSets("rejected")
+			if err := r.app.db.Conn(r.t.Context()).Exec("UPDATE messages SET waits_for_agent = ?, not_delivered = ? WHERE text = ?", true, false, written).Error; err != nil {
+				r.t.Fatal(err)
+			}
+		},
 	} {
 		t.Run("a turn the person has "+name+" does not come back", func(t *testing.T) {
 			onBothDatabases(t, func(t *testing.T) {
