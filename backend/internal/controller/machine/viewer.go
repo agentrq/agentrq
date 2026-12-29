@@ -69,6 +69,9 @@ type viewerConn struct {
 	// personID is who is watching, and accountID whose terminal it is.
 	personID, accountID int64
 
+	out    chan []byte
+	queued atomic.Int64
+
 	// mu orders the writes. Closing does not take it: a write to a browser
 	// that stopped reading holds it until its deadline.
 	mu     sync.Mutex
@@ -85,11 +88,49 @@ func (c *viewerConn) Send(f wire.Frame) error {
 	if err != nil {
 		return err
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
 	if c.closed.Load() {
 		return websocket.ErrCloseSent
 	}
+	size := int64(len(b))
+	if c.queued.Add(size) <= 2*maxFrame {
+		select {
+		case c.out <- b:
+			return nil
+		default:
+		}
+	}
+	c.queued.Add(-size)
+	_ = c.Close() // also on presence, where the relay ignores send errors
+	return errViewerSlow
+}
+
+// Far behind is measured in bytes. The count is only a backstop: a busy
+// terminal sends small frames some forty times a second, and a phone that
+// stalls for a few seconds, or a daemon's backlog, must not be cut off for it.
+const viewerQueueSize = 1024
+
+const errViewerSlow err = "machine: terminal viewer fell behind"
+
+// A stalled browser must never hold up the daemon or a presence announcement.
+func (c *viewerConn) writeLoop(done <-chan struct{}) {
+	defer recovery.Log("[terminal] writing to a viewer")
+	defer c.Close()
+	for {
+		select {
+		case <-done:
+			return
+		case b := <-c.out:
+			c.queued.Add(-int64(len(b)))
+			if err := c.write(b); err != nil {
+				return
+			}
+		}
+	}
+}
+
+func (c *viewerConn) write(b []byte) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	_ = c.ws.SetWriteDeadline(time.Now().Add(writeWait))
 	return c.ws.WriteMessage(websocket.BinaryMessage, b)
 }
@@ -181,11 +222,25 @@ func (h *ViewerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if !h.Relay.reserve(at.PersonID, sessionID) {
+		http.Error(w, "too many terminal viewers", http.StatusTooManyRequests)
+		return
+	}
+	defer h.Relay.release(at.PersonID, sessionID)
+
 	ws, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		return
 	}
-	conn := &viewerConn{ws: ws, name: at.ViewerName, personID: at.PersonID, accountID: at.AccountID}
+	conn := &viewerConn{
+		ws: ws, out: make(chan []byte, viewerQueueSize),
+		name: at.ViewerName, personID: at.PersonID, accountID: at.AccountID,
+	}
+
+	// Written from before the attach: output starts to queue with it.
+	done := make(chan struct{})
+	defer close(done)
+	go conn.writeLoop(done)
 
 	if err := h.Relay.Attach(sessionID, at.MachineID, conn); err != nil {
 		_ = conn.Close()
@@ -239,8 +294,6 @@ func (h *ViewerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return nil
 	})
 
-	done := make(chan struct{})
-	defer close(done)
 	var keptOut <-chan struct{}
 	if h.KeptOut != nil {
 		keptOut = h.KeptOut(ctx, at.PersonID, at.AccountID)

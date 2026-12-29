@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -189,27 +190,77 @@ func TestTheDaemonIsToldWhenTheLastViewerLeaves(t *testing.T) {
 // into the daemon.
 func TestASlowViewerIsDroppedRatherThanBlockingTheOthers(t *testing.T) {
 	sender := &Session{Identity: Identity{MachineID: 11}}
-	r, _, _ := relayWithMachine(t)
+	srv, r, _ := viewerServer(t, 7)
 	good := &fakeViewer{}
-	bad := &fakeViewer{err: errors.New("socket full")}
-
 	if err := r.Attach(7, 11, good); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.Attach(7, 11, bad); err != nil {
-		t.Fatal(err)
+	bad := dialViewer(t, srv)
+	waitFor(t, func() bool { return r.Viewers(7) == 2 }, "the viewer never attached")
+
+	// Hold its writer, as a browser that stopped reading does.
+	var stalled *viewerConn
+	r.mu.RLock()
+	for v := range r.viewers[7] {
+		if c, ok := v.(*viewerConn); ok {
+			stalled = c
+		}
 	}
+	r.mu.RUnlock()
+	stalled.mu.Lock()
+	release := sync.OnceFunc(stalled.mu.Unlock)
+	defer release()
 
-	r.FromDaemon(sender, outFrame(t, 7, []byte("hello")))
-
-	if len(good.frames()) != 1 {
+	// The writer takes one frame in hand before it waits.
+	const sent = viewerQueueSize + 2
+	for range sent {
+		r.FromDaemon(sender, outFrame(t, 7, []byte("hello")))
+	}
+	if len(good.frames()) != sent {
 		t.Error("the working viewer missed a frame because of the broken one")
 	}
-	if !bad.isClosed() {
-		t.Error("the broken viewer was not closed")
+	if !stalled.closed.Load() {
+		t.Error("the stalled viewer was not closed")
 	}
-	if r.Viewers(7) != 1 {
-		t.Errorf("viewers = %d, want the broken one removed", r.Viewers(7))
+	waitFor(t, func() bool { return r.Viewers(7) == 1 }, "the stalled viewer stayed attached")
+	release()
+	_ = bad.SetReadDeadline(time.Now().Add(5 * time.Second))
+	for {
+		if _, _, err := bad.ReadMessage(); err != nil {
+			if timeout, ok := err.(interface{ Timeout() bool }); ok && timeout.Timeout() {
+				t.Error("the stalled viewer's socket stayed open")
+			}
+			return
+		}
+	}
+}
+
+// Output queues from the attach, so it is written from then too: what follows
+// the attach may wait for the database.
+func TestAViewerIsWrittenToBeforeItsAttachIsCounted(t *testing.T) {
+	sender := &Session{Identity: Identity{MachineID: 11}}
+	srv, r, _ := viewerServer(t, 7)
+	resume := make(chan struct{})
+	srv.Config.Handler.(*ViewerHandler).OnAttach = func(*http.Request, uint64, Attachment) { <-resume }
+	defer close(resume)
+	ws := dialViewer(t, srv)
+	waitFor(t, func() bool { return r.Viewers(7) == 1 }, "the viewer never attached")
+
+	r.FromDaemon(sender, outFrame(t, 7, []byte("hello")))
+	if got := readSession(t, ws, "during the count"); string(got.Payload) != "hello" {
+		t.Errorf("read %q", got.Payload)
+	}
+}
+
+// A stall of some seconds on a busy terminal is a few hundred small frames,
+// far under the bytes that mean a browser fell behind.
+func TestAShortStallDoesNotCutAViewerOff(t *testing.T) {
+	v := &viewerConn{out: make(chan []byte, viewerQueueSize)}
+	f := outFrame(t, 7, make([]byte, 512))
+	for i := range 10 * 40 {
+		if err := v.Send(f); err != nil {
+			t.Fatalf("frame %d: %v", i, err)
+		}
 	}
 }
 

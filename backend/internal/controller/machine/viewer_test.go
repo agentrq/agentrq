@@ -512,3 +512,109 @@ func TestATerminalRefusedForItsAccount(t *testing.T) {
 		}
 	}
 }
+
+// All the requests resolve to the same person and session, as repeated
+// connections with one ticket do.
+func TestConcurrentViewerUpgrades(t *testing.T) {
+	srv, relay, _ := viewerServer(t, 7)
+	url := "ws" + strings.TrimPrefix(srv.URL, "http")
+	start := make(chan struct{})
+	type result struct {
+		ws     *websocket.Conn
+		status int
+		err    error
+	}
+	results := make(chan result, 2*maxSessionViewers)
+	for range cap(results) {
+		go func() {
+			<-start
+			ws, resp, err := websocket.DefaultDialer.Dial(url, nil)
+			var status int
+			if resp != nil {
+				status = resp.StatusCode
+				resp.Body.Close()
+			}
+			results <- result{ws, status, err}
+		}()
+	}
+	close(start)
+	var open []*websocket.Conn
+	for range cap(results) {
+		got := <-results
+		if got.err == nil {
+			open = append(open, got.ws)
+		} else if got.status != http.StatusTooManyRequests {
+			t.Errorf("upgrade returned %d: %v", got.status, got.err)
+		}
+	}
+	if len(open) != maxSessionViewers {
+		t.Errorf("upgraded %d connections, want %d", len(open), maxSessionViewers)
+	}
+	for _, ws := range open {
+		_ = ws.Close()
+	}
+	waitFor(t, func() bool {
+		relay.mu.RLock()
+		defer relay.mu.RUnlock()
+		return relay.total == 0 && len(relay.perPerson) == 0 && len(relay.perSession) == 0
+	}, "viewer reservations leaked")
+	dialViewer(t, srv)
+}
+
+func TestViewerReservationLimits(t *testing.T) {
+	r := NewRelay(nil)
+	for i := range maxViewers {
+		if !r.reserve(int64(i/maxPersonViewers+1), uint64(i+1)) {
+			t.Fatalf("reservation %d refused", i)
+		}
+		if i+1 == maxPersonViewers && r.reserve(1, maxViewers+1) {
+			t.Fatal("another terminal bypassed the person limit")
+		}
+	}
+	if r.reserve(maxViewers+1, maxViewers+1) {
+		t.Fatal("another person bypassed the server limit")
+	}
+	r.release(1, 1)
+	if !r.reserve(1, 1) {
+		t.Fatal("released slot unavailable")
+	}
+}
+
+func TestFailedViewerUpgradeReleasesSlot(t *testing.T) {
+	srv, r, _ := viewerServer(t, 7)
+	for range maxSessionViewers + 1 {
+		w := httptest.NewRecorder()
+		srv.Config.Handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/", nil))
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("invalid upgrade returned %d", w.Code)
+		}
+	}
+	r.CloseAccount(3)
+	ws := dialViewer(t, srv)
+	_ = ws.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if _, _, err := ws.ReadMessage(); err == nil {
+		t.Fatal("attach after deletion succeeded")
+	}
+	waitFor(t, func() bool {
+		r.mu.RLock()
+		defer r.mu.RUnlock()
+		return r.total == 0
+	}, "failed attach held a reservation")
+}
+
+func TestViewerQueueBoundsBytesAndClosesOnWriteError(t *testing.T) {
+	v := &viewerConn{ws: liveSocket(t), out: make(chan []byte, viewerQueueSize)}
+	f := outFrame(t, 7, make([]byte, wire.MaxPayload))
+	for range 2 {
+		if err := v.Send(f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := v.Send(f); !errors.Is(err, errViewerSlow) || !v.closed.Load() {
+		t.Fatalf("overfull queue returned %v, closed %v", err, v.closed.Load())
+	}
+	v.writeLoop(nil) // the socket closed with writes still pending
+	if got := v.queued.Load(); got != maxFrame {
+		t.Errorf("queued %d bytes", got)
+	}
+}
