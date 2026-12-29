@@ -42,12 +42,23 @@ func (a *liveAuth) AuthenticateMachine(_ context.Context, token string) (Identit
 func dial(t *testing.T, srv *httptest.Server, headers http.Header) (*websocket.Conn, *http.Response, error) {
 	t.Helper()
 	url := "ws" + strings.TrimPrefix(srv.URL, "http")
-	return websocket.DefaultDialer.Dial(url, headers)
+	ws, resp, err := websocket.DefaultDialer.Dial(url, headers)
+	if err == nil {
+		t.Cleanup(func() { _ = ws.Close() })
+	}
+	return ws, resp, err
 }
 
-func newServer(t *testing.T, h *Handler) *httptest.Server {
+func newServer(t *testing.T, h http.Handler) *httptest.Server {
 	t.Helper()
-	srv := httptest.NewServer(h)
+	// Server.Close does not wait for upgraded connections to finish logging.
+	var handlers sync.WaitGroup
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handlers.Add(1)
+		defer handlers.Done()
+		h.ServeHTTP(w, r)
+	}))
+	t.Cleanup(handlers.Wait)
 	t.Cleanup(srv.Close)
 	return srv
 }
@@ -361,6 +372,7 @@ func TestAMachinesLastConnectionEndingIsTold(t *testing.T) {
 	}
 
 	first := connect()
+	waitFor(t, func() bool { _, err := r.Get(7); return err == nil }, "first connection never registered")
 	second := connect()
 	// The server closes the one displaced.
 	_ = first.SetReadDeadline(time.Now().Add(3 * time.Second))

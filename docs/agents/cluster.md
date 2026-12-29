@@ -283,7 +283,8 @@ serves, and the signed calls it accepts.
   - `crud`: the notifier reads the CRUD topic (`homeCRUD`), and takes each
     task or message event whose `userId` is outside the owned set. The owner
     runs only the consumers that hold state in its memory: the supervisor's
-    task listens and allow-all.
+    task listens and allow-all. **Machine disable and removal reach every
+    instance**, even behind a fence. A former owner may still hold the socket.
 - **Sending never waits on the database.** Four workers, each with a queue of
   256, picked by the account hash, so an account's events keep their order. A
   full queue drops and counts. A worker runs `SELECT pg_notify` on the pool,

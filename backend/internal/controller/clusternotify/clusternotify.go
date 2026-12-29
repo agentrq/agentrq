@@ -2,13 +2,9 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-// Package clusternotify sends the events made on this instance for an
-// account another instance owns to every instance, through Postgres
-// LISTEN/NOTIFY, and applies those another instance sent for an account this
-// one owns. Exactly one instance applies a notification: the account's
-// owner, and only one instance owns an account at a time. A notification is
-// never published again where it is applied, so whatever else an event sets
-// off runs only where it was made.
+// Package clusternotify forwards events through Postgres LISTEN/NOTIFY.
+// Only the account's owner applies them, except machine revocations, which
+// reach every instance. A received event is never published again.
 package clusternotify
 
 import (

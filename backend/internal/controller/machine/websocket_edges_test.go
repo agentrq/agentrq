@@ -134,8 +134,7 @@ func TestAConnectionThatCannotBeRecordedIsClosed(t *testing.T) {
 	}
 }
 
-// Every pong is a heartbeat, and a heartbeat that cannot be recorded does not
-// end the connection. A release that fails still ends it.
+// A failed heartbeat ends the socket before the next frame can be served.
 func TestPongsAreHeartbeats(t *testing.T) {
 	r := NewRegistry("pod-a")
 	auth := watchedAuth(errors.New("release failed"))
@@ -164,20 +163,12 @@ func TestPongsAreHeartbeats(t *testing.T) {
 	auth.touchErr = errors.New("database down")
 	auth.mu.Unlock()
 	pong()
-	if err := ws.WriteMessage(websocket.BinaryMessage, frameBytes(t, outFrame(t, 1, []byte("still here")))); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case f := <-got:
-		if string(f.Payload) != "still here" {
-			t.Errorf("frame after a failed heartbeat = %q", f.Payload)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("a failed heartbeat ended the connection")
-	}
-
-	_ = ws.Close()
+	defer ws.Close()
+	_ = ws.WriteMessage(websocket.BinaryMessage, frameBytes(t, outFrame(t, 1, []byte("still here"))))
 	auth.wait(t)
+	if len(got) != 0 || r.Count() != 0 {
+		t.Fatal("the socket served a frame or stayed registered after a failed heartbeat")
+	}
 }
 
 // With nobody handling frames they are read and dropped; a frame that does not

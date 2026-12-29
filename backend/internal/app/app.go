@@ -1351,7 +1351,7 @@ func New(cfg Config) (*App, error) {
 	if cluster != nil {
 		slackOwner = cluster.homeSlack(slackSvc, repo)
 		// The CRUD consumers that hold memory run on the account's owner too.
-		if err := cluster.homeCRUD(pubsubSvc, crudInMemory(repo, taskListeners, mcpManager)); err != nil {
+		if err := cluster.homeCRUD(pubsubSvc, crudInMemory(repo, taskListeners, mcpManager, machineRegistry, terminalTexts)); err != nil {
 			return nil, err
 		}
 	}

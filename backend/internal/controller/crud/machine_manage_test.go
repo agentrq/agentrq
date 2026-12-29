@@ -294,22 +294,27 @@ func TestMachineCredential(t *testing.T) {
 		env.repo.EXPECT().GetMachine(gomock.Any(), int64(9), uid).Return(m, nil)
 	}
 
-	// Nobody has left: the machine is not even read.
+	// Revocation applies even before the first change of the account's number.
+	reads(model.Machine{ID: 9, UserID: uid})
+	if _, err := env.controller.MachineCredential(t.Context(), rq); !errors.Is(err, machinerules.ErrMachineDisabled) {
+		t.Errorf("disabled machine: %v", err)
+	}
+	reads(model.Machine{ID: 9, UserID: uid, Enabled: true})
 	if rs := check(); rs.Held || rs.Token != "" {
 		t.Errorf("nobody left: %+v", rs)
 	}
 
 	env.number = 2
-	reads(model.Machine{ID: 9, UserID: uid, TokenNumber: 2})
+	reads(model.Machine{ID: 9, UserID: uid, Enabled: true, TokenNumber: 2})
 	if rs := check(); rs.Held || rs.Token != "" {
 		t.Errorf("made since: %+v", rs)
 	}
-	reads(model.Machine{ID: 9, UserID: uid, TokenNumber: 1})
+	reads(model.Machine{ID: 9, UserID: uid, Enabled: true, TokenNumber: 1})
 	if rs := check(); !rs.Held || rs.Token != "" {
 		t.Errorf("not let renew: %+v", rs)
 	}
 
-	let := model.Machine{ID: 9, UserID: uid, TokenNumber: 1, RenewNumber: 2, RenewFrom: "10.0.0.1"}
+	let := model.Machine{ID: 9, UserID: uid, Enabled: true, TokenNumber: 1, RenewNumber: 2, RenewFrom: "10.0.0.1"}
 	rq.CanKeep = false
 	reads(let)
 	if rs := check(); rs.Held || rs.Token != "" {
@@ -330,7 +335,7 @@ func TestMachineCredential(t *testing.T) {
 
 	// A connection that came in with a token renewed since.
 	rq.TokenHash = "old"
-	reads(model.Machine{ID: 9, UserID: uid, TokenNumber: 2, TokenHash: "new"})
+	reads(model.Machine{ID: 9, UserID: uid, Enabled: true, TokenNumber: 2, TokenHash: "new"})
 	if rs := check(); !rs.Held || !rs.Stale || rs.Token != "" {
 		t.Errorf("a stale connection: %+v", rs)
 	}
@@ -349,7 +354,7 @@ func TestMachineCredential(t *testing.T) {
 	reads(let)
 	env.repo.EXPECT().SetNextMachineToken(gomock.Any(), made, gomock.Any()).Return(false, nil)
 	env.repo.EXPECT().EndMachineRenewal(gomock.Any(), made).Return(false, nil)
-	reads(model.Machine{ID: 9, UserID: uid, TokenNumber: 2})
+	reads(model.Machine{ID: 9, UserID: uid, Enabled: true, TokenNumber: 2})
 	if rs := check(); rs.Held || rs.Token != "" {
 		t.Errorf("renewed meanwhile: %+v", rs)
 	}

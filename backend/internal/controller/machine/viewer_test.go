@@ -42,6 +42,11 @@ func (l fakeLookup) LookupSession(*http.Request, uint64) (Attachment, error) {
 // on the other side.
 func viewerServer(t *testing.T, sessionID uint64) (*httptest.Server, *Relay, *fakeConn) {
 	t.Helper()
+	return viewerServerFor(t, sessionID, 3)
+}
+
+func viewerServerFor(t *testing.T, sessionID uint64, accountID int64) (*httptest.Server, *Relay, *fakeConn) {
+	t.Helper()
 	reg := NewRegistry("pod-a")
 	daemon := &fakeConn{}
 	reg.Add(11, daemon)
@@ -49,12 +54,10 @@ func viewerServer(t *testing.T, sessionID uint64) (*httptest.Server, *Relay, *fa
 
 	h := &ViewerHandler{
 		Relay:     relay,
-		Lookup:    fakeLookup{at: Attachment{MachineID: 11, InstanceID: "pod-a", PersonID: 3, AccountID: 3, ViewerName: "Ada"}},
+		Lookup:    fakeLookup{at: Attachment{MachineID: 11, InstanceID: "pod-a", PersonID: 3, AccountID: accountID, ViewerName: "Ada"}},
 		SessionID: func(*http.Request) uint64 { return sessionID },
 	}
-	srv := httptest.NewServer(h)
-	t.Cleanup(srv.Close)
-	return srv, relay, daemon
+	return newServer(t, h), relay, daemon
 }
 
 // readSession reads the next frame that belongs to the session, skipping the
@@ -294,7 +297,7 @@ func TestClosingTheBrowserDetaches(t *testing.T) {
 func TestTheAttachIsAuditedAndTheKeystrokesAreNot(t *testing.T) {
 	const sessionID = 7
 
-	var logged bytes.Buffer
+	var logged syncBuffer
 	previous := log.Logger
 	log.Logger = zerolog.New(&logged)
 	t.Cleanup(func() { log.Logger = previous })

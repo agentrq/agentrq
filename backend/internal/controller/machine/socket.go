@@ -245,7 +245,8 @@ func NewSession(ctx context.Context, r *Registry, auth Authenticator, id Identit
 	// As a database keeps it, so a release finds its own.
 	id.Since = time.Now().UTC().Truncate(time.Microsecond)
 	s := &Session{Identity: id, registry: r, auth: auth}
-	s.conn = &gated{Conn: c, session: s}
+	gate := &gated{Conn: c, session: s}
+	s.conn = gate
 
 	// Asked before it is registered: a held connection is never one to send to.
 	holds, asked := r.Holds(id.UserID), time.Now()
@@ -264,7 +265,8 @@ func NewSession(ctx context.Context, r *Registry, auth Authenticator, id Identit
 		s.checked = asked
 	}
 
-	if displaced := r.add(id.MachineID, id.UserID, s.conn, held, holds); displaced != nil {
+	// Register for revocation before the final check, but keep senders out until it passes.
+	if displaced := r.add(id.MachineID, id.UserID, s.conn, true, holds); displaced != nil {
 		// The daemon reconnected while we still held a socket we thought was
 		// live. The old one is almost always a dead TCP connection nobody has
 		// noticed; closing it here is what stops it lingering.
@@ -281,8 +283,11 @@ func NewSession(ctx context.Context, r *Registry, auth Authenticator, id Identit
 		r.Remove(id.MachineID, s.conn)
 		return fail(err)
 	}
+	gate.ready.Store(true)
 	if held {
 		s.sayHeld()
+	} else {
+		r.Hold(id.MachineID, s.conn, false, holds)
 	}
 	return s, nil
 }
@@ -298,17 +303,18 @@ func (s *Session) Heartbeat(ctx context.Context) error {
 		s.HoldStale()
 		return errors.Join(heldErr, s.conn.Close())
 	}
-	if heldErr == nil {
-		s.SetHeld(held, holds)
+	if heldErr != nil {
+		return heldErr
 	}
-	return errors.Join(heldErr, s.touch(ctx, s.Held()))
+	s.SetHeld(held, holds)
+	return s.touch(ctx, s.Held())
 }
 
 // touch records that this connection was heard from. Not one displaced here:
 // the row would name a closed connection over the one that replaced it.
 func (s *Session) touch(ctx context.Context, held bool) error {
 	if !s.registry.current(s.Identity.MachineID, s.conn) {
-		return nil
+		return ErrNotConnected
 	}
 	return s.auth.Touch(ctx, s.Identity, held, time.Now(), s.registry.InstanceID())
 }

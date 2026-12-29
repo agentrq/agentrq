@@ -97,7 +97,7 @@ type MachineRenewal struct {
 // standing is the machine's row while renewal still holds of it.
 func (r *repository) standing(ctx context.Context, renewal MachineRenewal) *gorm.DB {
 	q := r.conn(ctx).Model(&model.Machine{}).
-		Where("id = ? AND token_hash = ? AND token_number < ?", renewal.MachineID, renewal.TokenHash, renewal.Number).
+		Where("id = ? AND enabled = ? AND token_hash = ? AND token_number < ?", renewal.MachineID, true, renewal.TokenHash, renewal.Number).
 		Where("renew_number = ? AND renew_from = ?", renewal.Number, renewal.From).
 		Where("? = (SELECT number FROM agent_token_numbers WHERE user_id = machines.user_id)", renewal.Number)
 	if renewal.ConfirmedAt == nil {
@@ -137,7 +137,7 @@ func (r *repository) MachineTokenNotKept(ctx context.Context, id, userID int64, 
 func (r *repository) RecordMachineConnection(ctx context.Context, id int64, from, instanceID string, at, heardSince, confirmedSince time.Time) error {
 	now := at.UTC()
 	const stands = "confirmed_at >= ? AND NOT (renew_from = ? AND COALESCE(next_token_hash, '') <> '' AND next_token_number = renew_number)"
-	return r.conn(ctx).Model(&model.Machine{}).Where("id = ?", id).
+	res := r.conn(ctx).Model(&model.Machine{}).Where("id = ? AND enabled = ?", id, true).
 		UpdateColumns(map[string]any{"connected_from": from, "connected_at": now,
 			"instance_id": instanceID, "last_seen_at": time.Now(),
 			// No instance is named: whoever held it is another connection.
@@ -147,7 +147,16 @@ func (r *repository) RecordMachineConnection(ctx context.Context, id int64, from
 			"token_not_kept_at": nil,
 			"renew_number":      gorm.Expr("CASE WHEN "+stands+" THEN renew_number ELSE 0 END", confirmedSince, from),
 			"confirmed_at":      gorm.Expr("CASE WHEN "+stands+" THEN confirmed_at ELSE NULL END", confirmedSince, from),
-		}).Error
+		})
+	return connectionResult(res)
+}
+
+// A zero-row write means the machine was disabled or removed since authentication.
+func connectionResult(res *gorm.DB) error {
+	if res.Error == nil && res.RowsAffected != 1 {
+		return ErrNotFound
+	}
+	return res.Error
 }
 
 // EndMachineRenewal takes back what a machine was let renew, so that it waits
@@ -289,9 +298,10 @@ func (r *repository) TouchMachine(ctx context.Context, id int64, from string, si
 		}
 	}
 	beat["contested_at"] = contestedElsewhere(instanceID, heardSince, at)
-	return r.conn(ctx).Model(&model.Machine{}).
-		Where("id = ?", id).
-		Updates(beat).Error
+	res := r.conn(ctx).Model(&model.Machine{}).
+		Where("id = ? AND enabled = ?", id, true).
+		Updates(beat)
+	return connectionResult(res)
 }
 
 // ReleaseMachine clears the instance pairing when a socket closes.
