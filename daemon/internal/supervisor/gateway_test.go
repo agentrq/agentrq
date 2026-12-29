@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/agentrq/agentrq/daemon/wire"
@@ -246,5 +247,130 @@ func TestForgetProfile(t *testing.T) {
 	// Twice: nothing left is no error.
 	if err := ForgetProfile("work"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+var realGatewayNodeVersion = GatewayNodeVersion
+
+func TestGatewayNodeVersions(t *testing.T) {
+	was := GatewayNodeVersion
+	t.Cleanup(func() { GatewayNodeVersion = was })
+	for _, tt := range []struct {
+		version string
+		want    string
+	}{
+		{"v22.0.0\n", ""},
+		{"v24.11.1\r\n", ""},
+		{"v21.7.3", "Found v21.7.3"},
+		{"v9.0.0", "Found v9.0.0"},
+		{"v22.0.0-rc.1", "node --version"},
+		{"v22.bad", "node --version"},
+		{"", "node --version"},
+	} {
+		GatewayNodeVersion = func(context.Context, string, []string) ([]byte, error) {
+			return []byte(tt.version), nil
+		}
+		err := checkGatewayNode(t.Context(), "", nil)
+		if tt.want == "" {
+			if err != nil {
+				t.Errorf("%q: %v", tt.version, err)
+			}
+		} else if err == nil || !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("%q: got %v, want %q", tt.version, err, tt.want)
+		}
+	}
+}
+
+func TestGatewayChecksNodeBeforeLaunch(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("writes a POSIX shell script")
+	}
+	was := GatewayNodeVersion
+	GatewayNodeVersion = realGatewayNodeVersion
+	t.Cleanup(func() { GatewayNodeVersion = was })
+	dir := t.TempDir()
+	bin := t.TempDir()
+	t.Setenv("PATH", t.TempDir())
+	withProfileEnv(t, "PATH="+bin, "EXPECTED_DIR="+dir)
+	st := &recordingStarter{}
+	s := New(st.start, 1, 1)
+	req := wire.StartSession{
+		SessionID: 7, Kind: string(KindACPGateway), Agent: "a", Dir: dir,
+		MCPURL: testURL, ServerName: "agentrq-workspace",
+	}
+	start := func(want string) wire.SessionState {
+		t.Helper()
+		rep := &recordingReporter{}
+		if err := s.Handle(t.Context(), "work", control(t, wire.OpStartSession, req), rep); err != nil {
+			t.Fatal(err)
+		}
+		return rep.waitFor(t, want)
+	}
+	node := func(body string) {
+		t.Helper()
+		script := "#!/bin/sh\n[ \"$1\" = --version ] && [ . -ef \"$EXPECTED_DIR\" ] || exit 1\n" + body
+		if err := os.WriteFile(filepath.Join(bin, "node"), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := start("failed"); !strings.Contains(got.Error, "Node.js 22") {
+		t.Fatalf("missing node: %+v", got)
+	}
+	node("echo private-output; exit 1")
+	if got := start("failed"); !strings.Contains(got.Error, "node --version") || strings.Contains(got.Error, "private-output") {
+		t.Fatalf("failed probe: %+v", got)
+	}
+	node("echo v20.19.0")
+	if got := start("failed"); !strings.Contains(got.Error, "Node.js 22") || !strings.Contains(got.Error, "v20.19.0") {
+		t.Fatalf("old node: %+v", got)
+	}
+	if len(st.specs) != 0 || s.Owns("work", req.SessionID) {
+		t.Fatal("refused launch spawned a terminal or kept the reservation")
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+		t.Fatalf("refused launch left %v, %v", entries, err)
+	}
+	node("echo v22.0.0")
+	start("running")
+	_, tty := st.last()
+	tty.exit(0, nil)
+}
+
+func TestOnlyNpxLaunchesCheckNode(t *testing.T) {
+	was := GatewayNodeVersion
+	t.Cleanup(func() { GatewayNodeVersion = was })
+	GatewayNodeVersion = func(context.Context, string, []string) ([]byte, error) {
+		return []byte("v18.0.0"), nil
+	}
+	st := &recordingStarter{}
+	s := New(st.start, 0, 0)
+	login := gatewayRequest(t, 1)
+	login.Kind, login.Params.AuthMethod = KindACPLogin, "terminal-login"
+	if _, err := s.Start(t.Context(), "work", login); err == nil || !strings.Contains(err.Error(), "v18.0.0") {
+		t.Fatalf("sign-in with old node: %v", err)
+	}
+	useGateway(t, os.Args[0])
+	for _, req := range []Request{login, gatewayRequest(t, 2), claudeRequest(t, 3)} {
+		if _, err := s.Start(t.Context(), "work", req); err != nil {
+			t.Fatalf("%s: %v", req.Kind, err)
+		}
+		_, tty := st.last()
+		tty.exit(0, nil)
+	}
+}
+
+func TestStopDuringGatewayNodeCheck(t *testing.T) {
+	was := GatewayNodeVersion
+	t.Cleanup(func() { GatewayNodeVersion = was })
+	s := New(nil, 0, 0)
+	GatewayNodeVersion = func(ctx context.Context, _ string, _ []string) ([]byte, error) {
+		if err := s.Kill(1); err != nil {
+			t.Fatal(err)
+		}
+		return nil, ctx.Err()
+	}
+	_, err := s.Start(t.Context(), "work", gatewayRequest(t, 1))
+	if !errors.Is(err, ErrStoppedWhileStarting) || s.Count() != 0 {
+		t.Fatalf("Start = %v, sessions = %d", err, s.Count())
 	}
 }

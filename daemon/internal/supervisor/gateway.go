@@ -12,12 +12,50 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"strconv"
+	"strings"
 	"sync"
+	"time"
 )
 
 // gatewayNpx is how acp-gateway is started when no program is given.
 var gatewayNpx = []string{"npx", "-y", "@agentrq/acp-gateway@latest"}
+
+// Keep in step with @agentrq/acp-gateway's engines.node.
+const gatewayNodeMajor = 22
+
+var nodeRelease = regexp.MustCompile(`^v([0-9]+)\.[0-9]+\.[0-9]+$`)
+
+// GatewayNodeVersion runs on the gateway's PATH and in its folder, where a
+// version manager may select a different Node. Tests with fake terminals replace it.
+var GatewayNodeVersion = func(ctx context.Context, dir string, env []string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, commandIn(env, "node"), "--version")
+	cmd.Dir, cmd.Env = dir, env
+	cmd.WaitDelay = time.Second
+	ownGroup(cmd)
+	return cmd.Output()
+}
+
+func checkGatewayNode(ctx context.Context, dir string, env []string) error {
+	out, err := GatewayNodeVersion(ctx, dir, env)
+	if ctx.Err() != nil {
+		return ErrStoppedWhileStarting
+	}
+	// Only a version may travel back to the server, never a wrapper's output.
+	match := nodeRelease.FindStringSubmatch(strings.TrimSpace(string(out)))
+	if err != nil || match == nil {
+		return fmt.Errorf("acp-gateway requires Node.js %d or newer. Check that node --version works on this machine and restart agentrqd", gatewayNodeMajor)
+	}
+	major, err := strconv.Atoi(match[1])
+	if err != nil || major < gatewayNodeMajor {
+		return fmt.Errorf("acp-gateway requires Node.js %d or newer. Found %s. Update Node.js and restart agentrqd", gatewayNodeMajor, match[0])
+	}
+	return nil
+}
 
 // gatewayProgram is the acp-gateway this machine runs in place of npx, for a
 // machine with no npm registry to fetch it from; blank means npx.

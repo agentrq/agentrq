@@ -459,17 +459,6 @@ func (s *Supervisor) Start(ctx context.Context, profile string, req Request) (*S
 	delete(s.returning, req.ID)
 	s.mu.Unlock()
 	defer close(sess.settled)
-	// A login waits on a person's code; one left behind, by a closed tab, is
-	// stopped once no sign-in page would still take its code.
-	if req.Kind == KindACPLogin {
-		go func(deadline <-chan time.Time) {
-			select {
-			case <-sess.ended:
-			case <-deadline:
-				_ = s.Kill(sess.ID)
-			}
-		}(time.After(loginDeadline))
-	}
 
 	// From here, any failure has to release the reservation.
 	release := func() {
@@ -502,6 +491,28 @@ func (s *Supervisor) Start(ctx context.Context, profile string, req Request) (*S
 		sess.Dir = dir
 		s.mu.Unlock()
 		req.Dir = dir
+	}
+
+	// A configured gateway can bring its own runtime. Only npx needs
+	// Node on the launch PATH. Probe before writing credentials or trust.
+	env := gitEnv()
+	if cmd.Argv[0] == gatewayNpx[0] {
+		if err := checkGatewayNode(prepCtx, req.Dir, env); err != nil {
+			release()
+			return nil, err
+		}
+	}
+
+	// A login waits on a person's code; one left behind, by a closed tab, is
+	// stopped once no sign-in page would still take its code.
+	if req.Kind == KindACPLogin {
+		go func(deadline <-chan time.Time) {
+			select {
+			case <-sess.ended:
+			case <-deadline:
+				_ = s.Kill(sess.ID)
+			}
+		}(time.After(loginDeadline))
 	}
 
 	servers := []MCPEntry{{Name: req.Params.ServerName, URL: req.MCPURL}}
@@ -617,7 +628,7 @@ func (s *Supervisor) Start(ctx context.Context, profile string, req Request) (*S
 	sess.addNotice(CommandLine(req.Dir, argv))
 	// npx may be on the login shell's PATH only: it is looked up there.
 	// The kept key last, so it wins over one the daemon was started with.
-	env := append(gitEnv(), keyEnv...)
+	env = append(env, keyEnv...)
 	sess.mu.Lock()
 	stopped := sess.state == StateKilled
 	sess.spawning = !stopped
