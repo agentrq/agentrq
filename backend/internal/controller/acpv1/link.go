@@ -73,13 +73,26 @@ func (e *engineV1) cancelRunning(s *session, taskID int64) bool {
 	if turn != nil {
 		e.ws.EndAgentTurn(ctx, *turn)
 	}
-	e.cancelTurn(s)
+	// Ended meanwhile, there is nothing to stop, and stopSent would be read as
+	// of the next turn, which is already on its way to its prompt.
+	e.mu.Lock()
+	running = s.stopTurn != nil || s.taken
+	s.stopSent = s.stopSent || running
+	e.mu.Unlock()
+	if running {
+		e.notifyCancel(s)
+		e.settleCancelled(s)
+	}
 	return true
 }
 
 // cancelTurn asks the agent to stop the session's running turn.
 func (e *engineV1) cancelTurn(s *session) {
 	e.sendCancel(s)
+	e.settleCancelled(s)
+}
+
+func (e *engineV1) settleCancelled(s *session) {
 	e.settlePermissions(s.id)
 	e.settleAfterCancel(s)
 }
@@ -90,6 +103,10 @@ func (e *engineV1) sendCancel(s *session) {
 	e.mu.Lock()
 	s.stopSent = true
 	e.mu.Unlock()
+	e.notifyCancel(s)
+}
+
+func (e *engineV1) notifyCancel(s *session) {
 	_ = e.peer.notify(methodSessionCancel, sessionIDParams{SessionID: s.id})
 }
 

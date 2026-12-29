@@ -266,3 +266,36 @@ func TestCancelTurnFollowsItsPrompt(t *testing.T) {
 	}
 	<-done
 }
+
+// A turn that ends while Send now is still taking its mark is not stopped any
+// more, and the next is not taken for stopped: a no the agent ends that one
+// over still leaves the task waiting for the person.
+func TestCancelTurnOfATurnThatJustEndedLeavesTheNextOnesEndAlone(t *testing.T) {
+	ctx := context.Background()
+	rec, a, l, first := firstTurn(t, agentOpts{})
+	l.DeliverTask(ctx, 42, "second")
+	e := l.(*link).e
+
+	reached, release := make(chan struct{}), make(chan struct{})
+	rec.read(func() { rec.onEndTurn = func() { close(reached); <-release } })
+	done := make(chan bool, 1)
+	go func() { done <- l.CancelTurn(ctx, 42) }()
+	<-reached
+	a.answer(first, `{"stopReason":"end_turn"}`)
+	// The next turn has got as far as its prompt, which Send now holds back.
+	rec.wait(t, func() bool {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		s := e.sessions.byTask[42]
+		return rec.ends(42) == 1 && s.busy && !s.since.IsZero() && s.stopTurn == nil
+	})
+	time.Sleep(20 * time.Millisecond)
+	close(release)
+	<-done
+	second := a.expect("session/prompt")
+	rec.read(func() { rec.denied = "rm x" })
+	a.answer(second, `{"stopReason":"cancelled"}`)
+	if _, blocked, _ := rec.posted(t, 2); len(blocked) != 1 {
+		t.Errorf("blocked %v, want the task to wait for the person", blocked)
+	}
+}
