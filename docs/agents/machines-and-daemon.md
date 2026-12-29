@@ -149,9 +149,9 @@ gap or reconnecting achieves nothing.
   nobody reads is full.
 - **A state report is kept until a ping sent after it is answered**
   (`link/unheard.go`), and made again on the next connection: a server killed
-  before reading "running" leaves the row "starting". Not repeated once read, as
-  each is counted as a session, and not taken as read by a server that holds the
-  machine, which drops it.
+  before reading "running" leaves the row "starting". Each one read is counted
+  as a session, so none goes twice on a connection, and "running" waits for
+  `OpAccepted`. A session's last screen goes before its end, under one lock.
 - **Anything slow runs off the frame loop, and a launch that does streams before
   it reports `running`.** Every session on the machine rides one socket, so a
   git call or a copy on the loop freezes every terminal. The backend lets a

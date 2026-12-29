@@ -5,19 +5,25 @@
 package link
 
 import (
+	"cmp"
+	"maps"
 	"slices"
 	"sync"
 	"time"
 
+	"github.com/agentrq/agentrq/daemon/internal/supervisor"
 	"github.com/agentrq/agentrq/daemon/wire"
 )
 
 // unheard holds the last state reported of each session until a server is known
 // to have read it: one killed first leaves the row as it was, "starting" say.
-// Not longer: a server counts each report it reads.
+// Not longer, nor sent twice on a connection: a server counts what it reads.
 type unheard struct {
-	mu     sync.Mutex
-	states map[uint64]unheardState
+	// sending orders the reports, so none is sent after a newer one of its
+	// session. Taken before mu.
+	sending sync.Mutex
+	mu      sync.Mutex
+	states  map[uint64]unheardState
 }
 
 type unheardState struct {
@@ -28,18 +34,40 @@ type unheardState struct {
 
 func newUnheard() *unheard { return &unheard{states: map[uint64]unheardState{}} }
 
-func (u *unheard) keep(st wire.SessionState) {
+func (u *unheard) set(st wire.SessionState, at time.Time) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	u.states[st.SessionID] = unheardState{st: st}
+	u.states[st.SessionID] = unheardState{st: st, at: at}
 }
 
-// taken notes that a connection took st, unless a newer one replaced it.
-func (u *unheard) taken(st wire.SessionState) {
+// report keeps st and sends it. Kept first: a connection that comes up once
+// send has found none sends it then.
+func (u *unheard) report(st wire.SessionState, send func(wire.SessionState) error) {
+	u.sending.Lock()
+	defer u.sending.Unlock()
+	u.set(st, time.Time{})
+	if send(st) == nil {
+		u.set(st, time.Now())
+	}
+}
+
+// again sends the kept states that which picks, after screens has sent the last
+// screens kept with them, and stops at the first that is not sent.
+func (u *unheard) again(screens func(), which func(unheardState) bool, send func(wire.SessionState) error) {
+	u.sending.Lock()
+	defer u.sending.Unlock()
+	screens()
 	u.mu.Lock()
-	defer u.mu.Unlock()
-	if k, ok := u.states[st.SessionID]; ok && k.st == st {
-		u.states[st.SessionID] = unheardState{st: st, at: time.Now()}
+	kept := slices.SortedFunc(maps.Values(u.states), func(a, b unheardState) int { return cmp.Compare(a.st.SessionID, b.st.SessionID) })
+	u.mu.Unlock()
+	for _, k := range kept {
+		if !which(k) {
+			continue
+		}
+		if send(k.st) != nil {
+			return
+		}
+		u.set(k.st, time.Now())
 	}
 }
 
@@ -47,35 +75,7 @@ func (u *unheard) taken(st wire.SessionState) {
 func (u *unheard) heard(at time.Time) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	for id, k := range u.states {
-		if !k.at.IsZero() && k.at.Before(at) {
-			delete(u.states, id)
-		}
-	}
-}
-
-// again sends what is kept, only what no connection took if untaken, and stops
-// at the first that is not sent.
-func (u *unheard) again(untaken bool, send func(wire.SessionState) error) {
-	u.mu.Lock()
-	ids := make([]uint64, 0, len(u.states))
-	for id := range u.states {
-		ids = append(ids, id)
-	}
-	u.mu.Unlock()
-	slices.Sort(ids)
-	for _, id := range ids {
-		u.mu.Lock()
-		k, ok := u.states[id]
-		u.mu.Unlock()
-		if !ok || untaken && !k.at.IsZero() {
-			continue
-		}
-		if send(k.st) != nil {
-			return
-		}
-		u.taken(k.st)
-	}
+	maps.DeleteFunc(u.states, func(_ uint64, k unheardState) bool { return !k.at.IsZero() && k.at.Before(at) })
 }
 
 func (u *unheard) count() int {
@@ -83,3 +83,10 @@ func (u *unheard) count() int {
 	defer u.mu.Unlock()
 	return len(u.states)
 }
+
+// sayAgain makes the reports no server is known to have read again on conn.
+func (l *Link) sayAgain(conn *Conn, which func(unheardState) bool) {
+	l.unheard.again(func() { l.streams.sendKept(conn.sendScreen) }, which, conn.sendState)
+}
+
+func ended(k unheardState) bool { return supervisor.State(k.st.State).Terminal() }

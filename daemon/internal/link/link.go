@@ -182,6 +182,7 @@ func (l *Link) once(ctx context.Context) error {
 	conn.lastScreen = l.streams.lastScreen
 	conn.keepScreen = l.streams.keepScreen
 	conn.unheard = l.unheard
+	conn.waiting = l.waiting
 	conn.live = func() *Conn {
 		if live := l.current(); live != nil {
 			return live.conn
@@ -222,8 +223,10 @@ func (l *Link) once(ctx context.Context) error {
 	}()
 
 	// Before the hello, at which the backend forgets the sessions it does not list.
-	l.streams.sendKept(conn.sendScreen)
-	l.unheard.again(false, conn.sendState)
+	// A server that says when it takes the machine is told then what runs.
+	waiting := resp != nil && resp.Header.Get(wire.AcceptsHeader) != ""
+	sayable := func(k unheardState) bool { return !waiting || ended(k) }
+	l.sayAgain(conn, sayable)
 
 	hostname, _ := os.Hostname()
 	if err := conn.Control(wire.Control{Op: wire.OpHello, Body: mustJSON(wire.Hello{
@@ -242,9 +245,9 @@ func (l *Link) once(ctx context.Context) error {
 	l.Log.Info("connected to the backend")
 	// A server that says when the machine is accepted is waited for: nothing
 	// saved is started on a machine it holds.
-	waiting := resp != nil && resp.Header.Get(wire.AcceptsHeader) != ""
 	l.setLive(&liveConn{ctx: connCtx, conn: conn, waiting: waiting})
-	l.unheard.again(true, conn.sendState) // reported since, with no connection live
+	// Reported since, with no connection live.
+	l.sayAgain(conn, func(k unheardState) bool { return k.at.IsZero() && sayable(k) })
 
 	// The sessions that lived through the gap have pumps pointing at the
 	// socket that went. They are moved onto this one, and anything somebody is
@@ -394,7 +397,7 @@ func (l *Link) dispatch(ctx context.Context, conn *Conn, f wire.Frame) {
 	switch c.Op {
 	case wire.OpAccepted:
 		if l.accepted() {
-			l.unheard.again(false, conn.sendState)
+			l.sayAgain(conn, func(k unheardState) bool { return !ended(k) })
 		}
 		l.bringPending(ctx, conn)
 	case wire.OpAttach, wire.OpDetach:
