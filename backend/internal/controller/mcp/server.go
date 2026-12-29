@@ -449,6 +449,7 @@ type elicitationResponse struct {
 	at      time.Time // when it was given
 	checked bool      // its task was found open as it was given
 	by      int64     // the signed-in person who gave it, 0 for none
+	letGo   bool      // no answer: the server that asked was let go
 }
 
 // cancelledWith is the answer to a question whose task was closed: how is
@@ -2399,8 +2400,26 @@ func (ps *WorkspaceServer) askOnCard(ctx context.Context, taskID int64, message 
 		return cancelledWith(status), nil
 	}
 
+	// A native agent's turn hears by its own connection that it moves.
+	if link == "" && ps.streamsEnded != nil {
+		over := make(chan struct{})
+		defer close(over)
+		recovery.Go("mcp: ending a question", func() {
+			select {
+			case <-ps.streamsEnded: // through ch, so that an answer given before is still used
+				ps.deliverAnswer(requestID, ch, elicitationResponse{letGo: true})
+			case <-over:
+			}
+		})
+	}
 	select {
 	case resp := <-ch:
+		if resp.letGo {
+			// Answers go to another server by now. The agent hears first: with
+			// the database away the card has to wait.
+			ps.closeLeft(taskID, msgID)
+			return elicitationResponse{}, errAskStopping
+		}
 		// One given before the question was placed was checked by nobody.
 		if !resp.checked && resp.Action != "cancel" {
 			switch closing, status := ps.takenBy(context.WithoutCancel(ctx), taskID); {
@@ -2496,6 +2515,22 @@ func (ps *WorkspaceServer) closeQuestion(taskID, msgID int64, status string) {
 	}
 }
 
+// closeLeft closes the card of a question this server no longer waits on, in
+// the background and until it is done: left pending it asks the person for good.
+func (ps *WorkspaceServer) closeLeft(taskID, msgID int64) {
+	closed := func() bool {
+		ctx, cancel := context.WithTimeout(context.Background(), lostWriteWait)
+		defer cancel()
+		done, _ := ps.closeWaiting(ctx, taskID, msgID, map[string]any{"status": "cancel"})
+		return done
+	}
+	recovery.Go("mcp: closing a question", func() {
+		if !closed() {
+			ps.tryAgain("mcp: closing a question", closed)
+		}
+	})
+}
+
 // RespondToElicitation delivers the human's answer to a still-waiting elicit
 // tool call. Returns an error if the request is unknown (already answered,
 // timed out, or the server restarted since the tool call started), or if its
@@ -2561,7 +2596,8 @@ func (ps *WorkspaceServer) RespondToElicitation(ctx context.Context, requestID, 
 func (ps *WorkspaceServer) deliverAnswer(requestID string, ch chan elicitationResponse, resp elicitationResponse) bool {
 	ps.elicitationsMu.Lock()
 	defer ps.elicitationsMu.Unlock()
-	if resp.Action != "cancel" && ps.answered[requestID] {
+	// Nor one no longer waited on: its answer is with the agent, or it is closed.
+	if resp.Action != "cancel" && (ps.answered[requestID] || ps.elicitations[requestID] != ch) {
 		return false
 	}
 	select {

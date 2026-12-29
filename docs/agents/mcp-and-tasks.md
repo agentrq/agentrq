@@ -177,6 +177,9 @@ for a person who did not answer, and reopens the task. The card's write refuses
 an answer after that (`CheckClosedQuestion`); never decide it by a read, which
 can fail. A site tool's approval is such a question, so a late "allow" would run
 the tool.
+A question also ends when this instance lets go of the account
+(`streamsEnded`), with word to ask again: answers go to another server by then,
+and the agent would wait for good.
 A deleted workspace goes through
 `Manager.Delete`, not `Remove`, which would leave its agent waiting.
 

@@ -272,17 +272,18 @@ func (ps *WorkspaceServer) cancelQuestions(which func(askedQuestion) bool) {
 }
 
 // Remove tears down a workspace's MCP server, stopping its background goroutines.
-func (m *Manager) Remove(workspaceID int64) { m.remove(workspaceID) }
+func (m *Manager) Remove(workspaceID int64) {
+	if srv := m.take(workspaceID); srv != nil {
+		srv.Close() // stop StartPing/StartPoller so they don't leak
+	}
+}
 
-func (m *Manager) remove(workspaceID int64) *WorkspaceServer {
+func (m *Manager) take(workspaceID int64) *WorkspaceServer {
 	m.mu.Lock()
+	defer m.mu.Unlock()
 	srv := m.servers[workspaceID]
 	delete(m.servers, workspaceID)
 	m.up.Delete(workspaceID)
-	m.mu.Unlock()
-	if srv != nil {
-		srv.Close() // stop StartPing/StartPoller so they don't leak
-	}
 	return srv
 }
 
@@ -290,11 +291,13 @@ func (m *Manager) remove(workspaceID int64) *WorkspaceServer {
 // nobody can answer what waits here any more, so its agent is told no. Not for
 // one that only got a new id, whose cards wait for its agent to come back.
 func (m *Manager) Delete(workspaceID int64) {
-	srv := m.remove(workspaceID)
+	srv := m.take(workspaceID)
 	if srv == nil {
 		return
 	}
+	// Before the close, which tells an agent to ask again.
 	srv.cancelQuestions(func(askedQuestion) bool { return true })
+	srv.Close()
 	recovery.Go("mcp: refusing for a deleted workspace", func() {
 		srv.refuse(context.Background(), false, func(*permissionCall) bool { return true })
 	})
