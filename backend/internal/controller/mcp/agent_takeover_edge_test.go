@@ -207,7 +207,8 @@ func TestTurnReplacedByAnother(t *testing.T) {
 	later := m.turn
 	later.StartedAt = later.StartedAt.Add(time.Second)
 	m.store.running = &later
-	if h := m.ps.HolderOfTurn(ctx, mine); h != agentlink.TurnOver || !m.ps.EndAgentTurn(ctx, mine) || m.store.running == nil {
+	h := m.ps.HolderOfTurn(ctx, mine)
+	if ours, marked := m.ps.EndAgentTurn(ctx, mine); h != agentlink.TurnOver || !ours || marked || m.store.running == nil {
 		t.Fatalf("holder %v; want the turn over, its end to post, and the later one marked", h)
 	}
 	key := agentTelemetryMessageKey(42, agentTelemetryKindUsage)

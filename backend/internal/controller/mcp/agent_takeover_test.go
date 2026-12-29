@@ -178,21 +178,30 @@ func TestTurnEndAndHolder(t *testing.T) {
 	}
 	other := m.turn
 	other.CarryOns = 3
-	if h := m.ps.HolderOfTurn(ctx, other); h != agentlink.TurnOthers || m.ps.EndAgentTurn(ctx, other) {
+	// end is EndAgentTurn, checked to say whether it took the mark.
+	end := func(turn agentlink.CutTurn, wantMarked bool) bool {
+		t.Helper()
+		ours, marked := m.ps.EndAgentTurn(ctx, turn)
+		if marked != wantMarked {
+			t.Fatalf("ended the marked turn: %v, want %v", marked, wantMarked)
+		}
+		return ours
+	}
+	if h := m.ps.HolderOfTurn(ctx, other); h != agentlink.TurnOthers || end(other, false) {
 		t.Fatalf("holder = %v, or another's turn was ended", h)
 	}
-	if !m.ps.EndAgentTurn(ctx, m.turn) || m.ps.HolderOfTurn(ctx, m.turn) != agentlink.TurnOver {
+	if !end(m.turn, true) || m.ps.HolderOfTurn(ctx, m.turn) != agentlink.TurnOver {
 		t.Fatal("the caller's turn did not end")
 	}
-	if !m.ps.EndAgentTurn(ctx, m.turn) {
+	if !end(m.turn, false) {
 		t.Fatal("a turn whose mark a Stop cleared is not the caller's to post")
 	}
 	m.store.claimErr, m.store.fail = errNoDatabase, errNoDatabase
-	if !m.ps.EndAgentTurn(ctx, m.turn) || m.ps.HolderOfTurn(ctx, m.turn) != agentlink.TurnMine {
+	if !end(m.turn, false) || m.ps.HolderOfTurn(ctx, m.turn) != agentlink.TurnMine {
 		t.Fatal("a database that is away cost the answer")
 	}
 	m.ps.SetAgentSessions(nil)
-	if !m.ps.EndAgentTurn(ctx, m.turn) || m.ps.HolderOfTurn(ctx, m.turn) != agentlink.TurnMine {
+	if !end(m.turn, false) || m.ps.HolderOfTurn(ctx, m.turn) != agentlink.TurnMine {
 		t.Fatal("with no store, the turn is not the caller's")
 	}
 }

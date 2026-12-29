@@ -48,3 +48,11 @@ func TestOpen(t *testing.T) {
 		}
 	}
 }
+
+func TestAsks(t *testing.T) {
+	for text, want := range map[string]bool{"Shall I?": true, "Shall I? \n\t": true, "Done.": false, "Why? Because.": false, "": false} {
+		if got := Asks(text); got != want {
+			t.Errorf("Asks(%q) = %v, want %v", text, got, want)
+		}
+	}
+}
