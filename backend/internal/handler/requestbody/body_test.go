@@ -5,12 +5,15 @@
 package requestbody
 
 import (
+	"bufio"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"testing/iotest"
+	"time"
 )
 
 func TestRead(t *testing.T) {
@@ -60,5 +63,42 @@ func TestReadDiscardsPartialBody(t *testing.T) {
 	body, ok := Read(w, httptest.NewRequest(http.MethodPost, "/", src))
 	if ok || body != nil || w.Code != http.StatusBadRequest {
 		t.Fatalf("got %q, ok=%t, status %d", body, ok, w.Code)
+	}
+}
+
+func TestStalledUploadAndDiscardEnd(t *testing.T) {
+	old := bodyWait
+	bodyWait = 200 * time.Millisecond
+	t.Cleanup(func() { bodyWait = old })
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		Read(w, r)
+	}))
+	defer srv.Close()
+	for _, tc := range []struct {
+		name, length string
+		want         int
+	}{
+		{"upload", "5", http.StatusRequestTimeout},
+		{"discard", "4194305", http.StatusRequestEntityTooLarge},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+			if _, err := io.WriteString(conn, "POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: "+tc.length+"\r\n\r\na"); err != nil {
+				t.Fatal(err)
+			}
+			res, err := http.ReadResponse(bufio.NewReader(conn), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer res.Body.Close()
+			if res.StatusCode != tc.want {
+				t.Fatalf("status %d, want %d", res.StatusCode, tc.want)
+			}
+		})
 	}
 }

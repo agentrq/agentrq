@@ -6,8 +6,11 @@
 package requestbody
 
 import (
+	"errors"
 	"io"
 	"net/http"
+	"os"
+	"time"
 )
 
 // Match Fiber and the MCP transport, including reads before either sees a request.
@@ -16,20 +19,30 @@ const limit = 4 << 20
 // drainLimit is how much of a refused body is read and thrown away.
 const drainLimit = 32 << 20
 
+// bodyWait covers the upload and any discard, never the MCP response stream.
+var bodyWait = 30 * time.Second
+
 // tooLarge may be all an agent sees, so it names the limit and what to do.
 const tooLarge = "request body is over the 4 MiB limit for one call, base64 included: send less at once, such as smaller or fewer files"
 
 // Read returns the complete body or answers the request and returns false.
 // A partial body must never be verified or dispatched.
 func Read(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
+	controller := http.NewResponseController(w)
+	_ = controller.SetReadDeadline(time.Now().Add(bodyWait))
 	declared := r.ContentLength > limit
 	if !declared {
 		body, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
+		if errors.Is(err, os.ErrDeadlineExceeded) {
+			http.Error(w, "the request body took too long", http.StatusRequestTimeout)
+			return nil, false
+		}
 		if err != nil {
 			http.Error(w, "failed to read body", http.StatusBadRequest)
 			return nil, false
 		}
 		if len(body) <= limit {
+			_ = controller.SetReadDeadline(time.Time{})
 			return body, true
 		}
 	}
