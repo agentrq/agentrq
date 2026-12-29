@@ -77,8 +77,15 @@ func launch(t *testing.T, b *fakeBackend, h *harness, id uint64) {
 		SessionID: id, Kind: "acp-gateway", Dir: t.TempDir(), Model: "m", Agent: "a",
 		MCPURL: "https://agentrq.example/mcp/ws?token=test", ServerName: "agentrq-workspace",
 	}))
+	launched(t, b, h, id)
+}
+
+// launched waits until a start is over: a restart that meets one still under
+// way is refused.
+func launched(t *testing.T, b *fakeBackend, h *harness, id uint64) {
+	t.Helper()
 	waitFor(t, running(h.link.Supervisor, id), "the session never started")
-	// Reported only once the start is over, which a restart waits for.
+	// Reported only once the start is over.
 	waitFor(t, func() bool { return len(states(t, b, id)) > 0 }, "the start was never reported")
 }
 
@@ -203,7 +210,7 @@ func TestARestartKeepsClaudeCodesModelAndEffort(t *testing.T) {
 		SessionID: 7, Kind: "claude-code", Dir: t.TempDir(), Workspace: "demo", Model: "opus", Effort: "high", Autocompact: "700k", AllowUnverified: true,
 		MCPURL: "https://agentrq.example/mcp/ws?token=test", ServerName: "agentrq-workspace",
 	}))
-	waitFor(t, func() bool { return slices.Contains(h.link.Supervisor.Running("work"), uint64(7)) }, "the session never started")
+	launched(t, b, h, 7)
 
 	b.send(t, controlFrame(t, wire.OpRestart, struct{}{}))
 	waitFor(t, func() bool { return rig.count() == 1 }, "the daemon never restarted")
@@ -236,7 +243,7 @@ func TestARestartKeepsTheGatewaysNativeACPMode(t *testing.T) {
 		SessionID: 7, Kind: "acp-gateway", Dir: t.TempDir(), Agent: "a", ACPVersion: "1", Mode: "plan",
 		MCPURL: "https://agentrq.example/mcp/ws?token=test", ServerName: "agentrq-workspace",
 	}))
-	waitFor(t, func() bool { return slices.Contains(h.link.Supervisor.Running("work"), uint64(7)) }, "the session never started")
+	launched(t, b, h, 7)
 
 	b.send(t, controlFrame(t, wire.OpRestart, struct{}{}))
 	waitFor(t, func() bool { return rig.count() == 1 }, "the daemon never restarted")
@@ -554,10 +561,8 @@ func TestARestartLeavesALoginBehind(t *testing.T) {
 		MCPURL: "https://agentrq.example/mcp/ws?token=test", ServerName: "agentrq-workspace",
 	}))
 	b.send(t, controlFrame(t, wire.OpStartSession, wire.StartSession{SessionID: 8, Kind: "acp-login", Dir: t.TempDir(), Agent: "a", AuthMethod: "terminal-login"}))
-	waitFor(t, func() bool {
-		running := h.link.Supervisor.Running("work")
-		return slices.Contains(running, uint64(7)) && slices.Contains(running, uint64(8))
-	}, "the sessions never started")
+	launched(t, b, h, 7)
+	launched(t, b, h, 8)
 
 	b.send(t, controlFrame(t, wire.OpRestart, struct{}{}))
 	waitFor(t, func() bool { return rig.count() == 1 }, "the daemon never restarted")
