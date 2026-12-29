@@ -489,6 +489,11 @@ status, since the poller and every count read the status.
 `StatusChanged`**, copied from the row the write returned: a new status write
 that leaves it off tells nobody.
 
+**What tells people of an event reads through `noticerepo`** (email, push,
+Slack, add-on events), with `noticerepo.Event`'s context: it is told once, so a
+read lost with its connection is a notice nobody gets. Never that context for a
+request: Slack repeats one it waits 3 s for.
+
 **A question nobody waits for must not stay pending**, or its buttons can only
 fail and the task needs input for good. `askHuman` closes it however the wait
 ends: also when the caller's connection drops (`mcp.CallerGone`, since a call's

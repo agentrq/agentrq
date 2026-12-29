@@ -13,6 +13,7 @@ import (
 	"time"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/repository/noticerepo"
 	"github.com/agentrq/agentrq/backend/internal/service/memq"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 	"github.com/agentrq/agentrq/backend/internal/service/smtp"
@@ -245,7 +246,7 @@ func (c *controller) hasChannel(ns *entity.NotificationSettings, channel string)
 // enqueueEmail queues an email to the account. One the server does not keep,
 // or with no address, gets none.
 func (c *controller) enqueueEmail(userID int64, subject, body string) {
-	u, err := c.repo.SystemGetUser(context.Background(), userID)
+	u, err := c.repo.SystemGetUser(noticerepo.Event(context.Background()), userID)
 	if errors.Is(err, entity.ErrNotFound) || err == nil && u.Email == "" {
 		return
 	}

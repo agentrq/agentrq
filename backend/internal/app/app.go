@@ -84,6 +84,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/repository/dbconn"
 	mailfailuresrepo "github.com/agentrq/agentrq/backend/internal/repository/mailfailures"
 	mailingsrepo "github.com/agentrq/agentrq/backend/internal/repository/mailings"
+	"github.com/agentrq/agentrq/backend/internal/repository/noticerepo"
 	slackeventsrepo "github.com/agentrq/agentrq/backend/internal/repository/slackevents"
 	"github.com/agentrq/agentrq/backend/internal/service/a2ui"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
@@ -892,7 +893,7 @@ func New(cfg Config) (*App, error) {
 	mcpManager.StartWaitingCheck(appCtx, agenttask.WaitedOn(repo))
 
 	slackCtrl := slackctrl.New(slackctrl.Params{
-		Repository:    repo,
+		Repository:    noticerepo.New(repo),
 		SlackSvc:      slackSvc,
 		Crud:          crudCtrl,
 		MCPManager:    mcpManager,
@@ -926,7 +927,7 @@ func New(cfg Config) (*App, error) {
 	})
 
 	notificationSvc, err := notification.New(notification.Params{
-		Repository: repo,
+		Repository: noticerepo.New(repo),
 		PubSub:     pubsubSvc,
 		MemQ:       mqSvc,
 		SMTP:       mailCtrl,
@@ -945,7 +946,7 @@ func New(cfg Config) (*App, error) {
 
 	pushCtrl := pushctrl.New(pushctrl.Params{
 		Config:     cfg.WebPush,
-		Repository: repo,
+		Repository: noticerepo.New(repo),
 		PubSub:     pubsubSvc,
 		IDGen:      ids,
 		BasePath:   cfg.App.BasePath,

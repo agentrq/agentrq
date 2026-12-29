@@ -11,6 +11,7 @@ import (
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/noticerepo"
 	"github.com/agentrq/agentrq/backend/internal/service/memq"
 	mock_memq "github.com/agentrq/agentrq/backend/internal/service/mocks/memq"
 	mock_pubsub "github.com/agentrq/agentrq/backend/internal/service/mocks/pubsub"
@@ -50,7 +51,7 @@ func TestNotificationController(t *testing.T) {
 
 		// Start expectation
 		eventsChan := make(chan any, 10)
-		mockPubSub.EXPECT().Subscribe(gomock.Any(), pubsub.SubscribeRequest{PubSubID: entity.PubSubTopicCRUD}).Return(&pubsub.SubscribeResponse{Events: eventsChan}, nil)
+		mockPubSub.EXPECT().Subscribe(gomock.Any(), pubsub.SubscribeRequest{PubSubID: entity.PubSubTopicCRUD, Buffer: noticerepo.Buffer}).Return(&pubsub.SubscribeResponse{Events: eventsChan}, nil)
 
 		if err := c.Start(ctx); err != nil {
 			t.Fatalf("failed to start: %v", err)

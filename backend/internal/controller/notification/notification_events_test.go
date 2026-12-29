@@ -13,6 +13,7 @@ import (
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/noticerepo"
 	"github.com/agentrq/agentrq/backend/internal/service/memq"
 	mock_memq "github.com/agentrq/agentrq/backend/internal/service/mocks/memq"
 	mock_pubsub "github.com/agentrq/agentrq/backend/internal/service/mocks/pubsub"
@@ -115,7 +116,7 @@ func TestStart_SkipsForeignEventsAndStopsWhenTheTopicCloses(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	ps := mock_pubsub.NewMockService(ctrl)
 	events := make(chan any)
-	ps.EXPECT().Subscribe(gomock.Any(), pubsub.SubscribeRequest{PubSubID: entity.PubSubTopicCRUD}).Return(&pubsub.SubscribeResponse{Events: events}, nil)
+	ps.EXPECT().Subscribe(gomock.Any(), pubsub.SubscribeRequest{PubSubID: entity.PubSubTopicCRUD, Buffer: noticerepo.Buffer}).Return(&pubsub.SubscribeResponse{Events: events}, nil)
 
 	// No repository: anything that is not a CRUDEvent must be dropped before
 	// it is looked at.
@@ -613,4 +614,21 @@ func TestHandleEmailTask_SkipsAnAccountKeptOut(t *testing.T) {
 			t.Errorf("%+v: %v", tc, err)
 		}
 	}
+}
+
+func TestAnEmailOutlastsALostConnection(t *testing.T) {
+	h := newHarness(t)
+	h.c.repo = noticerepo.New(h.repo)
+	cut := errors.New("terminating connection")
+	w := workspaceModel(false)
+	w.UserID = 7
+	gomock.InOrder(
+		h.repo.EXPECT().SystemGetTask(gomock.Any(), int64(42)).Return(model.Task{}, cut),
+		h.repo.EXPECT().SystemGetTask(gomock.Any(), int64(42)).Return(model.Task{ID: 42, WorkspaceID: 1, Title: "Deploy", Status: "ongoing"}, nil),
+		h.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(1)).Return(w, nil),
+		h.repo.EXPECT().SystemGetUser(gomock.Any(), int64(7)).Return(model.User{}, cut),
+		h.repo.EXPECT().SystemGetUser(gomock.Any(), int64(7)).Return(model.User{ID: 7, Email: "owner@example.com"}, nil),
+	)
+	h.c.processEvent(context.Background(), entity.CRUDEvent{Action: entity.ActionTaskUpdate, ResourceType: entity.ResourceTask, ResourceID: 42, StatusChanged: true})
+	h.onlySubject(t, "Task Status Updated")
 }
