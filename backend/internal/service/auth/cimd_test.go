@@ -7,10 +7,15 @@ package auth
 import (
 	"context"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 )
 
 // newTestResolver builds a resolver pointed at an httptest TLS server. It
@@ -332,4 +337,136 @@ func TestResolve_DoesNotCacheErrors(t *testing.T) {
 	if _, err := r.Resolve(context.Background(), clientIDURL); err != nil {
 		t.Fatalf("expected a retry after an error to re-fetch and succeed, got %v", err)
 	}
+}
+
+type metadataTransport struct {
+	calls atomic.Int32
+	gate  chan struct{}
+}
+
+func (m *metadataTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	m.calls.Add(1)
+	if m.gate != nil {
+		<-m.gate
+	}
+	body := fmt.Sprintf(`{"client_id":%q}`, req.URL.String())
+	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+}
+
+func TestResolveEvictsLeastRecentlyUsedAndSweepsExpired(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := NewCIMDResolver().(*cimdResolver)
+		r.client.Transport = &metadataTransport{}
+		resolve := func(i int) *ClientMetadata {
+			t.Helper()
+			time.Sleep(time.Millisecond)
+			doc, err := r.Resolve(t.Context(), fmt.Sprintf("https://client.example/%d", i))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return doc
+		}
+		first, second := resolve(0), resolve(1)
+		for i := 2; i < cimdCacheLimit; i++ {
+			resolve(i)
+		}
+		if resolve(0) != first {
+			t.Fatal("first entry evicted before capacity")
+		}
+		resolve(cimdCacheLimit)
+		if len(r.cache) != cimdCacheLimit || r.cache[second.ClientID].metadata != nil || resolve(0) != first {
+			t.Fatal("expected only the least recently used entry to be evicted")
+		}
+		time.Sleep(cimdDefaultTTL)
+		if resolve(0) == first || len(r.cache) != 1 {
+			t.Fatal("cache hit extended the TTL or expired documents were retained")
+		}
+	})
+}
+
+func TestResolveBoundsConcurrentFetches(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := NewCIMDResolver().(*cimdResolver)
+		tr := &metadataTransport{}
+		r.client.Transport = tr
+		const cached = "https://client.example/cached"
+		doc, err := r.Resolve(t.Context(), cached)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		tr.gate = make(chan struct{})
+		results := make(chan error, cimdFetchLimit+1)
+		start := func(id string) {
+			go func() {
+				got, err := r.Resolve(t.Context(), id)
+				if err == nil && got.ClientID != id {
+					t.Errorf("wrong document for %s", id)
+				}
+				results <- err
+			}()
+		}
+		busy := func(id string) {
+			t.Helper()
+			if _, err := r.Resolve(t.Context(), id); err != errCIMDBusy {
+				t.Errorf("resolve %s = %v, want busy", id, err)
+			}
+		}
+		for i := range cimdHostLimit {
+			start(fmt.Sprintf("https://client.example/%d", i))
+		}
+		synctest.Wait()
+		busy("https://CLIENT.example.:443/extra")
+		for i := cimdHostLimit; i < cimdFetchLimit; i++ {
+			start(fmt.Sprintf("https://host%d.example/client", i))
+		}
+		synctest.Wait()
+		busy("https://other.example/client")
+		if hit, err := r.Resolve(t.Context(), cached); err != nil || hit != doc {
+			t.Errorf("cached document unavailable at capacity: %v", err)
+		}
+
+		const duplicate = "https://client.example/0"
+		start(duplicate)
+		synctest.Wait()
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		if _, err := r.Resolve(ctx, duplicate); err != context.Canceled {
+			t.Errorf("canceled waiter got %v", err)
+		}
+		close(tr.gate)
+		for range cimdFetchLimit + 1 {
+			if err := <-results; err != nil {
+				t.Error(err)
+			}
+		}
+		if tr.calls.Load() != cimdFetchLimit+1 || len(r.pending) != 0 {
+			t.Errorf("fetches = %d including warmup, pending = %d", tr.calls.Load(), len(r.pending))
+		}
+	})
+}
+
+func TestResolveTimeoutStopsTheDial(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := NewCIMDResolver().(*cimdResolver)
+		tr := r.client.Transport.(*http.Transport)
+		if !tr.DisableKeepAlives {
+			t.Fatal("metadata connections must not accumulate for distinct hosts")
+		}
+		stopped := make(chan struct{})
+		tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			<-ctx.Done()
+			close(stopped)
+			return nil, ctx.Err()
+		}
+		if _, err := r.Resolve(t.Context(), "https://client.example/slow"); err == nil {
+			t.Fatal("expected a timeout")
+		}
+		synctest.Wait()
+		select {
+		case <-stopped:
+		default:
+			t.Fatal("dial outlived the timed out request")
+		}
+	})
 }
