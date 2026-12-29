@@ -145,8 +145,9 @@ func (l *Link) Run(ctx context.Context) error {
 		wait := Backoff(attempt, l.Rand)
 		// The first ping goes out PingEvery after the dial, so an answer means
 		// the server kept this daemon that long and was still there. One that
-		// refuses it, or stays silent, is backed off as before.
-		if l.answered {
+		// refuses it, or stays silent, is backed off as before. One that sends
+		// it elsewhere (1001) may do so sooner, and worked too.
+		if l.answered || websocket.IsCloseError(err, websocket.CloseGoingAway) {
 			attempt, wait = 1, Resume(l.Rand)
 		}
 		// Logged at the level it deserves: a machine that cannot reach its

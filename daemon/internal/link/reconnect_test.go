@@ -51,6 +51,17 @@ func (b *fakeBackend) sendPong(t *testing.T, data string) {
 	}
 }
 
+// closeSocket ends the connection with a close frame, as a server does.
+func (b *fakeBackend) closeSocket(t *testing.T, code int) {
+	t.Helper()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	ws := b.sockets[len(b.sockets)-1]
+	if err := ws.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(code, "account moved"), time.Now().Add(5*time.Second)); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+}
+
 // refuseNext makes the backend refuse the next n dials.
 func (b *fakeBackend) refuseNext(n int) {
 	b.mu.Lock()
@@ -117,6 +128,38 @@ func TestTheWaitStartsOverOnlyAfterAConnectionThatWorked(t *testing.T) {
 			}
 
 			if !slices.Equal(got, tc.want) {
+				t.Fatalf("waits = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// A server that moves a machine to another one says so, often right after an
+// outage and before the first keepalive: that outage's long wait is over.
+func TestAMachineToldToMoveComesBackSoon(t *testing.T) {
+	for name, tc := range map[string]struct {
+		code int
+		want []time.Duration // with the random part at one half
+	}{
+		"told to go elsewhere": {websocket.CloseGoingAway, []time.Duration{3 * time.Second, 1500 * time.Millisecond}},
+		"turned away":          {websocket.ClosePolicyViolation, []time.Duration{24 * time.Second, 45 * time.Second}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newBackend(t)
+			b.rejectAt = 5
+			clock := make(waitClock, 64)
+			start(t, b, func(l *Link) {
+				l.Rand = func() float64 { return 0.5 }
+				l.After = clock.After
+			})
+			for range 5 {
+				clock.next(t)
+			}
+			waitFor(t, func() bool { return len(b.controls(t, wire.OpHello)) > 0 }, "it did not connect")
+			b.refuseNext(1)
+			b.closeSocket(t, tc.code)
+
+			if got := []time.Duration{clock.next(t), clock.next(t)}; !slices.Equal(got, tc.want) {
 				t.Fatalf("waits = %v, want %v", got, tc.want)
 			}
 		})
