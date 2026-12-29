@@ -40,7 +40,7 @@ type (
 		PersonID int64
 		IDs      AccountImportIDs
 		// Check writes only what add-ons are asked about, the workspaces,
-		// docs, events and workflows, for their hooks to refuse now what they would refuse then,
+		// docs, events, workflows and skills, for their hooks to refuse now what they would refuse then,
 		// and rolls it all back.
 		Check bool
 		// Plan makes the rows of the state read under the account's lock.
@@ -94,7 +94,7 @@ func (r *repository) ImportAccount(ctx context.Context, run AccountImportRun) er
 			return err
 		}
 		if run.Check {
-			rows = model.AccountImportRows{Workspaces: rows.Workspaces, PanoDocs: rows.PanoDocs, Events: rows.Events, Workflows: rows.Workflows}
+			rows = model.AccountImportRows{Workspaces: rows.Workspaces, PanoDocs: rows.PanoDocs, Events: rows.Events, Workflows: rows.Workflows, Skills: rows.Skills}
 		}
 		if err := writeAccountImport(tx, rows); err != nil {
 			return err
@@ -162,6 +162,9 @@ func accountImportState(db *gorm.DB, userID, personID int64, ids AccountImportID
 		},
 		func() error {
 			return db.Model(&model.EventTrigger{}).Where("user_id = ?", userID).Order("id asc").Pluck("id", &state.Triggers).Error
+		},
+		func() error {
+			return db.Model(&model.Skill{}).Where("user_id = ? AND workspace_id = ?", userID, accountSkill).Order("name asc").Pluck("name", &state.Skills).Error
 		},
 	}
 	for _, read := range reads {
@@ -236,8 +239,8 @@ func taskRuns(db *gorm.DB, userID int64, held map[int64]model.AccountImportHeld,
 }
 
 // writeAccountImport inserts rows on tx, parents before what names them, and
-// tells the add-ons' ObjectCreated hooks of each workspace, event, workflow
-// and doc.
+// tells the add-ons' ObjectCreated hooks of each workspace, event, workflow,
+// skill and doc.
 func writeAccountImport(tx *gorm.DB, rows model.AccountImportRows) error {
 	steps := []func() error{
 		func() error {
@@ -256,6 +259,11 @@ func writeAccountImport(tx *gorm.DB, rows model.AccountImportRows) error {
 		},
 		func() error { return createInBatches(tx, rows.Triggers) },
 		func() error { return createInBatches(tx, rows.WorkflowSteps) },
+		func() error {
+			return createInBatches(tx, slices.Values(rows.Skills), func(s model.Skill) error { return objectCreated(tx, addon.ObjectSkill, s.ID, s.UserID) })
+		},
+		func() error { return createInBatches(tx, rows.SkillFiles) },
+		func() error { return createInBatches(tx, rows.WorkspaceSkills) },
 		func() error { return createInBatches(tx, rows.Tasks) },
 		func() error { return createInBatches(tx, rows.Transitions) },
 		func() error { return createInBatches(tx, rows.Messages) },

@@ -41,9 +41,8 @@ type AccountExportController interface {
 // ExportAccountData counts the download against AccountMaxExportsPerDay,
 // then reads the account's settings, presets, workspaces
 // (archived too), memories, Pano docs, events with their triggers and
-// workflows, and every task with its conversation.
-// Attachments and skill files are left out: their public links are their
-// credential, and they are downloaded where they are shown.
+// workflows, skills with their files, and every task with its conversation.
+// Attachments are left out: they are downloaded where they are shown.
 func (c *controller) ExportAccountData(ctx context.Context, req entity.ExportAccountDataRequest) (*entity.AccountExport, error) {
 	uid := monoflake.IDFromBase62(req.UserID).Int64()
 	if uid == 0 {
@@ -106,6 +105,9 @@ func (c *controller) ExportAccountData(ctx context.Context, req entity.ExportAcc
 	}
 
 	if err := c.exportEvents(ctx, uid, out); err != nil {
+		return nil, err
+	}
+	if err := c.exportSkills(ctx, uid, out); err != nil {
 		return nil, err
 	}
 
@@ -188,6 +190,9 @@ func dropLater(e *entity.AccountExport) {
 	e.Triggers = slices.DeleteFunc(e.Triggers, func(t entity.AccountExportTrigger) bool { return later(t.ID) })
 	e.Workflows = slices.DeleteFunc(e.Workflows, func(w entity.AccountExportWorkflow) bool { return later(w.ID) })
 	e.WorkflowSteps = slices.DeleteFunc(e.WorkflowSteps, func(s entity.AccountExportWorkflowStep) bool { return later(s.ID) || later(s.WorkflowID) })
+	e.Skills = slices.DeleteFunc(e.Skills, func(s entity.AccountExportSkill) bool { return later(s.ID) })
+	e.SkillFiles = slices.DeleteFunc(e.SkillFiles, func(f entity.AccountExportSkillFile) bool { return later(f.SkillID) })
+	e.SkillWorkspaces = slices.DeleteFunc(e.SkillWorkspaces, func(w entity.AccountExportSkillWorkspace) bool { return later(w.SkillID) || later(w.WorkspaceID) })
 	e.Tasks = slices.DeleteFunc(e.Tasks, func(t entity.AccountExportTask) bool { return later(t.ID) })
 }
 

@@ -42,6 +42,8 @@ type (
 		Events    []Event
 		Workflows []Workflow
 		Triggers  []int64
+		// Skills are the names of the account's skills.
+		Skills []string
 	}
 
 	// AccountImportHeld is a row holding an id of the file: whether it is
@@ -63,7 +65,11 @@ type (
 		Workflows     []Workflow
 		Triggers      iter.Seq[EventTrigger]
 		WorkflowSteps iter.Seq[WorkflowStep]
-		Tasks         iter.Seq[Task]
+		// Skills have their files' content stored already.
+		Skills          []Skill
+		SkillFiles      iter.Seq[SkillFile]
+		WorkspaceSkills iter.Seq[WorkspaceSkill]
+		Tasks           iter.Seq[Task]
 		// Transitions start each task's history.
 		Transitions iter.Seq[TaskStateTransition]
 		Messages    iter.Seq[Message]

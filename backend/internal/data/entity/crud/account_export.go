@@ -66,9 +66,17 @@ type (
 		Triggers      []AccountExportTrigger
 		Workflows     []AccountExportWorkflow
 		WorkflowSteps []AccountExportWorkflowStep
-		Tasks         []AccountExportTask
+		// HasSkills is HasEvents of the skills.
+		HasSkills       bool
+		Skills          []AccountExportSkill
+		SkillFiles      []AccountExportSkillFile
+		SkillWorkspaces []AccountExportSkillWorkspace
+		Tasks           []AccountExportTask
 		// Sections are the add-ons', by name.
 		Sections map[string]AccountExportSection
+		// Notes say what is missing from the file, a sentence each in plain
+		// ASCII, for the person who takes it: the file has none.
+		Notes []string
 	}
 
 	// AccountExportSection is what an add-on keeps of the account, as JSON of
@@ -171,6 +179,27 @@ type (
 		AccountExportWork
 	}
 
+	// AccountExportSkill is an account's skill; its files, and the workspaces
+	// it is on in, name it.
+	AccountExportSkill struct {
+		ID        int64
+		Name      string
+		Disabled  bool
+		CreatedAt time.Time
+		UpdatedAt time.Time
+	}
+
+	AccountExportSkillFile struct {
+		SkillID int64
+		Path    string
+		Content string
+	}
+
+	AccountExportSkillWorkspace struct {
+		SkillID     int64
+		WorkspaceID int64
+	}
+
 	AccountExportMemory struct {
 		WorkspaceID int64
 		Name        string
@@ -223,7 +252,8 @@ type (
 // Records is how many records e holds but for the tasks' messages.
 func (e *AccountExport) Records() int {
 	return len(e.Presets) + len(e.Workspaces) + len(e.Memories) + len(e.PanoDocs) + len(e.Tasks) + len(e.Sections) +
-		len(e.Events) + len(e.Triggers) + len(e.Workflows) + len(e.WorkflowSteps)
+		len(e.Events) + len(e.Triggers) + len(e.Workflows) + len(e.WorkflowSteps) +
+		len(e.Skills) + len(e.SkillFiles) + len(e.SkillWorkspaces)
 }
 
 // Messages is how many messages e's tasks have.

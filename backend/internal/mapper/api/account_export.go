@@ -49,6 +49,7 @@ func FromAccountExportResponseEntityToHTTPResponse(rs *entity.AccountExport) []b
 		}
 	}
 	exportEventsView(&out, rs)
+	exportSkillsView(&out, rs)
 	for i, m := range rs.Memories {
 		out.Memories[i] = view.AccountExportMemory{WorkspaceID: exportID(m.WorkspaceID), Name: m.Name, Content: m.Content, UpdatedAt: m.UpdatedAt}
 	}

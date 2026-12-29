@@ -20,12 +20,15 @@ the last one was exported.
 ## What comes along
 
 Workspaces and their settings (archived ones and forks too), tasks with their
-messages and schedules, memories, presets, Pano docs, account settings, and
-events with their triggers and workflows. What a task publishes when it is
+messages and schedules, memories, presets, Pano docs, account settings, events
+with their triggers and workflows, and your skills with all their files, on in
+the workspaces they were on in. What a task publishes when it is
 done comes along too. An add-on may bring its own part, such as projects.
 
-An event or a workflow whose name the new account already has stays as it is
-there, and the page says so.
+An event, a workflow or a skill whose name the new account already has stays as
+it is there, and the page says so. A skill comes in as if you had written it by
+hand: to update one from its repository again, import it from there and replace
+it.
 
 ## Before you leave the old server
 
@@ -44,7 +47,6 @@ there, and the page says so.
 - **Machines are not imported.** Connect each machine to the new server by hand
   and add its custom agents, then choose machine and agent for each workspace
   again. No workspace or task from the file points to a machine.
-- **Skills.** Import or write them again.
 - **Hooks.** Add them again and enter their inputs. Each gets a new URL and
   token, so change the address in the service that calls it. The file never has
   the token or the inputs.
@@ -62,7 +64,7 @@ does.
 ## Limits
 
 A file may be 32 MB and unpack to 128 MB, with 500,000 messages and 100,000
-other records. One section of an add-on may be 64 MB; a larger one is left out
+other records, among them 10,000 files of skills. One section of an add-on may be 64 MB; a larger one is left out
 and the rest comes in. The export says at once when an import would not take
 all of it.
 

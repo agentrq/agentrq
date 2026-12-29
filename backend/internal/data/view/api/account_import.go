@@ -44,6 +44,7 @@ type (
 		Events     int `json:"events"`
 		Triggers   int `json:"triggers"`
 		Workflows  int `json:"workflows"`
+		Skills     int `json:"skills"`
 		// ActiveTriggers say of each trigger that makes tasks here what it is
 		// called, its event and its workspace.
 		ActiveTriggers []string `json:"activeTriggers"`

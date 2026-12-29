@@ -266,7 +266,7 @@ func TestAnImportFromUploadToEmail(t *testing.T) {
 			t.Errorf("imported %+v", req)
 		}
 		return entity.AccountImported{Tasks: 2, Unchanged: 3, Skipped: []string{`task "c" is left out`}, Schedules: []string{"Daily"}, AddOns: []entity.AccountImportedCount{{Label: "Teams", Count: 4}},
-			Triggers: 1, ActiveTriggers: []string{"Test it, on event deployed in Site"}}, nil
+			Triggers: 1, Skills: 5, ActiveTriggers: []string{"Test it, on event deployed in Site"}}, nil
 	}
 	e.workQueue(context.Background())
 	got := e.last(t)
@@ -283,7 +283,7 @@ func TestAnImportFromUploadToEmail(t *testing.T) {
 	if len(e.emails) != 1 || e.emails[0].to != person || e.emails[0].subject != doneSubject {
 		t.Fatalf("emailed %+v", e.emails)
 	}
-	for _, want := range []string{"\n  Tasks: 2\n", "\n  Teams: 4\n", "3 records were left as they were", "  - task \"c\" is left out\n", "  - Daily\n", "\n  Triggers: 1\n", "\n  - Test it, on event deployed in Site\n", "Some things do not come along"} {
+	for _, want := range []string{"\n  Tasks: 2\n", "\n  Teams: 4\n", "3 records were left as they were", "  - task \"c\" is left out\n", "  - Daily\n", "\n  Triggers: 1\n", "\n  Skills: 5\n", "\n  - Test it, on event deployed in Site\n", "Some things do not come along"} {
 		if !strings.Contains(e.emails[0].body, want) {
 			t.Errorf("the email misses %q:\n%s", want, e.emails[0].body)
 		}
@@ -458,12 +458,14 @@ func TestTooLargeToImport(t *testing.T) {
 	}
 	e.Tasks = make([]entity.AccountExportTask, entity.AccountImportMaxRecords)
 	e.Tasks[0].Messages = make([]entity.AccountExportMessage, entity.AccountImportMaxMessages+1)
+	e.SkillFiles, e.Tasks = make([]entity.AccountExportSkillFile, entity.AccountImportMaxSkillFiles+1), e.Tasks[:entity.AccountImportMaxRecords-entity.AccountImportMaxSkillFiles-1]
 	e.Sections["projects"] = entity.AccountExportSection{Data: make([]byte, entity.AccountImportMaxSectionBytes+1)}
 	want := []string{
 		"This file cannot be imported: it is larger than 32 MB, and an import takes no more",
 		"This file cannot be imported: it unpacks to more than 128 MB, and an import takes no more",
 		"This file cannot be imported: it has 500001 messages, and an import takes up to 500000",
 		"This file cannot be imported: it has 100002 records beside its messages, and an import takes up to 100000",
+		"An import would leave out some skills of this file: they have 10001 files, and an import takes up to 10000",
 		fmt.Sprintf("An import would leave out the projects of this file: they are larger than %d MB", entity.AccountImportMaxSectionBytes>>20),
 	}
 	if notes := TooLargeToImport(e, entity.AccountImportMaxUpload+1, entity.AccountImportMaxUnpacked+1); !slices.Equal(notes, want) {

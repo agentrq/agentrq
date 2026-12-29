@@ -88,7 +88,9 @@ func (c *controller) CheckAccountImport(ctx context.Context, req entity.AccountI
 //
 // Events, triggers and workflows come in as new, or, of a name the account
 // has, stay as they are, and no trigger or step runs commands unasked; see
-// planEvents.
+// planEvents. Skills come in as new, each held to the rules of one saved by
+// hand, or, of a name the account has, stay as they are; their files are
+// stored first.
 //
 // Then come the add-ons' sections, each with a cutoff of its own, so one that
 // no add-on here read can still come in from a later file.
@@ -99,7 +101,7 @@ func (c *controller) CheckAccountImport(ctx context.Context, req entity.AccountI
 // Nobody is told of what it writes but the add-ons' ObjectCreated hooks: no
 // event, so no trigger, workflow or webhook runs, and no agent is offered a
 // task.
-func (c *controller) ImportAccountData(ctx context.Context, req entity.AccountImportRequest) (entity.AccountImported, error) {
+func (c *controller) ImportAccountData(ctx context.Context, req entity.AccountImportRequest) (_ entity.AccountImported, err error) {
 	a := c.newAccountImport(req)
 	var done *entity.AccountImported
 	plan := func(state entity.AccountImportState) (entity.AccountImportPlan, error) {
@@ -110,7 +112,11 @@ func (c *controller) ImportAccountData(ctx context.Context, req entity.AccountIm
 		}
 		return a.plan(state)
 	}
-	err := c.repository.ImportAccount(ctx, base.AccountImportRun{
+	defer func() { a.dropUnusedSkills(ctx, err) }()
+	if err := a.storeSkills(ctx); err != nil {
+		return entity.AccountImported{}, err
+	}
+	err = c.repository.ImportAccount(ctx, base.AccountImportRun{
 		UserID: req.UserID, PersonID: req.PersonID, IDs: accountImportIDs(req.File),
 		Plan: mapper.FromAccountImportPlannerToModel(plan, c.idgen.NextID),
 		Finish: func(tx base.Tx) error {
@@ -133,10 +139,10 @@ func (c *controller) ImportAccountData(ctx context.Context, req entity.AccountIm
 	auditedFor(ctx, audit.AccountImport, req.UserID).
 		Int("workspaces", n.Workspaces).Int("tasks", n.Tasks).Int("messages", n.Messages).Int("memories", n.Memories).
 		Int("presets", n.Presets).Int("pano_docs", n.PanoDocs).Int("settings", n.Settings).
-		Int("events", n.Events).Int("triggers", n.Triggers).Int("workflows", n.Workflows).
+		Int("events", n.Events).Int("triggers", n.Triggers).Int("workflows", n.Workflows).Int("skills", n.Skills).
 		Int("sections", len(a.sections)).Int("unchanged", n.Unchanged).Int("skipped", len(n.Skipped)).
 		Msg("account data imported")
-	// The supervisor's memories may be synced to a repository.
+	// The supervisor's memories, and the skills, may be synced to a repository.
 	c.GitSyncChanged(ctx, req.UserID)
 	return n, nil
 }
@@ -213,6 +219,7 @@ type accountImport struct {
 	existing map[int64]bool
 	unplaced map[int64]string
 	ev       eventImport
+	sk       skillImport
 }
 
 // refuse adds a problem, up to entity.AccountImportMaxProblems.
@@ -273,6 +280,7 @@ func (a *accountImport) plan(state entity.AccountImportState) (entity.AccountImp
 		a.planMemories(file.Memories)
 		a.planPanoDocs(file.PanoDocs)
 		a.planEvents(file)
+		a.planSkills(file)
 		a.planTasks(file.Tasks)
 		a.planSettings(file.Settings)
 	}
@@ -338,7 +346,7 @@ func (a *accountImport) nothing() bool {
 			return false
 		}
 	}
-	return len(r.Workspaces)+len(r.Tasks)+len(r.Memories)+len(r.Presets)+len(r.PanoDocs)+len(r.Settings)+len(r.Events)+len(r.Triggers)+len(r.Workflows) == 0
+	return len(r.Workspaces)+len(r.Tasks)+len(r.Memories)+len(r.Presets)+len(r.PanoDocs)+len(r.Settings)+len(r.Events)+len(r.Triggers)+len(r.Workflows)+len(r.Skills) == 0
 }
 
 // checkCutoff takes the file's export time, refusing the file when it has
@@ -408,6 +416,7 @@ func (a *accountImport) checkIDs(file *entity.AccountExport) bool {
 		bad(fmt.Sprintf("task %q", t.Title), t.ID, t.WorkspaceID, t.ParentID, t.EventID, t.WorkflowID, t.FromEventID)
 	}
 	eventIDsMade(file, bad)
+	skillIDsMade(file, bad)
 	return len(a.problems) == 0
 }
 

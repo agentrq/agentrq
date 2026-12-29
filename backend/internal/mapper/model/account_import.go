@@ -25,6 +25,7 @@ func FromAccountImportStateModelToEntity(m model.AccountImportState) entity.Acco
 		Settings:     entity.AccountSettings{},
 		Tasks:        fromHeldModelsToEntities(m.Tasks),
 		Runs:         m.Runs,
+		Skills:       m.Skills,
 		PanoDocs:     fromHeldModelsToEntities(m.PanoDocs),
 		Triggers:     make(map[int64]bool, len(m.Triggers)),
 	}
@@ -133,6 +134,7 @@ func FromAccountImportPlanEntityToRows(p entity.AccountImportPlan, nextID func()
 			}
 		}),
 	}
+	addImportedSkills(&rows, p)
 	for _, e := range p.Events {
 		rows.Events = append(rows.Events, model.Event{ID: e.ID, CreatedAt: p.Now, UpdatedAt: p.Now, UserID: p.UserID, Name: e.Name, PayloadGuidelines: e.PayloadGuidelines})
 	}

@@ -96,7 +96,7 @@ func (h *handler) exportAccountData() fiber.Handler {
 		zw := gzip.NewWriter(&file)
 		unpacked, _ := zw.Write(mapper.FromAccountExportResponseEntityToHTTPResponse(rs))
 		_ = zw.Close() // into memory, which cannot fail
-		if notes := accountimport.TooLargeToImport(rs, file.Len(), unpacked); len(notes) > 0 {
+		if notes := append(rs.Notes, accountimport.TooLargeToImport(rs, file.Len(), unpacked)...); len(notes) > 0 {
 			c.Set(_exportNotesHeader, string(mapper.FromAccountExportNotesToHeader(notes)))
 		}
 		c.Set(_headerContentType, "application/gzip")

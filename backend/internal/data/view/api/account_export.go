@@ -30,7 +30,12 @@ type (
 		Triggers      []AccountExportTrigger      `json:"triggers"`
 		Workflows     []AccountExportWorkflow     `json:"workflows"`
 		WorkflowSteps []AccountExportWorkflowStep `json:"workflowSteps"`
-		Tasks         []AccountExportTask         `json:"tasks"`
+		// So did the skills. Their files, as text, and the workspaces they are
+		// on in are records of their own: a file could make a list any length.
+		Skills          []AccountExportSkill          `json:"skills"`
+		SkillFiles      []AccountExportSkillFile      `json:"skillFiles"`
+		SkillWorkspaces []AccountExportSkillWorkspace `json:"skillWorkspaces"`
+		Tasks           []AccountExportTask           `json:"tasks"`
 		// Sections are what the server's add-ons keep of the account, by the
 		// add-on's name; {} on a server with none.
 		Sections map[string]AccountExportSection `json:"sections"`
@@ -123,6 +128,25 @@ type (
 		ID         string `json:"id"`
 		WorkflowID string `json:"workflowId"`
 		AccountExportWork
+	}
+
+	AccountExportSkill struct {
+		ID        string    `json:"id"`
+		Name      string    `json:"name"`
+		Disabled  bool      `json:"disabled"`
+		CreatedAt time.Time `json:"createdAt"`
+		UpdatedAt time.Time `json:"updatedAt"`
+	}
+
+	AccountExportSkillFile struct {
+		SkillID string `json:"skillId"`
+		Path    string `json:"path"`
+		Content string `json:"content"`
+	}
+
+	AccountExportSkillWorkspace struct {
+		SkillID     string `json:"skillId"`
+		WorkspaceID string `json:"workspaceId"`
 	}
 
 	AccountExportMemory struct {

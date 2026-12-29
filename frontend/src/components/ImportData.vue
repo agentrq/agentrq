@@ -103,7 +103,7 @@ const ended = computed(() => (plan.value || !last.value?.finishedAt || Date.now(
 const KINDS = [
   ['workspaces', 'workspace'], ['tasks', 'task'], ['messages', 'message'], ['memories', 'memory', 'memories'],
   ['presets', 'preset'], ['panoDocs', 'Pano doc'], ['settings', 'setting'],
-  ['events', 'event'], ['triggers', 'trigger'], ['workflows', 'workflow'],
+  ['events', 'event'], ['triggers', 'trigger'], ['workflows', 'workflow'], ['skills', 'skill'],
 ]
 const plural = (n, one, many = `${one}s`) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`
 const lines = (counts) => [

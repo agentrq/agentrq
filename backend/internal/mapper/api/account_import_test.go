@@ -41,7 +41,9 @@ func TestAccountImportFileReadsAnExport(t *testing.T) {
 		Triggers:      []entity.AccountExportTrigger{{ID: 22, AccountExportWork: work, TargetKind: "project", TargetID: 5}},
 		Workflows:     []entity.AccountExportWorkflow{{ID: 24, Name: "release", Description: "d", StartEventID: 21, Layout: json.RawMessage(`{"event:1":{"x":1,"y":2}}`)}, {ID: 27, Name: "plain"}},
 		WorkflowSteps: []entity.AccountExportWorkflowStep{{ID: 25, WorkflowID: 24, AccountExportWork: work}},
-		Sections:      map[string]entity.AccountExportSection{"teams": {Version: 2, Data: json.RawMessage(`{"teams":[]}`)}},
+		HasSkills:     true, Skills: []entity.AccountExportSkill{{ID: 31, Name: "ship", Disabled: true, CreatedAt: at, UpdatedAt: at}},
+		SkillFiles: []entity.AccountExportSkillFile{{SkillID: 31, Path: "SKILL.md", Content: "# s"}}, SkillWorkspaces: []entity.AccountExportSkillWorkspace{{SkillID: 31, WorkspaceID: 7}},
+		Sections: map[string]entity.AccountExportSection{"teams": {Version: 2, Data: json.RawMessage(`{"teams":[]}`)}},
 	}
 	got := FromAccountImportFileToEntity(bytes.NewReader(FromAccountExportResponseEntityToHTTPResponse(&export)))
 	// The profile is the exporting account's, and never read back.
@@ -60,7 +62,7 @@ func TestAccountImportFileWithNoSettings(t *testing.T) {
 func TestAccountImportFileIsNilForWhatIsNotJSONOfAnExport(t *testing.T) {
 	for _, file := range []string{
 		"", "[]", `{"version":"1"}`, "\x1f\x8b gzip", `{"version":1`, `{"version":1} {}`, `{"version":1,`, `{"version":1,}`, `{1:2}`,
-		`{"settings":[]}`, `{"workspaces":{}}`, `{"workspaces":[1]}`, `{"presets":[1]}`, `{"memories":[1]}`, `{"panoDocs":[1]}`, `{"tasks":[1]}`, `{"events":[1]}`, `{"triggers":[1]}`, `{"workflows":[1]}`, `{"workflowSteps":[1]}`, `{"tasks":[{"id":1}]}`,
+		`{"settings":[]}`, `{"workspaces":{}}`, `{"workspaces":[1]}`, `{"presets":[1]}`, `{"memories":[1]}`, `{"panoDocs":[1]}`, `{"tasks":[1]}`, `{"events":[1]}`, `{"triggers":[1]}`, `{"workflows":[1]}`, `{"workflowSteps":[1]}`, `{"skills":[1]}`, `{"skillFiles":[1]}`, `{"skillWorkspaces":[1]}`, `{"tasks":[{"id":1}]}`,
 		`{"tasks":[{"messages":[1]}]}`, `{"tasks":[{"messages":[`, `{"sections":[]}`, `{"sections":{"teams":1}}`, `{"later":}`, `{"tasks"`,
 	} {
 		if got := FromAccountImportFileToEntity(strings.NewReader(file)); got != nil {

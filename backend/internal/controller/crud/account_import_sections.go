@@ -78,6 +78,9 @@ func (a *accountImport) checkSections(tx base.Tx) error {
 	if a.file.HasEvents {
 		a.sectionCutoffs[eventsCutoff] = a.exportedAt
 	}
+	if a.file.HasSkills {
+		a.sectionCutoffs[skillsCutoff] = a.exportedAt
+	}
 	for _, s := range a.c.addOns.AccountData {
 		known[s.Name] = true
 		in, there := a.file.Sections[s.Name]

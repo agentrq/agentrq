@@ -59,7 +59,7 @@ func TestExportAccountData_IsOfOneAccountWithThePersonsSettings(t *testing.T) {
 	const person, other = int64(5), int64(9)
 	for name, db := range exportDatabases(t) {
 		t.Run(name, func(t *testing.T) {
-			if err := db.AutoMigrate(&model.AccountSetting{}, &model.Preset{}, &model.Workspace{}, &model.WorkspaceGitSync{}, &model.Memory{}, &model.PanoDoc{}, &model.Event{}, &model.EventTrigger{}, &model.Workflow{}, &model.WorkflowStep{}, &model.Task{}, &model.Message{}); err != nil {
+			if err := db.AutoMigrate(&model.AccountSetting{}, &model.Preset{}, &model.Workspace{}, &model.WorkspaceGitSync{}, &model.Memory{}, &model.PanoDoc{}, &model.Event{}, &model.EventTrigger{}, &model.Workflow{}, &model.WorkflowStep{}, &model.Skill{}, &model.SkillFile{}, &model.WorkspaceSkill{}, &model.Task{}, &model.Message{}); err != nil {
 				t.Fatal(err)
 			}
 			row := displayRow(`{"timeFormat":"24h"}`)

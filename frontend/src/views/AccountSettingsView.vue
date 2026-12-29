@@ -77,7 +77,7 @@
               <section class="pt-6 border-t border-gray-100 dark:border-zinc-800/50 space-y-3">
                 <h2 class="text-[10px] font-bold text-gray-400 dark:text-zinc-500 uppercase tracking-widest">Your Data</h2>
                 <p class="text-xs text-gray-500 dark:text-zinc-400 max-w-prose">
-                  A gzipped JSON file of your account's settings, presets, workspaces (archived ones too), memories, Pano docs, events with their triggers and workflows, and every task with its conversation.
+                  A gzipped JSON file of your account's settings, presets, workspaces (archived ones too), memories, Pano docs, skills, events with their triggers and workflows, and every task with its conversation.
                 </p>
                 <p v-if="user?.organizationName" data-test="export-organization" class="text-xs text-gray-900 dark:text-zinc-100 max-w-prose break-words">
                   It is of <span class="font-bold">{{ user.organizationName }}</span>, the organization you are working in.
