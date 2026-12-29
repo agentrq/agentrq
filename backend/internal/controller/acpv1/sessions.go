@@ -554,6 +554,9 @@ func (e *engineV1) sessionFor(ctx context.Context, taskID int64) (s *session, fr
 		// A new session would cost the task its context. The task is shown this
 		// error, and the database's may name its host and user.
 		zlog.Warn().Err(err).Int64("task_id", taskID).Msg("acp v1: could not read the task's session")
+		if e.isOver() {
+			return nil, false, errPeerClosed // the turn is cut off, and to be carried on
+		}
 		return nil, false, errSessionUnread
 	}
 	if !ok {
@@ -568,6 +571,7 @@ func (e *engineV1) sessionFor(ctx context.Context, taskID int64) (s *session, fr
 		e.counted(e.deps.OnRestore)
 		return s, false, nil
 	}
+	e.sawEnd(lost) // no session lost, but the connection
 	s, err = e.openFor(ctx, taskID, lost)
 	return s, true, err
 }

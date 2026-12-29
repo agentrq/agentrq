@@ -575,8 +575,21 @@ func (e *engineV1) runTurn(d delivery) {
 		return
 	}
 	var s *session
-	started := d.cut == nil // a carry-on not started has no footer: another link may be running it
-	ended := false          // the turn was prompted, and awaitTurn saw to its end
+	started := d.cut == nil && d.asks == nil // a carry-on not started has no footer: another link may be running it
+	ended := false                           // the turn was prompted, and awaitTurn saw to its end
+	if d.asks != nil {
+		defer func() {
+			if e.isEnding() {
+				return // to be carried on, teardown tells of it
+			}
+			e.mu.Lock()
+			delete(e.asking, d.taskID)
+			e.mu.Unlock()
+			if !ended {
+				e.ws.EndAgentTurn(e.ctx, *d.asks) // not asked: left marked, it would be carried on
+			}
+		}()
+	}
 	defer func() {
 		if started && !ended {
 			e.markTurnEnd(d.taskID, s)
@@ -609,6 +622,12 @@ func (e *engineV1) runTurn(d delivery) {
 	if skipped = e.q.cancelledSince(d.taskID, d.seq); skipped {
 		return // stopped before it started
 	}
+	if d.asks != nil {
+		e.letPersonGoFirst(d)
+		if started = !e.isEnding() && e.stillAsks(d); !started {
+			return
+		}
+	}
 	if d.command != "" && e.isCommand(d.taskID, d.command) {
 		d.content = d.command
 	}
@@ -623,6 +642,7 @@ func (e *engineV1) runTurn(d delivery) {
 		defer e.endCarryOn()
 	}
 	s, fresh, err := e.sessionFor(e.ctx, d.taskID)
+	e.sawEnd(err)
 	if err != nil {
 		if e.isEnding() {
 			return // the person has the note from when the turn was cut
@@ -640,6 +660,11 @@ func (e *engineV1) runTurn(d delivery) {
 		e.setIdle(s)
 		return
 	}
+	if d.asks != nil && !e.stillAsks(d) {
+		started = false
+		e.setIdle(s)
+		return
+	}
 	if named, ok := modeCommandOf(d.content); ok && e.modeCommand(d.taskID, s, named) {
 		e.setIdle(s)
 		return
@@ -653,7 +678,12 @@ func (e *engineV1) runTurn(d delivery) {
 		zlog.Warn().Err(err).Int64("task_id", d.taskID).Msg("acp v1: could not mark the task ongoing; prompting anyway")
 	}
 	e.ws.TurnStarted(e.linkID, s.toolsID, d.taskID)
-	if d.cut == nil {
+	switch {
+	case d.asks != nil:
+		e.mu.Lock()
+		s.turn = d.asks
+		e.mu.Unlock()
+	case d.cut == nil:
 		e.markTurn(s, agentlink.CutTurn{TaskID: d.taskID, StartedAt: d.at})
 		// A marked turn is carried on, its messages with it, should it be cut.
 		switch {
@@ -664,7 +694,7 @@ func (e *engineV1) runTurn(d delivery) {
 		default:
 			e.ws.AgentReadsMessages(d.taskID, d.messages)
 		}
-	} else {
+	default:
 		d.content = e.carryOnContent(d.taskID, fresh)
 		e.mu.Lock()
 		s.turn = e.carrying
@@ -705,6 +735,15 @@ func (e *engineV1) runTurn(d delivery) {
 	})
 }
 
+// sawEnd takes the connection for ending when err says so, which a call can
+// learn before the engine hears: its turn is cut off, to be carried on, and
+// has no error of the agent's.
+func (e *engineV1) sawEnd(err error) {
+	if errors.Is(err, errPeerClosed) {
+		e.ending(e.c.Err())
+	}
+}
+
 // awaitOpenAccount holds a turn, in its slot, or an allow, while the account is
 // closed, until ctx ends: a message queued before, or a cut turn's carry-on,
 // starts once it is open.
@@ -732,7 +771,8 @@ func (e *engineV1) awaitTurn(s *session, d delivery, answer func(ctx context.Con
 	s.stopTurn, s.seq, s.messages = stopTurn, d.seq, d.messages
 	e.mu.Unlock()
 	err := answer(turnCtx, &resp, sent)
-	sent()                 // for one that failed before
+	sent() // for one that failed before
+	e.sawEnd(err)
 	answered := err == nil // before a Stop's silence or error reads as an end
 	e.mu.Lock()
 	s.stopTurn = nil
@@ -754,7 +794,7 @@ func (e *engineV1) awaitTurn(s *session, d delivery, answer func(ctx context.Con
 	streamed := e.endDraft(s)
 	if e.startWriting(s) {
 		defer e.writing.Done()
-		ours, block := e.endTurn(s, d.taskID, resp.StopReason, err)
+		ours, last := e.endTurn(s, d.taskID, resp.StopReason, err)
 		if !ours {
 			e.ws.LeaveTurn(e.linkID, d.taskID)
 			return
@@ -768,8 +808,8 @@ func (e *engineV1) awaitTurn(s *session, d delivery, answer func(ctx context.Con
 		e.postTurnEnd(d.taskID, s)
 		// Last: a task that reads blocked with its footer still to come lets the
 		// composer send a message, and the footer then a second one.
-		if block != nil {
-			block()
+		if last != nil {
+			last()
 		}
 	} else if e.leaves(d.taskID) {
 		return // counted where it ends
@@ -970,17 +1010,22 @@ func (e *engineV1) setIdle(s *session) {
 
 // endTurn posts what the turn produced, in the order the human reads it:
 // reasoning, the answer, then why the turn ended early. It reports false, and
-// posts nothing, for a turn another connection took over or carried on.
-func (e *engineV1) endTurn(s *session, taskID int64, stopReason string, err error) (ours bool, block func()) {
+// posts nothing, for a turn another connection took over or carried on. last is
+// what is left to do once the footer is posted, nil for nothing.
+func (e *engineV1) endTurn(s *session, taskID int64, stopReason string, err error) (ours bool, last func()) {
 	e.mu.Lock()
-	turn, taken, since, stopSent := s.turn, s.taken, s.since, s.stopSent
+	turn, taken, since, stopSent, seq := s.turn, s.taken, s.since, s.stopSent, s.seq
 	s.busy, s.turn, s.taken, s.posting, s.promptID, s.stopSent = false, nil, false, false, nil, false
 	e.mu.Unlock()
 	if since.IsZero() && turn != nil {
 		since = turn.Since() // carried on or taken over
 	}
+	ours, marked := true, false
+	if turn != nil {
+		ours, marked = e.ws.EndAgentTurn(e.ctx, *turn)
+	}
 	switch {
-	case turn != nil && !e.ws.EndAgentTurn(e.ctx, *turn):
+	case !ours:
 		s.proj.takeReply()
 		s.proj.takeThought()
 		return false, nil
@@ -1013,12 +1058,67 @@ func (e *engineV1) endTurn(s *session, taskID int64, stopReason string, err erro
 		// The agent ended it itself: over the person's no, nobody works on the
 		// task until they say what to do instead.
 		if denial := e.ws.DeniedCommand(e.ctx, taskID, since); denial.Command != "" {
-			block = e.waitAfterDeny(taskID, denial, since)
+			last = e.waitAfterDeny(taskID, denial, since)
 		}
 	case stopNote(stopReason) != "":
 		e.note(taskID, stopNote(stopReason))
+	case stopReason == "end_turn" && taken && marked && !turn.Asked:
+		last = func() { e.askAfterOutage(taskID, seq) }
 	}
-	return true, block
+	return true, last
+}
+
+// askAfterOutage asks the agent, once, about a task its turn seq left
+// unfinished. The turn was taken over, so it ran while AgentRQ was away: what
+// the agent sent its tools then, that the task is completed say, was refused,
+// and nobody would look at the task again before the hourly status check.
+func (e *engineV1) askAfterOutage(taskID int64, seq uint64) {
+	turn, question, ok := e.ws.AskAfterOutage(e.ctx, taskID)
+	if !ok {
+		return
+	}
+	if len(e.q.behind(taskID)) > 0 {
+		e.ws.EndAgentTurn(e.ctx, turn) // the agent goes on with that
+		return
+	}
+	e.mu.Lock()
+	if e.asking == nil {
+		e.asking = map[int64]agentlink.CutTurn{}
+	}
+	e.asking[taskID] = turn
+	e.mu.Unlock()
+	asked := e.q.queue(delivery{taskID: taskID, content: question, at: turn.StartedAt, check: true, asks: &turn})
+	if e.q.cancelledSince(taskID, seq) {
+		e.q.cancelTurn(taskID, asked) // a Stop pressed since the turn ended is of this one too
+	}
+}
+
+// letPersonGoFirst holds the question d a moment, in its slot: the footer just
+// posted has the composer send what the person queued during the turn, and
+// that goes to the agent instead.
+func (e *engineV1) letPersonGoFirst(d delivery) {
+	const looks = 20
+	for range looks {
+		if len(e.q.behind(d.taskID)) > 0 || e.q.cancelledSince(d.taskID, d.seq) {
+			return
+		}
+		select {
+		case <-e.ctx.Done():
+			return
+		case <-time.After(e.lim.askAfter / looks):
+		}
+	}
+}
+
+// stillAsks reports whether the question d is still to be put: the task may
+// have moved on since it was queued. Its mark is gone after a Stop handled by
+// another server, or a message's turn that came first.
+func (e *engineV1) stillAsks(d delivery) bool {
+	if e.q.cancelledSince(d.taskID, d.seq) || len(e.q.behind(d.taskID)) > 0 || !e.ws.LeftUnfinished(e.ctx, d.taskID) {
+		return false
+	}
+	h := e.ws.HolderOfTurn(e.ctx, *d.asks)
+	return h == agentlink.TurnMine || h == agentlink.TurnUnread
 }
 
 // waitAfterDeny posts the note of a turn the agent ended over a no, and

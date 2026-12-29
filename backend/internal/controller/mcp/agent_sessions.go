@@ -34,6 +34,7 @@ type AgentSessionStore interface {
 	MarkedTurns(ctx context.Context) ([]agentlink.MarkedTurn, error)
 	TakeOver(ctx context.Context, t agentlink.CutTurn) (bool, error)
 	EndTurn(ctx context.Context, t agentlink.CutTurn) (bool, error)
+	StartQuestion(ctx context.Context, taskID int64, at time.Time) (bool, error)
 	TurnCalls(ctx context.Context, t agentlink.CutTurn) (map[string][]agentlink.TakenCall, error)
 	Choice(ctx context.Context, taskID int64, agent string) (agentlink.Choice, bool)
 	// AgentID is the id a task names an agent by: its name's.

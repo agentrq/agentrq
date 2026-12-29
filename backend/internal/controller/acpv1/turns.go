@@ -29,6 +29,7 @@ type delivery struct {
 	command     string             // content as typed, for when it opens with a command of the agent's; "" for no such message
 	taken       *takenTurn         // the running turn this one is, taken over; nil for any other
 	cut         *agentlink.CutTurn // the cut turn this one carries on; nil for a message
+	asks        *agentlink.CutTurn // the question after an outage this one is, as marked; nil for any other
 	told        int64              // the note whose denial its prompt tells the agent of; 0 for none
 	offer       bool               // a task not yet started (agentlink.WithTaskOffer)
 	check       bool               // the server's status check (agentlink.WithStatusCheck)

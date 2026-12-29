@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -77,9 +78,9 @@ type update struct {
 // taken when it is created, so that a test shrinking one never races an
 // older connection.
 type engineLimits struct {
-	initialize, idleSession, call, permission, cancelSettle, draft, activity, carryOnLook, turnOffer, closedLook, readWait, readMost, carryOnUnread time.Duration
-	sessions, reply, thought, tool, early                                                                                                           int
-	carryOns                                                                                                                                        []time.Duration
+	initialize, idleSession, call, permission, cancelSettle, draft, activity, carryOnLook, turnOffer, closedLook, readWait, readMost, carryOnUnread, askAfter time.Duration
+	sessions, reply, thought, tool, early                                                                                                                     int
+	carryOns                                                                                                                                                  []time.Duration
 }
 
 func currentLimits() engineLimits {
@@ -87,7 +88,7 @@ func currentLimits() engineLimits {
 		cancelSettle: cancelSettleWait, draft: draftEvery, activity: toolActivityEvery, turnOffer: turnOfferWait,
 		sessions: maxSessions, reply: maxReplyBytes, thought: maxThoughtBytes, tool: maxToolCallsKept, early: maxEarlyUpdates,
 		carryOns: carryOnWaits, carryOnLook: carryOnLook,
-		closedLook: closedLook, readWait: readWait, readMost: readMost, carryOnUnread: carryOnUnread}
+		closedLook: closedLook, readWait: readWait, readMost: readMost, carryOnUnread: carryOnUnread, askAfter: askAfter}
 }
 
 // engineV1 is the ACP client for one bridge connection: the agent behind it,
@@ -130,11 +131,12 @@ type engineV1 struct {
 	permissions     map[string]*pendingPermission      // by request id
 	urlQuestions    map[string]context.CancelCauseFunc // url questions still open, by elicitation id
 	stderr          []string
-	looked          bool               // the first look for cut turns has begun
-	carrying        *agentlink.CutTurn // the cut turn being carried on, as counted; nil for none
-	cause           error              // why the connection is ending, once it is
-	offerDecided    bool               // what the bridge is told of a running turn is settled
-	offerTaken      string             // the turn taken over, "" for none
+	asking          map[int64]agentlink.CutTurn // the questions after an outage not yet through, by task
+	looked          bool                        // the first look for cut turns has begun
+	carrying        *agentlink.CutTurn          // the cut turn being carried on, as counted; nil for none
+	cause           error                       // why the connection is ending, once it is
+	offerDecided    bool                        // what the bridge is told of a running turn is settled
+	offerTaken      string                      // the turn taken over, "" for none
 	endOnce         sync.Once
 	leaving         *session       // the session whose turn goes on elsewhere as the connection ends
 	writing         sync.WaitGroup // turns posting their end, and requests being answered; added to under mu, before cause is set
@@ -456,7 +458,11 @@ func (e *engineV1) teardown() {
 		if errors.Is(cause, errGraceExpired) || errors.Is(cause, errAccessEnded) || errors.Is(cause, errGatewayGone) {
 			// A killed gateway started again is another connection, which found
 			// this one still holding the cut turns when it looked.
-			e.c.tellLost(e.turnsOf(cut))
+			// A question that still waited has no busy session to tell of it.
+			e.mu.Lock()
+			asking := slices.Collect(maps.Values(e.asking))
+			e.mu.Unlock()
+			e.c.tellLost(append(e.turnsOf(cut), asking...))
 		}
 		// After the detach, so no new task is offered to the link meanwhile.
 		switch {

@@ -100,6 +100,9 @@ type recorder struct {
 	choiceReads int
 	modes       []agentlink.ModeReport
 
+	unfinished   bool                // a task whose turn ends is left ongoing, with nothing waiting
+	outageAsks   int                 // questions AskAfterOutage gave out
+	onAsk        func()              // called once, as the next of them is marked
 	unmarked     bool                // MarkAgentTurn cannot mark a turn started
 	past         agentlink.TakenTurn // what TakeOverTurn says the task shows already
 	takeovers    int
@@ -462,7 +465,32 @@ func (r *recorder) marked(taskID int64) int {
 	return slices.IndexFunc(r.cut, func(c agentlink.CutTurn) bool { return c.TaskID == taskID })
 }
 
-func (r *recorder) EndAgentTurn(_ context.Context, t agentlink.CutTurn) bool {
+func (r *recorder) LeftUnfinished(context.Context, int64) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.unfinished
+}
+
+// AskAfterOutage marks the question as the database does: only while no turn is.
+func (r *recorder) AskAfterOutage(_ context.Context, taskID int64) (agentlink.CutTurn, string, bool) {
+	r.mu.Lock()
+	if !r.unfinished || r.marked(taskID) >= 0 {
+		r.mu.Unlock()
+		return agentlink.CutTurn{}, "", false
+	}
+	t := agentlink.CutTurn{TaskID: taskID, StartedAt: time.Now().UTC().Truncate(time.Microsecond), Asked: true}
+	r.cut = append(r.cut, t)
+	r.outageAsks++
+	hook := r.onAsk
+	r.onAsk = nil
+	r.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	return t, "is it done?", true
+}
+
+func (r *recorder) EndAgentTurn(_ context.Context, t agentlink.CutTurn) (ours, marked bool) {
 	r.mu.Lock()
 	hook := r.onEndTurn
 	r.onEndTurn = nil
@@ -474,13 +502,13 @@ func (r *recorder) EndAgentTurn(_ context.Context, t agentlink.CutTurn) bool {
 	defer r.mu.Unlock()
 	i := r.marked(t.TaskID)
 	if i >= 0 && !t.Held(r.cut[i]) {
-		return false
+		return false, false
 	}
 	r.turnMarks = append(r.turnMarks, fmt.Sprintf("%d|false", t.TaskID))
 	if i >= 0 {
 		r.cut = slices.Delete(r.cut, i, i+1)
 	}
-	return true
+	return true, i >= 0
 }
 
 func (r *recorder) HolderOfTurn(_ context.Context, t agentlink.CutTurn) agentlink.TurnHolder {

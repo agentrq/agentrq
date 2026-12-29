@@ -33,6 +33,7 @@ type CutTurn struct {
 	CarryOns    int
 	CarriedOnAt time.Time
 	PromptedAt  time.Time // when its message was sent to the agent, having waited behind another turn; zero when not known
+	Asked       bool      // it is the server's question after an outage, whose end asks no other
 }
 
 // MarkedTurn is a turn marked in a workspace, and the agent it is marked for.

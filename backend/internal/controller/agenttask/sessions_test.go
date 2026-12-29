@@ -207,6 +207,13 @@ func TestAgentSessionStoreRunningTurn(t *testing.T) {
 	if ok, err := s.TakeOver(ctx, want); err != nil || !ok {
 		t.Fatalf("TakeOver = %v, %v", ok, err)
 	}
+	repo.EXPECT().StartTaskAgentQuestion(ctx, int64(101), memParent, memUser, at).Return(true, nil)
+	if ok, err := s.StartQuestion(ctx, 101, at.In(time.FixedZone("west", -8*3600))); err != nil || !ok {
+		t.Fatalf("StartQuestion = %v, %v", ok, err)
+	}
+	if got := MarkedTurn(model.TaskAgentSession{ID: 101, TurnStartedAt: &at, Asked: true}); !got.Asked {
+		t.Fatalf("MarkedTurn = %+v, want the question", got)
+	}
 	repo.EXPECT().EndTaskAgentTurn(ctx, int64(101), memParent, memUser, at, 1).Return(true, nil)
 	if ok, err := s.EndTurn(ctx, want); err != nil || !ok {
 		t.Fatalf("EndTurn = %v, %v", ok, err)

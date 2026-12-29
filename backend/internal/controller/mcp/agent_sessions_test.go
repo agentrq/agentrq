@@ -126,6 +126,14 @@ func (f *fakeSessions) EndTurn(_ context.Context, t agentlink.CutTurn) (bool, er
 	return true, nil
 }
 
+func (f *fakeSessions) StartQuestion(_ context.Context, taskID int64, at time.Time) (bool, error) {
+	if f.claimErr != nil || f.running != nil {
+		return false, f.claimErr
+	}
+	f.running = &agentlink.CutTurn{TaskID: taskID, StartedAt: at, Asked: true}
+	return true, nil
+}
+
 func (f *fakeSessions) TurnCalls(context.Context, agentlink.CutTurn) (map[string][]agentlink.TakenCall, error) {
 	return f.calls, f.callsErr
 }
