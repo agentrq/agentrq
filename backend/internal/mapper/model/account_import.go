@@ -21,6 +21,7 @@ import (
 func FromAccountImportStateModelToEntity(m model.AccountImportState) entity.AccountImportState {
 	out := entity.AccountImportState{
 		SupervisorID: m.Supervisor.ID,
+		PersonLeft:   m.PersonLeft,
 		Settings:     entity.AccountSettings{},
 		Tasks:        fromHeldModelsToEntities(m.Tasks),
 		Runs:         m.Runs,

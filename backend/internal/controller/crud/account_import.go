@@ -252,6 +252,9 @@ func (a *accountImport) plan(state entity.AccountImportState) (entity.AccountImp
 	a.rows = entity.AccountImportPlan{UserID: a.uid, PersonID: a.person, Now: a.now, Settings: entity.AccountSettings{}, Last: a.last}
 	file := a.file
 	switch {
+	case state.PersonLeft:
+		// They approved it, and left before it began.
+		a.refuse("you no longer work on this account")
 	case file == nil || file.Version == 0:
 		a.refuse("it is not an AgentRQ data export")
 	case file.Version != entity.AccountExportVersion:
@@ -304,9 +307,6 @@ func (a *accountImport) imported() entity.AccountImported {
 	}
 	if a.schedules > 0 {
 		n.Schedules = append(slices.Clone(n.Schedules), fmt.Sprintf("and %d more", a.schedules))
-	}
-	if a.ev.active > 0 {
-		n.ActiveTriggers = append(slices.Clone(n.ActiveTriggers), fmt.Sprintf("and %d more", a.ev.active))
 	}
 	return n
 }

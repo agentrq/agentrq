@@ -29,6 +29,7 @@ func TestAccountImportPlannerWorksOnEntities(t *testing.T) {
 		Events:     []model.Event{{ID: 7, Name: "deployed", PayloadGuidelines: "g"}},
 		Workflows:  []model.Workflow{{ID: 8, Name: "release", StartEventID: 7}},
 		Triggers:   []int64{9},
+		PersonLeft: true,
 		Last:       &model.AccountImport{ExportedAt: at, JobID: 9, Sections: `{"teams":"2026-12-07T10:00:00Z"}`, Result: `{"tasks":4}`},
 	}
 	want := entity.AccountImportState{
@@ -43,6 +44,7 @@ func TestAccountImportPlannerWorksOnEntities(t *testing.T) {
 		Events:       []entity.AccountExportEvent{{ID: 7, Name: "deployed", PayloadGuidelines: "g"}},
 		Workflows:    []entity.AccountExportWorkflow{{ID: 8, Name: "release", StartEventID: 7}},
 		Triggers:     map[int64]bool{9: true},
+		PersonLeft:   true,
 		Last:         &entity.AccountImportLast{ExportedAt: at, JobID: 9, Sections: map[string]time.Time{"teams": at}, Imported: entity.AccountImported{Tasks: 4}},
 	}
 	failing := error(errors.New("refused"))

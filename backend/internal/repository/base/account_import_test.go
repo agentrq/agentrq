@@ -29,7 +29,7 @@ import (
 // SQLite, and on Postgres too when AGENTRQ_TEST_POSTGRES_DSN names a
 // throwaway database: their tables are dropped and recreated.
 
-var accountImportTables = []any{&model.Event{}, &model.EventTrigger{}, &model.Workflow{}, &model.WorkflowStep{}, &model.Workspace{}, &model.Task{}, &model.Message{}, &model.Memory{}, &model.Preset{}, &model.PanoDoc{}, &model.AccountSetting{}, &model.TaskStateTransition{}, &model.AccountImport{}, &model.AccountImportJob{}, &model.ToolCall{}, &model.TaskPlan{}, &model.PanoDocTask{}, &model.SlackTaskThread{}, &model.TaskAgentSession{}}
+var accountImportTables = []any{&model.Event{}, &model.EventTrigger{}, &model.Workflow{}, &model.WorkflowStep{}, &model.AccountLeaver{}, &model.AccountDeletion{}, &model.Workspace{}, &model.Task{}, &model.Message{}, &model.Memory{}, &model.Preset{}, &model.PanoDoc{}, &model.AccountSetting{}, &model.TaskStateTransition{}, &model.AccountImport{}, &model.AccountImportJob{}, &model.ToolCall{}, &model.TaskPlan{}, &model.PanoDocTask{}, &model.SlackTaskThread{}, &model.TaskAgentSession{}}
 
 type accountImportDB struct {
 	name string
@@ -796,6 +796,7 @@ func TestImportAccount_AnyFailedStatementWritesNothing(t *testing.T) {
 				rows.Workspaces = append(rows.Workspaces, model.Workspace{ID: 1001, UserID: aiUser, ForkOfID: 1000, Name: "fork"}, model.Workspace{ID: 1002, UserID: aiUser, Name: "keeps"})
 				return rows, nil
 			}), model.AccountImport{UserID: aiUser, ExportedAt: at, ImportedAt: at})
+			run.PersonID = aiOther // whom it asks first whether they left
 			left := func() (left int64) {
 				fails = 0
 				for _, m := range []any{&model.Workspace{}, &model.Task{}, &model.Message{}, &model.Memory{}, &model.Preset{}, &model.PanoDoc{}, &model.Event{}, &model.Workflow{}, &model.EventTrigger{}, &model.WorkflowStep{}} {

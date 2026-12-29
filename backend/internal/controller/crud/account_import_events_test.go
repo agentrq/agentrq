@@ -198,12 +198,15 @@ func TestImportAccountData_AnEventOrWorkflowOfATakenName(t *testing.T) {
 		t.Fatalf("imported %+v, %v", n, err)
 	}
 	skipped(t, n, `event "deployed" is here already and stays as it is`, `workflow "release" is left out: you have one by that name`, `workflow "empty" is left out`,
-		`task "Part" no longer publishes event "tested"`)
+		`task "Part" no longer leads on to workflow "empty": it is not in your account, or has no start event here`)
 	if got := rowsOf[model.Event](t, e); got[0].PayloadGuidelines != "mine" {
 		t.Errorf("the account's event became %+v", got[0])
 	}
 	if fix := taskNamed(t, e, "Fix"); fix.WorkflowID != 503 || fix.EventID != 501 {
 		t.Errorf("Fix publishes %+v, want the account's workflow and its start", fix)
+	}
+	if part := taskNamed(t, e, "Part"); part.WorkflowID != 0 || part.EventID != rowsOf[model.Event](t, e)[2].ID || part.CompletionTriggerType != entity.CompletionTriggerEvent {
+		t.Errorf("Part publishes %+v, want its event still", part)
 	}
 	if len(rowsOf[model.WorkflowStep](t, e)) != 0 {
 		t.Error("steps came into the account's own workflow")
@@ -328,25 +331,104 @@ func TestImportAccountData_ATriggerIntoAWorkspaceThatHasNoPlace(t *testing.T) {
 	skipped(t, n, `its workspace, "Site", is archived`, `trigger "Y" is left out: workspace "Lost" is from before`)
 }
 
-// The names shown before the approval end at the cap, as every list does; a
-// trigger into a workspace that is refused adds nothing to its problem.
+// Whoever approves an import reads the name of every trigger it switches on;
+// one past the most is left out.
 func TestCheckAccountImport_ManyTriggers(t *testing.T) {
 	e := newCutoffEnv(t)
 	f := eventsFile()
-	for i := range entity.AccountImportMaxProblems + 1 {
+	for i := range entity.AccountImportMaxTriggers {
 		f.Triggers = append(f.Triggers, entity.AccountExportTrigger{ID: mfID(mon09, 200+int64(i)), AccountExportWork: evWork(evDeployed, 0, monSite, fmt.Sprint(i))})
 	}
 	n, err := e.check(context.Background(), impUser, f)
-	if err != nil || n.Triggers != entity.AccountImportMaxProblems+2 || len(n.ActiveTriggers) != entity.AccountImportMaxProblems+1 || n.ActiveTriggers[entity.AccountImportMaxProblems] != "and 2 more" {
-		t.Errorf("checked %+v, %v", n, err)
+	if err != nil || n.Triggers != entity.AccountImportMaxTriggers || len(n.ActiveTriggers) != n.Triggers {
+		t.Errorf("checked %d triggers, %d named, %v", n.Triggers, len(n.ActiveTriggers), err)
 	}
+	skipped(t, n, `trigger "999" is left out: an import brings in up to 1000 triggers`)
 	if len(rowsOf[model.EventTrigger](t, e))+len(rowsOf[model.Event](t, e)) != 0 {
 		t.Error("the check left rows")
 	}
+	// A trigger into a workspace that is refused adds nothing to its problem.
 	f = eventsFile()
 	f.Workspaces[1].Name = " "
 	_, err = e.check(context.Background(), impUser, f)
 	if p := refusal(t, err); len(p) != 1 || p[0] != "a workspace has no name" {
+		t.Errorf("refused for %q", p)
+	}
+}
+
+// Two events of the file may be one here, by their name: steps in a line
+// between them go round.
+func TestImportAccountData_AWorkflowThatLoopsOnlyHere(t *testing.T) {
+	e := newCutoffEnv(t)
+	f := eventsFile()
+	f.Events[1].Name = "deployed"
+	f.Triggers = nil
+	n, err := e.bring(context.Background(), impUser, 1, f)
+	if err != nil || n.Events != 1 || n.Workflows != 0 || len(rowsOf[model.WorkflowStep](t, e)) != 0 {
+		t.Fatalf("imported %+v, %v", n, err)
+	}
+	skipped(t, n, `event "deployed" is here already`, `workflow "release" is left out: its steps go round in a circle`)
+}
+
+// A task of a workflow's last step names the workflow alone, and one whose
+// workflow or event is gone keeps the other.
+func TestImportAccountData_ATaskKeepsWhatIsHereOfItsLinks(t *testing.T) {
+	const none, onEvent, onFlow = entity.CompletionTriggerNone, entity.CompletionTriggerEvent, entity.CompletionTriggerWorkflow
+	bad := mfID(mon09, 150)
+	for name, c := range map[string]struct {
+		status                        string
+		event, flow                   int64
+		kind                          int16
+		wantEvent, wantFlow, wantKind any
+		skipped                       []string
+	}{
+		"a last step's":           {"completed", 0, evRelease, none, false, true, none, nil},
+		"a deleted workflow's":    {"cron", evDeployed, monFix, onEvent, true, false, onEvent, nil},
+		"to start a deleted one":  {"blocked", evDeployed, monFix, onFlow, true, false, onEvent, nil},
+		"a workflow left out":     {"blocked", evDeployed, bad, onEvent, true, false, onEvent, []string{`no longer leads on to workflow "Bad"`}},
+		"an event left out":       {"blocked", bad, evRelease, onEvent, false, true, none, []string{`no longer publishes event "Bad"`}},
+		"an event left out, over": {"rejected", bad, bad, onEvent, false, false, none, nil},
+		"a trigger of no kind":    {"blocked", evDeployed, 0, 9, true, false, none, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newCutoffEnv(t)
+			f := eventsFile()
+			f.Events = append(f.Events, entity.AccountExportEvent{ID: bad, Name: "Bad"})
+			f.Workflows = append(f.Workflows, entity.AccountExportWorkflow{ID: bad, Name: "Bad"})
+			f.Tasks[0].Status, f.Tasks[0].EventID, f.Tasks[0].WorkflowID, f.Tasks[0].CompletionTriggerType = c.status, c.event, c.flow, c.kind
+			if c.status == "cron" {
+				f.Tasks[0].CronSchedule = "0 9 * * *"
+			}
+			n, err := e.bring(context.Background(), impUser, 1, f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			skipped(t, n, append([]string{`event "Bad" is left out`, `workflow "Bad" is left out`}, c.skipped...)...)
+			if fix := taskNamed(t, e, "Fix"); (fix.EventID != 0) != c.wantEvent || (fix.WorkflowID != 0) != c.wantFlow || fix.CompletionTriggerType != c.wantKind {
+				t.Errorf("Fix names event %d, workflow %d, kind %d", fix.EventID, fix.WorkflowID, fix.CompletionTriggerType)
+			}
+		})
+	}
+}
+
+// Whoever left the account after approving an import brings nothing into it,
+// nor does it say so of one that was done before they left.
+func TestImportAccountData_OfAPersonWhoLeft(t *testing.T) {
+	e := newCutoffEnv(t)
+	ctx := context.Background()
+	req := entity.AccountImportRequest{UserID: impUser, PersonID: 77, JobID: 1, File: eventsFile()}
+	if _, err := e.c.ImportAccountData(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.db.Create(&model.AccountLeaver{UserID: impUser, MemberUserID: 77, LeftAt: mon12}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if n, err := e.c.ImportAccountData(ctx, req); err != nil || n.Triggers != 1 {
+		t.Errorf("the retry answered %+v, %v", n, err)
+	}
+	req.JobID, req.File = 2, tuesdayFile()
+	_, err := e.c.ImportAccountData(ctx, req)
+	if p := refusal(t, err); len(p) != 1 || p[0] != "you no longer work on this account" {
 		t.Errorf("refused for %q", p)
 	}
 }
@@ -373,6 +455,10 @@ func TestLoops(t *testing.T) {
 	for i := range long {
 		long[i] = [2]int64{int64(i + 1), int64(i + 2)}
 	}
+	e := eventImport{events: map[int64]int64{}}
+	for i := range int64(len(long) + 1) {
+		e.events[i+1] = i + 1
+	}
 	for name, c := range map[string]struct {
 		steps []entity.AccountExportWorkflowStep
 		want  bool
@@ -382,7 +468,7 @@ func TestLoops(t *testing.T) {
 		"behind a start": {steps([2]int64{1, 2}, [2]int64{2, 3}, [2]int64{3, 2}), true}, "a long line": {steps(long...), false},
 		"a long circle": {steps(append(long, [2]int64{100_001, 1})...), true},
 	} {
-		if got := loops(c.steps); got != c.want {
+		if got := e.loops(c.steps); got != c.want {
 			t.Errorf("%s: loops = %v", name, got)
 		}
 	}
@@ -423,6 +509,18 @@ func TestImportAccountData_AWorkspacesSettings(t *testing.T) {
 	} {
 		if got[name] != want {
 			t.Errorf("%s has %s, want %s", name, got[name], want)
+		}
+	}
+}
+
+// A workspace or task of a file never points to a machine, whatever its row
+// comes to have.
+func TestImportAccountData_NothingPointsToAMachine(t *testing.T) {
+	for _, row := range []any{model.Workspace{}, model.Task{}, entity.AccountExportWorkspace{}, entity.AccountExportTask{}} {
+		for _, f := range reflect.VisibleFields(reflect.TypeOf(row)) {
+			if strings.Contains(strings.ToLower(f.Name), "machine") {
+				t.Errorf("%T has %s: an import must leave it out, and the page say so", row, f.Name)
+			}
 		}
 	}
 }

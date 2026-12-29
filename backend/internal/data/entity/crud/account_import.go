@@ -14,6 +14,10 @@ import (
 // rest are counted in one more line.
 const AccountImportMaxProblems = 50
 
+// AccountImportMaxTriggers is how many triggers that make tasks an import
+// brings in: whoever approves it is shown every one.
+const AccountImportMaxTriggers = 1000
+
 const (
 	// AccountImportMaxUpload is the most an upload may be, gzipped as it
 	// comes, and AccountImportMaxUnpacked the most it may unpack to, which is
@@ -85,8 +89,8 @@ type AccountImported struct {
 	Events     int `json:"events,omitempty"`
 	Triggers   int `json:"triggers,omitempty"`
 	Workflows  int `json:"workflows,omitempty"`
-	// ActiveTriggers name the triggers that make tasks here, each with its
-	// event and workspace, up to AccountImportMaxProblems, then how many more.
+	// ActiveTriggers name every trigger that makes tasks here, each with its
+	// event and workspace.
 	ActiveTriggers []string `json:"activeTriggers,omitempty"`
 	// AddOns are what the add-ons' sections bring in.
 	AddOns []AccountImportedCount `json:"addOns,omitempty"`
@@ -182,9 +186,11 @@ type (
 	AccountImportState struct {
 		Last         *AccountImportLast
 		SupervisorID int64
-		Workspaces   []AccountImportWorkspace
-		Presets      []AccountExportPreset
-		Memories     []AccountExportMemory
+		// PersonLeft is whether whoever imports no longer works on the account.
+		PersonLeft bool
+		Workspaces []AccountImportWorkspace
+		Presets    []AccountExportPreset
+		Memories   []AccountExportMemory
 		// Settings are the importing person's, as they are stored.
 		Settings AccountSettings
 		Tasks    map[int64]AccountImportHeld

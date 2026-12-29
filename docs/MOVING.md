@@ -41,7 +41,9 @@ there, and the page says so.
 
 ## Set up again on the new server
 
-- **Machines.** Enroll each one, then add its custom agents.
+- **Machines are not imported.** Connect each machine to the new server by hand
+  and add its custom agents, then choose machine and agent for each workspace
+  again. No workspace or task from the file points to a machine.
 - **Skills.** Import or write them again.
 - **Hooks.** Add them again and enter their inputs. Each gets a new URL and
   token, so change the address in the service that calls it. The file never has

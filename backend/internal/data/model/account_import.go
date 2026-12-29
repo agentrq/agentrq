@@ -19,6 +19,8 @@ type (
 		// Supervisor is the account's supervisor workspace; ID 0 when it has
 		// none, and the file's comes in as a new one.
 		Supervisor Workspace
+		// PersonLeft is whether whoever imports no longer works on the account.
+		PersonLeft bool
 		// Workspaces are all the account's.
 		Workspaces []Workspace
 		// Presets and Memories are all the account's.

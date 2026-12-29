@@ -7,7 +7,6 @@ package crud
 import (
 	"encoding/json"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -37,12 +36,10 @@ type eventImport struct {
 	// events, triggers, workflows and steps are what each of the file's ids
 	// is here; one that is missing is left out.
 	events, triggers, workflows, steps map[int64]int64
-	// names are the file's events', and starts the start event here of each
-	// workflow here.
-	names  map[int64]string
-	starts map[int64]int64
-	// active counts the triggers past those ActiveTriggers names.
-	active int
+	// names and flows are the file's events' and workflows', and starts the
+	// start event here of each workflow here.
+	names, flows map[int64]string
+	starts       map[int64]int64
 }
 
 // known is whether a record made as its id says is from before the last file
@@ -58,7 +55,7 @@ func (e *eventImport) known(id int64) bool {
 func (a *accountImport) planEvents(file *entity.AccountExport) {
 	a.ev = eventImport{
 		events: map[int64]int64{}, triggers: map[int64]int64{}, workflows: map[int64]int64{}, steps: map[int64]int64{},
-		names: map[int64]string{}, starts: map[int64]int64{},
+		names: map[int64]string{}, flows: map[int64]string{}, starts: map[int64]int64{},
 	}
 	if a.state.Last != nil {
 		a.ev.cutoff = a.state.Last.Sections[eventsCutoff]
@@ -205,17 +202,16 @@ func (a *accountImport) planTriggers(triggers []entity.AccountExportTrigger) {
 			a.skip("%s is left out: %s", what, why)
 			continue
 		}
-		event, workspace := a.ev.names[t.EventID], a.workspaces[t.WorkspaceID].Name
+		if !w.Paused {
+			if len(a.n.ActiveTriggers) == entity.AccountImportMaxTriggers {
+				a.skip("%s is left out: an import brings in up to %d triggers", what, entity.AccountImportMaxTriggers)
+				continue
+			}
+			a.n.ActiveTriggers = append(a.n.ActiveTriggers, fmt.Sprintf("%s, on event %s in %s", w.Title, a.ev.names[t.EventID], a.workspaces[t.WorkspaceID].Name))
+		}
 		id := a.c.idgen.NextID()
 		a.ev.triggers[t.ID] = id
 		a.rows.Triggers = append(a.rows.Triggers, entity.AccountExportTrigger{ID: id, AccountExportWork: w})
-		switch {
-		case w.Paused:
-		case len(a.n.ActiveTriggers) == entity.AccountImportMaxProblems:
-			a.ev.active++
-		default:
-			a.n.ActiveTriggers = append(a.n.ActiveTriggers, fmt.Sprintf("%s, on event %s in %s", w.Title, event, workspace))
-		}
 	}
 }
 
@@ -229,12 +225,11 @@ func (a *accountImport) planWorkflows(workflows []entity.AccountExportWorkflow, 
 	for _, s := range steps {
 		of[s.WorkflowID] = append(of[s.WorkflowID], s)
 	}
-	seen := make(map[int64]bool, len(workflows))
 	for _, w := range workflows {
 		what := fmt.Sprintf("workflow %q", w.Name)
 		mine, taken := here[w.Name]
-		twice := seen[w.ID]
-		seen[w.ID] = true
+		_, twice := a.ev.flows[w.ID]
+		a.ev.flows[w.ID] = w.Name
 		switch {
 		case w.ID == 0 || twice:
 			a.skip("%s is left out: its id is missing, or another workflow's", what)
@@ -258,7 +253,7 @@ func (a *accountImport) planWorkflows(workflows []entity.AccountExportWorkflow, 
 		case hasNUL(w.Description):
 			a.skip("%s is left out: it holds a NUL character", what)
 			continue
-		case loops(of[w.ID]):
+		case a.ev.loops(of[w.ID]):
 			a.skip("%s is left out: its steps go round in a circle", what)
 			continue
 		}
@@ -298,15 +293,16 @@ func (a *accountImport) planStep(of string, workflow int64, s entity.AccountExpo
 	a.rows.WorkflowSteps = append(a.rows.WorkflowSteps, entity.AccountExportWorkflowStep{ID: id, WorkflowID: workflow, AccountExportWork: w})
 }
 
-// loops is whether a run through steps could come back to an event it was at,
-// which no workflow may. It takes away each event nothing leads to, until none
-// is left or the rest go round.
-func loops(steps []entity.AccountExportWorkflowStep) bool {
+// loops is whether a run through steps, which name the file's events, could
+// come back to one it was at, which no workflow may: by the events here, as
+// two of the file's may be one. It takes away each event nothing leads to,
+// until none is left or the rest go round.
+func (e *eventImport) loops(steps []entity.AccountExportWorkflowStep) bool {
 	into, next := map[int64]int{}, map[int64][]int64{}
 	for _, s := range steps {
-		if s.EmitEventID != 0 {
-			into[s.EmitEventID]++
-			next[s.EventID] = append(next[s.EventID], s.EmitEventID)
+		if on, emits := e.events[s.EventID], e.events[s.EmitEventID]; on != 0 && emits != 0 {
+			into[emits]++
+			next[on] = append(next[on], emits)
 		}
 	}
 	var free []int64
@@ -354,30 +350,35 @@ func (a *accountImport) planLayout(layout json.RawMessage) json.RawMessage {
 	return b
 }
 
-// linkTask has t name the events and the workflow here. A task still to be
-// done whose link stays out says so; of one that is over it is history.
+// linkTask has t name the events and the workflow here, each by itself: a
+// task made by a workflow's last step names it with no event, and one whose
+// workflow is gone still publishes its event. A task still to be done that
+// loses either says so; of one that is over it is history.
 func (a *accountImport) linkTask(what string, t *entity.AccountExportTask) {
 	event, workflow, kind := t.EventID, t.WorkflowID, t.CompletionTriggerType
-	t.FromEventID = a.ev.events[t.FromEventID]
-	t.EventID, t.WorkflowID, t.CompletionTriggerType, t.WorkflowDepth = 0, 0, entity.CompletionTriggerNone, max(t.WorkflowDepth, 0)
-	if event == 0 && workflow == 0 {
-		return
-	}
 	eventHere, workflowHere := a.ev.events[event], a.ev.workflows[workflow]
 	if kind == entity.CompletionTriggerWorkflow {
 		// It starts the workflow, with whatever event that starts on here.
-		eventHere = a.ev.starts[workflowHere]
-	}
-	if eventHere == 0 || workflow != 0 && workflowHere == 0 {
-		// A deleted event the file does not have did nothing there either.
-		if _, named := a.ev.names[event]; named && !slices.Contains([]string{"completed", "rejected"}, t.Status) {
-			a.skip("%s no longer publishes event%s when it is done: that, or its workflow, is not in your account", what, a.eventName(event))
+		if start := a.ev.starts[workflowHere]; start != 0 {
+			eventHere = start
+		} else {
+			workflowHere, kind = 0, entity.CompletionTriggerEvent
 		}
+	}
+	t.FromEventID, t.EventID, t.WorkflowID = a.ev.events[t.FromEventID], eventHere, workflowHere
+	t.CompletionTriggerType, t.WorkflowDepth = entity.CompletionTriggerNone, max(t.WorkflowDepth, 0)
+	if eventHere != 0 && (kind == entity.CompletionTriggerEvent || kind == entity.CompletionTriggerWorkflow) {
+		t.CompletionTriggerType = kind
+	}
+	if t.Status == "completed" || t.Status == "rejected" {
 		return
 	}
-	t.EventID, t.WorkflowID = eventHere, workflowHere
-	if kind == entity.CompletionTriggerWorkflow && workflowHere != 0 || kind == entity.CompletionTriggerEvent {
-		t.CompletionTriggerType = kind
+	// What the file does not have did nothing there either.
+	if _, named := a.ev.names[event]; named && eventHere == 0 {
+		a.skip("%s no longer publishes event%s when it is done: it is not in your account", what, a.eventName(event))
+	}
+	if name, named := a.ev.flows[workflow]; named && workflowHere == 0 {
+		a.skip("%s no longer leads on to workflow %q: it is not in your account, or has no start event here", what, name)
 	}
 }
 

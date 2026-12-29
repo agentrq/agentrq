@@ -68,13 +68,18 @@ func (r *repository) ImportAccount(ctx context.Context, run AccountImportRun) er
 		if err := accounts.Share(tx); err != nil {
 			return err
 		}
+		// Before the account, as whoever notes that they left does.
+		by, err := withLeft(tx, run.UserID, people{created: run.PersonID})
+		if err != nil {
+			return err
+		}
 		if err := r.lockAccount(tx, run.UserID); err != nil {
 			return err
 		}
 		// The workspaces what comes in may land in: none is deleted, merged or
 		// given another id meanwhile, and their settings may still change.
 		var held []int64
-		err := tx.Model(&model.Workspace{}).Clauses(clause.Locking{Strength: "KEY SHARE"}).
+		err = tx.Model(&model.Workspace{}).Clauses(clause.Locking{Strength: "KEY SHARE"}).
 			Where("user_id = ?", run.UserID).Order("id asc").Pluck("id", &held).Error
 		if err != nil {
 			return err
@@ -83,6 +88,7 @@ func (r *repository) ImportAccount(ctx context.Context, run AccountImportRun) er
 		if err != nil {
 			return err
 		}
+		state.PersonLeft = by.gone
 		rows, err := run.Plan(state)
 		if err != nil {
 			return err

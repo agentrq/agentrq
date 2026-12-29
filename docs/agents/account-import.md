@@ -34,7 +34,8 @@ transaction in `repository/base`.
   their own (`core.events`): an account that imported an older file still gets
   them from a later one. A name taken here stays as it is, and what names it in
   the file uses the account's. No trigger or step comes in with allow-all, and
-  the person reads each trigger's name before approving.
+  the person reads every trigger's name before approving: one past those shown
+  is left out, never switched on unseen.
 - **A record holds no list of the file's length**: a million empty ones are a
   few MB of file and a GB of memory. Workflow steps are records of their own,
   read and counted one by one, and a workspace's channels are switches.
