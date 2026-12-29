@@ -117,17 +117,15 @@ func TestSendInputRefusesAnOversizedWrite(t *testing.T) {
 // The output cap is per window: a session over it is let through again once
 // the window has passed.
 func TestTheRateCapResetsWithTheWindow(t *testing.T) {
-	r, _, _ := relayWithMachine(t)
-	if !r.allow(7, RateLimit) {
+	var r rate
+	if !r.allow(RateLimit, RateLimit) {
 		t.Fatal("output up to the cap was refused")
 	}
-	if r.allow(7, 1) {
+	if r.allow(1, RateLimit) {
 		t.Fatal("output over the cap was allowed")
 	}
-	r.mu.Lock()
-	r.rates[7].windowStart = time.Now().Add(-RateWindow)
-	r.mu.Unlock()
-	if !r.allow(7, 1) {
+	r.windowStart = time.Now().Add(-RateWindow)
+	if !r.allow(1, RateLimit) {
 		t.Error("the cap still held after its window had passed")
 	}
 }

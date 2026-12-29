@@ -62,7 +62,7 @@ func daemonFrames(relay *machine.Relay, rec daemonRecorder, notify notifier, aga
 			// a backend that parsed the stream would be a backend that could
 			// get it wrong.
 			if !s.Held() {
-				relay.FromDaemon(f)
+				relay.FromDaemon(s, f)
 			}
 			return nil
 		}

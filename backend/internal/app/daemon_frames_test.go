@@ -198,7 +198,15 @@ func TestSessionFramesReachTheViewers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := handle(context.Background(), &machine.Session{}, f); err != nil {
+	other := &machine.Session{Identity: machine.Identity{MachineID: 12}}
+	if err := handle(t.Context(), other, f); err != nil {
+		t.Fatal(err)
+	}
+	if len(v.got) != 0 {
+		t.Fatal("a different machine sent output to the viewer")
+	}
+	owner := &machine.Session{Identity: machine.Identity{MachineID: 11}}
+	if err := handle(t.Context(), owner, f); err != nil {
 		t.Fatalf("routing a session frame failed: %v", err)
 	}
 	if len(v.got) != 1 || string(v.got[0].Payload) != "\x1b[A" {

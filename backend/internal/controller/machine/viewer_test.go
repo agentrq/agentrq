@@ -109,12 +109,13 @@ func TestBytesSurviveARealSocketInBothDirections(t *testing.T) {
 	}
 
 	t.Run("daemon to browser", func(t *testing.T) {
+		sender := &Session{Identity: Identity{MachineID: 11}}
 		for name, payload := range payloads {
 			f, err := wire.SessionFrame(wire.TypeOutput, sessionID, payload)
 			if err != nil {
 				t.Fatal(err)
 			}
-			relay.FromDaemon(f)
+			relay.FromDaemon(sender, f)
 
 			got := readSession(t, ws, name)
 			if !bytes.Equal(got.Payload, payload) {
@@ -253,16 +254,36 @@ func TestViewerHandlerRefusesNonsense(t *testing.T) {
 	})
 }
 
+// The handler audits a detach after removing the viewer. Wait for both
+// before reading or replacing the audit logger.
+func awaitViewerDetach(t *testing.T, srv *httptest.Server) func() {
+	t.Helper()
+	done := make(chan struct{})
+	srv.Config.Handler.(*ViewerHandler).OnDetach = func(*http.Request, uint64, Attachment) { close(done) }
+	return func() {
+		t.Helper()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the viewer never finished detaching")
+		}
+	}
+}
+
 // Detaching on disconnect is what stops a dead browser holding a session's
 // stream open forever.
 func TestClosingTheBrowserDetaches(t *testing.T) {
 	const sessionID = 7
 	srv, relay, _ := viewerServer(t, sessionID)
+	detached := awaitViewerDetach(t, srv)
 	ws := dialViewer(t, srv)
 	waitFor(t, func() bool { return relay.Viewers(sessionID) == 1 }, "never attached")
 
 	_ = ws.Close()
-	waitFor(t, func() bool { return relay.Viewers(sessionID) == 0 }, "the viewer was never detached")
+	detached()
+	if relay.Viewers(sessionID) != 0 || len(relay.rates) != 0 {
+		t.Fatal("the relay kept the viewer or its rate counter after disconnect")
+	}
 }
 
 // The audit record is the attach, and only the attach.
@@ -279,6 +300,7 @@ func TestTheAttachIsAuditedAndTheKeystrokesAreNot(t *testing.T) {
 	t.Cleanup(func() { log.Logger = previous })
 
 	srv, relay, _ := viewerServer(t, sessionID)
+	detached := awaitViewerDetach(t, srv)
 	ws := dialViewer(t, srv)
 	waitFor(t, func() bool { return relay.Viewers(sessionID) == 1 }, "the viewer never attached")
 
@@ -295,15 +317,8 @@ func TestTheAttachIsAuditedAndTheKeystrokesAreNot(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = ws.Close()
-	// Waited on by what is being asserted. The relay's own count drops when
-	// the viewer detaches, and the audit line is written after that — so
-	// waiting for the count and then reading the log is testing an effect that
-	// has not necessarily happened yet.
-	var out string
-	waitFor(t, func() bool {
-		out = logged.String()
-		return strings.Contains(out, "terminal detached")
-	}, "the detach was never audited")
+	detached()
+	out := logged.String()
 
 	for _, want := range []string{"terminal attached", "terminal detached", `"action":"machine.terminal.attach"`, `"action":"machine.terminal.detach"`,
 		`"audit":1`, `"user_id":"00000000003"`, `"session_id":7`, `"machine_id":"0000000000B"`, `"ip":"127.0.0.1"`} {
