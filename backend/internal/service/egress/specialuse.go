@@ -20,6 +20,7 @@ import (
 // 127.0.0.1 or a private range.
 var blockedIPNets = func() []*net.IPNet {
 	cidrs := []string{
+		"0.0.0.0/8",       // RFC 6890 "this network"
 		"100.64.0.0/10",   // RFC 6598 shared address space (CGNAT, some cluster networks)
 		"192.0.0.0/24",    // RFC 6890 IETF protocol assignments
 		"192.0.2.0/24",    // TEST-NET-1

@@ -18,19 +18,20 @@ import (
 	"time"
 )
 
-const testCaller = "192.0.2.200"
+const (
+	testCaller   = "192.0.2.200"
+	testClientID = "https://example.com/client"
+)
 
-// newTestResolver builds a resolver pointed at an httptest TLS server. It
-// deliberately reuses the server's own client (which trusts the test cert and
-// dials loopback) instead of NewCIMDResolver's SSRF-hardened transport, which
-// would — correctly — refuse to connect to 127.0.0.1. The SSRF policy itself
-// is covered separately by TestIsSpecialUseIP.
+// Keep the public host and TLS verification. Only the connection goes to the test listener.
 func newTestResolver(ts *httptest.Server) *cimdResolver {
-	client := ts.Client()
-	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-		return http.ErrUseLastResponse
+	r := NewCIMDResolver().(*cimdResolver)
+	tr := ts.Client().Transport.(*http.Transport).Clone()
+	tr.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, ts.Listener.Addr().String())
 	}
-	return &cimdResolver{client: client, cache: make(map[string]cimdCacheEntry)}
+	r.client.Transport = tr
+	return r
 }
 
 func TestIsClientIDURL(t *testing.T) {
@@ -121,6 +122,15 @@ func TestNewCIMDResolver_RefusesInternalTargets(t *testing.T) {
 	defer ts.Close()
 
 	resolver := NewCIMDResolver()
+	// The requests below are refused by their literal host before any dial, so
+	// the dialer a name would reach is asked directly.
+	dial := resolver.(*cimdResolver).client.Transport.(*http.Transport).DialContext
+	if conn, err := dial(t.Context(), "tcp", ts.Listener.Addr().String()); err == nil {
+		conn.Close()
+		t.Error("the transport connected to loopback")
+	} else if !strings.Contains(err.Error(), "special-use address") {
+		t.Errorf("dial refused for another reason: %v", err)
+	}
 	for _, clientID := range []string{
 		ts.URL + "/client",                  // 127.0.0.1:port — a live server
 		"https://127.0.0.1/client",          // loopback
@@ -137,26 +147,88 @@ func TestNewCIMDResolver_RefusesInternalTargets(t *testing.T) {
 	}
 }
 
-func TestResolve_ValidDocument(t *testing.T) {
-	var clientIDURL string
+func TestResolve_RefusesNonPublicHostsBeforeTransport(t *testing.T) {
+	tr := &metadataTransport{}
+	r := NewCIMDResolver().(*cimdResolver)
+	r.client.Transport = tr
+	for _, host := range []string{
+		"", ":443", "localhost", "printer", "service.internal.",
+		"127.0.0.1", "[::ffff:127.0.0.1]", "169.254.169.254", "10.1.2.3:8443",
+	} {
+		id := "https://" + host + "/client"
+		if !r.IsClientIDURL(id) {
+			t.Errorf("%q would bypass metadata validation", id)
+		}
+		if _, err := r.Resolve(t.Context(), id, testCaller); err == nil {
+			t.Errorf("accepted host %q", host)
+		}
+	}
+	if tr.calls.Load() != 0 {
+		t.Fatal("sent a request for a non-public host")
+	}
+}
+
+func TestResolve_PublicIPLiteral(t *testing.T) {
+	r := NewCIMDResolver().(*cimdResolver)
+	r.client.Transport = &metadataTransport{}
+	for _, id := range []string{"https://8.8.8.8/client", "https://[2606:4700:4700::1111]/client"} {
+		if _, err := r.Resolve(t.Context(), id, testCaller); err != nil {
+			t.Errorf("public IP %q refused: %v", id, err)
+		}
+	}
+}
+
+func TestResolve_InternationalNameReachesTheDialerAsPunycode(t *testing.T) {
+	var looked string
+	r := NewCIMDResolver().(*cimdResolver)
+	d := &cimdDialer{lookup: func(_ context.Context, _, host string) ([]net.IP, error) {
+		looked = host
+		return []net.IP{net.ParseIP("10.0.0.1")}, nil
+	}}
+	r.client.Transport.(*http.Transport).DialContext = d.DialContext
+	_, err := r.Resolve(t.Context(), "https://пример.рф/client", testCaller)
+	if looked != "xn--e1afmkfd.xn--p1ai" {
+		t.Fatalf("looked up %q, err %v", looked, err)
+	}
+}
+
+func TestResolve_EmptyPortIsNotSent(t *testing.T) {
 	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Host != "example.com" {
+			t.Errorf("got host %q", r.Host)
+		}
+		fmt.Fprintf(w, `{"client_id":"https://example.com:/client"}`)
+	}))
+	defer ts.Close()
+
+	if _, err := newTestResolver(ts).Resolve(t.Context(), "https://example.com:/client", testCaller); err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+}
+
+func TestResolve_ValidDocument(t *testing.T) {
+	const id = "https://example.com:8443/apps%2Fclient?tag=a%2Bb"
+
+	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Host != "example.com:8443" || r.RequestURI != "/apps%2Fclient?tag=a%2Bb" {
+			t.Errorf("got host %q, request URI %q", r.Host, r.RequestURI)
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.Write([]byte(`{
-			"client_id": "` + clientIDURL + `",
+			"client_id": "` + id + `",
 			"client_name": "Test Client",
 			"redirect_uris": ["https://client.example.com/callback", "cursor://callback"],
 			"token_endpoint_auth_method": "none"
 		}`))
 	}))
 	defer ts.Close()
-	clientIDURL = ts.URL + "/client"
 
-	metadata, err := newTestResolver(ts).Resolve(context.Background(), clientIDURL, testCaller)
+	metadata, err := newTestResolver(ts).Resolve(context.Background(), id, testCaller)
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
-	if metadata.ClientID != clientIDURL {
-		t.Errorf("ClientID = %q, want %q", metadata.ClientID, clientIDURL)
+	if metadata.ClientID != id {
+		t.Errorf("ClientID = %q, want %q", metadata.ClientID, id)
 	}
 	if len(metadata.RedirectURIs) != 2 {
 		t.Fatalf("expected 2 redirect_uris, got %v", metadata.RedirectURIs)
@@ -183,14 +255,12 @@ func TestResolve_UnsafeClientNameRejected(t *testing.T) {
 		"a number":                 `42`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			var clientIDURL string
 			ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				fmt.Fprintf(w, `{"client_id": %q, "client_name": %s}`, clientIDURL, clientName)
+				fmt.Fprintf(w, `{"client_id": %q, "client_name": %s}`, testClientID, clientName)
 			}))
 			defer ts.Close()
-			clientIDURL = ts.URL + "/client"
 
-			if metadata, err := newTestResolver(ts).Resolve(context.Background(), clientIDURL, testCaller); err == nil {
+			if metadata, err := newTestResolver(ts).Resolve(context.Background(), testClientID, testCaller); err == nil {
 				t.Errorf("a document whose client_name has %s resolved as %+v, want it refused", name, metadata)
 			}
 		})
@@ -206,7 +276,7 @@ func TestResolve_ClientIDMismatchRejected(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	_, err := newTestResolver(ts).Resolve(context.Background(), ts.URL+"/client", testCaller)
+	_, err := newTestResolver(ts).Resolve(context.Background(), testClientID, testCaller)
 	if err == nil {
 		t.Fatal("expected a client_id mismatch to be rejected")
 	}
@@ -226,14 +296,12 @@ func TestResolve_ForbiddenFieldsRejected(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var clientIDURL string
 			ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				fmt.Fprintf(w, tt.body, clientIDURL)
+				fmt.Fprintf(w, tt.body, testClientID)
 			}))
 			defer ts.Close()
-			clientIDURL = ts.URL + "/client"
 
-			if _, err := newTestResolver(ts).Resolve(context.Background(), clientIDURL, testCaller); err == nil {
+			if _, err := newTestResolver(ts).Resolve(context.Background(), testClientID, testCaller); err == nil {
 				t.Errorf("expected %s to be rejected", tt.name)
 			}
 		})
@@ -246,25 +314,23 @@ func TestResolve_NonOKStatusRejected(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	if _, err := newTestResolver(ts).Resolve(context.Background(), ts.URL+"/client", testCaller); err == nil {
+	if _, err := newTestResolver(ts).Resolve(context.Background(), testClientID, testCaller); err == nil {
 		t.Fatal("expected a non-200 response to be rejected")
 	}
 }
 
 // The draft forbids following redirects when fetching the document.
 func TestResolve_RedirectNotFollowed(t *testing.T) {
-	var clientIDURL string
 	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/client" {
 			http.Redirect(w, r, "/elsewhere", http.StatusFound)
 			return
 		}
-		w.Write([]byte(`{"client_id": "` + clientIDURL + `"}`))
+		w.Write([]byte(`{"client_id": "` + testClientID + `"}`))
 	}))
 	defer ts.Close()
-	clientIDURL = ts.URL + "/client"
 
-	if _, err := newTestResolver(ts).Resolve(context.Background(), clientIDURL, testCaller); err == nil {
+	if _, err := newTestResolver(ts).Resolve(context.Background(), testClientID, testCaller); err == nil {
 		t.Fatal("expected a redirect to be treated as a fetch failure")
 	}
 }
@@ -275,7 +341,7 @@ func TestResolve_InvalidJSONRejected(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	if _, err := newTestResolver(ts).Resolve(context.Background(), ts.URL+"/client", testCaller); err == nil {
+	if _, err := newTestResolver(ts).Resolve(context.Background(), testClientID, testCaller); err == nil {
 		t.Fatal("expected a malformed document to be rejected")
 	}
 }
@@ -296,18 +362,16 @@ func TestResolve_NonURLClientIDRejectedWithoutFetch(t *testing.T) {
 }
 
 func TestResolve_CachesSuccessfulFetch(t *testing.T) {
-	var clientIDURL string
 	fetches := 0
 	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fetches++
-		w.Write([]byte(`{"client_id": "` + clientIDURL + `"}`))
+		w.Write([]byte(`{"client_id": "` + testClientID + `"}`))
 	}))
 	defer ts.Close()
-	clientIDURL = ts.URL + "/client"
 
 	r := newTestResolver(ts)
 	for range 3 {
-		if _, err := r.Resolve(context.Background(), clientIDURL, testCaller); err != nil {
+		if _, err := r.Resolve(context.Background(), testClientID, testCaller); err != nil {
 			t.Fatalf("Resolve: %v", err)
 		}
 	}
@@ -319,7 +383,6 @@ func TestResolve_CachesSuccessfulFetch(t *testing.T) {
 // Errors must never be cached, so a client that fixes its document isn't
 // locked out for the cache lifetime.
 func TestResolve_DoesNotCacheErrors(t *testing.T) {
-	var clientIDURL string
 	fetches := 0
 	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fetches++
@@ -327,16 +390,15 @@ func TestResolve_DoesNotCacheErrors(t *testing.T) {
 			w.WriteHeader(http.StatusInternalServerError)
 			return
 		}
-		w.Write([]byte(`{"client_id": "` + clientIDURL + `"}`))
+		w.Write([]byte(`{"client_id": "` + testClientID + `"}`))
 	}))
 	defer ts.Close()
-	clientIDURL = ts.URL + "/client"
 
 	r := newTestResolver(ts)
-	if _, err := r.Resolve(context.Background(), clientIDURL, testCaller); err == nil {
+	if _, err := r.Resolve(context.Background(), testClientID, testCaller); err == nil {
 		t.Fatal("expected the first fetch to fail")
 	}
-	if _, err := r.Resolve(context.Background(), clientIDURL, testCaller); err != nil {
+	if _, err := r.Resolve(context.Background(), testClientID, testCaller); err != nil {
 		t.Fatalf("expected a retry after an error to re-fetch and succeed, got %v", err)
 	}
 }

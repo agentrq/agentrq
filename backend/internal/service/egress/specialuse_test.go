@@ -27,6 +27,7 @@ func TestIsSpecialUseIP(t *testing.T) {
 		"ff01::1":              true, // interface-local multicast
 		"239.1.2.3":            true,
 		"0.0.0.0":              true, // unspecified
+		"0.0.0.1":              true, // "this network"
 		"::":                   true,
 		"255.255.255.255":      true, // broadcast
 		"100.64.0.1":           true, // CGNAT
