@@ -54,6 +54,14 @@ const RateWindow = time.Second
 // here is not repainted.
 const daemonFrameLimit = 1 << 15
 
+// Leave room for a full repaint to reach every viewer in one window.
+const (
+	maxSessionViewers = 8
+	maxPersonViewers  = 32
+	maxViewers        = 512
+	maxSessionEgress  = maxSessionViewers * maxFrame
+)
+
 // Relay carries frames between the viewers of a session and its daemon.
 //
 // The backend never parses the stream. It authorises the attach and then
@@ -70,6 +78,10 @@ type Relay struct {
 	// session → viewers, each with the window it last reported (zero until
 	// it has). The terminal is one size for all of them; see [Relay.FromViewer].
 	viewers map[uint64]map[Viewer]wire.Resize
+	// Reservations include upgrades and attaches still in progress.
+	perPerson  map[int64]int
+	perSession map[uint64]int
+	total      int
 	// gone are the deleted ids CloseAccount was told of: one that passed its
 	// check just before must not attach just after.
 	gone     map[int64]bool
@@ -115,13 +127,40 @@ func (l *sessionLocks) lock(sessionID uint64) (unlock func()) {
 // NewRelay makes one.
 func NewRelay(r *Registry) *Relay {
 	return &Relay{
-		registry: r,
-		viewers:  map[uint64]map[Viewer]wire.Resize{},
-		gone:     map[int64]bool{},
-		machines: map[uint64]int64{},
-		rates:    map[uint64]*rate{},
-		unsized:  map[uint64]*time.Timer{},
-		turns:    sessionLocks{locks: map[uint64]*sessionLock{}},
+		registry:   r,
+		perPerson:  map[int64]int{},
+		perSession: map[uint64]int{},
+		viewers:    map[uint64]map[Viewer]wire.Resize{},
+		gone:       map[int64]bool{},
+		machines:   map[uint64]int64{},
+		rates:      map[uint64]*rate{},
+		unsized:    map[uint64]*time.Timer{},
+		turns:      sessionLocks{locks: map[uint64]*sessionLock{}},
+	}
+}
+
+// reserve counts sockets before upgrade. A ticket can be used more than once.
+func (r *Relay) reserve(person int64, session uint64) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.total >= maxViewers || r.perPerson[person] >= maxPersonViewers || r.perSession[session] >= maxSessionViewers {
+		return false
+	}
+	r.total++
+	r.perPerson[person]++
+	r.perSession[session]++
+	return true
+}
+
+func (r *Relay) release(person int64, session uint64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.total--
+	if r.perPerson[person]--; r.perPerson[person] == 0 {
+		delete(r.perPerson, person)
+	}
+	if r.perSession[session]--; r.perSession[session] == 0 {
+		delete(r.perSession, session)
 	}
 }
 
@@ -310,28 +349,29 @@ func (r *Relay) FromDaemon(s *Session, f wire.Frame) {
 	if !s.terminalFrames.allow(1, daemonFrameLimit) {
 		return
 	}
+	for _, v := range r.recipients(s.Identity.MachineID, f.SessionID, len(f.Payload)) {
+		if err := v.Send(f); err != nil {
+			_ = v.Close() // the read loop detaches without blocking the daemon
+		}
+	}
+}
 
-	// Check ownership and snapshot the same attachment. A late frame must
-	// neither recreate a counter nor reach a later set of viewers.
+// recipients is who gets a frame from machineID: nobody unless that machine
+// runs the watched session and both the stream and its copies have room. A
+// late frame must neither recreate a counter nor reach a later set of viewers.
+func (r *Relay) recipients(machineID int64, sessionID uint64, n int) []Viewer {
 	r.mu.RLock()
-	viewers := r.viewers[f.SessionID]
-	if len(viewers) == 0 || r.machines[f.SessionID] != s.Identity.MachineID ||
-		!r.rates[f.SessionID].allow(len(f.Payload), RateLimit) {
-		r.mu.RUnlock()
-		return
+	defer r.mu.RUnlock()
+	viewers := r.viewers[sessionID]
+	if len(viewers) == 0 || r.machines[sessionID] != machineID ||
+		!r.rates[sessionID].allowCopies(n, len(viewers)) {
+		return nil
 	}
 	vs := make([]Viewer, 0, len(viewers))
 	for v := range viewers {
 		vs = append(vs, v)
 	}
-	r.mu.RUnlock()
-
-	for _, v := range vs {
-		if err := v.Send(f); err != nil {
-			r.Detach(f.SessionID, v)
-			_ = v.Close()
-		}
-	}
+	return vs
 }
 
 // FromViewer sends a viewer's input to the daemon.
@@ -490,23 +530,40 @@ func (r *Relay) controlBy(send func(int64, wire.Frame) error, machineID int64, o
 
 // rate counts frames on a connection or bytes on a watched terminal.
 type rate struct {
-	mu          sync.Mutex
-	windowStart time.Time
-	used        int
+	mu           sync.Mutex
+	windowStart  time.Time
+	used, egress int
 }
 
 func (r *rate) allow(n, limit int) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	now := time.Now()
-	if now.Sub(r.windowStart) >= RateWindow {
-		r.windowStart = now
-		r.used = 0
-	}
+	r.roll()
 	if r.used <= limit {
 		r.used += n
 	}
 	return r.used <= limit
+}
+
+// allowCopies bounds both a terminal's stream and all its copies.
+func (r *rate) allowCopies(n, copies int) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.roll()
+	cost := (wire.HeaderSize + n) * copies
+	if r.used+n > RateLimit || r.egress+cost > maxSessionEgress {
+		return false
+	}
+	r.used += n
+	r.egress += cost
+	return true
+}
+
+// roll starts a new window once the last has passed. mu is held.
+func (r *rate) roll() {
+	if now := time.Now(); now.Sub(r.windowStart) >= RateWindow {
+		r.windowStart, r.used, r.egress = now, 0, 0
+	}
 }
 
 // Deliver routes a correlated reply from a daemon to whatever backend request

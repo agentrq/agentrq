@@ -329,6 +329,8 @@ Three things about the ticket are decisions rather than details:
   and dropping it would cost a page loaded before a deploy its terminal on the
   next reconnect, for no reason anybody could see.
 
+Reserve a viewer slot before upgrade for either credential and release it when the handler ends. A ticket can be reused, and an open socket outlives it.
+
 The consequence for `useTerminalSession`: `connect` is **awaited**, and is
 called again for every attempt. A URL computed once and kept would be refused
 by every reconnect after the first minute — a terminal left open all afternoon
