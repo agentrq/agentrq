@@ -282,46 +282,34 @@ describe('the accounts in the profile menu', () => {
 })
 
 describe('the name of the account worked on', () => {
-  const above = () => el.querySelector('[data-test="organization-name"]')
   const inMenuButton = () => el.querySelector('[data-test="menu-organization"]')
+  const tickedNames = () => [...el.querySelectorAll('[role="menuitemradio"][aria-checked="true"]')].map((r) => r.title)
 
   beforeEach(() => { signedIn.user = { ...signedIn.user, accountId: 'u2' } })
 
-  it('is above the page and in the phone\'s Menu button, the page starting lower', async () => {
+  // The profile menu alone switches: nothing above the page, no room kept there.
+  it('is in the phone\'s Menu button, and the menu marks it, with nothing above the page', async () => {
     mount()
-    await vi.waitFor(() => expect(above()).toBeTruthy())
-    expect(above().title).toBe('Grace Hopper')
+    await vi.waitFor(() => expect(inMenuButton()).toBeTruthy())
     expect(inMenuButton().textContent.trim()).toBe('Grace Hopper')
-    expect(el.querySelector('#app').style.getPropertyValue('--page-top')).toBe('2.25rem')
+    await openMenu()
+    await vi.waitFor(() => expect(tickedNames()).toEqual(['Grace Hopper']))
+    expect(el.querySelector('main').classList).toContain('md:pt-4')
+    expect(el.querySelector('#app').getAttribute('style')).toBeNull()
+    expect(el.querySelector('[aria-label="Grace Hopper, switch account"]')).toBeNull()
   })
 
-  it('has its room before the accounts are read, so the page does not move', async () => {
-    localStorage.setItem('agentrq:organizationName', JSON.stringify({ account: 'u2', name: 'Grace Hopper' }))
-    vi.spyOn(boards, 'accounts').mockReturnValue(new Promise(() => {}))
-    mount()
-    expect(el.querySelector('#app').style.getPropertyValue('--page-top')).toBe('2.25rem')
-    await vi.waitFor(() => expect(above()).toBeTruthy())
-    expect(above().title).toBe('Grace Hopper')
-  })
-
-  it('switches from there', async () => {
-    mount()
-    await vi.waitFor(() => expect(above()).toBeTruthy())
-    above().click()
-    await nextTick()
-    el.querySelector('[data-test="organization-menu"] [role="menuitemradio"]').click()
-    expect(switchAccount).toHaveBeenCalledWith('u1')
-  })
-
-  it('is in the title bar on the macOS desktop, the page where it was', async () => {
+  it('is not in the title bar on the macOS desktop, where the sidebar\'s menu switches', async () => {
     const pinia = createPinia()
     mount(pinia)
     usePlatformStore(pinia).platform = 'desktop'
     usePlatformStore(pinia).os = 'darwin'
-    await vi.waitFor(() => expect(above()).toBeTruthy())
-    expect(el.querySelectorAll('[data-test="organization-name"]')).toHaveLength(1)
-    expect(above().closest('[data-tauri-drag-region="false"]')).toBeTruthy()
-    expect(el.querySelector('#app').style.getPropertyValue('--page-top')).toBe('')
+    await vi.waitFor(() => expect(el.querySelector('[data-window-title]')).toBeTruthy())
+    await openMenu()
+    await vi.waitFor(() => expect(tickedNames()).toEqual(['Grace Hopper']))
+    expect(el.querySelector('[data-window-title]').parentElement.textContent).not.toContain('Grace Hopper')
+    el.querySelector('[role="menuitemradio"]').click()
+    expect(switchAccount).toHaveBeenCalledWith('u1')
   })
 
   it('is nowhere for one account', async () => {
@@ -331,8 +319,6 @@ describe('the name of the account worked on', () => {
     await openMenu()
     await settled()
     await settled()
-    expect(above()).toBeNull()
     expect(inMenuButton()).toBeNull()
-    expect(el.querySelector('#app').style.getPropertyValue('--page-top')).toBe('')
   })
 })

@@ -20,9 +20,6 @@
     </div>
     <p v-else class="min-w-0 flex-1 truncate text-xs font-semibold text-gray-600 dark:text-zinc-300" data-window-title :title="title">{{ title }}</p>
 
-    <!-- The shell's own, such as the account worked on. -->
-    <slot />
-
     <div v-if="user" ref="menuRef" data-tauri-drag-region="false" class="relative shrink-0">
       <button type="button" @click="open = !open"
               :aria-expanded="open" aria-haspopup="true"
