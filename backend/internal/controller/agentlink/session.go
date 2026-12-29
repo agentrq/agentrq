@@ -7,7 +7,6 @@ package agentlink
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"strconv"
 	"strings"
 	"time"
@@ -82,7 +81,7 @@ const (
 )
 
 // ErrMaybeTaken is a take-over whose write failed: the turn may be the link's.
-var ErrMaybeTaken = errors.New("could not take a running turn over")
+const ErrMaybeTaken err = "could not take a running turn over"
 
 // TakenTurn is what a task already shows of a turn taken over while it runs,
 // so that nothing the agent said before is written a second time.
