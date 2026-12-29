@@ -510,6 +510,8 @@ type capturingReporter struct {
 	// progress shows the launch in its terminal before the agent is running;
 	// nil when its stream is made only once it is.
 	progress supervisor.Progress
+	// reserved is called once the session is held; nil when nobody waits.
+	reserved func()
 	// lastWords is the last line the agent printed, set once its terminal is
 	// read. A failing exit carries it as the reason, because nobody can open
 	// the terminal of a session that has ended.
@@ -517,6 +519,12 @@ type capturingReporter struct {
 }
 
 func (r *capturingReporter) Progress() supervisor.Progress { return r.progress }
+
+func (r *capturingReporter) Reserved() {
+	if r.reserved != nil {
+		r.reserved()
+	}
+}
 
 func (r *capturingReporter) ReportSessionState(st wire.SessionState) error {
 	if st.Error == "" && st.ExitCode != nil && *st.ExitCode != 0 && r.lastWords != nil {
@@ -900,24 +908,32 @@ func (l *Link) start(ctx context.Context, conn *Conn, c wire.Control) {
 		l.Log.Warn("unreadable start request", "error", err)
 		return
 	}
-	if req.Fork != nil {
-		// Its own goroutine: a fork's first launch makes its folder, a git
-		// worktree or a copy of a whole project, and every session on the
-		// machine rides this socket.
-		go l.launch(ctx, conn, c, req)
+	if req.Fork == nil && supervisor.Kind(req.Kind) == supervisor.KindClaudeCode {
+		l.launch(ctx, conn, c, req, nil)
 		return
 	}
-	l.launch(ctx, conn, c, req)
+	// Its own goroutine: a fork's first launch makes its folder, a gateway's
+	// asks Node its version, and every session on the machine rides this
+	// socket. The next frame may be this session's stop, so it is read only
+	// once the session is there to be stopped, or was refused.
+	held := make(chan struct{})
+	reserved := sync.OnceFunc(func() { close(held) })
+	go func() {
+		defer reserved()
+		l.launch(ctx, conn, c, req, reserved)
+	}()
+	<-held
 }
 
-func (l *Link) launch(ctx context.Context, conn *Conn, c wire.Control, req wire.StartSession) {
+// launch starts a session; reserved, when given, is called once it is held.
+func (l *Link) launch(ctx context.Context, conn *Conn, c wire.Control, req wire.StartSession, reserved func()) {
 	// Wrapped so the reason a start was refused can be logged here as well as
 	// sent. The supervisor reports it and then returns nil, which is right for
 	// the connection and useless to the person at the machine.
 	if supervisor.Kind(req.Kind) == supervisor.KindACPLogin {
 		l.streams.signIn(req.SessionID)
 	}
-	rep := &capturingReporter{to: conn}
+	rep := &capturingReporter{to: conn, reserved: reserved}
 	var once sync.Once
 	rep.beforeRunning = func() { once.Do(func() { rep.lastWords = l.stream(conn, req) }) }
 	if req.Fork != nil {

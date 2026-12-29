@@ -673,6 +673,35 @@ func TestAForkLaunchDoesNotBlockTheSocket(t *testing.T) {
 	}, "the fork never reported running with its terminal streaming")
 }
 
+// Asking Node its version can take seconds, so a gateway's launch leaves the
+// socket free meanwhile, and a stop sent right behind the start still finds it.
+func TestAGatewayLaunchDoesNotBlockTheSocketAndCanBeStopped(t *testing.T) {
+	was := supervisor.GatewayNodeVersion
+	t.Cleanup(func() { supervisor.GatewayNodeVersion = was })
+	asked := make(chan struct{})
+	supervisor.GatewayNodeVersion = func(ctx context.Context, _ string, _ []string) ([]byte, error) {
+		close(asked)
+		<-ctx.Done() // only the stop ends it
+		return nil, ctx.Err()
+	}
+	b := newBackend(t)
+	h := start(t, b)
+	b.send(t, controlFrame(t, wire.OpStartSession, wire.StartSession{
+		SessionID: 7, Kind: "acp-gateway", Model: "m", Agent: "a", Dir: t.TempDir(),
+		MCPURL: "https://agentrq.example/mcp/ws?token=test", ServerName: "agentrq-workspace",
+	}))
+	b.send(t, controlFrame(t, wire.OpKillSession, wire.KillSession{SessionID: 7}))
+	waitFor(t, func() bool { return len(b.controls(t, wire.OpSessionState)) > 0 },
+		"the stop was stuck behind the launch it was for")
+	waitFor(t, func() bool { return !h.sup.Owns("work", 7) && h.sup.Count() == 0 },
+		"the stopped launch kept its session")
+	select {
+	case <-asked:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Node was never asked, so nothing was slow")
+	}
+}
+
 // The terminal's stream exists before "running" goes out: the backend lets a
 // viewer attach when it hears it, and an attach that finds no stream is
 // dropped, leaving a blank terminal.

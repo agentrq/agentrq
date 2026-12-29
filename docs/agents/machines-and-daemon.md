@@ -149,6 +149,8 @@ gap or reconnecting achieves nothing.
   it reports `running`.** Every session on the machine rides one socket, so a
   git call or a copy on the loop freezes every terminal. The backend lets a
   viewer attach on hearing `running`, and an attach with no stream is dropped.
+  The loop waits only until the session is held (`Request.Reserved`): without
+  that, a stop sent right after a start finds nothing and the agent runs on.
 
 Both were found by disabling a machine while an agent was running on it, which
 closes the daemon's socket from the server's side — the cheapest way to make a

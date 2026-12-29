@@ -9,15 +9,69 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"strconv"
 	"sync"
+	"time"
 )
 
 // gatewayNpx is how acp-gateway is started when no program is given.
 var gatewayNpx = []string{"npx", "-y", "@agentrq/acp-gateway@latest"}
+
+// Keep in step with @agentrq/acp-gateway's engines.node.
+const gatewayNodeMajor = 22
+
+// nodeRelease is the line naming the version, wherever a wrapper's own lines
+// put it, and whatever suffix a nightly or a custom build adds.
+var nodeRelease = regexp.MustCompile(`(?m)^(v([0-9]+)\.[0-9]+\.[0-9]+)(?:[-+][0-9A-Za-z.+-]+)?\r?$`)
+
+// gatewayNodeWait is how long Node is given to say its version.
+var gatewayNodeWait = 5 * time.Second
+
+// GatewayNodeVersion runs on the gateway's PATH and in its folder, where a
+// version manager may select a different Node. Tests with fake terminals replace it.
+var GatewayNodeVersion = func(ctx context.Context, dir string, env []string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, gatewayNodeWait)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, commandIn(env, "node"), "--version")
+	cmd.Dir, cmd.Env = dir, env
+	cmd.WaitDelay = time.Second
+	ownGroup(cmd)
+	out, err := cmd.Output()
+	if ctx.Err() != nil {
+		err = ctx.Err() // it was killed: how it exited says nothing about Node
+	}
+	return out, err
+}
+
+// checkGatewayNode refuses a Node that is missing, broken or too old. A check
+// that settles nothing refuses nothing: a version manager may still be
+// downloading the Node that npx would have waited for.
+func checkGatewayNode(ctx context.Context, dir string, env []string) error {
+	out, err := GatewayNodeVersion(ctx, dir, env)
+	if ctx.Err() != nil {
+		return ErrStoppedWhileStarting
+	}
+	// Only a version may travel back to the server, never a wrapper's output.
+	match := nodeRelease.FindStringSubmatch(string(out))
+	var exit *exec.ExitError
+	if errors.Is(err, exec.ErrNotFound) || errors.As(err, &exit) {
+		return fmt.Errorf("acp-gateway requires Node.js %d or newer. Check that node --version works on this machine and restart agentrqd", gatewayNodeMajor)
+	}
+	if match == nil {
+		slog.Default().Warn("could not tell the Node.js version, starting acp-gateway anyway", "dir", dir, "error", err)
+		return nil
+	}
+	if major, err := strconv.Atoi(match[2]); err != nil || major < gatewayNodeMajor {
+		return fmt.Errorf("acp-gateway requires Node.js %d or newer. Found %s. Update Node.js and restart agentrqd", gatewayNodeMajor, match[1])
+	}
+	return nil
+}
 
 // gatewayProgram is the acp-gateway this machine runs in place of npx, for a
 // machine with no npm registry to fetch it from; blank means npx.
