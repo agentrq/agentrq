@@ -9,17 +9,9 @@
        @click="onMarkdownLinkActivate"
        @keydown="onMarkdownLinkActivate"
        :class="[
-         'relative flex flex-col md:flex-row h-[100dvh] bg-white md:bg-zinc-100 dark:bg-zinc-950 font-inter overflow-hidden',
+         'flex flex-col md:flex-row h-[100dvh] bg-white md:bg-zinc-100 dark:bg-zinc-950 font-inter overflow-hidden',
          isMacDesktop ? 'pt-10' : ''
-       ]"
-       :style="pageLowered ? { '--page-top': '2.25rem' } : null">
-
-    <!-- The account worked on, above the page, for who has more than one. -->
-    <OrganizationName v-if="pageLowered && organizationName" :name="organizationName" :accounts="accounts" :current="currentAccount"
-                      :disabled="switchingAccount" :failed="listFailed"
-                      class="hidden md:block absolute top-1 transition-[left] duration-300"
-                      :style="{ left: isCollapsed ? '73px' : '265px' }"
-                      @open="readAccountList(user)" @choose="chooseAccount" />
+       ]">
 
     <!-- The window's drag handle, and the space the traffic lights sit in.
          macOS desktop only: the shell hides the title bar there, so without
@@ -35,12 +27,7 @@
                      @open-workspace="router.push(modeLink(`/workspaces/${$event}`))"
                      @fork-workspace="titleBarForks.startFork($event)"
                      @switch="switchToProfile" @remove="removeProfile" @add="addProfile"
-                     @toggle-side-panel="sidePanel.toggle()">
-      <OrganizationName v-if="organizationName && !isLoginPage" :name="organizationName" :accounts="accounts" :current="currentAccount"
-                        :disabled="switchingAccount" :failed="listFailed" align-right
-                        class="relative shrink max-w-48" data-tauri-drag-region="false"
-                        @open="readAccountList(user)" @choose="chooseAccount" />
-    </DesktopTitleBar>
+                     @toggle-side-panel="sidePanel.toggle()" />
     <!-- The title bar's +: the sidebar's fork dialog, landing on the new fork's tab. -->
     <ForkNameModal v-if="isMacDesktop" :show="!!titleBarForks.state.forking" :parent-name="titleBarForks.state.forking?.name ?? ''"
                    v-model="titleBarForks.state.forkName" :busy="titleBarForks.state.busy"
@@ -516,7 +503,7 @@
     <!-- Under the title bar's workspace tabs the page starts at the bar's
          edge, so the open tab joins it; the Pano chat and the side panel
          follow, so their tops stay level with the page's. -->
-    <main v-else :class="['grow min-w-0 p-0 md:pb-4 md:pr-4 h-full min-h-0', titleBarTabs.length ? '' : 'md:pt-[var(--page-top,1rem)]', 'flex-col relative bg-white md:bg-zinc-100 dark:bg-zinc-950', showSidePanel && sidePanel.state.full ? 'hidden' : panoChatOpen ? 'hidden lg:flex' : 'flex']">
+    <main v-else :class="['grow min-w-0 p-0 md:pb-4 md:pr-4 h-full min-h-0', titleBarTabs.length ? '' : 'md:pt-4', 'flex-col relative bg-white md:bg-zinc-100 dark:bg-zinc-950', showSidePanel && sidePanel.state.full ? 'hidden' : panoChatOpen ? 'hidden lg:flex' : 'flex']">
       <div class="h-full overflow-y-auto min-w-0 md:rounded-sm scroll-smooth page-surface md:border border-gray-200 dark:border-zinc-800 no-scrollbar flex flex-col">
         <PageAccountBanner />
         <LicenseGraceBanner />
@@ -681,7 +668,6 @@ import ExtensionViewPanel from './components/ExtensionViewPanel.vue'
 import LicenseGraceBanner from './components/LicenseGraceBanner.vue'
 import PageAccountBanner from './components/PageAccountBanner.vue'
 import AccountList from './components/AccountList.vue'
-import OrganizationName from './components/OrganizationName.vue'
 import { useOrganizationName } from './composables/useOrganizationName'
 import { useAccountList } from './composables/useAccountList'
 import { switchAccount } from './composables/useAccountSwitch'
@@ -926,10 +912,7 @@ const userMenuRef = ref(null)
 const { accounts, failed: accountsFailed, known: accountsKnown, read: readAccounts } = useAccountList()
 const currentAccount = computed(() => user.value?.accountId || user.value?.id || '')
 // Named on screen only for who can work on more than one.
-const { name: organizationName, room: organizationRoom } = useOrganizationName(accounts, accountsKnown, currentAccount)
-// Room for it above the page, from before it is read, so nothing moves. On the
-// macOS desktop the title bar names it instead.
-const pageLowered = computed(() => organizationRoom.value && !isLoginPage.value && !isMacDesktop.value)
+const organizationName = useOrganizationName(accounts, accountsKnown, currentAccount)
 // A tab left on another account is refused the read, so there is none to retry.
 const listFailed = computed(() => accountsFailed.value && !accountRefusal.value)
 // With no other to go to there is nothing to choose.

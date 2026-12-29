@@ -5,8 +5,8 @@
 /**
  * The name of the account being worked on, for somebody who can work on more
  * than one; '' for everybody else. Kept in this browser, so that a page being
- * loaded keeps room for it and nothing moves once it is read. Said once after
- * a switch, which is also how joining one ends.
+ * loaded has it from the start. Said once after a switch, which is also how
+ * joining one ends.
  */
 import { computed, watch } from 'vue'
 import { ARRIVED_KEY, ORGANIZATION_KEY } from '../utils/organizationKeys'
@@ -25,7 +25,7 @@ function attempt(run) {
  * @param {import('vue').Ref<Array<{id: string, name: string, to?: string}>>} accounts
  * @param {import('vue').Ref<boolean>} known  whether `accounts` has been read
  * @param {import('vue').Ref<string>} current  the id of the one worked on, '' until known
- * @returns `name` to show, and `room`: whether there is, or is about to be, one
+ * @returns the name to show
  */
 export function useOrganizationName(accounts, known, current) {
   const { addToast } = useToasts()
@@ -41,8 +41,6 @@ export function useOrganizationName(accounts, known, current) {
     const last = kept()
     return current.value && last?.account === current.value ? last.name : ''
   })
-  // Kept for any account: somebody who was shown one is on one of several.
-  const room = computed(() => (listed() ? !!read.value : !!kept()))
 
   watch([known, current, read], () => {
     if (!known.value || !current.value) return
@@ -56,5 +54,5 @@ export function useOrganizationName(accounts, known, current) {
     if (read.value) addToast(`You are now in ${read.value}.`)
   }, { immediate: true })
 
-  return { name, room }
+  return name
 }
