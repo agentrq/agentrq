@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -272,6 +273,30 @@ func controlFrame(t *testing.T, st wire.SessionState) wire.Frame {
 		t.Fatal(err)
 	}
 	return f
+}
+
+// The native ACP hub hears of a session its own machine says has ended.
+func TestAnEndedSessionIsTold(t *testing.T) {
+	for name, tc := range map[string]struct {
+		state string
+		err   error
+		want  []string
+	}{
+		"it ended":                  {state: machine.SessionExited, want: []string{monoflake.ID(3).String() + "/9"}},
+		"it runs":                   {state: machine.SessionRunning},
+		"another machine's session": {state: machine.SessionExited, err: entity.ErrOtherMachine},
+	} {
+		var told []string
+		handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), sessionEnds{&recordedState{err: tc.err}, func(userID string, session int64) {
+			told = append(told, userID+"/"+strconv.FormatInt(session, 10))
+		}}, nil, nil, nil)
+		if err := handle(t.Context(), &machine.Session{Identity: machine.Identity{UserID: 3}}, controlFrame(t, wire.SessionState{SessionID: 9, State: tc.state})); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(told, tc.want) {
+			t.Errorf("%s: told %q, want %q", name, told, tc.want)
+		}
+	}
 }
 
 func TestSessionStateIsRecorded(t *testing.T) {

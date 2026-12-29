@@ -40,6 +40,20 @@ type daemonRecorder interface {
 	MachineTokenNotKept(ctx context.Context, req entity.MachineTokenNotKeptRequest) (bool, error)
 }
 
+// sessionEnds also tells told of each session a machine truly says has ended.
+type sessionEnds struct {
+	daemonRecorder
+	told func(userID string, session int64)
+}
+
+func (r sessionEnds) UpdateSessionState(ctx context.Context, req entity.UpdateSessionStateRequest) error {
+	err := r.daemonRecorder.UpdateSessionState(ctx, req)
+	if err == nil && machine.SessionTerminal(req.Status) {
+		r.told(req.UserID, monoflake.IDFromBase62(req.SessionID).Int64())
+	}
+	return err
+}
+
 // notifier tells the browser something changed, so a page showing machines
 // does not have to poll to find out.
 //

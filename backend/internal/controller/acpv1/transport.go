@@ -182,6 +182,9 @@ const (
 	errGraceExpired err = "the bridge did not come back within the grace window"
 	errBridgeBye    err = "the bridge shut down"
 	errReplaced     err = "the bridge started over on a new connection"
+	// errGatewayGone is errBridgeBye said by the bridge's machine: a killed
+	// one says no goodbye.
+	errGatewayGone err = "the machine says the bridge has ended"
 	// errServerShutdown ends every connection when this server goes away:
 	// the bridge reconnects to the next one, so nothing it held is over.
 	errServerShutdown err = "the server is shutting down"
@@ -208,6 +211,9 @@ type bridgeMeta struct {
 	// member is who the bridge's token was made for, empty for the account's
 	// own: from the token, never a header.
 	member string
+	// session is the machine session agentrqd started the bridge as, 0 for
+	// one it did not, or a bridge that does not say.
+	session int64
 }
 
 // timing is a connection's copy of the package's timings, taken when it is
@@ -247,6 +253,7 @@ type connection struct {
 	unacked   int
 	grace     *time.Timer
 	graceGen  int  // which detach the running grace timer belongs to
+	gone      bool // its machine says the bridge has ended
 	resumes   int  // how often a socket was put under it
 	attached  bool // the state onState last learned, or is about to
 	ended     bool
@@ -687,8 +694,24 @@ func (c *connection) detach(ws *websocket.Conn, err error) {
 	c.detachLocked(err)
 }
 
+// bridgeGone ends the connection now if its socket is lost, else as it is: the
+// machine's word may come first.
+func (c *connection) bridgeGone() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.gone = true
+	if c.grace != nil {
+		c.endLocked(errGatewayGone)
+	}
+}
+
 // detachLocked needs a socket attached, as every caller has checked.
 func (c *connection) detachLocked(err error) {
+	if c.gone {
+		c.releaseLocked()
+		c.endLocked(errGatewayGone)
+		return
+	}
 	zlog.Info().Str("connection", c.id).Err(err).Msg("acp v1: bridge socket lost; holding the connection for its grace window")
 	c.releaseLocked()
 	if c.sent.broken {

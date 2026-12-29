@@ -225,5 +225,6 @@ func parseMeta(h http.Header) (bridgeMeta, error) {
 	if n, err := strconv.Atoi(h.Get("X-AgentRQ-Permission-Timeout")); err == nil && n >= 0 && n <= 24*60 {
 		m.PermissionTimeout = time.Duration(n) * time.Minute
 	}
+	m.session, _ = strconv.ParseInt(h.Get("X-AgentRQ-Machine-Session"), 10, 64)
 	return m, nil
 }

@@ -228,6 +228,23 @@ func (h *Hub) CloseAccount(userID, reason string) int {
 	return len(account)
 }
 
+// SessionEnded is told by userID's machine that its session has ended. A
+// killed gateway said no goodbye, and its link would keep the agent's tasks for
+// the whole grace window from the one started again meanwhile.
+func (h *Hub) SessionEnded(userID string, session int64) {
+	h.mu.Lock()
+	var gone []*connection
+	for _, c := range h.byID {
+		if session != 0 && c.userID == userID && c.meta.session == session {
+			gone = append(gone, c)
+		}
+	}
+	h.mu.Unlock()
+	for _, c := range gone {
+		c.bridgeGone()
+	}
+}
+
 // releasesOf counts the releases of userID's account so far.
 func (h *Hub) releasesOf(userID string) uint64 {
 	h.mu.Lock()

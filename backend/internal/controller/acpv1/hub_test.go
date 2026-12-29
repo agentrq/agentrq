@@ -20,6 +20,12 @@ func (h *Hub) count() (all, inWS100, forUser1 int) {
 	return len(h.byID), h.perWS[100], h.perUser["user-1"]
 }
 
+func (h *Hub) read(do func()) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	do()
+}
+
 func TestHub(t *testing.T) {
 	t.Run("the fifth connection to one workspace is refused", func(t *testing.T) {
 		h := NewHub()

@@ -453,7 +453,7 @@ func (e *engineV1) teardown() {
 			idle[taskID] = true
 		}
 		// A removed member's bridge cannot come back either.
-		if errors.Is(cause, errGraceExpired) || errors.Is(cause, errAccessEnded) {
+		if errors.Is(cause, errGraceExpired) || errors.Is(cause, errAccessEnded) || errors.Is(cause, errGatewayGone) {
 			// A killed gateway started again is another connection, which found
 			// this one still holding the cut turns when it looked.
 			e.c.tellLost(e.turnsOf(cut))
@@ -461,7 +461,7 @@ func (e *engineV1) teardown() {
 		// After the detach, so no new task is offered to the link meanwhile.
 		switch {
 		case errors.Is(cause, errServerShutdown), errors.Is(cause, errAccountReleased), len(idle) == 0:
-		case errors.Is(cause, errBridgeBye), errors.Is(cause, errProcessExited), errors.Is(cause, errReplaced), errors.Is(cause, errTokenRetired):
+		case errors.Is(cause, errBridgeBye), errors.Is(cause, errGatewayGone), errors.Is(cause, errProcessExited), errors.Is(cause, errReplaced), errors.Is(cause, errTokenRetired):
 			// Often a relaunch, or the bridge is back already and its new
 			// link, once attached, is left the tasks: they stay ongoing for a grace window,
 			// for the agent to come back to. Not once the server is going,
@@ -488,7 +488,7 @@ func (e *engineV1) tellCut(cause error, cut map[int64]*session, leaving *session
 	switch {
 	case errors.Is(cause, errProcessExited):
 		note = noteProcessExited
-	case errors.Is(cause, errBridgeBye):
+	case errors.Is(cause, errBridgeBye), errors.Is(cause, errGatewayGone):
 		note = noteGatewayShutDown
 	}
 	// A released account's turns go on at its new owner, which carries them
