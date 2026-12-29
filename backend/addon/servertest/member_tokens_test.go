@@ -409,7 +409,7 @@ func TestSomebodyLeavingEndsLaunchedAgentsTokens(t *testing.T) {
 	srv := httptest.NewServer(s)
 	t.Cleanup(srv.Close)
 	launch := func(number int64) string {
-		token, err := s.tokens.CreateLaunchToken(b62(alice), b62(api), number)
+		token, err := s.tokens.CreateLaunchToken(b62(alice), b62(api), "", number)
 		s.must(err)
 		return token
 	}

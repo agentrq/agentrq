@@ -40,15 +40,18 @@ type daemonRecorder interface {
 	MachineTokenNotKept(ctx context.Context, req entity.MachineTokenNotKeptRequest) (bool, error)
 }
 
-// gatewayRecorder also tells ended of each gateway a machine says has ended.
-type gatewayRecorder struct {
+// sessionEnds also tells told of each session a machine truly says has ended.
+type sessionEnds struct {
 	daemonRecorder
-	ended func(userID string, workspaceID int64, agent string)
+	told func(userID, sessionID string)
 }
 
-func (r gatewayRecorder) UpdateSessionState(ctx context.Context, req entity.UpdateSessionStateRequest) error {
-	req.GatewayEnded = func(workspaceID int64, agent string) { r.ended(req.UserID, workspaceID, agent) }
-	return r.daemonRecorder.UpdateSessionState(ctx, req)
+func (r sessionEnds) UpdateSessionState(ctx context.Context, req entity.UpdateSessionStateRequest) error {
+	err := r.daemonRecorder.UpdateSessionState(ctx, req)
+	if err == nil && machine.SessionTerminal(req.Status) {
+		r.told(req.UserID, req.SessionID)
+	}
+	return err
 }
 
 // notifier tells the browser something changed, so a page showing machines

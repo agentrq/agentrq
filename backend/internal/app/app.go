@@ -1243,7 +1243,7 @@ func New(cfg Config) (*App, error) {
 		// agentrqd sends the account id it was enrolled with, root's former
 		// one included.
 		DecodeID: func(s string) int64 { return accountIDs.Current(monoflake.IDFromBase62(s).Int64()) },
-		OnFrame:  daemonFrames(machineRelay, gatewayRecorder{crudCtrl, acpV1Hub.GatewayEnded}, toAccount, newRestarter(cfg, crudCtrl, launcher, closed.Closed), terminalTexts),
+		OnFrame:  daemonFrames(machineRelay, sessionEnds{crudCtrl, acpV1Hub.SessionEnded}, toAccount, newRestarter(cfg, crudCtrl, launcher, closed.Closed), terminalTexts),
 		Gone:     func(machineID int64) { terminalTexts.Disconnected(machineID) },
 	}))
 

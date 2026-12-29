@@ -86,6 +86,19 @@ func TestACPTokenAuth(t *testing.T) {
 		}
 	})
 
+	t.Run("a launched agent's token says which session it is", func(t *testing.T) {
+		a := acpV1Auth{acpTokenAuth{tokens: tokens, workspaces: &fakeACPWorkspaces{}}}
+		launched := mint(t, func() (string, error) { return tokens.CreateLaunchToken(user, ws7, "s9", 0) })
+		for tok, want := range map[string]string{launched: "s9", access(t): ""} {
+			if member, session, ok := a.Holder(tok); member != "" || session != want || !ok {
+				t.Errorf("Holder gave (%q, %q, %v), want session %q", member, session, ok, want)
+			}
+		}
+		if _, _, ok := a.Holder("not a token"); ok {
+			t.Error("a token that cannot be read was taken")
+		}
+	})
+
 	unauthorized := map[string]func() (string, error){
 		"a person's session token is unauthorized": func() (string, error) { return tokens.CreateToken(user, user, "a@b.c", "A", "") },
 		"a terminal ticket is unauthorized":        func() (string, error) { return tokens.CreateTerminalTicket(user, user, "123") },

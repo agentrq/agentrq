@@ -228,27 +228,20 @@ func (h *Hub) CloseAccount(userID, reason string) int {
 	return len(account)
 }
 
-// GatewayEnded is told by an agent's machine that its gateway has ended. One
-// that was killed said no goodbye, and its link would hold the agent's tasks
-// for the whole grace window, from the agent started again meanwhile.
-func (h *Hub) GatewayEnded(userID string, workspaceID int64, agent string) {
+// SessionEnded is told by a machine that its session sessionID, base62, has
+// ended. A killed gateway said no goodbye, and its link would keep the agent's
+// tasks for the whole grace window from the one started again meanwhile.
+func (h *Hub) SessionEnded(userID, sessionID string) {
 	h.mu.Lock()
 	var gone []*connection
 	for _, c := range h.byID {
-		// A custom agent's gateway names none.
-		if c.userID == userID && c.workspaceID == workspaceID && (c.meta.Agent == "" || c.meta.Agent == agent) {
+		if c.userID == userID && c.meta.session == sessionID {
 			gone = append(gone, c)
 		}
 	}
 	h.mu.Unlock()
-	bridge := &goneBridge{until: time.Now().Add(goneWait)}
 	for _, c := range gone {
-		if c.detached() {
-			c.bridgeGone(bridge)
-		}
-	}
-	for _, c := range gone {
-		c.bridgeGone(bridge)
+		c.bridgeGone()
 	}
 }
 

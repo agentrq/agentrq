@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strconv"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -212,6 +211,9 @@ type bridgeMeta struct {
 	// member is who the bridge's token was made for, empty for the account's
 	// own: from the token, never a header.
 	member string
+	// session is the machine session whose agent it is, from the token too:
+	// empty when agentrqd did not start it.
+	session string
 }
 
 // timing is a connection's copy of the package's timings, taken when it is
@@ -250,10 +252,10 @@ type connection struct {
 	received  int64
 	unacked   int
 	grace     *time.Timer
-	graceGen  int         // which detach the running grace timer belongs to
-	gone      *goneBridge // set while the bridge may be one that has ended
-	resumes   int         // how often a socket was put under it
-	attached  bool        // the state onState last learned, or is about to
+	graceGen  int  // which detach the running grace timer belongs to
+	gone      bool // its machine says the bridge has ended
+	resumes   int  // how often a socket was put under it
+	attached  bool // the state onState last learned, or is about to
 	ended     bool
 	err       error
 	closeCode int // written by the writer once it has sent what was queued
@@ -479,7 +481,6 @@ func (c *connection) attach(ws *websocket.Conn, peerReceived int64, resumed bool
 		c.grace.Stop()
 		c.grace = nil
 	}
-	c.gone = nil // it is there after all
 	c.ws = ws
 	c.out = make(chan outgoing, outboundQueueCap+len(replay)+1)
 	received := c.received
@@ -693,38 +694,20 @@ func (c *connection) detach(ws *websocket.Conn, err error) {
 	c.detachLocked(err)
 }
 
-// goneBridge is a bridge whose machine says it has ended: one connection's,
-// the first of those it may be that has lost its socket.
-type goneBridge struct {
-	until time.Time
-	taken atomic.Bool
-}
-
-func (g *goneBridge) take() bool {
-	return g != nil && time.Now().Before(g.until) && g.taken.CompareAndSwap(false, true)
-}
-
-// bridgeGone ends the connection if its socket is lost, or else as it is: its
+// bridgeGone ends the connection now if its socket is lost, else as it is: the
 // machine's word may come first.
-func (c *connection) bridgeGone(g *goneBridge) {
+func (c *connection) bridgeGone() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.grace == nil {
-		c.gone = g
-	} else if g.take() {
+	c.gone = true
+	if c.grace != nil {
 		c.endLocked(errGatewayGone)
 	}
 }
 
-func (c *connection) detached() bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.grace != nil
-}
-
 // detachLocked needs a socket attached, as every caller has checked.
 func (c *connection) detachLocked(err error) {
-	if c.gone.take() {
+	if c.gone {
 		c.releaseLocked()
 		c.endLocked(errGatewayGone)
 		return

@@ -181,6 +181,8 @@ type Claims struct {
 	Member string `json:"mbr,omitempty"`
 	// Number is the account's number a launched agent's token was made under.
 	Number int64 `json:"num,omitempty"`
+	// Session is the machine session, base62, whose agent a launch token is for.
+	Session string `json:"ses,omitempty"`
 	// ByHand marks a token a person was given, which no number ends. One from
 	// before the mark has none, and counts as launched.
 	ByHand bool `json:"hnd,omitempty"`
@@ -342,7 +344,7 @@ type TokenService interface {
 	CreateMCPToken(userID string, by Member, workspaceID, tokenType string) (string, error)
 	CreateSupervisorToken(userID string, by Member, resource, tokenType string) (string, error)
 	CreateSupervisorLaunchToken(userID string, by Member, workspaceID string, number int64) (string, error)
-	CreateLaunchToken(userID, workspaceID string, number int64) (string, error)
+	CreateLaunchToken(userID, workspaceID, sessionID string, number int64) (string, error)
 	CreateOAuthCodeToken(userID string, by Member, workspaceID, codeChallenge string) (string, error)
 	ValidateAgentToken(ctx context.Context, tokenStr string) (*Claims, error)
 	AgentClaimsUnasked(tokenStr string) (*Claims, error)
@@ -496,10 +498,10 @@ func (s *tokenService) CreateSupervisorLaunchToken(userID string, by Member, wor
 }
 
 // CreateLaunchToken mints the workspace token agentrqd writes for an agent it
-// launches, under the account's number.
-func (s *tokenService) CreateLaunchToken(userID, workspaceID string, number int64) (string, error) {
+// launches as session sessionID (base62), under the account's number.
+func (s *tokenService) CreateLaunchToken(userID, workspaceID, sessionID string, number int64) (string, error) {
 	claims := s.mcpClaims(userID, workspaceID, "access", WorkspaceMCPTokenTTL)
-	claims.Number = number
+	claims.Number, claims.Session = number, sessionID
 	return s.signAgent(claims, "")
 }
 

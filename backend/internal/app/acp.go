@@ -99,13 +99,14 @@ func (a acpV1Auth) WorkspaceForToken(ctx context.Context, token string) (int64, 
 	return id, user, nil
 }
 
-// Member is who a token was made for, empty for the account's own.
-func (a acpV1Auth) Member(token string) (string, bool) {
+// Holder is who a token was made for, empty for the account's own, and the
+// machine session of the agent it was, empty for one no machine was sent.
+func (a acpV1Auth) Holder(token string) (member, session string, ok bool) {
 	claims, err := a.tokens.AgentClaimsUnasked(token)
 	if err != nil {
-		return "", false
+		return "", "", false
 	}
-	return claims.Member, true
+	return claims.Member, claims.Session, true
 }
 
 // Gone closes once the member a connection's token was made for may no longer

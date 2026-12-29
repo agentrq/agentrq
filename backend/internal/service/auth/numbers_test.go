@@ -38,7 +38,7 @@ func TestARaisedNumberEndsLaunchedTokens(t *testing.T) {
 		return token
 	}
 	before := map[string]string{
-		"launched":            mint(s.CreateLaunchToken("u", "0inioPIhhbt", 0)),
+		"launched":            mint(s.CreateLaunchToken("u", "0inioPIhhbt", "ses", 0)),
 		"launched supervisor": mint(s.CreateSupervisorLaunchToken("u", "", "0inioPIhhbt", 0)),
 	}
 	byHand := map[string]string{
@@ -88,7 +88,7 @@ func TestARaisedNumberEndsLaunchedTokens(t *testing.T) {
 		holds(what+" once raised", token, true)
 	}
 	for what, token := range map[string]string{
-		"launched since":            mint(s.CreateLaunchToken("u", "0inioPIhhbt", 1)),
+		"launched since":            mint(s.CreateLaunchToken("u", "0inioPIhhbt", "ses", 1)),
 		"launched supervisor since": mint(s.CreateSupervisorLaunchToken("u", "", "0inioPIhhbt", 1)),
 	} {
 		holds(what, token, true)

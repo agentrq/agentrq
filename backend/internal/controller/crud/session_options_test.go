@@ -7,8 +7,6 @@ package crud
 import (
 	"context"
 	"errors"
-	"fmt"
-	"slices"
 	"testing"
 	"time"
 
@@ -131,35 +129,6 @@ func TestUpdateSessionState_SaysAQuietSessionEnded(t *testing.T) {
 		})
 		if tc.want != (len(told) == 1) || tc.want && told[0] != monoflake.ID(7).String() {
 			t.Errorf("%s: told %v", name, told)
-		}
-	}
-}
-
-// A gateway's end is told with its agent: killed, it said no goodbye.
-func TestUpdateSessionState_SaysAGatewayEnded(t *testing.T) {
-	gateway := model.Session{ID: 9, UserID: 3, MachineID: 11, WorkspaceID: 7, Kind: "acp-gateway", Agent: "codex-acp"}
-	claude := gateway
-	claude.Kind = "claude-code"
-	for name, tc := range map[string]struct {
-		row    model.Session
-		status string
-		want   []string
-	}{
-		"it ends":     {gateway, "exited", []string{"7 codex-acp"}},
-		"it runs":     {gateway, "running", nil},
-		"Claude Code": {claude, "exited", nil},
-	} {
-		env := newMachineTelemetryEnv(t)
-		env.repo.EXPECT().GetSession(gomock.Any(), int64(9), int64(3)).Return(tc.row, nil)
-		env.repo.EXPECT().UpdateSessionState(gomock.Any(), int64(9), int64(11), tc.status, nil, nil, false).Return(nil)
-		env.repo.EXPECT().DeleteFinishedSession(gomock.Any(), int64(9)).Return(nil).AnyTimes()
-		var told []string
-		_ = env.controller.UpdateSessionState(t.Context(), entity.UpdateSessionStateRequest{
-			SessionID: monoflake.ID(9).String(), MachineID: 11, UserID: monoflake.ID(3).String(), Status: tc.status,
-			GatewayEnded: func(ws int64, agent string) { told = append(told, fmt.Sprint(ws, " ", agent)) },
-		})
-		if !slices.Equal(told, tc.want) {
-			t.Errorf("%s: told %q, want %q", name, told, tc.want)
 		}
 	}
 }

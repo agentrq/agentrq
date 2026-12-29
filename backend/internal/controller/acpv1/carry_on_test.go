@@ -432,7 +432,11 @@ func TestCarryOnAfterAnotherLinkIsLost(t *testing.T) {
 			ready(t, a)
 			a.quiet()
 			c := old.conn()
-			says(old, func() { old.hub.GatewayEnded(c.userID, c.workspaceID, c.meta.Agent) })
+			old.hub.read(func() { c.meta.session = "s1" })
+			// Another agent's end, or another account's, is not its own.
+			old.hub.SessionEnded(c.userID, "s2")
+			old.hub.SessionEnded("user-9", "s1")
+			says(old, func() { old.hub.SessionEnded(c.userID, "s1") })
 			gone()
 			carried(t, a)
 			rec.read(func() {
@@ -495,7 +499,11 @@ func TestCarryOnAfterAnotherLinkIsLost(t *testing.T) {
 func (a *agent) awaitLoss() {
 	a.t.Helper()
 	c := a.conn()
-	waitFor(a.t, c.detached)
+	waitFor(a.t, func() bool {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return c.grace != nil
+	})
 }
 
 // conn is the server's side of the agent's connection.

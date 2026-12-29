@@ -18,7 +18,6 @@ import (
 
 	machinectrl "github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/dberr"
 	"github.com/agentrq/agentrq/backend/internal/service/license"
 	"github.com/agentrq/agentrq/daemon/wire"
@@ -214,7 +213,9 @@ func TestRestart_NotStartedUnlessTheOldOneEnds(t *testing.T) {
 	}{
 		"the kill cannot be sent": {func(l *Launcher, _ *fakeCrud, c *conn) { l.Machines.Add(5, &socket{conn: c, failAt: 1}) },
 			entity.ErrLaunchUnreachable, "could not reach that machine"},
-		"the machine goes as it is taken": {func(l *Launcher, _ *fakeCrud, _ *conn) { l.Tokens = dropping{l} },
+		"the machine goes as it is taken": {func(l *Launcher, _ *fakeCrud, _ *conn) {
+			l.Number = func(context.Context, string) (int64, error) { l.Machines.Drop(5); return 0, nil }
+		},
 			entity.ErrLaunchBusy, "that machine is not connected"},
 		"it does not end": {func(l *Launcher, f *fakeCrud, _ *conn) {
 			l.EndWait = 10 * time.Millisecond
@@ -291,16 +292,12 @@ func mustGet(t *testing.T, l *Launcher) machinectrl.Conn {
 	return c
 }
 
-// dropping loses the machine's socket as the token is minted, after the
-// checks.
-type dropping struct{ l *Launcher }
-
-func (d dropping) CreateLaunchToken(string, string, int64) (string, error) {
-	d.l.Machines.Drop(5)
-	return "tok", nil
-}
-func (dropping) CreateSupervisorLaunchToken(string, auth.Member, string, int64) (string, error) {
-	return "", nil
+// The old agent has ended by the time the new one's token is minted.
+func TestRestart_ATokenThatFailsSaysTheAgentWasStopped(t *testing.T) {
+	l, _, _, _ := restartable(wire.CapabilityClaudeOptions)
+	l.Tokens = fakeTokens{err: errDatabaseDown}
+	_, err := l.Restart(t.Context(), restartOf(session7))
+	wantRefusal(t, err, entity.ErrLaunchBusy, "the agent was stopped, but could not be started again: start it from its workspace")
 }
 
 // A read that fails while it waits is read again.
