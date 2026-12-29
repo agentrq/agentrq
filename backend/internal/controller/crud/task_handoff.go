@@ -83,6 +83,12 @@ func (c *controller) HandOffTask(ctx context.Context, req entity.HandOffTaskRequ
 		from = names[m.AgentID]
 	}
 
+	// Read before anything is written: a hand-off half done cannot be repeated.
+	left, err := c.markedTurn(ctx, m.ID, req.WorkspaceID, uid)
+	if err != nil {
+		return nil, err
+	}
+
 	divider, _ := json.Marshal(handOffDivider{Type: MessageTypeAgentHandoff, From: from, To: to.ChosenAgent, Model: to.ChosenModel, Effort: to.ChosenEffort})
 	msgs := []model.Message{{ID: c.idgen.NextID(), CreatedAt: time.Now(), TaskID: m.ID, UserID: uid, Sender: "human",
 		Text: handOffText(from, to), Metadata: divider}}
@@ -114,9 +120,8 @@ func (c *controller) HandOffTask(ctx context.Context, req entity.HandOffTaskRequ
 	}
 	// Another agent cannot take the session up, and the one that left it is
 	// to start afresh when the task comes back to it.
-	left, err := c.markedTurn(ctx, updated.ID, req.WorkspaceID, uid)
-	if err != nil {
-		return nil, err
+	if now, err := c.markedTurn(ctx, updated.ID, req.WorkspaceID, uid); err == nil {
+		left = now // one may have ended or begun meanwhile
 	}
 	if err := c.repository.DeleteTaskAgentSession(ctx, updated.ID); err != nil {
 		return nil, err

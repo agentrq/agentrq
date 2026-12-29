@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -283,6 +284,86 @@ func TestTakeOverWaitsForTheDatabase(t *testing.T) {
 		a.expectParams("session/cancel", `{"sessionId":"old-1"}`)
 	})
 
+	t.Run("a Stop read of only once the next turn runs", func(t *testing.T) {
+		shrink(t, &turnOfferWait, 50*time.Millisecond)
+		rec := running()
+		asked, release := make(chan struct{}), make(chan struct{})
+		var looks atomic.Int32
+		rec.onHolder = func() {
+			if looks.Add(1) == 2 { // the look after a while
+				close(asked)
+				<-release
+			}
+		}
+		a, l := takenOver(t, rec)
+		<-asked
+		a.caughtUp()
+		a.ends(`{"stopReason":"end_turn"}`)
+		rec.wait(t, func() bool { return rec.ends(42) == 1 })
+		rec.MarkAgentTurn(context.Background(), 42, time.Time{})
+		l.DeliverTask(context.Background(), 42, "next")
+		a.expectPrompt("old-1", "next")
+		rec.mu.Lock()
+		rec.cut = nil // the turn asked about is over
+		rec.mu.Unlock()
+		close(release)
+		a.quiet()
+	})
+
+	t.Run("what was written meanwhile goes before what comes by the link", func(t *testing.T) {
+		shrink(t, &readWait, time.Millisecond)
+		rec := running()
+		rec.failures = map[string]int{"WrittenSince": 3}
+		rec.written = []agentlink.Message{{ID: 8, Text: "older"}}
+		rec.onAttach = func(l agentlink.Link) {
+			l.DeliverTask(agentlink.WithMessages(context.Background(), 9), 42, "newer")
+		}
+		a, _ := takenOver(t, rec)
+		a.caughtUp()
+		a.ends(`{"stopReason":"end_turn"}`)
+		a.answer(a.expectPrompt("old-1", "[Reply to task "+b62(42)+"] older"), `{"stopReason":"end_turn"}`)
+		a.expectPrompt("old-1", "newer")
+	})
+
+	t.Run("not once another server has taken the turn", func(t *testing.T) {
+		shrink(t, &readWait, 20*time.Millisecond)
+		rec := running()
+		rec.failures = map[string]int{"TakeOverTurn": 1}
+		a := offering(t, rec, offerOf("gone"))
+		rec.wait(t, func() bool { return rec.failures["TakeOverTurn"] == 0 })
+		rec.mu.Lock()
+		rec.cut[0].CarryOns++
+		rec.mu.Unlock()
+		if a.told() {
+			t.Fatal("it was taken from the server that has it")
+		}
+	})
+
+	t.Run("nor while its bridge has no socket here", func(t *testing.T) {
+		shrink(t, &readWait, 10*time.Millisecond)
+		rec := running()
+		rec.failures = map[string]int{"CutAgentTurns": 1 << 30}
+		a := offering(t, rec, offerOf("gone"))
+		rec.wait(t, func() bool { return rec.failures["CutAgentTurns"] < 1<<30 })
+		c := connectionOf(a)
+		a.drop()
+		for c.reaches() {
+			time.Sleep(time.Millisecond)
+		}
+		time.Sleep(50 * time.Millisecond) // a try under way
+		rec.mu.Lock()
+		rec.failures = nil
+		rec.mu.Unlock()
+		time.Sleep(100 * time.Millisecond)
+		rec.read(func() {
+			if rec.takeovers != 0 {
+				t.Error("taken for a bridge that may be at another server")
+			}
+		})
+		a.resume()
+		rec.wait(t, func() bool { return rec.takeovers == 1 })
+	})
+
 	t.Run("no longer than the connection stands", func(t *testing.T) {
 		rec := running()
 		rec.failures = map[string]int{"CutAgentTurns": 1 << 30}
@@ -302,8 +383,50 @@ func TestTakeOverWaitsForTheDatabase(t *testing.T) {
 			if rec.failures["CutAgentTurns"] != left {
 				t.Error("it reads on")
 			}
+			if len(rec.replies) != 0 {
+				t.Errorf("the task is told %q, though the next connection may take the turn", rec.replies)
+			}
 		})
 	})
+}
+
+func connectionOf(a *agent) *connection {
+	a.hub.mu.Lock()
+	defer a.hub.mu.Unlock()
+	return a.hub.byID[a.connID]
+}
+
+// A Stop pressed while the card of a replayed request was looked for: the
+// person is not asked it anew.
+func TestAStopWhileACardIsLookedFor(t *testing.T) {
+	for name, asks := range map[string]string{
+		"approval": `{"jsonrpc":"2.0","id":"1:5","method":"session/request_permission",` + askLs,
+		"question": `{"jsonrpc":"2.0","id":"1:5","method":"elicitation/create","params":{"mode":"form","sessionId":"old-1","message":"Which?","requestedSchema":{"type":"object","properties":{}}}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := running()
+			rec.past.Calls = map[string][]agentlink.TakenCall{"c9": {{Row: 7, Status: "pending"}}}
+			rec.onLookedFor = func() { rec.link(t).CancelTask(context.Background(), 42) }
+			a, _ := takenOver(t, rec)
+			a.write(asks)
+			for {
+				if m := a.next(); m.Method == "" {
+					if got := string(m.Result); !strings.Contains(got, "cancel") {
+						t.Fatalf("answered %s", got)
+					}
+					break
+				}
+			}
+			rec.read(func() {
+				if len(rec.permissions) != 0 || len(rec.questions) != 0 {
+					t.Errorf("asked anew: %v, %v", rec.permissions, rec.questions)
+				}
+				if name == "approval" && !slices.Contains(rec.callStatus, "7|cancelled") {
+					t.Errorf("the row was moved %q", rec.callStatus)
+				}
+			})
+		})
+	}
 }
 
 func TestTakeOverRefused(t *testing.T) {

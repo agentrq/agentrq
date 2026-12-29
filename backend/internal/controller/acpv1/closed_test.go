@@ -64,6 +64,12 @@ func TestAnAllowTakenOverWaitsForTheAccount(t *testing.T) {
 			rec.mu.Unlock()
 			rec.shut.Store(false)
 		}, `"outcome":"cancelled"`, ""},
+		"not to be read who has it": {func(_ *agent, rec *recorder) {
+			rec.mu.Lock()
+			rec.failures = map[string]int{"HolderOfTurn": 1 << 30}
+			rec.mu.Unlock()
+			rec.shut.Store(false)
+		}, `"outcome":"cancelled"`, card},
 		"withdrawn while it waits": {func(a *agent, _ *recorder) {
 			a.write(`{"jsonrpc":"2.0","method":"$/cancel_request","params":{"requestId":"1:5"}}`)
 		}, "-32800", card},
@@ -71,6 +77,8 @@ func TestAnAllowTakenOverWaitsForTheAccount(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			shrink(t, &closedLook, 10*time.Millisecond)
+			shrink(t, &readWait, time.Millisecond)
+			shrink(t, &readMost, 20*time.Millisecond)
 			rec := running()
 			rec.openRequest, rec.heldVerdict = card, "allow"
 			rec.past.Calls = map[string][]agentlink.TakenCall{"c9": {{Row: 7, Status: "pending"}}}

@@ -141,11 +141,11 @@ func (ps *WorkspaceServer) CutAgentTurns(ctx context.Context, linkID, agent stri
 }
 
 // waitsToCarryOn is whether an attached agent is to carry the task's cut turn
-// on by itself, having none queued or running for it yet. It is taken to while
-// that cannot be read: a message given meanwhile would end the cut turn.
-func (ps *WorkspaceServer) waitsToCarryOn(ctx context.Context, taskID int64) bool {
+// on by itself, having none queued or running for it yet. With an error that is
+// not known: a message given meanwhile would end the cut turn.
+func (ps *WorkspaceServer) waitsToCarryOn(ctx context.Context, taskID int64) (bool, error) {
 	if _, held := ps.linkHolding(taskID); held {
-		return false
+		return false, nil
 	}
 	for _, l := range ps.agentLinks() {
 		info := ps.reportedAgent(l.ID())
@@ -153,11 +153,20 @@ func (ps *WorkspaceServer) waitsToCarryOn(ctx context.Context, taskID int64) boo
 			continue
 		}
 		cut, err := ps.CutAgentTurns(ctx, l.ID(), info.Name)
-		if err != nil || slices.ContainsFunc(cut, func(t agentlink.CutTurn) bool { return t.TaskID == taskID }) {
-			return true
+		if err != nil {
+			return false, err
+		}
+		if slices.ContainsFunc(cut, func(t agentlink.CutTurn) bool { return t.TaskID == taskID }) {
+			return true, nil
 		}
 	}
-	return false
+	return false, nil
+}
+
+// mayCarryOn is waitsToCarryOn, or that it is not known.
+func (ps *WorkspaceServer) mayCarryOn(ctx context.Context, taskID int64) bool {
+	waits, err := ps.waitsToCarryOn(ctx, taskID)
+	return waits || err != nil
 }
 
 // StartCarryOn counts a carry-on of the cut turn t, false when it is not to

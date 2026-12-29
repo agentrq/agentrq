@@ -488,6 +488,20 @@ func TestTakenCardIsReadUntilTheDatabaseSays(t *testing.T) {
 	}
 }
 
+// unreadOnce is a store whose database fails the first read of a turn.
+type unreadOnce struct {
+	*fakeSessions
+	read bool
+}
+
+func (s *unreadOnce) Turn(ctx context.Context, taskID int64) (agentlink.CutTurn, bool, error) {
+	if !s.read {
+		s.read = true
+		return agentlink.CutTurn{}, false, errNoDatabase
+	}
+	return s.fakeSessions.Turn(ctx, taskID)
+}
+
 // What cannot be read is no reason to call an answer too late, or a Stop done.
 func TestNobodyIsToldNoWhileTheTurnCannotBeRead(t *testing.T) {
 	ctx := context.Background()
@@ -515,6 +529,40 @@ func TestNobodyIsToldNoWhileTheTurnCannotBeRead(t *testing.T) {
 	fileAsked(m.ps, "acp1:old", 42, 5, p)
 	if err := m.ps.SendPermissionVerdict(ctx, onCard(42, 5, "allow")); !errors.Is(err, errAnswerNotSaved) {
 		t.Errorf("an answer for a link that is gone: %v; want it given again", err)
+	}
+
+	// Nor does its card go on saying what was not saved.
+	m = unread(t)
+	m.says(5, 1, "agent", lsCard)
+	marked := ""
+	m.ps.AttachAgentLink(&raceLink{fakeLink: &fakeLink{id: "acp1:old"}, during: func() bool {
+		marked, _ = m.card(t, 5)["status"].(string)
+		return false
+	}})
+	fileAsked(m.ps, "acp1:old", 42, 5, p)
+	if err := m.ps.SendPermissionVerdict(ctx, onCard(42, 5, "allow")); !errors.Is(err, errAnswerNotSaved) || marked != "allow" || m.card(t, 5)["status"] != "pending" {
+		t.Errorf("an answer its link does not take: %v, the card %v; want it to wait", err, m.card(t, 5))
+	}
+
+	// A Stop that could not read the turn leaves its mark for the next one.
+	m = unread(t)
+	if o := m.ps.StopTask(ctx, 42); !errors.Is(o.Err, errNoDatabase) || len(m.store.turns) != 0 {
+		t.Errorf("stopped: %+v, marked %q; want the turn left as it was", o, m.store.turns)
+	}
+
+	// One running here ends all the same, and its mark with it.
+	for _, archived := range []bool{false, true} {
+		m = newMoving(t)
+		m.store.running = &m.turn
+		m.ps.AttachAgentLink(&replayingLink{fakeLink: &fakeLink{id: "acp1:new", hasTask: map[int64]bool{42: true}}})
+		m.ps.agentSessions = &unreadOnce{fakeSessions: m.store}
+		var seen *agentlink.CutTurn
+		if archived {
+			seen = &m.turn
+		}
+		if o := m.ps.cancel(ctx, 42, true, seen); !o.Stopped || m.store.running != nil {
+			t.Errorf("archived %v: stopped %+v, still marked %v", archived, o, m.store.running)
+		}
 	}
 
 	m = newMoving(t)

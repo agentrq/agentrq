@@ -114,6 +114,8 @@ type recorder struct {
 	cutClosed    []int64 // tasks CloseCutTurn was asked about
 	written      []agentlink.Message
 	onWritten    func() // called as a taken turn is redelivered
+	onHolder     func() // called as a turn's holder is asked for
+	onLookedFor  func() // called as the card of a replayed request is looked for
 	writtenAfter time.Time
 	writtenErr   error
 	failures     map[string]int                    // by method, how many of its next calls the database fails
@@ -482,6 +484,9 @@ func (r *recorder) EndAgentTurn(_ context.Context, t agentlink.CutTurn) bool {
 }
 
 func (r *recorder) HolderOfTurn(_ context.Context, t agentlink.CutTurn) agentlink.TurnHolder {
+	if r.onHolder != nil {
+		r.onHolder()
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.fails("HolderOfTurn") != nil {
@@ -508,7 +513,7 @@ func (r *recorder) TakeOverTurn(_ context.Context, _ string, t agentlink.CutTurn
 	}
 	r.cut[i].CarryOns++
 	if err := r.fails("TakeOverTurn's answer"); err != nil {
-		return agentlink.TakenTurn{}, false, err
+		return agentlink.TakenTurn{}, false, fmt.Errorf("%w: %w", agentlink.ErrMaybeTaken, err)
 	}
 	r.takeovers++
 	past := r.past
@@ -517,6 +522,9 @@ func (r *recorder) TakeOverTurn(_ context.Context, _ string, t agentlink.CutTurn
 }
 
 func (r *recorder) TakenRequest(_ context.Context, _ string, _ agentlink.CutTurn, key string, p agentlink.PermissionRequest, wait func(string)) (string, string) {
+	if r.onLookedFor != nil {
+		r.onLookedFor()
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.keysAsked = append(r.keysAsked, key)
@@ -528,6 +536,9 @@ func (r *recorder) TakenRequest(_ context.Context, _ string, _ agentlink.CutTurn
 }
 
 func (r *recorder) TakenQuestion(context.Context, agentlink.CutTurn, agentlink.Question) *agentlink.TakenQuestion {
+	if r.onLookedFor != nil {
+		r.onLookedFor()
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.openQuestion

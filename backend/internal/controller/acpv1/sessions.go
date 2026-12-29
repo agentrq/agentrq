@@ -520,6 +520,8 @@ func (e *engineV1) logout(taskID int64) {
 	e.note(taskID, noteLoggedOut)
 }
 
+const errSessionUnread err = "the task's session could not be read"
+
 // sessionFor finds or opens the session a task's turn runs on, and marks it
 // busy so it cannot be evicted: the task's own, else the one it last ran on,
 // taken up again, else the idle session (waiting for it while it is still
@@ -549,7 +551,10 @@ func (e *engineV1) sessionFor(ctx context.Context, taskID int64) (s *session, fr
 	}
 	kept, ok, err := e.keptSession(ctx, taskID)
 	if err != nil {
-		return nil, false, err // a new session would cost the task its context
+		// A new session would cost the task its context. The task is shown this
+		// error, and the database's may name its host and user.
+		zlog.Warn().Err(err).Int64("task_id", taskID).Msg("acp v1: could not read the task's session")
+		return nil, false, errSessionUnread
 	}
 	if !ok {
 		s, err = e.openFor(ctx, taskID, nil)

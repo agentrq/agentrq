@@ -141,7 +141,15 @@ func (e *engineV1) requestPermission(ctx context.Context, params json.RawMessage
 				}
 				// Another may have taken the turn over meanwhile, and it writes
 				// what became of the call.
-				if e.holderOf(ctx, *turn) != agentlink.TurnMine {
+				switch e.holderOf(ctx, *turn) {
+				case agentlink.TurnOver, agentlink.TurnOthers:
+					return cancelled, nil
+				case agentlink.TurnUnread: // nobody else ends it
+					if !errors.Is(context.Cause(ctx), agentlink.ErrTurnMoves) {
+						s.proj.refuse(req.ToolCall.ToolCallID, asks)
+						e.ws.SetToolCallStatus(context.WithoutCancel(ctx), row, "cancelled", "")
+						e.ws.AgentLeftRequest(context.WithoutCancel(ctx), e.linkID, id)
+					}
 					return cancelled, nil
 				}
 				if now, ok := e.ws.AnswerNow(ctx, e.linkID, id); ok && now != "allow" {
@@ -154,6 +162,9 @@ func (e *engineV1) requestPermission(ctx context.Context, params json.RawMessage
 		}
 		if id != "" {
 			ask.RequestID, open = id, true
+		} else if e.stoppedReplay(ctx, s) { // stopped while its card was looked for
+			e.ws.SetToolCallStatus(context.WithoutCancel(ctx), row, "cancelled", "")
+			return cancelled, nil
 		}
 	}
 	requestID := ask.RequestID

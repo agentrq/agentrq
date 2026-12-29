@@ -705,6 +705,9 @@ func (ps *WorkspaceServer) giveAnswer(ctx context.Context, call *permissionCall)
 	if !ok && !call.unsaved && ps.routed && nativeRequest(call.p.RequestID) {
 		var err error
 		if held, err = ps.turnMoves(ctx, taskID); err != nil {
+			if !said {
+				ps.takeBack(ctx, call)
+			}
 			return errAnswerNotSaved // kept here alone, the next server would never have it
 		}
 	}

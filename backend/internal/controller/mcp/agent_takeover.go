@@ -82,8 +82,8 @@ func cardOf(m entity.Message) cardMetadata {
 
 // TakeOverTurn moves the running turn t to the link linkID, false when it is
 // not the link's to take: it ended, or was carried on or taken by another. With
-// an error it may be the link's all the same, its take-over written and the
-// answer lost: t is then to be read again, and taken as it is counted now.
+// agentlink.ErrMaybeTaken it may be the link's all the same, its take-over
+// written and the answer lost: it is then counted once more than t.
 func (ps *WorkspaceServer) TakeOverTurn(ctx context.Context, linkID string, t agentlink.CutTurn) (agentlink.TakenTurn, bool, error) {
 	if ps.agentSessions == nil {
 		return agentlink.TakenTurn{}, false, nil
@@ -100,7 +100,7 @@ func (ps *WorkspaceServer) TakeOverTurn(ctx context.Context, linkID string, t ag
 	}
 	ok, err := ps.agentSessions.TakeOver(ctx, t)
 	if err != nil {
-		return agentlink.TakenTurn{}, false, fmt.Errorf("could not take a running turn over: %w", err)
+		return agentlink.TakenTurn{}, false, fmt.Errorf("%w: %w", agentlink.ErrMaybeTaken, err)
 	}
 	if !ok {
 		return agentlink.TakenTurn{}, false, nil
@@ -625,17 +625,23 @@ func (ps *WorkspaceServer) CloseLeftTurns(ctx context.Context) {
 // here runs it, or one is still being told it: what it waits on is on its way,
 // or may be.
 func (ps *WorkspaceServer) turnMoves(ctx context.Context, taskID int64) (bool, error) {
+	_, moves, err := ps.movingTurn(ctx, taskID)
+	return moves, err
+}
+
+// movingTurn is turnMoves, and the turn.
+func (ps *WorkspaceServer) movingTurn(ctx context.Context, taskID int64) (agentlink.CutTurn, bool, error) {
 	if ps.agentSessions == nil || taskID == 0 {
-		return false, nil
+		return agentlink.CutTurn{}, false, nil
 	}
 	if l, held := ps.linkHolding(taskID); held {
 		r, ok := l.(interface{ Replays(taskID int64) bool })
 		if !ok || !r.Replays(taskID) {
-			return false, nil
+			return agentlink.CutTurn{}, false, nil
 		}
 	}
-	_, marked, err := ps.agentSessions.Turn(ctx, taskID)
-	return marked, err
+	t, marked, err := ps.agentSessions.Turn(ctx, taskID)
+	return t, marked && err == nil, err
 }
 
 // pendingQuestion is a task's question still waiting for an answer.

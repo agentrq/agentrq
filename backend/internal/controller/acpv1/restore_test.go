@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -235,7 +234,10 @@ func TestRestore(t *testing.T) {
 		rec := &recorder{kept: keptOld(), failures: map[string]int{"AgentSession": 1 << 30}}
 		l := startAgent(t, rec).readyAsking(rec)
 		l.DeliverTask(context.Background(), 42, "go")
-		rec.wait(t, func() bool { return len(rec.replies) == 1 && strings.HasPrefix(rec.replies[0], "42|"+noteErrorPrefix) })
+		// Not the database's own error, which may name its host and user.
+		rec.wait(t, func() bool {
+			return slices.Equal(rec.replies, []string{"42|" + noteAnsweredWithError(string(errSessionUnread))})
+		})
 	})
 
 	t.Run("a restore cut off by the connection ending gives up without a notice", func(t *testing.T) {
