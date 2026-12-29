@@ -51,6 +51,17 @@ func (b *fakeBackend) sendPong(t *testing.T, data string) {
 	}
 }
 
+// closeSocket ends the connection with a close frame, as a server does.
+func (b *fakeBackend) closeSocket(t *testing.T, code int) {
+	t.Helper()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	ws := b.sockets[len(b.sockets)-1]
+	if err := ws.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(code, "account moved"), time.Now().Add(5*time.Second)); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+}
+
 // refuseNext makes the backend refuse the next n dials.
 func (b *fakeBackend) refuseNext(n int) {
 	b.mu.Lock()
@@ -116,6 +127,43 @@ func TestTheWaitStartsOverOnlyAfterAConnectionThatWorked(t *testing.T) {
 				}
 			}
 
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("waits = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// A server that moves a machine to another one says so, often right after an
+// outage and before the first keepalive: that outage's long wait is over. One
+// that only ever sends it on is backed off.
+func TestAMachineSentOnComesBackSoon(t *testing.T) {
+	const ms = time.Millisecond
+	// After five refused dials, with the random part at one half.
+	for name, tc := range map[string]struct {
+		code int
+		want []time.Duration
+	}{
+		"sent on":     {websocket.CloseGoingAway, []time.Duration{3000 * ms, 1500 * ms, 3000 * ms, 6000 * ms}},
+		"turned away": {websocket.ClosePolicyViolation, []time.Duration{24000 * ms, 45000 * ms, 45000 * ms, 45000 * ms}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newBackend(t)
+			b.rejectAt = 5
+			clock := make(waitClock, 64)
+			start(t, b, func(l *Link) {
+				l.Rand = func() float64 { return 0.5 }
+				l.After = clock.After
+			})
+			for range 5 {
+				clock.next(t)
+			}
+			var got []time.Duration
+			for i := range tc.want {
+				waitFor(t, func() bool { return len(b.controls(t, wire.OpHello)) > i }, "it did not come back")
+				b.closeSocket(t, tc.code)
+				got = append(got, clock.next(t))
+			}
 			if !slices.Equal(got, tc.want) {
 				t.Fatalf("waits = %v, want %v", got, tc.want)
 			}
