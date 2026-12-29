@@ -490,8 +490,9 @@ status, since the poller and every count read the status.
 that leaves it off tells nobody.
 
 **What tells people of an event reads through `noticerepo`** (email, push,
-Slack, add-on events): each event is told once, so a read that failed as a
-connection dropped, not made again, is a notice nobody gets.
+Slack, add-on events), with `noticerepo.Event`'s context: it is told once, so a
+read lost with its connection is a notice nobody gets. Never that context for a
+request: Slack repeats one it waits 3 s for.
 
 **A question nobody waits for must not stay pending**, or its buttons can only
 fail and the task needs input for good. `askHuman` closes it however the wait

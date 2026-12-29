@@ -105,25 +105,44 @@ func TestANoticeReadsAgain(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				c := &cut{fails: 3, err: errCut}
-				if id, err := read(t.Context(), New(c)); err != nil || id != 7 || c.reads != 4 {
+				if id, err := read(Event(t.Context()), New(c)); err != nil || id != 7 || c.reads != 4 {
 					t.Errorf("read %d, %v after %d reads", id, err, c.reads)
 				}
 				c = &cut{fails: 1, err: base.ErrNotFound}
-				if _, err := read(t.Context(), New(c)); !errors.Is(err, base.ErrNotFound) || c.reads != 1 {
+				if _, err := read(Event(t.Context()), New(c)); !errors.Is(err, base.ErrNotFound) || c.reads != 1 {
 					t.Errorf("a row that is gone: %v after %d reads", err, c.reads)
+				}
+				c = &cut{fails: 1, err: errCut} // Slack, say, waits 3s for an answer
+				if _, err := read(t.Context(), New(c)); !errors.Is(err, errCut) || c.reads != 1 {
+					t.Errorf("a request somebody waits on: %v after %d reads", err, c.reads)
 				}
 			})
 		})
 	}
 }
 
-// The event bus drops what a reader does not take within 5s.
-func TestANoticeIsGivenUpBeforeTheBusDropsTheNext(t *testing.T) {
+// However many reads an event takes, they share its time.
+func TestAnEventIsGivenUpAsAWhole(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		start, ctx, repo := time.Now(), Event(t.Context()), New(&cut{fails: 1000, err: errCut})
+		for range 3 {
+			if _, err := repo.SystemGetTask(ctx, 7); !errors.Is(err, errCut) {
+				t.Error(err)
+			}
+		}
+		if took := time.Since(start); took < eventWait-mostWait || took > eventWait {
+			t.Errorf("given up after %v", took)
+		}
+	})
+}
+
+func TestAnEventEndsWithItsContext(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
 		start := time.Now()
-		_, err := New(&cut{fails: 1000, err: errCut}).SystemGetTask(t.Context(), 7)
-		if took := time.Since(start); !errors.Is(err, errCut) || took >= 5*time.Second {
-			t.Errorf("%v after %v", err, took)
+		if _, err := New(&cut{fails: 1000, err: errCut}).SystemGetTask(Event(ctx), 7); !errors.Is(err, errCut) || time.Since(start) != time.Second {
+			t.Errorf("%v after %v", err, time.Since(start))
 		}
 	})
 }

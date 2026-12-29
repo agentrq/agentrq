@@ -195,7 +195,9 @@ func closed(t *testing.T, out <-chan addon.Event) {
 
 // An add-on is sent the events it may be, named, each with its workspace:
 // a person's Pano edit gets its doc's. The rest never reach it.
-func TestAddOnEvents(t *testing.T) {
+func TestAddOnEvents(t *testing.T) { synctest.Test(t, testAddOnEvents) }
+
+func testAddOnEvents(t *testing.T) {
 	bus := newFakeBus()
 	repo := &fakeAddOnRepo{panoWS: 11}
 	s := &addOnServices{pubsub: bus, repo: repo}
@@ -230,6 +232,7 @@ func TestAddOnEvents(t *testing.T) {
 	repo.panoErr = errors.New("db down")
 	bus.ch <- entity.CRUDEvent{Action: entity.ActionPanoUpdate, UserID: 7, ResourceType: entity.ResourcePano, ResourceID: 9}
 	bus.ch <- entity.CRUDEvent{Action: entity.ActionTaskDelete, WorkspaceID: 5, ResourceType: entity.ResourceTask, ResourceID: 3}
+	time.Sleep(time.Minute) // the read is made again for a while
 	if got := next(t, out); got.Type != "task.deleted" {
 		t.Errorf("after a dropped event = %+v", got)
 	}

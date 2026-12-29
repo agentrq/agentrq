@@ -24,6 +24,7 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
+	"github.com/agentrq/agentrq/backend/internal/repository/noticerepo"
 	"github.com/agentrq/agentrq/backend/internal/service/egress"
 	"github.com/agentrq/agentrq/backend/internal/service/idgen"
 	svclog "github.com/agentrq/agentrq/backend/internal/service/log"
@@ -244,6 +245,7 @@ func (c *controller) Start(ctx context.Context) error {
 
 func (c *controller) processEvent(ctx context.Context, ev entity.CRUDEvent) {
 	defer recovery.Log("[push] handling an event")
+	ctx = noticerepo.Event(ctx)
 	ws, err := c.repo.SystemGetWorkspace(ctx, ev.WorkspaceID)
 	if err != nil {
 		unread(err, "workspace", ev.WorkspaceID)

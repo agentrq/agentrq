@@ -26,6 +26,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
+	"github.com/agentrq/agentrq/backend/internal/repository/noticerepo"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
@@ -1501,7 +1502,7 @@ func (c *controller) Start(ctx context.Context) error {
 		return nil
 	}
 	// A card posted is published, to be counted.
-	res, err := c.pubsub.Subscribe(ctx, pubsub.SubscribeRequest{PubSubID: entity.PubSubTopicCRUD, Tells: 1})
+	res, err := c.pubsub.Subscribe(ctx, pubsub.SubscribeRequest{PubSubID: entity.PubSubTopicCRUD, Tells: 1, Buffer: noticerepo.Buffer})
 	if err != nil {
 		return fmt.Errorf("failed to subscribe to CRUD topic: %w", err)
 	}
@@ -1558,6 +1559,7 @@ func (c *controller) processEvent(ctx context.Context, event entity.CRUDEvent) {
 // held ones are posted one after another.
 func (c *controller) handle(ctx context.Context, event entity.CRUDEvent, wasHeld bool) {
 	defer recovery.Log("[slack] handling an event")
+	ctx = noticerepo.Event(ctx)
 	start := c.tell
 	if wasHeld {
 		start = func(_ string, f func()) { f() }

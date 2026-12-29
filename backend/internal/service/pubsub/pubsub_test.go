@@ -482,3 +482,28 @@ func TestNoSubscriptionOnceClosed(t *testing.T) {
 		assert.Nil(t, sub, when)
 	}
 }
+
+// A subscriber busy for longer than a delivery may take still gets what came
+// meanwhile, up to its buffer.
+func TestABufferedSubscriberMissesNothingWhileBusy(t *testing.T) {
+	s := newService(t, 10*time.Millisecond)
+	ctx := context.Background()
+	_, err := s.Create(ctx, CreatePubSubRequest{ID: 1})
+	require.NoError(t, err)
+	sub, err := s.Subscribe(ctx, SubscribeRequest{PubSubID: 1, Buffer: 2})
+	require.NoError(t, err)
+	for range 2 {
+		_, err = s.Publish(ctx, PublishRequest{PubSubID: 1, Event: "one"})
+		require.NoError(t, err)
+	}
+	waitPublishersDone(t)
+	time.Sleep(50 * time.Millisecond)
+	for range 2 {
+		select {
+		case ev := <-sub.Events:
+			assert.Equal(t, "one", ev)
+		default:
+			t.Fatal("an event was dropped")
+		}
+	}
+}
