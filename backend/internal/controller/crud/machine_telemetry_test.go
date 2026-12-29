@@ -317,7 +317,7 @@ func TestUpdateSessionStateCountsOpenAndClose(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			env := newMachineTelemetryEnv(t)
 			env.repo.EXPECT().GetSession(gomock.Any(), int64(500), testUserID).
-				Return(model.Session{ID: 500, UserID: testUserID, WorkspaceID: testWorkspaceID}, nil)
+				Return(model.Session{ID: 500, UserID: testUserID, MachineID: 7, WorkspaceID: testWorkspaceID}, nil)
 			env.repo.EXPECT().UpdateSessionState(gomock.Any(), int64(500), int64(7), tc.status, gomock.Any(), gomock.Any(), false).Return(nil)
 			if tc.terminal {
 				env.repo.EXPECT().DeleteFinishedSession(gomock.Any(), int64(500)).Return(nil)
@@ -354,6 +354,8 @@ func TestUpdateSessionStateCountsOpenAndClose(t *testing.T) {
 // "starting" is the row being written, which CreateSession already counted.
 func TestUpdateSessionStateDoesNotCountStarting(t *testing.T) {
 	env := newMachineTelemetryEnv(t)
+	env.repo.EXPECT().GetSession(gomock.Any(), int64(500), testUserID).
+		Return(model.Session{ID: 500, UserID: testUserID, MachineID: 7, WorkspaceID: testWorkspaceID}, nil)
 	env.repo.EXPECT().UpdateSessionState(gomock.Any(), int64(500), int64(7), machinerules.SessionStarting, gomock.Any(), gomock.Any(), false).Return(nil)
 
 	err := env.controller.UpdateSessionState(t.Context(), entity.UpdateSessionStateRequest{
@@ -421,7 +423,7 @@ func TestUpdateSessionStateSurvivesAnUnreadableSession(t *testing.T) {
 func TestUpdateSessionStateDoesNotCountAFailedWrite(t *testing.T) {
 	env := newMachineTelemetryEnv(t)
 	env.repo.EXPECT().GetSession(gomock.Any(), int64(500), testUserID).
-		Return(model.Session{ID: 500, UserID: testUserID, WorkspaceID: testWorkspaceID}, nil)
+		Return(model.Session{ID: 500, UserID: testUserID, MachineID: 7, WorkspaceID: testWorkspaceID}, nil)
 	env.repo.EXPECT().UpdateSessionState(gomock.Any(), int64(500), int64(7), machinerules.SessionRunning, gomock.Any(), gomock.Any(), false).
 		Return(errors.New("database unavailable"))
 
@@ -659,7 +661,7 @@ func TestASignInIsNotCountedAsASession(t *testing.T) {
 	}
 	for _, status := range []string{machinerules.SessionRunning, machinerules.SessionExited} {
 		env.repo.EXPECT().GetSession(gomock.Any(), int64(500), testUserID).
-			Return(model.Session{ID: 500, UserID: testUserID, WorkspaceID: testWorkspaceID, Kind: model.SessionKindACPLogin}, nil)
+			Return(model.Session{ID: 500, UserID: testUserID, MachineID: 7, WorkspaceID: testWorkspaceID, Kind: model.SessionKindACPLogin}, nil)
 		env.repo.EXPECT().UpdateSessionState(gomock.Any(), int64(500), int64(7), status, gomock.Any(), gomock.Any(), false).Return(nil)
 		if status == machinerules.SessionExited {
 			env.repo.EXPECT().DeleteFinishedSession(gomock.Any(), int64(500)).Return(nil)

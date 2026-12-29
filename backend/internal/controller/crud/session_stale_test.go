@@ -105,7 +105,7 @@ func TestUpdateSessionStateKeepsOneToStartAgain(t *testing.T) {
 func TestUpdateSessionStateCountsAKeptEndOnce(t *testing.T) {
 	env := newMachineTelemetryEnv(t)
 	ended := time.Now()
-	kept := model.Session{ID: 500, UserID: testUserID, WorkspaceID: testWorkspaceID, Status: "running"}
+	kept := model.Session{ID: 500, UserID: testUserID, MachineID: 11, WorkspaceID: testWorkspaceID, Status: "running"}
 	env.repo.EXPECT().GetSession(gomock.Any(), int64(500), testUserID).DoAndReturn(
 		func(context.Context, int64, int64) (model.Session, error) { return kept, nil }).Times(2)
 	env.repo.EXPECT().KeepSessionForRestart(gomock.Any(), int64(500), int64(11), nil, ended.UTC(), false).DoAndReturn(

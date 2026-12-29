@@ -129,7 +129,8 @@ type Session struct {
 	checked  time.Time
 	checkErr error
 
-	accepted atomic.Bool
+	accepted       atomic.Bool
+	terminalFrames rate
 }
 
 // Accept tells a daemon that waits to hear it that its machine is one to send

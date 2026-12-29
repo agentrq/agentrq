@@ -10,6 +10,8 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/agentrq/agentrq/daemon/wire"
 )
@@ -112,6 +114,7 @@ func outFrame(t *testing.T, session uint64, payload []byte) wire.Frame {
 }
 
 func TestOutputReachesEveryViewer(t *testing.T) {
+	sender := &Session{Identity: Identity{MachineID: 11}}
 	r, _, _ := relayWithMachine(t)
 	a, b := &fakeViewer{}, &fakeViewer{}
 
@@ -126,7 +129,7 @@ func TestOutputReachesEveryViewer(t *testing.T) {
 	}
 
 	payload := []byte{0x1b, '[', '2', 'K', 0xff, 0x00}
-	r.FromDaemon(outFrame(t, 7, payload))
+	r.FromDaemon(sender, outFrame(t, 7, payload))
 
 	for name, v := range map[string]*fakeViewer{"a": a, "b": b} {
 		fs := v.frames()
@@ -185,6 +188,7 @@ func TestTheDaemonIsToldWhenTheLastViewerLeaves(t *testing.T) {
 // One slow browser must not stall a session for everyone else, nor back up
 // into the daemon.
 func TestASlowViewerIsDroppedRatherThanBlockingTheOthers(t *testing.T) {
+	sender := &Session{Identity: Identity{MachineID: 11}}
 	r, _, _ := relayWithMachine(t)
 	good := &fakeViewer{}
 	bad := &fakeViewer{err: errors.New("socket full")}
@@ -196,7 +200,7 @@ func TestASlowViewerIsDroppedRatherThanBlockingTheOthers(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	r.FromDaemon(outFrame(t, 7, []byte("hello")))
+	r.FromDaemon(sender, outFrame(t, 7, []byte("hello")))
 
 	if len(good.frames()) != 1 {
 		t.Error("the working viewer missed a frame because of the broken one")
@@ -263,9 +267,94 @@ func TestInputToAnUnattachedSessionIsRefused(t *testing.T) {
 	}
 }
 
+func TestRelayRatesFollowViewers(t *testing.T) {
+	sender := &Session{Identity: Identity{MachineID: 11}}
+	r, _, _ := relayWithMachine(t)
+	f := outFrame(t, 7, []byte("hello"))
+	r.FromDaemon(sender, f)
+	if len(r.rates) != 0 {
+		t.Fatal("unwatched output created a rate counter")
+	}
+	v := &fakeViewer{}
+	if err := r.Attach(7, 11, v); err != nil {
+		t.Fatal(err)
+	}
+	other := &Session{Identity: Identity{MachineID: 12}}
+	r.FromDaemon(other, f)
+	if len(v.frames()) != 0 || r.rates[7].used != 0 {
+		t.Fatal("foreign output reached a viewer or used the terminal's budget")
+	}
+	r.FromDaemon(sender, f)
+	if len(v.frames()) != 1 || r.rates[7].used != len(f.Payload) {
+		t.Fatal("watched output was not delivered and counted")
+	}
+	second := &fakeViewer{}
+	if err := r.Attach(7, 11, second); err != nil {
+		t.Fatal(err)
+	}
+	r.Detach(7, v)
+	if r.rates[7].used != len(f.Payload) {
+		t.Fatal("a change of viewers reset the terminal's budget")
+	}
+	r.Detach(7, second)
+	r.FromDaemon(sender, f)
+	if len(r.rates) != 0 {
+		t.Fatal("late output left a rate counter after the last viewer detached")
+	}
+}
+
+// Twenty busy terminals held up for ten seconds arrive all at once.
+func TestABacklogOfOutputIsNotDropped(t *testing.T) {
+	sender := &Session{Identity: Identity{MachineID: 11}}
+	r, _, _ := relayWithMachine(t)
+	const terminals, frames = 20, 10 * 40
+	v := &fakeViewer{}
+	for id := range uint64(terminals) {
+		if err := r.Attach(id+1, 11, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := len(v.frames())
+	for i := range terminals * frames {
+		r.FromDaemon(sender, outFrame(t, uint64(i%terminals+1), []byte("x")))
+	}
+	if got := len(v.frames()) - before; got != terminals*frames {
+		t.Fatalf("delivered %d of %d queued frames", got, terminals*frames)
+	}
+}
+
+func TestRelayFrameLimitIsPerConnection(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r, _, _ := relayWithMachine(t)
+		v := &fakeViewer{}
+		if err := r.Attach(7, 11, v); err != nil {
+			t.Fatal(err)
+		}
+		sender := &Session{Identity: Identity{MachineID: 11}}
+		for i := range daemonFrameLimit {
+			r.FromDaemon(sender, wire.Frame{Type: wire.TypeOutput, SessionID: uint64(i + 8)})
+		}
+		f := outFrame(t, 7, []byte("hello"))
+		r.FromDaemon(sender, f)
+		if len(v.frames()) != 0 || len(r.rates) != 1 {
+			t.Fatal("unwatched frames bypassed the connection limit or allocated session counters")
+		}
+		r.FromDaemon(&Session{Identity: sender.Identity}, f)
+		if len(v.frames()) != 1 {
+			t.Fatal("a new connection inherited the frame limit")
+		}
+		time.Sleep(RateWindow)
+		r.FromDaemon(sender, f)
+		if len(v.frames()) != 2 {
+			t.Fatal("the connection was still limited after the window elapsed")
+		}
+	})
+}
+
 // Megabytes a second is not somebody working, it is a process that has gone
 // wrong. The daemon's own resync is what repairs the viewer's screen.
 func TestTheRateCapStopsARunawaySession(t *testing.T) {
+	sender := &Session{Identity: Identity{MachineID: 11}}
 	r, _, _ := relayWithMachine(t)
 	v := &fakeViewer{}
 	if err := r.Attach(7, 11, v); err != nil {
@@ -275,7 +364,7 @@ func TestTheRateCapStopsARunawaySession(t *testing.T) {
 	chunk := bytes.Repeat([]byte("x"), 64*1024)
 	sent := 0
 	for i := 0; i < 64; i++ { // 4 MiB in one window
-		r.FromDaemon(outFrame(t, 7, chunk))
+		r.FromDaemon(sender, outFrame(t, 7, chunk))
 		sent++
 	}
 
@@ -295,6 +384,7 @@ func TestTheRateCapStopsARunawaySession(t *testing.T) {
 // Separate sessions have separate budgets: one noisy session must not silence
 // a quiet one.
 func TestTheRateCapIsPerSession(t *testing.T) {
+	sender := &Session{Identity: Identity{MachineID: 11}}
 	r, _, _ := relayWithMachine(t)
 	noisy, quiet := &fakeViewer{}, &fakeViewer{}
 	if err := r.Attach(7, 11, noisy); err != nil {
@@ -306,9 +396,9 @@ func TestTheRateCapIsPerSession(t *testing.T) {
 
 	chunk := bytes.Repeat([]byte("x"), 64*1024)
 	for i := 0; i < 64; i++ {
-		r.FromDaemon(outFrame(t, 7, chunk))
+		r.FromDaemon(sender, outFrame(t, 7, chunk))
 	}
-	r.FromDaemon(outFrame(t, 8, []byte("just a little")))
+	r.FromDaemon(sender, outFrame(t, 8, []byte("just a little")))
 
 	if len(quiet.frames()) != 1 {
 		t.Error("a noisy session silenced a quiet one")

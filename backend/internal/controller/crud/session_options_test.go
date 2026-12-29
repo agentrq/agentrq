@@ -109,17 +109,14 @@ func TestRecordSessionAsking_AnnouncesANewQuestion(t *testing.T) {
 func TestUpdateSessionState_SaysAQuietSessionEnded(t *testing.T) {
 	since := time.Now().Add(-time.Hour)
 	quiet := model.Session{ID: 9, UserID: 3, MachineID: 11, WorkspaceID: 7, QuietSince: &since}
-	elsewhere := quiet
-	elsewhere.MachineID = 12
 	for name, tc := range map[string]struct {
 		row    model.Session
 		status string
 		want   bool
 	}{
-		"it ends":                  {quiet, "killed", true},
-		"it runs":                  {quiet, "running", false},
-		"not quiet":                {model.Session{ID: 9, UserID: 3, MachineID: 11, WorkspaceID: 7}, "killed", false},
-		"another machine's, named": {elsewhere, "killed", false},
+		"it ends":   {quiet, "killed", true},
+		"it runs":   {quiet, "running", false},
+		"not quiet": {model.Session{ID: 9, UserID: 3, MachineID: 11, WorkspaceID: 7}, "killed", false},
 	} {
 		env := newMachineTelemetryEnv(t)
 		env.repo.EXPECT().GetSession(gomock.Any(), int64(9), int64(3)).Return(tc.row, nil)
@@ -161,7 +158,6 @@ func TestUpdateSessionState_SaysAWaitingQuestionEnded(t *testing.T) {
 		// otherwise.
 		"another of the workspace asks": {waits, "killed", nil, false, []model.Session{{ID: 8, WorkspaceID: 7, Asking: true}}},
 		"one elsewhere asks":            {waits, "killed", nil, true, []model.Session{waits, {ID: 8, WorkspaceID: 5, Asking: true}}},
-		"reported by another machine":   {model.Session{ID: 9, UserID: 3, MachineID: 12, WorkspaceID: 7, Asking: true}, "killed", nil, false, nil},
 	} {
 		env := newMachineTelemetryEnv(t)
 		env.repo.EXPECT().GetSession(gomock.Any(), int64(9), int64(3)).Return(tc.row, nil)
@@ -219,6 +215,21 @@ func TestUpdateSessionState_OnlyOneAskedToStop(t *testing.T) {
 		})
 		if !errors.Is(err, tc.want) {
 			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// A report of another machine's session changes, counts and ends nothing.
+func TestUpdateSessionState_TakesOnlyItsOwnMachines(t *testing.T) {
+	for _, status := range []string{"starting", "running", "killed"} {
+		env := newTestController(t)
+		env.repo.EXPECT().GetSession(gomock.Any(), int64(9), testUserID).
+			Return(model.Session{ID: 9, MachineID: 11, WorkspaceID: 7}, nil)
+		err := env.controller.UpdateSessionState(t.Context(), entity.UpdateSessionStateRequest{
+			SessionID: monoflake.ID(9).String(), MachineID: 12, UserID: testUserIDStr, Status: status,
+		})
+		if !errors.Is(err, entity.ErrOtherMachine) {
+			t.Errorf("%s: err = %v", status, err)
 		}
 	}
 }

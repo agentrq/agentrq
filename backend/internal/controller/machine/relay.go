@@ -48,6 +48,12 @@ const RateLimit = 2 << 20 // 2 MiB/s
 // RateWindow is the period the limit is measured over.
 const RateWindow = time.Second
 
+// A daemon normally batches output every 25 ms per terminal. Count even
+// empty and unwatched frames against a single budget on the connection, wide
+// enough for what queued up while the server was slow to read: a frame dropped
+// here is not repainted.
+const daemonFrameLimit = 1 << 15
+
 // Relay carries frames between the viewers of a session and its daemon.
 //
 // The backend never parses the stream. It authorises the attach and then
@@ -143,6 +149,7 @@ func (r *Relay) Attach(sessionID uint64, machineID int64, v Viewer) error {
 	}
 	if r.viewers[sessionID] == nil {
 		r.viewers[sessionID] = map[Viewer]wire.Resize{}
+		r.rates[sessionID] = &rate{}
 	}
 	r.viewers[sessionID][v] = wire.Resize{}
 	r.machines[sessionID] = machineID
@@ -299,17 +306,22 @@ func (r *Relay) announce(sessionID uint64) {
 // A viewer that cannot keep up is dropped rather than allowed to block the
 // others: one slow browser must not stall a session for every other person
 // looking at it, nor back up into the daemon.
-func (r *Relay) FromDaemon(f wire.Frame) {
-	if !r.allow(f.SessionID, len(f.Payload)) {
-		// Over the cap. The frame is not forwarded, and the daemon's own
-		// resync is what repairs the viewer's screen — dropping here without
-		// that would leave it permanently wrong.
+func (r *Relay) FromDaemon(s *Session, f wire.Frame) {
+	if !s.terminalFrames.allow(1, daemonFrameLimit) {
 		return
 	}
 
+	// Check ownership and snapshot the same attachment. A late frame must
+	// neither recreate a counter nor reach a later set of viewers.
 	r.mu.RLock()
-	vs := make([]Viewer, 0, len(r.viewers[f.SessionID]))
-	for v := range r.viewers[f.SessionID] {
+	viewers := r.viewers[f.SessionID]
+	if len(viewers) == 0 || r.machines[f.SessionID] != s.Identity.MachineID ||
+		!r.rates[f.SessionID].allow(len(f.Payload), RateLimit) {
+		r.mu.RUnlock()
+		return
+	}
+	vs := make([]Viewer, 0, len(viewers))
+	for v := range viewers {
 		vs = append(vs, v)
 	}
 	r.mu.RUnlock()
@@ -476,14 +488,25 @@ func (r *Relay) controlBy(send func(int64, wire.Frame) error, machineID int64, o
 	return send(machineID, f)
 }
 
-// rate is a simple fixed-window counter.
-//
-// Fixed rather than a token bucket because the question being asked is "is
-// this session producing an unreasonable amount of output", and a window is
-// both sufficient for that and obvious to reason about at 3am.
+// rate counts frames on a connection or bytes on a watched terminal.
 type rate struct {
+	mu          sync.Mutex
 	windowStart time.Time
-	bytes       int
+	used        int
+}
+
+func (r *rate) allow(n, limit int) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	now := time.Now()
+	if now.Sub(r.windowStart) >= RateWindow {
+		r.windowStart = now
+		r.used = 0
+	}
+	if r.used <= limit {
+		r.used += n
+	}
+	return r.used <= limit
 }
 
 // Deliver routes a correlated reply from a daemon to whatever backend request
@@ -491,22 +514,4 @@ type rate struct {
 // [Registry.Deliver].
 func (r *Relay) Deliver(c wire.Control) bool {
 	return r.registry.Deliver(c)
-}
-
-func (r *Relay) allow(sessionID uint64, n int) bool {
-	now := time.Now()
-
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	st := r.rates[sessionID]
-	if st == nil {
-		st = &rate{windowStart: now}
-		r.rates[sessionID] = st
-	}
-	if now.Sub(st.windowStart) >= RateWindow {
-		st.windowStart = now
-		st.bytes = 0
-	}
-	st.bytes += n
-	return st.bytes <= RateLimit
 }

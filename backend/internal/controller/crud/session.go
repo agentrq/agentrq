@@ -205,22 +205,26 @@ func (c *controller) UpdateSessionState(ctx context.Context, req entity.UpdateSe
 	// itself must not fail over telemetry, so this never returns an error.
 	var counted *model.Session
 	var waiting, waitingUser, quiet int64
-	if req.UserID != "" && (req.Status == machinerules.SessionRunning || machinerules.SessionTerminal(req.Status)) {
-		if uid := monoflake.IDFromBase62(req.UserID).Int64(); uid != 0 {
-			// A sign-in is no agent's session, and is not counted as one. One
-			// kept to be started again had its end counted when it was kept:
-			// a killed session is reported twice.
-			if s, err := c.repository.GetSession(ctx, id, uid); err == nil && s.Kind != model.SessionKindACPLogin {
-				if s.Asking && s.MachineID == req.MachineID && machinerules.SessionTerminal(req.Status) {
-					waiting, waitingUser = s.WorkspaceID, uid
-				}
-				if s.QuietSince != nil && s.MachineID == req.MachineID && machinerules.SessionTerminal(req.Status) {
-					quiet = s.WorkspaceID
-				}
-				// Nor one held for a restart, which has been counted.
-				if s.RestartAt == nil && s.EndedAt == nil {
-					counted = &s
-				}
+	if uid := monoflake.IDFromBase62(req.UserID).Int64(); uid != 0 {
+		s, err := c.repository.GetSession(ctx, id, uid)
+		// A machine speaks only of its own sessions. A report of one with no
+		// row is taken all the same: the row goes as soon as a session ends.
+		if err == nil && s.MachineID != req.MachineID {
+			return entity.ErrOtherMachine
+		}
+		// A sign-in is no agent's session, and is not counted as one. One
+		// kept to be started again had its end counted when it was kept: a
+		// killed session is reported twice.
+		if err == nil && s.Kind != model.SessionKindACPLogin && (req.Status == machinerules.SessionRunning || machinerules.SessionTerminal(req.Status)) {
+			if s.Asking && machinerules.SessionTerminal(req.Status) {
+				waiting, waitingUser = s.WorkspaceID, uid
+			}
+			if s.QuietSince != nil && machinerules.SessionTerminal(req.Status) {
+				quiet = s.WorkspaceID
+			}
+			// Nor one held for a restart, which has been counted.
+			if s.RestartAt == nil && s.EndedAt == nil {
+				counted = &s
 			}
 		}
 	}

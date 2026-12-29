@@ -8,6 +8,9 @@ type err string
 
 func (e err) Error() string { return string(e) }
 
+// ErrOtherMachine refuses what a machine said of a session another runs.
+const ErrOtherMachine err = "the session is another machine's"
+
 // TaskClosedError refuses to approve or reject a task that is completed or
 // rejected already. It is shown to the person as it is.
 type TaskClosedError struct{ Status string }
