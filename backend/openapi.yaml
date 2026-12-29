@@ -933,11 +933,8 @@ paths:
         '429':
           description: >
             The account already downloaded its data account.maxExportsPerDay
-            times in the last 24 hours. Retry-After says in how many seconds
-            the next download is allowed.
-          headers:
-            Retry-After:
-              schema: { type: integer }
+            times in the last 24 hours. `error.retryAt` says when the next
+            download is allowed.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -4350,6 +4347,7 @@ components:
             message: { type: string }
             code: { type: integer }
             reason: { type: string, description: 'Set on a refusal a screen tells apart from others of its status, as an add-on may name one.' }
+            retryAt: { type: string, format: date-time, description: When a refused export may be tried again. }
 
     SimpleError:
       type: object
