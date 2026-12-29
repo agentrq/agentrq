@@ -18,19 +18,27 @@ func TestRead(t *testing.T) {
 		name   string
 		size   int
 		length int64
+		expect string
 		want   int
 		read   int
 	}{
-		{"at limit", limit, limit, http.StatusOK, limit},
-		{"declared oversize", limit + 1, limit + 1, http.StatusRequestEntityTooLarge, 0},
-		{"chunked", limit + 100, -1, http.StatusRequestEntityTooLarge, limit + 1},
-		{"understated", limit + 100, 1, http.StatusRequestEntityTooLarge, limit + 1},
+		{"at limit", limit, limit, "", http.StatusOK, limit},
+		// Read to its end, so a client that is still sending gets the answer.
+		{"declared oversize", limit + 100, limit + 100, "", http.StatusRequestEntityTooLarge, limit + 100},
+		{"chunked", limit + 100, -1, "", http.StatusRequestEntityTooLarge, limit + 100},
+		{"understated", limit + 100, 1, "", http.StatusRequestEntityTooLarge, limit + 100},
+		{"waiting to be told to send", limit + 1, limit + 1, "100-continue", http.StatusRequestEntityTooLarge, 0},
+		{"already sending", limit + 100, -1, "100-continue", http.StatusRequestEntityTooLarge, limit + 100},
+		{"far too large", limit + drainLimit + 100, limit + drainLimit + 100, "", http.StatusRequestEntityTooLarge, drainLimit},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			input := strings.Repeat("a", tc.size)
 			src := strings.NewReader(input)
 			r := httptest.NewRequest(http.MethodPost, "/", src)
 			r.ContentLength = tc.length
+			if tc.expect != "" {
+				r.Header.Set("Expect", tc.expect)
+			}
 			w := httptest.NewRecorder()
 			body, ok := Read(w, r)
 			if w.Code != tc.want || ok != (tc.want == http.StatusOK) || tc.size-src.Len() != tc.read {
@@ -38,6 +46,9 @@ func TestRead(t *testing.T) {
 			}
 			if ok && string(body) != input || !ok && body != nil {
 				t.Fatalf("unexpected body of %d bytes", len(body))
+			}
+			if !ok && !strings.Contains(w.Body.String(), "4 MiB limit") {
+				t.Errorf("the refusal does not say the limit: %s", w.Body)
 			}
 		})
 	}

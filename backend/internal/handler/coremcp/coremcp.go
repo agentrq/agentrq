@@ -5,11 +5,13 @@
 package coremcp
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/http"
 	"net/url"
@@ -566,6 +568,14 @@ func (h *handler) streamableHandler() http.Handler {
 		}
 
 		zlog.Debug().Str("user_id", userID).Str("method", r.Method).Msg("CoreMCP streamable handler")
+
+		if r.Method == http.MethodPost {
+			body, ok := requestbody.Read(w, r)
+			if !ok {
+				return
+			}
+			r.Body = io.NopCloser(bytes.NewReader(body))
+		}
 
 		h.coremcpServer.Handler().ServeHTTP(w, r.WithContext(ctx))
 	})
