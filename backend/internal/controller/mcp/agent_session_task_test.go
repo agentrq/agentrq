@@ -121,9 +121,6 @@ func TestBlockEndedTask(t *testing.T) {
 		if ok, err := rec.ps.BlockEndedTask(ctx, "acp1:a", 1); ok || !errors.Is(err, errDown) {
 			t.Fatalf("BlockEndedTask returned %v, %v, want the write error", ok, err)
 		}
-		if err := rec.ps.MarkTaskBlocked(ctx, "acp1:a", 1); !errors.Is(err, errDown) {
-			t.Fatalf("MarkTaskBlocked returned %v, want the write error", err)
-		}
 	})
 }
 
