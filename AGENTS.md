@@ -117,6 +117,10 @@ Each line says what the note will stop you getting wrong.
   why, why a new table must be cleared with its account, why the server never
   makes or drops an earlier release's `users` table, and what stops a deleted
   account's tokens.
+- **[Importing an account's data](docs/agents/account-import.md)** — read
+  before changing the export's shape too. Why the file is never believed, why
+  its body never reaches Fiber, what holds an import within a small server's
+  memory, and why a file of v0.28.5 must keep importing.
 - **[Root is account 1](docs/agents/root-account.md)** — read before adding a
   column that names an account: its name is how the move of an older server's
   root finds it. Why files are never moved, and where a former id is read.

@@ -7,7 +7,6 @@ import { gunzipSync, gzipSync } from 'node:zlib'
 
 import { test, expect } from '../lib/fixtures.js'
 import { createTask, nextResponse, openSidebar, unique, watchTraffic } from '../lib/app.js'
-import { signInAs } from '../lib/users.js'
 
 const theme = (page, dark) => page.evaluate((d) => {
   localStorage.setItem('theme', d ? 'dark' : 'light')
@@ -175,10 +174,7 @@ test('account settings connect GitHub and download the account\'s data', async (
 
 // Another server's export, brought into an account: checked and shown, brought
 // in only once approved, and refused the second time.
-test('an account\'s export is imported once it is approved', async ({ browser }) => {
-  const context = await browser.newContext({ viewport: { width: 1400, height: 900 } })
-  const page = await context.newPage()
-  await signInAs(context, { email: `${unique('ida')}@qa.agentrq.local`, name: 'Ida Importer' })
+test('an account\'s export is imported once it is approved', async ({ page }) => {
   const traffic = watchTraffic(page)
   // Ids a server made a while ago, and others for each run.
   const id = () => {
@@ -226,5 +222,4 @@ test('an account\'s export is imported once it is approved', async ({ browser })
   await page.getByTestId('import-file').setInputFiles({ ...file, name: 'export.json', buffer: Buffer.from('{"version":1}') })
   await expect(page.getByText('Upload the .json.gz file that Export my data downloads')).toBeVisible()
   traffic.expectClean({ allow: ['422 /account/import'] })
-  await context.close()
 })
