@@ -25,7 +25,7 @@ func Set(c fiber.Ctx, person, account string) {
 }
 
 // PersonID is who is signed in, "" when nobody is. Only what belongs to the
-// person goes by it: their settings, export, account deletion, push
+// person goes by it: their settings, account deletion, push
 // subscriptions, browser ticket, and who did something.
 func PersonID(c fiber.Ctx) string {
 	id, _ := c.Locals(personKey).(string)

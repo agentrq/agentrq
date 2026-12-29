@@ -575,7 +575,7 @@ var idCases = map[string]idCase{
 	"DELETE /workspaces/:id/presets/:name":        {uses: usesAccount},
 	"DELETE /workspaces/:id/slack":                {uses: usesAccount},
 	"DELETE /workspaces/:id/tasks/:taskID":        {uses: usesAccount},
-	"GET /account/export":                         {uses: usesPerson},
+	"GET /account/export":                         {uses: usesBoth},
 	"GET /account/presets":                        {uses: usesAccount},
 	"GET /account/paused-tasks":                   {uses: usesBoth},
 	"POST /account/paused-tasks/start":            {uses: usesBoth, body: `{"all":true}`},

@@ -906,6 +906,9 @@ func (h *handler) getAuthenticatedUser() fiber.Handler {
 		// The account worked on, only when it is not the person's own.
 		if accountID := signedin.AccountID(c); accountID != userID {
 			out["accountId"] = accountID
+			if name := organizationWorkedOn(c); name != "" {
+				out["organizationName"] = name
+			}
 		}
 		// Root has one id on every server, and one browser may be used with
 		// several: only the id it had before names its cache.

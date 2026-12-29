@@ -7,6 +7,7 @@ package api
 import (
 	"compress/gzip"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -16,9 +17,12 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/mustafaturan/monoflake"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
@@ -79,7 +83,7 @@ func TestExportAccountData_DownloadsTheAccountsDataAsAFile(t *testing.T) {
 	if got := res.Header.Get(fiber.HeaderCacheControl); got != "no-store" {
 		t.Errorf("Cache-Control %q, want no-store", got)
 	}
-	if c.saw != (entity.ExportAccountDataRequest{UserID: "user-1", Email: "ada@example.com", Name: "Ada"}) {
+	if c.saw != (entity.ExportAccountDataRequest{UserID: "user-1", PersonID: "user-1", Email: "ada@example.com", Name: "Ada"}) {
 		t.Errorf("the controller was asked for %+v", c.saw)
 	}
 }
@@ -89,7 +93,7 @@ func TestExportAccountData_ASessionWithNoEmailOrNameStillExports(t *testing.T) {
 	if res := exportRequest(t, c, nil); res.StatusCode != http.StatusOK {
 		t.Fatalf("answered %d, want 200", res.StatusCode)
 	}
-	if c.saw != (entity.ExportAccountDataRequest{UserID: "user-1"}) {
+	if c.saw != (entity.ExportAccountDataRequest{UserID: "user-1", PersonID: "user-1"}) {
 		t.Errorf("the controller was asked for %+v", c.saw)
 	}
 }
@@ -133,5 +137,77 @@ func TestRetryAfterSeconds(t *testing.T) {
 		if got := retryAfterSeconds(tc.at, now); got != tc.want {
 			t.Errorf("retryAfterSeconds(%v) = %d, want %d", tc.at.Sub(now), got, tc.want)
 		}
+	}
+}
+
+// The export is of the account the session is on, which the middleware asks the
+// add-on about every time: one they may not work on is refused.
+func TestExportAccountData_IsOfTheAccountWorkedOn(t *testing.T) {
+	person, theirs, gone := monoflake.ID(5).String(), monoflake.ID(9).String(), monoflake.ID(11).String()
+	for name, tc := range map[string]struct {
+		account string
+		none    bool
+		status  int
+		asked   entity.ExportAccountDataRequest
+		says    string
+	}{
+		"their own": {account: person, status: 200, asked: entity.ExportAccountDataRequest{UserID: person, PersonID: person}},
+		"one they work on": {account: theirs, status: 200,
+			asked: entity.ExportAccountDataRequest{UserID: theirs, PersonID: person, OrganizationName: "Engine Works"}, says: "Engine Works"},
+		"a stranger's":             {account: monoflake.ID(10).String(), status: 403},
+		"one they were taken from": {account: gone, status: 403},
+		"with no account left":     {account: person, none: true, status: 200, asked: entity.ExportAccountDataRequest{UserID: person, PersonID: person}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tokens := auth.NewTokenService(auth.TokenConfig{APISecret: "api", MCPSecret: "mcp"})
+			c := &exportCrud{}
+			h := &handler{crud: c, tokenSvc: tokens, addOnAuthn: &addon.Authn{NoAccount: &addon.NoAccount{}},
+				authn: auth.NewAddOnAuthenticator(tokens, 0, func(context.Context, string) (auth.Identity, error) {
+					who := auth.Identity{PersonID: person}
+					if tc.account != person {
+						who.OrganizationName = "Engine Works"
+					}
+					return who, nil
+				}, func(_ context.Context, _, account string) (bool, error) { return account == theirs, nil },
+					func(context.Context, string) (bool, error) { return tc.none, nil })}
+			app := fiber.New()
+			app.Use(h.authMiddleware())
+			h.router = app.Group("")
+			h.registerAccountRoutes()
+			app.Get("/auth/user", h.getAuthenticatedUser()).Name(_routeNameAuthUser)
+			token, err := tokens.CreateToken(person, tc.account, "ada@example.com", "Ada", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			get := func(path string) *http.Response {
+				req := httptest.NewRequest(http.MethodGet, path, nil)
+				req.AddCookie(&http.Cookie{Name: "at", Value: token})
+				req.Header.Set(auth.PageAccountHeader, tc.account)
+				res, err := app.Test(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return res
+			}
+			res := get("/account/export")
+			if res.StatusCode != tc.status {
+				t.Fatalf("answered %d, want %d", res.StatusCode, tc.status)
+			}
+			if tc.asked.UserID != "" {
+				tc.asked.Email, tc.asked.Name = "ada@example.com", "Ada"
+			}
+			if c.saw != tc.asked {
+				t.Errorf("the controller was asked for %+v, want %+v", c.saw, tc.asked)
+			}
+			if tc.status != 200 {
+				return
+			}
+			var user struct {
+				OrganizationName string `json:"organizationName"`
+			}
+			if err := json.NewDecoder(get("/auth/user").Body).Decode(&user); err != nil || user.OrganizationName != tc.says {
+				t.Errorf("the page is told %q, want %q: %v", user.OrganizationName, tc.says, err)
+			}
+		})
 	}
 }

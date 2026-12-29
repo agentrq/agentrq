@@ -79,6 +79,9 @@
                 <p class="text-xs text-gray-500 dark:text-zinc-400 max-w-prose">
                   A gzipped JSON file of everything your account holds: settings, presets, workspaces (archived ones too), memories, Pano docs, and every task with its conversation. Attachments and skill files are not included.
                 </p>
+                <p v-if="user?.organizationName" data-test="export-organization" class="text-xs text-gray-900 dark:text-zinc-100 max-w-prose break-words">
+                  It is of <span class="font-bold">{{ user.organizationName }}</span>, the organization you are working in.
+                </p>
                 <button type="button" data-test="export-data" :disabled="exporting" @click="exportData"
                         :class="SECONDARY_BUTTON">
                   <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5m0 0l5-5m-5 5V4" /></svg>

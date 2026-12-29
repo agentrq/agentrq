@@ -5,6 +5,7 @@
 package crud
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -45,6 +46,7 @@ func (c *controller) ExportAccountData(ctx context.Context, req entity.ExportAcc
 	if uid == 0 {
 		return nil, fmt.Errorf("invalid request")
 	}
+	person := cmp.Or(monoflake.IDFromBase62(req.PersonID).Int64(), uid)
 	now := time.Now().UTC()
 	if err := c.countAccountExport(ctx, uid, now); err != nil {
 		return nil, err
@@ -52,15 +54,17 @@ func (c *controller) ExportAccountData(ctx context.Context, req entity.ExportAcc
 	out := &entity.AccountExport{
 		Version:    entity.AccountExportVersion,
 		ExportedAt: now,
-		Profile:    entity.AccountExportProfile{ID: uid, Email: req.Email, Name: req.Name},
+		Profile:    entity.AccountExportProfile{ID: person, Email: req.Email, Name: req.Name},
 		Presets:    []entity.AccountExportPreset{},
 		Workspaces: []entity.AccountExportWorkspace{},
 		Memories:   []entity.AccountExportMemory{},
 		PanoDocs:   []entity.AccountExportPanoDoc{},
 		Tasks:      []entity.AccountExportTask{},
+
+		OrganizationName: req.OrganizationName,
 	}
 
-	settings, err := c.repository.ListAccountSettings(ctx, uid)
+	settings, err := c.repository.ListAccountSettings(ctx, person)
 	if err != nil {
 		return nil, err
 	}

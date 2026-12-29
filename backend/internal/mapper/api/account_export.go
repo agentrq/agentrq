@@ -22,15 +22,16 @@ func exportID(id int64) string {
 
 func FromAccountExportResponseEntityToHTTPResponse(rs *entity.AccountExport) []byte {
 	out := view.AccountExport{
-		Version:    rs.Version,
-		ExportedAt: rs.ExportedAt,
-		Profile:    view.AccountExportProfile{ID: exportID(rs.Profile.ID), Email: rs.Profile.Email, Name: rs.Profile.Name},
-		Settings:   accountSettingsView(rs.Settings),
-		Presets:    make([]view.AccountExportPreset, len(rs.Presets)),
-		Workspaces: make([]view.AccountExportWorkspace, len(rs.Workspaces)),
-		Memories:   make([]view.AccountExportMemory, len(rs.Memories)),
-		PanoDocs:   make([]view.AccountExportPanoDoc, len(rs.PanoDocs)),
-		Tasks:      make([]view.AccountExportTask, len(rs.Tasks)),
+		Version:          rs.Version,
+		ExportedAt:       rs.ExportedAt,
+		OrganizationName: rs.OrganizationName,
+		Profile:          view.AccountExportProfile{ID: exportID(rs.Profile.ID), Email: rs.Profile.Email, Name: rs.Profile.Name},
+		Settings:         accountSettingsView(rs.Settings),
+		Presets:          make([]view.AccountExportPreset, len(rs.Presets)),
+		Workspaces:       make([]view.AccountExportWorkspace, len(rs.Workspaces)),
+		Memories:         make([]view.AccountExportMemory, len(rs.Memories)),
+		PanoDocs:         make([]view.AccountExportPanoDoc, len(rs.PanoDocs)),
+		Tasks:            make([]view.AccountExportTask, len(rs.Tasks)),
 	}
 	for i, p := range rs.Presets {
 		out.Presets[i] = view.AccountExportPreset{WorkspaceID: exportID(p.WorkspaceID), Name: p.Name, Body: p.Body, CreatedAt: p.CreatedAt}

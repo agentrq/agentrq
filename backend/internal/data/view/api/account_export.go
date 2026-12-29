@@ -10,15 +10,18 @@ import "time"
 // API's; a workspaceId of "" is the account's own.
 type (
 	AccountExport struct {
-		Version    int                      `json:"version"`
-		ExportedAt time.Time                `json:"exportedAt"`
-		Profile    AccountExportProfile     `json:"profile"`
-		Settings   AccountSettings          `json:"settings"`
-		Presets    []AccountExportPreset    `json:"presets"`
-		Workspaces []AccountExportWorkspace `json:"workspaces"`
-		Memories   []AccountExportMemory    `json:"memories"`
-		PanoDocs   []AccountExportPanoDoc   `json:"panoDocs"`
-		Tasks      []AccountExportTask      `json:"tasks"`
+		Version    int       `json:"version"`
+		ExportedAt time.Time `json:"exportedAt"`
+		// OrganizationName says whose data it is, for an account that is not
+		// the person's own.
+		OrganizationName string                   `json:"organizationName,omitempty"`
+		Profile          AccountExportProfile     `json:"profile"`
+		Settings         AccountSettings          `json:"settings"`
+		Presets          []AccountExportPreset    `json:"presets"`
+		Workspaces       []AccountExportWorkspace `json:"workspaces"`
+		Memories         []AccountExportMemory    `json:"memories"`
+		PanoDocs         []AccountExportPanoDoc   `json:"panoDocs"`
+		Tasks            []AccountExportTask      `json:"tasks"`
 	}
 
 	AccountExportProfile struct {

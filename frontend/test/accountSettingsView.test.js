@@ -242,6 +242,18 @@ describe('the account settings page', () => {
     expect(q('profile-email').value).toBe('')
   })
 
+  it('says which organization the export is of, where the server names one', async () => {
+    route.query = { tab: 'profile' }
+    let page = await mount()
+    expect(page.q('export-organization')).toBeNull()
+    app.unmount()
+    document.body.innerHTML = ''
+
+    fetchUser.mockResolvedValue({ id: 'u1', accountId: 'a2', organizationName: 'Engine Works', name: 'Ada', email: 'ada@example.com' })
+    page = await mount()
+    expect(page.q('export-organization').textContent.replace(/\s+/g, ' ').trim()).toBe('It is of Engine Works, the organization you are working in.')
+  })
+
   it('downloads the account\'s data under the server\'s filename', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout'], shouldAdvanceTime: true })
     const createObjectURL = vi.fn(() => 'blob:export')
