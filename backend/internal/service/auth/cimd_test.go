@@ -168,6 +168,30 @@ func TestResolve_RefusesNonPublicHostsBeforeTransport(t *testing.T) {
 	}
 }
 
+// Without the limit this host takes seconds of CPU to encode, before sign-in
+// and outside every fetch limit.
+func TestResolve_RefusesAnOverlongHostBeforeEncodingIt(t *testing.T) {
+	tr := &metadataTransport{}
+	r := NewCIMDResolver().(*cimdResolver)
+	r.client.Transport = tr
+	var long strings.Builder
+	for c := range rune(20000) {
+		long.WriteRune('\u4e00' + c)
+	}
+	for _, host := range []string{long.String() + ".com", strings.Repeat("a.", 126) + "com"} {
+		if _, err := r.Resolve(t.Context(), "https://"+host+"/client", testCaller); err == nil || !strings.Contains(err.Error(), "too long a host") {
+			t.Errorf("a host of %d bytes: err = %v", len(host), err)
+		}
+	}
+	if tr.calls.Load() != 0 {
+		t.Fatal("sent a request for an overlong host")
+	}
+	longest := strings.Repeat("a.", 125) + "com."
+	if _, err := r.Resolve(t.Context(), "https://"+longest+"/client", testCaller); err != nil {
+		t.Errorf("the longest DNS name (%d characters) was refused: %v", len(longest), err)
+	}
+}
+
 func TestResolve_PublicIPLiteral(t *testing.T) {
 	r := NewCIMDResolver().(*cimdResolver)
 	r.client.Transport = &metadataTransport{}
