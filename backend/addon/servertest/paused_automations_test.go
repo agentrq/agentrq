@@ -216,7 +216,7 @@ func TestAnAgentsTriggerIsListedWhileSeveralWorkInTheAccount(t *testing.T) {
 	}
 	call(wide, "by bob's agent")
 	// An agent launched for the account, at work on no task, asks for nobody.
-	token, err := s.tokens.CreateLaunchToken(b62(alice), b62(api), 0)
+	token, err := s.tokens.CreateLaunchToken(b62(alice), b62(api), "", 0)
 	s.must(err)
 	launched := &Agent{s: s, token: token}
 	launched.call("initialize", map[string]any{
