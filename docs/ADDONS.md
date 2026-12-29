@@ -813,6 +813,12 @@ file with no `sections`, from an older server, imports as any other.
   id, and `HasTask` says whether the account has it, now or once the import is
   done. For the ids of an earlier section, `NewID("teams", id)`: sections come
   in the order the add-ons registered, and each names its own in `IDs`.
+- **`Events` maps the file's event ids to the account's**, those the account
+  had by that name among them. One that is missing was left out.
+- **A trigger into a target of yours is yours to bring in.** Name its id in the
+  file in `Triggers`, from `Check` too: whoever approves the import is shown
+  each one that would run. Of any other the server says that it is left out, so
+  do not say it again. `Paused` in the file means paused here.
 - **`Check` runs twice**: before the person approves, on a transaction that is
   rolled back, and again before the sections are written. What the workspaces
   map to differs between the two. All sections are checked before any is

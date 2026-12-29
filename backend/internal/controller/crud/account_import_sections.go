@@ -102,13 +102,18 @@ func (a *accountImport) checkSections(tx base.Tx) error {
 	}); err != nil {
 		return err
 	}
+	brought := map[int64]bool{}
 	for _, s := range a.c.addOns.AccountData {
 		r := a.sections[s.Name]
+		for _, id := range r.Triggers {
+			brought[id] = true
+		}
 		a.n.Unchanged += r.Unchanged
 		for _, why := range r.Skipped {
 			a.skip("%s", why)
 		}
 	}
+	a.settleTargeted(brought)
 	a.countSections()
 	if !a.cutoff.IsZero() && a.nothing() {
 		a.refuseNothing()
@@ -160,8 +165,8 @@ func (a *accountImport) runSections(cutoffs map[string]time.Time, step func(Acco
 			out, err = step(s, addon.AccountDataImport{
 				AccountID: a.uid, PersonID: a.person, Version: in.Version, Data: in.Data,
 				ExportedAt: a.exportedAt, Cutoff: cutoffs[s.Name],
-				Workspaces: maps.Clone(a.dest),
-				HasTask:    func(id int64) bool { return coming[id] || a.state.Tasks[id].Mine },
+				Workspaces: maps.Clone(a.dest), Events: maps.Clone(a.ev.events),
+				HasTask: func(id int64) bool { return coming[id] || a.state.Tasks[id].Mine },
 				NewID: func(section string, id int64) (int64, bool) {
 					became, ok := a.sections[section].IDs[id]
 					return became, ok

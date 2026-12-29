@@ -28,6 +28,10 @@ type AccountDataImport struct {
 	// Workspaces are the account's workspaces by the ids the file gives
 	// them. One that was left out is missing.
 	Workspaces map[int64]int64
+	// Events are the account's events by the ids the file gives them: those
+	// that come in, and those of a name the account had, which stay. One that
+	// was left out is missing.
+	Events map[int64]int64
 	// HasTask is whether the account has the task: one keeps its id.
 	HasTask func(id int64) bool
 	// NewID is what an id of an earlier section became, by the add-on's
@@ -47,6 +51,10 @@ type AccountDataResult struct {
 	// IDs are the ids of the section and what each became, for the sections
 	// after it.
 	IDs map[int64]int64
+	// Triggers are the ids, in the file, of the event triggers into the
+	// add-on's own targets that the section brings in. Whoever approves the
+	// import is shown each; one that no section names is said to be left out.
+	Triggers []int64
 }
 
 // AccountDataCount is how many of a kind come in, as in "Projects: 3".

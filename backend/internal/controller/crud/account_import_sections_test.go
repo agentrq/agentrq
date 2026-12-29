@@ -311,3 +311,57 @@ func TestCheckAccountImport_AnotherServersClock(t *testing.T) {
 		t.Errorf("an id of a time to come: %+v, %v", n, err)
 	}
 }
+
+// A section may bring in the triggers into its add-on's targets: whoever
+// approves is shown each that would run, and told of those it does not.
+func TestImportAccountData_TriggersIntoAnAddOnsTarget(t *testing.T) {
+	e := newCutoffEnv(t)
+	ctx := context.Background()
+	if err := e.db.Create(&model.Event{ID: 700, UserID: impUser, Name: "deployed", PayloadGuidelines: "Which build"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	comes, paused, not, later := mfID(mon09, 401), mfID(mon09, 402), mfID(mon09, 403), mfID(mon10.Add(time.Second), 404)
+	into := func(id int64, title string) entity.AccountExportTrigger {
+		return entity.AccountExportTrigger{ID: id, TargetKind: "project", TargetID: 5, AccountExportWork: entity.AccountExportWork{EventID: evDeployed, Title: title, Paused: id == paused}}
+	}
+	rec := &sectionRec{out: addon.AccountDataResult{Counts: []addon.AccountDataCount{{Label: "Projects", N: 1}}, Triggers: []int64{comes, paused, 9}}}
+	e.c.addOns.AccountData = []AccountDataSection{rec.section("projects", 1)}
+	file := func() *entity.AccountExport {
+		f := withSections(eventsFile(), map[string]entity.AccountExportSection{"projects": {Version: 1, Data: json.RawMessage("{}")}})
+		f.Triggers = []entity.AccountExportTrigger{into(comes, " File\x00 it "+strings.Repeat("x", 300)), into(paused, "Waits"), into(not, "Lost"), into(later, "Late")}
+		return f
+	}
+	n, err := e.check(ctx, impUser, file())
+	if want := []string{"File it " + strings.Repeat("x", 246) + ", on event deployed in a project"}; err != nil || !reflect.DeepEqual(n.ActiveTriggers, want) || n.Triggers != 0 {
+		t.Fatalf("checked %+v, %v", n, err)
+	}
+	said := strings.Join(n.Skipped, "\n")
+	if !strings.Contains(said, `trigger "Lost" is left out: it starts work in a "project"`) || !strings.Contains(said, `trigger "Late" is left out: it was made while`) || strings.Contains(said, "File") || strings.Contains(said, "Waits") {
+		t.Errorf("said %q", said)
+	}
+	if got := rec.checked[0].Events; got[evDeployed] != 700 || len(got) != len(eventsFile().Events) {
+		t.Errorf("the section is given the events %v", got)
+	}
+	if again, err := e.bring(ctx, impUser, 1, file()); err != nil || !reflect.DeepEqual(again.ActiveTriggers, n.ActiveTriggers) {
+		t.Errorf("imported %+v, %v", again, err)
+	}
+	// Nor is one that no section brings in left out twice.
+	f := file()
+	f.ExportedAt, rec.out.Triggers = tue10, nil
+	f.Triggers = f.Triggers[:3]
+	if n, err = e.bring(ctx, impUser, 2, f); err != nil || n.Unchanged < 3 || strings.Contains(strings.Join(n.Skipped, "\n"), "trigger") {
+		t.Errorf("imported %+v, %v", n, err)
+	}
+	// More than a person is shown refuse the file.
+	f = file()
+	f.ExportedAt = tue10.Add(time.Hour)
+	f.Triggers = nil
+	for i := range entity.AccountImportMaxTriggers + 1 {
+		f.Triggers = append(f.Triggers, into(mfID(mon12, 500+int64(i)), "T"))
+		rec.out.Triggers = append(rec.out.Triggers, f.Triggers[i].ID)
+	}
+	_, err = e.check(ctx, impUser, f)
+	if p := refusal(t, err); len(p) != 1 || p[0] != "it has more than 1000 triggers that would run, the most an import brings in" {
+		t.Errorf("refused for %q", p)
+	}
+}

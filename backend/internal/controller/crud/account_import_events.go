@@ -40,6 +40,9 @@ type eventImport struct {
 	// start event here of each workflow here.
 	names, flows map[int64]string
 	starts       map[int64]int64
+	// targeted are the triggers into an add-on's target, for its section to
+	// bring in.
+	targeted []entity.AccountExportTrigger
 }
 
 // known is whether a record made as its id says is from before the last file
@@ -187,14 +190,14 @@ func (a *accountImport) planTriggers(triggers []entity.AccountExportTrigger) {
 		case t.ID == 0 || twice:
 			a.skip("%s is left out: its id is missing, or another trigger's", what)
 			continue
+		case t.TargetKind != "":
+			a.ev.targeted = append(a.ev.targeted, t)
+			continue
 		case a.state.Triggers[t.ID] || a.ev.known(t.ID):
 			a.n.Unchanged++
 			continue
 		case a.later(t.ID):
 			a.skip("%s is left out: %s", what, madeLater)
-			continue
-		case t.TargetKind != "":
-			a.skip("%s is left out: it starts work in a %.32q, which an import does not set up; make it again here", what, t.TargetKind)
 			continue
 		}
 		w, why := a.planWork(what, t.AccountExportWork)
@@ -212,6 +215,33 @@ func (a *accountImport) planTriggers(triggers []entity.AccountExportTrigger) {
 		id := a.c.idgen.NextID()
 		a.ev.triggers[t.ID] = id
 		a.rows.Triggers = append(a.rows.Triggers, entity.AccountExportTrigger{ID: id, AccountExportWork: w})
+	}
+}
+
+// settleTargeted says what became of the triggers into an add-on's target,
+// once the sections are checked: brought are the ids of those one brings in.
+// Those are named as the file has them, so nothing of it is taken as it is.
+func (a *accountImport) settleTargeted(brought map[int64]bool) {
+	shown := func(s string, most int) string {
+		return strings.TrimSpace(fmt.Sprintf("%.*s", most, strings.ReplaceAll(s, "\x00", "")))
+	}
+	for _, t := range a.ev.targeted {
+		what := fmt.Sprintf("trigger %q", t.Title)
+		switch {
+		case brought[t.ID] && t.Paused:
+		case brought[t.ID] && len(a.n.ActiveTriggers) == entity.AccountImportMaxTriggers:
+			// Its section is to write it, so it cannot be left out alone.
+			a.refuse("it has more than %d triggers that would run, the most an import brings in", entity.AccountImportMaxTriggers)
+			return
+		case brought[t.ID]:
+			a.n.ActiveTriggers = append(a.n.ActiveTriggers, fmt.Sprintf("%s, on event %s in a %s", shown(t.Title, taskTitleMaxChars), shown(a.ev.names[t.EventID], 64), shown(t.TargetKind, 32)))
+		case a.state.Triggers[t.ID] || a.ev.known(t.ID):
+			a.n.Unchanged++
+		case a.later(t.ID):
+			a.skip("%s is left out: %s", what, madeLater)
+		default:
+			a.skip("%s is left out: it starts work in a %.32q, which an import does not set up; make it again here", what, t.TargetKind)
+		}
 	}
 }
 
