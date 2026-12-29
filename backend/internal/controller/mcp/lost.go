@@ -194,21 +194,33 @@ func (ps *WorkspaceServer) say(ctx context.Context, session string, taskID int64
 // then a no to the request. It reports whether a session took both: only then
 // is a card left behind closed.
 func (ps *WorkspaceServer) tellAgent(ctx context.Context, t entity.Task, requestID, word string) (told bool) {
+	return len(ps.tellSessions(ctx, t, requestID, word)) > 0
+}
+
+// tellSessions is tellAgent, and returns for each session that took both how to
+// wait for its client to say that it has them, and whether it has a new stream
+// if it did not.
+func (ps *WorkspaceServer) tellSessions(ctx context.Context, t entity.Task, requestID, word string) (took []func() (has, back bool)) {
 	if ps.mcpServer == nil {
-		return false
+		return nil
 	}
 	for sess := range ps.mcpServer.Sessions() {
 		if _, streamless := sess.Streamless(); streamless || !ps.runsAgent(clientInfoFrom(sess.InitializeParams()), t.ChosenAgentID) {
 			continue
 		}
+		stream := sess.PushStream()
 		if word != "" && !ps.say(ctx, sess.ID(), t.ID, word) {
 			continue
 		}
 		if ps.notifySession(ctx, sess.ID(), "notifications/claude/channel/permission", map[string]any{"request_id": requestID, "behavior": "deny"}) {
-			told = true
+			took = append(took, func() (has, back bool) {
+				has = sess.Reach(context.Background(), ps.confirmTimeout) == nil
+				back = sess.PushStream() != stream
+				return has && !back, back
+			})
 		}
 	}
-	return told
+	return took
 }
 
 // tellLeft tells of the requests lost with the server that held them: after a
@@ -275,14 +287,21 @@ func (ps *WorkspaceServer) tellAnswerLeft(ctx context.Context, t entity.Task, ca
 		maps.Copy(update, map[string]any{"status": "cancelled", messageMetadataExpired: true})
 	}
 	again := ps.callsWhere(func(o *permissionCall) bool { return o != call && o.p.RequestID == c.RequestID })
-	if len(again) == 0 && !wentOn { // else a no would be for what it asks now
-		if !ps.tellAgent(ctx, t, c.RequestID, word) {
+	var took []func() (has, back bool)
+	switch {
+	case wentOn || slices.ContainsFunc(again, func(o *permissionCall) bool { return o.taskID == t.ID }):
+		// A no would be for what it asks now.
+	case len(again) > 0: // another agent's, which would take the no for its own
+		return true
+	default:
+		if took = ps.tellSessions(ctx, t, c.RequestID, word); len(took) == 0 {
 			return true
 		}
 		if lost {
 			update[messageMetadataAskedAgain] = true
 		}
 	}
+	_, before := ps.saidAnswers.LoadOrStore(cardID, true)
 	ps.toldAnswers.Store(cardID, true)
 	write := func() bool {
 		ctx, cancel := context.WithTimeout(context.Background(), lostWriteWait)
@@ -303,17 +322,38 @@ func (ps *WorkspaceServer) tellAnswerLeft(ctx context.Context, t entity.Task, ca
 		}
 		return true
 	}
-	if !write() {
-		ps.tryAgain("mcp: closing the card of a lost answer", write)
-	}
+	// Not waited for: this holds up the stream that opened.
+	recovery.Go("mcp: closing the card of a lost answer", func() {
+		// Some clients never answer: what was said on two streams is had.
+		has, back := len(took) == 0 || before, false
+		for _, reached := range took {
+			hasIt, isBack := reached()
+			has, back = has || hasIt, back || isBack
+		}
+		if !has { // it may have been lost with its stream: said again on the next
+			ps.toldAnswers.Delete(cardID)
+			ps.toldLeft.Store(false)
+			if back {
+				ps.tellLeft(context.Background())
+			}
+			return
+		}
+		if !write() {
+			ps.tryAgain("mcp: closing the card of a lost answer", write)
+		}
+	})
 	return false
 }
 
 // wentOn reports whether the agent wrote in its task after the answer on the
-// card c was given: it does not wait for that one.
+// card c was given: it does not wait for that one. Another request says
+// nothing, as an agent can have several open at once: one told in vain can go
+// on, one not told waits for good.
 func wentOn(t entity.Task, cardID int64, c cardMetadata) bool {
 	return !c.AnsweredAt.IsZero() && slices.ContainsFunc(t.Messages, func(m entity.Message) bool {
-		return m.ID != cardID && m.Sender == "agent" && m.CreatedAt.After(c.AnsweredAt)
+		other := cardOf(m).Type
+		return m.ID != cardID && m.Sender == "agent" && m.CreatedAt.After(c.AnsweredAt) &&
+			other != messageTypePermission && other != messageTypeElicitation
 	})
 }
 

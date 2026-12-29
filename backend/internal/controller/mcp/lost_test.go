@@ -28,6 +28,7 @@ import (
 // the text of a word.
 type heard struct {
 	muted atomic.Bool
+	cuts  atomic.Int32 // so many words are lost on their way, though sent
 	mu    sync.Mutex
 	all   []string
 }
@@ -105,8 +106,13 @@ type mutedConn struct {
 func (c mutedConn) SessionID() string { return c.Connection.SessionID() }
 
 func (c mutedConn) Write(ctx context.Context, msg jsonrpc.Message) error {
-	if req, ok := msg.(*jsonrpc.Request); ok && c.h.muted.Load() && req.Method == "notifications/claude/channel" {
+	req, ok := msg.(*jsonrpc.Request)
+	if ok && c.h.muted.Load() && req.Method == "notifications/claude/channel" {
 		return errors.New("stream not connected")
+	}
+	if ok && c.h.cuts.Load() > 0 && (req.Method == "ping" || strings.HasPrefix(req.Method, "notifications/claude/")) {
+		c.h.cuts.Add(-1)
+		return nil
 	}
 	return c.Connection.Write(ctx, msg)
 }
@@ -151,6 +157,7 @@ func lostBench(t *testing.T) *cards {
 		return task, err
 	}
 	c.ps.agentConnections.Store(1)
+	c.ps.confirmTimeout = 5 * time.Second
 	return c
 }
 
@@ -709,7 +716,14 @@ func TestTheNextServerTellsOfAnAnswerItsAgentNeverHad(t *testing.T) {
 		}},
 		"a native agent's": {id: "acp1:line:s1:c1", status: "deny", want: "deny", held: true},
 		"asked again under its id": {status: "allow", want: "cancelled", untold: true, set: func(c *cards, _ *atomic.Bool) {
+			c.ps.calls = append(c.ps.calls, &permissionCall{busy: make(chan struct{}, 1), taskID: 42, cardID: 900, p: bash("r1", "id")})
+		}},
+		"another agent asks under its id": {status: "allow", want: "allow", held: true, set: func(c *cards, _ *atomic.Bool) {
 			c.ps.calls = append(c.ps.calls, &permissionCall{busy: make(chan struct{}, 1), taskID: 43, cardID: 900, p: bash("r1", "id")})
+		}},
+		"one the agent asked another after": {status: "allow", says: lost, want: "cancelled", set: func(c *cards, _ *atomic.Bool) {
+			c.msgs[42] = append(c.msgs[42], entity.Message{ID: 802, Sender: "agent", CreatedAt: time.Now().Add(time.Second),
+				MetadataJSON: []byte(`{"type":"permission_request","requestId":"r2","status":"allow"}`)})
 		}},
 		"one the agent went on after": {status: "allow", want: "allow", set: func(c *cards, _ *atomic.Bool) {
 			c.msgs[42] = append(c.msgs[42], entity.Message{ID: 802, Sender: "agent", Text: "Done.", CreatedAt: time.Now()})
@@ -793,6 +807,71 @@ func TestALostAnswerClosedWithItsTaskMeanwhile(t *testing.T) {
 	if got := c.card(t, 42); got.Status != "deny" || got.TaskClosed != "completed" || tries.Load() != 1 {
 		t.Errorf("after %d writes the card says %+v", tries.Load(), got)
 	}
+}
+
+// What was sent into a stream that is dead by then is said again on the next:
+// the card waits until its agent has it. One that never says so is told twice.
+func TestALostAnswerWaitsUntilItsAgentHasIt(t *testing.T) {
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		cuts int32 // the word, the no and the ping are 3
+		says []string
+	}{
+		"lost with its stream":                    {3, []string{lostWord, "r1=deny"}},
+		"a client that never says that it has it": {1000, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := lostBench(t)
+			c.ps.routed = true
+			c.ps.confirmTimeout = 300 * time.Millisecond
+			c.msgs = leftCards(t, bash("r1", "ls")).msgs
+			c.msgs[42][0].MetadataJSON = []byte(`{"type":"permission_request","requestId":"r1","status":"allow","heldForAgent":true}`)
+			c.ps.listTasks = func(context.Context, ListTasksFilter) ([]entity.Task, error) { return []entity.Task{{ID: 42}}, nil }
+			h := listen(t, c.ps, "new")
+			h.cuts.Store(tc.cuts)
+			c.ps.streamOpened(ctx, "new")
+			c.ps.streamOpened(ctx, "new") // not said again while the first is asked about
+			for deadline := time.Now().Add(5 * time.Second); c.ps.toldLeft.Load() && time.Now().Before(deadline); {
+				time.Sleep(5 * time.Millisecond)
+			}
+			if got := c.card(t, 42); got.Status != "allow" || !got.Held {
+				t.Errorf("before its agent has it, the card says %+v", got)
+			}
+			h.wait(t)
+			c.ps.streamOpened(ctx, "new")
+			h.wait(t, tc.says...)
+			c.waitStatuses(t, 42, "cancelled")
+		})
+	}
+}
+
+// A client may be back on a new stream before it is known that the word went
+// into its old one: it is told then, as no other stream may open.
+func TestALostAnswerIsSaidAgainToAClientThatIsBack(t *testing.T) {
+	r := newWaitingRig(t)
+	cs := newClosing(t)
+	r.ps.getTask, r.ps.updateMessageMetadata, r.ps.idgen = cs.ps.getTask, cs.ps.updateMessageMetadata, cs.ps.idgen
+	cs.msgs = leftCards(t, bash("r1", "ls")).msgs
+	cs.msgs[42][0].MetadataJSON = []byte(`{"type":"permission_request","requestId":"r1","status":"deny","heldForAgent":true}`)
+	first, drop := r.connect(t, true)
+	time.Sleep(100 * time.Millisecond) // it has answered the opening ping
+	first.setAnswers(false)            // dead, though the server does not know
+	r.ps.confirmTimeout = 2 * time.Second
+	r.ps.routed = true
+	r.ps.listTasks = func(context.Context, ListTasksFilter) ([]entity.Task, error) { return []entity.Task{{ID: 42}}, nil }
+	r.ps.toldLeft.Store(false)
+	r.ps.tellLeft(context.Background())
+	first.wantHeard(t, "r1=deny")
+	drop()
+	settle()
+	second, _ := r.connect(t, true)
+	second.wantHeard(t, "r1=deny")
+	for deadline := time.Now().Add(5 * time.Second); cs.kept(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the card still waits for its agent")
+		}
+	}
+	second.wantHeard(t, "r1=deny")
 }
 
 // The card is read again before its agent is told, and before it is written.

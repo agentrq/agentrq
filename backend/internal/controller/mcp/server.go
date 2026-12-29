@@ -313,6 +313,7 @@ type WorkspaceServer struct {
 	// toldAnswers are the cards, by id, whose agent has the answer though the
 	// card may still say heldForAgent, the write of that having failed.
 	toldAnswers sync.Map
+	saidAnswers sync.Map // those said once, though their agent may not have it
 }
 
 // Close stops the server's background goroutines (StartPing / StartPoller) and
