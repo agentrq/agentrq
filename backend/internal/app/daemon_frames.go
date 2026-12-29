@@ -43,13 +43,13 @@ type daemonRecorder interface {
 // sessionEnds also tells told of each session a machine truly says has ended.
 type sessionEnds struct {
 	daemonRecorder
-	told func(userID, sessionID string)
+	told func(userID string, session int64)
 }
 
 func (r sessionEnds) UpdateSessionState(ctx context.Context, req entity.UpdateSessionStateRequest) error {
 	err := r.daemonRecorder.UpdateSessionState(ctx, req)
 	if err == nil && machine.SessionTerminal(req.Status) {
-		r.told(req.UserID, req.SessionID)
+		r.told(req.UserID, monoflake.IDFromBase62(req.SessionID).Int64())
 	}
 	return err
 }

@@ -22,6 +22,11 @@ import (
 	"github.com/agentrq/agentrq/daemon/wire"
 )
 
+// SessionEnv names a session to the program it runs. The ACP gateway passes it
+// on when it connects, so the server ends that connection when agentrqd says
+// that the session has: a killed gateway cannot say so itself.
+const SessionEnv = "AGENTRQ_MACHINE_SESSION"
+
 // State is where a session is in its life.
 type State string
 
@@ -643,6 +648,7 @@ func (s *Supervisor) Start(ctx context.Context, profile string, req Request) (*S
 	// npx may be on the login shell's PATH only: it is looked up there.
 	// The kept key last, so it wins over one the daemon was started with.
 	env = append(env, keyEnv...)
+	env = append(env, fmt.Sprintf("%s=%d", SessionEnv, req.ID))
 	sess.mu.Lock()
 	stopped := sess.state == StateKilled
 	sess.spawning = !stopped

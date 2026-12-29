@@ -700,9 +700,10 @@ func TestParseMeta(t *testing.T) {
 			"X-Agentrq-Platform":           {"linux/arm64"},
 			"X-Agentrq-Max-Concurrency":    {"3"},
 			"X-Agentrq-Permission-Timeout": {"0"},
+			"X-Agentrq-Machine-Session":    {"9"},
 		})
 		want := bridgeMeta{BridgeVersion: "0.3.0", Agent: "codex", Model: "gpt-5", Effort: "high", Mode: "plan", AuthMethod: "chatgpt",
-			Platform: "linux/arm64", PermissionTimeout: 0}
+			Platform: "linux/arm64", PermissionTimeout: 0, session: 9}
 		if err != nil || m != want {
 			t.Fatalf("parseMeta returned %+v (error %v), want %+v", m, err, want)
 		}

@@ -228,14 +228,14 @@ func (h *Hub) CloseAccount(userID, reason string) int {
 	return len(account)
 }
 
-// SessionEnded is told by a machine that its session sessionID, base62, has
-// ended. A killed gateway said no goodbye, and its link would keep the agent's
-// tasks for the whole grace window from the one started again meanwhile.
-func (h *Hub) SessionEnded(userID, sessionID string) {
+// SessionEnded is told by userID's machine that its session has ended. A
+// killed gateway said no goodbye, and its link would keep the agent's tasks for
+// the whole grace window from the one started again meanwhile.
+func (h *Hub) SessionEnded(userID string, session int64) {
 	h.mu.Lock()
 	var gone []*connection
 	for _, c := range h.byID {
-		if c.userID == userID && c.meta.session == sessionID {
+		if session != 0 && c.userID == userID && c.meta.session == session {
 			gone = append(gone, c)
 		}
 	}

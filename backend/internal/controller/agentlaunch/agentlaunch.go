@@ -69,7 +69,7 @@ type (
 	// Tokens mints the credentials the agent connects with: the workspace's,
 	// and the supervisor's for the supervisor workspace.
 	Tokens interface {
-		CreateLaunchToken(userID, workspaceID, sessionID string, number int64) (string, error)
+		CreateLaunchToken(userID, workspaceID string, number int64) (string, error)
 		CreateSupervisorLaunchToken(userID string, by auth.Member, workspaceID string, number int64) (string, error)
 	}
 
@@ -334,6 +334,10 @@ func (l *Launcher) launch(ctx context.Context, rq Request, wanted func() error, 
 	// token created and then discarded by a later refusal is a token that
 	// existed for no reason.
 	//
+	// Both kinds read it. That is easy to get wrong — the gateway takes
+	// its model and agent on the command line, so it looks self-contained
+	// — and getting it wrong is not subtle from the outside: the gateway
+	// starts, says it cannot find its config, and dies.
 	// Read once: raised meanwhile, the agent is refused and started again.
 	var number int64
 	if l.Number != nil {
@@ -341,6 +345,15 @@ func (l *Launcher) launch(ctx context.Context, rq Request, wanted func() error, 
 			return nil, err
 		}
 	}
+	token, err := l.Tokens.CreateLaunchToken(rq.UserID, rq.WorkspaceID, number)
+	if err != nil {
+		zlog.Error().Err(err).Msg("[launch] mint workspace token")
+		return nil, err
+	}
+	// The token is a query parameter in the URL, which is why this value
+	// travels in a frame and never in an argv or a log line.
+	start.MCPURL = l.URLs.WorkspaceMCPURL() + "?token=" + token
+
 	// The supervisor workspace works across every other one, and so does a
 	// fork of it, so their agents get the account-wide server as well. The
 	// token names the workspace launched, the fork and not its parent, and
@@ -419,26 +432,6 @@ func (l *Launcher) launch(ctx context.Context, rq Request, wanted func() error, 
 		return nil, err
 	}
 	start.SessionID = uint64(monoflake.IDFromBase62(session.Session.ID).Int64())
-
-	// Minted once there is a session for it to name, which is how the server
-	// tells this agent's connection from any other.
-	//
-	// Both kinds read it. That is easy to get wrong — the gateway takes
-	// its model and agent on the command line, so it looks self-contained
-	// — and getting it wrong is not subtle from the outside: the gateway
-	// starts, says it cannot find its config, and dies.
-	token, err := l.Tokens.CreateLaunchToken(rq.UserID, rq.WorkspaceID, session.Session.ID, number)
-	if err != nil {
-		zlog.Error().Err(err).Msg("[launch] mint workspace token")
-		l.markSessionFailed(machineID, session.Session.ID, "not started: "+err.Error())
-		if old != nil {
-			return nil, busy("the agent was stopped, but could not be started again: start it from its workspace")
-		}
-		return nil, err
-	}
-	// The token is a query parameter in the URL, which is why this value
-	// travels in a frame and never in an argv or a log line.
-	start.MCPURL = l.URLs.WorkspaceMCPURL() + "?token=" + token
 
 	// A stop before the row was there could not find it; a later one does.
 	if wanted != nil {

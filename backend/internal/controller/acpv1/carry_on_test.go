@@ -432,11 +432,11 @@ func TestCarryOnAfterAnotherLinkIsLost(t *testing.T) {
 			ready(t, a)
 			a.quiet()
 			c := old.conn()
-			old.hub.read(func() { c.meta.session = "s1" })
+			old.hub.read(func() { c.meta.session = 1 })
 			// Another agent's end, or another account's, is not its own.
-			old.hub.SessionEnded(c.userID, "s2")
-			old.hub.SessionEnded("user-9", "s1")
-			says(old, func() { old.hub.SessionEnded(c.userID, "s1") })
+			old.hub.SessionEnded(c.userID, 2)
+			old.hub.SessionEnded("user-9", 1)
+			says(old, func() { old.hub.SessionEnded(c.userID, 1) })
 			gone()
 			carried(t, a)
 			rec.read(func() {

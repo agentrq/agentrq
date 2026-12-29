@@ -225,7 +225,7 @@ func (a fakeAgents) IsAgentConnectedAs(_ int64, agent string) bool {
 
 type fakeTokens struct{ err, supervisorErr error }
 
-func (t fakeTokens) CreateLaunchToken(userID, workspaceID, _ string, _ int64) (string, error) {
+func (t fakeTokens) CreateLaunchToken(userID, workspaceID string, _ int64) (string, error) {
 	return "tok-" + workspaceID, t.err
 }
 
@@ -728,43 +728,6 @@ func TestLaunch_PassesOnWhatItCannotRead(t *testing.T) {
 				t.Errorf("sent %v", c.sent)
 			}
 		})
-	}
-}
-
-// sessionTokens mints a token that says which session it was asked for.
-type sessionTokens struct {
-	fakeTokens
-	got *[]string
-}
-
-func (t sessionTokens) CreateLaunchToken(_, workspaceID, sessionID string, _ int64) (string, error) {
-	*t.got = append(*t.got, workspaceID+"/"+sessionID)
-	return "tok", nil
-}
-
-// The server knows an agent's connection by the session its token names.
-func TestLaunch_TheTokenNamesTheSession(t *testing.T) {
-	l, _, c := launcher()
-	var got []string
-	l.Tokens = sessionTokens{got: &got}
-	rq := request("claude-code")
-	if _, err := l.Launch(context.Background(), rq); err != nil {
-		t.Fatal(err)
-	}
-	if want := []string{rq.WorkspaceID + "/" + session9}; !slices.Equal(got, want) || monoflake.ID(int64(c.start(t).SessionID)).String() != session9 {
-		t.Errorf("minted for %q, want %q", got, want)
-	}
-}
-
-// A row with no token must not block the workspace's next launch.
-func TestLaunch_ATokenThatFailsMarksTheSessionFailed(t *testing.T) {
-	l, crud, _ := launcher()
-	l.Tokens = fakeTokens{err: errDatabaseDown}
-	if _, err := l.Launch(context.Background(), request("claude-code")); !errors.Is(err, errDatabaseDown) {
-		t.Errorf("err = %v, want %v", err, errDatabaseDown)
-	}
-	if len(crud.failed) != 1 || crud.failed[0].SessionID != session9 || crud.failed[0].Status != machinectrl.SessionFailed {
-		t.Errorf("failed = %+v", crud.failed)
 	}
 }
 

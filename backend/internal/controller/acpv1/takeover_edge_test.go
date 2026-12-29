@@ -337,7 +337,7 @@ type endsFor struct{ gone chan struct{} }
 func (endsFor) WorkspaceForToken(context.Context, string) (int64, string, error) {
 	return 100, "user-1", nil
 }
-func (endsFor) Holder(string) (string, string, bool)           { return "", "", true }
+func (endsFor) Member(string) (string, bool)                   { return "", true }
 func (a endsFor) Gone(context.Context, string) <-chan struct{} { return a.gone }
 
 // An agent whose token somebody's leaving ended is started again: its tasks

@@ -236,6 +236,9 @@ func TestAnAgentStartsWithGitsPromptOff(t *testing.T) {
 	if !slices.Contains(spec.Env, "GIT_TERMINAL_PROMPT=0") {
 		t.Errorf("env lacks GIT_TERMINAL_PROMPT=0: %v", spec.Env)
 	}
+	if want := SessionEnv + "=1"; !slices.Contains(spec.Env, want) {
+		t.Errorf("env lacks %s: %v", want, spec.Env)
+	}
 	if !slices.Contains(spec.Env, "AGENTRQ_TEST_INHERITED=yes") {
 		t.Error("env no longer inherits the daemon's")
 	}

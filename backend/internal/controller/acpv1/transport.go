@@ -211,9 +211,9 @@ type bridgeMeta struct {
 	// member is who the bridge's token was made for, empty for the account's
 	// own: from the token, never a header.
 	member string
-	// session is the machine session whose agent it is, from the token too:
-	// empty when agentrqd did not start it.
-	session string
+	// session is the machine session agentrqd started the bridge as, 0 for
+	// one it did not, or a bridge that does not say.
+	session int64
 }
 
 // timing is a connection's copy of the package's timings, taken when it is

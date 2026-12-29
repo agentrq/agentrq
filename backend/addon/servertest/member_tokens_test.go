@@ -409,7 +409,7 @@ func TestSomebodyLeavingEndsLaunchedAgentsTokens(t *testing.T) {
 	srv := httptest.NewServer(s)
 	t.Cleanup(srv.Close)
 	launch := func(number int64) string {
-		token, err := s.tokens.CreateLaunchToken(b62(alice), b62(api), "", number)
+		token, err := s.tokens.CreateLaunchToken(b62(alice), b62(api), number)
 		s.must(err)
 		return token
 	}
@@ -474,7 +474,7 @@ func TestDeletingAnAccountEndsTheTokensOfThoseItWorkedOn(t *testing.T) {
 	s.AddWorkspace(web, carol, "web")
 	old := map[string]string{}
 	for account, workspace := range map[int64]int64{alice: api, carol: web} {
-		token, err := s.tokens.CreateLaunchToken(b62(account), b62(workspace), "", 0)
+		token, err := s.tokens.CreateLaunchToken(b62(account), b62(workspace), 0)
 		s.must(err)
 		old[b62(account)] = token
 	}
@@ -662,7 +662,7 @@ func TestAConfirmationBringsOneToken(t *testing.T) {
 func TestARemovalHoldsAsItCommits(t *testing.T) {
 	m := &team{}
 	s := m.start(t)
-	token, err := s.tokens.CreateLaunchToken(b62(alice), b62(api), "", 0)
+	token, err := s.tokens.CreateLaunchToken(b62(alice), b62(api), 0)
 	s.must(err)
 	ctx, done := addon.WithAfterCommit(t.Context())
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {

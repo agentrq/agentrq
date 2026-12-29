@@ -90,7 +90,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if a, ok := h.Auth.(endsWhenGone); ok {
-		if meta.member, meta.session, ok = a.Holder(token); !ok {
+		if meta.member, ok = a.Member(token); !ok {
 			http.Error(w, "not a workspace access token", http.StatusUnauthorized)
 			return
 		}
@@ -152,10 +152,10 @@ func (h *Handler) start(c *connection, ws *websocket.Conn) {
 
 // endsWhenGone is an Authenticator whose tokens can stop holding while their
 // connection is open: Gone closes its channel then, and is nil for one that
-// cannot. Holder is who a token it accepted was made for, empty for the
-// account's own, and which machine session's agent; false when it cannot be read.
+// cannot. Member is who a token it accepted was made for, empty for the
+// account's own, and false when it cannot be read.
 type endsWhenGone interface {
-	Holder(token string) (member, session string, ok bool)
+	Member(token string) (string, bool)
 	Gone(ctx context.Context, token string) <-chan struct{}
 }
 
@@ -225,5 +225,6 @@ func parseMeta(h http.Header) (bridgeMeta, error) {
 	if n, err := strconv.Atoi(h.Get("X-AgentRQ-Permission-Timeout")); err == nil && n >= 0 && n <= 24*60 {
 		m.PermissionTimeout = time.Duration(n) * time.Minute
 	}
+	m.session, _ = strconv.ParseInt(h.Get("X-AgentRQ-Machine-Session"), 10, 64)
 	return m, nil
 }
