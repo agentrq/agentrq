@@ -30,11 +30,10 @@ func (m *confirmCrud) ConfirmMachine(_ context.Context, req entity.ConfirmMachin
 
 func TestConfirmAMachine(t *testing.T) {
 	ctrl := &confirmCrud{}
-	person := "user-1"
 	h := &handler{crud: ctrl}
 	app := fiber.New()
 	app.Use(func(ctx fiber.Ctx) error {
-		signedin.Set(ctx, person, "user-1")
+		signedin.Set(ctx, "person", "user-1")
 		return ctx.Next()
 	})
 	app.Post(_routePathMachineConfirm, h.confirmMachine())
@@ -50,10 +49,5 @@ func TestConfirmAMachine(t *testing.T) {
 	ctrl.err = crud.ErrNoUpdateOffered
 	if status, _ := post(t, app, path, body); status < http.StatusBadRequest {
 		t.Errorf("refused by the controller: %d", status)
-	}
-	// Somebody else's yes is what the hold keeps out.
-	person = "user-2"
-	if status, _ := post(t, app, path, body); status != http.StatusForbidden || len(ctrl.asked) != 2 {
-		t.Errorf("another person: %d", status)
 	}
 }

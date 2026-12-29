@@ -78,7 +78,7 @@ func (s *WorkspaceServer) readAgentrqdSetupGuide(ctx context.Context, req *mcp.R
 		"them what to run, not for running it on their behalf.\n\n" +
 		"1. Install it: the one-line installer for the machine's platform is at " + daemonDocsURL + ".\n" +
 		"2. Get a one-time enrolment code by calling the **machines** tool's `createEnrolmentCode` action. It is shown once and " +
-		"expires shortly, so mint it right before the human needs it. Where several people work in the account, the account's own person makes it in the app instead.\n" +
+		"expires shortly, so mint it right before the human needs it.\n" +
 		"3. Enrol the machine, filling in the code from step 2:\n   `" + enrolCommand + "`\n" +
 		"   It starts running as soon as it is enrolled (see " + daemonDocsURL + " for keeping it running after logout).\n"
 

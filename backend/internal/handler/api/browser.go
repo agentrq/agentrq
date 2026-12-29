@@ -28,8 +28,8 @@ func (h *handler) registerBrowserRoutes() {
 func (h *handler) browserTicket() fiber.Handler {
 	return func(c fiber.Ctx) error {
 		// The extension does not yet work on an account not the person's own.
-		if onAnotherAccount(c) {
-			return refuseOtherAccount(c)
+		if signedin.AccountID(c) != signedin.PersonID(c) {
+			return refuseAccount(c, fiber.StatusForbidden, auth.ErrOwnAccountOnly.Error())
 		}
 		ticket, err := h.tokenSvc.CreateBrowserTicket(signedin.PersonID(c), signedin.AccountID(c))
 		if err != nil {

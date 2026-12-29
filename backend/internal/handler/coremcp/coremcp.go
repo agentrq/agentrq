@@ -60,9 +60,6 @@ type Params struct {
 	// Servers are the workspaces' running MCP servers, told of a rename.
 	Servers  WorkspaceServers
 	TokenSvc auth.TokenService
-	// AgentRights says whether an agent has its account's own person's rights;
-	// nil knows of nobody else.
-	AgentRights *auth.AgentRights
 	// Authz asks the add-on that decides what a signed-in person may do;
 	// nil without one.
 	Authz *authz.Checker
@@ -152,7 +149,6 @@ func New(p Params) (Handler, error) {
 
 	srv := newServer(p.Crud, p.Deployment.AppURL(), p.PubSub, cmp.Or(p.TaskListeners, NewTaskListeners()), p.AddOns)
 	srv.setClosed(p.Closed)
-	srv.rights = p.AgentRights
 	srv.forks = p.ForkMerger
 	srv.launcher = p.Launcher
 	srv.agents = p.Agents
@@ -727,9 +723,10 @@ func (h *handler) oauthAuthorizeHandler() http.Handler {
 
 		// Being signed in is not consent: the person sees who is asking and
 		// for what, and the code is issued only when they press Allow.
-		oauthconsent.Serve(w, r, h.tokenSvc, h.crud, oauthconsent.Request{
+		oauthconsent.Serve(w, r, h.tokenSvc, oauthconsent.Request{
 			PersonID:               personID,
 			AccountID:              accountID,
+			OrganizationName:       who.OrganizationName,
 			Email:                  email,
 			Client:                 client,
 			RedirectURI:            redirectURI,

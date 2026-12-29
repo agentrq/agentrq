@@ -9,8 +9,7 @@ import { fetchUser, getTaskPeople } from '../api';
 export const FORMER_MEMBER = 'Former member';
 
 /**
- * Names the other people a task names. An add-on can let several people work in
- * one account: a message, an answer, a status change and a task then carry the
+ * A message, an answer, a status change and a task can carry the
  * person's id. Names are asked for only once a task holds someone else's, so a
  * page of one's own work looks, and asks, as it does with one person.
  *

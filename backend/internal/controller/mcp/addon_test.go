@@ -17,7 +17,6 @@ import (
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/data/attribution"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
 	mock_pubsub "github.com/agentrq/agentrq/backend/internal/service/mocks/pubsub"
@@ -36,11 +35,6 @@ func notesTool() addon.Tool {
 				if p.Text == "" {
 					return "", errors.New("a note has text")
 				}
-				// The call can ask, and is the account's own here.
-				if err := call.OwnAccount(ctx); err != nil {
-					return "", err
-				}
-				call.OwnAccount = nil // an address, printed
 				return fmt.Sprintf("%s: %+v, %s in %d", p.Text, call, entity.GetOrigin(ctx), attribution.Workspace(ctx)), nil
 			}),
 		}}
@@ -87,7 +81,7 @@ func callText(t *testing.T, cs *mcp.ClientSession, name string, args map[string]
 func TestExtend_ServesAnAddOnsTool(t *testing.T) {
 	ps, cs, counted := extended(t)
 	text, isErr := callText(t, cs, "notes", map[string]any{"action": "add", "payload": map[string]any{"text": "hi"}})
-	if want := "hi: {UserID:7 MemberID:0 WorkspaceID:100 ContentID:50 TaskID:42 OwnAccount:<nil>}, mcp in 100"; isErr || text != want {
+	if want := "hi: {UserID:7 MemberID:0 WorkspaceID:100 ContentID:50 TaskID:42}, mcp in 100"; isErr || text != want {
 		t.Errorf("notes add = %q (error: %v), want %q", text, isErr, want)
 	}
 	if text, isErr := callText(t, cs, "notes", map[string]any{"action": "add", "payload": map[string]any{"text": ""}}); !isErr || !strings.Contains(text, "a note has text") {
@@ -221,7 +215,7 @@ func TestNewTypedToolAction(t *testing.T) {
 			got = p
 			return textResult("ok"), nil, nil
 		})
-	if res, _, _ := RunAction(context.Background(), nil, nil, "notes", []ToolAction{a}, "add", map[string]any{"text": "hi"}); res.IsError || got != (noteParams{Text: "hi"}) {
+	if res, _, _ := RunAction(context.Background(), nil, "notes", []ToolAction{a}, "add", map[string]any{"text": "hi"}); res.IsError || got != (noteParams{Text: "hi"}) {
 		t.Errorf("ran with %#v: %+v", got, res)
 	}
 }
@@ -234,36 +228,8 @@ func TestAddOnActions_ACallThatFails(t *testing.T) {
 		func(ctx context.Context, _ *mcp.CallToolRequest) (context.Context, addon.ToolCall, error) {
 			return ctx, addon.ToolCall{}, errors.New("no workspace")
 		})
-	res, _, _ := RunAction(context.Background(), nil, nil, "notes", actions, "add", map[string]any{"text": "hi"})
+	res, _, _ := RunAction(context.Background(), nil, "notes", actions, "add", map[string]any{"text": "hi"})
 	if text := res.Content[0].(*mcp.TextContent).Text; !res.IsError || text != "no workspace" || counted != 1 {
 		t.Errorf("answered %q (error: %v), counted %d", text, res.IsError, counted)
-	}
-}
-
-// An add-on's action of the own person alone is refused as the server's own
-// are, before it runs.
-func TestAnAddOnsOwnAccountActionIsAskedAbout(t *testing.T) {
-	ran := false
-	a := addon.NewToolAction("keep", "Keep.", func(context.Context, addon.ToolCall, struct{}) (string, error) {
-		ran = true
-		return "kept", nil
-	})
-	a.OwnAccountOnly = true
-	actions := AddOnActions(addon.Tool{Name: "vault", Actions: []addon.ToolAction{a}},
-		func(context.Context, *mcp.CallToolRequest) {},
-		func(ctx context.Context, _ *mcp.CallToolRequest) (context.Context, addon.ToolCall, error) {
-			return ctx, addon.ToolCall{}, nil
-		})
-	if res, _, _ := RunAction(context.Background(), nil, nil, "vault", actions, "keep", nil); !res.IsError || ran {
-		t.Errorf("with nobody to ask: %+v, ran %v", res, ran)
-	}
-	refuse := func(context.Context) error { return auth.ErrAgentNotOwner }
-	res, _, _ := RunAction(context.Background(), nil, refuse, "vault", actions, "keep", nil)
-	if text := res.Content[0].(*mcp.TextContent).Text; !res.IsError || ran || text != "vault.keep: "+auth.ErrAgentNotOwner.Error() {
-		t.Errorf("refused: %q, ran %v", text, ran)
-	}
-	allow := func(context.Context) error { return nil }
-	if res, _, _ := RunAction(context.Background(), nil, allow, "vault", actions, "keep", nil); res.IsError || !ran {
-		t.Errorf("allowed: %+v, ran %v", res, ran)
 	}
 }

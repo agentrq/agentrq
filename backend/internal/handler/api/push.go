@@ -42,17 +42,11 @@ func (h *handler) pushSubscribe(pushCtrl pushctrl.Controller) fiber.Handler {
 			return c.Send(_invalidPayload)
 		}
 
-		rq.UserID = monoflake.IDFromBase62(signedin.PersonID(c)).Int64()
-		// What an account does is sent to its own person's subscriptions alone,
-		// so one made on another account would never be sent anything.
-		if onAnotherAccount(c) {
-			return refuseOtherAccount(c)
-		}
+		rq.UserID = monoflake.IDFromBase62(signedin.AccountID(c)).Int64()
 
 		ctx, cancel := newContext(c)
 		defer cancel()
 
-		// The subscription is the person's; the workspace must be the account's.
 		if _, err := h.crud.GetWorkspace(ctx, entity.GetWorkspaceRequest{ID: rq.WorkspaceID, UserID: signedin.AccountID(c)}); err != nil {
 			if errors.Is(err, entity.ErrNotFound) {
 				err = nil
@@ -90,7 +84,7 @@ func (h *handler) pushUnsubscribe(pushCtrl pushctrl.Controller) fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		userID := monoflake.IDFromBase62(signedin.PersonID(c)).Int64()
+		userID := monoflake.IDFromBase62(signedin.AccountID(c)).Int64()
 
 		ctx, cancel := newContext(c)
 		defer cancel()
@@ -117,7 +111,7 @@ func (h *handler) getPushSubscription(pushCtrl pushctrl.Controller) fiber.Handle
 			return c.Send(_invalidPayload)
 		}
 
-		userID := monoflake.IDFromBase62(signedin.PersonID(c)).Int64()
+		userID := monoflake.IDFromBase62(signedin.AccountID(c)).Int64()
 		workspaceID := monoflake.IDFromBase62(workspaceIDStr).Int64()
 
 		ctx, cancel := newContext(c)
@@ -154,7 +148,7 @@ func (h *handler) pushUnsubscribeByWorkspace(pushCtrl pushctrl.Controller) fiber
 			return c.Send(_invalidPayload)
 		}
 
-		userID := monoflake.IDFromBase62(signedin.PersonID(c)).Int64()
+		userID := monoflake.IDFromBase62(signedin.AccountID(c)).Int64()
 
 		ctx, cancel := newContext(c)
 		defer cancel()

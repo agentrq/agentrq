@@ -339,14 +339,10 @@ func (h *handler) deleteMachine() fiber.Handler {
 	}
 }
 
-// confirmMachine lets a held machine in again. The account's own person alone:
-// anybody else's yes is what the hold is there to keep out.
+// confirmMachine lets a held machine in again.
 func (h *handler) confirmMachine() fiber.Handler {
 	return func(c fiber.Ctx) error {
 		c.Set(_headerContentType, _mimeJSON)
-		if onAnotherAccount(c) {
-			return refuseNotHolder(c)
-		}
 		var payload struct {
 			ConnectedFrom string `json:"connectedFrom"`
 		}
@@ -404,10 +400,6 @@ func (h *handler) dropMachineSocket(machineID string) {
 func (h *handler) createEnrolmentCode() fiber.Handler {
 	return func(c fiber.Ctx) error {
 		c.Set(_headerContentType, _mimeJSON)
-		// A code connects a machine under the account alone.
-		if onAnotherAccount(c) {
-			return refuseOtherAccount(c)
-		}
 
 		ctx, cancel := newContext(c)
 		defer cancel()

@@ -55,7 +55,7 @@ func signInApp(f *fakeSignIn, cache *machinectrl.LookupCache) *fiber.App {
 	h := &handler{launcher: f, acpLookups: cache}
 	app := fiber.New()
 	app.Use(func(ctx fiber.Ctx) error {
-		signedin.Set(ctx, "user-1", "user-1")
+		signedin.Set(ctx, "person", "user-1")
 		return ctx.Next()
 	})
 	h.router = app

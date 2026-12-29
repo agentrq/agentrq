@@ -11,7 +11,6 @@
 package oauthconsent
 
 import (
-	"context"
 	"crypto/rand"
 	"errors"
 	"html/template"
@@ -19,15 +18,10 @@ import (
 	"net/url"
 	"slices"
 	"strings"
-	"unicode"
-
-	"github.com/mustafaturan/monoflake"
 
 	"github.com/agentrq/agentrq/backend/audit"
-	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/authz"
-	"github.com/agentrq/agentrq/backend/internal/service/dberr"
 	zlog "github.com/rs/zerolog/log"
 )
 
@@ -59,10 +53,11 @@ type Client struct {
 type Request struct {
 	// PersonID is who is asked, and whose answer the form carries back;
 	// AccountID the account the app is given access to.
-	PersonID  string
-	AccountID string
-	Email     string
-	Client    Client
+	PersonID         string
+	AccountID        string
+	OrganizationName string
+	Email            string
+	Client           Client
 	// RedirectURI is where the answer goes, as CheckRedirectURI returned it.
 	RedirectURI string
 	// RegisteredRedirectURIs and BaseURL are what CheckRedirectURI was given.
@@ -150,35 +145,10 @@ const (
 	DecisionDeny  = "deny"
 )
 
-// Accounts reads an account, so the page can name one that is not the
-// person's own.
-type Accounts interface {
-	FindUserByID(ctx context.Context, id int64) (entity.User, error)
-}
-
-// accountName is what the page calls account: its verified address, and after
-// it the name, unless that could mislead. With no address, or one that could,
-// there is no name.
-func accountName(ctx context.Context, accounts Accounts, account string) (string, error) {
-	user, err := accounts.FindUserByID(ctx, monoflake.IDFromBase62(account).Int64())
-	if err != nil {
-		return "", err
-	}
-	// Sign-in checks no characters: one may reorder, hide or break the text.
-	if user.Email == "" || strings.ContainsFunc(user.Email, func(r rune) bool { return !unicode.IsPrint(r) }) {
-		return "", ErrAccountUnnamed
-	}
-	name, err := auth.ValidateDisplayName(user.Name)
-	if err != nil || name == "" {
-		return user.Email, nil
-	}
-	return user.Email + " (" + name + ")", nil
-}
-
 // Serve shows the consent page on GET and acts on the person's choice on
 // POST. The form posts back to the authorize URL itself, so the request's
 // query string arrives again and the caller validates it again.
-func Serve(w http.ResponseWriter, r *http.Request, tokens auth.TokenService, accounts Accounts, req Request) {
+func Serve(w http.ResponseWriter, r *http.Request, tokens auth.TokenService, req Request) {
 	redirectURI := req.RedirectURI
 	if !isValidRedirect(redirectURI, req) {
 		http.Error(w, ErrRedirectMalformed.Error(), http.StatusBadRequest)
@@ -198,19 +168,11 @@ func Serve(w http.ResponseWriter, r *http.Request, tokens auth.TokenService, acc
 
 	switch r.Method {
 	case http.MethodGet, http.MethodHead:
-		var owner string
-		if req.AccountID != req.PersonID {
-			var err error
-			// Nobody is asked to allow an account the page cannot name.
-			if owner, err = accountName(r.Context(), accounts, req.AccountID); err != nil {
-				zlog.Error().Err(err).Msg("could not read the account, so the consent page cannot be shown")
-				status := http.StatusInternalServerError
-				if dberr.Away(err) {
-					status = http.StatusServiceUnavailable
-				}
-				http.Error(w, http.StatusText(status), status)
-				return
-			}
+		// A name that cannot be shown is "", which only another account needs.
+		organization, _ := auth.ValidateDisplayName(req.OrganizationName)
+		if organization == "" && req.AccountID != req.PersonID {
+			http.Error(w, "cannot identify the organization", http.StatusInternalServerError)
+			return
 		}
 		token, err := tokens.CreateOAuthConsentToken(req.PersonID, consent)
 		if err != nil {
@@ -219,7 +181,7 @@ func Serve(w http.ResponseWriter, r *http.Request, tokens auth.TokenService, acc
 			return
 		}
 		p := newPage(req, token)
-		p.Owner = owner
+		p.OrganizationName = organization
 		render(w, p)
 	case http.MethodPost:
 		if err := r.ParseForm(); err != nil {
@@ -340,16 +302,15 @@ type page struct {
 	Levels      []pageLevel
 	// Pick shows the workspace picker, and Filter its search field, which
 	// FindText names.
-	Pick       bool
-	Workspaces []pageWorkspace
-	Filter     bool
-	FindText   string
-	AppURL     string
-	// Owner names the account, when it is not the person's own.
-	Owner string
-	Email string
-	Token string
-	Nonce string
+	Pick             bool
+	Workspaces       []pageWorkspace
+	Filter           bool
+	FindText         string
+	AppURL           string
+	OrganizationName string
+	Email            string
+	Token            string
+	Nonce            string
 }
 
 // pageLevel is a level as the page shows it.

@@ -2495,9 +2495,8 @@ paths:
       tags: [Tasks]
       summary: Name the people a task's messages and status changes name
       description: >-
-        An add-on can let several people work in one account. Messages, status
-        changes and tasks then carry a person's id, which this names. Only ids
-        the task itself holds are named.
+        Messages, status changes and tasks can record who acted. Only people
+        referenced by the task itself are named.
       responses:
         '200':
           description: The people, empty when the task names none

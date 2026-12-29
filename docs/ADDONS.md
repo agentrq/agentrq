@@ -355,10 +355,7 @@ func init() {
     agent calling, and an error is the tool's answer. A tool's `Reference`
     is served beside the built-in skill as `references/<name>.md`. A name is
     lower case letters, and no tool's of either server, nor another
-    add-on's; a call is counted as `<add-on>.<tool>`. Set an action's
-    `OwnAccountOnly` when somebody working on another's account may not do
-    it, or ask `call.OwnAccount` where only some of its payloads are so: see
-    [`Shared`](#signing-people-in).
+    add-on's; a call is counted as `<add-on>.<tool>`.
   - `WorkspaceGet`, a line of the workspace tool's `get`.
     `SupervisorInstructions`, a line of the supervisor's instructions.
   - `Triggers`, a target an event trigger may name in place of a workspace,
@@ -413,8 +410,8 @@ func init() {
   (the account owns it; a fork is its forker's own workspace), and a route
   answers its error as not found.
 - A request names two ids: `h.PersonID(c)`, who is signed in, and
-  `h.AccountID(c)`, the account whose things they work on. Today they are the
-  same; an add-on can let several people work in one account. Read and write by
+  `h.AccountID(c)`, the account whose things they work on. One person may have
+  several accounts. Read and write by
   `AccountID`, except what is the person's own and who did something.
 - A route runs as the server's own do:
   - `h.Request(c)` is the context to work in: the request's deadline, the
@@ -603,22 +600,18 @@ func callback(c fiber.Ctx) error {
 ```
 
 - `Authenticate` is asked about every session, wherever one is read, once the
-  server has checked its token. It may refuse the session or name the person's
-  organization, the one field the server takes from its answer, never let in a
-  token the server refused or answer another account. `h.Identity(c)` is its answer in a signed-in route.
+  server has checked its token. It may refuse the session or supply
+  the selected account's `OrganizationID` and `OrganizationName`. Read the
+  selection from `h.SignIn.Authenticate`'s `AccountID` (zero for the default). The OAuth
+  consent page shows that name and requires it for a second account.
 - `addon.ErrNotSignedIn` from `Authenticate` keeps a person out: their session
   is not renewed, and what they have open (event streams, terminals, the
   Chrome extension) closes within a minute, and their workspaces send them no
   push or email notifications. Any other error, and no answer
   within 10 seconds, refuses only that request, with a 503: an add-on whose
   database is down signs nobody out.
-- `WorksOn` lets a person work on another's account. An add-on that sets it
-  sets `Shared` too, which says whether anyone besides an account can: while
-  someone can, none of its agents' tokens has more than a member's rights,
-  whoever launched the agent, since whoever gave it its task would act through
-  it. The server asks at every such call, for agents already running too, and
-  refuses an `OwnAccountOnly` action with a sentence that sends the agent's
-  user to the app. No answer refuses as well.
+- `WorksOn` must confirm that the selected account belongs to the person.
+  The server checks each request and rechecks open connections.
 - `LoginPage` has 5 seconds: root signs in on the same page.
 - MCP and agent tokens are not sessions, and neither is a linked Slack channel,
   so the add-on is not asked about them: an MCP client a person connected, and
@@ -628,9 +621,7 @@ func callback(c fiber.Ctx) error {
   needs, only root can sign in, and the login page and the start log say why.
   Everyone else gets a 503, and their session works again once it runs.
   Workspaces still send their owners push notifications, but email only root:
-  the others' addresses are with the add-on that keeps them. Who else works on
-  an account is not known either, so an agent is refused every
-  `OwnAccountOnly` action meanwhile. Turned off, the add-on leaves only root
+  the others' addresses are with the add-on that keeps them. Turned off, the add-on leaves only root
   able to sign in, and notified.
 - `/auth/config`, `/auth/root/login`, `/auth/refresh`, `/auth/user` and
   `/auth/logout` stay the server's. So does root: it signs in with its token

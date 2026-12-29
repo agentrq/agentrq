@@ -80,7 +80,7 @@ func TestPushSubscribe_CreatesWhenOwner(t *testing.T) {
 
 	h := &handler{crud: crudCtrl}
 	app.Post("/push/subscribe", func(c fiber.Ctx) error {
-		signedin.Set(c, "user1", "user1")
+		signedin.Set(c, "person", "user1")
 		return h.pushSubscribe(pushCtrl)(c)
 	})
 

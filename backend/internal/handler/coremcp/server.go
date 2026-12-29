@@ -19,7 +19,6 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
 	apiMapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
-	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
 	"github.com/agentrq/agentrq/backend/internal/service/dberr"
 	"github.com/agentrq/agentrq/backend/internal/service/hosts"
@@ -43,7 +42,6 @@ type WorkspaceServer struct {
 	crud         crud.Controller
 	pano         crud.PanoController
 	forks        ForkMerger
-	rights       *auth.AgentRights
 	launcher     AgentLauncher
 	agents       AgentPresence
 	terminals    TerminalTexts

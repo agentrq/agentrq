@@ -119,7 +119,7 @@ func (h *handler) staticAuthorizeHandler() http.Handler {
 				Allowed:     allowed,
 			})
 		}
-		oauthconsent.Serve(w, r, h.tokenSvc, h.crud, req)
+		oauthconsent.Serve(w, r, h.tokenSvc, req)
 	})
 }
 

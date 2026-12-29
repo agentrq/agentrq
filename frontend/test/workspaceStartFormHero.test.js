@@ -96,14 +96,12 @@ describe('the offline workspace introduction', () => {
     expect(text()).not.toMatch(/MCP|Setup Guide/)
   })
 
-  // The server refuses a machine code on another's account.
-  it('says who can add a machine, and offers nothing, on another account', async () => {
+  it('offers setup on a second account', async () => {
     startPageAccount('ada')
     await mount()
     emitPanel('no-machine', true)
     await nextTick()
-    expect(text()).toContain('This workspace is offline. Only the person whose account this is can add a machine to run its agent.')
-    expect(setUpMachine()).toBeNull()
+    expect(setUpMachine().getAttribute('href')).toBe('/machines')
   })
 
   it('leads to a machine that waits to be confirmed, and sets none up', async () => {
@@ -132,25 +130,23 @@ describe('the offline workspace introduction', () => {
     expect(el.querySelector('[data-test="confirm-machine"]')).not.toBeNull()
   })
 
-  it('says whose it is to confirm, and offers nothing, on another account', async () => {
+  it('offers confirmation on a second account', async () => {
     startPageAccount('ada')
     await mount()
     emitPanel('no-machine', true)
     emitPanel('confirm-machine', { id: 'm1', name: 'Build box' })
     await nextTick()
-    expect(text()).toContain('The person whose account this is has to confirm a machine first.')
-    expect(el.querySelector('[data-test="confirm-machine"]')).toBeNull()
+    expect(el.querySelector('[data-test="confirm-machine"]').getAttribute('href')).toBe('/machines/m1')
     expect(setUpMachine()).toBeNull()
   })
 
-  it('still says to start one, on another account, when a machine is free', async () => {
+  it('prioritizes confirmation on a second account when another machine is free', async () => {
     startPageAccount('ada')
     await mount()
     emitPanel('availability', true)
     emitPanel('confirm-machine', { id: 'm1', name: 'Build box' })
     await nextTick()
-    expect(text()).toContain('No agent is running here. Start one on your machine.')
-    expect(text()).not.toContain('has to confirm')
+    expect(text()).toContain('Build box waits to be confirmed')
   })
 
   // After a restart the machine is down, not missing: it is named, with the

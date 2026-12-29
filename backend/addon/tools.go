@@ -47,12 +47,6 @@ type ToolAction struct {
 	// Reads is true for an action that changes nothing, the only kind a
 	// read-only connection may run.
 	Reads bool
-	// OwnAccountOnly is true for an action an agent may run only where its
-	// token has the rights of the account's own person: not one made for a
-	// member, and nobody else able to work in the account. The server refuses
-	// the others before the action runs, as a route refuses a person while
-	// Host.PersonID is not Host.AccountID.
-	OwnAccountOnly bool
 
 	payload reflect.Type
 	run     func(ctx context.Context, call ToolCall, payload any) (string, error)
@@ -81,8 +75,7 @@ type ToolCall struct {
 	// UserID is the account the server serves.
 	UserID int64
 	// MemberID is who the calling agent's token was made for, when that is
-	// not the account itself; 0 then. It does not say what the agent may do:
-	// an action a member may not run says OwnAccountOnly.
+	// not the account itself, otherwise 0.
 	MemberID int64
 	// WorkspaceID is the server's workspace; the supervisor's own, or 0
 	// when the account has none, for a supervisor tool.
@@ -92,12 +85,6 @@ type ToolCall struct {
 	ContentID int64
 	// TaskID is the task the calling session works on; 0 when none.
 	TaskID int64
-	// OwnAccount answers nil when the call may do what only the account's own
-	// person may, and else an error for the agent, as an OwnAccountOnly action
-	// is refused with: for an action that is theirs alone for some payloads.
-	// It reads the database, so ask before a transaction. It is nil only in a
-	// call a test makes.
-	OwnAccount func(ctx context.Context) error
 }
 
 // WorkspaceGet is an add-on's part in what a workspace's get action answers.

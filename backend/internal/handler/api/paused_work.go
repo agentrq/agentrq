@@ -20,13 +20,7 @@ import (
 // errSharedUnknown is an add-on that did not say who works in the account.
 const errSharedUnknown err = "could not check who works in this account: try again"
 
-// sharedAccount reports whether several people work in the signed-in person's
-// account: always on somebody else's, and on their own when the add-on that
-// signs people in says so.
 func (h *handler) sharedAccount(c fiber.Ctx, ctx context.Context) (bool, error) {
-	if onAnotherAccount(c) {
-		return true, nil
-	}
 	if h.addOnAuthn == nil || h.addOnAuthn.Shared == nil {
 		return false, nil
 	}

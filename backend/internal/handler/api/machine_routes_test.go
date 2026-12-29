@@ -93,7 +93,7 @@ func machineApp(ctrl crud.Controller, reg *machinectrl.Registry) *fiber.App {
 	h := &handler{crud: ctrl, machineRegistry: reg, router: app.Group("")}
 	h.registerPublicMachineRoutes()
 	app.Use(func(c fiber.Ctx) error {
-		signedin.Set(c, "user-1", "user-1")
+		signedin.Set(c, "person", "user-1")
 		return c.Next()
 	})
 	h.registerMachineRoutes()

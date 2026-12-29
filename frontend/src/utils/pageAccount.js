@@ -3,12 +3,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 /**
- * The account this page was loaded for, where it is not the person's own.
- *
- * An add-on can let several people work in one account, and the session says
- * which one. A page keeps showing what it loaded, so it names that account on
- * every call and stream, and the server refuses it once the session is on
- * another. On one's own account nothing is added to any request.
+ * The page names its selected account on each request and stream. The server
+ * refuses a stale page after a switch. The default account needs no header.
  */
 import { ref } from 'vue'
 import { PAGE_ACCOUNT_HEADER, PAGE_ACCOUNT_PARAM, REFUSAL_HEADER } from './pageAccountNames'
@@ -30,9 +26,6 @@ const account = ref(null)
 
 /** The account to name, '' for one's own. */
 export const pageAccount = () => account.value ?? ''
-
-/** Said wherever a machine would be offered on another's account. */
-export const ONLY_HOLDER_ADDS_MACHINES = 'Only the person whose account this is can add a machine.'
 
 /** The account the page was read on, null before it is. */
 export const pageAccountRead = () => account.value

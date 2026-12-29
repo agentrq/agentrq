@@ -84,7 +84,7 @@ func (s *skillCrud) ImportSkills(_ context.Context, rq entity.ImportSkillsReques
 func skillApp(c crud.Controller) *fiber.App {
 	app := fiber.New()
 	app.Use(func(ctx fiber.Ctx) error {
-		signedin.Set(ctx, "user-1", "user-1")
+		signedin.Set(ctx, "person", "user-1")
 		return ctx.Next()
 	})
 	h := &handler{crud: c, router: app}

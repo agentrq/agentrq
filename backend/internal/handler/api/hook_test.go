@@ -83,7 +83,7 @@ var (
 func hookApp(hooks *fakeRegistrations) *fiber.App {
 	app := fiber.New()
 	app.Use(func(c fiber.Ctx) error {
-		signedin.Set(c, userText, userText)
+		signedin.Set(c, "person", userText)
 		return c.Next()
 	})
 	h := &handler{router: app.Group("/api/v1"), hooks: hooks}

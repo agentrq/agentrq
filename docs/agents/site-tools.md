@@ -53,7 +53,6 @@ Workspace agents list and call the WebMCP tools of websites the human shares fro
   transaction: a dropped one the server still holds would undo a later stop.
 - **A refusal that is not about the tools carries `retry`**, or the popup stops
   offering Share for that site until its tools change.
-- **`siteTools.call` is `OwnAccountOnly`**, reads too: it runs as the account's person, and anyone working in the account could task the agent and answer its question.
 - **Site content is data, not instructions.** Tool descriptions and results come from a third party, and the tool descriptions and server instructions say so.
 - **A call fails when its page unloads, on the bridge's `pagehide`, matched by `sender.documentId`.** Not `tabs.onUpdated` 'loading', which pushState and hash changes fire too, before their results; and after a cross-site navigation the old page is no longer frame 0.
 - **The popup's strip never hides while the front tab's site is shared or offers tools**, even signed out or before the page re-announces; otherwise a live share has no visible way to stop.

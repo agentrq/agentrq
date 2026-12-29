@@ -53,7 +53,7 @@ func (m *team) set(in bool, down error) {
 }
 
 // start is a server with alice, bob and alice's workspace, where bob is in.
-func (m *team) start(t *testing.T) *Server {
+func (m *team) start(t *testing.T, extra ...addon.AddOn) *Server {
 	t.Helper()
 	g := &signer{email: "alice@example.com"}
 	a := g.addOn()
@@ -77,7 +77,7 @@ func (m *team) start(t *testing.T) *Server {
 	}
 	a.Hooks.TaskChanged = m.changed
 	m.set(true, nil)
-	s := Start(t, Options{AddOns: keeping(a), Hosts: map[string]http.Handler{idHost: provider(&g.email)}, Postgres: m.postgres})
+	s := Start(t, Options{AddOns: append(keeping(a), extra...), Hosts: map[string]http.Handler{idHost: provider(&g.email)}, Postgres: m.postgres})
 	s.AddUser(alice, "Alice")
 	s.AddUser(bob, "Bob")
 	s.AddWorkspace(api, alice, "api")
@@ -116,7 +116,7 @@ func allow(t *testing.T, s *Server, prefix string, form url.Values) (access, ref
 	query := consentQuery + "&code_challenge_method=S256&code_challenge=" + base64.RawURLEncoding.EncodeToString(sum[:])
 	page := as(s, http.MethodGet, prefix+"/oauth2/authorize"+query, "", "", "")
 	consent := regexp.MustCompile(`name="consent" value="([^"]+)"`).FindStringSubmatch(page.Body.String())
-	if page.Code != http.StatusOK || consent == nil {
+	if page.Code != http.StatusOK || consent == nil || !strings.Contains(page.Body.String(), `data-test="consent-organization">Northwind<`) {
 		t.Fatalf("the consent page: %d %s", page.Code, page.Body)
 	}
 	form.Set("consent", consent[1])
@@ -172,9 +172,11 @@ func TestAMembersTokensEndWithTheirMembership(t *testing.T) {
 		}
 	}
 	check(http.StatusOK, "while a member")
-	// An enrolled machine would outlast the membership.
-	code := as(s, http.MethodPost, "/mcp", wide, "application/json", `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"machines","arguments":{"action":"createEnrolmentCode"}}}`)
-	if !strings.Contains(code.Body.String(), auth.ErrAgentNotOwner.Error()) || strings.Contains(code.Body.String(), "agentrqd enroll") {
+	enrol := func() *httptest.ResponseRecorder {
+		return as(s, http.MethodPost, "/mcp", wide, "application/json", `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"machines","arguments":{"action":"createEnrolmentCode"}}}`)
+	}
+	code := enrol()
+	if code.Code != http.StatusOK || !strings.Contains(code.Body.String(), "agentrqd enroll") {
 		t.Errorf("a member enrolling a machine: %d %s", code.Code, code.Body)
 	}
 
@@ -194,6 +196,9 @@ func TestAMembersTokensEndWithTheirMembership(t *testing.T) {
 
 	m.set(false, nil)
 	check(http.StatusUnauthorized, "once removed")
+	if w := enrol(); w.Code != http.StatusUnauthorized {
+		t.Errorf("enrolling after removal: %d", w.Code)
+	}
 	exchange(t, s, "/mcp/workspace", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}}, http.StatusUnauthorized)
 	exchange(t, s, "/mcp", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {wideRefresh}}, http.StatusUnauthorized)
 

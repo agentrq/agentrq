@@ -278,20 +278,10 @@ are in agentrq-pro.
   `pageAccount`), and another account's session answers no request without it,
   bar `/auth/user` and files (`_file:read`, `_attachment:read` routes). A new
   door outside REST checks `Identity.ShowsAccount`.
-- **Nothing that keeps working after the person has left is made on another
-  account** (`onAnotherAccount`): no credential of the account alone (enrolment
-  code, browser ticket, hook URL), no program or agent sign-in a machine keeps
-  and no hook module (clearing or removing one is allowed), and no way out of
-  it that they choose (Slack, GitHub, GitLab, Git sync). A new one refuses too,
-  until it names the person. **An add-on's route that keeps either** (a
-  webhook, a share link) refuses where `Host.PersonID` differs from
-  `Host.AccountID`, and its tool's action says `OwnAccountOnly`.
-- **A page sends none of those there on its own** (`pageAccount()`): Machines
-  asks for no code, and no page offers a machine or sends anybody to add one.
-  Asked anyway, the refusal reads as a broken page to somebody new.
-- **While `Authn.Shared` says so, the account's own agents have a member's
-  rights too** (a member can task them): mark such an action `OwnAccountOnly`,
-  or ask `ToolCall.OwnAccount`; a `MemberOf` check alone lets the own token through.
+- **Each authorized account belongs to its person.** Scope actions by account and
+  record the actor by person. Comparing the two blocks second accounts.
+- **Consent takes the organization name from the authenticated session.** A
+  second account may have no user record of its own.
 - **An agent token made by a member names them and is signed with its own key**,
   so a server without this refuses it, and only `ValidateAgentToken` takes it,
   asking `WorksOn` each time, not `Authz`, which is asked when it is made. A
@@ -299,11 +289,6 @@ are in agentrq-pro.
   `auth.WhileMember`; `ValidateToken` turns them away. A token is minted for who
   asks (`auth.Member`): left empty it is the account's own, and outlives the
   membership.
-- **What the refusals do not cover**: whoever can open a terminal on the
-  account's machine can keep something, and a launched agent's token is on that
-  machine for up to a year. Event triggers, workflow steps and allow-all
-  settings written there go on acting on the account's machines; the owner sees
-  them.
 - **Whoever lets somebody in calls `Host.MemberAdded` in the same transaction**,
   or the work of somebody who came back keeps being paused. `Authn.Admin` says
   who may start paused work again.

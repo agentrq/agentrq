@@ -54,13 +54,9 @@ func TestCheckAddOnAuthn(t *testing.T) {
 		"no routes":       {true, without(func(a *addon.Authn) { a.Routes = nil }), "Authn needs"},
 		"no authenticate": {true, without(func(a *addon.Authn) { a.Authenticate = nil }), "Authn needs"},
 		"no login page":   {true, without(func(a *addon.Authn) { a.LoginPage = nil }), "Authn needs"},
-		"others let in, and said": {true, without(func(a *addon.Authn) {
+		"multiple accounts": {true, without(func(a *addon.Authn) {
 			a.WorksOn = func(context.Context, int64, int64) (bool, error) { return true, nil }
-			a.Shared = func(context.Context, int64) (bool, error) { return true, nil }
 		}), ""},
-		"others let in, unsaid": {true, without(func(a *addon.Authn) {
-			a.WorksOn = func(context.Context, int64, int64) (bool, error) { return true, nil }
-		}), "Authn.WorksOn needs Authn.Shared"},
 		"none, whole":     {true, with(addon.NoAccount{Is: none, Pages: []string{"/none"}}), ""},
 		"none, unasked":   {true, with(addon.NoAccount{Pages: []string{"/none"}}), "NoAccount needs"},
 		"none, no page":   {true, with(addon.NoAccount{Is: none}), "NoAccount needs"},
@@ -132,11 +128,6 @@ func TestAddOnAuthn(t *testing.T) {
 	}
 	if page := closed.LoginPage(context.Background()); page.Google || page.GitHub || page.Providers != nil {
 		t.Errorf("the login page offers %+v", page)
-	}
-	// An agent's token goes on working, so what only the account's own person
-	// may do stays refused to it.
-	if err := auth.NewAgentRights(sharedAccounts(closed)).Own(context.Background(), 3); !errors.Is(err, auth.ErrAgentRightsUnknown) {
-		t.Errorf("an agent: %v", err)
 	}
 	tokens := newTestTokenService(t)
 	authn := access.NewAuthenticator(tokens, closed, 0)

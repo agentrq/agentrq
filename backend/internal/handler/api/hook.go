@@ -121,10 +121,6 @@ func (h *handler) listAvailableHooks() fiber.Handler {
 // admin upload is: application/wasm, gzipped when large.
 func (h *handler) createOwnHook() fiber.Handler {
 	return func(c fiber.Ctx) error {
-		// The account keeps the module, and runs it after they leave.
-		if onAnotherAccount(c) {
-			return refuseNotHolder(c)
-		}
 		wasm, ok := hookModule(c)
 		if !ok {
 			return c.Status(fiber.StatusBadRequest).Send(_invalidPayload)
@@ -142,10 +138,6 @@ func (h *handler) createOwnHook() fiber.Handler {
 
 func (h *handler) upgradeOwnHook() fiber.Handler {
 	return func(c fiber.Ctx) error {
-		// As an upload: the registrations run the new module.
-		if onAnotherAccount(c) {
-			return refuseNotHolder(c)
-		}
 		id := monoflake.IDFromBase62(c.Params("id")).Int64()
 		wasm, ok := hookModule(c)
 		if id == 0 || !ok {
@@ -192,10 +184,6 @@ func (h *handler) listHookRegistrations() fiber.Handler {
 
 func (h *handler) createHookRegistration() fiber.Handler {
 	return func(c fiber.Ctx) error {
-		// The answer's URL holds a token, which names the account alone.
-		if onAnotherAccount(c) {
-			return refuseOtherAccount(c)
-		}
 		rq := mapper.FromHTTPRequestToHookRegistrationRequestEntity(c)
 		if rq == nil || rq.HookID == 0 {
 			return c.Status(fiber.StatusBadRequest).Send(_invalidPayload)
@@ -243,9 +231,6 @@ func (h *handler) rotateHookToken() fiber.Handler {
 		return reg, err
 	})
 	return func(c fiber.Ctx) error {
-		if onAnotherAccount(c) {
-			return refuseOtherAccount(c)
-		}
 		return rotate(c)
 	}
 }

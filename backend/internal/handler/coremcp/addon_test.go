@@ -65,11 +65,6 @@ func withSupervisor() *supervisorCrud {
 func boardsTool() addon.Tool {
 	return addon.Tool{Name: "boards", Summary: "The account's boards.", Description: "Boards.", Title: "Boards", Setup: "Read the account's boards.", Reference: "# Boards\n",
 		Actions: []addon.ToolAction{addon.NewToolAction("list", "List boards.", func(ctx context.Context, call addon.ToolCall, _ struct{}) (string, error) {
-			// The call can ask, and is the account's own here.
-			if err := call.OwnAccount(ctx); err != nil {
-				return "", err
-			}
-			call.OwnAccount = nil // an address, printed
 			return fmt.Sprintf("%+v %s %d %d", call, entity.GetOrigin(ctx), attribution.Workspace(ctx), attribution.AgentOf(ctx).ID), nil
 		})}}
 }
@@ -116,7 +111,7 @@ func TestAddOns_ServesASupervisorTool(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := fmt.Sprintf("{UserID:0 MemberID:0 WorkspaceID:%d ContentID:%d TaskID:0 OwnAccount:<nil>} mcp %d 77", supervisorID, supervisorID, supervisorID)
+	want := fmt.Sprintf("{UserID:0 MemberID:0 WorkspaceID:%d ContentID:%d TaskID:0} mcp %d 77", supervisorID, supervisorID, supervisorID)
 	if text := res.Content[0].(*mcp.TextContent).Text; res.IsError || text != want {
 		t.Errorf("boards list = %q, want %q", text, want)
 	}
@@ -183,17 +178,6 @@ func TestAsSupervisor_AgentrqCoreIsTheConnectedAgent(t *testing.T) {
 	}
 }
 
-// bare is call as what can be compared, without its question, and checks that
-// it has one to ask.
-func bare(t *testing.T, call addon.ToolCall) string {
-	t.Helper()
-	if call.OwnAccount == nil || call.OwnAccount(context.Background()) != nil {
-		t.Error("the call cannot ask what it may do")
-	}
-	call.OwnAccount = nil
-	return fmt.Sprintf("%+v", call)
-}
-
 // The supervisor's tool call is made in the supervisor workspace, as the
 // agent the client is; an account with none makes it in none.
 func TestAsSupervisor(t *testing.T) {
@@ -203,7 +187,7 @@ func TestAsSupervisor(t *testing.T) {
 	// A session that never named its client.
 	req := &mcp.CallToolRequest{Session: &mcp.ServerSession{}}
 	got, call, err := s.asSupervisor(ctx, req)
-	if err != nil || bare(t, call) != fmt.Sprintf("%+v", addon.ToolCall{UserID: callerID, WorkspaceID: supervisorID, ContentID: supervisorID}) ||
+	if err != nil || call != (addon.ToolCall{UserID: callerID, WorkspaceID: supervisorID, ContentID: supervisorID}) ||
 		attribution.Workspace(got) != supervisorID || attribution.AgentOf(got).ID != 0 || entity.GetOrigin(got) != entity.OriginMCP {
 		t.Errorf("with no client name: %+v, %v", call, err)
 	}
@@ -215,7 +199,7 @@ func TestAsSupervisor(t *testing.T) {
 	// No supervisor workspace: none, and no agent.
 	c.workspaces = c.workspaces[:1]
 	got, call, err = s.asSupervisor(ctx, req)
-	if err != nil || bare(t, call) != fmt.Sprintf("%+v", addon.ToolCall{UserID: callerID}) || attribution.Workspace(got) != 0 {
+	if err != nil || call != (addon.ToolCall{UserID: callerID}) || attribution.Workspace(got) != 0 {
 		t.Errorf("with no supervisor: %+v, %v", call, err)
 	}
 	c.err = errors.New("down")

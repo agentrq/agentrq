@@ -205,11 +205,11 @@
              <CopyField v-if="offlineMachine" data-test="start-machine-again"
                class="w-full max-w-[420px] text-left" :value="SERVE_COMMAND" label="Start agentrqd" wrap
                copy-label="Copy command" />
-             <router-link v-else-if="toConfirm && mayAddMachine" :to="`/machines/${toConfirm.id}`" data-test="confirm-machine"
+             <router-link v-else-if="toConfirm" :to="`/machines/${toConfirm.id}`" data-test="confirm-machine"
                :class="['w-full max-w-[420px]', PRIMARY_BUTTON]">
                Confirm the machine
              </router-link>
-             <router-link v-else-if="noMachine && !toConfirm && mayAddMachine" to="/machines" data-test="set-up-machine"
+             <router-link v-else-if="noMachine && !toConfirm" to="/machines" data-test="set-up-machine"
                :class="['w-full max-w-[420px]', PRIMARY_BUTTON]">
                Set up a machine
              </router-link>
@@ -284,7 +284,6 @@ import TerminalText from '../components/TerminalText.vue';
 import { useTerminalText } from '../composables/useTerminalText';
 import CopyField from '../components/CopyField.vue';
 import { SERVE_COMMAND } from '../composables/useDaemonInstall';
-import { pageAccount } from '../utils/pageAccount';
 
 const { toKebabCase } = useFormat();
 
@@ -391,15 +390,12 @@ const noMachine = ref(false);
 const offlineMachine = ref(null);
 // The one that waits to be confirmed, when there is no other to run on.
 const toConfirm = ref(null);
-const mayAddMachine = computed(() => !pageAccount());
 const offlineIntro = computed(() => {
   const held = toConfirm.value;
-  if (held && mayAddMachine.value) return `${held.name || held.hostname} waits to be confirmed, and no agent runs there until then.`;
+  if (held) return `${held.name || held.hostname} waits to be confirmed, and no agent runs there until then.`;
   if (canStartAgent.value) return 'No agent is running here. Start one on your machine.';
-  if (held) return 'This workspace is offline. The person whose account this is has to confirm a machine first.';
   const down = offlineMachine.value;
   if (down) return `${down.name || down.hostname} is offline. On it, run this to start agentrqd again:`;
-  if (!mayAddMachine.value) return 'This workspace is offline. Only the person whose account this is can add a machine to run its agent.';
   return 'This workspace is offline. Set up a machine to run its agent.';
 });
 const startFormOpen = ref(false);

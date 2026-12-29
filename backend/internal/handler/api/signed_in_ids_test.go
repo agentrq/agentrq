@@ -564,8 +564,8 @@ var idCases = map[string]idCase{
 	"DELETE /machines/:id":                        {uses: usesAccount},
 	"DELETE /machines/:id/custom-agents/:agentId": {uses: usesAccount},
 	"DELETE /pano/:id":                            {uses: usesAccount},
-	"DELETE /push/subscribe":                      {uses: usesPerson, body: `{"endpoint":"https://push.example.invalid/1"}`},
-	"DELETE /push/subscription":                   {uses: usesBoth, body: `{"endpoint":"https://push.example.invalid/1","workspaceId":"{W}"}`},
+	"DELETE /push/subscribe":                      {uses: usesAccount, body: `{"endpoint":"https://push.example.invalid/1"}`},
+	"DELETE /push/subscription":                   {uses: usesAccount, body: `{"endpoint":"https://push.example.invalid/1","workspaceId":"{W}"}`},
 	"DELETE /sessions/:id":                        {uses: usesAccount},
 	"DELETE /skills/:name":                        {uses: usesAccount},
 	"DELETE /workflows/:id":                       {uses: usesAccount},
@@ -604,7 +604,7 @@ var idCases = map[string]idCase{
 	"GET /pano":                                   {uses: usesAccount},
 	"GET /pano/:id":                               {uses: usesAccount},
 	"GET /pano/:id/files/:fileId":                 {uses: usesAccount},
-	"GET /push/subscription":                      {uses: usesBoth, query: `?workspaceId={W}&endpoint=e`},
+	"GET /push/subscription":                      {uses: usesAccount, query: `?workspaceId={W}&endpoint=e`},
 	"GET /push/vapid-public-key":                  {uses: usesNeither},
 	"GET /sentry":                                 {uses: usesNeither},
 	"GET /sessions/:id":                           {uses: usesAccount},
@@ -665,20 +665,20 @@ var idCases = map[string]idCase{
 	"POST /browser/ticket":                                        {refused: true},
 	"POST /events":                                                {uses: usesAccount, body: `{"name":"e_name"}`},
 	"POST /events/:id/triggers":                                   {uses: usesBoth, body: `{"workspaceId":"{W}","title":"t","body":"b","assignee":"agent"}`},
-	"POST /github/installations":                                  {refused: true, body: `{"code":"c","state":"s"}`},
-	"POST /gitlab/connection":                                     {refused: true, body: `{"code":"c","state":"s"}`},
-	"POST /hooks":                                                 {refused: true, says: auth.ErrAccountHolderOnly.Error(), body: `module`},
-	"POST /hooks/registrations":                                   {refused: true},
+	"POST /github/installations":                                  {uses: usesAccount, body: `{"code":"c","state":"s"}`},
+	"POST /gitlab/connection":                                     {uses: usesAccount, body: `{"code":"c","state":"s"}`},
+	"POST /hooks":                                                 {uses: usesAccount, body: `module`},
+	"POST /hooks/registrations":                                   {uses: usesAccount, body: `{"hookId":"{H}","name":"test"}`},
 	"POST /hooks/registrations/:id/deliveries/:deliveryId/replay": {uses: usesAccount},
-	"POST /hooks/registrations/:id/rotateToken":                   {refused: true},
-	"POST /machines/:id/confirm":                                  {refused: true, says: auth.ErrAccountHolderOnly.Error(), body: `{"connectedFrom":"192.0.2.1"}`},
+	"POST /hooks/registrations/:id/rotateToken":                   {uses: usesAccount},
+	"POST /machines/:id/confirm":                                  {uses: usesAccount, body: `{"connectedFrom":"192.0.2.1"}`},
 	"POST /machines/:id/restart":                                  {uses: usesAccount},
 	"POST /machines/:id/update":                                   {uses: usesAccount, body: `{"version":"1.0.0"}`},
-	"POST /machines/codes":                                        {refused: true},
+	"POST /machines/codes":                                        {uses: usesAccount},
 	"POST /pano":                                                  {uses: usesAccount, body: `{"title":"t","markdown":"m"}`},
 	"POST /pano/:id/attachments":                                  {uses: usesAccount, body: `{"files":[{"filename":"a.txt","mimeType":"text/plain","data":"aGk="}]}`},
 	"POST /pano/:id/comments":                                     {uses: usesAccount, body: `{"body":"c"}`},
-	"POST /push/subscribe":                                        {refused: true, body: `{"endpoint":"https://push.example.invalid/1","keys":{"p256dh":"p","auth":"a"},"workspaceId":"{W}"}`},
+	"POST /push/subscribe":                                        {uses: usesAccount, body: `{"endpoint":"https://push.example.invalid/1","keys":{"p256dh":"p","auth":"a"},"workspaceId":"{W}"}`},
 	"POST /sentry":                                                {uses: usesNeither, body: `{}`},
 	"POST /sessions/:id/interrupt":                                {uses: usesAccount},
 	"POST /sessions/:id/restart":                                  {uses: usesAccount},
@@ -692,13 +692,13 @@ var idCases = map[string]idCase{
 	"POST /workspaces/:id/agent/effort":                           {uses: usesAccount, body: `{"effort":"high"}`},
 	"POST /workspaces/:id/agent/mode":                             {uses: usesAccount, body: `{"mode":"m"}`},
 	"POST /workspaces/:id/agent/model":                            {uses: usesAccount, body: `{"modelId":"m"}`},
-	"POST /workspaces/:id/agent/sign-in":                          {refused: true, says: auth.ErrAccountHolderOnly.Error(), body: `{"machineId":"{M}","agent":"a","way":"w"}`},
+	"POST /workspaces/:id/agent/sign-in":                          {uses: usesAccount, body: `{"machineId":"{M}","agent":"a","way":"w"}`},
 	"POST /workspaces/:id/archive":                                {uses: usesAccount},
 	"POST /workspaces/:id/forks":                                  {uses: usesAccount},
 	"POST /workspaces/:id/merge":                                  {uses: usesAccount},
 	"POST /workspaces/:id/presets":                                {uses: usesAccount, body: `{"name":"p","body":"b"}`},
 	"POST /workspaces/:id/reset-id":                               {uses: usesAccount},
-	"POST /workspaces/:id/slack":                                  {refused: true, body: `{"code":"c","state":"s"}`},
+	"POST /workspaces/:id/slack":                                  {uses: usesAccount, body: `{"code":"c","state":"s"}`},
 	"POST /workspaces/:id/tasks":                                  {uses: usesBoth, body: `{"task":{"title":"t","body":"b","createdBy":"human","assignee":"human"}}`},
 	"POST /workspaces/:id/tasks/:taskID/a2ui/actions":             {uses: usesAccount, body: `{"messageId":"{E}","surfaceId":"s","name":"n","sourceComponentId":"c"}`},
 	"POST /workspaces/:id/tasks/:taskID/elicitation":              {uses: usesAccount, body: `{"requestId":"r","action":"accept"}`},
@@ -714,15 +714,15 @@ var idCases = map[string]idCase{
 	"POST /workspaces/supervisor":                                 {uses: usesAccount},
 	"PUT /account/presets/:name":                                  {uses: usesAccount, body: `{"name":"p","body":"b"}`},
 	"PUT /account/settings":                                       {uses: usesPerson, body: `{"display":{"timeFormat":"12h"}}`},
-	"PUT /hooks/:id":                                              {refused: true, says: auth.ErrAccountHolderOnly.Error(), body: `module`},
-	"PUT /machines/:id/acp-gateway":                               {refused: true, says: auth.ErrAccountHolderOnly.Error(), body: `{"program":"npx"}`},
-	"PUT /machines/:id/agent-sign-in/key":                         {refused: true, says: auth.ErrAccountHolderOnly.Error(), body: `{"agent":"claude","way":"apiKey","key":"k"}`},
-	"PUT /machines/:id/custom-agents/:agentId":                    {refused: true, says: auth.ErrAccountHolderOnly.Error(), body: `{"name":"n","command":["x"]}`},
+	"PUT /hooks/:id":                                              {uses: usesAccount, body: `module`},
+	"PUT /machines/:id/acp-gateway":                               {uses: usesAccount, body: `{"program":"npx"}`},
+	"PUT /machines/:id/agent-sign-in/key":                         {uses: usesAccount, body: `{"agent":"claude","way":"apiKey","key":"k"}`},
+	"PUT /machines/:id/custom-agents/:agentId":                    {uses: usesAccount, body: `{"name":"n","command":["x"]}`},
 	"PUT /pano/:id":                                               {uses: usesAccount, body: `{"version":1,"title":"t","markdown":"m"}`},
 	"PUT /workflows/:id/text":                                     {uses: usesAccount, body: `{"text":"x"}`},
-	"PUT /workspaces/:id/git-sync":                                {refused: true, body: `{"provider":"github","repo":"a/b","branch":"main"}`},
+	"PUT /workspaces/:id/git-sync":                                {uses: usesAccount, body: `{"provider":"github","repo":"a/b","branch":"main"}`},
 	"PUT /workspaces/:id/presets/:name":                           {uses: usesAccount, body: `{"name":"p","body":"b"}`},
-	"PUT /workspaces/:id/slack":                                   {refused: true, body: `{"channelId":"C1","channelName":"c"}`},
+	"PUT /workspaces/:id/slack":                                   {uses: usesAccount, body: `{"channelId":"C1","channelName":"c"}`},
 	"PUT /workspaces/:id/tasks/:taskID/scheduled":                 {uses: usesBoth, body: `{"task":{"title":"t","body":"b","cronSchedule":"0 0 * * *"}}`},
 }
 
@@ -883,6 +883,37 @@ func TestEveryRouteRefusesAPageOfAnotherAccount(t *testing.T) {
 	}
 	if refused == 0 {
 		t.Error("no route was walked")
+	}
+}
+
+// Even a matching page and signed session cannot authorize a stranger's account.
+func TestEveryAccountActionRequiresAccessToTheSelectedAccount(t *testing.T) {
+	tokens := auth.NewTokenService(auth.TokenConfig{APISecret: "api", MCPSecret: "mcp"})
+	signer := &handler{tokenSvc: tokens, authn: auth.NewAddOnAuthenticator(tokens, 0, func(context.Context, string) (auth.Identity, error) {
+		return auth.Identity{PersonID: personText}, nil
+	}, func(context.Context, string, string) (bool, error) { return false, nil })}
+	token, err := tokens.CreateToken(personText, accountText, "p@example.com", "P", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, seen := idServer(t, openIDDatabase(t, idDatabases(t)["sqlite"]), false, signer.authMiddleware())
+	for route, tc := range idCases {
+		if tc.uses != usesAccount {
+			continue
+		}
+		method, path, _ := strings.Cut(route, " ")
+		req := httptest.NewRequest(method, "/api/v1"+fillPath(path), strings.NewReader(tc.body))
+		req.AddCookie(&http.Cookie{Name: "at", Value: token})
+		req.Header.Set(auth.PageAccountHeader, accountText)
+		seen.take()
+		res, err := app.Test(req)
+		if err != nil {
+			t.Fatalf("%s: %v", route, err)
+		}
+		res.Body.Close()
+		if res.StatusCode != http.StatusForbidden || res.Header.Get(auth.RefusalHeader) != auth.ErrAccountNotAllowed.Error() || seen.take() != usesNeither {
+			t.Errorf("%s: want account refusal, got %d", route, res.StatusCode)
+		}
 	}
 }
 

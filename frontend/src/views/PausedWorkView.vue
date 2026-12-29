@@ -51,7 +51,6 @@
                 {{ row.label }}
               </button>
             </div>
-            <p v-else-if="row.ownerOnly" data-test="owner-only" class="shrink-0 sm:max-w-56 text-[11px] text-gray-500 dark:text-zinc-400">{{ row.ownerOnly }}</p>
           </li>
           <li v-if="s.more" data-test="paused-more" class="text-[11px] text-gray-500 dark:text-zinc-400">{{ s.more }}</li>
         </ul>
@@ -92,7 +91,6 @@ import { onWebMCPChange } from '../composables/useWebMCPChanges'
 import { useWorkspaceStore } from '../stores/workspaceStore'
 import { PRIMARY_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles'
 import { rememberTokenUrl } from '../utils/hooks'
-import { pageAccountRead } from '../utils/pageAccount'
 import { fullTime } from '../utils/runRows'
 
 const { formatCron } = useCron()
@@ -149,11 +147,6 @@ const PAGES = {
   schedule: (a) => `/workspaces/${a.workspaceId}/tasks/${a.id}`,
 }
 
-// The person whose account this is changes an address or a connection: an
-// admin of it sees it is there.
-const own = computed(() => pageAccountRead() === '')
-const byOwner = (ownerOnly, button) => (own.value ? button : { ownerOnly })
-
 const sections = computed(() => {
   const { paused, agentMade, hooks, slackChannels } = work.value
   const startButton = (act) => ({ act, label: 'Start again', test: 'start-again' })
@@ -192,7 +185,7 @@ const sections = computed(() => {
       help: 'Whoever has an address can still call it.',
       rows: hooks.map((h) => ({
         key: h.id, title: h.name, to: `/events/hooks/${h.id}`, detail: h.enabled ? '' : 'Turned off',
-        ...byOwner("The account's owner can give it a new secret.", { act: () => (renewing.value = h), label: 'New secret', test: 'new-secret' }),
+        act: () => (renewing.value = h), label: 'New secret', test: 'new-secret',
       })),
     },
     {
@@ -201,7 +194,7 @@ const sections = computed(() => {
       help: 'Whoever is in a connected channel can still act in its workspace.',
       rows: slackChannels.map((c) => ({
         key: c.workspaceId, title: `#${c.name}`, detail: `Connected to ${workspaceName(c)}`,
-        ...byOwner("The account's owner can disconnect it.", { act: () => (disconnecting.value = c), label: 'Disconnect', test: 'disconnect' }),
+        act: () => (disconnecting.value = c), label: 'Disconnect', test: 'disconnect',
       })),
     },
   ].filter((s) => s.rows.length)
