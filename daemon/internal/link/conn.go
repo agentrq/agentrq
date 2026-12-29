@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -59,6 +60,11 @@ type Conn struct {
 	keepScreen func(id uint64, text string)
 	// live is the link's connection now, nil between connections.
 	live func() *Conn
+	// unheard holds the reports no server is known to have read; nil for none.
+	unheard *unheard
+	// pinged is when the ping still to be answered was sent, in nanoseconds;
+	// 0 for none.
+	pinged atomic.Int64
 	// ending holds a lock for each session that ended, which keeps its last
 	// screen ahead of every report of its end.
 	ending sync.Map
@@ -106,7 +112,13 @@ func (c *Conn) Send(f wire.Frame) error {
 }
 
 // ReportSessionState sends a state change, satisfying supervisor.Reporter.
+//
+// A state no connection takes now is kept for the next, and is no error.
 func (c *Conn) ReportSessionState(st wire.SessionState) error {
+	// Before looking for a connection: one that comes up after that sends it.
+	if c.unheard != nil {
+		c.unheard.keep(st)
+	}
 	// A launch reports its session's end on the connection it began on, which
 	// a reconnect has since replaced.
 	if c.live != nil && c.closed() {
@@ -129,6 +141,17 @@ func (c *Conn) ReportSessionState(st wire.SessionState) error {
 			}
 		}
 	}
+	err := c.sendState(st)
+	if c.unheard == nil {
+		return err
+	}
+	if err == nil {
+		c.unheard.taken(st)
+	}
+	return nil
+}
+
+func (c *Conn) sendState(st wire.SessionState) error {
 	return c.Control(wire.Control{Op: wire.OpSessionState, Body: mustJSON(st)})
 }
 
@@ -194,12 +217,18 @@ func (c *Conn) write() {
 		case <-c.done:
 			return
 		case b := <-c.out:
-			_ = c.ws.SetWriteDeadline(time.Now().Add(writeWait))
-			if err := c.ws.WriteMessage(websocket.BinaryMessage, b); err != nil {
-				_ = c.Close()
+			if !c.writeFrame(b) {
 				return
 			}
 		case <-ping.C:
+			// What was queued goes first, so the pong says that it was read.
+			at := time.Now().UnixNano()
+			for range len(c.out) {
+				if !c.writeFrame(<-c.out) {
+					return
+				}
+			}
+			c.pinged.CompareAndSwap(0, at)
 			// The keepalive is what turns a machine that has been unplugged
 			// into a connection that eventually fails, rather than one that
 			// stays open forever on both sides.
@@ -210,6 +239,15 @@ func (c *Conn) write() {
 			}
 		}
 	}
+}
+
+func (c *Conn) writeFrame(b []byte) bool {
+	_ = c.ws.SetWriteDeadline(time.Now().Add(writeWait))
+	if err := c.ws.WriteMessage(websocket.BinaryMessage, b); err != nil {
+		_ = c.Close()
+		return false
+	}
+	return true
 }
 
 func mustJSON(v any) json.RawMessage {

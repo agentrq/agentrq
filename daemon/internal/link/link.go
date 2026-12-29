@@ -95,6 +95,7 @@ type Link struct {
 	owed []restore.Session
 
 	streams *streams
+	unheard *unheard
 	viewers *viewerCount
 	// answered is whether the last connection's server answered a keepalive.
 	// Run's goroutine only, which is also the one that reads the socket.
@@ -124,6 +125,7 @@ func New(profile, url string, id Identity, d Dialer, s *supervisor.Supervisor, l
 		PingEvery:      pingPeriod,
 		HeartbeatEvery: DefaultHeartbeat,
 		streams:        newStreams(),
+		unheard:        newUnheard(),
 		viewers:        newViewerCount(),
 		beat:           make(chan struct{}, 1),
 	}
@@ -179,6 +181,7 @@ func (l *Link) once(ctx context.Context) error {
 	conn := newConn(ws, l.PingEvery)
 	conn.lastScreen = l.streams.lastScreen
 	conn.keepScreen = l.streams.keepScreen
+	conn.unheard = l.unheard
 	conn.live = func() *Conn {
 		if live := l.current(); live != nil {
 			return live.conn
@@ -202,6 +205,10 @@ func (l *Link) once(ctx context.Context) error {
 		// A peer may send a pong unasked, at any time: it is no answer.
 		if data == keepalive {
 			l.answered = true
+			// A server that holds the machine reads its reports and drops them.
+			if at := conn.pinged.Swap(0); at != 0 && !l.waiting() {
+				l.unheard.heard(time.Unix(0, at))
+			}
 		}
 		_ = ws.SetReadDeadline(time.Now().Add(pongWait))
 		return nil
@@ -216,6 +223,7 @@ func (l *Link) once(ctx context.Context) error {
 
 	// Before the hello, at which the backend forgets the sessions it does not list.
 	l.streams.sendKept(conn.sendScreen)
+	l.unheard.again(false, conn.sendState)
 
 	hostname, _ := os.Hostname()
 	if err := conn.Control(wire.Control{Op: wire.OpHello, Body: mustJSON(wire.Hello{
@@ -236,6 +244,7 @@ func (l *Link) once(ctx context.Context) error {
 	// saved is started on a machine it holds.
 	waiting := resp != nil && resp.Header.Get(wire.AcceptsHeader) != ""
 	l.setLive(&liveConn{ctx: connCtx, conn: conn, waiting: waiting})
+	l.unheard.again(true, conn.sendState) // reported since, with no connection live
 
 	// The sessions that lived through the gap have pumps pointing at the
 	// socket that went. They are moved onto this one, and anything somebody is
@@ -384,7 +393,9 @@ func (l *Link) dispatch(ctx context.Context, conn *Conn, f wire.Frame) {
 
 	switch c.Op {
 	case wire.OpAccepted:
-		l.accepted()
+		if l.accepted() {
+			l.unheard.again(false, conn.sendState)
+		}
 		l.bringPending(ctx, conn)
 	case wire.OpAttach, wire.OpDetach:
 		l.attach(c)
