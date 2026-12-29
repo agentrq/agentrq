@@ -216,6 +216,13 @@ func (r *cimdResolver) Resolve(ctx context.Context, clientID, caller string) (*C
 		return nil, fmt.Errorf("cimd: invalid client_id URL: %w", err)
 	}
 
+	// Keep recognising a metadata URL even when its host is forbidden, so
+	// authorization fails here instead of trying another registration method.
+	host := u.Hostname()
+	if !egress.PublicName(host) && isSpecialUseIP(net.ParseIP(host)) {
+		return nil, fmt.Errorf("cimd: client_id must have a public host")
+	}
+
 	r.mu.Lock()
 	now := time.Now()
 	if entry, ok := r.cache[clientID]; ok && now.Before(entry.expiresAt) {
@@ -236,7 +243,7 @@ func (r *cimdResolver) Resolve(ctx context.Context, clientID, caller string) (*C
 	}
 
 	// Reject excess misses before allocating any per-URL or per-host state.
-	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	host = strings.TrimSuffix(strings.ToLower(host), ".")
 	caller = callerKey(caller)
 	onHost, byCaller := 0, 0
 	for _, f := range r.pending {
@@ -260,7 +267,7 @@ func (r *cimdResolver) Resolve(ctx context.Context, clientID, caller string) (*C
 
 	// Others may be waiting on this fetch, so the caller who began it going
 	// away must not fail it. The client's timeout still bounds it.
-	metadata, ttl, err := r.fetch(context.WithoutCancel(ctx), clientID)
+	metadata, ttl, err := r.fetch(context.WithoutCancel(ctx), u, clientID)
 	r.mu.Lock()
 	delete(r.pending, clientID)
 	if err == nil {
@@ -290,51 +297,14 @@ func (r *cimdResolver) store(metadata *ClientMetadata, ttl time.Duration) {
 	r.cache[metadata.ClientID] = cimdCacheEntry{metadata: metadata, expiresAt: now.Add(ttl), lastUsed: now}
 }
 
-func (r *cimdResolver) fetch(ctx context.Context, clientID string) (*ClientMetadata, time.Duration, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, clientID, nil)
-	if err != nil {
-		return nil, 0, err
+func (r *cimdResolver) fetch(ctx context.Context, u *url.URL, clientID string) (*ClientMetadata, time.Duration, error) {
+	// Use the validated URL for the request. The document must match the original ID byte for byte.
+	req := &http.Request{
+		Method: http.MethodGet,
+		URL:    u,
+		Header: http.Header{"Accept": {"application/json"}},
 	}
-	req.Header.Set("Accept", "application/json")
-
-	// CodeQL: go/request-forgery ("Uncontrolled data used in network request").
-	// Dismissed as "won't fix — risk is mitigated". Rationale, so the decision
-	// is reviewable rather than folklore:
-	//
-	// 1. The finding is accurate. clientID is caller-supplied and does reach
-	//    this request's URL. It cannot be otherwise: under
-	//    draft-ietf-oauth-client-id-metadata-document the client_id *is* the
-	//    URL the authorization server fetches. There is no variant of this
-	//    feature where the URL is not attacker-influenced, so the taint path
-	//    cannot be broken — only bounded.
-	//
-	// 2. What bounds it is this client's transport, not this call site, which
-	//    is why dataflow analysis cannot see it. NewCIMDResolver's dialer
-	//    resolves DNS itself and refuses the host outright if ANY resolved
-	//    address is special-use (isSpecialUseIP + blockedIPNets, covering
-	//    loopback, private, link-local, CGNAT, and the NAT64/6to4 ranges that
-	//    smuggle an IPv4 address inside an IPv6 one). It then dials the address
-	//    it validated rather than the hostname, leaving no window to
-	//    re-resolve (through the operator's proxy, which is trusted, it
-	//    names the host after the same check), and never follows redirects. parseClientIDURL has already
-	//    constrained the URL to https with no userinfo, fragment or
-	//    dot-segments, and the response is capped at 5KB.
-	//
-	// 3. Residual risk accepted: the server will still make an outbound GET to
-	//    an arbitrary *public* host. That is the documented behaviour of the
-	//    spec, is rate-bounded by the 5s timeout and the success cache, and is
-	//    equivalent to any OIDC/webhook discovery fetch.
-	//
-	// Do not weaken NewCIMDResolver's transport without revisiting this
-	// dismissal — the justification above is the only thing standing between
-	// this call and a genuine SSRF primitive.
-	//
-	// The directive below records the same decision in the SARIF. Note it does
-	// not by itself clear the code-scanning gate: GitHub does not act on SARIF
-	// suppressions unless a workflow step consumes them, so the alert is also
-	// dismissed in the Security tab.
-	// codeql[go/request-forgery]
-	resp, err := r.client.Do(req)
+	resp, err := r.client.Do(req.WithContext(ctx))
 	if err != nil {
 		// net/http detaches dials from request cancellation. Cancel abandoned
 		// dials before releasing the slot, including on a client timeout.
