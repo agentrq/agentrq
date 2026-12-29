@@ -253,10 +253,29 @@ func TestIdentifyAnswersTheSelectedAccountsOrganization(t *testing.T) {
 		t.Errorf("no organization to be had: %v", err)
 	}
 
+	unsigned := NewAddOnAuthenticator(noTokensForOthers{tokens}, 0, func(context.Context, string) (Identity, error) {
+		return Identity{PersonID: person}, nil
+	}, func(context.Context, string, string) (bool, error) { return true, nil })
+	if _, err := unsigned.Identify(t.Context(), who); !errors.Is(err, errNoToken) {
+		t.Errorf("no token on the account: %v", err)
+	}
+
 	may, asked = false, nil
 	if _, err := a.Identify(t.Context(), who); !errors.Is(err, ErrAccountNotAllowed) || !slices.Equal(asked, []string{""}) {
 		t.Errorf("once refused: asked about %q, %v", asked, err)
 	}
+}
+
+var errNoToken = errors.New("no token")
+
+// noTokensForOthers signs no session on another account than the person's.
+type noTokensForOthers struct{ TokenService }
+
+func (n noTokensForOthers) CreateToken(personID, accountID, email, name, picture string) (string, error) {
+	if accountID != personID {
+		return "", errNoToken
+	}
+	return n.TokenService.CreateToken(personID, accountID, email, name, picture)
 }
 
 // An add-on that hangs whatever ctx says, or panics, is one that failed: the
