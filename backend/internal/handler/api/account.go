@@ -23,8 +23,8 @@ import (
 )
 
 // registerAccountRoutes serves what holds in every workspace of an account:
-// its settings, its own presets, the download of all its data and its
-// deletion. The preset handlers are the workspace ones; with no :id in the
+// its settings, its own presets, the download of all its data, the import of
+// such a file and its deletion. The preset handlers are the workspace ones; with no :id in the
 // path they work on the account's.
 func (h *handler) registerAccountRoutes() {
 	r := h.router.Group("/account")
@@ -35,6 +35,9 @@ func (h *handler) registerAccountRoutes() {
 	r.Put("/presets/:name", h.updateWorkspacePreset()).Name("account_preset:update")
 	r.Delete("/presets/:name", h.deleteWorkspacePreset()).Name("account_preset:delete")
 	r.Get("/export", h.exportAccountData()).Name("account:export")
+	// Whoever may not take the account's data away may not bring any in.
+	r.Post("/import", h.alsoAsks("account:export"), h.importAccountData()).Name("account:import")
+	r.Get("/import", h.getAccountImport()).Name("account_import:read")
 	r.Delete("", h.deleteAccount()).Name("account:delete")
 	r.Get("/paused-tasks", h.listPausedTasks()).Name("paused_task:list")
 	r.Post("/paused-tasks/start", h.startPausedTasks()).Name("paused_task:start")

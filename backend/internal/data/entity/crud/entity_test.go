@@ -66,6 +66,7 @@ func TestActionString(t *testing.T) {
 		{ActionMachineSessionRefuse, "machine_session_refuse"},
 		{ActionAccountSettingsUpdate, "account_settings_update"},
 		{ActionAccountExport, "account_export"},
+		{ActionAccountImport, "account_import"},
 		{ActionMachineEnrolCodeCreate, "machine_enrol_code_create"},
 		{ActionAgentConcurrencySelect, "agent_concurrency_select"},
 		{ActionAgentLaunchClaudeCode, "agent_launch_claude_code"},

@@ -1273,6 +1273,39 @@ export async function exportAccountData() {
   return { blob: await res.blob(), filename: named?.[1] || 'agentrq-export.json.gz' };
 }
 
+// The most an import's file may be: entity.AccountImportMaxUpload.
+export const IMPORT_MAX_UPLOAD = 32 * 1024 * 1024;
+export const IMPORT_TOO_LARGE = 'Imports take up to 32 MB; this file is larger';
+
+// Sends file, the .json.gz Export my data downloads, as it is, for the server
+// to check: { status: 'checked', counts }, where counts says what it would
+// bring in, how many records it leaves as they are (`unchanged`) and why it
+// leaves out each of `skipped`. With confirm, once the person approved that,
+// the server checks it again and imports it in the background: { id, status:
+// 'queued' }. A refusal carries every reason the file has (`reasons`), and,
+// when it may be tried again later, when (`retryAt`).
+export async function importAccountData(file, { confirm = false } = {}) {
+  const res = await apiFetch(`${API_BASE_URL}/account/import${confirm ? '?confirm=true' : ''}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/gzip' },
+    body: file,
+  });
+  const body = await res.json().catch(() => null);
+  if (res.ok) return body.import;
+  // A proxy in front may refuse the size itself, with no words of ours.
+  const err = new Error(body?.error?.message || (res.status === 413 ? IMPORT_TOO_LARGE : 'Failed to import your data'));
+  if (body?.error?.retryAt) err.retryAt = new Date(body.error.retryAt);
+  throw Object.assign(err, { status: res.status, reasons: body?.error?.reasons ?? [] });
+}
+
+// The account's newest import, null for none: { id, status, createdAt,
+// finishedAt, counts, reasons }.
+export async function getAccountImport() {
+  const res = await apiFetch(`${API_BASE_URL}/account/import`);
+  if (!res.ok) throw await refusal(res, 'Failed to read your import');
+  return (await res.json()).import;
+}
+
 // What people who left the account had waiting, for its admins:
 // { tasks, total }, the longest paused first.
 export async function fetchPausedTasks() {

@@ -7,12 +7,65 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"github.com/gofiber/fiber/v3"
 	"io"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
 	"github.com/mustafaturan/monoflake"
 )
+
+// FromHTTPRequestToAccountImportUploadRequestEntity says whether the person
+// approved the file they upload. The file is its handler's to give.
+func FromHTTPRequestToAccountImportUploadRequestEntity(c fiber.Ctx) *entity.AccountImportUpload {
+	return &entity.AccountImportUpload{Confirm: c.Query("confirm") == "true"}
+}
+
+// FromAccountImportJobEntityToHTTPResponse is an account's import, nil for
+// none.
+func FromAccountImportJobEntityToHTTPResponse(j *entity.AccountImportJob) []byte {
+	out := view.AccountImportResponse{}
+	if j != nil {
+		v := view.AccountImport{Status: fromAccountImportStatusEntityToView(j.Status), FinishedAt: j.FinishedAt, Reasons: append([]string{}, j.Reasons...)}
+		if j.ID != 0 {
+			v.ID, v.CreatedAt = monoflake.ID(j.ID).String(), &j.CreatedAt
+		}
+		if j.Status == entity.AccountImportChecked || j.Status == entity.AccountImportDone {
+			v.Counts = fromAccountImportedEntityToView(j.Imported)
+		}
+		out.Import = &v
+	}
+	b, _ := json.Marshal(out)
+	return b
+}
+
+// fromAccountImportStatusEntityToView names a status as the API does: these
+// words never change.
+func fromAccountImportStatusEntityToView(s entity.AccountImportStatus) string {
+	switch s {
+	case entity.AccountImportChecked:
+		return "checked"
+	case entity.AccountImportQueued:
+		return "queued"
+	case entity.AccountImportRunning:
+		return "running"
+	case entity.AccountImportDone:
+		return "done"
+	}
+	return "failed"
+}
+
+func fromAccountImportedEntityToView(n entity.AccountImported) *view.AccountImportCounts {
+	out := &view.AccountImportCounts{
+		Workspaces: n.Workspaces, Tasks: n.Tasks, Messages: n.Messages, Memories: n.Memories,
+		Presets: n.Presets, PanoDocs: n.PanoDocs, Settings: n.Settings, Unchanged: n.Unchanged,
+		AddOns: make([]view.AccountImportAddOnCount, len(n.AddOns)), Schedules: append([]string{}, n.Schedules...), Skipped: append([]string{}, n.Skipped...),
+	}
+	for i, a := range n.AddOns {
+		out.AddOns[i] = view.AccountImportAddOnCount{Label: a.Label, Count: a.Count}
+	}
+	return out
+}
 
 // importID is s as an id: 0 for "", and -1 for one the server could not
 // have written, which the controller refuses.
@@ -32,8 +85,8 @@ func importID(s string) int64 {
 // so little more than what it holds is ever in memory. It keeps the file's ids
 // as numbers to tell its rows apart (-1 for one that is not an id). It is nil
 // when the file is not JSON of that shape, or one record of it is over
-// entity.AccountImportMaxRecordBytes; past entity.AccountImportMaxRecords it
-// stops one after, for the controller to refuse. The names of people in the
+// entity.AccountImportMaxRecordBytes; past entity.AccountImportMaxRecords or
+// AccountImportMaxMessages it stops one after, for the controller to refuse. The names of people in the
 // file are not read: nothing here may be taken for theirs.
 func FromAccountImportFileToEntity(file io.Reader) *entity.AccountExport {
 	in := &importFile{bounded: boundedReader{r: file, left: entity.AccountImportMaxRecordBytes}}
@@ -81,7 +134,8 @@ func (b *boundedReader) Read(p []byte) (int, error) {
 type importFile struct {
 	bounded boundedReader
 	dec     *json.Decoder
-	records int
+	// records and messages count what was read.
+	records, messages int
 }
 
 // value reads the next value into v.
@@ -91,9 +145,10 @@ func (f *importFile) value(v any) error {
 	return err
 }
 
-// record counts one more record of the file.
-func (f *importFile) record() error {
-	if f.records++; f.records > entity.AccountImportMaxRecords {
+// counted adds one to n, the file's records or messages, of which it may hold
+// most.
+func counted(n *int, most int) error {
+	if *n++; *n > most {
 		return errEnoughRecords
 	}
 	return nil
@@ -134,8 +189,13 @@ func (f *importFile) object(field func(key string) error) error {
 	return err
 }
 
-// array reads the next value, an array, with item for each of its records.
+// array reads the next value, an array of records, with item for each.
 func (f *importFile) array(item func() error) error {
+	return f.items(&f.records, entity.AccountImportMaxRecords, item)
+}
+
+// items is array for records counted in n, up to most.
+func (f *importFile) items(n *int, most int, item func() error) error {
 	some, err := f.opens('[')
 	if err != nil || !some {
 		return err
@@ -144,7 +204,7 @@ func (f *importFile) array(item func() error) error {
 		if err := item(); err != nil {
 			return err
 		}
-		if err := f.record(); err != nil {
+		if err := counted(n, most); err != nil {
 			return err
 		}
 	}
@@ -227,7 +287,7 @@ func (f *importFile) field(key string, out *entity.AccountExport) error {
 				return err
 			}
 			out.Sections[name] = entity.AccountExportSection{Version: s.Version, Data: s.Data}
-			return f.record()
+			return counted(&f.records, entity.AccountImportMaxRecords)
 		})
 	}
 	return f.skip()
@@ -249,7 +309,7 @@ func (f *importFile) task() (entity.AccountExportTask, error) {
 		if key != "messages" {
 			return f.skip()
 		}
-		return f.array(func() error {
+		return f.items(&f.messages, entity.AccountImportMaxMessages, func() error {
 			var m view.AccountExportMessage
 			if err := f.value(&m); err != nil {
 				return err

@@ -1,0 +1,28 @@
+{{- /*
+Copyright 2026 Contextual, Inc. https://agentrq.com
+This notice may not be modified or removed.
+SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+*/ -}}
+Hi,
+
+Your data import into AgentRQ is done. It brought in:
+{{range counts .Imported}}
+  {{.}}{{end}}
+{{if .Imported.Unchanged}}
+{{.Imported.Unchanged}} records were left as they were: they are older than the file you imported last, or already in your account.
+{{end}}{{if .Imported.Skipped}}
+These were left out:
+{{range .Imported.Skipped}}
+  - {{.}}{{end}}
+{{end}}{{if .Imported.Schedules}}
+These scheduled tasks run again here, from their next time. Pause them on your old server, or they run on both:
+{{range .Imported.Schedules}}
+  - {{.}}{{end}}
+{{end}}
+Each task comes in once. What this import left out cannot be imported later: a later file brings in only what was made after this one was exported.
+
+Tasks that were still open came in blocked, so no agent takes old work up by itself. Unblock those you want worked on.
+
+Attachments, skills and secrets are not part of an export. Set them up again here.
+
+AgentRQ Team

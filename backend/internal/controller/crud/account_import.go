@@ -247,7 +247,9 @@ func (a *accountImport) plan(state entity.AccountImportState) (entity.AccountImp
 	case file.Version != entity.AccountExportVersion:
 		a.refuse("it is a version %d export; this server reads version %d", file.Version, entity.AccountExportVersion)
 	case file.Records() > entity.AccountImportMaxRecords:
-		a.refuse("it holds more than %d records, the most an import takes", entity.AccountImportMaxRecords)
+		a.refuse("it holds more than %d tasks, docs, memories and presets, the most an import takes", entity.AccountImportMaxRecords)
+	case file.Messages() > entity.AccountImportMaxMessages:
+		a.refuse("it holds more than %d messages, the most an import takes", entity.AccountImportMaxMessages)
 	case !a.checkCutoff(file.ExportedAt):
 		// The whole file is refused.
 	case !a.checkIDs(file):

@@ -1312,6 +1312,9 @@ const (
 	// A message a Stop left undelivered, sent by the person; emitted by the
 	// backend.
 	ActionIDMessageSendHeld
+	// An account's data imported: only one that is done is stored. Emitted by
+	// the backend, workspace 0.
+	ActionIDAccountImport
 )
 
 // SubActionID names which tool, resource or prompt an ActionIDMCPToolCall,

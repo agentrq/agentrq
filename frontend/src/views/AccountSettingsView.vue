@@ -87,6 +87,8 @@
                   <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5m0 0l5-5m-5 5V4" /></svg>
                   {{ exporting ? 'Preparing…' : 'Export my data' }}
                 </button>
+                <!-- A closed account is refused it. -->
+                <ImportData v-if="user && !closedAccount" />
               </section>
             </div>
 
@@ -128,6 +130,7 @@ import { deleteAccount, exportAccountData, fetchUser, getGitHubConnection, getGi
 import DeleteModal from '../components/DeleteModal.vue';
 import GitHubConnection from '../components/GitHubConnection.vue';
 import GitLabConnection from '../components/GitLabConnection.vue';
+import ImportData from '../components/ImportData.vue';
 import NewsEmailSwitch from '../components/NewsEmailSwitch.vue';
 import SegmentedControl from '../components/SegmentedControl.vue';
 import SettingsTabs from '../components/SettingsTabs.vue';

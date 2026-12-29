@@ -30,6 +30,7 @@ import (
 	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/agentrq/agentrq/backend/internal/controller/access"
 	"github.com/agentrq/agentrq/backend/internal/controller/accountids"
+	"github.com/agentrq/agentrq/backend/internal/controller/accountimport"
 	"github.com/agentrq/agentrq/backend/internal/controller/acpv1"
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlaunch"
 	"github.com/agentrq/agentrq/backend/internal/controller/agenttask"
@@ -231,6 +232,9 @@ type (
 			// How many times one account may download its data in any 24
 			// hours; 0 is no cap.
 			MaxExportsPerDay int `yaml:"maxExportsPerDay"`
+			// How many times one account may import such a file in any 24
+			// hours; 0 is no cap.
+			MaxImportsPerDay int `yaml:"maxImportsPerDay"`
 		} `yaml:"account"`
 		MCP struct {
 			// OpenAI's domain verification token for a plugin submission.
@@ -944,6 +948,17 @@ func New(cfg Config) (*App, error) {
 		zlog.Error().Err(err).Msg("failed to start notification controller")
 	}
 
+	importCtrl := accountimport.New(accountimport.Params{
+		Repository: repo,
+		Importer:   crudCtrl,
+		Read:       mapper.FromAccountImportFileToEntity,
+		NextID:     ids.NextID,
+		Email:      notificationSvc.EmailAccount,
+		Emit:       func(ctx context.Context, e entity.CRUDEvent) { crud.EmitEvent(ctx, pubsubSvc, e) },
+		Closed:     closed.Closed,
+	})
+	uploads := &handlerapi.Uploads{}
+
 	pushCtrl := pushctrl.New(pushctrl.Params{
 		Config:     cfg.WebPush,
 		Repository: noticerepo.New(repo),
@@ -1148,6 +1163,8 @@ func New(cfg Config) (*App, error) {
 		LoginIcons:        loginicon.New(loginicon.Params{Storage: loginIconStorageSvc, Image: imgSvc}),
 		Mail:              mailCtrl,
 		Mailing:           mailingCtrl,
+		Imports:           importCtrl,
+		Uploads:           uploads,
 		AppAdmins: appadmin.New(appadmin.Params{
 			Repository: appAdmins, IDs: ids, Image: imgSvc, Key: cfg.Auth.SecretsEncryptionKey,
 			OtherKey:    cfg.Auth.SecretsEncryptionOtherKey,
@@ -1301,7 +1318,7 @@ func New(cfg Config) (*App, error) {
 	streams := handlerapi.ClosedStreams(closedGate, authn, tokenSvc, eventsHandler(crudCtrl, bus, authn, tokenSvc, checker))
 	mux.Handle("/api/v1/workspaces/{id}/events", streams)
 	mux.Handle("/api/v1/events/stream", streams)
-	fiberHandler := adaptor.FiberApp(fiberApp)
+	fiberHandler := uploads.Handler(adaptor.FiberApp(fiberApp))
 	mux.Handle("/", fiberHandler)
 
 	// The log shows the fixed words of these routes, add-ons' included.
@@ -1418,7 +1435,8 @@ func New(cfg Config) (*App, error) {
 	// The scheduler for the same reason: it reads the schedules at once, and
 	// announces the runs that came due while no server ran.
 	// And the crud controller's workers, all of them started by now.
-	jobs = append(jobs, scheduler.New(repo, ids, bus, pubsubSvc, closed.Closed).Start(jobsCtx), ending(crudCtrl.WaitForWorkers))
+	jobs = append(jobs, scheduler.New(repo, ids, bus, pubsubSvc, closed.Closed).Start(jobsCtx), ending(crudCtrl.WaitForWorkers),
+		ending(func() { importCtrl.Run(jobsCtx) }))
 
 	if cluster != nil {
 		cluster.serve()
@@ -1980,6 +1998,7 @@ func applyLimits(cfg Config) error {
 	// Not cmp.Or: 0 is no cap here, not "unset".
 	crud.MachineMaxSessions = cfg.Machines.MaxSessions
 	crud.AccountMaxExportsPerDay = cfg.Account.MaxExportsPerDay
+	accountimport.MaxPerDay = cfg.Account.MaxImportsPerDay
 	return nil
 }
 
@@ -2000,6 +2019,8 @@ func checkLimits(cfg Config) error {
 		return fmt.Errorf("machines.maxSessions: %d is negative", cfg.Machines.MaxSessions)
 	case cfg.Account.MaxExportsPerDay < 0:
 		return fmt.Errorf("account.maxExportsPerDay: %d is negative", cfg.Account.MaxExportsPerDay)
+	case cfg.Account.MaxImportsPerDay < 0:
+		return fmt.Errorf("account.maxImportsPerDay: %d is negative", cfg.Account.MaxImportsPerDay)
 	}
 	return nil
 }

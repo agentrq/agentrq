@@ -1,0 +1,456 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package accountimport
+
+import (
+	"bytes"
+	"compress/gzip"
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"testing/iotest"
+	"time"
+
+	"github.com/glebarez/sqlite"
+	"gorm.io/gorm"
+
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/data/model"
+	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
+)
+
+const (
+	account = int64(7)
+	person  = int64(8)
+	boom    = err("the database is down")
+)
+
+type conn struct{ db *gorm.DB }
+
+func (c conn) Conn(context.Context) *gorm.DB { return c.db }
+func (c conn) Close(context.Context)         {}
+
+// store is the real repository, but for the calls a test has fail, or do
+// something first.
+type store struct {
+	base.Repository
+	fail map[string]error
+	// created runs once a job is stored.
+	created func()
+	beats   atomic.Int64
+}
+
+func (s *store) ActiveAccountImportJobs(ctx context.Context, userID int64) ([]int64, error) {
+	if err := s.fail["active"]; err != nil {
+		return nil, err
+	}
+	return s.Repository.ActiveAccountImportJobs(ctx, userID)
+}
+
+func (s *store) AccountImportJobTimes(ctx context.Context, userID int64, since time.Time) ([]time.Time, error) {
+	if err := s.fail["times"]; err != nil {
+		return nil, err
+	}
+	return s.Repository.AccountImportJobTimes(ctx, userID, since)
+}
+
+func (s *store) CreateAccountImportJob(ctx context.Context, j model.AccountImportJob) error {
+	if err := s.fail["create"]; err != nil {
+		return err
+	}
+	err := s.Repository.CreateAccountImportJob(ctx, j)
+	if s.created != nil {
+		s.created()
+	}
+	return err
+}
+
+func (s *store) DeleteAccountImportJob(ctx context.Context, id int64) error {
+	return errors.Join(s.fail["delete"], s.Repository.DeleteAccountImportJob(ctx, id))
+}
+
+func (s *store) ClaimAccountImportJob(ctx context.Context, now, stale time.Time) (model.AccountImportJob, bool, error) {
+	if err := s.fail["claim"]; err != nil {
+		return model.AccountImportJob{}, false, err
+	}
+	return s.Repository.ClaimAccountImportJob(ctx, now, stale)
+}
+
+func (s *store) FinishAccountImportJob(ctx context.Context, id int64, attempts int, status int16, result string, now time.Time) (bool, error) {
+	if err := s.fail["finish"]; err != nil {
+		return false, err
+	}
+	return s.Repository.FinishAccountImportJob(ctx, id, attempts, status, result, now)
+}
+
+func (s *store) RequeueAccountImportJob(ctx context.Context, id int64, attempts int, now time.Time) (bool, error) {
+	return true, errors.Join(s.fail["requeue"], func() error {
+		_, err := s.Repository.RequeueAccountImportJob(ctx, id, attempts, now)
+		return err
+	}())
+}
+
+func (s *store) HeartbeatAccountImportJob(ctx context.Context, id int64, attempts int, now time.Time) error {
+	s.beats.Add(1)
+	return errors.Join(s.fail["beat"], s.Repository.HeartbeatAccountImportJob(ctx, id, attempts, now))
+}
+
+// importer stands in for the crud controller.
+type importer struct {
+	check, bring func(ctx context.Context, req entity.AccountImportRequest) (entity.AccountImported, error)
+	// busy is how many files are worked on now, and most how many ever were.
+	busy, most atomic.Int64
+}
+
+func (i *importer) run(ctx context.Context, req entity.AccountImportRequest, f func(context.Context, entity.AccountImportRequest) (entity.AccountImported, error)) (entity.AccountImported, error) {
+	i.most.Store(max(i.most.Load(), i.busy.Add(1)))
+	defer i.busy.Add(-1)
+	if f == nil {
+		return entity.AccountImported{Tasks: len(req.File.Tasks)}, nil
+	}
+	return f(ctx, req)
+}
+
+func (i *importer) CheckAccountImport(ctx context.Context, req entity.AccountImportRequest) (entity.AccountImported, error) {
+	return i.run(ctx, req, i.check)
+}
+
+func (i *importer) ImportAccountData(ctx context.Context, req entity.AccountImportRequest) (entity.AccountImported, error) {
+	return i.run(ctx, req, i.bring)
+}
+
+type sentEmail struct {
+	to            int64
+	subject, body string
+}
+
+type env struct {
+	*controller
+	db       *gorm.DB
+	store    *store
+	importer *importer
+	mu       sync.Mutex
+	emails   []sentEmail
+	events   []string
+	mailErr  error
+}
+
+func newEnv(t *testing.T) *env {
+	t.Helper()
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "import.db")+"?_pragma=synchronous(0)&_pragma=busy_timeout(5000)"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if c, err := db.DB(); err == nil {
+			_ = c.Close()
+		}
+	})
+	if err := db.AutoMigrate(&model.AccountImportJob{}); err != nil {
+		t.Fatal(err)
+	}
+	return newEnvOn(db)
+}
+
+func newEnvOn(db *gorm.DB) *env {
+	e := &env{db: db, store: &store{Repository: base.New(conn{db}), fail: map[string]error{}}, importer: &importer{}}
+	var id atomic.Int64
+	id.Store(time.Now().UnixNano())
+	e.controller = New(Params{
+		Repository: e.store, Importer: e.importer, Read: mapper.FromAccountImportFileToEntity,
+		NextID: func() int64 { return id.Add(1) },
+		Email: func(_ context.Context, to int64, subject, body string) error {
+			e.mu.Lock()
+			defer e.mu.Unlock()
+			e.emails = append(e.emails, sentEmail{to, subject, body})
+			return e.mailErr
+		},
+		Emit: func(_ context.Context, ev entity.CRUDEvent) {
+			e.mu.Lock()
+			defer e.mu.Unlock()
+			if ev.Action != entity.ActionAccountImport || ev.UserID != account || ev.ResourceID != account || ev.WorkspaceID != 0 {
+				panic("not an import's event")
+			}
+			e.events = append(e.events, ev.SubAction)
+		},
+	}).(*controller)
+	return e
+}
+
+func gzipped(t testing.TB, r io.Reader) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	w, _ := gzip.NewWriterLevel(&b, gzip.BestSpeed)
+	if _, err := io.Copy(w, r); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
+func export(t testing.TB) []byte {
+	return gzipped(t, strings.NewReader(`{"version":1,"tasks":[{"title":"a"},{"title":"b"}]}`))
+}
+
+func upload(gz []byte, confirm bool) entity.AccountImportUpload {
+	return entity.AccountImportUpload{UserID: account, PersonID: person, File: bytes.NewReader(gz), Size: int64(len(gz)), Confirm: confirm}
+}
+
+// queued uploads and approves an export.
+func (e *env) queued(t *testing.T) entity.AccountImportJob {
+	t.Helper()
+	j, err := e.Upload(context.Background(), upload(export(t), true))
+	if err != nil || j.ID == 0 || j.Status != entity.AccountImportQueued || j.File != nil {
+		t.Fatalf("queued %+v, %v", j, err)
+	}
+	return j
+}
+
+func (e *env) last(t *testing.T) entity.AccountImportJob {
+	t.Helper()
+	j, err := e.Last(context.Background(), account)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return j
+}
+
+func refusedAs(t *testing.T, err error, status int, message string) *entity.AccountImportError {
+	t.Helper()
+	var refused *entity.AccountImportError
+	if !errors.As(err, &refused) || refused.Status != status || refused.Message != message {
+		t.Fatalf("answered %v, want %d %q", err, status, message)
+	}
+	return refused
+}
+
+func TestAnImportFromUploadToEmail(t *testing.T) {
+	e := newEnv(t)
+	if _, err := e.Last(context.Background(), account); !errors.Is(err, entity.ErrNotFound) {
+		t.Errorf("the last import of none: %v", err)
+	}
+	checked, err := e.Upload(context.Background(), upload(export(t), false))
+	if err != nil || checked.Status != entity.AccountImportChecked || checked.ID != 0 || checked.Imported.Tasks != 2 {
+		t.Fatalf("checked %+v, %v", checked, err)
+	}
+	if _, err := e.Last(context.Background(), account); !errors.Is(err, entity.ErrNotFound) {
+		t.Errorf("a check kept something: %v", err)
+	}
+	job := e.queued(t)
+	e.importer.bring = func(_ context.Context, req entity.AccountImportRequest) (entity.AccountImported, error) {
+		if req.UserID != account || req.PersonID != person || req.JobID != job.ID || len(req.File.Tasks) != 2 {
+			t.Errorf("imported %+v", req)
+		}
+		return entity.AccountImported{Tasks: 2, Unchanged: 3, Skipped: []string{`task "c" is left out`}, Schedules: []string{"Daily"}, AddOns: []entity.AccountImportedCount{{Label: "Teams", Count: 4}}}, nil
+	}
+	e.workQueue(context.Background())
+	got := e.last(t)
+	if got.ID != job.ID || got.Status != entity.AccountImportDone || got.FinishedAt == nil || got.Imported.Tasks != 2 || len(got.Reasons) != 0 {
+		t.Errorf("the job ended as %+v", got)
+	}
+	var row model.AccountImportJob
+	if err := e.db.Take(&row, job.ID).Error; err != nil || row.File != nil || row.ByUserID != person {
+		t.Errorf("the row is %+v, %v: want no file", row, err)
+	}
+	if want := []string{"queued", "imported"}; !slices.Equal(e.events, want) {
+		t.Errorf("counted %v, want %v", e.events, want)
+	}
+	if len(e.emails) != 1 || e.emails[0].to != person || e.emails[0].subject != doneSubject {
+		t.Fatalf("emailed %+v", e.emails)
+	}
+	for _, want := range []string{"\n  Tasks: 2\n", "\n  Teams: 4\n", "3 records were left as they were", "  - task \"c\" is left out\n", "  - Daily\n", "Attachments, skills and secrets are not part of an export."} {
+		if !strings.Contains(e.emails[0].body, want) {
+			t.Errorf("the email misses %q:\n%s", want, e.emails[0].body)
+		}
+	}
+	if strings.HasPrefix(e.emails[0].body, "\n") || strings.Contains(e.emails[0].body, "Copyright") {
+		t.Errorf("the email starts %q", e.emails[0].body[:20])
+	}
+}
+
+func TestAnUploadThatIsNoExportIsRefused(t *testing.T) {
+	// Fewer bytes than its size says, and one more than an upload may be.
+	long := io.MultiReader(bytes.NewReader(gzipMagic), io.LimitReader(zeros{}, entity.AccountImportMaxUpload))
+	broken := export(t)
+	broken = broken[:len(broken)-6]
+	for name, tc := range map[string]struct {
+		file    io.Reader
+		size    int64
+		status  int
+		message string
+	}{
+		"empty":                  {strings.NewReader(""), 0, http.StatusUnprocessableEntity, msgNotGzip},
+		"plain JSON":             {strings.NewReader(`{"version":1}`), -1, http.StatusUnprocessableEntity, msgNotGzip},
+		"a broken start":         {strings.NewReader("\x1f\x8bnope"), 6, http.StatusUnprocessableEntity, msgCorrupt},
+		"a broken end":           {bytes.NewReader(broken), int64(len(broken)), http.StatusUnprocessableEntity, msgCorrupt},
+		"cut short":              {io.MultiReader(bytes.NewReader(gzipMagic), iotest.ErrReader(io.ErrUnexpectedEOF)), 100, http.StatusBadRequest, msgCut},
+		"too large and says so":  {iotest.ErrReader(errors.New("read")), entity.AccountImportMaxUpload + 1, http.StatusRequestEntityTooLarge, MsgTooLarge},
+		"too large, says not":    {long, -1, http.StatusRequestEntityTooLarge, MsgTooLarge},
+		"unpacks to a great lot": {bytes.NewReader(gzipped(t, io.LimitReader(zeros{}, entity.AccountImportMaxUnpacked+1))), -1, http.StatusUnprocessableEntity, msgUnpacksLarge},
+	} {
+		e := newEnv(t)
+		_, err := e.Upload(context.Background(), entity.AccountImportUpload{UserID: account, PersonID: person, File: tc.file, Size: tc.size, Confirm: true})
+		var refused *entity.AccountImportError
+		if !errors.As(err, &refused) || refused.Status != tc.status || refused.Message != tc.message {
+			t.Errorf("%s: answered %v, want %d %q", name, err, tc.status, tc.message)
+		}
+		if e.importer.most.Load() != 0 {
+			t.Errorf("%s: it was read as an export", name)
+		}
+		if want := []string{"refused"}; tc.size <= entity.AccountImportMaxUpload && !slices.Equal(e.events, want) {
+			t.Errorf("%s: counted %v", name, e.events)
+		}
+	}
+	if MsgTooLarge != "Imports take up to 32 MB; this file is larger" || msgUnpacksLarge != "The file unpacks to more than 128 MB, the most an import takes" {
+		t.Errorf("said %q and %q", MsgTooLarge, msgUnpacksLarge)
+	}
+}
+
+type zeros struct{}
+
+func (zeros) Read(p []byte) (int, error) { clear(p); return len(p), nil }
+
+// A file the account's rules refuse is refused with them; a gzip of anything
+// else reads as no export, which they refuse too.
+func TestACheckThatRefuses(t *testing.T) {
+	e := newEnv(t)
+	rules := &entity.AccountImportRefused{Problems: []string{"no"}}
+	e.importer.check = func(_ context.Context, req entity.AccountImportRequest) (entity.AccountImported, error) {
+		if req.File != nil || req.JobID != 0 {
+			t.Errorf("checked %+v", req)
+		}
+		return entity.AccountImported{}, rules
+	}
+	if _, err := e.Upload(context.Background(), upload(gzipped(t, strings.NewReader("[]")), true)); err != rules {
+		t.Errorf("answered %v", err)
+	}
+	e.importer.check = func(context.Context, entity.AccountImportRequest) (entity.AccountImported, error) {
+		return entity.AccountImported{}, boom
+	}
+	if _, err := e.Upload(context.Background(), upload(export(t), true)); err != boom {
+		t.Errorf("answered %v", err)
+	}
+	if want := []string{"refused"}; !slices.Equal(e.events, want) {
+		t.Errorf("counted %v, want %v: the server's failure is not the file's", e.events, want)
+	}
+}
+
+func TestOneImportAtATimeAndSoManyADay(t *testing.T) {
+	before := MaxPerDay
+	t.Cleanup(func() { MaxPerDay = before })
+	e, ctx := newEnv(t), context.Background()
+	e.queued(t)
+	if refused := refusedAs(t, func() error { _, err := e.Upload(ctx, upload(export(t), false)); return err }(), http.StatusConflict, msgBusy); !refused.RetryAt.IsZero() {
+		t.Errorf("busy until %v", refused.RetryAt)
+	}
+	e.workQueue(ctx)
+	first := e.last(t).CreatedAt
+	e.queued(t)
+	e.workQueue(ctx)
+	again := func() error { _, err := e.Upload(ctx, upload(export(t), false)); return err }
+	if refused := refusedAs(t, again(), http.StatusTooManyRequests, "You can import 2 times a day"); !refused.RetryAt.Equal(first.Add(24 * time.Hour)) {
+		t.Errorf("retry at %v, want a day after %v", refused.RetryAt, first)
+	}
+	MaxPerDay = 1
+	refusedAs(t, again(), http.StatusTooManyRequests, "You can import 1 time a day")
+	MaxPerDay = 0
+	if err := again(); err != nil {
+		t.Errorf("no cap: %v", err)
+	}
+}
+
+// Two uploads that both found no job under way are never both imported.
+func TestTwoUploadsAtOnce(t *testing.T) {
+	e := newEnv(t)
+	e.store.created = func() {
+		e.store.created = nil
+		e.db.Create(&model.AccountImportJob{ID: 1, UserID: account, Status: model.AccountImportQueued})
+	}
+	_, err := e.Upload(context.Background(), upload(export(t), true))
+	refusedAs(t, err, http.StatusConflict, msgBusy)
+	if ids, err := e.store.ActiveAccountImportJobs(context.Background(), account); err != nil || !slices.Equal(ids, []int64{1}) {
+		t.Errorf("left %v, %v", ids, err)
+	}
+	if len(e.events) != 0 {
+		t.Errorf("counted %v", e.events)
+	}
+}
+
+func TestAnUploadWithTheDatabaseAway(t *testing.T) {
+	for _, op := range []string{"active", "times", "create"} {
+		e := newEnv(t)
+		e.store.fail[op] = boom
+		if _, err := e.Upload(context.Background(), upload(export(t), true)); !errors.Is(err, boom) {
+			t.Errorf("%s: %v", op, err)
+		}
+	}
+	e := newEnv(t)
+	e.store.created = func() { e.store.fail["active"], e.store.fail["delete"] = boom, err("nor that") }
+	if _, err := e.Upload(context.Background(), upload(export(t), true)); !errors.Is(err, boom) || !errors.Is(err, err2("nor that")) {
+		t.Errorf("answered %v, want both failures", err)
+	}
+}
+
+func err2(s string) error { return err(s) }
+
+// A server reads one file at a time, checks and imports alike, and holds two
+// uploads at most; the next is asked to come back.
+func TestAServerWorksOnOneFileAtATime(t *testing.T) {
+	before := roomWait
+	roomWait = 50 * time.Millisecond
+	t.Cleanup(func() { roomWait = before })
+	e := newEnv(t)
+	e.work <- struct{}{}
+	busy := func() {
+		t.Helper()
+		_, err := e.Upload(context.Background(), upload(export(t), false))
+		if refused := refusedAs(t, err, http.StatusServiceUnavailable, msgNoRoom); refused.RetryAt.IsZero() {
+			t.Error("not told when to come back")
+		}
+	}
+	busy()
+	<-e.work
+	e.room <- struct{}{}
+	e.room <- struct{}{}
+	busy()
+	<-e.room
+	<-e.room
+	if len(e.events) != 0 {
+		t.Errorf("counted %v: the file was not refused", e.events)
+	}
+
+	roomWait = 10 * time.Second
+	e.queued(t)
+	slow := func(context.Context, entity.AccountImportRequest) (entity.AccountImported, error) {
+		time.Sleep(20 * time.Millisecond)
+		return entity.AccountImported{}, nil
+	}
+	e.importer.check, e.importer.bring = slow, slow
+	var all sync.WaitGroup
+	all.Go(func() { e.workQueue(context.Background()) })
+	for i := range int64(4) {
+		all.Go(func() {
+			u := upload(export(t), false)
+			u.UserID = 100 + i
+			if _, err := e.Upload(context.Background(), u); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	all.Wait()
+	if most := e.importer.most.Load(); most != 1 {
+		t.Errorf("%d files were worked on at once", most)
+	}
+}

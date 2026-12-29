@@ -97,17 +97,30 @@ func repeated(before, part, after string, times int) io.Reader {
 	return io.MultiReader(append(parts, strings.NewReader(after))...)
 }
 
-func TestAccountImportFileIsBounded(t *testing.T) {
-	const max = entity.AccountImportMaxRecords
-	if got := FromAccountImportFileToEntity(repeated(`{"tasks":[{"messages":[`, `{},`, `{}]}]}`, max-2)); got == nil || got.Records() != max {
-		t.Errorf("%d records were not read", max)
+func TestARefusedImportSaysWhenToTryAgain(t *testing.T) {
+	at := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
+	if b, code := FromErrorToHTTPResponse(&entity.AccountImportError{Status: 429, Message: "often", RetryAt: at}); code != 429 || string(b) != `{"error":{"message":"often","code":429,"retryAt":"2026-12-29T10:00:00Z"}}` {
+		t.Errorf("answered %d %s", code, b)
 	}
-	for name, file := range map[string]io.Reader{
-		"messages": repeated(`{"tasks":[{"messages":[`, `{},`, `{}]}]}`, max+5),
-		"presets":  repeated(`{"presets":[`, `{},`, `{}]}`, max+5),
+	if b, code := FromErrorToHTTPResponse(&entity.AccountImportError{Status: 409, Message: "busy"}); code != 409 || string(b) != `{"error":{"message":"busy","code":409}}` {
+		t.Errorf("answered %d %s", code, b)
+	}
+}
+
+func TestAccountImportFileIsBounded(t *testing.T) {
+	const records, messages = entity.AccountImportMaxRecords, entity.AccountImportMaxMessages
+	for name, f := range map[string]struct {
+		file              io.Reader
+		records, messages int
+	}{
+		"the most messages": {repeated(`{"tasks":[{"messages":[`, `{},`, `{}]}]}`, messages-1), 1, messages},
+		"the most presets":  {repeated(`{"presets":[`, `{},`, `{}]}`, records-1), records, 0},
+		// Read no further than one too many.
+		"messages": {repeated(`{"tasks":[{"messages":[`, `{},`, `{}]}]}`, messages+5), 1, messages + 1},
+		"presets":  {repeated(`{"presets":[`, `{},`, `{}]}`, records+5), records + 1, 0},
 	} {
-		if got := FromAccountImportFileToEntity(file); got == nil || got.Records() <= max || got.Records() > max+2 {
-			t.Errorf("%s: %d records read of too many, want one past the most", name, got.Records())
+		if got := FromAccountImportFileToEntity(f.file); got == nil || got.Records() != f.records || got.Messages() != f.messages {
+			t.Errorf("%s: read %v, want %d records and %d messages", name, got != nil, f.records, f.messages)
 		}
 	}
 	mib := strings.Repeat("a", 1<<20)

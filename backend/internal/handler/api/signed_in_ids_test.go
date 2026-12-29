@@ -5,7 +5,9 @@
 package api
 
 import (
+	"bytes"
 	"cmp"
+	"compress/gzip"
 	"context"
 	"fmt"
 	"io"
@@ -25,6 +27,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/internal/controller/accountimport"
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlaunch"
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
@@ -35,6 +38,7 @@ import (
 	slackctrl "github.com/agentrq/agentrq/backend/internal/controller/slack"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/repository/dbconn"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
@@ -293,6 +297,18 @@ func (g idGitLab) CheckState(_ context.Context, _ string, userID int64) error {
 	return entity.ErrNotFound
 }
 
+// idImporter stands in for the import, which needs an account that is kept.
+type idImporter struct{ seen *seenIDs }
+
+func (i idImporter) CheckAccountImport(_ context.Context, rq entity.AccountImportRequest) (entity.AccountImported, error) {
+	i.seen.note(rq.UserID, rq.PersonID)
+	return entity.AccountImported{}, nil
+}
+
+func (i idImporter) ImportAccountData(ctx context.Context, rq entity.AccountImportRequest) (entity.AccountImported, error) {
+	return i.CheckAccountImport(ctx, rq)
+}
+
 type idForks struct{ seen *seenIDs }
 
 func (f idForks) Merge(_ context.Context, rq entity.MergeForkRequest) (*entity.MergeForkResponse, error) {
@@ -396,6 +412,7 @@ func idServer(t *testing.T, db *gorm.DB, asked bool, signIn ...fiber.Handler) (*
 	tokens := idTokens{TokenService: auth.NewTokenService(auth.TokenConfig{APISecret: "api", MCPSecret: "mcp"}), seen: seen}
 
 	made, err := New(Params{
+		Imports:         accountimport.New(accountimport.Params{Repository: repo, Importer: idImporter{seen}, Read: mapper.FromAccountImportFileToEntity, NextID: ids.NextID, Emit: func(context.Context, entity.CRUDEvent) {}}),
 		Router:          fiber.New().Group("/api/v1"),
 		Crud:            idCrud{crud.New(crud.Params{IDGen: ids, Repository: repo, Storage: flat, PubSub: idPubSub{seen}, GitHubApp: idGitHub{seen: seen}, GitLabApp: idGitLab{seen: seen}}), seen},
 		TokenSvc:        tokens,
@@ -549,6 +566,15 @@ type idCase struct {
 	says    string
 }
 
+// importFile is an account's data export, with nothing in it.
+var importFile = func() string {
+	var b bytes.Buffer
+	w := gzip.NewWriter(&b)
+	_, _ = w.Write([]byte(`{"version":1,"exportedAt":"2026-12-01T00:00:00Z","settings":{"display":{"timeFormat":"24h"}}}`))
+	_ = w.Close()
+	return b.String()
+}()
+
 // idCases is every route behind the sign-in, and sign-out. In a body or a
 // query, {W} is the seeded workspace's id, {M} the machine's and {E} one
 // nothing has.
@@ -576,6 +602,8 @@ var idCases = map[string]idCase{
 	"DELETE /workspaces/:id/slack":                {uses: usesAccount},
 	"DELETE /workspaces/:id/tasks/:taskID":        {uses: usesAccount},
 	"GET /account/export":                         {uses: usesBoth},
+	"GET /account/import":                         {uses: usesAccount},
+	"POST /account/import":                        {uses: usesBoth, body: importFile},
 	"GET /account/presets":                        {uses: usesAccount},
 	"GET /account/paused-tasks":                   {uses: usesBoth},
 	"POST /account/paused-tasks/start":            {uses: usesBoth, body: `{"all":true}`},

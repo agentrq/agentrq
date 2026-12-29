@@ -39,7 +39,7 @@ func TestAccountImportPlannerWorksOnEntities(t *testing.T) {
 		Runs:         map[int64][]time.Time{5: {at}},
 		Last:         &entity.AccountImportLast{ExportedAt: at, JobID: 9, Sections: map[string]time.Time{"teams": at}, Imported: entity.AccountImported{Tasks: 4}},
 	}
-	failing := errors.New("refused")
+	failing := error(errors.New("refused"))
 	plan := FromAccountImportPlannerToModel(func(got entity.AccountImportState) (entity.AccountImportPlan, error) {
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("planned on\n%+v\nwant\n%+v", got, want)
@@ -48,6 +48,10 @@ func TestAccountImportPlannerWorksOnEntities(t *testing.T) {
 	}, nil)
 	if _, err := plan(state); !errors.Is(err, failing) {
 		t.Errorf("a refused plan: %v", err)
+	}
+	failing = nil
+	if rows, err := plan(state); err != nil || rows.Tasks == nil {
+		t.Errorf("a plan: %+v, %v", rows, err)
 	}
 }
 
@@ -116,5 +120,27 @@ func TestAccountImportPlanAsRows(t *testing.T) {
 	}
 	if FromAccountImportPlanEntityToRows(entity.AccountImportPlan{}, nil).Last != nil {
 		t.Error("a plan that keeps nothing keeps something")
+	}
+}
+
+func TestAccountImportJobKeepsItsStatusAndResult(t *testing.T) {
+	at := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	for status, stored := range map[entity.AccountImportStatus]int16{
+		entity.AccountImportQueued: 1, entity.AccountImportRunning: 2, entity.AccountImportDone: 3, entity.AccountImportFailed: 4,
+	} {
+		j := entity.AccountImportJob{ID: 1, UserID: 2, PersonID: 3, Status: status, CreatedAt: at, File: []byte("gz")}
+		row := FromAccountImportJobEntityToModel(j)
+		if row.Status != stored || row.ByUserID != 3 || !row.UpdatedAt.Equal(at) {
+			t.Errorf("stored as %+v", row)
+		}
+		j.Attempts, j.FinishedAt = 2, &at
+		j.AccountImportResult = entity.AccountImportResult{Imported: entity.AccountImported{Tasks: 5}, Reasons: []string{"no"}}
+		row.Attempts, row.FinishedAt, row.Result = 2, &at, FromAccountImportResultEntityToJSON(j.AccountImportResult)
+		if got := FromAccountImportJobModelToEntity(row); !reflect.DeepEqual(got, j) {
+			t.Errorf("read as\n%+v\nwant\n%+v", got, j)
+		}
+	}
+	if got := FromAccountImportJobModelToEntity(model.AccountImportJob{Status: 77}); got.Status != entity.AccountImportFailed {
+		t.Errorf("an unknown status reads as %v", got.Status)
 	}
 }

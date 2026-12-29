@@ -135,9 +135,14 @@ type (
 	}
 )
 
-// Records is how many records e holds, a task's messages each one.
+// Records is how many records e holds but for the tasks' messages.
 func (e *AccountExport) Records() int {
-	n := len(e.Presets) + len(e.Workspaces) + len(e.Memories) + len(e.PanoDocs) + len(e.Tasks) + len(e.Sections)
+	return len(e.Presets) + len(e.Workspaces) + len(e.Memories) + len(e.PanoDocs) + len(e.Tasks) + len(e.Sections)
+}
+
+// Messages is how many messages e's tasks have.
+func (e *AccountExport) Messages() int {
+	n := 0
 	for _, t := range e.Tasks {
 		n += len(t.Messages)
 	}

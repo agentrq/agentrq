@@ -1,0 +1,59 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package api
+
+import "time"
+
+type (
+	// AccountImportResponse is an account's import: one just checked or
+	// approved, or its newest; null when it has none.
+	AccountImportResponse struct {
+		Import *AccountImport `json:"import"`
+	}
+
+	// AccountImport is an import: checked, for the person to approve, with no
+	// id; or approved, and queued, running, done or failed.
+	AccountImport struct {
+		ID         string     `json:"id,omitempty"`
+		Status     string     `json:"status"`
+		CreatedAt  *time.Time `json:"createdAt,omitempty"`
+		FinishedAt *time.Time `json:"finishedAt,omitempty"`
+		// Counts are what it brings in, or brought in; null while it waits or
+		// runs, and once it failed.
+		Counts *AccountImportCounts `json:"counts"`
+		// Reasons are why it was refused; none when it failed on the server's
+		// side.
+		Reasons []string `json:"reasons"`
+	}
+
+	// AccountImportCounts count the workspaces an import adds (the
+	// supervisor's merges, and is not counted), their tasks and those tasks'
+	// messages, memories, presets, Pano docs and settings.
+	AccountImportCounts struct {
+		Workspaces int `json:"workspaces"`
+		Tasks      int `json:"tasks"`
+		Messages   int `json:"messages"`
+		Memories   int `json:"memories"`
+		Presets    int `json:"presets"`
+		PanoDocs   int `json:"panoDocs"`
+		Settings   int `json:"settings"`
+		// AddOns are what the add-ons' sections bring in.
+		AddOns []AccountImportAddOnCount `json:"addOns"`
+		// Schedules are the titles of the scheduled tasks that run again here.
+		Schedules []string `json:"schedules"`
+		// Unchanged counts the records left as they are: older than the file
+		// the account imported last, or the account's already.
+		Unchanged int `json:"unchanged"`
+		// Skipped says why of each record left out the person should know of.
+		Skipped []string `json:"skipped"`
+	}
+
+	// AccountImportAddOnCount is how many of a kind an add-on brings in, such
+	// as its teams.
+	AccountImportAddOnCount struct {
+		Label string `json:"label"`
+		Count int    `json:"count"`
+	}
+)

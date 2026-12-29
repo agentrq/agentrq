@@ -223,6 +223,8 @@ describe('parity with the interface', () => {
     // A file saved to the person's own disk; an agent reads the same data
     // through the tools that already list it.
     exportAccountData: 'saves a file to the person\'s disk; its data is read through other tools',
+    importAccountData: 'takes a file from the person\'s own disk, and their approval of what is in it',
+    getAccountImport: 'how the import above went, which only a person starts',
     deleteAccount: 'only the person may delete their account, by typing the sentence themselves',
     fetchAdminMailStatus: 'needs the operator session above; the same non-grant',
     sendAdminTestEmail: 'needs the operator session above; the same non-grant',

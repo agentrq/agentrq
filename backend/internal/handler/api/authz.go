@@ -92,24 +92,13 @@ func (h *handler) authzMiddleware() fiber.Handler {
 		objects, missing := h.routeObjects(ctx, c, route.Path)
 		refused, err := h.authz.Allow(ctx, SignedIn(c), route.Name, objects...)
 		switch {
-		case errors.Is(err, authz.ErrForbidden):
-			line := auditFailed(c, audit.AuthAccessDecide, "not_allowed").Str("scope", route.Name)
-			if refused.Type != "" {
-				line = line.Str("object_type", string(refused.Type)).Str("object_id", monoflake.ID(refused.ID).String())
-			}
-			line.Msg("request refused")
-			if refused.Type == "" {
-				c.Set(_headerContentType, _mimeJSON)
-				return c.Status(http.StatusForbidden).Send(mapper.FromMessageToHTTPResponse(authz.ErrForbidden.Error(), http.StatusForbidden))
-			}
+		case errors.Is(err, authz.ErrForbidden) && refused.Type != "":
+			auditFailed(c, audit.AuthAccessDecide, "not_allowed").Str("scope", route.Name).
+				Str("object_type", string(refused.Type)).Str("object_id", monoflake.ID(refused.ID).String()).Msg("request refused")
 			// As one that is not there: a 403 would tell which ids exist.
 			err = cmp.Or(missing, error(entity.ErrNotFound))
-		case dberr.Away(err):
-			return notChecked(c, err, "")
 		case err != nil:
-			zlog.Error().Err(err).Str("scope", route.Name).Msg("the add-on that decides what a person may do did not answer")
-			c.Set(_headerContentType, _mimeJSON)
-			return c.Status(http.StatusServiceUnavailable).Send(mapper.FromMessageToHTTPResponse(authz.ErrUnavailable.Error(), http.StatusServiceUnavailable))
+			return scopeRefused(c, route.Name, err)
 		case missing != nil:
 			err = missing
 		default:
@@ -121,6 +110,33 @@ func (h *handler) authzMiddleware() fiber.Handler {
 		}
 		return c.Next()
 	}
+}
+
+// alsoAsks holds a route to a scope besides its own name, about no object.
+func (h *handler) alsoAsks(scope string) fiber.Handler {
+	return func(c fiber.Ctx) error {
+		ctx, cancel := newContext(c)
+		defer cancel()
+		if _, err := h.authz.Allow(ctx, SignedIn(c), scope); err != nil {
+			return scopeRefused(c, scope, err)
+		}
+		return c.Next()
+	}
+}
+
+// scopeRefused answers a request whose check about no object did not say yes,
+// for err: a no, or no answer.
+func scopeRefused(c fiber.Ctx, scope string, err error) error {
+	c.Set(_headerContentType, _mimeJSON)
+	switch {
+	case errors.Is(err, authz.ErrForbidden):
+		auditFailed(c, audit.AuthAccessDecide, "not_allowed").Str("scope", scope).Msg("request refused")
+		return c.Status(http.StatusForbidden).Send(mapper.FromMessageToHTTPResponse(authz.ErrForbidden.Error(), http.StatusForbidden))
+	case dberr.Away(err):
+		return notChecked(c, err, "")
+	}
+	zlog.Error().Err(err).Str("scope", scope).Msg("the add-on that decides what a person may do did not answer")
+	return c.Status(http.StatusServiceUnavailable).Send(mapper.FromMessageToHTTPResponse(authz.ErrUnavailable.Error(), http.StatusServiceUnavailable))
 }
 
 // pathThere is what the request's route names, for access.PathThere: objects

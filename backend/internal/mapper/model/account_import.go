@@ -150,3 +150,50 @@ func each[E, M any](es []E, row func(E) M) iter.Seq[M] {
 		}
 	}
 }
+
+// FromAccountImportJobEntityToModel is a job as it is stored.
+func FromAccountImportJobEntityToModel(j entity.AccountImportJob) model.AccountImportJob {
+	return model.AccountImportJob{
+		ID: j.ID, UserID: j.UserID, ByUserID: j.PersonID, CreatedAt: j.CreatedAt, UpdatedAt: j.CreatedAt,
+		Status: FromAccountImportStatusEntityToModel(j.Status), File: j.File,
+	}
+}
+
+// FromAccountImportStatusEntityToModel is a job's status as it is stored.
+func FromAccountImportStatusEntityToModel(s entity.AccountImportStatus) int16 {
+	switch s {
+	case entity.AccountImportQueued:
+		return model.AccountImportQueued
+	case entity.AccountImportRunning:
+		return model.AccountImportRunning
+	case entity.AccountImportDone:
+		return model.AccountImportDone
+	}
+	return model.AccountImportFailed
+}
+
+// FromAccountImportJobModelToEntity is a stored job. A status this release
+// does not know reads as failed: the job is over for it.
+func FromAccountImportJobModelToEntity(m model.AccountImportJob) entity.AccountImportJob {
+	j := entity.AccountImportJob{
+		ID: m.ID, UserID: m.UserID, PersonID: m.ByUserID, Status: entity.AccountImportFailed,
+		CreatedAt: m.CreatedAt, FinishedAt: m.FinishedAt, File: m.File, Attempts: m.Attempts,
+	}
+	switch m.Status {
+	case model.AccountImportQueued:
+		j.Status = entity.AccountImportQueued
+	case model.AccountImportRunning:
+		j.Status = entity.AccountImportRunning
+	case model.AccountImportDone:
+		j.Status = entity.AccountImportDone
+	}
+	// The server's own JSON, or empty until the job ended.
+	_ = json.Unmarshal([]byte(m.Result), &j.AccountImportResult)
+	return j
+}
+
+// FromAccountImportResultEntityToJSON is how a job ended, as it is stored.
+func FromAccountImportResultEntityToJSON(r entity.AccountImportResult) string {
+	b, _ := json.Marshal(r) // numbers and strings: it cannot fail
+	return string(b)
+}

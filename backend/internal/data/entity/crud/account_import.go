@@ -6,6 +6,7 @@ package crud
 
 import (
 	"fmt"
+	"io"
 	"time"
 )
 
@@ -14,9 +15,16 @@ import (
 const AccountImportMaxProblems = 50
 
 const (
-	// AccountImportMaxRecords is how many records a file may hold: each costs
-	// the server memory of its own beside its text.
-	AccountImportMaxRecords = 500_000
+	// AccountImportMaxUpload is the most an upload may be, gzipped as it
+	// comes, and AccountImportMaxUnpacked the most it may unpack to, which is
+	// what an import's memory follows: raise it only with a new measurement.
+	AccountImportMaxUpload   = 32 << 20
+	AccountImportMaxUnpacked = 128 << 20
+	// AccountImportMaxMessages is how many messages a file may hold, and
+	// AccountImportMaxRecords how many of everything else: each costs the
+	// server memory beside its text, a message a tenth of a task.
+	AccountImportMaxMessages = 500_000
+	AccountImportMaxRecords  = 100_000
 	// AccountImportMaxRecordBytes is about how much JSON one record may be, a
 	// task's messages counted one by one: it is held whole to be read.
 	AccountImportMaxRecordBytes = 16 << 20
@@ -96,18 +104,53 @@ const (
 	AccountImportFailed
 )
 
+// AccountImportOutcomes are every sub-action ActionAccountImport is counted
+// under, as an upload is approved and as it ends.
+var AccountImportOutcomes = []string{AccountImportOutcomeQueued, AccountImportOutcomeImported, AccountImportOutcomeRefused, AccountImportOutcomeFailed}
+
+const (
+	AccountImportOutcomeQueued   = "queued"
+	AccountImportOutcomeImported = "imported"
+	AccountImportOutcomeRefused  = "refused"
+	AccountImportOutcomeFailed   = "failed"
+)
+
+// AccountImportUpload is a file a person uploads to be checked, and, once
+// Confirm says they approved what that found, imported.
+type AccountImportUpload struct {
+	UserID   int64
+	PersonID int64
+	// File is read once there is room for it; Size is how long it says it
+	// is, -1 when it does not.
+	File    io.Reader
+	Size    int64
+	Confirm bool
+}
+
 // AccountImportJob is an account's import, checked, waiting or over.
 type AccountImportJob struct {
 	ID         int64
+	UserID     int64
+	PersonID   int64
 	Status     AccountImportStatus
 	CreatedAt  time.Time
 	FinishedAt *time.Time
+	// File is the upload, for the worker that runs the job; Attempts names
+	// its claim.
+	File     []byte
+	Attempts int
+	AccountImportResult
+}
+
+// AccountImportResult is how an import ended. The server keeps it as JSON, so
+// a field is never renamed.
+type AccountImportResult struct {
 	// Imported is what the import brings in: known once it is checked, and
 	// again once it is done.
-	Imported AccountImported
+	Imported AccountImported `json:"imported"`
 	// Reasons are why it was refused; none for one that failed on the
 	// server's side.
-	Reasons []string
+	Reasons []string `json:"reasons,omitempty"`
 }
 
 // AccountImportError is an upload the server will not import now, with the

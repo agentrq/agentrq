@@ -2506,6 +2506,9 @@ const (
 	// A message a Stop left undelivered, sent by the person. Emitted by the
 	// backend.
 	ActionMessageSendHeld Action = 179
+	// An account's data import: approved, then done, refused or failed, one
+	// of AccountImportOutcomes. Emitted by the backend; no workspace.
+	ActionAccountImport Action = 180
 )
 
 // HookReceiveOutcomes are how a request to a hook URL ends: the sub-actions
@@ -2861,6 +2864,8 @@ func (a Action) String() string {
 		return "account_settings_update"
 	case ActionAccountExport:
 		return "account_export"
+	case ActionAccountImport:
+		return "account_import"
 	case ActionAccountDelete:
 		return "account_delete"
 	case ActionUISessionRestart:
