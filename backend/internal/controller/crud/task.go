@@ -1415,7 +1415,7 @@ func (c *controller) GetAttachment(ctx context.Context, req entity.GetAttachment
 func (c *controller) saveAttachments(workspaceID, taskID int64, atts []entity.Attachment) (unsave func()) {
 	var stored []int
 	for i := range atts {
-		if atts[i].Data != "" {
+		if atts[i].Data != "" || atts[i].Raw != nil {
 			stored = append(stored, i)
 		}
 	}
@@ -1445,11 +1445,16 @@ func (c *controller) unsaveIfTaskGone(ctx context.Context, taskID, userID int64,
 func SaveAttachments(store storage.Service, ids idgen.Service, workspaceID, taskID int64, atts []entity.Attachment) {
 	for i := range atts {
 		atts[i].URL = ""
-		if atts[i].Data != "" {
+		if atts[i].Data != "" || atts[i].Raw != nil {
 			// Always generate a server-controlled ID; never trust caller-provided IDs.
 			// This prevents slug-keyed files that break the download path.
 			atts[i].ID = monoflake.ID(ids.NextID()).String()
-			atts[i].URL, _ = storage.SaveAttachment(store, workspaceID, taskID, atts[i].ID, atts[i].Data, atts[i].MimeType)
+			if atts[i].Raw != nil {
+				atts[i].URL, _ = storage.SaveRawAttachment(store, workspaceID, taskID, atts[i].ID, *atts[i].Raw, atts[i].MimeType)
+				atts[i].Raw = nil
+			} else {
+				atts[i].URL, _ = storage.SaveAttachment(store, workspaceID, taskID, atts[i].ID, atts[i].Data, atts[i].MimeType)
+			}
 			atts[i].Data = "" // clear from metadata
 		}
 	}

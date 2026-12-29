@@ -6,7 +6,6 @@ package slack
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"net/http"
@@ -49,7 +48,7 @@ func (s *stubSlackService) UpdateMessage(ctx context.Context, token, channelID, 
 	return nil
 }
 func (s *stubSlackService) Respond(context.Context, string, string, string) error { return nil }
-func (s *stubSlackService) DownloadFile(context.Context, string, string, int64) ([]byte, error) {
+func (s *stubSlackService) DownloadFile(context.Context, string, string, *slacksvc.FileBudget) ([]byte, error) {
 	return nil, nil
 }
 func (s *stubSlackService) RevokeToken(context.Context, string) error { return nil }
@@ -602,12 +601,8 @@ func TestHandleSlackEvent_WithFiles(t *testing.T) {
 		t.Errorf("downloads %q", files.downloads)
 	}
 
-	decodedBytes, err := base64.StdEncoding.DecodeString(att.Data)
-	if err != nil {
-		t.Fatalf("failed to decode base64: %v", err)
-	}
-	if string(decodedBytes) != fileContent {
-		t.Errorf("expected file content %q, got %q", fileContent, string(decodedBytes))
+	if att.Raw == nil || string(*att.Raw) != fileContent || att.Data != "" {
+		t.Errorf("expected raw file content %q, got %+v", fileContent, att)
 	}
 	if !slices.Equal(mcp.messages, []int64{101}) {
 		t.Errorf("the push names messages %v, want 101", mcp.messages)

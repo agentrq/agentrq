@@ -664,3 +664,25 @@ func TestFlatFiles_DetailsThatCannotBeRead(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+func TestRawAttachmentUsesPrimaryStoreAndLink(t *testing.T) {
+	primary, err := NewNestedPublic(t.TempDir(), "https://example.org/files")
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := NewNested(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := AttachmentKey(1, 2, "empty")
+	link, err := SaveRawAttachment(WithFlatOwners(primary, old, nil), 1, 2, "empty", []byte{}, "text/plain")
+	if err != nil || link != "https://example.org/files/"+key {
+		t.Fatalf("link %q, %v", link, err)
+	}
+	if data, err := primary.LoadRaw(key); err != nil || len(data) != 0 {
+		t.Fatalf("primary returned %q, %v", data, err)
+	}
+	if _, err := old.LoadRaw(key); !NoFile(err) {
+		t.Errorf("legacy store returned %v", err)
+	}
+}

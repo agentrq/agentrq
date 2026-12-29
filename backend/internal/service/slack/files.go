@@ -54,6 +54,7 @@ type File struct {
 	// Mode and IsExternal say a file is kept outside Slack.
 	Mode       string
 	IsExternal bool
+	Size       int64
 }
 
 // FileInfo asks Slack about a file. A token that may not read files is
@@ -75,7 +76,7 @@ func (s *service) FileInfo(ctx context.Context, token, fileID string) (File, err
 		return File{}, fmt.Errorf("slack: ask about a file: %w", cause(err))
 	}
 	return File{Name: f.Name, MimeType: f.Mimetype, URLPrivateDownload: f.URLPrivateDownload,
-		URLPrivate: f.URLPrivate, Permalink: f.Permalink, Mode: f.Mode, IsExternal: f.IsExternal}, nil
+		URLPrivate: f.URLPrivate, Permalink: f.Permalink, Mode: f.Mode, IsExternal: f.IsExternal, Size: int64(f.Size)}, nil
 }
 
 func isFileURL(u *url.URL) bool { return u.Scheme == "https" && u.Host == fileHost }
@@ -91,7 +92,13 @@ func fileAddress(u *url.URL) string {
 	return address
 }
 
-func (s *service) DownloadFile(ctx context.Context, token, fileURL string, maxBytes int64) ([]byte, error) {
+// FileBudget counts bytes read across a message's sequential downloads,
+// including partial bodies that fail or turn out to be too large.
+type FileBudget struct {
+	Remaining int64
+}
+
+func (s *service) DownloadFile(ctx context.Context, token, fileURL string, budget *FileBudget) ([]byte, error) {
 	if !s.IsEnabled() {
 		return nil, errDisabled
 	}
@@ -130,11 +137,13 @@ func (s *service) DownloadFile(ctx context.Context, token, fileURL string, maxBy
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("slack: download a file: status %d", resp.StatusCode)
 	}
+	maxBytes := budget.Remaining
 	if resp.ContentLength > maxBytes {
 		return nil, ErrFileTooLarge
 	}
 	// One byte over, to tell a file of the limit from a longer one.
 	b, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
+	budget.Remaining = max(0, maxBytes-int64(len(b)))
 	if err != nil {
 		return nil, fmt.Errorf("slack: download a file: %w", err)
 	}

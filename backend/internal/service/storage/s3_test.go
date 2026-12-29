@@ -353,3 +353,29 @@ func TestS3PublicStorage_RealClient(t *testing.T) {
 		t.Errorf("uploaded as %q with ACL %q", bucket.types, bucket.acls)
 	}
 }
+
+func TestSaveRawAttachment(t *testing.T) {
+	client := s3mocks.NewMockService(gomock.NewController(t))
+	s := NewS3Public(client, "attachments", "https://app.example/storage/artifacts")
+	key := AttachmentKey(1, 2, "id")
+	data := []byte("html")
+	client.EXPECT().PutPrivate(gomock.Any(), "attachments", key, data, "application/octet-stream").Return("etag", nil)
+	client.EXPECT().PublicURL(gomock.Any(), "attachments", key).Return("https://cdn/" + key)
+	if link, err := SaveRawAttachment(s, 1, 2, "id", data, "text/html"); err != nil || link != "https://cdn/"+key {
+		t.Fatalf("got %q, %v", link, err)
+	}
+	if link, err := SaveRawAttachment(s, 1, 2, "../bad", data, "text/html"); err == nil || link != "" {
+		t.Fatalf("invalid key got %q, %v", link, err)
+	}
+	// A store implementing only Service still accepts base64.
+	local, err := NewNested(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if link, err := SaveRawAttachment(struct{ Service }{local}, 1, 2, "id", data, "text/html"); err != nil || link != "" {
+		t.Fatalf("private store got %q, %v", link, err)
+	}
+	if b, err := local.LoadRaw(key); err != nil || string(b) != "html" {
+		t.Fatalf("stored %q, %v", b, err)
+	}
+}

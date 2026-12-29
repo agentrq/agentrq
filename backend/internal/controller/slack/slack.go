@@ -10,7 +10,6 @@ package slack
 import (
 	"cmp"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -117,6 +116,7 @@ type SlackFile struct {
 	IsExternal bool   `json:"is_external"`
 	URLPrivate string `json:"url_private"`
 	Permalink  string `json:"permalink"`
+	Size       int64  `json:"size"`
 }
 
 // SlackEventPayload is the subset of Slack's Events API payload we need.
@@ -1304,9 +1304,12 @@ func stripBotMention(text, botUserID string) string {
 	return strings.TrimSpace(strings.ReplaceAll(text, mention, ""))
 }
 
-// maxFileBytes is the largest file taken from Slack, each: what a whole request
-// to the API may weigh. Slack puts at most ten files on a message.
-const maxFileBytes = 4 << 20
+// Keep a whole mention within the API request limit, even if Slack
+// sends more files than usual.
+const (
+	maxFiles     = 10
+	maxFileBytes = 4 << 20
+)
 
 // filesTimeout bounds the downloads of one message together: its text waits
 // for them.
@@ -1341,14 +1344,20 @@ func (c *controller) slackFiles(ctx context.Context, token string, files []Slack
 	}
 	// Asked about after the downloads, or a slow answer takes the next file's time.
 	var refused []SlackFile
-	for _, f := range files {
+	budget := slacksvc.FileBudget{Remaining: maxFileBytes}
+	const tooLarge = "would exceed the 4 MiB limit for this message"
+	for i, f := range files {
+		if i == maxFiles {
+			left = append(left, fmt.Sprintf("[Files not downloaded: only the first %d files are considered]", maxFiles))
+			break
+		}
 		// A file uploaded in a channel shared with another organisation
 		// comes with its id alone: the rest is asked for.
 		if f.URLPrivateDownload == "" && !f.IsExternal && f.Mode != "external" && token != "" && f.ID != "" && !noAccess {
 			if info, err := ask(f); err == nil {
 				f.Name, f.MimeType = info.Name, info.MimeType
 				f.URLPrivateDownload, f.URLPrivate, f.Permalink = info.URLPrivateDownload, info.URLPrivate, info.Permalink
-				f.Mode, f.IsExternal = info.Mode, info.IsExternal
+				f.Mode, f.IsExternal, f.Size = info.Mode, info.IsExternal, info.Size
 			}
 		}
 		if f.IsExternal || f.Mode == "external" {
@@ -1359,12 +1368,18 @@ func (c *controller) slackFiles(ctx context.Context, token string, files []Slack
 			leave(f, failed, f.Permalink)
 			continue
 		}
-		data, err := c.slack.DownloadFile(ctx, token, f.URLPrivateDownload, maxFileBytes)
+		// A file Slack says cannot fit is not read, so it takes nothing from
+		// the files after it.
+		if budget.Remaining == 0 || f.Size > budget.Remaining {
+			leave(f, tooLarge, f.Permalink)
+			continue
+		}
+		data, err := c.slack.DownloadFile(ctx, token, f.URLPrivateDownload, &budget)
 		if err != nil {
 			zlog.Warn().Err(err).Str("fileID", f.ID).Msg("[slack] failed to download attachment from Slack")
 			switch {
 			case errors.Is(err, slacksvc.ErrFileTooLarge):
-				leave(f, "is over 4 MB", f.Permalink)
+				leave(f, tooLarge, f.Permalink)
 			case errors.Is(err, slacksvc.ErrNotFileHost):
 				leave(f, "has an address that is not Slack's", cmp.Or(f.Permalink, f.URLPrivate))
 			default:
@@ -1376,7 +1391,7 @@ func (c *controller) slackFiles(ctx context.Context, token string, files []Slack
 		attachments = append(attachments, entity.Attachment{
 			Filename: f.Name,
 			MimeType: f.MimeType,
-			Data:     base64.StdEncoding.EncodeToString(data),
+			Raw:      &data,
 		})
 	}
 	for _, f := range refused {
