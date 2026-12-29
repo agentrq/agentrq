@@ -122,6 +122,15 @@ func TestNewCIMDResolver_RefusesInternalTargets(t *testing.T) {
 	defer ts.Close()
 
 	resolver := NewCIMDResolver()
+	// The requests below are refused by their literal host before any dial, so
+	// the dialer a name would reach is asked directly.
+	dial := resolver.(*cimdResolver).client.Transport.(*http.Transport).DialContext
+	if conn, err := dial(t.Context(), "tcp", ts.Listener.Addr().String()); err == nil {
+		conn.Close()
+		t.Error("the transport connected to loopback")
+	} else if !strings.Contains(err.Error(), "special-use address") {
+		t.Errorf("dial refused for another reason: %v", err)
+	}
 	for _, clientID := range []string{
 		ts.URL + "/client",                  // 127.0.0.1:port — a live server
 		"https://127.0.0.1/client",          // loopback
@@ -166,6 +175,34 @@ func TestResolve_PublicIPLiteral(t *testing.T) {
 		if _, err := r.Resolve(t.Context(), id, testCaller); err != nil {
 			t.Errorf("public IP %q refused: %v", id, err)
 		}
+	}
+}
+
+func TestResolve_InternationalNameReachesTheDialerAsPunycode(t *testing.T) {
+	var looked string
+	r := NewCIMDResolver().(*cimdResolver)
+	d := &cimdDialer{lookup: func(_ context.Context, _, host string) ([]net.IP, error) {
+		looked = host
+		return []net.IP{net.ParseIP("10.0.0.1")}, nil
+	}}
+	r.client.Transport.(*http.Transport).DialContext = d.DialContext
+	_, err := r.Resolve(t.Context(), "https://пример.рф/client", testCaller)
+	if looked != "xn--e1afmkfd.xn--p1ai" {
+		t.Fatalf("looked up %q, err %v", looked, err)
+	}
+}
+
+func TestResolve_EmptyPortIsNotSent(t *testing.T) {
+	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Host != "example.com" {
+			t.Errorf("got host %q", r.Host)
+		}
+		fmt.Fprintf(w, `{"client_id":"https://example.com:/client"}`)
+	}))
+	defer ts.Close()
+
+	if _, err := newTestResolver(ts).Resolve(t.Context(), "https://example.com:/client", testCaller); err != nil {
+		t.Fatalf("Resolve: %v", err)
 	}
 }
 

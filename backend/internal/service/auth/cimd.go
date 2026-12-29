@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/service/egress"
+	"golang.org/x/net/idna"
 )
 
 // ClientMetadata is the subset of RFC 7591 client metadata fields this
@@ -218,7 +219,11 @@ func (r *cimdResolver) Resolve(ctx context.Context, clientID, caller string) (*C
 
 	// Keep recognising a metadata URL even when its host is forbidden, so
 	// authorization fails here instead of trying another registration method.
+	// The name judged and counted is the one net/http dials, in punycode.
 	host := u.Hostname()
+	if ascii, err := idna.Lookup.ToASCII(host); err == nil {
+		host = ascii
+	}
 	if !egress.PublicName(host) && isSpecialUseIP(net.ParseIP(host)) {
 		return nil, fmt.Errorf("cimd: client_id must have a public host")
 	}
@@ -298,10 +303,13 @@ func (r *cimdResolver) store(metadata *ClientMetadata, ttl time.Duration) {
 }
 
 func (r *cimdResolver) fetch(ctx context.Context, u *url.URL, clientID string) (*ClientMetadata, time.Duration, error) {
-	// Use the validated URL for the request. The document must match the original ID byte for byte.
+	// The host is the caller's to choose: cimdDialer is what keeps the request
+	// out of internal networks, so the transport must not be weakened. The
+	// document must match the original ID byte for byte.
 	req := &http.Request{
 		Method: http.MethodGet,
 		URL:    u,
+		Host:   strings.TrimSuffix(u.Host, ":"), // an empty port is not sent
 		Header: http.Header{"Accept": {"application/json"}},
 	}
 	resp, err := r.client.Do(req.WithContext(ctx))
