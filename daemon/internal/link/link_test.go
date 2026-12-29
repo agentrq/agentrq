@@ -1129,6 +1129,8 @@ func TestAnACPV1LaunchStartsTheGateway(t *testing.T) {
 		Cols: 400, Rows: 24,
 	}))
 	waitFor(t, func() bool { return started(h, 7) }, "the session never started")
+	// An attach before the session has its stream is dropped.
+	waitFor(t, func() bool { _, ok := h.link.streams.get(7); return ok }, "the session never got a stream")
 	sess, _ := h.sup.Get(7)
 	if sess.Params.ACPVersion != "1" {
 		t.Errorf("started with acpVersion %q, want 1", sess.Params.ACPVersion)
