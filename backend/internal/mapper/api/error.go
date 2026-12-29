@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -23,6 +24,9 @@ type httpError struct {
 		Code    int    `json:"code"`
 		// Reason names what a page tells apart from other errors of its status.
 		Reason string `json:"reason,omitempty"`
+		// RetryAt is when a refused export may be tried again. Never a
+		// Retry-After: the web app stops all its calls on a 429 with one.
+		RetryAt *time.Time `json:"retryAt,omitempty"`
 		// OngoingTask is the task in the way of a refused start or approval.
 		OngoingTask *view.OngoingTask `json:"ongoingTask,omitempty"`
 	} `json:"error"`
@@ -35,6 +39,10 @@ func FromErrorToHTTPResponse(err error) ([]byte, int) {
 	e.Error.Message = msg
 	if code == http.StatusServiceUnavailable && dberr.Away(err) {
 		e.Error.Reason = ReasonDatabaseAway
+	}
+	var throttled *entity.AccountExportThrottled
+	if errors.As(err, &throttled) {
+		e.Error.RetryAt = &throttled.RetryAt
 	}
 	var ongoing *entity.OngoingTaskError
 	if errors.As(err, &ongoing) {

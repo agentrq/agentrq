@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/schedule"
@@ -42,13 +43,15 @@ func TestFromErrorToHTTPResponse_ARefusedLaunch(t *testing.T) {
 
 // An export past the daily cap is 429 with the cap in the sentence.
 func TestFromErrorToHTTPResponse_AnExportPastTheCap(t *testing.T) {
-	body, status := FromErrorToHTTPResponse(&entity.AccountExportThrottled{Limit: 2})
+	retry := time.Date(2026, 12, 30, 9, 30, 0, 0, time.UTC)
+	body, status := FromErrorToHTTPResponse(&entity.AccountExportThrottled{Limit: 2, RetryAt: retry})
 	var e httpError
 	if err := json.Unmarshal(body, &e); err != nil {
 		t.Fatal(err)
 	}
-	if status != http.StatusTooManyRequests || e.Error.Code != http.StatusTooManyRequests || e.Error.Message != "Your data can be exported 2 times a day" {
-		t.Errorf("status %d, body %s; want 429 with the cap", status, body)
+	if status != http.StatusTooManyRequests || e.Error.Code != http.StatusTooManyRequests || e.Error.Message != "Your data can be exported 2 times a day" ||
+		e.Error.RetryAt == nil || !e.Error.RetryAt.Equal(retry) {
+		t.Errorf("status %d, body %s; want 429 with the cap and when", status, body)
 	}
 }
 
