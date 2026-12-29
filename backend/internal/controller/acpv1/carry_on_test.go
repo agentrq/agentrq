@@ -421,6 +421,28 @@ func TestCarryOnAfterAnotherLinkIsLost(t *testing.T) {
 		})
 	}
 
+	// Killed, it said no goodbye: its machine does, before or after the socket
+	// is lost, and the grace window (a minute here) is not waited for.
+	for name, says := range map[string]func(old *agent, ended func()){
+		"killed, as its machine says":            func(old *agent, ended func()) { old.drop(); old.awaitLoss(); ended() },
+		"killed, as its machine says beforehand": func(old *agent, ended func()) { ended(); old.drop() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec, old, a, gone := lost(t)
+			ready(t, a)
+			a.quiet()
+			c := old.conn()
+			says(old, func() { old.hub.GatewayEnded(c.userID, c.workspaceID, c.meta.Agent) })
+			gone()
+			carried(t, a)
+			rec.read(func() {
+				if !slices.ContainsFunc(rec.replies, func(r string) bool { return r == "42|"+noteGatewayShutDown }) {
+					t.Errorf("replies %q do not say the gateway is gone", rec.replies)
+				}
+			})
+		})
+	}
+
 	t.Run("while the other is starting, its own first look finds the turn", func(t *testing.T) {
 		_, old, a, gone := lost(t)
 		init := a.expect("initialize")
@@ -467,6 +489,13 @@ func TestCarryOnAfterAnotherLinkIsLost(t *testing.T) {
 		a.resume()
 		carried(t, a)
 	})
+}
+
+// awaitLoss waits until the server has seen the agent's socket go.
+func (a *agent) awaitLoss() {
+	a.t.Helper()
+	c := a.conn()
+	waitFor(a.t, c.detached)
 }
 
 // conn is the server's side of the agent's connection.

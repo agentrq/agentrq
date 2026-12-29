@@ -7,6 +7,8 @@ package acpv1
 import (
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"testing"
 	"time"
@@ -214,4 +216,80 @@ func TestHubAccounts(t *testing.T) {
 	if !slices.Equal(got, []string{"user-1", "user-2"}) {
 		t.Errorf("Accounts = %v", got)
 	}
+}
+
+// One gateway ended is one connection's end: its own account's, workspace's
+// and agent's, the one that has lost its socket, or else the first to lose it.
+func TestAnEndedGatewayEndsOneConnection(t *testing.T) {
+	type link struct {
+		user, agent string
+		ws          int64
+		lost        bool // its socket, before the gateway's end is told
+	}
+	mine := link{user: "u", agent: "codex-acp", ws: 1, lost: true}
+	with := func(change func(*link)) link { l := mine; change(&l); return l }
+	attached := with(func(l *link) { l.lost = false })
+	for name, tc := range map[string]struct {
+		links []link
+		drop  []int         // lose their socket afterwards, in this order
+		late  time.Duration // how long before that the end was told
+		want  []int
+	}{
+		"its own":                 {links: []link{mine}, want: []int{0}},
+		"one that names no agent": {links: []link{with(func(l *link) { l.agent = "" })}, want: []int{0}},
+		"another's": {links: []link{with(func(l *link) { l.user = "v" }), with(func(l *link) { l.ws = 2 }),
+			with(func(l *link) { l.agent = "cursor" })}},
+		"not one still there":       {links: []link{attached}},
+		"told before the loss":      {links: []link{attached, attached}, drop: []int{1, 0}, want: []int{1}},
+		"told long before the loss": {links: []link{attached}, drop: []int{0}, late: goneWait},
+		"the lost one of two":       {links: []link{attached, mine}, drop: []int{0}, want: []int{1}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := NewHub()
+			var conns []*connection
+			for _, l := range tc.links {
+				c, err := h.admit(l.ws, l.user, "t", bridgeMeta{Agent: l.agent})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if l.lost {
+					c.grace = time.NewTimer(time.Hour)
+				} else {
+					c.ws, c.out = deadSocket(t), make(chan outgoing)
+				}
+				conns = append(conns, c)
+			}
+			h.GatewayEnded("u", 1, "codex-acp")
+			for _, i := range tc.drop {
+				if g := conns[i].gone; g != nil {
+					g.until = g.until.Add(-tc.late)
+				}
+				conns[i].detach(conns[i].ws, errNewSocket)
+			}
+			var ended []int
+			for i, c := range conns {
+				if errors.Is(c.Err(), errGatewayGone) {
+					ended = append(ended, i)
+				}
+			}
+			if !slices.Equal(ended, tc.want) {
+				t.Errorf("ended %v, want %v", ended, tc.want)
+			}
+		})
+	}
+}
+
+// deadSocket is a socket nobody reads.
+func deadSocket(t *testing.T) *websocket.Conn {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = upgrader.Upgrade(w, r, nil)
+	}))
+	t.Cleanup(srv.Close)
+	ws, _, err := websocket.DefaultDialer.Dial(wsURL(srv), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ws.Close() })
+	return ws
 }

@@ -205,6 +205,7 @@ func (c *controller) UpdateSessionState(ctx context.Context, req entity.UpdateSe
 	// itself must not fail over telemetry, so this never returns an error.
 	var counted *model.Session
 	var waiting, waitingUser, quiet int64
+	var gateway *model.Session
 	if uid := monoflake.IDFromBase62(req.UserID).Int64(); uid != 0 {
 		s, err := c.repository.GetSession(ctx, id, uid)
 		// A machine speaks only of its own sessions. A report of one with no
@@ -221,6 +222,9 @@ func (c *controller) UpdateSessionState(ctx context.Context, req entity.UpdateSe
 			}
 			if s.QuietSince != nil && machinerules.SessionTerminal(req.Status) {
 				quiet = s.WorkspaceID
+			}
+			if s.Kind == "acp-gateway" && machinerules.SessionTerminal(req.Status) {
+				gateway = &s
 			}
 			// Nor one held for a restart, which has been counted.
 			if s.RestartAt == nil && s.EndedAt == nil {
@@ -242,6 +246,9 @@ func (c *controller) UpdateSessionState(ctx context.Context, req entity.UpdateSe
 	}
 	if quiet != 0 && req.NoAnswerEnded != nil {
 		req.NoAnswerEnded(monoflake.ID(quiet).String())
+	}
+	if gateway != nil && req.GatewayEnded != nil {
+		req.GatewayEnded(gateway.WorkspaceID, gateway.Agent)
 	}
 	if counted != nil {
 		action := entity.ActionMachineSessionOpen

@@ -52,6 +52,7 @@ var (
 	pongWait              = 60 * time.Second // a socket silent this long is dead
 	writeWait             = 10 * time.Second // one frame's write deadline
 	graceWindow           = 120 * time.Second
+	goneWait              = 10 * time.Second // for a socket to end after its bridge
 	initializeTimeout     = 60 * time.Second // then the bridge is asked to restart the agent
 	idleSessionWait       = 5 * time.Minute
 	callTimeout           = 60 * time.Second       // our requests other than session/prompt

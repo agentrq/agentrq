@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -47,6 +48,7 @@ type recordedState struct {
 	// endedWaitingWS is the workspace of an ending session with a question.
 	endedWaitingWS string
 	endedQuietWS   string
+	endedGateway   string // the agent of a gateway in workspace 7
 	decided        entity.ReconcileSessionsResponse
 	err            error
 	// limits answers MachineSessionLimit; nil is a machine that cannot be
@@ -113,6 +115,9 @@ func (r *recordedState) UpdateSessionState(_ context.Context, req entity.UpdateS
 	}
 	if r.endedQuietWS != "" && req.NoAnswerEnded != nil {
 		req.NoAnswerEnded(r.endedQuietWS)
+	}
+	if r.endedGateway != "" {
+		req.GatewayEnded(7, r.endedGateway)
 	}
 	return r.err
 }
@@ -272,6 +277,21 @@ func controlFrame(t *testing.T, st wire.SessionState) wire.Frame {
 		t.Fatal(err)
 	}
 	return f
+}
+
+// The native ACP hub hears of the gateway that ended, for its account.
+func TestAnEndedGatewayIsToldToItsHub(t *testing.T) {
+	rec := &recordedState{endedGateway: "codex-acp"}
+	var told []string
+	handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), gatewayRecorder{rec, func(userID string, workspaceID int64, agent string) {
+		told = append(told, fmt.Sprint(userID, " ", workspaceID, " ", agent))
+	}}, nil, nil, nil)
+	if err := handle(t.Context(), &machine.Session{Identity: machine.Identity{UserID: 3}}, controlFrame(t, wire.SessionState{SessionID: 9, State: machine.SessionExited})); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{monoflake.ID(3).String() + " 7 codex-acp"}; !slices.Equal(told, want) {
+		t.Errorf("told %q, want %q", told, want)
+	}
 }
 
 func TestSessionStateIsRecorded(t *testing.T) {

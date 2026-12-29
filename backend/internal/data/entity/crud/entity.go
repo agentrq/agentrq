@@ -3637,6 +3637,9 @@ type (
 		// NoAnswerEnded is the same for a session that ended quiet: no
 		// heartbeat names it again to say it answers.
 		NoAnswerEnded func(workspaceID string)
+		// GatewayEnded is the same for an ACP gateway's session, with the
+		// agent it was started as.
+		GatewayEnded func(workspaceID int64, agent string)
 	}
 
 	// TerminalTicketResponse is the credential a page presents when it opens

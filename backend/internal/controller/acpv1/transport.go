@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -182,6 +183,9 @@ const (
 	errGraceExpired err = "the bridge did not come back within the grace window"
 	errBridgeBye    err = "the bridge shut down"
 	errReplaced     err = "the bridge started over on a new connection"
+	// errGatewayGone is errBridgeBye said by the bridge's machine: a killed
+	// one says no goodbye.
+	errGatewayGone err = "the machine says the bridge has ended"
 	// errServerShutdown ends every connection when this server goes away:
 	// the bridge reconnects to the next one, so nothing it held is over.
 	errServerShutdown err = "the server is shutting down"
@@ -246,9 +250,10 @@ type connection struct {
 	received  int64
 	unacked   int
 	grace     *time.Timer
-	graceGen  int  // which detach the running grace timer belongs to
-	resumes   int  // how often a socket was put under it
-	attached  bool // the state onState last learned, or is about to
+	graceGen  int         // which detach the running grace timer belongs to
+	gone      *goneBridge // set while the bridge may be one that has ended
+	resumes   int         // how often a socket was put under it
+	attached  bool        // the state onState last learned, or is about to
 	ended     bool
 	err       error
 	closeCode int // written by the writer once it has sent what was queued
@@ -474,6 +479,7 @@ func (c *connection) attach(ws *websocket.Conn, peerReceived int64, resumed bool
 		c.grace.Stop()
 		c.grace = nil
 	}
+	c.gone = nil // it is there after all
 	c.ws = ws
 	c.out = make(chan outgoing, outboundQueueCap+len(replay)+1)
 	received := c.received
@@ -687,8 +693,42 @@ func (c *connection) detach(ws *websocket.Conn, err error) {
 	c.detachLocked(err)
 }
 
+// goneBridge is a bridge whose machine says it has ended: one connection's,
+// the first of those it may be that has lost its socket.
+type goneBridge struct {
+	until time.Time
+	taken atomic.Bool
+}
+
+func (g *goneBridge) take() bool {
+	return g != nil && time.Now().Before(g.until) && g.taken.CompareAndSwap(false, true)
+}
+
+// bridgeGone ends the connection if its socket is lost, or else as it is: its
+// machine's word may come first.
+func (c *connection) bridgeGone(g *goneBridge) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.grace == nil {
+		c.gone = g
+	} else if g.take() {
+		c.endLocked(errGatewayGone)
+	}
+}
+
+func (c *connection) detached() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.grace != nil
+}
+
 // detachLocked needs a socket attached, as every caller has checked.
 func (c *connection) detachLocked(err error) {
+	if c.gone.take() {
+		c.releaseLocked()
+		c.endLocked(errGatewayGone)
+		return
+	}
 	zlog.Info().Str("connection", c.id).Err(err).Msg("acp v1: bridge socket lost; holding the connection for its grace window")
 	c.releaseLocked()
 	if c.sent.broken {

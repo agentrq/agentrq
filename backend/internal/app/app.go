@@ -1232,6 +1232,7 @@ func New(cfg Config) (*App, error) {
 	// person watching the machines page may have none open.
 	toAccount := func(userID string, evt eventbus.Event) { bus.Publish(0, userID, evt) }
 	machineRegistry.OnHeld = announceHeld(toAccount)
+	acpV1Hub := acpv1.NewHub()
 	// The daemon's socket. On the stdlib mux beside the SSE routes, and for the
 	// same structural reason: Fiber is mounted here through an adaptor that
 	// synthesises a fasthttp context, and a WebSocket upgrade needs to hijack
@@ -1242,7 +1243,7 @@ func New(cfg Config) (*App, error) {
 		// agentrqd sends the account id it was enrolled with, root's former
 		// one included.
 		DecodeID: func(s string) int64 { return accountIDs.Current(monoflake.IDFromBase62(s).Int64()) },
-		OnFrame:  daemonFrames(machineRelay, crudCtrl, toAccount, newRestarter(cfg, crudCtrl, launcher, closed.Closed), terminalTexts),
+		OnFrame:  daemonFrames(machineRelay, gatewayRecorder{crudCtrl, acpV1Hub.GatewayEnded}, toAccount, newRestarter(cfg, crudCtrl, launcher, closed.Closed), terminalTexts),
 		Gone:     func(machineID int64) { terminalTexts.Disconnected(machineID) },
 	}))
 
@@ -1279,7 +1280,6 @@ func New(cfg Config) (*App, error) {
 	})
 
 	// Native ACP v1, for acp-gateway in native mode.
-	acpV1Hub := acpv1.NewHub()
 	mountACP(mux, acpDeps{
 		hub:          acpV1Hub,
 		auth:         acpTokenAuth{tokens: tokenSvc, workspaces: crudCtrl},
