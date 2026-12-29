@@ -1257,6 +1257,9 @@ func (h *handler) respondToElicitation() fiber.Handler {
 			if held {
 				return c.SendStatus(http.StatusOK)
 			}
+			if errors.Is(notHeld, mcpctrl.ErrQuestionLeft) {
+				return c.Status(http.StatusGone).JSON(fiber.Map{"error": notHeld.Error(), "closed": true})
+			}
 			if notHeld != nil && !errors.Is(notHeld, mcpctrl.ErrNotHeld) && !errors.Is(notHeld, mcpctrl.ErrAnsweredBefore) {
 				return notChecked(c, notHeld, "") // it waits on: whoever takes its turn over may ask for the answer
 			}
@@ -1277,7 +1280,7 @@ func (h *handler) respondToElicitation() fiber.Handler {
 					Type:    "task.updated",
 					Payload: mapper.FromEntityTaskToView(rs.Task),
 				})
-				why := "The agent stopped waiting for this answer, so the question is closed now. The agent must ask again."
+				why := mcpctrl.ErrQuestionLeft.Error()
 				if rs.TaskClosed != "" {
 					why = "This question was cancelled because its task was " + rs.TaskClosed + ", so your answer was not used."
 				}

@@ -1234,6 +1234,10 @@ const ErrAnswerOnCard entity.AnswerRefusal = "This task has more than one reques
 // deleted, which stopped it. It is shown to the person as it is.
 const ErrTaskGone entity.AnswerRefusal = "This request was stopped because its task was moved or deleted, so your answer was not used."
 
+// ErrQuestionLeft refuses an answer to a question whose agent waits on it no
+// longer, and which is closed by that answer.
+const ErrQuestionLeft entity.AnswerRefusal = "The agent stopped waiting for this answer, so the question is closed now. The agent must ask again."
+
 // ErrNotHeld refuses an answer to a waiting request that this server does not
 // hold, outside cluster mode: another server may, so its card is left as it
 // is. It is shown to the person as it is.

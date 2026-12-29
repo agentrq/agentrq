@@ -696,7 +696,8 @@ func (ps *WorkspaceServer) movingCall(ctx context.Context, v entity.PermissionVe
 
 // HoldElicitationAnswer keeps the answer to a question nobody here waits on, on
 // its card, for whoever takes over the turn that asked it. False when the
-// turn is not on its way, or the card no longer waits. Outside cluster mode no
+// turn is not on its way, or the card no longer waits, and ErrQuestionLeft when
+// this closed it, as nobody waits on it anywhere. Outside cluster mode no
 // answer is kept, as the agent may wait on another server, which would not read
 // it: a question that still waits is ErrNotHeld. Any other error is a database
 // that did not say or keep it, and the question waits on.
@@ -754,7 +755,10 @@ func (ps *WorkspaceServer) closeLeftQuestion(ctx context.Context, taskID int64, 
 	if err != nil || !ok || c.Native || ps.awaitsAnswer(requestID) {
 		return err
 	}
-	if err := ps.patchMessage(ctx, taskID, msgID, map[string]any{"status": "cancel"}); !written(err) {
+	switch err := ps.patchMessage(ctx, taskID, msgID, map[string]any{"status": "cancel"}); {
+	case err == nil:
+		return ErrQuestionLeft
+	case !written(err):
 		return err
 	}
 	return nil

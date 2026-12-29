@@ -449,6 +449,7 @@ type elicitationResponse struct {
 	at      time.Time // when it was given
 	checked bool      // its task was found open as it was given
 	by      int64     // the signed-in person who gave it, 0 for none
+	letGo   bool      // no answer: the server that asked was let go
 }
 
 // cancelledWith is the answer to a question whose task was closed: how is
@@ -2400,12 +2401,25 @@ func (ps *WorkspaceServer) askOnCard(ctx context.Context, taskID int64, message 
 	}
 
 	// A native agent's turn hears by its own connection that it moves.
-	var letGo <-chan struct{}
-	if link == "" {
-		letGo = ps.streamsEnded
+	if link == "" && ps.streamsEnded != nil {
+		over := make(chan struct{})
+		defer close(over)
+		recovery.Go("mcp: ending a question", func() {
+			select {
+			case <-ps.streamsEnded: // through ch, so that an answer given before is still used
+				ps.deliverAnswer(requestID, ch, elicitationResponse{letGo: true})
+			case <-over:
+			}
+		})
 	}
 	select {
 	case resp := <-ch:
+		if resp.letGo {
+			// Answers go to another server by now. The agent hears first: with
+			// the database away the card has to wait.
+			ps.closeLeft(taskID, msgID)
+			return elicitationResponse{}, errAskStopping
+		}
 		// One given before the question was placed was checked by nobody.
 		if !resp.checked && resp.Action != "cancel" {
 			switch closing, status := ps.takenBy(context.WithoutCancel(ctx), taskID); {
@@ -2476,10 +2490,6 @@ func (ps *WorkspaceServer) askOnCard(ctx context.Context, taskID int64, message 
 	case <-ps.stopping:
 		ps.dropQuestion(ctx, taskID, msgID)
 		return elicitationResponse{}, errAskStopping
-	case <-letGo:
-		// Another server has the account by now, and answers go there.
-		ps.closeQuestion(taskID, msgID, "cancel")
-		return elicitationResponse{}, errAskStopping
 	}
 }
 
@@ -2500,15 +2510,28 @@ func turnMoving(ctx context.Context) bool {
 // closeQuestion marks an elicitation nobody is waiting on any more with
 // status: "cancel", or "accept" when the agent completed it by itself.
 func (ps *WorkspaceServer) closeQuestion(taskID, msgID int64, status string) {
+	if msgID != 0 && ps.updateMessageMetadata != nil {
+		_ = ps.patchMessage(context.Background(), taskID, msgID, map[string]any{"status": status})
+	}
+}
+
+// closeLeft closes the card of a question this server no longer waits on, in
+// the background and until it is done: left pending it asks the person for good.
+func (ps *WorkspaceServer) closeLeft(taskID, msgID int64) {
 	if msgID == 0 || ps.updateMessageMetadata == nil {
 		return
 	}
 	closed := func() bool {
-		return written(ps.patchMessage(context.Background(), taskID, msgID, map[string]any{"status": status}))
+		ctx, cancel := context.WithTimeout(context.Background(), lostWriteWait)
+		defer cancel()
+		done, _ := ps.closeWaiting(ctx, taskID, msgID, map[string]any{"status": "cancel"})
+		return done
 	}
-	if !closed() { // left pending, it would ask the person for good
-		ps.tryAgain("mcp: closing a question", closed)
-	}
+	recovery.Go("mcp: closing a question", func() {
+		if !closed() {
+			ps.tryAgain("mcp: closing a question", closed)
+		}
+	})
 }
 
 // RespondToElicitation delivers the human's answer to a still-waiting elicit

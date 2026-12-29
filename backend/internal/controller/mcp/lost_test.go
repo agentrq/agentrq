@@ -206,13 +206,22 @@ func TestAServerLetGoTellsItsAgents(t *testing.T) {
 
 // A question ends with the server that asked it: answers go to another one now.
 // Its agent hears once this instance is back, to ask again, and its card closes
-// though the database is slower than that.
+// though the database is slower than that, refusing or not answering at all.
 func TestAServerLetGoEndsItsQuestions(t *testing.T) {
 	defer func(d time.Duration) { sayAgain = d }(sayAgain)
 	sayAgain = 10 * time.Millisecond
-	for _, moved := range []bool{false, true} {
+	for _, tc := range []struct{ moved, hangs bool }{{}, {moved: true}, {moved: true, hangs: true}} {
+		moved := tc.moved
 		c := lostBench(t)
 		away := databaseOf(c)
+		if read := c.ps.getTask; tc.hangs {
+			c.ps.getTask = func(ctx context.Context, id int64) (entity.Task, error) {
+				for away.Load() && ctx.Err() == nil {
+					time.Sleep(time.Millisecond)
+				}
+				return read(ctx, id)
+			}
+		}
 		var fenced atomic.Bool
 		c.ps.dbAway = fenced.Load
 		done, up := make(chan error, 1), make(chan struct{})
@@ -239,14 +248,35 @@ func TestAServerLetGoEndsItsQuestions(t *testing.T) {
 		select {
 		case err := <-done:
 			if !errors.Is(err, errAskStopping) {
-				t.Errorf("moved %v: ended with %v, want word to ask again", moved, err)
+				t.Errorf("%+v: ended with %v, want word to ask again", tc, err)
 			}
 		case <-time.After(5 * time.Second):
-			t.Fatalf("moved %v: the agent still waits", moved)
+			t.Fatalf("%+v: the agent still waits", tc)
 		}
 		c.want(t, 42, "pending")
 		away.Store(false)
 		c.waitStatuses(t, 42, "cancel")
+	}
+}
+
+// An answer given as the server is let go is still the agent's.
+func TestAnAnswerBeforeTheServerIsLetGo(t *testing.T) {
+	c := newClosing(t)
+	c.ps.done, c.ps.streamsEnded = make(chan struct{}), make(chan struct{})
+	answer := c.question(t, 42)
+	if err := c.ps.RespondToElicitation(context.Background(), c.waited(t, 701), "accept", nil); err != nil {
+		t.Fatal(err)
+	}
+	c.ps.Close()
+	got(t, answer, "accept")
+}
+
+// A card closed late does not take back what became of it meanwhile.
+func TestACardClosedLateKeepsAnAnswer(t *testing.T) {
+	m := newMoving(t)
+	m.says(6, 1, "agent", `{"type":"elicitation_request","requestId":"q1","status":"accept"}`)
+	if done, _ := m.ps.closeWaiting(context.Background(), 42, 6, map[string]any{"status": "cancel"}); !done || m.card(t, 6)["status"] != "accept" {
+		t.Errorf("done %v, the card %v", done, m.card(t, 6)["status"])
 	}
 }
 

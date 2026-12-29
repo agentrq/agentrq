@@ -258,6 +258,7 @@ func TestATaskMovedAsItsQuestionIsPosted(t *testing.T) {
 
 func TestADeletedWorkspaceAnswersWhatWaits(t *testing.T) {
 	c := newClosing(t)
+	c.ps.done, c.ps.streamsEnded = make(chan struct{}), make(chan struct{})
 	m := serversOf(c.ps)
 	one := attachLink(c.ps, "one")
 	c.ask("one", bash("r", "ls"))

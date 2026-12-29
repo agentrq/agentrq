@@ -206,13 +206,14 @@ func TestAnAnswerClosesAQuestionNobodyWaitsOn(t *testing.T) {
 	for name, tc := range map[string]struct {
 		card, want string
 		set        func(*moving)
-		fails      bool
+		err        error
 	}{
-		"left":         {card: left, want: "cancel"},
+		"left":         {card: left, want: "cancel", err: ErrQuestionLeft},
+		"gone":         {card: left, want: "pending", set: func(m *moving) { m.writeErr = entity.ErrNotFound }},
 		"native":       {card: whichOne, want: "pending"},
 		"waited on":    {card: left, want: "pending", set: func(m *moving) { m.ps.awaitAnswer("q1") }},
-		"not written":  {card: left, want: "pending", set: func(m *moving) { m.writeErr = errNoDatabase }, fails: true},
-		"not readable": {card: left, want: "pending", set: func(m *moving) { m.readErr = errNoDatabase }, fails: true},
+		"not written":  {card: left, want: "pending", set: func(m *moving) { m.writeErr = errNoDatabase }, err: errNoDatabase},
+		"not readable": {card: left, want: "pending", set: func(m *moving) { m.readErr = errNoDatabase }, err: errNoDatabase},
 	} {
 		m := newMoving(t)
 		m.store.running = nil
@@ -221,7 +222,7 @@ func TestAnAnswerClosesAQuestionNobodyWaitsOn(t *testing.T) {
 			tc.set(m)
 		}
 		held, err := m.ps.HoldElicitationAnswer(ctx, 42, "q1", "accept", nil)
-		if held || errors.Is(err, errNoDatabase) != tc.fails || m.card(t, 6)["status"] != tc.want {
+		if held || !errors.Is(err, tc.err) || m.card(t, 6)["status"] != tc.want {
 			t.Errorf("%s: held %v, %v, the card %v; want it %s", name, held, err, m.card(t, 6)["status"], tc.want)
 		}
 	}
