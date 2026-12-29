@@ -17,6 +17,7 @@ import (
 
 	slackctrl "github.com/agentrq/agentrq/backend/internal/controller/slack"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/handler/requestbody"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
@@ -92,9 +93,8 @@ func eventsHandler(svc slacksvc.Service, ctrl slackctrl.Controller, events Event
 			return
 		}
 
-		body, err := io.ReadAll(r.Body)
-		if err != nil {
-			http.Error(w, "failed to read body", http.StatusBadRequest)
+		body, ok := requestbody.Read(w, r)
+		if !ok {
 			return
 		}
 
@@ -161,9 +161,8 @@ func interactionsHandler(svc slacksvc.Service, ctrl slackctrl.Controller, handli
 			return
 		}
 
-		body, err := io.ReadAll(r.Body)
-		if err != nil {
-			http.Error(w, "failed to read body", http.StatusBadRequest)
+		body, ok := requestbody.Read(w, r)
+		if !ok {
 			return
 		}
 
@@ -281,9 +280,8 @@ func commandHandler(svc slacksvc.Service, ctrl slackctrl.Controller) http.Handle
 			return
 		}
 
-		body, err := io.ReadAll(r.Body)
-		if err != nil {
-			http.Error(w, "failed to read body", http.StatusBadRequest)
+		body, ok := requestbody.Read(w, r)
+		if !ok {
 			return
 		}
 

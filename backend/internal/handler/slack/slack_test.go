@@ -586,3 +586,24 @@ func TestADocumentedPressNamesThePressersWorkspace(t *testing.T) {
 		t.Errorf("press = %+v", got)
 	}
 }
+
+func TestOversizedWebhookStopsBeforeVerification(t *testing.T) {
+	for _, cluster := range []bool{false, true} {
+		svc := &stubSlackService{verifyErr: errors.New("unsigned")}
+		p := Params{Mux: http.NewServeMux(), SlackSvc: svc}
+		if cluster {
+			p.Wrap = Owner(OwnerParams{SlackSvc: svc})
+		}
+		New(p)
+		for _, path := range []string{PathEvents, PathCommands, PathInteractions} {
+			r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(strings.Repeat("x", (4<<20)+1)))
+			r.ContentLength = -1
+			r.TransferEncoding = []string{"chunked"}
+			w := httptest.NewRecorder()
+			p.Mux.ServeHTTP(w, r)
+			if w.Code != http.StatusRequestEntityTooLarge || len(svc.verified) != 0 {
+				t.Errorf("%s cluster=%t: got %d and %d signature checks, want 413 and none", path, cluster, w.Code, len(svc.verified))
+			}
+		}
+	}
+}

@@ -199,3 +199,46 @@ func TestAWorkspacesOwnURLIsGone(t *testing.T) {
 		t.Errorf("a gone URL checked access to %v", crud.seen)
 	}
 }
+
+func TestOversizedNotificationStopsBeforeDispatch(t *testing.T) {
+	mux, lookups := streamRouter(t, streamTokens, &accessCrud{allowed: true})
+	for _, member := range []auth.Member{"", "member"} {
+		token, err := streamTokens.CreateMCPToken(streamUser, member, streamWorkspaceID, "access")
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := streamRequest(http.MethodPost, "http://localhost/mcp/workspace", askBody+strings.Repeat(" ", (4<<20)+1-len(askBody)))
+		r.Header.Set("Authorization", "Bearer "+token)
+		r.ContentLength = -1
+		r.TransferEncoding = []string{"chunked"}
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		if w.Code != http.StatusRequestEntityTooLarge || lookups.Load() != 0 {
+			t.Errorf("member %q: got %d and %d lookups, want 413 and none", member, w.Code, lookups.Load())
+		}
+	}
+}
+
+type pingMembers struct {
+	auth.Members
+	deadline bool
+}
+
+func (m *pingMembers) Check(ctx context.Context, member, account string) error {
+	_, m.deadline = ctx.Deadline()
+	return auth.ErrUnavailable
+}
+
+func TestMemberPingStillBoundsTheMembershipCheck(t *testing.T) {
+	members := &pingMembers{}
+	tokens := auth.NewTokenService(auth.TokenConfig{APISecret: "ping-test", MCPSecret: "ping-test", Members: members})
+	token, err := tokens.CreateMCPToken(streamUser, "member", streamWorkspaceID, "access")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux, _ := streamRouter(t, tokens, &accessCrud{})
+	w := serveStatic(mux, "http://localhost/mcp/workspace", token, `{"jsonrpc":"2.0","id":1,"result":{}}`)
+	if !members.deadline || w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("membership deadline=%t, status %d", members.deadline, w.Code)
+	}
+}

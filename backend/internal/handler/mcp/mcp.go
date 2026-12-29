@@ -7,12 +7,10 @@
 package mcp
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"slices"
@@ -27,6 +25,7 @@ import (
 
 	mcpctrl "github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	"github.com/agentrq/agentrq/backend/internal/handler/oauthconsent"
+	"github.com/agentrq/agentrq/backend/internal/handler/requestbody"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/authz"
@@ -270,8 +269,12 @@ func (h *handler) oauthRegisterHandler() http.Handler {
 			return
 		}
 
+		body, ok := requestbody.Read(w, r)
+		if !ok {
+			return
+		}
 		var payload map[string]interface{}
-		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+		if err := json.Unmarshal(body, &payload); err != nil {
 			registrationError(w, "invalid_client_metadata", "request body must be a JSON object")
 			return
 		}
@@ -342,10 +345,10 @@ func refuseOtherRegion(w http.ResponseWriter, err error) bool {
 // serveWorkspace hands a request whose token was checked to the workspace
 // server, once its user is found to still reach the workspace: GET (the push
 // stream), POST (messages) and DELETE, through its Streamable HTTP handler.
-func (h *handler) serveWorkspace(w http.ResponseWriter, r *http.Request, workspaceID int64, claims *auth.Claims) {
+func (h *handler) serveWorkspace(w http.ResponseWriter, r *http.Request, workspaceID int64, claims *auth.Claims, body []byte) {
 	userID := claims.Subject
 	check := r.Context()
-	if isPingAnswer(peekBody(r)) {
+	if isPingAnswer(body) {
 		// The server waits only so long for it: a database that hangs must not
 		// cost the agent its stream.
 		var cancel context.CancelFunc
@@ -354,7 +357,7 @@ func (h *handler) serveWorkspace(w http.ResponseWriter, r *http.Request, workspa
 	}
 	ok, err := h.crud.CheckWorkspaceAccess(check, workspaceID, userID)
 	if err != nil {
-		if !h.serveUnchecked(w, r, workspaceID, claims) {
+		if !h.serveUnchecked(w, r, workspaceID, claims, body) {
 			// Nobody was refused: a client that is stops trying.
 			status, msg := mapper.FromErrorToStatus(err)
 			sendJSONRPCError(w, msg, jsonrpc.CodeInternalError, status)
@@ -377,8 +380,6 @@ func (h *handler) serveWorkspace(w http.ResponseWriter, r *http.Request, workspa
 	defer stop()
 
 	if r.Method == http.MethodPost {
-		body, _ := io.ReadAll(r.Body)
-		r.Body = io.NopCloser(bytes.NewReader(body))
 		// The channel notifications the mcp package does not know about: it
 		// rejects them as unsupported methods before any middleware sees them.
 		if method, ok := customNotificationMethod(body); ok {
@@ -405,27 +406,16 @@ func agentContext(r *http.Request, claims *auth.Claims) context.Context {
 // take, less than a client has to answer one. A test may shorten it.
 var pingCheckTimeout = 2 * time.Second
 
-// peekBody reads a POST's body and puts it back.
-func peekBody(r *http.Request) []byte {
-	if r.Method != http.MethodPost {
-		return nil
-	}
-	body, _ := io.ReadAll(r.Body)
-	r.Body = io.NopCloser(bytes.NewReader(body))
-	return body
-}
-
 // serveUnchecked serves the two things a connected agent may send while the
 // access check cannot be made, and reports whether this was one. A permission
 // request is refused, as an agent sends it once and would wait for ever. An answer to the server's ping goes through: refused, the
 // server closes the agent's stream, and it does not come back to hear the answer.
-func (h *handler) serveUnchecked(w http.ResponseWriter, r *http.Request, workspaceID int64, claims *auth.Claims) bool {
+func (h *handler) serveUnchecked(w http.ResponseWriter, r *http.Request, workspaceID int64, claims *auth.Claims, body []byte) bool {
 	srv := h.mcpManager.Running(workspaceID)
 	sessionID := r.Header.Get("Mcp-Session-Id")
 	if srv == nil || r.Method != http.MethodPost || !srv.Connected(sessionID) {
 		return false
 	}
-	body := peekBody(r)
 	if isPingAnswer(body) {
 		srv.Handler().ServeHTTP(w, r.WithContext(agentContext(r, claims)))
 		return true

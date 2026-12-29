@@ -202,3 +202,15 @@ func TestSupervisorToken_ReportsAnAccessTokenThatCouldNotBeSigned(t *testing.T) 
 		t.Fatalf("answered %d %q, want 500 server_error", w.Code, w.Body.String())
 	}
 }
+
+func TestOversizedSupervisorRegistration(t *testing.T) {
+	h, _ := consentHandler()
+	r := httptest.NewRequest(http.MethodPost, "/mcp/oauth2/register", strings.NewReader(strings.Repeat(" ", 4<<20)+"{}"))
+	r.ContentLength = -1
+	r.TransferEncoding = []string{"chunked"}
+	w := httptest.NewRecorder()
+	h.oauthRegisterHandler().ServeHTTP(w, r)
+	if w.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("register answered %d, want 413", w.Code)
+	}
+}

@@ -5,11 +5,14 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io"
 	"net/http"
 
 	"github.com/agentrq/agentrq/backend/internal/handler/mcppage"
+	"github.com/agentrq/agentrq/backend/internal/handler/requestbody"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp/jsonrpc"
 	"github.com/mustafaturan/monoflake"
@@ -51,11 +54,19 @@ func (h *handler) staticHandler() http.Handler {
 		}
 		// A member's token is asked of an add-on, which may hang: an answer to
 		// the server's ping waits for it no longer than the server does.
+		var body []byte
 		check := r.Context()
-		if c, err := h.tokenSvc.AgentClaimsUnasked(token); err == nil && c.Member != "" && isPingAnswer(peekBody(r)) {
-			var cancel context.CancelFunc
-			check, cancel = context.WithTimeout(check, pingCheckTimeout)
-			defer cancel()
+		if c, err := h.tokenSvc.AgentClaimsUnasked(token); err == nil && c.Member != "" && r.Method == http.MethodPost {
+			var ok bool
+			body, ok = requestbody.Read(w, r)
+			if !ok {
+				return
+			}
+			if isPingAnswer(body) {
+				var cancel context.CancelFunc
+				check, cancel = context.WithTimeout(check, pingCheckTimeout)
+				defer cancel()
+			}
 		}
 		claims, err := h.tokenSvc.ValidateAgentToken(check, token)
 		if refuseOtherRegion(w, err) {
@@ -82,12 +93,22 @@ func (h *handler) staticHandler() http.Handler {
 			challengeUnauthorized(w, id, msgUnauthorized)
 			return
 		}
+		if r.Method == http.MethodPost {
+			if body == nil {
+				var ok bool
+				body, ok = requestbody.Read(w, r)
+				if !ok {
+					return
+				}
+			}
+			r.Body = io.NopCloser(bytes.NewReader(body))
+		}
 		workspaceID := monoflake.IDFromBase62(workspace).Int64()
 		if !unasked {
-			h.serveWorkspace(w, r, workspaceID, claims)
+			h.serveWorkspace(w, r, workspaceID, claims, body)
 			return
 		}
-		if !h.serveUnchecked(w, r, workspaceID, claims) {
+		if !h.serveUnchecked(w, r, workspaceID, claims, body) {
 			// Nobody was refused: a client that is stops trying.
 			sendJSONRPCError(w, auth.ErrUnavailable.Error(), jsonrpc.CodeInternalError, http.StatusServiceUnavailable)
 		}
