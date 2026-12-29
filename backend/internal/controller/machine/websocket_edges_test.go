@@ -134,7 +134,8 @@ func TestAConnectionThatCannotBeRecordedIsClosed(t *testing.T) {
 	}
 }
 
-// A failed heartbeat ends the socket before the next frame can be served.
+// Every pong is a heartbeat. One that cannot be recorded ends nothing; one that
+// finds the machine revoked ends the socket before another frame is read.
 func TestPongsAreHeartbeats(t *testing.T) {
 	r := NewRegistry("pod-a")
 	auth := watchedAuth(errors.New("release failed"))
@@ -163,11 +164,26 @@ func TestPongsAreHeartbeats(t *testing.T) {
 	auth.touchErr = errors.New("database down")
 	auth.mu.Unlock()
 	pong()
-	defer ws.Close()
-	_ = ws.WriteMessage(websocket.BinaryMessage, frameBytes(t, outFrame(t, 1, []byte("still here"))))
+	if err := ws.WriteMessage(websocket.BinaryMessage, frameBytes(t, outFrame(t, 1, []byte("still here")))); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case f := <-got:
+		if string(f.Payload) != "still here" {
+			t.Errorf("frame after a failed heartbeat = %q", f.Payload)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("a failed heartbeat ended the connection")
+	}
+
+	auth.mu.Lock()
+	auth.touchErr = ErrMachineDisabled
+	auth.mu.Unlock()
+	pong()
+	_ = ws.WriteMessage(websocket.BinaryMessage, frameBytes(t, outFrame(t, 1, []byte("too late"))))
 	auth.wait(t)
 	if len(got) != 0 || r.Count() != 0 {
-		t.Fatal("the socket served a frame or stayed registered after a failed heartbeat")
+		t.Fatal("a revoked machine was served a frame or stayed registered")
 	}
 }
 

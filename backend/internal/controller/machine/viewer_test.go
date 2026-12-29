@@ -262,7 +262,7 @@ func TestViewerHandlerRefusesNonsense(t *testing.T) {
 func awaitViewerDetach(t *testing.T, srv *httptest.Server) func() {
 	t.Helper()
 	done := make(chan struct{})
-	srv.Config.Handler.(*ViewerHandler).OnDetach = func(*http.Request, uint64, Attachment) { close(done) }
+	viewerHandlerOf(srv).OnDetach = func(*http.Request, uint64, Attachment) { close(done) }
 	return func() {
 		t.Helper()
 		select {

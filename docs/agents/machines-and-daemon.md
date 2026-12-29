@@ -114,7 +114,9 @@ pseudo-terminals, and streams them to the browser.
 - **Terminal text stays in one server's memory** (`controller/terminaltext`): it can hold a secret, so no database, log, event or push, and only for who may open that terminal. Its API path is never cached by the service worker, a server forgets a machine's question when the daemon's connection to it ends, and a sign-in's screen never leaves the daemon.
 - **"No answer" is only said, and only from a Claude Code session whose screen has stood still for 2 minutes** (any less, and a lost heartbeat hides progress) (`stream/quiet.go`, checked on recorded screens): a command still running or a thought still shown counts as alive. Never while it waits for a person, never an automatic interrupt, and never Esc into an open question, where it answers it. Only fresh reports count (not time asleep or cut off), only for a task of that very agent, whose page alone offers to stop it, and a page drops one no heartbeat repeats.
 - **Check the enabled row after registration and at each heartbeat.** Revocation
-  can race the upgrade, and a server can miss a cluster notice.
+  can race the upgrade, and a server can miss a cluster notice. Only
+  `machine.Revoked` ends a socket: ending one on any error disconnects every
+  machine whenever the database blinks.
 - **A machine coming online is pushed; one going offline is not.** The hello
   and every heartbeat's `machine.updated` carry `online: true`, which is what
   turns an offline page back into Start agent after `agentrqd serve`. Offline

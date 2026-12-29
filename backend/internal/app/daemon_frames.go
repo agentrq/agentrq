@@ -50,8 +50,11 @@ type notifier func(userID string, evt eventbus.Event)
 
 // daemonFrames routes a frame arriving from a daemon.
 //
-// A failed credential check ends the connection. Ignore malformed controls
-// and unknown ops so newer daemons can still use the rest of the protocol.
+// It returns an error only for a machine that may no longer be here. A
+// malformed control message or an op from a newer daemon is ignored: dropping
+// the socket over one would turn every addition to the protocol into a
+// breaking change for daemons already in the field, and would take the
+// machine's other sessions down with it.
 func daemonFrames(relay *machine.Relay, rec daemonRecorder, notify notifier, again *agentlaunch.Restarter, texts *terminaltext.Store) func(context.Context, *machine.Session, wire.Frame) error {
 	return func(ctx context.Context, s *machine.Session, f wire.Frame) error {
 		if f.Type != wire.TypeControl {
@@ -375,8 +378,12 @@ func checkMachine(ctx context.Context, rec daemonRecorder, s *machine.Session) (
 		// saving.
 		CanKeep: s.HasCapability(wire.CapabilityRenewToken) && !s.TokenSent(),
 	})
-	if err != nil {
+	if machine.Revoked(err) {
 		return false, err
+	}
+	if err != nil {
+		line.Warn().Err(err).Msg("[machine] could not check the machine's credential; asked again at the next heartbeat")
+		return !s.Held(), nil
 	}
 	if rs.Stale {
 		s.HoldStale()

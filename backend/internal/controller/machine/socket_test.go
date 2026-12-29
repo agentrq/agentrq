@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/internal/data/dataerr"
 	"github.com/agentrq/agentrq/daemon/wire"
 )
 
@@ -414,6 +415,37 @@ func TestAStaleSocketIsClosed(t *testing.T) {
 	auth.mu.Unlock()
 	if err := s.Heartbeat(t.Context()); !errors.Is(err, ErrUnknownToken) || !s.Held() || !c.closed || len(auth.touched) != 0 {
 		t.Errorf("%v, held %v, closed %v, touched %v", err, s.Held(), c.closed, auth.touched)
+	}
+}
+
+// A heartbeat ends the socket of a machine that was removed or disabled, and
+// leaves one whose row could not be read.
+func TestOnlyARevokedMachinesHeartbeatEndsItsSocket(t *testing.T) {
+	for name, tc := range map[string]struct {
+		held, touch error
+		closed      bool
+	}{
+		"disabled":              {held: ErrMachineDisabled, closed: true},
+		"removed":               {held: dataerr.ErrNotFound, closed: true},
+		"removed, then written": {touch: dataerr.ErrNotFound, closed: true},
+		"not read":              {held: errors.New("down")},
+		"not written":           {touch: errors.New("down")},
+	} {
+		auth, c := &fakeAuth{}, &fakeConn{}
+		s, err := NewSession(t.Context(), NewRegistry("pod-a"), auth, Identity{MachineID: 9}, c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		auth.mu.Lock()
+		auth.heldErr, auth.touchErr = tc.held, tc.touch
+		auth.mu.Unlock()
+		want := tc.held
+		if want == nil {
+			want = tc.touch
+		}
+		if err := s.Heartbeat(t.Context()); !errors.Is(err, want) || c.closed != tc.closed {
+			t.Errorf("%s: %v, closed %v", name, err, c.closed)
+		}
 	}
 }
 

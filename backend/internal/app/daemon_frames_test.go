@@ -1262,9 +1262,9 @@ func TestCheckMachine(t *testing.T) {
 	if machineAllowed(t, rec, s) || !s.Held() || reachable() {
 		t.Error("a held machine was taken at its word, or could be sent to")
 	}
-	// A failed check ends the connection.
+	// What cannot be checked stays as it was.
 	rec.credentialErr = errors.New("down")
-	if ok, err := checkMachine(t.Context(), rec, s); ok || !errors.Is(err, rec.credentialErr) {
+	if machineAllowed(t, rec, s) || !s.Held() {
 		t.Error("let in by an error")
 	}
 	rec.credentialErr, rec.credential.Held = nil, false
@@ -1597,22 +1597,34 @@ func TestAMachineNotHeldIsSaidToBeAccepted(t *testing.T) {
 	}
 }
 
-func TestMachineCredentialFailureEndsTheSocket(t *testing.T) {
+func TestARevokedMachinesSocketEnds(t *testing.T) {
 	for _, op := range []wire.Op{wire.OpHello, wire.OpHeartbeat, wire.OpTokenNotKept} {
-		rec := &recordedState{credentialErr: errors.New("machine unavailable")}
-		s := &machine.Session{Identity: machine.Identity{MachineID: 11}}
-		if op == wire.OpTokenNotKept {
-			s.MarkTokenSent("fresh")
-		}
-		handle := daemonFrames(nil, rec, nil, nil, nil)
-		if err := handle(t.Context(), s, mustControl(t, op, struct{}{})); !errors.Is(err, rec.credentialErr) || len(rec.metrics) != 0 {
-			t.Errorf("%s: error %v, metrics %d", op, err, len(rec.metrics))
+		for _, why := range []error{machine.ErrMachineDisabled, machine.ErrUnknownToken, entity.ErrNotFound} {
+			rec := &recordedState{credentialErr: why}
+			s := &machine.Session{Identity: machine.Identity{MachineID: 11}}
+			if op == wire.OpTokenNotKept {
+				s.MarkTokenSent("fresh")
+			}
+			handle := daemonFrames(nil, rec, nil, nil, nil)
+			if err := handle(t.Context(), s, mustControl(t, op, struct{}{})); !errors.Is(err, why) || len(rec.metrics) != 0 {
+				t.Errorf("%s: error %v, metrics %d", op, err, len(rec.metrics))
+			}
 		}
 	}
 }
 
+// A database away for a moment disconnects nobody.
+func TestACheckThatCannotBeMadeEndsNoSocket(t *testing.T) {
+	rec := &recordedState{credentialErr: errors.New("database is down")}
+	s := &machine.Session{Identity: machine.Identity{MachineID: 11}}
+	handle := daemonFrames(nil, rec, nil, nil, nil)
+	if err := handle(t.Context(), s, heartbeatFrame(t, wire.Heartbeat{})); err != nil || len(rec.metrics) != 1 {
+		t.Errorf("error %v, metrics %d", err, len(rec.metrics))
+	}
+}
+
 func TestHeartbeatStopsWhenCheckingAfterTokenReturnFails(t *testing.T) {
-	rec := &recordedState{credentialErr: errors.New("machine unavailable")}
+	rec := &recordedState{credentialErr: machine.ErrMachineDisabled}
 	s := &machine.Session{Identity: machine.Identity{MachineID: 11}}
 	s.MarkTokenSent("fresh")
 	s.MarkTokenNotKept()

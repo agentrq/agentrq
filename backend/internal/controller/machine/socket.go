@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/internal/data/dataerr"
 	"github.com/agentrq/agentrq/daemon/wire"
 )
 
@@ -292,6 +293,14 @@ func NewSession(ctx context.Context, r *Registry, auth Authenticator, id Identit
 	return s, nil
 }
 
+// Revoked is whether err says that a connection's machine may no longer be
+// here: removed, disabled or on an old token. Any other error is a question
+// that could not be asked, which ends no connection: a database away for a
+// moment would otherwise disconnect every machine.
+func Revoked(err error) bool {
+	return errors.Is(err, ErrUnknownToken) || errors.Is(err, ErrMachineDisabled) || errors.Is(err, dataerr.ErrNotFound)
+}
+
 // Heartbeat records that the daemon is still there, and asks again whether it
 // is one to send to: a client says nothing but its pongs if it likes.
 func (s *Session) Heartbeat(ctx context.Context) error {
@@ -301,13 +310,19 @@ func (s *Session) Heartbeat(ctx context.Context) error {
 		// Its token was renewed on another connection: this one ends, and is
 		// not recorded as there.
 		s.HoldStale()
+	}
+	if Revoked(heldErr) {
 		return errors.Join(heldErr, s.conn.Close())
 	}
-	if heldErr != nil {
-		return heldErr
+	if heldErr == nil {
+		s.SetHeld(held, holds)
 	}
-	s.SetHeld(held, holds)
-	return s.touch(ctx, s.Held())
+	// Its row may have gone or been disabled since the question.
+	touchErr := s.touch(ctx, s.Held())
+	if Revoked(touchErr) {
+		touchErr = errors.Join(touchErr, s.conn.Close())
+	}
+	return errors.Join(heldErr, touchErr)
 }
 
 // touch records that this connection was heard from. Not one displaced here:

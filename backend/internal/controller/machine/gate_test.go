@@ -13,6 +13,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/internal/data/dataerr"
 	"github.com/agentrq/agentrq/daemon/wire"
 )
 
@@ -82,6 +83,22 @@ func TestNothingNewIsSentToAHeldMachine(t *testing.T) {
 	heldIs(false, down)
 	if err := conn.Send(frame); !errors.Is(err, down) || raw.count() != 4 {
 		t.Errorf("while not knowing: %v, %d", err, raw.count())
+	}
+}
+
+// A send may be the first to learn of a revocation whose notice was lost:
+// nothing more is taken from that machine either.
+func TestASendToARevokedMachineEndsItsSocket(t *testing.T) {
+	for _, why := range []error{ErrMachineDisabled, dataerr.ErrNotFound} {
+		raw, auth := &fakeConn{}, &fakeAuth{}
+		s, err := NewSession(t.Context(), NewRegistry("a"), auth, Identity{MachineID: 7, UserID: 5}, raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		auth.heldErr, s.checked = why, time.Time{}
+		if err := s.Send(wire.Frame{Type: wire.TypeInput, SessionID: 1}); !errors.Is(err, ErrNotConnected) || !raw.closed || raw.count() != 0 {
+			t.Errorf("%v: %v, closed %v, sent %d", why, err, raw.closed, raw.count())
+		}
 	}
 }
 

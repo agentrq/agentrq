@@ -83,6 +83,12 @@ func (s *Session) maySend() error {
 		s.checked, s.checkErr = time.Time{}, nil
 		return ErrNotConnected
 	}
+	if Revoked(err) {
+		// Nothing more is taken from it either: the notice may be lost.
+		_ = s.conn.Close()
+		s.checked, s.checkErr = time.Time{}, nil
+		return ErrNotConnected
+	}
 	if err != nil {
 		// From now, or a read that timed out is made again by each in turn.
 		s.checked, s.checkErr = time.Now(), fmt.Errorf("%w: %w", errNotChecked, err)

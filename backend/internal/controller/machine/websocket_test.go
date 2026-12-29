@@ -52,15 +52,28 @@ func dial(t *testing.T, srv *httptest.Server, headers http.Header) (*websocket.C
 func newServer(t *testing.T, h http.Handler) *httptest.Server {
 	t.Helper()
 	// Server.Close does not wait for upgraded connections to finish logging.
-	var handlers sync.WaitGroup
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		handlers.Add(1)
-		defer handlers.Done()
-		h.ServeHTTP(w, r)
-	}))
-	t.Cleanup(handlers.Wait)
+	tracked := &trackedHandler{Handler: h}
+	srv := httptest.NewServer(tracked)
+	t.Cleanup(tracked.running.Wait)
 	t.Cleanup(srv.Close)
 	return srv
+}
+
+// trackedHandler counts the requests its handler is still serving.
+type trackedHandler struct {
+	http.Handler
+	running sync.WaitGroup
+}
+
+func (h *trackedHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	h.running.Add(1)
+	defer h.running.Done()
+	h.Handler.ServeHTTP(w, r)
+}
+
+// viewerHandlerOf is the handler a viewerServer serves.
+func viewerHandlerOf(srv *httptest.Server) *ViewerHandler {
+	return srv.Config.Handler.(*trackedHandler).Handler.(*ViewerHandler)
 }
 
 func testHandler(auth Authenticator, r *Registry, onFrame func(context.Context, *Session, wire.Frame) error) *Handler {
