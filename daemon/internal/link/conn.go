@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -59,6 +60,13 @@ type Conn struct {
 	keepScreen func(id uint64, text string)
 	// live is the link's connection now, nil between connections.
 	live func() *Conn
+	// waiting is whether the server has yet to take the machine; nil for not.
+	waiting func() bool
+	// unheard holds the reports no server is known to have read; nil for none.
+	unheard *unheard
+	// pinged is when the ping still to be answered was sent, in nanoseconds;
+	// 0 for none.
+	pinged atomic.Int64
 	// ending holds a lock for each session that ended, which keeps its last
 	// screen ahead of every report of its end.
 	ending sync.Map
@@ -106,29 +114,64 @@ func (c *Conn) Send(f wire.Frame) error {
 }
 
 // ReportSessionState sends a state change, satisfying supervisor.Reporter.
+//
+// A state no connection takes now is kept for the next, and is no error.
 func (c *Conn) ReportSessionState(st wire.SessionState) error {
-	// A launch reports its session's end on the connection it began on, which
-	// a reconnect has since replaced.
-	if c.live != nil && c.closed() {
-		if now := c.live(); now != nil {
-			c = now
-		}
-	}
+	screen := ""
 	if supervisor.State(st.State).Terminal() {
 		// A kill and the exit both report one end. The second waits, or its
 		// report could pass the screen the first is sending.
-		held, _ := c.ending.LoadOrStore(st.SessionID, new(sync.Mutex))
+		held, _ := c.now().ending.LoadOrStore(st.SessionID, new(sync.Mutex))
 		held.(*sync.Mutex).Lock()
 		defer held.(*sync.Mutex).Unlock()
 		// The screen goes first: the backend forgets a session on hearing it ended.
 		if c.lastScreen != nil {
-			if text := c.lastScreen(st.SessionID); text != "" {
-				if err := c.sendScreen(st.SessionID, text); err != nil && c.keepScreen != nil {
-					c.keepScreen(st.SessionID, text)
-				}
-			}
+			screen = c.lastScreen(st.SessionID)
 		}
 	}
+	// On one connection, or kept together: the next one sends the screens first.
+	send := func(st wire.SessionState) error {
+		conn := c.now()
+		if screen != "" {
+			if err := conn.sendScreen(st.SessionID, screen); err != nil && c.keepScreen != nil {
+				c.keepScreen(st.SessionID, screen)
+				return err
+			}
+		}
+		return conn.sendUnlessWaiting(st)
+	}
+	if c.unheard == nil {
+		return send(st)
+	}
+	c.unheard.report(st, send)
+	return nil
+}
+
+// now is the link's connection now: a launch reports its session's end on the
+// one it began on, which a reconnect has since replaced.
+func (c *Conn) now() *Conn {
+	if c.live != nil && c.closed() {
+		if now := c.live(); now != nil {
+			return now
+		}
+	}
+	return c
+}
+
+// errWaiting is a report kept until the server takes the machine.
+var errWaiting = errors.New("link: the server has not taken this machine yet")
+
+// sendUnlessWaiting sends a state, but not that a session runs before the
+// server takes the machine: one that holds it drops that, and another would
+// count it again once accepted.
+func (c *Conn) sendUnlessWaiting(st wire.SessionState) error {
+	if c.waiting != nil && c.waiting() && !supervisor.State(st.State).Terminal() {
+		return errWaiting
+	}
+	return c.sendState(st)
+}
+
+func (c *Conn) sendState(st wire.SessionState) error {
 	return c.Control(wire.Control{Op: wire.OpSessionState, Body: mustJSON(st)})
 }
 
@@ -194,12 +237,18 @@ func (c *Conn) write() {
 		case <-c.done:
 			return
 		case b := <-c.out:
-			_ = c.ws.SetWriteDeadline(time.Now().Add(writeWait))
-			if err := c.ws.WriteMessage(websocket.BinaryMessage, b); err != nil {
-				_ = c.Close()
+			if !c.writeFrame(b) {
 				return
 			}
 		case <-ping.C:
+			// What was queued goes first, so the pong says that it was read.
+			at := time.Now().UnixNano()
+			for range len(c.out) {
+				if !c.writeFrame(<-c.out) {
+					return
+				}
+			}
+			c.pinged.CompareAndSwap(0, at)
 			// The keepalive is what turns a machine that has been unplugged
 			// into a connection that eventually fails, rather than one that
 			// stays open forever on both sides.
@@ -210,6 +259,15 @@ func (c *Conn) write() {
 			}
 		}
 	}
+}
+
+func (c *Conn) writeFrame(b []byte) bool {
+	_ = c.ws.SetWriteDeadline(time.Now().Add(writeWait))
+	if err := c.ws.WriteMessage(websocket.BinaryMessage, b); err != nil {
+		_ = c.Close()
+		return false
+	}
+	return true
 }
 
 func mustJSON(v any) json.RawMessage {

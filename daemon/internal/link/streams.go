@@ -30,7 +30,10 @@ const FlushInterval = 25 * time.Millisecond
 type streams struct {
 	mu    sync.Mutex
 	pumps map[uint64]*stream.Pump
-	stop  map[uint64]chan struct{}
+	// sender is the connection held now, nil before the first: a launch may
+	// end on another than it began on.
+	sender stream.Sender
+	stop   map[uint64]chan struct{}
 	// ended holds the screens of the streams that closed last, until their end
 	// is reported, oldest first in order.
 	ended map[uint64]*stream.Screen
@@ -89,14 +92,18 @@ func (s *streams) openNew(id uint64, cols, rows uint16, sender stream.Sender) (*
 
 func (s *streams) place(id uint64, cols, rows uint16, sender stream.Sender, replace bool) (*stream.Pump, bool) {
 	screen := stream.NewScreen(int(cols), int(rows))
-	p := stream.NewPump(id, screen, sender)
-
 	done := make(chan struct{})
 	s.mu.Lock()
 	if _, taken := s.pumps[id]; taken && !replace {
 		s.mu.Unlock()
 		return nil, false
 	}
+	// Under the lock rebind takes: the pump gets the new connection from here
+	// or from there.
+	if s.sender != nil {
+		sender = s.sender
+	}
+	p := stream.NewPump(id, screen, sender)
 	s.pumps[id] = p
 	s.stop[id] = done
 	delete(s.ended, id)
@@ -247,6 +254,9 @@ func (s *streams) detachAll() {
 // reconnecting, so the person watching never asked to attach again and the
 // backend has no reason to ask on their behalf.
 func (s *streams) rebind(sender stream.Sender, watched func(uint64) bool) []error {
+	s.mu.Lock()
+	s.sender = sender
+	s.mu.Unlock()
 	var errs []error
 	for id, p := range s.snapshot() {
 		p.Rebind(sender)

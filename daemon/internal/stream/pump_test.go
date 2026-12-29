@@ -7,6 +7,7 @@ package stream
 import (
 	"bytes"
 	"errors"
+	"io"
 	"strings"
 	"sync"
 	"testing"
@@ -454,5 +455,48 @@ func TestResizeReportsARepaintThatCouldNotBeSent(t *testing.T) {
 	snd.mu.Unlock()
 	if err := p.Resize(20, 5); !errors.Is(err, broken) {
 		t.Errorf("Resize = %v, want %v", err, broken)
+	}
+}
+
+// brokenOnce is a socket that has gone, until it is replaced.
+type brokenOnce struct{ sends int }
+
+func (b *brokenOnce) Send(wire.Frame) error { b.sends++; return io.ErrClosedPipe }
+
+// A terminal nobody reads blocks its agent once it is full, so a socket that
+// closes under a viewer must not end the reading.
+func TestRunReadsOnWhenTheSocketIsGone(t *testing.T) {
+	r, w := io.Pipe()
+	gone := &brokenOnce{}
+	p := NewPump(7, NewScreen(80, 24), gone)
+	now := time.Now()
+	p.Now = func() time.Time { now = now.Add(time.Second); return now }
+	_ = p.Attach()
+	ended := make(chan error, 1)
+	go func() { ended <- p.Run(r) }()
+
+	wrote := make(chan struct{})
+	go func() {
+		defer close(wrote)
+		for _, s := range []string{"one ", "two ", "three"} {
+			_, _ = w.Write([]byte(s))
+		}
+	}()
+	select {
+	case <-wrote:
+	case err := <-ended:
+		t.Fatalf("stopped reading: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the agent is blocked on its own terminal")
+	}
+	_ = w.Close()
+	if err := <-ended; err != nil {
+		t.Errorf("Run: %v", err)
+	}
+	if got := p.Screen.Text(); !strings.Contains(got, "one two three") {
+		t.Errorf("the screen shows %q", got)
+	}
+	if gone.sends < 2 {
+		t.Errorf("only %d sends failed: the test proves nothing", gone.sends)
 	}
 }
