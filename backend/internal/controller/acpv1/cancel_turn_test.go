@@ -299,3 +299,37 @@ func TestCancelTurnOfATurnThatJustEndedLeavesTheNextOnesEndAlone(t *testing.T) {
 		t.Errorf("blocked %v, want the task to wait for the person", blocked)
 	}
 }
+
+// The turn that ended meanwhile, with an error, was the person's to stop: it is
+// not one the agent ended over their no, and what it still asks is answered.
+func TestCancelTurnOfATurnThatJustFailedIsThePersonsStop(t *testing.T) {
+	rec, a, l, first := firstTurn(t, agentOpts{})
+	e := l.(*link).e
+	settled := make(chan struct{})
+	e.mu.Lock()
+	e.permissions["left"] = &pendingPermission{sessionID: e.sessions.byTask[42].id, settle: func(permissionOutcome, string) bool {
+		close(settled)
+		return true
+	}}
+	e.mu.Unlock()
+	reached, release := make(chan struct{}), make(chan struct{})
+	rec.read(func() {
+		rec.denied = "rm x"
+		rec.onEndTurn = func() { close(reached); <-release }
+	})
+	done := make(chan bool, 1)
+	go func() { done <- l.CancelTurn(context.Background(), 42) }()
+	<-reached
+	a.fail(first, codeInternalError, "it broke")
+	rec.wait(t, func() bool { return rec.ends(42) == 1 })
+	close(release)
+	<-done
+	select {
+	case <-settled:
+	case <-time.After(5 * time.Second):
+		t.Error("the request the turn left open is never answered")
+	}
+	if replies, blocked, _ := rec.posted(t, 1); len(replies) != 0 || len(blocked) != 0 {
+		t.Errorf("posted %q, blocked %v, want neither", replies, blocked)
+	}
+}

@@ -747,6 +747,9 @@ func (e *engineV1) awaitTurn(s *session, d delivery, answer func(ctx context.Con
 	if err != nil && e.q.cancelledSince(d.taskID, d.seq) {
 		// The human's Stop, answered with an error: still their own Stop.
 		resp.StopReason, err = "cancelled", nil
+		e.mu.Lock()
+		s.stopSent = true // Send now, too late for the turn, left it unsaid
+		e.mu.Unlock()
 	}
 	streamed := e.endDraft(s)
 	if e.startWriting(s) {

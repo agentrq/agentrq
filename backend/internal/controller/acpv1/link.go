@@ -81,18 +81,15 @@ func (e *engineV1) cancelRunning(s *session, taskID int64) bool {
 	e.mu.Unlock()
 	if running {
 		e.notifyCancel(s)
-		e.settleCancelled(s)
+		e.settleAfterCancel(s)
 	}
+	e.settlePermissions(s.id) // one the ended turn left open too: its card is closed
 	return true
 }
 
 // cancelTurn asks the agent to stop the session's running turn.
 func (e *engineV1) cancelTurn(s *session) {
 	e.sendCancel(s)
-	e.settleCancelled(s)
-}
-
-func (e *engineV1) settleCancelled(s *session) {
 	e.settlePermissions(s.id)
 	e.settleAfterCancel(s)
 }
