@@ -13,6 +13,7 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/golang/mock/gomock"
+	"github.com/mustafaturan/monoflake"
 )
 
 // noExportCap turns the daily cap off for a test about what is read.
@@ -296,5 +297,27 @@ func TestExportAccountData_ACountThatFailsIsNoDownload(t *testing.T) {
 				t.Fatalf("returned %v, want the failed write's error", err)
 			}
 		})
+	}
+}
+
+// Who is told is the person who asked, and what is counted and named is the
+// account they took.
+func TestExportAccountData_TellsThePersonOfAnotherAccountsExport(t *testing.T) {
+	noExportCap(t)
+	const person = int64(77)
+	e := newMachineTelemetryEnv(t)
+	e.repo.EXPECT().ListAccountSettings(gomock.Any(), person).Return(nil, nil)
+	e.repo.EXPECT().ExportPresets(gomock.Any(), testUserID).Return(nil, nil)
+	e.repo.EXPECT().ListWorkspaces(gomock.Any(), testUserID, true).Return(nil, nil)
+	e.repo.EXPECT().ExportMemories(gomock.Any(), testUserID).Return(nil, nil)
+	e.repo.EXPECT().ExportPanoDocs(gomock.Any(), testUserID, gomock.Any()).Return(nil, nil)
+	e.repo.EXPECT().ExportTasks(gomock.Any(), testUserID, int64(0), exportTaskPage).Return(nil, nil)
+	req := exportRequest()
+	req.PersonID = monoflake.ID(person).String()
+	if _, err := e.controller.ExportAccountData(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	if ev := e.only(t); ev.UserID != testUserID || ev.ResourceID != person {
+		t.Errorf("published %+v, want the account %d and the person %d", ev, testUserID, person)
 	}
 }

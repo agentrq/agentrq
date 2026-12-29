@@ -122,12 +122,13 @@ func (c *controller) ExportAccountData(ctx context.Context, req entity.ExportAcc
 		}
 		after = tasks[len(tasks)-1].ID
 	}
-	// The account is emailed that its data was taken, from this event.
+	// Who asked, the person, is emailed that the data was taken, from this
+	// event.
 	c.emitEvent(ctx, entity.CRUDEvent{
 		Action:       entity.ActionAccountExport,
 		UserID:       uid,
 		ResourceType: entity.ResourceUser,
-		ResourceID:   uid,
+		ResourceID:   person,
 		Actor:        entity.ActorHuman,
 	})
 	return out, nil
