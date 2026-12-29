@@ -2518,9 +2518,6 @@ func (ps *WorkspaceServer) closeQuestion(taskID, msgID int64, status string) {
 // closeLeft closes the card of a question this server no longer waits on, in
 // the background and until it is done: left pending it asks the person for good.
 func (ps *WorkspaceServer) closeLeft(taskID, msgID int64) {
-	if msgID == 0 || ps.updateMessageMetadata == nil {
-		return
-	}
 	closed := func() bool {
 		ctx, cancel := context.WithTimeout(context.Background(), lostWriteWait)
 		defer cancel()
