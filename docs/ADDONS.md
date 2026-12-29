@@ -808,7 +808,8 @@ file with no `sections`, from an older server, imports as any other.
   address in the file is text, never a member. Hold what comes in to the rules
   your own routes do, limits and lengths among them.
 - **`Workspaces` maps the file's workspace ids to the account's.** One that is
-  missing was left out: leave out what needs it, and say so. A task keeps its
+  missing was left out: leave out what needs it, and say so. Two may map to
+  one: a fork of the supervisor comes into the supervisor. A task keeps its
   id, and `HasTask` says whether the account has it, now or once the import is
   done. For the ids of an earlier section, `NewID("teams", id)`: sections come
   in the order the add-ons registered, and each names its own in `IDs`.
