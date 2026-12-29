@@ -26,6 +26,7 @@ type standIn struct {
 	workspaceID, machineID string
 	sessionID              uint64
 	controls               chan wire.Control
+	disconnected           chan struct{}
 }
 
 func (d *standIn) say(t *testing.T, op wire.Op, body any) {
@@ -84,7 +85,9 @@ func runAgent(t *testing.T, a *App) *standIn {
 	}
 	t.Cleanup(func() { _ = conn.Close() })
 	d := &standIn{ws: conn, workspaceID: ws.Workspace.ID, machineID: enrolled.MachineID, controls: make(chan wire.Control, 64)}
+	d.disconnected = make(chan struct{})
 	go func() {
+		defer close(d.disconnected)
 		for {
 			_, msg, err := conn.ReadMessage()
 			if err != nil {
@@ -254,15 +257,43 @@ func TestPGTwoServersShowTheTerminalTextOnlyWhereTheMachineIs(t *testing.T) {
 // In a cluster the proxy sends an account's pages and its agentrqd to one
 // instance, which holds the text; no instance asks another for it.
 func TestPGAClusterShowsTheTerminalTextOnTheInstanceWithTheMachine(t *testing.T) {
+	dsn, a, b := terminalCluster(t)
+	onOneServerOnly(t, dsn, a, b)
+}
+
+func terminalCluster(t *testing.T) (string, *App, *App) {
+	t.Helper()
 	dsn := freshPostgres(t)
-	a := newTestApp(t, clusterOnPostgres(t, dsn, freeAddr(t)))
-	b := newTestApp(t, clusterOnPostgres(t, dsn, freeAddr(t)), func(c *Config) {
+	a := newTestApp(t, clusterOn(t, freeAddr(t)), onPostgres(t, dsn, sqliteOff))
+	b := newTestApp(t, clusterOn(t, freeAddr(t)), onPostgres(t, dsn, sqliteOff), func(c *Config) {
 		c.Idgen.Node, c.Cluster.InstanceID, c.Cluster.UpstreamAddr = 8, "agentrq-1", "127.0.0.1:8081"
 	})
 	for _, n := range []*App{a, b} {
 		waitMembers(t, 30*time.Second, "both instances serving", func() bool { return !n.cluster.accounts.Fenced() })
+		waitUntil(t, "the listener", func() bool { return clusterMetric(n, "agentrq_cluster_notify_listening") == 1 })
 	}
-	onOneServerOnly(t, dsn, a, b)
+	return dsn, a, b
+}
+
+func TestPGClusterRevokesAnIdleMachineOnAnotherServer(t *testing.T) {
+	for _, method := range []string{http.MethodPatch, http.MethodDelete} {
+		t.Run(method, func(t *testing.T) {
+			_, a, b := terminalCluster(t)
+			d := runAgent(t, a)
+			var body any
+			if method == http.MethodPatch {
+				body = map[string]any{"enabled": false}
+			}
+			if st := ask(t, b, method, "/machines/"+d.machineID, body, nil); st >= 300 {
+				t.Fatalf("%s machine: %d", method, st)
+			}
+			select {
+			case <-d.disconnected:
+			case <-time.After(5 * time.Second):
+				t.Fatalf("%s left the other server's socket open", method)
+			}
+		})
+	}
 }
 
 // A daemon whose connection here ended may be connected to another server now.

@@ -313,3 +313,16 @@ func TestAuthenticateMachineAfterAPromotionThatWroteNothing(t *testing.T) {
 		}
 	}
 }
+
+func TestHeldChecksRevocationEvenBeforeTheFirstTokenChange(t *testing.T) {
+	st := storeWith("tok", model.Machine{ID: 7, UserID: 5})
+	a := StoreAuthenticator{Store: st}
+	id := Identity{MachineID: 7, UserID: 5}
+	if _, err := a.Held(t.Context(), id); !errors.Is(err, ErrMachineDisabled) {
+		t.Errorf("disabled: %v", err)
+	}
+	delete(st.byHash, HashSecret("tok"))
+	if _, err := a.Held(t.Context(), id); !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Errorf("deleted: %v", err)
+	}
+}

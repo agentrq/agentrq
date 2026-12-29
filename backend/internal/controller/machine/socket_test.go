@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/internal/data/dataerr"
 	"github.com/agentrq/agentrq/daemon/wire"
 )
 
@@ -417,6 +418,37 @@ func TestAStaleSocketIsClosed(t *testing.T) {
 	}
 }
 
+// A heartbeat ends the socket of a machine that was removed or disabled, and
+// leaves one whose row could not be read.
+func TestOnlyARevokedMachinesHeartbeatEndsItsSocket(t *testing.T) {
+	for name, tc := range map[string]struct {
+		held, touch error
+		closed      bool
+	}{
+		"disabled":              {held: ErrMachineDisabled, closed: true},
+		"removed":               {held: dataerr.ErrNotFound, closed: true},
+		"removed, then written": {touch: dataerr.ErrNotFound, closed: true},
+		"not read":              {held: errors.New("down")},
+		"not written":           {touch: errors.New("down")},
+	} {
+		auth, c := &fakeAuth{}, &fakeConn{}
+		s, err := NewSession(t.Context(), NewRegistry("pod-a"), auth, Identity{MachineID: 9}, c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		auth.mu.Lock()
+		auth.heldErr, auth.touchErr = tc.held, tc.touch
+		auth.mu.Unlock()
+		want := tc.held
+		if want == nil {
+			want = tc.touch
+		}
+		if err := s.Heartbeat(t.Context()); !errors.Is(err, want) || c.closed != tc.closed {
+			t.Errorf("%s: %v, closed %v", name, err, c.closed)
+		}
+	}
+}
+
 // A close releases what its own connection wrote, at the time it connected.
 func TestAReleaseNamesItsOwnConnection(t *testing.T) {
 	auth := &fakeAuth{}
@@ -481,10 +513,39 @@ func TestADisplacedConnectionIsNotTouched(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := len(auth.touched)
-	if err := first.Heartbeat(t.Context()); err != nil || len(auth.touched) != before {
+	if err := first.Heartbeat(t.Context()); !errors.Is(err, ErrNotConnected) || len(auth.touched) != before {
 		t.Errorf("the displaced one: %v, touched %d times", err, len(auth.touched)-before)
 	}
 	if err := second.Heartbeat(t.Context()); err != nil || len(auth.touched) != before+1 {
 		t.Errorf("the one in its place: %v, touched %d times", err, len(auth.touched)-before)
+	}
+}
+
+type revokingAuth struct {
+	fakeAuth
+	registry *Registry
+	t        *testing.T
+}
+
+func (a *revokingAuth) Touch(_ context.Context, id Identity, _ bool, _ time.Time, _ string) error {
+	if a.registry.Count() != 1 {
+		a.t.Error("registration must precede the final check")
+	}
+	if _, err := a.registry.Get(id.MachineID); !errors.Is(err, ErrNotConnected) {
+		a.t.Error("connection was reachable before the final check")
+	}
+	f, _ := wire.ControlFrame(wire.Control{Op: wire.OpKillSession})
+	if err := a.registry.sendEnding(id.MachineID, f); !errors.Is(err, ErrNotConnected) {
+		a.t.Error("the connection could receive a stop before the final check")
+	}
+	return ErrMachineDisabled
+}
+
+func TestMachineRevokedDuringRegistrationIsNeverReachable(t *testing.T) {
+	r := NewRegistry("one")
+	auth := &revokingAuth{registry: r, t: t}
+	_, err := NewSession(t.Context(), r, auth, Identity{MachineID: 7}, &fakeConn{})
+	if !errors.Is(err, ErrMachineDisabled) || r.Count() != 0 || len(auth.released) != 1 {
+		t.Fatalf("err %v, connections %d, releases %v", err, r.Count(), auth.released)
 	}
 }

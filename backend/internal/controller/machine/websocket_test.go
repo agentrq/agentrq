@@ -42,14 +42,38 @@ func (a *liveAuth) AuthenticateMachine(_ context.Context, token string) (Identit
 func dial(t *testing.T, srv *httptest.Server, headers http.Header) (*websocket.Conn, *http.Response, error) {
 	t.Helper()
 	url := "ws" + strings.TrimPrefix(srv.URL, "http")
-	return websocket.DefaultDialer.Dial(url, headers)
+	ws, resp, err := websocket.DefaultDialer.Dial(url, headers)
+	if err == nil {
+		t.Cleanup(func() { _ = ws.Close() })
+	}
+	return ws, resp, err
 }
 
-func newServer(t *testing.T, h *Handler) *httptest.Server {
+func newServer(t *testing.T, h http.Handler) *httptest.Server {
 	t.Helper()
-	srv := httptest.NewServer(h)
+	// Server.Close does not wait for upgraded connections to finish logging.
+	tracked := &trackedHandler{Handler: h}
+	srv := httptest.NewServer(tracked)
+	t.Cleanup(tracked.running.Wait)
 	t.Cleanup(srv.Close)
 	return srv
+}
+
+// trackedHandler counts the requests its handler is still serving.
+type trackedHandler struct {
+	http.Handler
+	running sync.WaitGroup
+}
+
+func (h *trackedHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	h.running.Add(1)
+	defer h.running.Done()
+	h.Handler.ServeHTTP(w, r)
+}
+
+// viewerHandlerOf is the handler a viewerServer serves.
+func viewerHandlerOf(srv *httptest.Server) *ViewerHandler {
+	return srv.Config.Handler.(*trackedHandler).Handler.(*ViewerHandler)
 }
 
 func testHandler(auth Authenticator, r *Registry, onFrame func(context.Context, *Session, wire.Frame) error) *Handler {
@@ -361,6 +385,7 @@ func TestAMachinesLastConnectionEndingIsTold(t *testing.T) {
 	}
 
 	first := connect()
+	waitFor(t, func() bool { _, err := r.Get(7); return err == nil }, "first connection never registered")
 	second := connect()
 	// The server closes the one displaced.
 	_ = first.SetReadDeadline(time.Now().Add(3 * time.Second))

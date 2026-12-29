@@ -14,9 +14,7 @@ import (
 func TestCloseAccountClosesAnOpenTerminal(t *testing.T) {
 	const sessionID = 7
 	for _, deleted := range []int64{3, 4} {
-		srv, relay, _ := viewerServer(t, sessionID)
-		h := srv.Config.Handler.(*ViewerHandler)
-		h.Lookup = fakeLookup{at: Attachment{MachineID: 11, InstanceID: "pod-a", PersonID: 3, AccountID: 4}}
+		srv, relay, _ := viewerServerFor(t, sessionID, 4)
 		ws := dialViewer(t, srv)
 		waitFor(t, func() bool { return relay.Viewers(sessionID) == 1 }, "the viewer never attached")
 
@@ -59,8 +57,6 @@ func TestNoAttachAfterCloseAccount(t *testing.T) {
 func TestCloseOpenLeavesNoMark(t *testing.T) {
 	const sessionID = 7
 	srv, relay, _ := viewerServer(t, sessionID)
-	h := srv.Config.Handler.(*ViewerHandler)
-	h.Lookup = fakeLookup{at: Attachment{MachineID: 11, InstanceID: "pod-a", PersonID: 3, AccountID: 3}}
 	dialViewer(t, srv)
 	waitFor(t, func() bool { return relay.Viewers(sessionID) == 1 }, "the viewer never attached")
 	relay.CloseOpen(3)

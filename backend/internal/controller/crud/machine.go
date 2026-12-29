@@ -175,12 +175,15 @@ func (c *controller) EnrolMachine(ctx context.Context, req entity.EnrolMachineRe
 func (c *controller) MachineCredential(ctx context.Context, req entity.MachineCredentialRequest) (*entity.MachineCredentialResponse, error) {
 	rs := &entity.MachineCredentialResponse{}
 	number, err := c.repository.AgentTokenNumber(ctx, req.UserID)
-	if err != nil || number == 0 {
+	if err != nil {
 		return rs, err
 	}
 	m, err := c.repository.GetMachine(ctx, req.MachineID, req.UserID)
 	if err != nil {
 		return nil, err
+	}
+	if !m.Enabled {
+		return nil, machinerules.ErrMachineDisabled
 	}
 	rs.Stale = machinerules.Stale(req.TokenHash, m.TokenHash, m.NextTokenHash)
 	rs.Held = rs.Stale || machinerules.Held(standing(m), number, req.From)

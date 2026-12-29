@@ -50,11 +50,11 @@ type notifier func(userID string, evt eventbus.Event)
 
 // daemonFrames routes a frame arriving from a daemon.
 //
-// It returns an error only for something that makes the connection itself
-// unusable, which is nothing here. A malformed control message or an op from a
-// newer daemon is ignored: dropping the socket over one would turn every
-// addition to the protocol into a breaking change for daemons already in the
-// field, and would take the machine's other sessions down with it.
+// It returns an error only for a machine that may no longer be here. A
+// malformed control message or an op from a newer daemon is ignored: dropping
+// the socket over one would turn every addition to the protocol into a
+// breaking change for daemons already in the field, and would take the
+// machine's other sessions down with it.
 func daemonFrames(relay *machine.Relay, rec daemonRecorder, notify notifier, again *agentlaunch.Restarter, texts *terminaltext.Store) func(context.Context, *machine.Session, wire.Frame) error {
 	return func(ctx context.Context, s *machine.Session, f wire.Frame) error {
 		if f.Type != wire.TypeControl {
@@ -89,7 +89,9 @@ func daemonFrames(relay *machine.Relay, rec daemonRecorder, notify notifier, aga
 				return nil
 			}
 			s.SetCapabilities(hello.Capabilities)
-			if !checkMachine(ctx, rec, s) {
+			if allowed, err := checkMachine(ctx, rec, s); err != nil {
+				return err
+			} else if !allowed {
 				announceVersion(notify, s.Identity, hello.Version)
 				return nil
 			}
@@ -107,8 +109,7 @@ func daemonFrames(relay *machine.Relay, rec daemonRecorder, notify notifier, aga
 			announceVersion(notify, s.Identity, hello.Version)
 			return nil
 		case wire.OpTokenNotKept:
-			tokenNotKept(ctx, rec, s, notify)
-			return nil
+			return tokenNotKept(ctx, rec, s, notify)
 		case wire.OpUpdateAvailable:
 			var offer wire.UpdateAvailable
 			if err := json.Unmarshal(c.Body, &offer); err != nil {
@@ -129,10 +130,12 @@ func daemonFrames(relay *machine.Relay, rec daemonRecorder, notify notifier, aga
 				return nil
 			}
 			if s.TokenNotKept() {
-				tokenNotKept(ctx, rec, s, notify)
+				if err := tokenNotKept(ctx, rec, s, notify); err != nil {
+					return err
+				}
 			}
-			if !checkMachine(ctx, rec, s) {
-				return nil
+			if allowed, err := checkMachine(ctx, rec, s); !allowed {
+				return err
 			}
 			recordMetrics(ctx, rec, s.Identity.MachineID, hb)
 			reconcile(ctx, rec, s.Identity, s.HasCapability(wire.CapabilityProfileSessions), s.Send, notify, again, hb.Sessions)
@@ -331,10 +334,10 @@ var releaseNumber = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?
 
 // tokenNotKept takes back the token this connection was sent, which its daemon
 // could not store, and tells the machine's page.
-func tokenNotKept(ctx context.Context, rec daemonRecorder, s *machine.Session, notify notifier) {
+func tokenNotKept(ctx context.Context, rec daemonRecorder, s *machine.Session, notify notifier) error {
 	hash := s.SentTokenHash()
 	if hash == "" {
-		return
+		return nil
 	}
 	given, err := rec.MachineTokenNotKept(ctx, entity.MachineTokenNotKeptRequest{
 		MachineID: s.Identity.MachineID, UserID: s.Identity.UserID, TokenHash: hash,
@@ -342,10 +345,12 @@ func tokenNotKept(ctx context.Context, rec daemonRecorder, s *machine.Session, n
 	if err != nil {
 		zlog.Warn().Err(err).Int64("machine_id", s.Identity.MachineID).Msg("[machine] could not take back the token it did not keep; tried again at the next heartbeat")
 		s.MarkTokenNotKept() // the daemon says it once
-		return
+		return nil
 	}
 	s.ForgetTokenSent()
-	checkMachine(ctx, rec, s)
+	if _, err := checkMachine(ctx, rec, s); err != nil {
+		return err
+	}
 	// Nothing taken back: a newer decision stands, and no page is told.
 	if given && s.Held() && notify != nil {
 		notify(monoflake.ID(s.Identity.UserID).String(), eventbus.Event{
@@ -357,12 +362,13 @@ func tokenNotKept(ctx context.Context, rec daemonRecorder, s *machine.Session, n
 			},
 		})
 	}
+	return nil
 }
 
 // checkMachine reports whether to go on with what a daemon said: not while its
 // machine is held, when nothing is sent to it either, nor right after it was
 // sent a new token, as it connects again with that.
-func checkMachine(ctx context.Context, rec daemonRecorder, s *machine.Session) bool {
+func checkMachine(ctx context.Context, rec daemonRecorder, s *machine.Session) (bool, error) {
 	line := zlog.With().Int64("machine_id", s.Identity.MachineID).Logger()
 	holds := s.Holds()
 	rs, err := rec.MachineCredential(ctx, entity.MachineCredentialRequest{
@@ -372,13 +378,16 @@ func checkMachine(ctx context.Context, rec daemonRecorder, s *machine.Session) b
 		// saving.
 		CanKeep: s.HasCapability(wire.CapabilityRenewToken) && !s.TokenSent(),
 	})
+	if machine.Revoked(err) {
+		return false, err
+	}
 	if err != nil {
 		line.Warn().Err(err).Msg("[machine] could not check the machine's credential; asked again at the next heartbeat")
-		return !s.Held()
+		return !s.Held(), nil
 	}
 	if rs.Stale {
 		s.HoldStale()
-		return false
+		return false, machine.ErrUnknownToken
 	}
 	letIn := s.SetHeld(rs.Held, holds)
 	if rs.Token == "" || rs.Held {
@@ -387,15 +396,15 @@ func checkMachine(ctx context.Context, rec daemonRecorder, s *machine.Session) b
 				line.Warn().Err(err).Msg("[machine] could not say the machine is accepted; said again at the next heartbeat")
 			}
 		}
-		return letIn
+		return letIn, nil
 	}
 	// Sent though a newer answer holds the machine: it is stored as sent.
 	if err := s.Send(machine.RenewTokenFrame(rs.Token)); err != nil {
 		line.Warn().Err(err).Msg("[machine] could not send the new token")
-		return letIn
+		return letIn, nil
 	}
 	s.MarkTokenSent(rs.Token)
-	return false
+	return false, nil
 }
 
 // recordActivity stores what the heartbeat said of each session's terminal,

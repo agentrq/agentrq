@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"time"
 
 	"github.com/agentrq/agentrq/daemon/wire"
@@ -29,12 +30,17 @@ const errNotChecked err = "machine: could not be checked"
 type gated struct {
 	Conn
 	session *Session
+	ready   atomic.Bool
 }
 
 // Send checks everything but two things: what ends something, an agent or a
 // terminal's stream, which a held machine is sent too, as nothing else would
 // end it; and a new token, stored as sent by the check made just before.
 func (g *gated) Send(f wire.Frame) error {
+	// Even a stop sent to a held machine must wait for registration.
+	if !g.ready.Load() {
+		return ErrNotConnected
+	}
 	if unchecked(f) {
 		return g.Conn.Send(f)
 	}
@@ -74,6 +80,12 @@ func (s *Session) maySend() error {
 	held, err := s.auth.Held(ctx, s.Identity)
 	if errors.Is(err, ErrUnknownToken) {
 		s.HoldStale()
+		s.checked, s.checkErr = time.Time{}, nil
+		return ErrNotConnected
+	}
+	if Revoked(err) {
+		// Nothing more is taken from it either: the notice may be lost.
+		_ = s.conn.Close()
 		s.checked, s.checkErr = time.Time{}, nil
 		return ErrNotConnected
 	}

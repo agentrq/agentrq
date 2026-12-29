@@ -206,7 +206,12 @@ func (h *Handler) run(s *Session, ws *websocket.Conn, conn *wsConn) {
 		// deadline and counts as a heartbeat. A machine sending nothing but
 		// pongs is still online.
 		_ = ws.SetReadDeadline(time.Now().Add(pongWait))
-		if err := s.Heartbeat(ctx); err != nil {
+		err := s.Heartbeat(ctx)
+		// Ends the read here: a frame may be buffered behind the pong.
+		if Revoked(err) {
+			return err
+		}
+		if err != nil {
 			log.Debug().Err(err).Msg("[machine] heartbeat")
 		}
 		return nil
@@ -216,7 +221,7 @@ func (h *Handler) run(s *Session, ws *websocket.Conn, conn *wsConn) {
 
 	for {
 		typ, data, err := ws.ReadMessage()
-		if err != nil {
+		if err != nil || !s.registry.current(s.Identity.MachineID, s.conn) {
 			return
 		}
 		if typ != websocket.BinaryMessage {

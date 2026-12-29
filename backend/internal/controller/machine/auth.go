@@ -106,12 +106,15 @@ func (a StoreAuthenticator) Connect(ctx context.Context, id Identity, instanceID
 // Held is Authenticator.Held.
 func (a StoreAuthenticator) Held(ctx context.Context, id Identity) (bool, error) {
 	number, err := a.Store.AgentTokenNumber(ctx, id.UserID)
-	if err != nil || number == 0 {
+	if err != nil {
 		return false, err
 	}
 	m, err := a.Store.GetMachine(ctx, id.MachineID, id.UserID)
 	if err != nil {
 		return false, err
+	}
+	if !m.Enabled {
+		return true, ErrMachineDisabled
 	}
 	if Stale(id.TokenHash, m.TokenHash, m.NextTokenHash) {
 		return true, ErrUnknownToken

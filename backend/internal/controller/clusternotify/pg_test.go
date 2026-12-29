@@ -420,3 +420,14 @@ func (r *heldFences) Notify(ctx context.Context, payload string) error {
 	}
 	return r.Repository.Notify(ctx, payload)
 }
+
+func TestPGMachineRevocationReachesEveryOtherInstance(t *testing.T) {
+	pc := newPGCluster(t)
+	for _, action := range []entity.Action{entity.ActionMachineDisable, entity.ActionMachineRemove} {
+		pc.ownerTopic.publish(entity.CRUDEvent{Action: action, UserID: testEventAccount, ResourceType: entity.ResourceMachine, ResourceID: 7})
+	}
+	waitUntil(t, "revocations on both non-owners", func() bool { return pc.otherApplied.Load() == 2 && pc.thirdApplied.Load() == 2 })
+	if len(pc.ownerRuns.all()) != 0 {
+		t.Error("the owner applied its own revocation twice")
+	}
+}

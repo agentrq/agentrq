@@ -241,7 +241,7 @@ func TestAViewerIsWrittenToBeforeItsAttachIsCounted(t *testing.T) {
 	sender := &Session{Identity: Identity{MachineID: 11}}
 	srv, r, _ := viewerServer(t, 7)
 	resume := make(chan struct{})
-	srv.Config.Handler.(*ViewerHandler).OnAttach = func(*http.Request, uint64, Attachment) { <-resume }
+	viewerHandlerOf(srv).OnAttach = func(*http.Request, uint64, Attachment) { <-resume }
 	defer close(resume)
 	ws := dialViewer(t, srv)
 	waitFor(t, func() bool { return r.Viewers(7) == 1 }, "the viewer never attached")

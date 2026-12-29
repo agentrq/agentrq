@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/clusternotify"
+	"github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/clientip"
@@ -118,7 +119,7 @@ func TestCRUDInMemoryRunsTheListensAndAllowAll(t *testing.T) {
 	repo.EXPECT().SystemGetTask(gomock.Any(), testCRUDTask).Return(model.Task{ID: testCRUDTask, WorkspaceID: testCRUDWorkspace, CreatedByWorkspaceID: testCRUDDelegator}, nil).AnyTimes()
 	repo.EXPECT().SystemGetMessage(gomock.Any(), testCRUDMessage).Return(model.Message{ID: testCRUDMessage, TaskID: testCRUDTask}, nil).AnyTimes()
 	listens, allower := &fakeListens{}, &fakeAllower{}
-	apply := crudInMemory(repo, listens, allower)
+	apply := crudInMemory(repo, listens, allower, nil, nil)
 	apply(context.Background(), entity.CRUDEvent{Action: entity.ActionTaskAllowAllCommandsToggle, WorkspaceID: testCRUDWorkspace, UserID: testCRUDAccount(), ResourceType: entity.ResourceTask, ResourceID: testCRUDTask})
 	apply(context.Background(), entity.CRUDEvent{Action: entity.ActionMessageCreate, WorkspaceID: testCRUDWorkspace, UserID: testCRUDAccount(), ResourceType: entity.ResourceMessage, ResourceID: testCRUDMessage})
 	want := [3]int64{testCRUDWorkspace, testCRUDTask, testCRUDDelegator}
@@ -136,7 +137,7 @@ func TestCRUDInMemoryEndsTheTurnOfAStatusChange(t *testing.T) {
 	repo := mock_repo.NewMockRepository(gomock.NewController(t))
 	repo.EXPECT().SystemGetTask(gomock.Any(), testCRUDTask).Return(model.Task{ID: testCRUDTask, WorkspaceID: testCRUDWorkspace}, nil).AnyTimes()
 	servers := &fakeAllower{}
-	apply := crudInMemory(repo, &fakeListens{}, servers)
+	apply := crudInMemory(repo, &fakeListens{}, servers, nil, nil)
 	update := entity.CRUDEvent{Action: entity.ActionTaskUpdate, WorkspaceID: testCRUDWorkspace, UserID: testCRUDAccount(), ResourceType: entity.ResourceTask, ResourceID: testCRUDTask}
 	apply(context.Background(), update)
 	if n := servers.ended.Load(); n != 0 {
@@ -146,5 +147,18 @@ func TestCRUDInMemoryEndsTheTurnOfAStatusChange(t *testing.T) {
 	apply(context.Background(), update)
 	if n := servers.ended.Load(); n != 1 {
 		t.Errorf("ended %d turns for a changed status, want 1", n)
+	}
+}
+
+func TestClusterRevocationDropsOnlyTheNamedMachine(t *testing.T) {
+	r := machine.NewRegistry("old-owner")
+	apply := crudInMemory(nil, nil, nil, r, nil)
+	r.Add(8, quietConn{})
+	for _, action := range []entity.Action{entity.ActionMachineDisable, entity.ActionMachineRemove} {
+		r.Add(7, quietConn{})
+		apply(t.Context(), entity.CRUDEvent{Action: action, ResourceType: entity.ResourceMachine, ResourceID: 7})
+		if _, err := r.Get(8); err != nil || r.Count() != 1 {
+			t.Fatalf("action %v left %v", action, r.Machines())
+		}
 	}
 }

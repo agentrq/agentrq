@@ -1234,6 +1234,15 @@ func (c *renewConn) Send(f wire.Frame) error {
 	return err
 }
 
+func machineAllowed(t *testing.T, rec daemonRecorder, s *machine.Session) bool {
+	t.Helper()
+	ok, err := checkMachine(t.Context(), rec, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ok
+}
+
 // A held machine is sent nothing and not listened to. One that can keep a new
 // token is sent one once a connection, and nothing else with it: it connects
 // again.
@@ -1250,30 +1259,30 @@ func TestCheckMachine(t *testing.T) {
 	}
 
 	rec.credential.Held = true
-	if checkMachine(t.Context(), rec, s) || !s.Held() || reachable() {
+	if machineAllowed(t, rec, s) || !s.Held() || reachable() {
 		t.Error("a held machine was taken at its word, or could be sent to")
 	}
 	// What cannot be checked stays as it was.
 	rec.credentialErr = errors.New("down")
-	if checkMachine(t.Context(), rec, s) || !s.Held() {
+	if machineAllowed(t, rec, s) || !s.Held() {
 		t.Error("let in by an error")
 	}
 	rec.credentialErr, rec.credential.Held = nil, false
-	if !checkMachine(t.Context(), rec, s) || s.Held() || !reachable() {
+	if !machineAllowed(t, rec, s) || s.Held() || !reachable() {
 		t.Error("confirmed, and still held")
 	}
 
 	s.SetCapabilities([]string{wire.CapabilityRenewToken})
 	rec.credential.Token, conn.fail = "fresh", errors.New("gone")
-	if !checkMachine(t.Context(), rec, s) || s.TokenSent() {
+	if !machineAllowed(t, rec, s) || s.TokenSent() {
 		t.Error("a token that never left counts as sent")
 	}
 	conn.fail = nil
-	if checkMachine(t.Context(), rec, s) || !s.TokenSent() {
+	if machineAllowed(t, rec, s) || !s.TokenSent() {
 		t.Error("went on with a socket about to be replaced")
 	}
 	// The daemon could not keep it and stays: no second one, and it is heard.
-	if !checkMachine(t.Context(), rec, s) {
+	if !machineAllowed(t, rec, s) {
 		t.Error("never heard again")
 	}
 	var got wire.RenewToken
@@ -1297,7 +1306,7 @@ func TestCheckMachineTakesNoOlderAnswer(t *testing.T) {
 	hold := func() { s.SetHeld(true, s.Holds()) }
 
 	rec.during = hold
-	if checkMachine(t.Context(), rec, s) || !s.Held() {
+	if machineAllowed(t, rec, s) || !s.Held() {
 		t.Error("let in on an older answer")
 	}
 	if _, err := reg.Get(11); !errors.Is(err, machine.ErrNotConnected) {
@@ -1305,13 +1314,13 @@ func TestCheckMachineTakesNoOlderAnswer(t *testing.T) {
 	}
 	s.SetCapabilities([]string{wire.CapabilityRenewToken})
 	rec.during, rec.credential.Token = hold, "fresh"
-	if checkMachine(t.Context(), rec, s) || !s.Held() || !s.TokenSent() || len(conn.sent) != 1 {
+	if machineAllowed(t, rec, s) || !s.Held() || !s.TokenSent() || len(conn.sent) != 1 {
 		t.Errorf("held %v, token sent %v, sent %d", s.Held(), s.TokenSent(), len(conn.sent))
 	}
 	// Nor is it believed where that token could not be sent.
 	s.ForgetTokenSent()
 	rec.during, conn.fail = hold, errors.New("gone")
-	if checkMachine(t.Context(), rec, s) || s.TokenSent() {
+	if machineAllowed(t, rec, s) || s.TokenSent() {
 		t.Error("believed though it is held")
 	}
 }
@@ -1331,11 +1340,12 @@ func TestAnOpenPageIsToldOfAHeldMachine(t *testing.T) {
 		return s
 	}
 	rec.credential.Held, rec.credential.Stale = true, true
-	if s := connect(); checkMachine(t.Context(), rec, s) || !s.Held() || len(said) != 0 {
+	s := connect()
+	if ok, err := checkMachine(t.Context(), rec, s); ok || !errors.Is(err, machine.ErrUnknownToken) || !s.Held() || len(said) != 0 {
 		t.Errorf("a replaced token: held %v, said %+v", s.Held(), said)
 	}
 	rec.credential.Stale = false
-	if checkMachine(t.Context(), rec, connect()) || len(said) != 1 || payloadOf(said[0])["needsConfirmation"] != true {
+	if machineAllowed(t, rec, connect()) || len(said) != 1 || payloadOf(said[0])["needsConfirmation"] != true {
 		t.Errorf("one that waits: said %+v", said)
 	}
 }
@@ -1569,20 +1579,57 @@ func TestAMachineNotHeldIsSaidToBeAccepted(t *testing.T) {
 		}
 		return n
 	}
-	if checkMachine(t.Context(), rec, s) || accepted() != 0 {
+	if machineAllowed(t, rec, s) || accepted() != 0 {
 		t.Errorf("held: told %d times", accepted())
 	}
 	rec.credential.Held = false
 	rec.during = func() { s.SetHeld(true, s.Holds()) }
-	if checkMachine(t.Context(), rec, s) || accepted() != 0 {
+	if machineAllowed(t, rec, s) || accepted() != 0 {
 		t.Errorf("on an answer older than the hold: told %d times", accepted())
 	}
 	conn.fail = errors.New("gone")
-	checkMachine(t.Context(), rec, s)
+	machineAllowed(t, rec, s)
 	conn.fail = nil
-	checkMachine(t.Context(), rec, s)
-	checkMachine(t.Context(), rec, s)
+	machineAllowed(t, rec, s)
+	machineAllowed(t, rec, s)
 	if accepted() != 1 {
 		t.Errorf("told %d times", accepted())
+	}
+}
+
+func TestARevokedMachinesSocketEnds(t *testing.T) {
+	for _, op := range []wire.Op{wire.OpHello, wire.OpHeartbeat, wire.OpTokenNotKept} {
+		for _, why := range []error{machine.ErrMachineDisabled, machine.ErrUnknownToken, entity.ErrNotFound} {
+			rec := &recordedState{credentialErr: why}
+			s := &machine.Session{Identity: machine.Identity{MachineID: 11}}
+			if op == wire.OpTokenNotKept {
+				s.MarkTokenSent("fresh")
+			}
+			handle := daemonFrames(nil, rec, nil, nil, nil)
+			if err := handle(t.Context(), s, mustControl(t, op, struct{}{})); !errors.Is(err, why) || len(rec.metrics) != 0 {
+				t.Errorf("%s: error %v, metrics %d", op, err, len(rec.metrics))
+			}
+		}
+	}
+}
+
+// A database away for a moment disconnects nobody.
+func TestACheckThatCannotBeMadeEndsNoSocket(t *testing.T) {
+	rec := &recordedState{credentialErr: errors.New("database is down")}
+	s := &machine.Session{Identity: machine.Identity{MachineID: 11}}
+	handle := daemonFrames(nil, rec, nil, nil, nil)
+	if err := handle(t.Context(), s, heartbeatFrame(t, wire.Heartbeat{})); err != nil || len(rec.metrics) != 1 {
+		t.Errorf("error %v, metrics %d", err, len(rec.metrics))
+	}
+}
+
+func TestHeartbeatStopsWhenCheckingAfterTokenReturnFails(t *testing.T) {
+	rec := &recordedState{credentialErr: machine.ErrMachineDisabled}
+	s := &machine.Session{Identity: machine.Identity{MachineID: 11}}
+	s.MarkTokenSent("fresh")
+	s.MarkTokenNotKept()
+	handle := daemonFrames(nil, rec, nil, nil, nil)
+	if err := handle(t.Context(), s, heartbeatFrame(t, wire.Heartbeat{})); !errors.Is(err, rec.credentialErr) || len(rec.asked) != 1 {
+		t.Errorf("heartbeat after token return: %v, checks %d", err, len(rec.asked))
 	}
 }

@@ -381,12 +381,8 @@ func (h *handler) sendSessionLimit(ctx context.Context, userID, machineID string
 	}
 }
 
-// dropMachineSocket closes a machine's socket if this instance holds it.
-//
-// Only this instance's — another one holding the socket will not be reached
-// here. That is a known limit of revoking across instances and is why a
-// disabled machine is also refused at the next authentication: the socket
-// closing is the fast path, not the guarantee.
+// dropMachineSocket closes the local socket immediately. Other instances
+// receive the revocation through the CRUD topic and recheck on heartbeats.
 func (h *handler) dropMachineSocket(machineID string) {
 	if h.machineRegistry == nil {
 		return

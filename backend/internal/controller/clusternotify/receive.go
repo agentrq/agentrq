@@ -14,8 +14,8 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 )
 
-// receive applies a notification if this instance owns its account and has
-// not applied its id yet. One made here already ran here. The listener
+// receive applies revocations on every instance and other notices on the owner.
+// Each id is applied once. One made here already ran here. The listener
 // calls it, one notification at a time.
 func (c *controller) receive(payload string) {
 	n := mapper.FromJSONToClusterNoticeEntity([]byte(payload))
@@ -29,10 +29,10 @@ func (c *controller) receive(payload string) {
 	case n.Origin == c.origin:
 		c.metrics.Notice(n.Kind, DroppedSelf)
 		return
-	case !c.owned.Owns(n.Account):
+	case !RevokesMachine(n.CRUD) && !c.owned.Owns(n.Account):
 		c.metrics.Notice(n.Kind, IgnoredNotOwner)
 		return
-	case !c.admit(n.Account):
+	case !RevokesMachine(n.CRUD) && !c.admit(n.Account):
 		c.metrics.Notice(n.Kind, DroppedFenced)
 		return
 	case !c.recent.add(n.ID):
