@@ -560,6 +560,7 @@ func (ps *WorkspaceServer) sayTold(ctx context.Context, v *unheardVerdict, refus
 	if ps.toldOnCard(ctx, v, update) {
 		return
 	}
+	ps.toldAnswers.Store(v.cardID, true)
 	// Left as it is, closing the task would take back what the agent has.
 	ps.tryAgain("mcp: saying what an agent was told", func() bool { return ps.toldOnCard(ctx, v, update) })
 }

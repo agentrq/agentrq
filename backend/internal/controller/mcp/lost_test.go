@@ -5,6 +5,7 @@
 package mcp
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -674,6 +675,162 @@ func TestTheNextServerTellsOfTheCardsLeft(t *testing.T) {
 	if lists != 2 {
 		t.Errorf("the tasks were listed %d times", lists)
 	}
+}
+
+// A server may die once it stored an answer and before the agent had it: the
+// next one tells the agent, who would wait for good.
+func TestTheNextServerTellsOfAnAnswerItsAgentNeverHad(t *testing.T) {
+	defer func(d time.Duration) { sayAgain = d }(sayAgain)
+	sayAgain = 10 * time.Millisecond
+	ctx := context.Background()
+	const card = 801
+	lost := []string{lostWord, "r1=deny"}
+	for name, tc := range map[string]struct {
+		id, status string // of the card left, r1 and held unless said
+		had        bool   // not held: the agent has it
+		set        func(*cards, *atomic.Bool)
+		says       []string
+		want       string
+		held       bool // in the end
+		untold     bool // cancelled, with nothing said
+	}{
+		"an allow": {status: "allow", says: lost, want: "cancelled"},
+		"a no":     {status: "deny", says: []string{"r1=deny"}, want: "deny"},
+		"slow to write": {status: "allow", says: lost, want: "cancelled", set: func(_ *cards, broken *atomic.Bool) {
+			broken.Store(true)
+			time.AfterFunc(300*time.Millisecond, func() { broken.Store(false) })
+		}},
+		"one the agent had": {status: "allow", had: true, want: "allow"},
+		"one kept here": {status: "allow", want: "allow", held: true, set: func(c *cards, _ *atomic.Bool) {
+			c.ps.unheard = append(c.ps.unheard, &unheardVerdict{requestID: "r1", cardID: card, taskID: 42})
+		}},
+		"one the agent has, its card not saying so yet": {status: "allow", want: "allow", held: true, set: func(c *cards, _ *atomic.Bool) {
+			c.ps.toldAnswers.Store(int64(card), true)
+		}},
+		"a native agent's": {id: "acp1:line:s1:c1", status: "deny", want: "deny", held: true},
+		"asked again under its id": {status: "allow", want: "cancelled", untold: true, set: func(c *cards, _ *atomic.Bool) {
+			c.ps.calls = append(c.ps.calls, &permissionCall{busy: make(chan struct{}, 1), taskID: 43, cardID: 900, p: bash("r1", "id")})
+		}},
+		"one the agent went on after": {status: "allow", want: "allow", set: func(c *cards, _ *atomic.Bool) {
+			c.msgs[42] = append(c.msgs[42], entity.Message{ID: 802, Sender: "agent", Text: "Done.", CreatedAt: time.Now()})
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := lostBench(t)
+			c.msgs = leftCards(t, bash(cmp.Or(tc.id, "r1"), "ls")).msgs
+			c.msgs[42][0].ID = card
+			set := map[string]any{"status": tc.status, messageMetadataAnswered: time.Now()}
+			if !tc.had {
+				set[messageMetadataHeld] = true
+			}
+			if err := c.ps.updateMessageMetadata(ctx, 42, card, set); err != nil {
+				t.Fatal(err)
+			}
+			c.ps.listTasks = func(context.Context, ListTasksFilter) ([]entity.Task, error) {
+				return []entity.Task{{ID: 42}}, nil
+			}
+			var broken atomic.Bool
+			write := c.ps.updateMessageMetadata
+			c.ps.updateMessageMetadata = func(ctx context.Context, task, id int64, md any) error {
+				if broken.Load() {
+					return errors.New("database away")
+				}
+				return write(ctx, task, id, md)
+			}
+			h := listen(t, c.ps, "new")
+			if len(tc.says) == 2 { // not taken at first
+				h.muted.Store(true)
+				c.ps.streamOpened(ctx, "new")
+				h.wait(t)
+				h.muted.Store(false)
+			}
+			if tc.set != nil {
+				tc.set(c, &broken)
+			}
+			c.ps.streamOpened(ctx, "new")
+			h.wait(t, tc.says...)
+			c.ps.toldLeft.Store(false)
+			c.ps.streamOpened(ctx, "new")
+			h.wait(t, tc.says...) // told once
+			end := func() cardMetadata { c.mu.Lock(); defer c.mu.Unlock(); return cardOf(c.msgs[42][0]) }
+			for range 400 {
+				if got := end(); got.Status == tc.want && got.Held == tc.held {
+					break
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+			if got := end(); got.Status != tc.want || got.Held != tc.held || got.AskedAgain != (tc.want == "cancelled" && !tc.untold) {
+				t.Errorf("the card says %+v", got)
+			}
+		})
+	}
+}
+
+// Closed with its task before its card could be written, it says that and no
+// other thing.
+func TestALostAnswerClosedWithItsTaskMeanwhile(t *testing.T) {
+	defer func(d time.Duration) { sayAgain = d }(sayAgain)
+	sayAgain = 10 * time.Millisecond
+	c := lostBench(t)
+	c.msgs = leftCards(t, bash("r1", "ls")).msgs
+	card := c.msgs[42][0].ID
+	c.msgs[42][0].MetadataJSON = []byte(`{"type":"permission_request","requestId":"r1","status":"allow","heldForAgent":true}`)
+	var tries atomic.Int32
+	write := c.ps.updateMessageMetadata
+	c.ps.updateMessageMetadata = func(ctx context.Context, task, id int64, md any) error {
+		if tries.Add(1) == 1 {
+			_ = write(ctx, task, id, map[string]any{"status": "deny", "taskClosed": "completed"})
+			return errors.New("database away")
+		}
+		return write(ctx, task, id, md)
+	}
+	h := listen(t, c.ps, "new")
+	if c.ps.tellAnswerLeft(context.Background(), entity.Task{ID: 42}, card) {
+		t.Error("it still waits")
+	}
+	h.wait(t, lostWord, "r1=deny")
+	time.Sleep(100 * time.Millisecond)
+	if got := c.card(t, 42); got.Status != "deny" || got.TaskClosed != "completed" || tries.Load() != 1 {
+		t.Errorf("after %d writes the card says %+v", tries.Load(), got)
+	}
+}
+
+// The card is read again before its agent is told, and before it is written.
+func TestALostAnswerIsReadAgain(t *testing.T) {
+	defer func(d time.Duration) { sayAgain = d }(sayAgain)
+	sayAgain = 10 * time.Millisecond
+	c := lostBench(t)
+	c.msgs = leftCards(t, bash("r1", "ls")).msgs
+	card := c.msgs[42][0].ID
+	h := listen(t, c.ps, "new")
+	var fails, reads atomic.Int32
+	get := c.ps.getTask
+	c.ps.getTask = func(ctx context.Context, id int64) (entity.Task, error) {
+		if reads.Add(1) == fails.Load() {
+			return entity.Task{}, errors.New("database away")
+		}
+		return get(ctx, id)
+	}
+	left := func(failing int32, held string) bool {
+		c.mu.Lock()
+		c.msgs[42][0].MetadataJSON = []byte(`{"type":"permission_request","requestId":"r1","status":"allow"` + held + `}`)
+		c.mu.Unlock()
+		reads.Store(0)
+		fails.Store(failing)
+		return c.ps.tellAnswerLeft(context.Background(), entity.Task{ID: 42}, card)
+	}
+	if left(0, "") {
+		t.Error("one the agent has by now still waits")
+	}
+	if !left(1, `,"heldForAgent":true`) {
+		t.Error("one that cannot be read is passed over for good")
+	}
+	h.wait(t)
+	if left(2, `,"heldForAgent":true`) {
+		t.Error("one told of still waits")
+	}
+	h.wait(t, lostWord, "r1=deny")
+	c.waitStatuses(t, 42, "cancelled")
 }
 
 // A task that cannot be read is passed over, and the others are still told of.

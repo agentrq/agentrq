@@ -7,6 +7,8 @@ package mcp
 import (
 	"context"
 	"errors"
+	"maps"
+	"slices"
 	"time"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -239,9 +241,80 @@ func (ps *WorkspaceServer) tellLeft(ctx context.Context) {
 				if _, waits := ps.closeAnsweredCard(ctx, entity.PermissionVerdict{TaskID: t.ID, CardID: m.ID, RequestID: c.RequestID, Behavior: "allow"}); waits {
 					later(nil, t.ID)
 				}
+			} else if c.Type == messageTypePermission && c.Held && !nativeRequest(c.RequestID) && ps.tellAnswerLeft(ctx, t, m.ID) {
+				later(nil, t.ID)
 			}
 		}
 	}
+}
+
+// tellAnswerLeft tells an MCP agent of an answer that its server stored and
+// then ended before the agent was known to have it: a no as it is, an allow as
+// lost, since an agent that did get it is not to act on it twice unasked. It
+// reports whether the card still waits for its agent. The card's call is filed
+// meanwhile, as in closeLeftCard.
+func (ps *WorkspaceServer) tellAnswerLeft(ctx context.Context, t entity.Task, cardID int64) (waits bool) {
+	here := ps.unheardWhere(func(v *unheardVerdict) bool { return v.cardID == cardID })
+	if _, told := ps.toldAnswers.Load(cardID); told || len(here) > 0 || ps.cardHeld != nil && ps.cardHeld(cardID) {
+		return false
+	}
+	call, c, filed, err := ps.fileCardCall(ctx, t.ID, cardID)
+	if !filed {
+		return err != nil
+	}
+	defer call.unlock()
+	defer ps.endCall(call, callClosed)
+	if !c.Held { // the agent has it since
+		return false
+	}
+	update := map[string]any{messageMetadataHeld: nil, messageMetadataAnswered: nil}
+	wentOn := wentOn(t, cardID, c)
+	lost, word := permits(c.Status) && !wentOn, ""
+	if lost {
+		word = lostWord
+		maps.Copy(update, map[string]any{"status": "cancelled", messageMetadataExpired: true})
+	}
+	again := ps.callsWhere(func(o *permissionCall) bool { return o != call && o.p.RequestID == c.RequestID })
+	if len(again) == 0 && !wentOn { // else a no would be for what it asks now
+		if !ps.tellAgent(ctx, t, c.RequestID, word) {
+			return true
+		}
+		if lost {
+			update[messageMetadataAskedAgain] = true
+		}
+	}
+	ps.toldAnswers.Store(cardID, true)
+	write := func() bool {
+		ctx, cancel := context.WithTimeout(context.Background(), lostWriteWait)
+		defer cancel()
+		now, err := ps.getTask(ctx, t.ID)
+		if err != nil {
+			return errors.Is(err, entity.ErrNotFound)
+		}
+		i := slices.IndexFunc(now.Messages, func(m entity.Message) bool { return m.ID == cardID })
+		if i < 0 || !cardOf(now.Messages[i]).Held || cardOf(now.Messages[i]).Status != c.Status {
+			return true // closed with its task meanwhile
+		}
+		if !written(ps.patchMessage(ctx, t.ID, cardID, update)) {
+			return false
+		}
+		if lost {
+			ps.closeLeftRow(ctx, t.ID, cardID, "allowed", "cancelled")
+		}
+		return true
+	}
+	if !write() {
+		ps.tryAgain("mcp: closing the card of a lost answer", write)
+	}
+	return false
+}
+
+// wentOn reports whether the agent wrote in its task after the answer on the
+// card c was given: it does not wait for that one.
+func wentOn(t entity.Task, cardID int64, c cardMetadata) bool {
+	return !c.AnsweredAt.IsZero() && slices.ContainsFunc(t.Messages, func(m entity.Message) bool {
+		return m.ID != cardID && m.Sender == "agent" && m.CreatedAt.After(c.AnsweredAt)
+	})
 }
 
 // expireLost closes a card whose agent was told, so that it no longer asks the
