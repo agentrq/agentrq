@@ -310,6 +310,9 @@ type WorkspaceServer struct {
 	// serve its accounts yet; nil never (see letGo).
 	dbAway   func() bool
 	toldLeft atomic.Bool // the cards a server before this one left were looked for
+	// toldAnswers are the cards, by id, whose agent has the answer though the
+	// card may still say heldForAgent, the write of that having failed.
+	toldAnswers sync.Map
 }
 
 // Close stops the server's background goroutines (StartPing / StartPoller) and
