@@ -55,6 +55,8 @@ type recorder struct {
 	failReply  error
 	failMark   error
 	failBlock  error
+	// onEndTurn is called once, as the next turn's mark is about to be taken.
+	onEndTurn func()
 	// denied is the command a person said no to in the turn, noted the one
 	// the task's note keeps.
 	denied, noted     string
@@ -447,6 +449,13 @@ func (r *recorder) marked(taskID int64) int {
 }
 
 func (r *recorder) EndAgentTurn(_ context.Context, t agentlink.CutTurn) bool {
+	r.mu.Lock()
+	hook := r.onEndTurn
+	r.onEndTurn = nil
+	r.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	i := r.marked(t.TaskID)
