@@ -26,6 +26,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/closedaccounts"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	"github.com/agentrq/agentrq/backend/internal/controller/livestream"
+	"github.com/agentrq/agentrq/backend/internal/controller/noticerepo"
 	"github.com/agentrq/agentrq/backend/internal/controller/telemetry"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
@@ -461,11 +462,13 @@ func (s *addOnServices) readEvent(ctx context.Context, ev entity.CRUDEvent) (e a
 func (s *addOnServices) toAddOnEvent(ctx context.Context, ev entity.CRUDEvent) (addon.Event, error) {
 	wsID := ev.WorkspaceID
 	if wsID == 0 && ev.ResourceType == entity.ResourcePano {
-		id, err := s.repo.PanoDocWorkspace(ctx, ev.UserID, ev.ResourceID)
+		err := noticerepo.UntilRead(ctx, func() (err error) {
+			wsID, err = s.repo.PanoDocWorkspace(ctx, ev.UserID, ev.ResourceID)
+			return err
+		})
 		if err != nil && !errors.Is(err, entity.ErrNotFound) {
 			return addon.Event{}, err
 		}
-		wsID = id
 	}
 	e := addon.Event{
 		Type: addOnEventType(ev), WorkspaceID: wsID, UserID: ev.UserID,
@@ -495,7 +498,12 @@ func actorOf(name string) entity.Actor {
 // snapshot reads the resource an event is about, as the REST API returns
 // it; an empty key when it names none, or it is gone.
 func (s *addOnServices) snapshot(ctx context.Context, e addon.Event) (string, any, error) {
-	key, v, err := s.readSnapshot(ctx, e)
+	var key string
+	var v any
+	err := noticerepo.UntilRead(ctx, func() (err error) {
+		key, v, err = s.readSnapshot(ctx, e)
+		return err
+	})
 	if errors.Is(err, entity.ErrNotFound) {
 		// Gone by now, as a deleted task is: the event names its id.
 		return "", nil, nil

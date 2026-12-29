@@ -52,6 +52,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/mailing"
 	"github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	"github.com/agentrq/agentrq/backend/internal/controller/nodelease"
+	"github.com/agentrq/agentrq/backend/internal/controller/noticerepo"
 	"github.com/agentrq/agentrq/backend/internal/controller/notification"
 	pushctrl "github.com/agentrq/agentrq/backend/internal/controller/push"
 	regionctrl "github.com/agentrq/agentrq/backend/internal/controller/region"
@@ -892,7 +893,7 @@ func New(cfg Config) (*App, error) {
 	mcpManager.StartWaitingCheck(appCtx, agenttask.WaitedOn(repo))
 
 	slackCtrl := slackctrl.New(slackctrl.Params{
-		Repository:    repo,
+		Repository:    noticerepo.New(repo),
 		SlackSvc:      slackSvc,
 		Crud:          crudCtrl,
 		MCPManager:    mcpManager,
@@ -926,7 +927,7 @@ func New(cfg Config) (*App, error) {
 	})
 
 	notificationSvc, err := notification.New(notification.Params{
-		Repository: repo,
+		Repository: noticerepo.New(repo),
 		PubSub:     pubsubSvc,
 		MemQ:       mqSvc,
 		SMTP:       mailCtrl,
@@ -945,7 +946,7 @@ func New(cfg Config) (*App, error) {
 
 	pushCtrl := pushctrl.New(pushctrl.Params{
 		Config:     cfg.WebPush,
-		Repository: repo,
+		Repository: noticerepo.New(repo),
 		PubSub:     pubsubSvc,
 		IDGen:      ids,
 		BasePath:   cfg.App.BasePath,
