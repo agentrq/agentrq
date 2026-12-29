@@ -12,6 +12,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -37,7 +38,16 @@ const (
 	cimdDefaultTTL   = 10 * time.Minute
 	cimdMinTTL       = 60 * time.Second
 	cimdMaxTTL       = 24 * time.Hour
+
+	cimdCacheLimit  = 256
+	cimdFetchLimit  = 16
+	cimdHostLimit   = 4
+	cimdCallerLimit = 2
 )
+
+// ErrCIMDBusy says the fetch places are taken: nothing is known to be wrong
+// with the client, so the request is worth trying again.
+const ErrCIMDBusy err = "cimd: too many concurrent metadata fetches"
 
 // CIMDResolver fetches and validates Client ID Metadata Documents so a
 // client_id can itself be the client's registration, with no server-side
@@ -50,19 +60,31 @@ type CIMDResolver interface {
 	// Resolve fetches (or returns a cached, previously-validated copy of) the
 	// client metadata document at the clientID URL. Callers MUST abort the
 	// authorization request on error, per the draft's guidance.
-	Resolve(ctx context.Context, clientID string) (*ClientMetadata, error)
+	// caller is the peer address asking: resolving happens before sign-in,
+	// so no one caller may hold more than a few of the fetch places.
+	Resolve(ctx context.Context, clientID, caller string) (*ClientMetadata, error)
 }
 
 type cimdCacheEntry struct {
 	metadata  *ClientMetadata
 	expiresAt time.Time
+	lastUsed  time.Time
+}
+
+type cimdFetch struct {
+	host     string
+	caller   string
+	done     chan struct{}
+	metadata *ClientMetadata
+	err      error
 }
 
 type cimdResolver struct {
 	client *http.Client
 
-	mu    sync.Mutex
-	cache map[string]cimdCacheEntry
+	mu      sync.Mutex
+	cache   map[string]cimdCacheEntry
+	pending map[string]*cimdFetch
 }
 
 // NewCIMDResolver returns a CIMDResolver that fetches documents over a
@@ -77,7 +99,8 @@ func NewCIMDResolver() CIMDResolver {
 	}
 	// Proxy stays unset: DialContext opens the tunnel itself, after the
 	// address check, which net/http would run on the proxy's own address.
-	transport := &http.Transport{DialContext: d.DialContext}
+	// A stream of distinct hosts must not leave an idle socket for each.
+	transport := &http.Transport{DialContext: d.DialContext, DisableKeepAlives: true}
 
 	return &cimdResolver{
 		client: &http.Client{
@@ -178,29 +201,93 @@ func parseClientIDURL(clientID string) (*url.URL, error) {
 	return u, nil
 }
 
-func (r *cimdResolver) Resolve(ctx context.Context, clientID string) (*ClientMetadata, error) {
-	if _, err := parseClientIDURL(clientID); err != nil {
+// callerKey counts an IPv6 caller by its /64, which is what one machine is
+// commonly given.
+func callerKey(caller string) string {
+	if ip, err := netip.ParseAddr(caller); err == nil && ip.Is6() && !ip.Is4In6() {
+		return netip.PrefixFrom(ip, 64).Masked().String()
+	}
+	return caller
+}
+
+func (r *cimdResolver) Resolve(ctx context.Context, clientID, caller string) (*ClientMetadata, error) {
+	u, err := parseClientIDURL(clientID)
+	if err != nil {
 		return nil, fmt.Errorf("cimd: invalid client_id URL: %w", err)
 	}
 
 	r.mu.Lock()
-	if entry, ok := r.cache[clientID]; ok && time.Now().Before(entry.expiresAt) {
+	now := time.Now()
+	if entry, ok := r.cache[clientID]; ok && now.Before(entry.expiresAt) {
+		entry.lastUsed = now
+		r.cache[entry.metadata.ClientID] = entry
 		r.mu.Unlock()
 		return entry.metadata, nil
 	}
-	r.mu.Unlock()
-
-	metadata, ttl, err := r.fetch(ctx, clientID)
-	if err != nil {
-		// The draft forbids caching error/invalid responses.
-		return nil, err
+	delete(r.cache, clientID)
+	if f := r.pending[clientID]; f != nil {
+		r.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-f.done:
+			return f.metadata, f.err
+		}
 	}
 
-	r.mu.Lock()
-	r.cache[clientID] = cimdCacheEntry{metadata: metadata, expiresAt: time.Now().Add(ttl)}
+	// Reject excess misses before allocating any per-URL or per-host state.
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	caller = callerKey(caller)
+	onHost, byCaller := 0, 0
+	for _, f := range r.pending {
+		if f.host == host {
+			onHost++
+		}
+		if f.caller == caller {
+			byCaller++
+		}
+	}
+	if len(r.pending) >= cimdFetchLimit || onHost >= cimdHostLimit || byCaller >= cimdCallerLimit {
+		r.mu.Unlock()
+		return nil, ErrCIMDBusy
+	}
+	if r.pending == nil {
+		r.pending = make(map[string]*cimdFetch)
+	}
+	f := &cimdFetch{host: host, caller: caller, done: make(chan struct{})}
+	r.pending[clientID] = f
 	r.mu.Unlock()
 
-	return metadata, nil
+	// Others may be waiting on this fetch, so the caller who began it going
+	// away must not fail it. The client's timeout still bounds it.
+	metadata, ttl, err := r.fetch(context.WithoutCancel(ctx), clientID)
+	r.mu.Lock()
+	delete(r.pending, clientID)
+	if err == nil {
+		r.store(metadata, ttl)
+	}
+	f.metadata, f.err = metadata, err
+	close(f.done)
+	r.mu.Unlock()
+	return metadata, err
+}
+
+// Under mu, sweep expired documents before evicting a live one. Only a
+// successful fetch pays for the bounded scan, since TTLs vary by document.
+func (r *cimdResolver) store(metadata *ClientMetadata, ttl time.Duration) {
+	now := time.Now()
+	var oldest string
+	for id, entry := range r.cache {
+		if !now.Before(entry.expiresAt) {
+			delete(r.cache, id)
+		} else if oldest == "" || entry.lastUsed.Before(r.cache[oldest].lastUsed) {
+			oldest = id
+		}
+	}
+	if len(r.cache) >= cimdCacheLimit {
+		delete(r.cache, oldest)
+	}
+	r.cache[metadata.ClientID] = cimdCacheEntry{metadata: metadata, expiresAt: now.Add(ttl), lastUsed: now}
 }
 
 func (r *cimdResolver) fetch(ctx context.Context, clientID string) (*ClientMetadata, time.Duration, error) {
@@ -249,6 +336,9 @@ func (r *cimdResolver) fetch(ctx context.Context, clientID string) (*ClientMetad
 	// codeql[go/request-forgery]
 	resp, err := r.client.Do(req)
 	if err != nil {
+		// net/http detaches dials from request cancellation. Cancel abandoned
+		// dials before releasing the slot, including on a client timeout.
+		r.client.CloseIdleConnections()
 		return nil, 0, fmt.Errorf("cimd: fetch failed: %w", err)
 	}
 	defer resp.Body.Close()

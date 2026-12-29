@@ -1043,8 +1043,12 @@ func New(cfg Config) (*App, error) {
 	launcher = newLauncher(cfg, deployment, crudCtrl, mcpManager, machineRegistry, tokenSvc)
 	launcher.Number = numbers.Read
 
+	// Both authorization endpoints share one metadata cache and fetch budget.
+	cimd := auth.NewCIMDResolver()
+
 	// CoreMCP Handler
 	if _, err := handlercoremcp.New(handlercoremcp.Params{
+		CIMD:       cimd,
 		Crud:       crudCtrl,
 		Pano:       agentPano,
 		ForkMerger: forkMerger,
@@ -1071,6 +1075,7 @@ func New(cfg Config) (*App, error) {
 
 	// MCP Handler
 	if _, err := handlermcp.New(handlermcp.Params{
+		CIMD:         cimd,
 		MCPManager:   mcpManager,
 		Crud:         crudCtrl,
 		TokenSvc:     tokenSvc,

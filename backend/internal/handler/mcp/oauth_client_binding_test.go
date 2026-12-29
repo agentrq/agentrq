@@ -40,13 +40,15 @@ func (m *bindingTokenSvc) ValidateClientRegistrationToken(tokenStr string) (*aut
 type fakeCIMD struct {
 	metadata map[string]*auth.ClientMetadata
 	err      error
+	caller   string
 }
 
 func (f *fakeCIMD) IsClientIDURL(clientID string) bool {
 	return strings.HasPrefix(clientID, "https://")
 }
 
-func (f *fakeCIMD) Resolve(ctx context.Context, clientID string) (*auth.ClientMetadata, error) {
+func (f *fakeCIMD) Resolve(ctx context.Context, clientID, caller string) (*auth.ClientMetadata, error) {
+	f.caller = caller
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -468,5 +470,22 @@ func TestAuthorize_LoopbackRedirectURIIgnoresPort(t *testing.T) {
 				t.Errorf("expected 400 for %q, got %d", redirectURI, w.Code)
 			}
 		})
+	}
+}
+
+// A busy resolver says nothing against the client, so the person is told to
+// try again and not that it is invalid. The resolver is told who is asking.
+func TestAuthorize_BusyResolverAsksToTryAgain(t *testing.T) {
+	cimd := &fakeCIMD{err: auth.ErrCIMDBusy}
+	req := authorizeRequest("https://client.example/app", "cursor://callback")
+	req.RemoteAddr = "198.51.100.7:4000"
+	w := httptest.NewRecorder()
+	setupBindingRouter(&bindingTokenSvc{}, cimd).ServeHTTP(w, req)
+
+	if w.Code != http.StatusServiceUnavailable || w.Header().Get("Retry-After") == "" || strings.Contains(w.Body.String(), "invalid_client") {
+		t.Errorf("got %d, Retry-After %q: %s", w.Code, w.Header().Get("Retry-After"), w.Body.String())
+	}
+	if cimd.caller != "198.51.100.7" {
+		t.Errorf("caller = %q, want the peer address", cimd.caller)
 	}
 }

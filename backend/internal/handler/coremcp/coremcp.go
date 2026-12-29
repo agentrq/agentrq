@@ -21,6 +21,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	mcpevent "github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/clientip"
 	"github.com/agentrq/agentrq/backend/internal/handler/authmd"
 	"github.com/agentrq/agentrq/backend/internal/handler/authzanswer"
 	"github.com/agentrq/agentrq/backend/internal/handler/oauthconsent"
@@ -670,11 +671,16 @@ func (h *handler) oauthAuthorizeHandler() http.Handler {
 		client := oauthconsent.Client{ID: clientID}
 		switch {
 		case clientID != "" && h.cimd.IsClientIDURL(clientID):
-			metadata, err := h.cimd.Resolve(r.Context(), clientID)
+			metadata, err := h.cimd.Resolve(r.Context(), clientID, clientip.FromRequest(r))
 			if err != nil {
 				// The draft requires aborting the authorization request when
 				// the client's metadata document can't be fetched/validated.
 				zlog.Warn().Err(err).Str("client_id", clientID).Msg("CIMD resolution failed")
+				if errors.Is(err, auth.ErrCIMDBusy) {
+					w.Header().Set("Retry-After", "5")
+					http.Error(w, "temporarily_unavailable: the server is busy checking other clients, try again in a moment", http.StatusServiceUnavailable)
+					return
+				}
 				http.Error(w, "invalid_client: could not resolve client_id metadata document", http.StatusBadRequest)
 				return
 			}
