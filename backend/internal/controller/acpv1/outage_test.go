@@ -20,7 +20,8 @@ const (
 )
 
 // leftRunning is running, whose task is still unfinished once its turn ends.
-func leftRunning() *recorder {
+func leftRunning(t *testing.T) *recorder {
+	shrink(t, &askAfter, 20*time.Millisecond)
 	rec := running()
 	rec.unfinished = true
 	return rec
@@ -42,7 +43,7 @@ func (r *recorder) gaveOut(t *testing.T, l agentlink.Link, want int) {
 // task ongoing, with nothing waiting, has its agent asked about it, once.
 func TestAskAfterOutage(t *testing.T) {
 	t.Run("the agent is asked at once, and only once", func(t *testing.T) {
-		rec := leftRunning()
+		rec := leftRunning(t)
 		a, l := takenOver(t, rec)
 		a.caughtUp()
 		a.chunk("old-1", "agent_message_chunk", "Could not reach AgentRQ.")
@@ -65,7 +66,7 @@ func TestAskAfterOutage(t *testing.T) {
 	})
 
 	t.Run("a question another server takes over is not followed by a second", func(t *testing.T) {
-		rec := leftRunning()
+		rec := leftRunning(t)
 		rec.cut[0].Asked = true
 		a, l := takenOver(t, rec)
 		a.caughtUp()
@@ -76,7 +77,7 @@ func TestAskAfterOutage(t *testing.T) {
 	})
 
 	t.Run("one cut off before it was put is carried on, not asked again", func(t *testing.T) {
-		rec := leftRunning()
+		rec := leftRunning(t)
 		a, _ := takenOver(t, rec)
 		rec.read(func() { rec.onAsk = func() { go a.hub.CloseAll("bye") } })
 		a.caughtUp()
@@ -109,7 +110,7 @@ func TestAskAfterOutage(t *testing.T) {
 		"a turn whose end the person has a note of": {result: `{"stopReason":"max_tokens"}`},
 	} {
 		t.Run("nothing is asked after "+name, func(t *testing.T) {
-			rec := leftRunning()
+			rec := leftRunning(t)
 			a, l := takenOver(t, rec)
 			if c.before != nil {
 				rec.read(func() { c.before(rec) })
@@ -130,7 +131,7 @@ func TestAskAfterOutage(t *testing.T) {
 	}
 
 	t.Run("nothing is asked after a turn that failed", func(t *testing.T) {
-		rec := leftRunning()
+		rec := leftRunning(t)
 		a, l := takenOver(t, rec)
 		a.caughtUp()
 		a.write(`{"jsonrpc":"2.0","id":0,"error":{"code":-32603,"message":"boom"}}`)
@@ -149,7 +150,7 @@ func TestAskAfterOutage(t *testing.T) {
 	})
 
 	t.Run("a message that waits goes to the agent instead", func(t *testing.T) {
-		rec := leftRunning()
+		rec := leftRunning(t)
 		rec.written = []agentlink.Message{{Text: "also this", At: turnStart.Add(time.Second)}}
 		a, l := takenOver(t, rec)
 		a.caughtUp()
@@ -160,7 +161,7 @@ func TestAskAfterOutage(t *testing.T) {
 	})
 
 	t.Run("the hourly status check, on its way already, is the question", func(t *testing.T) {
-		rec := leftRunning()
+		rec := leftRunning(t)
 		a, l := takenOver(t, rec)
 		l.DeliverTask(agentlink.WithStatusCheck(context.Background()), 42, "how is it going?")
 		a.caughtUp()
@@ -171,7 +172,7 @@ func TestAskAfterOutage(t *testing.T) {
 	})
 
 	t.Run("a Stop as the question is marked drops it", func(t *testing.T) {
-		rec := leftRunning()
+		rec := leftRunning(t)
 		a, l := takenOver(t, rec)
 		rec.read(func() { rec.onAsk = func() { l.CancelTask(context.Background(), 42) } })
 		a.caughtUp()
@@ -192,7 +193,7 @@ func TestAskAfterOutage(t *testing.T) {
 		"the person wrote to the agent": {func(_ *recorder, l agentlink.Link) { l.DeliverTask(context.Background(), 42, "do more") }, "do more"},
 	} {
 		t.Run("behind another turn, "+name, func(t *testing.T) {
-			rec := leftRunning()
+			rec := leftRunning(t)
 			a, l := takenOver(t, rec)
 			l.DeliverTask(context.Background(), 43, "another task")
 			a.caughtUp()
@@ -215,6 +216,120 @@ func TestAskAfterOutage(t *testing.T) {
 			}
 			a.quiet()
 		})
+	}
+}
+
+// The question is held a moment, for what the person queued in the composer
+// goes to the agent instead, and is put only while it is still to be.
+func TestTheQuestionAfterAnOutageComesLast(t *testing.T) {
+	for name, c := range map[string]struct {
+		meanwhile func(*recorder, agentlink.Link)
+		then      string
+	}{
+		"the composer sends what it held": {func(_ *recorder, l agentlink.Link) { l.DeliverTask(context.Background(), 42, "and the changelog") }, "and the changelog"},
+		"a Stop reaches another server":   {func(r *recorder, _ agentlink.Link) { r.MarkAgentTurn(context.Background(), 42, time.Time{}) }, ""},
+		"a Stop reaches this one":         {func(_ *recorder, l agentlink.Link) { l.CancelTask(context.Background(), 42) }, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := leftRunning(t)
+			shrink(t, &askAfter, 500*time.Millisecond)
+			a, l := takenOver(t, rec)
+			a.caughtUp()
+			a.ends(endTurn)
+			waitFor(t, func() bool {
+				l.(*link).e.mu.Lock()
+				defer l.(*link).e.mu.Unlock()
+				return len(l.(*link).e.asking) == 1
+			})
+			waitFor(t, func() bool { return !l.(*link).e.q.free() && len(l.(*link).e.q.behind(42)) == 0 })
+			c.meanwhile(rec, l)
+			if c.then != "" {
+				a.answer(a.expectPrompt("old-1", c.then), endTurn)
+			}
+			rec.gaveOut(t, l, 1)
+			a.quiet()
+		})
+	}
+
+	// The task's session was let go while its question waited.
+	evicted := func(t *testing.T) (*recorder, *agent, agentlink.Link, rpcMessage) {
+		t.Helper()
+		rec := leftRunning(t)
+		shrink(t, &maxSessions, 1)
+		a, l := takenOver(t, rec)
+		l.DeliverTask(context.Background(), 43, "another task")
+		a.caughtUp()
+		a.ends(endTurn)
+		a.answer(a.expect("session/new"), `{"sessionId":"new-1"}`)
+		a.answer(a.expect("session/close"), `{}`)
+		a.answer(a.expectPrompt("new-1", "another task"), endTurn)
+		return rec, a, l, a.expect("session/resume")
+	}
+	t.Run("the task is finished as its session opens", func(t *testing.T) {
+		rec, a, l, resume := evicted(t)
+		footers := rec.turnEnds(42)
+		rec.read(func() { rec.unfinished = false })
+		a.answer(resume, `{}`)
+		a.answer(a.expect("session/close"), `{}`) // the other task's, let go in turn
+		rec.gaveOut(t, l, 1)
+		if rec.turnEnds(42) != footers {
+			t.Error("a question that was not put ended a turn on the page")
+		}
+		a.quiet()
+	})
+	t.Run("the connection ends as its session opens", func(t *testing.T) {
+		rec, a, _, _ := evicted(t)
+		a.hub.CloseAll("bye")
+		rec.gone(t)
+		rec.read(func() {
+			if len(rec.cut) != 1 || !rec.cut[0].Asked {
+				t.Errorf("marked %+v, want the question, to be carried on", rec.cut)
+			}
+			if slices.ContainsFunc(rec.log, func(s string) bool { return strings.Contains(s, "hit an error") }) {
+				t.Errorf("the human read %q, want no error of the agent's", rec.log)
+			}
+		})
+	})
+
+	t.Run("a killed gateway's next one carries on a question that waited", func(t *testing.T) {
+		rec := leftRunning(t)
+		a, l := takenOver(t, rec)
+		l.DeliverTask(context.Background(), 43, "another task")
+		a.caughtUp()
+		a.ends(endTurn)
+		a.answer(a.expect("session/new"), `{"sessionId":"new-1"}`)
+		a.expectPrompt("new-1", "another task")
+		rec.wait(t, func() bool { return rec.outageAsks == 1 })
+		waitFor(t, func() bool { return !l.(*link).Runs(42) })
+		rec.read(func() {
+			rec.cutHeldBy = l.ID()
+			rec.cut = slices.DeleteFunc(rec.cut, func(c agentlink.CutTurn) bool { return c.TaskID == 43 })
+		})
+		b := a.again()
+		b.control(`{"agentrqBridge":"turn"}`)
+		b.answer(b.expect("initialize"), string(fixture(t, "initialize.response.json")))
+		b.answer(b.expect("session/new"), `{"sessionId":"idle-2"}`)
+		b.quiet()
+		a.conn().End(errGatewayGone)
+		b.answer(b.expect("session/resume"), `{}`)
+		b.expectPrompt("old-1", carriesOn)
+	})
+}
+
+// A call can learn that the connection has ended before the engine hears: that
+// is a cut, never an error of the agent's.
+func TestSawEnd(t *testing.T) {
+	rec := &recorder{}
+	a := startAgent(t, rec)
+	a.ready(rec, `{"sessionId":"idle-1"}`)
+	e := rec.link(t).(*link).e
+	for _, err := range []error{nil, errTooManyCalls} {
+		if e.sawEnd(err); e.isEnding() {
+			t.Fatalf("%v ended the connection", err)
+		}
+	}
+	if e.sawEnd(errPeerClosed); !e.isEnding() {
+		t.Fatal("the connection is not seen to end")
 	}
 }
 

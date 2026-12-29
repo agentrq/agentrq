@@ -579,7 +579,13 @@ func (e *engineV1) runTurn(d delivery) {
 	ended := false                           // the turn was prompted, and awaitTurn saw to its end
 	if d.asks != nil {
 		defer func() {
-			if !ended && !e.isEnding() {
+			if e.isEnding() {
+				return // to be carried on, teardown tells of it
+			}
+			e.mu.Lock()
+			delete(e.asking, d.taskID)
+			e.mu.Unlock()
+			if !ended {
 				e.ws.EndAgentTurn(e.ctx, *d.asks) // not asked: left marked, it would be carried on
 			}
 		}()
@@ -617,8 +623,8 @@ func (e *engineV1) runTurn(d delivery) {
 		return // stopped before it started
 	}
 	if d.asks != nil {
-		// It may have waited behind another task's turn, and this one moved on.
-		if started = len(e.q.behind(d.taskID)) == 0 && e.ws.LeftUnfinished(e.ctx, d.taskID); !started {
+		e.letPersonGoFirst(d)
+		if started = !e.isEnding() && e.stillAsks(d); !started {
 			return
 		}
 	}
@@ -636,6 +642,7 @@ func (e *engineV1) runTurn(d delivery) {
 		defer e.endCarryOn()
 	}
 	s, fresh, err := e.sessionFor(e.ctx, d.taskID)
+	e.sawEnd(err)
 	if err != nil {
 		if e.isEnding() {
 			return // the person has the note from when the turn was cut
@@ -650,6 +657,11 @@ func (e *engineV1) runTurn(d delivery) {
 		return
 	}
 	if skipped = e.q.cancelledSince(d.taskID, d.seq); skipped {
+		e.setIdle(s)
+		return
+	}
+	if d.asks != nil && !e.stillAsks(d) {
+		started = false
 		e.setIdle(s)
 		return
 	}
@@ -723,6 +735,15 @@ func (e *engineV1) runTurn(d delivery) {
 	})
 }
 
+// sawEnd takes the connection for ending when err says so, which a call can
+// learn before the engine hears: its turn is cut off, to be carried on, and
+// has no error of the agent's.
+func (e *engineV1) sawEnd(err error) {
+	if errors.Is(err, errPeerClosed) {
+		e.ending(e.c.Err())
+	}
+}
+
 // awaitOpenAccount holds a turn, in its slot, or an allow, while the account is
 // closed, until ctx ends: a message queued before, or a cut turn's carry-on,
 // starts once it is open.
@@ -750,12 +771,8 @@ func (e *engineV1) awaitTurn(s *session, d delivery, answer func(ctx context.Con
 	s.stopTurn, s.seq, s.messages = stopTurn, d.seq, d.messages
 	e.mu.Unlock()
 	err := answer(turnCtx, &resp, sent)
-	sent()                 // for one that failed before
-	if errors.Is(err, errPeerClosed) {
-		// The connection ended as the prompt went out, before the engine heard:
-		// a turn cut off, to be carried on, and no error of the agent's.
-		e.ending(e.c.Err())
-	}
+	sent() // for one that failed before
+	e.sawEnd(err)
 	answered := err == nil // before a Stop's silence or error reads as an end
 	e.mu.Lock()
 	s.stopTurn = nil
@@ -1061,10 +1078,41 @@ func (e *engineV1) askAfterOutage(taskID int64, seq uint64) {
 		e.ws.EndAgentTurn(e.ctx, turn) // the agent goes on with that
 		return
 	}
+	e.mu.Lock()
+	if e.asking == nil {
+		e.asking = map[int64]agentlink.CutTurn{}
+	}
+	e.asking[taskID] = turn
+	e.mu.Unlock()
 	asked := e.q.queue(delivery{taskID: taskID, content: question, at: turn.StartedAt, check: true, asks: &turn})
 	if e.q.cancelledSince(taskID, seq) {
 		e.q.cancelTurn(taskID, asked) // a Stop pressed since the turn ended is of this one too
 	}
+}
+
+// letPersonGoFirst holds the question d a moment, in its slot: the footer just
+// posted has the composer send what the person queued during the turn, and
+// that goes to the agent instead.
+func (e *engineV1) letPersonGoFirst(d delivery) {
+	const looks = 20
+	for range looks {
+		if len(e.q.behind(d.taskID)) > 0 || e.q.cancelledSince(d.taskID, d.seq) {
+			return
+		}
+		select {
+		case <-e.ctx.Done():
+			return
+		case <-time.After(e.lim.askAfter / looks):
+		}
+	}
+}
+
+// stillAsks reports whether the question d is still to be put: the task may
+// have moved on since it was queued. Its mark is gone after a Stop handled by
+// another server, or a message's turn that came first.
+func (e *engineV1) stillAsks(d delivery) bool {
+	return !e.q.cancelledSince(d.taskID, d.seq) && len(e.q.behind(d.taskID)) == 0 &&
+		e.ws.LeftUnfinished(e.ctx, d.taskID) && e.ws.HolderOfTurn(e.ctx, *d.asks) == agentlink.TurnMine
 }
 
 // waitAfterDeny posts the note of a turn the agent ended over a no, and

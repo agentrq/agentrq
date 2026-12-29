@@ -65,6 +65,17 @@ func TestAskAfterOutage(t *testing.T) {
 		"while a question waits":           func(m *moving, _ *entity.Task) { m.says(4, 4, "agent", whichOne) },
 		"while a message waits for it":     func(m *moving, _ *entity.Task) { m.says(4, 4, "human", `{}`); m.msgs[3].WaitsForAgent = true },
 		"after the agent asked the person": func(m *moving, _ *entity.Task) { m.msgs[1].Text = "Shall I push it? \n" },
+		"after a question, then a closing line": func(m *moving, _ *entity.Task) {
+			m.msgs[1].Text = "Shall I push it?"
+			m.says(4, 4, "agent", `{}`)
+		},
+		"while a card's button waits": func(m *moving, _ *entity.Task) {
+			m.says(4, 4, "agent", `{"type":"a2ui","messages":[{"updateComponents":{"components":[{"component":"Button","action": {"event": {"name":"main"}}}]}}]}`)
+		},
+		"after a card that asks in words": func(m *moving, _ *entity.Task) {
+			m.says(4, 4, "agent", `{"type":"a2ui"}`)
+			m.msgs[3].Text = "Which branch?"
+		},
 	} {
 		t.Run("asks nothing "+name, func(t *testing.T) {
 			m, task := leftOngoing(t)
@@ -83,4 +94,33 @@ func TestAskAfterOutage(t *testing.T) {
 			t.Fatal("the task waits for a person who has answered")
 		}
 	})
+
+	t.Run("a card that shows the result, with a link, waits for nobody", func(t *testing.T) {
+		m, _ := leftOngoing(t)
+		m.says(4, 4, "agent", `{"type":"a2ui","messages":[{"updateComponents":{"components":[{"component":"Button","action":{"functionCall":{"call":"openUrl"}}}]}}]}`)
+		if !m.ps.LeftUnfinished(ctx, 42) {
+			t.Fatal("the task waits for a person who has nothing to answer")
+		}
+	})
+
+	t.Run("a question answered on its own card does not wait", func(t *testing.T) {
+		m, _ := leftOngoing(t)
+		m.says(4, 4, "agent", `{"type":"elicitation_request","status":"answered"}`)
+		m.msgs[3].Text = "Which one?"
+		if !m.ps.LeftUnfinished(ctx, 42) {
+			t.Fatal("the task waits for an answer it has")
+		}
+	})
+}
+
+func TestQuestionMark(t *testing.T) {
+	for text, want := range map[string]bool{
+		"Shall I push it?": true, "**Shall I push it?**": true, "He said \"push it?\"": true, "Shall I? Waiting for you.": true,
+		"要我推送吗？": true, "要我推送吗？谢谢": true, "هل أدفعه؟": true, "Je pousse ?": true,
+		"Done.": false, "See https://example.com/a?b=c for it.": false, "": false,
+	} {
+		if got := questionMark.MatchString(text); got != want {
+			t.Errorf("%q asks: %v, want %v", text, got, want)
+		}
+	}
 }

@@ -394,7 +394,8 @@ func replyState(t entity.Task, now time.Time) entity.TaskReplyState {
 	}
 	last := conversation[len(conversation)-1]
 	state.LastMessageAt, state.LastMessageBy = last.CreatedAt, last.Sender
-	if meta, _ := last.Metadata.(map[string]any); last.Sender == "agent" && meta["type"] != "elicitation_request" && card.Asks(last.Text) {
+	if meta, _ := last.Metadata.(map[string]any); last.Sender == "agent" && meta["type"] != "elicitation_request" &&
+		strings.HasSuffix(strings.TrimRight(last.Text, " \t\n\r"), "?") {
 		state.AwaitingReply = true
 	}
 	return state

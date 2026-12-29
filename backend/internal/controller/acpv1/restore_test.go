@@ -224,6 +224,7 @@ func TestRestore(t *testing.T) {
 		e := &engineV1{c: newConnection("A", 100, "user-1", bridgeMeta{}), ctx: ctx, stop: stop, lim: currentLimits(),
 			updates: make(chan update), sessions: newSessionSet(), ws: rec, cause: errPeerClosed,
 			caps: agentCapabilities{LoadSession: true}, agent: agentlink.IdentityReport{Name: "agent-a"}}
+		e.peer = newPeer(e.c.Send, e)
 		if _, _, err := e.sessionFor(context.Background(), 42); !errors.Is(err, errPeerClosed) {
 			t.Fatalf("sessionFor returned %v, want %v", err, errPeerClosed)
 		}

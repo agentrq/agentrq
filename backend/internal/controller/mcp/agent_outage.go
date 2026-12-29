@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
@@ -49,8 +50,8 @@ func (ps *WorkspaceServer) AskAfterOutage(ctx context.Context, taskID int64) (ag
 }
 
 // LeftUnfinished reports whether a task whose turn has ended is the agent's and
-// ongoing, with nothing in it that waits: for the person, on a card or on a
-// question the agent wrote last, or for the agent, a message.
+// ongoing, with nothing in it that waits: for the person, on a card or a
+// question they have not written since, or for the agent, a message.
 func (ps *WorkspaceServer) LeftUnfinished(ctx context.Context, taskID int64) bool {
 	if ps.AccountClosed() || ps.writable(ctx) != nil {
 		return false
@@ -63,8 +64,7 @@ func (ps *WorkspaceServer) LeftUnfinished(ctx context.Context, taskID int64) boo
 	if t.Status != "ongoing" || t.Assignee != "agent" || len(waitingIn(t.Messages)) > 0 {
 		return false
 	}
-	now := time.Now()
-	var last entity.Message
+	now, waits := time.Now(), false
 	for _, m := range oldestFirst(t) {
 		var meta map[string]any
 		_ = json.Unmarshal(m.MetadataJSON, &meta)
@@ -72,8 +72,30 @@ func (ps *WorkspaceServer) LeftUnfinished(ctx context.Context, taskID int64) boo
 			return false
 		}
 		if inConversation(m) {
-			last = m
+			waits = m.Sender == "agent" && (waits || asksPerson(m))
 		}
 	}
-	return last.Sender != "agent" || cardOf(last).Type != "" || !card.Asks(last.Text)
+	return !waits
+}
+
+var (
+	// A question mark that ends a word, whatever markup or quote closes behind
+	// it: not one in a link.
+	questionMark = regexp.MustCompile("[?؟][\"'”’»)\\]*_~`]*(?:\\s|$)|？")
+	// The button of a card whose click is the person's answer, not a link's.
+	answerButton = regexp.MustCompile(`"action"\s*:\s*\{\s*"event"\s*:`)
+)
+
+// asksPerson reports whether an agent's message puts something to the person.
+// Taken for a question by mistake, a task only waits for the hourly check.
+func asksPerson(m entity.Message) bool {
+	switch cardOf(m).Type {
+	case card.Elicitation:
+		return false // it has a status of its own
+	case MessageTypeA2UI:
+		if answerButton.Match(m.MetadataJSON) {
+			return true
+		}
+	}
+	return questionMark.MatchString(m.Text)
 }

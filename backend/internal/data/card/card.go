@@ -10,10 +10,7 @@
 // ours.
 package card
 
-import (
-	"strings"
-	"time"
-)
+import "time"
 
 // The metadata types of the two cards.
 const (
@@ -59,10 +56,4 @@ func Waits(meta map[string]any, askedAt, now time.Time) bool {
 		return now.Before(Deadline(meta, askedAt))
 	}
 	return false
-}
-
-// Asks reports whether an agent's plain message puts a question to the person:
-// it ends in a question mark.
-func Asks(text string) bool {
-	return strings.HasSuffix(strings.TrimRight(text, " \t\n\r"), "?")
 }
