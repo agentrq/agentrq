@@ -96,9 +96,36 @@ func TestStalledUploadAndDiscardEnd(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer res.Body.Close()
-			if res.StatusCode != tc.want {
-				t.Fatalf("status %d, want %d", res.StatusCode, tc.want)
+			said, _ := io.ReadAll(res.Body)
+			if res.StatusCode != tc.want || !strings.Contains(string(said), "limit") {
+				t.Fatalf("status %d %q, want %d naming the limit", res.StatusCode, said, tc.want)
 			}
 		})
+	}
+}
+
+// An MCP answer may stream for hours: the wait is the upload's alone.
+func TestTheWaitEndsWithTheBody(t *testing.T) {
+	old := bodyWait
+	bodyWait = 100 * time.Millisecond
+	t.Cleanup(func() { bodyWait = old })
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := Read(w, r); !ok {
+			return
+		}
+		select {
+		case <-r.Context().Done():
+		case <-time.After(3 * bodyWait):
+			_, _ = io.WriteString(w, "still here")
+		}
+	}))
+	defer srv.Close()
+	res, err := http.Post(srv.URL, "application/json", strings.NewReader("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if said, err := io.ReadAll(res.Body); err != nil || string(said) != "still here" {
+		t.Fatalf("%q, %v", said, err)
 	}
 }
