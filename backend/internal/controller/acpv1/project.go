@@ -1043,7 +1043,7 @@ func (e *engineV1) endTurn(s *session, taskID int64, stopReason string, err erro
 	}
 	switch {
 	case err != nil:
-		last = e.brokeOff(s, taskID, err, reply != "" || toolReplied)
+		last = e.brokeOff(s, taskID, err, reply != "" || toolReplied, since)
 	case stopReason == "cancelled" && !stopSent:
 		// The agent ended it itself: over the person's no, nobody works on the
 		// task until they say what to do instead.
@@ -1062,7 +1062,7 @@ func (e *engineV1) endTurn(s *session, taskID int64, stopReason string, err erro
 // its task, nil for one that is not to be. What the agent said before is no
 // sign that it was done: an opening line and a closing answer look the same in
 // the protocol. Its task's status is.
-func (e *engineV1) brokeOff(s *session, taskID int64, err error, replied bool) func() {
+func (e *engineV1) brokeOff(s *session, taskID int64, err error, replied bool, since time.Time) func() {
 	ongoing := e.ws.TaskOngoing(e.ctx, taskID)
 	if replied && !ongoing {
 		// The work is answered; the error after it is a detail for the
@@ -1072,19 +1072,20 @@ func (e *engineV1) brokeOff(s *session, taskID int64, err error, replied bool) f
 		return nil
 	}
 	note := noteAnsweredWithError(errorText(err))
-	if waits, _ := e.queuedBehind(taskID); ongoing && !waits {
-		note += noteReplyToRestart
-	}
-	e.note(taskID, note)
-	if !ongoing {
+	// A message already waiting for the agent is its next turn: the task goes
+	// on with it, and starting that turn would not take a block back.
+	waits, here := e.queuedBehind(taskID)
+	if waits || !ongoing {
+		e.note(taskID, note)
 		return nil
 	}
+	e.note(taskID, note+noteReplyToRestart)
 	return func() {
 		// Nobody knows what was done already, so the agent is not started
 		// again by itself, by a status check neither. An error such as a lost
 		// login is the person's to fix, too: their next message resumes it.
 		e.q.dropChecks(taskID)
-		if err := e.ws.MarkTaskBlocked(e.ctx, e.linkID, taskID); err != nil {
+		if _, err := e.ws.BlockAfterDeny(e.ctx, e.linkID, taskID, since, here); err != nil {
 			zlog.Error().Err(err).Int64("task_id", taskID).Msg("acp v1: could not mark the task blocked after the agent's error")
 		}
 	}

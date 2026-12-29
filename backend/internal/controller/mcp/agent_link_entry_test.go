@@ -523,43 +523,22 @@ func TestAgentLinkEntryPoints(t *testing.T) {
 		}
 	})
 
-	t.Run("MarkTaskBlocked moves an ongoing task to blocked and leaves the rest alone", func(t *testing.T) {
-		rec := newEntryServer(t)
-		status := map[int64]string{1: "ongoing", 2: "completed", 3: "blocked"}
-		rec.ps.getTask = func(ctx context.Context, taskID int64) (entity.Task, error) {
-			return entity.Task{ID: taskID, Status: status[taskID]}, nil
-		}
-		var updates []string
-		rec.ps.updateStatus = func(ctx context.Context, taskID int64, s string) (entity.Task, error) {
-			updates = append(updates, monoflake.ID(taskID).String()+"="+s)
-			return entity.Task{}, nil
-		}
-		for _, id := range []int64{1, 2, 3} {
-			if err := rec.ps.MarkTaskBlocked(ctx, "acp1:a", id); err != nil {
-				t.Fatalf("MarkTaskBlocked(%d) returned %v, want nil", id, err)
-			}
-		}
-		if want := monoflake.ID(1).String() + "=blocked"; len(updates) != 1 || updates[0] != want {
-			t.Fatalf("status updates were %v, want only [%s]", updates, want)
-		}
-	})
-
-	t.Run("TaskOngoing is so for a task it cannot read", func(t *testing.T) {
-		for status, err := range map[string]error{"ongoing": nil, "completed": nil, "": errors.New("database unavailable")} {
+	t.Run("TaskOngoing is so for the agent's own, and for one it cannot read", func(t *testing.T) {
+		for _, c := range []struct {
+			task entity.Task
+			err  error
+			want bool
+		}{
+			{entity.Task{Status: "ongoing", Assignee: "agent"}, nil, true},
+			{entity.Task{Status: "ongoing", Assignee: "human"}, nil, false},
+			{entity.Task{Status: "completed", Assignee: "agent"}, nil, false},
+			{entity.Task{}, errors.New("database unavailable"), true},
+		} {
 			rec := newEntryServer(t)
-			rec.ps.getTask = func(context.Context, int64) (entity.Task, error) { return entity.Task{Status: status}, err }
-			if got, want := rec.ps.TaskOngoing(ctx, 1), status != "completed"; got != want {
-				t.Errorf("a task %q (%v) is ongoing: %v, want %v", status, err, got, want)
+			rec.ps.getTask = func(context.Context, int64) (entity.Task, error) { return c.task, c.err }
+			if got := rec.ps.TaskOngoing(ctx, 1); got != c.want {
+				t.Errorf("%s of %q (%v) is ongoing: %v, want %v", c.task.Status, c.task.Assignee, c.err, got, c.want)
 			}
-		}
-	})
-
-	t.Run("MarkTaskBlocked reports a task it cannot read", func(t *testing.T) {
-		rec := newEntryServer(t)
-		errDown := errors.New("database unavailable")
-		rec.ps.getTask = func(ctx context.Context, taskID int64) (entity.Task, error) { return entity.Task{}, errDown }
-		if err := rec.ps.MarkTaskBlocked(ctx, "acp1:a", 1); !errors.Is(err, errDown) {
-			t.Fatalf("MarkTaskBlocked returned %v, want the read error", err)
 		}
 	})
 

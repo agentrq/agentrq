@@ -63,12 +63,9 @@ type Workspace interface {
 	// TurnGivenUp notes that a stopped turn is no longer waited for: its agent
 	// never answered, and may still be at work in it.
 	TurnGivenUp(linkID, toolsID string)
-	// TaskOngoing reports whether a task is still ongoing, true when that
-	// cannot be read.
+	// TaskOngoing reports whether a task is still the agent's and ongoing,
+	// true when that cannot be read.
 	TaskOngoing(ctx context.Context, taskID int64) bool
-	// MarkTaskBlocked moves an ongoing task to blocked: its turn failed, and
-	// nothing more happens on it until the person answers.
-	MarkTaskBlocked(ctx context.Context, linkID string, taskID int64) error
 	// BlockEndedTask moves an ongoing task to blocked once the agent session
 	// that held it has ended, reporting whether it did: one already moved on,
 	// held by another link, or whose agent has come back, is left alone.
@@ -149,7 +146,8 @@ type Workspace interface {
 	DeniedCommand(ctx context.Context, taskID int64, since time.Time) agentlink.Denial
 	// BlockAfterDeny moves the task to blocked, only while it is still the
 	// agent's and ongoing, its workspace is not archived, and the person has
-	// written nothing since since but the messages in except.
+	// written nothing since since but the messages in except. After an error
+	// too, as the turn ends the same way.
 	BlockAfterDeny(ctx context.Context, linkID string, taskID int64, since time.Time, except []int64) (bool, error)
 	// PostDeniedNote posts the note of a turn the agent ended over that no,
 	// which keeps the command.

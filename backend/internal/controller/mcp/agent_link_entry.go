@@ -209,23 +209,14 @@ func (ps *WorkspaceServer) MarkTaskOngoing(ctx context.Context, linkID string, t
 	return nil
 }
 
-// TaskOngoing reports whether a task is still ongoing, true when that cannot be
-// read: a broken off task that looks finished is worse than one note too many.
+// TaskOngoing reports whether a task is still the agent's and ongoing, true when
+// that cannot be read: a broken off task that looks finished is worse than one note too many.
 func (ps *WorkspaceServer) TaskOngoing(ctx context.Context, taskID int64) bool {
 	t, err := ps.getTask(ctx, taskID)
 	if err != nil {
 		zlog.Warn().Err(err).Int64("task_id", taskID).Msg("could not read whether a task is still ongoing")
 	}
-	return err != nil || t.Status == "ongoing"
-}
-
-// MarkTaskBlocked moves an ongoing task to blocked once its turn has failed:
-// the agent is no longer working on it, and a message from the person puts it
-// back to ongoing. A task the agent already moved on, to blocked, completed or
-// rejected, is left as it is.
-func (ps *WorkspaceServer) MarkTaskBlocked(ctx context.Context, linkID string, taskID int64) error {
-	_, err := ps.blockOngoing(ctx, linkID, taskID)
-	return err
+	return err != nil || t.Status == "ongoing" && t.Assignee == "agent"
 }
 
 // BlockEndedTask moves an ongoing task to blocked once the agent session that

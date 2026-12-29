@@ -372,14 +372,6 @@ func (r *recorder) TaskOngoing(context.Context, int64) bool {
 	return !r.movedOn
 }
 
-func (r *recorder) MarkTaskBlocked(_ context.Context, _ string, taskID int64) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.blocked = append(r.blocked, taskID)
-	r.endsAtBlock = r.ends(taskID)
-	return r.failBlock
-}
-
 func (r *recorder) BlockEndedTask(ctx context.Context, _ string, taskID int64) (bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -2050,8 +2042,23 @@ func TestEngine(t *testing.T) {
 		a.fail(p, codeInternalError, "process killed")
 		a.expectPrompt("idle-1", "and this")
 		rec.read(func() {
-			if want := []string{"42|" + noteAnsweredWithError("process killed")}; !slices.Equal(rec.replies, want) {
-				t.Fatalf("replies were %q, want %q", rec.replies, want)
+			if want := []string{"42|" + noteAnsweredWithError("process killed")}; !slices.Equal(rec.replies, want) || len(rec.blocked) != 0 {
+				t.Fatalf("replies %q and blocked %v, want only %q: the agent works on it", rec.replies, rec.blocked, want)
+			}
+		})
+	})
+
+	// The footer has the composer send what it held, which can be stored before
+	// the block is.
+	t.Run("a message written as the turn fails leaves the task ongoing", func(t *testing.T) {
+		rec, a, l, p := firstTurn(t, agentOpts{})
+		rec.read(func() { rec.wroteSince = true })
+		before := time.Now()
+		a.fail(p, codeInternalError, "process killed")
+		waitFor(t, func() bool { return len(l.(*link).Tasks()) == 0 })
+		rec.read(func() {
+			if len(rec.blocked) != 0 || rec.blockSince.IsZero() || rec.blockSince.After(before) {
+				t.Fatalf("blocked %v, asked since %v, want it left alone, and asked since the prompt", rec.blocked, rec.blockSince)
 			}
 		})
 	})
