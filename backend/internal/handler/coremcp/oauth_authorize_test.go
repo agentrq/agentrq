@@ -156,13 +156,19 @@ func (c *consentRecorder) RecordOAuthConsent(ctx context.Context, req entity.Rec
 // stubCIMD resolves client_id metadata documents without any network access.
 type stubCIMD struct {
 	metadata map[string]*auth.ClientMetadata
+	err      error
+	caller   string
 }
 
 func (s *stubCIMD) IsClientIDURL(clientID string) bool {
 	return strings.HasPrefix(clientID, "https://")
 }
 
-func (s *stubCIMD) Resolve(ctx context.Context, clientID string) (*auth.ClientMetadata, error) {
+func (s *stubCIMD) Resolve(ctx context.Context, clientID, caller string) (*auth.ClientMetadata, error) {
+	s.caller = caller
+	if s.err != nil {
+		return nil, s.err
+	}
 	if m, ok := s.metadata[clientID]; ok {
 		return m, nil
 	}
@@ -251,5 +257,23 @@ func TestAuthorize_LoopbackRedirectURIIgnoresPort(t *testing.T) {
 				t.Errorf("expected 400 for %q, got %d", redirectURI, w.Code)
 			}
 		})
+	}
+}
+
+// A busy resolver says nothing against the client, so the person is told to
+// try again and not that it is invalid. The resolver is told who is asking.
+func TestAuthorize_BusyResolverAsksToTryAgain(t *testing.T) {
+	cimd := &stubCIMD{err: auth.ErrCIMDBusy}
+	h := &handler{tokenSvc: authorizeTokenSvc{}, baseURL: "https://mcp.agentrq.com", cimd: cimd}
+	req := httptest.NewRequest("GET", "/mcp/oauth2/authorize?client_id="+url.QueryEscape(claudeCodeClientID), nil)
+	req.RemoteAddr = "198.51.100.7:4000"
+	w := httptest.NewRecorder()
+	h.oauthAuthorizeHandler().ServeHTTP(w, req)
+
+	if w.Code != http.StatusServiceUnavailable || w.Header().Get("Retry-After") == "" || strings.Contains(w.Body.String(), "invalid_client") {
+		t.Errorf("got %d, Retry-After %q: %s", w.Code, w.Header().Get("Retry-After"), w.Body.String())
+	}
+	if cimd.caller != "198.51.100.7" {
+		t.Errorf("caller = %q, want the peer address", cimd.caller)
 	}
 }

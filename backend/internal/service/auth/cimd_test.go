@@ -18,6 +18,8 @@ import (
 	"time"
 )
 
+const testCaller = "192.0.2.200"
+
 // newTestResolver builds a resolver pointed at an httptest TLS server. It
 // deliberately reuses the server's own client (which trusts the test cert and
 // dials loopback) instead of NewCIMDResolver's SSRF-hardened transport, which
@@ -128,7 +130,7 @@ func TestNewCIMDResolver_RefusesInternalTargets(t *testing.T) {
 		"https://[::ffff:127.0.0.1]/client", // v4-mapped bypass attempt
 	} {
 		t.Run(clientID, func(t *testing.T) {
-			if _, err := resolver.Resolve(context.Background(), clientID); err == nil {
+			if _, err := resolver.Resolve(context.Background(), clientID, testCaller); err == nil {
 				t.Errorf("expected %q to be refused, but the fetch succeeded", clientID)
 			}
 		})
@@ -149,7 +151,7 @@ func TestResolve_ValidDocument(t *testing.T) {
 	defer ts.Close()
 	clientIDURL = ts.URL + "/client"
 
-	metadata, err := newTestResolver(ts).Resolve(context.Background(), clientIDURL)
+	metadata, err := newTestResolver(ts).Resolve(context.Background(), clientIDURL, testCaller)
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
@@ -188,7 +190,7 @@ func TestResolve_UnsafeClientNameRejected(t *testing.T) {
 			defer ts.Close()
 			clientIDURL = ts.URL + "/client"
 
-			if metadata, err := newTestResolver(ts).Resolve(context.Background(), clientIDURL); err == nil {
+			if metadata, err := newTestResolver(ts).Resolve(context.Background(), clientIDURL, testCaller); err == nil {
 				t.Errorf("a document whose client_name has %s resolved as %+v, want it refused", name, metadata)
 			}
 		})
@@ -204,7 +206,7 @@ func TestResolve_ClientIDMismatchRejected(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	_, err := newTestResolver(ts).Resolve(context.Background(), ts.URL+"/client")
+	_, err := newTestResolver(ts).Resolve(context.Background(), ts.URL+"/client", testCaller)
 	if err == nil {
 		t.Fatal("expected a client_id mismatch to be rejected")
 	}
@@ -231,7 +233,7 @@ func TestResolve_ForbiddenFieldsRejected(t *testing.T) {
 			defer ts.Close()
 			clientIDURL = ts.URL + "/client"
 
-			if _, err := newTestResolver(ts).Resolve(context.Background(), clientIDURL); err == nil {
+			if _, err := newTestResolver(ts).Resolve(context.Background(), clientIDURL, testCaller); err == nil {
 				t.Errorf("expected %s to be rejected", tt.name)
 			}
 		})
@@ -244,7 +246,7 @@ func TestResolve_NonOKStatusRejected(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	if _, err := newTestResolver(ts).Resolve(context.Background(), ts.URL+"/client"); err == nil {
+	if _, err := newTestResolver(ts).Resolve(context.Background(), ts.URL+"/client", testCaller); err == nil {
 		t.Fatal("expected a non-200 response to be rejected")
 	}
 }
@@ -262,7 +264,7 @@ func TestResolve_RedirectNotFollowed(t *testing.T) {
 	defer ts.Close()
 	clientIDURL = ts.URL + "/client"
 
-	if _, err := newTestResolver(ts).Resolve(context.Background(), clientIDURL); err == nil {
+	if _, err := newTestResolver(ts).Resolve(context.Background(), clientIDURL, testCaller); err == nil {
 		t.Fatal("expected a redirect to be treated as a fetch failure")
 	}
 }
@@ -273,7 +275,7 @@ func TestResolve_InvalidJSONRejected(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	if _, err := newTestResolver(ts).Resolve(context.Background(), ts.URL+"/client"); err == nil {
+	if _, err := newTestResolver(ts).Resolve(context.Background(), ts.URL+"/client", testCaller); err == nil {
 		t.Fatal("expected a malformed document to be rejected")
 	}
 }
@@ -285,7 +287,7 @@ func TestResolve_NonURLClientIDRejectedWithoutFetch(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	if _, err := newTestResolver(ts).Resolve(context.Background(), "dynamic-abc123"); err == nil {
+	if _, err := newTestResolver(ts).Resolve(context.Background(), "dynamic-abc123", testCaller); err == nil {
 		t.Fatal("expected a non-URL client_id to be rejected")
 	}
 	if fetched {
@@ -305,7 +307,7 @@ func TestResolve_CachesSuccessfulFetch(t *testing.T) {
 
 	r := newTestResolver(ts)
 	for range 3 {
-		if _, err := r.Resolve(context.Background(), clientIDURL); err != nil {
+		if _, err := r.Resolve(context.Background(), clientIDURL, testCaller); err != nil {
 			t.Fatalf("Resolve: %v", err)
 		}
 	}
@@ -331,10 +333,10 @@ func TestResolve_DoesNotCacheErrors(t *testing.T) {
 	clientIDURL = ts.URL + "/client"
 
 	r := newTestResolver(ts)
-	if _, err := r.Resolve(context.Background(), clientIDURL); err == nil {
+	if _, err := r.Resolve(context.Background(), clientIDURL, testCaller); err == nil {
 		t.Fatal("expected the first fetch to fail")
 	}
-	if _, err := r.Resolve(context.Background(), clientIDURL); err != nil {
+	if _, err := r.Resolve(context.Background(), clientIDURL, testCaller); err != nil {
 		t.Fatalf("expected a retry after an error to re-fetch and succeed, got %v", err)
 	}
 }
@@ -360,7 +362,7 @@ func TestResolveEvictsLeastRecentlyUsedAndSweepsExpired(t *testing.T) {
 		resolve := func(i int) *ClientMetadata {
 			t.Helper()
 			time.Sleep(time.Millisecond)
-			doc, err := r.Resolve(t.Context(), fmt.Sprintf("https://client.example/%d", i))
+			doc, err := r.Resolve(t.Context(), fmt.Sprintf("https://client.example/%d", i), testCaller)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -390,16 +392,23 @@ func TestResolveBoundsConcurrentFetches(t *testing.T) {
 		tr := &metadataTransport{}
 		r.client.Transport = tr
 		const cached = "https://client.example/cached"
-		doc, err := r.Resolve(t.Context(), cached)
+		doc, err := r.Resolve(t.Context(), cached, testCaller)
 		if err != nil {
 			t.Fatal(err)
 		}
 
 		tr.gate = make(chan struct{})
 		results := make(chan error, cimdFetchLimit+1)
+		// Each lookup comes from its own address unless it shares a fetch.
+		callers := 0
+		next := func() string {
+			callers++
+			return fmt.Sprintf("192.0.2.%d", callers)
+		}
 		start := func(id string) {
+			caller := next()
 			go func() {
-				got, err := r.Resolve(t.Context(), id)
+				got, err := r.Resolve(t.Context(), id, caller)
 				if err == nil && got.ClientID != id {
 					t.Errorf("wrong document for %s", id)
 				}
@@ -408,7 +417,7 @@ func TestResolveBoundsConcurrentFetches(t *testing.T) {
 		}
 		busy := func(id string) {
 			t.Helper()
-			if _, err := r.Resolve(t.Context(), id); err != errCIMDBusy {
+			if _, err := r.Resolve(t.Context(), id, next()); err != ErrCIMDBusy {
 				t.Errorf("resolve %s = %v, want busy", id, err)
 			}
 		}
@@ -422,7 +431,7 @@ func TestResolveBoundsConcurrentFetches(t *testing.T) {
 		}
 		synctest.Wait()
 		busy("https://other.example/client")
-		if hit, err := r.Resolve(t.Context(), cached); err != nil || hit != doc {
+		if hit, err := r.Resolve(t.Context(), cached, testCaller); err != nil || hit != doc {
 			t.Errorf("cached document unavailable at capacity: %v", err)
 		}
 
@@ -431,7 +440,7 @@ func TestResolveBoundsConcurrentFetches(t *testing.T) {
 		synctest.Wait()
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
-		if _, err := r.Resolve(ctx, duplicate); err != context.Canceled {
+		if _, err := r.Resolve(ctx, duplicate, testCaller); err != context.Canceled {
 			t.Errorf("canceled waiter got %v", err)
 		}
 		close(tr.gate)
@@ -459,7 +468,7 @@ func TestResolveTimeoutStopsTheDial(t *testing.T) {
 			close(stopped)
 			return nil, ctx.Err()
 		}
-		if _, err := r.Resolve(t.Context(), "https://client.example/slow"); err == nil {
+		if _, err := r.Resolve(t.Context(), "https://client.example/slow", testCaller); err == nil {
 			t.Fatal("expected a timeout")
 		}
 		synctest.Wait()
@@ -469,4 +478,89 @@ func TestResolveTimeoutStopsTheDial(t *testing.T) {
 			t.Fatal("dial outlived the timed out request")
 		}
 	})
+}
+
+// Resolving happens before sign-in, so one address must not be able to take
+// the places everybody else's clients are looked up in.
+func TestResolveOneCallerCannotTakeEveryPlace(t *testing.T) {
+	for name, c := range map[string]struct{ first, again, other string }{
+		"an IPv4 address": {"198.51.100.7", "198.51.100.7", "198.51.100.8"},
+		"an IPv6 /64":     {"2001:db8:1:2::1", "2001:db8:1:2:ffff::9", "2001:db8:1:3::1"},
+		"a mapped IPv4":   {"::ffff:198.51.100.7", "::ffff:198.51.100.7", "::ffff:198.51.100.8"},
+		"no address":      {"pipe", "pipe", "other"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				r := NewCIMDResolver().(*cimdResolver)
+				gate := make(chan struct{})
+				r.client.Transport = &metadataTransport{gate: gate}
+				done := make(chan error)
+				start := func(host int, caller string) {
+					go func() {
+						_, err := r.Resolve(t.Context(), fmt.Sprintf("https://host%d.example/c", host), caller)
+						done <- err
+					}()
+					synctest.Wait()
+				}
+				for i := range cimdCallerLimit {
+					start(i, c.first)
+				}
+				if _, err := r.Resolve(t.Context(), "https://more.example/c", c.again); err != ErrCIMDBusy {
+					t.Errorf("one caller over its share = %v, want busy", err)
+				}
+				start(cimdCallerLimit, c.other)
+				if len(r.pending) != cimdCallerLimit+1 {
+					t.Errorf("another caller got no place: %d pending", len(r.pending))
+				}
+				close(gate)
+				for range cimdCallerLimit + 1 {
+					if err := <-done; err != nil {
+						t.Error(err)
+					}
+				}
+			})
+		})
+	}
+}
+
+// Lookups of one client share a fetch, so the caller who began it leaving
+// must not fail the others.
+func TestResolveOutlivesTheCallerWhoBeganIt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const id = "https://client.example/shared"
+		r := NewCIMDResolver().(*cimdResolver)
+		gate := make(chan struct{})
+		r.client.Transport = &ctxTransport{gate: gate}
+		ctx, leave := context.WithCancel(t.Context())
+		first, second := make(chan error), make(chan error)
+		go func() {
+			_, err := r.Resolve(ctx, id, "198.51.100.1")
+			first <- err
+		}()
+		synctest.Wait()
+		go func() {
+			_, err := r.Resolve(t.Context(), id, "198.51.100.2")
+			second <- err
+		}()
+		synctest.Wait()
+		leave()
+		synctest.Wait()
+		close(gate)
+		if err := <-second; err != nil {
+			t.Errorf("the caller still waiting got %v", err)
+		}
+		<-first
+	})
+}
+
+// ctxTransport fails a request whose context ends, as the network one does.
+type ctxTransport struct{ gate chan struct{} }
+
+func (c *ctxTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	select {
+	case <-req.Context().Done():
+		return nil, req.Context().Err()
+	case <-c.gate:
+	}
+	return (&metadataTransport{}).RoundTrip(req)
 }

@@ -79,7 +79,7 @@ func TestNewCIMDResolver_DoesNotFollowRedirects(t *testing.T) {
 	r := NewCIMDResolver().(*cimdResolver)
 	r.client.Transport = ts.Client().Transport
 
-	_, err := r.Resolve(context.Background(), ts.URL+"/client")
+	_, err := r.Resolve(context.Background(), ts.URL+"/client", testCaller)
 	if err == nil || !strings.Contains(err.Error(), "unexpected status 302") {
 		t.Fatalf("err = %v, want the redirect reported as status 302", err)
 	}
@@ -100,11 +100,11 @@ func TestParseClientIDURL_UnparseableURL(t *testing.T) {
 	}
 }
 
-func TestResolve_NilContextFailsBeforeFetching(t *testing.T) {
+func TestFetch_NilContextFailsBeforeFetching(t *testing.T) {
 	var nilCtx context.Context
-	r := &cimdResolver{client: http.DefaultClient, cache: map[string]cimdCacheEntry{}}
-	if _, err := r.Resolve(nilCtx, "https://client.example.com/app"); err == nil {
-		t.Fatal("Resolve with a nil context returned no error")
+	r := &cimdResolver{client: http.DefaultClient}
+	if _, _, err := r.fetch(nilCtx, "https://client.example.com/app"); err == nil {
+		t.Fatal("fetch with a nil context returned no error")
 	}
 }
 
@@ -116,7 +116,7 @@ func TestResolve_TruncatedBodyRejected(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	_, err := newTestResolver(ts).Resolve(context.Background(), ts.URL+"/client")
+	_, err := newTestResolver(ts).Resolve(context.Background(), ts.URL+"/client", testCaller)
 	if err == nil || !strings.Contains(err.Error(), "reading body") {
 		t.Fatalf("err = %v, want a body read error", err)
 	}

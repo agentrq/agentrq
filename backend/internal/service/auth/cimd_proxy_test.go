@@ -94,7 +94,7 @@ func TestCIMD_FetchesThroughTheProxyByName(t *testing.T) {
 	tr.DialContext = d.DialContext
 	r := &cimdResolver{client: &http.Client{Transport: tr}, cache: map[string]cimdCacheEntry{}}
 
-	md, err := r.Resolve(context.Background(), clientID)
+	md, err := r.Resolve(context.Background(), clientID, testCaller)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -12,6 +12,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -38,10 +39,15 @@ const (
 	cimdMinTTL       = 60 * time.Second
 	cimdMaxTTL       = 24 * time.Hour
 
-	cimdCacheLimit = 256
-	cimdFetchLimit = 16
-	cimdHostLimit  = 4
+	cimdCacheLimit  = 256
+	cimdFetchLimit  = 16
+	cimdHostLimit   = 4
+	cimdCallerLimit = 2
 )
+
+// ErrCIMDBusy says the fetch places are taken: nothing is known to be wrong
+// with the client, so the request is worth trying again.
+const ErrCIMDBusy err = "cimd: too many concurrent metadata fetches"
 
 // CIMDResolver fetches and validates Client ID Metadata Documents so a
 // client_id can itself be the client's registration, with no server-side
@@ -54,7 +60,9 @@ type CIMDResolver interface {
 	// Resolve fetches (or returns a cached, previously-validated copy of) the
 	// client metadata document at the clientID URL. Callers MUST abort the
 	// authorization request on error, per the draft's guidance.
-	Resolve(ctx context.Context, clientID string) (*ClientMetadata, error)
+	// caller is the peer address asking: resolving happens before sign-in,
+	// so no one caller may hold more than a few of the fetch places.
+	Resolve(ctx context.Context, clientID, caller string) (*ClientMetadata, error)
 }
 
 type cimdCacheEntry struct {
@@ -63,10 +71,9 @@ type cimdCacheEntry struct {
 	lastUsed  time.Time
 }
 
-const errCIMDBusy err = "cimd: too many concurrent metadata fetches"
-
 type cimdFetch struct {
 	host     string
+	caller   string
 	done     chan struct{}
 	metadata *ClientMetadata
 	err      error
@@ -194,7 +201,16 @@ func parseClientIDURL(clientID string) (*url.URL, error) {
 	return u, nil
 }
 
-func (r *cimdResolver) Resolve(ctx context.Context, clientID string) (*ClientMetadata, error) {
+// callerKey counts an IPv6 caller by its /64, which is what one machine is
+// commonly given.
+func callerKey(caller string) string {
+	if ip, err := netip.ParseAddr(caller); err == nil && ip.Is6() && !ip.Is4In6() {
+		return netip.PrefixFrom(ip, 64).Masked().String()
+	}
+	return caller
+}
+
+func (r *cimdResolver) Resolve(ctx context.Context, clientID, caller string) (*ClientMetadata, error) {
 	u, err := parseClientIDURL(clientID)
 	if err != nil {
 		return nil, fmt.Errorf("cimd: invalid client_id URL: %w", err)
@@ -221,24 +237,30 @@ func (r *cimdResolver) Resolve(ctx context.Context, clientID string) (*ClientMet
 
 	// Reject excess misses before allocating any per-URL or per-host state.
 	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
-	active := 0
+	caller = callerKey(caller)
+	onHost, byCaller := 0, 0
 	for _, f := range r.pending {
 		if f.host == host {
-			active++
+			onHost++
+		}
+		if f.caller == caller {
+			byCaller++
 		}
 	}
-	if len(r.pending) >= cimdFetchLimit || active >= cimdHostLimit {
+	if len(r.pending) >= cimdFetchLimit || onHost >= cimdHostLimit || byCaller >= cimdCallerLimit {
 		r.mu.Unlock()
-		return nil, errCIMDBusy
+		return nil, ErrCIMDBusy
 	}
 	if r.pending == nil {
 		r.pending = make(map[string]*cimdFetch)
 	}
-	f := &cimdFetch{host: host, done: make(chan struct{})}
+	f := &cimdFetch{host: host, caller: caller, done: make(chan struct{})}
 	r.pending[clientID] = f
 	r.mu.Unlock()
 
-	metadata, ttl, err := r.fetch(ctx, clientID)
+	// Others may be waiting on this fetch, so the caller who began it going
+	// away must not fail it. The client's timeout still bounds it.
+	metadata, ttl, err := r.fetch(context.WithoutCancel(ctx), clientID)
 	r.mu.Lock()
 	delete(r.pending, clientID)
 	if err == nil {
