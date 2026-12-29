@@ -232,7 +232,7 @@ func testAddOnEvents(t *testing.T) {
 	repo.panoErr = errors.New("db down")
 	bus.ch <- entity.CRUDEvent{Action: entity.ActionPanoUpdate, UserID: 7, ResourceType: entity.ResourcePano, ResourceID: 9}
 	bus.ch <- entity.CRUDEvent{Action: entity.ActionTaskDelete, WorkspaceID: 5, ResourceType: entity.ResourceTask, ResourceID: 3}
-	time.Sleep(time.Minute) // the read is made again for a while
+	time.Sleep(11 * time.Minute) // the read is made again for 10
 	if got := next(t, out); got.Type != "task.deleted" {
 		t.Errorf("after a dropped event = %+v", got)
 	}
@@ -366,12 +366,10 @@ func TestAddOnSnapshotsOfWhatCannotBeRead(t *testing.T) {
 		if key, v, err := s.snapshot(ctx, e); err != nil || key != "" || v != nil {
 			t.Errorf("%s gone = %q, %+v, %v", r, key, v, err)
 		}
-		synctest.Test(t, func(t *testing.T) {
-			s := &addOnServices{repo: &fakeAddOnRepo{err: failing}}
-			if key, v, err := s.snapshot(t.Context(), e); !errors.Is(err, failing) || key != "" || v != nil {
-				t.Errorf("%s failing = %q, %+v, %v", r, key, v, err)
-			}
-		})
+		s = &addOnServices{repo: &fakeAddOnRepo{err: failing}}
+		if key, v, err := s.snapshot(ctx, e); !errors.Is(err, failing) || key != "" || v != nil {
+			t.Errorf("%s failing = %q, %+v, %v", r, key, v, err)
+		}
 	}
 }
 
@@ -381,35 +379,17 @@ type cutOffRepo struct {
 	fails int
 }
 
-func (r *cutOffRepo) fail() error {
-	if r.fails--; r.fails >= 0 {
-		return errors.New("terminating connection")
-	}
-	return nil
-}
-
-func (r *cutOffRepo) SystemGetTask(ctx context.Context, id int64) (model.Task, error) {
-	if err := r.fail(); err != nil {
-		return model.Task{}, err
-	}
-	return r.fakeAddOnRepo.SystemGetTask(ctx, id)
-}
-
 func (r *cutOffRepo) PanoDocWorkspace(ctx context.Context, userID, id int64) (int64, error) {
-	if err := r.fail(); err != nil {
-		return 0, err
+	if r.fails--; r.fails >= 0 {
+		return 0, errors.New("terminating connection")
 	}
 	return r.fakeAddOnRepo.PanoDocWorkspace(ctx, userID, id)
 }
 
-// An event is told once: a read that fails must not lose it.
-func TestAddOnEventsOutlastALostConnection(t *testing.T) {
+// An event is told once: a read that fails must not lose a person's Pano edit.
+func TestAPanoEditOutlastsALostConnection(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := &addOnServices{repo: &cutOffRepo{&fakeAddOnRepo{panoWS: 5}, 2}}
-		if key, v, err := s.snapshot(t.Context(), addon.Event{Resource: entity.ResourceTask.String(), ResourceID: 6}); err != nil || key != "task" || v == nil {
-			t.Errorf("snapshot = %q, %+v, %v", key, v, err)
-		}
-		s = &addOnServices{repo: &cutOffRepo{&fakeAddOnRepo{panoWS: 5}, 2}}
 		if e, ok := s.readEvent(t.Context(), entity.CRUDEvent{ResourceType: entity.ResourcePano, ResourceID: 6, UserID: 7}); !ok || e.WorkspaceID != 5 {
 			t.Errorf("event = %+v, %v", e, ok)
 		}

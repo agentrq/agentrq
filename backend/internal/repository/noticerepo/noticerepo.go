@@ -20,11 +20,12 @@ import (
 const Buffer = 1024
 
 // firstWait and mostWait space the reads of one that fails, and eventWait is
-// how long after an event is taken up they go on.
+// how long after an event is taken up they go on: longer than a database takes to
+// restart or fail over.
 const (
 	firstWait = 50 * time.Millisecond
 	mostWait  = 2 * time.Second
-	eventWait = 30 * time.Second
+	eventWait = 10 * time.Minute
 )
 
 type untilKey struct{}

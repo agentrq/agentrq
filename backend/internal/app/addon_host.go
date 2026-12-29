@@ -496,11 +496,7 @@ func actorOf(name string) entity.Actor {
 // snapshot reads the resource an event is about, as the REST API returns
 // it; an empty key when it names none, or it is gone.
 func (s *addOnServices) snapshot(ctx context.Context, e addon.Event) (string, any, error) {
-	var key string
-	v, err := noticerepo.Read(noticerepo.Event(ctx), func() (v any, err error) {
-		key, v, err = s.readSnapshot(ctx, e)
-		return v, err
-	})
+	key, v, err := s.readSnapshot(ctx, e)
 	if errors.Is(err, entity.ErrNotFound) {
 		// Gone by now, as a deleted task is: the event names its id.
 		return "", nil, nil
