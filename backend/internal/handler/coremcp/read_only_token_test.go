@@ -7,6 +7,7 @@ package coremcp
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -240,5 +241,19 @@ func TestReadOnlyToolsMiddleware_ToolsWithoutHintsOrSchema(t *testing.T) {
 	}
 	if res, _ := mw(mcpevent.WithReadOnly(context.Background()), "prompts/list", nil); res == nil {
 		t.Error("another method was swallowed")
+	}
+}
+
+// The supervisor's refusal is the one the workspace server gives, so an agent
+// reads the limit from either.
+func TestSupervisorStreamable_AnOversizedCallSaysTheLimit(t *testing.T) {
+	token := mintSupervisorToken(t, "user-1", resourceSupervisorReadOnly, "access")
+	req := supervisorStreamRequest(token)
+	req.Body = io.NopCloser(strings.NewReader(strings.Repeat(" ", 4<<20+1)))
+	req.ContentLength = -1
+	w := httptest.NewRecorder()
+	supervisorStreamHandler().streamableHandler().ServeHTTP(w, req)
+	if w.Code != http.StatusRequestEntityTooLarge || !strings.Contains(w.Body.String(), "4 MiB limit") {
+		t.Errorf("answered %d: %s", w.Code, w.Body.String())
 	}
 }

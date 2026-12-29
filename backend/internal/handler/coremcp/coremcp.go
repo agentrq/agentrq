@@ -5,11 +5,13 @@
 package coremcp
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/http"
 	"net/url"
@@ -25,6 +27,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/handler/authmd"
 	"github.com/agentrq/agentrq/backend/internal/handler/authzanswer"
 	"github.com/agentrq/agentrq/backend/internal/handler/oauthconsent"
+	"github.com/agentrq/agentrq/backend/internal/handler/requestbody"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/authz"
 	"github.com/agentrq/agentrq/backend/internal/service/hosts"
@@ -422,8 +425,12 @@ func (h *handler) oauthRegisterHandler() http.Handler {
 			return
 		}
 
+		body, ok := requestbody.Read(w, r)
+		if !ok {
+			return
+		}
 		var payload map[string]interface{}
-		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+		if err := json.Unmarshal(body, &payload); err != nil {
 			registrationError(w, "invalid_client_metadata", "request body must be a JSON object")
 			return
 		}
@@ -562,6 +569,14 @@ func (h *handler) streamableHandler() http.Handler {
 		}
 
 		zlog.Debug().Str("user_id", userID).Str("method", r.Method).Msg("CoreMCP streamable handler")
+
+		if r.Method == http.MethodPost {
+			body, ok := requestbody.Read(w, r)
+			if !ok {
+				return
+			}
+			r.Body = io.NopCloser(bytes.NewReader(body))
+		}
 
 		h.coremcpServer.Handler().ServeHTTP(w, r.WithContext(ctx))
 	})
