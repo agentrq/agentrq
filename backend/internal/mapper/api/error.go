@@ -26,7 +26,7 @@ type httpError struct {
 		Reason string `json:"reason,omitempty"`
 		// Reasons are every problem of a refused import's file.
 		Reasons []string `json:"reasons,omitempty"`
-		// RetryAt is when a refused import may be tried again. Never a
+		// RetryAt is when a refused export or import may be tried again. Never a
 		// Retry-After: the web app stops all its calls on a 429 with one.
 		RetryAt *time.Time `json:"retryAt,omitempty"`
 		// OngoingTask is the task in the way of a refused start or approval.
@@ -49,6 +49,10 @@ func FromErrorToHTTPResponse(err error) ([]byte, int) {
 	var later *entity.AccountImportError
 	if errors.As(err, &later) && !later.RetryAt.IsZero() {
 		e.Error.RetryAt = &later.RetryAt
+	}
+	var throttled *entity.AccountExportThrottled
+	if errors.As(err, &throttled) {
+		e.Error.RetryAt = &throttled.RetryAt
 	}
 	var ongoing *entity.OngoingTaskError
 	if errors.As(err, &ongoing) {

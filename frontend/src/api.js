@@ -115,6 +115,7 @@ async function responseError(res, fallback) {
   const error = new Error(body?.error?.message || fallback);
   // A start or approval refused for another task names it: see ongoingTaskLink.
   if (body?.error?.ongoingTask) error.ongoingTask = body.error.ongoingTask;
+  if (body?.error?.retryAt) error.retryAt = new Date(body.error.retryAt);
   return error;
 }
 
@@ -1269,14 +1270,14 @@ function exportNotes(res) {
 // Everything the account owns, as the gzipped JSON file the server names:
 // { blob, filename, notes }. Read through the session like every other call, so it
 // downloads in the desktop app too, where a plain link carries no cookie.
-// Past the server's daily cap the error carries `retryAt`, a Date, from the
-// Retry-After the server answers with.
+// Past the server's daily cap the error carries `retryAt`, a Date.
 export async function exportAccountData() {
   const res = await apiFetch(`${API_BASE_URL}/account/export`);
   if (!res.ok) {
     const err = await responseError(res, 'Failed to export your data');
+    // A server up to v0.35.1 says it in a Retry-After instead.
     const wait = Number(res.headers.get('Retry-After'));
-    if (res.status === 429 && wait > 0) err.retryAt = new Date(Date.now() + wait * 1000);
+    if (!err.retryAt && res.status === 429 && wait > 0) err.retryAt = new Date(Date.now() + wait * 1000);
     throw err;
   }
   const named = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') || '');

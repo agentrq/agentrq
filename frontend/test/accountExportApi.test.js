@@ -51,6 +51,13 @@ describe('exportAccountData', () => {
   });
 
   it('says when the next export is allowed, past the daily cap', async () => {
+    serve(new Response(JSON.stringify({ error: { message: 'Your data can be exported 2 times a day', retryAt: '2026-12-30T09:30:00Z' } }), { status: 429 }));
+    const err = await exportAccountData().catch((e) => e);
+    expect(err.message).toBe('Your data can be exported 2 times a day');
+    expect(err.retryAt).toEqual(new Date('2026-12-30T09:30:00Z'));
+  });
+
+  it('says it for an older server, which answers a Retry-After', async () => {
     const before = Date.now();
     serve(new Response(JSON.stringify({ error: { message: 'Your data can be exported 2 times a day' } }), { status: 429, headers: { 'Retry-After': '5400' } }));
     const err = await exportAccountData().catch((e) => e);

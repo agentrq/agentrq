@@ -7,11 +7,7 @@ package api
 import (
 	"bytes"
 	"compress/gzip"
-	"errors"
-	"math"
 	"net/http"
-	"strconv"
-	"time"
 
 	"github.com/gofiber/fiber/v3"
 
@@ -90,10 +86,6 @@ func (h *handler) exportAccountData() fiber.Handler {
 			UserID: signedin.AccountID(c), PersonID: signedin.PersonID(c), Email: email, Name: name,
 			OrganizationName: organizationWorkedOn(c),
 		})
-		var throttled *entity.AccountExportThrottled
-		if errors.As(err, &throttled) {
-			c.Set(fiber.HeaderRetryAfter, strconv.Itoa(retryAfterSeconds(throttled.RetryAt, time.Now())))
-		}
 		if err != nil {
 			e, status := mapper.FromErrorToHTTPResponse(err)
 			c.Status(status)
@@ -112,12 +104,6 @@ func (h *handler) exportAccountData() fiber.Handler {
 		c.Set(fiber.HeaderCacheControl, "no-store")
 		return c.Send(file.Bytes())
 	}
-}
-
-// retryAfterSeconds is how long until at, in whole seconds rounded up, and 1
-// at least: a Retry-After of 0 would invite a retry that is refused again.
-func retryAfterSeconds(at, now time.Time) int {
-	return max(1, int(math.Ceil(at.Sub(now).Seconds())))
 }
 
 func (h *handler) getAccountSettings() fiber.Handler {

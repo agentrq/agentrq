@@ -166,9 +166,15 @@ test('account settings connect GitHub and download the account\'s data', async (
   await page.getByTestId('export-data').click()
   const third = await refused
   expect(third.status(), 'the third export').toBe(429)
-  expect(Number(third.headers()['retry-after'])).toBeGreaterThan(23 * 3600)
+  // Not in a Retry-After, which would stop every call of the app until then.
+  expect(third.headers()['retry-after']).toBeUndefined()
+  expect(new Date((await third.json()).error.retryAt) - Date.now()).toBeGreaterThan(23 * 3600_000)
   await expect(page.getByText(/^Your data can be exported 2 times a day\. Try again after \w{3} \d{2}:\d{2}( [AP]M)?\.$/)).toBeVisible()
   await shots(page, 'account-settings-export-limit', page.getByTestId('export-data'))
+  // Only the export waits until then: the rest of the app goes on.
+  const presets = nextResponse(page, 'GET', '/account/presets')
+  await page.getByTestId('settings-tab-presets').click()
+  expect((await presets).status(), 'the presets, past the limit').toBe(200)
   traffic.expectClean({ allow: ['429 /account/export'] })
 })
 
