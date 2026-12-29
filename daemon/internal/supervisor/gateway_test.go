@@ -287,23 +287,32 @@ func TestGatewayNodeVersions(t *testing.T) {
 
 // A check that ran out of time says nothing about Node, so npx still starts.
 func TestASlowNodeCheckRefusesNothing(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("writes a POSIX shell script")
-	}
 	was := gatewayNodeWait
 	gatewayNodeWait = 50 * time.Millisecond
 	t.Cleanup(func() { gatewayNodeWait = was })
 	bin := t.TempDir()
-	if err := os.WriteFile(filepath.Join(bin, "node"), []byte("#!/bin/sh\nsleep 30\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	env := []string{"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH")}
+	// Windows ends the script alone, so what it waits on must end by itself.
+	writeNode(t, bin, "sleep 30", "ping -n 3 127.0.0.1 >nul")
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	env := os.Environ()
 	if _, err := realGatewayNodeVersion(t.Context(), bin, env); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("a check that ran out of time = %v", err)
 	}
 	use(t, realGatewayNodeVersion)
 	if err := checkGatewayNode(t.Context(), bin, env); err != nil {
 		t.Fatalf("a slow check refused the launch: %v", err)
+	}
+}
+
+// writeNode puts a node in bin that runs the script for this system.
+func writeNode(t *testing.T, bin, sh, bat string) {
+	t.Helper()
+	name, script := "node", "#!/bin/sh\n"+sh+"\n"
+	if runtime.GOOS == "windows" {
+		name, script = "node.bat", "@echo off\r\n"+bat+"\r\n"
+	}
+	if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -356,16 +365,19 @@ func TestARestoredGatewayIsNotCheckedAgain(t *testing.T) {
 }
 
 func TestGatewayChecksNodeBeforeLaunch(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("writes a POSIX shell script")
-	}
-	was := GatewayNodeVersion
-	GatewayNodeVersion = realGatewayNodeVersion
-	t.Cleanup(func() { GatewayNodeVersion = was })
+	use(t, realGatewayNodeVersion)
 	dir := t.TempDir()
 	bin := t.TempDir()
-	t.Setenv("PATH", t.TempDir())
-	withProfileEnv(t, "PATH="+bin, "EXPECTED_DIR="+dir)
+	if runtime.GOOS == "windows" {
+		t.Setenv("PATH", bin) // no login shell is read there
+	} else {
+		t.Setenv("PATH", t.TempDir())
+		withProfileEnv(t, "PATH="+bin)
+	}
+	// What tells the script it runs in the launch folder.
+	if err := os.WriteFile(filepath.Join(dir, "here"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	st := &recordingStarter{}
 	s := New(st.start, 1, 1)
 	req := wire.StartSession{
@@ -380,31 +392,30 @@ func TestGatewayChecksNodeBeforeLaunch(t *testing.T) {
 		}
 		return rep.waitFor(t, want)
 	}
-	node := func(body string) {
+	node := func(says, status string) {
 		t.Helper()
-		script := "#!/bin/sh\n[ \"$1\" = --version ] && [ . -ef \"$EXPECTED_DIR\" ] || exit 1\n" + body
-		if err := os.WriteFile(filepath.Join(bin, "node"), []byte(script), 0o755); err != nil {
-			t.Fatal(err)
-		}
+		writeNode(t, bin,
+			"[ \"$1\" = --version ] && [ -f here ] || exit 1\necho "+says+"\nexit "+status,
+			"if not \"%~1\"==\"--version\" exit /b 1\r\nif not exist here exit /b 1\r\necho "+says+"\r\nexit /b "+status)
 	}
 	if got := start("failed"); !strings.Contains(got.Error, "Node.js 22") {
 		t.Fatalf("missing node: %+v", got)
 	}
-	node("echo private-output; exit 1")
+	node("private-output", "1")
 	if got := start("failed"); !strings.Contains(got.Error, "node --version") || strings.Contains(got.Error, "private-output") {
 		t.Fatalf("failed probe: %+v", got)
 	}
-	node("echo v20.19.0")
+	node("v20.19.0", "0")
 	if got := start("failed"); !strings.Contains(got.Error, "Node.js 22") || !strings.Contains(got.Error, "v20.19.0") {
 		t.Fatalf("old node: %+v", got)
 	}
 	if len(st.specs) != 0 || s.Owns("work", req.SessionID) {
 		t.Fatal("refused launch spawned a terminal or kept the reservation")
 	}
-	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
 		t.Fatalf("refused launch left %v, %v", entries, err)
 	}
-	node("echo v22.0.0")
+	node("v22.0.0", "0")
 	start("running")
 	_, tty := st.last()
 	tty.exit(0, nil)
