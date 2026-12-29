@@ -149,6 +149,11 @@ func TestHandOffTask_Refuses(t *testing.T) {
 			handedOver(e)
 			e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(model.Task{}, errFollowUpDBDown)
 		}, want: errFollowUpDBDown},
+		"turn not read": {expect: func(e *testEnv) {
+			handedOver(e)
+			e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(model.Task{ID: 10}, nil)
+			e.repo.EXPECT().GetTaskAgentSession(gomock.Any(), int64(10), int64(1), testUserID).Return(model.TaskAgentSession{}, errFollowUpDBDown)
+		}, want: errFollowUpDBDown},
 		"session not forgotten": {expect: func(e *testEnv) {
 			handedOver(e)
 			e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(model.Task{ID: 10}, nil)

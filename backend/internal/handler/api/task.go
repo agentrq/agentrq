@@ -1200,6 +1200,9 @@ func (h *handler) stopTask(endTurn bool) fiber.Handler {
 			stop = srv.EndTurn
 		}
 		outcome := stop(context.WithoutCancel(ctx), taskID)
+		if !outcome.Acted() && outcome.Err != nil {
+			return notChecked(c, outcome.Err, "")
+		}
 		if !outcome.Acted() {
 			// An agent that can stop but had nothing to: the dashboard was
 			// wrong to think it was working, and says so (#1347).
@@ -1253,6 +1256,9 @@ func (h *handler) respondToElicitation() fiber.Handler {
 			held, notHeld := srv.HoldElicitationAnswer(ctx, taskID, rq.RequestID, rq.Action, rq.Content)
 			if held {
 				return c.SendStatus(http.StatusOK)
+			}
+			if notHeld != nil && !errors.Is(notHeld, mcpctrl.ErrNotHeld) && !errors.Is(notHeld, mcpctrl.ErrAnsweredBefore) {
+				return notChecked(c, notHeld, "") // it waits on: whoever takes its turn over may ask for the answer
 			}
 			if notHeld != nil { // the question stays open
 				return c.Status(http.StatusConflict).JSON(fiber.Map{"error": notHeld.Error()})

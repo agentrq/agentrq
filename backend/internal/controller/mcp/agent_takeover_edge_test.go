@@ -230,7 +230,7 @@ func TestTakenTurnStartsAtItsPrompt(t *testing.T) {
 	m.turn.PromptedAt = m.turn.StartedAt.Add(10 * time.Second)
 	m.says(2, 5, "agent", `{"type":"agent_thought","text":"the turn before"}`)
 	m.says(3, 15, "agent", `{"type":"agent_thought","text":"this turn"}`)
-	got, ok := m.ps.TakeOverTurn(context.Background(), "acp1:new", m.turn)
+	got, ok, _ := m.ps.TakeOverTurn(context.Background(), "acp1:new", m.turn)
 	if !ok || len(got.Said) != 1 || got.Said[0].Text != "this turn" {
 		t.Fatalf("took %+v, %v; want this turn's reasoning alone", got.Said, ok)
 	}
@@ -349,7 +349,7 @@ func TestRunsTask(t *testing.T) {
 func TestTakenTurnKnowsWhatWasAsked(t *testing.T) {
 	m := newMoving(t)
 	m.says(5, 1, "agent", lsCard)
-	got, ok := m.ps.TakeOverTurn(context.Background(), "acp1:new", m.turn)
+	got, ok, _ := m.ps.TakeOverTurn(context.Background(), "acp1:new", m.turn)
 	if !ok || len(got.Asked) != 1 || !got.Asked["s1:c1"] {
 		t.Fatalf("asked %v, %v; want s1:c1", got.Asked, ok)
 	}
@@ -433,14 +433,14 @@ func TestTakenRequestAsItsCardIsAnswered(t *testing.T) {
 func TestCardCallOfACardThatIsGone(t *testing.T) {
 	ctx := context.Background()
 	m := newMoving(t)
-	if call, _ := m.ps.cardCall(ctx, 42, 5); call != nil {
+	if call, _, _ := m.ps.cardCall(ctx, 42, 5); call != nil {
 		t.Errorf("filed %+v from no card", call)
 	}
-	if call := m.ps.pendingCall(ctx, 42, 5); call != nil {
+	if call, _ := m.ps.pendingCall(ctx, 42, 5); call != nil {
 		t.Errorf("%+v waits on no card", call)
 	}
 	m.readErr = errNoDatabase
-	if call, _ := m.ps.cardCall(ctx, 42, 5); call != nil {
+	if call, _, _ := m.ps.cardCall(ctx, 42, 5); call != nil {
 		t.Errorf("filed %+v from an unreadable task", call)
 	}
 }
@@ -459,11 +459,88 @@ func TestTakenRequestOfACardThatGoes(t *testing.T) {
 	}
 }
 
+// A read the database fails is made again: taken for "no card", the person
+// would be asked a second time, and the first card stay open for nobody.
+func TestTakenCardIsReadUntilTheDatabaseSays(t *testing.T) {
+	for _, fails := range []int{1, 2, 3} {
+		synctest.Test(t, func(t *testing.T) {
+			m := newMoving(t)
+			m.says(5, 1, "agent", lsCard)
+			m.says(6, 1, "agent", whichOne)
+			read, reads := m.ps.getTask, 0
+			m.ps.getTask = func(ctx context.Context, id int64) (entity.Task, error) {
+				if reads++; reads == fails {
+					return entity.Task{}, errNoDatabase
+				}
+				return read(ctx, id)
+			}
+			waits := ""
+			if id, _ := m.ps.TakenRequest(t.Context(), "acp1:new", m.turn, "s1:c1", lsCall, func(id string) { waits = id }); id != "acp1:old:s1:c1" || waits != id {
+				t.Errorf("read %d failed: took %q and waits on %q, want its card", fails, id, waits)
+			}
+			reads = fails - 1
+			which := agentlink.Question{Mode: "form", Message: "Which?", RequestedSchema: map[string]any{"type": "object", "properties": map[string]any{"a": map[string]any{"type": "string"}}}}
+			if q := m.ps.TakenQuestion(t.Context(), m.turn, which); q == nil || q.MessageID != 6 {
+				t.Errorf("the read of a question failed: took %+v, want its card", q)
+			}
+			synctest.Wait()
+		})
+	}
+}
+
+// What cannot be read is no reason to call an answer too late, or a Stop done.
+func TestNobodyIsToldNoWhileTheTurnCannotBeRead(t *testing.T) {
+	ctx := context.Background()
+	unread := func(t *testing.T) *moving {
+		m := newMoving(t)
+		m.says(5, 1, "agent", lsCard)
+		m.says(6, 1, "agent", whichOne)
+		m.store.running, m.store.fail = nil, errNoDatabase
+		return m
+	}
+	m := unread(t)
+	if held, err := m.ps.HoldElicitationAnswer(ctx, 42, "q1", "accept", nil); held || !errors.Is(err, errNoDatabase) {
+		t.Errorf("held = %v, %v; want the failure", held, err)
+	}
+	if err := m.ps.SendPermissionVerdict(ctx, onCard(42, 5, "allow")); !errors.Is(err, errNoDatabase) {
+		t.Errorf("the answer to an approval: %v; want the failure", err)
+	}
+	if o := m.ps.StopTask(ctx, 42); !errors.Is(o.Err, errNoDatabase) {
+		t.Errorf("stopped: %+v; want the failure", o)
+	}
+
+	m = unread(t)
+	p := lsCall
+	p.RequestID = "acp1:old:s1:c1"
+	fileAsked(m.ps, "acp1:old", 42, 5, p)
+	if err := m.ps.SendPermissionVerdict(ctx, onCard(42, 5, "allow")); !errors.Is(err, errAnswerNotSaved) {
+		t.Errorf("an answer for a link that is gone: %v; want it given again", err)
+	}
+
+	m = newMoving(t)
+	m.says(6, 1, "agent", whichOne)
+	m.writeErr = errNoDatabase
+	if held, err := m.ps.HoldElicitationAnswer(ctx, 42, "q1", "accept", nil); held || !errors.Is(err, errNoDatabase) {
+		t.Errorf("held = %v, %v on a card that was not written; want the failure", held, err)
+	}
+	read, reads := m.ps.getTask, 0
+	m.ps.getTask = func(ctx context.Context, id int64) (entity.Task, error) {
+		if reads++; reads == 2 {
+			return entity.Task{}, errNoDatabase
+		}
+		return read(ctx, id)
+	}
+	m.says(5, 1, "agent", lsCard)
+	if _, err := m.ps.movingCall(ctx, onCard(42, 5, "allow"), func(msg entity.Message, _ cardMetadata) bool { return msg.ID == 5 }); !errors.Is(err, errNoDatabase) {
+		t.Errorf("a card read the second time only: %v; want the failure", err)
+	}
+}
+
 // An answer to a question is not kept when its card cannot be read.
 func TestHoldElicitationAnswerToAnUnreadableTask(t *testing.T) {
 	m := newMoving(t)
 	m.readErr = errNoDatabase
-	if held, _ := m.ps.HoldElicitationAnswer(context.Background(), 42, "q1", "accept", nil); held {
-		t.Error("an answer was kept on a card nobody read")
+	if held, err := m.ps.HoldElicitationAnswer(context.Background(), 42, "q1", "accept", nil); held || !errors.Is(err, errNoDatabase) {
+		t.Errorf("held = %v, %v on a card nobody read; want the failure", held, err)
 	}
 }

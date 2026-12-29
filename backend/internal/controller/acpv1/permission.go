@@ -141,7 +141,7 @@ func (e *engineV1) requestPermission(ctx context.Context, params json.RawMessage
 				}
 				// Another may have taken the turn over meanwhile, and it writes
 				// what became of the call.
-				if e.ws.HolderOfTurn(ctx, *turn) != agentlink.TurnMine {
+				if e.holderOf(ctx, *turn) != agentlink.TurnMine {
 					return cancelled, nil
 				}
 				if now, ok := e.ws.AnswerNow(ctx, e.linkID, id); ok && now != "allow" {

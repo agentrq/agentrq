@@ -232,7 +232,11 @@ func TestCarryOnAfterEveryCut(t *testing.T) {
 			"not counted": {func(r *recorder) { r.taken = true }, func(r *recorder) { r.taken = false }},
 		} {
 			t.Run(name, func(t *testing.T) {
-				shrink(t, &carryOnLook, 50*time.Millisecond)
+				if name == "not read" {
+					shrink(t, &carryOnUnread, 50*time.Millisecond) // sooner than the next look
+				} else {
+					shrink(t, &carryOnLook, 50*time.Millisecond)
+				}
 				rec := &recorder{cut: cutOff(42), kept: keptOld()}
 				c.fail(rec)
 				a := back(t, rec)

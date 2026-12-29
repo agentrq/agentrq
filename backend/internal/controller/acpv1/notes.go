@@ -28,6 +28,7 @@ const (
 	noteLoggedOut       = "⚠️ The agent logged out: its next session asks for a login again."
 	noteSessionEnded    = "⚠️ The agent stopped: its session ended before the task was closed, so it is marked blocked. Reply to start it again."
 	noteMoved           = "⚠️ The agent stopped: AgentRQ moved to another server."
+	noteTurnUnread      = "⚠️ The agent stopped: AgentRQ moved to another server, which could not read this task's running work for ten minutes. The agent is asked to carry on."
 	noteDenied          = "⚠️ The agent stopped because %s denied a command. It waits for you: write what it should do instead."
 	noteDeniedQueued    = "⚠️ The agent stopped because %s denied a command. It goes on with what you wrote since."
 )

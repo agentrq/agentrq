@@ -123,7 +123,7 @@ func TestTakeOverTurn(t *testing.T) {
 		m.says(2, -4, "agent", `{"type":"agent_usage","text":"","turnStartedAt":null,"sessionEnded":true}`)
 		m.says(3, 1, "agent", `{"type":"agent_thought","text":"Hm."}`)
 		m.says(4, 2, "agent", `{"type":"agent_notice","text":"Slow"}`)
-		taken, ok := m.ps.TakeOverTurn(ctx, "acp1:new", m.turn)
+		taken, ok, _ := m.ps.TakeOverTurn(ctx, "acp1:new", m.turn)
 		if !ok || taken.Turn.CarryOns != 1 || len(taken.Calls["c1"]) != 1 {
 			t.Fatalf("TakeOverTurn = %+v, %v", taken, ok)
 		}
@@ -142,13 +142,13 @@ func TestTakeOverTurn(t *testing.T) {
 	t.Run("a footer already running is left as it is, one that cannot be written stops nothing", func(t *testing.T) {
 		m := newMoving(t)
 		m.says(2, -4, "agent", footer)
-		if _, ok := m.ps.TakeOverTurn(ctx, "acp1:new", m.turn); !ok || m.card(t, 2)["turnStartedAt"] != "2026-12-25T06:00:00Z" {
+		if _, ok, _ := m.ps.TakeOverTurn(ctx, "acp1:new", m.turn); !ok || m.card(t, 2)["turnStartedAt"] != "2026-12-25T06:00:00Z" {
 			t.Fatalf("taken: %v, footer %v", ok, m.card(t, 2))
 		}
 		m = newMoving(t)
 		m.says(2, -4, "agent", `{"type":"agent_usage"}`)
 		m.writeErr = errNoDatabase
-		if _, ok := m.ps.TakeOverTurn(ctx, "acp1:new", m.turn); !ok {
+		if _, ok, _ := m.ps.TakeOverTurn(ctx, "acp1:new", m.turn); !ok {
 			t.Fatal("the turn was not taken")
 		}
 	})
@@ -163,7 +163,7 @@ func TestTakeOverTurn(t *testing.T) {
 		t.Run("not a turn "+name, func(t *testing.T) {
 			m := newMoving(t)
 			spoil(m)
-			if _, ok := m.ps.TakeOverTurn(ctx, "acp1:new", m.turn); ok {
+			if _, ok, _ := m.ps.TakeOverTurn(ctx, "acp1:new", m.turn); ok {
 				t.Fatal("the turn was taken over")
 			}
 		})
@@ -188,7 +188,7 @@ func TestTurnEndAndHolder(t *testing.T) {
 		t.Fatal("a turn whose mark a Stop cleared is not the caller's to post")
 	}
 	m.store.claimErr, m.store.fail = errNoDatabase, errNoDatabase
-	if !m.ps.EndAgentTurn(ctx, m.turn) || m.ps.HolderOfTurn(ctx, m.turn) != agentlink.TurnMine {
+	if !m.ps.EndAgentTurn(ctx, m.turn) || m.ps.HolderOfTurn(ctx, m.turn) != agentlink.TurnUnread {
 		t.Fatal("a database that is away cost the answer")
 	}
 	m.ps.SetAgentSessions(nil)
@@ -202,7 +202,7 @@ func TestLeaveTurn(t *testing.T) {
 	m := newMoving(t)
 	m.says(2, -4, "agent", footer)
 	attachLink(m.ps, "acp1:old")
-	if _, ok := m.ps.TakeOverTurn(ctx, "acp1:old", m.turn); !ok {
+	if _, ok, _ := m.ps.TakeOverTurn(ctx, "acp1:old", m.turn); !ok {
 		t.Fatal("not taken")
 	}
 	m.ps.LeaveTurn("acp1:old", 42)
@@ -268,8 +268,10 @@ func TestTakenRequest(t *testing.T) {
 		if id, _ := m.ps.TakenRequest(ctx, "acp1:new", m.turn, "s1:c1", lsCall, func(string) {}); id != "" {
 			t.Error("an older turn's card was reused")
 		}
+		over, end := context.WithCancel(ctx)
+		end()
 		m.readErr = errNoDatabase
-		if id, _ := m.ps.TakenRequest(ctx, "acp1:new", m.turn, "s1:c1", lsCall, func(string) {}); id != "" {
+		if id, _ := m.ps.TakenRequest(over, "acp1:new", m.turn, "s1:c1", lsCall, func(string) {}); id != "" {
 			t.Error("a card was found in an unreadable task")
 		}
 	})

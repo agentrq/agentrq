@@ -6,6 +6,7 @@ package crud
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"testing"
@@ -94,6 +95,19 @@ func TestAPersonsCloseEndsTurns(t *testing.T) {
 			t.Errorf("ended %v", got)
 		}
 	})
+}
+
+// A task whose turn cannot be read stays where it is: moved, nobody would know
+// of the turn to end.
+func TestATaskWhoseTurnCannotBeReadIsNotMoved(t *testing.T) {
+	e := newTestController(t)
+	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
+	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(2), testUserID).Return(model.Workspace{ID: 2, UserID: testUserID}, nil)
+	e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(model.Task{ID: 10, WorkspaceID: 1, UserID: testUserID, Status: "ongoing", Assignee: "agent"}, nil)
+	e.repo.EXPECT().GetTaskAgentSession(gomock.Any(), int64(10), int64(1), testUserID).Return(model.TaskAgentSession{}, errFollowUpDBDown)
+	if _, err := e.controller.MoveTask(context.Background(), entity.MoveTaskRequest{WorkspaceID: 1, TaskID: 10, DestinationWorkspaceID: 2, UserID: testUserIDStr}); !errors.Is(err, errFollowUpDBDown) {
+		t.Errorf("err = %v, want the failure", err)
+	}
 }
 
 // Moving a task ends its turn where it was. An ongoing one is not started where

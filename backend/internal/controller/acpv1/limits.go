@@ -61,6 +61,9 @@ var (
 	toolActivityEvery     = 500 * time.Millisecond // see toolActivityGrowth
 	releaseWait           = 10 * time.Second       // a released account's links' teardown
 	turnOfferWait         = 5 * time.Second        // the bridge's word on its agent's running turn
+	readWait              = 250 * time.Millisecond // before the first new try of a read that failed
+	readMost              = 10 * time.Minute       // how long such a read is tried
+	carryOnUnread         = 5 * time.Second        // carryOnLook, when the turns could not be read
 
 	maxSessions      = 32        // ACP sessions per connection before LRU eviction
 	maxReplyBytes    = 1 << 20   // one turn's answer, cut with a marker past it

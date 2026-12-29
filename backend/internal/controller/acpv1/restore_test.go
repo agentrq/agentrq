@@ -8,7 +8,9 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 )
@@ -215,6 +217,25 @@ func TestRestore(t *testing.T) {
 		l.SetEffort(context.Background(), "sess-1", "effort", "low")
 		a.answer(a.expect("session/set_config_option"), `{}`)
 		rec.wait(t, func() bool { return rec.kept[42].Effort == "low" })
+	})
+
+	t.Run("a session that cannot be read is no reason for a new one", func(t *testing.T) {
+		shrink(t, &readWait, time.Millisecond)
+		rec := &recorder{kept: keptOld(), failures: map[string]int{"AgentSession": 3}}
+		a := startAgent(t, rec)
+		l := a.readyAsking(rec)
+		l.DeliverTask(context.Background(), 42, "go")
+		a.answer(a.expectParams("session/resume", `{"sessionId":"old-1","mcpServers":`+workspaceServers+`}`), `{}`)
+		a.expectPrompt("old-1", "go")
+	})
+
+	t.Run("nor one that is not read for long", func(t *testing.T) {
+		shrink(t, &readWait, time.Millisecond)
+		shrink(t, &readMost, 10*time.Millisecond)
+		rec := &recorder{kept: keptOld(), failures: map[string]int{"AgentSession": 1 << 30}}
+		l := startAgent(t, rec).readyAsking(rec)
+		l.DeliverTask(context.Background(), 42, "go")
+		rec.wait(t, func() bool { return len(rec.replies) == 1 && strings.HasPrefix(rec.replies[0], "42|"+noteErrorPrefix) })
 	})
 
 	t.Run("a restore cut off by the connection ending gives up without a notice", func(t *testing.T) {

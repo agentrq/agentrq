@@ -7,6 +7,7 @@ package crud
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	modelMapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/mustafaturan/monoflake"
 )
 
@@ -112,7 +114,10 @@ func (c *controller) HandOffTask(ctx context.Context, req entity.HandOffTaskRequ
 	}
 	// Another agent cannot take the session up, and the one that left it is
 	// to start afresh when the task comes back to it.
-	left := c.markedTurn(ctx, updated.ID, req.WorkspaceID, uid)
+	left, err := c.markedTurn(ctx, updated.ID, req.WorkspaceID, uid)
+	if err != nil {
+		return nil, err
+	}
 	if err := c.repository.DeleteTaskAgentSession(ctx, updated.ID); err != nil {
 		return nil, err
 	}
@@ -125,14 +130,17 @@ func (c *controller) HandOffTask(ctx context.Context, req entity.HandOffTaskRequ
 }
 
 // markedTurn is the turn marked as running on a task's agent session, nil for
-// none. One that cannot be read only leaves its cards open.
-func (c *controller) markedTurn(ctx context.Context, taskID, workspaceID, userID int64) *agentlink.CutTurn {
+// none.
+func (c *controller) markedTurn(ctx context.Context, taskID, workspaceID, userID int64) (*agentlink.CutTurn, error) {
 	s, err := c.repository.GetTaskAgentSession(ctx, taskID, workspaceID, userID)
+	if errors.Is(err, base.ErrNotFound) {
+		return nil, nil
+	}
 	if err != nil || s.TurnStartedAt == nil {
-		return nil
+		return nil, err
 	}
 	t := agenttask.MarkedTurn(s)
-	return &t
+	return &t, nil
 }
 
 // handOffText is the divider as text, for wherever cards are not drawn:

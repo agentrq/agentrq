@@ -277,12 +277,15 @@ func (e *engineV1) keepsSessions() bool {
 
 // keptSession is the session the task last ran on, when this agent can take
 // it up again: another agent's is no use to it.
-func (e *engineV1) keptSession(ctx context.Context, taskID int64) (agentlink.Session, bool) {
+func (e *engineV1) keptSession(ctx context.Context, taskID int64) (k agentlink.Session, ok bool, err error) {
 	if !e.keepsSessions() {
-		return agentlink.Session{}, false
+		return agentlink.Session{}, false, nil
 	}
-	k, ok := e.ws.AgentSession(ctx, taskID, e.agent.Name)
-	return k, ok && k.SessionID != ""
+	err = e.untilRead(ctx, func() (err error) {
+		k, ok, err = e.ws.AgentSession(ctx, taskID, e.agent.Name)
+		return err
+	})
+	return k, ok && k.SessionID != "", err
 }
 
 // keep files a task's session, so the agent can take it up again after a
@@ -544,7 +547,10 @@ func (e *engineV1) sessionFor(ctx context.Context, taskID int64) (s *session, fr
 	if s != nil {
 		return s, false, nil
 	}
-	kept, ok := e.keptSession(ctx, taskID)
+	kept, ok, err := e.keptSession(ctx, taskID)
+	if err != nil {
+		return nil, false, err // a new session would cost the task its context
+	}
 	if !ok {
 		s, err = e.openFor(ctx, taskID, nil)
 		return s, true, err

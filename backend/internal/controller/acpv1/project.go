@@ -831,6 +831,9 @@ func (e *engineV1) carryOnOf(ours func(agentlink.CutTurn) bool, again func()) {
 		return
 	}
 	next := e.lim.carryOnLook
+	if err != nil {
+		next = min(next, e.lim.carryOnUnread)
+	}
 	for _, t := range cut {
 		if e.q.owns(t.TaskID) {
 			continue // a message's turn is running or queued: it goes on in that

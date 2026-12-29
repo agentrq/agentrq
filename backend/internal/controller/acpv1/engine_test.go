@@ -116,6 +116,7 @@ type recorder struct {
 	onWritten    func() // called as a taken turn is redelivered
 	writtenAfter time.Time
 	writtenErr   error
+	failures     map[string]int                    // by method, how many of its next calls the database fails
 	has          []int64                           // the person's messages the agent is known to have
 	onStatus     func()                            // runs as a tool call's status is written
 	stands       string                            // what a kept answer comes to now, "" for as it was given
@@ -398,13 +399,24 @@ func (r *recorder) OfferNextTask(context.Context) int64 {
 	return 0
 }
 
-func (r *recorder) AgentSession(_ context.Context, taskID int64, agent string) (agentlink.Session, bool) {
+func (r *recorder) AgentSession(_ context.Context, taskID int64, agent string) (agentlink.Session, bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.keptReads++
 	k, ok := r.kept[taskID]
-	return k, ok && k.Agent == agent
+	return k, ok && k.Agent == agent, r.fails("AgentSession")
 }
+
+// fails is the database's error for a method that still has some to give.
+func (r *recorder) fails(method string) error {
+	if r.failures[method] == 0 {
+		return nil
+	}
+	r.failures[method]--
+	return errAway
+}
+
+var errAway = errors.New("database unavailable")
 
 func (r *recorder) AgentChoice(_ context.Context, taskID int64, names ...string) (agentlink.Choice, bool) {
 	r.mu.Lock()
@@ -472,6 +484,9 @@ func (r *recorder) EndAgentTurn(_ context.Context, t agentlink.CutTurn) bool {
 func (r *recorder) HolderOfTurn(_ context.Context, t agentlink.CutTurn) agentlink.TurnHolder {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.fails("HolderOfTurn") != nil {
+		return agentlink.TurnUnread
+	}
 	switch i := r.marked(t.TaskID); {
 	case i < 0:
 		return agentlink.TurnOver
@@ -481,18 +496,24 @@ func (r *recorder) HolderOfTurn(_ context.Context, t agentlink.CutTurn) agentlin
 	return agentlink.TurnMine
 }
 
-func (r *recorder) TakeOverTurn(_ context.Context, _ string, t agentlink.CutTurn) (agentlink.TakenTurn, bool) {
+func (r *recorder) TakeOverTurn(_ context.Context, _ string, t agentlink.CutTurn) (agentlink.TakenTurn, bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	i := r.marked(t.TaskID)
 	if i < 0 || r.taken || !t.Held(r.cut[i]) {
-		return agentlink.TakenTurn{}, false
+		return agentlink.TakenTurn{}, false, nil
+	}
+	if err := r.fails("TakeOverTurn"); err != nil {
+		return agentlink.TakenTurn{}, false, err
 	}
 	r.cut[i].CarryOns++
+	if err := r.fails("TakeOverTurn's answer"); err != nil {
+		return agentlink.TakenTurn{}, false, err
+	}
 	r.takeovers++
 	past := r.past
 	past.Turn = r.cut[i]
-	return past, true
+	return past, true, nil
 }
 
 func (r *recorder) TakenRequest(_ context.Context, _ string, _ agentlink.CutTurn, key string, p agentlink.PermissionRequest, wait func(string)) (string, string) {
@@ -570,6 +591,9 @@ func (r *recorder) WrittenSince(_ context.Context, _ int64, after, _ time.Time) 
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.writtenAfter = after
+	if err := r.fails("WrittenSince"); err != nil {
+		return nil, err
+	}
 	return r.written, r.writtenErr
 }
 
@@ -577,6 +601,9 @@ func (r *recorder) CutAgentTurns(_ context.Context, _, agent string) ([]agentlin
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.cutAsked = agent
+	if err := r.fails("CutAgentTurns"); err != nil {
+		return nil, err
+	}
 	if r.cutErr != nil {
 		return nil, r.cutErr
 	}

@@ -637,7 +637,14 @@ func TestAnExpiredAnswerToANativeCard(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			c := leftCards(t, bash("acp1:one:s:c", "ls"))
 			c.ps.agentSessions = tc.sessions
-			wantExpired(t, c.ps.SendPermissionVerdict(context.Background(), onCard(42, 701, "allow")))
+			// Not told to have come too late by a database that did not say.
+			if err := c.ps.SendPermissionVerdict(context.Background(), onCard(42, 701, "allow")); tc.sessions.fail != nil {
+				if !errors.Is(err, tc.sessions.fail) {
+					t.Errorf("the answer: %v, want the failure", err)
+				}
+			} else {
+				wantExpired(t, err)
+			}
 			c.want(t, 42, tc.want)
 		})
 	}
@@ -904,7 +911,7 @@ func TestTakenRequestAsItsAnsweredCardIsLookedAt(t *testing.T) {
 		ctx := context.Background()
 		m := newMoving(t)
 		m.says(5, 1, "agent", strings.Replace(lsCard, `"pending"`, `"allow","heldForAgent":true`, 1))
-		looked, _ := m.ps.cardCall(ctx, 42, 5)
+		looked, _, _ := m.ps.cardCall(ctx, 42, 5)
 		var got string
 		go func() {
 			_, got = m.ps.TakenRequest(ctx, "acp1:new", m.turn, "s1:c1", lsCall, func(string) { t.Error("it waits on an answered card") })
@@ -1042,7 +1049,7 @@ func TestACallReadFromItsCardIsLockedAsItIsAsked(t *testing.T) {
 		attachLink(c.ps, "one")
 		c.ask("one", bash("r", "ls"))
 		c.ps.endCall(callNamed(c.ps, "r"), callClosed) // as a restart forgets it
-		if c.ps.pendingCall(context.Background(), 42, 701) == nil {
+		if call, _ := c.ps.pendingCall(context.Background(), 42, 701); call == nil {
 			t.Fatal("the card was not read")
 		}
 		c.ask("one", bash("r", "ls"))

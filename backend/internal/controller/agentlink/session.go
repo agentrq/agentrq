@@ -73,9 +73,10 @@ func (t CutTurn) Held(now CutTurn) bool {
 type TurnHolder int
 
 const (
-	TurnMine   TurnHolder = iota // still the caller's, or nobody can say
+	TurnMine   TurnHolder = iota // still the caller's
 	TurnOver                     // not marked any more: over, or a later turn is
 	TurnOthers                   // this turn, taken over or carried on by another
+	TurnUnread                   // the database did not say
 )
 
 // TakenTurn is what a task already shows of a turn taken over while it runs,

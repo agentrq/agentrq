@@ -701,7 +701,13 @@ func (ps *WorkspaceServer) giveAnswer(ctx context.Context, call *permissionCall)
 	// A turn on its way to another connection, maybe on another server, reads
 	// the answer off the card. Without cluster mode it may be running on a
 	// server that never does, so the card stays as it is.
-	held := !ok && !call.unsaved && ps.routed && nativeRequest(call.p.RequestID) && ps.turnMoves(ctx, taskID)
+	held := false
+	if !ok && !call.unsaved && ps.routed && nativeRequest(call.p.RequestID) {
+		var err error
+		if held, err = ps.turnMoves(ctx, taskID); err != nil {
+			return errAnswerNotSaved // kept here alone, the next server would never have it
+		}
+	}
 	if held {
 		if call.lost, held = ps.sayAnswer(ctx, call, true); !held {
 			return errAnswerNotSaved
@@ -1320,7 +1326,7 @@ func (ps *WorkspaceServer) closeAnsweredCard(ctx context.Context, v entity.Permi
 		if !nativeRequest(c.RequestID) {
 			return true
 		}
-		moves, err := ps.readTurnMoves(ctx, v.TaskID)
+		moves, err := ps.turnMoves(ctx, v.TaskID)
 		return err == nil && !moves // else whoever takes the turn over may wait on it
 	}, func(own *permissionCall, c cardMetadata) bool {
 		// Nothing to say to a native agent, nor under an id that another
@@ -1408,7 +1414,7 @@ func (ps *WorkspaceServer) closeLeftCard(ctx context.Context, taskID, cardID int
 	if ps.cardHeld != nil && ps.cardHeld(cardID) {
 		return false // by this server, or by the one a moved task left
 	}
-	call, c, filed := ps.fileCardCall(ctx, taskID, cardID)
+	call, c, filed, _ := ps.fileCardCall(ctx, taskID, cardID)
 	if !filed {
 		return false
 	}

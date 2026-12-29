@@ -1078,6 +1078,8 @@ type StopOutcome struct {
 	// wrong to think the agent was working (#1347). Never with an MCP stream
 	// connected, which may be working on the task without saying so.
 	NothingRunning bool
+	// Err is why nobody can say whether a turn on its way here was stopped.
+	Err error
 }
 
 // Acted reports whether the stop request changed anything at all.
@@ -1144,7 +1146,7 @@ func (ps *WorkspaceServer) cancel(ctx context.Context, taskID int64, stop bool, 
 		}
 	}
 	var cut agentlink.CutTurn
-	moving := ps.turnMoves(ctx, taskID)
+	moving, unread := ps.turnMoves(ctx, taskID)
 	if moving {
 		cut, _, _ = ps.agentSessions.Turn(ctx, taskID)
 	}
@@ -1179,7 +1181,7 @@ func (ps *WorkspaceServer) cancel(ctx context.Context, taskID int64, stop bool, 
 		zlog.Info().Int64("workspace_id", ps.workspaceID).Int64("task_id", taskID).Int("approvals_denied", denied).
 			Msg("nothing connected can stop a task; refused what it was waiting on instead")
 		idle := denied == 0 && ps.hasAgentLinks() && ps.agentConnections.Load() == 0
-		return StopOutcome{ApprovalsDenied: denied, NothingRunning: idle}
+		return StopOutcome{ApprovalsDenied: denied, NothingRunning: idle, Err: unread}
 	}
 	zlog.Info().Int64("workspace_id", ps.workspaceID).Int64("task_id", taskID).Int("sessions", sent).
 		Msg("asked connected agents to stop a task")
