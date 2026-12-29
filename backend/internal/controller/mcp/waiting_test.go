@@ -472,8 +472,42 @@ func TestHandOver(t *testing.T) {
 			t.Fatalf("handed over %q", l.tasks)
 		}
 	})
-	t.Run("nothing of a task that is over or the person's own", func(t *testing.T) {
-		for _, task := range []entity.Task{{Status: "completed", Assignee: "agent"}, {Status: "rejected", Assignee: "agent"}, {Status: "ongoing", Assignee: "human"}} {
+	// Somebody else's close holds what waits, so what still does was written
+	// before the agent closed the task without having seen it.
+	t.Run("a task's its agent closed without having seen them", func(t *testing.T) {
+		for _, status := range []string{"completed", "rejected"} {
+			r := newWaitingRig(t)
+			l := link(t, r)
+			r.rows.set(func() { r.rows.tasks[0].Status = status })
+			r.rows.add(waitedTask, 1)
+			hand(r)
+			if len(l.tasks) != 1 || !strings.Contains(l.tasks[0], "text-1.") || strings.Contains(l.tasks[0], "is ongoing") {
+				t.Errorf("%s: pushed %q, want the message", status, l.tasks)
+			}
+		}
+	})
+	// v0.34's close left what waited waiting.
+	t.Run("nothing of a task somebody else closed", func(t *testing.T) {
+		r := newWaitingRig(t)
+		l := link(t, r)
+		r.rows.set(func() { r.rows.tasks[0].Status = "rejected" })
+		r.rows.add(waitedTask, 1)
+		fail := errors.New("down")
+		r.ps.SetTaken(func(context.Context, int64) (int64, string, error) { return 7, "rejected", fail })
+		if hand(r); len(l.tasks) != 0 || len(r.rows.waiting()) != 1 {
+			t.Fatalf("not known who closed it: pushed %q, waiting %v", l.tasks, r.rows.waiting())
+		}
+		fail = nil
+		r.rows.add(waitedTask, 2)
+		if r.push(2); len(l.tasks) != 1 || strings.Contains(l.tasks[0], "text-1.") {
+			t.Fatalf("the person's new message: pushed %q, want it alone", l.tasks)
+		}
+		if hand(r); len(l.tasks) != 1 || len(r.rows.waiting()) != 0 || !slices.Contains(r.rows.notDelivered(), 1) {
+			t.Fatalf("pushed %q, waiting %v, not delivered %v", l.tasks, r.rows.waiting(), r.rows.notDelivered())
+		}
+	})
+	t.Run("nothing of a task that is the person's own", func(t *testing.T) {
+		for _, task := range []entity.Task{{Status: "completed", Assignee: "human"}, {Status: "ongoing", Assignee: "human"}} {
 			r := newWaitingRig(t)
 			l := link(t, r)
 			task.ID = waitedTask
@@ -682,7 +716,14 @@ func (l *fakeLink) got() []string {
 // After a restart another agent may be back first: a message waits for the
 // agent its task names, until that one has been missing for a while.
 func TestAWaitingMessageStaysItsAgents(t *testing.T) {
+	for _, status := range []string{"ongoing", "completed"} {
+		t.Run(status, func(t *testing.T) { waitingMessageStaysItsAgents(t, status) })
+	}
+}
+
+func waitingMessageStaysItsAgents(t *testing.T, status string) {
 	r := newWaitingRig(t)
+	r.rows.set(func() { r.rows.tasks[0].Status = status })
 	sessions := &fakeSessions{}
 	r.ps.SetAgentSessions(sessions)
 	r.rows.set(func() { r.rows.tasks[0].ChosenAgentID = sessions.AgentID("mine") })
@@ -741,18 +782,20 @@ func TestAWaitingMessageStaysItsAgents(t *testing.T) {
 	}
 }
 
-// A task is over as its row says now, not as a list read earlier did, and what
-// was stored a moment ago may be what reopens it.
+// A task is as its row says now, not as a list read earlier did, and what was
+// stored a moment ago may be what reopens it.
 func TestHandOverReadsTheTaskAgain(t *testing.T) {
 	for name, c := range map[string]struct {
 		listed, now string
+		persons     bool // the task is the person's own by now
 		young       bool
 		fail        error
 		pushes      int
 		waits       int
 	}{
 		"reopened since":     {listed: "completed", now: "ongoing", pushes: 1, waits: 1},
-		"completed since":    {listed: "ongoing", now: "completed"},
+		"completed since":    {listed: "ongoing", now: "completed", pushes: 1, waits: 1},
+		"a person's since":   {listed: "ongoing", now: "ongoing", persons: true},
 		"about to be opened": {listed: "completed", now: "completed", young: true, waits: 1},
 		"not readable":       {listed: "completed", now: "completed", fail: errors.New("down"), waits: 1},
 	} {
@@ -765,11 +808,19 @@ func TestHandOverReadsTheTaskAgain(t *testing.T) {
 				r.rows.set(func() { r.rows.messages[0].CreatedAt = time.Now().Add(time.Hour) })
 			}
 			r.ps.getTask = func(context.Context, int64) (entity.Task, error) {
-				return entity.Task{ID: waitedTask, WorkspaceID: 1, Assignee: "agent", Status: c.now}, c.fail
+				now := entity.Task{ID: waitedTask, WorkspaceID: 1, Assignee: "agent", Status: c.now}
+				if c.persons {
+					now.Assignee = "human"
+				}
+				return now, c.fail
 			}
 			r.ps.HandOver(context.Background(), []entity.Task{{ID: waitedTask, WorkspaceID: 1, Assignee: "agent", Status: c.listed}})
-			if len(l.got()) != c.pushes || len(r.rows.waiting()) != c.waits {
-				t.Errorf("pushed %q, waiting %v", l.got(), r.rows.waiting())
+			got := l.got()
+			if len(got) != c.pushes || len(r.rows.waiting()) != c.waits {
+				t.Errorf("pushed %q, waiting %v", got, r.rows.waiting())
+			}
+			if len(got) == 1 && strings.Contains(got[0], "The task is ongoing") != (c.now == "ongoing") {
+				t.Errorf("pushed %q for a task now %s", got[0], c.now)
 			}
 		})
 	}

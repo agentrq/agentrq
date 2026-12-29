@@ -30,6 +30,7 @@ type fakeSessions struct {
 	asked string   // the agent the last Get or CutTurns asked for
 	turns []string // "taskID|running", as SetTurn marked them
 	cut   []agentlink.CutTurn
+	moves []agentlink.CutTurn        // MovableTurns
 	taken bool                       // StartCarryOn reports another took it
 	carry []string                   // "start|taskID" and "raise|taskID|atLeast"
 	chose map[int64]agentlink.Choice // the choice each task was created with, for choiceFor
@@ -143,6 +144,11 @@ func (f *fakeSessions) CutTurns(_ context.Context, agent string) ([]agentlink.Cu
 	return f.cut, f.fail
 }
 
+func (f *fakeSessions) MovableTurns(_ context.Context, agent string) ([]agentlink.CutTurn, error) {
+	f.asked = agent
+	return f.moves, f.fail
+}
+
 func (f *fakeSessions) StartCarryOn(_ context.Context, t agentlink.CutTurn, _ time.Time) (bool, error) {
 	f.carry = append(f.carry, fmt.Sprintf("start|%d", t.TaskID))
 	return !f.taken, f.fail
@@ -242,6 +248,9 @@ func TestAgentTurnMarks(t *testing.T) {
 		if ids, _ := ps.CutAgentTurns(ctx, "acp1:A", "claude-acp"); ids != nil {
 			t.Fatalf("CutAgentTurns = %v, want none", ids)
 		}
+		if ids, _ := ps.MovableAgentTurns(ctx, "acp1:A", "claude-acp"); ids != nil {
+			t.Fatalf("MovableAgentTurns = %v, want none", ids)
+		}
 		if ps.StartCarryOn(ctx, agentlink.CutTurn{TaskID: 1}, time.Now()) {
 			t.Fatal("a carry-on started with nowhere to count it")
 		}
@@ -304,6 +313,10 @@ func TestCutAgentTurnsSkipsOtherLinksTasks(t *testing.T) {
 	ps.AttachAgentLink(asking)
 	if ids, _ := ps.CutAgentTurns(context.Background(), "acp1:NEW", "claude-acp"); !slices.Equal(ids, cutTasks(7, 11)) {
 		t.Fatalf("CutAgentTurns = %v, want [7 11]: 9 runs on the other link", ids)
+	}
+	ps.SetAgentSessions(&fakeSessions{moves: cutTasks(9, 12)})
+	if ids, _ := ps.MovableAgentTurns(context.Background(), "acp1:NEW", "claude-acp"); !slices.Equal(ids, cutTasks(12)) {
+		t.Fatalf("MovableAgentTurns = %v, want [12]: 9 runs on the other link", ids)
 	}
 }
 

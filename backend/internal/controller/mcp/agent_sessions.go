@@ -28,6 +28,7 @@ type AgentSessionStore interface {
 	Save(ctx context.Context, taskID int64, s agentlink.Session) error
 	SetTurn(ctx context.Context, taskID int64, at time.Time) (bool, error)
 	CutTurns(ctx context.Context, agent string) ([]agentlink.CutTurn, error)
+	MovableTurns(ctx context.Context, agent string) ([]agentlink.CutTurn, error)
 	StartCarryOn(ctx context.Context, t agentlink.CutTurn, at time.Time) (bool, error)
 	RaiseCarryOns(ctx context.Context, taskID int64, atLeast int) error
 	Turn(ctx context.Context, taskID int64) (agentlink.CutTurn, bool, error)
@@ -127,11 +128,27 @@ func (ps *WorkspaceServer) CutAgentTurns(ctx context.Context, linkID, agent stri
 		return nil, nil
 	}
 	cut, err := ps.agentSessions.CutTurns(ctx, agent)
+	return ps.notElsewhere(linkID, cut, err)
+}
+
+// MovableAgentTurns is CutAgentTurns for the turns the link linkID may take
+// over while they run. The agent may have closed the task in the turn: it still
+// has its last words to say, and a message that waits behind it to be given.
+func (ps *WorkspaceServer) MovableAgentTurns(ctx context.Context, linkID, agent string) ([]agentlink.CutTurn, error) {
+	if ps.agentSessions == nil {
+		return nil, nil
+	}
+	movable, err := ps.agentSessions.MovableTurns(ctx, agent)
+	return ps.notElsewhere(linkID, movable, err)
+}
+
+// notElsewhere leaves out the turns of tasks another attached link holds.
+func (ps *WorkspaceServer) notElsewhere(linkID string, turns []agentlink.CutTurn, err error) ([]agentlink.CutTurn, error) {
 	if err != nil {
-		zlog.Warn().Err(err).Msg("could not list the agent's cut turns")
+		zlog.Warn().Err(err).Msg("could not list the agent's running turns")
 	}
 	links := ps.agentLinks()
-	return slices.DeleteFunc(cut, func(t agentlink.CutTurn) bool {
+	return slices.DeleteFunc(turns, func(t agentlink.CutTurn) bool {
 		for _, l := range links {
 			if owns, _ := l.Dispatch(t.TaskID); owns && l.ID() != linkID {
 				return true

@@ -228,20 +228,20 @@ func (e *engineV1) claim(offer control) (*takenTurn, error) {
 		if tries++; tries > 1 && !e.c.reaches() {
 			return errNotReached
 		}
-		cut, err := e.ws.CutAgentTurns(e.ctx, e.linkID, e.agent.Name)
+		running, err := e.ws.MovableAgentTurns(e.ctx, e.linkID, e.agent.Name)
 		if err != nil {
 			return err
 		}
-		i := slices.IndexFunc(cut, func(t agentlink.CutTurn) bool { return t.TaskID == taskID && t.Token() == offer.Turn })
+		i := slices.IndexFunc(running, func(t agentlink.CutTurn) bool { return t.TaskID == taskID && t.Token() == offer.Turn })
 		if i >= 0 && !known {
-			known, carryOns = true, cut[i].CarryOns
+			known, carryOns = true, running[i].CarryOns
 		}
 		// maybe counts the tries of this connection that may have been written.
-		if i < 0 || cut[i].CarryOns < carryOns || cut[i].CarryOns > carryOns+maybe {
+		if i < 0 || running[i].CarryOns < carryOns || running[i].CarryOns > carryOns+maybe {
 			ok = false
 			return nil
 		}
-		taken, ok, err = e.ws.TakeOverTurn(e.ctx, e.linkID, cut[i])
+		taken, ok, err = e.ws.TakeOverTurn(e.ctx, e.linkID, running[i])
 		if errors.Is(err, agentlink.ErrMaybeTaken) {
 			maybe++
 		}
@@ -523,10 +523,10 @@ func (e *engineV1) leavingTurn(cause error) *session {
 }
 
 // movable reports whether another connection could take the turn over: not
-// once its task is done, blocked or somebody else's, and its end is then ours.
+// once somebody has taken its task from the agent, and its end is then ours.
 func (e *engineV1) movable(t agentlink.CutTurn) bool {
-	cut, err := e.ws.CutAgentTurns(context.Background(), e.linkID, e.agent.Name)
-	return err != nil || slices.ContainsFunc(cut, func(c agentlink.CutTurn) bool { return c.TaskID == t.TaskID && t.Held(c) })
+	running, err := e.ws.MovableAgentTurns(context.Background(), e.linkID, e.agent.Name)
+	return err != nil || slices.ContainsFunc(running, func(c agentlink.CutTurn) bool { return c.TaskID == t.TaskID && t.Held(c) })
 }
 
 // leaves reports whether the task's turn goes on on another connection.

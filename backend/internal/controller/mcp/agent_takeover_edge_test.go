@@ -6,6 +6,7 @@ package mcp
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -309,6 +310,59 @@ func TestCloseLeftTurns(t *testing.T) {
 			m.ps.CloseLeftTurns(ctx)
 			if closed := m.card(t, 5)["status"] == "cancelled" && m.card(t, 2)["turnStartedAt"] == nil; closed != c.closed || (m.store.running != nil) != c.marked {
 				t.Fatalf("closed %v, marked %v; want %v, %v", closed, m.store.running != nil, c.closed, c.marked)
+			}
+		})
+	}
+
+	// Nothing carries on a turn of a task that is not ongoing: the task says so.
+	for name, c := range map[string]struct {
+		status, assignee string
+		taken            int64
+		ended            bool // by another server, first
+		failed           bool // the note
+		tells            bool
+	}{
+		"completed by its agent":  {status: "completed", assignee: "agent", tells: true},
+		"blocked":                 {status: "blocked", assignee: "agent", tells: true},
+		"the note cannot be put":  {status: "blocked", assignee: "agent", failed: true},
+		"rejected by the person":  {status: "rejected", assignee: "agent", taken: 7},
+		"nobody knows who did":    {status: "completed", assignee: "agent", taken: -1},
+		"the person's own by now": {status: "blocked", assignee: "human"},
+		"to be offered whole":     {status: "notstarted", assignee: "agent"},
+		"still to be carried on":  {status: "ongoing", assignee: "agent"},
+		"told by another server":  {status: "completed", assignee: "agent", ended: true},
+	} {
+		t.Run("a turn lost in a task "+name, func(t *testing.T) {
+			m := newMoving(t)
+			m.store.marked = []agentlink.MarkedTurn{{Turn: m.turn, AgentID: 11}}
+			m.ps.getTask = func(_ context.Context, id int64) (entity.Task, error) {
+				return entity.Task{ID: id, Status: c.status, Assignee: c.assignee}, nil
+			}
+			m.ps.SetTaken(func(context.Context, int64) (int64, string, error) {
+				if c.taken < 0 {
+					return 0, "", errNoDatabase
+				}
+				return c.taken, c.status, nil
+			})
+			if c.ended {
+				m.store.running = nil
+			}
+			var told []string
+			m.ps.reply = func(ctx context.Context, _, text string, _ []entity.Attachment, _ any) (int64, error) {
+				if c.failed {
+					return 0, errNoDatabase
+				}
+				told = append(told, fmt.Sprintf("%d: %s", entity.GetTaskAgent(ctx).ID, text))
+				return 1, nil
+			}
+			m.ps.CloseLeftTurns(ctx)
+			m.ps.CloseLeftTurns(ctx)
+			want := []string(nil)
+			if c.tells {
+				want = []string{"11: " + noteTurnLost}
+			}
+			if !slices.Equal(told, want) {
+				t.Fatalf("told %q, want %q", told, want)
 			}
 		})
 	}

@@ -34,14 +34,31 @@ type bridgeAgent struct {
 	mu      sync.Mutex // one writer at a time
 	prompts chan bridgePrompt
 	cancels chan struct{}
+	moves   bool      // it keeps its sessions, and its bridge offers a running turn
+	taken   chan bool // whether the turn offered was taken
 }
 
 type bridgePrompt struct {
-	id   json.RawMessage
-	text string
+	id      json.RawMessage
+	text    string
+	session string
+	turn    string // the server's name for the turn
 }
 
 func connectBridgeAgent(t *testing.T, a *App) *bridgeAgent {
+	t.Helper()
+	return dialBridge(t, a, &bridgeAgent{}, "agentrq.bridge.1")
+}
+
+// connectMovingAgent connects an agent whose bridge says offer of its turn.
+func connectMovingAgent(t *testing.T, a *App, offer string) *bridgeAgent {
+	t.Helper()
+	g := dialBridge(t, a, &bridgeAgent{moves: true, taken: make(chan bool, 1)}, "agentrq.bridge.2")
+	g.write(offer)
+	return g
+}
+
+func dialBridge(t *testing.T, a *App, g *bridgeAgent, subprotocol string) *bridgeAgent {
 	t.Helper()
 	tokens := auth.NewTokenService(auth.TokenConfig{APISecret: "acp-test-secret", MCPSecret: "acp-test-secret"})
 	token, err := tokens.CreateMCPToken(monoflake.ID(stopUser).String(), "", monoflake.ID(stopWorkspace).String(), "access")
@@ -50,14 +67,14 @@ func connectBridgeAgent(t *testing.T, a *App) *bridgeAgent {
 	}
 	srv := httptest.NewServer(a.server.(http.Handler))
 	t.Cleanup(srv.Close)
-	dialer := websocket.Dialer{Subprotocols: []string{"agentrq.bridge.1"}}
+	dialer := websocket.Dialer{Subprotocols: []string{subprotocol}}
 	conn, resp, err := dialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/api/acp/v1",
 		http.Header{"Host": {"localhost"}, "Authorization": {"Bearer " + token}})
 	if err != nil {
 		t.Fatalf("dial = %v (%+v)", err, resp)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
-	g := &bridgeAgent{t: t, conn: conn, prompts: make(chan bridgePrompt, 16), cancels: make(chan struct{}, 16)}
+	g.t, g.conn, g.prompts, g.cancels = t, conn, make(chan bridgePrompt, 16), make(chan struct{}, 16)
 	go g.serve()
 	return g
 }
@@ -72,21 +89,33 @@ func (g *bridgeAgent) serve() {
 			ID     json.RawMessage `json:"id"`
 			Method string          `json:"method"`
 			Params struct {
+				SessionID string `json:"sessionId"`
+				Meta      map[string]struct {
+					Turn string `json:"turn"`
+				} `json:"_meta"`
 				Prompt []struct {
 					Text string `json:"text"`
 				} `json:"prompt"`
 			} `json:"params"`
+			Accepted *bool `json:"accepted"` // of a turn offered
 		}
-		if json.Unmarshal(frame, &m) != nil || m.Method == "" {
+		if json.Unmarshal(frame, &m) == nil && m.Accepted != nil {
+			g.taken <- *m.Accepted
+		}
+		if m.Method == "" {
 			continue
 		}
 		switch m.Method {
 		case "initialize":
-			g.answer(m.ID, `{"protocolVersion":1,"agentCapabilities":{},"agentInfo":{"name":"stand-in","version":"1"}}`)
+			can := ""
+			if g.moves {
+				can = `"sessionCapabilities":{"resume":{}}`
+			}
+			g.answer(m.ID, `{"protocolVersion":1,"agentCapabilities":{`+can+`},"agentInfo":{"name":"stand-in","version":"1"}}`)
 		case "session/new":
 			g.answer(m.ID, `{"sessionId":"s-`+string(m.ID)+`"}`)
 		case "session/prompt":
-			p := bridgePrompt{id: m.ID}
+			p := bridgePrompt{id: m.ID, session: m.Params.SessionID, turn: m.Params.Meta["agentrq.com/turn"].Turn}
 			for _, block := range m.Params.Prompt {
 				p.text += block.Text
 			}
@@ -101,10 +130,14 @@ func (g *bridgeAgent) serve() {
 	}
 }
 
-func (g *bridgeAgent) answer(id json.RawMessage, result string) {
+func (g *bridgeAgent) write(frame string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	_ = g.conn.WriteMessage(websocket.TextMessage, []byte(`{"jsonrpc":"2.0","id":`+string(id)+`,"result":`+result+`}`))
+	_ = g.conn.WriteMessage(websocket.TextMessage, []byte(frame))
+}
+
+func (g *bridgeAgent) answer(id json.RawMessage, result string) {
+	g.write(`{"jsonrpc":"2.0","id":` + string(id) + `,"result":` + result + `}`)
 }
 
 func (g *bridgeAgent) end(p bridgePrompt, reason string) {
@@ -160,6 +193,19 @@ func newStopRig(t *testing.T) *stopRig {
 
 func stopRigOn(t *testing.T, a *App) *stopRig {
 	t.Helper()
+	r, work := workingRigOn(t, a, connectBridgeAgent)
+	r.say("first words")
+	r.say("second words")
+	r.agent.end(work, "end_turn")
+	r.first = r.agent.prompted("first words")
+	r.second = r.message("second words").ID
+	return r
+}
+
+// workingRigOn is a rig whose agent, connected by connect, is in its first turn,
+// which it returns.
+func workingRigOn(t *testing.T, a *App, connect func(*testing.T, *App) *bridgeAgent) (*stopRig, bridgePrompt) {
+	t.Helper()
 	repo := testRepo(a)
 	if _, err := repo.CreateUser(t.Context(), model.User{ID: stopUser, Email: "pins@example.com", Name: "Stop"}); err != nil {
 		t.Fatal(err)
@@ -167,7 +213,7 @@ func stopRigOn(t *testing.T, a *App) *stopRig {
 	if _, err := repo.CreateWorkspace(t.Context(), model.Workspace{ID: stopWorkspace, UserID: stopUser, Name: "Stop"}); err != nil {
 		t.Fatal(err)
 	}
-	r := &stopRig{t: t, app: a, agent: connectBridgeAgent(t, a)}
+	r := &stopRig{t: t, app: a, agent: connect(t, a)}
 	tasks := "/api/v1/workspaces/" + monoflake.ID(stopWorkspace).String() + "/tasks"
 	var created struct {
 		Task struct {
@@ -176,13 +222,7 @@ func stopRigOn(t *testing.T, a *App) *stopRig {
 	}
 	r.call(http.MethodPost, tasks, map[string]any{"task": map[string]any{"title": "Work", "body": "the work", "assignee": "agent", "createdBy": "human"}}, http.StatusCreated, &created)
 	r.path = tasks + "/" + created.Task.ID
-	work := r.agent.prompted("the work")
-	r.say("first words")
-	r.say("second words")
-	r.agent.end(work, "end_turn")
-	r.first = r.agent.prompted("first words")
-	r.second = r.message("second words").ID
-	return r
+	return r, r.agent.prompted("the work")
 }
 
 func (r *stopRig) call(method, path string, body any, want int, into any) {
