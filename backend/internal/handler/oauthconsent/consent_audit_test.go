@@ -98,13 +98,14 @@ func TestAConsentOnAnotherAccountIsAuditedAsThePersons(t *testing.T) {
 	var o outcome
 	req := newRequest(&o)
 	req.AccountID = "account-2"
+	req.OrganizationName = "Northwind"
 	decided := auditLine(t, func() { oauthconsenttest.Deny(handlerFor(newTokens(), req), authorizeGET()) })
 	forged := auditLine(t, func() {
 		oauthconsenttest.Post(handlerFor(newTokens(), req), authorizeGET(), url.Values{"consent": {"forged"}, "decision": {DecisionAllow}})
 	})
 	for _, line := range []map[string]any{decided, forged} {
-		if line["user_id"] != req.PersonID {
-			t.Errorf("audited as %v, want the person", line["user_id"])
+		if line["user_id"] != req.PersonID || line["account_id"] != req.AccountID {
+			t.Errorf("audited as %v, want the person and the selected account", line["user_id"])
 		}
 	}
 }
