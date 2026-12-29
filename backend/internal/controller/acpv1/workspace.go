@@ -63,6 +63,9 @@ type Workspace interface {
 	// TurnGivenUp notes that a stopped turn is no longer waited for: its agent
 	// never answered, and may still be at work in it.
 	TurnGivenUp(linkID, toolsID string)
+	// TaskOngoing reports whether a task is still ongoing, true when that
+	// cannot be read.
+	TaskOngoing(ctx context.Context, taskID int64) bool
 	// MarkTaskBlocked moves an ongoing task to blocked: its turn failed, and
 	// nothing more happens on it until the person answers.
 	MarkTaskBlocked(ctx context.Context, linkID string, taskID int64) error

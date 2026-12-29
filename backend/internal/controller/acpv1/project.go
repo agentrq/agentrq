@@ -1042,18 +1042,8 @@ func (e *engineV1) endTurn(s *session, taskID int64, stopReason string, err erro
 		}
 	}
 	switch {
-	case err != nil && (reply != "" || toolReplied):
-		detail := errorText(err)
-		// The work is answered; the error after it is a detail for the
-		// trajectory, not a warning in the thread.
-		e.sendNotice(s, notice{Severity: "warning", Title: "The agent hit an error after replying", Description: &detail})
 	case err != nil:
-		e.note(taskID, noteAnsweredWithError(errorText(err)))
-		// No agent is working on it any more, and an error such as a lost
-		// login is the person's to fix: their next message resumes it.
-		if berr := e.ws.MarkTaskBlocked(e.ctx, e.linkID, taskID); berr != nil {
-			zlog.Error().Err(berr).Int64("task_id", taskID).Msg("acp v1: could not mark the task blocked after the agent's error")
-		}
+		last = e.brokeOff(s, taskID, err, reply != "" || toolReplied)
 	case stopReason == "cancelled" && !stopSent:
 		// The agent ended it itself: over the person's no, nobody works on the
 		// task until they say what to do instead.
@@ -1066,6 +1056,38 @@ func (e *engineV1) endTurn(s *session, taskID int64, stopReason string, err erro
 		last = func() { e.askAfterOutage(taskID, seq) }
 	}
 	return true, last
+}
+
+// brokeOff tells of a turn that ended with an error, and returns what blocks
+// its task, nil for one that is not to be. What the agent said before is no
+// sign that it was done: an opening line and a closing answer look the same in
+// the protocol. Its task's status is.
+func (e *engineV1) brokeOff(s *session, taskID int64, err error, replied bool) func() {
+	ongoing := e.ws.TaskOngoing(e.ctx, taskID)
+	if replied && !ongoing {
+		// The work is answered; the error after it is a detail for the
+		// trajectory, not a warning in the thread.
+		detail := errorText(err)
+		e.sendNotice(s, notice{Severity: "warning", Title: "The agent hit an error after replying", Description: &detail})
+		return nil
+	}
+	note := noteAnsweredWithError(errorText(err))
+	if waits, _ := e.queuedBehind(taskID); ongoing && !waits {
+		note += noteReplyToRestart
+	}
+	e.note(taskID, note)
+	if !ongoing {
+		return nil
+	}
+	return func() {
+		// Nobody knows what was done already, so the agent is not started
+		// again by itself, by a status check neither. An error such as a lost
+		// login is the person's to fix, too: their next message resumes it.
+		e.q.dropChecks(taskID)
+		if err := e.ws.MarkTaskBlocked(e.ctx, e.linkID, taskID); err != nil {
+			zlog.Error().Err(err).Int64("task_id", taskID).Msg("acp v1: could not mark the task blocked after the agent's error")
+		}
+	}
 }
 
 // askAfterOutage asks the agent, once, about a task its turn seq left

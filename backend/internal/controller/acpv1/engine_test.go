@@ -100,6 +100,7 @@ type recorder struct {
 	choiceReads int
 	modes       []agentlink.ModeReport
 
+	movedOn      bool                // the task is no longer ongoing as its turn ends
 	unfinished   bool                // a task whose turn ends is left ongoing, with nothing waiting
 	outageAsks   int                 // questions AskAfterOutage gave out
 	onAsk        func()              // called once, as the next of them is marked
@@ -365,10 +366,17 @@ func (r *recorder) TurnStarted(linkID, toolsID string, taskID int64) {
 	r.turnsOf = append(r.turnsOf, fmt.Sprintf("%s %s %d", linkID, toolsID, taskID))
 }
 
+func (r *recorder) TaskOngoing(context.Context, int64) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return !r.movedOn
+}
+
 func (r *recorder) MarkTaskBlocked(_ context.Context, _ string, taskID int64) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.blocked = append(r.blocked, taskID)
+	r.endsAtBlock = r.ends(taskID)
 	return r.failBlock
 }
 
@@ -1970,11 +1978,11 @@ func TestEngine(t *testing.T) {
 		a.fail(a.expect("session/prompt"), codeInternalError, "model overloaded")
 		rec.wait(t, func() bool { return len(rec.replies) == 1 })
 		rec.read(func() {
-			if want := "42|" + noteAnsweredWithError("model overloaded"); rec.replies[0] != want {
+			if want := "42|" + noteAnsweredWithError("model overloaded") + noteReplyToRestart; rec.replies[0] != want {
 				t.Fatalf("reply was %q, want %q", rec.replies[0], want)
 			}
 		})
-		rec.wait(t, func() bool { return rec.ends(42) == 1 })
+		rec.wait(t, func() bool { return rec.ends(42) == 1 && len(rec.blocked) == 1 })
 		rec.read(func() {
 			if !slices.Equal(rec.blocked, []int64{42}) {
 				t.Fatalf("tasks marked blocked were %v, want [42]: no agent works on it any more", rec.blocked)
@@ -1990,16 +1998,83 @@ func TestEngine(t *testing.T) {
 		a.fail(a.expect("session/prompt"), codeInternalError, "Authentication required")
 		rec.wait(t, func() bool { return rec.ends(42) == 1 })
 		rec.read(func() {
-			if want := []string{"42|" + noteAnsweredWithError("Authentication required")}; !slices.Equal(rec.replies, want) {
+			if want := []string{"42|" + noteAnsweredWithError("Authentication required") + noteReplyToRestart}; !slices.Equal(rec.replies, want) {
 				t.Fatalf("replies were %q, want %q", rec.replies, want)
+			}
+		})
+	})
+
+	// What the agent said first may be its opening line: killed in the middle
+	// of its work, it left its task "ongoing" for ever.
+	for name, says := range map[string]func(*agent, *recorder){
+		"in its turn": func(a *agent, _ *recorder) { a.chunk("idle-1", "agent_message_chunk", "I will look into it.") },
+		"with the reply tool": func(a *agent, r *recorder) {
+			e := r.link(t).(*link).e
+			e.mu.Lock()
+			s := e.sessions.byTask[42]
+			e.mu.Unlock()
+			s.proj.recordToolReply("I will look into it.")
+		},
+	} {
+		t.Run("an agent that broke off after it wrote "+name+" leaves its task blocked", func(t *testing.T) {
+			rec := &recorder{}
+			a := startAgent(t, rec)
+			l := a.ready(rec, `{"sessionId":"idle-1"}`)
+			l.DeliverTask(context.Background(), 42, "go")
+			p := a.expect("session/prompt")
+			l.DeliverTask(agentlink.WithStatusCheck(context.Background()), 42, "how is it going?")
+			says(a, rec)
+			a.fail(p, codeInternalError, "process killed")
+			rec.wait(t, func() bool { return len(rec.blocked) == 1 })
+			rec.read(func() {
+				if want := "reply:" + noteAnsweredWithError("process killed") + noteReplyToRestart; !slices.Contains(rec.log, want) {
+					t.Errorf("the human read %q, want %q in it", rec.log, want)
+				}
+				if rec.endsAtBlock != 1 {
+					t.Errorf("blocked with %d turn ends posted, want after the footer", rec.endsAtBlock)
+				}
+			})
+			a.quiet() // nor does a status check start it again
+			l.DeliverTask(context.Background(), 42, "go on")
+			a.expectPrompt("idle-1", "go on")
+		})
+	}
+
+	t.Run("a message already waiting goes on with the task, so the note asks for none", func(t *testing.T) {
+		rec := &recorder{}
+		a := startAgent(t, rec)
+		l := a.ready(rec, `{"sessionId":"idle-1"}`)
+		l.DeliverTask(context.Background(), 42, "go")
+		p := a.expect("session/prompt")
+		l.DeliverTask(context.Background(), 42, "and this")
+		a.fail(p, codeInternalError, "process killed")
+		a.expectPrompt("idle-1", "and this")
+		rec.read(func() {
+			if want := []string{"42|" + noteAnsweredWithError("process killed")}; !slices.Equal(rec.replies, want) {
+				t.Fatalf("replies were %q, want %q", rec.replies, want)
+			}
+		})
+	})
+
+	t.Run("a task the agent moved on without a word keeps its status, and gets the note", func(t *testing.T) {
+		rec := &recorder{movedOn: true}
+		a := startAgent(t, rec)
+		l := a.ready(rec, `{"sessionId":"idle-1"}`)
+		l.DeliverTask(context.Background(), 42, "go")
+		a.fail(a.expect("session/prompt"), codeInternalError, "process killed")
+		rec.wait(t, func() bool { return rec.ends(42) == 1 })
+		waitFor(t, func() bool { return len(l.(*link).Tasks()) == 0 })
+		rec.read(func() {
+			if want := []string{"42|" + noteAnsweredWithError("process killed")}; !slices.Equal(rec.replies, want) || len(rec.blocked) != 0 {
+				t.Fatalf("replies %q and blocked %v, want only %q", rec.replies, rec.blocked, want)
 			}
 		})
 	})
 
 	// The work is answered; an error after it is a detail for the trajectory,
 	// not a warning at the bottom of the thread.
-	t.Run("an error after the agent replied is a notice, not a note", func(t *testing.T) {
-		rec := &recorder{}
+	t.Run("an error after the agent replied and completed the task is a notice, not a note", func(t *testing.T) {
+		rec := &recorder{movedOn: true}
 		a := startAgent(t, rec)
 		l := a.ready(rec, `{"sessionId":"idle-1"}`)
 		l.DeliverTask(context.Background(), 42, "go")
@@ -2030,7 +2105,7 @@ func TestEngine(t *testing.T) {
 		l.DeliverTask(context.Background(), 42, "go")
 		rec.wait(t, func() bool { return len(rec.replies) == 1 })
 		rec.read(func() {
-			if want := "42|" + noteAnsweredWithError(errTooManyCalls.Error()); rec.replies[0] != want {
+			if want := "42|" + noteAnsweredWithError(errTooManyCalls.Error()) + noteReplyToRestart; rec.replies[0] != want {
 				t.Fatalf("reply was %q, want %q", rec.replies[0], want)
 			}
 		})

@@ -544,6 +544,16 @@ func TestAgentLinkEntryPoints(t *testing.T) {
 		}
 	})
 
+	t.Run("TaskOngoing is so for a task it cannot read", func(t *testing.T) {
+		for status, err := range map[string]error{"ongoing": nil, "completed": nil, "": errors.New("database unavailable")} {
+			rec := newEntryServer(t)
+			rec.ps.getTask = func(context.Context, int64) (entity.Task, error) { return entity.Task{Status: status}, err }
+			if got, want := rec.ps.TaskOngoing(ctx, 1), status != "completed"; got != want {
+				t.Errorf("a task %q (%v) is ongoing: %v, want %v", status, err, got, want)
+			}
+		}
+	})
+
 	t.Run("MarkTaskBlocked reports a task it cannot read", func(t *testing.T) {
 		rec := newEntryServer(t)
 		errDown := errors.New("database unavailable")
