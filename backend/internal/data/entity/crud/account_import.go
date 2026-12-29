@@ -14,6 +14,10 @@ import (
 // rest are counted in one more line.
 const AccountImportMaxProblems = 50
 
+// AccountImportMaxTriggers is how many triggers that make tasks an import
+// brings in: whoever approves it is shown every one.
+const AccountImportMaxTriggers = 1000
+
 const (
 	// AccountImportMaxUpload is the most an upload may be, gzipped as it
 	// comes, and AccountImportMaxUnpacked the most it may unpack to, which is
@@ -82,6 +86,12 @@ type AccountImported struct {
 	Presets    int `json:"presets"`
 	PanoDocs   int `json:"panoDocs"`
 	Settings   int `json:"settings"`
+	Events     int `json:"events,omitempty"`
+	Triggers   int `json:"triggers,omitempty"`
+	Workflows  int `json:"workflows,omitempty"`
+	// ActiveTriggers name every trigger that makes tasks here, each with its
+	// event and workspace.
+	ActiveTriggers []string `json:"activeTriggers,omitempty"`
 	// AddOns are what the add-ons' sections bring in.
 	AddOns []AccountImportedCount `json:"addOns,omitempty"`
 	// Schedules are the titles of the scheduled tasks that run again here, up
@@ -142,6 +152,8 @@ type AccountImportJob struct {
 	// its claim.
 	File     []byte
 	Attempts int
+	// Notes are what to know before approving it, a sentence each.
+	Notes []string
 	AccountImportResult
 }
 
@@ -174,14 +186,21 @@ type (
 	AccountImportState struct {
 		Last         *AccountImportLast
 		SupervisorID int64
-		Workspaces   []AccountImportWorkspace
-		Presets      []AccountExportPreset
-		Memories     []AccountExportMemory
+		// PersonLeft is whether whoever imports no longer works on the account.
+		PersonLeft bool
+		Workspaces []AccountImportWorkspace
+		Presets    []AccountExportPreset
+		Memories   []AccountExportMemory
 		// Settings are the importing person's, as they are stored.
 		Settings AccountSettings
 		Tasks    map[int64]AccountImportHeld
 		Runs     map[int64][]time.Time
 		PanoDocs map[int64]AccountImportHeld
+		// Events and Workflows are the account's, a workflow with its start
+		// event alone; Triggers are the ids of its triggers.
+		Events    []AccountExportEvent
+		Workflows []AccountExportWorkflow
+		Triggers  map[int64]bool
 	}
 
 	// AccountImportWorkspace is one of the account's workspaces.
@@ -222,6 +241,11 @@ type (
 		Memories   []AccountImportMemory
 		Presets    []AccountImportPreset
 		PanoDocs   []AccountImportPanoDoc
+		// Events and what follows from them name the account's own rows.
+		Events        []AccountExportEvent
+		Triggers      []AccountExportTrigger
+		Workflows     []AccountExportWorkflow
+		WorkflowSteps []AccountExportWorkflowStep
 		// Settings are whole groups of the person's.
 		Settings AccountSettings
 		// Last is what the account keeps of the import, asked once all else is

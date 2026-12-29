@@ -19,6 +19,8 @@ type (
 		// Supervisor is the account's supervisor workspace; ID 0 when it has
 		// none, and the file's comes in as a new one.
 		Supervisor Workspace
+		// PersonLeft is whether whoever imports no longer works on the account.
+		PersonLeft bool
 		// Workspaces are all the account's.
 		Workspaces []Workspace
 		// Presets and Memories are all the account's.
@@ -35,6 +37,11 @@ type (
 		Runs map[int64][]time.Time
 		// PanoDocs are those of the file's doc ids some row holds.
 		PanoDocs map[int64]AccountImportHeld
+		// Events and Workflows are all the account's, and Triggers the ids
+		// of all its triggers.
+		Events    []Event
+		Workflows []Workflow
+		Triggers  []int64
 	}
 
 	// AccountImportHeld is a row holding an id of the file: whether it is
@@ -51,7 +58,12 @@ type (
 		// Workspaces have parents before their forks, whose settings are
 		// taken from the parent's row.
 		Workspaces []Workspace
-		Tasks      iter.Seq[Task]
+		// Events come before what names them.
+		Events        []Event
+		Workflows     []Workflow
+		Triggers      iter.Seq[EventTrigger]
+		WorkflowSteps iter.Seq[WorkflowStep]
+		Tasks         iter.Seq[Task]
 		// Transitions start each task's history.
 		Transitions iter.Seq[TaskStateTransition]
 		Messages    iter.Seq[Message]

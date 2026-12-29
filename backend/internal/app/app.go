@@ -956,6 +956,7 @@ func New(cfg Config) (*App, error) {
 		Email:      notificationSvc.EmailAccount,
 		Emit:       func(ctx context.Context, e entity.CRUDEvent) { crud.EmitEvent(ctx, pubsubSvc, e) },
 		Closed:     closed.Closed,
+		OneWriter:  db.Conn(context.Background()).Dialector.Name() != "postgres",
 	})
 	uploads := &handlerapi.Uploads{}
 

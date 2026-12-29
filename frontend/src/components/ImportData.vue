@@ -31,6 +31,12 @@
           <li v-for="(title, i) in plan.counts.schedules" :key="i">{{ title }}</li>
         </ul>
       </div>
+      <div v-if="plan.counts.activeTriggers.length" data-test="import-triggers">
+        <p class="font-bold">These triggers make tasks for your agents when their event is published:</p>
+        <ul class="list-disc pl-4 space-y-0.5 max-h-40 overflow-y-auto">
+          <li v-for="(trigger, i) in plan.counts.activeTriggers" :key="i">{{ trigger }}</li>
+        </ul>
+      </div>
       <p v-if="plan.counts.unchanged" data-test="import-unchanged">
         Left as they are: {{ plural(plan.counts.unchanged, 'record') }} older than the file you imported last, or already in your account.
       </p>
@@ -41,6 +47,7 @@
         </ul>
         <p class="font-bold">What this import leaves out cannot be imported later.</p>
       </div>
+      <p v-for="note in plan.notes" :key="note" data-test="import-note" class="text-amber-700 dark:text-amber-400">{{ note }}</p>
       <div class="flex gap-2">
         <button type="button" data-test="import-confirm" :disabled="busy" :class="PRIMARY_BUTTON" @click="confirm">
           {{ busy ? 'Starting…' : 'Import' }}
@@ -82,7 +89,7 @@ const busy = ref(false)
 // Not on a server from before it: the desktop app talks to any.
 const offered = ref(false)
 // A file the server checked, waiting for approval: the file, to send again,
-// and what the server said it would do.
+// what the server said it would do, and what to know before.
 const plan = ref(null)
 // A file the server refused at once: its message and every reason.
 const refused = ref(null)
@@ -96,6 +103,7 @@ const ended = computed(() => (plan.value || !last.value?.finishedAt || Date.now(
 const KINDS = [
   ['workspaces', 'workspace'], ['tasks', 'task'], ['messages', 'message'], ['memories', 'memory', 'memories'],
   ['presets', 'preset'], ['panoDocs', 'Pano doc'], ['settings', 'setting'],
+  ['events', 'event'], ['triggers', 'trigger'], ['workflows', 'workflow'],
 ]
 const plural = (n, one, many = `${one}s`) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`
 const lines = (counts) => [
@@ -172,7 +180,7 @@ async function picked(event) {
     return
   }
   const checked = await send(file, false)
-  if (checked) plan.value = { file, counts: checked.counts }
+  if (checked) plan.value = { file, counts: checked.counts, notes: checked.notes }
 }
 
 async function confirm() {

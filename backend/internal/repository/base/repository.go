@@ -214,6 +214,8 @@ type Repository interface {
 	ExportPresets(ctx context.Context, userID int64) ([]model.Preset, error)
 	ExportMemories(ctx context.Context, userID int64) ([]model.Memory, error)
 	ExportPanoDocs(ctx context.Context, userID int64, now time.Time) ([]model.PanoDoc, error)
+	ExportEventTriggers(ctx context.Context, userID int64) ([]model.EventTrigger, error)
+	ExportWorkflowSteps(ctx context.Context, userID int64) ([]model.WorkflowStep, error)
 	ExportTasks(ctx context.Context, userID, afterID int64, limit int) ([]model.Task, error)
 	ExportMessages(ctx context.Context, taskIDs []int64) ([]model.Message, error)
 	ImportAccount(ctx context.Context, run AccountImportRun) error

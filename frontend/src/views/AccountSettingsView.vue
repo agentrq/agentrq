@@ -77,7 +77,7 @@
               <section class="pt-6 border-t border-gray-100 dark:border-zinc-800/50 space-y-3">
                 <h2 class="text-[10px] font-bold text-gray-400 dark:text-zinc-500 uppercase tracking-widest">Your Data</h2>
                 <p class="text-xs text-gray-500 dark:text-zinc-400 max-w-prose">
-                  A gzipped JSON file of everything your account holds: settings, presets, workspaces (archived ones too), memories, Pano docs, and every task with its conversation. Attachments and skill files are not included.
+                  A gzipped JSON file of your account's settings, presets, workspaces (archived ones too), memories, Pano docs, events with their triggers and workflows, and every task with its conversation.
                 </p>
                 <p v-if="user?.organizationName" data-test="export-organization" class="text-xs text-gray-900 dark:text-zinc-100 max-w-prose break-words">
                   It is of <span class="font-bold">{{ user.organizationName }}</span>, the organization you are working in.
@@ -90,6 +90,7 @@
                 <ul v-if="exportNotes.length" role="status" data-test="export-notes" class="text-xs text-amber-700 dark:text-amber-400 max-w-prose space-y-1">
                   <li v-for="note in exportNotes" :key="note">{{ note }}</li>
                 </ul>
+                <LeftBehind />
                 <!-- A closed account is refused it. -->
                 <ImportData v-if="user && !closedAccount" />
               </section>
@@ -134,6 +135,7 @@ import DeleteModal from '../components/DeleteModal.vue';
 import GitHubConnection from '../components/GitHubConnection.vue';
 import GitLabConnection from '../components/GitLabConnection.vue';
 import ImportData from '../components/ImportData.vue';
+import LeftBehind from '../components/LeftBehind.vue';
 import NewsEmailSwitch from '../components/NewsEmailSwitch.vue';
 import SegmentedControl from '../components/SegmentedControl.vue';
 import SettingsTabs from '../components/SettingsTabs.vue';

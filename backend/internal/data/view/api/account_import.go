@@ -26,6 +26,8 @@ type (
 		// Reasons are why it was refused; none when it failed on the server's
 		// side.
 		Reasons []string `json:"reasons"`
+		// Notes are what to know before approving a checked file.
+		Notes []string `json:"notes"`
 	}
 
 	// AccountImportCounts count the workspaces an import adds (the
@@ -39,6 +41,12 @@ type (
 		Presets    int `json:"presets"`
 		PanoDocs   int `json:"panoDocs"`
 		Settings   int `json:"settings"`
+		Events     int `json:"events"`
+		Triggers   int `json:"triggers"`
+		Workflows  int `json:"workflows"`
+		// ActiveTriggers say of each trigger that makes tasks here what it is
+		// called, its event and its workspace.
+		ActiveTriggers []string `json:"activeTriggers"`
 		// AddOns are what the add-ons' sections bring in.
 		AddOns []AccountImportAddOnCount `json:"addOns"`
 		// Schedules are the titles of the scheduled tasks that run again here.

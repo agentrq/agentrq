@@ -30,6 +30,17 @@ transaction in `repository/base`.
 - **An add-on's section may be 64 MB, any other record 16 MB.** A larger section
   is read to nowhere, so it never costs the rest of the file. The export says
   what an import would not take (`TooLargeToImport`): a new limit goes there too.
+- **Events, triggers and workflows never refuse a file**, and have a cutoff of
+  their own (`core.events`): an account that imported an older file still gets
+  them from a later one. A name taken here stays as it is, and what names it in
+  the file uses the account's. No trigger or step comes in with allow-all, and
+  the person reads every trigger's name before approving: one past those shown
+  is left out, never switched on unseen.
+- **A record holds no list of the file's length**: a million empty ones are a
+  few MB of file and a GB of memory. Workflow steps are records of their own,
+  read and counted one by one, and a workspace's channels are switches.
+- **What does not come along is in three places**: `LeftBehind.vue`,
+  [MOVING.md](../MOVING.md) and the email. Keep them in step.
 - **It is held in memory, never in a temp file**: the image has no `/tmp`.
 - **Nothing is kept before the person approves**, so the file is sent twice,
   and checked again the second time and when it is imported.

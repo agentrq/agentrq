@@ -29,6 +29,9 @@ func (e *AccountExportThrottled) Error() string {
 // changes meaning or goes, not when one is added.
 const AccountExportVersion = 1
 
+// NotificationEmail is the channel of NotificationSettings that emails.
+const NotificationEmail = "email"
+
 type (
 	// ExportAccountDataRequest asks for everything the account UserID owns.
 	// PersonID, Email and Name are the signed-in person's, as their session
@@ -56,7 +59,14 @@ type (
 		Workspaces       []AccountExportWorkspace
 		Memories         []AccountExportMemory
 		PanoDocs         []AccountExportPanoDoc
-		Tasks            []AccountExportTask
+		// HasEvents is whether the file says what events, triggers and
+		// workflows there are: one of v0.35.1 or before does not.
+		HasEvents     bool
+		Events        []AccountExportEvent
+		Triggers      []AccountExportTrigger
+		Workflows     []AccountExportWorkflow
+		WorkflowSteps []AccountExportWorkflowStep
+		Tasks         []AccountExportTask
 		// Sections are the add-ons', by name.
 		Sections map[string]AccountExportSection
 	}
@@ -96,6 +106,69 @@ type (
 		ForkOfID             int64
 		CreatedAt            time.Time
 		ArchivedAt           *time.Time
+		// Notifications, ClearContextDefault and InputSendDelaySeconds are
+		// nil when the file does not say.
+		Notifications         *AccountExportNotifications
+		ClearContextDefault   *bool
+		InputSendDelaySeconds *int
+	}
+
+	// AccountExportNotifications are what a workspace emails its account's
+	// person about. Email is the one channel there is.
+	AccountExportNotifications struct {
+		TaskCreated         bool
+		TaskStatusUpdated   bool
+		TaskReceivedMessage bool
+		WorkspaceArchived   bool
+		WorkspaceUnarchived bool
+		AgentNeedsInput     bool
+		Email               bool
+	}
+
+	AccountExportEvent struct {
+		ID                int64
+		Name              string
+		PayloadGuidelines string
+	}
+
+	// AccountExportWork is the task a trigger or a workflow step makes when
+	// EventID is published, and the event that one publishes, 0 for none.
+	AccountExportWork struct {
+		EventID          int64
+		EmitEventID      int64
+		WorkspaceID      int64
+		Title            string
+		Body             string
+		Assignee         string
+		CreatedBy        string
+		AllowAllCommands bool
+		// Paused is one that waits since whoever it worked for left.
+		Paused bool
+	}
+
+	// AccountExportTrigger is an event trigger. TargetKind names an add-on's
+	// target, whose TargetID it works in, with no workspace.
+	AccountExportTrigger struct {
+		ID int64
+		AccountExportWork
+		TargetKind string
+		TargetID   int64
+	}
+
+	// AccountExportWorkflow is a workflow without its steps. Layout is where
+	// its canvas has each box, as the page stores it.
+	AccountExportWorkflow struct {
+		ID           int64
+		Name         string
+		Description  string
+		StartEventID int64
+		Layout       json.RawMessage
+	}
+
+	AccountExportWorkflowStep struct {
+		ID         int64
+		WorkflowID int64
+		AccountExportWork
 	}
 
 	AccountExportMemory struct {
@@ -126,7 +199,16 @@ type (
 		CronSchedule  string
 		CreatedAt     time.Time
 		UpdatedAt     time.Time
-		Messages      []AccountExportMessage
+		// CompletionTriggerType is the CompletionTrigger the task has, with
+		// the EventID it publishes when it is done, and the WorkflowID that
+		// leads on from it, WorkflowDepth hops into its run; 0 for none.
+		// FromEventID is the event that made the task.
+		CompletionTriggerType int16
+		EventID               int64
+		WorkflowID            int64
+		WorkflowDepth         int
+		FromEventID           int64
+		Messages              []AccountExportMessage
 	}
 
 	AccountExportMessage struct {
@@ -140,7 +222,8 @@ type (
 
 // Records is how many records e holds but for the tasks' messages.
 func (e *AccountExport) Records() int {
-	return len(e.Presets) + len(e.Workspaces) + len(e.Memories) + len(e.PanoDocs) + len(e.Tasks) + len(e.Sections)
+	return len(e.Presets) + len(e.Workspaces) + len(e.Memories) + len(e.PanoDocs) + len(e.Tasks) + len(e.Sections) +
+		len(e.Events) + len(e.Triggers) + len(e.Workflows) + len(e.WorkflowSteps)
 }
 
 // Messages is how many messages e's tasks have.

@@ -15,7 +15,7 @@ import { getAccountImport, importAccountData, IMPORT_TOO_LARGE } from '../src/ap
 import ImportData from '../src/components/ImportData.vue'
 import { useToasts } from '../src/composables/useToasts'
 
-const none = { workspaces: 0, tasks: 0, messages: 0, memories: 0, presets: 0, panoDocs: 0, settings: 0, addOns: [], schedules: [], unchanged: 0, skipped: [] }
+const none = { workspaces: 0, tasks: 0, messages: 0, memories: 0, presets: 0, panoDocs: 0, settings: 0, events: 0, triggers: 0, workflows: 0, activeTriggers: [], addOns: [], schedules: [], unchanged: 0, skipped: [] }
 const json = (status, body, headers) => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status, headers })
 
 let calls
@@ -75,9 +75,9 @@ const toasts = () => useToasts().toasts.value.map((t) => t.message ?? t.text ?? 
 describe('Import data', () => {
   it('checks a file, imports it once approved, and says how it ended', async () => {
     const counts = {
-      ...none, workspaces: 1, tasks: 1200, memories: 2, unchanged: 1, skipped: ['task "x" is left out'], schedules: ['Daily'], addOns: [{ label: 'Teams', count: 3 }, { label: 'Hooks', count: 0 }],
+      ...none, workspaces: 1, tasks: 1200, memories: 2, unchanged: 1, skipped: ['task "x" is left out'], schedules: ['Daily'], events: 2, triggers: 1, activeTriggers: ['Test it, on event deployed in Site'], addOns: [{ label: 'Teams', count: 3 }, { label: 'Hooks', count: 0 }],
     }
-    answers['POST /account/import'] = [[200, { import: { status: 'checked', counts, reasons: [] } }]]
+    answers['POST /account/import'] = [[200, { import: { status: 'checked', counts, reasons: [], notes: ['Others wait.'] } }]]
     answers['POST /account/import?confirm=true'] = [[202, { import: { id: 'a', status: 'queued', counts: null, reasons: [] } }]]
     const { q, text, pick, click } = await mount()
     const opened = vi.spyOn(q('import-file'), 'click').mockImplementation(() => {})
@@ -89,11 +89,13 @@ describe('Import data', () => {
     const f = file()
     await pick(f)
     expect(calls.at(-1)).toEqual({ call: 'POST /account/import', body: f, type: 'application/gzip' })
-    expect([...q('import-counts').children].map((li) => li.textContent)).toEqual(['1 workspace', '1,200 tasks', '2 memories', 'Teams: 3'])
+    expect([...q('import-counts').children].map((li) => li.textContent)).toEqual(['1 workspace', '1,200 tasks', '2 memories', '2 events', '1 trigger', 'Teams: 3'])
     expect(text('import-unchanged')).toContain('1 record older')
     expect(text('import-skipped')).toContain('task "x" is left out')
     expect(text('import-skipped')).toContain('cannot be imported later')
     expect(text('import-schedules')).toContain('Daily')
+    expect(text('import-triggers')).toContain('Test it, on event deployed in Site')
+    expect(text('import-note')).toBe('Others wait.')
 
     await click('import-cancel')
     expect(q('import-plan')).toBeNull()
@@ -110,7 +112,7 @@ describe('Import data', () => {
     await settle(3000)
     expect(text('import-status')).toContain('under way')
     await settle(3000)
-    expect(text('import-status')).toMatch(/^Your import of Dec 29.* is done: 1 workspace, 1,200 tasks, 2 memories, and Teams: 3\.$/)
+    expect(text('import-status')).toMatch(/^Your import of Dec 29.* is done: 1 workspace, 1,200 tasks, 2 memories, 2 events, 1 trigger, and Teams: 3\.$/)
     expect(q('import-data').disabled).toBe(false)
     // The sidebar shows what came in, and nobody asks any more.
     expect(calls.at(-1).call).toBe('GET /workspaces')
@@ -120,20 +122,22 @@ describe('Import data', () => {
   })
 
   it('says when a file brings in nothing', async () => {
-    answers['POST /account/import'] = [[200, { import: { status: 'checked', counts: none, reasons: [] } }]]
-    answers['GET /account/import'] = [[200, { import: { status: 'done', finishedAt: '2026-12-29T11:00:00Z', counts: none, reasons: [] } }]]
+    answers['POST /account/import'] = [[200, { import: { status: 'checked', counts: none, reasons: [], notes: [] } }]]
+    answers['GET /account/import'] = [[200, { import: { status: 'done', finishedAt: '2026-12-29T11:00:00Z', counts: none, reasons: [], notes: [] } }]]
     const { q, text, pick } = await mount()
     expect(text('import-status')).toContain('nothing was new')
     await pick(file())
     expect(text('import-plan')).toContain('brings in nothing new')
     expect(q('import-skipped')).toBeNull()
+    expect(q('import-triggers')).toBeNull()
+    expect(q('import-note')).toBeNull()
     expect(q('import-status')).toBeNull()
   })
 
   it('shows every reason a file is refused for, until the next one', async () => {
     answers['POST /account/import'] = [
       [422, { error: { message: 'no: a (and 1 more)', code: 422, reasons: ['a', 'b'] } }],
-      [200, { import: { status: 'checked', counts: none, reasons: [] } }],
+      [200, { import: { status: 'checked', counts: none, reasons: [], notes: [] } }],
     ]
     const { q, text, pick } = await mount()
     await pick(file())
@@ -163,7 +167,7 @@ describe('Import data', () => {
   })
 
   it('keeps the plan away when the approval is refused', async () => {
-    answers['POST /account/import'] = [[200, { import: { status: 'checked', counts: none, reasons: [] } }]]
+    answers['POST /account/import'] = [[200, { import: { status: 'checked', counts: none, reasons: [], notes: [] } }]]
     answers['POST /account/import?confirm=true'] = [[422, { error: { message: 'x', reasons: ['too late'] } }]]
     const { q, text, pick, click } = await mount()
     await pick(file())

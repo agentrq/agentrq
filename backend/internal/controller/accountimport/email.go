@@ -43,6 +43,9 @@ func countLines(n entity.AccountImported) []string {
 		fmt.Sprintf("Presets: %d", n.Presets),
 		fmt.Sprintf("Pano docs: %d", n.PanoDocs),
 		fmt.Sprintf("Settings: %d", n.Settings),
+		fmt.Sprintf("Events: %d", n.Events),
+		fmt.Sprintf("Triggers: %d", n.Triggers),
+		fmt.Sprintf("Workflows: %d", n.Workflows),
 	}
 	for _, a := range n.AddOns {
 		lines = append(lines, fmt.Sprintf("%s: %d", a.Label, a.Count))

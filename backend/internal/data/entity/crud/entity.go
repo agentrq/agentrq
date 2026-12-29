@@ -214,6 +214,8 @@ type (
 		AuthURL     string `json:"authUrl,omitempty"`
 	}
 
+	// NotificationSettings are what a workspace tells its person of, by each
+	// of Channels, of which there is one: NotificationEmail.
 	NotificationSettings struct {
 		TaskCreated         bool
 		TaskStatusUpdated   bool

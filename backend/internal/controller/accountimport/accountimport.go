@@ -103,7 +103,14 @@ type Params struct {
 	// Closed says whether an account is closed, which nothing is imported
 	// into; nil closes none.
 	Closed func(userID int64) bool
+	// OneWriter is whether the database takes one writer at a time, as SQLite
+	// does: whoever approves an import is told what that costs the others.
+	OneWriter bool
 }
+
+// noteOneWriter is what an import does to a server whose database takes one
+// writer.
+const noteOneWriter = "This server keeps its data in SQLite, which takes one change at a time. While the import is written, all other changes on this server wait: a few seconds for most files, up to half a minute for the largest. A change that waits longer than 5 seconds fails and has to be made again. Import when nobody else, and no agent, is busy here."
 
 type controller struct {
 	Params
@@ -153,7 +160,11 @@ func (c *controller) Upload(ctx context.Context, u entity.AccountImportUpload) (
 	}
 	if !u.Confirm {
 		// Nothing is kept of a file not yet approved.
-		return entity.AccountImportJob{Status: entity.AccountImportChecked, AccountImportResult: entity.AccountImportResult{Imported: imported}}, nil
+		j := entity.AccountImportJob{Status: entity.AccountImportChecked, AccountImportResult: entity.AccountImportResult{Imported: imported}}
+		if c.OneWriter {
+			j.Notes = []string{noteOneWriter}
+		}
+		return j, nil
 	}
 	j := entity.AccountImportJob{
 		ID: c.NextID(), UserID: u.UserID, PersonID: u.PersonID, Status: entity.AccountImportQueued, CreatedAt: time.Now().UTC(), File: gz,
@@ -343,7 +354,7 @@ func TooLargeToImport(e *entity.AccountExport, size, unpacked int) []string {
 	whole(size > entity.AccountImportMaxUpload, "is larger than "+mb(entity.AccountImportMaxUpload), "no more")
 	whole(unpacked > entity.AccountImportMaxUnpacked, "unpacks to more than "+mb(entity.AccountImportMaxUnpacked), "no more")
 	whole(e.Messages() > entity.AccountImportMaxMessages, fmt.Sprintf("has %d messages", e.Messages()), fmt.Sprintf("up to %d", entity.AccountImportMaxMessages))
-	whole(e.Records() > entity.AccountImportMaxRecords, fmt.Sprintf("has %d tasks, docs, memories and presets", e.Records()), fmt.Sprintf("up to %d", entity.AccountImportMaxRecords))
+	whole(e.Records() > entity.AccountImportMaxRecords, fmt.Sprintf("has %d records beside its messages", e.Records()), fmt.Sprintf("up to %d", entity.AccountImportMaxRecords))
 	for _, name := range slices.Sorted(maps.Keys(e.Sections)) {
 		if len(e.Sections[name].Data) > entity.AccountImportMaxSectionBytes {
 			notes = append(notes, fmt.Sprintf("An import would leave out the %s of this file: they are larger than %s", name, mb(entity.AccountImportMaxSectionBytes)))

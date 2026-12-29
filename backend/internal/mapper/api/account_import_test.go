@@ -20,20 +20,28 @@ import (
 func TestAccountImportFileReadsAnExport(t *testing.T) {
 	at := time.Date(2026, 11, 28, 10, 0, 0, 0, time.UTC)
 	archived := at.Add(time.Hour)
+	work := entity.AccountExportWork{EventID: 21, EmitEventID: 23, WorkspaceID: 7, Title: "T", Body: "B", Assignee: "agent", CreatedBy: "human", AllowAllCommands: true, Paused: true}
 	export := entity.AccountExport{
 		Version:    1,
 		ExportedAt: at,
 		Settings:   entity.AccountSettings{entity.SettingsDisplay: {entity.SettingTimeFormat: "24h"}},
 		Presets:    []entity.AccountExportPreset{{WorkspaceID: 0, Name: "review", Body: "b", CreatedAt: at}},
-		Workspaces: []entity.AccountExportWorkspace{{ID: 7, Name: "Site", Description: "d", Icon: "i", WorkingDirectory: "/w", SelfLearningLoopNote: "n", ForkOfID: 3, CreatedAt: at, ArchivedAt: &archived}},
-		Memories:   []entity.AccountExportMemory{{WorkspaceID: 7, Name: "memory.md", Content: "# m", UpdatedAt: at}},
-		PanoDocs:   []entity.AccountExportPanoDoc{{ID: 4, Title: "Plan", Markdown: "# p", CreatedAt: at, UpdatedAt: at}},
+		Workspaces: []entity.AccountExportWorkspace{{ID: 7, Name: "Site", Description: "d", Icon: "i", WorkingDirectory: "/w", SelfLearningLoopNote: "n", ForkOfID: 3, CreatedAt: at, ArchivedAt: &archived,
+			Notifications: &entity.AccountExportNotifications{TaskCreated: true, Email: true}, ClearContextDefault: new(bool), InputSendDelaySeconds: new(int)}},
+		Memories: []entity.AccountExportMemory{{WorkspaceID: 7, Name: "memory.md", Content: "# m", UpdatedAt: at}},
+		PanoDocs: []entity.AccountExportPanoDoc{{ID: 4, Title: "Plan", Markdown: "# p", CreatedAt: at, UpdatedAt: at}},
 		Tasks: []entity.AccountExportTask{{
 			ID: 10, WorkspaceID: 7, ParentID: 9, Title: "Fix", Body: "b", Status: "completed", CreatedBy: "human", Assignee: "agent",
 			CronSchedule: "0 9 * * *", CreatedAt: at, UpdatedAt: at,
+			CompletionTriggerType: 2, EventID: 21, WorkflowID: 24, WorkflowDepth: 1, FromEventID: 23,
 			Messages: []entity.AccountExportMessage{{Sender: "agent", Text: "done", CreatedAt: at}},
 		}},
-		Sections: map[string]entity.AccountExportSection{"teams": {Version: 2, Data: json.RawMessage(`{"teams":[]}`)}},
+		HasEvents:     true,
+		Events:        []entity.AccountExportEvent{{ID: 21, Name: "deployed", PayloadGuidelines: "g"}},
+		Triggers:      []entity.AccountExportTrigger{{ID: 22, AccountExportWork: work, TargetKind: "project", TargetID: 5}},
+		Workflows:     []entity.AccountExportWorkflow{{ID: 24, Name: "release", Description: "d", StartEventID: 21, Layout: json.RawMessage(`{"event:1":{"x":1,"y":2}}`)}, {ID: 27, Name: "plain"}},
+		WorkflowSteps: []entity.AccountExportWorkflowStep{{ID: 25, WorkflowID: 24, AccountExportWork: work}},
+		Sections:      map[string]entity.AccountExportSection{"teams": {Version: 2, Data: json.RawMessage(`{"teams":[]}`)}},
 	}
 	got := FromAccountImportFileToEntity(bytes.NewReader(FromAccountExportResponseEntityToHTTPResponse(&export)))
 	// The profile is the exporting account's, and never read back.
@@ -44,7 +52,7 @@ func TestAccountImportFileReadsAnExport(t *testing.T) {
 
 func TestAccountImportFileWithNoSettings(t *testing.T) {
 	got := FromAccountImportFileToEntity(strings.NewReader(`{"version":1}`))
-	if got == nil || len(got.Settings) != 0 || got.Version != 1 {
+	if got == nil || len(got.Settings) != 0 || got.Version != 1 || got.HasEvents {
 		t.Errorf("FromAccountImportFileToEntity = %+v", got)
 	}
 }
@@ -52,7 +60,7 @@ func TestAccountImportFileWithNoSettings(t *testing.T) {
 func TestAccountImportFileIsNilForWhatIsNotJSONOfAnExport(t *testing.T) {
 	for _, file := range []string{
 		"", "[]", `{"version":"1"}`, "\x1f\x8b gzip", `{"version":1`, `{"version":1} {}`, `{"version":1,`, `{"version":1,}`, `{1:2}`,
-		`{"settings":[]}`, `{"workspaces":{}}`, `{"workspaces":[1]}`, `{"presets":[1]}`, `{"memories":[1]}`, `{"panoDocs":[1]}`, `{"tasks":[1]}`, `{"tasks":[{"id":1}]}`,
+		`{"settings":[]}`, `{"workspaces":{}}`, `{"workspaces":[1]}`, `{"presets":[1]}`, `{"memories":[1]}`, `{"panoDocs":[1]}`, `{"tasks":[1]}`, `{"events":[1]}`, `{"triggers":[1]}`, `{"workflows":[1]}`, `{"workflowSteps":[1]}`, `{"tasks":[{"id":1}]}`,
 		`{"tasks":[{"messages":[1]}]}`, `{"tasks":[{"messages":[`, `{"sections":[]}`, `{"sections":{"teams":1}}`, `{"later":}`, `{"tasks"`,
 	} {
 		if got := FromAccountImportFileToEntity(strings.NewReader(file)); got != nil {

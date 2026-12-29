@@ -416,8 +416,8 @@ func TestCheckAccountImport_RefusesTooManyRecords(t *testing.T) {
 	messages.Tasks[0].Messages = make([]entity.AccountExportMessage, entity.AccountImportMaxMessages+1)
 	tasks.Tasks = make([]entity.AccountExportTask, entity.AccountImportMaxRecords)
 	for want, f := range map[string]*entity.AccountExport{
-		"it holds more than 500000 messages, the most an import takes":                          messages,
-		"it holds more than 100000 tasks, docs, memories and presets, the most an import takes": tasks,
+		"it holds more than 500000 messages, the most an import takes":                    messages,
+		"it holds more than 100000 records beside its messages, the most an import takes": tasks,
 	} {
 		_, err := e.check(context.Background(), impUser, f)
 		if p := refusal(t, err); len(p) != 1 || p[0] != want {

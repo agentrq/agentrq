@@ -1,0 +1,75 @@
+# Moving your account to another server
+
+You can bring what your account holds from one AgentRQ server to another, such
+as from the hosted app to a server of your own.
+
+1. On the old server, do what [Before you leave](#before-you-leave-the-old-server)
+   lists.
+2. Open **Settings → Profile → Your Data** and choose **Export my data**. It
+   downloads a `.json.gz` file. An export of v0.28.5 or later can be imported.
+3. On the new server, open the same page and choose **Import data**. The server
+   checks the file and says what it would bring in and leave out. Nothing is
+   written until you approve that.
+4. Do what [Set up again](#set-up-again-on-the-new-server) lists.
+5. Pause your scheduled tasks on the old server, or they run on both.
+
+Work that was still open comes in **blocked**, so that no agent takes it up by
+itself. You can import again later: a later file brings in what was made after
+the last one was exported.
+
+## What comes along
+
+Workspaces and their settings (archived ones and forks too), tasks with their
+messages and schedules, memories, presets, Pano docs, account settings, and
+events with their triggers and workflows. What a task publishes when it is
+done comes along too. An add-on may bring its own part, such as projects.
+
+An event or a workflow whose name the new account already has stays as it is
+there, and the page says so.
+
+## Before you leave the old server
+
+- **Custom agents of your machines.** Open each machine's page and write down
+  the id, name and command of every custom agent, and the ACP gateway if you
+  set one. Have your agents' keys at hand. They are kept on the machine and
+  never on the server, and enrolling the machine on another server **removes
+  them**, unless it is enrolled under another `--profile`. The custom agents are
+  also in `~/.config/agentrqd/agents/<profile>.json`
+  (`%AppData%\agentrqd\agents\` on Windows), which you can copy first.
+- **Attachments and Pano files.** Download the ones you need.
+- **Triggers into a project.** Write them down.
+
+## Set up again on the new server
+
+- **Machines are not imported.** Connect each machine to the new server by hand
+  and add its custom agents, then choose machine and agent for each workspace
+  again. No workspace or task from the file points to a machine.
+- **Skills.** Import or write them again.
+- **Hooks.** Add them again and enter their inputs. Each gets a new URL and
+  token, so change the address in the service that calls it. The file never has
+  the token or the inputs.
+- **Connections.** GitHub, GitLab, Slack, shared websites and browser
+  notifications, and then Git Sync.
+- **Allowed tools and Allow all commands**, of workspaces, tasks, triggers and
+  workflow steps. A file never turns them on, as anybody can write one.
+
+## What stays behind
+
+Tool calls, plans and cards in messages, comments on Pano docs, and
+statistics. A link in a text that names a workspace of the old server still
+does.
+
+## Limits
+
+A file may be 32 MB and unpack to 128 MB, with 500,000 messages and 100,000
+other records. One section of an add-on may be 64 MB; a larger one is left out
+and the rest comes in. The export says at once when an import would not take
+all of it.
+
+## A server on SQLite
+
+SQLite takes one change at a time. While an import is written, all other
+changes on that server wait: a few seconds for most files, up to half a minute
+for the largest. A change that waits longer than 5 seconds fails and has to be
+made again. Import when nobody else, and no agent, is busy there. A server on
+Postgres goes on as usual.

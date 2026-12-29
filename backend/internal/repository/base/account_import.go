@@ -39,8 +39,8 @@ type (
 		UserID   int64
 		PersonID int64
 		IDs      AccountImportIDs
-		// Check writes only what add-ons are asked about, the workspaces and
-		// docs, for their hooks to refuse now what they would refuse then,
+		// Check writes only what add-ons are asked about, the workspaces,
+		// docs, events and workflows, for their hooks to refuse now what they would refuse then,
 		// and rolls it all back.
 		Check bool
 		// Plan makes the rows of the state read under the account's lock.
@@ -68,13 +68,18 @@ func (r *repository) ImportAccount(ctx context.Context, run AccountImportRun) er
 		if err := accounts.Share(tx); err != nil {
 			return err
 		}
+		// Before the account, as whoever notes that they left does.
+		by, err := withLeft(tx, run.UserID, people{created: run.PersonID})
+		if err != nil {
+			return err
+		}
 		if err := r.lockAccount(tx, run.UserID); err != nil {
 			return err
 		}
 		// The workspaces what comes in may land in: none is deleted, merged or
 		// given another id meanwhile, and their settings may still change.
 		var held []int64
-		err := tx.Model(&model.Workspace{}).Clauses(clause.Locking{Strength: "KEY SHARE"}).
+		err = tx.Model(&model.Workspace{}).Clauses(clause.Locking{Strength: "KEY SHARE"}).
 			Where("user_id = ?", run.UserID).Order("id asc").Pluck("id", &held).Error
 		if err != nil {
 			return err
@@ -83,12 +88,13 @@ func (r *repository) ImportAccount(ctx context.Context, run AccountImportRun) er
 		if err != nil {
 			return err
 		}
+		state.PersonLeft = by.gone
 		rows, err := run.Plan(state)
 		if err != nil {
 			return err
 		}
 		if run.Check {
-			rows = model.AccountImportRows{Workspaces: rows.Workspaces, PanoDocs: rows.PanoDocs}
+			rows = model.AccountImportRows{Workspaces: rows.Workspaces, PanoDocs: rows.PanoDocs, Events: rows.Events, Workflows: rows.Workflows}
 		}
 		if err := writeAccountImport(tx, rows); err != nil {
 			return err
@@ -150,6 +156,13 @@ func accountImportState(db *gorm.DB, userID, personID int64, ids AccountImportID
 		func() error { return heldIDs(db, &model.Task{}, true, userID, ids.Tasks, state.Tasks) },
 		func() error { return heldIDs(db, &model.PanoDoc{}, false, userID, ids.PanoDocs, state.PanoDocs) },
 		func() error { return taskRuns(db, userID, state.Tasks, state.Runs) },
+		func() error { return db.Where("user_id = ?", userID).Order("id asc").Find(&state.Events).Error },
+		func() error {
+			return db.Omit("description", "layout").Where("user_id = ?", userID).Order("id asc").Find(&state.Workflows).Error
+		},
+		func() error {
+			return db.Model(&model.EventTrigger{}).Where("user_id = ?", userID).Order("id asc").Pluck("id", &state.Triggers).Error
+		},
 	}
 	for _, read := range reads {
 		if err := read(); err != nil {
@@ -223,7 +236,8 @@ func taskRuns(db *gorm.DB, userID int64, held map[int64]model.AccountImportHeld,
 }
 
 // writeAccountImport inserts rows on tx, parents before what names them, and
-// tells the add-ons' ObjectCreated hooks of each workspace and doc.
+// tells the add-ons' ObjectCreated hooks of each workspace, event, workflow
+// and doc.
 func writeAccountImport(tx *gorm.DB, rows model.AccountImportRows) error {
 	steps := []func() error{
 		func() error {
@@ -234,6 +248,14 @@ func writeAccountImport(tx *gorm.DB, rows model.AccountImportRows) error {
 			}
 			return nil
 		},
+		func() error {
+			return createInBatches(tx, slices.Values(rows.Events), func(e model.Event) error { return objectCreated(tx, addon.ObjectEvent, e.ID, e.UserID) })
+		},
+		func() error {
+			return createInBatches(tx, slices.Values(rows.Workflows), func(w model.Workflow) error { return objectCreated(tx, addon.ObjectWorkflow, w.ID, w.UserID) })
+		},
+		func() error { return createInBatches(tx, rows.Triggers) },
+		func() error { return createInBatches(tx, rows.WorkflowSteps) },
 		func() error { return createInBatches(tx, rows.Tasks) },
 		func() error { return createInBatches(tx, rows.Transitions) },
 		func() error { return createInBatches(tx, rows.Messages) },

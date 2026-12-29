@@ -57,6 +57,20 @@ func (r *repository) ExportPanoDocs(ctx context.Context, userID int64, now time.
 	return docs, err
 }
 
+// ExportEventTriggers returns every trigger of the account's events.
+func (r *repository) ExportEventTriggers(ctx context.Context, userID int64) ([]model.EventTrigger, error) {
+	triggers := []model.EventTrigger{}
+	err := r.conn(ctx).Where("user_id = ?", userID).Order("id asc").Find(&triggers).Error
+	return triggers, err
+}
+
+// ExportWorkflowSteps returns every step of the account's workflows.
+func (r *repository) ExportWorkflowSteps(ctx context.Context, userID int64) ([]model.WorkflowStep, error) {
+	steps := []model.WorkflowStep{}
+	err := r.conn(ctx).Where("user_id = ?", userID).Order("id asc").Find(&steps).Error
+	return steps, err
+}
+
 // ExportTasks returns up to limit of the account's tasks after afterID, by
 // id, so a caller reads them all a page at a time and none twice.
 func (r *repository) ExportTasks(ctx context.Context, userID, afterID int64, limit int) ([]model.Task, error) {
