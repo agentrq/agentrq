@@ -583,6 +583,7 @@ func (h *handler) authorizeRequest(w http.ResponseWriter, r *http.Request) (req 
 	return oauthconsent.Request{
 		PersonID:               personID,
 		AccountID:              accountID,
+		OrganizationName:       who.OrganizationName,
 		Email:                  email,
 		Client:                 client,
 		RedirectURI:            redirectURI,

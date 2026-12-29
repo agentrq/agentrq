@@ -16,7 +16,6 @@ import * as api from '../api'
 import { freshReads } from './useStreamReconnect'
 import { enrolOrigin } from '../utils/regions'
 import { isSignInSession } from './useMachineFormat'
-import { pageAccount } from '../utils/pageAccount'
 
 /**
  * Fold a live update into a machine.
@@ -91,10 +90,6 @@ export function useMachines(deps = {}) {
   const loading = ref(true)
   const error = ref('')
   const enrolmentCode = ref(null)
-  // Only the person whose account this is may add a machine to it: the server
-  // refuses a code to anyone working on another's. The route guard has read the
-  // account before a page is drawn, and switching it reloads the app.
-  const mayAdd = !pageAccount()
   const reads = freshReads()
   const origin = ref('')
 
@@ -140,7 +135,6 @@ export function useMachines(deps = {}) {
   const checking = new Set()
 
   async function requestCode() {
-    if (!mayAdd) return null
     error.value = ''
     try {
       // The address first: a code shown beside a command with no server in it
@@ -195,9 +189,7 @@ export function useMachines(deps = {}) {
   function handleEvent(event) {
     if (event?.type === 'machine.updated') {
       const id = event.payload?.id
-      // No code is ever on screen where none may be added, so there a machine
-      // the account's own person adds is read at its first heartbeat.
-      if (id && (enrolmentCode.value || !mayAdd) && !machines.value.some((m) => m.id === id)) {
+      if (id && enrolmentCode.value && !machines.value.some((m) => m.id === id)) {
         return checkEnrolled(id)
       }
       // No event says a held machine was confirmed, so the list is read again.
@@ -236,7 +228,6 @@ export function useMachines(deps = {}) {
     error,
     enrolmentCode,
     enrolCommand,
-    mayAdd,
     load,
     requestCode,
     dismissCode,

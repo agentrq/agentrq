@@ -535,7 +535,7 @@ func TestGroupSkillsAreNamedAsTheAddOns(t *testing.T) {
 	if text, _ := call(ps.handleLoadSkill(ctx, nil, LoadSkillParams{URI: "skill://tdd"})); !strings.Contains(text, "On board Backend, version 3.") {
 		t.Errorf("load reads %q", text)
 	}
-	text, isErr := call(RunAction(ctx, nil, nil, "skills", ps.skillsActions(), "save", map[string]any{"uri": "skill://new", "content": "c", "shared": true, "board": "Backend"}))
+	text, isErr := call(RunAction(ctx, nil, "skills", ps.skillsActions(), "save", map[string]any{"uri": "skill://new", "content": "c", "shared": true, "board": "Backend"}))
 	if isErr || text != "Saved skill://new/SKILL.md (1 bytes) on board Backend, version 1." {
 		t.Errorf("save reads %q", text)
 	}
@@ -543,10 +543,10 @@ func TestGroupSkillsAreNamedAsTheAddOns(t *testing.T) {
 		t.Errorf("the save went to %+v, want the board asked for", f.targets)
 	}
 	// Fields left out are not sent on; one of the wrong type is refused.
-	if _, isErr := call(RunAction(ctx, nil, nil, "skills", ps.skillsActions(), "save", map[string]any{"uri": "skill://new", "content": "c"})); isErr || f.targets[1].Fields == nil || len(f.targets[1].Fields) != 0 {
+	if _, isErr := call(RunAction(ctx, nil, "skills", ps.skillsActions(), "save", map[string]any{"uri": "skill://new", "content": "c"})); isErr || f.targets[1].Fields == nil || len(f.targets[1].Fields) != 0 {
 		t.Errorf("a save with no board fields went to %+v", f.targets[1])
 	}
-	if text, isErr := call(RunAction(ctx, nil, nil, "skills", ps.skillsActions(), "save", map[string]any{"uri": "skill://new", "content": "c", "shared": "yes"})); !isErr || len(f.targets) != 2 {
+	if text, isErr := call(RunAction(ctx, nil, "skills", ps.skillsActions(), "save", map[string]any{"uri": "skill://new", "content": "c", "shared": "yes"})); !isErr || len(f.targets) != 2 {
 		t.Errorf("a shared that is not a boolean: %v %q", isErr, text)
 	}
 	if text, _ := call(ps.handleDeleteSkill(ctx, nil, DeleteSkillParams{URI: "skill://tdd"})); !strings.HasPrefix(text, "Left skill://tdd of board Backend, gone: false.") {
@@ -579,7 +579,7 @@ func TestSaveSkillVersionHelpTakesTheAddOnsWords(t *testing.T) {
 	if text := helpText(t, ActionHelp("skills", ps.skillsActions(), "save")); !strings.Contains(text, "version              integer  "+words+"\n") || strings.Contains(text, own) {
 		t.Errorf("with the add-on's words save's help reads\n%s", text)
 	}
-	if text, isErr := call(RunAction(context.Background(), nil, nil, "skills", ps.skillsActions(), "save", map[string]any{"uri": "skill://tdd/notes.md", "content": "c", "version": 4})); isErr || text != "Saved skill://tdd/notes.md (1 bytes), version 5." {
+	if text, isErr := call(RunAction(context.Background(), nil, "skills", ps.skillsActions(), "save", map[string]any{"uri": "skill://tdd/notes.md", "content": "c", "version": 4})); isErr || text != "Saved skill://tdd/notes.md (1 bytes), version 5." {
 		t.Errorf("a save on version 4 reads %v %q", isErr, text)
 	}
 

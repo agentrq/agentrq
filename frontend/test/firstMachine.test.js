@@ -16,13 +16,9 @@ const one = () => vi.fn().mockResolvedValue({ machines: [{ id: 'm1' }] })
 describe('firstMachineLanding', () => {
   afterEach(() => startPageAccount(null))
 
-  // Only the account's own person can add a machine to it, so somebody working
-  // on another's has nothing to do on Machines.
-  it('leaves somebody on another account on the page they asked for', async () => {
+  it('offers setup on a second account with no machines', async () => {
     startPageAccount('ada')
-    const fetchMachines = none()
-    expect(await firstMachineLanding(HOME, OPENING, fetchMachines)).toBeUndefined()
-    expect(fetchMachines).not.toHaveBeenCalled()
+    expect(await firstMachineLanding(HOME, OPENING, none())).toBe('/machines')
   })
 
   // An account with no machine can start no agent: it arrives on Machines.

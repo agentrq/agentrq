@@ -640,7 +640,7 @@ func (m *wsPathSlack) GetWorkspaceSlackConfig(_ context.Context, _ int64, userID
 func wsPathApp(h *handler) *fiber.App {
 	app := fiber.New()
 	app.Use(func(c fiber.Ctx) error {
-		signedin.Set(c, errPathUser, errPathUser)
+		signedin.Set(c, "person", errPathUser)
 		return c.Next()
 	})
 	h.router = app
@@ -901,6 +901,9 @@ func TestGetWorkspace_CarriesItsSlackChannel(t *testing.T) {
 
 	if body := get(t, &wsPathSlack{cfg: &entity.SlackConfig{Enabled: true, ChannelID: "C1", ChannelName: "#ops"}}); !strings.Contains(body, `"channelName":"#ops"`) {
 		t.Errorf("body = %s, want the channel", body)
+	}
+	if body := get(t, &wsPathSlack{cfg: &entity.SlackConfig{Enabled: true, AuthURL: "https://slack.example/connect"}}); !strings.Contains(body, "https://slack.example/connect") {
+		t.Errorf("missing connection link: %s", body)
 	}
 	if body := get(t, &wsPathSlack{cfgErr: errPathDBDown}); strings.Contains(body, `"slack"`) {
 		t.Errorf("body = %s, want no Slack section", body)

@@ -33,7 +33,7 @@ func TestRunAction_ReadOnlyRefusesWhatWrites(t *testing.T) {
 	actions := readOnlyTestActions(&ran)
 	ro := WithReadOnly(context.Background())
 
-	res, _, _ := RunAction(ro, nil, nil, "thing", actions, "delete", nil)
+	res, _, _ := RunAction(ro, nil, "thing", actions, "delete", nil)
 	if !res.IsError || ran != "" {
 		t.Fatalf("a write on a read-only connection ran (%q): %s", ran, resultText(t, res))
 	}
@@ -41,10 +41,10 @@ func TestRunAction_ReadOnlyRefusesWhatWrites(t *testing.T) {
 		t.Errorf("the refusal %q does not name the action and why", text)
 	}
 
-	if res, _, _ := RunAction(ro, nil, nil, "thing", actions, "get", nil); res.IsError || ran != "get" {
+	if res, _, _ := RunAction(ro, nil, "thing", actions, "get", nil); res.IsError || ran != "get" {
 		t.Errorf("a read on a read-only connection did not run: %s", resultText(t, res))
 	}
-	if res, _, _ := RunAction(ro, nil, nil, "thing", actions, "help", nil); res.IsError {
+	if res, _, _ := RunAction(ro, nil, "thing", actions, "help", nil); res.IsError {
 		t.Errorf("help on a read-only connection was refused: %s", resultText(t, res))
 	}
 }
@@ -55,7 +55,7 @@ func TestRunAction_ReadWriteRunsWrites(t *testing.T) {
 	if IsReadOnly(context.Background()) {
 		t.Fatal("a plain context reads as read-only")
 	}
-	res, _, _ := RunAction(context.Background(), nil, nil, "thing", readOnlyTestActions(&ran), "delete", nil)
+	res, _, _ := RunAction(context.Background(), nil, "thing", readOnlyTestActions(&ran), "delete", nil)
 	if res.IsError || ran != "delete" {
 		t.Errorf("a write on a read-write connection did not run: %s", resultText(t, res))
 	}

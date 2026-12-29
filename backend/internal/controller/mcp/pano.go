@@ -387,8 +387,7 @@ func RunPano(ctx context.Context, pano crud.PanoController, userID string, works
 
 func runPano(ctx context.Context, actions []ToolAction, p PanoParams) *mcp.CallToolResult {
 	ctx = entity.WithOrigin(ctx, entity.OriginMCP)
-	// No action of it is the account's own person's alone.
-	res, _, _ := RunAction(ctx, nil, nil, "pano", actions, p.Action, p.Payload)
+	res, _, _ := RunAction(ctx, nil, "pano", actions, p.Action, p.Payload)
 	return res
 }
 

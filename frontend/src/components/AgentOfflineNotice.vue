@@ -16,7 +16,6 @@ import { useStreamReconnect } from '../composables/useStreamReconnect'
 import ComposerNotice from './ComposerNotice.vue'
 import { heldMachine, launchableMachines } from '../composables/useWorkspaceAgentLaunch'
 import { isSessionLive } from '../composables/useMachineFormat'
-import { pageAccount } from '../utils/pageAccount'
 
 const props = defineProps({
   workspace: { type: Object, default: null },
@@ -25,7 +24,6 @@ const props = defineProps({
 })
 
 const held = ref(null)
-const mine = computed(() => !pageAccount())
 const offline = computed(() =>
   props.workspace?.id && !props.workspace.agentConnected && !props.workspace.archivedAt ? props.workspace.id : ''
 )
@@ -78,11 +76,8 @@ onUnmounted(disconnect)
 
 <template>
   <ComposerNotice v-if="held" tone="red" pulse data-test="agent-held">
-    <template v-if="mine">
-      Agent Offline. {{ held.name || held.hostname }} waits to be confirmed.
-      <router-link :to="`/machines/${held.id}`" class="underline">Confirm the machine</router-link>
-    </template>
-    <template v-else>Agent Offline. The person whose account this is has to confirm a machine first.</template>
+    Agent Offline. {{ held.name || held.hostname }} waits to be confirmed.
+    <router-link :to="`/machines/${held.id}`" class="underline">Confirm the machine</router-link>
   </ComposerNotice>
   <ComposerNotice v-else-if="!onlyHeld" tone="red" pulse>Agent Offline. Messages cannot be delivered.</ComposerNotice>
 </template>

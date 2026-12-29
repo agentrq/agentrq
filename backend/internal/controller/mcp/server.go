@@ -114,9 +114,6 @@ type TaskPlanStore interface {
 
 // WorkspaceServer is a per-workspace MCP server that exposes the Claude Channels protocol.
 type WorkspaceServer struct {
-	// rights says whether this workspace's agents have the rights of the
-	// account's own person; nil knows of nobody else.
-	rights             *auth.AgentRights
 	workspaceID        int64
 	contentWorkspaceID int64
 	userID             string

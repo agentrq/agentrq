@@ -98,7 +98,7 @@ describe('machineChoiceEligibility', () => {
     startPageAccount('ada')
     const theirs = machineChoiceEligibility('', [held])
     startPageAccount(null)
-    expect(theirs).toEqual({ ok: false, reason: 'The person whose account this is has to confirm a machine first.' })
+    expect(theirs).toEqual(e)
   })
 
   it('names the machine this workspace\'s agent waits on, though another is free', async () => {
@@ -201,11 +201,11 @@ describe('machineChoiceEligibility', () => {
     expect(e.fix).toEqual({ label: 'Set up a machine', to: '/machines' })
   })
 
-  it('offers no machine to set up on another account, which cannot add one', () => {
+  it('offers machine setup on a second account', () => {
     startPageAccount('ada')
     const e = machineChoiceEligibility('', [])
     startPageAccount(null)
-    expect(e).toEqual({ ok: false, reason: 'No machine is online to run an agent on.' })
+    expect(e.fix).toEqual({ label: 'Set up a machine', to: '/machines' })
   })
 
   it('asks for a choice when several could run', () => {

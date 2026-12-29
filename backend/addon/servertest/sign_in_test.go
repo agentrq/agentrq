@@ -157,6 +157,7 @@ func (g *signer) authenticate(ctx context.Context, token string) (addon.Identity
 		return addon.Identity{}, addon.ErrNotSignedIn
 	}
 	who.OrganizationID = acme
+	who.OrganizationName = "Acme"
 	return who, nil
 }
 
@@ -342,7 +343,7 @@ func TestAnAddOnSignsAPersonIn(t *testing.T) {
 	res, err = b.Get(Origin + "/api/v1/me")
 	var who addon.Identity
 	if text := body(t, res, err); json.Unmarshal([]byte(text), &who) != nil ||
-		who != (addon.Identity{UserID: alice, OrganizationID: acme, Email: "alice@example.com", Name: "Alice"}) {
+		who != (addon.Identity{UserID: alice, OrganizationID: acme, OrganizationName: "Acme", Email: "alice@example.com", Name: "Alice"}) {
 		t.Errorf("who is signed in: %s", text)
 	}
 

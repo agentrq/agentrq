@@ -44,7 +44,7 @@ type Authn struct {
 	// that carries one: it runs several times in some, so it should be quick.
 	// The server has checked the token first, as Host.SignIn.Authenticate
 	// does, and never asks about root's. The answer names the same account and
-	// its OrganizationID, the one field the server takes from it, or refuses the
+	// its OrganizationID and OrganizationName, or refuses the
 	// session with an error.
 	// ErrNotSignedIn keeps the person out: their session is not renewed, and
 	// what they have open, such as event streams and terminals, is closed
@@ -55,7 +55,7 @@ type Authn struct {
 	// the question.
 	Authenticate func(ctx context.Context, token string) (Identity, error)
 	// WorksOn says whether personID may work on the account accountID, which
-	// is not their own. It is asked at every request of a session on another
+	// differs from personID. It is asked at every request of a session on another
 	// account, and about its open connections, so it should be quick: an
 	// error is no yes, and is answered with a 503. Nil lets nobody.
 	WorksOn func(ctx context.Context, personID, accountID int64) (bool, error)
@@ -67,10 +67,7 @@ type Authn struct {
 	// sign-in, and so does 0: never their own instead. It is not asked about
 	// root. Nil starts everyone on their own.
 	StartsIn func(ctx context.Context, personID int64) (accountID int64, err error)
-	// Shared says whether anyone besides the account accountID itself can work
-	// on it. While someone can, its agents have only a member's rights,
-	// whoever started them: it is asked at their calls, so it should be quick,
-	// and keep no answer. An error refuses the call. Give it with WorksOn.
+	// Shared includes agent-created automations in the paused work report.
 	Shared func(ctx context.Context, accountID int64) (bool, error)
 	// Admin says whether personID, who works on the account accountID and is
 	// not its own person, may start again what somebody who left had waiting
@@ -111,9 +108,11 @@ type Identity struct {
 	// OrganizationID is the organization the person works in, as the add-on
 	// that signs people in answers it; 0 without one, and for root.
 	OrganizationID int64
-	Email          string
-	Name           string
-	Picture        string
+	// OrganizationName labels the selected account on the OAuth consent page.
+	OrganizationName string
+	Email            string
+	Name             string
+	Picture          string
 }
 
 // LoginPage is the providers the login page has a button for.

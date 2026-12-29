@@ -36,7 +36,6 @@ import { launchTerminalSize } from './useLaunchTerminalSize'
 import { applyMachineEvent } from './useMachines'
 import { isSessionLive, needsServe } from './useMachineFormat'
 import { freshReads } from './useStreamReconnect'
-import { pageAccount } from '../utils/pageAccount'
 
 /**
  * The machines that could take a session right now.
@@ -83,8 +82,6 @@ export function machineChoiceEligibility(machineId, machines) {
   if (available.length === 0) {
     const held = heldMachine(machines)
     if (held) {
-      // Only the account's own person can confirm it.
-      if (pageAccount()) return { ok: false, reason: 'The person whose account this is has to confirm a machine first.' }
       return {
         ok: false,
         reason: 'Confirm your machine on its page before an agent can start there.',
@@ -94,8 +91,7 @@ export function machineChoiceEligibility(machineId, machines) {
     return {
       ok: false,
       reason: 'No machine is online to run an agent on.',
-      // Nothing to press where the server would refuse a machine.
-      ...(!pageAccount() && { fix: { label: 'Set up a machine', to: '/machines' } }),
+      fix: { label: 'Set up a machine', to: '/machines' },
     }
   }
   if (!machineId) return { ok: false, reason: 'Pick a machine to run on.' }

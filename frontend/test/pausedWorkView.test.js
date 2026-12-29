@@ -320,15 +320,13 @@ describe('What somebody who left may still reach', () => {
     expect(el.textContent).toContain('Start all 700')
   })
 
-  it('tells an admin that the owner changes them', async () => {
+  it('offers renewal and disconnect on a second account', async () => {
     startPageAccount('acc1')
     serve()
     serveWork({ hooks: [hooks[0]], slackChannels })
     await mount()
-    expect(el.querySelector('[data-test=new-secret]')).toBeNull()
-    expect(el.querySelector('[data-test=disconnect]')).toBeNull()
-    expect([...el.querySelectorAll('[data-test=owner-only]')].map((p) => p.textContent.trim()))
-      .toEqual(["The account's owner can give it a new secret.", "The account's owner can disconnect it."])
+    expect(button('new-secret')).toBeTruthy()
+    expect(button('disconnect')).toBeTruthy()
   })
 })
 

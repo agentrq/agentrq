@@ -648,8 +648,6 @@ func New(cfg Config) (*App, error) {
 	unused := unusedAccounts(appCtx, db, kept.Store())
 	signInAddOn, signInOff := addOnAuthn(cfg.ConfigSvc, addOns, unused.Moved)
 	authn := access.NewAuthenticator(tokenSvc, signInAddOn, recheckEvery)
-	// And one answer to what an agent may do, asked by both MCP servers.
-	agentRights := auth.NewAgentRights(sharedAccounts(signInAddOn))
 	warnUnused(unused, signInOff)
 	accountsUnused(cfg.AppConfig, unused.Accounts)
 	// The login page says there is no sign-in with a provider where accounts
@@ -857,7 +855,6 @@ func New(cfg Config) (*App, error) {
 			tokenSvc,
 			pubsubSvc,
 		)
-		srv.SetAgentRights(agentRights)
 		srv.SetWorkspaceNotes(agentWorkspace.Notes, tasks.RecordAgentNote)
 		srv.SetWorkspaceMission(agentWorkspace.Mission)
 		srv.SetSupervisor(agentWorkspace.Supervisor)
@@ -1048,22 +1045,21 @@ func New(cfg Config) (*App, error) {
 
 	// CoreMCP Handler
 	if _, err := handlercoremcp.New(handlercoremcp.Params{
-		AgentRights: agentRights,
-		Crud:        crudCtrl,
-		Pano:        agentPano,
-		ForkMerger:  forkMerger,
-		Launcher:    launcher,
-		Agents:      mcpManager,
-		Terminals:   terminalTexts,
-		Notifier:    mcpManager,
-		Servers:     mcpManager,
-		TokenSvc:    tokenSvc,
-		Authn:       authn,
-		Authz:       checker,
-		Deployment:  deployment,
-		Mux:         mux,
-		PubSub:      pubsubSvc,
-		Public:      cfg.Web,
+		Crud:       crudCtrl,
+		Pano:       agentPano,
+		ForkMerger: forkMerger,
+		Launcher:   launcher,
+		Agents:     mcpManager,
+		Terminals:  terminalTexts,
+		Notifier:   mcpManager,
+		Servers:    mcpManager,
+		TokenSvc:   tokenSvc,
+		Authn:      authn,
+		Authz:      checker,
+		Deployment: deployment,
+		Mux:        mux,
+		PubSub:     pubsubSvc,
+		Public:     cfg.Web,
 
 		OpenAIAppsChallenge: cfg.MCP.OpenAIAppsChallenge,
 		TaskListeners:       taskListeners,

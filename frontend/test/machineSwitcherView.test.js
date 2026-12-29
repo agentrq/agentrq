@@ -110,7 +110,7 @@ describe('MachineSwitcher', () => {
     expect(push).toHaveBeenCalledWith('/machines');
   });
 
-  it('offers nothing to set up on another account', async () => {
+  it('offers setup on a second account', async () => {
     startPageAccount('ada');
     fetchMachines.mockResolvedValue({ machines: [] });
     mount();
@@ -118,8 +118,7 @@ describe('MachineSwitcher', () => {
     await tick();
 
     expect(el.textContent).toContain('No machines yet.');
-    expect(el.textContent).toContain('Only the person whose account this is can add a machine.');
-    expect(el.querySelector('div.text-center button')).toBeNull();
+    expect(el.textContent).toContain('Set one up from the machines page.');
     startPageAccount(null);
   });
 

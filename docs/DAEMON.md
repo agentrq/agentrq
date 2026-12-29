@@ -22,9 +22,6 @@ can write, reach every network your machine can reach, and use every credential
 sitting in your home directory — because it *is* you, as far as the operating
 system is concerned.
 
-If an add-on lets several people work in one account, every one of them can use
-its machines: start agents, open terminals and run commands there.
-
 So:
 
 - Enrol machines you would be comfortable giving that account a shell on.

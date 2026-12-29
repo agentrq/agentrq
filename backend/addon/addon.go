@@ -190,9 +190,8 @@ type Host struct {
 	// add-on is built: a change reaches the add-on at the next start.
 	LicenseEdition string
 	// PersonID is who is signed in, and AccountID the account whose things
-	// they work on, base62, in a request to one of the add-on's routes. Today
-	// both are the same id; an add-on can let several people work in one
-	// account. What is the person's own, and who did something, goes by
+	// they work on, base62, in a request to one of the add-on's routes.
+	// Personal settings and actor attribution go by
 	// PersonID; every other read and write by AccountID.
 	PersonID  func(c fiber.Ctx) string
 	AccountID func(c fiber.Ctx) string

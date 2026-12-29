@@ -56,11 +56,10 @@ describe('AgentOfflineNotice', () => {
     expect(document.body.querySelector('a').getAttribute('href')).toBe('/machines/m1')
   })
 
-  it('tells somebody on another’s account who can', async () => {
+  it('links to confirmation on a second account', async () => {
     account = 'u2'
     await mount({ workspace: { id: 'w1' }, onlyHeld: true })
-    expect(said()).toContain('The person whose account this is has to confirm a machine first')
-    expect(document.body.querySelector('a')).toBeNull()
+    expect(document.body.querySelector('a').getAttribute('href')).toBe('/machines/m1')
   })
 
   it('speaks of the machine the agent is on, though another is free', async () => {

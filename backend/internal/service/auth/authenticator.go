@@ -54,6 +54,8 @@ type Identity struct {
 	// OrganizationID is the organization the person works in, as an add-on
 	// answers it; 0 without one.
 	OrganizationID int64
+	// OrganizationName labels the selected account on the OAuth consent page.
+	OrganizationName string
 	// ForItsAccount is set to ask about an account and not about a person at
 	// work in it, who may have none of their own while others work there.
 	ForItsAccount bool
@@ -259,6 +261,7 @@ func (a addOnAuthenticator) askAbout(ctx context.Context, who Identity, token st
 	// organization alone would blank the name, and one that answered root's
 	// address would never be asked again.
 	who.OrganizationID = theirs.OrganizationID
+	who.OrganizationName = theirs.OrganizationName
 	return a.onAccount(ctx, who)
 }
 

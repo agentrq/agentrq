@@ -126,7 +126,7 @@ func TestAnAccountSeveralWorkInIsShared(t *testing.T) {
 		"the add-on does not say":       {person: automationAccount, authn: &addon.Authn{}, status: http.StatusOK},
 		"one person":                    {person: automationAccount, authn: says(false, nil), status: http.StatusOK},
 		"several":                       {person: automationAccount, authn: says(true, nil), status: http.StatusOK, shared: true},
-		"an admin of another's":         {person: automationPerson, authn: says(false, nil), status: http.StatusOK, shared: true},
+		"a second account":              {person: automationPerson, authn: says(false, nil), status: http.StatusOK},
 		"the add-on cannot say for now": {person: automationAccount, authn: says(false, errors.New("away")), status: http.StatusServiceUnavailable},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -24,12 +24,8 @@ const (
 	// ErrPageAccount is a page that shows another account than the session's:
 	// it may neither read nor write until it is loaded again.
 	ErrPageAccount err = "another_account"
-	// ErrOwnAccountOnly refuses what would make a credential of an account
-	// alone, which would outlive its maker's work on it.
-	ErrOwnAccountOnly err = "switch to your own account to do this"
-	// ErrAccountHolderOnly refuses a program or a sign-in another's account
-	// would keep: there is no switching away to save it, what runs it is there.
-	ErrAccountHolderOnly err = "only the person whose account this is can do this"
+	// ErrOwnAccountOnly keeps browser shares isolated until the extension supports switching.
+	ErrOwnAccountOnly err = "the browser extension only supports the default account"
 )
 
 // PageAccount is the account r's page says it shows, "" when it says none.

@@ -5,6 +5,7 @@
 package servertest
 
 import (
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
@@ -14,13 +15,10 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 )
 
-// A website alice shares from her Chrome runs signed in as her, so while
-// others work in her account no agent calls its tools: they could ask for the
-// call, and answer the question it puts.
-func TestWhileOthersWorkInAnAccountNoAgentUsesItsSharedSites(t *testing.T) {
+func TestSiteToolCallChecksAccessToTheSelectedAccount(t *testing.T) {
 	const site = "https://mail.example.com"
-	c := &company{}
-	s := c.start(t, false)
+	m := &team{}
+	s := m.start(t)
 	srv := httptest.NewServer(s)
 	t.Cleanup(srv.Close)
 
@@ -45,27 +43,15 @@ func TestWhileOthersWorkInAnAccountNoAgentUsesItsSharedSites(t *testing.T) {
 		}
 	}()
 
-	agent := s.Agent(alice, api)
-	call := func(name string) (string, bool) {
-		return agent.Tool("siteTools", "call", map[string]any{"taskId": b62(1), "site": site, "tool": name, "arguments": map[string]any{}})
+	token, err := s.tokens.CreateMCPToken(b62(alice), auth.Member(b62(bob)), b62(api), "access")
+	s.must(err)
+	agent := workspaceAgent(s, token)
+	text, refused := agent.Tool("siteTools", "call", map[string]any{"site": site, "tool": "read_mail", "arguments": map[string]any{}, "taskId": b62(1)})
+	if refused || !strings.Contains(text, "read as alice") || ran.Load() != 1 {
+		t.Fatalf("authorized: %s", text)
 	}
-	if text, refused := call("read_mail"); refused || ran.Load() != 1 {
-		t.Fatalf("alone: %s, ran %d", text, ran.Load())
-	}
-
-	c.set(true, nil)
-	for _, name := range []string{"read_mail", "send_mail"} {
-		if text, refused := call(name); !refused || !strings.Contains(text, auth.ErrAgentNotOwner.Error()) || ran.Load() != 1 {
-			t.Errorf("shared, %s: %s, ran %d", name, text, ran.Load())
-		}
-	}
-	// What the browser has is still listed.
-	if text, refused := agent.Tool("siteTools", "search", map[string]any{}); refused || !strings.Contains(text, "read_mail") {
-		t.Errorf("shared, search: %s", text)
-	}
-
-	c.set(false, nil)
-	if text, refused := call("read_mail"); refused || ran.Load() != 2 {
-		t.Errorf("alone again: %s, ran %d", text, ran.Load())
+	m.set(false, nil)
+	if w := as(s, http.MethodPost, "/mcp/workspace", token, "application/json", initialize); w.Code != http.StatusUnauthorized || ran.Load() != 1 {
+		t.Fatalf("denied: %d %s", w.Code, w.Body)
 	}
 }

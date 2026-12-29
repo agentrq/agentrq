@@ -2,11 +2,6 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-/**
- * Machines, for somebody working on another's account: the server refuses them
- * a code, so the page asks for none and offers nothing to add.
- */
-
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { createApp, h, ref } from 'vue'
 
@@ -50,23 +45,20 @@ afterEach(() => {
   machines = []
 })
 
-describe('MachinesView on another account', () => {
-  it('says there is nothing yet, asks for no code and shows no error', async () => {
+describe('MachinesView on a second account', () => {
+  it('requests a first code', async () => {
     startPageAccount('ada')
     const el = await mount()
-    expect(el.textContent).toContain('Nothing here yet')
-    expect(el.textContent).toContain('Only the person whose account this is can add a machine.')
-    expect(buttons(el)).toEqual([])
-    expect(createEnrolmentCode).not.toHaveBeenCalled()
+    expect(createEnrolmentCode).toHaveBeenCalledTimes(1)
     expect(el.textContent).not.toContain('Failed')
   })
 
-  it('lists the machines there, with nothing to add one', async () => {
+  it('offers to add another machine', async () => {
     startPageAccount('ada')
     machines = [{ id: 'm1', name: 'box', enabled: true, online: true, os: 'linux', arch: 'amd64', version: '0.9.3' }]
     const el = await mount()
     expect(el.textContent).toContain('box')
-    expect(buttons(el).some((b) => b.startsWith('Add'))).toBe(false)
+    expect(buttons(el).some((b) => b.startsWith('Add'))).toBe(true)
     expect(el.textContent).not.toContain('Nothing here yet')
   })
 

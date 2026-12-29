@@ -481,15 +481,13 @@ describe('useMachines', () => {
   })
 })
 
-describe('useMachines on another account', () => {
-  // No code is ever on screen there, so a machine its own person adds is
-  // taken from its first heartbeat.
+describe('useMachines on a second account', () => {
   it('reads the list again for a machine it lacks', async () => {
     startPageAccount('ada')
     const h = harness()
     startPageAccount(null)
     await h.m.requestCode()
-    expect(h.createEnrolmentCode).not.toHaveBeenCalled()
+    expect(h.createEnrolmentCode).toHaveBeenCalledTimes(1)
     await h.m.handleEvent({ type: 'machine.updated', payload: { id: 'm1' } })
     expect(h.m.machines.value.map((m) => m.id)).toEqual(['m1'])
     await h.m.handleEvent({ type: 'machine.updated', payload: { id: 'm1' } })

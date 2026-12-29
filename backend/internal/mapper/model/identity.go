@@ -16,7 +16,7 @@ import (
 // FromAddOnIdentityToIdentity is who an add-on answered a session stands for.
 func FromAddOnIdentityToIdentity(id addon.Identity) auth.Identity {
 	return auth.Identity{
-		PersonID: monoflake.ID(id.UserID).String(), OrganizationID: id.OrganizationID,
+		PersonID: monoflake.ID(id.UserID).String(), OrganizationID: id.OrganizationID, OrganizationName: id.OrganizationName,
 		Email: id.Email, Name: id.Name, Picture: id.Picture,
 	}
 }
@@ -25,7 +25,7 @@ func FromAddOnIdentityToIdentity(id addon.Identity) auth.Identity {
 // told.
 func FromIdentityToAddOnIdentity(id auth.Identity) addon.Identity {
 	return addon.Identity{
-		UserID: monoflake.IDFromBase62(id.PersonID).Int64(), OrganizationID: id.OrganizationID,
+		UserID: monoflake.IDFromBase62(id.PersonID).Int64(), OrganizationID: id.OrganizationID, OrganizationName: id.OrganizationName,
 		Email: id.Email, Name: id.Name, Picture: id.Picture,
 	}
 }
