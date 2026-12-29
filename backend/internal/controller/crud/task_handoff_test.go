@@ -50,6 +50,8 @@ func TestHandOffTask_GivesTheTaskToTheNewAgent(t *testing.T) {
 	})
 	at := time.Now().UTC()
 	e.repo.EXPECT().GetTaskAgentSession(gomock.Any(), int64(10), int64(1), testUserID).Return(model.TaskAgentSession{ID: 10, TurnStartedAt: &at}, nil)
+	// One read again as the task is the new agent's, and not to be read then.
+	e.repo.EXPECT().GetTaskAgentSession(gomock.Any(), int64(10), int64(1), testUserID).Return(model.TaskAgentSession{}, errFollowUpDBDown)
 	e.repo.EXPECT().DeleteTaskAgentSession(gomock.Any(), int64(10)).Return(nil)
 
 	res, err := e.controller.HandOffTask(context.Background(), handOffRequest())
@@ -98,7 +100,7 @@ func TestHandOffTask_FromNobodyWithoutText(t *testing.T) {
 	e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, m model.Task, _ ...string) (model.Task, error) {
 		return m, nil
 	})
-	e.repo.EXPECT().GetTaskAgentSession(gomock.Any(), int64(10), int64(1), testUserID).Return(model.TaskAgentSession{}, base.ErrNotFound)
+	e.repo.EXPECT().GetTaskAgentSession(gomock.Any(), int64(10), int64(1), testUserID).Return(model.TaskAgentSession{}, base.ErrNotFound).Times(2)
 	e.repo.EXPECT().DeleteTaskAgentSession(gomock.Any(), int64(10)).Return(nil)
 
 	req := handOffRequest()
@@ -118,6 +120,7 @@ func TestHandOffTask_Refuses(t *testing.T) {
 	}
 	handedOver := func(e *testEnv) {
 		agentTask(e, model.Task{ID: 10, Status: "ongoing", Assignee: "agent"})
+		e.repo.EXPECT().GetTaskAgentSession(gomock.Any(), int64(10), int64(1), testUserID).Return(model.TaskAgentSession{}, base.ErrNotFound)
 		e.idgen.EXPECT().NextID().Return(int64(101)).AnyTimes()
 		e.repo.EXPECT().CreateMessage(gomock.Any(), gomock.Any()).Return(nil).Times(2)
 	}
@@ -142,12 +145,17 @@ func TestHandOffTask_Refuses(t *testing.T) {
 		}, want: errFollowUpDBDown},
 		"divider not saved": {expect: func(e *testEnv) {
 			agentTask(e, model.Task{ID: 10, Status: "ongoing", Assignee: "agent"})
+			e.repo.EXPECT().GetTaskAgentSession(gomock.Any(), int64(10), int64(1), testUserID).Return(model.TaskAgentSession{}, base.ErrNotFound)
 			e.idgen.EXPECT().NextID().Return(int64(101)).Times(2)
 			e.repo.EXPECT().CreateMessage(gomock.Any(), gomock.Any()).Return(errFollowUpDBDown)
 		}, want: errFollowUpDBDown},
 		"task not saved": {expect: func(e *testEnv) {
 			handedOver(e)
 			e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(model.Task{}, errFollowUpDBDown)
+		}, want: errFollowUpDBDown},
+		"turn not read, before anything is written": {expect: func(e *testEnv) {
+			agentTask(e, model.Task{ID: 10, Status: "ongoing", Assignee: "agent"})
+			e.repo.EXPECT().GetTaskAgentSession(gomock.Any(), int64(10), int64(1), testUserID).Return(model.TaskAgentSession{}, errFollowUpDBDown)
 		}, want: errFollowUpDBDown},
 		"session not forgotten": {expect: func(e *testEnv) {
 			handedOver(e)
@@ -224,6 +232,7 @@ func TestHandOffTask_Overtaken(t *testing.T) {
 			e := newTestController(t)
 			withTaskAgents(e)
 			e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
+			e.repo.EXPECT().GetTaskAgentSession(gomock.Any(), int64(10), int64(1), testUserID).Return(model.TaskAgentSession{}, base.ErrNotFound)
 			read := e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(model.Task{ID: 10, WorkspaceID: 1, UserID: testUserID, Status: "ongoing", Assignee: "agent"}, nil)
 			e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(tc.again, tc.err).After(read)
 			e.idgen.EXPECT().NextID().Return(int64(101)).AnyTimes()

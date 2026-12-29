@@ -1078,6 +1078,8 @@ type StopOutcome struct {
 	// wrong to think the agent was working (#1347). Never with an MCP stream
 	// connected, which may be working on the task without saying so.
 	NothingRunning bool
+	// Err is why nobody can say whether a turn on its way here was stopped.
+	Err error
 }
 
 // Acted reports whether the stop request changed anything at all.
@@ -1143,17 +1145,15 @@ func (ps *WorkspaceServer) cancel(ctx context.Context, taskID int64, stop bool, 
 			}
 		}
 	}
-	var cut agentlink.CutTurn
-	moving := ps.turnMoves(ctx, taskID)
-	if moving {
-		cut, _, _ = ps.agentSessions.Turn(ctx, taskID)
-	}
+	cut, moving, unread := ps.movingTurn(ctx, taskID)
 	ask := agentlink.Link.CancelTurn
 	if stop {
 		ask = agentlink.Link.CancelTask
-		if seen == nil {
+		switch {
+		case unread != nil: // kept, or the next Stop would find nothing to stop
+		case seen == nil:
 			ps.MarkAgentTurn(ctx, taskID, time.Time{})
-		} else if !ps.endSeenTurn(ctx, *seen) {
+		case !ps.endSeenTurn(ctx, *seen):
 			moving = false
 		}
 	}
@@ -1179,10 +1179,17 @@ func (ps *WorkspaceServer) cancel(ctx context.Context, taskID int64, stop bool, 
 		zlog.Info().Int64("workspace_id", ps.workspaceID).Int64("task_id", taskID).Int("approvals_denied", denied).
 			Msg("nothing connected can stop a task; refused what it was waiting on instead")
 		idle := denied == 0 && ps.hasAgentLinks() && ps.agentConnections.Load() == 0
-		return StopOutcome{ApprovalsDenied: denied, NothingRunning: idle}
+		return StopOutcome{ApprovalsDenied: denied, NothingRunning: idle, Err: unread}
 	}
 	zlog.Info().Int64("workspace_id", ps.workspaceID).Int64("task_id", taskID).Int("sessions", sent).
 		Msg("asked connected agents to stop a task")
+	switch {
+	case !stop || unread == nil:
+	case seen == nil:
+		ps.MarkAgentTurn(ctx, taskID, time.Time{})
+	default:
+		ps.endSeenTurn(ctx, *seen)
+	}
 
 	ps.closeOutstandingRequests(ctx, taskID)
 	return StopOutcome{Stopped: true}
@@ -1586,7 +1593,7 @@ func (ps *WorkspaceServer) pollOnce(tasks TaskLister) int64 {
 			checkReq.Limit = 1
 			// A cut turn waiting to be carried on is not asked about: the
 			// answer would end it, and the work with it.
-			if rows, err := tasks.ListTasks(context.Background(), checkReq); err == nil && len(rows) > 0 && !ps.waitsToCarryOn(context.Background(), rows[0].ID) {
+			if rows, err := tasks.ListTasks(context.Background(), checkReq); err == nil && len(rows) > 0 && !ps.mayCarryOn(context.Background(), rows[0].ID) {
 				ongoingTask := rows[0]
 				msg := statusCheckMessage(ongoingTask)
 				ps.SendChannelNotification(agentlink.WithStatusCheck(context.Background()), ongoingTask.ID, msg)

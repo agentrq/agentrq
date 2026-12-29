@@ -277,12 +277,15 @@ func (e *engineV1) keepsSessions() bool {
 
 // keptSession is the session the task last ran on, when this agent can take
 // it up again: another agent's is no use to it.
-func (e *engineV1) keptSession(ctx context.Context, taskID int64) (agentlink.Session, bool) {
+func (e *engineV1) keptSession(ctx context.Context, taskID int64) (k agentlink.Session, ok bool, err error) {
 	if !e.keepsSessions() {
-		return agentlink.Session{}, false
+		return agentlink.Session{}, false, nil
 	}
-	k, ok := e.ws.AgentSession(ctx, taskID, e.agent.Name)
-	return k, ok && k.SessionID != ""
+	err = e.untilRead(ctx, func() (err error) {
+		k, ok, err = e.ws.AgentSession(ctx, taskID, e.agent.Name)
+		return err
+	})
+	return k, ok && k.SessionID != "", err
 }
 
 // keep files a task's session, so the agent can take it up again after a
@@ -517,6 +520,8 @@ func (e *engineV1) logout(taskID int64) {
 	e.note(taskID, noteLoggedOut)
 }
 
+const errSessionUnread err = "the task's session could not be read"
+
 // sessionFor finds or opens the session a task's turn runs on, and marks it
 // busy so it cannot be evicted: the task's own, else the one it last ran on,
 // taken up again, else the idle session (waiting for it while it is still
@@ -544,7 +549,16 @@ func (e *engineV1) sessionFor(ctx context.Context, taskID int64) (s *session, fr
 	if s != nil {
 		return s, false, nil
 	}
-	kept, ok := e.keptSession(ctx, taskID)
+	kept, ok, err := e.keptSession(ctx, taskID)
+	if err != nil {
+		// A new session would cost the task its context. The task is shown this
+		// error, and the database's may name its host and user.
+		zlog.Warn().Err(err).Int64("task_id", taskID).Msg("acp v1: could not read the task's session")
+		if e.isOver() {
+			return nil, false, errPeerClosed // the turn is cut off, and to be carried on
+		}
+		return nil, false, errSessionUnread
+	}
 	if !ok {
 		s, err = e.openFor(ctx, taskID, nil)
 		return s, true, err

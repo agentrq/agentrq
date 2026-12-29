@@ -76,10 +76,10 @@ func (f *fakeSessions) Choice(_ context.Context, taskID int64, agent string) (ag
 	return c, ok && agent == cmp.Or(f.choiceFor, "claude-acp")
 }
 
-func (f *fakeSessions) Get(_ context.Context, taskID int64, agent string) (agentlink.Session, bool) {
+func (f *fakeSessions) Get(_ context.Context, taskID int64, agent string) (agentlink.Session, bool, error) {
 	f.asked = agent
 	k, ok := f.kept[taskID]
-	return k, ok
+	return k, ok, f.fail
 }
 
 func (f *fakeSessions) SetTurn(_ context.Context, taskID int64, at time.Time) (bool, error) {
@@ -176,7 +176,7 @@ func TestAgentSessions(t *testing.T) {
 	t.Run("with no store, nothing is kept and nothing is found", func(t *testing.T) {
 		ps := &WorkspaceServer{}
 		ps.SaveAgentSession(ctx, 1, agentlink.Session{SessionID: "s-1"})
-		if _, ok := ps.AgentSession(ctx, 1, "claude-acp"); ok {
+		if _, ok, _ := ps.AgentSession(ctx, 1, "claude-acp"); ok {
 			t.Fatal("a server with no store found a session")
 		}
 	})
@@ -187,7 +187,7 @@ func TestAgentSessions(t *testing.T) {
 		ps.SetAgentSessions(store)
 		want := agentlink.Session{Agent: "claude-acp", SessionID: "s-1", Model: "opus", Effort: "high"}
 		ps.SaveAgentSession(ctx, 1, want)
-		if got, ok := ps.AgentSession(ctx, 1, "claude-acp"); !ok || got != want || store.asked != "claude-acp" {
+		if got, ok, _ := ps.AgentSession(ctx, 1, "claude-acp"); !ok || got != want || store.asked != "claude-acp" {
 			t.Fatalf("AgentSession = %+v, %v for %q; want %+v for claude-acp", got, ok, store.asked, want)
 		}
 	})

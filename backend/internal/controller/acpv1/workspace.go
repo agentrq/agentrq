@@ -78,7 +78,7 @@ type Workspace interface {
 	// changes are made.
 	TaskAgentContext(ctx context.Context, linkID string) context.Context
 	OfferNextTask(ctx context.Context) int64
-	AgentSession(ctx context.Context, taskID int64, agent string) (agentlink.Session, bool)
+	AgentSession(ctx context.Context, taskID int64, agent string) (agentlink.Session, bool, error)
 	SaveAgentSession(ctx context.Context, taskID int64, s agentlink.Session)
 	// AgentChoice is asked with every name the agent goes by: a task names
 	// it by either.
@@ -101,8 +101,9 @@ type Workspace interface {
 	// HolderOfTurn is who the task's turn is marked as run by.
 	HolderOfTurn(ctx context.Context, t agentlink.CutTurn) agentlink.TurnHolder
 	// TakeOverTurn moves a running turn to the link, false when it is not the
-	// link's to take.
-	TakeOverTurn(ctx context.Context, linkID string, t agentlink.CutTurn) (agentlink.TakenTurn, bool)
+	// link's to take. After an error the turn is read again before the next try:
+	// it may have been taken.
+	TakeOverTurn(ctx context.Context, linkID string, t agentlink.CutTurn) (agentlink.TakenTurn, bool, error)
 	// TakenRequest is the card of a request the agent still waits on in a turn
 	// taken over: the id it goes on under, "" for none, and the answer given
 	// meanwhile, "" for none yet. With none yet, wait is called with the id

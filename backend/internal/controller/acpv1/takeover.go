@@ -27,12 +27,18 @@ import (
 // methodCaughtUp is the bridge's word that the turn it replayed is now live.
 const methodCaughtUp = "agentrq/caughtUp"
 
+// refusal is why an offered turn is not this connection's to take. Any other
+// error is a database that did not say.
+type refusal string
+
+func (r refusal) Error() string { return string(r) }
+
 const (
-	errNoTurnKept  err = "the agent cannot take a session up again, so none of its turns is kept"
-	errBadOffer    err = "the offer names no task, session or turn"
-	errOtherTurn   err = "the task has no such session or running turn"
-	errTurnClaimed err = "the turn ended, or another connection has it"
-	errTooLate     err = "the offer came after the connection had gone on without one"
+	errNoTurnKept  refusal = "the agent cannot take a session up again, so none of its turns is kept"
+	errBadOffer    refusal = "the offer names no task, session or turn"
+	errOtherTurn   refusal = "the task has no such session"
+	errTurnClaimed refusal = "the turn ended, or another connection has it"
+	errTooLate     refusal = "the offer came after the connection had gone on without one"
 )
 
 // takenTurn is a running turn this engine took over.
@@ -130,10 +136,17 @@ func (e *engineV1) takeOver() bool {
 		zlog.Info().Str("link", e.linkID).Err(err).Msg("acp v1: did not take a running turn over")
 		e.decideOffer("")
 		e.answerOffer(false)
+		var refused refusal
+		if !errors.As(err, &refused) && !e.isOver() {
+			e.sayUnread(taskIDOf(offer.TaskID))
+		}
 		return false
 	}
+	// Queued before the link is there, or what comes by it would pass them.
+	had := e.redeliver(t.turn, nil)
 	until := time.Now()
 	e.attach()
+	e.redeliver(t.turn, &alreadyQueued{had, until})
 	// A Stop pressed before the link was there reached nobody: it cleared the
 	// mark. One on its way through the server the turn left may still do so.
 	e.heedStop(t)
@@ -141,13 +154,35 @@ func (e *engineV1) takeOver() bool {
 		defer recovery.Log("acp: heeding a stop", e.c.fail)
 		e.heedStop(t)
 	})
-	e.redeliver(t.turn, until)
 	e.decideOffer(offer.Turn)
 	e.answerOffer(true)
 	close(t.ready)
 	e.counted(e.deps.OnTakeOver)
 	zlog.Info().Str("link", e.linkID).Int64("task_id", t.turn.TaskID).Msg("acp v1: took a running turn over")
 	return true
+}
+
+// sayUnread tells the task that its turn was given up because it could not be
+// read, once anything can be written again.
+func (e *engineV1) sayUnread(taskID int64) {
+	recovery.Go("acp: telling of a turn not taken over", func() {
+		_ = e.untilRead(e.ctx, func() error {
+			_, err := e.ws.PostAgentReply(e.ctx, e.linkID, taskID, noteTurnUnread)
+			return err
+		})
+	})
+}
+
+// isOver reports whether the connection is gone for good, or going.
+func (e *engineV1) isOver() bool {
+	select {
+	case <-e.c.Done():
+		return true
+	case <-e.ctx.Done():
+		return true
+	default:
+		return false
+	}
 }
 
 // taskIDOf reads a task id off the wire, 0 for anything else.
@@ -176,24 +211,45 @@ func (e *engineV1) claim(offer control) (*takenTurn, error) {
 	if taskID == 0 || offer.SessionID == "" {
 		return nil, errBadOffer
 	}
-	kept, ok := e.keptSession(e.ctx, taskID)
-	if !ok || kept.SessionID != offer.SessionID {
-		return nil, errOtherTurn
-	}
-	cut, err := e.ws.CutAgentTurns(e.ctx, e.linkID, e.agent.Name)
+	kept, ok, err := e.keptSession(e.ctx, taskID)
 	if err != nil {
 		return nil, err
 	}
-	var turn *agentlink.CutTurn
-	for i := range cut {
-		if cut[i].TaskID == taskID && cut[i].Token() == offer.Turn {
-			turn = &cut[i]
-		}
-	}
-	if turn == nil {
+	if !ok || kept.SessionID != offer.SessionID {
 		return nil, errOtherTurn
 	}
-	taken, ok := e.ws.TakeOverTurn(e.ctx, e.linkID, *turn)
+	var taken agentlink.TakenTurn
+	// The bridge holds the turn until it is answered, so a database that is away
+	// costs time only. One that lost its socket meanwhile may offer it to
+	// another server: the turn is then to be taken as it was first read, not as
+	// that one has it.
+	tries, known, carryOns, maybe := 0, false, 0, 0
+	err = e.untilRead(e.ctx, func() error {
+		if tries++; tries > 1 && !e.c.reaches() {
+			return errNotReached
+		}
+		cut, err := e.ws.CutAgentTurns(e.ctx, e.linkID, e.agent.Name)
+		if err != nil {
+			return err
+		}
+		i := slices.IndexFunc(cut, func(t agentlink.CutTurn) bool { return t.TaskID == taskID && t.Token() == offer.Turn })
+		if i >= 0 && !known {
+			known, carryOns = true, cut[i].CarryOns
+		}
+		// maybe counts the tries of this connection that may have been written.
+		if i < 0 || cut[i].CarryOns < carryOns || cut[i].CarryOns > carryOns+maybe {
+			ok = false
+			return nil
+		}
+		taken, ok, err = e.ws.TakeOverTurn(e.ctx, e.linkID, cut[i])
+		if errors.Is(err, agentlink.ErrMaybeTaken) {
+			maybe++
+		}
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
 	if !ok {
 		return nil, errTurnClaimed
 	}
@@ -231,33 +287,69 @@ func (e *engineV1) claim(offer control) (*takenTurn, error) {
 // heedStop stops a turn taken over whose mark is gone while it still runs: the
 // person pressed Stop where this link could not hear it.
 func (e *engineV1) heedStop(t *takenTurn) {
-	e.mu.Lock()
-	runs := t.s.busy && t.s.taken && e.cause == nil
-	e.mu.Unlock()
-	if !runs {
-		return
+	runs := func() bool {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		return t.s.busy && t.s.taken && e.cause == nil
 	}
-	if e.ws.HolderOfTurn(e.ctx, t.turn) == agentlink.TurnOver {
+	// Looked at again after: it can take long to read, and the session may be
+	// at its next turn by then.
+	if runs() && e.holderOf(e.ctx, t.turn) == agentlink.TurnOver && runs() {
 		// This turn alone: what waits behind it may be newer than the Stop.
 		e.q.cancelTurn(t.turn.TaskID, t.seq)
 		e.cancelTurn(t.s)
 	}
 }
 
-// redeliver queues what the person wrote since the agent was prompted: it
-// waited behind the turn on a connection that is gone, or reached none.
-func (e *engineV1) redeliver(t agentlink.CutTurn, until time.Time) {
+// holderOf is who runs the turn, asked until the database says.
+func (e *engineV1) holderOf(ctx context.Context, t agentlink.CutTurn) (h agentlink.TurnHolder) {
+	_ = e.untilRead(ctx, func() error {
+		if h = e.ws.HolderOfTurn(ctx, t); h == agentlink.TurnUnread {
+			return errHolderUnread
+		}
+		return nil
+	})
+	return h
+}
+
+const (
+	errHolderUnread err = "who runs the turn could not be read"
+	errNotReached   err = "the bridge is not reached"
+)
+
+// alreadyQueued is what redeliver has queued, and until when to look for more.
+type alreadyQueued struct {
+	ids   []int64
+	until time.Time
+}
+
+// redeliver queues what the person wrote since the agent was prompted, but for
+// what had says is queued: it waited behind the turn on a connection that is
+// gone, or reached none. It returns the messages queued.
+func (e *engineV1) redeliver(t agentlink.CutTurn, had *alreadyQueued) (ids []int64) {
+	if had == nil {
+		had = &alreadyQueued{until: time.Now()}
+	}
 	after := t.StartedAt
 	if t.CarriedOnAt.After(after) {
 		after = t.CarriedOnAt // the prompt that carried it on had what came before
 	}
-	written, err := e.ws.WrittenSince(e.ctx, t.TaskID, after, until)
+	var written []agentlink.Message
+	err := e.untilRead(e.ctx, func() (err error) {
+		written, err = e.ws.WrittenSince(e.ctx, t.TaskID, after, had.until)
+		return err
+	})
 	if err != nil {
 		zlog.Warn().Err(err).Int64("task_id", t.TaskID).Msg("acp v1: could not read what was written while a turn changed hands")
 	}
 	for _, m := range written {
+		if slices.Contains(had.ids, m.ID) {
+			continue
+		}
 		e.q.deliverWritten(t.TaskID, "[Reply to task "+b62(t.TaskID)+"] "+m.Text, strings.TrimLeft(m.Text, " \t\r\n"), m)
+		ids = append(ids, m.ID)
 	}
+	return ids
 }
 
 // isCommand reports whether text, typed in a task, opens with a slash command
@@ -422,7 +514,7 @@ func (e *engineV1) leavingTurn(cause error) *session {
 		if !e.q.cancelledSince(turn.TaskID, 0) {
 			return s
 		}
-	case agentlink.TurnMine:
+	case agentlink.TurnMine, agentlink.TurnUnread:
 		if moved && e.movable(turn) {
 			return s
 		}

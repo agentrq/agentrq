@@ -52,11 +52,11 @@ func TestAgentSessionStoreSaveAndGet(t *testing.T) {
 	}
 
 	repo.EXPECT().GetTaskAgentSession(ctx, int64(101), memParent, memUser).Return(saved, nil).Times(2)
-	got, ok := s.Get(ctx, 101, "claude-acp")
+	got, ok, _ := s.Get(ctx, 101, "claude-acp")
 	if want := (agentlink.Session{Agent: "claude-acp", SessionID: "s-1", Model: "opus", Effort: "high"}); !ok || got != want {
 		t.Fatalf("Get = %+v, %v; want %+v", got, ok, want)
 	}
-	if _, ok := s.Get(ctx, 101, "gemini"); ok {
+	if _, ok, err := s.Get(ctx, 101, "gemini"); ok || err != nil {
 		t.Fatal("another agent was handed the session")
 	}
 }
@@ -70,21 +70,21 @@ func TestAgentSessionStoreGetWithoutNames(t *testing.T) {
 		model.TaskAgentSession{ID: 101, AgentID: names.AgentID("claude-acp"), SessionID: "s-1", ModelID: 7, EffortID: 8}, nil)
 	repo.EXPECT().ListAgentModels(ctx, []int64{7}).Return(nil, errors.New("database unavailable"))
 	repo.EXPECT().ListAgentEfforts(ctx, []int64{8}).Return(nil, errors.New("database unavailable"))
-	got, ok := s.Get(ctx, 101, "claude-acp")
+	got, ok, _ := s.Get(ctx, 101, "claude-acp")
 	if want := (agentlink.Session{Agent: "claude-acp", SessionID: "s-1"}); !ok || got != want {
 		t.Fatalf("Get = %+v, %v; want %+v", got, ok, want)
 	}
 }
 
-// No session, or one that cannot be read, is none.
+// No session is none; one that cannot be read is an error, never "none".
 func TestAgentSessionStoreGetMisses(t *testing.T) {
 	s, repo, _ := newAgentSessionStore(t)
 	ctx := context.Background()
 	repo.EXPECT().GetTaskAgentSession(ctx, int64(101), memParent, memUser).Return(model.TaskAgentSession{}, base.ErrNotFound)
 	repo.EXPECT().GetTaskAgentSession(ctx, int64(102), memParent, memUser).Return(model.TaskAgentSession{}, errors.New("database unavailable"))
-	for _, id := range []int64{101, 102} {
-		if _, ok := s.Get(ctx, id, "claude-acp"); ok {
-			t.Errorf("task %d: found a session, want none", id)
+	for id, unread := range map[int64]bool{101: false, 102: true} {
+		if _, ok, err := s.Get(ctx, id, "claude-acp"); ok || (err != nil) != unread {
+			t.Errorf("task %d: found %v, %v; want none, and an error only for the one not read", id, ok, err)
 		}
 	}
 }

@@ -455,6 +455,23 @@ func TestHandOver(t *testing.T) {
 			t.Fatalf("attachments %v", l.attachments)
 		}
 	})
+	t.Run("a new message does not pass older ones while the cut turns cannot be read", func(t *testing.T) {
+		r := newWaitingRig(t)
+		l := link(t, r)
+		r.ps.HandleAgentIdentity(context.Background(), l.id, agentlink.IdentityReport{Name: "claude-acp"})
+		store := &fakeSessions{fail: errNoDatabase}
+		r.ps.SetAgentSessions(store)
+		r.rows.add(waitedTask, 1, 2)
+		r.push(2)
+		if len(l.tasks) != 0 {
+			t.Fatalf("pushed %q ahead of message 1", l.tasks)
+		}
+		store.fail = nil
+		hand(r)
+		if len(l.tasks) != 1 || strings.Index(l.tasks[0], "text-1.") > strings.Index(l.tasks[0], "text-2.") {
+			t.Fatalf("handed over %q", l.tasks)
+		}
+	})
 	t.Run("nothing of a task that is over or the person's own", func(t *testing.T) {
 		for _, task := range []entity.Task{{Status: "completed", Assignee: "agent"}, {Status: "rejected", Assignee: "agent"}, {Status: "ongoing", Assignee: "human"}} {
 			r := newWaitingRig(t)

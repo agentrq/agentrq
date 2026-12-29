@@ -871,6 +871,9 @@ func (e *engineV1) carryOnOf(ours func(agentlink.CutTurn) bool, again func()) {
 		return
 	}
 	next := e.lim.carryOnLook
+	if err != nil {
+		next = min(next, e.lim.carryOnUnread)
+	}
 	for _, t := range cut {
 		if e.q.owns(t.TaskID) {
 			continue // a message's turn is running or queued: it goes on in that
@@ -1111,8 +1114,11 @@ func (e *engineV1) letPersonGoFirst(d delivery) {
 // have moved on since it was queued. Its mark is gone after a Stop handled by
 // another server, or a message's turn that came first.
 func (e *engineV1) stillAsks(d delivery) bool {
-	return !e.q.cancelledSince(d.taskID, d.seq) && len(e.q.behind(d.taskID)) == 0 &&
-		e.ws.LeftUnfinished(e.ctx, d.taskID) && e.ws.HolderOfTurn(e.ctx, *d.asks) == agentlink.TurnMine
+	if e.q.cancelledSince(d.taskID, d.seq) || len(e.q.behind(d.taskID)) > 0 || !e.ws.LeftUnfinished(e.ctx, d.taskID) {
+		return false
+	}
+	h := e.ws.HolderOfTurn(e.ctx, *d.asks)
+	return h == agentlink.TurnMine || h == agentlink.TurnUnread
 }
 
 // waitAfterDeny posts the note of a turn the agent ended over a no, and

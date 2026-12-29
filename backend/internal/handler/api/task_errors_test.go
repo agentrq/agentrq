@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/mustafaturan/monoflake"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
@@ -665,6 +666,19 @@ func TestStopTask_ReportsWhatTheStopDid(t *testing.T) {
 	}
 	if body != `{"approvalsDenied":0,"stopped":true}` {
 		t.Errorf("body = %s", body)
+	}
+}
+
+// A database that is away is no "nothing to stop", and no "too late": the
+// person is told to try again.
+func TestStopAndAnswerWhileTheTurnCannotBeRead(t *testing.T) {
+	away := &pgconn.PgError{Code: "57P01"}
+	app := errPathTaskApp(&handler{crud: &errPathCrud{access: true}, mcpManager: &fakeMCPManager{server: &fakeWorkspaceServer{
+		stopOutcome: mcpctrl.StopOutcome{Err: away}, elicitErr: errors.New("not found (expired)"), elicitNotHeld: away}}})
+	for path, body := range map[string]string{"/stop": "", "/elicitation": `{"requestId":"r1","action":"accept"}`} {
+		if resp, b := errPathDo(t, app, http.MethodPost, "/workspaces/"+errPathWorkspace+"/tasks/"+errPathTask+path, body); resp.StatusCode != http.StatusServiceUnavailable {
+			t.Errorf("%s: status = %d, want 503 (body %s)", path, resp.StatusCode, b)
+		}
 	}
 }
 

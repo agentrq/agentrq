@@ -81,29 +81,29 @@ func cardOf(m entity.Message) cardMetadata {
 }
 
 // TakeOverTurn moves the running turn t to the link linkID, false when it is
-// not the link's to take: it ended, or was carried on or taken by another.
-func (ps *WorkspaceServer) TakeOverTurn(ctx context.Context, linkID string, t agentlink.CutTurn) (agentlink.TakenTurn, bool) {
+// not the link's to take: it ended, or was carried on or taken by another. With
+// agentlink.ErrMaybeTaken it may be the link's all the same, its take-over
+// written and the answer lost: it is then counted once more than t.
+func (ps *WorkspaceServer) TakeOverTurn(ctx context.Context, linkID string, t agentlink.CutTurn) (agentlink.TakenTurn, bool, error) {
 	if ps.agentSessions == nil {
-		return agentlink.TakenTurn{}, false
+		return agentlink.TakenTurn{}, false, nil
 	}
 	// All that can fail is read before the turn is claimed: claimed and not
 	// rebuilt, it would be nobody's.
 	task, err := ps.getTask(ctx, t.TaskID)
 	if err != nil {
-		zlog.Warn().Err(err).Int64("task_id", t.TaskID).Msg("could not read a task whose running turn was offered")
-		return agentlink.TakenTurn{}, false
+		return agentlink.TakenTurn{}, false, fmt.Errorf("could not read a task whose running turn was offered: %w", err)
 	}
 	calls, err := ps.agentSessions.TurnCalls(ctx, t)
 	if err != nil {
-		zlog.Warn().Err(err).Int64("task_id", t.TaskID).Msg("could not read the tool calls of a running turn")
-		return agentlink.TakenTurn{}, false
+		return agentlink.TakenTurn{}, false, fmt.Errorf("could not read the tool calls of a running turn: %w", err)
 	}
 	ok, err := ps.agentSessions.TakeOver(ctx, t)
 	if err != nil {
-		zlog.Warn().Err(err).Int64("task_id", t.TaskID).Msg("could not take a running turn over")
+		return agentlink.TakenTurn{}, false, fmt.Errorf("%w: %w", agentlink.ErrMaybeTaken, err)
 	}
-	if err != nil || !ok {
-		return agentlink.TakenTurn{}, false
+	if !ok {
+		return agentlink.TakenTurn{}, false, nil
 	}
 	taken := agentlink.TakenTurn{Turn: t, Calls: calls, Asked: map[string]bool{}}
 	taken.Turn.CarryOns++
@@ -125,7 +125,7 @@ func (ps *WorkspaceServer) TakeOverTurn(ctx context.Context, linkID string, t ag
 	if footer != nil {
 		ps.adoptFooter(ctx, linkID, t, *footer)
 	}
-	return taken, true
+	return taken, true, nil
 }
 
 // oldestFirst sorts a task's messages in place, and returns them.
@@ -143,31 +143,57 @@ func oldestFirst(t entity.Task) []entity.Message {
 // An answer the agent was sent is given again when the call did not act on it
 // (p.Answered): it was lost with the connection, or the agent would not wait.
 func (ps *WorkspaceServer) TakenRequest(ctx context.Context, linkID string, t agentlink.CutTurn, key string, p agentlink.PermissionRequest, wait func(id string)) (id, behavior string) {
+	ps.untilCardRead(ctx, t, func() (err error) {
+		id, behavior, err = ps.takenRequest(ctx, linkID, t, key, p, wait)
+		return err
+	})
+	return id, behavior
+}
+
+// How long after a card could not be read it is read again at first, and how
+// long that goes on: past it the agent's request is asked anew.
+var (
+	cardReadWait = 250 * time.Millisecond
+	cardReadMost = 10 * time.Minute
+)
+
+func (ps *WorkspaceServer) untilCardRead(ctx context.Context, t agentlink.CutTurn, read func() error) {
+	if err := agentlink.UntilRead(ctx, cardReadWait, cardReadMost, read); err != nil {
+		zlog.Warn().Err(err).Int64("task_id", t.TaskID).Msg("could not read the cards of a turn taken over")
+	}
+}
+
+func (ps *WorkspaceServer) takenRequest(ctx context.Context, linkID string, t agentlink.CutTurn, key string, p agentlink.PermissionRequest, wait func(id string)) (id, behavior string, err error) {
 	for {
 		// Its card may be on its way still.
 		ps.awaitPosting(func(c *permissionCall) bool { return c.taskID == t.TaskID })
-		m, _, ok := ps.lastCard(ctx, t, messageTypePermission, func(c cardMetadata) bool {
+		m, _, ok, err := ps.lastCard(ctx, t, messageTypePermission, func(c cardMetadata) bool {
 			asked, asks := requestMark(c.RequestID), requestMark(p.RequestID)
 			return requestKey(c.RequestID) == key && c.asksFor(p) && (asked == asks || asked == "" || asks == "")
 		})
-		if !ok {
-			return "", ""
+		if err != nil || !ok {
+			return "", "", err
 		}
-		call, c := ps.cardCall(ctx, t.TaskID, m.ID)
+		call, c, err := ps.cardCall(ctx, t.TaskID, m.ID)
 		if call == nil {
-			return "", ""
+			return "", "", err
 		}
 		if call.end == callOpen {
 			defer call.unlock()
 			// Its card may say by now what this server has yet to hear of: its
 			// task closed, or it was answered at another server.
-			if now := ps.cardNow(ctx, t.TaskID, m.ID); now.closedByTask() || now.Status != "" && now.Status != "pending" {
+			now, err := ps.cardNow(ctx, t.TaskID, m.ID)
+			if err != nil {
+				return "", "", err
+			}
+			if now.closedByTask() || now.Status != "" && now.Status != "pending" {
 				c = now
 			}
 			if !c.closedByTask() && call.unsavedAnswer(c.AnsweredAt) {
 				c.Status, c.Held = "pending", false // an answer from here that nobody has
 			}
-			return ps.takeCall(ctx, linkID, call, c, p, wait)
+			id, behavior = ps.takeCall(ctx, linkID, call, c, p, wait)
+			return id, behavior, nil
 		}
 		call.unlock() // answered or closed meanwhile, as its card says by now
 	}
@@ -242,14 +268,14 @@ func (ps *WorkspaceServer) keptFor(ctx context.Context, v *unheardVerdict) (beha
 	return behavior, confirms
 }
 
-// cardNow is what a card says as it is stored, nothing when it cannot be read.
-func (ps *WorkspaceServer) cardNow(ctx context.Context, taskID, cardID int64) cardMetadata {
+// cardNow is what a card says as it is stored, nothing for one that is gone.
+func (ps *WorkspaceServer) cardNow(ctx context.Context, taskID, cardID int64) (cardMetadata, error) {
 	t, err := ps.getTask(ctx, taskID)
 	i := slices.IndexFunc(t.Messages, func(m entity.Message) bool { return m.ID == cardID })
 	if err != nil || i < 0 {
-		return cardMetadata{}
+		return cardMetadata{}, err
 	}
-	return cardOf(t.Messages[i])
+	return cardOf(t.Messages[i]), nil
 }
 
 func (ps *WorkspaceServer) moveCall(c *permissionCall, session string) {
@@ -261,33 +287,33 @@ func (ps *WorkspaceServer) moveCall(c *permissionCall, session string) {
 
 // cardCall is the call of a card, locked for the caller, and what the card says.
 // It may have ended while it was waited for. One this server does not know is
-// filed from the card, with no connection waiting; nil when the card cannot be
-// read. The caller ends a call whose card is not pending before it unlocks it.
-func (ps *WorkspaceServer) cardCall(ctx context.Context, taskID, cardID int64) (*permissionCall, cardMetadata) {
+// filed from the card, with no connection waiting; nil when the card is gone or
+// cannot be read. The caller ends a call whose card is not pending before it unlocks it.
+func (ps *WorkspaceServer) cardCall(ctx context.Context, taskID, cardID int64) (*permissionCall, cardMetadata, error) {
 	ps.awaitPosting(func(c *permissionCall) bool { return c.taskID == taskID })
-	call, c, filed := ps.fileCardCall(ctx, taskID, cardID)
+	call, c, filed, err := ps.fileCardCall(ctx, taskID, cardID)
 	if call != nil && !filed {
 		call.lock(nil)
 	}
-	return call, c
+	return call, c, err
 }
 
 // fileCardCall is cardCall before it waits: filed says that the call is new, and
 // locked already.
-func (ps *WorkspaceServer) fileCardCall(ctx context.Context, taskID, cardID int64) (call *permissionCall, c cardMetadata, filed bool) {
+func (ps *WorkspaceServer) fileCardCall(ctx context.Context, taskID, cardID int64) (call *permissionCall, c cardMetadata, filed bool, err error) {
 	ps.takingMu.Lock()
 	defer ps.takingMu.Unlock()
 	// Looked for before the card is read: a call that ended has said so on it.
 	if known := ps.callsWhere(func(c *permissionCall) bool { return c.cardID == cardID }); len(known) > 0 {
-		return known[0], cardMetadata{Status: "pending"}, false
+		return known[0], cardMetadata{Status: "pending"}, false, nil
 	}
 	t, err := ps.getTask(ctx, taskID)
 	if err != nil {
-		return nil, cardMetadata{}, false
+		return nil, cardMetadata{}, false, err
 	}
 	i := slices.IndexFunc(t.Messages, func(m entity.Message) bool { return m.ID == cardID })
 	if i < 0 {
-		return nil, cardMetadata{}, false
+		return nil, cardMetadata{}, false, nil
 	}
 	c = cardOf(t.Messages[i])
 	call = &permissionCall{busy: make(chan struct{}, 1), taskID: taskID, cardID: cardID, p: agentlink.PermissionRequest{
@@ -297,21 +323,21 @@ func (ps *WorkspaceServer) fileCardCall(ctx context.Context, taskID, cardID int6
 	ps.callsMu.Lock()
 	defer ps.callsMu.Unlock()
 	ps.calls = append(ps.calls, call)
-	return call, c, true
+	return call, c, true, nil
 }
 
 // pendingCall is cardCall, unlocked, for a card that still waits, else nil.
-func (ps *WorkspaceServer) pendingCall(ctx context.Context, taskID, cardID int64) *permissionCall {
-	call, c := ps.cardCall(ctx, taskID, cardID)
+func (ps *WorkspaceServer) pendingCall(ctx context.Context, taskID, cardID int64) (*permissionCall, error) {
+	call, c, err := ps.cardCall(ctx, taskID, cardID)
 	if call == nil {
-		return nil
+		return nil, err
 	}
 	defer call.unlock()
 	if c.Status != "pending" {
 		ps.endCall(call, callClosed)
-		return nil
+		return nil, nil
 	}
-	return call
+	return call, nil
 }
 
 // requestKey is a native request's id without its link's part, "acp1:<id>:",
@@ -337,15 +363,23 @@ func requestMark(requestID string) string {
 
 // TakenQuestion finds the card of a question asked in the turn t, taken over
 // since, that the agent still waits on; nil for none.
-func (ps *WorkspaceServer) TakenQuestion(ctx context.Context, t agentlink.CutTurn, q agentlink.Question) *agentlink.TakenQuestion {
+func (ps *WorkspaceServer) TakenQuestion(ctx context.Context, t agentlink.CutTurn, q agentlink.Question) (taken *agentlink.TakenQuestion) {
+	ps.untilCardRead(ctx, t, func() (err error) {
+		taken, err = ps.takenQuestion(ctx, t, q)
+		return err
+	})
+	return taken
+}
+
+func (ps *WorkspaceServer) takenQuestion(ctx context.Context, t agentlink.CutTurn, q agentlink.Question) (*agentlink.TakenQuestion, error) {
 	ps.takingMu.Lock()
 	defer ps.takingMu.Unlock()
-	m, c, ok := ps.lastCard(ctx, t, messageTypeElicitation, func(c cardMetadata) bool {
+	m, c, ok, err := ps.lastCard(ctx, t, messageTypeElicitation, func(c cardMetadata) bool {
 		// Never one another question waits on: two may ask the same.
 		return c.Mode == q.Mode && c.Message == q.Message && c.URL == q.URL && sameSchema(c.Schema, q.RequestedSchema) && !ps.awaitsAnswer(c.RequestID)
 	})
-	if !ok {
-		return nil
+	if err != nil || !ok {
+		return nil, err
 	}
 	taken := &agentlink.TakenQuestion{MessageID: m.ID, ID: c.RequestID, ExpiresAt: c.ExpiresAt}
 	switch {
@@ -354,10 +388,10 @@ func (ps *WorkspaceServer) TakenQuestion(ctx context.Context, t agentlink.CutTur
 			_ = ps.patchMessage(ctx, t.TaskID, m.ID, map[string]any{"status": "cancel", messageMetadataHeld: nil})
 		}
 		taken.Answer = &agentlink.Answer{Action: "cancel"}
-		return taken
+		return taken, nil
 	case c.Status == "pending" && time.Now().Before(c.ExpiresAt):
 		ps.awaitAnswer(c.RequestID) // an answer from here on waits for AskHuman
-		return taken
+		return taken, nil
 	case c.Held:
 		taken.Answer = &agentlink.Answer{Action: c.Status, Content: c.Content}
 		action, confirms := ps.keptFor(ctx, &unheardVerdict{sessID: q.LinkID, requestID: c.RequestID, taskID: t.TaskID, cardID: m.ID, given: c.Status, at: c.AnsweredAt, card: c.Status, held: true})
@@ -367,9 +401,9 @@ func (ps *WorkspaceServer) TakenQuestion(ctx context.Context, t agentlink.CutTur
 		if confirms {
 			taken.Answer.ID = c.RequestID
 		}
-		return taken
+		return taken, nil
 	}
-	return nil
+	return nil, nil
 }
 
 // sameSchema reports whether two forms ask for the same, one of them read back
@@ -394,21 +428,20 @@ func (ps *WorkspaceServer) awaitAnswer(requestID string) chan elicitationRespons
 }
 
 // lastCard is the newest card of a type asked in the turn t that match picks.
-func (ps *WorkspaceServer) lastCard(ctx context.Context, t agentlink.CutTurn, messageType string, match func(cardMetadata) bool) (entity.Message, cardMetadata, bool) {
+func (ps *WorkspaceServer) lastCard(ctx context.Context, t agentlink.CutTurn, messageType string, match func(cardMetadata) bool) (entity.Message, cardMetadata, bool, error) {
 	task, err := ps.getTask(ctx, t.TaskID)
 	if err != nil {
-		zlog.Warn().Err(err).Int64("task_id", t.TaskID).Msg("could not read the cards of a turn taken over")
-		return entity.Message{}, cardMetadata{}, false
+		return entity.Message{}, cardMetadata{}, false, err
 	}
 	for _, m := range slices.Backward(oldestFirst(task)) {
 		if m.CreatedAt.Before(t.Since()) {
 			break
 		}
 		if c := cardOf(m); c.Type == messageType && match(c) {
-			return m, c, true
+			return m, c, true, nil
 		}
 	}
-	return entity.Message{}, cardMetadata{}, false
+	return entity.Message{}, cardMetadata{}, false, nil
 }
 
 // messageMetadataHeld marks an answer given while its turn was on its way to
@@ -499,7 +532,7 @@ func (ps *WorkspaceServer) HolderOfTurn(ctx context.Context, t agentlink.CutTurn
 	switch {
 	case err != nil:
 		zlog.Warn().Err(err).Int64("task_id", t.TaskID).Msg("could not read who runs a task's turn")
-		return agentlink.TurnMine
+		return agentlink.TurnUnread
 	case !marked, !now.StartedAt.Equal(t.StartedAt): // over, or replaced by a later turn
 		return agentlink.TurnOver
 	case !t.Held(now):
@@ -592,38 +625,38 @@ func (ps *WorkspaceServer) CloseLeftTurns(ctx context.Context) {
 // turnMoves reports whether a task's turn is marked as running and no link
 // here runs it, or one is still being told it: what it waits on is on its way,
 // or may be.
-func (ps *WorkspaceServer) turnMoves(ctx context.Context, taskID int64) bool {
-	moves, err := ps.readTurnMoves(ctx, taskID)
-	return err == nil && moves
+func (ps *WorkspaceServer) turnMoves(ctx context.Context, taskID int64) (bool, error) {
+	_, moves, err := ps.movingTurn(ctx, taskID)
+	return moves, err
 }
 
-// readTurnMoves is turnMoves, and whether that could be read.
-func (ps *WorkspaceServer) readTurnMoves(ctx context.Context, taskID int64) (bool, error) {
+// movingTurn is turnMoves, and the turn.
+func (ps *WorkspaceServer) movingTurn(ctx context.Context, taskID int64) (agentlink.CutTurn, bool, error) {
 	if ps.agentSessions == nil || taskID == 0 {
-		return false, nil
+		return agentlink.CutTurn{}, false, nil
 	}
 	if l, held := ps.linkHolding(taskID); held {
 		r, ok := l.(interface{ Replays(taskID int64) bool })
 		if !ok || !r.Replays(taskID) {
-			return false, nil
+			return agentlink.CutTurn{}, false, nil
 		}
 	}
-	_, marked, err := ps.agentSessions.Turn(ctx, taskID)
-	return marked, err
+	t, marked, err := ps.agentSessions.Turn(ctx, taskID)
+	return t, marked && err == nil, err
 }
 
 // pendingQuestion is a task's question still waiting for an answer.
-func (ps *WorkspaceServer) pendingQuestion(ctx context.Context, taskID int64, requestID string) (int64, cardMetadata, bool) {
+func (ps *WorkspaceServer) pendingQuestion(ctx context.Context, taskID int64, requestID string) (int64, cardMetadata, bool, error) {
 	t, err := ps.getTask(ctx, taskID)
 	if err != nil {
-		return 0, cardMetadata{}, false
+		return 0, cardMetadata{}, false, err
 	}
 	for _, m := range t.Messages {
 		if c := cardOf(m); c.Type == messageTypeElicitation && c.RequestID == requestID && c.Status == "pending" {
-			return m.ID, c, true
+			return m.ID, c, true, nil
 		}
 	}
-	return 0, cardMetadata{}, false
+	return 0, cardMetadata{}, false, nil
 }
 
 // movingCall is the call of a card this server never saw, which waits in a task
@@ -633,7 +666,14 @@ func (ps *WorkspaceServer) pendingQuestion(ctx context.Context, taskID int64, re
 // Only in cluster mode: without it, a turn no link here runs may well be
 // running on another server, which would never read the answer off the card.
 func (ps *WorkspaceServer) movingCall(ctx context.Context, v entity.PermissionVerdict, match func(entity.Message, cardMetadata) bool) (*permissionCall, error) {
-	if !ps.routed || !ps.turnMoves(ctx, v.TaskID) {
+	if !ps.routed {
+		return nil, errExpired(v)
+	}
+	moves, err := ps.turnMoves(ctx, v.TaskID)
+	if err != nil {
+		return nil, fmt.Errorf("could not read the turn of a verdict: %w", err)
+	}
+	if !moves {
 		return nil, errExpired(v)
 	}
 	t, err := ps.getTask(ctx, v.TaskID)
@@ -642,7 +682,11 @@ func (ps *WorkspaceServer) movingCall(ctx context.Context, v entity.PermissionVe
 	}
 	for _, m := range slices.Backward(oldestFirst(t)) {
 		if c := cardOf(m); c.Type == messageTypePermission && nativeRequest(c.RequestID) && match(m, c) {
-			if call := ps.pendingCall(ctx, v.TaskID, m.ID); call != nil {
+			call, err := ps.pendingCall(ctx, v.TaskID, m.ID)
+			if err != nil {
+				return nil, fmt.Errorf("could not read the card of a verdict: %w", err)
+			}
+			if call != nil {
 				return call, nil
 			}
 		}
@@ -654,10 +698,16 @@ func (ps *WorkspaceServer) movingCall(ctx context.Context, v entity.PermissionVe
 // its card, for whoever takes over the turn that asked it. False when the
 // turn is not on its way, or the card no longer waits. Outside cluster mode no
 // answer is kept, as the agent may wait on another server, which would not read
-// it: a question that still waits is ErrNotHeld.
+// it: a question that still waits is ErrNotHeld. Any other error is a database
+// that did not say or keep it, and the question waits on.
 func (ps *WorkspaceServer) HoldElicitationAnswer(ctx context.Context, taskID int64, requestID, action string, content map[string]any) (bool, error) {
-	if ps.updateMessageMetadata == nil || ps.routed && !ps.turnMoves(ctx, taskID) {
+	if ps.updateMessageMetadata == nil {
 		return false, nil
+	}
+	if ps.routed {
+		if moves, err := ps.turnMoves(ctx, taskID); err != nil || !moves {
+			return false, err
+		}
 	}
 	ps.takingMu.Lock()
 	defer ps.takingMu.Unlock()
@@ -667,7 +717,10 @@ func (ps *WorkspaceServer) HoldElicitationAnswer(ctx context.Context, taskID int
 	case errors.Is(err, ErrAnsweredBefore):
 		return false, err
 	}
-	msgID, c, ok := ps.pendingQuestion(ctx, taskID, requestID)
+	msgID, c, ok, err := ps.pendingQuestion(ctx, taskID, requestID)
+	if err != nil {
+		return false, err
+	}
 	if !ok || time.Now().After(c.ExpiresAt) {
 		return false, nil
 	}
@@ -681,7 +734,11 @@ func (ps *WorkspaceServer) HoldElicitationAnswer(ctx context.Context, taskID int
 	if content != nil {
 		update["content"] = content
 	}
-	return ps.updateMessageMetadata(entity.WithAnswer(ctx, entity.GetPerson(ctx)), taskID, msgID, update) == nil, nil
+	err = ps.updateMessageMetadata(entity.WithAnswer(ctx, entity.GetPerson(ctx)), taskID, msgID, update)
+	if !written(err) {
+		return false, err
+	}
+	return err == nil, nil
 }
 
 // CloseCutTurn closes what a cut turn left for the next one to take over, when
@@ -728,7 +785,7 @@ func (ps *WorkspaceServer) CloseCutTurn(ctx context.Context, t agentlink.CutTurn
 		case c.Status != "pending":
 		case c.Type == messageTypePermission && nativeRequest(c.RequestID): // an MCP agent waits on its own
 			asked = true
-			if call := ps.pendingCall(ctx, t.TaskID, m.ID); call != nil {
+			if call, _ := ps.pendingCall(ctx, t.TaskID, m.ID); call != nil {
 				ps.closeCall(ctx, call)
 			}
 		case c.Type == messageTypeElicitation && !ps.awaitsAnswer(c.RequestID):

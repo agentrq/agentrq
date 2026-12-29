@@ -320,13 +320,15 @@ func (ps *WorkspaceServer) handOverWith(ctx context.Context, taskID int64) bool 
 
 // handOver gives the agent a task's waiting messages. with is a message just
 // stored that goes only behind others, 0 for none: it reports whether that one
-// went too. One that does not wait, as an approval, is still to be pushed.
+// went too, or is to wait with them. One that does not wait, as an approval, is
+// still to be pushed.
 // Called with handOverMu held.
 func (ps *WorkspaceServer) handOver(ctx context.Context, t entity.Task, with int64) bool {
 	if t.Status == "notstarted" || t.Status == "cron" || t.Status == "paused" {
 		return false // offered whole, once it is its turn
 	}
-	if _, held := ps.linkHolding(t.ID); held || ps.waitsToCarryOn(ctx, t.ID) || ps.awaitsItsAgent(t) {
+	carriesOn, unread := ps.waitsToCarryOn(ctx, t.ID)
+	if _, held := ps.linkHolding(t.ID); held || carriesOn || ps.awaitsItsAgent(t) {
 		return false // they are queued behind its turn, or carried on with it
 	}
 	// Before the read too: one confirmed after it still waits in what was read.
@@ -343,6 +345,9 @@ func (ps *WorkspaceServer) handOver(ctx context.Context, t entity.Task, with int
 	went := slices.ContainsFunc(messages, func(m entity.Message) bool { return m.ID == with })
 	if len(messages) == 0 || went && len(messages) == 1 {
 		return false
+	}
+	if unread != nil {
+		return went // it waits with the others: pushed alone, it would pass them
 	}
 	// Read after its messages: one that reopens a task is stored first.
 	if ps.getTask != nil {

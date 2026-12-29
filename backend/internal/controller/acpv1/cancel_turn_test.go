@@ -181,7 +181,13 @@ func TestCancelTurnLeavesTheNextPromptAlone(t *testing.T) {
 func TestCancelTurnAsATurnIsTakenOver(t *testing.T) {
 	rec := running()
 	stopped := false
-	rec.onWritten = func() { stopped = rec.link(t).CancelTurn(context.Background(), 42) }
+	rec.onWritten = func() {
+		attached := false
+		rec.read(func() { attached = len(rec.links) > 0 })
+		if attached {
+			stopped = rec.link(t).CancelTurn(context.Background(), 42)
+		}
+	}
 	a, _ := takenOver(t, rec)
 	if !stopped {
 		t.Fatal("no turn to stop")

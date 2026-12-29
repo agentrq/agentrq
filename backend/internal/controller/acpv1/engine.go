@@ -78,9 +78,9 @@ type update struct {
 // taken when it is created, so that a test shrinking one never races an
 // older connection.
 type engineLimits struct {
-	initialize, idleSession, call, permission, cancelSettle, draft, activity, carryOnLook, turnOffer, closedLook, askAfter time.Duration
-	sessions, reply, thought, tool, early                                                                                  int
-	carryOns                                                                                                               []time.Duration
+	initialize, idleSession, call, permission, cancelSettle, draft, activity, carryOnLook, turnOffer, closedLook, readWait, readMost, carryOnUnread, askAfter time.Duration
+	sessions, reply, thought, tool, early                                                                                                                     int
+	carryOns                                                                                                                                                  []time.Duration
 }
 
 func currentLimits() engineLimits {
@@ -88,7 +88,7 @@ func currentLimits() engineLimits {
 		cancelSettle: cancelSettleWait, draft: draftEvery, activity: toolActivityEvery, turnOffer: turnOfferWait,
 		sessions: maxSessions, reply: maxReplyBytes, thought: maxThoughtBytes, tool: maxToolCallsKept, early: maxEarlyUpdates,
 		carryOns: carryOnWaits, carryOnLook: carryOnLook,
-		closedLook: closedLook, askAfter: askAfter}
+		closedLook: closedLook, readWait: readWait, readMost: readMost, carryOnUnread: carryOnUnread, askAfter: askAfter}
 }
 
 // engineV1 is the ACP client for one bridge connection: the agent behind it,
@@ -700,6 +700,20 @@ func errorText(err error) string {
 		return rerr.Message
 	}
 	return err.Error()
+}
+
+// untilRead is agentlink.UntilRead for as long as the connection stands too.
+func (e *engineV1) untilRead(ctx context.Context, read func() error) error {
+	ctx, end := context.WithCancel(ctx)
+	defer end()
+	recovery.Go("acp: ending a read", func() {
+		select {
+		case <-e.c.Done():
+			end()
+		case <-ctx.Done():
+		}
+	})
+	return agentlink.UntilRead(ctx, e.lim.readWait, e.lim.readMost, read)
 }
 
 func (e *engineV1) note(taskID int64, text string) {

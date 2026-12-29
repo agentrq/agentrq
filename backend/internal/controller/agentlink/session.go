@@ -7,6 +7,7 @@ package agentlink
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"strconv"
 	"strings"
 	"time"
@@ -74,10 +75,14 @@ func (t CutTurn) Held(now CutTurn) bool {
 type TurnHolder int
 
 const (
-	TurnMine   TurnHolder = iota // still the caller's, or nobody can say
+	TurnMine   TurnHolder = iota // still the caller's
 	TurnOver                     // not marked any more: over, or a later turn is
 	TurnOthers                   // this turn, taken over or carried on by another
+	TurnUnread                   // the database did not say
 )
+
+// ErrMaybeTaken is a take-over whose write failed: the turn may be the link's.
+var ErrMaybeTaken = errors.New("could not take a running turn over")
 
 // TakenTurn is what a task already shows of a turn taken over while it runs,
 // so that nothing the agent said before is written a second time.

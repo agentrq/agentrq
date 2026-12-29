@@ -1050,7 +1050,10 @@ func (c *controller) MoveTask(ctx context.Context, req entity.MoveTaskRequest) (
 		return nil, err
 	}
 
-	left := c.markedTurn(ctx, req.TaskID, req.WorkspaceID, uid) // read as the old workspace's
+	left, err := c.markedTurn(ctx, req.TaskID, req.WorkspaceID, uid) // read as the old workspace's
+	if err != nil {
+		return nil, err
+	}
 	m.WorkspaceID = req.DestinationWorkspaceID
 	m.UpdatedAt = time.Now()
 

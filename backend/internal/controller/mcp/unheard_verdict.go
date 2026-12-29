@@ -451,7 +451,7 @@ func (ps *WorkspaceServer) leaveUnheard(ctx context.Context, linkID string) {
 	left := ps.unheardWhere(func(v *unheardVerdict) bool { return v.sessID == linkID })
 	ps.forgetVerdicts(func(v *unheardVerdict) bool { return v.sessID == linkID })
 	for _, v := range left {
-		if c := ps.cardNow(ctx, v.taskID, v.cardID); v.row != 0 && permits(v.given) && c.Status != "" && !permits(c.Status) {
+		if c, _ := ps.cardNow(ctx, v.taskID, v.cardID); v.row != 0 && permits(v.given) && c.Status != "" && !permits(c.Status) {
 			ps.markRow(ctx, v.row, rowOf(c.Status))
 		}
 	}

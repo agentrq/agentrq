@@ -24,7 +24,7 @@ import (
 // AgentSessionStore keeps the agent session each task of the workspace last
 // ran on, across reconnects and restarts.
 type AgentSessionStore interface {
-	Get(ctx context.Context, taskID int64, agent string) (agentlink.Session, bool)
+	Get(ctx context.Context, taskID int64, agent string) (agentlink.Session, bool, error)
 	Save(ctx context.Context, taskID int64, s agentlink.Session) error
 	SetTurn(ctx context.Context, taskID int64, at time.Time) (bool, error)
 	CutTurns(ctx context.Context, agent string) ([]agentlink.CutTurn, error)
@@ -52,9 +52,9 @@ func (ps *WorkspaceServer) SetAgentSessions(store AgentSessionStore) {
 
 // AgentSession is the session a task last ran on with agent, false when
 // none is kept, or it was another agent's.
-func (ps *WorkspaceServer) AgentSession(ctx context.Context, taskID int64, agent string) (agentlink.Session, bool) {
+func (ps *WorkspaceServer) AgentSession(ctx context.Context, taskID int64, agent string) (agentlink.Session, bool, error) {
 	if ps.agentSessions == nil {
-		return agentlink.Session{}, false
+		return agentlink.Session{}, false, nil
 	}
 	return ps.agentSessions.Get(ctx, taskID, agent)
 }
@@ -142,22 +142,32 @@ func (ps *WorkspaceServer) CutAgentTurns(ctx context.Context, linkID, agent stri
 }
 
 // waitsToCarryOn is whether an attached agent is to carry the task's cut turn
-// on by itself, having none queued or running for it yet.
-func (ps *WorkspaceServer) waitsToCarryOn(ctx context.Context, taskID int64) bool {
+// on by itself, having none queued or running for it yet. With an error that is
+// not known: a message given meanwhile would end the cut turn.
+func (ps *WorkspaceServer) waitsToCarryOn(ctx context.Context, taskID int64) (bool, error) {
 	if _, held := ps.linkHolding(taskID); held {
-		return false
+		return false, nil
 	}
 	for _, l := range ps.agentLinks() {
 		info := ps.reportedAgent(l.ID())
 		if info == nil || info.Name == "" {
 			continue
 		}
-		cut, _ := ps.CutAgentTurns(ctx, l.ID(), info.Name)
+		cut, err := ps.CutAgentTurns(ctx, l.ID(), info.Name)
+		if err != nil {
+			return false, err
+		}
 		if slices.ContainsFunc(cut, func(t agentlink.CutTurn) bool { return t.TaskID == taskID }) {
-			return true
+			return true, nil
 		}
 	}
-	return false
+	return false, nil
+}
+
+// mayCarryOn is waitsToCarryOn, or that it is not known.
+func (ps *WorkspaceServer) mayCarryOn(ctx context.Context, taskID int64) bool {
+	waits, err := ps.waitsToCarryOn(ctx, taskID)
+	return waits || err != nil
 }
 
 // StartCarryOn counts a carry-on of the cut turn t, false when it is not to
