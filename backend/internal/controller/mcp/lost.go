@@ -194,21 +194,33 @@ func (ps *WorkspaceServer) say(ctx context.Context, session string, taskID int64
 // then a no to the request. It reports whether a session took both: only then
 // is a card left behind closed.
 func (ps *WorkspaceServer) tellAgent(ctx context.Context, t entity.Task, requestID, word string) (told bool) {
+	return len(ps.tellSessions(ctx, t, requestID, word)) > 0
+}
+
+// tellSessions is tellAgent, and returns for each session that took both how to
+// wait until its client has them, which is false once it may not.
+func (ps *WorkspaceServer) tellSessions(ctx context.Context, t entity.Task, requestID, word string) (took []func() bool) {
 	if ps.mcpServer == nil {
-		return false
+		return nil
 	}
 	for sess := range ps.mcpServer.Sessions() {
 		if _, streamless := sess.Streamless(); streamless || !ps.runsAgent(clientInfoFrom(sess.InitializeParams()), t.ChosenAgentID) {
 			continue
 		}
+		stream := sess.PushStream()
 		if word != "" && !ps.say(ctx, sess.ID(), t.ID, word) {
 			continue
 		}
 		if ps.notifySession(ctx, sess.ID(), "notifications/claude/channel/permission", map[string]any{"request_id": requestID, "behavior": "deny"}) {
-			told = true
+			took = append(took, func() bool {
+				// As in confirm: a client that never answers has it, unless its
+				// stream was replaced since.
+				has := sess.Reach(context.Background(), ps.confirmTimeout) == nil || !sess.Answered()
+				return has && sess.PushStream() == stream
+			})
 		}
 	}
-	return told
+	return took
 }
 
 // tellLeft tells of the requests lost with the server that held them: after a
@@ -275,8 +287,15 @@ func (ps *WorkspaceServer) tellAnswerLeft(ctx context.Context, t entity.Task, ca
 		maps.Copy(update, map[string]any{"status": "cancelled", messageMetadataExpired: true})
 	}
 	again := ps.callsWhere(func(o *permissionCall) bool { return o != call && o.p.RequestID == c.RequestID })
-	if len(again) == 0 && !wentOn { // else a no would be for what it asks now
-		if !ps.tellAgent(ctx, t, c.RequestID, word) {
+	var took []func() bool
+	switch {
+	case wentOn || slices.ContainsFunc(again, func(o *permissionCall) bool { return o.taskID == t.ID }):
+		// A no would be for what it asks now.
+	case len(again) > 0: // another agent's, which would take the no for its own
+		ps.tellLeftAgain(30 * sayAgain)
+		return false
+	default:
+		if took = ps.tellSessions(ctx, t, c.RequestID, word); len(took) == 0 {
 			return true
 		}
 		if lost {
@@ -303,17 +322,44 @@ func (ps *WorkspaceServer) tellAnswerLeft(ctx context.Context, t entity.Task, ca
 		}
 		return true
 	}
-	if !write() {
-		ps.tryAgain("mcp: closing the card of a lost answer", write)
-	}
+	// Not waited for: this holds up the stream that opened.
+	recovery.Go("mcp: closing the card of a lost answer", func() {
+		has := len(took) == 0
+		for _, reached := range took {
+			has = reached() || has
+		}
+		if !has { // lost with its stream
+			ps.toldAnswers.Delete(cardID)
+			ps.tellLeftAgain(sayAgain)
+			return
+		}
+		if !write() {
+			ps.tryAgain("mcp: closing the card of a lost answer", write)
+		}
+	})
 	return false
 }
 
+// tellLeftAgain looks for what was left behind once more, after wait.
+func (ps *WorkspaceServer) tellLeftAgain(wait time.Duration) {
+	recovery.Go("mcp: telling of a lost answer again", func() {
+		select {
+		case <-ps.stopping:
+		case <-time.After(wait):
+			ps.toldLeft.Store(false)
+			ps.tellLeft(context.Background())
+		}
+	})
+}
+
 // wentOn reports whether the agent wrote in its task after the answer on the
-// card c was given: it does not wait for that one.
+// card c was given: it does not wait for that one. Another request says
+// nothing, as an agent can have several open at once.
 func wentOn(t entity.Task, cardID int64, c cardMetadata) bool {
 	return !c.AnsweredAt.IsZero() && slices.ContainsFunc(t.Messages, func(m entity.Message) bool {
-		return m.ID != cardID && m.Sender == "agent" && m.CreatedAt.After(c.AnsweredAt)
+		other := cardOf(m).Type
+		return m.ID != cardID && m.Sender == "agent" && m.CreatedAt.After(c.AnsweredAt) &&
+			other != messageTypePermission && other != messageTypeElicitation
 	})
 }
 
