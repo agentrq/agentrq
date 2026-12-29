@@ -7,6 +7,7 @@ package mcp
 import (
 	"context"
 	"errors"
+	"maps"
 	"time"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -239,9 +240,43 @@ func (ps *WorkspaceServer) tellLeft(ctx context.Context) {
 				if _, waits := ps.closeAnsweredCard(ctx, entity.PermissionVerdict{TaskID: t.ID, CardID: m.ID, RequestID: c.RequestID, Behavior: "allow"}); waits {
 					later(nil, t.ID)
 				}
+			} else if c.Type == messageTypePermission && c.Held && !nativeRequest(c.RequestID) && !ps.tellAnswerLeft(ctx, t, m.ID, c) {
+				later(nil, t.ID)
 			}
 		}
 	}
+}
+
+// tellAnswerLeft tells an MCP agent of an answer that its server stored and
+// then ended before the agent was known to have it: a no as it is, an allow as
+// lost, since an agent that did get it is not to act on it twice unasked. False
+// when no agent took it.
+func (ps *WorkspaceServer) tellAnswerLeft(ctx context.Context, t entity.Task, cardID int64, c cardMetadata) bool {
+	kept := ps.unheardWhere(func(v *unheardVerdict) bool { return v.cardID == cardID || v.requestID == c.RequestID })
+	asked := ps.callsWhere(func(o *permissionCall) bool { return o.cardID == cardID || o.p.RequestID == c.RequestID })
+	if len(kept) > 0 || len(asked) > 0 {
+		return true // this server's to give
+	}
+	word, update := "", map[string]any{messageMetadataHeld: nil, messageMetadataAnswered: nil}
+	if permits(c.Status) {
+		word = lostWord
+		maps.Copy(update, map[string]any{"status": "cancelled", messageMetadataExpired: true, messageMetadataAskedAgain: true})
+	}
+	if !ps.tellAgent(ctx, t, c.RequestID, word) {
+		return false
+	}
+	write := func() bool {
+		ctx, cancel := context.WithTimeout(context.Background(), lostWriteWait)
+		defer cancel()
+		return written(ps.patchMessage(ctx, t.ID, cardID, update))
+	}
+	if !write() {
+		ps.tryAgain("mcp: closing the card of a lost answer", write)
+	}
+	if word != "" {
+		ps.closeLeftRow(ctx, t.ID, cardID, "allowed", "cancelled")
+	}
+	return true
 }
 
 // expireLost closes a card whose agent was told, so that it no longer asks the

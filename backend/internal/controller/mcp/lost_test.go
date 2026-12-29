@@ -676,6 +676,84 @@ func TestTheNextServerTellsOfTheCardsLeft(t *testing.T) {
 	}
 }
 
+// A server may die once it stored an answer and before the agent had it: the
+// next one tells the agent, who would wait for good.
+func TestTheNextServerTellsOfAnAnswerItsAgentNeverHad(t *testing.T) {
+	defer func(d time.Duration) { sayAgain = d }(sayAgain)
+	sayAgain = 10 * time.Millisecond
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		status, want string
+		says         []string
+		held, here   bool
+		native, slow bool
+	}{
+		"an allow":            {status: "allow", held: true, says: []string{lostWord, "r1=deny"}, want: "cancelled"},
+		"a no":                {status: "deny", held: true, says: []string{"r1=deny"}, want: "deny"},
+		"slow to write":       {status: "allow", held: true, slow: true, says: []string{lostWord, "r1=deny"}, want: "cancelled"},
+		"one the agent had":   {status: "allow", want: "allow"},
+		"one kept here":       {status: "allow", held: true, here: true, want: "allow"},
+		"a native agent's no": {status: "deny", held: true, native: true, want: "deny"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := lostBench(t)
+			ask := bash("r1", "ls")
+			if tc.native {
+				ask = bash("acp1:line:s1:c1", "ls")
+			}
+			c.msgs = leftCards(t, ask).msgs
+			card := c.msgs[42][0].ID
+			set := map[string]any{"status": tc.status}
+			if tc.held {
+				set[messageMetadataHeld] = true
+			}
+			if err := c.ps.updateMessageMetadata(ctx, 42, card, set); err != nil {
+				t.Fatal(err)
+			}
+			if tc.here {
+				c.ps.unheard = append(c.ps.unheard, &unheardVerdict{requestID: "r1", cardID: card, taskID: 42})
+			}
+			c.ps.listTasks = func(context.Context, ListTasksFilter) ([]entity.Task, error) {
+				return []entity.Task{{ID: 42}}, nil
+			}
+			write, refusals := c.ps.updateMessageMetadata, atomic.Int32{}
+			c.ps.updateMessageMetadata = func(ctx context.Context, task, id int64, md any) error {
+				if tc.slow && refusals.Add(1) == 1 {
+					return errors.New("database away")
+				}
+				return write(ctx, task, id, md)
+			}
+			h := listen(t, c.ps, "new")
+			if tc.status == "allow" { // not taken at first
+				h.muted.Store(true)
+				c.ps.streamOpened(ctx, "new")
+				h.wait(t)
+				h.muted.Store(false)
+			}
+			c.ps.streamOpened(ctx, "new")
+			h.wait(t, tc.says...)
+			c.waitStatuses(t, 42, tc.want)
+			c.ps.toldLeft.Store(false)
+			c.ps.streamOpened(ctx, "new")
+			h.wait(t, tc.says...) // told once
+			if got := c.card(t, 42); got.Held != (tc.held && len(tc.says) == 0) || got.AskedAgain != (tc.want == "cancelled") {
+				t.Errorf("the card says %+v", got)
+			}
+		})
+	}
+}
+
+// A request asked again under the same id is not refused for the one before it.
+func TestAnAnswerLeftUnderAnIdAskedAgain(t *testing.T) {
+	c := lostBench(t)
+	h := listen(t, c.ps, "new")
+	c.ask("new", bash("r1", "ls"))
+	if !c.ps.tellAnswerLeft(context.Background(), entity.Task{ID: 42}, 801, cardMetadata{RequestID: "r1", Status: "allow"}) {
+		t.Error("told of again at the next stream")
+	}
+	h.wait(t)
+}
+
 // A task that cannot be read is passed over, and the others are still told of.
 func TestTheNextServerPassesOverATaskItCannotRead(t *testing.T) {
 	c := lostBench(t)
