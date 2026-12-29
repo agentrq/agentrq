@@ -697,3 +697,71 @@ func TestImportAccount_AFailedDefaultWritesNothing(t *testing.T) {
 		t.Errorf("ImportAccount returned %v and left %d", err, n)
 	}
 }
+
+// Whatever statement of an import fails, the import fails with it and leaves
+// nothing behind.
+func TestImportAccount_AnyFailedStatementWritesNothing(t *testing.T) {
+	for _, d := range accountImportDBs(t) {
+		t.Run(d.name, func(t *testing.T) {
+			seedAccountImport(t, d.db)
+			repo, boom := keptByAddOn(t, d.db), errors.New("boom")
+			fails, n := 0, 0
+			step := func(tx *gorm.DB) {
+				if n++; n == fails {
+					_ = tx.AddError(boom)
+				}
+			}
+			cb := d.db.Callback()
+			if err := errors.Join(cb.Query().Before("gorm:query").Register("sweep", step), cb.Create().Before("gorm:create").Register("sweep", step),
+				cb.Update().Before("gorm:update").Register("sweep", step), cb.Raw().Before("gorm:raw").Register("sweep", step), cb.Row().Before("gorm:row").Register("sweep", step)); err != nil {
+				t.Fatal(err)
+			}
+			at := time.Now().UTC()
+			run := lastImport(importRun(func(model.AccountImportState) (model.AccountImportRows, error) {
+				rows := importRows(at)
+				rows.Workspaces = append(rows.Workspaces, model.Workspace{ID: 1001, UserID: aiUser, ForkOfID: 1000, Name: "fork"}, model.Workspace{ID: 1002, UserID: aiUser, Name: "keeps"})
+				return rows, nil
+			}), model.AccountImport{UserID: aiUser, ExportedAt: at, ImportedAt: at})
+			left := func() (left int64) {
+				fails = 0
+				for _, m := range []any{&model.Workspace{}, &model.Task{}, &model.Message{}, &model.Memory{}, &model.Preset{}, &model.PanoDoc{}} {
+					left += countRows(d.db, m, "id >= ?", 1000)
+				}
+				return left + countRows(d.db, &model.AccountImport{}, "user_id = ?", aiUser)
+			}
+			for i := 1; ; i++ {
+				fails, n = i, 0
+				err := repo.ImportAccount(context.Background(), run)
+				if n < i {
+					if err != nil || i < 15 {
+						t.Fatalf("an import of %d statements: %v", n, err)
+					}
+					break
+				}
+				if !errors.Is(err, boom) {
+					t.Errorf("statement %d failed, and the import returned %v", i, err)
+				}
+				if n := left(); n != 0 {
+					t.Fatalf("statement %d failed, and %d rows are left", i, n)
+				}
+			}
+			if left() == 0 {
+				t.Error("the import that failed nowhere wrote nothing")
+			}
+		})
+	}
+}
+
+// A task whose account's last import cannot be read is not deleted.
+func TestFinishedTasks_AnImportThatCannotBeReadKeepsTheTask(t *testing.T) {
+	db := openAccountImportDB(t, sqliteFile(t), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	seedAccountImport(t, db)
+	if err := errors.Join(db.Create(&model.Task{ID: 2000, UserID: aiUser, WorkspaceID: 13, Title: "old", Status: "completed", CreatedAt: ftOld, UpdatedAt: ftOld}).Error,
+		db.Migrator().DropTable(&model.AccountImport{})); err != nil {
+		t.Fatal(err)
+	}
+	_, err := keptByAddOn(t, db).DeleteFinishedTask(context.Background(), 13, 2000, aiUser, ftBefore, model.DocsStamp{})
+	if n := countRows(db, &model.Task{}, "id = ?", 2000); err == nil || errors.Is(err, ErrNotFound) || n != 1 {
+		t.Errorf("deleting it returned %v and left %d", err, n)
+	}
+}

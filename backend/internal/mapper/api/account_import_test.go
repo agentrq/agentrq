@@ -97,6 +97,18 @@ func repeated(before, part, after string, times int) io.Reader {
 	return io.MultiReader(append(parts, strings.NewReader(after))...)
 }
 
+func TestAccountImportStatusWords(t *testing.T) {
+	for s, want := range map[entity.AccountImportStatus]string{
+		entity.AccountImportChecked: "checked", entity.AccountImportQueued: "queued", entity.AccountImportRunning: "running", entity.AccountImportDone: "done", entity.AccountImportFailed: "failed",
+	} {
+		b := string(FromAccountImportJobEntityToHTTPResponse(&entity.AccountImportJob{Status: s}))
+		counted := s == entity.AccountImportChecked || s == entity.AccountImportDone
+		if !strings.Contains(b, `"status":"`+want+`"`) || strings.Contains(b, `"counts":null`) == counted {
+			t.Errorf("%s: %s", want, b)
+		}
+	}
+}
+
 func TestARefusedImportSaysWhenToTryAgain(t *testing.T) {
 	at := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
 	if b, code := FromErrorToHTTPResponse(&entity.AccountImportError{Status: 429, Message: "often", RetryAt: at}); code != 429 || string(b) != `{"error":{"message":"often","code":429,"retryAt":"2026-12-29T10:00:00Z"}}` {

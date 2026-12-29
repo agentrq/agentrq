@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/golang/mock/gomock"
 	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq/backend/addon"
@@ -265,5 +266,35 @@ func TestImportAccountData_NoConsentComesIn(t *testing.T) {
 	f.Settings = entity.AccountSettings{entity.SettingsEmail: {"news": "yes"}}
 	if n, err := e.bring(context.Background(), impUser, 1, f); err != nil || n.Settings != 0 || count(t, e, &model.AccountSetting{}, "1 = 1") != 0 {
 		t.Errorf("imported %+v, %v", n, err)
+	}
+}
+
+func TestExportAccountData_ASectionThatFailsFailsTheExport(t *testing.T) {
+	noExportCap(t)
+	e := newMachineTelemetryEnv(t)
+	expectExportReads(e)
+	e.repo.EXPECT().ExportTasks(gomock.Any(), testUserID, gomock.Any(), gomock.Any()).Return(nil, nil)
+	failing := errors.New("away")
+	s := (&sectionRec{}).section("teams", 1)
+	s.Export = func(context.Context, int64) (json.RawMessage, error) { return nil, failing }
+	e.controller.(*controller).addOns.AccountData = []AccountDataSection{s}
+	if rs, err := e.controller.ExportAccountData(context.Background(), exportRequest()); !errors.Is(err, failing) || rs != nil {
+		t.Errorf("exported %v, %v", rs, err)
+	}
+}
+
+// A file from a server whose clock is ahead comes in, but no id of a time yet
+// to come, which this server may still make.
+func TestCheckAccountImport_AnotherServersClock(t *testing.T) {
+	e := newImportEnv(t, true, "")
+	now := time.Now()
+	f := &entity.AccountExport{Version: entity.AccountExportVersion, ExportedAt: now.Add(30 * time.Minute), Workspaces: []entity.AccountExportWorkspace{{ID: fid(4), Name: "Notes"}}}
+	if _, err := e.check(context.Background(), impUser, f); err != nil {
+		t.Errorf("a clock that is ahead: %v", err)
+	}
+	f.Workspaces[0].ID = mfID(now.Add(20*time.Minute), 1)
+	var refused *entity.AccountImportRefused
+	if _, err := e.check(context.Background(), impUser, f); !errors.As(err, &refused) || !strings.Contains(err.Error(), "has an id that is not one AgentRQ made") {
+		t.Errorf("an id of a time to come: %v", err)
 	}
 }

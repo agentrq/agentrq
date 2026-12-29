@@ -7,6 +7,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"database/sql/driver"
 	"encoding/json"
 	"errors"
 	"io"
@@ -174,9 +175,10 @@ func TestImportAccountData_AsksAboutTheExportToo(t *testing.T) {
 		err    error
 		status int
 	}{
-		"may":       {true, nil, http.StatusOK},
-		"may not":   {false, nil, http.StatusForbidden},
-		"no answer": {false, errors.New("off"), http.StatusServiceUnavailable},
+		"may":         {true, nil, http.StatusOK},
+		"may not":     {false, nil, http.StatusForbidden},
+		"no answer":   {false, errors.New("off"), http.StatusServiceUnavailable},
+		"no database": {false, driver.ErrBadConn, http.StatusServiceUnavailable},
 	} {
 		i := &imports{}
 		var asked []string

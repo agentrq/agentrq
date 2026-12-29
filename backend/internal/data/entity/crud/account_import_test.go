@@ -17,3 +17,9 @@ func TestAccountImportRefusedNamesTheFirstProblem(t *testing.T) {
 		t.Errorf("problems past the cap: %q", got)
 	}
 }
+
+func TestAccountImportErrorIsItsMessage(t *testing.T) {
+	if got := (&AccountImportError{Status: 409, Message: "busy"}).Error(); got != "busy" {
+		t.Errorf("said %q", got)
+	}
+}
