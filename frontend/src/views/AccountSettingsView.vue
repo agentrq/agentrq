@@ -79,6 +79,9 @@
                 <p class="text-xs text-gray-500 dark:text-zinc-400 max-w-prose">
                   A gzipped JSON file of everything your account holds: settings, presets, workspaces (archived ones too), memories, Pano docs, and every task with its conversation. Attachments and skill files are not included.
                 </p>
+                <p v-if="user?.organizationName" data-test="export-organization" class="text-xs text-gray-900 dark:text-zinc-100 max-w-prose break-words">
+                  It is of <span class="font-bold">{{ user.organizationName }}</span>, the organization you are working in.
+                </p>
                 <button type="button" data-test="export-data" :disabled="exporting" @click="exportData"
                         :class="SECONDARY_BUTTON">
                   <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5m0 0l5-5m-5 5V4" /></svg>
@@ -94,6 +97,7 @@
                   <p class="text-[11px] text-gray-600 dark:text-zinc-400 mt-1 font-medium">
                     Permanently delete your account and all of its data. This action is irreversible. If you want a copy, export your data from
                     <button type="button" data-test="danger-export" class="font-bold underline underline-offset-2 text-gray-900 dark:text-zinc-100" @click="select('profile')">Profile</button> first.
+                    <span v-if="user?.accountId" data-test="danger-export-other">That export is of the account you are working on, not your own: switch to your own account to export that one too.</span>
                   </p>
                 </div>
                 <button type="button" data-test="delete-account" :disabled="!user || deleting" @click="confirmingDelete = true"

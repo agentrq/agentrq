@@ -29,12 +29,17 @@ func (e *AccountExportThrottled) Error() string {
 const AccountExportVersion = 1
 
 type (
-	// ExportAccountDataRequest asks for everything the account owns. Email
-	// and Name are the signed-in person's, as their session says.
+	// ExportAccountDataRequest asks for everything the account UserID owns.
+	// PersonID, Email and Name are the signed-in person's, as their session
+	// says: their settings go with the file. "" is the account's own person.
 	ExportAccountDataRequest struct {
-		UserID string
-		Email  string
-		Name   string
+		UserID   string
+		PersonID string
+		Email    string
+		Name     string
+		// OrganizationName names the account where it is not the person's own
+		// and the add-on that signs people in has a name for it; else "".
+		OrganizationName string
 	}
 
 	// AccountExport is an account's data: what it is, its settings, and
@@ -42,13 +47,15 @@ type (
 	AccountExport struct {
 		Version    int
 		ExportedAt time.Time
-		Profile    AccountExportProfile
-		Settings   AccountSettings
-		Presets    []AccountExportPreset
-		Workspaces []AccountExportWorkspace
-		Memories   []AccountExportMemory
-		PanoDocs   []AccountExportPanoDoc
-		Tasks      []AccountExportTask
+		// OrganizationName is the request's.
+		OrganizationName string
+		Profile          AccountExportProfile
+		Settings         AccountSettings
+		Presets          []AccountExportPreset
+		Workspaces       []AccountExportWorkspace
+		Memories         []AccountExportMemory
+		PanoDocs         []AccountExportPanoDoc
+		Tasks            []AccountExportTask
 	}
 
 	AccountExportProfile struct {

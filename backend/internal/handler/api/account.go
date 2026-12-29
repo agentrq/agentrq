@@ -18,6 +18,7 @@ import (
 	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
+	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
@@ -66,7 +67,8 @@ func (h *handler) deleteAccount() fiber.Handler {
 	}
 }
 
-// exportAccountData answers everything the account owns as a gzipped JSON
+// exportAccountData answers everything the account worked on owns, which the
+// middleware has checked the person may work on, as a gzipped JSON
 // file to save, named for the day it was taken. The file itself is gzip, not
 // the transfer: with Content-Encoding the browser would unpack it on the way.
 func (h *handler) exportAccountData() fiber.Handler {
@@ -76,7 +78,10 @@ func (h *handler) exportAccountData() fiber.Handler {
 		name, _ := c.Locals("user_name").(string)
 		ctx, cancel := newContext(c)
 		defer cancel()
-		rs, err := h.crud.ExportAccountData(ctx, entity.ExportAccountDataRequest{UserID: signedin.PersonID(c), Email: email, Name: name})
+		rs, err := h.crud.ExportAccountData(ctx, entity.ExportAccountDataRequest{
+			UserID: signedin.AccountID(c), PersonID: signedin.PersonID(c), Email: email, Name: name,
+			OrganizationName: organizationWorkedOn(c),
+		})
 		var throttled *entity.AccountExportThrottled
 		if errors.As(err, &throttled) {
 			c.Set(fiber.HeaderRetryAfter, strconv.Itoa(retryAfterSeconds(throttled.RetryAt, time.Now())))
@@ -139,4 +144,14 @@ func (h *handler) updateAccountSettings() fiber.Handler {
 		}
 		return c.Send(mapper.FromAccountSettingsResponseEntityToHTTPResponse(rs))
 	}
+}
+
+// organizationWorkedOn is the name of the organization of the account worked
+// on, where that is not the person's own and it has one; else "".
+func organizationWorkedOn(c fiber.Ctx) string {
+	if signedin.AccountID(c) == signedin.PersonID(c) {
+		return ""
+	}
+	who, _ := c.Locals(_localIdentity).(auth.Identity)
+	return who.OrganizationName
 }
