@@ -143,7 +143,7 @@ func AddOnAccountSkills(skills func() AddOnAccountSkiller, nextID func() int64) 
 			}
 			return out, nil
 		},
-		Write: func(_ context.Context, userID int64, n addon.NewAccountSkill) (addon.WrittenSkill, error) {
+		Write: func(ctx context.Context, userID int64, n addon.NewAccountSkill) (addon.WrittenSkill, error) {
 			now := time.Now()
 			s := model.Skill{ID: nextID(), CreatedAt: now, UpdatedAt: now, UserID: userID, Name: n.Name, Description: n.Description,
 				SourceType: n.Source.Type, SourceRepo: n.Source.Repo, SourceRef: n.Source.Ref, SourceCommit: n.Source.Commit, SourcePath: n.Source.Path,
@@ -152,7 +152,7 @@ func AddOnAccountSkills(skills func() AddOnAccountSkiller, nextID func() int64) 
 			for i, f := range n.Files {
 				files[i] = SkillContent{Path: f.Path, Content: f.Content}
 			}
-			s, rows, keys, err := skills().WriteAccountSkill(s, files)
+			s, rows, keys, err := skills().WriteAccountSkill(ctx, s, files)
 			if err != nil {
 				return addon.WrittenSkill{}, err
 			}

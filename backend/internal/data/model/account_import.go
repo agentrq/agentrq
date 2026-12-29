@@ -42,8 +42,8 @@ type (
 		Events    []Event
 		Workflows []Workflow
 		Triggers  []int64
-		// Skills are the names of the account's skills.
-		Skills []string
+		// Skills are the account's, their id and name only.
+		Skills []Skill
 	}
 
 	// AccountImportHeld is a row holding an id of the file: whether it is

@@ -20,6 +20,10 @@ import (
 // skillsCutoff is the cutoff of the skills, as eventsCutoff is the events'.
 const skillsCutoff = "core.skills"
 
+// dropWhenStopping is how long a stopping server goes on deleting the files of
+// an import it cut short.
+const dropWhenStopping = 3 * time.Second
+
 // skillImport is what an import knows of the file's skills.
 type skillImport struct {
 	// read is each skill of the file held to the rules of one saved by hand,
@@ -62,10 +66,14 @@ func (a *accountImport) readSkills() []skillRead {
 	total := 0
 	a.sk.read = make([]skillRead, len(a.file.Skills))
 	for i, s := range a.file.Skills {
+		// Another skill of the same id finds no files, so none is read twice,
+		// nor any past the most.
 		r := skillRead{files: files[s.ID]}
-		r.AccountExportSkill, r.Description, r.why = checkSkill(s, r.files)
-		if total += len(r.files); r.why == "" && total > entity.AccountImportMaxSkillFiles {
-			r.why = fmt.Sprintf("an import takes up to %d files of skills", entity.AccountImportMaxSkillFiles)
+		delete(files, s.ID)
+		if total += len(r.files); total > entity.AccountImportMaxSkillFiles {
+			r.AccountExportSkill, r.files, r.why = s, nil, fmt.Sprintf("an import takes up to %d files of skills", entity.AccountImportMaxSkillFiles)
+		} else {
+			r.AccountExportSkill, r.Description, r.why = checkSkill(s, r.files)
 		}
 		r.CreatedAt, r.UpdatedAt = a.at(s.CreatedAt), a.at(s.UpdatedAt)
 		r.ID, r.SourceType = a.c.idgen.NextID(), skillSourceManual
@@ -136,7 +144,7 @@ func (a *accountImport) storeSkills(ctx context.Context) error {
 	for _, s := range have {
 		taken[s.Name] = true
 	}
-	return eachAtOnce(len(read), func(i int) error {
+	return eachAtOnce(ctx, len(read), func(i int) error {
 		r := read[i]
 		if r.why != "" || taken[r.Name] {
 			return nil
@@ -145,7 +153,7 @@ func (a *accountImport) storeSkills(ctx context.Context) error {
 		for j, f := range r.files {
 			contents[j] = SkillContent{Path: f.Path, Content: []byte(f.Content)}
 		}
-		s, rows, _, err := a.c.WriteAccountSkill(mapper.FromImportedSkillToModel(a.uid, r.AccountImportSkill), contents)
+		s, rows, _, err := a.c.WriteAccountSkill(ctx, mapper.FromImportedSkillToModel(a.uid, r.AccountImportSkill), contents)
 		if err != nil {
 			return err
 		}
@@ -162,17 +170,29 @@ func (a *accountImport) dropUnusedSkills(ctx context.Context, err error) {
 	if errors.Is(err, base.ErrCommit) {
 		return
 	}
+	stopping := ctx.Err() != nil
 	ctx = context.WithoutCancel(ctx)
-	for _, s := range a.sk.stored {
+	if stopping {
+		// The server waits for this to stop: what is left then stays behind.
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, dropWhenStopping)
+		defer cancel()
+	}
+	_ = eachAtOnce(ctx, len(a.sk.stored), func(i int) error {
+		s := a.sk.stored[i]
 		if s.ID == 0 {
-			continue
+			return nil
 		}
-		if _, err := a.c.repository.GetSkillByID(ctx, s.ID); errors.Is(err, base.ErrNotFound) {
-			for _, f := range s.Files {
+		if _, err := a.c.repository.GetSkillByID(ctx, s.ID); !errors.Is(err, base.ErrNotFound) {
+			return nil
+		}
+		for _, f := range s.Files {
+			if ctx.Err() == nil {
 				a.c.purge([]string{f.StorageID})
 			}
 		}
-	}
+		return nil
+	})
 }
 
 // planSkills makes the skills' rows. None of them ever refuses the file: one
@@ -184,11 +204,8 @@ func (a *accountImport) planSkills(file *entity.AccountExport) {
 	if a.state.Last != nil {
 		cutoff = a.state.Last.Sections[skillsCutoff]
 	}
-	taken, seen := map[string]bool{}, map[int64]bool{}
-	for _, name := range a.state.Skills {
-		taken[name] = true
-	}
-	came := map[int64]entity.AccountImportSkill{}
+	seen, taken := map[int64]bool{}, map[string]bool{}
+	came, here := map[int64]entity.AccountImportSkill{}, map[int64]int64{}
 	for i, r := range a.readSkills() {
 		id, what := file.Skills[i].ID, fmt.Sprintf("skill %q", file.Skills[i].Name)
 		if id == 0 || seen[id] {
@@ -196,6 +213,10 @@ func (a *accountImport) planSkills(file *entity.AccountExport) {
 			continue
 		}
 		seen[id] = true
+		mine := a.state.Skills[r.Name]
+		if mine != 0 {
+			here[id] = mine
+		}
 		switch {
 		case !cutoff.IsZero() && !idgen.Time(id).After(cutoff):
 			a.n.Unchanged++
@@ -206,7 +227,7 @@ func (a *accountImport) planSkills(file *entity.AccountExport) {
 		case r.why != "":
 			a.skip("%s is left out: %s", what, r.why)
 			continue
-		case taken[r.Name]:
+		case mine != 0 || taken[r.Name]:
 			a.skip("%s is left out: you have one by that name, which stays as it is", what)
 			continue
 		}
@@ -226,30 +247,46 @@ func (a *accountImport) planSkills(file *entity.AccountExport) {
 			a.skip("skill file %q is left out: its skill is not in the file", f.Path)
 		}
 	}
-	a.planSkillWorkspaces(file.SkillWorkspaces, came)
+	a.planSkillWorkspaces(file.SkillWorkspaces, came, here)
 	a.n.Skills = len(a.rows.Skills)
 }
 
-// planSkillWorkspaces turns each skill that comes in on where it was, in the
-// workspaces that are here.
-func (a *accountImport) planSkillWorkspaces(on []entity.AccountExportSkillWorkspace, came map[int64]entity.AccountImportSkill) {
+// planSkillWorkspaces turns each skill on where it was: one of came, which
+// comes in, in every workspace that is here, and one of here, which the
+// account has under that name, in those that come in with this file. Where the
+// person has both, it is as they left it.
+func (a *accountImport) planSkillWorkspaces(on []entity.AccountExportSkillWorkspace, came map[int64]entity.AccountImportSkill, here map[int64]int64) {
 	turned := map[[2]int64]bool{}
 	for _, w := range on {
-		s, ok := came[w.SkillID]
-		if !ok {
+		id := here[w.SkillID]
+		if s, ok := came[w.SkillID]; ok {
+			if why, gone := a.unplaced[w.WorkspaceID]; gone {
+				a.skip("skill %q is not on in one of its workspaces: %s", s.Name, why)
+				continue
+			}
+			id = s.ID
+		} else if a.existing[w.WorkspaceID] {
 			continue
 		}
-		if why, gone := a.unplaced[w.WorkspaceID]; gone {
-			a.skip("skill %q is not on in one of its workspaces: %s", s.Name, why)
-			continue
-		}
-		// One the file does not have, or that is refused, has no place.
-		ws := a.dest[w.WorkspaceID]
-		pair := [2]int64{s.ID, ws}
-		if ws == 0 || turned[pair] {
+		// A workspace the file does not have, or that is refused, has no place.
+		pair := [2]int64{id, a.skillPlace(w.WorkspaceID)}
+		if pair[0] == 0 || pair[1] == 0 || turned[pair] {
 			continue
 		}
 		turned[pair] = true
-		a.rows.SkillWorkspaces = append(a.rows.SkillWorkspaces, entity.AccountImportSkillWorkspace{ID: a.c.idgen.NextID(), SkillID: s.ID, WorkspaceID: ws})
+		a.rows.SkillWorkspaces = append(a.rows.SkillWorkspaces, entity.AccountImportSkillWorkspace{ID: a.c.idgen.NextID(), SkillID: pair[0], WorkspaceID: pair[1]})
 	}
+}
+
+// skillPlace is the workspace here that keeps the skills of one of the file's,
+// 0 for none: a fork uses its parent's.
+func (a *accountImport) skillPlace(id int64) int64 {
+	if parent := a.workspaces[id].ForkOfID; parent != 0 && !a.existing[id] {
+		id = parent
+	}
+	place := a.dest[id]
+	if parent := a.accountWorkspaces[place].ForkOfID; parent != 0 {
+		return parent
+	}
+	return place
 }

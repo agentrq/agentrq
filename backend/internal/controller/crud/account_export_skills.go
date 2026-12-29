@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -24,8 +25,8 @@ import (
 const skillsAtOnce = 4
 
 // eachAtOnce runs f for 0 to n-1, skillsAtOnce at a time, and starts no more
-// once one failed, whose error it is.
-func eachAtOnce(n int, f func(i int) error) error {
+// once one failed, whose error it is, or ctx ended.
+func eachAtOnce(ctx context.Context, n int, f func(i int) error) error {
 	var wg sync.WaitGroup
 	var failed atomic.Bool
 	errs := make([]error, n)
@@ -43,7 +44,9 @@ func eachAtOnce(n int, f func(i int) error) error {
 				<-room
 			}()
 			defer recovery.Into(&errs[i], "an account's skills")
-			errs[i] = f(i)
+			if errs[i] = ctx.Err(); errs[i] == nil {
+				errs[i] = f(i)
+			}
 		})
 	}
 	wg.Wait()
@@ -62,14 +65,21 @@ func (c *controller) exportSkills(ctx context.Context, uid int64, out *entity.Ac
 	if err != nil {
 		return err
 	}
-	files := make([][]entity.AccountExportSkillFile, len(skills))
-	err = eachAtOnce(len(skills), func(i int) (err error) {
-		files[i], err = c.exportSkillFiles(ctx, uid, skills[i].Name)
-		if storage.NoFile(err) {
+	// A bucket without s3:ListBucket refuses to say that a file is missing.
+	refusesMissing := sync.OnceValue(func() bool {
+		return storage.RefusalMeansMissing(c.skillStorage, skillStorageID(skills[0], c.idgen.NextID())) == nil
+	})
+	missing := func(err error) bool {
+		return storage.NoFile(err) || storage.Refused(err) && refusesMissing()
+	}
+	files, lost := make([][]entity.AccountExportSkillFile, len(skills)), make([]bool, len(skills))
+	err = eachAtOnce(ctx, len(skills), func(i int) (err error) {
+		files[i], err = c.exportSkillFiles(ctx, uid, skills[i].ID, skills[i].Name)
+		if missing(err) {
 			// Saved again meanwhile, its old file is gone, and the new is there.
-			files[i], err = c.exportSkillFiles(ctx, uid, skills[i].Name)
+			files[i], err = c.exportSkillFiles(ctx, uid, skills[i].ID, skills[i].Name)
 		}
-		if storage.NoFile(err) {
+		if lost[i] = missing(err); lost[i] {
 			return nil
 		}
 		return err
@@ -85,9 +95,12 @@ func (c *controller) exportSkills(ctx context.Context, uid int64, out *entity.Ac
 	if err != nil {
 		return err
 	}
+	var left []string
 	for i, s := range skills {
+		if lost[i] {
+			left = append(left, s.Name)
+		}
 		if len(files[i]) == 0 {
-			out.Notes = append(out.Notes, fmt.Sprintf("The skill %s is not in this file: it could not be read", s.Name))
 			continue
 		}
 		out.Skills = append(out.Skills, mapper.FromSkillModelToAccountExport(s))
@@ -96,14 +109,31 @@ func (c *controller) exportSkills(ctx context.Context, uid int64, out *entity.Ac
 			out.SkillWorkspaces = append(out.SkillWorkspaces, entity.AccountExportSkillWorkspace{SkillID: s.ID, WorkspaceID: w})
 		}
 	}
+	if len(left) > 0 {
+		out.Notes = append(out.Notes, leftOutNote(left))
+	}
 	return nil
 }
 
-// exportSkillFiles are the files of the account's skill of that name, none
-// for one deleted meanwhile.
-func (c *controller) exportSkillFiles(ctx context.Context, uid int64, name string) ([]entity.AccountExportSkillFile, error) {
+// skillsNamed is how many skills a note names: it is sent in a header.
+const skillsNamed = 5
+
+// leftOutNote says which skills an export leaves out. An import takes all of
+// a file's skills for seen, so a later file would not bring them.
+func leftOutNote(names []string) string {
+	named := strings.Join(names[:min(len(names), skillsNamed)], ", ")
+	if more := len(names) - skillsNamed; more > 0 {
+		named += fmt.Sprintf(" and %d more", more)
+	}
+	return "Some skills are not in this file, as their files could not be read: " + named +
+		". Save them again here and export once more before you import: after this file, a later one does not bring them"
+}
+
+// exportSkillFiles are the files of the account's skill id of that name, none for one
+// deleted meanwhile, also when another has its name now.
+func (c *controller) exportSkillFiles(ctx context.Context, uid, id int64, name string) ([]entity.AccountExportSkillFile, error) {
 	s, rows, contents, err := c.AccountSkillFiles(ctx, uid, name)
-	if errors.Is(err, base.ErrNotFound) {
+	if errors.Is(err, base.ErrNotFound) || err == nil && s.ID != id {
 		return nil, nil
 	}
 	if err != nil {

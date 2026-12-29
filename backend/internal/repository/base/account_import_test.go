@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -187,7 +188,7 @@ func TestAccountEventsAreItsOwn(t *testing.T) {
 			seedAccountImport(t, d.db)
 			state, err := accountImportState(d.db, aiUser, aiUser, AccountImportIDs{})
 			if err != nil || len(state.Events) != 1 || state.Events[0].ID != 31 || state.Events[0].PayloadGuidelines != "g" ||
-				len(state.Workflows) != 1 || state.Workflows[0].StartEventID != 31 || !slices.Equal(state.Triggers, []int64{33}) || !slices.Equal(state.Skills, []string{"ship"}) {
+				len(state.Workflows) != 1 || state.Workflows[0].StartEventID != 31 || !slices.Equal(state.Triggers, []int64{33}) || !reflect.DeepEqual(state.Skills, []model.Skill{{ID: 39, Name: "ship"}}) {
 				t.Errorf("planned on %+v, %+v, %v, %v", state.Events, state.Workflows, state.Triggers, err)
 			}
 			repo := keptByAddOn(t, d.db)
@@ -842,5 +843,32 @@ func TestFinishedTasks_AnImportThatCannotBeReadKeepsTheTask(t *testing.T) {
 	_, err := keptByAddOn(t, db).DeleteFinishedTask(context.Background(), 13, 2000, aiUser, ftBefore, model.DocsStamp{})
 	if n := countRows(db, &model.Task{}, "id = ?", 2000); err == nil || errors.Is(err, ErrNotFound) || n != 1 {
 		t.Errorf("deleting it returned %v and left %d", err, n)
+	}
+}
+
+// Only an import whose commit failed may be written, and on SQLite, which loses
+// no reply, not even that.
+func TestImportAccount_TellsAFailedCommitApart(t *testing.T) {
+	ctx, at := context.Background(), time.Now().UTC()
+	run := importRun(func(model.AccountImportState) (model.AccountImportRows, error) { return importRows(at), nil })
+	for name, run := range map[string]AccountImportRun{"no last import": run, "one": lastImport(run, model.AccountImport{UserID: aiUser, ExportedAt: at, ImportedAt: at})} {
+		for _, d := range accountImportDBs(t) {
+			t.Run(name+" on "+d.name, func(t *testing.T) {
+				seedAccountImport(t, d.db)
+				keptByAddOn(t, d.db)
+				db := d.db.Session(&gorm.Session{NewDB: true, Context: ctx})
+				db.Statement.ConnPool = lostCommit{db.Statement.ConnPool}
+				lost := NewWithAccounts(connOf{db}, func() addon.Accounts { return keptAccounts })
+				if err := lost.ImportAccount(ctx, run); err == nil || errors.Is(err, ErrCommit) != (d.name == "postgres") {
+					t.Errorf("a lost reply = %v", err)
+				}
+				if n := countRows(d.db, &model.Skill{}, "id = ?", 7400); n != 1 {
+					t.Errorf("%d skills are stored", n)
+				}
+				if err := lost.ImportAccount(ctx, run); err == nil || errors.Is(err, ErrCommit) {
+					t.Errorf("a clash = %v", err)
+				}
+			})
+		}
 	}
 }

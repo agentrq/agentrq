@@ -38,8 +38,10 @@ transaction in `repository/base`.
   is left out, never switched on unseen.
 - **A skill's files are stored before the transaction**, which a slow bucket
   would hold for minutes, and dropped after it unless the skill came in. After
-  a failed commit they stay: the skill may be there. A skill says nothing of the
-  repository it came from, which a file could make up.
+  an `ErrCommit` they stay: the skill may be there. A check reads the skills
+  before its transaction too, or SQLite's one writer waits for their YAML.
+- **A skill says nothing of the repository it came from**: a file could make
+  that up.
 - **A record holds no list of the file's length**: a million empty ones are a
   few MB of file and a GB of memory. Workflow steps are records of their own,
   read and counted one by one, and a workspace's channels are switches.

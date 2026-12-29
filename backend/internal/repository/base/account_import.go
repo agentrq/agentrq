@@ -62,8 +62,9 @@ const errRolledBack err = "an account import's check is rolled back"
 // other and it is not deleted meanwhile, reads its AccountImportState, and
 // writes the rows run's Plan makes of it, all in one transaction: an error of
 // Plan, Finish or an add-on's hook is ImportAccount's, as it is, and nothing is
-// written. ErrNoAccount when there is no account.
+// written. ErrNoAccount when there is no account; an ErrCommit may be written.
 func (r *repository) ImportAccount(ctx context.Context, run AccountImportRun) error {
+	var written bool
 	err := r.change(ctx, func(tx *gorm.DB) error {
 		if err := accounts.Share(tx); err != nil {
 			return err
@@ -106,18 +107,21 @@ func (r *repository) ImportAccount(ctx context.Context, run AccountImportRun) er
 		case run.Check:
 			return errRolledBack
 		case rows.Last == nil:
+			written = true
 			return nil
 		}
 		last := rows.Last()
-		return tx.Clauses(clause.OnConflict{
+		err = tx.Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "user_id"}},
 			DoUpdates: clause.AssignmentColumns([]string{"exported_at", "sections", "job_id", "result", "imported_at"}),
 		}).Create(&last).Error
+		written = err == nil
+		return err
 	})
 	if errors.Is(err, errRolledBack) {
 		return nil
 	}
-	return err
+	return r.inDoubt(ctx, err, written)
 }
 
 // lockAccount holds an account until tx ends, ErrNoAccount when it is gone.
@@ -164,7 +168,7 @@ func accountImportState(db *gorm.DB, userID, personID int64, ids AccountImportID
 			return db.Model(&model.EventTrigger{}).Where("user_id = ?", userID).Order("id asc").Pluck("id", &state.Triggers).Error
 		},
 		func() error {
-			return db.Model(&model.Skill{}).Where("user_id = ? AND workspace_id = ?", userID, accountSkill).Order("name asc").Pluck("name", &state.Skills).Error
+			return db.Select("id", "name").Where("user_id = ? AND workspace_id = ?", userID, accountSkill).Order("name asc").Find(&state.Skills).Error
 		},
 	}
 	for _, read := range reads {

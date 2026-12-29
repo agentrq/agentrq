@@ -205,8 +205,8 @@ type (
 		Events    []AccountExportEvent
 		Workflows []AccountExportWorkflow
 		Triggers  map[int64]bool
-		// Skills are the names of the account's.
-		Skills []string
+		// Skills are the ids of the account's, by name.
+		Skills map[string]int64
 	}
 
 	// AccountImportWorkspace is one of the account's workspaces.

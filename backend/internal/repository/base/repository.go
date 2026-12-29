@@ -1503,9 +1503,14 @@ func (r *repository) CreateTasks(ctx context.Context, tasks []model.Task) error 
 		written = err == nil
 		return err
 	})
-	// SQLite runs in the server, so the reply to its commit is never lost: an
-	// error is a refusal. A look could even find the tasks of a refused one, as
-	// its transaction may stay open on the connection.
+	return r.inDoubt(ctx, err, written)
+}
+
+// inDoubt is err, a change's, as an ErrCommit when all of it was written and
+// only its commit failed. SQLite runs in the server, so the reply to its commit
+// is never lost: an error is a refusal. A look could even find the rows of a
+// refused one, as its transaction may stay open on the connection.
+func (r *repository) inDoubt(ctx context.Context, err error, written bool) error {
 	if err != nil && written && r.conn(ctx).Dialector.Name() != "sqlite" {
 		return errors.Join(ErrCommit, err)
 	}

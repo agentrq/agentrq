@@ -22,11 +22,12 @@ the last one was exported.
 Workspaces and their settings (archived ones and forks too), tasks with their
 messages and schedules, memories, presets, Pano docs, account settings, events
 with their triggers and workflows, and your skills with all their files, on in
-the workspaces they were on in. What a task publishes when it is
-done comes along too. An add-on may bring its own part, such as projects.
+the workspaces they were on in. What a task publishes when it is done comes
+along too. An add-on may bring its own part, such as projects.
 
 An event, a workflow or a skill whose name the new account already has stays as
-it is there, and the page says so. A skill comes in as if you had written it by
+it is there, and the page says so. In workspaces that come in new, such a skill
+is on where the file has it on. A skill comes in as if you had written it by
 hand: to update one from its repository again, import it from there and replace
 it.
 
@@ -64,9 +65,10 @@ does.
 ## Limits
 
 A file may be 32 MB and unpack to 128 MB, with 500,000 messages and 100,000
-other records, among them 10,000 files of skills. One section of an add-on may be 64 MB; a larger one is left out
-and the rest comes in. The export says at once when an import would not take
-all of it.
+other records, among them 10,000 files of skills. One section of an add-on may
+be 64 MB; a larger one is left out and the rest comes in. The export says at
+once when an import would not take all of it, or when a skill could not be read:
+save that skill again and export once more before you import.
 
 ## A server on SQLite
 

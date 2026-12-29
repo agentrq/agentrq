@@ -25,7 +25,7 @@ func FromAccountImportStateModelToEntity(m model.AccountImportState) entity.Acco
 		Settings:     entity.AccountSettings{},
 		Tasks:        fromHeldModelsToEntities(m.Tasks),
 		Runs:         m.Runs,
-		Skills:       m.Skills,
+		Skills:       make(map[string]int64, len(m.Skills)),
 		PanoDocs:     fromHeldModelsToEntities(m.PanoDocs),
 		Triggers:     make(map[int64]bool, len(m.Triggers)),
 	}
@@ -43,6 +43,9 @@ func FromAccountImportStateModelToEntity(m model.AccountImportState) entity.Acco
 	}
 	for _, w := range m.Workflows {
 		out.Workflows = append(out.Workflows, entity.AccountExportWorkflow{ID: w.ID, Name: w.Name, StartEventID: w.StartEventID})
+	}
+	for _, s := range m.Skills {
+		out.Skills[s.Name] = s.ID
 	}
 	for _, id := range m.Triggers {
 		out.Triggers[id] = true

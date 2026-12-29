@@ -56,6 +56,7 @@ const accountImportClockSkew = time.Hour
 // no such account.
 func (c *controller) CheckAccountImport(ctx context.Context, req entity.AccountImportRequest) (entity.AccountImported, error) {
 	a := c.newAccountImport(req)
+	a.readSkills() // before the transaction, which others wait for
 	err := c.repository.ImportAccount(ctx, base.AccountImportRun{
 		UserID: req.UserID, PersonID: req.PersonID, IDs: accountImportIDs(req.File), Check: true,
 		Plan:   mapper.FromAccountImportPlannerToModel(a.plan, c.idgen.NextID),

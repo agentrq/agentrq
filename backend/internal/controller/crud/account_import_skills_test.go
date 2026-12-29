@@ -17,6 +17,7 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
+	"github.com/agentrq/agentrq/backend/internal/service/s3"
 	"github.com/agentrq/agentrq/backend/internal/service/skill"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
 )
@@ -139,8 +140,12 @@ func TestImportAccountData_ASkillOfATakenNameStays(t *testing.T) {
 		t.Fatalf("imported %+v, %v", n, err)
 	}
 	skipped(t, n, `skill "ship" is left out: you have one by that name, which stays as it is`, `skill "Review" is left out: you have one by that name`)
-	if got := skillNamed(t, e, "ship"); got.Description != "mine" || len(rowsOf[model.WorkspaceSkill](t, e)) != 0 || blobs.held(t) != 1 {
+	if got := skillNamed(t, e, "ship"); got.Description != "mine" || blobs.held(t) != 1 {
 		t.Errorf("ship became %+v, with %d files stored", got, blobs.held(t))
+	}
+	// It is on in the workspace that is new, and not in the one that was here.
+	if on := rowsOf[model.WorkspaceSkill](t, e); len(on) != 1 || on[0].SkillID != 601 || on[0].WorkspaceID == impSupervisor {
+		t.Errorf("on are %+v", on)
 	}
 }
 
@@ -327,7 +332,7 @@ func TestCheckAccountImport_SkillIDsThatAreNotAgentRQs(t *testing.T) {
 
 func TestEachAtOnce(t *testing.T) {
 	failed, ran := errors.New("failed"), 0
-	if err := eachAtOnce(1000, func(i int) error {
+	if err := eachAtOnce(context.Background(), 1000, func(i int) error {
 		if i == 0 {
 			return failed
 		}
@@ -336,10 +341,10 @@ func TestEachAtOnce(t *testing.T) {
 	}); !errors.Is(err, failed) {
 		t.Errorf("answered %v", err)
 	}
-	if err := eachAtOnce(1, func(int) error { panic("no") }); err == nil {
+	if err := eachAtOnce(context.Background(), 1, func(int) error { panic("no") }); err == nil {
 		t.Error("a panic is no error")
 	}
-	if err := eachAtOnce(1, func(int) error { ran++; return nil }); err != nil || ran != 1 {
+	if err := eachAtOnce(context.Background(), 1, func(int) error { ran++; return nil }); err != nil || ran != 1 {
 		t.Errorf("ran %d, %v", ran, err)
 	}
 }
@@ -389,7 +394,7 @@ func TestExportSkills(t *testing.T) {
 	if want := []entity.AccountExportSkillWorkspace{{SkillID: id, WorkspaceID: skWS}}; !reflect.DeepEqual(out.SkillWorkspaces, want) {
 		t.Errorf("on in %+v", out.SkillWorkspaces)
 	}
-	if want := []string{"The skill gone is not in this file: it could not be read"}; !reflect.DeepEqual(out.Notes, want) {
+	if want := []string{leftOutNote([]string{"gone"})}; !reflect.DeepEqual(out.Notes, want) {
 		t.Errorf("notes %q", out.Notes)
 	}
 	if out.Records() != 4 {
@@ -416,7 +421,7 @@ func TestExportSkills_AFailedReadFailsTheExport(t *testing.T) {
 	}
 	e.c.skillStorage = store
 	// Deleted while the export read it, it is only not there.
-	if files, err := e.c.exportSkillFiles(e.ctx, skUser, "never"); err != nil || files != nil {
+	if files, err := e.c.exportSkillFiles(e.ctx, skUser, 0, "never"); err != nil || files != nil {
 		t.Errorf("read %v, %v", files, err)
 	}
 	for _, table := range []string{"workspace_skills", "skills"} {
@@ -426,5 +431,158 @@ func TestExportSkills_AFailedReadFailsTheExport(t *testing.T) {
 		if _, err := exportedSkills(t, e); err == nil {
 			t.Errorf("exported without %s", table)
 		}
+	}
+}
+
+// A workspace that comes in later has the skills on that came in before it.
+func TestImportAccountData_ALaterWorkspaceHasTheSkillsThatAreHere(t *testing.T) {
+	e, _ := newSkillImportEnv(t)
+	ctx := context.Background()
+	if _, err := e.bring(ctx, impUser, 1, skillsFile()); err != nil {
+		t.Fatal(err)
+	}
+	before := len(rowsOf[model.WorkspaceSkill](t, e))
+	f := skillsFile()
+	f.ExportedAt = tue10
+	beta := mfID(mon12, 9)
+	f.Workspaces = append(f.Workspaces, entity.AccountExportWorkspace{ID: beta, Name: "Beta", CreatedAt: mon12})
+	f.SkillWorkspaces = append(f.SkillWorkspaces, entity.AccountExportSkillWorkspace{SkillID: skShip, WorkspaceID: beta})
+	n, err := e.bring(ctx, impUser, 2, f)
+	if err != nil || n.Skills != 0 || n.Workspaces != 1 {
+		t.Fatalf("imported %+v, %v", n, err)
+	}
+	var here model.Workspace
+	e.db.Where("name = ?", "Beta").Take(&here)
+	var on model.WorkspaceSkill
+	if err := e.db.Where("workspace_id = ?", here.ID).Take(&on).Error; err != nil || on.SkillID != skillNamed(t, e, "ship").ID || len(rowsOf[model.WorkspaceSkill](t, e)) != before+1 {
+		t.Errorf("on in Beta is %+v, %v", on, err)
+	}
+}
+
+// A fork uses the skills of its parent, so none is on in the fork itself.
+func TestSkillPlaceIsNeverAFork(t *testing.T) {
+	a := &accountImport{
+		workspaces:        map[int64]entity.AccountExportWorkspace{1: {ID: 1}, 2: {ID: 2, ForkOfID: 1}, 3: {ID: 3}, 4: {ID: 4, ForkOfID: 1}},
+		dest:              map[int64]int64{1: 11, 2: 12, 3: 13, 4: 14},
+		existing:          map[int64]bool{3: true, 4: true},
+		accountWorkspaces: map[int64]entity.AccountImportWorkspace{13: {ID: 13, ForkOfID: 10}, 14: {ID: 14}},
+	}
+	for id, want := range map[int64]int64{1: 11, 2: 11, 3: 10, 4: 14, 5: 0} {
+		if got := a.skillPlace(id); got != want {
+			t.Errorf("the skills of %d are on in %d, want %d", id, got, want)
+		}
+	}
+}
+
+// Files are looked at once: by the first skill of their id, and never past
+// the most an import takes.
+func TestReadSkills_ReadsNoFileTwiceOrPastTheMost(t *testing.T) {
+	e, _ := newSkillImportEnv(t)
+	f := skillsFile()
+	f.Skills = append(f.Skills, f.Skills[0])
+	big := mfID(mon09, 300)
+	f.Skills = append(f.Skills, entity.AccountExportSkill{ID: big, Name: "big"}, entity.AccountExportSkill{ID: mfID(mon09, 301), Name: "after"})
+	for i := range entity.AccountImportMaxSkillFiles {
+		f.SkillFiles = append(f.SkillFiles, entity.AccountExportSkillFile{SkillID: big, Path: fmt.Sprint(i)})
+	}
+	read := e.c.newAccountImport(entity.AccountImportRequest{UserID: impUser, File: f}).readSkills()
+	if read[0].why != "" || len(read[2].files) != 0 {
+		t.Errorf("ship: %q; its copy has %d files", read[0].why, len(read[2].files))
+	}
+	for _, r := range read[3:] {
+		if len(r.files) != 0 || r.why != "an import takes up to 10000 files of skills" {
+			t.Errorf("%s has %d files, %q", r.Name, len(r.files), r.why)
+		}
+	}
+}
+
+// stopsAfter is a storage whose server is told to stop at its nth save.
+type stopsAfter struct {
+	storage.Service
+	n    int
+	stop context.CancelFunc
+}
+
+func (s *stopsAfter) Save(id, data string) error {
+	if s.n--; s.n == 0 {
+		s.stop()
+	}
+	return s.Service.Save(id, data)
+}
+
+// A server that stops ends the storing of files, and takes away those stored.
+func TestImportAccountData_StopsWithItsServer(t *testing.T) {
+	e, blobs := newSkillImportEnv(t)
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	f := skillsFile()
+	f.Skills = f.Skills[:1]
+	f.SkillFiles = append(f.SkillFiles[:1:1], f.SkillFiles[2])
+	e.c.skillStorage = &stopsAfter{blobs, 1, stop}
+	if _, err := e.bring(ctx, impUser, 1, f); !errors.Is(err, context.Canceled) || blobs.held(t) != 0 {
+		t.Errorf("answered %v, with %d files stored", err, blobs.held(t))
+	}
+	// Stopped after the last file, it is the database that is not asked.
+	ctx, stop = context.WithCancel(context.Background())
+	defer stop()
+	e.c.skillStorage = &stopsAfter{blobs, 2, stop}
+	if _, err := e.bring(ctx, impUser, 1, f); !errors.Is(err, context.Canceled) || blobs.held(t) != 0 || len(rowsOf[model.Skill](t, e)) != 0 {
+		t.Errorf("answered %v, with %d files stored", err, blobs.held(t))
+	}
+	if err := eachAtOnce(ctx, 1, func(int) error { t.Error("ran"); return nil }); !errors.Is(err, context.Canceled) {
+		t.Errorf("answered %v", err)
+	}
+}
+
+// refusing is a bucket that refuses a read of a file it does not hold and, if
+// all, of any other.
+type refusing struct {
+	storage.Service
+	all bool
+}
+
+func (s refusing) LoadRaw(id string) ([]byte, error) {
+	b, err := s.Service.LoadRaw(id)
+	if err != nil || s.all {
+		return nil, s3.ErrAccessDenied
+	}
+	return b, nil
+}
+
+// A bucket that cannot say a file is missing refuses its read instead: that
+// leaves the skill out, where a bucket that refuses every read fails the
+// export.
+func TestExportSkills_AMissingFileABucketRefuses(t *testing.T) {
+	e := newSkillExportEnv(t)
+	e.save(t, skWS, "ship", "SKILL.md", md("ship", "Ships it."))
+	for i := range skillsNamed + 2 {
+		e.save(t, 0, fmt.Sprintf("gone-%d", i), "SKILL.md", md(fmt.Sprintf("gone-%d", i), "Gone."))
+	}
+	var lost []model.SkillFile
+	e.db.Joins("JOIN skills ON skills.id = skill_files.skill_id AND skills.name <> ?", "ship").Find(&lost)
+	for _, f := range lost {
+		if err := e.c.skillStorage.Delete(f.StorageID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	store := e.c.skillStorage
+	e.c.skillStorage = refusing{Service: store}
+	out, err := exportedSkills(t, e)
+	if err != nil || len(out.Skills) != 1 || len(out.Notes) != 1 || !strings.Contains(out.Notes[0], "gone-0, gone-1, gone-2, gone-3, gone-4 and 2 more. ") {
+		t.Errorf("exported %+v with notes %q, %v", out.Skills, out.Notes, err)
+	}
+	e.c.skillStorage = refusing{Service: store, all: true}
+	if _, err := exportedSkills(t, e); !storage.Refused(err) {
+		t.Errorf("answered %v", err)
+	}
+}
+
+// A skill deleted and made again meanwhile is another one, made after the
+// export began.
+func TestExportSkillFiles_OfASkillMadeAgain(t *testing.T) {
+	e := newSkillExportEnv(t)
+	e.save(t, 0, "ship", "SKILL.md", md("ship", "Ships it."))
+	if files, err := e.c.exportSkillFiles(e.ctx, skUser, 1, "ship"); err != nil || files != nil {
+		t.Errorf("read %v, %v", files, err)
 	}
 }
