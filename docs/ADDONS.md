@@ -405,6 +405,10 @@ func init() {
     add-on gave under its name; while the add-on is off, a workspace's push
     keeps what it gave last, files and all. Every add-on's that gives one
     counts.
+  - `AccountData`, the add-on's section of an account's data export, and how
+    an import brings it back: see
+    [An account's data](#an-accounts-data-export-and-import). Every add-on's
+    that gives one counts.
 - A route that takes a workspace id checks it first:
   `h.CanOpenWorkspace(ctx, h.AccountID(c), id)` makes the server's own check
   (the account owns it; a fork is its forker's own workspace), and a route
@@ -772,6 +776,58 @@ A fork is asked about as itself; what it reads from the workspace it forked
 from (memory, skills, files) is not asked about that workspace. A website
 shared into a fork is filed under that workspace, so sharing it, and the later
 questions, ask about both.
+
+### An account's data: export and import
+
+A person downloads an account's data as one file, and brings such a file into
+another account, on another server too. An add-on's part of it is a **section**,
+named after the add-on:
+
+```go
+addon.Parts{AccountData: &addon.AccountData{
+	Version: 1,
+	Export:  data.Export, // the account's section, or nil for none
+	Check:   data.Check,  // what Write would do; writes nothing
+	Write:   data.Write,  // brings it in, on the import's transaction
+}}
+```
+
+The file has it as `"sections": {"teams": {"version": 1, "data": {…}}}`. A
+file with no `sections`, from an older server, imports as any other.
+
+- **Never put a secret in a section**, sealed or not, nor a token, a hook's
+  address or an invitation link. Say in `Skipped` what has to be set up again.
+- **An error of `Export` fails the whole export**, so no file looks whole that
+  is not.
+- **Believe nothing in the file.** Anybody can write one. It names no account
+  and no person: `AccountID` and `PersonID` come from the session, and an email
+  address in the file is text, never a member. Hold what comes in to the rules
+  your own routes do, limits and lengths among them.
+- **`Workspaces` maps the file's workspace ids to the account's.** One that is
+  missing was left out: leave out what needs it, and say so. A task keeps its
+  id, and `HasTask` says whether the account has it, now or once the import is
+  done. For the ids of an earlier section, `NewID("teams", id)`: sections come
+  in the order the add-ons registered, and each names its own in `IDs`.
+- **`Check` runs twice**: before the person approves, on a transaction that is
+  rolled back, and again before the sections are written. What the workspaces
+  map to differs between the two. All sections are checked before any is
+  written. `tx` has the import's workspaces and docs in it, but at the first
+  check not its tasks.
+- **`Write` runs on the import's transaction**: write only on `tx`, send
+  nothing, and queue what is to happen later with `addon.AfterCommit`. When it
+  fails, nothing of the import stays, and it may run again.
+- **To refuse the file, answer an `*addon.Refusal`** with `Reasons`, sentences
+  for the person. Any other error, or a panic, is the server's failure: the
+  import is tried again, and the person is told it is not their file.
+- **`Counts` are what the person approves**, such as `Teams: 2`; `Skipped`, a
+  sentence for each thing left out; `Unchanged`, how many were there already.
+- **An account may import again, from a later file.** `Cutoff` is the export
+  time of the last file whose section of this name came in: leave out what is
+  no newer, or it comes in twice.
+- **Raise `Version` when a field changes meaning or goes.** An import hands
+  over older versions, so keep reading them, and leaves out a newer one. A
+  section no add-on here has is left out too, and the person is told; neither
+  is an error.
 
 ### Closing an account
 

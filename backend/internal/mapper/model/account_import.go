@@ -1,0 +1,152 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package model
+
+import (
+	"encoding/json"
+	"iter"
+	"maps"
+	"slices"
+
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/data/model"
+)
+
+// FromAccountImportStateModelToEntity is what of the account an import is
+// planned on.
+func FromAccountImportStateModelToEntity(m model.AccountImportState) entity.AccountImportState {
+	out := entity.AccountImportState{
+		SupervisorID: m.Supervisor.ID,
+		Settings:     entity.AccountSettings{},
+		Tasks:        fromHeldModelsToEntities(m.Tasks),
+		Runs:         m.Runs,
+		PanoDocs:     fromHeldModelsToEntities(m.PanoDocs),
+	}
+	if m.Last != nil {
+		out.Last = &entity.AccountImportLast{ExportedAt: m.Last.ExportedAt, JobID: m.Last.JobID}
+		// The server's own JSON: it reads.
+		_ = json.Unmarshal([]byte(m.Last.Sections), &out.Last.Sections)
+		_ = json.Unmarshal([]byte(m.Last.Result), &out.Last.Imported)
+	}
+	for _, w := range m.Workspaces {
+		out.Workspaces = append(out.Workspaces, entity.AccountImportWorkspace{ID: w.ID, Name: w.Name, ForkOfID: w.ForkOfID, Archived: w.ArchivedAt != nil})
+	}
+	for _, p := range m.Presets {
+		out.Presets = append(out.Presets, entity.AccountExportPreset{WorkspaceID: p.WorkspaceID, Name: p.Name, Body: p.Body, CreatedAt: p.CreatedAt})
+	}
+	for _, r := range m.Memories {
+		out.Memories = append(out.Memories, entity.AccountExportMemory{WorkspaceID: r.WorkspaceID, Name: r.Name, Content: r.Content, UpdatedAt: r.UpdatedAt})
+	}
+	for _, r := range m.Settings {
+		fields := map[string]string{}
+		if json.Unmarshal([]byte(r.Value), &fields) == nil {
+			out.Settings[r.Name] = fields
+		}
+	}
+	return out
+}
+
+func fromHeldModelsToEntities(m map[int64]model.AccountImportHeld) map[int64]entity.AccountImportHeld {
+	out := make(map[int64]entity.AccountImportHeld, len(m))
+	for id, h := range m {
+		out[id] = entity.AccountImportHeld{Mine: h.Mine, WorkspaceID: h.WorkspaceID}
+	}
+	return out
+}
+
+// FromAccountImportPlannerToModel is plan as the repository calls it, on
+// models. nextID makes the messages' ids.
+func FromAccountImportPlannerToModel(plan func(entity.AccountImportState) (entity.AccountImportPlan, error), nextID func() int64) func(model.AccountImportState) (model.AccountImportRows, error) {
+	return func(state model.AccountImportState) (model.AccountImportRows, error) {
+		p, err := plan(FromAccountImportStateModelToEntity(state))
+		if err != nil {
+			return model.AccountImportRows{}, err
+		}
+		return FromAccountImportPlanEntityToRows(p, nextID), nil
+	}
+}
+
+// FromAccountImportPlanEntityToRows are the rows of p, all but the workspaces
+// and settings made as they are read.
+func FromAccountImportPlanEntityToRows(p entity.AccountImportPlan, nextID func() int64) model.AccountImportRows {
+	rows := model.AccountImportRows{
+		Tasks: each(p.Tasks, func(t entity.AccountImportTask) model.Task {
+			return model.Task{
+				ID: t.ID, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt, UserID: p.UserID, WorkspaceID: t.WorkspaceID, ParentID: t.ParentID,
+				CreatedBy: t.CreatedBy, Assignee: t.Assignee, Status: t.Status, Title: t.Title, Body: t.Body,
+				CronSchedule: t.CronSchedule, CronDueAt: t.CronDueAt, SortOrder: float64(t.CreatedAt.UnixMilli()) / 1000.0,
+				// Whoever brings it in is who its schedule runs for: with them
+				// gone from the account, it pauses.
+				MadeForUserID: p.PersonID, ChangedForUserID: p.PersonID,
+			}
+		}),
+		// A task's history starts where the file leaves it, as of its last
+		// change.
+		Transitions: each(p.Tasks, func(t entity.AccountImportTask) model.TaskStateTransition {
+			return model.TaskStateTransition{
+				UserID: p.UserID, WorkspaceID: t.WorkspaceID, TaskID: t.ID,
+				FromState: model.TaskStateNone, ToState: model.TaskStateFromStatus(t.Status), CreatedAt: t.UpdatedAt,
+			}
+		}),
+		Messages: func(yield func(model.Message) bool) {
+			for _, t := range p.Tasks {
+				for _, m := range t.Messages {
+					at := m.CreatedAt
+					if at.IsZero() || at.After(p.Now) {
+						at = p.Now
+					}
+					if !yield(model.Message{ID: nextID(), CreatedAt: at, TaskID: t.ID, UserID: p.UserID, Sender: m.Sender, Text: m.Text}) {
+						return
+					}
+				}
+			}
+		},
+		Memories: each(p.Memories, func(m entity.AccountImportMemory) model.Memory {
+			return model.Memory{ID: m.ID, CreatedAt: m.UpdatedAt, UpdatedAt: m.UpdatedAt, UserID: p.UserID, WorkspaceID: m.WorkspaceID, Name: m.Name, Content: m.Content, Version: 1}
+		}),
+		Presets: each(p.Presets, func(r entity.AccountImportPreset) model.Preset {
+			return model.Preset{ID: r.ID, CreatedAt: r.CreatedAt, UserID: p.UserID, WorkspaceID: r.WorkspaceID, Name: r.Name, Body: r.Body}
+		}),
+		PanoDocs: each(p.PanoDocs, func(d entity.AccountImportPanoDoc) model.PanoDoc {
+			return model.PanoDoc{
+				ID: d.ID, CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt, UserID: p.UserID,
+				Title: d.Title, Excerpt: d.Excerpt, Markdown: d.Markdown, SizeBytes: len(d.Markdown),
+				TTLDays: d.TTLDays, ExpiresAt: d.ExpiresAt, ChecklistDone: d.ChecklistDone, ChecklistTotal: d.ChecklistTotal, Version: 1,
+			}
+		}),
+	}
+	for _, w := range p.Workspaces {
+		rows.Workspaces = append(rows.Workspaces, model.Workspace{
+			ID: w.ID, CreatedAt: w.CreatedAt, UpdatedAt: w.UpdatedAt, UserID: w.UserID, Name: w.Name, Description: w.Description, Icon: w.Icon,
+			ArchivedAt: w.ArchivedAt, ClearContextDefault: w.ClearContextDefault, SelfLearningLoopNote: w.SelfLearningLoopNote,
+			InputSendDelaySeconds: w.InputSendDelaySeconds, WorkingDirectory: w.WorkingDirectory, ForkOfID: w.ForkOfID,
+		})
+	}
+	for _, name := range slices.Sorted(maps.Keys(p.Settings)) {
+		value, _ := json.Marshal(p.Settings[name]) // strings only: it cannot fail
+		rows.Settings = append(rows.Settings, model.AccountSetting{UserID: p.PersonID, Name: name, Value: string(value), UpdatedAt: p.Now})
+	}
+	if p.Last != nil {
+		rows.Last = func() model.AccountImport {
+			last := p.Last()
+			// Counts, strings and times: neither can fail.
+			result, _ := json.Marshal(last.Imported)
+			sections, _ := json.Marshal(last.Sections)
+			return model.AccountImport{UserID: p.UserID, ExportedAt: last.ExportedAt, Sections: string(sections), JobID: last.JobID, Result: string(result), ImportedAt: p.Now}
+		}
+	}
+	return rows
+}
+
+// each is what row makes of each of es, one at a time.
+func each[E, M any](es []E, row func(E) M) iter.Seq[M] {
+	return func(yield func(M) bool) {
+		for _, e := range es {
+			if !yield(row(e)) {
+				return
+			}
+		}
+	}
+}

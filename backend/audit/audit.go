@@ -85,6 +85,11 @@ const (
 	AdminEncryptionKeyRotate Action = "admin.encryption_key.rotate"
 )
 
+// Data coming into the server.
+const (
+	AccountImport Action = "account.import"
+)
+
 // Data leaving the server or being destroyed.
 const (
 	AccountExport Action = "account.export"

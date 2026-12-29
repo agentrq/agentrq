@@ -174,6 +174,7 @@ type (
 		PresetController
 		AccountSettingsController
 		AccountExportController
+		AccountImportController
 		AccountDeletionController
 		PausedTaskController
 		SkillController

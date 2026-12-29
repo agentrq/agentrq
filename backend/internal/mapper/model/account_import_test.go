@@ -1,0 +1,120 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package model
+
+import (
+	"errors"
+	"reflect"
+	"slices"
+	"testing"
+	"time"
+
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/data/model"
+)
+
+func TestAccountImportPlannerWorksOnEntities(t *testing.T) {
+	at := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
+	state := model.AccountImportState{
+		Supervisor: model.Workspace{ID: 1},
+		Workspaces: []model.Workspace{{ID: 1, Name: "supervisor"}, {ID: 2, Name: "fork", ForkOfID: 3, ArchivedAt: &at}},
+		Presets:    []model.Preset{{WorkspaceID: 1, Name: "ship", Body: "b", CreatedAt: at}},
+		Memories:   []model.Memory{{WorkspaceID: 1, Name: "memory.md", Content: "c", UpdatedAt: at}},
+		Settings:   []model.AccountSetting{{Name: "display", Value: `{"timeFormat":"24h"}`}, {Name: "bad", Value: "{"}},
+		Tasks:      map[int64]model.AccountImportHeld{5: {Mine: true, WorkspaceID: 2}},
+		PanoDocs:   map[int64]model.AccountImportHeld{6: {}},
+		Runs:       map[int64][]time.Time{5: {at}},
+		Last:       &model.AccountImport{ExportedAt: at, JobID: 9, Sections: `{"teams":"2026-12-07T10:00:00Z"}`, Result: `{"tasks":4}`},
+	}
+	want := entity.AccountImportState{
+		SupervisorID: 1,
+		Workspaces:   []entity.AccountImportWorkspace{{ID: 1, Name: "supervisor"}, {ID: 2, Name: "fork", ForkOfID: 3, Archived: true}},
+		Presets:      []entity.AccountExportPreset{{WorkspaceID: 1, Name: "ship", Body: "b", CreatedAt: at}},
+		Memories:     []entity.AccountExportMemory{{WorkspaceID: 1, Name: "memory.md", Content: "c", UpdatedAt: at}},
+		Settings:     entity.AccountSettings{"display": {"timeFormat": "24h"}},
+		Tasks:        map[int64]entity.AccountImportHeld{5: {Mine: true, WorkspaceID: 2}},
+		PanoDocs:     map[int64]entity.AccountImportHeld{6: {}},
+		Runs:         map[int64][]time.Time{5: {at}},
+		Last:         &entity.AccountImportLast{ExportedAt: at, JobID: 9, Sections: map[string]time.Time{"teams": at}, Imported: entity.AccountImported{Tasks: 4}},
+	}
+	failing := errors.New("refused")
+	plan := FromAccountImportPlannerToModel(func(got entity.AccountImportState) (entity.AccountImportPlan, error) {
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("planned on\n%+v\nwant\n%+v", got, want)
+		}
+		return entity.AccountImportPlan{}, failing
+	}, nil)
+	if _, err := plan(state); !errors.Is(err, failing) {
+		t.Errorf("a refused plan: %v", err)
+	}
+}
+
+func TestAccountImportPlanAsRows(t *testing.T) {
+	now := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	at := now.Add(-time.Hour)
+	id := int64(100)
+	plan := entity.AccountImportPlan{
+		UserID: 7, PersonID: 8, Now: now,
+		Workspaces: []entity.Workspace{{ID: 1, UserID: 7, Name: "Site", CreatedAt: at, UpdatedAt: now, ClearContextDefault: true, ForkOfID: 2, WorkingDirectory: "/w"}},
+		Tasks: []entity.AccountImportTask{{AccountExportTask: entity.AccountExportTask{
+			ID: 3, WorkspaceID: 1, ParentID: 2, Title: "Fix", Body: "b", Status: "cron", CreatedBy: "human", CreatedByName: "Eve", Assignee: "agent", CronSchedule: "0 9 * * *", CreatedAt: at, UpdatedAt: at,
+			Messages: []entity.AccountExportMessage{{Sender: "human", PersonName: "Eve", Text: "go", CreatedAt: at}, {Sender: "agent", Text: "soon", CreatedAt: now.Add(time.Hour)}, {Sender: "agent"}},
+		}, CronDueAt: 99}},
+		Memories: []entity.AccountImportMemory{{ID: 4, AccountExportMemory: entity.AccountExportMemory{WorkspaceID: 1, Name: "memory.md", Content: "c", UpdatedAt: at}}},
+		Presets:  []entity.AccountImportPreset{{ID: 5, AccountExportPreset: entity.AccountExportPreset{WorkspaceID: 1, Name: "ship", Body: "b", CreatedAt: at}}},
+		PanoDocs: []entity.AccountImportPanoDoc{{AccountExportPanoDoc: entity.AccountExportPanoDoc{ID: 6, Title: "Plan", Markdown: "# p", CreatedAt: at, UpdatedAt: at}, Excerpt: "p", ChecklistDone: 1, ChecklistTotal: 2, TTLDays: 3, ExpiresAt: now}},
+		Settings: entity.AccountSettings{"display": {"timeFormat": "24h"}},
+		Last: func() entity.AccountImportLast {
+			return entity.AccountImportLast{ExportedAt: at, JobID: 9, Sections: map[string]time.Time{"teams": at}, Imported: entity.AccountImported{Tasks: 1}}
+		},
+	}
+	rows := FromAccountImportPlanEntityToRows(plan, func() int64 { id++; return id })
+	if want := []model.Workspace{{ID: 1, UserID: 7, Name: "Site", CreatedAt: at, UpdatedAt: now, ClearContextDefault: true, ForkOfID: 2, WorkingDirectory: "/w"}}; !reflect.DeepEqual(rows.Workspaces, want) {
+		t.Errorf("workspaces %+v", rows.Workspaces)
+	}
+	// The file's names of people go nowhere.
+	if got, want := slices.Collect(rows.Tasks), []model.Task{{
+		ID: 3, UserID: 7, WorkspaceID: 1, ParentID: 2, Title: "Fix", Body: "b", Status: "cron", CreatedBy: "human", Assignee: "agent", CronSchedule: "0 9 * * *", CronDueAt: 99,
+		CreatedAt: at, UpdatedAt: at, SortOrder: float64(at.Unix()), MadeForUserID: 8, ChangedForUserID: 8,
+	}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("tasks\n%+v\nwant\n%+v", got, want)
+	}
+	if got, want := slices.Collect(rows.Transitions), []model.TaskStateTransition{{UserID: 7, WorkspaceID: 1, TaskID: 3, FromState: model.TaskStateNone, ToState: model.TaskStateCron, CreatedAt: at}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("transitions %+v", got)
+	}
+	if got, want := slices.Collect(rows.Messages), []model.Message{
+		{ID: 101, TaskID: 3, UserID: 7, Sender: "human", Text: "go", CreatedAt: at},
+		{ID: 102, TaskID: 3, UserID: 7, Sender: "agent", Text: "soon", CreatedAt: now},
+		{ID: 103, TaskID: 3, UserID: 7, Sender: "agent", CreatedAt: now},
+	}; !reflect.DeepEqual(got, want) {
+		t.Errorf("messages %+v, want none later than now", got)
+	}
+	if got, want := slices.Collect(rows.Memories), []model.Memory{{ID: 4, UserID: 7, WorkspaceID: 1, Name: "memory.md", Content: "c", Version: 1, CreatedAt: at, UpdatedAt: at}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("memories %+v", got)
+	}
+	if got, want := slices.Collect(rows.Presets), []model.Preset{{ID: 5, UserID: 7, WorkspaceID: 1, Name: "ship", Body: "b", CreatedAt: at}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("presets %+v", got)
+	}
+	if got, want := slices.Collect(rows.PanoDocs), []model.PanoDoc{{ID: 6, UserID: 7, Title: "Plan", Markdown: "# p", SizeBytes: 3, Excerpt: "p", ChecklistDone: 1, ChecklistTotal: 2, TTLDays: 3, ExpiresAt: now, Version: 1, CreatedAt: at, UpdatedAt: at}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("docs %+v", got)
+	}
+	if want := []model.AccountSetting{{UserID: 8, Name: "display", Value: `{"timeFormat":"24h"}`, UpdatedAt: now}}; !reflect.DeepEqual(rows.Settings, want) {
+		t.Errorf("settings %+v, want the person's", rows.Settings)
+	}
+	last := rows.Last()
+	if last.UserID != 7 || last.JobID != 9 || last.Sections != `{"teams":"2026-12-08T09:00:00Z"}` || !last.ImportedAt.Equal(now) || !last.ExportedAt.Equal(at) {
+		t.Errorf("last %+v", last)
+	}
+	// Reading stops when the writer does.
+	for range rows.Tasks {
+		break
+	}
+	for range rows.Messages {
+		break
+	}
+	if FromAccountImportPlanEntityToRows(entity.AccountImportPlan{}, nil).Last != nil {
+		t.Error("a plan that keeps nothing keeps something")
+	}
+}

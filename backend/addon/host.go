@@ -24,6 +24,9 @@ const ErrNotFound err = "not found"
 type Refusal struct {
 	Status  int
 	Message string
+	// Reasons are every reason, each a sentence for the person, when there
+	// are several, as AccountData's Check may find; Message sums them up.
+	Reasons []string
 }
 
 func (r *Refusal) Error() string { return r.Message }

@@ -44,6 +44,9 @@ func checkAddOnParts(name string, p addon.Parts, before []builtAddOn) error {
 			return fmt.Errorf("add-on %s: %s keeps the accounts already", name, b.name)
 		}
 	}
+	if d := p.AccountData; d != nil && (d.Version < 1 || d.Export == nil || d.Check == nil || d.Write == nil) {
+		return fmt.Errorf("add-on %s: AccountData needs a Version from 1, Export, Check and Write", name)
+	}
 	t := p.Triggers
 	if t == nil {
 		return nil
@@ -186,6 +189,9 @@ func addOnCrud(built []builtAddOn) crud.AddOns {
 	for _, b := range built {
 		if l := b.parts.ConsentLabels; l != nil && l.Labels != nil {
 			out.ConsentLabels = append(out.ConsentLabels, *l)
+		}
+		if d := b.parts.AccountData; d != nil {
+			out.AccountData = append(out.AccountData, crud.AccountDataSection{Name: b.name, AccountData: *d})
 		}
 	}
 	if len(reserve) > 0 {

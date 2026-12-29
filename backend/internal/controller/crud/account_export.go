@@ -122,6 +122,9 @@ func (c *controller) ExportAccountData(ctx context.Context, req entity.ExportAcc
 		}
 		after = tasks[len(tasks)-1].ID
 	}
+	if out.Sections, err = c.exportSections(ctx, uid); err != nil {
+		return nil, err
+	}
 	// Who asked, the person, is emailed that the data was taken, from this
 	// event.
 	c.emitEvent(ctx, entity.CRUDEvent{

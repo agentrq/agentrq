@@ -573,6 +573,9 @@ type Parts struct {
 	// GitSync is what the add-on adds to the server's Git Sync; every
 	// add-on's that gives one counts.
 	GitSync *GitSync
+	// AccountData is the add-on's section of an account's data export, and
+	// its part in importing one; every add-on's that gives one counts.
+	AccountData *AccountData
 }
 
 // WorkspaceMemory is how a workspace's agent reads other workspaces' memory
@@ -889,4 +892,28 @@ func SealedTables(a AddOn) ([]SealedTable, error) {
 		out = append(out, SealedTable{Table: s.Table, Keys: s.PrimaryFieldDBNames, Column: c.Column})
 	}
 	return out, nil
+}
+
+// AccountData is an add-on's section of an account's data export, named
+// after the add-on, and how an import brings it back. All three functions are
+// required.
+type AccountData struct {
+	// Version is the shape of what Export answers, from 1. Raise it when a
+	// field changes meaning or goes, not when one is added. An import hands
+	// over sections of this version and older ones; a newer one is left out.
+	Version int
+	// Export answers the account's section, as JSON, or nil when there is
+	// nothing to export. It never holds a secret, sealed or not. An error
+	// fails the whole export, so no file is short of a section unnoticed.
+	Export func(ctx context.Context, accountID int64) (json.RawMessage, error)
+	// Check says what Write would do, and writes nothing. It runs before the
+	// person approves the import, on a transaction that is rolled back, and
+	// again before anything of a section is written. A *Refusal refuses the
+	// whole file, with its Reasons, or its Message when it has none; any other
+	// error is the server's failure.
+	Check func(tx *gorm.DB, in AccountDataImport) (AccountDataResult, error)
+	// Write brings the section in, on tx, the import's transaction, once the
+	// server's own rows are written: an error, as Check's, leaves nothing of
+	// the whole import. It may run again after a failure.
+	Write func(tx *gorm.DB, in AccountDataImport) (AccountDataResult, error)
 }

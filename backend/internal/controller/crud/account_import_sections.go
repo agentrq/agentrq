@@ -1,0 +1,166 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package crud
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"time"
+
+	"github.com/agentrq/agentrq/backend/addon"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
+)
+
+const (
+	// ErrAccountSection is a section an add-on answered that is no JSON.
+	ErrAccountSection err = "an add-on's section of an account's data is not JSON"
+	// ErrAccountSectionPanic is an add-on that panicked over its section.
+	ErrAccountSectionPanic err = "an add-on panicked over its section of an account's data"
+)
+
+// AccountDataSection is an add-on's section of an account's data.
+type AccountDataSection struct {
+	// Name is the add-on's, and the section's.
+	Name string
+	addon.AccountData
+}
+
+// exportSections are the add-ons' sections of the account. One that fails
+// fails the export: a file short of it would look whole.
+func (c *controller) exportSections(ctx context.Context, accountID int64) (map[string]entity.AccountExportSection, error) {
+	out := map[string]entity.AccountExportSection{}
+	for _, s := range c.addOns.AccountData {
+		var data json.RawMessage
+		if err := guarded(func() (err error) {
+			data, err = s.Export(ctx, accountID)
+			return err
+		}); err != nil {
+			return nil, fmt.Errorf("export the %s section: %w", s.Name, err)
+		}
+		if data == nil {
+			continue
+		}
+		if !json.Valid(data) {
+			return nil, fmt.Errorf("%w: %s", ErrAccountSection, s.Name)
+		}
+		out[s.Name] = entity.AccountExportSection{Version: s.Version, Data: data}
+	}
+	return out, nil
+}
+
+// guarded runs an add-on's f, a panic in it as an error, so it ends neither
+// the server nor the worker.
+func guarded(f func() error) (err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			err = fmt.Errorf("%w: %v", ErrAccountSectionPanic, p)
+		}
+	}()
+	return f()
+}
+
+// checkSections asks each add-on what its section would bring in, and names
+// the sections no add-on here reads. A file that then brings in nothing at
+// all is refused, once the account has a cutoff.
+func (a *accountImport) checkSections(tx base.Tx) error {
+	known := map[string]bool{}
+	a.sectionCutoffs = map[string]time.Time{}
+	if a.state.Last != nil {
+		maps.Copy(a.sectionCutoffs, a.state.Last.Sections)
+	}
+	before := maps.Clone(a.sectionCutoffs)
+	for _, s := range a.c.addOns.AccountData {
+		known[s.Name] = true
+		if in, there := a.file.Sections[s.Name]; there && (in.Version < 1 || in.Version > s.Version) {
+			a.skip("section %q is left out: it is version %d, and this server reads up to version %d", s.Name, in.Version, s.Version)
+		}
+	}
+	for _, name := range sortedKeys(a.file.Sections) {
+		if !known[name] {
+			a.skip("section %.64q is left out: this server does not have what it is for", name)
+		}
+	}
+	if err := a.runSections(before, func(s AccountDataSection, in addon.AccountDataImport) (addon.AccountDataResult, error) {
+		return s.Check(tx, in)
+	}); err != nil {
+		return err
+	}
+	for _, s := range a.c.addOns.AccountData {
+		r := a.sections[s.Name]
+		a.n.Unchanged += r.Unchanged
+		for _, why := range r.Skipped {
+			a.skip("%s", why)
+		}
+	}
+	a.countSections()
+	if !a.cutoff.IsZero() && a.nothing() {
+		a.refuseNothing()
+	}
+	return a.refusal()
+}
+
+// writeSections has each add-on write its section, checked already.
+func (a *accountImport) writeSections(tx base.Tx) error {
+	before := maps.Clone(a.sectionCutoffs)
+	err := a.runSections(before, func(s AccountDataSection, in addon.AccountDataImport) (addon.AccountDataResult, error) {
+		return s.Write(tx, in)
+	})
+	if err != nil {
+		return err
+	}
+	for name := range a.sections {
+		a.sectionCutoffs[name] = a.exportedAt
+	}
+	a.countSections()
+	return nil
+}
+
+// countSections takes the sections' counts into what the import answers.
+func (a *accountImport) countSections() {
+	a.n.AddOns = nil
+	for _, s := range a.c.addOns.AccountData {
+		for _, c := range a.sections[s.Name].Counts {
+			a.n.AddOns = append(a.n.AddOns, entity.AccountImportedCount{Label: c.Label, Count: c.N})
+		}
+	}
+}
+
+// runSections runs step for each section of the file an add-on here reads, in
+// the order the add-ons registered, each given the ids of those before it.
+func (a *accountImport) runSections(cutoffs map[string]time.Time, step func(AccountDataSection, addon.AccountDataImport) (addon.AccountDataResult, error)) error {
+	coming := make(map[int64]bool, len(a.rows.Tasks))
+	for _, t := range a.rows.Tasks {
+		coming[t.ID] = true
+	}
+	a.sections = map[string]addon.AccountDataResult{}
+	for _, s := range a.c.addOns.AccountData {
+		in, there := a.file.Sections[s.Name]
+		if !there || in.Version < 1 || in.Version > s.Version {
+			continue
+		}
+		var out addon.AccountDataResult
+		err := guarded(func() (err error) {
+			out, err = step(s, addon.AccountDataImport{
+				AccountID: a.uid, PersonID: a.person, Version: in.Version, Data: in.Data,
+				ExportedAt: a.exportedAt, Cutoff: cutoffs[s.Name],
+				Workspaces: maps.Clone(a.dest),
+				HasTask:    func(id int64) bool { return coming[id] || a.state.Tasks[id].Mine },
+				NewID: func(section string, id int64) (int64, bool) {
+					became, ok := a.sections[section].IDs[id]
+					return became, ok
+				},
+			})
+			return err
+		})
+		if err != nil {
+			return fmt.Errorf("the %s section: %w", s.Name, err)
+		}
+		a.sections[s.Name] = out
+	}
+	return nil
+}
