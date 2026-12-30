@@ -623,6 +623,9 @@ func (a *accountImport) planWorkspaces(workspaces []entity.AccountExportWorkspac
 			switch {
 			case isSupervisor(w) && a.state.SupervisorID != 0:
 				a.dest[w.ID], a.existing[w.ID] = a.state.SupervisorID, true
+				if !a.old(w.CreatedAt) {
+					a.unasked(w)
+				}
 			case a.mergedFork(w):
 				a.dest[w.ID], a.existing[w.ID] = a.dest[w.ForkOfID], a.existing[w.ForkOfID]
 				a.skip("workspace %q is left out, as a fork of the supervisor: its tasks come into the supervisor", w.Name)
@@ -754,6 +757,22 @@ func (a *accountImport) planWorkspace(w entity.AccountExportWorkspace) {
 	}
 	a.dest[w.ID] = id
 	a.rows.Workspaces = append(a.rows.Workspaces, m)
+	if forkOf == 0 {
+		a.unasked(w)
+	}
+}
+
+// unasked says what the agent of w could do unasked where the file is from, as
+// it may not here: a file turns none of it on.
+func (a *accountImport) unasked(w entity.AccountExportWorkspace) {
+	switch {
+	case w.AllowAllCommands && w.AllowedTools:
+		a.skip("Allow all commands and the allowed tools of workspace %q are left out: turn them on here if you want them", w.Name)
+	case w.AllowAllCommands:
+		a.skip("Allow all commands of workspace %q is left out: turn it on here if you want it", w.Name)
+	case w.AllowedTools:
+		a.skip("The allowed tools of workspace %q are left out: allow them here if you want them", w.Name)
+	}
 }
 
 // keeper is the workspace a preset or memory of the file belongs to here,
@@ -909,10 +928,9 @@ func (a *accountImport) planMemories(memories []entity.AccountExportMemory) {
 }
 
 // planPanoDocs makes the docs' rows, held to the rules a saved doc is, and
-// living from now as a new doc does.
+// living from now as long as they did, or as a new doc does.
 func (a *accountImport) planPanoDocs(docs []entity.AccountExportPanoDoc) {
 	seen := map[int64]bool{}
-	ttl := min(PanoDefaultTTLDays, PanoMaxTTLDays)
 	for _, d := range docs {
 		what := fmt.Sprintf("Pano doc %q", d.Title)
 		title := strings.TrimSpace(d.Title)
@@ -957,9 +975,13 @@ func (a *accountImport) planPanoDocs(docs []entity.AccountExportPanoDoc) {
 		}
 		done, total := panoChecklist(d.Markdown)
 		d.Title, d.CreatedAt, d.UpdatedAt = title, a.at(d.CreatedAt), a.at(d.UpdatedAt)
+		if d.TTLDays <= 0 {
+			d.TTLDays = PanoDefaultTTLDays
+		}
+		d.TTLDays = min(d.TTLDays, PanoMaxTTLDays)
 		a.rows.PanoDocs = append(a.rows.PanoDocs, entity.AccountImportPanoDoc{
 			AccountExportPanoDoc: d, Excerpt: panoExcerpt(d.Markdown), ChecklistDone: done, ChecklistTotal: total,
-			TTLDays: ttl, ExpiresAt: a.now.AddDate(0, 0, ttl),
+			ExpiresAt: a.now.AddDate(0, 0, d.TTLDays),
 		})
 	}
 }

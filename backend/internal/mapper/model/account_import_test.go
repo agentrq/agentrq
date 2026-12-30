@@ -81,7 +81,7 @@ func TestAccountImportPlanAsRows(t *testing.T) {
 		}, CronDueAt: 99}},
 		Memories:   []entity.AccountImportMemory{{ID: 4, AccountExportMemory: entity.AccountExportMemory{WorkspaceID: 1, Name: "memory.md", Content: "c", UpdatedAt: at}}},
 		Presets:    []entity.AccountImportPreset{{ID: 5, AccountExportPreset: entity.AccountExportPreset{WorkspaceID: 1, Name: "ship", Body: "b", CreatedAt: at}}},
-		PanoDocs:   []entity.AccountImportPanoDoc{{AccountExportPanoDoc: entity.AccountExportPanoDoc{ID: 6, Title: "Plan", Markdown: "# p", CreatedAt: at, UpdatedAt: at}, Excerpt: "p", ChecklistDone: 1, ChecklistTotal: 2, TTLDays: 3, ExpiresAt: now}},
+		PanoDocs:   []entity.AccountImportPanoDoc{{AccountExportPanoDoc: entity.AccountExportPanoDoc{ID: 6, Title: "Plan", Markdown: "# p", CreatedAt: at, UpdatedAt: at, Color: "blue", TTLDays: 3}, Excerpt: "p", ChecklistDone: 1, ChecklistTotal: 2, ExpiresAt: now}},
 		Settings:   entity.AccountSettings{"display": {"timeFormat": "24h"}},
 		TaskStarts: []entity.AccountImportTaskStart{{ID: 11, CompletionTriggerType: 2, EventID: 12, WorkflowID: 13, WorkflowDepth: 1, FromEventID: 14, Status: "cron", UpdatedAt: at}},
 		WorkspaceSettings: []entity.AccountImportWorkspaceSettings{
@@ -118,7 +118,7 @@ func TestAccountImportPlanAsRows(t *testing.T) {
 	if got, want := slices.Collect(rows.Presets), []model.Preset{{ID: 5, UserID: 7, WorkspaceID: 1, Name: "ship", Body: "b", CreatedAt: at}}; !reflect.DeepEqual(got, want) {
 		t.Errorf("presets %+v", got)
 	}
-	if got, want := slices.Collect(rows.PanoDocs), []model.PanoDoc{{ID: 6, UserID: 7, Title: "Plan", Markdown: "# p", SizeBytes: 3, Excerpt: "p", ChecklistDone: 1, ChecklistTotal: 2, TTLDays: 3, ExpiresAt: now, Version: 1, CreatedAt: at, UpdatedAt: at}}; !reflect.DeepEqual(got, want) {
+	if got, want := slices.Collect(rows.PanoDocs), []model.PanoDoc{{ID: 6, UserID: 7, Title: "Plan", Markdown: "# p", SizeBytes: 3, Excerpt: "p", ChecklistDone: 1, ChecklistTotal: 2, Color: uint8(entity.PanoColorBlue), TTLDays: 3, ExpiresAt: now, Version: 1, CreatedAt: at, UpdatedAt: at}}; !reflect.DeepEqual(got, want) {
 		t.Errorf("docs %+v", got)
 	}
 	if want := []model.AccountSetting{{UserID: 8, Name: "display", Value: `{"timeFormat":"24h"}`, UpdatedAt: now}}; !reflect.DeepEqual(rows.Settings, want) {

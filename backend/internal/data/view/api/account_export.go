@@ -85,6 +85,10 @@ type (
 		Notifications         *AccountExportNotifications `json:"notifications,omitempty"`
 		ClearContextDefault   *bool                       `json:"clearContextDefault,omitempty"`
 		InputSendDelaySeconds *int                        `json:"inputSendDelaySeconds,omitempty"`
+
+		// AllowedTools is whether it has any, never which.
+		AllowAllCommands bool `json:"allowAllCommands,omitempty"`
+		AllowedTools     bool `json:"allowedTools,omitempty"`
 	}
 
 	// AccountExportNotifications has the channels as switches, never as a
@@ -172,6 +176,8 @@ type (
 		Markdown  string    `json:"markdown"`
 		CreatedAt time.Time `json:"createdAt"`
 		UpdatedAt time.Time `json:"updatedAt"`
+		Color     string    `json:"color,omitempty"`
+		TTLDays   int       `json:"ttlDays,omitempty"`
 	}
 
 	// AccountExportFile is an attachment, or a file of a Pano doc, whose content

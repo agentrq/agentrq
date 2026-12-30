@@ -7,6 +7,8 @@ package crud
 import (
 	"context"
 	"errors"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -104,5 +106,41 @@ func TestImportAccountData_ATaskThatWaitedDoesNotStart(t *testing.T) {
 	}
 	if n := count(t, e, &model.TaskBlocker{}, "1 = 1") + count(t, e, &model.Task{}, "1 = 1"); n != 0 {
 		t.Errorf("%d tasks and links are left", n)
+	}
+}
+
+// A file turns nothing on that an agent may do unasked, and the person is told
+// which workspaces had it, each the first time only; a fork has its parent's.
+func TestImportAccountData_NamesTheWorkspacesThatAllowedMore(t *testing.T) {
+	e, ctx := newCutoffEnv(t), context.Background()
+	f := mondayFile()
+	for i := range f.Workspaces {
+		f.Workspaces[i].AllowAllCommands, f.Workspaces[i].AllowedTools = f.Workspaces[i].ID == monSite, true
+	}
+	only := entity.AccountExportWorkspace{ID: mfID(mon08, 80), Name: "Only commands", CreatedAt: mon08, AllowAllCommands: true}
+	fork := entity.AccountExportWorkspace{ID: mfID(mon08, 81), Name: "Fork", ForkOfID: monSite, CreatedAt: mon08, AllowAllCommands: true, AllowedTools: true}
+	f.Workspaces = append(f.Workspaces, only, fork)
+	n, err := e.bring(ctx, impUser, 0, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := slices.Sorted(slices.Values(n.Skipped))
+	want := []string{
+		`Allow all commands and the allowed tools of workspace "Site" are left out: turn them on here if you want them`,
+		`Allow all commands of workspace "Only commands" is left out: turn it on here if you want it`,
+		`The allowed tools of workspace "supervisor" are left out: allow them here if you want them`,
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("left out %q", got)
+	}
+	if on := count(t, e, &model.Workspace{}, "user_id = ? AND name <> 'supervisor' AND (allow_all_commands = ? OR LENGTH(auto_allowed_tools) > 4)", impUser, true); on != 0 {
+		t.Errorf("%d workspaces allow something", on)
+	}
+	later := tuesdayFile()
+	for i := range later.Workspaces {
+		later.Workspaces[i].AllowedTools = later.Workspaces[i].ID == monSite || later.Workspaces[i].ID == monSup
+	}
+	if n, err := e.bring(ctx, impUser, 0, later); err != nil || slices.ContainsFunc(n.Skipped, func(s string) bool { return strings.Contains(s, "allowed tools") }) {
+		t.Errorf("a later file says %q, %v", n.Skipped, err)
 	}
 }

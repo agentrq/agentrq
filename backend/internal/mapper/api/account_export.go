@@ -189,6 +189,7 @@ func fromAccountExportEntityToView(rs *entity.AccountExport) view.AccountExport 
 			WorkingDirectory: w.WorkingDirectory, SelfLearningLoopNote: w.SelfLearningLoopNote,
 			ForkOfID: exportID(w.ForkOfID), CreatedAt: w.CreatedAt, ArchivedAt: w.ArchivedAt,
 			Notifications: (*view.AccountExportNotifications)(w.Notifications), ClearContextDefault: w.ClearContextDefault, InputSendDelaySeconds: w.InputSendDelaySeconds,
+			AllowAllCommands: w.AllowAllCommands, AllowedTools: w.AllowedTools,
 		}
 	}
 	exportEventsView(&out, rs)
@@ -198,7 +199,7 @@ func fromAccountExportEntityToView(rs *entity.AccountExport) view.AccountExport 
 	}
 	for i, d := range rs.PanoDocs {
 		out.PanoDocs[i] = view.AccountExportListedDoc{
-			AccountExportPanoDoc: view.AccountExportPanoDoc{ID: exportID(d.ID), Title: d.Title, Markdown: d.Markdown, CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt},
+			AccountExportPanoDoc: view.AccountExportPanoDoc{ID: exportID(d.ID), Title: d.Title, Markdown: d.Markdown, CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt, Color: d.Color, TTLDays: d.TTLDays},
 			Files:                exportFilesView(d.Files),
 		}
 	}

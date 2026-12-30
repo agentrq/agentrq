@@ -432,3 +432,32 @@ func TestPlanTask_ItsScheduleIsDueNow(t *testing.T) {
 		t.Errorf("planned %q due at %d, %q, %v, want %d", m.Status, m.CronDueAt, unscheduled, ok, want)
 	}
 }
+
+// A doc keeps its color and how long it lives, up to this server's most; one
+// that says neither, or something else, is as a new one.
+func TestImportAccountData_ADocKeepsItsColorAndLifetime(t *testing.T) {
+	e := newCutoffEnv(t)
+	f := mondayFile()
+	doc := f.PanoDocs[0]
+	f.PanoDocs = nil
+	for i, d := range []struct {
+		color string
+		ttl   int
+	}{{"blue", 30}, {"", 0}, {"<b>", -5}, {"pink", PanoMaxTTLDays + 1}} {
+		doc.ID, doc.Color, doc.TTLDays = mfID(mon09, int64(20+i)), d.color, d.ttl
+		f.PanoDocs = append(f.PanoDocs, doc)
+	}
+	if _, err := e.bring(context.Background(), impUser, 0, f); err != nil {
+		t.Fatal(err)
+	}
+	var docs []model.PanoDoc
+	if err := e.db.Order("id").Find(&docs).Error; err != nil || len(docs) != 4 {
+		t.Fatalf("%d docs, %v", len(docs), err)
+	}
+	for i, want := range []model.PanoDoc{{Color: uint8(entity.PanoColorBlue), TTLDays: 30}, {TTLDays: PanoDefaultTTLDays}, {TTLDays: PanoDefaultTTLDays}, {Color: uint8(entity.PanoColorPink), TTLDays: PanoMaxTTLDays}} {
+		d := docs[i]
+		if d.Color != want.Color || d.TTLDays != want.TTLDays || d.ExpiresAt.Sub(time.Now()).Round(24*time.Hour) != time.Duration(want.TTLDays)*24*time.Hour {
+			t.Errorf("doc %d is of color %d and lives %d days, to %v", i, d.Color, d.TTLDays, d.ExpiresAt)
+		}
+	}
+}

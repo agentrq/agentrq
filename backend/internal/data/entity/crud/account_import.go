@@ -567,7 +567,6 @@ type (
 		AccountExportPanoDoc
 		Excerpt                       string
 		ChecklistDone, ChecklistTotal int
-		TTLDays                       int
 		ExpiresAt                     time.Time
 	}
 )

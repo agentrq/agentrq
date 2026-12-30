@@ -140,10 +140,11 @@ func FromAccountImportPlanEntityToRows(p entity.AccountImportPlan, nextID func()
 			return model.Preset{ID: r.ID, CreatedAt: r.CreatedAt, UserID: p.UserID, WorkspaceID: r.WorkspaceID, Name: r.Name, Body: r.Body}
 		}),
 		PanoDocs: each(p.PanoDocs, func(d entity.AccountImportPanoDoc) model.PanoDoc {
+			color, _ := entity.ParsePanoColor(d.Color) // the first for one unknown
 			return model.PanoDoc{
 				ID: d.ID, CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt, UserID: p.UserID,
 				Title: d.Title, Excerpt: d.Excerpt, Markdown: d.Markdown, SizeBytes: len(d.Markdown),
-				TTLDays: d.TTLDays, ExpiresAt: d.ExpiresAt, ChecklistDone: d.ChecklistDone, ChecklistTotal: d.ChecklistTotal, Version: 1,
+				Color: uint8(color), TTLDays: d.TTLDays, ExpiresAt: d.ExpiresAt, ChecklistDone: d.ChecklistDone, ChecklistTotal: d.ChecklistTotal, Version: 1,
 			}
 		}),
 	}

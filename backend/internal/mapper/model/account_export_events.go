@@ -54,14 +54,15 @@ func FromWorkflowStepModelToAccountExport(s model.WorkflowStep) entity.AccountEx
 	}
 }
 
-// FromWorkspaceEntityToAccountExport is a workspace as an export has it, with
-// neither the tools nor the commands its agent may use unasked.
+// FromWorkspaceEntityToAccountExport is a workspace as an export has it: of the
+// tools and commands its agent may use unasked, only that there are any.
 func FromWorkspaceEntityToAccountExport(w entity.Workspace) entity.AccountExportWorkspace {
 	out := entity.AccountExportWorkspace{
 		ID: w.ID, Name: w.Name, Description: w.Description, Icon: w.Icon,
 		WorkingDirectory: w.WorkingDirectory, SelfLearningLoopNote: w.SelfLearningLoopNote,
 		ForkOfID: w.ForkOfID, CreatedAt: w.CreatedAt, ArchivedAt: w.ArchivedAt,
 		ClearContextDefault: &w.ClearContextDefault, InputSendDelaySeconds: &w.InputSendDelaySeconds,
+		AllowAllCommands: w.AllowAllCommands, AllowedTools: len(w.AutoAllowedTools) > 0,
 	}
 	if n := w.NotificationSettings; n != nil {
 		out.Notifications = &entity.AccountExportNotifications{

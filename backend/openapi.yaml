@@ -5012,6 +5012,8 @@ components:
                   email: { type: boolean }
               clearContextDefault: { type: boolean }
               inputSendDelaySeconds: { type: integer }
+              allowAllCommands: { type: boolean, description: Whether it was on. An import says so and never turns it on. }
+              allowedTools: { type: boolean, description: "Whether it had any, never which. An import says so and allows none." }
         memories:
           type: array
           items:

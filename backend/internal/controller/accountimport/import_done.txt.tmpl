@@ -17,7 +17,7 @@ These were left out:
 {{range .Imported.Skipped}}
   - {{.}}{{end}}
 {{end}}{{if .Imported.Schedules}}
-These scheduled tasks run again here, from their next time. Pause them on your old server, or they run on both:
+These scheduled tasks run again here, from their next time. Delete them on your old server, or they run on both:
 {{range .Imported.Schedules}}
   - {{.}}{{end}}
 {{end}}{{if .Imported.ActiveTriggers}}
