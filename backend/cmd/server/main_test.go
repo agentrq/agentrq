@@ -92,7 +92,7 @@ func TestLoadConfigTakesTheEnv(t *testing.T) {
 		t.Fatal(err)
 	}
 	// On by default, with limits a first visit to the web app stays under: about
-	// 160 requests in half a second, with the service worker's precache.
+	// 80 requests in half a second, with the service worker's precache.
 	if !cfg.Ddos.Enabled || cfg.Ddos.MaxRequestsPerSecond != 200 || cfg.Ddos.BlockDuration != time.Minute {
 		t.Errorf("ddos = %+v", cfg.Ddos)
 	}

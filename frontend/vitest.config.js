@@ -41,6 +41,7 @@ export default defineConfig({
       provider: 'v8',
       include: [
         'serviceWorker.vite.js',
+        'chunks.vite.js',
         'src/app.js',
         'src/addons.js',
         'src/components/AccountList.vue',

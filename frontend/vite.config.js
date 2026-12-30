@@ -8,6 +8,7 @@ import tailwindcss from '@tailwindcss/vite'
 import { VitePWA } from 'vite-plugin-pwa'
 import { readFileSync } from 'node:fs'
 
+import { chunkGroups } from './chunks.vite.js'
 import { drawersPlugin } from './drawers.vite.js'
 import { serviceWorkerAddress } from './serviceWorker.vite.js'
 
@@ -113,6 +114,9 @@ export default defineConfig({
       },
     }),
   ],
+  build: {
+    rolldownOptions: { output: { codeSplitting: { groups: chunkGroups } } },
+  },
   optimizeDeps: {
     exclude: ['@huggingface/transformers'],
   },
