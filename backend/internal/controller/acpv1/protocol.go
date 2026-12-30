@@ -401,7 +401,8 @@ type toolCallUpdate struct {
 // UnmarshalJSON takes a call with no name of its own by the one its _meta
 // gives: Qwen Code's toolName (mcp__<server>__<tool>, or its own tool's name),
 // which it titles with the call's arguments, or goose's goose.toolCall.toolName
-// (<extension>__<tool>, or shell), which it titles "shell · <command>".
+// (<extension>__<tool>, or shell), which it titles "shell · <command>", or the
+// server and tool Gemini CLI states from 0.67 on, whose title may be an argument.
 func (u *toolCallUpdate) UnmarshalJSON(b []byte) error {
 	type plain toolCallUpdate
 	var w struct {
@@ -420,11 +421,21 @@ func (u *toolCallUpdate) UnmarshalJSON(b []byte) error {
 				ToolName string `json:"toolName"`
 			} `json:"toolCall"`
 		} `json:"goose"`
+		Gemini struct {
+			MCP struct {
+				Server string `json:"server_name"`
+				Tool   string `json:"tool_name"`
+			} `json:"mcp"`
+		} `json:"gemini-cli"`
 	}
 	if u.Name != nil || !lenient(w.Meta, &meta) {
 		return nil
 	}
-	for _, name := range []string{meta.ToolName, meta.Goose.ToolCall.ToolName} {
+	gemini := ""
+	if mcp := meta.Gemini.MCP; mcp.Server != "" && mcp.Tool != "" {
+		gemini = "mcp__" + mcp.Server + "__" + mcp.Tool
+	}
+	for _, name := range []string{meta.ToolName, meta.Goose.ToolCall.ToolName, gemini} {
 		if strings.TrimSpace(name) != "" {
 			u.Name = &name
 			return nil

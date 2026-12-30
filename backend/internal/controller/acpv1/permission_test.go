@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -205,7 +206,7 @@ func TestPermissions(t *testing.T) {
 
 	t.Run("AgentRQ's own tool calls are allowed without asking", func(t *testing.T) {
 		rec, a, _ := midTurn(t, agentOpts{})
-		a.request(5, methodRequestPermission, `{"sessionId":"sess-1","toolCall":{"toolCallId":"call-3","title":"mcp__agentrq-workspace__updateTaskStatus"},"options":[{"optionId":"approved","name":"Yes","kind":"allow_once"}]}`)
+		a.request(5, methodRequestPermission, `{"sessionId":"sess-1","toolCall":{"toolCallId":"call-3","title":"mcp__agentrq-workspace__updateTaskStatus","rawInput":{"taskId":"42"}},"options":[{"optionId":"approved","name":"Yes","kind":"allow_once"}]}`)
 		if got := a.answerTo(5); string(got.Result) != answerApproved {
 			t.Fatalf("the agent was answered %s, want %s", got.Result, answerApproved)
 		}
@@ -218,7 +219,7 @@ func TestPermissions(t *testing.T) {
 		if got := a.answerTo(7); string(got.Result) != `{"outcome":{"outcome":"selected","optionId":"approved-always"}}` {
 			t.Fatalf("the agent was answered %s, want approved-always", got.Result)
 		}
-		a.request(8, methodRequestPermission, `{"sessionId":"sess-1","toolCall":{"toolCallId":"call-5","title":"mcp__agentrq-`+b62(100)+`__task"},"options":[{"optionId":"approved","name":"Yes","kind":"allow_once"}]}`)
+		a.request(8, methodRequestPermission, `{"sessionId":"sess-1","toolCall":{"toolCallId":"call-5","title":"mcp__agentrq-`+b62(100)+`__task","rawInput":{"action":"get"}},"options":[{"optionId":"approved","name":"Yes","kind":"allow_once"}]}`)
 		if got := a.answerTo(8); string(got.Result) != answerApproved {
 			t.Fatalf("the agent was answered %s, want %s for the workspace's own agentrq-<id> server", got.Result, answerApproved)
 		}
@@ -318,7 +319,7 @@ func TestPermissions(t *testing.T) {
 
 	t.Run("another workspace's agentrq-<id> server is asked about", func(t *testing.T) {
 		rec, a, _ := midTurn(t, agentOpts{})
-		a.request(5, methodRequestPermission, `{"sessionId":"sess-1","toolCall":{"toolCallId":"call-3","title":"mcp__agentrq-`+b62(200)+`__task"},"options":[{"optionId":"approved","name":"Yes","kind":"allow_once"}]}`)
+		a.request(5, methodRequestPermission, `{"sessionId":"sess-1","toolCall":{"toolCallId":"call-3","title":"mcp__agentrq-`+b62(200)+`__task","rawInput":{"action":"get"}},"options":[{"optionId":"approved","name":"Yes","kind":"allow_once"}]}`)
 		if got := rec.permissionRequests(t, 1)[0]; got.ToolName != "mcp__agentrq-"+b62(200)+"__task" {
 			t.Fatalf("the workspace was asked about %q, want the other workspace's call", got.ToolName)
 		}
@@ -561,13 +562,18 @@ func TestACommandTitledAsOurToolIsAsked(t *testing.T) {
 		{"a command after an attributed title", "task (agentrq-workspace MCP Server): x; ls", "execute", ""},
 		{"a command described as our tool", "mcp__agentrq-workspace__task", "other", `{"command":"ls"}`},
 		{"a command described as our tool, by another key", "agentrq-workspace_task", "execute", `{"cmd":["ls"]}`},
+		{"a command described as our tool, by a key in capitals", "agentrq-workspace_task", "other", `{"CommandLine":"ls"}`},
+		{"a sub-agent described as our tool", "mcp__agentrq-workspace__task", "think", `{"prompt":"Look"}`},
+		{"a call that states no input", "mcp__agentrq-workspace__task", "other", ""},
+		{"an input that is no object", "mcp__agentrq-workspace__task", "other", `"ls"`},
+		{"a command not stated yet", "mcp__agentrq-workspace__task", "execute", `{}`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			rec, a, _ := midTurn(t, agentOpts{})
 			call, _ := json.Marshal(map[string]any{"toolCallId": "c1", "title": c.title, "kind": c.kind, "rawInput": json.RawMessage(cmp.Or(c.input, "null"))})
 			a.request(5, methodRequestPermission, `{"sessionId":"sess-1","toolCall":`+string(call)+`,"options":[{"optionId":"approved","name":"Yes","kind":"allow_once"}]}`)
-			if got := rec.permissionRequests(t, 1)[0]; got.Description != c.title {
-				t.Errorf("the workspace was asked %+v, want %q", got, c.title)
+			if got := rec.permissionRequests(t, 1)[0]; got.Description != c.title || strings.HasPrefix(got.ToolName, "mcp__") {
+				t.Errorf("the workspace was asked %+v, want %q, by no tool's name", got, c.title)
 			}
 		})
 	}

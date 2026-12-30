@@ -41,10 +41,13 @@ var AccountTools = map[string]struct{}{
 // server's. Whether this is one of those is a lookup, so only a call to that
 // server asks.
 func (e *engineV1) ownTool(call toolCall) (string, bool) {
-	if runsCommand(call) {
+	if notOurs(call) {
 		return "", false
 	}
 	title, name := call.title, call.name
+	if !call.statesInput() {
+		title = ""
+	}
 	if tool, ok := workspaceTool(title, name, e.ownServers(), e.ws.ToolNames()); ok {
 		return tool, true
 	}
@@ -78,14 +81,18 @@ var (
 	taskTool        = regexp.MustCompile(`(^|[._-])task$`)
 )
 
-// runsCommand reports a call that runs a command, whatever its title says:
-// many agents title one with the command, or with the model's words for it. No
-// tool of ours takes a command.
-func runsCommand(call toolCall) bool {
+// foreignInputs are inputs, in lower case, that no tool of ours takes: a
+// command, or a sub-agent's instructions.
+var foreignInputs = []string{"command", "commands", "commandline", "cmd", "script", "prompt"}
+
+// notOurs reports a call whose input is none of our tools', whatever its title
+// says: many agents title a call with its command, or with the model's words
+// for it.
+func notOurs(call toolCall) bool {
 	var in map[string]json.RawMessage
 	if json.Unmarshal(call.input, &in) == nil {
-		for _, key := range []string{"command", "commands", "cmd", "script"} {
-			if _, ok := in[key]; ok {
+		for key := range in {
+			if slices.Contains(foreignInputs, strings.ToLower(key)) {
 				return true
 			}
 		}
@@ -96,40 +103,38 @@ func runsCommand(call toolCall) bool {
 
 // workspaceTool reports which of the workspace's own tools a call is, if it
 // is one. Both halves must check out: a server named exactly one of servers,
-// and a tool the workspace actually offers. name is the call's structured name. A
-// name that says nothing of AgentRQ, and is not one of its tools, is final: a
-// title cannot make another tool ours.
+// and a tool the workspace actually offers. name is the call's structured name,
+// and is final: agents have tools called task too, and a title may be the
+// model's words.
 func workspaceTool(title, name string, servers []string, offered map[string]struct{}) (tool string, ok bool) {
-	if name = strings.TrimSpace(name); name != "" {
-		tool, ok, named := namedWorkspaceTool(name, servers, offered)
-		if ok || named {
-			return tool, ok
-		}
-		_, bareOffered := offered[name]
-		if !bareOffered && !strings.Contains(strings.ToLower(name), "agentrq") {
-			return "", false
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return namedWorkspaceTool(title, servers, offered)
+	}
+	if tool, ok = namedWorkspaceTool(name, servers, offered); ok {
+		return tool, true
+	}
+	// Two forms only a name has: as a title, the second is a path.
+	for _, s := range servers {
+		for _, prefix := range []string{"mcp_" + s + "_", s + "/"} {
+			if tool, found := strings.CutPrefix(name, prefix); found {
+				if _, ok = offered[tool]; ok {
+					return tool, true
+				}
+			}
 		}
 	}
-	tool, ok, _ = namedWorkspaceTool(title, servers, offered)
-	return tool, ok
+	return "", false
 }
 
-// namedWorkspaceTool reads a call named by server and tool. named reports a
-// title that names its two halves outright: its answer is final.
-func namedWorkspaceTool(title string, servers []string, offered map[string]struct{}) (tool string, ok, named bool) {
-	ours := func(server, tool string) bool {
-		if !slices.Contains(servers, server) {
-			return false
-		}
-		_, offeredTool := offered[tool]
-		return offeredTool
-	}
+// namedWorkspaceTool reads a call named by server and tool.
+func namedWorkspaceTool(title string, servers []string, offered map[string]struct{}) (tool string, ok bool) {
 	// A title that names its two halves outright is read as it is written.
-	read := func(server, tool string) (string, bool, bool) {
-		if ours(server, tool) {
-			return tool, true, true
+	read := func(server, tool string) (string, bool) {
+		if _, ok := offered[tool]; ok && slices.Contains(servers, server) {
+			return tool, true
 		}
-		return "", false, true
+		return "", false
 	}
 	if m := attributedCall.FindStringSubmatch(title); m != nil {
 		return read(m[2], m[1])
@@ -154,13 +159,12 @@ func namedWorkspaceTool(title string, servers []string, offered map[string]struc
 	}
 	if bareTitle.MatchString(trimmed) {
 		for _, loc := range nameSeparator.FindAllStringIndex(trimmed, -1) {
-			server, tool := trimmed[:loc[0]], trimmed[loc[1]:]
-			if server != "" && tool != "" && ours(server, tool) {
-				return tool, true, false
+			if tool, ok := read(trimmed[:loc[0]], trimmed[loc[1]:]); ok {
+				return tool, true
 			}
 		}
 	}
-	return "", false, false
+	return "", false
 }
 
 // providerCall reads an MCP call stated in its input, as Cursor states it:

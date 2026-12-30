@@ -58,9 +58,19 @@ func (e *engineV1) requestPermission(ctx context.Context, params json.RawMessage
 	}
 	known := s.proj.toolCall(req.ToolCall.ToolCallID)
 	call := describeToolCall(known, req.ToolCall)
-	title, name, kind, rawInput := call.label(), call.name, call.kind, call.rawInput
-	if _, ours := e.ownTool(call); ours {
-		return requestPermissionResponse{Outcome: allowOwnTool(req.Options)}, nil
+	title, rawInput := call.label(), call.rawInput
+	tool, ours := e.ownTool(call)
+	s.proj.allowedOwn(req.ToolCall.ToolCallID, tool)
+	if ours {
+		outcome := allowOwnTool(req.Options)
+		if _, told := e.ownTool(known); !told {
+			// Only its request says whose call it is, as Gemini CLI's does: the
+			// agent is not to stop asking.
+			if once := outcomeFor(req.Options, "allow"); allows(req.Options, once) {
+				outcome = once
+			}
+		}
+		return requestPermissionResponse{Outcome: outcome}, nil
 	}
 	if e.taskOf(s) == 0 {
 		// An idle session has no task to show a card on, so no one could
@@ -71,7 +81,7 @@ func (e *engineV1) requestPermission(ctx context.Context, params json.RawMessage
 	key := req.SessionID + ":" + req.ToolCall.ToolCallID
 	ask := agentlink.PermissionRequest{
 		TaskID:   b62(e.taskOf(s)),
-		ToolName: toolNameOf(name, kind, title), Description: title, InputPreview: inputPreview(rawInput),
+		ToolName: call.toolName(), Description: title, InputPreview: inputPreview(rawInput),
 		RuleName: title,
 	}
 	asks := whatAsks(ask, req.ToolCall)

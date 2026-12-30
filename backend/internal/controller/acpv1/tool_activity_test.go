@@ -125,7 +125,7 @@ func TestToolActivity(t *testing.T) {
 	t.Run("a call with nothing to show streams that it runs; the workspace's own tools and an idle session stream nothing", func(t *testing.T) {
 		rec, a, l := midTurn(t, agentOpts{})
 		a.update("sess-1", `{"sessionUpdate":"tool_call","toolCallId":"c1","title":"Think","status":"in_progress"}`)
-		a.update("sess-1", `{"sessionUpdate":"tool_call","toolCallId":"c2","title":"mcp__agentrq-workspace__task","kind":"other","status":"in_progress"}`)
+		a.update("sess-1", `{"sessionUpdate":"tool_call","toolCallId":"c2","title":"mcp__agentrq-workspace__task","kind":"other","status":"in_progress","rawInput":{"action":"get"}}`)
 		a.sync(l)
 		if got := rec.streamed(); len(got) != 1 || !reflect.DeepEqual(got[0].a, agentlink.ToolActivity{Status: "running"}) {
 			t.Fatalf("streamed %+v, want only that the first call runs", got)
