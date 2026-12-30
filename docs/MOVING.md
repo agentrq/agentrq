@@ -72,7 +72,11 @@ it.
   them**, unless it is enrolled under another `--profile`. The custom agents are
   also in `~/.config/agentrqd/agents/<profile>.json`
   (`%AppData%\agentrqd\agents\` on Windows), which you can copy first.
-- **Attachments and Pano files.** Download the ones you need.
+- **Attachments and files of Pano docs** do not come along yet. The file only
+  lists them, with a link to each where the old server has public ones
+  (`AGENTRQ_S3_PUBLIC_URL`). Whoever has the file can open those links, so keep
+  it private, and keep it: a later version may fetch the files from it.
+  Download the ones you need before the old server is gone.
 - **Teams.** Export each on its own page.
 
 ## Set up again on the new server

@@ -99,6 +99,14 @@ func (s *publicS3Service) CurrentURL(id string) string {
 	return s.urlBase + "/" + escapeKey(id)
 }
 
+func (s *publicS3Service) bucketURL(id, saved string) string {
+	link := s.client.PublicURL(context.Background(), s.namespace, id)
+	if link == "" || saved == "" || saved == link {
+		return link
+	}
+	return s.urlBase + "/" + escapeKey(id)
+}
+
 func (s *s3Service) Save(id string, dataBase64 string) error {
 	return s.put(id, dataBase64, octetStream)
 }

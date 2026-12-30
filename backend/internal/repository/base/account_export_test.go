@@ -21,7 +21,7 @@ func exportDB(t *testing.T) (*gorm.DB, Repository) {
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
-	if err := db.AutoMigrate(&model.AccountExport{}, &model.Preset{}, &model.WorkspaceGitSync{}, &model.Memory{}, &model.PanoDoc{}, &model.Task{}, &model.Message{}); err != nil {
+	if err := db.AutoMigrate(&model.AccountExport{}, &model.Preset{}, &model.WorkspaceGitSync{}, &model.Memory{}, &model.PanoDoc{}, &model.PanoFile{}, &model.Task{}, &model.Message{}); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 	return db, New(&mockDB{db: db})
@@ -165,5 +165,14 @@ func TestAccountExports_RecordListAndForget(t *testing.T) {
 	none, err := repo.ListAccountExportsSince(ctx, FileOf{UserID: 99, Kind: "account"}, since)
 	if err != nil || none == nil || len(none) != 0 {
 		t.Fatalf("an account with no exports read %v, %v; want an empty list", none, err)
+	}
+}
+
+func TestExportPanoFiles_OfTheDocsAsked(t *testing.T) {
+	db, repo := exportDB(t)
+	create(t, db, &model.PanoFile{ID: 3, DocID: 1}, &model.PanoFile{ID: 2, DocID: 5}, &model.PanoFile{ID: 1, DocID: 5}, &model.PanoFile{ID: 4, DocID: 6})
+	files, err := repo.ExportPanoFiles(context.Background(), []int64{5, 1})
+	if err != nil || len(files) != 3 || files[0].ID != 3 || files[1].ID != 1 || files[2].ID != 2 {
+		t.Errorf("read %+v, %v", files, err)
 	}
 }

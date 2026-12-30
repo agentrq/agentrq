@@ -413,3 +413,29 @@ func TestSaveRawAttachment(t *testing.T) {
 		t.Fatalf("stored %q, %v", b, err)
 	}
 }
+
+// Only a blob known to be in the bucket gets the bucket's link.
+func TestBucketURL(t *testing.T) {
+	client := s3mocks.NewMockService(gomock.NewController(t))
+	s := WithFallback(NewS3Public(client, "a", "https://app.example/storage/a"), NewS3(client, "old"))
+	for name, tc := range map[string]struct{ public, saved, want string }{
+		"no publicUrl":          {"", "https://app.example/storage/a/k", ""},
+		"saved under it":        {"https://cdn/a/k", "https://cdn/a/k", "https://cdn/a/k"},
+		"saved at the bucket":   {"https://cdn/a/k", "https://s3.example/b/a/k", "https://app.example/storage/a/k"},
+		"saved by the server":   {"https://cdn/a/k", "https://app.example/storage/a/k", "https://app.example/storage/a/k"},
+		"at its former address": {"https://cdn/a/k", "https://old.example/storage/a/k", "https://app.example/storage/a/k"},
+		"no link saved":         {"https://cdn/a/k", "", "https://cdn/a/k"},
+	} {
+		client.EXPECT().PublicURL(gomock.Any(), "a", "k").Return(tc.public)
+		if got := BucketURL(s, "k", tc.saved); got != tc.want {
+			t.Errorf("%s: %q, want %q", name, got, tc.want)
+		}
+	}
+	local, err := NewNestedPublic(t.TempDir(), "https://app.example/storage/a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := BucketURL(local, "k", ""); got != "" {
+		t.Errorf("on disk: %q", got)
+	}
+}

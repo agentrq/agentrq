@@ -14,6 +14,8 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
+	s3mocks "github.com/agentrq/agentrq/backend/internal/service/mocks/s3"
+	"github.com/agentrq/agentrq/backend/internal/service/storage"
 	"github.com/golang/mock/gomock"
 	"github.com/mustafaturan/monoflake"
 )
@@ -142,6 +144,7 @@ func TestExportAccountData_GathersEverythingTheAccountOwns(t *testing.T) {
 	expectEventReads(e, 6, nil)
 	e.repo.EXPECT().ExportMemories(gomock.Any(), testUserID, int64(0), "", exportMemoryPage).Return([]model.Memory{{WorkspaceID: 7, Name: "memory.md", Content: "# m", UpdatedAt: at}}, nil)
 	e.repo.EXPECT().ExportPanoDocs(gomock.Any(), testUserID, gomock.Any(), int64(0), exportDocPage).Return([]model.PanoDoc{{ID: 4, Title: "Plan", Markdown: "# p", CreatedAt: at, UpdatedAt: at}}, nil)
+	e.repo.EXPECT().ExportPanoFiles(gomock.Any(), []int64{4}).Return(nil, nil)
 	e.repo.EXPECT().ExportTasks(gomock.Any(), testUserID, int64(0), exportTaskPage).Return([]model.Task{
 		{ID: 10, WorkspaceID: 7, ParentID: 2, Title: "Fix", Body: "b", Status: "completed", CreatedBy: "human", Assignee: "agent", CronSchedule: "", CreatedAt: at, UpdatedAt: at,
 			CompletionTriggerType: 2, EventID: 21, WorkflowID: 24, WorkflowDepth: 3, TriggerID: 23},
@@ -190,7 +193,7 @@ func TestExportAccountData_GathersEverythingTheAccountOwns(t *testing.T) {
 	if len(rs.Memories) != 1 || rs.Memories[0] != (entity.AccountExportMemory{WorkspaceID: 7, Name: "memory.md", Content: "# m", UpdatedAt: at}) {
 		t.Errorf("memories %+v", rs.Memories)
 	}
-	if len(rs.PanoDocs) != 1 || rs.PanoDocs[0] != (entity.AccountExportPanoDoc{ID: 4, Title: "Plan", Markdown: "# p", CreatedAt: at, UpdatedAt: at}) {
+	if len(rs.PanoDocs) != 1 || !reflect.DeepEqual(rs.PanoDocs[0], entity.AccountExportPanoDoc{ID: 4, Title: "Plan", Markdown: "# p", CreatedAt: at, UpdatedAt: at}) {
 		t.Errorf("pano docs %+v", rs.PanoDocs)
 	}
 	if len(rs.Tasks) != 2 {
@@ -200,7 +203,7 @@ func TestExportAccountData_GathersEverythingTheAccountOwns(t *testing.T) {
 	if first.CompletionTriggerType != 2 || first.EventID != 21 || first.WorkflowID != 24 || first.WorkflowDepth != 3 || first.FromEventID != 23 {
 		t.Errorf("the first task's links are %+v", first)
 	}
-	if first.ID != 10 || first.ParentID != 2 || first.Status != "completed" || first.Assignee != "agent" || len(first.Messages) != 1 || first.Messages[0] != (entity.AccountExportMessage{Sender: "agent", Text: "done", CreatedAt: at}) {
+	if first.ID != 10 || first.ParentID != 2 || first.Status != "completed" || first.Assignee != "agent" || len(first.Messages) != 1 || !reflect.DeepEqual(first.Messages[0], entity.AccountExportMessage{Sender: "agent", Text: "done", CreatedAt: at}) {
 		t.Errorf("the first task is %+v", first)
 	}
 	if rs.Tasks[1].Messages == nil || len(rs.Tasks[1].Messages) != 0 {
@@ -269,6 +272,14 @@ func TestExportAccountData_StopsAtTheFirstFailedRead(t *testing.T) {
 			e.repo.EXPECT().ListWorkspaces(gomock.Any(), testUserID, true).Return(nil, nil)
 			e.repo.EXPECT().ExportMemories(gomock.Any(), testUserID, int64(0), "", exportMemoryPage).Return(nil, nil)
 			e.repo.EXPECT().ExportPanoDocs(gomock.Any(), testUserID, gomock.Any(), int64(0), exportDocPage).Return(nil, failed)
+		}},
+		{"pano files", func(e *machineTelemetryEnv) {
+			e.repo.EXPECT().ListAccountSettings(gomock.Any(), testUserID).Return(nil, nil)
+			e.repo.EXPECT().ExportPresets(gomock.Any(), testUserID).Return(nil, nil)
+			e.repo.EXPECT().ListWorkspaces(gomock.Any(), testUserID, true).Return(nil, nil)
+			e.repo.EXPECT().ExportMemories(gomock.Any(), testUserID, int64(0), "", exportMemoryPage).Return(nil, nil)
+			e.repo.EXPECT().ExportPanoDocs(gomock.Any(), testUserID, gomock.Any(), int64(0), exportDocPage).Return([]model.PanoDoc{{ID: 4}}, nil)
+			e.repo.EXPECT().ExportPanoFiles(gomock.Any(), []int64{4}).Return(nil, failed)
 		}},
 		{"events", func(e *machineTelemetryEnv) { expectReadsBeforeEvents(e); expectEventReads(e, 1, failed) }},
 		{"triggers", func(e *machineTelemetryEnv) { expectReadsBeforeEvents(e); expectEventReads(e, 2, failed) }},
@@ -438,6 +449,7 @@ func TestExportAccountData_ReadsEveryPageOfMemoriesAndDocs(t *testing.T) {
 	e.repo.EXPECT().ExportMemories(gomock.Any(), testUserID, int64(0), "", exportMemoryPage).Return(memories, nil)
 	e.repo.EXPECT().ExportMemories(gomock.Any(), testUserID, int64(7), "z.md", exportMemoryPage).Return([]model.Memory{{WorkspaceID: 8}}, nil)
 	e.repo.EXPECT().ExportPanoDocs(gomock.Any(), testUserID, gomock.Any(), int64(0), exportDocPage).Return(docs, nil)
+	e.repo.EXPECT().ExportPanoFiles(gomock.Any(), gomock.Len(len(docs))).Return(nil, nil)
 	e.repo.EXPECT().ExportPanoDocs(gomock.Any(), testUserID, gomock.Any(), int64(9), exportDocPage).Return(nil, nil)
 	expectEventReads(e, 6, nil)
 	e.repo.EXPECT().ExportTasks(gomock.Any(), testUserID, int64(0), exportTaskPage).Return(nil, nil)
@@ -489,6 +501,7 @@ func TestExportAccountData_StopsWhenItCannotWrite(t *testing.T) {
 		e.repo.EXPECT().ListWorkspaces(gomock.Any(), testUserID, true).Return(nil, nil).AnyTimes()
 		e.repo.EXPECT().ExportMemories(gomock.Any(), testUserID, int64(0), "", exportMemoryPage).Return([]model.Memory{{}}, nil).AnyTimes()
 		e.repo.EXPECT().ExportPanoDocs(gomock.Any(), testUserID, gomock.Any(), int64(0), exportDocPage).Return([]model.PanoDoc{{}}, nil).AnyTimes()
+		e.repo.EXPECT().ExportPanoFiles(gomock.Any(), gomock.Any()).Return(nil, nil).AnyTimes()
 		e.repo.EXPECT().ListEventsByUser(gomock.Any(), testUserID).Return(nil, nil).AnyTimes()
 		e.repo.EXPECT().ExportEventTriggers(gomock.Any(), testUserID).Return(nil, nil).AnyTimes()
 		e.repo.EXPECT().ListWorkflowsByUser(gomock.Any(), testUserID).Return(nil, nil).AnyTimes()
@@ -543,6 +556,65 @@ func TestExportAccountData_AFailedOneIsNotCounted(t *testing.T) {
 			_, err := e.controller.ExportAccountData(ctx, exportRequest(), func(*entity.AccountExport) error { return nil })
 			if !errors.Is(err, failed) {
 				t.Errorf("returned %v", err)
+			}
+		})
+	}
+}
+
+// linkedBucket is a bucket whose files anybody can read under a publicUrl.
+func linkedBucket(t *testing.T, public string) storage.Service {
+	t.Helper()
+	client := s3mocks.NewMockService(gomock.NewController(t))
+	client.EXPECT().PublicURL(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, namespace, key string) string {
+		if public == "" {
+			return ""
+		}
+		return public + "/" + namespace + "/" + key
+	}).AnyTimes()
+	return storage.NewS3Public(client, "files", "https://app.example/storage/artifacts")
+}
+
+// Each attachment of a task and a message, and each file of a doc, is listed,
+// with an address only where that one lasts.
+func TestExportAccountData_ListsAttachments(t *testing.T) {
+	const key = "w-00000000007/0000000000A/00000000001"
+	atts := []byte(`[{"id":"00000000001","filename":"a.png","mimeType":"image/png","url":"https://files.example/files/` + key + `"},{"id":"00000000002","filename":"old.txt","mimeType":"text/plain"}]`)
+	for name, tc := range map[string]struct{ public, image, doc string }{
+		"with a publicUrl": {"https://files.example", "https://files.example/files/" + key, "https://files.example/files/p/9"},
+		"with none":        {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			noExportCap(t)
+			e := newMachineTelemetryEnv(t)
+			c := e.controller.(*controller)
+			c.storage, c.panoStorage = linkedBucket(t, tc.public), linkedBucket(t, tc.public)
+			e.repo.EXPECT().ListAccountSettings(gomock.Any(), testUserID).Return(nil, nil)
+			e.repo.EXPECT().ExportPresets(gomock.Any(), testUserID).Return(nil, nil)
+			e.repo.EXPECT().ListWorkspaces(gomock.Any(), testUserID, true).Return(nil, nil)
+			e.repo.EXPECT().ExportMemories(gomock.Any(), testUserID, int64(0), "", exportMemoryPage).Return(nil, nil)
+			e.repo.EXPECT().ExportPanoDocs(gomock.Any(), testUserID, gomock.Any(), int64(0), exportDocPage).Return([]model.PanoDoc{{ID: 4}, {ID: 5}}, nil)
+			e.repo.EXPECT().ExportPanoFiles(gomock.Any(), []int64{4, 5}).Return([]model.PanoFile{{ID: 9, DocID: 5, Linked: true, Filename: "c.pdf", MimeType: "application/pdf", SizeBytes: 3, StorageID: "p/9"}}, nil)
+			expectEventReads(e, 6, nil)
+			e.repo.EXPECT().ExportTasks(gomock.Any(), testUserID, int64(0), exportTaskPage).Return([]model.Task{{ID: 10, Attachments: atts}, {ID: 11, Attachments: []byte("no json")}}, nil)
+			e.repo.EXPECT().ExportMessages(gomock.Any(), []int64{10, 11}).Return([]model.Message{{TaskID: 11, Attachments: atts}}, nil)
+			var whole entity.AccountExport
+			rs, err := c.ExportAccountData(context.Background(), exportRequest(), func(part *entity.AccountExport) error {
+				joined(&whole, part)
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := []entity.AccountExportFile{{ID: "00000000001", Name: "a.png", Type: "image/png", URL: tc.image}, {ID: "00000000002", Name: "old.txt", Type: "text/plain"}}
+			if !reflect.DeepEqual(whole.Tasks[0].Files, want) || whole.Tasks[1].Files != nil || !reflect.DeepEqual(whole.Tasks[1].Messages[0].Files, want) {
+				t.Errorf("listed %+v", whole.Tasks)
+			}
+			doc := []entity.AccountExportFile{{ID: "00000000009", Name: "c.pdf", Type: "application/pdf", Size: 3, URL: tc.doc, Linked: true}}
+			if whole.PanoDocs[0].Files != nil || !reflect.DeepEqual(whole.PanoDocs[1].Files, doc) {
+				t.Errorf("listed %+v", whole.PanoDocs)
+			}
+			if said := len(rs.Notes) == 1 && rs.Notes[0].Text == noteLinks; said != (tc.public != "") {
+				t.Errorf("noted %+v", rs.Notes)
 			}
 		})
 	}

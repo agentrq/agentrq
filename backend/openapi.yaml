@@ -915,7 +915,8 @@ paths:
         agentrq-export-YYYY-MM-DD.json.gz: its profile, settings, presets,
         workspaces (archived ones too), memories, Pano docs, events with their
         triggers and workflows, skills with their files, and every task with
-        its messages. Attachments are left out. An account may download it
+        its messages. Attachments, and the files of Pano docs, are only listed, each with its
+        link where the server keeps a lasting public one (`s3.publicUrl`). An account may download it
         account.maxExportsPerDay times in any 24 hours, and is emailed each
         time when SMTP is set up.
       responses:
@@ -4893,6 +4894,16 @@ components:
             Present only when a single memory was requested by name; the list
             omits it.
 
+    AccountExportFile:
+      type: object
+      description: An attachment, or a file of a Pano doc, whose content is not in the export. An import does not take them yet.
+      properties:
+        id: { type: string }
+        name: { type: string }
+        type: { type: string }
+        size: { type: integer, format: int64, description: 'In bytes; not there when the server does not know it, as of an attachment.' }
+        url: { type: string, description: 'Where anybody can read it; not there on a server that keeps no lasting public links.' }
+        linked: { type: boolean, description: "The Pano doc's text links to it." }
     AccountExport:
       type: object
       description: >
@@ -4962,6 +4973,7 @@ components:
               markdown: { type: string }
               createdAt: { type: string, format: date-time }
               updatedAt: { type: string, format: date-time }
+              files: { type: array, items: { $ref: '#/components/schemas/AccountExportFile' } }
         events:
           type: array
           items:
@@ -5064,6 +5076,7 @@ components:
               workflowId: { type: string }
               workflowDepth: { type: integer }
               fromEventId: { type: string, description: The event that made it. }
+              attachments: { type: array, items: { $ref: '#/components/schemas/AccountExportFile' } }
               messages:
                 type: array
                 items:
@@ -5075,6 +5088,7 @@ components:
                       description: Who wrote it, or answered it, when a person did.
                     text: { type: string }
                     createdAt: { type: string, format: date-time }
+                    attachments: { type: array, items: { $ref: '#/components/schemas/AccountExportFile' } }
         sections:
           type: object
           description: What the server's add-ons keep of the account, by the add-on's name.

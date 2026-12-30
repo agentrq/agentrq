@@ -66,6 +66,10 @@ transaction in `repository/base`.
   import that had the task (`core.older:` in the sections), not the last one. Only a task unchanged since its import, or
   a setting still at its default, and shown by its name here, not the file's. A
   field added to the export has the same gap: complete it here, or name it.
+- **The export lists attachments; the import reads past them.** The records an
+  import reads have no such lists, as a file could make one any length and fill
+  the memory. Links are listed only where the bucket has a `publicUrl`, and a
+  file saved before it had one gets the server's own (`storage.BucketURL`).
 - **A record holds no list of the file's length**: a million empty ones are a
   few MB of file and a GB of memory. Workflow steps are records of their own,
   read and counted one by one, and a workspace's channels are switches.

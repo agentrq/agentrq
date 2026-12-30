@@ -237,6 +237,23 @@ type (
 		Markdown  string
 		CreatedAt time.Time
 		UpdatedAt time.Time
+		// Files are listed only, as a task's: an import reads past them.
+		Files []AccountExportFile
+	}
+
+	// AccountExportFile is an attachment of a task or a message, or a file of a
+	// Pano doc, whose content is not in the export.
+	AccountExportFile struct {
+		ID   string
+		Name string
+		Type string
+		// Size is in bytes, 0 when the server keeps none: an attachment's.
+		Size int64
+		// URL is where anybody can read it, "" when the server keeps no lasting
+		// public link to it.
+		URL string
+		// Linked is a Pano doc's file its text links to, not one attached.
+		Linked bool
 	}
 
 	AccountExportTask struct {
@@ -262,6 +279,7 @@ type (
 		WorkflowDepth         int
 		FromEventID           int64
 		Messages              []AccountExportMessage
+		Files                 []AccountExportFile
 	}
 
 	AccountExportMessage struct {
@@ -270,6 +288,7 @@ type (
 		PersonName string
 		Text       string
 		CreatedAt  time.Time
+		Files      []AccountExportFile
 	}
 )
 

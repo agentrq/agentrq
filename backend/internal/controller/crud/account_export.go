@@ -19,6 +19,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/bigwork"
 	"github.com/agentrq/agentrq/backend/internal/service/idgen"
+	"github.com/agentrq/agentrq/backend/internal/service/storage"
 	"github.com/mustafaturan/monoflake"
 )
 
@@ -55,7 +56,8 @@ type AccountExportController interface {
 // then reads the account's settings, presets, workspaces
 // (archived too), memories, Pano docs, events with their triggers and
 // workflows, skills with their files, and every task with its conversation.
-// Attachments are left out: they are downloaded where they are shown.
+// Attachments are only listed, each with its link where the server keeps a
+// lasting public one.
 //
 // It hands write a part at a time, in the order of the file, and keeps none:
 // a large account would take most of a small server's memory. For the same
@@ -101,6 +103,9 @@ func (c *controller) ExportAccountData(ctx context.Context, req entity.ExportAcc
 			return nil, err
 		}
 	}
+	if x.linked {
+		x.notes = append(x.notes, addon.DataNote{Text: noteLinks})
+	}
 	for _, say := range c.addOns.ExportNotes {
 		if err := guarded(func() error {
 			notes, err := say(ctx, uid, person)
@@ -129,12 +134,29 @@ type accountExport struct {
 	now   time.Time
 	write func(part *entity.AccountExport) error
 	notes []addon.DataNote
+	// linked is whether the file has a link to an attachment.
+	linked bool
+}
+
+// noteLinks is what the links in a file mean to who has it.
+const noteLinks = "The file has links to your attachments and to the files of your Pano docs. They work until this server, or its data, is gone. Keep the export private: whoever has it can open them."
+
+// hasLinks reports whether e has a file with a link.
+func hasLinks(e *entity.AccountExport) bool {
+	linked := func(files []entity.AccountExportFile) bool {
+		return slices.ContainsFunc(files, func(f entity.AccountExportFile) bool { return f.URL != "" })
+	}
+	return slices.ContainsFunc(e.PanoDocs, func(d entity.AccountExportPanoDoc) bool { return linked(d.Files) }) ||
+		slices.ContainsFunc(e.Tasks, func(t entity.AccountExportTask) bool {
+			return linked(t.Files) || slices.ContainsFunc(t.Messages, func(m entity.AccountExportMessage) bool { return linked(m.Files) })
+		})
 }
 
 // part writes e without what was made after the export began.
 func (x *accountExport) part(e entity.AccountExport) error {
 	e.ExportedAt = x.now
 	dropLater(&e)
+	x.linked = x.linked || hasLinks(&e)
 	return x.write(&e)
 }
 
@@ -199,9 +221,21 @@ func (x *accountExport) panoDocs(ctx context.Context) error {
 		}
 		return x.c.repository.ExportPanoDocs(ctx, x.uid, x.now, last.ID, exportDocPage)
 	}, func(docs []model.PanoDoc) error {
+		ids := make([]int64, len(docs))
+		for i, d := range docs {
+			ids[i] = d.ID
+		}
+		files, err := x.c.repository.ExportPanoFiles(ctx, ids)
+		if err != nil {
+			return err
+		}
+		of := map[int64][]entity.AccountExportFile{}
+		for _, f := range files {
+			of[f.DocID] = append(of[f.DocID], mapper.FromPanoFileModelToAccountExport(f, storage.BucketURL(x.c.panoStorage, f.StorageID, "")))
+		}
 		var out entity.AccountExport
 		for _, d := range docs {
-			out.PanoDocs = append(out.PanoDocs, entity.AccountExportPanoDoc{ID: d.ID, Title: d.Title, Markdown: d.Markdown, CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt})
+			out.PanoDocs = append(out.PanoDocs, entity.AccountExportPanoDoc{ID: d.ID, Title: d.Title, Markdown: d.Markdown, CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt, Files: of[d.ID]})
 		}
 		return x.part(out)
 	})
@@ -357,7 +391,7 @@ func (c *controller) appendExportTasks(ctx context.Context, out *entity.AccountE
 	}
 	byTask := make(map[int64][]entity.AccountExportMessage, len(tasks))
 	for _, m := range messages {
-		byTask[m.TaskID] = append(byTask[m.TaskID], entity.AccountExportMessage{Sender: m.Sender, PersonName: name(m.ByUserID), Text: m.Text, CreatedAt: m.CreatedAt})
+		byTask[m.TaskID] = append(byTask[m.TaskID], entity.AccountExportMessage{Sender: m.Sender, PersonName: name(m.ByUserID), Text: m.Text, CreatedAt: m.CreatedAt, Files: mapper.FromAttachmentsToAccountExport(m.Attachments, c.attachmentURL)})
 	}
 	for _, t := range tasks {
 		msgs := byTask[t.ID]
@@ -367,9 +401,19 @@ func (c *controller) appendExportTasks(ctx context.Context, out *entity.AccountE
 		out.Tasks = append(out.Tasks, entity.AccountExportTask{
 			ID: t.ID, WorkspaceID: t.WorkspaceID, ParentID: t.ParentID, Title: t.Title, Body: t.Body,
 			Status: t.Status, CreatedBy: t.CreatedBy, CreatedByName: name(t.CreatedByUserID), Assignee: t.Assignee, CronSchedule: t.CronSchedule,
-			CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt, Messages: msgs,
+			CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt, Messages: msgs, Files: mapper.FromAttachmentsToAccountExport(t.Attachments, c.attachmentURL),
 			CompletionTriggerType: t.CompletionTriggerType, EventID: t.EventID, WorkflowID: t.WorkflowID, WorkflowDepth: t.WorkflowDepth, FromEventID: t.TriggerID,
 		})
 	}
 	return nil
+}
+
+// attachmentURL is where anybody can read the attachment id, saved being the link saved with it; "" when nobody can.
+func (c *controller) attachmentURL(id, saved string) string {
+	// One from before the links was kept flat, and never got one.
+	key := storage.LinkedKey(saved, id)
+	if key == "" {
+		return ""
+	}
+	return storage.BucketURL(c.storage, key, saved)
 }
