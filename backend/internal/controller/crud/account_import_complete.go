@@ -46,7 +46,7 @@ func olderImports(sections map[string]time.Time) []olderFile {
 // gap here one that a file left: after it, what is empty or off here is so
 // because a person wants it.
 func (a *accountImport) completes() bool {
-	return a.file.HasEvents && (a.cutoff.IsZero() || len(a.older) > 0)
+	return a.file.HasEvents && !a.again && (a.cutoff.IsZero() || len(a.older) > 0)
 }
 
 // broughtIn is when the older file that had the task came in, false for one

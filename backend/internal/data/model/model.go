@@ -74,6 +74,9 @@ type (
 		// have, and that no other task of its workspace is ongoing.
 		IfStatus      string `gorm:"-"`
 		IfNoneOngoing bool   `gorm:"-"`
+		// BlockerTaskIDs are the tasks a new task waits on, written with its
+		// row as TaskBlockers.
+		BlockerTaskIDs []int64 `gorm:"-"`
 		// StatusChanged says the write returning this task changed its
 		// status, compared under the row's lock. Not stored.
 		StatusChanged bool `gorm:"-"`
@@ -360,6 +363,9 @@ type (
 		Sections string `gorm:"type:text"`
 		JobID    int64  `gorm:"not null;default:0"`
 		Result   string `gorm:"type:text"`
+		// Held is what another account had of its file, JSON of an
+		// entity.AccountImportHeldBack: a later import may still bring it in.
+		Held string `gorm:"type:text"`
 		// ImportedAt is when, in UTC: the cleanup of finished tasks takes the
 		// account's as touched then, so what came in with old dates stays.
 		ImportedAt time.Time
@@ -1333,6 +1339,9 @@ const (
 	// An account's data imported: only one that is done is stored. Emitted by
 	// the backend, workspace 0.
 	ActionIDAccountImport
+	// What a task waits on changed, a new task's first ones included. Emitted
+	// by the backend.
+	ActionIDTaskBlockersUpdate
 )
 
 // SubActionID names which tool, resource or prompt an ActionIDMCPToolCall,

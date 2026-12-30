@@ -33,7 +33,7 @@ func TestAccountImportPlannerWorksOnEntities(t *testing.T) {
 		Triggers:   []int64{9},
 		PersonLeft: true,
 		Skills:     []model.Skill{{ID: 10, Name: "ship"}},
-		Last:       &model.AccountImport{ExportedAt: at, ImportedAt: at, JobID: 9, Sections: `{"teams":"2026-12-07T10:00:00Z"}`, Result: `{"tasks":4}`},
+		Last:       &model.AccountImport{ExportedAt: at, ImportedAt: at, JobID: 9, Sections: `{"teams":"2026-12-07T10:00:00Z"}`, Result: `{"tasks":4}`, Held: `{"files":[{"exportedAt":"2026-12-07T10:00:00Z","ids":[5]}],"workspaces":{"6":7}}`},
 	}
 	want := entity.AccountImportState{
 		SupervisorID: 1,
@@ -50,7 +50,7 @@ func TestAccountImportPlannerWorksOnEntities(t *testing.T) {
 		Triggers:     map[int64]bool{9: true},
 		PersonLeft:   true,
 		Skills:       map[string]int64{"ship": 10},
-		Last:         &entity.AccountImportLast{ExportedAt: at, ImportedAt: at, JobID: 9, Sections: map[string]time.Time{"teams": at}, Imported: entity.AccountImported{Tasks: 4}},
+		Last:         &entity.AccountImportLast{ExportedAt: at, ImportedAt: at, JobID: 9, Sections: map[string]time.Time{"teams": at}, Imported: entity.AccountImported{Tasks: 4}, Held: entity.AccountImportHeldBack{Files: []entity.AccountImportHeldFile{{ExportedAt: at, IDs: []int64{5}}}, Workspaces: map[int64]int64{6: 7}}},
 	}
 	failing := error(errors.New("refused"))
 	plan := FromAccountImportPlannerToModel(func(got entity.AccountImportState) (entity.AccountImportPlan, error) {
@@ -88,7 +88,7 @@ func TestAccountImportPlanAsRows(t *testing.T) {
 			{ID: 15, UpdatedAt: at, Notifications: &entity.NotificationSettings{TaskCreated: true}, ClearContextDefault: new(bool), InputSendDelaySeconds: &delay}, {ID: 16, UpdatedAt: at},
 		},
 		Last: func() entity.AccountImportLast {
-			return entity.AccountImportLast{ExportedAt: at, JobID: 9, Sections: map[string]time.Time{"teams": at}, Imported: entity.AccountImported{Tasks: 1}}
+			return entity.AccountImportLast{ExportedAt: at, JobID: 9, Sections: map[string]time.Time{"teams": at}, Imported: entity.AccountImported{Tasks: 1}, Held: entity.AccountImportHeldBack{Files: []entity.AccountImportHeldFile{{ExportedAt: at, IDs: []int64{5}}}}}
 		},
 	}
 	rows := FromAccountImportPlanEntityToRows(plan, func() int64 { id++; return id })
@@ -133,7 +133,7 @@ func TestAccountImportPlanAsRows(t *testing.T) {
 		t.Errorf("workspace settings %+v", set)
 	}
 	last := rows.Last()
-	if last.UserID != 7 || last.JobID != 9 || last.Sections != `{"teams":"2026-12-08T09:00:00Z"}` || !last.ImportedAt.Equal(now) || !last.ExportedAt.Equal(at) {
+	if last.UserID != 7 || last.JobID != 9 || last.Sections != `{"teams":"2026-12-08T09:00:00Z"}` || last.Held != `{"files":[{"exportedAt":"2026-12-08T09:00:00Z","ids":[5]}]}` || !last.ImportedAt.Equal(now) || !last.ExportedAt.Equal(at) {
 		t.Errorf("last %+v", last)
 	}
 	// Reading stops when the writer does.

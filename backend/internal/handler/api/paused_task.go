@@ -95,7 +95,7 @@ func (h *handler) startPausedTasks() fiber.Handler {
 		}
 		offered := map[int64]bool{}
 		for _, t := range rs.Tasks {
-			if t.Status == "notstarted" && !offered[t.WorkspaceID] {
+			if t.Status == "notstarted" && !t.Held() && !offered[t.WorkspaceID] {
 				offered[t.WorkspaceID] = true
 				h.offerHumanTask(ctx, rq.UserID, t)
 			}

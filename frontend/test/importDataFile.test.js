@@ -77,6 +77,7 @@ describe('importing a file of an add-on\'s own', () => {
     Object.defineProperty(q('import-file'), 'files', { value: [new File(['gz'], 't.json.gz')] })
     q('import-file').dispatchEvent(new Event('change'))
     await settle()
+    expect(q('import-one-account')).toBeNull()
     expect(words(q('import-unchanged'))).toBe('Left as they are: 3 records already in the team.')
     expect(words(q('import-skipped'))).toBe('Left out:skill x is left out')
   })

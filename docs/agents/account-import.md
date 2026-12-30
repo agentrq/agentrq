@@ -23,11 +23,12 @@ transaction in `repository/base`.
 - **The body never reaches Fiber.** Its limit is 4 MB for every route, so
   `Uploads` stands in front and holds the body back, to be read only once the
   request may import. Give no other route a larger limit this way.
-- **32 MB, 128 MB unpacked, 500,000 messages, 100,000 of everything else, and
+- **16 MB, 128 MB unpacked, 500,000 messages, 100,000 of everything else, and
   one file at a time on a server** are what keeps an import within 400 MB on a
-  1 GB server. The counts matter as much as the bytes: many empty records cost
-  more memory than a few large ones. Measure before raising one. An operator
-  raises the bytes alone (`account.importMaxMb`), at the memory
+  1 GB server. Short messages pack five times, so four times the upload would
+  refuse files that are small enough: hence eight, up to 128 MB. The counts
+  matter as much as the bytes: many empty records cost more memory than a few
+  large ones. Measure before raising one. An operator raises the bytes alone (`account.importMaxMb`), at the memory
   SETUP_PRODUCTION.md names: a default that is raised costs every server.
 - **An export holds a part at a time, and takes the import's turn**
   (`bigwork`): whole, two of a large account ended a 1 GB server. Its parts
@@ -105,3 +106,11 @@ transaction in `repository/base`.
   wrong page can say where the file belongs.
 - **`addon_*` tables are never read here.** An add-on's part is a section of
   its own (`addon.AccountData`, [ADDONS.md](../ADDONS.md)).
+- **What another account has is owed, not lost**: `account_imports.held` keeps
+  its ids, by the latest file that had them, and where the files' workspaces
+  landed, so a file no later than the last may come again (`again`) for those
+  alone: it must bring in, compare or move nothing else, as the account changed
+  since. An older file is refused, or it brings a task in as it was, for good.
+  Lowering the cutoff instead would bring back what the person deleted.
+  Whatever gives a workspace another id calls `moveImportPlace`. The page never
+  says whose account it is.

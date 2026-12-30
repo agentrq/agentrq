@@ -240,7 +240,7 @@ func (c Controller) CountTasks(ctx context.Context, filter entity.AgentTaskFilte
 }
 
 func (c Controller) filter(f entity.AgentTaskFilter) base.TaskFilter {
-	return base.TaskFilter{WorkspaceID: c.workspaceID, Status: f.Status, Assignee: f.Assignee, Limit: f.Limit}
+	return base.TaskFilter{WorkspaceID: c.workspaceID, Status: f.Status, Assignee: f.Assignee, Limit: f.Limit, Ready: f.Ready}
 }
 
 // SetStatus is an agent's status change. The row only, like task: a save

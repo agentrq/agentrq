@@ -816,6 +816,9 @@ file with no `sections`, from an older server, imports as any other.
   id, and `HasTask` says whether the account has it, now or once the import is
   done. For the ids of an earlier section, `NewID("teams", id)`: sections come
   in the order the add-ons registered, and each names its own in `IDs`.
+  A task that another account of the server has stays out, and may come in later
+  from the same file: your section is not asked then, so what you keep about
+  such a task stays out for good.
 - **`Events` maps the file's event ids to the account's**, those the account
   had by that name among them. One that is missing was left out.
 - **Triggers into your target come from the server**, in `in.Triggers`. Keep them

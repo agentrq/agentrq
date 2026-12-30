@@ -471,6 +471,7 @@ func TestDeletesClearTheFormerIDs(t *testing.T) {
 			e.repo.EXPECT().GetWorkspace(gomock.Any(), resetOldID, testUserID).Return(activeWorkspace(), nil).AnyTimes()
 			e.repo.EXPECT().ListForks(gomock.Any(), resetOldID, testUserID).Return(nil, nil).AnyTimes()
 			e.repo.EXPECT().ListPanoDocIDsOfTask(gomock.Any(), testUserID, int64(2)).Return(nil, nil)
+			e.repo.EXPECT().ListWaitingTasks(gomock.Any(), int64(2)).Return(nil, nil)
 			e.repo.EXPECT().DeleteTask(gomock.Any(), resetOldID, int64(2), testUserID).Return(files, nil)
 			e.repo.EXPECT().DeleteWorkspace(gomock.Any(), resetOldID, testUserID).Return(files, nil)
 			expectNobodyNames(e.repo, 2)
@@ -534,6 +535,7 @@ func TestDeleteTask_UnderFormerIDsOnlyItsOwnFiles(t *testing.T) {
 	files2 := []model.TaskAttachment{{TaskID: 2, ID: "a1"}, {TaskID: 2, ID: "../" + other + "/theirs"}, {TaskID: 2, ID: "theirs"}}
 	repo.EXPECT().GetWorkspace(gomock.Any(), resetOldID, testUserID).Return(activeWorkspace(), nil).AnyTimes()
 	repo.EXPECT().ListPanoDocIDsOfTask(gomock.Any(), testUserID, int64(2)).Return(nil, nil)
+	repo.EXPECT().ListWaitingTasks(gomock.Any(), int64(2)).Return(nil, nil)
 	repo.EXPECT().DeleteTask(gomock.Any(), resetOldID, int64(2), testUserID).Return(files2, nil)
 	expectNobodyNames(repo, 2)
 	repo.EXPECT().ListWorkspaceIDResets(gomock.Any(), time.Time{}).Return([]model.WorkspaceIDReset{

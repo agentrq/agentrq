@@ -6,6 +6,13 @@
 - Cron validation: `validateCronGranularity` enforces hourly-minimum granularity. Minute field must be a single fixed integer (0-59); wildcards/steps/ranges/comma-lists are rejected.
 - Creating a task with `cron_schedule` sets `status="cron"` on the model.
 
+## A task that waits on another is handed to no agent
+
+`SendChannelNotification` and the queue's `Ready` list hold a not started task
+until each task it waits on is `completed`. Hand a task out any other way and
+it starts too soon: go through `SendChannelNotification`, or ask `IsHeld`.
+`waitingOn` left out means not looked up, not 0; only `task_blockers` knows.
+
 ## A tool on the server is a tool in four other places
 
 The `mcp.AddTool(mcpSrv, …)` block in `server.go` is the source of truth for

@@ -81,7 +81,7 @@ func fromAccountImportStatusEntityToView(s entity.AccountImportStatus) string {
 func fromAccountImportedEntityToView(n entity.AccountImported) *view.AccountImportCounts {
 	out := &view.AccountImportCounts{
 		Workspaces: n.Workspaces, Tasks: n.Tasks, Messages: n.Messages, Memories: n.Memories,
-		Presets: n.Presets, PanoDocs: n.PanoDocs, Settings: n.Settings, Unchanged: n.Unchanged,
+		Presets: n.Presets, PanoDocs: n.PanoDocs, Settings: n.Settings, Unchanged: n.Unchanged, HeldBack: n.HeldBack(),
 		Events: n.Events, Triggers: n.Triggers, Workflows: n.Workflows, Skills: n.Skills, ActiveTriggers: append([]string{}, n.ActiveTriggers...),
 		AddOns: make([]view.AccountImportAddOnCount, len(n.AddOns)), Schedules: append([]string{}, n.Schedules...), Skipped: append([]string{}, n.Skipped...),
 		ActiveSteps:        append([]string{}, n.ActiveSteps...),

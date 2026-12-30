@@ -73,6 +73,31 @@ const file = () => new File(['gz'], 'agentrq-export.json.gz')
 const toasts = () => useToasts().toasts.value.map((t) => t.message ?? t.text ?? JSON.stringify(t))
 
 describe('Import data', () => {
+  it('says what another account on this server has, first when no task or doc comes in', async () => {
+    const heldBack = 'Left out, as they are in another account on this server: 2 tasks. Then import this file again.'
+    const checked = (counts) => [200, { import: { status: 'checked', counts: { ...none, ...counts }, reasons: [], notes: [], approval: '' } }]
+    answers['POST /account/import'] = [checked({ workspaces: 1, heldBack, skipped: ['a'] }), checked({ tasks: 1, heldBack }), checked({ tasks: 1 })]
+    const { q, text, pick, click } = await mount()
+    expect(text('import-one-account')).toBe('Tasks and Pano docs can be in only one account on this server. If you imported them into another account here, delete that account first.')
+    await pick(file())
+    expect(text('import-held')).toBe(`No task or Pano doc of this file comes in. ${heldBack}`)
+    expect(q('import-plan').firstElementChild).toBe(q('import-held'))
+    expect(text('import-skipped')).toContain('only what is in another account can be imported later')
+    await click('import-cancel')
+    await pick(file())
+    expect(text('import-held')).toBe(heldBack)
+    expect(q('import-counts').nextElementSibling).toBe(q('import-held'))
+    await click('import-cancel')
+    await pick(file())
+    expect(q('import-held')).toBeNull()
+  })
+
+  it('says it again once the import is done', async () => {
+    answers['GET /account/import'] = [[200, { import: { id: 'a', status: 'done', finishedAt: new Date().toISOString(), counts: { ...none, workspaces: 1, heldBack: 'Left out: 2 tasks.' }, reasons: [] } }]]
+    const { text } = await mount()
+    expect(text('import-status')).toMatch(/is done: 1 workspace\. Left out: 2 tasks\.$/)
+  })
+
   it('checks a file, imports it once approved, and says how it ended', async () => {
     const counts = {
       ...none, workspaces: 1, tasks: 1200, memories: 2, unchanged: 1, skipped: ['task "x" is left out'], schedules: ['Daily'], events: 2, triggers: 1, skills: 1, activeTriggers: ['Test it, on event deployed in Site'], addOns: [{ label: 'Teams', count: 3 }, { label: 'Hooks', count: 0 }],
@@ -337,7 +362,7 @@ describe('Import data', () => {
 
   it('sends no file that is too large', async () => {
     const { pick } = await mount()
-    await pick({ size: 32 * 1024 * 1024 + 1 })
+    await pick({ size: 16 * 1024 * 1024 + 1 })
     expect(document.querySelector('[data-test="import-reasons"]').textContent).toContain(IMPORT_TOO_LARGE)
     expect(calls.filter((c) => c.call.startsWith('POST'))).toEqual([])
   })

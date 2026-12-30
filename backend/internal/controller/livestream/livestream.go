@@ -86,7 +86,9 @@ func TaskEvent(ctx context.Context, repo TaskReader, agents LastTaskAgents, ev e
 	if err != nil {
 		return eventbus.Event{}, 0, err
 	}
-	v := mapper.FromTaskEntityToEventView(modelMapper.FromTaskModelToTaskEntity(t))
+	task := modelMapper.FromTaskModelToTaskEntity(t)
+	task.WaitingOn = waitingOn(ctx, repo, task)
+	v := mapper.FromTaskEntityToEventView(task)
 	v.Agent = lastTaskAgent(ctx, agents, taskID)
 	agenttask.NameMessages(ctx, agents, t.Messages, v.Messages)
 	return eventbus.Event{Type: eventType, Payload: v}, t.WorkspaceID, nil
@@ -97,6 +99,21 @@ type TaskReader interface {
 	SystemGetTask(ctx context.Context, id int64) (model.Task, error)
 	SystemGetMessage(ctx context.Context, id int64) (model.Message, error)
 	ListMessages(ctx context.Context, taskID int64) ([]model.Message, error)
+	CountOpenBlockers(ctx context.Context, taskIDs []int64) (map[int64]int, error)
+}
+
+// waitingOn is how many tasks t waits on that are not completed. A failed
+// lookup leaves it out, and the page keeps the number it had.
+func waitingOn(ctx context.Context, repo TaskReader, t entity.Task) *int {
+	if !entity.MayWait(t.Status) {
+		return nil
+	}
+	open, err := repo.CountOpenBlockers(ctx, []int64{t.ID})
+	if err != nil {
+		return nil
+	}
+	n := open[t.ID]
+	return &n
 }
 
 // LastTaskAgents is the part of the crud controller that names the agent a
@@ -185,6 +202,21 @@ func SyncPanoAssignees(ctx context.Context, pano panoTaskSyncer, bus *eventbus.B
 			Type:    panoChangedEvent,
 			Payload: map[string]string{"id": monoflake.ID(id).String(), "action": entity.ActionPanoUpdate.String()},
 		})
+	}
+}
+
+// RefreshWaitingTasks sends open pages each unfinished task that waits on one
+// whose status changed: what it waits on is counted from that status.
+func RefreshWaitingTasks(ctx context.Context, repo base.Repository, agents LastTaskAgents, bus *eventbus.Bus, ev entity.CRUDEvent) {
+	if ev.ResourceType != entity.ResourceTask || ev.Action != entity.ActionTaskUpdate || !ev.StatusChanged {
+		return
+	}
+	waiting, err := repo.ListWaitingTasks(ctx, ev.ResourceID)
+	if err != nil {
+		zlog.Warn().Err(err).Int64("task", ev.ResourceID).Msg("[livestream] failed to list the tasks waiting on a changed one")
+	}
+	for _, t := range waiting {
+		ForwardCRUDEvent(ctx, repo, agents, bus, entity.CRUDEvent{Action: entity.ActionTaskUpdate, WorkspaceID: t.WorkspaceID, UserID: t.UserID, ResourceType: entity.ResourceTask, ResourceID: t.ID})
 	}
 }
 

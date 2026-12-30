@@ -644,6 +644,8 @@ func crudActionID(a entity.Action) (uint8, bool) {
 		action = model.ActionIDAccountExport
 	case entity.ActionAccountImport:
 		action = model.ActionIDAccountImport
+	case entity.ActionTaskBlockersUpdate:
+		action = model.ActionIDTaskBlockersUpdate
 	case entity.ActionAccountDelete:
 		action = model.ActionIDAccountDelete
 	case entity.ActionUISessionRestart:

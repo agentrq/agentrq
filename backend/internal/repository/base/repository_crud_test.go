@@ -27,7 +27,7 @@ const (
 
 var crudTables = []any{
 	&model.Workspace{}, &model.Task{}, &model.Message{}, &model.ToolCall{}, &model.TaskPlan{}, &model.TaskAgentSession{},
-	&model.TaskStateTransition{}, &model.TaskLatency{}, &model.PanoDocTask{},
+	&model.TaskStateTransition{}, &model.TaskLatency{}, &model.PanoDocTask{}, &model.TaskBlocker{},
 	&model.SlackWorkspaceLink{}, &model.SlackTaskThread{}, &model.PushSubscription{},
 	&model.Event{}, &model.EventTrigger{}, &model.Workflow{}, &model.WorkflowStep{},
 	&model.Telemetry{}, &model.Memory{},

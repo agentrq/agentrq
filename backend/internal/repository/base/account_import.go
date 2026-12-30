@@ -6,9 +6,11 @@ package base
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"iter"
+	"maps"
 	"slices"
 	"time"
 
@@ -121,7 +123,7 @@ func (r *repository) ImportAccount(ctx context.Context, run AccountImportRun) er
 		last := rows.Last()
 		err = tx.Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "user_id"}},
-			DoUpdates: clause.AssignmentColumns([]string{"exported_at", "sections", "job_id", "result", "imported_at"}),
+			DoUpdates: clause.AssignmentColumns([]string{"exported_at", "sections", "job_id", "result", "held", "imported_at"}),
 		}).Create(&last).Error
 		written = err == nil
 		return err
@@ -202,7 +204,8 @@ func accountImportState(db *gorm.DB, userID, personID int64, ids AccountImportID
 }
 
 // heldIDs marks in held which of ids a row of table holds, and whether it
-// is userID's, in what workspace when inWorkspace.
+// is userID's, in what workspace when inWorkspace, or an account's whose data
+// is still being deleted.
 func heldIDs(db *gorm.DB, table any, inWorkspace bool, userID int64, ids []int64, held map[int64]model.AccountImportHeld) error {
 	type row struct {
 		ID          int64
@@ -219,11 +222,27 @@ func heldIDs(db *gorm.DB, table any, inWorkspace bool, userID int64, ids []int64
 		if err != nil {
 			return err
 		}
+		others := map[int64]bool{}
+		for _, r := range rows {
+			if r.UserID != userID {
+				others[r.UserID] = false
+			}
+		}
+		var leaving []int64
+		if len(others) > 0 {
+			err := db.Model(&model.AccountDeletion{}).Where("user_id IN ?", slices.Collect(maps.Keys(others))).Pluck("user_id", &leaving).Error
+			if err != nil {
+				return err
+			}
+		}
+		for _, id := range leaving {
+			others[id] = true
+		}
 		for _, r := range rows {
 			if r.UserID == userID {
 				held[r.ID] = model.AccountImportHeld{Mine: true, WorkspaceID: r.WorkspaceID}
 			} else {
-				held[r.ID] = model.AccountImportHeld{}
+				held[r.ID] = model.AccountImportHeld{Leaving: others[r.UserID]}
 			}
 		}
 	}
@@ -442,4 +461,28 @@ func createInBatches[T any](tx *gorm.DB, rows iter.Seq[T], after ...func(T) erro
 		}
 	}
 	return flush()
+}
+
+// moveImportPlace has the account's last import know from, where workspaces of
+// its file landed, as to: what it left out may still come in there.
+func moveImportPlace(tx *gorm.DB, userID, from, to int64) error {
+	var last model.AccountImport
+	// Locked, or an import that ends meanwhile has its own overwritten.
+	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("user_id", "held").Where("user_id = ? AND held LIKE ?", userID, "%workspaces%").Limit(1).Find(&last).Error
+	if err != nil || last.Held == "" {
+		return err
+	}
+	// The server's own JSON: it reads, and writes.
+	var held map[string]json.RawMessage
+	var places map[string]int64
+	_ = json.Unmarshal([]byte(last.Held), &held)
+	_ = json.Unmarshal(held["workspaces"], &places)
+	for theirs, here := range places {
+		if here == from {
+			places[theirs] = to
+		}
+	}
+	held["workspaces"], _ = json.Marshal(places)
+	out, _ := json.Marshal(held)
+	return tx.Model(&last).Update("held", string(out)).Error
 }

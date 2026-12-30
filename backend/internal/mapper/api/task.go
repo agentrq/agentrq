@@ -26,7 +26,8 @@ func FromHTTPRequestToCreateTaskRequestEntity(c fiber.Ctx) *entity.CreateTaskReq
 	}
 	workspaceID := monoflake.IDFromBase62(c.Params("id")).Int64()
 	// No title is fine: the controller calls the task Untitled.
-	if workspaceID == 0 || payload.Task.CreatedBy == "" {
+	blockers, ok := FromTaskIDViewsToTaskIDs(payload.BlockerTaskIDs)
+	if workspaceID == 0 || payload.Task.CreatedBy == "" || !ok {
 		return nil
 	}
 
@@ -60,6 +61,7 @@ func FromHTTPRequestToCreateTaskRequestEntity(c fiber.Ctx) *entity.CreateTaskReq
 			ChosenMode:       payload.Task.ChosenMode,
 			EventID:          monoflake.IDFromBase62(payload.Task.EventID).Int64(),
 			WorkflowID:       monoflake.IDFromBase62(payload.Task.WorkflowID).Int64(),
+			BlockerTaskIDs:   blockers,
 		},
 		PanoDocID: monoflake.IDFromBase62(payload.PanoDocID).Int64(),
 	}
@@ -222,6 +224,8 @@ func fromGetTaskResponseEntityToView(rs *entity.GetTaskResponse) view.GetTaskRes
 		Task:             FromEntityTaskToView(rs.Task),
 		StateTransitions: transitions,
 		PanoDocs:         docs,
+		BlockedBy:        fromTaskBlockerEntitiesToViews(rs.BlockedBy),
+		Blocks:           fromTaskBlockerEntitiesToViews(rs.Blocks),
 		AgentDraft:       draft,
 		Timing: view.TaskTiming{
 			StartedAt:           rs.Timing.StartedAt,
@@ -772,6 +776,7 @@ func FromEntityTaskToView(t entity.Task) view.Task {
 	}
 	res.CreatedByUserID = personID(t.CreatedByUserID)
 	res.AgentNote = t.AgentNote
+	res.WaitingOn = t.WaitingOn
 	return res
 }
 

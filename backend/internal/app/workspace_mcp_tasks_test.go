@@ -527,6 +527,9 @@ func TestWorkspaceMCP_LiveEvents(t *testing.T) {
 		if agentNamed {
 			v += `,"agent":"claude-code"`
 		}
+		if status == "notstarted" {
+			v += `,"waitingOn":0`
+		}
 		return v + "}"
 	}
 	event := func(typ, payload string) string { return `{"type":"` + typ + `","payload":` + payload + "}" }

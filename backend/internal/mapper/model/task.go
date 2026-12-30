@@ -118,12 +118,23 @@ func FromTaskEntityToTaskModel(e entity.Task) model.Task {
 		AgentModelID:          e.ChosenModelID,
 		AgentEffortID:         e.ChosenEffortID,
 		AgentModeID:           e.ChosenModeID,
+		BlockerTaskIDs:        e.BlockerTaskIDs,
 	}
 	if len(e.Attachments) > 0 {
 		// An attachment is strings alone, which always encode.
 		m.Attachments, _ = json.Marshal(e.Attachments)
 	}
 	return m
+}
+
+// FromTaskModelsToTaskBlockerEntities maps the tasks at the other end of a
+// task's links.
+func FromTaskModelsToTaskBlockerEntities(ms []model.Task) []entity.TaskBlocker {
+	es := make([]entity.TaskBlocker, len(ms))
+	for i, m := range ms {
+		es[i] = entity.TaskBlocker{TaskID: m.ID, WorkspaceID: m.WorkspaceID, Title: m.Title, Status: m.Status}
+	}
+	return es
 }
 
 func FromMessageModelToMessageEntity(msg model.Message) entity.Message {

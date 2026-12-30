@@ -65,6 +65,7 @@ func Migrated() []any {
 		&PanoFile{},
 		&PanoComment{},
 		&PanoDocTask{},
+		&TaskBlocker{},
 		&SiteShare{},
 		&SiteShareEnd{},
 		&SiteBrowser{},

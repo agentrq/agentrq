@@ -388,7 +388,7 @@ func TestAnImportFromUploadToEmail(t *testing.T) {
 		if req.UserID != account || req.PersonID != person || req.JobID != job.ID || len(req.File.Tasks) != 2 {
 			t.Errorf("imported %+v", req)
 		}
-		return entity.AccountImported{Tasks: 2, Unchanged: 3, Skipped: []string{`task "c" is left out`}, Schedules: []string{"Daily"}, AddOns: []entity.AccountImportedCount{{Label: "Teams", Count: 4}},
+		return entity.AccountImported{Tasks: 2, HeldTasks: 6, Unchanged: 3, Skipped: []string{`task "c" is left out`}, Schedules: []string{"Daily"}, AddOns: []entity.AccountImportedCount{{Label: "Teams", Count: 4}},
 			Triggers: 1, Skills: 5, ActiveTriggers: []string{"Test it, on event deployed in Site"}, ActiveSteps: []string{"Tell, of release"},
 			CompletedTasks: []string{"Weekly, starts workflow release"}, CompletedWorkspaces: []string{"Site: notifications"}}, nil
 	}
@@ -410,7 +410,7 @@ func TestAnImportFromUploadToEmail(t *testing.T) {
 	if len(e.emails) != 1 || e.emails[0].to != person || e.emails[0].subject != doneEmail.subject {
 		t.Fatalf("emailed %+v", e.emails)
 	}
-	for _, want := range []string{"\n  Tasks: 2\n", "\n  Teams: 4\n", "3 records were left as they were", "  - task \"c\" is left out\n", "  - Daily\n", "\n  Triggers: 1\n", "\n  Skills: 5\n", "\n  - Test it, on event deployed in Site\n", "\n  - Tell, of release\n", "\n  - Weekly, starts workflow release\n", "\n  - Site: notifications\n", "Some things do not come along"} {
+	for _, want := range []string{"\n  Tasks: 2\n", "\n  Teams: 4\n", "3 records were left as they were", "\nLeft out, as they are in another account on this server: 6 tasks. ", "Anything else this import left out cannot", "  - task \"c\" is left out\n", "  - Daily\n", "\n  Triggers: 1\n", "\n  Skills: 5\n", "\n  - Test it, on event deployed in Site\n", "\n  - Tell, of release\n", "\n  - Weekly, starts workflow release\n", "\n  - Site: notifications\n", "Some things do not come along"} {
 		if !strings.Contains(e.emails[0].body, want) {
 			t.Errorf("the email misses %q:\n%s", want, e.emails[0].body)
 		}
@@ -453,7 +453,7 @@ func TestAnUploadThatIsNoExportIsRefused(t *testing.T) {
 			t.Errorf("%s: counted %v", name, e.events)
 		}
 	}
-	if got := msgTooLarge(); got != "This server takes imports of up to 32 MB, and this file is larger. Write to the people who run this server: they can let it take larger ones" {
+	if got := msgTooLarge(); got != "This server takes imports of up to 16 MB, and this file is larger. Write to the people who run this server: they can let it take larger ones" {
 		t.Errorf("said %q", got)
 	}
 	if got := msgUnpacksLarge(); got != "The file unpacks to more than 128 MB, the most this server takes. Write to the people who run this server: they can let it take larger ones" {
@@ -612,7 +612,7 @@ func TestTooLargeToImport(t *testing.T) {
 	e.Events = []entity.AccountExportEvent{{ID: 1, PayloadGuidelines: strings.Repeat("g", entity.AccountImportMaxShownText/2)}}
 	e.Triggers[0].EmitEventID, e.WorkflowSteps[0].EmitEventID = 1, 1
 	want := []string{
-		"This file is larger than a server takes unless it is set to: ask the people who run the new server to set AGENTRQ_ACCOUNT_IMPORT_MAX_MB to 33 or more before you import it",
+		"This file is larger than 16 MB, which is as much as a server takes unless its admin has raised it: ask the admin of the new server to set AGENTRQ_ACCOUNT_IMPORT_MAX_MB to 33 or more before you import it",
 		"This file cannot be imported: it has 500001 messages, and an import takes up to 500000",
 		"This file cannot be imported: it has 100002 records beside its messages, and an import takes up to 100000",
 		"An import would leave out some skills of this file: they have 10001 files, and an import takes up to 10000",

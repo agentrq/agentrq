@@ -1298,9 +1298,9 @@ export async function exportDataFile(kind, of) {
   return exportFile(dataFilePath(kind, 'export', of), `agentrq-${kind}.json.gz`);
 }
 
-// The most an import's file may be on a server that does not say: one from
-// before it was a setting.
-const IMPORT_MAX_UPLOAD = 32 * 1024 * 1024;
+// The most an import's file may be on a server that does not say: the default
+// of one that does.
+const IMPORT_MAX_UPLOAD = 16 * 1024 * 1024;
 export const IMPORT_TOO_LARGE = 'This file is larger than this server takes. Write to the people who run it: they can let it take larger ones';
 
 // Sends file, the .json.gz Export my data downloads, as it is, for the server

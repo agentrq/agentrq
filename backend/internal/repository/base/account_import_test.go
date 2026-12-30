@@ -30,7 +30,7 @@ import (
 // SQLite, and on Postgres too when AGENTRQ_TEST_POSTGRES_DSN names a
 // throwaway database: their tables are dropped and recreated.
 
-var accountImportTables = []any{&model.Event{}, &model.EventTrigger{}, &model.Workflow{}, &model.WorkflowStep{}, &model.Skill{}, &model.SkillFile{}, &model.WorkspaceSkill{}, &model.AccountLeaver{}, &model.AccountDeletion{}, &model.Workspace{}, &model.Task{}, &model.Message{}, &model.Memory{}, &model.Preset{}, &model.PanoDoc{}, &model.AccountSetting{}, &model.TaskStateTransition{}, &model.AccountImport{}, &model.AccountImportJob{}, &model.ToolCall{}, &model.TaskPlan{}, &model.PanoDocTask{}, &model.SlackTaskThread{}, &model.TaskAgentSession{}}
+var accountImportTables = []any{&model.Event{}, &model.EventTrigger{}, &model.Workflow{}, &model.WorkflowStep{}, &model.Skill{}, &model.SkillFile{}, &model.WorkspaceSkill{}, &model.AccountLeaver{}, &model.AccountDeletion{}, &model.Workspace{}, &model.Task{}, &model.Message{}, &model.Memory{}, &model.Preset{}, &model.PanoDoc{}, &model.AccountSetting{}, &model.TaskStateTransition{}, &model.AccountImport{}, &model.AccountImportJob{}, &model.ToolCall{}, &model.TaskPlan{}, &model.PanoDocTask{}, &model.TaskBlocker{}, &model.SlackTaskThread{}, &model.TaskAgentSession{}}
 
 type accountImportDB struct {
 	name string
@@ -476,9 +476,10 @@ func TestAccountImportState_TellsWhoHoldsTheFilesIDs(t *testing.T) {
 				model.Task{ID: 7900, UserID: aiUser, WorkspaceID: 13, ParentID: 7000, Title: "run", Status: "completed", CreatedAt: at},
 				model.Task{ID: 7901, UserID: aiUser, WorkspaceID: 13, ParentID: 7000, Title: "run", Status: "completed", CreatedAt: at.Add(time.Minute)},
 			)
-			docs := []model.PanoDoc{{ID: 8000, UserID: aiUser, Title: "mine"}, {ID: 8001, UserID: aiOther, Title: "theirs"}}
+			docs := []model.PanoDoc{{ID: 8000, UserID: aiUser, Title: "mine"}, {ID: 8001, UserID: aiOther, Title: "theirs"}, {ID: 8002, UserID: 77, Title: "of one deleted"}}
+			mustCreate(t, d.db, &model.AccountDeletion{UserID: 77, DeletedAt: at})
 			ids.Tasks = append(ids.Tasks, 9999)
-			ids.PanoDocs = []int64{8000, 8001, 9999}
+			ids.PanoDocs = []int64{8000, 8001, 8002, 9999}
 			for _, r := range []any{&tasks, &docs} {
 				if err := d.db.CreateInBatches(r, 50).Error; err != nil {
 					t.Fatal(err)
@@ -495,7 +496,10 @@ func TestAccountImportState_TellsWhoHoldsTheFilesIDs(t *testing.T) {
 			if _, held := state.Tasks[9999]; held {
 				t.Error("an id nobody holds is held")
 			}
-			if len(state.PanoDocs) != 2 || !state.PanoDocs[8000].Mine || state.PanoDocs[8001].Mine || state.PanoDocs[8000].WorkspaceID != 0 {
+			if state.PanoDocs[8002] != (model.AccountImportHeld{Leaving: true}) || state.PanoDocs[8001].Leaving {
+				t.Errorf("an account being deleted: %+v", state.PanoDocs)
+			}
+			if len(state.PanoDocs) != 3 || !state.PanoDocs[8000].Mine || state.PanoDocs[8001].Mine || state.PanoDocs[8000].WorkspaceID != 0 {
 				t.Errorf("docs %+v", state.PanoDocs)
 			}
 			if runs := state.Runs[7000]; len(state.Runs) != 1 || len(runs) != 2 || !runs[0].Equal(at) || !runs[1].Equal(at.Add(time.Minute)) {
@@ -564,16 +568,17 @@ func TestAccountImportState_StopsAtAFailedReadOfRuns(t *testing.T) {
 	if err := db.Create(&model.Task{ID: 7000, UserID: aiUser, WorkspaceID: 13, Title: "t", Status: "completed"}).Error; err != nil {
 		t.Fatal(err)
 	}
+	mustCreate(t, db, &model.PanoDoc{ID: 8001, UserID: aiOther, Title: "theirs"})
 	boom := errors.New("boom")
 	err := db.Callback().Query().After("gorm:query").Register("fail_runs", func(db *gorm.DB) {
-		if sql := db.Statement.SQL.String(); strings.Contains(sql, "parent_id IN") || strings.Contains(sql, "cron_schedule`,") {
+		if sql := db.Statement.SQL.String(); strings.Contains(sql, "parent_id IN") || strings.Contains(sql, "account_deletions") || strings.Contains(sql, "cron_schedule`,") {
 			_ = db.AddError(boom)
 		}
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, ids := range []AccountImportIDs{{Tasks: []int64{7000}}, {Starting: []int64{7000}}} {
+	for _, ids := range []AccountImportIDs{{Tasks: []int64{7000}}, {Starting: []int64{7000}}, {PanoDocs: []int64{8001}}} {
 		if _, err := readImportState(keptByAddOn(t, db), ids); !errors.Is(err, boom) {
 			t.Errorf("model.AccountImportState returned %v, want the read's error", err)
 		}
