@@ -1138,7 +1138,9 @@ func (r *repository) DeleteWorkspace(ctx context.Context, id int64, userID int64
 	return files, nil
 }
 
-// deleteWorkspaceRows deletes a workspace and everything in it, inside tx.
+// deleteWorkspaceRows deletes a workspace and everything in it, inside tx. A
+// test fails on a table naming a workspace that is neither deleted from here
+// nor listed there with why its rows stay.
 func deleteWorkspaceRows(tx *gorm.DB, id int64, userID int64) ([]model.TaskAttachment, error) {
 	// The workspace is held before its tasks, the order a start takes them in.
 	// One that is not there is left to what follows.
@@ -1210,6 +1212,11 @@ func deleteWorkspaceRows(tx *gorm.DB, id int64, userID int64) ([]model.TaskAttac
 	}
 	if err := tx.Where("workspace_id = ?", id).Delete(&model.WorkspaceGitSync{}).Error; err != nil {
 		return nil, err
+	}
+	for _, m := range []any{&model.Memory{}, &model.PushSubscription{}, &model.SiteShareEnd{}} {
+		if err := tx.Where("workspace_id = ?", id).Delete(m).Error; err != nil {
+			return nil, err
+		}
 	}
 	if err := deleteEventRouting(tx, id); err != nil {
 		return nil, err
@@ -3795,8 +3802,13 @@ func (r *repository) ListPushSubscriptionsByUserAndWorkspace(ctx context.Context
 // ── Memories ──────────────────────────────────────────────────────────────────
 
 func (r *repository) GetMemory(ctx context.Context, userID, workspaceID int64, name string) (model.Memory, error) {
+	return getMemory(r.conn(ctx), userID, workspaceID, name)
+}
+
+// getMemory is GetMemory through db, which may be a transaction.
+func getMemory(db *gorm.DB, userID, workspaceID int64, name string) (model.Memory, error) {
 	var m model.Memory
-	err := r.conn(ctx).
+	err := db.
 		Where("user_id = ? AND workspace_id = ? AND name = ?", userID, workspaceID, name).
 		First(&m).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -3805,11 +3817,16 @@ func (r *repository) GetMemory(ctx context.Context, userID, workspaceID int64, n
 	return m, err
 }
 
+// ErrWorkspaceGone refuses a memory for a workspace that is not there. It is
+// not ErrNotFound, which tells an agent to create the memory again.
+const ErrWorkspaceGone err = "this workspace no longer exists"
+
 // SaveMemory writes a memory only if it is still at m.Version, the version its
 // writer read, and moves it to the next; a Version of 0 creates it at 1. Two
 // agents sharing a workspace otherwise overwrite each other's learnings: a
 // memory another writer got to first, or created first, is ErrVersionConflict,
-// and one deleted since it was read is ErrNotFound.
+// and one deleted since it was read is ErrNotFound. An agent may outlive its
+// workspace: what it saves then is ErrWorkspaceGone.
 //
 // The caller supplies a fresh ID for the create case. An update keeps the ID
 // the row already had, so a memory's identity survives being rewritten.
@@ -3817,9 +3834,41 @@ func (r *repository) SaveMemory(ctx context.Context, m model.Memory) (model.Memo
 	if len(m.Content) > model.MaxMemoryContentBytes {
 		return model.Memory{}, fmt.Errorf("%w: %d bytes; the limit is %d", ErrMemoryTooLarge, len(m.Content), model.MaxMemoryContentBytes)
 	}
+	var saved model.Memory
+	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := touchWorkspace(tx, m.WorkspaceID, m.UserID); err != nil {
+			return err
+		}
+		var err error
+		saved, err = saveMemory(tx, m)
+		return err
+	})
+	if err != nil {
+		return model.Memory{}, err
+	}
+	return saved, nil
+}
+
+// touchWorkspace holds a workspace until tx ends, changing nothing of it, or
+// is ErrWorkspaceGone. It writes the row rather than locking it: the clearing
+// of an account reads one moment, and only a write makes it start again and
+// find what tx adds.
+func touchWorkspace(tx *gorm.DB, id, userID int64) error {
+	res := owned(id, userID)(tx.Model(&model.Workspace{})).UpdateColumn("user_id", userID)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return ErrWorkspaceGone
+	}
+	return nil
+}
+
+// saveMemory is SaveMemory inside tx, which holds the workspace.
+func saveMemory(tx *gorm.DB, m model.Memory) (model.Memory, error) {
 	if m.Version == 0 {
 		m.Version = 1
-		res := r.conn(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&m)
+		res := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&m)
 		if res.Error != nil {
 			return model.Memory{}, res.Error
 		}
@@ -3828,7 +3877,7 @@ func (r *repository) SaveMemory(ctx context.Context, m model.Memory) (model.Memo
 		}
 		return m, nil
 	}
-	res := r.conn(ctx).Model(&model.Memory{}).
+	res := tx.Model(&model.Memory{}).
 		Where("user_id = ? AND workspace_id = ? AND name = ? AND version = ?", m.UserID, m.WorkspaceID, m.Name, m.Version).
 		Updates(map[string]any{
 			"content":    m.Content,
@@ -3839,13 +3888,13 @@ func (r *repository) SaveMemory(ctx context.Context, m model.Memory) (model.Memo
 		return model.Memory{}, res.Error
 	}
 	if res.RowsAffected == 0 {
-		if _, err := r.GetMemory(ctx, m.UserID, m.WorkspaceID, m.Name); err != nil {
+		if _, err := getMemory(tx, m.UserID, m.WorkspaceID, m.Name); err != nil {
 			return model.Memory{}, err
 		}
 		return model.Memory{}, ErrVersionConflict
 	}
 	// Read back: the row keeps the ID and creation time it already had.
-	return r.GetMemory(ctx, m.UserID, m.WorkspaceID, m.Name)
+	return getMemory(tx, m.UserID, m.WorkspaceID, m.Name)
 }
 
 // ListMemoriesByWorkspace returns every memory in a workspace, ordered by name.

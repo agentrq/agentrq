@@ -301,6 +301,9 @@ func TestWorkspaceMemoryTellsTheGitSync(t *testing.T) {
 	if err := db.AutoMigrate(&model.Workspace{}, &model.Memory{}); err != nil {
 		t.Fatal(err)
 	}
+	if err := db.Create(&model.Workspace{ID: memParent, UserID: memUser, Name: "api"}).Error; err != nil {
+		t.Fatal(err)
+	}
 	var told []int64
 	m := New(Deps{Repo: base.New(sqliteConn{db: db}), IDs: &countingIDs{},
 		Changed: func(_ context.Context, userID int64) { told = append(told, userID) }}, memParent, memParent, monoflake.ID(memUser).String(), model.Workspace{}).Memory()
@@ -317,6 +320,13 @@ func TestWorkspaceMemoryTellsTheGitSync(t *testing.T) {
 	}
 	if deleted, err := m.Delete(ctx, "notes.md"); err != nil || deleted {
 		t.Fatalf("a second delete: %v, %v", deleted, err)
+	}
+	// The agent outlives its workspace, and its server cannot tell.
+	if err := db.Where("id = ?", memParent).Delete(&model.Workspace{}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Save(ctx, "notes.md", "z", 0); !errors.Is(err, base.ErrWorkspaceGone) {
+		t.Fatalf("a save without the workspace: %v, want ErrWorkspaceGone", err)
 	}
 	if len(told) != 2 || told[0] != memUser || told[1] != memUser {
 		t.Fatalf("told %v", told)

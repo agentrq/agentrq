@@ -37,7 +37,7 @@ func forkDB(t *testing.T) (*gorm.DB, Repository) {
 	}
 	if err := db.AutoMigrate(&model.Workspace{}, &model.Task{}, &model.Message{}, &model.ToolCall{},
 		&model.SlackTaskThread{}, &model.SlackWorkspaceLink{}, &model.EventTrigger{}, &model.WorkflowStep{}, &model.TaskStateTransition{},
-		&model.TaskLatency{}, &model.Skill{}, &model.SkillFile{}, &model.WorkspaceSkill{}, &model.SiteShare{}, &model.ForkFolder{}, &model.AgentNote{}, &model.PanoDoc{}, &model.PanoDocTask{}, &model.TaskBlocker{}, &model.TaskPlan{}, &model.TaskAgentSession{}, &model.Preset{}, &model.WorkspaceGitSync{}, &model.RevokedWorkspace{},
+		&model.TaskLatency{}, &model.Skill{}, &model.SkillFile{}, &model.WorkspaceSkill{}, &model.SiteShare{}, &model.ForkFolder{}, &model.AgentNote{}, &model.PanoDoc{}, &model.PanoDocTask{}, &model.TaskBlocker{}, &model.TaskPlan{}, &model.TaskAgentSession{}, &model.Preset{}, &model.WorkspaceGitSync{}, &model.Memory{}, &model.PushSubscription{}, &model.SiteShareEnd{}, &model.RevokedWorkspace{},
 		&model.Telemetry{}, &model.HourlyTelemetry{}, &model.DailyTelemetry{}, &model.MonthlyTelemetry{},
 		&model.HourlyTaskLatency{}, &model.DailyTaskLatency{}, &model.MonthlyTaskLatency{}, &model.AccountImport{}); err != nil {
 		t.Fatalf("migrate: %v", err)
