@@ -479,12 +479,63 @@ func TestEveryTaskGivenLatelyHasASay(t *testing.T) {
 		}
 		b.expect(t, taskA, false)
 	})
-	t.Run("to another agent", func(t *testing.T) {
-		b := boardBesideCodex(t, allowingAll(namedTask(taskA, "ongoing", claude)), namedTask(taskB, "ongoing", "codex"))
-		b.task(taskB).UpdatedAt = time.Now()
-		b.ps.noteGiven("sess-codex", *b.task(taskB))
+	t.Run("to another agent, naming none then", func(t *testing.T) {
+		b := boardBesideCodex(t, allowingAll(namedTask(taskA, "ongoing", claude)), agentTask(taskB, "notstarted"))
+		b.ps.noteGiven("acp1:x", *b.task(taskB))
+		b.task(taskB).Status, b.task(taskB).ChosenAgentID, b.task(taskB).UpdatedAt = "ongoing", agentID("codex"), time.Now()
 		b.expect(t, taskA, true)
 	})
+}
+
+// With nothing ongoing any not started task may be the one, unless the session was
+// given one by then: not later, and not another agent.
+func TestWhichNotStartedTaskIsKnown(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name          string
+		before, after func(*testing.T, *taskBoard)
+		unasked       bool
+	}{
+		{"none given", nil, nil, false},
+		{"given before", func(_ *testing.T, b *taskBoard) { b.push(taskC) }, nil, true},
+		{"given after it was asked", nil, func(_ *testing.T, b *taskBoard) { b.push(taskC) }, false},
+		{"given to another agent", func(_ *testing.T, b *taskBoard) { b.ps.noteGiven("acp1:x", agentTask(taskC, "notstarted")) }, nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := pushable(t, allowingAll(namedTask(taskA, "blocked", claude)), namedTask(taskB, "notstarted", claude), allowingAll(namedTask(taskC, "notstarted", claude)))
+			putOn(b.ps, "sess-agent", taskA)
+			if tc.before != nil {
+				tc.before(t, b)
+			}
+			b.runCommand(t)
+			if tc.after != nil {
+				tc.after(t, b)
+				b.ps.RecheckRequests(ctx)
+			}
+			if tc.unasked {
+				b.wantUnasked(t, taskC)
+				return
+			}
+			b.wantStillWaiting(t)
+		})
+	}
+	b := pushable(t, namedTask(taskC, "notstarted", claude))
+	b.push(taskC)
+	first := b.ps.hands().given[0].first
+	b.push(taskC)
+	if again := b.ps.hands().given; len(again) != 1 || !again[0].first.Equal(first) || !again[0].at.After(first) {
+		t.Errorf("given %+v, want once, first at %v", again, first)
+	}
+}
+
+// A push that fails gives its session nothing.
+func TestAPushThatFailsGivesNothing(t *testing.T) {
+	b := pushable(t, namedTask(taskC, "notstarted", claude))
+	listen(t, b.ps, "sess-cut").muted.Store(true)
+	b.ps.SendChannelNotification(context.Background(), taskC, "a message")
+	if given := b.ps.hands().given; len(given) != 1 || given[0].sessID != "sess-agent" {
+		t.Errorf("given %+v, want to the session it reached alone", given)
+	}
 }
 
 // For a while after a start it is not known what was given before: every not
