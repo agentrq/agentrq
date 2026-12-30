@@ -8,6 +8,8 @@ import (
 	"context"
 	"time"
 
+	"gorm.io/gorm"
+
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
 
@@ -34,19 +36,27 @@ func (r *repository) ListAccountExportsSince(ctx context.Context, of FileOf, sin
 	return times, err
 }
 
+// workspacesOf is the ids of the account's workspaces, as a subquery.
+func workspacesOf(db *gorm.DB, userID int64) *gorm.DB {
+	return db.Model(&model.Workspace{}).Select("id").Where("user_id = ?", userID)
+}
+
 // ExportPresets returns every preset of the account, its own and its
-// workspaces'.
+// workspaces'. One left of a workspace that is gone is nobody's to move.
 func (r *repository) ExportPresets(ctx context.Context, userID int64) ([]model.Preset, error) {
 	presets := []model.Preset{}
-	err := r.conn(ctx).Where("user_id = ?", userID).Order("workspace_id asc, name asc").Find(&presets).Error
+	db := r.conn(ctx)
+	err := db.Where("user_id = ? AND (workspace_id = 0 OR workspace_id IN (?))", userID, workspacesOf(db, userID)).Order("workspace_id asc, name asc").Find(&presets).Error
 	return presets, err
 }
 
 // ExportMemories returns up to limit memories of the account's workspaces, by
-// workspace and name, after the one of that name in afterWorkspace.
+// workspace and name, after the one of that name in afterWorkspace. One left of
+// a workspace that is gone is nobody's to move.
 func (r *repository) ExportMemories(ctx context.Context, userID, afterWorkspace int64, afterName string, limit int) ([]model.Memory, error) {
 	memories := []model.Memory{}
-	err := r.conn(ctx).Where("user_id = ? AND (workspace_id > ? OR (workspace_id = ? AND name > ?))", userID, afterWorkspace, afterWorkspace, afterName).
+	db := r.conn(ctx)
+	err := db.Where("user_id = ? AND workspace_id IN (?) AND (workspace_id > ? OR (workspace_id = ? AND name > ?))", userID, workspacesOf(db, userID), afterWorkspace, afterWorkspace, afterName).
 		Order("workspace_id asc, name asc").Limit(limit).Find(&memories).Error
 	return memories, err
 }

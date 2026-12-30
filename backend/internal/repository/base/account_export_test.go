@@ -21,7 +21,7 @@ func exportDB(t *testing.T) (*gorm.DB, Repository) {
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
-	if err := db.AutoMigrate(&model.AccountExport{}, &model.Preset{}, &model.WorkspaceGitSync{}, &model.Memory{}, &model.PanoDoc{}, &model.PanoFile{}, &model.Task{}, &model.Message{}); err != nil {
+	if err := db.AutoMigrate(&model.AccountExport{}, &model.Workspace{}, &model.Preset{}, &model.WorkspaceGitSync{}, &model.Memory{}, &model.PanoDoc{}, &model.PanoFile{}, &model.Task{}, &model.Message{}); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 	return db, New(&mockDB{db: db})
@@ -40,6 +40,12 @@ func TestExportPresetsAndMemories_OnlyTheAccountsInOrder(t *testing.T) {
 	db, repo := exportDB(t)
 	ctx := context.Background()
 	create(t, db,
+		&model.Workspace{ID: 7, UserID: memUserID, Name: "seven"},
+		&model.Workspace{ID: 8, UserID: memUserID, Name: "eight"},
+		&model.Workspace{ID: 9, UserID: memUserID, Name: "nine"},
+		// Left of a workspace that is gone.
+		&model.Preset{ID: 5, UserID: memUserID, WorkspaceID: 6, Name: "gone"},
+		&model.Memory{ID: 5, UserID: memUserID, WorkspaceID: 6, Name: "gone.md"},
 		&model.Preset{ID: 1, UserID: memUserID, WorkspaceID: 7, Name: "b"},
 		&model.Preset{ID: 2, UserID: memUserID, WorkspaceID: 0, Name: "z"},
 		&model.Preset{ID: 3, UserID: memUserID, WorkspaceID: 7, Name: "a"},

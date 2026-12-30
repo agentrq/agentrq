@@ -531,6 +531,10 @@ func (a *accountImport) later(id int64) bool {
 // madeLater is why a later record stays out.
 const madeLater = "it was made while the file was exported; a later export has it"
 
+// noWorkspace is why a record of no workspace of the file stays out: an
+// account may still have some of a workspace deleted long ago.
+const noWorkspace = "its workspace is not in the file"
+
 // checkIDs refuses every id of the file that is not one AgentRQ makes, and
 // answers whether there were none. Its reader marks one that is not written
 // as AgentRQ writes them (negative); 0 is none.
@@ -800,7 +804,7 @@ func (a *accountImport) skipUnasked(workspaces []entity.AccountExportWorkspace) 
 // keeper is the workspace a preset or memory of the file belongs to here,
 // and whether it merges into what the account has: 0, the account's own, or
 // one the account had. ok is false when it can be none: with the problem
-// added, or, when its workspace lands nowhere, said why.
+// added, or, when its workspace is not in the file or lands nowhere, said why.
 func (a *accountImport) keeper(what string, workspaceID int64) (id int64, merges, ok bool) {
 	if workspaceID == 0 {
 		return 0, true, true
@@ -808,7 +812,7 @@ func (a *accountImport) keeper(what string, workspaceID int64) (id int64, merges
 	w, found := a.workspaces[workspaceID]
 	switch {
 	case !found:
-		a.refuse("%s belongs to a workspace the file does not have", what)
+		a.skip("%s is left out: %s", what, noWorkspace)
 		return 0, false, false
 	case w.ForkOfID != 0:
 		// A fork keeps its parent's.
@@ -1132,8 +1136,8 @@ func (p *taskPlan) decide(t entity.AccountExportTask) taskFate {
 		return taskSkipped
 	}
 	if _, ok := a.workspaces[t.WorkspaceID]; !ok {
-		a.refuse("%s belongs to a workspace the file does not have", what)
-		return taskRefused
+		a.skip("%s is left out: %s", what, noWorkspace)
+		return taskSkipped
 	}
 	if why, gone := a.unplaced[t.WorkspaceID]; gone {
 		a.skip("%s is left out: %s", what, why)

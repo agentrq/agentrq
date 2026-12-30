@@ -184,7 +184,7 @@ func (a *accountImport) eventName(id int64) string {
 func (a *accountImport) workPlace(id int64) (workspace int64, why string) {
 	w, found := a.workspaces[id]
 	if !found {
-		return 0, "its workspace is not in the file"
+		return 0, noWorkspace
 	}
 	if why, gone := a.unplaced[id]; gone {
 		return 0, why

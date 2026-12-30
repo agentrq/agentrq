@@ -399,6 +399,41 @@ func TestCheckAccountImport_AFailedReadIsItsError(t *testing.T) {
 	}
 }
 
+// What an account still has of a workspace deleted long ago refuses no file:
+// it stays out, said so, and all else comes in.
+func TestImportAccountData_LeavesOutWhatHasNoWorkspaceInTheFile(t *testing.T) {
+	e := newImportEnv(t, true, "")
+	e.image.EXPECT().ResizeBase64(impIcon, 32, 32).Return("small-icon", nil).AnyTimes()
+	f := importFile()
+	f.Presets = append(f.Presets, entity.AccountExportPreset{WorkspaceID: fid(99), Name: "old", Body: "b", CreatedAt: impAt})
+	for _, name := range []string{"memory.md", "ci.md"} {
+		f.Memories = append(f.Memories, entity.AccountExportMemory{WorkspaceID: fid(99), Name: name, Content: "x", UpdatedAt: impAt})
+	}
+	f.Tasks = append(f.Tasks,
+		entity.AccountExportTask{ID: fid(30), WorkspaceID: fid(99), Title: "Old", Status: "completed", CreatedBy: "human", Assignee: "agent", CreatedAt: impAt},
+		entity.AccountExportTask{ID: fid(31), WorkspaceID: fid(2), ParentID: fid(30), Title: "Under old", Status: "completed", CreatedBy: "human", Assignee: "agent", CreatedAt: impAt})
+
+	n, err := e.bring(context.Background(), impUser, 0, f)
+	if err != nil {
+		t.Fatalf("ImportAccountData returned %v", err)
+	}
+	// Under old, in the site, comes in as a task of its own.
+	want := entity.AccountImported{Workspaces: 3, Tasks: 7, Messages: 2, Memories: 2, Presets: 3, PanoDocs: 1, Settings: 1, Schedules: []string{"Daily"}, Skipped: []string{
+		`preset "old" is left out: its workspace is not in the file`,
+		`memory "memory.md" is left out: its workspace is not in the file`,
+		`memory "ci.md" is left out: its workspace is not in the file`,
+		`task "Old" is left out: its workspace is not in the file`,
+	}}
+	if !reflect.DeepEqual(n, want) {
+		t.Errorf("imported %+v, want %+v", n, want)
+	}
+	var memories int64
+	e.db.Model(&model.Memory{}).Where("name = ?", "ci.md").Count(&memories)
+	if memories != 0 {
+		t.Errorf("%d memories of no workspace came in", memories)
+	}
+}
+
 // Every refusal, each from one change to a valid file, against an account
 // with a supervisor and the 12h time format stored.
 func TestCheckAccountImport_RefusesWithEveryProblem(t *testing.T) {
@@ -425,7 +460,6 @@ func TestCheckAccountImport_RefusesWithEveryProblem(t *testing.T) {
 		{"a fork of a fork", func(f *entity.AccountExport) { f.Workspaces[3].ForkOfID = fid(3) }, `workspace "Notes" is a fork of a fork`},
 		{"a fork of itself", func(f *entity.AccountExport) { f.Workspaces[3].ForkOfID = fid(4) }, `workspace "Notes" is a fork of a fork`},
 		{"a folder that is not absolute", func(f *entity.AccountExport) { f.Workspaces[3].WorkingDirectory = "notes" }, "working directory must be an absolute path"},
-		{"a preset of no workspace here", func(f *entity.AccountExport) { f.Presets[1].WorkspaceID = fid(99) }, `preset "Plan" belongs to a workspace the file does not have`},
 		{"a preset of a fork", func(f *entity.AccountExport) { f.Presets[1].WorkspaceID = fid(3) }, `preset "Plan" belongs to a fork, "Site (fork)"`},
 		{"a preset name", func(f *entity.AccountExport) { f.Presets[1].Name = "a b" }, `preset "a b": preset name "a b" is not usable`},
 		{"a NUL in a preset", func(f *entity.AccountExport) { f.Presets[1].Body = "a\x00" }, `preset "Plan" holds a NUL character`},
@@ -453,7 +487,6 @@ func TestCheckAccountImport_RefusesWithEveryProblem(t *testing.T) {
 		{"a NUL in a doc", func(f *entity.AccountExport) { f.PanoDocs[0].Title = "a\x00" }, "holds characters a doc cannot"},
 		{"a task with no id", func(f *entity.AccountExport) { f.Tasks[5].ID = 0 }, `task "No" has no id`},
 		{"a task twice", func(f *entity.AccountExport) { f.Tasks = append(f.Tasks, f.Tasks[5]) }, `task "No" appears twice`},
-		{"a task of no workspace here", func(f *entity.AccountExport) { f.Tasks[5].WorkspaceID = fid(99) }, `task "No" belongs to a workspace the file does not have`},
 		{"a long task title", func(f *entity.AccountExport) { f.Tasks[5].Title = strings.Repeat("t", 256) }, "the title is longer than 255 characters"},
 		{"a NUL in a task", func(f *entity.AccountExport) { f.Tasks[5].Body = "\x00" }, `task "No" holds a NUL character`},
 		{"a task status", func(f *entity.AccountExport) { f.Tasks[5].Status = "lost" }, `task "No": "lost" is not a task status`},
@@ -499,7 +532,7 @@ func TestCheckAccountImport_NamesSoManyProblemsAndCountsTheRest(t *testing.T) {
 	e := newImportEnv(t, true, "")
 	file := &entity.AccountExport{Version: entity.AccountExportVersion, ExportedAt: impExported}
 	for i := range entity.AccountImportMaxProblems + 7 {
-		file.Tasks = append(file.Tasks, entity.AccountExportTask{ID: fid(int64(i + 1)), WorkspaceID: fid(99), Title: fmt.Sprint(i)})
+		file.Workspaces = append(file.Workspaces, entity.AccountExportWorkspace{Name: fmt.Sprint(i)})
 	}
 	_, err := e.check(context.Background(), impUser, file)
 	var refused *entity.AccountImportRefused
