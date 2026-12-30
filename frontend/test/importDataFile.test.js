@@ -71,6 +71,16 @@ const open = async (details) => {
 const words = (e) => e.textContent.replace(/\s+/g, ' ').trim()
 
 describe('importing a file of an add-on\'s own', () => {
+  it('may be imported again for what it leaves out', async () => {
+    answers['POST /data/team/import?of=t1'] = [[200, { import: { ...checked, counts: { ...counts, unchanged: 3, skipped: ['skill x is left out'] } } }]]
+    const { q } = await mount(ImportData, { kind: 'team', of: 't1' })
+    Object.defineProperty(q('import-file'), 'files', { value: [new File(['gz'], 't.json.gz')] })
+    q('import-file').dispatchEvent(new Event('change'))
+    await settle()
+    expect(words(q('import-unchanged'))).toBe('Left as they are: 3 records already in the team.')
+    expect(words(q('import-skipped'))).toBe('Left out:skill x is left out')
+  })
+
   it('checks it, shows everything it brings in, and imports it into the thing', async () => {
     answers['POST /data/team/import?of=t1'] = [[200, { import: checked }]]
     answers['POST /data/team/import?of=t1&confirm=true&approval=a%2Fb'] = [[202, { import: { id: 'j1', status: 'queued', counts: null, reasons: [] } }]]

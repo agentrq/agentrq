@@ -63,14 +63,14 @@
         Open each to read what your agents are told. Import it only if you know what it says.
       </p>
       <p v-if="plan.counts.unchanged" data-test="import-unchanged">
-        Left as they are: {{ plural(plan.counts.unchanged, 'record') }} older than the file you imported last, or already in your account.
+        Left as they are: {{ plural(plan.counts.unchanged, 'record') }} {{ own ? `already in the ${kind}` : 'older than the file you imported last, or already in your account' }}.
       </p>
       <div v-if="plan.counts.skipped.length" data-test="import-skipped">
         <p class="font-bold">Left out:</p>
         <ul class="list-disc pl-4 space-y-0.5 max-h-40 overflow-y-auto">
           <li v-for="(why, i) in plan.counts.skipped" :key="i">{{ why }}</li>
         </ul>
-        <p class="font-bold">What this import leaves out cannot be imported later.</p>
+        <p v-if="!own" class="font-bold">What this import leaves out cannot be imported later.</p>
       </div>
       <p v-for="note in plan.notes" :key="note" data-test="import-note" class="text-amber-700 dark:text-amber-400">{{ note }}</p>
       <DataNotes v-if="plan.addOnNotes?.length" :notes="plan.addOnNotes" data-test="import-add-on-notes" />
