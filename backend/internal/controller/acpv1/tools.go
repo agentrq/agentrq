@@ -163,6 +163,20 @@ func providerCall(title string, raw json.RawMessage) (name string, args json.Raw
 	return mcpCall(in.Provider, in.Tool, in.Args)
 }
 
+// markedCall reads the MCP call codex-acp marks in its _meta: the input
+// {server, tool, arguments}, titled "<server>: <tool>".
+func markedCall(title string, raw json.RawMessage) (name string, args json.RawMessage, ok bool) {
+	var in struct {
+		Server    string          `json:"server"`
+		Tool      string          `json:"tool"`
+		Arguments json.RawMessage `json:"arguments"`
+	}
+	if json.Unmarshal(raw, &in) != nil || in.Server == "" || in.Tool == "" || title != in.Server+": "+in.Tool {
+		return "", nil, false
+	}
+	return mcpCall(in.Server, in.Tool, in.Arguments)
+}
+
 func mcpCall(server, tool string, args json.RawMessage) (string, json.RawMessage, bool) {
 	if len(args) == 0 {
 		args = json.RawMessage(`{}`)

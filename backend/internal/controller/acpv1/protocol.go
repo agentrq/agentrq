@@ -400,7 +400,8 @@ type toolCallUpdate struct {
 // UnmarshalJSON takes a call with no name of its own by the one its _meta
 // gives: Qwen Code's toolName (mcp__<server>__<tool>, or its own tool's name),
 // which it titles with the call's arguments, or goose's goose.toolCall.toolName
-// (<extension>__<tool>, or shell), which it titles "shell · <command>".
+// (<extension>__<tool>, or shell), which it titles "shell · <command>". One
+// codex-acp marks as an MCP call is named by its server and tool (markedCall).
 func (u *toolCallUpdate) UnmarshalJSON(b []byte) error {
 	type plain toolCallUpdate
 	var w struct {
@@ -413,6 +414,7 @@ func (u *toolCallUpdate) UnmarshalJSON(b []byte) error {
 	*u = toolCallUpdate(w.plain)
 	var meta struct {
 		ToolName string `json:"toolName"`
+		MCPCall  bool   `json:"is_mcp_tool_call"`
 		Goose    struct {
 			ToolCall struct {
 				ToolName string `json:"toolName"`
@@ -427,6 +429,9 @@ func (u *toolCallUpdate) UnmarshalJSON(b []byte) error {
 			u.Name = &name
 			return nil
 		}
+	}
+	if name, args, ok := markedCall(deref(u.Title), u.RawInput); ok && meta.MCPCall {
+		u.Name, u.RawInput = &name, args
 	}
 	return nil
 }
