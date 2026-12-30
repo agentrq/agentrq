@@ -35,8 +35,9 @@ export function useTaskPeople(task, transitions, { inMode, owner } = {}) {
     return [...new Set(ids.filter((id) => id && id !== me.value.id))].sort();
   });
 
-  // Watched with the task's id, so a read that failed is made again on the next.
-  watch(() => `${task.value?.id} ${others.value.join()}`, async () => {
+  // Watched with the task's id, so a read that failed is made again on the next,
+  // and with the mode, which a task found to be one's own leaves.
+  watch(() => `${task.value?.id} ${!!inMode?.value} ${others.value.join()}`, async () => {
     if (inMode?.value || !others.value.some((id) => !people.value[id])) return;
     try {
       const res = await getTaskPeople(task.value.workspaceId, task.value.id);

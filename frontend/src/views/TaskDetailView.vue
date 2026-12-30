@@ -1237,10 +1237,11 @@ const pageMode = usePageMode();
 const { mode, modeKey } = pageMode;
 // Your own task there, one in a workspace of yours, is read and written as on
 // your own page, so it can be answered; only the address and the header's
-// actions stay the mode's.
-const isOwn = computed(() => !!workspaceStore.getWorkspace(workspaceId.value));
-const inMode = computed(() => pageMode.inMode.value && !isOwn.value);
-const readOnly = computed(() => pageMode.readOnly.value && !isOwn.value);
+// actions stay the mode's. It stays yours while that workspace is shown, though
+// your list drops it: archived, or forgotten on a sign-out.
+const ownWorkspaceId = computed((was) => (was === workspaceId.value || workspaceStore.getWorkspace(workspaceId.value) ? workspaceId.value : ''));
+const inMode = computed(() => pageMode.inMode.value && !ownWorkspaceId.value);
+const readOnly = computed(() => pageMode.readOnly.value && !ownWorkspaceId.value);
 const modeWorkspace = ref(null);
 const modeOwner = ref(null);
 // A task the mode no longer shows, such as a share withdrawn while it was open.
@@ -2256,18 +2257,30 @@ async function load({ again = false } = {}) {
   } catch(err) {
     loading = false;
     console.error(err);
-    if (err.status === 404 && !answered) gone.value = true;
-    else loadFailed(err);
+    if (err.status === 404 && !answered) {
+      gone.value = true;
+      followMove();
+    } else loadFailed(err);
   }
 }
 
-// Your workspaces came in after the task was read, or no longer hold it: read
-// it the other way. Not for another task just opened, which its own watcher
-// reads, nor on a sign-out, which forgets them all. The other stream opening
-// is this read's, not a reconnect.
+// Your own task, gone from the workspace in a mode's address: the mode finds it
+// by its id alone, so one you moved is opened where it is now.
+async function followMove() {
+  if (!pageMode.inMode.value) return;
+  const { path, query } = route;
+  const moved = await pageMode.getTask(taskId.value).catch(() => null);
+  const to = moved?.task.workspaceId;
+  if (!to || to === workspaceId.value || route.path !== path) return;
+  router.replace({ path: path.replace(`/${workspaceId.value}/`, `/${to}/`), query });
+}
+
+// Your workspaces came in after the task was read: read it as yours. Not for
+// another task just opened, which its own watcher reads. The other stream
+// opening is this read's, not a reconnect, unless it was open already.
 watch(inMode, () => {
-  if (asked !== taskId.value || !workspaceStore.workspaces.length) return;
-  streamOpenedFor = '';
+  if (asked !== taskId.value) return;
+  nextTick(() => { streamOpenedFor = isConnected.value ? taskId.value : ''; });
   load();
 });
 
@@ -2757,6 +2770,7 @@ watch(events, (evts) => {
       task.value = null;
       answered = null;
       gone.value = true;
+      followMove();
     }
   }
 

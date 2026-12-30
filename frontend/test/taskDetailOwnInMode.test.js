@@ -13,9 +13,10 @@ import { createApp, h, reactive, ref, unref } from 'vue'
 import { createPinia } from 'pinia'
 
 const route = reactive({ path: '', params: {}, query: {} })
+const replace = vi.fn()
 vi.mock('vue-router', () => ({
   useRoute: () => route,
-  useRouter: () => ({ push: vi.fn(), back: vi.fn() }),
+  useRouter: () => ({ push: vi.fn(), back: vi.fn(), replace: (...args) => replace(...args) }),
 }))
 
 const events = ref([])
@@ -135,6 +136,7 @@ beforeEach(() => {
   localStorage.clear()
   events.value = []
   isConnected.value = false
+  replace.mockReset()
   getTask.mockReset().mockImplementation(async (_ws, id) => ({ task: task({ id }) }))
   read.mockReset().mockImplementation(async (_key, id) => ({ task: task({ id }), workspace: { id: 'ws2', name: 'Theirs' }, owner: { userId: 'u2', name: 'Sam' } }))
   respondToTask.mockReset().mockResolvedValue({ task: task() })
@@ -209,25 +211,34 @@ describe('a task opened in a read-only page mode', () => {
     expect(getTask).toHaveBeenCalledTimes(1)
   })
 
-  it('is the mode\'s again when the workspace is no longer among yours', async () => {
+  it('reads it again at the first reconnect when your workspace\'s stream was open already', async () => {
     open('ws1')
-    const el = await mount([mine, { id: 'ws9', name: 'Other' }])
-    read.mockRejectedValue(Object.assign(new Error('gone'), { status: 404 }))
+    await mount([])
+    isConnected.value = true
+    await settle()
+    store.workspaces = [mine]
+    await settle()
+    expect(getTask).toHaveBeenCalledTimes(1)
 
-    store.workspaces = [{ id: 'ws9', name: 'Other' }]
+    isConnected.value = false
+    await settle()
+    isConnected.value = true
     await settle()
 
-    expect(el.textContent).toContain('No longer shared')
+    expect(getTask).toHaveBeenCalledTimes(2)
   })
 
-  it('asks nothing more as a sign-out forgets your workspaces', async () => {
+  it('stays yours when your list drops the workspace, archived or on a sign-out', async () => {
     open('ws1')
-    await mount([mine])
+    const el = await mount([mine])
 
     store.workspaces = []
     await settle()
 
+    expect(chatBox(el)).toBeTruthy()
+    expect(title(el)).toBe('Run it')
     expect(read).not.toHaveBeenCalled()
+    expect(getTask).toHaveBeenCalledTimes(1)
   })
 
   it('reads another task opened from it once, whosever it is', async () => {
@@ -253,5 +264,59 @@ describe('a task opened in a read-only page mode', () => {
     events.value.push({ type: 'task.deleted', payload: { id: 't1' } })
     await settle()
     expect(el.textContent).toContain('Task not found')
+  })
+
+  describe('moved to another workspace of yours', () => {
+    const other = { id: 'ws9', name: 'Other', agentConnected: true }
+    const notFound = () => Object.assign(new Error('not found'), { status: 404 })
+    beforeEach(() => {
+      getTask.mockImplementation(async (ws, id) => {
+        if (ws !== 'ws9') throw notFound()
+        return { task: task({ id }) }
+      })
+      read.mockImplementation(async (_key, id) => ({ task: task({ id, workspaceId: 'ws9' }) }))
+      replace.mockImplementation(({ path }) => open(path.split('/')[4]))
+    })
+
+    it('is opened there from an old link', async () => {
+      open('ws1')
+      const el = await mount([mine, other])
+
+      expect(replace.mock.calls).toEqual([[{ path: '/crew/c1/workspaces/ws9/tasks/t1', query: {} }]])
+      expect(chatBox(el)).toBeTruthy()
+    })
+
+    it('is followed there while it is open', async () => {
+      getTask.mockResolvedValueOnce({ task: task() })
+      open('ws1')
+      const el = await mount([mine, other])
+      events.value.push({ type: 'task.deleted', payload: { id: 't1' } })
+      await settle()
+
+      expect(replace).toHaveBeenCalledTimes(1)
+      expect(getTask).toHaveBeenLastCalledWith('ws9', 't1')
+      expect(chatBox(el)).toBeTruthy()
+    })
+
+    it('is not found when the mode does not show it either', async () => {
+      read.mockRejectedValue(notFound())
+      open('ws1')
+      const el = await mount([mine, other])
+
+      expect(replace).not.toHaveBeenCalled()
+      expect(el.textContent).toContain('Task not found')
+    })
+
+    it('takes nobody back who has left the page meanwhile', async () => {
+      let answer
+      read.mockReturnValue(new Promise((resolve) => { answer = resolve }))
+      open('ws1')
+      await mount([mine, other])
+      open('ws9', 't2')
+      answer({ task: task({ workspaceId: 'ws9' }) })
+      await settle()
+
+      expect(replace).not.toHaveBeenCalled()
+    })
   })
 })
