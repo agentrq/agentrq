@@ -114,6 +114,38 @@ describe("a workspace's page", () => {
     expect(row('Task new')).toBeUndefined()
   })
 
+  it('opens a task\'s menu, and keeps one the server names no workspace for as its own', async () => {
+    await open('/workspaces/p1')
+    await live({ type: 'task.created', payload: task('bare', undefined, 'notstarted', { updatedAt: '2026-12-02T10:00:00Z' }) })
+    expect(row('Task bare').querySelector('[data-test=task-fork]')).toBe(null)
+    row('Task bare').click()
+    expect(router.push).toHaveBeenLastCalledWith({ path: '/workspaces/p1/tasks/bare', query: {} })
+    row('Task a').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+    await settle()
+    expect(document.querySelector('[role=menu]')).toBeTruthy()
+  })
+
+  it('offers to answer a fork\'s task only while that fork\'s agent is on', async () => {
+    const waits = (id, ws) => task(id, ws, 'notstarted', { assignee: 'human', createdBy: 'agent' })
+    api.fetchTasks.mockImplementation(async () => ({ tasks: [waits('on', 'f1'), waits('off', 'f2'), waits('mine', 'p1')] }))
+    await open('/workspaces/p1?filter=pending')
+    expect(['on', 'off', 'mine'].map((id) => !!row(`Task ${id}`).querySelector('[data-test=feed-allow]'))).toEqual([true, false, true])
+  })
+
+  it('leads from its board back to the list', async () => {
+    await open('/workspaces/p1/board')
+    $('h1 [title="Back to the task list"]').click()
+    expect(router.push).toHaveBeenLastCalledWith('/workspaces/p1')
+  })
+
+  it('keeps what it has when the workspace turns out to be a fork', async () => {
+    await open('/workspaces/f2')
+    api.getWorkspace.mockClear()
+    store.workspaces = store.workspaces.map((w) => (w.id === 'f2' ? { ...w, forkOfId: 'w1' } : w))
+    await settle()
+    expect(api.getWorkspace).not.toHaveBeenCalled()
+  })
+
   it('reads the list again once a fork is merged back, not when one is made', async () => {
     await open('/workspaces/p1')
     api.fetchTasks.mockClear()

@@ -86,6 +86,17 @@ describe('useClearContext', () => {
     expect(c.offered.value).toBe(true)
   })
 
+  it('drops the answer for a workspace no longer picked', async () => {
+    const workspaceId = ref('ws1')
+    let answer
+    const c = useClearContext({ workspaceId, fetchWorkspaceSession: () => new Promise((resolve) => { answer = resolve }) })
+    const asked = c.load()
+    workspaceId.value = 'ws2'
+    answer(RUNNING)
+    await asked
+    expect(c.offered.value).toBe(false)
+  })
+
   it('hides the option when the workspace has nothing running', async () => {
     const c = useClearContext({
       workspaceId: ref('ws1'),

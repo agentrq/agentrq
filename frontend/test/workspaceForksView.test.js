@@ -171,6 +171,41 @@ describe('the sidebar', () => {
       .toEqual(['ongoing', 'stalled', 'pending', 'pending', 'idle'])
   })
 
+  it('says a row\'s name on hover, and greys the logo of an agent that is away', async () => {
+    const [showTooltip, hideTooltip] = [vi.fn(), vi.fn()]
+    const agentClient = { name: 'claude-code' }
+    const list = [{ ...PARENT, agentClient, agentConnected: true }, { ...FORK, agentClient }, { ...WEB, agentClient }, { ...FORK, id: 'f2', name: 'ops two', agentClient, agentConnected: true }]
+    const { el } = mount(SidebarWorkspaces, { workspaces: list, showTooltip, hideTooltip }, list)
+    await settle()
+    const [parent, web] = el.querySelectorAll('[data-test=sidebar-workspace]')
+    const [fork, on] = el.querySelectorAll('[data-test=sidebar-fork]')
+    parent.dispatchEvent(new MouseEvent('mouseenter'))
+    parent.dispatchEvent(new MouseEvent('mouseleave'))
+    expect(showTooltip).toHaveBeenCalledWith(expect.any(Event), 'ops')
+    expect(hideTooltip).toHaveBeenCalled()
+    expect([parent, web, fork, on].map((r) => !!r.querySelector('.grayscale'))).toEqual([false, true, true, false])
+  })
+
+  it('opens a fork\'s menu from its button and the keyboard', async () => {
+    const { el } = sidebar()
+    await settle()
+    el.querySelector('[aria-label="ops try actions"]').click()
+    await settle()
+    expect(menuButtons().map((b) => text(b.querySelector('span')))).toEqual(['Merge into ops'])
+    document.body.querySelector('[role=menu]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await settle()
+    el.querySelector('[data-test=sidebar-fork] a').dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true }))
+    await settle()
+    expect(menuButtons()).toHaveLength(1)
+  })
+
+  it('shows its forks when what it remembered cannot be read', async () => {
+    localStorage.setItem('agentrq:sidebarCollapsedForks', 'nope')
+    const { el } = sidebar()
+    await settle()
+    expect(el.querySelector('[data-test=sidebar-fork]')).toBeTruthy()
+  })
+
   it('folds a parent\'s forks away, and remembers it', async () => {
     const { el } = sidebar()
     await settle()

@@ -9,7 +9,7 @@
  */
 
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { createApp, h, nextTick } from 'vue'
+import { createApp, h, inject, nextTick } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 
 const opened = vi.hoisted(() => ({ taskId: undefined, shows: false, showsNoAnswer: false }))
@@ -51,9 +51,10 @@ afterEach(() => {
   app = null
 })
 
-async function mount(asking) {
+const mountWithout = () => mount(false, null)
+async function mount(asking, running = { id: 's1', machineId: 'm1', workspaceId: 'ws1', kind: 'claude-code', status: 'running', asking }) {
   served.asking = asking
-  session.current = { id: 's1', machineId: 'm1', workspaceId: 'ws1', kind: 'claude-code', status: 'running', asking }
+  session.current = running
   el = document.createElement('div')
   document.body.appendChild(el)
   const pinia = createPinia()
@@ -64,6 +65,7 @@ async function mount(asking) {
   app.component('RouterView', {
     emits: ['shows-question', 'shows-no-answer'],
     setup: (_, { emit }) => {
+      opened.terminal = inject('chatTerminal', null)
       if (opened.shows) emit('shows-question', true)
       if (opened.showsNoAnswer) emit('shows-no-answer', true)
       return () => null
@@ -124,6 +126,21 @@ describe('a question waiting in the agent\'s terminal', () => {
     await nextTick()
     expect(terminal().className).toContain('text-emerald-600')
     expect(dot().className).not.toContain('bg-yellow-400')
+  })
+})
+
+describe('an open task, with no header above it', () => {
+  afterEach(() => { opened.taskId = undefined })
+
+  it('is told where its agent\'s terminal is, and that a question waits there', async () => {
+    opened.taskId = 't1'
+    await mount(true)
+    expect(opened.terminal.value).toEqual({ to: '/sessions/s1', label: 'Claude Code is waiting for you in its terminal', waiting: true })
+    session.current = null
+    app.unmount()
+    served.asking = false
+    await mountWithout()
+    expect(opened.terminal.value).toBe(null)
   })
 })
 

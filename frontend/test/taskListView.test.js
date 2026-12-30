@@ -150,6 +150,19 @@ describe('the sidebar task list', () => {
     expect(push).toHaveBeenCalledWith('/workspaces/w1/tasks/a0/edit')
   })
 
+  it('names a fork’s task by its parent, with the fork marked, and opens the menu', async () => {
+    WORKSPACES.push({ id: 'w4', name: 'Ops-one', forkOfId: 'w1' })
+    try {
+      pages = [[task('f0', 'w4'), task('a0')]]
+      const el = await mount(TaskListView)
+      const says = (title) => [rowOf(el, title).querySelector('[title="Ops"]')?.textContent.trim(), rowOf(el, title).querySelector('[data-test=task-fork]')?.title]
+      expect(says('task f0')).toEqual(['Ops', 'In the fork Ops-one'])
+      expect(says('task a0')).toEqual(['Ops', undefined])
+    } finally {
+      WORKSPACES.pop()
+    }
+  })
+
   it('leaves an archived workspace’s task read-only', async () => {
     const el = await mount(TaskListView)
     const row = rowOf(el, 'task arch')

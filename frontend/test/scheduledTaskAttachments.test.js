@@ -11,9 +11,10 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { createApp, h } from 'vue'
 import { createPinia } from 'pinia'
 
+const push = vi.fn()
 vi.mock('vue-router', () => ({
   useRoute: () => ({ path: '/workspaces/ws1/tasks/t1/instances', params: { id: 'ws1', taskId: 't1' } }),
-  useRouter: () => ({ push: vi.fn() }),
+  useRouter: () => ({ push }),
 }))
 
 let tasks = []
@@ -26,15 +27,19 @@ vi.mock('../src/api', async (importOriginal) => ({
 
 const { default: ScheduledTaskInstancesView } = await import('../src/views/ScheduledTaskInstancesView.vue')
 
+const { useWorkspaceStore } = await import('../src/stores/workspaceStore')
+
 const cron = (attachments) => ({ id: 't1', title: 'Weekly check', status: 'cron', cronSchedule: '0 9 * * 1', body: 'Read the checklist.', attachments })
 const settle = () => new Promise((r) => setTimeout(r, 30))
 let app
 
-async function mount() {
+async function mount(workspaces = []) {
   const el = document.createElement('div')
   document.body.appendChild(el)
   app = createApp({ render: () => h(ScheduledTaskInstancesView) })
-  app.use(createPinia())
+  const pinia = createPinia()
+  app.use(pinia)
+  useWorkspaceStore(pinia).workspaces = workspaces
   app.mount(el)
   await settle()
   return el
@@ -45,6 +50,19 @@ const chip = (el, name) => [...el.querySelectorAll('span[title]')].find((s) => s
 beforeEach(() => {
   app?.unmount()
   document.body.innerHTML = ''
+})
+
+describe('a scheduled task\'s page', () => {
+  it('leads back to its workspace\'s list, a fork\'s to its parent\'s', async () => {
+    tasks = [cron([])]
+    let el = await mount()
+    el.querySelector('[data-test=task-back]').click()
+    expect(push).toHaveBeenLastCalledWith({ path: '/workspaces/ws1' })
+    app.unmount()
+    el = await mount([{ id: 'ws1', name: 'Ops-one', forkOfId: 'ws0' }])
+    el.querySelector('[data-test=task-back]').click()
+    expect(push).toHaveBeenLastCalledWith({ path: '/workspaces/ws0' })
+  })
 })
 
 describe('a scheduled task with attachments', () => {

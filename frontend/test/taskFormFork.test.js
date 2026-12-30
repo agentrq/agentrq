@@ -105,6 +105,17 @@ describe('which fork takes a new task', () => {
       .toEqual([['ops', 'Free'], ['one', 'Fix the login page'], ['two', 'No agent running'], ['New fork', 'Made with the task']])
   })
 
+  it('says on hover which one that is', async () => {
+    await open({ id: 'p1' })
+    const { useTooltipStore } = await import('../src/stores/tooltipStore')
+    picker().dispatchEvent(new MouseEvent('mouseenter', { bubbles: false }))
+    picker().parentElement.dispatchEvent(new MouseEvent('mouseenter'))
+    await settle()
+    expect(useTooltipStore().text).toBe('Goes to ops')
+    picker().parentElement.dispatchEvent(new MouseEvent('mouseleave'))
+    expect(useTooltipStore().visible).toBe(false)
+  })
+
   it('goes to the one picked, with what was written, and back to the list that holds it', async () => {
     await open({ id: 'p1' })
     await write('Try the other layout')

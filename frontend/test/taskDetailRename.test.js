@@ -85,12 +85,13 @@ const { useToasts } = await import('../src/composables/useToasts')
 const settle = () => new Promise((resolve) => setTimeout(resolve, 30))
 const mounted = []
 
-async function mount() {
+async function mount(chatTerminal = null) {
   const el = document.createElement('div')
   document.body.appendChild(el)
   const app = createApp({ render: () => h(TaskDetailView) })
   mounted.push(app)
   app.use(createPinia())
+  app.provide('chatTerminal', ref(chatTerminal))
   app.component('RouterLink', { props: ['to'], setup: (p, { slots }) => () => h('a', {}, slots.default?.()) })
   app.directive('click-outside', {})
   app.mount(el)
@@ -116,6 +117,22 @@ beforeEach(() => {
   createdAt = new Date().toISOString()
   updateTaskTitle.mockReset()
   useToasts().toasts.value.splice(0)
+})
+
+describe('the agent\'s terminal, from an open task', () => {
+  it('is a button in its row while there is one, yellow while a question waits there', async () => {
+    expect((await mount()).el.querySelector('[data-test=chat-terminal]')).toBe(null)
+    const { el } = await mount({ to: '/sessions/s1', label: 'Agent terminal', waiting: false })
+    const button = el.querySelector('[data-test=chat-terminal]')
+    expect(button.className).toContain('text-emerald-600')
+    button.dispatchEvent(new MouseEvent('mouseenter'))
+    await settle()
+    expect(document.body.textContent + JSON.stringify((await import('../src/stores/tooltipStore')).useTooltipStore().$state)).toContain('Agent terminal')
+    button.dispatchEvent(new MouseEvent('mouseleave'))
+    button.click()
+    expect(push).toHaveBeenLastCalledWith('/sessions/s1')
+    expect((await mount({ to: '/sessions/s1', label: 'Waiting', waiting: true })).el.querySelector('[data-test=chat-terminal]').className).toContain('text-yellow-500')
+  })
 })
 
 describe('renaming a task from its page', () => {

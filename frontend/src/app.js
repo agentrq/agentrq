@@ -226,11 +226,11 @@ export function createAuthGuard(fetchUserFn = fetchUser, onSignedIn = () => {}) 
   let readFor = null
   return async function authGuard(to, from) {
     if (to.meta.public) return
-    const first = to.redirectedFrom || to
     // A sign-in leaves a public page without a reload, perhaps as someone else.
     // A guard sending it on, as from the home page to the tasks, is no other.
-    if (from?.meta.public && first !== readFor) forgetUser()
-    readFor = first
+    const sentOn = !!to.redirectedFrom && to.redirectedFrom === readFor
+    if (from?.meta.public && !sentOn) forgetUser()
+    readFor = to.redirectedFrom || to
 
     const signIn = to.meta.resume ? { path: '/login', query: { redirect_url: BASE_PATH + to.fullPath } } : '/login'
     try {

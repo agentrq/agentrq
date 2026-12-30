@@ -91,6 +91,12 @@ describe('the archived workspaces', () => {
     expect($('[data-test=sidebar-archived-workspace]')).toBe(null)
   })
 
+  it('are none where the server says nothing', async () => {
+    api.fetchWorkspaces.mockResolvedValue({})
+    await open()
+    expect(text($('[data-test=sidebar-archived-note]'))).toBe('None.')
+  })
+
   it('come back to the list when restored', async () => {
     await open()
     await click($('[data-test=sidebar-restore]'))
@@ -125,6 +131,12 @@ describe('a task named in the sidebar', () => {
     await mount(SidebarWorkspaces, { workspaces: [LIVE], overview: new Map([['p1', { counts: { ongoing: 1 }, tasks: [{ id: 't1', title: 'Ship it', status: 'ongoing' }] }]]) })
     await click($('a[href="/workspaces/p1/tasks/t1"]'))
     expect(api.recordTelemetry).toHaveBeenCalledExactlyOnceWith('ui_overview_task_open', 'p1')
+  })
+
+  it('is not, where a fork is on none', async () => {
+    await mount(SidebarWorkspaces, { workspaces: [LIVE, { id: 'f1', name: 'ops-one', forkOfId: 'p1' }] })
+    await click($('[data-test=sidebar-fork] a'))
+    expect(api.recordTelemetry).not.toHaveBeenCalled()
   })
 })
 
