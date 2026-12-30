@@ -198,16 +198,15 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
       name: 'navigate',
       description:
         'Go to an in-app path (?query ok); IDs: getCurrentPage, lists.\n' +
-        '- "/" tasks, "/analytics", "/workspaces/new".\n' +
+        '- "/", "/analytics", "/workspaces/new".\n' +
         '- "/kanban", "/tasks/<filter>" (active|notstarted|pending|ongoing|completed|scheduled|paused) of all ' +
         'workspaces; + "/<w>/<t>[/instances]".\n' +
-        '- "/workspaces/<id>" ("?filter=" as above); under it "/{board[/chat/<t>],analytics,settings}", ' +
+        '- "/workspaces/<id>" (?filter= as above); under it "/{board[/chat/<t>],analytics,settings}", ' +
         '"/settings/skills/<n>", "/tasks/{new,<t>}" + "/instances"|"/edit". Its ' +
-        '"?tab=" general|automations|notifications|memories|presets|skills|' + WEBMCP.navigateTabsText + 'slack|input|storage|danger.\n' +
+        '?tab=general|automations|notifications|memories|presets|skills|' + WEBMCP.navigateTabsText + 'slack|input|storage|danger.\n' +
         '- "/{events,events/hooks,workflows,pano}" each + "/<id>"; "/{pano,events/hooks}/new", ' +
         '"/{pano[/<id>],kanban}/chat/<w>/<t>".\n' +
-        '- "/machines[/<id>]", "/sessions/<id>".\n' +
-        '- "/extensions[/<n>/<page>]" (desktop).\n' +
+        '- "/machines[/<id>]", "/sessions/<id>", "/extensions[/<n>/<page>]" (desktop).\n' +
         '- ' + WEBMCP.navigatePagesText + '"/settings" (account; ?tab=general|notifications|presets)' + WEBMCP.navigateText + '.\n' +
         'Else refused.',
       properties: { path: str('An in-app path beginning with "/", e.g. "/workspaces/<workspaceId>/board".') },
