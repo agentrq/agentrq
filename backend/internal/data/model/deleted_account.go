@@ -41,6 +41,8 @@ type DeletedAccount struct {
 	WorkspaceIDs []int64
 	// SlackLinks are their Slack links, each with its token.
 	SlackLinks []SlackWorkspaceLink
+	// Imports are the imports that had not ended.
+	Imports []AccountImportJob
 	// Counts is what went, by table, with the files; only of an emptied one.
 	Counts map[string]int64
 }

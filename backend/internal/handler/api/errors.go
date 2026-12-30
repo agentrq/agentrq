@@ -7,3 +7,9 @@ package api
 type err string
 
 func (e err) Error() string { return string(e) }
+
+// How an export ended without its file taken whole.
+const (
+	errBrokenOff       err = "the export was broken off"
+	errWritingPanicked err = "writing the export panicked"
+)

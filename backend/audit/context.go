@@ -75,6 +75,13 @@ func FailureFromContext(ctx context.Context, a Action, reason string) *zerolog.E
 	return withClient(e, c)
 }
 
+// EndedFromContext is FailureFromContext for how something ended whose start has
+// a line: it is no refusal, so a client's limit of those never hides it.
+func EndedFromContext(ctx context.Context, a Action, reason string) *zerolog.Event {
+	c := clientOf(ctx)
+	return withClient(Failure(a, c.Actor, c.RequestSource, reason), c)
+}
+
 func clientOf(ctx context.Context) Client {
 	if c, ok := ClientFromContext(ctx); ok {
 		return c

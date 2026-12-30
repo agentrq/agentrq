@@ -388,9 +388,16 @@ func TestClearDeletedAccount(t *testing.T) {
 		if deleted, err := r.AccountDeleted(ctx, delUser); !deleted || err != nil {
 			t.Errorf("a deleted account: deleted %v, %v", deleted, err)
 		}
-		mustCreate(t, db, &model.Telemetry{UserID: delUser, WorkspaceID: 1}, &model.Workspace{ID: 1001, UserID: delUser, Name: "late"})
-		if _, err := r.ClearDeletedAccount(ctx, delUser, dbT0); err != nil {
+		mustCreate(t, db, &model.Telemetry{UserID: delUser, WorkspaceID: 1}, &model.Workspace{ID: 1001, UserID: delUser, Name: "late"},
+			&model.AccountImportJob{ID: 1, UserID: delUser, ByUserID: 3, Kind: "team", ThingID: 9, FileSum: "sum", Status: model.AccountImportQueued, Result: "r"},
+			&model.AccountImportJob{ID: 2, UserID: delUser, Kind: "account", Status: model.AccountImportDone},
+			&model.AccountImportJob{ID: 3, UserID: delUser + 1, Kind: "account", Status: model.AccountImportQueued})
+		gone, err := r.ClearDeletedAccount(ctx, delUser, dbT0)
+		if err != nil {
 			t.Fatal(err)
+		}
+		if len(gone.Imports) != 1 || !reflect.DeepEqual(gone.Imports[0], model.AccountImportJob{ID: 1, UserID: delUser, ByUserID: 3, Kind: "team", ThingID: 9, FileSum: "sum"}) {
+			t.Errorf("imports that had not ended: %+v", gone.Imports)
 		}
 		if n := countRows(db, &model.Telemetry{}, "1 = 1") + countRows(db, &model.Workspace{}, "1 = 1"); n != 0 {
 			t.Errorf("%d late rows left", n)

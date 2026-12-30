@@ -9,6 +9,7 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -17,6 +18,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -25,6 +27,7 @@ import (
 	"github.com/mustafaturan/monoflake"
 
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
@@ -279,7 +282,7 @@ func TestExportAccountData_HoldsSoManyFiles(t *testing.T) {
 }
 
 // exportServer is the export route on a real server, as the app serves it.
-func exportServer(t *testing.T, c *exportCrud) (string, *exportFiles) {
+func exportServer(t *testing.T, c crud.Controller) (string, *exportFiles) {
 	t.Helper()
 	app := fiber.New()
 	h := &handler{crud: c, router: app.Group("/api/v1"), exports: newExportFiles(), uploads: &Uploads{}}
@@ -368,7 +371,8 @@ func TestExportAccountData_AStalledDownloadIsCut(t *testing.T) {
 
 func TestExportFile_IsReadAsItWasWritten(t *testing.T) {
 	left := 0
-	f := &exportFile{leave: func() { left++ }}
+	begun, ended := 0, []error{}
+	f := &exportFile{sum: sha256.New(), leave: func() { left++ }, begun: func() { begun++ }, ended: func(failed error) { ended = append(ended, failed) }}
 	var want bytes.Buffer
 	for i := range 40 {
 		p := bytes.Repeat([]byte{byte(i)}, i*2_000)
@@ -386,5 +390,94 @@ func TestExportFile_IsReadAsItWasWritten(t *testing.T) {
 	}
 	if f.Close(); left != 1 {
 		t.Error("its place was not given up")
+	}
+	if f.Close(); begun != 1 || !slices.Equal(ended, []error{nil}) {
+		t.Errorf("began %d times, and ended as %v", begun, ended)
+	}
+}
+
+// brokenBy is an account whose export writes some of its file, then does what
+// it says.
+type brokenBy struct {
+	exportCrud
+	then func(ctx context.Context) error
+}
+
+func (b *brokenBy) ExportAccountData(ctx context.Context, _ entity.ExportAccountDataRequest, write func(*entity.AccountExport) error) (*entity.AccountExported, error) {
+	if b.then == nil {
+		return nil, entity.ErrAccountExportBusy
+	}
+	if err := write(&entity.AccountExport{Profile: entity.AccountExportProfile{Email: "ada@example.com"}}); err != nil {
+		return nil, err
+	}
+	return &entity.AccountExported{}, b.then(ctx)
+}
+
+// An export has a line when it starts and one when it ends, taken whole or not,
+// and one that never began has none.
+func TestExportsAreAudited(t *testing.T) {
+	end := func(trail *auditTrail) (map[string]any, int) {
+		for range 200 {
+			if lines := trail.lines(); len(lines) > 1 {
+				return lines[1], len(lines)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		return nil, len(trail.lines())
+	}
+	for name, tc := range map[string]struct {
+		then            func(ctx context.Context) error
+		lines           int
+		outcome, reason string
+	}{
+		"taken":   {func(context.Context) error { return nil }, 2, "success", ""},
+		"failed":  {func(context.Context) error { return errors.New("ada@example.com") }, 2, "failure", "failed"},
+		"left":    {func(context.Context) error { return context.Canceled }, 2, "failure", "broken_off"},
+		"refused": {nil, 0, "", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			trail := captureAudit(t)
+			url, files := exportServer(t, &brokenBy{then: tc.then})
+			res, err := http.Get(url)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, _ := io.ReadAll(res.Body)
+			res.Body.Close()
+			files.free(t)
+			if tc.lines == 0 {
+				if lines := trail.lines(); len(lines) != 0 {
+					t.Errorf("audited as %v", lines)
+				}
+				return
+			}
+			last, n := end(trail)
+			if first := trail.lines()[0]; n != tc.lines || first["action"] != "account.export.start" || last["action"] != "account.export" || last["outcome"] != tc.outcome {
+				t.Fatalf("audited as %v", trail.lines())
+			}
+			if reason, _ := last["reason"].(string); reason != tc.reason || strings.Contains(fmt.Sprint(trail.lines()), "ada") {
+				t.Errorf("audited as %v", trail.lines())
+			}
+			if tc.outcome == "success" && (last["sha256"] != fmt.Sprintf("%x", sha256.Sum256(raw)) || last["size"] != float64(len(raw))) {
+				t.Errorf("a file of %d bytes is audited as %v", len(raw), last)
+			}
+		})
+	}
+}
+
+// One not read to its end was broken off, and so is one whose writing panics.
+func TestAnExportNotTakenWhole(t *testing.T) {
+	trail := captureAudit(t)
+	file, err := newExportFiles().hold(context.Background(), "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	exportAudit{start: audit.AccountDataFileExportStart, end: audit.AccountDataFileExport, kind: "team", of: 500}.trail(context.Background(), file)
+	_, _ = file.Write([]byte("half of it"))
+	_, _ = file.Read(make([]byte, 4))
+	file.Close()
+	lines := trail.lines()
+	if len(lines) != 2 || lines[0]["action"] != "account.data_file.export.start" || lines[1]["reason"] != "broken_off" || lines[1]["kind"] != "team" || lines[1]["of"] != monoflake.ID(500).String() {
+		t.Errorf("audited as %v", lines)
 	}
 }

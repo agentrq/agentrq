@@ -15,11 +15,9 @@ import (
 	"slices"
 	"time"
 
-	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq/backend/addon"
-	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
@@ -120,7 +118,6 @@ func (c *controller) ExportDataFile(ctx context.Context, req entity.DataFileRequ
 	if err != nil {
 		return nil, err
 	}
-	auditedFor(ctx, audit.AccountDataFileExport, req.UserID).Str("kind", req.Kind).Str("of", monoflake.ID(req.Of).String()).Str("sha256", size.SHA256).Msg("data file exported")
 	return &entity.DataFileExported{ExportedAt: now, Notes: append(notes, tooLargeToImport(size)...)}, nil
 }
 
@@ -222,9 +219,6 @@ func (c *controller) ImportDataFile(ctx context.Context, req entity.DataFileImpo
 		return mapper.FromJSONToAccountImportResultEntity(kept).Imported, nil
 	}
 	wrote = true
-	auditedFor(ctx, audit.AccountDataFileImport, req.UserID).Str("kind", req.Kind).Str("of", monoflake.ID(req.Of).String()).
-		Str("job_id", monoflake.ID(req.JobID).String()).Str("sha256", req.SHA256).
-		Int("unchanged", n.Unchanged).Int("skipped", len(n.Skipped)).Msg("data file imported")
 	return n, nil
 }
 

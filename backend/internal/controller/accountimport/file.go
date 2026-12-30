@@ -16,6 +16,7 @@ import (
 
 	zlog "github.com/rs/zerolog/log"
 
+	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
@@ -48,7 +49,7 @@ func (c *controller) store(ctx context.Context, gz []byte) (entity.AccountImport
 	aead := sealing(f.Secret)
 	if err := storage.SaveRaw(c.Store, f.Key, aead.Seal(gz[:0], make([]byte, aead.NonceSize()), gz, nil), ""); err != nil {
 		zlog.Error().Err(storage.Keyless(err, f.Key)).Msg("[accountimport] failed to store an import's file")
-		c.drop(ctx, f.Key)
+		c.remove(ctx, f.Key)
 		return f, &entity.AccountImportError{Status: http.StatusConflict, Message: msgNotStored}
 	}
 	return f, nil
@@ -82,12 +83,15 @@ func (c *controller) fetch(f entity.AccountImportStored) ([]byte, error) {
 	return gz, nil
 }
 
-// drop deletes the file at key, which no job names any more. One that cannot be
-// deleted now is by the daily clean-up.
-func (c *controller) drop(ctx context.Context, key string) {
-	if key == "" {
-		return
+// drop deletes j's file, which no job names any more. One that cannot be deleted
+// now is by the daily clean-up.
+func (c *controller) drop(ctx context.Context, j entity.AccountImportJob) {
+	if j.File.Key != "" && c.remove(ctx, j.File.Key) {
+		fileLine(ctx, audit.AccountImportFileDelete, j).Msg("an import's file deleted")
 	}
+}
+
+func (c *controller) remove(ctx context.Context, key string) bool {
 	err := storage.Remove(c.Store, key)
 	// However long that took.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), writeTimeout)
@@ -98,6 +102,7 @@ func (c *controller) drop(ctx context.Context, key string) {
 	if err != nil {
 		zlog.Warn().Err(storage.Keyless(err, key)).Msg("[accountimport] an import's file is deleted later")
 	}
+	return err == nil
 }
 
 // queueStored is queue of j with its file, gz, which is deleted again unless a
@@ -106,9 +111,13 @@ func (c *controller) queueStored(ctx context.Context, j entity.AccountImportJob,
 	if j.File, err = c.store(ctx, gz); err != nil {
 		return err
 	}
+	fileLine(ctx, audit.AccountImportFileStore, j).Msg("an import's file stored")
+	err = c.queue(ctx, j)
 	// A commit that failed may yet count.
-	if err = c.queue(ctx, j); err != nil && !errors.Is(err, base.ErrCommit) {
-		c.drop(ctx, j.File.Key)
+	if err != nil && !errors.Is(err, base.ErrCommit) {
+		c.drop(ctx, j)
+		return err
 	}
+	approvedLine(ctx, j)
 	return err
 }

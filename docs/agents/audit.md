@@ -67,3 +67,7 @@
   logs settings before and after, `appconfig` masking secrets, addresses
   (domain kept) and user names.
 - **Public, not `internal/`**, so agentrq-pro's add-ons log through it too.
+- **An import's line is written where its job ends, an export's where its file
+  is sent**, not after the write: a commit whose reply was lost is done all the
+  same, and a file not taken whole is `broken_off`. A refusal quotes the file,
+  so only its code is in the line, and the upload's key only as its `Mark`.

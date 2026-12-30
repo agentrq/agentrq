@@ -24,6 +24,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	svclog "github.com/agentrq/agentrq/backend/internal/service/log"
 	"github.com/agentrq/agentrq/backend/internal/service/security"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
 )
@@ -444,6 +445,22 @@ func TestClearDeletedAccount(t *testing.T) {
 		t.Errorf("revoked %v", e.gitlab.revoked)
 	}
 	l.none(t)
+	for _, tc := range []struct {
+		job  model.AccountImportJob
+		a    audit.Action
+		want map[string]any
+	}{
+		{model.AccountImportJob{ID: 5, UserID: testUserID, ByUserID: 3, Kind: "account", FileSum: "s"}, audit.AccountImport,
+			map[string]any{"job_id": monoflake.ID(5).String(), "sha256": "s", "reason": "account_deleted", "user_id": monoflake.ID(3).String(), "account_id": monoflake.ID(testUserID).String()}},
+		{model.AccountImportJob{ID: 5, UserID: testUserID, Kind: "team", ThingID: 9}, audit.AccountDataFileImport,
+			map[string]any{"kind": "team", "of": monoflake.ID(9).String(), "reason": "account_deleted"}},
+	} {
+		e.repo.EXPECT().ClearDeletedAccount(gomock.Any(), testUserID, gomock.Any()).Return(model.DeletedAccount{Imports: []model.AccountImportJob{tc.job}}, nil)
+		if err := e.c.ClearDeletedAccount(ctx, testUserID); err != nil {
+			t.Fatal(err)
+		}
+		l.only(t, tc.a, tc.want)
+	}
 	for _, tc := range []struct{ err, want error }{{entity.ErrNotFound, nil}, {errDBDown, errDBDown}} {
 		e.repo.EXPECT().ClearDeletedAccount(gomock.Any(), testUserID, gomock.Any()).Return(model.DeletedAccount{}, tc.err)
 		if err := e.c.ClearDeletedAccount(ctx, testUserID); !errors.Is(err, tc.want) {
@@ -492,4 +509,24 @@ func TestASignInRemovesThePictureItReplaces(t *testing.T) {
 			}
 		})
 	}
+}
+
+// An upload of an import that the clean-up deletes is audited, by its mark; an
+// attachment is not.
+func TestRemoveDeletedFiles_AuditsAnImportsUpload(t *testing.T) {
+	e := newMachineTelemetryEnv(t)
+	c := e.controller.(*controller)
+	c.importStorage, c.storage = &deletes{}, &deletes{}
+	e.repo.EXPECT().ListDeletedFiles(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, store, after string, _ int) ([]model.DeletedFile, error) {
+		if after != "" || store != model.FileStoreImports && store != model.FileStoreAttachments {
+			return nil, nil
+		}
+		return []model.DeletedFile{{Store: store, StorageKey: "the key"}}, nil
+	}).AnyTimes()
+	e.repo.EXPECT().ForgetDeletedFile(gomock.Any(), gomock.Any()).Return(nil).Times(2)
+	l := captureAudit(t)
+	if err := c.RemoveDeletedFiles(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	l.only(t, audit.AccountImportFileDelete, map[string]any{"file": svclog.Mark("the key"), "actor": "system"})
 }
