@@ -1105,7 +1105,8 @@ func (a *accountImport) planTask(t entity.AccountExportTask) (m entity.AccountIm
 			a.refuse("%s: %v", what, err)
 			return m, "", false
 		}
-		from := a.now
+		// The minute it is now is the other server's to run.
+		from := a.now.Add(time.Minute)
 		if schedule.OneTime(cronSchedule) {
 			// Its one minute may have passed: it is not due again in a year.
 			from = a.at(t.UpdatedAt)
