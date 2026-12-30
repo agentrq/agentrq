@@ -12,7 +12,9 @@ as from the hosted app to a server of your own.
    written until you approve that. Open each trigger, workflow step and
    scheduled task it lists, and each text your agents can read by themselves:
    missions and self-learning notes of workspaces, memories, skills, presets,
-   Pano docs, events and workflows. Import only what you know.
+   Pano docs, events and workflows. Import only what you know. Tasks and their
+   messages are not listed one by one, and your agents can look them up: import
+   only a file that you, or somebody you trust, exported.
 4. Do what [Set up again](#set-up-again-on-the-new-server) lists.
 5. Pause your scheduled tasks on the old server, or they run on both.
 

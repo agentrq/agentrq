@@ -6,10 +6,12 @@ package crud
 
 import (
 	"context"
+	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 )
 
@@ -38,17 +40,17 @@ func TestCheckAccountImport_NamesEveryTextAgentsMayRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []entity.AccountImportText{
-		{Kind: "workspace", Title: "Site, working in /srv/site", Text: "Runs the site."},
-		{Kind: "workspace", Title: "Plain"},
-		{Kind: "workspace", Title: "Site (fork), a fork"},
-		{Kind: "note", Title: "Site", Text: "Always do this."},
-		{Kind: "memory", Title: "Site: memory.md", Text: "# site"},
-		{Kind: "memory", Title: "supervisor: notes.md", Text: "# all"},
-		{Kind: "skill", Title: "ship: SKILL.md", Text: md("ship", "Ships it.")},
-		{Kind: "skill", Title: "ship: references/steps.md", Text: "# steps"},
-		{Kind: "skill", Title: "review: SKILL.md", Text: md("review", "Reviews it.")},
-		{Kind: "preset", Title: "Site: ship", Text: "Ship"},
-		{Kind: "preset", Title: "everywhere", Text: "Go"},
+		{Kind: "workspace", Title: `"Site", working in "/srv/site"`, Text: "Runs the site."},
+		{Kind: "workspace", Title: `"Plain"`},
+		{Kind: "workspace", Title: `"Site (fork)", a fork`},
+		{Kind: "note", Title: `"Site"`, Text: "Always do this."},
+		{Kind: "memory", Title: `"Site": "memory.md"`, Text: "# site"},
+		{Kind: "memory", Title: `"supervisor", here already: "notes.md"`, Text: "# all"},
+		{Kind: "skill", Title: `"ship": "SKILL.md"`, Text: md("ship", "Ships it.")},
+		{Kind: "skill", Title: `"ship": "references/steps.md"`, Text: "# steps"},
+		{Kind: "skill", Title: `"review": "SKILL.md"`, Text: md("review", "Reviews it.")},
+		{Kind: "preset", Title: `"Site": "ship"`, Text: "Ship"},
+		{Kind: "preset", Title: `"everywhere"`, Text: "Go"},
 		{Kind: "panoDoc", Title: "Plan", Text: "# plan"},
 		{Kind: "event", Title: "deployed", Text: "the version"},
 		{Kind: "workflow", Title: "release", Text: "d"},
@@ -98,5 +100,33 @@ func TestImportAccountData_BringsInOnlyTheTextsApproved(t *testing.T) {
 	}
 	if !strings.Contains(notApproved, "tell your agents") {
 		t.Error("the refusal does not say that the texts count")
+	}
+}
+
+// An add-on says which texts of its section agents may read, and they count.
+func TestAccountImport_NamesTheTextsOfASection(t *testing.T) {
+	ctx := context.Background()
+	e := newCutoffEnv(t)
+	notes := &sectionRec{out: addon.AccountDataResult{Texts: []addon.DataText{{Label: "Notes", Title: "Plan", Text: "Do it"}}}}
+	e.c.addOns.AccountData = []AccountDataSection{notes.section("notes", 1)}
+	f := withSections(mondayFile(), map[string]entity.AccountExportSection{"notes": {Version: 1, Data: json.RawMessage(`{}`)}})
+	n, err := e.check(ctx, impUser, f)
+	if err != nil || len(n.AgentTexts) == 0 || n.AgentTexts[len(n.AgentTexts)-1] != (entity.AccountImportText{Kind: "Notes", Title: "Plan", Text: "Do it"}) {
+		t.Fatalf("named %+v, %v", n.AgentTexts, err)
+	}
+	notes.out.Texts = []addon.DataText{{Label: "Notes", Title: "Plan", Text: "Do something else"}}
+	_, err = e.c.ImportAccountData(ctx, entity.AccountImportRequest{UserID: impUser, PersonID: impUser, JobID: 1, File: f, Approved: n.Approval})
+	if r := refusal(t, err); !reflect.DeepEqual(r, []string{notApproved}) {
+		t.Errorf("answered %q", r)
+	}
+}
+
+func TestCheckAccountImport_NamesNoMoreThanCanBeShown(t *testing.T) {
+	e := newCutoffEnv(t)
+	long := &sectionRec{out: addon.AccountDataResult{Texts: []addon.DataText{{Title: strings.Repeat("a", entity.AccountImportMaxNames)}}}}
+	e.c.addOns.AccountData = []AccountDataSection{long.section("notes", 1)}
+	_, err := e.check(context.Background(), impUser, withSections(mondayFile(), map[string]entity.AccountExportSection{"notes": {Version: 1, Data: json.RawMessage(`{}`)}}))
+	if r := refusal(t, err); len(r) != 1 || !strings.Contains(r[0], "more than 8 MB") {
+		t.Errorf("answered %q", r)
 	}
 }

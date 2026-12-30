@@ -5,6 +5,7 @@
 package crud
 
 import (
+	"fmt"
 	"strings"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -12,7 +13,8 @@ import (
 
 // agentTexts are the texts the import brings in that agents read without a
 // task of the file being started, in the order they are shown: every one is
-// named, however long. None is copied.
+// named, however long. None is copied. Names beside others are quoted, so that
+// none passes for another place.
 func (a *accountImport) agentTexts() []entity.AccountImportText {
 	names := map[int64]string{}
 	var out []entity.AccountImportText
@@ -21,9 +23,9 @@ func (a *accountImport) agentTexts() []entity.AccountImportText {
 	}
 	for _, w := range a.rows.Workspaces {
 		names[w.ID] = w.Name
-		title := w.Name
+		title := fmt.Sprintf("%q", w.Name)
 		if w.WorkingDirectory != DefaultWorkingDirectory(w.ID) {
-			title += ", working in " + w.WorkingDirectory
+			title += fmt.Sprintf(", working in %q", w.WorkingDirectory)
 		}
 		if w.ForkOfID != 0 {
 			// Its row takes its parent's texts, whatever the file says.
@@ -35,24 +37,24 @@ func (a *accountImport) agentTexts() []entity.AccountImportText {
 	for _, w := range a.rows.Workspaces {
 		note := strings.TrimSpace(w.SelfLearningLoopNote)
 		if w.ForkOfID == 0 && note != "" && note != defaultWorkspaceSelfLearningLoopNote {
-			add(entity.AccountImportTextNote, w.Name, w.SelfLearningLoopNote)
+			add(entity.AccountImportTextNote, fmt.Sprintf("%q", w.Name), w.SelfLearningLoopNote)
 		}
 	}
 	in := func(workspace int64, name string) string {
 		if workspace == 0 {
-			return name
+			return fmt.Sprintf("%q", name)
 		}
 		if n, comes := names[workspace]; comes {
-			return n + ": " + name
+			return fmt.Sprintf("%q: %q", n, name)
 		}
-		return a.accountWorkspaces[workspace].Name + ": " + name
+		return fmt.Sprintf("%q, here already: %q", a.accountWorkspaces[workspace].Name, name)
 	}
 	for _, m := range a.rows.Memories {
 		add(entity.AccountImportTextMemory, in(m.WorkspaceID, m.Name), m.Content)
 	}
 	for _, s := range a.sk.coming {
 		for _, f := range s.files {
-			add(entity.AccountImportTextSkill, s.Name+": "+f.Path, f.Content)
+			add(entity.AccountImportTextSkill, fmt.Sprintf("%q: %q", s.Name, f.Path), f.Content)
 		}
 	}
 	for _, p := range a.rows.Presets {
@@ -71,5 +73,23 @@ func (a *accountImport) agentTexts() []entity.AccountImportText {
 			add(entity.AccountImportTextWorkflow, w.Name, w.Description)
 		}
 	}
+	for _, s := range a.c.addOns.AccountData {
+		for _, t := range a.sections[s.Name].Texts {
+			add(entity.AccountImportTextKind(t.Label), t.Title, t.Text)
+		}
+	}
 	return out
+}
+
+// tooManyNames refuses texts whose titles are more than a check answers: only
+// the texts are read apart.
+func tooManyNames(texts []entity.AccountImportText) error {
+	size := 0
+	for _, t := range texts {
+		size += entity.ShownSize(t.Title)
+	}
+	if size > entity.AccountImportMaxNames {
+		return &entity.AccountImportRefused{Problems: []string{fmt.Sprintf("it names more texts for your agents than you can be shown: their names alone are more than %d MB", entity.AccountImportMaxNames>>20)}}
+	}
+	return nil
 }

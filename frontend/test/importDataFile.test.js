@@ -172,6 +172,20 @@ describe('going on to another thing on the same page', () => {
     expect(q('import-data')).not.toBeNull()
   })
 
+  it('sends nothing to the next one that was picked for the one before', async () => {
+    answers['GET /data/team/import?of=t2'] = [[200, { import: null }]]
+    answers['POST /data/team/import?of=t1'] = [[200, { import: checked }]]
+    const props = reactive({ kind: 'team', of: 't1' })
+    const { q } = await mount(ImportData, props)
+    await pick(q)
+    await settle()
+    await pick(q)
+    props.of = 't2'
+    q('import-data')?.click()
+    await settle()
+    expect(calls.filter((c) => c.startsWith('POST') && c.includes('t2'))).toEqual([])
+  })
+
   it('drops the notes of the export before', async () => {
     vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => 'blob:team', revokeObjectURL: () => {} }))
     vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})

@@ -68,6 +68,9 @@ func (c *controller) CheckAccountImport(ctx context.Context, req entity.AccountI
 	n := a.imported()
 	n.ActiveTriggerTexts, n.ActiveStepTexts, n.ScheduleTexts = a.triggerTexts, a.stepTexts, a.scheduleTexts
 	n.AgentTexts = a.agentTexts()
+	if err := tooManyNames(n.AgentTexts); err != nil {
+		return entity.AccountImported{}, err
+	}
 	n.ScheduleTimes, n.CompletedTaskTexts, n.Approval = a.scheduleTimes, a.completedTexts, a.approval(n.AgentTexts)
 	n.Older = !req.File.HasEvents
 	return n, nil

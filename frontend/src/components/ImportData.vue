@@ -57,7 +57,7 @@
         <ImportedTexts :key="plan.approval" :texts="plan.counts.agentTexts" :load="textAt" />
       </div>
       <p v-if="plan.counts.tasks" data-test="import-tasks-note">
-        Tasks come in with all their messages. No agent works on one because of this import: finished tasks stay finished, and open ones come in blocked. Read a task before you start it here.
+        Tasks come in with all their messages. Finished ones stay finished and open ones come in blocked, so{{ plan.counts.schedules.length ? ', but for the scheduled tasks above,' : '' }} no agent starts one because of this import. Your agents can still look up any of them and read it: import only a file that you, or somebody you trust, exported.
       </p>
       <p v-if="plan.counts.agentTexts?.length || plan.counts.completedTaskTexts?.length || plan.counts.scheduleTexts?.length || plan.counts.activeTriggerTexts?.length || plan.counts.activeStepTexts?.length" data-test="import-read">
         Open each to read what your agents are told. Import it only if you know what it says.
@@ -217,6 +217,8 @@ async function send(file, options) {
   busy.value = true
   const mine = about
   try {
+    await reading
+    if (mine !== about) return null
     const sent = await upload(file, options)
     return mine === about ? sent : null
   } catch (e) {
@@ -244,9 +246,18 @@ async function picked(event) {
   if (checked) plan.value = { file, counts: checked.counts, notes: checked.notes, addOnNotes: checked.addOnNotes, approval: checked.approval }
 }
 
-const textAt = (at) => {
-  const { file, approval } = plan.value
-  return own.value ? importDataFileText(props.kind, props.of, file, { at, approval }) : importAccountText(file, { at, approval })
+// The server takes one upload of an account at a time: each text waits for the
+// one before, and the next file, or the approval, for the one under way.
+let reading = Promise.resolve()
+function textAt(at) {
+  const asked = plan.value
+  const text = reading.then(() => {
+    if (plan.value !== asked || busy.value) throw new Error('It was not read')
+    const { file, approval } = asked
+    return own.value ? importDataFileText(props.kind, props.of, file, { at, approval }) : importAccountText(file, { at, approval })
+  })
+  reading = text.catch(() => {})
+  return text
 }
 
 async function confirm() {

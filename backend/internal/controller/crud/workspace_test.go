@@ -455,6 +455,16 @@ func TestNormalizeWorkingDirectory_TrimsSurroundingSpace(t *testing.T) {
 	}
 }
 
+func TestNormalizeWorkingDirectory_NoLongerThanAPath(t *testing.T) {
+	longest := "/" + strings.Repeat("a", workingDirectoryMaxBytes-1)
+	if _, err := normalizeWorkingDirectory(longest); err != nil {
+		t.Error(err)
+	}
+	if _, err := normalizeWorkingDirectory(longest + "a"); err == nil {
+		t.Error("a longer path is taken")
+	}
+}
+
 func TestNormalizeWorkingDirectory_AcceptsAbsoluteShapes(t *testing.T) {
 	// The agent may run on a different platform from this server, so all three
 	// shapes have to be accepted here rather than only the local one.

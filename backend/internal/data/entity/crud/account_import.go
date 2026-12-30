@@ -40,6 +40,10 @@ const AccountImportMaxCompletedText = 1 << 20
 // check's answer holds them all.
 const AccountImportMaxShownText = 2 << 20
 
+// AccountImportMaxNames is how much the names of the texts for agents take, in
+// bytes as JSON, whose texts are read one by one past the limit below.
+const AccountImportMaxNames = 8 << 20
+
 // ShownSize is how much of AccountImportMaxShownText text takes: past it
 // already when it is too long to encode.
 func ShownSize(text string) int {
