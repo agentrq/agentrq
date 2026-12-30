@@ -152,6 +152,9 @@ export const CONFIG_HELP = {
   'account.maxExportsPerDay': { help: 'How often one account may download all its data, from Settings › Profile.', more: 'In any 24 hours, counted across all instances. Each download is emailed to the account when SMTP is set up.', unit: 'times a day', empty: 'No cap' },
   'account.maxImportsPerDay': { help: 'How often one account may import such a file, from Settings › Profile.', more: 'In any 24 hours, counted across all instances. Checking a file is not counted.', unit: 'times a day', empty: 'No cap' },
   'account.importMaxMb': { help: 'The largest such file, as it is uploaded. From 1 to 256.', more: 'A larger one takes more of the server\'s memory while it is imported. A load balancer or proxy in front must take uploads of this size too.', unit: 'MB' },
+  'account.exportsOff': { help: 'Lets nobody download their account\'s data. Imports go on.', more: 'Settings › Profile then says that you switched it off. Whoever wants to move, or a copy of their data, has to ask you.' },
+  'account.teamExportsOff': { help: 'Lets nobody export a team, and leaves teams out of an account\'s file.', more: 'The file\'s notes say so. Needs the Teams add-on.' },
+  'account.projectExportsOff': { help: 'Lets nobody export projects: they are left out of an account\'s file and a team\'s.', more: 'The file\'s notes say so. Needs the Projects add-on.' },
 
   mcp: 'The MCP servers agents connect to.',
   'mcp.openaiAppsChallenge': { help: 'The domain verification token for an OpenAI plugin submission.', more: 'Served at /.well-known/openai-apps-challenge. With none, that address answers 404.', empty: 'None' },

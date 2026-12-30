@@ -69,6 +69,7 @@ var eventTypes = []EventType{
 	{"task.rejected", "A task's request was rejected."},
 	{"task.titleUpdated", "A task was renamed."},
 	{"task.allowAllCommandsToggled", "A task's allow-all-commands switch was flipped."},
+	{"task.blockersUpdated", "What a task waits for changed."},
 	{"task.forked", "A task was forked into a new one."},
 	{"task.scheduledRunCreated", "A scheduled task started a run."},
 	{"task.deleted", "A task was deleted."},

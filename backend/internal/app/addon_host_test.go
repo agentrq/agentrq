@@ -802,6 +802,7 @@ func TestAddOnLiveTask(t *testing.T) {
 		{addon.Event{Type: "task.created", WorkspaceID: 5, Resource: "task", ResourceID: 3}, "task.created", true},
 		{addon.Event{Type: "task.completed", WorkspaceID: 5, Resource: "task", ResourceID: 3}, "status.updated", true},
 		{addon.Event{Type: "task.titleUpdated", WorkspaceID: 5, Resource: "task", ResourceID: 3}, "task.updated", true},
+		{addon.Event{Type: "task.blockersUpdated", WorkspaceID: 5, Resource: "task", ResourceID: 3}, "task.updated", true},
 		{addon.Event{Type: "message.created", WorkspaceID: 5, Resource: "message", ResourceID: 8}, "reply.received", true},
 		{addon.Event{Type: "task.deleted", WorkspaceID: 5, Resource: "task", ResourceID: 3}, "task.deleted", false},
 		{addon.Event{Type: "message.updated", WorkspaceID: 5, Resource: "message", ResourceID: 8}, "", false},
