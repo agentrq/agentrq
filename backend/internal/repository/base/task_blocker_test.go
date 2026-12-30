@@ -555,3 +555,49 @@ func TestCleanUpKeepsARejectedTaskSomebodyWaitsOn(t *testing.T) {
 		})
 	}
 }
+
+// A deletion that fails at any statement deletes neither the task nor a link.
+func TestADeletionThatFailsKeepsTheLinks(t *testing.T) {
+	for name, call := range map[string]func(ctx context.Context, r Repository, docs model.DocsStamp) error{
+		"by hand": func(ctx context.Context, r Repository, _ model.DocsStamp) error {
+			_, err := r.DeleteTask(ctx, tbWorkspace, 1, tbUser)
+			return err
+		},
+		"by the clean-up": func(ctx context.Context, r Repository, docs model.DocsStamp) error {
+			_, err := r.DeleteFinishedTask(ctx, tbWorkspace, 1, tbUser, ftBefore, docs)
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+				if err := db.AutoMigrate(model.Migrated()...); err != nil {
+					t.Fatal(err)
+				}
+				mustCreate(t, db, &model.Task{ID: 1, WorkspaceID: tbWorkspace, UserID: tbUser, Status: "completed", CreatedAt: ftOld.Local(), UpdatedAt: ftOld.Local()})
+				blockerTask(t, db, 2, "notstarted")
+				link(t, db, [2]int64{2, 1})
+				docs, err := docsStamp(db)
+				if err != nil {
+					t.Fatal(err)
+				}
+				nth := 0
+				sent := failStatement(t, db, &nth)
+				for i := 1; ; i++ {
+					nth, *sent = i, 0
+					err := call(context.Background(), r, docs)
+					reached := *sent >= i
+					nth = 0
+					if !reached {
+						if err != nil || len(blockersOf(t, db, 2)) != 0 {
+							t.Errorf("with nothing failing: %v, links %v", err, blockersOf(t, db, 2))
+						}
+						return
+					}
+					if !errors.Is(err, errInjected) || !slices.Equal(blockersOf(t, db, 2), []int64{1}) || countRows(db, &model.Task{}, "id = 1") != 1 {
+						t.Fatalf("statement %d failing: %v, links %v; want its error and nothing deleted", i, err, blockersOf(t, db, 2))
+					}
+				}
+			})
+		})
+	}
+}
