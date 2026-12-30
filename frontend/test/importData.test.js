@@ -173,6 +173,68 @@ describe('Import data', () => {
     expect(trigger.querySelector('pre')).toBeNull()
   })
 
+  it('names every text agents may read, and reads a long one from the file', async () => {
+    const agentTexts = [
+      { kind: 'note', title: 'Site\u200b', text: 'Always <b>do</b>\u202E this' },
+      { kind: 'memory', title: 'Site: memory.md', text: null },
+      { kind: 'memory', title: 'Site: empty.md', text: '' },
+      ...Array.from({ length: 150 }, (_, i) => ({ kind: 'skill', title: `ship: ${i}.md`, text: 'x' })),
+      { kind: 'later', title: 'New kind', text: 'y' },
+    ]
+    answers['POST /account/import'] = [[200, { import: { status: 'checked', counts: { ...none, tasks: 2, agentTexts }, reasons: [], notes: [], approval: 'a+b' } }]]
+    const long = 'POST /account/import?text=1&approval=a%2Bb'
+    answers[long] = [[200, { text: '# long\u200b' }]]
+    const { q, text, pick } = await mount()
+    const f = file()
+    await pick(f)
+    const toggle = async (details, open = true) => {
+      details.open = open
+      details.dispatchEvent(new Event('toggle'))
+      await settle()
+    }
+    const items = (kind) => [...q(`import-texts-${kind}`).querySelectorAll('li details')]
+    expect(text('import-agent-texts')).toContain('What a workspace has its agent do after each task (1)')
+    expect(text('import-agent-texts')).toContain('Files of skills (150)')
+    expect(text('import-texts')).toBe('later (1)')
+    expect(text('import-tasks-note')).toContain('open ones come in blocked')
+    expect(text('import-read')).toContain('Open each')
+    expect(items('note')).toEqual([])
+
+    await toggle(q('import-texts-note'))
+    const [note] = items('note')
+    expect(note.querySelector('summary').textContent).toBe('Site[U+200B]')
+    await toggle(note)
+    expect(note.querySelector('pre').textContent).toBe('Always <b>do</b>[U+202E] this')
+
+    await toggle(q('import-texts-memory'))
+    const [memory, empty] = items('memory')
+    await toggle(empty)
+    expect(empty.querySelector('pre').textContent).toBe('It has no text.')
+    let refuse
+    fetch.mockImplementationOnce(() => new Promise((answer) => { refuse = () => answer(json(503, { error: { message: 'The server is busy' } })) }))
+    await toggle(memory)
+    expect(memory.textContent).toContain('Reading it from your file')
+    await toggle(memory) // asked for once
+    refuse()
+    await settle()
+    expect(memory.querySelector('[role=alert]').textContent).toContain('The server is busy')
+    await toggle(memory, false)
+    await toggle(memory)
+    expect(memory.querySelector('pre').textContent).toBe('# long[U+200B]')
+    await toggle(memory, false)
+    await toggle(memory)
+    const asked = calls.filter((c) => c.call === long)
+    expect(asked).toHaveLength(1)
+    expect(asked[0].body).toBe(f)
+
+    await toggle(q('import-texts-skill'))
+    expect(items('skill')).toHaveLength(100)
+    q('import-texts-more').click()
+    await settle()
+    expect(items('skill')).toHaveLength(150)
+    expect(q('import-texts-more')).toBeNull()
+  })
+
   it('says when a file brings in nothing', async () => {
     answers['POST /account/import'] = [[200, { import: { status: 'checked', counts: none, reasons: [], notes: [] } }]]
     answers['GET /account/import'] = [[200, { import: { status: 'done', finishedAt: '2026-12-29T11:00:00Z', counts: none, reasons: [], notes: [] } }]]

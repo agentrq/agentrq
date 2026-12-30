@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/http"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -638,5 +639,39 @@ func TestAnImportRunsAsItWasApproved(t *testing.T) {
 	e.workQueue(context.Background())
 	if got != "a" {
 		t.Errorf("imported as %q was approved", got)
+	}
+}
+
+// A check names every text, with as many of them as its answer has room for;
+// each of the others is read from the file sent again, by who was shown it.
+func TestTextsThatAreTooLongAreReadOneByOne(t *testing.T) {
+	e := newEnv(t)
+	long := strings.Repeat("a", entity.AccountImportMaxInlineText)
+	e.importer.check = func(context.Context, entity.AccountImportRequest) (entity.AccountImported, error) {
+		return entity.AccountImported{Approval: "a", AgentTexts: []entity.AccountImportText{{Kind: "memory", Title: "1", Text: "one"}, {Title: "2", Text: long}, {Title: "3"}, {Title: "4", Text: "four"}}}, nil
+	}
+	ctx := context.Background()
+	j, err := e.Upload(ctx, upload(export(t), false))
+	want := []entity.AccountImportText{{Kind: "memory", Title: "1", Text: "one"}, {Title: "2", Apart: true}, {Title: "3"}, {Title: "4", Text: "four"}}
+	if err != nil || !reflect.DeepEqual(j.Imported.AgentTexts, want) {
+		t.Fatalf("answered %.200v, %v", j.Imported.AgentTexts, err)
+	}
+	ask := func(approved string, at int) (string, error) {
+		u := upload(export(t), false)
+		u.Approved = approved
+		return e.Text(ctx, u, at)
+	}
+	if text, err := ask("a", 1); err != nil || text != long {
+		t.Errorf("read %d bytes, %v", len(text), err)
+	}
+	for _, at := range []int{-1, 4} {
+		if _, err := ask("a", at); !errors.Is(err, entity.ErrNotFound) {
+			t.Errorf("text %d: %v", at, err)
+		}
+	}
+	_, err = ask("b", 1)
+	refusedAs(t, err, http.StatusConflict, msgChanged)
+	if _, err := e.Last(ctx, entity.DataFileRequest{Kind: addon.AccountFileKind, UserID: account}); !errors.Is(err, entity.ErrNotFound) {
+		t.Errorf("reading a text left an import: %v", err)
 	}
 }

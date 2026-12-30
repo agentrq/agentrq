@@ -27,7 +27,8 @@ const _importWait = _uploadWait + 5*time.Minute
 // importAccountData takes the body, the .json.gz file Export my data
 // downloads, and checks it: 200 with what it would bring in, leave as it is
 // and leave out, for the person to approve. With ?confirm=true, which they
-// send once they have, it is checked again and queued: 202.
+// send once they have, it is checked again and queued: 202. With ?text=n it
+// answers one text of the file that the check's answer had no room for.
 func (h *handler) importAccountData() fiber.Handler {
 	return func(c fiber.Ctx) error {
 		return h.upload(c, *mapper.FromHTTPRequestToAccountImportUploadRequestEntity(c))
@@ -44,6 +45,14 @@ func (h *handler) upload(c fiber.Ctx, rq entity.AccountImportUpload) error {
 	defer cancel()
 	ctx, stop := context.WithTimeout(ctx, _importWait)
 	defer stop()
+	if at, ok := mapper.FromHTTPRequestToAccountImportTextAt(c); ok {
+		text, err := h.imports.Text(ctx, rq, at)
+		if err != nil {
+			e, status := mapper.FromErrorToHTTPResponse(err)
+			return c.Status(status).Send(e)
+		}
+		return c.Send(mapper.FromAccountImportTextToHTTPResponse(text))
+	}
 	job, err := h.imports.Upload(ctx, rq)
 	if err != nil {
 		e, status := mapper.FromErrorToHTTPResponse(err)

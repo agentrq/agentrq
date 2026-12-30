@@ -10,7 +10,9 @@ as from the hosted app to a server of your own.
 3. On the new server, open the same page and choose **Import data**. The server
    checks the file and says what it would bring in and leave out. Nothing is
    written until you approve that. Open each trigger, workflow step and
-   scheduled task it lists, and read what your agents would be told.
+   scheduled task it lists, and each text your agents can read by themselves:
+   missions and self-learning notes of workspaces, memories, skills, presets,
+   Pano docs, events and workflows. Import only what you know.
 4. Do what [Set up again](#set-up-again-on-the-new-server) lists.
 5. Pause your scheduled tasks on the old server, or they run on both.
 

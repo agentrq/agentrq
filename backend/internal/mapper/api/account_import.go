@@ -9,6 +9,7 @@ import (
 	"errors"
 	"github.com/gofiber/fiber/v3"
 	"io"
+	"strconv"
 
 	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -20,6 +21,27 @@ import (
 // approved the file they upload. The file is its handler's to give.
 func FromHTTPRequestToAccountImportUploadRequestEntity(c fiber.Ctx) *entity.AccountImportUpload {
 	return &entity.AccountImportUpload{Kind: addon.AccountFileKind, Confirm: c.Query("confirm") == "true", Approved: c.Query("approval")}
+}
+
+// FromHTTPRequestToAccountImportTextAt is the text of a checked file asked for,
+// by its place in agentTexts, -1 for one that is none; ok is false when the
+// file is sent for another reason.
+func FromHTTPRequestToAccountImportTextAt(c fiber.Ctx) (at int, ok bool) {
+	q := c.Query("text")
+	if q == "" {
+		return 0, false
+	}
+	at, err := strconv.Atoi(q)
+	if err != nil {
+		return -1, true
+	}
+	return at, true
+}
+
+// FromAccountImportTextToHTTPResponse is one text of a checked file.
+func FromAccountImportTextToHTTPResponse(text string) []byte {
+	b, _ := json.Marshal(view.AccountImportTextResponse{Text: text})
+	return b
 }
 
 // FromAccountImportJobEntityToHTTPResponse is an account's import, nil for

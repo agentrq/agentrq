@@ -36,6 +36,8 @@ type imports struct {
 	job  entity.AccountImportJob
 	err  error
 	last entity.DataFileRequest
+	at   int
+	text string
 }
 
 func (i *imports) Upload(_ context.Context, u entity.AccountImportUpload) (entity.AccountImportJob, error) {
@@ -49,6 +51,11 @@ func (i *imports) Upload(_ context.Context, u entity.AccountImportUpload) (entit
 func (i *imports) Last(_ context.Context, req entity.DataFileRequest) (entity.AccountImportJob, error) {
 	i.last = req
 	return i.job, i.err
+}
+
+func (i *imports) Text(_ context.Context, u entity.AccountImportUpload, at int) (string, error) {
+	i.saw, i.at = u, at
+	return i.text, i.err
 }
 
 func (*imports) Run(context.Context) {}
@@ -128,6 +135,22 @@ func TestImportAccountData(t *testing.T) {
 	want = `{"import":{"id":"00000000009","status":"queued","createdAt":"2026-12-29T10:00:00Z","counts":null,"reasons":[],"notes":[],"addOnNotes":[],"approval":""}}`
 	if res.StatusCode != http.StatusAccepted || body != want || !i.saw.Confirm || i.saw.Approved != "a+b" || i.saw.Size != -1 || string(i.file) != "gz" {
 		t.Errorf("answered %d %s, confirmed %v, read %q of %d", res.StatusCode, body, i.saw.Confirm, i.file, i.saw.Size)
+	}
+}
+
+// One text of a checked file, which is sent again for it.
+func TestImportAccountData_OneText(t *testing.T) {
+	i := &imports{text: "# <all>"}
+	url := importServer(t, i, nil).URL + "/api/v1/account/import?approval=a%2Bb&text="
+	for q, at := range map[string]int{"3": 3, "0": 0, "x": -1} {
+		res, body := importCall(t, http.MethodPost, url+q, strings.NewReader("gz"))
+		if res.StatusCode != http.StatusOK || body != `{"text":"# \u003call\u003e"}` || i.at != at || i.saw.Approved != "a+b" || i.saw.UserID != 7 || i.saw.PersonID != 8 {
+			t.Errorf("text %s: answered %d %s, asked for %d of %+v", q, res.StatusCode, body, i.at, i.saw)
+		}
+	}
+	i.err = entity.ErrNotFound
+	if res, body := importCall(t, http.MethodPost, url+"9", strings.NewReader("gz")); res.StatusCode != http.StatusNotFound {
+		t.Errorf("answered %d %s", res.StatusCode, body)
 	}
 }
 

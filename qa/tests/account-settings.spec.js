@@ -229,6 +229,11 @@ test('an account\'s export is imported once it is approved', async ({ page }) =>
   await expect(page.getByTestId('import-schedules').getByTestId('import-text')).toHaveText('Write it')
   await expect(page.getByTestId('import-skipped')).toContainText('Allow all commands of trigger "Check the site"')
   await shots(page, 'account-settings-import', page.getByTestId('import-confirm'))
+  const missions = page.getByTestId('import-texts-workspace')
+  await missions.locator('summary').first().click()
+  await missions.getByText(name).click()
+  await expect(missions.getByTestId('import-text')).toHaveText('From the old server')
+  await shots(page, 'account-settings-import-texts', page.getByTestId('import-agent-texts'))
   const workspaces = async () => (await (await page.request.get('/api/v1/workspaces')).json()).workspaces
   expect((await workspaces()).map((w) => w.name), 'before it is approved').not.toContain(name)
 

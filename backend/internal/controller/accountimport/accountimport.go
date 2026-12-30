@@ -57,7 +57,7 @@ const (
 	msgCut      = "The upload was cut short; try again"
 	msgBusy     = "An import is already running; you'll see here and get an email when it's done"
 	msgOneFile  = "Your last file is still being checked; try again in a minute"
-	msgChanged  = "What this file would do here has changed since you read it. Import it again, and read what it says"
+	msgChanged  = "What this file would do here, or tell your agents, has changed since you read it. Import it again, and read what it says"
 	msgNoRoom   = "The server is working on other exports and imports; try again in a minute"
 )
 
@@ -79,6 +79,9 @@ type Controller interface {
 	// that cannot take it now is an *entity.AccountImportError, and a file
 	// the account's rules refuse an *entity.AccountImportRefused.
 	Upload(ctx context.Context, u entity.AccountImportUpload) (entity.AccountImportJob, error)
+	// Text is the text at of the AgentTexts of a check, which answered
+	// Approved, of the same file sent again: nothing of it was kept.
+	Text(ctx context.Context, u entity.AccountImportUpload, at int) (string, error)
 	// Last is the newest import of a file, entity.ErrNotFound without one: of
 	// the account's own, or of an add-on's kind, for who may import it.
 	Last(ctx context.Context, req entity.DataFileRequest) (entity.AccountImportJob, error)
@@ -153,35 +156,66 @@ func New(p Params) Controller {
 	return &controller{Params: p, room: bigwork.New(uploads), kick: make(chan struct{}, 1)}
 }
 
-func (c *controller) Upload(ctx context.Context, u entity.AccountImportUpload) (entity.AccountImportJob, error) {
+// checked takes u and hands then the upload, with what it would bring in: its
+// place, which holds the upload in memory, is given up after that.
+func (c *controller) checked(ctx context.Context, u entity.AccountImportUpload, then func(gz []byte, n entity.AccountImported) error) error {
 	// Before any of the file is read.
 	if u.Size > entity.AccountImportMaxUpload {
-		return entity.AccountImportJob{}, tooLarge()
+		return tooLarge()
 	}
 	if err := c.mayImport(ctx, u, time.Now().UTC()); err != nil {
-		return entity.AccountImportJob{}, err
+		return err
 	}
 	if _, there := c.uploading.LoadOrStore(u.UserID, true); there {
-		return entity.AccountImportJob{}, &entity.AccountImportError{Status: http.StatusConflict, Message: msgOneFile}
+		return &entity.AccountImportError{Status: http.StatusConflict, Message: msgOneFile}
 	}
 	defer c.uploading.Delete(u.UserID)
 	leave, err := enter(ctx, c.room)
 	if err != nil {
-		return entity.AccountImportJob{}, err
+		return err
 	}
 	defer leave()
 	gz, err := readUpload(u)
 	if err != nil {
-		return entity.AccountImportJob{}, c.refused(ctx, u, err)
+		return c.refused(ctx, u, err)
 	}
 	imported, err := c.check(ctx, u, gz)
 	if err != nil {
-		return entity.AccountImportJob{}, c.refused(ctx, u, err)
+		return c.refused(ctx, u, err)
 	}
+	return then(gz, imported)
+}
+
+func (c *controller) Text(ctx context.Context, u entity.AccountImportUpload, at int) (text string, err error) {
+	err = c.checked(ctx, u, func(_ []byte, n entity.AccountImported) error {
+		if n.Approval != u.Approved {
+			return &entity.AccountImportError{Status: http.StatusConflict, Message: msgChanged}
+		}
+		if at < 0 || at >= len(n.AgentTexts) {
+			return entity.ErrNotFound
+		}
+		// A copy: the text is a part of the file, which would stay with it.
+		text = strings.Clone(n.AgentTexts[at].Text)
+		return nil
+	})
+	return text, err
+}
+
+func (c *controller) Upload(ctx context.Context, u entity.AccountImportUpload) (job entity.AccountImportJob, err error) {
+	err = c.checked(ctx, u, func(gz []byte, n entity.AccountImported) (err error) {
+		job, err = c.take(ctx, u, gz, n)
+		return err
+	})
+	return job, err
+}
+
+// take answers what the upload would bring in, or queues it once that is
+// approved.
+func (c *controller) take(ctx context.Context, u entity.AccountImportUpload, gz []byte, imported entity.AccountImported) (entity.AccountImportJob, error) {
 	if !u.Confirm {
+		imported.AgentTexts = inline(imported.AgentTexts)
 		// Nothing is kept of a file not yet approved.
 		j := entity.AccountImportJob{Status: entity.AccountImportChecked, AccountImportResult: entity.AccountImportResult{Imported: imported}}
-		j.Imported.AgentTexts = inline(imported.AgentTexts)
 		if imported.Older {
 			j.Notes = append(j.Notes, noteOlder)
 		}
@@ -204,6 +238,16 @@ func (c *controller) Upload(ctx context.Context, u entity.AccountImportUpload) (
 	return j, nil
 }
 
+func (c *controller) Last(ctx context.Context, req entity.DataFileRequest) (entity.AccountImportJob, error) {
+	if req.Kind != addon.AccountFileKind {
+		if err := c.Importer.MayImportDataFile(ctx, req); err != nil {
+			return entity.AccountImportJob{}, err
+		}
+	}
+	j, err := c.Repository.LastAccountImportJob(ctx, base.FileOf{UserID: req.UserID, Kind: req.Kind, ThingID: req.Of})
+	return mapper.FromAccountImportJobModelToEntity(j), err
+}
+
 // inline keeps the texts a check's answer has room for, in their order, and
 // marks the others.
 func inline(texts []entity.AccountImportText) []entity.AccountImportText {
@@ -218,16 +262,6 @@ func inline(texts []entity.AccountImportText) []entity.AccountImportText {
 		}
 	}
 	return texts
-}
-
-func (c *controller) Last(ctx context.Context, req entity.DataFileRequest) (entity.AccountImportJob, error) {
-	if req.Kind != addon.AccountFileKind {
-		if err := c.Importer.MayImportDataFile(ctx, req); err != nil {
-			return entity.AccountImportJob{}, err
-		}
-	}
-	j, err := c.Repository.LastAccountImportJob(ctx, base.FileOf{UserID: req.UserID, Kind: req.Kind, ThingID: req.Of})
-	return mapper.FromAccountImportJobModelToEntity(j), err
 }
 
 // enter takes a place in room, and answers what gives it up again.

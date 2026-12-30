@@ -982,9 +982,15 @@ paths:
         - name: approval
           in: query
           description: >
-            With confirm, the `approval` the check answered. The import is refused when it would run anything other
-            than what that check listed.
+            With confirm or text, the `approval` the check answered. The import is refused when it would run anything other
+            than what that check listed, or bring in other texts for agents.
           schema: { type: string }
+        - name: text
+          in: query
+          description: >
+            Answers one of the check's `agentTexts` instead, by its place in the list from 0: one whose `text` was
+            null, too long for that answer. Send the same file; nothing is imported.
+          schema: { type: integer, minimum: 0 }
       requestBody:
         required: true
         content:
@@ -992,10 +998,13 @@ paths:
             schema: { type: string, format: binary, description: 'The .json.gz file, as it was downloaded.' }
       responses:
         '200':
-          description: Checked; nothing was imported
+          description: Checked; nothing was imported. With `text`, that text.
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/AccountImportResponse' }
+              schema:
+                oneOf:
+                  - { $ref: '#/components/schemas/AccountImportResponse' }
+                  - { $ref: '#/components/schemas/AccountImportTextResponse' }
         '202':
           description: Approved, and queued
           content:
@@ -1133,6 +1142,12 @@ paths:
             With confirm, the `approval` the check answered. The import is refused when it would run anything other
             than what that check listed.
           schema: { type: string }
+        - name: text
+          in: query
+          description: >
+            Answers one of the check's `agentTexts` instead, by its place in the list from 0: one whose `text` was
+            null, too long for that answer. Send the same file; nothing is imported.
+          schema: { type: integer, minimum: 0 }
       requestBody:
         required: true
         content:
@@ -5069,6 +5084,10 @@ components:
               version: { type: integer, description: The shape of `data`. }
               data: { description: In a shape of the add-on's own. }
 
+    AccountImportTextResponse:
+      type: object
+      properties:
+        text: { type: string }
     AccountImportResponse:
       type: object
       properties:
@@ -5157,14 +5176,14 @@ components:
                 agentTexts:
                   type: array
                   description: >
-                    Every text of an add-on's own kind of file that agents may read by themselves; empty but for a
-                    file that was only checked. Anybody can write one: show it as plain text.
+                    Every text the file brings in that agents may read by themselves; empty but for a file only checked.
+                    To be shown as text, never rendered.
                   items:
                     type: object
                     properties:
-                      kind: { type: string }
+                      kind: { type: string, description: 'workspace, note, memory, skill, preset, panoDoc, event or workflow; in the file of an add-on''s own kind, words of the add-on''s to show.' }
                       title: { type: string }
-                      text: { type: string, nullable: true, description: Null when it is too long for this answer. }
+                      text: { type: string, nullable: true, description: 'Null when it is too long for this answer: ask for it with the `text` parameter.' }
                 unchanged: { type: integer, description: 'Records left as they are: older than the file imported last, or already here.' }
                 skipped:
                   type: array

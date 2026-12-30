@@ -31,10 +31,6 @@
         <p class="font-bold">{{ list.label }}:</p>
         <ImportedWork :titles="list.items" />
       </div>
-      <div v-if="plan.counts.agentTexts?.length" data-test="import-agent-texts">
-        <p class="font-bold">Your agents may read these by themselves. Open each to read it, and import it only if you know what it says:</p>
-        <ImportedTexts :texts="plan.counts.agentTexts" />
-      </div>
       <div v-if="plan.counts.schedules.length" data-test="import-schedules">
         <p class="font-bold">These scheduled tasks run again here. Stop them on the old server, or they run on both:</p>
         <ImportedWork :titles="plan.counts.schedules" :texts="plan.counts.scheduleTexts" :notes="plan.counts.scheduleTimes" />
@@ -55,7 +51,15 @@
         <p class="font-bold">These workspaces are here already, and get settings from this file:</p>
         <ImportedWork :titles="plan.counts.completedWorkspaces" />
       </div>
-      <p v-if="plan.counts.completedTaskTexts?.length || plan.counts.scheduleTexts?.length || plan.counts.activeTriggerTexts?.length || plan.counts.activeStepTexts?.length" data-test="import-read">
+      <!-- Not there on a server from before it. -->
+      <div v-if="plan.counts.agentTexts?.length" data-test="import-agent-texts">
+        <p class="font-bold">Your agents can read these texts by themselves, in any task from now on:</p>
+        <ImportedTexts :key="plan.approval" :texts="plan.counts.agentTexts" :load="textAt" />
+      </div>
+      <p v-if="plan.counts.tasks" data-test="import-tasks-note">
+        Tasks come in with all their messages. No agent works on one because of this import: finished tasks stay finished, and open ones come in blocked. Read a task before you start it here.
+      </p>
+      <p v-if="plan.counts.agentTexts?.length || plan.counts.completedTaskTexts?.length || plan.counts.scheduleTexts?.length || plan.counts.activeTriggerTexts?.length || plan.counts.activeStepTexts?.length" data-test="import-read">
         Open each to read what your agents are told. Import it only if you know what it says.
       </p>
       <p v-if="plan.counts.unchanged" data-test="import-unchanged">
@@ -91,7 +95,7 @@
 
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { getAccountImport, getDataFileImport, importAccountData, importDataFile, IMPORT_MAX_UPLOAD, IMPORT_TOO_LARGE } from '../api'
+import { getAccountImport, getDataFileImport, importAccountData, importAccountText, importDataFile, importDataFileText, IMPORT_MAX_UPLOAD, IMPORT_TOO_LARGE } from '../api'
 import { useServerWait } from '../composables/useServerWait'
 import { withClock } from '../composables/useTimeFormat'
 import { useToasts } from '../composables/useToasts'
@@ -238,6 +242,11 @@ async function picked(event) {
   }
   const checked = await send(file)
   if (checked) plan.value = { file, counts: checked.counts, notes: checked.notes, addOnNotes: checked.addOnNotes, approval: checked.approval }
+}
+
+const textAt = (at) => {
+  const { file, approval } = plan.value
+  return own.value ? importDataFileText(props.kind, props.of, file, { at, approval }) : importAccountText(file, { at, approval })
 }
 
 async function confirm() {

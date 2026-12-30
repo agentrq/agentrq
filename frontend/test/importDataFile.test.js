@@ -94,10 +94,11 @@ describe('importing a file of an add-on\'s own', () => {
     expect(words(notes)).toBe('Notes (1)')
     await open(mission)
     const [core, long] = mission.querySelectorAll('li details')
+    answers['POST /data/team/import?of=t1&text=1&approval=a%2Fb'] = [[200, { text: 'All of it' }]]
     await open(core)
     await open(long)
     expect(core.querySelector('pre').textContent).toBe('<b>Do it</b>')
-    expect(long.querySelector('pre').textContent).toContain('too long to be shown')
+    expect(long.querySelector('pre').textContent).toBe('All of it')
 
     answers['GET /data/team/import?of=t1'] = [[200, { import: { id: 'j1', status: 'done', finishedAt: '2026-12-30T12:00:00Z', counts, reasons: [] } }]]
     q('import-confirm').click()
@@ -116,10 +117,10 @@ describe('importing a file of an add-on\'s own', () => {
     q('import-file').dispatchEvent(new Event('change'))
     await settle()
     await open(q('import-texts'))
-    expect(el.querySelectorAll('[data-test=import-texts] li')).toHaveLength(100)
+    expect(el.querySelectorAll('[data-test=import-texts] li details')).toHaveLength(100)
     q('import-texts-more').click()
     await settle()
-    expect(el.querySelectorAll('[data-test=import-texts] li')).toHaveLength(150)
+    expect(el.querySelectorAll('[data-test=import-texts] li details')).toHaveLength(150)
     expect(q('import-texts-more')).toBeNull()
   })
 })

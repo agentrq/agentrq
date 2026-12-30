@@ -227,6 +227,8 @@ describe('parity with the interface', () => {
     getAccountImport: 'how the import above went, which only a person starts',
     exportDataFile: 'saves a file to the person\'s disk, as exportAccountData',
     importDataFile: 'takes a file from the person\'s own disk, as importAccountData',
+    importAccountText: 'one text of the person\'s own file, for them to read before they approve it',
+    importDataFileText: 'one text of the person\'s own file, as importAccountText',
     getDataFileImport: 'how the import above went, which only a person starts',
     deleteAccount: 'only the person may delete their account, by typing the sentence themselves',
     fetchAdminMailStatus: 'needs the operator session above; the same non-grant',

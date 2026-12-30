@@ -1311,23 +1311,39 @@ export const IMPORT_TOO_LARGE = 'Imports take up to 32 MB; this file is larger';
 // 'queued' }. A refusal carries every reason the file has (`reasons`), and,
 // when it may be tried again later, when (`retryAt`).
 export async function importAccountData(file, options) {
-  return importFile('/account/import', file, options);
+  return sendApproval('/account/import', file, options);
 }
 
 // importAccountData of an add-on's own kind of file, into of.
 export async function importDataFile(kind, of, file, options) {
-  return importFile(dataFilePath(kind, 'import', of), file, options);
+  return sendApproval(dataFilePath(kind, 'import', of), file, options);
 }
 
-async function importFile(path, file, { confirm = false, approval = '' } = {}) {
-  const approved = confirm ? `${path.includes('?') ? '&' : '?'}confirm=true&approval=${encodeURIComponent(approval)}` : '';
-  const res = await apiFetch(`${API_BASE_URL}${path}${approved}`, {
+// One text of a checked file that was too long for the check's answer: the one
+// at that place in counts.agentTexts. The file is sent again, as the server
+// kept nothing of it.
+export async function importAccountText(file, { at, approval }) {
+  return (await sendImport('/account/import', file, { text: at, approval })).text;
+}
+
+// importAccountText of an add-on's own kind of file.
+export async function importDataFileText(kind, of, file, { at, approval }) {
+  return (await sendImport(dataFilePath(kind, 'import', of), file, { text: at, approval })).text;
+}
+
+async function sendApproval(path, file, { confirm = false, approval = '' } = {}) {
+  return (await sendImport(path, file, confirm ? { confirm, approval } : {})).import;
+}
+
+async function sendImport(path, file, query) {
+  const search = new URLSearchParams(query).toString();
+  const res = await apiFetch(`${API_BASE_URL}${path}${search && `${path.includes('?') ? '&' : '?'}${search}`}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/gzip' },
     body: file,
   });
   const body = await res.json().catch(() => null);
-  if (res.ok) return body.import;
+  if (res.ok) return body;
   // A proxy in front may refuse the size itself, with no words of ours.
   const err = new Error(body?.error?.message || (res.status === 413 ? IMPORT_TOO_LARGE : 'Failed to import your data'));
   if (body?.error?.retryAt) err.retryAt = new Date(body.error.retryAt);

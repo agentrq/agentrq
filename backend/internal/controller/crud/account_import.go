@@ -67,7 +67,8 @@ func (c *controller) CheckAccountImport(ctx context.Context, req entity.AccountI
 	}
 	n := a.imported()
 	n.ActiveTriggerTexts, n.ActiveStepTexts, n.ScheduleTexts = a.triggerTexts, a.stepTexts, a.scheduleTexts
-	n.ScheduleTimes, n.CompletedTaskTexts, n.Approval = a.scheduleTimes, a.completedTexts, a.approval()
+	n.AgentTexts = a.agentTexts()
+	n.ScheduleTimes, n.CompletedTaskTexts, n.Approval = a.scheduleTimes, a.completedTexts, a.approval(n.AgentTexts)
 	n.Older = !req.File.HasEvents
 	return n, nil
 }
@@ -104,8 +105,9 @@ func (c *controller) CheckAccountImport(ctx context.Context, req entity.AccountI
 // one left short of what was here since; see completeTask and
 // completeWorkspaces.
 //
-// It is refused when it would run a trigger, a step or a schedule, or complete
-// anything, other than as the check named by req.Approved showed them: time passes in between, and the
+// It is refused when it would run a trigger, a step or a schedule, complete
+// anything, or bring in a text agents read by themselves, other than as the
+// check named by req.Approved showed them: time passes in between, and the
 // account changes.
 //
 // Called with the JobID of the account's last import, it writes nothing and
@@ -139,7 +141,7 @@ func (c *controller) ImportAccountData(ctx context.Context, req entity.AccountIm
 			if err := a.checkSections(tx); err != nil {
 				return err
 			}
-			if a.approval() != req.Approved {
+			if a.approval(a.agentTexts()) != req.Approved {
 				return &entity.AccountImportRefused{Problems: []string{notApproved}}
 			}
 			return a.writeSections(tx)

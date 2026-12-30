@@ -40,10 +40,6 @@ const AccountImportMaxCompletedText = 1 << 20
 // check's answer holds them all.
 const AccountImportMaxShownText = 2 << 20
 
-// AccountImportMaxInlineText is how much of the AgentTexts, in bytes as JSON, a
-// check answers with their names.
-const AccountImportMaxInlineText = 2 << 20
-
 // ShownSize is how much of AccountImportMaxShownText text takes: past it
 // already when it is too long to encode.
 func ShownSize(text string) int {
@@ -113,6 +109,39 @@ type AccountImportRequest struct {
 	Approved string
 }
 
+// AccountImportMaxInlineText is how much of the AgentTexts, in bytes as JSON, a
+// check answers with their names; a longer one after it is asked for by itself.
+const AccountImportMaxInlineText = 2 << 20
+
+// AccountImportTextKind is what an AccountImportText is. The API answers these
+// words, which never change; of an add-on's own file it is a label.
+type AccountImportTextKind string
+
+const (
+	// AccountImportTextWorkspace is a workspace's description, its mission,
+	// and AccountImportTextNote what its agent is told to do after each task.
+	AccountImportTextWorkspace AccountImportTextKind = "workspace"
+	AccountImportTextNote      AccountImportTextKind = "note"
+	AccountImportTextMemory    AccountImportTextKind = "memory"
+	// AccountImportTextSkill is one file of a skill.
+	AccountImportTextSkill    AccountImportTextKind = "skill"
+	AccountImportTextPreset   AccountImportTextKind = "preset"
+	AccountImportTextPanoDoc  AccountImportTextKind = "panoDoc"
+	AccountImportTextEvent    AccountImportTextKind = "event"
+	AccountImportTextWorkflow AccountImportTextKind = "workflow"
+)
+
+// AccountImportText is a text an import brings in that agents may read by
+// themselves.
+type AccountImportText struct {
+	Kind  AccountImportTextKind
+	Title string
+	Text  string
+	// Apart is whether the text is too long for the check's answer, and asked
+	// for by itself.
+	Apart bool
+}
+
 // AccountImportedCount is how many of a kind an add-on's section brings in.
 type AccountImportedCount struct {
 	Label string `json:"label"`
@@ -123,20 +152,6 @@ type AccountImportedCount struct {
 type AccountImportedList struct {
 	Label string   `json:"label"`
 	Items []string `json:"items"`
-}
-
-// AccountImportTextKind is what an AccountImportText is, of an add-on's file
-// its label.
-type AccountImportTextKind string
-
-// AccountImportText is a text an import brings in that agents may read by
-// themselves.
-type AccountImportText struct {
-	Kind  AccountImportTextKind
-	Title string
-	Text  string
-	// Apart is whether the text is too long for the check's answer.
-	Apart bool
 }
 
 // AccountImported counts what an import brings in, or would. The server keeps
@@ -155,11 +170,6 @@ type AccountImported struct {
 	Skills     int `json:"skills,omitempty"`
 	// Shown are what an add-on's file has the person see by name.
 	Shown []AccountImportedList `json:"shown,omitempty"`
-	// AgentTexts are every text of an add-on's file that agents may read by
-	// themselves, and Notes what to know before approving it, with a link. Only a
-	// check answers them.
-	AgentTexts []AccountImportText `json:"-"`
-	Notes      []addon.DataNote    `json:"-"`
 	// ActiveTriggers name every trigger, those that come in paused too, each with its
 	// event and workspace.
 	ActiveTriggers []string `json:"activeTriggers,omitempty"`
@@ -186,8 +196,13 @@ type AccountImported struct {
 	ScheduleTexts      []string `json:"-"`
 	// ScheduleTimes are when and where each of Schedules runs, as the texts.
 	ScheduleTimes []string `json:"-"`
+	// AgentTexts are every text agents may read without a task of the file
+	// being started, and Notes what to know before approving it, with a link.
+	// Only a check answers them.
+	AgentTexts []AccountImportText `json:"-"`
+	Notes      []addon.DataNote    `json:"-"`
 	// Approval stands for all of these lists, "" when there is none of them: an
-	// import runs only what the person approved.
+	// import runs, and tells agents, only what the person approved.
 	Approval string `json:"-"`
 	// Older is whether the file is of a server from before exports had events,
 	// skills and workspace settings: a check says so.
@@ -237,7 +252,8 @@ type AccountImportUpload struct {
 	File    io.Reader
 	Size    int64
 	Confirm bool
-	// Approved is the Approval of what they approved.
+	// Approved is the Approval of what they approved, or of what they read a
+	// text of.
 	Approved string
 }
 
