@@ -136,13 +136,45 @@ describe('the working line while a question waits in the terminal', () => {
     expect(link().getAttribute('href')).toBe('/sessions/sess9')
   })
 
-  it('shows the question\'s text under it, until it is answered', async () => {
+  it('is one line until opened, and the next question keeps that choice', async () => {
     const { el, store } = await mount(true)
     const text = () => el.querySelector('[data-testid="agent-asking-question"]')
+    const toggle = () => el.querySelector('[data-testid="agent-asking-toggle"]')
+    const next = async () => {
+      store.updateAgentAsking('ws1', false)
+      await settle()
+      expect(text()).toBeNull()
+      expect(toggle()).toBeNull()
+      store.updateAgentAsking('ws1', true)
+      await settle()
+    }
+    expect(text()).toBeNull()
+    expect(toggle().textContent).toBe('Show')
+    await next()
+    expect(text()).toBeNull()
+    toggle().click()
+    await settle()
     expect(text().textContent).toBe('Do you want to proceed?')
-    store.updateAgentAsking('ws1', false)
+    expect(toggle().textContent).toBe('Hide')
+    expect(toggle().getAttribute('aria-expanded')).toBe('true')
+    await next()
+    expect(text().textContent).toBe('Do you want to proceed?')
+    toggle().click()
     await settle()
     expect(text()).toBeNull()
+  })
+
+  it('brings the opened question into view, and to its end', async () => {
+    const tall = vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockReturnValue(900)
+    const { el } = await mount(true)
+    const toggle = () => el.querySelector('[data-testid="agent-asking-toggle"]')
+    const pane = toggle().closest('.overflow-y-auto')
+    pane.scrollTop = 0
+    toggle().click()
+    await settle()
+    expect(pane.scrollTop).toBe(900)
+    expect(el.querySelector('[data-testid="agent-asking-question"]').scrollTop).toBe(900)
+    tall.mockRestore()
   })
 
   it('tells the workspace whether it shows the question', async () => {

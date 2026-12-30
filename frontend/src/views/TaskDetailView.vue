@@ -846,9 +846,12 @@
              answered there, so the line says who it waits for (#1669). -->
         <template v-if="agentAsking">
           <span class="w-1.5 h-1.5 rounded-full bg-yellow-500 dark:bg-yellow-400 animate-pulse" aria-hidden="true"></span>
-          <span class="shrink-0">{{ workingAgent }} is waiting for you in its terminal · {{ busyElapsed }}</span>
+          <!-- A phone keeps it on one line: the link beside it names the terminal. -->
+          <span class="min-w-0 truncate">{{ workingAgent }} is waiting for you<span :class="terminalQuestionPath || askingTerminalPath ? 'hidden @min-[28rem]:inline' : ''"> in its terminal</span> · {{ busyElapsed }}</span>
           <RouterLink v-if="terminalQuestionPath || askingTerminalPath" :to="terminalQuestionPath || askingTerminalPath" data-testid="agent-asking-terminal"
                       class="shrink-0 underline underline-offset-2 hover:text-yellow-700 dark:hover:text-yellow-300 transition-colors">Open terminal</RouterLink>
+          <button v-if="terminalQuestion" type="button" data-testid="agent-asking-toggle" :aria-expanded="questionShown" @click="questionShown = !questionShown"
+                  class="shrink-0 underline underline-offset-2 hover:text-yellow-700 dark:hover:text-yellow-300 transition-colors">{{ questionShown ? 'Hide' : 'Show' }}</button>
         </template>
         <template v-else>
         <span class="flex items-center gap-0.5" aria-hidden="true">
@@ -870,8 +873,7 @@
         <span v-if="agentDraft?.thought" data-testid="agent-working-thought" class="min-w-0 truncate font-normal italic text-gray-400 dark:text-zinc-500">{{ agentDraft.thought }}</span>
         </template>
       </div>
-      <pre v-if="agentAsking && terminalQuestion" data-testid="agent-asking-question"
-           class="max-h-64 overflow-auto custom-scrollbar rounded-sm bg-gray-50 dark:bg-zinc-950 border border-yellow-200 dark:border-yellow-900 p-2 text-[11px] leading-snug font-mono whitespace-pre-wrap break-words text-gray-800 dark:text-zinc-200">{{ terminalQuestion }}</pre>
+      <TerminalQuestionText v-if="questionOpen" :text="terminalQuestion" data-testid="agent-asking-question" />
       <!-- The glance: its last three calls since it last spoke. With tool calls
            shown in the chat, a row opens its details. -->
       <ul v-if="agentBusy && !agentAsking && busyToolCalls.length && !busyToolsFolded" data-testid="agent-working-tools"
@@ -1134,6 +1136,7 @@ import { useEventBus } from '../useEventBus';
 import { useWorkspaceStore } from '../stores/workspaceStore';
 import { useWorkspaceTerminal } from '../composables/useWorkspaceTerminal';
 import { useTerminalText } from '../composables/useTerminalText';
+import TerminalQuestionText from '../components/TerminalQuestionText.vue';
 import NoAnswer from '../components/NoAnswer.vue';
 import * as api from '../api';
 import { useInlineSkillMenu } from '../composables/useSlashCommands';
@@ -1777,6 +1780,12 @@ const { to: askingTerminalPath } = useWorkspaceTerminal({
   fetchWorkspaceSession: (id) => api.fetchWorkspaceSession(id),
 });
 const { question: terminalQuestion, questionPath: terminalQuestionPath } = useTerminalText({ workspaceId, asking: agentAsking });
+// One line until the person opens it; the next question keeps their choice.
+const questionShown = ref(false);
+const questionOpen = computed(() => agentAsking.value && questionShown.value && Boolean(terminalQuestion.value));
+watch(questionOpen, (open) => {
+  if (open && !autoscrollPaused.value) scrollToBottom();
+});
 // The workspace says it itself while this task does not.
 const emit = defineEmits(['shows-question', 'shows-no-answer']);
 watch(agentAsking, (shows) => emit('shows-question', shows), { immediate: true });
