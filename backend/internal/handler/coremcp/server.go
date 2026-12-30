@@ -31,9 +31,10 @@ import (
 )
 
 const (
-	errForkNameTooLong err = "the fork's name is longer than 128 characters"
-	errMergeSelf       err = "you work in this fork, and merging it stops you: ask the human, or an agent in another workspace, to merge it"
-	errBodyRequired    err = "body is required"
+	errForkNameTooLong  err = "the fork's name is longer than 128 characters"
+	errMergeSelf        err = "you work in this fork, and merging it stops you: ask the human, or an agent in another workspace, to merge it"
+	errBodyRequired     err = "body is required"
+	errInvalidBlockerID err = "invalid id among the tasks to wait for"
 )
 
 type WorkspaceServer struct {
@@ -318,13 +319,14 @@ type ListAllTasksParams struct {
 }
 
 type CreateTaskParams struct {
-	WorkspaceID  string                     `json:"workspaceId" jsonschema:"The workspace's ID (base62)."`
-	Title        string                     `json:"title" jsonschema:"The task's title, at most 255 characters."`
-	Body         string                     `json:"body,omitempty" jsonschema:"The task's body: what is to be done."`
-	Assignee     string                     `json:"assignee,omitempty" jsonschema:"enum: human, agent"`
-	CronSchedule string                     `json:"cronSchedule,omitempty" jsonschema:"A 5-field cron schedule (minute hour dom month dow) in UTC to run the task on. At most hourly: a single minute 0-59. It runs once only when hour, dom and month are single values too and dow is '*', e.g. '30 14 25 4 *'; every other schedule repeats, e.g. '0 9 1 */3 *'."`
-	ParentID     string                     `json:"parentId,omitempty" jsonschema:"The task this one belongs under (base62)."`
-	Attachments  []mcpevent.AttachmentParam `json:"attachments,omitempty" jsonschema:"Optional files for the task: {filename, mimeType, data (base64) or textContent (plain text)}. The server gives each its own id. Send files from the shell instead wherever npx is available: npx -y @agentrq/agentrq-core@latest task create <workspaceId> <title> --attach a.png. A call is at most 4 MiB, base64 included."`
+	WorkspaceID    string                     `json:"workspaceId" jsonschema:"The workspace's ID (base62)."`
+	Title          string                     `json:"title" jsonschema:"The task's title, at most 255 characters."`
+	Body           string                     `json:"body,omitempty" jsonschema:"The task's body: what is to be done."`
+	Assignee       string                     `json:"assignee,omitempty" jsonschema:"enum: human, agent"`
+	CronSchedule   string                     `json:"cronSchedule,omitempty" jsonschema:"A 5-field cron schedule (minute hour dom month dow) in UTC to run the task on. At most hourly: a single minute 0-59. It runs once only when hour, dom and month are single values too and dow is '*', e.g. '30 14 25 4 *'; every other schedule repeats, e.g. '0 9 1 */3 *'."`
+	ParentID       string                     `json:"parentId,omitempty" jsonschema:"The task this one belongs under (base62)."`
+	Attachments    []mcpevent.AttachmentParam `json:"attachments,omitempty" jsonschema:"Optional files for the task: {filename, mimeType, data (base64) or textContent (plain text)}. The server gives each its own id. Send files from the shell instead wherever npx is available: npx -y @agentrq/agentrq-core@latest task create <workspaceId> <title> --attach a.png. A call is at most 4 MiB, base64 included."`
+	BlockerTaskIDs []string                   `json:"blockerTaskIds,omitempty" jsonschema:"Tasks of any workspace (base62) that must be completed before an agent is given this one, at most 20. Not for a repeating schedule."`
 	// AllowAllCommands is set with the task, never after: an agent task is
 	// handed over as it is made, and a request its agent makes before a
 	// second call switches it waits on the human.
@@ -776,6 +778,10 @@ func (s *WorkspaceServer) handleCreateTask(ctx context.Context, req *mcp.CallToo
 	if strings.TrimSpace(args.Title) == "" {
 		return errorResponse(errTitleRequired), nil, nil
 	}
+	blockers, ok := apiMapper.FromTaskIDViewsToTaskIDs(args.BlockerTaskIDs)
+	if !ok {
+		return errorResponse(errInvalidBlockerID), nil, nil
+	}
 	userID := getUserID(ctx)
 	assignee := args.Assignee
 	if assignee == "" {
@@ -795,6 +801,7 @@ func (s *WorkspaceServer) handleCreateTask(ctx context.Context, req *mcp.CallToo
 			ClearContext:     args.ClearContext,
 			AllowAllCommands: args.AllowAllCommands,
 			Attachments:      mcpevent.ToEntityAttachments(args.Attachments),
+			BlockerTaskIDs:   blockers,
 		},
 		BySupervisor: true,
 	})

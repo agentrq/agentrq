@@ -181,3 +181,67 @@ func TestIsHeldAndTheReadyList(t *testing.T) {
 		t.Error("the queue's Ready is not the repository's")
 	}
 }
+
+func TestAnAgentsBlockers(t *testing.T) {
+	ctx, boom := context.Background(), errors.New("boom")
+	task := model.Task{ID: 101, UserID: memUser, WorkspaceID: memParent, Status: "notstarted"}
+	mine := []model.Task{{ID: 1, WorkspaceID: memParent, Status: "ongoing"}}
+
+	t.Run("changed", func(t *testing.T) {
+		e := newEnv(t, model.Workspace{})
+		e.repo.EXPECT().SystemGetTask(gomock.Any(), int64(101)).Return(task, nil)
+		e.repo.EXPECT().ListTaskRows(gomock.Any(), memUser, []int64{1}).Return(mine, nil)
+		e.repo.EXPECT().ChangeTaskBlockers(gomock.Any(), gomock.Any(), []int64{1}, []int64{2}, int64(MaxBlockers)).Return(nil)
+		e.repo.EXPECT().ListTaskBlockers(gomock.Any(), memUser, int64(101)).Return(mine, nil, nil)
+		got, err := e.c.UpdateBlockerTaskIDs(ctx, 101, []int64{1}, []int64{2})
+		if err != nil || len(got) != 1 || got[0].TaskID != 1 || got[0].Status != "ongoing" {
+			t.Errorf("answered %+v, %v", got, err)
+		}
+		if ev := *e.events; len(ev) != 1 || ev[0].Action != entity.ActionTaskBlockersUpdate || ev[0].ResourceID != 101 || ev[0].WorkspaceID != memParent || ev[0].Actor != entity.ActorAgent || ev[0].Origin != entity.OriginMCP {
+			t.Errorf("published %+v", ev)
+		}
+	})
+	t.Run("another workspace's task", func(t *testing.T) {
+		e := newEnv(t, model.Workspace{})
+		other := task
+		other.WorkspaceID++
+		e.repo.EXPECT().SystemGetTask(gomock.Any(), int64(101)).Return(other, nil)
+		if _, err := e.c.UpdateBlockerTaskIDs(ctx, 101, []int64{1}, nil); err == nil || !strings.Contains(err.Error(), "is not in this workspace") {
+			t.Errorf("answered %v", err)
+		}
+	})
+	t.Run("another workspace's blocker", func(t *testing.T) {
+		e := newEnv(t, model.Workspace{})
+		e.repo.EXPECT().SystemGetTask(gomock.Any(), int64(101)).Return(task, nil)
+		e.repo.EXPECT().ListTaskRows(gomock.Any(), memUser, []int64{1}).Return([]model.Task{{ID: 1, WorkspaceID: memParent + 1}}, nil)
+		_, err := e.c.UpdateBlockerTaskIDs(ctx, 101, []int64{1}, nil)
+		refusedWith(t, err, "is not in this workspace", false)
+		if len(*e.events) != 0 {
+			t.Errorf("a refusal published %+v", *e.events)
+		}
+	})
+	t.Run("on a create", func(t *testing.T) {
+		e := newEnv(t, model.Workspace{})
+		e.repo.EXPECT().SystemGetWorkspace(gomock.Any(), gomock.Any()).Return(model.Workspace{}, nil)
+		e.repo.EXPECT().ListTaskRows(gomock.Any(), memUser, []int64{1}).Return(mine, nil)
+		e.repo.EXPECT().CreateTask(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, m model.Task) (model.Task, error) {
+			if !slices.Equal(m.BlockerTaskIDs, []int64{1}) {
+				t.Errorf("stored waiting on %v, want 1 once", m.BlockerTaskIDs)
+			}
+			return m, nil
+		})
+		if _, err := e.c.CreateTask(ctx, entity.Task{ID: 102, Assignee: "agent", UserID: memUser, WorkspaceID: memParent, Status: "notstarted", BlockerTaskIDs: []int64{1, 1}}); err != nil {
+			t.Fatal(err)
+		}
+		if ev := *e.events; len(ev) != 2 || ev[0].Action != entity.ActionTaskCreate || ev[1].Action != entity.ActionTaskBlockersUpdate || ev[1].ResourceID != 102 {
+			t.Errorf("published %+v", ev)
+		}
+	})
+	t.Run("a create that is refused", func(t *testing.T) {
+		e := newEnv(t, model.Workspace{})
+		e.repo.EXPECT().ListTaskRows(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, boom)
+		if _, err := e.c.CreateTask(ctx, entity.Task{ID: 102, Assignee: "agent", UserID: memUser, Status: "notstarted", BlockerTaskIDs: []int64{1}}); !errors.Is(err, boom) || errors.As(err, &entity.MayBeStoredError{}) {
+			t.Errorf("answered %v, want an error that says nothing was stored", err)
+		}
+	})
+}

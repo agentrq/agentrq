@@ -17,6 +17,7 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	modelMapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
+	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 	"github.com/agentrq/agentrq/backend/internal/service/schedule"
 )
 
@@ -141,4 +142,41 @@ func blockerLoop(path []int64) error {
 func (c Controller) IsHeld(ctx context.Context, taskID int64) (bool, error) {
 	open, err := c.Repo.CountOpenBlockers(ctx, []int64{taskID})
 	return open[taskID] > 0, err
+}
+
+// UpdateBlockerTaskIDs adds and removes what a task of the workspace's waits
+// on, until it starts, and answers all it then waits on. It adds only tasks of
+// the workspace, and removes any.
+func (c Controller) UpdateBlockerTaskIDs(ctx context.Context, taskID int64, add, remove []int64) ([]entity.TaskBlocker, error) {
+	m, err := c.task(ctx, taskID)
+	if err != nil {
+		return nil, err
+	}
+	if err := ChangeBlockers(ctx, c.Repo, modelMapper.FromTaskModelToTaskEntity(m), c.workspaceID, add, remove); err != nil {
+		return nil, err
+	}
+	c.blockersChanged(taskID)
+	return c.BlockedBy(ctx, taskID)
+}
+
+// BlockedBy is the tasks a task waits on, the first linked first.
+func (c Controller) BlockedBy(ctx context.Context, taskID int64) ([]entity.TaskBlocker, error) {
+	blockedBy, _, err := c.Repo.ListTaskBlockers(ctx, c.uid(), taskID)
+	return modelMapper.FromTaskModelsToTaskBlockerEntities(blockedBy), err
+}
+
+// blockersChanged announces the agent's change of what a task waits on.
+func (c Controller) blockersChanged(taskID int64) {
+	c.PubSub.Publish(context.Background(), pubsub.PublishRequest{
+		PubSubID: entity.PubSubTopicCRUD,
+		Event: entity.CRUDEvent{
+			Action:       entity.ActionTaskBlockersUpdate,
+			WorkspaceID:  c.workspaceID,
+			UserID:       c.uid(),
+			ResourceType: entity.ResourceTask,
+			ResourceID:   taskID,
+			Actor:        entity.ActorAgent,
+			Origin:       entity.OriginMCP,
+		},
+	})
 }

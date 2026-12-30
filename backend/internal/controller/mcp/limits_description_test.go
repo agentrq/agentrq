@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/agentrq/agentrq/backend/internal/controller/agenttask"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/service/a2ui"
@@ -45,6 +46,8 @@ func TestLimitsAreStatedBeforeTheyRefuse(t *testing.T) {
 	}{
 		"task description":      {descriptions["task"], append([]string{"a title at most " + width + " characters"}, catalogs...)},
 		"task.create help":      {help(ps.taskActions(), "create"), []string{"at most " + width + " characters", request}},
+		"task.create blockers":  {help(ps.taskActions(), "create"), []string{fmt.Sprintf("is given this one, at most %d", agenttask.MaxBlockers)}},
+		"task blockers help":    {help(ps.taskActions(), "updateBlockerTaskIds"), []string{fmt.Sprintf("at most %d in all", agenttask.MaxBlockers)}},
 		"task.reply help":       {help(ps.taskActions(), "reply"), append([]string{request}, catalogs...)},
 		"memory description":    {descriptions["memory"], []string{"a name " + memoryName, fmt.Sprintf("a memory at most %d KiB", MaxMemoryBytes/1024)}},
 		"memory.load help":      {help(ps.memoryActions(), "load"), []string{memoryName}},

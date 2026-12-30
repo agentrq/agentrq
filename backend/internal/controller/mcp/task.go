@@ -18,6 +18,7 @@ var TaskToolDescription = "Work on this workspace's tasks and talk to the human 
 	"get {taskId}: a task, or with no taskId the next not started task assigned to the agent. " +
 	"updateStatus {taskId, status}: 'ongoing' when you start, 'completed' when you finish, 'blocked' when you need the human. " +
 	"updateBody {taskId, body}: a new description, only while the task is not started. " +
+	"updateBlockerTaskIds {taskId, addTaskIds, removeTaskIds}: the tasks it waits for, until it starts; no agent is given it before they are all completed. " +
 	"reply {taskId, text}: a message to the task; the human sees only these. Add `ui`, a card as a JSON array of A2UI messages, not one object (help task.reply), when it has structure: progress, results, a choice. " +
 	"elicit {taskId, message, mode}: asks the human and waits for the answer. getAttachment {taskId, attachmentId}: a task's attachment. create {title, body}: a new task. " +
 	"taskId is the chat_id a task arrives with. " +
@@ -51,6 +52,9 @@ func (ps *WorkspaceServer) taskActions() []ToolAction {
 			WithExample(`{"taskId": "0kGogHmaqvZ", "status": "ongoing"}`),
 		NewToolAction("updateBody", "Replace a not started task's body, its description; refused once the task has started.", ps.handleUpdateTaskBody).
 			WithExample(`{"taskId": "0kGogHmaqvZ", "body": "Check the v0.9.20 notes, and the changelog, before Friday."}`),
+		NewToolAction("updateBlockerTaskIds", "Change which tasks a not started task waits for: no agent is given it until each of them is completed.", ps.handleUpdateBlockerTaskIDs).
+			WithDetails("create takes them as blockerTaskIds. You may add only tasks of this workspace, and remove any. A rejected task keeps it waiting: remove it to let the task start.").
+			WithExample(`{"taskId": "0kGogHmaqvZ", "addTaskIds": ["0kGoh3Xr2Pa"], "removeTaskIds": ["0kGoh4Tb9Qc"]}`),
 		NewToolAction("reply", "Post a message to the task, optionally with attachments and an A2UI card. The human sees only these.", ps.handleReply).
 			WithDetails("Send a ui card, not text alone, whenever the message has structure: progress steps, results, a table, a choice. text stays the one-line fallback for push, email and Slack. One card per task: the example creates it; later replies send only updateComponents or updateDataModel with its surfaceId, and it updates in place, until the human answers it: then send a new card. Send every attachment, and a card over about 1 KB, from disk: `npx -y @agentrq/agentrq-ws@latest reply <taskId> \"text\" --attach chart.png --ui @card.json`. Inline, a file's base64 fills your context and a long card can fail to parse before it is sent. Guide: skill://agentrq/references/a2ui.md.").
 			WithExample(`{"taskId": "0kGogHmaqvZ", "text": "Build passed: 412 tests.", "ui": [{"version": "1.0", "createSurface": {"surfaceId": "build", "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"}}, {"version": "1.0", "updateComponents": {"surfaceId": "build", "components": [{"id": "root", "component": "Card", "child": "col"}, {"id": "col", "component": "Column", "children": ["title"]}, {"id": "title", "component": "Text", "text": "## Build passed"}]}}]}`),

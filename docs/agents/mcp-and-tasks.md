@@ -11,7 +11,9 @@
 `SendChannelNotification` and the queue's `Ready` list hold a not started task
 until each task it waits on is `completed`. Hand a task out any other way and
 it starts too soon: go through `SendChannelNotification`, or ask `IsHeld`.
-`waitingOn` left out means not looked up, not 0; only `task_blockers` knows.
+An agent adds only tasks of its own workspace (`CheckBlockers`' `from`), and is
+told the ids of others, never their titles. `waitingOn` left out means not
+looked up, not 0; only `task_blockers` knows.
 
 ## A tool on the server is a tool in four other places
 

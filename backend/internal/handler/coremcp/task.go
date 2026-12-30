@@ -24,11 +24,11 @@ import (
 const taskToolDescription = "Hand out, follow and steer the work of every workspace on the account. A task is one piece of work, assigned to a workspace's agent or to the human, with a conversation between them. " +
 	"Use it to give a workspace work, check on it, answer an agent that is waiting, and close it. " + twoInputs +
 	"An action on one task takes its workspaceId and taskId; workspaceId comes from workspace list. " +
-	"list (workspaceId) and listAll list one workspace's tasks or every workspace's, 5 by default and at most 50, filtered by text, status, creator or awaitingReply, each as a summary without its body unless includeBody is true; never poll with get; " +
+	"list (workspaceId) and listAll list one workspace's tasks or every workspace's, 5 by default, at most 50, filtered by text, status, creator or awaitingReply, each a summary, bodies only with includeBody; never poll with get; " +
 	"create (workspaceId, title, body) adds a task, assigned to the human unless assignee says agent, once or on a cronSchedule; get reads a task in full; " +
 	"messages reads only a task's conversation, far smaller than get; changes (since) lists only the tasks whose status or conversation changed after since, with now for the next call: follow tasks up with changes, then messages; reply posts to a task; " +
 	"followUp asks an agent for more on a task it finished or is on, reopening it with the follow-up handed over first: use it rather than a new task repeating the context; " +
-	"respond approves or rejects a task; it never answers a permission request, a person does; updateStatus, updateSortingOrder, updateAssignee, updateAllowAll and updateSchedule change one thing about a task; " +
+	"respond approves or rejects a task; it never answers a permission request, a person does; updateStatus, updateSortingOrder, updateAssignee, updateAllowAll, updateBlockerTaskIds and updateSchedule change one thing about a task; " +
 	"those and create answer only the task's id, workspaceId, title, status, assignee and updatedAt, and reply and followUp the messageId they posted; verbose: true in their payload answers the whole task. " +
 	"getAttachment gets a task's attachment. delete removes a task with its messages and attachments and cannot be undone: to stop a scheduled task without losing its history, updateStatus it to rejected instead."
 
@@ -115,6 +115,9 @@ func (s *WorkspaceServer) taskActions() []mcpevent.ToolAction {
 			WithExample(`{"workspaceId": "0ZzhYQG2qtl", "taskId": "0kGogHmaqvZ", "allowAll": false}`),
 		mcpevent.NewToolAction("updateBody", "Replace a not started task's body, its description; refused once the task has started.", s.handleUpdateTaskBody).
 			WithExample(`{"workspaceId": "0ZzhYQG2qtl", "taskId": "0kGogHmaqvZ", "body": "Also update the changelog."}`),
+		mcpevent.NewToolAction("updateBlockerTaskIds", "Change which tasks a not started task waits for: no agent is given it until each of them is completed.", s.handleUpdateBlockerTaskIDs).
+			WithDetails("create takes them as blockerTaskIds; get lists them as blockedBy, and the tasks waiting for this one as blocks. They may be in any workspace. A rejected task keeps it waiting: remove it to let the task start.").
+			WithExample(`{"workspaceId": "0ZzhYQG2qtl", "taskId": "0kGogHmaqvZ", "addTaskIds": ["0kGoh3Xr2Pa"]}`),
 		mcpevent.NewToolAction("updateSchedule", "Change a scheduled task's title, body or schedule: only the fields sent change.", s.handleUpdateScheduledTask).
 			WithDetails("In a supervisor workspace, or a fork of one, a task that has allow-all is not made a repeating one: each run would have it too. " + string(entity.ErrPersonSetsAllowAll)).
 			WithExample(`{"workspaceId": "0ZzhYQG2qtl", "taskId": "0kGogHmaqvZ", "cronSchedule": "0 9 * * 1"}`),

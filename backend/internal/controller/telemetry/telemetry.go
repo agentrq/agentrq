@@ -725,6 +725,7 @@ var subActionIDByToolName = map[string]uint8{
 	"taskChanges":             model.SubActionIDMCPTaskChanges,
 	"followUpTask":            model.SubActionIDMCPFollowUpTask,
 	"updateTaskBody":          model.SubActionIDMCPUpdateTaskBody,
+	"updateBlockerTaskIds":    model.SubActionIDMCPUpdateBlockerTaskIDs,
 	"getWorkflow":             model.SubActionIDMCPGetWorkflow,
 	"getWorkflowText":         model.SubActionIDMCPGetWorkflowText,
 	"getWorkspace":            model.SubActionIDMCPGetWorkspace,

@@ -126,7 +126,7 @@ than an oversight to route around.
 
 | Tool | Actions |
 |---|---|
-| `task` | `create` `get` `updateStatus` `updateBody` `reply` `elicit` `getAttachment` |
+| `task` | `create` `get` `updateStatus` `updateBody` `updateBlockerTaskIds` `reply` `elicit` `getAttachment` |
 | `memory` | `load` `save` `delete` |
 | `skills` | `search` `load` `save` `delete` |
 | `workspace` | `get` `publishEvent` |

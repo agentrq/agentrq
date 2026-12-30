@@ -52,6 +52,8 @@ them only when the tool list has them.
    task repeating its context: the task reopens and the agent reads the follow-up first.
    To sharpen the brief of a task nobody has started yet, `task.updateBody` replaces its
    `body`; once the task has started it is refused, so reply or follow up instead.
+   For work that has an order, name the tasks a new one waits for in `blockerTaskIds`, or
+   change them with `task.updateBlockerTaskIds`: no agent is given it until they are completed.
    Poll with `task.changes`, `task.list`/`task.listAll` and `task.messages`, never `get`: a listed task
    is a summary of where it stands, its body only with `includeBody: true`.
    An agent waiting on an answer often leaves its task `ongoing`: `task.listAll` with

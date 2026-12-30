@@ -1,6 +1,6 @@
 {
   "name": "agentrq",
-  "version": "1.1.18",
+  "version": "1.1.19",
   "description": "Task manager and orchestrator for AI agents",
   "mcpServers": {
     "agentrq": {
