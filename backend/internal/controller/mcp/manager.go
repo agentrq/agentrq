@@ -409,6 +409,17 @@ func (m *Manager) AllowOutstandingRequests(ctx context.Context, workspaceID, tas
 	return srv.AllowOutstandingRequests(ctx, taskID)
 }
 
+// RecheckRequests looks again at what waits and may be for a task whose status
+// changed, on the workspace's server if this instance runs one.
+func (m *Manager) RecheckRequests(ctx context.Context, workspaceID, taskID int64) {
+	m.mu.RLock()
+	srv := m.servers[workspaceID]
+	m.mu.RUnlock()
+	if srv != nil {
+		srv.RecheckRequests(ctx, taskID)
+	}
+}
+
 // EndTurn ends the agent's turn on a task a person took from it. As Stop, it
 // makes the server if there is none yet: after a restart a turn is on record
 // with nobody connected, and left there it would be handed back.

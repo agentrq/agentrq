@@ -34,6 +34,7 @@ type takenTask struct {
 	id, agentID int64
 	n           uint64
 	helper      bool
+	at          time.Time
 }
 
 // SetTaskRow gives the server a read of a task without its thread, which every
@@ -80,7 +81,7 @@ func (ps *WorkspaceServer) takeUpFrom(req *mcp.CallToolRequest, t entity.Task, f
 	if sessID == "" {
 		return // every sessionless caller would read it back as its own
 	}
-	taken := takenTask{id: t.ID, agentID: t.ChosenAgentID, helper: ps.callerInfo(req) == nil}
+	taken := takenTask{id: t.ID, agentID: t.ChosenAgentID, helper: ps.callerInfo(req) == nil, at: time.Now()}
 	if name := launchName(ps.callerInfo(req)); taken.agentID == 0 && name != "" && ps.agentSessions != nil {
 		taken.agentID = ps.agentSessions.AgentID(name) // named a moment ago
 	}
@@ -182,9 +183,10 @@ func (ps *WorkspaceServer) idle(ctx context.Context, sessID string, t entity.Tas
 	return !keeps && !ps.maybeOnAnother(ctx, sessID, t)
 }
 
-// allowsAll: only for a task the request names or the session set ongoing, else a
-// guess would approve one task's commands by another's setting. Never for one the
-// human has taken over: its commands are theirs to approve.
+// allowsAll: only for a task the request names or the session set ongoing, or when
+// each it may be for allows it (eachAllows), else a guess would approve one task's
+// commands by another's setting. Never for one the human has taken over: its
+// commands are theirs to approve.
 func (ps *WorkspaceServer) allowsAll(ctx context.Context, sessID string, p agentlink.PermissionRequest, t entity.Task) bool {
 	if !t.AllowAllCommands || t.Assignee == "human" || ps.AccountClosed() {
 		return false
@@ -192,24 +194,45 @@ func (ps *WorkspaceServer) allowsAll(ctx context.Context, sessID string, p agent
 	if p.TaskID != "" {
 		return monoflake.IDFromBase62(p.TaskID).Int64() == t.ID && !isClosed(t) && ps.notAnothers(sessID, t)
 	}
-	ps.sessionTasksMu.RLock()
-	taken := slices.Clone(ps.sessionTaken[sessID])
-	ps.sessionTasksMu.RUnlock()
 	// Only the last one still held, and ongoing: a blocked one is parked, and the
 	// agent may be running another.
-	for _, k := range slices.Backward(taken) {
+	k, _, err := ps.lastHeld(ctx, sessID, t)
+	if err != nil {
+		return false
+	}
+	if k.id == 0 && ps.surelyStillOn(ctx, sessID, t) {
+		return true
+	}
+	if k.id == t.ID && t.Status == "ongoing" {
+		if later, read := ps.helperTookLater(ctx, sessID, k); read && len(later) == 0 {
+			return true
+		}
+	}
+	return ps.eachAllows(ctx, sessID, p.RequestID, t)
+}
+
+// lastHeld is the last task a session took up that it has still, and its row;
+// none, with id 0, when it has none.
+func (ps *WorkspaceServer) lastHeld(ctx context.Context, sessID string, t entity.Task) (takenTask, entity.Task, error) {
+	for _, k := range slices.Backward(ps.takenBySession(sessID)) {
 		on, err := t, error(nil)
 		if k.id != t.ID {
 			on, err = ps.taskRow(ctx, k.id)
 		}
 		if err != nil && !errors.Is(err, entity.ErrNotFound) {
-			return false
+			return takenTask{}, entity.Task{}, err
 		}
 		if err == nil && k.stillHas(on) {
-			return k.id == t.ID && t.Status == "ongoing" && !ps.helperTookLater(ctx, sessID, k)
+			return k, on, nil
 		}
 	}
-	return ps.surelyStillOn(ctx, sessID, t)
+	return takenTask{}, entity.Task{}, nil
+}
+
+func (ps *WorkspaceServer) takenBySession(sessID string) []takenTask {
+	ps.sessionTasksMu.RLock()
+	defer ps.sessionTasksMu.RUnlock()
+	return slices.Clone(ps.sessionTaken[sessID])
 }
 
 // waitedForHuman reports whether a command's card waited while the human had the
@@ -236,14 +259,14 @@ func (ps *WorkspaceServer) noteMessaged(t entity.Task) {
 	}
 	ps.takeUps++
 	ps.sessionTaken[person] = append(slices.DeleteFunc(ps.sessionTaken[person], func(k takenTask) bool { return k.id == t.ID }),
-		takenTask{id: t.ID, agentID: t.ChosenAgentID, n: ps.takeUps, helper: true})
+		takenTask{id: t.ID, agentID: t.ChosenAgentID, n: ps.takeUps, helper: true, at: time.Now()})
 	ps.forgetOldestLocked()
 }
 
-// helperTookLater reports whether a helper, or a person's message, set another
-// task ongoing after own was taken up that is still ongoing and may be this session's: its
-// agent may be running that one now. True when that cannot be read.
-func (ps *WorkspaceServer) helperTookLater(ctx context.Context, sessID string, own takenTask) bool {
+// helperTookLater lists the tasks a helper, or a person's message, set ongoing
+// after own was taken up that are still ongoing and may be this session's: its
+// agent may be running one of them now. read is false when that cannot be read.
+func (ps *WorkspaceServer) helperTookLater(ctx context.Context, sessID string, own takenTask) (tasks []entity.Task, read bool) {
 	later := map[int64]bool{}
 	ps.sessionTasksMu.RLock()
 	for id, tasks := range ps.sessionTaken {
@@ -255,7 +278,10 @@ func (ps *WorkspaceServer) helperTookLater(ctx context.Context, sessID string, o
 	}
 	forgot := own.n < ps.helperForgot // which task that was is not known
 	ps.sessionTasksMu.RUnlock()
-	return (forgot || len(later) > 0) && ps.maybeOn(ctx, sessID, func(t entity.Task) bool { return t.ID != own.id && (forgot || later[t.ID]) })
+	if !forgot && len(later) == 0 {
+		return nil, true
+	}
+	return ps.maybeOn(ctx, sessID, func(t entity.Task) bool { return t.ID != own.id && (forgot || later[t.ID]) }, "ongoing")
 }
 
 // streamedSince notes a session whose stream opened.
@@ -318,22 +344,34 @@ func (ps *WorkspaceServer) surelyStillOn(ctx context.Context, sessID string, t e
 // maybeOnAnother reports whether another ongoing task than t may be the
 // session's.
 func (ps *WorkspaceServer) maybeOnAnother(ctx context.Context, sessID string, t entity.Task) bool {
-	return ps.maybeOn(ctx, sessID, func(o entity.Task) bool {
-		return o.ID != t.ID && (o.Assignee != "human" || o.ChosenAgentID != 0)
-	})
+	others, read := ps.otherOngoing(ctx, sessID, t)
+	return !read || len(others) > 0
 }
 
-// maybeOnLimit is how many ongoing tasks are read: a list that long may be cut.
+// otherOngoing lists them. read is false when they cannot be read.
+func (ps *WorkspaceServer) otherOngoing(ctx context.Context, sessID string, t entity.Task) (others []entity.Task, read bool) {
+	return ps.maybeOn(ctx, sessID, func(o entity.Task) bool {
+		return o.ID != t.ID && (o.Assignee != "human" || o.ChosenAgentID != 0)
+	}, "ongoing")
+}
+
+// maybeOnLimit is how many tasks are read: a list that long may be cut.
 const maybeOnLimit = 100
 
-// maybeOn reports whether an ongoing task among which names the session's agent,
-// or names none, and so may be this one's. True when that
-// cannot be read whole.
-func (ps *WorkspaceServer) maybeOn(ctx context.Context, sessID string, which func(entity.Task) bool) bool {
-	ongoing, err := ps.listTasks(ctx, ListTasksFilter{Status: []string{"ongoing"}, Limit: maybeOnLimit})
-	return err != nil || len(ongoing) >= maybeOnLimit || slices.ContainsFunc(ongoing, func(o entity.Task) bool {
-		return which(o) && (ps.names(sessID, o) || o.ChosenAgentID == 0)
-	})
+// maybeOn lists the tasks of a status among which that name the session's agent,
+// or name none, and so may be this one's. read is false when they cannot be read
+// whole.
+func (ps *WorkspaceServer) maybeOn(ctx context.Context, sessID string, which func(entity.Task) bool, status ...string) (tasks []entity.Task, read bool) {
+	tasks, err := ps.listTasks(ctx, ListTasksFilter{Status: status, Limit: maybeOnLimit})
+	if err != nil || len(tasks) >= maybeOnLimit {
+		return nil, false
+	}
+	return slices.DeleteFunc(tasks, func(o entity.Task) bool { return !which(o) || !ps.mayBeIts(sessID, o) }), true
+}
+
+// mayBeIts reports whether a task names the session's agent, or none.
+func (ps *WorkspaceServer) mayBeIts(sessID string, t entity.Task) bool {
+	return t.ChosenAgentID == 0 || ps.names(sessID, t)
 }
 
 // attachedElsewhere reports whether another session than sessID runs the agent.
@@ -391,6 +429,7 @@ func (ps *WorkspaceServer) moveSession(sessID string, from sessionPlace, taskID 
 // the human's, even one it took up: only setting that ongoing again is.
 func (ps *WorkspaceServer) followReply(ctx context.Context, sessID string, taskID int64) {
 	from := ps.placeOf(sessID)
+	ps.forgetGiven(sessID, taskID)
 	if sessID == "" || from.taskID == taskID {
 		return
 	}
@@ -398,7 +437,7 @@ func (ps *WorkspaceServer) followReply(ctx context.Context, sessID string, taskI
 	if err != nil {
 		return
 	}
-	if isOpen(t) && t.Assignee != "human" && (t.ChosenAgentID == 0 || ps.names(sessID, t)) {
+	if isOpen(t) && t.Assignee != "human" && ps.mayBeIts(sessID, t) {
 		ps.moveSession(sessID, from, taskID)
 		return
 	}

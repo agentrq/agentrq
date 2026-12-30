@@ -395,9 +395,10 @@
 
                      <!-- Pending verdict buttons -->
                      <div v-if="!readOnly" v-settled="m.id" class="flex flex-wrap gap-2 pt-2 border-t border-gray-100 dark:border-zinc-800">
+                        <!-- Works while the input is folded: the input says how much is
+                             not shown. Always Allow, which holds for later calls too, waits. -->
                         <button @click="handleVerdict(m, 'allow')"
-                                :disabled="!!workspace.archivedAt || notRead(m)"
-                                :aria-describedby="notRead(m) ? `allow-waits-${m.id}` : undefined"
+                                :disabled="!!workspace.archivedAt"
                                 :class="[CHAT_PRIMARY_BUTTON, DISABLED_BUTTON]">
                           Allow Once
                         </button>
@@ -413,7 +414,7 @@
                           Deny
                         </button>
                         <span v-if="unsentAnswers.has(m.id)" role="status" data-test="verdict-unsent" class="self-center text-[10px] font-medium text-amber-700 dark:text-amber-500">Not sent: the server could not take your answer. Please answer again.</span>
-                        <span v-if="notRead(m)" :id="`allow-waits-${m.id}`" data-test="allow-waits" class="self-center text-[10px] text-gray-500 dark:text-zinc-400">Show all of it to allow.</span>
+                        <span v-if="notRead(m)" :id="`allow-waits-${m.id}`" data-test="allow-waits" class="self-center text-[10px] text-gray-500 dark:text-zinc-400">Show all of it to always allow.</span>
                      </div>
                    </template>
 
@@ -1471,7 +1472,8 @@ function toolInput(m) {
   return toolInputs.get(m.metadata);
 }
 
-// No Allow for what has not been shown: a folded card waits to be opened once.
+// No Always Allow for what has not been shown: a folded card waits to be opened
+// once. Allow Once does not wait.
 // The one place that decides it: answer false here to take the rule out.
 const openedInputs = ref(new Set());
 // Worked out once a card: it reads all of an input, which may be a whole file,
