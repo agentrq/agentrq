@@ -634,7 +634,7 @@ Bug reports go in a [GitHub issue](https://github.com/agentrq/agentrq/issues/new
 ## 🤝 Credits
 
 - [AgentRQ](https://agentrq.com) — Task manager and orchestrator for AI agents.
-- [HasMCP](https://hasmcp.com) — Bridge the Gap Between APIs and Agents.
+- [Mesher](https://mesher.sh) — Runs sandboxed WebAssembly connectors as MCP servers and CLI apps.
 
 ## 📝 License
 AgentRQ is dual-licensed:

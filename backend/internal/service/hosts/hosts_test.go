@@ -321,10 +321,10 @@ func TestRequestHost(t *testing.T) {
 		{"MCP.Example.com", true, "https://MCP.Example.com"},
 		{"mcp.localhost:3000", true, "https://mcp.localhost:3000"},
 		// A label that only ends in mcp is no MCP host.
-		{"app.hasmcp.com", false, "http://app.hasmcp.com"},
-		{"hasmcp.com", false, "http://hasmcp.com"},
+		{"app.notmcp.example.com", false, "http://app.notmcp.example.com"},
+		{"notmcp.example.com", false, "http://notmcp.example.com"},
 		{"x-mcp.ngrok-free.app", false, "http://x-mcp.ngrok-free.app"},
-		{"us.app.hasmcp.com", false, "http://us.app.hasmcp.com"},
+		{"us.app.notmcp.example.com", false, "http://us.app.notmcp.example.com"},
 		{"mcp", false, "http://mcp"},
 		{"mcp:3000", false, "http://mcp:3000"},
 		{"app.mcp:3000", false, "http://app.mcp:3000"},

@@ -127,9 +127,7 @@ func granted(t *testing.T, w *httptest.ResponseRecorder, id int64) string {
 
 func TestStaticDiscovery(t *testing.T) {
 	mux := staticMux(staticTokens, newPickCrud())
-	// app.hasmcp.com is the app's host, plain http like localhost: its domain
-	// only ends in mcp.
-	for _, host := range []string{staticHost, "localhost:3000", "app.hasmcp.com"} {
+	for _, host := range []string{staticHost, "localhost:3000", "app.example.com"} {
 		origin := "http://" + host
 		if host == staticHost {
 			origin = "https://" + host
