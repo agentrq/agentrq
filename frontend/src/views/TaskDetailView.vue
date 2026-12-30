@@ -289,7 +289,7 @@
         <div v-if="m._draft" data-testid="agent-draft" class="flex w-full">
           <div class="flex flex-col items-stretch flex-1 min-w-0 max-w-full">
             <div class="flex items-center gap-1.5 mb-1.5 text-gray-500 dark:text-zinc-400">
-              <span class="text-gray-400 dark:text-zinc-500" title="Agent"><svg class="w-3 h-3" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8V4H8"></path><rect width="16" height="12" x="4" y="8" rx="2"></rect><path d="M2 14h2"></path><path d="M20 14h2"></path><path d="M15 13v2"></path><path d="M9 13v2"></path></svg></span>
+              <span class="text-gray-400 dark:text-zinc-500" title="Agent"><AssigneeIcon class="w-3 h-3" /></span>
               <span class="text-[9px] font-semibold">{{ workingAgent }} · writing…</span>
             </div>
             <AgentDraftBody :text="m.text" class="text-[13px] text-gray-800 dark:text-zinc-200" />
@@ -352,7 +352,7 @@
           <div class="flex flex-col items-stretch flex-1 min-w-0 max-w-full">
              <div class="min-w-0 max-w-full">
                <div class="flex items-center gap-1.5 mb-1.5 text-gray-500 dark:text-zinc-400">
-                 <span class="text-gray-400 dark:text-zinc-500" title="Agent"><svg class="w-3 h-3" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8V4H8"></path><rect width="16" height="12" x="4" y="8" rx="2"></rect><path d="M2 14h2"></path><path d="M20 14h2"></path><path d="M15 13v2"></path><path d="M9 13v2"></path></svg></span>
+                 <span class="text-gray-400 dark:text-zinc-500" title="Agent"><AssigneeIcon class="w-3 h-3" /></span>
                  <!-- One span pair, no gap: the writer may be cut short, the time never. -->
                  <span class="flex min-w-0 text-[9px] font-semibold whitespace-pre"><span class="truncate" data-test="message-writer">{{ messageWriter(workspace, m) }}</span><span class="shrink-0"> · {{ formatDateTime(m.createdAt) }}</span></span>
                  <!-- How long the agent took over what it is answering; room for it on a wide screen only. -->
@@ -753,7 +753,7 @@
                  <span v-else class="flex min-w-0 text-[9px] font-semibold whitespace-pre text-gray-500 dark:text-zinc-400"><span class="truncate" data-test="person-writer">{{ writerName(m) }}</span><span class="shrink-0"> · {{ formatDateTime(m.createdAt) }}</span></span>
                  <div class="flex items-center gap-1.5 shrink-0 ml-2">
                    <OwnerAvatar v-if="otherPerson(m.byUserId)" :owner="otherPerson(m.byUserId)" size="xs" />
-                   <span v-else class="text-gray-400 dark:text-zinc-500" title="You"><svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" /></svg></span>
+                   <span v-else class="text-gray-400 dark:text-zinc-500" title="You"><AssigneeIcon human class="w-3 h-3" /></span>
                  </div>
                </div>
                <!-- A queued message is edited in place. It has not been sent,
@@ -1125,6 +1125,7 @@
 import { ref, onMounted, computed, onUnmounted, watch, nextTick, inject } from 'vue';
 import { useEscapeKey } from '../composables/useEscapeKey';
 import { isInlineImage } from '../composables/useAttachmentDownload';
+import AssigneeIcon from '../components/AssigneeIcon.vue';
 import AttachmentPreview from '../components/AttachmentPreview.vue';
 import LoadingState from '../components/LoadingState.vue';
 import NotDeliveredRow from '../components/NotDeliveredRow.vue';

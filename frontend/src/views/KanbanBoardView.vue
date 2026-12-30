@@ -61,8 +61,7 @@
               <div class="flex items-center justify-between gap-2 mb-2">
                 <div class="flex items-center gap-2 min-w-0">
                   <span class="text-gray-500 dark:text-zinc-400 group-hover:text-gray-900 dark:group-hover:text-white transition-colors shrink-0" :title="t.assignee === 'agent' ? 'Agent' : 'Human'">
-                    <svg v-if="t.assignee === 'agent'" class="w-3.5 h-3.5" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8V4H8"></path><rect width="16" height="12" x="4" y="8" rx="2"></rect><path d="M2 14h2"></path><path d="M20 14h2"></path><path d="M15 13v2"></path><path d="M9 13v2"></path></svg>
-                    <svg v-else class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" /></svg>
+                    <AssigneeIcon :human="t.assignee !== 'agent'" class="w-3.5 h-3.5" />
                   </span>
                   <!-- Across every workspace a card says whose it is, with the
                        same agent dot the sidebar draws beside that workspace. -->
@@ -73,7 +72,7 @@
                           :title="isAgentConnected(t) ? 'Agent Online' : 'Agent Offline'"></span>
                     <span class="truncate">{{ workspaceName(t) }}</span>
                   </span>
-                  <span v-else-if="isForks(t)" data-test="card-fork" :title="`In the fork ${workspaceName(t)}`"><ForkIcon class="size-3 text-gray-500 dark:text-zinc-400" /></span>
+                  <span v-else-if="isForks(t)" data-test="card-fork" :title="`In the fork ${forkName(t)}`" class="flex items-center gap-1 min-w-0 text-[10px] font-medium text-gray-500 dark:text-zinc-400"><ForkIcon class="size-3 shrink-0" /><span class="truncate">{{ forkName(t) }}</span></span>
                 </div>
                 <div class="flex items-center gap-1 shrink-0">
                   <!-- The feed's Spin up button, on the card: hover on desktop,
@@ -215,9 +214,10 @@ import { PAUSED_LABEL, listedAs, taskAccentClass } from '../composables/useTaskS
 import { cardFooter, timingAfterMove } from '../composables/useCardTiming';
 import { getOrder, sortColumn, orderBetween } from '../composables/useKanbanOrder';
 import { useCron } from '../composables/useCron';
+import AssigneeIcon from '../components/AssigneeIcon.vue';
 import ForkIcon from '../components/ForkIcon.vue';
 import LoadMoreButton from '../components/LoadMoreButton.vue';
-import { listWorkspaceId } from '../composables/useWorkspaceForks';
+import { forkShortName, listWorkspaceId } from '../composables/useWorkspaceForks';
 import OwnerAvatar from '../components/OwnerAvatar.vue';
 import { usePageMode } from '../composables/usePageMode';
 
@@ -253,7 +253,8 @@ const isAgentConnected = (t) => workspaceStore.isAgentConnected(workspaceOf(t));
 const workspaceName = (t) => (inMode.value
   ? pageMode.cardWorkspace(t) || '...'
   : workspaceStore.getWorkspace(workspaceOf(t))?.name || '...');
-
+// On its parent's own board, without the parent's name.
+const forkName = (t) => forkShortName(workspaceStore.getWorkspace(workspaceOf(t)), workspaceStore.getWorkspace(workspaceId.value));
 
 // A task waiting on the human to hand it over: its Allow assigns it to the agent.
 const isHumanNotStarted = (t) => t?.status === 'notstarted' && t?.assignee === 'human';

@@ -39,7 +39,7 @@
                 Name <span class="text-red-500" aria-hidden="true">*</span>
               </label>
               <div class="relative">
-                <svg class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 dark:text-zinc-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8V4H8" /><rect width="16" height="12" x="4" y="8" rx="2" /><path d="M2 14h2" /><path d="M20 14h2" /><path d="M15 13v2" /><path d="M9 13v2" /></svg>
+                <AssigneeIcon class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 dark:text-zinc-500" />
                 <input id="workspaceName" ref="nameInput" v-model="form.name" @blur="form.name = toKebabCase(form.name)"
                        type="text" required spellcheck="false" autocapitalize="off" autocorrect="off" autocomplete="off"
                        aria-describedby="workspaceNameHelp"
@@ -157,6 +157,7 @@ import {
   canCreateWorkspace,
   emptyWorkspaceForm,
 } from '../utils/workspaceForm';
+import AssigneeIcon from '../components/AssigneeIcon.vue';
 import { DEFAULT_WORKSPACE_MISSION } from '../utils/missionTemplates';
 import { CANCEL_BUTTON, FIELD, PRIMARY_BUTTON } from '../utils/formStyles';
 

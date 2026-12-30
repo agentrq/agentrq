@@ -80,7 +80,7 @@ describe("a workspace's page", () => {
     expect(shown('[data-test=workspace-list]')).toBe(true)
     expect($('[data-test=workspace-empty-pane]').parentElement.style.display).toBe('none')
     expect(row('Task own').querySelector('[data-test=task-fork]')).toBe(null)
-    expect(row('Task a').querySelector('[data-test=task-fork]').title).toBe('In the fork ops-one')
+    expect(row('Task a').querySelector('[data-test=task-fork]').title).toBe('In the fork one')
     row('Task a').click()
     expect(router.push).toHaveBeenLastCalledWith({ path: '/workspaces/f1/tasks/a', query: {} })
     row('Task nightly').click()
@@ -107,7 +107,7 @@ describe("a workspace's page", () => {
     await open('/workspaces/p1')
     const later = { updatedAt: '2026-12-02T10:00:00Z' }
     await live({ type: 'task.created', payload: task('new', 'f2', 'notstarted', later) })
-    expect(row('Task new').querySelector('[data-test=task-fork]').title).toBe('In the fork ops-two')
+    expect(row('Task new').querySelector('[data-test=task-fork]').title).toBe('In the fork two')
     await live({ type: 'task.updated', payload: task('other', 'w1', 'notstarted', later) })
     expect(row('Task other')).toBeUndefined()
     await live({ type: 'task.updated', payload: task('new', 'w1', 'notstarted', later) })
@@ -197,7 +197,7 @@ describe("a workspace's board", () => {
     try {
       await open('/workspaces/f1/board', KanbanBoardView)
       expect(api.fetchTasks).toHaveBeenCalledWith('p1', expect.objectContaining({ withForks: true }))
-      expect(row('Task a').querySelector('[data-test=card-fork]').title).toBe('In the fork ops-one')
+      expect(row('Task a').querySelector('[data-test=card-fork]').title).toBe('In the fork one')
       expect(row('Task own').querySelector('[data-test=card-fork]')).toBe(null)
       row('Task a').click()
       expect(router.push).toHaveBeenLastCalledWith({ path: '/workspaces/f1/board/chat/a', query: {} })

@@ -145,7 +145,7 @@ import { answerPendingPermission, pendingCard } from '../composables/usePendingP
 import { vSettled } from '../composables/useSettledAnswer';
 import { useToasts } from '../composables/useToasts';
 import { useCron } from '../composables/useCron';
-import { isFork, listWorkspaceId } from '../composables/useWorkspaceForks';
+import { isFork } from '../composables/useWorkspaceForks';
 import { buildTaskGroups, pendingOnHuman } from '../composables/useTaskGroups';
 import { orderForStep } from '../composables/useKanbanOrder';
 import { PAUSED_LABEL, listedAs, taskDotClass } from '../composables/useTaskStatusStyle';
@@ -364,10 +364,10 @@ const REVIEW = 'px-2.5 py-1.5 bg-white dark:bg-zinc-800 text-gray-700 dark:text-
 
 const getWorkspaceName = (workspaceId) => (inMode.value
   ? modeWorkspaces.value.find((w) => String(w.id) === String(workspaceId))?.name
-  : workspaceStore.getWorkspace(listWorkspaceId(workspaceStore.getWorkspace(workspaceId)))?.name) || '...';
+  : workspaceStore.getWorkspace(workspaceId)?.name) || '...';
 // A mode's page titled by one of its workspaces is that one's: its rows need not say it.
 const ofOneWorkspace = computed(() => inMode.value && modeWorkspaces.value.some((w) => w.name === modeTitle.value));
-// A fork's task reads as its parent's, with the fork mark.
+// A fork's task is named by its fork, with the fork mark.
 const forkName = (workspaceId) => {
   const ws = inMode.value ? null : workspaceStore.getWorkspace(workspaceId);
   return isFork(ws) ? ws.name : '';

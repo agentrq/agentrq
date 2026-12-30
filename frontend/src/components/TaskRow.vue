@@ -17,8 +17,10 @@
 
       <div class="w-1.5 h-1.5 rounded-full shrink-0" :class="taskDotClass(task)"></div>
       <!-- Whose task it is: the workspace's where a list holds many, else who it is on. -->
-      <span v-if="wide" :class="workspace ? 'w-32' : 'w-14 text-center'" :title="workspace || undefined"
-            class="truncate text-[10px] font-medium text-gray-500 dark:text-zinc-400 bg-gray-50 dark:bg-zinc-800/50 px-1.5 py-0.5 rounded uppercase tracking-tight group-hover:bg-gray-100 dark:group-hover:bg-zinc-700 group-hover:text-black dark:group-hover:text-white transition-colors">{{ workspace || (task.assignee === 'agent' ? 'Agent' : 'Human') }}</span>
+      <span v-if="wide && workspace" data-test="task-workspace" :title="workspace"
+            class="w-40 flex items-center gap-1 text-[10px] font-medium text-gray-500 dark:text-zinc-400 bg-gray-50 dark:bg-zinc-800/50 px-1.5 py-0.5 rounded uppercase tracking-tight group-hover:bg-gray-100 dark:group-hover:bg-zinc-700 group-hover:text-black dark:group-hover:text-white transition-colors"><ForkIcon v-if="fork" class="size-2.5 shrink-0" /><span class="truncate">{{ workspace }}</span></span>
+      <span v-else-if="wide" data-test="task-assignee" :title="task.assignee === 'agent' ? 'Agent' : 'Human'"
+            class="shrink-0 text-gray-500 dark:text-zinc-400 group-hover:text-gray-900 dark:group-hover:text-white transition-colors"><AssigneeIcon :human="task.assignee !== 'agent'" class="size-3.5" /></span>
 
       <h3 class="flex-1 min-w-0 text-[13px] leading-5 truncate transition-colors font-medium"
           :class="[ selected ? 'text-gray-800 dark:text-zinc-200' :
@@ -38,7 +40,8 @@
       </div>
 
       <div class="flex items-center gap-2 shrink-0" :class="wide && 'order-3'">
-        <span v-if="fork" data-test="task-fork" :title="`In the fork ${fork}`"><ForkIcon class="size-3 text-gray-400 dark:text-zinc-500" /></span>
+        <span v-if="fork && wide && !workspace" data-test="task-fork" :title="`In the fork ${fork}`"
+              class="flex items-center gap-1 min-w-0 max-w-40 text-[11px] text-gray-500 dark:text-zinc-400"><ForkIcon class="size-3 shrink-0" /><span class="truncate">{{ fork }}</span></span>
         <OwnerAvatar v-if="owner && !wide" :owner="owner" data-test="task-owner" />
         <span :class="wide ? 'min-w-14 text-[10px] uppercase tracking-wider' : 'text-[11px]'" class="text-right text-gray-500 dark:text-zinc-400 font-medium tabular-nums">{{ madeAgo }}</span>
       </div>
@@ -47,7 +50,7 @@
 
       <!-- What else there is to say: beside the title where there is room, else under it. -->
       <div :class="wide ? 'contents' : 'basis-full pl-4 min-w-0 flex items-center gap-x-2 text-[11px] leading-4 text-gray-500 dark:text-zinc-400'">
-        <span v-if="workspace && !wide" class="truncate" data-test="task-workspace">{{ workspace }}</span>
+        <span v-if="(workspace || fork) && !wide" :data-test="workspace ? 'task-workspace' : 'task-fork'" class="flex items-center gap-1 min-w-0"><ForkIcon v-if="fork" class="size-3 shrink-0" /><span class="truncate">{{ workspace || fork }}</span></span>
         <WaitingOnLabel :task="task" class="order-2" />
         <div v-if="task.status === 'cron' && task.cronSchedule" class="order-2 flex items-center gap-1.5 text-[9px] text-gray-500 dark:text-zinc-500 font-medium uppercase tracking-tight shrink-0">
           <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
@@ -64,6 +67,7 @@
 
 <script setup>
 import { computed } from 'vue';
+import AssigneeIcon from './AssigneeIcon.vue';
 import ForkIcon from './ForkIcon.vue';
 import OwnerAvatar from './OwnerAvatar.vue';
 import TaskSwipeRow from './TaskSwipeRow.vue';
@@ -80,9 +84,9 @@ const props = defineProps({
   wide: { type: Boolean, default: false },
   /** A phone's width: the buttons behind a swipe. */
   narrow: { type: Boolean, default: false },
-  /** Its workspace's name, on a list of many workspaces. */
+  /** Its workspace's name, a fork's its own, on a list of many workspaces. */
   workspace: { type: String, default: '' },
-  /** The name of the fork it is in, on its parent's list. */
+  /** The name of the fork it is in, marked beside it. */
   fork: { type: String, default: '' },
   /** The teammate whose task it is. */
   owner: { type: Object, default: null },

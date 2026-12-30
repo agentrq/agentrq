@@ -63,7 +63,7 @@
 
           <div v-else>
             <TaskRow v-for="t in grp.tasks" :key="t.id" :task="t" :wide="wide" :narrow="narrow" :selected="String(selectedTaskId) === String(t.id)"
-                     :fork="forkOf(t)?.name"
+                     :fork="forkName(t)"
                      :actions="swipeActions(t, isArchived, { reorder: canReorder(grp, t), spinUp: canSpinUp(t, workspaceStore.getWorkspace(workspaceOf(t))) })"
                      @open="openTask(t)" @menu="openContextMenu($event, t)" @action="(key, e) => onSwipeAction(key, e, t)">
               <template v-if="grp.title === 'Action Required' && requiresAllowDeny(t) && agentIsOn(t)" #answer>
@@ -119,6 +119,7 @@ import { canSpinUp, useSpinUp } from '../composables/useSpinUp';
 import { useWorkspaceStore } from '../stores/workspaceStore';
 import SpinUpPopover from './SpinUpPopover.vue';
 import { SERVER_AWAY, useServerWait } from '../composables/useServerWait';
+import { forkShortName } from '../composables/useWorkspaceForks';
 import { coalesce } from '../composables/useWorkspaceOverview';
 
 const { formatCron, getNextRunLabel, getNextRunDate } = useCron();
@@ -189,6 +190,8 @@ const spinUp = useSpinUp();
 // The list holds the workspace's tasks and its forks', each acted on in its own.
 const workspaceOf = (t) => String(t.workspaceId || props.workspaceId);
 const forkOf = (t) => (workspaceOf(t) === String(props.workspaceId) ? null : workspaceStore.getWorkspace(workspaceOf(t)));
+// Its name without the parent's, which the page is titled by.
+const forkName = (t) => (forkOf(t) ? forkShortName(forkOf(t), workspaceStore.getWorkspace(props.workspaceId)) : '');
 const isListed = (id) => String(id) === String(props.workspaceId) || String(workspaceStore.getWorkspace(id)?.forkOfId) === String(props.workspaceId);
 const agentIsOn = (t) => (workspaceOf(t) === String(props.workspaceId) ? props.isAgentConnected : workspaceStore.isAgentConnected(workspaceOf(t)));
 

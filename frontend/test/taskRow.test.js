@@ -65,10 +65,23 @@ describe('a task\'s row', () => {
     expect(mount(TaskRow, { task: made(5) }).querySelector('[data-test=task-owner]')).toBe(null)
   })
 
-  it('says its workspace under the title on a phone, and in its own column on a wide list', () => {
-    expect(text(mount(TaskRow, { task: made(5), workspace: 'ops' }).querySelector('[data-test=task-workspace]'))).toBe('ops')
-    expect(mount(TaskRow, { task: made(5), workspace: 'ops', wide: true }).querySelector('[title=ops]').className).toContain('w-32')
-    expect(text(mount(TaskRow, { task: made(5, { assignee: 'human' }), wide: true }))).toContain('Human')
+  const place = (props) => mount(TaskRow, { task: made(5), ...props }).querySelector('[data-test=task-workspace], [data-test=task-fork]')
+  const marked = (n) => [n.dataset.test, text(n), !!n.querySelector('svg circle')]
+
+  it('says its workspace under the title on a phone, and in its own column on a wide list, a fork marked', () => {
+    expect(marked(place({ workspace: 'ops' }))).toEqual(['task-workspace', 'ops', false])
+    expect(marked(place({ workspace: 'ops-one', fork: 'ops-one' }))).toEqual(['task-workspace', 'ops-one', true])
+    expect(place({ workspace: 'ops', wide: true }).className).toContain('w-40')
+    expect(marked(place({ workspace: 'ops-one', fork: 'ops-one', wide: true }))).toEqual(['task-workspace', 'ops-one', true])
+  })
+
+  it('names the fork on its parent\'s list, and draws who the task is on', () => {
+    expect(marked(place({ fork: 'one' }))).toEqual(['task-fork', 'one', true])
+    expect(marked(place({ fork: 'one', wide: true }))).toEqual(['task-fork', 'one', true])
+    expect(place({ wide: true })).toBe(null)
+    const on = (assignee) => mount(TaskRow, { task: made(5, { assignee }), wide: true }).querySelector('[data-test=task-assignee]')
+    expect([on('agent').title, !!on('agent').querySelector('rect')]).toEqual(['Agent', true])
+    expect([on('human').title, !!on('human').querySelector('rect')]).toEqual(['Human', false])
   })
 })
 
@@ -105,6 +118,20 @@ describe('a picker', () => {
     }
     expect([label.title, detail.title]).toEqual(['ops', 'Ship it'])
     expect(document.querySelectorAll('[data-test=picker-option-detail]')).toHaveLength(1)
+  })
+
+  it('opens below its button, and above it among a composer\'s tools, as the menus beside it do', async () => {
+    const edges = async (props) => {
+      const el = mount(ItemPicker, { items, modelValue: 'a', dataTest: 'pick', ...props }, { default: () => h('svg') })
+      const button = el.querySelector('[data-test=pick]')
+      button.getBoundingClientRect = () => ({ left: 20, right: 48, top: 400, bottom: 428, width: 28, height: 28 })
+      button.click()
+      await new Promise((r) => setTimeout(r, 10))
+      const { top, bottom } = document.querySelector('[data-test=pick-menu]').style
+      return [top === 'auto', bottom === 'auto']
+    }
+    expect(await edges({})).toEqual([false, true])
+    expect(await edges({ tool: true })).toEqual([true, false])
   })
 
   it('is a field, or only an icon among a composer\'s tools', async () => {
