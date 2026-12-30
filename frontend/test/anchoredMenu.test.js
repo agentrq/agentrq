@@ -19,14 +19,16 @@ const realSize = { width: window.innerWidth, height: window.innerHeight };
  * puts it, and the menu as wide as its own width or its min-width, wherever
  * its style puts it, shifted by `offset` for a transformed ancestor.
  */
-function layout({ triggerBox, menuWidth = 208, menuHeight = 120, offset = { x: 0, y: 0 } }) {
+function layout({ triggerBox, inputBox, menuWidth = 208, menuHeight = 120, offset = { x: 0, y: 0 } }) {
   Element.prototype.getBoundingClientRect = function getBoundingClientRect() {
+    if ('inputBox' in this.dataset) return inputBox;
     if (this.dataset.test === 'trigger') return triggerBox;
     if (this.dataset.test !== 'menu') return realRect.call(this);
-    const width = Math.max(menuWidth, parseFloat(this.style.minWidth) || 0);
+    const width = Math.min(Math.max(menuWidth, parseFloat(this.style.minWidth) || 0), parseFloat(this.style.maxWidth) || Infinity);
     const height = Math.min(menuHeight, parseFloat(this.style.maxHeight) || Infinity);
     const left = (parseFloat(this.style.left) || 0) + offset.x;
-    const top = (parseFloat(this.style.top) || 0) + offset.y;
+    const held = parseFloat(this.style.bottom);
+    const top = (Number.isNaN(held) ? parseFloat(this.style.top) || 0 : window.innerHeight - held - height) + offset.y;
     return { left, top, right: left + width, bottom: top + height, width, height };
   };
 }
@@ -39,7 +41,7 @@ function windowOf(width, height) {
 }
 
 const apps = [];
-function mountMenu(align, { list = false } = {}) {
+function mountMenu(align, { list = false, ...options } = {}) {
   const open = ref(false);
   const trigger = ref(null);
   const menu = ref(null);
@@ -49,8 +51,8 @@ function mountMenu(align, { list = false } = {}) {
   document.body.appendChild(el);
   const app = createApp({
     setup() {
-      api = useAnchoredMenu(align ? { open, trigger, menu, away, align: () => align } : { open, trigger, menu, away });
-      return () => h('div', [
+      api = useAnchoredMenu(align ? { open, trigger, menu, away, align: () => align } : { open, trigger, menu, away, ...options });
+      return () => h('div', { 'data-input-box': '' }, [
         h('button', { ref: trigger, 'data-test': 'trigger' }),
         open.value ? h('div', { ref: menu, 'data-test': 'menu' }, list ? [h('ul', { 'data-test': 'list' })] : []) : null,
       ]);
@@ -66,6 +68,8 @@ afterEach(() => {
   while (apps.length) apps.pop().unmount();
   Element.prototype.getBoundingClientRect = realRect;
   windowOf(realSize.width, realSize.height);
+  delete window.visualViewport;
+  document.documentElement.removeAttribute('style');
   document.body.innerHTML = '';
 });
 
@@ -122,7 +126,7 @@ describe('useAnchoredMenu', () => {
     m.open.value = true;
     await nextTick();
     const el = m.menuEl();
-    expect(at(el).top).toBe(340 - POPOVER_GAP - 300);
+    expect(el.getBoundingClientRect().top).toBe(340 - POPOVER_GAP - 300);
     expect(parseFloat(el.style.maxHeight)).toBe(340 - POPOVER_GAP - POPOVER_MARGIN);
   });
 
@@ -228,6 +232,93 @@ describe('useAnchoredMenu', () => {
     Object.assign(triggerBox, box(300, 112)); // A dialog rising into place.
     document.body.dispatchEvent(new Event('animationend'));
     expect(at(m.menuEl()).top).toBe(140 + POPOVER_GAP);
+  });
+});
+
+/** A phone's visual viewport: iOS shrinks it alone for its keyboard. */
+function phone({ width = 390, height = 844, seen = height, offsetTop = 0, scale = 1 } = {}) {
+  windowOf(width, height);
+  const viewport = Object.assign(new EventTarget(), { height: seen, offsetTop, scale });
+  Object.defineProperty(window, 'visualViewport', { configurable: true, value: viewport });
+  return viewport;
+}
+
+describe('useAnchoredMenu, on a phone', () => {
+  const open = async (options) => {
+    const m = mountMenu(undefined, options);
+    m.open.value = true;
+    await nextTick();
+    return { ...m, rect: () => m.menuEl().getBoundingClientRect() };
+  };
+
+  it('opens above its trigger when asked, held there as its rows load', async () => {
+    phone();
+    const triggerBox = box(189, 370, 28);
+    layout({ triggerBox, menuHeight: 150 });
+    const m = await open({ side: 'above' });
+    expect(m.rect().bottom).toBe(370 - POPOVER_GAP);
+    layout({ triggerBox, menuHeight: 346 });
+    expect(m.rect().bottom).toBe(370 - POPOVER_GAP);
+  });
+
+  it('keeps out from under the keyboard, and has the room back once it closes', async () => {
+    const viewport = phone();
+    layout({ triggerBox: box(20, 300), menuHeight: 400 });
+    const m = await open();
+    expect(m.rect()).toMatchObject({ top: 328 + POPOVER_GAP, bottom: 736 });
+    viewport.height = 508;
+    viewport.dispatchEvent(new Event('resize'));
+    expect(m.rect().bottom).toBe(300 - POPOVER_GAP);
+    viewport.height = 844;
+    viewport.dispatchEvent(new Event('resize'));
+    expect(m.rect().bottom).toBe(736);
+    m.open.value = false;
+    await nextTick();
+    const spy = vi.spyOn(Element.prototype, 'getBoundingClientRect');
+    viewport.dispatchEvent(new Event('resize'));
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('stays in what is seen when its trigger is under the keyboard, or the page is moved up for it', async () => {
+    const viewport = phone({ seen: 508 });
+    layout({ triggerBox: box(20, 700), menuHeight: 346 });
+    const m = await open({ side: 'above' });
+    expect(m.rect().bottom).toBe(508 - POPOVER_GAP);
+    viewport.offsetTop = 200;
+    viewport.dispatchEvent(new Event('scroll'));
+    expect(m.rect().bottom).toBe(700 - POPOVER_GAP);
+    expect(m.rect().top).toBeGreaterThanOrEqual(200 + POPOVER_MARGIN);
+  });
+
+  it('counts the window under a pinch zoom, which shows a part of the page', async () => {
+    phone({ seen: 300, offsetTop: 40, scale: 2 });
+    layout({ triggerBox: box(20, 300), menuHeight: 400 });
+    expect((await open()).rect().top).toBe(328 + POPOVER_GAP);
+  });
+
+  it('leaves the status bar its room', async () => {
+    phone();
+    document.documentElement.style.setProperty('--inset-top', '59px');
+    layout({ triggerBox: box(189, 430, 28), menuHeight: 410 });
+    expect((await open({ side: 'above' })).rect()).toMatchObject({ top: 59 + POPOVER_MARGIN, bottom: 430 - POPOVER_GAP });
+  });
+
+  it('goes below when little of it fits above', async () => {
+    phone();
+    layout({ triggerBox: box(189, 200, 28), menuHeight: 346 });
+    expect((await open({ side: 'above' })).rect().top).toBe(228 + POPOVER_GAP);
+  });
+
+  it('lines up with the box its trigger is in, when asked', async () => {
+    phone();
+    layout({ triggerBox: box(189, 370, 28), inputBox: box(12, 160, 366, 250), menuWidth: 420 });
+    expect((await open({ side: 'above', inBox: true })).rect()).toMatchObject({ left: 12, right: 378 });
+  });
+
+  it('starts at its trigger where that box is wide enough, whatever moved it', async () => {
+    phone({ width: 1280 });
+    layout({ triggerBox: box(500, 420, 28), inputBox: box(150, 200, 1000, 260), menuWidth: 340, offset: { x: 30, y: 10 } });
+    expect((await open({ side: 'above', inBox: true })).rect()).toMatchObject({ left: 500, bottom: 420 - POPOVER_GAP });
   });
 });
 

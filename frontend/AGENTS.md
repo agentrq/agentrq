@@ -47,6 +47,7 @@ This document outlines the core design principles and UI patterns to ensure cons
 - **Every dialog is `ModalShell.vue`**: backdrop, title, ✕, Escape and the footer band. A test fails on a hand-built overlay.
 - **Custom Deletion Flow**: Always use the branded `DeleteModal.vue` component for destructive actions like purging workspaces or deleting tasks.
 - **Two danger buttons**: `DANGER_BUTTON` (solid red) for the confirm of what cannot be undone, `QUIET_DANGER_BUTTON` / `CHAT_DANGER_BUTTON` (red words on a red edge) for the button that asks first. A test fails on a red button written by hand.
+- **A menu with a field in it is placed by `useAnchoredMenu`**, never by `fixed bottom-*`: iOS opens its keyboard over the page without resizing it, and the menu is under it.
 - **Toast Notifications**: Use the global `useToasts` system for all mission-critical feedback (Success/Error/Info).
 
 ## 6. API Data Conventions

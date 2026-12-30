@@ -15,9 +15,10 @@
  * It asks no breakpoint of the window: it is laid out by the width of the
  * nearest `@container` above it, as the form is.
  */
-import { ref, toRef } from 'vue'
+import { ref, toRef, watch } from 'vue'
 import { useTooltipStore } from '../stores/tooltipStore'
 import { useSpeechToText } from '../composables/useSpeechToText'
+import { useAnchoredMenu } from '../composables/useAnchoredMenu'
 import { clearContextTooltip } from '../composables/useClearContext'
 import { MAX_BLOCKERS } from '../composables/useTaskBlockers'
 import { taskDotClass } from '../composables/useTaskStatusStyle'
@@ -50,6 +51,7 @@ const showScheduleMenu = ref(false)
 const showEventMenu = ref(false)
 const showWaitMenu = ref(false)
 const waitButton = ref(null)
+const waitMenu = ref(null)
 
 // One Escape closes the menu, never the page with the form in it.
 function closeWaitMenu(e) {
@@ -65,6 +67,14 @@ const {
   blockers, addBlocker, scheduleType, oneTimeDate, repeatPreset, repeatTime, selectedDays, daysOptions, nextRunPreview,
   savedRepeats, toggleDay, processFiles,
 } = props.opts
+
+// Above its button, as the model picker opens: at the foot of a phone's screen
+// the keyboard its search opens would cover it.
+const { place: placeWaitMenu } = useAnchoredMenu({
+  open: showWaitMenu, trigger: waitButton, menu: waitMenu, side: 'above', inBox: true, away: () => { showWaitMenu.value = false },
+})
+// A button that shows a count is wider, and wraps the row on a narrow phone.
+watch(() => blockers.value.length, placeWaitMenu, { flush: 'post' })
 
 const {
   isRecording: sttRecording,
@@ -246,7 +256,7 @@ function handleFileUpload(event) {
                      <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" :d="WAITING_ICON" /></svg>
                      <span v-if="blockers.length" data-test="task-wait-count">{{ blockers.length }}</span>
                    </button>
-                   <div v-if="showWaitMenu" class="fixed @min-[40rem]:absolute left-4 right-4 @min-[40rem]:left-0 @min-[40rem]:right-auto bottom-4 @min-[40rem]:bottom-full mb-3 w-auto @min-[40rem]:w-[340px] bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-xl shadow-2xl z-50 p-4 animate-in fade-in slide-in-from-bottom-2">
+                   <div v-if="showWaitMenu" ref="waitMenu" data-test="task-wait-menu" class="fixed top-0 left-0 w-[420px] @min-[40rem]:w-[340px] max-w-[calc(100vw-1rem)] overflow-y-auto custom-scrollbar bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-xl shadow-2xl z-50 p-4">
                        <h3 class="text-[10px] font-bold uppercase tracking-wider text-gray-500 dark:text-zinc-400 mb-2 border-b border-gray-100 dark:border-zinc-800 pb-2">Wait for</h3>
                        <p class="text-[10px] text-gray-400 dark:text-zinc-500 mb-2 leading-snug">No agent is given this task until these are completed.</p>
                        <ul v-if="blockers.length" class="mb-2 max-h-32 overflow-y-auto custom-scrollbar">

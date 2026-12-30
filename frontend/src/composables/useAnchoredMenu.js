@@ -4,15 +4,33 @@
 
 import { onBeforeUnmount, watch } from 'vue';
 
-import { popoverPosition } from './useAgentModelPicker';
+import { popoverPosition, POPOVER_MARGIN } from './useAgentModelPicker';
+
+/** A menu asked to open above scrolls there while this much of it fits. */
+const ENOUGH_ABOVE = 300;
+
+/**
+ * The top and bottom of what a menu may cover. iOS opens its keyboard over the
+ * page and shrinks only the visual viewport; under a pinch zoom that is a part
+ * of the page instead, and the window counts.
+ */
+function visibleArea() {
+  const seen = window.visualViewport;
+  const from = seen?.scale === 1 ? seen.offsetTop : 0;
+  const height = seen?.scale === 1 ? seen.height : window.innerHeight;
+  // Never under the phone's own status bar.
+  const inset = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--inset-top')) || 0;
+  return { top: Math.max(from, inset), bottom: from + height };
+}
 
 /**
  * A dropdown fixed beside its trigger, inside the window: one laid out in the
  * page widens it past the window's edge, or is clipped by a scrolling pane.
  * Placed again on scroll, resize and an ancestor's animation; `away` runs once
- * the trigger is scrolled out of sight.
+ * the trigger is scrolled out of sight. `inBox` keeps it between the edges of
+ * the box its trigger is in (`data-input-box`), as the model picker is.
  */
-export function useAnchoredMenu({ open, trigger, menu, away, align = () => 'left' }) {
+export function useAnchoredMenu({ open, trigger, menu, away, align = () => 'left', side = 'below', inBox = false }) {
   function place() {
     const el = menu.value;
     const anchor = trigger.value?.getBoundingClientRect();
@@ -21,19 +39,36 @@ export function useAnchoredMenu({ open, trigger, menu, away, align = () => 'left
     s.position = 'fixed';
     s.minWidth = `${anchor.width}px`;
     // Measured at its natural height: a list scrolled inside it keeps its place.
-    const scrolled = [...el.querySelectorAll('*')].filter((n) => n.scrollTop).map((n) => [n, n.scrollTop]);
+    const scrolled = [el, ...el.querySelectorAll('*')].filter((n) => n.scrollTop).map((n) => [n, n.scrollTop]);
     s.maxHeight = '';
+    const edges = inBox && trigger.value.closest('[data-input-box]')?.getBoundingClientRect();
+    const min = Math.max(POPOVER_MARGIN, edges ? edges.left : 0);
+    const max = Math.min(window.innerWidth - POPOVER_MARGIN, edges ? edges.right : Infinity);
+    if (edges) s.maxWidth = `${max - min}px`;
     const box = el.getBoundingClientRect();
-    const at = popoverPosition(anchor, box, { width: window.innerWidth, height: window.innerHeight }, { side: 'below', align: align() });
-    s.left = `${at.left}px`;
-    s.top = `${at.top}px`;
+    const area = visibleArea();
+    const height = area.bottom - area.top;
+    const within = (y) => Math.min(Math.max(y - area.top, 0), height);
+    const tall = side === 'above' ? Math.min(box.height, ENOUGH_ABOVE) : box.height;
+    const at = popoverPosition(
+      { left: anchor.left, right: anchor.right, top: within(anchor.top), bottom: within(anchor.bottom) },
+      { width: box.width, height: tall }, { width: window.innerWidth, height }, { side, align: align() },
+    );
+    const left = edges ? Math.max(min, Math.min(anchor.left, max - box.width)) : at.left;
+    // Held by the edge at its trigger: rows that load later grow it away from it.
+    const up = at.placement === 'above';
+    const y = area.top + at.top + (up ? Math.min(tall, at.maxHeight) : 0);
+    const put = (x, edge) => {
+      s.left = `${x}px`;
+      s.top = up ? 'auto' : `${edge}px`;
+      s.bottom = up ? `${window.innerHeight - edge}px` : 'auto';
+    };
     s.maxHeight = `${at.maxHeight}px`;
+    put(left, y);
     // Under a transformed ancestor `fixed` is relative to it: moved by the miss.
     const landed = el.getBoundingClientRect();
-    if (landed.left !== at.left || landed.top !== at.top) {
-      s.left = `${2 * at.left - landed.left}px`;
-      s.top = `${2 * at.top - landed.top}px`;
-    }
+    const landedY = up ? landed.bottom : landed.top;
+    if (landed.left !== left || landedY !== y) put(2 * left - landed.left, 2 * y - landedY);
     for (const [n, top] of scrolled) n.scrollTop = top;
   }
 
@@ -54,6 +89,9 @@ export function useAnchoredMenu({ open, trigger, menu, away, align = () => 'left
     window[method]('scroll', onScroll, true);
     // A dialog rising in moves the trigger after the menu was placed.
     window[method]('animationend', place, true);
+    // A phone's keyboard, opening or closing, tells only this one.
+    window.visualViewport?.[method]('resize', place);
+    window.visualViewport?.[method]('scroll', place);
   };
 
   watch(open, (now) => {

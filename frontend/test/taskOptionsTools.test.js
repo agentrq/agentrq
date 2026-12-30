@@ -362,6 +362,31 @@ describe('the tasks it waits for', () => {
     expect(opts.blockerTaskIds()).toEqual(['b1'])
   })
 
+  // At the foot of a phone's screen it lay under the keyboard and the Menu pill.
+  it('are picked in a menu above their button, placed again as one is picked', async () => {
+    const { el } = await mount()
+    const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function () {
+      const [left, top, width, height] = this.dataset.test === 'task-wait-for' ? [189, buttonTop, 28, 28] : [0, 0, 340, 300]
+      return { left, top, width, height, right: left + width, bottom: top + height }
+    })
+    let buttonTop = 400
+    await click($(el, 'task-wait-for'))
+    const menu = $(el, 'task-wait-menu')
+    expect(menu.style.position).toBe('fixed')
+    expect(menu.style.top).toBe('auto')
+    expect(menu.className).not.toMatch(/bottom-/)
+    const before = menu.style.maxHeight
+    buttonTop = 380
+    await click($(el, 'pick'))
+    expect(parseFloat(menu.style.maxHeight)).toBe(parseFloat(before) - 20)
+    // Its button scrolled away takes the menu with it.
+    buttonTop = -400
+    document.body.dispatchEvent(new Event('scroll'))
+    await settle()
+    expect($(el, 'task-wait-menu')).toBeNull()
+    rect.mockRestore()
+  })
+
   it('stop at what the server takes, and are forgotten once sent', async () => {
     const { el, opts } = await mount()
     await click($(el, 'task-wait-for'))
