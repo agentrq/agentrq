@@ -35,7 +35,13 @@ test('a new task waits for the ones picked, and says so until they are completed
     expect(task, 'the task made').toBeTruthy()
   }).toPass({ intervals: [5_000], timeout: 90_000 })
 
-  await expect(page.getByTestId('task-waiting-on'), 'the row of the held task').toHaveText('Waiting on 2')
+  // Last in the list, which shows ten at a time.
+  const row = page.getByTestId('task-waiting-on')
+  const more = page.getByRole('button', { name: 'Load More' })
+  await expect(async () => {
+    if (!(await row.count())) await more.last().click({ timeout: 2_000 })
+    await expect(row, 'the row of the held task').toHaveText('Waiting on 2', { timeout: 2_000 })
+  }).toPass({ timeout: 30_000 })
   await shot(page, 'list')
 
   await page.goto(`/workspaces/${workspace.id}/tasks/${task.id}`)
