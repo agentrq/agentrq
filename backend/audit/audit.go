@@ -91,6 +91,9 @@ const (
 	// twice when the reply to its end was lost.
 	AccountImport        Action = "account.import"
 	AccountImportApprove Action = "account.import.approve"
+	// AccountImportFileAdd is how the files an import had fetched ended,
+	// once for all of them.
+	AccountImportFileAdd Action = "account.import_file.add"
 	// The same of a file of an add-on's kind.
 	AccountDataFileImport        Action = "account.data_file.import"
 	AccountDataFileImportApprove Action = "account.data_file.import.approve"

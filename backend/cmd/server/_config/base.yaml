@@ -218,6 +218,14 @@ account:
   # The most such a file may be, in MB, up to 256; unpacked it may be eight
   # times that up to 128 MB, and four times beyond. The server needs memory for it: docs/SETUP_PRODUCTION.md says how much.
   importMaxMb: ${AGENTRQ_ACCOUNT_IMPORT_MAX_MB:16}
+  # The hosts, comma separated and in full, such as files.example.com, that an
+  # import's attachments and Pano files are fetched from once it is done: the
+  # old server's, and its bucket's. Empty, none is fetched. https only.
+  importFileHosts: ${AGENTRQ_ACCOUNT_IMPORT_FILE_HOSTS:}
+  # How many of them an import has, up to 100000, and how many MB of them an
+  # account gets in 24 hours.
+  importMaxFiles: ${AGENTRQ_ACCOUNT_IMPORT_MAX_FILES:20000}
+  importFilesMaxMb: ${AGENTRQ_ACCOUNT_IMPORT_FILES_MAX_MB:1024}
   # true lets nobody export an account, a team or a project. Teams and projects
   # then stay out of an account's file too. Imports go on.
   exportsOff: ${AGENTRQ_ACCOUNT_EXPORTS_OFF:false}

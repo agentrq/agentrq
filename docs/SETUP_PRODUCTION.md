@@ -844,6 +844,9 @@ more people is saved or accounts are removed.
 | `AGENTRQ_ACCOUNT_MAX_EXPORTS_PER_DAY` | `2` | How many times one account may download all its data in any 24 hours. `0` is no cap. |
 | `AGENTRQ_ACCOUNT_MAX_IMPORTS_PER_DAY` | `2` | How many such files one account may import in any 24 hours. `0` is no cap. |
 | `AGENTRQ_ACCOUNT_IMPORT_MAX_MB` | `16` | The most such a file may be, in MB, up to `256`; unpacked it may be eight times that up to 128 MB, and four times beyond. An import takes about 270 MB of the server's memory at `16`, and up to 400 MB for a file that unpacks to 128 MB; about 400 MB at `32`, and 600 MB at `64`. A load balancer in front must take bodies of that size too. |
+| `AGENTRQ_ACCOUNT_IMPORT_FILE_HOSTS` | | The hosts an import's attachments and Pano files are fetched from once it is done, comma-separated and in full: the old server's, and its bucket's when its links lead there. Empty, none is fetched. Only by `https` at its usual port, never from a private or internal address, and with one redirect at most, to a host of this list. |
+| `AGENTRQ_ACCOUNT_IMPORT_MAX_FILES` | `20000` | How many of those files one import may have, up to `100000`. |
+| `AGENTRQ_ACCOUNT_IMPORT_FILES_MAX_MB` | `1024` | How many MB of them one account may get in any 24 hours. |
 | `AGENTRQ_ACCOUNT_EXPORTS_OFF` | `false` | `true` lets nobody download an account's data. Imports go on. Whoever wants to move, or to have a copy of their data, then has to ask you. |
 | `AGENTRQ_TEAM_EXPORTS_OFF` | `false` | `true` lets nobody export a team, and leaves teams out of an account's file, which says so. Needs the Teams add-on. |
 | `AGENTRQ_PROJECT_EXPORTS_OFF` | `false` | The same for projects. Needs the Projects add-on. |

@@ -400,6 +400,7 @@ type (
 		UserID      string
 	}
 
+	// Attachment is a file of a task or a message; see AttachmentMaxBytes.
 	Attachment struct {
 		ID       string  `json:"id"`
 		Filename string  `json:"filename"`

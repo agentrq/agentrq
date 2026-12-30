@@ -98,7 +98,9 @@ func ParseHosts(s string) (Hosts, error) {
 // Host is the name of the host link is at, "" when it is no link to follow.
 func Host(link string) string {
 	if u, _ := parse(nil, link); u != nil {
-		return strings.ToLower(u.Host)
+		if host := strings.ToLower(u.Host); hostName.MatchString(host) {
+			return host
+		}
 	}
 	return ""
 }

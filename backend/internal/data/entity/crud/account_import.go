@@ -5,6 +5,7 @@
 package crud
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -74,6 +75,15 @@ const (
 	// AccountImportMaxLinks is how many links between tasks, and of docs to
 	// tasks, an import reads: more are left out, and refuse no file.
 	AccountImportMaxLinks = 200_000
+	// DefaultAccountImportMaxFiles is how many files of tasks, messages and
+	// Pano docs an import has fetched, and MostAccountImportMaxFiles the most
+	// it may be set to: their links are held in memory.
+	DefaultAccountImportMaxFiles = 20_000
+	MostAccountImportMaxFiles    = 100_000
+	// DefaultAccountImportFilesMaxMB is how much of them an account gets a day.
+	DefaultAccountImportFilesMaxMB = 1024
+	// AccountImportMaxFileHosts is how many hosts an answer names.
+	AccountImportMaxFileHosts = 20
 	// AccountImportMaxSkillFiles is how many files of skills an import
 	// stores: past it, a skill is left out. Each may be a request to a bucket.
 	AccountImportMaxSkillFiles = 10_000
@@ -85,9 +95,22 @@ const (
 	AccountImportMaxSectionBytes = 64 << 20
 )
 
+// AttachmentMaxBytes is the most an attachment that comes in from another server
+// may be, as a request that uploads one may be no larger.
+const AttachmentMaxBytes = 4 << 20
+
 // AccountImportMaxMB is account.importMaxMb: the most an upload may be, gzipped
 // as it comes. An import's memory follows it.
 var AccountImportMaxMB = DefaultAccountImportMaxMB
+
+// account.importFileHosts, .importMaxFiles and .importFilesMaxMb: the hosts the
+// files are fetched from, none being fetched without one, how many an import
+// has at most, and how many MB of them an account gets in 24 hours.
+var (
+	AccountImportFileHosts  []string
+	AccountImportMaxFiles   = DefaultAccountImportMaxFiles
+	AccountImportFilesMaxMB = DefaultAccountImportFilesMaxMB
+)
 
 // AccountImportMaxUpload is AccountImportMaxMB in bytes.
 func AccountImportMaxUpload() int { return AccountImportMaxMB << 20 }
@@ -210,6 +233,29 @@ type AccountImportedList struct {
 	Items []string `json:"items"`
 }
 
+// AccountImportFiles are the files of tasks, messages and Pano docs an import
+// has links to, those that are here already aside. The server keeps it as JSON.
+type AccountImportFiles struct {
+	// Fetch is how many are fetched once the import is done.
+	Fetch int `json:"fetch,omitempty"`
+	// Hosts are where the files are, up to AccountImportMaxFileHosts, and
+	// OtherHosts counts the files at the rest, none of them allowed.
+	Hosts      []AccountImportFileHost `json:"hosts,omitempty"`
+	OtherHosts int                     `json:"otherHosts,omitempty"`
+	// NoLink counts the files the old server gave no link to that can be
+	// followed, and TooMany those past AccountImportMaxFiles.
+	NoLink  int `json:"noLink,omitempty"`
+	TooMany int `json:"tooMany,omitempty"`
+}
+
+// AccountImportFileHost is how many of the files are at a host, and whether the
+// server may fetch them from there.
+type AccountImportFileHost struct {
+	Name    string `json:"name"`
+	Files   int    `json:"files"`
+	Allowed bool   `json:"allowed,omitempty"`
+}
+
 // AccountImported counts what an import brings in, or would. The server keeps
 // it as JSON, so a field is never renamed.
 type AccountImported struct {
@@ -224,6 +270,8 @@ type AccountImported struct {
 	Triggers   int `json:"triggers,omitempty"`
 	Workflows  int `json:"workflows,omitempty"`
 	Skills     int `json:"skills,omitempty"`
+	// Files are the files that are to follow.
+	Files AccountImportFiles `json:"files,omitzero"`
 	// Shown are what an add-on's file has the person see by name.
 	Shown []AccountImportedList `json:"shown,omitempty"`
 	// ActiveTriggers name every trigger, those that come in paused too, each with its
@@ -400,6 +448,69 @@ type (
 		Triggers  map[int64]bool
 		// Skills are the ids of the account's, by name.
 		Skills map[string]int64
+		Files  AccountImportFilesHere
+	}
+
+	// AccountImportFilesHere are model.AccountImportFilesHere: the names of the
+	// files of what is here already, and which files are known, and whether to
+	// be in or on their way.
+	AccountImportFilesHere struct {
+		Tasks    map[int64][]string
+		Messages map[AccountImportMessageKey]AccountImportMessageHere
+		Docs     map[int64][]string
+		Known    map[AccountImportFileKey]bool
+	}
+
+	// AccountImportMessageKey is model.AccountImportMessageKey.
+	AccountImportMessageKey struct {
+		TaskID int64
+		Text   [sha256.Size]byte
+		At     int64
+		Nth    int
+	}
+
+	// AccountImportMessageHere is such a message as the account has it.
+	AccountImportMessageHere struct {
+		ID    int64
+		Files []string
+	}
+
+	// AccountImportFileKey is what a file is told from others by: the task, and
+	// message of it, or the doc it is of, and its id on the server it is from.
+	AccountImportFileKey struct {
+		TaskID, MessageID, DocID int64
+		SourceID                 string
+	}
+
+	// AccountImportFilesNow is how far the files of an import are: Waiting to be
+	// fetched, In, or given up, by why.
+	AccountImportFilesNow struct {
+		Waiting int
+		In      int
+		Failed  []AccountImportFilesFailed
+	}
+
+	// AccountImportFilesFailed is how many files were given up for Reason.
+	AccountImportFilesFailed struct {
+		Reason string
+		Files  int
+	}
+
+	// AccountImportFile is a file to be fetched into UserID's account.
+	AccountImportFile struct {
+		AccountImportFileKey
+		ID     int64
+		UserID int64
+		JobID  int64
+		// Link is as good as a key to the file: it stands in no log, no audit
+		// line and no answer.
+		Link     string
+		Host     string
+		Name     string
+		MimeType string
+		Size     int64
+		// Attempts names the claim it is fetched under.
+		Attempts int
 	}
 
 	// AccountImportWorkspace is one of the account's workspaces.
@@ -493,6 +604,8 @@ type (
 		// links of a doc or a task coming in.
 		TaskBlockers []AccountExportTaskBlocker
 		PanoDocTasks []AccountImportPanoDocTask
+		// Files are fetched once the import is done.
+		Files []AccountImportFile
 		// TaskStarts are what tasks of the account's start from now on, and
 		// WorkspaceSettings what is set of its workspaces: neither is new.
 		TaskStarts        []AccountImportTaskStart

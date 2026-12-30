@@ -4963,7 +4963,7 @@ components:
 
     AccountExportFile:
       type: object
-      description: An attachment, or a file of a Pano doc, whose content is not in the export. An import does not take them yet.
+      description: An attachment, or a file of a Pano doc, whose content is not in the export. A server whose admin allows the link's host fetches it once the file is imported.
       properties:
         id: { type: string }
         name: { type: string }

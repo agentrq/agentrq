@@ -61,6 +61,7 @@ func TestHost(t *testing.T) {
 	for link, want := range map[string]string{
 		"https://Files.example.com/a?b=c":   filesHost,
 		"https://files.example.com:443/a":   filesHost,
+		"https://10.0.0.5/a":                "",
 		"http://files.example.com/a":        "",
 		"https://files.example.com:8443/a":  "",
 		"https://me:pw@files.example.com/a": "",

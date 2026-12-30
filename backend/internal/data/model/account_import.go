@@ -5,6 +5,7 @@
 package model
 
 import (
+	"crypto/sha256"
 	"iter"
 	"time"
 )
@@ -47,6 +48,48 @@ type (
 		Triggers  []int64
 		// Skills are the account's, their id and name only.
 		Skills []Skill
+		// Files are what of the file's files is here already.
+		Files AccountImportFilesHere
+	}
+
+	// AccountImportFilesHere are the names of the files that the account's own
+	// tasks, messages and docs have, of those an import has files for, and the
+	// status of the files earlier imports had for them.
+	AccountImportFilesHere struct {
+		Tasks    map[int64][]string
+		Messages map[AccountImportMessageKey]AccountImportMessageHere
+		Docs     map[int64][]string
+		Known    map[AccountImportFileKey]int16
+	}
+
+	// AccountImportMessageKey names a message of a file, which has no id there:
+	// its task, its text's SHA-256, its time in Unix milliseconds, and its place
+	// among those alike.
+	AccountImportMessageKey struct {
+		TaskID int64
+		Text   [sha256.Size]byte
+		At     int64
+		Nth    int
+	}
+
+	// AccountImportMessageHere is such a message as the account has it.
+	AccountImportMessageHere struct {
+		ID    int64
+		Files []string
+	}
+
+	// AccountImportFileCount is how many files of an import are in Status, for
+	// Reason.
+	AccountImportFileCount struct {
+		Status int16
+		Reason string
+		Files  int
+	}
+
+	// AccountImportFileKey is what one AccountImportFile is told from others by.
+	AccountImportFileKey struct {
+		TaskID, MessageID, DocID int64
+		SourceID                 string
 	}
 
 	// AccountImportHeld is a row holding an id of the file: whether it is
@@ -99,6 +142,8 @@ type (
 		// WorkspaceSettings change workspaces nobody changed since.
 		TaskStarts        []Task
 		WorkspaceSettings []AccountImportSettings
+		// Files are fetched once the import is done.
+		Files iter.Seq[AccountImportFile]
 		// Settings replace the person's groups of the same name.
 		Settings []AccountSetting
 		// TargetTriggers are the triggers into the add-ons' targets, asked once

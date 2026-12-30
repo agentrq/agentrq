@@ -233,6 +233,16 @@ type Repository interface {
 	FinishAccountImportJob(ctx context.Context, id int64, attempts int, fileKey string, status int16, result string, now time.Time) (bool, error)
 	RequeueAccountImportJob(ctx context.Context, id int64, attempts, spent int, now, due time.Time) (bool, error)
 	HeartbeatAccountImportJob(ctx context.Context, id int64, attempts int, now time.Time) error
+	ClaimAccountImportFile(ctx context.Context, now, until time.Time) (f model.AccountImportFile, ok bool, err error)
+	PostponeAccountImportFile(ctx context.Context, id int64, attempts, spent int, due time.Time) (bool, error)
+	FailAccountImportFile(ctx context.Context, id int64, attempts int, reason string, now time.Time) (bool, error)
+	ExpectFile(ctx context.Context, store, key string, until time.Time) error
+	TaskWorkspace(ctx context.Context, taskID, userID int64) (model.Workspace, error)
+	AddImportedFile(ctx context.Context, in ImportedFile, now time.Time) error
+	AccountImportFilesSize(ctx context.Context, userID int64, since time.Time) (int64, error)
+	CountAccountImportFiles(ctx context.Context, jobID int64) ([]model.AccountImportFileCount, error)
+	EndAccountImportFiles(ctx context.Context, jobID int64, now time.Time) (j model.AccountImportJob, last bool, err error)
+	ForgetFailedImportFiles(ctx context.Context, before time.Time) error
 	// GitHub App installations an account imports private skills through.
 	ListGitHubInstallations(ctx context.Context, userID int64) ([]model.GitHubInstallation, error)
 	ReplaceGitHubInstallations(ctx context.Context, userID int64, rows []model.GitHubInstallation) error

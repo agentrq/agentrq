@@ -131,6 +131,7 @@ func FromAccountImportFileToEntity(file io.Reader) *entity.AccountExport {
 	in.read(file)
 	out := &entity.AccountExport{Settings: entity.AccountSettings{}, Sections: map[string]entity.AccountExportSection{}}
 	err := in.object(func(key string) error { return in.field(key, out) })
+	out.MoreFiles = in.moreFiles
 	if errors.Is(err, errEnoughRecords) || errors.Is(err, errOtherKind) {
 		return out
 	}
@@ -175,6 +176,9 @@ type importFile struct {
 	dec     *json.Decoder
 	// records, messages and links count what was read.
 	records, messages, links int
+	// files are the files listed, and moreFiles those past what an import
+	// takes.
+	files, moreFiles int
 }
 
 // read goes on with r.
@@ -319,11 +323,14 @@ func (f *importFile) field(key string, out *entity.AccountExport) error {
 		})
 	case "panoDocs":
 		return f.array(func() error {
-			var d view.AccountExportPanoDoc
+			var d struct {
+				view.AccountExportPanoDoc
+				Files fileList `json:"files"`
+			}
 			if err := f.value(&d); err != nil {
 				return err
 			}
-			out.PanoDocs = append(out.PanoDocs, entity.AccountExportPanoDoc{ID: importID(d.ID), Title: d.Title, Markdown: d.Markdown, CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt, Color: d.Color, TTLDays: d.TTLDays})
+			out.PanoDocs = append(out.PanoDocs, entity.AccountExportPanoDoc{ID: importID(d.ID), Title: d.Title, Markdown: d.Markdown, CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt, Color: d.Color, TTLDays: d.TTLDays, Files: f.keep(d.Files)})
 			return nil
 		})
 	case "tasks":
@@ -361,15 +368,24 @@ func (f *importFile) task() (entity.AccountExportTask, error) {
 		if v, ok := fields[key]; ok {
 			return f.value(v)
 		}
+		if key == "attachments" {
+			var files fileList
+			err := f.value(&files)
+			t.Files = f.keep(files)
+			return err
+		}
 		if key != "messages" {
 			return f.skip()
 		}
 		return f.items(&f.messages, entity.AccountImportMaxMessages, func() error {
-			var m view.AccountExportMessage
+			var m struct {
+				view.AccountExportMessage
+				Attachments fileList `json:"attachments"`
+			}
 			if err := f.value(&m); err != nil {
 				return err
 			}
-			t.Messages = append(t.Messages, entity.AccountExportMessage{Sender: m.Sender, Text: m.Text, CreatedAt: m.CreatedAt})
+			t.Messages = append(t.Messages, entity.AccountExportMessage{Sender: m.Sender, Text: m.Text, CreatedAt: m.CreatedAt, Files: f.keep(m.Attachments)})
 			return nil
 		})
 	})

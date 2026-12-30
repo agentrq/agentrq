@@ -6,6 +6,7 @@ package app
 
 import (
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -31,6 +32,8 @@ func resetLimits(t *testing.T) {
 		accountimport.MaxPerDay = accountimport.DefaultMaxPerDay
 		entity.AccountImportMaxMB = entity.DefaultAccountImportMaxMB
 		entity.ExportsOff = entity.ExportSwitches{}
+		entity.AccountImportFileHosts = nil
+		entity.AccountImportMaxFiles, entity.AccountImportFilesMaxMB = entity.DefaultAccountImportMaxFiles, entity.DefaultAccountImportFilesMaxMB
 	})
 }
 
@@ -110,6 +113,32 @@ func TestAccountMaxImportsPerDayIsReadFromItsEnvVar(t *testing.T) {
 }
 
 // 0 is no cap, not "use the default".
+func TestTheFilesOfAnImportAreReadFromTheirEnvVars(t *testing.T) {
+	resetLimits(t)
+	t.Setenv("ENV", "development")
+	load := func() {
+		t.Helper()
+		cfg, err := loadLimits(t)
+		if err == nil {
+			err = applyLimits(cfg)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	load()
+	if len(entity.AccountImportFileHosts) != 0 || entity.AccountImportMaxFiles != 20_000 || entity.AccountImportFilesMaxMB != 1024 {
+		t.Errorf("by default %q, %d files, %d MB", entity.AccountImportFileHosts, entity.AccountImportMaxFiles, entity.AccountImportFilesMaxMB)
+	}
+	t.Setenv("AGENTRQ_ACCOUNT_IMPORT_FILE_HOSTS", "Files.example.com, bucket.example.net")
+	t.Setenv("AGENTRQ_ACCOUNT_IMPORT_MAX_FILES", "10")
+	t.Setenv("AGENTRQ_ACCOUNT_IMPORT_FILES_MAX_MB", "20")
+	load()
+	if !slices.Equal(entity.AccountImportFileHosts, []string{"files.example.com", "bucket.example.net"}) || entity.AccountImportMaxFiles != 10 || entity.AccountImportFilesMaxMB != 20 {
+		t.Errorf("set to %q, %d files, %d MB", entity.AccountImportFileHosts, entity.AccountImportMaxFiles, entity.AccountImportFilesMaxMB)
+	}
+}
+
 func TestAccountMaxExportsPerDayIsReadFromItsEnvVar(t *testing.T) {
 	for _, n := range []string{"5", "0"} {
 		resetLimits(t)
