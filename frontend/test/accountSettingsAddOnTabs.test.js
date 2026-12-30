@@ -147,4 +147,15 @@ describe('an add-on\'s account settings tab', () => {
     await open()
     expect(one('confirm-text')).not.toBeNull()
   })
+
+  it('has the add-on draw it also where the server was away as the page opened', async () => {
+    setRegisteredAddOns([{ name: 'notes', deletionDialog: { template: '<div data-test="first" />' } }])
+    fetchUser.mockReset()
+    fetchUser.mockRejectedValueOnce(Object.assign(new Error('away'), { status: 503 })).mockResolvedValue({ id: 'u1', addons: ['notes'] })
+    const page = await mount('danger')
+    const button = page.el.querySelector('[data-test=delete-account]')
+    expect(button.disabled).toBe(true)
+    await vi.waitFor(() => expect(button.disabled).toBe(false), { timeout: 3000 })
+    expect(document.querySelector('[data-test=first]')).not.toBeNull()
+  })
 })
