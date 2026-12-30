@@ -301,14 +301,14 @@ describe('what the permission card shows', () => {
     card = running(lines(200))
     const el = await mount()
     expect(shown(el)).toContain('… 186 more lines …')
-    // No Allow for what has not been shown.
+    // No Always Allow for what has not been shown; Allow Once works at once.
     const allows = () => [button(el, 'Allow Once'), button(el, 'Always Allow')]
-    expect(allows().map((b) => b.disabled)).toEqual([true, true])
+    expect(allows().map((b) => b.disabled)).toEqual([false, true])
     expect(button(el, 'Deny').disabled).toBe(false)
-    expect(el.querySelector('[data-test="allow-waits"]').textContent).toBe('Show all of it to allow.')
-    // A screen reader hears why the buttons are off.
+    expect(el.querySelector('[data-test="allow-waits"]').textContent).toBe('Show all of it to always allow.')
+    // A screen reader hears why the button is off.
     const why = el.querySelector('[data-test="allow-waits"]').id
-    expect(allows().map((b) => b.getAttribute('aria-describedby'))).toEqual([why, why])
+    expect(allows().map((b) => b.getAttribute('aria-describedby'))).toEqual([null, why])
     expect(shown(el).startsWith('echo 1\n')).toBe(true)
     expect(shown(el).endsWith('\necho 200')).toBe(true)
     const fold = el.querySelector('[data-test="approval-fold"]')
@@ -323,6 +323,15 @@ describe('what the permission card shows', () => {
     expect(allows().map((b) => b.disabled)).toEqual([false, false])
     expect(el.querySelector('[data-test="allow-waits"]')).toBe(null)
     expect(allows().map((b) => b.getAttribute('aria-describedby'))).toEqual([null, null])
+    sendPermissionVerdict.mockResolvedValue({})
+    button(el, 'Allow Once').click()
+    await settle()
+    expect(sendPermissionVerdict).toHaveBeenCalledWith('ws1', 't1', 'r1', 'allow', 'm2')
+  })
+
+  it('allows a folded one once without opening it', async () => {
+    card = running(lines(200))
+    const el = await mount()
     sendPermissionVerdict.mockResolvedValue({})
     button(el, 'Allow Once').click()
     await settle()
