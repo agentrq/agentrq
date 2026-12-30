@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/golang/mock/gomock"
 
@@ -126,5 +127,15 @@ func TestAFileThatIsNotStoredLeavesNone(t *testing.T) {
 	}
 	if err := SaveAttachments(files, e.idgen, 1, 2, []entity.Attachment{{Data: "not base64!"}}); !errors.Is(err, entity.ErrAttachmentNotBase64) {
 		t.Errorf("answered %v", err)
+	}
+}
+
+func TestLargerAttachmentsHaveLongerInABucket(t *testing.T) {
+	old := entity.AttachmentMaxMB
+	t.Cleanup(func() { entity.AttachmentMaxMB = old })
+	for mb, want := range map[int]time.Duration{1: 30 * time.Second, 4: 30 * time.Second, 16: 2 * time.Minute} {
+		if entity.AttachmentMaxMB = mb; AttachmentStoredWithin() != want {
+			t.Errorf("%d MB may take %v, want %v", mb, AttachmentStoredWithin(), want)
+		}
 	}
 }

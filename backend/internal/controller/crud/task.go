@@ -1515,6 +1515,12 @@ func decodedSize(data string) int64 {
 	return int64(base64.RawStdEncoding.DecodedLen(len(data) - strings.Count(data, "\n") - strings.Count(data, "\r")))
 }
 
+// AttachmentStoredWithin is how long the largest attachment may take to or from
+// a bucket: longer on a server that takes larger ones, so none needs a faster line.
+func AttachmentStoredWithin() time.Duration {
+	return time.Duration(max(entity.AttachmentMaxMB, entity.DefaultAttachmentMaxMB)) * 30 * time.Second / entity.DefaultAttachmentMaxMB
+}
+
 // SaveAttachments stores each attachment of a task that carries data, and
 // records its size, and its public link when the store makes one. What the
 // caller sent of either is dropped: only the store makes links, so nobody can

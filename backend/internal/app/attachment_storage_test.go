@@ -10,9 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
-	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
 )
 
@@ -87,14 +85,4 @@ func TestNewAttachmentStorage(t *testing.T) {
 			t.Errorf("S3 attachments get no links: %T", got)
 		}
 	})
-}
-
-func TestLargerAttachmentsHaveLongerInABucket(t *testing.T) {
-	old := entity.AttachmentMaxMB
-	t.Cleanup(func() { entity.AttachmentMaxMB = old })
-	for mb, want := range map[int]time.Duration{1: 30 * time.Second, 4: 30 * time.Second, 16: 2 * time.Minute} {
-		if entity.AttachmentMaxMB = mb; attachmentWithin() != want {
-			t.Errorf("%d MB may take %v, want %v", mb, attachmentWithin(), want)
-		}
-	}
 }
