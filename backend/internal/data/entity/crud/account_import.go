@@ -21,6 +21,10 @@ const AccountImportMaxTriggers = 1000
 // AccountImportMaxSchedules is the same of the scheduled tasks that run again.
 const AccountImportMaxSchedules = 1000
 
+// AccountImportMaxShownText is how much text, in bytes, those triggers and
+// scheduled tasks have together: whoever approves can open each.
+const AccountImportMaxShownText = 8 << 20
+
 const (
 	// AccountImportMaxUpload is the most an upload may be, gzipped as it
 	// comes, and AccountImportMaxUnpacked the most it may unpack to, which is
@@ -103,6 +107,11 @@ type AccountImported struct {
 	AddOns []AccountImportedCount `json:"addOns,omitempty"`
 	// Schedules are the titles of all the scheduled tasks that run again here.
 	Schedules []string `json:"schedules,omitempty"`
+	// ActiveTriggerTexts and ScheduleTexts are the text an agent gets of each
+	// of ActiveTriggers and Schedules, in their order. Only a check answers
+	// them, and nothing keeps them.
+	ActiveTriggerTexts []string `json:"-"`
+	ScheduleTexts      []string `json:"-"`
 	// Unchanged counts the records left as they are: older than the file
 	// the account imported last, or already the account's.
 	Unchanged int `json:"unchanged"`

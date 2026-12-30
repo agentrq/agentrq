@@ -182,6 +182,14 @@ func (a *accountImport) workPlace(id int64) (workspace int64, why string) {
 // tooManyTriggers is why a trigger past those a person is shown stays out.
 var tooManyTriggers = fmt.Sprintf("an import brings in up to %d triggers", entity.AccountImportMaxTriggers)
 
+// tooMuchText is why what runs here stays out when its text cannot be shown.
+var tooMuchText = fmt.Sprintf("the texts of an import's triggers and scheduled tasks are up to %d MB together", entity.AccountImportMaxShownText>>20)
+
+// canShow is whether the person can be shown text too.
+func (a *accountImport) canShow(text string) bool {
+	return a.shown+len(text) <= entity.AccountImportMaxShownText
+}
+
 // placeName is the name here of a workspace of the file, which the file may
 // give another.
 func (a *accountImport) placeName(id int64) string {
@@ -221,6 +229,12 @@ func (a *accountImport) planTriggers(triggers []entity.AccountExportTrigger) {
 				a.skip("%s is left out: %s", what, tooManyTriggers)
 				continue
 			}
+			if !a.canShow(w.Body) {
+				a.skip("%s is left out: %s", what, tooMuchText)
+				continue
+			}
+			a.shown += len(w.Body)
+			a.triggerTexts = append(a.triggerTexts, w.Body)
 			a.n.ActiveTriggers = append(a.n.ActiveTriggers, runs(w.Title, a.ev.names[t.EventID], "", a.placeName(t.WorkspaceID)))
 		}
 		id := a.c.idgen.NextID()
@@ -285,8 +299,12 @@ func (a *accountImport) giveTargeted(cutoffs map[string]time.Time) {
 		case !t.Paused && running == entity.AccountImportMaxTriggers:
 			a.skip("%s is left out: %s", what, tooManyTriggers)
 			continue
+		case !t.Paused && !a.canShow(t.Body):
+			a.skip("%s is left out: %s", what, tooMuchText)
+			continue
 		case !t.Paused:
 			running++
+			a.shown += len(t.Body)
 		}
 		given = append(given, t)
 	}
@@ -319,6 +337,7 @@ func (a *accountImport) settleTargeted() {
 			a.skip("%s comes in paused, as whoever it worked for had left", what)
 			continue
 		}
+		a.triggerTexts = append(a.triggerTexts, t.Body)
 		a.n.ActiveTriggers = append(a.n.ActiveTriggers, runs(t.Title, t.event, t.TargetKind, target.Name))
 	}
 }

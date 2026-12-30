@@ -34,8 +34,10 @@ transaction in `repository/base`.
   their own (`core.events`): an account that imported an older file still gets
   them from a later one. A name taken here stays as it is, and what names it in
   the file uses the account's. No trigger or step comes in with allow-all, and
-  the person reads every trigger's name before approving: one past those shown
-  is left out, never switched on unseen.
+  the person can read every trigger and schedule, title and text, before
+  approving: one past what is shown is left out, never switched on unseen. The
+  text is shown as text, with invisible characters written out: an agent reads
+  those too.
 - **A skill's files are stored before the transaction**, which a slow bucket
   would hold for minutes, and dropped after it unless the skill came in. After
   an `ErrCommit` they stay: the skill may be there. A check reads the skills

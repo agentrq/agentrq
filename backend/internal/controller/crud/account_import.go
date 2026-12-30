@@ -65,7 +65,9 @@ func (c *controller) CheckAccountImport(ctx context.Context, req entity.AccountI
 	if err != nil {
 		return entity.AccountImported{}, importRefusal(err)
 	}
-	return a.imported(), nil
+	n := a.imported()
+	n.ActiveTriggerTexts, n.ScheduleTexts = a.triggerTexts, a.scheduleTexts
+	return n, nil
 }
 
 // ImportAccountData brings a file into the account in one transaction, checked
@@ -199,6 +201,11 @@ type accountImport struct {
 	// skips counts the records left out and said so, past those Skipped
 	// names.
 	skips int
+	// triggerTexts and scheduleTexts are the texts of what n names as
+	// ActiveTriggers and Schedules, and shown their bytes, those of the
+	// triggers given to a section among them.
+	triggerTexts, scheduleTexts []string
+	shown                       int
 	// sections are what each add-on's section checked or wrote as, and
 	// sectionCutoffs their export times, the account's others with them.
 	sections       map[string]addon.AccountDataResult
@@ -979,7 +986,8 @@ func (p *taskPlan) decide(t entity.AccountExportTask) taskFate {
 	a.rows.Tasks = append(a.rows.Tasks, m)
 	switch {
 	case m.Status == "cron":
-		a.n.Schedules = append(a.n.Schedules, m.Title)
+		a.n.Schedules, a.scheduleTexts = append(a.n.Schedules, m.Title), append(a.scheduleTexts, m.Body)
+		a.shown += len(m.Body)
 	case unscheduled != "":
 		a.skip("the schedule of %s is left out, as %s: %.64s", what, unscheduled, t.CronSchedule)
 	}
@@ -1058,6 +1066,9 @@ func (a *accountImport) planTask(t entity.AccountExportTask) (m entity.AccountIm
 	}
 	if status == "cron" && unscheduled == "" && len(a.n.Schedules) == entity.AccountImportMaxSchedules {
 		unscheduled = fmt.Sprintf("an import brings in up to %d schedules", entity.AccountImportMaxSchedules)
+	}
+	if status == "cron" && unscheduled == "" && !a.canShow(t.Body) {
+		unscheduled = tooMuchText
 	}
 	var due int64
 	if status == "cron" && unscheduled == "" {

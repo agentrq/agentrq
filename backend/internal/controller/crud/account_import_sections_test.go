@@ -393,6 +393,9 @@ func TestImportAccountData_TriggersIntoAnAddOnsTarget(t *testing.T) {
 		}
 	}
 	given := addon.AccountDataTrigger{ID: trgComes, EventID: 700, TargetKind: "project", TargetID: 5, Title: "File it", Body: "do it"}
+	if !reflect.DeepEqual(n.ActiveTriggerTexts, []string{"do it"}) {
+		t.Errorf("the texts are %q", n.ActiveTriggerTexts)
+	}
 	if in := rec.checked[0]; len(in.Triggers) != 3 || in.Triggers[0] != given || in.Events[evDeployed] != 700 || len(in.Events) != len(f.Events) {
 		t.Errorf("the section is given %+v and the events %v", in.Triggers, in.Events)
 	}
@@ -556,5 +559,74 @@ func TestImportAccountData_ALaterFileOfATriggerIntoATarget(t *testing.T) {
 				t.Error(err)
 			}
 		})
+	}
+}
+
+// Whoever approves an import can open the text of all it has run here; what
+// there is no room to show stays out, whichever kind it is.
+func TestCheckAccountImport_ShowsTheTextOfWhatRuns(t *testing.T) {
+	to := map[int64]addon.AccountDataTarget{trgComes: {ID: 55, Name: "Site"}}
+	daily := func(i int64, body string) entity.AccountExportTask {
+		task := cutoffTask(mfID(mon09, 600+i), monSite, 0, fmt.Sprint("Daily ", i), mon09)
+		task.Status, task.CronSchedule, task.Body = "cron", "0 9 * * *", body
+		return task
+	}
+	file := func(own, first, second, target int) *entity.AccountExport {
+		f := projectsFile()
+		mine := eventsFile().Triggers[0]
+		mine.Body, f.Triggers[0].Body = strings.Repeat("a", own), strings.Repeat("d", target)
+		f.Triggers = append(f.Triggers[:1:1], mine)
+		f.Tasks = append(f.Tasks, daily(1, strings.Repeat("b", first)), daily(2, strings.Repeat("c", second)))
+		return f
+	}
+	const all = entity.AccountImportMaxShownText
+	for name, c := range map[string]struct {
+		file                *entity.AccountExport
+		triggers, schedules string
+		skipped             string
+	}{
+		"all fit":                    {file(1, 1, 1, all-3), "ad", "bc", ""},
+		"a trigger does not":         {file(all+1, 1, 1, 1), "d", "bc", `Test it " is left out: the texts of an import's triggers`},
+		"a schedule does not":        {file(1, 1, all, 1), "ad", "b", `the schedule of task "Daily 2" is left out, as the texts of an import's triggers and scheduled tasks are up to 8 MB together`},
+		"a trigger to a target does": {file(1, 1, 1, all-2), "a", "bc", `trigger "File it" is left out: the texts`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, _ := newProjectsEnv(t, to, to)
+			if c.triggers == "a" {
+				e, _ = newProjectsEnv(t, nil, nil)
+			}
+			n, err := e.check(context.Background(), impUser, c.file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			letters := func(texts []string) (out string) {
+				for _, s := range texts {
+					out += s[:1]
+				}
+				return out
+			}
+			if letters(n.ActiveTriggerTexts) != c.triggers || letters(n.ScheduleTexts) != c.schedules || len(n.ActiveTriggers) != len(n.ActiveTriggerTexts) || len(n.Schedules) != len(n.ScheduleTexts) {
+				t.Errorf("texts of triggers %q and schedules %q; %q, %q", letters(n.ActiveTriggerTexts), letters(n.ScheduleTexts), n.ActiveTriggers, n.Schedules)
+			}
+			if said := strings.Join(n.Skipped, "\n"); !strings.Contains(said, c.skipped) || c.skipped == "" && strings.Contains(said, "the texts of") {
+				t.Errorf("said %q", said)
+			}
+		})
+	}
+}
+
+// The texts are for the approval alone: the account's record of an import
+// has none.
+func TestImportAccountData_KeepsNoText(t *testing.T) {
+	e := newCutoffEnv(t)
+	f := eventsFile()
+	f.Triggers[0].Body = "do not keep"
+	n, err := e.bring(context.Background(), impUser, 1, f)
+	if err != nil || n.ActiveTriggerTexts != nil || len(n.ActiveTriggers) != 1 {
+		t.Fatalf("imported %+v, %v", n, err)
+	}
+	var last model.AccountImport
+	if err := e.db.Take(&last).Error; err != nil || !strings.Contains(last.Result, "Test it") || strings.Contains(last.Result, "do not keep") {
+		t.Errorf("kept %q, %v", last.Result, err)
 	}
 }

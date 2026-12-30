@@ -4945,6 +4945,16 @@ components:
                   type: array
                   description: The titles of the scheduled tasks that run again here.
                   items: { type: string }
+                activeTriggerTexts:
+                  type: array
+                  description: >
+                    The full text of each of activeTriggers, in their order; empty but for a file that was only
+                    checked. Anybody can write one: show it as plain text.
+                  items: { type: string }
+                scheduleTexts:
+                  type: array
+                  description: The same of each of schedules.
+                  items: { type: string }
                 unchanged: { type: integer, description: 'Records left as they are: older than the file imported last, or already here.' }
                 skipped:
                   type: array

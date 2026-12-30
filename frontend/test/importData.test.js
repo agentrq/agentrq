@@ -121,6 +121,33 @@ describe('Import data', () => {
     expect(calls.length).toBe(asked)
   })
 
+  it('opens the text of what runs here, as text, with nothing unseen in it', async () => {
+    const counts = {
+      ...none, schedules: ['Daily', 'Silent'], scheduleTexts: ['# Look\r\n<img src=x onerror="x()">\u200b\u{E0041} ok \u2764\uFE0F', ''],
+      activeTriggers: ['Test it'], activeTriggerTexts: ['a\u202Eb'],
+    }
+    answers['POST /account/import'] = [[200, { import: { status: 'checked', counts, reasons: [], notes: [] } }]]
+    const { el, q, text, pick } = await mount()
+    await pick(file())
+    expect(text('import-read')).toContain('Open each')
+    expect(q('import-text')).toBeNull()
+    const [daily, silent, trigger] = q('import-plan').querySelectorAll('details')
+    const toggle = async (details, open) => {
+      details.open = open
+      details.dispatchEvent(new Event('toggle'))
+      await settle()
+    }
+    await toggle(daily, true)
+    expect(daily.querySelector('pre').textContent).toBe('# Look\n<img src=x onerror="x()">[U+200B][U+E0041] ok \u2764\uFE0F')
+    expect(el.querySelector('img')).toBeNull()
+    await toggle(silent, true)
+    expect(silent.querySelector('pre').textContent).toBe('It has no text.')
+    await toggle(trigger, true)
+    expect(trigger.querySelector('pre').textContent).toBe('a[U+202E]b')
+    await toggle(trigger, false)
+    expect(trigger.querySelector('pre')).toBeNull()
+  })
+
   it('says when a file brings in nothing', async () => {
     answers['POST /account/import'] = [[200, { import: { status: 'checked', counts: none, reasons: [], notes: [] } }]]
     answers['GET /account/import'] = [[200, { import: { status: 'done', finishedAt: '2026-12-29T11:00:00Z', counts: none, reasons: [], notes: [] } }]]

@@ -221,6 +221,10 @@ test('an account\'s export is imported once it is approved', async ({ page }) =>
   await expect(page.getByTestId('import-schedules')).toContainText('Daily report')
   await expect(page.getByTestId('import-skipped')).toContainText('gone')
   await expect(page.getByTestId('import-triggers')).toContainText(`"Check the site", on event "${deployed}", in "${name}"`)
+  await page.getByTestId('import-triggers').locator('summary').click()
+  await page.getByTestId('import-schedules').locator('summary').click()
+  await expect(page.getByTestId('import-triggers').getByTestId('import-text')).toHaveText('{{EVENT_PAYLOAD}}')
+  await expect(page.getByTestId('import-schedules').getByTestId('import-text')).toHaveText('Write it')
   await expect(page.getByTestId('import-skipped')).toContainText('Allow all commands of trigger "Check the site"')
   await shots(page, 'account-settings-import', page.getByTestId('import-confirm'))
   const workspaces = async () => (await (await page.request.get('/api/v1/workspaces')).json()).workspaces

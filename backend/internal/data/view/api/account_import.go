@@ -52,6 +52,11 @@ type (
 		AddOns []AccountImportAddOnCount `json:"addOns"`
 		// Schedules are the titles of the scheduled tasks that run again here.
 		Schedules []string `json:"schedules"`
+		// ActiveTriggerTexts and ScheduleTexts are the full text of each of
+		// ActiveTriggers and Schedules, in their order; empty but for a file
+		// that was only checked. To be shown as text, never rendered.
+		ActiveTriggerTexts []string `json:"activeTriggerTexts"`
+		ScheduleTexts      []string `json:"scheduleTexts"`
 		// Unchanged counts the records left as they are: older than the file
 		// the account imported last, or the account's already.
 		Unchanged int `json:"unchanged"`
