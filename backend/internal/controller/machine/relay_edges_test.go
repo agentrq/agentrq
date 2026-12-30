@@ -117,17 +117,15 @@ func TestSendInputRefusesAnOversizedWrite(t *testing.T) {
 // The output cap is per window: a session over it is let through again once
 // the window has passed.
 func TestTheRateCapResetsWithTheWindow(t *testing.T) {
-	r, _, _ := relayWithMachine(t)
-	if !r.allow(7, RateLimit) {
+	var r rate
+	if !r.allowCopies(RateLimit, 1) {
 		t.Fatal("output up to the cap was refused")
 	}
-	if r.allow(7, 1) {
+	if r.allowCopies(1, 1) {
 		t.Fatal("output over the cap was allowed")
 	}
-	r.mu.Lock()
-	r.rates[7].windowStart = time.Now().Add(-RateWindow)
-	r.mu.Unlock()
-	if !r.allow(7, 1) {
+	r.windowStart = time.Now().Add(-RateWindow)
+	if !r.allowCopies(1, 1) {
 		t.Error("the cap still held after its window had passed")
 	}
 }
@@ -143,5 +141,33 @@ func TestDetachingAnUnknownSessionDoesNothing(t *testing.T) {
 	v.mu.Unlock()
 	if daemon.count() != 0 || told != 0 {
 		t.Errorf("the daemon got %d frames and the viewer %d, want none", daemon.count(), told)
+	}
+}
+
+func TestSessionEgressCountsEveryCopy(t *testing.T) {
+	r, _, _ := relayWithMachine(t)
+	f := outFrame(t, 7, make([]byte, wire.MaxPayload))
+	sender := &Session{Identity: Identity{MachineID: 11}}
+	r.FromDaemon(sender, f)
+	if len(r.rates) != 0 {
+		t.Fatal("output to nobody retained rate state")
+	}
+	var viewers [maxSessionViewers]fakeViewer
+	for i := range viewers {
+		if err := r.Attach(7, 11, &viewers[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.FromDaemon(sender, f)
+	r.FromDaemon(sender, outFrame(t, 7, []byte("over")))
+	for i := range viewers {
+		if got := len(viewers[i].frames()); got != 1 {
+			t.Fatalf("viewer %d got %d frames", i, got)
+		}
+	}
+	r.rates[7].windowStart = time.Now().Add(-RateWindow)
+	r.FromDaemon(sender, f)
+	if len(viewers[0].frames()) != 2 {
+		t.Fatal("egress did not reset")
 	}
 }

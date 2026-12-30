@@ -16,6 +16,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlaunch"
 	machinectrl "github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 	"github.com/agentrq/agentrq/daemon/wire"
 )
 
@@ -29,6 +30,10 @@ type fakeSignIn struct {
 	listed  []agentlaunch.SignInWaysRequest
 	saved   []agentlaunch.SaveAgentKeyRequest
 	started []agentlaunch.SignInRequest
+}
+
+func (f *fakeSignIn) Restart(context.Context, agentlaunch.RestartRequest) (*entity.CreateSessionResponse, error) {
+	return nil, nil
 }
 
 func (f *fakeSignIn) SignInWays(_ context.Context, rq agentlaunch.SignInWaysRequest) (*entity.AgentSignIn, error) {
@@ -50,7 +55,7 @@ func signInApp(f *fakeSignIn, cache *machinectrl.LookupCache) *fiber.App {
 	h := &handler{launcher: f, acpLookups: cache}
 	app := fiber.New()
 	app.Use(func(ctx fiber.Ctx) error {
-		ctx.Locals("user_id", "user-1")
+		signedin.Set(ctx, "person", "user-1")
 		return ctx.Next()
 	})
 	h.router = app

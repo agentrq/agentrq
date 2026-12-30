@@ -10,15 +10,17 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
+
+	"github.com/agentrq/agentrq/backend/audit"
 
 	_crud "github.com/agentrq/agentrq/backend/internal/controller/crud"
 	machinectrl "github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 	"github.com/agentrq/agentrq/daemon/wire"
 )
 
@@ -28,6 +30,7 @@ const (
 	_routePathMachineCodes   = "/machines/codes"
 	_routePathMachineUpdate  = "/machines/:id/update"
 	_routePathMachineRestart = "/machines/:id/restart"
+	_routePathMachineConfirm = "/machines/:id/confirm"
 )
 
 // registerPublicMachineRoutes exposes the one machine route that cannot be
@@ -51,6 +54,7 @@ func (h *handler) registerMachineRoutes() {
 	h.router.Delete(_routePathMachines+"/:id", h.deleteMachine()).Name("machine:delete")
 	h.router.Post(_routePathMachineUpdate, h.approveMachineUpdate()).Name("machine_daemon:update")
 	h.router.Post(_routePathMachineRestart, h.restartDaemon()).Name("machine_daemon:restart")
+	h.router.Post(_routePathMachineConfirm, h.confirmMachine()).Name("machine:confirm")
 	h.registerMachineCustomAgentRoutes()
 	h.registerMachineAcpGatewayRoutes()
 }
@@ -108,7 +112,7 @@ func (h *handler) restartDaemon() fiber.Handler {
 		defer cancel()
 
 		m, err := h.crud.RestartDaemon(ctx, entity.RestartDaemonRequest{
-			UserID:    c.Locals("user_id").(string),
+			UserID:    signedin.AccountID(c),
 			MachineID: c.Params("id"),
 		})
 		if err != nil {
@@ -125,7 +129,7 @@ func (h *handler) restartDaemon() fiber.Handler {
 			Str("machine_id", monoflake.ID(m.MachineID).String()).
 			Msg("agentrqd restart requested")
 		h.crud.RecordMachineCommand(ctx, entity.RecordMachineCommandRequest{
-			UserID:    c.Locals("user_id").(string),
+			UserID:    signedin.AccountID(c),
 			MachineID: m.MachineID,
 			Action:    entity.ActionMachineRestart,
 		})
@@ -141,7 +145,7 @@ func (h *handler) updateDaemon(c fiber.Ctx, version string) error {
 	defer cancel()
 
 	approved, err := h.crud.ApproveMachineUpdate(ctx, entity.ApproveMachineUpdateRequest{
-		UserID:    c.Locals("user_id").(string),
+		UserID:    signedin.AccountID(c),
 		MachineID: c.Params("id"),
 		Version:   version,
 	})
@@ -167,7 +171,7 @@ func (h *handler) updateDaemon(c fiber.Ctx, version string) error {
 		Str("version", approved.Version).
 		Msg("agentrqd update approved")
 	h.crud.RecordMachineCommand(ctx, entity.RecordMachineCommandRequest{
-		UserID:    c.Locals("user_id").(string),
+		UserID:    signedin.AccountID(c),
 		MachineID: approved.MachineID,
 		Action:    entity.ActionMachineUpdate,
 	})
@@ -221,7 +225,7 @@ func (h *handler) listMachines() fiber.Handler {
 		defer cancel()
 
 		rs, err := h.crud.ListMachines(ctx, entity.ListMachinesRequest{
-			UserID: c.Locals("user_id").(string),
+			UserID: signedin.AccountID(c),
 		})
 		if err != nil {
 			e, status := mapper.FromErrorToHTTPResponse(err)
@@ -239,7 +243,7 @@ func (h *handler) getMachine() fiber.Handler {
 		defer cancel()
 
 		rs, err := h.crud.GetMachine(ctx, entity.GetMachineRequest{
-			UserID:    c.Locals("user_id").(string),
+			UserID:    signedin.AccountID(c),
 			MachineID: c.Params("id"),
 		})
 		if err != nil {
@@ -282,7 +286,7 @@ func (h *handler) updateMachine() fiber.Handler {
 		defer cancel()
 
 		rs, err := h.crud.UpdateMachine(ctx, entity.UpdateMachineRequest{
-			UserID:         c.Locals("user_id").(string),
+			UserID:         signedin.AccountID(c),
 			MachineID:      c.Params("id"),
 			Name:           payload.Name,
 			Enabled:        payload.Enabled,
@@ -302,7 +306,7 @@ func (h *handler) updateMachine() fiber.Handler {
 		if payload.Enabled != nil && !*payload.Enabled {
 			h.dropMachineSocket(rs.Machine.ID)
 		} else if len(payload.MaxSessions) > 0 {
-			h.sendSessionLimit(ctx, c.Locals("user_id").(string), rs.Machine.ID)
+			h.sendSessionLimit(ctx, signedin.AccountID(c), rs.Machine.ID)
 		}
 		return c.JSON(rs)
 	}
@@ -316,7 +320,7 @@ func (h *handler) deleteMachine() fiber.Handler {
 
 		id := c.Params("id")
 		if err := h.crud.DeleteMachine(ctx, entity.DeleteMachineRequest{
-			UserID:    c.Locals("user_id").(string),
+			UserID:    signedin.AccountID(c),
 			MachineID: id,
 		}); err != nil {
 			e, status := mapper.FromErrorToHTTPResponse(err)
@@ -332,6 +336,31 @@ func (h *handler) deleteMachine() fiber.Handler {
 
 		c.Status(http.StatusNoContent)
 		return nil
+	}
+}
+
+// confirmMachine lets a held machine in again.
+func (h *handler) confirmMachine() fiber.Handler {
+	return func(c fiber.Ctx) error {
+		c.Set(_headerContentType, _mimeJSON)
+		var payload struct {
+			ConnectedFrom string `json:"connectedFrom"`
+		}
+		if err := c.Bind().Body(&payload); err != nil {
+			c.Status(http.StatusUnprocessableEntity)
+			return c.Send(_invalidPayload)
+		}
+		ctx, cancel := newContext(c)
+		defer cancel()
+
+		if err := h.crud.ConfirmMachine(ctx, entity.ConfirmMachineRequest{
+			UserID: signedin.AccountID(c), MachineID: c.Params("id"), ConnectedFrom: payload.ConnectedFrom,
+		}); err != nil {
+			e, status := mapper.FromErrorToHTTPResponse(err)
+			c.Status(status)
+			return c.Send(e)
+		}
+		return c.SendStatus(http.StatusNoContent)
 	}
 }
 
@@ -352,12 +381,8 @@ func (h *handler) sendSessionLimit(ctx context.Context, userID, machineID string
 	}
 }
 
-// dropMachineSocket closes a machine's socket if this instance holds it.
-//
-// Only this instance's — another one holding the socket will not be reached
-// here. That is a known limit of revoking across instances and is why a
-// disabled machine is also refused at the next authentication: the socket
-// closing is the fast path, not the guarantee.
+// dropMachineSocket closes the local socket immediately. Other instances
+// receive the revocation through the CRUD topic and recheck on heartbeats.
 func (h *handler) dropMachineSocket(machineID string) {
 	if h.machineRegistry == nil {
 		return
@@ -376,7 +401,7 @@ func (h *handler) createEnrolmentCode() fiber.Handler {
 		defer cancel()
 
 		rs, err := h.crud.CreateEnrolmentCode(ctx, entity.CreateEnrolmentCodeRequest{
-			UserID: c.Locals("user_id").(string),
+			UserID: signedin.AccountID(c),
 		})
 		if err != nil {
 			e, status := mapper.FromErrorToHTTPResponse(err)

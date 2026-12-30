@@ -81,7 +81,7 @@ func callText(t *testing.T, cs *mcp.ClientSession, name string, args map[string]
 func TestExtend_ServesAnAddOnsTool(t *testing.T) {
 	ps, cs, counted := extended(t)
 	text, isErr := callText(t, cs, "notes", map[string]any{"action": "add", "payload": map[string]any{"text": "hi"}})
-	if want := "hi: {UserID:7 WorkspaceID:100 ContentID:50 TaskID:42}, mcp in 100"; isErr || text != want {
+	if want := "hi: {UserID:7 MemberID:0 WorkspaceID:100 ContentID:50 TaskID:42}, mcp in 100"; isErr || text != want {
 		t.Errorf("notes add = %q (error: %v), want %q", text, isErr, want)
 	}
 	if text, isErr := callText(t, cs, "notes", map[string]any{"action": "add", "payload": map[string]any{"text": ""}}); !isErr || !strings.Contains(text, "a note has text") {
@@ -144,7 +144,7 @@ func TestExtend_WorkspaceGet(t *testing.T) {
 	if s := ps.workspaceGetSummary(); s != "Get this workspace's title and mission description. And its notes." {
 		t.Errorf("summary %q", s)
 	}
-	ps.listTasks = func(context.Context, ListTasksFilter) ([]entity.Task, error) { return nil, nil }
+	ps.SetTaskCounter(func(context.Context, ListTasksFilter) (int64, error) { return 0, nil })
 	res, _, _ := ps.handleGetWorkspace(context.Background(), nil, nil)
 	if text := res.Content[0].(*mcp.TextContent).Text; res.IsError || !strings.HasSuffix(text, "\nNotes of 100, mcp") {
 		t.Errorf("get = %q", text)

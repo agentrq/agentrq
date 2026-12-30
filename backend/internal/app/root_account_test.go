@@ -29,8 +29,6 @@ import (
 	"github.com/glebarez/sqlite"
 	"github.com/gorilla/websocket"
 	"github.com/mustafaturan/monoflake"
-	"github.com/rs/zerolog"
-	zlog "github.com/rs/zerolog/log"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
@@ -228,7 +226,7 @@ func upgradeRoot(t *testing.T, configure func(*Config)) {
 	if !strings.Contains(link, "u-"+b62(formerRoot)+"/") || !strings.Contains(adaLink, "u-"+b62(adaUser)+"/") {
 		t.Fatalf("the docs' files are at %q and %q", link, adaLink)
 	}
-	session := must(tokens.CreateToken(b62(formerRoot), "x@example.com", "Root", ""))
+	session := must(tokens.CreateToken(b62(formerRoot), b62(formerRoot), "x@example.com", "Root", ""))
 	api := func(a *App, token, method, path, body string) (int, string) {
 		rec := asRequest(a, method, "/api/v1"+path, body, func(r *http.Request) {
 			cookie("at", token)(r)
@@ -376,8 +374,8 @@ func upgradeRoot(t *testing.T, configure func(*Config)) {
 	})
 	t.Run("the supervisor's tokens", func(t *testing.T) {
 		for kind, token := range map[string]string{
-			"access": must(tokens.CreateSupervisorToken(b62(formerRoot), auth.SupervisorResource, "access")),
-			"launch": must(tokens.CreateSupervisorLaunchToken(b62(formerRoot), b62(rootWS))),
+			"access": must(tokens.CreateSupervisorToken(b62(formerRoot), "", auth.SupervisorResource, "access")),
+			"launch": must(tokens.CreateSupervisorLaunchToken(b62(formerRoot), "", b62(rootWS), 0)),
 		} {
 			sup := &pinAgent{t: t, handler: a.server.(http.Handler), path: "/mcp", token: token}
 			sup.call("initialize", map[string]any{"protocolVersion": "2025-06-18", "capabilities": map[string]any{}, "clientInfo": map[string]any{"name": kind, "version": "1"}})
@@ -388,8 +386,8 @@ func upgradeRoot(t *testing.T, configure func(*Config)) {
 	})
 	t.Run("an MCP client's refresh token", func(t *testing.T) {
 		for path, token := range map[string]string{
-			"/mcp/workspace": must(tokens.CreateMCPToken(b62(formerRoot), b62(rootWS), "refresh")),
-			"/mcp":           must(tokens.CreateSupervisorToken(b62(formerRoot), auth.SupervisorResource, "refresh")),
+			"/mcp/workspace": must(tokens.CreateMCPToken(b62(formerRoot), "", b62(rootWS), "refresh")),
+			"/mcp":           must(tokens.CreateSupervisorToken(b62(formerRoot), "", auth.SupervisorResource, "refresh")),
 		} {
 			rec := asRequest(a, http.MethodPost, path+"/oauth2/token", "grant_type=refresh_token&refresh_token="+token, func(r *http.Request) {
 				r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -412,6 +410,9 @@ func upgradeRoot(t *testing.T, configure func(*Config)) {
 			if err == nil {
 				// Open until the end: a terminal needs its machine there.
 				t.Cleanup(func() { ws.Close() })
+				if strings.HasSuffix(path, "/daemon/connect") {
+					registered(t, ws)
+				}
 			}
 			if res == nil {
 				t.Fatal(err)
@@ -427,12 +428,12 @@ func upgradeRoot(t *testing.T, configure func(*Config)) {
 			}
 		}
 		for user, opens := range map[int64]bool{formerRoot: true, adaUser: false} {
-			ticket := must(tokens.CreateTerminalTicket(b62(user), strconv.FormatInt(rootSess, 10)))
+			ticket := must(tokens.CreateTerminalTicket(b62(user), b62(user), strconv.FormatInt(rootSess, 10)))
 			if got := dial("/api/v1/sessions/"+b62(rootSess)+"/terminal?ticket="+ticket, nil); (got == http.StatusSwitchingProtocols) != opens {
 				t.Errorf("a terminal ticket of %d is answered %d", user, got)
 			}
 		}
-		if got := dial("/api/v1/browser/connect?browser=b1&ticket="+must(tokens.CreateBrowserTicket(b62(formerRoot))), nil); got != http.StatusSwitchingProtocols {
+		if got := dial("/api/v1/browser/connect?browser=b1&ticket="+must(tokens.CreateBrowserTicket(b62(formerRoot), b62(formerRoot))), nil); got != http.StatusSwitchingProtocols {
 			t.Errorf("the browser's ticket is answered %d", got)
 		}
 	})
@@ -441,7 +442,7 @@ func upgradeRoot(t *testing.T, configure func(*Config)) {
 	// the former one, before the move and after it, and connect with it.
 	t.Run("a machine enrolled again is told the same account", func(t *testing.T) {
 		for user, want := range map[int64]string{formerRoot: b62(formerRoot), adaUser: b62(adaUser)} {
-			_, body := api(a, must(tokens.CreateToken(b62(user), "x@example.com", "X", "")), http.MethodPost, "/machines/codes", "{}")
+			_, body := api(a, must(tokens.CreateToken(b62(user), b62(user), "x@example.com", "X", "")), http.MethodPost, "/machines/codes", "{}")
 			var code struct{ Code string }
 			if err := json.Unmarshal([]byte(body), &code); err != nil || code.Code == "" {
 				t.Fatalf("no code: %s", body)
@@ -489,18 +490,18 @@ func upgradeRoot(t *testing.T, configure func(*Config)) {
 		}
 	})
 	t.Run("nobody else becomes root", func(t *testing.T) {
-		if code, body := api(a, must(tokens.CreateToken(b62(formerRoot+1), "x@example.com", "X", "")), http.MethodGet, "/workspaces", ""); strings.Contains(body, b62(rootWS)) {
+		if code, body := api(a, must(tokens.CreateToken(b62(formerRoot+1), b62(formerRoot+1), "x@example.com", "X", "")), http.MethodGet, "/workspaces", ""); strings.Contains(body, b62(rootWS)) {
 			t.Errorf("an id near root's former one reads %d %s", code, body)
 		}
 		forged := auth.NewTokenService(auth.TokenConfig{APISecret: "another", MCPSecret: "another"})
-		if code, body := api(a, must(forged.CreateToken(b62(formerRoot), "x@example.com", "X", "")), http.MethodGet, "/workspaces", ""); code != http.StatusUnauthorized {
+		if code, body := api(a, must(forged.CreateToken(b62(formerRoot), b62(formerRoot), "x@example.com", "X", "")), http.MethodGet, "/workspaces", ""); code != http.StatusUnauthorized {
 			t.Errorf("a forged token reads %d %s", code, body)
 		}
 		reopen(t, ada)
 		if text, refused := ada.tool("task", "get", map[string]any{"taskId": taskID}); !refused {
 			t.Errorf("another account reads root's task: %s", text)
 		}
-		if _, body := api(a, must(tokens.CreateToken(b62(adaUser), "ada@example.com", "Ada", "")), http.MethodGet, "/pano", ""); strings.Count(body, "Kept doc") != 1 {
+		if _, body := api(a, must(tokens.CreateToken(b62(adaUser), b62(adaUser), "ada@example.com", "Ada", "")), http.MethodGet, "/pano", ""); strings.Count(body, "Kept doc") != 1 {
 			t.Errorf("another account's docs: %s", body)
 		}
 	})
@@ -668,10 +669,7 @@ func (ownedItem) TableName() string { return "addon_owned_items" }
 // An add-on whose tables name accounts and that has no hook is named in the
 // log; one whose tables name none, or that has the hook, is not.
 func TestAnAddOnThatWouldMissARootMoveIsLogged(t *testing.T) {
-	var out bytes.Buffer
-	before := zlog.Logger
-	zlog.Logger = zerolog.New(&out)
-	defer func() { zlog.Logger = before }()
+	out := captureLog(t)
 	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "a.db")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
@@ -686,7 +684,37 @@ func TestAnAddOnThatWouldMissARootMoveIsLogged(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if log := out.String(); !ran || strings.Count(log, "\n") != 1 || !strings.Contains(log, `"addon":"missing"`) {
-		t.Errorf("hook ran %v, logged %s", ran, log)
+	// Jobs that earlier tests left running write to the same log.
+	var named []string
+	for line := range strings.Lines(out.String()) {
+		if strings.Contains(line, "has no AccountIDReset hook") {
+			named = append(named, line)
+		}
+	}
+	if !ran || len(named) != 1 || !strings.Contains(named[0], `"addon":"missing"`) {
+		t.Errorf("hook ran %v, named %q in %s", ran, named, out)
+	}
+}
+
+// registered waits for the server to have registered an agentrqd's socket,
+// which the dial returns before: a pong comes only afterwards.
+func registered(t *testing.T, ws *websocket.Conn) {
+	t.Helper()
+	pong := make(chan struct{}, 1)
+	ws.SetPongHandler(func(string) error { pong <- struct{}{}; return nil })
+	go func() {
+		for {
+			if _, _, err := ws.ReadMessage(); err != nil {
+				return
+			}
+		}
+	}()
+	if err := ws.WriteControl(websocket.PingMessage, nil, time.Now().Add(5*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-pong:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the server never registered the machine")
 	}
 }

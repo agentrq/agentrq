@@ -39,7 +39,7 @@ let emitOpen
 let emitPanel
 vi.mock('../src/components/StartAgentPanel.vue', () => ({
   default: {
-    emits: ['open', 'availability', 'no-machine', 'offline-machine'],
+    emits: ['open', 'availability', 'no-machine', 'offline-machine', 'confirm-machine'],
     setup(_, { emit }) {
       emitOpen = (v) => emit('open', v)
       emitPanel = emit
@@ -49,6 +49,7 @@ vi.mock('../src/components/StartAgentPanel.vue', () => ({
 }))
 
 const { default: WorkspaceDetailView } = await import('../src/views/WorkspaceDetailView.vue')
+const { startPageAccount } = await import('../src/utils/pageAccount.js')
 
 let app
 let el
@@ -56,6 +57,7 @@ let el
 afterEach(() => {
   app?.unmount()
   el?.remove()
+  startPageAccount(null)
 })
 
 async function mount() {
@@ -92,6 +94,59 @@ describe('the offline workspace introduction', () => {
     expect(text()).toContain('This workspace is offline. Set up a machine to run its agent.')
     expect(setUpMachine().getAttribute('href')).toBe('/machines')
     expect(text()).not.toMatch(/MCP|Setup Guide/)
+  })
+
+  it('offers setup on a second account', async () => {
+    startPageAccount('ada')
+    await mount()
+    emitPanel('no-machine', true)
+    await nextTick()
+    expect(setUpMachine().getAttribute('href')).toBe('/machines')
+  })
+
+  it('leads to a machine that waits to be confirmed, and sets none up', async () => {
+    await mount()
+    emitPanel('no-machine', true)
+    emitPanel('confirm-machine', { id: 'm1', name: '', hostname: 'build-box' })
+    await nextTick()
+    expect(text()).toContain('build-box waits to be confirmed, and no agent runs there until then.')
+    expect(el.querySelector('[data-test="confirm-machine"]').getAttribute('href')).toBe('/machines/m1')
+    expect(setUpMachine()).toBeNull()
+    // One has run here before, so it is not offered as the first.
+    expect(text()).toContain('Agent is Offline')
+    emitPanel('confirm-machine', { id: 'm1', name: 'Build box' })
+    await nextTick()
+    expect(text()).toContain('Build box waits to be confirmed')
+  })
+
+  // Another machine could run an agent, but not this workspace's.
+  it('leads to it though another machine is free', async () => {
+    await mount()
+    emitPanel('availability', true)
+    emitPanel('confirm-machine', { id: 'm1', name: 'Build box' })
+    await nextTick()
+    expect(text()).toContain('Build box waits to be confirmed')
+    expect(text()).not.toContain('Start one on your machine')
+    expect(el.querySelector('[data-test="confirm-machine"]')).not.toBeNull()
+  })
+
+  it('offers confirmation on a second account', async () => {
+    startPageAccount('ada')
+    await mount()
+    emitPanel('no-machine', true)
+    emitPanel('confirm-machine', { id: 'm1', name: 'Build box' })
+    await nextTick()
+    expect(el.querySelector('[data-test="confirm-machine"]').getAttribute('href')).toBe('/machines/m1')
+    expect(setUpMachine()).toBeNull()
+  })
+
+  it('prioritizes confirmation on a second account when another machine is free', async () => {
+    startPageAccount('ada')
+    await mount()
+    emitPanel('availability', true)
+    emitPanel('confirm-machine', { id: 'm1', name: 'Build box' })
+    await nextTick()
+    expect(text()).toContain('Build box waits to be confirmed')
   })
 
   // After a restart the machine is down, not missing: it is named, with the

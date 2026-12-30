@@ -4,7 +4,7 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { stopTask } from '../src/api'
+import { sendHeldMessage, stopTask } from '../src/api'
 
 describe('stopTask', () => {
   beforeEach(() => {
@@ -47,9 +47,10 @@ describe('stopTask', () => {
       json: async () => ({ error: 'the connected agent does not support being stopped' }),
     }))
 
-    await expect(stopTask('ws1', 'task1')).rejects.toThrow(
-      'the connected agent does not support being stopped',
-    )
+    await expect(stopTask('ws1', 'task1')).rejects.toMatchObject({
+      message: 'the connected agent does not support being stopped',
+      status: 409,
+    })
   })
 
   it('still says something when the refusal carries no reason', async () => {
@@ -60,5 +61,42 @@ describe('stopTask', () => {
     }))
 
     await expect(stopTask('ws1', 'task1')).rejects.toThrow('Failed to stop the task')
+  })
+
+  // A route of its own: an older server must refuse it, not take it for a Stop.
+  it('asks for the turn alone to end, for Send Now', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ stopped: true }) })
+    vi.stubGlobal('fetch', fetchMock)
+
+    await stopTask('ws1', 'task1', { keepWaiting: true })
+    expect(fetchMock).toHaveBeenCalledWith('/api/v1/workspaces/ws1/tasks/task1/end-turn', { method: 'POST' })
+  })
+})
+
+describe('sendHeldMessage', () => {
+  beforeEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  const answering = (status, json) => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: status === 200, status, json })
+    vi.stubGlobal('fetch', fetchMock)
+    return fetchMock
+  }
+
+  it('asks the server to send the message', async () => {
+    const fetchMock = answering(200, async () => ({ task: { id: 'task1' } }))
+
+    expect(await sendHeldMessage('ws1', 'task1', 'm1')).toEqual({ task: { id: 'task1' } })
+    expect(fetchMock).toHaveBeenCalledWith('/api/v1/workspaces/ws1/tasks/task1/messages/m1/send', { method: 'POST' })
+  })
+
+  it.each([
+    ['the reason given', async () => ({ error: { message: 'workspace is archived' } }), 'workspace is archived'],
+    ['a plain reason', async () => ({ error: 'message not found' }), 'message not found'],
+    ['no reason', async () => { throw new Error('not json') }, 'Failed to send the message'],
+  ])('reports a refusal with %s', async (_, json, said) => {
+    answering(409, json)
+    await expect(sendHeldMessage('ws1', 'task1', 'm1')).rejects.toThrow(said)
   })
 })

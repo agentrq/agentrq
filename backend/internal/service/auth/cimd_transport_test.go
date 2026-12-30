@@ -7,6 +7,7 @@ package auth
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -76,10 +77,9 @@ func TestNewCIMDResolver_DoesNotFollowRedirects(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	r := NewCIMDResolver().(*cimdResolver)
-	r.client.Transport = ts.Client().Transport
+	r := newTestResolver(ts)
 
-	_, err := r.Resolve(context.Background(), ts.URL+"/client")
+	_, err := r.Resolve(context.Background(), testClientID, testCaller)
 	if err == nil || !strings.Contains(err.Error(), "unexpected status 302") {
 		t.Fatalf("err = %v, want the redirect reported as status 302", err)
 	}
@@ -100,11 +100,16 @@ func TestParseClientIDURL_UnparseableURL(t *testing.T) {
 	}
 }
 
-func TestResolve_NilContextFailsBeforeFetching(t *testing.T) {
-	var nilCtx context.Context
-	r := &cimdResolver{client: http.DefaultClient, cache: map[string]cimdCacheEntry{}}
-	if _, err := r.Resolve(nilCtx, "https://client.example.com/app"); err == nil {
-		t.Fatal("Resolve with a nil context returned no error")
+func TestResolve_RefusesMixedDNSAnswers(t *testing.T) {
+	r := NewCIMDResolver().(*cimdResolver)
+	d := &cimdDialer{
+		lookup: func(context.Context, string, string) ([]net.IP, error) {
+			return []net.IP{net.ParseIP("8.8.8.8"), net.ParseIP("10.0.0.1")}, nil
+		},
+	}
+	r.client.Transport.(*http.Transport).DialContext = d.DialContext
+	if _, err := r.Resolve(t.Context(), testClientID, testCaller); err == nil || !strings.Contains(err.Error(), "special-use address 10.0.0.1") {
+		t.Fatalf("expected refusal of the private DNS answer, got %v", err)
 	}
 }
 
@@ -116,7 +121,7 @@ func TestResolve_TruncatedBodyRejected(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	_, err := newTestResolver(ts).Resolve(context.Background(), ts.URL+"/client")
+	_, err := newTestResolver(ts).Resolve(context.Background(), testClientID, testCaller)
 	if err == nil || !strings.Contains(err.Error(), "reading body") {
 		t.Fatalf("err = %v, want a body read error", err)
 	}

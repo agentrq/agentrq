@@ -7,6 +7,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"database/sql/driver"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -14,11 +15,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gofiber/fiber/v3"
+	"github.com/mustafaturan/monoflake"
+
 	mcpctrl "github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
-	"github.com/gofiber/fiber/v3"
-	"github.com/mustafaturan/monoflake"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
 type mockCrudElicitation struct {
@@ -44,7 +47,7 @@ func postElicitationAnswerOf(t *testing.T, refused error, closeFunc func(ctx con
 	crudCtrl := &mockCrudElicitation{closeFunc: closeFunc}
 	crudCtrl.checkWorkspaceAccessFunc = func(ctx context.Context, id int64, userID string) (bool, error) { return true, nil }
 	bus := eventbus.New()
-	events := bus.Subscribe(1, userID)
+	events := bus.Subscribe(1, userID, userID)
 	h := &handler{
 		crud:       crudCtrl,
 		mcpManager: &fakeMCPManager{server: &fakeWorkspaceServer{elicitHeld: len(held) > 0, elicitErr: refused}},
@@ -52,7 +55,7 @@ func postElicitationAnswerOf(t *testing.T, refused error, closeFunc func(ctx con
 	}
 	app := fiber.New()
 	app.Post("/api/v1/workspaces/:id/tasks/:taskID/elicitation", func(c fiber.Ctx) error {
-		c.Locals("user_id", userID)
+		signedin.Set(c, userID, userID)
 		return h.respondToElicitation()(c)
 	})
 
@@ -161,7 +164,7 @@ func TestRespondToElicitation_ACardsAnswerReachesTheAgent(t *testing.T) {
 	trail := captureAudit(t)
 	app := fiber.New()
 	app.Post("/api/v1/workspaces/:id/tasks/:taskID/elicitation", func(c fiber.Ctx) error {
-		c.Locals("user_id", userID)
+		signedin.Set(c, userID, userID)
 		return h.respondToElicitation()(c)
 	})
 	req := httptest.NewRequest(http.MethodPost,
@@ -200,12 +203,12 @@ func TestRespondToElicitation_HeldForTheAgent(t *testing.T) {
 	}
 }
 
-// A question that still waits, maybe on another server, stays open: the person
-// is told so, and nothing says it expired.
-func TestRespondToElicitation_NotHeldHere(t *testing.T) {
+// A second answer is refused, and the page must not take the question for a
+// cancelled one.
+func TestRespondToElicitation_AnsweredBefore(t *testing.T) {
 	h := &handler{
 		crud:       &mockCrudElicitation{},
-		mcpManager: &fakeMCPManager{server: &fakeWorkspaceServer{elicitErr: errors.New("not found (expired)"), elicitNotHeld: mcpctrl.ErrNotHeld}},
+		mcpManager: &fakeMCPManager{server: &fakeWorkspaceServer{elicitErr: mcpctrl.ErrAnsweredBefore}},
 	}
 	h.crud.(*mockCrudElicitation).checkWorkspaceAccessFunc = func(context.Context, int64, string) (bool, error) { return true, nil }
 	app := fiber.New()
@@ -221,7 +224,52 @@ func TestRespondToElicitation_NotHeldHere(t *testing.T) {
 	}
 	var body elicitationError
 	_ = json.NewDecoder(resp.Body).Decode(&body)
+	if resp.StatusCode != http.StatusConflict || body.Error != mcpctrl.ErrAnsweredBefore.Error() || body.Closed {
+		t.Errorf("%d %+v", resp.StatusCode, body)
+	}
+}
+
+// A question that still waits, maybe on another server, stays open: the person
+// is told so, and nothing says it expired.
+func TestRespondToElicitation_NotHeldHere(t *testing.T) {
+	h := &handler{
+		crud:       &mockCrudElicitation{},
+		mcpManager: &fakeMCPManager{server: &fakeWorkspaceServer{elicitErr: errors.New("not found (expired)"), elicitNotHeld: mcpctrl.ErrNotHeld}},
+	}
+	h.crud.(*mockCrudElicitation).checkWorkspaceAccessFunc = func(context.Context, int64, string) (bool, error) { return true, nil }
+	app := fiber.New()
+	app.Post("/:id/:taskID", func(c fiber.Ctx) error {
+		signedin.Set(c, monoflake.ID(100).String(), monoflake.ID(100).String())
+		return h.respondToElicitation()(c)
+	})
+	req := httptest.NewRequest(http.MethodPost, "/"+monoflake.ID(1).String()+"/"+monoflake.ID(2).String(), bytes.NewBufferString(`{"requestId":"req-1","action":"decline"}`))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := app.Test(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body elicitationError
+	_ = json.NewDecoder(resp.Body).Decode(&body)
 	if resp.StatusCode != http.StatusConflict || body.Error != mcpctrl.ErrNotHeld.Error() || body.Closed {
 		t.Errorf("%d %+v", resp.StatusCode, body)
+	}
+}
+
+// An answer that could not be checked leaves the question open: it is waited
+// on still, and may be answered again.
+func TestRespondToElicitation_AnAnswerToGiveAgain(t *testing.T) {
+	status, body, published := postElicitationAnswerOf(t, entity.ErrAnswerNotSaved, nil)
+	if status != http.StatusConflict || body.Error != entity.ErrAnswerNotSaved.Error() || body.Closed || len(published) != 0 {
+		t.Errorf("got %d %+v %q", status, body, published)
+	}
+}
+
+// A question that could not be closed for want of the database has not expired.
+func TestRespondToElicitation_WithNoDatabase(t *testing.T) {
+	status, _, _ := postElicitationAnswer(t, func(context.Context, entity.CloseExpiredElicitationRequest) (*entity.CloseExpiredElicitationResponse, error) {
+		return nil, driver.ErrBadConn
+	})
+	if status != http.StatusServiceUnavailable {
+		t.Errorf("answered %d, want 503", status)
 	}
 }

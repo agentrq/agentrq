@@ -105,7 +105,9 @@ serves, and the signed calls it accepts.
     `cluster_instances` (`cluster.upstreamAddr`, `internalAddr`, `last_seen`
     = `now()`). Shutdown sets `draining` first, and waits, before anything
     else stops, until the list without it is in force and it has fenced (up
-    to two leads: a list may be waiting already). A failed beat is counted,
+    to two leads: a list may be waiting already). With no other live instance
+    to take over, it does not wait: a list is never published empty. It asks
+    every tick, or servers stopped together wait for each other. A failed beat is counted,
     never fatal. Postgres 14 or later, for `idle_session_timeout`: an older
     server stops the start.
   - One instance holds `pg_try_advisory_lock(membersLockKey)` on a session of
@@ -166,7 +168,8 @@ serves, and the signed calls it accepts.
     request in flight at the fence may have made one, refuses a public request the proxy
     stamped with an account, and answers every internal route but ping,
     members, the Slack lookup and release, with `503`
-    `{"error":"cluster_fenced"}`. **New owner-only work, an event consumer
+    `{"error":"cluster_fenced"}`. The proxy matches that body byte for byte:
+    say anything more in a header. **New owner-only work, an event consumer
     included, must check `clusteraccounts.Controller.Fenced`, and whatever a release
     forgets per account, a fence must forget too.**
 - **A Slack request runs on its account's owner only, and no instance
@@ -280,7 +283,8 @@ serves, and the signed calls it accepts.
   - `crud`: the notifier reads the CRUD topic (`homeCRUD`), and takes each
     task or message event whose `userId` is outside the owned set. The owner
     runs only the consumers that hold state in its memory: the supervisor's
-    task listens and allow-all.
+    task listens and allow-all. **Machine disable and removal reach every
+    instance**, even behind a fence. A former owner may still hold the socket.
 - **Sending never waits on the database.** Four workers, each with a queue of
   256, picked by the account hash, so an account's events keep their order. A
   full queue drops and counts. A worker runs `SELECT pg_notify` on the pool,

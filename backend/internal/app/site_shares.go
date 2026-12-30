@@ -17,17 +17,23 @@ import (
 
 // browserTicketAuth authenticates the browser socket by its ?ticket=, never
 // the cookie, which the extension's origin does not receive.
-func browserTicketAuth(tokens auth.TokenService) func(*http.Request) (int64, error) {
-	return func(r *http.Request) (int64, error) {
+func browserTicketAuth(tokens auth.TokenService) func(*http.Request) (int64, int64, error) {
+	return func(r *http.Request) (int64, int64, error) {
 		claims, err := tokens.ValidateBrowserTicket(r.URL.Query().Get("ticket"))
 		if err != nil {
-			return 0, err
+			return 0, 0, err
 		}
-		userID := monoflake.IDFromBase62(claims.Subject).Int64()
-		if userID == 0 {
-			return 0, fmt.Errorf("app: unreadable subject")
+		personID := monoflake.IDFromBase62(claims.Subject).Int64()
+		accountID := monoflake.IDFromBase62(claims.AccountID()).Int64()
+		if personID == 0 || accountID == 0 {
+			return 0, 0, fmt.Errorf("app: unreadable subject")
 		}
-		return userID, nil
+		// No server makes such a ticket: the extension does not yet work on an
+		// account not the person's own.
+		if accountID != personID {
+			return 0, 0, auth.ErrOwnAccountOnly
+		}
+		return personID, accountID, nil
 	}
 }
 

@@ -115,6 +115,17 @@ func (c *controller) FindOrCreateUser(ctx context.Context, req entity.FindOrCrea
 		return nil, err
 	}
 
+	// Before the region, or the page would offer to make an account in it.
+	if c.signUpsOff && !req.Root {
+		invited, err := c.holdsSeat(ctx, req.Email, time.Now())
+		if err != nil {
+			return nil, err
+		}
+		if !invited {
+			return nil, entity.ErrSignUpsOff
+		}
+	}
+
 	// An account can't move to another region, so none is made in one its
 	// owner did not choose.
 	if c.region != "" && !req.Root && req.SignUpRegion != c.region {
@@ -127,7 +138,7 @@ func (c *controller) FindOrCreateUser(ctx context.Context, req entity.FindOrCrea
 	// sign-ins at once may both pass; the limit is for the paying customer,
 	// who gains nothing by racing it.
 	if max := license.LimitsOf(ctx, c.license).MaxUsers; max > 0 && !req.Root {
-		n, err := c.seatsTaken(ctx, strings.ToLower(strings.TrimSpace(req.Email)), time.Now())
+		n, err := c.seatsTaken(ctx, foldEmail(req.Email), time.Now())
 		if err != nil {
 			return nil, err
 		}
@@ -157,6 +168,7 @@ func (c *controller) FindOrCreateUser(ctx context.Context, req entity.FindOrCrea
 		c.forgetPicture(id, picture, "")
 		return nil, err
 	}
+	c.headcount.forget()
 	c.emitEvent(ctx, entity.CRUDEvent{
 		Action:       entity.ActionUserCreate,
 		WorkspaceID:  0,

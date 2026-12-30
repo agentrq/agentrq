@@ -7,3 +7,7 @@ package crud
 // ErrLicenseUserLimit is a sign-in that would create an account the
 // server's license has no room for.
 const ErrLicenseUserLimit err = "this server's license has no room for another account"
+
+// ErrSignUpsOff is a sign-in that would create an account while the admin
+// takes no new ones.
+const ErrSignUpsOff err = "this server takes no new accounts"

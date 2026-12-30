@@ -74,7 +74,8 @@ func TestAPushReachesOnlyTheMCPClientsRunningTheTasksAgent(t *testing.T) {
 }
 
 // A message on a task assigned to the human reaches no agent, link or MCP
-// client, whatever its status; the same message on an agent's task does.
+// client, whatever its status, nor does one on a paused task; the same message
+// on an agent's task does.
 func TestAPushOnAHumansTaskReachesNoAgent(t *testing.T) {
 	ps := pushServer(t)
 	tokens := mock_auth.NewMockTokenService(gomock.NewController(t))
@@ -87,12 +88,13 @@ func TestAPushOnAHumansTaskReachesNoAgent(t *testing.T) {
 		2: {ID: 2, Status: "ongoing", Assignee: "human"},
 		3: {ID: 3, Status: "blocked", Assignee: "human"},
 		4: {ID: 4, Status: "ongoing", Assignee: "agent"},
+		5: {ID: 5, Status: "paused", Assignee: "agent"},
 	}
 	ps.getTask = func(_ context.Context, id int64) (entity.Task, error) { return tasks[id], nil }
 	l := attachLink(ps, "acp1:a")
 	namedSession(t, ps, "a-session-id-longer-than-twelve")
 
-	for id := int64(1); id <= 4; id++ {
+	for id := int64(1); id <= 5; id++ {
 		ps.SendChannelNotification(context.Background(), id, "reply")
 	}
 	if got, _, _ := l.recorded(); len(got) != 1 || got[0] != fmtTask(4, "reply") {

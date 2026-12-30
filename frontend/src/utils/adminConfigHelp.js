@@ -38,6 +38,8 @@ export const CONFIG_HELP = {
   'app.proxyDomain': { help: 'Another host a reverse proxy reaches the app at.', more: 'Such as example.com. It is accepted like the domain.', empty: 'None' },
   'app.allowedHosts': { help: 'Other hosts the web app is served at, comma separated.', more: 'Such as 192.168.1.5 or agentrq.internal. *.example.com allows every subdomain of example.com. Each is accepted like the domain.', empty: 'None' },
   'app.drainDelay': { help: 'How long an instance keeps serving on shutdown, such as 10s.', more: 'Its readiness check fails meanwhile, so a load balancer stops sending it traffic first. 0s stops at once.', short: true },
+  'app.termsUrl': { url: true, help: 'The https address of your terms of service.', more: 'With it set, the sign-in and sign-up pages say that whoever goes on agrees to them.', empty: 'None' },
+  'app.privacyUrl': { url: true, help: 'The https address of your privacy policy.', more: 'The sign-in and sign-up pages name it together with the terms, so it shows only when those are set too.', empty: 'None' },
 
   regions: { help: 'Separate deployments of the server that a person chooses between when they sign up.', more: 'Each has its own database. With none listed, nobody is asked to choose.' },
   'regions.list': 'Enter the same list on every region\'s server. It must include the region this server is in.',
@@ -146,8 +148,19 @@ export const CONFIG_HELP = {
 
   machines: 'Machines running agentrqd for an account.',
   'machines.maxSessions': { help: 'The most agents one account may run on one machine.', more: 'A machine page can set a lower cap, never a higher one. Counted across all instances. agentrqd still applies its own --max-per-profile.', unit: 'agents a machine', empty: 'No cap' },
-  account: 'What an account may do with its own data.',
+  account: 'Who may sign up, and what an account may do with its own data.',
   'account.maxExportsPerDay': { help: 'How often one account may download all its data, from Settings › Profile.', more: 'In any 24 hours, counted across all instances. Each download is emailed to the account when SMTP is set up.', unit: 'times a day', empty: 'No cap' },
+  'account.maxImportsPerDay': { help: 'How often one account may import such a file, from Settings › Profile.', more: 'In any 24 hours, counted across all instances. Checking a file is not counted.', unit: 'times a day', empty: 'No cap' },
+  'account.importMaxMb': { help: 'The largest such file, as it is uploaded. From 1 to 256.', more: 'A larger one takes more of the server\'s memory while it is imported. A load balancer or proxy in front must take uploads of this size too.', unit: 'MB' },
+  'account.exportsOff': { help: 'Lets nobody download their account\'s data. Imports go on.', more: 'Settings › Profile then says that you switched it off. Whoever wants to move, or a copy of their data, has to ask you.' },
+  'account.teamExportsOff': { help: 'Lets nobody export a team, and leaves teams out of an account\'s file.', more: 'The file\'s notes say so. Needs the Teams add-on.' },
+  'account.projectExportsOff': { help: 'Lets nobody export projects: they are left out of an account\'s file and a team\'s.', more: 'The file\'s notes say so. Needs the Projects add-on.' },
+  'account.importFileHosts': { help: 'The hosts an import\'s attachments and Pano files are fetched from, comma separated.', more: 'In full, such as files.example.com: the old server\'s, and its bucket\'s when its links lead there. Only by https, and never from a private address. Empty, no file is fetched.' },
+  'account.importMaxFiles': { help: 'How many of those files one import may have. From 1 to 100000.', more: 'Whoever has more imports the same file again, and gets the next ones.', unit: 'files' },
+  'account.importFilesMaxMb': { help: 'How much of those files one account may get.', more: 'In any 24 hours, counted across all instances. Somebody who has more imports the same file again a day later, and gets the rest.', unit: 'MB a day' },
+
+  'account.signUpsOff': { help: 'Makes no new accounts, however somebody signs in. Takes effect after a restart.', more: 'Whoever has an account signs in as before. An invitation sent before the restart still lets its address sign up; one sent later does not. The sign-in and sign-up pages say so.' },
+  'account.signUpUrl': { url: true, help: 'The https address to send people to who have no account here, such as https://app.example.com.', more: 'The sign-in and sign-up pages show it while sign-ups are off.', empty: 'None' },
 
   mcp: 'The MCP servers agents connect to.',
   'mcp.openaiAppsChallenge': { help: 'The domain verification token for an OpenAI plugin submission.', more: 'Served at /.well-known/openai-apps-challenge. With none, that address answers 404.', empty: 'None' },

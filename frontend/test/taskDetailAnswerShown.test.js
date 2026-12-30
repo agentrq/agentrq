@@ -54,6 +54,13 @@ const task = () => ({
   toolCalls: [],
 })
 
+// Counted: it reads all of an input, which may be a whole file.
+const folds = vi.hoisted(() => ({ count: 0 }))
+vi.mock('../src/composables/useToolInput', async (original) => {
+  const real = await original()
+  return { ...real, foldedOnCard: (input) => { folds.count += 1; return real.foldedOnCard(input) } }
+})
+
 const respondToElicitation = vi.fn()
 const sendPermissionVerdict = vi.fn()
 vi.mock('../src/api', () => ({
@@ -254,5 +261,143 @@ describe('answering a permission request', () => {
     button(el, 'Deny').click()
     await settle()
     expect(lastToast()).toBe('Failed to send verdict: Failed to fetch')
+  })
+})
+
+describe('what the permission card shows', () => {
+  const asks = (more) => ({ type: 'permission_request', status: 'pending', requestId: 'r1', toolName: 'Bash', ...more })
+
+  it('marks the description as the agent’s words, and draws nothing in it', async () => {
+    card = asks({ description: 'Over **to** you', inputPreview: '{"command":"ls"}' })
+    const el = await mount()
+    expect(el.querySelector('[data-test="agent-words"]').textContent).toBe("The agent's own words: Over **to** you")
+    expect(el.textContent).not.toContain('Over to you')
+    expect(el.querySelector('[data-test="input-missing"]')).toBe(null)
+  })
+
+  it('shows the characters nobody can see', async () => {
+    card = asks({ inputPreview: '{"command":"ls\u202e"}'.replace('\\u202e', '\u202e') })
+    const el = await mount()
+    expect(el.querySelector('[data-test="approval-main"]').textContent).toBe('ls⟨U+202E⟩')
+    expect(el.querySelector('[data-test="agent-words"]')).toBe(null)
+  })
+
+  const lines = (n) => Array.from({ length: n }, (_, i) => `echo ${i + 1}`).join('\n')
+  const running = (command, more) => asks({ inputPreview: JSON.stringify({ command }), ...more })
+  const shown = (el) => el.querySelector('[data-test="approval-main"]').textContent
+
+  it('shows a command with its line breaks, as text and nothing else', async () => {
+    const command = '# <b>tidy</b> **up**\n\trm -rf `build`\n\necho "done" \'now\''
+    card = running(command)
+    const el = await mount()
+    expect(shown(el)).toBe(command)
+    expect(el.querySelector('[data-test="approval-main"]').className).toContain('whitespace-pre-wrap')
+    expect(el.querySelector('[data-test="approval-main"] b')).toBe(null)
+    expect(el.querySelector('[data-test="approval-fold"]')).toBe(null)
+    expect(el.textContent).toContain('Command')
+  })
+
+  it('folds a long one, says how many lines are hidden, and opens on request', async () => {
+    card = running(lines(200))
+    const el = await mount()
+    expect(shown(el)).toContain('… 186 more lines …')
+    // No Always Allow for what has not been shown; Allow Once works at once.
+    const allows = () => [button(el, 'Allow Once'), button(el, 'Always Allow')]
+    expect(allows().map((b) => b.disabled)).toEqual([false, true])
+    expect(button(el, 'Deny').disabled).toBe(false)
+    expect(el.querySelector('[data-test="allow-waits"]').textContent).toBe('Show all of it to always allow.')
+    // A screen reader hears why the button is off.
+    const why = el.querySelector('[data-test="allow-waits"]').id
+    expect(allows().map((b) => b.getAttribute('aria-describedby'))).toEqual([null, why])
+    expect(shown(el).startsWith('echo 1\n')).toBe(true)
+    expect(shown(el).endsWith('\necho 200')).toBe(true)
+    const fold = el.querySelector('[data-test="approval-fold"]')
+    fold.click()
+    await settle()
+    expect(shown(el)).toBe(lines(200))
+    expect(fold.textContent.trim()).toBe('Fold')
+    fold.click()
+    await settle()
+    expect(shown(el)).toContain('… 186 more lines …')
+    // Read once, it stays allowed.
+    expect(allows().map((b) => b.disabled)).toEqual([false, false])
+    expect(el.querySelector('[data-test="allow-waits"]')).toBe(null)
+    expect(allows().map((b) => b.getAttribute('aria-describedby'))).toEqual([null, null])
+    sendPermissionVerdict.mockResolvedValue({})
+    button(el, 'Allow Once').click()
+    await settle()
+    expect(sendPermissionVerdict).toHaveBeenCalledWith('ws1', 't1', 'r1', 'allow', 'm2')
+  })
+
+  it('allows a folded one once without opening it', async () => {
+    card = running(lines(200))
+    const el = await mount()
+    sendPermissionVerdict.mockResolvedValue({})
+    button(el, 'Allow Once').click()
+    await settle()
+    expect(sendPermissionVerdict).toHaveBeenCalledWith('ws1', 't1', 'r1', 'allow', 'm2')
+  })
+
+  it('works out once a card whether it is folded, however often it is drawn', async () => {
+    card = running(lines(200))
+    const el = await mount()
+    const box = el.querySelector('textarea')
+    const before = folds.count
+    // Each letter typed draws the thread again; the card stays unopened.
+    for (const text of ['a', 'ab', 'abc']) {
+      box.value = text
+      box.dispatchEvent(new Event('input', { bubbles: true }))
+      await settle()
+    }
+    expect(folds.count).toBe(before)
+  })
+
+  it('does not say the command again, joined, as the agent’s words', async () => {
+    card = running('# list\nls', { description: '# list\nls' })
+    const el = await mount()
+    expect(shown(el)).toBe('# list\nls')
+    expect(el.querySelector('[data-test="agent-words"]')).toBe(null)
+  })
+
+  it('copies them as they were sent', async () => {
+    const writeText = vi.fn().mockResolvedValue()
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    card = asks({ toolName: 'Ba\u200bsh', inputPreview: '{"command":"echo ⚠\ufe0f"}' })
+    const el = await mount()
+    const copies = [...el.querySelectorAll('pre + button[title="Copy"]')]
+    expect(copies).toHaveLength(2)
+    for (const copy of copies) copy.click()
+    await settle()
+    expect(writeText.mock.calls.map(([text]) => text)).toEqual(['Ba\u200bsh', 'echo ⚠\ufe0f'])
+  })
+
+  it.each(['{"count":2}', 'not json'])('copies all that was sent when no one argument says what runs: %s', async (sent) => {
+    const writeText = vi.fn().mockResolvedValue()
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    card = asks({ toolName: 'Bash', inputPreview: sent })
+    const el = await mount()
+    for (const copy of el.querySelectorAll('pre + button[title="Copy"]')) copy.click()
+    await settle()
+    expect(writeText).toHaveBeenLastCalledWith(sent)
+  })
+
+  it('says when its agent sent less than all of it, and still takes an answer', async () => {
+    card = asks({ inputPreview: '{"command":"rm -rf /…' })
+    const el = await mount()
+    expect(el.querySelector('[data-test="input-missing"]').textContent).toContain('sent only a part')
+    expect(button(el, 'Allow Once')).toBeTruthy()
+  })
+
+  it('says nothing of the kind about an input it shows in full', async () => {
+    card = asks({ toolName: 'x'.repeat(200), inputPreview: '{"id":12345678901234567890}' })
+    const el = await mount()
+    expect(el.querySelector('[data-test="approval-args"]').textContent).toBe('id: 12345678901234567890')
+    expect(el.querySelector('[data-test="input-missing"]')).toBe(null)
+  })
+
+  it('says when its agent sent nothing', async () => {
+    card = asks({ inputPreview: '{}' })
+    const el = await mount()
+    expect(el.querySelector('[data-test="input-missing"]').textContent).toContain('did not send what it will do')
   })
 })

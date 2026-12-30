@@ -7,9 +7,11 @@ package api
 import (
 	"net/http"
 
-	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/gofiber/fiber/v3"
 	zlog "github.com/rs/zerolog/log"
+
+	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
 // getTaskLatencyStats serves how long closed tasks took, for one workspace
@@ -22,7 +24,7 @@ func (h *handler) getTaskLatencyStats(workspaceScoped bool) fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 
 		ctx, cancel := newContext(c)
 		defer cancel()

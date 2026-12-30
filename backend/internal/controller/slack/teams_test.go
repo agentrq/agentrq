@@ -116,7 +116,7 @@ func TestHandleSlashCommandLearnsTheTeam(t *testing.T) {
 				link.AccessToken = ""
 			}
 			f.repo.EXPECT().ListSlackWorkspaceLinksByChannel(gomock.Any(), "C1").Return([]model.SlackChannelLink{{UserID: 100, SlackWorkspaceLink: link}}, nil)
-			f.repo.EXPECT().SetSlackWorkspaceTeam(gomock.Any(), int64(42), tc.team, tc.team).Return(tc.setErr).MaxTimes(1)
+			f.repo.EXPECT().SetSlackWorkspaceTeam(gomock.Any(), int64(42), gomock.Any(), tc.team, tc.team).Return(tc.setErr).MaxTimes(1)
 			f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(model.Workspace{ID: 42, UserID: 100}, nil).MaxTimes(1)
 			msg, _, err := f.controller().HandleSlashCommand(context.Background(), SlackCommand{ChannelID: "C1", Text: "ship", TeamID: "T1", EnterpriseID: "E1"})
 			if err != nil || made != tc.wantTask || !strings.Contains(msg, tc.says) {
@@ -159,7 +159,8 @@ func TestHandleSlackEventCountsForItsOwnTeam(t *testing.T) {
 		{"the context", `{"team_id":"T2","context_team_id":"T1"}`, "T1", true},
 		{"the organisation", `{"team_id":"T2","context_enterprise_id":"E1"}`, "E1", true},
 		{"the install's organisation", `{"team_id":"T2","authorizations":[{"team_id":null,"enterprise_id":"E1"}]}`, "E1", true},
-		{"a shared channel, its own bot", `{"team_id":"T2","is_ext_shared_channel":true,"event":{"text":"<@B1> hi"}}`, "T1", true},
+		{"a shared channel, its own bot", `{"team_id":"T2","is_ext_shared_channel":true,"event":{"text":"<@B1> hi","user_team":"T1"}}`, "T1", true},
+		{"a shared channel, the other side, its own bot", `{"team_id":"T2","is_ext_shared_channel":true,"event":{"text":"<@B1> hi","user_team":"T2"}}`, "T1", false},
 		{"a shared channel, another bot", `{"team_id":"T2","is_ext_shared_channel":true,"event":{"text":"<@B2> hi"}}`, "T1", false},
 		{"shared inside the organisation, its own bot", `{"team_id":"T2","context_enterprise_id":"E1","event":{"text":"<@B1> hi"}}`, "T1", true},
 		{"shared inside the organisation, another bot", `{"team_id":"T2","context_enterprise_id":"E1","event":{"text":"<@B2> hi"}}`, "T1", false},
@@ -174,6 +175,7 @@ func TestHandleSlackEventCountsForItsOwnTeam(t *testing.T) {
 				return &entity.ReplyToTaskResponse{}, nil
 			}
 			p := mention("hi", "1.1")
+			p.TeamID = "" // the envelope alone names the teams
 			if err := json.Unmarshal([]byte(tc.envelope), &p); err != nil {
 				t.Fatal(err)
 			}
@@ -306,8 +308,8 @@ func TestSetWorkspaceChannelLearnsTheOrganisation(t *testing.T) {
 		f.repo.EXPECT().ListSlackWorkspaceLinksByChannel(gomock.Any(), "C9").Return([]model.SlackChannelLink{{UserID: 8, SlackWorkspaceLink: teamLink(t, 7, "T2")}}, nil),
 		f.repo.EXPECT().ClaimSlackWorkspaceChannel(gomock.Any(), int64(42), "C9", "ops", false).Return(true, nil),
 	)
-	f.repo.EXPECT().SetSlackWorkspaceTeam(gomock.Any(), int64(42), "T1", "E1").Return(nil)
-	f.repo.EXPECT().SetSlackWorkspaceTeam(gomock.Any(), int64(7), "T2", "E1").Return(nil)
+	f.repo.EXPECT().SetSlackWorkspaceTeam(gomock.Any(), int64(42), gomock.Any(), "T1", "E1").Return(nil)
+	f.repo.EXPECT().SetSlackWorkspaceTeam(gomock.Any(), int64(7), gomock.Any(), "T2", "E1").Return(nil)
 	if err := f.controller().SetWorkspaceChannel(context.Background(), req); err != nil {
 		t.Errorf("err = %v", err)
 	}
@@ -343,11 +345,20 @@ func TestConnectWorkspaceNeverTakesAnotherAccountsChannel(t *testing.T) {
 		f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(model.Workspace{ID: 42, Name: strings.Repeat("long ", 20)}, nil)
 		f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(tc.link, nil)
 		var claims []model.SlackWorkspaceLink
-		f.repo.EXPECT().ClaimSlackWorkspaceLink(gomock.Any(), gomock.Any()).Times(len(tc.claims)).
-			DoAndReturn(func(_ context.Context, l model.SlackWorkspaceLink) (bool, error) {
-				claims = append(claims, l)
-				return tc.claims[len(claims)-1], nil
-			})
+		claim := func(l model.SlackWorkspaceLink) (bool, error) {
+			claims = append(claims, l)
+			return tc.claims[len(claims)-1], nil
+		}
+		if tc.link.AccessToken == "" {
+			f.repo.EXPECT().ClaimSlackWorkspaceLink(gomock.Any(), gomock.Any()).Times(len(tc.claims)).
+				DoAndReturn(func(_ context.Context, l model.SlackWorkspaceLink) (bool, error) { return claim(l) })
+		} else {
+			f.repo.EXPECT().ReplaceSlackWorkspaceLink(gomock.Any(), gomock.Any(), tc.link).Times(len(tc.claims)).
+				DoAndReturn(func(_ context.Context, l, _ model.SlackWorkspaceLink) (bool, error) { return claim(l) })
+		}
+		if tc.link.AccessToken != "" { // the token it moved from
+			f.repo.EXPECT().ListSlackWorkspaceLinks(gomock.Any()).Return(nil, nil)
+		}
 		if err := f.controller().ConnectWorkspace(context.Background(), connect42); err != nil {
 			t.Fatalf("%s: %v", tc.name, err)
 		}

@@ -32,7 +32,7 @@ type historyDB struct {
 	db   *gorm.DB
 }
 
-var historyTables = []any{&model.Task{}, &model.Message{}, &model.ToolCall{}, &model.SlackTaskThread{}, &model.EventTrigger{}, &model.WorkflowStep{}, &model.TaskStateTransition{}, &model.TaskLatency{}, &model.Agent{}, &model.AgentModel{}, &model.PanoDoc{}, &model.PanoDocTask{}, &model.TaskPlan{}, &model.TaskAgentSession{}}
+var historyTables = []any{&model.Task{}, &model.Message{}, &model.ToolCall{}, &model.SlackTaskThread{}, &model.EventTrigger{}, &model.WorkflowStep{}, &model.TaskStateTransition{}, &model.TaskLatency{}, &model.Agent{}, &model.AgentModel{}, &model.PanoDoc{}, &model.PanoDocTask{}, &model.TaskBlocker{}, &model.TaskPlan{}, &model.TaskAgentSession{}}
 
 func historyDBs(t *testing.T) []historyDB {
 	t.Helper()
@@ -120,7 +120,15 @@ func countChildWrites(t *testing.T, db *gorm.DB) *int {
 	if err := cb.Create().After("gorm:create").Register("test:count_child_creates", count); err != nil {
 		t.Fatalf("register: %v", err)
 	}
-	if err := cb.Update().After("gorm:update").Register("test:count_child_updates", count); err != nil {
+	// An update that matches no row writes nothing: a close asks for whatever
+	// waits to stop waiting. An insert counts always: one that conflicts is how
+	// a save of the history looks.
+	changed := func(tx *gorm.DB) {
+		if tx.RowsAffected != 0 {
+			count(tx)
+		}
+	}
+	if err := cb.Update().After("gorm:update").Register("test:count_child_updates", changed); err != nil {
 		t.Fatalf("register: %v", err)
 	}
 	if err := cb.Delete().After("gorm:delete").Register("test:count_child_deletes", count); err != nil {

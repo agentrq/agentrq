@@ -32,9 +32,10 @@ func TestReply(t *testing.T) {
 		e := newEnv(t, model.Workspace{})
 		e.repo.EXPECT().SystemGetTask(ctx, int64(101)).Return(row("notstarted"), nil)
 		e.ids.EXPECT().NextID().Return(int64(8))
-		e.repo.EXPECT().UpdateTask(ctx, gomock.Any(), "Status").DoAndReturn(func(_ context.Context, m model.Task, _ ...string) (model.Task, error) {
-			if m.Status != "ongoing" {
-				t.Errorf("status = %q, want ongoing", m.Status)
+		e.repo.EXPECT().UpdateTaskByAgent(ctx, gomock.Any(), "Status").DoAndReturn(func(_ context.Context, m model.Task, _ ...string) (model.Task, error) {
+			// Over a task still not started: one rejected meanwhile stays so.
+			if m.Status != "ongoing" || m.IfStatus != "notstarted" {
+				t.Errorf("status = %q over %q, want ongoing over notstarted", m.Status, m.IfStatus)
 			}
 			return m, nil
 		})
@@ -266,6 +267,19 @@ func TestUpdateMessageMetadata(t *testing.T) {
 		}
 		if len(*e.events) != 1 || (*e.events)[0] != update {
 			t.Errorf("published %+v, want %+v", *e.events, update)
+		}
+	})
+
+	t.Run("a null takes its key out", func(t *testing.T) {
+		e := newEnv(t, model.Workspace{})
+		var written string
+		e.repo.EXPECT().MergeMessageMetadata(ctx, int64(101), int64(555), gomock.Any()).DoAndReturn(merges(stored, &written))
+		e.repo.EXPECT().GetTask(ctx, memParent, int64(101), memUser).Return(row, nil)
+		if err := e.c.UpdateMessageMetadata(ctx, 101, 555, map[string]any{"toolName": nil, "heldForAgent": nil}); err != nil {
+			t.Fatal(err)
+		}
+		if want := `{"status":"pending","type":"permission_request"}`; written != want {
+			t.Errorf("wrote %s, want %s", written, want)
 		}
 	})
 

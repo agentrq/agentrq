@@ -10,7 +10,9 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
@@ -76,16 +78,17 @@ type update struct {
 // taken when it is created, so that a test shrinking one never races an
 // older connection.
 type engineLimits struct {
-	initialize, idleSession, call, permission, cancelSettle, draft, activity, carryOnLook, turnOffer time.Duration
-	sessions, reply, thought, tool, early                                                            int
-	carryOns                                                                                         []time.Duration
+	initialize, idleSession, call, permission, cancelSettle, draft, activity, carryOnLook, turnOffer, closedLook, readWait, readMost, carryOnUnread, askAfter time.Duration
+	sessions, reply, thought, tool, early                                                                                                                     int
+	carryOns                                                                                                                                                  []time.Duration
 }
 
 func currentLimits() engineLimits {
 	return engineLimits{initialize: initializeTimeout, idleSession: idleSessionWait, call: callTimeout, permission: defaultPermissionWait,
 		cancelSettle: cancelSettleWait, draft: draftEvery, activity: toolActivityEvery, turnOffer: turnOfferWait,
 		sessions: maxSessions, reply: maxReplyBytes, thought: maxThoughtBytes, tool: maxToolCallsKept, early: maxEarlyUpdates,
-		carryOns: carryOnWaits, carryOnLook: carryOnLook}
+		carryOns: carryOnWaits, carryOnLook: carryOnLook,
+		closedLook: closedLook, readWait: readWait, readMost: readMost, carryOnUnread: carryOnUnread, askAfter: askAfter}
 }
 
 // engineV1 is the ACP client for one bridge connection: the agent behind it,
@@ -114,6 +117,8 @@ type engineV1 struct {
 	caps        agentCapabilities
 	authMethods []authMethod
 
+	opened atomic.Uint64 // sessions asked for, to name each to the workspace's MCP server
+
 	mu              sync.Mutex
 	sessions        sessionSet
 	idle            *session      // opened at connect, not yet adopted by a task
@@ -126,10 +131,12 @@ type engineV1 struct {
 	permissions     map[string]*pendingPermission      // by request id
 	urlQuestions    map[string]context.CancelCauseFunc // url questions still open, by elicitation id
 	stderr          []string
-	carrying        *agentlink.CutTurn // the cut turn being carried on, as counted; nil for none
-	cause           error              // why the connection is ending, once it is
-	offerDecided    bool               // what the bridge is told of a running turn is settled
-	offerTaken      string             // the turn taken over, "" for none
+	asking          map[int64]agentlink.CutTurn // the questions after an outage not yet through, by task
+	looked          bool                        // the first look for cut turns has begun
+	carrying        *agentlink.CutTurn          // the cut turn being carried on, as counted; nil for none
+	cause           error                       // why the connection is ending, once it is
+	offerDecided    bool                        // what the bridge is told of a running turn is settled
+	offerTaken      string                      // the turn taken over, "" for none
 	endOnce         sync.Once
 	leaving         *session       // the session whose turn goes on elsewhere as the connection ends
 	writing         sync.WaitGroup // turns posting their end, and requests being answered; added to under mu, before cause is set
@@ -146,9 +153,11 @@ func NewEngineFactory(d EngineDeps) func(c *connection) engine {
 		e.link = &link{e: e}
 		e.ws = d.Workspace(c.WorkspaceID(), c.UserID())
 		e.peer = newPeer(c.Send, e)
+		e.peer.sendAnswer, e.peer.resumes = c.SendAnswer, c.Resumes
 		e.q = newTurnQueue(e.runTurn, e.askForWork)
 		c.OnFrame(e.peer.receive)
 		c.OnControl(e.onControl)
+		c.OnLost(e.carryOnLost)
 		return e
 	}
 }
@@ -326,6 +335,9 @@ func (e *engineV1) attach() {
 	if e.deps.OnConnect != nil {
 		e.deps.OnConnect(e.ctx, e.c.WorkspaceID(), e.c.UserID())
 	}
+	e.mu.Lock()
+	e.looked = true
+	e.mu.Unlock()
 	e.carryOn()
 	if e.q.free() {
 		e.askForWork()
@@ -442,10 +454,20 @@ func (e *engineV1) teardown() {
 		for _, taskID := range e.ws.TasksLeftTo(e.linkID) {
 			idle[taskID] = true
 		}
+		// A removed member's bridge cannot come back either.
+		if errors.Is(cause, errGraceExpired) || errors.Is(cause, errAccessEnded) || errors.Is(cause, errGatewayGone) {
+			// A killed gateway started again is another connection, which found
+			// this one still holding the cut turns when it looked.
+			// A question that still waited has no busy session to tell of it.
+			e.mu.Lock()
+			asking := slices.Collect(maps.Values(e.asking))
+			e.mu.Unlock()
+			e.c.tellLost(append(e.turnsOf(cut), asking...))
+		}
 		// After the detach, so no new task is offered to the link meanwhile.
 		switch {
 		case errors.Is(cause, errServerShutdown), errors.Is(cause, errAccountReleased), len(idle) == 0:
-		case errors.Is(cause, errBridgeBye), errors.Is(cause, errProcessExited), errors.Is(cause, errReplaced):
+		case errors.Is(cause, errBridgeBye), errors.Is(cause, errGatewayGone), errors.Is(cause, errProcessExited), errors.Is(cause, errReplaced), errors.Is(cause, errTokenRetired):
 			// Often a relaunch, or the bridge is back already and its new
 			// link, once attached, is left the tasks: they stay ongoing for a grace window,
 			// for the agent to come back to. Not once the server is going,
@@ -472,7 +494,7 @@ func (e *engineV1) tellCut(cause error, cut map[int64]*session, leaving *session
 	switch {
 	case errors.Is(cause, errProcessExited):
 		note = noteProcessExited
-	case errors.Is(cause, errBridgeBye):
+	case errors.Is(cause, errBridgeBye), errors.Is(cause, errGatewayGone):
 		note = noteGatewayShutDown
 	}
 	// A released account's turns go on at its new owner, which carries them
@@ -678,6 +700,20 @@ func errorText(err error) string {
 		return rerr.Message
 	}
 	return err.Error()
+}
+
+// untilRead is agentlink.UntilRead for as long as the connection stands too.
+func (e *engineV1) untilRead(ctx context.Context, read func() error) error {
+	ctx, end := context.WithCancel(ctx)
+	defer end()
+	recovery.Go("acp: ending a read", func() {
+		select {
+		case <-e.c.Done():
+			end()
+		case <-ctx.Done():
+		}
+	})
+	return agentlink.UntilRead(ctx, e.lim.readWait, e.lim.readMost, read)
 }
 
 func (e *engineV1) note(taskID int64, text string) {

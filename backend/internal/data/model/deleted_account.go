@@ -37,6 +37,14 @@ type DeletedAccount struct {
 	Sessions []MachineSession
 	// GitLab is nil when the account had connected none.
 	GitLab *GitLabConnection
+	// WorkspaceIDs are the workspaces whose rows went, forks first.
+	WorkspaceIDs []int64
+	// SlackLinks are their Slack links, each with its token.
+	SlackLinks []SlackWorkspaceLink
+	// Imports are the imports that had not ended.
+	Imports []AccountImportJob
+	// Counts is what went, by table, with the files; only of an emptied one.
+	Counts map[string]int64
 }
 
 // MachineSession names a session by the machine it runs on.
@@ -47,7 +55,10 @@ type MachineSession struct {
 
 // DeletedFile is a file a deleted account left in storage, written with the
 // deletion and removed once the file is: a restart, or a bucket that fails,
-// would otherwise leave it at its public link with no row that names it.
+// would otherwise leave it at its public link with no row that names it. So is
+// an import's file that is no longer needed. One whose CreatedAt is yet to come
+// is only on its way in: its row goes once another names it, and otherwise the
+// file does, from then on.
 type DeletedFile struct {
 	// Store is one of the FileStore names below.
 	Store      string    `gorm:"primaryKey;type:varchar(16)"`
@@ -62,7 +73,8 @@ const (
 	FileStorePano        = "pano"
 	FileStoreHooks       = "hooks"
 	FileStoreAvatars     = "avatars"
+	FileStoreImports     = "imports"
 )
 
 // FileStores are all of them.
-var FileStores = []string{FileStoreAttachments, FileStoreSkills, FileStorePano, FileStoreHooks, FileStoreAvatars}
+var FileStores = []string{FileStoreAttachments, FileStoreSkills, FileStorePano, FileStoreHooks, FileStoreAvatars, FileStoreImports}

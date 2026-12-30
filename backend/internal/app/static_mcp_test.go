@@ -68,9 +68,9 @@ func TestStaticMCPURLServesTheTokensWorkspace(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	tokenA := mint(tokens.CreateMCPToken(userID, monoflake.ID(wsA).String(), "access"))
-	tokenB := mint(tokens.CreateMCPToken(userID, monoflake.ID(wsB).String(), "access"))
-	supervisor := mint(tokens.CreateSupervisorToken(userID, auth.SupervisorResource, "access"))
+	tokenA := mint(tokens.CreateMCPToken(userID, "", monoflake.ID(wsA).String(), "access"))
+	tokenB := mint(tokens.CreateMCPToken(userID, "", monoflake.ID(wsB).String(), "access"))
+	supervisor := mint(tokens.CreateSupervisorToken(userID, "", auth.SupervisorResource, "access"))
 
 	open := func(url, token string) string {
 		t.Helper()
@@ -159,7 +159,7 @@ func TestStaticMCPURLRefusesATokenFromBeforeAReset(t *testing.T) {
 	const url = "http://localhost/mcp/workspace"
 	open := func(workspaceID string) (token string, status int, session string) {
 		t.Helper()
-		token, err := tokens.CreateMCPToken(userID, workspaceID, "access")
+		token, err := tokens.CreateMCPToken(userID, "", workspaceID, "access")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -212,7 +212,7 @@ func TestNativeACPIsServedAtTheOriginOfTheMCPURL(t *testing.T) {
 				t.Fatal(err)
 			}
 			tokens := auth.NewTokenService(auth.TokenConfig{APISecret: "acp-test-secret", MCPSecret: "acp-test-secret"})
-			token, err := tokens.CreateMCPToken(monoflake.ID(user).String(), monoflake.ID(ws).String(), "access")
+			token, err := tokens.CreateMCPToken(monoflake.ID(user).String(), "", monoflake.ID(ws).String(), "access")
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -14,7 +14,7 @@ const fetchUser = vi.fn()
 vi.mock('../src/api', () => ({ fetchUser: () => fetchUser() }))
 
 const {
-  accountSettingsTabs, addOnApi, addOnIsOn, agentTextOf, memorySources, skillGroups, skillGroupsOn, workspaceTextNotices, addOnWebMCP, addOnsOn, adminConfig, linkPaths, panoDocParts, textLinks, onAddOns, pageRoutes, registeredAddOns, shortcutGroups,
+  accountList, accountSettingsTabs, addOnApi, addOnIsOn, agentTextOf, memorySources, skillGroups, skillGroupsOn, workspaceTextNotices, addOnWebMCP, addOnsOn, adminConfig, linkPaths, panoDocParts, pausedWorkParts, textLinks, onAddOns, pageRoutes, registeredAddOns, shortcutGroups,
   triggerTargets, useAddOns, whileOn, workspaceSettingsTabs,
 } = await import('../src/addons')
 const { bundledAddOns } = await import('../src/addOnRegistry')
@@ -39,6 +39,16 @@ describe('add-ons', () => {
     fetchUser.mockResolvedValue({ addons: ['full'] })
     // The bundle holds none, whatever the server says is on.
     expect(await skillGroupsOn()).toEqual([])
+  })
+
+  it('reads the accounts from the one add-on that lists them, when asked', async () => {
+    const a = { name: 'a', accounts: vi.fn(async () => [{ id: '1', name: 'Ada' }]) }
+    const b = { name: 'b', accounts: async () => [{ id: '2', name: 'Grace', note: 'Member' }] }
+    const read = accountList([notes, a, b])
+    expect(a.accounts).not.toHaveBeenCalled()
+    // Each list holds the person's own, so two would name it twice.
+    expect(await read()).toEqual([{ id: '1', name: 'Ada' }])
+    expect(accountList([notes])).toBeNull()
   })
 
   it('gives an agent the first add-on\'s text, else the workspace\'s own', () => {
@@ -128,6 +138,7 @@ describe('add-on slots', () => {
     expect(Object.keys(addOnApi([boards, lists, notes]))).toEqual(['listBoards', 'listLists'])
     expect(addOnApi([])).toEqual({})
     expect(panoDocParts([notes, { name: 'docs', panoDocParts: [Part] }])).toEqual([Part])
+    expect(pausedWorkParts([notes, { name: 'teams', pausedWorkParts: [Part] }])).toEqual([Part])
     expect(shortcutGroups([notes, boards]).map((g) => g.scope)).toEqual(['boards'])
     expect(triggerTargets([notes, boards]).map((t) => t.kind)).toEqual(['board'])
     expect(triggerTargets([])).toEqual([])
@@ -189,8 +200,7 @@ describe('add-on slots', () => {
 
     on.clear()
     const off = await routes[0].component()
-    expect(off.name).toBe('AddOnOff')
-    expect(off.render()).toBe(null)
+    expect(off.name).toBe('NotFoundView')
   })
 
   it('knows which are on from the user', async () => {

@@ -79,6 +79,11 @@ describe('isCacheableApiRead', () => {
     expect(isCacheableApiRead(attachment)).toBe(false)
   })
 
+  it('never keeps what a terminal showed', () => {
+    // It can hold a secret, and is kept in the server's memory alone.
+    expect(isCacheableApiRead('/api/v1/workspaces/ws1/terminal-text')).toBe(false)
+  })
+
   it('leaves the event streams to the network', () => {
     // An open stream held by the worker stops a new version activating.
     expect(isCacheableApiRead('/api/v1/events/stream')).toBe(false)
@@ -315,6 +320,17 @@ describe('serveOpenedAttachment', () => {
     const caches = { open: vi.fn(async () => ({ put: async () => {} })) }
     const served = new Response('pdf', { status: 200, headers: { 'content-length': '3' } })
     await expect(serveOpenedAttachment(request, { cacheNames, fetchImpl: answers(served), caches })).resolves.toBe(served)
+  })
+
+  it('renews after a switch of account under way, not across it', async () => {
+    const order = []
+    const locks = { request: async (name, _options, run) => { order.push(name); const res = await run(); order.push('released'); return res } }
+    const fetchImpl = vi.fn(async (input) => {
+      if (typeof input === 'string') { order.push('renewed'); return { ok: true, status: 200 } }
+      return order.length ? { status: 404 } : { status: 401 }
+    })
+    await serveOpenedAttachment(new Request('http://localhost/api/v1/workspaces/w/tasks/t/attachments/a'), { cacheNames: ['a'], fetchImpl, caches: { open: async () => ({ match: async () => undefined }) }, locks })
+    expect(order).toEqual(['agentrq:session', 'renewed', 'released'])
   })
 
   it('serves the cached copy while the server cannot answer, and the answer without one', async () => {

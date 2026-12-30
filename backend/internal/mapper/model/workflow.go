@@ -36,5 +36,6 @@ func FromWorkflowStepModelToWorkflowStepEntity(m model.WorkflowStep) entity.Work
 		Body:             m.Body,
 		Assignee:         m.Assignee,
 		AllowAllCommands: m.AllowAllCommands,
+		Status:           m.Status,
 	}
 }

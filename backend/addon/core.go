@@ -69,9 +69,9 @@ type Hooks struct {
 	ObjectCreated func(tx *gorm.DB, o Object) error
 	// AgentStarting follows the session of an agent about to be started on a
 	// machine, its row saved as starting, before the machine is asked: an
-	// error leaves no session, and nothing starts. One started again after it
-	// ended runs none, since it was let start already, and neither does an
-	// agent's sign-in, which is no agent.
+	// error leaves no session, and nothing starts. One restarted, or started
+	// again after it ended, runs none, since it was let start already, and
+	// neither does an agent's sign-in, which is no agent.
 	AgentStarting func(tx *gorm.DB, s AgentSession) error
 	// AccountDeleting runs as a person deletes their account, before its
 	// email address is erased: erase the address, email, from every row that
@@ -80,11 +80,18 @@ type Hooks struct {
 	AccountDeleting func(tx *gorm.DB, userID int64, email string, at time.Time) error
 	// AccountDeleted deletes every row the add-on keeps on the account
 	// userID, deleted at at: its memberships, what it wrote. The person was
-	// told that only an anonymous record stays. It runs once the
+	// told that an anonymous record stays, and what the web add-on's
+	// keptAtDeletion says. It runs once the
 	// account's workspaces, docs and other rows are gone and their hooks have run,
 	// and again in the days after and monthly, for what a request under way wrote
 	// behind the first: it must find nothing to do then, not fail.
 	AccountDeleted func(tx *gorm.DB, userID int64, at time.Time) error
+	// AccountEmptied deletes what the add-on keeps that the account userID
+	// owns, as Host.EmptyAccount empties it at at. The account stays, so keep
+	// what says who the person is and what they belong to, such as their
+	// memberships. It runs once the account's workspaces, docs and other rows
+	// are gone, and must find nothing to do when run again.
+	AccountEmptied func(tx *gorm.DB, userID int64, at time.Time) error
 }
 
 // Task is a task as a hook and Host.CreateTask give it.
@@ -94,8 +101,10 @@ type Task struct {
 	UserID      int64
 	WorkspaceID int64
 	Title       string
-	// Status is one of notstarted, ongoing, blocked, completed, rejected
-	// and cron.
+	// Status is one of notstarted, ongoing, blocked, completed, rejected,
+	// cron and paused: a schedule, or a task not begun, of somebody who left.
+	// A task made for them while an agent of theirs still runs is so from the
+	// start.
 	Status    string
 	CreatedAt time.Time
 	UpdatedAt time.Time

@@ -46,3 +46,56 @@ func TestWorkspaceAndAgentAreApart(t *testing.T) {
 		t.Errorf("AgentOf = %+v, want {ID:7}", got)
 	}
 }
+
+func TestWorkOf(t *testing.T) {
+	background := context.Background()
+	for name, c := range map[string]struct {
+		ctx  context.Context
+		want int64
+	}{
+		"nobody":                    {background, 0},
+		"no context":                {nil, 0},
+		"a person":                  {WithPerson(background, 7), 7},
+		"a person's agent":          {WithWorkspace(WithAgentPerson(background, 8), 3), 8},
+		"an agent of nobody known":  {WithWorkspace(WithAgentPerson(background, 0), 3), 0},
+		"an answer kept for theirs": {WithAnswer(WithAgentPerson(background, 8), 7), 8},
+	} {
+		if got := WorkOf(c.ctx); got != c.want {
+			t.Errorf("%s: work of %d, want %d", name, got, c.want)
+		}
+	}
+	if got := Person(WithAgentPerson(background, 8)); got != 0 {
+		t.Errorf("what an agent writes names person %d", got)
+	}
+}
+
+func TestClientOf(t *testing.T) {
+	own := WithClientOf(context.Background(), 7)
+	if ClientOf(nil) != 0 || ClientOf(context.Background()) != 0 || ClientOf(own) != 7 {
+		t.Error("the client's person is not the one attached")
+	}
+	if got := WorkOf(own); got != 0 {
+		t.Errorf("work of %d before the task is asked for", got)
+	}
+}
+
+func TestAt(t *testing.T) {
+	background := context.Background()
+	at := At{WorkspaceID: 3, TaskID: 4, AgentID: 5}
+	for name, c := range map[string]struct {
+		ctx  context.Context
+		want At
+	}{
+		"no context":        {nil, At{}},
+		"no agent":          {background, At{}},
+		"a workspace alone": {WithWorkspace(background, 3), At{WorkspaceID: 3}},
+		"an agent's task":   {WithAt(WithWorkspace(background, 9), at), at},
+	} {
+		if got := AtOf(c.ctx); got != c.want {
+			t.Errorf("%s: %+v, want %+v", name, got, c.want)
+		}
+	}
+	if ctx := WithAt(background, at); Workspace(ctx) != 0 || AgentOf(ctx) != (Agent{}) {
+		t.Error("where an agent is names who writes")
+	}
+}

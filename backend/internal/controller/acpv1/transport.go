@@ -9,12 +9,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
+	"strconv"
 	"sync"
 	"time"
 
 	"github.com/gorilla/websocket"
 	zlog "github.com/rs/zerolog/log"
 
+	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 )
 
@@ -84,22 +87,45 @@ func decodeControl(frame []byte) (control, error) {
 // pops from the head in amortised O(1), and the slice is compacted once half
 // of it is spent.
 type ring struct {
-	frames [][]byte
+	frames []*kept
 	head   int
 	first  int64 // sequence number of frames[head]
 	bytes  int
 	sent   int64 // frames ever pushed
 	broken bool  // overflowed: a resume would leave a gap, so none is allowed
+
+	// waiting is the answers whose arrival nobody was told of yet, oldest
+	// first. An overflow takes their frames, not the word that they arrived.
+	waiting []arrival
+}
+
+// arrival is what to call once the peer has the frame seq.
+type arrival struct {
+	seq int64
+	had func()
 }
 
 func newRing() ring { return ring{first: 1} }
 
-func (r *ring) push(f []byte) {
+// kept is a frame the bridge may not have. An answer that stands only for now
+// has the other two: now is it as it stands when it is to be sent again, and
+// had is called once the bridge has it.
+type kept struct {
+	frame []byte
+	now   func(context.Context) []byte
+	had   func()
+}
+
+func (r *ring) push(k *kept) {
+	f := k.frame
 	r.sent++
+	if k.had != nil {
+		r.waiting = append(r.waiting, arrival{r.sent, k.had})
+	}
 	if r.broken {
 		return
 	}
-	r.frames = append(r.frames, f)
+	r.frames = append(r.frames, k)
 	r.bytes += len(f)
 	if len(r.frames)-r.head > replayMaxFrames || r.bytes > replayMaxBytes {
 		r.broken, r.frames, r.head, r.bytes = true, nil, 0, 0
@@ -107,21 +133,41 @@ func (r *ring) push(f []byte) {
 }
 
 func (r *ring) ack(received int64) {
+	r.has(received)
 	for r.head < len(r.frames) && r.first <= received {
-		r.bytes -= len(r.frames[r.head])
+		r.bytes -= len(r.frames[r.head].frame)
 		r.frames[r.head] = nil
 		r.head++
 		r.first++
 	}
 	if r.head > 0 && r.head*2 >= len(r.frames) {
-		r.frames = append([][]byte(nil), r.frames[r.head:]...)
+		r.frames = append([]*kept(nil), r.frames[r.head:]...)
 		r.head = 0
 	}
 }
 
+// has tells the answers among the first received frames that the bridge has
+// them, each once.
+func (r *ring) has(received int64) {
+	for len(r.waiting) > 0 && r.waiting[0].seq <= received {
+		recovery.Go("acp: an answer arrived", r.waiting[0].had)
+		r.waiting = r.waiting[1:]
+	}
+}
+
+// standing is the kept answers past the peer's count that stand only for now.
+func (r *ring) standing(received int64) (answers []*kept) {
+	for i, k := range r.frames[r.head:] {
+		if r.first+int64(i) > received && k.now != nil {
+			answers = append(answers, k)
+		}
+	}
+	return answers
+}
+
 // after returns the frames past the peer's count, or false when they are no
 // longer all here: acknowledged already, never sent, or lost to an overflow.
-func (r *ring) after(received int64) ([][]byte, bool) {
+func (r *ring) after(received int64) ([]*kept, bool) {
 	switch {
 	case r.broken, received > r.sent, received+1 < r.first:
 		return nil, false
@@ -129,13 +175,16 @@ func (r *ring) after(received int64) ([][]byte, bool) {
 		return nil, true
 	}
 	start := r.head + int(received+1-r.first)
-	return append([][]byte(nil), r.frames[start:]...), true
+	return append([]*kept(nil), r.frames[start:]...), true
 }
 
 const (
 	errGraceExpired err = "the bridge did not come back within the grace window"
 	errBridgeBye    err = "the bridge shut down"
 	errReplaced     err = "the bridge started over on a new connection"
+	// errGatewayGone is errBridgeBye said by the bridge's machine: a killed
+	// one says no goodbye.
+	errGatewayGone err = "the machine says the bridge has ended"
 	// errServerShutdown ends every connection when this server goes away:
 	// the bridge reconnects to the next one, so nothing it held is over.
 	errServerShutdown err = "the server is shutting down"
@@ -159,6 +208,12 @@ type engine interface {
 type bridgeMeta struct {
 	BridgeVersion, Agent, Model, Effort, Mode, AuthMethod, Platform string
 	PermissionTimeout                                               time.Duration // <0 means the default; 0 means none
+	// member is who the bridge's token was made for, empty for the account's
+	// own: from the token, never a header.
+	member string
+	// session is the machine session agentrqd started the bridge as, 0 for
+	// one it did not, or a bridge that does not say.
+	session int64
 }
 
 // timing is a connection's copy of the package's timings, taken when it is
@@ -192,12 +247,14 @@ type connection struct {
 
 	mu        sync.Mutex
 	ws        *websocket.Conn
-	out       chan []byte
+	out       chan outgoing
 	sent      ring
 	received  int64
 	unacked   int
 	grace     *time.Timer
 	graceGen  int  // which detach the running grace timer belongs to
+	gone      bool // its machine says the bridge has ended
+	resumes   int  // how often a socket was put under it
 	attached  bool // the state onState last learned, or is about to
 	ended     bool
 	err       error
@@ -209,6 +266,7 @@ type connection struct {
 	onFrame   func([]byte)
 	onControl func(control)
 	onState   func(bool)
+	onLost    func([]agentlink.CutTurn)
 }
 
 func newConnection(id string, workspaceID int64, userID string, meta bridgeMeta) *connection {
@@ -266,6 +324,30 @@ func (c *connection) OnFrame(fn func([]byte))    { c.onFrame = fn }
 func (c *connection) OnControl(fn func(control)) { c.onControl = fn }
 func (c *connection) Done() <-chan struct{}      { return c.done }
 
+// OnLost is told the turns another of the workspace's connections had when it
+// did not come back within its grace window, once its engine has torn down.
+func (c *connection) OnLost(fn func([]agentlink.CutTurn)) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.onLost = fn
+}
+
+// tellLost tells the workspace's other connections that this one did not come
+// back, with the turns it had.
+func (c *connection) tellLost(turns []agentlink.CutTurn) {
+	if c.hub == nil || len(turns) == 0 {
+		return
+	}
+	for _, o := range c.hub.others(c) {
+		o.mu.Lock()
+		fn := o.onLost
+		o.mu.Unlock()
+		if fn != nil {
+			recovery.Go("acp: telling of a lost connection", func() { fn(turns) })
+		}
+	}
+}
+
 // OnState is told when a socket attaches (true) and when one drops into the
 // grace window (false), in order and from one goroutine. A drop and a resume
 // close together may be told as nothing at all.
@@ -288,16 +370,54 @@ func (c *connection) reaches() bool {
 	return !c.ended && c.ws != nil
 }
 
+// outgoing is a frame for the socket's writer. One with a seq is an answer the
+// workspace waits to know the arrival of: a ping goes after it, whose pong
+// says that the bridge has everything up to that ACP frame.
+type outgoing struct {
+	frame []byte
+	seq   int64
+}
+
 // Send queues one ACP frame for the bridge. It never blocks: while detached the
 // frame waits in the ring, and a socket that cannot keep up is dropped into
 // the grace window rather than allowed to stall the engine.
 func (c *connection) Send(frame []byte) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.sendLocked(&kept{frame: frame})
+}
+
+// Resumes is how often a socket was put under the connection so far.
+func (c *connection) Resumes() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.resumes
+}
+
+// SendAnswer is Send for an answer that stands only for now: see kept. since is
+// what Resumes was before frame was settled. If the bridge came back meanwhile,
+// renew has not seen the answer, and what it stands on may have gone while the
+// line was down: now is asked first.
+func (c *connection) SendAnswer(since int, frame []byte, now func(context.Context) []byte, had func()) error {
+	for {
+		c.mu.Lock()
+		if c.resumes == since || c.ended {
+			defer c.mu.Unlock()
+			return c.sendLocked(&kept{frame: frame, now: now, had: had})
+		}
+		since = c.resumes
+		c.mu.Unlock()
+		ctx, cancel := context.WithTimeout(context.Background(), renewWithin)
+		frame = now(ctx)
+		cancel()
+	}
+}
+
+func (c *connection) sendLocked(k *kept) error {
 	if c.ended {
 		return errPeerClosed
 	}
-	c.sent.push(frame)
+	c.sent.push(k)
 	if c.ws == nil {
 		if c.sent.broken {
 			c.endLocked(errNotResumable)
@@ -305,11 +425,18 @@ func (c *connection) Send(frame []byte) error {
 		return nil
 	}
 	select {
-	case c.out <- frame:
+	case c.out <- outgoingOf(k, c.sent.sent):
 	default:
 		c.detachLocked(errSlowBridge)
 	}
 	return nil
+}
+
+func outgoingOf(k *kept, seq int64) outgoing {
+	if k.had == nil {
+		seq = 0
+	}
+	return outgoing{frame: k.frame, seq: seq}
 }
 
 // Control sends a control frame on the current socket, if there is one.
@@ -320,7 +447,7 @@ func (c *connection) Control(ctl control) {
 		return
 	}
 	select {
-	case c.out <- encodeControl(ctl):
+	case c.out <- outgoing{frame: encodeControl(ctl)}:
 	default:
 		c.detachLocked(errSlowBridge)
 	}
@@ -331,6 +458,9 @@ func (c *connection) Control(ctl control) {
 // order, because nothing else can be queued while the lock is held. A socket
 // still attached is dropped first: the bridge has given up on it.
 func (c *connection) attach(ws *websocket.Conn, peerReceived int64, resumed bool) error {
+	if err := c.renew(peerReceived); err != nil {
+		return err
+	}
 	c.deliverMu.Lock()
 	defer c.deliverMu.Unlock()
 	c.mu.Lock()
@@ -352,12 +482,12 @@ func (c *connection) attach(ws *websocket.Conn, peerReceived int64, resumed bool
 		c.grace = nil
 	}
 	c.ws = ws
-	c.out = make(chan []byte, outboundQueueCap+len(replay)+1)
+	c.out = make(chan outgoing, outboundQueueCap+len(replay)+1)
 	received := c.received
-	c.out <- encodeControl(control{Kind: "welcome", ConnectionID: c.id, Resumed: &resumed,
-		Received: &received, GraceSeconds: int(c.timing.grace / time.Second)})
-	for _, f := range replay {
-		c.out <- f
+	c.out <- outgoing{frame: encodeControl(control{Kind: "welcome", ConnectionID: c.id, Resumed: &resumed,
+		Received: &received, GraceSeconds: int(c.timing.grace / time.Second)})}
+	for i, k := range replay {
+		c.out <- outgoingOf(k, peerReceived+int64(i)+1)
 	}
 	c.unacked = 0
 	go c.writer(ws, c.out)
@@ -366,11 +496,68 @@ func (c *connection) attach(ws *websocket.Conn, peerReceived int64, resumed bool
 	return nil
 }
 
+// renewWithin is how long a bridge that is back waits for its answers to be
+// looked at again, all of them together: what is not known by then is a no.
+var renewWithin = 2 * time.Second
+
+// renew has every answer the bridge has not received, and is about to be sent
+// again, say what stands now. It is asked without the lock: it reads the
+// database, and the bridge is back, so its grace ends first.
+func (c *connection) renew(peerReceived int64) error {
+	c.mu.Lock()
+	_, ok := c.sent.after(peerReceived)
+	switch {
+	case c.ended:
+		c.mu.Unlock()
+		return errPeerClosed
+	case !ok:
+		c.mu.Unlock()
+		return errNotResumable
+	case c.grace != nil:
+		c.grace.Stop()
+		c.grace = nil
+		c.graceGen++ // it may have fired already
+	}
+	c.resumes++
+	c.mu.Unlock()
+	defer recovery.Log("acp: looking at the answers kept for an agent", c.fail)
+	ctx, cancel := context.WithTimeout(context.Background(), renewWithin)
+	defer cancel()
+	asked := map[*kept]bool{}
+	for {
+		c.mu.Lock()
+		answers := slices.DeleteFunc(c.sent.standing(peerReceived), func(k *kept) bool { return asked[k] })
+		c.mu.Unlock()
+		if len(answers) == 0 {
+			return nil
+		}
+		for _, k := range answers {
+			asked[k] = true
+			frame := k.now(ctx)
+			c.mu.Lock()
+			if slices.Contains(c.sent.frames, k) {
+				c.sent.bytes += len(frame) - len(k.frame)
+			}
+			k.frame = frame
+			c.mu.Unlock()
+		}
+	}
+}
+
 func (c *connection) reader(ws *websocket.Conn) {
 	defer recovery.Log("acp: reading from an agent", c.fail)
 	ws.SetReadLimit(c.timing.readLimit)
 	_ = ws.SetReadDeadline(time.Now().Add(c.timing.pong))
-	ws.SetPongHandler(func(string) error { return ws.SetReadDeadline(time.Now().Add(c.timing.pong)) })
+	ws.SetPongHandler(func(seq string) error {
+		if n, err := strconv.ParseInt(seq, 10, 64); err == nil {
+			c.mu.Lock()
+			if c.ws == ws {
+				c.sent.has(n)
+			}
+			c.mu.Unlock()
+		}
+		return ws.SetReadDeadline(time.Now().Add(c.timing.pong))
+	})
 	for {
 		kind, frame, err := ws.ReadMessage()
 		if err != nil {
@@ -446,7 +633,7 @@ func (c *connection) fail() { c.End(recovery.ErrPanicked) }
 // writer is the socket's only writer, as gorilla requires; WriteControl is
 // the one call allowed from elsewhere. Once out is closed it sends the close
 // End asked for, after everything queued before it.
-func (c *connection) writer(ws *websocket.Conn, out chan []byte) {
+func (c *connection) writer(ws *websocket.Conn, out chan outgoing) {
 	defer recovery.Log("acp: writing to an agent", c.fail)
 	ping := time.NewTicker(c.timing.ping)
 	acks := time.NewTicker(c.timing.ack)
@@ -458,7 +645,7 @@ func (c *connection) writer(ws *websocket.Conn, out chan []byte) {
 	for {
 		var err error
 		select {
-		case frame, open := <-out:
+		case o, open := <-out:
 			if !open {
 				c.mu.Lock()
 				code, text := c.closeCode, c.closeText
@@ -469,7 +656,10 @@ func (c *connection) writer(ws *websocket.Conn, out chan []byte) {
 				return
 			}
 			_ = ws.SetWriteDeadline(time.Now().Add(writeWait))
-			err = ws.WriteMessage(websocket.TextMessage, frame)
+			err = ws.WriteMessage(websocket.TextMessage, o.frame)
+			if err == nil && o.seq != 0 {
+				err = ws.WriteControl(websocket.PingMessage, strconv.AppendInt(nil, o.seq, 10), time.Now().Add(writeWait))
+			}
 		case <-ping.C:
 			err = ws.WriteControl(websocket.PingMessage, nil, time.Now().Add(writeWait))
 		case <-acks.C:
@@ -504,8 +694,24 @@ func (c *connection) detach(ws *websocket.Conn, err error) {
 	c.detachLocked(err)
 }
 
+// bridgeGone ends the connection now if its socket is lost, else as it is: the
+// machine's word may come first.
+func (c *connection) bridgeGone() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.gone = true
+	if c.grace != nil {
+		c.endLocked(errGatewayGone)
+	}
+}
+
 // detachLocked needs a socket attached, as every caller has checked.
 func (c *connection) detachLocked(err error) {
+	if c.gone {
+		c.releaseLocked()
+		c.endLocked(errGatewayGone)
+		return
+	}
 	zlog.Info().Str("connection", c.id).Err(err).Msg("acp v1: bridge socket lost; holding the connection for its grace window")
 	c.releaseLocked()
 	if c.sent.broken {

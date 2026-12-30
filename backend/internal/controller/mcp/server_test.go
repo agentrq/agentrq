@@ -91,11 +91,11 @@ func TestWorkspaceServer_HandleGetWorkspace(t *testing.T) {
 		name:        "My Workspace",
 		description: "My Description",
 		pubsub:      mockPS,
-		listTasks: func(ctx context.Context, _ ListTasksFilter) ([]entity.Task, error) {
-			return []entity.Task{
-				{Status: "ongoing"},
-				{Status: "completed"},
-			}, nil
+		countTasks: func(_ context.Context, f ListTasksFilter) (int64, error) {
+			if f.Status[0] == "ongoing" || f.Status[0] == "completed" {
+				return 1, nil
+			}
+			return 0, nil
 		},
 	}
 
@@ -110,9 +110,22 @@ func TestWorkspaceServer_HandleGetWorkspace(t *testing.T) {
 	}
 
 	text := res.Content[0].(*mcp.TextContent).Text
-	if !contains(text, "Workspace: My Workspace") || !contains(text, "Ongoing: 1") || !contains(text, "Completed: 1") {
+	if !contains(text, "Workspace: My Workspace") || !contains(text, "Ongoing: 1") || !contains(text, "Completed: 1") || contains(text, "Paused") {
 		t.Errorf("unexpected content: %s", text)
 	}
+
+	count := ps.countTasks
+	ps.countTasks = func(_ context.Context, f ListTasksFilter) (int64, error) {
+		if f.Status[0] == "paused" {
+			return 2, nil
+		}
+		return 0, nil
+	}
+	res, _, _ = ps.handleGetWorkspace(context.Background(), nil, nil)
+	if text := res.Content[0].(*mcp.TextContent).Text; !contains(text, "- Paused until an admin starts them again: 2") {
+		t.Errorf("with paused tasks, workspace get answered %s", text)
+	}
+	ps.countTasks = count
 
 	// The mission it answers is the one read for its agent now: a team's.
 	ps.SetWorkspaceMission(func(context.Context) string { return "The team's mission." })
@@ -127,9 +140,9 @@ func TestWorkspaceServer_HandleGetWorkspace(t *testing.T) {
 		t.Errorf("with no team mission, workspace get answered %s", text)
 	}
 
-	// Error case: listTasks fails
-	ps.listTasks = func(ctx context.Context, _ ListTasksFilter) ([]entity.Task, error) {
-		return nil, fmt.Errorf("database unavailable")
+	// Error case: the count fails
+	ps.countTasks = func(context.Context, ListTasksFilter) (int64, error) {
+		return 0, fmt.Errorf("database unavailable")
 	}
 	res, _, _ = ps.handleGetWorkspace(context.Background(), nil, nil)
 	if !res.IsError || !contains(res.Content[0].(*mcp.TextContent).Text, "database unavailable") {
@@ -237,7 +250,7 @@ func TestWorkspaceServer_HandleCreateTask_LeavesTaskCreatedToTheForwarder(t *tes
 
 	const workspaceID int64 = 100
 	bus := eventbus.New()
-	sub := bus.Subscribe(workspaceID, "")
+	sub := bus.Subscribe(workspaceID, "", "")
 	t.Cleanup(func() { bus.Unsubscribe(workspaceID, "", sub) })
 
 	ps := &WorkspaceServer{
@@ -340,8 +353,8 @@ func TestWorkspaceServer_HandleReply(t *testing.T) {
 	}
 	// The server saves the files, under ids of its own, before posting.
 	want := []entity.Attachment{
-		{ID: monoflake.ID(900).String(), Filename: "f.txt", MimeType: "text/plain"},
-		{ID: monoflake.ID(901).String(), Filename: "n.md", MimeType: "text/markdown"},
+		{ID: monoflake.ID(900).String(), Filename: "f.txt", MimeType: "text/plain", Size: 2},
+		{ID: monoflake.ID(901).String(), Filename: "n.md", MimeType: "text/markdown", Size: 4},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("reply got attachments %#v", got)
@@ -744,7 +757,7 @@ func TestWorkspaceServer_HandleGetTask_NextTask(t *testing.T) {
 	mockPS.EXPECT().Publish(gomock.Any(), gomock.Any()).Return(&pubsub.PublishResponse{}, nil).AnyTimes()
 
 	// Case 1: Success
-	ps.getNextTask = func(ctx context.Context) (entity.Task, error) {
+	ps.getNextTask = func(ctx context.Context, _ []string) (entity.Task, error) {
 		return entity.Task{
 			ID:    42,
 			Title: "Test Task",
@@ -768,7 +781,7 @@ func TestWorkspaceServer_HandleGetTask_NextTask(t *testing.T) {
 	}
 
 	// Case 1b: Success with attachments
-	ps.getNextTask = func(ctx context.Context) (entity.Task, error) {
+	ps.getNextTask = func(ctx context.Context, _ []string) (entity.Task, error) {
 		return entity.Task{
 			ID:          43,
 			Title:       "Task with Attachments",
@@ -783,7 +796,7 @@ func TestWorkspaceServer_HandleGetTask_NextTask(t *testing.T) {
 	}
 
 	// Case 2: Not Found
-	ps.getNextTask = func(ctx context.Context) (entity.Task, error) {
+	ps.getNextTask = func(ctx context.Context, _ []string) (entity.Task, error) {
 		return entity.Task{}, entity.ErrNotFound
 	}
 	res, _, _ = ps.handleGetTask(context.Background(), nil, GetTaskParams{})
@@ -796,7 +809,7 @@ func TestWorkspaceServer_HandleGetTask_NextTask(t *testing.T) {
 	}
 
 	// Case 3: Error
-	ps.getNextTask = func(ctx context.Context) (entity.Task, error) {
+	ps.getNextTask = func(ctx context.Context, _ []string) (entity.Task, error) {
 		return entity.Task{}, fmt.Errorf("database unavailable")
 	}
 	res, _, _ = ps.handleGetTask(context.Background(), nil, GetTaskParams{})
@@ -1198,7 +1211,7 @@ func TestWorkspaceServer_HandleElicit_FormAccept(t *testing.T) {
 	requestID := monoflake.ID(123).String()
 	go func() {
 		time.Sleep(20 * time.Millisecond)
-		if err := ps.RespondToElicitation(requestID, "accept", map[string]any{"name": "Alice"}); err != nil {
+		if err := ps.RespondToElicitation(context.Background(), requestID, "accept", map[string]any{"name": "Alice"}); err != nil {
 			t.Errorf("RespondToElicitation failed: %v", err)
 		}
 	}()
@@ -1273,7 +1286,7 @@ func TestWorkspaceServer_HandleElicit_URLDecline(t *testing.T) {
 	requestID := monoflake.ID(456).String()
 	go func() {
 		time.Sleep(20 * time.Millisecond)
-		_ = ps.RespondToElicitation(requestID, "decline", nil)
+		_ = ps.RespondToElicitation(context.Background(), requestID, "decline", nil)
 	}()
 
 	params := ElicitParams{
@@ -1456,7 +1469,7 @@ func TestWorkspaceServer_HandleElicit_ContextCancelledWithoutMetadataUpdater(t *
 
 func TestWorkspaceServer_RespondToElicitation_NotFound(t *testing.T) {
 	ps := &WorkspaceServer{elicitations: map[string]chan elicitationResponse{}}
-	err := ps.RespondToElicitation("does-not-exist", "accept", nil)
+	err := ps.RespondToElicitation(context.Background(), "does-not-exist", "accept", nil)
 	if err == nil {
 		t.Fatal("expected error for unknown request ID")
 	}
@@ -1470,9 +1483,9 @@ func TestWorkspaceServer_RespondToElicitation_AlreadyAnswered(t *testing.T) {
 	ch <- elicitationResponse{Action: "accept"}
 	ps := &WorkspaceServer{elicitations: map[string]chan elicitationResponse{"req-1": ch}}
 
-	// The buffer is already full; a second send must not block or error.
-	if err := ps.RespondToElicitation("req-1", "decline", nil); err != nil {
-		t.Fatalf("unexpected error: %v", err)
+	// The buffer is already full: a second send must not block, and is refused.
+	if err := ps.RespondToElicitation(context.Background(), "req-1", "decline", nil); !errors.Is(err, ErrAnsweredBefore) {
+		t.Fatalf("answered with %v", err)
 	}
 }
 
@@ -1496,7 +1509,7 @@ func TestWorkspaceServer_HandleElicit_ZeroMessageID(t *testing.T) {
 	requestID := monoflake.ID(987).String()
 	go func() {
 		time.Sleep(20 * time.Millisecond)
-		_ = ps.RespondToElicitation(requestID, "accept", map[string]any{"ok": true})
+		_ = ps.RespondToElicitation(context.Background(), requestID, "accept", map[string]any{"ok": true})
 	}()
 
 	params := ElicitParams{
@@ -1538,7 +1551,7 @@ func TestWorkspaceServer_HandleElicit_TimeoutClampedToMax(t *testing.T) {
 	requestID := monoflake.ID(111).String()
 	go func() {
 		time.Sleep(20 * time.Millisecond)
-		_ = ps.RespondToElicitation(requestID, "accept", nil)
+		_ = ps.RespondToElicitation(context.Background(), requestID, "accept", nil)
 	}()
 
 	// Requesting far more than the 1-hour cap must not make the handler

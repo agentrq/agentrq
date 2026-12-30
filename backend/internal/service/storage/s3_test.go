@@ -89,6 +89,40 @@ func TestS3Storage(t *testing.T) {
 	})
 }
 
+// A large blob has longer to go and come; deleting it does not.
+func TestS3Large(t *testing.T) {
+	client := s3mocks.NewMockService(gomock.NewController(t))
+	s := NewS3Large(client, "imports", time.Hour)
+	long := func(ctx context.Context) bool { at, ok := ctx.Deadline(); return ok && time.Until(at) > time.Minute }
+	client.EXPECT().PutPrivate(gomock.Any(), "imports", "k", []byte("x"), gomock.Any()).DoAndReturn(func(ctx context.Context, _, _ string, _ []byte, _ string) (string, error) {
+		if !long(ctx) {
+			t.Error("storing it is cut short")
+		}
+		return "", nil
+	})
+	client.EXPECT().Get(gomock.Any(), "imports", "k").DoAndReturn(func(ctx context.Context, _, _ string) ([]byte, error) {
+		if !long(ctx) {
+			t.Error("reading it is cut short")
+		}
+		return []byte("x"), nil
+	})
+	client.EXPECT().Delete(gomock.Any(), "imports", "k").DoAndReturn(func(ctx context.Context, _, _ string) error {
+		if long(ctx) {
+			t.Error("a store that hangs is waited for")
+		}
+		return nil
+	})
+	if err := SaveRaw(s, "k", []byte("x"), ""); err != nil {
+		t.Error(err)
+	}
+	if _, err := s.LoadRaw("k"); err != nil {
+		t.Error(err)
+	}
+	if err := s.Delete("k"); err != nil {
+		t.Error(err)
+	}
+}
+
 func TestS3PublicStorage(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	client := s3mocks.NewMockService(ctrl)
@@ -351,5 +385,62 @@ func TestS3PublicStorage_RealClient(t *testing.T) {
 	}
 	if len(bucket.types) != 1 || bucket.types[0] != "image/gif" || bucket.acls[0] != "" {
 		t.Errorf("uploaded as %q with ACL %q", bucket.types, bucket.acls)
+	}
+}
+
+func TestSaveRawAttachment(t *testing.T) {
+	client := s3mocks.NewMockService(gomock.NewController(t))
+	s := NewS3Public(client, "attachments", "https://app.example/storage/artifacts")
+	key := AttachmentKey(1, 2, "id")
+	data := []byte("html")
+	client.EXPECT().PutPrivate(gomock.Any(), "attachments", key, data, "application/octet-stream").Return("etag", nil)
+	client.EXPECT().PublicURL(gomock.Any(), "attachments", key).Return("https://cdn/" + key)
+	if link, err := SaveRawAttachment(s, 1, 2, "id", data, "text/html"); err != nil || link != "https://cdn/"+key {
+		t.Fatalf("got %q, %v", link, err)
+	}
+	if link, err := SaveRawAttachment(s, 1, 2, "../bad", data, "text/html"); err == nil || link != "" {
+		t.Fatalf("invalid key got %q, %v", link, err)
+	}
+	// A store implementing only Service still accepts base64.
+	local, err := NewNested(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if link, err := SaveRawAttachment(struct{ Service }{local}, 1, 2, "id", data, "text/html"); err != nil || link != "" {
+		t.Fatalf("private store got %q, %v", link, err)
+	}
+	if b, err := local.LoadRaw(key); err != nil || string(b) != "html" {
+		t.Fatalf("stored %q, %v", b, err)
+	}
+}
+
+// Only a blob known to be in the bucket gets the bucket's link, any other the
+// server's own.
+func TestShareURL(t *testing.T) {
+	for name, tc := range map[string]struct{ public, saved, want string }{
+		"no publicUrl":          {"", "https://app.example/storage/a/k", "https://app.example/storage/a/k"},
+		"saved under it":        {"https://cdn/a/k", "https://cdn/a/k", "https://cdn/a/k"},
+		"saved at the bucket":   {"https://cdn/a/k", "https://s3.example/b/a/k", "https://app.example/storage/a/k"},
+		"saved by the server":   {"https://cdn/a/k", "https://app.example/storage/a/k", "https://app.example/storage/a/k"},
+		"at its former address": {"https://cdn/a/k", "https://old.example/storage/a/k", "https://app.example/storage/a/k"},
+		"no link saved":         {"https://cdn/a/k", "", "https://cdn/a/k"},
+	} {
+		// One each: a mock keeps to the first answer it was given.
+		client := s3mocks.NewMockService(gomock.NewController(t))
+		client.EXPECT().PublicURL(gomock.Any(), "a", "k").Return(tc.public).AnyTimes()
+		s := WithFallback(NewS3Public(client, "a", "https://app.example/storage/a"), NewS3(client, "old"))
+		if got := ShareURL(s, "k", tc.saved); got != tc.want {
+			t.Errorf("%s: %q, want %q", name, got, tc.want)
+		}
+	}
+	local, err := NewNestedPublic(t.TempDir(), "https://app.example/storage/a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ShareURL(local, "k", ""); got != "https://app.example/storage/a/k" {
+		t.Errorf("on disk: %q", got)
+	}
+	if got := ShareURL(struct{ Service }{local}, "k", ""); got != "" {
+		t.Errorf("a private store: %q", got)
 	}
 }

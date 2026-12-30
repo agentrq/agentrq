@@ -10,8 +10,11 @@ package access
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync/atomic"
 	"time"
+
+	"github.com/mustafaturan/monoflake"
 
 	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -37,25 +40,119 @@ func NewAuthenticator(tokens auth.TokenService, a *addon.Authn, recheckEvery tim
 	if a == nil {
 		return auth.NewRootAuthenticator(tokens)
 	}
+	var worksOn auth.WorksOn
+	if a.WorksOn != nil {
+		worksOn = func(ctx context.Context, personID, accountID string) (bool, error) {
+			return a.WorksOn(ctx, monoflake.IDFromBase62(personID).Int64(), monoflake.IDFromBase62(accountID).Int64())
+		}
+	}
 	return auth.NewAddOnAuthenticator(tokens, recheckEvery, func(ctx context.Context, token string) (auth.Identity, error) {
 		id, err := a.Authenticate(ctx, token)
 		if err != nil {
 			return auth.Identity{}, err
 		}
 		return mapper.FromAddOnIdentityToIdentity(id), nil
+	}, worksOn, noAccount(a))
+}
+
+// noAccount asks the add-on who has no account of their own; nil with none
+// that says.
+func noAccount(a *addon.Authn) auth.NoAccount {
+	if a.NoAccount == nil {
+		return nil
+	}
+	return func(ctx context.Context, personID string) (bool, error) {
+		return a.NoAccount.Is(ctx, monoflake.IDFromBase62(personID).Int64())
+	}
+}
+
+// startsInWait bounds the question of where a person starts.
+const startsInWait = 10 * time.Second
+
+// StartsIn says which account a browser that keeps no choice for personID
+// starts on, as the add-on that signs people in answers it: nil with none that
+// does. No answer, and no account, are ErrUnavailable, never their own.
+func StartsIn(a *addon.Authn) func(ctx context.Context, personID string) (string, error) {
+	if a == nil || a.StartsIn == nil {
+		return nil
+	}
+	return func(ctx context.Context, personID string) (string, error) {
+		account, err := auth.AskAddOn(ctx, startsInWait, func(ctx context.Context) (int64, error) {
+			return a.StartsIn(ctx, monoflake.IDFromBase62(personID).Int64())
+		})
+		if err != nil {
+			// Not wrapped: an ErrNotSignedIn from here must not pass for one of
+			// Authenticate's, which signs them in on their own.
+			return "", fmt.Errorf("%w: %v", auth.ErrUnavailable, err)
+		}
+		if account <= 0 {
+			return "", fmt.Errorf("%w: it starts them on no account", auth.ErrUnavailable)
+		}
+		return monoflake.ID(account).String(), nil
+	}
+}
+
+// KeptOut watches over a person's open connection to accountID, and closes the
+// channel once the person is kept out or deleted, or may no longer work on that
+// account. The person is read each time, as a ticket names them by id alone. Root on its
+// own account is never kept out, so not read: a database that fails for a
+// moment would close its connections.
+func KeptOut(authn auth.Authenticator, accounts Accounts) func(ctx context.Context, personID, accountID int64) <-chan struct{} {
+	return func(ctx context.Context, personID, accountID int64) <-chan struct{} {
+		if personID == rootaccount.ID && accountID == personID {
+			return nil
+		}
+		return authn.Watch(ctx, func(ctx context.Context) (auth.Identity, error) {
+			who, err := identityOf(ctx, accounts, personID)
+			// Deleted: a server that has not yet read of it need not wait to. A
+			// failed look-up is no deletion.
+			if errors.Is(err, entity.ErrNotFound) {
+				err = addon.ErrNotSignedIn
+			}
+			if accountID != personID {
+				who.Account = monoflake.ID(accountID).String()
+			}
+			return who, err
+		})
+	}
+}
+
+// AccountKeptOut is KeptOut about an account and not about who holds it: what
+// its agents show goes on for those who work there.
+func AccountKeptOut(authn auth.Authenticator, accounts Accounts) func(ctx context.Context, accountID int64) <-chan struct{} {
+	return func(ctx context.Context, accountID int64) <-chan struct{} {
+		return KeptOut(ofItsAccount{authn}, accounts)(ctx, accountID, accountID)
+	}
+}
+
+type ofItsAccount struct{ auth.Authenticator }
+
+func (a ofItsAccount) Watch(ctx context.Context, who func(ctx context.Context) (auth.Identity, error)) <-chan struct{} {
+	return a.Authenticator.Watch(ctx, func(ctx context.Context) (auth.Identity, error) {
+		id, err := who(ctx)
+		id.ForItsAccount = true
+		return id, err
 	})
 }
 
-// KeptOut watches over an account's open connection, and closes the channel
-// once the account is kept out. It is read each time, as a ticket names it by
-// id alone. Root's is never kept out, so not read: a database that fails for a
-// moment would close its connections.
-func KeptOut(authn auth.Authenticator, accounts Accounts) func(ctx context.Context, userID int64) <-chan struct{} {
-	return func(ctx context.Context, userID int64) <-chan struct{} {
-		if userID == rootaccount.ID {
+// StillAdmitted asks once, before a connection a ticket opens, what KeptOut
+// asks while it is open: the ticket may be from before.
+func StillAdmitted(authn auth.Authenticator, accounts Accounts) func(ctx context.Context, personID, accountID int64) error {
+	return func(ctx context.Context, personID, accountID int64) error {
+		if personID == rootaccount.ID && accountID == personID {
 			return nil
 		}
-		return authn.Watch(ctx, func(ctx context.Context) (auth.Identity, error) { return identityOf(ctx, accounts, userID) })
+		who, err := identityOf(ctx, accounts, personID)
+		if errors.Is(err, entity.ErrNotFound) {
+			return addon.ErrNotSignedIn
+		}
+		if err != nil {
+			return fmt.Errorf("%w: %w", auth.ErrUnavailable, err)
+		}
+		if accountID != personID {
+			who.Account = monoflake.ID(accountID).String()
+		}
+		return authn.Recheck(ctx, who)
 	}
 }
 

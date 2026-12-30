@@ -55,10 +55,10 @@ func mcpHostApp(t *testing.T, mcpHost string) (a *App, workspace int64, wsToken,
 	tokens := auth.NewTokenService(auth.TokenConfig{APISecret: "acp-test-secret", MCPSecret: "acp-test-secret"})
 	userID := monoflake.ID(user).String()
 	var err error
-	if wsToken, err = tokens.CreateMCPToken(userID, monoflake.ID(ws).String(), "access"); err != nil {
+	if wsToken, err = tokens.CreateMCPToken(userID, "", monoflake.ID(ws).String(), "access"); err != nil {
 		t.Fatal(err)
 	}
-	if supervisor, err = tokens.CreateSupervisorToken(userID, auth.SupervisorResource, "access"); err != nil {
+	if supervisor, err = tokens.CreateSupervisorToken(userID, "", auth.SupervisorResource, "access"); err != nil {
 		t.Fatal(err)
 	}
 	return a, ws, wsToken, supervisor, newTestToken(t, tokens, userID)
@@ -181,6 +181,20 @@ func TestMCPHostIsAHostOfItsOwn(t *testing.T) {
 	}
 	if rec := mcpHostGet(a, app+"/", "Accept", "text/html"); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "<html") {
 		t.Errorf("the web app = %d %s", rec.Code, rec.Body)
+	}
+	// Every path on the MCP host is MCP's, the public add-on routes' too, so
+	// their bounds are not: MCP takes a larger body than they do.
+	padded := strings.Repeat(" ", 1<<20) + call
+	want, _, _ := staticMCPPost(a, mcp+"/mcp", supervisor, coreSession, padded)
+	if code, _, body := staticMCPPost(a, mcp+"/api/v1/public/addons/x", supervisor, coreSession, padded); want != http.StatusOK || code != want {
+		t.Errorf("a large call at a public route's path = %d %.200s, at /mcp %d", code, body, want)
+	}
+	// The mux matches the host as it is written: any other writing of it
+	// reaches the public routes, and is bounded as they are.
+	for _, url := range []string{app, "https://AGENTS.example.com"} {
+		if code, _, body := staticMCPPost(a, url+"/api/v1/public/addons/x", "", "", padded); code != http.StatusRequestEntityTooLarge {
+			t.Errorf("%s = %d %.200s, want 413", url, code, body)
+		}
 	}
 	for _, url := range []string{"https://mcp.example.com/mcp", "https://app.example.com/", "https://1.mcp.example.com/"} {
 		if rec := mcpHostGet(a, url); rec.Code != http.StatusNotFound {

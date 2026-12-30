@@ -379,7 +379,7 @@
                     </div>
 
                     <!-- Connection Status Banner -->
-                    <div class="p-6 border rounded-sm flex items-center justify-between gap-6 shadow-sm"
+                    <div class="p-6 border rounded-sm flex flex-wrap items-center justify-between gap-6 shadow-sm"
                          :class="slackConfig && slackConfig.installed ? 'border-green-100 bg-green-50/20 dark:border-green-900/30 dark:bg-green-950/10' : 'border-gray-200 bg-gray-50/50 dark:border-zinc-800 dark:bg-zinc-900/30'">
                       <div class="flex items-center gap-3">
                         <div class="w-2.5 h-2.5 rounded-full animate-pulse" :class="slackConfig && slackConfig.installed ? 'bg-green-500' : 'bg-gray-400'"></div>
@@ -387,10 +387,17 @@
                           {{ slackConfig && slackConfig.installed ? 'Linked to Slack' : 'Slack Not Connected' }}
                         </span>
                       </div>
-                      <button v-if="slackConfig && slackConfig.installed" type="button" @click="handleUnlinkSlack" :disabled="linkingSlack"
-                              :class="QUIET_DANGER_BUTTON">
-                        {{ linkingSlack ? 'Unlinking...' : 'Disconnect Channel' }}
-                      </button>
+                      <div v-if="slackConfig && slackConfig.installed" class="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
+                        <!-- Connecting again keeps the channel, and allows what the app has asked for since. -->
+                        <a v-if="decodeURIComponent(slackConfig.authUrl).includes('files:read')" :href="slackConfig.authUrl" data-test="slack-connect-again" @click.exact.prevent="connectSlack({ files: true })"
+                           :class="['whitespace-nowrap text-center', SECONDARY_BUTTON]">
+                          Add to Slack again
+                        </a>
+                        <button type="button" @click="handleUnlinkSlack" :disabled="linkingSlack"
+                                :class="['whitespace-nowrap', QUIET_DANGER_BUTTON]">
+                          {{ linkingSlack ? 'Unlinking...' : 'Disconnect Channel' }}
+                        </button>
+                      </div>
                     </div>
 
                     <!-- Details of active connection -->
@@ -440,7 +447,7 @@
                         </div>
                         
                         <div class="shrink-0">
-                          <a :href="slackConfig.authUrl" data-test="slack-connect" @click.exact.prevent="connectSlack"
+                          <a :href="slackConfig.authUrl" data-test="slack-connect" @click.exact.prevent="connectSlack()"
                              class="inline-flex items-center gap-3 px-6 py-3 bg-[#4A154B] hover:bg-[#3B113B] text-white rounded-sm font-bold text-xs uppercase tracking-widest transition-all transform active:scale-95">
                             <svg class="w-4 h-4 shrink-0" fill="currentColor" viewBox="0 0 127 127">
                               <path d="M27.2 80c0 7.3-5.9 13.2-13.2 13.2C6.7 93.2.8 87.3.8 80c0-7.3 5.9-13.2 13.2-13.2h13.2V80zm6.6 0c0-7.3 5.9-13.2 13.2-13.2 7.3 0 13.2 5.9 13.2 13.2v33c0 7.3-5.9 13.2-13.2 13.2-7.3 0-13.2-5.9-13.2-13.2V80zM47 27.2c-7.3 0-13.2-5.9-13.2-13.2C33.8 6.7 39.7.8 47 .8c7.3 0 13.2 5.9 13.2 13.2V27.2H47zm0 6.6c7.3 0 13.2 5.9 13.2 13.2 0 7.3-5.9 13.2-13.2 13.2H14c-7.3 0-13.2-5.9-13.2-13.2 0-7.3 5.9-13.2 13.2-13.2h33zM99.8 47c0-7.3 5.9-13.2 13.2-13.2 7.3 0 13.2 5.9 13.2 13.2 0 7.3-5.9 13.2-13.2 13.2H99.8V47zm-6.6 0c0 7.3-5.9 13.2-13.2 13.2-7.3 0-13.2-5.9-13.2-13.2V14c0-7.3 5.9-13.2 13.2-13.2 7.3 0 13.2 5.9 13.2 13.2v33zM80 99.8c7.3 0 13.2 5.9 13.2 13.2 0 7.3-5.9 13.2-13.2 13.2-7.3 0-13.2-5.9-13.2-13.2V99.8H80zm0-6.6c-7.3 0-13.2-5.9-13.2-13.2 0-7.3 5.9-13.2 13.2-13.2h33c7.3 0 13.2 5.9 13.2 13.2 0 7.3-5.9 13.2-13.2 13.2H80z"/>
@@ -653,7 +660,7 @@ import { ACTIONS, CANCEL_BUTTON, DANGER_BUTTON, FIELD, HELP, LABEL, PRIMARY_BUTT
 import { DANGER_TAB, withAddOnTabs } from '../utils/settingsTabs';
 import { useRoute, useRouter } from 'vue-router';
 import { useAddOns, workspaceSettingsTabs, workspaceTextNotices } from '../addons';
-import { API_BASE_URL, getWorkspace, updateWorkspace, archiveWorkspace, unarchiveWorkspace, deleteWorkspace, resetWorkspaceId, setWorkspaceSlackChannel, removeWorkspaceSlackChannel } from '../api';
+import { API_BASE_URL, apiFetch, getWorkspace, updateWorkspace, archiveWorkspace, unarchiveWorkspace, deleteWorkspace, resetWorkspaceId, setWorkspaceSlackChannel, removeWorkspaceSlackChannel } from '../api';
 import { useToasts } from '../composables/useToasts';
 import { usePushNotifications } from '../composables/usePushNotifications';
 import { needsHomeScreen } from '../utils/iosHomeScreen';
@@ -854,7 +861,7 @@ async function refreshPushStatus() {
 async function initPushAvailability() {
   if (!('serviceWorker' in navigator) || !('PushManager' in window)) return;
   try {
-    const res = await fetch(`${API_BASE_URL}/push/vapid-public-key`);
+    const res = await apiFetch(`${API_BASE_URL}/push/vapid-public-key`);
     if (!res.ok) return;
     const data = await res.json();
     isPushAvailable.value = !!data.publicKey;
@@ -901,11 +908,18 @@ async function handleLinkSlack() {
 }
 
 // The link is good for a while from when it was read, and once: a fresh one is
-// read at the click, for a page that has been open longer.
-async function connectSlack() {
+// read at the click, for a page that has been open longer. Adding Slack again
+// to read files goes nowhere when the fresh one does not ask for that.
+async function connectSlack({ files = false } = {}) {
   try {
     const { slack } = (await getWorkspace(workspaceId.value)).workspace;
-    if (slack?.authUrl) return window.location.assign(slack.authUrl);
+    if (slack?.authUrl) {
+      if (files && !decodeURIComponent(slack.authUrl).includes('files:read')) {
+        notifyError('This server cannot ask Slack to read files right now. Try again in a few minutes.');
+        return;
+      }
+      return window.location.assign(slack.authUrl);
+    }
     // Switched off since the page was read.
     await slackChanged();
     notifyError('Slack is not available on this server right now.');

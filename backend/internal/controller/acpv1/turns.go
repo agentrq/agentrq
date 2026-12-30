@@ -6,6 +6,8 @@ package acpv1
 
 import (
 	"container/list"
+	"maps"
+	"slices"
 	"sync"
 	"time"
 
@@ -27,6 +29,11 @@ type delivery struct {
 	command     string             // content as typed, for when it opens with a command of the agent's; "" for no such message
 	taken       *takenTurn         // the running turn this one is, taken over; nil for any other
 	cut         *agentlink.CutTurn // the cut turn this one carries on; nil for a message
+	asks        *agentlink.CutTurn // the question after an outage this one is, as marked; nil for any other
+	told        int64              // the note whose denial its prompt tells the agent of; 0 for none
+	offer       bool               // a task not yet started (agentlink.WithTaskOffer)
+	check       bool               // the server's status check (agentlink.WithStatusCheck)
+	brief       string             // what the offered task asks
 }
 
 // chain is a task's turns: one running or waiting for the slot, the rest
@@ -39,6 +46,8 @@ type chain struct {
 	parked     []delivery
 	last       string // the content of the task's last delivery
 	cancelled  uint64 // seq of the task's last cancel, 0 for none
+	offered    uint64 // seq of the task's offer in this chain, 0 for none
+	brief      string // what that offer asked
 	restarting bool   // a restart is queued and has not started
 }
 
@@ -99,15 +108,27 @@ func (q *turnQueue) queue(d delivery) uint64 {
 		q.mu.Unlock()
 		return 0
 	}
+	// A second copy of an offer still held would run as a turn of its own. One
+	// after a Stop, or asking something else, is taken.
+	if d.offer && ch != nil && ch.offered > 0 && ch.offered >= ch.cancelled && d.brief == ch.brief {
+		q.mu.Unlock()
+		return 0
+	}
 	q.seq++
 	d.seq = q.seq
 	if ch != nil {
+		if d.offer {
+			ch.offered, ch.brief = d.seq, d.brief
+		}
 		ch.last = content
 		ch.parked = append(ch.parked, d)
 		q.mu.Unlock()
 		return d.seq
 	}
 	q.chains[taskID] = &chain{last: content}
+	if d.offer {
+		q.chains[taskID].offered, q.chains[taskID].brief = d.seq, d.brief
+	}
 	q.waiting.PushBack(d)
 	toStart := q.fillLocked()
 	q.mu.Unlock()
@@ -187,6 +208,26 @@ func (q *turnQueue) cancelTurn(taskID int64, seq uint64) {
 	}
 }
 
+// dropChecks drops the status checks waiting behind the task's turn.
+func (q *turnQueue) dropChecks(taskID int64) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if ch := q.chains[taskID]; ch != nil {
+		ch.parked = slices.DeleteFunc(ch.parked, func(d delivery) bool { return d.check })
+	}
+}
+
+// behind lists the messages of the task's waiting behind its turn.
+func (q *turnQueue) behind(taskID int64) []delivery {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	ch := q.chains[taskID]
+	if ch == nil {
+		return nil
+	}
+	return slices.DeleteFunc(slices.Clone(ch.parked), func(d delivery) bool { return d.restart || d.seq <= ch.cancelled })
+}
+
 // cancelledSince reports whether the task was cancelled after delivery seq.
 func (q *turnQueue) cancelledSince(taskID int64, seq uint64) bool {
 	q.mu.Lock()
@@ -200,6 +241,13 @@ func (q *turnQueue) free() bool {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	return q.active == 0 && q.waiting.Len() == 0
+}
+
+// tasks lists the tasks with a turn queued or running.
+func (q *turnQueue) tasks() []int64 {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return slices.Collect(maps.Keys(q.chains))
 }
 
 func (q *turnQueue) owns(taskID int64) bool {

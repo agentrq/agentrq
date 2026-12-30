@@ -122,11 +122,20 @@
         </div>
       </div>
 
+      <!-- What the agent's terminal shows: its waiting question, or a stopped
+           agent's last screen. -->
+      <TerminalText :asking="questionHere" :screen="terminalScreen"
+                    :screen-at="terminalScreenAt" :to="terminalQuestionPath || (terminalOffered ? terminalPath : '')" class="shrink-0" />
+      <NoAnswer :workspace-id="workspaceId" :since="noAnswerSince" :session-id="workspace?.noAnswerSessionId" />
+
       <!-- Content Area (Split Pane) -->
       <div class="flex flex-col @min-[48rem]:flex-row flex-1 min-h-0 w-full bg-transparent">
         <!-- Tasks Sidebar (Left Pane) -->
         <div v-show="!isFullPane && (!selectedTaskId || !isMobile) && !(startAgentShown && isMobile)" class="w-full @min-[48rem]:w-96 shrink-0 h-full flex flex-col min-h-0 bg-transparent @min-[48rem]:border-r border-gray-100 dark:border-zinc-800">
           
+          <!-- A wide screen's start panel says it beside the list. -->
+          <AgentOfflineNotice v-if="isMobile && !isAgentConnected" :workspace="workspace" only-held class="mx-3 mb-2" />
+
           <!-- Task Feed Area -->
           <div class="flex-1 flex flex-col min-h-0 overflow-hidden">
           <TaskFeed
@@ -147,7 +156,7 @@
     <!-- Task Detail / Analytics Pane (Right) -->
     <div v-show="selectedTaskId || isFullPane || !isMobile || startAgentShown"
          class="flex-1 min-w-0 flex flex-col h-full bg-transparent">
-      <router-view v-if="selectedTaskId || isFullPane" />
+      <router-view v-if="selectedTaskId || isFullPane" @shows-question="taskShowsQuestion = $event" @shows-no-answer="taskShowsNoAnswer = $event" />
       
       <!-- Empty state when no task is selected -->
       <!-- On a phone that opened it from the toolbar, a page of its own like
@@ -174,7 +183,7 @@
                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M13 10V3L4 14h7v7l9-11h-7z" />
              </svg>
            </div>
-           <h3 class="text-xl font-black text-gray-800 dark:text-zinc-100 tracking-tight">{{ tasks.length === 0 ? 'Start your first agent' : 'Agent is Offline' }}</h3>
+           <h3 class="text-xl font-black text-gray-800 dark:text-zinc-100 tracking-tight">{{ tasks.length === 0 && !toConfirm ? 'Start your first agent' : 'Agent is Offline' }}</h3>
            <p class="text-sm text-gray-500 dark:text-zinc-400 mt-2 max-w-[420px] leading-relaxed font-medium">
             {{ offlineIntro }}
            </p>
@@ -188,6 +197,7 @@
                @availability="canStartAgent = $event"
                @no-machine="noMachine = $event"
                @offline-machine="offlineMachine = $event"
+               @confirm-machine="toConfirm = $event"
                @open="startFormOpen = $event"
              />
              <!-- A machine that is only down, usually after a restart, is
@@ -195,7 +205,11 @@
              <CopyField v-if="offlineMachine" data-test="start-machine-again"
                class="w-full max-w-[420px] text-left" :value="SERVE_COMMAND" label="Start agentrqd" wrap
                copy-label="Copy command" />
-             <router-link v-else-if="noMachine" to="/machines" data-test="set-up-machine"
+             <router-link v-else-if="toConfirm" :to="`/machines/${toConfirm.id}`" data-test="confirm-machine"
+               :class="['w-full max-w-[420px]', PRIMARY_BUTTON]">
+               Confirm the machine
+             </router-link>
+             <router-link v-else-if="noMachine && !toConfirm" to="/machines" data-test="set-up-machine"
                :class="['w-full max-w-[420px]', PRIMARY_BUTTON]">
                Set up a machine
              </router-link>
@@ -254,16 +268,20 @@ import { shortcutHint, usesCommandKey } from '../composables/useKeyboardShortcut
 import { usePlatformStore } from '../stores/platformStore';
 import { useExtensionPages } from '../composables/useExtensionPages';
 import { useWorkspaceTerminal } from '../composables/useWorkspaceTerminal';
+import NoAnswer from '../components/NoAnswer.vue';
 import { usePageMode } from '../composables/usePageMode';
 import { SERVER_AWAY, useServerWait } from '../composables/useServerWait';
 import { skillsTabPath } from '../composables/useSkills';
 import ExtensionViewPanel from '../components/ExtensionViewPanel.vue';
+import AgentOfflineNotice from '../components/AgentOfflineNotice.vue';
 import TaskFeed from '../components/TaskFeed.vue';
 import TaskViewSwitcher from '../components/TaskViewSwitcher.vue';
 import ToolbarDivider from '../components/ToolbarDivider.vue';
 import ToolbarIconButton from '../components/ToolbarIconButton.vue';
 import LoadingState from '../components/LoadingState.vue';
 import StartAgentPanel from '../components/StartAgentPanel.vue';
+import TerminalText from '../components/TerminalText.vue';
+import { useTerminalText } from '../composables/useTerminalText';
 import CopyField from '../components/CopyField.vue';
 import { SERVE_COMMAND } from '../composables/useDaemonInstall';
 
@@ -345,6 +363,23 @@ const {
 // read, or the event stream said since. Never a copy kept from the page's
 // load: a list read again after the answer would bring it back.
 const terminalWaiting = computed(() => workspace.value?.agentAsking === true);
+// An open task that says it under its own working line is left to say it, so
+// it is not said twice.
+const taskShowsQuestion = ref(false);
+// Likewise for an agent that does not answer.
+const taskShowsNoAnswer = ref(false);
+// From the store alone, which drops a warning no heartbeat repeats: a copy read
+// for this page would keep it for good.
+const listed = computed(() => workspaceStore.getWorkspace(workspaceId.value));
+const noAnswerSince = computed(() => (isAgentConnected.value && !(selectedTaskId.value && taskShowsNoAnswer.value)
+  ? listed.value?.noAnswerSince : null));
+const questionHere = computed(() => terminalWaiting.value && !(selectedTaskId.value && taskShowsQuestion.value));
+const { questionPath: terminalQuestionPath, screen: terminalScreen, screenAt: terminalScreenAt } = useTerminalText({
+  workspaceId,
+  asking: questionHere,
+  // Unknown until the workspace is read: nothing is asked for before.
+  connected: computed(() => workspace.value?.agentConnected),
+});
 
 // Reported by the panel, which is the thing that knows whether any machine is
 // online: with one, the offline state says to start the agent; with none, to
@@ -353,7 +388,11 @@ const canStartAgent = ref(false);
 const noMachine = ref(false);
 // The machine to start again, when every one of them is only down.
 const offlineMachine = ref(null);
+// The one that waits to be confirmed, when there is no other to run on.
+const toConfirm = ref(null);
 const offlineIntro = computed(() => {
+  const held = toConfirm.value;
+  if (held) return `${held.name || held.hostname} waits to be confirmed, and no agent runs there until then.`;
   if (canStartAgent.value) return 'No agent is running here. Start one on your machine.';
   const down = offlineMachine.value;
   if (down) return `${down.name || down.hostname} is offline. On it, run this to start agentrqd again:`;

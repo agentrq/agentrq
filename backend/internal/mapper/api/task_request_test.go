@@ -72,18 +72,18 @@ func TestFromHTTPRequestToTaskIDRequestEntities(t *testing.T) {
 func TestFromHTTPRequestToListTasksRequestEntity(t *testing.T) {
 	ws := "/workspaces/" + b62(20) + "/tasks"
 	checkRequest(t, "/workspaces/:id/tasks", FromHTTPRequestToListTasksRequestEntity, []requestCase[entity.ListTasksRequest]{
-		{"ten by default", ws, ``, &entity.ListTasksRequest{WorkspaceID: 20, Limit: 10, PreloadMessages: true, PreloadAgents: true}},
+		{"ten by default", ws, ``, &entity.ListTasksRequest{WorkspaceID: 20, Limit: 10, PreloadMessages: true, PreloadAgents: true, WithPaused: true}},
 		{"every filter", ws + "?status=ongoing,blocked&limit=20&offset=40&filter=pending_approval&created_by=agent", ``,
 			&entity.ListTasksRequest{WorkspaceID: 20, Status: []string{"ongoing", "blocked"}, Limit: 20, Offset: 40,
-				Filter: "pending_approval", CreatedBy: "agent", PreloadMessages: true, PreloadAgents: true}},
-		{"a zero limit is the default", ws + "?limit=0", ``, &entity.ListTasksRequest{WorkspaceID: 20, Limit: 10, PreloadMessages: true, PreloadAgents: true}},
-		{"a limit that is not a number is the default", ws + "?limit=many", ``, &entity.ListTasksRequest{WorkspaceID: 20, Limit: 10, PreloadMessages: true, PreloadAgents: true}},
-		{"at most fifty", ws + "?limit=500", ``, &entity.ListTasksRequest{WorkspaceID: 20, Limit: 50, PreloadMessages: true, PreloadAgents: true}},
+				Filter: "pending_approval", CreatedBy: "agent", PreloadMessages: true, PreloadAgents: true, WithPaused: true}},
+		{"a zero limit is the default", ws + "?limit=0", ``, &entity.ListTasksRequest{WorkspaceID: 20, Limit: 10, PreloadMessages: true, PreloadAgents: true, WithPaused: true}},
+		{"a limit that is not a number is the default", ws + "?limit=many", ``, &entity.ListTasksRequest{WorkspaceID: 20, Limit: 10, PreloadMessages: true, PreloadAgents: true, WithPaused: true}},
+		{"at most fifty", ws + "?limit=500", ``, &entity.ListTasksRequest{WorkspaceID: 20, Limit: 50, PreloadMessages: true, PreloadAgents: true, WithPaused: true}},
 		{"workspace 0", "/workspaces/0/tasks", ``, nil},
 	})
 	// Without a workspace in the route, it lists the account's.
 	checkRequest(t, "/tasks", FromHTTPRequestToListTasksRequestEntity, []requestCase[entity.ListTasksRequest]{
-		{"every workspace", "/tasks?status=cron", ``, &entity.ListTasksRequest{Status: []string{"cron"}, Limit: 10, PreloadMessages: true, PreloadAgents: true}},
+		{"every workspace", "/tasks?status=cron", ``, &entity.ListTasksRequest{Status: []string{"cron"}, Limit: 10, PreloadMessages: true, PreloadAgents: true, WithPaused: true}},
 	})
 }
 
@@ -101,6 +101,24 @@ func TestFromHTTPRequestToRespondToTaskRequestEntity(t *testing.T) {
 		{"task 0", noTaskPath, `{"response":{"action":"allow"}}`, nil},
 		{"not JSON", taskPath, `{`, nil},
 	})
+}
+
+func TestFromHTTPRequestToSendHeldMessageRequestEntity(t *testing.T) {
+	route := taskRoute + "/messages/:messageID/send"
+	message := func(task string) string { return task + "/messages/" + b62(77) + "/send" }
+	checkRequest(t, route, FromHTTPRequestToSendHeldMessageRequestEntity, []requestCase[entity.SendHeldMessageRequest]{
+		{"a message", message(taskPath), ``, &entity.SendHeldMessageRequest{WorkspaceID: 20, TaskID: 101, MessageID: 77}},
+		{"message 0", taskPath + "/messages/0/send", ``, nil},
+		{"workspace 0", message(noWsPath), ``, nil},
+		{"task 0", message(noTaskPath), ``, nil},
+	})
+}
+
+func TestFromSendHeldMessageResponseEntityToHTTPResponse(t *testing.T) {
+	got := FromSendHeldMessageResponseEntityToHTTPResponse(&entity.SendHeldMessageResponse{Task: entity.Task{ID: 101, Title: "Ship"}})
+	if !strings.Contains(string(got), `"id":"`+b62(101)+`"`) || !strings.Contains(string(got), `"title":"Ship"`) {
+		t.Errorf("got %s", got)
+	}
 }
 
 func TestFromHTTPRequestToReplyToTaskRequestEntity(t *testing.T) {

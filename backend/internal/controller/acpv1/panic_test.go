@@ -52,7 +52,7 @@ func (p panics) PostAgentReply(ctx context.Context, linkID string, taskID int64,
 	return p.recorder.PostAgentReply(ctx, linkID, taskID, text)
 }
 
-func (p panics) AgentSession(ctx context.Context, taskID int64, agent string) (agentlink.Session, bool) {
+func (p panics) AgentSession(ctx context.Context, taskID int64, agent string) (agentlink.Session, bool, error) {
 	p.boom("AgentSession")
 	return p.recorder.AgentSession(ctx, taskID, agent)
 }

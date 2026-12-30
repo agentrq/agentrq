@@ -52,6 +52,8 @@ them only when the tool list has them.
    task repeating its context: the task reopens and the agent reads the follow-up first.
    To sharpen the brief of a task nobody has started yet, `task.updateBody` replaces its
    `body`; once the task has started it is refused, so reply or follow up instead.
+   For work that has an order, name the tasks a new one waits for in `blockerTaskIds`, or
+   change them with `task.updateBlockerTaskIds`: no agent is given it until they are completed.
    Poll with `task.changes`, `task.list`/`task.listAll` and `task.messages`, never `get`: a listed task
    is a summary of where it stands, its body only with `includeBody: true`.
    An agent waiting on an answer often leaves its task `ongoing`: `task.listAll` with
@@ -62,7 +64,8 @@ them only when the tool list has them.
    `blocked` and say what you need with `task.reply`. `blocked` is the status the
    interface surfaces as needing attention.
 5. **Track status honestly.** Valid statuses are `notstarted`, `ongoing`, `blocked`,
-   `completed` and `rejected`; `cron` is set by the server for scheduled tasks. There is
+   `completed` and `rejected`; `cron` is set by the server for scheduled tasks, and
+   `paused` on one that waits for an admin of the account. There is
    no failure status: explain what went wrong in the thread and leave the task `blocked`.
 6. **Leave permission requests to the person.** They answer one on its card in
    AgentRQ. `task.respond` sets the task itself ongoing (`allow`, `allow_all`) or rejected
@@ -89,7 +92,7 @@ them only when the tool list has them.
     shortly — hand it to the human straight away.
 
 11. **Running agents on machines**: `machines.list` shows which machines are online;
-    `machines.launchAgent` starts a workspace's agent on one of them and `machines.stopAgent` stops it.
+    `machines.launchAgent` starts a workspace's agent on one of them, `machines.restartAgent` restarts it and `machines.stopAgent` stops it.
     Launching is refused while the workspace already has an agent. A task assigned to
     `agent` waits until its workspace has one running.
 

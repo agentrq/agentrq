@@ -127,7 +127,9 @@ func (c *controller) GetWorkspace(ctx context.Context, req entity.GetWorkspaceRe
 		return nil, err
 	}
 	w := modelMapper.FromWorkspaceModelToWorkspaceEntity(m)
-	w.AgentAsking = c.agentsAsking(ctx, uid)[w.ID]
+	asking, noAnswer := c.liveAgents(ctx, uid)
+	w.AgentAsking = asking[w.ID]
+	setNoAnswer(&w, noAnswer)
 	if !req.TeamTexts {
 		return &entity.GetWorkspaceResponse{Workspace: w}, nil
 	}
@@ -179,12 +181,21 @@ func (c *controller) ListWorkspaces(ctx context.Context, req entity.ListWorkspac
 		return nil, err
 	}
 	if len(workspaces) > 0 {
-		asking := c.agentsAsking(ctx, uid)
+		asking, noAnswer := c.liveAgents(ctx, uid)
 		for i := range workspaces {
 			workspaces[i].AgentAsking = asking[workspaces[i].ID]
+			setNoAnswer(&workspaces[i], noAnswer)
 		}
 	}
 	return &entity.ListWorkspacesResponse{Workspaces: workspaces}, nil
+}
+
+// endSlackToken ends the token of the workspace's Slack link, which is about
+// to be deleted with it.
+func (c *controller) endSlackToken(ctx context.Context, workspaceID int64) {
+	if c.slackLinks != nil {
+		c.slackLinks.End(ctx, func(l entity.SlackLink) bool { return l.WorkspaceID == workspaceID })
+	}
 }
 
 func (c *controller) DeleteWorkspace(ctx context.Context, req entity.DeleteWorkspaceRequest) error {
@@ -197,6 +208,7 @@ func (c *controller) DeleteWorkspace(ctx context.Context, req entity.DeleteWorks
 		return err
 	}
 
+	c.endSlackToken(ctx, req.ID)
 	files, err := c.repository.DeleteWorkspace(ctx, req.ID, uid)
 	if err != nil {
 		return err
@@ -429,6 +441,9 @@ func (c *controller) ArchiveWorkspace(ctx context.Context, req entity.ArchiveWor
 	m.ArchivedAt = &now
 	updated, err := c.repository.ArchiveWorkspace(ctx, m)
 	if err == nil {
+		if c.turns != nil {
+			c.turns.EndWorkspaceTurns(context.WithoutCancel(ctx), updated.ID, req.UserID)
+		}
 		c.emitEvent(ctx, entity.CRUDEvent{
 			Action:       entity.ActionWorkspaceUpdate,
 			WorkspaceID:  updated.ID,
@@ -447,8 +462,14 @@ func (c *controller) UnarchiveWorkspace(ctx context.Context, req entity.Unarchiv
 	if err != nil {
 		return err
 	}
-	m.ArchivedAt = nil
-	updated, err := c.repository.UpdateWorkspace(ctx, m, "ArchivedAt")
+	updated := m
+	// Only an archive read here is cleared: one made since would be undone with
+	// no time recorded, and approvals from before it would still count.
+	if m.ArchivedAt != nil {
+		now := time.Now()
+		m.ArchivedAt, m.UnarchivedAt = nil, &now
+		updated, err = c.repository.UpdateWorkspace(ctx, m, "ArchivedAt", "UnarchivedAt")
+	}
 	if err == nil {
 		c.emitEvent(ctx, entity.CRUDEvent{
 			Action:       entity.ActionWorkspaceUpdate,
@@ -468,6 +489,9 @@ func DefaultWorkingDirectory(id int64) string {
 	return "~/.agentrq/" + monoflake.ID(id).String()
 }
 
+// workingDirectoryMaxBytes is the longest path Linux takes.
+const workingDirectoryMaxBytes = 4096
+
 // normalizeWorkingDirectory validates the optional working directory a workspace
 // hands to its agent, returning the value to store.
 //
@@ -481,6 +505,9 @@ func DefaultWorkingDirectory(id int64) string {
 // the agent expands it, and it is what a person naturally types.
 func normalizeWorkingDirectory(dir string) (string, error) {
 	trimmed := strings.TrimSpace(dir)
+	if len(trimmed) > workingDirectoryMaxBytes {
+		return "", fmt.Errorf("working directory must not be longer than %d bytes", workingDirectoryMaxBytes)
+	}
 	if trimmed == "" {
 		// The field is optional; blank means "wherever the agent already is".
 		return "", nil
@@ -846,4 +873,11 @@ func (c *controller) GetDetailedUserStats(ctx context.Context, req entity.GetUse
 		})
 	}
 	return &out, nil
+}
+
+// setNoAnswer marks a workspace whose agent does not answer.
+func setNoAnswer(w *entity.Workspace, quiet map[int64]quietAgent) {
+	if q, ok := quiet[w.ID]; ok {
+		w.NoAnswerSessionID, w.NoAnswerSince, w.NoAnswerTaskIDs = q.session, &q.since, q.tasks
+	}
 }

@@ -11,10 +11,12 @@ import (
 	"strings"
 	"testing"
 
-	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
+
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
 // The controller's CRUD event is what the central forwarder turns into
@@ -32,7 +34,7 @@ func assertNoLiveEvent(t *testing.T, events chan []byte) {
 func TestCreateTask_LeavesTaskCreatedToTheForwarder(t *testing.T) {
 	userID := monoflake.ID(100).String()
 	bus := eventbus.New()
-	events := bus.Subscribe(1, userID)
+	events := bus.Subscribe(1, userID, userID)
 	defer bus.Unsubscribe(1, userID, events)
 
 	created := entity.Task{ID: 61, WorkspaceID: 1, CreatedBy: "human", Assignee: "human", Status: "notstarted", Title: "Review the release notes"}
@@ -44,7 +46,7 @@ func TestCreateTask_LeavesTaskCreatedToTheForwarder(t *testing.T) {
 	h := &handler{crud: crudCtrl, mcpManager: &fakeMCPManager{server: &fakeWorkspaceServer{}}, bus: bus}
 	app := fiber.New()
 	app.Post("/api/v1/workspaces/:id/tasks", func(c fiber.Ctx) error {
-		c.Locals("user_id", userID)
+		signedin.Set(c, userID, userID)
 		return h.createTask()(c)
 	})
 
@@ -64,13 +66,13 @@ func TestCreateTask_LeavesTaskCreatedToTheForwarder(t *testing.T) {
 func TestForkTask_LeavesTaskCreatedToTheForwarder(t *testing.T) {
 	userID := monoflake.ID(100).String()
 	bus := eventbus.New()
-	events := bus.Subscribe(1, userID)
+	events := bus.Subscribe(1, userID, userID)
 	defer bus.Unsubscribe(1, userID, events)
 
 	h := &handler{crud: &mockCrudForkTask{}, mcpManager: &fakeMCPManager{server: &fakeWorkspaceServer{}}, bus: bus}
 	app := fiber.New()
 	app.Post(_routePathFork, func(c fiber.Ctx) error {
-		c.Locals("user_id", userID)
+		signedin.Set(c, userID, userID)
 		return h.forkTask()(c)
 	})
 	url := "/workspaces/" + monoflake.ID(1).String() + "/tasks/" + monoflake.ID(9).String() + "/fork"

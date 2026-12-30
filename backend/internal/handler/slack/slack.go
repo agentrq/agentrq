@@ -13,9 +13,11 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 
 	slackctrl "github.com/agentrq/agentrq/backend/internal/controller/slack"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/handler/requestbody"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
@@ -42,6 +44,9 @@ type Params struct {
 	// interactions): cluster mode's Owner. Nil, the handlers are served as
 	// they are.
 	Wrap func(path string, h http.Handler) http.Handler
+	// Handling counts the requests answered and still being handled, for
+	// shutdown to wait on: Slack sends none of them again.
+	Handling *sync.WaitGroup
 }
 
 // EventClaimer claims a Slack event's delivery: slackevents.Controller.
@@ -60,7 +65,8 @@ const (
 
 // New registers the Slack webhook routes on the provided mux.
 //
-//	POST /slack/events       — Slack Events API (app_mention, url_verification)
+//	POST /slack/events       — Slack Events API (app_mention, app_uninstalled,
+//	                            tokens_revoked, url_verification)
 //	POST /slack/interactions — Slack Block Kit Interactive Components (button clicks)
 //	GET  /slack/oauth/callback — Slack OAuth v2 callback redirect
 //	POST /slack/commands     — Slack Slash Commands (e.g. /t)
@@ -69,23 +75,26 @@ func New(p Params) {
 	if wrap == nil {
 		wrap = func(_ string, h http.Handler) http.Handler { return h }
 	}
-	p.Mux.Handle(PathEvents, wrap(PathEvents, eventsHandler(p.SlackSvc, p.SlackCtrl, p.Events)))
-	p.Mux.Handle(PathInteractions, wrap(PathInteractions, interactionsHandler(p.SlackSvc, p.SlackCtrl)))
+	handling := p.Handling
+	if handling == nil {
+		handling = &sync.WaitGroup{}
+	}
+	p.Mux.Handle(PathEvents, wrap(PathEvents, eventsHandler(p.SlackSvc, p.SlackCtrl, p.Events, handling)))
+	p.Mux.Handle(PathInteractions, wrap(PathInteractions, interactionsHandler(p.SlackSvc, p.SlackCtrl, handling)))
 	p.Mux.Handle("/slack/oauth/callback", oauthCallbackHandler(p.TokenSvc, p.BaseURL))
 	p.Mux.Handle(PathCommands, wrap(PathCommands, commandHandler(p.SlackSvc, p.SlackCtrl)))
 }
 
 // eventsHandler handles Slack Events API payloads.
-func eventsHandler(svc slacksvc.Service, ctrl slackctrl.Controller, events EventClaimer) http.Handler {
+func eventsHandler(svc slacksvc.Service, ctrl slackctrl.Controller, events EventClaimer, handling *sync.WaitGroup) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
 
-		body, err := io.ReadAll(r.Body)
-		if err != nil {
-			http.Error(w, "failed to read body", http.StatusBadRequest)
+		body, ok := requestbody.Read(w, r)
+		if !ok {
 			return
 		}
 
@@ -134,27 +143,26 @@ func eventsHandler(svc slacksvc.Service, ctrl slackctrl.Controller, events Event
 		w.WriteHeader(http.StatusOK)
 
 		// Process in the background
-		go func() {
+		handling.Go(func() {
 			defer recovery.Log("[slack/events] handling an event")
 			if err := ctrl.HandleSlackEvent(context.Background(), payload); err != nil {
 				zlog.Error().Err(err).Msg("[slack/events] HandleSlackEvent error")
 			}
-		}()
+		})
 	})
 }
 
 // interactionsHandler handles Slack Block Kit interactive component payloads.
 // Slack sends a form-encoded `payload` field containing the JSON interaction data.
-func interactionsHandler(svc slacksvc.Service, ctrl slackctrl.Controller) http.Handler {
+func interactionsHandler(svc slacksvc.Service, ctrl slackctrl.Controller, handling *sync.WaitGroup) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
 
-		body, err := io.ReadAll(r.Body)
-		if err != nil {
-			http.Error(w, "failed to read body", http.StatusBadRequest)
+		body, ok := requestbody.Read(w, r)
+		if !ok {
 			return
 		}
 
@@ -182,12 +190,14 @@ func interactionsHandler(svc slacksvc.Service, ctrl slackctrl.Controller) http.H
 			if act.ActionID == slacksvc.OpenActionID {
 				continue // a card's link to the task: Slack opened it
 			}
-			action := slackctrl.SlackBlockAction{
+			a := slackctrl.SlackBlockAction{
 				ActionID:  act.ActionID,
 				Value:     act.Value,
+				BlockID:   act.BlockID,
 				ChannelID: interaction.Channel.ID,
 				MessageTS: interaction.Message.Ts,
 				ThreadTS:  interaction.Message.ThreadTs,
+				UserTeam:  interaction.User.TeamID,
 				UserID:    interaction.User.ID,
 				UserName:  interaction.User.Username,
 				Teams:     interaction.teams(),
@@ -195,7 +205,7 @@ func interactionsHandler(svc slacksvc.Service, ctrl slackctrl.Controller) http.H
 				ResponseURL: interaction.ResponseURL,
 			}
 
-			go func(a slackctrl.SlackBlockAction) {
+			handling.Go(func() {
 				defer recovery.Log("[slack/interactions] handling an action")
 				var handlerErr error
 				switch {
@@ -209,7 +219,7 @@ func interactionsHandler(svc slacksvc.Service, ctrl slackctrl.Controller) http.H
 				if handlerErr != nil {
 					zlog.Error().Err(handlerErr).Str("actionID", a.ActionID).Msg("[slack/interactions] handler error")
 				}
-			}(action)
+			})
 		}
 	})
 }
@@ -270,9 +280,8 @@ func commandHandler(svc slacksvc.Service, ctrl slackctrl.Controller) http.Handle
 			return
 		}
 
-		body, err := io.ReadAll(r.Body)
-		if err != nil {
-			http.Error(w, "failed to read body", http.StatusBadRequest)
+		body, ok := requestbody.Read(w, r)
+		if !ok {
 			return
 		}
 
@@ -349,6 +358,7 @@ type interaction struct {
 	Actions     []struct {
 		ActionID string `json:"action_id"`
 		Value    string `json:"value"`
+		BlockID  string `json:"block_id"`
 	} `json:"actions"`
 }
 

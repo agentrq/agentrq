@@ -121,17 +121,25 @@ func TestTouchAndReleaseMachine(t *testing.T) {
 	if _, err := repo.CreateMachine(ctx, model.Machine{ID: 1, UserID: memUserID, TokenHash: "t"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.TouchMachine(ctx, 1, time.Now(), "inst-a"); err != nil {
+	if err := repo.RecordMachineConnection(ctx, 1, "10.0.0.1", "inst-a", time.Now(), time.Now(), time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.ReleaseMachine(ctx, 1, "inst-b"); err != nil {
+	before, _ := repo.GetMachine(ctx, 1, memUserID)
+	if err := repo.TouchMachine(ctx, 1, "10.0.0.1", *before.ConnectedAt, false, time.Now().Add(time.Hour), time.Now(), "inst-a"); err != nil {
+		t.Fatal(err)
+	}
+	// Since when it is connected is no heartbeat's to move.
+	if after, _ := repo.GetMachine(ctx, 1, memUserID); before.ConnectedAt == nil || !after.ConnectedAt.Equal(*before.ConnectedAt) {
+		t.Errorf("connected at %v, then %v", before.ConnectedAt, after.ConnectedAt)
+	}
+	if err := repo.ReleaseMachine(ctx, 1, "inst-b", *before.ConnectedAt); err != nil {
 		t.Fatal(err)
 	}
 	m, _ := repo.GetMachine(ctx, 1, memUserID)
 	if m.InstanceID != "inst-a" || m.LastSeenAt == nil || m.ConnectedAt == nil {
 		t.Errorf("after another instance's release = %+v, want still held by inst-a", m)
 	}
-	if err := repo.ReleaseMachine(ctx, 1, "inst-a"); err != nil {
+	if err := repo.ReleaseMachine(ctx, 1, "inst-a", *before.ConnectedAt); err != nil {
 		t.Fatal(err)
 	}
 	m, _ = repo.GetMachine(ctx, 1, memUserID)
@@ -526,4 +534,37 @@ func TestASignInIsNoAgent(t *testing.T) {
 	if got, err := repo.GetSession(ctx, 30, memUserID); err != nil || got.Kind != model.SessionKindACPLogin {
 		t.Errorf("the sign-in's row = %+v, %v", got, err)
 	}
+}
+
+func TestRevokedMachineCannotRegisterOrRefreshItsConnection(t *testing.T) {
+	_, repo := machineDB(t)
+	ctx := t.Context()
+	m, err := repo.CreateMachine(ctx, model.Machine{ID: 1, UserID: memUserID, TokenHash: "secret"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Enabled = false
+	if _, err := repo.UpdateMachine(ctx, m, "Enabled"); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	check := func() {
+		t.Helper()
+		if err := repo.RecordMachineConnection(ctx, m.ID, "addr", "a", now, now, now); !errors.Is(err, ErrNotFound) {
+			t.Errorf("connection recorded after revocation: %v", err)
+		}
+		for _, held := range []bool{true, false} {
+			if err := repo.TouchMachine(ctx, m.ID, "addr", now, held, now, now, "a"); !errors.Is(err, ErrNotFound) {
+				t.Errorf("heartbeat after revocation (held %v): %v", held, err)
+			}
+		}
+	}
+	check()
+	if got, err := repo.GetMachine(ctx, m.ID, m.UserID); err != nil || got.LastSeenAt != nil || got.InstanceID != "" || got.ConnectedAt != nil {
+		t.Fatalf("disabled machine was touched: %+v, %v", got, err)
+	}
+	if err := repo.DeleteMachine(ctx, m.ID, m.UserID); err != nil {
+		t.Fatal(err)
+	}
+	check()
 }

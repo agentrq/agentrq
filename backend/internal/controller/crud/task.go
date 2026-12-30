@@ -6,6 +6,7 @@ package crud
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/audit"
 
+	"github.com/agentrq/agentrq/backend/internal/controller/agenttask"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	modelMapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
@@ -71,8 +73,16 @@ func (c *controller) CreateTaskStoring(ctx context.Context, req entity.CreateTas
 
 func (c *controller) createTaskStoring(ctx context.Context, req entity.CreateTaskRequest, store TaskStore) (*entity.CreateTaskResponse, error) {
 	// Refused before the limiter, so a malformed request costs no quota.
-	if !validAssignee(req.Task.Assignee) {
+	if !agenttask.ValidAssignee(req.Task.Assignee) {
 		return nil, entity.ErrInvalidAssignee
+	}
+	if req.Task.Status == "cron" && req.Task.CronSchedule == "" {
+		return nil, schedule.ErrMissing
+	}
+	if req.Task.CronSchedule != "" {
+		if err := validateCronForContext(ctx, req.Task.CronSchedule); err != nil {
+			return nil, err
+		}
 	}
 	userID := monoflake.IDFromBase62(req.UserID).Int64()
 	if c.limiter != nil && !c.limiter.AllowTask(userID) {
@@ -105,16 +115,7 @@ func (c *controller) createTaskStoring(ctx context.Context, req entity.CreateTas
 		}
 	}
 	if !isValidTaskStatus(status) {
-		return nil, fmt.Errorf("invalid task status: %s", status)
-	}
-
-	if status == "cron" {
-		if req.Task.CronSchedule == "" {
-			return nil, fmt.Errorf("cron_schedule is required for chronic tasks")
-		}
-		if err := validateCronForContext(ctx, req.Task.CronSchedule); err != nil {
-			return nil, err
-		}
+		return nil, fmt.Errorf("%w: %s", entity.ErrInvalidTaskStatus, status)
 	}
 
 	if req.Task.ParentID != 0 {
@@ -131,6 +132,11 @@ func (c *controller) createTaskStoring(ctx context.Context, req entity.CreateTas
 	}
 
 	now := time.Now()
+
+	blockers, err := agenttask.CheckBlockers(ctx, c.repository, entity.Task{UserID: userID, Status: status, CronSchedule: req.Task.CronSchedule}, 0, req.Task.BlockerTaskIDs)
+	if err != nil {
+		return nil, err
+	}
 
 	// The attachments are filed under the task, so it needs its id first.
 	taskID := c.idgen.NextID()
@@ -206,6 +212,7 @@ func (c *controller) createTaskStoring(ctx context.Context, req entity.CreateTas
 		WorkflowID:            req.Task.WorkflowID,
 		CompletionTriggerType: completionTrigger,
 		CreatedByWorkspaceID:  createdByWorkspaceID,
+		BlockerTaskIDs:        blockers,
 	}
 	putTaskChoice(&m, req.Task)
 	var created model.Task
@@ -238,6 +245,25 @@ func (c *controller) createTaskStoring(ctx context.Context, req entity.CreateTas
 
 	task := modelMapper.FromTaskModelToTaskEntity(created)
 	takeTaskChoice(&task, req.Task)
+	none := 0
+	task.WaitingOn = &none
+	if len(blockers) > 0 {
+		c.emitEvent(ctx, entity.CRUDEvent{
+			Action:       entity.ActionTaskBlockersUpdate,
+			WorkspaceID:  created.WorkspaceID,
+			UserID:       created.UserID,
+			ResourceType: entity.ResourceTask,
+			ResourceID:   created.ID,
+			Actor:        actorOf(ctx),
+		})
+		// The task is made: a count that fails says all of them hold it, and
+		// the next read says better.
+		if open, err := c.repository.CountOpenBlockers(ctx, []int64{created.ID}); err == nil {
+			*task.WaitingOn = open[created.ID]
+		} else {
+			*task.WaitingOn = len(blockers)
+		}
+	}
 	return &entity.CreateTaskResponse{Task: task}, nil
 }
 
@@ -303,6 +329,7 @@ func (c *controller) GetTask(ctx context.Context, req entity.GetTaskRequest) (*e
 			ToState:    r.ToState.String(),
 			Agent:      agents[r.AgentID],
 			AgentModel: models[r.AgentModelID],
+			ByUserID:   r.ByUserID,
 			CreatedAt:  r.CreatedAt,
 		}
 	}
@@ -331,8 +358,15 @@ func (c *controller) GetTask(ctx context.Context, req entity.GetTaskRequest) (*e
 			task.AgentNote = &note.Text
 		}
 	}
+	blockedBy, blocks, err := c.taskBlockers(ctx, uid, m.ID)
+	if err != nil {
+		return nil, err
+	}
+	task.WaitingOn = openBlockers(blockedBy)
 	return &entity.GetTaskResponse{
 		Task:             task,
+		BlockedBy:        blockedBy,
+		Blocks:           blocks,
 		StateTransitions: transitions,
 		Timing:           taskTiming(rows, time.Now()),
 		PanoDocs:         panoDocs,
@@ -401,6 +435,8 @@ func taskFilterOf(req entity.ListTasksRequest) base.TaskFilter {
 		PreloadMessages:      req.PreloadMessages,
 		AwaitingReply:        req.AwaitingReply,
 		PreloadReplyMessages: req.PreloadReplyMessages,
+		AsOf:                 req.AsOf,
+		WithPaused:           req.WithPaused,
 	}
 }
 
@@ -422,6 +458,9 @@ func (c *controller) taskListResponse(ctx context.Context, ms []model.Task, forC
 		tasks[i] = modelMapper.FromTaskModelToTaskEntity(m)
 	}
 	if err := c.nameTaskChoices(ctx, tasks); err != nil {
+		return nil, err
+	}
+	if err := c.countWaitingOn(ctx, tasks); err != nil {
 		return nil, err
 	}
 	if !forCards || len(tasks) == 0 {
@@ -547,6 +586,9 @@ func resumedByMessage(m *model.Task) []string {
 		return nil
 	}
 	switch m.Status {
+	case "ongoing":
+		// It may be blocked by the time the message is written.
+		return []string{base.ResumeIfBlocked}
 	case "blocked", "completed", "rejected":
 		m.Status = "ongoing"
 		return []string{"Status"}
@@ -559,7 +601,7 @@ func resumedByMessage(m *model.Task) []string {
 // offered whole, until its agent takes it. The supervisor's own reply or
 // response is no such message: its agent hears of a followUp alone.
 func waitsForAgent(m model.Task) bool {
-	return m.Assignee == "agent" && m.Status != "notstarted" && m.Status != "cron"
+	return m.Assignee == "agent" && m.Status != "notstarted" && m.Status != "cron" && m.Status != "paused"
 }
 
 // reopenedByMessage says whether a message posted to m, as it was before the
@@ -600,7 +642,6 @@ func (c *controller) RespondToTask(ctx context.Context, req entity.RespondToTask
 	createMsg := false
 	msgText := req.Text
 	msgSender := "human"
-	var changed []string
 	reopened := false
 	// What an approval or a rejection is counted as, once it is made.
 	var decided entity.Action
@@ -614,16 +655,9 @@ func (c *controller) RespondToTask(ctx context.Context, req entity.RespondToTask
 		}
 		// Enforce single ongoing task per workspace
 		uid := monoflake.IDFromBase62(req.UserID).Int64()
-		tasks, err := c.repository.ListTasks(ctx, base.TaskFilter{WorkspaceID: req.WorkspaceID}, uid)
-		if err == nil {
-			for _, t := range tasks {
-				if t.Status == "ongoing" && t.ID != req.TaskID {
-					return nil, entity.ErrAnotherTaskOngoing
-				}
-			}
+		if err := c.anotherOngoing(ctx, m, uid); err != nil {
+			return nil, err
 		}
-		m.Status = "ongoing"
-		changed = append(changed, "Status")
 		createMsg = true
 		if msgText == "" {
 			msgText = "Human approved this task."
@@ -633,8 +667,6 @@ func (c *controller) RespondToTask(ctx context.Context, req entity.RespondToTask
 		if err := stillOpenTask(m.Status); err != nil {
 			return nil, err
 		}
-		m.Status = "rejected"
-		changed = append(changed, "Status")
 		createMsg = true
 		if msgText == "" {
 			msgText = "Human rejected this task."
@@ -668,23 +700,32 @@ func (c *controller) RespondToTask(ctx context.Context, req entity.RespondToTask
 			Attachments: attsData,
 			ClientKey:   req.ClientKey,
 		}
-		if req.Action == "text" {
-			msg.WaitsForAgent = !req.BySupervisor && waitsForAgent(m)
-			reopened = reopenedByMessage(m)
-			changed = resumedByMessage(&m)
-		}
 	}
 
-	m.UpdatedAt = time.Now()
-	var updated model.Task
-	switch {
-	case msg == nil:
-		updated, err = c.repository.UpdateTask(ctx, m, changed...)
-	case decision:
-		updated, err = c.repository.DecideTask(ctx, *msg, m, changed...)
-	default:
-		updated, err = c.repository.PostMessage(ctx, *msg, m, changed...)
-	}
+	updated, err := c.asItStands(ctx, m, func(next *model.Task) ([]string, error) {
+		next.UpdatedAt = time.Now()
+		switch {
+		case decision:
+			// A task closed since is refused by the decision's own write.
+			if next.Status, next.IfNoneOngoing = "rejected", false; decided == entity.ActionTaskApproveManual {
+				next.Status, next.IfNoneOngoing = "ongoing", true
+			}
+			return []string{"Status"}, nil
+		case msg != nil:
+			msg.WaitsForAgent = !req.BySupervisor && waitsForAgent(*next)
+			reopened = reopenedByMessage(*next)
+			return resumedByMessage(next), nil
+		}
+		return nil, nil
+	}, func(next model.Task, changed []string) (model.Task, error) {
+		switch {
+		case msg == nil:
+			return c.repository.UpdateTask(ctx, next, changed...)
+		case decision:
+			return c.repository.DecideTask(ctx, *msg, next, changed...)
+		}
+		return c.repository.PostMessage(ctx, *msg, next, changed...)
+	})
 	var closed *base.TaskClosedError
 	if errors.As(err, &closed) {
 		unsave()
@@ -707,10 +748,16 @@ func (c *controller) RespondToTask(ctx context.Context, req entity.RespondToTask
 		}
 		return nil, err
 	}
+	if errors.Is(err, entity.ErrAnotherTaskOngoing) || errors.Is(err, entity.ErrTaskPaused) || errors.Is(err, base.ErrVersionConflict) {
+		unsave() // refused, so not stored
+		return nil, err
+	}
 	if err != nil {
 		c.unsaveIfTaskGone(ctx, req.TaskID, uid, req.Attachments, unsave)
 		return nil, err
 	}
+	// Before the words of a rejection are sent on, which start a turn of their own.
+	c.endTurn(ctx, updated)
 	if decision {
 		c.emitEvent(ctx, entity.CRUDEvent{
 			Action:       decided,
@@ -733,12 +780,13 @@ func (c *controller) RespondToTask(ctx context.Context, req entity.RespondToTask
 		})
 	}
 	c.emitEvent(ctx, entity.CRUDEvent{
-		Action:       entity.ActionTaskUpdate,
-		WorkspaceID:  updated.WorkspaceID,
-		UserID:       updated.UserID,
-		ResourceType: entity.ResourceTask,
-		ResourceID:   updated.ID,
-		Actor:        entity.ActorHuman,
+		Action:        entity.ActionTaskUpdate,
+		WorkspaceID:   updated.WorkspaceID,
+		UserID:        updated.UserID,
+		ResourceType:  entity.ResourceTask,
+		ResourceID:    updated.ID,
+		Actor:         entity.ActorHuman,
+		StatusChanged: updated.StatusChanged,
 	})
 	c.tellClosedCards(ctx, updated)
 
@@ -756,6 +804,50 @@ func (c *controller) RespondToTask(ctx context.Context, req entity.RespondToTask
 	return rs, nil
 }
 
+func (c *controller) SendHeldMessage(ctx context.Context, req entity.SendHeldMessageRequest) (*entity.SendHeldMessageResponse, error) {
+	if _, err := c.ensureActiveWorkspace(ctx, req.WorkspaceID, req.UserID); err != nil {
+		return nil, err
+	}
+	uid := monoflake.IDFromBase62(req.UserID).Int64()
+	m, err := c.repository.GetTaskRow(ctx, req.WorkspaceID, req.TaskID, uid)
+	if err != nil {
+		return nil, err
+	}
+	if m.Assignee != "agent" {
+		return nil, entity.ErrTaskWithPerson
+	}
+	was := m
+	changed := resumedByMessage(&m)
+	m.UpdatedAt = time.Now()
+	updated, err := c.repository.SendHeldMessage(ctx, m, was, req.MessageID, changed...)
+	rs := &entity.SendHeldMessageResponse{}
+	switch {
+	case errors.Is(err, base.ErrNotFound): // sent already, by another press
+	case errors.Is(err, base.ErrVersionConflict):
+		return nil, entity.ErrTaskChanged
+	case err != nil:
+		return nil, err
+	default:
+		for _, action := range []entity.Action{entity.ActionTaskUpdate, entity.ActionMessageSendHeld} {
+			c.emitEvent(ctx, entity.CRUDEvent{
+				Action:        action,
+				WorkspaceID:   req.WorkspaceID,
+				UserID:        uid,
+				ResourceType:  entity.ResourceTask,
+				ResourceID:    req.TaskID,
+				Actor:         entity.ActorHuman,
+				StatusChanged: action == entity.ActionTaskUpdate && updated.StatusChanged,
+			})
+		}
+	}
+	latest, err := c.repository.GetTask(ctx, req.WorkspaceID, req.TaskID, uid)
+	if err != nil {
+		return nil, err
+	}
+	rs.Task = modelMapper.FromTaskModelToTaskEntity(latest)
+	return rs, nil
+}
+
 // stillOpenTask refuses an approval or a rejection of a task that is completed
 // or rejected: an old button must not move it. A person reopens one by setting
 // its status, or by replying in an agent's one.
@@ -764,6 +856,13 @@ func stillOpenTask(status string) error {
 		return &entity.TaskClosedError{Status: status}
 	}
 	return nil
+}
+
+// endTurn ends the agent's turn on a task this write completed or rejected.
+func (c *controller) endTurn(ctx context.Context, t model.Task) {
+	if c.turns != nil && t.StatusChanged && stillOpenTask(t.Status) != nil {
+		c.turns.EndTurn(context.WithoutCancel(ctx), t.WorkspaceID, monoflake.ID(t.UserID).String(), t.ID)
+	}
 }
 
 // tellClosedCards announces the waiting cards a write of t closed. Never as
@@ -799,45 +898,44 @@ func (c *controller) UpdateTaskStatus(ctx context.Context, req entity.UpdateTask
 	if err != nil {
 		return nil, err
 	}
-	if m.Status == "cron" {
-		return nil, fmt.Errorf("cannot update status of a chronic task template; it must remain in 'cron' state")
+	if _, err := agenttask.CheckStatusChange(m.Status, req.Status); err != nil {
+		return nil, err
 	}
 	if ctx, _, err = c.asSupervisor(ctx, req.BySupervisor, uid); err != nil {
 		return nil, err
 	}
 
-	if !isValidTaskStatus(req.Status) {
-		return nil, fmt.Errorf("invalid task status: %s", req.Status)
-	}
-
-	if req.Status == "ongoing" {
-		// Enforce single ongoing task per workspace
-		uid := monoflake.IDFromBase62(req.UserID).Int64()
-		tasks, err := c.repository.ListTasks(ctx, base.TaskFilter{WorkspaceID: req.WorkspaceID}, uid)
-		if err == nil {
-			for _, t := range tasks {
-				if t.Status == "ongoing" && t.ID != req.TaskID {
-					return nil, entity.ErrAnotherTaskOngoing
-				}
-			}
+	updated, err := c.asItStands(ctx, m, func(next *model.Task) ([]string, error) {
+		// As it is stored: the rules below compare it.
+		status, err := agenttask.CheckStatusChange(next.Status, req.Status)
+		if err != nil {
+			return nil, err
 		}
-	}
-
-	m.Status = req.Status
-	m.UpdatedAt = time.Now()
-
-	updated, err := c.repository.UpdateTask(ctx, m, "Status")
+		if status == "ongoing" {
+			// Enforce single ongoing task per workspace
+			if err := c.anotherOngoing(ctx, *next, uid); err != nil {
+				return nil, err
+			}
+			next.IfNoneOngoing = true
+		}
+		next.Status, next.UpdatedAt = status, time.Now()
+		return []string{"Status"}, nil
+	}, func(next model.Task, columns []string) (model.Task, error) {
+		return c.repository.UpdateTask(ctx, next, columns...)
+	})
 	if err != nil {
 		return nil, err
 	}
 
+	c.endTurn(ctx, updated)
 	c.emitEvent(ctx, entity.CRUDEvent{
-		Action:       entity.ActionTaskUpdate,
-		WorkspaceID:  updated.WorkspaceID,
-		UserID:       updated.UserID,
-		ResourceType: entity.ResourceTask,
-		ResourceID:   updated.ID,
-		Actor:        entity.ActorHuman,
+		Action:        entity.ActionTaskUpdate,
+		WorkspaceID:   updated.WorkspaceID,
+		UserID:        updated.UserID,
+		ResourceType:  entity.ResourceTask,
+		ResourceID:    updated.ID,
+		Actor:         entity.ActorHuman,
+		StatusChanged: updated.StatusChanged,
 	})
 	c.tellClosedCards(ctx, updated)
 
@@ -906,7 +1004,7 @@ func (c *controller) UpdateTaskAssignee(ctx context.Context, req entity.UpdateTa
 		return nil, err
 	}
 
-	if !validAssignee(req.Assignee) {
+	if !agenttask.ValidAssignee(req.Assignee) {
 		return nil, entity.ErrInvalidAssignee
 	}
 
@@ -988,14 +1086,24 @@ func (c *controller) MoveTask(ctx context.Context, req entity.MoveTaskRequest) (
 		return nil, err
 	}
 
-	left := c.markedTurn(ctx, req.TaskID, req.WorkspaceID, uid) // read as the old workspace's
-	m.WorkspaceID = req.DestinationWorkspaceID
-	m.UpdatedAt = time.Now()
-
-	updated, err := c.repository.UpdateTask(ctx, m, "WorkspaceID")
+	left, err := c.markedTurn(ctx, req.TaskID, req.WorkspaceID, uid) // read as the old workspace's
 	if err != nil {
 		return nil, err
 	}
+	if c.turns != nil {
+		c.turns.TaskGoing(req.WorkspaceID, modelMapper.FromTaskModelToTaskEntity(m))
+	}
+	m.WorkspaceID = req.DestinationWorkspaceID
+	m.UpdatedAt = time.Now()
+
+	updated, err := c.repository.UpdateTask(ctx, m, "WorkspaceID", base.RestartIfOngoing)
+	if err != nil {
+		return nil, err
+	}
+	// The agent that had started it stays behind: the new one is offered it.
+	restarted := updated.StatusChanged && updated.Status == "notstarted"
+	// Ahead of the writes below, so that it ends even if one fails.
+	goesOn := c.turns != nil && c.turns.EndMovedTurn(context.WithoutCancel(ctx), req.WorkspaceID, req.UserID, updated.ID)
 	// The requests the move cancelled: their agent is told, and open pages,
 	// even if a write below fails.
 	defer c.tellClosedCards(ctx, updated)
@@ -1014,13 +1122,6 @@ func (c *controller) MoveTask(ctx context.Context, req entity.MoveTaskRequest) (
 		return nil, err
 	}
 
-	// The agent session it ran on belongs to the old workspace's agent and
-	// folder: the new one's agent would take up a stranger's conversation, or
-	// be told to carry on a turn it never ran.
-	if err := c.repository.DeleteTaskAgentSession(ctx, updated.ID); err != nil {
-		return nil, err
-	}
-
 	c.emitEvent(ctx, entity.CRUDEvent{
 		Action:       entity.ActionTaskUpdate,
 		WorkspaceID:  updated.WorkspaceID,
@@ -1028,9 +1129,12 @@ func (c *controller) MoveTask(ctx context.Context, req entity.MoveTaskRequest) (
 		ResourceType: entity.ResourceTask,
 		ResourceID:   updated.ID,
 		Actor:        entity.ActorHuman,
+		// An ongoing one is not started where it now is.
+		StatusChanged: updated.StatusChanged,
 	})
 
-	return &entity.MoveTaskResponse{Task: modelMapper.FromTaskModelToTaskEntity(updated), LeftTurn: left}, nil
+	return &entity.MoveTaskResponse{Task: modelMapper.FromTaskModelToTaskEntity(updated), LeftTurn: left,
+		Restarted: restarted, TurnGoesOn: restarted && goesOn}, nil
 }
 
 func (c *controller) updateTaskAllowAllCommands(ctx context.Context, req entity.UpdateTaskAllowAllCommandsRequest) (*entity.UpdateTaskAllowAllCommandsResponse, error) {
@@ -1164,16 +1268,16 @@ func (c *controller) ReplyToTask(ctx context.Context, req entity.ReplyToTaskRequ
 		c.unsaveIfTaskGone(ctx, req.TaskID, uid, req.Attachments, unsave)
 		return nil, err
 	}
-	t, err := c.humanMessagePosted(ctx, req.WorkspaceID, m, msg)
+	t, reopened, err := c.humanMessagePosted(ctx, req.WorkspaceID, m, msg)
 	if err != nil {
 		return nil, err
 	}
-	return &entity.ReplyToTaskResponse{Task: t, MessageID: msg.ID, Reopened: reopenedByMessage(m)}, nil
+	return &entity.ReplyToTaskResponse{Task: t, MessageID: msg.ID, Reopened: reopened}, nil
 }
 
 // humanMessagePosted announces the person's stored message and resumes its
-// task.
-func (c *controller) humanMessagePosted(ctx context.Context, workspaceID int64, m model.Task, msg model.Message) (entity.Task, error) {
+// task, saying whether that reopened it.
+func (c *controller) humanMessagePosted(ctx context.Context, workspaceID int64, m model.Task, msg model.Message) (t entity.Task, reopened bool, err error) {
 	c.heardMessage(ctx, m, msg)
 	c.emitEvent(ctx, entity.CRUDEvent{
 		Action:       entity.ActionMessageCreate,
@@ -1184,26 +1288,32 @@ func (c *controller) humanMessagePosted(ctx context.Context, workspaceID int64, 
 		Actor:        entity.ActorHuman,
 	})
 
-	m.UpdatedAt = time.Now()
-	updated, err := c.repository.UpdateTask(ctx, m, resumedByMessage(&m)...)
+	updated, err := c.asItStands(ctx, m, func(next *model.Task) ([]string, error) {
+		next.UpdatedAt = time.Now()
+		reopened = reopenedByMessage(*next)
+		return resumedByMessage(next), nil
+	}, func(next model.Task, columns []string) (model.Task, error) {
+		return c.repository.UpdateTask(ctx, next, columns...)
+	})
 	if err != nil {
-		return entity.Task{}, err
+		return entity.Task{}, false, err
 	}
 	c.emitEvent(ctx, entity.CRUDEvent{
-		Action:       entity.ActionTaskUpdate,
-		WorkspaceID:  updated.WorkspaceID,
-		UserID:       updated.UserID,
-		ResourceType: entity.ResourceTask,
-		ResourceID:   updated.ID,
-		Actor:        entity.ActorHuman,
+		Action:        entity.ActionTaskUpdate,
+		WorkspaceID:   updated.WorkspaceID,
+		UserID:        updated.UserID,
+		ResourceType:  entity.ResourceTask,
+		ResourceID:    updated.ID,
+		Actor:         entity.ActorHuman,
+		StatusChanged: updated.StatusChanged,
 	})
 
 	// Fetch latest state with messages
 	latest, err := c.repository.GetTask(ctx, workspaceID, m.ID, msg.UserID)
 	if err != nil {
-		return modelMapper.FromTaskModelToTaskEntity(updated), nil
+		return modelMapper.FromTaskModelToTaskEntity(updated), reopened, nil
 	}
-	return modelMapper.FromTaskModelToTaskEntity(latest), nil
+	return modelMapper.FromTaskModelToTaskEntity(latest), reopened, nil
 }
 
 func (c *controller) deleteTask(ctx context.Context, req entity.DeleteTaskRequest) (*entity.DeleteTaskResponse, error) {
@@ -1232,6 +1342,21 @@ func (c *controller) deleteTaskOf(ctx context.Context, w model.Workspace, taskID
 	if err != nil {
 		zlog.Warn().Err(err).Int64("taskID", taskID).Msg("could not list the task's docs: their counts wait for their next save")
 	}
+	// Nor can anyone tell who waited on it once the links are gone.
+	waiting, err := c.repository.ListWaitingTasks(ctx, taskID)
+	if err != nil {
+		zlog.Warn().Err(err).Int64("taskID", taskID).Msg("could not list the tasks waiting on a deleted one: open pages show it until they load again")
+	}
+
+	// Ahead of the delete, or what waits because of the task could be answered
+	// in between.
+	if c.turns != nil {
+		going, err := c.repository.GetTaskRow(ctx, w.ID, taskID, uid)
+		if err != nil {
+			return err
+		}
+		c.turns.TaskGoing(w.ID, modelMapper.FromTaskModelToTaskEntity(going))
+	}
 
 	files, err := remove()
 	if err != nil {
@@ -1247,6 +1372,9 @@ func (c *controller) deleteTaskOf(ctx context.Context, w model.Workspace, taskID
 		ResourceID:   taskID,
 		Actor:        actor,
 	})
+	for _, t := range waiting {
+		c.emitEvent(ctx, entity.CRUDEvent{Action: entity.ActionTaskUpdate, WorkspaceID: t.WorkspaceID, UserID: t.UserID, ResourceType: entity.ResourceTask, ResourceID: t.ID, Actor: actor})
+	}
 
 	c.deleteNamedFiles(ctx, uid, w.ContentID(), files)
 	return nil
@@ -1347,7 +1475,7 @@ func (c *controller) GetAttachment(ctx context.Context, req entity.GetAttachment
 func (c *controller) saveAttachments(workspaceID, taskID int64, atts []entity.Attachment) (unsave func()) {
 	var stored []int
 	for i := range atts {
-		if atts[i].Data != "" {
+		if atts[i].Data != "" || atts[i].Raw != nil {
 			stored = append(stored, i)
 		}
 	}
@@ -1371,17 +1499,32 @@ func (c *controller) unsaveIfTaskGone(ctx context.Context, taskID, userID int64,
 	}
 }
 
+// decodedSize is how many bytes data, base64, is; as decoding does, it reads
+// past the ends of lines.
+func decodedSize(data string) int64 {
+	data = strings.TrimRight(data, "=\r\n")
+	return int64(base64.RawStdEncoding.DecodedLen(len(data) - strings.Count(data, "\n") - strings.Count(data, "\r")))
+}
+
 // SaveAttachments stores each attachment of a task that carries data, and
-// records its public link when the store makes one. A url the caller sent is
-// dropped: only the store makes links, so nobody can plant one.
+// records its size, and its public link when the store makes one. What the
+// caller sent of either is dropped: only the store makes links, so nobody can
+// plant one.
 func SaveAttachments(store storage.Service, ids idgen.Service, workspaceID, taskID int64, atts []entity.Attachment) {
 	for i := range atts {
-		atts[i].URL = ""
-		if atts[i].Data != "" {
+		atts[i].URL, atts[i].Size = "", 0
+		if atts[i].Data != "" || atts[i].Raw != nil {
 			// Always generate a server-controlled ID; never trust caller-provided IDs.
 			// This prevents slug-keyed files that break the download path.
 			atts[i].ID = monoflake.ID(ids.NextID()).String()
-			atts[i].URL, _ = storage.SaveAttachment(store, workspaceID, taskID, atts[i].ID, atts[i].Data, atts[i].MimeType)
+			if atts[i].Raw != nil {
+				atts[i].Size = int64(len(*atts[i].Raw))
+				atts[i].URL, _ = storage.SaveRawAttachment(store, workspaceID, taskID, atts[i].ID, *atts[i].Raw, atts[i].MimeType)
+				atts[i].Raw = nil
+			} else {
+				atts[i].Size = decodedSize(atts[i].Data)
+				atts[i].URL, _ = storage.SaveAttachment(store, workspaceID, taskID, atts[i].ID, atts[i].Data, atts[i].MimeType)
+			}
 			atts[i].Data = "" // clear from metadata
 		}
 	}
@@ -1395,6 +1538,9 @@ func (c *controller) UpdateScheduledTask(ctx context.Context, req entity.UpdateS
 	if err != nil {
 		return nil, err
 	}
+	if m.Status == "paused" {
+		return nil, entity.ErrTaskPaused
+	}
 	if m.Status != "cron" && m.Status != "notstarted" {
 		return nil, entity.ErrTaskNotEditable
 	}
@@ -1402,7 +1548,7 @@ func (c *controller) UpdateScheduledTask(ctx context.Context, req entity.UpdateS
 	if !req.KeepRunSettings && !req.Keep.Title && req.Title == "" {
 		return nil, entity.ErrTitleRequired
 	}
-	if !req.KeepRunSettings && !req.Keep.Assignee && req.Assignee != "" && !validAssignee(req.Assignee) {
+	if !req.KeepRunSettings && !req.Keep.Assignee && req.Assignee != "" && !agenttask.ValidAssignee(req.Assignee) {
 		return nil, entity.ErrInvalidAssignee
 	}
 	if req.Keep.CronSchedule {
@@ -1416,24 +1562,14 @@ func (c *controller) UpdateScheduledTask(ctx context.Context, req entity.UpdateS
 	}
 
 	var columns []string
-	switch {
-	case req.Keep.CronSchedule:
-	case req.CronSchedule == "":
-		m.Status = "notstarted"
-		m.CronSchedule, m.CronDueAt = "", 0
-		columns = append(columns, "Status", "CronSchedule", "CronDueAt")
-	default:
+	if !req.Keep.CronSchedule && req.CronSchedule != "" {
 		if err := validateCronForContext(ctx, req.CronSchedule); err != nil {
 			return nil, err
 		}
-		changed := m.Status != "cron" || m.CronSchedule != req.CronSchedule
-		m.Status = "cron"
-		m.CronSchedule = req.CronSchedule
-		columns = append(columns, "Status", "CronSchedule")
-		// Sent as it was, a schedule keeps when it is due, or was missed.
-		if changed {
-			m.CronDueAt = schedule.DueAt(req.CronSchedule, time.Now())
-			columns = append(columns, "CronDueAt")
+	}
+	if schedule.Repeats(req.CronSchedule) && !schedule.Repeats(m.CronSchedule) {
+		if err := agenttask.CheckRepeats(ctx, c.repository, modelMapper.FromTaskModelToTaskEntity(m)); err != nil {
+			return nil, err
 		}
 	}
 	if !req.Keep.Title {
@@ -1470,19 +1606,44 @@ func (c *controller) UpdateScheduledTask(ctx context.Context, req entity.UpdateS
 		putTaskChoice(&m, choice)
 		columns = append(columns, "AgentID", "AgentModelID", "AgentEffortID", "AgentModeID")
 	}
-	m.UpdatedAt = time.Now()
-
-	updated, err := c.repository.UpdateTask(ctx, m, columns...)
+	updated, err := c.asItStands(ctx, m, func(next *model.Task) ([]string, error) {
+		// The rule again: a task taken up meanwhile is not edited.
+		if next.Status != "cron" && next.Status != "notstarted" {
+			return nil, entity.ErrTaskNotEditable
+		}
+		next.UpdatedAt = time.Now()
+		switch {
+		case req.Keep.CronSchedule:
+			return columns, nil
+		case req.CronSchedule == "":
+			next.Status = "notstarted"
+			next.CronSchedule, next.CronDueAt = "", 0
+			return append([]string{"Status", "CronSchedule", "CronDueAt"}, columns...), nil
+		}
+		changed := next.Status != "cron" || next.CronSchedule != req.CronSchedule
+		next.Status = "cron"
+		next.CronSchedule = req.CronSchedule
+		scheduled := []string{"Status", "CronSchedule"}
+		// Sent as it was, a schedule keeps when it is due, or was missed.
+		if changed {
+			next.CronDueAt = schedule.DueAt(req.CronSchedule, time.Now())
+			scheduled = append(scheduled, "CronDueAt")
+		}
+		return append(scheduled, columns...), nil
+	}, func(next model.Task, columns []string) (model.Task, error) {
+		return c.repository.UpdateTask(ctx, next, columns...)
+	})
 	if err != nil {
 		return nil, err
 	}
 	c.emitEvent(ctx, entity.CRUDEvent{
-		Action:       entity.ActionTaskUpdate,
-		WorkspaceID:  updated.WorkspaceID,
-		UserID:       updated.UserID,
-		ResourceType: entity.ResourceTask,
-		ResourceID:   updated.ID,
-		Actor:        entity.ActorHuman,
+		Action:        entity.ActionTaskUpdate,
+		WorkspaceID:   updated.WorkspaceID,
+		UserID:        updated.UserID,
+		ResourceType:  entity.ResourceTask,
+		ResourceID:    updated.ID,
+		Actor:         entity.ActorHuman,
+		StatusChanged: updated.StatusChanged,
 	})
 	task := modelMapper.FromTaskModelToTaskEntity(updated)
 	if keptChoice {
@@ -1505,14 +1666,7 @@ func (c *controller) UpdateScheduledTask(ctx context.Context, req entity.UpdateS
 // tag cannot drift from what the server actually accepts. It has: an agent was
 // once told it could use `done` and `failed`, neither of which validates, and
 // never told about `blocked`, which is how it asks a human for help.
-var ValidTaskStatuses = []string{
-	"notstarted",
-	"ongoing",
-	"blocked",
-	"completed",
-	"rejected",
-	"cron",
-}
+var ValidTaskStatuses = agenttask.Statuses
 
 // ValidTaskResponseActions is every action RespondToTask accepts. Kept here
 // beside the statuses, and tested against the tool schema, for the same reason.
@@ -1524,6 +1678,65 @@ var ValidTaskResponseActions = []string{
 	"allow_all",
 	"reject",
 	"text",
+}
+
+// asItStands writes m as decide makes it of the status it has. A change that
+// gets in first has it decided again, of the status that change left.
+func (c *controller) asItStands(ctx context.Context, m model.Task, decide func(*model.Task) ([]string, error), write func(model.Task, []string) (model.Task, error)) (model.Task, error) {
+	for tries := 0; ; tries++ {
+		next := m
+		next.IfStatus = m.Status
+		columns, err := decide(&next)
+		if err != nil {
+			return model.Task{}, err
+		}
+		updated, err := write(next, columns)
+		if errors.Is(err, base.ErrOtherOngoing) {
+			// Named, unless it has moved on since. This one counts by the status
+			// it has, not the one refused.
+			refused := next
+			refused.Status = m.Status
+			if err := c.anotherOngoing(ctx, refused, next.UserID); err != nil {
+				return model.Task{}, err
+			}
+			return model.Task{}, entity.ErrAnotherTaskOngoing
+		}
+		if !errors.Is(err, base.ErrVersionConflict) || tries == 3 {
+			return updated, err
+		}
+		now, err := c.repository.GetTaskRow(ctx, m.WorkspaceID, m.ID, m.UserID)
+		if err != nil {
+			return model.Task{}, err
+		}
+		// What decide reads.
+		m.Status, m.Assignee, m.CronSchedule = now.Status, now.Assignee, now.CronSchedule
+	}
+}
+
+// anotherOngoing refuses task while another of its workspace is ongoing,
+// naming the one that changed last. It lists ongoing tasks alone: a list of
+// every task holds only the newest 100.
+func (c *controller) anotherOngoing(ctx context.Context, task model.Task, uid int64) error {
+	filter := base.TaskFilter{WorkspaceID: task.WorkspaceID, Status: []string{"ongoing"}, Limit: 2}
+	tasks, err := c.repository.ListTasks(ctx, filter, uid)
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(tasks, func(t model.Task) bool { return t.ID != task.ID })
+	if i < 0 {
+		return nil
+	}
+	// The refusal stands without its count.
+	ongoing, err := c.repository.CountTasks(ctx, filter, uid)
+	if err != nil {
+		zlog.Warn().Err(err).Int64("taskID", task.ID).Msg("could not count the ongoing tasks: the refusal names one alone")
+	}
+	// The count holds the named task, and task's own if it is ongoing already.
+	more := ongoing - 1
+	if task.Status == "ongoing" {
+		more--
+	}
+	return &entity.OngoingTaskError{WorkspaceID: task.WorkspaceID, TaskID: tasks[i].ID, Title: tasks[i].Title, More: max(more, 0)}
 }
 
 func isValidTaskStatus(status string) bool {
@@ -1584,9 +1797,4 @@ func (c *controller) GetTaskOverview(ctx context.Context, userID string) (*entit
 func (c *controller) GetWorkspaceTaskCounts(ctx context.Context, req entity.GetWorkspaceTaskCountsRequest) (map[string]int64, error) {
 	uid := monoflake.IDFromBase62(req.UserID).Int64()
 	return c.repository.GetWorkspaceTaskCountsByCategory(ctx, req.WorkspaceID, uid)
-}
-
-// validAssignee is who a task can be given to.
-func validAssignee(a string) bool {
-	return a == "human" || a == "agent"
 }

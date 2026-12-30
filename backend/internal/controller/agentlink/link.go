@@ -24,6 +24,9 @@ type Link interface {
 	// CancelTask stops the task's turn, reporting whether the link had one
 	// running or waiting.
 	CancelTask(ctx context.Context, taskID int64) bool
+	// CancelTurn stops the task's running turn alone, reporting whether
+	// there was one: what is queued behind it goes next, in its order.
+	CancelTurn(ctx context.Context, taskID int64) bool
 	// ReleaseTask forgets the session the link holds for the task, which
 	// went to another agent: handed back, it starts afresh.
 	ReleaseTask(ctx context.Context, taskID int64)
@@ -43,6 +46,8 @@ type Link interface {
 	// Holds says whether the link has a turn for the task queued or
 	// running: the task is in the agent's hands, even before it is ongoing.
 	Holds(taskID int64) bool
+	// Tasks lists the tasks the link has a turn queued or running for.
+	Tasks() []int64
 	// Token is the workspace token the link's bridge presented, which its
 	// agent is handed for the workspace's tools. An MCP stream opened with it
 	// is that agent fetching its tools, never another agent.
@@ -57,3 +62,9 @@ type Attachment struct {
 	MimeType string
 	URL      string
 }
+
+// SessionHeader names, on every request of an agent's connection for the
+// workspace's tools, the session of a link it was handed to: a token can be
+// several agents'. An agent may send one session's name from all of them, so
+// the name alone does not say which session calls.
+const SessionHeader = "X-AgentRQ-Session"

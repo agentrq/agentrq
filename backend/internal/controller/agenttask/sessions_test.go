@@ -52,11 +52,11 @@ func TestAgentSessionStoreSaveAndGet(t *testing.T) {
 	}
 
 	repo.EXPECT().GetTaskAgentSession(ctx, int64(101), memParent, memUser).Return(saved, nil).Times(2)
-	got, ok := s.Get(ctx, 101, "claude-acp")
+	got, ok, _ := s.Get(ctx, 101, "claude-acp")
 	if want := (agentlink.Session{Agent: "claude-acp", SessionID: "s-1", Model: "opus", Effort: "high"}); !ok || got != want {
 		t.Fatalf("Get = %+v, %v; want %+v", got, ok, want)
 	}
-	if _, ok := s.Get(ctx, 101, "gemini"); ok {
+	if _, ok, err := s.Get(ctx, 101, "gemini"); ok || err != nil {
 		t.Fatal("another agent was handed the session")
 	}
 }
@@ -70,21 +70,21 @@ func TestAgentSessionStoreGetWithoutNames(t *testing.T) {
 		model.TaskAgentSession{ID: 101, AgentID: names.AgentID("claude-acp"), SessionID: "s-1", ModelID: 7, EffortID: 8}, nil)
 	repo.EXPECT().ListAgentModels(ctx, []int64{7}).Return(nil, errors.New("database unavailable"))
 	repo.EXPECT().ListAgentEfforts(ctx, []int64{8}).Return(nil, errors.New("database unavailable"))
-	got, ok := s.Get(ctx, 101, "claude-acp")
+	got, ok, _ := s.Get(ctx, 101, "claude-acp")
 	if want := (agentlink.Session{Agent: "claude-acp", SessionID: "s-1"}); !ok || got != want {
 		t.Fatalf("Get = %+v, %v; want %+v", got, ok, want)
 	}
 }
 
-// No session, or one that cannot be read, is none.
+// No session is none; one that cannot be read is an error, never "none".
 func TestAgentSessionStoreGetMisses(t *testing.T) {
 	s, repo, _ := newAgentSessionStore(t)
 	ctx := context.Background()
 	repo.EXPECT().GetTaskAgentSession(ctx, int64(101), memParent, memUser).Return(model.TaskAgentSession{}, base.ErrNotFound)
 	repo.EXPECT().GetTaskAgentSession(ctx, int64(102), memParent, memUser).Return(model.TaskAgentSession{}, errors.New("database unavailable"))
-	for _, id := range []int64{101, 102} {
-		if _, ok := s.Get(ctx, id, "claude-acp"); ok {
-			t.Errorf("task %d: found a session, want none", id)
+	for id, unread := range map[int64]bool{101: false, 102: true} {
+		if _, ok, err := s.Get(ctx, id, "claude-acp"); ok || (err != nil) != unread {
+			t.Errorf("task %d: found %v, %v; want none, and an error only for the one not read", id, ok, err)
 		}
 	}
 }
@@ -114,7 +114,11 @@ func TestAgentSessionStoreTurns(t *testing.T) {
 	if want := []agentlink.CutTurn{{TaskID: 101, StartedAt: at}, {TaskID: 102, StartedAt: at, CarryOns: 2, CarriedOnAt: at}}; err != nil || !slices.Equal(cut, want) {
 		t.Fatalf("CutTurns = %v, %v; want %v", cut, err, want)
 	}
-	repo.EXPECT().StartTaskAgentCarryOn(ctx, int64(102), memParent, memUser, 2, at).Return(true, nil)
+	repo.EXPECT().ListMovableTaskAgentTurns(ctx, memParent, memUser, names.AgentID("claude-acp")).Return([]model.TaskAgentSession{{ID: 103, TurnStartedAt: &at}}, nil)
+	if got, err := s.MovableTurns(ctx, "claude-acp"); err != nil || !slices.Equal(got, []agentlink.CutTurn{{TaskID: 103, StartedAt: at}}) {
+		t.Fatalf("MovableTurns = %v, %v", got, err)
+	}
+	repo.EXPECT().StartTaskAgentCarryOn(ctx, int64(102), memParent, memUser, at, 2, at).Return(true, nil)
 	if ok, err := s.StartCarryOn(ctx, cut[1], at); err != nil || !ok {
 		t.Fatalf("StartCarryOn = %v, %v; want it counted", ok, err)
 	}
@@ -207,6 +211,13 @@ func TestAgentSessionStoreRunningTurn(t *testing.T) {
 	if ok, err := s.TakeOver(ctx, want); err != nil || !ok {
 		t.Fatalf("TakeOver = %v, %v", ok, err)
 	}
+	repo.EXPECT().StartTaskAgentQuestion(ctx, int64(101), memParent, memUser, at).Return(true, nil)
+	if ok, err := s.StartQuestion(ctx, 101, at.In(time.FixedZone("west", -8*3600))); err != nil || !ok {
+		t.Fatalf("StartQuestion = %v, %v", ok, err)
+	}
+	if got := MarkedTurn(model.TaskAgentSession{ID: 101, TurnStartedAt: &at, Asked: true}); !got.Asked {
+		t.Fatalf("MarkedTurn = %+v, want the question", got)
+	}
 	repo.EXPECT().EndTaskAgentTurn(ctx, int64(101), memParent, memUser, at, 1).Return(true, nil)
 	if ok, err := s.EndTurn(ctx, want); err != nil || !ok {
 		t.Fatalf("EndTurn = %v, %v", ok, err)
@@ -215,5 +226,17 @@ func TestAgentSessionStoreRunningTurn(t *testing.T) {
 	calls, err := s.TurnCalls(ctx, want)
 	if err != nil || !slices.Equal(calls["c"], []agentlink.TakenCall{{Row: 1, Status: "completed"}, {Row: 2, Status: "running"}}) {
 		t.Fatalf("TurnCalls = %+v, %v", calls, err)
+	}
+}
+
+// The next task for an agent is one that names no agent, or names it by any of
+// the names it goes by.
+func TestNextTaskKeepsToTheCallersAgent(t *testing.T) {
+	s, repo, names := newAgentSessionStore(t)
+	ctx := context.Background()
+	repo.EXPECT().GetNextTask(ctx, memParent, memUser, []int64{0, names.AgentID("claude-acp"), names.AgentID("Claude")}).
+		Return(model.Task{ID: 101}, nil)
+	if got, err := s.c.NextTask(ctx, []string{"claude-acp", "Claude", "claude-acp", ""}); err != nil || got.ID != 101 {
+		t.Errorf("next %+v, %v", got, err)
 	}
 }

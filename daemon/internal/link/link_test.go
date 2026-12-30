@@ -5,6 +5,7 @@
 package link
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -32,6 +33,9 @@ import (
 // ── a backend, close enough to the real one to be worth testing against ──────
 
 type fakeBackend struct {
+	// answer is added to the answer that connects a daemon.
+	answer http.Header
+
 	srv *httptest.Server
 
 	mu       sync.Mutex
@@ -58,7 +62,7 @@ func newBackend(t *testing.T) *fakeBackend {
 			return
 		}
 
-		ws, err := up.Upgrade(w, r, nil)
+		ws, err := up.Upgrade(w, r, b.answer)
 		if err != nil {
 			return
 		}
@@ -150,13 +154,20 @@ func (b *fakeBackend) connections() int {
 // ── a pseudo-terminal that is a pipe ─────────────────────────────────────────
 
 type fakeTTY struct {
-	out    *io.PipeReader
-	outW   *io.PipeWriter
-	mu     sync.Mutex
-	wrote  []byte
-	cols   uint16
-	rows   uint16
-	done   chan struct{}
+	out   *io.PipeReader
+	outW  *io.PipeWriter
+	mu    sync.Mutex
+	wrote []byte
+	cols  uint16
+	rows  uint16
+	done  chan struct{}
+	// refused is what every signal to it answers, when set.
+	refused error
+	// broken is what every write answers, when set.
+	broken error
+	// held, when set, keeps every write waiting until it is closed, as a
+	// terminal nobody reads does once it is full.
+	held   chan struct{}
 	code   int
 	closed bool
 }
@@ -170,9 +181,31 @@ func (f *fakeTTY) Read(p []byte) (int, error) { return f.out.Read(p) }
 
 func (f *fakeTTY) Write(p []byte) (int, error) {
 	f.mu.Lock()
+	held := f.held
+	f.mu.Unlock()
+	if held != nil {
+		<-held
+	}
+	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.broken != nil {
+		return 0, f.broken
+	}
 	f.wrote = append(f.wrote, p...)
 	return len(p), nil
+}
+
+// breakWrites makes every write from here on fail.
+func (f *fakeTTY) breakWrites(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.broken = err
+}
+
+func (f *fakeTTY) holdWrites(until chan struct{}) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.held = until
 }
 
 func (f *fakeTTY) written() []byte {
@@ -213,6 +246,16 @@ func (f *fakeTTY) Close() error {
 }
 
 func (f *fakeTTY) Kill() error { return f.Close() }
+
+func (f *fakeTTY) Terminate(bool) error {
+	f.mu.Lock()
+	refused := f.refused
+	f.mu.Unlock()
+	if refused != nil {
+		return refused
+	}
+	return f.Close()
+}
 
 // ── the harness ──────────────────────────────────────────────────────────────
 
@@ -416,6 +459,9 @@ func TestHelloDescribesTheMachine(t *testing.T) {
 		t.Errorf("capabilities = %v, want %q", hello.Capabilities, wire.CapabilityACPVersion)
 	}
 	// Nor one whose sessions are only this profile's.
+	if !slices.Contains(hello.Capabilities, wire.CapabilityStopResult) {
+		t.Errorf("capabilities = %v, want %q", hello.Capabilities, wire.CapabilityStopResult)
+	}
 	if !slices.Contains(hello.Capabilities, wire.CapabilityProfileSessions) {
 		t.Errorf("capabilities = %v, want %q", hello.Capabilities, wire.CapabilityProfileSessions)
 	}
@@ -625,6 +671,35 @@ func TestAForkLaunchDoesNotBlockTheSocket(t *testing.T) {
 		}
 		return false
 	}, "the fork never reported running with its terminal streaming")
+}
+
+// Asking Node its version can take seconds, so a gateway's launch leaves the
+// socket free meanwhile, and a stop sent right behind the start still finds it.
+func TestAGatewayLaunchDoesNotBlockTheSocketAndCanBeStopped(t *testing.T) {
+	was := supervisor.GatewayNodeVersion
+	t.Cleanup(func() { supervisor.GatewayNodeVersion = was })
+	asked := make(chan struct{})
+	supervisor.GatewayNodeVersion = func(ctx context.Context, _ string, _ []string) ([]byte, error) {
+		close(asked)
+		<-ctx.Done() // only the stop ends it
+		return nil, ctx.Err()
+	}
+	b := newBackend(t)
+	h := start(t, b)
+	b.send(t, controlFrame(t, wire.OpStartSession, wire.StartSession{
+		SessionID: 7, Kind: "acp-gateway", Model: "m", Agent: "a", Dir: t.TempDir(),
+		MCPURL: "https://agentrq.example/mcp/ws?token=test", ServerName: "agentrq-workspace",
+	}))
+	b.send(t, controlFrame(t, wire.OpKillSession, wire.KillSession{SessionID: 7}))
+	waitFor(t, func() bool { return len(b.controls(t, wire.OpSessionState)) > 0 },
+		"the stop was stuck behind the launch it was for")
+	waitFor(t, func() bool { return !h.sup.Owns("work", 7) && h.sup.Count() == 0 },
+		"the stopped launch kept its session")
+	select {
+	case <-asked:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Node was never asked, so nothing was slow")
+	}
 }
 
 // The terminal's stream exists before "running" goes out: the backend lets a
@@ -1054,6 +1129,8 @@ func TestAnACPV1LaunchStartsTheGateway(t *testing.T) {
 		Cols: 400, Rows: 24,
 	}))
 	waitFor(t, func() bool { return started(h, 7) }, "the session never started")
+	// An attach before the session has its stream is dropped.
+	waitFor(t, func() bool { _, ok := h.link.streams.get(7); return ok }, "the session never got a stream")
 	sess, _ := h.sup.Get(7)
 	if sess.Params.ACPVersion != "1" {
 		t.Errorf("started with acpVersion %q, want 1", sess.Params.ACPVersion)
@@ -1209,5 +1286,66 @@ func TestAnUnreadableLimitChangesNothing(t *testing.T) {
 	l.sessionLimit(wire.Control{Op: wire.OpSessionLimit, Body: json.RawMessage(`{"limit":0}`)})
 	if own, _ := sup.Caps("work"); own != (supervisor.Cap{Limit: 0, From: "server"}) {
 		t.Errorf("after the server's 0, the cap = %+v; want no cap, from the server", own)
+	}
+}
+
+// The log says the limit itself, not where it is held in memory.
+func TestTheSessionLimitIsLoggedAsANumber(t *testing.T) {
+	var logged bytes.Buffer
+	l := New("work", "ws://unused", Identity{}, realDialer{}, supervisor.New(nil, 8, 0), slog.New(slog.NewTextHandler(&logged, nil)))
+	l.sessionLimit(wire.Control{Op: wire.OpSessionLimit, Body: json.RawMessage(`{"limit":24}`)})
+	if !strings.Contains(logged.String(), "limit=24\n") {
+		t.Errorf("logged %q, want limit=24", logged.String())
+	}
+}
+
+// A server that waits for the answer to a stop hears whether the agent ended,
+// by the id it sent, and an agent that would not go stays reachable.
+func TestAStopIsAnswered(t *testing.T) {
+	b := newBackend(t)
+	h := start(t, b)
+	b.send(t, controlFrame(t, wire.OpStartSession, wire.StartSession{
+		SessionID: 7, Kind: "acp-gateway", Dir: t.TempDir(), Model: "m", Agent: "a", MCPURL: "https://agentrq.example/mcp/ws?token=test", ServerName: "agentrq-workspace",
+	}))
+	waitFor(t, func() bool { return started(h, 7) }, "the session never started")
+
+	stop := func(id string, session uint64) wire.StopResult {
+		t.Helper()
+		body, _ := json.Marshal(wire.KillSession{SessionID: session})
+		f, err := wire.ControlFrame(wire.Control{ID: id, Op: wire.OpKillSession, Body: body})
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.send(t, f)
+		// A refused kill is waited on for the supervisor's whole grace.
+		deadline := time.Now().Add(supervisor.KillGrace + 5*time.Second)
+		for time.Now().Before(deadline) {
+			for _, c := range b.controls(t, wire.OpStopResult) {
+				var res wire.StopResult
+				if c.ID == id && json.Unmarshal(c.Body, &res) == nil {
+					return res
+				}
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		t.Fatalf("%s was not answered", id)
+		return wire.StopResult{}
+	}
+
+	h.tty.mu.Lock()
+	h.tty.refused = errors.New("kill: permission denied")
+	h.tty.mu.Unlock()
+	if res := stop("first", 7); res.SessionID != 7 || res.Error != "kill: permission denied" {
+		t.Errorf("answer = %+v, want the reason", res)
+	}
+	if got := h.sup.Running("work"); len(got) != 1 {
+		t.Errorf("running = %v, want the agent still listed", got)
+	}
+
+	h.tty.mu.Lock()
+	h.tty.refused = nil
+	h.tty.mu.Unlock()
+	if res := stop("second", 7); res.Error != "" {
+		t.Errorf("answer = %+v, want stopped", res)
 	}
 }

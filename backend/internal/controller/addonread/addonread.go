@@ -52,12 +52,15 @@ type Reads struct {
 	owner   func() Owner
 	repo    Repository
 	license license.Limiter
+	// signUpsOff is whether the admin takes no new accounts.
+	signUpsOff bool
 }
 
 // New returns the reads over the controller owner returns, the repository
-// and the server's license; a nil license limits nothing.
-func New(owner func() Owner, repo Repository, l license.Limiter) Reads {
-	return Reads{owner: owner, repo: repo, license: l}
+// and the server's license; a nil license limits nothing. With signUpsOff no
+// seat is free.
+func New(owner func() Owner, repo Repository, l license.Limiter, signUpsOff bool) Reads {
+	return Reads{owner: owner, repo: repo, license: l, signUpsOff: signUpsOff}
 }
 
 // Error is a server's error as an add-on reads it: not found as
@@ -95,6 +98,8 @@ func (r Reads) Tasks(ctx context.Context, q addon.TaskQuery) ([]json.RawMessage,
 	}
 	rs, err := r.owner().SystemListTasksInWorkspaces(ctx, entity.ListTasksRequest{
 		Status: q.Status, Limit: q.Limit, Offset: q.Offset, PreloadMessages: true, PreloadAgents: true,
+		// As the REST task list answers them.
+		WithPaused: true,
 	}, q.WorkspaceIDs)
 	if err != nil {
 		return nil, Error(err)
@@ -235,8 +240,12 @@ func (r Reads) UserByEmail(ctx context.Context, email string) (addon.User, error
 }
 
 // Seats is Host.Seats: the license's user limit as it stands for ctx, and
-// the accounts, counted only when there is a limit.
+// the accounts, counted only when there is a limit. With sign-ups off it is
+// full, so an invitation made now holds no seat and lets nobody sign up.
 func (r Reads) Seats(ctx context.Context) (addon.Seats, error) {
+	if r.signUpsOff {
+		return addon.Seats{Max: 1, Taken: 1}, nil
+	}
 	s := addon.Seats{Max: license.LimitsOf(ctx, r.license).MaxUsers}
 	if s.Max <= 0 {
 		return s, nil

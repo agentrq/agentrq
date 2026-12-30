@@ -181,6 +181,20 @@ describe('KanbanBoardView', () => {
       expect(card('Task c1').textContent).not.toContain('ago')
     })
 
+    // The server answers a paused schedule among the scheduled tasks.
+    it('shows a paused schedule there and a paused task as not started, neither to be dragged', async () => {
+      byStatus.cron.push(task('p1', 'paused', { cronSchedule: '0 9 * * *' }))
+      byStatus.notstarted = [task('p2', 'paused')]
+      const { el, inColumn, card } = await mount()
+      expect(inColumn('Scheduled', 'Task p1')).toBe(true)
+      expect(inColumn('Not Started', 'Task p2')).toBe(true)
+      for (const id of ['p1', 'p2']) {
+        expect(card(`Task ${id}`).getAttribute('draggable')).toBe('false')
+        expect(card(`Task ${id}`).querySelector('[data-test=card-paused]').textContent).toBe('Paused')
+      }
+      expect(el.querySelectorAll('[data-test=card-next-run]')).toHaveLength(1)
+    })
+
     it('is always first on one workspace\'s board', async () => {
       const { el } = await mount()
       expect(titles(el)).toEqual(['Scheduled', 'Not Started', 'Ongoing', 'Blocked', 'Done'])
@@ -304,6 +318,18 @@ describe('KanbanBoardView', () => {
     expect(updateTaskStatus).toHaveBeenCalledWith('ws1', 'o1', 'completed')
     expect(updateTaskOrder).not.toHaveBeenCalled()
     expect(order('Task o1', el)).toBeLessThan(order('Task d3', el))
+  })
+
+  it('links the task in the way when a move into Ongoing is refused for it', async () => {
+    const { useToasts } = await import('../src/composables/useToasts')
+    updateTaskStatus.mockRejectedValue(Object.assign(new Error('«Task o1» is still ongoing'), { ongoingTask: { id: 'o1', workspaceId: 'ws1' } }))
+    const { drag } = await mount()
+    await drag('Task d1', { into: 'Ongoing' })
+
+    expect(useToasts().toasts.value.at(-1)).toMatchObject({
+      message: 'Move failed: «Task o1» is still ongoing',
+      link: { taskId: 'o1', workspaceId: 'ws1' },
+    })
   })
 
   it('puts a card back where it was when the move into Done fails', async () => {
@@ -562,14 +588,26 @@ describe('KanbanBoardView across every workspace', () => {
     sendPermissionVerdict.mockClear()
     byStatus.ongoing = [task('p9', 'ongoing', {
       workspaceId: 'ws1', sortOrder: 1,
-      messages: [{ id: 'm1', metadata: { type: 'permission_request', status: 'pending', requestId: 'r1' } }, { id: 'm2', metadata: { type: 'permission_request', status: 'cancelled', requestId: 'r1' } }],
+      messages: [{ id: 'm1', metadata: { type: 'permission_request', status: 'pending', requestId: 'r1', toolName: 'Bash', inputPreview: '{"command":"npm test"}' } }, { id: 'm2', metadata: { type: 'permission_request', status: 'cancelled', requestId: 'r1' } }],
     })]
     const { card } = await mount({ workspaces })
     const allow = card('Task p9').querySelector('[data-test="card-allow"]')
     expect(allow.textContent.trim()).toBe('Allow')
+    expect(card('Task p9').querySelector('[data-test="card-input"]').textContent).toBe('npm test')
     allow.click()
     await settle()
     expect(sendPermissionVerdict).toHaveBeenCalledWith('ws1', 'p9', 'r1', 'allow', 'm1')
+  })
+
+  it('has the way to the task in place of Allow for a command it cannot show', async () => {
+    byStatus.ongoing = [task('p9', 'ongoing', {
+      workspaceId: 'ws1', sortOrder: 1,
+      messages: [{ id: 'm1', metadata: { type: 'permission_request', status: 'pending', requestId: 'r1', toolName: 'Bash', inputPreview: '{"command":"npm …' } }],
+    })]
+    const { card } = await mount({ workspaces })
+    expect(card('Task p9').querySelector('[data-test="card-allow"]')).toBe(null)
+    card('Task p9').querySelector('[data-test="card-open"]').click()
+    expect(push).toHaveBeenCalledWith({ path: '/workspaces/ws1/tasks/p9', query: {} })
   })
 
   it('opens a card in its own workspace', async () => {
@@ -591,7 +629,11 @@ describe('KanbanBoardView across every workspace', () => {
   })
 
   it('keeps a moved card on the board, under its new workspace', async () => {
-    const { el, card } = await mount({ workspaces })
+    // Ongoing, so the move starts it over: the answer says so before any live update does.
+    byStatus.ongoing = byStatus.notstarted.filter((t) => t.id === 'b1').map((t) => ({ ...t, status: 'ongoing' }))
+    byStatus.notstarted = byStatus.notstarted.filter((t) => t.id !== 'b1')
+    moveTask.mockImplementationOnce(() => Promise.resolve({ task: task('b1', 'notstarted', { workspaceId: 'ws1' }) }))
+    const { el, card, inColumn } = await mount({ workspaces })
     card('Task b1').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
     await settle()
     ;[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Move Task').click()
@@ -604,6 +646,7 @@ describe('KanbanBoardView across every workspace', () => {
     expect(moveTask).toHaveBeenCalledWith('ws2', 'b1', 'ws1')
     expect(chip(card('Task b1')).textContent.trim()).toBe('alpha')
     expect(el.contains(card('Task b1'))).toBe(true)
+    expect(inColumn('Not Started', 'Task b1')).toBe(true)
   })
 
   it('takes live updates from every workspace', async () => {

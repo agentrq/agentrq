@@ -11,8 +11,10 @@ import (
 
 	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
 	"github.com/agentrq/agentrq/backend/internal/service/mcphint"
+	"github.com/mustafaturan/monoflake"
 )
 
 // AddOnCall is the call of an add-on's tool as the server makes it: ctx set
@@ -126,8 +128,8 @@ func (ps *WorkspaceServer) asAgent(ctx context.Context, req *mcp.CallToolRequest
 		sessID = req.Session.ID()
 	}
 	taskID, _ := ps.resolveTaskID(ctx, sessID, "")
-	ctx = ps.withTaskAgent(ctx, req, taskID)
-	return ctx, addon.ToolCall{UserID: ps.ownerID(), WorkspaceID: ps.workspaceID, ContentID: ps.contentID(), TaskID: taskID}
+	ctx = ps.atWork(ps.withTaskAgent(ctx, req, taskID), req)
+	return ctx, addon.ToolCall{UserID: ps.ownerID(), MemberID: monoflake.IDFromBase62(string(auth.MemberOf(ctx))).Int64(), WorkspaceID: ps.workspaceID, ContentID: ps.contentID(), TaskID: taskID}
 }
 
 // workspaceGetSummary is what workspace get says it answers, the add-ons'

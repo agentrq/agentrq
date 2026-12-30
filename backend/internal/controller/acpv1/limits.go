@@ -46,6 +46,8 @@ var carryOnWaits = []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minut
 var carryOnLook = time.Minute
 
 var (
+	closedLook            = 2 * time.Second  // how often a turn held for a closed account looks again
+	askAfter              = 3 * time.Second  // what the person has queued goes before the question after an outage
 	ackEvery              = time.Second      // acknowledge at least this often
 	pingEvery             = 25 * time.Second // keeps proxies from closing an idle socket
 	pongWait              = 60 * time.Second // a socket silent this long is dead
@@ -60,6 +62,9 @@ var (
 	toolActivityEvery     = 500 * time.Millisecond // see toolActivityGrowth
 	releaseWait           = 10 * time.Second       // a released account's links' teardown
 	turnOfferWait         = 5 * time.Second        // the bridge's word on its agent's running turn
+	readWait              = 250 * time.Millisecond // before the first new try of a read that failed
+	readMost              = 10 * time.Minute       // how long such a read is tried
+	carryOnUnread         = 5 * time.Second        // carryOnLook, when the turns could not be read
 
 	maxSessions      = 32        // ACP sessions per connection before LRU eviction
 	maxReplyBytes    = 1 << 20   // one turn's answer, cut with a marker past it

@@ -2,10 +2,13 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
+import { accountShown, notePageAccount, pageAccountRead, refusal, withPageAccountParam } from './utils/pageAccount';
+import { accountNoter, noteAccount } from './utils/closedAccount';
+import { tellNoAccount } from './utils/noAccount';
 import { ref, onUnmounted, unref, getCurrentInstance, watch } from 'vue';
 import { API_BASE_URL, apiFetch } from './api';
 import { apiBreaker, spread } from './utils/circuitBreaker';
-import { sessionEnded } from './utils/personState';
+import { personEpoch, sessionEnded } from './utils/personState';
 
 // Shared across all useEventBus instances — ensures only one auth check fires at a time
 // regardless of how many SSE connections error simultaneously.
@@ -37,11 +40,28 @@ export const RESUME_PING_MS = 40000;
 
 // Through apiFetch, so an access token that aged out is renewed here like on
 // any other call: a plain fetch would send a still-renewable session to login.
+// It also tells of a session on another account than the page's: this read is
+// answered on whichever it is.
 async function checkAuth() {
   if (sharedAuthCheckPromise) return sharedAuthCheckPromise;
+  const note = accountNoter();
+  const since = personEpoch();
   sharedAuthCheckPromise = apiFetch(`${API_BASE_URL}/auth/user`)
-    .then(res => res.status)
-    .catch(() => null)
+    .then(async (res) => {
+      // A stream cut because the account closed: noted here, as an idle page
+      // asks nothing else.
+      const user = res.ok ? await res.json().catch(() => null) : null;
+      const closed = user?.closed || null;
+      // Forgotten meanwhile, it may be the last person's.
+      if (user?.id && since === personEpoch()) {
+        notePageAccount(user);
+        if (user.noAccount) tellNoAccount();
+      }
+      // `account` is what to pass on to the other tabs; null, nothing.
+      if (user?.noAccount) return { status: res.status, account: { none: true } };
+      return { status: res.status, account: user && note(closed) ? { closed } : null };
+    })
+    .catch(() => ({ status: null, account: null }))
     .finally(() => { sharedAuthCheckPromise = null; });
   return sharedAuthCheckPromise;
 }
@@ -206,7 +226,7 @@ function createConnection(url, sink) {
     reconnectTimer = null;
     if (eventSource) return;
 
-    eventSource = new EventSource(url);
+    eventSource = new EventSource(withPageAccountParam(url));
     // Held to the ping from the start: a stream that never opens is as dead.
     if (heard()) sink.alive();
 
@@ -237,14 +257,14 @@ function createConnection(url, sink) {
         return;
       }
 
-      const status = await checkAuth();
+      const { status, account } = await checkAuth();
       // Closed while it asked: another tab leads now, or nobody needs it.
       if (closed) return;
+      if (account) sink.account(account);
       if (status === 401) {
         sink.unauthorized();
         return;
       }
-
       reconnectIn(spread(reconnectDelay));
     };
 
@@ -331,6 +351,11 @@ let sharing = null; // decided at the first connect
 let channel = null;
 let locks = null;
 let hubName = '';
+let hubAccount = '';
+let hubs = 0; // how many this tab has joined, to drop a left one's late locks
+let releaseLead = null;
+let releaseTab = null;
+let checkTimer = null;
 let ready = null; // settles once this tab may ask for streams
 let leading = false;
 let term = null; // this tab's term while it leads
@@ -355,14 +380,18 @@ function initHub() {
     return;
   }
   locks = navigator.locks ?? null;
-  hubName = `agentrq-events${basePath()}`;
+  const hub = hubs;
+  // Each account's tabs share among themselves: a stream is answered for the
+  // account its leader names, and is another's to nobody else.
+  hubAccount = accountShown();
+  hubName = `agentrq-events${basePath()}${hubAccount && `:${hubAccount}`}`;
   channel = new BroadcastChannel(hubName);
   channel.onmessage = (e) => receive(e.data);
   document.addEventListener('visibilitychange', onTabVisibilityChange);
   window.addEventListener('pagehide', onPageHide);
   window.addEventListener('pageshow', onPageShow);
   if (document.visibilityState === 'hidden') hiddenAt = Date.now();
-  setTimeout(checkLeader, CHECK_MS);
+  checkTimer = setTimeout(checkLeader, CHECK_MS);
   if (!locks) {
     ready = Promise.resolve();
     campaign(false);
@@ -375,14 +404,61 @@ function initHub() {
   ready = new Promise((granted) => {
     locks.request(`${hubName}:tab:${tabId}`, () => {
       granted();
-      return new Promise(() => {});
+      if (hub !== hubs) return undefined;
+      return new Promise((release) => { releaseTab = release; });
     }).catch(() => {
       locks = null;
       granted();
     });
   });
-  ready.then(() => campaign(false));
+  ready.then(() => { if (hub === hubs) campaign(false); });
 }
+
+// Gives up the lead and this tab's place among the others, and closes its
+// streams: they would be answered for an account the page does not show.
+function leaveHub() {
+  if (sharing === null) return;
+  if (sharing) {
+    onPageHide();
+    document.removeEventListener('visibilitychange', onTabVisibilityChange);
+    window.removeEventListener('pagehide', onPageHide);
+    window.removeEventListener('pageshow', onPageShow);
+    clearTimeout(checkTimer);
+    clearTimeout(claimTimer);
+    claimTimer = null;
+    clearTimeout(answerTimer);
+    answerTimer = null;
+    queued?.abort();
+    queued = null;
+    releaseLead?.();
+    releaseTab?.();
+    releaseLead = releaseTab = null;
+    channel.close();
+    channel = null;
+  }
+  hubs += 1;
+  closeConnections();
+  for (const stream of streams.values()) {
+    stream.watchLeader(false);
+    stream.setOpen(false);
+  }
+  sharing = null;
+  leading = false;
+  term = leaderTerm = null;
+}
+
+function rejoinHub() {
+  for (const url of streams.keys()) joined(url);
+}
+
+// A refused page hears nothing more, nor leads the tabs that are not refused.
+watch(refusal, (now) => (now ? leaveHub() : rejoinHub()));
+// The hub is chosen before the user is read, from what storage last said.
+watch(pageAccountRead, (read) => {
+  if (read === null || !sharing || read === hubAccount) return;
+  leaveHub();
+  rejoinHub();
+});
 
 function post(message) {
   channel?.postMessage({ ...message, from: term });
@@ -421,11 +497,14 @@ function campaign(steal, wait = CLAIM_MS) {
     options.signal = queued.signal;
   }
   let myTerm = null;
+  const hub = hubs;
   locks.request(hubName, options, () => {
+    // Granted to a hub left meanwhile: given straight back.
+    if (hub !== hubs) return undefined;
     queued = null;
     myTerm = newTerm();
     lead(myTerm);
-    return new Promise(() => {});
+    return new Promise((release) => { releaseLead = release; });
   }).catch(() => {
     // Withdrawn, or taken by a tab that stole it.
     if (myTerm && term === myTerm) stepDown();
@@ -451,14 +530,18 @@ function lead(myTerm) {
 function stepDown() {
   leading = false;
   term = null;
+  closeConnections();
+  awaitLeader();
+  campaign(false);
+}
+
+function closeConnections() {
   for (const connection of connections.values()) connection.close();
   connections.clear();
   for (const stop of watching.values()) stop.abort();
   watching.clear();
   wants.clear();
   seen.clear();
-  awaitLeader();
-  campaign(false);
 }
 
 // A follower's streams are closed until the leader says otherwise.
@@ -564,6 +647,11 @@ function sinkFor(url) {
       streams.get(url)?.unauthorized();
       post({ t: 'unauthorized', url });
     },
+    // Only this tab asks who is signed in after a stream is cut: the others
+    // hear from it that the account closed, or opened, or is none of theirs.
+    account(account) {
+      post({ t: 'account', ...account });
+    },
   };
 }
 
@@ -631,6 +719,11 @@ function receive(message) {
     if (!locks) campaign(false, Math.random() * CLAIM_MS);
     return;
   }
+  if (message.t === 'account') {
+    if (message.none) tellNoAccount();
+    else noteAccount(message.closed);
+    return;
+  }
   if (message.pinging || message.t === 'alive') pingingUrls.add(message.url);
   if (!locks && message.t === 'alive' && Date.now() - announcedAt >= REANNOUNCE_MS) announce();
   if (message.answered) apiBreaker.answered();
@@ -668,10 +761,11 @@ function onTabVisibilityChange() {
 
 function checkLeader() {
   if (!leading && document.visibilityState === 'visible' && streams.size) askLeader();
-  setTimeout(checkLeader, CHECK_MS);
+  checkTimer = setTimeout(checkLeader, CHECK_MS);
 }
 
 function joined(url) {
+  if (refusal.value) return;
   if (sharing === null) initHub();
   if (leading) {
     sync();
@@ -684,6 +778,7 @@ function joined(url) {
 }
 
 function left() {
+  if (sharing === null) return;
   if (leading) sync();
   else announce();
 }
@@ -699,6 +794,7 @@ function reopenConnections() {
  * Another tab leading reopens them for every tab.
  */
 export function reopenStreams() {
+  if (refusal.value) return;
   // A tab that has streamed nothing yet, such as one opened on the login page,
   // must reach the leading tab all the same.
   if (sharing === null) initHub();
@@ -740,6 +836,8 @@ export function useEventBus(workspaceId, { buffer = true, isPublicPage = () => f
   const handlers = new Set();
   // The stream joined, from connect() until disconnect().
   let stream = null;
+  // A component left while it still loaded connects too late to disconnect.
+  let gone = false;
 
   const sub = {
     events,
@@ -773,6 +871,7 @@ export function useEventBus(workspaceId, { buffer = true, isPublicPage = () => f
   }
 
   function connect() {
+    if (gone) return;
     if (!stream) {
       const url = streamUrl(unref(workspaceId));
       stream = streams.get(url);
@@ -799,6 +898,7 @@ export function useEventBus(workspaceId, { buffer = true, isPublicPage = () => f
   });
 
   onUnmounted(() => {
+    gone = true;
     disconnect();
   });
 

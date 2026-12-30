@@ -16,11 +16,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gofiber/fiber/v3"
+	"github.com/mustafaturan/monoflake"
+
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
-	"github.com/gofiber/fiber/v3"
-	"github.com/mustafaturan/monoflake"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
 // skillCrud answers every skill call with err, or with a fixed response, and
@@ -82,7 +84,7 @@ func (s *skillCrud) ImportSkills(_ context.Context, rq entity.ImportSkillsReques
 func skillApp(c crud.Controller) *fiber.App {
 	app := fiber.New()
 	app.Use(func(ctx fiber.Ctx) error {
-		ctx.Locals("user_id", "user-1")
+		signedin.Set(ctx, "person", "user-1")
 		return ctx.Next()
 	})
 	h := &handler{crud: c, router: app}

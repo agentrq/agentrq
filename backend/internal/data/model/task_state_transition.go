@@ -24,6 +24,7 @@ const (
 	// into it while a question to the human is pending in its thread, and out
 	// of it when the last one is answered.
 	TaskStateNeedsInput
+	TaskStatePaused
 )
 
 var taskStateByStatus = map[string]TaskState{
@@ -34,6 +35,7 @@ var taskStateByStatus = map[string]TaskState{
 	"rejected":   TaskStateRejected,
 	"cron":       TaskStateCron,
 	"needsinput": TaskStateNeedsInput,
+	"paused":     TaskStatePaused,
 }
 
 // TaskStateFromStatus maps a task's status string to its stored state.
@@ -70,6 +72,9 @@ type TaskStateTransition struct {
 	AgentModelID int64 `gorm:"not null;default:0"`
 	// ByWorkspaceID is the workspace whose agent made the change, as on a
 	// Message; 0 for a person or the server.
-	ByWorkspaceID int64     `gorm:"not null;default:0"`
-	CreatedAt     time.Time `gorm:"index:idx_task_state_transitions_user_id_created_at,priority:2"`
+	ByWorkspaceID int64 `gorm:"not null;default:0"`
+	// ByUserID is the signed-in person who made the change; 0 for an agent or
+	// the server.
+	ByUserID  int64     `gorm:"not null;default:0"`
+	CreatedAt time.Time `gorm:"index:idx_task_state_transitions_user_id_created_at,priority:2"`
 }

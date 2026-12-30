@@ -33,6 +33,10 @@ type AuthzRequest struct {
 	// work in, as Identity has them.
 	UserID         int64
 	OrganizationID int64
+	// AccountID is the account whose things the request is about: UserID's
+	// own, unless they work on another. In a question of Host.Authorize, 0 is
+	// UserID's own; a route passes Host.AccountID.
+	AccountID int64
 	// Scope is the route's name.
 	Scope string
 	// ObjectType and ObjectID are the object the route's path names; empty

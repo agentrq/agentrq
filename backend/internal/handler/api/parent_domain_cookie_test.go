@@ -85,7 +85,7 @@ func parentDomainApp(t *testing.T) (app *fiber.App, h *handler, own, other map[s
 		return auth.NewTokenService(auth.TokenConfig{APISecret: secret, MCPSecret: secret})
 	}
 	mint := func(s auth.TokenService) map[string]string {
-		at, err := s.CreateToken("00000000003", "a@b.com", "Ada", "")
+		at, err := s.CreateToken("00000000003", "00000000003", "a@b.com", "Ada", "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -138,7 +138,7 @@ func TestAnAddOnNotAnsweringIsNotSignedOutBesideAnotherServer(t *testing.T) {
 	_, h, own, other := parentDomainApp(t)
 	h.authn = auth.NewAddOnAuthenticator(h.tokenSvc, 0, func(context.Context, string) (auth.Identity, error) {
 		return auth.Identity{}, errors.New("down")
-	})
+	}, nil)
 	app := fiber.New()
 	app.Get("/x", h.authMiddleware(), func(c fiber.Ctx) error { return c.SendStatus(http.StatusOK) })
 	for order, cookies := range bothOrders(_accessCookie, own[_accessCookie], other[_accessCookie]) {

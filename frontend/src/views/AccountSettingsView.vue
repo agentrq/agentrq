@@ -39,6 +39,8 @@
             </div>
 
             <div v-else-if="tab === 'notifications'" data-test="settings-notifications" class="space-y-8 animate-in fade-in slide-in-from-bottom-2 duration-300">
+              <!-- A closed account is sent no news, and may not save settings. -->
+              <NewsEmailSwitch v-if="!closedAccount" />
               <ToastSilence />
             </div>
 
@@ -75,13 +77,15 @@
               <section class="pt-6 border-t border-gray-100 dark:border-zinc-800/50 space-y-3">
                 <h2 class="text-[10px] font-bold text-gray-400 dark:text-zinc-500 uppercase tracking-widest">Your Data</h2>
                 <p class="text-xs text-gray-500 dark:text-zinc-400 max-w-prose">
-                  A gzipped JSON file of everything your account holds: settings, presets, workspaces (archived ones too), memories, Pano docs, and every task with its conversation. Attachments and skill files are not included.
+                  A gzipped JSON file of your account's settings, presets, workspaces (archived ones too), memories, Pano docs, skills, events with their triggers and workflows, and every task with its conversation.
                 </p>
-                <button type="button" data-test="export-data" :disabled="exporting" @click="exportData"
-                        :class="SECONDARY_BUTTON">
-                  <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5m0 0l5-5m-5 5V4" /></svg>
-                  {{ exporting ? 'Preparing…' : 'Export my data' }}
-                </button>
+                <p v-if="user?.organizationName" data-test="export-organization" class="text-xs text-gray-900 dark:text-zinc-100 max-w-prose break-words">
+                  It is of <span class="font-bold">{{ user.organizationName }}</span>, the organization you are working in.
+                </p>
+                <ExportData />
+                <LeftBehind />
+                <!-- A closed account is refused it. -->
+                <ImportData v-if="user && !closedAccount" />
               </section>
             </div>
 
@@ -90,8 +94,10 @@
                 <div class="flex-1 min-w-0">
                   <h2 class="text-sm font-bold text-red-600 dark:text-red-500">Delete Account</h2>
                   <p class="text-[11px] text-gray-600 dark:text-zinc-400 mt-1 font-medium">
-                    Permanently delete your account and all of its data. This action is irreversible. If you want a copy, export your data from
+                    Permanently delete your account and all of its data. This action is irreversible.
+                    <template v-if="!user?.exportsOff?.includes('account')">If you want a copy, export your data from
                     <button type="button" data-test="danger-export" class="font-bold underline underline-offset-2 text-gray-900 dark:text-zinc-100" @click="select('profile')">Profile</button> first.
+                    <span v-if="user?.accountId" data-test="danger-export-other">That export is of the account you are working on, not your own: switch to your own account to export that one too.</span></template>
                   </p>
                 </div>
                 <button type="button" data-test="delete-account" :disabled="!user || deleting" @click="confirmingDelete = true"
@@ -107,10 +113,9 @@
 
     <DeleteModal :show="confirmingDelete" title="Delete your account?" :confirm-text="DELETE_ACCOUNT_PHRASE" confirm-label="Delete my account"
                  @close="confirmingDelete = false" @confirm="removeAccount">
-      <p>Your workspaces, tasks, messages, files, memories, skills, Pano docs, machines and connections are deleted for good. Agents on your machines that are online stop, and you are signed out everywhere.</p>
-      <p data-test="delete-account-kept">
-        Your name, email address and picture are erased too. Only an anonymous record that an account was deleted stays.
-      </p>
+      <p>{{ elsewhere ? 'Your own' : 'Your' }} workspaces, tasks, messages, files, memories, skills, Pano docs, machines and connections are deleted for good. Agents on your machines that are online stop, and you are signed out everywhere.</p>
+      <p v-if="elsewhere" data-test="delete-account-elsewhere">What you wrote or made in {{ elsewhere }} stays there.</p>
+      <p data-test="delete-account-kept">{{ keptText }}</p>
     </DeleteModal>
   </div>
 </template>
@@ -118,19 +123,25 @@
 <script setup>
 import { computed, inject, onMounted, ref, shallowRef } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { accountSettingsTabs, onAddOns } from '../addons';
-import { deleteAccount, exportAccountData, fetchUser, getGitHubConnection, getGitLabConnection } from '../api';
+import { accountSettingsTabs, keptAtDeletion, onAddOns } from '../addons';
+import { deleteAccount, fetchUser, getGitHubConnection, getGitLabConnection } from '../api';
 import DeleteModal from '../components/DeleteModal.vue';
+import ExportData from '../components/ExportData.vue';
 import GitHubConnection from '../components/GitHubConnection.vue';
 import GitLabConnection from '../components/GitLabConnection.vue';
+import ImportData from '../components/ImportData.vue';
+import LeftBehind from '../components/LeftBehind.vue';
+import NewsEmailSwitch from '../components/NewsEmailSwitch.vue';
 import SegmentedControl from '../components/SegmentedControl.vue';
 import SettingsTabs from '../components/SettingsTabs.vue';
 import ToastSilence from '../components/ToastSilence.vue';
-import { DANGER_BUTTON, HELP, LABEL, READONLY_FIELD, SECONDARY_BUTTON } from '../utils/formStyles';
+import { DANGER_BUTTON, HELP, LABEL, READONLY_FIELD } from '../utils/formStyles';
+import { closedAccount } from '../utils/closedAccount';
 import { DANGER_TAB, withAddOnTabs } from '../utils/settingsTabs';
 import WorkspacePresetsPanel from '../components/WorkspacePresetsPanel.vue';
 import { useServerWait } from '../composables/useServerWait';
 import { useToasts } from '../composables/useToasts';
+import { useAccountList } from '../composables/useAccountList';
 import { onWebMCPChange } from '../composables/useWebMCPChanges';
 import {
   TIME_FORMAT_12H, TIME_FORMAT_24H, TIME_FORMAT_BROWSER, loadTimeFormat, saveTimeFormat, timeFormat, withClock,
@@ -144,10 +155,6 @@ const BUILT_IN_TABS = [
   { id: 'profile', label: 'Profile', icon: 'M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z' },
 ];
 
-// How long the saved file's address outlives the click: long enough for the
-// browser to start reading it.
-const REVOKE_DELAY_MS = 40_000;
-
 // What the server asks to be typed: entity.AccountDeletionPhrase.
 const DELETE_ACCOUNT_PHRASE = 'DELETE ALL MY DATA';
 
@@ -160,15 +167,31 @@ const TIME_FORMAT_OPTIONS = [
 const route = useRoute();
 const router = useRouter();
 const { notifyError, notifySuccess } = useToasts();
+// Read by the shell, for its profile menu.
+const { accounts } = useAccountList();
+const inWords = new Intl.ListFormat('en', { type: 'conjunction' });
 
 // null until both are read. A connection that fails to read counts as not
 // offered, as the components themselves take it.
 const connectionsOffered = ref(null);
 // null until the server says which add-ons are on.
 const addOnTabs = shallowRef(null);
-onAddOns().then((on) => { addOnTabs.value = accountSettingsTabs(on); });
+const addOnsKeep = ref('');
+onAddOns().then((on) => {
+  addOnTabs.value = accountSettingsTabs(on);
+  addOnsKeep.value = keptAtDeletion(on);
+});
+// The other accounts they work on: theirs to leave, not to delete. One with a
+// page of its own (`to`) is an invitation still to be answered.
+const elsewhere = computed(() => inWords.format(accounts.value.filter((a) => !a.to && a.id !== user.value?.id).map((a) => a.name)));
+// Never "only the record": what they wrote in another organization stays too,
+// also in one they have left, and so may what an add-on keeps.
+const keptText = computed(() => ['Your name, email address and picture are erased too. An anonymous record that an account was deleted stays.',
+  addOnsKeep.value].filter(Boolean).join(' '));
 const TABS = computed(() => [
-  ...withAddOnTabs(BUILT_IN_TABS, addOnTabs.value ?? []).filter((t) => t.id !== 'connections' || connectionsOffered.value),
+  // A closed account has no presets to read.
+  ...withAddOnTabs(BUILT_IN_TABS, addOnTabs.value ?? []).filter((t) => (t.id !== 'connections' || connectionsOffered.value)
+    && (t.id !== 'presets' || !closedAccount.value)),
   DANGER_TAB,
 ]);
 
@@ -195,7 +218,6 @@ const picked = computed({
 const example = computed(() => new Date().toLocaleTimeString('en-US', withClock({ hour: '2-digit', minute: '2-digit' })));
 
 const user = ref(null);
-const exporting = ref(false);
 const { read } = useServerWait();
 
 onMounted(async () => {
@@ -206,31 +228,6 @@ onMounted(async () => {
 onMounted(async () => {
   user.value = await read(() => fetchUser()).catch(() => null);
 });
-
-// When the next export is allowed, on the account's clock: a weekday too,
-// since it is often tomorrow.
-const retryTime = (at) => at.toLocaleString('en-US', withClock({ weekday: 'short', hour: '2-digit', minute: '2-digit' }));
-
-async function exportData() {
-  exporting.value = true;
-  try {
-    const { blob, filename } = await exportAccountData();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), REVOKE_DELAY_MS);
-    notifySuccess('Your data is downloading');
-  } catch (e) {
-    const message = e?.message || 'Failed to export your data';
-    notifyError(e?.retryAt ? `${message}. Try again after ${retryTime(e.retryAt)}.` : message);
-  } finally {
-    exporting.value = false;
-  }
-}
 
 const signOut = inject('signOut', () => {});
 const confirmingDelete = ref(false);

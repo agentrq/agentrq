@@ -10,6 +10,11 @@ app:
   allowedHosts: ${AGENTRQ_APP_ALLOWED_HOSTS:}
   # On shutdown, how long /readyz fails while requests are still served.
   drainDelay: ${AGENTRQ_APP_DRAIN_DELAY:0s}
+  # The https addresses of your terms of service and privacy policy. With
+  # termsUrl set, the sign-in and sign-up pages say that whoever goes on agrees
+  # to them. Empty, they say nothing.
+  termsUrl: "${AGENTRQ_APP_TERMS_URL:}"
+  privacyUrl: "${AGENTRQ_APP_PRIVACY_URL:}"
 
 # The license the server runs under, which the admin chooses on the setup step:
 # agplv3 (no key, no limits), polyform-noncommercial or commercial, both with a
@@ -65,7 +70,8 @@ postgres:
   # certificate), verify-ca or verify-full (TLS, and the certificate checked
   # against the CA file AGENTRQ_POSTGRES_SSL_ROOT_CERT, or the system's CAs
   # when it is empty). A connection not made in 10 s is given up, unless the
-  # DSN sets connect_timeout.
+  # DSN sets connect_timeout, and on Linux an open one whose server has not
+  # acknowledged anything for 30 s, unless it sets tcp_user_timeout.
   dsn: "host=${AGENTRQ_POSTGRES_HOST:localhost} user=${AGENTRQ_POSTGRES_USER:postgres} password=${AGENTRQ_POSTGRES_PASSWORD:postgres} dbname=${AGENTRQ_POSTGRES_DBNAME:agentrq} port=${AGENTRQ_POSTGRES_PORT:5432} sslmode=${AGENTRQ_POSTGRES_SSL_MODE:disable} sslrootcert='${AGENTRQ_POSTGRES_SSL_ROOT_CERT:}' TimeZone=UTC"
   # The connection pool of one server: docs/SETUP_PRODUCTION.md says how to
   # size it against the database's limit. maxOpenConns is 100 unless set;
@@ -80,10 +86,9 @@ auth:
   mcpJwtSecret: ${AGENTRQ_AUTH_JWT_SECRET}
   rootAccessToken: ${AGENTRQ_AUTH_ROOT_ACCESS_TOKEN:}
   rootLoginEnabled: ${AGENTRQ_AUTH_ROOT_LOGIN_ENABLED:false}
+  # One key, or two with a comma between while it changes. Env only, never
+  # stored. See docs/ENCRYPTION_KEY.md.
   secretsEncryptionKey: ${AGENTRQ_SECRETS_ENCRYPTION_KEY:}
-  # Set only while the key changes: the other key, which is read with and never
-  # written with. Env only, never stored. See docs/ENCRYPTION_KEY.md.
-  secretsEncryptionOtherKey: ${AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY:}
   # Other hosts a sign-in may return to through ?redirect_url=, comma separated
   # (or a yaml list), e.g. app.example.com,docs.example.com
   allowedRedirectDomains: ${AGENTRQ_AUTH_ALLOWED_REDIRECT_DOMAINS:}
@@ -205,9 +210,32 @@ machines:
 
 # What an account may do with its own data. One account may download all its data at
 # most maxExportsPerDay times in any 24 hours; 0 is no cap. Each download is emailed
-# to the account when SMTP is set up.
+# to the account when SMTP is set up. It may import such a file at most
+# maxImportsPerDay times in any 24 hours; 0 is no cap.
 account:
   maxExportsPerDay: ${AGENTRQ_ACCOUNT_MAX_EXPORTS_PER_DAY:2}
+  maxImportsPerDay: ${AGENTRQ_ACCOUNT_MAX_IMPORTS_PER_DAY:2}
+  # The most such a file may be, in MB, up to 256; unpacked it may be eight
+  # times that up to 128 MB, and four times beyond. The server needs memory for it: docs/SETUP_PRODUCTION.md says how much.
+  importMaxMb: ${AGENTRQ_ACCOUNT_IMPORT_MAX_MB:16}
+  # The hosts, comma separated and in full, such as files.example.com, that an
+  # import's attachments and Pano files are fetched from once it is done: the
+  # old server's, and its bucket's. Empty, none is fetched. https only.
+  importFileHosts: ${AGENTRQ_ACCOUNT_IMPORT_FILE_HOSTS:}
+  # How many of them an import has, up to 100000, and how many MB of them an
+  # account gets in 24 hours.
+  importMaxFiles: ${AGENTRQ_ACCOUNT_IMPORT_MAX_FILES:20000}
+  importFilesMaxMb: ${AGENTRQ_ACCOUNT_IMPORT_FILES_MAX_MB:1024}
+  # true lets nobody export an account, a team or a project. Teams and projects
+  # then stay out of an account's file too. Imports go on.
+  exportsOff: ${AGENTRQ_ACCOUNT_EXPORTS_OFF:false}
+  teamExportsOff: ${AGENTRQ_TEAM_EXPORTS_OFF:false}
+  projectExportsOff: ${AGENTRQ_PROJECT_EXPORTS_OFF:false}
+  # true makes no new account, however somebody signs in. Whoever has one signs
+  # in as before, and an invitation from before the switch still makes one.
+  signUpsOff: ${AGENTRQ_ACCOUNT_SIGN_UPS_OFF:false}
+  # The https address people are then sent to; empty names none.
+  signUpUrl: "${AGENTRQ_ACCOUNT_SIGN_UP_URL:}"
 
 # The token OpenAI gives a plugin submission to prove the MCP server's domain,
 # served at /.well-known/openai-apps-challenge. Empty serves 404.

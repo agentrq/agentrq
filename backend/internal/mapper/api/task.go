@@ -26,7 +26,8 @@ func FromHTTPRequestToCreateTaskRequestEntity(c fiber.Ctx) *entity.CreateTaskReq
 	}
 	workspaceID := monoflake.IDFromBase62(c.Params("id")).Int64()
 	// No title is fine: the controller calls the task Untitled.
-	if workspaceID == 0 || payload.Task.CreatedBy == "" {
+	blockers, ok := FromTaskIDViewsToTaskIDs(payload.BlockerTaskIDs)
+	if workspaceID == 0 || payload.Task.CreatedBy == "" || !ok {
 		return nil
 	}
 
@@ -60,6 +61,7 @@ func FromHTTPRequestToCreateTaskRequestEntity(c fiber.Ctx) *entity.CreateTaskReq
 			ChosenMode:       payload.Task.ChosenMode,
 			EventID:          monoflake.IDFromBase62(payload.Task.EventID).Int64(),
 			WorkflowID:       monoflake.IDFromBase62(payload.Task.WorkflowID).Int64(),
+			BlockerTaskIDs:   blockers,
 		},
 		PanoDocID: monoflake.IDFromBase62(payload.PanoDocID).Int64(),
 	}
@@ -204,6 +206,7 @@ func fromGetTaskResponseEntityToView(rs *entity.GetTaskResponse) view.GetTaskRes
 		transitions[i] = view.TaskStateTransition{
 			FromState:  tr.FromState,
 			ToState:    tr.ToState,
+			ByUserID:   personID(tr.ByUserID),
 			Agent:      tr.Agent,
 			AgentModel: tr.AgentModel,
 			CreatedAt:  tr.CreatedAt,
@@ -221,6 +224,8 @@ func fromGetTaskResponseEntityToView(rs *entity.GetTaskResponse) view.GetTaskRes
 		Task:             FromEntityTaskToView(rs.Task),
 		StateTransitions: transitions,
 		PanoDocs:         docs,
+		BlockedBy:        fromTaskBlockerEntitiesToViews(rs.BlockedBy),
+		Blocks:           fromTaskBlockerEntitiesToViews(rs.Blocks),
 		AgentDraft:       draft,
 		Timing: view.TaskTiming{
 			StartedAt:           rs.Timing.StartedAt,
@@ -358,6 +363,7 @@ func FromHTTPRequestToListTasksRequestEntity(c fiber.Ctx) *entity.ListTasksReque
 		Offset:          offset,
 		PreloadMessages: true,
 		PreloadAgents:   true,
+		WithPaused:      true,
 	}
 }
 
@@ -428,6 +434,21 @@ func FromHTTPRequestToRespondToTaskRequestEntity(c fiber.Ctx) *entity.RespondToT
 		Attachments: entityAttachments,
 		ClientKey:   payload.Response.ClientKey,
 	}
+}
+
+func FromHTTPRequestToSendHeldMessageRequestEntity(c fiber.Ctx) *entity.SendHeldMessageRequest {
+	workspaceID := monoflake.IDFromBase62(c.Params("id")).Int64()
+	taskID := monoflake.IDFromBase62(c.Params("taskID")).Int64()
+	messageID := monoflake.IDFromBase62(c.Params("messageID")).Int64()
+	if workspaceID == 0 || taskID == 0 || messageID == 0 {
+		return nil
+	}
+	return &entity.SendHeldMessageRequest{WorkspaceID: workspaceID, TaskID: taskID, MessageID: messageID}
+}
+
+func FromSendHeldMessageResponseEntityToHTTPResponse(rs *entity.SendHeldMessageResponse) []byte {
+	payload, _ := json.Marshal(view.RespondToTaskResponse{Task: FromEntityTaskToView(rs.Task)})
+	return payload
 }
 
 func FromHTTPRequestToForkTaskRequestEntity(c fiber.Ctx) *entity.ForkTaskRequest {
@@ -587,7 +608,7 @@ func FromHTTPRequestToMoveTaskRequestEntity(c fiber.Ctx) *entity.MoveTaskRequest
 }
 
 func FromMoveTaskResponseEntityToHTTPResponse(rs *entity.MoveTaskResponse) []byte {
-	payload, _ := json.Marshal(view.MoveTaskResponse{Task: FromEntityTaskToView(rs.Task)})
+	payload, _ := json.Marshal(view.MoveTaskResponse{Task: FromEntityTaskToView(rs.Task), TurnGoesOn: rs.TurnGoesOn})
 	return payload
 }
 
@@ -753,7 +774,9 @@ func FromEntityTaskToView(t entity.Task) view.Task {
 	if t.CreatedByWorkspaceID != 0 {
 		res.CreatedByWorkspaceID = monoflake.ID(t.CreatedByWorkspaceID).String()
 	}
+	res.CreatedByUserID = personID(t.CreatedByUserID)
 	res.AgentNote = t.AgentNote
+	res.WaitingOn = t.WaitingOn
 	return res
 }
 
@@ -783,6 +806,7 @@ func fromEntityMessagesToView(msgs []entity.Message) []view.Message {
 			TaskID:      monoflake.ID(m.TaskID).String(),
 			UserID:      monoflake.ID(m.UserID).String(),
 			Sender:      m.Sender,
+			ByUserID:    personID(m.ByUserID),
 			Text:        m.Text,
 			Attachments: fromEntityAttachmentsToView(m.Attachments),
 			Metadata:    m.Metadata,
@@ -792,6 +816,7 @@ func fromEntityMessagesToView(msgs []entity.Message) []view.Message {
 			ClientKey:   m.ClientKey,
 
 			WaitsForAgent: m.WaitsForAgent,
+			NotDelivered:  m.NotDelivered,
 		}
 	}
 	return res
@@ -864,5 +889,33 @@ func FromHTTPRequestToUpdateScheduledTaskRequestEntity(c fiber.Ctx) *entity.Upda
 
 func FromUpdateScheduledTaskResponseEntityToHTTPResponse(rs *entity.UpdateScheduledTaskResponse) []byte {
 	payload, _ := json.Marshal(view.UpdateScheduledTaskResponse{Task: FromEntityTaskToView(rs.Task)})
+	return payload
+}
+
+// personID is a person's id as the API gives it, "" for none.
+func personID(id int64) string {
+	if id == 0 {
+		return ""
+	}
+	return monoflake.ID(id).String()
+}
+
+// FromHTTPRequestToGetTaskPeopleRequestEntity reads which task's people are
+// asked for; nil for no such path.
+func FromHTTPRequestToGetTaskPeopleRequestEntity(c fiber.Ctx) *entity.GetTaskPeopleRequest {
+	workspaceID := monoflake.IDFromBase62(c.Params("id")).Int64()
+	taskID := monoflake.IDFromBase62(c.Params("taskID")).Int64()
+	if workspaceID <= 0 || taskID <= 0 {
+		return nil
+	}
+	return &entity.GetTaskPeopleRequest{WorkspaceID: workspaceID, TaskID: taskID}
+}
+
+func FromGetTaskPeopleResponseEntityToHTTPResponse(rs *entity.GetTaskPeopleResponse) []byte {
+	res := view.TaskPeopleResponse{People: make([]view.TaskPerson, len(rs.People))}
+	for i, p := range rs.People {
+		res.People[i] = view.TaskPerson{ID: personID(p.ID), Name: p.Name, Picture: p.Picture, Former: p.Former}
+	}
+	payload, _ := json.Marshal(res)
 	return payload
 }

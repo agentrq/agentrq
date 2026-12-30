@@ -14,6 +14,10 @@ import { createAuthedFetch } from './composables/useAuthedFetch';
 import { whileSaving } from './utils/whileSaving';
 import { apiBreaker } from './utils/circuitBreaker';
 import { watchForLock } from './utils/licenseLock';
+import { namePageAccount, notePageAccount } from './utils/pageAccount';
+import { watchForDatabase } from './utils/databaseAway';
+import { watchForClosed } from './utils/closedAccount';
+import { watchForNoAccount } from './utils/noAccount';
 import { onForgetPerson, sessionEnded } from './utils/personState';
 import { tooManyAttempts } from './utils/tooManyAttempts';
 
@@ -29,7 +33,7 @@ import { tooManyAttempts } from './utils/tooManyAttempts';
  * rather than hammering it.
  */
 const authedFetch = createAuthedFetch({
-  fetchImpl: watchForLock(apiBreaker.wrap((input, init) => fetch(input, init))),
+  fetchImpl: watchForNoAccount(watchForClosed(watchForLock(apiBreaker.wrap(watchForDatabase(namePageAccount((input, init) => fetch(input, init), API_BASE_URL)))))),
   refreshUrl: `${API_BASE_URL}/auth/refresh`,
   onSessionEnded: sessionEnded,
 });
@@ -67,7 +71,10 @@ export async function fetchUser() {
       }
       const user = await res.json();
       // Forgotten meanwhile, it may be the last person's.
-      if (_userFetchPromise === reading) _userCache = user;
+      if (_userFetchPromise === reading) {
+        notePageAccount(user);
+        _userCache = user;
+      }
       return user;
     } finally {
       if (_userFetchPromise === reading) _userFetchPromise = null;
@@ -105,14 +112,20 @@ export async function getWorkspace(id) {
 // reader of the API's error shape goes through here.
 async function responseError(res, fallback) {
   const body = await res.json().catch(() => null);
-  return new Error(body?.error?.message || fallback);
+  const error = new Error(body?.error?.message || fallback);
+  // A start or approval refused for another task names it: see ongoingTaskLink.
+  if (body?.error?.ongoingTask) error.ongoingTask = body.error.ongoingTask;
+  if (body?.error?.retryAt) error.retryAt = new Date(body.error.retryAt);
+  return error;
 }
 
 // A refusal that says why — a parent that still has forks, a fork that is
-// merged rather than deleted — is worth showing as the server wrote it. A 5xx
-// says only "internal server error", which is worth less than the fallback.
+// merged rather than deleted — is worth showing as the server wrote it, and so
+// is a 503, which says to try again. Any other 5xx says only "internal server
+// error", which is worth less than the fallback.
 async function refusal(res, fallback) {
-  return res.status < 500 ? responseError(res, fallback) : new Error(fallback);
+  const error = res.status < 500 || res.status === 503 ? await responseError(res, fallback) : new Error(fallback);
+  return Object.assign(error, { status: res.status });
 }
 
 export async function deleteWorkspace(id) {
@@ -208,6 +221,14 @@ export async function listTaskToolCalls(workspaceId, taskId, { before = '', limi
   return res.json();
 }
 
+// The people a task names by id: who created it, wrote in it, answered its
+// cards or changed its status.
+export async function getTaskPeople(workspaceId, taskId) {
+  const res = await apiFetch(`${API_BASE_URL}/workspaces/${workspaceId}/tasks/${taskId}/people`);
+  if (!res.ok) throw new Error('Failed to fetch people');
+  return res.json();
+}
+
 // The plan a task's agent is working to, as markdown, or null when it has none.
 export async function getTaskPlan(workspaceId, taskId) {
   const res = await apiFetch(`${API_BASE_URL}/workspaces/${workspaceId}/tasks/${taskId}/plan`);
@@ -220,16 +241,16 @@ export async function getTaskPlan(workspaceId, taskId) {
 // forms of "what fires when this completes", and the form only lets one be set.
 // panoDocId links the task to a Pano doc as it is created. choice, when
 // given, is the { agent, model, effort } the task is to run on.
-export async function createTask(workspaceId, title, body, assignee = 'agent', attachments = [], status = 'notstarted', cronSchedule = '', allowAllCommands = false, eventId = '', workflowId = '', clearContext = false, panoDocId = '', choice = null) {
+export async function createTask(workspaceId, title, body, assignee = 'agent', attachments = [], status = 'notstarted', cronSchedule = '', allowAllCommands = false, eventId = '', workflowId = '', clearContext = false, panoDocId = '', choice = null, blockerTaskIds = []) {
   const task = { title, body, createdBy: 'human', assignee, attachments, status, cronSchedule, allowAllCommands, clearContext, ...chosenFields(choice) };
   if (eventId) task.eventId = eventId;
   if (workflowId) task.workflowId = workflowId;
   const res = await apiFetch(`${API_BASE_URL}/workspaces/${workspaceId}/tasks`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(panoDocId ? { task, panoDocId } : { task })
+    body: JSON.stringify({ task, ...(panoDocId && { panoDocId }), ...(blockerTaskIds.length && { blockerTaskIds }) })
   });
-  if (!res.ok) throw new Error('Failed to create task');
+  if (!res.ok) throw await refusal(res, 'Failed to create task');
   return res.json();
 }
 
@@ -275,7 +296,13 @@ export async function respondToTask(workspaceId, taskId, action, text = '', atta
     });
     // Answered: the server has the message, however long its body takes.
     answered();
-    if (!res.ok) throw readError(res, 'Failed to respond to task');
+    if (!res.ok) {
+      // An approval refused for another task says which. No other send waits
+      // for a body: the timeout is cleared, and it would hold the queue.
+      const refused = res.status === 409 && action.startsWith('allow') ? await responseError(res, 'Failed to respond to task') : null;
+      if (refused?.ongoingTask) throw Object.assign(refused, { status: res.status });
+      throw readError(res, 'Failed to respond to task');
+    }
     return res.json();
   });
 }
@@ -332,6 +359,17 @@ export async function updateTaskTitle(workspaceId, taskId, value) {
     body: JSON.stringify({ title: { value } })
   });
   if (!res.ok) throw await refusal(res, 'Failed to rename task');
+  return res.json();
+}
+
+/** Changes which tasks a task waits on, by id. Answers { task, blockedBy, blocks }. */
+export async function updateTaskBlockers(workspaceId, taskId, { addTaskIds = [], removeTaskIds = [] }) {
+  const res = await apiFetch(`${API_BASE_URL}/workspaces/${workspaceId}/tasks/${taskId}/blockers`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ addTaskIds, removeTaskIds })
+  });
+  if (!res.ok) throw await refusal(res, 'Failed to change what the task waits on');
   return res.json();
 }
 
@@ -472,6 +510,24 @@ export async function restartDaemon(machineId, version = '') {
 }
 
 /**
+ * Say a machine held after somebody left the account is yours. connectedFrom is
+ * the address that was shown: it is refused if the machine connects from
+ * elsewhere by now.
+ */
+export async function confirmMachine(machineId, connectedFrom) {
+  const res = await apiFetch(`${API_BASE_URL}/machines/${machineId}/confirm`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ connectedFrom })
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    throw new Error(body?.error?.message || body?.error || 'Failed to confirm the machine');
+  }
+  return true;
+}
+
+/**
  * One agent session.
  *
  * The terminal page reads this so it can say what it is showing and whether it
@@ -507,6 +563,17 @@ export async function fetchWorkspaceSession(workspaceId) {
   if (!res.ok) throw readError(res, 'Failed to fetch the workspace session');
   const body = await res.json();
   return body?.session ?? null;
+}
+
+/**
+ * What the workspace's agent terminals showed, as plain text: `question`, one
+ * waiting there, and `screen`, the last screen of a stopped agent. Empty for
+ * one who may not open the terminal, or when this server holds nothing.
+ */
+export async function getTerminalText(workspaceId) {
+  const res = await apiFetch(`${API_BASE_URL}/workspaces/${workspaceId}/terminal-text`);
+  if (!res.ok) throw readError(res, 'Failed to read the terminal text');
+  return res.json();
 }
 
 /** Every agent session live for a workspace, one per agent, newest first. */
@@ -708,6 +775,34 @@ export async function killSession(sessionId) {
   return true;
 }
 
+/** Types Esc into a session's terminal, as a person at it would. */
+export async function interruptSession(sessionId) {
+  const res = await apiFetch(`${API_BASE_URL}/sessions/${sessionId}/interrupt`, { method: 'POST' });
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    throw new Error(body?.error?.message || body?.error || 'Failed to interrupt the agent');
+  }
+}
+
+/**
+ * Stop a session's agent and start it again in its place.
+ *
+ * One call, so the server knows it is a restart: it takes no new place under a
+ * limit on how many agents run, and whatever would refuse the start does so
+ * before anything is stopped. Answers once the old agent has ended, with the
+ * new session.
+ */
+export async function restartSession(sessionId, size = {}) {
+  const res = await apiFetch(`${API_BASE_URL}/sessions/${sessionId}/restart`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(size),
+  });
+  const body = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(body?.error?.message || body?.error || 'Failed to restart the session');
+  return body;
+}
+
 /**
  * Where the server actually is.
  *
@@ -843,7 +938,7 @@ export async function setAgentModel(workspaceId, modelId, agent) {
     // cannot be told to switch, or that it never offered this model — and that
     // reason is worth more than "failed".
     const body = await res.json().catch(() => null);
-    throw new Error(body?.error || 'Failed to change the model');
+    throw new Error(body?.error?.message || body?.error || 'Failed to change the model');
   }
   return res.json();
 }
@@ -862,7 +957,7 @@ export async function setAgentMode(workspaceId, mode, agent) {
   });
   if (!res.ok) {
     const body = await res.json().catch(() => null);
-    throw new Error(body?.error || 'Failed to change the mode');
+    throw new Error(body?.error?.message || body?.error || 'Failed to change the mode');
   }
   return res.json();
 }
@@ -875,20 +970,31 @@ export async function setAgentEffort(workspaceId, effort, agent) {
   });
   if (!res.ok) {
     const body = await res.json().catch(() => null);
-    throw new Error(body?.error || 'Failed to change the reasoning level');
+    throw new Error(body?.error?.message || body?.error || 'Failed to change the reasoning level');
   }
   return res.json();
 }
 
-export async function stopTask(workspaceId, taskId) {
-  const res = await apiFetch(`${API_BASE_URL}/workspaces/${workspaceId}/tasks/${taskId}/stop`, {
-    method: 'POST'
-  });
+export async function stopTask(workspaceId, taskId, { keepWaiting } = {}) {
+  // Send Now has a route of its own: an older server must not read it as a Stop.
+  const res = await apiFetch(`${API_BASE_URL}/workspaces/${workspaceId}/tasks/${taskId}/${keepWaiting ? 'end-turn' : 'stop'}`, { method: 'POST' });
   if (!res.ok) {
     // The server says why when it refuses — most usefully that whatever is
     // connected has no stop — and that reason is worth more than "failed".
     const body = await res.json().catch(() => null);
-    throw new Error(body?.error || 'Failed to stop the task');
+    throw Object.assign(new Error(body?.error?.message || body?.error || 'Failed to stop the task'), { status: res.status });
+  }
+  return res.json();
+}
+
+// Sends the agent a message a Stop left undelivered.
+export async function sendHeldMessage(workspaceId, taskId, messageId) {
+  const res = await apiFetch(`${API_BASE_URL}/workspaces/${workspaceId}/tasks/${taskId}/messages/${messageId}/send`, {
+    method: 'POST'
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    throw new Error(body?.error?.message || body?.error || 'Failed to send the message');
   }
   return res.json();
 }
@@ -903,7 +1009,7 @@ export async function respondToElicitation(workspaceId, taskId, requestId, actio
     // The server says why — most usefully that nobody is waiting for the
     // answer any more — and that reason is worth more than "failed".
     const body = await res.json().catch(() => null);
-    const err = new Error(body?.error || 'Failed to send response');
+    const err = new Error(body?.error?.message || body?.error || 'Failed to send response');
     // Nobody was waiting, and the question was past its deadline: the server
     // closed it instead.
     err.closed = !!body?.closed;
@@ -950,7 +1056,7 @@ export async function updateScheduledTask(workspaceId, taskId, title, body, assi
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(changed ? { keepOmitted: true, task } : { task })
   });
-  if (!res.ok) throw new Error('Failed to update scheduled task');
+  if (!res.ok) throw await refusal(res, 'Failed to update scheduled task');
   return res.json();
 }
 
@@ -1142,7 +1248,7 @@ export function deleteAccountPreset(name) {
 // { display: { timeFormat } }, which is 'browser', '12h' or '24h'.
 export async function fetchAccountSettings() {
   const res = await apiFetch(`${API_BASE_URL}/account/settings`);
-  if (!res.ok) throw new Error('Failed to fetch account settings');
+  if (!res.ok) throw Object.assign(new Error('Failed to fetch account settings'), { status: res.status });
   return res.json();
 }
 
@@ -1162,21 +1268,168 @@ export async function updateAccountSettings(settings) {
   return res.json();
 }
 
-// Everything the account owns, as the gzipped JSON file the server names:
-// { blob, filename }. Read through the session like every other call, so it
-// downloads in the desktop app too, where a plain link carries no cookie.
-// Past the server's daily cap the error carries `retryAt`, a Date, from the
-// Retry-After the server answers with.
-export async function exportAccountData() {
-  const res = await apiFetch(`${API_BASE_URL}/account/export`);
+// What an import would not take of an exported file: sentences, none when it
+// takes it all.
+function exportNotes(res) {
+  try {
+    return JSON.parse(res.headers.get('X-Agentrq-Export-Notes')) ?? [];
+  } catch {
+    return [];
+  }
+}
+
+async function exportFile(path, filename) {
+  const res = await apiFetch(`${API_BASE_URL}${path}`);
   if (!res.ok) {
     const err = await responseError(res, 'Failed to export your data');
+    // A server up to v0.35.1 says it in a Retry-After instead.
     const wait = Number(res.headers.get('Retry-After'));
-    if (res.status === 429 && wait > 0) err.retryAt = new Date(Date.now() + wait * 1000);
+    if (!err.retryAt && res.status === 429 && wait > 0) err.retryAt = new Date(Date.now() + wait * 1000);
     throw err;
   }
   const named = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') || '');
-  return { blob: await res.blob(), filename: named?.[1] || 'agentrq-export.json.gz' };
+  return { blob: await res.blob(), filename: named?.[1] || filename, notes: exportNotes(res) };
+}
+
+// Everything the account owns, as the gzipped JSON file the server names:
+// { blob, filename, notes }, notes what to know of it, each { text, link,
+// linkText }. Read through the session like every other call, so it
+// downloads in the desktop app too, where a plain link carries no cookie.
+// Past the server's daily cap the error carries `retryAt`, a Date.
+export async function exportAccountData() {
+  return exportFile('/account/export', 'agentrq-export.json.gz');
+}
+
+// Where an add-on's own kind of file is exported and imported, such as a
+// team's: of is the thing's id, '' for one the import makes.
+const dataFilePath = (kind, what, of) => `/data/${encodeURIComponent(kind)}/${what}${of ? `?of=${encodeURIComponent(of)}` : ''}`;
+
+// exportAccountData of an add-on's own kind of file.
+export async function exportDataFile(kind, of) {
+  return exportFile(dataFilePath(kind, 'export', of), `agentrq-${kind}.json.gz`);
+}
+
+// The most an import's file may be on a server that does not say: the default
+// of one that does.
+const IMPORT_MAX_UPLOAD = 16 * 1024 * 1024;
+export const IMPORT_TOO_LARGE = 'This file is larger than this server takes. Write to the people who run it: they can let it take larger ones';
+
+// Sends file, the .json.gz Export my data downloads, as it is, for the server
+// to check: { status: 'checked', counts }, where counts says what it would
+// bring in, how many records it leaves as they are (`unchanged`) and why it
+// leaves out each of `skipped`; `notes` say what to know before. With confirm, once the person approved that,
+// and the `approval` it was answered with,
+// the server checks it again and imports it in the background: { id, status:
+// 'queued' }. A refusal carries every reason the file has (`reasons`), and,
+// when it may be tried again later, when (`retryAt`).
+export async function importAccountData(file, options) {
+  return sendApproval('/account/import', file, options);
+}
+
+// importAccountData of an add-on's own kind of file, into of.
+export async function importDataFile(kind, of, file, options) {
+  return sendApproval(dataFilePath(kind, 'import', of), file, options);
+}
+
+// One text of a checked file that was too long for the check's answer: the one
+// at that place in counts.agentTexts. The file is sent again, as the server
+// kept nothing of it.
+export async function importAccountText(file, { at, approval }) {
+  return (await sendImport('/account/import', file, { text: at, approval })).text;
+}
+
+// importAccountText of an add-on's own kind of file.
+export async function importDataFileText(kind, of, file, { at, approval }) {
+  return (await sendImport(dataFilePath(kind, 'import', of), file, { text: at, approval })).text;
+}
+
+async function sendApproval(path, file, { confirm = false, approval = '' } = {}) {
+  return (await sendImport(path, file, confirm ? { confirm, approval } : {})).import;
+}
+
+async function sendImport(path, file, query) {
+  const search = new URLSearchParams(query).toString();
+  const res = await apiFetch(`${API_BASE_URL}${path}${search && `${path.includes('?') ? '&' : '?'}${search}`}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/gzip' },
+    body: file,
+  });
+  const body = await res.json().catch(() => null);
+  if (res.ok) return body;
+  // A proxy in front may refuse the size itself, with no words of ours.
+  const err = new Error(body?.error?.message || (res.status === 413 ? IMPORT_TOO_LARGE : 'Failed to import your data'));
+  if (body?.error?.retryAt) err.retryAt = new Date(body.error.retryAt);
+  throw Object.assign(err, { status: res.status, reasons: body?.error?.reasons ?? [] });
+}
+
+// { last, maxBytes }: the account's newest import, null for none, as { id,
+// status, createdAt, finishedAt, counts, reasons }, and the most a file may be.
+export async function getAccountImport() {
+  return lastImport('/account/import');
+}
+
+// getAccountImport of an add-on's own kind of file, the newest into of.
+export async function getDataFileImport(kind, of) {
+  return lastImport(dataFilePath(kind, 'import', of));
+}
+
+// Fetches no more files for the account's imports; those that are in stay.
+// Answers what getAccountImport does, whose last.files say how far they are.
+export async function stopAccountImportFiles() {
+  return answeredImport(await apiFetch(`${API_BASE_URL}/account/import/files/stop`, { method: 'POST' }), 'Failed to stop fetching the files');
+}
+
+async function lastImport(path) {
+  return answeredImport(await apiFetch(`${API_BASE_URL}${path}`), 'Failed to read your import');
+}
+
+async function answeredImport(res, failed) {
+  if (!res.ok) throw await refusal(res, failed);
+  const body = await res.json();
+  return { last: body.import, maxBytes: body.maxBytes ?? IMPORT_MAX_UPLOAD };
+}
+
+// What people who left the account had waiting, for its admins:
+// { tasks, total }, the longest paused first.
+export async function fetchPausedTasks() {
+  const res = await apiFetch(`${API_BASE_URL}/account/paused-tasks`);
+  if (!res.ok) throw await refusal(res, 'Failed to load the paused work');
+  return res.json();
+}
+
+// Starts paused tasks again, as the signed-in person's from then on: the ids
+// given, or all of them. Answers { started }, the ids that were.
+export async function startPausedTasks({ taskIds, all } = {}) {
+  const res = await apiFetch(`${API_BASE_URL}/account/paused-tasks/start`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(all ? { all: true } : { taskIds }),
+  });
+  if (!res.ok) throw await refusal(res, 'Failed to start the paused work');
+  return res.json();
+}
+
+// The paused event triggers and workflow steps, what an agent made that nobody
+// is known for, and, once somebody has left, the hook addresses and Slack
+// channels: { paused, agentMade, hooks, slackChannels, leftUserIds }. A server without the
+// route has none of them, and an older one sends no leftUserIds.
+export async function fetchPausedWork() {
+  const res = await apiFetch(`${API_BASE_URL}/account/paused-work`);
+  if (res.status === 404) return { paused: [], total: 0, agentMade: [], hooks: [], slackChannels: [], leftUserIds: [] };
+  if (!res.ok) throw await refusal(res, 'Failed to load the paused work');
+  return { leftUserIds: [], ...(await res.json()) };
+}
+
+// Starts paused triggers and steps again, as the signed-in person's from then
+// on: the ids given, or all of them. Answers { started }, the ids that were.
+export async function startPausedWork({ triggerIds, stepIds, all } = {}) {
+  const res = await apiFetch(`${API_BASE_URL}/account/paused-work/start`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(all ? { all: true } : { triggerIds, stepIds }),
+  });
+  if (!res.ok) throw await refusal(res, 'Failed to start the paused work');
+  return res.json();
 }
 
 // Deletes the account with everything it owns, for good. `confirmation` is what
@@ -1586,7 +1839,7 @@ export async function createEventTrigger(eventId, trigger) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload)
   });
-  if (!res.ok) throw new Error('Failed to create event trigger');
+  if (!res.ok) throw await refusal(res, 'Failed to create event trigger');
   return res.json();
 }
 
@@ -1599,7 +1852,7 @@ export async function updateEventTrigger(eventId, triggerId, trigger) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload)
   });
-  if (!res.ok) throw new Error('Failed to update event trigger');
+  if (!res.ok) throw await refusal(res, 'Failed to update event trigger');
   return res.json();
 }
 
@@ -1879,12 +2132,27 @@ export const TELEMETRY_UI_ISSUE_REPORT = 'ui_issue_report';
 // unreachable report is dropped rather than surfaced.
 export function recordTelemetry(action, workspaceId) {
   if (!action || !workspaceId) return;
-  fetch(`${API_BASE_URL}/telemetry`, {
+  apiFetch(`${API_BASE_URL}/telemetry`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ action, workspaceId }),
     keepalive: true
   }).catch(() => {});
+}
+
+// Puts the browser's session on another account the person may work on, or with
+// '' on their own, and answers the account as the server names it. Plain fetch:
+// the refresh cookie says who asks, and no page's account goes with it.
+export function changeAccount(accountId) {
+  return authedFetch.switching(async () => {
+    const res = await fetch(`${API_BASE_URL}/auth/refresh/account`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' },
+      body: JSON.stringify({ accountId })
+    });
+    if (!res.ok) throw await responseError(res, 'Failed to switch account');
+    return (await res.json()).accountId ?? '';
+  });
 }
 
 // The operator's admin session. Plain fetch rather than apiFetch: it is its own
@@ -2034,6 +2302,71 @@ export async function fetchAdminConfigurations() {
   return (await res.json()).configurations;
 }
 
+// How sending the server's email stands: { setUp, failingSince, lastFailedAt,
+// reason, testAddress }; null once the admin session has ended.
+export async function fetchAdminMailStatus() {
+  const res = await fetch(`${ADMIN_BASE_URL}/email`);
+  if (res.status === 401) return null;
+  // With its status, which tells a server that is restarting from an answer.
+  if (!res.ok) throw Object.assign(await responseError(res, 'Failed to read how email stands'), { status: res.status });
+  return res.json();
+}
+
+// Sends a test email to the admin's own address, or for one with none to `to`:
+// { sentTo }; null once the admin session has ended.
+export async function sendAdminTestEmail(to) {
+  const res = await fetch(`${ADMIN_BASE_URL}/email/test`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ to: to || undefined })
+  });
+  if (res.status === 401) return null;
+  if (!res.ok) throw await responseError(res, 'Failed to send the test email');
+  return res.json();
+}
+
+// An email to every account. Each answers null once the admin session has
+// ended.
+async function adminMailing(path, method, body, failed) {
+  const res = await fetch(`${ADMIN_BASE_URL}/email/mailings${path}`, {
+    method,
+    headers: body && { 'Content-Type': 'application/json' },
+    body: body && JSON.stringify(body)
+  });
+  if (res.status === 401) return null;
+  // With its status, which tells a server that is restarting from an answer.
+  if (!res.ok) throw Object.assign(await responseError(res, failed), { status: res.status });
+  return res.json();
+}
+
+// { setUp, testAddress, recipients, perMinute, mailings }.
+export async function fetchAdminMailings() {
+  return adminMailing('', 'GET', undefined, 'Failed to read the emails to all');
+}
+
+// The email a text { kind, subject, body } makes: { subject, text, html }.
+export async function previewAdminMailing(mail) {
+  return adminMailing('/preview', 'POST', mail, 'Failed to show the email');
+}
+
+// Sends the text to the admin's own address, or for one with none to `to`:
+// { id, sentTo, recipients }. The id sends that text to all.
+export async function testAdminMailing(mail, to) {
+  return adminMailing('/test', 'POST', { ...mail, to: to || undefined }, 'Failed to send the test');
+}
+
+export async function sendAdminMailing(id) {
+  return adminMailing(`/${id}/send`, 'POST', undefined, 'Failed to start sending');
+}
+
+export async function stopAdminMailing(id) {
+  return adminMailing(`/${id}/stop`, 'POST', undefined, 'Failed to stop sending');
+}
+
+export async function setAdminMailingRate(perMinute) {
+  return adminMailing('/rate', 'PUT', { perMinute }, 'Failed to set the rate');
+}
+
 // Cluster mode as it is in effect on the instance that answers; false when
 // cluster mode is off, as the route is then absent, and null once the admin
 // session has ended.
@@ -2075,7 +2408,8 @@ export async function updateAdminConfiguration(key, value, reason, revision) {
     body: JSON.stringify({ value, reason: reason || undefined, revision })
   });
   if (res.status === 401) return null;
-  if (!res.ok) throw await responseError(res, 'Failed to save the config');
+  // The status tells a value the server refused from a save that failed.
+  if (!res.ok) throw Object.assign(await responseError(res, 'Failed to save the config'), { status: res.status });
   return res.json();
 }
 

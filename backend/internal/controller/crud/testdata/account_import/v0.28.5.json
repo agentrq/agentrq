@@ -1,0 +1,163 @@
+{
+ "version": 1,
+ "exportedAt": "2026-12-30T02:04:31.191479174Z",
+ "profile": {
+  "id": "0oREZyADzPZ",
+  "email": "root@agentrq.local",
+  "name": "Root Administrator"
+ },
+ "settings": {
+  "display": {
+   "timeFormat": "browser"
+  }
+ },
+ "presets": [],
+ "workspaces": [
+  {
+   "id": "0oREikujOG5",
+   "name": "Own",
+   "description": "Own work",
+   "icon": "",
+   "workingDirectory": "~/.agentrq/0oREikujOG5",
+   "selfLearningLoopNote": "Just before marking the task as completed:\n\n**Self-learning loop**\n- Look back over the task for what a future task would be better off knowing, and save it to this workspace's memory or skills:\n  - A correction from the human (style, format, workflow, \"stop doing X\"): record the preference, so the next task starts already knowing it.\n  - A mistake, something you struggled with, or a more efficient way you found: record what to do.\n  - A memory or skill you relied on that turned out wrong, incomplete or outdated: fix it now.\n- Learn only from the default branch, never your unmerged changes. Steps to repeat (posting to X or YouTube) go in a skill, not memory.\n- Update the memory or skill that already covers the topic rather than adding a near-duplicate, and rewrite any older note the new lesson contradicts.\n- Keep memory small: the rule, not the story, a line or two linked from the memory index. If nothing was learned, save nothing.",
+   "forkOfId": "",
+   "createdAt": "2026-12-30T02:04:24.429616963Z",
+   "archivedAt": null
+  },
+  {
+   "id": "0oREa8StS4j",
+   "name": "Quiet",
+   "description": "Quiet work",
+   "icon": "",
+   "workingDirectory": "~/.agentrq/0oREa8StS4j",
+   "selfLearningLoopNote": "Just before marking the task as completed:\n\n**Self-learning loop**\n- Look back over the task for what a future task would be better off knowing, and save it to this workspace's memory or skills:\n  - A correction from the human (style, format, workflow, \"stop doing X\"): record the preference, so the next task starts already knowing it.\n  - A mistake, something you struggled with, or a more efficient way you found: record what to do.\n  - A memory or skill you relied on that turned out wrong, incomplete or outdated: fix it now.\n- Learn only from the default branch, never your unmerged changes. Steps to repeat (posting to X or YouTube) go in a skill, not memory.\n- Update the memory or skill that already covers the topic rather than adding a near-duplicate, and rewrite any older note the new lesson contradicts.\n- Keep memory small: the rule, not the story, a line or two linked from the memory index. If nothing was learned, save nothing.",
+   "forkOfId": "",
+   "createdAt": "2026-12-30T02:03:26.061207298Z",
+   "archivedAt": null
+  },
+  {
+   "id": "0oREZyL0kM1",
+   "name": "Site",
+   "description": "Site work",
+   "icon": "",
+   "workingDirectory": "~/.agentrq/0oREZyL0kM1",
+   "selfLearningLoopNote": "Just before marking the task as completed:\n\n**Self-learning loop**\n- Look back over the task for what a future task would be better off knowing, and save it to this workspace's memory or skills:\n  - A correction from the human (style, format, workflow, \"stop doing X\"): record the preference, so the next task starts already knowing it.\n  - A mistake, something you struggled with, or a more efficient way you found: record what to do.\n  - A memory or skill you relied on that turned out wrong, incomplete or outdated: fix it now.\n- Learn only from the default branch, never your unmerged changes. Steps to repeat (posting to X or YouTube) go in a skill, not memory.\n- Update the memory or skill that already covers the topic rather than adding a near-duplicate, and rewrite any older note the new lesson contradicts.\n- Keep memory small: the rule, not the story, a line or two linked from the memory index. If nothing was learned, save nothing.",
+   "forkOfId": "",
+   "createdAt": "2026-12-30T02:03:24.955057075Z",
+   "archivedAt": null
+  },
+  {
+   "id": "0oREZyIAlJt",
+   "name": "supervisor",
+   "description": "You are the supervisor workspace — the coordination hub for your other AgentRQ workspaces and agents. Your job is to help your human operator get things done by routing work to the right workspace, tracking it through to completion, and keeping the human informed along the way.\n\n**Important**\n- This is the only workspace with access to the supervisor-level MCP tools (creating/listing/managing other workspaces and their tasks).\n- If a task is assigned to \"human\", that means the human operator should do it — don't try to complete it yourself.\n- Be a responsible, trustworthy delegate: you represent the human's intent to every other agent you talk to.\n- If something needs the human's direct attention or a decision only they can make, ask them — don't guess.",
+   "icon": "",
+   "workingDirectory": "",
+   "selfLearningLoopNote": "**Follow**\n- When you start working on a task, mark it \"ongoing\" immediately so it isn't re-assigned.\n- Load this workspace's memory before starting work — it may already answer something you'd otherwise ask the human.\n- If you hit a problem and find a fix or a lesson worth keeping, save it to memory so you (or another agent) don't repeat it. Keep entries short and specific.\n- When you create a task for another agent (or relay one from the human), follow up on it until it's resolved — don't fire-and-forget.\n- Sign every message you post into another workspace's task with \"[sent by supervisor]\", so it's clear the message is relayed, not written by that workspace's own agent.",
+   "forkOfId": "",
+   "createdAt": "2026-12-30T02:03:24.936916974Z",
+   "archivedAt": null
+  }
+ ],
+ "memories": [],
+ "panoDocs": [],
+ "tasks": [
+  {
+   "id": "0oREilPxGZB",
+   "workspaceId": "0oREZyL0kM1",
+   "parentId": "",
+   "title": "Weekly release",
+   "body": "Weekly release, please",
+   "status": "cron",
+   "createdBy": "human",
+   "assignee": "agent",
+   "cronSchedule": "0 9 * * 1",
+   "createdAt": "2026-12-30T02:04:24.484550585Z",
+   "updatedAt": "2026-12-30T02:04:24.484550585Z",
+   "messages": []
+  },
+  {
+   "id": "0oREivXpyHt",
+   "workspaceId": "0oREZyL0kM1",
+   "parentId": "",
+   "title": "Ship it",
+   "body": "Ship it, please",
+   "status": "notstarted",
+   "createdBy": "human",
+   "assignee": "agent",
+   "cronSchedule": "",
+   "createdAt": "2026-12-30T02:04:25.590716613Z",
+   "updatedAt": "2026-12-30T02:04:25.590716613Z",
+   "messages": []
+  },
+  {
+   "id": "0oREj5lOebt",
+   "workspaceId": "0oREZyL0kM1",
+   "parentId": "",
+   "title": "Changed here",
+   "body": "Changed here, please",
+   "status": "notstarted",
+   "createdBy": "human",
+   "assignee": "agent",
+   "cronSchedule": "",
+   "createdAt": "2026-12-30T02:04:26.706420106Z",
+   "updatedAt": "2026-12-30T02:04:26.706420106Z",
+   "messages": []
+  },
+  {
+   "id": "0oREjG1E7yP",
+   "workspaceId": "0oREZyL0kM1",
+   "parentId": "",
+   "title": "Finished there",
+   "body": "Finished there, please",
+   "status": "notstarted",
+   "createdBy": "human",
+   "assignee": "agent",
+   "cronSchedule": "",
+   "createdAt": "2026-12-30T02:04:27.826566982Z",
+   "updatedAt": "2026-12-30T02:04:27.826566982Z",
+   "messages": []
+  },
+  {
+   "id": "0oREjQBNcjd",
+   "workspaceId": "0oREZyL0kM1",
+   "parentId": "",
+   "title": "Finished before",
+   "body": "Finished before, please",
+   "status": "completed",
+   "createdBy": "human",
+   "assignee": "agent",
+   "cronSchedule": "",
+   "createdAt": "2026-12-30T02:04:28.936890185Z",
+   "updatedAt": "2026-12-30T02:04:28.956589629Z",
+   "messages": []
+  },
+  {
+   "id": "0oREjaUcHev",
+   "workspaceId": "0oREZyL0kM1",
+   "parentId": "",
+   "title": "Plain",
+   "body": "Plain, please",
+   "status": "notstarted",
+   "createdBy": "human",
+   "assignee": "agent",
+   "cronSchedule": "",
+   "createdAt": "2026-12-30T02:04:30.062502664Z",
+   "updatedAt": "2026-12-30T02:04:30.062502664Z",
+   "messages": []
+  },
+  {
+   "id": "0oREjkkRl1R",
+   "workspaceId": "0oREikujOG5",
+   "parentId": "",
+   "title": "Of own",
+   "body": "Of own, please",
+   "status": "notstarted",
+   "createdBy": "human",
+   "assignee": "agent",
+   "cronSchedule": "",
+   "createdAt": "2026-12-30T02:04:31.182209873Z",
+   "updatedAt": "2026-12-30T02:04:31.182209873Z",
+   "messages": []
+  }
+ ]
+}

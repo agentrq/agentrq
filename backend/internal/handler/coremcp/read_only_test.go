@@ -32,12 +32,12 @@ var readActions = map[string][]string{
 
 var writeActions = map[string][]string{
 	"workspace": {"create", "update", "fork", "mergeFork"},
-	"task":      {"create", "reply", "followUp", "respond", "updateStatus", "updateSortingOrder", "updateAssignee", "updateAllowAll", "updateBody", "updateSchedule", "delete"},
+	"task":      {"create", "reply", "followUp", "respond", "updateStatus", "updateSortingOrder", "updateAssignee", "updateAllowAll", "updateBody", "updateBlockerTaskIds", "updateSchedule", "delete"},
 	"memory":    {},
 	"skills":    {},
 	"events":    {"create", "update", "delete", "createTrigger", "updateTrigger", "deleteTrigger"},
 	"workflows": {"create", "update", "delete", "replaceFromText", "createStep", "deleteStep"},
-	"machines":  {"createEnrolmentCode", "launchAgent", "stopAgent"},
+	"machines":  {"createEnrolmentCode", "launchAgent", "stopAgent", "restartAgent"},
 	"pano":      {"save", "edit", "comment", "attach", "delete"},
 }
 

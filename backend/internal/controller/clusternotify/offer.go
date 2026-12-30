@@ -26,13 +26,16 @@ func (c *controller) Offer(workspaceID int64, userID string, data []byte) {
 	c.enqueue(entity.ClusterNotice{Account: monoflake.IDFromBase62(userID).Int64(), Kind: entity.ClusterNoticeEvent, WorkspaceID: workspaceID, Event: data})
 }
 
-// offerCRUD queues a CRUD event for its account's owner, without waiting.
-// Only a task's, a message's and a deleted workspace's events reach the
-// in-memory consumers, and an owned account's ran them here.
+// RevokesMachine identifies changes every instance must apply, even after the account moves.
+func RevokesMachine(ev entity.CRUDEvent) bool {
+	return ev.ResourceType == entity.ResourceMachine && (ev.Action == entity.ActionMachineDisable || ev.Action == entity.ActionMachineRemove)
+}
+
+// offerCRUD sends revocations everywhere and other changes to the owner.
 func (c *controller) offerCRUD(ev entity.CRUDEvent) {
 	defer recovery.Log("[cluster] sending a change on")
 	read := ev.ResourceType == entity.ResourceTask || ev.ResourceType == entity.ResourceMessage || ev.Action == entity.ActionWorkspaceDelete
-	if ev.UserID <= 0 || !read || c.owned.Owns(ev.UserID) {
+	if ev.UserID <= 0 || (!RevokesMachine(ev) && (!read || c.owned.Owns(ev.UserID))) {
 		return
 	}
 	c.enqueue(entity.ClusterNotice{Account: ev.UserID, Kind: entity.ClusterNoticeCRUD, CRUD: ev})

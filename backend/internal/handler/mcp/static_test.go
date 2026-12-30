@@ -6,6 +6,7 @@ package mcp
 
 import (
 	"context"
+	"database/sql/driver"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -65,7 +66,8 @@ func TestStatic_AGoneWorkspaceIsAChallenge(t *testing.T) {
 		challenge bool
 	}{
 		"gone":           {&accessCrud{}, msgWorkspaceGone, http.StatusUnauthorized, true},
-		"a failed check": {&accessCrud{err: errors.New("database down")}, "forbidden", http.StatusForbidden, false},
+		"a failed check": {&accessCrud{err: errors.New("no such table")}, "internal server error", http.StatusInternalServerError, false},
+		"no database":    {&accessCrud{err: driver.ErrBadConn}, "could not reach its database", http.StatusServiceUnavailable, false},
 	} {
 		mux, _ := streamRouter(t, streamTokens, c.crud)
 		w := serveStatic(mux, "http://localhost/mcp/workspace", mintWorkspaceToken(t, streamWorkspaceID, "access"), initializeBody)
@@ -100,15 +102,15 @@ func TestStatic_Refusals(t *testing.T) {
 		"no token":                         {"", msgTokenRequired, http.StatusUnauthorized},
 		"nonsense":                         {"not.a.token", msgUnauthorized, http.StatusUnauthorized},
 		"an expired token":                 {expired, msgUnauthorized, http.StatusUnauthorized},
-		"a token signed by another server": {mint(other.CreateMCPToken(streamUser, streamWorkspaceID, "access")), msgUnauthorized, http.StatusUnauthorized},
+		"a token signed by another server": {mint(other.CreateMCPToken(streamUser, "", streamWorkspaceID, "access")), msgUnauthorized, http.StatusUnauthorized},
 		"a refresh token":                  {mintWorkspaceToken(t, streamWorkspaceID, "refresh"), msgUnauthorized, http.StatusUnauthorized},
-		"an authorization code":            {mint(streamTokens.CreateOAuthCodeToken(streamUser, streamWorkspaceID, "")), msgUnauthorized, http.StatusUnauthorized},
-		"a person's session":               {mint(streamTokens.CreateToken(streamUser, "a@b.com", "A", "")), msgUnauthorized, http.StatusUnauthorized},
+		"an authorization code":            {mint(streamTokens.CreateOAuthCodeToken(streamUser, "", streamWorkspaceID, "")), msgUnauthorized, http.StatusUnauthorized},
+		"a person's session":               {mint(streamTokens.CreateToken(streamUser, streamUser, "a@b.com", "A", "")), msgUnauthorized, http.StatusUnauthorized},
 		"a token with no workspace":        {signed(streamUser, "access"), msgUnauthorized, http.StatusUnauthorized},
 		"a token with no user":             {signed("", streamWorkspaceID, "access"), msgUnauthorized, http.StatusUnauthorized},
-		"a supervisor token":               {mint(streamTokens.CreateSupervisorToken(streamUser, auth.SupervisorResource, "access")), msgUseSupervisor, http.StatusForbidden},
-		"a read-only supervisor token":     {mint(streamTokens.CreateSupervisorToken(streamUser, auth.SupervisorResourceReadOnly, "access")), msgUseSupervisor, http.StatusForbidden},
-		"a launch token":                   {mint(streamTokens.CreateSupervisorLaunchToken(streamUser, streamWorkspaceID)), msgUseSupervisor, http.StatusForbidden},
+		"a supervisor token":               {mint(streamTokens.CreateSupervisorToken(streamUser, "", auth.SupervisorResource, "access")), msgUseSupervisor, http.StatusForbidden},
+		"a read-only supervisor token":     {mint(streamTokens.CreateSupervisorToken(streamUser, "", auth.SupervisorResourceReadOnly, "access")), msgUseSupervisor, http.StatusForbidden},
+		"a launch token":                   {mint(streamTokens.CreateSupervisorLaunchToken(streamUser, "", streamWorkspaceID, 0)), msgUseSupervisor, http.StatusForbidden},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := serveStatic(mux, "http://localhost/mcp/workspace", c.token, initializeBody)
@@ -154,6 +156,10 @@ func (r refusingTokens) ValidateToken(token string) (*auth.Claims, error) {
 	return claims, jwt.ErrTokenExpired
 }
 
+func (r refusingTokens) ValidateAgentToken(_ context.Context, token string) (*auth.Claims, error) {
+	return r.ValidateToken(token)
+}
+
 // The validator's error alone refuses a token, whatever claims come with it.
 func TestStatic_ARefusedTokensClaimsAreNotUsed(t *testing.T) {
 	mux, _ := streamRouter(t, refusingTokens{streamTokens}, &accessCrud{allowed: true})
@@ -191,5 +197,48 @@ func TestAWorkspacesOwnURLIsGone(t *testing.T) {
 	}
 	if len(crud.seen) != 0 {
 		t.Errorf("a gone URL checked access to %v", crud.seen)
+	}
+}
+
+func TestOversizedNotificationStopsBeforeDispatch(t *testing.T) {
+	mux, lookups := streamRouter(t, streamTokens, &accessCrud{allowed: true})
+	for _, member := range []auth.Member{"", "member"} {
+		token, err := streamTokens.CreateMCPToken(streamUser, member, streamWorkspaceID, "access")
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := streamRequest(http.MethodPost, "http://localhost/mcp/workspace", askBody+strings.Repeat(" ", (4<<20)+1-len(askBody)))
+		r.Header.Set("Authorization", "Bearer "+token)
+		r.ContentLength = -1
+		r.TransferEncoding = []string{"chunked"}
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		if w.Code != http.StatusRequestEntityTooLarge || lookups.Load() != 0 {
+			t.Errorf("member %q: got %d and %d lookups, want 413 and none", member, w.Code, lookups.Load())
+		}
+	}
+}
+
+type pingMembers struct {
+	auth.Members
+	deadline bool
+}
+
+func (m *pingMembers) Check(ctx context.Context, member, account string) error {
+	_, m.deadline = ctx.Deadline()
+	return auth.ErrUnavailable
+}
+
+func TestMemberPingStillBoundsTheMembershipCheck(t *testing.T) {
+	members := &pingMembers{}
+	tokens := auth.NewTokenService(auth.TokenConfig{APISecret: "ping-test", MCPSecret: "ping-test", Members: members})
+	token, err := tokens.CreateMCPToken(streamUser, "member", streamWorkspaceID, "access")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux, _ := streamRouter(t, tokens, &accessCrud{})
+	w := serveStatic(mux, "http://localhost/mcp/workspace", token, `{"jsonrpc":"2.0","id":1,"result":{}}`)
+	if !members.deadline || w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("membership deadline=%t, status %d", members.deadline, w.Code)
 	}
 }

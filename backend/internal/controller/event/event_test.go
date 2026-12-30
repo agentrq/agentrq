@@ -347,13 +347,13 @@ func TestProcessEvent_WorkflowRunsStepsAndGlobalTriggers(t *testing.T) {
 	mockRepo.EXPECT().
 		SystemListWorkflowStepsByEvent(gomock.Any(), int64(7), int64(42)).
 		Return([]model.WorkflowStep{
-			{ID: 1, WorkflowID: 7, EventID: 42, WorkspaceID: 10, Title: "workflow step", Assignee: "agent"},
+			{ID: 1, WorkflowID: 7, EventID: 42, WorkspaceID: 10, Title: "workflow step", Assignee: "agent", MadeForUserID: 5, ChangedForUserID: 6},
 		}, nil)
 
 	mockRepo.EXPECT().
 		SystemListEventTriggersByEventID(gomock.Any(), int64(42)).
 		Return([]model.EventTrigger{
-			{ID: 2, EventID: 42, WorkspaceID: 20, Title: "global subscriber", Assignee: "agent"},
+			{ID: 2, EventID: 42, WorkspaceID: 20, Title: "global subscriber", Assignee: "agent", MadeForUserID: 7, ChangedForUserID: 8},
 		}, nil)
 
 	mockRepo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(10)).Return(model.Workspace{ID: 10, UserID: 100}, nil)
@@ -396,6 +396,11 @@ func TestProcessEvent_WorkflowRunsStepsAndGlobalTriggers(t *testing.T) {
 	global := created["global subscriber"]
 	if global.WorkflowID != 0 {
 		t.Errorf("global trigger task WorkflowID = %d, want 0 (must not inherit the workflow)", global.WorkflowID)
+	}
+
+	// Each is work of whose step or trigger made it.
+	if step.MadeForUserID != 5 || step.ChangedForUserID != 6 || global.MadeForUserID != 7 || global.ChangedForUserID != 8 {
+		t.Errorf("the step's task is %d's and %d's, the trigger's %d's and %d's", step.MadeForUserID, step.ChangedForUserID, global.MadeForUserID, global.ChangedForUserID)
 	}
 }
 

@@ -1,0 +1,124 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/agentrq/agentrq/daemon/internal/link"
+	"github.com/agentrq/agentrq/daemon/internal/secret"
+)
+
+// A renewed token takes the place of the one it renews, never that of a later
+// enrolment.
+func TestReplaceToken(t *testing.T) {
+	tokens, err := secret.NewFileStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := replaceToken(tokens, "p", "first", "second"); err == nil {
+		t.Error("stored for a profile that holds none")
+	}
+	if err := tokens.Set("p", "first"); err != nil {
+		t.Fatal(err)
+	}
+	if err := replaceToken(tokens, "p", "first", "second"); err != nil {
+		t.Fatal(err)
+	}
+	if err := replaceToken(tokens, "p", "first", "third"); err == nil {
+		t.Error("replaced a token that was no longer this one")
+	}
+	if held, err := tokens.Get("p"); err != nil || held != "second" {
+		t.Errorf("holds %q, %v", held, err)
+	}
+}
+
+// failingStore fails each Set the test names. One that fails only to sync has
+// written what it was given.
+type failingStore struct {
+	held  string
+	fails map[string]error
+}
+
+func (s *failingStore) Get(string) (string, error) { return s.held, nil }
+func (s *failingStore) Set(_, token string) error {
+	if err := s.fails[token]; err != nil && !errors.Is(err, secret.ErrNotSynced) {
+		return err
+	}
+	s.held = token
+	return s.fails[token]
+}
+func (s *failingStore) Delete(string) error { return nil }
+func (s *failingStore) Describe() string    { return "a test" }
+
+// A token not safely stored is a failure that leaves the old one stored. Where
+// that cannot be said, also of a power cut, the server must not give the new
+// one up.
+func TestReplaceTokenThatCannotBeStored(t *testing.T) {
+	full := errors.New("no space left")
+	unsynced := fmt.Errorf("%w: input/output error", secret.ErrNotSynced)
+	for name, tc := range map[string]struct {
+		fails   map[string]error
+		unknown bool
+		holds   string
+	}{
+		"not written":                 {map[string]error{"new": full, "old": full}, false, "old"},
+		"not synced, old put back":    {map[string]error{"new": unsynced}, false, "old"},
+		"old put back, not synced":    {map[string]error{"new": unsynced, "old": unsynced}, true, "old"},
+		"old cannot be written again": {map[string]error{"new": unsynced, "old": full}, true, "new"},
+	} {
+		store := &failingStore{held: "old", fails: tc.fails}
+		err := replaceToken(store, "p", "old", "new")
+		if !errors.Is(err, tc.fails["new"]) || errors.Is(err, link.ErrKeptUnknown) != tc.unknown || store.held != tc.holds {
+			t.Errorf("%s: %v, holds %q", name, err, store.held)
+		}
+	}
+}
+
+// One command writes the folder's tokens at a time.
+func TestLockState(t *testing.T) {
+	dir := t.TempDir()
+	tokens, err := secret.NewFileStore(filepath.Join(dir, "tokens"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tokens.Set("p", "first"); err != nil {
+		t.Fatal(err)
+	}
+	unlock, err := lockState(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept := make(chan error, 1)
+	go func() { kept <- keepToken(&store{dir: dir, tokens: tokens}, "p", "first", "renewed") }()
+	select {
+	case err := <-kept:
+		t.Fatalf("wrote while another held the folder: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	// The one holding it enrolled the profile again: what was renewed is gone.
+	if err := tokens.Set("p", "enrolled"); err != nil {
+		t.Fatal(err)
+	}
+	unlock()
+	if err := <-kept; !errors.Is(err, link.ErrKeptUnknown) {
+		t.Errorf("after it: %v", err)
+	}
+	if held, err := tokens.Get("p"); err != nil || held != "enrolled" {
+		t.Errorf("holds %q, %v", held, err)
+	}
+	file := filepath.Join(dir, "a file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lockState(filepath.Join(file, "under it")); err == nil {
+		t.Error("locked a folder that cannot be made")
+	}
+}

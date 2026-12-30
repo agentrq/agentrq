@@ -19,12 +19,17 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlaunch"
 	mcpctrl "github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
 // fakeClaude stands for the launcher's switch typed into a Claude Code terminal.
 type fakeClaude struct {
 	asked []agentlaunch.ClaudeOptionRequest
 	err   error
+}
+
+func (f *fakeClaude) Restart(context.Context, agentlaunch.RestartRequest) (*entity.CreateSessionResponse, error) {
+	return nil, errors.New("no restart here")
 }
 
 func (f *fakeClaude) Launch(context.Context, agentlaunch.Request) (*entity.CreateSessionResponse, error) {
@@ -95,7 +100,7 @@ func TestAgentSwitchFallsBackToClaudeCodeInATerminal(t *testing.T) {
 				h := &handler{crud: crudCtrl, mcpManager: &fakeMCPManager{server: sw.srv}, launcher: claude}
 				app := fiber.New()
 				app.Post("/api/v1/workspaces/:id"+sw.route, func(c fiber.Ctx) error {
-					c.Locals("user_id", user)
+					signedin.Set(c, user, user)
 					return sw.handler(h)(c)
 				})
 				req := httptest.NewRequest(http.MethodPost, "/api/v1/workspaces/"+workspace+sw.route, strings.NewReader(sw.body))

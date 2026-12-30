@@ -45,8 +45,8 @@ func TestANotificationIsAppliedOnlyByItsOwnerAndOnlyOnce(t *testing.T) {
 	n.owned.Record(testEventAccount)
 	admitNow(n, testEventAccount)
 	user := monoflake.ID(testEventAccount).String()
-	ch := n.bus.Subscribe(0, user)
-	ws := n.bus.Subscribe(7, "")
+	ch := n.bus.Subscribe(0, user, user)
+	ws := n.bus.Subscribe(7, "", "")
 
 	n.receive(notice("a", "agentrq-other", testEventAccount, `{"type":"x"}`))
 	if got := receive(t, ch); got != "data: {\"type\":\"x\"}\n\n" {
@@ -311,7 +311,7 @@ func TestACRUDTopicItCannotReadStopsTheStart(t *testing.T) {
 // release admits nothing, and a fence that never comes back is sent again.
 func TestANewOwnerAppliesOnlyWhatFollowsItsFence(t *testing.T) {
 	n := newNode(t, "agentrq-owner", sqliteRepo(t), testUnreachableDSN)
-	ch := n.bus.Subscribe(0, monoflake.ID(testEventAccount).String())
+	ch := n.bus.Subscribe(0, monoflake.ID(testEventAccount).String(), monoflake.ID(testEventAccount).String())
 	queue := n.queues[queueOf(testEventAccount)]
 	if n.admit(testEventAccount) || queued(n) != 0 {
 		t.Fatal("an account owned elsewhere was admitted or fenced")
@@ -381,4 +381,38 @@ func TestANewOwnerAppliesOnlyWhatFollowsItsFence(t *testing.T) {
 		t.Errorf("%d fences queued for an admitted account", queued(n))
 	}
 	nothingMore(t, ch)
+}
+
+func TestMachineRevocationReachesEvenANonOwner(t *testing.T) {
+	owner := newNode(t, "owner", sqliteRepo(t), testUnreachableDSN)
+	owner.owned.Record(testEventAccount)
+	admitNow(owner, testEventAccount)
+	other := newNode(t, "other", sqliteRepo(t), testUnreachableDSN)
+	ran := make(chan entity.CRUDEvent, 4)
+	other.apply = func(_ context.Context, ev entity.CRUDEvent) { ran <- ev }
+	ev := entity.CRUDEvent{UserID: testEventAccount, ResourceType: entity.ResourceMachine, ResourceID: 7}
+	for _, action := range []entity.Action{entity.ActionMachineDisable, entity.ActionMachineRemove} {
+		ev.Action = action
+		owner.offerCRUD(ev)
+		if queued(owner) != 1 {
+			t.Fatalf("owner did not queue %v", action)
+		}
+		payload := string(mapper.FromClusterNoticeEntityToJSON(<-owner.queues[queueOf(testEventAccount)]))
+		other.receive(payload)
+		other.receive(payload)
+		owner.receive(payload)
+		select {
+		case got := <-ran:
+			if got != ev {
+				t.Errorf("got %+v, want %+v", got, ev)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("revocation did not reach the other instance")
+		}
+	}
+	ev.Action = entity.ActionMachineEnable
+	owner.offerCRUD(ev)
+	if queued(owner) != 0 || queued(other) != 0 || other.m.notice(entity.ClusterNoticeCRUD, DroppedDuplicate) != 2 || owner.m.notice(entity.ClusterNoticeCRUD, DroppedSelf) != 2 {
+		t.Fatal("a revocation was repeated or an enable was sent")
+	}
 }

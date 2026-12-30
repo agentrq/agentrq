@@ -12,6 +12,7 @@ import (
 	"slices"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -24,11 +25,26 @@ type Manager struct {
 	servers map[int64]*WorkspaceServer
 	newFn   func(workspaceID int64, userID string) *WorkspaceServer
 
-	routed bool // see SetRouted
+	routed bool        // see SetRouted
+	away   func() bool // see SetAway
+	// telling is the servers let go that still have their agents to tell.
+	telling []<-chan struct{}
+
+	// up is servers again, read without mu: that is held while a server is
+	// built, which reads the database.
+	up sync.Map
 
 	openStreams  atomic.Int64
+	looks        looks
 	stopping     chan struct{} // closed by CloseQuestions
 	stoppingOnce sync.Once
+}
+
+// looks are the pollers' looks for a task on every server, one removed since
+// included: each holds underWay while it looks, and none begins once stopped.
+type looks struct {
+	underWay sync.RWMutex
+	stopped  atomic.Bool
 }
 
 func NewManager(newFn func(workspaceID int64, userID string) *WorkspaceServer) *Manager {
@@ -40,6 +56,26 @@ func NewManager(newFn func(workspaceID int64, userID string) *WorkspaceServer) *
 	}
 }
 
+// UpdateMetadata tells a workspace's running server what the workspace is
+// called now. One built later reads it.
+func (m *Manager) UpdateMetadata(workspaceID int64, name, description, icon string) {
+	m.mu.RLock()
+	srv := m.servers[workspaceID]
+	m.mu.RUnlock()
+	if srv != nil {
+		srv.UpdateMetadata(name, description, icon)
+	}
+}
+
+func closed(told <-chan struct{}) bool {
+	select {
+	case <-told:
+		return true
+	default:
+		return false
+	}
+}
+
 // SetRouted says that every answer reaches the server holding its request, as
 // cluster mode does. Called before the first workspace server is made.
 func (m *Manager) SetRouted() {
@@ -48,11 +84,53 @@ func (m *Manager) SetRouted() {
 	m.routed = true
 }
 
+// SetAway hands the manager cluster mode's word on whether this instance has
+// lost the database and does not serve its accounts yet (see letGo).
+func (m *Manager) SetAway(away func() bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.away = away
+}
+
+func (m *Manager) isAway() bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.away != nil && m.away()
+}
+
+// tellWait is how long a shutdown waits for agents to be told what servers let
+// go forget.
+var tellWait = 5 * time.Second
+
 // CloseQuestions closes every question an agent here is waiting on, and
 // refuses new ones, as the server shuts down. Left waiting, they would hold
 // the drain to its deadline and stay pending, for an agent that is gone.
 func (m *Manager) CloseQuestions() {
 	m.stoppingOnce.Do(func() { close(m.stopping) })
+	// Their streams are closed next: an agent of a server let go is told first.
+	m.mu.RLock()
+	telling := slices.Clone(m.telling)
+	m.mu.RUnlock()
+	late := time.After(tellWait)
+	for _, told := range telling {
+		select {
+		case <-told:
+		case <-late:
+			return
+		}
+	}
+}
+
+// StopPolling stops every server here from looking for tasks and pinging, and
+// returns once the looks under way are done, as the server shuts down.
+func (m *Manager) StopPolling() {
+	// First, so that Get closes a server made after those here are read.
+	m.looks.stopped.Store(true)
+	for _, srv := range m.all() {
+		srv.Close()
+	}
+	m.looks.underWay.Lock()
+	defer m.looks.underWay.Unlock()
 }
 
 // Get returns an existing server or creates one lazily.
@@ -74,11 +152,25 @@ func (m *Manager) Get(workspaceID int64, userID string) *WorkspaceServer {
 	if srv != nil {
 		srv.stopping = m.stopping
 		srv.openStreams = &m.openStreams
+		srv.looks = &m.looks
 		srv.cardHeld = m.cardHeld
 		srv.routed = m.routed
+		srv.dbAway = m.isAway
+		if m.looks.stopped.Load() {
+			srv.Close()
+		}
 	}
 	m.servers[workspaceID] = srv
+	m.up.Store(workspaceID, srv)
 	return srv
+}
+
+// Running is the workspace's server if one is up, nil otherwise: unlike Get it
+// reads nothing, and waits for no server being built.
+func (m *Manager) Running(workspaceID int64) *WorkspaceServer {
+	srv, _ := m.up.Load(workspaceID)
+	running, _ := srv.(*WorkspaceServer)
+	return running
 }
 
 // cardHeld reports whether a server here has the request that waits on a card. A
@@ -95,10 +187,12 @@ func (m *Manager) cardHeld(cardID int64) bool {
 	return false
 }
 
-// HoldsCard reports whether a request or a question here still waits on a card.
+// HoldsCard reports whether a request or a question here still waits on a card,
+// or an answer to one is kept for its agent.
 func (m *Manager) HoldsCard(cardID int64) bool {
 	return m.cardHeld(cardID) || slices.ContainsFunc(m.all(), func(srv *WorkspaceServer) bool {
-		return len(srv.questionsWhere(func(q askedQuestion) bool { return q.cardID == cardID })) > 0
+		return len(srv.questionsWhere(func(q askedQuestion) bool { return q.cardID == cardID })) > 0 ||
+			len(srv.unheardWhere(func(v *unheardVerdict) bool { return v.cardID == cardID })) > 0
 	})
 }
 
@@ -110,6 +204,11 @@ func (m *Manager) RefuseCardRequest(ctx context.Context, cardID int64, metadata 
 	var card cardMetadata
 	if json.Unmarshal(metadata, &card) != nil {
 		return
+	}
+	if card.TaskClosed != "" {
+		for _, srv := range m.all() {
+			srv.refuseUnheardOn(ctx, cardID, card.Status)
+		}
 	}
 	switch {
 	case card.Type == messageTypeElicitation && card.TaskClosed != "":
@@ -168,21 +267,23 @@ func (m *Manager) cancelQuestions(which func(askedQuestion) bool) {
 func (ps *WorkspaceServer) cancelQuestions(which func(askedQuestion) bool) {
 	for _, requestID := range ps.questionsWhere(which) {
 		// An error is a question answered or given up meanwhile.
-		_ = ps.RespondToElicitation(requestID, "cancel", nil)
+		_ = ps.RespondToElicitation(context.Background(), requestID, "cancel", nil)
 	}
 }
 
 // Remove tears down a workspace's MCP server, stopping its background goroutines.
-func (m *Manager) Remove(workspaceID int64) { m.remove(workspaceID) }
-
-func (m *Manager) remove(workspaceID int64) *WorkspaceServer {
-	m.mu.Lock()
-	srv := m.servers[workspaceID]
-	delete(m.servers, workspaceID)
-	m.mu.Unlock()
-	if srv != nil {
+func (m *Manager) Remove(workspaceID int64) {
+	if srv := m.take(workspaceID); srv != nil {
 		srv.Close() // stop StartPing/StartPoller so they don't leak
 	}
+}
+
+func (m *Manager) take(workspaceID int64) *WorkspaceServer {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	srv := m.servers[workspaceID]
+	delete(m.servers, workspaceID)
+	m.up.Delete(workspaceID)
 	return srv
 }
 
@@ -190,11 +291,13 @@ func (m *Manager) remove(workspaceID int64) *WorkspaceServer {
 // nobody can answer what waits here any more, so its agent is told no. Not for
 // one that only got a new id, whose cards wait for its agent to come back.
 func (m *Manager) Delete(workspaceID int64) {
-	srv := m.remove(workspaceID)
+	srv := m.take(workspaceID)
 	if srv == nil {
 		return
 	}
+	// Before the close, which tells an agent to ask again.
 	srv.cancelQuestions(func(askedQuestion) bool { return true })
+	srv.Close()
 	recovery.Go("mcp: refusing for a deleted workspace", func() {
 		srv.refuse(context.Background(), false, func(*permissionCall) bool { return true })
 	})
@@ -219,22 +322,47 @@ func (m *Manager) Accounts() []string {
 }
 
 // RemoveAccount tears down every server of the workspaces userID owns, as
-// Remove does one, and returns how many it removed: the account moved to
-// another instance, and a server left here would poll and offer its tasks.
+// Remove does one, and returns how many it removed.
 func (m *Manager) RemoveAccount(userID string) int {
+	removed := m.takeAccount(userID)
+	for _, srv := range removed {
+		srv.Close()
+	}
+	return len(removed)
+}
+
+// LetGoAccount is RemoveAccount for an account this instance serves no longer:
+// a server left here would poll and offer its tasks. With the database away
+// each first tells its agents what it forgets (letGo), in the background. After
+// a move the next server does: what is sent here races the stream being cut.
+func (m *Manager) LetGoAccount(userID string) int {
+	if !m.isAway() {
+		return m.RemoveAccount(userID)
+	}
+	removed := m.takeAccount(userID)
+	for _, srv := range removed {
+		if told := srv.letGo(); told != nil {
+			m.mu.Lock()
+			m.telling = append(slices.DeleteFunc(m.telling, closed), told)
+			m.mu.Unlock()
+		}
+	}
+	return len(removed)
+}
+
+// takeAccount takes the servers of an account out of the manager.
+func (m *Manager) takeAccount(userID string) []*WorkspaceServer {
 	m.mu.Lock()
 	var removed []*WorkspaceServer
 	for id, srv := range m.servers {
 		if srv != nil && srv.userID == userID {
 			removed = append(removed, srv)
 			delete(m.servers, id)
+			m.up.Delete(id)
 		}
 	}
 	m.mu.Unlock()
-	for _, srv := range removed {
-		srv.Close()
-	}
-	return len(removed)
+	return removed
 }
 
 // IsAgentConnected returns true if any agent is currently connected to the workspace server.
@@ -279,6 +407,57 @@ func (m *Manager) AllowOutstandingRequests(ctx context.Context, workspaceID, tas
 		return 0
 	}
 	return srv.AllowOutstandingRequests(ctx, taskID)
+}
+
+// RecheckRequests looks again at what waits as a task's status changed, on the
+// workspace's server if this instance runs one.
+func (m *Manager) RecheckRequests(ctx context.Context, workspaceID int64) {
+	m.mu.RLock()
+	srv := m.servers[workspaceID]
+	m.mu.RUnlock()
+	if srv != nil {
+		srv.RecheckRequests(ctx)
+	}
+}
+
+// TaskGoing notes a task about to be deleted from the workspace or moved out of
+// it, on the workspace's server if this instance runs one.
+func (m *Manager) TaskGoing(workspaceID int64, t entity.Task) {
+	m.mu.RLock()
+	srv := m.servers[workspaceID]
+	m.mu.RUnlock()
+	if srv != nil {
+		srv.TaskGoing(t)
+	}
+}
+
+// EndTurn ends the agent's turn on a task a person took from it. As Stop, it
+// makes the server if there is none yet: after a restart a turn is on record
+// with nobody connected, and left there it would be handed back.
+func (m *Manager) EndTurn(ctx context.Context, workspaceID int64, userID string, taskID int64) {
+	if srv := m.Get(workspaceID, userID); srv != nil {
+		srv.EndTakenTurn(ctx, taskID)
+	}
+}
+
+// EndMovedTurn ends the turn on a task moved out of the workspace, and has its
+// agent let go of it. True for an agent that cannot be stopped, and may still
+// be on it.
+func (m *Manager) EndMovedTurn(ctx context.Context, workspaceID int64, userID string, taskID int64) bool {
+	srv := m.Get(workspaceID, userID)
+	if srv == nil {
+		return false
+	}
+	out := srv.endMoved(ctx, taskID)
+	srv.ReleaseTask(ctx, taskID)
+	return !out.Stopped && !out.NothingRunning && srv.IsAgentConnected()
+}
+
+// EndWorkspaceTurns is EndTurn for every task of an archived workspace.
+func (m *Manager) EndWorkspaceTurns(ctx context.Context, workspaceID int64, userID string) {
+	if srv := m.Get(workspaceID, userID); srv != nil {
+		srv.EndWorkspaceTurns(ctx)
+	}
 }
 
 // SupportsStop reports whether anything connected to the workspace can be asked

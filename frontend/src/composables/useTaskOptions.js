@@ -4,6 +4,7 @@
 
 import { computed, ref, watch } from 'vue'
 import { isOneTime, nextRun, useCron } from './useCron'
+import { MAX_BLOCKERS } from './useTaskBlockers'
 
 /**
  * What a new task carries besides its words: who it is for, whether the agent
@@ -44,6 +45,16 @@ export function useTaskOptions() {
     if (selectedEventId.value) return 'Event Emitted on Completion'
     return 'Emit Event or Run Workflow on Completion'
   })
+
+  // The tasks it waits on: no agent is given it until they are completed.
+  const blockers = ref([])
+
+  function addBlocker(task) {
+    if (blockers.value.length < MAX_BLOCKERS) blockers.value.push(task)
+  }
+
+  /** Their ids: none for a repeating schedule, which waits on nothing. */
+  const blockerTaskIds = () => (scheduleType.value === 'repeated' ? [] : blockers.value.map((t) => t.id))
 
   // Scheduling state
   const scheduleType = ref('none')
@@ -115,6 +126,9 @@ export function useTaskOptions() {
       const presets = { '*/15 * * * *': '15min', '*/30 * * * *': '30min', '0 * * * *': 'hourly', '0 */2 * * *': '2hour' }
       if (presets[cron]) {
         repeatPreset.value = presets[cron]
+      } else if (parts.length !== 5) {
+        // One with a time zone, or that cannot be read.
+        repeatPreset.value = 'saved'
       } else {
         const firstHour = Number(hour.split(',')[0])
         repeatTime.value = localTime(firstHour, Number(min)) || repeatTime.value
@@ -237,12 +251,14 @@ export function useTaskOptions() {
     selectedWorkflowId.value = ''
     completionKind.value = 'event'
     agentChoice.value = null
+    blockers.value = []
     applyWorkspaceDefaults(workspace)
   }
 
   return {
     assignee, allowAllCommands, clearContext, cronSchedule, attachments, agentChoice, chosen,
     events, workflows, selectedEventId, selectedWorkflowId, completionKind, completionTriggerLabel,
+    blockers, addBlocker, blockerTaskIds,
     scheduleType, oneTimeDate, repeatPreset, repeatTime, selectedDays, daysOptions, nextRunPreview,
     saved, savedRepeats, toggleDay, parseCronToUI, applyWorkspaceDefaults, processFiles, reset,
   }

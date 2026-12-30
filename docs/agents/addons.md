@@ -45,6 +45,16 @@ are in agentrq-pro.
   variables must match.
 - **Its routes are added after every core route.** Fiber matches in order, so
   an add-on's path or `Use` registered earlier takes a core route over.
+- **`PublicRoutes` go under `/api/v1/public/addons/<name>`, before the sign-in
+  middleware**, and the 404 for the rest of `/public` stays between them: a
+  core route under `/public` would be open to anybody.
+- **A public route's `Authorization` is dropped by how it is written**
+  (a bearer or a schemeless credential, anywhere in its list), never by what it
+  holds: comparing it with a token shows a right guess apart from a wrong one.
+- **A public route's body is bounded in net/http** (`PublicDeadline`,
+  `PublicBody`): Fiber reads it whole, and for ever, before any route runs.
+  The deadline wraps every gate that may refuse one; neither touches an MCP
+  host, where every path is MCP's.
 - **`AdminRoutes` go under `/admin/v1/addons/<name>`, never on `/admin/v1`
   itself**: a `Use` there runs on core's admin routes, config among them.
 - **The admin pages read which add-ons are on from `/admin/v1/session`**, not
@@ -146,6 +156,10 @@ are in agentrq-pro.
 - **`LicenseURL` must be https**: the admin page puts it in an `href`. So
   does a `mailto:` of `LicenseEmail` and `LicenseSubject`, which is why the
   email must be a bare address and the subject one line.
+- **`LicensedBy` is asked at every read of the config, never kept**, as a saved
+  license counts at once. While it says yes and no key is saved there, the page
+  hides `LicenseField`, still sends it, and shows it once a refused save may be
+  about it. A saved key is shown, to be changed or removed.
 - **A `textLinks` link is a relative path marked `data-app-link`, which
   `App.vue` hands to the router.** An absolute URL breaks the desktop app,
   and any other relative link is drawn as dead text on purpose.
@@ -159,7 +173,8 @@ are in agentrq-pro.
 - **An add-on with a `user_id` column needs an `AccountDeleted` hook, and one
   with an email address an `AccountDeleting` hook**: core deletes only its own
   tables, the person was told all their data goes, and by `AccountDeleted` the
-  address is erased and matches nothing.
+  address is erased and matches nothing. One that keeps what an account owns
+  needs `AccountEmptied` too.
 - **`addon/servertest` starts the released server in a test**, not one put
   together for it: what it changes goes through `app.Config.InTest` and is
   only what paces people (write limits, the Git Sync wait, how soon an add-on is asked
@@ -199,12 +214,29 @@ are in agentrq-pro.
   from its own loop, which a slow add-on would stall. Only
   `addon.ErrNotSignedIn` ends it or a session; the add-on failing is
   `auth.ErrUnavailable`, a 503, since the web app takes a 401 for signed out.
+  `access.KeptOut` answers a person not found so too, ahead of a server's next
+  read of the deletions; another read error ends nothing.
 - **`Host.SignIn.Account` and `Start` refuse root's address**: a session with
   it is root's, whoever's id it carries.
 - **Core's own tests name no add-on**: what an add-on gives is a stand-in's
   (`groupSkills` in `internal/app`). The team tables' moves are core's for
   good, since a server may be upgraded from one that had Teams, and tested on
   the old tables written out, with no add-on linked.
+- **A closed account (`ClosedAccounts`) is refused by default**: what stays
+  open is listed in `controller/closedaccounts`, so a new route needs nothing.
+  A new way into an account outside REST and MCP, or work that runs by itself,
+  must ask `closed.Closed`, or it goes on for a closed account.
+- **Ask before a connection is opened, not only watch it after**: watching
+  ends it too late, once something was attached, stored or sent. And a wait
+  timed against closure takes the notice (`Watch`), since a look every so
+  often misses a close and reopen in between.
+- **An allow reaches no agent of a closed account, on any way out**: it is
+  checked where MCP delivers one, and again where a native agent is answered,
+  resumed or taken over.
+- **A release that knows no closed accounts closes nobody**: during a rolling
+  upgrade its instances still run what a new one holds, a hook's too.
+- **Closing fails open**: a list not read for 5 minutes closes nobody, since a
+  broken add-on must not lock everyone out.
 - **A signed-in route is named by its scope**, or an add-on's `Authz` is never
   asked about it. A new door a session opens outside Fiber asks
   `service/authz` itself; a new write says in `namedInRequest` what else its
@@ -217,3 +249,80 @@ are in agentrq-pro.
   `TestARefusedObjectIsAnsweredAsOneThatIsNotThere`.
 - **A yes of `Authz` only narrows**: the queries still hold each person to their
   own, which is why one that does not run asks nothing.
+
+## Working on another account
+
+- **A session on another account than its person's is asked of `Authn.WorksOn`
+  at every request and on every open connection.** No answer is a 503, never a
+  turn to the person's own account. Root never switches.
+- **`Authn.StartsIn` is asked only at a sign-in**, of a browser that keeps no
+  choice or one that no longer holds, and of somebody `NoAccount.Is` says yes
+  to. A renewal that asked about others would move them mid-use. No answer
+  refuses, never their own instead.
+- **Somebody with no account of their own (`Authn.NoAccount`) is refused by
+  default**: `Authenticate` answers `auth.ErrNoAccount`, an error at every door,
+  and only the REST middleware opens `personsRoutes` and the add-on's `Open`. A
+  new door needs nothing; never read the identity that comes with the error. It
+  is asked each time and kept in no token, so an older session is covered.
+- **It asks about the person, never an account**: an account's agents and
+  notifications go on, whoever is asked about (`access.AccountKeptOut`). It is
+  asked after `Authenticate`, which an add-on may rely on.
+- **What a ticket opens asks `access.StillAdmitted`'s question first**, one's own
+  account included: the ticket may be from before.
+- **Going back to a release without this is not safe once somebody has
+  switched**: it renews their session as their own account, under a page that
+  still shows the other.
+- **Its tokens have an audience of their own** (`audienceFor`), so a server that
+  does not know `acc` refuses them instead of serving the person's own.
+- **A page names the account it was loaded for** (`X-AgentRQ-Page-Account`, or
+  `pageAccount`), and another account's session answers no request without it,
+  bar `/auth/user` and files (`_file:read`, `_attachment:read` routes). A new
+  door outside REST checks `Identity.ShowsAccount`.
+- **Each authorized account belongs to its person.** Scope actions by account and
+  record the actor by person. Comparing the two blocks second accounts.
+- **Consent takes the organization name from the authenticated session.** A
+  second account may have no user record of its own.
+- **An agent token made by a member names them and is signed with its own key**,
+  so a server without this refuses it, and only `ValidateAgentToken` takes it,
+  asking `WorksOn` each time, not `Authz`, which is asked when it is made. A
+  door that should admit members calls that and wraps what stays open in
+  `auth.WhileMember`; `ValidateToken` turns them away. A token is minted for who
+  asks (`auth.Member`): left empty it is the account's own, and outlives the
+  membership.
+- **Whoever lets somebody in calls `Host.MemberAdded` in the same transaction**,
+  or the work of somebody who came back keeps being paused. `Authn.Admin` says
+  who may start paused work again.
+- **A renewal writes the device cookie again only once it is 30 days old**: at
+  each, one answered after a switch would put the old choice back.
+- **A renewal keeps the account** the device cookie names, and asks again; it
+  never turns to the person's own by itself. A sign-in takes it up too, or where
+  they may no longer, starts again as with no choice.
+- **A switch chooses** (with `StartsIn`, so does a sign-in), by writing that
+  cookie: `POST /api/v1/auth/refresh/account`
+  with `{accountId}`, `""` for one's own, which is what an add-on's menu calls.
+  It is under the refresh cookie's path, so it works with the access token
+  expired and the account refused.
+- **`Host.MemberRemoved` names the person, pauses their work and raises the
+  account's number** (`access.Numbers`), which
+  refuses every launched agent's token made before and restarts the agents; a
+  person's own tokens say `ByHand`. A new door for agents reads tokens through
+  `AgentClaimsUnasked`, or a copied one stays good there. Where the
+  membership goes in a write of its own, call `MemberRemovedIn` in that write,
+  `AccountDeleting` included: a call after the commit is lost with a server
+  that stops between. Never from `AccountDeleted`, which runs again.
+- **A page loaded on an account no longer theirs goes to their own**
+  (`useLostAccount.js`), or a reload ends on the sign-in page with nothing
+  said. Only before the page has read a user: one that has keeps its banner.
+- **Upgrade every instance before anything issues such a session**: an older one
+  beside a newer renews it as the person's own account, under a page that still
+  shows the other.
+
+## Who did it
+
+- **The person on a row comes from the request's context** (`attribution.Person`,
+  set by `newContext`): a handler that writes with `c.Context()` stores nobody.
+  Slack, CoreMCP and agents never set one.
+- **An answer to a card carries its person with `entity.WithAnswer`**: it may be
+  written later, on the agent's own connection, which names nobody.
+- **Core keeps only the id.** Names are read from the accounts, and only for ids
+  a task itself holds, so nobody is looked up by an id of their choosing.

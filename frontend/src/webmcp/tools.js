@@ -28,6 +28,7 @@
  * surface is.
  */
 
+import { stopHoldingQueued } from '../composables/useQueuedMessages';
 import { MIN_FORK_VERSION } from '../composables/useMachineFormat.js'
 import { DISPLAY_SETTINGS, TIME_FORMAT, TIME_FORMATS } from '../composables/useTimeFormat.js'
 import { addOnWebMCP } from '../addons.js'
@@ -40,9 +41,18 @@ const int = (description) => ({ type: 'integer', description })
 const WORKSPACE_ID = str('The workspace ID (base62), as it appears in the URL.')
 const PRESET_WORKSPACE_ID = str('The workspace ID (base62), as it appears in the URL; leave it out for the account\'s own presets.')
 const TASK_ID = str('The task ID (base62), as it appears in the URL.')
+const taskIds = (description) => ({ type: 'array', items: { type: 'string' }, description })
 const MACHINE_ID = str('The machine ID (base62), as it appears in the URL.')
 // What the machines pages show in red next to an old version.
 const DAEMON_VERSION_NOTE = ` An agentrqd older than ${MIN_FORK_VERSION} should be updated to use new features such as workspace forks.`
+
+// The person's network address is for their own page, not for an agent.
+const withoutAddress = ({ connectedFrom: _, ...machine }) => machine
+const withoutAddresses = (res) => ({
+  ...res,
+  ...(res?.machine && { machine: withoutAddress(res.machine) }),
+  ...(res?.machines && { machines: res.machines.map(withoutAddress) }),
+})
 
 /**
  * Build a WebMCP tool descriptor.
@@ -189,7 +199,7 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
       description:
         'Go to an in-app path (?query ok); IDs: getCurrentPage, lists.\n' +
         '- "/" workspaces, "/workspaces/new".\n' +
-        '- "/kanban", "/tasks/<filter>" (active|notstarted|pending|ongoing|completed|scheduled) of all ' +
+        '- "/kanban", "/tasks/<filter>" (active|notstarted|pending|ongoing|completed|scheduled|paused) of all ' +
         'workspaces; + "/<w>/<t>[/instances]".\n' +
         '- "/workspaces/<id>" ("?filter=" as above); under it "/{board[/chat/<t>],analytics,settings}", ' +
         '"/settings/skills/<n>", "/tasks/{new,<t>}" + "/instances"|"/edit". Its ' +
@@ -771,7 +781,8 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
       name: 'listTasks',
       description:
         'Tasks in one workspace, or across every workspace when workspaceId is omitted. ' +
-        'Statuses are notstarted, ongoing, completed, rejected, cron and blocked.',
+        'Statuses are notstarted, ongoing, completed, rejected, cron, blocked and paused; a paused task waits for ' +
+        'an admin of the account (startPausedTasks).',
       properties: {
         workspaceId: str('Restrict to one workspace. Omit for all workspaces.'),
         status: str('Filter by status.'),
@@ -782,6 +793,48 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
       readOnly: true,
       run: ({ workspaceId, ...options } = {}) =>
         workspaceId ? api.fetchTasks(workspaceId, options) : api.fetchGlobalTasks(options),
+    }),
+    tool({
+      name: 'fetchPausedTasks',
+      description:
+        'The schedules and waiting tasks of people who left this account, paused until one of its admins starts ' +
+        'them again: who made each, who changed it last and since when it is paused. For admins only.',
+      readOnly: true,
+      run: () => api.fetchPausedTasks(),
+    }),
+    tool({
+      name: 'startPausedTasks',
+      description:
+        'Start paused tasks again: those of taskIds, or all. They belong to the signed-in person from then on. ' +
+        'For admins of the account only.',
+      properties: {
+        taskIds: { type: 'array', items: { type: 'string' }, description: 'The tasks to start. Omit with all.' },
+        all: { type: 'boolean', description: 'Start every paused task.' },
+      },
+      screen: before(() => '/tasks/paused'),
+      run: ({ taskIds, all } = {}) => api.startPausedTasks({ taskIds, all }),
+    }),
+    tool({
+      name: 'fetchPausedWork',
+      description:
+        'The event triggers and workflow steps paused since somebody left this account, what an agent made that ' +
+        'nobody is known for, and, once somebody has left, the hook addresses and Slack channels they may know or ' +
+        'reach, with who left (leftUserIds, but for those who have deleted their account). For admins only.',
+      readOnly: true,
+      run: () => api.fetchPausedWork(),
+    }),
+    tool({
+      name: 'startPausedWork',
+      description:
+        'Start paused event triggers and workflow steps again: those of triggerIds and stepIds, or all. They ' +
+        'belong to the signed-in person from then on. For admins of the account only.',
+      properties: {
+        triggerIds: { type: 'array', items: { type: 'string' }, description: 'The triggers to start. Omit with all.' },
+        stepIds: { type: 'array', items: { type: 'string' }, description: 'The workflow steps to start. Omit with all.' },
+        all: { type: 'boolean', description: 'Start every paused trigger and step.' },
+      },
+      screen: before(() => '/tasks/paused'),
+      run: ({ triggerIds, stepIds, all } = {}) => api.startPausedWork({ triggerIds, stepIds, all }),
     }),
     tool({
       name: 'getTask',
@@ -807,6 +860,16 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
       required: ['workspaceId', 'taskId'],
       readOnly: true,
       run: ({ workspaceId, taskId, before, limit }) => api.listTaskToolCalls(workspaceId, taskId, { before, limit }),
+    }),
+    tool({
+      name: 'getTaskPeople',
+      description:
+        'Names the people a task holds by id: createdByUserId on the task, byUserId on its messages ' +
+        'and status changes.',
+      properties: { workspaceId: WORKSPACE_ID, taskId: TASK_ID },
+      required: ['workspaceId', 'taskId'],
+      readOnly: true,
+      run: ({ workspaceId, taskId }) => api.getTaskPeople(workspaceId, taskId),
     }),
     tool({
       name: 'getTaskPlan',
@@ -839,6 +902,7 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
           'Send /clear to the agent before it picks this task up, so it starts on a clean ' +
           'context. Ignored when the workspace has no running Claude Code session.'
         ),
+        blockerTaskIds: taskIds('The tasks it waits on, in any workspace, at most 20: no agent is given it until they are completed.'),
       },
       required: ['workspaceId', 'title', 'body'],
       screen: after((a, r) => (r?.task?.id ? taskPage({ ...a, taskId: r.task.id }) : workspacePage(a))),
@@ -853,6 +917,7 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
         eventId = '',
         workflowId = '',
         clearContext = false,
+        blockerTaskIds = [],
       }) =>
         api.createTask(
           workspaceId,
@@ -865,7 +930,10 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
           allowAllCommands,
           eventId,
           workflowId,
-          clearContext
+          clearContext,
+          '',
+          null,
+          blockerTaskIds
         ),
     }),
     tool({
@@ -938,6 +1006,20 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
       run: ({ workspaceId, taskId, order }) => api.updateTaskOrder(workspaceId, taskId, order),
     }),
     tool({
+      name: 'updateTaskBlockers',
+      description: 'Change which tasks a task waits on, until it starts: no agent is given it until they are completed.',
+      properties: {
+        workspaceId: WORKSPACE_ID,
+        taskId: TASK_ID,
+        addTaskIds: taskIds('Tasks it must wait on, in any workspace; at most 20 in all.'),
+        removeTaskIds: taskIds('Tasks it no longer waits on.'),
+      },
+      required: ['workspaceId', 'taskId'],
+      screen: before(taskPage),
+      run: ({ workspaceId, taskId, addTaskIds, removeTaskIds }) =>
+        api.updateTaskBlockers(workspaceId, taskId, { addTaskIds, removeTaskIds }),
+    }),
+    tool({
       name: 'moveTask',
       description: 'Move a task to a different workspace.',
       properties: {
@@ -989,7 +1071,15 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
       properties: { workspaceId: WORKSPACE_ID, taskId: TASK_ID },
       required: ['workspaceId', 'taskId'],
       screen: before(taskPage),
-      run: ({ workspaceId, taskId }) => api.stopTask(workspaceId, taskId),
+      run: ({ workspaceId, taskId }) => stopHoldingQueued({ workspaceId, taskId }, () => api.stopTask(workspaceId, taskId)),
+    }),
+    tool({
+      name: 'sendHeldMessage',
+      description: 'Send the agent a message marked notDelivered, one a stop kept from it.',
+      properties: { workspaceId: WORKSPACE_ID, taskId: TASK_ID, messageId: { type: 'string', description: 'The message\'s id, from the task.' } },
+      required: ['workspaceId', 'taskId', 'messageId'],
+      screen: before(taskPage),
+      run: ({ workspaceId, taskId, messageId }) => api.sendHeldMessage(workspaceId, taskId, messageId),
     }),
     tool({
       name: 'setAgentModel',
@@ -1159,7 +1249,7 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
         'Computers enrolled against this account that can host agents, with whether each is online and what it has left.' +
         DAEMON_VERSION_NOTE,
       readOnly: true,
-      run: () => api.fetchMachines(),
+      run: async () => withoutAddresses(await api.fetchMachines()),
     }),
     tool({
       name: 'getMachine',
@@ -1167,7 +1257,7 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
       properties: { machineId: MACHINE_ID },
       required: ['machineId'],
       readOnly: true,
-      run: ({ machineId }) => api.getMachine(machineId),
+      run: async ({ machineId }) => withoutAddresses(await api.getMachine(machineId)),
     }),
     tool({
       name: 'getSession',
@@ -1208,7 +1298,7 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
       properties: { machineId: MACHINE_ID, name: str('The new name.') },
       required: ['machineId', 'name'],
       screen: before(machinePage),
-      run: ({ machineId, name }) => api.updateMachine(machineId, { name }),
+      run: async ({ machineId, name }) => withoutAddresses(await api.updateMachine(machineId, { name })),
     }),
     tool({
       name: 'setMachineMaxSessions',
@@ -1220,7 +1310,7 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
       },
       required: ['machineId'],
       screen: before(machinePage),
-      run: ({ machineId, maxSessions }) => api.updateMachine(machineId, { maxSessions: maxSessions ?? null }),
+      run: async ({ machineId, maxSessions }) => withoutAddresses(await api.updateMachine(machineId, { maxSessions: maxSessions ?? null })),
     }),
     tool({
       name: 'setMachineEnabled',
@@ -1233,7 +1323,7 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
       required: ['machineId', 'enabled'],
       destructive: true,
       screen: before(machinePage),
-      run: ({ machineId, enabled }) => api.updateMachine(machineId, { enabled }),
+      run: async ({ machineId, enabled }) => withoutAddresses(await api.updateMachine(machineId, { enabled })),
     }),
     tool({
       name: 'deleteMachine',
@@ -1358,6 +1448,15 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
       run: ({ machineId, version = '' }) => api.restartDaemon(machineId, version),
     }),
     tool({
+      name: 'interruptSession',
+      description: 'Press Esc in an agent session\'s terminal, which ends what the agent is doing now. It stays running.',
+      properties: { sessionId: str('The session ID (base62), as it appears in the URL.') },
+      required: ['sessionId'],
+      destructive: true,
+      screen: before(() => '/machines'),
+      run: ({ sessionId }) => api.interruptSession(sessionId),
+    }),
+    tool({
       name: 'killSession',
       description: 'Ask a machine to end an agent session. Anything the agent has not saved is lost.',
       properties: { sessionId: str('The session ID (base62), as it appears in the URL.') },
@@ -1365,6 +1464,16 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
       destructive: true,
       screen: before(() => '/machines'),
       run: ({ sessionId }) => api.killSession(sessionId),
+    }),
+    tool({
+      name: 'restartSession',
+      description:
+        "Stop a session's agent and start it again in its place, as it was started. The new session is answered. Anything the agent has not saved is lost.",
+      properties: { sessionId: str('The session ID (base62), as it appears in the URL.') },
+      required: ['sessionId'],
+      destructive: true,
+      screen: before(() => '/machines'),
+      run: ({ sessionId }) => api.restartSession(sessionId),
     }),
 
     // ---- Events ------------------------------------------------------------

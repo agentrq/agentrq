@@ -59,8 +59,12 @@ func (l *auditLog) only(t *testing.T, a audit.Action, want map[string]any) {
 		t.Fatalf("wrote %d audit lines, want one %s: %v", len(lines), a, lines)
 	}
 	got := lines[0]
-	if got["action"] != string(a) || got["outcome"] != "success" {
-		t.Errorf("wrote %v, want a %s success", got, a)
+	outcome := "success"
+	if want["reason"] != nil {
+		outcome = "failure"
+	}
+	if got["action"] != string(a) || got["outcome"] != outcome {
+		t.Errorf("wrote %v, want a %s %s", got, a, outcome)
 	}
 	for k, v := range want {
 		if fmt.Sprint(got[k]) != fmt.Sprint(v) {

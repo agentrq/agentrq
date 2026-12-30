@@ -5,7 +5,7 @@
 -->
 
 <template>
-  <AdminLayout fill>
+  <AdminLayout ref="layout" fill :license-shown="Boolean(license) && !onRegions">
     <div class="flex flex-col w-full flex-1 min-h-0">
       <div class="w-full px-4 py-2 mb-6 shrink-0">
         <p data-test="setup-step" class="text-[11px] font-medium text-gray-500 dark:text-zinc-400">Setup · step {{ onRegions ? 2 : 1 }} of 2</p>
@@ -68,6 +68,7 @@ import { useConfigRefusal } from '../composables/useConfigRefusal'
 import { useToasts } from '../composables/useToasts'
 import { fetchAdminConfigurations, updateAdminConfiguration } from '../api'
 
+const layout = ref(null)
 const router = useRouter()
 const route = useRoute()
 const { addToast } = useToasts()
@@ -102,6 +103,8 @@ onMounted(async () => {
 
 function licenseSaved(saved) {
   license.value = saved.value
+  // The next step warns of what the key now says.
+  layout.value.loadLicense()
   router.push({ path: '/admin/setup', query: { step: 'regions' } })
 }
 

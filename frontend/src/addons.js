@@ -23,15 +23,18 @@
  *   in the account's settings, after the built-in tab `after` names or else
  *   after every built-in one, the Danger Zone always last. In `?tab=` it is
  *   `addon-<name>-<id>`.
+ * - `keptAtDeletion`: one sentence, about what the add-on still keeps once an
+ *   account, or everything it holds, is deleted. Wherever a person is asked to
+ *   confirm such a deletion reads it (see `keptAtDeletion`).
  * - `api`: `{ name: fn }`, the REST calls its WebMCP tools make; WebMCP gets
  *   them beside src/api.js's, and its tools mirror them as core's mirror
  *   api.js (test/webmcpTools.test.js).
  * - `pages`: top-level route records, such as `/team/new`. Registered for
  *   every add-on the bundle holds: while the add-on is off, a page of it
- *   shows what an unknown path does, nothing. One with `meta.public` renders
- *   signed out, without asking whether the add-on is on, so the page tells an
- *   add-on that is off by its own reads, such as an invitation's preview
- *   answering 404. A page's `meta.addOn` is the add-on's name unless the page
+ *   shows the not-found page, as an unknown path does. One with `meta.public`
+ *   renders signed out, without asking whether the add-on is on, so the page
+ *   tells an add-on that is off by its own reads, such as an invitation's
+ *   preview answering 404. A page's `meta.addOn` is the add-on's name unless the page
  *   names another, as a page an add-on registers for another does (see
  *   `whileOn` in src/addOnRegistry.js).
  * - `shell`: `{ switcher, landing, visited, signedIn, signInPaths }`, its part
@@ -64,6 +67,9 @@
  *   `read(workspaceId, source, name)` reads one, as the workspace's own are.
  * - `panoDocParts`: components drawn on a Pano doc's page, below its
  *   details, given `doc`.
+ * - `pausedWorkParts`: components drawn at the end of the paused work page,
+ *   each with its own heading and reads, for what else somebody who left the
+ *   account may still reach. Who that is: `leftUserIds` of `fetchPausedWork`.
  * - `signIn`: `{ offered, component }`, its ways to sign in, on the login and
  *   sign-up pages and never the admins': `offered(config)` says whether it
  *   has any now, from the server's answer to GET /auth/config, since nobody
@@ -95,6 +101,15 @@
  *   core's do. Its calls go to `/admin/v1/addons/<name>`, the server
  *   add-on's AdminRoutes: a 401 there means signed out, and the page goes to
  *   `/admin/login`.
+ * - `accounts`: `() => Promise<[{ id, name, note?, to? }]>`, the accounts its
+ *   signed-in person can work on, their own among them, `id` as `/auth/user`
+ *   names one; `note` says their part in it, such as a role. The profile menu
+ *   lists them while there is another to work on, a tick at the current one,
+ *   and choosing one switches to it. An entry with `to`, a path of the app, is
+ *   not an account to work on yet, such as an invitation to answer: choosing it
+ *   opens that page, and its `id` is one no account has. One add-on's alone:
+ *   a second's is not read. Where accounts can be closed, the route behind it
+ *   is in `ClosedAccounts.Open`, or a closed one is offered no other.
  * - `shortcutGroups`: `[{ scope, title, shortcuts: [{ id, key, label, hint? }] }]`.
  * - `triggerTargets`: where else an event's trigger may create its work, see
  *   `triggerTargets` below.
@@ -143,6 +158,11 @@ export function workspaceSettingsTabs(addOns) {
 /** The account's settings tabs from the add-ons that are on, each id the add-on's own. */
 export function accountSettingsTabs(addOns) {
   return addOns.flatMap((a) => (a.accountSettingsTabs ?? []).map((t) => ({ ...t, id: addOnTabId(a, t) })))
+}
+
+/** What the add-ons that are on keep at a deletion, sentence after sentence; '' for nothing. */
+export function keptAtDeletion(addOns) {
+  return addOns.flatMap((a) => a.keptAtDeletion ?? []).join(' ')
 }
 
 const addOnTabId = (addOn, tab) => `addon-${addOn.name}-${tab.id}`
@@ -224,6 +244,11 @@ export function memorySources(addOns) {
   return addOns.flatMap((a) => a.memorySources ?? [])
 }
 
+/** Their parts of the paused work page. */
+export function pausedWorkParts(addOns) {
+  return addOns.flatMap((a) => a.pausedWorkParts ?? [])
+}
+
 /** Their parts of a Pano doc's page. */
 export function panoDocParts(addOns) {
   return addOns.flatMap((a) => a.panoDocParts ?? [])
@@ -272,6 +297,11 @@ export function adminPageRoutes(all = registeredAddOns()) {
   return bundledAdminPages(all).map(({ to, component, addOn }) => ({
     path: to, component, beforeEnter: () => enterAdminPage(addOn), meta: { public: true },
   }))
+}
+
+/** The read of the accounts, the first add-on's that lists them; else null. */
+export function accountList(addOns) {
+  return addOns.find((a) => a.accounts)?.accounts ?? null
 }
 
 /** Their keyboard shortcuts' groups. */
@@ -376,8 +406,8 @@ function joinWebMCP(parts) {
 // add-on's own modules read it: an import of this file from one would run
 // before the add-on is. Their shortcuts and page modes too, to the modules
 // that read them, for the same reason: an add-on's own modules import those.
-// A page of an add-on that is off draws nothing, so its keys are never
-// reached; the help sheet shows only those on. The shell parts are read
+// A page of an add-on that is off shows the not-found page, so its keys are
+// never reached; the help sheet shows only those on. The shell parts are read
 // from here instead, once asked for (src/shellParts.js).
 setRegisteredAddOns(registeredAddOns())
 addShortcutGroups(shortcutGroups(registeredAddOns()))

@@ -7,6 +7,7 @@ package auth
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/golang-jwt/jwt/v5"
 )
@@ -86,5 +87,6 @@ func (u RegionURLs) of(claims *Claims) string {
 
 // isPersonsAudience is whether a token with aud is one the web app uses.
 func isPersonsAudience(aud string) bool {
+	aud = strings.TrimSuffix(aud, accountAudience)
 	return aud == ActorHumanAudience || aud == RefreshHumanAudience || aud == TerminalTicketAudience || aud == BrowserTicketAudience
 }

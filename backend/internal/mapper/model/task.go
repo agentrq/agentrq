@@ -61,6 +61,9 @@ func FromTaskModelToTaskEntity(m model.Task) entity.Task {
 		WorkflowDepth:         m.WorkflowDepth,
 		CompletionTriggerType: m.CompletionTriggerType,
 		CreatedByWorkspaceID:  m.CreatedByWorkspaceID,
+		CreatedByUserID:       m.CreatedByUserID,
+		MadeForUserID:         m.MadeForUserID,
+		ChangedForUserID:      m.ChangedForUserID,
 		AgentNoteID:           m.AgentNoteID,
 		ChosenAgentID:         m.AgentID,
 		ChosenModelID:         m.AgentModelID,
@@ -107,17 +110,31 @@ func FromTaskEntityToTaskModel(e entity.Task) model.Task {
 		WorkflowDepth:         e.WorkflowDepth,
 		CompletionTriggerType: e.CompletionTriggerType,
 		CreatedByWorkspaceID:  e.CreatedByWorkspaceID,
+		CreatedByUserID:       e.CreatedByUserID,
+		MadeForUserID:         e.MadeForUserID,
+		ChangedForUserID:      e.ChangedForUserID,
 		AgentNoteID:           e.AgentNoteID,
 		AgentID:               e.ChosenAgentID,
 		AgentModelID:          e.ChosenModelID,
 		AgentEffortID:         e.ChosenEffortID,
 		AgentModeID:           e.ChosenModeID,
+		BlockerTaskIDs:        e.BlockerTaskIDs,
 	}
 	if len(e.Attachments) > 0 {
 		// An attachment is strings alone, which always encode.
 		m.Attachments, _ = json.Marshal(e.Attachments)
 	}
 	return m
+}
+
+// FromTaskModelsToTaskBlockerEntities maps the tasks at the other end of a
+// task's links.
+func FromTaskModelsToTaskBlockerEntities(ms []model.Task) []entity.TaskBlocker {
+	es := make([]entity.TaskBlocker, len(ms))
+	for i, m := range ms {
+		es[i] = entity.TaskBlocker{TaskID: m.ID, WorkspaceID: m.WorkspaceID, Title: m.Title, Status: m.Status}
+	}
+	return es
 }
 
 func FromMessageModelToMessageEntity(msg model.Message) entity.Message {
@@ -144,8 +161,10 @@ func FromMessageModelToMessageEntity(msg model.Message) entity.Message {
 		AgentID:       msg.AgentID,
 		AgentModelID:  msg.AgentModelID,
 		AgentEffortID: msg.AgentEffortID,
+		ByUserID:      msg.ByUserID,
 		ClientKey:     msg.ClientKey,
 		WaitsForAgent: msg.WaitsForAgent,
+		NotDelivered:  msg.NotDelivered,
 	}
 }
 

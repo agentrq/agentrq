@@ -17,6 +17,7 @@ import (
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/noticerepo"
 	mock_idgen "github.com/agentrq/agentrq/backend/internal/service/mocks/idgen"
 	mock_pubsub "github.com/agentrq/agentrq/backend/internal/service/mocks/pubsub"
 	mock_repo "github.com/agentrq/agentrq/backend/internal/service/mocks/repository"
@@ -235,4 +236,19 @@ func TestPushPayload_JSONShape(t *testing.T) {
 	if string(data) != `{"title":"t","body":"b","url":"/u","tag":"g"}` {
 		t.Errorf("payload = %s", data)
 	}
+}
+
+func TestAPushOutlastsALostConnection(t *testing.T) {
+	c, repo, _ := newTestController(t, Config{VAPIDPublicKey: "pub", VAPIDPrivateKey: "priv"})
+	c.repo = noticerepo.New(repo)
+	cut := errors.New("terminating connection")
+	ws := model.Workspace{ID: 10, UserID: 1, Name: "ws", NotificationSettings: allTriggers}
+	gomock.InOrder(
+		repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(10)).Return(model.Workspace{}, cut),
+		repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(10)).Return(ws, nil),
+		repo.EXPECT().SystemGetTask(gomock.Any(), int64(5)).Return(model.Task{ID: 5}, nil),
+		repo.EXPECT().ListPushSubscriptionsByUserAndWorkspace(gomock.Any(), int64(1), int64(10)).Return(nil, cut),
+		repo.EXPECT().ListPushSubscriptionsByUserAndWorkspace(gomock.Any(), int64(1), int64(10)).Return(nil, nil),
+	)
+	c.processEvent(context.Background(), entity.CRUDEvent{WorkspaceID: 10, ResourceType: entity.ResourceTask, ResourceID: 5, Action: entity.ActionTaskCreate, Actor: entity.ActorAgent})
 }

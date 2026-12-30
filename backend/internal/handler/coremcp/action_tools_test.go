@@ -24,10 +24,12 @@ import (
 // replaced no tool, and is recorded under the name newerActions gives it.
 func TestActionTools_EveryExampleRunsTheToolItReplaced(t *testing.T) {
 	newerActions := map[string]mcpevent.LegacyTool{
-		"getTaskMessages": {Tool: "task", Action: "messages"},
-		"taskChanges":     {Tool: "task", Action: "changes"},
-		"followUpTask":    {Tool: "task", Action: "followUp"},
-		"updateTaskBody":  {Tool: "task", Action: "updateBody"},
+		"getTaskMessages":      {Tool: "task", Action: "messages"},
+		"taskChanges":          {Tool: "task", Action: "changes"},
+		"followUpTask":         {Tool: "task", Action: "followUp"},
+		"updateTaskBody":       {Tool: "task", Action: "updateBody"},
+		"updateBlockerTaskIds": {Tool: "task", Action: "updateBlockerTaskIds"},
+		"restartAgent":         {Tool: "machines", Action: "restartAgent"},
 	}
 	var recorded string
 	fps := &fakePubSub{onPublish: func(req pubsub.PublishRequest) {

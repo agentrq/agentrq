@@ -104,15 +104,40 @@ func TestAgentStateOf(t *testing.T) {
 
 func TestAgentStateOf_Fields(t *testing.T) {
 	seen := time.Now()
-	a := entity.AgentActivity{WorkspaceName: "api", MachineID: 3, Model: "opus", TaskID: 70, LastOutputAt: &seen}
+	a := entity.AgentActivity{WorkspaceName: "api", MachineID: 3, Model: "opus", TaskID: 70, LastOutputAt: &seen, NoAnswerSince: &seen}
 	got := agentStateOf(7, a, true, "", seen)
-	want := entity.AgentState{WorkspaceID: b62(7), WorkspaceName: "api", State: agentRunning, MachineID: b62(3), Model: "opus", TaskID: b62(70), LastActivityAt: &seen}
+	want := entity.AgentState{WorkspaceID: b62(7), WorkspaceName: "api", State: agentRunning, MachineID: b62(3), Model: "opus", TaskID: b62(70), LastActivityAt: &seen, NoAnswerSince: &seen}
 	if got != want {
 		t.Errorf("state = %+v, want %+v", got, want)
 	}
 	// The model the agent says it runs now beats the one it was launched with.
 	if got := agentStateOf(7, a, true, "sonnet", seen); got.Model != "sonnet" {
 		t.Errorf("model = %q, want sonnet", got.Model)
+	}
+	// Nothing is said of an agent that is not there.
+	if got := agentStateOf(7, a, false, "", seen); got.NoAnswerSince != nil {
+		t.Errorf("a disconnected agent does not answer since %v", got.NoAnswerSince)
+	}
+}
+
+// The model the connection names may be another agent's than the quiet one.
+func TestAgentState_TellsAQuietAgentsOwnModel(t *testing.T) {
+	seen := time.Now()
+	s := &WorkspaceServer{agents: fakePresence{connected: map[int64]bool{7: true}, models: map[int64]string{7: "another"}}}
+	quiet := entity.AgentActivity{Model: "opus", LastOutputAt: &seen, NoAnswerSince: &seen}
+	if got, _ := s.agentState(7, quiet, seen); got.Model != "opus" {
+		t.Errorf("model = %q, want its own", got.Model)
+	}
+}
+
+// The workspace's own field says no more than its agent's: nothing of one that
+// is not there.
+func TestFillAgent_SaysNoAnswerOnlyOfAnAgentThatIsThere(t *testing.T) {
+	seen := time.Now()
+	w := entity.Workspace{ID: 7, NoAnswerSince: &seen, NoAnswerSessionID: 9, NoAnswerTaskIDs: []int64{1}}
+	(&WorkspaceServer{}).fillAgent(&w, map[int64]entity.AgentActivity{7: {NoAnswerSince: &seen}}, seen)
+	if w.NoAnswerSince != nil || w.NoAnswerSessionID != 0 || w.NoAnswerTaskIDs != nil || w.Agent.NoAnswerSince != nil {
+		t.Errorf("= %+v, %+v", w, w.Agent)
 	}
 }
 

@@ -25,10 +25,19 @@ var finishedStatuses = []string{"completed", "rejected"}
 // parents would otherwise keep itself for good.
 const under = "SELECT 1 FROM tasks c WHERE c.parent_id = tasks.id AND c.id > tasks.id"
 
+// waitedOn is a rejected task that an unfinished one waits on: deleted, it
+// would release that task without anyone deciding to. A completed one holds
+// nothing back.
+const waitedOn = "tasks.status = 'rejected' AND EXISTS (SELECT 1 FROM task_blockers b JOIN tasks w ON w.id = b.task_id " +
+	"WHERE b.blocker_id = tasks.id AND w.status NOT IN ('completed', 'rejected'))"
+
 // finishedTasks is the user's finished tasks untouched since before: neither
 // the row, nor a message, a tool call or the plan, which touch no row but
 // their own. One a doc is linked to stays as long as the doc, which ticks its
-// item by the task's status, and one with a task under it as long as that does.
+// item by the task's status, one with a task under it as long as that does, and
+// a rejected one as long as an unfinished task waits on it.
+// An account's import touches all it has: its tasks come in with their old
+// dates, and would be gone a day later.
 func finishedTasks(db *gorm.DB, userID int64, before time.Time) *gorm.DB {
 	// SQLite compares times as text, which holds only in the zone they were
 	// written in: the server's own.
@@ -39,8 +48,10 @@ func finishedTasks(db *gorm.DB, userID int64, before time.Time) *gorm.DB {
 		Where("NOT EXISTS (SELECT 1 FROM tool_calls c WHERE c.task_id = tasks.id AND c.created_at >= ?)", before).
 		// A plan's time is written in UTC, unlike the others.
 		Where("NOT EXISTS (SELECT 1 FROM task_plans p WHERE p.id = tasks.id AND p.updated_at >= ?)", before.UTC()).
+		Where("NOT EXISTS (SELECT 1 FROM account_imports i WHERE i.user_id = tasks.user_id AND i.imported_at >= ?)", before.UTC()).
 		Where("NOT EXISTS (SELECT 1 FROM pano_doc_tasks d WHERE d.task_id = tasks.id)").
-		Where("NOT EXISTS (" + under + ")")
+		Where("NOT EXISTS (" + under + ")").
+		Where("NOT (" + waitedOn + ")")
 }
 
 // editedAfter is how old a finished task's last change is when an edit in
@@ -170,15 +181,22 @@ func heldFinishedTask(tx *gorm.DB, workspaceID, taskID, userID int64, before tim
 	if err := tx.Select("id", "updated_at").Where("id = ?", taskID).Limit(1).Find(&plan).Error; err != nil {
 		return err
 	}
-	var docs, subs int64
+	var imported model.AccountImport
+	if err := tx.Select("user_id", "imported_at").Where("user_id = ?", userID).Limit(1).Find(&imported).Error; err != nil {
+		return err
+	}
+	var docs, subs, holds int64
 	if err := tx.Model(&model.PanoDocTask{}).Where("task_id = ?", taskID).Count(&docs).Error; err != nil {
 		return err
 	}
 	if err := tx.Model(&model.Task{}).Where("parent_id = ? AND id > ?", taskID, taskID).Count(&subs).Error; err != nil {
 		return err
 	}
-	touched = append(touched, last.CreatedAt, call.CreatedAt, plan.UpdatedAt)
-	if docs > 0 || subs > 0 || !slices.Contains(finishedStatuses, t.Status) || slices.ContainsFunc(touched, func(at time.Time) bool { return !at.Before(before) }) {
+	if err := tx.Model(&model.Task{}).Where("id = ?", taskID).Where(waitedOn).Count(&holds).Error; err != nil {
+		return err
+	}
+	touched = append(touched, last.CreatedAt, call.CreatedAt, plan.UpdatedAt, imported.ImportedAt)
+	if docs > 0 || subs > 0 || holds > 0 || !slices.Contains(finishedStatuses, t.Status) || slices.ContainsFunc(touched, func(at time.Time) bool { return !at.Before(before) }) {
 		return ErrNotFound
 	}
 	return nil

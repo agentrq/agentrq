@@ -19,6 +19,7 @@ import (
 	machinectrl "github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 	"github.com/agentrq/agentrq/daemon/wire"
 )
 
@@ -92,7 +93,7 @@ func machineApp(ctrl crud.Controller, reg *machinectrl.Registry) *fiber.App {
 	h := &handler{crud: ctrl, machineRegistry: reg, router: app.Group("")}
 	h.registerPublicMachineRoutes()
 	app.Use(func(c fiber.Ctx) error {
-		c.Locals("user_id", "user-1")
+		signedin.Set(c, "person", "user-1")
 		return c.Next()
 	})
 	h.registerMachineRoutes()

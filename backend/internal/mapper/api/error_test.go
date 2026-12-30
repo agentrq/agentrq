@@ -6,12 +6,15 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/service/schedule"
 )
 
 // A refused launch answers with its own sentence, at the status the web
@@ -41,13 +44,15 @@ func TestFromErrorToHTTPResponse_ARefusedLaunch(t *testing.T) {
 
 // An export past the daily cap is 429 with the cap in the sentence.
 func TestFromErrorToHTTPResponse_AnExportPastTheCap(t *testing.T) {
-	body, status := FromErrorToHTTPResponse(&entity.AccountExportThrottled{Limit: 2})
+	retry := time.Date(2026, 12, 30, 9, 30, 0, 0, time.UTC)
+	body, status := FromErrorToHTTPResponse(&entity.AccountExportThrottled{Limit: 2, RetryAt: retry})
 	var e httpError
 	if err := json.Unmarshal(body, &e); err != nil {
 		t.Fatal(err)
 	}
-	if status != http.StatusTooManyRequests || e.Error.Code != http.StatusTooManyRequests || e.Error.Message != "Your data can be exported 2 times a day" {
-		t.Errorf("status %d, body %s; want 429 with the cap", status, body)
+	if status != http.StatusTooManyRequests || e.Error.Code != http.StatusTooManyRequests || e.Error.Message != "Your data can be exported 2 times a day" ||
+		e.Error.RetryAt == nil || !e.Error.RetryAt.Equal(retry) {
+		t.Errorf("status %d, body %s; want 429 with the cap and when", status, body)
 	}
 }
 
@@ -70,6 +75,12 @@ func TestFromErrorToHTTPResponse_AFullLicense(t *testing.T) {
 	}
 }
 
+func TestFromErrorToHTTPResponse_SignUpsOff(t *testing.T) {
+	if code, msg := FromErrorToStatus(entity.ErrSignUpsOff); code != http.StatusForbidden || msg != "this server takes no new accounts" {
+		t.Fatalf("= %d %s", code, msg)
+	}
+}
+
 func TestFromErrorToHTTPResponse_ARefusedAccountDeletion(t *testing.T) {
 	body, status := FromErrorToHTTPResponse(fmt.Errorf("delete: %w", &entity.AccountDeletionError{Message: "type the sentence"}))
 	if status != http.StatusUnprocessableEntity || !strings.Contains(string(body), "type the sentence") {
@@ -86,8 +97,30 @@ func TestFromErrorToHTTPResponse_RootAccountEmail(t *testing.T) {
 }
 
 func TestFromWaitingMessageToHTTPResponse(t *testing.T) {
-	want := `{"error":{"message":"wait","code":503}}`
+	want := `{"error":{"message":"wait","code":503,"reason":"databaseAway"}}`
 	if got := string(FromWaitingMessageToHTTPResponse("wait")); got != want {
 		t.Errorf("got %s", got)
+	}
+}
+
+// A refused schedule is 400, with why it was refused.
+func TestFromErrorToStatus_ARefusedSchedule(t *testing.T) {
+	for _, err := range []error{schedule.ValidateCronSyntax("TZ="), schedule.ValidateCronGranularity("* * * * *"), schedule.ErrMissing} {
+		if code, msg := FromErrorToStatus(fmt.Errorf("create: %w", err)); code != http.StatusBadRequest || msg != "create: "+err.Error() {
+			t.Errorf("%v: %d %q, want 400 with its text", err, code, msg)
+		}
+	}
+}
+
+// One that found no turn, or another of the account's under way, says so. Never
+// as a 503, which would have the web app stop all its calls.
+func TestFromErrorToHTTPResponse_AnExportThatFoundNoTurn(t *testing.T) {
+	for err, says := range map[error]string{
+		errors.Join(entity.ErrAccountExportBusy, errors.New("secret")): "try again in a minute", entity.ErrAccountExportRunning: "being exported already",
+	} {
+		body, status := FromErrorToHTTPResponse(err)
+		if status != http.StatusConflict || !strings.Contains(string(body), says) || strings.Contains(string(body), "secret") {
+			t.Errorf("answered %d %s", status, body)
+		}
 	}
 }

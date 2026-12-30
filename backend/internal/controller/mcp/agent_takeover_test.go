@@ -66,6 +66,9 @@ func newMoving(t *testing.T) *moving {
 			if m.msgs[i].ID == id {
 				md := map[string]any{}
 				_ = json.Unmarshal(m.msgs[i].MetadataJSON, &md)
+				if err := entity.CheckClosedCard(md, asMap(t, metadata)); err != nil {
+					return err
+				}
 				maps.Copy(md, asMap(t, metadata))
 				m.msgs[i].MetadataJSON, _ = json.Marshal(md)
 			}
@@ -120,7 +123,7 @@ func TestTakeOverTurn(t *testing.T) {
 		m.says(2, -4, "agent", `{"type":"agent_usage","text":"","turnStartedAt":null,"sessionEnded":true}`)
 		m.says(3, 1, "agent", `{"type":"agent_thought","text":"Hm."}`)
 		m.says(4, 2, "agent", `{"type":"agent_notice","text":"Slow"}`)
-		taken, ok := m.ps.TakeOverTurn(ctx, "acp1:new", m.turn)
+		taken, ok, _ := m.ps.TakeOverTurn(ctx, "acp1:new", m.turn)
 		if !ok || taken.Turn.CarryOns != 1 || len(taken.Calls["c1"]) != 1 {
 			t.Fatalf("TakeOverTurn = %+v, %v", taken, ok)
 		}
@@ -139,13 +142,13 @@ func TestTakeOverTurn(t *testing.T) {
 	t.Run("a footer already running is left as it is, one that cannot be written stops nothing", func(t *testing.T) {
 		m := newMoving(t)
 		m.says(2, -4, "agent", footer)
-		if _, ok := m.ps.TakeOverTurn(ctx, "acp1:new", m.turn); !ok || m.card(t, 2)["turnStartedAt"] != "2026-12-25T06:00:00Z" {
+		if _, ok, _ := m.ps.TakeOverTurn(ctx, "acp1:new", m.turn); !ok || m.card(t, 2)["turnStartedAt"] != "2026-12-25T06:00:00Z" {
 			t.Fatalf("taken: %v, footer %v", ok, m.card(t, 2))
 		}
 		m = newMoving(t)
 		m.says(2, -4, "agent", `{"type":"agent_usage"}`)
 		m.writeErr = errNoDatabase
-		if _, ok := m.ps.TakeOverTurn(ctx, "acp1:new", m.turn); !ok {
+		if _, ok, _ := m.ps.TakeOverTurn(ctx, "acp1:new", m.turn); !ok {
 			t.Fatal("the turn was not taken")
 		}
 	})
@@ -160,7 +163,7 @@ func TestTakeOverTurn(t *testing.T) {
 		t.Run("not a turn "+name, func(t *testing.T) {
 			m := newMoving(t)
 			spoil(m)
-			if _, ok := m.ps.TakeOverTurn(ctx, "acp1:new", m.turn); ok {
+			if _, ok, _ := m.ps.TakeOverTurn(ctx, "acp1:new", m.turn); ok {
 				t.Fatal("the turn was taken over")
 			}
 		})
@@ -175,21 +178,30 @@ func TestTurnEndAndHolder(t *testing.T) {
 	}
 	other := m.turn
 	other.CarryOns = 3
-	if h := m.ps.HolderOfTurn(ctx, other); h != agentlink.TurnOthers || m.ps.EndAgentTurn(ctx, other) {
+	// end is EndAgentTurn, checked to say whether it took the mark.
+	end := func(turn agentlink.CutTurn, wantMarked bool) bool {
+		t.Helper()
+		ours, marked := m.ps.EndAgentTurn(ctx, turn)
+		if marked != wantMarked {
+			t.Fatalf("ended the marked turn: %v, want %v", marked, wantMarked)
+		}
+		return ours
+	}
+	if h := m.ps.HolderOfTurn(ctx, other); h != agentlink.TurnOthers || end(other, false) {
 		t.Fatalf("holder = %v, or another's turn was ended", h)
 	}
-	if !m.ps.EndAgentTurn(ctx, m.turn) || m.ps.HolderOfTurn(ctx, m.turn) != agentlink.TurnOver {
+	if !end(m.turn, true) || m.ps.HolderOfTurn(ctx, m.turn) != agentlink.TurnOver {
 		t.Fatal("the caller's turn did not end")
 	}
-	if !m.ps.EndAgentTurn(ctx, m.turn) {
+	if !end(m.turn, false) {
 		t.Fatal("a turn whose mark a Stop cleared is not the caller's to post")
 	}
 	m.store.claimErr, m.store.fail = errNoDatabase, errNoDatabase
-	if !m.ps.EndAgentTurn(ctx, m.turn) || m.ps.HolderOfTurn(ctx, m.turn) != agentlink.TurnMine {
+	if !end(m.turn, false) || m.ps.HolderOfTurn(ctx, m.turn) != agentlink.TurnUnread {
 		t.Fatal("a database that is away cost the answer")
 	}
 	m.ps.SetAgentSessions(nil)
-	if !m.ps.EndAgentTurn(ctx, m.turn) || m.ps.HolderOfTurn(ctx, m.turn) != agentlink.TurnMine {
+	if !end(m.turn, false) || m.ps.HolderOfTurn(ctx, m.turn) != agentlink.TurnMine {
 		t.Fatal("with no store, the turn is not the caller's")
 	}
 }
@@ -199,7 +211,7 @@ func TestLeaveTurn(t *testing.T) {
 	m := newMoving(t)
 	m.says(2, -4, "agent", footer)
 	attachLink(m.ps, "acp1:old")
-	if _, ok := m.ps.TakeOverTurn(ctx, "acp1:old", m.turn); !ok {
+	if _, ok, _ := m.ps.TakeOverTurn(ctx, "acp1:old", m.turn); !ok {
 		t.Fatal("not taken")
 	}
 	m.ps.LeaveTurn("acp1:old", 42)
@@ -265,8 +277,10 @@ func TestTakenRequest(t *testing.T) {
 		if id, _ := m.ps.TakenRequest(ctx, "acp1:new", m.turn, "s1:c1", lsCall, func(string) {}); id != "" {
 			t.Error("an older turn's card was reused")
 		}
+		over, end := context.WithCancel(ctx)
+		end()
 		m.readErr = errNoDatabase
-		if id, _ := m.ps.TakenRequest(ctx, "acp1:new", m.turn, "s1:c1", lsCall, func(string) {}); id != "" {
+		if id, _ := m.ps.TakenRequest(over, "acp1:new", m.turn, "s1:c1", lsCall, func(string) {}); id != "" {
 			t.Error("a card was found in an unreadable task")
 		}
 	})
@@ -312,8 +326,33 @@ func TestTakenRequest(t *testing.T) {
 		}
 	})
 
+	t.Run("a card that says what it asks is only for that request", func(t *testing.T) {
+		for asked, asks := range map[string]string{"acp1:old.aa:s1:c1": "aa", "acp1:old:s1:c1": "aa", "acp1:old.bb:s1:c1": ""} {
+			m := newMoving(t)
+			attachLink(m.ps, "acp1:new")
+			m.says(5, 1, "agent", strings.Replace(lsCard, "acp1:old:s1:c1", asked, 1))
+			if asks != "" {
+				p := lsCall
+				p.RequestID = "acp1:new.other:s1:c1"
+				if id, _ := m.ps.TakenRequest(ctx, "acp1:new", m.turn, "s1:c1", p, noWait); (id == "") != (requestMark(asked) != "") {
+					t.Errorf("%s: another request took %q", asked, id)
+				}
+			}
+			p := lsCall
+			if asks != "" {
+				p.RequestID = "acp1:new." + asks + ":s1:c1"
+			}
+			if id, _ := m.ps.TakenRequest(ctx, "acp1:new", m.turn, "s1:c1", p, noWait); id != asked {
+				t.Errorf("%s: its request took %q", asked, id)
+			}
+		}
+	})
+
 	if got := requestKey("r1"); got != "r1" {
 		t.Errorf("requestKey(r1) = %q", got)
+	}
+	if got := requestMark("r1"); got != "" {
+		t.Errorf("requestMark(r1) = %q", got)
 	}
 }
 
@@ -330,7 +369,7 @@ func TestTakenQuestion(t *testing.T) {
 		}
 		answered := make(chan agentlink.Answer, 1)
 		go func() { a, _ := m.ps.AskHuman(ctx, 42, q); answered <- a }()
-		for m.ps.RespondToElicitation("q1", "accept", map[string]any{"a": "b"}) != nil {
+		for m.ps.RespondToElicitation(context.Background(), "q1", "accept", map[string]any{"a": "b"}) != nil {
 			time.Sleep(time.Millisecond)
 		}
 		if a := <-answered; a.Action != "accept" || a.Content["a"] != "b" || len(m.postedMessages()) != 0 || m.card(t, 6)["status"] != "accept" {
@@ -437,6 +476,8 @@ func TestWrittenSince(t *testing.T) {
 	m.says(4, 3, "human", "")
 	m.msgs[3].Attachments = []entity.Attachment{{ID: "a1", Filename: "x.png", MimeType: "image/png"}}
 	m.says(5, 50, "human", "")
+	m.says(6, 4, "human", "") // a Stop held it as the turn was taken over
+	m.msgs[len(m.msgs)-1].NotDelivered = true
 	got, err := m.ps.WrittenSince(context.Background(), 42, at, at.Add(10*time.Second))
 	if err != nil || len(got) != 2 || got[0].Text != "message 3\n[A2UI action] {\"name\":\"go\"}" || !got[0].At.Equal(at.Add(2*time.Second)) || !strings.Contains(got[1].Text, "name=x.png") {
 		t.Fatalf("WrittenSince = %+v, %v; want messages 3 and 4, oldest first", got, err)
@@ -471,6 +512,21 @@ func TestCloseCutTurn(t *testing.T) {
 		}
 		if !slices.Equal(m.statuses, []string{"7|cancelled", "8|cancelled"}) {
 			t.Fatalf("rows moved %q, want the one waiting and the one running", m.statuses)
+		}
+	})
+
+	// The mark is what stops the turn as it arrives.
+	t.Run("Send now as the turn moves does the same, and takes the mark", func(t *testing.T) {
+		m := newMoving(t)
+		fill(m)
+		if o := m.ps.EndTurn(ctx, 42); !o.Stopped || m.store.running != nil {
+			t.Fatalf("outcome %+v, still marked %v", o, m.store.running)
+		}
+		if got := m.ps.HolderOfTurn(ctx, m.turn); got != agentlink.TurnOver {
+			t.Fatalf("the turn is held by %v, want over", got)
+		}
+		if m.card(t, 5)["status"] != "cancelled" || m.card(t, 2)["turnStartedAt"] != nil {
+			t.Fatalf("card %v, footer %v", m.card(t, 5), m.card(t, 2))
 		}
 	})
 

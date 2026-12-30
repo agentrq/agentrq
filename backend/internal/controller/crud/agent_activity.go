@@ -7,6 +7,7 @@ package crud
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
@@ -15,12 +16,6 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	modelMapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 )
-
-// RecordSessionActivity stores what a heartbeat said of each session's
-// terminal.
-func (c *controller) RecordSessionActivity(ctx context.Context, req entity.RecordSessionActivityRequest) error {
-	return c.repository.RecordSessionActivity(ctx, req.MachineID, modelMapper.FromSessionActivityEntitiesToSessionActivityModels(req.Sessions))
-}
 
 // RecordSessionOptions keeps the model or effort last asked of a session's
 // agent, which Claude Code in a terminal never reports itself.
@@ -48,6 +43,9 @@ func (c *controller) RecordSessionAsking(ctx context.Context, req entity.RecordS
 		return rs, nil
 	}
 	rs.WorkspaceID = monoflake.ID(s.WorkspaceID).String()
+	if !req.Asking {
+		rs.StillAsking = c.otherAsking(ctx, s.UserID, s.WorkspaceID, s.ID)
+	}
 	if changed && req.Asking {
 		c.emitEvent(ctx, entity.CRUDEvent{
 			Action:       entity.ActionSessionAsking,
@@ -61,24 +59,38 @@ func (c *controller) RecordSessionAsking(ctx context.Context, req entity.RecordS
 	return rs, nil
 }
 
-// agentsAsking is the workspaces whose agent has a question waiting in its
-// terminal, as each live session's agentrqd last said. Reads carry it because
-// the live event that said so is never sent again: a page loaded, or a stream
-// reconnected, after the question came up learns it only from a read. Best
-// effort, as the team texts are: a failed lookup answers none asking.
-func (c *controller) agentsAsking(ctx context.Context, uid int64) map[int64]bool {
+// otherAsking reports whether an agent of the workspace other than sessionID's
+// has a question waiting: pages hold one flag for the workspace. A failed
+// lookup answers no, as [controller.liveAgents] does.
+func (c *controller) otherAsking(ctx context.Context, uid, workspaceID, sessionID int64) bool {
+	sessions, err := c.repository.ListLiveSessionsByUser(ctx, uid)
+	if err != nil {
+		zlog.Warn().Err(err).Msg("could not read which agents are asking; the workspace is said to have none")
+		return false
+	}
+	return slices.ContainsFunc(sessions, func(s model.Session) bool {
+		return s.WorkspaceID == workspaceID && s.ID != sessionID && s.Asking
+	})
+}
+
+// liveAgents is what the reads of workspaces carry of their agents: those with
+// a question waiting in their terminal, as each live session's agentrqd last
+// said, and those that do not answer. The live events that say so are never
+// sent again, so a page loaded or reconnected later learns it only from a read.
+// Best effort, as the team texts are: a failed lookup says neither.
+func (c *controller) liveAgents(ctx context.Context, uid int64) (asking map[int64]bool, noAnswer map[int64]quietAgent) {
 	sessions, err := c.repository.ListLiveSessionsByUser(ctx, uid)
 	if err != nil {
 		zlog.Warn().Err(err).Msg("could not read which agents are asking; the workspaces are read with none asking")
-		return nil
+		return nil, nil
 	}
-	asking := make(map[int64]bool, len(sessions))
+	asking = make(map[int64]bool, len(sessions))
 	for _, s := range sessions {
 		if s.Asking {
 			asking[s.WorkspaceID] = true
 		}
 	}
-	return asking
+	return asking, c.noAnswer(ctx, uid, modelMapper.FromSessionModelsToAgentTurnEntities(sessions))
 }
 
 // ListAgentActivity is what the database knows of each workspace's agent: its
@@ -100,8 +112,14 @@ func (c *controller) ListAgentActivity(ctx context.Context, req entity.ListAgent
 
 	out := make(map[int64]entity.AgentActivity, len(sessions)+len(tasks))
 	ids := make([]int64, 0, len(sessions))
+	noAnswer := c.noAnswer(ctx, uid, modelMapper.FromSessionModelsToAgentTurnEntities(sessions))
 	for _, s := range sessions {
 		if _, seen := out[s.WorkspaceID]; seen {
+			continue
+		}
+		// A workspace with a quiet agent is told by that agent's session.
+		q, quiet := noAnswer[s.WorkspaceID]
+		if quiet && s.ID != q.session {
 			continue
 		}
 		out[s.WorkspaceID] = entity.AgentActivity{
@@ -112,10 +130,18 @@ func (c *controller) ListAgentActivity(ctx context.Context, req entity.ListAgent
 			UsageLimited:  s.UsageLimited,
 			UsageResetsAt: s.UsageResetsAt,
 		}
+		if quiet {
+			a := out[s.WorkspaceID]
+			a.NoAnswerSince = &q.since
+			out[s.WorkspaceID] = a
+		}
 		ids = append(ids, s.WorkspaceID)
 	}
 	for wid, tid := range tasks {
 		a := out[wid]
+		if q, ok := noAnswer[wid]; ok {
+			tid = q.tasks[0]
+		}
 		a.WorkspaceID, a.TaskID = wid, tid
 		out[wid] = a
 	}

@@ -21,7 +21,7 @@ const errColumn err = "update: not a column it may write"
 var (
 	machineColumns   = map[string]bool{"Name": true, "Enabled": true, "MaxSessions": true}
 	workspaceColumns = map[string]bool{
-		"Name": true, "Description": true, "ArchivedAt": true, "Icon": true, "NotificationSettings": true,
+		"Name": true, "Description": true, "ArchivedAt": true, "UnarchivedAt": true, "Icon": true, "NotificationSettings": true,
 		"AutoAllowedTools": true, "AllowAllCommands": true, "ClearContextDefault": true,
 		"SelfLearningLoopNote": true, "InputSendDelaySeconds": true, "WorkingDirectory": true,
 	}
@@ -29,10 +29,12 @@ var (
 	eventTriggerColumns = map[string]bool{
 		"WorkspaceID": true, "Title": true, "Body": true, "Assignee": true, "CronSchedule": true,
 		"AllowAllCommands": true, "EmitEventID": true, "TargetKind": true, "TargetID": true,
+		"MadeForUserID": true, "ChangedForUserID": true, "Status": true,
 	}
 	workflowColumns     = map[string]bool{"Name": true, "Description": true, "StartEventID": true, "Layout": true}
 	workflowStepColumns = map[string]bool{
 		"WorkspaceID": true, "EmitEventID": true, "Title": true, "Body": true, "Assignee": true, "AllowAllCommands": true,
+		"MadeForUserID": true, "ChangedForUserID": true, "Status": true,
 	}
 	hookRegistrationColumns = map[string]bool{"Name": true, "Enabled": true, "Inputs": true, "Routes": true}
 	skillColumns            = map[string]bool{

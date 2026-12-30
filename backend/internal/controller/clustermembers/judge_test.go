@@ -401,16 +401,23 @@ func TestAReplacedWaitingListIsArmedAnew(t *testing.T) {
 func TestFencedIsSetLast(t *testing.T) {
 	metrics := newFakeMetrics()
 	var ms *membership
-	var atFence, atUnfence bool
+	var atFence, atUnfence, awayAtFence bool
 	ms = &membership{metrics: metrics, fencer: funcFencer{
-		fence:   func() { atFence = ms.fenced.Load() },
+		fence:   func() { atFence, awayAtFence = ms.fenced.Load(), ms.Away() },
 		unfence: func() { atUnfence = ms.fenced.Load() }}}
 	ms.lapse()
 	if atFence || !ms.fenced.Load() || metrics.fenceCount(FenceHeartbeat) != 1 {
 		t.Errorf("fenced before its fencer was: %v, now %v", atFence, ms.fenced.Load())
 	}
+	// What is let go by the fence asks whether the database is away.
+	if !awayAtFence || !ms.Away() {
+		t.Errorf("away at the fence %v, after it %v", awayAtFence, ms.Away())
+	}
 	ms.lapsed = false
 	ms.unfenceLocked()
+	if ms.Away() {
+		t.Error("serving, and still away")
+	}
 	if !atUnfence || ms.fenced.Load() {
 		t.Errorf("serving before its fencer let it: %v, now fenced %v", !atUnfence, ms.fenced.Load())
 	}

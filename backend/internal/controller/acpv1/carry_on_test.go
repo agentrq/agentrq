@@ -232,7 +232,11 @@ func TestCarryOnAfterEveryCut(t *testing.T) {
 			"not counted": {func(r *recorder) { r.taken = true }, func(r *recorder) { r.taken = false }},
 		} {
 			t.Run(name, func(t *testing.T) {
-				shrink(t, &carryOnLook, 50*time.Millisecond)
+				if name == "not read" {
+					shrink(t, &carryOnUnread, 50*time.Millisecond) // sooner than the next look
+				} else {
+					shrink(t, &carryOnLook, 50*time.Millisecond)
+				}
 				rec := &recorder{cut: cutOff(42), kept: keptOld()}
 				c.fail(rec)
 				a := back(t, rec)
@@ -355,4 +359,160 @@ func TestNotesStartTheSame(t *testing.T) {
 			t.Errorf("%q does not start with %q", n, agentlink.NotePrefix)
 		}
 	}
+}
+
+// A killed gateway started again finds its dead connection still holding the
+// cut turn. The turn is carried on once that connection's grace window is over,
+// and only it, as that connection had it: one that ended any other way leaves
+// the turn to its own gateway, and other marked turns may run on another server.
+func TestCarryOnAfterAnotherLinkIsLost(t *testing.T) {
+	// lost is a gateway carrying task 42 on, and a second one that found it so.
+	lost := func(t *testing.T, before ...int) (rec *recorder, old, a *agent, gone func()) {
+		shrink(t, &carryOnLook, 50*time.Millisecond)
+		shrink(t, &graceWindow, 100*time.Millisecond)
+		rec = &recorder{cut: cutOff(42), kept: keptOld()}
+		for _, n := range before {
+			rec.cut[0].CarryOns = n
+		}
+		old, _ = carriedOn(t, rec)
+		held := rec.link(t).ID()
+		shrink(t, &graceWindow, time.Minute)
+		rec.read(func() { rec.cutHeldBy = held })
+		return rec, old, old.again(), func() {
+			t.Helper()
+			rec.wait(t, func() bool { return slices.Contains(rec.detached, held) })
+		}
+	}
+	ready := func(t *testing.T, a *agent) {
+		t.Helper()
+		a.answer(a.expect("initialize"), string(fixture(t, "initialize.response.json")))
+		a.answer(a.expect("session/new"), `{"sessionId":"idle-2"}`)
+	}
+	carried := func(t *testing.T, a *agent) {
+		t.Helper()
+		a.answer(a.expect("session/resume"), `{}`)
+		a.expectPrompt("old-1", carriesOn)
+		a.quiet()
+	}
+
+	t.Run("killed", func(t *testing.T) {
+		_, old, a, _ := lost(t)
+		ready(t, a)
+		a.quiet()
+		old.drop()
+		carried(t, a)
+	})
+
+	for name, end := range map[string]func(rec *recorder, old *agent){
+		"started over": func(_ *recorder, old *agent) { old.conn().End(errReplaced) },
+		"said goodbye": func(_ *recorder, old *agent) { old.conn().End(errBridgeBye) },
+		"killed, its turn taken over on another server": func(rec *recorder, old *agent) {
+			rec.read(func() { rec.cut[0].CarryOns++ })
+			old.drop()
+		},
+		"killed, with only another server's turn marked": func(rec *recorder, old *agent) {
+			rec.read(func() { rec.cut[0].TaskID = 43 }) // marked at the same moment, as often carried on
+			old.drop()
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec, old, a, gone := lost(t)
+			ready(t, a)
+			a.quiet()
+			end(rec, old)
+			gone()
+			a.quiet()
+		})
+	}
+
+	// Killed, it said no goodbye: its machine does, before or after the socket
+	// is lost, and the grace window (a minute here) is not waited for.
+	for name, says := range map[string]func(old *agent, ended func()){
+		"killed, as its machine says":            func(old *agent, ended func()) { old.drop(); old.awaitLoss(); ended() },
+		"killed, as its machine says beforehand": func(old *agent, ended func()) { ended(); old.drop() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec, old, a, gone := lost(t)
+			ready(t, a)
+			a.quiet()
+			c := old.conn()
+			old.hub.read(func() { c.meta.session = 1 })
+			// Another agent's end, or another account's, is not its own.
+			old.hub.SessionEnded(c.userID, 2)
+			old.hub.SessionEnded("user-9", 1)
+			says(old, func() { old.hub.SessionEnded(c.userID, 1) })
+			gone()
+			carried(t, a)
+			rec.read(func() {
+				if !slices.ContainsFunc(rec.replies, func(r string) bool { return r == "42|"+noteGatewayShutDown }) {
+					t.Errorf("replies %q do not say the gateway is gone", rec.replies)
+				}
+			})
+		})
+	}
+
+	t.Run("while the other is starting, its own first look finds the turn", func(t *testing.T) {
+		_, old, a, gone := lost(t)
+		init := a.expect("initialize")
+		old.drop()
+		gone()
+		a.answer(init, string(fixture(t, "initialize.response.json")))
+		a.answer(a.expect("session/new"), `{"sessionId":"idle-2"}`)
+		carried(t, a)
+	})
+
+	t.Run("its socket gone while the turn waits, it is carried on once it has one", func(t *testing.T) {
+		shrink(t, &carryOnWaits, []time.Duration{time.Second})
+		rec, old, a, gone := lost(t, quickCarryOns-1)
+		ready(t, a)
+		a.quiet()
+		old.drop()
+		gone()
+		a.quiet()
+		a.drop()
+		time.Sleep(1200 * time.Millisecond) // the wait is over
+		rec.read(func() {
+			if rec.cut[0].CarryOns != quickCarryOns {
+				t.Fatalf("carried on %d times with nobody to hear it, want %d", rec.cut[0].CarryOns, quickCarryOns)
+			}
+		})
+		a.resume()
+		carried(t, a)
+	})
+
+	t.Run("while the other has no socket, it is carried on once it has one", func(t *testing.T) {
+		rec, old, a, gone := lost(t)
+		ready(t, a)
+		a.quiet()
+		a.drop()
+		rec.wait(t, func() bool { c := a.conn(); return c != nil && !c.reaches() })
+		old.drop()
+		gone()
+		time.Sleep(150 * time.Millisecond) // three looks
+		rec.read(func() {
+			if rec.cut[0].CarryOns != 1 {
+				t.Fatalf("carried on %d times with nobody to hear it, want only the lost one", rec.cut[0].CarryOns)
+			}
+		})
+		a.resume()
+		carried(t, a)
+	})
+}
+
+// awaitLoss waits until the server has seen the agent's socket go.
+func (a *agent) awaitLoss() {
+	a.t.Helper()
+	c := a.conn()
+	waitFor(a.t, func() bool {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return c.grace != nil
+	})
+}
+
+// conn is the server's side of the agent's connection.
+func (a *agent) conn() *connection {
+	a.hub.mu.Lock()
+	defer a.hub.mu.Unlock()
+	return a.hub.byID[a.connID]
 }

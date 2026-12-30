@@ -21,6 +21,7 @@ type (
 		Name                 string `gorm:"type:varchar(128)"`
 		Description          string `gorm:"type:text"`
 		ArchivedAt           *time.Time
+		UnarchivedAt         *time.Time     // last taken out of the archive: an approval from before that its agent has not got is a no
 		Icon                 string         `gorm:"type:text"`
 		NotificationSettings datatypes.JSON `gorm:"type:text"`
 		AutoAllowedTools     datatypes.JSON `gorm:"type:text"`
@@ -55,7 +56,7 @@ type (
 		WorkspaceID int64  `gorm:"index:idx_tasks_workspace_id;index:idx_tasks_dequeue,priority:1"`
 		CreatedBy   string `gorm:"type:varchar(16)"`                                       // "human" | "agent"
 		Assignee    string `gorm:"type:varchar(16)"`                                       // "human" | "agent"
-		Status      string `json:"status" gorm:"index;index:idx_tasks_dequeue,priority:3"` // notstarted, ongoing, completed, rejected, cron, blocked
+		Status      string `json:"status" gorm:"index;index:idx_tasks_dequeue,priority:3"` // notstarted, ongoing, completed, rejected, cron, blocked, paused
 		Title       string `gorm:"type:varchar(255)"`
 		Body        string `gorm:"type:text"`
 		Response    string `gorm:"type:text"`
@@ -68,6 +69,17 @@ type (
 		// ClosedCards are the waiting cards that the write returning this
 		// task closed, as it completed or rejected the task. Not stored.
 		ClosedCards []int64 `gorm:"-"`
+		// IfStatus and IfNoneOngoing are what a write of this row asks of the
+		// database as it is made, never stored: the status the task must still
+		// have, and that no other task of its workspace is ongoing.
+		IfStatus      string `gorm:"-"`
+		IfNoneOngoing bool   `gorm:"-"`
+		// BlockerTaskIDs are the tasks a new task waits on, written with its
+		// row as TaskBlockers.
+		BlockerTaskIDs []int64 `gorm:"-"`
+		// StatusChanged says the write returning this task changed its
+		// status, compared under the row's lock. Not stored.
+		StatusChanged bool `gorm:"-"`
 
 		CronSchedule string `gorm:"type:varchar(64)"`
 		// CronDueAt is, for a schedule, the minute it is next due, in Unix
@@ -95,6 +107,9 @@ type (
 		// CreatedByWorkspaceID is the workspace that delegated this task through
 		// the supervisor's task tool; zero (NULL on older rows) for any other.
 		CreatedByWorkspaceID int64 `gorm:"index:idx_tasks_created_by_workspace_id"`
+		// CreatedByUserID is the signed-in person who created it; 0 for an
+		// agent, the server, and a task older than the column.
+		CreatedByUserID int64 `gorm:"not null;default:0"`
 		// WorkflowID carries workflow context through a run: when this task
 		// publishes its event, the consumer routes the fan-out through this
 		// workflow's steps instead of the global triggers, and stamps the same
@@ -124,6 +139,12 @@ type (
 		AgentModelID  int64
 		AgentEffortID int64
 		AgentModeID   int64 `gorm:"not null;default:0"`
+		// MadeForUserID and ChangedForUserID are whose work the task is: who
+		// made it and who changed it last, themselves or by an agent working
+		// for them; a run has its schedule's. 0 when nobody is known, as on
+		// older rows: it counts as the account's own person's.
+		MadeForUserID    int64 `gorm:"not null;default:0"`
+		ChangedForUserID int64 `gorm:"not null;default:0"`
 	}
 
 	// TaskAttachment names an attachment of a task or of one of its
@@ -179,7 +200,8 @@ type (
 	// CarryOns counts the times that turn was handed back to the agent, and
 	// CarriedOnAt is the last of them; both are cleared with the mark.
 	// PromptedAt is when the turn's prompt was sent, which its message may
-	// have waited for: what the turn did came after it.
+	// have waited for: what the turn did came after it. Asked says that the
+	// turn is the server's own question after an outage, which is asked once.
 	TaskAgentSession struct {
 		ID            int64 `gorm:"primaryKey;autoIncrement:false"`
 		UpdatedAt     time.Time
@@ -191,6 +213,7 @@ type (
 		CarryOns      int `gorm:"not null;default:0"`
 		CarriedOnAt   *time.Time
 		PromptedAt    *time.Time
+		Asked         bool `gorm:"not null;default:false"`
 	}
 
 	// Event defines a named event that agents can publish after completing a task.
@@ -229,6 +252,15 @@ type (
 		// for a workspace's trigger.
 		TargetKind string `gorm:"type:varchar(32);not null;default:'';index:idx_event_triggers_target,priority:1"`
 		TargetID   int64  `gorm:"not null;default:0;index:idx_event_triggers_target,priority:2"`
+		// MadeForUserID and ChangedForUserID are Task's: whose work the tasks
+		// it makes are.
+		MadeForUserID    int64 `gorm:"not null;default:0"`
+		ChangedForUserID int64 `gorm:"not null;default:0"`
+		// CreatedBy is "human" or "agent", '' on older rows.
+		CreatedBy string `gorm:"type:varchar(16);not null;default:''"`
+		// Status is "paused" while it waits for an admin since somebody left,
+		// and '' while it runs.
+		Status string `gorm:"type:varchar(16);not null;default:''"`
 	}
 
 	// Workflow is a named, self-contained graph of events and workspaces
@@ -274,6 +306,15 @@ type (
 		Body             string `gorm:"type:text"`
 		Assignee         string `gorm:"type:varchar(16)"`
 		AllowAllCommands bool   `gorm:"default:false"`
+		// MadeForUserID and ChangedForUserID are Task's: whose work the tasks
+		// it makes are.
+		MadeForUserID    int64 `gorm:"not null;default:0"`
+		ChangedForUserID int64 `gorm:"not null;default:0"`
+		// CreatedBy is "human" or "agent", '' on older rows.
+		CreatedBy string `gorm:"type:varchar(16);not null;default:''"`
+		// Status is "paused" while it waits for an admin since somebody left,
+		// and '' while it runs.
+		Status string `gorm:"type:varchar(16);not null;default:''"`
 	}
 
 	// AccountSetting is one group of an account's settings, by name, such as
@@ -287,12 +328,133 @@ type (
 		UpdatedAt time.Time
 	}
 
+	// AgentTokenNumber is an account's number, which goes up when somebody
+	// leaves it: an agent's token from before is refused. No row is 0.
+	AgentTokenNumber struct {
+		UserID    int64 `gorm:"primaryKey;autoIncrement:false"`
+		Number    int64 `gorm:"not null;default:0"`
+		UpdatedAt time.Time
+	}
+
 	// AccountExport is one download of an account's data, kept to count them
 	// against account.maxExportsPerDay.
 	AccountExport struct {
 		ID        int64     `gorm:"primaryKey;autoIncrement:false"`
 		UserID    int64     `gorm:"index:idx_account_exports_user_id_created_at,priority:1"`
 		CreatedAt time.Time `gorm:"index:idx_account_exports_user_id_created_at,priority:2"`
+		// Kind is the file's, "account" for the account's own, and ThingID what
+		// an add-on's kind is of, 0 for none.
+		Kind    string `gorm:"size:32;not null;default:account"`
+		ThingID int64  `gorm:"not null;default:0;index:idx_account_exports_thing_id,where:thing_id <> 0"`
+	}
+
+	// AccountImport is the last import into an account: the export time of
+	// its file, which a later file must be past, and of which records are
+	// imported only those past it; and the run that wrote it, by its job's
+	// id, with what it brought in, so a retry of that run finds it done. One
+	// row an account, replaced by each import in the import's own
+	// transaction: no history of imports, nor of the ids they brought, is
+	// kept.
+	AccountImport struct {
+		UserID     int64 `gorm:"primaryKey;autoIncrement:false"`
+		ExportedAt time.Time
+		// Sections are the export times of the last files whose add-on
+		// sections came in, a JSON object by the section's name.
+		Sections string `gorm:"type:text"`
+		JobID    int64  `gorm:"not null;default:0"`
+		Result   string `gorm:"type:text"`
+		// Held is what another account had of its file, JSON of an
+		// entity.AccountImportHeldBack: a later import may still bring it in.
+		Held string `gorm:"type:text"`
+		// ImportedAt is when, in UTC: the cleanup of finished tasks takes the
+		// account's as touched then, so what came in with old dates stays.
+		ImportedAt time.Time
+	}
+
+	// AccountImportJob is one import a person approved: the file they
+	// uploaded, until a worker of any instance brings it in.
+	AccountImportJob struct {
+		ID int64 `gorm:"primaryKey;autoIncrement:false"`
+		// idx_account_import_jobs_user_id_created_at serves the count against
+		// account.maxImportsPerDay.
+		UserID    int64     `gorm:"not null;index:idx_account_import_jobs_user_id_created_at,priority:1"`
+		CreatedAt time.Time `gorm:"index:idx_account_import_jobs_user_id_created_at,priority:2"`
+		UpdatedAt time.Time
+		// ByUserID is the person who asked, whose settings the file's are and
+		// who is emailed how it ended.
+		ByUserID int64 `gorm:"not null;default:0"`
+		// Status is one of the AccountImport* statuses below.
+		Status int16 `gorm:"not null;index:idx_account_import_jobs_status"`
+		// Kind and ThingID are AccountExport's; a thing has one active job,
+		// whoever asked for it.
+		Kind    string `gorm:"size:32;not null;default:account"`
+		ThingID int64  `gorm:"not null;default:0;index:idx_account_import_jobs_thing_id,where:thing_id <> 0;uniqueIndex:idx_account_import_jobs_thing_id_active,where:thing_id <> 0 AND status < 3"`
+		// FileKey is the upload's key in the import store, sealed with
+		// FileSecret; both empty once the job ended, and the file deleted.
+		// FileSize and FileSum, its SHA-256 in hex, are of the file as it came.
+		FileKey    string `gorm:"size:64;not null;default:''"`
+		FileSecret []byte
+		FileSize   int64  `gorm:"not null;default:0"`
+		FileSum    string `gorm:"size:64;not null;default:''"`
+		// Approved stands for what the person approved to run here: the
+		// import is refused when it would run anything else.
+		Approved string `gorm:"size:64;not null;default:''"`
+		// Attempts counts the claims of the job: each run, and each run an
+		// instance that died left behind.
+		Attempts int `gorm:"not null;default:0"`
+		// ClaimedAt is when its instance last said it is at it; a running job
+		// not heard of for long is taken by another. A job queued again waits
+		// until then.
+		ClaimedAt  *time.Time
+		FinishedAt *time.Time
+		// Result is what the import brought in, or why it was refused, as
+		// JSON; empty until the job ended, and for one that failed. A running
+		// job of an add-on's kind that has one is written already.
+		Result string `gorm:"type:text"`
+		// FilesEndedAt is when the last of its AccountImportFiles was in or
+		// given up; nil before that, and for a job with none.
+		FilesEndedAt *time.Time
+	}
+
+	// AccountImportFile is a file a message, a task or a Pano doc had on the
+	// server an import came from, fetched after the import. One that is in
+	// stays, so that a later export of that server does not bring it twice.
+	AccountImportFile struct {
+		ID        int64     `gorm:"primaryKey;autoIncrement:false"`
+		UserID    int64     `gorm:"not null;index:idx_account_import_files_user_id_ended_at,priority:1"`
+		JobID     int64     `gorm:"not null;index:idx_account_import_files_job_id"`
+		CreatedAt time.Time `gorm:"not null"`
+		// TaskID and MessageID, 0 for the task's own, or DocID say what it is
+		// of. SourceID is its id on the other server, only ever compared.
+		TaskID    int64  `gorm:"not null;default:0;uniqueIndex:uk_account_import_files_task_id_message_id_doc_id_source_id,priority:1"`
+		MessageID int64  `gorm:"not null;default:0;uniqueIndex:uk_account_import_files_task_id_message_id_doc_id_source_id,priority:2"`
+		DocID     int64  `gorm:"not null;default:0;uniqueIndex:uk_account_import_files_task_id_message_id_doc_id_source_id,priority:3"`
+		SourceID  string `gorm:"size:64;not null;uniqueIndex:uk_account_import_files_task_id_message_id_doc_id_source_id,priority:4"`
+		// Linked is whether its doc names it. FollowsTaskID is, for a file of a
+		// scheduled run, the schedule whose own file it is: that one is
+		// fetched, and the run names it, as runs do.
+		Linked        bool  `gorm:"not null;default:false"`
+		FollowsTaskID int64 `gorm:"not null;default:0"`
+		// Link is where it is fetched from, and as good as a key to it: empty
+		// once the file ended, and never shown or logged. Host is its host.
+		Link string `gorm:"type:text;not null"`
+		Host string `gorm:"size:255;not null;default:''"`
+		// Name is empty once the file is in, which has it from then on.
+		Name     string `gorm:"size:255;not null;default:''"`
+		MimeType string `gorm:"size:255;not null;default:''"`
+		// Size is what the other server said, 0 for unknown, and once the file
+		// is in what it is.
+		Size int64 `gorm:"not null;default:0"`
+		// Status is one of the AccountImportFile* statuses below, and Reason
+		// why a file failed, as a code.
+		Status int16  `gorm:"not null"`
+		Reason string `gorm:"size:32;not null;default:''"`
+		// Attempts counts its claims, and names the last one. DueAt is when it
+		// may be claimed next: a claim moves it, so a file whose server died
+		// is due again by itself.
+		Attempts int        `gorm:"not null;default:0"`
+		DueAt    time.Time  `gorm:"not null;index:idx_account_import_files_due_at,where:status = 1"`
+		EndedAt  *time.Time `gorm:"index:idx_account_import_files_user_id_ended_at,priority:2"`
 	}
 
 	// Preset is a message kept for a workspace, which the composer puts in
@@ -507,6 +669,9 @@ type (
 		// person or the server. The sender cannot tell: the supervisor's
 		// replies are the human's.
 		ByWorkspaceID int64 `gorm:"not null;default:0"`
+		// ByUserID is the signed-in person who wrote a person's message, or
+		// who answered an agent's card; 0 for none known.
+		ByUserID int64 `gorm:"not null;default:0"`
 		// AgentID, AgentModelID and AgentEffortID are the agent, model and
 		// reasoning level that wrote an agent's message, filed under their
 		// names' hashes in agents, agent_models and agent_efforts; zero for
@@ -522,6 +687,9 @@ type (
 		// to have it. Positive, so that the rows of an older server, which
 		// does not know the column, wait for nobody.
 		WaitsForAgent bool `gorm:"not null;default:false"`
+		// NotDelivered is set on a message that waited for the agent when the
+		// person pressed Stop, until they send it or the agent reads it.
+		NotDelivered bool `gorm:"not null;default:false"`
 	}
 
 	// Telemetry record for user and workspace actions
@@ -675,6 +843,29 @@ type (
 		// machine up by it.
 		TokenHash string `gorm:"type:varchar(64);uniqueIndex:idx_machines_token_hash"`
 
+		// TokenNumber is the account's [AgentTokenNumber] the token was made
+		// under. Behind the account's, somebody has left since, and the
+		// machine is sent a new one: NextTokenHash until it connects with it.
+		TokenNumber     int64  `gorm:"not null;default:0"`
+		NextTokenHash   string `gorm:"type:varchar(64);index:idx_machines_next_token_hash"`
+		NextTokenNumber int64  `gorm:"not null;default:0"`
+
+		// ConnectedFrom is the address of the latest connection, and
+		// ContestedAt when one last took the machine from another.
+		ConnectedFrom string `gorm:"type:varchar(64);not null;default:''"`
+		ContestedAt   *time.Time
+		// ConfirmedAt is when the account's person last let RenewFrom in.
+		ConfirmedAt *time.Time
+		// TokenNotKeptAt is when the machine said it could not store the token
+		// it was sent: said on its page until it is confirmed again.
+		TokenNotKeptAt *time.Time
+
+		// RenewNumber is the account's number this machine may renew its
+		// token for, from RenewFrom alone: it was connected from there when
+		// somebody left, or the account's person confirmed it.
+		RenewNumber int64  `gorm:"not null;default:0"`
+		RenewFrom   string `gorm:"type:varchar(64);not null;default:''"`
+
 		// Enabled is the kill switch. Disabling closes the socket server-side
 		// and takes effect without the daemon's cooperation.
 		Enabled bool `gorm:"default:true"`
@@ -776,6 +967,11 @@ type (
 		// Asking is the agent's question waiting on its terminal for a person,
 		// as its daemon last said.
 		Asking bool `gorm:"default:false"`
+		// QuietSince is since when the daemon's heartbeat has said the turn on
+		// screen shows no sign of life; nil while it does.
+		QuietSince *time.Time
+		// HeardAt is when a heartbeat last said anything of this session.
+		HeardAt *time.Time
 		// What the daemon's heartbeat last said of the terminal: when it last
 		// printed, and whether a usage-limit notice is on it, until when.
 		LastOutputAt  *time.Time
@@ -798,7 +994,8 @@ type (
 		// again. Its row is kept as away, which an older release deletes.
 		RestartAt *time.Time
 		// RestartClaim and RestartUntil are the claim of whoever is starting it,
-		// so that several instances start it once.
+		// so that several instances start it once. With no RestartAt they mark
+		// a live session a person or a supervisor is restarting.
 		RestartClaim string `gorm:"type:varchar(32)"`
 		RestartUntil *time.Time
 	}
@@ -810,6 +1007,9 @@ type (
 		LastOutputAt  time.Time
 		UsageLimited  bool
 		UsageResetsAt *time.Time
+		Quiet         bool
+		At            time.Time // when the server heard it
+		Anew          bool      // a quiet turn is counted from At
 	}
 
 	// User represents a human user
@@ -871,6 +1071,9 @@ type (
 		WorkspaceID    int64  `gorm:"index"`
 		SlackChannelID string `gorm:"type:varchar(32)"`
 		ThreadTS       string `gorm:"type:varchar(32)"` // Slack message ts that anchors the thread
+		// FilesNoticeSent is that the thread was told, once, that files need
+		// Slack connected again.
+		FilesNoticeSent bool `gorm:"not null;default:false"`
 	}
 )
 
@@ -1174,6 +1377,15 @@ const (
 	// A native ACP v1 turn taken over from another server or connection while
 	// it ran; emitted by the backend.
 	ActionIDACPV1TurnTakeOver
+	// A message a Stop left undelivered, sent by the person; emitted by the
+	// backend.
+	ActionIDMessageSendHeld
+	// An account's data imported: only one that is done is stored. Emitted by
+	// the backend, workspace 0.
+	ActionIDAccountImport
+	// What a task waits on changed, a new task's first ones included. Emitted
+	// by the backend.
+	ActionIDTaskBlockersUpdate
 )
 
 // SubActionID names which tool, resource or prompt an ActionIDMCPToolCall,
@@ -1303,6 +1515,10 @@ const (
 	SubActionIDMCPUpdateTaskBody
 	// A tool of an add-on's, which only Prometheus names.
 	SubActionIDMCPAddOnTool
+	// The supervisor machines tool's restartAgent action.
+	SubActionIDMCPRestartAgent
+	// The task tools' updateBlockerTaskIds action.
+	SubActionIDMCPUpdateBlockerTaskIDs
 )
 
 // ForkSettings is the one list of what a workspace fork inherits from its
@@ -1350,3 +1566,18 @@ func (w Workspace) IsSupervisor() bool {
 // ToolCallOutputMaxLen caps ToolCall.Output, in characters: the repository
 // trims anything longer before it is written.
 const ToolCallOutputMaxLen = 2000
+
+// The statuses of an AccountImportFile, as they are stored.
+const (
+	AccountImportFileWaiting int16 = iota + 1
+	AccountImportFileDone
+	AccountImportFileFailed
+)
+
+// An AccountImportJob's Status. Stored, so never renumbered or reused.
+const (
+	AccountImportQueued  int16 = 1
+	AccountImportRunning int16 = 2
+	AccountImportDone    int16 = 3
+	AccountImportFailed  int16 = 4
+)

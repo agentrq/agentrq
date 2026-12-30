@@ -4,7 +4,7 @@
 
 /**
  * Restarting a session from its machine's page: the button beside Stop, the
- * card that counts down once the old row has left the list, and the new
+ * card that says so once the old row has left the list, and the new
  * terminal it ends at. The restart itself is tested in sessionRestart.test.js.
  */
 
@@ -23,22 +23,19 @@ vi.mock('../src/useEventBus', () => ({
 }))
 
 // Each step of the countdown waits on `step`, which a test may hold open.
-let step
-vi.mock('../src/composables/useSessionRestart', async (importOriginal) => {
-  const real = await importOriginal()
-  return { ...real, useSessionRestart: () => real.useSessionRestart({ wait: () => step() }) }
-})
 
 const MACHINE = { id: 'm1', name: 'pi', enabled: true, online: true, os: 'linux', arch: 'arm64', version: '0.9.3' }
 let sessions
 const killSession = vi.fn()
 const launchAgent = vi.fn()
+const restartSession = vi.fn()
 
 vi.mock('../src/api', () => ({
   getMachine: () => Promise.resolve({ machine: MACHINE }),
   fetchMachineSessions: () => Promise.resolve({ sessions }),
   fetchWorkspaces: () => Promise.resolve({ workspaces: [] }),
   launchAgent: (...a) => launchAgent(...a),
+  restartSession: (...a) => restartSession(...a),
   killSession: (...a) => killSession(...a),
   fetchAcpAgents: () => Promise.resolve({ agents: [] }),
   fetchAcpModels: () => Promise.resolve({ agent: '', models: [] }),
@@ -82,8 +79,8 @@ beforeEach(() => {
   ]
   push.mockReset()
   killSession.mockReset().mockResolvedValue(true)
-  launchAgent.mockReset().mockResolvedValue({ session: { id: 'sess-2' } })
-  step = () => Promise.resolve()
+  launchAgent.mockReset()
+  restartSession.mockReset().mockResolvedValue({ session: { id: 'sess-2' } })
 })
 afterEach(() => {
   app?.unmount()
@@ -91,19 +88,18 @@ afterEach(() => {
 })
 
 describe('MachineDetailView: restarting a session', () => {
-  it('stops it, starts it again, and opens the new terminal', async () => {
+  it('has the server restart it, and opens the new terminal', async () => {
     await mount()
     await restartConfirmed()
     await settle()
 
-    expect(killSession).toHaveBeenCalledWith('sess-1')
-    expect(launchAgent).toHaveBeenCalledWith('ws1', expect.objectContaining({ machineId: 'm1', kind: 'claude-code' }))
+    expect(restartSession).toHaveBeenCalledWith('sess-1', expect.objectContaining({ cols: expect.any(Number) }))
+    expect(killSession).not.toHaveBeenCalled()
     expect(push).toHaveBeenCalledWith('/sessions/sess-2')
   })
 
-  it('counts down on a card of its own once the stopped row has left', async () => {
-    let next
-    step = () => new Promise((resolve) => (next = resolve))
+  it('says it is restarting on a card of its own once the stopped row has left', async () => {
+    restartSession.mockImplementation(() => new Promise(() => {}))
     const el = await mount()
     await restartConfirmed()
     await settle()
@@ -112,36 +108,31 @@ describe('MachineDetailView: restarting a session', () => {
     streamHandler({ type: 'session.updated', payload: { id: 'sess-1', status: 'killed' } })
     await settle()
     expect(el.textContent).toContain('Billing')
-    expect(el.textContent).toContain('Restarting in 10')
+    expect(el.textContent).toContain('Restarting…')
     expect(el.textContent).not.toContain('No agents have run on this machine yet.')
-
-    next()
-    await settle()
-    expect(el.textContent).toContain('Restarting in 9')
   })
 
-  it('says why when the start is refused', async () => {
-    launchAgent.mockRejectedValue(new Error('this workspace already has an agent'))
+  it('says why when the restart is refused', async () => {
+    restartSession.mockRejectedValue(new Error('that machine is not connected'))
     await mount()
     await restartConfirmed()
     await settle()
 
     expect(push).not.toHaveBeenCalled()
-    expect(useToasts().toasts.value.at(-1)?.message).toContain('this workspace already has an agent')
+    expect(useToasts().toasts.value.at(-1)?.message).toContain('that machine is not connected')
   })
 
-  it('starts nothing, and says nothing, once the page is left mid-countdown', async () => {
-    let next
-    step = () => new Promise((resolve) => (next = resolve))
+  it('goes nowhere, and says nothing, once the page is left meanwhile', async () => {
+    let answer
+    restartSession.mockImplementation(() => new Promise((resolve) => (answer = resolve)))
     await mount()
     await restartConfirmed()
     await settle()
     const toasts = useToasts().toasts.value.length
     app.unmount()
     app = null
-    next()
+    answer({ session: { id: 'sess-2' } })
     await settle()
-    expect(launchAgent).not.toHaveBeenCalled()
     expect(push).not.toHaveBeenCalled()
     expect(useToasts().toasts.value.length).toBe(toasts)
   })
@@ -176,12 +167,12 @@ describe('MachineDetailView: a session\'s Restart and Stop ask first (#1832)', (
     // The row's arrow, not DeleteModal's bin: this is no delete.
     expect(document.body.querySelector('[role="dialog"] polyline')).not.toBe(null)
     expect(dialogText()).toContain('Billing stops now and starts again')
-    expect(killSession).not.toHaveBeenCalled()
+    expect(restartSession).not.toHaveBeenCalled()
 
     confirmButton('Cancel').click()
     await settle()
+    expect(restartSession).not.toHaveBeenCalled()
     expect(killSession).not.toHaveBeenCalled()
-    expect(launchAgent).not.toHaveBeenCalled()
   })
 
   it('stops the session only after the confirm', async () => {

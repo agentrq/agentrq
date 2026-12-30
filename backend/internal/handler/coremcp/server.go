@@ -31,9 +31,10 @@ import (
 )
 
 const (
-	errForkNameTooLong err = "the fork's name is longer than 128 characters"
-	errMergeSelf       err = "you work in this fork, and merging it stops you: ask the human, or an agent in another workspace, to merge it"
-	errBodyRequired    err = "body is required"
+	errForkNameTooLong  err = "the fork's name is longer than 128 characters"
+	errMergeSelf        err = "you work in this fork, and merging it stops you: ask the human, or an agent in another workspace, to merge it"
+	errBodyRequired     err = "body is required"
+	errInvalidBlockerID err = "invalid id among the tasks to wait for"
 )
 
 type WorkspaceServer struct {
@@ -44,17 +45,27 @@ type WorkspaceServer struct {
 	forks        ForkMerger
 	launcher     AgentLauncher
 	agents       AgentPresence
+	terminals    TerminalTexts
 	notifier     TaskNotifier
+	servers      WorkspaceServers
 	baseURL      string
 	// workspaceMCPURL is the mcpUrl each workspace is answered with.
 	workspaceMCPURL string
 	pubsub          pubsub.Service
 	listeners       *TaskListeners
-	skills          *mcpskill.Set
+	// closing, when set, is setClosed's.
+	closing ClosedAccounts
+	skills  *mcpskill.Set
 	// addOns are the add-ons' parts, and addOnTools their tools as help
 	// lists them.
 	addOns     AddOns
 	addOnTools []mcpevent.ActionTool
+}
+
+// WorkspaceServers tells a workspace's running MCP server what the workspace
+// is called now.
+type WorkspaceServers interface {
+	UpdateMetadata(workspaceID int64, name, description, icon string)
 }
 
 // ForkMerger is forkmerge.Merger: the merge REST runs too, so mergeFork stops
@@ -72,7 +83,7 @@ func NewServer(crudCtrl crud.Controller, baseURL string, pubsubSvc pubsub.Servic
 const (
 	serverTitle        = "AgentRQ"
 	serverWebsiteURL   = "https://agentrq.com"
-	serverDescription  = "Self-learning task manager for AI agents. Orchestrate agents from a unified control plane."
+	serverDescription  = "Task manager and orchestrator for AI agents"
 	serverInstructions = "AgentRQ account server: every workspace, task and agent of the signed-in account. " +
 		"Each workspace is one agent with its own mission; give it work by creating a task there rather than doing the work yourself.\n" +
 		"Tools take {action, payload}; call `help` for a tool's actions and payloads before its first use.\n" +
@@ -196,11 +207,16 @@ const errSinceRequired err = "since is required: an RFC3339 time, like 2026-10-2
 // error goes to the log only.
 func errorResponse(err error) *mcp.CallToolResult {
 	err = dberr.Public(err, "[coremcp] a tool call failed in the database")
+	text := err.Error()
+	var ongoing *entity.OngoingTaskError
+	if errors.As(err, &ongoing) {
+		text = apiMapper.FromOngoingTaskErrorToToolText(ongoing)
+	}
 	return &mcp.CallToolResult{
 		IsError: true,
 		Content: []mcp.Content{
 			&mcp.TextContent{
-				Text: err.Error(),
+				Text: text,
 			},
 		},
 	}
@@ -285,7 +301,7 @@ type ListTasksParams struct {
 	Status               string `json:"status,omitempty" jsonschema:"Only tasks with this status."`
 	CreatedBy            string `json:"createdBy,omitempty" jsonschema:"Only tasks created by 'human' or 'agent'."`
 	CreatedByWorkspaceID string `json:"createdByWorkspaceId,omitempty" jsonschema:"Only tasks delegated by this workspace (base62) through this tool's create."`
-	AwaitingReply        bool   `json:"awaitingReply,omitempty" jsonschema:"true keeps only the tasks awaiting a reply: a question or permission request still pending, or an agent's last message ending in a question mark."`
+	AwaitingReply        bool   `json:"awaitingReply,omitempty" jsonschema:"true keeps only the tasks awaiting a reply: a question or permission request waiting on an open task, or an agent's last message ending in a question mark."`
 	Limit                int    `json:"limit,omitempty" jsonschema:"Maximum number of tasks to return, default 5, capped at 50"`
 	Offset               int    `json:"offset,omitempty" jsonschema:"Number of tasks to skip"`
 	IncludeBody          bool   `json:"includeBody,omitempty" jsonschema:"true answers each task whole, its body included; left out, a summary of where each task stands."`
@@ -296,20 +312,21 @@ type ListAllTasksParams struct {
 	Status               string `json:"status,omitempty" jsonschema:"Only tasks with this status."`
 	CreatedBy            string `json:"createdBy,omitempty" jsonschema:"Only tasks created by 'human' or 'agent'."`
 	CreatedByWorkspaceID string `json:"createdByWorkspaceId,omitempty" jsonschema:"Only tasks delegated by this workspace (base62) through this tool's create."`
-	AwaitingReply        bool   `json:"awaitingReply,omitempty" jsonschema:"true keeps only the tasks awaiting a reply: a question or permission request still pending, or an agent's last message ending in a question mark."`
+	AwaitingReply        bool   `json:"awaitingReply,omitempty" jsonschema:"true keeps only the tasks awaiting a reply: a question or permission request waiting on an open task, or an agent's last message ending in a question mark."`
 	Limit                int    `json:"limit,omitempty" jsonschema:"Maximum number of tasks to return, default 5, capped at 50"`
 	Offset               int    `json:"offset,omitempty" jsonschema:"Number of tasks to skip"`
 	IncludeBody          bool   `json:"includeBody,omitempty" jsonschema:"true answers each task whole, its body included; left out, a summary of where each task stands."`
 }
 
 type CreateTaskParams struct {
-	WorkspaceID  string                     `json:"workspaceId" jsonschema:"The workspace's ID (base62)."`
-	Title        string                     `json:"title" jsonschema:"The task's title, at most 255 characters."`
-	Body         string                     `json:"body,omitempty" jsonschema:"The task's body: what is to be done."`
-	Assignee     string                     `json:"assignee,omitempty" jsonschema:"enum: human, agent"`
-	CronSchedule string                     `json:"cronSchedule,omitempty" jsonschema:"A 5-field cron schedule (minute hour dom month dow) in UTC to run the task on. At most hourly: a single minute 0-59. It runs once only when hour, dom and month are single values too and dow is '*', e.g. '30 14 25 4 *'; every other schedule repeats, e.g. '0 9 1 */3 *'."`
-	ParentID     string                     `json:"parentId,omitempty" jsonschema:"The task this one belongs under (base62)."`
-	Attachments  []mcpevent.AttachmentParam `json:"attachments,omitempty" jsonschema:"Optional files for the task: {filename, mimeType, data (base64) or textContent (plain text)}. The server gives each its own id. Send files from the shell instead wherever npx is available: npx -y @agentrq/agentrq-core@latest task create <workspaceId> <title> --attach a.png. A call is at most 4 MiB, base64 included."`
+	WorkspaceID    string                     `json:"workspaceId" jsonschema:"The workspace's ID (base62)."`
+	Title          string                     `json:"title" jsonschema:"The task's title, at most 255 characters."`
+	Body           string                     `json:"body,omitempty" jsonschema:"The task's body: what is to be done."`
+	Assignee       string                     `json:"assignee,omitempty" jsonschema:"enum: human, agent"`
+	CronSchedule   string                     `json:"cronSchedule,omitempty" jsonschema:"A 5-field cron schedule (minute hour dom month dow) in UTC to run the task on. At most hourly: a single minute 0-59. It runs once only when hour, dom and month are single values too and dow is '*', e.g. '30 14 25 4 *'; every other schedule repeats, e.g. '0 9 1 */3 *'."`
+	ParentID       string                     `json:"parentId,omitempty" jsonschema:"The task this one belongs under (base62)."`
+	Attachments    []mcpevent.AttachmentParam `json:"attachments,omitempty" jsonschema:"Optional files for the task: {filename, mimeType, data (base64) or textContent (plain text)}. The server gives each its own id. Send files from the shell instead wherever npx is available: npx -y @agentrq/agentrq-core@latest task create <workspaceId> <title> --attach a.png. A call is at most 4 MiB, base64 included."`
+	BlockerTaskIDs []string                   `json:"blockerTaskIds,omitempty" jsonschema:"Tasks of any workspace (base62) that must be completed before an agent is given this one, at most 20. Not for a repeating schedule."`
 	// AllowAllCommands is set with the task, never after: an agent task is
 	// handed over as it is made, and a request its agent makes before a
 	// second call switches it waits on the human.
@@ -366,7 +383,7 @@ type UpdateTaskStatusParams struct {
 	TaskID      string `json:"taskId" jsonschema:"The task's ID (base62)."`
 	// Must match crud.ValidTaskStatuses — a struct tag cannot be built from that
 	// slice, so a test compares them instead.
-	Status  string `json:"status" jsonschema:"enum: notstarted, ongoing, blocked, completed, rejected, cron"`
+	Status  string `json:"status" jsonschema:"enum: notstarted, ongoing, blocked, completed, rejected"`
 	Verbose bool   `json:"verbose,omitempty" jsonschema:"true answers with the whole task, its body, messages and tool calls included; by default only its id, workspaceId, title, status, assignee and updatedAt."`
 }
 
@@ -616,6 +633,7 @@ func (s *WorkspaceServer) handleGetWorkspace(ctx context.Context, req *mcp.CallT
 		return errorResponse(err), nil, nil
 	}
 	s.fillAgent(&res.Workspace, activity, time.Now())
+	res.Workspace.Agent.Terminal = s.agentTerminal(ctx, userID, res.Workspace.ID, 0, true)
 
 	b := apiMapper.FromGetWorkspaceResponseEntityToMCPResponse(res, s.workspaceMCPURL)
 	return textResponse(string(b)), nil, nil
@@ -659,6 +677,9 @@ func (s *WorkspaceServer) handleUpdateWorkspace(ctx context.Context, req *mcp.Ca
 	})
 	if err != nil {
 		return errorResponse(err), nil, nil
+	}
+	if s.servers != nil {
+		s.servers.UpdateMetadata(workspace.ID, res.Workspace.Name, res.Workspace.Description, res.Workspace.Icon)
 	}
 
 	b := apiMapper.FromUpdateWorkspaceResponseEntityToMCPResponse(&res.Workspace, s.workspaceMCPURL)
@@ -704,7 +725,9 @@ func (s *WorkspaceServer) handleListTasks(ctx context.Context, req *mcp.CallTool
 		limit = 50
 	}
 
+	asOf := time.Now()
 	res, err := s.crud.ListTasks(ctx, entity.ListTasksRequest{
+		AsOf:                 asOf,
 		UserID:               userID,
 		WorkspaceID:          parseID(args.WorkspaceID),
 		Search:               args.Filter,
@@ -720,7 +743,7 @@ func (s *WorkspaceServer) handleListTasks(ctx context.Context, req *mcp.CallTool
 		return errorResponse(err), nil, nil
 	}
 
-	return taskList(args.IncludeBody, res), nil, nil
+	return taskList(args.IncludeBody, res, asOf), nil, nil
 }
 
 func (s *WorkspaceServer) handleListAllTasks(ctx context.Context, req *mcp.CallToolRequest, args ListAllTasksParams) (*mcp.CallToolResult, any, error) {
@@ -740,7 +763,9 @@ func (s *WorkspaceServer) handleListAllTasks(ctx context.Context, req *mcp.CallT
 		limit = 50
 	}
 
+	asOf := time.Now()
 	res, err := s.crud.ListTasks(ctx, entity.ListTasksRequest{
+		AsOf:                 asOf,
 		UserID:               userID,
 		Search:               args.Filter,
 		CreatedByWorkspaceID: parseID(args.CreatedByWorkspaceID),
@@ -756,7 +781,7 @@ func (s *WorkspaceServer) handleListAllTasks(ctx context.Context, req *mcp.CallT
 		return errorResponse(err), nil, nil
 	}
 
-	return taskList(args.IncludeBody, res), nil, nil
+	return taskList(args.IncludeBody, res, asOf), nil, nil
 }
 
 func (s *WorkspaceServer) handleCreateTask(ctx context.Context, req *mcp.CallToolRequest, args CreateTaskParams) (*mcp.CallToolResult, any, error) {
@@ -765,6 +790,10 @@ func (s *WorkspaceServer) handleCreateTask(ctx context.Context, req *mcp.CallToo
 	// the interface's sake; an agent must still name what it asks for.
 	if strings.TrimSpace(args.Title) == "" {
 		return errorResponse(errTitleRequired), nil, nil
+	}
+	blockers, ok := apiMapper.FromTaskIDViewsToTaskIDs(args.BlockerTaskIDs)
+	if !ok {
+		return errorResponse(errInvalidBlockerID), nil, nil
 	}
 	userID := getUserID(ctx)
 	assignee := args.Assignee
@@ -785,6 +814,7 @@ func (s *WorkspaceServer) handleCreateTask(ctx context.Context, req *mcp.CallToo
 			ClearContext:     args.ClearContext,
 			AllowAllCommands: args.AllowAllCommands,
 			Attachments:      mcpevent.ToEntityAttachments(args.Attachments),
+			BlockerTaskIDs:   blockers,
 		},
 		BySupervisor: true,
 	})
@@ -813,7 +843,7 @@ func (s *WorkspaceServer) handleGetTask(ctx context.Context, req *mcp.CallToolRe
 	if !args.IncludeToolCalls {
 		res.Task.ToolCalls = nil
 	}
-	state := replyState(res.Task.Messages)
+	state := replyState(res.Task, time.Now())
 	res.Task.Messages = withoutCards(messagesAfter(res.Task.Messages, since))
 
 	return textResponse(string(apiMapper.FromGetTaskResponseEntityToMCPResponse(res, state))), nil, nil

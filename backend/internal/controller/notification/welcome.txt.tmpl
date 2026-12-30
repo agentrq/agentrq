@@ -1,6 +1,6 @@
 Hi {{if .Name}}{{.Name}}{{else}}there{{end}},
 
-Welcome to AgentRQ! Your account is ready, along with a "supervisor" workspace to start from.
+Welcome to AgentRQ! {{if .Closed}}{{.Closed}}{{else}}Your account is ready, along with a "supervisor" workspace to start from.{{end}}
 
 Open AgentRQ: {{.BaseURL}}/
 
@@ -22,7 +22,7 @@ https://agentrq.com/guidelines/yolo-mode/
 Read a workspace at a glance by its status colors
 https://agentrq.com/guidelines/workspaces/workspace-status-colors
 
-Once an agent is connected, create a task in a workspace and the agent picks it up. Its replies, questions and progress show up in the task.
+{{if not .Closed}}Once an agent is connected, create a task in a workspace and the agent picks it up. Its replies, questions and progress show up in the task.
 
-Happy shipping,
+{{end}}Happy shipping,
 AgentRQ Team

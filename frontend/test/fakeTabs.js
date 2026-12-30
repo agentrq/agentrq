@@ -98,12 +98,17 @@ export class FakeLocks {
     if (!req) return
     this.held.set(name, req)
     // Granted in a task of its own: an abort after the grant changes nothing.
-    queueMicrotask(() => Promise.resolve(req.cb({ name })).then((value) => {
-      if (this.held.get(name) === req) {
-        this.held.delete(name)
-        this.pump(name)
-      }
+    const free = () => {
+      if (this.held.get(name) !== req) return
+      this.held.delete(name)
+      this.pump(name)
+    }
+    queueMicrotask(() => new Promise((resolve) => resolve(req.cb({ name }))).then((value) => {
+      free()
       req.resolve(value)
+    }, (err) => {
+      free()
+      req.reject(err)
     }))
   }
 
@@ -198,11 +203,13 @@ export function tabHarness(vi) {
     vi.resetModules()
     const mod = await import('../src/useEventBus')
     const state = await import('../src/utils/personState')
+    const closed = await import('../src/utils/closedAccount')
     const buses = []
     const tab = {
       owner,
       mod,
       state,
+      closed,
       buses,
       // Its first connect decides the tab's locks and channel: install its own.
       bus(workspaceId, options) {

@@ -30,6 +30,13 @@ import (
 	"strings"
 )
 
+// syncDir is syncFolder, as a variable so a test can have it fail.
+var syncDir = syncFolder
+
+// ErrNotSynced is a token written that may not be what is there after a power
+// cut.
+var ErrNotSynced = errors.New("secret: stored, and not synced")
+
 // ErrNotFound is returned for a token that was never stored, or was deleted.
 //
 // Distinguished from a read failure on purpose: "this profile has no token" is
@@ -135,11 +142,21 @@ func (s *FileStore) Set(profileID, token string) error {
 		_ = tmp.Close()
 		return fmt.Errorf("secret: write temp: %w", err)
 	}
+	// On disk before it takes the old one's place, which may stop working then.
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("secret: sync temp: %w", err)
+	}
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("secret: close temp: %w", err)
 	}
 	if err := os.Rename(tmpName, p); err != nil {
 		return fmt.Errorf("secret: replace token for %q: %w", profileID, err)
+	}
+	// The new name on disk too: without it a power cut can bring back what was
+	// there before, or nothing.
+	if err := syncDir(s.Dir); err != nil {
+		return fmt.Errorf("%w: the folder of %q: %w", ErrNotSynced, profileID, err)
 	}
 	return nil
 }

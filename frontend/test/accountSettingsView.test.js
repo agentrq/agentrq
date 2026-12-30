@@ -46,6 +46,7 @@ const { default: AccountSettingsView } = await import('../src/views/AccountSetti
 const { timeFormat } = await import('../src/composables/useTimeFormat')
 const { notifyWebMCPChange } = await import('../src/composables/useWebMCPChanges')
 const { useToasts } = await import('../src/composables/useToasts')
+const { useAccountList } = await import('../src/composables/useAccountList')
 
 const settle = () => new Promise((r) => setTimeout(r, 30))
 let app
@@ -154,6 +155,7 @@ describe('the account settings page', () => {
     await settle()
     expect(replace).toHaveBeenCalledWith({ path: '/settings', query: { tab: 'notifications' } })
     expect(q('settings-notifications')).not.toBeNull()
+    expect(q('news-email')).not.toBeNull()
     q('toast-silence-start').click()
     await settle()
     expect(q('toast-silence-until')).not.toBeNull()
@@ -240,6 +242,30 @@ describe('the account settings page', () => {
     expect(q('profile-email').value).toBe('')
   })
 
+  it('says which organization the export is of, where the server names one', async () => {
+    route.query = { tab: 'profile' }
+    let page = await mount()
+    expect(page.q('export-organization')).toBeNull()
+    app.unmount()
+    document.body.innerHTML = ''
+
+    fetchUser.mockResolvedValue({ id: 'u1', accountId: 'a2', organizationName: 'Engine Works', name: 'Ada', email: 'ada@example.com' })
+    page = await mount()
+    expect(page.q('export-organization').textContent.replace(/\s+/g, ' ').trim()).toBe('It is of Engine Works, the organization you are working in.')
+  })
+
+  it('warns, before the account is deleted, that the export is of the account worked on alone', async () => {
+    route.query = { tab: 'danger' }
+    let page = await mount()
+    expect(page.q('danger-export-other')).toBeNull()
+    app.unmount()
+    document.body.innerHTML = ''
+
+    fetchUser.mockResolvedValue({ id: 'u1', accountId: 'a2', name: 'Ada', email: 'ada@example.com' })
+    page = await mount()
+    expect(page.q('danger-export-other').textContent).toContain('switch to your own account to export that one too')
+  })
+
   it('downloads the account\'s data under the server\'s filename', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout'], shouldAdvanceTime: true })
     const createObjectURL = vi.fn(() => 'blob:export')
@@ -261,6 +287,40 @@ describe('the account settings page', () => {
     } finally {
       click.mockRestore()
       vi.useRealTimers()
+    }
+  })
+
+  it('offers no export the admin switched off, nor before a deletion', async () => {
+    fetchUser.mockResolvedValue({ id: 'u1', name: 'Ada', email: 'ada@example.com', exportsOff: ['account'] })
+    route.query = { tab: 'profile' }
+    expect((await mount()).q('export-data')).toBeNull()
+    route.query = { tab: 'danger' }
+    expect((await mount()).q('danger-export')).toBeNull()
+  })
+
+  it('says what does not come along, before the machines are enrolled elsewhere', async () => {
+    route.query = { tab: 'profile' }
+    const { q } = await mount()
+    const text = q('left-behind').textContent
+    for (const part of ['Before you leave the old server', 'write down the id, name and command of every custom agent', 'Attachments', 'connect each machine to the new server by hand', 'choose machine and agent for each workspace again', 'Hooks', 'Allow all commands', 'the import names the workspaces that had them']) expect(text).toContain(part)
+  })
+
+  it('says what an import would not take of the file, until the next one', async () => {
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => 'blob:export', revokeObjectURL: () => {} }))
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    try {
+      route.query = { tab: 'profile' }
+      exportAccountData.mockResolvedValueOnce({ blob: new Blob(['{}']), filename: 'e.json.gz', notes: [{ text: 'An import would leave out the projects of this file' }] })
+      const { q } = await mount()
+      expect(q('export-notes')).toBeNull()
+      q('export-data').click()
+      await settle()
+      expect(q('export-notes').textContent.trim()).toBe('An import would leave out the projects of this file')
+      q('export-data').click()
+      await settle()
+      expect(q('export-notes')).toBeNull()
+    } finally {
+      click.mockRestore()
     }
   })
 
@@ -330,12 +390,43 @@ describe('deleting the account', () => {
     expect(useToasts().toasts.value.map((t) => t.message)).toEqual(['Your account is deleted'])
   })
 
+  // Who also works in another's account loses only their own.
+  describe('for who also works on another account', () => {
+    const { read } = useAccountList()
+    const listing = (...others) => read([{ accounts: async () => [{ id: 'u1', name: 'Ada Lovelace' }, ...others] }])
+    const said = () => document.querySelector('[role=dialog]').textContent.replace(/\s+/g, ' ')
+    afterEach(() => read([]))
+
+    it('says only their own is deleted, and that what they did there stays', async () => {
+      await listing({ id: 'a2', name: 'Northwind Robotics' })
+      await open()
+      expect(said()).toContain('Your own workspaces, tasks, messages, files, memories, skills, Pano docs, machines and connections are deleted for good.')
+      expect(said()).toContain('What you wrote or made in Northwind Robotics stays there.')
+      // So the record is not all that stays.
+      expect(said()).not.toContain('Only')
+    })
+
+    it('names each, and no invitation still to be answered', async () => {
+      await listing({ id: 'a2', name: 'Northwind' }, { id: 'a3', name: 'Acme' }, { id: 'invitation-1', name: 'Initech', to: '/invited' })
+      await open()
+      expect(said()).toContain('What you wrote or made in Northwind and Acme stays there.')
+      expect(said()).not.toContain('Initech')
+    })
+
+    it('says nothing of another where there is none', async () => {
+      await listing({ id: 'invitation-1', name: 'Initech', to: '/invited' })
+      await open()
+      expect(said()).toContain('Your workspaces, tasks,')
+      expect(said()).not.toContain('stays there')
+    })
+  })
+
   it('says what goes and what is kept, and waits for the sentence', async () => {
     // Signing out clears the messages on screen.
     const signOut = vi.fn(() => { useToasts().toasts.value = [] })
     const { q } = await open({ signOut })
     expect(document.querySelector('[data-test=delete-account-kept]').textContent.replace(/\s+/g, ' ')).toContain(
-      'Your name, email address and picture are erased too. Only an anonymous record that an account was deleted stays.')
+      'Your name, email address and picture are erased too. An anonymous record that an account was deleted stays.')
     expect(document.querySelector('[role=dialog]').textContent).not.toContain('@deleted')
     expect(confirm().disabled).toBe(true)
     await type('delete all my data')

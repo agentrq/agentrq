@@ -1,6 +1,6 @@
 # @agentrq/dsh-plugin-agentrq
 
-AgentRQ task manager for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness).
+AgentRQ, task manager and orchestrator for AI agents, in [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness).
 
 Create, manage, and automatically receive [AgentRQ](https://agentrq.com) tasks without leaving the harness. The bundle ships two rows: the workspace's tools bridged to the model, and the harness-side behavior a tool bridge cannot provide on its own — a supervised workspace session that opens a dedicated dsh session for each task AgentRQ pushes, and the AgentRQ working agreement as a system-prompt section.
 
@@ -75,7 +75,7 @@ Every tool the workspace server offers — seven today, each taking an `action` 
 
 | Tool | Purpose |
 |---|---|
-| `mcp__agentrq__task` | The workspace's tasks: `get` (with no `taskId`, dequeue the next one assigned to this agent), `create` (`title`, `body`), `updateStatus` (`ongoing`, `completed`, `blocked`, …), `updateBody` (a not started task's new `body`), `reply` (`text`) — the only thing the remote human sees — `elicit` (`message`: ask and wait for the answer) and `getAttachment` |
+| `mcp__agentrq__task` | The workspace's tasks: `get` (with no `taskId`, dequeue the next one assigned to this agent), `create` (`title`, `body`), `updateStatus` (`ongoing`, `completed`, `blocked`, …), `updateBody` (a not started task's new `body`), `updateBlockerTaskIds` (the tasks it waits for), `reply` (`text`) — the only thing the remote human sees — `elicit` (`message`: ask and wait for the answer) and `getAttachment` |
 | `mcp__agentrq__memory` | What the workspace remembers: `load` (by `name`; with no name, `memory.md`, the index), `save` (`name` and `content`; replaces a memory entirely, given the version `load` showed), `delete` |
 | `mcp__agentrq__skills` | The workspace's skills: `search` (`q`, by name or description, with their `skill://` URIs), `load` (`uri`), `save` (`uri`, `content`), `delete` |
 | `mcp__agentrq__workspace` | `get` (the workspace title and mission) and `publishEvent` (`name` and `taskId`: fire a named event so subscriber workspaces spawn their trigger tasks) |

@@ -5,6 +5,7 @@
 package crud
 
 import (
+	"context"
 	"testing"
 
 	"github.com/agentrq/agentrq/backend/internal/data/model"
@@ -25,6 +26,10 @@ type testEnv struct {
 	storage    *mock_storage.MockService
 	image      *mock_image.MockService
 	pubsub     *mock_pubsub.MockService
+	// number and numberErr are the account's number, as the repository
+	// answers it.
+	number    int64
+	numberErr error
 }
 
 func newTestController(t *testing.T) *testEnv {
@@ -47,7 +52,7 @@ func newTestController(t *testing.T) *testEnv {
 		PubSub:     psSvc,
 	})
 
-	return &testEnv{
+	env := &testEnv{
 		controller: c,
 		repo:       repo,
 		idgen:      idgen,
@@ -55,6 +60,14 @@ func newTestController(t *testing.T) *testEnv {
 		image:      img,
 		pubsub:     psSvc,
 	}
+	repo.EXPECT().AgentTokenNumber(gomock.Any(), gomock.Any()).
+		DoAndReturn(func(context.Context, int64) (int64, error) { return env.number, env.numberErr }).AnyTimes()
+	// No task waits on another, but in the tests of those that do, which have a
+	// database of their own.
+	repo.EXPECT().ListTaskBlockers(gomock.Any(), gomock.Any(), gomock.Any()).AnyTimes()
+	repo.EXPECT().CountOpenBlockers(gomock.Any(), gomock.Any()).AnyTimes()
+	repo.EXPECT().ListWaitingTasks(gomock.Any(), gomock.Any()).AnyTimes()
+	return env
 }
 
 const (

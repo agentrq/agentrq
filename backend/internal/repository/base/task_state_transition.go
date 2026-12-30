@@ -26,6 +26,21 @@ func (r *repository) ListTaskStateTransitions(ctx context.Context, taskID int64)
 	return rows, err
 }
 
+// ListTaskPersonIDs returns the people a task's messages and status changes
+// name, each once or twice. Both reads go by the task's index.
+func (r *repository) ListTaskPersonIDs(ctx context.Context, taskID int64) ([]int64, error) {
+	var ids, changed []int64
+	if err := r.conn(ctx).Model(&model.Message{}).Where("task_id = ? AND by_user_id <> 0", taskID).
+		Distinct().Pluck("by_user_id", &ids).Error; err != nil {
+		return nil, err
+	}
+	if err := r.conn(ctx).Model(&model.TaskStateTransition{}).Where("task_id = ? AND by_user_id <> 0", taskID).
+		Distinct().Pluck("by_user_id", &changed).Error; err != nil {
+		return nil, err
+	}
+	return append(ids, changed...), nil
+}
+
 // ListTaskHistories returns each task's transitions, oldest first, for a
 // page of task cards: one query on the task_id index, and only the columns a
 // card is built from (no user, workspace or model ids).
@@ -145,6 +160,7 @@ func recordTaskStateTransition(tx *gorm.DB, t model.Task, from, to model.TaskSta
 		AgentID:       agent.ID,
 		AgentModelID:  agent.ModelID,
 		ByWorkspaceID: attribution.Workspace(tx.Statement.Context),
+		ByUserID:      attribution.Person(tx.Statement.Context),
 	}).Error; err != nil {
 		return err
 	}

@@ -11,10 +11,12 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -22,11 +24,14 @@ import (
 	"github.com/mustafaturan/monoflake"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
+	"github.com/agentrq/agentrq/backend/internal/data/dataerr"
 )
 
 // recorder is a Workspace that writes down everything the engine asked of it.
 // log keeps the order of the replies and telemetry, as the human reads them.
 type recorder struct {
+	shut      atomic.Bool
+	closing   chan struct{}
 	mu        sync.Mutex
 	links     []agentlink.Link
 	replies   []string // "taskID|text"
@@ -37,6 +42,9 @@ type recorder struct {
 	effort     []agentlink.EffortReport
 	commands   []agentlink.CommandsReport
 	ongoing    []int64
+	turnsOf    []string // each TurnStarted: link, session, task
+	opening    []string // each ToolsOpening: the session's name
+	givenUp    []string // each TurnGivenUp: the session's name
 	offers     int
 	identity   []agentlink.IdentityReport
 	detached   []string
@@ -47,10 +55,21 @@ type recorder struct {
 	failReply  error
 	failMark   error
 	failBlock  error
-	blocked    []int64
-	ended      []int64 // tasks BlockEndedTask was asked about
-	endedNot   bool    // BlockEndedTask answers that it left the task alone
-	failEnd    error
+	// onEndTurn is called once, as the next turn's mark is about to be taken.
+	onEndTurn func()
+	// denied is the command a person said no to in the turn, noted the one
+	// the task's note keeps.
+	denied, noted     string
+	deniedBy, notedBy string
+	wroteSince        bool // the person wrote since the turn was prompted
+	blockSince        time.Time
+	blockExcept       []int64
+	endsAtBlock       int // turn ends posted when the block was asked for
+	deniedSince       time.Time
+	blocked           []int64
+	ended             []int64 // tasks BlockEndedTask was asked about
+	endedNot          bool    // BlockEndedTask answers that it left the task alone
+	failEnd           error
 	// endedUnnamed: BlockEndedTask was called without the agent's context.
 	endedUnnamed bool
 	leftTo       []int64              // what TasksLeftTo hands over
@@ -74,12 +93,17 @@ type recorder struct {
 	taken       bool                // another link or server takes every carry-on first
 	taskErr     error               // CarryOnTask fails with it
 	cutErr      error               // CutAgentTurns fails with it
+	cutHeldBy   string              // the link that still holds the cut turns, until it is detached
 	cutAsked    string              // the agent CutAgentTurns was asked about
 	drafts      []draftFrame
 	chosen      map[int64]chosenFor // what each task was created to run on
 	choiceReads int
 	modes       []agentlink.ModeReport
 
+	movedOn      bool                // the task is no longer ongoing as its turn ends
+	unfinished   bool                // a task whose turn ends is left ongoing, with nothing waiting
+	outageAsks   int                 // questions AskAfterOutage gave out
+	onAsk        func()              // called once, as the next of them is marked
 	unmarked     bool                // MarkAgentTurn cannot mark a turn started
 	past         agentlink.TakenTurn // what TakeOverTurn says the task shows already
 	takeovers    int
@@ -88,15 +112,25 @@ type recorder struct {
 	keysAsked    []string                      // what TakenRequest was asked for
 	takenAsks    []agentlink.PermissionRequest // as TakenRequest was asked for them
 	leftClosed   int                           // times CloseLeftTurns was called
-	unmovable    bool                          // CutAgentTurns lists nothing: the tasks are not ongoing
+	unmovable    bool                          // no turn is listed: a person took the tasks from the agent
+	agentClosed  bool                          // CutAgentTurns lists nothing: the agent completed the tasks
 	openQuestion *agentlink.TakenQuestion
 	left         []int64 // tasks whose turn was left to another connection
 	cutClosed    []int64 // tasks CloseCutTurn was asked about
 	written      []agentlink.Message
+	onWritten    func() // called as a taken turn is redelivered
+	onHolder     func() // called as a turn's holder is asked for
+	onLookedFor  func() // called as the card of a replayed request is looked for
 	writtenAfter time.Time
 	writtenErr   error
-	has          []int64 // the person's messages the agent is known to have
-	shown        []int64 // those the page says it has
+	failures     map[string]int                    // by method, how many of its next calls the database fails
+	has          []int64                           // the person's messages the agent is known to have
+	onStatus     func()                            // runs as a tool call's status is written
+	stands       string                            // what a kept answer comes to now, "" for as it was given
+	leftRequests []string                          // the answered requests the agent withdrew
+	onPermission func(agentlink.PermissionRequest) // called as a request is taken, unless nil
+	hasAnswer    []string                          // the requests whose answer the agent is known to have
+	shown        []int64                           // those the page says it has
 }
 
 // chosenFor is a task's choice, and the agent it was made for.
@@ -122,6 +156,27 @@ type recordedCall struct {
 type askedQuestion struct {
 	taskID int64
 	q      agentlink.Question
+}
+
+func (r *recorder) AccountClosed() bool { return r.shut.Load() }
+
+func (r *recorder) AccountClosing(context.Context) <-chan struct{} {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closing == nil {
+		r.closing = make(chan struct{})
+	}
+	return r.closing
+}
+
+// closeAndOpen closes the account and opens it again before anybody looks.
+func (r *recorder) closeAndOpen() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closing != nil {
+		close(r.closing)
+		r.closing = nil
+	}
 }
 
 func (r *recorder) AttachAgentLink(l agentlink.Link) {
@@ -202,8 +257,12 @@ func (r *recorder) HandleAgentTelemetry(_ context.Context, _ string, p agentlink
 
 func (r *recorder) HandlePermissionRequest(_ context.Context, _ string, p agentlink.PermissionRequest) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	r.permissions = append(r.permissions, p)
+	on := r.onPermission
+	r.mu.Unlock()
+	if on != nil {
+		on(p)
+	}
 }
 
 func (r *recorder) ClosePermissionRequest(_ context.Context, requestID string) {
@@ -221,6 +280,9 @@ func (r *recorder) RecordToolCall(_ context.Context, taskID int64, c agentlink.T
 }
 
 func (r *recorder) SetToolCallStatus(_ context.Context, id int64, status, output string) {
+	if r.onStatus != nil {
+		r.onStatus()
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	entry := fmt.Sprintf("%d|%s", id, status)
@@ -287,11 +349,28 @@ func (r *recorder) MarkTaskOngoing(_ context.Context, _ string, taskID int64) er
 	return r.failMark
 }
 
-func (r *recorder) MarkTaskBlocked(_ context.Context, _ string, taskID int64) error {
+func (r *recorder) ToolsOpening(_, toolsID string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.blocked = append(r.blocked, taskID)
-	return r.failBlock
+	r.opening = append(r.opening, toolsID)
+}
+
+func (r *recorder) TurnGivenUp(_, toolsID string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.givenUp = append(r.givenUp, toolsID)
+}
+
+func (r *recorder) TurnStarted(linkID, toolsID string, taskID int64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.turnsOf = append(r.turnsOf, fmt.Sprintf("%s %s %d", linkID, toolsID, taskID))
+}
+
+func (r *recorder) TaskOngoing(context.Context, int64) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return !r.movedOn
 }
 
 func (r *recorder) BlockEndedTask(ctx context.Context, _ string, taskID int64) (bool, error) {
@@ -326,13 +405,24 @@ func (r *recorder) OfferNextTask(context.Context) int64 {
 	return 0
 }
 
-func (r *recorder) AgentSession(_ context.Context, taskID int64, agent string) (agentlink.Session, bool) {
+func (r *recorder) AgentSession(_ context.Context, taskID int64, agent string) (agentlink.Session, bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.keptReads++
 	k, ok := r.kept[taskID]
-	return k, ok && k.Agent == agent
+	return k, ok && k.Agent == agent, r.fails("AgentSession")
 }
+
+// fails is the database's error for a method that still has some to give.
+func (r *recorder) fails(method string) error {
+	if r.failures[method] == 0 {
+		return nil
+	}
+	r.failures[method]--
+	return errAway
+}
+
+var errAway = errors.New("database unavailable")
 
 func (r *recorder) AgentChoice(_ context.Context, taskID int64, names ...string) (agentlink.Choice, bool) {
 	r.mu.Lock()
@@ -376,23 +466,61 @@ func (r *recorder) marked(taskID int64) int {
 	return slices.IndexFunc(r.cut, func(c agentlink.CutTurn) bool { return c.TaskID == taskID })
 }
 
-func (r *recorder) EndAgentTurn(_ context.Context, t agentlink.CutTurn) bool {
+func (r *recorder) LeftUnfinished(context.Context, int64) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.unfinished
+}
+
+// AskAfterOutage marks the question as the database does: only while no turn is.
+func (r *recorder) AskAfterOutage(_ context.Context, taskID int64) (agentlink.CutTurn, string, bool) {
+	r.mu.Lock()
+	if !r.unfinished || r.marked(taskID) >= 0 {
+		r.mu.Unlock()
+		return agentlink.CutTurn{}, "", false
+	}
+	t := agentlink.CutTurn{TaskID: taskID, StartedAt: time.Now().UTC().Truncate(time.Microsecond), Asked: true}
+	r.cut = append(r.cut, t)
+	r.outageAsks++
+	hook := r.onAsk
+	r.onAsk = nil
+	r.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	return t, "is it done?", true
+}
+
+func (r *recorder) EndAgentTurn(_ context.Context, t agentlink.CutTurn) (ours, marked bool) {
+	r.mu.Lock()
+	hook := r.onEndTurn
+	r.onEndTurn = nil
+	r.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	i := r.marked(t.TaskID)
 	if i >= 0 && !t.Held(r.cut[i]) {
-		return false
+		return false, false
 	}
 	r.turnMarks = append(r.turnMarks, fmt.Sprintf("%d|false", t.TaskID))
 	if i >= 0 {
 		r.cut = slices.Delete(r.cut, i, i+1)
 	}
-	return true
+	return true, i >= 0
 }
 
 func (r *recorder) HolderOfTurn(_ context.Context, t agentlink.CutTurn) agentlink.TurnHolder {
+	if r.onHolder != nil {
+		r.onHolder()
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.fails("HolderOfTurn") != nil {
+		return agentlink.TurnUnread
+	}
 	switch i := r.marked(t.TaskID); {
 	case i < 0:
 		return agentlink.TurnOver
@@ -402,21 +530,30 @@ func (r *recorder) HolderOfTurn(_ context.Context, t agentlink.CutTurn) agentlin
 	return agentlink.TurnMine
 }
 
-func (r *recorder) TakeOverTurn(_ context.Context, _ string, t agentlink.CutTurn) (agentlink.TakenTurn, bool) {
+func (r *recorder) TakeOverTurn(_ context.Context, _ string, t agentlink.CutTurn) (agentlink.TakenTurn, bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	i := r.marked(t.TaskID)
 	if i < 0 || r.taken || !t.Held(r.cut[i]) {
-		return agentlink.TakenTurn{}, false
+		return agentlink.TakenTurn{}, false, nil
+	}
+	if err := r.fails("TakeOverTurn"); err != nil {
+		return agentlink.TakenTurn{}, false, err
 	}
 	r.cut[i].CarryOns++
+	if err := r.fails("TakeOverTurn's answer"); err != nil {
+		return agentlink.TakenTurn{}, false, fmt.Errorf("%w: %w", agentlink.ErrMaybeTaken, err)
+	}
 	r.takeovers++
 	past := r.past
 	past.Turn = r.cut[i]
-	return past, true
+	return past, true, nil
 }
 
 func (r *recorder) TakenRequest(_ context.Context, _ string, _ agentlink.CutTurn, key string, p agentlink.PermissionRequest, wait func(string)) (string, string) {
+	if r.onLookedFor != nil {
+		r.onLookedFor()
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.keysAsked = append(r.keysAsked, key)
@@ -428,9 +565,30 @@ func (r *recorder) TakenRequest(_ context.Context, _ string, _ agentlink.CutTurn
 }
 
 func (r *recorder) TakenQuestion(context.Context, agentlink.CutTurn, agentlink.Question) *agentlink.TakenQuestion {
+	if r.onLookedFor != nil {
+		r.onLookedFor()
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.openQuestion
+}
+
+func (r *recorder) AnswerNow(_ context.Context, _, _ string) (string, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.stands, r.stands != ""
+}
+
+func (r *recorder) AgentHasAnswer(_ context.Context, _, requestID string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.hasAnswer = append(r.hasAnswer, requestID)
+}
+
+func (r *recorder) AgentLeftRequest(_ context.Context, _, requestID string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.leftRequests = append(r.leftRequests, requestID)
 }
 
 func (r *recorder) LeaveTurn(_ string, taskID int64) {
@@ -467,9 +625,15 @@ func (r *recorder) AgentHasMessages(_ context.Context, taskID int64, ids []int64
 }
 
 func (r *recorder) WrittenSince(_ context.Context, _ int64, after, _ time.Time) ([]agentlink.Message, error) {
+	if r.onWritten != nil {
+		r.onWritten()
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.writtenAfter = after
+	if err := r.fails("WrittenSince"); err != nil {
+		return nil, err
+	}
 	return r.written, r.writtenErr
 }
 
@@ -477,10 +641,29 @@ func (r *recorder) CutAgentTurns(_ context.Context, _, agent string) ([]agentlin
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.cutAsked = agent
+	if err := r.fails("CutAgentTurns"); err != nil {
+		return nil, err
+	}
+	if r.agentClosed {
+		return nil, nil
+	}
+	return r.listed()
+}
+
+func (r *recorder) MovableAgentTurns(context.Context, string, string) ([]agentlink.CutTurn, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err := r.fails("MovableAgentTurns"); err != nil {
+		return nil, err
+	}
+	return r.listed()
+}
+
+func (r *recorder) listed() ([]agentlink.CutTurn, error) {
 	if r.cutErr != nil {
 		return nil, r.cutErr
 	}
-	if r.unmovable {
+	if r.unmovable || r.cutHeldBy != "" && !slices.Contains(r.detached, r.cutHeldBy) {
 		return nil, nil
 	}
 	return slices.Clone(r.cut), nil
@@ -495,6 +678,51 @@ func (r *recorder) StartCarryOn(_ context.Context, t agentlink.CutTurn, at time.
 	}
 	r.cut[i].CarryOns, r.cut[i].CarriedOnAt = t.CarryOns+1, at
 	return true
+}
+
+func (r *recorder) DeniedCommand(_ context.Context, _ int64, since time.Time) agentlink.Denial {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.deniedSince = since
+	return agentlink.Denial{Command: r.denied, By: r.deniedBy}
+}
+
+// BlockAfterDeny refuses as the database does once the person has written.
+func (r *recorder) BlockAfterDeny(_ context.Context, _ string, taskID int64, since time.Time, except []int64) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.blockSince, r.blockExcept = since, except
+	if r.wroteSince {
+		return false, nil
+	}
+	r.blocked = append(r.blocked, taskID)
+	r.endsAtBlock = r.ends(taskID)
+	return r.failBlock == nil, r.failBlock
+}
+
+func (r *recorder) PostDeniedNote(ctx context.Context, linkID string, taskID int64, note string, d agentlink.Denial) error {
+	_, err := r.PostAgentReply(ctx, linkID, taskID, note)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.noted, r.notedBy = d.Command, d.By
+	return err
+}
+
+func (r *recorder) StoppedOnDeny(context.Context, int64) (agentlink.Denial, int64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.noted == "" {
+		return agentlink.Denial{}, 0
+	}
+	return agentlink.Denial{Command: r.noted, By: r.notedBy}, 7
+}
+
+func (r *recorder) ToldOfDeny(_ context.Context, _, note int64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if note == 7 {
+		r.noted = ""
+	}
 }
 
 func (r *recorder) CarryOnTask(_ context.Context, taskID int64) (string, error) {
@@ -659,12 +887,14 @@ func (a *agent) expect(method string) rpcMessage {
 	}
 }
 
-// expectParams is expect, also checking the params byte for byte.
+// expectParams is expect, also checking the params byte for byte, but for which
+// of the agent's sessions its tools are told they are for: <session>.
 func (a *agent) expectParams(method, params string) rpcMessage {
 	a.t.Helper()
 	m := a.expect(method)
-	if string(m.Params) != params {
-		a.t.Fatalf("%s params were\n%s\nwant\n%s", method, m.Params, params)
+	got := regexp.MustCompile(regexp.QuoteMeta("acp1:"+a.connID)+`/\d+`).ReplaceAllString(string(m.Params), "<session>")
+	if got != params {
+		a.t.Fatalf("%s params were\n%s\nwant\n%s", method, got, params)
 	}
 	return m
 }
@@ -852,7 +1082,7 @@ func TestEngine(t *testing.T) {
 	t.Run("the idle session gets the workspace MCP server and no folder", func(t *testing.T) {
 		a := startAgent(t, &recorder{})
 		a.answer(a.expect("initialize"), string(fixture(t, "initialize.response.json")))
-		a.expectParams("session/new", `{"mcpServers":[{"type":"http","name":"agentrq-workspace","url":"https://agentrq.test/mcp/ws1","headers":[{"name":"Authorization","value":"Bearer t"}]}]}`)
+		a.expectParams("session/new", `{"mcpServers":`+workspaceServers+`}`)
 	})
 
 	t.Run("an agent that refuses http MCP gets no MCP servers", func(t *testing.T) {
@@ -1729,6 +1959,26 @@ func TestEngine(t *testing.T) {
 		})
 	})
 
+	t.Run("a task paused since it was offered is not prompted", func(t *testing.T) {
+		rec := &recorder{failMark: dataerr.ErrTaskPaused}
+		a := startAgent(t, rec)
+		l := a.ready(rec, `{"sessionId":"idle-1"}`)
+		l.DeliverTask(context.Background(), 42, "paused")
+		rec.wait(t, func() bool { return len(rec.ongoing) == 1 })
+		rec.mu.Lock()
+		rec.failMark = nil
+		rec.mu.Unlock()
+		l.DeliverTask(context.Background(), 42, "goes on")
+		if p := string(a.expect("session/prompt").Params); !strings.Contains(p, "goes on") {
+			t.Fatalf("prompted with %s", p)
+		}
+		rec.read(func() {
+			if len(rec.replies) != 0 || len(rec.blocked) != 0 {
+				t.Fatalf("it was given %q and blocked %v", rec.replies, rec.blocked)
+			}
+		})
+	})
+
 	t.Run("a prompt answered with an error posts the error note", func(t *testing.T) {
 		rec := &recorder{failMark: errors.New("database unavailable")}
 		a := startAgent(t, rec)
@@ -1737,11 +1987,11 @@ func TestEngine(t *testing.T) {
 		a.fail(a.expect("session/prompt"), codeInternalError, "model overloaded")
 		rec.wait(t, func() bool { return len(rec.replies) == 1 })
 		rec.read(func() {
-			if want := "42|" + noteAnsweredWithError("model overloaded"); rec.replies[0] != want {
+			if want := "42|" + noteAnsweredWithError("model overloaded") + noteReplyToRestart; rec.replies[0] != want {
 				t.Fatalf("reply was %q, want %q", rec.replies[0], want)
 			}
 		})
-		rec.wait(t, func() bool { return rec.ends(42) == 1 })
+		rec.wait(t, func() bool { return rec.ends(42) == 1 && len(rec.blocked) == 1 })
 		rec.read(func() {
 			if !slices.Equal(rec.blocked, []int64{42}) {
 				t.Fatalf("tasks marked blocked were %v, want [42]: no agent works on it any more", rec.blocked)
@@ -1757,16 +2007,98 @@ func TestEngine(t *testing.T) {
 		a.fail(a.expect("session/prompt"), codeInternalError, "Authentication required")
 		rec.wait(t, func() bool { return rec.ends(42) == 1 })
 		rec.read(func() {
-			if want := []string{"42|" + noteAnsweredWithError("Authentication required")}; !slices.Equal(rec.replies, want) {
+			if want := []string{"42|" + noteAnsweredWithError("Authentication required") + noteReplyToRestart}; !slices.Equal(rec.replies, want) {
 				t.Fatalf("replies were %q, want %q", rec.replies, want)
+			}
+		})
+	})
+
+	// What the agent said first may be its opening line: killed in the middle
+	// of its work, it left its task "ongoing" for ever.
+	for name, says := range map[string]func(*agent, *recorder){
+		"in its turn": func(a *agent, _ *recorder) { a.chunk("idle-1", "agent_message_chunk", "I will look into it.") },
+		"with the reply tool": func(a *agent, r *recorder) {
+			e := r.link(t).(*link).e
+			e.mu.Lock()
+			s := e.sessions.byTask[42]
+			e.mu.Unlock()
+			s.proj.recordToolReply("I will look into it.")
+		},
+	} {
+		t.Run("an agent that broke off after it wrote "+name+" leaves its task blocked", func(t *testing.T) {
+			rec := &recorder{}
+			a := startAgent(t, rec)
+			l := a.ready(rec, `{"sessionId":"idle-1"}`)
+			l.DeliverTask(context.Background(), 42, "go")
+			p := a.expect("session/prompt")
+			l.DeliverTask(agentlink.WithStatusCheck(context.Background()), 42, "how is it going?")
+			says(a, rec)
+			a.fail(p, codeInternalError, "process killed")
+			rec.wait(t, func() bool { return len(rec.blocked) == 1 })
+			rec.read(func() {
+				if want := "reply:" + noteAnsweredWithError("process killed") + noteReplyToRestart; !slices.Contains(rec.log, want) {
+					t.Errorf("the human read %q, want %q in it", rec.log, want)
+				}
+				if rec.endsAtBlock != 1 {
+					t.Errorf("blocked with %d turn ends posted, want after the footer", rec.endsAtBlock)
+				}
+			})
+			a.quiet() // nor does a status check start it again
+			l.DeliverTask(context.Background(), 42, "go on")
+			a.expectPrompt("idle-1", "go on")
+		})
+	}
+
+	t.Run("a message already waiting goes on with the task, so the note asks for none", func(t *testing.T) {
+		rec := &recorder{}
+		a := startAgent(t, rec)
+		l := a.ready(rec, `{"sessionId":"idle-1"}`)
+		l.DeliverTask(context.Background(), 42, "go")
+		p := a.expect("session/prompt")
+		l.DeliverTask(context.Background(), 42, "and this")
+		a.fail(p, codeInternalError, "process killed")
+		a.expectPrompt("idle-1", "and this")
+		rec.read(func() {
+			if want := []string{"42|" + noteAnsweredWithError("process killed")}; !slices.Equal(rec.replies, want) || len(rec.blocked) != 0 {
+				t.Fatalf("replies %q and blocked %v, want only %q: the agent works on it", rec.replies, rec.blocked, want)
+			}
+		})
+	})
+
+	// The footer has the composer send what it held, which can be stored before
+	// the block is.
+	t.Run("a message written as the turn fails leaves the task ongoing", func(t *testing.T) {
+		rec, a, l, p := firstTurn(t, agentOpts{})
+		rec.read(func() { rec.wroteSince = true })
+		before := time.Now()
+		a.fail(p, codeInternalError, "process killed")
+		waitFor(t, func() bool { return len(l.(*link).Tasks()) == 0 })
+		rec.read(func() {
+			if len(rec.blocked) != 0 || rec.blockSince.IsZero() || rec.blockSince.After(before) {
+				t.Fatalf("blocked %v, asked since %v, want it left alone, and asked since the prompt", rec.blocked, rec.blockSince)
+			}
+		})
+	})
+
+	t.Run("a task the agent moved on without a word keeps its status, and gets the note", func(t *testing.T) {
+		rec := &recorder{movedOn: true}
+		a := startAgent(t, rec)
+		l := a.ready(rec, `{"sessionId":"idle-1"}`)
+		l.DeliverTask(context.Background(), 42, "go")
+		a.fail(a.expect("session/prompt"), codeInternalError, "process killed")
+		rec.wait(t, func() bool { return rec.ends(42) == 1 })
+		waitFor(t, func() bool { return len(l.(*link).Tasks()) == 0 })
+		rec.read(func() {
+			if want := []string{"42|" + noteAnsweredWithError("process killed")}; !slices.Equal(rec.replies, want) || len(rec.blocked) != 0 {
+				t.Fatalf("replies %q and blocked %v, want only %q", rec.replies, rec.blocked, want)
 			}
 		})
 	})
 
 	// The work is answered; an error after it is a detail for the trajectory,
 	// not a warning at the bottom of the thread.
-	t.Run("an error after the agent replied is a notice, not a note", func(t *testing.T) {
-		rec := &recorder{}
+	t.Run("an error after the agent replied and completed the task is a notice, not a note", func(t *testing.T) {
+		rec := &recorder{movedOn: true}
 		a := startAgent(t, rec)
 		l := a.ready(rec, `{"sessionId":"idle-1"}`)
 		l.DeliverTask(context.Background(), 42, "go")
@@ -1797,7 +2129,7 @@ func TestEngine(t *testing.T) {
 		l.DeliverTask(context.Background(), 42, "go")
 		rec.wait(t, func() bool { return len(rec.replies) == 1 })
 		rec.read(func() {
-			if want := "42|" + noteAnsweredWithError(errTooManyCalls.Error()); rec.replies[0] != want {
+			if want := "42|" + noteAnsweredWithError(errTooManyCalls.Error()) + noteReplyToRestart; rec.replies[0] != want {
 				t.Fatalf("reply was %q, want %q", rec.replies[0], want)
 			}
 		})

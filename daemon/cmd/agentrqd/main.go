@@ -200,6 +200,17 @@ func cmdEnrol(ctx context.Context, args []string) error {
 		return err
 	}
 
+	// Held from here to the last write, and read again: another command may
+	// have written meanwhile.
+	unlock, err := lockState(st.dir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if file, err = st.load(); err != nil {
+		return err
+	}
+
 	p := config.Profile{
 		ID:        *profile,
 		Label:     *label,
@@ -229,7 +240,11 @@ func cmdEnrol(ctx context.Context, args []string) error {
 		return err
 	}
 
-	if err := st.tokens.Set(p.ID, resp.MachineToken); err != nil {
+	// The code is spent: a token written and not synced still needs its profile
+	// saved, or the two name different machines.
+	if err := st.tokens.Set(p.ID, resp.MachineToken); errors.Is(err, secret.ErrNotSynced) {
+		fmt.Fprintf(os.Stderr, "\nThe token may not survive a power cut, after which this machine needs enrolling again: %v\n", err)
+	} else if err != nil {
 		return err
 	}
 	if err := st.save(file); err != nil {
@@ -242,6 +257,8 @@ func cmdEnrol(ctx context.Context, args []string) error {
 		fmt.Fprintf(os.Stderr, "\n%s\n", w)
 	}
 	proxyEnv(fs)
+	// Served from here on, which writes under the same lock.
+	unlock()
 	return serveAfterEnrol(ctx, st.dir, time.Now())
 }
 
@@ -313,6 +330,11 @@ func cmdDisable(args []string) error {
 	if err != nil {
 		return err
 	}
+	unlock, err := lockState(st.dir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	file, err := st.load()
 	if err != nil {
 		return err

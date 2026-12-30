@@ -1,8 +1,8 @@
 # Deleting an account
 
-> Read before changing `repository/base/account_deletion.go`,
-> `repository/accounts`, `controller/deletedaccounts` or the `users` table, and
-> when adding a table.
+> Read before changing `repository/base/account_deletion.go` (which empties an
+> account too), `repository/accounts`, `controller/deletedaccounts` or the
+> `users` table, and when adding a table.
 
 - **The server keeps no account but root** (`accounts.RootOnly`); any other is
   in the table of the add-on that keeps them. Read them through
@@ -28,11 +28,17 @@
   answers: refuse a deleted account by its token, not by a missing row.
 - **An account is never written with `Save`**: finding no row it inserts one, so a
   sign-in under way would bring a deleted account back.
+- **Who left an account turns into a row for member 0** as they are cleared:
+  their id goes, and the account still lists what somebody who left may reach.
 - **Tokens name an account, and nothing is stored for them**, so
   `TokenConfig.AccountDeleted` is what stops them, from a list each instance
   holds in memory: at once here, within 30 seconds on another instance. The
   row is what the list is read from, so it is never removed: with it gone, a
   launch token would work again for its 30 days.
+- **A token is checked only when a connection opens, so `closeAccount` ends
+  them.** An event stream, terminal or browser socket is held by the person and
+  the account, and ends with either; a new one must be too. Streams end first,
+  and no close waits on a socket's write: a stalled one would hold the rest.
 - **The queue forgets an account once it is taken**, so its row's `cleared_at` is
   what says its data is gone: the daily job, which also runs soon after a
   start, clears whoever has none, whatever their age. It clears everyone again
@@ -55,3 +61,22 @@
   statement, and retries what a write under way refuses.** Without the
   snapshot a task written meanwhile is deleted with its file never listed;
   without the lock and the retry an agent's message fails the whole deletion.
+- **Emptying an account (`Host.EmptyAccount`) is the deletion's clearing with
+  the account kept**: its row, picture and `keptWhenEmptied`. A new table goes
+  with both unless it is listed there. No `AccountDeletion` is recorded, or the
+  account would be signed out and cleared again for ever.
+- **It closes its own workspaces' servers before it tells of the deletions**:
+  `Manager.RemoveAccount` alone would answer no agent. Pages are not closed,
+  or they miss the events.
+- **It may run on an instance that does not own the account.** The owner hears
+  of the workspaces by their delete events, and stops the sessions at the
+  machine's next heartbeat, which names sessions with no row. agentrqd older
+  than 0.19.15 names none as its own: its agents run on, refused.
+- **Emptying takes the add-on's check inside its transaction**, so an account
+  opened again is not emptied. Asked before it, a reopening falls in between.
+- **A table that emptying deletes from is counted by the look too**, from the
+  same `childRows` and `userIDTables`, or it deletes what was never shown.
+- **Its Slack and GitLab tokens are ended after the commit**, as a refused
+  check must leave them working. A server killed just then leaves them.
+- **It closes with `CloseOpen`, never `CloseAccount`**, which refuses the id
+  from then on: its person goes on using the server.

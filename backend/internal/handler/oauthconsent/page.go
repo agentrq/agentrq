@@ -146,6 +146,7 @@ button:focus-visible { outline: 3px solid var(--muted); outline-offset: 2px; }
   {{end}}
 
   <dl class="rows">
+    {{if .OrganizationName}}<div class="row"><dt>Organization</dt><dd data-test="consent-organization">{{.OrganizationName}}</dd></div>{{end}}
     {{if not .Levels}}<div class="row"><dt>It will be able to</dt><dd data-test="consent-access">{{.Access}}</dd></div>{{end}}
     <div class="row"><dt>Sends you back to</dt><dd data-test="consent-destination">{{.Destination}}</dd></div>
     {{if .Email}}<div class="row"><dt>Signed in as</dt><dd data-test="consent-account">{{.Email}}</dd></div>{{end}}

@@ -5,11 +5,13 @@
 package coremcp
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/http"
 	"net/url"
@@ -21,9 +23,11 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	mcpevent "github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/clientip"
 	"github.com/agentrq/agentrq/backend/internal/handler/authmd"
 	"github.com/agentrq/agentrq/backend/internal/handler/authzanswer"
 	"github.com/agentrq/agentrq/backend/internal/handler/oauthconsent"
+	"github.com/agentrq/agentrq/backend/internal/handler/requestbody"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/authz"
 	"github.com/agentrq/agentrq/backend/internal/service/hosts"
@@ -33,6 +37,14 @@ import (
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
 )
+
+// ClosedAccounts is what the server and its consent page ask of the closed
+// accounts.
+type ClosedAccounts interface {
+	mcpevent.Closing
+	oauthconsent.Closed
+	Watch(ctx context.Context, userID int64) <-chan struct{}
+}
 
 type Params struct {
 	Crud crud.Controller
@@ -45,8 +57,12 @@ type Params struct {
 	Launcher AgentLauncher
 	// Agents says whether an agent is attached to a workspace, and its model.
 	Agents AgentPresence
+	// Terminals is what agents' terminals showed; nil shows none.
+	Terminals TerminalTexts
 	// Notifier sends a follow-up to an agent working on its task.
 	Notifier TaskNotifier
+	// Servers are the workspaces' running MCP servers, told of a rename.
+	Servers  WorkspaceServers
 	TokenSvc auth.TokenService
 	// Authz asks the add-on that decides what a signed-in person may do;
 	// nil without one.
@@ -72,11 +88,14 @@ type Params struct {
 	TaskListeners *TaskListeners
 	// AddOns are what the add-ons that are on add to the server.
 	AddOns AddOns
+	// Closed are the closed accounts, whose apps are refused; nil, none.
+	Closed ClosedAccounts
 }
 
 type Handler interface{}
 
 type handler struct {
+	closed        oauthconsent.Closed
 	coremcpServer *WorkspaceServer
 	crud          crud.Controller
 	tokenSvc      auth.TokenService
@@ -133,10 +152,13 @@ func New(p Params) (Handler, error) {
 	}
 
 	srv := newServer(p.Crud, p.Deployment.AppURL(), p.PubSub, cmp.Or(p.TaskListeners, NewTaskListeners()), p.AddOns)
+	srv.setClosed(p.Closed)
 	srv.forks = p.ForkMerger
 	srv.launcher = p.Launcher
 	srv.agents = p.Agents
+	srv.terminals = p.Terminals
 	srv.notifier = p.Notifier
+	srv.servers = p.Servers
 	srv.workspaceMCPURL = p.Deployment.WorkspaceMCPURL()
 	if p.Pano != nil {
 		srv.pano = p.Pano
@@ -148,6 +170,7 @@ func New(p Params) (Handler, error) {
 		authn:         p.Authn,
 		authz:         p.Authz,
 		cimd:          cimd,
+		closed:        p.Closed,
 		baseURL:       p.Deployment.AppURL(),
 		deployment:    p.Deployment,
 		addOns:        p.AddOns,
@@ -292,7 +315,7 @@ const (
 )
 
 var supervisorLevels = []oauthconsent.Level{
-	{Value: levelReadWrite, Label: "Read and write", Access: "Act as your supervisor across every workspace on this account: create, change and fork workspaces, and read, create, change and delete their tasks."},
+	{Value: levelReadWrite, Label: "Read and write", Access: "Act as the supervisor of every workspace on this account: create, change and fork workspaces, and read, create, change and delete their tasks."},
 	{Value: levelReadOnly, Label: "Read only", Access: "See every workspace on this account, with its tasks, messages, memory, skills, events, workflows, machines and Pano docs, but change nothing."},
 }
 
@@ -402,8 +425,12 @@ func (h *handler) oauthRegisterHandler() http.Handler {
 			return
 		}
 
+		body, ok := requestbody.Read(w, r)
+		if !ok {
+			return
+		}
 		var payload map[string]interface{}
-		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+		if err := json.Unmarshal(body, &payload); err != nil {
 			registrationError(w, "invalid_client_metadata", "request body must be a JSON object")
 			return
 		}
@@ -456,7 +483,7 @@ func (h *handler) oauthRegisterHandler() http.Handler {
 
 func (h *handler) streamableHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ev := zlog.Debug().Str("method", r.Method).Str("path", r.URL.Path).Str("remote", r.RemoteAddr)
+		ev := zlog.Debug().Str("method", r.Method).Str("path", svclog.Path(r.URL.Path)).Str("remote", r.RemoteAddr)
 		svclog.Headers(ev, r.Header).Msg("CoreMCP call")
 
 		if wantsSetupPage(r) {
@@ -470,7 +497,12 @@ func (h *handler) streamableHandler() http.Handler {
 			return
 		}
 
-		claims, err := h.tokenSvc.ValidateToken(queryToken)
+		claims, err := h.tokenSvc.ValidateAgentToken(r.Context(), queryToken)
+		// Not a challenge: nobody was refused.
+		if errors.Is(err, auth.ErrUnavailable) {
+			sendJSONRPCError(w, msgTokenUnchecked, jsonrpc.CodeInternalError, http.StatusServiceUnavailable)
+			return
+		}
 		// Not a challenge: signing in again here would not make it the right
 		// URL.
 		if errors.Is(err, auth.ErrOtherRegion) {
@@ -521,8 +553,14 @@ func (h *handler) streamableHandler() http.Handler {
 				return
 			}
 			ctx = entity.WithCallingSupervisor(ctx, id)
+			// Its token names nobody: what it makes is work of its task's people.
+			ctx = entity.WithAgentAt(ctx, id, 0, 0)
 		}
+		// A member's listen stays open, so it is watched.
+		ctx, stop := auth.WhileMember(ctx, h.tokenSvc, claims)
+		defer stop()
 		ctx = context.WithValue(ctx, auth.CtxKeyMCPClaims, claims)
+		ctx = entity.WithTokensPerson(ctx, claims.Member, claims.Subject, claims.ByHand)
 		ctx = entity.WithAccountServer(ctx)
 		// Every write a tool makes is audited as the supervisor's agent's.
 		ctx = audit.ContextWithClient(ctx, audit.ClientFromRequest(r, audit.ActorAgent, audit.RequestSourceCoreMCP, userID))
@@ -531,6 +569,14 @@ func (h *handler) streamableHandler() http.Handler {
 		}
 
 		zlog.Debug().Str("user_id", userID).Str("method", r.Method).Msg("CoreMCP streamable handler")
+
+		if r.Method == http.MethodPost {
+			body, ok := requestbody.Read(w, r)
+			if !ok {
+				return
+			}
+			r.Body = io.NopCloser(bytes.NewReader(body))
+		}
 
 		h.coremcpServer.Handler().ServeHTTP(w, r.WithContext(ctx))
 	})
@@ -609,7 +655,7 @@ const scopeSupervisorToken = "supervisor_token:create"
 
 func (h *handler) oauthAuthorizeHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var userID, email string
+		var personID, accountID, email string
 		var who auth.Identity
 		if token := auth.SessionCookie(h.tokenSvc, auth.CookieValues(r, "at")); token != "" {
 			signedIn, err := auth.AuthenticatorOr(h.authn, h.tokenSvc).Authenticate(r.Context(), token)
@@ -617,9 +663,13 @@ func (h *handler) oauthAuthorizeHandler() http.Handler {
 				http.Error(w, auth.ErrUnavailable.Error(), http.StatusServiceUnavailable)
 				return
 			}
+			if reason := auth.AccountRefused(err); reason != "" {
+				http.Error(w, reason, http.StatusForbidden)
+				return
+			}
 			if err == nil {
 				who = signedIn
-				userID = who.UserID
+				personID, accountID = who.PersonID, who.AccountID()
 				email = who.Email
 			}
 		}
@@ -636,11 +686,16 @@ func (h *handler) oauthAuthorizeHandler() http.Handler {
 		client := oauthconsent.Client{ID: clientID}
 		switch {
 		case clientID != "" && h.cimd.IsClientIDURL(clientID):
-			metadata, err := h.cimd.Resolve(r.Context(), clientID)
+			metadata, err := h.cimd.Resolve(r.Context(), clientID, clientip.FromRequest(r))
 			if err != nil {
 				// The draft requires aborting the authorization request when
 				// the client's metadata document can't be fetched/validated.
 				zlog.Warn().Err(err).Str("client_id", clientID).Msg("CIMD resolution failed")
+				if errors.Is(err, auth.ErrCIMDBusy) {
+					w.Header().Set("Retry-After", "5")
+					http.Error(w, "temporarily_unavailable: the server is busy checking other clients, try again in a moment", http.StatusServiceUnavailable)
+					return
+				}
 				http.Error(w, "invalid_client: could not resolve client_id metadata document", http.StatusBadRequest)
 				return
 			}
@@ -668,7 +723,7 @@ func (h *handler) oauthAuthorizeHandler() http.Handler {
 			return
 		}
 
-		if userID == "" {
+		if personID == "" {
 			returnURL := hosts.ReturnURL(h.requestOrigin(r), h.baseURL, r.Host, r.URL.Path)
 			if r.URL.RawQuery != "" {
 				returnURL += "?" + r.URL.RawQuery
@@ -677,16 +732,22 @@ func (h *handler) oauthAuthorizeHandler() http.Handler {
 			return
 		}
 
+		if oauthconsent.Refused(w, h.closed, accountID) {
+			return
+		}
+
 		// The app is given the whole account, which no REST route does.
 		if refused, err := h.authz.Allow(r.Context(), who, scopeSupervisorToken); err != nil {
-			authzanswer.Answer(w, r, audit.RequestSourceCoreMCP, userID, scopeSupervisorToken, refused, err)
+			authzanswer.Answer(w, r, audit.RequestSourceCoreMCP, personID, accountID, scopeSupervisorToken, refused, err)
 			return
 		}
 
 		// Being signed in is not consent: the person sees who is asking and
 		// for what, and the code is issued only when they press Allow.
 		oauthconsent.Serve(w, r, h.tokenSvc, oauthconsent.Request{
-			UserID:                 userID,
+			PersonID:               personID,
+			AccountID:              accountID,
+			OrganizationName:       who.OrganizationName,
 			Email:                  email,
 			Client:                 client,
 			RedirectURI:            redirectURI,
@@ -697,11 +758,11 @@ func (h *handler) oauthAuthorizeHandler() http.Handler {
 			Levels:                 supervisorLevels,
 			Selected:               requestedLevel(r.URL.Query().Get("scope")),
 			Issue: func(level string) (string, error) {
-				return h.tokenSvc.CreateOAuthCodeToken(userID, levelResource(level), codeChallenge)
+				return h.tokenSvc.CreateOAuthCodeToken(accountID, auth.Member(personID), levelResource(level), codeChallenge)
 			},
 			Decided: func(allowed bool, level string) {
 				h.crud.RecordOAuthConsent(r.Context(), entity.RecordOAuthConsentRequest{
-					UserID:   monoflake.IDFromBase62(userID).Int64(),
+					UserID:   monoflake.IDFromBase62(accountID).Int64(),
 					Allowed:  allowed,
 					ReadOnly: level == levelReadOnly,
 				})
@@ -746,7 +807,12 @@ func (h *handler) oauthTokenHandler() http.Handler {
 			e.Msg("OAuth token refused")
 		}
 
-		claims, err := h.tokenSvc.ValidateToken(tokenStr)
+		claims, err := h.tokenSvc.ValidateAgentToken(r.Context(), tokenStr)
+		// Nobody was refused: the client asks again.
+		if errors.Is(err, auth.ErrUnavailable) {
+			http.Error(w, `{"error": "temporarily_unavailable"}`, http.StatusServiceUnavailable)
+			return
+		}
 		if errors.Is(err, auth.ErrOtherRegion) {
 			refused("other_region", "")
 			w.WriteHeader(http.StatusUnauthorized)
@@ -820,13 +886,13 @@ func (h *handler) oauthTokenHandler() http.Handler {
 			}
 		}
 
-		accessToken, err := h.tokenSvc.CreateSupervisorToken(userID, resource, "access")
+		accessToken, err := h.tokenSvc.CreateSupervisorToken(userID, auth.Member(claims.Member), resource, "access")
 		if err != nil {
 			http.Error(w, `{"error": "server_error"}`, http.StatusInternalServerError)
 			return
 		}
 
-		refreshToken, err := h.tokenSvc.CreateSupervisorToken(userID, resource, "refresh")
+		refreshToken, err := h.tokenSvc.CreateSupervisorToken(userID, auth.Member(claims.Member), resource, "refresh")
 
 		audit.RequestSuccess(r, audit.AuthOAuthTokenIssue, audit.ActorAgent, audit.RequestSourceCoreMCP).Str("grant_type", grantType).
 			Str("user_id", userID).Str("resource", resource).Msg("OAuth token issued")

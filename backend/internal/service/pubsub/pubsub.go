@@ -5,6 +5,7 @@
 package pubsub
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"sync"
@@ -23,12 +24,23 @@ type (
 		Publish(ctx context.Context, req PublishRequest) (*PublishResponse, error)
 		Subscribe(ctx context.Context, req SubscribeRequest) (*SubscribeResponse, error)
 		Unsubscribe(ctx context.Context, req UnsubscribeRequest) error
+		// Close hands the events under way to their subscribers, ends every
+		// subscription and waits until each has handled what it got, within
+		// ctx. What is published after it goes to nobody, and Subscribe fails.
+		Close(ctx context.Context) error
 	}
 
 	service struct {
 		cfg     pubsubConfig
 		idgen   idgen.Service
 		pubsubs sync.Map
+
+		mu     sync.Mutex
+		closed bool
+		// delivering are the publishes not yet handed to every subscriber,
+		// and quiet is closed when there is none, while Close waits for that.
+		delivering int
+		quiet      chan struct{}
 	}
 
 	Params struct {
@@ -50,6 +62,9 @@ type (
 		// sending are the sends to channel under way. One is added under the
 		// pubsub's lock, while the subscriber is in it.
 		sending *sync.WaitGroup
+		// done is closed once the reader has handled its last event.
+		done  chan struct{}
+		tells int
 	}
 
 	pubsubConfig struct {
@@ -164,20 +179,29 @@ func (c *service) Subscribe(ctx context.Context, req SubscribeRequest) (*Subscri
 
 	freshCtx, freshCancel := context.WithCancel(context.Background())
 	subscriber := subscriber{
-		channel: make(chan any),
+		channel: make(chan any, req.Buffer),
 		id:      id,
 		ctx:     freshCtx,
 		cancel:  freshCancel,
 		sending: &sync.WaitGroup{},
+		done:    make(chan struct{}),
+		tells:   req.Tells,
 	}
 
+	// Under the lock: added before Close ends the subscriptions it is one of
+	// them, and later it is refused.
 	pubsub.mutex.Lock()
+	defer pubsub.mutex.Unlock()
+	if c.isClosed() {
+		freshCancel()
+		return nil, err.Error{Code: 503, Message: "pubsub is closed", Data: map[string]any{"id": req.PubSubID}}
+	}
 	pubsub.subscribers = append(pubsub.subscribers, subscriber)
-	pubsub.mutex.Unlock()
 
 	return &SubscribeResponse{
 		ID:     subscriber.id,
 		Events: subscriber.channel,
+		done:   sync.OnceFunc(func() { close(subscriber.done) }),
 	}, nil
 }
 
@@ -241,6 +265,9 @@ func (c *service) publish(id int64, e any) (int, error) {
 		}
 	}
 
+	if !c.delivery() {
+		return 0, nil
+	}
 	pubsub.mutex.RLock()
 	subscribers := make([]subscriber, len(pubsub.subscribers))
 	copy(subscribers, pubsub.subscribers)
@@ -250,6 +277,7 @@ func (c *service) publish(id int64, e any) (int, error) {
 	pubsub.mutex.RUnlock()
 
 	go func(e any, subscribers []subscriber) {
+		defer c.delivered()
 		timeoutDuration := c.cfg.MaxDurationForSubscriberToReceive
 		opCtx, cancel := context.WithTimeout(context.Background(), timeoutDuration)
 		defer cancel()
@@ -271,6 +299,112 @@ func (c *service) publish(id int64, e any) (int, error) {
 	}(e, subscribers)
 
 	return len(subscribers), nil
+}
+
+func (c *service) isClosed() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.closed
+}
+
+// delivery counts a publish in, and is false once the service is closed.
+func (c *service) delivery() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return false
+	}
+	c.delivering++
+	return true
+}
+
+func (c *service) delivered() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.delivering--; c.delivering == 0 && c.quiet != nil {
+		close(c.quiet)
+		c.quiet = nil
+	}
+}
+
+func (c *service) Close(ctx context.Context) error {
+	highest := 0
+	c.each(func(p *pubsub) {
+		for _, sub := range p.subscribers {
+			highest = max(highest, sub.tells)
+		}
+	})
+	var err error
+	// Those that publish while they handle go first, while the subscribers
+	// that hear them are still there.
+	for tells := highest; tells >= 0; tells-- {
+		err = cmp.Or(err, c.waitForDeliveries(ctx, tells == 0))
+		err = cmp.Or(err, waitDone(ctx, c.end(tells)))
+	}
+	return err
+}
+
+// each runs f on every pubsub, under its lock.
+func (c *service) each(f func(*pubsub)) {
+	c.pubsubs.Range(func(_, v any) bool {
+		p := v.(*pubsub)
+		p.mutex.Lock()
+		defer p.mutex.Unlock()
+		f(p)
+		return true
+	})
+}
+
+// end ends the subscriptions that tell this much or more, and answers them.
+func (c *service) end(tells int) []subscriber {
+	var ended []subscriber
+	c.each(func(p *pubsub) {
+		var kept []subscriber
+		for _, s := range p.subscribers {
+			if s.tells < tells {
+				kept = append(kept, s)
+				continue
+			}
+			s.end()
+			ended = append(ended, s)
+		}
+		p.subscribers = kept
+	})
+	return ended
+}
+
+// waitDone waits until each subscriber has handled what it got.
+func waitDone(ctx context.Context, ended []subscriber) error {
+	for _, s := range ended {
+		select {
+		case <-s.done:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return nil
+}
+
+// waitForDeliveries waits until no publish is under way, those a subscriber
+// makes while handling one included; last closes the service to more.
+func (c *service) waitForDeliveries(ctx context.Context, last bool) error {
+	for {
+		c.mu.Lock()
+		if c.delivering == 0 || ctx.Err() != nil {
+			c.closed = c.closed || last
+			c.mu.Unlock()
+			return ctx.Err()
+		}
+		if c.quiet == nil {
+			c.quiet = make(chan struct{})
+		}
+		quiet := c.quiet
+		c.mu.Unlock()
+		select {
+		case <-quiet:
+		case <-ctx.Done():
+		}
+	}
 }
 
 // utility functions

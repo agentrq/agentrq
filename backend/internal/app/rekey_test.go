@@ -27,14 +27,14 @@ import (
 	"gorm.io/gorm/schema"
 
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/internal/controller/agentlaunch"
 	"github.com/agentrq/agentrq/backend/internal/controller/rekey"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
+	"github.com/agentrq/agentrq/backend/internal/service/config"
 	"github.com/agentrq/agentrq/backend/internal/service/security"
 )
-
-const otherKeyEnv = "AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY"
 
 // ownKey is a key nobody else has, made for one test.
 func ownKey(t *testing.T) string {
@@ -73,9 +73,12 @@ func TestRekeyMovesAServerToANewKey(t *testing.T) {
 			withAddOns(t, vault(vaultSealed))
 			ctx := context.Background()
 			old, next := ownKey(t), ownKey(t)
+			next = next[:7] + "," + next[8:] // a comma in a key is part of it
 			keys := func(current, other string) {
+				if other != "" {
+					current += "," + other
+				}
 				t.Setenv(newKeyEnv, current)
-				t.Setenv(otherKeyEnv, other)
 			}
 			load := func() Config {
 				t.Helper()
@@ -126,7 +129,11 @@ func TestRekeyMovesAServerToANewKey(t *testing.T) {
 			oidc.ClientSecret, oidc.Nonce = seal("oidc")
 			db := cfg.DB.Conn(ctx)
 			// An agent that keeps running throughout.
-			agent := model.Session{ID: 1, UserID: 1, MachineID: 1, WorkspaceID: 1, Status: "running", TokenKey: newRestarter(cfg, nil, nil).TokenKey()}
+			key, err := newRestarter(cfg, nil, &agentlaunch.Launcher{}, nil).TokenKey(ctx, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			agent := model.Session{ID: 1, UserID: 1, MachineID: 1, WorkspaceID: 1, Status: "running", TokenKey: key}
 			for _, row := range []any{&link, &conn, &oidc, &model.HookRegistration{ID: 1, Name: "h", Inputs: hookInputs, Routes: "{}"}, &vaultItem{ID: 1, Secret: vaulted}, &agent} {
 				if err := db.Create(row).Error; err != nil {
 					t.Fatal(err)
@@ -136,7 +143,10 @@ func TestRekeyMovesAServerToANewKey(t *testing.T) {
 			// Its secret is the same one, so no start is to start it again.
 			keepsRunning := func(cfg Config) {
 				t.Helper()
-				key := newRestarter(cfg, nil, nil).TokenKey()
+				key, err := newRestarter(cfg, nil, &agentlaunch.Launcher{}, nil).TokenKey(ctx, "")
+				if err != nil {
+					t.Fatal(err)
+				}
 				stale, err := base.New(cfg.DB).StaleSessions(ctx, 1, 1, key, time.Time{})
 				var got model.Session
 				if err == nil {
@@ -165,7 +175,7 @@ func TestRekeyMovesAServerToANewKey(t *testing.T) {
 				t.Fatalf("check = %q, %v", out, err)
 			}
 			out, err = run()
-			if err != nil || !strings.Contains(out, "Nothing is left under the other key: remove AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY") {
+			if err != nil || !strings.Contains(out, "Nothing is left under the old key: remove the old key and the comma from AGENTRQ_SECRETS_ENCRYPTION_KEY") {
 				t.Fatalf("rekey = %q, %v", out, err)
 			}
 			for _, secret := range []string{old, next, "vaulted", "refresh", hookInputs} {
@@ -232,30 +242,56 @@ func TestRekeyMovesAServerToANewKey(t *testing.T) {
 	}
 }
 
-// The other key is never stored, nor shown by the admin pages.
-func TestTheOtherKeyStaysInTheEnv(t *testing.T) {
+// The other key comes from the key's one variable alone: it is never stored nor
+// shown by the admin pages, and no yaml and no admin can set it.
+func TestTheOtherKeyIsNoSetting(t *testing.T) {
+	ctx := context.Background()
 	setConfigEnv(t)
 	t.Setenv("AGENTRQ_SQLITE_DSN", filepath.Join(t.TempDir(), "agentrq.db"))
-	other := ownKey(t)
-	t.Setenv(otherKeyEnv, other)
-	cfg, err := Load(bundledConfig(t))
-	if err != nil {
-		t.Fatal(err)
+	other, planted := ownKey(t), ownKey(t)
+	setting := []byte(`{"secretsEncryptionOtherKey": "` + planted + `"}`)
+	load := func(want string) Config {
+		t.Helper()
+		base, err := config.Overlay(bundledConfig(t), map[string][]byte{"auth": setting})
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := Load(base)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Auth.SecretsEncryptionKey != testTokenKey || cfg.Auth.SecretsEncryptionOtherKey != want {
+			t.Error("the keys are not the variable's")
+		}
+		return cfg
 	}
-	defer cfg.DB.Close(context.Background())
-	if cfg.Auth.SecretsEncryptionOtherKey != other {
-		t.Error("the env var is not read")
-	}
-	for _, b := range mustList(t, cfg.AppConfig) {
-		if b.Key == "auth" && (strings.Contains(string(b.Value), "secretsEncryption") || strings.Contains(string(b.Value), other)) {
-			t.Error("the auth block holds a key")
+	absent := func(cfg Config) {
+		t.Helper()
+		for _, b := range mustList(t, cfg.AppConfig) {
+			if b.Key == "auth" && strings.Contains(string(b.Value), "secretsEncryption") {
+				t.Error("the auth block lists a key")
+			}
+		}
+		var row model.AppConfiguration
+		if err := cfg.DB.Conn(ctx).First(&row, "config_key = ?", "auth").Error; err != nil {
+			t.Fatal(err)
+		}
+		if stored, err := security.Decrypt(row.Val, testTokenKey, row.Nonce); err != nil || strings.Contains(stored, "secretsEncryption") {
+			t.Errorf("the auth block stores a key, or does not open: %v", err)
 		}
 	}
-
-	t.Setenv(otherKeyEnv, "short")
-	if _, err := Load(bundledConfig(t)); err == nil || !strings.Contains(err.Error(), "secretsEncryptionOtherKey") {
-		t.Errorf("a short other key: %v", err)
+	t.Setenv(newKeyEnv, testTokenKey+","+other)
+	cfg := load(other)
+	absent(cfg)
+	if _, err := cfg.AppConfig.Update(ctx, entity.UpdateAppConfigurationRequest{Key: "auth", Value: setting, Reason: "test", AdminID: 1}); err != nil {
+		t.Fatal(err)
 	}
+	absent(cfg)
+	cfg.DB.Close(ctx)
+	t.Setenv(newKeyEnv, testTokenKey)
+	cfg = load("")
+	absent(cfg)
+	cfg.DB.Close(ctx)
 }
 
 func TestRekeyRefusesToRun(t *testing.T) {
@@ -289,7 +325,7 @@ func TestRekeyRefusesToRun(t *testing.T) {
 			t.Errorf("%v on a new database: %v", args, err)
 		}
 	}
-	t.Setenv(otherKeyEnv, ownKey(t))
+	t.Setenv(newKeyEnv, ownKey(t)+","+ownKey(t))
 	if _, err := run(); !errors.Is(err, rekey.ErrNoConfig) {
 		t.Errorf("a new database: %v", err)
 	}
@@ -332,8 +368,7 @@ func TestRekeySaysWhatItLeft(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg.DB.Close(ctx)
-	t.Setenv(newKeyEnv, next)
-	t.Setenv(otherKeyEnv, old)
+	t.Setenv(newKeyEnv, next+","+old)
 
 	var out bytes.Buffer
 	if err := Rekey(ctx, bundledConfig(t), nil, &out); !errors.Is(err, rekey.ErrUnreadable) || !strings.Contains(out.String(), "hook_registrations") {
@@ -388,8 +423,7 @@ func TestRekeyMovesAValueWrittenDuringIt(t *testing.T) {
 	if err := cfg.DB.Conn(ctx).Exec(trigger).Error; err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv(newKeyEnv, next)
-	t.Setenv(otherKeyEnv, old)
+	t.Setenv(newKeyEnv, next+","+old)
 	var out bytes.Buffer
 	if err := Rekey(ctx, bundledConfig(t), nil, &out); err != nil {
 		t.Fatalf("rekey = %q, %v", out.String(), err)
@@ -409,12 +443,14 @@ var secretColumn = regexp.MustCompile(`(?i)nonce|secret|token|password|inputs|en
 // plainColumns are the columns so named that hold nothing encrypted.
 var plainColumns = map[string]string{
 	"_app_configurations.config_key":    "a block's name",
+	"account_import_jobs.file_key":      "a path in storage",
 	"_app_admin_oidc.token_url":         "the provider's address",
 	"deleted_files.storage_key":         "a path in storage",
 	"hooks.blob_key":                    "a path in storage",
 	"hook_delivery_keys.dedup_key":      "an id a request carries, or a hash of it",
 	"hook_registrations.token_hash":     "a bcrypt hash",
 	"machines.token_hash":               "a bcrypt hash",
+	"machines.next_token_hash":          "a bcrypt hash",
 	"messages.client_key":               "a random id the page gives a message, not a secret",
 	"sessions.token_key":                "a fingerprint, made again at the next start",
 	"telemetry_aggregations.period_key": "a date",
@@ -552,6 +588,9 @@ func TestTheOtherKeyGoesWhereTheKeyGoes(t *testing.T) {
 			t.Fatal(err)
 		}
 		ast.Inspect(file, func(n ast.Node) bool {
+			if fn, ok := n.(*ast.FuncDecl); ok && fn.Name.Name == "LoadConfig" {
+				return false // where the other key comes from
+			}
 			if call, ok := n.(*ast.CallExpr); ok {
 				if types.ExprString(call.Fun) == "security.SecretFingerprint" {
 					return false

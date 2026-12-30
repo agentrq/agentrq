@@ -10,6 +10,7 @@ import (
 	"strings"
 	"text/template"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/memq"
 	zlog "github.com/rs/zerolog/log"
@@ -25,6 +26,8 @@ var welcomeTemplate = template.Must(template.New("welcome").Parse(welcomeText))
 type welcomeData struct {
 	Name    string
 	BaseURL string
+	// Closed is said in place of the account being ready.
+	Closed string
 }
 
 // handleUserEvent emails an account about itself, when SMTP is set up: a
@@ -42,6 +45,22 @@ func (c *controller) handleUserEvent(ctx context.Context, event entity.CRUDEvent
 	}
 }
 
+// EmailAccount sends an account an email about itself in the background, when
+// SMTP is set up and it has an address.
+func (c *controller) EmailAccount(ctx context.Context, userID int64, subject, body string) error {
+	if !c.smtpEnabled {
+		return nil
+	}
+	u, err := c.repo.SystemGetUser(ctx, userID)
+	if err != nil || u.Email == "" {
+		return err
+	}
+	return c.memq.AddTask(ctx, memq.AddTaskRequest{
+		QueueID: c.queueID,
+		Task:    memq.Task{Val: emailTask{To: u.Email, Subject: subject, Body: body, Account: userID}},
+	})
+}
+
 func (c *controller) sendWelcome(ctx context.Context, event entity.CRUDEvent) {
 	u, err := c.repo.SystemGetUser(ctx, event.ResourceID)
 	if err != nil {
@@ -52,15 +71,20 @@ func (c *controller) sendWelcome(ctx context.Context, event entity.CRUDEvent) {
 		return
 	}
 
+	data := welcomeData{Name: u.Name, BaseURL: c.baseURL, Closed: c.closedWelcome}
+	// Root is never closed.
+	if event.ResourceID == addon.RootAccountID {
+		data.Closed = ""
+	}
 	var body strings.Builder
-	if err := welcomeTemplate.Execute(&body, welcomeData{Name: u.Name, BaseURL: c.baseURL}); err != nil {
+	if err := welcomeTemplate.Execute(&body, data); err != nil {
 		zlog.Error().Err(err).Msg("[notification] failed to render welcome email")
 		return
 	}
 
 	err = c.memq.AddTask(ctx, memq.AddTaskRequest{
 		QueueID: c.queueID,
-		Task:    memq.Task{Val: emailTask{To: u.Email, Subject: welcomeSubject, Body: body.String()}},
+		Task:    memq.Task{Val: emailTask{To: u.Email, Subject: welcomeSubject, Body: body.String(), Account: event.ResourceID}},
 	})
 	if err != nil {
 		zlog.Error().Err(err).Msg("[notification] failed to enqueue welcome email")

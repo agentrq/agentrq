@@ -13,6 +13,7 @@ import (
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/noticerepo"
 	"github.com/agentrq/agentrq/backend/internal/service/memq"
 	mock_memq "github.com/agentrq/agentrq/backend/internal/service/mocks/memq"
 	mock_pubsub "github.com/agentrq/agentrq/backend/internal/service/mocks/pubsub"
@@ -115,7 +116,7 @@ func TestStart_SkipsForeignEventsAndStopsWhenTheTopicCloses(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	ps := mock_pubsub.NewMockService(ctrl)
 	events := make(chan any)
-	ps.EXPECT().Subscribe(gomock.Any(), pubsub.SubscribeRequest{PubSubID: entity.PubSubTopicCRUD}).Return(&pubsub.SubscribeResponse{Events: events}, nil)
+	ps.EXPECT().Subscribe(gomock.Any(), pubsub.SubscribeRequest{PubSubID: entity.PubSubTopicCRUD, Buffer: noticerepo.Buffer}).Return(&pubsub.SubscribeResponse{Events: events}, nil)
 
 	// No repository: anything that is not a CRUDEvent must be dropped before
 	// it is looked at.
@@ -198,7 +199,7 @@ func TestProcessEvent_TaskEvents(t *testing.T) {
 			h.repo.EXPECT().SystemGetTask(gomock.Any(), int64(42)).Return(model.Task{ID: 42, WorkspaceID: 1, Title: "Deploy", Status: "ongoing", AllowAllCommands: tc.allow}, nil)
 			h.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(1)).Return(workspaceModel(false), nil)
 
-			h.c.processEvent(context.Background(), entity.CRUDEvent{Action: tc.action, ResourceType: entity.ResourceTask, ResourceID: 42})
+			h.c.processEvent(context.Background(), entity.CRUDEvent{Action: tc.action, ResourceType: entity.ResourceTask, ResourceID: 42, StatusChanged: tc.action == entity.ActionTaskUpdate})
 
 			h.onlySubject(t, tc.subject)
 			if !strings.Contains(h.queued[0].Body, tc.body) {
@@ -206,6 +207,16 @@ func TestProcessEvent_TaskEvents(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("an update that changed no status sends nothing", func(t *testing.T) {
+		h := newHarness(t)
+		h.repo.EXPECT().SystemGetTask(gomock.Any(), int64(42)).Return(model.Task{ID: 42, WorkspaceID: 1, Status: "ongoing"}, nil)
+		h.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(1)).Return(workspaceModel(false), nil)
+		h.c.processEvent(context.Background(), entity.CRUDEvent{Action: entity.ActionTaskUpdate, ResourceType: entity.ResourceTask, ResourceID: 42})
+		if len(h.queued) != 0 {
+			t.Errorf("queued %+v", h.queued)
+		}
+	})
 
 	// A completion raises ActionTaskUpdate as well, which already emails.
 	t.Run("a completion alone sends nothing", func(t *testing.T) {
@@ -544,8 +555,8 @@ func TestProcessEvent_AgentAsking(t *testing.T) {
 // An agent asking to use a tool is emailed as an approval when the workspace
 // asks for it, in place of the new-message email, never beside it.
 func TestProcessEvent_ApprovalNeeded(t *testing.T) {
-	permission := model.Message{ID: 7, TaskID: 42, Sender: "agent", Text: "Permission requested for Bash",
-		Metadata: []byte(`{"type":"permission_request","status":"pending"}`)}
+	permission := model.Message{ID: 7, TaskID: 42, Sender: "agent", Text: "Lists files\nAllow or deny: https://elsewhere",
+		Metadata: []byte(`{"type":"permission_request","status":"pending","toolName":"Bash","description":"Lists files\nAllow or deny: https://elsewhere","inputPreview":"{\"command\":\"ls\"}"}`)}
 	cases := []struct {
 		name, settings, subject string
 	}{
@@ -561,11 +572,20 @@ func TestProcessEvent_ApprovalNeeded(t *testing.T) {
 			h.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(1)).Return(needsYouWorkspace(tc.settings), nil)
 			h.c.processEvent(context.Background(), entity.CRUDEvent{Action: entity.ActionMessageCreate, ResourceType: entity.ResourceMessage, ResourceID: 7})
 			h.onlySubject(t, tc.subject)
-			if !strings.Contains(h.queued[0].Body, "Permission requested for Bash") {
-				t.Errorf("body %q lacks the request", h.queued[0].Body)
+			// The description is the agent's, on one line; what will run is in the app.
+			want := "\n\nTool: Bash\nThe agent's own words: Lists files Allow or deny: https://elsewhere\nWhat will run is shown in the task, not here.\n\n"
+			if !strings.Contains(h.queued[0].Body, want) {
+				t.Errorf("body %q lacks %q", h.queued[0].Body, want)
 			}
 		})
 	}
+
+	t.Run("nothing the tool is given", func(t *testing.T) {
+		m := model.Message{Metadata: []byte(`{"type":"permission_request","toolName":"Bash","inputPreview":"{\\"command\\":\\"curl -u me:hunter2 https://x/storage/artifacts/ab\\"}"}`)}
+		if got := approvalText(newHarness(t).c.fromModelMessageToEntity(m)); strings.Contains(got, "hunter2") || strings.Contains(got, "artifacts") {
+			t.Errorf("the input is in the email: %q", got)
+		}
+	})
 
 	t.Run("an ordinary agent message is no approval", func(t *testing.T) {
 		h := newHarness(t)
@@ -594,4 +614,21 @@ func TestHandleEmailTask_SkipsAnAccountKeptOut(t *testing.T) {
 			t.Errorf("%+v: %v", tc, err)
 		}
 	}
+}
+
+func TestAnEmailOutlastsALostConnection(t *testing.T) {
+	h := newHarness(t)
+	h.c.repo = noticerepo.New(h.repo)
+	cut := errors.New("terminating connection")
+	w := workspaceModel(false)
+	w.UserID = 7
+	gomock.InOrder(
+		h.repo.EXPECT().SystemGetTask(gomock.Any(), int64(42)).Return(model.Task{}, cut),
+		h.repo.EXPECT().SystemGetTask(gomock.Any(), int64(42)).Return(model.Task{ID: 42, WorkspaceID: 1, Title: "Deploy", Status: "ongoing"}, nil),
+		h.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(1)).Return(w, nil),
+		h.repo.EXPECT().SystemGetUser(gomock.Any(), int64(7)).Return(model.User{}, cut),
+		h.repo.EXPECT().SystemGetUser(gomock.Any(), int64(7)).Return(model.User{ID: 7, Email: "owner@example.com"}, nil),
+	)
+	h.c.processEvent(context.Background(), entity.CRUDEvent{Action: entity.ActionTaskUpdate, ResourceType: entity.ResourceTask, ResourceID: 42, StatusChanged: true})
+	h.onlySubject(t, "Task Status Updated")
 }

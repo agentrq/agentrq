@@ -34,8 +34,8 @@ func (ps *WorkspaceServer) SetTaskBodies(fn UpdateTaskBodyFunc) {
 
 func (ps *WorkspaceServer) handleUpdateTaskBody(ctx context.Context, req *mcp.CallToolRequest, params UpdateTaskBodyParams) (*mcp.CallToolResult, any, error) {
 	ps.emitTelemetry(ctx, ActionMCPToolCall, "updateTaskBody", clientIdentityFromRequest(req))
-	if ps.isArchived() {
-		return toolError("workspace is archived and read-only"), nil, nil
+	if err := ps.writable(ctx); err != nil {
+		return toolError("%v", err), nil, nil
 	}
 	if params.TaskID == "" || params.Body == "" {
 		return toolError("taskId and body are required"), nil, nil
@@ -47,7 +47,7 @@ func (ps *WorkspaceServer) handleUpdateTaskBody(ctx context.Context, req *mcp.Ca
 	if ps.updateBody == nil {
 		return toolError("this server cannot change a task's body"), nil, nil
 	}
-	updated, err := ps.updateBody(ctx, id.Int64(), params.Body)
+	updated, err := ps.updateBody(ps.atWork(ctx, req), id.Int64(), params.Body)
 	if err != nil {
 		return toolError("failed to update task body: %v", err), nil, nil
 	}

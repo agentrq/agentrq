@@ -247,3 +247,26 @@ func TestWritesReportFailureRatherThanSilentlySucceeding(t *testing.T) {
 		t.Error("Delete from a read-only directory should fail")
 	}
 }
+
+// A folder that cannot be synced is a token not safely stored: after a power
+// cut the old one, or none, could be what is there.
+func TestSetFailsWhenTheFolderCannotBeSynced(t *testing.T) {
+	s := newStore(t)
+	broken := errors.New("input/output error")
+	syncDir = func(string) error { return broken }
+	t.Cleanup(func() { syncDir = syncFolder })
+	if err := s.Set("p", "t"); !errors.Is(err, broken) || !errors.Is(err, ErrNotSynced) {
+		t.Errorf("Set = %v", err)
+	}
+}
+
+func TestSyncFolder(t *testing.T) {
+	if err := syncFolder(t.TempDir()); err != nil {
+		t.Errorf("a folder: %v", err)
+	}
+	if runtime.GOOS != "windows" {
+		if err := syncFolder(filepath.Join(t.TempDir(), "gone")); err == nil {
+			t.Error("synced a folder that is not there")
+		}
+	}
+}

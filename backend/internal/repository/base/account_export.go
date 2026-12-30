@@ -25,11 +25,11 @@ func (r *repository) ForgetAccountExport(ctx context.Context, id int64) error {
 	return r.conn(ctx).Where("id = ?", id).Delete(&model.AccountExport{}).Error
 }
 
-// ListAccountExportsSince returns when the account downloaded its data since
-// a time, oldest first.
-func (r *repository) ListAccountExportsSince(ctx context.Context, userID int64, since time.Time) ([]time.Time, error) {
+// ListAccountExportsSince returns when a file was downloaded since a time,
+// oldest first.
+func (r *repository) ListAccountExportsSince(ctx context.Context, of FileOf, since time.Time) ([]time.Time, error) {
 	times := []time.Time{}
-	err := r.conn(ctx).Model(&model.AccountExport{}).Where("user_id = ? AND created_at > ?", userID, since).
+	err := of.rows(r.conn(ctx).Model(&model.AccountExport{})).Where("created_at > ?", since).
 		Order("created_at asc, id asc").Pluck("created_at", &times).Error
 	return times, err
 }
@@ -42,19 +42,43 @@ func (r *repository) ExportPresets(ctx context.Context, userID int64) ([]model.P
 	return presets, err
 }
 
-// ExportMemories returns every memory of the account's workspaces.
-func (r *repository) ExportMemories(ctx context.Context, userID int64) ([]model.Memory, error) {
+// ExportMemories returns up to limit memories of the account's workspaces, by
+// workspace and name, after the one of that name in afterWorkspace.
+func (r *repository) ExportMemories(ctx context.Context, userID, afterWorkspace int64, afterName string, limit int) ([]model.Memory, error) {
 	memories := []model.Memory{}
-	err := r.conn(ctx).Where("user_id = ?", userID).Order("workspace_id asc, name asc").Find(&memories).Error
+	err := r.conn(ctx).Where("user_id = ? AND (workspace_id > ? OR (workspace_id = ? AND name > ?))", userID, afterWorkspace, afterWorkspace, afterName).
+		Order("workspace_id asc, name asc").Limit(limit).Find(&memories).Error
 	return memories, err
 }
 
-// ExportPanoDocs returns the account's Pano docs that have not expired by
-// now, with their markdown.
-func (r *repository) ExportPanoDocs(ctx context.Context, userID int64, now time.Time) ([]model.PanoDoc, error) {
+// ExportPanoFiles returns the files of the given docs, oldest first within
+// each.
+func (r *repository) ExportPanoFiles(ctx context.Context, docIDs []int64) ([]model.PanoFile, error) {
+	files := []model.PanoFile{}
+	err := r.conn(ctx).Where("doc_id IN ?", docIDs).Order("doc_id asc, id asc").Find(&files).Error
+	return files, err
+}
+
+// ExportPanoDocs returns up to limit of the account's Pano docs after afterID,
+// by id, that have not expired by now, with their markdown.
+func (r *repository) ExportPanoDocs(ctx context.Context, userID int64, now time.Time, afterID int64, limit int) ([]model.PanoDoc, error) {
 	docs := []model.PanoDoc{}
-	err := r.conn(ctx).Where("user_id = ? AND expires_at > ?", userID, now).Order("id asc").Find(&docs).Error
+	err := r.conn(ctx).Where("user_id = ? AND id > ? AND expires_at > ?", userID, afterID, now).Order("id asc").Limit(limit).Find(&docs).Error
 	return docs, err
+}
+
+// ExportEventTriggers returns every trigger of the account's events.
+func (r *repository) ExportEventTriggers(ctx context.Context, userID int64) ([]model.EventTrigger, error) {
+	triggers := []model.EventTrigger{}
+	err := r.conn(ctx).Where("user_id = ?", userID).Order("id asc").Find(&triggers).Error
+	return triggers, err
+}
+
+// ExportWorkflowSteps returns every step of the account's workflows.
+func (r *repository) ExportWorkflowSteps(ctx context.Context, userID int64) ([]model.WorkflowStep, error) {
+	steps := []model.WorkflowStep{}
+	err := r.conn(ctx).Where("user_id = ?", userID).Order("id asc").Find(&steps).Error
+	return steps, err
 }
 
 // ExportTasks returns up to limit of the account's tasks after afterID, by
@@ -72,6 +96,22 @@ func (r *repository) ExportMessages(ctx context.Context, taskIDs []int64) ([]mod
 	if len(taskIDs) == 0 {
 		return messages, nil
 	}
-	err := r.conn(ctx).Where("task_id IN ?", taskIDs).Order("task_id asc, created_at asc, id asc").Find(&messages).Error
+	err := r.conn(ctx).Where("task_id IN ?", taskIDs).Find(&messages).Error
+	inTheOrderMade(messages)
 	return messages, err
+}
+
+// ExportTaskBlockers returns what every task of the account waits on.
+func (r *repository) ExportTaskBlockers(ctx context.Context, userID int64) ([]model.TaskBlocker, error) {
+	links := []model.TaskBlocker{}
+	err := r.conn(ctx).Select("task_id", "blocker_id").Where("user_id = ?", userID).Order("task_id asc, blocker_id asc").Find(&links).Error
+	return links, err
+}
+
+// ExportPanoDocTasks returns the links of the account's docs to tasks.
+func (r *repository) ExportPanoDocTasks(ctx context.Context, userID int64) ([]model.PanoDocTask, error) {
+	links := []model.PanoDocTask{}
+	docs := r.conn(ctx).Model(&model.PanoDoc{}).Select("id").Where("user_id = ?", userID)
+	err := r.conn(ctx).Select("doc_id", "task_id", "unticked").Where("user_id = ? AND doc_id IN (?)", userID, docs).Order("doc_id asc, task_id asc").Find(&links).Error
+	return links, err
 }

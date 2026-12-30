@@ -8,6 +8,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"net/url"
 	"strings"
 	"time"
@@ -23,12 +24,17 @@ import (
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
 const errNoEmail err = "a person who signs in needs an email address"
 
 // _localIdentity holds who the auth middleware let in.
 const _localIdentity = "identity"
+
+// _localNoAccount holds what is open to somebody it let in with no account of
+// their own, nothing for anyone else.
+const _localNoAccount = "no_account"
 
 // SignedIn is who is signed in, in a request behind the auth middleware.
 func SignedIn(c fiber.Ctx) auth.Identity {
@@ -90,7 +96,7 @@ func (h *handler) SignIn() addon.SignIn {
 // people in. Fiber matches in order, so the server's own under /auth, the
 // signed-in ones too, come first and stay the server's.
 func (h *handler) registerAddOnAuthRoutes(r fiber.Router) {
-	r.Get("/user", h.authMiddleware(), h.getAuthenticatedUser()).Name("auth_user:read")
+	r.Get("/user", h.authMiddleware(), h.getAuthenticatedUser()).Name(_routeNameAuthUser)
 	// What the add-on changes is audited as the person's, from their address.
 	r.Use(func(c fiber.Ctx) error {
 		c.SetContext(audit.ContextWithClient(c.Context(), auditClient(c)))
@@ -135,6 +141,8 @@ func (h *handler) addOnAccount(ctx context.Context, p addon.Person) (addon.User,
 		return addon.User{}, addon.ErrNoAccountInRegion
 	case errors.Is(err, entity.ErrLicenseUserLimit):
 		return addon.User{}, addon.ErrLicenseUserLimit
+	case errors.Is(err, entity.ErrSignUpsOff):
+		return addon.User{}, addon.ErrSignUpsOff
 	case err != nil:
 		return addon.User{}, err
 	}
@@ -156,7 +164,12 @@ func (h *handler) startAddOnSession(c fiber.Ctx, s addon.NewSession) error {
 	if rootaccount.IsEmail(account.Email) || rootaccount.IsEmail(s.User.Email) {
 		return addon.ErrRootAccount
 	}
-	token, err := h.tokenSvc.CreateToken(monoflake.ID(account.ID).String(), s.User.Email, s.User.Name, s.User.Picture)
+	id := monoflake.ID(account.ID).String()
+	worked, err := h.takenUp(ctx, c, auth.Identity{PersonID: id, Email: s.User.Email, Name: s.User.Name, Picture: s.User.Picture})
+	if err != nil {
+		return err
+	}
+	token, err := h.tokenSvc.CreateToken(id, worked, s.User.Email, s.User.Name, s.User.Picture)
 	if err != nil {
 		return err
 	}
@@ -164,19 +177,99 @@ func (h *handler) startAddOnSession(c fiber.Ctx, s addon.NewSession) error {
 	return nil
 }
 
+// takenUp is the account who, signing in, works on: the one this browser keeps
+// for them while they may, else the one they start on. No answer is an error,
+// as at every other question about an account.
+func (h *handler) takenUp(ctx context.Context, c fiber.Ctx, who auth.Identity) (string, error) {
+	person := who.PersonID
+	account, kept := h.chosenAccount(c, person)
+	if kept {
+		who.Account = otherThan(person, account)
+		err := h.mayWorkOn(ctx, who)
+		if !errors.Is(err, entity.ErrNotFound) && auth.AccountRefused(err) == "" {
+			return h.takenAs(person, account, err)
+		}
+	} else if h.startsIn == nil {
+		return person, nil
+	}
+	// A choice that no longer holds goes: kept, the first renewal would ask for
+	// it again and be refused.
+	who.Account = ""
+	account, err := h.startingAccount(ctx, who)
+	if err != nil {
+		return h.takenAs(person, account, err)
+	}
+	return account, h.keepAccount(c, person, account)
+}
+
+// otherThan is account as an Identity holds it: "" for the person's own.
+func otherThan(person, account string) string {
+	if account == person {
+		return ""
+	}
+	return account
+}
+
+// startingAccount is where the add-on starts who, and they may work: their own
+// account with no add-on that says, also when it is none to work in.
+func (h *handler) startingAccount(ctx context.Context, who auth.Identity) (string, error) {
+	if h.startsIn == nil {
+		return who.PersonID, nil
+	}
+	account, err := h.startsIn(ctx, who.PersonID)
+	if err != nil {
+		return account, err
+	}
+	who.Account = otherThan(who.PersonID, account)
+	err = h.mayWorkOn(ctx, who)
+	switch {
+	case errors.Is(err, auth.ErrNoAccount):
+		err = nil
+	// The add-on's answer, not the person, is what is not there.
+	case errors.Is(err, entity.ErrNotFound):
+		err = fmt.Errorf("%w: it starts them on an account that is not there", auth.ErrUnavailable)
+	}
+	return account, err
+}
+
+// mayWorkOn is nil when who may work on the account they are on. Their own is
+// asked about only where somebody may have none.
+func (h *handler) mayWorkOn(ctx context.Context, who auth.Identity) error {
+	if who.Account == "" {
+		if h.addOnAuthn == nil || h.addOnAuthn.NoAccount == nil {
+			return nil
+		}
+	} else if _, err := h.crud.FindUserByID(ctx, monoflake.IDFromBase62(who.Account).Int64()); err != nil {
+		return err
+	}
+	return auth.AuthenticatorOr(h.authn, h.tokenSvc).Recheck(ctx, who)
+}
+
+// takenAs is the account a sign-in takes up after asking about account: the
+// person's own when they are kept out altogether, as every request of the
+// session is then refused all the same. Not where the add-on says where to
+// start: kept out for a moment, the session would hold, on their own account,
+// once they are let in again.
+func (h *handler) takenAs(person, account string, err error) (string, error) {
+	if h.startsIn == nil && errors.Is(err, addon.ErrNotSignedIn) {
+		return person, nil
+	}
+	return account, err
+}
+
 // endSession signs out whoever is signed in. A public route has nobody in its
 // locals, so the session says who.
 func (h *handler) endSession(c fiber.Ctx) {
-	if id, _ := c.Locals("user_id").(string); id == "" {
+	if signedin.PersonID(c) == "" {
 		who, err := auth.NewAuthenticator(h.tokenSvc).Authenticate(c.Context(), h.accessToken(c))
 		if err != nil {
 			h.clearSession(c)
 			return
 		}
-		c.Locals("user_id", who.UserID)
+		signedin.Set(c, who.PersonID, who.AccountID())
 	}
 	h.clearSession(c)
-	h.crud.RecordSignIn(c.Context(), entity.RecordSignInRequest{UserID: sessionUser(c), SignOut: true})
+	h.crud.RecordSignIn(c.Context(), entity.RecordSignInRequest{UserID: monoflake.IDFromBase62(signedin.PersonID(c)).Int64(), SignOut: true})
 	auditOK(c, audit.AuthLogout).Msg("signed out")
 }
 

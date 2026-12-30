@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
@@ -34,6 +35,7 @@ import (
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 	"github.com/agentrq/agentrq/backend/internal/service/smtp"
 
 	"github.com/glebarez/sqlite"
@@ -64,6 +66,10 @@ func (f *fakeAddOnRepo) FindUserByEmailFold(_ context.Context, email string) (mo
 }
 
 func (f *fakeAddOnRepo) CountUsers(context.Context) (int64, error) { return 1, f.err }
+
+func (*fakeAddOnRepo) CountOpenBlockers(context.Context, []int64) (map[int64]int, error) {
+	return nil, nil
+}
 
 func (f *fakeAddOnRepo) ListMessages(context.Context, int64) ([]model.Message, error) {
 	return nil, f.err
@@ -193,7 +199,9 @@ func closed(t *testing.T, out <-chan addon.Event) {
 
 // An add-on is sent the events it may be, named, each with its workspace:
 // a person's Pano edit gets its doc's. The rest never reach it.
-func TestAddOnEvents(t *testing.T) {
+func TestAddOnEvents(t *testing.T) { synctest.Test(t, testAddOnEvents) }
+
+func testAddOnEvents(t *testing.T) {
 	bus := newFakeBus()
 	repo := &fakeAddOnRepo{panoWS: 11}
 	s := &addOnServices{pubsub: bus, repo: repo}
@@ -228,6 +236,7 @@ func TestAddOnEvents(t *testing.T) {
 	repo.panoErr = errors.New("db down")
 	bus.ch <- entity.CRUDEvent{Action: entity.ActionPanoUpdate, UserID: 7, ResourceType: entity.ResourcePano, ResourceID: 9}
 	bus.ch <- entity.CRUDEvent{Action: entity.ActionTaskDelete, WorkspaceID: 5, ResourceType: entity.ResourceTask, ResourceID: 3}
+	time.Sleep(11 * time.Minute) // the read is made again for 10
 	if got := next(t, out); got.Type != "task.deleted" {
 		t.Errorf("after a dropped event = %+v", got)
 	}
@@ -366,6 +375,29 @@ func TestAddOnSnapshotsOfWhatCannotBeRead(t *testing.T) {
 			t.Errorf("%s failing = %q, %+v, %v", r, key, v, err)
 		}
 	}
+}
+
+// cutOffRepo fails its first reads, as those of connections that were cut.
+type cutOffRepo struct {
+	*fakeAddOnRepo
+	fails int
+}
+
+func (r *cutOffRepo) PanoDocWorkspace(ctx context.Context, userID, id int64) (int64, error) {
+	if r.fails--; r.fails >= 0 {
+		return 0, errors.New("terminating connection")
+	}
+	return r.fakeAddOnRepo.PanoDocWorkspace(ctx, userID, id)
+}
+
+// An event is told once: a read that fails must not lose a person's Pano edit.
+func TestAPanoEditOutlastsALostConnection(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := &addOnServices{repo: &cutOffRepo{&fakeAddOnRepo{panoWS: 5}, 2}}
+		if e, ok := s.readEvent(t.Context(), entity.CRUDEvent{ResourceType: entity.ResourcePano, ResourceID: 6, UserID: 7}); !ok || e.WorkspaceID != 5 {
+			t.Errorf("event = %+v, %v", e, ok)
+		}
+	})
 }
 
 func TestAddOnWorkspace(t *testing.T) {
@@ -770,6 +802,7 @@ func TestAddOnLiveTask(t *testing.T) {
 		{addon.Event{Type: "task.created", WorkspaceID: 5, Resource: "task", ResourceID: 3}, "task.created", true},
 		{addon.Event{Type: "task.completed", WorkspaceID: 5, Resource: "task", ResourceID: 3}, "status.updated", true},
 		{addon.Event{Type: "task.titleUpdated", WorkspaceID: 5, Resource: "task", ResourceID: 3}, "task.updated", true},
+		{addon.Event{Type: "task.blockersUpdated", WorkspaceID: 5, Resource: "task", ResourceID: 3}, "task.updated", true},
 		{addon.Event{Type: "message.created", WorkspaceID: 5, Resource: "message", ResourceID: 8}, "reply.received", true},
 		{addon.Event{Type: "task.deleted", WorkspaceID: 5, Resource: "task", ResourceID: 3}, "task.deleted", false},
 		{addon.Event{Type: "message.updated", WorkspaceID: 5, Resource: "message", ResourceID: 8}, "", false},
@@ -813,7 +846,7 @@ func TestAddOnRoutesRunAsTheServersOwn(t *testing.T) {
 	}
 	app := fiber.New()
 	app.Use(func(c fiber.Ctx) error {
-		c.Locals("user_id", "u7")
+		signedin.Set(c, "u7", "u7")
 		return c.Next()
 	})
 	var client audit.Client

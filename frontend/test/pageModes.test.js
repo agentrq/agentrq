@@ -147,8 +147,8 @@ describe('the page mode registry', () => {
     expect(await routes[0].components.chat()).toBe(Page)
     expect(await routes[1].children[0].component()).toBe(Page)
     on.clear()
-    expect((await routes[1].component()).name).toBe('AddOnOff')
-    expect((await routes[0].components.default()).name).toBe('AddOnOff')
+    expect((await routes[1].component()).name).toBe('NotFoundView')
+    expect((await routes[0].components.default()).name).toBe('NotFoundView')
   })
 
   it('keeps the back arrow, the full page and a form\'s board in the mode', () => {

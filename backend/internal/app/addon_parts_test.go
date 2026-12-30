@@ -109,7 +109,7 @@ func signedIn(t *testing.T, a *App, userID int64, method, path string, body any)
 		email = rootaccount.Email // as a sign-in makes root's session
 	}
 	token, err := auth.NewTokenService(auth.TokenConfig{APISecret: "acp-test-secret", MCPSecret: "acp-test-secret"}).
-		CreateToken(monoflake.ID(userID).String(), email, "Pins", "")
+		CreateToken(monoflake.ID(userID).String(), monoflake.ID(userID).String(), email, "Pins", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +206,7 @@ func TestAnAddOnsPartsAreServed(t *testing.T) {
 	if p.host.Listening(pinUserID) || p.host.AnyListening() {
 		t.Error("listening with no page open")
 	}
-	ch := a.bus.Subscribe(0, user)
+	ch := a.bus.Subscribe(0, user, user)
 	defer a.bus.Unsubscribe(0, user, ch)
 	if !p.host.Listening(pinUserID) || !p.host.AnyListening() {
 		t.Error("not listening with a page open")
@@ -318,6 +318,13 @@ func TestCheckAddOnParts(t *testing.T) {
 		"no fire":      {addon.Parts{Triggers: &addon.TriggerTarget{Kind: "crate", Check: check}}, "needs Check and Fire"},
 		"made, no key": {addon.Parts{Triggers: &addon.TriggerTarget{Kind: "crate", Check: check, Fire: fire, Made: made}}, "names Made and Key together"},
 		"another kind": {addon.Parts{Triggers: &addon.TriggerTarget{Kind: "box", Check: check, Fire: fire}}, "first already has the trigger target box"},
+		"no version":   {addon.Parts{AccountData: &addon.AccountData{}}, "AccountData needs a Version from 1, Export, Check and Write"},
+		"no write": {addon.Parts{AccountData: &addon.AccountData{Version: 1,
+			Export: func(context.Context, int64) (json.RawMessage, error) { return nil, nil },
+			Check: func(*gorm.DB, addon.AccountDataImport) (addon.AccountDataResult, error) {
+				return addon.AccountDataResult{}, nil
+			},
+		}}, "AccountData needs"},
 	} {
 		err := checkAddOnParts("second", tc.parts, before)
 		if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
@@ -334,6 +341,21 @@ func TestCheckAddOnParts(t *testing.T) {
 	}})
 	if _, _, err := buildAddOns(svc, noHost); err == nil || !strings.Contains(err.Error(), "own task tool") {
 		t.Errorf("a clashing add-on was built: %v", err)
+	}
+}
+
+// The sections reach the controller in the order their add-ons registered,
+// each under its add-on's name.
+func TestAddOnAccountData(t *testing.T) {
+	got := addOnCrud([]builtAddOn{
+		{name: "teams", parts: addon.Parts{AccountData: &addon.AccountData{Version: 2}}}, {name: "none"},
+		{name: "projects", parts: addon.Parts{AccountData: &addon.AccountData{Version: 1}, Triggers: &addon.TriggerTarget{Kind: "project"}}},
+	}).AccountData
+	if len(got) != 2 || got[0].TriggerKind != "" || got[1].TriggerKind != "project" {
+		t.Errorf("the sections' triggers are of %+v", got)
+	}
+	if len(got) != 2 || got[0].Name != "teams" || got[0].Version != 2 || got[1].Name != "projects" {
+		t.Errorf("sections %+v", got)
 	}
 }
 
@@ -593,5 +615,50 @@ func TestAddOnGitSync(t *testing.T) {
 	}
 	if addOnGitSync(nil) != nil {
 		t.Fatal("no add-on gave parts")
+	}
+}
+
+// A kind of file says all the server needs of it, and is nobody else's.
+func TestCheckDataFiles(t *testing.T) {
+	whole := func() addon.DataFile {
+		may := func(context.Context, addon.DataFileQuery) error { return nil }
+		bring := func(*gorm.DB, addon.DataFileImport) (addon.DataFileResult, error) { return addon.DataFileResult{}, nil }
+		return addon.DataFile{
+			Kind: "team", Version: 1, Name: "a team's export", Where: "in its settings", PerDay: 10, MayExport: may, MayImport: may, Check: bring, Write: bring,
+			Export: func(context.Context, addon.DataFileQuery, addon.DataFileWriter) ([]addon.DataNote, error) {
+				return nil, nil
+			},
+		}
+	}
+	before := []builtAddOn{{name: "teams", parts: addon.Parts{DataFiles: []addon.DataFile{{Kind: "taken"}}}}}
+	for want, change := range map[string]func(d *addon.DataFile){
+		"":                                        func(*addon.DataFile) {},
+		`data file "Team" is not a kind`:          func(d *addon.DataFile) { d.Kind = "Team" },
+		"there is a data file account already":    func(d *addon.DataFile) { d.Kind = "account" },
+		"there is a data file taken already":      func(d *addon.DataFile) { d.Kind = "taken" },
+		"team needs a Version and PerDay from 1":  func(d *addon.DataFile) { d.PerDay = 0 },
+		"team needs MayExport, Export, MayImport": func(d *addon.DataFile) { d.Check = nil },
+		"team needs both Store and Drop":          func(d *addon.DataFile) { d.Drop = func(context.Context, addon.DataFileQuery, any) {} },
+	} {
+		d := whole()
+		change(&d)
+		err := checkAddOnParts("new", addon.Parts{DataFiles: []addon.DataFile{d}}, before)
+		if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
+			t.Errorf("answered %v, want %q", err, want)
+		}
+	}
+	if err := checkAddOnParts("new", addon.Parts{DataFiles: []addon.DataFile{whole(), whole()}}, nil); err == nil {
+		t.Error("one kind twice is taken")
+	}
+	if got := addOnCrud([]builtAddOn{{parts: addon.Parts{DataFiles: []addon.DataFile{whole()}}}}).DataFiles; len(got) != 1 || got[0].Kind != "team" {
+		t.Errorf("the controller is given %+v", got)
+	}
+}
+
+func TestAddOnCrud_DataFilesAndNotes(t *testing.T) {
+	say := func(context.Context, int64, int64) ([]addon.DataNote, error) { return nil, nil }
+	c := addOnCrud([]builtAddOn{{name: "a", parts: addon.Parts{ExportNotes: say, DataFiles: []addon.DataFile{{Kind: "team"}}}}, {name: "b"}})
+	if len(c.ExportNotes) != 1 || len(c.DataFiles) != 1 {
+		t.Errorf("wired %d notes and %d files", len(c.ExportNotes), len(c.DataFiles))
 	}
 }

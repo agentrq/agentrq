@@ -5,7 +5,7 @@
 -->
 
 <template>
-  <AdminLayout ref="layout" fill>
+  <AdminLayout ref="layout" fill :license-shown="current?.key === 'license'">
     <div class="flex flex-col w-full flex-1 min-h-0">
       <div class="w-full px-4 py-2 mb-6 shrink-0 flex flex-row items-start justify-between gap-4">
         <div class="flex flex-col min-w-0 flex-1">
@@ -101,15 +101,15 @@
           <SettingsPanel v-if="current" ref="panel" tabindex="-1" role="tabpanel" :aria-labelledby="`config-tab-${current.key}`" data-test="config-panel"
             :title="title(current.key)" :name="[HISTORY, CLUSTER].includes(current.key) ? '' : current.key" :help="configWords(current.key).help" :more="configWords(current.key).more" @focusin="moved" @submit="submit">
             <template #intro>
-              <!-- An add-on under a license of its own says so before an admin turns it on, and quietly once it is. -->
-              <p v-if="current.addon?.license && (current.value.enabled || current.addon.enabledEnv)" data-test="config-addon-license" class="mt-1 text-xs/5 text-quiet">
+              <!-- An add-on under a license of its own says so before an admin turns it on, and quietly once it is; not to a server with a commercial license. -->
+              <p v-if="ownLicense && (current.value.enabled || current.addon.enabledEnv)" data-test="config-addon-license" class="mt-1 text-xs/5 text-quiet">
                 Licensed under the
                 <a v-if="current.addon.licenseUrl" data-test="config-addon-license-link" :href="current.addon.licenseUrl" target="_blank" rel="noopener noreferrer"
                   class="underline underline-offset-2">{{ current.addon.license }}</a><template v-else>{{ current.addon.license }}</template>.
                 <template v-if="current.addon.licenseEmail">For a commercial license, email
                   <a data-test="config-addon-license-contact" :href="licenseMail(current.addon)" class="underline underline-offset-2">{{ current.addon.licenseEmail }}</a>.</template>
               </p>
-              <div v-else-if="current.addon?.license" data-test="config-addon-license" role="note"
+              <div v-else-if="ownLicense" data-test="config-addon-license" role="note"
                 class="mt-4 flex items-start gap-2 p-3 rounded-lg bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-xs text-amber-800 dark:text-amber-200">
                 <svg class="w-4 h-4 shrink-0" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M8.485 2.495c.673-1.167 2.357-1.167 3.03 0l6.28 10.875c.673 1.167-.17 2.625-1.516 2.625H3.72c-1.347 0-2.189-1.458-1.515-2.625L8.485 2.495ZM10 5a.75.75 0 0 1 .75.75v3.5a.75.75 0 0 1-1.5 0v-3.5A.75.75 0 0 1 10 5Zm0 9a1 1 0 1 0 0-2 1 1 0 0 0 0 2Z" clip-rule="evenodd" /></svg>
                 <span>
@@ -122,6 +122,9 @@
                       class="font-bold underline underline-offset-2">{{ current.addon.licenseEmail }}</a>.</template>
                 </span>
               </div>
+              <p v-if="coveredKey" data-test="config-addon-covered" class="mt-1 text-xs/5 text-quiet">
+                The server's license covers this add-on: it needs no license key of its own.
+              </p>
               <!-- Turned on, and yet the server runs without it. -->
               <div v-if="current.addon?.offReason" data-test="config-addon-off" role="note"
                 class="mt-4 flex items-start gap-2 p-3 rounded-lg bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-xs/5 text-amber-800 dark:text-amber-200">
@@ -139,7 +142,7 @@
               </p>
             </template>
             <!-- The license is chosen from its editions, and takes effect at once. -->
-            <AdminLicensePanel v-if="current.key === 'license'" class="pt-6" :block="current.value" @saved="licenseSaved" />
+            <AdminLicensePanel v-if="current.key === 'license'" class="pt-6" :block="current.value" @saved="licenseSaved" @refused="licenseRefused" />
             <!-- Cluster mode is set in env vars on each instance: shown, never edited. -->
             <AdminClusterPanel v-else-if="current.key === CLUSTER" class="pt-6" :status="cluster" :error="clusterError" @retry="loadCluster" />
             <AdminConfigHistory v-else-if="current.key === HISTORY" class="pt-2" :unsaved="unsaved" @rolled-back="rolledBack" @signed-out="router.replace('/admin/login')" />
@@ -151,7 +154,9 @@
                 The MCP servers are at <code class="font-mono font-semibold text-gray-900 dark:text-white">{{ current.env.host || 'mcp.<domain>' }}</code>.
                 That is set by <code class="font-mono">AGENTRQ_MCP_HOST</code> in the server's environment, read at every start, not here.
               </p>
-              <AdminConfigFields v-if="current.key !== REGIONS" :fields="drafts[current.key]" :original="current.value" :path="current.key" :enabled-env="current.addon?.enabledEnv" />
+              <AdminMailStatus v-if="current.key === 'smtp'" @signed-out="router.replace('/admin/login')" />
+              <AdminConfigFields v-if="current.key !== REGIONS" :fields="drafts[current.key]" :original="current.value" :path="current.key" :without="hiddenField(current)" :enabled-env="current.addon?.enabledEnv" />
+              <AdminMailingPanel v-if="current.key === 'smtp'" :draft="mailingDraft" @signed-out="router.replace('/admin/login')" />
             </template>
             <template v-if="editable" #actions>
               <!-- What is wrong has a line of its own, above the reason. -->
@@ -194,6 +199,8 @@ import { goToField } from '../utils/forms'
 import AdminLicensePanel from '../components/AdminLicensePanel.vue'
 import AdminRegionFields from '../components/AdminRegionFields.vue'
 import AdminClusterPanel from '../components/AdminClusterPanel.vue'
+import AdminMailStatus from '../components/AdminMailStatus.vue'
+import AdminMailingPanel from '../components/AdminMailingPanel.vue'
 import AdminConfigHistory from '../components/AdminConfigHistory.vue'
 import ConfigReasonField from '../components/ConfigReasonField.vue'
 import SettingsTabs from '../components/SettingsTabs.vue'
@@ -204,7 +211,8 @@ import { ACTIONS_MESSAGE, missingOwnRegion } from '../utils/adminRegions'
 import { onNextField } from '../utils/focus'
 import { adminConfig } from '../addons'
 import { asSent, keepEntries } from '../utils/configEntries'
-import { settingLabel, settingPlace } from '../utils/settingName'
+import { commercialInForce } from '../utils/license'
+import { refusedSetting, settingLabel, settingPlace } from '../utils/settingName'
 import { useConfigMistakes } from '../composables/useConfigMistakes'
 import { LISTS, useConfigRefusal } from '../composables/useConfigRefusal'
 import { useLookAgain } from '../composables/useLookAgain'
@@ -219,6 +227,8 @@ const layout = ref(null)
 const { addToast } = useToasts()
 const blocks = ref(null)
 const drafts = reactive({})
+// What is written for every account, kept while another tab is open.
+const mailingDraft = reactive({ kind: '', subject: '', body: '' })
 const active = ref('')
 const error = ref('')
 const busy = ref(false)
@@ -351,6 +361,41 @@ const current = computed(() => {
   return blocks.value?.find((b) => b.key === active.value)
 })
 
+/** Whether the open block's add-on is under a license of its own that this server is told of. */
+const ownLicense = computed(() => Boolean(current.value.addon?.license) && !commercialInForce(layout.value?.license))
+
+// The add-ons' blocks whose own license key a refused save may be about: it is
+// shown until a save passes.
+const doubted = ref(new Set())
+/**
+ * The setting of a block that is not shown: its add-on's own license key, while
+ * the server's license covers the add-on, none is saved there and nothing is
+ * typed. It stays in the draft, and is saved as it was. A saved one is shown,
+ * to be changed or removed.
+ */
+function hiddenField({ key, value, addon }) {
+  const field = addon?.serverLicensed && addon.licenseField
+  return field && !value[field] && !doubted.value.has(key) && drafts[key][field] === value[field] ? field : ''
+}
+
+/** Whether the open block has a saved key of its own that the server's license makes needless. */
+const coveredKey = computed(() => {
+  const { value, addon } = current.value
+  return Boolean(addon?.serverLicensed && addon.licenseField && value[addon.licenseField])
+})
+
+/** Shows the hidden setting a refused save names, or each of them when it names none. */
+function showDoubted(message) {
+  const named = refusedSetting(message)?.path
+  const about = blocks.value.filter((b) => hiddenField(b) && (!named || named === `${b.key}.${hiddenField(b)}`))
+  doubted.value = new Set([...doubted.value, ...about.map((b) => b.key)])
+}
+
+/** A refused license is about an add-on's own key only when it names it. */
+function licenseRefused(message) {
+  if (refusedSetting(message)) showDoubted(message)
+}
+
 // A list without the server's own region would be refused.
 const missingRegion = computed(() => (current.value.key === REGIONS ? missingOwnRegion(drafts.regions.list, current.value.env?.current) : ''))
 
@@ -398,8 +443,8 @@ const search = ref(null)
 const results = ref(null)
 const menu = ref(null)
 const index = computed(() => {
-  const edited = new Set(blocks.value.filter(isEdited).map((b) => b.key))
-  return configIndex(navTabs.value, (id) => (edited.has(id) ? drafts[id] : {}))
+  const edited = new Map(blocks.value.filter(isEdited).map((b) => [b.key, hiddenField(b)]))
+  return configIndex(navTabs.value, (id) => (edited.has(id) ? Object.fromEntries(Object.entries(drafts[id]).filter(([k]) => k !== edited.get(id))) : {}))
 })
 const found = computed(() => (query.value.trim() ? searchConfig(index.value, query.value) : null))
 const foundWords = computed(() => {
@@ -539,6 +584,7 @@ async function load() {
   }
   for (const b of list) drafts[b.key] = copy(b.value)
   refusal.forget()
+  doubted.value = new Set()
   blocks.value = list
   conflict.value = ''
   readAddresses(list)
@@ -572,14 +618,21 @@ async function rereadWaiting() {
     rereading = false
   }
 }
-useLookAgain(rereadWaiting)
+useLookAgain(() => {
+  rereadWaiting()
+  layout.value.loadLicense()
+})
 
 async function save(key) {
   const { revision } = blocks.value.find((b) => b.key === key)
   refusal.sending(key)
-  const saved = await act(() => updateAdminConfiguration(key, asSent(drafts[key]), reasons[key], revision))
+  const saved = await act(() => updateAdminConfiguration(key, asSent(drafts[key]), reasons[key], revision).catch((err) => {
+    if (err.status === 422 && !err.message.startsWith(CHANGED_MEANWHILE)) showDoubted(err.message)
+    throw err
+  }))
   if (!saved) return showRefusal(key)
   if (conflict.value === key) conflict.value = ''
+  doubted.value = new Set()
   blocks.value = blocks.value.map((b) => (b.key === key ? saved : b))
   if (saved.appUrl) appUrl.value = saved.appUrl
   if (saved.signInUrls) signInUrls.value = saved.signInUrls
@@ -605,6 +658,8 @@ function licenseSaved(saved) {
   drafts.license = copy(saved.value)
   // The add-ons keep the license they started with.
   addToast(`Saved the license. It takes effect now${saved.waitsForRestart?.length ? ', for the add-ons after a restart' : ''}.`, 'success')
+  // Which of them it covers.
+  rereadWaiting()
 }
 
 onMounted(load)

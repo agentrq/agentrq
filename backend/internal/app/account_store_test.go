@@ -454,7 +454,7 @@ func TestEveryWayToMakeAnObjectIsHeardOf(t *testing.T) {
 
 	supervisor := map[string]any{"name": model.SupervisorWorkspaceName}
 	sup, _ := post(addon.ObjectWorkspace, "/workspaces", map[string]any{"workspace": supervisor})
-	token, err := auth.NewTokenService(auth.TokenConfig{APISecret: "acp-test-secret", MCPSecret: "acp-test-secret"}).CreateSupervisorLaunchToken(b62(user), sup)
+	token, err := auth.NewTokenService(auth.TokenConfig{APISecret: "acp-test-secret", MCPSecret: "acp-test-secret"}).CreateSupervisorLaunchToken(b62(user), "", sup, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

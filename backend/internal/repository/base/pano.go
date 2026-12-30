@@ -224,16 +224,12 @@ func (r *repository) ListPanoDocsNamingTasks(ctx context.Context, afterID int64,
 // docs, in one transaction: a doc that is gone or expired by now is
 // ErrNotFound, and no task is created.
 func (r *repository) CreateTaskLinkingPanoDoc(ctx context.Context, t model.Task, link model.PanoDocTask, now time.Time) (model.Task, error) {
+	attributeTask(ctx, &t)
 	err := r.change(ctx, func(tx *gorm.DB) error {
 		if err := panoDocExists(tx, t.UserID, link.DocID, now); err != nil {
 			return err
 		}
-		// Only the task row: a task copied from a loaded one must not take
-		// that task's messages and tool calls (#921).
-		if err := tx.Omit(clause.Associations).Create(&t).Error; err != nil {
-			return err
-		}
-		if err := recordTaskStateTransition(tx, t, model.TaskStateNone, model.TaskStateFromStatus(t.Status)); err != nil {
+		if err := createTask(tx, &t); err != nil {
 			return err
 		}
 		_, err := linkPanoDocTasks(tx, []model.PanoDocTask{link})

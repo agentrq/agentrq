@@ -20,7 +20,7 @@ import (
 
 func migrateTaskTables(t *testing.T, db *gorm.DB) {
 	t.Helper()
-	if err := db.AutoMigrate(&model.Task{}, &model.Message{}, &model.ToolCall{}, &model.TaskStateTransition{}, &model.TaskLatency{}); err != nil {
+	if err := db.AutoMigrate(&model.Task{}, &model.Message{}, &model.ToolCall{}, &model.TaskStateTransition{}, &model.TaskLatency{}, &model.TaskAgentSession{}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -43,7 +43,9 @@ func TestClosingATaskClosesItsWaitingCards(t *testing.T) {
 			{`{"type":"permission_request","requestId":"taken","status":"allow","heldForAgent":false}`, false},
 			{`{"type":"permission_request","requestId":"cancelled","status":"cancelled"}`, false},
 			{`{"type":"elicitation_request","requestId":"question","status":"pending"}`, true},
-			{`{"type":"elicitation_request","requestId":"answered","status":"accept","heldForAgent":true}`, false},
+			{`{"type":"elicitation_request","requestId":"answered","status":"accept","heldForAgent":true}`, true},
+			{`{"type":"elicitation_request","requestId":"declined","status":"decline","heldForAgent":true}`, false},
+			{`{"type":"elicitation_request","requestId":"had","status":"accept"}`, false},
 			{`{"type":"a2ui","requestId":"a card","status":"pending"}`, false},
 			{``, false},
 		}

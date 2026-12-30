@@ -124,6 +124,7 @@ Several workspaces, a team workspace's included, can sync to the same branch. Ea
 
 - **GitHub**: the admin's GitHub App, with Contents read and write, installed on the repository's owner and given that repository.
 - **GitLab**: a GitLab connection with the `api` scope. A connection made for imports reads only, so the tab offers **Connect GitLab** again to allow pushing.
+- The branch is in your repository, so whoever can read that repository keeps receiving it. Removing somebody from the account does not end access to a repository they have for themselves; take that away on GitHub or GitLab, or stop syncing.
 - A failed push shows on the tab and is tried again on the next change and at server start. When the host rate limits, pushes for that account wait as long as it asks.
 - The tab, and each host in it, shows only once an admin has turned that host's app on.
 

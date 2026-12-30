@@ -242,3 +242,66 @@ describe('a session the server ended', () => {
     expect((await res.json()).error.code).toBe(503)
   })
 })
+
+// A renewal sent before a switch and answered after it would put the session
+// back on the last account.
+describe('switching the account', () => {
+  const later = () => {
+    let done
+    const promise = new Promise((resolve) => { done = resolve })
+    return { promise, done }
+  }
+
+  it('waits for the renewal in flight, and renews after the switch', async () => {
+    const order = []
+    const first = later()
+    let renewals = 0
+    const fetchImpl = vi.fn(async (url) => {
+      if (url !== REFRESH) return res(renewals ? 200 : 401)
+      renewals += 1
+      order.push(`renewal ${renewals}`)
+      if (renewals === 1) await first.promise
+      return res(200)
+    })
+    const fetch = build(fetchImpl)
+    const read = fetch('/api/v1/workspaces')
+    await vi.waitFor(() => expect(order).toEqual(['renewal 1']))
+
+    const switched = fetch.switching(async () => { order.push('switch'); return 'a' })
+    await new Promise((r) => setTimeout(r, 0))
+    expect(order).toEqual(['renewal 1'])
+    first.done()
+
+    expect(await switched).toBe('a')
+    await read
+    expect(order).toEqual(['renewal 1', 'switch', 'renewal 2'])
+  })
+
+  it('holds a renewal asked for meanwhile until the switch is made', async () => {
+    const order = []
+    const change = later()
+    let refused = true
+    const fetchImpl = vi.fn(async (url) => {
+      if (url !== REFRESH) return res(refused ? 401 : 200)
+      order.push('renewal')
+      refused = false
+      return res(200)
+    })
+    const fetch = build(fetchImpl)
+    const switched = fetch.switching(async () => { await change.promise; order.push('switch'); return '' })
+    const read = fetch('/api/v1/workspaces')
+    await new Promise((r) => setTimeout(r, 0))
+    expect(order).toEqual([])
+    change.done()
+
+    await switched
+    await read
+    expect(order).toEqual(['switch', 'renewal'])
+  })
+
+  it('says why it failed, and renews all the same', async () => {
+    const fetchImpl = vi.fn(async () => res(200))
+    await expect(build(fetchImpl).switching(async () => { throw new Error('no') })).rejects.toThrow('no')
+    expect(fetchImpl).toHaveBeenCalledWith(REFRESH, { method: 'POST' })
+  })
+})

@@ -91,7 +91,7 @@
     <p v-if="off" data-test="config-sections-off" class="py-3 text-xs/5 text-quiet">{{ off }}</p>
     <!-- Settings that read best together, under a heading of their own; a block's switch stays above them. -->
     <SettingsCategory v-for="s in sections" :key="s.title" data-test="config-section" class="mt-4 first:mt-0" :title="s.title" :help="s.help" :more="s.more" :class="off && 'opacity-60'">
-      <AdminConfigFields :fields="fields" :original="original" :path="path" :only="s.keys" :enabled-env="enabledEnv" />
+      <AdminConfigFields :fields="fields" :original="original" :path="path" :only="s.keys" :without="without" :enabled-env="enabledEnv" />
     </SettingsCategory>
 
     <!-- Out of the form: its container, and a section that is off, would confine and fade it. -->
@@ -172,6 +172,8 @@ const props = defineProps({
   path: { type: String, required: true },
   // Only these settings, in this order: one section of the block.
   only: { type: Array, default: null },
+  // A setting of the block that is not shown; it is still saved as it is.
+  without: { type: String, default: '' },
   // The env var that turned the block's add-on on when the server started: its
   // switch is shown on and can't be changed, whatever is stored.
   enabledEnv: { type: String, default: '' },
@@ -292,7 +294,7 @@ const words = (key) => configWords(settingPath(key))
  * sorted by name, puts them: the setting, and the one it follows. A block's
  * enabled switch always comes first.
  */
-const AFTER = { 'auth.mcpJwtSecret': 'apiJwtSecret' }
+const AFTER = { 'auth.mcpJwtSecret': 'apiJwtSecret', 'account.signUpUrl': 'signUpsOff' }
 
 /**
  * Blocks whose settings read best in sections, by block: each section's
@@ -305,8 +307,10 @@ const SECTIONS = adminConfig().sections
 /** The order an add-on shows a block's settings in, by block; the server's, by name, without one. */
 const ORDER = adminConfig().order
 
+const isShown = (key) => key in props.fields && key !== props.without
+
 const sectioned = computed(() => (props.only ? null : SECTIONS[props.path]))
-const sections = computed(() => sectioned.value?.sections.filter((s) => s.keys.some((k) => k in props.fields)) ?? [])
+const sections = computed(() => sectioned.value?.sections.filter((s) => s.keys.some(isShown)) ?? [])
 const off = computed(() => (sections.value.length && props.fields.enabled === false && !props.enabledEnv ? sectioned.value.off : ''))
 
 // A group or a list has a heading, so what stands under it seems to belong to
@@ -314,11 +318,11 @@ const off = computed(() => (sections.value.length && props.fields.enabled === fa
 const isCategory = (key) => isGroup(props.fields[key]) || isList(key, props.fields[key])
 
 const orderedKeys = computed(() => {
-  if (props.only) return props.only.filter((k) => k in props.fields)
+  if (props.only) return props.only.filter(isShown)
   const inSections = new Set(sections.value.flatMap((s) => s.keys))
   const order = props.order.length ? props.order : ORDER[props.path.replace(/\.\d+(?=\.|$)/g, '')] ?? []
   const place = (k) => (order.includes(k) ? order.indexOf(k) : order.length)
-  const keys = Object.keys(props.fields).filter((k) => !inSections.has(k))
+  const keys = Object.keys(props.fields).filter((k) => k !== props.without && !inSections.has(k))
     .sort((a, b) => (b === 'enabled') - (a === 'enabled') || isCategory(a) - isCategory(b) || place(a) - place(b))
   for (const key of [...keys]) {
     const anchor = AFTER[settingPath(key)]

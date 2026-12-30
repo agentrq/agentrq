@@ -18,21 +18,62 @@ import (
 
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/data/rootaccount"
+	svclog "github.com/agentrq/agentrq/backend/internal/service/log"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 )
 
 const errAnotherAccount err = "the add-on answered another account than the session's"
 
+// ErrAccountNotAllowed is a session on an account its person may not work
+// on: they are signed in, and their own account is theirs still.
+const ErrAccountNotAllowed err = "account_not_allowed"
+
+// ErrNoAccount is a session on its person's own account when they have none to
+// work in. It comes with who they are: a door that opens to them what is the
+// person's alone reads it, and every other refuses it as any error.
+const ErrNoAccount err = "no_account"
+
+// AccountRefused is the reason of an err about the account a session is on, to
+// answer with a 403; "" for any other. The person is signed in all the same.
+func AccountRefused(err error) string {
+	for _, about := range []error{ErrAccountNotAllowed, ErrNoAccount} {
+		if errors.Is(err, about) {
+			return about.Error()
+		}
+	}
+	return ""
+}
+
 // Identity is who a session stands for.
 type Identity struct {
-	// UserID is the account's base62 id.
-	UserID string
+	// PersonID is who is signed in, base62.
+	PersonID string
+	// Account is the account the person works on, when it is not their own.
+	// AccountID reads it.
+	Account string
 	// OrganizationID is the organization the person works in, as an add-on
 	// answers it; 0 without one.
 	OrganizationID int64
-	Email          string
-	Name           string
-	Picture        string
+	// OrganizationName labels the selected account on the OAuth consent page.
+	OrganizationName string
+	// ForItsAccount is set to ask about an account and not about a person at
+	// work in it, who may have none of their own while others work there.
+	ForItsAccount bool
+	Email         string
+	Name          string
+	Picture       string
+}
+
+// AccountID is the account whose things the person works on.
+func (i Identity) AccountID() string { return cmp.Or(i.Account, i.PersonID) }
+
+// ShowsAccount is whether a page that names the account it was loaded for,
+// named, shows the session's. A page that names none shows the person's own.
+func (i Identity) ShowsAccount(named string) bool {
+	if named == "" {
+		return i.Account == ""
+	}
+	return named == i.AccountID()
 }
 
 // IsRoot is whether the session is root's.
@@ -42,7 +83,7 @@ func (i Identity) IsRoot() bool { return i.Email == rootaccount.Email }
 // them.
 func (i Identity) Claims() *Claims {
 	return &Claims{
-		RegisteredClaims: jwt.RegisteredClaims{Subject: i.UserID, Audience: jwt.ClaimStrings{ActorHumanAudience}},
+		RegisteredClaims: jwt.RegisteredClaims{Subject: i.PersonID, Audience: jwt.ClaimStrings{ActorHumanAudience}},
 		Email:            i.Email,
 		Name:             i.Name,
 		Picture:          i.Picture,
@@ -75,7 +116,9 @@ type Authenticator interface {
 	Identify(ctx context.Context, who Identity) (Identity, error)
 	// Watch rechecks the person of an open connection every so often until ctx
 	// ends, and closes the channel once they are kept out. A nil channel keeps
-	// nobody out.
+	// nobody out. Asking an add-on, who answering addon.ErrNotSignedIn or an
+	// error AccountRefused has a reason for keeps them out too, and another
+	// error of who does not.
 	Watch(ctx context.Context, who func(ctx context.Context) (Identity, error)) <-chan struct{}
 }
 
@@ -106,7 +149,7 @@ func (a sessionAuthenticator) Authenticate(_ context.Context, token string) (Ide
 	if err != nil {
 		return Identity{}, err
 	}
-	return Identity{UserID: claims.Subject, Email: claims.Email, Name: claims.Name, Picture: claims.Picture}, nil
+	return Identity{PersonID: claims.Subject, Account: claims.Account, Email: claims.Email, Name: claims.Name, Picture: claims.Picture}, nil
 }
 
 func (a sessionAuthenticator) Recheck(context.Context, Identity) error { return nil }
@@ -145,13 +188,17 @@ func (a rootAuthenticator) Identify(_ context.Context, who Identity) (Identity, 
 	if !who.IsRoot() {
 		return Identity{}, addon.ErrNotSignedIn
 	}
+	// Root works on its own account alone, as everyone does with no add-on.
+	if who.Account != "" {
+		return Identity{}, ErrAccountNotAllowed
+	}
 	return who, nil
 }
 
 // Watch asks once: a connection is root's or it is not. A ticket made before
 // the add-on went names its person by id, and who they are is read here.
 func (a rootAuthenticator) Watch(ctx context.Context, who func(ctx context.Context) (Identity, error)) <-chan struct{} {
-	if id, err := who(ctx); err == nil && id.IsRoot() {
+	if id, err := who(ctx); err == nil && id.IsRoot() && id.Account == "" {
 		return nil
 	}
 	out := make(chan struct{})
@@ -164,20 +211,35 @@ type addOnAuthenticator struct {
 	tokens TokenService
 	every  time.Duration
 	ask    func(ctx context.Context, token string) (Identity, error)
+	// worksOn is nil for an add-on that lets nobody work on another account.
+	worksOn WorksOn
+	// noAccount is nil where everyone has an account of their own.
+	noAccount NoAccount
 }
+
+// WorksOn says whether personID may work on accountID, which is not their own.
+type WorksOn func(ctx context.Context, personID, accountID string) (bool, error)
+
+// NoAccount says whether personID has no account of their own to work in.
+type NoAccount func(ctx context.Context, personID string) (bool, error)
 
 // NewAddOnAuthenticator asks an add-on about each session the server's own
 // check accepts: it may refuse one or name its organization, but never let in
 // a token the server refuses, turn it into another account, or keep root out.
-// every is how often Watch asks, 0 for 30 s.
-func NewAddOnAuthenticator(tokens TokenService, every time.Duration, ask func(ctx context.Context, token string) (Identity, error)) Authenticator {
-	return addOnAuthenticator{own: NewAuthenticator(tokens), tokens: tokens, every: every, ask: ask}
+// every is how often Watch asks, 0 for 30 s. A session on another account than
+// the person's is asked of worksOn too, each time, and one on their own of
+// noAccount, when given.
+func NewAddOnAuthenticator(tokens TokenService, every time.Duration, ask func(ctx context.Context, token string) (Identity, error), worksOn WorksOn, noAccount ...NoAccount) Authenticator {
+	return addOnAuthenticator{own: NewAuthenticator(tokens), tokens: tokens, every: every, ask: ask, worksOn: worksOn, noAccount: append(noAccount, nil)[0]}
 }
 
 func (a addOnAuthenticator) Authenticate(ctx context.Context, token string) (Identity, error) {
 	own, err := a.own.Authenticate(ctx, token)
-	if err != nil || own.IsRoot() {
-		return own, err
+	if err != nil {
+		return Identity{}, err
+	}
+	if own.IsRoot() {
+		return a.onAccount(ctx, own)
 	}
 	return a.askAbout(ctx, own, token)
 }
@@ -192,13 +254,43 @@ func (a addOnAuthenticator) askAbout(ctx context.Context, who Identity, token st
 		return Identity{}, err
 	case err != nil:
 		return Identity{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
-	case theirs.UserID != who.UserID:
+	case theirs.PersonID != who.PersonID:
 		return Identity{}, fmt.Errorf("%w: %w", ErrUnavailable, errAnotherAccount)
 	}
 	// The rest is the server's own: an add-on that answers an id and an
 	// organization alone would blank the name, and one that answered root's
 	// address would never be asked again.
 	who.OrganizationID = theirs.OrganizationID
+	who.OrganizationName = theirs.OrganizationName
+	return a.onAccount(ctx, who)
+}
+
+// onAccount is who, when they may work on the account their session is on.
+// An add-on that does not answer is no yes, and no turn to their own account.
+func (a addOnAuthenticator) onAccount(ctx context.Context, who Identity) (Identity, error) {
+	if who.Account == "" {
+		if who.IsRoot() || who.ForItsAccount || a.noAccount == nil {
+			return who, nil
+		}
+		none, err := AskAddOn(ctx, askWait, func(ctx context.Context) (bool, error) { return a.noAccount(ctx, who.PersonID) })
+		if err != nil {
+			return Identity{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
+		}
+		if none {
+			return who, ErrNoAccount
+		}
+		return who, nil
+	}
+	if who.IsRoot() || a.worksOn == nil {
+		return Identity{}, ErrAccountNotAllowed
+	}
+	may, err := AskAddOn(ctx, askWait, func(ctx context.Context) (bool, error) { return a.worksOn(ctx, who.PersonID, who.Account) })
+	if err != nil {
+		return Identity{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
+	}
+	if !may {
+		return Identity{}, ErrAccountNotAllowed
+	}
 	return who, nil
 }
 
@@ -223,7 +315,7 @@ func AskAddOn[T any](ctx context.Context, wait time.Duration, ask func(ctx conte
 		var a answer
 		defer func() {
 			if r := recover(); r != nil {
-				zlog.Error().Interface("panic", r).Bytes("stack", debug.Stack()).Msg("an add-on panicked while the server asked it")
+				zlog.Error().Str("panic", svclog.Panic(r)).Bytes("stack", debug.Stack()).Msg("an add-on panicked while the server asked it")
 				a = answer{err: ErrUnavailable}
 			}
 			got <- a
@@ -242,15 +334,31 @@ func AskAddOn[T any](ctx context.Context, wait time.Duration, ask func(ctx conte
 // Recheck asks with a token of its own: the add-on knows a person by one, and
 // theirs may have expired.
 func (a addOnAuthenticator) Recheck(ctx context.Context, who Identity) error {
-	_, err := a.Identify(ctx, who)
+	_, err := a.aboutPerson(ctx, who)
 	return err
 }
 
 func (a addOnAuthenticator) Identify(ctx context.Context, who Identity) (Identity, error) {
-	if who.IsRoot() {
-		return who, nil
+	now, err := a.aboutPerson(ctx, who)
+	if err != nil || now.Account == "" {
+		return now, err
 	}
-	token, err := a.tokens.CreateToken(who.UserID, who.Email, who.Name, who.Picture)
+	// The organization is the account's, so asked again with a token on it: only
+	// now, as the server refuses one on an account that is gone.
+	token, err := a.tokens.CreateToken(now.PersonID, now.Account, now.Email, now.Name, now.Picture)
+	if err != nil {
+		return Identity{}, err
+	}
+	return a.askAbout(ctx, now, token)
+}
+
+// aboutPerson asks whether who may stay, on the account they are on.
+func (a addOnAuthenticator) aboutPerson(ctx context.Context, who Identity) (Identity, error) {
+	if who.IsRoot() {
+		return a.onAccount(ctx, who)
+	}
+	// The add-on is asked about the person: the account is asked of worksOn.
+	token, err := a.tokens.CreateToken(who.PersonID, who.PersonID, who.Email, who.Name, who.Picture)
 	if err != nil {
 		return Identity{}, err
 	}
@@ -270,7 +378,10 @@ func (a addOnAuthenticator) Watch(ctx context.Context, who func(ctx context.Cont
 		// the add-on's change of mind.
 		for {
 			id, err := who(ctx)
-			if err == nil && errors.Is(a.Recheck(ctx, id), addon.ErrNotSignedIn) {
+			if err == nil {
+				err = a.Recheck(ctx, id)
+			}
+			if errors.Is(err, addon.ErrNotSignedIn) || AccountRefused(err) != "" {
 				close(out)
 				return
 			}

@@ -80,6 +80,7 @@ func registeredRoutes(t *testing.T) map[string]bool {
 	h.registerBrowserRoutes()
 	h.registerPanoRoutes()
 	h.registerAccountRoutes()
+	h.registerDataFileRoutes()
 	h.registerHookRoutes()
 	h.registerPublicHookRoutes()
 

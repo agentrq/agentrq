@@ -530,7 +530,7 @@ func TestCheckForkMerge(t *testing.T) {
 func TestRecordForkDirectory(t *testing.T) {
 	const sessionID = int64(77)
 	req := func(dir string) entity.RecordForkDirectoryRequest {
-		return entity.RecordForkDirectoryRequest{UserID: testUserIDStr, SessionID: monoflake.ID(sessionID).String(), Dir: dir}
+		return entity.RecordForkDirectoryRequest{UserID: testUserIDStr, MachineID: 5, SessionID: monoflake.ID(sessionID).String(), Dir: dir}
 	}
 	const made = "/home/u/.agentrq/forks/abc"
 	const machineID = int64(5)
@@ -546,6 +546,15 @@ func TestRecordForkDirectory(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
+	t.Run("only the session's machine may say the folder", func(t *testing.T) {
+		env := newMachineTelemetryEnv(t)
+		env.repo.EXPECT().GetSession(gomock.Any(), sessionID, testUserID).Return(session, nil)
+		other := req(made)
+		other.MachineID = machineID + 1
+		if err := env.controller.RecordForkDirectory(context.Background(), other); !errors.Is(err, entity.ErrOtherMachine) {
+			t.Errorf("another machine's folder returned %v", err)
+		}
+	})
 	t.Run("a sign-in in a fork leaves the fork's folder alone", func(t *testing.T) {
 		env := newMachineTelemetryEnv(t)
 		login := session
@@ -557,7 +566,7 @@ func TestRecordForkDirectory(t *testing.T) {
 	})
 	t.Run("a workspace that is not a fork keeps its own folder", func(t *testing.T) {
 		env := newMachineTelemetryEnv(t)
-		env.repo.EXPECT().GetSession(gomock.Any(), sessionID, testUserID).Return(model.Session{WorkspaceID: fkParent}, nil)
+		env.repo.EXPECT().GetSession(gomock.Any(), sessionID, testUserID).Return(model.Session{WorkspaceID: fkParent, MachineID: machineID}, nil)
 		env.repo.EXPECT().GetWorkspace(gomock.Any(), fkParent, testUserID).Return(parentWorkspace(), nil)
 		if err := env.controller.RecordForkDirectory(context.Background(), req("/src/api")); err != nil {
 			t.Fatal(err)

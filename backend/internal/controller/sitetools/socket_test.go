@@ -25,6 +25,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/authz"
 )
 
@@ -241,11 +242,11 @@ func newRig(t *testing.T, store *memStore, opts ...func(*Handler)) *rig {
 		Store: store,
 		// A test shares again at once, and has a stop fail.
 		announceWait: time.Nanosecond, stopWait: time.Nanosecond,
-		Auth: func(req *http.Request) (int64, error) {
+		Auth: func(req *http.Request) (int64, int64, error) {
 			if req.URL.Query().Get("ticket") != "good" {
-				return 0, errors.New("bad ticket")
+				return 0, 0, errors.New("bad ticket")
 			}
-			return testUser, nil
+			return testUser, testUser, nil
 		},
 		OnShare: func(u, w int64, o string) {
 			r.mu.Lock()
@@ -747,12 +748,47 @@ func TestKeepaliveStopsOnClosedSocket(t *testing.T) {
 	}
 }
 
+// Deleting the person ends their socket to another account.
+func TestTheSocketClosesForADeletedPersonOnAnotherAccount(t *testing.T) {
+	r := newRig(t, newMemStore(), func(h *Handler) {
+		h.Auth = func(*http.Request) (int64, int64, error) { return testUser + 1, testUser, nil }
+	})
+	ws, _ := r.dial(t)
+	r.hub.CloseAccount(testUser + 1)
+	_ = ws.SetReadDeadline(time.Now().Add(5 * time.Second))
+	var err error
+	for err == nil {
+		_, _, err = ws.ReadMessage()
+	}
+	if ne, ok := err.(interface{ Timeout() bool }); ok && ne.Timeout() {
+		t.Error("the socket stayed open")
+	}
+}
+
+// A person who may no longer be here is told so before anything is sent.
+func TestABrowserIsAskedAboutBeforeItIsLetIn(t *testing.T) {
+	for want, answer := range map[int]error{
+		http.StatusForbidden:          auth.ErrNoAccount,
+		http.StatusServiceUnavailable: auth.ErrUnavailable,
+	} {
+		h := &Handler{
+			Auth:  func(*http.Request) (int64, int64, error) { return testUser, testUser, nil },
+			Admit: func(context.Context, int64, int64) error { return answer },
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/?browser=b1", nil))
+		if w.Code != want {
+			t.Errorf("%v: %d, want %d", answer, w.Code, want)
+		}
+	}
+}
+
 // The socket closes once its person is kept out: no call reaches their
 // browser any more.
 func TestTheSocketClosesForAPersonKeptOut(t *testing.T) {
 	out := make(chan struct{})
 	r := newRig(t, newMemStore(), func(h *Handler) {
-		h.KeptOut = func(_ context.Context, userID int64) <-chan struct{} {
+		h.KeptOut = func(_ context.Context, userID, _ int64) <-chan struct{} {
 			if userID != testUser {
 				t.Errorf("watching over account %d", userID)
 			}
@@ -923,7 +959,7 @@ func TestOnlyTheShareRefusedIsRemoved(t *testing.T) {
 	const origin = "https://moved.example.com"
 	listed := Share{UserID: testUser, WorkspaceID: testWorkspace, Origin: origin, BrowserID: "b1"}
 	var unshared int
-	s := &socket{h: &Handler{Hub: NewHub("", nil), Store: store, OnUnshare: func(int64, int64, string) { unshared++ }}, conn: &wsConn{closed: true}, userID: testUser, browserID: "b1"}
+	s := &socket{h: &Handler{Hub: NewHub("", nil), Store: store, OnUnshare: func(int64, int64, string) { unshared++ }}, conn: &wsConn{closed: true}, personID: testUser, accountID: testUser, browserID: "b1"}
 	moved := listed
 	moved.WorkspaceID = 71
 	store.shares[origin] = moved
@@ -988,7 +1024,7 @@ func TestRecheckingWithAFailingStore(t *testing.T) {
 		store.shares[origin] = Share{UserID: testUser, WorkspaceID: testWorkspace, Origin: origin, BrowserID: "b1"}
 		h := &Handler{Hub: NewHub("", nil), Store: &failingList{memStore: store, n: n}, OnUnshare: func(int64, int64, string) {},
 			MayShare: func(context.Context, *http.Request, int64, int64) error { return authz.ErrForbidden }}
-		newSocket(h, nil, &wsConn{closed: true}, testUser, "b1").revoke(t.Context())
+		newSocket(h, nil, &wsConn{closed: true}, testUser, testUser, "b1").revoke(t.Context())
 		if _, ok := store.get(origin); ok == removed {
 			t.Errorf("failing from list %d: kept %v", n, ok)
 		}
@@ -1043,7 +1079,7 @@ func TestAnUnansweredShareStaysAsItIs(t *testing.T) {
 			}
 			return tc.answer
 		}}
-		s := newSocket(h, nil, &wsConn{closed: true}, testUser, "b1")
+		s := newSocket(h, nil, &wsConn{closed: true}, testUser, testUser, "b1")
 		if err := s.announce(t.Context(), announce(origin, tc.into, Tool{Name: "t", Description: "d"})); !errors.Is(err, tc.want) {
 			t.Errorf("%s: %v, want %v", name, err, tc.want)
 		}
@@ -1069,7 +1105,7 @@ func TestARefusedWorkspaceIsAnsweredAsNone(t *testing.T) {
 			store := newMemStore()
 			store.gone = 987
 			h := &Handler{Store: store, MayShare: func(context.Context, *http.Request, int64, int64) error { return tc.answer }}
-			s := newSocket(h, nil, &wsConn{closed: true}, testUser, "b1")
+			s := newSocket(h, nil, &wsConn{closed: true}, testUser, testUser, "b1")
 			for _, tool := range []Tool{{Name: "t", Description: "d"}, {}} {
 				if err := s.announce(t.Context(), announce("https://site.example.com", workspace, tool)); err != tc.want {
 					t.Errorf("%v about %s: %v, want %v", tc.answer, workspace, err, tc.want)
@@ -1119,7 +1155,7 @@ func TestAnUnansweredAnnounceIsAskedAgain(t *testing.T) {
 			answer := error(authz.ErrUnavailable)
 			h := &Handler{Hub: NewHub("instance-a", nil), Store: store, OnShare: func(int64, int64, string) {}, OnUnshare: func(int64, int64, string) {},
 				MayShare: func(context.Context, *http.Request, int64, int64) error { return answer }}
-			s := newSocket(h, nil, &wsConn{closed: true}, testUser, "b1")
+			s := newSocket(h, nil, &wsConn{closed: true}, testUser, testUser, "b1")
 			if err := s.announce(t.Context(), tool("new")); err != nil {
 				t.Fatal(err)
 			}
@@ -1147,7 +1183,7 @@ func TestAskingAgainLosesToTheBrowser(t *testing.T) {
 		store := newMemStore()
 		store.shares[origin] = Share{UserID: testUser, WorkspaceID: testWorkspace, Origin: origin, BrowserID: "b1", InstanceID: "instance-a"}
 		h := &Handler{Hub: NewHub("instance-a", nil), Store: store, OnShare: func(int64, int64, string) {}, OnUnshare: func(int64, int64, string) {}}
-		s := newSocket(h, nil, &wsConn{closed: true}, testUser, "b1")
+		s := newSocket(h, nil, &wsConn{closed: true}, testUser, testUser, "b1")
 		h.MayShare = func(context.Context, *http.Request, int64, int64) error { return authz.ErrUnavailable }
 		if err := s.announce(t.Context(), announce(origin, wsID, Tool{Name: "t", Description: "d"})); err != nil {
 			t.Fatal(err)
@@ -1687,7 +1723,7 @@ func TestAFailedStopHoldsWithoutTheBrowser(t *testing.T) {
 // An earlier stop says nothing of what is withdrawn now.
 func TestAnOldStopNamesNoShare(t *testing.T) {
 	const origin = "https://site.example.com"
-	s := newSocket(&Handler{Hub: NewHub("instance-a", nil), Store: newMemStore(), announceWait: time.Hour}, nil, &wsConn{closed: true}, testUser, "b1")
+	s := newSocket(&Handler{Hub: NewHub("instance-a", nil), Store: newMemStore(), announceWait: time.Hour}, nil, &wsConn{closed: true}, testUser, testUser, "b1")
 	s.withdrawn[origin] = past{time.Now().Add(-2 * time.Hour), wsID}
 	s.handle(t.Context(), Frame{Type: FrameWithdraw, Origin: origin})
 	if got := s.withdrawn[origin].workspaceID; got != "" {
@@ -1713,7 +1749,7 @@ func TestTheShareWithdrawnIsTheLastAnnounced(t *testing.T) {
 			store := newMemStore()
 			var answer error
 			s := newSocket(&Handler{Hub: NewHub("instance-a", nil), Store: store, announceWait: time.Hour, OnShare: func(int64, int64, string) {}, OnUnshare: func(int64, int64, string) {},
-				MayShare: func(context.Context, *http.Request, int64, int64) error { return answer }}, nil, &wsConn{closed: true}, testUser, "b1")
+				MayShare: func(context.Context, *http.Request, int64, int64) error { return answer }}, nil, &wsConn{closed: true}, testUser, testUser, "b1")
 			s.handle(t.Context(), announce(origin, wsID))
 			if tc.unanswered {
 				answer = authz.ErrUnavailable
@@ -1734,7 +1770,7 @@ func TestTheShareWithdrawnIsTheLastAnnounced(t *testing.T) {
 // What a browser withdraws is not kept: not what is no site, nor for longer
 // than an announce may be on its way.
 func TestWithdrawsAreNotKept(t *testing.T) {
-	s := newSocket(&Handler{Hub: NewHub("instance-a", nil), Store: newMemStore(), announceWait: time.Nanosecond}, nil, &wsConn{closed: true}, testUser, "b1")
+	s := newSocket(&Handler{Hub: NewHub("instance-a", nil), Store: newMemStore(), announceWait: time.Nanosecond}, nil, &wsConn{closed: true}, testUser, testUser, "b1")
 	for _, origin := range []string{"x", "https://" + strings.Repeat("x", maxOrigin)} {
 		s.handle(t.Context(), announce(origin, wsID))
 		s.handle(t.Context(), Frame{Type: FrameWithdraw, Origin: origin})
@@ -1772,7 +1808,7 @@ func TestAnUnansweredShareIsNotMadeOnceStopped(t *testing.T) {
 			store.shares[origin] = Share{UserID: testUser, WorkspaceID: testWorkspace, ForkWorkspaceID: tc.fork, Origin: origin, BrowserID: "b2"}
 			answer := error(authz.ErrUnavailable)
 			s := newSocket(&Handler{Hub: NewHub("instance-a", nil), Store: store, MayShare: func(context.Context, *http.Request, int64, int64) error { return answer }},
-				nil, &wsConn{closed: true}, testUser, "b1")
+				nil, &wsConn{closed: true}, testUser, testUser, "b1")
 			s.handle(t.Context(), announce(origin, tc.into))
 			if tc.stopped {
 				store.stop(origin)
@@ -1832,7 +1868,7 @@ func TestAMergedForksShareIsNotRefused(t *testing.T) {
 			store := newMemStore()
 			store.parents = tc.parents
 			store.fail["Home"] = tc.fail
-			s := &socket{userID: testUser, h: &Handler{Store: store, MayShare: func(_ context.Context, _ *http.Request, _, workspaceID int64) error {
+			s := &socket{personID: testUser, accountID: testUser, h: &Handler{Store: store, MayShare: func(_ context.Context, _ *http.Request, _, workspaceID int64) error {
 				if workspaceID == 71 {
 					return authz.ErrForbidden
 				}
@@ -1967,7 +2003,7 @@ func TestAnOldConnectionForgetsNothing(t *testing.T) {
 	store := newMemStore()
 	store.holders[origin+" b1"] = true
 	store.latest["b1"] = 2
-	s := newSocket(&Handler{Hub: NewHub("instance-a", nil), Store: store, listWait: time.Nanosecond}, nil, &wsConn{closed: true}, testUser, "b1")
+	s := newSocket(&Handler{Hub: NewHub("instance-a", nil), Store: store, listWait: time.Nanosecond}, nil, &wsConn{closed: true}, testUser, testUser, "b1")
 	s.connectionID = 1
 	s.ended[origin] = past{time.Now().Add(-time.Hour), wsID}
 	s.handle(t.Context(), Frame{Type: FramePing})
@@ -1984,5 +2020,141 @@ func TestConnectRefusedWhileTheStoreFails(t *testing.T) {
 	_, res, err := websocket.DefaultDialer.Dial(r.url+"/?ticket=good&browser=b1", nil)
 	if err == nil || res == nil || res.StatusCode != http.StatusServiceUnavailable {
 		t.Fatalf("got %v, %v", res, err)
+	}
+}
+
+// A closed account's browser is neither connected nor stored, and it is the
+// account's closing that counts, not the person's.
+func TestConnectRefusedForAClosedAccount(t *testing.T) {
+	const person, account int64 = 9, testUser
+	as := func(h *Handler) {
+		h.Auth = func(*http.Request) (int64, int64, error) { return person, account, nil }
+	}
+	store := newMemStore()
+	r := newRig(t, store, as, func(h *Handler) { h.Closed = func(id int64) bool { return id == account } })
+	res, err := http.Get("http" + strings.TrimPrefix(r.url, "ws") + "/?browser=b1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusForbidden || r.hub.Online(account, "b1") {
+		t.Errorf("status = %d, online %v", res.StatusCode, r.hub.Online(account, "b1"))
+	}
+
+	// One open as it closes is ended.
+	shut := make(chan struct{})
+	r = newRig(t, newMemStore(), as, func(h *Handler) {
+		h.Shut = func(_ context.Context, id int64, also <-chan struct{}) <-chan struct{} {
+			if id != account {
+				t.Errorf("the closing watched is of %d", id)
+			}
+			return shut
+		}
+	})
+	ws, _, err := websocket.DefaultDialer.Dial(r.url+"/?browser=b1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.Close()
+	close(shut)
+	_ = ws.SetReadDeadline(time.Now().Add(5 * time.Second))
+	for err == nil {
+		_, _, err = ws.ReadMessage()
+	}
+	if ne, ok := err.(interface{ Timeout() bool }); ok && ne.Timeout() {
+		t.Error("the socket stayed open")
+	}
+}
+
+// closingStore closes the account while the connection is stored.
+type closingStore struct {
+	*memStore
+	shut chan struct{}
+}
+
+func (s closingStore) Connect(ctx context.Context, userID int64, browser string) (Browser, error) {
+	close(s.shut)
+	return s.memStore.Connect(ctx, userID, browser)
+}
+
+// A browser whose account closes as it connects is neither admitted nor sent
+// what it shares.
+func TestConnectRefusedForAnAccountThatClosedMeanwhile(t *testing.T) {
+	mem := newMemStore()
+	store := closingStore{mem, make(chan struct{})}
+	r := newRig(t, mem, func(h *Handler) {
+		h.Store = store
+		h.Shut = func(context.Context, int64, <-chan struct{}) <-chan struct{} { return store.shut }
+	})
+	ws, res, err := websocket.DefaultDialer.Dial(r.url+"/?ticket=good&browser=b1", nil)
+	if err == nil {
+		ws.Close()
+		t.Fatal("the socket opened")
+	}
+	if res == nil || res.StatusCode != http.StatusForbidden || r.hub.Online(testUser, "b1") {
+		t.Errorf("answered %v, online %v", res, r.hub.Online(testUser, "b1"))
+	}
+}
+
+// stuckStore keeps a share being saved until its caller gives up.
+type stuckStore struct {
+	*memStore
+	stuck          *atomic.Bool
+	entered, ended chan error
+}
+
+func (s stuckStore) Upsert(ctx context.Context, share Share, connectionID int64, made bool) (int64, bool, error) {
+	if !s.stuck.Load() {
+		return s.memStore.Upsert(ctx, share, connectionID, made)
+	}
+	s.entered <- nil
+	<-ctx.Done()
+	s.ended <- ctx.Err()
+	return 0, false, ctx.Err()
+}
+
+// An account closing ends a share being saved in the background, rather than
+// waiting it out.
+func TestAClosingAccountCancelsWhatASocketHasUnderWay(t *testing.T) {
+	const origin = "https://site.example.com"
+	mem := newMemStore()
+	// Shared before, so it waits to be asked about rather than being refused.
+	mem.shares[origin] = Share{UserID: testUser, WorkspaceID: testWorkspace, Origin: origin, BrowserID: "b1"}
+	mem.holders[origin+" b1"] = true
+	store := stuckStore{mem, new(atomic.Bool), make(chan error, 8), make(chan error, 8)}
+	var down atomic.Bool
+	down.Store(true)
+	shut := make(chan struct{})
+	r := newRig(t, mem, func(h *Handler) {
+		h.Store = store
+		h.RecheckPeriod = 10 * time.Millisecond
+		h.Shut = func(context.Context, int64, <-chan struct{}) <-chan struct{} { return shut }
+		h.MayShare = func(context.Context, *http.Request, int64, int64) error {
+			if down.Load() {
+				return authz.ErrUnavailable
+			}
+			return nil
+		}
+	})
+	ws, _ := r.dial(t)
+	if err := ws.WriteJSON(announce(origin, wsID, Tool{Name: "t", Description: "d"})); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond) // it is left unanswered
+	store.stuck.Store(true)
+	down.Store(false)
+	select {
+	case <-store.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the share was not asked about again")
+	}
+	close(shut)
+	select {
+	case err := <-store.ended:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("ended by %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Error("the save went on after the account closed")
 	}
 }

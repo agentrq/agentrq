@@ -29,3 +29,16 @@ const ErrVersionConflict = addon.ErrVersionConflict
 // ErrNoSignUp is a sign-up on a server whose accounts are kept by an add-on
 // that does not run.
 const ErrNoSignUp err = "only the root account can sign in to this server"
+
+// ErrTaskPaused is a change of the status of a paused task, which only
+// starting it again makes: base.ErrTaskPaused and entity.ErrTaskPaused.
+const ErrTaskPaused err = "the task is paused, since the person it was from left: an admin of the account starts it again"
+
+// ErrTooManyBlockers is a task given more blockers than it may have.
+const ErrTooManyBlockers err = "a task has too many blockers"
+
+// BlockerLoop is a link that would have tasks wait on each other: Path goes
+// from the task back to itself, each waiting on the next.
+type BlockerLoop struct{ Path []int64 }
+
+func (*BlockerLoop) Error() string { return "the tasks would wait on each other" }

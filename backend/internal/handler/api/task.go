@@ -16,18 +16,21 @@ import (
 
 	zlog "github.com/rs/zerolog/log"
 
+	"github.com/gofiber/fiber/v3"
+	"github.com/mustafaturan/monoflake"
+
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	mcpctrl "github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
+	"github.com/agentrq/agentrq/backend/internal/service/dberr"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	"github.com/agentrq/agentrq/backend/internal/service/eventinstruction"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 	"github.com/agentrq/agentrq/backend/internal/service/taskinstruction"
-	"github.com/gofiber/fiber/v3"
-	"github.com/mustafaturan/monoflake"
 )
 
 const (
@@ -41,18 +44,23 @@ const (
 	_routePathScheduled   = "/workspaces/:id/tasks/:taskID/scheduled"
 	_routePathAssignee    = "/workspaces/:id/tasks/:taskID/assignee"
 	_routePathTitle       = "/workspaces/:id/tasks/:taskID/title"
+	_routePathBlockers    = "/workspaces/:id/tasks/:taskID/blockers"
 	_routePathWorkspace   = "/workspaces/:id/tasks/:taskID/workspace"
 	_routePathAllowAll    = "/workspaces/:id/tasks/:taskID/allow_all"
 	_routePathPermission  = "/workspaces/:id/tasks/:taskID/permission"
 	_routePathElicitation = "/workspaces/:id/tasks/:taskID/elicitation"
 	_routePathA2uiAction  = "/workspaces/:id/tasks/:taskID/a2ui/actions"
 	_routePathStop        = "/workspaces/:id/tasks/:taskID/stop"
-	_routePathHandOff     = "/workspaces/:id/tasks/:taskID/handoff"
-	_routePathEvents      = "/workspaces/:id/events"
-	_routePathAttachment  = "/workspaces/:id/tasks/:taskID/attachments/:attachmentID"
-	_routePathCounts      = "/workspaces/:id/tasks/counts"
-	_routePathToolCalls   = "/workspaces/:id/tasks/:taskID/tool-calls"
-	_routePathTaskPlan    = "/workspaces/:id/tasks/:taskID/plan"
+	// Send now: a route of its own, so that a server without it stops nothing.
+	_routePathEndTurn    = "/workspaces/:id/tasks/:taskID/end-turn"
+	_routePathSendHeld   = "/workspaces/:id/tasks/:taskID/messages/:messageID/send"
+	_routePathHandOff    = "/workspaces/:id/tasks/:taskID/handoff"
+	_routePathEvents     = "/workspaces/:id/events"
+	_routePathAttachment = "/workspaces/:id/tasks/:taskID/attachments/:attachmentID"
+	_routePathCounts     = "/workspaces/:id/tasks/counts"
+	_routePathToolCalls  = "/workspaces/:id/tasks/:taskID/tool-calls"
+	_routePathTaskPlan   = "/workspaces/:id/tasks/:taskID/plan"
+	_routePathTaskPeople = "/workspaces/:id/tasks/:taskID/people"
 )
 
 func (h *handler) registerTaskRoutes() error {
@@ -65,6 +73,7 @@ func (h *handler) registerTaskRoutes() error {
 	h.router.Get(_routePathTask, h.getTask()).Name("task:read")
 	h.router.Get(_routePathToolCalls, h.listTaskToolCalls()).Name("task_tool_call:list")
 	h.router.Get(_routePathTaskPlan, h.getTaskPlan()).Name("task_plan:read")
+	h.router.Get(_routePathTaskPeople, h.getTaskPeople()).Name("task:read")
 	h.router.Post(_routePathRespond, h.respondToTask()).Name("task:respond")
 	h.router.Post(_routePathFork, h.forkTask()).Name("task:fork")
 	h.router.Post(_routePathReply, h.replyToTask()).Name("task_message:create")
@@ -72,13 +81,16 @@ func (h *handler) registerTaskRoutes() error {
 	h.router.Patch(_routePathOrder, h.updateTaskOrder()).Name("task:update")
 	h.router.Patch(_routePathAssignee, h.updateTaskAssignee()).Name("task:update")
 	h.router.Patch(_routePathTitle, h.updateTaskTitle()).Name("task:update")
+	h.router.Patch(_routePathBlockers, h.updateBlockerTaskIDs()).Name("task:update")
 	h.router.Patch(_routePathWorkspace, h.moveTask()).Name("task:move")
 	h.router.Patch(_routePathAllowAll, h.updateTaskAllowAllCommands()).Name("task_allow_all:update")
 	h.router.Put(_routePathScheduled, h.updateScheduledTask()).Name("task:update")
 	h.router.Post(_routePathPermission, h.sendPermissionVerdict()).Name("task_permission:create")
 	h.router.Post(_routePathElicitation, h.respondToElicitation()).Name("task_elicitation:create")
 	h.router.Post(_routePathA2uiAction, h.sendA2uiAction()).Name("task_a2ui_action:create")
-	h.router.Post(_routePathStop, h.stopTask()).Name("task:stop")
+	h.router.Post(_routePathStop, h.stopTask(false)).Name("task:stop")
+	h.router.Post(_routePathEndTurn, h.stopTask(true)).Name("task:stop")
+	h.router.Post(_routePathSendHeld, h.sendHeldMessage()).Name("task_message:create")
 	h.router.Post(_routePathHandOff, h.handOffTask()).Name("task:hand_off")
 	h.router.Delete(_routePathTask, h.deleteTask()).Name("task:delete")
 	h.router.Get(_routePathEvents, h.sseEvents()).Name("workspace_stream:read")
@@ -94,7 +106,7 @@ func (h *handler) createTask() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 		rs, err := h.crud.CreateTask(ctx, *rq)
@@ -117,10 +129,11 @@ func (h *handler) createTask() fiber.Handler {
 
 // offerHumanTask hands a task a person just created to the workspace's agent
 // via the MCP channel, ONLY if status is NOT 'cron' (don't notify for template
-// creation) and the task is assigned to the agent: a task the human made for
-// themselves is theirs to do, and pushing it started the agent on it.
+// creation) or 'paused' and the task is assigned to the agent: a task the human made for
+// themselves is theirs to do, and pushing it started the agent on it. One
+// waiting on another is the poller's to offer, once it waits no more.
 func (h *handler) offerHumanTask(ctx context.Context, userID string, t entity.Task) {
-	if t.Assignee == "agent" && t.Status != "cron" {
+	if t.Assignee == "agent" && t.Status != "cron" && t.Status != "paused" && !t.Held() {
 		if h.agentHasRoom(ctx, t.WorkspaceID, userID, t.ID) {
 			h.pushTaskToAgent(ctx, userID, t)
 		}
@@ -212,6 +225,7 @@ func (h *handler) pushTaskToAgent(ctx context.Context, userID string, t entity.T
 	// A task bound to a workflow already carries it on the task row, so
 	// the instruction only has to name the task: publishing with that
 	// ID starts the run explicitly rather than by inference.
+	whole := true // a copy without its event must not stand for the task
 	if t.EventID != 0 {
 		if ev, evErr := h.crud.GetEvent(ctx, entity.GetEventRequest{ID: t.EventID, UserID: userID}); evErr == nil {
 			content += eventinstruction.Build(eventinstruction.Params{
@@ -220,6 +234,7 @@ func (h *handler) pushTaskToAgent(ctx context.Context, userID string, t entity.T
 				PayloadGuidelines: ev.Event.PayloadGuidelines,
 			})
 		} else {
+			whole = false
 			zlog.Warn().Err(evErr).Int64("eventID", t.EventID).Int64("taskID", t.ID).
 				Msg("failed to resolve linked event, on-completion publishEvent instruction omitted")
 		}
@@ -235,6 +250,9 @@ func (h *handler) pushTaskToAgent(ctx context.Context, userID string, t entity.T
 	// made while nothing was attached recoverable. The clear is the
 	// half that must not repeat, and prepareTerminalFor remembers it.
 	srv.PrepareTerminalForTask(ctx, t.ID, t.ClearContext)
+	if whole {
+		ctx = agentlink.WithTaskOffer(ctx, t.Body)
+	}
 	srv.SendChannelNotification(ctx, t.ID, content, t.Attachments...)
 }
 
@@ -246,7 +264,7 @@ func (h *handler) listTasks() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 		rs, err := h.crud.ListTasks(ctx, *rq)
@@ -268,7 +286,7 @@ func (h *handler) getTask() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 		rs, err := h.crud.GetTask(ctx, *rq)
@@ -295,7 +313,7 @@ func (h *handler) listTaskToolCalls() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 		rs, err := h.crud.ListTaskToolCalls(ctx, *rq)
@@ -318,7 +336,7 @@ func (h *handler) getTaskPlan() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 		rs, err := h.crud.GetTaskPlan(ctx, *rq)
@@ -332,6 +350,30 @@ func (h *handler) getTaskPlan() fiber.Handler {
 	}
 }
 
+// getTaskPeople names the people a task's history names, for a page that
+// shows someone else's words or changes.
+func (h *handler) getTaskPeople() fiber.Handler {
+	return func(c fiber.Ctx) error {
+		c.Set(_headerContentType, _mimeJSON)
+		rq := mapper.FromHTTPRequestToGetTaskPeopleRequestEntity(c)
+		if rq == nil {
+			c.Status(http.StatusUnprocessableEntity)
+			return c.Send(_invalidPayload)
+		}
+		rq.UserID = signedin.AccountID(c)
+		ctx, cancel := newContext(c)
+		defer cancel()
+		rs, err := h.crud.GetTaskPeople(ctx, *rq)
+		if err != nil {
+			e, status := mapper.FromErrorToHTTPResponse(err)
+			c.Status(status)
+			return c.Send(e)
+		}
+		c.Status(http.StatusOK)
+		return c.Send(mapper.FromGetTaskPeopleResponseEntityToHTTPResponse(rs))
+	}
+}
+
 func (h *handler) respondToTask() fiber.Handler {
 	return func(c fiber.Ctx) error {
 		c.Set(_headerContentType, _mimeJSON)
@@ -340,7 +382,7 @@ func (h *handler) respondToTask() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 		rs, err := h.crud.RespondToTask(ctx, *rq)
@@ -400,7 +442,7 @@ func (h *handler) forkTask() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 
@@ -493,7 +535,7 @@ func (h *handler) replyToTask() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 		rs, err := h.crud.ReplyToTask(ctx, *rq)
@@ -521,6 +563,36 @@ func (h *handler) replyToTask() fiber.Handler {
 	}
 }
 
+// sendHeldMessage hands the agent a message a Stop left undelivered.
+func (h *handler) sendHeldMessage() fiber.Handler {
+	return func(c fiber.Ctx) error {
+		c.Set(_headerContentType, _mimeJSON)
+		rq := mapper.FromHTTPRequestToSendHeldMessageRequestEntity(c)
+		if rq == nil {
+			c.Status(http.StatusUnprocessableEntity)
+			return c.Send(_invalidPayload)
+		}
+		rq.UserID = signedin.AccountID(c)
+		ctx, cancel := newContext(c)
+		defer cancel()
+		// Before the server is made for it.
+		if ok, err := h.crud.CheckWorkspaceAccess(ctx, rq.WorkspaceID, rq.UserID); err != nil || !ok {
+			return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "forbidden"})
+		}
+		rs, err := h.crud.SendHeldMessage(ctx, *rq)
+		if err != nil {
+			e, status := mapper.FromErrorToHTTPResponse(err)
+			c.Status(status)
+			return c.Send(e)
+		}
+		// The one way a waiting message goes: it is read again there.
+		h.mcpManager.Get(rq.WorkspaceID, rq.UserID).HandOverSoon()
+
+		c.Status(http.StatusOK)
+		return c.Send(mapper.FromSendHeldMessageResponseEntityToHTTPResponse(rs))
+	}
+}
+
 // sendA2uiAction posts a click on a card's Button as the person's reply, and
 // hands it to the agent the way a typed reply is.
 func (h *handler) sendA2uiAction() fiber.Handler {
@@ -531,7 +603,7 @@ func (h *handler) sendA2uiAction() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 		rs, err := h.crud.SendA2uiAction(ctx, *rq)
@@ -574,7 +646,7 @@ func (h *handler) updateTaskStatus() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 		rs, err := h.crud.UpdateTaskStatus(ctx, *rq)
@@ -605,7 +677,7 @@ func (h *handler) updateTaskOrder() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 		rs, err := h.crud.UpdateTaskOrder(ctx, *rq)
@@ -636,7 +708,7 @@ func (h *handler) updateTaskTitle() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 		rs, err := h.crud.UpdateTaskTitle(ctx, *rq)
@@ -665,7 +737,7 @@ func (h *handler) updateTaskAssignee() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 		rs, err := h.crud.UpdateTaskAssignee(ctx, *rq)
@@ -684,7 +756,7 @@ func (h *handler) updateTaskAssignee() fiber.Handler {
 		})
 
 		// Notify agent if reassigned to agent
-		if rq.Assignee == "agent" {
+		if rq.Assignee == "agent" && rs.Task.Status != "paused" {
 			srv := h.mcpManager.Get(rq.WorkspaceID, rq.UserID)
 			// With the workspace's notes: a task reassigned while ongoing is
 			// read back without them, so this push is the agent's only copy.
@@ -712,7 +784,7 @@ func (h *handler) handOffTask() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 		rs, err := h.crud.HandOffTask(ctx, *rq)
@@ -751,7 +823,7 @@ func (h *handler) moveTask() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 		rs, err := h.crud.MoveTask(ctx, *rq)
@@ -765,6 +837,14 @@ func (h *handler) moveTask() fiber.Handler {
 
 		if rs.LeftTurn != nil {
 			closeLeftTurn(ctx, h.mcpManager.Get(rq.WorkspaceID, rq.UserID), h.mcpManager.Get(rq.DestinationWorkspaceID, rq.UserID), rs.LeftTurn)
+		}
+
+		// An ongoing task had been started: its new agent is given it now,
+		// ahead of the queue the poller offers.
+		if rs.Restarted {
+			if srv := h.mcpManager.Get(rq.DestinationWorkspaceID, rq.UserID); srv != nil && h.agentHasRoom(ctx, rq.DestinationWorkspaceID, rq.UserID, rq.TaskID) {
+				h.pushTaskToAgent(ctx, rq.UserID, rs.Task)
+			}
 		}
 
 		// The task leaves the source workspace and appears in the destination one.
@@ -790,7 +870,7 @@ func (h *handler) updateTaskAllowAllCommands() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 		rs, err := h.crud.UpdateTaskAllowAllCommands(ctx, *rq)
@@ -821,7 +901,7 @@ func (h *handler) deleteTask() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 		if _, err := h.crud.DeleteTask(ctx, *rq); err != nil {
@@ -855,17 +935,17 @@ func (h *handler) sseEvents() fiber.Handler {
 		c.Set("Connection", "keep-alive")
 		c.Set("X-Accel-Buffering", "no")
 
-		userID := c.Locals("user_id").(string)
+		userID := signedin.AccountID(c)
 
 		// Verify workspace access
 		// Use request context for the immediate authorization check
 		authCtx, cancelAuth := newContext(c)
 		defer cancelAuth()
 		if ok, err := h.crud.CheckWorkspaceAccess(authCtx, workspaceID, userID); err != nil || !ok {
-			return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "forbidden"})
+			return notChecked(c, err, "forbidden")
 		}
 
-		ch := h.bus.Subscribe(workspaceID, userID)
+		ch := h.bus.Subscribe(workspaceID, signedin.PersonID(c), userID)
 		who, _ := c.Locals(_localIdentity).(auth.Identity)
 		recheck := h.streamRecheck(c, who, workspaceID)
 
@@ -931,7 +1011,7 @@ func (h *handler) getAttachment() fiber.Handler {
 			return c.Status(http.StatusUnprocessableEntity).Send(_invalidPayload)
 		}
 
-		userID := c.Locals("user_id").(string)
+		userID := signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 
@@ -1039,12 +1119,12 @@ func (h *handler) sendPermissionVerdict() fiber.Handler {
 		}
 
 		workspaceID := monoflake.IDFromBase62(c.Params("id")).Int64()
-		userID := c.Locals("user_id").(string)
+		userID := signedin.AccountID(c)
 
 		ctx, cancel := newContext(c)
 		defer cancel()
 		if ok, err := h.crud.CheckWorkspaceAccess(ctx, workspaceID, userID); err != nil || !ok {
-			return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "forbidden"})
+			return notChecked(c, err, "forbidden")
 		}
 
 		srv := h.mcpManager.Get(workspaceID, userID)
@@ -1052,7 +1132,8 @@ func (h *handler) sendPermissionVerdict() fiber.Handler {
 			return c.Status(http.StatusNotFound).JSON(fiber.Map{"error": "mcp server not found"})
 		}
 
-		if err := srv.SendPermissionVerdict(c.Context(), *verdict); err != nil {
+		// Not ended with the request, and naming the person who answers.
+		if err := srv.SendPermissionVerdict(context.WithoutCancel(ctx), *verdict); err != nil {
 			if strings.Contains(err.Error(), "(expired)") {
 				return c.Status(http.StatusGone).JSON(fiber.Map{"error": "This action request has expired (server was likely restarted). The agent must re-request this action."})
 			}
@@ -1092,15 +1173,15 @@ const errNothingToStop = "the agent has nothing running for this task"
 // Claude Code speaking MCP directly, for one — would drop it without a word.
 // Such an agent is instead refused the approval it is standing at, which is as
 // close to a stop as it can be brought.
-func (h *handler) stopTask() fiber.Handler {
+func (h *handler) stopTask(endTurn bool) fiber.Handler {
 	return func(c fiber.Ctx) error {
 		workspaceID := monoflake.IDFromBase62(c.Params("id")).Int64()
-		userID := c.Locals("user_id").(string)
+		userID := signedin.AccountID(c)
 
 		ctx, cancel := newContext(c)
 		defer cancel()
 		if ok, err := h.crud.CheckWorkspaceAccess(ctx, workspaceID, userID); err != nil || !ok {
-			return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "forbidden"})
+			return notChecked(c, err, "forbidden")
 		}
 
 		taskID := monoflake.IDFromBase62(c.Params("taskID")).Int64()
@@ -1117,7 +1198,14 @@ func (h *handler) stopTask() fiber.Handler {
 		// the human is told which it was: reporting a plain success for an
 		// agent that never stopped would leave them believing a task had
 		// ended while it is still running.
-		outcome := srv.StopTask(c.Context(), taskID)
+		stop := srv.StopTask
+		if endTurn {
+			stop = srv.EndTurn
+		}
+		outcome := stop(context.WithoutCancel(ctx), taskID)
+		if !outcome.Acted() && outcome.Err != nil {
+			return notChecked(c, outcome.Err, "")
+		}
 		if !outcome.Acted() {
 			// An agent that can stop but had nothing to: the dashboard was
 			// wrong to think it was working, and says so (#1347).
@@ -1145,12 +1233,12 @@ func (h *handler) respondToElicitation() fiber.Handler {
 		}
 
 		workspaceID := monoflake.IDFromBase62(c.Params("id")).Int64()
-		userID := c.Locals("user_id").(string)
+		userID := signedin.AccountID(c)
 
 		ctx, cancel := newContext(c)
 		defer cancel()
 		if ok, err := h.crud.CheckWorkspaceAccess(ctx, workspaceID, userID); err != nil || !ok {
-			return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "forbidden"})
+			return notChecked(c, err, "forbidden")
 		}
 
 		srv := h.mcpManager.Get(workspaceID, userID)
@@ -1158,7 +1246,11 @@ func (h *handler) respondToElicitation() fiber.Handler {
 			return c.Status(http.StatusNotFound).JSON(fiber.Map{"error": "mcp server not found"})
 		}
 
-		if err := srv.RespondToElicitation(rq.RequestID, rq.Action, rq.Content); err != nil {
+		if err := srv.RespondToElicitation(ctx, rq.RequestID, rq.Action, rq.Content); err != nil {
+			// Neither held for the agent nor closing the question.
+			if errors.Is(err, mcpctrl.ErrArchivedAnswer) || errors.Is(err, mcpctrl.ErrAnsweredBefore) || errors.Is(err, entity.ErrAnswerNotSaved) {
+				return c.Status(http.StatusConflict).JSON(fiber.Map{"error": err.Error()})
+			}
 			var refusal entity.AnswerRefusal
 			if errors.As(err, &refusal) {
 				return c.Status(http.StatusGone).JSON(fiber.Map{"error": refusal.Error(), "closed": true})
@@ -1167,6 +1259,12 @@ func (h *handler) respondToElicitation() fiber.Handler {
 			held, notHeld := srv.HoldElicitationAnswer(ctx, taskID, rq.RequestID, rq.Action, rq.Content)
 			if held {
 				return c.SendStatus(http.StatusOK)
+			}
+			if errors.Is(notHeld, mcpctrl.ErrQuestionLeft) {
+				return c.Status(http.StatusGone).JSON(fiber.Map{"error": notHeld.Error(), "closed": true})
+			}
+			if notHeld != nil && !errors.Is(notHeld, mcpctrl.ErrNotHeld) && !errors.Is(notHeld, mcpctrl.ErrAnsweredBefore) {
+				return notChecked(c, notHeld, "") // it waits on: whoever takes its turn over may ask for the answer
 			}
 			if notHeld != nil { // the question stays open
 				return c.Status(http.StatusConflict).JSON(fiber.Map{"error": notHeld.Error()})
@@ -1177,12 +1275,15 @@ func (h *handler) respondToElicitation() fiber.Handler {
 				UserID:      userID,
 				RequestID:   rq.RequestID,
 			})
+			if dberr.Away(err) {
+				return notChecked(c, err, "")
+			}
 			if err == nil && rs.Closed {
 				h.bus.Publish(workspaceID, userID, eventbus.Event{
 					Type:    "task.updated",
 					Payload: mapper.FromEntityTaskToView(rs.Task),
 				})
-				why := "The agent stopped waiting for this answer, so the question is closed now. The agent must ask again."
+				why := mcpctrl.ErrQuestionLeft.Error()
 				if rs.TaskClosed != "" {
 					why = "This question was cancelled because its task was " + rs.TaskClosed + ", so your answer was not used."
 				}
@@ -1204,7 +1305,7 @@ func (h *handler) updateScheduledTask() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 		rs, err := h.crud.UpdateScheduledTask(ctx, *rq)
@@ -1252,7 +1353,7 @@ func formatAttachments(atts []entity.Attachment) string {
 func (h *handler) getGlobalTaskStats() fiber.Handler {
 	return func(c fiber.Ctx) error {
 		c.Set(_headerContentType, _mimeJSON)
-		userID := c.Locals("user_id").(string)
+		userID := signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 
@@ -1269,7 +1370,7 @@ func (h *handler) getGlobalTaskStats() fiber.Handler {
 func (h *handler) getTaskOverview() fiber.Handler {
 	return func(c fiber.Ctx) error {
 		c.Set(_headerContentType, _mimeJSON)
-		userID := c.Locals("user_id").(string)
+		userID := signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 
@@ -1290,7 +1391,7 @@ func (h *handler) getWorkspaceTaskCounts() fiber.Handler {
 		if workspaceID == 0 {
 			return c.Status(http.StatusUnprocessableEntity).Send(_invalidPayload)
 		}
-		userID := c.Locals("user_id").(string)
+		userID := signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 

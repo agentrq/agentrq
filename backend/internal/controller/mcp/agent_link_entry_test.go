@@ -214,7 +214,7 @@ func TestAgentLinkEntryPoints(t *testing.T) {
 	t.Run("a link's permission request with no task to show it in posts nothing", func(t *testing.T) {
 		rec := newEntryServer(t)
 		rec.ps.getTask = func(ctx context.Context, taskID int64) (entity.Task, error) {
-			return entity.Task{}, errors.New("task not found")
+			return entity.Task{}, entity.ErrNotFound
 		}
 		rec.ps.sessionTasks["sess-other"] = 9
 		rec.ps.HandlePermissionRequest(ctx, "acp1:a", agentlink.PermissionRequest{
@@ -343,7 +343,7 @@ func TestAgentLinkEntryPoints(t *testing.T) {
 		go func() {
 			m := <-rec.posts
 			id, _ := m.metadata["requestId"].(string)
-			_ = rec.ps.RespondToElicitation(id, "accept", map[string]any{"ok": true})
+			_ = rec.ps.RespondToElicitation(context.Background(), id, "accept", map[string]any{"ok": true})
 		}()
 
 		got, err := rec.ps.AskHuman(ctx, 42, agentlink.Question{
@@ -367,7 +367,7 @@ func TestAgentLinkEntryPoints(t *testing.T) {
 		go func() {
 			m := <-rec.posts
 			id, _ := m.metadata["requestId"].(string)
-			_ = rec.ps.RespondToElicitation(id, "decline", nil)
+			_ = rec.ps.RespondToElicitation(context.Background(), id, "decline", nil)
 		}()
 
 		got, err := rec.ps.AskHuman(ctx, 42, agentlink.Question{Mode: "url", Message: "Sign in", URL: "https://example.com/login"})
@@ -523,33 +523,38 @@ func TestAgentLinkEntryPoints(t *testing.T) {
 		}
 	})
 
-	t.Run("MarkTaskBlocked moves an ongoing task to blocked and leaves the rest alone", func(t *testing.T) {
-		rec := newEntryServer(t)
-		status := map[int64]string{1: "ongoing", 2: "completed", 3: "blocked"}
-		rec.ps.getTask = func(ctx context.Context, taskID int64) (entity.Task, error) {
-			return entity.Task{ID: taskID, Status: status[taskID]}, nil
-		}
-		var updates []string
-		rec.ps.updateStatus = func(ctx context.Context, taskID int64, s string) (entity.Task, error) {
-			updates = append(updates, monoflake.ID(taskID).String()+"="+s)
-			return entity.Task{}, nil
-		}
-		for _, id := range []int64{1, 2, 3} {
-			if err := rec.ps.MarkTaskBlocked(ctx, "acp1:a", id); err != nil {
-				t.Fatalf("MarkTaskBlocked(%d) returned %v, want nil", id, err)
+	t.Run("TaskOngoing is so for the agent's own, and for one it cannot read", func(t *testing.T) {
+		for _, c := range []struct {
+			task entity.Task
+			err  error
+			want bool
+		}{
+			{entity.Task{Status: "ongoing", Assignee: "agent"}, nil, true},
+			{entity.Task{Status: "ongoing", Assignee: "human"}, nil, false},
+			{entity.Task{Status: "completed", Assignee: "agent"}, nil, false},
+			{entity.Task{}, errors.New("database unavailable"), true},
+		} {
+			rec := newEntryServer(t)
+			rec.ps.getTask = func(context.Context, int64) (entity.Task, error) { return c.task, c.err }
+			if got := rec.ps.TaskOngoing(ctx, 1); got != c.want {
+				t.Errorf("%s of %q (%v) is ongoing: %v, want %v", c.task.Status, c.task.Assignee, c.err, got, c.want)
 			}
-		}
-		if want := monoflake.ID(1).String() + "=blocked"; len(updates) != 1 || updates[0] != want {
-			t.Fatalf("status updates were %v, want only [%s]", updates, want)
 		}
 	})
 
-	t.Run("MarkTaskBlocked reports a task it cannot read", func(t *testing.T) {
+	t.Run("MarkTaskOngoing says that a task is paused, or was meanwhile", func(t *testing.T) {
 		rec := newEntryServer(t)
-		errDown := errors.New("database unavailable")
-		rec.ps.getTask = func(ctx context.Context, taskID int64) (entity.Task, error) { return entity.Task{}, errDown }
-		if err := rec.ps.MarkTaskBlocked(ctx, "acp1:a", 1); !errors.Is(err, errDown) {
-			t.Fatalf("MarkTaskBlocked returned %v, want the read error", err)
+		status := map[int64]string{1: "paused", 2: "notstarted"}
+		rec.ps.getTask = func(_ context.Context, taskID int64) (entity.Task, error) {
+			return entity.Task{ID: taskID, Status: status[taskID]}, nil
+		}
+		rec.ps.updateStatus = func(_ context.Context, taskID int64, _ string) (entity.Task, error) {
+			return entity.Task{ID: taskID, Status: "paused"}, nil
+		}
+		for id := range status {
+			if err := rec.ps.MarkTaskOngoing(ctx, "acp1:a", id); !errors.Is(err, entity.ErrTaskPaused) {
+				t.Errorf("task %d: %v, want ErrTaskPaused", id, err)
+			}
 		}
 	})
 

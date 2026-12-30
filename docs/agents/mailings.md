@@ -1,0 +1,30 @@
+# Email to accounts
+
+> Read before changing `controller/mailing`, `repository/mailings`, the
+> unsubscribe link or how `service/smtp` reports a failure.
+
+- **News goes only to a saved yes**, asked again as each email goes out, and
+  never to a closed or kept-out account. A service email has no unsubscribe.
+- **Opening an unsubscribe link only asks**, as mail scanners open links.
+- **Every account but a deleted one gets a service email**, a closed one and one that cannot
+  sign in too: what it says binds them. So it asks neither `closed.Closed` nor
+  `access.SentNothing`, as other email does. An emptied account keeps its rows.
+- **A claimed row is never claimed again.** Sent twice is worse than not known:
+  a row left `sending` counts as unclear. It goes back to `open` only where the
+  mail server surely did not take it (`smtp.OutcomeOf`).
+- **A fault before a recipient is named is the server's** (unreachable, sign-in,
+  MAIL refused): the row waits, nobody is failed, and the pace pauses.
+- **A later reply about the sender is read from words** (`ofTheSender`): a quota
+  or relaying. It is waited out for days (`_heldDelays`), not for ever, as a
+  reply read wrongly would be. Addresses are taken out before the words are
+  looked for, and a refusal for good is the recipient's unless it says
+  otherwise. A connection lost once the recipient was named is counted.
+- **A mailing with nothing left to send is marked done** and not asked again.
+- **An instance with no mail server takes nothing.**
+- **One row paces every instance**, by the database's time. Every instance
+  sends, cluster mode or not: the claim is what keeps it to once.
+- **A row holds no address.** It is read from the account as the email goes out,
+  so a deleted account gets nothing. Errors pass `maildelivery`, which blanks
+  addresses, before they are logged or shown.
+- **The test is the permission to send**: a draft exists only once its test
+  went out, a changed text needs a new one, and only its admin can start it.

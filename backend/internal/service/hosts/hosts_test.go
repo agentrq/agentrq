@@ -434,3 +434,12 @@ func TestSignInURLs(t *testing.T) {
 		}
 	}
 }
+
+func TestMuxedMatchesAHostAsServeMuxDoes(t *testing.T) {
+	names := []string{"mcp.example.com"}
+	for host, want := range map[string]bool{"mcp.example.com": true, "mcp.example.com:8443": true, "MCP.example.com": false, "mcp.example.com.": false, "app.example.com": false, "": false} {
+		if got := Muxed(host, names); got != want {
+			t.Errorf("Muxed(%q) = %v, want %v", host, got, want)
+		}
+	}
+}

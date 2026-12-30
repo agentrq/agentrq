@@ -93,8 +93,8 @@ per-workspace server, which must stay stateful — see
 [mcp-and-tasks.md](mcp-and-tasks.md). `protocol_version_test.go` in both
 packages fails if either is flipped.
 
-**`launchAgent` and `stopAgent` run `agentlaunch.Launcher`, the launch the web
-form runs**, wired in `app.go` like the fork merge. Never give them a launch of
+**`launchAgent`, `restartAgent` and `stopAgent` run `agentlaunch.Launcher`, the
+launch the web form runs**, wired in `app.go` like the fork merge. Never give them a launch of
 their own: the gates (fork capability, a second agent, a missing folder) would
 then hold on one path and not the other.
 
@@ -113,7 +113,8 @@ supervisor invisible until a reload — which is how forks and task deletes were
 
 **`awaitingReply` is one rule written twice**: `replyState` in Go for the
 fields, `awaitingReplyClause` in SQL for the filter, so paging holds. Change
-both, and the shared cases in both tests, or list and filter disagree.
+both, and the shared cases in both tests, or list and filter disagree. Its
+card half is [waiting for a person](mcp-and-tasks.md#waiting-for-a-person).
 
 **`task.changes` orders by change time in SQL (`pgTaskChangedAt`) and sets a
 cut list's `now` from the same rule in Go**: change both, or a page skips tasks.

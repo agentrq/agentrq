@@ -1,4 +1,4 @@
-# AgentRQ ── Self-learning task manager and orchestrator for AI agents
+# AgentRQ ── Task manager and orchestrator for AI agents
 
 <p align="center">
   <a href="README.zh-CN.md">简体中文</a>
@@ -9,7 +9,7 @@
   </a>
 </p>
 
-AgentRQ is a self-learning task manager and orchestrator for AI agents, where human operators and agents work side by side. It leverages the **Model Context Protocol (MCP)** to allow AI models (like Claude) to interact directly with your workspace's task management system.
+AgentRQ is a task manager and orchestrator for AI agents, where human operators and agents work side by side. It leverages the **Model Context Protocol (MCP)** to allow AI models (like Claude) to interact directly with your workspace's task management system.
 
 ## 🚀 Overview
 
@@ -466,7 +466,7 @@ is nothing to copy or configure.
 
 ### Available MCP Tools
 When connected, the AI agent has seven tools. Each takes two inputs, `action` and `payload` (the action's fields), e.g. `task {"action": "reply", "payload": {"taskId": "<id>", "text": "On it."}}`; the `help` tool explains them — with no input every tool and its actions, `{"action": "task"}` one tool's actions, and `{"action": "task.create"}` one action's payload with an example.
-- `task`: Work on the workspace's tasks — `create` (a `title` and `body`, assigned to the human or an agent, optionally on a cron schedule), `get` (with no `taskId` it dequeues the next "not started" task assigned to the agent; `includeConversation: true` adds the chat history, cursor-paged), `updateStatus` (`notstarted`, `ongoing`, `blocked`, `completed`, …), `updateBody` (replace a task's `body`, its description, only while it is not started), `reply` (send a message, its `text`, to the AgentRQ dashboard in real time, optionally with a `ui` card drawn in A2UI v1.0 — `text` stays its fallback, and its media only files attached to the reply), `elicit` (ask the human a `message` and block until they answer, as a form or a link to confirm) and `getAttachment` (its public link by default, or its content as base64 or, for a text file, plain text). An attachment sent with `reply` or `create` carries base64 `data` or plain `textContent`.
+- `task`: Work on the workspace's tasks — `create` (a `title` and `body`, assigned to the human or an agent, optionally on a cron schedule), `get` (with no `taskId` it dequeues the next "not started" task assigned to the agent; `includeConversation: true` adds the chat history, cursor-paged), `updateStatus` (`notstarted`, `ongoing`, `blocked`, `completed`, …), `updateBody` (replace a task's `body`, its description, only while it is not started), `updateBlockerTaskIds` (the tasks it waits for: no agent is given it until they are completed), `reply` (send a message, its `text`, to the AgentRQ dashboard in real time, optionally with a `ui` card drawn in A2UI v1.0 — `text` stays its fallback, and its media only files attached to the reply), `elicit` (ask the human a `message` and block until they answer, as a form or a link to confirm) and `getAttachment` (its public link by default, or its content as base64 or, for a text file, plain text). An attachment sent with `reply` or `create` carries base64 `data` or plain `textContent`.
 - `memory`: The workspace's notes, which outlive a task — `load` (by `name`; with no name, `memory.md`, the index of everything remembered here), `save` (`name` and `content`; replaces a note whole, given the version `load` showed, so two agents cannot overwrite each other) and `delete`.
 - `skills`: The skills the workspace can use — the account's skills turned on in it — `search` (`q`, by name or description, with each one's `skill://` URI), `load` (one file, by its `uri`; a `SKILL.md` comes with the URIs of the skill's other files), `save` (`uri` and `content`; writing `SKILL.md` creates or updates the skill; a new one belongs to the account and is turned on in the workspace) and `delete`.
 - `workspace`: `get` (the workspace name and mission description) and `publishEvent` (`name` and `taskId`: fire a named event so subscriber workspaces spawn their trigger tasks).
@@ -514,12 +514,12 @@ The Supervisor is accessible at `https://mcp.agentrq.com/mcp`. It uses **OAuth2*
 The Supervisor has nine tools. Each takes two inputs, `action` and `payload` (the action's fields), most actions naming a `workspaceId`; the `help` tool prints any action's payload with an example (`{"action": "events.createTrigger"}`).
 
 - `workspace`: `list` (active and archived workspaces), `create`, `get`, `update` (settings and metadata), `stats` (analytics over 7 or 30 days), `fork` (so a second agent can work some of its tasks in parallel) and `mergeFork` (back into its parent once its tasks are done).
-- `task`: Every workspace's tasks — `listAll` (search and filter across the platform), `list` (one workspace), `create`, `get` (tool calls only with `includeToolCalls`; `messagesSince` keeps the newer messages), `messages` (just the conversation, oldest first, with the task's status), `changes` (only the tasks whose status or conversation changed after `since`, a short line each, with `now` for the next call: the efficient way to follow up), `updateStatus`, `updateSortingOrder`, `updateAssignee`, `updateAllowAll` (`allow_all_commands`; for a supervisor workspace's tasks, or its forks', the person turns it on), `updateBody` (a not started task's new `body`), `updateSchedule` (a scheduled/cron task; these, `create` and `reply` answer only the task's id, title, status and assignee, `verbose: true` the whole task), `delete` (with its messages and attachments — the way to retire a schedule rather than leave it running), `reply` (post to a task's thread), `respond` (approve or reject a task, or post a text, without telling its agent; the person answers a permission request, on its card) and `getAttachment` (its public link by default, or its content as base64 or plain text, with its metadata).
+- `task`: Every workspace's tasks — `listAll` (search and filter across the platform), `list` (one workspace), `create`, `get` (tool calls only with `includeToolCalls`; `messagesSince` keeps the newer messages), `messages` (just the conversation, oldest first, with the task's status), `changes` (only the tasks whose status or conversation changed after `since`, a short line each, with `now` for the next call: the efficient way to follow up), `updateStatus`, `updateSortingOrder`, `updateAssignee`, `updateAllowAll` (`allow_all_commands`; for a supervisor workspace's tasks, or its forks', the person turns it on), `updateBody` (a not started task's new `body`), `updateBlockerTaskIds` (the tasks it waits for), `updateSchedule` (a scheduled/cron task; these, `create` and `reply` answer only the task's id, title, status and assignee, `verbose: true` the whole task), `delete` (with its messages and attachments — the way to retire a schedule rather than leave it running), `reply` (post to a task's thread), `respond` (approve or reject a task, or post a text, without telling its agent; the person answers a permission request, on its card) and `getAttachment` (its public link by default, or its content as base64 or plain text, with its metadata).
 - `memory`: A workspace's memory, read-only — `list` (name, size and when each changed) and `get` (one in full; `MEMORY.md` is the index the others hang off).
 - `skills`: The account's skills as a workspace sees them, read-only — `search` (with whether each is on there, `limit`/`offset` paging and a `total`; content is not included) and `get` (one file by its `skill://<name>/<path>` URI).
 - `events`: Named signals a workspace publishes, and the triggers that create a task somewhere when one fires. Publishing stays agent-side (`workspace.publishEvent` on the per-workspace server) — the supervisor builds the wiring, the workers fire it. `list`, `create`, `get`, `update`, `delete` define the signals; `createTrigger`, `listTriggers`, `getTrigger`, `updateTrigger`, `deleteTrigger` decide what each one causes; `listTasks` shows the tasks an event has spawned.
 - `workflows`: The graph those pieces add up to: a start event, and the steps that react to it and to each other. `list`, `create`, `get`, `update`, `delete` the graph itself; `createStep`, `listSteps`, `deleteStep` its nodes; `getText` and `replaceFromText` the whole graph as the indented document the UI's text mode edits — the declarative way to write one; `listTasks` the tasks it has spawned.
-- `machines`: `createEnrolmentCode` (a one-time code for enrolling a new machine with `agentrqd`, shown once and expiring shortly — there is no remote enrolment, so it hands back a ready-to-run command), `list` (whether each machine is enabled and online and how many agents it runs), `launchAgent` (start a workspace's agent, `claude-code` or `acp-gateway`, with the same checks as the launch button in the app) and `stopAgent`.
+- `machines`: `createEnrolmentCode` (a one-time code for enrolling a new machine with `agentrqd`, shown once and expiring shortly — there is no remote enrolment, so it hands back a ready-to-run command), `list` (whether each machine is enabled and online and how many agents it runs), `launchAgent` (start a workspace's agent, `claude-code` or `acp-gateway`, with the same checks as the launch button in the app), `restartAgent` (stop it and start it again in its place) and `stopAgent`.
 - `pano`: Read and write the account's shared markdown docs, as the supervisor workspace, with the same actions as the workspace tool.
 - `help`: How to call the tools above.
 
@@ -612,6 +612,7 @@ A dsh profile serves one workspace and carries that workspace's token, so run on
 ### Slack Integration
 AgentRQ supports multi-tenant Slack integration for real-time task creation, thread replies sync, and agent permission requests:
 - [Slack Integration Setup & Usage Guide](docs/SLACK.md)
+- [Moving Your Account to Another Server](docs/MOVING.md)
 
 ## 🧪 Test Coverage
 
@@ -632,7 +633,7 @@ Bug reports go in a [GitHub issue](https://github.com/agentrq/agentrq/issues/new
 
 ## 🤝 Credits
 
-- [AgentRQ](https://agentrq.com) — The official Agent-Human collaboration platform.
+- [AgentRQ](https://agentrq.com) — Task manager and orchestrator for AI agents.
 - [HasMCP](https://hasmcp.com) — Bridge the Gap Between APIs and Agents.
 
 ## 📝 License

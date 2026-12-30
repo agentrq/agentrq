@@ -14,6 +14,7 @@ import (
 	"reflect"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -331,13 +332,13 @@ func TestInteractionsDispatchesEachButtonByItsPrefix(t *testing.T) {
 	f := newFixture()
 	payload := `{
 		"type":"block_actions",
-		"user":{"id":"U1","username":"ada"},
+		"user":{"id":"U1","username":"ada","team_id":"T9"},
 		"channel":{"id":"C1"},
 		"response_url":"https://hooks.slack.com/actions/x",
 		"message":{"ts":"111.222","thread_ts":"100.000"},
 		"actions":[
 			{"action_id":"task_respond:W:T:allow"},
-			{"action_id":"task_permission:W:T:R:deny","value":"card"},
+			{"action_id":"task_permission:W:T:R:deny","value":"card","block_id":"input_shown"},
 			{"action_id":"something_else"}
 		]}`
 	rr := f.serve(formRequest("/slack/interactions", url.Values{"payload": {payload}}))
@@ -346,16 +347,54 @@ func TestInteractionsDispatchesEachButtonByItsPrefix(t *testing.T) {
 	}
 
 	approval := receive(t, f.ctrl.approvals)
-	want := slackctrl.SlackBlockAction{ActionID: "task_respond:W:T:allow", ChannelID: "C1", MessageTS: "111.222", ThreadTS: "100.000", UserID: "U1", UserName: "ada", Teams: []string{"", ""}, ResponseURL: "https://hooks.slack.com/actions/x"}
+	want := slackctrl.SlackBlockAction{ActionID: "task_respond:W:T:allow", ChannelID: "C1", MessageTS: "111.222", ThreadTS: "100.000", UserID: "U1", UserName: "ada", UserTeam: "T9", Teams: []string{"T9", ""}, ResponseURL: "https://hooks.slack.com/actions/x"}
 	if !reflect.DeepEqual(approval, want) {
 		t.Errorf("approval = %+v, want %+v", approval, want)
 	}
 	permission := receive(t, f.ctrl.permissions)
-	want.ActionID, want.Value = "task_permission:W:T:R:deny", "card"
+	want.ActionID, want.Value, want.BlockID = "task_permission:W:T:R:deny", "card", "input_shown"
 	if !reflect.DeepEqual(permission, want) {
 		t.Errorf("permission = %+v, want %+v", permission, want)
 	}
 	logs.waitFor(t, "unknown action_id prefix")
+}
+
+// A request is answered before it is handled, and counted until it is.
+func TestHandlingCountsARequestUntilItIsHandled(t *testing.T) {
+	for name, send := range map[string]func(*fixture) (*http.Request, func()){
+		"an event": func(f *fixture) (*http.Request, func()) {
+			f.ctrl.events = make(chan slackctrl.SlackEventPayload)
+			return httptest.NewRequest(http.MethodPost, PathEvents, strings.NewReader(`{"type":"event_callback"}`)), func() { receive(t, f.ctrl.events) }
+		},
+		"a button": func(f *fixture) (*http.Request, func()) {
+			f.ctrl.approvals = make(chan slackctrl.SlackBlockAction)
+			return formRequest(PathInteractions, url.Values{"payload": {`{"type":"block_actions","actions":[{"action_id":"` + approvalPrefix + `x"}]}`}}),
+				func() { receive(t, f.ctrl.approvals) }
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture()
+			f.mux = http.NewServeMux()
+			var handling sync.WaitGroup
+			New(Params{SlackCtrl: f.ctrl, SlackSvc: f.svc, TokenSvc: f.token, Mux: f.mux, Handling: &handling})
+			req, finish := send(f)
+			if rr := f.serve(req); rr.Code != http.StatusOK {
+				t.Fatalf("status = %d", rr.Code)
+			}
+			handled := make(chan struct{})
+			go func() {
+				defer close(handled)
+				handling.Wait()
+			}()
+			select {
+			case <-handled:
+				t.Error("nothing is counted while the request is handled")
+			case <-time.After(50 * time.Millisecond):
+			}
+			finish()
+			receive(t, handled)
+		})
+	}
 }
 
 func TestInteractionsIgnoresACardsLinkToTheTask(t *testing.T) {
@@ -527,5 +566,44 @@ func TestNewRegistersEverySlackRoute(t *testing.T) {
 	sort.Strings(paths)
 	if len(paths) != 4 {
 		t.Errorf("registered = %v, want all four Slack routes", paths)
+	}
+}
+
+// The button press as Slack documents it: the presser's workspace is
+// user.team_id, and it names no enterprise of theirs.
+// https://docs.slack.dev/reference/interaction-payloads/block_actions-payload/
+func TestADocumentedPressNamesThePressersWorkspace(t *testing.T) {
+	f := newFixture()
+	payload := `{"type":"block_actions","team":{"id":"T9TK3CUKW","domain":"example"},
+		"user":{"id":"UA8RXUSPL","username":"jtorrance","team_id":"T9TK3CUKW"},"api_app_id":"AABA1ABCD",
+		"container":{"type":"message_attachment","message_ts":"1548261231.000200","channel_id":"CBR2V3XEX"},
+		"channel":{"id":"CBR2V3XEX","name":"review-updates"},
+		"message":{"bot_id":"BAH5CA16Z","type":"message","user":"UAJ2RU415","ts":"1548261231.000200"},
+		"response_url":"https://hooks.slack.com/actions/AABA1ABCD/1232321423432/D09sSasdasdAS9091209",
+		"actions":[{"action_id":"task_respond:W:T:allow","block_id":"=qXel","value":"click_me_123","type":"button","action_ts":"1548426417.840180"}]}`
+	f.serve(formRequest("/slack/interactions", url.Values{"payload": {payload}}))
+	if got := receive(t, f.ctrl.approvals); got.UserTeam != "T9TK3CUKW" || got.UserID != "UA8RXUSPL" || got.ChannelID != "CBR2V3XEX" {
+		t.Errorf("press = %+v", got)
+	}
+}
+
+func TestOversizedWebhookStopsBeforeVerification(t *testing.T) {
+	for _, cluster := range []bool{false, true} {
+		svc := &stubSlackService{verifyErr: errors.New("unsigned")}
+		p := Params{Mux: http.NewServeMux(), SlackSvc: svc}
+		if cluster {
+			p.Wrap = Owner(OwnerParams{SlackSvc: svc})
+		}
+		New(p)
+		for _, path := range []string{PathEvents, PathCommands, PathInteractions} {
+			r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(strings.Repeat("x", (4<<20)+1)))
+			r.ContentLength = -1
+			r.TransferEncoding = []string{"chunked"}
+			w := httptest.NewRecorder()
+			p.Mux.ServeHTTP(w, r)
+			if w.Code != http.StatusRequestEntityTooLarge || len(svc.verified) != 0 {
+				t.Errorf("%s cluster=%t: got %d and %d signature checks, want 413 and none", path, cluster, w.Code, len(svc.verified))
+			}
+		}
 	}
 }

@@ -54,6 +54,9 @@ func wantSameFields(t *testing.T, req, filter any) {
 	rv, fv := reflect.ValueOf(req), reflect.ValueOf(filter)
 	for i := 0; i < fv.NumField(); i++ {
 		name := fv.Type().Field(i).Name
+		if name == "Ready" {
+			continue // the agent's queue asks for it, never a page
+		}
 		src := rv.FieldByName(name)
 		if !src.IsValid() {
 			t.Errorf("%s.%s: the request has no field of that name", fv.Type().Name(), name)

@@ -23,7 +23,7 @@ func (ps *WorkspaceServer) AttachAgentLink(link agentlink.Link) {
 	ps.linksMu.Unlock()
 	ps.refreshConnected()
 	// By then the link has queued a cut turn it carries on, with its messages.
-	ps.handOverSoon()
+	ps.HandOverSoon()
 }
 
 // DetachAgentLink removes a link and tells the open pages that what it
@@ -33,6 +33,7 @@ func (ps *WorkspaceServer) DetachAgentLink(ctx context.Context, id string) {
 	i := slices.IndexFunc(ps.links, func(l agentlink.Link) bool { return l.ID() == id })
 	if i >= 0 {
 		ps.links = slices.Delete(ps.links, i, i+1)
+		delete(ps.linkWork, id)
 	}
 	ps.linksMu.Unlock()
 	if i < 0 {
@@ -41,6 +42,7 @@ func (ps *WorkspaceServer) DetachAgentLink(ctx context.Context, id string) {
 	// Deferred, so a panic below, as a refused id makes, cannot leave a gone
 	// agent shown as connected.
 	defer ps.refreshConnected()
+	ps.leaveUnheard(context.WithoutCancel(ctx), id)
 	ps.agentSessionEnded(context.WithoutCancel(ctx), id)
 }
 

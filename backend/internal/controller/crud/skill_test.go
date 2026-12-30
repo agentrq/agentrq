@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -688,12 +689,11 @@ func TestSkills_ImportStorageFailureLeavesNothing(t *testing.T) {
 type failingStorage struct {
 	storage.Service
 	failAfter int
-	saves     int
+	saves     atomic.Int64
 }
 
 func (f *failingStorage) Save(id, data string) error {
-	f.saves++
-	if f.saves > f.failAfter {
+	if f.saves.Add(1) > int64(f.failAfter) {
 		return errors.New("disk full")
 	}
 	return f.Service.Save(id, data)

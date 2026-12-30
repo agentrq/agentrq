@@ -207,10 +207,10 @@ describe('a page opened while the server is away', () => {
     failure = away()
     await open('account', { path: '/settings', query: { tab: 'profile' } })
     expect(field('[data-test="profile-email"]').value).toBe('')
-    expect(el.textContent).not.toContain('Connections')
+    expect(field('[data-test="settings-tab-connections"]')).toBeNull()
     await back()
     expect(field('[data-test="profile-email"]').value).toBe('ada@example.org')
-    expect(el.textContent).toContain('Connections')
+    expect(field('[data-test="settings-tab-connections"]')).not.toBeNull()
   })
 
   it('says the task list is not there yet, rather than that it is empty', async () => {

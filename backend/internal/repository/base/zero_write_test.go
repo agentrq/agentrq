@@ -26,7 +26,7 @@ func TestANamedFieldIsEmptied(t *testing.T) {
 	forEachSeededDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
 		emptied(t, db, machineColumns, model.Machine{ID: 1, UserID: cwUser, Name: "n", TokenHash: "h", Enabled: true, MaxSessions: &five},
 			func(m model.Machine, c string) (model.Machine, error) { return r.UpdateMachine(ctx, m, c) })
-		emptied(t, db, workspaceColumns, model.Workspace{ID: 2, UserID: cwUser, Name: "n", Description: "d", ArchivedAt: &now, Icon: "i",
+		emptied(t, db, workspaceColumns, model.Workspace{ID: 2, UserID: cwUser, Name: "n", Description: "d", ArchivedAt: &now, UnarchivedAt: &now, Icon: "i",
 			NotificationSettings: js, AutoAllowedTools: js, AllowAllCommands: true, ClearContextDefault: true,
 			SelfLearningLoopNote: "s", InputSendDelaySeconds: 5, WorkingDirectory: "/w"},
 			func(w model.Workspace, c string) (model.Workspace, error) { return r.UpdateWorkspace(ctx, w, c) })
@@ -35,7 +35,7 @@ func TestANamedFieldIsEmptied(t *testing.T) {
 				return r.UpdateEvent(ctx, e.ID, e.UserID, e.PayloadGuidelines)
 			})
 		emptied(t, db, eventTriggerColumns, model.EventTrigger{ID: 4, UserID: cwUser, EventID: 3, WorkspaceID: 2, Title: "t", Body: "b",
-			Assignee: "agent", CronSchedule: "0 9 * * *", AllowAllCommands: true, EmitEventID: 3, TargetKind: "k", TargetID: 9},
+			Assignee: "agent", CronSchedule: "0 9 * * *", AllowAllCommands: true, EmitEventID: 3, TargetKind: "k", TargetID: 9, MadeForUserID: 7, ChangedForUserID: 8, Status: "paused"},
 			func(e model.EventTrigger, c string) (model.EventTrigger, error) {
 				// Not UpdateEventTrigger: a move names how it runs too.
 				return updateRow(db, e, owned(e.ID, e.UserID), eventTriggerColumns, []string{c})

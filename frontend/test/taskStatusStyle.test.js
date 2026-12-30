@@ -5,6 +5,7 @@
 import { describe, it, expect } from 'vitest'
 
 import {
+  listedAs,
   taskAccentClass,
   taskDotClass,
   taskRingClass,
@@ -83,6 +84,7 @@ describe('taskDotClass', () => {
       'rejected',
       'blocked',
       'cron',
+      'paused',
       'unknown',
     ]
 
@@ -109,7 +111,7 @@ describe('taskDotClass', () => {
 
 describe('taskAccentClass', () => {
   it('gives every tone a class', () => {
-    for (const status of ['ongoing', 'notstarted', 'completed', 'rejected', 'blocked', 'cron']) {
+    for (const status of ['ongoing', 'notstarted', 'completed', 'rejected', 'blocked', 'cron', 'paused']) {
       expect(taskAccentClass(status)).toBeTruthy()
     }
     expect(taskAccentClass('something-else')).toBeTruthy()
@@ -127,7 +129,7 @@ describe('taskAccentClass', () => {
   })
 
   it('carries no glow or animation, being a full-height bar rather than a dot', () => {
-    for (const status of ['ongoing', 'blocked', 'cron']) {
+    for (const status of ['ongoing', 'blocked', 'cron', 'paused']) {
       expect(taskAccentClass(status)).not.toContain('shadow-[')
       expect(taskAccentClass(status)).not.toContain('animate-')
     }
@@ -137,7 +139,7 @@ describe('taskAccentClass', () => {
 describe('taskRingClass', () => {
   it('outlines a ring in the dot\'s hue, and fills it only once completed', () => {
     const hue = (cls, part) => cls.match(new RegExp(`${part}-([a-z]+)-`))?.[1]
-    for (const status of ['ongoing', 'notstarted', 'completed', 'rejected', 'blocked', 'cron']) {
+    for (const status of ['ongoing', 'notstarted', 'completed', 'rejected', 'blocked', 'cron', 'paused']) {
       expect(hue(taskRingClass(status), 'border')).toBe(hue(taskDotClass(status), 'bg'))
       expect(taskRingClass(status).includes('bg-')).toBe(status === 'completed')
     }
@@ -154,5 +156,15 @@ describe('useTaskStatusStyle', () => {
     expect(style.taskDotClass).toBe(taskDotClass)
     expect(style.taskAccentClass).toBe(taskAccentClass)
     expect(style.taskRingClass).toBe(taskRingClass)
+  })
+})
+
+describe('listedAs', () => {
+  it('keeps a paused task in the list it was in', () => {
+    expect(taskStatusTone(task({ status: 'paused' }))).toBe('paused')
+    expect(listedAs(task({ status: 'paused', cronSchedule: '0 9 * * *' }))).toBe('cron')
+    expect(listedAs(task({ status: 'paused' }))).toBe('notstarted')
+    expect(listedAs(task({ status: 'ongoing' }))).toBe('ongoing')
+    expect(listedAs(undefined)).toBeUndefined()
   })
 })

@@ -16,6 +16,7 @@ const fetchMachines = vi.fn();
 vi.mock('../src/api', () => ({ fetchMachines: (...args) => fetchMachines(...args) }));
 
 import MachineSwitcher from '../src/components/MachineSwitcher.vue';
+import { startPageAccount } from '../src/utils/pageAccount.js';
 
 const MACHINES = [
   { id: 'm1', name: 'build', online: true, enabled: true, sessions: 1 },
@@ -107,6 +108,18 @@ describe('MachineSwitcher', () => {
     expect(el.textContent).toContain('No machines yet.');
     el.querySelector('div.text-center button').click();
     expect(push).toHaveBeenCalledWith('/machines');
+  });
+
+  it('offers setup on a second account', async () => {
+    startPageAccount('ada');
+    fetchMachines.mockResolvedValue({ machines: [] });
+    mount();
+    show.value = true;
+    await tick();
+
+    expect(el.textContent).toContain('No machines yet.');
+    expect(el.textContent).toContain('Set one up from the machines page.');
+    startPageAccount(null);
   });
 
   it('shows why the list could not be loaded', async () => {

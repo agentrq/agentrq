@@ -12,10 +12,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gofiber/fiber/v3"
+
 	regionctrl "github.com/agentrq/agentrq/backend/internal/controller/region"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/hosts"
-	"github.com/gofiber/fiber/v3"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
 type fixedRegions struct {
@@ -167,13 +169,13 @@ func TestAuthenticatedUserNamesItsRegionAndOrigins(t *testing.T) {
 			`"region":{"id":"eu","name":"Europe","appUrl":"https://eu.app.example.com"}`,
 		}, ""},
 		{"a region before its list is saved", fixedRegions{regions: entity.Regions{Current: "us"}}, home, []string{`"appOrigins":["https://us.app.example.com","https://app.example.com"]`}, `"region"`},
-		{"no regions", nil, hosts.Deployment{BaseURL: "http://localhost:3000"}, []string{`"appOrigins":["http://localhost:3000"]`}, `"region"`},
+		{"no regions", nil, hosts.Deployment{BaseURL: "http://localhost:3000"}, []string{`"appOrigins":["http://localhost:3000"]`, `"exportsOff":[]`}, `"region"`},
 		{"no origins", nil, hosts.Deployment{}, []string{`"appOrigins":[]`}, `"region"`},
 	} {
 		h := &handler{regions: tc.regions, deployment: tc.d}
 		app := fiber.New()
 		app.Get("/auth/user", func(c fiber.Ctx) error {
-			c.Locals("user_id", "u1")
+			signedin.Set(c, "u1", "u1")
 			return h.getAuthenticatedUser()(c)
 		})
 		res, err := app.Test(httptest.NewRequest(http.MethodGet, "/auth/user", nil))

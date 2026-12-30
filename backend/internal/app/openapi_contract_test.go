@@ -56,7 +56,7 @@ func signedInApp(t *testing.T) (http.Handler, func(*http.Request)) {
 		sqlDB.Close()
 	}
 	token, err := auth.NewTokenService(auth.TokenConfig{APISecret: "acp-test-secret", MCPSecret: "acp-test-secret"}).
-		CreateToken(monoflake.ID(contractUser).String(), "contract@example.com", "Contract", "")
+		CreateToken(monoflake.ID(contractUser).String(), monoflake.ID(contractUser).String(), "contract@example.com", "Contract", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,6 +144,14 @@ func TestOpenAPIContract(t *testing.T) {
 	c.Expect(http.StatusOK, http.MethodGet, "/workspaces/"+ws+"/tasks/"+task+"/tool-calls", nil)
 	c.Expect(http.StatusOK, http.MethodGet, "/workspaces/"+ws+"/tasks/"+task+"/plan", nil)
 	c.Expect(http.StatusOK, http.MethodPatch, "/workspaces/"+ws+"/tasks/"+task+"/title", map[string]any{"title": map[string]any{"value": "Contract task, renamed"}})
+	// One new task a second.
+	time.Sleep(time.Until(time.Now().Truncate(time.Second).Add(time.Second)))
+	waiting := field(t, c.Expect(http.StatusCreated, http.MethodPost, "/workspaces/"+ws+"/tasks", map[string]any{
+		"task": map[string]any{"title": "Waiting task", "body": "after the first", "createdBy": "human", "assignee": "agent"}, "blockerTaskIds": []string{task},
+	}), "task.id")
+	c.Expect(http.StatusOK, http.MethodGet, "/workspaces/"+ws+"/tasks/"+waiting, nil)
+	c.Expect(http.StatusConflict, http.MethodPatch, "/workspaces/"+ws+"/tasks/"+task+"/blockers", map[string]any{"addTaskIds": []string{waiting}})
+	c.Expect(http.StatusOK, http.MethodPatch, "/workspaces/"+ws+"/tasks/"+waiting+"/blockers", map[string]any{"removeTaskIds": []string{task}})
 	c.Expect(http.StatusOK, http.MethodPatch, "/workspaces/"+ws+"/tasks/"+task+"/status", map[string]any{"status": map[string]any{"value": "ongoing"}})
 	c.Expect(http.StatusOK, http.MethodPost, "/workspaces/"+ws+"/tasks/"+task+"/reply", map[string]any{"reply": map[string]any{"text": "a reply"}})
 	c.Expect(http.StatusOK, http.MethodPatch, "/workspaces/"+ws+"/tasks/"+task+"/order", map[string]any{"order": map[string]any{"value": 1.5}})
@@ -170,6 +178,7 @@ func TestOpenAPIContract(t *testing.T) {
 	c.Call(http.MethodPost, "/workspaces/"+ws+"/tasks/"+task+"/a2ui/actions", map[string]any{"messageId": thread.Task.Messages[0].ID, "surfaceId": "s", "name": "go", "sourceComponentId": "go"})
 	c.Call(http.MethodPost, "/workspaces/"+ws+"/tasks/"+task+"/respond", map[string]any{"response": map[string]any{"action": "allow"}})
 	c.Call(http.MethodPost, "/workspaces/"+ws+"/tasks/"+task+"/stop", nil)
+	c.Call(http.MethodPost, "/workspaces/"+ws+"/tasks/"+task+"/end-turn", nil)
 	c.Call(http.MethodPost, "/workspaces/"+ws+"/tasks/"+task+"/handoff", map[string]any{"agent": "codex"})
 	c.Call(http.MethodPost, "/workspaces/"+ws+"/agent/effort", map[string]any{"effort": "high"})
 	c.Call(http.MethodGet, "/workspaces/"+ws+"/tasks/"+task+"/attachments/no-such-file", nil)

@@ -55,9 +55,7 @@ These stay in env vars and are never stored: the database (`AGENTRQ_POSTGRES_*`,
 (`AGENTRQ_AUTH_ROOT_ACCESS_TOKEN`) and the encryption key
 (`AGENTRQ_SECRETS_ENCRYPTION_KEY`, 32 bytes). Replacing the encryption key
 alone leaves the stored settings unreadable, and the server refuses to start:
-[change it with `rekey`](ENCRYPTION_KEY.md). Up to
-v0.28.2 it is named `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY`, which later releases
-still accept: to rename it, keep the same value. The node id is named
+[change it with `rekey`](ENCRYPTION_KEY.md). The node id is named
 `MONOFLAKE_NODE` up to v0.28.2, and that name still works too.
 
 ### 2. Enable PostgreSQL (Recommended)
@@ -131,6 +129,16 @@ kept 99 in 100 requests under half a second.
 **When the pool is full**, a request waits for a connection to come free. The
 server puts no time limit on that wait, so set one where you need it, at your
 proxy or load balancer. `/readyz` gives up after 2 seconds and answers `503`.
+
+**When the database moves**, as in a failover, open connections can be left with
+nothing at the other end. On Linux the server drops one after 30 seconds without
+an acknowledgement, and a request that was using it fails or takes another. A
+long query is not cut: its database still acknowledges. Set `tcp_user_timeout`
+(milliseconds, or with a unit) in the DSN to change the 30 seconds, or `0` for
+the system's own. The database is sent the value too, so a pooler such as
+PgBouncer has to be told to ignore it (`ignore_startup_parameters`).
+The same limit bounds connecting, however long `connect_timeout` is. Off Linux
+only `0` and a value under 30 seconds change what is waited.
 
 **When Postgres refuses a connection** (`sorry, too many clients already`), a
 request that needed a new one fails with `500`, and the server log names the
@@ -559,7 +567,7 @@ cp .env .env.backup
 - DDoS protection is on by default: more than 200 requests in a second blocks an address for a minute
 - Behind a proxy, set `AGENTRQ_TRUSTED_PROXIES` (see [Client addresses](#client-addresses))
 - Use firewall rules to restrict non-HTTP(S) traffic
-- Where outbound traffic must go through an HTTP proxy, set `HTTPS_PROXY` (and `HTTP_PROXY`, or `ALL_PROXY` for both) to its URL, `http://user:password@proxy:3128` with credentials, and `NO_PROXY` to the hosts reached directly. Every outbound call the server makes (sign-in providers, S3, Slack, push, certificates, Sentry, skill imports) takes that proxy. These are environment variables only, never stored in the database or shown on `/admin/config`; a proxy URL that cannot be used stops the server at start, and its password is never logged. Mail (SMTP) is not HTTP and is not proxied. On a cloud host that takes its credentials from the instance metadata service, add `169.254.169.254` (and `169.254.170.2` on ECS) to `NO_PROXY`, since a proxy cannot reach it.
+- Where outbound traffic must go through an HTTP proxy, set `HTTPS_PROXY` (and `HTTP_PROXY`, or `ALL_PROXY` for both) to its URL, `http://user:password@proxy:3128` with credentials, and `NO_PROXY` to the hosts reached directly. Every outbound call the server makes (sign-in providers, S3, Slack, push, certificates, Sentry, skill imports) takes that proxy. These are environment variables only, never stored in the database or shown on `/admin/config`; a proxy URL that cannot be used stops the server at start, and its password is never logged. Mail (SMTP) is not HTTP and is not proxied. Web push and sign-in pictures go to public addresses only, and no setting allows a push service on a private one. A name of theirs that the server cannot resolve is left to the proxy, so the proxy must refuse internal addresses. On a cloud host that takes its credentials from the instance metadata service, add `169.254.169.254` (and `169.254.170.2` on ECS) to `NO_PROXY`, since a proxy cannot reach it.
 
 ### 6. Regular Updates
 
@@ -605,7 +613,7 @@ Each line has:
 
 Every line the server writes, audit or not, names it with OpenTelemetry's attributes, nested: `"service":{"name":"agentrq","version":"…"}` and `"deployment":{"environment":{"name":"…"}}`. CloudWatch Logs Insights and OpenSearch show them as `service.name` and so on, a CloudWatch filter selects them as `$.service.name`, and Loki's `| json` parser names them `service_name`. `service.version` says exactly what is running in one field: the agentrq-pro release when the server runs licensed under one, AgentRQ's version, and the AgentRQ commit it was built from, such as `v0.3.5-0.27.13-1a2b3c4` (or `v0.27.13-1a2b3c4` without agentrq-pro), each left out when there is none. The reverse proxy, agentrq-rp, writes `"service":{"name":"agentrq-rp"}`.
 
-Whichever way it came, a change is logged when it changes how the system behaves or protects users: sign-ins and sign-outs, admin sign-ins, apps allowed into a workspace and the tokens they are issued, who can reach a team, what agents may run unattended, workspace memory and skills, events, workflows and hooks, machines and their connections, integrations, admin configuration (each setting before and after, with secrets, addresses and user names shown only as set or by domain), deletions, deleted accounts, account exports and destroyed workspaces. A person's own work and choices are not: tasks, messages, plans and Pano text. Lines carry ids, never what was written: no emails, names, titles, tokens or secrets.
+Whichever way it came, a change is logged when it changes how the system behaves or protects users: sign-ins and sign-outs, admin sign-ins, apps allowed into a workspace and the tokens they are issued, who can reach a team, what agents may run unattended, workspace memory and skills, events, workflows and hooks, machines and their connections, integrations, admin configuration (each setting before and after, with secrets, addresses and user names shown only as set or by domain), deletions, deleted accounts, account exports and imports (approved, how each ended, and its uploaded file stored and deleted) and destroyed workspaces. A person's own work and choices are not: tasks, messages, plans and Pano text. Lines carry ids, never what was written: no emails, names, titles, tokens or secrets.
 
 A client refused more than 30 times in a minute gets one `audit.suppress` line, and no more until the minute ends.
 
@@ -631,7 +639,11 @@ orchestrator's termination grace period.
 
 After the delay, live-update and agent event streams are ended, so their
 clients reconnect to another instance at once. Other requests get up to 15
-seconds to finish, and emails already queued are sent, before the process exits.
+seconds to finish, then background work and queued events, such as emails, get
+up to 15 more, before the process exits. Set the platform's stop limit (Docker's
+`stop_grace_period`, ECS's `stopTimeout`, Kubernetes'
+`terminationGracePeriodSeconds`) to at least the drain delay plus 30 seconds: a
+process killed sooner leaves that work undone.
 
 ### A database outage in cluster mode
 
@@ -746,9 +758,13 @@ Every file is kept at a key that names its workspace and task, or its account an
 
 **Admins.** Whoever signs in to `/admin/login` with the root access token is the superadmin. To let others use the admin pages without that token, open `/admin/admins` as the superadmin, turn on **Sign in with a provider** with your identity provider's issuer URL, client ID and client secret, and add each person's email under **People**. Register `<AGENTRQ_BASE_URL>/auth/admin/oidc/callback` with the provider first (in a home region, also the same path at `app.<domain>`; the page lists every address to register). The issuer must publish an OpenID Connect discovery document with a userinfo endpoint, and its userinfo must say `email_verified`: an email it has not verified is refused. Microsoft Entra ID does not send that, so it cannot be used here directly. Only an email on the list can sign in, and deleting an admin signs them out at once and erases their email address, leaving a record with only their id and dates. An admin can do everything the superadmin can, except add or delete admins and change the provider. These settings take effect without a restart, and turning the provider off or replacing it signs out everyone it signed in. Keep the root access token set to a value of your own: it signs the admin sessions, so without one nobody can sign in, the admins who use your provider included. Every admin line of the audit log carries the admin's role (`actor`) and id (`user_id`); the superadmin's id is `00000000001`.
 
+**Email to accounts.** With email set up, the SMTP tab of `/admin/config` can write to every account about changed terms, security or other changes a person must know. These are service messages: there is no unsubscribe, so use them for nothing else. It can also send **news about new features**, only to accounts that turned it on under Settings › Notifications (off until then; closed accounts and ones that cannot sign in get none). Each news email carries an unsubscribe link and the `List-Unsubscribe` headers for one click, built from the server's base URL: use https, and have your mail server DKIM-sign those two headers, or mail programs show no button of their own. Changing the API's JWT secret breaks the links in emails already sent. You write a subject and a plain text, preview it, send it to yourself, and only then to everyone. It goes out at a steady rate you set (10 a minute by default) from whichever instances run, and carries on after a restart. No account gets one twice: where it is unclear whether an email went out, it is not sent again and the page counts it as unclear. An email the mail server refuses for a while is tried again; one refused for good counts as failed; a fault of the mail server itself fails nobody and is waited out (Stop ends it); a reply saying you have sent too much or may not relay is waited out for two days. Deleted accounts get nothing; a service message goes to every other account, closed ones and ones that cannot sign in too. The accounts are the ones your accounts add-on keeps; a server with only root has nobody to write to.
+
 **Signing in with Google, GitHub and other providers** is part of [AgentRQ Pro](https://github.com/agentrq/agentrq-pro) from v0.31.0: without it, a server signs in with the root access token only, so set `AGENTRQ_AUTH_ROOT_ACCESS_TOKEN` to a secret of your own before upgrading. Upgrading a server whose people signed in with a provider deletes nothing: their accounts and data stay, and their agents and tokens go on working. Until they can sign in again they get no email or push notifications, and root, an account of its own, does not see their work, even where you were the only person on the server. To sign them in again, run the agentrq-pro image, add a Pro license and set `AGENTRQ_AUTHN_ENABLED=true`. To do without it, stay on v0.30.0: a server already upgraded can go back to it. To get AgentRQ Pro, email [license@agentrq.com](mailto:license@agentrq.com). The admin sign-in's own provider is not affected. Tokens MCP clients already hold keep working; connecting a new one takes a sign-in, so for anyone but root it needs the add-on too.
 
 An attachment's upload type is kept only when a browser cannot run it; anything else is stored as `application/octet-stream`.
+
+**Uploaded data files.** A file somebody imports with [Import data](MOVING.md) waits under `imports/` until the server has imported it, a minute at most in most cases, and is deleted then. It is in the bucket whenever `AGENTRQ_S3_BUCKET` is set, and under `AGENTRQ_STORAGE_DIR` otherwise: several servers on one database need the bucket, or that directory shared by all, as any of them may import it. It is encrypted with a key that only the database has, no link reads it, and the bucket need not allow public reads there; the server's credentials need to read, write and delete under `imports/`.
 
 **Retention.** The daily cleanup deletes local attachments, in `artifacts/` and flat in the storage directory where they were kept before, once they pass `AGENTRQ_APP_ATTACHMENT_RETENTION`. With S3, add a lifecycle rule that expires `artifacts/` after the same period. Pano docs need no rule: the server deletes each one, with its files, from either store within the hour after it expires.
 
@@ -796,14 +812,19 @@ gzip -c agentrq-hook-github_1.0.0.wasm | curl -s "$AGENTRQ_BASE_URL/admin/v1/hoo
 The admin chooses the license the server runs under, on the first admin page after
 signing in at `/admin`: until then every admin page opens that setup step, and the
 server runs under the GNU AGPLv3. It can be changed later on the Config page's License
-tab. A save takes effect at once on the instance that took it; the others take it when
-they restart.
+tab. A save takes effect at once on the instance that took it, and within a few seconds
+on the others; add-ons keep the key they started with until a restart.
 
 A licensed edition needs a key that holds. Once its key expires, every user sees a
 banner for 7 days, and then the server locks: users see a locked page, the API and
 agents' MCP calls are refused, and only the admin pages work. A key that is missing, not
 genuine, or for another host locks at once. Your data is kept, and saving a key that
 holds on the admin's License tab unlocks the server straight away.
+
+A server with more people than its key allows, after a key for fewer is saved or when two
+take the last place at once, warns everybody and removes nobody. The admin pages say how
+many there are and how many the key allows; only new accounts are refused until a key for
+more people is saved or accounts are removed.
 
 | Variable | Default | Description |
 |---|---|---|
@@ -821,6 +842,25 @@ holds on the admin's License tab unlocks the server straight away.
 | Variable | Default | Description |
 |---|---|---|
 | `AGENTRQ_ACCOUNT_MAX_EXPORTS_PER_DAY` | `2` | How many times one account may download all its data in any 24 hours. `0` is no cap. |
+| `AGENTRQ_ACCOUNT_MAX_IMPORTS_PER_DAY` | `2` | How many such files one account may import in any 24 hours. `0` is no cap. |
+| `AGENTRQ_ACCOUNT_IMPORT_MAX_MB` | `16` | The most such a file may be, in MB, up to `256`; unpacked it may be eight times that up to 128 MB, and four times beyond. An import takes about 270 MB of the server's memory at `16`, and up to 400 MB for a file that unpacks to 128 MB; about 400 MB at `32`, and 600 MB at `64`. A load balancer in front must take bodies of that size too. |
+| `AGENTRQ_ACCOUNT_IMPORT_FILE_HOSTS` | | The hosts an import's attachments and Pano files are fetched from once it is done, comma-separated and in full: the old server's, and its bucket's when its links lead there. Empty, none is fetched. Only by `https` at its usual port, never from a private or internal address, and with one redirect at most, to a host of this list. |
+| `AGENTRQ_ACCOUNT_IMPORT_MAX_FILES` | `20000` | How many of those files one import fetches, up to `100000`. The same file, imported again, fetches the next ones. |
+| `AGENTRQ_ACCOUNT_IMPORT_FILES_MAX_MB` | `1024` | How many MB of them one account may get in any 24 hours. |
+| `AGENTRQ_ACCOUNT_EXPORTS_OFF` | `false` | `true` lets nobody download an account's data. Imports go on. Whoever wants to move, or to have a copy of their data, then has to ask you. |
+| `AGENTRQ_TEAM_EXPORTS_OFF` | `false` | `true` lets nobody export a team, and leaves teams out of an account's file, which says so. Needs the Teams add-on. |
+| `AGENTRQ_PROJECT_EXPORTS_OFF` | `false` | The same for projects. Needs the Projects add-on. |
+| `AGENTRQ_ACCOUNT_SIGN_UPS_OFF` | `false` | `true` makes no new accounts, however somebody signs in: see [Closing sign-ups](#closing-sign-ups). |
+| `AGENTRQ_ACCOUNT_SIGN_UP_URL` | — | The https address people without an account are sent to while sign-ups are off. |
+
+#### Closing sign-ups
+
+Turn on `signUpsOff` under Account on the Config page of the admin pages, name in `signUpUrl` where people sign up instead, if anywhere, and restart every instance. The two variables above count at the first start of a release that has them; after that the Config page does.
+
+- Nobody gets a new account, with any provider or on a region's sign-up page. The sign-in and sign-up pages say "This server takes no new accounts. Sign up at" and your address, and so does a refused sign-in, which leaves an audit line with the reason `sign_ups_off`.
+- Whoever has an account signs in as before, also in a new browser or with another provider that has the same address. As always, an address written with other capital letters is another address: it would have been a new account before, and is refused now. Root and the admin pages are not affected.
+- An invitation sent before the restart still lets the invited address make its account, until the invitation ends. One sent while the license had no room for another account does not, as it holds none. One sent later can be accepted only by somebody who has an account. Whoever invites gets the same answer for every address, so that nobody can find out who has an account.
+- Each region has its own switch.
 
 A person deletes their account in Settings › Danger Zone. They are signed out at once, and their workspaces, tasks, files, connections and everything else are deleted right after, from a queue in the storage directory that a restart does not lose. Their name, email address and picture are erased at once: the account's row stays with only its id, its dates and `<account id>@deleted` in place of the email. Backups and logs outside the server are yours to expire. The same address can sign up again, as a new account.
 
@@ -867,6 +907,8 @@ The server always serves `/api/acp/v1`, the only way acp-gateway connects.
 - keep its read timeout above 25 seconds, since the server pings an idle socket every 25 seconds.
 - with more than one instance, send a gateway back to the same instance. A dropped connection resumes without loss only on the instance that holds it. On another instance the gateway starts over with a fresh connection, and its agent restarts.
 
+With more than one instance and no cluster mode, rejecting or completing a task, or archiving its workspace, on another instance than its agent's does not interrupt a command already running: the agent's turn ends at its next request.
+
 ## Behind a Load Balancer or Proxy
 
 The server needs nothing in front of it: it serves HTTPS itself (see
@@ -877,6 +919,8 @@ reverse proxy in front all the same, it must:
   server answers only its own hosts.
 - pass WebSockets (`Upgrade` and `Connection`), with a read timeout above 25
   seconds, as for [native ACP](#native-acp).
+- take request bodies of up to 16 MB, the largest data import, or what
+  `AGENTRQ_ACCOUNT_IMPORT_MAX_MB` says.
 - with SSL off on the server, since the proxy ends TLS, set
   `AGENTRQ_COOKIE_SECURE=true`, or the server hands out `http://` addresses.
 - on the same host, reaching the server over loopback (`localhost` or

@@ -90,6 +90,10 @@
         <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16m-7 6h7" />
       </svg>
       Menu
+      <template v-if="organizationName">
+        <span class="h-3 w-px bg-white/25 dark:bg-black/20" aria-hidden="true"></span>
+        <span data-test="menu-organization" class="max-w-40 truncate font-normal text-white/70 dark:text-black/60" :title="organizationName">{{ organizationName }}</span>
+      </template>
     </button>
 
     <!-- Overlay for mobile menu -->
@@ -144,11 +148,14 @@
                    class="px-2 mt-3" :collapsed="isCollapsed && !isMobileMenuOpen" />
         <!-- On a server without teams, core's own Me | Team, its Team side a
              note on AgentRQ Pro; see proEntries.js. -->
-        <ProTeamSwitch v-if="proTeams" class="px-2 mt-3" :collapsed="isCollapsed && !isMobileMenuOpen" />
+        <ProTeamSwitch v-if="proTeams && !closedAccount" class="px-2 mt-3" :collapsed="isCollapsed && !isMobileMenuOpen" />
 
         <div class="space-y-0.5 overflow-y-auto custom-scrollbar flex-1 min-h-0 px-2" :class="{ 'mt-6': isCollapsed && !isMobileMenuOpen }">
-          <!-- A page mode's own sidebar, such as a team's, in place of yours. -->
-          <component :is="modeParts.sidebar" v-if="modeParts.sidebar" :expanded="!isCollapsed || isMobileMenuOpen" :show-tooltip="showTooltip" :hide-tooltip="hideTooltip" />
+          <!-- A closed account can use none of these: each would send it to
+               the add-on's page. A page mode's own sidebar, such as a team's,
+               takes yours' place. -->
+          <template v-if="closedAccount" />
+          <component :is="modeParts.sidebar" v-else-if="modeParts.sidebar" :expanded="!isCollapsed || isMobileMenuOpen" :show-tooltip="showTooltip" :hide-tooltip="hideTooltip" />
           <template v-else>
           <div v-if="!isCollapsed || isMobileMenuOpen" class="p-2 border-gray-200/50 dark:border-zinc-600/50">
             <span class="text-[11px] font-medium text-gray-500 dark:text-zinc-400">Overview</span>
@@ -385,6 +392,13 @@
                 </div>
               </div>
 
+              <!-- The accounts an add-on lets this person work on. -->
+              <template v-if="showAccounts">
+                <div class="h-px bg-gray-100 dark:bg-zinc-800 mx-1 my-1"></div>
+                <AccountList :accounts="accounts" :current="currentAccount" :disabled="switchingAccount" :failed="listFailed"
+                             @choose="chooseAccount" @retry="readAccountList(user)" />
+              </template>
+
               <!-- Other profiles. Desktop only: each is a separate session, which
                    a browser tab cannot give us. Not on macOS, where the title
                    bar's profile card switches them instead. -->
@@ -448,7 +462,7 @@
             </Transition>
 
             <!-- User Profile Button -->
-            <button @click="isUserMenuOpen = !isUserMenuOpen" :aria-expanded="isUserMenuOpen"
+            <button @click="isUserMenuOpen = !isUserMenuOpen" :aria-expanded="isUserMenuOpen" data-test="user-menu"
                     class="flex items-center gap-2.5 w-full px-2 py-1.5 rounded-md text-left transition-colors group outline-none focus-visible:ring-2 focus-visible:ring-gray-300 dark:focus-visible:ring-zinc-600"
                     :class="[
                       (isCollapsed && !isMobileMenuOpen) ? 'justify-center' : '',
@@ -477,6 +491,9 @@
 
     <!-- Login View -->
     <main v-if="isLoginPage" class="grow h-full bg-white dark:bg-zinc-950 flex flex-col overflow-hidden">
+      <!-- Where somebody refused their account lands when they could not be
+           moved to their own: above the sign-in page, which covers the window. -->
+      <PageAccountBanner class="relative z-[60]" />
       <router-view class="grow flex flex-col" />
     </main>
 
@@ -488,7 +505,9 @@
          follow, so their tops stay level with the page's. -->
     <main v-else :class="['grow min-w-0 p-0 md:pb-4 md:pr-4 h-full min-h-0', titleBarTabs.length ? '' : 'md:pt-4', 'flex-col relative bg-white md:bg-zinc-100 dark:bg-zinc-950', showSidePanel && sidePanel.state.full ? 'hidden' : panoChatOpen ? 'hidden lg:flex' : 'flex']">
       <div class="h-full overflow-y-auto min-w-0 md:rounded-sm scroll-smooth page-surface md:border border-gray-200 dark:border-zinc-800 no-scrollbar flex flex-col">
+        <PageAccountBanner />
         <LicenseGraceBanner />
+        <ClosedAccountBanner />
         <!-- Never unmounted by a route change — router-view is swapped inside
              it — so its size is also the size a page navigated to next is
              about to get. useLaunchTerminalSize.js reads it before a launch
@@ -557,7 +576,7 @@ import { useRegisterSW } from 'virtual:pwa-register/vue'
 import { progressLabel } from './desktop/useDesktopUpdates'
 import { withUpdateProgress } from './composables/usePwaUpdateProgress'
 import { loadTimeFormat } from './composables/useTimeFormat'
-import { fetchUser, fetchWorkspaces, API_BASE_URL, TELEMETRY_UI_COPY_CODE, TELEMETRY_UI_COPY_LINK, TELEMETRY_UI_SHORTCUT_USE, TELEMETRY_UI_SIDE_PANEL_OPEN, TELEMETRY_UI_SIDE_PANEL_LINK, TELEMETRY_UI_ISSUE_REPORT } from './api'
+import { fetchUser, fetchWorkspaces, API_BASE_URL, TELEMETRY_UI_COPY_CODE, TELEMETRY_UI_COPY_LINK, TELEMETRY_UI_SHORTCUT_USE, TELEMETRY_UI_SIDE_PANEL_OPEN, TELEMETRY_UI_SIDE_PANEL_LINK, TELEMETRY_UI_ISSUE_REPORT, forgetUser } from './api'
 // The whole module, because the WebMCP catalogue mirrors it function for
 // function — naming each one here would be a second list to keep in step.
 import * as api from './api'
@@ -612,6 +631,7 @@ import { MACHINE_ICON, WORKSPACE_ICON } from './utils/icons'
 import { useTasksPage } from './composables/useTaskView'
 import { coalesce, indexOverview } from './composables/useWorkspaceOverview'
 import { setBadge, waitingOnYou } from './composables/useAppBadge'
+import { expiries } from './composables/useWaiting'
 import DesktopTitleBar from './components/DesktopTitleBar.vue'
 import ForkNameModal from './components/ForkNameModal.vue'
 import { useForkActions, workspaceTabs } from './composables/useWorkspaceForks'
@@ -646,6 +666,15 @@ import { useExtensionPages } from './composables/useExtensionPages'
 import { useExtensionShortcuts } from './composables/useExtensionShortcuts'
 import ExtensionViewPanel from './components/ExtensionViewPanel.vue'
 import LicenseGraceBanner from './components/LicenseGraceBanner.vue'
+import PageAccountBanner from './components/PageAccountBanner.vue'
+import AccountList from './components/AccountList.vue'
+import { useOrganizationName } from './composables/useOrganizationName'
+import { useAccountList } from './composables/useAccountList'
+import { switchAccount } from './composables/useAccountSwitch'
+import { accountShown, refusal as accountRefusal } from './utils/pageAccount'
+import ClosedAccountBanner from './components/ClosedAccountBanner.vue'
+import { closedAccount } from './utils/closedAccount'
+import { noAccount, noteNoAccount, openWithNoAccount } from './utils/noAccount'
 
 const appVersion = __APP_VERSION__
 // Desktop progress comes from the app's updater, the web's from the service worker.
@@ -675,13 +704,15 @@ const router = useRouter()
 const { addToast, notifySuccess, notifyInfo, notifyError, notifyEvent } = useToasts()
 // Public pages — the login, and the operator's admin pages — are drawn without
 // the app around them: there is no signed-in user to build it for, and nothing
-// of theirs is asked for.
+// of theirs is asked for. So are the pages of somebody with no account, once
+// on one: the page they are moved off would load again if drawn anew.
 // A page is known by its address, before it has loaded: until the first
 // navigation ends the router has no route.
 const isPublicRoute = () => (route.matched.length ? route : router.resolve(router.options.history.location)).meta.public === true
-const isLoginPage = computed(() => isPublicRoute() || onAdminPage(router))
-const panoChatOpen = computed(() => isPanoChatRoute(route))
+const onNoAccountPage = () => !!noAccount.value && openWithNoAccount(route.path, noAccount.value.pages)
+const isLoginPage = computed(() => isPublicRoute() || onAdminPage(router) || onNoAccountPage())
 const user = ref(null)
+const panoChatOpen = computed(() => isPanoChatRoute(route, user.value))
 const isUserMenuOpen = ref(false)
 
 const platformStore = usePlatformStore()
@@ -876,6 +907,49 @@ const isCollapsed = ref(true);
 const isMobileMenuOpen = ref(false);
 const workspaceDropdownRef = ref(null)
 const userMenuRef = ref(null)
+
+// The accounts to work on, where an add-on lists any.
+const { accounts, failed: accountsFailed, known: accountsKnown, read: readAccounts } = useAccountList()
+const currentAccount = computed(() => user.value?.accountId || user.value?.id || '')
+// Named on screen only for who can work on more than one.
+const organizationName = useOrganizationName(accounts, accountsKnown, currentAccount)
+// A tab left on another account is refused the read, so there is none to retry.
+const listFailed = computed(() => accountsFailed.value && !accountRefusal.value)
+// With no other to go to there is nothing to choose.
+const showAccounts = computed(() => listFailed.value || accounts.value.some((a) => a.id !== currentAccount.value))
+const switchingAccount = ref(false)
+// Once switched, a page that stays shows the account left behind.
+let switched = false
+function readAccountList(of) {
+  if (!accountRefusal.value) readAccounts(addOnsOn(of))
+}
+watch(isUserMenuOpen, (open) => { if (open) readAccountList(user.value) })
+
+async function chooseAccount({ id, to }) {
+  if (to) {
+    isUserMenuOpen.value = false
+    router.push(to)
+    return
+  }
+  // Left behind by another tab's switch, the one ticked is not the session's.
+  if (id === currentAccount.value && !switched && !accountRefusal.value) {
+    isUserMenuOpen.value = false
+    return
+  }
+  if (switchingAccount.value) return
+  switchingAccount.value = true
+  try {
+    await switchAccount(id)
+    switched = true
+  } catch {
+    notifyError('Could not switch account. Please try again.')
+    // Refused, it may be listed no longer.
+    readAccountList(user.value)
+  } finally {
+    // The page loads again, unless they chose to stay for a save still going.
+    switchingAccount.value = false
+  }
+}
 const themeStore = useThemeStore()
 const tooltipStore = useTooltipStore()
 const workspaceStore = useWorkspaceStore()
@@ -900,6 +974,8 @@ const OVERVIEW_EVENTS = new Set(['task.created', 'task.updated', 'task.deleted',
 watch(taskOverview, (overview) => {
   if (platformStore.isWeb) setBadge(navigator, waitingOnYou(overview.values()))
 })
+// No event says a question's deadline passed; its task stops counting then.
+watch(expiries, () => loadTaskOverview())
 // By the ids, not the count: a profile switch can bring as many workspaces.
 watch(() => workspaces.value.map((w) => w.id).join(), (ids) => { if (ids) loadTaskOverview() }, { immediate: true })
 
@@ -1223,6 +1299,9 @@ onEvent((event) => {
   if (event.type === 'agent.asking') {
     workspaceStore.updateAgentAsking(event.payload.workspaceId, event.payload.asking)
   }
+  if (event.type === 'agent.noAnswer') {
+    workspaceStore.updateNoAnswer(event.payload.workspaceId, event.payload.noAnswerSince, event.payload.noAnswerSessionId, event.payload.noAnswerTaskIds)
+  }
 
   // Handle workspace metadata updates
   if (event.type === 'workspace.updated') {
@@ -1297,7 +1376,8 @@ onMounted(() => {
   // Nothing on a public page. Leaving it for the app loads (below). Somebody
   // read as signed in here lately still is: their load does not wait to be
   // told who they are.
-  const beside = !isLoginPage.value && signedInLately()
+  // On another account than their own it waits for the read, which names it.
+  const beside = !isLoginPage.value && signedInLately() && !accountShown()
   if (beside) loadShell()
   loadUser({ beside })
   // A session that ran out with no tab open is seen only by asking, and what
@@ -1342,7 +1422,7 @@ async function logout({ accountGone = false } = {}) {
   // agent holding the last person's session.
   webmcp?.unregister()
   webmcp = null
-  const userId = cacheUser(user.value)
+  const userId = user.value?.cacheKey ?? user.value?.id
   const forget = () => forgetPerson({ signedOut: true, userId })
   // Before the request: the push DELETE needs the cookie.
   await unsubscribePush()
@@ -1399,6 +1479,38 @@ const stopForgetting = onForgetPerson(() => {
   sweepTimer = null
 })
 
+// A closed account is refused what the shell keeps loaded, and what an agent in
+// this browser would be offered. Open again, both are read anew.
+watch(closedAccount, (closed, was) => {
+  if (closed) {
+    stopShell()
+    webmcp?.unregister()
+    webmcp = null
+  } else if (was && user.value && !noAccount.value) {
+    // Loaded at once: it was just read as open, and the next read may fail.
+    user.value = { ...user.value, closed: undefined }
+    loadShell()
+    // Whoever noted it, the user remembered here may still say closed.
+    forgetUser()
+    loadUser({ beside: true })
+  }
+})
+
+// Somebody found to have no account: nothing the shell asks for is theirs.
+watch(noAccount, (none, was) => {
+  if (!none) {
+    // Theirs again before a page of theirs was reached; leaving one loads it.
+    if (user.value && !openWithNoAccount(route.path, was.pages)) {
+      forgetUser()
+      loadUser()
+    }
+    return
+  }
+  stopShell()
+  webmcp?.unregister()
+  webmcp = null
+})
+
 const loadWorkspaces = () => workspaceStore.fetchWorkspaces()
 
 /** What the shell keeps loaded for its user, on every page of theirs. */
@@ -1420,13 +1532,14 @@ function stopShell() {
 // parts (shellParts.js) of the add-ons that are on and of core's own code.
 const { mode: pageMode, inMode, readOnly: modeReadOnly, link: modeLink, workspaces: modeWorkspaces } = usePageMode()
 const partsOn = computed(() => shellPartsOn((user.value?.addons) || []))
-// The mode's own parts, while its add-on is on: off, its pages draw nothing,
-// as an unknown path, and the shell stays your own.
+// The mode's own parts, while its add-on is on: off, its pages show the
+// not-found page, as an unknown path does, and the shell stays your own.
 const modeParts = computed(() => {
   const mode = pageMode.value
   return mode && (!mode.addOn || (user.value?.addons || []).includes(mode.addOn)) ? (mode.parts || {}) : {}
 })
-const switchers = computed(() => partsOn.value.filter((p) => p.switcher))
+// None for a closed account: what they switch to is refused it.
+const switchers = computed(() => (closedAccount.value ? [] : partsOn.value.filter((p) => p.switcher)))
 // The Pro entries, on a server that has no such add-on, on or off.
 const proTeams = computed(() => proEntryShown(user.value, TEAMS_ENTRY))
 const proProjects = computed(() => proEntryShown(user.value, PROJECTS_ENTRY))
@@ -1450,6 +1563,16 @@ const loadUser = async ({ beside = false } = {}) => {
     user.value = read
     // A locked server refuses everything that follows.
     if (read?.license?.locked) return stopShell()
+    // Refused everything too, but the add-on's pages, which load their own.
+    noteNoAccount(read?.noAccount)
+    if (read?.noAccount) return stopShell()
+    // Before the account is found closed: another is the way out of it.
+    readAccountList(read)
+    // So is a closed account, all but its settings, its clock among them.
+    if (read?.closed) {
+      stopShell()
+      return loadTimeFormat()
+    }
     // The database is named for the signed-in user, so it cannot be opened
     // before we know who that is. Failing to open one is not an error worth
     // showing: the app reads from the network either way.
@@ -1485,14 +1608,14 @@ async function offerWebMCPTools() {
   const epoch = personEpoch()
   // Registered, or being registered for this person: a second would replace the
   // first one's handle and leave its tools behind.
-  if (webmcp || offeringFor === epoch) return
+  if (webmcp || offeringFor === epoch || closedAccount.value || noAccount.value) return
   offeringFor = epoch
   try {
     // The add-ons' calls and tools too, of those that are on.
     const addOns = addOnsOn(user.value)
     const offered = await connectWebMCP({ api: { ...api, ...addOnApi(addOns) }, router, addOns })
-    // Signed out while they were registered.
-    if (epoch !== personEpoch()) return offered.unregister()
+    // Signed out, or closed, while they were registered.
+    if (epoch !== personEpoch() || closedAccount.value || noAccount.value) return offered.unregister()
     webmcp = offered
   } catch (err) {
     // An agent-facing extra must never cost the person their interface.

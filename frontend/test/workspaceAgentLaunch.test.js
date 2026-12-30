@@ -11,6 +11,7 @@ import {
   useWorkspaceAgentLaunch,
 } from '../src/composables/useWorkspaceAgentLaunch.js'
 import { KINDS, lastLaunchChoice, lastLaunchParams } from '../src/composables/useAgentLaunch.js'
+import { startPageAccount } from '../src/utils/pageAccount.js'
 
 const OFFLINE_WORKSPACE = {
   id: 'ws1',
@@ -87,12 +88,123 @@ describe('machineChoiceEligibility', () => {
     expect(machineChoiceEligibility('m1', [READY_MACHINE]).ok).toBe(true)
   })
 
+  it('offers no held machine, and says where to confirm it', () => {
+    const held = { id: 'held', enabled: true, online: true, needsConfirmation: true }
+    expect(launchableMachines([held, READY_MACHINE]).map((m) => m.id)).toEqual(['m1'])
+    const e = machineChoiceEligibility('', [held])
+    expect(e.reason).toMatch(/Confirm your machine/)
+    expect(e.fix).toEqual({ label: 'Open its page', to: '/machines/held' })
+    expect(machineChoiceEligibility('', undefined).ok).toBe(false)
+    startPageAccount('ada')
+    const theirs = machineChoiceEligibility('', [held])
+    startPageAccount(null)
+    expect(theirs).toEqual(e)
+  })
+
+  it('names the machine this workspace\'s agent waits on, though another is free', async () => {
+    const held = { id: 'held', enabled: true, online: true, needsConfirmation: true }
+    const fetchSessions = vi.fn().mockResolvedValue([
+      { machineId: 'held', status: 'exited' },
+      { machineId: 'held', status: 'running' },
+    ])
+    const { l } = harness({ machines: [held, READY_MACHINE], deps: { fetchSessions } })
+    await l.load()
+    expect(fetchSessions).toHaveBeenCalledWith('ws1')
+    expect(l.toConfirm.value.id).toBe('held')
+
+    // Only agents still there count, and a read that fails names none.
+    for (const answer of [Promise.resolve([{ machineId: 'held', status: 'exited' }]), Promise.reject(new Error('down'))]) {
+      fetchSessions.mockReturnValue(answer)
+      await l.load()
+      expect(l.toConfirm.value).toBeNull()
+    }
+
+    // Stopped from elsewhere: its machine sends nothing, the session says so.
+    fetchSessions.mockResolvedValue([{ machineId: 'held', status: 'running' }])
+    await l.load()
+    fetchSessions.mockResolvedValue([])
+    await l.handleEvent({ type: 'session.updated', payload: { id: 's1', machineId: 'held' } })
+    expect(l.toConfirm.value).toBeNull()
+
+    // Gone offline it is one to start, not to confirm.
+    fetchSessions.mockResolvedValue([{ machineId: 'held', status: 'running' }])
+    const gone = harness({ machines: [held], deps: { fetchSessions } })
+    await gone.l.load()
+    gone.deps.fetchMachines.mockResolvedValue({ machines: [{ ...held, online: false }] })
+    await gone.l.load()
+    expect(gone.l.toConfirm.value).toBeNull()
+    expect(gone.l.offlineMachine.value.id).toBe('held')
+
+    // With none held, nothing more is asked.
+    const calm = harness({ deps: { fetchSessions: vi.fn() } })
+    await calm.l.load()
+    expect(calm.deps.fetchSessions).not.toHaveBeenCalled()
+  })
+
+  it('offers Start without waiting for the sessions to be read', async () => {
+    const held = { id: 'held', enabled: true, online: true, needsConfirmation: true }
+    const fetchSessions = vi.fn(() => new Promise(() => {}))
+    const { l } = harness({ machines: [held, READY_MACHINE], deps: { fetchSessions } })
+    l.load()
+    await vi.waitFor(() => expect(fetchSessions).toHaveBeenCalled())
+    expect(l.offered.value).toBe(true)
+    expect(l.machineId.value).toBe('m1')
+  })
+
+  it('reads again once a machine of an open page waits, and chooses anew', async () => {
+    const first = { id: 'first', name: 'a', enabled: true, online: true }
+    const fetchSessions = vi.fn().mockResolvedValue([{ machineId: 'first', status: 'running' }])
+    const { l, deps } = harness({ machines: [first, READY_MACHINE], deps: { fetchSessions } })
+    await l.load()
+    l.machineId.value = 'first'
+    deps.fetchMachines.mockResolvedValue({ machines: [{ ...first, needsConfirmation: true }, READY_MACHINE] })
+    await l.handleEvent({ type: 'machine.updated', payload: { id: 'first', needsConfirmation: true } })
+    expect(l.toConfirm.value.id).toBe('first')
+    expect(l.machineId.value).toBe('m1')
+    expect(l.blockers.value).toEqual([])
+  })
+
+  it('keeps the choice when another machine than the chosen one waits', async () => {
+    const other = { id: 'other', enabled: true, online: true }
+    const { l, deps } = harness({ machines: [other, READY_MACHINE] })
+    await l.load()
+    l.machineId.value = 'm1'
+    l.kind.value = 'acp-gateway'
+    deps.fetchMachines.mockResolvedValue({ machines: [{ ...other, needsConfirmation: true }, READY_MACHINE] })
+    await l.handleEvent({ type: 'machine.updated', payload: { id: 'other', needsConfirmation: true } })
+    expect(l.available.value.map((m) => m.id)).toEqual(['m1'])
+    expect(l.machineId.value).toBe('m1')
+    expect(l.kind.value).toBe('acp-gateway')
+  })
+
+  it('names the machine to confirm, and reads again until it is', async () => {
+    const held = { id: 'held', enabled: true, online: true, needsConfirmation: true }
+    const down = { id: 'down', enabled: true, online: false }
+    const { l, deps } = harness({ machines: [held, down] })
+    expect(l.toConfirm.value).toBeNull()
+    await l.load()
+    expect(l.toConfirm.value.id).toBe('held')
+    expect(l.offlineMachine.value).toBeNull()
+    // Confirmed elsewhere: its next event says nothing of that.
+    deps.fetchMachines.mockResolvedValue({ machines: [{ ...held, needsConfirmation: false }, down] })
+    await l.handleEvent({ type: 'machine.updated', payload: { id: 'held', online: true } })
+    expect(l.toConfirm.value).toBeNull()
+    expect(l.machineId.value).toBe('held')
+  })
+
   it('points at the machines page when there is nowhere to run', () => {
     // The fix matters more than the refusal: somebody with no machine needs to
     // go and make one, not read that they cannot launch.
     const e = machineChoiceEligibility('', [{ id: 'off', enabled: true, online: false }])
     expect(e.ok).toBe(false)
     expect(e.reason).toMatch(/No machine is online/)
+    expect(e.fix).toEqual({ label: 'Set up a machine', to: '/machines' })
+  })
+
+  it('offers machine setup on a second account', () => {
+    startPageAccount('ada')
+    const e = machineChoiceEligibility('', [])
+    startPageAccount(null)
     expect(e.fix).toEqual({ label: 'Set up a machine', to: '/machines' })
   })
 

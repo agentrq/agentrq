@@ -50,6 +50,22 @@ describe('the catalogue as a whole', () => {
     }
   });
 
+  it('gives an agent no machine\'s network address', async () => {
+    const machine = { id: 'm1', connectedFrom: '192.0.2.7' };
+    const tools = build({
+      api: {
+        fetchMachines: async () => ({ machines: [machine] }),
+        getMachine: async () => ({ machine }),
+        updateMachine: async () => ({ machine }),
+      },
+    });
+    for (const name of ['listMachines', 'getMachine', 'renameMachine', 'setMachineMaxSessions', 'setMachineEnabled']) {
+      const answered = JSON.stringify(await tools.find((t) => t.name === name).execute({ machineId: 'm1', name: 'pi', enabled: true }, {}));
+      expect(answered, name).toContain('m1');
+      expect(answered, name).not.toContain('192.0.2.7');
+    }
+  });
+
   it('annotates reads as read-only and nothing else', () => {
     const readOnly = catalogue.filter((t) => t.annotations.readOnlyHint).map((t) => t.name);
 
@@ -79,6 +95,8 @@ describe('the catalogue as a whole', () => {
         'deleteWorkspace',
         'deleteSkill',
         'deletePanoDoc',
+        // Not a delete, but it cuts off what the agent was doing.
+        'interruptSession',
         // Not a delete, but it replaces what agents wrote.
         'updatePanoDoc',
         // Not deletes, but each can take away what an agent relied on: an
@@ -98,6 +116,8 @@ describe('the catalogue as a whole', () => {
         // closes its connection at once, and stopping a session loses whatever
         // the agent had not saved.
         'killSession',
+        // The same loss: the agent is stopped before it is started again.
+        'restartSession',
         'setMachineEnabled',
         'replaceWorkflowFromText',
         // Archiving keeps the tasks but deletes the triggers and workflow
@@ -126,7 +146,10 @@ describe('parity with the interface', () => {
   const NOT_TOOLS = {
     // Instrumentation the app records about itself, not an action a person takes.
     recordTelemetry: 'internal telemetry, not a UI capability',
+    getTerminalText: 'terminal output, shown to the person and never handed to an agent in the page',
+    confirmMachine: 'whether a held machine is theirs is for the person to say, after looking at it',
     forgetUser: 'drops the page\'s own copy of who is signed in, not an action',
+    changeAccount: 'which account the whole browser works on is the person\'s to choose',
     // The JSON call every add-on's call goes through, and the error it
     // throws, exported for the add-ons' calls.
     apiCall: 'the fetch the add-ons\' calls go through, not an action',
@@ -200,7 +223,23 @@ describe('parity with the interface', () => {
     // A file saved to the person's own disk; an agent reads the same data
     // through the tools that already list it.
     exportAccountData: 'saves a file to the person\'s disk; its data is read through other tools',
+    importAccountData: 'takes a file from the person\'s own disk, and their approval of what is in it',
+    getAccountImport: 'how the import above went, which only a person starts',
+    stopAccountImportFiles: 'ends what the person began by importing their own file; theirs to stop',
+    exportDataFile: 'saves a file to the person\'s disk, as exportAccountData',
+    importDataFile: 'takes a file from the person\'s own disk, as importAccountData',
+    importAccountText: 'one text of the person\'s own file, for them to read before they approve it',
+    importDataFileText: 'one text of the person\'s own file, as importAccountText',
+    getDataFileImport: 'how the import above went, which only a person starts',
     deleteAccount: 'only the person may delete their account, by typing the sentence themselves',
+    fetchAdminMailStatus: 'needs the operator session above; the same non-grant',
+    sendAdminTestEmail: 'needs the operator session above; the same non-grant',
+    fetchAdminMailings: 'needs the operator session above; the same non-grant',
+    previewAdminMailing: 'needs the operator session above; the same non-grant',
+    testAdminMailing: 'needs the operator session above; the same non-grant',
+    sendAdminMailing: 'needs the operator session above; the same non-grant',
+    stopAdminMailing: 'needs the operator session above; the same non-grant',
+    setAdminMailingRate: 'needs the operator session above; the same non-grant',
     fetchAdminConfigurations: 'needs the operator session above; the same non-grant',
     fetchAdminCluster: 'needs the operator session above; the same non-grant',
     fetchAdminLicense: 'needs the operator session above; the same non-grant',
@@ -432,11 +471,12 @@ describe('each tool calls the interface the way the UI does', () => {
     ['getTask', { workspaceId: 'ws1', taskId: 't1' }, 'getTask', ['ws1', 't1']],
     ['listTaskToolCalls', { workspaceId: 'ws1', taskId: 't1', before: 'c9', limit: 50 }, 'listTaskToolCalls', ['ws1', 't1', { before: 'c9', limit: 50 }]],
     ['getTaskPlan', { workspaceId: 'ws1', taskId: 't1' }, 'getTaskPlan', ['ws1', 't1']],
+    ['getTaskPeople', { workspaceId: 'ws1', taskId: 't1' }, 'getTaskPeople', ['ws1', 't1']],
     [
       'createTask',
       { workspaceId: 'ws1', title: 'T', body: 'B' },
       'createTask',
-      ['ws1', 'T', 'B', 'agent', [], 'notstarted', '', false, '', '', false],
+      ['ws1', 'T', 'B', 'agent', [], 'notstarted', '', false, '', '', false, '', null, []],
     ],
     [
       'createTask',
@@ -451,10 +491,12 @@ describe('each tool calls the interface the way the UI does', () => {
         eventId: 'e1',
         workflowId: 'wf1',
         clearContext: true,
+        blockerTaskIds: ['t2'],
       },
       'createTask',
-      ['ws1', 'T', 'B', 'human', [], 'ongoing', '0 9 * * *', true, 'e1', 'wf1', true],
+      ['ws1', 'T', 'B', 'human', [], 'ongoing', '0 9 * * *', true, 'e1', 'wf1', true, '', null, ['t2']],
     ],
+    ['updateTaskBlockers', { workspaceId: 'ws1', taskId: 't1', addTaskIds: ['t2'] }, 'updateTaskBlockers', ['ws1', 't1', { addTaskIds: ['t2'], removeTaskIds: undefined }]],
     ['replyToTask', { workspaceId: 'ws1', taskId: 't1', text: 'hi' }, 'replyToTask', ['ws1', 't1', 'hi']],
     [
       'respondToTask',
@@ -501,6 +543,7 @@ describe('each tool calls the interface the way the UI does', () => {
       ['ws1', 't1', true],
     ],
     ['stopTask', { workspaceId: 'ws1', taskId: 't1' }, 'stopTask', ['ws1', 't1']],
+    ['sendHeldMessage', { workspaceId: 'ws1', taskId: 't1', messageId: 'm1' }, 'sendHeldMessage', ['ws1', 't1', 'm1']],
     ['handOffTask', { workspaceId: 'ws1', taskId: 't1', agent: 'codex-acp', text: 'go' }, 'handOffTask', ['ws1', 't1', { agent: 'codex-acp', model: undefined, effort: undefined, text: 'go' }]],
     ['deleteTask', { workspaceId: 'ws1', taskId: 't1' }, 'deleteTask', ['ws1', 't1']],
     [
@@ -833,6 +876,7 @@ describe('the page every write tool shows', () => {
       for (const result of results) {
         const path = t.screen.before ? t.screen.before(EVERY_FIELD) : t.screen.after(EVERY_FIELD, result);
         expect(router.resolve(path).matched.length, `${t.name} -> ${path}`).toBeGreaterThan(0);
+        expect(router.resolve(path).meta.notFound, `${t.name} -> ${path}`).toBeUndefined();
         expect(path, t.name).not.toMatch(/undefined|\/\/|\.\./);
       }
     }

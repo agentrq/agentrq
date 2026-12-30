@@ -544,6 +544,7 @@ func TestUIActionsPersistWithDistinctIDs(t *testing.T) {
 		{entity.ActionOAuthConsentAllow, model.ActionIDOAuthConsentAllow, "oauth consent allow"},
 		{entity.ActionOAuthConsentDeny, model.ActionIDOAuthConsentDeny, "oauth consent deny"},
 		{entity.ActionTaskTitleUpdate, model.ActionIDTaskTitleUpdate, "task title update"},
+		{entity.ActionTaskBlockersUpdate, model.ActionIDTaskBlockersUpdate, "task blockers update"},
 		{entity.ActionSkillEnable, model.ActionIDSkillEnable, "skill enable"},
 		{entity.ActionSkillDisable, model.ActionIDSkillDisable, "skill disable"},
 		{entity.ActionUIMessageReact, model.ActionIDUIMessageReact, "message react"},

@@ -16,12 +16,16 @@ import (
 type Op string
 
 const (
-	OpHello           Op = "hello"           // daemon → backend, first message
-	OpHeartbeat       Op = "heartbeat"       // daemon → backend, liveness + metrics
-	OpStartSession    Op = "startSession"    // backend → daemon
-	OpKillSession     Op = "killSession"     // backend → daemon
-	OpRemoveForkDir   Op = "removeForkDir"   // backend → daemon, a merge asked for the folder to go
-	OpSessionState    Op = "sessionState"    // daemon → backend
+	OpHello         Op = "hello"         // daemon → backend, first message
+	OpHeartbeat     Op = "heartbeat"     // daemon → backend, liveness + metrics
+	OpStartSession  Op = "startSession"  // backend → daemon
+	OpKillSession   Op = "killSession"   // backend → daemon
+	OpRemoveForkDir Op = "removeForkDir" // backend → daemon, a merge asked for the folder to go
+	OpSessionState  Op = "sessionState"  // daemon → backend
+	// OpStopResult answers an [OpKillSession] that carried an id, once the
+	// agent's program has ended or could not be ended. Needs
+	// [CapabilityStopResult].
+	OpStopResult      Op = "stopResult"      // daemon → backend, reply
 	OpAttach          Op = "attach"          // backend → daemon
 	OpDetach          Op = "detach"          // backend → daemon
 	OpUpdateAvailable Op = "updateAvailable" // daemon → backend
@@ -49,9 +53,24 @@ const (
 	// OpSessionAsking says a session's agent has shown a question waiting for a
 	// person for a while, or no longer does. An older backend ignores it.
 	OpSessionAsking Op = "sessionAsking" // daemon → backend
+	// OpSessionScreen is what a session's terminal showed last, sent before the
+	// report of its end. An older backend ignores it.
+	OpSessionScreen Op = "sessionScreen" // daemon → backend
 	// OpSessionLimit is the most agents the server lets this machine's
 	// account run there. An older daemon ignores it and keeps its own caps.
 	OpSessionLimit Op = "sessionLimit" // backend → daemon
+	// OpRenewToken hands the daemon a new machine token: see
+	// [CapabilityRenewToken].
+	OpRenewToken Op = "renewToken" // backend → daemon
+	// OpTokenNotKept says the token an [OpRenewToken] carried could not be
+	// stored: the machine goes on with the one it has.
+	OpTokenNotKept Op = "tokenNotKept" // daemon → backend
+	// OpAccepted says the machine is one the server sends to, to a daemon that
+	// waits to hear it: see [CapabilityAwaitsAccept].
+	OpAccepted Op = "accepted" // backend → daemon
+	// OpInterruptSession asks for Esc to be typed into a session: see
+	// [CapabilityInterrupt].
+	OpInterruptSession Op = "interruptSession" // backend → daemon
 	// How an agent can be signed in from another device, and an API key kept
 	// for it, both answered with [OpAgentSignIn]. Need [CapabilityAgentSignIn].
 	OpListAgentSignIn Op = "listAgentSignIn" // backend → daemon, correlated by ID
@@ -144,6 +163,26 @@ const CapabilityAcpGateway = "acpGateway"
 // [AcpModelsList] whether an agent is signed in or installed.
 const CapabilityAgentSignIn = "agentSignIn"
 
+// CapabilityStopResult is a daemon that answers [OpKillSession] with an
+// [OpStopResult]. An older one is only asked, and says nothing when it fails.
+const CapabilityStopResult = "stopResult"
+
+// CapabilityInterrupt is a daemon that honours [OpInterruptSession].
+const CapabilityInterrupt = "interrupt"
+
+// CapabilityRenewToken is a daemon that keeps the token an [OpRenewToken]
+// carries and connects again with it.
+const CapabilityRenewToken = "renewToken"
+
+// CapabilityAwaitsAccept is a daemon that starts saved agents again only on
+// [OpAccepted], from a server whose answer to its connecting carries
+// [AcceptsHeader]. One without it sends no [OpAccepted], and the daemon goes
+// on as soon as it connects.
+const CapabilityAwaitsAccept = "awaitsAccept"
+
+// AcceptsHeader is on a server's answer when it sends [OpAccepted].
+const AcceptsHeader = "X-Agentrq-Accepts"
+
 // CapabilityRestart is a daemon that honours [OpRestart], and CapabilityUpdate
 // one that can also install an [OpUpdateNow]. An older daemon ignores the op,
 // so the backend refuses to send either unless it is listed here and the
@@ -222,6 +261,18 @@ type Heartbeat struct {
 	Caps *SessionCaps `json:"caps,omitempty"`
 }
 
+// StopResult is the payload of [OpStopResult].
+type StopResult struct {
+	SessionID uint64 `json:"sessionId"`
+	// Error is why the agent is still running; empty when it has ended.
+	Error string `json:"error,omitempty"`
+}
+
+// RenewToken is the payload of [OpRenewToken].
+type RenewToken struct {
+	Token string `json:"token"`
+}
+
 // SessionLimit is the payload of [OpSessionLimit]. 0 is no cap.
 type SessionLimit struct {
 	Limit int `json:"limit"`
@@ -248,6 +299,13 @@ const (
 	CapFromAuto    = "auto"
 )
 
+// SessionScreen is the payload of [OpSessionScreen]; Text is terminal output,
+// as [SessionAsking.Question] is.
+type SessionScreen struct {
+	SessionID uint64 `json:"sessionId"`
+	Text      string `json:"text"`
+}
+
 // SessionActivity is one session's terminal, as the heartbeat reports it.
 type SessionActivity struct {
 	SessionID uint64 `json:"sessionId"`
@@ -258,12 +316,19 @@ type SessionActivity struct {
 	// and ResetsAt when it said the limit lifts, nil when it did not say.
 	UsageLimited bool       `json:"usageLimited,omitempty"`
 	ResetsAt     *time.Time `json:"resetsAt,omitempty"`
+	// Quiet is a turn whose screen showed no sign of life since the last
+	// heartbeat. An agentrqd that cannot tell never says so.
+	Quiet bool `json:"quiet,omitempty"`
 }
 
 // SessionAsking is the payload of [OpSessionAsking].
 type SessionAsking struct {
 	SessionID uint64 `json:"sessionId"`
 	Asking    bool   `json:"asking"`
+	// Question is what the terminal shows of the question and its choices, as
+	// plain text. It can hold anything the agent printed, a secret too: it is
+	// terminal output, never logged or stored. Absent from an older daemon.
+	Question string `json:"question,omitempty"`
 }
 
 // Presence names everyone attached to a session.
@@ -436,6 +501,11 @@ func (s StartSession) Redacted() StartSession {
 
 // KillSession asks the daemon to end one.
 type KillSession struct {
+	SessionID uint64 `json:"sessionId"`
+}
+
+// InterruptSession is the payload of [OpInterruptSession].
+type InterruptSession struct {
 	SessionID uint64 `json:"sessionId"`
 }
 

@@ -31,7 +31,7 @@ func TestRepository_GetNextTask(t *testing.T) {
 		t.Fatalf("failed to connect database: %v", err)
 	}
 
-	_ = db.AutoMigrate(&model.Task{}, &model.TaskStateTransition{}, &model.TaskLatency{})
+	_ = db.AutoMigrate(&model.Task{}, &model.TaskBlocker{}, &model.TaskStateTransition{}, &model.TaskLatency{})
 	repo := New(&mockDB{db: db})
 
 	ctx := context.Background()
@@ -39,7 +39,7 @@ func TestRepository_GetNextTask(t *testing.T) {
 	userID := int64(1)
 
 	// Case 1: No tasks
-	_, err = repo.GetNextTask(ctx, workspaceID, userID)
+	_, err = repo.GetNextTask(ctx, workspaceID, userID, []int64{0})
 	if err != ErrNotFound {
 		t.Errorf("expected ErrNotFound, got %v", err)
 	}
@@ -67,7 +67,7 @@ func TestRepository_GetNextTask(t *testing.T) {
 		Assignee:    "agent",
 	})
 
-	_, err = repo.GetNextTask(ctx, workspaceID, userID)
+	_, err = repo.GetNextTask(ctx, workspaceID, userID, []int64{0})
 	if err != ErrNotFound {
 		t.Errorf("expected ErrNotFound for non-matching tasks, got %v", err)
 	}
@@ -107,7 +107,7 @@ func TestRepository_GetNextTask(t *testing.T) {
 	// 2. ID 12 (SortOrder 10)
 	// 3. ID 10 (SortOrder 0 -> CreatedAt)
 
-	task, err := repo.GetNextTask(ctx, workspaceID, userID)
+	task, err := repo.GetNextTask(ctx, workspaceID, userID, []int64{0})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -126,7 +126,7 @@ func TestRepository_GetNextTask(t *testing.T) {
 		CreatedAt:   now.Add(3 * time.Hour),
 	})
 	// Now 11 and 13 have same SortOrder 5. ID 11 should come first.
-	task, _ = repo.GetNextTask(ctx, workspaceID, userID)
+	task, _ = repo.GetNextTask(ctx, workspaceID, userID, []int64{0})
 	if task.ID != 11 {
 		t.Errorf("expected task 11 (tie-break by ID), got %d", task.ID)
 	}

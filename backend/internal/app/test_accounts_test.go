@@ -5,6 +5,7 @@
 package app
 
 import (
+	"slices"
 	"testing"
 
 	"gorm.io/gorm"
@@ -23,7 +24,11 @@ func testAccounts() addon.Accounts { return accounts.WithRoot(addontest.Accounts
 // add-ons the test has registered by now.
 func keepingAccounts(t *testing.T) func(*Config) {
 	t.Helper()
-	withAddOns(t, append(addon.Registered(), addontest.AccountsAddOn())...)
+	// Once: a test with two servers asks twice.
+	kept := addontest.AccountsAddOn()
+	if !slices.ContainsFunc(addon.Registered(), func(a addon.AddOn) bool { return a.Name == kept.Name }) {
+		withAddOns(t, append(addon.Registered(), kept)...)
+	}
 	return overlaid(t, map[string]string{"addontest": "enabled: true\n"})
 }
 

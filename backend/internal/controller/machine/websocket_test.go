@@ -6,6 +6,7 @@ package machine
 
 import (
 	"context"
+	"database/sql/driver"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -41,14 +42,38 @@ func (a *liveAuth) AuthenticateMachine(_ context.Context, token string) (Identit
 func dial(t *testing.T, srv *httptest.Server, headers http.Header) (*websocket.Conn, *http.Response, error) {
 	t.Helper()
 	url := "ws" + strings.TrimPrefix(srv.URL, "http")
-	return websocket.DefaultDialer.Dial(url, headers)
+	ws, resp, err := websocket.DefaultDialer.Dial(url, headers)
+	if err == nil {
+		t.Cleanup(func() { _ = ws.Close() })
+	}
+	return ws, resp, err
 }
 
-func newServer(t *testing.T, h *Handler) *httptest.Server {
+func newServer(t *testing.T, h http.Handler) *httptest.Server {
 	t.Helper()
-	srv := httptest.NewServer(h)
+	// Server.Close does not wait for upgraded connections to finish logging.
+	tracked := &trackedHandler{Handler: h}
+	srv := httptest.NewServer(tracked)
+	t.Cleanup(tracked.running.Wait)
 	t.Cleanup(srv.Close)
 	return srv
+}
+
+// trackedHandler counts the requests its handler is still serving.
+type trackedHandler struct {
+	http.Handler
+	running sync.WaitGroup
+}
+
+func (h *trackedHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	h.running.Add(1)
+	defer h.running.Done()
+	h.Handler.ServeHTTP(w, r)
+}
+
+// viewerHandlerOf is the handler a viewerServer serves.
+func viewerHandlerOf(srv *httptest.Server) *ViewerHandler {
+	return srv.Config.Handler.(*trackedHandler).Handler.(*ViewerHandler)
 }
 
 func testHandler(auth Authenticator, r *Registry, onFrame func(context.Context, *Session, wire.Frame) error) *Handler {
@@ -339,5 +364,87 @@ func TestKeepaliveTimingIsCoherent(t *testing.T) {
 	}
 	if pongWait <= HeartbeatInterval {
 		t.Errorf("pongWait %v does not outlast a heartbeat interval %v", pongWait, HeartbeatInterval)
+	}
+}
+
+// Gone is told when a machine's connection ends with none in its place, and not
+// when the daemon reconnects over it.
+func TestAMachinesLastConnectionEndingIsTold(t *testing.T) {
+	r := NewRegistry("pod-a")
+	auth := &liveAuth{token: "good", identity: Identity{MachineID: 7, UserID: 42}}
+	h := testHandler(auth, r, nil)
+	gone := make(chan int64, 2)
+	h.Gone = func(machineID int64) { gone <- machineID }
+	srv := newServer(t, h)
+	connect := func() *websocket.Conn {
+		ws, _, err := dial(t, srv, http.Header{"Authorization": []string{"Bearer good"}})
+		if err != nil {
+			t.Fatalf("dial: %v", err)
+		}
+		return ws
+	}
+
+	first := connect()
+	waitFor(t, func() bool { _, err := r.Get(7); return err == nil }, "first connection never registered")
+	second := connect()
+	// The server closes the one displaced.
+	_ = first.SetReadDeadline(time.Now().Add(3 * time.Second))
+	if _, _, err := first.ReadMessage(); err == nil {
+		t.Fatal("the displaced connection stayed")
+	}
+	select {
+	case <-gone:
+		t.Fatal("a reconnect was told as the machine going")
+	case <-time.After(100 * time.Millisecond):
+	}
+	_ = second.Close()
+	select {
+	case id := <-gone:
+		if id != 7 {
+			t.Errorf("gone: %d", id)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("the machine going was never told")
+	}
+}
+
+// Without its database the server does not know the token, and says so rather
+// than refuse the machine.
+func TestSocketWithNoDatabaseIsAnOutage(t *testing.T) {
+	auth := StoreAuthenticator{Store: &fakeStore{getErr: driver.ErrBadConn}}
+	_, res, err := dial(t, newServer(t, testHandler(auth, NewRegistry("pod-a"), nil)), http.Header{"Authorization": []string{"Bearer good"}})
+	if err == nil || res == nil || res.StatusCode != http.StatusServiceUnavailable {
+		t.Errorf("answered %v, %v, want 503", res, err)
+	}
+}
+
+func TestRecheckPingsTheDaemon(t *testing.T) {
+	r := NewRegistry("pod-a")
+	auth := &liveAuth{token: "good", identity: Identity{MachineID: 7, UserID: 42}}
+	srv := newServer(t, testHandler(auth, r, nil))
+	ws, _, err := dial(t, srv, http.Header{"Authorization": {"Bearer good"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ws.Close() })
+	pinged := make(chan struct{}, 1)
+	ws.SetPingHandler(func(string) error { pinged <- struct{}{}; return nil })
+	go func() {
+		for {
+			if _, _, err := ws.ReadMessage(); err != nil {
+				return
+			}
+		}
+	}()
+	deadline := time.After(5 * time.Second)
+	for {
+		r.Recheck(7)
+		select {
+		case <-pinged:
+			return
+		case <-deadline:
+			t.Fatal("no ping")
+		case <-time.After(20 * time.Millisecond):
+		}
 	}
 }

@@ -47,7 +47,8 @@ type outcome struct {
 
 func newRequest(o *outcome) Request {
 	return Request{
-		UserID:      "user-1",
+		PersonID:    "user-1",
+		AccountID:   "user-1",
 		Email:       "ada@example.com",
 		Client:      Client{ID: "client-1", Name: "Claude Code", Kind: ClientRegistered},
 		RedirectURI: "http://localhost:3118/callback",
@@ -65,7 +66,9 @@ func newRequest(o *outcome) Request {
 // handlerFor serves req as an authorize handler would once it has validated
 // the request.
 func handlerFor(tokens auth.TokenService, req Request) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { Serve(w, r, tokens, req) })
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		Serve(w, r, tokens, req)
+	})
 }
 
 func authorizeGET() *http.Request {
@@ -355,7 +358,7 @@ func TestAPostWithoutAValidConsentTokenIssuesNothing(t *testing.T) {
 	req := newRequest(&o)
 
 	otherPerson := req
-	otherPerson.UserID = "user-2"
+	otherPerson.PersonID, otherPerson.AccountID = "user-2", "user-2"
 	otherPersonsToken := oauthconsenttest.Token(showPage(t, tokens, otherPerson).Body.String())
 
 	otherState := req
@@ -731,5 +734,24 @@ func TestAllowUnanswered(t *testing.T) {
 	req.Issue = func(string) (string, error) { return "", fmt.Errorf("%w: down", authz.ErrUnavailable) }
 	if w := oauthconsenttest.Allow(handlerFor(newTokens(), req), authorizeGET()); w.Code != http.StatusServiceUnavailable {
 		t.Errorf("answered %d, want 503: %s", w.Code, w.Body)
+	}
+}
+
+// A page shown to a person working on one account does not allow another.
+func TestAConsentIsForTheAccountItWasShownFor(t *testing.T) {
+	tokens := newTokens()
+	var o outcome
+	req := newRequest(&o)
+	req.AccountID = "account-1"
+	req.OrganizationName = "Northwind"
+	token := oauthconsenttest.Token(showPage(t, tokens, req).Body.String())
+
+	switched := req
+	switched.AccountID = "account-2"
+	if w := oauthconsenttest.Post(handlerFor(tokens, switched), authorizeGET(), url.Values{"consent": {token}, "decision": {DecisionAllow}}); w.Code != http.StatusBadRequest || o.issued != 0 {
+		t.Errorf("another account: %d, %d codes", w.Code, o.issued)
+	}
+	if w := oauthconsenttest.Post(handlerFor(tokens, req), authorizeGET(), url.Values{"consent": {token}, "decision": {DecisionAllow}}); w.Code != http.StatusFound || o.issued != 1 {
+		t.Errorf("the same account: %d, %d codes", w.Code, o.issued)
 	}
 }

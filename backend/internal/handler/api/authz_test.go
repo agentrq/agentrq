@@ -137,7 +137,7 @@ func TestAuthzMiddleware(t *testing.T) {
 	app := fiber.New()
 	api := app.Group("/api/v1")
 	api.Use(func(c fiber.Ctx) error {
-		c.Locals(_localIdentity, auth.Identity{UserID: monoflake.ID(5).String()})
+		c.Locals(_localIdentity, auth.Identity{PersonID: monoflake.ID(5).String()})
 		return c.Next()
 	})
 	api.Use(h.authzMiddleware())
@@ -260,14 +260,20 @@ func TestAddOnRoutesMustBeAskable(t *testing.T) {
 		add  func(fiber.Router)
 		want string
 	}{
-		"named":                  {func(r fiber.Router) { r.Get("/a", ok).Name("a:read") }, ""},
-		"named group and use":    {func(r fiber.Router) { r.Use(ok); r.Group("/a").Get("/b", ok).Name("a:read") }, ""},
-		"unnamed":                {func(r fiber.Router) { r.Post("/a", ok) }, "the route POST /api/v1/a has no name"},
-		"unnamed, core's path":   {func(r fiber.Router) { r.Get("/core", ok); r.Get("/x", ok).Name("x:read") }, "the route GET /api/v1/core has no name"},
-		"unnamed, on every verb": {func(r fiber.Router) { r.All("/a", ok) }, "has no name"},
-		"part of a segment":      {func(r fiber.Router) { r.Get("/pano/:id.md", ok).Name("a:read") }, "with part of a segment"},
-		"a server's route again": {func(r fiber.Router) { r.Get("/later", ok).Name("a:read") }, `the route GET /api/v1/later is taken, and naming it "a:read" would rename it`},
-		"a path the server has":  {func(r fiber.Router) { r.Get("/core", ok).Name("a:read") }, ""},
+		"named":                   {func(r fiber.Router) { r.Get("/a", ok).Name("a:read") }, ""},
+		"named group and use":     {func(r fiber.Router) { r.Use(ok); r.Group("/a").Get("/b", ok).Name("a:read") }, ""},
+		"unnamed":                 {func(r fiber.Router) { r.Post("/a", ok) }, "the route POST /api/v1/a has no name"},
+		"unnamed, core's path":    {func(r fiber.Router) { r.Get("/core", ok); r.Get("/x", ok).Name("x:read") }, "the route GET /api/v1/core has no name"},
+		"unnamed, on every verb":  {func(r fiber.Router) { r.All("/a", ok) }, "has no name"},
+		"under the public path":   {func(r fiber.Router) { r.Get("/public/links", ok).Name("a:read") }, "the route GET /api/v1/public/links is under /public"},
+		"the public path itself":  {func(r fiber.Router) { r.Post("/Public", ok).Name("a:read") }, "is under /public"},
+		"starts like the public":  {func(r fiber.Router) { r.Get("/publications", ok).Name("a:read") }, ""},
+		"used on the public path": {func(r fiber.Router) { r.Use("/public/links", ok) }, "is under /public"},
+		"used on a group of it":   {func(r fiber.Router) { r.Group("/Public").Use(ok) }, "is under /public"},
+		"used on every path":      {func(r fiber.Router) { r.Use(ok) }, ""},
+		"part of a segment":       {func(r fiber.Router) { r.Get("/pano/:id.md", ok).Name("a:read") }, "with part of a segment"},
+		"a server's route again":  {func(r fiber.Router) { r.Get("/later", ok).Name("a:read") }, `the route GET /api/v1/later is taken, and naming it "a:read" would rename it`},
+		"a path the server has":   {func(r fiber.Router) { r.Get("/core", ok).Name("a:read") }, ""},
 		"a mounted app": {func(r fiber.Router) {
 			sub := fiber.New()
 			sub.Get("/x", ok)
@@ -311,7 +317,7 @@ func TestStreamRecheck(t *testing.T) {
 	app := fiber.New()
 	var recheck func(context.Context) error
 	app.Get("/x", func(c fiber.Ctx) error {
-		recheck = h.streamRecheck(c, auth.Identity{UserID: monoflake.ID(5).String(), OrganizationID: 1}, 10)
+		recheck = h.streamRecheck(c, auth.Identity{PersonID: monoflake.ID(5).String(), Account: monoflake.ID(9).String(), OrganizationID: 1}, 10)
 		return nil
 	}).Name("workspace_stream:read")
 	open := func() {
@@ -329,14 +335,16 @@ func TestStreamRecheck(t *testing.T) {
 		return answer, nil
 	}}, 0)
 	open()
-	want := addon.AuthzRequest{UserID: 5, OrganizationID: 9, Scope: "workspace_stream:read", ObjectType: addon.ObjectWorkspace, ObjectID: 10}
+	want := addon.AuthzRequest{UserID: 5, AccountID: 9, OrganizationID: 9, Scope: "workspace_stream:read", ObjectType: addon.ObjectWorkspace, ObjectID: 10}
 	if err := recheck(t.Context()); err != nil || len(asked) != 1 || asked[0] != want {
 		t.Errorf("asked %+v %v", asked, err)
 	}
 	answer = false
+	trail := captureAudit(t)
 	if err := recheck(t.Context()); !errors.Is(err, authz.ErrForbidden) {
 		t.Errorf("a no: %v", err)
 	}
+	trail.one(map[string]any{"user_id": monoflake.ID(5).String()})
 	authn.err = auth.ErrUnavailable
 	if err := recheck(t.Context()); !errors.Is(err, auth.ErrUnavailable) {
 		t.Errorf("who they are, unanswered: %v", err)

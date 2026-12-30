@@ -8,7 +8,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/agentrq/agentrq/backend/internal/service/hosts"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +15,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/agentrq/agentrq/backend/internal/service/hosts"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
@@ -101,7 +103,7 @@ func acpGatewayAppCached(c crud.Controller, reg *machinectrl.Registry, cache *ma
 	h := &handler{crud: c, machineRegistry: reg, acpLookups: cache, acpModeAsks: func(id, name string) bool { return !strings.Contains(id+name, "YOLO") }}
 	app := fiber.New()
 	app.Use(func(ctx fiber.Ctx) error {
-		ctx.Locals("user_id", "user-1")
+		signedin.Set(ctx, "user-1", "user-1")
 		return ctx.Next()
 	})
 	app.Get(_routePathAcpAgents, h.listAcpAgents())
@@ -435,6 +437,11 @@ func (f *fakeLaunchCrud) GetMachine(ctx context.Context, req entity.GetMachineRe
 	return &entity.GetMachineResponse{Machine: f.machine}, nil
 }
 
+// GetSession is the launcher looking, around the start, for a stop.
+func (f *fakeLaunchCrud) GetSession(_ context.Context, req entity.GetSessionRequest) (*entity.GetSessionResponse, error) {
+	return &entity.GetSessionResponse{Session: entity.SessionView{ID: req.SessionID, Status: "starting"}}, nil
+}
+
 func (f *fakeLaunchCrud) CreateSession(ctx context.Context, req entity.CreateSessionRequest) (*entity.CreateSessionResponse, error) {
 	if f.createErr != nil {
 		return nil, f.createErr
@@ -489,7 +496,7 @@ func withLauncher(h *handler) *handler {
 func launchApp(h *handler, userID string) *fiber.App {
 	app := fiber.New()
 	app.Post("/api/v1/workspaces/:id/agent", func(c fiber.Ctx) error {
-		c.Locals("user_id", userID)
+		signedin.Set(c, userID, userID)
 		return h.launchAgent()(c)
 	})
 	return app

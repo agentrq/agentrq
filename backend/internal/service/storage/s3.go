@@ -5,6 +5,7 @@
 package storage
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"fmt"
@@ -20,12 +21,24 @@ const _s3Timeout = 30 * time.Second
 type s3Service struct {
 	client    s3.Service
 	namespace string
+	// large is how long a blob may take to go or come, 0 for _s3Timeout.
+	large time.Duration
+}
+
+func (s *s3Service) transfer() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), cmp.Or(s.large, _s3Timeout))
 }
 
 // NewS3 stores blobs as private objects under namespace in an S3 bucket.
 // An id may be a slash-separated path, as with NewNested.
 func NewS3(client s3.Service, namespace string) Service {
 	return &s3Service{client: client, namespace: namespace}
+}
+
+// NewS3Large is NewS3 for blobs so large that each may take up to within to go
+// or come.
+func NewS3Large(client s3.Service, namespace string, within time.Duration) Service {
+	return &s3Service{client: client, namespace: namespace, large: within}
 }
 
 // NewS3Public is NewS3 for blobs anyone holding a link may read, such as
@@ -86,6 +99,14 @@ func (s *publicS3Service) CurrentURL(id string) string {
 	return s.urlBase + "/" + escapeKey(id)
 }
 
+func (s *publicS3Service) bucketURL(id, saved string) string {
+	link := s.client.PublicURL(context.Background(), s.namespace, id)
+	if link == "" || saved == "" || saved == link {
+		return link
+	}
+	return s.urlBase + "/" + escapeKey(id)
+}
+
 func (s *s3Service) Save(id string, dataBase64 string) error {
 	return s.put(id, dataBase64, octetStream)
 }
@@ -95,14 +116,18 @@ func (s *s3Service) put(id, dataBase64, contentType string) error {
 	if err != nil {
 		return fmt.Errorf("decode base64: %w", err)
 	}
+	return s.saveRaw(id, data, contentType)
+}
+
+func (s *s3Service) saveRaw(id string, data []byte, contentType string) error {
 	if err := validKey(id); err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), _s3Timeout)
+	ctx, cancel := s.transfer()
 	defer cancel()
 	// A reader sent to the bucket gets the object as stored, without the
 	// headers sandboxFile adds, so it is stored as a type no browser runs.
-	_, err = s.client.PutPrivate(ctx, s.namespace, id, data, SafeContentType(contentType))
+	_, err := s.client.PutPrivate(ctx, s.namespace, id, data, SafeContentType(contentType))
 	return err
 }
 
@@ -118,7 +143,7 @@ func (s *s3Service) LoadRaw(id string) ([]byte, error) {
 	if err := validKey(id); err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), _s3Timeout)
+	ctx, cancel := s.transfer()
 	defer cancel()
 	return s.client.Get(ctx, s.namespace, id)
 }

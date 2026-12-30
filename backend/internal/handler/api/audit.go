@@ -11,6 +11,7 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/agentrq/agentrq/backend/audit"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
 // How a person signed in, for the method field of an auth.login line.
@@ -60,8 +61,11 @@ func withRequest(c fiber.Ctx, e *zerolog.Event) *zerolog.Event {
 
 // withUser adds the signed-in user's base62 id, when there is one.
 func withUser(c fiber.Ctx, e *zerolog.Event) *zerolog.Event {
-	if id, _ := c.Locals("user_id").(string); id != "" {
+	if id := signedin.PersonID(c); id != "" {
 		e = e.Str("user_id", id)
+	}
+	if id := signedin.AccountID(c); id != "" {
+		e = e.Str("account_id", id)
 	}
 	return e
 }
@@ -91,7 +95,7 @@ func auditClient(c fiber.Ctx) audit.Client {
 	if actor == "" {
 		actor = audit.ActorUser
 	}
-	userID, _ := c.Locals("user_id").(string)
-	return audit.Client{Actor: actor, RequestSource: audit.RequestSourceAPI, UserID: userID,
+	userID := signedin.PersonID(c)
+	return audit.Client{Actor: actor, RequestSource: audit.RequestSourceAPI, UserID: userID, AccountID: signedin.AccountID(c),
 		IP: c.RequestCtx().RemoteIP().String(), UserAgent: strings.Clone(audit.TrimUserAgent(c.Get(fiber.HeaderUserAgent)))}
 }

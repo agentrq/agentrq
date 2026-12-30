@@ -59,7 +59,7 @@ func TestTurnBeingPostedIsNotLeft(t *testing.T) {
 	}
 }
 
-// A turn nobody could take over, its task done or blocked, ends where it ran.
+// A turn nobody could take over, its task taken from the agent, ends where it ran.
 func TestTurnNobodyCanTakeEndsHere(t *testing.T) {
 	rec := &recorder{}
 	a := askingMidTurn(t, rec, true)
@@ -79,7 +79,7 @@ func TestOnlyTheLeavingTurnKeepsItsCards(t *testing.T) {
 	a := askingMidTurn(t, rec, true)
 	e, _ := engineOf(t, rec)
 	e.mu.Lock()
-	e.permissions["other"] = &pendingPermission{sessionID: "other", settle: func(permissionOutcome) {}}
+	e.permissions["other"] = &pendingPermission{sessionID: "other", settle: func(permissionOutcome, string) bool { return true }}
 	e.mu.Unlock()
 	a.hub.CloseAll("bye")
 	rec.gone(t)
@@ -282,8 +282,8 @@ func TestSupersedeWaitsForOneAlreadyOver(t *testing.T) {
 	c, _ := h.admit(100, "user-1", "t", bridgeMeta{})
 	stopped := old.engineRunning()
 	old.End(errGraceExpired)
-	waitFor(t, func() bool { _, ok := h.lookup(old.ID(), 100, "user-1"); return !ok })
-	if _, ok := h.stillEnding(old.ID(), 100, "user-2"); ok {
+	waitFor(t, func() bool { _, ok := h.lookup(old.ID(), 100, "user-1", ""); return !ok })
+	if _, ok := h.stillEnding(old.ID(), 100, "user-2", ""); ok {
 		t.Fatal("another account found it")
 	}
 	done := make(chan struct{})
@@ -295,7 +295,7 @@ func TestSupersedeWaitsForOneAlreadyOver(t *testing.T) {
 	}
 	close(stopped)
 	<-done
-	waitFor(t, func() bool { _, ok := h.stillEnding(old.ID(), 100, "user-1"); return !ok })
+	waitFor(t, func() bool { _, ok := h.stillEnding(old.ID(), 100, "user-1", ""); return !ok })
 	h.supersede(c, "unknown")
 }
 
@@ -329,4 +329,50 @@ func TestReplacedConnectionSettlesItsIdleTasks(t *testing.T) {
 	waitFor(t, func() bool { return l.(*link).e.busySession(42) == nil })
 	l.(*link).e.c.End(errReplaced)
 	rec.wait(t, func() bool { return len(rec.ended) == 1 })
+}
+
+// endsFor is an Authenticator whose one token stops holding when gone closes.
+type endsFor struct{ gone chan struct{} }
+
+func (endsFor) WorkspaceForToken(context.Context, string) (int64, string, error) {
+	return 100, "user-1", nil
+}
+func (endsFor) Member(string) (string, bool)                   { return "", true }
+func (a endsFor) Gone(context.Context, string) <-chan struct{} { return a.gone }
+
+// An agent whose token somebody's leaving ended is started again: its tasks
+// wait for it. A removed member's cannot come back.
+func TestAnEndedTokenSaysWhetherItsAgentComesBack(t *testing.T) {
+	for member, want := range map[string]error{"": errTokenRetired, "bob": errAccessEnded} {
+		a := endsFor{gone: make(chan struct{})}
+		h := &Handler{Hub: NewHub(), Auth: a}
+		c, err := h.Hub.admit(100, "user-1", "t", bridgeMeta{member: member})
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.watch(c)
+		close(a.gone)
+		select {
+		case <-c.Done():
+		case <-time.After(5 * time.Second):
+			t.Fatal("it stayed")
+		}
+		if !errors.Is(c.Err(), want) {
+			t.Errorf("member %q ended with %v, want %v", member, c.Err(), want)
+		}
+	}
+
+	shrink(t, &graceWindow, 200*time.Millisecond)
+	rec := &recorder{}
+	a := startAgent(t, rec)
+	l := a.ready(rec, `{"sessionId":"s1"}`)
+	l.DeliverTask(context.Background(), 42, "go")
+	a.answer(a.expect("session/prompt"), `{"stopReason":"end_turn"}`)
+	waitFor(t, func() bool { return l.(*link).e.busySession(42) == nil })
+	ended := time.Now()
+	l.(*link).e.c.End(errTokenRetired)
+	rec.wait(t, func() bool { return len(rec.ended) == 1 })
+	if waited := time.Since(ended); waited < 200*time.Millisecond {
+		t.Errorf("settled after %v: the agent had no time to be back", waited)
+	}
 }

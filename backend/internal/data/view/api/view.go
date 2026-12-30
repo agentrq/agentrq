@@ -23,6 +23,9 @@ type (
 		NotificationSettings *NotificationSettings `json:"notificationSettings,omitempty"`
 		AgentConnected       bool                  `json:"agentConnected"`
 		AgentAsking          bool                  `json:"agentAsking,omitempty"`
+		NoAnswerSince        *time.Time            `json:"noAnswerSince,omitempty"`
+		NoAnswerSessionID    string                `json:"noAnswerSessionId,omitempty"`
+		NoAnswerTaskIDs      []string              `json:"noAnswerTaskIds,omitempty"`
 		Agent                *AgentState           `json:"agent,omitempty"`
 		AgentSupportsStop    bool                  `json:"agentSupportsStop"`
 		AgentEndsTurns       bool                  `json:"agentEndsTurns"` // every agent connected ends each turn with the usage footer
@@ -69,12 +72,22 @@ type (
 	// AgentState is what a workspace's agent is doing, for the supervisor:
 	// running, idle, paused (a usage limit) or offline.
 	AgentState struct {
-		State          string     `json:"state"`
-		PausedUntil    *time.Time `json:"pausedUntil,omitempty"`
-		MachineID      string     `json:"machineId,omitempty"`
-		Model          string     `json:"model,omitempty"`
-		TaskID         string     `json:"taskId,omitempty"`
-		LastActivityAt *time.Time `json:"lastActivityAt,omitempty"`
+		State          string         `json:"state"`
+		PausedUntil    *time.Time     `json:"pausedUntil,omitempty"`
+		MachineID      string         `json:"machineId,omitempty"`
+		Model          string         `json:"model,omitempty"`
+		TaskID         string         `json:"taskId,omitempty"`
+		LastActivityAt *time.Time     `json:"lastActivityAt,omitempty"`
+		NoAnswerSince  *time.Time     `json:"noAnswerSince,omitempty"`
+		Terminal       *AgentTerminal `json:"terminal,omitempty"`
+	}
+
+	// AgentTerminal is what an agent's terminal showed, as plain text.
+	AgentTerminal struct {
+		Note         string     `json:"note"`
+		Question     string     `json:"question,omitempty"`
+		LastScreen   string     `json:"lastScreen,omitempty"`
+		LastScreenAt *time.Time `json:"lastScreenAt,omitempty"`
 	}
 
 	// WorkspaceSummary is a workspace in the supervisor's short list.
@@ -285,11 +298,14 @@ type (
 	}
 
 	Message struct {
-		ID          string       `json:"id"`
-		CreatedAt   time.Time    `json:"createdAt"`
-		TaskID      string       `json:"taskId"`
-		UserID      string       `json:"userId"`
-		Sender      string       `json:"sender"`
+		ID        string    `json:"id"`
+		CreatedAt time.Time `json:"createdAt"`
+		TaskID    string    `json:"taskId"`
+		UserID    string    `json:"userId"`
+		Sender    string    `json:"sender"`
+		// ByUserID is the signed-in person who wrote a person's message, or who
+		// answered an agent's card.
+		ByUserID    string       `json:"byUserId,omitempty"`
 		Text        string       `json:"text"`
 		Attachments []Attachment `json:"attachments,omitempty"`
 		Metadata    any          `json:"metadata,omitempty"`
@@ -303,6 +319,9 @@ type (
 		ClientKey string `json:"clientKey,omitempty"`
 		// WaitsForAgent says the agent is not known to have the message yet.
 		WaitsForAgent bool `json:"waitsForAgent,omitempty"`
+		// NotDelivered says a Stop kept the message from the agent; the
+		// person can send it.
+		NotDelivered bool `json:"notDelivered,omitempty"`
 	}
 
 	// Status: "auto_allowed" | "pending" | "allowed" | "denied" | "running" |
@@ -372,7 +391,7 @@ type (
 	}
 
 	// CreatedBy: "human" | "agent"
-	// Status:    "notstarted" | "ongoing" | "completed" | "rejected" | "cron" | "blocked"
+	// Status:    "notstarted" | "ongoing" | "completed" | "rejected" | "cron" | "blocked" | "paused"
 	Task struct {
 		ID        string    `json:"id"`
 		CreatedAt time.Time `json:"createdAt"`
@@ -413,6 +432,8 @@ type (
 		// CreatedByWorkspaceID is the workspace that delegated the task through
 		// the supervisor's task tool.
 		CreatedByWorkspaceID string `json:"createdByWorkspaceId,omitempty"`
+		// CreatedByUserID is the signed-in person who created the task.
+		CreatedByUserID string `json:"createdByUserId,omitempty"`
 		// Agent is the agent that last changed the task's status, as it
 		// named itself: the one working on it, or the one that did.
 		Agent string `json:"agent,omitempty"`
@@ -428,6 +449,9 @@ type (
 		// AgentNote is the workspace's note the agent was last handed the
 		// task with, on the single-task read; absent when none was recorded.
 		AgentNote *string `json:"agentNote,omitempty"`
+		// WaitingOn is how many tasks this one waits on are not completed; left
+		// out when it was not looked up, which says nothing of it.
+		WaitingOn *int `json:"waitingOn,omitempty"`
 	}
 
 	// TaskStatusChange is the "task.status" stream event: an agent moving a
@@ -445,6 +469,8 @@ type (
 		Task Task `json:"task"`
 		// PanoDocID links the new task to a Pano doc, as it is created.
 		PanoDocID string `json:"panoDocId,omitempty"`
+		// BlockerTaskIDs are the tasks the new one waits on.
+		BlockerTaskIDs []string `json:"blockerTaskIds,omitempty"`
 	}
 
 	CreateTaskResponse struct {
@@ -456,7 +482,10 @@ type (
 		StateTransitions []TaskStateTransition `json:"stateTransitions"`
 		Timing           TaskTiming            `json:"timing"`
 		PanoDocs         []TaskPanoDoc         `json:"panoDocs,omitempty"`
-		AgentDraft       *AgentDraft           `json:"agentDraft,omitempty"`
+		// BlockedBy are the tasks it waits on, and Blocks those waiting on it.
+		BlockedBy  []TaskBlocker `json:"blockedBy,omitempty"`
+		Blocks     []TaskBlocker `json:"blocks,omitempty"`
+		AgentDraft *AgentDraft   `json:"agentDraft,omitempty"`
 		// UpdatesKeepOmitted says an edit of the task's schedule may name only
 		// what it changes, with keepOmitted.
 		UpdatesKeepOmitted bool `json:"updatesKeepOmitted,omitempty"`
@@ -617,8 +646,10 @@ type (
 	}
 
 	TaskStateTransition struct {
-		FromState  string    `json:"fromState"`
-		ToState    string    `json:"toState"`
+		FromState string `json:"fromState"`
+		ToState   string `json:"toState"`
+		// ByUserID is the signed-in person who made the change.
+		ByUserID   string    `json:"byUserId,omitempty"`
 		Agent      string    `json:"agent,omitempty"`
 		AgentModel string    `json:"agentModel,omitempty"`
 		CreatedAt  time.Time `json:"createdAt"`
@@ -745,6 +776,26 @@ type (
 		Task Task `json:"task"`
 	}
 
+	// TaskBlocker is a task at the other end of a link: one that a task waits
+	// on, or one waiting on it.
+	TaskBlocker struct {
+		ID          string `json:"id"`
+		WorkspaceID string `json:"workspaceId"`
+		Title       string `json:"title"`
+		Status      string `json:"status"`
+	}
+
+	UpdateBlockerTaskIDsRequest struct {
+		AddTaskIDs    []string `json:"addTaskIds"`
+		RemoveTaskIDs []string `json:"removeTaskIds"`
+	}
+
+	UpdateBlockerTaskIDsResponse struct {
+		Task      Task          `json:"task"`
+		BlockedBy []TaskBlocker `json:"blockedBy"`
+		Blocks    []TaskBlocker `json:"blocks"`
+	}
+
 	UpdateTaskTitleRequest struct {
 		Title TaskTitleUpdate `json:"title"`
 	}
@@ -767,6 +818,8 @@ type (
 
 	MoveTaskResponse struct {
 		Task Task `json:"task"`
+		// TurnGoesOn says that the agent the task left cannot be stopped.
+		TurnGoesOn bool `json:"turnGoesOn,omitempty"`
 	}
 
 	ReplyToTaskRequest struct {
@@ -968,6 +1021,14 @@ type (
 	// AccountSettings hold in every workspace of an account, in groups.
 	AccountSettings struct {
 		Display DisplaySettings `json:"display"`
+		Email   EmailSettings   `json:"email"`
+	}
+
+	// EmailSettings are what the account is written to about, beyond what
+	// every account is.
+	EmailSettings struct {
+		// News is "off" or "on": news of new features.
+		News string `json:"news"`
 	}
 
 	// DisplaySettings are how the app shows things.
@@ -986,6 +1047,11 @@ type (
 	// field left out keeps its value.
 	UpdateAccountSettingsRequest struct {
 		Display *UpdateDisplaySettings `json:"display"`
+		Email   *UpdateEmailSettings   `json:"email"`
+	}
+
+	UpdateEmailSettings struct {
+		News *string `json:"news"`
 	}
 
 	UpdateDisplaySettings struct {
@@ -1165,6 +1231,8 @@ type (
 		CronSchedule     string    `json:"cronSchedule,omitempty"`
 		AllowAllCommands bool      `json:"allowAllCommands"`
 		EmitEventID      string    `json:"emitEventId,omitempty"`
+		// Status is "paused" while it waits for an admin, as on a task.
+		Status string `json:"status,omitempty"`
 	}
 
 	CreateEventTriggerRequest struct {
@@ -1205,6 +1273,79 @@ type (
 
 	GetEventTriggerResponse struct {
 		EventTrigger EventTrigger `json:"eventTrigger"`
+	}
+
+	// AdminMailStatus is how sending the server's email stands.
+	AdminMailStatus struct {
+		SetUp        bool       `json:"setUp"`
+		FailingSince *time.Time `json:"failingSince,omitempty"`
+		LastFailedAt *time.Time `json:"lastFailedAt,omitempty"`
+		Reason       string     `json:"reason,omitempty"`
+		TestAddress  string     `json:"testAddress,omitempty"`
+	}
+
+	SendTestEmailRequest struct {
+		To string `json:"to,omitempty"`
+	}
+
+	SendTestEmailResponse struct {
+		SentTo string `json:"sentTo"`
+	}
+
+	// AdminMailingText is what an admin writes to every account.
+	AdminMailingText struct {
+		Kind    string `json:"kind"`
+		Subject string `json:"subject"`
+		Body    string `json:"body"`
+	}
+
+	// AdminMailingTestRequest sends a text to the admin alone. To is used only
+	// for an admin with no address of their own.
+	AdminMailingTestRequest struct {
+		AdminMailingText
+		To string `json:"to,omitempty"`
+	}
+
+	AdminMailingPreview struct {
+		Subject string `json:"subject"`
+		Text    string `json:"text"`
+		HTML    string `json:"html"`
+	}
+
+	// AdminMailingTested is a test that went out: id sends its text to all.
+	AdminMailingTested struct {
+		ID         string `json:"id"`
+		SentTo     string `json:"sentTo"`
+		Recipients int64  `json:"recipients"`
+	}
+
+	// AdminMailing is a mailing and how its emails stand.
+	AdminMailing struct {
+		ID         string     `json:"id"`
+		Kind       string     `json:"kind"`
+		Subject    string     `json:"subject"`
+		StartedAt  time.Time  `json:"startedAt"`
+		StoppedAt  *time.Time `json:"stoppedAt,omitempty"`
+		Recipients int64      `json:"recipients"`
+		Sent       int64      `json:"sent"`
+		Open       int64      `json:"open"`
+		Sending    int64      `json:"sending"`
+		Failed     int64      `json:"failed"`
+		Unsure     int64      `json:"unsure"`
+	}
+
+	AdminMailings struct {
+		SetUp       bool   `json:"setUp"`
+		TestAddress string `json:"testAddress,omitempty"`
+		Recipients  int64  `json:"recipients"`
+		// NewsRecipients is how many accounts said yes to news.
+		NewsRecipients int64          `json:"newsRecipients"`
+		PerMinute      int            `json:"perMinute"`
+		Mailings       []AdminMailing `json:"mailings"`
+	}
+
+	AdminMailingRate struct {
+		PerMinute int `json:"perMinute"`
 	}
 
 	ListEventTriggersResponse struct {
@@ -1281,6 +1422,8 @@ type (
 		Body             string    `json:"body"`
 		Assignee         string    `json:"assignee"`
 		AllowAllCommands bool      `json:"allowAllCommands"`
+		// Status is "paused" while it waits for an admin, as on a task.
+		Status string `json:"status,omitempty"`
 	}
 
 	CreateWorkflowStepRequest struct {
@@ -1347,6 +1490,15 @@ type (
 	ReplaceWorkflowFromTextResponse struct {
 		Workflow  Workflow `json:"workflow"`
 		StepCount int      `json:"stepCount"`
+	}
+
+	// OngoingTask is the ongoing task a start or approval was refused for,
+	// with the count of the others ongoing beside it.
+	OngoingTask struct {
+		ID          string `json:"id"`
+		WorkspaceID string `json:"workspaceId"`
+		Title       string `json:"title"`
+		More        int64  `json:"more"`
 	}
 
 	// WorkflowTextError reports a parse or validation failure with the source
@@ -1558,4 +1710,18 @@ type SaveAgentKeyRequest struct {
 	Agent string `json:"agent"`
 	Way   string `json:"way"`
 	Key   string `json:"key"`
+}
+
+// TaskPerson names a signed-in person a task's history names by id. Former is
+// one whose account was deleted, shown as a former member.
+type TaskPerson struct {
+	ID      string `json:"id"`
+	Name    string `json:"name,omitempty"`
+	Picture string `json:"picture,omitempty"`
+	Former  bool   `json:"former,omitempty"`
+}
+
+// TaskPeopleResponse is the people of one task.
+type TaskPeopleResponse struct {
+	People []TaskPerson `json:"people"`
 }

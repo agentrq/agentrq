@@ -5,14 +5,18 @@
 package access
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"net/http"
 
+	"github.com/mustafaturan/monoflake"
+
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/agentrq/agentrq/backend/internal/controller/machine"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/authz"
 )
@@ -50,8 +54,38 @@ func AsPerson(checker *authz.Checker, authn auth.Authenticator, r *http.Request,
 		}
 		refused, err := checker.Allow(ctx, now, scope, objects...)
 		if errors.Is(err, authz.ErrForbidden) {
-			authz.Refused(r, audit.RequestSourceAPI, now.UserID, scope, refused)
+			authz.Refused(r, audit.RequestSourceAPI, now.PersonID, now.AccountID(), scope, refused)
 		}
+		return err
+	}
+}
+
+// TerminalStillAllowed asks what opening a terminal is asked, of a person
+// named by id, for what is read of one with no socket; nil without an add-on
+// that decides. authz.ErrUnavailable when it cannot be answered.
+func TerminalStillAllowed(checker *authz.Checker, authn auth.Authenticator, accounts Accounts) func(ctx context.Context, userID, accountID, workspaceID, machineID int64) error {
+	if checker == nil {
+		return nil
+	}
+	return func(ctx context.Context, userID, accountID, workspaceID, machineID int64) error {
+		who, err := identityOf(ctx, accounts, userID)
+		if accountID != userID {
+			who.Account = monoflake.ID(accountID).String()
+		}
+		if errors.Is(err, entity.ErrNotFound) {
+			return err
+		}
+		if err != nil {
+			return fmt.Errorf("%w: %w", authz.ErrUnavailable, err)
+		}
+		now, err := authn.Identify(ctx, who)
+		if errors.Is(err, auth.ErrUnavailable) {
+			return fmt.Errorf("%w: %w", authz.ErrUnavailable, err)
+		}
+		if err != nil {
+			return err
+		}
+		_, err = checker.Allow(ctx, now, scopeTerminal, authz.SessionObjects(workspaceID, machineID)...)
 		return err
 	}
 }
@@ -74,12 +108,12 @@ func TerminalAllowed(checker *authz.Checker, authn auth.Authenticator) func(r *h
 
 // ShareAllowed asks about a website a person shares into a workspace from the
 // extension; nil without an add-on that decides.
-func ShareAllowed(checker *authz.Checker, authn auth.Authenticator, accounts Accounts) func(ctx context.Context, r *http.Request, userID, workspaceID int64) error {
+func ShareAllowed(checker *authz.Checker, authn auth.Authenticator, accounts Accounts) func(ctx context.Context, r *http.Request, personID, workspaceID int64) error {
 	if checker == nil {
 		return nil
 	}
-	return func(ctx context.Context, r *http.Request, userID, workspaceID int64) error {
-		who, err := identityOf(ctx, accounts, userID)
+	return func(ctx context.Context, r *http.Request, personID, workspaceID int64) error {
+		who, err := identityOf(ctx, accounts, personID)
 		if err != nil {
 			return err
 		}
@@ -103,6 +137,8 @@ func HostAuthorize(checker func() *authz.Checker, accounts func() Accounts) func
 		if who.IsRoot() {
 			return true, nil
 		}
+		// One that names no account is about the user's own.
+		r.AccountID = cmp.Or(r.AccountID, r.UserID)
 		return c.Ask(ctx, r)
 	}
 }

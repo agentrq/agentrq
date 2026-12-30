@@ -65,9 +65,9 @@ func (h *Hub) replace(old *connection, token string, meta bridgeMeta) *connectio
 func (h *Hub) supersede(c *connection, id string) {
 	old := c.replaced
 	if old == nil {
-		held, ok := h.lookup(id, c.workspaceID, c.userID)
+		held, ok := h.lookup(id, c.workspaceID, c.userID, c.meta.member)
 		if !ok {
-			held, ok = h.stillEnding(id, c.workspaceID, c.userID)
+			held, ok = h.stillEnding(id, c.workspaceID, c.userID, c.meta.member)
 		}
 		if !ok || held == c {
 			return
@@ -118,25 +118,40 @@ func (h *Hub) registerLocked(workspaceID int64, userID, token string, meta bridg
 	return c
 }
 
-// lookup finds a connection to resume. Another workspace's or user's id is
-// treated as unknown, never as an error that would confirm it exists.
-func (h *Hub) lookup(id string, workspaceID int64, userID string) (*connection, bool) {
+// lookup finds a connection to resume. Another workspace's, user's or member's
+// id is treated as unknown, never as an error that would confirm it exists.
+// Resuming sends again what the connection was sent, its own token among it,
+// and a card names its id to whoever reads the task.
+func (h *Hub) lookup(id string, workspaceID int64, userID, member string) (*connection, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	c, ok := h.byID[id]
-	if !ok || c.workspaceID != workspaceID || c.userID != userID {
+	if !ok || c.workspaceID != workspaceID || c.userID != userID || c.meta.member != member {
 		return nil, false
 	}
 	return c, true
 }
 
+// others are the workspace's connections besides c.
+func (h *Hub) others(c *connection) []*connection {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var cs []*connection
+	for _, o := range h.byID {
+		if o != c && o.workspaceID == c.workspaceID && o.userID == c.userID {
+			cs = append(cs, o)
+		}
+	}
+	return cs
+}
+
 // stillEnding finds, as lookup does, a connection that is over while its engine
 // may still be writing the end of its turn.
-func (h *Hub) stillEnding(id string, workspaceID int64, userID string) (*connection, bool) {
+func (h *Hub) stillEnding(id string, workspaceID int64, userID, member string) (*connection, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	c, ok := h.ending[id]
-	return c, ok && c.workspaceID == workspaceID && c.userID == userID
+	return c, ok && c.workspaceID == workspaceID && c.userID == userID && c.meta.member == member
 }
 
 // removeLocked forgets c, once: replace may have done so already.
@@ -211,6 +226,23 @@ func (h *Hub) CloseAccount(userID, reason string) int {
 		zlog.Warn().Str("user_id", userID).Msg("acp v1: a released account's links did not tear down in time")
 	}
 	return len(account)
+}
+
+// SessionEnded is told by userID's machine that its session has ended. A
+// killed gateway said no goodbye, and its link would keep the agent's tasks for
+// the whole grace window from the one started again meanwhile.
+func (h *Hub) SessionEnded(userID string, session int64) {
+	h.mu.Lock()
+	var gone []*connection
+	for _, c := range h.byID {
+		if session != 0 && c.userID == userID && c.meta.session == session {
+			gone = append(gone, c)
+		}
+	}
+	h.mu.Unlock()
+	for _, c := range gone {
+		c.bridgeGone()
+	}
 }
 
 // releasesOf counts the releases of userID's account so far.

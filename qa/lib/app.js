@@ -99,6 +99,14 @@ export async function getTask(page, workspaceId, taskId) {
   return page.request.get(`${API}/workspaces/${workspaceId}/tasks/${taskId}`)
 }
 
+// Answers a card's button as a person does: a card takes no answer until it has
+// stood where it is for half a second, the end of its slide in included.
+export async function answerCard(button) {
+  await button.waitFor()
+  await button.page().waitForTimeout(900)
+  await button.click()
+}
+
 // Records every API call the page makes that fails, and every console error,
 // so a test can end by saying the page talked to the server cleanly. `allow`
 // lists the failures a test causes on purpose, as "<status> <path fragment>".

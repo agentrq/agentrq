@@ -14,12 +14,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gofiber/fiber/v3"
+	"github.com/mustafaturan/monoflake"
+
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
-	"github.com/gofiber/fiber/v3"
-	"github.com/mustafaturan/monoflake"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
 // mockCrudHandOff answers HandOffTask and the handler's room check.
@@ -51,7 +53,7 @@ func handOff(t *testing.T, c *mockCrudHandOff, mgr mcpManager, body string) (int
 	h := &handler{crud: c, mcpManager: mgr, bus: eventbus.New()}
 	app := fiber.New()
 	app.Post("/api/v1"+_routePathHandOff, func(ctx fiber.Ctx) error {
-		ctx.Locals("user_id", monoflake.ID(100).String())
+		signedin.Set(ctx, monoflake.ID(100).String(), monoflake.ID(100).String())
 		return h.handOffTask()(ctx)
 	})
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/workspaces/"+monoflake.ID(1).String()+"/tasks/"+monoflake.ID(48).String()+"/handoff", strings.NewReader(body))
@@ -124,7 +126,7 @@ func TestHandOffTask_BadTaskID(t *testing.T) {
 	h := &handler{crud: c, mcpManager: &fakeMCPManager{server: &fakeWorkspaceServer{}}, bus: eventbus.New()}
 	app := fiber.New()
 	app.Post("/api/v1"+_routePathHandOff, func(ctx fiber.Ctx) error {
-		ctx.Locals("user_id", monoflake.ID(100).String())
+		signedin.Set(ctx, monoflake.ID(100).String(), monoflake.ID(100).String())
 		return h.handOffTask()(ctx)
 	})
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/workspaces/"+monoflake.ID(1).String()+"/tasks/-/handoff", strings.NewReader(`{"agent":"codex-acp"}`))
@@ -185,5 +187,45 @@ func TestLeftTurnIsClosed(t *testing.T) {
 		if len(srv.closed) != c.want {
 			t.Errorf("%s, moved: closed %+v, want %d", name, srv.closed, c.want)
 		}
+	}
+}
+
+// restartedCrud answers a move of an ongoing task whose old agent runs on.
+type restartedCrud struct {
+	errPathCrud
+	ongoing []entity.Task
+}
+
+func (m *restartedCrud) MoveTask(context.Context, entity.MoveTaskRequest) (*entity.MoveTaskResponse, error) {
+	return &entity.MoveTaskResponse{Restarted: true, TurnGoesOn: true, Task: entity.Task{ID: 48, WorkspaceID: monoflake.IDFromBase62(errPathOther).Int64(),
+		Assignee: "agent", Status: "notstarted", Body: "Review the poller"}}, nil
+}
+
+func (m *restartedCrud) ListTasks(context.Context, entity.ListTasksRequest) (*entity.ListTasksResponse, error) {
+	return &entity.ListTasksResponse{Tasks: m.ongoing}, nil
+}
+
+// A moved task that was ongoing is offered to its new agent at once, when that
+// has room, and the answer says that the old one could not be stopped.
+func TestMoveTask_OffersARestartedTask(t *testing.T) {
+	for name, c := range map[string]struct {
+		room    bool
+		ongoing []entity.Task
+		offered bool
+	}{
+		"idle": {offered: true},
+		"busy": {ongoing: []entity.Task{{ID: 49, Status: "ongoing"}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := &fakeWorkspaceServer{room: c.room}
+			app := errPathTaskApp(&handler{crud: &restartedCrud{ongoing: c.ongoing}, bus: eventbus.New(), mcpManager: &fakeMCPManager{server: srv}})
+			status, body := errPathDo(t, app, http.MethodPatch, "/workspaces/"+errPathWorkspace+"/tasks/"+errPathTask+"/workspace", `{"workspace":{"value":"`+errPathOther+`"}}`)
+			if status.StatusCode != http.StatusOK || !strings.Contains(body, `"turnGoesOn":true`) {
+				t.Fatalf("answered %d %s", status.StatusCode, body)
+			}
+			if got := srv.notifiedTaskID == 48; got != c.offered {
+				t.Errorf("offered %v, want %v", got, c.offered)
+			}
+		})
 	}
 }

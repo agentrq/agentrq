@@ -348,3 +348,162 @@ func TestPublishWithTimeout(t *testing.T) {
 		assert.Contains(t, err.Error(), "subscriber canceled")
 	})
 }
+
+// Close hands over what is under way, and returns only once each subscriber
+// has said it is done with it.
+func TestCloseWaitsForTheSubscribers(t *testing.T) {
+	s := newService(t, time.Minute)
+	ctx := context.Background()
+	_, err := s.Create(ctx, CreatePubSubRequest{ID: 1})
+	require.NoError(t, err)
+	sub, err := s.Subscribe(ctx, SubscribeRequest{PubSubID: 1})
+	require.NoError(t, err)
+	_, err = s.Publish(ctx, PublishRequest{PubSubID: 1, Event: "one"})
+	require.NoError(t, err)
+
+	closed := make(chan error, 1)
+	go func() { closed <- s.Close(ctx) }()
+	stillOpen := func(why string) {
+		t.Helper()
+		select {
+		case err := <-closed:
+			t.Fatalf("Close returned %v %s", err, why)
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+	stillOpen("with an event nobody has taken")
+	assert.Equal(t, "one", <-sub.Events)
+	_, more := <-sub.Events
+	assert.False(t, more, "the channel stays open")
+	stillOpen("before the subscriber was done")
+	sub.Done()
+	sub.Done()
+	require.NoError(t, <-closed)
+
+	res, err := s.Publish(ctx, PublishRequest{PubSubID: 1, Event: "late"})
+	require.NoError(t, err)
+	assert.NotNil(t, res)
+	waitPublishersDone(t)
+}
+
+// What a subscriber publishes while it handles an event reaches the others,
+// whenever the close came: it is ended before them.
+func TestCloseHearsWhatASubscriberPublishesWhileHandling(t *testing.T) {
+	s := newService(t, time.Minute)
+	ctx := context.Background()
+	_, err := s.Create(ctx, CreatePubSubRequest{ID: 1})
+	require.NoError(t, err)
+	hearer, err := s.Subscribe(ctx, SubscribeRequest{PubSubID: 1})
+	require.NoError(t, err)
+	teller, err := s.Subscribe(ctx, SubscribeRequest{PubSubID: 1, Tells: 2})
+	require.NoError(t, err)
+	relay, err := s.Subscribe(ctx, SubscribeRequest{PubSubID: 1, Tells: 1})
+	require.NoError(t, err)
+
+	// Each publishes a while after it got an event, so after Close began.
+	tell := func(sub *SubscribeResponse, on, what string) {
+		defer sub.Done()
+		for e := range sub.Events {
+			if e != on {
+				continue
+			}
+			time.Sleep(20 * time.Millisecond)
+			_, err := s.Publish(ctx, PublishRequest{PubSubID: 1, Event: what})
+			assert.NoError(t, err)
+		}
+	}
+	go tell(teller, "one", "two")
+	go tell(relay, "two", "three")
+	var heard []any
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer hearer.Done()
+		for e := range hearer.Events {
+			heard = append(heard, e)
+		}
+	}()
+
+	_, err = s.Publish(ctx, PublishRequest{PubSubID: 1, Event: "one"})
+	require.NoError(t, err)
+	require.NoError(t, s.Close(ctx))
+	<-done
+	assert.ElementsMatch(t, []any{"one", "two", "three"}, heard)
+	waitPublishersDone(t)
+}
+
+func TestCloseGivesUpWithItsContext(t *testing.T) {
+	for name, take := range map[string]bool{"an event nobody takes": false, "a subscriber never done": true} {
+		t.Run(name, func(t *testing.T) {
+			s := newService(t, time.Minute)
+			_, err := s.Create(context.Background(), CreatePubSubRequest{ID: 1})
+			require.NoError(t, err)
+			sub, err := s.Subscribe(context.Background(), SubscribeRequest{PubSubID: 1})
+			require.NoError(t, err)
+			_, err = s.Publish(context.Background(), PublishRequest{PubSubID: 1, Event: "one"})
+			require.NoError(t, err)
+			if take {
+				<-sub.Events
+			}
+
+			ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+			defer cancel()
+			assert.ErrorIs(t, s.Close(ctx), context.DeadlineExceeded)
+			_, more := <-sub.Events
+			assert.False(t, more, "the channel stays open")
+			waitPublishersDone(t)
+		})
+	}
+}
+
+func TestDoneWithoutAServiceDoesNothing(t *testing.T) {
+	(&SubscribeResponse{}).Done()
+}
+
+type idFunc func() int64
+
+func (f idFunc) NextID() int64 { return f() }
+
+// A closed service takes no subscription, one that began before the close
+// included: nothing would ever end it.
+func TestNoSubscriptionOnceClosed(t *testing.T) {
+	s := newService(t, time.Minute)
+	ctx := context.Background()
+	_, err := s.Create(ctx, CreatePubSubRequest{ID: 1})
+	require.NoError(t, err)
+
+	s.idgen = idFunc(func() int64 {
+		assert.NoError(t, s.Close(ctx))
+		return 5
+	})
+	for _, when := range []string{"closed meanwhile", "closed before"} {
+		sub, err := s.Subscribe(ctx, SubscribeRequest{PubSubID: 1})
+		assert.ErrorContains(t, err, "pubsub is closed", when)
+		assert.Nil(t, sub, when)
+	}
+}
+
+// A subscriber busy for longer than a delivery may take still gets what came
+// meanwhile, up to its buffer.
+func TestABufferedSubscriberMissesNothingWhileBusy(t *testing.T) {
+	s := newService(t, 10*time.Millisecond)
+	ctx := context.Background()
+	_, err := s.Create(ctx, CreatePubSubRequest{ID: 1})
+	require.NoError(t, err)
+	sub, err := s.Subscribe(ctx, SubscribeRequest{PubSubID: 1, Buffer: 2})
+	require.NoError(t, err)
+	for range 2 {
+		_, err = s.Publish(ctx, PublishRequest{PubSubID: 1, Event: "one"})
+		require.NoError(t, err)
+	}
+	waitPublishersDone(t)
+	time.Sleep(50 * time.Millisecond)
+	for range 2 {
+		select {
+		case ev := <-sub.Events:
+			assert.Equal(t, "one", ev)
+		default:
+			t.Fatal("an event was dropped")
+		}
+	}
+}

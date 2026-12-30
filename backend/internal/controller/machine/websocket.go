@@ -7,6 +7,7 @@ package machine
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"sync"
 	"time"
@@ -86,6 +87,9 @@ type Handler struct {
 	// OnFrame handles a frame from the daemon. Returning an error ends the
 	// connection.
 	OnFrame func(ctx context.Context, s *Session, f wire.Frame) error
+	// Gone is told that a machine's connection here ended with none replacing
+	// it. Optional.
+	Gone func(machineID int64)
 }
 
 // upgrader accepts the connection.
@@ -119,6 +123,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "machine disabled", http.StatusForbidden)
 			return
 		}
+		if !errors.Is(err, ErrUnknownToken) {
+			refuseConnect(r, "not_checked").Err(err).Msg("machine connection refused")
+			http.Error(w, "try again", http.StatusServiceUnavailable)
+			return
+		}
 		refuseConnect(r, "token_unknown").Msg("machine connection refused")
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
@@ -142,10 +151,16 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ws, err := upgrader.Upgrade(w, r, nil)
+	// This server says when it takes a machine, so a daemon can wait to hear it.
+	ws, err := upgrader.Upgrade(w, r, http.Header{wire.AcceptsHeader: {"1"}})
 	if err != nil {
 		// Upgrade has already written its own response.
 		return
+	}
+
+	// The peer's address, or what a trusted proxy said it is (clientip).
+	if id.From, _, err = net.SplitHostPort(r.RemoteAddr); err != nil {
+		id.From = r.RemoteAddr
 	}
 
 	conn := &wsConn{ws: ws}
@@ -154,6 +169,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = conn.Close()
 		return
 	}
+	session.gone = h.Gone
 
 	connectLine(audit.RequestSuccess(r, audit.MachineConnect, audit.ActorMachine, audit.RequestSourceAPI), id).Msg("machine connected")
 	h.run(session, ws, conn)
@@ -190,7 +206,12 @@ func (h *Handler) run(s *Session, ws *websocket.Conn, conn *wsConn) {
 		// deadline and counts as a heartbeat. A machine sending nothing but
 		// pongs is still online.
 		_ = ws.SetReadDeadline(time.Now().Add(pongWait))
-		if err := s.Heartbeat(ctx); err != nil {
+		err := s.Heartbeat(ctx)
+		// Ends the read here: a frame may be buffered behind the pong.
+		if Revoked(err) {
+			return err
+		}
+		if err != nil {
 			log.Debug().Err(err).Msg("[machine] heartbeat")
 		}
 		return nil
@@ -200,7 +221,7 @@ func (h *Handler) run(s *Session, ws *websocket.Conn, conn *wsConn) {
 
 	for {
 		typ, data, err := ws.ReadMessage()
-		if err != nil {
+		if err != nil || !s.registry.current(s.Identity.MachineID, s.conn) {
 			return
 		}
 		if typ != websocket.BinaryMessage {
@@ -234,6 +255,9 @@ func (c *wsConn) writePing(ws *websocket.Conn) bool {
 	_ = ws.SetWriteDeadline(time.Now().Add(writeWait))
 	return ws.WriteMessage(websocket.PingMessage, nil) == nil
 }
+
+// Ping asks the daemon to answer now.
+func (c *wsConn) Ping() { c.writePing(c.ws) }
 
 // ping keeps the connection warm and notices a daemon that has gone silent.
 //

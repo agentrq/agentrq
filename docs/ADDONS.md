@@ -97,7 +97,11 @@ func init() {
   the server starting, and the admin config page shows that error on the
   add-on's block; any other error stops the start.
 - `Host` gives:
-  - `Config`, `DB` and `NextID` (ids unique across instances).
+  - `Config`, `DB` and `NextID` (ids unique across instances). `Config` reads
+    the server's blocks too: the operator's terms are at `app.termsUrl` and
+    `app.privacyUrl`, so an add-on needs no setting of its own for them. A
+    page of an add-on's that signs people in shows core's `TermsLine.vue`
+    under its buttons, given the answer of `GET /auth/config`.
   - `Origin`, the web app's address: start the add-on's links with it.
   - `Origins`, the origins of this server's web app, `Origin`'s first.
     Recognize a link to this server by them, not by `Origin` alone: in the
@@ -133,7 +137,8 @@ func init() {
   - `Users` and `UserByEmail` (ignoring case), accounts' names, addresses and
     pictures (a picture an add-on reads from a table of accounts itself is passed through
     `storedlink.Read`, `backend/storedlink`, before it is answered); `LockUser`, an account's row held until a transaction ends;
-    `Seats`, the license's user limit and the accounts taken. They answer from
+    `Seats`, the license's user limit and the accounts taken, with none free
+    while the admin takes no new accounts. They answer from
     wherever the accounts are kept: read them there, never from the `users`
     table, and once the server runs, not in `Build`, when the add-on that keeps
     them may not be built yet.
@@ -157,8 +162,9 @@ func init() {
     back a sealed value you read: seal it again, or leave the column out of the
     save.
   - `HTTPClient`, for URLs an account chose: it never reaches the server's own
-    machine (loopback or its own addresses) or link-local, nor a private
-    network unless allowed, and follows no redirect. Make one and reuse it.
+    machine (loopback or its own addresses), link-local or a cloud's metadata
+    service, nor a private network unless allowed, and follows no redirect.
+    Make one and reuse it.
   - `DataDir`, a folder of the add-on's own that outlives a restart.
   - `Files`, a file store of the add-on's own when its `FilesLike` names one of
     the server's kinds of files (`artifacts`, `skills`, `pano` or `hooks`). It
@@ -229,6 +235,20 @@ func init() {
     delete again in a later round. They are deleted as a person deletes one,
     with their messages, files and rows, and nothing else is. Count first, and
     ask for a few at a time.
+  - `EmptyAccount`, which deletes everything an account owns, with its files,
+    and stops its agents, but keeps the account: its sign-in, picture and
+    settings. What other people made in its workspaces belongs to the account
+    and goes too. It deletes all or nothing, may be called again, and cannot
+    be undone. You give it a check, run inside the same transaction before
+    anything goes: lock the row that says the account is still to be emptied
+    (`SELECT ... FOR UPDATE`, or write it) and return an error if it no longer
+    is. An account deleted or not there is `addon.ErrNotFound`, root's an
+    `*addon.Refusal`. On SQLite nothing else is written while it runs, and a
+    write that waits more than 5 seconds fails: empty large accounts when
+    the server is quiet.
+  - `AccountContents`, what `EmptyAccount` would delete now, counted by table
+    name, with `files`. It changes nothing, and counts nothing an add-on
+    keeps.
   - `AgentNames`, the names of the agents changes are put down to, as the
     server names them: one that just connected too, before its row is
     written.
@@ -267,7 +287,13 @@ func init() {
   `AccountDeleted` follows in the background, once everything core keeps on
   the account is gone, and runs again for a week after and then monthly, for
   what was written meanwhile. Delete every row the add-on has on the account
-  there: the person was told that only an anonymous record stays.
+  there: the person was told that an anonymous record stays. What an
+  add-on has to keep, its web add-on says in one sentence, `keptAtDeletion`,
+  shown before the deletion is confirmed.
+  `AccountEmptied` follows `Host.EmptyAccount`, inside its change: delete
+  what the add-on keeps that the account owns, and keep who the person is
+  and what they belong to. `AccountDeleted` does not run then, so an add-on
+  with rows of an account's needs both.
   `AccountCreated` follows a sign-up, with the new account.
   `ObjectCreated` follows a new workspace (a fork too), machine, Pano doc,
   skill, event, workflow, hook or hook registration, with its type, id and
@@ -276,8 +302,9 @@ func init() {
   which is no one account's. An add-on that was not linked when some were
   made reads those from the server's tables when it starts.
   `AgentStarting` follows the session of an agent about to be started on a
-  machine, before the machine is asked. An agent started again after it
-  ended runs none, and neither does an agent's sign-in; one waiting to start
+  machine, before the machine is asked. An agent that is restarted, or
+  started again after it ended, runs none, since it has its place already,
+  and neither does an agent's sign-in; one waiting to start
   again keeps its session with `restart_at` set, so a hook that counts agents
   counts it too.
   A hook holds its change's transaction open, on SQLite with the database's
@@ -300,7 +327,9 @@ func init() {
   its own goroutine or timer ends the server, so each one recovers.
 - `Parts` may also add:
   - `Accounts`, the server's accounts kept in the add-on's own table: rows to
-    read and write, as `addon.Accounts` describes each method. Sign-up's rules
+    read and write, as `addon.Accounts` describes each method. `IDs` lists them
+    page by page: an email to every account reaches exactly what it answers.
+    Sign-up's rules
     (seats, region, picture, first workspace, events, emails), deletion and
     every hook stay the server's. Root's account is `addon.RootAccountID` on
     every server and is never in the add-on's table: the server answers for it.
@@ -340,7 +369,8 @@ func init() {
   - `ReservedSeats`, the addresses holding one of the license's seats with no
     account yet, such as an open invitation's, so a stranger's sign-up does
     not take it. Sign-up counts each address once, across add-ons, and none
-    with an account or signing up.
+    with an account or signing up. While the admin takes no new accounts only
+    these addresses can sign up: reserve none that `Seats` had no room for.
   - `ConsentLabels`, the names the OAuth consent page writes beside an
     account's workspaces (`Labels`, by workspace id), the word shown for one
     that could mislead (`Unnamed`), and what they name for its search
@@ -377,10 +407,20 @@ func init() {
     add-on gave under its name; while the add-on is off, a workspace's push
     keeps what it gave last, files and all. Every add-on's that gives one
     counts.
+  - `DataFiles`, the add-on's own kinds of files that a person exports and
+    imports; see [A file of your own](#a-file-of-your-own-export-and-import)
+  - `AccountData`, the add-on's section of an account's data export, and how
+    an import brings it back: see
+    [An account's data](#an-accounts-data-export-and-import). Every add-on's
+    that gives one counts.
 - A route that takes a workspace id checks it first:
-  `h.CanOpenWorkspace(ctx, h.UserID(c), id)` makes the server's own check
-  (the user owns it; a fork is its forker's own workspace), and a route
+  `h.CanOpenWorkspace(ctx, h.AccountID(c), id)` makes the server's own check
+  (the account owns it; a fork is its forker's own workspace), and a route
   answers its error as not found.
+- A request names two ids: `h.PersonID(c)`, who is signed in, and
+  `h.AccountID(c)`, the account whose things they work on. One person may have
+  several accounts. Read and write by
+  `AccountID`, except what is the person's own and who did something.
 - A route runs as the server's own do:
   - `h.Request(c)` is the context to work in: the request's deadline, the
     signed-in caller (so `Caller` reads it) and its audit client. Cancel it
@@ -393,6 +433,47 @@ func init() {
   - `h.SendFile(c, file)` answers a file as a task's attachment is answered:
     a type a page could run is downloaded, and what is shown inline is
     sandboxed.
+
+### Requests from outside
+
+A route that takes a request from outside, with no one signed in, goes in
+`Parts.PublicRoutes`, on a router at `/api/v1/public/addons/<name>`:
+
+```go
+PublicRoutes: func(r fiber.Router) { // under /api/v1/public/addons/notes
+	r.Post("/events", func(c fiber.Ctx) error {
+		body := c.BodyRaw()
+		if !signed(c.Get("X-Signature"), body) {
+			return c.SendStatus(fiber.StatusUnauthorized)
+		}
+		return take(h, c, body)
+	})
+},
+```
+
+- **Anybody can call it.** Check the sender's proof, such as a signature over
+  `c.BodyRaw()`, before the route does anything, and expect a request twice.
+- Nothing of a session reaches it: cookies are removed, `h.PersonID(c)` and
+  `h.AccountID(c)` are empty, and no scope or name is asked of the route. An `Authorization` that holds
+  `Bearer …`, or a value with no scheme, alone or in a list, is removed,
+  whatever it says: a sender proves itself in a header of its own, or under
+  another scheme.
+- Its answer starts no session: any `Set-Cookie` is removed.
+- A body over 1 MiB is refused with 413, and one with a `Content-Encoding`
+  with 415. A sender has 30 s to send the body (408). The server's rate limits
+  count the request as any other, and a server with a locked license refuses it.
+- A panic is answered with 500, and only its type is logged, as its text may
+  quote the request. Go's own errors, such as an index out of range, are kept.
+  An error the route returns is answered and logged as written: keep the
+  request out of it.
+- `h.Audit(c, action)` names an outside service, and no user, and so does an
+  audit line written from `c.Context()`.
+- With the add-on off, its paths are not found (404).
+- In cluster mode any instance may answer, whichever account the request is
+  about: keep nothing in memory that only one instance would know, and make a
+  task with `CreateTask`, not `PostTask`, which offers it to the agent from the
+  instance it runs on. A signed-in route under `/public` stops the start.
+- Describe it in the add-on's `openapi.yaml` with `security: []`.
 
 ### The config page
 
@@ -465,8 +546,9 @@ adminPage: { // at /admin/notes, the add-on's name
 
 - Only a signed-in admin reaches the routes, the superadmin or another. A
   person signed in to the app, root too, is answered 401.
-- **An admin is no account.** `h.UserID(c)` is the admin's id there, for a
+- **An admin is no account.** `h.PersonID(c)` is the admin's id there, for a
   record of who changed what: never read or write an account's rows by it.
+  `h.AccountID(c)` is empty.
   `h.Request`, `h.Audit` and `h.AuditRefused` work as on any route, and name
   the admin.
 - The page draws itself in `components/AdminLayout.vue`, as the server's own
@@ -517,7 +599,7 @@ func callback(c fiber.Ctx) error {
 	person, err := exchange(c.Query("code"), h.SignIn.CallbackURL(c, "/google/callback"))
 	// ... refuse an address the provider did not verify
 	user, err := h.SignIn.Account(c.Context(), addon.Person{Email: person.Email, SignUpRegion: started.SignUpRegion})
-	// ... refuse ErrLicenseUserLimit, ErrNoAccountInRegion and ErrRootAccount
+	// ... refuse ErrLicenseUserLimit, ErrSignUpsOff, ErrNoAccountInRegion and ErrRootAccount
 	if err := h.SignIn.Start(c, addon.NewSession{User: user, Method: "google"}); err != nil {
 		return err
 	}
@@ -526,15 +608,18 @@ func callback(c fiber.Ctx) error {
 ```
 
 - `Authenticate` is asked about every session, wherever one is read, once the
-  server has checked its token. It may refuse the session or name the person's
-  organization, the one field the server takes from its answer, never let in a
-  token the server refused or answer another account. `h.Identity(c)` is its answer in a signed-in route.
+  server has checked its token. It may refuse the session or supply
+  the selected account's `OrganizationID` and `OrganizationName`. Read the
+  selection from `h.SignIn.Authenticate`'s `AccountID` (zero for the default). The OAuth
+  consent page shows that name and requires it for a second account.
 - `addon.ErrNotSignedIn` from `Authenticate` keeps a person out: their session
   is not renewed, and what they have open (event streams, terminals, the
   Chrome extension) closes within a minute, and their workspaces send them no
   push or email notifications. Any other error, and no answer
   within 10 seconds, refuses only that request, with a 503: an add-on whose
   database is down signs nobody out.
+- `WorksOn` must confirm that the selected account belongs to the person.
+  The server checks each request and rechecks open connections.
 - `LoginPage` has 5 seconds: root signs in on the same page.
 - MCP and agent tokens are not sessions, and neither is a linked Slack channel,
   so the add-on is not asked about them: an MCP client a person connected, and
@@ -544,8 +629,8 @@ func callback(c fiber.Ctx) error {
   needs, only root can sign in, and the login page and the start log say why.
   Everyone else gets a 503, and their session works again once it runs.
   Workspaces still send their owners push notifications, but email only root:
-  the others' addresses are with the add-on that keeps them. Turned off, the
-  add-on leaves only root able to sign in, and notified.
+  the others' addresses are with the add-on that keeps them. Turned off, the add-on leaves only root
+  able to sign in, and notified.
 - `/auth/config`, `/auth/root/login`, `/auth/refresh`, `/auth/user` and
   `/auth/logout` stay the server's. So does root: it signs in with its token
   while `auth.rootLoginEnabled` is on, and always while no add-on is signing
@@ -688,6 +773,7 @@ people.
 | `PUT /workflows/:id/text` | events and workspaces |
 | `POST /workflows/:id/steps` | events, a workspace |
 | `PATCH /workflows/:id/steps/:stepID` | an event to emit, a workspace |
+| `POST /data/:kind/import` | what the file is of, which its add-on checks |
 | `POST /hooks/registrations` | a hook, events |
 | `PATCH /hooks/registrations/:id` | a hook, events |
 
@@ -695,6 +781,187 @@ A fork is asked about as itself; what it reads from the workspace it forked
 from (memory, skills, files) is not asked about that workspace. A website
 shared into a fork is filed under that workspace, so sharing it, and the later
 questions, ask about both.
+
+### An account's data: export and import
+
+A person downloads an account's data as one file, and brings such a file into
+another account, on another server too. An add-on's part of it is a **section**,
+named after the add-on:
+
+```go
+addon.Parts{AccountData: &addon.AccountData{
+	Version: 1,
+	Export:  data.Export, // the account's section, or nil for none
+	Check:   data.Check,  // what Write would do; writes nothing
+	Write:   data.Write,  // brings it in, on the import's transaction
+}}
+```
+
+The file has it as `"sections": {"teams": {"version": 1, "data": {…}}}`. A
+file with no `sections`, from an older server, imports as any other.
+
+- **Never put a secret in a section**, sealed or not, nor a token, a hook's
+  address or an invitation link. Say in `Skipped` what has to be set up again.
+- **An error of `Export` fails the whole export**, so no file looks whole that
+  is not.
+- **`addon.ExportWithout(ctx)` names the add-ons whose data the server's admin
+  lets into no file.** Leave out what of theirs `Export` holds. Core leaves out
+  their own section, notes and triggers.
+- **Keep a section under 64 MB of JSON.** An import leaves a larger one out and
+  brings in the rest; the export tells the person so. Read `Data` once in each
+  of `Check` and `Write`, and keep nothing of it after: the server has about
+  400 MB for the whole import.
+- **Believe nothing in the file.** Anybody can write one. It names no account
+  and no person: `AccountID` and `PersonID` come from the session, and an email
+  address in the file is text, never a member. Hold what comes in to the rules
+  your own routes do, limits and lengths among them.
+- **`Workspaces` maps the file's workspace ids to the account's.** One that is
+  missing was left out: leave out what needs it, and say so. Two may map to
+  one: a fork of the supervisor comes into the supervisor. A task keeps its
+  id, and `HasTask` says whether the account has it, now or once the import is
+  done. For the ids of an earlier section, `NewID("teams", id)`: sections come
+  in the order the add-ons registered, and each names its own in `IDs`.
+  A task that another account of the server has stays out, and may come in later
+  from the same file: your section is not asked then, so what you keep about
+  such a task stays out for good.
+- **`Events` maps the file's event ids to the account's**, those the account
+  had by that name among them. One that is missing was left out.
+- **Triggers into your target come from the server**, in `in.Triggers`. Keep them
+  out of your section, and write none. Answer in `Triggers` where each goes, by
+  its id: the account's target, with the name the person knows it by. The server
+  shows them before the approval, writes them, and says which are left out.
+  `Write` has to name the same triggers and target names as `Check`, or the
+  import is refused; in `Check` the target's `ID` may be 0. Name your targets in
+  `IDs` too, a new one by an id from `NextID`: a target that comes in later than
+  its triggers did not have them, and the server then tells the person.
+- **`Check` runs twice**: before the person approves, on a transaction that is
+  rolled back, and again before the sections are written. What the workspaces
+  map to differs between the two. All sections are checked before any is
+  written. `tx` has the import's workspaces and docs in it, but at the first
+  check not its tasks.
+- **`Write` runs on the import's transaction**: write only on `tx`, send
+  nothing, and queue what is to happen later with `addon.AfterCommit`. When it
+  fails, nothing of the import stays, and it may run again.
+- **To refuse the file, answer an `*addon.Refusal`** with `Reasons`, sentences
+  for the person. Any other error, or a panic, is the server's failure: the
+  import is tried again, and the person is told it is not their file.
+- **`Counts` are what the person approves**, such as `Teams: 2`; `Skipped`, a
+  sentence for each thing left out; `Unchanged`, how many were there already.
+- **An account may import again, from a later file.** `Cutoff` is the export
+  time of the last file whose section of this name came in: leave out what is
+  no newer, or it comes in twice.
+- **Raise `Version` when a field changes meaning or goes.** An import hands
+  over older versions, so keep reading them, and leaves out a newer one. A
+  section no add-on here has is left out too, and the person is told; neither
+  is an error.
+
+### A file of your own: export and import
+
+What belongs to no single account, such as a team, gets a file of its own: an
+`addon.DataFile`. The server writes, sends, takes, checks and keeps the file,
+counts it and runs its import in the background, as it does an account's; the
+add-on says who may, and reads and writes its rows.
+
+```go
+addon.Parts{DataFiles: []addon.DataFile{{
+	Kind: "team", Version: 1,
+	Name: "a team's export", Where: "in the settings of a team",
+	PerDay:    10,
+	MayExport: files.MayExport, Export: files.Export, Exported: files.Exported,
+	MayImport: files.MayImport, Check: files.Check, Write: files.Write,
+}}}
+```
+
+The file is `{"kind":"team","version":1,"exportedAt":"…","data":{…}}`, gzipped,
+and its routes are:
+
+- `GET /api/v1/data/{kind}/export?of={id}`: the file, with notes for the person
+  in `X-Agentrq-Export-Notes`, a JSON list of `{text, link, linkText}`.
+- `POST /api/v1/data/{kind}/import?of={id}`: as `POST /api/v1/account/import`,
+  checked, then queued with `confirm=true` and the `approval` the check answered.
+- `GET /api/v1/data/{kind}/import?of={id}`: the newest import.
+
+`of` is the id of the thing. An import that makes a new one leaves it out.
+
+- **Write in portions.** `Export` gets a writer: read a page of rows, `Add` them
+  to their list, and keep nothing. One list ends when the next name begins, so
+  write each at one go. An error fails the export, and nobody gets half a file.
+- **Leave out what `addon.ExportWithout(ctx)` names**, and say so in a note: a
+  team's file has no projects when the admin has switched their exports off.
+- **The rules of a section hold here too**: no secret in the file, believe
+  nothing in it, `data` under 64 MB, and what is said of `Check`, `Write`,
+  refusals and versions above.
+- **`MayExport` and `MayImport` are the only check of the person's right.** They
+  run before the file is read or counted, and `MayImport` again before it is
+  written. Answer `addon.ErrNotFound` for what the person is not to know of.
+- **The person approves everything `Check` answers**: counts, what is left out,
+  the lists in `Shown`, such as who comes in, and `Texts`, which agents may read.
+  The import is refused when any of it differs by the time it is written, so
+  answer the same for the same rows, in the same order.
+- **The server keeps no export time of the last file.** Whether a file came in
+  already is `Check`'s to tell.
+- **Files go into the store before the transaction**: `Store` puts them there
+  and its answer is `Stored` of `Write`; `Drop` deletes them when this run did
+  not write them.
+- **`Exported`, `Imported` and `SHA256`** are for the add-on's audit lines. Log
+  `Imported`'s `Reason`, not its `Err`, which may have text of the file. The
+  server's own lines are `account.data_file.export.start` and
+  `account.data_file.export`, `account.data_file.import.approve` and
+  `account.data_file.import`, and `account.import.file.store` and `.delete` for
+  the upload.
+
+### Closing an account
+
+An add-on with `Parts.ClosedAccounts` says which accounts are closed. One
+add-on may.
+
+```go
+ClosedAccounts: &addon.ClosedAccounts{
+	List:    closedAccountIDs,                       // the accounts closed now
+	Pages:   []string{"/billing"},                   // what such a person can use
+	Message: "This account is closed. Open Billing.", // what every refusal says
+	Welcome: "Your account opens once you finish setting it up.", // in the welcome email
+	Open:    []string{"billing:read"},               // the routes those pages call
+},
+```
+
+A closed account's person can sign in and out, read their account settings, use
+the pages `Pages` names, export their data and delete their account. Admins and
+root are never closed.
+
+- **REST**: every other signed-in route, a new one included, answers 403 with
+  `{"error":{"code":403,"message":…,"page":…,"reason":"account_closed"}}` and
+  the header `X-AgentRQ-Account-State: closed`. `/auth/user` adds
+  `"closed":{"message":…,"pages":[…]}`, and the web app goes to the first page.
+- **Agents and apps**: a tool call answers the message as a tool error, and so
+  does any other request but the few an MCP client needs to stay connected. No
+  app can be allowed in. A permission an agent is waiting for is neither given
+  nor refused: the time it may wait starts anew once the account is open.
+- **What runs by itself stops**: the live events, the terminal, the Chrome
+  extension, schedules, events, workflows, hooks and Slack. All of it starts
+  again once the account is open. A one-time schedule that fell due meanwhile
+  runs if that was less than a day before. A repeating one makes one run in all
+  for those it missed, unless its next run is an hour away or less. A push of
+  Git Sync waits, and is made then. What a
+  Slack channel would have been told meanwhile is posted then, a message a
+  second and at most the first 500, unless the server restarted in between.
+  That an agent has a question in its terminal is not kept: it is of its
+  moment.
+
+The server holds the list in memory and reads it every 30 seconds, giving
+`List` 2 seconds. One call of `List` runs at a time, so it has to return when
+its context ends: until it does, no other is made. Call `Host.ClosedAccountsChanged` after opening an account:
+every instance then reads the list within seconds. While `List` fails or does
+not answer, the last list holds for 5 minutes, and then nobody is closed: an
+account is never closed by a failure. A list holds from when it was asked for.
+
+Where new accounts are closed until their owner has done something, give
+`Welcome`: one paragraph of plain text that the welcome email says in place of
+"Your account is ready". The email then leaves out its "create a task" line
+too. Root's email keeps both.
+
+`Pages` are paths of the web app, without a query. A route `Open` names is open
+to closed accounts, so name only what the pages need.
 
 ## Testing one
 

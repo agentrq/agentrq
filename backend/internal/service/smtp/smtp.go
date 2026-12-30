@@ -5,14 +5,24 @@
 package smtp
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"fmt"
+	"io"
 	"mime"
+	"mime/multipart"
+	"mime/quotedprintable"
+	"net"
 	"net/mail"
 	"net/smtp"
+	"net/textproto"
 	"strings"
+	"time"
 )
+
+// sendTimeout bounds one send, from dialling to the server's goodbye.
+const sendTimeout = time.Minute
 
 type (
 	Service interface {
@@ -32,6 +42,11 @@ type (
 		To      []string
 		Subject string
 		Body    string
+		// HTML, when set, goes beside Body as the same message in HTML.
+		HTML string
+		// Unsubscribe, when set, is the address that takes the recipient off
+		// what this was sent to them by, with one POST and no sign-in.
+		Unsubscribe string
 	}
 
 	service struct {
@@ -45,18 +60,28 @@ func New(cfg Config) Service {
 
 func (s *service) Send(ctx context.Context, req SendRequest) error {
 	if !s.cfg.Enabled {
-		return fmt.Errorf("smtp service is disabled")
+		return &stageError{err: fmt.Errorf("smtp service is disabled")}
 	}
 	if s.cfg.Host == "" {
-		return fmt.Errorf("smtp host is not configured")
+		return &stageError{err: fmt.Errorf("smtp host is not configured")}
 	}
 
 	to := strings.Join(req.To, ", ")
 	// The subject is often someone's text, a team or task name: encoded, a
 	// line break in it cannot end the header and start headers or a body of
 	// its own, and a non-ASCII one reaches the reader as written.
-	msg := fmt.Sprintf("From: %s\r\nTo: %s\r\nSubject: %s\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n%s",
-		s.cfg.From, to, mime.QEncoding.Encode("utf-8", req.Subject), req.Body)
+	head := fmt.Sprintf("From: %s\r\nTo: %s\r\nSubject: %s\r\n", s.cfg.From, to, subjectHeader(req.Subject))
+	if req.Unsubscribe != "" {
+		if strings.ContainsAny(req.Unsubscribe, "\r\n<>") {
+			return &stageError{err: fmt.Errorf("unsubscribe address has characters a header cannot hold")}
+		}
+		// Both, or a mail program offers no button of its own (RFC 8058).
+		head += fmt.Sprintf("List-Unsubscribe: <%s>\r\nList-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n", req.Unsubscribe)
+	}
+	msg := []byte(head + "Content-Type: text/plain; charset=UTF-8\r\n\r\n" + req.Body)
+	if req.HTML != "" {
+		msg = alternative(head, req.Body, req.HTML)
+	}
 
 	auth := smtp.PlainAuth("", s.cfg.Username, s.cfg.Password, s.cfg.Host)
 	addr := fmt.Sprintf("%s:%d", s.cfg.Host, s.cfg.Port)
@@ -75,60 +100,107 @@ func (s *service) Send(ctx context.Context, req SendRequest) error {
 		}
 	}
 
-	// Custom dialer to handle TLS if port 465
-	if s.cfg.Port == 465 {
-		return s.sendWithTLS(ctx, addr, auth, fromAddr, toAddrs, []byte(msg))
-	}
-
-	return smtp.SendMail(addr, auth, fromAddr, toAddrs, []byte(msg))
+	return s.deliver(ctx, addr, s.cfg.Port == 465, auth, fromAddr, toAddrs, msg)
 }
 
-func (s *service) sendWithTLS(ctx context.Context, addr string, auth smtp.Auth, fromAddr string, to []string, msg []byte) error {
-	tlsConfig := &tls.Config{
-		InsecureSkipVerify: false,
-		ServerName:         s.cfg.Host,
-	}
+// subjectHeader is subject as a header says it, folded between its encoded
+// words: a line may have 998 characters.
+func subjectHeader(subject string) string {
+	return strings.ReplaceAll(mime.QEncoding.Encode("utf-8", subject), "?= =?", "?=\r\n =?")
+}
 
-	conn, err := tls.Dial("tcp", addr, tlsConfig)
+// alternative is a message of head with text and, for a reader that shows it,
+// html in its place. Encoded, no line is longer than a mail server takes.
+func alternative(head, text, html string) []byte {
+	var out bytes.Buffer
+	parts := multipart.NewWriter(&out)
+	fmt.Fprintf(&out, "%sDate: %s\r\nMIME-Version: 1.0\r\nContent-Type: multipart/alternative; boundary=%s\r\n\r\n",
+		head, time.Now().Format(time.RFC1123Z), parts.Boundary())
+	// None of these fail: they write to memory.
+	for _, p := range []struct{ kind, body string }{{"text/plain", text}, {"text/html", html}} {
+		w, _ := parts.CreatePart(textproto.MIMEHeader{
+			"Content-Type":              {p.kind + "; charset=UTF-8"},
+			"Content-Transfer-Encoding": {"quoted-printable"},
+		})
+		body := quotedprintable.NewWriter(w)
+		_, _ = io.WriteString(body, p.body)
+		_ = body.Close()
+	}
+	_ = parts.Close()
+	return out.Bytes()
+}
+
+// deliver hands msg to the server at addr, over TLS from the start where
+// implicit, as on port 465, else with STARTTLS where it is offered. It returns nil once the
+// server has taken the message, whatever happens after: a caller may send
+// again on an error, and must not send one twice.
+func (s *service) deliver(ctx context.Context, addr string, implicit bool, auth smtp.Auth, from string, to []string, msg []byte) (err error) {
+	stage := stageServer
+	defer func() {
+		if err != nil {
+			err = &stageError{stage: stage, err: err}
+		}
+	}()
+	ctx, cancel := context.WithTimeout(ctx, sendTimeout)
+	defer cancel()
+	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", addr)
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
+	// Or a server that stops answering holds the sender for good.
+	deadline, _ := ctx.Deadline()
+	_ = conn.SetDeadline(deadline) // fails only on a closed connection
 
+	tlsConfig := &tls.Config{ServerName: s.cfg.Host}
+	if implicit {
+		conn = tls.Client(conn, tlsConfig)
+	}
 	client, err := smtp.NewClient(conn, s.cfg.Host)
 	if err != nil {
 		return err
 	}
-	defer client.Quit()
-
-	if err = client.Auth(auth); err != nil {
+	defer client.Close()
+	// Or Extension below swallows a refused greeting, and a refusal for a
+	// while reads as a server without AUTH, which is not tried again.
+	if err := client.Hello("localhost"); err != nil {
 		return err
 	}
 
-	if err = client.Mail(fromAddr); err != nil {
+	if !implicit {
+		if ok, _ := client.Extension("STARTTLS"); ok {
+			if err := client.StartTLS(tlsConfig); err != nil {
+				return err
+			}
+		}
+		if ok, _ := client.Extension("AUTH"); !ok {
+			return errNoAuth
+		}
+	}
+	if err := client.Auth(auth); err != nil {
 		return err
 	}
-
-	for _, addr := range to {
-		if err = client.Rcpt(addr); err != nil {
+	if err := client.Mail(from); err != nil {
+		return err
+	}
+	stage = stageMessage
+	for _, t := range to {
+		if err := client.Rcpt(t); err != nil {
 			return err
 		}
 	}
-
 	w, err := client.Data()
 	if err != nil {
 		return err
 	}
-
-	_, err = w.Write(msg)
-	if err != nil {
+	if _, err := w.Write(msg); err != nil {
 		return err
 	}
-
-	err = w.Close()
-	if err != nil {
+	stage = stageSent
+	if err := w.Close(); err != nil {
 		return err
 	}
-
-	return client.Quit()
+	// The message is the server's now: a failed goodbye is not a failed send.
+	_ = client.Quit()
+	return nil
 }

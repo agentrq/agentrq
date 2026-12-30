@@ -45,7 +45,7 @@ func (c *controller) ForkTask(ctx context.Context, req entity.ForkTaskRequest) (
 		return nil, err
 	}
 
-	// GetTask preloads messages in no particular order.
+	// The cut below needs them in the order they were made.
 	msgs := append([]model.Message(nil), src.Messages...)
 	sort.SliceStable(msgs, func(i, j int) bool {
 		if !msgs[i].CreatedAt.Equal(msgs[j].CreatedAt) {
@@ -107,6 +107,7 @@ func (c *controller) ForkTask(ctx context.Context, req entity.ForkTaskRequest) (
 			Text:          m.Text,
 			Attachments:   copyAtts(m.Attachments),
 			Metadata:      forkMetadata(m.Metadata),
+			ByUserID:      m.ByUserID,
 			AgentID:       m.AgentID,
 			AgentModelID:  m.AgentModelID,
 			AgentEffortID: m.AgentEffortID,
@@ -206,16 +207,22 @@ func metadataType(raw datatypes.JSON) string {
 
 // forkMetadata closes a question still waiting for an answer: the agent that
 // asked it is waiting in the source task's run, so an answer given in the fork
-// would reach nobody.
+// would reach nobody. No agent comes for an answer in the fork either, so none
+// is kept for one there: closing the fork would take it back.
 func forkMetadata(raw datatypes.JSON) datatypes.JSON {
-	if metadataType(raw) != elicitationType {
-		return raw
-	}
 	var meta map[string]any
-	if err := json.Unmarshal(raw, &meta); err != nil || meta["status"] != "pending" {
+	if len(raw) == 0 || json.Unmarshal(raw, &meta) != nil {
 		return raw
 	}
-	meta["status"] = "cancel"
+	_, held := meta["heldForAgent"]
+	waits := meta["type"] == elicitationType && meta["status"] == "pending"
+	if !held && !waits {
+		return raw
+	}
+	delete(meta, "heldForAgent")
+	if waits {
+		meta["status"] = "cancel"
+	}
 	b, _ := json.Marshal(meta)
 	return b
 }

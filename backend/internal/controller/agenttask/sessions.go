@@ -35,19 +35,16 @@ type Sessions struct{ c Controller }
 // Sessions is the workspace's agent sessions.
 func (c Controller) Sessions() Sessions { return Sessions{c: c} }
 
-// Get reads a task's session when agent ran it; false when it has none, it
-// was another agent's, or it could not be read. A model or level whose name
-// is no longer known comes back empty: the session is still worth taking up.
-func (s Sessions) Get(ctx context.Context, taskID int64, agent string) (agentlink.Session, bool) {
+// Get reads a task's session when agent ran it; false when it has none, or it
+// was another agent's. A model or level whose name is no longer known comes
+// back empty: the session is still worth taking up.
+func (s Sessions) Get(ctx context.Context, taskID int64, agent string) (agentlink.Session, bool, error) {
 	m, err := s.c.Repo.GetTaskAgentSession(ctx, taskID, s.c.workspaceID, s.c.uid())
-	if err != nil {
-		if !errors.Is(err, base.ErrNotFound) {
-			zlog.Warn().Err(err).Int64("task_id", taskID).Msg("could not read the task's agent session")
-		}
-		return agentlink.Session{}, false
+	if errors.Is(err, base.ErrNotFound) {
+		return agentlink.Session{}, false, nil
 	}
-	if m.AgentID != s.c.Names.AgentID(agent) {
-		return agentlink.Session{}, false
+	if err != nil || m.AgentID != s.c.Names.AgentID(agent) {
+		return agentlink.Session{}, false, err
 	}
 	k := agentlink.Session{Agent: agent, SessionID: m.SessionID}
 	if _, models, err := s.c.Names.Names(ctx, nil, []int64{m.ModelID}); err == nil {
@@ -56,7 +53,7 @@ func (s Sessions) Get(ctx context.Context, taskID int64, agent string) (agentlin
 	if efforts, err := s.c.Names.Efforts(ctx, []int64{m.EffortID}); err == nil {
 		k.Effort = efforts[m.EffortID]
 	}
-	return k, true
+	return k, true, nil
 }
 
 // Save writes or replaces a task's session.
@@ -120,17 +117,26 @@ func (s Sessions) SetTurn(ctx context.Context, taskID int64, at time.Time) (bool
 // CutTurns lists the ongoing tasks whose turn on agent's session was cut off
 // before it could end, the longest cut first.
 func (s Sessions) CutTurns(ctx context.Context, agent string) ([]agentlink.CutTurn, error) {
-	rows, err := s.c.Repo.ListCutTaskAgentTurns(ctx, s.c.workspaceID, s.c.uid(), s.c.Names.AgentID(agent))
-	cut := make([]agentlink.CutTurn, 0, len(rows))
+	return turnsOf(s.c.Repo.ListCutTaskAgentTurns(ctx, s.c.workspaceID, s.c.uid(), s.c.Names.AgentID(agent)))
+}
+
+// MovableTurns lists the turns on agent's sessions that another connection may
+// take over while they run, whatever status the agent has set in them.
+func (s Sessions) MovableTurns(ctx context.Context, agent string) ([]agentlink.CutTurn, error) {
+	return turnsOf(s.c.Repo.ListMovableTaskAgentTurns(ctx, s.c.workspaceID, s.c.uid(), s.c.Names.AgentID(agent)))
+}
+
+func turnsOf(rows []model.TaskAgentSession, err error) ([]agentlink.CutTurn, error) {
+	turns := make([]agentlink.CutTurn, 0, len(rows))
 	for _, m := range rows {
-		cut = append(cut, MarkedTurn(m))
+		turns = append(turns, MarkedTurn(m))
 	}
-	return cut, err
+	return turns, err
 }
 
 // MarkedTurn is the turn marked on a session.
 func MarkedTurn(m model.TaskAgentSession) agentlink.CutTurn {
-	t := agentlink.CutTurn{TaskID: m.ID, StartedAt: *m.TurnStartedAt, CarryOns: m.CarryOns}
+	t := agentlink.CutTurn{TaskID: m.ID, StartedAt: *m.TurnStartedAt, CarryOns: m.CarryOns, Asked: m.Asked}
 	if m.CarriedOnAt != nil {
 		t.CarriedOnAt = *m.CarriedOnAt
 	}
@@ -173,13 +179,19 @@ func (s Sessions) EndTurn(ctx context.Context, t agentlink.CutTurn) (bool, error
 	return s.c.Repo.EndTaskAgentTurn(ctx, t.TaskID, s.c.workspaceID, s.c.uid(), t.StartedAt.UTC(), t.CarryOns)
 }
 
+// StartQuestion marks the server's own question, asked at at, as the turn
+// running on a task's session, false when it is not the caller's to ask.
+func (s Sessions) StartQuestion(ctx context.Context, taskID int64, at time.Time) (bool, error) {
+	return s.c.Repo.StartTaskAgentQuestion(ctx, taskID, s.c.workspaceID, s.c.uid(), at.UTC())
+}
+
 // TurnCalls are the rows of the calls the agent made in the turn t, by its own
 // id for each.
 func (s Sessions) TurnCalls(ctx context.Context, t agentlink.CutTurn) (map[string][]agentlink.TakenCall, error) {
 	rows, err := s.c.Repo.ListTurnToolCalls(ctx, t.TaskID, s.c.workspaceID, t.Since().UTC())
 	calls := make(map[string][]agentlink.TakenCall, len(rows))
 	for _, r := range rows {
-		calls[r.CallID] = append(calls[r.CallID], agentlink.TakenCall{Row: r.ID, Status: r.Status})
+		calls[r.CallID] = append(calls[r.CallID], agentlink.TakenCall{Row: r.ID, Status: r.Status, ToolName: r.ToolName, Description: r.Description, InputPreview: r.InputPreview})
 	}
 	return calls, err
 }
@@ -187,7 +199,7 @@ func (s Sessions) TurnCalls(ctx context.Context, t agentlink.CutTurn) (map[strin
 // StartCarryOn counts a carry-on of the cut turn t, false when it is not to
 // be run: the turn has ended since, or somebody else took it.
 func (s Sessions) StartCarryOn(ctx context.Context, t agentlink.CutTurn, at time.Time) (bool, error) {
-	return s.c.Repo.StartTaskAgentCarryOn(ctx, t.TaskID, s.c.workspaceID, s.c.uid(), t.CarryOns, at.UTC())
+	return s.c.Repo.StartTaskAgentCarryOn(ctx, t.TaskID, s.c.workspaceID, s.c.uid(), t.StartedAt, t.CarryOns, at.UTC())
 }
 
 // RaiseCarryOns counts a cut turn's carry-ons as at least atLeast.

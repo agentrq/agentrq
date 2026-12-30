@@ -30,6 +30,7 @@ type fakeSessions struct {
 	asked string   // the agent the last Get or CutTurns asked for
 	turns []string // "taskID|running", as SetTurn marked them
 	cut   []agentlink.CutTurn
+	moves []agentlink.CutTurn        // MovableTurns
 	taken bool                       // StartCarryOn reports another took it
 	carry []string                   // "start|taskID" and "raise|taskID|atLeast"
 	chose map[int64]agentlink.Choice // the choice each task was created with, for choiceFor
@@ -76,10 +77,10 @@ func (f *fakeSessions) Choice(_ context.Context, taskID int64, agent string) (ag
 	return c, ok && agent == cmp.Or(f.choiceFor, "claude-acp")
 }
 
-func (f *fakeSessions) Get(_ context.Context, taskID int64, agent string) (agentlink.Session, bool) {
+func (f *fakeSessions) Get(_ context.Context, taskID int64, agent string) (agentlink.Session, bool, error) {
 	f.asked = agent
 	k, ok := f.kept[taskID]
-	return k, ok
+	return k, ok, f.fail
 }
 
 func (f *fakeSessions) SetTurn(_ context.Context, taskID int64, at time.Time) (bool, error) {
@@ -126,6 +127,14 @@ func (f *fakeSessions) EndTurn(_ context.Context, t agentlink.CutTurn) (bool, er
 	return true, nil
 }
 
+func (f *fakeSessions) StartQuestion(_ context.Context, taskID int64, at time.Time) (bool, error) {
+	if f.claimErr != nil || f.running != nil {
+		return false, f.claimErr
+	}
+	f.running = &agentlink.CutTurn{TaskID: taskID, StartedAt: at, Asked: true}
+	return true, nil
+}
+
 func (f *fakeSessions) TurnCalls(context.Context, agentlink.CutTurn) (map[string][]agentlink.TakenCall, error) {
 	return f.calls, f.callsErr
 }
@@ -133,6 +142,11 @@ func (f *fakeSessions) TurnCalls(context.Context, agentlink.CutTurn) (map[string
 func (f *fakeSessions) CutTurns(_ context.Context, agent string) ([]agentlink.CutTurn, error) {
 	f.asked = agent
 	return f.cut, f.fail
+}
+
+func (f *fakeSessions) MovableTurns(_ context.Context, agent string) ([]agentlink.CutTurn, error) {
+	f.asked = agent
+	return f.moves, f.fail
 }
 
 func (f *fakeSessions) StartCarryOn(_ context.Context, t agentlink.CutTurn, _ time.Time) (bool, error) {
@@ -168,7 +182,7 @@ func TestAgentSessions(t *testing.T) {
 	t.Run("with no store, nothing is kept and nothing is found", func(t *testing.T) {
 		ps := &WorkspaceServer{}
 		ps.SaveAgentSession(ctx, 1, agentlink.Session{SessionID: "s-1"})
-		if _, ok := ps.AgentSession(ctx, 1, "claude-acp"); ok {
+		if _, ok, _ := ps.AgentSession(ctx, 1, "claude-acp"); ok {
 			t.Fatal("a server with no store found a session")
 		}
 	})
@@ -179,7 +193,7 @@ func TestAgentSessions(t *testing.T) {
 		ps.SetAgentSessions(store)
 		want := agentlink.Session{Agent: "claude-acp", SessionID: "s-1", Model: "opus", Effort: "high"}
 		ps.SaveAgentSession(ctx, 1, want)
-		if got, ok := ps.AgentSession(ctx, 1, "claude-acp"); !ok || got != want || store.asked != "claude-acp" {
+		if got, ok, _ := ps.AgentSession(ctx, 1, "claude-acp"); !ok || got != want || store.asked != "claude-acp" {
 			t.Fatalf("AgentSession = %+v, %v for %q; want %+v for claude-acp", got, ok, store.asked, want)
 		}
 	})
@@ -233,6 +247,9 @@ func TestAgentTurnMarks(t *testing.T) {
 		ps.MarkAgentTurn(ctx, 1, time.Now())
 		if ids, _ := ps.CutAgentTurns(ctx, "acp1:A", "claude-acp"); ids != nil {
 			t.Fatalf("CutAgentTurns = %v, want none", ids)
+		}
+		if ids, _ := ps.MovableAgentTurns(ctx, "acp1:A", "claude-acp"); ids != nil {
+			t.Fatalf("MovableAgentTurns = %v, want none", ids)
 		}
 		if ps.StartCarryOn(ctx, agentlink.CutTurn{TaskID: 1}, time.Now()) {
 			t.Fatal("a carry-on started with nowhere to count it")
@@ -296,6 +313,31 @@ func TestCutAgentTurnsSkipsOtherLinksTasks(t *testing.T) {
 	ps.AttachAgentLink(asking)
 	if ids, _ := ps.CutAgentTurns(context.Background(), "acp1:NEW", "claude-acp"); !slices.Equal(ids, cutTasks(7, 11)) {
 		t.Fatalf("CutAgentTurns = %v, want [7 11]: 9 runs on the other link", ids)
+	}
+	ps.SetAgentSessions(&fakeSessions{moves: cutTasks(9, 12)})
+	if ids, _ := ps.MovableAgentTurns(context.Background(), "acp1:NEW", "claude-acp"); !slices.Equal(ids, cutTasks(12)) {
+		t.Fatalf("MovableAgentTurns = %v, want [12]: 9 runs on the other link", ids)
+	}
+}
+
+// No cut turn is carried on in an archived workspace, which would refuse the
+// agent's answer, nor counted; it is once the workspace is taken out again.
+func TestStartCarryOnWaitsWhileArchived(t *testing.T) {
+	ps, _ := newLinkServer(t)
+	ps.SetAgentSessions(&fakeSessions{cut: cutTasks(7)})
+	archived := true // as another server left it
+	ps.checkWritable = func(context.Context, bool) error {
+		if archived {
+			return ErrWorkspaceArchived
+		}
+		return nil
+	}
+	if ps.StartCarryOn(context.Background(), agentlink.CutTurn{TaskID: 7}, time.Now()) {
+		t.Fatal("carried on in an archived workspace")
+	}
+	archived = false
+	if !ps.StartCarryOn(context.Background(), agentlink.CutTurn{TaskID: 7}, time.Now()) {
+		t.Fatal("not carried on once the workspace was taken out of the archive")
 	}
 }
 

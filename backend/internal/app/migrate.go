@@ -45,6 +45,18 @@ func withMigrationLock(db *gorm.DB, migrate func(conn *gorm.DB) error) error {
 	})
 }
 
+// migrateDatabase brings the database up to date: its schema, one instance at
+// a time, and then what is built beside the servers still answering.
+func migrateDatabase(db *gorm.DB) error {
+	if err := withMigrationLock(db, migrateSchema); err != nil {
+		return err
+	}
+	if err := base.MakePendingIndex(db); err != nil {
+		return fmt.Errorf("index the pending messages: %w", err)
+	}
+	return nil
+}
+
 // migrateSchema brings the schema up to date with the models.
 func migrateSchema(conn *gorm.DB) error {
 	// Drop old single-column unique index on push_subscriptions.endpoint — replaced
@@ -106,6 +118,13 @@ func migrateSchema(conn *gorm.DB) error {
 	m := conn.Migrator()
 	if m.HasColumn(&model.HookRegistration{}, "token") {
 		if err := m.DropColumn(&model.HookRegistration{}, "token"); err != nil {
+			return err
+		}
+	}
+	// account_import_jobs.file held the upload before it went to the store. No
+	// release had it either: an import that waited then fails.
+	if m.HasColumn(&model.AccountImportJob{}, "file") {
+		if err := m.DropColumn(&model.AccountImportJob{}, "file"); err != nil {
 			return err
 		}
 	}

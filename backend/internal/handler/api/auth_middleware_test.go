@@ -15,6 +15,7 @@ import (
 	"github.com/gofiber/fiber/v3"
 
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 	"github.com/agentrq/agentrq/backend/storedlink"
 )
 
@@ -42,7 +43,7 @@ func TestAuthMiddleware_AcceptsOnlyASession(t *testing.T) {
 	}
 
 	t.Run("a session is let in", func(t *testing.T) {
-		session, _ := tokens.CreateToken("user-1", "a@b.com", "A", "")
+		session, _ := tokens.CreateToken("user-1", "user-1", "a@b.com", "A", "")
 		if got := get(t, session); got != http.StatusOK {
 			t.Errorf("status = %d, want 200", got)
 		}
@@ -51,7 +52,7 @@ func TestAuthMiddleware_AcceptsOnlyASession(t *testing.T) {
 	t.Run("a picture saved at a bucket that is private now is shown from the server", func(t *testing.T) {
 		storedlink.SetMoves(storedlink.Move{From: "https://s3/b", To: "https://app/storage"})
 		defer storedlink.SetMoves()
-		session, _ := tokens.CreateToken("user-1", "a@b.com", "A", "https://s3/b/avatars/u-1/a.png")
+		session, _ := tokens.CreateToken("user-1", "user-1", "a@b.com", "A", "https://s3/b/avatars/u-1/a.png")
 		req := httptest.NewRequest(http.MethodGet, "/auth/user", nil)
 		req.AddCookie(&http.Cookie{Name: "at", Value: session})
 		res, err := app.Test(req)
@@ -73,11 +74,11 @@ func TestAuthMiddleware_AcceptsOnlyASession(t *testing.T) {
 	})
 
 	others := map[string]func() (string, error){
-		"workspace MCP token":  func() (string, error) { return tokens.CreateMCPToken("user-1", "ws1", "access") },
-		"supervisor MCP token": func() (string, error) { return tokens.CreateMCPToken("user-1", "coremcp", "access") },
+		"workspace MCP token":  func() (string, error) { return tokens.CreateMCPToken("user-1", "", "ws1", "access") },
+		"supervisor MCP token": func() (string, error) { return tokens.CreateMCPToken("user-1", "", "coremcp", "access") },
 		"refresh token":        func() (string, error) { return tokens.CreateRefreshToken("user-1") },
-		"terminal ticket":      func() (string, error) { return tokens.CreateTerminalTicket("user-1", "42") },
-		"browser ticket":       func() (string, error) { return tokens.CreateBrowserTicket("user-1") },
+		"terminal ticket":      func() (string, error) { return tokens.CreateTerminalTicket("user-1", "user-1", "42") },
+		"browser ticket":       func() (string, error) { return tokens.CreateBrowserTicket("user-1", "user-1") },
 	}
 	for name, mint := range others {
 		t.Run("a "+name+" is refused", func(t *testing.T) {
@@ -107,7 +108,7 @@ func TestAuthenticatedUserNamesTheAddOnsOn(t *testing.T) {
 		h := &handler{addOns: tc.addOns, linkedAddOns: tc.linked}
 		app := fiber.New()
 		app.Get("/auth/user", func(c fiber.Ctx) error {
-			c.Locals("user_id", "u1")
+			signedin.Set(c, "u1", "u1")
 			return h.getAuthenticatedUser()(c)
 		})
 		res, err := app.Test(httptest.NewRequest(http.MethodGet, "/auth/user", nil))
@@ -129,7 +130,7 @@ func TestAuthMiddleware_AnotherRegionsSessionIsToldItsURL(t *testing.T) {
 	h := &handler{tokenSvc: tokens(auth.Region{ID: "us", Others: map[string]auth.RegionURLs{"eu": {App: "https://eu.app.example.com"}}})}
 	app := fiber.New()
 	app.Use(h.authMiddleware())
-	session, _ := tokens(auth.Region{ID: "eu"}).CreateToken("user-1", "a@b.com", "A", "")
+	session, _ := tokens(auth.Region{ID: "eu"}).CreateToken("user-1", "user-1", "a@b.com", "A", "")
 	req := httptest.NewRequest(http.MethodGet, "/auth/user", nil)
 	req.AddCookie(&http.Cookie{Name: "at", Value: session})
 	res, err := app.Test(req)

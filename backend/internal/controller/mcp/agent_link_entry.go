@@ -6,6 +6,7 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -96,7 +97,7 @@ func (ps *WorkspaceServer) countAgentToolFailure(ctx context.Context, status str
 // PostAgentReply writes the agent's answer for a task, attributed to the agent
 // behind the link.
 func (ps *WorkspaceServer) PostAgentReply(ctx context.Context, linkID string, taskID int64, text string) (int64, error) {
-	if ps.isArchived() {
+	if ps.writable(ctx) != nil {
 		return 0, ErrWorkspaceArchived
 	}
 	return ps.reply(ps.linkTaskAgentContext(ctx, linkID), monoflake.ID(taskID).String(), text, nil, nil)
@@ -126,11 +127,18 @@ func (ps *WorkspaceServer) AskHuman(ctx context.Context, taskID int64, q agentli
 	default:
 		return agentlink.Answer{}, ErrBadQuestion
 	}
-	resp, err := ps.askOnCard(ctx, taskID, q.Message, metadata, questionTimeout(q.Timeout), q.Card, q.Reaches, nil)
+	resp, err := ps.askOnCard(ctx, taskID, q.Message, metadata, questionTimeout(q.Timeout), q.Card, q.LinkID, q.Reaches, nil)
+	if errors.Is(err, entity.ErrWorkspaceArchived) {
+		err = ErrWorkspaceArchived
+	}
 	if err != nil {
 		return agentlink.Answer{}, err
 	}
-	return agentlink.Answer{Action: resp.Action, Content: resp.Content}, nil
+	id, _ := metadata["requestId"].(string)
+	if ps.unheardBy(q.LinkID, id) == nil {
+		id = ""
+	}
+	return agentlink.Answer{Action: resp.Action, Content: resp.Content, ID: id}, nil
 }
 
 // questionTimeout is how long a question waits: the elicit tool's default for
@@ -148,7 +156,7 @@ const maxHumanTaskTitle = 80
 // CreateHumanTask opens a task for the human to answer a question that came
 // with no task — a login asked for before any session existed.
 func (ps *WorkspaceServer) CreateHumanTask(ctx context.Context, title, body string) (int64, error) {
-	if ps.isArchived() {
+	if ps.writable(ctx) != nil {
 		return 0, ErrWorkspaceArchived
 	}
 	if utf8.RuneCountInString(title) > maxHumanTaskTitle {
@@ -174,29 +182,41 @@ func (ps *WorkspaceServer) CreateHumanTask(ctx context.Context, title, body stri
 }
 
 // MarkTaskOngoing records that a native agent has started a task: the moment
-// its prompt is sent. Anything already past notstarted is left alone.
+// its prompt is sent. Anything already past notstarted is left alone. A task
+// paused since it was offered is entity.ErrTaskPaused: it is not to be prompted.
 func (ps *WorkspaceServer) MarkTaskOngoing(ctx context.Context, linkID string, taskID int64) error {
 	t, err := ps.getTask(ctx, taskID)
 	if err != nil {
 		return err
 	}
+	if t.Status == "paused" {
+		return entity.ErrTaskPaused
+	}
 	if t.Status != "notstarted" {
 		return nil
 	}
-	if _, err = ps.updateStatus(ps.linkTaskAgentContext(ctx, linkID), taskID, "ongoing"); err != nil {
+	updated, err := ps.updateStatus(entity.WithStatusFrom(ps.linkTaskAgentContext(ctx, linkID), "notstarted"), taskID, "ongoing")
+	if err != nil {
 		return err
 	}
-	ps.nameTaskAgent(ctx, taskID, 0, ps.reportedAgent(linkID))
+	if updated.Status == "paused" {
+		return entity.ErrTaskPaused
+	}
+	// Still ongoing: a person may have rejected it since it was read.
+	if updated.Status == "ongoing" {
+		ps.nameTaskAgent(ctx, taskID, 0, ps.reportedAgent(linkID))
+	}
 	return nil
 }
 
-// MarkTaskBlocked moves an ongoing task to blocked once its turn has failed:
-// the agent is no longer working on it, and a message from the person puts it
-// back to ongoing. A task the agent already moved on, to blocked, completed or
-// rejected, is left as it is.
-func (ps *WorkspaceServer) MarkTaskBlocked(ctx context.Context, linkID string, taskID int64) error {
-	_, err := ps.blockOngoing(ctx, linkID, taskID)
-	return err
+// TaskOngoing reports whether a task is still the agent's and ongoing, true when
+// that cannot be read: a broken off task that looks finished is worse than one note too many.
+func (ps *WorkspaceServer) TaskOngoing(ctx context.Context, taskID int64) bool {
+	t, err := ps.getTask(ctx, taskID)
+	if err != nil {
+		zlog.Warn().Err(err).Int64("task_id", taskID).Msg("could not read whether a task is still ongoing")
+	}
+	return err != nil || t.Status == "ongoing" && t.Assignee == "agent"
 }
 
 // BlockEndedTask moves an ongoing task to blocked once the agent session that
@@ -268,10 +288,11 @@ func (ps *WorkspaceServer) blockOngoing(ctx context.Context, linkID string, task
 	if t.Status != "ongoing" {
 		return false, nil
 	}
-	if _, err = ps.updateStatus(ps.linkTaskAgentContext(ctx, linkID), taskID, "blocked"); err != nil {
+	updated, err := ps.updateStatus(entity.WithStatusFrom(ps.linkTaskAgentContext(ctx, linkID), "ongoing"), taskID, "blocked")
+	if err != nil {
 		return false, err
 	}
-	return true, nil
+	return updated.Status == "blocked", nil
 }
 
 // OfferNextTask runs one poller tick now, for a link that has just freed a

@@ -78,21 +78,51 @@ func accountsUnused(stored appconfig.Controller, n int64) {
 }
 
 // closeAccount closes what this instance holds open for a deleted account:
-// its native ACP links, its workspaces' MCP servers, its browsers' sockets
-// and its pages' streams. The links go first, as they work on the servers.
+// its native ACP links, its workspaces' MCP servers, its browsers' sockets,
+// its open terminals and its pages' streams. The streams end first, as closing
+// a socket may wait for one that stopped reading; then the links, which work on
+// the servers. Browsers, terminals and streams also close what a deleted person
+// has open of another account.
 func closeAccount(
 	acp interface {
 		CloseAccount(userID, reason string) int
 	},
 	mcps interface{ RemoveAccount(userID string) int },
-	browsers interface{ CloseAccount(userID int64) },
+	browsers, terminals interface{ CloseAccount(userID int64) },
 	pages interface{ CloseUser(userID string) },
 ) func(userID int64) {
 	return func(userID int64) {
 		id := monoflake.ID(userID).String()
+		pages.CloseUser(id)
 		acp.CloseAccount(id, "the account was deleted")
 		mcps.RemoveAccount(id)
 		browsers.CloseAccount(userID)
-		pages.CloseUser(id)
+		terminals.CloseAccount(userID)
+	}
+}
+
+// closeEmptied closes what this instance holds open for an account just
+// emptied, as closeAccount does, but: its workspaces are deleted, so what an
+// agent waits on there is answered no, and its pages stay open to hear of it,
+// as its person is still signed in.
+func closeEmptied(
+	acp interface {
+		CloseAccount(userID, reason string) int
+	},
+	mcps interface {
+		Delete(workspaceID int64)
+		RemoveAccount(userID string) int
+	},
+	browsers, terminals interface{ CloseOpen(userID int64) },
+) func(userID int64, workspaceIDs []int64) {
+	return func(userID int64, workspaceIDs []int64) {
+		id := monoflake.ID(userID).String()
+		acp.CloseAccount(id, "the account was emptied")
+		for _, w := range workspaceIDs {
+			mcps.Delete(w)
+		}
+		mcps.RemoveAccount(id)
+		browsers.CloseOpen(userID)
+		terminals.CloseOpen(userID)
 	}
 }

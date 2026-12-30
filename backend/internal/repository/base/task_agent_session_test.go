@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/internal/data/attribution"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
@@ -146,7 +147,7 @@ func TestTaskAgentSession_Failures(t *testing.T) {
 	if _, err := repo.ListCutTaskAgentTurns(ctx, dtWorkspaceID, dtUserID, 1); err == nil {
 		t.Error("listing cut turns with no table: no error, want the database's")
 	}
-	if ok, err := repo.StartTaskAgentCarryOn(ctx, dtTaskID, dtWorkspaceID, dtUserID, 0, time.Now()); err == nil || ok {
+	if ok, err := repo.StartTaskAgentCarryOn(ctx, dtTaskID, dtWorkspaceID, dtUserID, time.Now(), 0, time.Now()); err == nil || ok {
 		t.Error("counting a carry-on with no table: no error, want the database's")
 	}
 	if err := repo.RaiseTaskAgentCarryOns(ctx, dtTaskID, dtWorkspaceID, dtUserID, 5); err == nil {
@@ -154,6 +155,9 @@ func TestTaskAgentSession_Failures(t *testing.T) {
 	}
 	if ok, err := repo.TakeOverTaskAgentTurn(ctx, dtTaskID, dtWorkspaceID, dtUserID, time.Now(), 0); err == nil || ok {
 		t.Error("taking a turn over with no table: no error, want the database's")
+	}
+	if ok, err := repo.StartTaskAgentQuestion(ctx, dtTaskID, dtWorkspaceID, dtUserID, time.Now()); err == nil || ok {
+		t.Fatalf("StartTaskAgentQuestion with no table = %v, %v; want an error", ok, err)
 	}
 	if ok, err := repo.EndTaskAgentTurn(ctx, dtTaskID, dtWorkspaceID, dtUserID, time.Now(), 0); err == nil || ok {
 		t.Error("ending a turn with no table: no error, want the database's")
@@ -168,6 +172,7 @@ func TestTakeOverAndEndTaskAgentTurn(t *testing.T) {
 			ctx := context.Background()
 			repo := New(&mockDB{db: d.db})
 			seedPlanTask(t, repo) // ongoing
+			seedOpenWorkspace(t, d.db)
 			assign(t, d.db, "agent")
 			s := model.TaskAgentSession{ID: dtTaskID, UpdatedAt: time.Now().UTC(), AgentID: 11, SessionID: "s-1"}
 			if err := repo.SaveTaskAgentSession(ctx, s, dtWorkspaceID, dtUserID); err != nil {
@@ -193,19 +198,10 @@ func TestTakeOverAndEndTaskAgentTurn(t *testing.T) {
 			if take(dtWorkspaceID+1, dtUserID, at, 0) || take(dtWorkspaceID, dtUserID+1, at, 0) || take(dtWorkspaceID, dtUserID, at.Add(time.Second), 0) || take(dtWorkspaceID, dtUserID, at, 1) {
 				t.Fatal("a turn that is not the caller's was taken over")
 			}
-			if err := d.db.Model(&model.Task{}).Where("id = ?", dtTaskID).Update("status", "completed").Error; err != nil {
-				t.Fatal(err)
-			}
-			if take(dtWorkspaceID, dtUserID, at, 0) {
-				t.Fatal("a completed task's turn was taken over")
-			}
-			if err := d.db.Model(&model.Task{}).Where("id = ?", dtTaskID).Update("status", "ongoing").Error; err != nil {
-				t.Fatal(err)
-			}
 			if !take(dtWorkspaceID, dtUserID, at, 0) || take(dtWorkspaceID, dtUserID, at, 0) {
 				t.Fatal("the turn was taken over by nobody, or by two")
 			}
-			if ok, err := repo.StartTaskAgentCarryOn(ctx, dtTaskID, dtWorkspaceID, dtUserID, 0, time.Now().UTC()); err != nil || ok {
+			if ok, err := repo.StartTaskAgentCarryOn(ctx, dtTaskID, dtWorkspaceID, dtUserID, at, 0, time.Now().UTC()); err != nil || ok {
 				t.Fatalf("carried on beside its take-over: %v, %v", ok, err)
 			}
 			got, err := repo.GetTaskAgentSession(ctx, dtTaskID, dtWorkspaceID, dtUserID)
@@ -228,6 +224,82 @@ func TestTakeOverAndEndTaskAgentTurn(t *testing.T) {
 			}
 			if got, err := repo.GetTaskAgentSession(ctx, dtTaskID, dtWorkspaceID, dtUserID); err != nil || got.TurnStartedAt != nil || got.CarryOns != 0 {
 				t.Fatalf("after its end: %+v, %v; want no mark", got, err)
+			}
+		})
+	}
+}
+
+// A running turn moves on whatever status its agent has set meanwhile, and not
+// once somebody else has taken the task from it. Carrying a cut one on is for
+// an ongoing task alone.
+func TestARunningTurnMovesWhateverItsAgentSet(t *testing.T) {
+	type step struct {
+		status string
+		by     int64 // the workspace whose agent sets it, 0 for a person
+	}
+	for name, c := range map[string]struct {
+		steps    []step
+		assignee string
+		moves    bool
+		cut      bool
+	}{
+		"ongoing":                                  {assignee: "agent", moves: true, cut: true},
+		"completed by its agent":                   {steps: []step{{"completed", dtWorkspaceID}}, assignee: "agent", moves: true},
+		"rejected by its agent":                    {steps: []step{{"rejected", dtWorkspaceID}}, assignee: "agent", moves: true},
+		"blocked by its agent":                     {steps: []step{{"blocked", dtWorkspaceID}}, assignee: "agent", moves: true},
+		"completed again after a person did":       {steps: []step{{"completed", 0}, {"ongoing", 0}, {"completed", dtWorkspaceID}}, assignee: "agent", moves: true},
+		"completed by a person":                    {steps: []step{{"completed", 0}}, assignee: "agent"},
+		"rejected by a person":                     {steps: []step{{"rejected", 0}}, assignee: "agent"},
+		"completed by its agent, then rejected":    {steps: []step{{"completed", dtWorkspaceID}, {"rejected", 0}}, assignee: "agent"},
+		"completed by another workspace's agent":   {steps: []step{{"completed", dtWorkspaceID + 1}}, assignee: "agent"},
+		"put back to not started":                  {steps: []step{{"notstarted", 0}}, assignee: "agent"},
+		"the person's own":                         {assignee: "human"},
+		"completed by its agent, the person's own": {steps: []step{{"completed", dtWorkspaceID}}, assignee: "human"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, d := range historyDBs(t) {
+				t.Run(d.name, func(t *testing.T) {
+					ctx := context.Background()
+					repo := New(&mockDB{db: d.db})
+					seedPlanTask(t, repo) // ongoing
+					seedOpenWorkspace(t, d.db)
+					assign(t, d.db, c.assignee)
+					if err := repo.SaveTaskAgentSession(ctx, model.TaskAgentSession{ID: dtTaskID, UpdatedAt: time.Now().UTC(), AgentID: 11, SessionID: "s-1"}, dtWorkspaceID, dtUserID); err != nil {
+						t.Fatal(err)
+					}
+					at := time.Now().UTC().Truncate(time.Microsecond)
+					if ok, err := repo.SetTaskAgentTurn(ctx, dtTaskID, dtWorkspaceID, dtUserID, &at); err != nil || !ok {
+						t.Fatal(err)
+					}
+					for _, s := range c.steps {
+						by := ctx
+						if s.by != 0 {
+							by = attribution.WithWorkspace(ctx, s.by)
+						}
+						if _, err := repo.UpdateTask(by, model.Task{ID: dtTaskID, WorkspaceID: dtWorkspaceID, UserID: dtUserID, Status: s.status}, "Status"); err != nil {
+							t.Fatal(err)
+						}
+					}
+					movable, err := repo.ListMovableTaskAgentTurns(ctx, dtWorkspaceID, dtUserID, 11)
+					if err != nil || (len(movable) == 1) != c.moves {
+						t.Errorf("movable = %+v, %v; want it listed: %v", movable, err, c.moves)
+					}
+					cut, err := repo.ListCutTaskAgentTurns(ctx, dtWorkspaceID, dtUserID, 11)
+					if err != nil || (len(cut) == 1) != c.cut {
+						t.Errorf("cut = %+v, %v; want it listed: %v", cut, err, c.cut)
+					}
+					for _, other := range [][2]int64{{dtWorkspaceID + 1, dtUserID}, {dtWorkspaceID, dtUserID + 1}} {
+						if rows, err := repo.ListMovableTaskAgentTurns(ctx, other[0], other[1], 11); err != nil || len(rows) != 0 {
+							t.Errorf("listed for %v: %+v, %v", other, rows, err)
+						}
+						if ok, err := repo.TakeOverTaskAgentTurn(ctx, dtTaskID, other[0], other[1], at, 0); err != nil || ok {
+							t.Errorf("taken over by %v: %v, %v", other, ok, err)
+						}
+					}
+					if ok, err := repo.TakeOverTaskAgentTurn(ctx, dtTaskID, dtWorkspaceID, dtUserID, at, 0); err != nil || ok != c.moves {
+						t.Errorf("taken over: %v, %v; want %v", ok, err, c.moves)
+					}
+				})
 			}
 		})
 	}
@@ -355,6 +427,36 @@ func TestTaskAgentSession_ForgottenOnMoveAndMerge(t *testing.T) {
 	}
 }
 
+// A move forgets the session in the write that moves the task: at no moment
+// is the task in the new workspace with the old agent's session, which an
+// agent offered it then would be handed. Other writes keep it.
+func TestTaskAgentSession_ForgottenAsTheTaskMoves(t *testing.T) {
+	db, repo := forkDB(t)
+	ctx := context.Background()
+	seedForkTask(t, db, wfParent, 200, "ongoing")
+	if err := repo.SaveTaskAgentSession(ctx, model.TaskAgentSession{ID: 200, SessionID: "s-1"}, wfParent, wfUser); err != nil {
+		t.Fatal(err)
+	}
+	m, err := repo.GetTaskRow(ctx, wfParent, 200, wfUser)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Title = "renamed"
+	if _, err := repo.UpdateTask(ctx, m, "Title"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.GetTaskAgentSession(ctx, 200, wfParent, wfUser); err != nil {
+		t.Fatalf("after a rename: %v, want the session kept", err)
+	}
+	m.WorkspaceID = wfParent + 1
+	if _, err := repo.UpdateTask(ctx, m, "WorkspaceID"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := repo.GetTaskAgentSession(ctx, 200, wfParent+1, wfUser); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("right after the move: %+v, %v; want ErrNotFound", got, err)
+	}
+}
+
 // The agent that took up a task is recorded only on a task naming none, its
 // column NULL on rows from before it existed or zero, and only for its owner.
 func TestNameTaskAgent(t *testing.T) {
@@ -401,6 +503,7 @@ func TestTaskAgentCarryOns(t *testing.T) {
 			ctx := context.Background()
 			repo := New(&mockDB{db: d.db})
 			seedPlanTask(t, repo) // ongoing
+			seedOpenWorkspace(t, d.db)
 			assign(t, d.db, "agent")
 			s := model.TaskAgentSession{ID: dtTaskID, UpdatedAt: time.Now().UTC(), AgentID: 11, SessionID: "s-1"}
 			if err := repo.SaveTaskAgentSession(ctx, s, dtWorkspaceID, dtUserID); err != nil {
@@ -409,7 +512,7 @@ func TestTaskAgentCarryOns(t *testing.T) {
 			at := time.Now().UTC().Truncate(time.Millisecond)
 			start := func(userID int64, carryOns int, want bool, why string) {
 				t.Helper()
-				if ok, err := repo.StartTaskAgentCarryOn(ctx, dtTaskID, dtWorkspaceID, userID, carryOns, at); err != nil || ok != want {
+				if ok, err := repo.StartTaskAgentCarryOn(ctx, dtTaskID, dtWorkspaceID, userID, at, carryOns, at); err != nil || ok != want {
 					t.Fatalf("%s: %v, %v; want %v", why, ok, err, want)
 				}
 			}
@@ -439,6 +542,18 @@ func TestTaskAgentCarryOns(t *testing.T) {
 				t.Fatal(err)
 			}
 			start(dtUserID+1, 0, false, "another user's task")
+			if ok, err := repo.StartTaskAgentCarryOn(ctx, dtTaskID, dtWorkspaceID, dtUserID, at.Add(-time.Second), 0, at); err != nil || ok {
+				t.Fatalf("an earlier turn's carry-on ran on the new one: %v, %v", ok, err)
+			}
+			archive := func(at any) {
+				t.Helper()
+				if err := d.db.Model(&model.Workspace{}).Where("id = ?", dtWorkspaceID).Update("archived_at", at).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			archive(at)
+			start(dtUserID, 0, false, "an archived workspace")
+			archive(nil)
 			start(dtUserID, 0, true, "the first carry-on")
 			start(dtUserID, 0, false, "a second caller that read the same count")
 			count(1)
@@ -504,6 +619,124 @@ func TestListMarkedTaskAgentTurns(t *testing.T) {
 			}
 			if got, err := repo.ListMarkedTaskAgentTurns(ctx, dtWorkspaceID, dtUserID); err != nil || len(got) != 0 {
 				t.Fatalf("after its end: %+v, %v", got, err)
+			}
+		})
+	}
+}
+
+// seedOpenWorkspace makes the task's workspace, not archived.
+func seedOpenWorkspace(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	if err := db.AutoMigrate(&model.Workspace{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Where("id = ?", dtWorkspaceID).Delete(&model.Workspace{}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.Workspace{ID: dtWorkspaceID, UserID: dtUserID, Name: "w"}).Error; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The server's question about a task left ongoing is one caller's to ask, only
+// while no turn is marked, and is known for what it is until its turn ends.
+func TestStartTaskAgentQuestion(t *testing.T) {
+	for _, d := range historyDBs(t) {
+		t.Run(d.name, func(t *testing.T) {
+			ctx := context.Background()
+			repo := New(&mockDB{db: d.db})
+			seedPlanTask(t, repo) // ongoing
+			seedOpenWorkspace(t, d.db)
+			assign(t, d.db, "agent")
+			at := time.Now().UTC().Truncate(time.Microsecond)
+			ask := func(workspaceID, userID int64) bool {
+				t.Helper()
+				ok, err := repo.StartTaskAgentQuestion(ctx, dtTaskID, workspaceID, userID, at)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return ok
+			}
+			if ask(dtWorkspaceID, dtUserID) {
+				t.Fatal("asked with no session kept")
+			}
+			if err := repo.SaveTaskAgentSession(ctx, model.TaskAgentSession{ID: dtTaskID, UpdatedAt: at, AgentID: 11, SessionID: "s-1"}, dtWorkspaceID, dtUserID); err != nil {
+				t.Fatal(err)
+			}
+			set := func(m any, id int64, column string, value any) {
+				t.Helper()
+				if err := d.db.Model(m).Where("id = ?", id).Update(column, value).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			if ask(dtWorkspaceID+1, dtUserID) || ask(dtWorkspaceID, dtUserID+1) {
+				t.Fatal("somebody else's task was asked about")
+			}
+			set(&model.Task{}, dtTaskID, "status", "blocked")
+			if ask(dtWorkspaceID, dtUserID) {
+				t.Fatal("a blocked task was asked about")
+			}
+			set(&model.Task{}, dtTaskID, "status", "ongoing")
+			set(&model.Workspace{}, dtWorkspaceID, "archived_at", at)
+			if ask(dtWorkspaceID, dtUserID) {
+				t.Fatal("an archived workspace's task was asked about")
+			}
+			set(&model.Workspace{}, dtWorkspaceID, "archived_at", nil)
+
+			// Several servers at once, on Postgres: SQLite in memory has one
+			// connection's database each.
+			callers := 1
+			if d.name == "postgres" {
+				callers = 8
+			}
+			won, failed := make(chan bool, callers), make(chan error, callers)
+			for range callers {
+				go func() {
+					ok, err := repo.StartTaskAgentQuestion(ctx, dtTaskID, dtWorkspaceID, dtUserID, at)
+					failed <- err
+					won <- ok
+				}()
+			}
+			n := 0
+			for range callers {
+				if err := <-failed; err != nil {
+					t.Error(err)
+				}
+				if <-won {
+					n++
+				}
+			}
+			if n != 1 {
+				t.Fatalf("%d of %d callers ask, want one", n, callers)
+			}
+			if ask(dtWorkspaceID, dtUserID) {
+				t.Fatal("asked into a running turn")
+			}
+
+			read := func() model.TaskAgentSession {
+				t.Helper()
+				got, err := repo.GetTaskAgentSession(ctx, dtTaskID, dtWorkspaceID, dtUserID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return got
+			}
+			// Taken over, it is still the question.
+			if ok, err := repo.TakeOverTaskAgentTurn(ctx, dtTaskID, dtWorkspaceID, dtUserID, at, 0); err != nil || !ok {
+				t.Fatalf("not taken over: %v, %v", ok, err)
+			}
+			if got := read(); !got.Asked || got.TurnStartedAt == nil || !got.TurnStartedAt.Equal(at) || got.CarryOns != 1 {
+				t.Fatalf("kept %+v, want the question marked", got)
+			}
+			if ok, err := repo.EndTaskAgentTurn(ctx, dtTaskID, dtWorkspaceID, dtUserID, at, 1); err != nil || !ok || read().Asked {
+				t.Fatalf("ended: %v, %v, still the question: %v", ok, err, read().Asked)
+			}
+			// Nor is the next turn, one a message starts, taken for it.
+			if !ask(dtWorkspaceID, dtUserID) {
+				t.Fatal("a later question was not asked")
+			}
+			if ok, err := repo.SetTaskAgentTurn(ctx, dtTaskID, dtWorkspaceID, dtUserID, &at); err != nil || !ok || read().Asked {
+				t.Fatalf("marked: %v, %v, still the question: %v", ok, err, read().Asked)
 			}
 		})
 	}

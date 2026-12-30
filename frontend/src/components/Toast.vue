@@ -167,6 +167,13 @@ function pillsFor(toast) {
   }
 }
 
+/* Where the Menu button is (under Tailwind's md), a message stands above it. */
+@media (max-width: 767px) {
+  .toast-container {
+    bottom: calc(env(safe-area-inset-bottom) + 52px);
+  }
+}
+
 .dark .toast {
   background: #1f1f1e;
   color: #f4f4f5;
@@ -368,6 +375,12 @@ function pillsFor(toast) {
 .toast.error .toast-message {
   -webkit-line-clamp: 4;
   line-clamp: 4;
+}
+
+/* An error with a link ends in what to do about it: a phone needs six lines. */
+.toast.error.clickable .toast-message {
+  -webkit-line-clamp: 6;
+  line-clamp: 6;
 }
 
 /* Without a title the message is the headline. */

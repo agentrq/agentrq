@@ -63,6 +63,37 @@ func TestAccountExportEmail_SentToTheAccount(t *testing.T) {
 	}
 }
 
+// An email about an account goes to its address, when there is one and the
+// server sends email.
+func TestEmailAccount(t *testing.T) {
+	gone := errors.New("gone")
+	for name, tc := range map[string]struct {
+		off     bool
+		email   string
+		readErr error
+		sends   bool
+	}{
+		"sent": {email: "ada@example.com", sends: true}, "SMTP off": {off: true}, "no address": {}, "no account": {readErr: gone},
+	} {
+		ctrl := gomock.NewController(t)
+		repo, mq := mock_repository.NewMockRepository(ctrl), mock_memq.NewMockService(ctrl)
+		if !tc.off {
+			repo.EXPECT().SystemGetUser(gomock.Any(), int64(7)).Return(model.User{ID: 7, Email: tc.email}, tc.readErr)
+		}
+		if tc.sends {
+			mq.EXPECT().AddTask(gomock.Any(), memq.AddTaskRequest{QueueID: 3, Task: memq.Task{Val: emailTask{To: "ada@example.com", Subject: "s", Body: "b", Account: 7}}}).Return(memq.ErrQueueFull)
+		}
+		c := &controller{repo: repo, memq: mq, queueID: 3, smtpEnabled: !tc.off}
+		want := tc.readErr
+		if tc.sends {
+			want = memq.ErrQueueFull
+		}
+		if err := c.EmailAccount(context.Background(), 7, "s", "b"); !errors.Is(err, want) {
+			t.Errorf("%s: %v, want %v", name, err, want)
+		}
+	}
+}
+
 func TestAccountExportEmail_GreetsAUserWithNoName(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	repo := mock_repository.NewMockRepository(ctrl)

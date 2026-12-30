@@ -20,8 +20,11 @@ type Client struct {
 	Actor string
 	// RequestSource is RequestSourceAPI and the rest.
 	RequestSource string
-	// UserID is the signed-in account, base62; "" when there is none.
+	// UserID is the person signed in, base62; "" when there is none.
 	UserID string
+	// AccountID is the account whose things they work on, base62, written as
+	// account_id; "" when there is none, as for an admin.
+	AccountID string
 	// IP is the client's address, as the trusted-proxy middleware resolved
 	// it; UserAgent the one it gave.
 	IP        string
@@ -72,6 +75,13 @@ func FailureFromContext(ctx context.Context, a Action, reason string) *zerolog.E
 	return withClient(e, c)
 }
 
+// EndedFromContext is FailureFromContext for how something ended whose start has
+// a line: it is no refusal, so a client's limit of those never hides it.
+func EndedFromContext(ctx context.Context, a Action, reason string) *zerolog.Event {
+	c := clientOf(ctx)
+	return withClient(Failure(a, c.Actor, c.RequestSource, reason), c)
+}
+
 func clientOf(ctx context.Context) Client {
 	if c, ok := ClientFromContext(ctx); ok {
 		return c
@@ -83,6 +93,9 @@ func clientOf(ctx context.Context) Client {
 func withClient(e *zerolog.Event, c Client) *zerolog.Event {
 	if c.UserID != "" {
 		e = e.Str("user_id", c.UserID)
+	}
+	if c.AccountID != "" {
+		e = e.Str("account_id", c.AccountID)
 	}
 	if c.IP != "" {
 		e = e.Str("ip", c.IP)

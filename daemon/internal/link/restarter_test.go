@@ -77,7 +77,29 @@ func launch(t *testing.T, b *fakeBackend, h *harness, id uint64) {
 		SessionID: id, Kind: "acp-gateway", Dir: t.TempDir(), Model: "m", Agent: "a",
 		MCPURL: "https://agentrq.example/mcp/ws?token=test", ServerName: "agentrq-workspace",
 	}))
-	waitFor(t, func() bool { return slices.Contains(h.link.Supervisor.Running("work"), id) }, "the session never started")
+	launched(t, b, h, id)
+}
+
+// launched waits until a start is over: a restart that meets one still under
+// way is refused.
+func launched(t *testing.T, b *fakeBackend, h *harness, id uint64) {
+	t.Helper()
+	waitFor(t, running(h.link.Supervisor, id), "the session never started")
+	// Reported only once the start is over.
+	waitFor(t, func() bool { return len(states(t, b, id)) > 0 }, "the start was never reported")
+}
+
+// running reports whether a session is past starting. It is listed before its
+// program is spawned, so a test that waits only for that may find no terminal.
+func running(sup *supervisor.Supervisor, id uint64) func() bool {
+	return func() bool {
+		sess, err := sup.Get(id)
+		if err != nil {
+			return false
+		}
+		state, _, _ := sess.State()
+		return state == supervisor.StateRunning
+	}
 }
 
 func states(t *testing.T, b *fakeBackend, id uint64) []wire.SessionState {
@@ -188,7 +210,7 @@ func TestARestartKeepsClaudeCodesModelAndEffort(t *testing.T) {
 		SessionID: 7, Kind: "claude-code", Dir: t.TempDir(), Workspace: "demo", Model: "opus", Effort: "high", Autocompact: "700k", AllowUnverified: true,
 		MCPURL: "https://agentrq.example/mcp/ws?token=test", ServerName: "agentrq-workspace",
 	}))
-	waitFor(t, func() bool { return slices.Contains(h.link.Supervisor.Running("work"), uint64(7)) }, "the session never started")
+	launched(t, b, h, 7)
 
 	b.send(t, controlFrame(t, wire.OpRestart, struct{}{}))
 	waitFor(t, func() bool { return rig.count() == 1 }, "the daemon never restarted")
@@ -221,7 +243,7 @@ func TestARestartKeepsTheGatewaysNativeACPMode(t *testing.T) {
 		SessionID: 7, Kind: "acp-gateway", Dir: t.TempDir(), Agent: "a", ACPVersion: "1", Mode: "plan",
 		MCPURL: "https://agentrq.example/mcp/ws?token=test", ServerName: "agentrq-workspace",
 	}))
-	waitFor(t, func() bool { return slices.Contains(h.link.Supervisor.Running("work"), uint64(7)) }, "the session never started")
+	launched(t, b, h, 7)
 
 	b.send(t, controlFrame(t, wire.OpRestart, struct{}{}))
 	waitFor(t, func() bool { return rig.count() == 1 }, "the daemon never restarted")
@@ -261,7 +283,9 @@ func TestARestartThatFailsBringsTheAgentsBack(t *testing.T) {
 	}
 }
 
-func TestARecoveryWithAnUnreadableNoteStopsNamingTheSessions(t *testing.T) {
+// What comes back is held in memory, so a note that cannot be read or was not
+// rewritten changes nothing.
+func TestARecoveryDoesNotReadTheNoteBack(t *testing.T) {
 	b := newBackend(t)
 	rig := &restartRig{state: t.TempDir(), err: errors.New("exec format error")}
 	rig.atRestart = func() { _ = os.WriteFile(restore.Path(rig.state), []byte("{not json"), 0o600) }
@@ -270,7 +294,14 @@ func TestARecoveryWithAnUnreadableNoteStopsNamingTheSessions(t *testing.T) {
 
 	b.send(t, controlFrame(t, wire.OpRestart, struct{}{}))
 	waitFor(t, func() bool { return len(b.controls(t, wire.OpError)) > 0 }, "the failure was never reported")
-	waitFor(t, func() bool { return len(h.link.Supervisor.Running("work")) == 0 }, "a session nothing will start is still named")
+	waitFor(t, func() bool {
+		for _, st := range states(t, b, 7) {
+			if st.Restored && st.State == string(supervisor.StateRunning) {
+				return true
+			}
+		}
+		return false
+	}, "the session never came back")
 }
 
 func TestADaemonThatCannotRestartSaysSo(t *testing.T) {
@@ -530,10 +561,8 @@ func TestARestartLeavesALoginBehind(t *testing.T) {
 		MCPURL: "https://agentrq.example/mcp/ws?token=test", ServerName: "agentrq-workspace",
 	}))
 	b.send(t, controlFrame(t, wire.OpStartSession, wire.StartSession{SessionID: 8, Kind: "acp-login", Dir: t.TempDir(), Agent: "a", AuthMethod: "terminal-login"}))
-	waitFor(t, func() bool {
-		running := h.link.Supervisor.Running("work")
-		return slices.Contains(running, uint64(7)) && slices.Contains(running, uint64(8))
-	}, "the sessions never started")
+	launched(t, b, h, 7)
+	launched(t, b, h, 8)
 
 	b.send(t, controlFrame(t, wire.OpRestart, struct{}{}))
 	waitFor(t, func() bool { return rig.count() == 1 }, "the daemon never restarted")

@@ -5,6 +5,7 @@
 package crud
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
@@ -43,6 +44,11 @@ const (
 	gitSyncDelay   = 3 * time.Second
 	gitSyncPoll    = time.Second
 	gitSyncQueueID = uint8(1)
+	// gitSyncHeldQueueID holds the accounts whose push waits until they are
+	// open, on disk so that a restart loses none.
+	gitSyncHeldQueueID = uint8(3)
+	// gitSyncHeldLook is how often those are looked at again.
+	gitSyncHeldLook = time.Minute
 	// A host's rate limit holds an account's pushes to it back for what
 	// the host asked, or else gitBreakerFirst, doubling to gitBreakerMax.
 	gitBreakerFirst = time.Minute
@@ -80,7 +86,7 @@ type GitSyncController interface {
 
 // Queues are the queues the controller keeps on disk, for the fq.FileQueue
 // it is given: the accounts a git sync is to push, and those just deleted.
-var Queues = []fq.QueueConfig{{ID: gitSyncQueueID, Name: "git-sync"}, {ID: accountDeletionQueueID, Name: "account-deletion"}}
+var Queues = []fq.QueueConfig{{ID: gitSyncQueueID, Name: "git-sync"}, {ID: accountDeletionQueueID, Name: "account-deletion"}, {ID: gitSyncHeldQueueID, Name: "git-sync-held"}}
 
 // gitBreaker holds an account's pushes to a host back until a time, after
 // the host rate limited them; wait is how long it held them last.
@@ -240,7 +246,13 @@ func (c *controller) StartGitSync(ctx context.Context) error {
 	}
 	c.gitSyncStarted.Store(true)
 	for range gitSyncWorkers {
-		go c.runGitSync(ctx)
+		c.workers.Go(func() { c.runGitSync(ctx) })
+	}
+	if c.closed != nil {
+		c.workers.Go(func() {
+			defer recovery.Log("git sync: releasing held pushes")
+			c.runGitSyncHeld(ctx)
+		})
 	}
 	if c.gitSyncOnJoin {
 		return nil
@@ -339,7 +351,7 @@ func (c *controller) GitSyncChanged(ctx context.Context, userID int64) {
 // runGitSync pushes the queued accounts until ctx ends or the queue closes.
 // What is still queued then stays on disk, for the next start.
 func (c *controller) runGitSync(ctx context.Context) {
-	for {
+	for ctx.Err() == nil {
 		data, err := c.queue.Pop(ctx, gitSyncQueueID)
 		switch {
 		case err == nil && len(data) == 8:
@@ -368,15 +380,108 @@ func (c *controller) runGitSync(ctx context.Context) {
 	}
 }
 
+func (c *controller) accountClosed(userID int64) bool {
+	return c.closed != nil && c.closed(userID)
+}
+
+// heldGitSync is a push put by: the closed account whose sync it is, and the
+// account whose change asked for it, which is the one that lists an add-on's
+// target.
+type heldGitSync struct{ owner, change int64 }
+
+// holdGitSync puts a closed account's push by until it is open. Nothing is
+// pushed for it meanwhile. It is written though ctx has ended, or a stop would
+// lose it.
+func (c *controller) holdGitSync(ctx context.Context, owner, change int64) {
+	held := heldGitSync{owner, change}
+	if _, already := c.gitSyncHeld.LoadOrStore(held, struct{}{}); already {
+		return
+	}
+	data := binary.BigEndian.AppendUint64(binary.BigEndian.AppendUint64(nil, uint64(owner)), uint64(change))
+	if err := c.queue.Push(context.WithoutCancel(ctx), gitSyncHeldQueueID, data); err != nil {
+		c.gitSyncHeld.Delete(held)
+		zlog.Warn().Err(err).Int64("user", owner).Msg("[git sync] hold a push")
+	}
+}
+
+// releaseGitSync queues what waited for an account that is open again, and
+// puts the rest back. One at a time, so a server killed at any moment has at
+// most one off the disk; a marker pushed first ends the round.
+func (c *controller) releaseGitSync(ctx context.Context) {
+	// What is taken off the disk goes back on it, a stop or not.
+	keep := context.WithoutCancel(ctx)
+	marker := binary.BigEndian.AppendUint64(nil, uint64(time.Now().UnixNano()))
+	if err := c.queue.Push(keep, gitSyncHeldQueueID, marker); err != nil {
+		zlog.Warn().Err(err).Msg("[git sync] read the held pushes")
+		return
+	}
+	seen := map[heldGitSync]bool{}
+	for ctx.Err() == nil {
+		data, err := c.queue.Pop(ctx, gitSyncHeldQueueID)
+		if err != nil {
+			if !errors.Is(err, fq.ErrEmpty) && !errors.Is(err, fq.ErrClosed) && ctx.Err() == nil {
+				zlog.Warn().Err(err).Msg("[git sync] read the held pushes")
+			}
+			return
+		}
+		if bytes.Equal(data, marker) {
+			return
+		}
+		if len(data) != 16 { // an earlier round's marker
+			continue
+		}
+		held := heldGitSync{int64(binary.BigEndian.Uint64(data)), int64(binary.BigEndian.Uint64(data[8:]))}
+		c.gitSyncHeld.Delete(held)
+		if c.accountIDs != nil {
+			held = heldGitSync{c.accountIDs.Current(held.owner), c.accountIDs.Current(held.change)}
+		}
+		switch {
+		case seen[held]:
+		case c.accountClosed(held.owner):
+			c.holdGitSync(keep, held.owner, held.change)
+		default:
+			c.GitSyncChanged(keep, held.change)
+		}
+		seen[held] = true
+	}
+}
+
+// runGitSyncHeld releases the held pushes until ctx ends.
+func (c *controller) runGitSyncHeld(ctx context.Context) {
+	for {
+		c.releaseGitSync(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(gitSyncHeldLook):
+		}
+	}
+}
+
 // handleGitSync pushes every synced workspace, and add-on's sync, the
 // account reaches whose skills or memory changed since its last push.
 func (c *controller) handleGitSync(ctx context.Context, userID int64) (err error) {
 	defer recovery.Into(&err, "git sync: pushing for an account")
+	// The account has left the queue: cut short by a stop, it goes back, for
+	// the next start to push.
+	defer func() {
+		if ctx.Err() != nil {
+			c.GitSyncChanged(context.WithoutCancel(ctx), userID)
+		}
+	}()
 	select {
 	case <-time.After(c.gitSyncDelay):
 	case <-ctx.Done():
 	}
 	c.gitSyncPending.Delete(userID)
+	// A closed account's own push is put by before anything is listed, which a
+	// stop would fail. What its change reaches of open accounts goes on.
+	if c.accountClosed(userID) {
+		c.holdGitSync(ctx, userID, userID)
+	}
+	if ctx.Err() != nil {
+		return nil
+	}
 	var reached []int64
 	for _, a := range c.gitSyncAddOns {
 		if a.Workspaces == nil {
@@ -392,11 +497,21 @@ func (c *controller) handleGitSync(ctx context.Context, userID int64) (err error
 	if err != nil {
 		return err
 	}
+	// Told to stop, no further push starts: the account goes back.
 	for _, row := range rows {
+		if ctx.Err() != nil {
+			return nil
+		}
+		// Asked of the sync's own account: one reached through an add-on is
+		// another's than the change's, and either may be the closed one.
+		if c.accountClosed(row.UserID) {
+			c.holdGitSync(ctx, row.UserID, userID)
+			continue
+		}
 		pushEach(func() { c.pushGitSync(ctx, row) })
 	}
 	for _, a := range c.gitSyncAddOns {
-		if a.Targets == nil {
+		if a.Targets == nil || ctx.Err() != nil {
 			continue
 		}
 		targets, err := a.Targets(ctx, userID)
@@ -404,6 +519,13 @@ func (c *controller) handleGitSync(ctx context.Context, userID int64) (err error
 			return err
 		}
 		for _, t := range targets {
+			if ctx.Err() != nil {
+				return nil
+			}
+			if c.accountClosed(t.UserID) {
+				c.holdGitSync(ctx, t.UserID, userID)
+				continue
+			}
 			pushEach(func() { c.pushGitJob(ctx, addOnGitJob(a, t)) })
 		}
 	}
@@ -468,6 +590,13 @@ func (c *controller) pushGitJob(ctx context.Context, job gitSyncJob) (out gitSyn
 			c.closeGitBreaker(row)
 		}
 	}
+	// A push a stop cut short did not fail: nothing is recorded or counted,
+	// and the account is queued again.
+	if err != nil && ctx.Err() != nil {
+		return job
+	}
+	// One that was made is recorded, whatever has stopped since.
+	ctx = context.WithoutCancel(ctx)
 	now := time.Now()
 	row.LastSyncedAt = &now
 	if err != nil {

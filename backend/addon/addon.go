@@ -109,12 +109,49 @@ type AddOn struct {
 	// license names its contact too: the warning offers it as a mail link.
 	LicenseEmail   string
 	LicenseSubject string
+	// LicenseField is the setting at the top of the block that holds the
+	// add-on's own license key, such as licenseKey, by a name IsSecret knows,
+	// or its key would be shown, and LicensedBy whether the
+	// server's license covers the add-on without one: the admin's config page
+	// does not show the setting while it does and none is saved there; a saved
+	// key is shown, to be changed or removed. An add-on declares both or
+	// neither. LicensedBy is given what Host.LicenseEdition, LicenseKey and
+	// LicenseNames would be now, not at the start, and is asked each time the
+	// page reads the config, by several requests at once: it logs nothing. It
+	// is not asked of a server that has no key, or is locked.
+	LicenseField string
+	LicensedBy   func(edition, key string, names []string) bool
 }
 
 // Config reads the server's config.
 type Config interface {
 	// Populate reads a block into v, as yaml.
 	Populate(block string, v any) error
+}
+
+// PausedWorkPath is the web app's page of an account's paused work.
+const PausedWorkPath = "/tasks/paused"
+
+// MemberLeft is somebody who no longer works on an account.
+type MemberLeft struct {
+	// AccountID is the account, and PersonID who left it.
+	AccountID, PersonID int64
+	// Ask are the account's machines that wait to be confirmed even if they
+	// are connected.
+	Ask []int64
+	// Renew, when somebody decided the removal with the account's machines in
+	// front of them, are the connections they saw: only a machine still on one
+	// of them gets a new token by itself, and only where it would without
+	// Renew. Every other one waits to be confirmed, all of them when the list
+	// is empty. Nil leaves the rest as it is.
+	Renew *[]Connection
+}
+
+// Connection is one connection of a machine: its id, and the connectedSince
+// GET /api/v1/machines gave for it, as it was given.
+type Connection struct {
+	MachineID int64
+	Since     time.Time
 }
 
 // Host is what the server builds an add-on's parts from.
@@ -152,20 +189,23 @@ type Host struct {
 	// edition checks its key too. Like LicenseKey, it is read when the
 	// add-on is built: a change reaches the add-on at the next start.
 	LicenseEdition string
-	// UserID is the signed-in user's id, in a request to one of the add-on's
-	// routes.
-	UserID func(c fiber.Ctx) string
+	// PersonID is who is signed in, and AccountID the account whose things
+	// they work on, base62, in a request to one of the add-on's routes.
+	// Personal settings and actor attribution go by
+	// PersonID; every other read and write by AccountID.
+	PersonID  func(c fiber.Ctx) string
+	AccountID func(c fiber.Ctx) string
 	// Identity is who is signed in, in a request to one of the add-on's
 	// Parts.Routes, with the organization Authn.Authenticate answered.
 	Identity func(c fiber.Ctx) Identity
 	// SignIn is for the add-on whose Parts.Authn signs people in: the
 	// sessions, state and redirect checks the server keeps.
 	SignIn SignIn
-	// CanOpenWorkspace is nil when the user may open the workspace, by the
+	// CanOpenWorkspace is nil when the account may open the workspace, by the
 	// check the server's own routes make, and an error when not, which a
 	// route answers as not found. A route that takes a workspace id makes it
 	// before it reads or writes anything of that workspace's.
-	CanOpenWorkspace func(ctx context.Context, userID string, workspaceID int64) error
+	CanOpenWorkspace func(ctx context.Context, accountID string, workspaceID int64) error
 	// Authorize asks what Authz answers, for a request that names more
 	// objects than its path does; true without an add-on that has Authz.
 	Authorize func(ctx context.Context, r AuthzRequest) (bool, error)
@@ -190,7 +230,8 @@ type Host struct {
 	SendFile func(c fiber.Ctx, f File) error
 	// Events sends the server's events, as this instance makes them, until
 	// ctx ends; the channel is closed then. Read it without pause: an event
-	// the add-on is too slow to take is dropped.
+	// the add-on is too slow to take is dropped. The add-on's Stop waits for
+	// its reader, which may still be busy when the channel closes.
 	Events func(ctx context.Context) (<-chan Event, error)
 	// Snapshot is the resource an event is about, as the REST API returns
 	// it, under its key in an event's data: task, message, workspace,
@@ -265,6 +306,45 @@ type Host struct {
 	// server's own changes run them. An add-on that makes such a change
 	// itself runs the hook in its transaction, so the others hear of it.
 	Hooks Hooks
+	// ClosedAccountsChanged reads Parts.ClosedAccounts' list at once, and has
+	// every instance on the database read it within seconds. Call it once the
+	// change is committed, as after an account is opened. An error leaves the
+	// list to be read in its time.
+	ClosedAccountsChanged func(ctx context.Context) error
+	// MemberRemoved is to be called once somebody no longer works on the
+	// account accountID, whether they left or were removed, after WorksOn says
+	// so. Every token of an agent launched for it so far is then refused, as
+	// they may have taken a copy, and the running ones are started again with
+	// new ones at their machine's next heartbeat. A machine connected just then
+	// gets a new token of its own by itself, unless it is in Ask: that one,
+	// like every other, is let in no more until the account's person confirms
+	// it. A machine of another account named in Ask is left alone. A code to add a
+	// machine that was not used yet adds none any more.
+	//
+	// The schedules, event triggers and workflow steps they made or changed
+	// last there, and the agents' tasks of theirs not begun, are paused with
+	// it, and so is what is made for them there from then on. A task under way
+	// goes on.
+	MemberRemoved func(ctx context.Context, m MemberLeft) error
+	// MemberRemovedIn is MemberRemoved as part of tx, the write that ends the
+	// membership: nobody is taken out without it, and nothing is raised or
+	// paused if it is rolled back. It takes no other connection. It runs the
+	// hooks on tasks, so make tx in a context from WithAfterCommit. Use it from
+	// Hooks.AccountDeleting, for each account the deleted person worked on,
+	// never from AccountDeleted, which runs again. This server reads the number at
+	// once after an account's deletion, and after the commit where tx's context
+	// is from WithAfterCommit; otherwise within seconds of it.
+	MemberRemovedIn func(tx *gorm.DB, m MemberLeft) error
+	// MemberAdded is to be called in the transaction in which somebody starts
+	// to work on an account, again or for the first time: without it, what
+	// somebody who came back makes stays paused. What was paused as they left
+	// waits until it is started again.
+	MemberAdded func(tx *gorm.DB, accountID, personID int64) error
+	// CountWorkToPause is how many MemberRemoved would pause now, and
+	// CountPausedWork how many wait in the account, whoever left. The page at
+	// PausedWorkPath lists them for its admins.
+	CountWorkToPause func(ctx context.Context, accountID, personID int64) (int64, error)
+	CountPausedWork  func(ctx context.Context, accountID int64) (int64, error)
 	// Seats are the accounts the server's license allows, and those taken.
 	Seats func(ctx context.Context) (Seats, error)
 	// Seal encrypts a secret the add-on stores and must read back, with the
@@ -272,9 +352,10 @@ type Host struct {
 	Seal func(plain string) (string, error)
 	Open func(sealed string) (string, error)
 	// HTTPClient is a client for URLs an account chose. It dials only an
-	// address it checked: never loopback, the server's own addresses or
-	// link-local and, unless allowed, no private or special-use one. It goes
-	// through the proxy the environment names, and follows no redirect.
+	// address it checked: never loopback, the server's own addresses, link-local
+	// or a cloud's metadata service and, unless allowed, no private or
+	// special-use one. It goes through the proxy the environment names, and
+	// follows no redirect.
 	// Make one and reuse it: each has its own pool of connections.
 	HTTPClient func(o HTTPOptions) *http.Client
 	// DataDir is a folder of the add-on's own on the server's disk, there
@@ -343,6 +424,26 @@ type Host struct {
 	// add-on's route answers with 201. The server's refusal is a *Refusal,
 	// a workspace the user may not open ErrNotFound.
 	PostTask func(ctx context.Context, t NewTask) (PostedTask, error)
+	// EmptyAccount deletes everything userID's account owns, with its files,
+	// and stops its agents, but keeps the account, its sign-in, picture and
+	// settings. It cannot be undone, and never runs by itself. Add-ons hear of
+	// it by Hooks.AccountEmptied; AccountDeleted does not run.
+	//
+	// stillDue is required and runs first inside the same transaction: lock the
+	// row that says the account is still to be emptied (SELECT FOR UPDATE, or
+	// write it), and answer an error if it no longer is. Nothing is deleted
+	// then, and the error is returned. It may run again, when a write under way
+	// has the transaction retried. So an account opened again is either found
+	// open here, or opened once it is already empty.
+	//
+	// One that fails has deleted nothing, and may be called again, as may one
+	// that succeeded. An account deleted or not there is ErrNotFound, and
+	// root's a *Refusal.
+	EmptyAccount func(ctx context.Context, userID int64, stillDue func(tx *gorm.DB) error) error
+	// AccountContents counts what EmptyAccount would delete now, changing
+	// nothing: rows by table name, and "files". A kind with none is left out,
+	// and what add-ons keep is not counted.
+	AccountContents func(ctx context.Context, userID int64) (map[string]int64, error)
 	// CountFinishedTasks counts userID's finished tasks: completed or
 	// rejected, and touched by nobody since before, by a change, a message, a
 	// tool call or its plan. Not among them: one a Pano doc links to or
@@ -389,10 +490,26 @@ type Parts struct {
 	// Routes registers routes on the signed-in /api/v1 router. Name each with
 	// its scope, as in r.Get(path, h).Name("project:read").
 	Routes func(r fiber.Router)
+	// PublicRoutes registers routes that need no sign-in, on a router at
+	// /api/v1/public/addons/<Name>, for requests from outside that prove who
+	// sent them, such as by a signature. The route checks that proof itself,
+	// over c.BodyRaw(), before it does anything.
+	//
+	// Nothing of a session reaches it: the request's cookies are removed, as
+	// is an Authorization that holds a bearer, or a credential with no scheme,
+	// whatever it says, and Host.PersonID and Host.AccountID are empty. A body
+	// over 1 MiB is refused with 413 and an encoded one with 415, and the
+	// server's rate limits count the request as any other. Its audit lines name
+	// an outside service. With the add-on off, the path is not found. In
+	// cluster mode any instance may answer, whichever account the request is
+	// about: make a task with Host.CreateTask here, not Host.PostTask, which
+	// offers it to the agent from the instance it runs on.
+	PublicRoutes func(r fiber.Router)
 	// AdminRoutes registers routes for the add-on's pages of the admin pages,
 	// on a router at /admin/v1/addons/<Name> that only a signed-in admin
-	// reaches. An admin is no account: Host.UserID is the admin's id there,
-	// never one to read an account's rows by, and Host.Audit names the admin.
+	// reaches. An admin is no account: Host.PersonID is the admin's id there,
+	// never one to read an account's rows by, Host.AccountID is empty, and
+	// Host.Audit names the admin.
 	AdminRoutes func(r fiber.Router)
 	// Accounts keeps the server's accounts but root's; without it only root
 	// has one. One add-on's alone: the server refuses to start with two.
@@ -404,6 +521,9 @@ type Parts struct {
 	// Authz decides what a signed-in person may do. One add-on's alone: the
 	// server refuses to start with two.
 	Authz *Authz
+	// ClosedAccounts says which accounts are closed; nil closes none. One
+	// add-on's alone: the server refuses to start with two.
+	ClosedAccounts *ClosedAccounts
 	// Start begins the add-on's background work, until ctx ends.
 	Start func(ctx context.Context) error
 	// Stop waits for that work to finish, within ctx.
@@ -425,7 +545,10 @@ type Parts struct {
 	// ReservedSeats are the addresses that hold one of the license's seats
 	// at now with no account yet, such as those with an open invitation, so
 	// a stranger's sign-up does not take it. Sign-up counts each address
-	// once, across add-ons, and none with an account or signing up.
+	// once, across add-ons, and none with an account or signing up. While the
+	// admin takes no new accounts, only these addresses may sign up: reserve
+	// them with no limit on the license too, and none that Host.Seats had no
+	// room for.
 	ReservedSeats func(ctx context.Context, now time.Time) ([]string, error)
 	// ConsentLabels are what the OAuth consent page writes beside an
 	// account's workspaces; nil writes none.
@@ -453,6 +576,16 @@ type Parts struct {
 	// GitSync is what the add-on adds to the server's Git Sync; every
 	// add-on's that gives one counts.
 	GitSync *GitSync
+	// AccountData is the add-on's section of an account's data export, and
+	// its part in importing one; every add-on's that gives one counts.
+	AccountData *AccountData
+	// DataFiles are the kinds of files of the add-on's own that a person
+	// exports and imports beside their account's.
+	DataFiles []DataFile
+	// ExportNotes are said to a person beside the export of their account's
+	// data, such as what is not in it and where that is exported; nil says
+	// nothing. An error fails the export. See ExportWithout.
+	ExportNotes func(ctx context.Context, accountID, personID int64) ([]DataNote, error)
 }
 
 // WorkspaceMemory is how a workspace's agent reads other workspaces' memory
@@ -635,6 +768,9 @@ func check(a AddOn, before []AddOn) error {
 	if err := checkLicenseContact(a); err != nil {
 		return err
 	}
+	if err := checkLicenseField(a, def); err != nil {
+		return err
+	}
 	seen := map[string]bool{}
 	for _, t := range a.Telemetry {
 		if !telemetryPattern.MatchString(t.Name) {
@@ -707,6 +843,28 @@ func checkLicenseContact(a AddOn) error {
 	return nil
 }
 
+// checkLicenseField refuses a LicenseField without its LicensedBy, or the other
+// way round, and one that is no text setting of def, the add-on's Defaults.
+func checkLicenseField(a AddOn, def map[string]any) error {
+	if a.LicenseField == "" {
+		if a.LicensedBy != nil {
+			return fmt.Errorf("%s says when the server's license covers it but not which setting holds its own key", a.Name)
+		}
+		return nil
+	}
+	if a.LicensedBy == nil {
+		return fmt.Errorf("%s names the license setting %s but not when the server's license covers it", a.Name, a.LicenseField)
+	}
+	v, ok := def[a.LicenseField]
+	if _, text := v.(string); !ok || !text && v != nil || a.LicenseField == "enabled" {
+		return fmt.Errorf("%s names %q for its license key, which is no text setting at the top of its defaults", a.Name, a.LicenseField)
+	}
+	if !IsSecret(a.LicenseField) {
+		return fmt.Errorf("%s names %q for its license key, which the config page and the audit log would show: end it in LicenseKey", a.Name, a.LicenseField)
+	}
+	return nil
+}
+
 // SealedTables are the columns a.Sealed names; an error for one that is not a
 // text column of a table of the add-on's with a primary key.
 func SealedTables(a AddOn) ([]SealedTable, error) {
@@ -744,4 +902,102 @@ func SealedTables(a AddOn) ([]SealedTable, error) {
 		out = append(out, SealedTable{Table: s.Table, Keys: s.PrimaryFieldDBNames, Column: c.Column})
 	}
 	return out, nil
+}
+
+// AccountData is an add-on's section of an account's data export, named
+// after the add-on, and how an import brings it back. All three functions are
+// required.
+type AccountData struct {
+	// Version is the shape of what Export answers, from 1. Raise it when a
+	// field changes meaning or goes, not when one is added. An import hands
+	// over sections of this version and older ones; a newer one is left out.
+	Version int
+	// Export answers the account's section, as JSON, or nil when there is
+	// nothing to export. It never holds a secret, sealed or not, nor what
+	// ExportWithout names. An error fails the whole export, so no file is
+	// short of a section unnoticed.
+	Export func(ctx context.Context, accountID int64) (json.RawMessage, error)
+	// Check says what Write would do, and writes nothing. It runs before the
+	// person approves the import, on a transaction that is rolled back, and
+	// again before anything of a section is written. A *Refusal refuses the
+	// whole file, with its Reasons, or its Message when it has none; any other
+	// error is the server's failure.
+	Check func(tx *gorm.DB, in AccountDataImport) (AccountDataResult, error)
+	// Write brings the section in, on tx, the import's transaction, once the
+	// server's own rows are written: an error, as Check's, leaves nothing of
+	// the whole import. It may run again after a failure.
+	Write func(tx *gorm.DB, in AccountDataImport) (AccountDataResult, error)
+}
+
+// DataFile is a kind of file an add-on owns, such as all there is of a team: a
+// person exports one thing of the add-on's to it, and imports it on another
+// server. The server writes, sends, takes, checks and keeps the file, and runs
+// the import, all as it does an account's; the add-on says who may, and reads
+// and writes its own rows. Every field is required but Store, Drop,
+// Exported and Imported.
+//
+// The file is gzipped JSON:
+//
+//	{"kind":"team","version":1,"exportedAt":"…","data":{…}}
+//
+// Its routes, for the signed-in person, are
+//
+//	GET  /api/v1/data/{kind}/export?of={id}
+//	POST /api/v1/data/{kind}/import?of={id}   as POST /api/v1/account/import
+//	GET  /api/v1/data/{kind}/import?of={id}   the newest import
+//
+// where of is the thing's id, as the API writes ids; an import that makes a
+// new thing leaves it out.
+type DataFile struct {
+	// Kind names the file: lower case letters and digits, starting with a
+	// letter, and neither another add-on's nor AccountFileKind. It stands in
+	// every file and never changes.
+	Kind string
+	// Version is the shape of data, as AccountData.Version.
+	Version int
+	// Name is what a person calls such a file, "a team's export", and Where the
+	// place it is imported, "in the settings of a team": who brings it anywhere
+	// else is told both.
+	Name  string
+	Where string
+	// PerDay is how many exports, and how many imports, of one thing are taken
+	// in any 24 hours. Imports that make a new one are counted for the account.
+	PerDay int
+
+	// MayExport and MayImport say whether the person may: nil, ErrNotFound for
+	// a thing they are not to know of, or a *Refusal. Any other error is the
+	// server's failure, not a no. MayImport is asked again before the import is
+	// written, which may be minutes after the person approved it.
+	MayExport func(ctx context.Context, q DataFileQuery) error
+	MayImport func(ctx context.Context, q DataFileQuery) error
+	// Export writes the file's data to w, a portion at a time: read a page of
+	// rows, write it, and keep nothing of it. No secret goes into it, sealed or
+	// not. An error fails the export, and nobody gets part of a file. What it
+	// answers are notes for the person beside the file, such as what is
+	// missing from it. It leaves out what ExportWithout names.
+	Export func(ctx context.Context, q DataFileQuery, w DataFileWriter) ([]DataNote, error)
+	// Exported is told how each export ended, for the add-on's audit lines;
+	// nil when it keeps none.
+	Exported func(ctx context.Context, q DataFileQuery, r DataFileExported)
+
+	// Check and Write are as AccountData's: Check says what Write would do and
+	// writes nothing, before the person approves and again before the import is
+	// written; Write brings it in on tx. The import is refused when what Check
+	// answers then is not what the person was shown.
+	Check func(tx *gorm.DB, in DataFileImport) (DataFileResult, error)
+	Write func(tx *gorm.DB, in DataFileImport) (DataFileResult, error)
+	// Store puts the files of the import into the server's store before its
+	// transaction, which everybody else waits for, each time under new keys, and
+	// Drop deletes them once this run did not write them: both, or neither. What
+	// Store answers is Stored of Check and Write from then on, and Drop gets it
+	// even when Store failed half way. Neither runs before the person approved,
+	// and Store runs again for an import that is tried again, though that may be
+	// in already. A server that ends in between leaves the files behind, and a
+	// failed commit, which may yet count, too.
+	Store func(ctx context.Context, in DataFileImport) (stored any, err error)
+	Drop  func(ctx context.Context, q DataFileQuery, stored any)
+	// Imported is told how each approved import ended, once and after its
+	// commit, for the add-on's audit lines. An import a server ended right after
+	// is told to nobody.
+	Imported func(ctx context.Context, q DataFileQuery, r DataFileImported)
 }

@@ -52,7 +52,7 @@ type coreAgent struct {
 
 func (s *Server) coreAgent(userID int64) *coreAgent {
 	s.t.Helper()
-	token, err := s.tokens.CreateSupervisorToken(b62(userID), auth.SupervisorResource, "access")
+	token, err := s.tokens.CreateSupervisorToken(b62(userID), "", auth.SupervisorResource, "access")
 	s.must(err)
 	a := &coreAgent{s: s, token: token}
 	a.send("initialize", map[string]any{

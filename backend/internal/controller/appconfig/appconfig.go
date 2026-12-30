@@ -48,7 +48,8 @@ var (
 	// with, the root token the admin pages are signed in with, which of the
 	// regions this server is in, which differs where the list is the same,
 	// and the MCP servers' host, which the proxy in front is set up with too
-	// and hands every instance in env vars.
+	// and hands every instance in env vars. secretsEncryptionOtherKey is no
+	// setting any more, and is kept out all the same.
 	envOnlyFields = map[string][]string{"auth": {"rootAccessToken", "secretsEncryptionKey", "secretsEncryptionOtherKey"}, "mcp": {"host"}, "regions": {"current", "home"}}
 )
 
@@ -68,6 +69,9 @@ type (
 		// Stored is the yaml config with the stored blocks laid over it, as
 		// they are: nothing is seeded or brought up to date.
 		Stored(ctx context.Context) (config.Service, error)
+		// Follow puts in use what is stored for the block key, when another
+		// server saved it.
+		Follow(ctx context.Context, key string) error
 		// AddOnsOn records that the server runs with the add-ons reading
 		// blocks on: from here on Load leaves what they adopted as it is.
 		AddOnsOn(ctx context.Context, blocks []string) error
@@ -94,14 +98,22 @@ type (
 		Base config.Service
 		// Key encrypts the rows: auth.secretsEncryptionKey, 32 bytes.
 		Key string
-		// OtherKey, when set, opens the rows Key does not:
-		// auth.secretsEncryptionOtherKey, while the key changes.
+		// OtherKey, when set, opens the rows Key does not, while the key
+		// changes.
 		OtherKey string
 		// Check refuses a config the server could not start with.
 		Check func(config.Service) error
+		// Starts, when set, refuses what the server would not start on. Load
+		// asks it before it writes, inside its transaction: it reads no
+		// database.
+		Starts func(config.Service) error
 		// AddOns are the add-ons' blocks, by key. One with an EnabledEnv is
 		// on in every config the controller makes, whatever is stored.
 		AddOns map[string]entity.AppConfigurationAddOn
+		// ServerLicensed, if set, is whether the server's license, as it is
+		// now, covers the add-on reading block. It is asked at each List and
+		// Update, for the add-ons with a LicenseField.
+		ServerLicensed func(block string) bool
 		// Adopts are the settings the add-ons take over, in or out of use.
 		Adopts []Adoption
 		// CheckAddOn, if set, refuses a config the add-on reading block would
@@ -130,6 +142,7 @@ type (
 		key    string
 		other  string
 		check  func(config.Service) error
+		starts func(config.Service) error
 		addOns map[string]entity.AppConfigurationAddOn
 		// built guards what AddOnsBuilt writes in addOns.
 		built sync.RWMutex
@@ -139,6 +152,8 @@ type (
 		adopts []Adoption
 		// checkAddOn is Params.CheckAddOn.
 		checkAddOn func(string, config.Service) error
+		// licensed is Params.ServerLicensed.
+		licensed func(block string) bool
 
 		appURL func(config.Service) string
 		signIn func(config.Service) []string
@@ -146,6 +161,12 @@ type (
 		saved  func(key string, next config.Service) bool
 		// running is what this process runs with.
 		running inUse
+		// telling holds one block at a time put in use, and told counts them:
+		// see Follow.
+		telling sync.Mutex
+		told    int
+		// handed is each block as Params.Saved last got it, taken or not.
+		handed map[string]map[string]any
 		// renewed are the secrets this process made at its start, as
 		// block.setting. Load alone writes it, before anything else reads it.
 		renewed []string
@@ -160,9 +181,9 @@ func New(p Params) (Controller, error) {
 		return nil, fmt.Errorf("auth.secretsEncryptionKey: the config is encrypted with it, so it must be 32 bytes, not %d", len(p.Key))
 	}
 	if p.OtherKey != "" && len(p.OtherKey) != 32 {
-		return nil, fmt.Errorf("auth.secretsEncryptionOtherKey: what it opens was encrypted with a key of 32 bytes, not %d", len(p.OtherKey))
+		return nil, fmt.Errorf("the other encryption key: what it opens was encrypted with a key of 32 bytes, not %d", len(p.OtherKey))
 	}
-	return &controller{other: p.OtherKey, db: p.DB, repo: appconfigs.New(p.DB), base: p.Base, key: p.Key, check: p.Check, addOns: maps.Clone(p.AddOns), adopts: p.Adopts, checkAddOn: p.CheckAddOn, appURL: p.AppURL, signIn: p.SignInURLs, defURL: p.DefaultBaseURL, saved: p.Saved}, nil
+	return &controller{other: p.OtherKey, db: p.DB, repo: appconfigs.New(p.DB), base: p.Base, key: p.Key, check: p.Check, starts: p.Starts, addOns: maps.Clone(p.AddOns), adopts: p.Adopts, checkAddOn: p.CheckAddOn, licensed: p.ServerLicensed, appURL: p.AppURL, signIn: p.SignInURLs, defURL: p.DefaultBaseURL, saved: p.Saved}, nil
 }
 
 // Keys lists the blocks kept in the database.
@@ -187,6 +208,10 @@ func (c *controller) Load(ctx context.Context) (config.Service, error) {
 	var logs []func()
 	err := c.repo.Change(ctx, func(rows []model.AppConfiguration) ([]model.AppConfiguration, error) {
 		up, err := c.settled(ctx, rows)
+		if err == nil && len(up.changed) > 0 {
+			// Refused, nothing is written.
+			err = c.startsOn(append(slices.Clone(rows), up.changed...))
+		}
 		logs, c.renewed = up.logs, up.renewed
 		return up.changed, err
 	})
@@ -530,6 +555,9 @@ func (c *controller) checkEnabled(key string, block, old map[string]any) error {
 // empty field keeps the default.
 func (c *controller) shown(key string, val []byte, cfg config.Service) entity.AppConfiguration {
 	out := entity.AppConfiguration{Key: key, Value: masked(val), Env: c.env(key), AppURL: c.appURLFor(key, cfg), SignInURLs: c.signInURLsFor(key, cfg), AddOn: c.addOn(key), WaitsForRestart: c.waiting(key, cfg)}
+	if a := out.AddOn; a != nil && a.LicenseField != "" && c.licensed != nil {
+		a.ServerLicensed = c.licensed(key)
+	}
 	if key == "auth" {
 		out.UnusedAccounts = c.unused.Load()
 	}
@@ -776,6 +804,13 @@ func (c *controller) stored(ctx context.Context) ([]model.AppConfiguration, map[
 	if err != nil {
 		return nil, nil, err
 	}
+	c.read(blocks)
+	return rows, blocks, nil
+}
+
+// read leaves of blocks what the server reads: no row that is no block, and no
+// setting yaml has dropped.
+func (c *controller) read(blocks map[string][]byte) {
 	delete(blocks, setAsideKey)
 	delete(blocks, adoptedKey)
 	for _, key := range c.keys() {
@@ -787,7 +822,24 @@ func (c *controller) stored(ctx context.Context) ([]model.AppConfiguration, map[
 			blocks[key], _ = json.Marshal(known(block, yaml))
 		}
 	}
-	return rows, blocks, nil
+}
+
+// startsOn refuses rows, a later one of a key taking the earlier's place, that
+// the server would not start on.
+func (c *controller) startsOn(rows []model.AppConfiguration) error {
+	if c.starts == nil {
+		return nil
+	}
+	blocks, err := c.decrypt(rows)
+	if err != nil {
+		return err
+	}
+	c.read(blocks)
+	next, err := c.overlay(blocks)
+	if err != nil {
+		return err
+	}
+	return c.starts(next)
 }
 
 // revision names the block key as it is stored now: its row's nonce, which is
@@ -823,9 +875,9 @@ func (c *controller) decrypt(rows []model.AppConfiguration) (map[string][]byte, 
 		if err != nil {
 			tried := "auth.secretsEncryptionKey"
 			if c.other != "" {
-				tried += " or auth.secretsEncryptionOtherKey"
+				tried += " or the second key"
 			}
-			return nil, fmt.Errorf("config %s: cannot decrypt it with %s: %w: it was encrypted with another key. If AGENTRQ_SECRETS_ENCRYPTION_KEY was changed by mistake, put the earlier value back, or empty it if there was none. If a backup from before a key change was restored, keep the new key, set AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY to the backup's key, start the server and run agentrq rekey", r.ConfigKey, tried, err)
+			return nil, fmt.Errorf("config %s: cannot decrypt it with %s: %w: it was encrypted with another key. If AGENTRQ_SECRETS_ENCRYPTION_KEY was changed by mistake, put the earlier value back, or empty it if there was none. If the key is being changed, or a backup from before a change was restored, keep the new key, put a comma and the old or the backup's key after it, start the server and run agentrq rekey", r.ConfigKey, tried, err)
 		}
 		block, err := decodeObject([]byte(plain))
 		if err != nil {

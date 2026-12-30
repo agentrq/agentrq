@@ -84,6 +84,7 @@ func (f *fakeMCPManager) Agents(workspaceID int64) []agentlink.AgentState { retu
 type fakeWorkspaceServer struct {
 	verdict          entity.PermissionVerdict
 	autoAllowedCalls int
+	handOvers        int
 
 	modelID    string
 	modelCalls int
@@ -100,7 +101,8 @@ type fakeWorkspaceServer struct {
 	// cancelled records each task SendCancelNotification was asked to stop.
 	cancelled []int64
 	// stopped is those of them that were the person's own Stop.
-	stopped []int64
+	stopped    []int64
+	turnsEnded []int64
 
 	// elicitErr is RespondToElicitation's answer: nobody waiting, when set.
 	elicitErr error
@@ -121,6 +123,7 @@ type fakeWorkspaceServer struct {
 	notifiedContent     string
 	notifiedAttachments []entity.Attachment
 	notifiedMessages    []int64
+	notifiedOffer       bool
 
 	// notes are the workspace's notes AgentTaskBody appends; handedOver
 	// records each task it was asked for, with the note id it was given.
@@ -192,6 +195,15 @@ func (f *fakeWorkspaceServer) StopTask(ctx context.Context, taskID int64) mcpctr
 	return f.SendCancelNotification(ctx, taskID)
 }
 
+func (f *fakeWorkspaceServer) EndTurn(ctx context.Context, taskID int64) mcpctrl.StopOutcome {
+	f.turnsEnded = append(f.turnsEnded, taskID)
+	return f.stopOutcome
+}
+
+func (f *fakeWorkspaceServer) HandOverSoon() {
+	f.handOvers++
+}
+
 // The rest of the interface, which these tests do not exercise. Present because
 // the handler needs them, not because anything here asserts on them.
 
@@ -201,6 +213,7 @@ func (f *fakeWorkspaceServer) SendChannelNotification(ctx context.Context, taskI
 	f.notifiedContent = content
 	f.notifiedAttachments = attachments
 	f.notifiedMessages = agentlink.MessagesOf(ctx)
+	_, f.notifiedOffer = agentlink.TaskOfferOf(ctx)
 }
 
 func (f *fakeWorkspaceServer) AgentTaskBody(ctx context.Context, taskID, agentNoteID int64, body string) string {
@@ -222,7 +235,7 @@ func (f *fakeWorkspaceServer) SendPermissionVerdict(_ context.Context, v entity.
 	return nil
 }
 
-func (f *fakeWorkspaceServer) RespondToElicitation(requestID, action string, content map[string]any) error {
+func (f *fakeWorkspaceServer) RespondToElicitation(_ context.Context, requestID, action string, content map[string]any) error {
 	f.elicitAction, f.elicitContent = action, content
 	return f.elicitErr
 }

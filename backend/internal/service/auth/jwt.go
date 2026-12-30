@@ -5,6 +5,7 @@
 package auth
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -33,8 +34,10 @@ const ErrConnectStateExpired err = "connect state expired"
 type ctxKey uint8
 
 const (
-	CtxKeyMCPClaims    ctxKey = 1
-	ActorHumanAudience        = "actor:human"
+	CtxKeyMCPClaims ctxKey = 1
+	// accountAudience ends the audience of a token that names another account.
+	accountAudience    = ":account"
+	ActorHumanAudience = "actor:human"
 
 	// RefreshHumanAudience marks a browser/desktop refresh token. Deliberately
 	// distinct from the MCP flow's "refresh": that one is an agent credential
@@ -155,6 +158,10 @@ type TokenConfig struct {
 	// former, and goes on working. Any other id is answered as it is. Nil
 	// reads every id as it is.
 	CurrentAccount func(userID string) string
+	// Members answers for members' agent tokens; nil refuses them all.
+	Members Members
+	// Numbers ends launched agents' tokens; nil ends none.
+	Numbers Numbers
 }
 
 type Claims struct {
@@ -166,6 +173,98 @@ type Claims struct {
 	// CodeChallenge is the PKCE challenge an authorization code was issued
 	// for; the token endpoint redeems the code only with its verifier.
 	CodeChallenge string `json:"cch,omitempty"`
+	// Account is the account the person of a session or a ticket works on,
+	// when it is not their own. AccountID reads it.
+	Account string `json:"acc,omitempty"`
+	// Member is who an agent's token is made for on an account not theirs.
+	// Only a token signed with the members' key carries it.
+	Member string `json:"mbr,omitempty"`
+	// Number is the account's number a launched agent's token was made under.
+	Number int64 `json:"num,omitempty"`
+	// ByHand marks a token a person was given, which no number ends. One from
+	// before the mark has none, and counts as launched.
+	ByHand bool `json:"hnd,omitempty"`
+	// Devices is a device token's: who works on which account in one browser.
+	Devices []DeviceAccount `json:"devs,omitempty"`
+}
+
+// DeviceAccount is the account a person last chose to work on in a browser.
+type DeviceAccount struct {
+	Person  string `json:"p"`
+	Account string `json:"a"`
+}
+
+// A device token keeps that choice for as long as a browser keeps a cookie.
+const (
+	DeviceAudience = "device"
+	DeviceTokenTTL = 400 * 24 * time.Hour
+)
+
+func (s *tokenService) CreateDeviceToken(accounts []DeviceAccount) (string, error) {
+	claims := Claims{
+		Devices: accounts,
+		RegisteredClaims: jwt.RegisteredClaims{
+			ExpiresAt: jwt.NewNumericDate(time.Now().Add(DeviceTokenTTL)),
+			Audience:  jwt.ClaimStrings{DeviceAudience},
+		},
+		WorkspaceClaims: WorkspaceClaims{Region: s.region.ID},
+	}
+	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(s.apiSecret)
+}
+
+// ValidateDeviceToken accepts only a token minted by CreateDeviceToken. It is
+// no credential: it says which account to renew a session for, once the person
+// is signed in by their own.
+func (s *tokenService) ValidateDeviceToken(tokenStr string) ([]DeviceAccount, error) {
+	claims, err := s.validate(s.apiSecret, tokenStr)
+	if err != nil {
+		return nil, err
+	}
+	if !HasAudience(claims, DeviceAudience) {
+		return nil, errInvalidToken
+	}
+	// Ids from before a server's root moved name it still.
+	if s.current != nil {
+		for i, d := range claims.Devices {
+			claims.Devices[i] = DeviceAccount{s.current(d.Person), s.current(d.Account)}
+		}
+	}
+	return claims.Devices, nil
+}
+
+// deviceTokenKeeps is how old a device token gets before a renewal writes it
+// again. Not at each: one answered after a switch would put the old choice back.
+const deviceTokenKeeps = 30 * 24 * time.Hour
+
+// DeviceTokenAged reports whether a token ValidateDeviceToken takes is due to
+// be written again, long before it ends.
+func (s *tokenService) DeviceTokenAged(tokenStr string) bool {
+	claims, err := s.validate(s.apiSecret, tokenStr)
+	return err == nil && HasAudience(claims, DeviceAudience) && time.Until(claims.ExpiresAt.Time) < DeviceTokenTTL-deviceTokenKeeps
+}
+
+// audienceFor is the audience of a token of kind aud: its own when it names
+// another account than the person's, so a server that does not know `acc`
+// refuses it instead of serving the person's own account.
+func audienceFor(aud, account string) string {
+	if account == "" {
+		return aud
+	}
+	return aud + accountAudience
+}
+
+// AccountID is the account whose things the ticket's subject works on.
+func (c *Claims) AccountID() string {
+	return cmp.Or(c.Account, c.Subject)
+}
+
+// otherAccount is accountID when it is not the person's own: a token says
+// nothing of an account then, as before there could be another.
+func otherAccount(personID, accountID string) string {
+	if accountID == personID {
+		return ""
+	}
+	return accountID
 }
 
 type StateClaims struct {
@@ -213,6 +312,9 @@ type OAuthConsent struct {
 	ClientID    string `json:"cid"`
 	RedirectURI string `json:"ruri"`
 	State       string `json:"st"`
+	// Account is the account access is given to, when it is not the
+	// person's own.
+	Account string `json:"acc,omitempty"`
 }
 
 type OAuthConsentClaims struct {
@@ -231,16 +333,23 @@ type MCPSession struct {
 }
 
 type TokenService interface {
-	CreateToken(userID, email, name, picture string) (string, error)
+	CreateDeviceToken(accounts []DeviceAccount) (string, error)
+	ValidateDeviceToken(token string) ([]DeviceAccount, error)
+	DeviceTokenAged(token string) bool
+	CreateToken(personID, accountID, email, name, picture string) (string, error)
 	CreateRefreshToken(userID string) (string, error)
 	ValidateRefreshToken(tokenStr string) (*Claims, error)
-	CreateMCPToken(userID, workspaceID, tokenType string) (string, error)
-	CreateSupervisorToken(userID, resource, tokenType string) (string, error)
-	CreateSupervisorLaunchToken(userID, workspaceID string) (string, error)
-	CreateOAuthCodeToken(userID, workspaceID, codeChallenge string) (string, error)
-	CreateTerminalTicket(userID, sessionID string) (string, error)
+	CreateMCPToken(userID string, by Member, workspaceID, tokenType string) (string, error)
+	CreateSupervisorToken(userID string, by Member, resource, tokenType string) (string, error)
+	CreateSupervisorLaunchToken(userID string, by Member, workspaceID string, number int64) (string, error)
+	CreateLaunchToken(userID, workspaceID string, number int64) (string, error)
+	CreateOAuthCodeToken(userID string, by Member, workspaceID, codeChallenge string) (string, error)
+	ValidateAgentToken(ctx context.Context, tokenStr string) (*Claims, error)
+	AgentClaimsUnasked(tokenStr string) (*Claims, error)
+	MemberGone(ctx context.Context, claims *Claims) <-chan struct{}
+	CreateTerminalTicket(personID, accountID, sessionID string) (string, error)
 	ValidateTerminalTicket(tokenStr, sessionID string) (*Claims, error)
-	CreateBrowserTicket(userID string) (string, error)
+	CreateBrowserTicket(personID, accountID string) (string, error)
 	ValidateBrowserTicket(tokenStr string) (*Claims, error)
 	CreateOAuthStateToken(redirectURL, provider string) (string, error)
 	CreateConnectStateToken(userID, workspaceID, provider string) (string, error)
@@ -263,9 +372,14 @@ type tokenService struct {
 	// rather than being it, so a session id never verifies as a token and no
 	// token verifies as a session id.
 	sessionKey []byte
-	region     Region
-	deleted    func(userID string) bool
-	current    func(userID string) string
+	// memberKey signs a member's agent tokens and the numbered ones, derived
+	// likewise.
+	memberKey []byte
+	numbers   Numbers
+	members   Members
+	region    Region
+	deleted   func(userID string) bool
+	current   func(userID string) string
 }
 
 func NewTokenService(cfg TokenConfig) TokenService {
@@ -278,26 +392,32 @@ func NewTokenService(cfg TokenConfig) TokenService {
 		apiSecret:  []byte(cfg.APISecret),
 		mcpSecret:  []byte(cfg.MCPSecret),
 		sessionKey: deriveKey([]byte(cfg.MCPSecret), mcpSessionKeyLabel),
+		memberKey:  deriveKey([]byte(cfg.MCPSecret), memberKeyLabel),
+		numbers:    cfg.Numbers,
+		members:    cfg.Members,
 		region:     cfg.Region,
 		deleted:    cfg.AccountDeleted,
 		current:    cfg.CurrentAccount,
 	}
 }
 
-// readSubject is the one place a verified token's account is read: its id
-// now. Call it only once the signature holds.
+// readSubject is where a verified token's subject is read: its account's id
+// now (validate does the same for a ticket's other account). Call it only once
+// the signature holds.
 func (s *tokenService) readSubject(claims *jwt.RegisteredClaims) {
 	if s.current != nil {
 		claims.Subject = s.current(claims.Subject)
 	}
 }
 
-func (s *tokenService) CreateToken(userID, email, name, picture string) (string, error) {
+func (s *tokenService) CreateToken(personID, accountID, email, name, picture string) (string, error) {
+	other := otherAccount(personID, accountID)
 	claims := Claims{
+		Account: other,
 		RegisteredClaims: jwt.RegisteredClaims{
-			Subject:   userID,
+			Subject:   personID,
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(24 * time.Hour)),
-			Audience:  jwt.ClaimStrings{ActorHumanAudience},
+			Audience:  jwt.ClaimStrings{audienceFor(ActorHumanAudience, other)},
 		},
 		WorkspaceClaims: WorkspaceClaims{Region: s.region.ID},
 		Email:           email,
@@ -345,24 +465,24 @@ func (s *tokenService) ValidateRefreshToken(tokenStr string) (*Claims, error) {
 	return claims, nil
 }
 
-func (s *tokenService) CreateMCPToken(userID, workspaceID, tokenType string) (string, error) {
-	return s.createMCPToken(userID, workspaceID, tokenType, WorkspaceMCPTokenTTL)
+func (s *tokenService) CreateMCPToken(userID string, by Member, workspaceID, tokenType string) (string, error) {
+	return s.createMCPToken(userID, by, workspaceID, tokenType, WorkspaceMCPTokenTTL)
 }
 
 // CreateSupervisorToken mints a supervisor (CoreMCP) token for resource: a
 // refresh token lasts SupervisorRefreshTokenTTL, any other
 // SupervisorAccessTokenTTL.
-func (s *tokenService) CreateSupervisorToken(userID, resource, tokenType string) (string, error) {
+func (s *tokenService) CreateSupervisorToken(userID string, by Member, resource, tokenType string) (string, error) {
 	ttl := SupervisorAccessTokenTTL
 	if tokenType == "refresh" {
 		ttl = SupervisorRefreshTokenTTL
 	}
-	return s.createMCPToken(userID, resource, tokenType, ttl)
+	return s.createMCPToken(userID, by, resource, tokenType, ttl)
 }
 
 // CreateSupervisorLaunchToken mints the supervisor token agentrqd writes for
 // the agent it launches in workspaceID (base62), the supervisor workspace.
-func (s *tokenService) CreateSupervisorLaunchToken(userID, workspaceID string) (string, error) {
+func (s *tokenService) CreateSupervisorLaunchToken(userID string, by Member, workspaceID string, number int64) (string, error) {
 	claims := Claims{
 		RegisteredClaims: jwt.RegisteredClaims{
 			Subject:   userID,
@@ -370,11 +490,27 @@ func (s *tokenService) CreateSupervisorLaunchToken(userID, workspaceID string) (
 			Audience:  jwt.ClaimStrings{SupervisorResource, SupervisorLaunchToken, launchWorkspacePrefix + workspaceID},
 		},
 		WorkspaceClaims: s.workspaceClaims(workspaceID),
+		Number:          number,
 	}
-	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(s.mcpSecret)
+	return s.signAgent(claims, by)
 }
 
-func (s *tokenService) createMCPToken(userID, workspaceID, tokenType string, ttl time.Duration) (string, error) {
+// CreateLaunchToken mints the workspace token agentrqd writes for an agent it
+// launches, under the account's number.
+func (s *tokenService) CreateLaunchToken(userID, workspaceID string, number int64) (string, error) {
+	claims := s.mcpClaims(userID, workspaceID, "access", WorkspaceMCPTokenTTL)
+	claims.Number = number
+	return s.signAgent(claims, "")
+}
+
+// createMCPToken mints a token a person is given, which no number ends.
+func (s *tokenService) createMCPToken(userID string, by Member, workspaceID, tokenType string, ttl time.Duration) (string, error) {
+	claims := s.mcpClaims(userID, workspaceID, tokenType, ttl)
+	claims.ByHand = true
+	return s.signAgent(claims, by)
+}
+
+func (s *tokenService) mcpClaims(userID, workspaceID, tokenType string, ttl time.Duration) Claims {
 	claims := Claims{
 		RegisteredClaims: jwt.RegisteredClaims{
 			Subject:   userID,
@@ -389,9 +525,7 @@ func (s *tokenService) createMCPToken(userID, workspaceID, tokenType string, ttl
 	if tokenType != "" {
 		claims.Audience = append(claims.Audience, tokenType)
 	}
-
-	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
-	return token.SignedString(s.mcpSecret)
+	return claims
 }
 
 func HasAudience(claims *Claims, audience string) bool {
@@ -460,10 +594,10 @@ func (s *tokenService) ValidateClientRegistrationToken(tokenStr string) (*Client
 
 // CreateOAuthConsentToken mints the token the consent page posts back with
 // Allow, bound to the person it was shown to and to the request it describes.
-func (s *tokenService) CreateOAuthConsentToken(userID string, consent OAuthConsent) (string, error) {
+func (s *tokenService) CreateOAuthConsentToken(personID string, consent OAuthConsent) (string, error) {
 	claims := OAuthConsentClaims{
 		RegisteredClaims: jwt.RegisteredClaims{
-			Subject:   userID,
+			Subject:   personID,
 			Audience:  jwt.ClaimStrings{OAuthConsentAudience},
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(OAuthConsentTTL)),
 		},
@@ -500,7 +634,7 @@ func (s *tokenService) ValidateOAuthConsentToken(tokenStr, userID string, consen
 
 // CreateOAuthCodeToken mints an authorization code. Its ID is how the token
 // endpoints tell that it was redeemed already.
-func (s *tokenService) CreateOAuthCodeToken(userID, workspaceID, codeChallenge string) (string, error) {
+func (s *tokenService) CreateOAuthCodeToken(userID string, by Member, workspaceID, codeChallenge string) (string, error) {
 	claims := Claims{
 		RegisteredClaims: jwt.RegisteredClaims{
 			ID:        rand.Text(),
@@ -509,6 +643,7 @@ func (s *tokenService) CreateOAuthCodeToken(userID, workspaceID, codeChallenge s
 		},
 		WorkspaceClaims: s.workspaceClaims(workspaceID),
 		CodeChallenge:   codeChallenge,
+		ByHand:          true,
 	}
 
 	if workspaceID != "" {
@@ -516,8 +651,7 @@ func (s *tokenService) CreateOAuthCodeToken(userID, workspaceID, codeChallenge s
 	}
 	claims.Audience = append(claims.Audience, "authorization_code")
 
-	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
-	return token.SignedString(s.mcpSecret)
+	return s.signAgent(claims, by)
 }
 
 // CreateTerminalTicket mints the credential a browser presents when it opens
@@ -528,12 +662,14 @@ func (s *tokenService) CreateOAuthCodeToken(userID, workspaceID, codeChallenge s
 // against a different one. `sessionID` is the numeric form, because that is
 // what the socket handler has in its hand — it is given a uint64 by the router
 // and never sees the base62 spelling.
-func (s *tokenService) CreateTerminalTicket(userID, sessionID string) (string, error) {
+func (s *tokenService) CreateTerminalTicket(personID, accountID, sessionID string) (string, error) {
+	other := otherAccount(personID, accountID)
 	claims := Claims{
+		Account: other,
 		RegisteredClaims: jwt.RegisteredClaims{
-			Subject:   userID,
+			Subject:   personID,
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(TerminalTicketTTL)),
-			Audience:  jwt.ClaimStrings{sessionID, TerminalTicketAudience},
+			Audience:  jwt.ClaimStrings{sessionID, audienceFor(TerminalTicketAudience, other)},
 		},
 		WorkspaceClaims: WorkspaceClaims{Region: s.region.ID},
 	}
@@ -557,7 +693,7 @@ func (s *tokenService) ValidateTerminalTicket(tokenStr, sessionID string) (*Clai
 	if err != nil {
 		return nil, err
 	}
-	if !HasAudience(claims, TerminalTicketAudience) {
+	if !HasAudience(claims, audienceFor(TerminalTicketAudience, claims.Account)) {
 		return nil, errNotTerminalTicket
 	}
 	if sessionID == "" || !HasAudience(claims, sessionID) {
@@ -568,12 +704,14 @@ func (s *tokenService) ValidateTerminalTicket(tokenStr, sessionID string) (*Clai
 
 // CreateBrowserTicket mints the credential the extension presents when it
 // opens the browser socket.
-func (s *tokenService) CreateBrowserTicket(userID string) (string, error) {
+func (s *tokenService) CreateBrowserTicket(personID, accountID string) (string, error) {
+	other := otherAccount(personID, accountID)
 	claims := Claims{
+		Account: other,
 		RegisteredClaims: jwt.RegisteredClaims{
-			Subject:   userID,
+			Subject:   personID,
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(BrowserTicketTTL)),
-			Audience:  jwt.ClaimStrings{BrowserTicketAudience},
+			Audience:  jwt.ClaimStrings{audienceFor(BrowserTicketAudience, other)},
 		},
 		WorkspaceClaims: WorkspaceClaims{Region: s.region.ID},
 	}
@@ -587,7 +725,7 @@ func (s *tokenService) ValidateBrowserTicket(tokenStr string) (*Claims, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !HasAudience(claims, BrowserTicketAudience) {
+	if !HasAudience(claims, audienceFor(BrowserTicketAudience, claims.Account)) {
 		return nil, errNotBrowserTicket
 	}
 	return claims, nil
@@ -680,7 +818,7 @@ func (s *tokenService) ValidateSessionToken(tokenStr string) (*Claims, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !HasAudience(claims, ActorHumanAudience) {
+	if !HasAudience(claims, audienceFor(ActorHumanAudience, claims.Account)) {
 		return nil, errNotSessionToken
 	}
 	return claims, nil
@@ -689,7 +827,11 @@ func (s *tokenService) ValidateSessionToken(tokenStr string) (*Claims, error) {
 // ValidateToken checks a token signed with the MCP secret: a workspace or
 // supervisor token, or an OAuth code. Callers check its audience.
 func (s *tokenService) ValidateToken(tokenStr string) (*Claims, error) {
-	return s.validate(s.mcpSecret, tokenStr)
+	claims, err := s.validate(s.mcpSecret, tokenStr)
+	if err == nil && claims.Member != "" {
+		return nil, errInvalidToken
+	}
+	return claims, err
 }
 
 // validate checks a token's signature, its region and that its account was not
@@ -718,7 +860,14 @@ func (s *tokenService) validate(secret []byte, tokenStr string) (*Claims, error)
 			return nil, err
 		}
 		s.readSubject(&claims.RegisteredClaims)
-		if s.deleted != nil && s.deleted(claims.Subject) {
+		if claims.Account != "" && s.current != nil {
+			claims.Account = s.current(claims.Account)
+		}
+		if claims.Member != "" && s.current != nil {
+			claims.Member = s.current(claims.Member)
+		}
+		if s.deleted != nil && (s.deleted(claims.Subject) || claims.Account != "" && s.deleted(claims.Account) ||
+			claims.Member != "" && s.deleted(claims.Member)) {
 			return nil, ErrAccountDeleted
 		}
 		return claims, nil

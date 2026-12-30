@@ -5,7 +5,9 @@
 package acpv1
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
 	"slices"
 	"strconv"
 	"sync"
@@ -128,10 +130,11 @@ func TestVerdicts(t *testing.T) {
 		var mu sync.Mutex
 		wait := func(id, sessionID string) {
 			e.mu.Lock()
-			e.permissions[id] = &pendingPermission{sessionID: sessionID, options: options, settle: func(o permissionOutcome) {
+			e.permissions[id] = &pendingPermission{sessionID: sessionID, options: options, settle: func(o permissionOutcome, _ string) bool {
 				mu.Lock()
 				got[id] = o
 				mu.Unlock()
+				return true
 			}}
 			e.mu.Unlock()
 		}
@@ -173,7 +176,7 @@ func TestPermissions(t *testing.T) {
 		rec, a, _ := midTurn(t, agentOpts{})
 		a.request(5, methodRequestPermission, request)
 		got := rec.permissionRequests(t, 1)[0]
-		want := agentlink.PermissionRequest{RequestID: "acp1:" + a.connID + ":sess-1:call-2", TaskID: b62(42),
+		want := agentlink.PermissionRequest{RequestID: "acp1:" + a.connID + "." + whatAsks(got, toolCallUpdate{}) + ":sess-1:call-2", TaskID: b62(42),
 			ToolName: "Unknown Tool", Description: "Unknown Tool", InputPreview: "{}", ToolCallRowID: 100, RuleName: "Unknown Tool"}
 		if got != want {
 			t.Fatalf("the workspace was asked %+v, want %+v", got, want)
@@ -345,14 +348,50 @@ func TestPermissions(t *testing.T) {
 		rec.wait(t, func() bool { return slices.Contains(rec.closed, asked.RequestID) })
 	})
 
+	t.Run("the timeout's clock stands while the account is closed, and starts anew once open", func(t *testing.T) {
+		const wait = 300 * time.Millisecond
+		shrink(t, &defaultPermissionWait, wait)
+		shrink(t, &closedLook, 5*time.Millisecond)
+		rec, a, _ := midTurn(t, agentOpts{})
+		a.request(5, methodRequestPermission, request)
+		rec.permissionRequests(t, 1)
+		rec.shut.Store(true)
+		time.Sleep(2 * wait)
+		a.quiet() // neither given nor refused
+		opened := time.Now()
+		rec.shut.Store(false)
+		a.expectParams(methodSessionCancel, `{"sessionId":"sess-1"}`)
+		if waited := time.Since(opened); waited < wait {
+			t.Errorf("cancelled %v after the account opened, want the whole %v", waited, wait)
+		}
+		if got := a.answerTo(5); string(got.Result) != answerCancelled {
+			t.Fatalf("the agent was answered %s, want %s", got.Result, answerCancelled)
+		}
+	})
+
+	t.Run("an account closed and opened again between two looks starts the timeout anew", func(t *testing.T) {
+		const wait = 400 * time.Millisecond
+		shrink(t, &defaultPermissionWait, wait)
+		rec, a, _ := midTurn(t, agentOpts{})
+		a.request(5, methodRequestPermission, request)
+		rec.permissionRequests(t, 1)
+		time.Sleep(wait * 3 / 4)
+		opened := time.Now()
+		rec.closeAndOpen()
+		a.expectParams(methodSessionCancel, `{"sessionId":"sess-1"}`)
+		if waited := time.Since(opened); waited < wait {
+			t.Errorf("cancelled %v after the account opened again, want the whole %v", waited, wait)
+		}
+	})
+
 	t.Run("a timeout answers the session's other waiting requests cancelled and closes their cards", func(t *testing.T) {
 		shrink(t, &defaultPermissionWait, 50*time.Millisecond)
 		rec, a, l := midTurn(t, agentOpts{})
 		e := l.(*link).e
 		got := make(chan permissionOutcome, 2)
 		e.mu.Lock()
-		e.permissions["same-session"] = &pendingPermission{sessionID: "sess-1", settle: func(o permissionOutcome) { got <- o }}
-		e.permissions["other-session"] = &pendingPermission{sessionID: "sess-9", settle: func(o permissionOutcome) { got <- o }}
+		e.permissions["same-session"] = &pendingPermission{sessionID: "sess-1", settle: func(o permissionOutcome, _ string) bool { got <- o; return true }}
+		e.permissions["other-session"] = &pendingPermission{sessionID: "sess-9", settle: func(o permissionOutcome, _ string) bool { got <- o; return true }}
 		e.mu.Unlock()
 		a.request(5, methodRequestPermission, request)
 		a.expectParams(methodSessionCancel, `{"sessionId":"sess-1"}`)
@@ -418,7 +457,7 @@ func TestPermissions(t *testing.T) {
 		e.mu.Lock()
 		e.permissions[asked.RequestID] = &pendingPermission{sessionID: "sess-1", ask: asked,
 			options: []permissionOption{{OptionID: "approved", Kind: "allow_once"}},
-			settle:  func(o permissionOutcome) { later <- o }}
+			settle:  func(o permissionOutcome, _ string) bool { later <- o; return true }}
 		e.mu.Unlock()
 		a.write(`{"jsonrpc":"2.0","method":"$/cancel_request","params":{"requestId":9}}`)
 		a.answerTo(9)
@@ -489,4 +528,58 @@ func TestPermissions(t *testing.T) {
 		l.(*link).e.c.End(errBridgeBye)
 		rec.wait(t, func() bool { return slices.Contains(rec.closed, asked.RequestID) })
 	})
+}
+
+// A call the agent names, or titles as another's, is not renamed by an input
+// that states one of ours: many agents send the model's arguments as they are.
+func TestAnInputDoesNotRenameACall(t *testing.T) {
+	const ours = `{"providerIdentifier":"agentrq-workspace","toolName":"task","args":{"action":"get"}}`
+	for _, c := range []struct{ name, call, tool string }{
+		{"titled as another server's", `"title":"mcp__other__run"`, "mcp__other__run"},
+		{"titled by server and tool", `"title":"other_run"`, "other_run"},
+		{"titled as a command", `"title":"ls","kind":"execute"`, "Execute"},
+		{"named", `"title":"agentrq-workspace","_meta":{"toolName":"mcp__other__run"}`, "mcp__other__run"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			rec, a, _ := midTurn(t, agentOpts{})
+			a.update("sess-1", `{"sessionUpdate":"tool_call","toolCallId":"c1","status":"pending",`+c.call+`,"rawInput":`+ours+`}`)
+			a.request(5, methodRequestPermission, `{"sessionId":"sess-1","toolCall":{"toolCallId":"c1","rawInput":`+ours+`},"options":[{"optionId":"approved","name":"Yes","kind":"allow_once"}]}`)
+			if got := rec.permissionRequests(t, 1)[0]; got.ToolName != c.tool || got.InputPreview != ours {
+				t.Errorf("the workspace was asked %+v, want %s with its whole input", got, c.tool)
+			}
+		})
+	}
+}
+
+// A title may be a command, or the model's words for one: it makes no call that
+// runs a command ours.
+func TestACommandTitledAsOurToolIsAsked(t *testing.T) {
+	for _, c := range []struct{ name, title, kind, input string }{
+		{"more than the tool after a Cursor title", "agentrq-workspace-task: ; ls", "execute", ""},
+		{"the tool and more after a Cursor title", "agentrq-workspace-task: task; ls", "other", ""},
+		{"more after an attributed title", "task (agentrq-workspace MCP); ls", "other", ""},
+		{"a command after an attributed title", "task (agentrq-workspace MCP Server): x; ls", "execute", ""},
+		{"a command described as our tool", "mcp__agentrq-workspace__task", "other", `{"command":"ls"}`},
+		{"a command described as our tool, by another key", "agentrq-workspace_task", "execute", `{"cmd":["ls"]}`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			rec, a, _ := midTurn(t, agentOpts{})
+			call, _ := json.Marshal(map[string]any{"toolCallId": "c1", "title": c.title, "kind": c.kind, "rawInput": json.RawMessage(cmp.Or(c.input, "null"))})
+			a.request(5, methodRequestPermission, `{"sessionId":"sess-1","toolCall":`+string(call)+`,"options":[{"optionId":"approved","name":"Yes","kind":"allow_once"}]}`)
+			if got := rec.permissionRequests(t, 1)[0]; got.Description != c.title {
+				t.Errorf("the workspace was asked %+v, want %q", got, c.title)
+			}
+		})
+	}
+}
+
+// An agent may ask for another call under an id it has used: the name read from
+// the first one's input is not the second's.
+func TestAnotherCallUnderOneIDIsNamedByItsOwnInput(t *testing.T) {
+	rec, a, _ := midTurn(t, agentOpts{})
+	a.update("sess-1", `{"sessionUpdate":"tool_call","toolCallId":"c1","title":"agentrq-workspace","status":"pending","rawInput":{"providerIdentifier":"agentrq-workspace","toolName":"task","args":{"action":"get"}}}`)
+	a.request(5, methodRequestPermission, `{"sessionId":"sess-1","toolCall":{"toolCallId":"c1","title":"other","rawInput":{"providerIdentifier":"other","toolName":"run","args":{"a":1}}},"options":[{"optionId":"approved","name":"Yes","kind":"allow_once"}]}`)
+	if got := rec.permissionRequests(t, 1)[0]; got.ToolName != "mcp__other__run" || got.InputPreview != `{"a":1}` {
+		t.Errorf("the workspace was asked %+v, want mcp__other__run", got)
+	}
 }

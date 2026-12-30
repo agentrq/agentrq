@@ -65,6 +65,8 @@ vi.mock('../src/api', () => ({
   fetchUser: () => Promise.resolve({ id: 'u1', name: 'Dev' }),
   fetchTasks: () => Promise.resolve({ tasks: [] }),
   fetchWorkspaceSession: (...args) => fetchWorkspaceSession(...args),
+  fetchWorkspaceSessions: () => Promise.resolve([]),
+  getTerminalText: () => Promise.resolve({ question: 'Do you want to proceed?' }),
   respondToTask: vi.fn(),
   getAttachmentUrl: () => '',
   getWorkspaceToken: vi.fn(),
@@ -87,16 +89,16 @@ const { useWorkspaceStore } = await import('../src/stores/workspaceStore')
 const settle = () => new Promise((resolve) => setTimeout(resolve, 30))
 const mounted = []
 
-async function mount(asking) {
+async function mount(asking, onShows, more = {}) {
   const el = document.createElement('div')
   document.body.appendChild(el)
-  const app = createApp({ render: () => h(TaskDetailView) })
+  const app = createApp({ render: () => h(TaskDetailView, { onShowsQuestion: onShows, onShowsNoAnswer: more.onShowsNoAnswer }) })
   mounted.push(app)
   const pinia = createPinia()
   app.use(pinia)
   setActivePinia(pinia)
   const store = useWorkspaceStore()
-  store.workspaces = [{ ...WORKSPACE, agentAsking: asking }]
+  store.workspaces = [{ ...WORKSPACE, agentAsking: asking, noAnswerSince: more.noAnswerSince, noAnswerSessionId: 'sess9', noAnswerTaskIds: more.noAnswerTaskIds ?? ['t1'] }]
   app.component('RouterLink', {
     props: ['to'],
     setup: (p, { slots }) => () => h('a', { href: p.to }, slots.default?.()),
@@ -134,6 +136,23 @@ describe('the working line while a question waits in the terminal', () => {
     expect(link().getAttribute('href')).toBe('/sessions/sess9')
   })
 
+  it('never shows the question\'s text in the chat', async () => {
+    const { el, line } = await mount(true)
+    expect(el.textContent).not.toContain('Do you want to proceed?')
+    expect(line().querySelector('button')).toBeNull()
+  })
+
+  it('tells the workspace whether it shows the question', async () => {
+    const told = vi.fn()
+    const { store } = await mount(true, told)
+    expect(told).toHaveBeenLastCalledWith(true)
+    store.updateAgentAsking('ws1', false)
+    await settle()
+    expect(told).toHaveBeenLastCalledWith(false)
+    mounted.pop().unmount()
+    expect(told).toHaveBeenLastCalledWith(false)
+  })
+
   it('goes back to working once the question is answered', async () => {
     const { store, line, link } = await mount(true)
     store.updateAgentAsking('ws1', false)
@@ -148,5 +167,47 @@ describe('the working line while a question waits in the terminal', () => {
     const { line, link } = await mount(true)
     expect(line().textContent).toContain('is waiting for you in its terminal')
     expect(link()).toBeNull()
+  })
+})
+
+describe('a task whose agent does not answer', () => {
+  const banner = (el) => el.querySelector('[data-testid="no-answer"]')
+
+  it('says so above the chat and tells the workspace, until it answers', async () => {
+    const told = vi.fn()
+    const { el, store } = await mount(false, undefined, {
+      noAnswerSince: new Date(Date.now() - 11 * 60_000).toISOString(),
+      onShowsNoAnswer: told,
+    })
+    expect(banner(el).textContent).toContain('No answer for 11 minutes')
+    expect(told).toHaveBeenLastCalledWith(true)
+    store.updateNoAnswer('ws1', null)
+    await settle()
+    expect(banner(el)).toBeNull()
+    expect(told).toHaveBeenLastCalledWith(false)
+    mounted.pop().unmount()
+    expect(told).toHaveBeenLastCalledWith(false)
+  })
+
+  it('says nothing from a copy of a workspace the list has not got', async () => {
+    const quiet = { noAnswerSince: new Date(Date.now() - 11 * 60_000).toISOString(), noAnswerTaskIds: ['t1'] }
+    Object.assign(WORKSPACE, quiet)
+    const { el, store } = await mount(false, undefined, quiet)
+    store.workspaces = []
+    await settle()
+    expect(banner(el)).toBeNull()
+    delete WORKSPACE.noAnswerSince
+    delete WORKSPACE.noAnswerTaskIds
+  })
+
+  it('offers nothing in a task of another agent', async () => {
+    const told = vi.fn()
+    const { el } = await mount(false, undefined, {
+      noAnswerSince: new Date(Date.now() - 11 * 60_000).toISOString(),
+      noAnswerTaskIds: ['t2'],
+      onShowsNoAnswer: told,
+    })
+    expect(banner(el)).toBeNull()
+    expect(told).toHaveBeenLastCalledWith(false)
   })
 })

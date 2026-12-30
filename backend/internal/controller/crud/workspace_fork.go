@@ -108,6 +108,13 @@ func (c *controller) MergeFork(ctx context.Context, req entity.MergeForkRequest)
 	if err != nil {
 		return nil, err
 	}
+	if c.slackLinks != nil {
+		// Not the token of a fork whose merge is going to be refused.
+		if err := c.CheckForkMerge(ctx, req); err != nil {
+			return nil, err
+		}
+		c.endSlackToken(ctx, fork.ID)
+	}
 	moved, err := c.repository.MergeForkIntoParent(ctx, fork.ID, fork.ForkOfID)
 	var unfinished *base.UnfinishedForkError
 	if errors.As(err, &unfinished) {
@@ -309,6 +316,10 @@ func (c *controller) RecordForkDirectory(ctx context.Context, req entity.RecordF
 	session, err := c.repository.GetSession(ctx, id, uid)
 	if err != nil {
 		return err
+	}
+	// The folder is used on the session's machine: only that one may say it.
+	if session.MachineID != req.MachineID {
+		return entity.ErrOtherMachine
 	}
 	// A sign-in runs in the parent's folder with no fork made: the folder it
 	// reports is no fork's.

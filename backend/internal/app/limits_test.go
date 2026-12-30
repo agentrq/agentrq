@@ -6,12 +6,15 @@ package app
 
 import (
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/agentrq/agentrq/backend/internal/controller/accountimport"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	"github.com/agentrq/agentrq/backend/internal/controller/mcp"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
 	"github.com/agentrq/agentrq/backend/internal/service/skill"
@@ -26,6 +29,11 @@ func resetLimits(t *testing.T) {
 		crud.PanoDefaultTTLDays = crud.DefaultPanoMaxTTLDays
 		crud.MachineMaxSessions = crud.DefaultMachineMaxSessions
 		crud.AccountMaxExportsPerDay = crud.DefaultAccountMaxExportsPerDay
+		accountimport.MaxPerDay = accountimport.DefaultMaxPerDay
+		entity.AccountImportMaxMB = entity.DefaultAccountImportMaxMB
+		entity.ExportsOff = entity.ExportSwitches{}
+		entity.AccountImportFileHosts = nil
+		entity.AccountImportMaxFiles, entity.AccountImportFilesMaxMB = entity.DefaultAccountImportMaxFiles, entity.DefaultAccountImportFilesMaxMB
 	})
 }
 
@@ -60,7 +68,7 @@ func TestLimitsDefaultWhenNoEnvIsSet(t *testing.T) {
 		t.Setenv(env, "")
 	}
 	// Unset, not empty: an empty value reads 0, which is no cap here.
-	for _, env := range []string{"AGENTRQ_MACHINES_MAX_SESSIONS", "AGENTRQ_ACCOUNT_MAX_EXPORTS_PER_DAY"} {
+	for _, env := range []string{"AGENTRQ_MACHINES_MAX_SESSIONS", "AGENTRQ_ACCOUNT_MAX_EXPORTS_PER_DAY", "AGENTRQ_ACCOUNT_MAX_IMPORTS_PER_DAY"} {
 		t.Setenv(env, "")
 		os.Unsetenv(env)
 	}
@@ -80,12 +88,57 @@ func TestLimitsDefaultWhenNoEnvIsSet(t *testing.T) {
 	if crud.MachineMaxSessions != crud.DefaultMachineMaxSessions {
 		t.Errorf("machines.maxSessions = %d, want the default %d", crud.MachineMaxSessions, crud.DefaultMachineMaxSessions)
 	}
-	if crud.AccountMaxExportsPerDay != 2 {
-		t.Errorf("account.maxExportsPerDay = %d, want the default 2", crud.AccountMaxExportsPerDay)
+	if crud.AccountMaxExportsPerDay != 2 || accountimport.MaxPerDay != 2 {
+		t.Errorf("account.maxExportsPerDay = %d and maxImportsPerDay = %d, want the default 2", crud.AccountMaxExportsPerDay, accountimport.MaxPerDay)
 	}
 }
 
 // 0 is no cap, not "use the default".
+func TestAccountMaxImportsPerDayIsReadFromItsEnvVar(t *testing.T) {
+	for _, n := range []string{"5", "0"} {
+		resetLimits(t)
+		t.Setenv("ENV", "development")
+		t.Setenv("AGENTRQ_ACCOUNT_MAX_IMPORTS_PER_DAY", n)
+		cfg, err := loadLimits(t)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := applyLimits(cfg); err != nil {
+			t.Fatal(err)
+		}
+		if got := strconv.Itoa(accountimport.MaxPerDay); got != n {
+			t.Errorf("account.maxImportsPerDay = %s, want the %s set in AGENTRQ_ACCOUNT_MAX_IMPORTS_PER_DAY", got, n)
+		}
+	}
+}
+
+// 0 is no cap, not "use the default".
+func TestTheFilesOfAnImportAreReadFromTheirEnvVars(t *testing.T) {
+	resetLimits(t)
+	t.Setenv("ENV", "development")
+	load := func() {
+		t.Helper()
+		cfg, err := loadLimits(t)
+		if err == nil {
+			err = applyLimits(cfg)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	load()
+	if len(entity.AccountImportFileHosts) != 0 || entity.AccountImportMaxFiles != 20_000 || entity.AccountImportFilesMaxMB != 1024 {
+		t.Errorf("by default %q, %d files, %d MB", entity.AccountImportFileHosts, entity.AccountImportMaxFiles, entity.AccountImportFilesMaxMB)
+	}
+	t.Setenv("AGENTRQ_ACCOUNT_IMPORT_FILE_HOSTS", "Files.example.com, bucket.example.net")
+	t.Setenv("AGENTRQ_ACCOUNT_IMPORT_MAX_FILES", "10")
+	t.Setenv("AGENTRQ_ACCOUNT_IMPORT_FILES_MAX_MB", "20")
+	load()
+	if !slices.Equal(entity.AccountImportFileHosts, []string{"files.example.com", "bucket.example.net"}) || entity.AccountImportMaxFiles != 10 || entity.AccountImportFilesMaxMB != 20 {
+		t.Errorf("set to %q, %d files, %d MB", entity.AccountImportFileHosts, entity.AccountImportMaxFiles, entity.AccountImportFilesMaxMB)
+	}
+}
+
 func TestAccountMaxExportsPerDayIsReadFromItsEnvVar(t *testing.T) {
 	for _, n := range []string{"5", "0"} {
 		resetLimits(t)
@@ -209,8 +262,8 @@ func TestLimitsRefuseAValueThatIsNotANumber(t *testing.T) {
 func TestApplyLimitsRefusesValuesItCannotHonour(t *testing.T) {
 	resetLimits(t)
 	for name, tc := range map[string]struct {
-		mem, size, files, ttl, defTTL, sessions, exports int
-		want                                             string
+		mem, size, files, ttl, defTTL, sessions, exports, imports, importMB int
+		want                                                                string
 	}{
 		"memory over the database cap":      {mem: model.MaxMemoryContentBytes + 1, want: "memory.maxFileSize"},
 		"negative memory":                   {mem: -1, want: "memory.maxFileSize"},
@@ -222,12 +275,16 @@ func TestApplyLimitsRefusesValuesItCannotHonour(t *testing.T) {
 		"Pano default over the default max": {defTTL: crud.DefaultPanoMaxTTLDays + 1, want: "pano.defaultTtlDays"},
 		"negative machine cap":              {sessions: -1, want: "machines.maxSessions"},
 		"negative export cap":               {exports: -1, want: "account.maxExportsPerDay"},
+		"negative import cap":               {imports: -1, want: "account.maxImportsPerDay"},
+		"negative import size":              {importMB: -1, want: "account.importMaxMb"},
+		"import size over what one takes":   {importMB: entity.MostAccountImportMaxMB + 1, want: "account.importMaxMb"},
 	} {
 		var cfg Config
 		cfg.Memory.MaxFileSize, cfg.Skills.MaxFileSize, cfg.Skills.MaxFiles, cfg.Pano.MaxTTLDays = tc.mem, tc.size, tc.files, tc.ttl
 		cfg.Pano.DefaultTTLDays = tc.defTTL
 		cfg.Machines.MaxSessions = tc.sessions
-		cfg.Account.MaxExportsPerDay = tc.exports
+		cfg.Account.MaxExportsPerDay, cfg.Account.MaxImportsPerDay = tc.exports, tc.imports
+		cfg.Account.ImportMaxMB = tc.importMB
 		if err := applyLimits(cfg); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: err = %v, want one naming %s", name, err, tc.want)
 		}
@@ -251,5 +308,42 @@ func TestNewRefusesABadLimitBeforeInitialization(t *testing.T) {
 	cfg.Memory.MaxFileSize = model.MaxMemoryContentBytes + 1
 	if _, err := New(cfg); err == nil || !strings.Contains(err.Error(), "memory.maxFileSize") {
 		t.Errorf("err = %v, want memory.maxFileSize refused", err)
+	}
+}
+
+func TestAccountImportMaxMBIsReadFromItsEnvVar(t *testing.T) {
+	for set, want := range map[string]int{"64": 64, "": entity.DefaultAccountImportMaxMB} {
+		resetLimits(t)
+		t.Setenv("ENV", "development")
+		t.Setenv("AGENTRQ_ACCOUNT_IMPORT_MAX_MB", set)
+		cfg, err := loadLimits(t)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := applyLimits(cfg); err != nil || entity.AccountImportMaxMB != want {
+			t.Errorf("%q takes %d MB, %v", set, entity.AccountImportMaxMB, err)
+		}
+	}
+}
+
+func TestExportsAreSwitchedOffByTheirEnvVars(t *testing.T) {
+	for env, want := range map[string]entity.ExportSwitches{
+		"":                            {},
+		"AGENTRQ_ACCOUNT_EXPORTS_OFF": {Accounts: true}, "AGENTRQ_TEAM_EXPORTS_OFF": {Teams: true}, "AGENTRQ_PROJECT_EXPORTS_OFF": {Projects: true},
+	} {
+		t.Run(env, func(t *testing.T) {
+			resetLimits(t)
+			t.Setenv("ENV", "development")
+			if env != "" {
+				t.Setenv(env, "true")
+			}
+			cfg, err := loadLimits(t)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := applyLimits(cfg); err != nil || entity.ExportsOff != want {
+				t.Errorf("switched off %+v, %v", entity.ExportsOff, err)
+			}
+		})
 	}
 }

@@ -27,6 +27,7 @@ import (
 // from a storage dir laid out as the server lays it out, with a secret beside
 // the two served directories and a symlink out of one of them.
 type publicFiles struct {
+	dir                       string
 	app                       *fiber.App
 	crud                      crud.Controller
 	attKey, htmlKey, skillKey string
@@ -62,6 +63,7 @@ func publicFileApp(t *testing.T) publicFiles {
 	}
 	enc := func(v string) string { return base64.StdEncoding.EncodeToString([]byte(v)) }
 	f := publicFiles{
+		dir:       dir,
 		attKey:    storage.AttachmentKey(1, 2, monoflake.ID(3).String()),
 		htmlKey:   storage.AttachmentKey(1, 2, monoflake.ID(4).String()),
 		skillKey:  "u-00000000001/skill-00000000002/" + monoflake.ID(6).String(),
@@ -115,6 +117,24 @@ func get(t *testing.T, app *fiber.App, path string) (int, http.Header, string) {
 	defer res.Body.Close()
 	body, _ := io.ReadAll(res.Body)
 	return res.StatusCode, res.Header, string(body)
+}
+
+// An import's upload lies beside the public files and has no link, whatever
+// folder a path asks for.
+func TestPublicFile_NeverAnImport(t *testing.T) {
+	f := publicFileApp(t)
+	key := strings.Repeat("0123456789abcdef", 4)
+	if err := os.MkdirAll(filepath.Join(f.dir, "imports"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.dir, "imports", key), []byte("upload"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"imports/", "artifacts/../imports/", "artifacts/%2e%2e/imports/", "artifacts/", "skills/../../imports/", "avatars/", "login-icons/", "", "artifacts/imports/"} {
+		if status, _, body := get(t, f.app, "/storage/"+path+key); status == http.StatusOK || strings.Contains(body, "upload") {
+			t.Errorf("%s: %d %q", path, status, body)
+		}
+	}
 }
 
 func TestPublicFile_ServesALink(t *testing.T) {

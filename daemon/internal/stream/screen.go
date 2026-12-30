@@ -69,7 +69,7 @@ const maxCSI = 256
 // "ESC[?u", restored the cursor and its next repaint landed on the wrong rows.
 // A sequence p ends inside is held for the next write.
 func (s *Screen) dropPrivateLocked(p []byte) []byte {
-	out := make([]byte, 0, len(s.held)+len(p))
+	out := make([]byte, 0, len(p))
 	for _, c := range p {
 		if c == 0x1b {
 			out = append(out, s.held...)

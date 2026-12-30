@@ -120,8 +120,8 @@ onWebMCPChange(() => load({ quiet: true }))
         <!-- Before the commands, because enrolling is a grant rather than a
              setup step, and this is the last moment it is easy to stop. -->
         <p class="text-[11px] text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 rounded-lg px-3 py-2">
-          Enrolling lets anyone who can sign in to this AgentRQ account run commands on that
-          machine, as the user who starts the daemon.
+          Enrolling this machine lets this account start agents, open terminals and run commands
+          as the user who starts the daemon.
           <a :href="DAEMON_DOCS_URL" target="_blank" rel="noopener noreferrer" class="underline"
             >What this means</a
           >.
@@ -203,6 +203,13 @@ onWebMCPChange(() => load({ quiet: true }))
                   :title="m.online ? 'Online' : 'Offline'"
                 />
                 <span class="text-sm font-bold text-gray-900 dark:text-zinc-100 truncate">{{ m.name || m.hostname }}</span>
+                <!-- Online, but nothing is sent to it until it is confirmed on its page. -->
+                <span
+                  v-if="m.needsConfirmation"
+                  data-test="machine-held"
+                  class="text-[10px] font-black uppercase tracking-widest text-red-600 dark:text-red-400 shrink-0"
+                  >Confirm</span
+                >
                 <span
                   v-if="!m.enabled"
                   class="text-[10px] font-black uppercase tracking-widest text-amber-600 dark:text-amber-400"

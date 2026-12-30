@@ -61,8 +61,12 @@ export const BoardSignIn = defineComponent({
 // Its page among the operator's.
 export const BoardAdmin = defineComponent({ setup: () => () => h('p', { 'data-test': 'board-admin' }, 'Boards') })
 
+// The accounts it lets its person work on.
+export const boardAccounts = []
+
 export const boards = {
   name: 'boards',
+  accounts: async () => [...boardAccounts],
   signIn: { offered: (config) => !!config.boards, component: BoardSignIn },
   api: {
     listBoards: (teamId) => Promise.resolve({ teamId, boards: [] }),

@@ -7,6 +7,7 @@ package crud
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	modelMapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/mustafaturan/monoflake"
 )
 
@@ -61,6 +63,9 @@ func (c *controller) HandOffTask(ctx context.Context, req entity.HandOffTaskRequ
 	if m.Status == "cron" {
 		return nil, errHandOffCron
 	}
+	if m.Status == "paused" {
+		return nil, entity.ErrTaskPaused
+	}
 	to := entity.Task{ChosenAgent: req.Agent, ChosenModel: req.Model, ChosenEffort: req.Effort}
 	c.fileTaskChoice(ctx, &to)
 	if to.ChosenAgentID == 0 {
@@ -76,6 +81,12 @@ func (c *controller) HandOffTask(ctx context.Context, req entity.HandOffTaskRequ
 			return nil, err
 		}
 		from = names[m.AgentID]
+	}
+
+	// Read before anything is written: a hand-off half done cannot be repeated.
+	left, err := c.markedTurn(ctx, m.ID, req.WorkspaceID, uid)
+	if err != nil {
+		return nil, err
 	}
 
 	divider, _ := json.Marshal(handOffDivider{Type: MessageTypeAgentHandoff, From: from, To: to.ChosenAgent, Model: to.ChosenModel, Effort: to.ChosenEffort})
@@ -95,20 +106,28 @@ func (c *controller) HandOffTask(ctx context.Context, req entity.HandOffTaskRequ
 	}
 
 	putTaskChoice(&m, to)
-	m.Status = "notstarted"
-	m.UpdatedAt = time.Now()
-	updated, err := c.repository.UpdateTask(ctx, m, "AgentID", "AgentModelID", "AgentEffortID", "AgentModeID", "Status")
+	updated, err := c.asItStands(ctx, m, func(next *model.Task) ([]string, error) {
+		if next.Status == "cron" {
+			return nil, errHandOffCron
+		}
+		next.Status, next.UpdatedAt = "notstarted", time.Now()
+		return []string{"AgentID", "AgentModelID", "AgentEffortID", "AgentModeID", "Status"}, nil
+	}, func(next model.Task, columns []string) (model.Task, error) {
+		return c.repository.UpdateTask(ctx, next, columns...)
+	})
 	if err != nil {
 		return nil, err
 	}
 	// Another agent cannot take the session up, and the one that left it is
 	// to start afresh when the task comes back to it.
-	left := c.markedTurn(ctx, updated.ID, req.WorkspaceID, uid)
+	if now, err := c.markedTurn(ctx, updated.ID, req.WorkspaceID, uid); err == nil {
+		left = now // one may have ended or begun meanwhile
+	}
 	if err := c.repository.DeleteTaskAgentSession(ctx, updated.ID); err != nil {
 		return nil, err
 	}
 	c.emitEvent(ctx, entity.CRUDEvent{Action: entity.ActionTaskUpdate, WorkspaceID: updated.WorkspaceID, UserID: updated.UserID,
-		ResourceType: entity.ResourceTask, ResourceID: updated.ID, Actor: entity.ActorHuman})
+		ResourceType: entity.ResourceTask, ResourceID: updated.ID, Actor: entity.ActorHuman, StatusChanged: updated.StatusChanged})
 
 	task := modelMapper.FromTaskModelToTaskEntity(updated)
 	takeTaskChoice(&task, to)
@@ -116,14 +135,17 @@ func (c *controller) HandOffTask(ctx context.Context, req entity.HandOffTaskRequ
 }
 
 // markedTurn is the turn marked as running on a task's agent session, nil for
-// none. One that cannot be read only leaves its cards open.
-func (c *controller) markedTurn(ctx context.Context, taskID, workspaceID, userID int64) *agentlink.CutTurn {
+// none.
+func (c *controller) markedTurn(ctx context.Context, taskID, workspaceID, userID int64) (*agentlink.CutTurn, error) {
 	s, err := c.repository.GetTaskAgentSession(ctx, taskID, workspaceID, userID)
+	if errors.Is(err, base.ErrNotFound) {
+		return nil, nil
+	}
 	if err != nil || s.TurnStartedAt == nil {
-		return nil
+		return nil, err
 	}
 	t := agenttask.MarkedTurn(s)
-	return &t
+	return &t, nil
 }
 
 // handOffText is the divider as text, for wherever cards are not drawn:

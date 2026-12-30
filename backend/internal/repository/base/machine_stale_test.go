@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -144,7 +145,8 @@ func TestStaleSessionsAfterTheEncryptionKeyAndTheSecretChanged(t *testing.T) {
 			t.Fatal(err)
 		}
 		var rows []model.Session
-		for i, key := range []string{formerKey, newKey, "", "cccccccc5555555555555555"} {
+		// The last two were made after somebody left the account.
+		for i, key := range []string{formerKey, newKey, "", "cccccccc5555555555555555", formerKey + ".2", newKey + ".2"} {
 			rows = append(rows, model.Session{ID: int64(i + 1), MachineID: 7, UserID: 5, Status: "running", Kind: "claude-code", TokenKey: key})
 		}
 		if err := db.Create(&rows).Error; err != nil {
@@ -155,8 +157,13 @@ func TestStaleSessionsAfterTheEncryptionKeyAndTheSecretChanged(t *testing.T) {
 				t.Fatal(err)
 			}
 			got, err := repo.StaleSessions(ctx, 7, 5, newRekeyed, time.Now())
-			if err != nil || len(got) != 1 || got[0].ID != 1 {
+			if err != nil || len(got) != 3 || got[0].ID != 1 || got[1].ID != 5 || got[2].ID != 6 {
 				t.Errorf("stale: %+v, %v", got, err)
+			}
+			// A rekey keeps the number each was made under.
+			got, err = repo.StaleSessions(ctx, 7, 5, newRekeyed+".2", time.Now())
+			if err != nil || slices.ContainsFunc(got, func(s model.Session) bool { return s.ID == 6 }) {
+				t.Errorf("the one made under the number: %+v, %v", got, err)
 			}
 		}
 		if err := db.Migrator().DropTable(&model.Session{}); err != nil {

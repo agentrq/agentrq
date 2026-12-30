@@ -90,6 +90,36 @@ func SaveAttachment(svc Service, workspaceID, taskID int64, id, dataBase64, cont
 	return SaveBlob(svc, AttachmentKey(workspaceID, taskID, id), dataBase64, contentType)
 }
 
+// SaveRawAttachment keeps a downloaded file without a base64 round trip.
+// The outer store still determines the public link.
+func SaveRawAttachment(svc Service, workspaceID, taskID int64, id string, data []byte, contentType string) (string, error) {
+	key := AttachmentKey(workspaceID, taskID, id)
+	if err := SaveRaw(svc, key, data, contentType); err != nil {
+		return "", err
+	}
+	return PublicURL(svc, key), nil
+}
+
+// SaveRaw is Save of data as it is: base64 of a large file is a third more.
+func SaveRaw(svc Service, key string, data []byte, contentType string) error {
+	store := svc
+	for {
+		switch s := store.(type) {
+		case *fallbackService:
+			store = s.primary
+		case *localPublic:
+			store = s.Service
+		case interface {
+			saveRaw(string, []byte, string) error
+		}:
+			return s.saveRaw(key, data, contentType)
+		default:
+			_, err := SaveBlob(svc, key, base64.StdEncoding.EncodeToString(data), contentType)
+			return err
+		}
+	}
+}
+
 // OwnsFlat reports whether the account may read or delete the file svc keeps
 // flat under id. A store that cannot say whose it is lets nobody.
 func OwnsFlat(svc Service, userID int64, id string) bool {
@@ -369,7 +399,10 @@ func (s *service) Save(id string, dataBase64 string) error {
 	if err != nil {
 		return fmt.Errorf("decode base64: %w", err)
 	}
+	return s.saveRaw(id, data, "")
+}
 
+func (s *service) saveRaw(id string, data []byte, _ string) error {
 	path, err := s.fullPath(id)
 	if err != nil {
 		return err

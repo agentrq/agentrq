@@ -5,13 +5,16 @@
 package api
 
 import (
+	"errors"
 	"net/http"
+
+	"github.com/gofiber/fiber/v3"
+	"github.com/mustafaturan/monoflake"
 
 	pushctrl "github.com/agentrq/agentrq/backend/internal/controller/push"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
-	"github.com/gofiber/fiber/v3"
-	"github.com/mustafaturan/monoflake"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
 func (h *handler) registerPushRoutes(pushCtrl pushctrl.Controller) {
@@ -39,17 +42,16 @@ func (h *handler) pushSubscribe(pushCtrl pushctrl.Controller) fiber.Handler {
 			return c.Send(_invalidPayload)
 		}
 
-		userIDStr := c.Locals("user_id").(string)
-		userID := monoflake.IDFromBase62(userIDStr).Int64()
-		rq.UserID = userID
+		rq.UserID = monoflake.IDFromBase62(signedin.AccountID(c)).Int64()
 
 		ctx, cancel := newContext(c)
 		defer cancel()
 
-		// Verify the user owns the workspace before saving a subscription for it.
-		if _, err := h.crud.GetWorkspace(ctx, entity.GetWorkspaceRequest{ID: rq.WorkspaceID, UserID: userIDStr}); err != nil {
-			c.Status(http.StatusForbidden)
-			return c.JSON(fiber.Map{"error": "access denied"})
+		if _, err := h.crud.GetWorkspace(ctx, entity.GetWorkspaceRequest{ID: rq.WorkspaceID, UserID: signedin.AccountID(c)}); err != nil {
+			if errors.Is(err, entity.ErrNotFound) {
+				err = nil
+			}
+			return notChecked(c, err, "access denied")
 		}
 
 		if err := pushCtrl.SaveSubscription(ctx, entity.SavePushSubscriptionRequest{
@@ -61,6 +63,11 @@ func (h *handler) pushSubscribe(pushCtrl pushctrl.Controller) fiber.Handler {
 			UserAgent:   rq.UserAgent,
 			Types:       rq.Types,
 		}); err != nil {
+			if errors.Is(err, entity.ErrPushEndpoint) {
+				e, status := mapper.FromErrorToHTTPResponse(err)
+				c.Status(status)
+				return c.Send(e)
+			}
 			c.Status(http.StatusInternalServerError)
 			return c.JSON(fiber.Map{"error": "failed to save subscription"})
 		}
@@ -77,7 +84,7 @@ func (h *handler) pushUnsubscribe(pushCtrl pushctrl.Controller) fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		userID := monoflake.IDFromBase62(c.Locals("user_id").(string)).Int64()
+		userID := monoflake.IDFromBase62(signedin.AccountID(c)).Int64()
 
 		ctx, cancel := newContext(c)
 		defer cancel()
@@ -104,17 +111,18 @@ func (h *handler) getPushSubscription(pushCtrl pushctrl.Controller) fiber.Handle
 			return c.Send(_invalidPayload)
 		}
 
-		userIDStr := c.Locals("user_id").(string)
-		userID := monoflake.IDFromBase62(userIDStr).Int64()
+		userID := monoflake.IDFromBase62(signedin.AccountID(c)).Int64()
 		workspaceID := monoflake.IDFromBase62(workspaceIDStr).Int64()
 
 		ctx, cancel := newContext(c)
 		defer cancel()
 
 		// Verify user owns this workspace before returning subscription data.
-		if _, err := h.crud.GetWorkspace(ctx, entity.GetWorkspaceRequest{ID: workspaceID, UserID: userIDStr}); err != nil {
-			c.Status(http.StatusForbidden)
-			return c.JSON(fiber.Map{"error": "access denied"})
+		if _, err := h.crud.GetWorkspace(ctx, entity.GetWorkspaceRequest{ID: workspaceID, UserID: signedin.AccountID(c)}); err != nil {
+			if errors.Is(err, entity.ErrNotFound) {
+				err = nil
+			}
+			return notChecked(c, err, "access denied")
 		}
 
 		subscribed, err := pushCtrl.CheckSubscription(ctx, entity.CheckPushSubscriptionRequest{
@@ -140,16 +148,17 @@ func (h *handler) pushUnsubscribeByWorkspace(pushCtrl pushctrl.Controller) fiber
 			return c.Send(_invalidPayload)
 		}
 
-		userIDStr := c.Locals("user_id").(string)
-		userID := monoflake.IDFromBase62(userIDStr).Int64()
+		userID := monoflake.IDFromBase62(signedin.AccountID(c)).Int64()
 
 		ctx, cancel := newContext(c)
 		defer cancel()
 
 		// Verify user owns this workspace.
-		if _, err := h.crud.GetWorkspace(ctx, entity.GetWorkspaceRequest{ID: rq.WorkspaceID, UserID: userIDStr}); err != nil {
-			c.Status(http.StatusForbidden)
-			return c.JSON(fiber.Map{"error": "access denied"})
+		if _, err := h.crud.GetWorkspace(ctx, entity.GetWorkspaceRequest{ID: rq.WorkspaceID, UserID: signedin.AccountID(c)}); err != nil {
+			if errors.Is(err, entity.ErrNotFound) {
+				err = nil
+			}
+			return notChecked(c, err, "access denied")
 		}
 
 		if err := pushCtrl.DeleteSubscriptionByWorkspace(ctx, entity.DeletePushSubscriptionByWorkspaceRequest{

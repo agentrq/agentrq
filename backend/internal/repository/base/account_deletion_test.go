@@ -34,6 +34,7 @@ const (
 // that hold none, with why. A new table fails the test below until it is
 // here or DeleteAccount deletes from it.
 var notTheAccounts = map[string]string{
+	"ClosedAccountsMark":      "the server's: one mark, no account",
 	"DeletedFile":             "the files still to remove, by storage key; each goes with its file",
 	"FlatAttachment":          "whose an old attachment is: made nobody's, so no row claims the file again",
 	"RevokedWorkspace":        "what refuses a deleted workspace's tokens; ids only",
@@ -44,6 +45,9 @@ var notTheAccounts = map[string]string{
 	"ServerRegion":            "the server's",
 	"AppAdmin":                "the server's",
 	"AppAdminOIDC":            "the server's",
+	"MailFailure":             "the server's: how email last failed, with no address",
+	"Mailing":                 "the server's: what an admin wrote to every account",
+	"MailingPace":             "the server's: how fast they go out",
 	"AccountDeletion":         "what refuses a deleted account's tokens; its id only",
 	"RootAccount":             "when root was made; root is never deleted",
 	"AccountIDReset":          "tokens of the old id are refused with the account by it",
@@ -372,15 +376,28 @@ func TestClearDeletedAccount(t *testing.T) {
 		if _, err := r.ClearDeletedAccount(ctx, delUser, dbT0); !errors.Is(err, ErrNotFound) {
 			t.Fatalf("cleared an account that is not deleted: %v", err)
 		}
+		if deleted, err := r.AccountDeleted(ctx, delUser); deleted || err != nil {
+			t.Errorf("an account that is there: deleted %v, %v", deleted, err)
+		}
 		if countRows(db, &model.Workspace{}, "1 = 1") != 1 {
 			t.Fatal("an account that is not deleted lost its workspace")
 		}
 		if _, err := deleteWhole(r, delUser, dbT0); err != nil {
 			t.Fatal(err)
 		}
-		mustCreate(t, db, &model.Telemetry{UserID: delUser, WorkspaceID: 1}, &model.Workspace{ID: 1001, UserID: delUser, Name: "late"})
-		if _, err := r.ClearDeletedAccount(ctx, delUser, dbT0); err != nil {
+		if deleted, err := r.AccountDeleted(ctx, delUser); !deleted || err != nil {
+			t.Errorf("a deleted account: deleted %v, %v", deleted, err)
+		}
+		mustCreate(t, db, &model.Telemetry{UserID: delUser, WorkspaceID: 1}, &model.Workspace{ID: 1001, UserID: delUser, Name: "late"},
+			&model.AccountImportJob{ID: 1, UserID: delUser, ByUserID: 3, Kind: "team", ThingID: 9, FileSum: "sum", Status: model.AccountImportQueued, Result: "r"},
+			&model.AccountImportJob{ID: 2, UserID: delUser, Kind: "account", Status: model.AccountImportDone},
+			&model.AccountImportJob{ID: 3, UserID: delUser + 1, Kind: "account", Status: model.AccountImportQueued})
+		gone, err := r.ClearDeletedAccount(ctx, delUser, dbT0)
+		if err != nil {
 			t.Fatal(err)
+		}
+		if len(gone.Imports) != 1 || !reflect.DeepEqual(gone.Imports[0], model.AccountImportJob{ID: 1, UserID: delUser, ByUserID: 3, Kind: "team", ThingID: 9, FileSum: "sum"}) {
+			t.Errorf("imports that had not ended: %+v", gone.Imports)
 		}
 		if n := countRows(db, &model.Telemetry{}, "1 = 1") + countRows(db, &model.Workspace{}, "1 = 1"); n != 0 {
 			t.Errorf("%d late rows left", n)
@@ -396,6 +413,11 @@ func TestClearDeletedAccount(t *testing.T) {
 	failAll(t, db)
 	_, err := r.ClearDeletedAccount(context.Background(), delUser, dbT0)
 	wantInjected(t, "ClearDeletedAccount", err)
+	deleted, err := r.AccountDeleted(context.Background(), delUser)
+	wantInjected(t, "AccountDeleted", err)
+	if deleted {
+		t.Error("an account that cannot be read is not called deleted")
+	}
 }
 
 // The accounts deleted lately go by deleted_at alone: one never deleted, whose

@@ -259,8 +259,6 @@ func TestCreateTask_ArchivedWorkspace(t *testing.T) {
 func TestCreateTask_InvalidCronSchedule(t *testing.T) {
 	e := newTestController(t)
 
-	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
-
 	_, err := e.controller.CreateTask(context.Background(), entity.CreateTaskRequest{
 		UserID: testUserIDStr,
 		Task:   entity.Task{Assignee: "agent", WorkspaceID: 1, Title: "t", Status: "cron", CronSchedule: "not-a-cron"},
@@ -325,8 +323,6 @@ func TestCreateTask_AllowsSubHourlyCronWithHumanAudience(t *testing.T) {
 
 func TestCreateTask_RejectsSubHourlyCronWithoutHumanAudience(t *testing.T) {
 	e := newTestController(t)
-
-	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
 
 	_, err := e.controller.CreateTask(context.Background(), entity.CreateTaskRequest{
 		UserID: testUserIDStr,
@@ -639,8 +635,40 @@ func TestUpdateTaskStatus_CronRejected(t *testing.T) {
 	_, err := e.controller.UpdateTaskStatus(context.Background(), entity.UpdateTaskStatusRequest{
 		WorkspaceID: 1, TaskID: 10, Status: "ongoing", UserID: testUserIDStr,
 	})
-	if err == nil {
-		t.Fatal("expected error for chronic task")
+	if !errors.Is(err, entity.ErrTaskScheduled) {
+		t.Fatalf("expected ErrTaskScheduled, got %v", err)
+	}
+}
+
+func TestUpdateTaskStatus_UnknownStatusRejected(t *testing.T) {
+	e := newTestController(t)
+
+	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
+	e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(model.Task{ID: 10, WorkspaceID: 1, Status: "ongoing"}, nil)
+
+	_, err := e.controller.UpdateTaskStatus(context.Background(), entity.UpdateTaskStatusRequest{
+		WorkspaceID: 1, TaskID: 10, Status: "done", UserID: testUserIDStr,
+	})
+	if !errors.Is(err, entity.ErrInvalidTaskStatus) || err.Error() != "invalid task status: done. Use ongoing, blocked, completed, rejected or notstarted" {
+		t.Fatalf("got %v", err)
+	}
+}
+
+// A status in capitals is the status it names, held to the same rule of one
+// ongoing task.
+func TestUpdateTaskStatus_AnyCase(t *testing.T) {
+	e := newTestController(t)
+
+	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
+	e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(model.Task{ID: 10, WorkspaceID: 1, Status: "notstarted"}, nil)
+	e.repo.EXPECT().ListTasks(gomock.Any(), gomock.Any(), testUserID).Return([]model.Task{{ID: 11, WorkspaceID: 1, Status: "ongoing"}}, nil)
+	e.repo.EXPECT().CountTasks(gomock.Any(), gomock.Any(), testUserID).Return(int64(1), nil)
+
+	_, err := e.controller.UpdateTaskStatus(context.Background(), entity.UpdateTaskStatusRequest{
+		WorkspaceID: 1, TaskID: 10, Status: "OnGoing", UserID: testUserIDStr,
+	})
+	if !errors.Is(err, entity.ErrAnotherTaskOngoing) {
+		t.Fatalf("got %v", err)
 	}
 }
 
@@ -653,6 +681,7 @@ func TestUpdateTaskStatus_OngoingConflict(t *testing.T) {
 	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
 	e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(task, nil)
 	e.repo.EXPECT().ListTasks(gomock.Any(), gomock.Any(), testUserID).Return([]model.Task{ongoing}, nil)
+	e.repo.EXPECT().CountTasks(gomock.Any(), gomock.Any(), testUserID).Return(int64(1), nil)
 
 	_, err := e.controller.UpdateTaskStatus(context.Background(), entity.UpdateTaskStatusRequest{
 		WorkspaceID: 1, TaskID: 10, Status: "ongoing", UserID: testUserIDStr,
@@ -1045,7 +1074,6 @@ func TestMoveTask_Success(t *testing.T) {
 	})
 	e.repo.EXPECT().UpdateToolCallsWorkspaceID(gomock.Any(), int64(10), int64(2)).Return(nil)
 	e.repo.EXPECT().UpdateSlackTaskThreadWorkspaceID(gomock.Any(), int64(10), int64(2)).Return(nil)
-	e.repo.EXPECT().DeleteTaskAgentSession(gomock.Any(), int64(10)).Return(nil)
 
 	resp, err := e.controller.MoveTask(context.Background(), entity.MoveTaskRequest{
 		WorkspaceID: 1, TaskID: 10, DestinationWorkspaceID: 2, UserID: testUserIDStr,
@@ -1080,7 +1108,6 @@ func TestMoveTask_AnnouncesTheRequestsItCancelled(t *testing.T) {
 	e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), "WorkspaceID").Return(updated, nil)
 	e.repo.EXPECT().UpdateToolCallsWorkspaceID(gomock.Any(), int64(10), int64(2)).Return(nil)
 	e.repo.EXPECT().UpdateSlackTaskThreadWorkspaceID(gomock.Any(), int64(10), int64(2)).Return(nil)
-	e.repo.EXPECT().DeleteTaskAgentSession(gomock.Any(), int64(10)).Return(nil)
 
 	if _, err := e.controller.MoveTask(context.Background(), entity.MoveTaskRequest{
 		WorkspaceID: 1, TaskID: 10, DestinationWorkspaceID: 2, UserID: testUserIDStr,
@@ -1156,30 +1183,6 @@ func TestMoveTask_UpdateSlackTaskThreadWorkspaceIDError(t *testing.T) {
 	}
 	if resp != nil {
 		t.Errorf("expected nil response, got %v", resp)
-	}
-}
-
-// A moved task forgets its agent session, or the new workspace's agent would
-// take up the old one's; a failure to forget it fails the move.
-func TestMoveTask_DeleteTaskAgentSessionError(t *testing.T) {
-	e := newTestController(t)
-
-	task := model.Task{ID: 10, WorkspaceID: 1, UserID: testUserID}
-	updated := model.Task{ID: 10, WorkspaceID: 2, UserID: testUserID}
-
-	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
-	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(2), testUserID).Return(model.Workspace{ID: 2, UserID: testUserID}, nil)
-	e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(task, nil)
-	e.repo.EXPECT().GetTaskAgentSession(gomock.Any(), int64(10), int64(1), testUserID).Return(model.TaskAgentSession{}, base.ErrNotFound)
-	e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), "WorkspaceID").Return(updated, nil)
-	e.repo.EXPECT().UpdateToolCallsWorkspaceID(gomock.Any(), int64(10), int64(2)).Return(nil)
-	e.repo.EXPECT().UpdateSlackTaskThreadWorkspaceID(gomock.Any(), int64(10), int64(2)).Return(nil)
-	e.repo.EXPECT().DeleteTaskAgentSession(gomock.Any(), int64(10)).Return(fmt.Errorf("database unavailable"))
-
-	if resp, err := e.controller.MoveTask(context.Background(), entity.MoveTaskRequest{
-		WorkspaceID: 1, TaskID: 10, DestinationWorkspaceID: 2, UserID: testUserIDStr,
-	}); err == nil || resp != nil {
-		t.Fatalf("MoveTask = %v, %v; want the error", resp, err)
 	}
 }
 
@@ -1285,7 +1288,7 @@ func TestReplyToTask_Success(t *testing.T) {
 	e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(task, nil)
 	e.idgen.EXPECT().NextID().Return(int64(101))
 	e.repo.EXPECT().CreateMessage(gomock.Any(), gomock.Any()).Return(nil)
-	e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any()).Return(task, nil)
+	e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), base.ResumeIfBlocked).Return(task, nil)
 	e.repo.EXPECT().GetTask(gomock.Any(), int64(1), int64(10), testUserID).Return(task, nil)
 
 	resp, err := e.controller.ReplyToTask(context.Background(), entity.ReplyToTaskRequest{
@@ -1856,7 +1859,7 @@ func TestRespondToTask_AttachmentOnly(t *testing.T) {
 	e.idgen.EXPECT().NextID().Return(int64(200)) // attachment ID
 	e.idgen.EXPECT().NextID().Return(int64(201)) // message ID
 	e.storage.EXPECT().Save(gomock.Any(), "base64data").Return(nil)
-	e.repo.EXPECT().PostMessage(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+	e.repo.EXPECT().PostMessage(gomock.Any(), gomock.Any(), gomock.Any(), base.ResumeIfBlocked).DoAndReturn(
 		func(_ context.Context, m model.Message, _ model.Task, _ ...string) (model.Task, error) {
 			if len(m.Attachments) == 0 {
 				return model.Task{}, fmt.Errorf("expected attachments to be stored in message")

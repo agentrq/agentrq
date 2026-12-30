@@ -1,6 +1,6 @@
 # AgentRQ Docker Image
 
-AgentRQ is an agent-human collaboration platform built on the Model Context Protocol (MCP). This image runs the full stack — Go backend API + Vue.js frontend — in a single, minimal container.
+AgentRQ is a task manager and orchestrator for AI agents, built on the Model Context Protocol (MCP). This image runs the full stack — Go backend API + Vue.js frontend — in a single, minimal container.
 
 ## Quick Start
 
@@ -38,12 +38,14 @@ Open **http://localhost:2026** in your browser.
 | `AGENTRQ_BASE_PATH` | Base path prefix when behind a reverse proxy (e.g., `/abc/def`) |
 | `AGENTRQ_PROXY_DOMAIN` | Public domain name of the reverse proxy (e.g., `example.com`) |
 | `AGENTRQ_APP_ALLOWED_HOSTS` | Optional. Other hosts the web app is served at, comma separated (e.g., `192.168.1.5,*.example.com`) |
+| `AGENTRQ_APP_TERMS_URL` | Optional. The https address of your terms of service. The sign-in and sign-up pages then say that whoever goes on agrees to them |
+| `AGENTRQ_APP_PRIVACY_URL` | Optional. The https address of your privacy policy, named together with the terms |
 | `AGENTRQ_COOKIE_SECURE` | Force cookie Secure flag for TLS-terminating proxies (`true`/`false`) |
 | `AGENTRQ_MCP_HOST` | Optional. The MCP servers' host in full. `AGENTRQ_BASE_URL`'s host serves the app and MCP on one host (`/mcp`, `/mcp/workspace`); another host answers MCP at every path. Regions are off with it; empty keeps `mcp.<domain>`. See [One host for the app and MCP](https://github.com/agentrq/agentrq/blob/main/docs/SETUP_PRODUCTION.md#one-host-for-the-app-and-mcp) |
 | `AGENTRQ_REGION` | Optional. This server's region, such as `us`: it is then served at `us.app.<domain>` and `us.mcp.<domain>`; leave `AGENTRQ_BASE_URL` unset. See [Regions](https://github.com/agentrq/agentrq/blob/main/docs/SETUP_PRODUCTION.md#regions-optional) |
 | `AGENTRQ_REGION_HOME` | Optional. `true` in the one region that also answers at `app.<domain>` and `mcp.<domain>` |
 | `AGENTRQ_AUTH_JWT_SECRET` | Signs people's sessions and what agents and MCP clients hold. Make one of your own with `openssl rand -hex 32`: a new server does not start without one |
-| `AGENTRQ_SECRETS_ENCRYPTION_KEY` | AES-256-GCM key for the secrets the server stores — must be **exactly 32 bytes**, from `openssl rand -hex 16`: a new server does not start without one; [change it with `rekey`](https://github.com/agentrq/agentrq/blob/main/docs/ENCRYPTION_KEY.md). `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY` up to v0.28.2 |
+| `AGENTRQ_SECRETS_ENCRYPTION_KEY` | AES-256-GCM key for the secrets the server stores — must be **exactly 32 bytes**, from `openssl rand -hex 16`: a new server does not start without one; [change it with `rekey`](https://github.com/agentrq/agentrq/blob/main/docs/ENCRYPTION_KEY.md) |
 
 > **Signing in with Google, GitHub and other providers** is part of [AgentRQ Pro](https://github.com/agentrq/agentrq-pro) from v0.31.0: without it, a server signs in with the root access token only, so set `AGENTRQ_AUTH_ROOT_ACCESS_TOKEN` to a secret of your own before upgrading. Upgrading a server whose people signed in with a provider deletes nothing: their accounts and data stay, and their agents and tokens go on working. Until they can sign in again they get no email or push notifications, and root, an account of its own, does not see their work, even where you were the only person on the server. To sign them in again, run the agentrq-pro image, add a Pro license and set `AGENTRQ_AUTHN_ENABLED=true`. To do without it, stay on v0.30.0: a server already upgraded can go back to it. To get AgentRQ Pro, email [license@agentrq.com](mailto:license@agentrq.com). The admin sign-in's own provider is not affected. Tokens MCP clients already hold keep working; connecting a new one takes a sign-in, so for anyone but root it needs the add-on too.
 

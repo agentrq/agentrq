@@ -95,6 +95,10 @@ func TestDeleteFinishedTask_LeavesEveryOtherRow(t *testing.T) {
 		migrateAll(t, db)
 		seedAccount(t, db, delUser, "a")
 		seedAccount(t, db, delOther, "b")
+		// Neither imported anything lately: that touches all an account has.
+		if err := db.Model(&model.AccountImport{}).Where("1 = 1").Update("imported_at", ftOld).Error; err != nil {
+			t.Fatal(err)
+		}
 		before := rowsByTable(t, db)
 		if len(before) < 2*len(model.Migrated()) {
 			t.Fatalf("%d rows of %d tables: one is empty", len(before), len(model.Migrated()))

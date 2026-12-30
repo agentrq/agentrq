@@ -34,7 +34,7 @@ func TestOnlyATrustedProxysAccountIsRecorded(t *testing.T) {
 			served := false
 			var stamped int64
 			var isStamped bool
-			h := New(owned, resolver.Trusted, func() bool { return false })(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			h := New(owned, resolver.Trusted, func() bool { return false }, func() bool { return false })(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 				served = true
 				stamped, isStamped = Stamped(r)
 			}))
@@ -67,7 +67,7 @@ func TestAFencedInstanceRefusesStampedRequests(t *testing.T) {
 	}
 	owned := ownedaccounts.New(nil)
 	served := 0
-	h := New(owned, resolver.Trusted, func() bool { return true })(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { served++ }))
+	h := New(owned, resolver.Trusted, func() bool { return true }, func() bool { return false })(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { served++ }))
 	for _, tc := range []struct {
 		remote, account string
 		want            int
@@ -86,11 +86,32 @@ func TestAFencedInstanceRefusesStampedRequests(t *testing.T) {
 		if w.Code != tc.want {
 			t.Errorf("%s %q = %d, want %d", tc.remote, tc.account, w.Code, tc.want)
 		}
-		if tc.want == http.StatusServiceUnavailable && (w.Body.String() != `{"error":"cluster_fenced"}` || w.Header().Get("Content-Type") != "application/json") {
+		if tc.want == http.StatusServiceUnavailable && (w.Body.String() != `{"error":"cluster_fenced"}` || w.Header().Get("Content-Type") != "application/json" || w.Header().Get(HeaderReason) != "") {
 			t.Errorf("the refusal = %s %q", w.Body.String(), w.Header().Get("Content-Type"))
 		}
 	}
 	if served != 2 || owned.Len() != 0 {
 		t.Errorf("served %d, owned %d", served, owned.Len())
+	}
+}
+
+// The proxy knows the refusal by its exact body, so why it is fenced goes in
+// headers.
+func TestAFencedInstanceWithNoDatabaseSaysSo(t *testing.T) {
+	resolver, err := clientip.New("10.0.0.0/8", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	yes := func() bool { return true }
+	r := httptest.NewRequest(http.MethodGet, "/api/v1/workspaces", nil)
+	r.RemoteAddr = "10.1.2.3:5555"
+	r.Header.Set("X-AgentRQ-Account", "42")
+	w := httptest.NewRecorder()
+	New(ownedaccounts.New(nil), resolver.Trusted, yes, yes)(http.NotFoundHandler()).ServeHTTP(w, r)
+	if w.Body.String() != `{"error":"cluster_fenced"}` {
+		t.Errorf("the body is %s", w.Body)
+	}
+	if got := w.Header().Get("X-AgentRQ-Reason") + " " + w.Header().Get("Retry-After"); got != "databaseAway 5" {
+		t.Errorf("the headers say %q", got)
 	}
 }

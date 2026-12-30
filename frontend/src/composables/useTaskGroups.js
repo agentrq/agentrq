@@ -26,22 +26,16 @@
  * no component-test harness.
  */
 
+import { listedAs } from './useTaskStatusStyle';
+import { waitsOnPerson } from './useWaiting';
+
 /**
  * Tasks awaiting something from the person, rather than from the agent.
  *
  * @param {Array<object>} tasks
  */
 export function pendingOnHuman(tasks) {
-  return tasks.filter(
-    (t) =>
-      t.status !== 'completed' &&
-      t.status !== 'rejected' &&
-      ((t.status === 'notstarted' && t.assignee === 'human') ||
-        (t.messages &&
-          t.messages.some(
-            (m) => m.metadata?.type === 'permission_request' && m.metadata?.status === 'pending'
-          )))
-  );
+  return tasks.filter(waitsOnPerson);
 }
 
 /**
@@ -55,7 +49,7 @@ export function pendingOnHuman(tasks) {
 export function buildTaskGroups(tasks, filter, { nextRunAt } = {}) {
   const all = Array.isArray(tasks) ? tasks : [];
   const f = filter || 'active';
-  const withStatus = (status) => all.filter((t) => t.status === status);
+  const withStatus = (status) => all.filter((t) => listedAs(t) === status);
 
   const blocked = withStatus('blocked');
   const rejected = withStatus('rejected');

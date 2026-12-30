@@ -154,16 +154,26 @@ func (m *Merger) stopAgent(ctx context.Context, rq entity.MergeForkRequest) erro
 	forget := func() { m.Crud.ForgetRestarts(ctx, rq.UserID, monoflake.ID(rq.WorkspaceID).String(), "") }
 	forget()
 	defer forget()
-	active, err := m.Crud.ActiveSessionsForWorkspace(ctx, entity.ActiveSessionRequest{
-		UserID:      rq.UserID,
-		WorkspaceID: monoflake.ID(rq.WorkspaceID).String(),
-	})
-	if err != nil {
-		return err
-	}
-	for i := range active.Sessions {
-		if err := m.stopSession(ctx, rq, &active.Sessions[i]); err != nil {
+	// Listed again until no other shows: a restart under way may have put a new
+	// session in the place of one listed, before that one was asked to stop.
+	stopped := map[string]bool{}
+	for more := true; more; {
+		more = false
+		active, err := m.Crud.ActiveSessionsForWorkspace(ctx, entity.ActiveSessionRequest{
+			UserID:      rq.UserID,
+			WorkspaceID: monoflake.ID(rq.WorkspaceID).String(),
+		})
+		if err != nil {
 			return err
+		}
+		for i := range active.Sessions {
+			if stopped[active.Sessions[i].ID] {
+				continue
+			}
+			stopped[active.Sessions[i].ID], more = true, true
+			if err := m.stopSession(ctx, rq, &active.Sessions[i]); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -176,7 +186,14 @@ func (m *Merger) stopSession(ctx context.Context, rq entity.MergeForkRequest, s 
 		machine = mr.Machine.Name
 	}
 	m.Crud.RecordStopAsked(ctx, rq.UserID, s.ID)
-	if err := machinectrl.KillSession(m.Machines, monoflake.IDFromBase62(s.MachineID).Int64(), s.ID); err != nil {
+	err := machinectrl.Stop(ctx, m.Machines, monoflake.IDFromBase62(s.MachineID).Int64(), s.ID)
+	var still *machinectrl.StillRunningError
+	switch {
+	case errors.As(err, &still):
+		return entity.NewForkError(entity.ErrForkAgentRunning, "the fork's agent on "+machine+
+			" could not be stopped: "+still.Why)
+	// Unanswered, its end is still waited for below.
+	case err != nil && !errors.Is(err, machinectrl.ErrStopUnanswered):
 		return entity.NewForkError(entity.ErrForkAgentRunning, "the fork's agent is on "+machine+
 			", which is offline — stop it from the machine page or bring the machine back")
 	}

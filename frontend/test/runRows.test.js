@@ -75,9 +75,9 @@ describe('the run status icon', () => {
 
 describe('what a Runs tab lists', () => {
   it('orders a task’s statuses as the issue list, Done and Rejected folded', () => {
-    expect(TASK_RUN_STATUSES.map((s) => s.label)).toEqual(['Not started', 'Ongoing', 'Blocked', 'Done', 'Rejected', 'Scheduled'])
+    expect(TASK_RUN_STATUSES.map((s) => s.label)).toEqual(['Not started', 'Ongoing', 'Blocked', 'Done', 'Rejected', 'Scheduled', 'Paused'])
     expect(TASK_RUN_STATUSES.filter((s) => s.folded).map((s) => s.value)).toEqual(['completed', 'rejected'])
-    expect(TASK_RUN_STATUSES.map((s) => s.glyph)).toEqual(['waiting', 'running', 'stuck', 'done', 'refused', 'scheduled'])
+    expect(TASK_RUN_STATUSES.map((s) => s.glyph)).toEqual(['waiting', 'running', 'stuck', 'done', 'refused', 'scheduled', 'waiting'])
     expect(taskRunRow({ id: 'k1', workspaceId: 'w1', status: 'ongoing', title: 'T', createdAt: 'x' }, 'backend'))
       .toEqual({ key: 'k1', to: '/workspaces/w1/tasks/k1', status: 'ongoing', title: 'T', place: 'backend', at: 'x' })
   })

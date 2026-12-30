@@ -14,16 +14,17 @@
 
 import { PERSON_CACHES, PUSH_DROP_CACHE, PUSH_LAPSED_CACHE } from '../utils/personCaches'
 import { finishPushDrop, pushDropMarked } from '../utils/pushDrop'
+import { ACCOUNT_KEY, ANOTHER_ACCOUNT, LOST_ACCOUNT_KEY, pageAccount, refusal, startPageAccount } from '../utils/pageAccount'
 import { browserOwner, forgetPersonState, lastShown, OWNER_KEY } from '../utils/personState'
 import { forgetInParts } from '../shellParts'
 import { GITHUB_RETURN_KEY } from '../utils/githubConnect'
 import { GITLAB_RETURN_KEY } from '../utils/gitlabConnect'
 import { forgetEverything, tellShellToForgetAll } from './useCacheStorage'
 import { cachedUsers, cacheUser, destroyCache } from './useLocalCache'
+import { ARRIVED_KEY, ORGANIZATION_KEY } from '../utils/organizationKeys'
 import { countUnsaved, forgetUnsaved, isUnsaved } from './useQueuedMessages'
 import { SIDE_PANEL_STORAGE_KEY } from './useSidePanel'
-
-export { OWNER_KEY }
+export { ACCOUNT_KEY, OWNER_KEY }
 /** Who is signed in: what the other tabs watch. */
 export const SIGNED_IN_KEY = 'agentrq:signedIn'
 /** When they were last read as signed in. */
@@ -44,9 +45,11 @@ export const PERSON_KEYS = [
   'agentrq:lastAcpGateway',
   'agentrq:lastClaudeCode',
   'agentrq:lastLaunch',
+  ACCOUNT_KEY,
+  ORGANIZATION_KEY,
 ]
 export const PERSON_PREFIXES = ['auto_title_', 'agentrq.cardPins.']
-export const PERSON_SESSION_KEYS = [GITHUB_RETURN_KEY, GITLAB_RETURN_KEY]
+export const PERSON_SESSION_KEYS = [GITHUB_RETURN_KEY, GITLAB_RETURN_KEY, LOST_ACCOUNT_KEY, ARRIVED_KEY]
 
 /**
  * The browser's own. `local_cache_` is the choice not to keep a copy of a
@@ -187,12 +190,17 @@ export const alreadySignedOut = () => signedOutHere
  *
  * @param {object} [options]
  * @param {boolean} [options.signedOut]  they asked: their choices and unsent messages go too
- * @param {string} [options.userId]  the name of their local database
+ * @param {string} [options.userId]  what their local databases are named by
  */
 export async function forgetPerson({ signedOut = false, userId, env = defaultEnv() } = {}) {
   const owner = browserOwner(env.storage)
+  // Read before the keys go: on another account the database has a name of its own.
+  const account = attempt(() => env.storage.getItem(ACCOUNT_KEY)) ?? ''
   tabPerson = null
   signedOutHere ||= signedOut
+  // By name as well, for a browser that cannot list its databases.
+  const person = userId ?? owner ?? undefined
+  const named = new Set([account, pageAccount()].filter(Boolean).map((accountId) => cacheUser({ id: person, accountId })))
   forgetStorage(env, { gone: signedOut })
   attempt(() => {
     // The other tabs read the owner when they are told of the second.
@@ -202,7 +210,8 @@ export async function forgetPerson({ signedOut = false, userId, env = defaultEnv
   })
   await Promise.all([
     forgetWorkerCaches(env),
-    forgetEverything({ userId: userId ?? owner ?? undefined, factory: env.factory, bridge: env.bridge }),
+    forgetEverything({ userId: person, factory: env.factory, bridge: env.bridge }),
+    ...[...named].map((id) => destroyCache({ userId: id, factory: env.factory })),
     closeNotifications(env),
     signedOut ? markPushForDrop(env).then(() => { dropPushSubscription(env) }) : lapsePushSubscription(env),
   ])
@@ -216,8 +225,12 @@ export async function forgetPerson({ signedOut = false, userId, env = defaultEnv
  * `onOtherPerson` is called at once where this browser was somebody else's.
  */
 export async function noteSignedIn(user, { env = defaultEnv(), onOtherPerson } = {}) {
-  const person = String(cacheUser(user) || user?.id || '')
+  const person = String(user?.cacheKey || user?.id || '')
   if (!person) return
+  const account = user.accountId ?? ''
+  if (tabPerson === null) startPageAccount(account)
+  // A tab left showing another account writes nothing over what the browser has now.
+  if (refusal.value && browserOwner(env.storage) === person) return
   const shown = tabPerson
   tabPerson = person
   signedOutHere = false
@@ -240,20 +253,53 @@ export async function noteSignedIn(user, { env = defaultEnv(), onOtherPerson } =
       await markPushForDrop(env)
     }
     // With no owner recorded, the caches may still be an earlier person's.
-    const others = (await cachedUsers(env.factory)).filter((id) => id !== person)
+    const others = (await cachedUsers(env.factory)).filter((id) => id !== String(cacheUser(user)))
     await Promise.all([forgetWorkerCaches(env), ...others.map((id) => destroyCache({ userId: id, factory: env.factory }))])
   }
+  const last = attempt(() => env.storage.getItem(ACCOUNT_KEY)) ?? ''
+  if (owner === person && last !== account) await forgetAccount(env, person, last, account)
   // Theirs again, if it was waiting for them.
   if (owner === person) await Promise.resolve(env.caches?.delete(PUSH_LAPSED_CACHE)).catch(() => {})
   // One the push service never answered for is tried again.
   if (await pushDropMarked(env.caches)) dropPushSubscription(env)
   // Another tab signed them out, or somebody else in, while this one was at it.
   if (owner === person && browserOwner(env.storage) !== person) return
+  // Or switched account: the name it wrote stays.
+  const now = attempt(() => env.storage.getItem(ACCOUNT_KEY)) ?? ''
+  if (owner === person && (refusal.value || (now !== last && now !== account))) return
   // Each on its own: a full storage may take one. A name in place of another
   // always fits, as ids are of one length.
   for (const key of [OWNER_KEY, SIGNED_IN_KEY]) attempt(() => env.storage.setItem(key, person))
+  keepAccount(env, account)
   attempt(() => env.storage.setItem(SEEN_KEY, String(Date.now())))
   lastShown.ownerKept = browserOwner(env.storage) === person
+}
+
+const keepAccount = (env, account) => attempt(() => account
+  ? env.storage.setItem(ACCOUNT_KEY, account)
+  : env.storage.removeItem(ACCOUNT_KEY))
+
+// The same person on another account: what the browser copied of the last one
+// goes, and what is theirs stays, unsent messages and push included.
+async function forgetAccount(env, person, last, account) {
+  forgetStorage(env, { gone: false })
+  // The last one by name too, for a browser that cannot list its databases.
+  const others = new Set([...await cachedUsers(env.factory), String(cacheUser({ id: person, accountId: last }))])
+  others.delete(String(cacheUser({ id: person, accountId: account })))
+  await Promise.all([forgetWorkerCaches(env), tellShellToForgetAll(env.bridge), ...[...others].map((id) => destroyCache({ userId: id, factory: env.factory }))])
+}
+
+/**
+ * Called once the session has been put on `account`, '' for one's own, before
+ * the page is loaded again. The other tabs are told by the name it writes.
+ */
+export async function switchedAccount(account, { env = defaultEnv() } = {}) {
+  const person = browserOwner(env.storage)
+  const last = attempt(() => env.storage.getItem(ACCOUNT_KEY)) ?? ''
+  if (!person || last === account) return
+  await forgetAccount(env, person, last, account)
+  // Written last: a page closed half way leaves the next one to finish.
+  keepAccount(env, account)
 }
 
 /**
@@ -265,6 +311,13 @@ export async function noteSignedIn(user, { env = defaultEnv(), onOtherPerson } =
 export function watchOtherTabs(leave, { win = globalThis.window, env } = {}) {
   const onStorage = async (event) => {
     const mine = tabPerson
+    // Switched to another account there: this tab keeps what it shows, and
+    // says so before the server refuses it.
+    // Switched back there, this tab is answered again.
+    if (event.key === ACCOUNT_KEY && mine && attempt(() => (env ?? defaultEnv()).storage.getItem(SIGNED_IN_KEY)) === mine) {
+      if ((event.newValue ?? '') !== pageAccount()) refusal.value = ANOTHER_ACCOUNT
+      else refusal.value = ''
+    }
     // All of it was cleared, by hand: no name there says nothing of a sign-out.
     if (event.key === null && mine) lastShown.ownerKept = false
     if (event.key !== SIGNED_IN_KEY || !mine || event.newValue === mine) return

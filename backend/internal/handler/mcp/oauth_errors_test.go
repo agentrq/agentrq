@@ -29,7 +29,7 @@ func (failingTokens) CreateClientRegistrationToken([]string, string) (string, er
 	return "", errors.New("signing key unavailable")
 }
 
-func (failingTokens) CreateMCPToken(string, string, string) (string, error) {
+func (failingTokens) CreateMCPToken(string, auth.Member, string, string) (string, error) {
 	return "", errors.New("signing key unavailable")
 }
 
@@ -233,5 +233,18 @@ func TestToken_ReportsAnAccessTokenThatCouldNotBeSigned(t *testing.T) {
 
 	if w.Code != http.StatusInternalServerError || !strings.Contains(w.Body.String(), "server_error") {
 		t.Fatalf("answered %d %q, want 500 server_error", w.Code, w.Body.String())
+	}
+}
+
+func TestOversizedWorkspaceRegistration(t *testing.T) {
+	mux, _ := setupTestRouter()
+	// The first JSON object is complete before the limit is reached.
+	r := registerRequest(http.MethodPost, "{}"+strings.Repeat(" ", 4<<20))
+	r.ContentLength = -1
+	r.TransferEncoding = []string{"chunked"}
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, r)
+	if w.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("register answered %d, want 413", w.Code)
 	}
 }

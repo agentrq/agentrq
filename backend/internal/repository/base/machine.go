@@ -77,10 +77,140 @@ func (r *repository) CreateMachine(ctx context.Context, m model.Machine) (model.
 // deserves an explanation.
 func (r *repository) GetMachineByTokenHash(ctx context.Context, tokenHash string) (model.Machine, error) {
 	var m model.Machine
-	if err := r.conn(ctx).Where("token_hash = ?", tokenHash).First(&m).Error; err != nil {
+	if err := r.conn(ctx).Where("token_hash = ? OR next_token_hash = ?", tokenHash, tokenHash).First(&m).Error; err != nil {
 		return model.Machine{}, err
 	}
 	return m, nil
+}
+
+// MachineRenewal is what a decision about a machine's next token was made on:
+// its current token, the account's number, and the address and yes it was let
+// renew by. A write made with it holds only while all of it still does.
+type MachineRenewal struct {
+	MachineID   int64
+	TokenHash   string
+	Number      int64
+	From        string
+	ConfirmedAt *time.Time
+}
+
+// standing is the machine's row while renewal still holds of it.
+func (r *repository) standing(ctx context.Context, renewal MachineRenewal) *gorm.DB {
+	q := r.conn(ctx).Model(&model.Machine{}).
+		Where("id = ? AND enabled = ? AND token_hash = ? AND token_number < ?", renewal.MachineID, true, renewal.TokenHash, renewal.Number).
+		Where("renew_number = ? AND renew_from = ?", renewal.Number, renewal.From).
+		Where("? = (SELECT number FROM agent_token_numbers WHERE user_id = machines.user_id)", renewal.Number)
+	if renewal.ConfirmedAt == nil {
+		return q.Where("confirmed_at IS NULL")
+	}
+	return q.Where("confirmed_at = ?", renewal.ConfirmedAt.UTC())
+}
+
+// SetNextMachineToken keeps the token a machine is to be sent, and says whether
+// it was kept: not once renewal no longer holds, nor while one made under its
+// number waits to be used, or another connection's would take the place of the
+// one the machine saved. The one it connects with stays.
+func (r *repository) SetNextMachineToken(ctx context.Context, renewal MachineRenewal, tokenHash string) (bool, error) {
+	res := r.standing(ctx, renewal).
+		Where("COALESCE(next_token_hash, '') = '' OR next_token_number <> ?", renewal.Number).
+		UpdateColumns(map[string]any{"next_token_hash": tokenHash, "next_token_number": renewal.Number})
+	return res.RowsAffected == 1, res.Error
+}
+
+// MachineTokenNotKept gives up the token sent, which the machine could not
+// store, so that it waits for the account's person again, and says whether that
+// one was still waiting.
+func (r *repository) MachineTokenNotKept(ctx context.Context, id, userID int64, sentHash string) (bool, error) {
+	res := r.conn(ctx).Model(&model.Machine{}).
+		Where("id = ? AND user_id = ? AND next_token_hash = ?", id, userID, sentHash).
+		UpdateColumns(map[string]any{"next_token_hash": "", "next_token_number": 0, "renew_number": 0, "confirmed_at": nil,
+			"token_not_kept_at": time.Now().UTC()})
+	return res.RowsAffected == 1, res.Error
+}
+
+// RecordMachineConnection keeps where and since when a machine is connected,
+// and by which server: in one statement, so a raise sees all of it or none. A
+// machine another connection held and was heard from since heardSince is
+// contested. A renewal let to an earlier connection ends, unless the account's
+// person let it in since confirmedSince and this is not a second connection
+// from that address once a token was made for it.
+func (r *repository) RecordMachineConnection(ctx context.Context, id int64, from, instanceID string, at, heardSince, confirmedSince time.Time) error {
+	now := at.UTC()
+	const stands = "confirmed_at >= ? AND NOT (renew_from = ? AND COALESCE(next_token_hash, '') <> '' AND next_token_number = renew_number)"
+	res := r.conn(ctx).Model(&model.Machine{}).Where("id = ? AND enabled = ?", id, true).
+		UpdateColumns(map[string]any{"connected_from": from, "connected_at": now,
+			"instance_id": instanceID, "last_seen_at": time.Now(),
+			// No instance is named: whoever held it is another connection.
+			"contested_at": contestedElsewhere("", heardSince, now),
+			// Said of the connection the token went to: another one gets the
+			// whole question.
+			"token_not_kept_at": nil,
+			"renew_number":      gorm.Expr("CASE WHEN "+stands+" THEN renew_number ELSE 0 END", confirmedSince, from),
+			"confirmed_at":      gorm.Expr("CASE WHEN "+stands+" THEN confirmed_at ELSE NULL END", confirmedSince, from),
+		})
+	return connectionResult(res)
+}
+
+// A zero-row write means the machine was disabled or removed since authentication.
+func connectionResult(res *gorm.DB) error {
+	if res.Error == nil && res.RowsAffected != 1 {
+		return ErrNotFound
+	}
+	return res.Error
+}
+
+// EndMachineRenewal takes back what a machine was let renew, so that it waits
+// again for the account's person: only while renewal holds and a token was
+// already made under it. It says whether it did.
+func (r *repository) EndMachineRenewal(ctx context.Context, renewal MachineRenewal) (bool, error) {
+	res := r.standing(ctx, renewal).
+		Where("COALESCE(next_token_hash, '') <> '' AND next_token_number = ?", renewal.Number).
+		UpdateColumns(map[string]any{"renew_number": 0, "confirmed_at": nil})
+	return res.RowsAffected == 1, res.Error
+}
+
+// contestedElsewhere is contested_at of a row being written: at, when a server
+// other than instanceID holds the machine and heard from it since heardSince,
+// as two then present its token.
+func contestedElsewhere(instanceID string, heardSince, at time.Time) clause.Expr {
+	return gorm.Expr("CASE WHEN instance_id <> '' AND instance_id <> ? AND last_seen_at >= ? THEN ? ELSE contested_at END",
+		instanceID, heardSince, at.UTC())
+}
+
+// RecordMachineContested keeps when one socket took a machine from another.
+func (r *repository) RecordMachineContested(ctx context.Context, id int64, at time.Time) error {
+	return r.conn(ctx).Model(&model.Machine{}).Where("id = ?", id).UpdateColumn("contested_at", at.UTC()).Error
+}
+
+// ConfirmMachine lets a connected machine renew its token for number from the
+// address the account's person was shown, and says whether that is still where
+// it connects from.
+func (r *repository) ConfirmMachine(ctx context.Context, id, userID int64, from string, number int64, confirmedSince time.Time) (bool, error) {
+	res := r.conn(ctx).Model(&model.Machine{}).
+		Where("id = ? AND user_id = ? AND connected_from = ? AND instance_id <> ''", id, userID, from).
+		// A yes read before somebody else left is not one for what came after.
+		Where("? = COALESCE((SELECT number FROM agent_token_numbers WHERE user_id = machines.user_id), 0)", number).
+		UpdateColumns(map[string]any{"renew_number": number, "renew_from": from, "contested_at": nil, "confirmed_at": time.Now().UTC(),
+			"token_not_kept_at": nil,
+			// A token sent and never used is given up, so another may be
+			// sent. Not by the same yes given twice: the machine may still be
+			// saving the one the first brought.
+			"next_token_hash":   gorm.Expr("CASE WHEN confirmed_at >= ? AND renew_from = ? THEN next_token_hash ELSE '' END", confirmedSince, from),
+			"next_token_number": gorm.Expr("CASE WHEN confirmed_at >= ? AND renew_from = ? THEN next_token_number ELSE 0 END", confirmedSince, from)})
+	return res.RowsAffected == 1, res.Error
+}
+
+// PromoteMachineToken makes the token a machine was sent its only one, once it
+// has connected with it, and says whether it did: not unless current is still
+// the token it replaces and next still the one waiting. The account's number is
+// not asked: a newer one leaves the machine held, with the token it saved.
+func (r *repository) PromoteMachineToken(ctx context.Context, id int64, current, next string) (bool, error) {
+	res := r.conn(ctx).Model(&model.Machine{}).Where("id = ? AND token_hash = ? AND next_token_hash = ?", id, current, next).
+		UpdateColumns(map[string]any{
+			"token_hash": gorm.Expr("next_token_hash"), "token_number": gorm.Expr("next_token_number"),
+			"next_token_hash": "", "next_token_number": 0, "token_not_kept_at": nil,
+		})
+	return res.RowsAffected == 1, res.Error
 }
 
 // GetMachine reads one machine belonging to a user.
@@ -144,25 +274,45 @@ func (r *repository) DeleteMachine(ctx context.Context, id, userID int64) error 
 // A narrow update rather than a full Save: a heartbeat arrives every few
 // seconds per machine, and writing every column each time would overwrite a
 // rename or a disable that landed in between.
-func (r *repository) TouchMachine(ctx context.Context, id int64, at time.Time, instanceID string) error {
-	return r.conn(ctx).Model(&model.Machine{}).
-		Where("id = ?", id).
-		Updates(map[string]any{
-			"last_seen_at": at,
-			"instance_id":  instanceID,
-			"connected_at": at,
-		}).Error
+//
+// A beat writes its server, address and time together, so the row always names
+// one connection and a raise never renews one by what was shown of another. A
+// held connection's does so only where the row names no other server heard
+// from since heardSince: its address is what the account's person is asked to
+// confirm, and another's must not be replaced by it.
+func (r *repository) TouchMachine(ctx context.Context, id int64, from string, since time.Time, held bool, at, heardSince time.Time, instanceID string) error {
+	beat := map[string]any{"instance_id": instanceID, "connected_from": from, "connected_at": since.UTC(), "last_seen_at": at,
+		// As a connect does, for the connection the row comes to name.
+		"token_not_kept_at": gorm.Expr("CASE WHEN connected_at = ? THEN token_not_kept_at ELSE NULL END", since.UTC())}
+	if held {
+		// Left alone, last_seen_at too, or a copy keeps a silent machine online.
+		const takes = "CASE WHEN instance_id IN ('', ?) OR last_seen_at IS NULL OR last_seen_at < ? THEN ? ELSE "
+		beat = map[string]any{
+			"instance_id":    gorm.Expr(takes+"instance_id END", instanceID, heardSince, instanceID),
+			"connected_from": gorm.Expr(takes+"connected_from END", instanceID, heardSince, from),
+			"connected_at":   gorm.Expr(takes+"connected_at END", instanceID, heardSince, since.UTC()),
+			"last_seen_at":   gorm.Expr(takes+"last_seen_at END", instanceID, heardSince, at),
+			// Kept where the row is left, and where it already names this one.
+			"token_not_kept_at": gorm.Expr("CASE WHEN connected_at = ? OR NOT (instance_id IN ('', ?) OR last_seen_at IS NULL OR last_seen_at < ?) "+
+				"THEN token_not_kept_at ELSE NULL END", since.UTC(), instanceID, heardSince),
+		}
+	}
+	beat["contested_at"] = contestedElsewhere(instanceID, heardSince, at)
+	res := r.conn(ctx).Model(&model.Machine{}).
+		Where("id = ? AND enabled = ?", id, true).
+		Updates(beat)
+	return connectionResult(res)
 }
 
 // ReleaseMachine clears the instance pairing when a socket closes.
 //
-// Conditional on still being the holder: an instance that lost the socket to a
-// reconnect elsewhere must not clear the pairing the new holder just wrote.
-// Without the guard, a slow disconnect on the old instance silently unroutes a
-// machine that is connected and healthy.
-func (r *repository) ReleaseMachine(ctx context.Context, id int64, instanceID string) error {
+// Conditional on the row still naming the connection that closed, made at
+// since: a slow disconnect must not clear what a reconnect wrote, to another
+// instance or to this one, which would leave a connected machine unrouted or
+// with no time it has been connected since.
+func (r *repository) ReleaseMachine(ctx context.Context, id int64, instanceID string, since time.Time) error {
 	return r.conn(ctx).Model(&model.Machine{}).
-		Where("id = ? AND instance_id = ?", id, instanceID).
+		Where("id = ? AND instance_id = ? AND connected_at = ?", id, instanceID, since.UTC()).
 		Updates(map[string]any{"instance_id": "", "connected_at": nil}).Error
 }
 
@@ -180,6 +330,93 @@ func (r *repository) CreateSession(ctx context.Context, s model.Session, again b
 		return model.Session{}, err
 	}
 	return s, nil
+}
+
+// A restart marks the session it replaces, in the columns a claim to start one
+// again is in: restart_until, with no restart_at. The row stays as it is, and
+// keeps its place, until the restart takes it or the mark runs out.
+
+// MarkSessionRestarting marks a session as being restarted by holder until
+// until, and says whether it did. One write, so of two callers one does: it
+// must be its account's, starting or running, not ended, and under no mark
+// that has yet to run out. stopAsked is what the caller read: the mark takes
+// that earlier wish off, the restart being asked after it, and a stop asked
+// since the read keeps the row from being marked.
+func (r *repository) MarkSessionRestarting(ctx context.Context, id, userID int64, holder string, stopAsked bool, now, until time.Time) (bool, error) {
+	res := r.conn(ctx).Model(&model.Session{}).
+		Where("id = ? AND user_id = ? AND status IN ? AND stop_asked = ?", id, userID, []string{"starting", "running"}, stopAsked).
+		Where("ended_at IS NULL AND restart_at IS NULL AND (restart_until IS NULL OR restart_until <= ?)", now).
+		UpdateColumns(map[string]any{"restart_claim": holder, "restart_until": until, "stop_asked": false})
+	// On Postgres at REPEATABLE READ, the one who came second is told so.
+	if writtenMeanwhile(res.Error) {
+		return false, nil
+	}
+	return res.RowsAffected == 1, res.Error
+}
+
+// holdEnded records that a session being restarted has ended, without ending
+// its row, and says whether it was one: the place is the new agent's to take.
+// One somebody asked to stop is not held.
+func (r *repository) holdEnded(ctx context.Context, id, machineID int64, exitCode *int, endedAt time.Time) (bool, error) {
+	// Ended, it is not an agent that does not answer, though its row stays.
+	fields := map[string]any{"ended_at": endedAt.UTC(), "updated_at": time.Now(), "quiet_since": nil}
+	if exitCode != nil {
+		fields["exit_code"] = *exitCode
+	}
+	res := r.conn(ctx).Model(&model.Session{}).
+		Where("id = ? AND machine_id = ? AND stop_asked = ? AND restart_at IS NULL AND restart_until > ?", id, machineID, false, time.Now().UTC()).
+		Updates(fields)
+	return res.RowsAffected == 1, res.Error
+}
+
+// ReplaceSession puts s where the ended session old was, which holder marked,
+// and says whether it did: not once somebody asked old to stop, or its row is
+// gone or another's. It runs no AgentStarting hook: the agent keeps its place,
+// and no reader sees two rows of it, or none.
+func (r *repository) ReplaceSession(ctx context.Context, old int64, holder string, s model.Session) (model.Session, bool, error) {
+	var replaced bool
+	var err error
+	// Tried again when another write came between: the old one's end may be
+	// reported while it is taken, and what the delete asks is then asked anew.
+	for range 3 {
+		replaced = false
+		err = r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+			// Still ended under this mark, not yet run out, and in the workspace
+			// the new one is made for.
+			res := tx.Where("id = ? AND user_id = ? AND workspace_id = ? AND restart_claim = ? AND stop_asked = ? AND ended_at IS NOT NULL AND restart_at IS NULL AND restart_until > ?",
+				old, s.UserID, s.WorkspaceID, holder, false, time.Now().UTC()).
+				Delete(&model.Session{})
+			if res.Error != nil || res.RowsAffected == 0 {
+				return res.Error
+			}
+			replaced = true
+			return tx.Create(&s).Error
+		})
+		if !writtenMeanwhile(err) {
+			break
+		}
+	}
+	if writtenMeanwhile(err) {
+		return model.Session{}, false, nil
+	}
+	if err != nil || !replaced {
+		return model.Session{}, false, err
+	}
+	return s, true, nil
+}
+
+// AbandonSessionRestart takes holder's mark off a session that was not
+// restarted. One that has ended meanwhile goes with it.
+func (r *repository) AbandonSessionRestart(ctx context.Context, id int64, holder string) error {
+	return r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		// The mark first: a report of its end from here on ends it as any.
+		res := tx.Model(&model.Session{}).Where("id = ? AND restart_claim = ? AND restart_at IS NULL", id, holder).
+			UpdateColumns(map[string]any{"restart_claim": "", "restart_until": nil})
+		if res.Error != nil || res.RowsAffected == 0 {
+			return res.Error
+		}
+		return tx.Where("id = ? AND ended_at IS NOT NULL", id).Delete(&model.Session{}).Error
+	})
 }
 
 // GetSession reads one session belonging to a user.
@@ -305,18 +542,49 @@ func (r *repository) ForkFolderMachines(ctx context.Context, workspaceID, userID
 // terminal, scoped to the machine that sent it.
 func (r *repository) RecordSessionActivity(ctx context.Context, machineID int64, sessions []model.SessionActivity) error {
 	for _, a := range sessions {
+		var quietSince any
+		if a.Quiet {
+			// The first of an unbroken run is the one kept.
+			quietSince = gorm.Expr("COALESCE(quiet_since, ?)", a.At)
+			if a.Anew {
+				quietSince = a.At
+			}
+		}
 		err := r.conn(ctx).Model(&model.Session{}).
 			Where("id = ? AND machine_id = ?", a.SessionID, machineID).
 			Updates(map[string]any{
 				"last_output_at":  a.LastOutputAt,
 				"usage_limited":   a.UsageLimited,
 				"usage_resets_at": a.UsageResetsAt,
+				"quiet_since":     quietSince,
+				"heard_at":        a.At,
 			}).Error
 		if err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// ListOngoingAgentTasks is the ongoing tasks of the agent's in the given
+// workspaces, each with the agent it names, the one updated last first.
+func (r *repository) ListOngoingAgentTasks(ctx context.Context, userID int64, workspaceIDs []int64) ([]model.Task, error) {
+	var out []model.Task
+	err := r.conn(ctx).Model(&model.Task{}).Select("id, workspace_id, agent_id").
+		Where("user_id = ? AND workspace_id IN ? AND status = ? AND assignee = ?", userID, workspaceIDs, "ongoing", "agent").
+		Order("updated_at DESC, id DESC").Find(&out).Error
+	return out, err
+}
+
+// TasksAwaitingAPerson is those of the given tasks with a request still to be
+// answered: their agent waits for us then.
+func (r *repository) TasksAwaitingAPerson(ctx context.Context, userID int64, taskIDs []int64) ([]int64, error) {
+	db := r.conn(ctx)
+	mine := db.Model(&model.Task{}).Select("id").Where("user_id = ? AND id IN ?", userID, taskIDs)
+	var out []int64
+	err := r.conn(ctx).Model(&model.Message{}).Where("task_id IN (?)", mine).Where(pendingRequestClause(db)).
+		Distinct().Pluck("task_id", &out).Error
+	return out, err
 }
 
 // RecordSessionOptions keeps the model or effort last asked of a running
@@ -386,7 +654,16 @@ func (r *repository) LatestOngoingAgentTasks(ctx context.Context, userID int64) 
 // Scoped to the machine that reports it, so a daemon can only ever change its
 // own sessions. An away session takes only an end: making it live again is
 // ResumeSession's, after the server's own checks, never a daemon's report.
+//
+// The end of one being restarted leaves its status as it was, so it goes on
+// filling its place until the restart takes it.
 func (r *repository) UpdateSessionState(ctx context.Context, id, machineID int64, status string, exitCode *int, endedAt *time.Time, restored bool) error {
+	terminal := slices.Contains([]string{"exited", "killed", "failed"}, status)
+	if terminal && endedAt != nil {
+		if held, err := r.holdEnded(ctx, id, machineID, exitCode, *endedAt); held || err != nil {
+			return err
+		}
+	}
 	fields := map[string]any{"status": status, "updated_at": time.Now()}
 	if exitCode != nil {
 		fields["exit_code"] = *exitCode
@@ -402,7 +679,7 @@ func (r *repository) UpdateSessionState(ctx context.Context, id, machineID int64
 		fields["restored"] = true
 	}
 	q := r.conn(ctx).Model(&model.Session{}).Where("id = ? AND machine_id = ?", id, machineID)
-	if !slices.Contains([]string{"exited", "killed", "failed"}, status) {
+	if !terminal {
 		q = q.Where("status <> ?", "away")
 	}
 	return q.Updates(fields).Error
@@ -477,8 +754,11 @@ func (r *repository) DeleteFinishedSession(ctx context.Context, id int64) error 
 // catches the rows whose delete failed, and those written before sessions
 // were deleted at all.
 func (r *repository) DeleteFinishedSessions(ctx context.Context) (int64, error) {
+	// And the ended ones whose restart never took their place: a server that
+	// stopped in the middle of one.
 	res := r.conn(ctx).
-		Where("status IN ?", []string{"exited", "killed", "failed"}).
+		Where("status IN ? OR (restart_at IS NULL AND ended_at IS NOT NULL AND restart_until <= ?)",
+			[]string{"exited", "killed", "failed"}, time.Now().UTC()).
 		Delete(&model.Session{})
 	return res.RowsAffected, res.Error
 }
@@ -497,16 +777,28 @@ func (r *repository) DeleteFinishedSessions(ctx context.Context) (int64, error) 
 //
 // Scoped to one machine, so a daemon can only ever correct its own rows.
 func (r *repository) ReconcileSessions(ctx context.Context, machineID int64, running []int64, startedAfter time.Time) error {
-	q := r.conn(ctx).
-		Where("machine_id = ? AND status IN ? AND restart_at IS NULL", machineID, []string{"starting", "running", "away"}).
-		Where("NOT (status = ? AND created_at > ?)", "starting", startedAfter)
-	if len(running) > 0 {
-		q = q.Where("id NOT IN ?", running)
+	now := time.Now().UTC()
+	unnamed := func() *gorm.DB {
+		q := r.conn(ctx).Model(&model.Session{}).
+			Where("machine_id = ? AND status IN ? AND restart_at IS NULL", machineID, []string{"starting", "running", "away"}).
+			Where("NOT (status = ? AND created_at > ?)", "starting", startedAfter)
+		if len(running) > 0 {
+			q = q.Where("id NOT IN ?", running)
+		}
+		return q
+	}
+	// One being restarted has ended, though its report was lost: kept for the
+	// restart to take, as one reported is.
+	err := unnamed().Where("stop_asked = ? AND ended_at IS NULL AND restart_until > ?", false, now).
+		Updates(map[string]any{"ended_at": now, "updated_at": time.Now(), "quiet_since": nil}).Error
+	if err != nil {
+		return err
 	}
 	// Deleted rather than marked exited, for the same reason a session is
 	// removed when it ends: these are rows for agents that are definitely not
 	// running, on a page whose question is "what is running here".
-	return q.Delete(&model.Session{}).Error
+	return unnamed().Where("stop_asked = ? OR restart_until IS NULL OR restart_until <= ?", true, now).
+		Delete(&model.Session{}).Error
 }
 
 // SessionsOnMachine reads the sessions among ids that belong to a machine.
@@ -536,6 +828,10 @@ func (r *repository) StaleSessions(ctx context.Context, machineID, userID int64,
 // KeepSessionForRestart ends a session and keeps its row until its agent has
 // been started again. The first time it is kept stands.
 func (r *repository) KeepSessionForRestart(ctx context.Context, id, machineID int64, exitCode *int, endedAt time.Time, restored bool) error {
+	// One a person is restarting is that restart's to start.
+	if held, err := r.holdEnded(ctx, id, machineID, exitCode, endedAt); held || err != nil {
+		return err
+	}
 	fields := map[string]any{"status": "away", "ended_at": endedAt, "updated_at": time.Now(),
 		// A person may have asked for the stop since the row was read.
 		"restart_at": gorm.Expr("CASE WHEN stop_asked THEN NULL ELSE COALESCE(restart_at, ?) END", endedAt)}
@@ -586,9 +882,10 @@ func (r *repository) DeleteSessionStartedAgain(ctx context.Context, id int64) er
 func (r *repository) FillSessionTokenKeys(ctx context.Context, tokenKey, otherKey string) error {
 	if otherKey != "" {
 		// Its first 8 characters become tokenKey's, which it is compared by. The
-		// rest is no secret's under this encryption key.
+		// rest is no secret's under this encryption key. A fingerprint is 24
+		// characters, and what may follow it is the account's number.
 		err := r.conn(ctx).Model(&model.Session{}).
-			Where("substr(token_key, 1, 8) = substr(?, 1, 8) AND token_key <> ?", otherKey, otherKey).
+			Where("substr(token_key, 1, 8) = substr(?, 1, 8) AND substr(token_key, 1, 24) <> ?", otherKey, otherKey).
 			UpdateColumn("token_key", gorm.Expr("substr(?, 1, 8) || substr(token_key, 9)", tokenKey)).Error
 		if err != nil {
 			return err
@@ -596,7 +893,7 @@ func (r *repository) FillSessionTokenKeys(ctx context.Context, tokenKey, otherKe
 	}
 	return r.conn(ctx).Model(&model.Session{}).
 		Where("token_key = '' OR token_key IS NULL OR substr(token_key, 1, 8) <> substr(?, 1, 8)", tokenKey).
-		UpdateColumn("token_key", tokenKey).Error
+		UpdateColumn("token_key", gorm.Expr("? || COALESCE(substr(token_key, 25), '')", tokenKey)).Error
 }
 
 // RecordStopAsked marks a session its owner asked to stop, and drops a

@@ -23,6 +23,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/access"
 	"github.com/agentrq/agentrq/backend/internal/controller/addonevent"
 	"github.com/agentrq/agentrq/backend/internal/controller/addonread"
+	"github.com/agentrq/agentrq/backend/internal/controller/closedaccounts"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	"github.com/agentrq/agentrq/backend/internal/controller/livestream"
 	"github.com/agentrq/agentrq/backend/internal/controller/telemetry"
@@ -33,6 +34,7 @@ import (
 	modelmapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/accounts"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
+	"github.com/agentrq/agentrq/backend/internal/repository/noticerepo"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/authz"
 	"github.com/agentrq/agentrq/backend/internal/service/egress"
@@ -42,6 +44,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 	"github.com/agentrq/agentrq/backend/internal/service/security"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 	"github.com/agentrq/agentrq/backend/internal/service/smtp"
 )
 
@@ -60,6 +63,7 @@ type addOnRepo interface {
 	FindUserByEmailFold(ctx context.Context, email string) (model.User, error)
 	CountUsers(ctx context.Context) (int64, error)
 	ListMessages(ctx context.Context, taskID int64) ([]model.Message, error)
+	CountOpenBlockers(ctx context.Context, taskIDs []int64) (map[int64]int, error)
 	ListWorkspaceIDResets(ctx context.Context, since time.Time) ([]model.WorkspaceIDReset, error)
 	ListAccountIDResets(ctx context.Context, since time.Time) ([]model.AccountIDReset, error)
 }
@@ -107,10 +111,23 @@ type addOnServices struct {
 	// authz is what a signed-in person may do, set once the add-ons are
 	// built; nil, everything.
 	authz *authz.Checker
+	// closed are the closed accounts, set once the add-ons are built; nil,
+	// none.
+	closed *closedaccounts.Accounts
+	// numbers ends an account's launched agents' tokens.
+	numbers *access.Numbers
 }
 
 // addOnDataDir is the storage dir's folder that holds each add-on's own.
 const addOnDataDir = "addons"
+
+func connections(renew []addon.Connection) []base.Connection {
+	seen := make([]base.Connection, len(renew))
+	for i, c := range renew {
+		seen[i] = base.Connection(c)
+	}
+	return seen
+}
 
 // host is what an add-on is built from: the server's services, and the
 // checks its own routes make.
@@ -126,13 +143,67 @@ func (s *addOnServices) host(a addon.AddOn) (addon.Host, error) {
 	reads := s.taskReads()
 	return addon.Host{
 		Config: s.cfg.ConfigSvc, DB: s.db, NextID: s.nextID,
+		ClosedAccountsChanged: func(ctx context.Context) error { return s.closed.Changed(ctx) },
+		MemberRemoved: func(ctx context.Context, m addon.MemberLeft) error {
+			ctx, done := addon.WithAfterCommit(ctx)
+			err := s.db(ctx).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+				paused, err := base.PauseTasksOf(tx, m.AccountID, m.PersonID, time.Now())
+				addon.AfterCommit(tx, func(ctx context.Context) { s.tellPaused(ctx, paused) })
+				return err
+			})
+			done(err)
+			// They are out already: the tokens end whatever became of the pausing,
+			// also when that took all the time ctx had.
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			defer cancel()
+			if m.Renew == nil {
+				return errors.Join(err, s.numbers.Raise(ctx, m.AccountID, m.Ask...))
+			}
+			return errors.Join(err, s.numbers.RaiseSeen(ctx, m.AccountID, m.Ask, connections(*m.Renew)))
+		},
+		MemberRemovedIn: func(tx *gorm.DB, m addon.MemberLeft) error {
+			paused, err := base.PauseTasksOf(tx, m.AccountID, m.PersonID, time.Now())
+			if err != nil {
+				return err
+			}
+			err = s.numbers.RaiseIn(tx.Statement.Context, m.AccountID, func(heardSince, calmSince time.Time) (int64, error) {
+				if m.Renew == nil {
+					return base.RaiseAgentTokenNumberIn(tx, m.AccountID, heardSince, calmSince, m.Ask)
+				}
+				return base.RaiseAgentTokenNumberSeenIn(tx, m.AccountID, heardSince, calmSince, m.Ask, connections(*m.Renew))
+			})
+			if err != nil {
+				return err
+			}
+			// Read as soon as the change commits. With nothing to wait for,
+			// AfterCommit runs at once, inside tx: left to the next read then.
+			queued := false
+			addon.AfterCommit(tx, func(ctx context.Context) {
+				if queued {
+					_, _ = s.numbers.Read(ctx, monoflake.ID(m.AccountID).String())
+					s.tellPaused(ctx, paused)
+				}
+			})
+			queued = true
+			return nil
+		},
+		MemberAdded: base.MemberAdded,
+		CountWorkToPause: func(ctx context.Context, accountID, personID int64) (int64, error) {
+			return base.CountTasksToPause(s.db(ctx), accountID, personID)
+		},
+		CountPausedWork: func(ctx context.Context, accountID int64) (int64, error) {
+			tasks, taskErr := s.workspaces.CountPausedTasks(ctx, accountID)
+			automations, err := s.workspaces.CountPausedAutomations(ctx, accountID)
+			return tasks + automations, errors.Join(taskErr, err)
+		},
 		Origin:         s.deployment.AppURL(),
 		Origins:        s.deployment.AppOrigins(),
 		Domain:         s.deployment.LicenseDomain(),
 		LicenseNames:   licenseNamesOf(s.cfg.LicenseSvc),
 		LicenseKey:     licenseKey(s.cfg.LicenseSvc),
 		LicenseEdition: licenseEdition(s.cfg.LicenseSvc),
-		UserID:         signedInUserID,
+		PersonID:       signedin.PersonID,
+		AccountID:      signedin.AccountID,
 		Identity:       signedInIdentity,
 		Authorize:      access.HostAuthorize(func() *authz.Checker { return s.authz }, func() access.Accounts { return s.workspaces }),
 		SignIn:         s.signIn(),
@@ -178,6 +249,8 @@ func (s *addOnServices) host(a addon.AddOn) (addon.Host, error) {
 		Files:             files,
 		Skills:            crud.AddOnSkillRules(),
 		ImportSkills:      crud.AddOnSkillImport(func() crud.AddOnSkillImporter { return s.workspaces }),
+		EmptyAccount:      crud.AddOnEmptyAccount(func() crud.AccountDeletionController { return s.workspaces }, a.Name),
+		AccountContents:   crud.AddOnAccountContents(func() crud.AccountDeletionController { return s.workspaces }),
 		AccountSkills:     crud.AddOnAccountSkills(func() crud.AddOnAccountSkiller { return s.workspaces }, s.nextID),
 		WorkspaceIDResets: s.workspaceIDResets,
 		AccountIDResets:   s.accountIDResets,
@@ -218,6 +291,15 @@ type addOnAgentNames interface {
 func (s *addOnServices) agentNames(ctx context.Context, agentIDs []int64) (map[int64]string, error) {
 	names, _, err := s.names.Names(ctx, agentIDs, nil)
 	return names, err
+}
+
+// tellPaused has open pages, and whoever else follows tasks, hear that these
+// are paused.
+func (s *addOnServices) tellPaused(ctx context.Context, paused []model.Task) {
+	for _, t := range paused {
+		crud.EmitEvent(ctx, s.pubsub, entity.CRUDEvent{Action: entity.ActionTaskUpdate, WorkspaceID: t.WorkspaceID, UserID: t.UserID,
+			ResourceType: entity.ResourceTask, ResourceID: t.ID, Actor: entity.ActorHuman, StatusChanged: true})
+	}
 }
 
 // addOnBus is the bus the users' open pages follow.
@@ -292,7 +374,7 @@ func (s *addOnServices) PostTask(ctx context.Context, t addon.NewTask) (addon.Po
 // taskReads are the host's task reads, over the controller as it is when
 // one runs: it is made after the hosts. Team mode reads through them too.
 func (s *addOnServices) taskReads() addonread.Reads {
-	return addonread.New(func() addonread.Owner { return s.workspaces }, s.repo, s.cfg.LicenseSvc)
+	return addonread.New(func() addonread.Owner { return s.workspaces }, s.repo, s.cfg.LicenseSvc, s.cfg.Account.SignUpsOff)
 }
 
 // addOnError is a server's error as an add-on reads it: not found as
@@ -300,17 +382,11 @@ func (s *addOnServices) taskReads() addonread.Reads {
 // *addon.Refusal with its status and message, any other as it is.
 func addOnError(err error) error { return addonread.Error(err) }
 
-// signedInUserID is the id the signed-in middleware leaves on the request.
-func signedInUserID(c fiber.Ctx) string {
-	id, _ := c.Locals("user_id").(string)
-	return id
-}
-
 // workspaceOpener checks access to a workspace as the server's own routes
-// do: the user owns it. A fork is its forker's own workspace.
+// do: the account owns it. A fork is its forker's own workspace.
 func workspaceOpener(workspaces crud.Controller) func(context.Context, string, int64) error {
-	return func(ctx context.Context, userID string, workspaceID int64) error {
-		_, err := workspaces.GetWorkspace(ctx, entity.GetWorkspaceRequest{ID: workspaceID, UserID: userID})
+	return func(ctx context.Context, accountID string, workspaceID int64) error {
+		_, err := workspaces.GetWorkspace(ctx, entity.GetWorkspaceRequest{ID: workspaceID, UserID: accountID})
 		return err
 	}
 }
@@ -354,6 +430,7 @@ func (s *addOnServices) events(ctx context.Context) (<-chan addon.Event, error) 
 		}
 	}()
 	go func() {
+		defer res.Done()
 		defer close(out)
 		for ev := range buf {
 			e, ok := s.readEvent(ctx, ev)
@@ -386,7 +463,7 @@ func (s *addOnServices) readEvent(ctx context.Context, ev entity.CRUDEvent) (e a
 func (s *addOnServices) toAddOnEvent(ctx context.Context, ev entity.CRUDEvent) (addon.Event, error) {
 	wsID := ev.WorkspaceID
 	if wsID == 0 && ev.ResourceType == entity.ResourcePano {
-		id, err := s.repo.PanoDocWorkspace(ctx, ev.UserID, ev.ResourceID)
+		id, err := noticerepo.Read(noticerepo.Event(ctx), func() (int64, error) { return s.repo.PanoDocWorkspace(ctx, ev.UserID, ev.ResourceID) })
 		if err != nil && !errors.Is(err, entity.ErrNotFound) {
 			return addon.Event{}, err
 		}

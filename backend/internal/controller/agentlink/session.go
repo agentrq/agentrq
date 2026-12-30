@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"strconv"
+	"strings"
 	"time"
 	"unicode/utf8"
 )
@@ -31,6 +32,7 @@ type CutTurn struct {
 	CarryOns    int
 	CarriedOnAt time.Time
 	PromptedAt  time.Time // when its message was sent to the agent, having waited behind another turn; zero when not known
+	Asked       bool      // it is the server's question after an outage, whose end asks no other
 }
 
 // MarkedTurn is a turn marked in a workspace, and the agent it is marked for.
@@ -72,10 +74,14 @@ func (t CutTurn) Held(now CutTurn) bool {
 type TurnHolder int
 
 const (
-	TurnMine   TurnHolder = iota // still the caller's, or nobody can say
+	TurnMine   TurnHolder = iota // still the caller's
 	TurnOver                     // not marked any more: over, or a later turn is
 	TurnOthers                   // this turn, taken over or carried on by another
+	TurnUnread                   // the database did not say
 )
+
+// ErrMaybeTaken is a take-over whose write failed: the turn may be the link's.
+const ErrMaybeTaken err = "could not take a running turn over"
 
 // TakenTurn is what a task already shows of a turn taken over while it runs,
 // so that nothing the agent said before is written a second time.
@@ -92,8 +98,24 @@ const maxCallID = 255
 // CallKey is what a call's row is filed and found under: the agent's id for the
 // call, or its hash when the id is too long to keep. Cut short, it could be
 // another call's.
-func CallKey(id string) string {
-	if utf8.RuneCountInString(id) <= maxCallID {
+func CallKey(id string) string { return callKey(id, maxCallID) }
+
+// askMark is how long the part of a RequestCallID is that says what is asked,
+// which comes after asksPart.
+const (
+	askMark  = 16
+	asksPart = "#asks:"
+)
+
+// RequestCallID is CallKey for a request made under the id of a call that
+// another request asked about first: asks, of askMark characters, says what
+// this one asks. With "" it is what those of one call begin with.
+func RequestCallID(id, asks string) string {
+	return callKey(id, maxCallID-askMark-len(asksPart)) + asksPart + asks
+}
+
+func callKey(id string, most int) string {
+	if utf8.RuneCountInString(id) <= most {
 		return id
 	}
 	sum := sha256.Sum256([]byte(id))
@@ -104,6 +126,15 @@ func CallKey(id string) string {
 type TakenCall struct {
 	Row    int64
 	Status string
+	// As stored, where a long name or input is cut.
+	ToolName, Description, InputPreview string
+}
+
+// Records reports whether the row is one that recorded r.
+func (c TakenCall) Records(r ToolCall) bool {
+	begins, cut := strings.CutSuffix(c.InputPreview, "…")
+	return c.Description == r.Description && strings.HasPrefix(r.ToolName, c.ToolName) &&
+		(c.InputPreview == r.InputPreview || cut && strings.HasPrefix(r.InputPreview, begins))
 }
 
 // TakenQuestion is the card of a question asked before its turn was taken over:
@@ -141,3 +172,9 @@ const (
 // NotePrefix starts every note a link posts as the agent, about a turn that
 // did not end as it should. The page knows a note by it too.
 const NotePrefix = "⚠️ The agent "
+
+// Denial is a command somebody said no to, which the agent is told of.
+type Denial struct {
+	Command string
+	By      string // the desktop extension that decided, "" for the person
+}

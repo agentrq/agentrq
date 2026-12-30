@@ -17,15 +17,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gofiber/fiber/v3"
+	"github.com/golang-jwt/jwt/v5"
+	"github.com/mustafaturan/monoflake"
+
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	slackctrl "github.com/agentrq/agentrq/backend/internal/controller/slack"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
-	"github.com/gofiber/fiber/v3"
-	"github.com/golang-jwt/jwt/v5"
-	"github.com/mustafaturan/monoflake"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
 // The error paths of the sign-in and workspace routes in api.go, with the
@@ -61,7 +63,7 @@ func (m *authPathTokens) ValidateOAuthStateToken(tokenStr, provider string) (str
 	return strings.TrimPrefix(tokenStr, provider+":"), nil
 }
 
-func (m *authPathTokens) CreateToken(userID, email, name, picture string) (string, error) {
+func (m *authPathTokens) CreateToken(userID, accountID, email, name, picture string) (string, error) {
 	m.sawPicture = picture
 	if m.tokenErr != nil {
 		return "", m.tokenErr
@@ -80,7 +82,7 @@ func (m *authPathTokens) ValidateRefreshToken(string) (*auth.Claims, error) {
 	return m.claims, nil
 }
 
-func (m *authPathTokens) CreateMCPToken(userID, workspaceID, tokenType string) (string, error) {
+func (m *authPathTokens) CreateMCPToken(userID string, _ auth.Member, workspaceID, tokenType string) (string, error) {
 	return "", m.mcpErr
 }
 
@@ -397,7 +399,7 @@ func TestLogout_ExpiresBothCookiesWhereTheyWereSet(t *testing.T) {
 			stub := &authPathCrud{}
 			h := &handler{domain: tc.domain, crud: stub}
 			app.Post("/auth/logout", func(c fiber.Ctx) error {
-				c.Locals("user_id", monoflake.ID(7).String())
+				signedin.Set(c, monoflake.ID(7).String(), monoflake.ID(7).String())
 				return c.Next()
 			}, h.logout())
 
@@ -436,7 +438,7 @@ func TestGetAuthenticatedUser_WithoutASignedInUser(t *testing.T) {
 	app := fiber.New()
 	app.Get("/anonymous", h.getAuthenticatedUser())
 	app.Get("/odd-locals", func(c fiber.Ctx) error {
-		c.Locals("user_id", "u1")
+		signedin.Set(c, "u1", "u1")
 		c.Locals("user_email", 42) // not a string: read as missing
 		return h.getAuthenticatedUser()(c)
 	})
@@ -465,7 +467,7 @@ func TestGetAuthenticatedUser_WithoutASignedInUser(t *testing.T) {
 // configured, and a request's session claims reach the controller's context.
 func TestNew_PushRoutesAndSessionClaims(t *testing.T) {
 	tokens := auth.NewTokenService(auth.TokenConfig{APISecret: "test-secret", MCPSecret: "test-secret"})
-	session, err := tokens.CreateToken("user-1", "a@b.com", "Ada", "")
+	session, err := tokens.CreateToken("user-1", "user-1", "a@b.com", "Ada", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -638,7 +640,7 @@ func (m *wsPathSlack) GetWorkspaceSlackConfig(_ context.Context, _ int64, userID
 func wsPathApp(h *handler) *fiber.App {
 	app := fiber.New()
 	app.Use(func(c fiber.Ctx) error {
-		c.Locals("user_id", errPathUser)
+		signedin.Set(c, "person", errPathUser)
 		return c.Next()
 	})
 	h.router = app
@@ -899,6 +901,9 @@ func TestGetWorkspace_CarriesItsSlackChannel(t *testing.T) {
 
 	if body := get(t, &wsPathSlack{cfg: &entity.SlackConfig{Enabled: true, ChannelID: "C1", ChannelName: "#ops"}}); !strings.Contains(body, `"channelName":"#ops"`) {
 		t.Errorf("body = %s, want the channel", body)
+	}
+	if body := get(t, &wsPathSlack{cfg: &entity.SlackConfig{Enabled: true, AuthURL: "https://slack.example/connect"}}); !strings.Contains(body, "https://slack.example/connect") {
+		t.Errorf("missing connection link: %s", body)
 	}
 	if body := get(t, &wsPathSlack{cfgErr: errPathDBDown}); strings.Contains(body, `"slack"`) {
 		t.Errorf("body = %s, want no Slack section", body)

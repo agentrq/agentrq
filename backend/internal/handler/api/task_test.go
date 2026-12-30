@@ -12,12 +12,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gofiber/fiber/v3"
+	"github.com/mustafaturan/monoflake"
+
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
-	"github.com/gofiber/fiber/v3"
-	"github.com/mustafaturan/monoflake"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
 // isASCII reports whether every byte is one a header value may legally carry.
@@ -326,7 +328,7 @@ func TestCreateTask_ClearsBeforeNotifyingWhenPushedImmediately(t *testing.T) {
 	h := &handler{crud: crudCtrl, mcpManager: &fakeMCPManager{server: srv}, bus: eventbus.New()}
 
 	app.Post("/api/v1/workspaces/:id/tasks", func(c fiber.Ctx) error {
-		c.Locals("user_id", monoflake.ID(100).String())
+		signedin.Set(c, monoflake.ID(100).String(), monoflake.ID(100).String())
 		return h.createTask()(c)
 	})
 
@@ -378,7 +380,7 @@ func TestCreateTask_SkipsClearWhenTheTaskDidNotAskForIt(t *testing.T) {
 	h := &handler{crud: crudCtrl, mcpManager: &fakeMCPManager{server: srv}, bus: eventbus.New()}
 
 	app.Post("/api/v1/workspaces/:id/tasks", func(c fiber.Ctx) error {
-		c.Locals("user_id", monoflake.ID(100).String())
+		signedin.Set(c, monoflake.ID(100).String(), monoflake.ID(100).String())
 		return h.createTask()(c)
 	})
 
@@ -427,7 +429,7 @@ func TestCreateTask_PushesEvenWhenAnotherTaskIsAlreadyPending(t *testing.T) {
 	h := &handler{crud: crudCtrl, mcpManager: &fakeMCPManager{server: srv}, bus: eventbus.New()}
 
 	app.Post("/api/v1/workspaces/:id/tasks", func(c fiber.Ctx) error {
-		c.Locals("user_id", monoflake.ID(100).String())
+		signedin.Set(c, monoflake.ID(100).String(), monoflake.ID(100).String())
 		return h.createTask()(c)
 	})
 
@@ -461,7 +463,7 @@ func TestCreateTask_DoesNotPushATaskAssignedToTheHuman(t *testing.T) {
 	h := &handler{crud: crudCtrl, mcpManager: &fakeMCPManager{server: srv}, bus: eventbus.New()}
 
 	app.Post("/api/v1/workspaces/:id/tasks", func(c fiber.Ctx) error {
-		c.Locals("user_id", monoflake.ID(100).String())
+		signedin.Set(c, monoflake.ID(100).String(), monoflake.ID(100).String())
 		return h.createTask()(c)
 	})
 
@@ -507,7 +509,7 @@ func TestCreateTask_DoesNotPushWhileAnotherTaskIsOngoing(t *testing.T) {
 	h := &handler{crud: crudCtrl, mcpManager: &fakeMCPManager{server: srv}, bus: eventbus.New()}
 
 	app.Post("/api/v1/workspaces/:id/tasks", func(c fiber.Ctx) error {
-		c.Locals("user_id", monoflake.ID(100).String())
+		signedin.Set(c, monoflake.ID(100).String(), monoflake.ID(100).String())
 		return h.createTask()(c)
 	})
 
@@ -544,7 +546,7 @@ func TestCreateTask_PushesWhenNoTaskIsOngoing(t *testing.T) {
 	h := &handler{crud: crudCtrl, mcpManager: &fakeMCPManager{server: srv}, bus: eventbus.New()}
 
 	app.Post("/api/v1/workspaces/:id/tasks", func(c fiber.Ctx) error {
-		c.Locals("user_id", monoflake.ID(100).String())
+		signedin.Set(c, monoflake.ID(100).String(), monoflake.ID(100).String())
 		return h.createTask()(c)
 	})
 
@@ -588,7 +590,7 @@ func TestCreateTask_DoesNotCountTheNewTaskAsOngoing(t *testing.T) {
 	h := &handler{crud: crudCtrl, mcpManager: &fakeMCPManager{server: srv}, bus: eventbus.New()}
 
 	app.Post("/api/v1/workspaces/:id/tasks", func(c fiber.Ctx) error {
-		c.Locals("user_id", monoflake.ID(100).String())
+		signedin.Set(c, monoflake.ID(100).String(), monoflake.ID(100).String())
 		return h.createTask()(c)
 	})
 
@@ -629,7 +631,7 @@ func TestUpdateTaskAssignee_ClearsBeforeNotifyingWhenReassignedToAgent(t *testin
 	h := &handler{crud: crudCtrl, mcpManager: &fakeMCPManager{server: srv}, bus: eventbus.New()}
 
 	app.Patch("/api/v1/workspaces/:id/tasks/:taskID/assignee", func(c fiber.Ctx) error {
-		c.Locals("user_id", monoflake.ID(100).String())
+		signedin.Set(c, monoflake.ID(100).String(), monoflake.ID(100).String())
 		return h.updateTaskAssignee()(c)
 	})
 
@@ -662,6 +664,32 @@ func TestUpdateTaskAssignee_ClearsBeforeNotifyingWhenReassignedToAgent(t *testin
 	}
 	if len(srv.handedOver) != 1 || srv.handedOver[0] != [2]int64{44, 3} {
 		t.Errorf("handed over %v, want task 44 with note 3", srv.handedOver)
+	}
+}
+
+// No agent is given a paused task, so none loses its context for one.
+func TestAPausedTaskIsHandedToNoAgent(t *testing.T) {
+	paused := entity.Task{ID: 44, WorkspaceID: 1, Assignee: "agent", Status: "paused", ClearContext: true}
+	srv := &fakeWorkspaceServer{}
+	h := &handler{mcpManager: &fakeMCPManager{server: srv}, bus: eventbus.New(), crud: &mockCrudUpdateTaskAssignee{
+		updateTaskAssigneeFunc: func(context.Context, entity.UpdateTaskAssigneeRequest) (*entity.UpdateTaskAssigneeResponse, error) {
+			return &entity.UpdateTaskAssigneeResponse{Task: paused}, nil
+		},
+	}}
+	h.offerHumanTask(t.Context(), monoflake.ID(100).String(), paused)
+	app := fiber.New()
+	app.Patch("/api/v1/workspaces/:id/tasks/:taskID/assignee", func(c fiber.Ctx) error {
+		signedin.Set(c, monoflake.ID(100).String(), monoflake.ID(100).String())
+		return h.updateTaskAssignee()(c)
+	})
+	req := httptest.NewRequest(http.MethodPatch, "/api/v1/workspaces/"+monoflake.ID(1).String()+"/tasks/"+monoflake.ID(44).String()+"/assignee",
+		strings.NewReader(`{"assignee":{"value":"agent"}}`))
+	req.Header.Set("Content-Type", "application/json")
+	if resp, err := app.Test(req); err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("answered %+v, %v", resp, err)
+	}
+	if len(srv.calls) != 0 {
+		t.Errorf("the agent was sent %v", srv.calls)
 	}
 }
 
@@ -702,7 +730,7 @@ func TestRespondAndReplyPushTheFilesTheyCarry(t *testing.T) {
 			srv := &fakeWorkspaceServer{}
 			h := &handler{crud: &mockCrudSavesAttachments{}, mcpManager: &fakeMCPManager{server: srv}, bus: eventbus.New()}
 			app.Post("/api/v1/workspaces/:id/tasks/:taskID", func(c fiber.Ctx) error {
-				c.Locals("user_id", monoflake.ID(100).String())
+				signedin.Set(c, monoflake.ID(100).String(), monoflake.ID(100).String())
 				return tc.route(h)(c)
 			})
 			req := httptest.NewRequest(http.MethodPost, "/api/v1/workspaces/"+monoflake.ID(1).String()+"/tasks/"+monoflake.ID(7).String(), strings.NewReader(tc.body))
@@ -733,10 +761,10 @@ func (m *mockCrudHasIt) RespondToTask(_ context.Context, req entity.RespondToTas
 func TestRespondToTask_TellsNobodyTwice(t *testing.T) {
 	app := fiber.New()
 	srv, bus := &fakeWorkspaceServer{}, eventbus.New()
-	events := bus.Subscribe(1, monoflake.ID(100).String())
+	events := bus.Subscribe(1, monoflake.ID(100).String(), monoflake.ID(100).String())
 	h := &handler{crud: &mockCrudHasIt{}, mcpManager: &fakeMCPManager{server: srv}, bus: bus}
 	app.Post("/api/v1/workspaces/:id/tasks/:taskID", func(c fiber.Ctx) error {
-		c.Locals("user_id", monoflake.ID(100).String())
+		signedin.Set(c, monoflake.ID(100).String(), monoflake.ID(100).String())
 		return h.respondToTask()(c)
 	})
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/workspaces/"+monoflake.ID(1).String()+"/tasks/"+monoflake.ID(7).String(), strings.NewReader(`{"response":{"action":"text","text":"see","clientKey":"k1"}}`))

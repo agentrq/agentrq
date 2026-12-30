@@ -13,3 +13,6 @@ export const MACHINE_ICON = 'M21.75 17.25v-.228a4.5 4.5 0 00-.12-1.03l-2.268-9.6
 
 /** One person's icon: the account's own preset in the `#` menu. */
 export const ACCOUNT_ICON = 'M15.75 6a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.501 20.118a7.5 7.5 0 0114.998 0A17.933 17.933 0 0112 21.75c-2.676 0-5.216-.584-7.499-1.632z';
+
+// A circle with one diagonal line: a task waiting on another.
+export const WAITING_ICON = 'M21 12a9 9 0 11-18 0 9 9 0 0118 0zM5.636 5.636l12.728 12.728';

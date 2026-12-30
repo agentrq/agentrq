@@ -5,11 +5,13 @@
 package api
 
 import (
+	"github.com/gofiber/fiber/v3"
+	"github.com/mustafaturan/monoflake"
+
 	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
-	"github.com/gofiber/fiber/v3"
-	"github.com/mustafaturan/monoflake"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
 // registerHookRoutes adds an account's hooks and its registrations of them.
@@ -68,7 +70,7 @@ func (h *handler) listHookDeliveries() fiber.Handler {
 		}
 		ctx, cancel := newContext(c)
 		defer cancel()
-		ds, err := h.hooks.ListDeliveries(ctx, sessionUser(c), id, before, limit)
+		ds, err := h.hooks.ListDeliveries(ctx, sessionAccount(c), id, before, limit)
 		if err != nil {
 			return hookError(c, err)
 		}
@@ -86,7 +88,7 @@ func (h *handler) replayHookDelivery() fiber.Handler {
 		}
 		ctx, cancel := newContext(c)
 		defer cancel()
-		if err := h.hooks.ReplayDelivery(ctx, sessionUser(c), id, deliveryID); err != nil {
+		if err := h.hooks.ReplayDelivery(ctx, sessionAccount(c), id, deliveryID); err != nil {
 			return hookError(c, err)
 		}
 		return c.SendStatus(fiber.StatusNoContent)
@@ -98,15 +100,15 @@ const (
 	maxDeliveryPage     = 200
 )
 
-func sessionUser(c fiber.Ctx) int64 {
-	return monoflake.IDFromBase62(c.Locals("user_id").(string)).Int64()
+func sessionAccount(c fiber.Ctx) int64 {
+	return monoflake.IDFromBase62(signedin.AccountID(c)).Int64()
 }
 
 func (h *handler) listAvailableHooks() fiber.Handler {
 	return func(c fiber.Ctx) error {
 		ctx, cancel := newContext(c)
 		defer cancel()
-		hooks, err := h.hooks.ListAvailable(ctx, sessionUser(c))
+		hooks, err := h.hooks.ListAvailable(ctx, sessionAccount(c))
 		if err != nil {
 			return hookError(c, err)
 		}
@@ -125,7 +127,7 @@ func (h *handler) createOwnHook() fiber.Handler {
 		}
 		ctx, cancel := newContext(c)
 		defer cancel()
-		hook, err := h.hooks.CreateOwn(ctx, sessionUser(c), wasm)
+		hook, err := h.hooks.CreateOwn(ctx, sessionAccount(c), wasm)
 		if err != nil {
 			return hookError(c, err)
 		}
@@ -143,7 +145,7 @@ func (h *handler) upgradeOwnHook() fiber.Handler {
 		}
 		ctx, cancel := newContext(c)
 		defer cancel()
-		hook, err := h.hooks.UpgradeOwn(ctx, sessionUser(c), id, wasm)
+		hook, err := h.hooks.UpgradeOwn(ctx, sessionAccount(c), id, wasm)
 		if err != nil {
 			return hookError(c, err)
 		}
@@ -160,7 +162,7 @@ func (h *handler) deleteOwnHook() fiber.Handler {
 		}
 		ctx, cancel := newContext(c)
 		defer cancel()
-		if err := h.hooks.DeleteOwn(ctx, sessionUser(c), id); err != nil {
+		if err := h.hooks.DeleteOwn(ctx, sessionAccount(c), id); err != nil {
 			return hookError(c, err)
 		}
 		return c.SendStatus(fiber.StatusNoContent)
@@ -171,7 +173,7 @@ func (h *handler) listHookRegistrations() fiber.Handler {
 	return func(c fiber.Ctx) error {
 		ctx, cancel := newContext(c)
 		defer cancel()
-		regs, err := h.hooks.ListRegistrations(ctx, sessionUser(c))
+		regs, err := h.hooks.ListRegistrations(ctx, sessionAccount(c))
 		if err != nil {
 			return hookError(c, err)
 		}
@@ -188,7 +190,7 @@ func (h *handler) createHookRegistration() fiber.Handler {
 		}
 		ctx, cancel := newContext(c)
 		defer cancel()
-		reg, err := h.hooks.CreateRegistration(ctx, sessionUser(c), *rq)
+		reg, err := h.hooks.CreateRegistration(ctx, sessionAccount(c), *rq)
 		if err == nil {
 			auditOK(c, audit.AccountHookRegistrationCreate).Str("registration_id", monoflake.ID(reg.ID).String()).
 				Str("hook_id", monoflake.ID(reg.HookID).String()).Msg("hook registration created")
@@ -201,7 +203,7 @@ func (h *handler) getHookRegistration() fiber.Handler {
 	return h.registrationByID(func(c fiber.Ctx, id int64) (entity.HookRegistration, error) {
 		ctx, cancel := newContext(c)
 		defer cancel()
-		return h.hooks.GetRegistration(ctx, sessionUser(c), id)
+		return h.hooks.GetRegistration(ctx, sessionAccount(c), id)
 	})
 }
 
@@ -214,20 +216,23 @@ func (h *handler) updateHookRegistration() fiber.Handler {
 		}
 		ctx, cancel := newContext(c)
 		defer cancel()
-		return h.hooks.UpdateRegistration(ctx, sessionUser(c), id, *rq)
+		return h.hooks.UpdateRegistration(ctx, sessionAccount(c), id, *rq)
 	})
 }
 
 func (h *handler) rotateHookToken() fiber.Handler {
-	return h.registrationByID(func(c fiber.Ctx, id int64) (entity.HookRegistration, error) {
+	rotate := h.registrationByID(func(c fiber.Ctx, id int64) (entity.HookRegistration, error) {
 		ctx, cancel := newContext(c)
 		defer cancel()
-		reg, err := h.hooks.RotateToken(ctx, sessionUser(c), id)
+		reg, err := h.hooks.RotateToken(ctx, sessionAccount(c), id)
 		if err == nil {
 			auditOK(c, audit.AccountHookTokenRotate).Str("registration_id", c.Params("id")).Msg("hook token rotated")
 		}
 		return reg, err
 	})
+	return func(c fiber.Ctx) error {
+		return rotate(c)
+	}
 }
 
 func (h *handler) deleteHookRegistration() fiber.Handler {
@@ -238,7 +243,7 @@ func (h *handler) deleteHookRegistration() fiber.Handler {
 		}
 		ctx, cancel := newContext(c)
 		defer cancel()
-		if err := h.hooks.DeleteRegistration(ctx, sessionUser(c), id); err != nil {
+		if err := h.hooks.DeleteRegistration(ctx, sessionAccount(c), id); err != nil {
 			return hookError(c, err)
 		}
 		auditOK(c, audit.AccountHookRegistrationDelete).Str("registration_id", c.Params("id")).Msg("hook registration deleted")

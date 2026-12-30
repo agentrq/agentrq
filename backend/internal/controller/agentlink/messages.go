@@ -33,3 +33,32 @@ func TypedOf(ctx context.Context) string {
 	text, _ := ctx.Value(typedKey{}).(string)
 	return text
 }
+
+type taskOfferKey struct{}
+
+// WithTaskOffer marks what is delivered under ctx as a task not yet started,
+// given to the agent to start; brief is what the task asks, however the
+// delivery words it.
+func WithTaskOffer(ctx context.Context, brief string) context.Context {
+	return context.WithValue(ctx, taskOfferKey{}, brief)
+}
+
+// TaskOfferOf returns the brief WithTaskOffer put on ctx, and whether it did.
+func TaskOfferOf(ctx context.Context) (string, bool) {
+	brief, ok := ctx.Value(taskOfferKey{}).(string)
+	return brief, ok
+}
+
+type statusCheckKey struct{}
+
+// WithStatusCheck marks what is delivered under ctx as the server's own
+// question how the task goes, which is no work anyone is waiting for.
+func WithStatusCheck(ctx context.Context) context.Context {
+	return context.WithValue(ctx, statusCheckKey{}, true)
+}
+
+// IsStatusCheck reports whether WithStatusCheck marked ctx.
+func IsStatusCheck(ctx context.Context) bool {
+	check, _ := ctx.Value(statusCheckKey{}).(bool)
+	return check
+}

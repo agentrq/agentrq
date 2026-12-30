@@ -72,6 +72,9 @@ const LOGIN_ERRORS = {
 /** The code for someone with no account in this region, which the page answers with links rather than a line. */
 export const NO_ACCOUNT_IN_REGION = 'noAccountInRegion'
 
+/** The code for someone with no account on a server that takes no new ones, which the page answers with where to sign up instead. */
+export const SIGN_UPS_OFF = 'signUpsOff'
+
 /**
  * @param {unknown} code the `error` query value
  * @returns {string} the message, or '' for an unknown code

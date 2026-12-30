@@ -26,9 +26,17 @@ type Service interface {
 	SquarePNG(ctx context.Context, data []byte, size int) ([]byte, error)
 }
 
-// maxSourceSide is the widest or tallest image SquarePNG decodes: a small
-// file can still claim dimensions that take gigabytes to decode.
+// maxSourceSide is the widest or tallest image that is decoded: a small file
+// can still claim dimensions that take gigabytes to decode.
 const maxSourceSide = 4096
+
+// Within is whether the data URL dataBase64 holds an image of at most side by
+// side pixels, by its header alone: nothing is decoded.
+func Within(dataBase64 string, side int) bool {
+	_, raw, _ := strings.Cut(dataBase64, ",")
+	cfg, _, err := image.DecodeConfig(base64.NewDecoder(base64.StdEncoding, strings.NewReader(raw)))
+	return err == nil && cfg.Width <= side && cfg.Height <= side
+}
 
 type service struct{}
 
@@ -54,6 +62,9 @@ func (s *service) ResizeBase64(dataBase64 string, width, height int) (string, er
 		return "", fmt.Errorf("decode base64: %w", err)
 	}
 
+	if cfg, _, err := image.DecodeConfig(bytes.NewReader(decoded)); err == nil && (cfg.Width > maxSourceSide || cfg.Height > maxSourceSide) {
+		return "", fmt.Errorf("image too large: %dx%d", cfg.Width, cfg.Height)
+	}
 	img, fmtName, err := image.Decode(bytes.NewReader(decoded))
 	if err != nil {
 		return "", fmt.Errorf("decode image: %w", err)

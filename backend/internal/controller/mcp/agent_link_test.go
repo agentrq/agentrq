@@ -29,21 +29,25 @@ type fakeLink struct {
 	free    int
 	hasTask map[int64]bool
 	holds   map[int64]bool
+	queued  []int64
 	queues  bool // holds a task it is given, as a real one does
 
-	mu       sync.Mutex
-	tasks    []string // fmtTask(taskID, content)
-	stops    []int64
-	released []int64
-	verdicts []string // requestID=behavior
-	models   []string // session/config/model
-	efforts  []string // session/config/effort
-	modes    []string // session/mode
+	mu    sync.Mutex
+	tasks []string // fmtTask(taskID, content)
+	stops []int64
+	// turnStops is the running turns stopped, what waits kept.
+	turnStops []int64
+	released  []int64
+	verdicts  []string // requestID=behavior
+	models    []string // session/config/model
+	efforts   []string // session/config/effort
+	modes     []string // session/mode
 	// unreachable makes SetEffort fail, as a link gone mid-call does.
 	unreachable bool
 	attachments []agentlink.Attachment
 	typed       []string  // of each of tasks
 	messages    [][]int64 // of each of tasks
+	delivered   func()    // after each, unheld
 }
 
 // attachLink attaches a new fakeLink to ps under id.
@@ -56,6 +60,9 @@ func attachLink(ps *WorkspaceServer, id string) *fakeLink {
 func (l *fakeLink) ID() string { return l.id }
 
 func (l *fakeLink) DeliverTask(ctx context.Context, taskID int64, content string, attachments ...agentlink.Attachment) {
+	if l.delivered != nil {
+		defer l.delivered()
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.tasks = append(l.tasks, fmtTask(taskID, content))
@@ -71,6 +78,13 @@ func (l *fakeLink) CancelTask(_ context.Context, taskID int64) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.stops = append(l.stops, taskID)
+	return l.hasTask[taskID]
+}
+
+func (l *fakeLink) CancelTurn(_ context.Context, taskID int64) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.turnStops = append(l.turnStops, taskID)
 	return l.hasTask[taskID]
 }
 
@@ -110,6 +124,8 @@ func (l *fakeLink) SetMode(_ context.Context, sessionID, modeID string) bool {
 
 func (l *fakeLink) Dispatch(taskID int64) (bool, int) { return l.owns[taskID], l.free }
 
+func (l *fakeLink) Tasks() []int64 { return l.queued }
+
 func (l *fakeLink) Holds(taskID int64) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -136,7 +152,7 @@ func fmtTask(taskID int64, content string) string {
 func newLinkServer(t *testing.T) (*WorkspaceServer, chan []byte) {
 	t.Helper()
 	bus := eventbus.New()
-	events := bus.Subscribe(100, "user-1")
+	events := bus.Subscribe(100, "user-1", "user-1")
 	t.Cleanup(func() { bus.Unsubscribe(100, "user-1", events) })
 	return &WorkspaceServer{
 		workspaceID:            100,

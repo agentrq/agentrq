@@ -36,7 +36,7 @@ export function triggerPlace(t, { workspacesById, sources, kinds }) {
 
 /**
  * One trigger's row: `{ key, trigger, who, yolo, title, detail, paused,
- * fires, at }`. `who` is `agent`, `human` or `target` (an add-on's work,
+ * pausedSinceLeft, fires, at }`. `who` is `agent`, `human` or `target` (an add-on's work,
  * which has no assignee); `fires` is the event it fires once its task is
  * done, `{ name }`, `{ deleted: true }`, or `{ loading: true }` while
  * `eventsById` (every event, this one too) is null, not read yet; null for
@@ -55,7 +55,8 @@ export function triggerRow(t, place, eventsById) {
     yolo: !target && t.assignee !== 'human' && !!t.allowAllCommands,
     title: t.title,
     detail: firstLine(t.body),
-    paused: !!place.target?.archived,
+    paused: !!place.target?.archived || t.status === 'paused',
+    pausedSinceLeft: t.status === 'paused',
     fires,
     at: t.createdAt,
   }

@@ -427,3 +427,98 @@ func TestASessionRecordsItsDaemonsCapabilities(t *testing.T) {
 	}
 	(&Session{}).SetCapabilities([]string{wire.CapabilityFork}) // no registry: nothing to record
 }
+
+// Holding an account's machines leaves everybody else's, and a machine that
+// has since gone is forgotten.
+func TestHoldAccount(t *testing.T) {
+	r := NewRegistry("pod-a")
+	gone := &fakeConn{}
+	for id, user := range map[int64]int64{1: 5, 2: 6, 3: 5} {
+		c := &fakeConn{}
+		if id == 3 {
+			c = gone
+		}
+		r.add(id, user, c, false, 0)
+	}
+	r.Remove(3, gone)
+	r.HoldAccount(5)
+	for id, sends := range map[int64]bool{1: false, 2: true, 3: false} {
+		if _, err := r.Get(id); (err == nil) != sends {
+			t.Errorf("machine %d: %v", id, err)
+		}
+	}
+	if len(r.users) != 2 {
+		t.Errorf("kept %v", r.users)
+	}
+}
+
+// What was read before an account's machines were held lets none of them in.
+func TestAHoldIsNotLiftedByAnOlderAnswer(t *testing.T) {
+	r, c := NewRegistry("pod-a"), &fakeConn{}
+	before := r.Holds(5)
+	r.HoldAccount(5)
+	sends := func() bool { _, err := r.Get(1); return err == nil }
+	r.add(1, 5, c, false, before)
+	if sends() {
+		t.Error("registered after the hold on an answer from before it")
+	}
+	r.Hold(1, c, false, before)
+	if sends() {
+		t.Error("let in on an answer from before the hold")
+	}
+	r.Hold(1, c, false, r.Holds(5))
+	if !sends() {
+		t.Error("not let in on a newer answer")
+	}
+}
+
+// A machine nothing else is sent to is still told to stop its agents.
+func TestAHeldMachineIsToldToStop(t *testing.T) {
+	r, c := NewRegistry("pod-a"), &fakeConn{}
+	r.add(1, 5, c, true, 0)
+	if err := KillSession(r, 1, "1"); err != nil || len(c.sent) != 1 {
+		t.Errorf("%v, sent %d", err, len(c.sent))
+	}
+	r.SetCapabilities(1, c, []string{wire.CapabilityStopResult})
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	// Its answer is not listened to, so nothing comes.
+	if err := Stop(ctx, r, 1, "1"); !errors.Is(err, ErrStopUnanswered) || len(c.sent) != 2 {
+		t.Errorf("%v, sent %d", err, len(c.sent))
+	}
+	if err := KillSession(r, 2, "1"); !errors.Is(err, ErrNotConnected) {
+		t.Errorf("a machine that is not here: %v", err)
+	}
+}
+
+type pingedConn struct {
+	fakeConn
+	pings int
+}
+
+func (c *pingedConn) Ping() { c.pings++ }
+
+// A held machine is sent what ends something, and can be asked to answer now.
+func TestAHeldMachineIsStillSentADetach(t *testing.T) {
+	r := NewRegistry("pod-a")
+	relay := NewRelay(r)
+	c := &pingedConn{}
+	r.add(7, 5, c, false, r.Holds(5))
+	v := &fakeViewer{}
+	if err := relay.Attach(1, 7, v); err != nil {
+		t.Fatal(err)
+	}
+	r.HoldAccount(5)
+	before := c.count()
+	relay.Detach(1, v)
+	if c.count() != before+1 {
+		t.Error("the machine goes on streaming")
+	}
+	r.Recheck(7)
+	r.Recheck(8)
+	r.add(9, 5, &fakeConn{}, false, r.Holds(5))
+	r.Recheck(9)
+	if c.pings != 1 {
+		t.Errorf("asked %d times", c.pings)
+	}
+}

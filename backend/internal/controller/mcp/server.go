@@ -63,7 +63,7 @@ type GetTaskFunc func(ctx context.Context, taskID int64) (entity.Task, error)
 type ListTasksFilter = entity.AgentTaskFilter
 
 type ListTasksFunc func(ctx context.Context, filter ListTasksFilter) ([]entity.Task, error)
-type GetNextTaskFunc func(ctx context.Context) (entity.Task, error)
+type GetNextTaskFunc func(ctx context.Context, names []string) (entity.Task, error)
 type ReplyFunc func(ctx context.Context, chatID string, text string, attachments []entity.Attachment, metadata any) (int64, error)
 type UpdateMessageMetadataFunc func(ctx context.Context, taskID int64, messageID int64, metadata any) error
 
@@ -125,15 +125,29 @@ type WorkspaceServer struct {
 	registerTaskAgent  RegisterTaskAgentFunc
 	getTask            GetTaskFunc
 	getTaskRow         GetTaskFunc
-	workspaceNotes     WorkspaceNotesFunc
-	workspaceMission   WorkspaceNotesFunc
-	supervisor         func(context.Context) bool
-	memoryHelp         MemoryHelp
-	skillGroups        addon.WorkspaceSkills
+	blockers           TaskBlockers
+	// emptyField empties what ToldOfDeny ticks off; nil ticks nothing off.
+	emptyField func(ctx context.Context, taskID, messageID int64, field string) error
+	// blockAfterDeny is BlockAfterDeny's write; nil blocks nothing.
+	blockAfterDeny   func(ctx context.Context, taskID int64, since time.Time, except []int64) (bool, error)
+	closings         func(ctx context.Context, taskID int64, since time.Time) (int, error) // see SetClosings
+	tasksInHand      tasksInHandFunc                                                       // see SetTasksInHand
+	taken            func(ctx context.Context, taskID int64) (int64, string, error)        // see SetTaken
+	ended            map[int64]int64                                                       // the closing each taken task's turn was ended at
+	endingMu         sync.Mutex
+	workspaceNotes   WorkspaceNotesFunc
+	workspaceMission WorkspaceNotesFunc
+	supervisor       func(context.Context) bool
+	// accountClosed, when set, is SetClosed's.
+	accountClosed  func() bool
+	accountClosing func(context.Context) <-chan struct{}
+	memoryHelp     MemoryHelp
+	skillGroups    addon.WorkspaceSkills
 	// a2ui validates cards; nil uses sharedA2UI.
 	a2ui                  a2ui.Service
 	recordAgentNote       AgentNoteRecorder
 	listTasks             ListTasksFunc
+	countTasks            func(context.Context, ListTasksFilter) (int64, error)
 	getNextTask           GetNextTaskFunc
 	reply                 ReplyFunc
 	updateMessageMetadata UpdateMessageMetadataFunc
@@ -157,28 +171,33 @@ type WorkspaceServer struct {
 	plans                TaskPlanStore
 	agentSessions        AgentSessionStore
 	waiting              WaitingMessages
-	confirmingMu         sync.Mutex
-	confirming           map[string]*confirming // by session id
-	pushing              map[int64]int          // the messages being written now, under confirmingMu
-	unheard              []*unheardVerdict      // answers the client may not have; guarded by confirmingMu
-	handOverMu           sync.Mutex             // one hand-over at a time, or two would give a message twice
-	away                 map[int64]away         // the waiting tasks whose agent is missing; guarded by handOverMu
-	handOverAge          time.Duration          // handOverAge; set with waiting, as is the next
-	confirmTimeout       time.Duration          // sessionPingTimeout
-	bus                  *eventbus.Bus
-	idgen                idgen.Service
-	storage              storage.Service
-	pubsub               pubsub.Service
-	tokenSvc             auth.TokenService
-	stopping             <-chan struct{} // the Manager's: closed as the server shuts down
-	autoAllowedToolsMu   sync.RWMutex
-	autoAllowedTools     []string
-	startedAt            time.Time // when this server was made
+	// heldWhileClosed is set as an answer is kept back from a closed account.
+	heldWhileClosed    atomic.Bool
+	confirmingMu       sync.Mutex
+	confirming         map[string]*confirming // by session id
+	pushing            map[int64]int          // the messages being written now, under confirmingMu
+	unheard            []*unheardVerdict      // answers the client may not have; guarded by confirmingMu
+	answers            atomic.Int64           // gives each answer to a native agent its id
+	handOverMu         sync.Mutex             // one hand-over at a time, or two would give a message twice
+	away               map[int64]away         // the waiting tasks whose agent is missing; guarded by handOverMu
+	handOverAge        time.Duration          // handOverAge; set with waiting, as is the next
+	confirmTimeout     time.Duration          // sessionPingTimeout
+	bus                *eventbus.Bus
+	idgen              idgen.Service
+	storage            storage.Service
+	pubsub             pubsub.Service
+	tokenSvc           auth.TokenService
+	stopping           <-chan struct{} // the Manager's: closed as the server shuts down
+	autoAllowedToolsMu sync.RWMutex
+	autoAllowedTools   []string
 
 	// callsMu is only ever held for a look: never while a call's own lock is
 	// waited for.
-	callsMu sync.Mutex
-	calls   []*permissionCall // the open permission requests
+	callsMu  sync.Mutex
+	calls    []*permissionCall // the open permission requests
+	checksMu sync.Mutex
+	checks   map[int64]string    // tasks whose agent is to hear of a refusal
+	checked  map[int64]time.Time // when each last did
 	// takingMu makes finding the card of a turn taken over, and waiting on it,
 	// one step for an answer to that card.
 	takingMu sync.Mutex
@@ -188,9 +207,10 @@ type WorkspaceServer struct {
 	sessionGuesses map[string]sessionGuess // sessionID -> the task its last request fell back to
 	sessionTaken   map[string][]takenTask  // sessionID -> the tasks it set ongoing itself, the last one last
 	takeUps        uint64
-	takenForgot    uint64            // the latest take up no longer in sessionTaken
-	helperForgot   uint64            // the latest of those by a helper or a person's message
-	sessionSince   map[string]uint64 // sessionID -> takeUps when it was first seen
+	takenForgot    uint64 // the latest take up no longer in sessionTaken
+
+	handsMu   sync.Mutex
+	handNotes handNotes // through noteHands and hands alone
 
 	// The chat message standing for a plan or for a task's usage counters, so
 	// each revision rewrites that message instead of appending another one.
@@ -222,11 +242,15 @@ type WorkspaceServer struct {
 	elicitationsMu    sync.Mutex
 	elicitations      map[string]chan elicitationResponse // requestID -> channel the waiting elicit tool call blocks on
 	questions         map[string]askedQuestion            // where each one's card is, once it has one
+	answered          map[string]bool                     // those that took an answer, which may be read already
 	metadataMu        sync.RWMutex
 	icon              string
 	name              string
 	description       string
 	archivedAt        *time.Time
+	// checkWritable is the controller's word on whether changes are taken.
+	checkWritable     func(context.Context, bool) error
+	checkArchived     func(context.Context) (bool, time.Time, error) // see SetArchivedCheck
 	lastUpdateCheckAt time.Time
 	agentConnections  atomic.Int32
 	openStreams       *atomic.Int64 // shared by the manager's workspace servers
@@ -242,6 +266,8 @@ type WorkspaceServer struct {
 	linksMu sync.RWMutex
 	leftTo  map[string][]int64 // tasks BlockEndedTask left ongoing for a link, by link; under linksMu
 	links   []agentlink.Link
+	// linkWork is what each link's agent is at work on; under linksMu.
+	linkWork map[string]*linkWork
 	// connected is the value last published as agent.connected, shared by
 	// MCP streams and links so they make one 0↔1 edge between them.
 	connectedMu sync.Mutex
@@ -264,23 +290,49 @@ type WorkspaceServer struct {
 	// agent later is prepared afresh.
 	preparedTaskIDsMu sync.Mutex
 	preparedTaskIDs   map[int64]struct{}
+	getEvent          GetEventFunc
 
 	// lastOfferedTaskID is the pending task the previous tick handed over, so
 	// the next one can move on to a different one. Without it every tick
 	// offered the oldest pending task and nothing else, and a task the agent
 	// never picked up hid every task created after it. Guarded by pollMu.
 	lastOfferedTaskID int64
+	// looks is the Manager's; nil for a server that has none.
+	looks *looks
 
-	// done is closed by Close to stop the StartPing/StartPoller ticker goroutines, so a
-	// removed workspace server does not leak them for the lifetime of the process.
-	done      chan struct{}
-	closeOnce sync.Once
+	// done is closed to stop the StartPing and StartPoller goroutines, and
+	// everything else this server would start on an agent; streamsEnded, as
+	// Close closes it, ends the push streams. So a removed workspace server
+	// does not leak them for the lifetime of the process.
+	done         chan struct{}
+	stopOnce     sync.Once
+	streamsEnded chan struct{}
+	closeOnce    sync.Once
+	// dbAway reports that this instance has lost the database and does not
+	// serve its accounts yet; nil never (see letGo).
+	dbAway   func() bool
+	toldLeft atomic.Bool // the cards a server before this one left were looked for
+	// toldAnswers are the cards, by id, whose agent has the answer though the
+	// card may still say heldForAgent, the write of that having failed.
+	toldAnswers sync.Map
+	saidAnswers sync.Map // those said once, though their agent may not have it
 }
 
-// Close stops the server's background goroutines (StartPing / StartPoller). It is
-// idempotent and safe to call more than once (e.g. from Manager.Remove).
+// Close stops the server's background goroutines (StartPing / StartPoller) and
+// ends its push streams. It is idempotent and safe to call more than once (e.g.
+// from Manager.Remove).
 func (ps *WorkspaceServer) Close() {
+	ps.stopWork()
 	ps.closeOnce.Do(func() {
+		if ps.streamsEnded != nil {
+			close(ps.streamsEnded)
+		}
+	})
+}
+
+// stopWork has this server start nothing more on an agent.
+func (ps *WorkspaceServer) stopWork() {
+	ps.stopOnce.Do(func() {
 		if ps.done != nil {
 			close(ps.done)
 		}
@@ -295,6 +347,8 @@ type CreateTaskParams struct {
 	Attachments  []AttachmentParam `json:"attachments,omitempty" jsonschema:"Optional attachments: {id, filename, mimeType, data (base64) or textContent (plain text)}. Send files from the shell instead wherever npx is available: npx -y @agentrq/agentrq-ws@latest task create <title> --body @brief.md --attach a.png. A call is at most 4 MiB, base64 included."`
 	CronSchedule string            `json:"cronSchedule,omitempty" jsonschema:"Optional cron schedule (5-field format: minute hour dom month dow) in UTC, at most hourly: the minute is a single integer 0-59. It runs ONCE only when hour, day of month and month are single values too and day of week is '*' (e.g. '30 14 25 4 *'); every other schedule REPEATS (e.g. '30 * * * *' hourly, '0 9 1 */3 *' every quarter)."`
 	EventID      string            `json:"eventId,omitempty" jsonschema:"Optional event ID (base62) — when this task completes the named event is published automatically."`
+	// BlockerTaskIDs are the tasks the new one waits on.
+	BlockerTaskIDs []string `json:"blockerTaskIds,omitempty" jsonschema:"Optional IDs of tasks of this workspace that must be completed before an agent is given this one, at most 20. Not for a repeating schedule."`
 	// ClearContext is unlisted: workspaces start tasks on a clean slate by
 	// default, and older agents still send it.
 	ClearContext bool `json:"clearContext,omitempty" mcp:"unlisted"`
@@ -321,7 +375,7 @@ type UpdateTaskStatusParams struct {
 	// server sets on a task that has a schedule, not a state an agent moves a
 	// task into. The other five are the agent's to use, and `blocked` is how it
 	// asks a human for something.
-	Status string `json:"status" jsonschema:"New status: 'ongoing', 'blocked' (waiting on the human), 'completed', 'rejected', or 'notstarted'. Scheduled tasks are set to 'cron' by the server; you do not need to set it."`
+	Status string `json:"status" jsonschema:"New status: 'ongoing', 'blocked' (waiting on the human), 'completed', 'rejected', or 'notstarted'. Scheduled tasks are set to 'cron' by the server; you do not need to set it. A 'paused' task waits for an admin of the account and cannot be moved."`
 }
 
 // ReplyParams is the input to the reply tool.
@@ -399,7 +453,11 @@ type elicitationResponse struct {
 	Content map[string]any `json:"content,omitempty"`
 	// Reason is why a question was cancelled with its task: read as a person
 	// who did not answer, the agent would reopen the task to ask again.
-	Reason string `json:"reason,omitempty"`
+	Reason  string    `json:"reason,omitempty"`
+	at      time.Time // when it was given
+	checked bool      // its task was found open as it was given
+	by      int64     // the signed-in person who gave it, 0 for none
+	letGo   bool      // no answer: the server that asked was let go
 }
 
 // cancelledWith is the answer to a question whose task was closed: how is
@@ -537,7 +595,8 @@ func NewWorkspaceServer(
 		contentWorkspaceID:     contentWorkspaceID,
 		userID:                 userID,
 		done:                   make(chan struct{}),
-		startedAt:              time.Now(),
+		streamsEnded:           make(chan struct{}),
+		handNotes:              handNotes{from: time.Now()},
 		createTask:             createTask,
 		updateStatus:           updateStatus,
 		registerTaskAgent:      registerTaskAgent,
@@ -722,14 +781,20 @@ func (ps *WorkspaceServer) Handler() http.Handler {
 
 		sessID := r.Header.Get("Mcp-Session-Id")
 
+		// A tool handler sees a request's headers alone, and tells a native
+		// agent's tools connection by its token.
+		if token := r.URL.Query().Get("token"); token != "" {
+			r.Header.Set("Authorization", "Bearer "+token)
+		}
+
 		// A removed server's push streams end with it: nothing is sent on one
 		// again, and its agent reconnects to the server built in its place.
-		if r.Method == http.MethodGet && ps.done != nil {
+		if r.Method == http.MethodGet && ps.streamsEnded != nil {
 			ctx, cancel := context.WithCancel(r.Context())
 			defer cancel()
 			recovery.Go("ending a removed server's push stream", func() {
 				select {
-				case <-ps.done:
+				case <-ps.streamsEnded:
 					cancel()
 				case <-ctx.Done():
 				}
@@ -759,7 +824,7 @@ func (ps *WorkspaceServer) Handler() http.Handler {
 			}
 		}
 
-		zlog.Debug().Str("method", r.Method).Str("path", r.URL.Path).Str("session_id", svclog.Mark(sessID)).Bool("sse", isSSE).Msg("MCP request")
+		zlog.Debug().Str("method", r.Method).Str("path", svclog.Path(r.URL.Path)).Str("session_id", svclog.Mark(sessID)).Bool("sse", isSSE).Msg("MCP request")
 		ps.streamServer.ServeHTTP(w, r)
 	})
 }
@@ -794,6 +859,7 @@ func (ps *WorkspaceServer) IsAgentConnected() bool {
 // that matters — the poller — keeps offering the task until the agent takes it
 // and moves it to ongoing, rather than deciding from here whether it landed.
 func (ps *WorkspaceServer) SendChannelNotification(ctx context.Context, taskID int64, content string, attachments ...entity.Attachment) {
+	ps.awaitEnding()
 	if ps.handOverWith(ctx, taskID) {
 		return
 	}
@@ -804,14 +870,20 @@ func (ps *WorkspaceServer) SendChannelNotification(ctx context.Context, taskID i
 	// that happens to be free; one naming none, with several attached, to one.
 	// An ongoing task whose agent has gone goes to one still here: the human
 	// switched agents, and a message for the one that left reaches nobody.
-	t := ps.routedTask(ctx, taskID)
-	// A task assigned to the human is theirs: a message on it would start
-	// an agent on it, and a not started one would even be claimed.
-	if t.Assignee == "human" {
+	// Nothing reaches a closed account's agent: the poller offers what waits
+	// once it is open.
+	if ps.AccountClosed() {
 		return
 	}
-	if t.Status == "ongoing" {
-		ps.noteMessaged(t)
+	t := ps.routedTask(ctx, taskID)
+	// A task assigned to the human is theirs: a message on it would start
+	// an agent on it, and a not started one would even be claimed. A paused one
+	// waits for an admin.
+	if t.Assignee == "human" || t.Status == "paused" {
+		return
+	}
+	if t.Status == "notstarted" && ps.waitsOnTask(ctx, taskID) {
+		return
 	}
 	agentID := t.ChosenAgentID
 	switch {
@@ -825,7 +897,7 @@ func (ps *WorkspaceServer) SendChannelNotification(ctx context.Context, taskID i
 	// broadcast below: links are this process's own connections and need no
 	// MCP server to reach. Exactly one, so two native agents never run the
 	// same task (an MCP gateway is still broadcast to, as before).
-	if link := ps.pickLinkFor(taskID, agentID); link != nil {
+	if link := ps.pickLinkFor(taskID, agentID); link != nil && stillWanted(ctx) {
 		link.DeliverTask(ctx, taskID, content, ps.linkAttachments(taskID, attachments)...)
 	}
 
@@ -854,6 +926,9 @@ func (ps *WorkspaceServer) SendChannelNotification(ctx context.Context, taskID i
 		if _, streamless := sess.Streamless(); streamless {
 			continue // nothing can be pushed to it
 		}
+		if !stillWanted(ctx) {
+			break
+		}
 		sessionCount++
 		sessID := sess.ID()
 
@@ -870,6 +945,10 @@ func (ps *WorkspaceServer) SendChannelNotification(ctx context.Context, taskID i
 		}
 		if ps.linkOf(sessID) == nil { // else a native agent's own, whose link has the message
 			ps.confirm(sess, sent{stream: stream, taskID: taskID, ids: agentlink.MessagesOf(ctx)})
+			if t.Status == "notstarted" {
+				t.ChosenAgentID = agentID
+				ps.noteGiven(sessID, t)
+			}
 		}
 	}
 	zlog.Debug().Int("sessions", sessionCount).Msg("MCP notification sent")
@@ -1012,18 +1091,27 @@ type StopOutcome struct {
 	// wrong to think the agent was working (#1347). Never with an MCP stream
 	// connected, which may be working on the task without saying so.
 	NothingRunning bool
+	// Err is why nobody can say whether a turn on its way here was stopped.
+	Err error
 }
 
 // Acted reports whether the stop request changed anything at all.
 func (o StopOutcome) Acted() bool { return o.Stopped || o.ApprovalsDenied > 0 }
 
-// StopTask is the person's Stop: what they sent before it starts nothing after.
+// StopTask is the person's Stop: what waits for the agent stays in the task,
+// marked not delivered, until they send it.
 func (ps *WorkspaceServer) StopTask(ctx context.Context, taskID int64) StopOutcome {
 	out := ps.SendCancelNotification(ctx, taskID)
 	if out.Acted() {
-		ps.dropWaiting(ctx, taskID)
+		ps.holdWaiting(ctx, taskID)
 	}
 	return out
+}
+
+// EndTurn is the person's Send now: the running turn is stopped, and what
+// waits for the agent goes next, in its order.
+func (ps *WorkspaceServer) EndTurn(ctx context.Context, taskID int64) StopOutcome {
+	return ps.cancel(ctx, taskID, false, nil)
 }
 
 // SendCancelNotification asks whatever is working on a task to stop, reporting
@@ -1040,20 +1128,59 @@ func (ps *WorkspaceServer) StopTask(ctx context.Context, taskID int64) StopOutco
 // A turn cut off earlier ends here too, or a stopped task would carry on once
 // its agent is back.
 func (ps *WorkspaceServer) SendCancelNotification(ctx context.Context, taskID int64) StopOutcome {
-	var cut agentlink.CutTurn
-	moving := ps.turnMoves(ctx, taskID)
-	if moving {
-		cut, _, _ = ps.agentSessions.Turn(ctx, taskID)
+	return ps.cancel(ctx, taskID, true, nil)
+}
+
+// cancel is SendCancelNotification, and, without stop, EndTurn. A Stop takes
+// the turn's mark. Send now takes it only from a turn on its way, which that
+// stops on arrival; a link takes it from the running one it cancels. One still
+// queued to be carried on keeps it, or it would be dropped with no footer.
+//
+// With seen, the turn that was marked as the task was found closed, only that
+// one's mark is cleared and its cards closed: another server may have marked a
+// newer one since.
+func (ps *WorkspaceServer) cancel(ctx context.Context, taskID int64, stop bool, seen *agentlink.CutTurn) StopOutcome {
+	if stop {
+		// A stopped task's agent is not told to ask again: not by a mark
+		// made before, nor by one a request still being asked makes meanwhile.
+		ps.dropCheck(taskID)
+		defer ps.dropCheck(taskID)
+		// Nor by an answer to a card whose request was lost, but its agent
+		// may wait on it still, and is refused as for one held here.
+		if ps.routed && seen == nil {
+			left := ps.closeLeftCards(ctx, taskID, func(_ entity.Message, c cardMetadata) bool { return !nativeRequest(c.RequestID) }, nil)
+			if len(left) > 0 {
+				if t, err := ps.taskRow(ctx, taskID); err == nil {
+					for _, requestID := range left {
+						ps.tellAgent(ctx, t, requestID, "")
+					}
+				}
+			}
+		}
 	}
-	ps.MarkAgentTurn(ctx, taskID, time.Time{})
-	ps.refuseUnheard(taskID)
+	cut, moving, unread := ps.movingTurn(ctx, taskID)
+	ask := agentlink.Link.CancelTurn
+	if stop {
+		ask = agentlink.Link.CancelTask
+		switch {
+		case unread != nil: // kept, or the next Stop would find nothing to stop
+		case seen == nil:
+			ps.MarkAgentTurn(ctx, taskID, time.Time{})
+		case !ps.endSeenTurn(ctx, *seen):
+			moving = false
+		}
+	}
+	ps.refuseUnheard(ctx, taskID)
 	sent := 0
 	for _, link := range ps.agentLinks() {
-		if link.CancelTask(ctx, taskID) {
+		if ask(link, ctx, taskID) {
 			sent++
 		}
 	}
 	if sent == 0 && moving {
+		if !stop {
+			ps.MarkAgentTurn(ctx, taskID, time.Time{})
+		}
 		// Its agent is on its way, and is told to stop as it arrives. An MCP
 		// agent may have the task since, and is refused what it waits on.
 		denied := ps.denyOutstandingRequests(ctx, taskID, func(id string) bool { return !nativeRequest(id) })
@@ -1065,10 +1192,17 @@ func (ps *WorkspaceServer) SendCancelNotification(ctx context.Context, taskID in
 		zlog.Info().Int64("workspace_id", ps.workspaceID).Int64("task_id", taskID).Int("approvals_denied", denied).
 			Msg("nothing connected can stop a task; refused what it was waiting on instead")
 		idle := denied == 0 && ps.hasAgentLinks() && ps.agentConnections.Load() == 0
-		return StopOutcome{ApprovalsDenied: denied, NothingRunning: idle}
+		return StopOutcome{ApprovalsDenied: denied, NothingRunning: idle, Err: unread}
 	}
 	zlog.Info().Int64("workspace_id", ps.workspaceID).Int64("task_id", taskID).Int("sessions", sent).
 		Msg("asked connected agents to stop a task")
+	switch {
+	case !stop || unread == nil:
+	case seen == nil:
+		ps.MarkAgentTurn(ctx, taskID, time.Time{})
+	default:
+		ps.endSeenTurn(ctx, *seen)
+	}
 
 	ps.closeOutstandingRequests(ctx, taskID)
 	return StopOutcome{Stopped: true}
@@ -1111,6 +1245,7 @@ func (ps *WorkspaceServer) denyOutstandingRequests(ctx context.Context, taskID i
 // before the switch (a task created, then switched by a second call) keeps
 // waiting on a person the setting says need not be asked.
 func (ps *WorkspaceServer) AllowOutstandingRequests(ctx context.Context, taskID int64) int {
+	defer ps.RecheckRequests(ctx)
 	calls := ps.outstandingCalls(taskID)
 	if len(calls) == 0 {
 		return 0
@@ -1221,17 +1356,15 @@ func (ps *WorkspaceServer) pingSessions(ttl, timeout time.Duration) {
 			defer recovery.Log("mcp: pinging a session")
 			stream := sess.PushStream()
 			if err := sess.Reach(context.Background(), timeout); err != nil {
-				if sess.PushStream() != stream {
-					return // the client is back on another
-				}
 				errStr := err.Error()
 				// Treat timeout, stream closed, or already closed as reasons to evict
 				if errors.Is(err, context.DeadlineExceeded) ||
 					strings.Contains(errStr, "stream not connected") ||
 					strings.Contains(errStr, "already closed") {
-					zlog.Debug().Err(err).Int64("workspace_id", ps.workspaceID).Str("session_id", svclog.Mark(sess.ID())).Msg("MCP session unhealthy; evicting from registry")
-					_ = sess.Close()
-				} else {
+					if sess.CloseUnlessBack(stream) {
+						zlog.Debug().Err(err).Int64("workspace_id", ps.workspaceID).Str("session_id", svclog.Mark(sess.ID())).Msg("MCP session unhealthy; evicted from registry")
+					}
+				} else if sess.PushStream() == stream {
 					zlog.Warn().Err(err).Int64("workspace_id", ps.workspaceID).Str("session_id", svclog.Mark(sess.ID())).Msg("MCP ping error")
 				}
 			}
@@ -1308,6 +1441,9 @@ func (ps *WorkspaceServer) prepareTerminalFor(ctx context.Context, task entity.T
 // immediately, rather than waiting for StartPoller. They pass only what
 // prepareTerminalFor reads, and the agent the task names is read here.
 func (ps *WorkspaceServer) PrepareTerminalForTask(ctx context.Context, taskID int64, clearContext bool) {
+	if t := ps.routedTask(ctx, taskID); t.Status == "notstarted" && ps.waitsOnTask(ctx, taskID) {
+		return // it is not pushed either, and the agent is on something else
+	}
 	ps.prepareTerminalFor(ctx, entity.Task{ID: taskID, ClearContext: clearContext, ChosenAgentID: ps.taskAgentID(ctx, taskID)})
 }
 
@@ -1432,14 +1568,23 @@ func (ps *WorkspaceServer) StartPoller(tasks TaskLister) {
 // or 0 for a tick that offered none.
 func (ps *WorkspaceServer) pollOnce(tasks TaskLister) int64 {
 	defer recovery.Log("mcp: offering the next task")
+	if ps.looks != nil {
+		ps.looks.underWay.RLock()
+		defer ps.looks.underWay.RUnlock()
+		if ps.looks.stopped.Load() {
+			return 0
+		}
+	}
+	if !ps.AccountClosed() && ps.heldWhileClosed.CompareAndSwap(true, false) {
+		ps.giveHeld(context.Background())
+	}
 	ps.pollMu.Lock()
 	defer ps.pollMu.Unlock()
-	ps.metadataMu.RLock()
-	isArchived := ps.archivedAt != nil
-	ps.metadataMu.RUnlock()
-	if isArchived {
+	// A closed account's tasks are left as they are.
+	if ps.AccountClosed() || ps.writable(context.Background()) != nil {
 		return 0
 	}
+	ps.sendRefusalChecks(context.Background())
 
 	// Ask only how many of the agent's own tasks are ongoing — a COUNT, not a
 	// row fetch. Every tick needs this number and nothing else about those
@@ -1465,10 +1610,10 @@ func (ps *WorkspaceServer) pollOnce(tasks TaskLister) int64 {
 			checkReq.Limit = 1
 			// A cut turn waiting to be carried on is not asked about: the
 			// answer would end it, and the work with it.
-			if rows, err := tasks.ListTasks(context.Background(), checkReq); err == nil && len(rows) > 0 && !ps.waitsToCarryOn(context.Background(), rows[0].ID) {
+			if rows, err := tasks.ListTasks(context.Background(), checkReq); err == nil && len(rows) > 0 && !ps.mayCarryOn(context.Background(), rows[0].ID) {
 				ongoingTask := rows[0]
 				msg := statusCheckMessage(ongoingTask)
-				ps.SendChannelNotification(context.Background(), ongoingTask.ID, msg)
+				ps.SendChannelNotification(agentlink.WithStatusCheck(context.Background()), ongoingTask.ID, msg)
 				ps.lastUpdateCheckAt = time.Now()
 			}
 		}
@@ -1491,6 +1636,7 @@ func (ps *WorkspaceServer) pollOnce(tasks TaskLister) int64 {
 	pendingReq := ListTasksFilter{
 		Status:   []string{"notstarted"},
 		Assignee: "agent",
+		Ready:    true,
 	}
 	pendingTasks, err := tasks.ListTasks(context.Background(), pendingReq)
 	if err != nil {
@@ -1555,13 +1701,32 @@ func (ps *WorkspaceServer) pollOnce(tasks TaskLister) int64 {
 		// The ID is part of the push because a task body can instruct the
 		// agent to quote it back when publishing an event, and this path
 		// is how workflow-step tasks are delivered.
+		followUps := ps.followUpBlock(context.Background(), nextTask)
 		msg := "Next assigned task:\n" + taskIDLine(nextTask) + taskinstruction.Start(monoflake.ID(nextTask.ID).String()) +
-			ps.followUpBlock(context.Background(), nextTask) +
+			followUps +
 			"\nDetails: " + ps.AgentTaskBody(context.Background(), nextTask.ID, nextTask.AgentNoteID, nextTask.Body)
 		if atts := formatAttachments(nextTask.Attachments); atts != "" {
 			msg += "\n" + atts
 		}
-		ps.SendChannelNotification(context.Background(), nextTask.ID, msg, nextTask.Attachments...)
+		step, whole := ps.eventStep(context.Background(), nextTask)
+		ctx := context.Background()
+		if whole {
+			ctx = agentlink.WithTaskOffer(ctx, followUps+nextTask.Body)
+		}
+		// Closed or taken up since it was listed: offered now, it would start a
+		// turn that nothing ends.
+		ps.awaitEnding()
+		if ps.getTaskRow != nil {
+			if now, err := ps.getTaskRow(ctx, nextTask.ID); err == nil && now.Status != "notstarted" {
+				return 0
+			}
+		}
+		ps.SendChannelNotification(ctx, nextTask.ID, msg+step, nextTask.Attachments...)
+		// Closed as it was on its way, its ending over before there was
+		// anything to stop.
+		if closing, _ := ps.takenBy(ctx, nextTask.ID); closing > 0 {
+			ps.SendCancelNotification(ctx, nextTask.ID)
+		}
 		return nextTask.ID
 	}
 	return 0
@@ -1623,6 +1788,38 @@ func (ps *WorkspaceServer) UpdateArchivedAt(at *time.Time) {
 	ps.archivedAt = at
 }
 
+// SetWritableCheck gives the server what says whether the workspace takes a
+// change, as it is now. Called before the server is handed out, never after.
+func (ps *WorkspaceServer) SetWritableCheck(fn func(ctx context.Context, toldArchived bool) error) {
+	ps.checkWritable = fn
+}
+
+// SetArchivedCheck gives the server what says whether the workspace is archived,
+// and when it was last taken out of the archive, for an approval given before.
+// Called before the server is handed out, never after.
+func (ps *WorkspaceServer) SetArchivedCheck(fn func(ctx context.Context) (now bool, until time.Time, err error)) {
+	ps.checkArchived = fn
+}
+
+// writable is entity.ErrWorkspaceArchived for an archived workspace. The
+// controller's word comes first: what this server was told goes stale when
+// another one unarchives the workspace.
+func (ps *WorkspaceServer) writable(ctx context.Context) error {
+	if ps.checkWritable != nil {
+		return ps.checkWritable(ctx, ps.isArchived())
+	}
+	if ps.isArchived() {
+		return entity.ErrWorkspaceArchived
+	}
+	return nil
+}
+
+// SetTaskCounter gives the server the count of the workspace's tasks a filter
+// names. Called before the server is handed out, never after.
+func (ps *WorkspaceServer) SetTaskCounter(count func(context.Context, ListTasksFilter) (int64, error)) {
+	ps.countTasks = count
+}
+
 func (ps *WorkspaceServer) UpdateAutoAllowedTools(tools []string) {
 	ps.autoAllowedToolsMu.Lock()
 	defer ps.autoAllowedToolsMu.Unlock()
@@ -1633,15 +1830,8 @@ func (ps *WorkspaceServer) UpdateAutoAllowedTools(tools []string) {
 
 func (ps *WorkspaceServer) handleCreateTask(ctx context.Context, req *mcp.CallToolRequest, params CreateTaskParams) (*mcp.CallToolResult, any, error) {
 	ps.emitTelemetry(ctx, ActionMCPToolCall, "createTask", clientIdentityFromRequest(req))
-	ps.metadataMu.RLock()
-	isArchived := ps.archivedAt != nil
-	ps.metadataMu.RUnlock()
-
-	if isArchived {
-		return &mcp.CallToolResult{
-			IsError: true,
-			Content: []mcp.Content{&mcp.TextContent{Text: "workspace is archived and read-only"}},
-		}, nil, nil
+	if err := ps.writable(ctx); err != nil {
+		return toolError("%v", err), nil, nil
 	}
 	if params.Title == "" {
 		return &mcp.CallToolResult{
@@ -1662,13 +1852,16 @@ func (ps *WorkspaceServer) handleCreateTask(ctx context.Context, req *mcp.CallTo
 		}
 	}
 
+	blockers, ok := toTaskIDs(params.BlockerTaskIDs)
+	if !ok {
+		return toolError("invalid id in blockerTaskIds"), nil, nil
+	}
+
 	// The attachments are filed under the task, so it needs its id first.
 	taskID := ps.idgen.NextID()
 
 	atts := ToEntityAttachments(params.Attachments)
-	if len(atts) > 0 {
-		crud.SaveAttachments(ps.storage, ps.idgen, ps.contentID(), taskID, atts)
-	}
+	unsave := ps.saveAttachments(taskID, atts)
 
 	now := time.Now()
 	assignee := params.Assignee
@@ -1698,10 +1891,16 @@ func (ps *WorkspaceServer) handleCreateTask(ctx context.Context, req *mcp.CallTo
 		CronSchedule: params.CronSchedule,
 		EventID:      eventID,
 		ClearContext: params.ClearContext,
+
+		BlockerTaskIDs: blockers,
 	}
 
-	created, err := ps.createTask(ctx, t)
+	created, err := ps.createTask(ps.atWork(ctx, req), t)
 	if err != nil {
+		// A task that may be stored all the same names them.
+		if !errors.As(err, &entity.MayBeStoredError{}) {
+			unsave()
+		}
 		return toolError("failed to create task: %v", err), nil, nil
 	}
 
@@ -1718,15 +1917,8 @@ func (ps *WorkspaceServer) handleCreateTask(ctx context.Context, req *mcp.CallTo
 
 func (ps *WorkspaceServer) handleUpdateTaskStatus(ctx context.Context, req *mcp.CallToolRequest, params UpdateTaskStatusParams) (*mcp.CallToolResult, any, error) {
 	ps.emitTelemetry(ctx, ActionMCPToolCall, "updateTaskStatus", clientIdentityFromRequest(req))
-	ps.metadataMu.RLock()
-	isArchived := ps.archivedAt != nil
-	ps.metadataMu.RUnlock()
-
-	if isArchived {
-		return &mcp.CallToolResult{
-			IsError: true,
-			Content: []mcp.Content{&mcp.TextContent{Text: "workspace is archived and read-only"}},
-		}, nil, nil
+	if err := ps.writable(ctx); err != nil {
+		return toolError("%v", err), nil, nil
 	}
 	if params.TaskID == "" {
 		return &mcp.CallToolResult{
@@ -1763,7 +1955,8 @@ func (ps *WorkspaceServer) handleUpdateTaskStatus(ctx context.Context, req *mcp.
 	if err != nil {
 		return toolError("failed to update task status: %v", err), nil, nil
 	}
-	if params.Status == "ongoing" {
+	// What was stored: the status may have been sent in capitals.
+	if updated.Status == "ongoing" {
 		ps.nameTaskAgent(ctx, taskID, 0, ps.callerInfo(req))
 		ps.takeUp(req, updated)
 	} else {
@@ -1790,22 +1983,15 @@ func (ps *WorkspaceServer) handleUpdateTaskStatus(ctx context.Context, req *mcp.
 
 	return &mcp.CallToolResult{
 		Content: []mcp.Content{&mcp.TextContent{
-			Text: fmt.Sprintf("task %s updated to status=%s", monoflake.ID(taskID).String(), params.Status),
+			Text: fmt.Sprintf("task %s updated to status=%s", monoflake.ID(taskID).String(), updated.Status),
 		}},
 	}, nil, nil
 }
 
 func (ps *WorkspaceServer) handleReply(ctx context.Context, req *mcp.CallToolRequest, params ReplyParams) (*mcp.CallToolResult, any, error) {
 	ps.emitTelemetry(ctx, ActionMCPToolCall, "reply", clientIdentityFromRequest(req))
-	ps.metadataMu.RLock()
-	isArchived := ps.archivedAt != nil
-	ps.metadataMu.RUnlock()
-
-	if isArchived {
-		return &mcp.CallToolResult{
-			IsError: true,
-			Content: []mcp.Content{&mcp.TextContent{Text: "workspace is archived and read-only"}},
-		}, nil, nil
+	if err := ps.writable(ctx); err != nil {
+		return toolError("%v", err), nil, nil
 	}
 	if params.TaskID == "" || params.Text == "" {
 		return &mcp.CallToolResult{
@@ -2131,8 +2317,8 @@ func (ps *WorkspaceServer) handleElicit(ctx context.Context, req *mcp.CallToolRe
 
 	start := ps.beforeReply(ctx, req, taskID)
 	// The question starts the task as a reply does, whatever the answer.
-	resp, err := ps.askOnCard(ctx, taskID, params.Message, metadata, timeout, nil, nil, func() { ps.startedByReply(req, start) })
-	if errors.Is(err, errAskCancelled) || errors.Is(err, errAskStopping) {
+	resp, err := ps.askOnCard(ctx, taskID, params.Message, metadata, timeout, nil, "", nil, func() { ps.startedByReply(req, start) })
+	if errors.Is(err, errAskCancelled) || errors.Is(err, errAskStopping) || errors.Is(err, entity.ErrWorkspaceArchived) {
 		return toolError("%v", err), nil, nil
 	}
 	if err != nil {
@@ -2152,17 +2338,30 @@ const errAskStopping err = "the server is restarting, so the question was closed
 // human's answer. A timeout is the answer "cancel", not an error; the error
 // is a failed post, errAskCancelled or errAskStopping.
 func (ps *WorkspaceServer) askHuman(ctx context.Context, taskID int64, message string, metadata map[string]any, timeout time.Duration) (elicitationResponse, error) {
-	return ps.askOnCard(ctx, taskID, message, metadata, timeout, nil, nil, nil)
+	return ps.askOnCard(ctx, taskID, message, metadata, timeout, nil, "", nil, nil)
 }
 
 // askOnCard is askHuman, or with a card that already asks the question, of a
 // turn taken over, waits for the answer to that one. It calls posted, if given,
-// once its own card is up.
-func (ps *WorkspaceServer) askOnCard(ctx context.Context, taskID int64, message string, metadata map[string]any, timeout time.Duration, card *agentlink.TakenQuestion, reaches func() bool, posted func()) (elicitationResponse, error) {
+// once its own card is up. With link, the native agent's that asks, the answer
+// is kept on the card until that agent has it.
+func (ps *WorkspaceServer) askOnCard(ctx context.Context, taskID int64, message string, metadata map[string]any, timeout time.Duration, card *agentlink.TakenQuestion, link string, reaches func() bool, posted func()) (elicitationResponse, error) {
 	select {
 	case <-ps.stopping:
 		return elicitationResponse{}, errAskStopping
 	default:
+	}
+	// A new question is a change; one already up is only waited on.
+	if card == nil {
+		if err := ps.writable(ctx); err != nil {
+			// Archived on another server, unheard here.
+			ps.endTurnLater(ctx, link, taskID, ps.stopArchived)
+			return elicitationResponse{}, err
+		}
+		if closing, status := ps.takenBy(ctx, taskID); closing > 0 {
+			ps.endTurnLater(ctx, link, taskID, ps.EndTakenTurn)
+			return cancelledWith(status), nil
+		}
 	}
 	var requestID string
 	if card != nil {
@@ -2180,6 +2379,7 @@ func (ps *WorkspaceServer) askOnCard(ctx context.Context, taskID int64, message 
 		ps.elicitationsMu.Lock()
 		delete(ps.elicitations, requestID)
 		delete(ps.questions, requestID)
+		delete(ps.answered, requestID)
 		ps.elicitationsMu.Unlock()
 	}()
 
@@ -2199,7 +2399,14 @@ func (ps *WorkspaceServer) askOnCard(ctx context.Context, taskID int64, message 
 		ps.emitA2UI(ctx, entity.ActionA2UIElicit, msgID)
 		ps.emitA2UIComponents(ctx, metadata, msgID)
 	}
-	ps.placeQuestion(requestID, taskID, msgID)
+	question := askedQuestion{taskID: taskID, cardID: msgID, link: link}
+	ps.placeQuestion(requestID, question)
+	told := false
+	defer func() {
+		if !told { // an answer nobody took
+			ps.forgetVerdicts(func(v *unheardVerdict) bool { return v.requestID == requestID && v.sessID == link })
+		}
+	}()
 	// Its task may have closed as the card was posted, or found: that close
 	// found no question waiting here.
 	closed, err := ps.closedWith(ctx, taskID, msgID)
@@ -2210,10 +2417,46 @@ func (ps *WorkspaceServer) askOnCard(ctx context.Context, taskID int64, message 
 	if closed != "" {
 		return cancelledWith(closed), nil
 	}
+	// Closed on another server since it was read: that close found no card.
+	if closing, status := ps.takenBy(ctx, taskID); card == nil && closing > 0 {
+		ps.closedAtWrite(ctx, taskID, msgID, map[string]any{"status": "cancel", "taskClosed": status})
+		ps.endTurnLater(ctx, link, taskID, ps.EndTakenTurn)
+		return cancelledWith(status), nil
+	}
 
+	// A native agent's turn hears by its own connection that it moves.
+	if link == "" && ps.streamsEnded != nil {
+		over := make(chan struct{})
+		defer close(over)
+		recovery.Go("mcp: ending a question", func() {
+			select {
+			case <-ps.streamsEnded: // through ch, so that an answer given before is still used
+				ps.deliverAnswer(requestID, ch, elicitationResponse{letGo: true})
+			case <-over:
+			}
+		})
+	}
 	select {
 	case resp := <-ch:
+		if resp.letGo {
+			// Answers go to another server by now. The agent hears first: with
+			// the database away the card has to wait.
+			ps.closeLeft(taskID, msgID)
+			return elicitationResponse{}, errAskStopping
+		}
+		// One given before the question was placed was checked by nobody.
+		if !resp.checked && resp.Action != "cancel" {
+			switch closing, status := ps.takenBy(context.WithoutCancel(ctx), taskID); {
+			case closing > 0:
+				ps.closedAtWrite(context.WithoutCancel(ctx), taskID, msgID, map[string]any{"status": "cancel", "taskClosed": status})
+				return cancelledWith(status), nil
+			case closing < 0:
+				ps.closeQuestion(taskID, msgID, "cancel")
+				return elicitationResponse{Action: "cancel"}, nil
+			}
+		}
 		if msgID != 0 {
+			given := resp.at
 			// Persist the human's answer alongside the resolved status so the
 			// chat and history views can still show what was actually submitted,
 			// not just that the request was resolved.
@@ -2221,13 +2464,26 @@ func (ps *WorkspaceServer) askOnCard(ctx context.Context, taskID int64, message 
 			if resp.Content != nil {
 				metaUpdate["content"] = resp.Content
 			}
-			if reaches != nil && !reaches() {
-				metaUpdate[messageMetadataHeld] = true
+			kept := link != "" && resp.Action != "cancel"
+			if kept && ps.unheardBy(link, requestID) == nil { // given before the question was placed
+				ps.keepAnswer(requestID, question, resp.Action, resp.at)
 			}
-			if closed := ps.closedAtWrite(context.Background(), taskID, msgID, metaUpdate); closed != "" {
+			if v := ps.unheardBy(link, requestID); kept && v != nil {
+				given = v.at
+			}
+			if kept || reaches != nil && !reaches() {
+				metaUpdate[messageMetadataHeld] = true
+				metaUpdate[messageMetadataAnswered] = given
+			}
+			if closed := ps.closedAtWrite(entity.WithAnswer(context.Background(), resp.by), taskID, msgID, metaUpdate); closed != "" {
 				// Announced again: the page may show the answer as taken.
 				ps.closeQuestion(taskID, msgID, "cancel")
 				return cancelledWith(closed), nil
+			}
+			if told = kept; kept {
+				if action, ok := ps.AnswerNow(context.WithoutCancel(ctx), link, requestID); ok && action != resp.Action {
+					return elicitationResponse{Action: action}, nil
+				}
 			}
 			if resp.Action == "cancel" {
 				if closed, _ := ps.closedWith(context.Background(), taskID, msgID); closed != "" {
@@ -2283,11 +2539,32 @@ func (ps *WorkspaceServer) closeQuestion(taskID, msgID int64, status string) {
 	}
 }
 
+// closeLeft closes the card of a question this server no longer waits on, in
+// the background and until it is done: left pending it asks the person for good.
+func (ps *WorkspaceServer) closeLeft(taskID, msgID int64) {
+	closed := func() bool {
+		ctx, cancel := context.WithTimeout(context.Background(), lostWriteWait)
+		defer cancel()
+		done, _ := ps.closeWaiting(ctx, taskID, msgID, map[string]any{"status": "cancel"})
+		return done
+	}
+	recovery.Go("mcp: closing a question", func() {
+		if !closed() {
+			ps.tryAgain("mcp: closing a question", closed)
+		}
+	})
+}
+
 // RespondToElicitation delivers the human's answer to a still-waiting elicit
 // tool call. Returns an error if the request is unknown (already answered,
 // timed out, or the server restarted since the tool call started), or if its
 // task closed it or was moved, which cancels it here if that was not heard yet.
-func (ps *WorkspaceServer) RespondToElicitation(requestID, action string, content map[string]any) error {
+// ctx names the signed-in person who answers.
+func (ps *WorkspaceServer) RespondToElicitation(ctx context.Context, requestID, action string, content map[string]any) error {
+	// A dismissal still lets the agent stop waiting.
+	if action == "accept" && ps.writable(context.Background()) != nil {
+		return ErrArchivedAnswer
+	}
 	ps.elicitationsMu.Lock()
 	ch, ok := ps.elicitations[requestID]
 	q, placed := ps.questions[requestID]
@@ -2301,6 +2578,15 @@ func (ps *WorkspaceServer) RespondToElicitation(requestID, action string, conten
 			// Deleted, or moved: only a moved one still has its card.
 			closed = cmp.Or(ps.closedAtWrite(context.Background(), q.taskID, q.cardID, map[string]any{}), taskMovedAway)
 		}
+		// As for an approval: a close on another server may have marked nothing.
+		if closed == "" {
+			switch closing, status := ps.takenBy(context.Background(), q.taskID); {
+			case closing < 0:
+				return errAnswerNotSaved
+			case closing > 0:
+				closed = status
+			}
+		}
 		if closed != "" {
 			ps.endQuestion(requestID, closed)
 			if closed == taskMovedAway {
@@ -2309,12 +2595,48 @@ func (ps *WorkspaceServer) RespondToElicitation(requestID, action string, conten
 			return &entity.TaskClosedError{Status: closed}
 		}
 	}
-	select {
-	case ch <- elicitationResponse{Action: action, Content: content}:
-	default:
-		// Already answered or the tool call already timed out.
+	// Listed before the agent's side takes it, so that a Stop right after it
+	// finds it.
+	var v *unheardVerdict
+	at := time.Now()
+	if q.link != "" && action != "cancel" {
+		v = ps.keepAnswer(requestID, q, action, at)
+	}
+	if q.link != "" && action != "cancel" && v == nil {
+		return ErrAnsweredBefore
+	}
+	if !ps.deliverAnswer(requestID, ch, elicitationResponse{Action: action, Content: content, at: at, checked: placed, by: entity.GetPerson(ctx)}) {
+		ps.forgetVerdicts(func(o *unheardVerdict) bool { return o == v })
+		if action != "cancel" {
+			return ErrAnsweredBefore
+		}
 	}
 	return nil
+}
+
+// deliverAnswer hands resp to whoever waits on ch for a question, false for
+// one that took an answer already: read off ch, that one leaves room. A
+// dismissal only needs the room.
+func (ps *WorkspaceServer) deliverAnswer(requestID string, ch chan elicitationResponse, resp elicitationResponse) bool {
+	ps.elicitationsMu.Lock()
+	defer ps.elicitationsMu.Unlock()
+	// Nor one no longer waited on: its answer is with the agent, or it is closed.
+	if resp.Action != "cancel" && (ps.answered[requestID] || ps.elicitations[requestID] != ch) {
+		return false
+	}
+	select {
+	case ch <- resp:
+	default:
+		return false
+	}
+	// One nobody waits on any more has nothing left to take it from.
+	if _, waiting := ps.elicitations[requestID]; waiting && resp.Action != "cancel" {
+		if ps.answered == nil {
+			ps.answered = make(map[string]bool)
+		}
+		ps.answered[requestID] = true
+	}
+	return true
 }
 
 // currentWorkflowRun reports the workflow run the publishing task belongs to,
@@ -2363,6 +2685,16 @@ func (ps *WorkspaceServer) currentWorkflowRun(ctx context.Context, req *mcp.Call
 	return WorkflowRunContext{WorkflowID: task.WorkflowID, Depth: task.WorkflowDepth}, nil
 }
 
+// taskCount is how many tasks filter names. A server given no counter counts
+// its list instead, which holds the newest 100.
+func (ps *WorkspaceServer) taskCount(ctx context.Context, filter ListTasksFilter) (int64, error) {
+	if ps.countTasks != nil {
+		return ps.countTasks(ctx, filter)
+	}
+	tasks, err := ps.listTasks(ctx, filter)
+	return int64(len(tasks)), err
+}
+
 func (ps *WorkspaceServer) handleGetWorkspace(ctx context.Context, req *mcp.CallToolRequest, params any) (*mcp.CallToolResult, any, error) {
 	ps.emitTelemetry(ctx, ActionMCPToolCall, "getWorkspace", clientIdentityFromRequest(req))
 	ps.metadataMu.RLock()
@@ -2375,27 +2707,21 @@ func (ps *WorkspaceServer) handleGetWorkspace(ctx context.Context, req *mcp.Call
 		}
 	}
 
-	tasks, err := ps.listTasks(ctx, ListTasksFilter{})
-	if err != nil {
-		return toolError("failed to fetch stats: %v", err), nil, nil
-	}
-
-	stats := map[string]int{
-		"notstarted": 0,
-		"ongoing":    0,
-		"completed":  0,
-		"rejected":   0,
-		"blocked":    0,
-	}
-
-	for _, t := range tasks {
-		if _, ok := stats[t.Status]; ok {
-			stats[t.Status]++
+	// Counted, not listed: a list holds only the newest 100.
+	stats := map[string]int64{}
+	for _, status := range []string{"notstarted", "ongoing", "completed", "rejected", "blocked", "paused"} {
+		n, err := ps.taskCount(ctx, ListTasksFilter{Status: []string{status}})
+		if err != nil {
+			return toolError("failed to fetch stats: %v", err), nil, nil
 		}
+		stats[status] = n
 	}
 
 	content := fmt.Sprintf("Workspace: %s\nDescription: %s\n\nTask Statistics:\n- Not Started: %d\n- Ongoing: %d\n- Completed: %d\n- Rejected: %d\n- Blocked: %d",
 		name, desc, stats["notstarted"], stats["ongoing"], stats["completed"], stats["rejected"], stats["blocked"])
+	if n := stats["paused"]; n > 0 {
+		content += fmt.Sprintf("\n- Paused until an admin starts them again: %d", n)
+	}
 	more, err := ps.addOnGetText(ctx, req)
 	if err != nil {
 		return toolError("%v", err), nil, nil
@@ -2419,7 +2745,7 @@ func (ps *WorkspaceServer) handleGetTask(ctx context.Context, req *mcp.CallToolR
 
 	if params.TaskID == "" {
 		// No taskId: behave like the former getNextTask — dequeue the next task.
-		t, err := ps.getNextTask(ctx)
+		t, err := ps.getNextTask(ctx, ps.callerNames(req))
 		if err != nil {
 			if errors.Is(err, entity.ErrNotFound) {
 				return &mcp.CallToolResult{
@@ -2433,6 +2759,7 @@ func (ps *WorkspaceServer) handleGetTask(ctx context.Context, req *mcp.CallToolR
 
 		// Not started yet: an agent still on a task is only looking ahead.
 		ps.offerSessionTask(ctx, sessionIDOf(req), task, false)
+		ps.noteGiven(sessionIDOf(req), task)
 	} else {
 		id := monoflake.IDFromBase62(params.TaskID)
 		if id == 0 {
@@ -2446,6 +2773,9 @@ func (ps *WorkspaceServer) handleGetTask(ctx context.Context, req *mcp.CallToolR
 			return toolError("failed to get task: %v", err), nil, nil
 		}
 		task = t
+		if task.Status == "notstarted" || task.Status == "blocked" {
+			ps.noteRead(ps.readerOf(req), task)
+		}
 	}
 
 	var sb strings.Builder
@@ -2460,7 +2790,7 @@ func (ps *WorkspaceServer) handleGetTask(ctx context.Context, req *mcp.CallToolR
 		sb.WriteString(buildConversationJSON(task, params.Cursor, params.Limit))
 		read, _, _ := conversationPage(task, params.Cursor, params.Limit)
 		if ps.mayRun(ps.readerOf(req), task) { // another agent may only be looking
-			ps.given(ctx, task.ID, waitingIn(read))
+			ps.given(ctx, task.ID, unseenIn(read))
 		}
 	}
 
@@ -2476,6 +2806,7 @@ func (ps *WorkspaceServer) taskDetails(ctx context.Context, task entity.Task) st
 	if task.Status != "" {
 		fmt.Fprintf(&sb, "\nStatus: %s", task.Status)
 	}
+	sb.WriteString(ps.waitingOnLine(ctx, task.ID))
 	sb.WriteString(ps.followUpBlock(ctx, task))
 	fmt.Fprintf(&sb, "\nDetails: %s", ps.getTaskBody(ctx, task))
 	if atts := formatAttachments(task.Attachments); atts != "" {
@@ -2632,7 +2963,7 @@ func permissionRequestMessageText(toolName, description string) string {
 func (ps *WorkspaceServer) notificationMiddleware(next mcp.MethodHandler) mcp.MethodHandler {
 	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 		zlog.Debug().Str("method", method).Msg("MCP incoming")
-		if method == "notifications/claude/channel/permission_request" {
+		if method == permissionRequestMethod {
 			ps.emitTelemetry(ctx, ActionMCPNotification, "permission_request", clientIdentityFromRequest(req))
 			params := req.GetParams()
 			var p agentlink.PermissionRequest
@@ -2662,15 +2993,51 @@ func (ps *WorkspaceServer) resolveTaskID(ctx context.Context, sessID, payloadTas
 	if id := ps.knownTask(ctx, sessID, payloadTaskID); id != 0 {
 		return id, true
 	}
-	return ps.guessTask(ctx, sessID)
+	id, err := ps.guessTask(ctx, sessID)
+	return id, err == nil && id != 0
 }
 
 // knownTask is the task a request names, else the one its session is on; 0 for
-// neither.
+// neither. One that cannot be read is still the one named.
 func (ps *WorkspaceServer) knownTask(ctx context.Context, sessID, payloadTaskID string) int64 {
+	return ps.namedOrMapped(ctx, sessID, payloadTaskID, func(int64) bool { return false })
+}
+
+// requestTask is knownTask for a permission request: a task moved away, or that
+// cannot be said not to be, is still the one, so that what is asked is refused
+// and never put on another. Not for this server's own tools, by which the agent
+// takes up its next task, nor a session on a task its agent had completed: that
+// one is on no task.
+func (ps *WorkspaceServer) requestTask(ctx context.Context, sessID string, p agentlink.PermissionRequest) int64 {
+	if ps.ownTool(sessID, p) {
+		return ps.knownTask(ctx, sessID, p.TaskID)
+	}
+	named := monoflake.IDFromBase62(p.TaskID).Int64()
+	id := ps.namedOrMapped(ctx, sessID, p.TaskID, func(id int64) bool {
+		closing, status := ps.takenBy(ctx, id)
+		return closing < 0 || status == taskMovedAway && (closing > 0 || id == named)
+	})
+	if id == 0 || id == named {
+		return id
+	}
+	// Asked again, it stays on the card it has.
+	for _, c := range ps.callsWhere(func(c *permissionCall) bool {
+		return c.session == sessID && c.p.RequestID == p.RequestID && c.p.SameCall(p) && c.taskID != 0
+	}) {
+		id, _ = ps.cardPlace(c)
+		return id
+	}
+	return ps.givenInstead(ctx, sessID, p, id)
+}
+
+// namedOrMapped is knownTask, kept saying whether a task not found here is
+// still the one.
+func (ps *WorkspaceServer) namedOrMapped(ctx context.Context, sessID, payloadTaskID string, kept func(int64) bool) int64 {
 	if payloadTaskID != "" {
 		if id := monoflake.IDFromBase62(payloadTaskID); id != 0 {
-			if _, err := ps.taskRow(ctx, id.Int64()); err == nil {
+			// One that cannot be read is still the one named, or no check
+			// of it is made at all.
+			if _, err := ps.taskRow(ctx, id.Int64()); !errors.Is(err, entity.ErrNotFound) || kept(id.Int64()) {
 				return id.Int64()
 			}
 		}
@@ -2678,23 +3045,26 @@ func (ps *WorkspaceServer) knownTask(ctx context.Context, sessID, payloadTaskID 
 
 	// One deleted since is none: a request sent there would reach nobody.
 	if taskID, ok := ps.mappedTask(sessID); ok {
-		if _, err := ps.taskRow(ctx, taskID); !errors.Is(err, entity.ErrNotFound) {
+		if _, err := ps.taskRow(ctx, taskID); !errors.Is(err, entity.ErrNotFound) || kept(taskID) {
 			return taskID
 		}
 	}
 	return 0
 }
 
-// guessTask is the open task of a session's agent.
-func (ps *WorkspaceServer) guessTask(ctx context.Context, sessID string) (int64, bool) {
+// guessTask is the open task of a session's agent, 0 for none. An error says
+// that nobody could look, which is not "none".
+func (ps *WorkspaceServer) guessTask(ctx context.Context, sessID string) (int64, error) {
 	t, err := ps.fallbackTask(ctx, sessID)
-	if err != nil && !errors.Is(err, entity.ErrNotFound) {
+	if errors.Is(err, entity.ErrNotFound) {
+		return 0, nil
+	}
+	if err != nil {
 		zlog.Warn().Err(err).Str("session_id", svclog.Mark(sessID)).Msg("could not look up the task a session is on")
+		return 0, err
 	}
-	if err == nil {
-		ps.rememberGuess(sessID, t)
-	}
-	return t.ID, err == nil
+	ps.rememberGuess(sessID, t)
+	return t.ID, nil
 }
 
 // toolCallInputPreviewMaxLen caps how much of a tool call's input preview gets
@@ -2851,7 +3221,15 @@ func (ps *WorkspaceServer) SendPermissionVerdict(ctx context.Context, v entity.P
 			}
 		}
 		if ps.routed {
-			ps.closeAnsweredCard(context.WithoutCancel(ctx), v)
+			switch told, waits := ps.closeAnsweredCard(context.WithoutCancel(ctx), v); {
+			case waits:
+				ps.toldLeft.Store(false) // told at its next stream
+				return ErrRequestLost
+			case told && !permits(v.Behavior):
+				return nil // the agent got the no
+			case told:
+				return ErrRequestLost
+			}
 		} else if refusal := ps.notHeld(ctx, v); refusal != nil {
 			return refusal
 		}
@@ -2866,6 +3244,11 @@ func (ps *WorkspaceServer) SendPermissionVerdict(ctx context.Context, v entity.P
 // that asked: a native link by its own call, an MCP session by the permission
 // channel notification.
 func (ps *WorkspaceServer) deliverVerdict(ctx context.Context, sessID string, p agentlink.PermissionRequest, behavior string) bool {
+	// Nothing lets a closed account's agent run a command: the answer is kept.
+	if permits(behavior) && ps.AccountClosed() {
+		ps.heldWhileClosed.Store(true)
+		return false
+	}
 	if link, ok := ps.agentLink(sessID); ok {
 		return link.DeliverVerdict(ctx, p, behavior)
 	}
@@ -2910,7 +3293,7 @@ func (ps *WorkspaceServer) HandleCustomNotification(ctx context.Context, session
 
 	zlog.Debug().Str("method", msg.Method).Str("session_id", svclog.Mark(sessionID)).Msg("HandleCustomNotification received method")
 
-	if msg.Method == "notifications/claude/channel/permission_request" {
+	if msg.Method == permissionRequestMethod {
 		// The POST may drop while the request waits; the agent still asks.
 		// Nothing here names the client.
 		ps.relayPermissionRequest(context.WithoutCancel(ctx), sessionID, msg.Params, clientIdentity{})

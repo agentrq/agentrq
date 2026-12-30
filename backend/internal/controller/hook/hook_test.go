@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -186,14 +187,16 @@ type fixture struct {
 
 func setup(t *testing.T) fixture {
 	t.Helper()
-	db, err := gorm.Open(sqlite.Open("file::memory:"), &gorm.Config{})
+	// A file: a context cancelled in a transaction drops its connection, and
+	// one in memory takes the tables along.
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "hooks.db")+"?_pragma=synchronous(0)"), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Every pooled connection to ":memory:" is a database of its own, and
-	// the queue's workers run at once: one connection.
+	// The queue's workers run at once, and SQLite takes one write at a time.
 	sqlDB, _ := db.DB()
 	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = sqlDB.Close() })
 	return setupOn(t, db)
 }
 

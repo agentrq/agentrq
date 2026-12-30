@@ -7,6 +7,7 @@ package image
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -99,4 +100,27 @@ func TestSquarePNG(t *testing.T) {
 			t.Errorf("SquarePNG returned %v, want an encode error", err)
 		}
 	})
+}
+
+// A small file that claims huge dimensions is refused by its header, before
+// any of it is decoded.
+func TestResizeBase64_RefusesAHugeImage(t *testing.T) {
+	var b bytes.Buffer
+	if err := png.Encode(&b, image.NewGray(image.Rect(0, 0, maxSourceSide+1, 1))); err != nil {
+		t.Fatal(err)
+	}
+	url := "data:image/png;base64," + base64.StdEncoding.EncodeToString(b.Bytes())
+	if _, err := New().ResizeBase64(url, 32, 32); err == nil || !strings.Contains(err.Error(), "too large") {
+		t.Errorf("answered %v", err)
+	}
+	for side, want := range map[int]bool{maxSourceSide: false, maxSourceSide + 1: true} {
+		if Within(url, side) != want {
+			t.Errorf("within %d: %v", side, !want)
+		}
+	}
+	for _, none := range []string{"", "data:image/png;base64,", "data:image/png;base64,!!", "no image"} {
+		if Within(none, 32) {
+			t.Errorf("%q is an image", none)
+		}
+	}
 }

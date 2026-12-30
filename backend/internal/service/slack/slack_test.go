@@ -11,9 +11,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -482,6 +484,44 @@ func TestTeamOf(t *testing.T) {
 	}
 }
 
+func TestRetryAfterIsSlacksRateLimit(t *testing.T) {
+	limited := fmt.Errorf("slack: auth revoke: %w", &slackapi.RateLimitedError{RetryAfter: 30 * time.Second})
+	if wait, ok := RetryAfter(limited); !ok || wait != 30*time.Second {
+		t.Errorf("%v, %v", wait, ok)
+	}
+	for _, err := range []error{nil, errors.New("slack: auth revoke: invalid_auth")} {
+		if wait, ok := RetryAfter(err); ok || wait != 0 {
+			t.Errorf("%v: %v, %v", err, wait, ok)
+		}
+	}
+}
+
+func TestRevokeToken(t *testing.T) {
+	for _, tc := range []struct {
+		name, answer string
+		ok, dead     bool
+	}{
+		{"ended", `{"ok":true,"revoked":true}`, true, false},
+		{"ended already", `{"ok":false,"error":"token_revoked"}`, false, true},
+		{"its account is gone", `{"ok":false,"error":"account_inactive"}`, false, true},
+		{"refused", `{"ok":false,"error":"invalid_auth"}`, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			api := newFakeSlackAPI(t, map[string]func(url.Values) string{"auth.revoke": reply(tc.answer)})
+			err := New(enabledCfg).RevokeToken(context.Background(), "xoxb")
+			if (err == nil) != tc.ok || IsTokenDead(err) != tc.dead {
+				t.Errorf("err = %v, dead %v", err, IsTokenDead(err))
+			}
+			if !slices.Equal(api.methods(), []string{"auth.revoke"}) || api.forms[0].Get("token") != "xoxb" {
+				t.Errorf("called %v with %v", api.methods(), api.forms)
+			}
+		})
+	}
+	if err := New(Config{}).RevokeToken(context.Background(), "xoxb"); err == nil {
+		t.Error("a disabled service called Slack")
+	}
+}
+
 func TestExchangeCodeFailures(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -636,19 +676,28 @@ func TestBuildSystemAndResultBlocksKeepMentions(t *testing.T) {
 }
 
 func TestBuildPermissionRequestBlocks(t *testing.T) {
-	blocks := BuildPermissionRequestBlocks("W", "T", "M", "bash <ls>")
-	if len(blocks) != 2 {
-		t.Fatalf("blocks = %d, want text and buttons", len(blocks))
+	r := PermissionRequest{WorkspaceID: "W", TaskID: "T", CardID: "M", TaskURL: "https://x/t", Tool: "Bash", Label: "Command", Main: "ls", Args: "n: 1", Agent: "Lists", Whole: true}
+	blocks := BuildPermissionRequestBlocks(r)
+	if got := strings.Join(actionIDs(t, blocks[len(blocks)-1]), ","); got != "task_permission:W:T:M:allow,task_permission:W:T:M:deny" || len(blocks) != 7 {
+		t.Errorf("whole: %d blocks, action ids %q", len(blocks), got)
 	}
-	if got := sectionText(t, blocks[0]); !strings.Contains(got, "bash &lt;ls&gt;") {
-		t.Errorf("text = %q, want the tool escaped", got)
+	r.Whole, r.Main = false, ""
+	blocks = BuildPermissionRequestBlocks(r)
+	if got := strings.Join(actionIDs(t, blocks[len(blocks)-1]), ","); got != "task_permission:W:T:M:deny,open_in_agentrq" || len(blocks) != 6 {
+		t.Errorf("not whole: %d blocks, action ids %q", len(blocks), got)
 	}
-	want := "task_permission:W:T:M:allow,task_permission:W:T:M:deny"
-	if got := strings.Join(actionIDs(t, blocks[1]), ","); got != want {
-		t.Errorf("action ids = %q, want %q", got, want)
+	r.Result = "✅ Allowed by <@U1>"
+	blocks = BuildPermissionRequestBlocks(r)
+	if len(blocks) != 6 || sectionText(t, blocks[3]) != wasNotWhole || sectionText(t, blocks[5]) != r.Result {
+		t.Errorf("answered: %d blocks", len(blocks))
 	}
-	if _, err := json.Marshal(blocks); err != nil {
-		t.Errorf("blocks do not marshal: %v", err)
+	r.Args, r.Agent = "", ""
+	if blocks = BuildPermissionRequestBlocks(r); len(blocks) != 3 || sectionText(t, blocks[1]) != hadNoInput {
+		t.Errorf("answered, nothing sent: %d blocks", len(blocks))
+	}
+	r.Result = ""
+	if blocks = BuildPermissionRequestBlocks(r); len(blocks) != 3 || sectionText(t, blocks[1]) != noInput {
+		t.Errorf("nothing sent: %d blocks", len(blocks))
 	}
 }
 
@@ -670,5 +719,153 @@ func TestBuildChannelNameFromWorkspace(t *testing.T) {
 				t.Errorf("BuildChannelNameFromWorkspace(%q, %d) = %q, want %q", tt.in, tt.id, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestTheCodeExchangeHasATimeLimit(t *testing.T) {
+	was := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = was })
+	limited := false
+	http.DefaultTransport = roundTripper(func(r *http.Request) (*http.Response, error) {
+		_, limited = r.Context().Deadline()
+		return nil, context.Canceled
+	})
+	if _, err := New(enabledCfg).ExchangeCode(context.Background(), "code", "https://app/cb"); err == nil || !limited {
+		t.Errorf("limited = %v, %v", limited, err)
+	}
+}
+
+func TestOrganisationTeamsReadsEveryPage(t *testing.T) {
+	api := newFakeSlackAPI(t, map[string]func(url.Values) string{"auth.teams.list": func(form url.Values) string {
+		if form.Get("cursor") == "" {
+			return `{"ok":true,"teams":[{"id":"T1"}],"response_metadata":{"next_cursor":"more"}}`
+		}
+		return `{"ok":true,"teams":[{"id":"T2"}]}`
+	}})
+	teams, err := New(enabledCfg).OrganisationTeams(context.Background(), "xoxb")
+	if err != nil || !slices.Equal(teams, []string{"T1", "T2"}) || len(api.methods()) != 2 {
+		t.Errorf("%v, %v after %v", teams, err, api.methods())
+	}
+}
+
+func TestOrganisationTeamsSlackRefuses(t *testing.T) {
+	newFakeSlackAPI(t, map[string]func(url.Values) string{"auth.teams.list": reply(`{"ok":false,"error":"invalid_auth"}`)})
+	if teams, err := New(enabledCfg).OrganisationTeams(context.Background(), "xoxb"); err == nil || teams != nil {
+		t.Errorf("a refusal: %v, %v", teams, err)
+	}
+}
+
+func TestPostEphemeral(t *testing.T) {
+	api := newFakeSlackAPI(t, map[string]func(url.Values) string{"chat.postEphemeral": reply(`{"ok":true,"message_ts":"1.2"}`)})
+	if err := New(enabledCfg).PostEphemeral(context.Background(), "xoxb", "C1", "U9", "1.1", "no"); err != nil {
+		t.Fatal(err)
+	}
+	f := api.forms[0]
+	if f.Get("channel") != "C1" || f.Get("user") != "U9" || f.Get("thread_ts") != "1.1" || f.Get("text") != "no" {
+		t.Errorf("sent %v", f)
+	}
+}
+
+func TestPostEphemeralSlackRefuses(t *testing.T) {
+	newFakeSlackAPI(t, map[string]func(url.Values) string{"chat.postEphemeral": reply(`{"ok":false,"error":"user_not_in_channel"}`)})
+	if err := New(enabledCfg).PostEphemeral(context.Background(), "xoxb", "C1", "U9", "1.1", "no"); err == nil {
+		t.Error("a refusal is not reported")
+	}
+}
+
+func TestADisabledServiceAsksNothingOfAPersonsSide(t *testing.T) {
+	svc, ctx := New(Config{}), context.Background()
+	_, teams := svc.OrganisationTeams(ctx, "xoxb")
+	for _, err := range []error{teams, svc.PostEphemeral(ctx, "xoxb", "C1", "U9", "1.1", "no")} {
+		if err == nil {
+			t.Error("a disabled service called Slack")
+		}
+	}
+}
+
+// A Slack that takes a refusal and never answers holds nobody for good.
+func TestAPrivateRefusalSlackNeverAnswersGivesUp(t *testing.T) {
+	held := make(chan struct{})
+	newFakeSlackAPI(t, map[string]func(url.Values) string{"chat.postEphemeral": func(url.Values) string { <-held; return `{"ok":true}` }})
+	t.Cleanup(func() { close(held) }) // before the server closes, which waits for it
+	orig := postTimeout
+	postTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { postTimeout = orig })
+	if err := New(enabledCfg).PostEphemeral(context.Background(), "xoxb", "C1", "U9", "1.1", "no"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestFileInfo(t *testing.T) {
+	for _, tc := range []struct {
+		name, answer string
+		want         File
+		is           error
+		fails        bool
+		says         string
+	}{
+		{name: "a file", answer: `{"ok":true,"file":{"id":"F1","name":"a.txt","mimetype":"text/plain","url_private_download":"https://files.slack.com/a","permalink":"https://team.slack.com/a","size":7}}`,
+			want: File{Name: "a.txt", MimeType: "text/plain", URLPrivateDownload: "https://files.slack.com/a", Permalink: "https://team.slack.com/a", Size: 7}},
+		{name: "a token that may not read files", answer: `{"ok":false,"error":"missing_scope","needed":"files:read"}`, is: ErrNoFileAccess, fails: true},
+		{name: "no such file", answer: `{"ok":false,"error":"file_not_found"}`, fails: true, says: "file_not_found"},
+		{name: "no answer of Slack's", answer: `<html>`, fails: true, says: "the request failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			api := newFakeSlackAPI(t, map[string]func(url.Values) string{"files.info": reply(tc.answer)})
+			got, err := New(enabledCfg).FileInfo(context.Background(), "xoxb", "F1")
+			if got != tc.want || (err != nil) != tc.fails || (tc.is != nil) != errors.Is(err, ErrNoFileAccess) {
+				t.Errorf("%+v, %v", got, err)
+			}
+			if err != nil && !strings.Contains(err.Error(), tc.says) {
+				t.Errorf("says %v", err)
+			}
+			if api.forms[0].Get("file") != "F1" {
+				t.Errorf("asked %v", api.forms)
+			}
+		})
+	}
+	if _, err := New(Config{}).FileInfo(context.Background(), "xoxb", "F1"); err == nil {
+		t.Error("a disabled service called Slack")
+	}
+}
+
+// A Slack that takes a post and never answers holds nobody for good.
+func TestAPostSlackNeverAnswersGivesUp(t *testing.T) {
+	held := make(chan struct{})
+	wait := func(url.Values) string { <-held; return `{"ok":true}` }
+	newFakeSlackAPI(t, map[string]func(url.Values) string{"chat.postMessage": wait, "chat.postEphemeral": wait, "chat.update": wait})
+	t.Cleanup(func() { close(held) }) // before the server closes, which waits for them
+	orig := postTimeout
+	postTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { postTimeout = orig })
+	svc, ctx := New(enabledCfg), context.Background()
+	_, posted := svc.PostMessage(ctx, "xoxb", "C1", nil)
+	_, replied := svc.PostThreadReply(ctx, "xoxb", "C1", "1.1", nil)
+	for i, err := range []error{posted, replied, svc.PostEphemeral(ctx, "xoxb", "C1", "U9", "1.1", "no"), svc.UpdateMessage(ctx, "xoxb", "C1", "1.1", nil)} {
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("call %d: %v", i, err)
+		}
+	}
+}
+
+func TestCheckChannel(t *testing.T) {
+	for _, tc := range []struct {
+		name, answer   string
+		fails, missing bool
+	}{
+		{"one the token reads", `{"ok":true,"channel":{"id":"C1"}}`, false, false},
+		{"one it does not find", `{"ok":false,"error":"channel_not_found"}`, true, false},
+		{"one it may not read", `{"ok":false,"error":"missing_scope"}`, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			api := newFakeSlackAPI(t, map[string]func(url.Values) string{"conversations.info": reply(tc.answer)})
+			err := New(enabledCfg).CheckChannel(context.Background(), "xoxb", "C1")
+			if (err != nil) != tc.fails || IsMissingScope(err) != tc.missing || api.forms[0].Get("channel") != "C1" {
+				t.Errorf("%v, %v", err, api.forms)
+			}
+		})
+	}
+	if err := New(Config{}).CheckChannel(context.Background(), "xoxb", "C1"); err == nil {
+		t.Error("a disabled service called Slack")
 	}
 }

@@ -9,13 +9,15 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
+
+	"github.com/agentrq/agentrq/backend/audit"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 	"github.com/agentrq/agentrq/daemon/wire"
 )
 
@@ -97,7 +99,7 @@ func (h *handler) setMachineAcpGateway() fiber.Handler {
 		// Every agent list and model list the machine gave came from the
 		// program it ran before: ask again rather than wait out the cache.
 		h.acpLookups.ForgetMachine(machineID)
-		userID := c.Locals("user_id").(string)
+		userID := signedin.AccountID(c)
 		// Audited: the program is one this machine will run.
 		auditOK(c, audit.MachineACPGatewayUpdate).Str("machine_id", monoflake.ID(machineID).String()).Str("program", got.Program).
 			Msg("acp-gateway program changed")

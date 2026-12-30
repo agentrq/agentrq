@@ -145,6 +145,8 @@ export function useMachineDetail(deps = {}) {
       // without its session count or metrics, and taking it whole would blank
       // both every time somebody renamed a box.
       machine.value = { ...machine.value, ...(updated?.machine ?? {}) }
+      // A read under way was sent before this, and would put the old back.
+      reads.changed()
       return true
     } catch (e) {
       error.value = e?.message || failure
@@ -152,6 +154,32 @@ export function useMachineDetail(deps = {}) {
     } finally {
       busy.value = false
     }
+  }
+
+  // The machine alone, leaving what the page says of an error. A read that
+  // fails leaves it as it was.
+  async function reread() {
+    const now = await reads.read(() => getMachine(machineId)).catch(() => null)
+    machine.value = now?.machine ?? machine.value
+  }
+
+  /** Let a held machine in again, then read it as it is now. */
+  async function confirm() {
+    busy.value = true
+    error.value = ''
+    let taken = true
+    try {
+      await api.confirmMachine(machineId, machine.value.connectedFrom)
+      reads.changed()
+    } catch (e) {
+      error.value = e?.message || 'Failed to confirm this machine'
+      taken = false
+    }
+    // Read again either way: refused often because it connects from elsewhere
+    // by now.
+    await reread()
+    busy.value = false
+    return taken
   }
 
   async function remove() {
@@ -219,6 +247,8 @@ export function useMachineDetail(deps = {}) {
       if (!payload?.id || payload.id !== machine.value?.id) return
       machine.value = { ...machine.value, ...payload }
       reads.changed()
+      // No event says either has passed, so a page showing one reads again.
+      if (machine.value.needsConfirmation || machine.value.credentialStale) reread()
       return
     }
     if (event?.type !== 'session.updated') return
@@ -268,6 +298,7 @@ export function useMachineDetail(deps = {}) {
     rename,
     setEnabled,
     setMaxSessions,
+    confirm,
     remove,
     stop,
     updating,

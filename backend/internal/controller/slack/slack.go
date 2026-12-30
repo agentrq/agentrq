@@ -10,12 +10,9 @@ package slack
 import (
 	"cmp"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"net/url"
 	"slices"
 	"strings"
@@ -24,15 +21,19 @@ import (
 
 	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
+	"github.com/agentrq/agentrq/backend/internal/controller/slacklinks"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	mapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
+	"github.com/agentrq/agentrq/backend/internal/repository/noticerepo"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 	"github.com/agentrq/agentrq/backend/internal/service/security"
 	slacksvc "github.com/agentrq/agentrq/backend/internal/service/slack"
 	"github.com/agentrq/agentrq/backend/internal/service/taskinstruction"
+	"github.com/agentrq/agentrq/backend/internal/service/toolinput"
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
 	slackapi "github.com/slack-go/slack"
@@ -66,6 +67,9 @@ type Params struct {
 	// TokenOtherKey only opens what TokenKey does not.
 	TokenOtherKey string
 	BaseURL       string
+	// Closed is what a closed account is told: nothing is sent to its channel
+	// and nothing from there is taken. Nil, or answering nil, none is.
+	Closed func(userID int64) *entity.AccountClosed
 }
 
 // ConnectProvider names Slack in the state of a connect.
@@ -107,6 +111,13 @@ type SlackFile struct {
 	Name               string `json:"name"`
 	MimeType           string `json:"mimetype"`
 	URLPrivateDownload string `json:"url_private_download"`
+	// A file kept outside Slack: URLPrivate is then an address of whoever
+	// added it, anywhere, and there is usually no download address.
+	Mode       string `json:"mode"`
+	IsExternal bool   `json:"is_external"`
+	URLPrivate string `json:"url_private"`
+	Permalink  string `json:"permalink"`
+	Size       int64  `json:"size"`
 }
 
 // SlackEventPayload is the subset of Slack's Events API payload we need.
@@ -124,10 +135,12 @@ type SlackEventPayload struct {
 	} `json:"authorizations"`
 	// IsExtSharedChannel is true for a channel shared with another
 	// organisation.
-	IsExtSharedChannel bool `json:"is_ext_shared_channel"`
+	IsExtSharedChannel *bool `json:"is_ext_shared_channel"`
 	Event              struct {
-		Type        string      `json:"type"`
-		User        string      `json:"user"`
+		Type string `json:"type"`
+		User string `json:"user"`
+		// UserTeam is the Slack workspace the sender belongs to.
+		UserTeam    string      `json:"user_team"`
 		Text        string      `json:"text"`
 		Channel     string      `json:"channel"`
 		ThreadTS    string      `json:"thread_ts"`
@@ -141,11 +154,16 @@ type SlackEventPayload struct {
 type SlackBlockAction struct {
 	ActionID string
 	// Value tells buttons with the same action id format apart.
-	Value            string
-	ChannelID        string
-	MessageTS        string
-	UserName         string
-	UserID           string
+	Value string
+	// BlockID is the row the button stands in: slacksvc.InputShown under the
+	// whole of what a permission request will run.
+	BlockID   string
+	ChannelID string
+	MessageTS string
+	UserName  string
+	UserID    string
+	// UserTeam is the Slack workspace the presser belongs to.
+	UserTeam         string
 	WorkspaceOwnerID string // base62 user ID of the workspace owner (resolved from workspace)
 	// Teams are the ids the press names its Slack team by: the team, and its
 	// organisation, whose id an organisation-wide install is linked by.
@@ -158,6 +176,8 @@ type SlackBlockAction struct {
 }
 
 type controller struct {
+	closed   func(userID int64) *entity.AccountClosed
+	links    slacklinks.Controller
 	repo     base.Repository
 	slack    slacksvc.Service
 	crud     CRUDRespondToTask
@@ -167,9 +187,13 @@ type controller struct {
 	tokenKey string
 	otherKey string
 	baseURL  string
+	// telling are the posts to Slack under way.
+	telling sync.WaitGroup
 	// threads holds, by task id, a channel that closes once the task's thread
 	// is posted, or could not be.
 	threads sync.Map
+	// held is what closed accounts have still to be told.
+	held held
 }
 
 func (c *controller) keys() security.Keys {
@@ -179,6 +203,8 @@ func (c *controller) keys() security.Keys {
 // New creates a new Slack controller.
 func New(p Params) Controller {
 	return &controller{
+		closed:   p.Closed,
+		links:    slacklinks.New(slacklinks.Params{Repository: p.Repository, SlackSvc: p.SlackSvc, TokenKey: p.TokenKey, TokenOtherKey: p.TokenOtherKey}),
 		repo:     p.Repository,
 		slack:    p.SlackSvc,
 		crud:     p.Crud,
@@ -202,7 +228,7 @@ func (c *controller) OnWorkspaceCreated(ctx context.Context, workspace entity.Wo
 // OnTaskCreated posts the task as a new Slack thread message using the workspace bot token.
 // If the task is pending approval (assignee=agent, status=notstarted), approval buttons are included.
 func (c *controller) OnTaskCreated(ctx context.Context, task entity.Task) error {
-	if !c.slack.IsEnabled() {
+	if !c.slack.IsEnabled() || c.accountClosed(task.UserID) {
 		return nil
 	}
 	link, err := c.repo.GetSlackWorkspaceLink(ctx, task.WorkspaceID)
@@ -253,7 +279,7 @@ func (c *controller) OnTaskCreated(ctx context.Context, task entity.Task) error 
 // OnMessageCreated posts all messages to the Slack thread for the task using the workspace bot token.
 // For pending MCP permission_request messages, it also posts interactive Allow/Deny buttons.
 func (c *controller) OnMessageCreated(ctx context.Context, msg entity.Message, task entity.Task) error {
-	if !c.slack.IsEnabled() || isEmptyTurnEnd(msg) {
+	if !c.slack.IsEnabled() || isEmptyTurnEnd(msg) || c.accountClosed(task.UserID) {
 		return nil
 	}
 	thread, err := c.repo.GetSlackTaskThreadByTask(ctx, task.ID)
@@ -283,7 +309,10 @@ func (c *controller) OnMessageCreated(ctx context.Context, msg entity.Message, t
 		}
 	}
 
-	if !c.postCard(ctx, decryptedToken, thread, senderName, msg, task) {
+	// A pending permission request is one message, with its buttons: its text, the
+	// agent's description, would read as what will run if it stood alone.
+	asks := isPermissionRequest(msg) && permissionRequestID(msg) != ""
+	if !asks && !c.postCard(ctx, decryptedToken, thread, senderName, msg, task) {
 		blocks := slacksvc.BuildMessageBlocks(senderName, msg.Text)
 		if _, err := c.slack.PostThreadReply(ctx, decryptedToken, thread.SlackChannelID, thread.ThreadTS, blocks); err != nil {
 			zlog.Warn().Err(err).Int64("taskID", task.ID).Msg("[slack] failed to post thread reply")
@@ -291,48 +320,68 @@ func (c *controller) OnMessageCreated(ctx context.Context, msg entity.Message, t
 		}
 	}
 
-	// If this is a pending MCP permission request, post interactive buttons too
-	if isPermissionRequest(msg) {
-		requestID, toolDesc := extractPermissionRequestFields(msg)
-		if requestID != "" {
-			workspaceID62 := monoflake.ID(task.WorkspaceID).String()
-			taskID62 := monoflake.ID(task.ID).String()
-			permBlocks := slacksvc.BuildPermissionRequestBlocks(workspaceID62, taskID62, monoflake.ID(msg.ID).String(), toolDesc)
-			ts, err := c.slack.PostThreadReply(ctx, decryptedToken, thread.SlackChannelID, thread.ThreadTS, permBlocks)
-			if err != nil {
-				zlog.Warn().Err(err).Msg("[slack] failed to post permission request buttons")
-				c.handleSlackError(ctx, task.WorkspaceID, thread.SlackChannelID, err)
-			} else if ts != "" {
-				// Kept on the card, so its verdict can replace the buttons. Only
-				// these keys: the card may have been answered since msg was read.
-				stored, updateErr := c.repo.MergeMessageMetadata(ctx, task.ID, msg.ID, func(card map[string]any) error {
-					card["slack_channel_id"] = thread.SlackChannelID
-					card["slack_message_ts"] = ts
-					return nil
-				})
-				if updateErr != nil {
-					zlog.Error().Err(updateErr).Int64("messageID", msg.ID).Msg("[slack] failed to update message metadata with slack details")
-					return nil
-				}
-				// An answer given before the coordinates were saved found no
-				// buttons to replace.
-				var card map[string]any
-				if json.Unmarshal(stored.Metadata, &card) == nil {
-					msg.Metadata = card
-					return c.OnMessageUpdated(ctx, msg, task)
-				}
+	if asks {
+		ts, err := c.slack.PostThreadReply(ctx, decryptedToken, thread.SlackChannelID, thread.ThreadTS, c.permissionBlocks(task.WorkspaceID, task.ID, msg.ID, msg.Metadata, ""))
+		if err != nil {
+			zlog.Warn().Err(err).Msg("[slack] failed to post permission request buttons")
+			c.handleSlackError(ctx, task.WorkspaceID, thread.SlackChannelID, err)
+			// The agent waits: say so in a message Slack has less to refuse in.
+			if _, err := c.slack.PostThreadReply(ctx, decryptedToken, thread.SlackChannelID, thread.ThreadTS,
+				slacksvc.BuildSystemMessageBlocks("🔧 The agent asks for an approval. Open the task to answer it: "+c.taskURL(task.WorkspaceID, task.ID))); err != nil {
+				zlog.Warn().Err(err).Int64("taskID", task.ID).Msg("[slack] failed to say that an approval is waiting")
+			}
+		} else if ts != "" {
+			// Kept on the card, so its verdict can replace the buttons. Only
+			// these keys: the card may have been answered since msg was read.
+			stored, updateErr := c.repo.MergeMessageMetadata(ctx, task.ID, msg.ID, func(card map[string]any) error {
+				card["slack_channel_id"] = thread.SlackChannelID
+				card["slack_message_ts"] = ts
+				return nil
+			})
+			if updateErr != nil {
+				zlog.Error().Err(updateErr).Int64("messageID", msg.ID).Msg("[slack] failed to update message metadata with slack details")
+				return nil
+			}
+			// An answer given before the coordinates were saved found no
+			// buttons to replace.
+			var card map[string]any
+			if json.Unmarshal(stored.Metadata, &card) == nil {
+				msg.Metadata = card
+				return c.OnMessageUpdated(ctx, msg, task)
 			}
 		}
 	}
 	return nil
 }
 
+func (c *controller) taskURL(workspaceID, taskID int64) string {
+	return c.baseURL + "/workspaces/" + monoflake.ID(workspaceID).String() + "/tasks/" + monoflake.ID(taskID).String()
+}
+
+// inputRows is how much of a request's input a message shows. Slack takes more,
+// but nobody reads to the end of it before pressing Allow.
+const inputRows = 14
+
+// permissionBlocks are the permission card cardID, which holds metadata, with
+// its buttons, or with result, what became of it, in their place. Allow is among
+// them only when the message shows the whole input.
+func (c *controller) permissionBlocks(workspaceID, taskID, cardID int64, metadata any, result string) []slackapi.Block {
+	in := toolinput.OfCard(metadata)
+	main, allMain := toolinput.Cut(in.Main, inputRows)
+	args, allArgs := toolinput.Cut(in.Args, inputRows)
+	return slacksvc.BuildPermissionRequestBlocks(slacksvc.PermissionRequest{
+		WorkspaceID: monoflake.ID(workspaceID).String(), TaskID: monoflake.ID(taskID).String(), CardID: monoflake.ID(cardID).String(),
+		TaskURL: c.taskURL(workspaceID, taskID),
+		Tool:    in.Tool, Label: in.Label, Main: main, Args: args, Agent: in.Agent,
+		Whole: in.Whole && allMain && allArgs, Result: result,
+	})
+}
+
 // postCard posts a message's A2UI card to the thread as Block Kit; false when
 // it has none to show or Slack refused it (an image it could not fetch), and
 // the text is posted instead.
 func (c *controller) postCard(ctx context.Context, token string, thread model.SlackTaskThread, sender string, msg entity.Message, task entity.Task) bool {
-	taskURL := c.baseURL + "/workspaces/" + monoflake.ID(task.WorkspaceID).String() + "/tasks/" + monoflake.ID(task.ID).String()
-	blocks := slacksvc.BuildCardBlocks(sender, msg.Text, msg.Metadata, taskURL)
+	blocks := slacksvc.BuildCardBlocks(sender, msg.Text, msg.Metadata, c.taskURL(task.WorkspaceID, task.ID))
 	if blocks == nil {
 		return false
 	}
@@ -357,7 +406,7 @@ func (c *controller) postCard(ctx context.Context, token string, thread model.Sl
 
 // OnMessageUpdated processes updates to permission request messages (verdicts) and replaces Slack buttons with static text.
 func (c *controller) OnMessageUpdated(ctx context.Context, msg entity.Message, task entity.Task) error {
-	if !c.slack.IsEnabled() {
+	if !c.slack.IsEnabled() || c.accountClosed(task.UserID) {
 		return nil
 	}
 
@@ -374,6 +423,11 @@ func (c *controller) OnMessageUpdated(ctx context.Context, msg entity.Message, t
 	if mType, _ := metaMap["type"].(string); mType != "permission_request" || label == "" {
 		return nil
 	}
+	// An allow its agent is yet to have may still be taken back: the buttons stay
+	// until the card says that it has it.
+	if held, _ := metaMap["heldForAgent"].(bool); held && strings.HasPrefix(fmt.Sprint(metaMap["status"]), "allow") {
+		return nil
+	}
 
 	// One answered in Slack is written too: an answer delivered after its click
 	// left the message saying that it had not been.
@@ -384,7 +438,7 @@ func (c *controller) OnMessageUpdated(ctx context.Context, msg entity.Message, t
 		return nil
 	}
 
-	link, err := c.repo.GetSlackWorkspaceLink(ctx, task.WorkspaceID)
+	link, err := c.messageLink(ctx, task, slackChannelID)
 	if err != nil || link.AccessToken == "" {
 		unread(err, "channel link", task.WorkspaceID)
 		return nil
@@ -392,13 +446,13 @@ func (c *controller) OnMessageUpdated(ctx context.Context, msg entity.Message, t
 
 	decryptedToken, err := c.keys().Decrypt(link.AccessToken, link.TokenNonce)
 	if err != nil {
-		zlog.Error().Err(err).Int64("workspaceID", task.WorkspaceID).Msg("[slack] failed to decrypt workspace bot token in OnMessageUpdated")
+		zlog.Error().Err(err).Int64("workspaceID", link.WorkspaceID).Msg("[slack] failed to decrypt workspace bot token in OnMessageUpdated")
 		return err
 	}
 
 	updateErr := c.slack.UpdateMessage(ctx, decryptedToken, slackChannelID, slackMessageTS,
-		slacksvc.BuildResultBlocks(label))
-	c.handleSlackError(ctx, task.WorkspaceID, slackChannelID, updateErr)
+		c.permissionBlocks(task.WorkspaceID, task.ID, msg.ID, metaMap, label))
+	c.handleSlackError(ctx, link.WorkspaceID, slackChannelID, updateErr)
 	return updateErr
 }
 
@@ -467,6 +521,7 @@ func (c *controller) RemoveWorkspaceChannel(ctx context.Context, req entity.Remo
 		}
 	}
 
+	c.endToken(ctx, req.WorkspaceID)
 	if err := c.repo.DeleteSlackWorkspaceLink(ctx, req.WorkspaceID); err != nil {
 		return err
 	}
@@ -489,11 +544,18 @@ func (c *controller) GetWorkspaceSlackConfig(ctx context.Context, workspaceID in
 	}
 
 	authURL := fmt.Sprintf(
-		"https://slack.com/oauth/v2/authorize?client_id=%s&scope=groups:write,groups:read,chat:write,app_mentions:read,commands&redirect_uri=%s&state=%s",
+		"https://slack.com/oauth/v2/authorize?client_id=%s&scope=%s&redirect_uri=%s&state=%s",
 		c.slack.ClientID(),
+		botScopes,
 		url.QueryEscape(c.redirectURI()),
 		url.QueryEscape(state),
 	)
+
+	// Connected, Slack is told which team or organisation it is, so that adding
+	// it again keeps the channel. Slack takes it as a hint.
+	if installed && link.TeamID != "" {
+		authURL += "&team=" + url.QueryEscape(link.TeamID)
+	}
 
 	cfg := &entity.SlackConfig{
 		Enabled:   true,
@@ -509,6 +571,10 @@ func (c *controller) GetWorkspaceSlackConfig(ctx context.Context, workspaceID in
 	}
 	return cfg, nil
 }
+
+// botScopes are what connecting Slack asks for; docs/SLACK.md lists them for
+// the Slack app.
+const botScopes = "groups:write,groups:read,chat:write,app_mentions:read,commands,files:read"
 
 // redirectURI is where Slack sends a person back to: the address the Slack app
 // was registered with.
@@ -570,10 +636,15 @@ func (c *controller) ConnectWorkspace(ctx context.Context, req entity.ConnectSla
 
 	// Resolve existing link to preserve manual channel configurations if any
 	link, err := c.repo.GetSlackWorkspaceLink(ctx, workspaceID)
-	if err != nil {
+	switch {
+	case errors.Is(err, base.ErrNotFound):
 		link = model.SlackWorkspaceLink{WorkspaceID: workspaceID}
+	case err != nil:
+		// Read as no link, it would give a connected workspace a new channel.
+		return fmt.Errorf("slack: failed to read the workspace link: %w", err)
 	}
 
+	old := link
 	moved := link.TeamID != in.TeamID
 	link.AccessToken = encToken
 	link.TokenNonce = nonce
@@ -581,24 +652,46 @@ func (c *controller) ConnectWorkspace(ctx context.Context, req entity.ConnectSla
 	link.EnterpriseID = &in.EnterpriseID
 	link.BotUserID = in.BotUserID
 
+	// A connected workspace moves only to a team, or a bot, that sees its
+	// channel: nothing could be posted by another, and its tasks' threads would
+	// be lost. A
+	// link of an older release has no team, and is checked the same way. The
+	// refused token is not ended: the same team's may be connecting elsewhere
+	// right now, and Slack has one bot for both.
+	if (moved || old.BotUserID != in.BotUserID) && old.AccessToken != "" && old.SlackChannelID != "" {
+		asked, cancel := context.WithTimeout(ctx, sideDeadline)
+		defer cancel()
+		if err := c.slack.CheckChannel(asked, in.Token, old.SlackChannelID); err != nil {
+			// missing_scope is a public channel AgentRQ may not read: nothing
+			// shows the new bot could post in it.
+			if slacksvc.IsMissingScope(err) || strings.Contains(err.Error(), "channel_not_found") {
+				unseen := entity.ErrSlackConnectOtherTeam
+				if !moved {
+					unseen = entity.ErrSlackConnectOtherBot
+				}
+				return fmt.Errorf("%w: %w", unseen, err)
+			}
+			return fmt.Errorf("%w: slack: could not check the channel: %w", entity.ErrSlackConnectFailed, err)
+		}
+	}
+
 	// The channel it has already is kept, unless the link moves to another
 	// team and another account has the channel there.
 	saved := false
 	err = nil // of a link not there yet
-	switch {
-	case link.SlackChannelID == "":
-	case moved:
-		saved, err = c.repo.ClaimSlackWorkspaceLink(ctx, link)
-	default:
-		saved, err = true, c.repo.UpsertSlackWorkspaceLink(ctx, link)
-	}
-	if err != nil {
-		return fmt.Errorf("slack: failed to save workspace link: %w", err)
-	}
-	if !saved {
-		if link, err = c.linkNewChannel(ctx, link, slacksvc.BuildChannelNameFromWorkspace(ws.Name, workspaceID), in); err != nil {
+	if link.SlackChannelID != "" {
+		if saved, err = c.saveLink(ctx, link, old); err != nil {
 			return err
 		}
+	}
+	if !saved {
+		if link, err = c.linkNewChannel(ctx, link, old, slacksvc.BuildChannelNameFromWorkspace(ws.Name, workspaceID), in); err != nil {
+			return err
+		}
+	}
+	// The token of the team it moved from is nobody's now.
+	if moved && old.AccessToken != "" {
+		c.links.EndReplaced(ctx, mapper.FromSlackWorkspaceLinkModelToSlackLinkEntity(old))
 	}
 	audit.SuccessFromContext(ctx, audit.WorkspaceSlackConnect).Str("workspace_id", monoflake.ID(workspaceID).String()).Str("slack_team_id", in.TeamID).Msg("slack connected")
 
@@ -606,11 +699,32 @@ func (c *controller) ConnectWorkspace(ctx context.Context, req entity.ConnectSla
 	return nil
 }
 
+// saveLink writes the link of a connect over old, the link read before, or as
+// a new one when there was none: false is a channel another account has. One
+// disconnected or changed since it was read stays as it is now.
+func (c *controller) saveLink(ctx context.Context, link, old model.SlackWorkspaceLink) (bool, error) {
+	var saved bool
+	var err error
+	if old.AccessToken == "" {
+		saved, err = c.repo.ClaimSlackWorkspaceLink(ctx, link)
+	} else {
+		saved, err = c.repo.ReplaceSlackWorkspaceLink(ctx, link, old)
+	}
+	if errors.Is(err, base.ErrNotFound) {
+		// %v: a link gone is no "not found" of the request's.
+		return false, fmt.Errorf("%w: slack: the link changed while Slack was added (%v)", entity.ErrSlackConnectFailed, err)
+	}
+	if err != nil {
+		return false, fmt.Errorf("slack: failed to save workspace link: %w", err)
+	}
+	return saved, nil
+}
+
 // linkNewChannel links the workspace to a private channel made for it. A
 // channel left from an earlier install has the name and is taken again,
 // unless another account has linked it since: then one is made under a name
 // of its own.
-func (c *controller) linkNewChannel(ctx context.Context, link model.SlackWorkspaceLink, name string, in slacksvc.Installation) (model.SlackWorkspaceLink, error) {
+func (c *controller) linkNewChannel(ctx context.Context, link, old model.SlackWorkspaceLink, name string, in slacksvc.Installation) (model.SlackWorkspaceLink, error) {
 	own := fmt.Sprintf("%s-%05d", name[:min(len(name), 74)], time.Now().Unix()%100000) // Slack allows 80 characters
 	for _, name := range []string{name, own} {
 		channelID, err := c.slack.CreatePrivateChannel(ctx, in.Token, name)
@@ -620,9 +734,9 @@ func (c *controller) linkNewChannel(ctx context.Context, link model.SlackWorkspa
 		link.SlackChannelID = channelID
 		link.SlackChannelName = name
 		link.AutoCreated = true
-		saved, err := c.repo.ClaimSlackWorkspaceLink(ctx, link)
+		saved, err := c.saveLink(ctx, link, old)
 		if err != nil {
-			return link, fmt.Errorf("slack: failed to save workspace link: %w", err)
+			return link, err
 		}
 		if !saved {
 			continue
@@ -641,9 +755,13 @@ func (c *controller) linkNewChannel(ctx context.Context, link model.SlackWorkspa
 // ─── Inbound Slack events ──────────────────────────────────────────────────────
 
 // HandleSlackEvent processes incoming Events API payloads.
-// It handles app_mention events in threads, routing the message text to ReplyToTask.
+// It handles app_mention events in threads, routing the message text to ReplyToTask,
+// and drops dead links when the app is removed from a team.
 func (c *controller) HandleSlackEvent(ctx context.Context, payload SlackEventPayload) error {
 	ev := payload.Event
+	if ev.Type == "app_uninstalled" || ev.Type == "tokens_revoked" {
+		return c.dropRevokedLinks(ctx, payload)
+	}
 	if ev.Type != "app_mention" {
 		return nil
 	}
@@ -689,24 +807,24 @@ func (c *controller) HandleSlackEvent(ctx context.Context, payload SlackEventPay
 		return nil
 	}
 
-	// Download any attached files
-	var attachments []entity.Attachment
-	if decryptedToken != "" && len(ev.Files) > 0 {
-		for _, f := range ev.Files {
-			if f.URLPrivateDownload == "" {
-				continue
-			}
-			dataBase64, downloadErr := downloadSlackFile(ctx, decryptedToken, f.URLPrivateDownload)
-			if downloadErr != nil {
-				zlog.Warn().Err(downloadErr).Str("fileID", f.ID).Msg("[slack] failed to download attachment from Slack")
-				continue
-			}
-			attachments = append(attachments, entity.Attachment{
-				Filename: f.Name,
-				MimeType: f.MimeType,
-				Data:     dataBase64,
-			})
+	if why := c.sideRefusal(ctx, link, decryptedToken, ev.UserTeam, payload.IsExtSharedChannel, c.taskURL(thread.WorkspaceID, thread.TaskID)); why != "" {
+		if err := c.slack.PostEphemeral(ctx, decryptedToken, ev.Channel, ev.User, ev.ThreadTS, why); err != nil {
+			zlog.Warn().Err(err).Int64("workspaceID", thread.WorkspaceID).Msg("[slack] could not tell a person their answer was refused")
 		}
+		return nil
+	}
+
+	// After the sides: a person of the other one is told nothing of the account.
+	if no := c.closedNotice(ws.UserID); no != nil {
+		if _, err := c.slack.PostThreadReply(ctx, decryptedToken, ev.Channel, ev.ThreadTS, slacksvc.BuildSystemMessageBlocks("⚠️ "+no.Message)); err != nil {
+			zlog.Warn().Err(err).Int64("workspaceID", thread.WorkspaceID).Msg("[slack] could not answer a mention")
+		}
+		return nil
+	}
+
+	attachments, left, noAccess := c.slackFiles(ctx, decryptedToken, ev.Files)
+	if len(left) > 0 {
+		text = strings.TrimSpace(text + "\n" + strings.Join(left, "\n"))
 	}
 
 	// Resolve workspace owner to use as UserID for ReplyToTask
@@ -736,6 +854,11 @@ func (c *controller) HandleSlackEvent(ctx context.Context, payload SlackEventPay
 			content += "\n" + entity.TaskReopenedNotice
 		}
 		c.mcp.SendChannelNotification(agentlink.WithMessages(ctx, resp.MessageID), thread.WorkspaceID, ownerID, thread.TaskID, content, attachments...)
+	}
+	// Said after the reply reached the task: a Slack that does not answer
+	// holds none of it back.
+	if noAccess {
+		c.askToReconnect(ctx, thread, link.WorkspaceID, decryptedToken)
 	}
 	return nil
 }
@@ -767,6 +890,9 @@ func (c *controller) HandleSlashCommand(ctx context.Context, cmd SlackCommand) (
 	ws, err := c.repo.SystemGetWorkspace(ctx, link.WorkspaceID)
 	if err != nil {
 		return "⚠️ Failed to resolve linked workspace.", true, err
+	}
+	if no := c.closedNotice(ws.UserID); no != nil {
+		return "⚠️ " + no.Message, true, nil
 	}
 	ownerID := monoflake.ID(ws.UserID).String()
 
@@ -810,7 +936,7 @@ func (c *controller) HandleSlashCommand(ctx context.Context, cmd SlackCommand) (
 	})
 	if err != nil {
 		note := taskNotCreated
-		if reason, ok := refusalText(err); ok {
+		if reason, ok := c.refusal(err); ok {
 			note = "⚠️ Failed to create task: " + reason
 		}
 		return note, true, err
@@ -818,23 +944,17 @@ func (c *controller) HandleSlashCommand(ctx context.Context, cmd SlackCommand) (
 
 	if c.mcp != nil && resp != nil {
 		shouldNotifyMCP := true
-		listRs, listErr := c.repo.ListTasks(ctx, base.TaskFilter{WorkspaceID: link.WorkspaceID}, ws.UserID)
-		if listErr == nil {
-			hasOngoing := false
-			hasOtherNotStarted := false
-			for _, t := range listRs {
-				if t.ID == resp.Task.ID {
-					continue // skip the newly created task itself
-				}
-				if t.Status == "ongoing" {
-					hasOngoing = true
-				}
-				if t.Status == "notstarted" && t.Assignee == "agent" {
-					hasOtherNotStarted = true
-				}
-			}
-			if hasOngoing || hasOtherNotStarted {
+		// Asked by status, as a list of every task holds only the newest 100;
+		// two rows, one perhaps the new task. A failed list holds nothing back.
+		for _, busy := range []base.TaskFilter{
+			{Status: []string{"ongoing"}},
+			{Status: []string{"notstarted"}, Assignee: "agent"},
+		} {
+			busy.WorkspaceID, busy.Limit = link.WorkspaceID, 2
+			rows, err := c.repo.ListTasks(ctx, busy, ws.UserID)
+			if err == nil && slices.ContainsFunc(rows, func(t model.Task) bool { return t.ID != resp.Task.ID }) {
 				shouldNotifyMCP = false
+				break
 			}
 		}
 
@@ -844,7 +964,7 @@ func (c *controller) HandleSlashCommand(ctx context.Context, cmd SlackCommand) (
 			if atts := formatSlackAttachments(resp.Task.Attachments); atts != "" {
 				content += "\n" + atts
 			}
-			c.mcp.SendChannelNotification(ctx, link.WorkspaceID, ownerID, resp.Task.ID, content, resp.Task.Attachments...)
+			c.mcp.SendChannelNotification(agentlink.WithTaskOffer(ctx, resp.Task.Body), link.WorkspaceID, ownerID, resp.Task.ID, content, resp.Task.Attachments...)
 		}
 	}
 
@@ -876,10 +996,19 @@ func (c *controller) HandleTaskApproval(ctx context.Context, action SlackBlockAc
 	ownerID := monoflake.ID(ws.UserID).String()
 
 	// Credentials first: an approval that cannot be shown in Slack is not applied.
-	decryptedToken, err := c.botToken(ctx, workspaceID, action.Teams)
+	link, decryptedToken, err := c.botToken(ctx, workspaceID, action.Teams)
 	if err != nil {
 		c.unanswered(ctx, action, err)
 		return err
+	}
+	if !c.ownSidePressed(ctx, link, decryptedToken, action, c.taskURL(workspaceID, taskID)) {
+		return nil
+	}
+	// Asked after the team and the side are, so that only a press from the
+	// connected one hears of it. The card keeps its buttons: what waits is not answered.
+	if no := c.closedNotice(ws.UserID); no != nil {
+		c.answerClosed(ctx, action, no)
+		return nil
 	}
 
 	ctx = fromSlack(ctx, ownerID)
@@ -895,7 +1024,7 @@ func (c *controller) HandleTaskApproval(ctx context.Context, action SlackBlockAc
 				slacksvc.BuildResultBlocks(final))
 		} else {
 			note := answerNotSaved
-			if reason, ok := refusalText(err); ok {
+			if reason, ok := c.pressRefusal(ctx, workspaceID, action.ChannelID, err); ok {
 				note = "⚠️ Action failed: " + reason
 			}
 			// Under the card, which keeps its buttons for the next try.
@@ -946,14 +1075,27 @@ func (c *controller) HandleMCPPermission(ctx context.Context, action SlackBlockA
 	}
 	ownerID := monoflake.ID(ws.UserID).String()
 
-	decryptedToken, err := c.botToken(ctx, workspaceID, action.Teams)
+	link, decryptedToken, err := c.botToken(ctx, workspaceID, action.Teams)
 	if err != nil {
 		c.unanswered(ctx, action, err)
 		return err
 	}
+	if !c.ownSidePressed(ctx, link, decryptedToken, action, c.taskURL(workspaceID, taskID)) {
+		return nil
+	}
+	// As at an approval: after the team and the side, and the card keeps its
+	// buttons.
+	if no := c.closedNotice(ws.UserID); no != nil {
+		c.answerClosed(ctx, action, no)
+		return nil
+	}
 
 	if c.mcp == nil {
 		return fmt.Errorf("slack: MCP manager not available")
+	}
+
+	if behavior != "deny" && action.BlockID != slacksvc.InputShown {
+		return c.showInput(ctx, decryptedToken, workspaceID, taskID, monoflake.IDFromBase62(asked).Int64(), action)
 	}
 
 	v := entity.PermissionVerdict{TaskID: taskID, Behavior: behavior, SlackUserID: action.UserID, SlackUserName: action.UserName}
@@ -965,9 +1107,14 @@ func (c *controller) HandleMCPPermission(ctx context.Context, action SlackBlockA
 	verdictErr := c.mcp.SendPermissionVerdict(ctx, workspaceID, ownerID, v)
 	var blocks []slackapi.Block
 	if verdictErr == nil {
-		blocks = slacksvc.BuildResultBlocks(settledLabel(map[string]any{"status": behavior, "decided_in_slack": true, "slack_user_id": action.UserID}))
+		result := settledLabel(map[string]any{"status": behavior, "decided_in_slack": true, "slack_user_id": action.UserID})
+		if cardID, card := c.buttonCard(ctx, v, action.MessageTS); card != nil {
+			blocks = c.permissionBlocks(workspaceID, taskID, cardID, card, result)
+		} else {
+			blocks = slacksvc.BuildResultBlocks(result)
+		}
 	} else {
-		blocks = c.refusedBlocks(ctx, v, action.MessageTS, workspaceID62, taskID62, verdictErr)
+		blocks = c.refusedBlocks(ctx, v, action.MessageTS, workspaceID, verdictErr)
 	}
 	var updateErr error
 	if blocks == nil {
@@ -982,6 +1129,30 @@ func (c *controller) HandleMCPPermission(ctx context.Context, action SlackBlockA
 		return verdictErr
 	}
 	return updateErr
+}
+
+// showInput shows what will run in a message whose Allow was pressed and that did
+// not say so, as those of before v0.33 did not: the answer is not taken.
+func (c *controller) showInput(ctx context.Context, token string, workspaceID, taskID, cardID int64, action SlackBlockAction) error {
+	v := entity.PermissionVerdict{TaskID: taskID}
+	if action.Value == slacksvc.PermissionButtonOfCard {
+		v.CardID = cardID
+	}
+	cardID, card := c.buttonCard(ctx, v, action.MessageTS)
+	var err error
+	if card == nil {
+		_, err = c.slack.PostThreadReply(ctx, token, action.ChannelID, cmp.Or(action.ThreadTS, action.MessageTS),
+			slacksvc.BuildResultBlocks(askInTask+c.taskURL(workspaceID, taskID)))
+	} else {
+		label := settledLabel(card)
+		blocks := c.permissionBlocks(workspaceID, taskID, cardID, card, label)
+		if label == "" {
+			blocks = append(blocks, slacksvc.BuildResultBlocks(askAgain)...)
+		}
+		err = c.slack.UpdateMessage(ctx, token, action.ChannelID, action.MessageTS, blocks)
+	}
+	c.handleSlackError(ctx, workspaceID, action.ChannelID, err)
+	return err
 }
 
 // settledLabel says what became of a permission card, "" while it waits.
@@ -1011,7 +1182,7 @@ func settledLabel(card map[string]any) string {
 // waits keeps its buttons: its agent may ask again, after a restart or on
 // another server, and no new ones are posted for that. It is nil when the
 // server failed and the card cannot be read, as it may still wait.
-func (c *controller) refusedBlocks(ctx context.Context, v entity.PermissionVerdict, ts, workspaceID62, taskID62 string, verdictErr error) []slackapi.Block {
+func (c *controller) refusedBlocks(ctx context.Context, v entity.PermissionVerdict, ts string, workspaceID int64, verdictErr error) []slackapi.Block {
 	// Refused as expired: answered or closed before this click, or nobody waits
 	// for the card here and now.
 	expired := strings.Contains(verdictErr.Error(), "(expired)")
@@ -1021,27 +1192,33 @@ func (c *controller) refusedBlocks(ctx context.Context, v entity.PermissionVerdi
 		note = "⚠️ Failed: " + refusal.Error()
 	}
 	cardID, card := c.buttonCard(ctx, v, ts)
-	if card["status"] == "pending" {
+	// So does one that reads as answered by an answer that could not be saved:
+	// it is put back to waiting.
+	unsaved := errors.Is(verdictErr, entity.ErrAnswerNotSaved) && card != nil && card["taskClosed"] == nil
+	if card["status"] == "pending" || unsaved {
 		if expired {
 			note = "⚠️ Your answer was not used: the agent is not connected right now. Try again once it is back."
 		}
-		_, toolDesc := extractPermissionRequestFields(entity.Message{Metadata: card})
-		return append(slacksvc.BuildPermissionRequestBlocks(workspaceID62, taskID62, monoflake.ID(cardID).String(), toolDesc),
+		return append(c.permissionBlocks(workspaceID, v.TaskID, cardID, card, ""),
 			slacksvc.BuildResultBlocks(note)...)
 	}
-	if card == nil && note == answerNotSaved && !expired {
+	if card == nil && !expired && (note == answerNotSaved || errors.Is(verdictErr, entity.ErrAnswerNotSaved)) {
 		return nil
 	}
 	if expired {
 		// What became of it stays.
-		if note = settledLabel(card); note == "" {
-			note = "⚠️ This permission request has expired (agent was restarted)."
-			if card == nil {
-				if _, err := c.repo.SystemGetTask(ctx, v.TaskID); errors.Is(err, base.ErrNotFound) {
-					note = taskGone
-				}
+		if note = settledLabel(card); note != "" {
+			return c.permissionBlocks(workspaceID, v.TaskID, cardID, card, note)
+		}
+		note = "⚠️ This permission request has expired (agent was restarted)."
+		if card == nil {
+			if _, err := c.repo.SystemGetTask(ctx, v.TaskID); errors.Is(err, base.ErrNotFound) {
+				note = taskGone
 			}
 		}
+	}
+	if card != nil {
+		return c.permissionBlocks(workspaceID, v.TaskID, cardID, card, note)
 	}
 	return slacksvc.BuildResultBlocks(note)
 }
@@ -1079,24 +1256,44 @@ func (c *controller) unanswered(ctx context.Context, action SlackBlockAction, ca
 	}
 }
 
-// botToken is the workspace's decrypted Slack bot token, for a button pressed
-// in teams; errOtherTeam when the workspace is linked to none of them.
-func (c *controller) botToken(ctx context.Context, workspaceID int64, teams []string) (string, error) {
+func (c *controller) closedNotice(userID int64) *entity.AccountClosed {
+	if c.closed == nil {
+		return nil
+	}
+	return c.closed(userID)
+}
+
+func (c *controller) accountClosed(userID int64) bool { return c.closedNotice(userID) != nil }
+
+// answerClosed tells who pressed a button that the account is closed.
+func (c *controller) answerClosed(ctx context.Context, action SlackBlockAction, no *entity.AccountClosed) {
+	if action.ResponseURL == "" {
+		return
+	}
+	if err := c.slack.Respond(ctx, action.ResponseURL, action.ThreadTS, "⚠️ "+no.Message); err != nil {
+		zlog.Warn().Err(err).Msg("[slack] could not answer a press")
+	}
+}
+
+// botToken is the workspace's link and its decrypted Slack bot token, for a
+// button pressed in teams; errOtherTeam when the workspace is linked to none
+// of them.
+func (c *controller) botToken(ctx context.Context, workspaceID int64, teams []string) (model.SlackWorkspaceLink, string, error) {
 	link, err := c.repo.GetSlackWorkspaceLink(ctx, workspaceID)
 	if err != nil {
-		return "", fmt.Errorf("slack workspace credentials not found: %w", err)
+		return link, "", fmt.Errorf("slack workspace credentials not found: %w", err)
 	}
 	if !ofTeam(link, teams) {
-		return "", errOtherTeam
+		return link, "", errOtherTeam
 	}
 	if link.AccessToken == "" {
-		return "", fmt.Errorf("slack workspace credentials not found: the link has no bot token")
+		return link, "", fmt.Errorf("slack workspace credentials not found: the link has no bot token")
 	}
 	token, err := c.keys().Decrypt(link.AccessToken, link.TokenNonce)
 	if err != nil {
-		return "", fmt.Errorf("slack decryption failed: %w", err)
+		return link, "", fmt.Errorf("slack decryption failed: %w", err)
 	}
-	return token, nil
+	return link, token, nil
 }
 
 func stripBotMention(text, botUserID string) string {
@@ -1108,29 +1305,149 @@ func stripBotMention(text, botUserID string) string {
 	return strings.TrimSpace(strings.ReplaceAll(text, mention, ""))
 }
 
-func downloadSlackFile(ctx context.Context, token string, url string) (string, error) {
-	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
+// Keep a whole mention within the API request limit, even if Slack
+// sends more files than usual.
+const (
+	maxFiles     = 10
+	maxFileBytes = 4 << 20
+)
+
+// filesTimeout bounds the downloads of one message together: its text waits
+// for them.
+var filesTimeout = time.Minute
+
+// slackFiles is a mention's files as attachments, and a line for the message
+// naming each that did not arrive.
+// noAccess says the token may not read files at all.
+func (c *controller) slackFiles(ctx context.Context, token string, files []SlackFile) (attachments []entity.Attachment, left []string, noAccess bool) {
+	// The link stands outside the bracket, or the bracket is read as its end.
+	leave := func(f SlackFile, why, link string) {
+		// One named by its id alone has no name to show.
+		line := fmt.Sprintf("[File not downloaded: %q %s]", cmp.Or(f.Name, "unnamed file"), why)
+		if link = webAddress(link); link != "" {
+			line += " " + link
+		}
+		left = append(left, line)
+	}
+	const failed = "could not be downloaded"
+	ctx, cancel := context.WithTimeout(ctx, filesTimeout)
+	defer cancel()
+	// ask is Slack on a file, noting a token that may not read any.
+	ask := func(f SlackFile) (slacksvc.File, error) {
+		info, err := c.slack.FileInfo(ctx, token, f.ID)
+		switch {
+		case errors.Is(err, slacksvc.ErrNoFileAccess):
+			noAccess = true
+		case err != nil:
+			zlog.Warn().Err(err).Str("fileID", f.ID).Msg("[slack] could not ask Slack about a file")
+		}
+		return info, err
+	}
+	// Asked about after the downloads, or a slow answer takes the next file's time.
+	var refused []SlackFile
+	budget := slacksvc.FileBudget{Remaining: maxFileBytes}
+	const tooLarge = "would exceed the 4 MiB limit for this message"
+	for i, f := range files {
+		if i == maxFiles {
+			left = append(left, fmt.Sprintf("[Files not downloaded: only the first %d files are considered]", maxFiles))
+			break
+		}
+		// A file uploaded in a channel shared with another organisation
+		// comes with its id alone: the rest is asked for.
+		if f.URLPrivateDownload == "" && !f.IsExternal && f.Mode != "external" && token != "" && f.ID != "" && !noAccess {
+			if info, err := ask(f); err == nil {
+				f.Name, f.MimeType = info.Name, info.MimeType
+				f.URLPrivateDownload, f.URLPrivate, f.Permalink = info.URLPrivateDownload, info.URLPrivate, info.Permalink
+				f.Mode, f.IsExternal, f.Size = info.Mode, info.IsExternal, info.Size
+			}
+		}
+		if f.IsExternal || f.Mode == "external" {
+			leave(f, "is kept outside Slack", cmp.Or(webAddress(f.URLPrivate), f.Permalink))
+			continue
+		}
+		if token == "" || f.URLPrivateDownload == "" {
+			leave(f, failed, f.Permalink)
+			continue
+		}
+		// A file Slack says cannot fit is not read, so it takes nothing from
+		// the files after it.
+		if budget.Remaining == 0 || f.Size > budget.Remaining {
+			leave(f, tooLarge, f.Permalink)
+			continue
+		}
+		data, err := c.slack.DownloadFile(ctx, token, f.URLPrivateDownload, &budget)
+		if err != nil {
+			zlog.Warn().Err(err).Str("fileID", f.ID).Msg("[slack] failed to download attachment from Slack")
+			switch {
+			case errors.Is(err, slacksvc.ErrFileTooLarge):
+				leave(f, tooLarge, f.Permalink)
+			case errors.Is(err, slacksvc.ErrNotFileHost):
+				leave(f, "has an address that is not Slack's", cmp.Or(f.Permalink, f.URLPrivate))
+			default:
+				leave(f, failed, f.Permalink)
+				refused = append(refused, f)
+			}
+			continue
+		}
+		attachments = append(attachments, entity.Attachment{
+			Filename: f.Name,
+			MimeType: f.MimeType,
+			Raw:      &data,
+		})
+	}
+	for _, f := range refused {
+		if !noAccess {
+			_, _ = ask(f) // whether it is the permission
+		}
+	}
+	return attachments, left, noAccess
+}
+
+// askToReconnect says in the thread, once, that files need Slack added again
+// to the workspace whose token could not read them.
+func (c *controller) askToReconnect(ctx context.Context, thread model.SlackTaskThread, workspaceID int64, token string) {
+	first, err := c.repo.ClaimSlackFilesNotice(ctx, thread.TaskID)
 	if err != nil {
-		return "", err
+		zlog.Warn().Err(err).Int64("taskID", thread.TaskID).Msg("[slack] could not note that files were asked for")
+		return
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
-
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return "", err
+	if !first {
+		return
 	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("bad status code: %d", resp.StatusCode)
+	text := fmt.Sprintf("📎 AgentRQ does not have permission to read files here yet, so the file did not reach the agent. To allow it, open <%s/workspaces/%s/settings?tab=slack|the workspace's Slack settings> and choose *Add to Slack again*.",
+		c.baseURL, monoflake.ID(workspaceID).String())
+	if _, err := c.slack.PostThreadReply(ctx, token, thread.SlackChannelID, thread.ThreadTS, slacksvc.BuildSystemMessageBlocks(text)); err != nil {
+		zlog.Warn().Err(err).Int64("taskID", thread.TaskID).Msg("[slack] could not ask for Slack to be added again")
+		// Kept when Slack may have it all the same: none is better than two.
+		if !slacksvc.IsRefusal(err) {
+			return
+		}
+		// Not said: the next file may say it.
+		if err := c.repo.ReleaseSlackFilesNotice(ctx, thread.TaskID); err != nil {
+			zlog.Warn().Err(err).Int64("taskID", thread.TaskID).Msg("[slack] could not note that files were not asked for")
+		}
 	}
+}
 
-	b, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return "", err
+// webAddress is address as a link to write into a message: an http or https
+// one, as parsed, or nothing, so that it cannot pass for more of the message.
+func webAddress(address string) string {
+	u, err := url.Parse(address)
+	if err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Host == "" {
+		return ""
 	}
-
-	return base64.StdEncoding.EncodeToString(b), nil
+	// The one part a parsed address keeps as written, so every space and
+	// every byte outside printable ASCII is encoded here.
+	var query strings.Builder
+	for _, b := range []byte(u.RawQuery) {
+		if b <= ' ' || b > '~' {
+			fmt.Fprintf(&query, "%%%02X", b)
+		} else {
+			query.WriteByte(b)
+		}
+	}
+	u.RawQuery = query.String()
+	return u.String()
 }
 
 // isEmptyTurnEnd is a usage footer with nothing in it: how the native ACP
@@ -1169,52 +1486,23 @@ func isPermissionRequest(msg entity.Message) bool {
 	return m.Type == "permission_request" && m.Status == "pending"
 }
 
-// extractPermissionRequestFields extracts requestId and a description from
-// the permission_request metadata.
-func extractPermissionRequestFields(msg entity.Message) (requestID, toolDesc string) {
-	b, err := json.Marshal(msg.Metadata)
-	if err != nil {
-		return "", ""
-	}
+// permissionRequestID is the request id a permission card's metadata holds.
+func permissionRequestID(msg entity.Message) string {
 	var m struct {
 		RequestID  string `json:"requestId"`
 		RequestID2 string `json:"request_id"`
-		Tool       string `json:"tool"`
-		ToolName   string `json:"toolName"`
-		ToolName2  string `json:"tool_name"`
-		Args       string `json:"args"`
-		Desc       string `json:"description"`
 	}
-	if err := json.Unmarshal(b, &m); err != nil {
-		return "", ""
-	}
-	reqID := m.RequestID
-	if reqID == "" {
-		reqID = m.RequestID2
-	}
-	tool := m.Tool
-	if tool == "" {
-		tool = m.ToolName
-	}
-	if tool == "" {
-		tool = m.ToolName2
-	}
-	args := m.Args
-	if args == "" {
-		args = m.Desc
-	}
-	desc := tool
-	if args != "" {
-		desc += " " + args
-	}
-	return reqID, desc
+	b, _ := json.Marshal(msg.Metadata)
+	_ = json.Unmarshal(b, &m)
+	return cmp.Or(m.RequestID, m.RequestID2)
 }
 
 func (c *controller) Start(ctx context.Context) error {
 	if !c.slack.IsEnabled() {
 		return nil
 	}
-	res, err := c.pubsub.Subscribe(ctx, pubsub.SubscribeRequest{PubSubID: entity.PubSubTopicCRUD})
+	// A card posted is published, to be counted.
+	res, err := c.pubsub.Subscribe(ctx, pubsub.SubscribeRequest{PubSubID: entity.PubSubTopicCRUD, Tells: 1, Buffer: noticerepo.Buffer})
 	if err != nil {
 		return fmt.Errorf("failed to subscribe to CRUD topic: %w", err)
 	}
@@ -1222,13 +1510,29 @@ func (c *controller) Start(ctx context.Context) error {
 	zlog.Info().Msg("[slack] started controller background loop")
 
 	go func() {
+		var look <-chan time.Time
+		if c.closed != nil {
+			ticker := time.NewTicker(closedLook)
+			defer ticker.Stop()
+			look = ticker.C
+		}
+		// What was held is posted only while events are taken, or a stop would
+		// wait for all of it, a second each.
+		posting, stopPosting := context.WithCancel(ctx)
+		defer func() {
+			stopPosting()
+			c.telling.Wait()
+			res.Done()
+		}()
 		for {
 			select {
 			case <-ctx.Done():
 				return
+			case <-look:
+				c.postHeld(posting)
 			case msg, ok := <-res.Events:
 				if !ok {
-					zlog.Warn().Msg("[slack] pubsub channel closed")
+					zlog.Info().Msg("[slack] pubsub channel closed")
 					return
 				}
 
@@ -1248,6 +1552,18 @@ func (c *controller) Start(ctx context.Context) error {
 
 func (c *controller) processEvent(ctx context.Context, event entity.CRUDEvent) {
 	defer recovery.Log("[slack] handling an event")
+	c.handle(ctx, event, false)
+}
+
+// handle tells Slack of an event, on goroutines of its own unless it was held:
+// held ones are posted one after another.
+func (c *controller) handle(ctx context.Context, event entity.CRUDEvent, wasHeld bool) {
+	defer recovery.Log("[slack] handling an event")
+	ctx = noticerepo.Event(ctx)
+	start := c.tell
+	if wasHeld {
+		start = func(_ string, f func()) { f() }
+	}
 	if event.Origin == entity.OriginSlack && event.ResourceType == entity.ResourceMessage {
 		zlog.Debug().Interface("event", event).Msg("[slack] skipping message event originating from slack to prevent echoing")
 		return
@@ -1258,10 +1574,13 @@ func (c *controller) processEvent(ctx context.Context, event entity.CRUDEvent) {
 			t, err := c.repo.SystemGetTask(ctx, event.ResourceID)
 			if err == nil {
 				task := c.fromModelTaskToEntity(t)
+				if !wasHeld && c.hold(task.UserID, event) {
+					return
+				}
 				posted := make(chan struct{})
 				c.threads.Store(task.ID, posted)
 				// Deferred, so that a panic leaves no message waiting on the thread.
-				recovery.Go("[slack] telling of a task created", func() {
+				start("[slack] telling of a task created", func() {
 					defer close(posted)
 					defer c.threads.Delete(task.ID)
 					c.OnTaskCreated(ctx, task)
@@ -1275,7 +1594,7 @@ func (c *controller) processEvent(ctx context.Context, event entity.CRUDEvent) {
 			w, err := c.repo.SystemGetWorkspace(ctx, event.ResourceID)
 			if err == nil {
 				workspace := c.fromModelWorkspaceToEntity(w)
-				recovery.Go("[slack] telling of a workspace created", func() { c.OnWorkspaceCreated(ctx, workspace) })
+				start("[slack] telling of a workspace created", func() { c.OnWorkspaceCreated(ctx, workspace) })
 			} else {
 				unread(err, "workspace", event.ResourceID)
 			}
@@ -1288,9 +1607,12 @@ func (c *controller) processEvent(ctx context.Context, event entity.CRUDEvent) {
 				if err == nil {
 					message := c.fromModelMessageToEntity(m)
 					task := c.fromModelTaskToEntity(t)
+					if !wasHeld && c.hold(task.UserID, event) {
+						return
+					}
 					// Of a task just created: its thread is still being posted.
 					posted, _ := c.threads.Load(task.ID)
-					recovery.Go("[slack] telling of a message created", func() {
+					start("[slack] telling of a message created", func() {
 						if posted, ok := posted.(chan struct{}); ok {
 							<-posted
 						}
@@ -1309,7 +1631,10 @@ func (c *controller) processEvent(ctx context.Context, event entity.CRUDEvent) {
 				if err == nil {
 					message := c.fromModelMessageToEntity(m)
 					task := c.fromModelTaskToEntity(t)
-					recovery.Go("[slack] telling of a message updated", func() { c.OnMessageUpdated(ctx, message, task) })
+					if !wasHeld && c.hold(task.UserID, event) {
+						return
+					}
+					start("[slack] telling of a message updated", func() { c.OnMessageUpdated(ctx, message, task) })
 				} else {
 					unread(err, "task", m.TaskID)
 				}
@@ -1319,9 +1644,17 @@ func (c *controller) processEvent(ctx context.Context, event entity.CRUDEvent) {
 		}
 	case entity.ResourceSession:
 		if event.Action == entity.ActionSessionAsking {
-			recovery.Go("[slack] telling of an agent asking", func() { c.onAgentAsking(ctx, event.WorkspaceID) })
+			start("[slack] telling of an agent asking", func() { c.onAgentAsking(ctx, event.WorkspaceID) })
 		}
 	}
+}
+
+// tell runs f, which posts to Slack, apart from the event loop.
+func (c *controller) tell(what string, f func()) {
+	c.telling.Go(func() {
+		defer recovery.Log(what)
+		f()
+	})
 }
 
 // unread logs what a failed read kept from Slack. A row that is not there is none: a
@@ -1346,6 +1679,9 @@ func (c *controller) onAgentAsking(ctx context.Context, workspaceID int64) {
 	w, err := c.repo.SystemGetWorkspace(ctx, workspaceID)
 	if err != nil {
 		unread(err, "workspace", workspaceID)
+		return
+	}
+	if c.accountClosed(w.UserID) {
 		return
 	}
 	var ns struct{ AgentNeedsInput bool }
@@ -1435,19 +1771,83 @@ func (c *controller) fromModelMessageToEntity(m model.Message) entity.Message {
 	return res
 }
 
-// handleSlackError drops the workspace's link when Slack says channelID is
-// gone and it is the link's own: a moved task's thread is in a channel the
-// link's team may not have.
+// handleSlackError drops the workspace's link when Slack says its token
+// works no more, or that channelID is gone and it is the link's own: a moved
+// task's thread is in a channel the link's team may not have.
 func (c *controller) handleSlackError(ctx context.Context, workspaceID int64, channelID string, err error) {
 	if err == nil {
 		return
 	}
+	if slacksvc.IsTokenDead(err) {
+		if link, err := c.repo.GetSlackWorkspaceLink(ctx, workspaceID); err == nil {
+			c.dropDeadLink(ctx, link)
+		}
+		return
+	}
 	if strings.Contains(err.Error(), "channel_not_found") {
 		zlog.Warn().Int64("workspaceID", workspaceID).Msg("[slack] channel_not_found received, deleting slack connection for workspace")
+		c.links.End(ctx, func(l entity.SlackLink) bool {
+			return l.WorkspaceID == workspaceID && l.ChannelID == channelID
+		})
 		if delErr := c.repo.DeleteSlackWorkspaceLinkTo(ctx, workspaceID, channelID); delErr != nil {
 			zlog.Error().Err(delErr).Int64("workspaceID", workspaceID).Msg("[slack] failed to delete slack workspace link after channel_not_found")
 		}
 	}
+}
+
+// endToken ends the token of the workspace's link, which is about to be
+// deleted.
+func (c *controller) endToken(ctx context.Context, workspaceID int64) {
+	c.links.End(ctx, func(l entity.SlackLink) bool { return l.WorkspaceID == workspaceID })
+}
+
+// deadCheckTimeout bounds asking Slack whether a token still works.
+const deadCheckTimeout = 5 * time.Second
+
+// dropDeadLink deletes link if Slack says its token works no more: asked, as
+// the app may have been installed again since.
+func (c *controller) dropDeadLink(ctx context.Context, link model.SlackWorkspaceLink) {
+	token, err := c.keys().Decrypt(link.AccessToken, link.TokenNonce)
+	if err != nil {
+		return
+	}
+	asked, cancel := context.WithTimeout(ctx, deadCheckTimeout)
+	_, _, err = c.slack.TeamOf(asked, token)
+	cancel()
+	if !slacksvc.IsTokenDead(err) {
+		return
+	}
+	// Not a link connected again while Slack was asked.
+	gone, err := c.repo.DeleteSlackWorkspaceLinkWithToken(ctx, link.WorkspaceID, link.AccessToken)
+	if err != nil {
+		zlog.Warn().Err(err).Int64("workspaceID", link.WorkspaceID).Msg("[slack] could not remove a link whose token Slack ended")
+		return
+	}
+	if !gone {
+		return
+	}
+	line := audit.SuccessFromContext(ctx, audit.WorkspaceSlackDisconnect).Str("workspace_id", monoflake.ID(link.WorkspaceID).String()).Str("reason", "token_revoked")
+	// No client is behind an event or a post: the line names the owner itself.
+	if ws, err := c.repo.SystemGetWorkspace(ctx, link.WorkspaceID); err == nil {
+		line = line.Str("user_id", monoflake.ID(ws.UserID).String())
+	}
+	line.Msg("slack token ended at slack")
+}
+
+// dropRevokedLinks deletes the links of an event's teams whose tokens Slack
+// ended: the app was removed there.
+func (c *controller) dropRevokedLinks(ctx context.Context, p SlackEventPayload) error {
+	links, err := c.repo.ListSlackWorkspaceLinks(ctx)
+	if err != nil {
+		return fmt.Errorf("slack: failed to read the workspace links: %w", err)
+	}
+	teams, _ := p.teams()
+	for _, l := range links {
+		if ofTeam(l.SlackWorkspaceLink, teams) {
+			c.dropDeadLink(ctx, l.SlackWorkspaceLink)
+		}
+	}
+	return nil
 }
 
 func formatSlackAttachments(atts []entity.Attachment) string {

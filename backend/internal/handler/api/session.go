@@ -5,23 +5,29 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
 
-	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
 
+	"github.com/agentrq/agentrq/backend/audit"
+
+	"github.com/agentrq/agentrq/backend/internal/controller/agentlaunch"
 	machinectrl "github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
 const (
-	_routePathMachineSessions = "/machines/:id/sessions"
-	_routePathSession         = "/sessions/:id"
+	_routePathMachineSessions  = "/machines/:id/sessions"
+	_routePathSession          = "/sessions/:id"
+	_routePathSessionRestart   = "/sessions/:id/restart"
+	_routePathSessionInterrupt = "/sessions/:id/interrupt"
 	// Deliberately a child of the socket's own path rather than a sibling.
 	// The socket lives on the stdlib mux, which matches exact paths only, so
 	// this longer path falls through to Fiber — see the routing note in
@@ -34,6 +40,8 @@ func (h *handler) registerSessionRoutes() {
 	h.router.Get(_routePathMachineSessions, h.listSessions()).Name("machine_session:list")
 	h.router.Get(_routePathSession, h.getSession()).Name("session:read")
 	h.router.Delete(_routePathSession, h.killSession()).Name("session:delete")
+	h.router.Post(_routePathSessionRestart, h.restartSession()).Name("session:restart")
+	h.router.Post(_routePathSessionInterrupt, h.interruptSession()).Name("session_terminal:create")
 	h.router.Post(_routePathSessionTerminalTicket, h.terminalTicket()).Name("session_terminal:create")
 }
 
@@ -59,7 +67,7 @@ func (h *handler) terminalTicket() fiber.Handler {
 		ctx, cancel := newContext(c)
 		defer cancel()
 
-		userID := c.Locals("user_id").(string)
+		userID := signedin.AccountID(c)
 
 		// Scoped to the caller, and read before anything is minted: this is
 		// what decides whether they may watch this session at all. A ticket
@@ -82,7 +90,7 @@ func (h *handler) terminalTicket() fiber.Handler {
 		// called.
 		sessionID := strconv.FormatInt(monoflake.IDFromBase62(rs.Session.ID).Int64(), 10)
 
-		ticket, err := h.tokenSvc.CreateTerminalTicket(userID, sessionID)
+		ticket, err := h.tokenSvc.CreateTerminalTicket(signedin.PersonID(c), userID, sessionID)
 		if err != nil {
 			e, status := mapper.FromErrorToHTTPResponse(err)
 			c.Status(status)
@@ -111,7 +119,7 @@ func (h *handler) getSession() fiber.Handler {
 		defer cancel()
 
 		rs, err := h.crud.GetSession(ctx, entity.GetSessionRequest{
-			UserID:    c.Locals("user_id").(string),
+			UserID:    signedin.AccountID(c),
 			SessionID: c.Params("id"),
 		})
 		if err != nil {
@@ -131,7 +139,7 @@ func (h *handler) listSessions() fiber.Handler {
 		defer cancel()
 
 		rs, err := h.crud.ListSessions(ctx, entity.ListSessionsRequest{
-			UserID:    c.Locals("user_id").(string),
+			UserID:    signedin.AccountID(c),
 			MachineID: c.Params("id"),
 		})
 		if err != nil {
@@ -143,7 +151,67 @@ func (h *handler) listSessions() fiber.Handler {
 	}
 }
 
+// restartSession stops a session's agent and starts it again as a new session
+// in its place, through the launcher the supervisor's restartAgent uses too.
+func (h *handler) restartSession() fiber.Handler {
+	return func(c fiber.Ctx) error {
+		c.Set(_headerContentType, _mimeJSON)
+
+		// The new terminal's size; without one it keeps the old one's.
+		var payload struct {
+			Cols uint16 `json:"cols,omitempty"`
+			Rows uint16 `json:"rows,omitempty"`
+		}
+		if len(c.Body()) > 0 {
+			if err := c.Bind().Body(&payload); err != nil {
+				c.Status(http.StatusUnprocessableEntity)
+				return c.Send(_invalidPayload)
+			}
+		}
+
+		ctx, cancel := newContext(c)
+		defer cancel()
+
+		session, err := h.launcher.Restart(ctx, agentlaunch.RestartRequest{
+			UserID:    signedin.AccountID(c),
+			SessionID: c.Params("id"),
+			Cols:      payload.Cols,
+			Rows:      payload.Rows,
+		})
+		if err != nil {
+			e, status := mapper.FromErrorToHTTPResponse(err)
+			c.Status(status)
+			return c.Send(e)
+		}
+
+		c.Status(http.StatusAccepted)
+		return c.JSON(session)
+	}
+}
+
+// replacement is the session to stop for s: s itself, or what a restart put in
+// its place before the wish to stop it was saved, which then was saved on no
+// row. A wish saved first keeps the restart from replacing it.
+func (h *handler) replacement(ctx context.Context, userID string, s entity.SessionView) entity.SessionView {
+	if _, err := h.crud.GetSession(ctx, entity.GetSessionRequest{UserID: userID, SessionID: s.ID}); !errors.Is(err, entity.ErrNotFound) {
+		return s
+	}
+	active, err := h.crud.ActiveSessionsForWorkspace(ctx, entity.ActiveSessionRequest{
+		UserID:      userID,
+		WorkspaceID: s.WorkspaceID,
+		Agent:       entity.SessionAgent(s.Kind, s.Agent),
+	})
+	if err != nil || len(active.Sessions) == 0 {
+		return s
+	}
+	h.crud.KeepStopped(ctx, userID, active.Sessions[0])
+	return active.Sessions[0]
+}
+
 // killSession asks the daemon to end a session.
+//
+// It answers once the daemon says the agent ended, or why it did not, and for
+// a daemon too old to say once it is asked.
 //
 // The row is not marked killed here. The daemon reports what actually
 // happened, and a row that says "killed" for a process still running would be
@@ -155,7 +223,7 @@ func (h *handler) killSession() fiber.Handler {
 		ctx, cancel := newContext(c)
 		defer cancel()
 
-		userID := c.Locals("user_id").(string)
+		userID := signedin.AccountID(c)
 
 		// Read first, scoped to the caller: this is what decides whether they
 		// may touch this session at all, and it also names the machine to send
@@ -177,11 +245,19 @@ func (h *handler) killSession() fiber.Handler {
 			return nil
 		}
 
-		machineID := monoflake.IDFromBase62(rs.Session.MachineID).Int64()
 		h.crud.KeepStopped(ctx, userID, rs.Session)
-		if err := machinectrl.KillSession(h.machineRegistry, machineID, rs.Session.ID); err != nil {
+		rs.Session = h.replacement(ctx, userID, rs.Session)
+		machineID := monoflake.IDFromBase62(rs.Session.MachineID).Int64()
+		err = machinectrl.Stop(ctx, h.machineRegistry, machineID, rs.Session.ID)
+		// Unanswered, the kill was sent all the same and may well have
+		// worked: counted and audited as sent, and answered as unconfirmed.
+		unanswered := errors.Is(err, machinectrl.ErrStopUnanswered)
+		if err != nil && !unanswered {
 			status, msg := http.StatusBadGateway, err.Error()
+			var still *machinectrl.StillRunningError
 			switch {
+			case errors.As(err, &still):
+				status = http.StatusConflict
 			case errors.Is(err, machinectrl.ErrNoConnections):
 				status = http.StatusServiceUnavailable
 			case errors.Is(err, machinectrl.ErrNotConnected):
@@ -191,8 +267,8 @@ func (h *handler) killSession() fiber.Handler {
 			return c.Send(mapper.FromMessageToHTTPResponse(msg, status))
 		}
 
-		// Counted only once the request is on its way to the machine. A kill
-		// that was refused above never happened, and counting the attempt
+		// Counted only when the stop did not fail. A kill that was refused above
+		// never happened, and counting the attempt
 		// would make the number mean something else.
 		h.crud.RecordSessionKill(ctx, entity.RecordSessionKillRequest{
 			UserID:      userID,
@@ -202,8 +278,54 @@ func (h *handler) killSession() fiber.Handler {
 		})
 		// The same line as a stop asked through CoreMCP, which goes through
 		// agentlaunch and writes its own: one line for each stop.
-		auditOK(c, audit.MachineTerminalStop).Str("session_id", rs.Session.ID).Str("workspace_id", rs.Session.WorkspaceID).
-			Str("machine_id", rs.Session.MachineID).Msg("terminal stopped")
+		line := auditOK(c, audit.MachineTerminalStop).Str("session_id", rs.Session.ID).Str("workspace_id", rs.Session.WorkspaceID).
+			Str("machine_id", rs.Session.MachineID)
+		if unanswered {
+			line = line.Bool("confirmed", false)
+		}
+		line.Msg("terminal stopped")
+		if unanswered {
+			c.Status(http.StatusBadGateway)
+			return c.Send(mapper.FromMessageToHTTPResponse(err.Error(), http.StatusBadGateway))
+		}
+		c.Status(http.StatusAccepted)
+		return nil
+	}
+}
+
+// interruptSession types Esc into a running session's terminal, for whoever
+// may open it.
+func (h *handler) interruptSession() fiber.Handler {
+	return func(c fiber.Ctx) error {
+		c.Set(_headerContentType, _mimeJSON)
+		ctx, cancel := newContext(c)
+		defer cancel()
+
+		rs, err := h.crud.GetSession(ctx, entity.GetSessionRequest{
+			UserID:    signedin.AccountID(c),
+			SessionID: c.Params("id"),
+		})
+		if err != nil {
+			e, status := mapper.FromErrorToHTTPResponse(err)
+			c.Status(status)
+			return c.Send(e)
+		}
+		err = machinectrl.Interrupt(h.machineRegistry, monoflake.IDFromBase62(rs.Session.MachineID).Int64(), rs.Session.ID, rs.Session.Status)
+		if err != nil {
+			status, msg := http.StatusBadGateway, err.Error()
+			switch {
+			case errors.Is(err, machinectrl.ErrCannotInterrupt), errors.Is(err, machinectrl.ErrStopped):
+				status = http.StatusConflict
+			case errors.Is(err, machinectrl.ErrNoConnections):
+				status = http.StatusServiceUnavailable
+			case errors.Is(err, machinectrl.ErrNotConnected):
+				status, msg = http.StatusConflict, "that machine is not connected"
+			}
+			c.Status(status)
+			return c.Send(mapper.FromMessageToHTTPResponse(msg, status))
+		}
+		auditOK(c, audit.MachineTerminalInterrupt).Str("session_id", rs.Session.ID).Str("workspace_id", rs.Session.WorkspaceID).
+			Str("machine_id", rs.Session.MachineID).Msg("terminal interrupt sent")
 		c.Status(http.StatusAccepted)
 		return nil
 	}

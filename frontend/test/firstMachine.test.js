@@ -2,8 +2,9 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect, vi, afterEach } from 'vitest'
 import { firstMachineLanding } from '../src/composables/useFirstMachine.js'
+import { startPageAccount } from '../src/utils/pageAccount.js'
 
 const HOME = { path: '/' }
 const OPENING = { path: '/', matched: [] }
@@ -13,6 +14,13 @@ const none = () => vi.fn().mockResolvedValue({ machines: [] })
 const one = () => vi.fn().mockResolvedValue({ machines: [{ id: 'm1' }] })
 
 describe('firstMachineLanding', () => {
+  afterEach(() => startPageAccount(null))
+
+  it('offers setup on a second account with no machines', async () => {
+    startPageAccount('ada')
+    expect(await firstMachineLanding(HOME, OPENING, none())).toBe('/machines')
+  })
+
   // An account with no machine can start no agent: it arrives on Machines.
   it('sends an arrival with no machine to Machines', async () => {
     expect(await firstMachineLanding(HOME, OPENING, none())).toBe('/machines')

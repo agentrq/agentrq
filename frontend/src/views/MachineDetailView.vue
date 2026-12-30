@@ -70,7 +70,7 @@ const machineId = String(route.params.id ?? '')
 const detail = useMachineDetail({ machineId })
 const { machine, sessions, liveSessions, canControl, updating, loading, error, busy } = detail
 const restarter = useSessionRestart()
-const { session: restarting, countdown: restartIn } = restarter
+const { session: restarting } = restarter
 
 const { connect, disconnect, onEvent, isConnected } = useEventBus(undefined, { buffer: false })
 useStreamReconnect(isConnected, () => detail.load({ quiet: true }))
@@ -123,6 +123,11 @@ const updateText = computed(() => updateConsequence(liveCount.value))
 const handUpdateText = `Update agentrqd on this machine by hand to ${REMOTE_CONTROL_MIN_VERSION} or newer to restart or update it from here.`
 const deleteText = computed(() => deleteConsequence(machine.value, liveCount.value))
 const outdated = computed(() => daemonOutdated(machine.value?.version))
+
+// The server refuses the agents of a machine that waits to be confirmed, so
+// none is shown as fine.
+const shownTone = (s) =>
+  machine.value?.needsConfirmation && isSessionLive(s.status) ? 'muted' : sessionTone(s.status)
 
 const TABS = [
   { id: 'sessions', label: 'Sessions', icon: 'M4 6h16M4 12h16M4 18h7' },
@@ -285,6 +290,19 @@ async function saveLimit() {
   }
 }
 
+async function confirmMine() {
+  // Read before the call, which reads the machine again.
+  const old = machine.value?.needsUpdate
+  if (await detail.confirm()) {
+    // Not done yet: the machine has its new login only once it connects with it.
+    notifySuccess(
+      old ? 'Confirmed. Now update agentrqd there' : 'Confirmed. The new login comes with its next connection'
+    )
+  } else {
+    notifyError(error.value)
+  }
+}
+
 async function confirmDelete() {
   showDelete.value = false
   if (await detail.remove()) {
@@ -407,6 +425,48 @@ function confirmSession() {
       <div v-if="loading" class="text-xs text-gray-400 dark:text-zinc-500">Loading…</div>
 
       <template v-else-if="machine">
+        <!-- Held since somebody left the account: whoever holds a copy of this
+             machine's token connects just as it does, so the person says. -->
+        <div
+          v-if="machine.needsConfirmation"
+          data-test="machine-confirm"
+          class="border border-red-200 dark:border-red-900 rounded-xl p-4 bg-white dark:bg-zinc-900 flex flex-col sm:flex-row sm:items-start justify-between gap-3 sm:gap-4"
+        >
+          <div class="min-w-0">
+            <p class="text-sm font-bold text-gray-900 dark:text-zinc-100">Confirm this machine</p>
+            <p class="text-[11px] text-gray-500 dark:text-zinc-400 mt-1">
+              Somebody left this account. New work and terminals are paused until you say this machine is yours. Agents
+              that are already running may go on; you can stop them. Do not confirm it if you do not recognise where it
+              connects from. If somebody else could have copied this machine's login, delete the machine and add it
+              again.
+            </p>
+            <p v-if="machine.tokenNotKept" data-test="machine-not-kept" class="text-[11px] text-red-600 dark:text-red-400 mt-1">
+              It could not save its new login. Free disk space there, or let agentrqd write to its folder, then try again.
+            </p>
+            <p v-if="machine.needsUpdate" data-test="machine-update-first" class="text-[11px] text-red-600 dark:text-red-400 mt-1">
+              This agentrqd is too old to get a new login. Confirm it, then update it now, or it asks again.
+            </p>
+            <p class="text-[11px] text-gray-900 dark:text-zinc-100 mt-1 break-words">
+              {{ machine.name || machine.hostname }} · connects from
+              <span class="font-mono">{{ machine.connectedFrom || 'an unknown address' }}</span> ·
+              {{ machine.online ? 'online' : offlineLabel(machine) }}
+            </p>
+          </div>
+          <button :disabled="busy || !machine.online" @click="confirmMine" :class="ICON_TEXT_PRIMARY">
+            {{ machine.tokenNotKept ? 'Try again' : 'It is mine' }}
+          </button>
+        </div>
+        <p v-else-if="machine.credentialStale" data-test="machine-stale" class="text-xs text-red-600 dark:text-red-400">
+          <template v-if="machine.needsUpdate">
+            This agentrqd is too old to get a new login. Update it now, or it asks again: with Update daemon here when it
+            is offered, or with <code>agentrqd update</code> on that machine.
+          </template>
+          <template v-else>
+            Somebody left this account and this machine still has its old token. It gets a new one at its next report; if
+            this stays, update agentrqd there.
+          </template>
+        </p>
+
         <!-- Down, usually because the computer restarted: nothing here works
              until the daemon is back, so how to start it leads the page. It
              goes by itself when the daemon's hello arrives. -->
@@ -452,7 +512,7 @@ function confirmSession() {
           </div>
           <button
             v-if="canControl"
-            :disabled="busy || !machine.online"
+            :disabled="busy || !machine.online || machine.needsConfirmation"
             @click="showRestart = true"
             aria-label="Update daemon"
             :class="ICON_TEXT_PRIMARY"
@@ -503,7 +563,7 @@ function confirmSession() {
               <div class="min-w-0 flex-1">
                 <p class="text-xs font-bold text-gray-900 dark:text-zinc-100 truncate">{{ sessionLabel(restarting) }}</p>
                 <p class="text-[10px] mt-0.5 tabular-nums truncate" :class="TONES.pending">
-                  {{ restartLabel(restarting, restartIn) }}
+                  {{ restartLabel(restarting) }}
                 </p>
               </div>
             </div>
@@ -516,7 +576,7 @@ function confirmSession() {
                    a word in the corner of every card is not scannable. -->
               <span
                 class="w-2 h-2 rounded-full shrink-0 mt-1.5"
-                :class="DOTS[sessionTone(s.status)]"
+                :class="DOTS[shownTone(s)]"
                 :title="s.status"
               />
               <div class="min-w-0 flex-1">
@@ -543,9 +603,9 @@ function confirmSession() {
                 </p>
                 <p
                   class="text-[10px] mt-0.5 tabular-nums truncate"
-                  :class="TONES[sessionTone(s.status)]"
+                  :class="TONES[shownTone(s)]"
                 >
-                  {{ sessionSummary(s) }}
+                  {{ sessionSummary(s) }}<template v-if="machine.needsConfirmation && isSessionLive(s.status)"> · waits for the machine to be confirmed</template>
                 </p>
                 <p v-if="s.error" class="text-[10px] text-red-500 mt-0.5">{{ s.error }}</p>
               </div>
@@ -556,10 +616,11 @@ function confirmSession() {
                    screen reader and on hover, which a bare glyph is not. -->
               <div v-if="isSessionLive(s.status)" class="flex items-center gap-1 shrink-0">
                 <button
+                  :disabled="machine.needsConfirmation"
                   @click="router.push(terminalPath(s))"
                   title="Open the terminal"
                   aria-label="Open the terminal"
-                  class="w-7 h-7 flex items-center justify-center bg-black dark:bg-white text-white dark:text-black rounded-md hover:opacity-80 transition-all active:scale-95"
+                  class="w-7 h-7 flex items-center justify-center bg-black dark:bg-white text-white dark:text-black rounded-md hover:opacity-80 transition-all active:scale-95 disabled:opacity-50"
                 >
                   <svg
                     class="w-3.5 h-3.5"
@@ -576,7 +637,7 @@ function confirmSession() {
                 </button>
                 <button
                   v-if="canRestart(s)"
-                  :disabled="busy || Boolean(restarting)"
+                  :disabled="busy || Boolean(restarting) || machine.needsConfirmation"
                   @click="askSession('restart', s)"
                   title="Restart this session"
                   aria-label="Restart this session"
@@ -906,7 +967,7 @@ function confirmSession() {
                 </div>
                 <button
                   v-if="canControl"
-                  :disabled="busy || !machine.online"
+                  :disabled="busy || !machine.online || machine.needsConfirmation"
                   @click="showRestart = true"
                   :aria-label="updating ? 'Update daemon' : 'Restart daemon'"
                   :class="ICON_TEXT_BUTTON"

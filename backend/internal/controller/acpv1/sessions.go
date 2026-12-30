@@ -13,6 +13,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
@@ -20,12 +22,13 @@ import (
 )
 
 // session is one ACP session: a task's conversation with the agent, or the
-// idle one opened at connect that the first task adopts. Every field but id
-// and proj is guarded by the engine's mu.
+// idle one opened at connect that the first task adopts. Every field but id,
+// toolsID and proj is guarded by the engine's mu.
 type session struct {
 	id          string
-	taskID      int64 // 0 while idle
-	busy        bool  // a turn is running on it
+	toolsID     string // names it to the workspace's MCP server; "" for one another server opened
+	taskID      int64  // 0 while idle
+	busy        bool   // a turn is running on it
 	elem        *list.Element
 	modes       *sessionModeState
 	reenforced  int // times the agent was put back into a mode that asks
@@ -40,6 +43,11 @@ type session struct {
 	modesShown  bool // the workspace was last told the session offers modes
 	proj        *projector
 	stopTurn    context.CancelFunc // gives up on the running turn's prompt; nil between turns
+	seq         uint64             // the running turn's place in the queue
+	messages    []int64            // what the running turn was prompted with, still marked waiting
+	turnMu      sync.Mutex         // held by Send now while it cancels, so no next turn is prompted under it
+	since       time.Time          // when the running turn was prompted; zero for one carried on
+	stopSent    bool               // AgentRQ told the running turn to stop, so the agent did not end it
 	replaying   bool               // a load is replaying the conversation, which the task already has
 	restarting  bool               // busy being restarted between turns: no turn of the person's runs on it
 	pickModel   string             // the model the human last picked for it, which a restart puts it on
@@ -100,14 +108,22 @@ func (ss *sessionSet) evict(limit int) []*session {
 	return out
 }
 
+// nextToolsID names the session about to be opened to the workspace's MCP
+// server: the agent gives it an id only once it has the servers.
+func (e *engineV1) nextToolsID() string {
+	id := e.linkID + "/" + strconv.FormatUint(e.opened.Add(1), 10)
+	e.ws.ToolsOpening(e.linkID, id)
+	return id
+}
+
 // mcpServers is the workspace's own MCP server, handed to every session when
 // the agent advertised http MCP: the spec forbids an http server otherwise.
-func (e *engineV1) mcpServers() []mcpServerHTTP {
+func (e *engineV1) mcpServers(toolsID string) []mcpServerHTTP {
 	if !e.caps.MCPCapabilities.HTTP {
 		return nil
 	}
 	return []mcpServerHTTP{{Type: "http", Name: mcpServerName, URL: e.deps.MCPURL,
-		Headers: []httpHeader{{Name: "Authorization", Value: "Bearer " + e.c.Token()}}}}
+		Headers: []httpHeader{{Name: "Authorization", Value: "Bearer " + e.c.Token()}, {Name: agentlink.SessionHeader, Value: toolsID}}}}
 }
 
 func isAuthRequired(err error) bool {
@@ -117,8 +133,8 @@ func isAuthRequired(err error) bool {
 
 // openSession asks the agent for a new session, logging it in and asking once
 // more if it says it needs a login.
-func (e *engineV1) openSession(ctx context.Context) (newSessionResponse, error) {
-	req := newSessionRequest{MCPServers: e.mcpServers()}
+func (e *engineV1) openSession(ctx context.Context, toolsID string) (newSessionResponse, error) {
+	req := newSessionRequest{MCPServers: e.mcpServers(toolsID)}
 	var resp newSessionResponse
 	err := e.callWithin(ctx, methodSessionNew, req, &resp)
 	if isAuthRequired(err) {
@@ -163,14 +179,15 @@ func pickAuthMethod(methods []authMethod, preferred string) (string, bool) {
 // puts it on the model and reasoning level chosen for the task, else the
 // preferred ones, and into a mode that asks the human.
 func (e *engineV1) newSession(ctx context.Context, taskID int64, chosen agentlink.Choice) (*session, error) {
-	resp, err := e.openSession(ctx)
+	toolsID := e.nextToolsID()
+	resp, err := e.openSession(ctx, toolsID)
 	if err != nil {
 		return nil, err
 	}
 	// A task's session is busy from the moment it is registered: marked any
 	// later, another session registering past the limit could evict it
 	// before its first turn runs.
-	s := &session{id: resp.SessionID, taskID: taskID, busy: taskID != 0, modes: resp.Modes,
+	s := &session{id: resp.SessionID, toolsID: toolsID, taskID: taskID, busy: taskID != 0, modes: resp.Modes,
 		proj: newProjector(e.lim.reply, e.lim.thought, e.lim.tool)}
 	s.configID, s.current, s.models, _ = modelsFrom(resp.ConfigOptions)
 	s.effortID, s.effort, s.efforts, _ = effortFrom(resp.ConfigOptions)
@@ -260,12 +277,15 @@ func (e *engineV1) keepsSessions() bool {
 
 // keptSession is the session the task last ran on, when this agent can take
 // it up again: another agent's is no use to it.
-func (e *engineV1) keptSession(ctx context.Context, taskID int64) (agentlink.Session, bool) {
+func (e *engineV1) keptSession(ctx context.Context, taskID int64) (k agentlink.Session, ok bool, err error) {
 	if !e.keepsSessions() {
-		return agentlink.Session{}, false
+		return agentlink.Session{}, false, nil
 	}
-	k, ok := e.ws.AgentSession(ctx, taskID, e.agent.Name)
-	return k, ok && k.SessionID != ""
+	err = e.untilRead(ctx, func() (err error) {
+		k, ok, err = e.ws.AgentSession(ctx, taskID, e.agent.Name)
+		return err
+	})
+	return k, ok && k.SessionID != "", err
 }
 
 // keep files a task's session, so the agent can take it up again after a
@@ -290,13 +310,13 @@ func (e *engineV1) keep(s *session) {
 // the task already has, must find the session to be dropped.
 func (e *engineV1) restoreSession(ctx context.Context, taskID int64, kept agentlink.Session, restarting bool) (*session, error) {
 	method := e.restoreMethod()
-	s := &session{id: kept.SessionID, taskID: taskID, busy: true, replaying: method == methodSessionLoad, restarting: restarting,
+	s := &session{id: kept.SessionID, toolsID: e.nextToolsID(), taskID: taskID, busy: true, replaying: method == methodSessionLoad, restarting: restarting,
 		proj: newProjector(e.lim.reply, e.lim.thought, e.lim.tool)}
 	if err := e.registerSession(s); err != nil {
 		return nil, err
 	}
 	var resp restoreSessionResponse
-	err := e.callWithin(ctx, method, restoreSessionRequest{SessionID: s.id, MCPServers: e.mcpServers()}, &resp)
+	err := e.callWithin(ctx, method, restoreSessionRequest{SessionID: s.id, MCPServers: e.mcpServers(s.toolsID)}, &resp)
 	e.barrier() // the agent replays before it answers: all of it is applied, and dropped, by now
 	model, effort, err := e.restored(s, resp, kept, err)
 	if err != nil {
@@ -500,6 +520,8 @@ func (e *engineV1) logout(taskID int64) {
 	e.note(taskID, noteLoggedOut)
 }
 
+const errSessionUnread err = "the task's session could not be read"
+
 // sessionFor finds or opens the session a task's turn runs on, and marks it
 // busy so it cannot be evicted: the task's own, else the one it last ran on,
 // taken up again, else the idle session (waiting for it while it is still
@@ -527,7 +549,16 @@ func (e *engineV1) sessionFor(ctx context.Context, taskID int64) (s *session, fr
 	if s != nil {
 		return s, false, nil
 	}
-	kept, ok := e.keptSession(ctx, taskID)
+	kept, ok, err := e.keptSession(ctx, taskID)
+	if err != nil {
+		// A new session would cost the task its context. The task is shown this
+		// error, and the database's may name its host and user.
+		zlog.Warn().Err(err).Int64("task_id", taskID).Msg("acp v1: could not read the task's session")
+		if e.isOver() {
+			return nil, false, errPeerClosed // the turn is cut off, and to be carried on
+		}
+		return nil, false, errSessionUnread
+	}
 	if !ok {
 		s, err = e.openFor(ctx, taskID, nil)
 		return s, true, err
@@ -540,6 +571,7 @@ func (e *engineV1) sessionFor(ctx context.Context, taskID int64) (s *session, fr
 		e.counted(e.deps.OnRestore)
 		return s, false, nil
 	}
+	e.sawEnd(lost) // no session lost, but the connection
 	s, err = e.openFor(ctx, taskID, lost)
 	return s, true, err
 }

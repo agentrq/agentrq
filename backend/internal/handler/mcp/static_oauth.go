@@ -75,7 +75,7 @@ func (h *handler) staticAuthorizeHandler() http.Handler {
 			return
 		}
 
-		consent, err := h.crud.ListConsentWorkspaces(r.Context(), req.UserID)
+		consent, err := h.crud.ListConsentWorkspaces(r.Context(), req.AccountID)
 		if err != nil {
 			zlog.Error().Err(err).Msg("could not list the workspaces for the OAuth consent page")
 			http.Error(w, "internal server error", http.StatusInternalServerError)
@@ -93,7 +93,7 @@ func (h *handler) staticAuthorizeHandler() http.Handler {
 			req.MayPick = func(workspaceID string) error {
 				refused, err := h.authz.Allow(r.Context(), who, scopeWorkspaceToken, authz.Object{Type: addon.ObjectWorkspace, ID: monoflake.IDFromBase62(workspaceID).Int64()})
 				if errors.Is(err, authz.ErrForbidden) {
-					authz.Refused(r, audit.RequestSourceMCP, req.UserID, scopeWorkspaceToken, refused)
+					authz.Refused(r, audit.RequestSourceMCP, req.PersonID, req.AccountID, scopeWorkspaceToken, refused)
 					return oauthconsent.ErrWorkspaceRefused
 				}
 				if err != nil {
@@ -103,18 +103,18 @@ func (h *handler) staticAuthorizeHandler() http.Handler {
 			}
 		}
 		req.Issue = func(workspaceID string) (string, error) {
-			allowed, err := h.crud.CheckWorkspaceAccess(r.Context(), monoflake.IDFromBase62(workspaceID).Int64(), req.UserID)
+			allowed, err := h.crud.CheckWorkspaceAccess(r.Context(), monoflake.IDFromBase62(workspaceID).Int64(), req.AccountID)
 			if err != nil {
 				return "", err
 			}
 			if !allowed {
 				return "", oauthconsent.ErrWorkspaceRefused
 			}
-			return h.tokenSvc.CreateOAuthCodeToken(req.UserID, workspaceID, codeChallenge)
+			return h.tokenSvc.CreateOAuthCodeToken(req.AccountID, auth.Member(req.PersonID), workspaceID, codeChallenge)
 		}
 		req.Decided = func(allowed bool, workspaceID string) {
 			h.crud.RecordOAuthConsent(r.Context(), entity.RecordOAuthConsentRequest{
-				UserID:      monoflake.IDFromBase62(req.UserID).Int64(),
+				UserID:      monoflake.IDFromBase62(req.AccountID).Int64(),
 				WorkspaceID: monoflake.IDFromBase62(workspaceID).Int64(),
 				Allowed:     allowed,
 			})

@@ -5,7 +5,7 @@
 import { onForgetPerson } from '../utils/personState'
 import { finishPushDrop } from '../utils/pushDrop'
 import { ref } from 'vue'
-import { API_BASE_URL } from '../api'
+import { API_BASE_URL, apiFetch } from '../api'
 
 const isSubscribed = ref(false)
 onForgetPerson(() => { isSubscribed.value = false })
@@ -18,7 +18,7 @@ function urlBase64ToUint8Array(base64String) {
 }
 
 async function fetchVAPIDPublicKey() {
-  const res = await fetch(`${API_BASE_URL}/push/vapid-public-key`)
+  const res = await apiFetch(`${API_BASE_URL}/push/vapid-public-key`)
   if (!res.ok) return null
   const data = await res.json()
   return data.publicKey || null
@@ -65,7 +65,7 @@ async function getBrowserSubscription() {
 async function saveSubscription(subscription, workspaceId) {
   const key = subscription.getKey('p256dh')
   const auth = subscription.getKey('auth')
-  await fetch(`${API_BASE_URL}/push/subscribe`, {
+  const res = await apiFetch(`${API_BASE_URL}/push/subscribe`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -77,10 +77,12 @@ async function saveSubscription(subscription, workspaceId) {
       workspaceId: workspaceId || '',
     }),
   })
+  // A refused subscription gets no notification, so it is not shown as on.
+  if (!res.ok) throw new Error(`push subscription refused: ${res.status}`)
 }
 
 async function deleteSubscription(endpoint) {
-  await fetch(`${API_BASE_URL}/push/subscribe`, {
+  await apiFetch(`${API_BASE_URL}/push/subscribe`, {
     method: 'DELETE',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ endpoint }),
@@ -88,7 +90,7 @@ async function deleteSubscription(endpoint) {
 }
 
 async function deleteSubscriptionByWorkspace(endpoint, workspaceId) {
-  await fetch(`${API_BASE_URL}/push/subscription`, {
+  await apiFetch(`${API_BASE_URL}/push/subscription`, {
     method: 'DELETE',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ endpoint, workspaceId }),
@@ -129,7 +131,7 @@ export function usePushNotifications() {
       const sub = await getBrowserSubscription()
       if (!sub) return false
       const params = new URLSearchParams({ workspaceId, endpoint: sub.endpoint })
-      const res = await fetch(`${API_BASE_URL}/push/subscription?${params}`)
+      const res = await apiFetch(`${API_BASE_URL}/push/subscription?${params}`)
       if (!res.ok) return false
       const data = await res.json()
       return data.subscribed === true

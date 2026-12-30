@@ -79,7 +79,7 @@ func TestValidateClientRegistrationToken_RefusesOtherTokens(t *testing.T) {
 	svc := NewTokenService(TokenConfig{APISecret: "test-secret", MCPSecret: "test-secret"})
 
 	// A session token is signed with the same secret but is not a client_id.
-	session, err := svc.CreateToken("u1", "u@example.com", "U", "")
+	session, err := svc.CreateToken("u1", "u1", "u@example.com", "U", "")
 	if err != nil {
 		t.Fatal(err)
 	}

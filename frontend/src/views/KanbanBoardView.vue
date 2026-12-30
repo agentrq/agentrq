@@ -88,6 +88,7 @@
                     <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
                     {{ getNextRunLabel(t.cronSchedule, t.missedAt) }}
                   </span>
+                  <span v-else-if="t.status === 'paused'" data-test="card-paused" class="text-[10px] text-orange-600 dark:text-orange-400 font-medium uppercase tracking-wider">{{ PAUSED_LABEL }}</span>
                   <span v-else class="text-[10px] text-gray-500 dark:text-zinc-400 font-medium uppercase tracking-wider tabular-nums">
                     {{ formatTime(t.createdAt) }}
                   </span>
@@ -108,6 +109,8 @@
                 <span class="truncate">{{ t.agent }}</span>
               </div>
 
+              <WaitingOnLabel :task="t" class="mt-1.5" />
+
               <!-- How long it was worked on, and how long it has been where it
                    is. Text trimmed to cap height, or the icons sit low. -->
               <div v-if="footerOf(t)" data-test="card-timing"
@@ -124,10 +127,11 @@
               </div>
 
               <!-- Quick actions for Pending -->
-              <div v-if="!readOnly && isPendingOnHuman(t) && requiresAllowDeny(t)" class="mt-3" @click.stop>
-                <div class="flex flex-wrap gap-2" v-if="isAgentConnected(t)">
+              <div v-if="!readOnly && waitsOnPerson(t) && requiresAllowDeny(t)" class="mt-3" @click.stop>
+                <PermissionAnswer v-if="isAgentConnected(t) && asksToRun(t)" :task="t" name="card" @allow="handleAction(t, 'allow')" @deny="handleAction(t, 'deny')" @open="openTask(t)" />
+                <div v-settled="t.id" class="flex flex-wrap gap-2" v-else-if="isAgentConnected(t)">
                   <button @click="handleAction(t, 'allow')" data-test="card-allow" :class="CHAT_PRIMARY_BUTTON">
-                    {{ isHumanNotStarted(t) ? 'Assign to agent' : 'Allow' }}
+                    Assign to agent
                   </button>
                   <button @click="handleAction(t, 'deny')" :class="CHAT_DANGER_BUTTON">
                     Deny
@@ -181,9 +185,15 @@
 <script setup>
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue';
 import { CHAT_DANGER_BUTTON, CHAT_PRIMARY_BUTTON, COUNT_BADGE } from '../utils/formStyles';
+import { ongoingTaskLink } from '../utils/ongoingTask';
 import { useRoute, useRouter } from 'vue-router';
 import { fetchTasks, fetchGlobalTasks, updateTaskStatus, updateTaskOrder, moveTask, updateTaskAssignee, respondToTask } from '../api';
-import { answerPendingPermission } from '../composables/usePendingPermission';
+import { moveNotice } from '../utils/moveNotice';
+import PermissionAnswer from '../components/PermissionAnswer.vue';
+import WaitingOnLabel from '../components/WaitingOnLabel.vue';
+import { vSettled } from '../composables/useSettledAnswer';
+import { answerPendingPermission, pendingCard } from '../composables/usePendingPermission';
+import { waitsOnPerson } from '../composables/useWaiting';
 import { useEventBus } from '../useEventBus';
 import { freshReads, useStreamReconnect } from '../composables/useStreamReconnect';
 import { useToasts } from '../composables/useToasts';
@@ -200,7 +210,7 @@ import SpinUpPopover from '../components/SpinUpPopover.vue';
 import { canSpinUp, useSpinUp } from '../composables/useSpinUp';
 import { cacheTasks, sharedCache } from '../composables/useCachedTasks';
 import { readCachedTasks, readAllCachedTasks, shouldPaintCache } from '../composables/useCachedReads';
-import { taskAccentClass } from '../composables/useTaskStatusStyle';
+import { PAUSED_LABEL, listedAs, taskAccentClass } from '../composables/useTaskStatusStyle';
 import { cardFooter, timingAfterMove } from '../composables/useCardTiming';
 import { getOrder, sortColumn, orderBetween } from '../composables/useKanbanOrder';
 import { useCron } from '../composables/useCron';
@@ -232,7 +242,7 @@ const readOnly = computed(() => isGlobal.value && pageMode.readOnly.value);
 const isArchived = (t) => !!workspaceStore.getWorkspace(workspaceOf(t))?.archivedAt;
 // Across every workspace, the cards may be there before the list that says which are archived.
 const isKnown = (t) => inMode.value || !isGlobal.value || !!workspaceStore.getWorkspace(workspaceOf(t));
-const canDrag = (t) => !readOnly.value && isKnown(t) && !isArchived(t) && t.status !== 'cron';
+const canDrag = (t) => !readOnly.value && isKnown(t) && !isArchived(t) && t.status !== 'cron' && t.status !== 'paused';
 const isAgentConnected = (t) => workspaceStore.isAgentConnected(workspaceOf(t));
 const workspaceName = (t) => (inMode.value
   ? pageMode.cardWorkspace(t) || '...'
@@ -242,23 +252,14 @@ const workspaceName = (t) => (inMode.value
 // A task waiting on the human to hand it over: its Allow assigns it to the agent.
 const isHumanNotStarted = (t) => t?.status === 'notstarted' && t?.assignee === 'human';
 
+// Asked by the agent to run something: what, is shown with its Allow.
+const asksToRun = (t) => !isHumanNotStarted(t) && !!pendingCard(t);
+
 function requiresAllowDeny(t) {
   if (!t || typeof t !== 'object') return false;
   if (t.messages && t.messages.some(m => m.metadata?.type === 'permission_request' && m.metadata?.status === 'pending')) return true;
   if (t.status === 'notstarted' && t.assignee === 'human' && t.createdBy === 'agent') return true;
   return false;
-}
-
-function isPendingOnHuman(t) {
-  if (!t || typeof t !== 'object') return false;
-  if (t.status === 'completed' || t.status === 'rejected') return false;
-  if (t.status === 'notstarted' && t.assignee === 'human') return true;
-  return !!(
-    t.messages &&
-    t.messages.some(
-      (m) => m.metadata?.type === 'permission_request' && m.metadata?.status === 'pending'
-    )
-  );
 }
 
 const handleAction = async (task, action) => {
@@ -432,7 +433,7 @@ async function loadColumn(colId, isLoadMore = false) {
     const fetched = res.tasks || [];
     if (!isLoadMore) {
       // Drop any locally-known tasks for this column that no longer exist server-side.
-      tasks.value = tasks.value.filter(t => !col.statuses.includes(t.status));
+      tasks.value = tasks.value.filter(t => !col.statuses.includes(listedAs(t)));
     }
     fetched.forEach(upsert);
     offsets.value[colId] = offset + fetched.length;
@@ -537,7 +538,7 @@ async function onDrop(e, colId) {
       if (res?.task) upsert(res.task);
     } catch (err) {
       upsert({ id: task.id, ...snapshot }); // revert
-      notifyError('Move failed: ' + ((err && err.message) || 'failed to move task'));
+      notifyError('Move failed: ' + ((err && err.message) || 'failed to move task'), null, ongoingTaskLink(err));
     }
     return;
   }
@@ -565,7 +566,7 @@ async function onDrop(e, colId) {
   } catch (err) {
     upsert({ id: task.id, status: snapshot.status, sortOrder: snapshot.sortOrder, timing: snapshot.timing }); // revert
     const msg = (err && err.message) || 'failed to move task';
-    notifyError('Move failed: ' + msg);
+    notifyError('Move failed: ' + msg, null, ongoingTaskLink(err));
   }
 }
 
@@ -674,12 +675,12 @@ async function onMoveConfirm(destinationWorkspaceId) {
   const taskId = taskToMoveId.value;
   if (!taskId) return;
   try {
-    await moveTask(taskToMoveWorkspaceId.value, taskId, destinationWorkspaceId);
+    const moved = await moveTask(taskToMoveWorkspaceId.value, taskId, destinationWorkspaceId);
     // A moved task leaves a workspace's board, but is still on the board of
     // every workspace, now under its new one.
-    if (isGlobal.value) upsert({ id: taskId, workspaceId: destinationWorkspaceId });
+    if (isGlobal.value) upsert(moved.task);
     else removeTask(taskId);
-    notifySuccess('Task moved');
+    notifySuccess(moveNotice(moved));
   } catch (err) {
     notifyError('Move Error: ' + err.message);
   } finally {

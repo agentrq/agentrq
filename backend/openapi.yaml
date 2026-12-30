@@ -107,6 +107,18 @@ paths:
                   region:
                     type: string
                     description: The id of the region this deployment is in. Empty when there are no regions.
+                  termsUrl:
+                    type: string
+                    description: The https address of the operator's terms of service, which a page that signs people in says they agree to by going on. Empty when none are named, and the page then says nothing.
+                  privacyUrl:
+                    type: string
+                    description: The https address of the operator's privacy policy, named together with the terms. Empty when none is set.
+                  signUpsOff:
+                    type: boolean
+                    description: Whether the server takes no new accounts. Whoever has one signs in as before.
+                  signUpUrl:
+                    type: string
+                    description: The https address people without an account are sent to while signUpsOff is true. Empty when none is set.
 
   /sentry:
     get:
@@ -214,13 +226,67 @@ paths:
                 type: object
                 properties:
                   status: { type: string, example: ok }
+                  accountId: { type: string, description: "The account worked on, only when it is not the person's own." }
         '401':
           description: Session expired
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SimpleError' }
+        '403':
+          description: '`account_not_allowed`: the person may no longer work on the account. The cookies are kept.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SimpleError' }
         '503':
           description: The add-on that signs people in did not answer. The session is kept; try again.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SimpleError' }
+
+  /auth/refresh/account:
+    post:
+      tags: [Auth]
+      summary: Work on another account, or on your own again
+      description: |
+        Public in the way a refresh is: the `rt` cookie says who asks. Sets the
+        session cookie and a cookie that keeps the choice for this browser, and
+        not `rt`. Refused from another site.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                accountId: { type: string, description: 'The account to work on. Empty is your own.' }
+      responses:
+        '200':
+          description: The session is on the account
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+                  accountId: { type: string, description: 'Only when it is not your own.' }
+        '400':
+          description: Not a request
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SimpleError' }
+        '401':
+          description: Session expired
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SimpleError' }
+        '403':
+          description: '`account_not_allowed`, or a request from another site.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SimpleError' }
+        '503':
+          description: The add-on that signs people in did not answer. Nothing changed.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SimpleError' }
@@ -379,7 +445,9 @@ paths:
       summary: Mint this workspace's MCP token
       description: |
         Returns a long-lived token (365 days) whose audience is this workspace
-        plus `access`. This is the token that goes in `.mcp.json`.
+        plus `access`. This is the token that goes in `.mcp.json`. One asked for
+        while working on another account names the person as well, and stops
+        working once they may no longer work there.
       responses:
         '200':
           description: OK
@@ -622,6 +690,24 @@ paths:
               schema: { $ref: '#/components/schemas/TaskLatencyStats' }
         '422': { $ref: '#/components/responses/InvalidPayload' }
 
+  /workspaces/{id}/terminal-text:
+    parameters:
+      - $ref: '#/components/parameters/WorkspaceId'
+    get:
+      tags: [Workspaces]
+      summary: What the workspace's agent terminals showed
+      description: >-
+        A question waiting in an agent's terminal, and the last screen of one that
+        stopped, as plain text, to who may open that terminal. Kept in the memory
+        of the server that holds the machine's connection, the last screen for an
+        hour. Empty when this server holds nothing to show.
+      responses:
+        '200':
+          description: The text, or an empty object
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TerminalText'
   /workspaces/{id}/stats:
     parameters:
       - $ref: '#/components/parameters/WorkspaceId'
@@ -835,9 +921,10 @@ paths:
       description: >
         Everything the account owns, as a gzipped JSON file to save, named
         agentrq-export-YYYY-MM-DD.json.gz: its profile, settings, presets,
-        workspaces (archived ones too), memories, Pano docs, and every task
-        with its messages. Attachments and skill files are left out; their
-        public links are their only credential. An account may download it
+        workspaces (archived ones too), memories, Pano docs, events with their
+        triggers and workflows, skills with their files, and every task with
+        its messages. Attachments, and the files of Pano docs, are only listed, each with its
+        link where the server keeps a lasting public one (`s3.publicUrl`). An account may download it
         account.maxExportsPerDay times in any 24 hours, and is emailed each
         time when SMTP is set up.
       responses:
@@ -846,23 +933,470 @@ paths:
           headers:
             Content-Disposition:
               schema: { type: string, example: 'attachment; filename="agentrq-export-2026-11-28.json.gz"' }
+            X-Agentrq-Export-Notes:
+              description: What to know of this file, such as what an import would not take of it, as a JSON list of `{text, link, linkText}`, the link a path of the web app and only there when there is one. Left out when there is nothing.
+              schema: { type: string }
           content:
             application/gzip:
               schema:
                 type: string
                 format: binary
                 description: An AccountExport as JSON, gzipped.
-        '429':
-          description: >
-            The account already downloaded its data account.maxExportsPerDay
-            times in the last 24 hours. Retry-After says in how many seconds
-            the next download is allowed.
-          headers:
-            Retry-After:
-              schema: { type: integer }
+        '403':
+          description: The server's admin has switched this export off, with account.exportsOff
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '429':
+          description: >
+            The account already downloaded its data account.maxExportsPerDay
+            times in the last 24 hours. `error.retryAt` says when the next
+            download is allowed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '409':
+          description: >
+            The server is working on other exports and imports, one at a time:
+            try again in a minute. Or the account's last export is still being
+            written or downloaded. Neither is counted.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /account/import:
+    get:
+      tags: [Account]
+      summary: The account's newest import
+      description: How far the last import into the account is, or how it ended; `import` is null when it has none.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccountImportResponse' }
+    post:
+      tags: [Account]
+      summary: Check, then import, an account's data
+      description: >
+        Brings a file GET /account/export answered, by this server or another,
+        v0.28.5 or later, into the account. Without `confirm` the file is only
+        checked: the answer says what it would bring in, and nothing is kept.
+        With `confirm=true` it is checked again and imported in the background;
+        the person is emailed how it ended when SMTP is set up. Asks for the
+        `account:export` scope too. A file may be 16 MB, or what account.importMaxMb says, unpack to eight times that up to 128 MB and four times beyond, and
+        hold 500,000 messages and 100,000 of everything else; an add-on's
+        section over 64 MB is left out. An account may
+        start account.maxImportsPerDay imports in any 24 hours.
+      parameters:
+        - name: confirm
+          in: query
+          description: The person approved what the check found.
+          schema: { type: boolean, default: false }
+        - name: approval
+          in: query
+          description: >
+            With confirm or text, the `approval` the check answered. The import is refused when it would run anything other
+            than what that check listed, or bring in other texts for agents.
+          schema: { type: string }
+        - name: text
+          in: query
+          description: >
+            Answers one of the check's `agentTexts` instead, by its place in the list from 0: one whose `text` was
+            null, too long for that answer. Send the same file; nothing is imported.
+          schema: { type: integer, minimum: 0 }
+      requestBody:
+        required: true
+        content:
+          application/gzip:
+            schema: { type: string, format: binary, description: 'The .json.gz file, as it was downloaded.' }
+      responses:
+        '200':
+          description: Checked; nothing was imported. With `text`, that text.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - { $ref: '#/components/schemas/AccountImportResponse' }
+                  - { $ref: '#/components/schemas/AccountImportTextResponse' }
+        '202':
+          description: Approved, and queued
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccountImportResponse' }
+        '409':
+          description: Another import into the account is under way, another file of it is being checked, the server is working on other exports and imports (try again in a minute), or what the file would run here is not what was approved
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '413':
+          description: The upload is larger than account.importMaxMb, 16 MB unless it is set
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '422':
+          description: >
+            The file cannot be imported. `error.reasons` names every problem
+            the account's rules found.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '429':
+          description: >
+            The account already started account.maxImportsPerDay imports in the
+            last 24 hours. `error.retryAt` says when the next one is taken.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /account/import/files/stop:
+    post:
+      tags: [Account]
+      summary: Stop fetching the files of an import
+      description: >
+        Fetches no more attachments and files of Pano docs for the account's imports. Those that are in stay, and the
+        same file, imported again, brings in the rest. Answers what GET /account/import does.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccountImportResponse' }
+  /data/{kind}/export:
+    get:
+      tags: [Account]
+      summary: Export an add-on's own kind of file, such as a team
+      description: As GET /account/export, of one thing of an add-on's.
+      parameters:
+        - name: kind
+          in: path
+          required: true
+          description: The kind of file, as its add-on names it, such as `team`.
+          schema: { type: string }
+        - name: of
+          in: query
+          description: The id of the thing.
+          schema: { type: string }
+      responses:
+        '200':
+          description: The export, as an attachment
+          headers:
+            Content-Disposition:
+              schema: { type: string, example: 'attachment; filename="agentrq-core-2026-12-30.json.gz"' }
+            X-Agentrq-Export-Notes:
+              description: As GET /account/export's.
+              schema: { type: string }
+          content:
+            application/gzip:
+              schema:
+                type: string
+                format: binary
+                description: 'JSON, gzipped: `kind`, `version`, `exportedAt` and `data`, in a shape of the add-on''s own.'
+        '403':
+          description: The person may not do so with it, or the server's admin has switched this export off
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '404':
+          description: No add-on that is on has the kind, or there is no such thing
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '409':
+          description: Another export of the account is under way, or the server is working on others; try again in a minute
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '429':
+          description: It was exported as often as the kind allows in 24 hours. `error.retryAt` says when the next one is allowed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /data/{kind}/import:
+    get:
+      tags: [Account]
+      summary: The newest import of an add-on's own kind of file
+      parameters:
+        - name: kind
+          in: path
+          required: true
+          description: The kind of file, as its add-on names it, such as `team`.
+          schema: { type: string }
+        - name: of
+          in: query
+          description: The id of the thing; without it, of those that made a new one.
+          schema: { type: string }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccountImportResponse' }
+        '403':
+          description: The person may not do so with it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '404':
+          description: No add-on that is on has the kind, or there is no such thing
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+    post:
+      tags: [Account]
+      summary: Check, then import, an add-on's own kind of file
+      description: >
+        As POST /account/import, for a file GET /data/{kind}/export answered.
+        Asks for the `data_file:export` scope too.
+      parameters:
+        - name: kind
+          in: path
+          required: true
+          description: The kind of file, as its add-on names it, such as `team`.
+          schema: { type: string }
+        - name: of
+          in: query
+          description: The id of the thing it is brought into; without it the import makes a new one.
+          schema: { type: string }
+        - name: confirm
+          in: query
+          description: The person approved what the check found.
+          schema: { type: boolean, default: false }
+        - name: approval
+          in: query
+          description: >
+            With confirm, the `approval` the check answered. The import is refused when it would run anything other
+            than what that check listed.
+          schema: { type: string }
+        - name: text
+          in: query
+          description: >
+            Answers one of the check's `agentTexts` instead, by its place in the list from 0: one whose `text` was
+            null, too long for that answer. Send the same file; nothing is imported.
+          schema: { type: integer, minimum: 0 }
+      requestBody:
+        required: true
+        content:
+          application/gzip:
+            schema: { type: string, format: binary, description: 'The .json.gz file, as it was downloaded.' }
+      responses:
+        '200':
+          description: Checked; nothing was imported
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccountImportResponse' }
+        '202':
+          description: Approved, and queued
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccountImportResponse' }
+        '403':
+          description: The person may not do so with it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '404':
+          description: No add-on that is on has the kind, or there is no such thing
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '409':
+          description: Another import into the thing is under way, another file of the account is being checked, the server is working on other exports and imports (try again in a minute), or what the file would run here is not what was approved
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '413':
+          description: The upload is larger than account.importMaxMb, 16 MB unless it is set
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '422':
+          description: >
+            The file cannot be imported, or is of another kind.
+            `error.reasons` names every problem.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '429':
+          description: >
+            It was imported as often as the kind allows in 24 hours.
+            `error.retryAt` says when the next one is taken.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /account/paused-tasks:
+    get:
+      tags: [Account]
+      summary: The account's paused work
+      description: >
+        When somebody stops working on an account, the schedules they made or
+        changed last there are paused, and so are the agents' tasks of theirs
+        not begun. They wait here, the longest paused first, until an admin of
+        the account starts them again. At most 500 are listed.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tasks:
+                    type: array
+                    items: { $ref: '#/components/schemas/PausedTask' }
+                  total: { type: integer, format: int64, description: 'All of them, those past the limit too.' }
+        '403':
+          description: The person is not an admin of the account.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '503':
+          description: The add-on that signs people in did not say whether they are; try again.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /account/paused-tasks/start:
+    post:
+      tags: [Account]
+      summary: Start paused work again
+      description: >
+        Starts the tasks it is sent, or up to 500 with `all`. They belong to
+        whoever starts them from then on. A repeating schedule goes on with
+        its next time; the runs it missed are not made up for. A task that is
+        not paused is left out of the answer.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: Either `taskIds`, at most 500, or `all`.
+              properties:
+                taskIds: { type: array, maxItems: 500, items: { type: string } }
+                all: { type: boolean }
+      responses:
+        '200':
+          description: The tasks started
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  started: { type: array, items: { type: string } }
+        '403':
+          description: The person is not an admin of the account.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '503':
+          description: The add-on that signs people in did not say whether they are; try again.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '422': { $ref: '#/components/responses/InvalidPayload' }
+
+  /account/paused-work:
+    get:
+      tags: [Account]
+      summary: The account's paused triggers and steps
+      description: >
+        The event triggers and workflow steps paused when somebody stopped
+        working on the account, the longest paused first. While several people
+        work in it, `agentMade` lists what an agent made that nobody is known
+        for, which runs. Once somebody has left it, `hooks` and
+        `slackChannels` list what they may know or reach, which goes on as it
+        is until changed, and `leftUserIds` says who left, but for those who
+        have since deleted their account. At most 500 triggers and 500 steps
+        are listed.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  paused:
+                    type: array
+                    items: { $ref: '#/components/schemas/Automation' }
+                  total:
+                    type: integer
+                    description: How many triggers and steps wait, past those listed.
+                  agentMade:
+                    type: array
+                    items: { $ref: '#/components/schemas/Automation' }
+                  hooks:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string }
+                        name: { type: string }
+                        enabled: { type: boolean }
+                  slackChannels:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        workspaceId: { type: string }
+                        name: { type: string }
+                  leftUserIds:
+                    type: array
+                    items: { type: string }
+        '403':
+          description: The person is not an admin of the account.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '503':
+          description: The add-on that signs people in did not answer; try again.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /account/paused-work/start:
+    post:
+      tags: [Account]
+      summary: Start paused triggers and steps again
+      description: >
+        Starts the triggers and steps it is sent, or all of them with `all`.
+        They belong to whoever starts them from then on. What an event set off
+        while they were paused is not made up for. One that is not paused is
+        left out of the answer.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: Either `triggerIds` and `stepIds`, at most 500 together, or `all`.
+              properties:
+                triggerIds: { type: array, maxItems: 500, items: { type: string } }
+                stepIds: { type: array, maxItems: 500, items: { type: string } }
+                all: { type: boolean }
+      responses:
+        '200':
+          description: The ids of those started
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  started: { type: array, items: { type: string } }
+        '403':
+          description: The person is not an admin of the account.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '503':
+          description: The add-on that signs people in did not say whether they are; try again.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '422': { $ref: '#/components/responses/InvalidPayload' }
 
   /account/presets:
     get:
@@ -2119,6 +2653,15 @@ paths:
                 panoDocId:
                   type: string
                   description: A Pano doc of the account to link the task to as it is created; for a doc that is not found, no task is created.
+                blockerTaskIds:
+                  type: array
+                  maxItems: 20
+                  items: { type: string }
+                  description: |
+                    Tasks of the account the new one waits on: no agent is
+                    given it until each of them is `completed`. For one that
+                    is not found, or that repeats on a schedule, no task is
+                    created.
       responses:
         '201':
           description: Created
@@ -2126,6 +2669,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/TaskEnvelope' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '400': { $ref: '#/components/responses/InvalidSchedule' }
         '422': { $ref: '#/components/responses/InvalidPayload' }
         '429': { $ref: '#/components/responses/RateLimited' }
 
@@ -2139,7 +2683,8 @@ paths:
         Categories collapse several statuses: `ongoing` also counts `blocked`,
         `scheduled` counts `cron`, and `completed` counts `rejected`.
         `blocked` counts blocked tasks on their own, and `queued` the
-        not started tasks assigned to the agent.
+        not started tasks assigned to the agent. A `paused` schedule
+        counts as scheduled, and another paused task as not started.
       responses:
         '200':
           description: OK
@@ -2232,6 +2777,40 @@ paths:
                     nullable: true
                     allOf:
                       - $ref: '#/components/schemas/TaskPlan'
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/InvalidPayload' }
+
+  /workspaces/{id}/tasks/{taskID}/people:
+    parameters:
+      - $ref: '#/components/parameters/WorkspaceId'
+      - $ref: '#/components/parameters/TaskId'
+    get:
+      tags: [Tasks]
+      summary: Name the people a task's messages and status changes name
+      description: >-
+        Messages, status changes and tasks can record who acted. Only people
+        referenced by the task itself are named.
+      responses:
+        '200':
+          description: The people, empty when the task names none
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [people]
+                properties:
+                  people:
+                    type: array
+                    items:
+                      type: object
+                      required: [id]
+                      properties:
+                        id: { type: string }
+                        name: { type: string }
+                        picture: { type: string }
+                        former:
+                          type: boolean
+                          description: Their account was deleted; no name or picture is left.
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/InvalidPayload' }
 
@@ -2448,6 +3027,55 @@ paths:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
         '422': { $ref: '#/components/responses/InvalidPayload' }
 
+  /workspaces/{id}/tasks/{taskID}/blockers:
+    parameters:
+      - $ref: '#/components/parameters/WorkspaceId'
+      - $ref: '#/components/parameters/TaskId'
+    patch:
+      tags: [Tasks]
+      summary: Change what a task waits on
+      description: |
+        Adds and removes tasks this one waits on, all or none, until it
+        starts. No agent is given it while one of them is not `completed`.
+        A link that is already there, or already gone, changes nothing.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                addTaskIds:
+                  type: array
+                  items: { type: string }
+                  description: Tasks of the account to wait on; at most 20 in all.
+                removeTaskIds:
+                  type: array
+                  items: { type: string }
+                  description: Tasks to wait on no more.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  task: { $ref: '#/components/schemas/Task' }
+                  blockedBy:
+                    type: array
+                    items: { $ref: '#/components/schemas/TaskBlocker' }
+                  blocks:
+                    type: array
+                    items: { $ref: '#/components/schemas/TaskBlocker' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: The task has started, or tasks would wait on each other
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '422': { $ref: '#/components/responses/InvalidPayload' }
+
   /workspaces/{id}/tasks/{taskID}/workspace:
     parameters:
       - $ref: '#/components/parameters/WorkspaceId'
@@ -2455,6 +3083,11 @@ paths:
     patch:
       tags: [Tasks]
       summary: Move a task to another workspace
+      description: >-
+        The agent the task leaves has its turn on it stopped, as at Stop, and
+        anything more it asks for the task is refused. An ongoing task of an
+        agent goes back to notstarted and is offered to the destination's agent.
+        Messages still waiting for an agent go with it.
       requestBody:
         required: true
         content:
@@ -2473,7 +3106,16 @@ paths:
           description: OK
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/TaskEnvelope' }
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/TaskEnvelope'
+                  - type: object
+                    properties:
+                      turnGoesOn:
+                        type: boolean
+                        description: >-
+                          Sent as true when the agent the task left cannot be
+                          stopped, and may still be in a turn on it.
         '422': { $ref: '#/components/responses/InvalidPayload' }
 
   /workspaces/{id}/tasks/{taskID}/handoff:
@@ -2572,6 +3214,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/TaskEnvelope' }
+        '400': { $ref: '#/components/responses/InvalidSchedule' }
         '422': { $ref: '#/components/responses/InvalidPayload' }
         '409': { description: 'The task is neither scheduled nor not started.', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
 
@@ -2743,7 +3386,8 @@ paths:
       summary: Ask the agent to stop working on a task
       description: |
         A message to the agent, not a state change: the task's own status is
-        untouched, and the agent decides what happens next.
+        untouched, and the agent decides what happens next. The messages
+        waiting for the agent stay in the task marked `notDelivered`.
       responses:
         '200':
           description: The agent acted on the request
@@ -2776,6 +3420,92 @@ paths:
               schema: { $ref: '#/components/schemas/SimpleError' }
 
   # ── Attachments ─────────────────────────────────────────────────────────────
+  /workspaces/{id}/tasks/{taskID}/end-turn:
+    parameters:
+      - $ref: '#/components/parameters/WorkspaceId'
+      - $ref: '#/components/parameters/TaskId'
+    post:
+      tags: [Tasks]
+      summary: Stop the running turn (Send Now)
+      description: |
+        A message to the agent, not a state change: the task's own status is
+        untouched, and the agent decides what happens next. The messages
+        waiting for the agent go next, in their order.
+      responses:
+        '200':
+          description: The agent acted on the request
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  stopped: { type: boolean }
+                  approvalsDenied: { type: integer }
+        '400':
+          description: Invalid task id
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SimpleError' }
+        '403':
+          description: Not your task
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SimpleError' }
+        '404':
+          description: No agent connected for this workspace
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SimpleError' }
+        '409':
+          description: Nothing was stopped, either because the connected agent cannot be stopped or because it has nothing running for this task
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SimpleError' }
+
+  # ── Attachments ─────────────────────────────────────────────────────────────
+  /workspaces/{id}/tasks/{taskID}/messages/{messageID}/send:
+    parameters:
+      - $ref: '#/components/parameters/WorkspaceId'
+      - $ref: '#/components/parameters/TaskId'
+      - name: messageID
+        in: path
+        required: true
+        schema: { type: string }
+    post:
+      tags: [Tasks]
+      summary: Send the agent a message a Stop left undelivered
+      description: |
+        Hands over one message marked `notDelivered`, and reopens a task that
+        is blocked, completed or rejected, as a reply does. A message sent
+        already changes nothing. A task assigned to a person is refused with
+        409, and the message keeps its mark.
+      responses:
+        '200':
+          description: The task as it is now
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  task: { $ref: '#/components/schemas/Task' }
+        '404':
+          description: No such workspace or task
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SimpleError' }
+        '409':
+          description: |
+            The task is assigned to a person, or was reassigned, moved or
+            closed meanwhile. The message keeps its mark.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SimpleError' }
+        '422':
+          description: An id is not valid
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SimpleError' }
+
   /workspaces/{id}/tasks/{taskID}/attachments/{attachmentID}:
     parameters:
       - $ref: '#/components/parameters/WorkspaceId'
@@ -2932,6 +3662,7 @@ paths:
                 properties:
                   eventTrigger: { $ref: '#/components/schemas/EventTrigger' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '400': { $ref: '#/components/responses/InvalidSchedule' }
         '422': { $ref: '#/components/responses/InvalidPayload' }
 
   /events/{id}/triggers/{triggerID}:
@@ -2970,6 +3701,7 @@ paths:
                 properties:
                   eventTrigger: { $ref: '#/components/schemas/EventTrigger' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '400': { $ref: '#/components/responses/InvalidSchedule' }
         '422': { $ref: '#/components/responses/InvalidPayload' }
     delete:
       tags: [Events]
@@ -3600,7 +4332,7 @@ paths:
               type: object
               required: [endpoint, keys, workspaceId]
               properties:
-                endpoint: { type: string }
+                endpoint: { type: string, description: The https address of a public push service. Any other is refused with 422. }
                 keys:
                   type: object
                   properties:
@@ -3853,7 +4585,7 @@ components:
       in: query
       required: false
       schema: { type: string, enum: [pending_approval] }
-      description: Named filter. `pending_approval` selects tasks whose most recent message is a permission request.
+      description: Named filter. `pending_approval` selects the open tasks with a pending approval, or a pending question within its deadline, whatever was written after it.
     Limit:
       name: limit
       in: query
@@ -3875,6 +4607,11 @@ components:
 
     RateLimited:
       description: Too many of these from the account in a short time; try again shortly.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    InvalidSchedule:
+      description: The `cronSchedule` cannot be read or is not allowed; the message says why.
       content:
         application/json:
           schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -3955,6 +4692,11 @@ components:
             message: { type: string }
             code: { type: integer }
             reason: { type: string, description: 'Set on a refusal a screen tells apart from others of its status, as an add-on may name one.' }
+            reasons:
+              type: array
+              description: Every problem of a file POST /account/import refuses.
+              items: { type: string }
+            retryAt: { type: string, format: date-time, description: When a refused export or import may be tried again. }
 
     SimpleError:
       type: object
@@ -3971,6 +4713,18 @@ components:
         email: { type: string }
         name: { type: string }
         picture: { type: string }
+        noAccount:
+          type: object
+          description: >-
+            Only for a person who has no account of their own to work in, as an
+            add-on may say. Every other request but their export, deleting the
+            account and the add-on's own is then refused with a 403,
+            `X-AgentRQ-Refusal: no_account`.
+          properties:
+            pages:
+              type: array
+              items: { type: string }
+              description: The web app's paths they can use. They are sent to the first.
         cacheKey:
           type: string
           description: >-
@@ -3995,6 +4749,10 @@ components:
             Every origin this server's web app is served at, lowercase, the
             one it hands out first. A link at any of them is a page of the
             app; another region's origin is never among them.
+        exportsOff:
+          type: array
+          items: { type: string }
+          description: The kinds of file the server's admin lets nobody export, of `account`, `team` and `project`.
         region:
           type: object
           description: The region the account is in. Absent on a server with no regions.
@@ -4027,6 +4785,20 @@ components:
             Whether the agent has a question waiting in its terminal for a
             person, as its machine's agentrqd last said. Absent when not, and
             from a write's answer, which does not read it.
+        noAnswerSince:
+          type: string
+          format: date-time
+          description: |
+            Since when the workspace's agent, which has a task, has shown no
+            sign of life. Present after ten minutes of that; absent while it
+            answers or waits for a person, and from a write's answer.
+        noAnswerSessionId:
+          type: string
+          description: The session of the agent that noAnswerSince speaks of.
+        noAnswerTaskIds:
+          type: array
+          items: { type: string }
+          description: The ongoing tasks that agent is on.
         agentSupportsStop: { type: boolean }
         agentEndsTurns:
           type: boolean
@@ -4221,6 +4993,16 @@ components:
             Present only when a single memory was requested by name; the list
             omits it.
 
+    AccountExportFile:
+      type: object
+      description: An attachment, or a file of a Pano doc, whose content is not in the export. A server whose admin allows the link's host fetches it once the file is imported.
+      properties:
+        id: { type: string }
+        name: { type: string }
+        type: { type: string }
+        size: { type: integer, format: int64, description: 'In bytes; not there when the server does not know it, as of an older attachment.' }
+        url: { type: string, description: 'Where anybody can read it; not there on a server that keeps no lasting public links.' }
+        linked: { type: boolean, description: "The Pano doc's text links to it." }
     AccountExport:
       type: object
       description: >
@@ -4259,6 +5041,20 @@ components:
               forkOfId: { type: string }
               createdAt: { type: string, format: date-time }
               archivedAt: { type: string, format: date-time, nullable: true }
+              notifications:
+                type: object
+                properties:
+                  taskCreated: { type: boolean }
+                  taskStatusUpdated: { type: boolean }
+                  taskReceivedMessage: { type: boolean }
+                  workspaceArchived: { type: boolean }
+                  workspaceUnarchived: { type: boolean }
+                  agentNeedsInput: { type: boolean }
+                  email: { type: boolean }
+              clearContextDefault: { type: boolean }
+              inputSendDelaySeconds: { type: integer }
+              allowAllCommands: { type: boolean, description: Whether it was on. An import says so and never turns it on. }
+              allowedTools: { type: boolean, description: "Whether it had any, never which. An import says so and allows none." }
         memories:
           type: array
           items:
@@ -4278,6 +5074,101 @@ components:
               markdown: { type: string }
               createdAt: { type: string, format: date-time }
               updatedAt: { type: string, format: date-time }
+              files: { type: array, items: { $ref: '#/components/schemas/AccountExportFile' } }
+        events:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              name: { type: string }
+              payloadGuidelines: { type: string }
+        triggers:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              eventId: { type: string }
+              emitEventId: { type: string, description: The event its task publishes when it is done. }
+              workspaceId: { type: string }
+              title: { type: string }
+              body: { type: string }
+              assignee: { type: string, enum: [human, agent] }
+              createdBy: { type: string }
+              allowAllCommands: { type: boolean, description: An import never takes it over. }
+              paused: { type: boolean }
+              targetKind: { type: string, description: An add-on's target that it works in instead of a workspace. }
+              targetId: { type: string }
+        workflows:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              name: { type: string }
+              description: { type: string }
+              startEventId: { type: string }
+              layout: { description: Opaque canvas state. }
+        workflowSteps:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              workflowId: { type: string }
+              eventId: { type: string }
+              emitEventId: { type: string, description: The event its task publishes when it is done. }
+              workspaceId: { type: string }
+              title: { type: string }
+              body: { type: string }
+              assignee: { type: string, enum: [human, agent] }
+              createdBy: { type: string }
+              allowAllCommands: { type: boolean, description: An import never takes it over. }
+              paused: { type: boolean }
+        skills:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              name: { type: string }
+              disabled: { type: boolean }
+              createdAt: { type: string, format: date-time }
+              updatedAt: { type: string, format: date-time }
+        skillFiles:
+          type: array
+          items:
+            type: object
+            properties:
+              skillId: { type: string }
+              path: { type: string }
+              content: { type: string }
+        skillWorkspaces:
+          type: array
+          description: The workspaces each skill is on in.
+          items:
+            type: object
+            properties:
+              skillId: { type: string }
+              workspaceId: { type: string }
+        taskBlockers:
+          type: array
+          description: Which task waits until which other is completed. Not in a file of v0.36.0 or before.
+          items:
+            type: object
+            properties:
+              taskId: { type: string }
+              blockerId: { type: string }
+        panoDocTasks:
+          type: array
+          description: The tasks each Pano doc is linked to. Not in a file of v0.36.0 or before.
+          items:
+            type: object
+            properties:
+              docId: { type: string }
+              taskId: { type: string }
+              unticked: { type: boolean, description: "Whether the task's items in the doc stay unticked although it is done." }
         tasks:
           type: array
           items:
@@ -4290,19 +5181,193 @@ components:
               body: { type: string }
               status: { type: string }
               createdBy: { type: string }
+              createdByName:
+                type: string
+                description: The person who created it, when one did.
               assignee: { type: string }
               cronSchedule: { type: string }
               missedAt: { type: string, format: date-time }
               createdAt: { type: string, format: date-time }
               updatedAt: { type: string, format: date-time }
+              completionTriggerType: { type: integer, description: 'What it publishes when it is done: 1 its event, 2 the start of its workflow; else not there.' }
+              eventId: { type: string }
+              workflowId: { type: string }
+              workflowDepth: { type: integer }
+              fromEventId: { type: string, description: The event that made it. }
+              attachments: { type: array, items: { $ref: '#/components/schemas/AccountExportFile' } }
               messages:
                 type: array
                 items:
                   type: object
                   properties:
                     sender: { type: string }
+                    personName:
+                      type: string
+                      description: Who wrote it, or answered it, when a person did.
                     text: { type: string }
                     createdAt: { type: string, format: date-time }
+                    attachments: { type: array, items: { $ref: '#/components/schemas/AccountExportFile' } }
+        sections:
+          type: object
+          description: What the server's add-ons keep of the account, by the add-on's name.
+          additionalProperties:
+            type: object
+            properties:
+              version: { type: integer, description: The shape of `data`. }
+              data: { description: In a shape of the add-on's own. }
+
+    AccountImportTextResponse:
+      type: object
+      properties:
+        text: { type: string }
+    AccountImportResponse:
+      type: object
+      properties:
+        maxBytes: { type: integer, description: The most a file may be on this server. }
+        import:
+          type: object
+          nullable: true
+          properties:
+            id: { type: string, description: Not there for a file only checked. }
+            status: { type: string, enum: [checked, queued, running, done, failed] }
+            createdAt: { type: string, format: date-time }
+            finishedAt: { type: string, format: date-time }
+            counts:
+              type: object
+              nullable: true
+              description: What it brings in, or brought in; null while it waits or runs, and once it failed.
+              properties:
+                workspaces: { type: integer, description: 'Those it adds; the supervisor''s merges and is not counted.' }
+                tasks: { type: integer }
+                messages: { type: integer }
+                memories: { type: integer }
+                presets: { type: integer }
+                panoDocs: { type: integer }
+                settings: { type: integer }
+                events: { type: integer }
+                triggers: { type: integer }
+                workflows: { type: integer }
+                skills: { type: integer }
+                activeTriggers:
+                  type: array
+                  description: The triggers that make tasks here, each with its event and workspace, and whether it comes in paused.
+                  items: { type: string }
+                activeSteps:
+                  type: array
+                  description: The workflow steps that make tasks here, each with its event, workspace and workflow, and whether it comes in paused.
+                  items: { type: string }
+                addOns:
+                  type: array
+                  description: What the add-ons' sections bring in.
+                  items:
+                    type: object
+                    properties:
+                      label: { type: string }
+                      count: { type: integer }
+                schedules:
+                  type: array
+                  description: The titles of the scheduled tasks that run again here.
+                  items: { type: string }
+                activeTriggerTexts:
+                  type: array
+                  description: >
+                    All an agent is told by each of activeTriggers, in their order, up to 2 MB with the two others;
+                    empty but for a file that was only checked. Anybody can write one: show it as plain text.
+                  items: { type: string }
+                activeStepTexts:
+                  type: array
+                  description: The same of each of activeSteps.
+                  items: { type: string }
+                scheduleTexts:
+                  type: array
+                  description: The same of each of schedules.
+                  items: { type: string }
+                scheduleTimes:
+                  type: array
+                  description: When, as a cron expression, and where each of schedules runs; empty as the texts are.
+                  items: { type: string }
+                completedTasks:
+                  type: array
+                  description: The tasks that were here already, each with what it starts from now on when it is done; only from the first file with events after an older one.
+                  items: { type: string }
+                completedTaskTexts:
+                  type: array
+                  description: What an agent is told more by each of completedTasks; as the texts above.
+                  items: { type: string }
+                completedWorkspaces:
+                  type: array
+                  description: The workspaces that were here already, each with the settings the file changes; as completedTasks.
+                  items: { type: string }
+                shown:
+                  type: array
+                  description: What the file of an add-on's own kind has the person see by name.
+                  items:
+                    type: object
+                    properties:
+                      label: { type: string }
+                      items: { type: array, items: { type: string } }
+                agentTexts:
+                  type: array
+                  description: >
+                    Every text the file brings in that agents may read by themselves; empty but for a file only checked.
+                    To be shown as text, never rendered.
+                  items:
+                    type: object
+                    properties:
+                      kind: { type: string, description: 'workspace, note, memory, skill, preset, panoDoc, event or workflow; in the file of an add-on''s own kind, words of the add-on''s to show.' }
+                      title: { type: string }
+                      text: { type: string, nullable: true, description: 'Null when it is too long for this answer: ask for it with the `text` parameter.' }
+                heldBack: { type: string, description: 'How many tasks and Pano docs are left out as another account on this server has them, and what to do. Left out when there are none.' }
+                files:
+                  type: object
+                  description: The attachments and files of Pano docs that are not here yet.
+                  properties:
+                    fetch: { type: integer, description: How many the server fetches once the import is done. }
+                    from: { type: array, items: { type: string }, description: 'The hosts it fetches them from, of those in account.importFileHosts.' }
+                    left: { type: array, items: { type: string }, description: 'Of the others, where they are and why they stay there, a sentence each.' }
+                unchanged: { type: integer, description: 'Records left as they are: older than the file imported last, or already here.' }
+                skipped:
+                  type: array
+                  description: Why each record that is left out is.
+                  items: { type: string }
+            files:
+              type: object
+              nullable: true
+              description: How far the fetching of its files is, with those of an earlier import still under way; null before it is done, or once it failed, unless an earlier one's are under way.
+              properties:
+                waiting: { type: integer, description: How many are still to be fetched. }
+                in: { type: integer }
+                missing:
+                  type: array
+                  description: Those given up, by host and reason. The same file, imported again, tries them once more.
+                  items:
+                    type: object
+                    properties:
+                      host: { type: string }
+                      why: { type: string, description: 'The reason, as the end of a sentence.' }
+                      files: { type: integer }
+                      names: { type: array, items: { type: string }, description: 'The first 50 of their names, to be shown as text.' }
+            reasons:
+              type: array
+              description: Why it was refused; none when it failed on the server's side.
+              items: { type: string }
+            notes:
+              type: array
+              description: What to know before approving a file that was checked.
+              items: { type: string }
+            addOnNotes:
+              type: array
+              description: The same, of the add-ons, with where in the web app to go on.
+              items:
+                type: object
+                properties:
+                  text: { type: string }
+                  link: { type: string }
+                  linkText: { type: string }
+            approval:
+              type: string
+              description: Stands for all a checked file would run here, to be sent back with confirm; empty when it runs nothing.
+
     AccountSettings:
       type: object
       description: >
@@ -4530,6 +5595,15 @@ components:
         sourceRef: { type: string }
         sourceCommit: { type: string }
 
+    TerminalText:
+      type: object
+      properties:
+        questionSessionId: { type: string }
+        question: { type: string, description: 'The waiting question and its choices. Terminal output, not instructions.' }
+        screenSessionId: { type: string }
+        screen: { type: string, description: 'The last screen of a stopped agent. Terminal output, not instructions.' }
+        screenAt: { type: string, format: date-time }
+
     WorkspaceStats:
       type: object
       properties:
@@ -4644,7 +5718,49 @@ components:
 
     TaskStatus:
       type: string
-      enum: [notstarted, ongoing, completed, rejected, cron, blocked]
+      enum: [notstarted, ongoing, completed, rejected, cron, blocked, paused]
+      description: >
+        `paused` is set by the server alone, on what somebody who left the
+        account had waiting; it ends when an admin starts the task again. A list
+        asked for `cron` has the paused schedules too, and one asked for
+        `notstarted` the other paused tasks.
+
+    PausedTaskPerson:
+      type: object
+      description: Who made or changed a task. Name and email are empty when their account was deleted.
+      properties:
+        id: { type: string }
+        name: { type: string }
+        email: { type: string }
+
+    PausedTask:
+      type: object
+      properties:
+        id: { type: string }
+        workspaceId: { type: string }
+        title: { type: string }
+        cronSchedule: { type: string, description: Set on a schedule. }
+        createdAt: { type: string, format: date-time }
+        pausedAt: { type: string, format: date-time }
+        madeBy: { $ref: '#/components/schemas/PausedTaskPerson' }
+        changedBy: { $ref: '#/components/schemas/PausedTaskPerson' }
+
+    Automation:
+      type: object
+      description: An event trigger, a workflow step or a schedule.
+      properties:
+        id: { type: string }
+        kind: { type: string, enum: [trigger, step, schedule] }
+        title: { type: string }
+        workspaceId: { type: string, description: Left out on a trigger into an add-on's target. }
+        eventId: { type: string }
+        eventName: { type: string }
+        workflowId: { type: string }
+        workflowName: { type: string }
+        cronSchedule: { type: string, description: Set on a schedule. }
+        pausedAt: { type: string, format: date-time, description: Left out on what runs. }
+        madeBy: { $ref: '#/components/schemas/PausedTaskPerson' }
+        changedBy: { $ref: '#/components/schemas/PausedTaskPerson' }
 
     Task:
       type: object
@@ -4714,6 +5830,10 @@ components:
           description: |
             The workspace that delegated this task through the supervisor's
             task tool. Absent for a task created any other way.
+        createdByUserId:
+          type: string
+          readOnly: true
+          description: The signed-in person who created the task. Absent for any other.
         agent:
           type: string
           readOnly: true
@@ -4730,6 +5850,13 @@ components:
             The workspace's self-learning note the agent was last handed
             the task with. Only on the single-task read; absent when no
             hand-off has been recorded.
+        waitingOn:
+          type: integer
+          readOnly: true
+          description: |
+            How many of the tasks this one waits on are not completed. Absent
+            when it was not looked up, which says nothing of it: on the live
+            stream, keep the number known before.
         chosenAgent:
           type: string
           description: |
@@ -4750,6 +5877,15 @@ components:
             The session mode of `chosenAgent` (such as `plan`) the task's first
             session opens in. Only a mode that still asks before a tool runs is
             used; any other is ignored.
+
+    TaskBlocker:
+      type: object
+      description: A task at the other end of a link, in any workspace of the account.
+      properties:
+        id: { type: string }
+        workspaceId: { type: string }
+        title: { type: string }
+        status: { $ref: '#/components/schemas/TaskStatus' }
 
     TaskEnvelope:
       type: object
@@ -4773,6 +5909,14 @@ components:
             properties:
               id: { type: string }
               title: { type: string }
+        blockedBy:
+          type: array
+          description: The tasks this one waits on, the first linked first; absent when it has none.
+          items: { $ref: '#/components/schemas/TaskBlocker' }
+        blocks:
+          type: array
+          description: The tasks waiting on this one; absent when there are none.
+          items: { $ref: '#/components/schemas/TaskBlocker' }
         agentDraft:
           type: object
           readOnly: true
@@ -4801,6 +5945,9 @@ components:
         toState:
           type: string
           description: A task status, or needsinput while a question to the human is pending.
+        byUserId:
+          type: string
+          description: The signed-in person who made the change. Absent for any other.
         agent:
           type: string
           description: The agent that made the change, as it names itself (e.g. claude-code). Absent when a person or the server made it.
@@ -4877,6 +6024,9 @@ components:
         taskId: { type: string }
         userId: { type: string }
         sender: { type: string }
+        byUserId:
+          type: string
+          description: The signed-in person who wrote a person's message, or answered an agent's card.
         text: { type: string }
         attachments:
           type: array
@@ -4885,6 +6035,8 @@ components:
         agent: { type: string, description: "The agent that wrote an agent's message." }
         agentModel: { type: string }
         agentEffort: { type: string }
+        waitsForAgent: { type: boolean, description: "The agent is not known to have the message yet." }
+        notDelivered: { type: boolean, description: "A Stop kept the message from the agent; it can be sent." }
 
     ToolCall:
       type: object
@@ -5062,6 +6214,7 @@ components:
         left out. A trigger into a target has no assignee, schedule,
         command rule or event to emit.
       properties:
+        status: { type: string, enum: [paused], description: "Set while it waits for an admin since somebody left; the event makes nothing of it." }
         id: { type: string }
         createdAt: { type: string, format: date-time }
         eventId: { type: string }
@@ -5128,6 +6281,7 @@ components:
         body: { type: string }
         assignee: { type: string, enum: [human, agent] }
         allowAllCommands: { type: boolean }
+        status: { type: string, enum: [paused], description: "Set while it waits for an admin since somebody left; the event makes nothing of it." }
 
 security:
   - sessionCookie: []

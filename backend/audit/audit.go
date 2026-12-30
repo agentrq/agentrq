@@ -6,7 +6,8 @@
 // so a log pipeline can keep them apart with one filter. Each line says who
 // (user_id, base62, or actor), did what (action), to what, from where (ip)
 // and with what outcome; never an email, a name, a token, a secret or a
-// config value.
+// config value. A signed-in person's line also says whose account they work
+// on (account_id), which an add-on can make another than their own.
 //
 // Public, not internal, so an add-on in another module logs the same way.
 package audit
@@ -26,10 +27,12 @@ type Action string
 
 // Authentication.
 const (
-	AuthLogin   Action = "auth.login"
-	AuthLogout  Action = "auth.logout"
-	AdminLogin  Action = "admin.login"
-	AdminLogout Action = "admin.logout"
+	AuthLogin  Action = "auth.login"
+	AuthLogout Action = "auth.logout"
+	// The session put on another account the person may work on, or back.
+	AuthAccountSwitch Action = "auth.account.switch"
+	AdminLogin        Action = "admin.login"
+	AdminLogout       Action = "admin.logout"
 )
 
 // A signed-in person refused by the add-on that decides what they may do;
@@ -49,6 +52,7 @@ const (
 	AccountHookRegistrationCreate Action = "account.hook.registration.create"
 	AccountHookRegistrationDelete Action = "account.hook.registration.delete"
 	AccountHookTokenRotate        Action = "account.hook.token.rotate"
+	AccountAgentTokensRevoke      Action = "account.agent_tokens.revoke"
 	AccountGitHubConnect          Action = "account.github.connect"
 	AccountGitHubDisconnect       Action = "account.github.disconnect"
 	AccountGitLabConnect          Action = "account.gitlab.connect"
@@ -67,18 +71,52 @@ const (
 	AdminHookEnable         Action = "admin.hook.enable"
 	AdminHookDelete         Action = "admin.hook.delete"
 	// Who may sign in to the admin pages, and the provider they do it with.
-	AdminUserCreate Action = "admin.user.create"
-	AdminUserDelete Action = "admin.user.delete"
-	AdminOidcUpdate Action = "admin.oidc.update"
+	AdminUserCreate    Action = "admin.user.create"
+	AdminUserDelete    Action = "admin.user.delete"
+	AdminOidcUpdate    Action = "admin.oidc.update"
+	AdminTestEmailSend Action = "admin.test_email.send"
+	// An email to every account: its test, its start and end, and how fast
+	// they go.
+	AdminMailingTestSend   Action = "admin.mailing_test.send"
+	AdminMailingSend       Action = "admin.mailing.send"
+	AdminMailingStop       Action = "admin.mailing.stop"
+	AdminMailingRateUpdate Action = "admin.mailing.rate.update"
 	// Everything stored encrypted was encrypted with a new key.
 	AdminEncryptionKeyRotate Action = "admin.encryption_key.rotate"
 )
 
+// Data coming into the server.
+const (
+	// AccountImport is how an import ended, once for each that was approved, or
+	// twice when the reply to its end was lost.
+	AccountImport        Action = "account.import"
+	AccountImportApprove Action = "account.import.approve"
+	// AccountImportFileAdd is how the files an import had fetched ended,
+	// once for all of them.
+	AccountImportFileAdd Action = "account.import_file.add"
+	// AccountImportFileStop is a person who stopped that.
+	AccountImportFileStop Action = "account.import_file.stop"
+	// The same of a file of an add-on's kind.
+	AccountDataFileImport        Action = "account.data_file.import"
+	AccountDataFileImportApprove Action = "account.data_file.import.approve"
+	// The uploaded file of either, which waits in the file store.
+	AccountImportFileStore  Action = "account.import.file.store"
+	AccountImportFileDelete Action = "account.import.file.delete"
+)
+
 // Data leaving the server or being destroyed.
 const (
-	AccountExport Action = "account.export"
+	// AccountExport is how an export ended: taken whole, or broken off.
+	AccountExport      Action = "account.export"
+	AccountExportStart Action = "account.export.start"
+	// The same of a file of an add-on's kind, such as a team's.
+	AccountDataFileExport      Action = "account.data_file.export"
+	AccountDataFileExportStart Action = "account.data_file.export.start"
 	// AccountDelete is an account deleted by its owner.
-	AccountDelete      Action = "account.delete"
+	AccountDelete Action = "account.delete"
+	// AccountDataDelete is everything an account owned deleted, the account
+	// kept.
+	AccountDataDelete  Action = "account.data.delete"
 	WorkspaceDelete    Action = "workspace.delete"
 	WorkspaceArchive   Action = "workspace.archive"
 	WorkspaceUnarchive Action = "workspace.unarchive"
@@ -92,6 +130,12 @@ const (
 	MachineEnrol               Action = "machine.enrol"
 	MachineSettingsUpdate      Action = "machine.settings.update"
 	MachineDelete              Action = "machine.delete"
+	// Sent after somebody left the account, and replaced once it is used.
+	MachineCredentialSend    Action = "machine.credential.send"
+	MachineCredentialReplace Action = "machine.credential.replace"
+	MachineCredentialRevoke  Action = "machine.credential.revoke"
+	// The account's person said a held machine is theirs.
+	MachineAccept Action = "machine.accept"
 	// MachineConnect is an agentrqd connecting with its machine token, or
 	// refused; MachineDisconnect its connection ending.
 	MachineConnect    Action = "machine.connect"
@@ -102,6 +146,7 @@ const (
 	// Terminals: an agent's process on the machine and its screen.
 	MachineTerminalStart       Action = "machine.terminal.start"
 	MachineTerminalStop        Action = "machine.terminal.stop"
+	MachineTerminalInterrupt   Action = "machine.terminal.interrupt"
 	MachineTerminalTicketIssue Action = "machine.terminal.ticket.issue"
 	MachineTerminalAttach      Action = "machine.terminal.attach"
 	MachineTerminalDetach      Action = "machine.terminal.detach"

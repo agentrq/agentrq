@@ -18,14 +18,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gofiber/fiber/v3"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/mustafaturan/monoflake"
+
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	mcpctrl "github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
-	"github.com/gofiber/fiber/v3"
-	"github.com/mustafaturan/monoflake"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
 // The error paths of the task routes: a request the mapper refuses, a
@@ -194,7 +197,7 @@ func (m *errPathCrud) CloseExpiredElicitation(context.Context, entity.CloseExpir
 func errPathTaskApp(h *handler) *fiber.App {
 	app := fiber.New()
 	app.Use(func(c fiber.Ctx) error {
-		c.Locals("user_id", errPathUser)
+		signedin.Set(c, errPathUser, errPathUser)
 		return c.Next()
 	})
 	h.router = app
@@ -319,7 +322,7 @@ func TestTaskRoutes_AnswerAControllerFailureWithItsStatus(t *testing.T) {
 				// write must not reach the agent or the stream.
 				srv := &fakeWorkspaceServer{}
 				bus := eventbus.New()
-				ch := bus.Subscribe(1, errPathUser)
+				ch := bus.Subscribe(1, errPathUser, errPathUser)
 				app := errPathTaskApp(&handler{
 					crud:       &errPathCrud{err: e.err},
 					mcpManager: &fakeMCPManager{server: srv},
@@ -365,7 +368,7 @@ func TestTaskRoutes_PublishWhatTheySucceededAt(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			bus := eventbus.New()
-			ch := bus.Subscribe(1, errPathUser)
+			ch := bus.Subscribe(1, errPathUser, errPathUser)
 			app := errPathTaskApp(&handler{
 				crud: &errPathCrud{task: entity.Task{ID: 2, WorkspaceID: 1, Title: "t", Status: "completed"}},
 				bus:  bus,
@@ -395,8 +398,8 @@ func TestTaskRoutes_PublishWhatTheySucceededAt(t *testing.T) {
 // A moved task leaves one workspace's stream and arrives in the other's.
 func TestMoveTask_AnnouncesTheTaskInItsNewWorkspace(t *testing.T) {
 	bus := eventbus.New()
-	dest := bus.Subscribe(3, errPathUser)
-	source := bus.Subscribe(1, errPathUser)
+	dest := bus.Subscribe(3, errPathUser, errPathUser)
+	source := bus.Subscribe(1, errPathUser, errPathUser)
 	app := errPathTaskApp(&handler{
 		crud: &errPathCrud{task: entity.Task{ID: 2, WorkspaceID: 3}},
 		bus:  bus,
@@ -666,6 +669,29 @@ func TestStopTask_ReportsWhatTheStopDid(t *testing.T) {
 	}
 }
 
+// A database that is away is no "nothing to stop", and no "too late": the
+// person is told to try again.
+func TestStopAndAnswerWhileTheTurnCannotBeRead(t *testing.T) {
+	away := &pgconn.PgError{Code: "57P01"}
+	app := errPathTaskApp(&handler{crud: &errPathCrud{access: true}, mcpManager: &fakeMCPManager{server: &fakeWorkspaceServer{
+		stopOutcome: mcpctrl.StopOutcome{Err: away}, elicitErr: errors.New("not found (expired)"), elicitNotHeld: away}}})
+	for path, body := range map[string]string{"/stop": "", "/elicitation": `{"requestId":"r1","action":"accept"}`} {
+		if resp, b := errPathDo(t, app, http.MethodPost, "/workspaces/"+errPathWorkspace+"/tasks/"+errPathTask+path, body); resp.StatusCode != http.StatusServiceUnavailable {
+			t.Errorf("%s: status = %d, want 503 (body %s)", path, resp.StatusCode, b)
+		}
+	}
+}
+
+// The page closes the question, as for one closed past its deadline.
+func TestAnAnswerThatClosesAQuestionLeftBehind(t *testing.T) {
+	app := errPathTaskApp(&handler{crud: &errPathCrud{access: true}, mcpManager: &fakeMCPManager{server: &fakeWorkspaceServer{
+		elicitErr: errors.New("not found (expired)"), elicitNotHeld: mcpctrl.ErrQuestionLeft}}})
+	resp, b := errPathDo(t, app, http.MethodPost, "/workspaces/"+errPathWorkspace+"/tasks/"+errPathTask+"/elicitation", `{"requestId":"r1","action":"cancel"}`)
+	if resp.StatusCode != http.StatusGone || !strings.Contains(b, `"closed":true`) {
+		t.Errorf("status = %d, want 410 and closed (body %s)", resp.StatusCode, b)
+	}
+}
+
 func TestRespondToElicitation_ServerPaths(t *testing.T) {
 	path := "/workspaces/" + errPathWorkspace + "/tasks/" + errPathTask + "/elicitation"
 	body := `{"requestId":"r1","action":"accept","content":{"answer":"yes"}}`
@@ -691,7 +717,7 @@ func TestRespondToElicitation_ServerPaths(t *testing.T) {
 		// The agent has gone, and closing the question failed too: still gone,
 		// but nothing was closed and nothing is announced.
 		bus := eventbus.New()
-		ch := bus.Subscribe(1, errPathUser)
+		ch := bus.Subscribe(1, errPathUser, errPathUser)
 		app := errPathTaskApp(&handler{
 			crud:       &errPathCrud{access: true, closeErr: errPathDBDown},
 			mcpManager: &fakeMCPManager{server: &fakeWorkspaceServer{elicitErr: errors.New("nobody waiting")}},
@@ -716,16 +742,9 @@ func TestSSEEvents(t *testing.T) {
 	path := "/workspaces/" + errPathWorkspace + "/events"
 
 	t.Run("refuses a caller without access", func(t *testing.T) {
-		for name, ctrl := range map[string]*errPathCrud{
-			"no access":    {access: false},
-			"access error": {access: true, accessErr: errPathDBDown},
-		} {
-			t.Run(name, func(t *testing.T) {
-				app := errPathTaskApp(&handler{crud: ctrl, bus: eventbus.New()})
-				if resp, b := errPathDo(t, app, http.MethodGet, path, ""); resp.StatusCode != http.StatusForbidden {
-					t.Fatalf("status = %d, want 403 (body %s)", resp.StatusCode, b)
-				}
-			})
+		app := errPathTaskApp(&handler{crud: &errPathCrud{access: false}, bus: eventbus.New()})
+		if resp, b := errPathDo(t, app, http.MethodGet, path, ""); resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("status = %d, want 403 (body %s)", resp.StatusCode, b)
 		}
 	})
 
@@ -735,7 +754,7 @@ func TestSSEEvents(t *testing.T) {
 		// The stream never ends on its own, so the route reads the first two
 		// frames itself and answers with them, which also closes the stream.
 		app.Get("/workspaces/:id/events", func(c fiber.Ctx) error {
-			c.Locals("user_id", errPathUser)
+			signedin.Set(c, errPathUser, errPathUser)
 			if err := h.sseEvents()(c); err != nil {
 				return err
 			}
@@ -779,6 +798,35 @@ func TestSSEEvents(t *testing.T) {
 			t.Errorf("body = %q, want %q", body, want)
 		}
 	})
+}
+
+// A stream of a person on another account ends when the person is deleted.
+func TestSSEEventsEndForADeletedPersonOnAnotherAccount(t *testing.T) {
+	h := &handler{crud: &errPathCrud{access: true}, bus: eventbus.New()}
+	app := fiber.New()
+	app.Get("/workspaces/:id/events", func(c fiber.Ctx) error {
+		signedin.Set(c, "person", errPathUser)
+		if err := h.sseEvents()(c); err != nil {
+			return err
+		}
+		stream := c.RequestCtx().Response.BodyStream()
+		if d, ok := stream.(interface{ SetReadDeadline(time.Time) error }); ok {
+			_ = d.SetReadDeadline(time.Now().Add(5 * time.Second))
+		}
+		r := bufio.NewReader(stream)
+		if _, err := readSSEFrame(r); err != nil {
+			return err
+		}
+		h.bus.CloseUser("person")
+		if _, err := readSSEFrame(r); !errors.Is(err, io.EOF) {
+			return fmt.Errorf("the stream did not end: %w", err)
+		}
+		c.RequestCtx().Response.SetBodyString("ended")
+		return nil
+	})
+	if _, body := errPathDo(t, app, http.MethodGet, "/workspaces/"+errPathWorkspace+"/events", ""); body != "ended" {
+		t.Error(body)
+	}
 }
 
 // readSSEFrame reads one server-sent event: everything up to its blank line.

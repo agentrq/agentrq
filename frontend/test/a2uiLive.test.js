@@ -15,6 +15,7 @@ import A2uiSurface from '../src/components/a2ui/A2uiSurface.vue'
 import { mergeDataModel, patchSurface, sameJSON, shownValues } from '../src/a2ui/live.js'
 import { applyMessages } from '../src/a2ui/surface.js'
 import { BASIC_CATALOG_ID } from '../src/a2ui/validate.js'
+import { settle } from '../src/composables/useSettledAnswer.js'
 
 const v = (body) => ({ version: '1.0', ...body })
 const surfaceOf = (components, dataModel, surfaceId = 's1') => applyMessages([
@@ -232,5 +233,61 @@ describe('A2uiSurface, updated in place', () => {
     await nextTick()
     expect(q(el, 'a2ui-text').textContent.trim()).toBe('Step 2 of 3')
     expect(q(el, 'a2ui-text').dataset.changed).toBeUndefined()
+  })
+})
+
+describe('A2uiSurface, its buttons while the card changes', () => {
+  const card = (item) => ({
+    type: 'a2ui',
+    messages: [
+      v({ createSurface: { surfaceId: 'b', catalogId: BASIC_CATALOG_ID } }),
+      v({ updateComponents: { surfaceId: 'b', components: [
+        { id: 'root', component: 'Column', children: ['note', 'send', 'more'] },
+        { id: 'note', component: 'TextField', label: 'Note', value: { '@path': '/note' } },
+        { id: 'send', component: 'Button', child: 'l', action: { event: { name: 'approve', context: { item: { '@path': '/item' } } } } },
+        { id: 'l', component: 'Text', text: 'Approve' },
+        { id: 'more', component: 'Modal', trigger: 'open', content: 'l2' },
+        { id: 'open', component: 'Button', child: 'l3', action: { event: { name: 'details' } } },
+        { id: 'l2', component: 'Text', text: 'All of it' },
+        { id: 'l3', component: 'Text', text: 'Details' },
+      ] } }),
+      v({ updateDataModel: { surfaceId: 'b', path: '/', value: { item, note: '' } } }),
+    ],
+  })
+
+  afterEach(() => {
+    settle.ms = 0
+    document.body.innerHTML = ''
+  })
+
+  it('holds a button again after the agent changes what it sends, but not after the person types', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout', 'performance'] })
+    settle.ms = 500
+    const sent = []
+    const { el, props } = mount(card('one'), { onAction: (a) => sent.push(a.context.item) })
+    const [send, open] = el.querySelectorAll('[data-test="a2ui-button"]')
+    vi.advanceTimersByTime(600)
+
+    const input = q(el, 'a2ui-textfield').querySelector('input')
+    input.value = 'looks right'
+    input.dispatchEvent(new Event('input'))
+    await nextTick()
+    send.click()
+    expect(sent).toEqual(['one'])
+
+    props.metadata = card('two')
+    await nextTick()
+    send.click()
+    expect(sent, 'at once after the change').toEqual(['one'])
+    vi.advanceTimersByTime(600)
+    send.click()
+    expect(sent).toEqual(['one', 'two'])
+
+    // A button that only opens a dialog answers nothing, so is never held.
+    props.metadata = card('three')
+    await nextTick()
+    open.click()
+    await nextTick()
+    expect(document.body.textContent).toContain('All of it')
   })
 })

@@ -116,13 +116,19 @@ func fromEntityAgentStateToView(p *entity.AgentState) *view.AgentState {
 	if p == nil {
 		return nil
 	}
+	var terminal *view.AgentTerminal
+	if t := p.Terminal; t != nil {
+		terminal = &view.AgentTerminal{Note: t.Note, Question: t.Question, LastScreen: t.LastScreen, LastScreenAt: t.LastScreenAt}
+	}
 	return &view.AgentState{
+		Terminal:       terminal,
 		State:          p.State,
 		PausedUntil:    p.PausedUntil,
 		MachineID:      p.MachineID,
 		Model:          p.Model,
 		TaskID:         p.TaskID,
 		LastActivityAt: p.LastActivityAt,
+		NoAnswerSince:  p.NoAnswerSince,
 	}
 }
 
@@ -266,6 +272,7 @@ func fromEntityWorkspaceToView(p entity.Workspace, mcpURL string) view.Workspace
 		NotificationSettings:  fromEntityNotificationSettingsToView(p.NotificationSettings),
 		AgentConnected:        p.AgentConnected,
 		AgentAsking:           p.AgentAsking,
+		NoAnswerSince:         p.NoAnswerSince,
 		Agent:                 fromEntityAgentStateToView(p.Agent),
 		AgentSupportsStop:     p.AgentSupportsStop,
 		AgentEndsTurns:        p.AgentEndsTurns,
@@ -286,6 +293,12 @@ func fromEntityWorkspaceToView(p entity.Workspace, mcpURL string) view.Workspace
 	}
 	if p.ForkOfID != 0 {
 		v.ForkOfID = monoflake.ID(p.ForkOfID).String()
+	}
+	if p.NoAnswerSessionID != 0 {
+		v.NoAnswerSessionID = monoflake.ID(p.NoAnswerSessionID).String()
+	}
+	for _, id := range p.NoAnswerTaskIDs {
+		v.NoAnswerTaskIDs = append(v.NoAnswerTaskIDs, monoflake.ID(id).String())
 	}
 	if p.ForkOf != nil {
 		v.ForkOf = &view.WorkspaceRef{ID: monoflake.ID(p.ForkOf.ID).String(), Name: p.ForkOf.Name}

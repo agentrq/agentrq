@@ -23,6 +23,7 @@ var addOnEvents = map[entity.Action]string{
 	entity.ActionTaskRejectManual:           "task.rejected",
 	entity.ActionTaskTitleUpdate:            "task.titleUpdated",
 	entity.ActionTaskAllowAllCommandsToggle: "task.allowAllCommandsToggled",
+	entity.ActionTaskBlockersUpdate:         "task.blockersUpdated",
 	entity.ActionTaskFork:                   "task.forked",
 	entity.ActionTaskFromScheduled:          "task.scheduledRunCreated",
 	entity.ActionTaskDelete:                 "task.deleted",

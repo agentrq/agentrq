@@ -18,6 +18,8 @@ func TestAccountSettingsRequests(t *testing.T) {
 			want: &entity.UpdateAccountSettingsRequest{Settings: entity.AccountSettings{entity.SettingsDisplay: {entity.SettingTimeFormat: "12h"}}}},
 		{name: "a group with no field to save", target: "/account/settings", body: `{"display":{}}`,
 			want: &entity.UpdateAccountSettingsRequest{Settings: entity.AccountSettings{entity.SettingsDisplay: {}}}},
+		{name: "a yes to news", target: "/account/settings", body: `{"email":{"news":"on"}}`,
+			want: &entity.UpdateAccountSettingsRequest{Settings: entity.AccountSettings{entity.SettingsEmail: {entity.SettingNews: "on"}}}},
 		{name: "a group left out is not saved", target: "/account/settings", body: `{}`,
 			want: &entity.UpdateAccountSettingsRequest{Settings: entity.AccountSettings{}}},
 		{name: "a body that is not JSON", target: "/account/settings", body: `{`},
@@ -32,8 +34,8 @@ func TestDeleteAccountRequest(t *testing.T) {
 }
 
 func TestAccountSettingsResponse(t *testing.T) {
-	checkResponse(t, FromAccountSettingsResponseEntityToHTTPResponse(&entity.AccountSettingsResponse{Settings: entity.AccountSettings{entity.SettingsDisplay: {entity.SettingTimeFormat: "browser"}}}),
-		view.AccountSettingsResponse{Settings: view.AccountSettings{Display: view.DisplaySettings{TimeFormat: "browser"}}})
+	checkResponse(t, FromAccountSettingsResponseEntityToHTTPResponse(&entity.AccountSettingsResponse{Settings: entity.AccountSettings{entity.SettingsDisplay: {entity.SettingTimeFormat: "browser"}, entity.SettingsEmail: {entity.SettingNews: "on"}}}),
+		view.AccountSettingsResponse{Settings: view.AccountSettings{Display: view.DisplaySettings{TimeFormat: "browser"}, Email: view.EmailSettings{News: "on"}}})
 }
 
 func TestAccountPresetRequests_HaveNoWorkspace(t *testing.T) {

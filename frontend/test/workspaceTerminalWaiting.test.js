@@ -12,8 +12,9 @@ import { describe, it, expect, vi, afterEach } from 'vitest'
 import { createApp, h, nextTick } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 
+const opened = vi.hoisted(() => ({ taskId: undefined, shows: false, showsNoAnswer: false }))
 vi.mock('vue-router', () => ({
-  useRoute: () => ({ params: { id: 'ws1' }, path: '/workspaces/ws1', query: {} }),
+  useRoute: () => ({ params: { id: 'ws1', taskId: opened.taskId }, path: '/workspaces/ws1', query: {} }),
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
   RouterView: { render: () => null },
 }))
@@ -24,13 +25,15 @@ vi.mock('../src/useEventBus', async () => {
 const session = vi.hoisted(() => ({ current: null }))
 // The workspace as the server reads it: agentAsking only while a question waits.
 const served = vi.hoisted(() => ({ asking: false }))
-const ops = () => ({ id: 'ws1', name: 'Ops', agentConnected: true, ...(served.asking ? { agentAsking: true } : {}) })
+const ops = () => ({ id: 'ws1', name: 'Ops', agentConnected: true, ...(served.asking ? { agentAsking: true } : {}), ...(served.noAnswerSince ? { noAnswerSince: served.noAnswerSince } : {}) })
 vi.mock('../src/api', async (importOriginal) => ({
   ...await importOriginal(),
   getWorkspace: () => Promise.resolve({ workspace: ops() }),
   fetchWorkspaces: () => Promise.resolve({ workspaces: [ops()] }),
   fetchTasks: () => Promise.resolve({ tasks: [] }),
   fetchWorkspaceSession: () => Promise.resolve(session.current),
+  fetchWorkspaceSessions: () => Promise.resolve(session.current ? [session.current] : []),
+  getTerminalText: () => Promise.resolve({ question: 'Do you want to proceed?' }),
 }))
 const stub = { render: () => null }
 vi.mock('../src/components/TaskFeed.vue', () => ({ default: stub }))
@@ -57,7 +60,16 @@ async function mount(asking) {
   setActivePinia(pinia)
   app = createApp({ render: () => h(WorkspaceDetailView) })
   app.use(pinia)
-  app.component('RouterView', stub)
+  // The open task, which says whether it shows the question itself.
+  app.component('RouterView', {
+    emits: ['shows-question', 'shows-no-answer'],
+    setup: (_, { emit }) => {
+      if (opened.shows) emit('shows-question', true)
+      if (opened.showsNoAnswer) emit('shows-no-answer', true)
+      return () => null
+    },
+  })
+  app.component('RouterLink', stub)
   app.directive('click-outside', {})
   app.mount(el)
   await new Promise((r) => setTimeout(r, 30))
@@ -115,6 +127,32 @@ describe('a question waiting in the agent\'s terminal', () => {
   })
 })
 
+describe('the line that says a question waits', () => {
+  afterEach(() => { opened.taskId = undefined; opened.shows = false })
+
+  it('is at the workspace, without the question\'s text', async () => {
+    await mount(true)
+    expect(el.querySelector('[data-testid="terminal-question"]').textContent).toContain('is waiting for you in its terminal')
+    expect(el.textContent).not.toContain('Do you want to proceed?')
+  })
+
+  it('is left to an open task that says it itself', async () => {
+    Object.assign(opened, { taskId: 't1', shows: true })
+    await mount(true)
+    expect(el.querySelector('[data-testid="terminal-question"]')).toBeNull()
+  })
+})
+
+describe('the question beside an open task that does not show it', () => {
+  afterEach(() => { opened.taskId = undefined })
+
+  it('stays at the workspace', async () => {
+    opened.taskId = 't1'
+    await mount(true)
+    expect(el.querySelector('[data-testid="terminal-question"]').textContent).toContain('is waiting for you in its terminal')
+  })
+})
+
 describe('workspaceDot', () => {
   it('puts a waiting question before everything else', () => {
     expect(workspaceDot({ ongoing: 2, pending: 1 }, true, true)).toEqual({
@@ -122,5 +160,42 @@ describe('workspaceDot', () => {
       label: 'Waiting for you in its terminal',
     })
     expect(workspaceDot({}, true).label).toBe('Agent Online')
+  })
+})
+
+describe('an agent that does not answer', () => {
+  const banner = () => el.querySelector('[data-testid="no-answer"]')
+  const since = () => new Date(Date.now() - 12 * 60_000).toISOString()
+  afterEach(() => { opened.taskId = undefined; opened.showsNoAnswer = false })
+
+  async function quiet() {
+    await mount(false)
+    useWorkspaceStore().workspaces = [{ id: 'ws1', name: 'Ops', agentConnected: true, noAnswerSince: since(), noAnswerSessionId: 's1' }]
+    await nextTick()
+  }
+
+  it('is said at the workspace, and not once the agent is gone', async () => {
+    await quiet()
+    expect(banner().textContent).toContain('No answer for 12 minutes')
+    const store = useWorkspaceStore()
+    store.workspaces = [{ ...store.workspaces[0], agentConnected: false }]
+    await nextTick()
+    expect(banner()).toBeNull()
+  })
+
+  it('is left to an open task that says it itself', async () => {
+    Object.assign(opened, { taskId: 't1', showsNoAnswer: true })
+    await quiet()
+    expect(banner()).toBeNull()
+  })
+
+  // Nothing would drop it from the copy read for this page once it is well again.
+  it('is not said from a copy of a workspace the list has not got', async () => {
+    served.noAnswerSince = since()
+    await mount(false)
+    useWorkspaceStore().workspaces = []
+    await nextTick()
+    expect(banner()).toBeNull()
+    served.noAnswerSince = undefined
   })
 })

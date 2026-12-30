@@ -6,6 +6,7 @@ package base
 
 import (
 	"encoding/json"
+	"errors"
 	"slices"
 
 	"github.com/agentrq/agentrq/backend/internal/data/model"
@@ -27,22 +28,44 @@ func (e *TaskClosedError) Error() string { return "the task is already " + e.Sta
 
 func isFinished(status string) bool { return slices.Contains(finishedStatuses, status) }
 
-func stillOpen(t model.Task) error {
+// notClosedByAnother refuses a write to a task that is closed, unless the last
+// close of it was workspaceID's own.
+func notClosedByAnother(workspaceID int64) func(*gorm.DB, model.Task) error {
+	return func(tx *gorm.DB, t model.Task) error {
+		if !isFinished(t.Status) {
+			return nil
+		}
+		var last model.TaskStateTransition
+		err := tx.Select("by_workspace_id").Where("task_id = ? AND to_state IN ?", t.ID, []model.TaskState{model.TaskStateCompleted, model.TaskStateRejected}).
+			Order("id DESC").Take(&last).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil
+		}
+		if err == nil && last.ByWorkspaceID != workspaceID {
+			err = &TaskClosedError{Status: t.Status}
+		}
+		return err
+	}
+}
+
+func stillOpen(_ *gorm.DB, t model.Task) error {
 	if isFinished(t.Status) {
 		return &TaskClosedError{Status: t.Status}
 	}
 	return nil
 }
 
-// A permission card waits while it is pending, and while it holds an allow that
-// its agent is yet to take.
+// A card waits while it is pending, and while it holds an allow, or an answer,
+// that its agent is yet to take.
 const (
 	pgWaitingCard = "((metadata->>'type' = 'permission_request' AND (metadata->>'status' = 'pending'" +
 		" OR (metadata->>'heldForAgent' = 'true' AND metadata->>'status' IN ('allow', 'allow_always'))))" +
-		" OR (metadata->>'type' = 'elicitation_request' AND metadata->>'status' = 'pending'))"
+		" OR (metadata->>'type' = 'elicitation_request' AND (metadata->>'status' = 'pending'" +
+		" OR (metadata->>'heldForAgent' = 'true' AND metadata->>'status' = 'accept'))))"
 	sqliteWaitingCard = "json_valid(metadata) AND ((json_extract(metadata, '$.type') = 'permission_request' AND (json_extract(metadata, '$.status') = 'pending'" +
 		" OR (json_extract(metadata, '$.heldForAgent') = 1 AND json_extract(metadata, '$.status') IN ('allow', 'allow_always'))))" +
-		" OR (json_extract(metadata, '$.type') = 'elicitation_request' AND json_extract(metadata, '$.status') = 'pending'))"
+		" OR (json_extract(metadata, '$.type') = 'elicitation_request' AND (json_extract(metadata, '$.status') = 'pending'" +
+		" OR (json_extract(metadata, '$.heldForAgent') = 1 AND json_extract(metadata, '$.status') = 'accept'))))"
 )
 
 func waitingCardClause(tx *gorm.DB) string {

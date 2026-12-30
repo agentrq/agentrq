@@ -97,3 +97,12 @@ describe('a scheduled task with attachments', () => {
     expect(el.textContent).toContain('Weekly check')
   })
 })
+
+describe('a paused schedule', () => {
+  it('says so in place of its next run', async () => {
+    tasks = [{ ...cron([]), status: 'paused' }]
+    const el = await mount()
+    expect(el.querySelector('[data-test=schedule-paused]').textContent).toContain('An admin can start it again.')
+    expect(el.textContent).not.toContain('NEXT RUN')
+  })
+})

@@ -27,6 +27,10 @@
 - **A renamed env var keeps its old name working** (`config.renamedEnv`), and
   two different values stop the start. A renamed *stored* field also needs its
   rows rewritten before `reconcile`, which leaves the old field out.
+- **`AGENTRQ_SECRETS_ENCRYPTION_KEY` holds two keys while it changes**, told
+  apart only in `config.splitSecretsKey`, by length: a comma can be part of a
+  key, and a wrong split writes what nobody can read. The second key is no
+  setting. No guide names the variable's old name.
 - **A new server refuses a published or blank encryption key**; one that has
   run starts as before. An unset or empty key is filled in code
   (`orBuiltInKey`), never yaml, which keeps an empty env var and would leave
@@ -45,11 +49,14 @@
   through `Params.Saved`, or the page asks for a restart nobody needs. The
   license says so only on a server without add-ons, which keep the one they
   were built with. Another
-  instance is not told of the save, so it goes on saying that it waits.
+  instance is not told of a save: it reads the license again every few seconds
+  (`Follow`), and for any other block goes on saying that it waits.
 - **A new block or setting needs no admin page work**: it is seeded and shows
   on `/admin/config`, whose forms are built from the stored JSON. A new
-  startup check goes in `checkConfig` too, or an admin save can stop the next
-  start.
+  startup check goes in `checkStart`, which `Load` also asks before it stores
+  anything: a refused env value, once stored, wins over the mended one. What
+  only a save should refuse, as the server starts with it, goes in
+  `checkConfig`. `checkStart` runs in `Load`'s transaction: it reads no database.
 - **A secret is masked by its setting's name, never by its value's type**: an
   env var of digits reads as a number. `keepsText` keeps one yaml would change
   (`0012345` reads as 5349) as text.
@@ -66,9 +73,8 @@
 - **A rollback reconciles like a start**, so a version from an older release
   never drops the settings added since.
 - Env-only, never stored: `postgres`, `sqlite`, `idgen` (`envOnlyBlocks`) and
-  `auth.rootAccessToken`, `auth.secretsEncryptionKey`,
-  `auth.secretsEncryptionOtherKey`, `mcp.host`, `regions.current`,
-  `regions.home` (`envOnlyFields`). The admin pages show the last three.
+  `auth.rootAccessToken`, `auth.secretsEncryptionKey`, `mcp.host`,
+  `regions.current`, `regions.home` (`envOnlyFields`). The admin pages show the last three.
   `mcp.host` is env-only because the cluster proxy hands it to every
   instance: a stored value would outlive a change there.
 - **A server with accounts can't change its region** (`controller/region`):
@@ -99,3 +105,8 @@
   the environment's, not config: no `AGENTRQ_` name, no row. The SDKs read
   those names themselves, and net/http only once per process, so
   `egress.Start` must stay the first thing `main` does.
+- **Every email goes through `controller/maildelivery`** (`app.go`), never the
+  smtp service: it keeps the last failure the SMTP tab shows, and takes
+  addresses out of an error before it is logged.
+- **A send is retried only after a 4xx reply or a failed dial**, and counts as
+  sent once the server took the message, or an email goes out twice.

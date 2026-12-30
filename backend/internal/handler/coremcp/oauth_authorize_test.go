@@ -25,34 +25,47 @@ import (
 // a valid session cookie and (unused here) DCR client registrations.
 type authorizeTokenSvc struct{}
 
+func (authorizeTokenSvc) CreateDeviceToken([]auth.DeviceAccount) (string, error) {
+	return "device", nil
+}
+
+func (authorizeTokenSvc) ValidateDeviceToken(string) ([]auth.DeviceAccount, error) { return nil, nil }
+
+func (authorizeTokenSvc) DeviceTokenAged(string) bool { return false }
+
 func (authorizeTokenSvc) CreateRefreshToken(userID string) (string, error) { return "refresh", nil }
 
 func (authorizeTokenSvc) ValidateRefreshToken(tokenStr string) (*auth.Claims, error) {
 	return nil, errors.New("not implemented")
 }
 
-func (authorizeTokenSvc) CreateToken(userID, email, name, picture string) (string, error) {
+func (authorizeTokenSvc) CreateToken(userID, accountID, email, name, picture string) (string, error) {
 	return "", nil
 }
-func (authorizeTokenSvc) CreateMCPToken(userID, workspaceID, tokenType string) (string, error) {
+func (authorizeTokenSvc) CreateMCPToken(userID string, _ auth.Member, workspaceID, tokenType string) (string, error) {
 	return "mcp-token", nil
 }
-func (authorizeTokenSvc) CreateSupervisorToken(userID, resource, tokenType string) (string, error) {
+func (authorizeTokenSvc) CreateSupervisorToken(userID string, _ auth.Member, resource, tokenType string) (string, error) {
 	return "supervisor-token", nil
 }
-func (authorizeTokenSvc) CreateSupervisorLaunchToken(userID, workspaceID string) (string, error) {
+func (authorizeTokenSvc) CreateLaunchToken(string, string, int64) (string, error) {
 	return "launch-token", nil
 }
-func (authorizeTokenSvc) CreateOAuthCodeToken(userID, workspaceID, codeChallenge string) (string, error) {
+func (authorizeTokenSvc) CreateSupervisorLaunchToken(userID string, _ auth.Member, workspaceID string, _ int64) (string, error) {
+	return "launch-token", nil
+}
+func (authorizeTokenSvc) CreateOAuthCodeToken(userID string, _ auth.Member, workspaceID, codeChallenge string) (string, error) {
 	return "code-token", nil
 }
-func (authorizeTokenSvc) CreateTerminalTicket(userID, sessionID string) (string, error) {
+func (authorizeTokenSvc) CreateTerminalTicket(personID, accountID, sessionID string) (string, error) {
 	return "", nil
 }
 func (authorizeTokenSvc) ValidateTerminalTicket(tokenStr, sessionID string) (*auth.Claims, error) {
 	return nil, nil
 }
-func (authorizeTokenSvc) CreateBrowserTicket(userID string) (string, error) { return "", nil }
+func (authorizeTokenSvc) CreateBrowserTicket(personID, accountID string) (string, error) {
+	return "", nil
+}
 func (authorizeTokenSvc) ValidateBrowserTicket(tokenStr string) (*auth.Claims, error) {
 	return nil, nil
 }
@@ -85,6 +98,15 @@ func (authorizeTokenSvc) ValidateToken(tokenStr string) (*auth.Claims, error) {
 	}
 	return nil, jwt.ErrSignatureInvalid
 }
+func (a authorizeTokenSvc) ValidateAgentToken(_ context.Context, token string) (*auth.Claims, error) {
+	return a.ValidateToken(token)
+}
+
+func (s authorizeTokenSvc) AgentClaimsUnasked(token string) (*auth.Claims, error) {
+	return s.ValidateToken(token)
+}
+
+func (authorizeTokenSvc) MemberGone(context.Context, *auth.Claims) <-chan struct{} { return nil }
 func (authorizeTokenSvc) ValidateSessionToken(tokenStr string) (*auth.Claims, error) {
 	if tokenStr == "valid-auth-cookie" {
 		return &auth.Claims{RegisteredClaims: jwt.RegisteredClaims{Subject: "user-1"}}, nil
@@ -134,13 +156,19 @@ func (c *consentRecorder) RecordOAuthConsent(ctx context.Context, req entity.Rec
 // stubCIMD resolves client_id metadata documents without any network access.
 type stubCIMD struct {
 	metadata map[string]*auth.ClientMetadata
+	err      error
+	caller   string
 }
 
 func (s *stubCIMD) IsClientIDURL(clientID string) bool {
 	return strings.HasPrefix(clientID, "https://")
 }
 
-func (s *stubCIMD) Resolve(ctx context.Context, clientID string) (*auth.ClientMetadata, error) {
+func (s *stubCIMD) Resolve(ctx context.Context, clientID, caller string) (*auth.ClientMetadata, error) {
+	s.caller = caller
+	if s.err != nil {
+		return nil, s.err
+	}
 	if m, ok := s.metadata[clientID]; ok {
 		return m, nil
 	}
@@ -229,5 +257,23 @@ func TestAuthorize_LoopbackRedirectURIIgnoresPort(t *testing.T) {
 				t.Errorf("expected 400 for %q, got %d", redirectURI, w.Code)
 			}
 		})
+	}
+}
+
+// A busy resolver says nothing against the client, so the person is told to
+// try again and not that it is invalid. The resolver is told who is asking.
+func TestAuthorize_BusyResolverAsksToTryAgain(t *testing.T) {
+	cimd := &stubCIMD{err: auth.ErrCIMDBusy}
+	h := &handler{tokenSvc: authorizeTokenSvc{}, baseURL: "https://mcp.agentrq.com", cimd: cimd}
+	req := httptest.NewRequest("GET", "/mcp/oauth2/authorize?client_id="+url.QueryEscape(claudeCodeClientID), nil)
+	req.RemoteAddr = "198.51.100.7:4000"
+	w := httptest.NewRecorder()
+	h.oauthAuthorizeHandler().ServeHTTP(w, req)
+
+	if w.Code != http.StatusServiceUnavailable || w.Header().Get("Retry-After") == "" || strings.Contains(w.Body.String(), "invalid_client") {
+		t.Errorf("got %d, Retry-After %q: %s", w.Code, w.Header().Get("Retry-After"), w.Body.String())
+	}
+	if cimd.caller != "198.51.100.7" {
+		t.Errorf("caller = %q, want the peer address", cimd.caller)
 	}
 }

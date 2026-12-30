@@ -91,7 +91,7 @@ func newCards(t *testing.T, allowed ...string) *cards {
 			if m.ID == id {
 				md := map[string]any{}
 				_ = json.Unmarshal(m.MetadataJSON, &md)
-				if err := entity.CheckClosedQuestion(md, metadata.(map[string]any)); err != nil {
+				if err := entity.CheckClosedCard(md, metadata.(map[string]any)); err != nil {
 					return err
 				}
 				maps.Copy(md, metadata.(map[string]any))
@@ -530,7 +530,7 @@ func TestAClosedLeftCardCancelsItsRow(t *testing.T) {
 	for _, card := range []int64{701, 703} {
 		wantExpired(t, c.ps.SendPermissionVerdict(ctx, onCard(42, card, "allow")))
 	}
-	c.ps.closeLeftRow(ctx, 42, 999) // no such card
+	c.ps.closeLeftRow(ctx, 42, 999, "pending", "cancelled") // no such card
 	// The two "ls" rows are alike: the one recorded after card 701 is not its.
 	if got, want := c.rowStatuses(), "cancelled pending denied"; got != want {
 		t.Errorf("the rows say %q, want %q", got, want)
@@ -637,7 +637,14 @@ func TestAnExpiredAnswerToANativeCard(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			c := leftCards(t, bash("acp1:one:s:c", "ls"))
 			c.ps.agentSessions = tc.sessions
-			wantExpired(t, c.ps.SendPermissionVerdict(context.Background(), onCard(42, 701, "allow")))
+			// Not told to have come too late by a database that did not say.
+			if err := c.ps.SendPermissionVerdict(context.Background(), onCard(42, 701, "allow")); tc.sessions.fail != nil {
+				if !errors.Is(err, tc.sessions.fail) {
+					t.Errorf("the answer: %v, want the failure", err)
+				}
+			} else {
+				wantExpired(t, err)
+			}
 			c.want(t, 42, tc.want)
 		})
 	}
@@ -686,7 +693,7 @@ func TestAskedAgainAsItsCardExpires(t *testing.T) {
 			}
 			go c.ask("one", bash("r", "ls"))
 			synctest.Wait()
-			c.ps.closeLeftCard(ctx, 42, 701)
+			c.ps.closeLeftCard(ctx, 42, 701, nil)
 			close(goOn)
 			check(t, c, one, 701, "pending")
 		})
@@ -808,12 +815,12 @@ func TestAnAnswerByRequestIDIsForACard(t *testing.T) {
 	c.ask("loose", bash("1", "make"))
 
 	wantExpired(t, c.ps.SendPermissionVerdict(ctx, byID(42, "1", "allow")))
-	wantSent(t, loose)
+	wantSent(t, loose, "1=deny")
 	c.ask("one", bash("1", "ls"))
 	if err := c.ps.SendPermissionVerdict(ctx, byID(42, "1", "allow")); err != nil {
 		t.Fatal(err)
 	}
-	wantSent(t, loose)
+	wantSent(t, loose, "1=deny")
 	wantSent(t, one, "1=allow")
 	c.want(t, 42, "cancelled allow")
 }
@@ -904,7 +911,7 @@ func TestTakenRequestAsItsAnsweredCardIsLookedAt(t *testing.T) {
 		ctx := context.Background()
 		m := newMoving(t)
 		m.says(5, 1, "agent", strings.Replace(lsCard, `"pending"`, `"allow","heldForAgent":true`, 1))
-		looked, _ := m.ps.cardCall(ctx, 42, 5)
+		looked, _, _ := m.ps.cardCall(ctx, 42, 5)
 		var got string
 		go func() {
 			_, got = m.ps.TakenRequest(ctx, "acp1:new", m.turn, "s1:c1", lsCall, func(string) { t.Error("it waits on an answered card") })
@@ -1042,7 +1049,7 @@ func TestACallReadFromItsCardIsLockedAsItIsAsked(t *testing.T) {
 		attachLink(c.ps, "one")
 		c.ask("one", bash("r", "ls"))
 		c.ps.endCall(callNamed(c.ps, "r"), callClosed) // as a restart forgets it
-		if c.ps.pendingCall(context.Background(), 42, 701) == nil {
+		if call, _ := c.ps.pendingCall(context.Background(), 42, 701); call == nil {
 			t.Fatal("the card was not read")
 		}
 		c.ask("one", bash("r", "ls"))

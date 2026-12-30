@@ -244,13 +244,19 @@ func TestWorkspaceMCP_PermissionAnswer(t *testing.T) {
 		t.Fatalf("%d messages (%v), want the request's one", len(ms), err)
 	}
 	asked := ms[0]
-	if want := `{"description":"List files","inputPreview":"ls","requestId":"req-3","status":"pending","toolName":"Bash","type":"permission_request"}`; string(asked.Metadata) != want {
+	// The card says which recorded call it asks about.
+	recorded, err := env.repo.ListToolCalls(ctx, id, 0, 10)
+	if err != nil || len(recorded) != 1 {
+		t.Fatalf("tool calls %+v (%v), want the request's one", recorded, err)
+	}
+	call := `"toolCallId":"` + monoflake.ID(recorded[0].ID).String() + `",`
+	if want := `{"description":"List files","inputPreview":"ls","requestId":"req-3","status":"pending",` + call + `"toolName":"Bash","type":"permission_request"}`; string(asked.Metadata) != want {
 		t.Fatalf("request stored as %s, want %s", asked.Metadata, want)
 	}
 
 	heard := env.agent.listen(t)
 	tokens := auth.NewTokenService(auth.TokenConfig{APISecret: "acp-test-secret", MCPSecret: "acp-test-secret"})
-	token, err := tokens.CreateToken(monoflake.ID(pinUserID).String(), "pins@example.com", "Pins", "")
+	token, err := tokens.CreateToken(monoflake.ID(pinUserID).String(), monoflake.ID(pinUserID).String(), "pins@example.com", "Pins", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -273,11 +279,17 @@ func TestWorkspaceMCP_PermissionAnswer(t *testing.T) {
 		t.Fatal("the agent heard nothing")
 	}
 
-	ms, err = env.repo.ListMessages(ctx, id)
-	if err != nil || len(ms) != 1 {
-		t.Fatalf("%d messages (%v), want the request's one", len(ms), err)
+	// Kept for the agent until it answers the ping that follows.
+	for end := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		ms, err = env.repo.ListMessages(ctx, id)
+		if err != nil || len(ms) != 1 {
+			t.Fatalf("%d messages (%v), want the request's one", len(ms), err)
+		}
+		if !strings.Contains(string(ms[0].Metadata), "heldForAgent") || time.Now().After(end) {
+			break
+		}
 	}
-	if want := `{"description":"List files","inputPreview":"ls","requestId":"req-3","status":"allow","toolName":"Bash","type":"permission_request"}`; string(ms[0].Metadata) != want || ms[0].Text != asked.Text {
+	if want := `{"description":"List files","inputPreview":"ls","requestId":"req-3","status":"allow",` + call + `"toolName":"Bash","type":"permission_request"}`; string(ms[0].Metadata) != want || ms[0].Text != asked.Text {
 		t.Errorf("request now %q %s, want %q %s", ms[0].Text, ms[0].Metadata, asked.Text, want)
 	}
 	tcs, err := env.repo.ListToolCalls(ctx, id, 0, 10)
@@ -288,9 +300,9 @@ func TestWorkspaceMCP_PermissionAnswer(t *testing.T) {
 		`","createdAt":"`+tcs[0].CreatedAt.Format(time.RFC3339Nano)+`","taskId":"`+b62+`","toolName":"Bash","description":"List files","inputPreview":"ls","status":"allowed"}}}`; got != want {
 		t.Errorf("live event\n %s\nwant\n %s", got, want)
 	}
-	env.events.expect(t, asked.ID,
-		agentEvent(entity.ActionMessageCreate, entity.ResourceMessage, asked.ID),
-		entity.CRUDEvent{Action: entity.ActionMessageUpdate, WorkspaceID: pinWorkspaceID, UserID: pinUserID, ResourceType: entity.ResourceMessage, ResourceID: asked.ID, Actor: entity.ActorHuman, Origin: entity.OriginAPI})
+	// The card changes as it is answered, and as the agent has the answer.
+	answered := entity.CRUDEvent{Action: entity.ActionMessageUpdate, WorkspaceID: pinWorkspaceID, UserID: pinUserID, ResourceType: entity.ResourceMessage, ResourceID: asked.ID, Actor: entity.ActorHuman, Origin: entity.OriginAPI}
+	env.events.expect(t, asked.ID, agentEvent(entity.ActionMessageCreate, entity.ResourceMessage, asked.ID), answered, answered)
 }
 
 // listen opens the agent's stream for what the server sends it unasked, as

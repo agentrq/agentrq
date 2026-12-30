@@ -20,6 +20,7 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
 // sessionReadCrud answers the session reads, scoped like the real one: it
@@ -52,7 +53,7 @@ func (s *sessionReadCrud) ListSessions(_ context.Context, req entity.ListSession
 func sessionReadApp(c crud.Controller, tokens auth.TokenService) *fiber.App {
 	app := fiber.New()
 	app.Use(func(ctx fiber.Ctx) error {
-		ctx.Locals("user_id", "user-1")
+		signedin.Set(ctx, "user-1", "user-1")
 		return ctx.Next()
 	})
 	h := &handler{router: app.Group(""), crud: c, tokenSvc: tokens}
@@ -141,7 +142,7 @@ func TestKillSession_ASessionTheCallerCannotSee(t *testing.T) {
 // failingTicketTokens cannot mint a terminal ticket.
 type failingTicketTokens struct{ auth.TokenService }
 
-func (failingTicketTokens) CreateTerminalTicket(string, string) (string, error) {
+func (failingTicketTokens) CreateTerminalTicket(string, string, string) (string, error) {
 	return "", errors.New("signing failed")
 }
 

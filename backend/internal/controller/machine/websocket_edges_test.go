@@ -25,7 +25,7 @@ type releaseWatch struct {
 	released chan struct{}
 }
 
-func (a *releaseWatch) Release(context.Context, int64, string) error {
+func (a *releaseWatch) Release(context.Context, int64, string, time.Time) error {
 	a.released <- struct{}{}
 	return a.err
 }
@@ -83,7 +83,7 @@ func TestSocketAdaptersRefuseWhatTheyCannotSend(t *testing.T) {
 	if err := v.Send(bad); err == nil {
 		t.Error("the viewer socket sent a frame of an unknown type")
 	}
-	v.closed = true
+	v.closed.Store(true)
 	if err := v.Send(good); !errors.Is(err, websocket.ErrCloseSent) {
 		t.Errorf("a closed viewer socket = %v, want ErrCloseSent", err)
 	}
@@ -134,8 +134,8 @@ func TestAConnectionThatCannotBeRecordedIsClosed(t *testing.T) {
 	}
 }
 
-// Every pong is a heartbeat, and a heartbeat that cannot be recorded does not
-// end the connection. A release that fails still ends it.
+// Every pong is a heartbeat. One that cannot be recorded ends nothing; one that
+// finds the machine revoked ends the socket before another frame is read.
 func TestPongsAreHeartbeats(t *testing.T) {
 	r := NewRegistry("pod-a")
 	auth := watchedAuth(errors.New("release failed"))
@@ -176,8 +176,15 @@ func TestPongsAreHeartbeats(t *testing.T) {
 		t.Fatal("a failed heartbeat ended the connection")
 	}
 
-	_ = ws.Close()
+	auth.mu.Lock()
+	auth.touchErr = ErrMachineDisabled
+	auth.mu.Unlock()
+	pong()
+	_ = ws.WriteMessage(websocket.BinaryMessage, frameBytes(t, outFrame(t, 1, []byte("too late"))))
 	auth.wait(t)
+	if len(got) != 0 || r.Count() != 0 {
+		t.Fatal("a revoked machine was served a frame or stayed registered")
+	}
 }
 
 // With nobody handling frames they are read and dropped; a frame that does not
@@ -215,7 +222,7 @@ func viewerWithDaemon(t *testing.T, daemon Conn) (*httptest.Server, *Relay, chan
 	attached, detached := make(chan struct{}, 1), make(chan struct{}, 1)
 	h := &ViewerHandler{
 		Relay:     relay,
-		Lookup:    fakeLookup{at: Attachment{MachineID: 11, InstanceID: "pod-a", UserID: 3, ViewerName: "Ada"}},
+		Lookup:    fakeLookup{at: Attachment{MachineID: 11, InstanceID: "pod-a", PersonID: 3, AccountID: 3, ViewerName: "Ada"}},
 		SessionID: func(*http.Request) uint64 { return 7 },
 		OnAttach:  func(*http.Request, uint64, Attachment) { attached <- struct{}{} },
 		OnDetach:  func(*http.Request, uint64, Attachment) { detached <- struct{}{} },

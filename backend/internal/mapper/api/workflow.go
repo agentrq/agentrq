@@ -319,6 +319,7 @@ func fromEntityWorkflowStepToView(s entity.WorkflowStep) view.WorkflowStep {
 		Body:             s.Body,
 		Assignee:         s.Assignee,
 		AllowAllCommands: s.AllowAllCommands,
+		Status:           s.Status,
 	}
 	if s.EmitEventID != 0 {
 		v.EmitEventID = monoflake.ID(s.EmitEventID).String()

@@ -6,6 +6,8 @@ services:
     image: agentrq/agentrq:latest
     container_name: agentrq
     restart: unless-stopped
+    # A stop takes up to 30 seconds, plus AGENTRQ_APP_DRAIN_DELAY: raise both together.
+    stop_grace_period: 40s
     ports:
       - "${PORT:-2026}:${PORT:-2026}"
     environment:
@@ -18,14 +20,14 @@ services:
       AGENTRQ_COOKIE_SECURE: ${AGENTRQ_COOKIE_SECURE:-}
       AGENTRQ_PROXY_DOMAIN: ${AGENTRQ_PROXY_DOMAIN:-}
       AGENTRQ_APP_ALLOWED_HOSTS: ${AGENTRQ_APP_ALLOWED_HOSTS:-}
+      AGENTRQ_APP_TERMS_URL: ${AGENTRQ_APP_TERMS_URL:-}
+      AGENTRQ_APP_PRIVACY_URL: ${AGENTRQ_APP_PRIVACY_URL:-}
 
       # Auth (required)
       AGENTRQ_AUTH_JWT_SECRET: ${AGENTRQ_AUTH_JWT_SECRET}
       # A new server needs one of its own: openssl rand -hex 16
       AGENTRQ_SECRETS_ENCRYPTION_KEY: ${AGENTRQ_SECRETS_ENCRYPTION_KEY:-}
-      # Only while the key changes: docs/ENCRYPTION_KEY.md
-      AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY: ${AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY:-}
-      # Its name up to v0.28.2, for a .env that still has it
+      # Not for a new .env: it only passes on what an existing one has.
       AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY: ${AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY:-}
       # The token signs you in as root: make one with openssl rand -hex 24.
       # ROOT_LOGIN_ENABLED counts only with a sign-in add-on, and on images

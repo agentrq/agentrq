@@ -26,6 +26,8 @@
  * needs to render at all, and nothing else claims them.
  */
 
+import { inTurn } from '../utils/sessionLock';
+
 /** Attachment bytes above this are streamed every time rather than kept. */
 export const MAX_ATTACHMENT_BYTES = 2 * 1024 * 1024;
 
@@ -77,15 +79,18 @@ export function isEventStream(pathname) {
   return EVENT_STREAM.test(String(pathname ?? ''));
 }
 
+const TERMINAL_TEXT = /\/api\/v1\/workspaces\/[^/]+\/terminal-text$/;
+
 /**
  * Whether the service worker should keep this API response.
  *
  * Everything under `/api/` except the task reads the database owns, the
- * attachments that have a cache of their own, and the event streams.
+ * attachments that have a cache of their own, the event streams, and what a
+ * terminal showed, which can hold a secret and stays in the server's memory.
  */
 export function isCacheableApiRead(pathname) {
   const path = String(pathname ?? '');
-  return path.includes('/api/') && !isTaskRead(path) && !isAttachmentRequest(path) && !isEventStream(path);
+  return path.includes('/api/') && !isTaskRead(path) && !isAttachmentRequest(path) && !isEventStream(path) && !TERMINAL_TEXT.test(path);
 }
 
 /**
@@ -199,7 +204,7 @@ export async function touchCacheEntry({ cacheName, request, response, storage = 
  * @param {(cacheName: string) => Promise<unknown>} [deps.afterStore]  keeps the
  *   cache within its budget
  */
-export async function serveOpenedAttachment(request, { cacheNames, fetchImpl = fetch, caches = globalThis.caches, waitUntil = () => {}, afterStore = async () => {} }) {
+export async function serveOpenedAttachment(request, { cacheNames, fetchImpl = fetch, caches = globalThis.caches, locks = globalThis.navigator?.locks, waitUntil = () => {}, afterStore = async () => {} }) {
   const cached = async () => (await caches.open(cacheNames[0])).match(request.url);
   const notRenewed = async (answer) => (request.destination === 'iframe' && await cached()) || answer;
   const kept = async (answer) => {
@@ -215,7 +220,7 @@ export async function serveOpenedAttachment(request, { cacheNames, fetchImpl = f
     response = await fetchImpl(request);
     if (response.status !== 401) return await kept(response);
     const refreshUrl = `${request.url.split('/api/v1/')[0]}/api/v1/auth/refresh`;
-    const refresh = await fetchImpl(refreshUrl, { method: 'POST', credentials: 'same-origin' });
+    const refresh = await inTurn(locks, () => fetchImpl(refreshUrl, { method: 'POST', credentials: 'same-origin' }));
     if (refresh.ok) return await kept(await fetchImpl(request));
     if (refresh.status !== 401) return await notRenewed(response);
     await Promise.all(cacheNames.map((name) => caches.delete(name)));

@@ -24,6 +24,9 @@ const ErrNotFound err = "not found"
 type Refusal struct {
 	Status  int
 	Message string
+	// Reasons are every reason, each a sentence for the person, when there
+	// are several, as AccountData's Check may find; Message sums them up.
+	Reasons []string
 }
 
 func (r *Refusal) Error() string { return r.Message }
@@ -66,6 +69,7 @@ var eventTypes = []EventType{
 	{"task.rejected", "A task's request was rejected."},
 	{"task.titleUpdated", "A task was renamed."},
 	{"task.allowAllCommandsToggled", "A task's allow-all-commands switch was flipped."},
+	{"task.blockersUpdated", "What a task waits for changed."},
 	{"task.forked", "A task was forked into a new one."},
 	{"task.scheduledRunCreated", "A scheduled task started a run."},
 	{"task.deleted", "A task was deleted."},
@@ -135,7 +139,8 @@ type User struct {
 	Picture string
 }
 
-// Seats are the accounts the server's license allows, and those taken.
+// Seats are the accounts the server's license allows, and those taken. While
+// the admin takes no new accounts they are 1 of 1, so none is free.
 type Seats struct {
 	// Max is the license's user limit; 0 is none.
 	Max int
@@ -150,6 +155,8 @@ type TaskQuery struct {
 	// none.
 	WorkspaceIDs []int64
 	// Status keeps the tasks in any of these statuses; none keeps them all.
+	// As in the REST list, a paused schedule is among the cron ones and any
+	// other paused task among the notstarted.
 	Status []string
 	// Limit and Offset page them, as the REST task list's do.
 	Limit, Offset int
@@ -188,15 +195,16 @@ type HTTPOptions struct {
 	// zero is 30 seconds.
 	Timeout time.Duration
 	// AllowPrivateNetworks lets a request reach a private or special-use
-	// address. Loopback, the server's own addresses and link-local, where a
-	// cloud's metadata service answers, stay out of reach either way.
+	// address. Loopback, the server's own addresses, link-local and the other
+	// addresses of clouds' metadata services stay out of reach either way.
 	AllowPrivateNetworks bool
 }
 
 // Count is one occurrence of an add-on's telemetry action.
 type Count struct {
 	// Action is one of the add-on's Telemetry names.
-	Action      string
+	Action string
+	// UserID is the account it is counted for.
 	UserID      int64
 	WorkspaceID int64
 	// Actor is who did it, as in Event; system when empty.

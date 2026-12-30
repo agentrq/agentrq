@@ -117,9 +117,16 @@ Each line says what the note will stop you getting wrong.
   why, why a new table must be cleared with its account, why the server never
   makes or drops an earlier release's `users` table, and what stops a deleted
   account's tokens.
+- **[Importing an account's data](docs/agents/account-import.md)** — read
+  before changing the export's shape too. Why the file is never believed, why
+  its body never reaches Fiber, what holds an import within a small server's
+  memory, and why a file of v0.28.5 must keep importing.
 - **[Root is account 1](docs/agents/root-account.md)** — read before adding a
   column that names an account: its name is how the move of an older server's
   root finds it. Why files are never moved, and where a former id is read.
+- **[Email to accounts](docs/agents/mailings.md)** — `controller/mailing`.
+  Why a claimed email is never claimed again, why a mail server's fault fails
+  nobody, and why no address is stored or logged.
 - **[Telemetry](docs/agents/telemetry.md)** — a new action is four places or it
   reads as zero, and the machine actions carry no workspace on purpose.
 - **[Events](docs/agents/events.md)** — experimental. Named signals that let one
@@ -151,6 +158,11 @@ area they belong to — while adding a route, or a single API call.
 
 - **API naming**: All JSON fields in API requests and responses MUST use `camelCase` (e.g., `workspaceId`, `createdAt`). Never use `snake_case` in the API surface.
 - **Backend layers**: Follow view-entity-model separation; only `view` structs define the API schema. Avoid using repository directly from handlers; use controller methods instead.
+- **A handler reads the signed-in id from `service/signedin`**: `PersonID` for
+  what is the person's own and who did something, `AccountID` for everything
+  else. Both are the same today, so a wrong one shows only in
+  `TestEveryRouteWorksByThePersonOrTheAccount`, where a new route needs a case. A door beside REST asks `auth.Identity.PersonID`
+  or `AccountID()` the same way, and a ticket it takes carries both.
 - **An add-on's tables are named `addon_<add-on>_<table, plural>`**, set by
   the model's `TableName`; `addon.Register` refuses any other, so an add-on
   never collides with a core table or another add-on's.
@@ -180,6 +192,14 @@ area they belong to — while adding a route, or a single API call.
 - **A goroutine or timer recovers** (`recovery.Go`, or `defer recovery.Log`),
   or a panic in it ends the server; `service/recovery`'s test lists the few
   that are left to, and why. Recovering must leave no lock held.
+- **A job ends when told, and `Shutdown` waits for it**: its start answers a
+  channel closed once it has, appended to `jobs` in `app.New`, and a reader of
+  events calls `Done`. Otherwise it runs on after the database is closed. A
+  reader that publishes while it handles sets `Tells`, or those events drop.
+- **A check of a right that failed is not a no.** Answer it with `notChecked`
+  (outside Fiber, `mapper.FromErrorToStatus`), never `err != nil || !ok` as one
+  403: with the database away a person is told they may not, and an agent's
+  client stops trying.
 - **REST routes go on Fiber**, under `/api/v1`. The stdlib `mux` in `app.go` is
   only for SSE and the WebSockets (daemon, terminal, browser,
   native ACP), and it **takes precedence for
@@ -216,10 +236,15 @@ area they belong to — while adding a route, or a single API call.
   cookies of the same names for every host below it, and the older one comes
   first: read them all and pick with `auth.OwnCookie`, or this server's users
   are refused.
+- **A request to an address a person or another service chose goes through
+  `egress.GuardedClient`**, redirects included, never a plain client.
 - **Count a client by its peer address, never by a header.** Only
   `middleware/clientip` reads `X-Real-IP`/`X-Forwarded-For`, and only from
   `AGENTRQ_TRUSTED_PROXIES`; it puts the client in `RemoteAddr`. A header read
   anywhere else is one the client writes, and spoofing it escapes the throttle.
+- **A button that answers a card sits in a `v-settled="<card id>"` row**
+  (`useSettledAnswer.js`), or a double click also answers the card that moves
+  under it. A scroll the app makes itself goes through `scrollByApp`.
 - **Every time shown goes through `withClock`** (`useTimeFormat.js`), and a
   time is picked with `ClockInput`/`DateTimeInput`. `hour12`, or a native
   time or datetime-local input, shows the browser's clock, not the account's.

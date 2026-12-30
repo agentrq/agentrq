@@ -33,6 +33,33 @@ type fakePTY struct {
 	rows     uint16
 	done     chan struct{}
 	stuck    chan struct{}
+	// gone is the program having ended, which closing the terminal and a
+	// signal it takes both do.
+	gone bool
+	// deaf ignores a hang-up; refused is what every signal to it answers.
+	deaf    bool
+	refused error
+	signals []bool
+}
+
+func (f *fakePTY) Terminate(force bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.signals = append(f.signals, force)
+	if f.refused != nil {
+		return f.refused
+	}
+	if force || !f.deaf {
+		f.endLocked()
+	}
+	return nil
+}
+
+func (f *fakePTY) endLocked() {
+	if !f.gone {
+		f.gone = true
+		close(f.done)
+	}
 }
 
 func newFakePTY() *fakePTY { return &fakePTY{done: make(chan struct{})} }
@@ -87,10 +114,8 @@ func (f *fakePTY) blockWait(t *testing.T) {
 
 func (f *fakePTY) Close() error {
 	f.mu.Lock()
-	if !f.closed {
-		f.closed = true
-		close(f.done)
-	}
+	f.closed = true
+	f.endLocked()
 	err := f.closeErr
 	f.mu.Unlock()
 	return err
@@ -99,10 +124,7 @@ func (f *fakePTY) Close() error {
 func (f *fakePTY) exit(code int, err error) {
 	f.mu.Lock()
 	f.exitCode, f.waitErr = code, err
-	if !f.closed {
-		f.closed = true
-		close(f.done)
-	}
+	f.endLocked()
 	f.mu.Unlock()
 }
 
@@ -213,6 +235,9 @@ func TestAnAgentStartsWithGitsPromptOff(t *testing.T) {
 	spec, _ := st.last()
 	if !slices.Contains(spec.Env, "GIT_TERMINAL_PROMPT=0") {
 		t.Errorf("env lacks GIT_TERMINAL_PROMPT=0: %v", spec.Env)
+	}
+	if want := SessionEnv + "=1"; !slices.Contains(spec.Env, want) {
+		t.Errorf("env lacks %s: %v", want, spec.Env)
 	}
 	if !slices.Contains(spec.Env, "AGENTRQ_TEST_INHERITED=yes") {
 		t.Error("env no longer inherits the daemon's")

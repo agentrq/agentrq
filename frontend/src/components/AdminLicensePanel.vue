@@ -29,7 +29,10 @@
     </fieldset>
 
     <div v-if="needsKey" class="flex flex-col gap-1.5">
-      <label for="license-key" :class="LABEL">License key</label>
+      <div class="flex items-baseline justify-between gap-3">
+        <label for="license-key" :class="LABEL">License key</label>
+        <span v-if="people" data-test="license-people" class="text-xs font-medium whitespace-nowrap text-gray-500 dark:text-zinc-400">{{ people }}</span>
+      </div>
       <!-- Hidden, one line of dots; shown, the whole key, to read it through. -->
       <div class="relative">
         <textarea v-if="revealed" id="license-key" data-test="license-key" :value="shownKey" @input="type($event.target.value)" rows="4"
@@ -72,6 +75,7 @@ import LicenseStatusNote from './LicenseStatusNote.vue'
 import StickyActions from './StickyActions.vue'
 import SecretRevealButton from './SecretRevealButton.vue'
 import { onNextField } from '../utils/focus'
+import { licensePeople } from '../utils/license'
 import { noAutofill, SECRET_MASK } from '../utils/secretFields'
 import { CANCEL_BUTTON, ERROR, FIELD, HELP, LABEL, PRIMARY_BUTTON } from '../utils/formStyles'
 import { fetchAdminLicense, updateAdminConfiguration } from '../api'
@@ -83,7 +87,7 @@ const props = defineProps({
   /** Offers Cancel, which puts back the license as stored. */
   cancellable: { type: Boolean, default: true },
 })
-const emit = defineEmits(['saved'])
+const emit = defineEmits(['saved', 'refused'])
 
 /** The editions, and what each allows and requires, in plain words. */
 const EDITIONS = [
@@ -156,6 +160,8 @@ async function type(text) {
 }
 
 const needsKey = computed(() => edition.value !== 'agplv3')
+// The accounts there are against the number the stored key allows.
+const people = computed(() => licensePeople(status.value))
 const changed = computed(() => edition.value !== stored.value.edition || (needsKey.value && key.value !== stored.value.key))
 // A reason goes with the change it is for: saved, cancelled, or put back by hand
 // and left so. A key emptied to type it again is as stored for a moment.
@@ -195,6 +201,7 @@ async function save() {
     await loadStatus()
   } catch (err) {
     error.value = err.message
+    emit('refused', err.message)
   } finally {
     busy.value = false
   }

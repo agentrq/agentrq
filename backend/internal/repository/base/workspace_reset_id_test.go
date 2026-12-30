@@ -238,6 +238,7 @@ func TestResetWorkspaceID_AFailureAtAnyStepChangesNothing(t *testing.T) {
 		mustCreate(t, db,
 			&model.Task{ID: 500, WorkspaceID: rsFork, UserID: rsUser, Attachments: attachments(rsOld)},
 			&model.Message{ID: 1, TaskID: 500, Attachments: attachments(rsOld)})
+		seedImportPlace(t, db, rsUser, rsOld)
 		before := everyRow(t, db)
 		for step := 1; ; step++ {
 			ran := failNth(db, step)
@@ -347,7 +348,7 @@ func TestResetWorkspaceID_CoversEveryColumnNamingAWorkspace(t *testing.T) {
 	}
 	// Rows a query reads out of the tables, never stored: the tables they
 	// come from are the ones the reset moves.
-	queryResults := map[string]bool{"TaskLatencyRollup": true, "WorkspaceStatsRow": true}
+	queryResults := map[string]bool{"TaskLatencyRollup": true, "WorkspaceStatsRow": true, "AccountImportHeld": true}
 	var found []string
 	for _, name := range pkg.Scope().Names() {
 		st, ok := pkg.Scope().Lookup(name).Type().Underlying().(*types.Struct)

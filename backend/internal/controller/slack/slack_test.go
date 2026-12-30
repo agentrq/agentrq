@@ -6,11 +6,9 @@ package slack
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -18,7 +16,6 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
-	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	mock_pubsub "github.com/agentrq/agentrq/backend/internal/service/mocks/pubsub"
 	mock_repo "github.com/agentrq/agentrq/backend/internal/service/mocks/repository"
@@ -51,6 +48,25 @@ func (s *stubSlackService) UpdateMessage(ctx context.Context, token, channelID, 
 	return nil
 }
 func (s *stubSlackService) Respond(context.Context, string, string, string) error { return nil }
+func (s *stubSlackService) DownloadFile(context.Context, string, string, *slacksvc.FileBudget) ([]byte, error) {
+	return nil, nil
+}
+func (s *stubSlackService) RevokeToken(context.Context, string) error { return nil }
+
+func (s *stubSlackService) FileInfo(context.Context, string, string) (slacksvc.File, error) {
+	return slacksvc.File{}, nil
+}
+
+func (s *stubSlackService) CheckChannel(context.Context, string, string) error { return nil }
+
+func (s *stubSlackService) OrganisationTeams(context.Context, string) ([]string, error) {
+	return nil, nil
+}
+
+func (s *stubSlackService) PostEphemeral(context.Context, string, string, string, string, string) error {
+	return nil
+}
+
 func (s *stubSlackService) TeamOf(ctx context.Context, token string) (string, string, error) {
 	return "", "", nil
 }
@@ -244,8 +260,9 @@ func TestHandleSlashCommand_Success_Unquoted(t *testing.T) {
 		Return(model.Workspace{ID: 42, UserID: 100}, nil)
 
 	mockRepo.EXPECT().
-		ListTasks(gomock.Any(), base.TaskFilter{WorkspaceID: int64(42)}, int64(100)).
-		Return([]model.Task{}, nil)
+		ListTasks(gomock.Any(), gomock.Any(), int64(100)).
+		Return([]model.Task{}, nil).
+		Times(2)
 
 	msg, ephemeral, err := c.HandleSlashCommand(context.Background(), SlackCommand{ChannelID: "C123", TeamID: "T1", Text: "Write a binary search function"})
 	if err != nil {
@@ -311,8 +328,9 @@ func TestHandleSlashCommand_Success_QuotedBoth(t *testing.T) {
 		Return(model.Workspace{ID: 42, UserID: 100, SelfLearningLoopNote: "Keep me posted."}, nil)
 
 	mockRepo.EXPECT().
-		ListTasks(gomock.Any(), base.TaskFilter{WorkspaceID: int64(42)}, int64(100)).
-		Return([]model.Task{}, nil)
+		ListTasks(gomock.Any(), gomock.Any(), int64(100)).
+		Return([]model.Task{}, nil).
+		Times(2)
 
 	msg, _, err := c.HandleSlashCommand(context.Background(), SlackCommand{ChannelID: "C123", TeamID: "T1", Text: `"Task Title Here" "Description goes in second quotes here"`})
 	if err != nil {
@@ -374,8 +392,9 @@ func TestHandleSlashCommand_Success_SmartQuotes(t *testing.T) {
 		Return(model.Workspace{ID: 42, UserID: 100}, nil)
 
 	mockRepo.EXPECT().
-		ListTasks(gomock.Any(), base.TaskFilter{WorkspaceID: int64(42)}, int64(100)).
-		Return([]model.Task{}, nil)
+		ListTasks(gomock.Any(), gomock.Any(), int64(100)).
+		Return([]model.Task{}, nil).
+		Times(2)
 
 	// Test iOS/macOS smart quotes normalization
 	msg, _, err := c.HandleSlashCommand(context.Background(), SlackCommand{ChannelID: "C123", TeamID: "T1", Text: `“Smart Title” “Smart Description”`})
@@ -429,8 +448,9 @@ func TestHandleSlashCommand_Success_Truncation(t *testing.T) {
 		Return(model.Workspace{ID: 42, UserID: 100}, nil)
 
 	mockRepo.EXPECT().
-		ListTasks(gomock.Any(), base.TaskFilter{WorkspaceID: int64(42)}, int64(100)).
-		Return([]model.Task{}, nil)
+		ListTasks(gomock.Any(), gomock.Any(), int64(100)).
+		Return([]model.Task{}, nil).
+		Times(2)
 
 	longTitle := "This is an extremely long title that spans over sixty characters to test if the truncation works correctly"
 	// Title is 108 characters. First 60 characters is "This is an extremely long title that spans over sixty charac"
@@ -488,17 +508,9 @@ func TestHandleSlackEvent_WithFiles(t *testing.T) {
 	mockPubSub := mock_pubsub.NewMockService(gomockCtrl)
 	mcp := &mockMCP{}
 
-	// Setup a mock HTTP test server to serve the private file download
 	fileContent := "hello from slack attachment"
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer test-decrypted-token" {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(fileContent))
-	}))
-	defer server.Close()
+	const fileAt = "https://files.slack.com/files-pri/T1-F1/download/test_attachment.txt"
+	files := &fakeSlack{files: map[string]string{fileAt: fileContent}}
 
 	var capturedReq entity.ReplyToTaskRequest
 	crud := &mockCRUD{
@@ -510,7 +522,7 @@ func TestHandleSlackEvent_WithFiles(t *testing.T) {
 
 	c := New(Params{
 		Repository: mockRepo,
-		SlackSvc:   nil,
+		SlackSvc:   files,
 		Crud:       crud,
 		MCPManager: mcp,
 		PubSub:     mockPubSub,
@@ -548,6 +560,7 @@ func TestHandleSlackEvent_WithFiles(t *testing.T) {
 
 	// Send an event payload
 	var payload SlackEventPayload
+	payload.IsExtSharedChannel = new(false)
 	payload.Event.Type = "app_mention"
 	payload.Event.ThreadTS = "thread_123"
 	payload.Event.Channel = "C_SLACK"
@@ -558,7 +571,7 @@ func TestHandleSlackEvent_WithFiles(t *testing.T) {
 			ID:                 "F_123",
 			Name:               "test_attachment.txt",
 			MimeType:           "text/plain",
-			URLPrivateDownload: server.URL,
+			URLPrivateDownload: fileAt,
 		},
 	}
 
@@ -584,12 +597,12 @@ func TestHandleSlackEvent_WithFiles(t *testing.T) {
 		t.Errorf("expected mimeType 'text/plain', got %q", att.MimeType)
 	}
 
-	decodedBytes, err := base64.StdEncoding.DecodeString(att.Data)
-	if err != nil {
-		t.Fatalf("failed to decode base64: %v", err)
+	if len(files.downloads) != 1 || files.downloads[0] != "test-decrypted-token "+fileAt+" 4194304" {
+		t.Errorf("downloads %q", files.downloads)
 	}
-	if string(decodedBytes) != fileContent {
-		t.Errorf("expected file content %q, got %q", fileContent, string(decodedBytes))
+
+	if att.Raw == nil || string(*att.Raw) != fileContent || att.Data != "" {
+		t.Errorf("expected raw file content %q, got %+v", fileContent, att)
 	}
 	if !slices.Equal(mcp.messages, []int64{101}) {
 		t.Errorf("the push names messages %v, want 101", mcp.messages)
@@ -647,7 +660,10 @@ func TestOnTaskCreated_ChannelNotFound(t *testing.T) {
 			AccessToken:    encToken,
 			TokenNonce:     nonce,
 			SlackChannelID: "C123",
+			TeamID:         "T1",
 		}, nil)
+
+	mockRepo.EXPECT().ListSlackWorkspaceLinks(gomock.Any()).Return(nil, nil)
 
 	mockRepo.EXPECT().
 		DeleteSlackWorkspaceLinkTo(gomock.Any(), int64(42), "C123").
@@ -720,6 +736,7 @@ func TestOnMessageCreated_HumanUserName(t *testing.T) {
 			AccessToken:    encToken,
 			TokenNonce:     nonceStr,
 			SlackChannelID: "C123",
+			TeamID:         "T1",
 		}, nil)
 
 	// Expect User lookup to resolve "human" name
@@ -813,7 +830,8 @@ func TestOnMessageUpdated_Success(t *testing.T) {
 			WorkspaceID:    42,
 			AccessToken:    encToken,
 			TokenNonce:     nonceStr,
-			SlackChannelID: "C123",
+			SlackChannelID: "C_TEST",
+			TeamID:         "T1",
 		}, nil)
 
 	err = c.OnMessageUpdated(context.Background(), msg, task)
@@ -860,7 +878,7 @@ func TestOnMessageUpdated_WritesAnAnswerGivenInSlack(t *testing.T) {
 		t.Fatal(err)
 	}
 	mockRepo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).
-		Return(model.SlackWorkspaceLink{AccessToken: cipher, TokenNonce: nonce}, nil)
+		Return(model.SlackWorkspaceLink{SlackChannelID: "C_TEST", AccessToken: cipher, TokenNonce: nonce}, nil)
 
 	msg := entity.Message{
 		ID:     1,
@@ -1013,6 +1031,7 @@ func TestHandleTaskApproval_Success_Allow(t *testing.T) {
 			AccessToken:    encToken,
 			TokenNonce:     nonce,
 			SlackChannelID: "C123",
+			TeamID:         "T1",
 		}, nil)
 
 	action := SlackBlockAction{
@@ -1020,6 +1039,8 @@ func TestHandleTaskApproval_Success_Allow(t *testing.T) {
 		ChannelID: "C123",
 		MessageTS: "12345678.90",
 		UserID:    "U_REVIEWER",
+		UserTeam:  "T1",
+		Teams:     []string{"T1"},
 	}
 
 	err = c.HandleTaskApproval(context.Background(), action)
@@ -1092,7 +1113,7 @@ func TestHandleTaskApproval_WorkspaceNotFound(t *testing.T) {
 		SystemGetWorkspace(gomock.Any(), workspaceID).
 		Return(model.Workspace{}, fmt.Errorf("not found"))
 
-	action := SlackBlockAction{ActionID: actionID, ChannelID: "C123", MessageTS: "ts"}
+	action := SlackBlockAction{ActionID: actionID, ChannelID: "C123", MessageTS: "ts", UserTeam: "T1", Teams: []string{"T1"}}
 	err := c.HandleTaskApproval(context.Background(), action)
 	if err == nil {
 		t.Fatal("expected error when workspace is not found")
@@ -1143,13 +1164,19 @@ func TestHandleMCPPermission_Success_Allow(t *testing.T) {
 			AccessToken:    encToken,
 			TokenNonce:     nonce,
 			SlackChannelID: "C123",
+			TeamID:         "T1",
 		}, nil)
 
+	mockRepo.EXPECT().ListMessages(gomock.Any(), taskID).Return(nil, nil)
+
 	action := SlackBlockAction{
+		BlockID:   slacksvc.InputShown,
 		ActionID:  actionID,
 		ChannelID: "C123",
 		MessageTS: "12345678.90",
 		UserID:    "U_REVIEWER",
+		UserTeam:  "T1",
+		Teams:     []string{"T1"},
 		UserName:  "John Doe",
 	}
 
@@ -1225,9 +1252,10 @@ func TestHandleMCPPermission_NoMCPManager(t *testing.T) {
 			AccessToken:    encToken,
 			TokenNonce:     nonce,
 			SlackChannelID: "C123",
+			TeamID:         "T1",
 		}, nil)
 
-	action := SlackBlockAction{ActionID: actionID, ChannelID: "C123", MessageTS: "ts"}
+	action := SlackBlockAction{ActionID: actionID, ChannelID: "C123", MessageTS: "ts", UserTeam: "T1", Teams: []string{"T1"}}
 	err = c.HandleMCPPermission(context.Background(), action)
 	if err == nil {
 		t.Fatal("expected error when MCP manager is nil")
@@ -1237,44 +1265,18 @@ func TestHandleMCPPermission_NoMCPManager(t *testing.T) {
 	}
 }
 
-func TestExtractPermissionRequestFields(t *testing.T) {
-	tests := []struct {
-		name         string
-		metadata     map[string]any
-		wantRequest  string
-		wantToolDesc string
+func TestPermissionRequestID(t *testing.T) {
+	for name, tt := range map[string]struct {
+		metadata any
+		want     string
 	}{
-		{
-			name: "camelCase metadata (current API format)",
-			metadata: map[string]any{
-				"requestId":    "req-1",
-				"toolName":     "bash",
-				"inputPreview": `{"command":"ls"}`,
-			},
-			wantRequest:  "req-1",
-			wantToolDesc: "bash",
-		},
-		{
-			name: "snake_case metadata (legacy stored messages)",
-			metadata: map[string]any{
-				"request_id": "req-2",
-				"tool_name":  "bash",
-			},
-			wantRequest:  "req-2",
-			wantToolDesc: "bash",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			msg := entity.Message{Metadata: tt.metadata}
-			gotRequest, gotToolDesc := extractPermissionRequestFields(msg)
-			if gotRequest != tt.wantRequest {
-				t.Errorf("requestID = %q, want %q", gotRequest, tt.wantRequest)
-			}
-			if gotToolDesc != tt.wantToolDesc {
-				t.Errorf("toolDesc = %q, want %q", gotToolDesc, tt.wantToolDesc)
-			}
-		})
+		"camelCase, as now":        {map[string]any{"requestId": "req-1"}, "req-1"},
+		"snake_case, older cards":  {map[string]any{"request_id": "req-2"}, "req-2"},
+		"none":                     {map[string]any{}, ""},
+		"metadata with no request": {"text", ""},
+	} {
+		if got := permissionRequestID(entity.Message{Metadata: tt.metadata}); got != tt.want {
+			t.Errorf("%s: %q, want %q", name, got, tt.want)
+		}
 	}
 }

@@ -48,7 +48,11 @@ func (e *engineV1) createElicitation(ctx context.Context, params json.RawMessage
 		}()
 	}
 	cancel := createElicitationResponse{Action: "cancel"}
-	question := agentlink.Question{Mode: req.Mode, Message: req.Message, RequestedSchema: req.RequestedSchema, URL: req.URL, Reaches: e.c.reaches}
+	// A closed account's person is asked nothing, and no task is made for it.
+	if e.ws.AccountClosed() {
+		return cancel, nil
+	}
+	question := agentlink.Question{Mode: req.Mode, Message: req.Message, RequestedSchema: req.RequestedSchema, URL: req.URL, Reaches: e.c.reaches, LinkID: e.linkID}
 	var taskID int64
 	s := e.sessionByID(req.SessionID)
 	if s == nil && req.SessionID == "" {
@@ -61,10 +65,13 @@ func (e *engineV1) createElicitation(ctx context.Context, params json.RawMessage
 		}
 		if turn := e.turnOf(s); turn != nil && isReplayed(ctx) {
 			question.Card = e.ws.TakenQuestion(ctx, *turn, question)
+			if question.Card == nil && e.stoppedReplay(ctx, s) { // stopped while it was looked for
+				return cancel, nil
+			}
 		}
 	}
 	if c := question.Card; c != nil && c.Answer != nil {
-		return elicited(*c.Answer), nil
+		return e.elicited(*c.Answer), nil
 	}
 	if taskID == 0 {
 		id, err := e.ws.CreateHumanTask(ctx, req.Message, req.Message)
@@ -81,7 +88,31 @@ func (e *engineV1) createElicitation(ctx context.Context, params json.RawMessage
 	if err != nil {
 		return cancel, nil
 	}
-	return elicited(ans), nil
+	return e.elicited(ans), nil
+}
+
+// elicited is a person's answer to a question, which the workspace may take
+// back until the agent's side has it.
+func (e *engineV1) elicited(ans agentlink.Answer) any {
+	if ans.ID == "" {
+		return elicited(ans)
+	}
+	return standing{
+		shut:   func() bool { return ans.Action == "accept" && e.ws.AccountClosed() },
+		result: elicited(ans),
+		now: func(ctx context.Context) any {
+			action, ok := e.ws.AnswerNow(ctx, e.linkID, ans.ID)
+			if !ok && ans.Action == "accept" && e.ws.AccountClosed() {
+				action, ok = "cancel", true
+			}
+			if ok && action != ans.Action {
+				return createElicitationResponse{Action: action}
+			}
+			return elicited(ans)
+		},
+		had:  func() { e.ws.AgentHasAnswer(context.WithoutCancel(e.ctx), e.linkID, ans.ID) },
+		left: func() { e.ws.AgentLeftRequest(context.WithoutCancel(e.ctx), e.linkID, ans.ID) },
+	}
 }
 
 // elicited is a person's answer as the agent is told it.

@@ -17,7 +17,7 @@
 
 ## AgentRQ 是什么
 
-AgentRQ 是一个面向“人类操作者 + AI Agent”的协作平台。它不是模型本身，也不是某个 Agent CLI 的替代品，而是提供一个可视化工作区，让人和 Agent 围绕任务、状态、消息、权限请求、附件和通知协同。
+AgentRQ 是面向 AI Agent 的任务管理与编排工具（Task manager and orchestrator for AI agents）。它不是模型本身，也不是某个 Agent CLI 的替代品，而是提供一个可视化工作区，让人和 Agent 围绕任务、状态、消息、权限请求、附件和通知协同。
 
 <p align="center">
   <img src="docs/assets/readme/task-board.svg" width="1200" alt="AgentRQ 任务看板：你添加五个任务，claude、codex、agy、hermes 和 openclaw 五个 Agent 各自领取自己的任务。卡片从 Not Started 移到 Ongoing；codex 提出问题，卡片变为 Blocked，直到你点击 Allow；最后所有卡片进入 Done，Agent 们一起庆祝。" />
@@ -44,7 +44,7 @@ AI Agent 通过 MCP 连接到工作区：读取任务、更新状态、回复消
 
 - 想把 Claude Code、Codex、Gemini CLI 等 Agent 接入统一任务面板的开发者。
 - 想把复杂目标拆成可追踪任务，并让 Agent 和人类来回协作的团队。
-- 想自托管一个 MCP 驱动的 Agent-Human 协作平台的人。
+- 想自托管一个 MCP 驱动的 AI Agent 任务管理与编排工具的人。
 - 想研究 Go + Vue + MCP + 实时通知架构的贡献者。
 
 ## 核心概念
@@ -228,7 +228,7 @@ AGENTRQ_AUTH_ROOT_ACCESS_TOKEN=
 
 注意：
 
-- `AGENTRQ_SECRETS_ENCRYPTION_KEY` 必须正好是 32 bytes。服务器运行过后不要直接修改它，否则已存储的设置无法解密，服务器会拒绝启动；要更换密钥，请使用 [`agentrq rekey`](docs/ENCRYPTION_KEY.md)。v0.28.2 及更早版本中名为 `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY`。
+- `AGENTRQ_SECRETS_ENCRYPTION_KEY` 必须正好是 32 bytes。服务器运行过后不要直接修改它，否则已存储的设置无法解密，服务器会拒绝启动；要更换密钥，请使用 [`agentrq rekey`](docs/ENCRYPTION_KEY.md)。
 - 使用 `AGENTRQ_AUTH_ROOT_ACCESS_TOKEN` 以 root 身份登录。在没有负责登录的扩展时，root 登录始终开启；`AGENTRQ_AUTH_ROOT_LOGIN_ENABLED` 只在扩展负责登录时生效（v0.31.0 之前的版本中它始终生效），且仅在首次启动时读取。
 - 从 v0.31.0 起，使用 Google、GitHub 等方式登录需要 [AgentRQ Pro](https://github.com/agentrq/agentrq-pro)。原有账户和数据不会删除。
 
@@ -323,7 +323,7 @@ Agent 运行在你自己的机器上。先在 **Machines** 页面注册一台机
 
 连接后，Agent 可以使用以下七个 Workspace MCP 工具。每个工具都接收两个输入：`action` 与 `payload`（该操作的字段），例如 `task {"action": "reply", "payload": {"taskId": "<id>", "text": "On it."}}`；`help` 工具负责说明用法——不传参数时列出所有工具及其操作，`{"action": "task"}` 列出某个工具的操作，`{"action": "task.create"}` 打印某个操作的 payload 和示例。
 
-- `task`：处理本 Workspace 的任务——`create`（以 `title` 和 `body` 创建任务并分配给人类或 Agent，可选定时）、`get`（不传 `taskId` 时返回分配给 Agent 的下一个未开始任务；`includeConversation: true` 一并返回对话历史，游标分页）、`updateStatus`（`notstarted`、`ongoing`、`blocked`、`completed` 等）、`updateBody`（替换任务的 `body`，即任务描述，仅限未开始的任务）、`reply`（向 AgentRQ 面板实时发送消息，内容为 `text`）、`elicit`（以 `message` 向人类提问并等待回答，支持表单模式和链接确认模式）和 `getAttachment`（默认返回公开链接，也可返回 base64 内容，文本文件可返回纯文本）。`reply` 或 `create` 附带的附件可用 base64 的 `data`，也可用纯文本的 `textContent`。
+- `task`：处理本 Workspace 的任务——`create`（以 `title` 和 `body` 创建任务并分配给人类或 Agent，可选定时）、`get`（不传 `taskId` 时返回分配给 Agent 的下一个未开始任务；`includeConversation: true` 一并返回对话历史，游标分页）、`updateStatus`（`notstarted`、`ongoing`、`blocked`、`completed` 等）、`updateBody`（替换任务的 `body`，即任务描述，仅限未开始的任务）、`updateBlockerTaskIds`（设置任务需等待的其他任务，全部完成后才会分配给 Agent）、`reply`（向 AgentRQ 面板实时发送消息，内容为 `text`）、`elicit`（以 `message` 向人类提问并等待回答，支持表单模式和链接确认模式）和 `getAttachment`（默认返回公开链接，也可返回 base64 内容，文本文件可返回纯文本）。`reply` 或 `create` 附带的附件可用 base64 的 `data`，也可用纯文本的 `textContent`。
 - `memory`：跨任务保留的 Workspace 记忆——`load`（按 `name` 读取；不传 name 时读取 `memory.md`，即所有记忆的索引）、`save`（以 `name` 和 `content` 整条覆盖写入）和 `delete`。
 - `skills`：Workspace 可用的技能（Skill）——`search`（以 `q` 按名称或描述搜索，附带描述和 `skill://` URI）、`load`（按 `uri` 读取一个文件；读取 `SKILL.md` 时会附带该技能其他文件的 URI）、`save`（以 `uri` 和 `content` 写入；写入 `SKILL.md` 即创建或更新该技能）和 `delete`。
 - `workspace`：`get`（读取工作区名称和任务说明）与 `publishEvent`（以 `name` 和 `taskId` 触发命名事件，让订阅的 Workspace 自动创建对应的触发任务）。
@@ -412,7 +412,7 @@ npx @deepseek-ai/dsh --profile agentrq-<workspace>
 
 ### AgentRQ 是一个 Agent 吗？
 
-不是。AgentRQ 更像一个 Agent-Human 协作平台或任务编排平台。它让外部 Agent 通过 MCP 接入任务系统，但它本身不是大语言模型，也不是 Claude Code、Codex 或 Gemini 的替代品。
+不是。AgentRQ 是面向 AI Agent 的任务管理与编排工具。它让外部 Agent 通过 MCP 接入任务系统，但它本身不是大语言模型，也不是 Claude Code、Codex 或 Gemini 的替代品。
 
 ### 我应该先用 Docker 还是源码启动？
 

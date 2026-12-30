@@ -134,7 +134,7 @@ func newInstance(t *testing.T, ctrl *gomock.Controller, repo base.Repository, no
 		in.published.Add(1)
 		return &pubsub.PublishResponse{}, nil
 	}).AnyTimes()
-	in.s = New(repo, ids, bus, ps).(*scheduler)
+	in.s = New(repo, ids, bus, ps, nil).(*scheduler)
 	return in
 }
 
@@ -168,7 +168,7 @@ func TestTwoInstancesRecurringRun(t *testing.T) {
 			ctrl := gomock.NewController(t)
 			db := freshDB(t, d)
 			bus := eventbus.New()
-			sse := bus.Subscribe(10, "")
+			sse := bus.Subscribe(10, "", "")
 			logs := captureLogs(t)
 			tmpl := seedTemplate(t, db, 1, "0 9 * * *")
 
@@ -333,7 +333,7 @@ func TestTwoInstancesOneTimeRun(t *testing.T) {
 			ctrl := gomock.NewController(t)
 			db := freshDB(t, d)
 			bus := eventbus.New()
-			sse := bus.Subscribe(10, "")
+			sse := bus.Subscribe(10, "", "")
 			tmpl := seedTemplate(t, db, 1, "0 9 1 1 *")
 
 			a := newInstance(t, ctrl, base.New(testConn{db}), 1, bus)
@@ -442,6 +442,78 @@ func TestCronRunIndexOnExistingData(t *testing.T) {
 			err := db.Create(&model.Task{ID: 7, CreatedAt: at.Add(time.Hour), ParentID: 3}).Error
 			if !errors.Is(err, gorm.ErrDuplicatedKey) {
 				t.Errorf("expected a second run of the same minute refused as a duplicate, got %v", err)
+			}
+		})
+	}
+}
+
+// A stored schedule that cannot be read holds up neither the scheduler nor the
+// schedules behind it, and is told of once, until it is another one.
+func TestAnUnreadableScheduleIsSkippedAndToldOfOnce(t *testing.T) {
+	for _, d := range dialects(t) {
+		t.Run(d.name, func(t *testing.T) {
+			db := freshDB(t, d)
+			logs := captureLogs(t)
+			for i, spec := range []string{"TZ=", "CRON_TZ=", "TZ=Europe/Berlin", "nonsense"} {
+				seedTemplate(t, db, int64(i+1), spec)
+			}
+			good := seedTemplate(t, db, 9, "* * * * *")
+			in := newInstance(t, gomock.NewController(t), base.New(testConn{db}), 1, eventbus.New())
+			told := func() int { return strings.Count(logs.String(), "scheduler: skipped a schedule that cannot be read") }
+
+			for range 3 {
+				in.s.tick(context.Background())
+			}
+			var runs int64
+			db.Model(&model.Task{}).Where("parent_id = ?", good.ID).Count(&runs)
+			if runs != 1 {
+				t.Errorf("the schedule behind them made %d runs, want 1", runs)
+			}
+			if n := told(); n != 4 {
+				t.Errorf("told %d times of 4 schedules over 3 ticks, want once each:\n%s", n, logs)
+			}
+			if !strings.Contains(logs.String(), "a time zone must be followed by 5 fields") || strings.Contains(logs.String(), "panic") {
+				t.Errorf("the log does not say why, or tells of a panic:\n%s", logs)
+			}
+
+			// Changed to another that cannot be read, it is told of again.
+			if err := db.Model(&model.Task{}).Where("id = ?", 1).Update("cron_schedule", "TZ=UTC").Error; err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				in.s.tick(context.Background())
+			}
+			if n := told(); n != 5 {
+				t.Errorf("told %d times after one changed, want 5", n)
+			}
+		})
+	}
+}
+
+// A run is its schedule's people's, and a paused schedule makes none.
+func TestARunIsItsSchedulesPeoples(t *testing.T) {
+	for _, d := range dialects(t) {
+		t.Run(d.name, func(t *testing.T) {
+			db := freshDB(t, d)
+			tmpl := seedTemplate(t, db, 1, "0 9 * * *")
+			tmpl.MadeForUserID, tmpl.ChangedForUserID = 7, 8
+			a := newInstance(t, gomock.NewController(t), base.New(testConn{db}), 1, eventbus.New())
+			a.s.spawn(context.Background(), tmpl, spawnAt)
+			var runs []model.Task
+			if err := db.Where("parent_id = ?", tmpl.ID).Find(&runs).Error; err != nil || len(runs) != 1 {
+				t.Fatalf("%d runs, %v, want 1", len(runs), err)
+			}
+			if runs[0].MadeForUserID != 7 || runs[0].ChangedForUserID != 8 {
+				t.Errorf("the run is %d's and %d's, want 7 and 8", runs[0].MadeForUserID, runs[0].ChangedForUserID)
+			}
+
+			if err := db.Model(&model.Task{}).Where("1 = 1").UpdateColumn("status", "paused").Error; err != nil {
+				t.Fatal(err)
+			}
+			a.s.spawn(context.Background(), tmpl, spawnAt.Add(24*time.Hour))
+			var n int64
+			if err := db.Model(&model.Task{}).Where("parent_id = ?", tmpl.ID).Count(&n).Error; err != nil || n != 1 {
+				t.Errorf("%d runs, %v, want no other of a paused schedule", n, err)
 			}
 		})
 	}

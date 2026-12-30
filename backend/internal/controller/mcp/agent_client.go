@@ -314,6 +314,20 @@ func (ps *WorkspaceServer) withTaskAgent(ctx context.Context, req *mcp.CallToolR
 	return entity.WithTaskAgent(ctx, ps.registerTaskAgent(ctx, agent))
 }
 
+// atWork says which task the calling agent is on, so that what it makes is work
+// of the same people's. It names no agent: a new task's history has none.
+func (ps *WorkspaceServer) atWork(ctx context.Context, req *mcp.CallToolRequest) context.Context {
+	var agentID int64
+	if name := launchName(ps.callerInfo(req)); name != "" && ps.agentSessions != nil {
+		agentID = ps.agentSessions.AgentID(name)
+	}
+	// agentrq-ws acts for the agent at work here, whoever its token is of.
+	if req != nil && req.Session != nil && isCLI(clientInfoFrom(req.Session.InitializeParams())) {
+		ctx = entity.WithoutClientOf(ctx)
+	}
+	return entity.WithAgentAt(ctx, ps.workspaceID, ps.workOf(req), agentID)
+}
+
 // taskOwnAgent is the agent a task names: the attached session running it,
 // with the model and level it runs now, else the agent, model and level the
 // task records. false when the task names none, or cannot be read.

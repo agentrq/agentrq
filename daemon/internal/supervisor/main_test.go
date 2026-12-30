@@ -5,6 +5,7 @@
 package supervisor
 
 import (
+	"context"
 	"io"
 	"log/slog"
 	"os"
@@ -25,5 +26,6 @@ import (
 func TestMain(m *testing.M) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(io.Discard, nil)))
 	profileEnv = func() []string { return nil }
+	GatewayNodeVersion = func(context.Context, string, []string) ([]byte, error) { return []byte("v22.0.0"), nil }
 	os.Exit(m.Run())
 }

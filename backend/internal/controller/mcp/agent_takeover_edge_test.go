@@ -6,6 +6,7 @@ package mcp
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -64,7 +65,7 @@ func TestQuestionAnsweredWithNoSocket(t *testing.T) {
 	asked := q
 	asked.Card = m.ps.TakenQuestion(ctx, m.turn, q)
 	asked.Reaches = func() bool { return false }
-	if err := m.ps.RespondToElicitation("q1", "accept", map[string]any{"a": "b"}); err != nil {
+	if err := m.ps.RespondToElicitation(context.Background(), "q1", "accept", map[string]any{"a": "b"}); err != nil {
 		t.Fatalf("an answer given before AskHuman waits is lost: %v", err)
 	}
 	if a, err := m.ps.AskHuman(ctx, 42, asked); err != nil || a.Action != "accept" {
@@ -198,6 +199,47 @@ func TestMarkLeftBehindAnMCPAgent(t *testing.T) {
 	})
 }
 
+// An answer to a question whose server has ended closes it: nobody waits on it
+// in the whole cluster. Not one that is waited on here, nor a native agent's.
+func TestAnAnswerClosesAQuestionNobodyWaitsOn(t *testing.T) {
+	ctx := context.Background()
+	const left = `{"type":"elicitation_request","requestId":"q1","status":"pending","expiresAt":"2999-01-01T00:00:00Z"}`
+	for name, tc := range map[string]struct {
+		card, want string
+		set        func(*moving)
+		err        error
+	}{
+		"left":         {card: left, want: "cancel", err: ErrQuestionLeft},
+		"gone":         {card: left, want: "pending", set: func(m *moving) { m.writeErr = entity.ErrNotFound }},
+		"native":       {card: whichOne, want: "pending"},
+		"waited on":    {card: left, want: "pending", set: func(m *moving) { m.ps.awaitAnswer("q1") }},
+		"not written":  {card: left, want: "pending", set: func(m *moving) { m.writeErr = errNoDatabase }, err: errNoDatabase},
+		"not readable": {card: left, want: "pending", set: func(m *moving) { m.readErr = errNoDatabase }, err: errNoDatabase},
+	} {
+		m := newMoving(t)
+		m.store.running = nil
+		m.says(6, 1, "agent", tc.card)
+		if tc.set != nil {
+			tc.set(m)
+		}
+		held, err := m.ps.HoldElicitationAnswer(ctx, 42, "q1", "accept", nil)
+		if held || !errors.Is(err, tc.err) || m.card(t, 6)["status"] != tc.want {
+			t.Errorf("%s: held %v, %v, the card %v; want it %s", name, held, err, m.card(t, 6)["status"], tc.want)
+		}
+	}
+}
+
+// Of two answers one is used, and the other is told so though the question
+// ended between its two looks at it.
+func TestAnAnswerToAQuestionThatJustEnded(t *testing.T) {
+	m := newMoving(t)
+	ch := m.ps.awaitAnswer("q1")
+	delete(m.ps.elicitations, "q1")
+	if m.ps.deliverAnswer("q1", ch, elicitationResponse{Action: "decline"}) {
+		t.Error("an answer nobody reads was taken")
+	}
+}
+
 // A turn replaced by a later one is over, its end still its runner's to post,
 // and leaving it does not take the later one's footer.
 func TestTurnReplacedByAnother(t *testing.T) {
@@ -207,7 +249,8 @@ func TestTurnReplacedByAnother(t *testing.T) {
 	later := m.turn
 	later.StartedAt = later.StartedAt.Add(time.Second)
 	m.store.running = &later
-	if h := m.ps.HolderOfTurn(ctx, mine); h != agentlink.TurnOver || !m.ps.EndAgentTurn(ctx, mine) || m.store.running == nil {
+	h := m.ps.HolderOfTurn(ctx, mine)
+	if ours, marked := m.ps.EndAgentTurn(ctx, mine); h != agentlink.TurnOver || !ours || marked || m.store.running == nil {
 		t.Fatalf("holder %v; want the turn over, its end to post, and the later one marked", h)
 	}
 	key := agentTelemetryMessageKey(42, agentTelemetryKindUsage)
@@ -230,7 +273,7 @@ func TestTakenTurnStartsAtItsPrompt(t *testing.T) {
 	m.turn.PromptedAt = m.turn.StartedAt.Add(10 * time.Second)
 	m.says(2, 5, "agent", `{"type":"agent_thought","text":"the turn before"}`)
 	m.says(3, 15, "agent", `{"type":"agent_thought","text":"this turn"}`)
-	got, ok := m.ps.TakeOverTurn(context.Background(), "acp1:new", m.turn)
+	got, ok, _ := m.ps.TakeOverTurn(context.Background(), "acp1:new", m.turn)
 	if !ok || len(got.Said) != 1 || got.Said[0].Text != "this turn" {
 		t.Fatalf("took %+v, %v; want this turn's reasoning alone", got.Said, ok)
 	}
@@ -267,6 +310,59 @@ func TestCloseLeftTurns(t *testing.T) {
 			m.ps.CloseLeftTurns(ctx)
 			if closed := m.card(t, 5)["status"] == "cancelled" && m.card(t, 2)["turnStartedAt"] == nil; closed != c.closed || (m.store.running != nil) != c.marked {
 				t.Fatalf("closed %v, marked %v; want %v, %v", closed, m.store.running != nil, c.closed, c.marked)
+			}
+		})
+	}
+
+	// Nothing carries on a turn of a task that is not ongoing: the task says so.
+	for name, c := range map[string]struct {
+		status, assignee string
+		taken            int64
+		ended            bool // by another server, first
+		failed           bool // the note
+		tells            bool
+	}{
+		"completed by its agent":  {status: "completed", assignee: "agent", tells: true},
+		"blocked":                 {status: "blocked", assignee: "agent", tells: true},
+		"the note cannot be put":  {status: "blocked", assignee: "agent", failed: true},
+		"rejected by the person":  {status: "rejected", assignee: "agent", taken: 7},
+		"nobody knows who did":    {status: "completed", assignee: "agent", taken: -1},
+		"the person's own by now": {status: "blocked", assignee: "human"},
+		"to be offered whole":     {status: "notstarted", assignee: "agent"},
+		"still to be carried on":  {status: "ongoing", assignee: "agent"},
+		"told by another server":  {status: "completed", assignee: "agent", ended: true},
+	} {
+		t.Run("a turn lost in a task "+name, func(t *testing.T) {
+			m := newMoving(t)
+			m.store.marked = []agentlink.MarkedTurn{{Turn: m.turn, AgentID: 11}}
+			m.ps.getTask = func(_ context.Context, id int64) (entity.Task, error) {
+				return entity.Task{ID: id, Status: c.status, Assignee: c.assignee}, nil
+			}
+			m.ps.SetTaken(func(context.Context, int64) (int64, string, error) {
+				if c.taken < 0 {
+					return 0, "", errNoDatabase
+				}
+				return c.taken, c.status, nil
+			})
+			if c.ended {
+				m.store.running = nil
+			}
+			var told []string
+			m.ps.reply = func(ctx context.Context, _, text string, _ []entity.Attachment, _ any) (int64, error) {
+				if c.failed {
+					return 0, errNoDatabase
+				}
+				told = append(told, fmt.Sprintf("%d: %s", entity.GetTaskAgent(ctx).ID, text))
+				return 1, nil
+			}
+			m.ps.CloseLeftTurns(ctx)
+			m.ps.CloseLeftTurns(ctx)
+			want := []string(nil)
+			if c.tells {
+				want = []string{"11: " + noteTurnLost}
+			}
+			if !slices.Equal(told, want) {
+				t.Fatalf("told %q, want %q", told, want)
 			}
 		})
 	}
@@ -349,7 +445,7 @@ func TestRunsTask(t *testing.T) {
 func TestTakenTurnKnowsWhatWasAsked(t *testing.T) {
 	m := newMoving(t)
 	m.says(5, 1, "agent", lsCard)
-	got, ok := m.ps.TakeOverTurn(context.Background(), "acp1:new", m.turn)
+	got, ok, _ := m.ps.TakeOverTurn(context.Background(), "acp1:new", m.turn)
 	if !ok || len(got.Asked) != 1 || !got.Asked["s1:c1"] {
 		t.Fatalf("asked %v, %v; want s1:c1", got.Asked, ok)
 	}
@@ -433,14 +529,14 @@ func TestTakenRequestAsItsCardIsAnswered(t *testing.T) {
 func TestCardCallOfACardThatIsGone(t *testing.T) {
 	ctx := context.Background()
 	m := newMoving(t)
-	if call, _ := m.ps.cardCall(ctx, 42, 5); call != nil {
+	if call, _, _ := m.ps.cardCall(ctx, 42, 5); call != nil {
 		t.Errorf("filed %+v from no card", call)
 	}
-	if call := m.ps.pendingCall(ctx, 42, 5); call != nil {
+	if call, _ := m.ps.pendingCall(ctx, 42, 5); call != nil {
 		t.Errorf("%+v waits on no card", call)
 	}
 	m.readErr = errNoDatabase
-	if call, _ := m.ps.cardCall(ctx, 42, 5); call != nil {
+	if call, _, _ := m.ps.cardCall(ctx, 42, 5); call != nil {
 		t.Errorf("filed %+v from an unreadable task", call)
 	}
 }
@@ -459,11 +555,136 @@ func TestTakenRequestOfACardThatGoes(t *testing.T) {
 	}
 }
 
+// A read the database fails is made again: taken for "no card", the person
+// would be asked a second time, and the first card stay open for nobody.
+func TestTakenCardIsReadUntilTheDatabaseSays(t *testing.T) {
+	for _, fails := range []int{1, 2, 3} {
+		synctest.Test(t, func(t *testing.T) {
+			m := newMoving(t)
+			m.says(5, 1, "agent", lsCard)
+			m.says(6, 1, "agent", whichOne)
+			read, reads := m.ps.getTask, 0
+			m.ps.getTask = func(ctx context.Context, id int64) (entity.Task, error) {
+				if reads++; reads == fails {
+					return entity.Task{}, errNoDatabase
+				}
+				return read(ctx, id)
+			}
+			waits := ""
+			if id, _ := m.ps.TakenRequest(t.Context(), "acp1:new", m.turn, "s1:c1", lsCall, func(id string) { waits = id }); id != "acp1:old:s1:c1" || waits != id {
+				t.Errorf("read %d failed: took %q and waits on %q, want its card", fails, id, waits)
+			}
+			reads = fails - 1
+			which := agentlink.Question{Mode: "form", Message: "Which?", RequestedSchema: map[string]any{"type": "object", "properties": map[string]any{"a": map[string]any{"type": "string"}}}}
+			if q := m.ps.TakenQuestion(t.Context(), m.turn, which); q == nil || q.MessageID != 6 {
+				t.Errorf("the read of a question failed: took %+v, want its card", q)
+			}
+			synctest.Wait()
+		})
+	}
+}
+
+// unreadOnce is a store whose database fails the first read of a turn.
+type unreadOnce struct {
+	*fakeSessions
+	read bool
+}
+
+func (s *unreadOnce) Turn(ctx context.Context, taskID int64) (agentlink.CutTurn, bool, error) {
+	if !s.read {
+		s.read = true
+		return agentlink.CutTurn{}, false, errNoDatabase
+	}
+	return s.fakeSessions.Turn(ctx, taskID)
+}
+
+// What cannot be read is no reason to call an answer too late, or a Stop done.
+func TestNobodyIsToldNoWhileTheTurnCannotBeRead(t *testing.T) {
+	ctx := context.Background()
+	unread := func(t *testing.T) *moving {
+		m := newMoving(t)
+		m.says(5, 1, "agent", lsCard)
+		m.says(6, 1, "agent", whichOne)
+		m.store.running, m.store.fail = nil, errNoDatabase
+		return m
+	}
+	m := unread(t)
+	if held, err := m.ps.HoldElicitationAnswer(ctx, 42, "q1", "accept", nil); held || !errors.Is(err, errNoDatabase) {
+		t.Errorf("held = %v, %v; want the failure", held, err)
+	}
+	if err := m.ps.SendPermissionVerdict(ctx, onCard(42, 5, "allow")); !errors.Is(err, errNoDatabase) {
+		t.Errorf("the answer to an approval: %v; want the failure", err)
+	}
+	if o := m.ps.StopTask(ctx, 42); !errors.Is(o.Err, errNoDatabase) {
+		t.Errorf("stopped: %+v; want the failure", o)
+	}
+
+	m = unread(t)
+	p := lsCall
+	p.RequestID = "acp1:old:s1:c1"
+	fileAsked(m.ps, "acp1:old", 42, 5, p)
+	if err := m.ps.SendPermissionVerdict(ctx, onCard(42, 5, "allow")); !errors.Is(err, errAnswerNotSaved) {
+		t.Errorf("an answer for a link that is gone: %v; want it given again", err)
+	}
+
+	// Nor does its card go on saying what was not saved.
+	m = unread(t)
+	m.says(5, 1, "agent", lsCard)
+	marked := ""
+	m.ps.AttachAgentLink(&raceLink{fakeLink: &fakeLink{id: "acp1:old"}, during: func() bool {
+		marked, _ = m.card(t, 5)["status"].(string)
+		return false
+	}})
+	fileAsked(m.ps, "acp1:old", 42, 5, p)
+	if err := m.ps.SendPermissionVerdict(ctx, onCard(42, 5, "allow")); !errors.Is(err, errAnswerNotSaved) || marked != "allow" || m.card(t, 5)["status"] != "pending" {
+		t.Errorf("an answer its link does not take: %v, the card %v; want it to wait", err, m.card(t, 5))
+	}
+
+	// A Stop that could not read the turn leaves its mark for the next one.
+	m = unread(t)
+	if o := m.ps.StopTask(ctx, 42); !errors.Is(o.Err, errNoDatabase) || len(m.store.turns) != 0 {
+		t.Errorf("stopped: %+v, marked %q; want the turn left as it was", o, m.store.turns)
+	}
+
+	// One running here ends all the same, and its mark with it.
+	for _, archived := range []bool{false, true} {
+		m = newMoving(t)
+		m.store.running = &m.turn
+		m.ps.AttachAgentLink(&replayingLink{fakeLink: &fakeLink{id: "acp1:new", hasTask: map[int64]bool{42: true}}})
+		m.ps.agentSessions = &unreadOnce{fakeSessions: m.store}
+		var seen *agentlink.CutTurn
+		if archived {
+			seen = &m.turn
+		}
+		if o := m.ps.cancel(ctx, 42, true, seen); !o.Stopped || m.store.running != nil {
+			t.Errorf("archived %v: stopped %+v, still marked %v", archived, o, m.store.running)
+		}
+	}
+
+	m = newMoving(t)
+	m.says(6, 1, "agent", whichOne)
+	m.writeErr = errNoDatabase
+	if held, err := m.ps.HoldElicitationAnswer(ctx, 42, "q1", "accept", nil); held || !errors.Is(err, errNoDatabase) {
+		t.Errorf("held = %v, %v on a card that was not written; want the failure", held, err)
+	}
+	read, reads := m.ps.getTask, 0
+	m.ps.getTask = func(ctx context.Context, id int64) (entity.Task, error) {
+		if reads++; reads == 2 {
+			return entity.Task{}, errNoDatabase
+		}
+		return read(ctx, id)
+	}
+	m.says(5, 1, "agent", lsCard)
+	if _, err := m.ps.movingCall(ctx, onCard(42, 5, "allow"), func(msg entity.Message, _ cardMetadata) bool { return msg.ID == 5 }); !errors.Is(err, errNoDatabase) {
+		t.Errorf("a card read the second time only: %v; want the failure", err)
+	}
+}
+
 // An answer to a question is not kept when its card cannot be read.
 func TestHoldElicitationAnswerToAnUnreadableTask(t *testing.T) {
 	m := newMoving(t)
 	m.readErr = errNoDatabase
-	if held, _ := m.ps.HoldElicitationAnswer(context.Background(), 42, "q1", "accept", nil); held {
-		t.Error("an answer was kept on a card nobody read")
+	if held, err := m.ps.HoldElicitationAnswer(context.Background(), 42, "q1", "accept", nil); held || !errors.Is(err, errNoDatabase) {
+		t.Errorf("held = %v, %v on a card nobody read; want the failure", held, err)
 	}
 }

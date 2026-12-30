@@ -57,9 +57,10 @@ func (c Controller) Reply(ctx context.Context, chatID string, text string, attac
 	// ongoing before it prompts, and a delivery stopped before its turn began
 	// still ends with one (#1351), which must leave the task to be sent again.
 	// A task assigned to the human changes status only by hand.
-	if m.Status == "notstarted" && m.Assignee != "human" && !isUsageFooter(metadataJSON) {
-		m.Status = "ongoing"
-		_, _ = c.Repo.UpdateTask(ctx, m, "Status")
+	if m.Status == "notstarted" && m.Assignee != "human" && !isUsageFooter(metadataJSON) && !isDenialNote(metadataJSON) {
+		// Refused, and left as it is, when a person settled it meanwhile.
+		m.IfStatus, m.Status = m.Status, "ongoing"
+		_, _ = c.Repo.UpdateTaskByAgent(ctx, m, "Status")
 	}
 
 	msgID := c.IDs.NextID()
@@ -127,7 +128,7 @@ func (c Controller) EditMessage(ctx context.Context, taskID, messageID int64, ed
 }
 
 // UpdateMessageMetadata merges metadata into what a message's holds, key by
-// key, and announces the change. A question its task closed takes no answer.
+// key, a null taking its key out, and announces the change. A card its task closed takes no answer.
 func (c Controller) UpdateMessageMetadata(ctx context.Context, taskID int64, messageID int64, metadata any) error {
 	b, err := json.Marshal(metadata)
 	if err != nil {
@@ -138,10 +139,11 @@ func (c Controller) UpdateMessageMetadata(ctx context.Context, taskID int64, mes
 		return fmt.Errorf("message metadata is not an object: %w", err)
 	}
 	m, err := c.Repo.MergeMessageMetadata(ctx, taskID, messageID, func(held map[string]any) error {
-		if err := entity.CheckClosedQuestion(held, update); err != nil {
+		if err := entity.CheckClosedCard(held, update); err != nil {
 			return err
 		}
 		maps.Copy(held, update)
+		maps.DeleteFunc(held, func(key string, v any) bool { _, set := update[key]; return set && v == nil })
 		return nil
 	})
 	if err != nil {
@@ -174,6 +176,16 @@ func (c Controller) UpdateMessageMetadata(ctx context.Context, taskID int64, mes
 		},
 	})
 	return nil
+}
+
+// isDenialNote is whether a message's metadata makes it the note of a turn
+// ended on a denial, which starts nothing either: its task may have been handed
+// to another agent meanwhile.
+func isDenialNote(metadata datatypes.JSON) bool {
+	var m struct {
+		Command *string `json:"deniedCommand"`
+	}
+	return len(metadata) > 0 && json.Unmarshal(metadata, &m) == nil && m.Command != nil
 }
 
 // isUsageFooter is whether a message's metadata makes it the task's usage

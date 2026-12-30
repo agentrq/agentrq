@@ -27,6 +27,9 @@ pseudo-terminals, and streams them to the browser.
   reason written into the exemption in `frontend/test/webmcpTools.test.js`:
   raw keystroke access to a remote shell is a materially different grant from
   "anything the interface can do".
+- **A machine speaks only of its own sessions.** Check the row's machine, not
+  just its account, before a daemon's frame or report is relayed, stored or
+  announced; otherwise one machine writes into another's terminal page.
 - **The attach is audited; the keystrokes are not.** A test types a password
   into a terminal and asserts it appears nowhere in the log.
 - **The session caps count what is running, not what is remembered.** A
@@ -108,6 +111,12 @@ pseudo-terminals, and streams them to the browser.
   egress TLS went to the proxy (`tls: first record does not look like a TLS
   handshake`) while enrolment, on net/http, worked.
 - **A `/model` or `/effort` the server types waits in agentrqd while a question is open in Claude Code**, one at a time per session: its Enter would answer the question. The server's own `asking` check can't see a question for its first 5 s, and a `/model` may bring one up itself. Each connection tells the backend every session's `asking` once, so it never keeps a stale `true` from the last one. **The workspace list and read carry it as `agentAsking`**, since the `agent.asking` event is never sent again: without it a reload or reconnect drops the yellow, and a page's own copy from load brings an answered question back (#1669).
+- **Terminal text stays in one server's memory** (`controller/terminaltext`): it can hold a secret, so no database, log, event or push, and only for who may open that terminal. Its API path is never cached by the service worker, a server forgets a machine's question when the daemon's connection to it ends, and a sign-in's screen never leaves the daemon.
+- **"No answer" is only said, and only from a Claude Code session whose screen has stood still for 2 minutes** (any less, and a lost heartbeat hides progress) (`stream/quiet.go`, checked on recorded screens): a command still running or a thought still shown counts as alive. Never while it waits for a person, never an automatic interrupt, and never Esc into an open question, where it answers it. Only fresh reports count (not time asleep or cut off), only for a task of that very agent, whose page alone offers to stop it, and a page drops one no heartbeat repeats.
+- **Check the enabled row after registration and at each heartbeat.** Revocation
+  can race the upgrade, and a server can miss a cluster notice. Only
+  `machine.Revoked` ends a socket: ending one on any error disconnects every
+  machine whenever the database blinks.
 - **A machine coming online is pushed; one going offline is not.** The hello
   and every heartbeat's `machine.updated` carry `online: true`, which is what
   turns an offline page back into Start agent after `agentrqd serve`. Offline
@@ -136,14 +145,33 @@ gap or reconnecting achieves nothing.
   stay; on the new one `streams.rebind` moves them across and repaints
   whatever somebody is still watching. The browser's own socket never dropped,
   so nobody is going to ask to attach again on its behalf.
+  Nor does a send that fails end the reading: an agent blocks once a terminal
+  nobody reads is full.
+- **A state report is kept until a ping sent after it is answered**
+  (`link/unheard.go`), and made again on the next connection: a server killed
+  before reading "running" leaves the row "starting". Each one read is counted
+  as a session, so none goes twice on a connection, and "running" waits for
+  `OpAccepted`. A session's last screen goes before its end, under one lock.
 - **Anything slow runs off the frame loop, and a launch that does streams before
   it reports `running`.** Every session on the machine rides one socket, so a
   git call or a copy on the loop freezes every terminal. The backend lets a
   viewer attach on hearing `running`, and an attach with no stream is dropped.
+  The loop waits only until the session is held (`Request.Reserved`): without
+  that, a stop sent right after a start finds nothing and the agent runs on.
 
 Both were found by disabling a machine while an agent was running on it, which
 closes the daemon's socket from the server's side — the cheapest way to make a
 reconnect happen on demand.
+
+## A stop is done when the program has ended
+
+- **The terminal is closed only after the program has ended.** `Kill` signals
+  first (hang-up, then kill); closing the terminal of a program that stays leaves
+  it running with no way to reach it, and the session reading as stopped.
+- **A daemon with `stopResult` answers each kill**, and the server waits for it,
+  so a person and `stopAgent` read the reason rather than a success.
+- **A restart or update is called off while an agent cannot be stopped**, or the
+  new daemon would start a second one in its folder.
 
 ## The agents go when the daemon goes
 
@@ -163,9 +191,9 @@ Two details in `cmdServe` are load-bearing and easy to undo:
   killed and their exits reported while the sockets are still up; sharing the
   signal's context closes them first and the backend never hears what happened
   to the agents, which then linger in the panel as running.
-- **The wait is bounded.** A process that ignores the hang-up must not hold the
-  machine's shutdown open, so `StopAll` gives up after `shutdownGrace` and says
-  how many it stopped.
+- **The wait is bounded.** A process that ignores the hang-up is killed, and one
+  that may not be must not hold the machine's shutdown open, so `StopAll` gives
+  up after `shutdownGrace` and says how many it stopped.
 - **SIGHUP is one of the signals it stops for**, because `agentrqd serve` is
   documented as something you run in a terminal: unhandled, the default
   disposition ends the process when that terminal closes and none of this runs,
@@ -200,6 +228,13 @@ Two details in `cmdServe` are load-bearing and easy to undo:
   `Expect`) keeps naming them until restored — or the backend deletes the rows
   and the restored agents run unlisted. Both commands are sent only to a daemon
   ≥ `wire.MinRemoteControlVersion` with the `restart`/`update` capability.
+- **A restart begins only with nothing in motion** (`BeginRestart`): one at a
+  time, and none while an agent on any profile is starting or being restored; an
+  update tries again, a person is told to. One that waited for starters would
+  lose agents to whatever happened meanwhile.
+- **From then to the exec no start and, once the note is closed (`Seal`), no
+  stop is taken**: a stop is left out of the note or refused, never confirmed and
+  undone. Agents still waiting for their connection are not carried over.
 - **`agentrqd update` never swaps the binary under a running daemon**; it asks
   that daemon, through a request file, for the panel's handover. A swap under it
   would leave the old version running, and its agents would not be restored.
@@ -306,6 +341,8 @@ Three things about the ticket are decisions rather than details:
 - **The cookie is still accepted.** It is the same authorisation either way,
   and dropping it would cost a page loaded before a deploy its terminal on the
   next reconnect, for no reason anybody could see.
+
+Reserve a viewer slot before upgrade for either credential and release it when the handler ends. A ticket can be reused, and an open socket outlives it.
 
 The consequence for `useTerminalSession`: `connect` is **awaited**, and is
 called again for every attempt. A URL computed once and kept would be refused
@@ -426,6 +463,14 @@ A fork's folder is `~/.agentrq/forks/<id>` (or `<serve --forks-dir>/<id>`), a wo
 ## A sign-in is a session, and never an agent
 
 Signing an agent in from another device runs the agent's own login on the machine (`--login <method>` through the gateway) as an `acp-login` session, and the dialog lifts the link and code out of its terminal and writes the code back. It is no agent: the repository queries, telemetry and add-on events (its stop included), machine counts and toasts all leave `kind = acp-login` out, and the daemon skips the session cap and the restart handover for it: a restart stops a login and reports its end, since a handed-over session's end is never reported and the new process does not start a login again. Its end comes as its session's state on the account stream, which carries `kind` so pages can tell — hide that event and the dialog never learns the login finished. Input typed while its terminal reconnects is lost, so the dialog keeps a code `sendInput` could not send. Only a daemon whose hello lists `agentSignIn` is asked, and a key is kept on the machine, never in the database.
+
+## Somebody leaving renews only the machines connected right then
+
+A machine's token is readable by its agents, so whoever left may still have it. A renewal goes to the connection there at the raise, and any new one ends it; renewing at a next connect would go to whichever comes first. The owner's yes stands for its address for a few minutes and brings one token: a second connection from there ends it. The connect write claims the row, so a raise sees all of a connection or none, and a socket is judged by the token it came in with. A held one is still sent what ends something, and believed only of a session asked to stop. Where a person decides the removal, `MemberLeft.Renew` limits renewal to the connections they were shown. Each send asks again once its last answer is a second old (`gate.go`), so no server sends a held machine anything new after that; a write already under way may take 10s. Every write of a next token is conditional on what was read.
+
+agentrqd starts saved agents only on `accepted`, from a server whose upgrade answer says it sends one; nothing may wait for it from an older server. Its own restart keeps those still waiting; a stop drops them, as it drops running agents.
+
+A token agentrqd could not store is reported only when the old one is surely what is stored, or the server gives up a token a power cut can bring back.
 
 ## The terminal must never size itself
 
@@ -646,6 +691,44 @@ the button to find out whether they could press the button. It is never the
 authority: two people can press at once, and only the server sees both.
 
 **Every launch gate lives in `controller/agentlaunch`**, which the REST route
-and the supervisor's `launchAgent`/`stopAgent` both call. A gate added to the
+and the supervisor's `launchAgent`/`restartAgent` both call. A gate added to the
 handler instead is one the supervisor walks straight past.
+
+**A restart is one call (`Launcher.Restart`), never a stop and then a launch**:
+apart, the server takes the second for a new agent, and a limit lowered below
+what runs stops the agent and refuses its return. A gate that counts agents must
+leave a restart out, and every gate runs before anything is stopped.
+
+**The old agent keeps its row until its machine says it ended.** Never write a
+second row, or free the first, before that: a fork merge, a stop, a reconnect
+and every count must see one agent, the real one.
+
+- The row is marked (`restart_claim` and `restart_until`, with no `restart_at`):
+  one write, so of two restarts one gets it. The mark takes off a stop asked
+  before the restart read the row (a refused stop leaves its wish on a running
+  agent); one asked since keeps the row from being marked.
+- The end of a marked row sets `ended_at` and leaves its status, whether a state
+  report says it or a heartbeat without the session. One asked to stop is not
+  held.
+- One transaction then puts the new row in its place (`ReplaceSession`: no
+  `AgentStarting` hook), only while the old one is still ended under this mark
+  and in the same workspace, and tried again after a write conflict. The stop
+  and the start both go out on the connection the gates checked.
+- A restart is refused for a fork's agent that is still `starting` (the daemon
+  answers a stop before the checkout has gone), and where what the machine runs
+  cannot be counted.
+- A refused or unanswered stop takes the mark off. A mark past `restart_until`
+  is no mark: an agent never told to stop lives on, and an ended row goes at the
+  next heartbeat, or at the sweep when its machine is not heard from. A server
+  that stops in the middle leaves nothing else behind.
+- The server's own restart after a replaced secret does not use the mark: while
+  it waits, its `away` row fills no place.
+
+**Every start looks for a stop before it is sent and again after.** A stop can
+find the new row before the machine has the start, and the daemon answers
+"killed" for a session it has not heard of: the start then looks and follows
+itself with a kill. So a stop must keep its wish (`RecordStopAsked`) before it
+sends its kill, and one path that stops must look again for a session a restart
+put in place of the one it listed (`Launcher.Stop`, the fork merge, the page's
+`DELETE /sessions/{id}`).
 

@@ -19,12 +19,13 @@ type Agent struct {
 	token   string
 	session string
 	lastID  int
+	headers map[string]string // sent with every request
 }
 
 // Agent connects an agent to the account's workspace.
 func (s *Server) Agent(userID, workspaceID int64) *Agent {
 	s.t.Helper()
-	token, err := s.tokens.CreateMCPToken(monoflake.ID(userID).String(), monoflake.ID(workspaceID).String(), "access")
+	token, err := s.tokens.CreateMCPToken(monoflake.ID(userID).String(), "", monoflake.ID(workspaceID).String(), "access")
 	s.must(err)
 	a := &Agent{s: s, token: token}
 	a.call("initialize", map[string]any{
@@ -63,6 +64,9 @@ func (a *Agent) call(method string, params map[string]any) json.RawMessage {
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("Accept", "application/json, text/event-stream")
 	r.Header.Set("Authorization", "Bearer "+a.token)
+	for name, value := range a.headers {
+		r.Header.Set(name, value)
+	}
 	if a.session != "" {
 		r.Header.Set("Mcp-Session-Id", a.session)
 	}

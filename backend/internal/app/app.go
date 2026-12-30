@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/getsentry/sentry-go"
@@ -29,6 +30,7 @@ import (
 	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/agentrq/agentrq/backend/internal/controller/access"
 	"github.com/agentrq/agentrq/backend/internal/controller/accountids"
+	"github.com/agentrq/agentrq/backend/internal/controller/accountimport"
 	"github.com/agentrq/agentrq/backend/internal/controller/acpv1"
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlaunch"
 	"github.com/agentrq/agentrq/backend/internal/controller/agenttask"
@@ -44,9 +46,12 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/flatfiles"
 	"github.com/agentrq/agentrq/backend/internal/controller/forkmerge"
 	"github.com/agentrq/agentrq/backend/internal/controller/hook"
+	"github.com/agentrq/agentrq/backend/internal/controller/importfiles"
 	"github.com/agentrq/agentrq/backend/internal/controller/livestream"
 	"github.com/agentrq/agentrq/backend/internal/controller/loginicon"
 	"github.com/agentrq/agentrq/backend/internal/controller/machine"
+	"github.com/agentrq/agentrq/backend/internal/controller/maildelivery"
+	"github.com/agentrq/agentrq/backend/internal/controller/mailing"
 	"github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	"github.com/agentrq/agentrq/backend/internal/controller/nodelease"
 	"github.com/agentrq/agentrq/backend/internal/controller/notification"
@@ -56,9 +61,11 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/sitetools"
 	slackctrl "github.com/agentrq/agentrq/backend/internal/controller/slack"
 	"github.com/agentrq/agentrq/backend/internal/controller/slackevents"
+	"github.com/agentrq/agentrq/backend/internal/controller/slacklinks"
 	"github.com/agentrq/agentrq/backend/internal/controller/taskagent"
 	"github.com/agentrq/agentrq/backend/internal/controller/telemetry"
 	"github.com/agentrq/agentrq/backend/internal/controller/terminalaccess"
+	"github.com/agentrq/agentrq/backend/internal/controller/terminaltext"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	handlerapi "github.com/agentrq/agentrq/backend/internal/handler/api"
@@ -72,14 +79,19 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/handler/health"
 	handlermcp "github.com/agentrq/agentrq/backend/internal/handler/mcp"
 	handlerslack "github.com/agentrq/agentrq/backend/internal/handler/slack"
+	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/repository/accounts"
 	appadminsrepo "github.com/agentrq/agentrq/backend/internal/repository/appadmins"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/repository/dbconn"
+	mailfailuresrepo "github.com/agentrq/agentrq/backend/internal/repository/mailfailures"
+	mailingsrepo "github.com/agentrq/agentrq/backend/internal/repository/mailings"
+	"github.com/agentrq/agentrq/backend/internal/repository/noticerepo"
 	slackeventsrepo "github.com/agentrq/agentrq/backend/internal/repository/slackevents"
 	"github.com/agentrq/agentrq/backend/internal/service/a2ui"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/authz"
+	"github.com/agentrq/agentrq/backend/internal/service/bigwork"
 	"github.com/agentrq/agentrq/backend/internal/service/cleanup"
 	"github.com/agentrq/agentrq/backend/internal/service/clustermetrics"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
@@ -94,6 +106,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/kv"
 	"github.com/agentrq/agentrq/backend/internal/service/latencyaggregator"
 	"github.com/agentrq/agentrq/backend/internal/service/license"
+	"github.com/agentrq/agentrq/backend/internal/service/linkedfile"
 	svclog "github.com/agentrq/agentrq/backend/internal/service/log"
 	"github.com/agentrq/agentrq/backend/internal/service/memq"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
@@ -134,6 +147,11 @@ type (
 			// How long shutdown keeps serving with readiness failed, so a
 			// load balancer stops routing here before the listener closes.
 			DrainDelay time.Duration `yaml:"drainDelay"`
+			// The operator's terms and privacy policy, which the sign-in page
+			// says going on agrees to; empty for none. An add-on that needs
+			// the terms' address reads it here too.
+			TermsURL   string `yaml:"termsUrl"`
+			PrivacyURL string `yaml:"privacyUrl"`
 		} `yaml:"app"`
 		// License is the edition the admin chose, and its key.
 		License license.Config `yaml:"license"`
@@ -155,8 +173,8 @@ type (
 			RootLoginEnabled     bool   `yaml:"rootLoginEnabled"`
 			SecretsEncryptionKey string `yaml:"secretsEncryptionKey"`
 			// SecretsEncryptionOtherKey is only read with, while the key
-			// changes.
-			SecretsEncryptionOtherKey string `yaml:"secretsEncryptionOtherKey"`
+			// changes: config.SecretsOtherKey, never a setting.
+			SecretsEncryptionOtherKey string `yaml:"-"`
 			// Hosts besides baseUrl's a sign-in may return to via redirect_url.
 			AllowedRedirectDomains handlerapi.RedirectDomains `yaml:"allowedRedirectDomains"`
 		} `yaml:"auth"`
@@ -217,6 +235,26 @@ type (
 			// How many times one account may download its data in any 24
 			// hours; 0 is no cap.
 			MaxExportsPerDay int `yaml:"maxExportsPerDay"`
+			// How many times one account may import such a file in any 24
+			// hours; 0 is no cap.
+			MaxImportsPerDay int `yaml:"maxImportsPerDay"`
+			// ImportMaxMB is the most such a file may be; 0 is the default.
+			ImportMaxMB int `yaml:"importMaxMb"`
+			// ImportFileHosts are the hosts, comma separated, an import's files
+			// are fetched from; none fetches none. ImportMaxFiles is how many
+			// of them an import has, and ImportFilesMaxMB how many MB an
+			// account gets in 24 hours; 0 is the default of either.
+			ImportFileHosts  string `yaml:"importFileHosts"`
+			ImportMaxFiles   int    `yaml:"importMaxFiles"`
+			ImportFilesMaxMB int    `yaml:"importFilesMaxMb"`
+			// Whether nobody may export an account, a team or a project.
+			ExportsOff        bool `yaml:"exportsOff"`
+			TeamExportsOff    bool `yaml:"teamExportsOff"`
+			ProjectExportsOff bool `yaml:"projectExportsOff"`
+			// SignUpsOff makes no new account; SignUpURL is where people are
+			// sent instead, "" for nowhere.
+			SignUpsOff bool   `yaml:"signUpsOff"`
+			SignUpURL  string `yaml:"signUpUrl"`
 		} `yaml:"account"`
 		MCP struct {
 			// OpenAI's domain verification token for a plugin submission.
@@ -254,8 +292,13 @@ type (
 		// calls come all at once: nothing limits how fast an account writes,
 		// a Git Sync push waits for no more changes, and the add-on that signs
 		// people in is soon asked again about an open connection. It logs to the
-		// process's logger as it is, which the test has set up.
+		// process's logger as it is, which the test has set up, and pushes and
+		// copies sign-in pictures over the process's default transport, which
+		// the test answers for.
 		InTest bool `yaml:"-"`
+		// DeletedRefresh is how soon this server reads of an account deleted
+		// on another one; 0 for deletedaccounts' own. A test sets it.
+		DeletedRefresh time.Duration `yaml:"-"`
 	}
 
 	App struct {
@@ -265,7 +308,8 @@ type (
 		telemetry telemetry.Controller
 		// taskAgents writes the agent and model names still pending on
 		// shutdown.
-		taskAgents taskagent.Controller
+		taskAgents    taskagent.Controller
+		terminalTexts *terminaltext.Store
 		// acpV1Hub holds the native ACP v1 connections, told on shutdown.
 		acpV1Hub *acpv1.Hub
 		// taskListeners holds the supervisor's listens to tasks, ended on
@@ -274,7 +318,10 @@ type (
 		// hooks' workers are stopped on shutdown.
 		hooks interface{ Stop(context.Context) }
 		// questions are those agents wait on a human for, closed on shutdown.
-		questions interface{ CloseQuestions() }
+		questions interface {
+			CloseQuestions()
+			StopPolling()
+		}
 		// probes is told on shutdown, so readiness fails while it drains.
 		probes *health.Handler
 		// memq holds the queued emails, sent before shutdown returns.
@@ -290,6 +337,12 @@ type (
 		db         dbconn.DBConn
 		drainDelay time.Duration
 		cancel     context.CancelFunc
+		// stopJobs tells the jobs the server runs on its own to end, and each
+		// of jobs is closed once one has.
+		stopJobs context.CancelFunc
+		jobs     []<-chan struct{}
+		// slackHandling are the Slack requests answered and still handled.
+		slackHandling *sync.WaitGroup
 		// cluster is nil unless cluster mode is on.
 		cluster *clusterNode
 		// lease holds the node number in cluster mode on Postgres; nil
@@ -320,6 +373,9 @@ func New(cfg Config) (*App, error) {
 	if cfg.App.DrainDelay < 0 {
 		return nil, fmt.Errorf("app.drainDelay: %s is negative", cfg.App.DrainDelay)
 	}
+	if err := checkLegalLinks(cfg); err != nil {
+		return nil, err
+	}
 	clients, err := clientip.New(cfg.Network.TrustedProxies, cfg.Network.ClientIPHeader)
 	if err != nil {
 		return nil, fmt.Errorf("network.trustedProxies: %w", err)
@@ -340,11 +396,16 @@ func New(cfg Config) (*App, error) {
 	}
 
 	appCtx, appCancel := context.WithCancel(context.Background())
+	// The jobs the server runs on its own end first on shutdown, while what
+	// they publish is still handled: see Shutdown.
+	jobsCtx, stopJobs := context.WithCancel(appCtx)
+	var jobs []<-chan struct{}
 	// cancelOnErr holds the cancel func until the App takes ownership at successful return.
 	// Any early-error return will trigger this defer, preventing a context leak.
 	cancelOnErr := appCancel
 	defer func() {
 		if cancelOnErr != nil {
+			stopJobs()
 			cancelOnErr()
 		}
 	}()
@@ -470,11 +531,16 @@ func New(cfg Config) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("avatars: %w", err)
 	}
-	avatarSvc := newAvatars(avatarStorageSvc, image.New())
+	avatarSvc := newAvatars(avatarStorageSvc, image.New(), outsideClient(cfg.InTest))
 
 	loginIconStorageSvc, err := newLoginIconStorage(cfg.ConfigSvc, filepath.Join(cfg.Storage.StorageDir, handlerapi.PublicFilesLoginIcon), filesURL+"/"+handlerapi.PublicFilesLoginIcon)
 	if err != nil {
 		return nil, fmt.Errorf("login icon storage: %w", err)
+	}
+
+	importStorageSvc, err := newImportStorage(cfg.ConfigSvc, filepath.Join(cfg.Storage.StorageDir, importStorageDir))
+	if err != nil {
+		return nil, fmt.Errorf("import storage: %w", err)
 	}
 
 	cleanupSvc, err := cleanup.New(cfg.Storage)
@@ -489,7 +555,14 @@ func New(cfg Config) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("memq: %w", err)
 	}
-	smtpSvc := smtp.New(cfg.SMTP)
+	// Every email goes through it, so the admin pages can say when none does.
+	mailSetUp := cfg.SMTP.Enabled && cfg.SMTP.Host != ""
+	mailCtrl := maildelivery.New(maildelivery.Params{
+		SMTP:     smtp.New(cfg.SMTP),
+		SetUp:    mailSetUp,
+		Failures: mailfailuresrepo.New(db),
+		Admins:   appadminsrepo.New(db),
+	})
 	slackSvc := slacksvc.New(cfg.Slack)
 	zlog.Info().
 		Bool("configured_enabled", cfg.Slack.Enabled).
@@ -531,12 +604,18 @@ func New(cfg Config) (*App, error) {
 		clusterNodeLeaseMetrics(clusterStats, lease)
 	}
 	// Read once the add-ons are built, before anything asks.
-	deletedAccounts := deletedaccounts.New(deletedaccounts.Params{Repository: repo})
+	deletedAccounts := deletedaccounts.New(deletedaccounts.Params{Repository: repo, RefreshEvery: cfg.DeletedRefresh})
 	accountIDs, err := accountids.Load(appCtx, repo)
 	if err != nil {
 		return nil, fmt.Errorf("account ids: %w", err)
 	}
+	// Members' agent tokens are answered for once there is somebody to ask.
+	members := access.NewMembers()
+	// Launched agents' tokens end when somebody leaves their account.
+	numbers := access.NewNumbers(repo)
 	tokenSvc := auth.NewTokenService(auth.TokenConfig{
+		Members:        members,
+		Numbers:        numbers,
 		APISecret:      cfg.Auth.APIJWTSecret,
 		MCPSecret:      cfg.Auth.MCPJWTSecret,
 		Region:         tokenRegion(hostsConfig(cfg, deployment)),
@@ -556,6 +635,9 @@ func New(cfg Config) (*App, error) {
 	// each workspace's MCP server, which sends /clear down a session's terminal
 	// before pushing a task that asked for a clean context.
 	machineRegistry := machine.NewRegistry(processID)
+	// Nothing more goes to a machine of an account somebody just left, until it
+	// is checked again.
+	numbers.OnRaise = machineRegistry.HoldAccount
 
 	queue, err := newQueues(cfg.Storage.StorageDir)
 	if err != nil {
@@ -566,8 +648,9 @@ func New(cfg Config) (*App, error) {
 	// once it exists.
 	addOnSvc := &addOnServices{
 		cfg: cfg, deployment: deployment, db: db.Conn, nextID: ids.NextID, repo: repo, pubsub: pubsubSvc, bus: bus, names: taskAgentCtrl,
-		mailer: smtpMailer(cfg.SMTP, smtpSvc), storageDir: cfg.Storage.StorageDir, tokenKey: cfg.Auth.SecretsEncryptionKey, otherKey: cfg.Auth.SecretsEncryptionOtherKey,
+		mailer: smtpMailer(cfg.SMTP, mailCtrl), storageDir: cfg.Storage.StorageDir, tokenKey: cfg.Auth.SecretsEncryptionKey, otherKey: cfg.Auth.SecretsEncryptionOtherKey,
 		accounts: kept.Store,
+		numbers:  numbers,
 		authn:    auth.NewAuthenticator(tokenSvc),
 	}
 	addOns, addOnsOff, err := buildAddOns(cfg.ConfigSvc, addOnSvc.host)
@@ -575,12 +658,22 @@ func New(cfg Config) (*App, error) {
 		return nil, err
 	}
 	addOnsBuilt(cfg.AppConfig, addOnsOff)
+	// Read before the first request, so a restart opens nobody.
+	closing := addOnClosedAccounts(addOns)
+	closed := newClosedAccounts(closing, db, ids, cfg.InTest)
+	addOnSvc.closed = closed
+	jobs = append(jobs, closed.Start(jobsCtx))
 	if err := chooseAccounts(appCtx, db, kept, addOnAccounts(addOns)); err != nil {
 		return nil, err
 	}
 	if err := deletedAccounts.Load(appCtx); err != nil {
 		return nil, fmt.Errorf("deleted accounts: %w", err)
 	}
+	if err := numbers.Load(appCtx); err != nil {
+		return nil, fmt.Errorf("accounts' numbers: %w", err)
+	}
+	// As soon as a test may ask.
+	jobs = append(jobs, numbers.Start(jobsCtx, cmp.Or(recheckEvery, numbersEvery)))
 	// One check of a session for every reader of its cookie.
 	unused := unusedAccounts(appCtx, db, kept.Store())
 	signInAddOn, signInOff := addOnAuthn(cfg.ConfigSvc, addOns, unused.Moved)
@@ -612,7 +705,24 @@ func New(cfg Config) (*App, error) {
 	base.SetHooks(addOnHooks(addon.Registered()))
 	sharedMemory, sharedMemoryBy := addOnWorkspaceMemory(addOns)
 	workspaceSkills := addOnWorkspaceSkills(addOns)
+	// Built below, once the accounts it asks about can be read.
+	var terminalTexts *terminaltext.Store
+	slackLinks := slacklinks.New(slacklinks.Params{
+		Repository:    repo,
+		SlackSvc:      slackSvc,
+		TokenKey:      cfg.Auth.SecretsEncryptionKey,
+		TokenOtherKey: cfg.Auth.SecretsEncryptionOtherKey,
+	})
+	// The workspace servers, made further down, end turns for the CRUD controller.
+	turns := &agentTurns{}
+	// Set once what it closes is there, before any add-on can empty one.
+	var onEmptied func(userID int64, workspaceIDs []int64)
+	// One at a time on a server: an account's export, or the file of an import.
+	bigWork := bigwork.New(1)
 	crudCtrl := crud.New(crud.Params{
+		BigWork:          bigWork,
+		Turns:            turns,
+		SlackLinks:       slackLinks,
 		IDGen:            ids,
 		Repository:       repo,
 		Storage:          storageSvc,
@@ -633,6 +743,7 @@ func New(cfg Config) (*App, error) {
 		GitSync:          gitsync.New(),
 		Queue:            queue,
 		Machines:         machineRegistry,
+		MachineGone:      func(machineID int64) { terminalTexts.DropMachine(machineID) },
 		// In cluster mode a failed push is retried by its account's owner.
 		GitSyncRetryOnJoin: cfg.Cluster.Enabled,
 		GitSyncDelay:       gitSyncDelay,
@@ -643,15 +754,21 @@ func New(cfg Config) (*App, error) {
 		AddOns:             addOnCrud(addOns),
 		License:            cfg.LicenseSvc,
 		Region:             signUpRegion(cfg.Regions),
+		SignUpsOff:         cfg.Account.SignUpsOff,
 		HookStorage:        hookStorageSvc,
-		AccountDeleted:     deletedAccounts.Add,
-		AccountIDs:         accountIDs,
+		ImportStorage:      importStorageSvc,
+		// An add-on may have taken them out of others' accounts as it was deleted.
+		AccountDeleted: func(userID int64) { deletedAccounts.Add(userID); numbers.Refresh(appCtx) },
+		AccountEmptied: func(userID int64, workspaceIDs []int64) { onEmptied(userID, workspaceIDs) },
+		AccountIDs:     accountIDs,
+		Closed:         closed.Closed,
 	})
+	members.Use(authn, crudCtrl)
 	// Before Git Sync, whose workers call the add-ons.
 	addOnSvc.workspaces = crudCtrl
 	// Its workers stop with the app context; what is still queued then
 	// stays on disk, and is pushed after the next start.
-	if err := crudCtrl.StartGitSync(appCtx); err != nil {
+	if err := crudCtrl.StartGitSync(jobsCtx); err != nil {
 		return nil, fmt.Errorf("git sync: %w", err)
 	}
 	eventConsumer := eventctrl.New(eventctrl.Params{
@@ -661,6 +778,7 @@ func New(cfg Config) (*App, error) {
 		Targets:    addOnTriggers(addOns),
 	})
 	hookCtrl := hook.New(hook.Params{
+		Closed:     closed.Closed,
 		Repository: repo,
 		Storage:    hookStorageSvc,
 		Runner:     hookrunner.New(appCtx, hookrunner.Config{MaxPayloadSize: hookSettings.MaxPayloadSize}),
@@ -680,20 +798,29 @@ func New(cfg Config) (*App, error) {
 	// shared with its teams.
 	agentPano := crud.WithPanoAccess(crudCtrl, addOnPanoAccess(addOns))
 	moveLegacySkills(context.Background(), crudCtrl)
-	startPanoSweep(appCtx, crudCtrl, panoSweepInterval, sweepJitter)
-	startMachineSweep(appCtx, crudCtrl, machineSweepInterval, sweepJitter)
-	recovery.Go("pano: backfilling doc-task links", func() { backfillPanoDocTasks(appCtx, repo, crudCtrl) })
+	jobs = append(jobs,
+		startPanoSweep(jobsCtx, crudCtrl, panoSweepInterval, sweepJitter),
+		startMachineSweep(jobsCtx, crudCtrl, machineSweepInterval, sweepJitter),
+		ending(func() {
+			defer recovery.Log("pano: backfilling doc-task links")
+			backfillPanoDocTasks(jobsCtx, repo, crudCtrl)
+		}))
 
 	// ── Telemetry aggregator ─────────────────────────────────────────────────
 	telemetryAggSvc := telemetryaggregator.New(repo)
-	telemetryAggSvc.Start(context.Background())
-	latencyaggregator.New(repo).Start(context.Background())
+	jobs = append(jobs, telemetryAggSvc.Start(jobsCtx), latencyaggregator.New(repo).Start(jobsCtx))
 
 	// ── Auth ──────────────────────────────────────────────────────────
 	// The browsers whose sockets this process holds. Call ids must be
 	// unguessable: a result is matched to its call by id alone.
 	siteHub := sitetools.NewHub(processID, rand.Text)
 	machineRelay := machine.NewRelay(machineRegistry)
+	// What agents' terminals showed: in this process's memory only.
+	terminalTexts = terminaltext.New(terminaltext.Params{
+		Repo:    repo,
+		Allowed: access.TerminalStillAllowed(checker, authn, crudCtrl),
+		KeptOut: access.AccountKeptOut(authn, crudCtrl),
+	})
 
 	// The agent launch, built below once the MCP manager it needs exists; the
 	// workspace servers read it only when they hand a task over.
@@ -766,6 +893,12 @@ func New(cfg Config) (*App, error) {
 		srv.SetWorkspaceNotes(agentWorkspace.Notes, tasks.RecordAgentNote)
 		srv.SetWorkspaceMission(agentWorkspace.Mission)
 		srv.SetSupervisor(agentWorkspace.Supervisor)
+		if closed != nil {
+			srv.SetClosed(closed, monoflake.IDFromBase62(workspaceOwner).Int64())
+		}
+		srv.SetWritableCheck(agentWorkspace.Writable)
+		srv.SetArchivedCheck(agentWorkspace.Archived)
+		srv.SetTaskCounter(tasks.CountTasks)
 		if sharedMemory != nil {
 			srv.SetMemoryHelp(mcp.MemoryHelp{LoadName: sharedMemory.LoadName, SaveName: sharedMemory.SaveName, SaveDetails: sharedMemory.SaveDetails})
 		}
@@ -775,7 +908,14 @@ func New(cfg Config) (*App, error) {
 		srv.SetAgentSessions(tasks.Sessions())
 		srv.SetWaitingMessages(tasks.Waiting())
 		srv.SetTaskBodies(tasks.UpdateBody)
+		srv.SetTaskBlockers(tasks)
 		srv.SetTaskRow(tasks.GetTaskRow)
+		srv.SetTasksInHand(tasks.InHand)
+		srv.SetDenyBlock(tasks.BlockAfterDeny)
+		srv.SetDenyTold(tasks.EmptyMessageField)
+		srv.SetClosings(tasks.Closings)
+		srv.SetTaken(tasks.Taken)
+		srv.SetEvents(crudCtrl.GetEvent)
 		srv.Extend(addOnTools, addOnGets)
 		srv.StartPoller(tasks)
 		srv.StartPing()
@@ -784,11 +924,12 @@ func New(cfg Config) (*App, error) {
 	if cfg.Cluster.Enabled {
 		mcpManager.SetRouted()
 	}
+	turns.Manager = mcpManager
 
 	mcpManager.StartWaitingCheck(appCtx, agenttask.WaitedOn(repo))
 
 	slackCtrl := slackctrl.New(slackctrl.Params{
-		Repository:    repo,
+		Repository:    noticerepo.New(repo),
 		SlackSvc:      slackSvc,
 		Crud:          crudCtrl,
 		MCPManager:    mcpManager,
@@ -797,21 +938,40 @@ func New(cfg Config) (*App, error) {
 		TokenKey:      cfg.Auth.SecretsEncryptionKey,
 		TokenOtherKey: cfg.Auth.SecretsEncryptionOtherKey,
 		BaseURL:       cfg.App.BaseURL,
+		Closed:        closed.Notice,
 	})
 	if err := slackCtrl.Start(context.Background()); err != nil {
 		zlog.Error().Err(err).Msg("failed to start slack controller")
 	}
+	// Once a start, beside the requests: what an earlier release left.
+	jobs = append(jobs, ending(func() {
+		defer recovery.Log("slack: removing the links of workspaces that are gone")
+		slackLinks.Sweep(jobsCtx)
+	}))
 
-	sendsNothing := access.IsKeptOut(signInAddOn, authn, crudCtrl, access.SendWait)
+	sendsNothing := access.SentNothing(access.IsKeptOut(signInAddOn, authn, crudCtrl, access.SendWait), closed)
+	// Emails to the accounts, sent by each instance, a row claimed before its
+	// email goes.
+	mailingCtrl := mailing.New(mailing.Params{
+		Mail:       mailCtrl,
+		Repository: mailingsrepo.New(db, kept.Store),
+		NextID:     ids.NextID,
+		SetUp:      mailSetUp,
+		Secret:     cfg.Auth.APIJWTSecret,
+		BaseURL:    cfg.App.BaseURL,
+		KeptOut:    sendsNothing,
+	})
+
 	notificationSvc, err := notification.New(notification.Params{
-		Repository: repo,
+		Repository: noticerepo.New(repo),
 		PubSub:     pubsubSvc,
 		MemQ:       mqSvc,
-		SMTP:       smtpSvc,
+		SMTP:       mailCtrl,
 		BaseURL:    cfg.App.BaseURL,
 
-		SMTPEnabled: cfg.SMTP.Enabled && cfg.SMTP.Host != "",
-		KeptOut:     sendsNothing,
+		SMTPEnabled:   mailSetUp,
+		KeptOut:       sendsNothing,
+		ClosedWelcome: closedWelcome(closing),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("notification: %w", err)
@@ -820,13 +980,31 @@ func New(cfg Config) (*App, error) {
 		zlog.Error().Err(err).Msg("failed to start notification controller")
 	}
 
+	importFiles := importfiles.New(importfiles.Params{Repository: repo, Adder: crudCtrl, Getter: linkedfile.New(), Closed: closed.Closed, Email: notificationSvc.EmailAccount})
+	importCtrl := accountimport.New(accountimport.Params{
+		Repository:   repo,
+		Importer:     crudCtrl,
+		Store:        importStorageSvc,
+		Read:         mapper.FromAccountImportFileToEntity,
+		ReadDataFile: mapper.FromDataFileToEntity,
+		NextID:       ids.NextID,
+		Email:        notificationSvc.EmailAccount,
+		Emit:         func(ctx context.Context, e entity.CRUDEvent) { crud.EmitEvent(ctx, pubsubSvc, e) },
+		Closed:       closed.Closed,
+		Files:        importFiles,
+		Work:         bigWork,
+		OneWriter:    db.Conn(context.Background()).Dialector.Name() != "postgres",
+	})
+	uploads := &handlerapi.Uploads{}
+
 	pushCtrl := pushctrl.New(pushctrl.Params{
 		Config:     cfg.WebPush,
-		Repository: repo,
+		Repository: noticerepo.New(repo),
 		PubSub:     pubsubSvc,
 		IDGen:      ids,
 		BasePath:   cfg.App.BasePath,
 		KeptOut:    sendsNothing,
+		Client:     outsideClient(cfg.InTest),
 	})
 	if err := pushCtrl.Start(context.Background()); err != nil {
 		zlog.Error().Err(err).Msg("failed to start push controller")
@@ -839,14 +1017,28 @@ func New(cfg Config) (*App, error) {
 
 	// Central PubSub to EventBus SSE Forwarder. It subscribes before New
 	// returns: from a goroutine, the first events could go before it listened.
+	// It publishes while it handles an event, and Slack hears it.
 	forwarderSub, err := pubsubSvc.Subscribe(context.Background(), pubsub.SubscribeRequest{
 		PubSubID: entity.PubSubTopicCRUD,
+		Tells:    2,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("subscribe the SSE forwarder to pubsub (id:%d): %w", entity.PubSubTopicCRUD, err)
 	}
 	go func() {
 		zlog.Info().Msg("[app] started central SSE event forwarder")
+		var forwarding sync.WaitGroup
+		defer func() {
+			forwarding.Wait()
+			forwarderSub.Done()
+		}()
+		// apart runs f without holding up the topic.
+		apart := func(what string, f func()) {
+			forwarding.Go(func() {
+				defer recovery.Log(what)
+				f()
+			})
+		}
 		for eventMsg := range forwarderSub.Events {
 			event, ok := eventMsg.(entity.CRUDEvent)
 			if !ok {
@@ -854,13 +1046,14 @@ func New(cfg Config) (*App, error) {
 			}
 
 			// Forwarded in the background, so a slow read never holds up the topic.
-			recovery.Go("forwarding an event to open pages", func() { livestream.ForwardCRUDEvent(context.Background(), repo, crudCtrl, bus, event) })
-			recovery.Go("syncing pano assignees", func() { livestream.SyncPanoAssignees(context.Background(), crudCtrl, bus, event) })
-			recovery.Go("telling task listeners", func() { livestream.NotifyTaskListeners(context.Background(), repo, taskListeners, event) })
-			recovery.Go("answering for allow all", func() { allowWhenAllowAll(context.Background(), mcpManager, event) })
-			recovery.Go("refusing for a closed task", func() { livestream.RefuseClosedTaskRequests(context.Background(), repo, mcpManager, event) })
+			apart("forwarding an event to open pages", func() { livestream.ForwardCRUDEvent(context.Background(), repo, crudCtrl, bus, event) })
+			apart("syncing pano assignees", func() { livestream.SyncPanoAssignees(context.Background(), crudCtrl, bus, event) })
+			apart("refreshing waiting tasks", func() { livestream.RefreshWaitingTasks(context.Background(), repo, pubsubSvc, event) })
+			apart("telling task listeners", func() { livestream.NotifyTaskListeners(context.Background(), repo, taskListeners, event) })
+			apart("answering for allow all", func() { allowWhenAllowAll(context.Background(), mcpManager, event) })
+			apart("refusing for a closed task", func() { livestream.RefuseClosedTaskRequests(context.Background(), repo, mcpManager, event) })
 		}
-		zlog.Warn().Msg("[app] central SSE forwarder pubsub channel closed")
+		zlog.Info().Msg("[app] central SSE forwarder pubsub channel closed")
 	}()
 
 	// ── Fiber & Routing ────────────────────────────────────────────────────────
@@ -903,15 +1096,22 @@ func New(cfg Config) (*App, error) {
 
 	// One agent launch for REST and CoreMCP, so both keep every gate.
 	launcher = newLauncher(cfg, deployment, crudCtrl, mcpManager, machineRegistry, tokenSvc)
+	launcher.Number = numbers.Read
+
+	// Both authorization endpoints share one metadata cache and fetch budget.
+	cimd := auth.NewCIMDResolver()
 
 	// CoreMCP Handler
 	if _, err := handlercoremcp.New(handlercoremcp.Params{
+		CIMD:       cimd,
 		Crud:       crudCtrl,
 		Pano:       agentPano,
 		ForkMerger: forkMerger,
 		Launcher:   launcher,
 		Agents:     mcpManager,
+		Terminals:  terminalTexts,
 		Notifier:   mcpManager,
+		Servers:    mcpManager,
 		TokenSvc:   tokenSvc,
 		Authn:      authn,
 		Authz:      checker,
@@ -923,12 +1123,14 @@ func New(cfg Config) (*App, error) {
 		OpenAIAppsChallenge: cfg.MCP.OpenAIAppsChallenge,
 		TaskListeners:       taskListeners,
 		AddOns:              addOnSupervisorParts(addOns, taskAgentCtrl.Register),
+		Closed:              coreClosed(closed),
 	}); err != nil {
 		return nil, fmt.Errorf("coremcp handler: %w", err)
 	}
 
 	// MCP Handler
 	if _, err := handlermcp.New(handlermcp.Params{
+		CIMD:         cimd,
 		MCPManager:   mcpManager,
 		Crud:         crudCtrl,
 		TokenSvc:     tokenSvc,
@@ -938,6 +1140,7 @@ func New(cfg Config) (*App, error) {
 		CoreMCPHosts: deployment.CoreMCPHosts(),
 		Deployment:   deployment,
 		Mux:          mux,
+		Closed:       consentClosed(closed),
 	}); err != nil {
 		return nil, fmt.Errorf("mcp handler: %w", err)
 	}
@@ -950,46 +1153,59 @@ func New(cfg Config) (*App, error) {
 		clusterState = newClusterStatus(cfg, lease, startedAt, func(ctx context.Context) (entity.ClusterInstances, error) { return cluster.instances(ctx) })
 	}
 
+	closedGate := apiClosed(closed)
+
 	// API Handler
 	apiGroup := fiberApp.Group("/api/v1")
 	appAdmins := appadminsrepo.New(db)
 	apiHandler, err := handlerapi.New(handlerapi.Params{
-		ClusterStatus:    clusterState,
-		Crud:             crudCtrl,
-		TokenSvc:         tokenSvc,
-		Authn:            authn,
-		AddOnAuthn:       signInAddOn,
-		NoProviders:      noProviders,
-		AddOnSignInOff:   signInOff,
-		Authz:            checker,
-		MCPManager:       mcpManager,
-		MachineRegistry:  machineRegistry,
-		EventBus:         bus,
-		ForkMerger:       forkMerger,
-		Launcher:         launcher,
-		ACPModeAsks:      acpv1.ModeAsks,
-		BaseURL:          deployment.AppURL(),
-		Deployment:       deployment,
-		Domain:           cfg.App.Domain,
-		CookieSecure:     deployment.Secure,
-		BasePath:         cfg.App.BasePath,
-		RootLoginEnabled: cfg.Auth.RootLoginEnabled,
-		RootToken:        cfg.Auth.RootAccessToken,
-		RedirectDomains:  cfg.Auth.AllowedRedirectDomains,
-		Sentry:           frontendSentry(cfg.SentryFrontend, cfg.ConfigSvc),
-		Router:           apiGroup,
-		Root:             fiberApp,
-		SlackCtrl:        slackCtrl,
-		PushCtrl:         pushCtrl,
-		Hooks:            hookCtrl,
-		AddOnRoutes:      addOnRoutes(addOns),
-		AddOnAdminRoutes: addOnAdminRoutes(addOns),
-		AddOns:           addOnNames(addOns),
-		LinkedAddOns:     linkedAddOnNames(addon.Registered()),
-		AppConfig:        cfg.AppConfig,
-		License:          cfg.LicenseSvc,
-		Regions:          cfg.RegionCtrl,
-		LoginIcons:       loginicon.New(loginicon.Params{Storage: loginIconStorageSvc, Image: imgSvc}),
+		ClusterStatus:     clusterState,
+		Crud:              crudCtrl,
+		TokenSvc:          tokenSvc,
+		Authn:             authn,
+		AddOnAuthn:        signInAddOn,
+		NoProviders:       noProviders,
+		AddOnSignInOff:    signInOff,
+		Authz:             checker,
+		Closed:            closedGate,
+		MCPManager:        mcpManager,
+		MachineRegistry:   machineRegistry,
+		TerminalTexts:     terminalTexts,
+		EventBus:          bus,
+		ForkMerger:        forkMerger,
+		Launcher:          launcher,
+		ACPModeAsks:       acpv1.ModeAsks,
+		BaseURL:           deployment.AppURL(),
+		Deployment:        deployment,
+		Domain:            cfg.App.Domain,
+		CookieSecure:      deployment.Secure,
+		BasePath:          cfg.App.BasePath,
+		RootLoginEnabled:  cfg.Auth.RootLoginEnabled,
+		RootToken:         cfg.Auth.RootAccessToken,
+		RedirectDomains:   cfg.Auth.AllowedRedirectDomains,
+		TermsURL:          cfg.App.TermsURL,
+		SignUpsOff:        cfg.Account.SignUpsOff,
+		SignUpURL:         cfg.Account.SignUpURL,
+		PrivacyURL:        cfg.App.PrivacyURL,
+		Sentry:            frontendSentry(cfg.SentryFrontend, cfg.ConfigSvc),
+		Router:            apiGroup,
+		Root:              fiberApp,
+		SlackCtrl:         slackCtrl,
+		PushCtrl:          pushCtrl,
+		Hooks:             hookCtrl,
+		AddOnRoutes:       addOnRoutes(addOns),
+		AddOnAdminRoutes:  addOnAdminRoutes(addOns),
+		AddOnPublicRoutes: addOnPublicRoutes(addOns),
+		AddOns:            addOnNames(addOns),
+		LinkedAddOns:      linkedAddOnNames(addon.Registered()),
+		AppConfig:         cfg.AppConfig,
+		License:           cfg.LicenseSvc,
+		Regions:           cfg.RegionCtrl,
+		LoginIcons:        loginicon.New(loginicon.Params{Storage: loginIconStorageSvc, Image: imgSvc}),
+		Mail:              mailCtrl,
+		Mailing:           mailingCtrl,
+		Imports:           importCtrl,
+		Uploads:           uploads,
 		AppAdmins: appadmin.New(appadmin.Params{
 			Repository: appAdmins, IDs: ids, Image: imgSvc, Key: cfg.Auth.SecretsEncryptionKey,
 			OtherKey:    cfg.Auth.SecretsEncryptionOtherKey,
@@ -1071,6 +1287,11 @@ func New(cfg Config) (*App, error) {
 	})
 
 	// ── Server Start ─────────────────────────────────────────────────
+	// Workspace 0: a machine belongs to an account, not a workspace, and the
+	// person watching the machines page may have none open.
+	toAccount := func(userID string, evt eventbus.Event) { bus.Publish(0, userID, evt) }
+	machineRegistry.OnHeld = announceHeld(toAccount)
+	acpV1Hub := acpv1.NewHub()
 	// The daemon's socket. On the stdlib mux beside the SSE routes, and for the
 	// same structural reason: Fiber is mounted here through an adaptor that
 	// synthesises a fasthttp context, and a WebSocket upgrade needs to hijack
@@ -1081,18 +1302,16 @@ func New(cfg Config) (*App, error) {
 		// agentrqd sends the account id it was enrolled with, root's former
 		// one included.
 		DecodeID: func(s string) int64 { return accountIDs.Current(monoflake.IDFromBase62(s).Int64()) },
-		OnFrame: daemonFrames(machineRelay, crudCtrl, func(userID string, evt eventbus.Event) {
-			// Workspace 0: a machine belongs to an account, not a workspace,
-			// and the person watching the machines page may have none open.
-			bus.Publish(0, userID, evt)
-		}, newRestarter(cfg, crudCtrl, launcher)),
+		OnFrame:  daemonFrames(machineRelay, sessionEnds{crudCtrl, acpV1Hub.SessionEnded}, toAccount, newRestarter(cfg, crudCtrl, launcher, closed.Closed), terminalTexts),
+		Gone:     func(machineID int64) { terminalTexts.Disconnected(machineID) },
 	}))
 
 	// The browser's terminal socket, on the mux for the same hijacking reason.
 	mux.Handle("/api/v1/sessions/{id}/terminal", &machine.ViewerHandler{
 		Relay:   machineRelay,
-		Lookup:  terminalaccess.Lookup{Repo: repo, Tokens: tokenSvc, Authn: authn, Allowed: access.TerminalAllowed(checker, authn)},
+		Lookup:  terminalaccess.Lookup{Repo: repo, Tokens: tokenSvc, Authn: authn, Allowed: access.TerminalAllowed(checker, authn), Closed: closed.Closed},
 		KeptOut: access.KeptOut(authn, crudCtrl),
+		Shut:    access.OrClosed(closed),
 		SessionID: func(r *http.Request) uint64 {
 			return uint64(monoflake.IDFromBase62(r.PathValue("id")).Int64())
 		},
@@ -1108,7 +1327,10 @@ func New(cfg Config) (*App, error) {
 		Hub:       siteHub,
 		Store:     siteshare.Store{Repo: repo, IDs: ids},
 		Auth:      browserTicketAuth(tokenSvc),
+		Admit:     access.StillAdmitted(authn, crudCtrl),
+		Closed:    closed.Closed,
 		KeptOut:   access.KeptOut(authn, crudCtrl),
+		Shut:      access.OrClosed(closed),
 		OnShare:   countSiteShare(crudCtrl, true),
 		OnUnshare: countSiteShare(crudCtrl, false),
 		MayShare:  access.ShareAllowed(checker, authn, crudCtrl),
@@ -1117,7 +1339,6 @@ func New(cfg Config) (*App, error) {
 	})
 
 	// Native ACP v1, for acp-gateway in native mode.
-	acpV1Hub := acpv1.NewHub()
 	mountACP(mux, acpDeps{
 		hub:          acpV1Hub,
 		auth:         acpTokenAuth{tokens: tokenSvc, workspaces: crudCtrl},
@@ -1128,18 +1349,25 @@ func New(cfg Config) (*App, error) {
 		appVersion:   strings.TrimPrefix(cfg.ConfigSvc.Version(), "v"),
 	})
 
-	crudCtrl.StartAccountDeletions(appCtx)
-	deletedAccounts.Start(appCtx, deletedaccounts.Work{
+	onEmptied = closeEmptied(acpV1Hub, mcpManager, siteHub, machineRelay)
+	crudCtrl.StartAccountDeletions(jobsCtx)
+	jobs = append(jobs, deletedAccounts.Start(jobsCtx, deletedaccounts.Work{
 		Clear: crudCtrl.ClearDeletedAccount, RemoveFiles: crudCtrl.RemoveDeletedFiles, EraseAdmins: appAdmins.EraseDeleted,
-		Close: closeAccount(acpV1Hub, mcpManager, siteHub, bus),
-	})
+		Close: closeAccount(acpV1Hub, mcpManager, siteHub, machineRelay, bus),
+	}))
 
-	mux.Handle("/api/v1/workspaces/{id}/events", eventsHandler(crudCtrl, bus, authn, tokenSvc, checker))
-	mux.Handle("/api/v1/events/stream", eventsHandler(crudCtrl, bus, authn, tokenSvc, checker))
-	fiberHandler := adaptor.FiberApp(fiberApp)
+	streams := handlerapi.ClosedStreams(closedGate, authn, tokenSvc, eventsHandler(crudCtrl, bus, authn, tokenSvc, checker))
+	mux.Handle("/api/v1/workspaces/{id}/events", streams)
+	mux.Handle("/api/v1/events/stream", streams)
+	fiberHandler := uploads.Handler(adaptor.FiberApp(fiberApp))
 	mux.Handle("/", fiberHandler)
 
-	var finalRouter = publicFilesFirst(mux, fiberHandler)
+	// The log shows the fixed words of these routes, add-ons' included.
+	for _, route := range fiberApp.GetRoutes(true) {
+		svclog.AddRoutes(route.Path)
+	}
+
+	var finalRouter = handlerapi.PublicBody(publicFilesFirst(mux, fiberHandler), deployment.CoreMCPHosts())
 	// Inside the throttles, so a locked server still counts what it refuses.
 	finalRouter = licenselock.New(cfg.LicenseSvc, deployment.CoreMCPHosts())(finalRouter)
 	// By the server's own check, never the add-on's: this runs on every request,
@@ -1160,7 +1388,10 @@ func New(cfg Config) (*App, error) {
 				_ = cluster.listener.Close()
 			}
 		}()
+		mcpManager.SetAway(cluster.away)
 		// Outside clients.Middleware, so it sees the proxy's own address.
+		// Inside record, whose stamp it reads.
+		finalRouter = sessionHome(tokenSvc, finalRouter)
 		finalRouter = cluster.record(finalRouter)
 		cluster.formerAccounts = accountIDs.All()
 		if lease != nil {
@@ -1179,12 +1410,14 @@ func New(cfg Config) (*App, error) {
 	if cluster != nil {
 		slackOwner = cluster.homeSlack(slackSvc, repo)
 		// The CRUD consumers that hold memory run on the account's owner too.
-		if err := cluster.homeCRUD(pubsubSvc, crudInMemory(repo, taskListeners, mcpManager)); err != nil {
+		if err := cluster.homeCRUD(pubsubSvc, crudInMemory(repo, taskListeners, mcpManager, machineRegistry, terminalTexts)); err != nil {
 			return nil, err
 		}
 	}
 	slackEvents := slackevents.New(slackevents.Params{Repository: slackeventsrepo.New(db)})
-	slackEvents.Start(appCtx)
+	jobs = append(jobs, slackEvents.Start(jobsCtx))
+	jobs = append(jobs, mailingCtrl.Run(jobsCtx))
+	slackHandling := &sync.WaitGroup{}
 	handlerslack.New(handlerslack.Params{
 		SlackCtrl: slackCtrl,
 		Events:    slackEvents,
@@ -1193,15 +1426,26 @@ func New(cfg Config) (*App, error) {
 		BaseURL:   cfg.App.BaseURL,
 		Mux:       mux,
 		Wrap:      slackOwner,
+		Handling:  slackHandling,
 	})
 	if cfg.Sentry.Enabled {
 		finalRouter = reportPanics(finalRouter)
 	}
 
 	probes := health.New(pingDB(db))
+	if cluster != nil {
+		cluster.databaseAway = probes.Away
+	}
 	if lease != nil {
 		probes.WaitWhile(lease.Lapsed)
 	}
+	jobs = append(jobs, ending(func() {
+		probes.WatchDatabase(jobsCtx, func() { bus.Broadcast(eventbus.Event{Type: eventDatabaseAway, Payload: struct{}{}}) })
+	}))
+
+	// Outside every gate above: net/http reads what is left of a refused
+	// request's body before the refusal goes out.
+	finalRouter = handlerapi.PublicDeadline(finalRouter, deployment.CoreMCPHosts())
 
 	serverSvc, err := server.New(server.Params{
 		Config: server.Config{
@@ -1231,14 +1475,20 @@ func New(cfg Config) (*App, error) {
 	hookCtrl.Start(appCtx)
 	// The scheduler for the same reason: it reads the schedules at once, and
 	// announces the runs that came due while no server ran.
-	scheduler.New(repo, ids, bus, pubsubSvc).Start(context.Background())
+	// And the crud controller's workers, all of them started by now.
+	jobs = append(jobs, scheduler.New(repo, ids, bus, pubsubSvc, closed.Closed).Start(jobsCtx), ending(crudCtrl.WaitForWorkers),
+		ending(func() { importCtrl.Run(jobsCtx) }), ending(func() { importFiles.Run(jobsCtx) }))
 
 	if cluster != nil {
 		cluster.serve()
 	}
 
+	if cfg.AppConfig != nil {
+		followLicense(appCtx, cfg.AppConfig, licenseFollowEvery)
+	}
+
 	cancelOnErr = nil // App takes ownership; defer must not cancel.
-	return &App{cluster: cluster, lease: lease, liveness: liveness, beats: beats, hooks: hookCtrl, server: serverSvc, bus: bus, pubsub: pubsubSvc, telemetry: telemetryCtrl, taskAgents: taskAgentCtrl, acpV1Hub: acpV1Hub, taskListeners: taskListeners, questions: mcpManager, probes: probes, memq: mqSvc, queue: queue, addOns: addOns, db: ownDB, drainDelay: cfg.App.DrainDelay, cancel: appCancel}, nil
+	return &App{cluster: cluster, lease: lease, liveness: liveness, beats: beats, hooks: hookCtrl, server: serverSvc, bus: bus, pubsub: pubsubSvc, telemetry: telemetryCtrl, taskAgents: taskAgentCtrl, terminalTexts: terminalTexts, acpV1Hub: acpV1Hub, taskListeners: taskListeners, questions: mcpManager, probes: probes, memq: mqSvc, queue: queue, addOns: addOns, db: ownDB, drainDelay: cfg.App.DrainDelay, cancel: appCancel, stopJobs: stopJobs, jobs: jobs, slackHandling: slackHandling}, nil
 }
 
 // instanceID names this backend process for the (machineId, instanceId)
@@ -1266,10 +1516,14 @@ func newLauncher(cfg Config, d hosts.Deployment, c agentlaunch.Crud, agents agen
 	}
 }
 
-// newRestarter builds what starts agents again after their secret is replaced.
-func newRestarter(cfg Config, sessions agentlaunch.RestartSessions, l *agentlaunch.Launcher) *agentlaunch.Restarter {
+// numbersEvery is how long after another server raised an account's number
+// this one still takes the tokens it ended.
+const numbersEvery = 10 * time.Second
+
+// newRestarter builds what starts agents again after their token is refused.
+func newRestarter(cfg Config, sessions agentlaunch.RestartSessions, l *agentlaunch.Launcher, closed func(int64) bool) *agentlaunch.Restarter {
 	return agentlaunch.NewRestarter(agentlaunch.RestarterParams{
-		Config: cfg.AppConfig, Secret: cfg.Auth.MCPJWTSecret, Sessions: sessions, Launch: l.StartAgain,
+		Config: cfg.AppConfig, Secret: cfg.Auth.MCPJWTSecret, Sessions: sessions, Launch: l.StartAgain, Closed: closed, Number: l.Number,
 		Fingerprint: func(secret string) string {
 			return security.SecretFingerprint(cfg.Auth.SecretsEncryptionKey, secret)
 		},
@@ -1429,7 +1683,7 @@ type terminalViewCounter interface {
 func countTerminalView(rec terminalViewCounter, open bool) func(*http.Request, uint64, machine.Attachment) {
 	return func(_ *http.Request, sessionID uint64, at machine.Attachment) {
 		rec.RecordTerminalView(context.Background(), entity.RecordTerminalViewRequest{
-			UserID:      at.UserID,
+			UserID:      at.AccountID,
 			WorkspaceID: at.WorkspaceID,
 			SessionID:   int64(sessionID),
 			Open:        open,
@@ -1445,6 +1699,10 @@ var streamPing = []byte("event: ping\ndata: {}\n\n")
 // streamPingInterval is how often it goes out; a var so a test need not wait.
 var streamPingInterval = 30 * time.Second
 
+// eventDatabaseAway tells every open page to look for itself: a page nobody
+// uses asks for nothing, and would never learn it.
+const eventDatabaseAway = "server.databaseAway"
+
 func eventsHandler(ctrl crud.Controller, bus *eventbus.Bus, authn auth.Authenticator, tokens auth.TokenService, deciding ...*authz.Checker) http.Handler {
 	// What the person may do; nil, everything, without an add-on that says.
 	checker := append(deciding, nil)[0]
@@ -1459,11 +1717,23 @@ func eventsHandler(ctrl crud.Controller, bus *eventbus.Bus, authn auth.Authentic
 			http.Error(w, auth.ErrUnavailable.Error(), http.StatusServiceUnavailable)
 			return
 		}
+		if reason := auth.AccountRefused(err); reason != "" {
+			w.Header().Set(auth.RefusalHeader, reason)
+			http.Error(w, reason, http.StatusForbidden)
+			return
+		}
 		if err != nil {
 			http.Error(w, "Unauthorized", http.StatusUnauthorized)
 			return
 		}
-		userID := who.UserID
+		if !who.ShowsAccount(auth.PageAccount(r)) {
+			w.Header().Set(auth.RefusalHeader, auth.ErrPageAccount.Error())
+			w.Header().Set(auth.PageAccountHeader, who.AccountID())
+			http.Error(w, auth.ErrPageAccount.Error(), http.StatusConflict)
+			return
+		}
+		// Who may is the person's; what is watched is the account's.
+		personID, accountID := who.PersonID, who.AccountID()
 
 		workspaceIDParam := r.PathValue("id")
 		var workspaceID int64
@@ -1479,11 +1749,17 @@ func eventsHandler(ctrl crud.Controller, bus *eventbus.Bus, authn auth.Authentic
 		// is not there, and an add-on failing too.
 		scope, objects := access.StreamQuestion(workspaceID)
 		if refused, err := checker.Allow(r.Context(), who, scope, objects...); err != nil {
-			authzanswer.Answer(w, r, audit.RequestSourceAPI, userID, scope, refused, err)
+			authzanswer.Answer(w, r, audit.RequestSourceAPI, personID, accountID, scope, refused, err)
 			return
 		}
 		if workspaceID != 0 {
-			if ok, err := ctrl.CheckWorkspaceAccess(r.Context(), workspaceID, userID); err != nil || !ok {
+			ok, err := ctrl.CheckWorkspaceAccess(r.Context(), workspaceID, accountID)
+			if err != nil {
+				status, msg := mapper.FromErrorToStatus(err)
+				http.Error(w, msg, status)
+				return
+			}
+			if !ok {
 				if checker != nil {
 					authzanswer.NotFound(w)
 					return
@@ -1498,8 +1774,8 @@ func eventsHandler(ctrl crud.Controller, bus *eventbus.Bus, authn auth.Authentic
 		w.Header().Set("Connection", "keep-alive")
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 
-		ch := bus.Subscribe(workspaceID, userID)
-		defer bus.Unsubscribe(workspaceID, userID, ch)
+		ch := bus.Subscribe(workspaceID, personID, accountID)
+		defer bus.Unsubscribe(workspaceID, accountID, ch)
 
 		flusher, ok := w.(http.Flusher)
 		if !ok {
@@ -1550,6 +1826,62 @@ func (a *App) Handler() http.Handler { return a.server.(http.Handler) }
 // a hook short and only finish their writes.
 const hookStopTimeout = 5 * time.Second
 
+// jobStopTimeout is how long shutdown waits for the job under way, and
+// eventStopTimeout then for the events not yet handled.
+var (
+	jobStopTimeout   = 5 * time.Second
+	eventStopTimeout = 5 * time.Second
+)
+
+// ending runs f on a goroutine of its own, and answers a channel closed once
+// it has returned.
+func ending(f func()) <-chan struct{} {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer recovery.Log("a job of the server")
+		f()
+	}()
+	return done
+}
+
+// stopWork ends the jobs and then has every event handled, while there is
+// still a database: left running, they would fail on a closed one, and a run
+// or a roll-up could be left half made. Each has time of its own, since the
+// requests may have used all of ctx's.
+func (a *App) stopWork(ctx context.Context) {
+	ctx = context.WithoutCancel(ctx)
+	jobsCtx, cancel := context.WithTimeout(ctx, jobStopTimeout)
+	defer cancel()
+	if a.stopJobs != nil {
+		a.stopJobs()
+	}
+	jobs := a.jobs
+	if a.questions != nil {
+		jobs = append(jobs, ending(a.questions.StopPolling))
+	}
+	if a.slackHandling != nil {
+		jobs = append(jobs, ending(a.slackHandling.Wait))
+	}
+	for _, done := range jobs {
+		select {
+		case <-done:
+		case <-jobsCtx.Done():
+		}
+	}
+	if jobsCtx.Err() != nil {
+		zlog.Warn().Msg("shutdown: not every job ended in time")
+	}
+	if a.pubsub == nil {
+		return
+	}
+	eventsCtx, cancel := context.WithTimeout(ctx, eventStopTimeout)
+	defer cancel()
+	if err := a.pubsub.Close(eventsCtx); err != nil {
+		zlog.Warn().Err(err).Msg("shutdown: not every event was handled")
+	}
+}
+
 // Run serves until the server stops. It leaves the app context alone: the
 // server stops as soon as Shutdown begins, while requests are still draining,
 // and Shutdown cancels the context once they are done.
@@ -1587,6 +1919,7 @@ func (a *App) Shutdown(ctx context.Context) error {
 		a.questions.CloseQuestions()
 	}
 	err := a.server.Shutdown(ctx)
+	waited := time.Now()
 	// Before the context ends, and while there is a database: what the hook
 	// workers cannot finish is released for another instance or the next
 	// start. With time of its own, since the requests may have used it all.
@@ -1594,6 +1927,15 @@ func (a *App) Shutdown(ctx context.Context) error {
 		stopCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), hookStopTimeout)
 		a.hooks.Stop(stopCtx)
 		stop()
+	}
+	a.stopWork(ctx)
+	// Those waits had time of their own: the steps below keep what was left
+	// for them, to send what is queued and give the lease back. Not when the
+	// caller gave up.
+	if deadline, ok := ctx.Deadline(); ok && !errors.Is(ctx.Err(), context.Canceled) {
+		rest, cancel := context.WithDeadline(context.WithoutCancel(ctx), deadline.Add(time.Since(waited)))
+		defer cancel()
+		ctx = rest
 	}
 	if a.cluster != nil {
 		if cerr := a.cluster.shutdown(ctx); cerr != nil {
@@ -1618,6 +1960,7 @@ func (a *App) Shutdown(ctx context.Context) error {
 	if a.taskAgents != nil {
 		a.taskAgents.Close()
 	}
+	a.terminalTexts.Close()
 	// Last before the database: nothing mints an id after it.
 	if a.lease != nil {
 		a.lease.Release(ctx)
@@ -1688,6 +2031,7 @@ func applyLimits(cfg Config) error {
 		return err
 	}
 	mcp.MaxMemoryBytes = cmp.Or(cfg.Memory.MaxFileSize, mcp.DefaultMaxMemoryBytes)
+	crud.MemoryRule = mcp.MemoryRule
 	skill.MaxSkillFileBytes = cmp.Or(cfg.Skills.MaxFileSize, skill.DefaultMaxSkillFileBytes)
 	skill.MaxFiles = cmp.Or(cfg.Skills.MaxFiles, skill.DefaultMaxFiles)
 	crud.PanoMaxTTLDays = cmp.Or(cfg.Pano.MaxTTLDays, crud.DefaultPanoMaxTTLDays)
@@ -1695,11 +2039,20 @@ func applyLimits(cfg Config) error {
 	// Not cmp.Or: 0 is no cap here, not "unset".
 	crud.MachineMaxSessions = cfg.Machines.MaxSessions
 	crud.AccountMaxExportsPerDay = cfg.Account.MaxExportsPerDay
+	accountimport.MaxPerDay = cfg.Account.MaxImportsPerDay
+	entity.AccountImportMaxMB = cmp.Or(cfg.Account.ImportMaxMB, entity.DefaultAccountImportMaxMB)
+	entity.AccountImportFileHosts, _ = linkedfile.ParseHosts(cfg.Account.ImportFileHosts) // checked above
+	entity.AccountImportMaxFiles = cmp.Or(cfg.Account.ImportMaxFiles, entity.DefaultAccountImportMaxFiles)
+	entity.AccountImportFilesMaxMB = cmp.Or(cfg.Account.ImportFilesMaxMB, entity.DefaultAccountImportFilesMaxMB)
+	entity.ExportsOff = entity.ExportSwitches{Accounts: cfg.Account.ExportsOff, Teams: cfg.Account.TeamExportsOff, Projects: cfg.Account.ProjectExportsOff}
 	return nil
 }
 
 // checkLimits refuses a limit out of its range.
 func checkLimits(cfg Config) error {
+	if _, err := linkedfile.ParseHosts(cfg.Account.ImportFileHosts); err != nil {
+		return fmt.Errorf("account.importFileHosts: %w", err)
+	}
 	switch {
 	case cfg.Memory.MaxFileSize < 0 || cfg.Memory.MaxFileSize > model.MaxMemoryContentBytes:
 		return fmt.Errorf("memory.maxFileSize: %d bytes is not between 0 and %d", cfg.Memory.MaxFileSize, model.MaxMemoryContentBytes)
@@ -1715,6 +2068,14 @@ func checkLimits(cfg Config) error {
 		return fmt.Errorf("machines.maxSessions: %d is negative", cfg.Machines.MaxSessions)
 	case cfg.Account.MaxExportsPerDay < 0:
 		return fmt.Errorf("account.maxExportsPerDay: %d is negative", cfg.Account.MaxExportsPerDay)
+	case cfg.Account.MaxImportsPerDay < 0:
+		return fmt.Errorf("account.maxImportsPerDay: %d is negative", cfg.Account.MaxImportsPerDay)
+	case cfg.Account.ImportMaxMB < 0 || cfg.Account.ImportMaxMB > entity.MostAccountImportMaxMB:
+		return fmt.Errorf("account.importMaxMb: %d is not between 0 and %d", cfg.Account.ImportMaxMB, entity.MostAccountImportMaxMB)
+	case cfg.Account.ImportMaxFiles < 0 || cfg.Account.ImportMaxFiles > entity.MostAccountImportMaxFiles:
+		return fmt.Errorf("account.importMaxFiles: %d is not between 0 and %d", cfg.Account.ImportMaxFiles, entity.MostAccountImportMaxFiles)
+	case cfg.Account.ImportFilesMaxMB < 0:
+		return fmt.Errorf("account.importFilesMaxMb: %d is negative", cfg.Account.ImportFilesMaxMB)
 	}
 	return nil
 }

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	mcpevent "github.com/agentrq/agentrq/backend/internal/controller/mcp"
+	"github.com/agentrq/agentrq/backend/internal/data/card"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	apiMapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
@@ -23,11 +24,11 @@ import (
 const taskToolDescription = "Hand out, follow and steer the work of every workspace on the account. A task is one piece of work, assigned to a workspace's agent or to the human, with a conversation between them. " +
 	"Use it to give a workspace work, check on it, answer an agent that is waiting, and close it. " + twoInputs +
 	"An action on one task takes its workspaceId and taskId; workspaceId comes from workspace list. " +
-	"list (workspaceId) and listAll list one workspace's tasks or every workspace's, 5 by default and at most 50, filtered by text, status, creator or awaitingReply, each as a summary without its body unless includeBody is true; never poll with get; " +
+	"list (workspaceId) and listAll list one workspace's tasks or every workspace's, 5 by default, at most 50, filtered by text, status, creator or awaitingReply, each a summary, bodies only with includeBody; never poll with get; " +
 	"create (workspaceId, title, body) adds a task, assigned to the human unless assignee says agent, once or on a cronSchedule; get reads a task in full; " +
 	"messages reads only a task's conversation, far smaller than get; changes (since) lists only the tasks whose status or conversation changed after since, with now for the next call: follow tasks up with changes, then messages; reply posts to a task; " +
 	"followUp asks an agent for more on a task it finished or is on, reopening it with the follow-up handed over first: use it rather than a new task repeating the context; " +
-	"respond approves or rejects a task; it never answers a permission request, a person does; updateStatus, updateSortingOrder, updateAssignee, updateAllowAll and updateSchedule change one thing about a task; " +
+	"respond approves or rejects a task; it never answers a permission request, a person does; updateStatus, updateSortingOrder, updateAssignee, updateAllowAll, updateBlockerTaskIds and updateSchedule change one thing about a task; " +
 	"those and create answer only the task's id, workspaceId, title, status, assignee and updatedAt, and reply and followUp the messageId they posted; verbose: true in their payload answers the whole task. " +
 	"getAttachment gets a task's attachment. delete removes a task with its messages and attachments and cannot be undone: to stop a scheduled task without losing its history, updateStatus it to rejected instead."
 
@@ -46,7 +47,7 @@ const allowAllHelp = "In a supervisor workspace, or a fork of one, turning allow
 
 // awaitingReplyHelp is the rule replyState follows, as list, listAll and get
 // tell it.
-const awaitingReplyHelp = "Each task has awaitingReply: true while a question or permission request of its agent is still pending, " +
+const awaitingReplyHelp = "Each task has awaitingReply: true while the task is open and a permission request or a question of its agent still waits, " +
 	"or when the newest message of its conversation (what messages returns) is the agent's and ends with \"?\", with no reply after it. " +
 	"lastMessageAt and lastMessageBy say when that newest message was sent, and by whom; a supervisor's reply counts as the human's. " +
 	"An agent often waits on an answer with its task still ongoing, so check awaitingReply, not only the status."
@@ -114,6 +115,9 @@ func (s *WorkspaceServer) taskActions() []mcpevent.ToolAction {
 			WithExample(`{"workspaceId": "0ZzhYQG2qtl", "taskId": "0kGogHmaqvZ", "allowAll": false}`),
 		mcpevent.NewToolAction("updateBody", "Replace a not started task's body, its description; refused once the task has started.", s.handleUpdateTaskBody).
 			WithExample(`{"workspaceId": "0ZzhYQG2qtl", "taskId": "0kGogHmaqvZ", "body": "Also update the changelog."}`),
+		mcpevent.NewToolAction("updateBlockerTaskIds", "Change which tasks a not started task waits for: no agent is given it until each of them is completed.", s.handleUpdateBlockerTaskIDs).
+			WithDetails("create takes them as blockerTaskIds; get lists them as blockedBy, and the tasks waiting for this one as blocks. They may be in any workspace. A rejected task keeps it waiting: remove it to let the task start.").
+			WithExample(`{"workspaceId": "0ZzhYQG2qtl", "taskId": "0kGogHmaqvZ", "addTaskIds": ["0kGoh3Xr2Pa"]}`),
 		mcpevent.NewToolAction("updateSchedule", "Change a scheduled task's title, body or schedule: only the fields sent change.", s.handleUpdateScheduledTask).
 			WithDetails("In a supervisor workspace, or a fork of one, a task that has allow-all is not made a repeating one: each run would have it too. " + string(entity.ErrPersonSetsAllowAll)).
 			WithExample(`{"workspaceId": "0ZzhYQG2qtl", "taskId": "0kGogHmaqvZ", "cronSchedule": "0 9 * * 1"}`),
@@ -189,7 +193,7 @@ func (s *WorkspaceServer) handleTaskChanges(ctx context.Context, req *mcp.CallTo
 	}
 	changes := make([]entity.TaskChange, len(tasks))
 	for i, t := range tasks {
-		state := replyState(t.Messages)
+		state := replyState(t, time.Now())
 		changes[i] = entity.TaskChange{
 			TaskID:          t.ID,
 			WorkspaceID:     t.WorkspaceID,
@@ -361,31 +365,33 @@ func textMessages(msgs []entity.Message) []entity.Message {
 }
 
 // permissionWaits says whether a permission request of t still waits for the
-// person. As in the web app, none does on a completed or rejected task: a card
-// left pending there would refuse allow for good.
-func permissionWaits(t entity.Task) bool {
-	if t.Status == "completed" || t.Status == "rejected" {
+// person.
+func permissionWaits(t entity.Task) bool { return cardWaits(t, time.Now(), card.Permission) }
+
+// cardWaits says whether t waits for a person on a card of one of types, or of
+// either kind when none is given, by data/card's rule at now. As in the web app, none
+// does on a completed or rejected task: a card left pending there would refuse
+// allow for good.
+func cardWaits(t entity.Task, now time.Time, types ...string) bool {
+	if !card.Open(t.Status) {
 		return false
 	}
 	return slices.ContainsFunc(t.Messages, func(m entity.Message) bool {
 		meta, _ := m.Metadata.(map[string]any)
-		return meta["type"] == "permission_request" && meta["status"] == "pending"
+		kind, _ := meta["type"].(string)
+		return (len(types) == 0 || slices.Contains(types, kind)) && card.Waits(meta, m.CreatedAt, now)
 	})
 }
 
-// replyState answers whether a task awaits a reply, from its messages or any
-// subset holding its pending requests and its conversation's newest message:
-// yes while a question to the human (a permission request or an elicitation)
-// is still pending, or when that newest message is a plain agent message
-// ending in "?". awaitingReplyClause in the repository is the same rule in SQL.
-func replyState(msgs []entity.Message) entity.TaskReplyState {
-	var state entity.TaskReplyState
-	for _, m := range msgs {
-		if meta, _ := m.Metadata.(map[string]any); meta["status"] == "pending" {
-			state.AwaitingReply = true
-		}
-	}
-	conversation := textMessages(msgs)
+// replyState answers whether a task awaits a reply, from its status and its
+// messages, or any subset of them holding its pending requests and its
+// conversation's newest message: yes while it waits for a person on a card, or
+// when that newest message is a plain agent message ending in "?".
+// awaitingReplyClause in the repository is the same rule in SQL; now is the
+// time a list was filtered at.
+func replyState(t entity.Task, now time.Time) entity.TaskReplyState {
+	state := entity.TaskReplyState{AwaitingReply: cardWaits(t, now)}
+	conversation := textMessages(t.Messages)
 	if len(conversation) == 0 {
 		return state
 	}
@@ -400,10 +406,10 @@ func replyState(msgs []entity.Message) entity.TaskReplyState {
 
 // replyStates is replyState for each task, from the messages the list
 // preloaded for it, which then leave the task: a list carries no messages.
-func replyStates(tasks []entity.Task) []entity.TaskReplyState {
+func replyStates(tasks []entity.Task, now time.Time) []entity.TaskReplyState {
 	states := make([]entity.TaskReplyState, len(tasks))
 	for i := range tasks {
-		states[i] = replyState(tasks[i].Messages)
+		states[i] = replyState(tasks[i], now)
 		tasks[i].Messages = nil
 	}
 	return states
@@ -412,8 +418,8 @@ func replyStates(tasks []entity.Task) []entity.TaskReplyState {
 // taskList answers list and listAll with the tasks res holds: with
 // includeBody, each task whole; otherwise a summary of where each stands,
 // a task's body being most of its size.
-func taskList(includeBody bool, res *entity.ListTasksResponse) *mcp.CallToolResult {
-	states := replyStates(res.Tasks)
+func taskList(includeBody bool, res *entity.ListTasksResponse, asOf time.Time) *mcp.CallToolResult {
+	states := replyStates(res.Tasks, asOf)
 	if includeBody {
 		return textResponse(string(apiMapper.FromListTasksResponseEntityToMCPResponse(res, states)))
 	}

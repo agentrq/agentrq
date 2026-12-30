@@ -76,12 +76,12 @@ export async function connectWebMCP({ api, router, context, addOns = [] }) {
   const catalogue = createToolCatalogue({
     api,
     addOns,
-    // The route table has no catch-all, so an unknown path would push the
-    // person onto a blank page; refusing it tells the agent its guess was wrong.
-    // So is a page of an add-on that is off, which draws nothing.
+    // An unknown path would push the person onto the not-found page; refusing
+    // it tells the agent its guess was wrong. So is a page of an add-on that is
+    // off, which shows the same.
     navigate: (path) => {
       const { matched } = router.resolve(path)
-      if (!matched.length || matched.some((r) => r.meta?.addOn && !on.has(r.meta.addOn))) {
+      if (!matched.length || matched.some((r) => r.meta?.notFound || (r.meta?.addOn && !on.has(r.meta.addOn)))) {
         return Promise.reject(new Error(`No page at ${path}; see the navigate tool's description for the routes`))
       }
       return router.push(path)

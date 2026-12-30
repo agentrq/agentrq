@@ -62,6 +62,9 @@ func (c *controller) FollowUpTask(ctx context.Context, req entity.FollowUpTaskRe
 	if m.Status == "cron" {
 		return nil, errFollowUpCron
 	}
+	if m.Status == "paused" {
+		return nil, entity.ErrTaskPaused
+	}
 	if ctx, _, err = c.asSupervisor(ctx, req.BySupervisor, uid); err != nil {
 		return nil, err
 	}
@@ -74,10 +77,28 @@ func (c *controller) FollowUpTask(ctx context.Context, req entity.FollowUpTaskRe
 		Sender:    "human",
 		Text:      req.Text,
 		Metadata:  followUpMetadata,
-		// Not one the poller is to offer again: its follow-ups go with it.
-		WaitsForAgent: m.Status == "ongoing",
 	}
-	if err := c.repository.CreateMessage(ctx, msg); err != nil {
+
+	updated, err := c.asItStands(ctx, m, func(next *model.Task) ([]string, error) {
+		if next.Status == "cron" {
+			return nil, errFollowUpCron
+		}
+		if next.Assignee != "agent" {
+			return nil, errFollowUpAssignee
+		}
+		if next.Status != "ongoing" {
+			next.Status = "notstarted"
+		}
+		next.UpdatedAt = time.Now()
+		return []string{"Status"}, nil
+	}, func(next model.Task, columns []string) (model.Task, error) {
+		// In one write with the status, and waiting by it: a task taken up
+		// meanwhile has the message wait for its agent. One not yet taken up is
+		// offered again with its follow-ups.
+		msg.WaitsForAgent = next.Status == "ongoing"
+		return c.repository.PostMessage(ctx, msg, next, columns...)
+	})
+	if err != nil {
 		return nil, err
 	}
 	c.heardMessage(ctx, m, msg)
@@ -90,21 +111,14 @@ func (c *controller) FollowUpTask(ctx context.Context, req entity.FollowUpTaskRe
 		Actor:        entity.ActorHuman,
 	})
 
-	if m.Status != "ongoing" {
-		m.Status = "notstarted"
-	}
-	m.UpdatedAt = time.Now()
-	updated, err := c.repository.UpdateTask(ctx, m, "Status")
-	if err != nil {
-		return nil, err
-	}
 	c.emitEvent(ctx, entity.CRUDEvent{
-		Action:       entity.ActionTaskUpdate,
-		WorkspaceID:  updated.WorkspaceID,
-		UserID:       updated.UserID,
-		ResourceType: entity.ResourceTask,
-		ResourceID:   updated.ID,
-		Actor:        entity.ActorHuman,
+		Action:        entity.ActionTaskUpdate,
+		WorkspaceID:   updated.WorkspaceID,
+		UserID:        updated.UserID,
+		ResourceType:  entity.ResourceTask,
+		ResourceID:    updated.ID,
+		Actor:         entity.ActorHuman,
+		StatusChanged: updated.StatusChanged,
 	})
 	return &entity.FollowUpTaskResponse{Task: modelMapper.FromTaskModelToTaskEntity(updated), MessageID: msg.ID}, nil
 }

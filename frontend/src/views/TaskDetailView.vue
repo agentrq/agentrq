@@ -101,6 +101,7 @@
                  label is hidden and the dot alone leaves it shorter. -->
             <div class="relative self-stretch flex">
               <button ref="statusTrigger" @click.stop="toggleStatusMenu()" data-test="status-trigger"
+                      :disabled="task.status === 'paused'"
                       aria-haspopup="menu" :aria-expanded="isStatusMenuOpen"
                       @mouseenter="tooltipStore.show($event, 'Change Task Status', 'bottom')"
                       @mouseleave="tooltipStore.hide()"
@@ -131,6 +132,12 @@
         <div v-if="inMode" data-test="mode-task-owner" class="flex items-center gap-1.5 min-w-0 text-[10px] text-gray-500 dark:text-zinc-400">
           <OwnerAvatar :owner="modeOwner" label />
           <span class="truncate">· {{ workspace.name }}</span>
+        </div>
+
+        <!-- Who created it, once someone else is part of the task. -->
+        <div v-else-if="creator" data-test="task-created-by" class="flex items-center gap-1.5 min-w-0 text-[10px] text-gray-500 dark:text-zinc-400">
+          <OwnerAvatar :owner="creator" size="xs" />
+          <span class="truncate">Created by {{ creator.label }}</span>
         </div>
 
         <!-- Body Content (Collapsed) -->
@@ -182,9 +189,12 @@
           
           <!-- Status timeline: every state the task has been in, and for how long -->
           <div v-if="stateTransitions.length" class="mb-1">
-            <TaskTimeline class="hidden @min-[48rem]:flex" :transitions="stateTransitions" :current-tone="taskStatusTone(task)" />
-            <TaskTimeline class="@min-[48rem]:hidden" compact :transitions="stateTransitions" :current-tone="taskStatusTone(task)" />
+            <TaskTimeline class="hidden @min-[48rem]:flex" :transitions="timelineTransitions" :current-tone="taskStatusTone(task)" />
+            <TaskTimeline class="@min-[48rem]:hidden" compact :transitions="timelineTransitions" :current-tone="taskStatusTone(task)" />
           </div>
+
+          <TaskBlockers v-if="!inMode" class="mb-1" :task="task" :workspace-id="workspaceId" :blocked-by="blockedBy" :blocks="blocks" :read-only="offline || readOnly" @changed="blockersChanged" @stale="readAround" />
+          <WaitingOnLabel v-else class="mb-1" :task="task" />
 
           <!-- The progress card the person pinned: here, out of the scrolling conversation, and still updated in place -->
           <A2uiPinnedCard v-for="m in [cardPins.pinnedCard(task.messages)].filter(Boolean)" :key="m.id" class="mb-1" :message="m" :workspace-id="workspaceId"
@@ -213,6 +223,9 @@
         </div>
       </div>
     </div>
+
+    <!-- Above the chat and the trajectory alike, and never unmounted with them. -->
+    <NoAnswer :workspace-id="workspaceId" :since="noAnswerSince" :session-id="workspace?.noAnswerSessionId" />
 
     <!-- The conversation, with the task's links pinned over its corner -->
     <div v-if="activeView === 'chat'" class="flex-1 min-h-0 flex relative">
@@ -342,10 +355,12 @@
                </div>
                <!-- A card the agent drew, or its question drawn as one, under its text unless the card shows it (folded: the card alone); the raw toggle shows the text alone. -->
                <A2uiSurface v-if="isCardMetadata(m.metadata) && !rawMessages.has(m.id)" :metadata="m.metadata" :text="m.text"
-                            :attachments="m.attachments" :workspace-id="workspaceId" class="text-[13px] text-gray-800 dark:text-zinc-200"
+                            :attachments="m.attachments" :workspace-id="workspaceId" :card-id="m.id" class="text-[13px] text-gray-800 dark:text-zinc-200"
                             :read-only="cardReadOnly(m)" :busy="cardsSending.has(m.id)" @action="sendCardAction(m, $event)"
                             :with-text="!(isProgressCard(m) && cardPins.isCollapsed(m.id))"
                             :class="isProgressCard(m) && cardPins.isCollapsed(m.id) ? FOLDED_CARD : ''" :data-collapsed="isProgressCard(m) && cardPins.isCollapsed(m.id) ? 'true' : undefined" data-quote-source />
+               <!-- A permission request's text is its description, which its card shows as the agent's words. -->
+               <template v-else-if="m.metadata?.type === 'permission_request'" />
                <MarkdownBody v-else-if="!rawMessages.has(m.id)" :text="m.text" :workspace-id="workspaceId" class="text-[13px] text-gray-800 dark:text-zinc-200" data-quote-source />
                <div v-else data-quote-source class="text-[13px] font-medium text-gray-800 dark:text-zinc-200 leading-relaxed whitespace-pre-wrap break-words">{{ m.text }}</div>
 
@@ -364,31 +379,32 @@
                        <span class="text-[9px] font-semibold text-gray-500 dark:text-zinc-500">Action</span>
                        <div class="relative mt-0.5">
                          <pre class="text-[10px] font-mono bg-gray-50 text-gray-800 border border-gray-200 dark:bg-zinc-950 dark:text-zinc-300 dark:border-transparent p-3 pr-8 rounded-sm overflow-x-auto whitespace-pre-wrap break-all custom-scrollbar">{{ permMeta(m).toolName }}</pre>
-                         <button type="button" @click.stop="copyMessageText(m.id + '-action', permMeta(m).toolName)"
+                         <button type="button" @click.stop="copyMessageText(m.id + '-action', permMeta(m).toolNameSent)"
                                  class="absolute top-1.5 right-1.5 p-1 rounded bg-white/80 hover:bg-gray-200 text-gray-500 hover:text-gray-900 dark:bg-black/40 dark:hover:bg-black/60 dark:text-zinc-400 dark:hover:text-white transition-colors" title="Copy">
                            <svg v-if="!copiedMessages.has(m.id + '-action')" class="w-2.5 h-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
                            <CopiedIcon v-else class="w-2.5 h-2.5 text-gray-900 dark:text-white" />
                          </button>
                        </div>
                      </div>
-                     <div v-if="permMeta(m).inputPreview" class="relative">
-                       <pre class="text-[10px] font-mono bg-gray-50 text-gray-800 border border-gray-200 dark:bg-zinc-950 dark:text-zinc-300 dark:border-transparent p-3 pr-8 rounded-sm overflow-x-auto whitespace-pre-wrap break-all custom-scrollbar">{{ permMeta(m).inputPreview }}</pre>
-                       <button type="button" @click.stop="copyMessageText(m.id + '-payload', permMeta(m).inputPreview)"
-                               class="absolute top-1.5 right-1.5 p-1 rounded bg-white/80 hover:bg-gray-200 text-gray-500 hover:text-gray-900 dark:bg-black/40 dark:hover:bg-black/60 dark:text-zinc-400 dark:hover:text-white transition-colors" title="Copy">
-                         <svg v-if="!copiedMessages.has(m.id + '-payload')" class="w-2.5 h-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
-                         <CopiedIcon v-else class="w-2.5 h-2.5 text-gray-900 dark:text-white" />
-                       </button>
-                     </div>
+                     <ApprovalInput v-if="permMeta(m).inputPreview" :input="toolInput(m)" :copied="copiedMessages.has(m.id + '-payload')"
+                                    @copy="copyMessageText(m.id + '-payload', copyOfInput(permMeta(m).inputSent))" @opened="openedInputs.add(m.id)" />
+                     <p v-if="!toolInput(m).sent" data-test="input-missing" class="text-[10px] font-medium text-amber-700 dark:text-amber-500">
+                       {{ toolInput(m).main || toolInput(m).args ? 'The agent sent only a part of this. What it will do may be more than what is shown.' : 'The agent did not send what it will do.' }}
+                     </p>
+                     <p v-if="toolInput(m).agent" data-test="agent-words" class="text-[11px] text-gray-600 dark:text-zinc-400 break-words">The agent's own words: {{ toolInput(m).agent }}</p>
 
                      <!-- Pending verdict buttons -->
-                     <div v-if="!readOnly" class="flex flex-wrap gap-2 pt-2 border-t border-gray-100 dark:border-zinc-800">
+                     <div v-if="!readOnly" v-settled="m.id" class="flex flex-wrap gap-2 pt-2 border-t border-gray-100 dark:border-zinc-800">
+                        <!-- Works while the input is folded: the input says how much is
+                             not shown. Always Allow, which holds for later calls too, waits. -->
                         <button @click="handleVerdict(m, 'allow')"
                                 :disabled="!!workspace.archivedAt"
-                                :class="CHAT_PRIMARY_BUTTON">
+                                :class="[CHAT_PRIMARY_BUTTON, DISABLED_BUTTON]">
                           Allow Once
                         </button>
                         <button @click="handleVerdict(m, 'allow_always')"
-                                :disabled="!!workspace.archivedAt"
+                                :disabled="!!workspace.archivedAt || notRead(m)"
+                                :aria-describedby="notRead(m) ? `allow-waits-${m.id}` : undefined"
                                 class="px-3 py-1.5 rounded-sm bg-white dark:bg-zinc-800 hover:bg-gray-50 dark:hover:bg-zinc-700 text-gray-700 dark:text-zinc-100 border border-gray-200 dark:border-zinc-700 text-[10px] font-semibold transition-all disabled:opacity-50 shadow-sm">
                           Always Allow
                         </button>
@@ -397,6 +413,8 @@
                                 :class="CHAT_DANGER_BUTTON">
                           Deny
                         </button>
+                        <span v-if="unsentAnswers.has(m.id)" role="status" data-test="verdict-unsent" class="self-center text-[10px] font-medium text-amber-700 dark:text-amber-500">Not sent: the server could not take your answer. Please answer again.</span>
+                        <span v-if="notRead(m)" :id="`allow-waits-${m.id}`" data-test="allow-waits" class="self-center text-[10px] text-gray-500 dark:text-zinc-400">Show all of it to always allow.</span>
                      </div>
                    </template>
 
@@ -429,7 +447,7 @@
                           :class="m.metadata.status === 'allow' || m.metadata.status === 'allow_always' ? 'border-gray-200 dark:border-zinc-700' : 'border-red-200 dark:border-red-500/20'">
                        <div class="relative mb-2">
                          <pre class="text-[9px] font-mono bg-gray-50 text-gray-800 border border-gray-200 dark:bg-zinc-950 dark:text-gray-300 dark:border-transparent p-2 pr-8 rounded overflow-x-auto whitespace-pre-wrap break-all">{{ permMeta(m).toolName }}</pre>
-                         <button type="button" @click.stop="copyMessageText(m.id + '-action', permMeta(m).toolName)"
+                         <button type="button" @click.stop="copyMessageText(m.id + '-action', permMeta(m).toolNameSent)"
                                  class="absolute top-1.5 right-1.5 p-1 rounded bg-white/80 hover:bg-gray-200 text-gray-500 hover:text-gray-900 dark:bg-black/40 dark:hover:bg-black/60 dark:text-zinc-400 dark:hover:text-white transition-colors" title="Copy">
                            <svg v-if="!copiedMessages.has(m.id + '-action')" class="w-2.5 h-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
                            <CopiedIcon v-else class="w-2.5 h-2.5 text-gray-900 dark:text-white" />
@@ -437,7 +455,7 @@
                        </div>
                        <div v-if="permMeta(m).inputPreview" class="relative mb-2">
                          <pre class="text-[9px] font-mono bg-gray-50 text-gray-800 border border-gray-200 dark:bg-zinc-950 dark:text-gray-300 dark:border-transparent p-2 pr-8 rounded overflow-x-auto whitespace-pre-wrap break-all">{{ permMeta(m).inputPreview }}</pre>
-                         <button type="button" @click.stop="copyMessageText(m.id + '-payload', permMeta(m).inputPreview)"
+                         <button type="button" @click.stop="copyMessageText(m.id + '-payload', permMeta(m).inputSent)"
                                  class="absolute top-1.5 right-1.5 p-1 rounded bg-white/80 hover:bg-gray-200 text-gray-500 hover:text-gray-900 dark:bg-black/40 dark:hover:bg-black/60 dark:text-zinc-400 dark:hover:text-white transition-colors" title="Copy">
                            <svg v-if="!copiedMessages.has(m.id + '-payload')" class="w-2.5 h-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
                            <CopiedIcon v-else class="w-2.5 h-2.5 text-gray-900 dark:text-white" />
@@ -461,7 +479,7 @@
                  <div class="p-3 flex flex-col gap-3 min-w-0">
                    <template v-if="m.metadata.status === 'pending' && isElicitExpired(m, elicitNow)">
                      <p class="text-[11px] text-gray-600 dark:text-zinc-400">The agent stopped waiting for this answer. It has to ask again.</p>
-                     <div v-if="!readOnly" data-test="elicit-actions" :class="[BUTTON_ROW, 'pt-2 border-t border-gray-100 dark:border-zinc-800']">
+                     <div v-if="!readOnly" v-settled="m.id" data-test="elicit-actions" :class="[BUTTON_ROW, 'pt-2 border-t border-gray-100 dark:border-zinc-800']">
                         <button @click="submitElicitation(m, 'cancel')" :disabled="!!workspace.archivedAt"
                                 :class="CHAT_SECONDARY_BUTTON">
                           Dismiss
@@ -530,7 +548,7 @@
                                 :value="getElicitFormValue(m, field.name)" @input="setElicitFormValue(m, field.name, $event.target.value)"
                                 :class="['mt-0.5', ELICIT_FIELD]" />
                        </div>
-                       <div v-if="!readOnly" data-test="elicit-actions" :class="[BUTTON_ROW, 'pt-2 border-t border-gray-100 dark:border-zinc-800']">
+                       <div v-if="!readOnly" v-settled="m.id" data-test="elicit-actions" :class="[BUTTON_ROW, 'pt-2 border-t border-gray-100 dark:border-zinc-800']">
                           <button @click="submitElicitation(m, 'decline')" :disabled="!!workspace.archivedAt"
                                   :class="CHAT_SECONDARY_BUTTON">
                             Decline
@@ -544,7 +562,7 @@
                      <template v-else>
                        <a :href="m.metadata.url" target="_blank" rel="noopener noreferrer"
                           class="text-[11px] text-blue-600 dark:text-blue-400 underline break-all">{{ m.metadata.url }}</a>
-                       <div v-if="!readOnly" data-test="elicit-actions" :class="[BUTTON_ROW, 'pt-2 border-t border-gray-100 dark:border-zinc-800']">
+                       <div v-if="!readOnly" v-settled="m.id" data-test="elicit-actions" :class="[BUTTON_ROW, 'pt-2 border-t border-gray-100 dark:border-zinc-800']">
                           <button @click="submitElicitation(m, 'cancel')" :disabled="!!workspace.archivedAt"
                                   :class="CHAT_SECONDARY_BUTTON">
                             Cancel
@@ -580,13 +598,14 @@
                      <svg class="w-[15px] h-3 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.25"><circle cx="12" cy="12" r="9" /><path stroke-linecap="round" d="M12 7v5l3 2" /></svg>
                      Not answered in time — the agent stopped waiting
                    </p>
+                   <p v-else-if="answeredBy(m)" data-test="answered-by" class="mt-2 text-[11px] leading-[18px] text-gray-500 dark:text-zinc-400 break-words">Answered by {{ answeredBy(m) }}</p>
                  </template>
                  <p v-else class="flex items-center gap-x-2.5 text-[11px] leading-[18px] font-medium" :class="elicitOutcome(m) === 'done' ? 'text-gray-700 dark:text-zinc-200' : 'text-red-600 dark:text-red-400'">
                    <span class="w-[15px] h-[15px] rounded-full flex items-center justify-center shrink-0" :class="elicitOutcome(m) === 'done' ? 'bg-gray-900 dark:bg-zinc-100 text-white dark:text-zinc-900' : 'bg-red-600 dark:bg-red-500 text-white'">
                      <svg v-if="elicitOutcome(m) === 'done'" class="w-2.5 h-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.75"><path stroke-linecap="round" stroke-linejoin="round" d="M5 12.5l4.5 4.5L19 7.5" /></svg>
                      <svg v-else class="w-2.5 h-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.75"><path stroke-linecap="round" stroke-linejoin="round" d="M7 17L17 7M7 7l10 10" /></svg>
                    </span>
-                   {{ elicitOutcome(m) === 'done' ? 'Answered' : elicitOutcome(m) === 'declined' ? 'Declined' : elicitOutcome(m) === 'closed' ? `Cancelled: the task was ${m.metadata.taskClosed}` : 'Cancelled' }}
+                   {{ elicitOutcome(m) === 'closed' ? `Cancelled: the task was ${m.metadata.taskClosed}` : (elicitOutcome(m) === 'done' ? 'Answered' : elicitOutcome(m) === 'declined' ? 'Declined' : 'Cancelled') + (answeredBy(m) ? ` by ${answeredBy(m)}` : '') }}
                  </p>
                </div>
 
@@ -662,6 +681,7 @@
                </div>
                <MarkdownBody v-if="!rawMessages.has(m.id)" :text="m.text" :workspace-id="workspaceId" class="text-[13px] text-gray-800 dark:text-zinc-200" />
                <div v-else class="text-[13px] font-medium leading-relaxed whitespace-pre-wrap text-right break-words text-gray-800 dark:text-zinc-200">{{ m.text }}</div>
+               <NotDeliveredRow v-if="notDelivered(m)" :working="agentWorking" :can-send="canSendHeld" :busy="sendingHeld !== null" @send="sendHeld(m)" />
                <!-- Attachments on slack message -->
                <div v-if="m.attachments && m.attachments.length > 0" class="flex flex-wrap gap-2 mt-3 pt-3 border-t border-gray-200 dark:border-zinc-600 justify-end">
                  <div v-for="(att, i) in m.attachments" :key="i"
@@ -719,9 +739,10 @@
                    <span class="w-1.5 h-1.5 rounded-full bg-gray-400 dark:bg-zinc-500 shrink-0"></span>
                    {{ queuedLabel(m) }}
                  </span>
-                 <span v-else class="text-[9px] font-semibold text-gray-500 dark:text-zinc-400 text-right">You · {{ formatDateTime(m.createdAt) }}</span>
-                 <div class="flex items-center gap-1.5 shrink-0">
-                   <span class="text-gray-400 dark:text-zinc-500" title="You"><svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" /></svg></span>
+                 <span v-else class="flex min-w-0 text-[9px] font-semibold whitespace-pre text-gray-500 dark:text-zinc-400"><span class="truncate" data-test="person-writer">{{ writerName(m) }}</span><span class="shrink-0"> · {{ formatDateTime(m.createdAt) }}</span></span>
+                 <div class="flex items-center gap-1.5 shrink-0 ml-2">
+                   <OwnerAvatar v-if="otherPerson(m.byUserId)" :owner="otherPerson(m.byUserId)" size="xs" />
+                   <span v-else class="text-gray-400 dark:text-zinc-500" title="You"><svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" /></svg></span>
                  </div>
                </div>
                <!-- A queued message is edited in place. It has not been sent,
@@ -765,6 +786,7 @@
                    <button type="button" @click="sendQueuedNow(m)" title="Stop the agent and send this next" :class="CHAT_PRIMARY_BUTTON">Send Now</button>
                  </template>
                </div>
+               <NotDeliveredRow v-else-if="notDelivered(m)" :working="agentWorking" :can-send="canSendHeld" :busy="sendingHeld !== null" @send="sendHeld(m)" />
                <!-- Attachments on human message -->
                <div v-if="m.attachments && m.attachments.length > 0" class="flex flex-wrap gap-2 mt-3 pt-3 border-t border-gray-300 dark:border-zinc-600 justify-end">
                  <div v-for="(att, i) in m.attachments" :key="i"
@@ -825,8 +847,9 @@
              answered there, so the line says who it waits for (#1669). -->
         <template v-if="agentAsking">
           <span class="w-1.5 h-1.5 rounded-full bg-yellow-500 dark:bg-yellow-400 animate-pulse" aria-hidden="true"></span>
-          <span class="shrink-0">{{ workingAgent }} is waiting for you in its terminal · {{ busyElapsed }}</span>
-          <RouterLink v-if="askingTerminalPath" :to="askingTerminalPath" data-testid="agent-asking-terminal"
+          <!-- A phone keeps it on one line: the link beside it names the terminal. -->
+          <span class="min-w-0 truncate">{{ workingAgent }} is waiting for you<span :class="terminalQuestionPath || askingTerminalPath ? 'hidden @min-[28rem]:inline' : ''"> in its terminal</span> · {{ busyElapsed }}</span>
+          <RouterLink v-if="terminalQuestionPath || askingTerminalPath" :to="terminalQuestionPath || askingTerminalPath" data-testid="agent-asking-terminal"
                       class="shrink-0 underline underline-offset-2 hover:text-yellow-700 dark:hover:text-yellow-300 transition-colors">Open terminal</RouterLink>
         </template>
         <template v-else>
@@ -925,7 +948,7 @@
           :disabled="offline || (!stagedHandoff && !workspace.agentConnected && task.assignee !== 'human' && task.status !== 'pending')"
           :placeholder="offline ? 'Offline — reconnect to reply' : stagedHandoff ? handoffPlaceholder(workspace, stagedHandoff) : agentWorking ? workingPlaceholder() : ((!workspace.agentConnected && task.assignee !== 'human' && task.status !== 'pending') ? 'Waiting for agent...' : 'Type instructions... (Cmd ⌘ + Enter to send)')"
           :send-title="stagedHandoff ? 'Hand the task over' : agentWorking ? 'Queue this message until the agent finishes' : 'Send Message'"
-          :send-disabled="stagedHandoff ? handingOff : ((!replyText.trim() && replyAttachments.length === 0) || (task.assignee !== 'human' && (!workspace.agentConnected || task.status === 'notstarted' || task.status === 'pending')))">
+          :send-disabled="stagedHandoff ? handingOff : ((!replyText.trim() && replyAttachments.length === 0) || (task.assignee !== 'human' && (!workspace.agentConnected || notBegun)))">
             <!-- Left actions (Attachment paperclip & Mode info badge). The
                  emoji picker opens from this row's left edge rather than from
                  its own button, so it fits a phone's width. -->
@@ -1034,7 +1057,7 @@
             <template #actions>
               <button v-if="agentWorking"
                       type="button"
-                      @click.stop="stopRunningTask"
+                      @click.stop="stopRunningTask()"
                       @mouseenter="tooltipStore.show($event, 'Stop the agent working on this task', 'top')"
                       @mouseleave="tooltipStore.hide()"
                       class="h-6 w-6 rounded-full bg-gray-100 dark:bg-zinc-700/50 text-red-500 dark:text-red-400 hover:bg-gray-200 dark:hover:bg-zinc-700 transition-all flex items-center justify-center shrink-0"
@@ -1046,15 +1069,18 @@
 
         <!-- Status Warning Messages -->
         <!-- A staged handoff is what Send does now, whatever the agent it leaves is doing. -->
-        <ComposerNotice v-if="stagedHandoff" tone="gray" data-test="handoff-notice">{{ handoffNotice(workspace, stagedHandoff) }}</ComposerNotice>
-        <ComposerNotice v-else-if="!workspace.agentConnected && task.assignee !== 'human'" tone="red" pulse>Agent Offline. Messages cannot be delivered.</ComposerNotice>
+        <ComposerNotice v-if="databaseAway && waiting" tone="amber" role="status" data-test="database-away">{{ DATABASE_AWAY }}</ComposerNotice>
+        <ComposerNotice v-else-if="stagedHandoff" tone="gray" data-test="handoff-notice">{{ handoffNotice(workspace, stagedHandoff) }}</ComposerNotice>
+        <AgentOfflineNotice v-else-if="!workspace.agentConnected && task.assignee !== 'human'" :workspace="workspace" />
 
         <!-- Said rather than left for someone to work out: a Send that does
              not send needs to say where the message went, and the queue is
              only trustworthy if its rule is stated. -->
         <ComposerNotice v-else-if="agentWorking" tone="gray" pulse>The agent is working. Messages are queued here and sent one at a time, each editable until its turn to go. Press stop to interrupt it.</ComposerNotice>
 
-        <ComposerNotice v-else-if="task.assignee !== 'human' && (task.status === 'notstarted' || task.status === 'pending')" tone="amber">Task must be started before messaging.</ComposerNotice>
+        <ComposerNotice v-else-if="task.status === 'paused'" tone="amber" data-test="paused-notice">Paused, since the person it was from left. An admin of the account can start it again.</ComposerNotice>
+
+        <ComposerNotice v-else-if="task.assignee !== 'human' && notBegun" tone="amber">Task must be started before messaging.</ComposerNotice>
       </form>
     </footer>
 
@@ -1090,21 +1116,25 @@ import { useEscapeKey } from '../composables/useEscapeKey';
 import { isInlineImage } from '../composables/useAttachmentDownload';
 import AttachmentPreview from '../components/AttachmentPreview.vue';
 import LoadingState from '../components/LoadingState.vue';
+import NotDeliveredRow from '../components/NotDeliveredRow.vue';
 import { SERVER_AWAY, useServerWait } from '../composables/useServerWait';
+import { DATABASE_AWAY, DATABASE_AWAY_EVENT, databaseAway } from '../utils/databaseAway';
 import CopiedIcon from '../components/CopiedIcon.vue';
 import { useRoute, useRouter } from 'vue-router';
-import { getWorkspace, fetchTasks, archiveWorkspace, unarchiveWorkspace, updateWorkspace, getWorkspaceToken, getTask, listTaskToolCalls, updateTaskStatus, respondToTask, getAttachmentUrl, sendPermissionVerdict, respondToElicitation, sendA2uiAction, stopTask, updateTaskAllowAllCommands, fetchUser, forkTask, TELEMETRY_UI_COPY_MARKDOWN, TELEMETRY_UI_SHORTCUT_USE, TELEMETRY_UI_TRAJECTORY_VIEW, TELEMETRY_UI_MESSAGE_REACT, TELEMETRY_UI_PLAN_COMMENT, TELEMETRY_UI_TASK_LINK_OPEN, TELEMETRY_UI_AUTOSCROLL_PAUSE, TELEMETRY_UI_SELECTION_QUOTE, TELEMETRY_UI_SELECTION_COPY, TELEMETRY_UI_TOOL_ACTIVITY_INSPECT, TELEMETRY_UI_TOOL_ACTIVITY_VISIBILITY } from '../api';
+import { getWorkspace, fetchTasks, archiveWorkspace, unarchiveWorkspace, updateWorkspace, getWorkspaceToken, getTask, listTaskToolCalls, updateTaskStatus, respondToTask, getAttachmentUrl, sendPermissionVerdict, respondToElicitation, sendA2uiAction, stopTask, sendHeldMessage, updateTaskAllowAllCommands, fetchUser, forkTask, TELEMETRY_UI_COPY_MARKDOWN, TELEMETRY_UI_SHORTCUT_USE, TELEMETRY_UI_TRAJECTORY_VIEW, TELEMETRY_UI_MESSAGE_REACT, TELEMETRY_UI_PLAN_COMMENT, TELEMETRY_UI_TASK_LINK_OPEN, TELEMETRY_UI_AUTOSCROLL_PAUSE, TELEMETRY_UI_SELECTION_QUOTE, TELEMETRY_UI_SELECTION_COPY, TELEMETRY_UI_TOOL_ACTIVITY_INSPECT, TELEMETRY_UI_TOOL_ACTIVITY_VISIBILITY } from '../api';
 import { useTooltipStore } from '../stores/tooltipStore';
 import { useToasts } from '../composables/useToasts';
 import { useViewport } from '../composables/useViewport';
 import { useSpeechToText } from '../composables/useSpeechToText';
 import { usePendingSend } from '../composables/usePendingSend';
-import { useQueuedMessages } from '../composables/useQueuedMessages';
+import { useQueuedMessages, stopRefused } from '../composables/useQueuedMessages';
 import { useWaitingMessages } from '../composables/useWaitingMessages';
 import { scrollToBottom as scrollContainerToBottom, shouldScrollOnViewChange } from '../composables/useChatScroll';
 import { useEventBus } from '../useEventBus';
 import { useWorkspaceStore } from '../stores/workspaceStore';
 import { useWorkspaceTerminal } from '../composables/useWorkspaceTerminal';
+import { useTerminalText } from '../composables/useTerminalText';
+import NoAnswer from '../components/NoAnswer.vue';
 import * as api from '../api';
 import { useInlineSkillMenu } from '../composables/useSlashCommands';
 import SlashCommandMenu from '../components/SlashCommandMenu.vue';
@@ -1120,6 +1150,10 @@ import {
   telemetryText,
 } from '../composables/useAgentTelemetry';
 import { belongsInThread, messagesSince, recentToolCalls } from '../composables/useTrajectory';
+import { copyOfInput, foldedOnCard, readToolInput, visible } from '../composables/useToolInput';
+import ApprovalInput from '../components/ApprovalInput.vue';
+import AgentOfflineNotice from '../components/AgentOfflineNotice.vue';
+import { vSettled } from '../composables/useSettledAnswer';
 import { groupTurns, summarize, useActivityShown } from '../composables/useToolActivity';
 import { agentIsWorking, agentIsBusy, turnStartedAt, NOTHING_TO_STOP, activitySince, formatElapsed, workDurations, workingPlaceholder } from '../composables/useAgentTurn';
 import { agentDisplayName, messageWriter } from '../composables/useAgentPicker';
@@ -1143,12 +1177,15 @@ import { draftEnded, draftReplacedBy, useAgentDraft, withDraft } from '../compos
 import A2uiSurface from '../components/a2ui/A2uiSurface.vue';
 import A2uiPinnedCard from '../components/a2ui/A2uiPinnedCard.vue';
 import { FOLDED_CARD, PIN_ICON, isProgressCard, useCardPins } from '../composables/useCardPins';
-import { BUTTON_ROW, CHAT_DANGER_BUTTON, CHAT_PRIMARY_BUTTON, CHAT_SECONDARY_BUTTON, COUNT_BADGE, fieldClass } from '../utils/formStyles';
+import { DISABLED_BUTTON, BUTTON_ROW, CHAT_DANGER_BUTTON, CHAT_PRIMARY_BUTTON, CHAT_SECONDARY_BUTTON, COUNT_BADGE, fieldClass } from '../utils/formStyles';
 import DateTimeInput from '../components/DateTimeInput.vue';
 import SegmentedControl from '../components/SegmentedControl.vue';
 import { isCardMetadata } from '../a2ui/surface.js';
 import TaskPlanPanel from '../components/TaskPlanPanel.vue';
 import TaskLinksPanel from '../components/TaskLinksPanel.vue';
+import TaskBlockers from '../components/TaskBlockers.vue';
+import WaitingOnLabel from '../components/WaitingOnLabel.vue';
+import { coalesce } from '../composables/useWorkspaceOverview';
 import ChatMinimap from '../components/ChatMinimap.vue';
 import { minimapEntries, minimapWindow, useChatMinimap, useAutoscrollPause } from '../composables/useChatMinimap';
 import { useTaskPlan, planCommentText } from '../composables/useTaskPlan';
@@ -1161,10 +1198,12 @@ import { foldReactions, summarizeReactions, emojiKeyboardHint, openEmojiKeyboard
 import { insertAtCursor } from '../utils/insertAtCursor';
 import { useSelectionQuote, lineEnding, quoteText, appendQuote } from '../composables/useSelectionQuote';
 import { pasteFiles } from '../utils/pasteFiles';
+import { ongoingTaskLink } from '../utils/ongoingTask';
 import TrajectoryPanel from '../components/TrajectoryPanel.vue';
 import ToolActivityGroup from '../components/ToolActivityGroup.vue';
 import ToolCallInspector from '../components/ToolCallInspector.vue';
 import TaskTimeline from '../components/TaskTimeline.vue';
+import { useTaskPeople } from '../composables/useTaskPeople';
 import {
   SHORTCUTS,
   formatShortcut,
@@ -1201,14 +1240,21 @@ const localWorkspace = ref(null);
 // through it, such as a teammate's, shown read-only; the workspace is theirs,
 // as the mode's answer describes it.
 const pageMode = usePageMode();
-const { mode, modeKey, inMode, readOnly } = pageMode;
+const { mode, modeKey } = pageMode;
+// Your own task there, one in a workspace of yours, is read and written as on
+// your own page, so it can be answered; only the address and the header's
+// actions stay the mode's. It stays yours while that workspace is shown, though
+// your list drops it: archived, or forgotten on a sign-out.
+const ownWorkspaceId = computed((was) => (was === workspaceId.value || workspaceStore.getWorkspace(workspaceId.value) ? workspaceId.value : ''));
+const inMode = computed(() => pageMode.inMode.value && !ownWorkspaceId.value);
+const readOnly = computed(() => pageMode.readOnly.value && !ownWorkspaceId.value);
 const modeWorkspace = ref(null);
 const modeOwner = ref(null);
 // A task the mode no longer shows, such as a share withdrawn while it was open.
 const gone = ref(false);
 // Why the task could not be read, when the server has not answered with it yet.
 const failed = ref('');
-const goneCopy = computed(() => mode.value?.copy?.gone
+const goneCopy = computed(() => (inMode.value && mode.value.copy?.gone)
   || { title: 'Task not found', text: 'This task does not exist, or it was deleted or moved.' });
 const workspace = computed(() => (inMode.value
   ? modeWorkspace.value
@@ -1241,8 +1287,41 @@ const agentNote = computed(() => {
 const { plan: taskPlan, load: loadTaskPlan, apply: applyTaskPlan } = useTaskPlan();
 // The task's status history, oldest first, from the single-task GET only.
 const stateTransitions = ref([]);
+
+// Which person did what, shown only for someone else than the signed-in one.
+const { otherPerson, creator } = useTaskPeople(task, stateTransitions, { inMode, owner: modeOwner });
+const timelineTransitions = computed(() => stateTransitions.value.map((t) => {
+  const by = otherPerson(t.byUserId)?.name;
+  return by ? { ...t, by } : t;
+}));
+// Who wrote a person's message.
+const writerName = (m) => otherPerson(m.byUserId)?.name ?? 'You';
+// Who answered a card the agent put up, when it was someone else.
+const answeredBy = (m) => (m.metadata?.status === 'pending' ? '' : otherPerson(m.byUserId)?.name ?? '');
+// A message or answered card with the name of someone else who wrote or
+// answered it, for the reactions and the trajectory. A card an extension
+// decided stays the extension's.
+function named(m) {
+  const other = m.metadata?.decidedBy ? null : otherPerson(m.byUserId);
+  return other ? { ...m, personName: other.name } : m;
+}
 // The Pano docs linked to the task, for its links.
 const panoDocs = ref([]);
+// The tasks this one waits on, and those waiting on it.
+const blockedBy = ref([]);
+const blocks = ref([]);
+function setBlockers(res) {
+  blockedBy.value = res?.blockedBy || [];
+  blocks.value = res?.blocks || [];
+}
+// Counts the changes made here: a read asked for before one is older than it.
+let linkChanges = 0;
+function blockersChanged(res) {
+  if (res.task.id !== taskId.value) return;
+  linkChanges++;
+  setBlockers(res);
+  task.value = applyTaskUpdate(task.value, res.task);
+}
 const user = ref(null);
 
 const titleInput = ref(null);
@@ -1331,6 +1410,7 @@ const {
   edit: editQueuedMessage,
   remove: removeQueuedMessage,
   promote: promoteQueuedMessage,
+  hold: holdQueued,
   next: nextQueued,
   put: putMessage,
   settle: settleQueue,
@@ -1381,19 +1461,42 @@ function copySelection() {
 const isDragging = ref(false);
 let dragCounter = 0;
 
+// Read once a card: a thread is drawn again at every message.
+const toolInputs = new WeakMap();
+function toolInput(m) {
+  if (!toolInputs.has(m.metadata)) toolInputs.set(m.metadata, readToolInput(m.metadata));
+  return toolInputs.get(m.metadata);
+}
+
+// No Always Allow for what has not been shown: a folded card waits to be opened
+// once. Allow Once does not wait.
+// The one place that decides it: answer false here to take the rule out.
+const openedInputs = ref(new Set());
+// Worked out once a card: it reads all of an input, which may be a whole file,
+// and is asked several times at every redraw.
+const folded = new WeakMap();
+function isFolded(m) {
+  if (!folded.has(m.metadata)) folded.set(m.metadata, !!permMeta(m).inputPreview && foldedOnCard(toolInput(m)));
+  return folded.get(m.metadata);
+}
+const notRead = (m) => !openedInputs.value.has(m.id) && isFolded(m);
+
 // Normalizes permission_request metadata: the API now sends camelCase keys,
 // but messages persisted before that change still have snake_case keys.
 function permMeta(m) {
   const md = m.metadata || {};
-  const toolName = md.toolName ?? md.tool_name;
-  const rawPreview = md.inputPreview ?? md.input_preview;
+  const toolNameSent = md.toolName ?? md.tool_name ?? '';
+  const inputSent = md.inputPreview ?? md.input_preview ?? '';
   // Some harnesses relay the same command as both toolName and inputPreview
   // (no distinct structured payload) — don't render it twice in that case.
-  const inputPreview = rawPreview && rawPreview !== toolName ? rawPreview : null;
+  const inputPreview = inputSent && inputSent !== toolNameSent ? visible(inputSent) : null;
   return {
     requestId: md.requestId ?? md.request_id,
-    toolName,
+    toolName: visible(toolNameSent),
     inputPreview,
+    // As the agent sent them, for Copy.
+    toolNameSent,
+    inputSent,
     // Empty for every verdict a person gave, which is how "you did this" is
     // said: an absent field, exactly as every message written before extensions
     // existed has it. Present only when something answered in your place, and
@@ -1674,6 +1777,24 @@ const { to: askingTerminalPath } = useWorkspaceTerminal({
   workspaceId: computed(() => (agentAsking.value ? workspaceId.value : null)),
   fetchWorkspaceSession: (id) => api.fetchWorkspaceSession(id),
 });
+const { questionPath: terminalQuestionPath } = useTerminalText({ workspaceId, asking: agentAsking });
+// The workspace says it itself while this task does not.
+const emit = defineEmits(['shows-question', 'shows-no-answer']);
+watch(agentAsking, (shows) => emit('shows-question', shows), { immediate: true });
+onUnmounted(() => emit('shows-question', false));
+
+// An agent of the workspace does not answer, and this is a task of that agent's:
+// its buttons stop it.
+// From the store alone, which drops a warning no heartbeat repeats: a copy read
+// for this page would keep it for good.
+const noAnswerSince = computed(() => {
+  const listed = workspaceStore.getWorkspace(workspaceId.value);
+  return task.value?.status === 'ongoing' && task.value?.assignee === 'agent'
+    && !readOnly.value && workspace.value?.agentConnected && listed?.noAnswerTaskIds?.includes(task.value.id)
+    ? listed.noAnswerSince : null;
+});
+watch(noAnswerSince, (since) => emit('shows-no-answer', Boolean(since)), { immediate: true });
+onUnmounted(() => emit('shows-no-answer', false));
 const busyClock = ref(Date.now());
 const busyFallbackStart = ref(Date.now());
 // On appearing only, and scrolled into view: it sits below the last message,
@@ -1685,7 +1806,7 @@ watch(agentBusy, (busy) => {
 });
 const busyClockTimer = setInterval(() => { busyClock.value = Date.now(); }, 1000);
 // Not on somebody else's task: that page is not told when the agent has them.
-const { onEvent: givenToAgent, notWithAgent } = useWaitingMessages({ task: () => (inMode.value ? null : task.value), now: () => busyClock.value });
+const { onEvent: givenToAgent, notWithAgent, notDelivered } = useWaitingMessages({ task: () => (inMode.value ? null : task.value), now: () => busyClock.value });
 onUnmounted(() => clearInterval(busyClockTimer));
 // What it is doing, in words: its last three tool calls since the turn began or
 // the agent last spoke, newest at the foot. The trajectory has them all, filterable; this is the glance.
@@ -1743,15 +1864,17 @@ const queuedBubbles = computed(() => queuedMessages.value.filter((m) => !(m.dire
   attachments: m.atts,
   _queued: true,
   _queuedId: m.id,
-  _queuedNext: m === queuedMessages.value.find((q) => !q.refused),
+  _queuedNext: m === queuedMessages.value.find((q) => !q.refused && !q.held),
   _sending: messageUnderWay(m),
   _tried: !!m.tried,
   _refused: !!m.refused,
+  _held: !!m.held,
 })));
 
 // Says what it is waiting for.
 function queuedLabel(m) {
   if (m._sending) return 'Sending…';
+  if (m._held) return 'Not delivered · Send Now sends it';
   if (m._refused) return 'Not accepted · Edit it, or Send Now tries again';
   if (!m._queuedNext) return 'Queued · sends after the one before it';
   if (m._tried && !agentWorking.value) return 'Not sent yet · Send Now tries again';
@@ -1781,7 +1904,9 @@ const displayMessages = computed(() => {
 // The thread as drawn: a reply of a single emoji is a reaction, shown as a
 // badge on the message it answers rather than as a bubble. The plan card is
 // not something said, so it is never what a reaction answers.
-const shownThread = computed(() => foldReactions(displayMessages.value, (m) => !isThreadTelemetry(m)));
+// A held emoji stays a message of its own, where its Send is.
+const shownThread = computed(() => foldReactions(displayMessages.value, (m) => !isThreadTelemetry(m), notDelivered));
+const canSendHeld = computed(() => !readOnly.value && !workspace.value.archivedAt && task.value?.assignee !== 'human');
 
 // The agent's answer as it writes it, until the message that stands for it
 // arrives: that message takes its place in the same render, without the
@@ -1811,16 +1936,19 @@ function jumpToMessageAndPause(id) {
 const workedFor = computed(() => workDurations(sortedMessages.value));
 
 const reactionBadges = computed(() => Object.fromEntries(
-  Object.entries(shownThread.value.reactions).map(([id, list]) => [id, summarizeReactions(list)])
+  Object.entries(shownThread.value.reactions).map(([id, list]) => [id, summarizeReactions(list.map(named))])
 ));
 
 // The message a reaction sent now would land on: the agent's latest.
 const reactTargetId = computed(() => shownThread.value.thread
   .findLast((m) => m.sender === 'agent' && !isThreadTelemetry(m))?.id ?? null);
 
+// Not taken up yet: a message has no turn to go to.
+const notBegun = computed(() => ['notstarted', 'pending', 'paused'].includes(task.value?.status));
+
 // Whether a reply can go out at all, by the same rules as the send button.
 const canReply = computed(() => !readOnly.value && !offline.value && !workspace.value?.archivedAt
-  && !(task.value?.assignee !== 'human' && (!workspace.value?.agentConnected || task.value?.status === 'notstarted' || task.value?.status === 'pending')));
+  && !(task.value?.assignee !== 'human' && (!workspace.value?.agentConnected || notBegun.value)));
 
 const reactPickerOpen = ref(false);
 const composerPickerOpen = ref(false);
@@ -1914,9 +2042,10 @@ const sortedToolCalls = computed(() => {
 const TOOL_CALLS_PAGE = 200;
 const toolCallTotal = computed(() => Math.max(task.value?.toolCallCount || 0, sortedToolCalls.value.length));
 const trajectoryMessages = computed(() =>
-  toolCallTotal.value > sortedToolCalls.value.length
+  (toolCallTotal.value > sortedToolCalls.value.length
     ? messagesSince(sortedMessages.value, sortedToolCalls.value[0]?.createdAt)
     : sortedMessages.value
+  ).map(named)
 );
 const loadingEarlierToolCalls = ref(false);
 
@@ -2027,6 +2156,8 @@ const { read, abandon, waiting } = useServerWait();
 async function loadModeTask() {
   try {
     const res = await read(() => pageMode.getTask(taskId.value));
+    loading = false;
+    databaseAway.value = false;
     modeWorkspace.value = res.workspace || { id: res.task.workspaceId, name: '' };
     modeOwner.value = res.owner || res.task.owner || null;
     task.value = res.task;
@@ -2038,6 +2169,7 @@ async function loadModeTask() {
     connect();
     nextTick(scrollToBottom);
   } catch (err) {
+    loading = false;
     if (err.status === 404) gone.value = true;
     else if (pageMode.lost(err)) pageMode.leave();
     else loadFailed(err);
@@ -2061,6 +2193,15 @@ function dropOtherTask() {
   if (!inMode.value) paintCached();
 }
 watch(waiting, (away) => { if (away) dropOtherTask(); });
+
+// One call failing is not yet an outage, so the task is read again: only while
+// that fails too is it said. One look at a time, or a slow server gets more.
+let loading = false;
+function lookAgain() {
+  if (!loading) load({ again: true });
+}
+watch(databaseAway, (away) => { if (away) lookAgain(); });
+onEvent((event) => { if (event?.type === DATABASE_AWAY_EVENT) lookAgain(); });
 onUnmounted(() => clearTimeout(switching));
 
 function loadFailed(err) {
@@ -2077,7 +2218,8 @@ let asked;
 // from this device; and whether that answer is being drawn.
 let answered = null;
 let answering = false;
-async function load() {
+async function load({ again = false } = {}) {
+  loading = true;
   if (waiting.value) dropOtherTask();
   abandon();
   clearTimeout(switching);
@@ -2092,11 +2234,17 @@ async function load() {
     // this; nothing merges into it.
     paintCached();
 
-    const [me, pRes, tRes] = await read(async () => [
-      await fetchUser(),
-      await getWorkspace(workspaceId.value),
-      await getTask(workspaceId.value, taskId.value),
-    ]);
+    let tries = 0;
+    const [me, pRes, tRes] = await read(async () => {
+      tries += 1;
+      return [
+        await fetchUser(),
+        await getWorkspace(workspaceId.value),
+        await getTask(workspaceId.value, taskId.value),
+      ];
+    });
+    loading = false;
+    databaseAway.value = false;
     user.value = me;
     localWorkspace.value = pRes.workspace;
     workspaceStore.updateWorkspaceMetadata(pRes.workspace);
@@ -2104,32 +2252,60 @@ async function load() {
     // above, and the server's answer replaces it outright — a conversation is
     // the one thing where showing something stale is worse than showing
     // nothing, so nothing local survives this line.
+    // Looked at again, the task on screen follows the stream, which may have
+    // told more since this was read, and its reader keeps their place.
+    const kept = again && answered === asked;
     answering = true;
-    task.value = tRes.task;
+    task.value = kept ? applyTaskUpdate(task.value, tRes.task) : tRes.task;
     answered = asked;
-    isDescriptionCollapsed.value = !tRes.task.body || !!tRes.task.messages?.length;
+    if (!kept) isDescriptionCollapsed.value = !tRes.task.body || !!tRes.task.messages?.length;
     stateTransitions.value = tRes.stateTransitions || [];
     panoDocs.value = tRes.panoDocs || [];
+    setBlockers(tRes);
     seedAgentDraft(tRes.agentDraft);
     cacheTask(sharedCache(), tRes.task);
     loadTaskPlan(workspaceId.value, taskId.value);
     connect();
     nextTick(() => {
       answering = false;
-      scrollToBottom();
+      if (!kept) scrollToBottom();
       // A queue restored from the last session has no turn-end to wait for if
       // the turn ended while the page was closed. This is the only other
       // moment it can be known, and by now the task is real rather than null.
       // Still one message: it starts a turn, and the watcher takes it from
-      // there.
-      if (!agentWorking.value) sendNextQueued();
+      // there. A look that worked at once saw no outage end: what failed is a
+      // write, and sending it again now would go round without a pause.
+      if (!agentWorking.value && !(kept && tries === 1)) sendNextQueued();
     });
   } catch(err) {
+    loading = false;
     console.error(err);
-    if (err.status === 404 && !answered) gone.value = true;
-    else loadFailed(err);
+    if (err.status === 404 && !answered) {
+      gone.value = true;
+      followMove();
+    } else loadFailed(err);
   }
 }
+
+// Your own task, gone from the workspace in a mode's address: the mode finds it
+// by its id alone, so one you moved is opened where it is now.
+async function followMove() {
+  if (!pageMode.inMode.value) return;
+  const { path, query } = route;
+  const moved = await pageMode.getTask(taskId.value).catch(() => null);
+  const to = moved?.task.workspaceId;
+  if (!to || to === workspaceId.value || route.path !== path) return;
+  router.replace({ path: path.replace(`/${workspaceId.value}/`, `/${to}/`), query });
+}
+
+// Your workspaces came in after the task was read: read it as yours. Not for
+// another task just opened, which its own watcher reads. The other stream
+// opening is this read's, not a reconnect, unless it was open already.
+watch(inMode, () => {
+  if (asked !== taskId.value) return;
+  nextTick(() => { streamOpenedFor = isConnected.value ? taskId.value : ''; });
+  load();
+});
 
 // A task moved to another workspace is opened there under the same id.
 watch(workspaceId, () => { if (gone.value) load(); });
@@ -2153,6 +2329,7 @@ watch(() => route.params.taskId, (newTaskId, oldTaskId) => {
     disconnect();
     stateTransitions.value = [];
     panoDocs.value = [];
+    setBlockers();
     load();
   }
 });
@@ -2162,13 +2339,22 @@ async function handleFileUpload(e) {
   e.target.value = '';
 }
 
+// The cards whose answer never reached the server, by message id: each says so
+// itself until it is answered again.
+const unsentAnswers = ref(new Set());
+
 const handleVerdict = async (m, behavior) => {
   const { requestId } = permMeta(m);
+  unsentAnswers.value.delete(m.id);
   try {
     await sendPermissionVerdict(workspaceId.value, taskId.value, requestId, behavior, m.id);
     markAnswered(requestId, { status: behavior }, m.id);
     notifySuccess("Verdict sent successfully");
   } catch (err) {
+    if (err.status === 503) {
+      unsentAnswers.value.add(m.id);
+      return;
+    }
     // The server's own sentence, or "Failed to send verdict" when it gave none.
     // A TypeError is fetch's own: the server was not reached.
     notifyError(err instanceof TypeError ? `Failed to send verdict: ${err.message}` : err.message);
@@ -2276,7 +2462,7 @@ async function updateStatus(newStatus) {
     task.value = cacheTaskUpdate(sharedCache(), task.value, res.task);
     notifySuccess(`Status updated to ${newStatus}`);
   } catch (err) {
-    notifyError("Failed to update status: " + err.message);
+    notifyError("Failed to update status: " + err.message, null, ongoingTaskLink(err));
   }
 }
 
@@ -2285,16 +2471,31 @@ async function updateStatus(newStatus) {
 //
 // An agent whose turn cannot be ended is refused the command it was standing
 // at instead, which is a different thing to have happened and is said so.
-const stopRunningTask = async () => {
+// What has been asked and not answered. A second Stop would hold nothing, and
+// the first's refusal would then send what the second holds.
+const stopsUnderWay = new Set();
+const stopRunningTask = async ({ keepWaiting = false } = {}) => {
   if (!task.value) return;
+  const asking = `${taskId.value} ${keepWaiting}`;
+  if (stopsUnderWay.has(asking)) return;
+  stopsUnderWay.add(asking);
+  // A Stop holds what is queued here, and before it asks: the turn's end,
+  // which sends the next, can be heard before the answer.
+  const release = keepWaiting ? undefined : holdQueued();
+  const stopping = taskId.value;
   try {
-    const result = await stopTask(workspaceId.value, taskId.value);
+    const result = await stopTask(workspaceId.value, taskId.value, ...(keepWaiting ? [{ keepWaiting }] : []))
+      .finally(() => stopsUnderWay.delete(asking));
     if (result?.stopped) {
       notifySuccess("Asked the agent to stop this task.");
     } else {
       notifySuccess("This agent cannot be stopped, so the command it was waiting on was refused.");
     }
   } catch (err) {
+    // Only a refusal says nothing was stopped. With the answer lost, or a
+    // server error, the queue stays held, for the person to send.
+    const refused = stopRefused(err);
+    if (refused) release?.();
     if (err.message === NOTHING_TO_STOP && agentWorking.value) {
       // Releasing the composer sends the next queued message.
       nothingRunningFor.value = { taskId: taskId.value, at: turnStartedAt(sortedMessages.value) };
@@ -2302,6 +2503,8 @@ const stopRunningTask = async () => {
       return;
     }
     notifyError("Failed to stop the task: " + err.message);
+    // A turn that ended meanwhile found the queue held, and sends nothing more.
+    if (refused && release && !agentWorking.value && stopping === taskId.value) await sendNextQueued();
   }
 };
 
@@ -2354,7 +2557,8 @@ async function deliverMessage(item, to) {
     },
     messages: threadOf(to),
   });
-  if (error) notifyError(`Failed to deliver message: ${error.message}. It is kept in its task's queue.`);
+  // While the page shows the line, it says so for every message.
+  if (error && !(databaseAway.value && waiting.value && viewing())) notifyError(`Failed to deliver message: ${error.message}. It is kept in its task's queue.`);
   // Only adopt the reply if that task is still the one being shown; otherwise
   // this would paint another task's thread over the current one. Merged, not
   // assigned: the answer was built before a turn that ended at once revised
@@ -2497,7 +2701,25 @@ async function sendQueuedNow(m) {
     await sendNextQueued();
     return;
   }
-  await stopRunningTask();
+  await stopRunningTask({ keepWaiting: true });
+}
+
+// The one being sent after a Stop kept it from the agent, one at a time.
+const sendingHeld = ref(null);
+async function sendHeld(m) {
+  if (sendingHeld.value) return;
+  sendingHeld.value = m.id;
+  const to = { workspaceId: workspaceId.value, taskId: taskId.value };
+  const shown = task.value;
+  try {
+    const res = await sendHeldMessage(to.workspaceId, to.taskId, m.id);
+    // A change heard meanwhile, a Stop's say, is newer than this answer.
+    if (to.taskId === taskId.value && task.value === shown) task.value = applyTaskUpdate(task.value, res.task);
+  } catch (err) {
+    notifyError('Failed to send the message: ' + err.message);
+  } finally {
+    sendingHeld.value = null;
+  }
 }
 
 function sendPendingNow() {
@@ -2540,27 +2762,32 @@ function formatDateTime(dateStr) {
 
 // A status change, from whichever side made it, is a new transition: fetch
 // the history again rather than guess the row the server wrote, the Pano
-// docs, which the agent may have linked meanwhile, and the note it was handed,
-// which only the single-task read carries.
-watch(() => task.value?.status, async (status, previous) => {
-  if (!previous || status === previous || inMode.value) return;
+// docs, which the agent may have linked meanwhile, the note it was handed,
+// which only the single-task read carries, and the tasks it waits on.
+const readAround = coalesce(async () => {
   const forTask = taskId.value;
+  const before = linkChanges;
   try {
     const res = await getTask(workspaceId.value, forTask);
     if (taskId.value === forTask) {
       stateTransitions.value = res.stateTransitions || [];
       panoDocs.value = res.panoDocs || [];
+      if (before === linkChanges) setBlockers(res);
       if (res.task && task.value) task.value = { ...task.value, agentNote: res.task.agentNote };
     }
   } catch {
     // The timeline keeps what it had; the next change tries again.
   }
 });
+watch(() => task.value?.status, (status, previous) => {
+  if (previous && !inMode.value) readAround();
+});
 
 // Global SSE listener to update local task state
 watch(events, (evts) => {
   // In a page mode, its events and nothing else.
-  const last = pageMode.event(evts[evts.length - 1]);
+  const latest = evts[evts.length - 1];
+  const last = inMode.value ? pageMode.event(latest) : latest;
   if (!last) return;
 
   // Deleted or moved while open, or gone from the team: no other event says so.
@@ -2571,6 +2798,7 @@ watch(events, (evts) => {
       task.value = null;
       answered = null;
       gone.value = true;
+      followMove();
     }
   }
 

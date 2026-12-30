@@ -26,7 +26,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 )
 
-var who = auth.Identity{UserID: monoflake.ID(5).String(), OrganizationID: 7, Email: "a@example.com"}
+var who = auth.Identity{PersonID: monoflake.ID(5).String(), OrganizationID: 7, Email: "a@example.com"}
 
 // Without an add-on nothing is asked and everything is allowed.
 func TestNoAddOnAllowsEverything(t *testing.T) {
@@ -59,8 +59,8 @@ func TestAllowAsksAboutEachObject(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []addon.AuthzRequest{
-		{UserID: 5, OrganizationID: 7, Scope: "a:read", ObjectType: addon.ObjectWorkspace, ObjectID: 1},
-		{UserID: 5, OrganizationID: 7, Scope: "a:read", ObjectType: addon.ObjectMachine, ObjectID: 2},
+		{UserID: 5, AccountID: 5, OrganizationID: 7, Scope: "a:read", ObjectType: addon.ObjectWorkspace, ObjectID: 1},
+		{UserID: 5, AccountID: 5, OrganizationID: 7, Scope: "a:read", ObjectType: addon.ObjectMachine, ObjectID: 2},
 	}
 	if !slices.Equal(asked, want) {
 		t.Errorf("asked %+v", asked)
@@ -165,9 +165,9 @@ func TestRefused(t *testing.T) {
 		{}:                                   "",
 	} {
 		log.Reset()
-		Refused(httptest.NewRequest(http.MethodGet, "/x", nil), audit.RequestSourceAPI, "u", "a:read", o)
+		Refused(httptest.NewRequest(http.MethodGet, "/x", nil), audit.RequestSourceAPI, "u", "a", "a:read", o)
 		got := log.String()
-		if !strings.Contains(got, `"user_id":"u","scope":"a:read"`) || !strings.Contains(got, about) ||
+		if !strings.Contains(got, `"user_id":"u","account_id":"a","scope":"a:read"`) || !strings.Contains(got, about) ||
 			strings.Contains(got, "object_") != (about != "") {
 			t.Errorf("refusing %+v logged %s", o, got)
 		}

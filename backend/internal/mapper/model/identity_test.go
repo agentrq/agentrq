@@ -16,11 +16,15 @@ import (
 )
 
 func TestIdentityMappers(t *testing.T) {
-	theirs := addon.Identity{UserID: 3, OrganizationID: 7, Email: "a@example.com", Name: "A", Picture: "p"}
+	theirs := addon.Identity{UserID: 3, OrganizationID: 7, OrganizationName: "Northwind", Email: "a@example.com", Name: "A", Picture: "p"}
 	if got := FromIdentityToAddOnIdentity(FromAddOnIdentityToIdentity(theirs)); got != theirs {
 		t.Errorf("there and back: %+v", got)
 	}
-	want := auth.Identity{UserID: "00000000003", Email: "a@example.com", Name: "A", Picture: "p"}
+	selected := FromIdentityToAddOnIdentity(auth.Identity{PersonID: "00000000003", Account: "00000000009"})
+	if selected.UserID != 3 || selected.AccountID != 9 || FromAddOnIdentityToIdentity(selected).Account != "" {
+		t.Errorf("only the session selects the account: %+v", selected)
+	}
+	want := auth.Identity{PersonID: "00000000003", Email: "a@example.com", Name: "A", Picture: "p"}
 	if got := FromUserEntityToIdentity(3, entity.User{Email: "a@example.com", Name: "A", Picture: "p"}); got != want {
 		t.Errorf("from an entity: %+v", got)
 	}

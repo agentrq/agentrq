@@ -9,25 +9,31 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"io/fs"
-	"strings"
 	"time"
 
 	"github.com/mustafaturan/fq"
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/audit"
+	"github.com/agentrq/agentrq/backend/internal/controller/addonread"
 	"github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/data/rootaccount"
+	modelMapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
+	svclog "github.com/agentrq/agentrq/backend/internal/service/log"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
 )
 
 // errInvalidAccount is a request naming no account.
 const errInvalidAccount err = "invalid account"
+
+// errNoCheck is emptying an account without saying whether it is still due.
+const errNoCheck err = "no check that the account is still to be emptied"
 
 // errNoFileStore keeps a deleted account's file for a server that has its
 // store: this one runs without it.
@@ -57,14 +63,20 @@ const (
 	removalProbeKey = ".removal-probe"
 )
 
-// AccountDeletionController deletes an account with everything it owns.
+// AccountDeletionController deletes an account with everything it owns, or
+// everything it owns alone.
 type AccountDeletionController interface {
 	// DeleteAccount marks the account deleted and queues the rest.
 	DeleteAccount(ctx context.Context, req entity.DeleteAccountRequest) error
 	// StartAccountDeletions starts the worker that deletes the rest of the
 	// queued accounts, those queued before a restart too, until ctx ends.
 	StartAccountDeletions(ctx context.Context)
+	// WaitForWorkers returns once the account deletion and Git Sync workers
+	// have ended, after the contexts they were started with have.
+	WaitForWorkers()
 	ClearDeletedAccount(ctx context.Context, userID int64) error
+	EmptyAccount(ctx context.Context, userID int64, by string, stillDue base.AccountCheck) error
+	CountAccountData(ctx context.Context, userID int64) (map[string]int64, error)
 	RemoveDeletedFiles(ctx context.Context) error
 }
 
@@ -87,6 +99,7 @@ func (c *controller) DeleteAccount(ctx context.Context, req entity.DeleteAccount
 	if err := c.repository.DeleteAccount(ctx, uid, time.Now().UTC()); err != nil {
 		return err
 	}
+	c.headcount.forget()
 	if c.accountDeleted != nil {
 		c.accountDeleted(uid)
 	}
@@ -126,10 +139,12 @@ func (c *controller) queueAccountDeletion(ctx context.Context, userID int64) {
 
 func (c *controller) StartAccountDeletions(ctx context.Context) {
 	if c.queue != nil {
-		go c.runAccountDeletions(ctx)
-		go c.runFileRemovals(ctx)
+		c.workers.Go(func() { c.runAccountDeletions(ctx) })
+		c.workers.Go(func() { c.runFileRemovals(ctx) })
 	}
 }
+
+func (c *controller) WaitForWorkers() { c.workers.Wait() }
 
 // runFileRemovals removes files whenever the worker cleared an account, apart
 // from it: one person's thousands of files must not hold up the next one's
@@ -221,6 +236,7 @@ func (c *controller) finishAccountDeletion(ctx context.Context, userID int64) bo
 // its files to RemoveDeletedFiles. One that is not deleted, or whose row is
 // purged, has nothing.
 func (c *controller) ClearDeletedAccount(ctx context.Context, userID int64) error {
+	c.endAccountSlackTokens(ctx, userID)
 	gone, err := c.repository.ClearDeletedAccount(ctx, userID, time.Now().UTC())
 	if errors.Is(err, entity.ErrNotFound) {
 		return nil
@@ -228,13 +244,162 @@ func (c *controller) ClearDeletedAccount(ctx context.Context, userID int64) erro
 	if err != nil {
 		return err
 	}
-	// Only once their rows are gone, or a daemon whose socket closed would
-	// be let back in.
+	c.letGo(ctx, gone, "account_deleted")
+	return nil
+}
+
+// letGo undoes what an account's cleared rows held outside the database. Only
+// once they are gone, or a daemon whose socket closed would be let back in. why
+// is the reason in the audit lines of the imports that end with them.
+func (c *controller) letGo(ctx context.Context, gone model.DeletedAccount, why string) {
+	for _, j := range gone.Imports {
+		endedImport(ctx, j, why)
+	}
 	machine.StopAll(c.machines, gone.Sessions, gone.MachineIDs)
 	if gone.GitLab != nil {
 		c.revokeGitLab(ctx, *gone.GitLab)
 	}
+}
+
+// endedImport audits that j was cleared before it ended, as its worker does of
+// one it ends: that worker finds j gone, and says nothing.
+func endedImport(ctx context.Context, j model.AccountImportJob, why string) {
+	ctx = audit.ContextWithClient(ctx, audit.Client{
+		Actor: audit.ActorSystem, RequestSource: audit.RequestSourceInternal,
+		UserID: monoflake.ID(j.ByUserID).String(), AccountID: monoflake.ID(j.UserID).String(),
+	})
+	e := audit.EndedFromContext(ctx, audit.AccountImport, why)
+	if j.Kind != addon.AccountFileKind {
+		e = audit.EndedFromContext(ctx, audit.AccountDataFileImport, why).Str("kind", j.Kind).Str("of", monoflake.ID(j.ThingID).String())
+	}
+	e.Str("job_id", monoflake.ID(j.ID).String()).Str("sha256", j.FileSum).Msg("import ended")
+}
+
+// EmptyAccount deletes everything an account owns, with its files, and stops
+// its agents, but keeps the account and its sign-in. by is the add-on that asks,
+// for the audit line, and stillDue its check, inside the change. One that fails
+// has deleted nothing, and can be called again. Root's is refused, and one
+// deleted or not there is ErrNotFound.
+func (c *controller) EmptyAccount(ctx context.Context, userID int64, by string, stillDue base.AccountCheck) error {
+	if err := emptiable(userID); err != nil {
+		return err
+	}
+	if stillDue == nil {
+		return errNoCheck
+	}
+	gone, err := c.repository.EmptyAccount(ctx, userID, time.Now().UTC(), stillDue)
+	if err != nil {
+		return err
+	}
+	auditedFor(ctx, audit.AccountDataDelete, userID).Str("addon", by).Interface("deleted", gone.Counts).Msg("account emptied")
+	// Gone already, so what follows is not the caller's to cut short.
+	ctx = context.WithoutCancel(ctx)
+	c.letGo(ctx, gone, "account_emptied")
+	// Once the links are gone, so a token a link that stays shares is kept.
+	if c.slackLinks != nil {
+		for _, l := range gone.SlackLinks {
+			c.slackLinks.EndReplaced(ctx, modelMapper.FromSlackWorkspaceLinkModelToSlackLinkEntity(l))
+		}
+	}
+	// What their terminals showed is kept in memory.
+	if c.machineGone != nil {
+		for _, id := range gone.MachineIDs {
+			c.machineGone(id)
+		}
+	}
+	// Before the events: they remove the servers, with no agent answered.
+	if c.accountEmptied != nil {
+		c.accountEmptied(userID, gone.WorkspaceIDs)
+	}
+	// Open pages, other instances and add-ons hear of it as of any deletion.
+	for _, id := range gone.WorkspaceIDs {
+		c.emitEvent(ctx, entity.CRUDEvent{
+			Action:       entity.ActionWorkspaceDelete,
+			WorkspaceID:  id,
+			UserID:       userID,
+			ResourceType: entity.ResourceWorkspace,
+			ResourceID:   id,
+			Actor:        entity.ActorHuman,
+			// Or it is a row under the account just emptied.
+			NotStored: true,
+		})
+	}
+	if c.queue != nil {
+		select {
+		case c.filesNotify <- struct{}{}:
+		default:
+		}
+		return nil
+	}
+	c.detach(func() { c.removeDeletedFiles(ctx) })
 	return nil
+}
+
+// endAccountSlackTokens ends the tokens of a deleted account's Slack links,
+// before they are cleared with it.
+func (c *controller) endAccountSlackTokens(ctx context.Context, userID int64) {
+	if c.slackLinks == nil {
+		return
+	}
+	// Never for an account that is there; a read that fails ends none, and
+	// the clearing reports it.
+	if deleted, err := c.repository.AccountDeleted(ctx, userID); err == nil && deleted {
+		c.slackLinks.End(ctx, func(l entity.SlackLink) bool { return l.UserID == userID })
+	}
+}
+
+// emptiable refuses the accounts that are never emptied.
+func emptiable(userID int64) error {
+	if userID <= 0 {
+		return errInvalidAccount
+	}
+	if userID == rootaccount.ID {
+		return &entity.AccountDeletionError{Message: "The root account belongs to the server and cannot be emptied"}
+	}
+	return nil
+}
+
+// CountAccountData is what EmptyAccount would delete now, by kind.
+func (c *controller) CountAccountData(ctx context.Context, userID int64) (map[string]int64, error) {
+	if err := emptiable(userID); err != nil {
+		return nil, err
+	}
+	return c.repository.CountAccountData(ctx, userID)
+}
+
+// AddOnEmptyAccount is Host.EmptyAccount of the add-on by, of the controller c
+// answers.
+func AddOnEmptyAccount(c func() AccountDeletionController, by string) func(context.Context, int64, base.AccountCheck) error {
+	return func(ctx context.Context, userID int64, stillDue base.AccountCheck) error {
+		// The check's own error goes back as the add-on gave it.
+		var refused error
+		check := stillDue
+		if stillDue != nil {
+			check = func(tx base.Tx) error {
+				refused = stillDue(tx)
+				return refused
+			}
+		}
+		err := c().EmptyAccount(ctx, userID, by, check)
+		switch {
+		case err == nil:
+			return nil
+		case refused != nil && errors.Is(err, refused):
+			return err
+		}
+		return addonread.Error(err)
+	}
+}
+
+// AddOnAccountContents is Host.AccountContents, of the controller c answers.
+func AddOnAccountContents(c func() AccountDeletionController) func(context.Context, int64) (map[string]int64, error) {
+	return func(ctx context.Context, userID int64) (map[string]int64, error) {
+		counts, err := c().CountAccountData(ctx, userID)
+		if err != nil {
+			return nil, addonread.Error(err)
+		}
+		return counts, nil
+	}
 }
 
 // RemoveDeletedFiles removes the files deleted accounts left, each with its
@@ -250,28 +415,6 @@ func (c *controller) RemoveDeletedFiles(ctx context.Context) error {
 	return errors.Join(failed...)
 }
 
-// keyless is a removal's error with the file's key left out: the key is the
-// file's public link, and a disk's or a bucket's error can carry it. The row in
-// deleted_files holds it.
-type keyless struct {
-	err error
-	key string
-}
-
-// withoutKey drops a disk's path whole, as it need not spell the key with
-// slashes, and takes the key out of any other error's text.
-func withoutKey(err error, key string) error {
-	var pe *fs.PathError
-	if errors.As(err, &pe) {
-		err = pe.Err
-	}
-	return keyless{err, key}
-}
-
-func (k keyless) Error() string { return strings.ReplaceAll(k.err.Error(), k.key, "<key>") }
-
-func (k keyless) Unwrap() error { return k.err }
-
 func (c *controller) removeDeletedFilesIn(ctx context.Context, store string) error {
 	remove := c.fileRemover(store)
 	var first error
@@ -281,7 +424,7 @@ func (c *controller) removeDeletedFilesIn(ctx context.Context, store string) err
 		if first == nil {
 			return nil
 		}
-		return fmt.Errorf("%d %s removals failed, listed in deleted_files; the first: %w", left, store, withoutKey(first, firstKey))
+		return fmt.Errorf("%d %s removals failed, listed in deleted_files; the first: %w", left, store, storage.Keyless(first, firstKey))
 	}
 	for {
 		files, err := c.repository.ListDeletedFiles(ctx, store, after, deletedFilesPage)
@@ -303,6 +446,11 @@ func (c *controller) removeDeletedFilesIn(ctx context.Context, store string) err
 			}
 			if err == nil {
 				inARow = 0
+				if store == model.FileStoreImports {
+					// An upload no import has any more. Its mark joins it to the line
+					// that says it was stored.
+					audit.SuccessFromContext(ctx, audit.AccountImportFileDelete).Str("file", svclog.Mark(f.StorageKey)).Msg("an import's file deleted")
+				}
 				continue
 			}
 			if first == nil {
@@ -331,6 +479,7 @@ func (c *controller) fileRemover(store string) func(key string) error {
 		model.FileStorePano:        c.panoStorage,
 		model.FileStoreHooks:       c.hookStorage,
 		model.FileStoreAvatars:     c.avatarStorage,
+		model.FileStoreImports:     c.importStorage,
 	}[store]
 	if svc == nil {
 		return nil

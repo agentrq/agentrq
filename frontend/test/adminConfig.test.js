@@ -45,6 +45,10 @@ function serve(replies) {
     if (url === '/admin/v1/license') return Promise.resolve(new Response(JSON.stringify({ status: 'notNeeded' }), { status: 200 }))
     // Cluster mode is off here; its tab has tests of its own.
     if (url === '/admin/v1/cluster') return Promise.resolve(new Response(JSON.stringify({ error: 'Not Found' }), { status: 404 }))
+    // The SMTP tab's delivery status has tests of its own.
+    if (url === '/admin/v1/email' && !replies[`GET ${url}`]) return Promise.resolve(new Response(JSON.stringify({ setUp: false }), { status: 200 }))
+    // As do the emails to all accounts.
+    if (url === '/admin/v1/email/mailings' && !replies[`GET ${url}`]) return Promise.resolve(new Response(JSON.stringify({ setUp: false, mailings: [] }), { status: 200 }))
     seen.push({ url, init })
     const key = `${init.method || 'GET'} ${url}`
     const [body, status] = replies[key]?.shift() ?? [{ error: { message: 'not found' } }, 404]
@@ -1060,6 +1064,22 @@ describe('AdminConfigView', () => {
     expect(replace).toHaveBeenCalledWith('/admin/login')
   })
 
+  it('goes there too when reading how email stands finds it ended', async () => {
+    serve({ [`GET ${CONFIGS}`]: [[{ configurations: blocks() }, 200]], 'GET /admin/v1/email': [[{ error: 'admin session required' }, 401]] })
+    const el = await mount()
+    await openTab(el, 'smtp')
+    await settle()
+    expect(replace).toHaveBeenCalledWith('/admin/login')
+  })
+
+  it('goes there too when reading the emails to all accounts finds it ended', async () => {
+    serve({ [`GET ${CONFIGS}`]: [[{ configurations: blocks() }, 200]], 'GET /admin/v1/email/mailings': [[{ error: 'admin session required' }, 401]] })
+    const el = await mount()
+    await openTab(el, 'smtp')
+    await settle()
+    expect(replace).toHaveBeenCalledWith('/admin/login')
+  })
+
   it('says why the config could not be read', async () => {
     serve({ [`GET ${CONFIGS}`]: [[null, 500]] })
     const el = await mount()
@@ -1077,6 +1097,252 @@ describe('AdminConfigView', () => {
 })
 
 const ICONS = '/admin/v1/login-icons'
+
+describe("an add-on's license, beside the server's own", () => {
+  const COMMERCIAL = { edition: 'commercial', status: 'ok', locked: false, key: { type: 'commercial', serverName: 'a.example', addons: [] } }
+  const REFUSED = 'config-notes.licenseKey'
+  const notes = (addon = {}, value = {}) => ({
+    key: 'notes', value: { enabled: false, greeting: 'hi', licenseKey: MASK, ...value },
+    addon: { name: 'notes', license: 'Notes License', licenseEmail: 'notes@example.com', licenseField: 'licenseKey', ...addon },
+  })
+  // One the server's license covers, with no key of its own saved.
+  const covered = (value = {}) => notes({ serverLicensed: true }, { licenseKey: '', ...value })
+  const smtp = { key: 'smtp', value: { host: 'mail' } }
+  const own = { key: 'license', value: { edition: 'agplv3', key: '' } }
+  const list = (...all) => [{ configurations: all }, 200]
+  const refusal = (message) => [{ error: { message, code: 422 } }, 422]
+
+  // As serve, with the license the server answers for: state.license, now.
+  function serveUnder(license, replies) {
+    const seen = serve(replies)
+    const state = { license, seen }
+    const answer = fetch
+    vi.stubGlobal('fetch', vi.fn((url, init) => (url === '/admin/v1/license' ? Promise.resolve(new Response(JSON.stringify(state.license), { status: state.license ? 200 : 401 })) : answer(url, init))))
+    return state
+  }
+  const press = async (el, name) => {
+    q(el, name).click()
+    await settle()
+    await nextTick()
+  }
+  const look = async () => {
+    window.dispatchEvent(new Event('focus'))
+    await settle()
+    await nextTick()
+  }
+  async function find(el, text) {
+    await type(q(el, 'list-search'), text)
+    return qa(el, 'config-result').map((r) => r.lastElementChild.textContent.trim())
+  }
+
+  it.each([
+    ['a commercial license', COMMERCIAL, false],
+    ['one whose key expired and is in its grace', { edition: 'commercial', status: 'expired', locked: false, key: { expiresAt: '2026-12-20T00:00:00Z' } }, false],
+    ['one whose key expired for good', { edition: 'commercial', status: 'expired', locked: true, key: { expiresAt: '2026-12-01T00:00:00Z' } }, true],
+    ['one with no key', { edition: 'commercial', status: 'missing', locked: true }, true],
+    ['one whose key is not genuine', { edition: 'commercial', status: 'invalid', locked: true }, true],
+    ["another server's key", { edition: 'commercial', status: 'otherServer', locked: true, key: { serverName: 'b.example' } }, true],
+    ['the noncommercial license', { ...COMMERCIAL, edition: 'polyform-noncommercial' }, true],
+    ['the AGPL', { edition: 'agplv3', status: 'notNeeded', locked: false }, true],
+    ['none that could be read', null, true],
+  ])('is said, on or off, unless the server runs under a commercial license in force: %s', async (_, license, said) => {
+    serveUnder(license, { [`GET ${CONFIGS}`]: [list(notes(), { ...notes({}, { enabled: true }), key: 'on' })] })
+    const el = await mount()
+    for (const key of ['notes', 'on']) {
+      await openTab(el, key)
+      expect(q(el, `config-${key}.greeting`)).not.toBeNull()
+      expect(Boolean(q(el, 'config-addon-license')), key).toBe(said)
+      // Its key has a field while the server does not say that it needs none.
+      expect(q(el, `config-${key}.licenseKey`), key).not.toBeNull()
+    }
+  })
+
+  it("asks for no key of its own while the server's license covers it, and finds none", async () => {
+    serve({ [`GET ${CONFIGS}`]: [list(covered())] })
+    const el = await mount()
+    await openTab(el, 'notes')
+    expect(q(el, 'config-notes.greeting')).not.toBeNull()
+    expect(q(el, REFUSED)).toBeNull()
+    expect(q(el, 'config-addon-covered')).toBeNull()
+    expect(await find(el, 'notes.')).toEqual(['notes.enabled', 'notes.greeting'])
+  })
+
+  it('shows a saved key though the server\'s license covers it, to be removed', async () => {
+    const seen = serve({ [`GET ${CONFIGS}`]: [list(notes({ serverLicensed: true }))], [`PUT ${CONFIGS}/notes`]: [[covered(), 200]] })
+    const el = await mount()
+    await openTab(el, 'notes')
+    expect(q(el, REFUSED)).not.toBeNull()
+    expect(q(el, 'config-addon-covered').textContent.trim()).toBe("The server's license covers this add-on: it needs no license key of its own.")
+    expect(await find(el, 'notes.')).toContain('notes.licenseKey')
+    await openTab(el, 'notes')
+    q(el, 'config-remove-notes.licenseKey').click()
+    await nextTick()
+    // The dialog is at the end of the page, not in it.
+    ;[...document.querySelector('[role="dialog"]').querySelectorAll('button')].find((b) => b.textContent.trim() === 'Remove').click()
+    await nextTick()
+    await press(el, 'config-save')
+    expect(JSON.parse(seen.at(-1).init.body).value.licenseKey).toBe('')
+    expect(q(el, REFUSED)).toBeNull()
+    expect(q(el, 'config-addon-covered')).toBeNull()
+  })
+
+  it.each([
+    ['does not cover it', { serverLicensed: false }], ['is not said to', {}],
+    ['covers one that names no key of its own', { serverLicensed: true, licenseField: undefined }],
+  ])("shows every setting where the server's license %s", async (_, addon) => {
+    serve({ [`GET ${CONFIGS}`]: [list(notes(addon))] })
+    const el = await mount()
+    await openTab(el, 'notes')
+    expect(q(el, REFUSED)).not.toBeNull()
+    expect(await find(el, 'notes.')).toContain('notes.licenseKey')
+  })
+
+  it.each([
+    ['a saved key, which may be why', MASK, true], ['no key of its own', '', false],
+  ])('of a covered add-on that could not run, shows %s', async (_, licenseKey, shown) => {
+    serve({ [`GET ${CONFIGS}`]: [list(notes({ serverLicensed: true, offReason: 'not licensed' }, { licenseKey }))] })
+    const el = await mount()
+    await openTab(el, 'notes')
+    expect(Boolean(q(el, REFUSED))).toBe(shown)
+  })
+
+  it.each([
+    ['names it', 'notes.licenseKey: the license key is not genuine', true],
+    ['is about the license itself', 'the license key is not genuine', false],
+  ])('shows the key once a license is refused with a word that %s', async (_, message, shown) => {
+    serveUnder(COMMERCIAL, { [`GET ${CONFIGS}`]: [list(own, covered())], [`PUT ${CONFIGS}/license`]: [refusal(message)] })
+    const el = await mount()
+    await openTab(el, 'license')
+    q(el, 'license-edition-commercial').click()
+    await nextTick()
+    await type(q(el, 'license-key'), 'a.b.c')
+    await press(el, 'license-save')
+    expect(el.textContent).toContain('the license key is not genuine')
+    await openTab(el, 'notes')
+    expect(Boolean(q(el, REFUSED))).toBe(shown)
+  })
+
+  it('sends the key that is not shown as it was', async () => {
+    const seen = serve({ [`GET ${CONFIGS}`]: [list(covered())], [`PUT ${CONFIGS}/notes`]: [[covered({ greeting: 'yo' }), 200]] })
+    const el = await mount()
+    await openTab(el, 'notes')
+    await type(q(el, 'config-notes.greeting'), 'yo')
+    await press(el, 'config-save')
+    expect(JSON.parse(seen.at(-1).init.body).value).toEqual({ enabled: false, greeting: 'yo', licenseKey: '' })
+    expect(q(el, REFUSED)).toBeNull()
+  })
+
+  it.each([
+    ['named, on its own tab', 'notes', 'notes.licenseKey: the license key is not genuine'],
+    ['named, on another tab', 'smtp', 'notes.licenseKey: the license key is not genuine'],
+    ['not named', 'smtp', 'the license key is not genuine'],
+  ])('shows the key once a save is refused over it: %s', async (_, tab, message) => {
+    const saved = tab === 'smtp' ? { ...smtp, value: { host: 'x' } } : covered({ greeting: 'x' })
+    serve({ [`GET ${CONFIGS}`]: [list(smtp, covered())], [`PUT ${CONFIGS}/${tab}`]: [refusal(message), [saved, 200]] })
+    const el = await mount()
+    await openTab(el, tab)
+    await type(q(el, tab === 'smtp' ? 'config-smtp.host' : 'config-notes.greeting'), 'x')
+    await press(el, 'config-save')
+    if (tab === 'notes') {
+      expect(q(el, 'wrong-fields').textContent.trim()).toBe('Check: License key')
+      expect(document.activeElement).toBe(q(el, REFUSED))
+      // Its way out: another key, for which the field stays.
+      await type(q(el, REFUSED), 'new')
+    }
+    await openTab(el, 'notes')
+    expect(q(el, REFUSED)).not.toBeNull()
+    await openTab(el, tab)
+    await press(el, 'config-save')
+    await openTab(el, 'notes')
+    expect(q(el, REFUSED), 'a save that passed is not about it').toBeNull()
+  })
+
+  it('shows no key over a save refused for another setting, lost to another one or made once the session has ended', async () => {
+    serve({ [`GET ${CONFIGS}`]: [list(covered())], [`PUT ${CONFIGS}/notes`]: [refusal('notes.greeting: it is too long'), refusal('the config was changed meanwhile'), [{ error: 'admin session required' }, 401]] })
+    const el = await mount()
+    await openTab(el, 'notes')
+    await type(q(el, 'config-notes.greeting'), 'yo')
+    for (let i = 0; i < 3; i++) {
+      await press(el, 'config-save')
+      expect(q(el, REFUSED)).toBeNull()
+    }
+  })
+
+  it('shows no key over a save that never reached the server, or that it failed at', async () => {
+    serve({ [`GET ${CONFIGS}`]: [list(smtp, covered())], [`PUT ${CONFIGS}/smtp`]: [[null, 502]] })
+    const el = await mount()
+    await openTab(el, 'smtp')
+    await type(q(el, 'config-smtp.host'), 'x')
+    await press(el, 'config-save')
+    expect(q(el, 'config-error').textContent).toContain('Failed to save the config')
+    vi.stubGlobal('fetch', vi.fn(() => Promise.reject(new TypeError('Failed to fetch'))))
+    await press(el, 'config-save')
+    expect(q(el, 'config-error').textContent).toContain('Failed to fetch')
+    await openTab(el, 'notes')
+    expect(q(el, REFUSED)).toBeNull()
+  })
+
+  it('goes by the last license asked for, whichever answer comes last', async () => {
+    serveUnder(COMMERCIAL, { [`GET ${CONFIGS}`]: [list(notes()), list(notes()), list(notes())] })
+    const el = await mount()
+    await openTab(el, 'notes')
+    const answer = fetch
+    const held = []
+    vi.stubGlobal('fetch', vi.fn((url, init) => (url === '/admin/v1/license' ? new Promise((r) => { held.push((l) => r(new Response(JSON.stringify(l), { status: 200 }))) }) : answer(url, init))))
+    await look()
+    await look()
+    held[1]({ edition: 'agplv3', status: 'notNeeded', locked: false })
+    await settle()
+    await nextTick()
+    expect(q(el, 'config-addon-license')).not.toBeNull()
+    held[0](COMMERCIAL)
+    await settle()
+    await nextTick()
+    expect(q(el, 'config-addon-license')).not.toBeNull()
+  })
+
+  it('follows a license saved on the page, and keeps a key being typed', async () => {
+    const put = `PUT ${CONFIGS}/license`
+    const state = serveUnder({ edition: 'agplv3', status: 'notNeeded', locked: false }, {
+      [`GET ${CONFIGS}`]: [list(own, notes({}, { licenseKey: '' }), { ...notes({}, { licenseKey: '' }), key: 'typed' }), list(own, covered(), { ...covered(), key: 'typed' })],
+      [put]: [[{ key: 'license', value: { edition: 'commercial', key: MASK } }, 200]],
+    })
+    const el = await mount()
+    await openTab(el, 'typed')
+    await type(q(el, 'config-typed.licenseKey'), 'mine')
+    await openTab(el, 'notes')
+    expect([q(el, 'config-addon-license'), q(el, REFUSED)]).not.toContain(null)
+
+    await openTab(el, 'license')
+    q(el, 'license-edition-commercial').click()
+    await nextTick()
+    await type(q(el, 'license-key'), 'a.b.c')
+    state.license = COMMERCIAL
+    await press(el, 'license-save')
+    await settle()
+    await openTab(el, 'notes')
+    expect([q(el, 'config-addon-license'), q(el, REFUSED)]).toEqual([null, null])
+    // An edit is never hidden with the change it makes to the block.
+    await openTab(el, 'typed')
+    expect(q(el, 'config-typed.licenseKey').value).toBe('mine')
+    await press(el, 'config-reset')
+    expect(q(el, 'config-typed.licenseKey')).toBeNull()
+  })
+
+  it('follows a license saved elsewhere once somebody comes back, and an ended session changes nothing', async () => {
+    const state = serveUnder(COMMERCIAL, { [`GET ${CONFIGS}`]: [list(covered()), [{ error: 'admin session required' }, 401], list(notes({ serverLicensed: false }, { licenseKey: '' }))] })
+    const el = await mount()
+    await openTab(el, 'notes')
+    const shown = () => [q(el, 'config-addon-license'), q(el, REFUSED)].map(Boolean)
+    expect(shown()).toEqual([false, false])
+    state.license = null
+    await look()
+    expect(shown()).toEqual([false, false])
+    state.license = { edition: 'agplv3', status: 'notNeeded', locked: false }
+    await look()
+    expect(shown()).toEqual([true, true])
+  })
+})
 
 describe('what waits for a restart', () => {
   const waiting = () => [

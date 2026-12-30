@@ -7,12 +7,15 @@ package crud
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	"github.com/agentrq/agentrq/backend/internal/data/attribution"
 	"github.com/agentrq/agentrq/backend/internal/data/dataerr"
+	"github.com/mustafaturan/monoflake"
 )
 
 type (
@@ -62,6 +65,13 @@ type (
 		// AgentAsking is whether the workspace's agent has a question waiting
 		// in its terminal for a person, as its live session says.
 		AgentAsking bool
+		// NoAnswerSince is since when its agent has shown no sign of life,
+		// nil while it answers or waits for a person.
+		NoAnswerSince *time.Time
+		// NoAnswerSessionID is that agent's session, and NoAnswerTaskIDs the
+		// ongoing tasks it is on, set with NoAnswerSince.
+		NoAnswerSessionID int64
+		NoAnswerTaskIDs   []int64
 		// Agent is what the workspace's agent is doing, filled only for the
 		// supervisor.
 		Agent                 *AgentState
@@ -204,6 +214,8 @@ type (
 		AuthURL     string `json:"authUrl,omitempty"`
 	}
 
+	// NotificationSettings are what a workspace tells its person of, by each
+	// of Channels, of which there is one: NotificationEmail.
 	NotificationSettings struct {
 		TaskCreated         bool
 		TaskStatusUpdated   bool
@@ -337,9 +349,11 @@ type (
 	}
 
 	// RecordForkDirectoryRequest is a daemon reporting the folder it made
-	// for a fork's session. The user comes from the machine's socket.
+	// for a fork's session. The user and the machine come from the machine's
+	// socket.
 	RecordForkDirectoryRequest struct {
 		UserID    string
+		MachineID int64
 		SessionID string
 		Dir       string
 	}
@@ -390,14 +404,18 @@ type (
 		UserID      string
 	}
 
+	// Attachment is a file of a task or a message; see AttachmentMaxBytes.
 	Attachment struct {
-		ID       string `json:"id"`
-		Filename string `json:"filename"`
-		MimeType string `json:"mimeType"`
-		Data     string `json:"data"` // base64
+		ID       string  `json:"id"`
+		Filename string  `json:"filename"`
+		MimeType string  `json:"mimeType"`
+		Data     string  `json:"data"` // base64
+		Raw      *[]byte `json:"-"`    // internal downloads, cleared on save
 		// URL is where anyone can read the file, set when the store makes
 		// public links.
 		URL string `json:"url,omitempty"`
+		// Size is in bytes, 0 when it was saved before sizes were kept. An export says it.
+		Size int64 `json:"size,omitempty"`
 	}
 
 	Message struct {
@@ -414,8 +432,10 @@ type (
 		MetadataJSON []byte `json:"-"`
 		// Agent, AgentModel and AgentEffort name what wrote an agent's
 		// message, as AgentID, AgentModelID and AgentEffortID file them.
-		AgentID       int64
-		AgentModelID  int64
+		AgentID      int64
+		AgentModelID int64
+		// ByUserID is model.Message's.
+		ByUserID      int64
 		AgentEffortID int64
 		Agent         string
 		AgentModel    string
@@ -426,6 +446,8 @@ type (
 		// WaitsForAgent says the task's agent is not known to have the
 		// person's message yet.
 		WaitsForAgent bool
+		// NotDelivered says a Stop kept the message from the agent.
+		NotDelivered bool
 	}
 
 	// ToolCall entity
@@ -449,11 +471,13 @@ type (
 		Status   []string
 		Assignee string
 		Limit    int
+		// Ready leaves out the tasks waiting on another that is not completed.
+		Ready bool
 	}
 
 	// Task entity
 	// CreatedBy: "human" | "agent"
-	// Status:    "notstarted" | "ongoing" | "completed" | "rejected" | "cron" | "blocked"
+	// Status:    "notstarted" | "ongoing" | "completed" | "rejected" | "cron" | "blocked" | "paused"
 	Task struct {
 		ID            int64
 		CreatedAt     time.Time
@@ -487,6 +511,10 @@ type (
 		WorkflowDepth         int
 		CompletionTriggerType int16
 		CreatedByWorkspaceID  int64
+		// CreatedByUserID, MadeForUserID and ChangedForUserID are model.Task's.
+		CreatedByUserID  int64
+		MadeForUserID    int64
+		ChangedForUserID int64
 		// AgentNoteID is the note the agent was last handed the task with,
 		// zero when none was recorded; AgentNote is its text, filled only by
 		// GetTask.
@@ -510,6 +538,45 @@ type (
 		// Timing is what the task's card shows, filled with Agent; nil when
 		// the task has no history.
 		Timing *TaskListTiming
+		// BlockerTaskIDs are the tasks a new task waits on, on a create alone.
+		BlockerTaskIDs []int64
+		// WaitingOn is how many of the tasks it waits on are not completed; nil
+		// when that was not looked up.
+		WaitingOn *int
+	}
+
+	// TaskInHand is a task that a command of a workspace's agent may be for, with
+	// only what allow-all goes by.
+	TaskInHand struct {
+		Task
+		// TakenUp says that the agent worked on it for that workspace, wherever
+		// it is and whoever's it is now.
+		TakenUp bool
+		// StartedSince says that it was set ongoing after the command was asked for.
+		StartedSince bool
+	}
+
+	// TaskBlocker is a task at the other end of a link: one that a task waits
+	// on, or one waiting on it.
+	TaskBlocker struct {
+		TaskID      int64
+		WorkspaceID int64
+		Title       string
+		Status      string
+	}
+
+	UpdateBlockerTaskIDsRequest struct {
+		WorkspaceID   int64
+		TaskID        int64
+		UserID        string
+		AddTaskIDs    []int64
+		RemoveTaskIDs []int64
+	}
+
+	UpdateBlockerTaskIDsResponse struct {
+		Task      Task
+		BlockedBy []TaskBlocker
+		Blocks    []TaskBlocker
 	}
 
 	// TaskListTiming is a card's timing; see model.TaskListTiming.
@@ -547,6 +614,10 @@ type (
 		// PanoDocs are the Pano docs linked to the task, with only their id
 		// and title.
 		PanoDocs []PanoDoc
+		// BlockedBy are the tasks it waits on, and Blocks those waiting on it:
+		// beside the task, whose copies reach people who may not read them.
+		BlockedBy []TaskBlocker
+		Blocks    []TaskBlocker
 		// AgentDraft is the answer the agent is still writing, live state
 		// absent between turns.
 		AgentDraft *AgentDraft
@@ -603,6 +674,8 @@ type (
 		Agent      string // the agent that made the change; "" when none did
 		AgentModel string
 		CreatedAt  time.Time
+		// ByUserID is model.TaskStateTransition's.
+		ByUserID int64
 	}
 
 	// TaskTiming is what a task's state transitions add up to. A state the
@@ -633,8 +706,15 @@ type (
 		// reads: the pending requests and the conversation's newest message.
 		AwaitingReply        bool
 		PreloadReplyMessages bool
+		// AsOf is when the deadlines of the tasks' questions are judged, by
+		// the filters and by whoever reads the answer; zero is now.
+		AsOf time.Time
 		// PreloadAgents names each task's latest agent, as Task.Agent.
 		PreloadAgents bool
+		// WithPaused lists a paused schedule among the scheduled tasks, and
+		// another paused task among the not started ones: a web app that does
+		// not know the status asks for those two.
+		WithPaused bool
 	}
 
 	ListTasksResponse struct {
@@ -734,6 +814,19 @@ type (
 		BySupervisor bool
 	}
 
+	// SendHeldMessageRequest sends the agent a message a Stop left
+	// undelivered.
+	SendHeldMessageRequest struct {
+		WorkspaceID int64
+		TaskID      int64
+		MessageID   int64
+		UserID      string
+	}
+
+	SendHeldMessageResponse struct {
+		Task Task
+	}
+
 	RespondToTaskResponse struct {
 		Task Task
 		// MessageID is the message stored, 0 for none.
@@ -816,7 +909,12 @@ type (
 	}
 
 	MoveTaskResponse struct {
-		Task Task
+		// Restarted says that the task was ongoing, and is to be offered anew.
+		Restarted bool
+		// TurnGoesOn says that the agent it left cannot be stopped, and may
+		// still be in a turn on it.
+		TurnGoesOn bool
+		Task       Task
 		// LeftTurn is the turn that was marked as running on the task, nil for none.
 		LeftTurn *agentlink.CutTurn
 	}
@@ -1164,6 +1262,13 @@ type (
 		User User
 	}
 
+	// LicenseSeats is how many accounts there are, and the most the license
+	// allows; both zero when it sets no number.
+	LicenseSeats struct {
+		Accounts int64
+		Max      int64
+	}
+
 	// CRUDEvent is the central structure for all CRUD events published via PubSub
 	CRUDEvent struct {
 		Action       Action       `json:"action"`
@@ -1184,6 +1289,9 @@ type (
 		// NotStored counts the event on Prometheus only, never in the
 		// database: an add-on's count of a failure.
 		NotStored bool `json:"notStored,omitempty"`
+		// StatusChanged is set on an ActionTaskUpdate whose write changed the
+		// task's status, the only one a status update is sent for.
+		StatusChanged bool `json:"statusChanged,omitempty"`
 	}
 
 	// Push subscription entities
@@ -1516,6 +1624,8 @@ type (
 		// its work in, when WorkspaceID is 0.
 		TargetKind string
 		TargetID   int64
+		// Status is model.EventTrigger's.
+		Status string
 	}
 
 	CreateEventTriggerRequest struct {
@@ -1697,6 +1807,8 @@ type (
 		Body             string
 		Assignee         string
 		AllowAllCommands bool
+		// Status is model.EventTrigger's.
+		Status string
 	}
 
 	CreateWorkflowStepRequest struct {
@@ -1946,6 +2058,20 @@ type TaskAgent struct {
 
 const TaskAgentContextKey contextKey = "task_agent"
 
+type statusFromKey struct{}
+
+// WithStatusFrom makes a status change apply only to a task still in from: a
+// change the server itself makes, decided on what it had read.
+func WithStatusFrom(ctx context.Context, from string) context.Context {
+	return context.WithValue(ctx, statusFromKey{}, from)
+}
+
+// GetStatusFrom is the status WithStatusFrom attached, or "".
+func GetStatusFrom(ctx context.Context) string {
+	from, _ := ctx.Value(statusFromKey{}).(string)
+	return from
+}
+
 // WithTaskAgent attaches the agent, and its ids as the repository reads them:
 // through attribution, which records them on the rows the request writes.
 func WithTaskAgent(ctx context.Context, a TaskAgent) context.Context {
@@ -1972,6 +2098,51 @@ func WithAgentWorkspace(ctx context.Context, workspaceID int64) context.Context 
 // GetAgentWorkspace is the workspace WithAgentWorkspace attached, or 0.
 func GetAgentWorkspace(ctx context.Context) int64 {
 	return attribution.Workspace(ctx)
+}
+
+// WithPerson says which signed-in person made the request, from their session.
+// It is kept in attribution, where the repository reads it.
+func WithPerson(ctx context.Context, personID int64) context.Context {
+	return attribution.WithPerson(ctx, personID)
+}
+
+// WithTokensPerson says whose client asks, as its token's claims name them:
+// member, or, for a token the account's person made by hand, that person. One
+// of an agent launched for the account names nobody.
+func WithTokensPerson(ctx context.Context, member, account string, byHand bool) context.Context {
+	if member == "" && byHand {
+		return attribution.WithClientOf(ctx, monoflake.IDFromBase62(account).Int64())
+	}
+	return WithAgentPerson(ctx, monoflake.IDFromBase62(member).Int64())
+}
+
+// WithoutClientOf has what is written under ctx be work of the people whose
+// task the workspace's agent is on, though the token is the person's own.
+func WithoutClientOf(ctx context.Context) context.Context {
+	return attribution.WithClientOf(ctx, 0)
+}
+
+// WithAgentPerson says whose agent makes the request, as its token names them.
+func WithAgentPerson(ctx context.Context, personID int64) context.Context {
+	return attribution.WithAgentPerson(ctx, personID)
+}
+
+// WithAgentAt says which task the agent that asked is on, for whose work it
+// makes; 0 for a task or an agent not known.
+func WithAgentAt(ctx context.Context, workspaceID, taskID, agentID int64) context.Context {
+	return attribution.WithAt(ctx, attribution.At{WorkspaceID: workspaceID, TaskID: taskID, AgentID: agentID})
+}
+
+// GetPerson is the person WithPerson attached, or 0, also under an agent's
+// workspace.
+func GetPerson(ctx context.Context) int64 {
+	return attribution.Person(ctx)
+}
+
+// WithAnswer says that what is written under ctx is personID's answer to a
+// card; 0 is an answer no person gave.
+func WithAnswer(ctx context.Context, personID int64) context.Context {
+	return attribution.WithAnswer(ctx, personID)
 }
 
 const callingSupervisorKey contextKey = "calling_supervisor"
@@ -2386,6 +2557,16 @@ const (
 	// A native ACP v1 turn taken over from another server or connection while
 	// it ran, the agent asked nothing again. Emitted by the backend.
 	ActionACPV1TurnTakeOver Action = 178
+	// A message a Stop left undelivered, sent by the person. Emitted by the
+	// backend.
+	ActionMessageSendHeld Action = 179
+	// An account's data import: approved, then done, refused or failed, one
+	// of AccountImportOutcomes. Emitted by the backend; no workspace.
+	ActionAccountImport Action = 180
+
+	// ActionTaskBlockersUpdate is a change of what a task waits on, by a
+	// person or an agent, a new task's first ones included.
+	ActionTaskBlockersUpdate Action = 181
 )
 
 // HookReceiveOutcomes are how a request to a hook URL ends: the sub-actions
@@ -2741,6 +2922,10 @@ func (a Action) String() string {
 		return "account_settings_update"
 	case ActionAccountExport:
 		return "account_export"
+	case ActionAccountImport:
+		return "account_import"
+	case ActionTaskBlockersUpdate:
+		return "task_blockers_update"
 	case ActionAccountDelete:
 		return "account_delete"
 	case ActionUISessionRestart:
@@ -2781,6 +2966,8 @@ func (a Action) String() string {
 		return "machine_acp_gateway_set"
 	case ActionAddOn:
 		return "addon"
+	case ActionMessageSendHeld:
+		return "message_send_held"
 	case ActionACPV1TurnTakeOver:
 		return "acp_v1_turn_takeover"
 	}
@@ -2830,6 +3017,42 @@ type (
 )
 
 type (
+	// MachineTokenNotKeptRequest is a machine saying it could not store the
+	// token it was sent.
+	MachineTokenNotKeptRequest struct {
+		MachineID, UserID int64
+		TokenHash         string
+	}
+
+	// MachineCredentialRequest names a connected machine, from its socket.
+	MachineCredentialRequest struct {
+		MachineID int64
+		UserID    int64
+		// From is the address it connects from, and CanKeep a daemon that can
+		// be handed a new token on this connection.
+		From    string
+		CanKeep bool
+		// TokenHash is of the token the connection came in with.
+		TokenHash string
+	}
+
+	// MachineCredentialResponse is whether the machine is held until it is
+	// confirmed, and otherwise the new token to send it, empty for none.
+	MachineCredentialResponse struct {
+		Held bool
+		// Stale is one held because its token was replaced on another
+		// connection: nobody can confirm it.
+		Stale bool
+		Token string
+	}
+
+	ConfirmMachineRequest struct {
+		UserID    string
+		MachineID string
+		// ConnectedFrom is the address the person was shown.
+		ConnectedFrom string
+	}
+
 	// MachineView is one machine as the control panel sees it.
 	//
 	// Online is **derived** here rather than stored, from LastSeenAt against a
@@ -2848,6 +3071,21 @@ type (
 		CreatedAt  time.Time  `json:"createdAt"`
 
 		AvailableVersion string `json:"availableVersion,omitempty"`
+		// CredentialStale is a machine whose token was made before somebody
+		// left the account, and which has not taken a new one.
+		CredentialStale bool `json:"credentialStale,omitempty"`
+		// NeedsConfirmation is one nothing is sent to until the account's
+		// person confirms it, shown where it connects from.
+		// WillNeedConfirmation is one that would, if somebody left now.
+		NeedsConfirmation bool `json:"needsConfirmation,omitempty"`
+		// TokenNotKept is one that could not store the token it was sent.
+		TokenNotKept         bool       `json:"tokenNotKept,omitempty"`
+		ConnectedFrom        string     `json:"connectedFrom,omitempty"`
+		ConnectedSince       *time.Time `json:"connectedSince,omitempty"`
+		WillNeedConfirmation bool       `json:"willNeedConfirmation,omitempty"`
+		// NeedsUpdate is a connected machine whose agentrqd cannot keep a new
+		// token, known to the server it is connected to.
+		NeedsUpdate bool `json:"needsUpdate,omitempty"`
 
 		// Sessions is how many are still running on this machine. Zero is a
 		// real answer here, unlike Metrics: a machine with no agents on it is
@@ -3195,6 +3433,9 @@ type (
 	GetMachineRequest struct {
 		UserID    string
 		MachineID string
+		// NeedSessions fails the request where what the machine runs cannot be
+		// counted, rather than showing none.
+		NeedSessions bool
 	}
 	GetMachineResponse struct {
 		Machine MachineView `json:"machine"`
@@ -3263,6 +3504,13 @@ type (
 		Autocompact     string `json:"-"`
 		Mode            string `json:"-"`
 		AllowUnverified bool   `json:"-"`
+		// TokenKey says what the agent's token was made under, for why it
+		// was stopped.
+		TokenKey string `json:"-"`
+		// StopAsked is a session somebody asked to stop; no page reads it.
+		StopAsked bool `json:"-"`
+		// Restarting is a session a restart has marked, and not yet replaced.
+		Restarting bool `json:"-"`
 	}
 
 	CreateSessionRequest struct {
@@ -3284,6 +3532,11 @@ type (
 		// Restart is the server starting an ended agent again: no person
 		// asked for it, and it is not counted as one's.
 		Restart bool
+		// Replaces is the ended session a restart puts this one in the place
+		// of, blank for a launch, and ReplacesHolder the restart that marked
+		// it. It takes no new place.
+		Replaces       string
+		ReplacesHolder string
 	}
 
 	// RecordSessionAskingRequest is a daemon saying whether a session's agent
@@ -3296,6 +3549,9 @@ type (
 	// RecordSessionAskingResponse names the session's workspace, blank for none.
 	RecordSessionAskingResponse struct {
 		WorkspaceID string
+		// StillAsking is set when this session's question is gone and another
+		// of the workspace's agents still has one waiting.
+		StillAsking bool
 	}
 
 	// RecordSessionOptionsRequest is the model or effort last asked of a
@@ -3313,11 +3569,46 @@ type (
 		MachineID int64
 		Sessions  []SessionActivity
 	}
+	// RecordSessionActivityResponse names the workspaces whose pages are to be
+	// told whether their agent answers.
+	RecordSessionActivityResponse struct {
+		NoAnswer []NoAnswer
+	}
+	// AgentTurn is what decides whether a live session's agent answers.
+	AgentTurn struct {
+		SessionID   int64
+		UserID      int64
+		WorkspaceID int64
+		Kind        string
+		// Agent is the agent it runs, as a task names it (SessionAgent).
+		Agent        string
+		Asking       bool
+		UsageLimited bool
+		// QuietSince is since when its turn has shown no sign of life, and
+		// HeardAt when a heartbeat last said anything of it.
+		QuietSince *time.Time
+		HeardAt    *time.Time
+	}
+	// NoAnswer is since when a workspace's agent has shown no sign of life,
+	// nil once it has or where nothing is to be said.
+	NoAnswer struct {
+		WorkspaceID string
+		SessionID   string
+		Since       *time.Time
+		// TaskIDs are the ongoing tasks that agent is on.
+		TaskIDs []string
+	}
 	SessionActivity struct {
 		SessionID     int64
 		LastOutputAt  time.Time
 		UsageLimited  bool
 		UsageResetsAt *time.Time
+		// Quiet is a turn on screen with no sign of life since the last
+		// heartbeat, and At when that was heard.
+		Quiet bool
+		At    time.Time
+		// Anew counts a quiet turn from At: nothing was heard just before.
+		Anew bool
 	}
 
 	// ListAgentActivityRequest asks what is known of every agent of a user's
@@ -3341,6 +3632,7 @@ type (
 		UsageLimited  bool
 		UsageResetsAt *time.Time
 		TaskID        int64
+		NoAnswerSince *time.Time
 	}
 
 	// AgentState is what a workspace's agent is doing, as the supervisor
@@ -3354,6 +3646,19 @@ type (
 		Model          string     `json:"model,omitempty"`
 		TaskID         string     `json:"taskId,omitempty"`
 		LastActivityAt *time.Time `json:"lastActivityAt,omitempty"`
+		// NoAnswerSince is set while the agent has a task and has shown no
+		// sign of life for some minutes. Nothing is done about it by itself.
+		NoAnswerSince *time.Time `json:"noAnswerSince,omitempty"`
+		// Terminal is what its terminal showed, to who may open it.
+		Terminal *AgentTerminal `json:"terminal,omitempty"`
+	}
+	// AgentTerminal is an agent's terminal text as a supervisor reads it. It
+	// is terminal output, never to be stored or logged.
+	AgentTerminal struct {
+		Note         string     `json:"note"`
+		Question     string     `json:"question,omitempty"`
+		LastScreen   string     `json:"lastScreen,omitempty"`
+		LastScreenAt *time.Time `json:"lastScreenAt,omitempty"`
 	}
 	CreateSessionResponse struct {
 		Session SessionView `json:"session"`
@@ -3361,6 +3666,9 @@ type (
 
 	UpdateSessionStateRequest struct {
 		SessionID string
+		// OnlyStopAsked records it only of a session asked to stop, and answers
+		// ErrNotFound for any other.
+		OnlyStopAsked bool
 		// MachineID is the machine reporting, from its authenticated socket
 		// (or the launch that just sent to it), never a payload: a session
 		// of any other machine is left alone.
@@ -3387,6 +3695,13 @@ type (
 		// Again keeps the row of a session that ended, until its agent has
 		// been started again (StartedAgain).
 		Again bool
+		// QuestionEnded, when set, is told the workspace of a session that
+		// ended with a question waiting on its terminal: its row goes, so no
+		// report that the question is gone can be recorded any more.
+		QuestionEnded func(workspaceID string)
+		// NoAnswerEnded is the same for a session that ended quiet: no
+		// heartbeat names it again to say it answers.
+		NoAnswerEnded func(workspaceID string)
 	}
 
 	// TerminalTicketResponse is the credential a page presents when it opens
@@ -3464,6 +3779,8 @@ const (
 	ErrLaunchUnavailable err = "machine connections are not available"
 	// ErrLaunchUnreachable: the start request could not be sent.
 	ErrLaunchUnreachable err = "machine could not be reached"
+	// ErrLaunchStillRunning: a stop did not end the agent.
+	ErrLaunchStillRunning err = "agent could not be stopped"
 	// ErrStartLater: an agent is not started again now, and its session is
 	// kept for a later connection of its machine to ask.
 	ErrStartLater err = "the agent is started again later"
@@ -3501,6 +3818,10 @@ type (
 		Saved bool
 	}
 )
+
+// NotRestartable refuses a restart of a session that is not there to restart,
+// with nothing stopped or started.
+const NotRestartable = "this agent has ended or is already being restarted"
 
 // LaunchError is one of the ErrLaunch* kinds above with the sentence a person
 // sees.
@@ -3569,6 +3890,14 @@ var ErrVersionConflict = dataerr.ErrVersionConflict
 // caller but the REST API fills in a default, so an empty one is refused too.
 const ErrInvalidAssignee err = "assignee must be human or agent"
 
+// ErrTaskWithPerson refuses to send the agent a message of a task that is a
+// person's now: nobody would be given it, and its mark would be gone.
+const ErrTaskWithPerson err = "the task is assigned to a person"
+
+// ErrTaskChanged refuses to send a held message of a task that was given to
+// somebody else, moved or closed while it was being sent.
+const ErrTaskChanged err = "the task changed meanwhile: look at it, and send again"
+
 // ErrTitleRequired refuses an update that empties a title.
 const ErrTitleRequired err = "title is required"
 
@@ -3586,9 +3915,70 @@ const ErrTaskTitleLocked err = "a task can only be renamed in the first 7 days a
 // then the brief its agent works from.
 const ErrTaskStarted err = "only a not started task's body can be changed"
 
+// TaskBlockerError is a change of a task's blockers the server refuses, with
+// the sentence to show its caller.
+type TaskBlockerError struct {
+	Message string
+	// Conflict is a refusal by what the tasks are now: started, or linked.
+	Conflict bool
+}
+
+func (e *TaskBlockerError) Error() string { return e.Message }
+
+// MayWait reports whether a task of this status has not started, so that a
+// blocker of its holds it back.
+func MayWait(status string) bool {
+	return status == "notstarted" || status == "paused" || status == "cron"
+}
+
+// Held reports whether the task is known to wait on another.
+func (t Task) Held() bool { return t.WaitingOn != nil && *t.WaitingOn > 0 }
+
 // ErrAnotherTaskOngoing refuses a task a second ongoing place in its workspace.
 // Its text is shown to the person as it is.
 const ErrAnotherTaskOngoing err = "another task is already ongoing in this workspace"
+
+// OngoingTaskError is ErrAnotherTaskOngoing naming the task in the way, one
+// the person refused owns.
+type OngoingTaskError struct {
+	WorkspaceID int64
+	TaskID      int64
+	Title       string
+	// More is how many other tasks are ongoing besides that one.
+	More int64
+}
+
+func (e *OngoingTaskError) Error() string { return ErrAnotherTaskOngoing.Error() }
+
+func (e *OngoingTaskError) Unwrap() error { return ErrAnotherTaskOngoing }
+
+// ongoingTitleRunes is as much of a title as the refusal's sentence quotes.
+const ongoingTitleRunes = 80
+
+// Name is the task as a sentence writes it: its title quoted, on one line and
+// cut short, or words for a task with none.
+func (e *OngoingTaskError) Name() string {
+	title := strings.Join(strings.Fields(e.Title), " ")
+	if r := []rune(title); len(r) > ongoingTitleRunes {
+		title = strings.TrimSpace(string(r[:ongoingTitleRunes-1])) + "…"
+	}
+	if title == "" {
+		return "An untitled task"
+	}
+	return "«" + title + "»"
+}
+
+// Sentence is what a person is told, with the task written as name, such as
+// Name, or a link around it.
+func (e *OngoingTaskError) Sentence(name string) string {
+	if e.More > 0 {
+		return fmt.Sprintf("%s and %d more are still ongoing in this workspace. Finish them first.", name, e.More)
+	}
+	return name + " is still ongoing in this workspace. Finish it first."
+}
+
+// Over is whether there are more accounts than the license allows.
+func (s LicenseSeats) Over() bool { return s.Max > 0 && s.Accounts > s.Max }
 
 // ErrChannelSwitches refuses more channel switches, or a longer channel name,
 // than a save takes.
@@ -3597,6 +3987,17 @@ const ErrChannelSwitches err = "channelSwitches takes at most 32 channels, each 
 // ErrWorkspaceArchived refuses a change in an archived workspace. Its text is
 // shown to the person as it is.
 const ErrWorkspaceArchived err = "workspace is archived and read-only"
+
+// ErrTaskScheduled refuses a status change to a scheduled task, which stays
+// one.
+const ErrTaskScheduled err = "cannot update status of a chronic task template; it must remain in 'cron' state"
+
+// ErrTaskPaused refuses to move a paused task, which only starting it again does.
+const ErrTaskPaused = dataerr.ErrTaskPaused
+
+// ErrInvalidTaskStatus refuses a state no task can hold; the state sent
+// follows its text.
+const ErrInvalidTaskStatus err = "invalid task status"
 
 // ErrRateLimited refuses an account that has made too many of them. Its text is
 // shown to the person as it is.
@@ -3638,6 +4039,12 @@ const (
 	// ErrSlackConnectOff is Slack switched off while the person was there. The
 	// state is not spent.
 	ErrSlackConnectOff err = "Slack was switched off on this server, so nothing was connected. Ask the server's admin."
+	// ErrSlackConnectOtherTeam is Slack added to a team that cannot see the
+	// channel a connected workspace has.
+	ErrSlackConnectOtherTeam err = "Slack was added to another Slack workspace, where AgentRQ cannot see this channel, so nothing changed. To move there, disconnect the channel first, then choose Add to Slack."
+	// ErrSlackConnectOtherBot is another Slack app's bot, added to the same
+	// team, that cannot see the channel a connected workspace has.
+	ErrSlackConnectOtherBot err = "The Slack app added now cannot see this channel, so nothing changed. Invite it to the channel, or disconnect the channel first, then choose Add to Slack."
 	// ErrSlackConnectFailed is Slack refusing, or not answering.
 	ErrSlackConnectFailed err = "Slack did not finish the connection. Choose Add to Slack to try again."
 )
@@ -3663,6 +4070,9 @@ const TaskReopenedNotice = "This reply reopened the task (now ongoing); mark it 
 
 // ClaudeCodeKind is the session kind that runs Claude Code in a terminal.
 const ClaudeCodeKind = "claude-code"
+
+// SignInKind is the session kind of an agent's own login, which runs no agent.
+const SignInKind = "acp-login"
 
 // SeveralAgents lets a workspace run several agents at once, one of each, in
 // place of one agent in all. On since each task goes to its own agent and
@@ -3834,4 +4244,37 @@ type PermissionVerdict struct {
 	DecidedBy string
 	// Who pressed the button, for an answer given in Slack.
 	SlackUserID, SlackUserName string
+	// PersonID is the signed-in person who answered, 0 for none: taken from
+	// the request's context, never from what was sent, and kept with the
+	// answer for a card written again later.
+	PersonID int64
 }
+
+// ErrPushEndpoint refuses a subscription whose address no push service has.
+const ErrPushEndpoint err = "a push subscription needs the https address of a public push service"
+
+// Who did something on a task, for the person's screen.
+type (
+	// TaskPerson is a signed-in person a task's history names. Former is one
+	// whose account was deleted: no name or picture is left of it.
+	TaskPerson struct {
+		ID      int64
+		Name    string
+		Picture string
+		Former  bool
+	}
+
+	GetTaskPeopleRequest struct {
+		UserID      string
+		WorkspaceID int64
+		TaskID      int64
+	}
+
+	GetTaskPeopleResponse struct {
+		People []TaskPerson
+	}
+)
+
+// FormerMember is what stands for the name of a person whose account was
+// deleted.
+const FormerMember = "Former member"

@@ -13,10 +13,12 @@ import (
 
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/controller/machine"
+	"github.com/agentrq/agentrq/backend/internal/controller/slacklinks"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/avatar"
+	"github.com/agentrq/agentrq/backend/internal/service/bigwork"
 	"github.com/agentrq/agentrq/backend/internal/service/githubapp"
 	"github.com/agentrq/agentrq/backend/internal/service/gitlabapp"
 	"github.com/agentrq/agentrq/backend/internal/service/gitsync"
@@ -32,8 +34,26 @@ import (
 )
 
 type (
+	// Turns are the agents' turns a person's change can end. Whether an agent
+	// closed a task of its own, and so keeps its turn, is for them to tell.
+	Turns interface {
+		// EndTurn is the person's Stop for a task they completed or rejected.
+		EndTurn(ctx context.Context, workspaceID int64, userID string, taskID int64)
+		// EndMovedTurn is EndTurn for a task they moved out of the workspace,
+		// true for an agent that cannot be stopped and may still be on it.
+		EndMovedTurn(ctx context.Context, workspaceID int64, userID string, taskID int64) bool
+		// TaskGoing says that a task is about to be deleted or moved away, while
+		// a command of its agent's may still be asked for.
+		TaskGoing(workspaceID int64, t entity.Task)
+		// EndWorkspaceTurns is EndTurn for every task of an archived workspace.
+		EndWorkspaceTurns(ctx context.Context, workspaceID int64, userID string)
+	}
+
 	Params struct {
-		IDGen      idgen.Service
+		IDGen idgen.Service
+		// BigWork is the server's one place for a whole account's data, which
+		// an import takes too. Nil makes one.
+		BigWork    *bigwork.Turns
 		Repository base.Repository
 		Storage    storage.Service
 		// SkillStorage holds skill file content. Nil falls back to Storage.
@@ -44,6 +64,8 @@ type (
 		// HookStorage holds hook modules, which the hook controller writes:
 		// a deleted account's are removed from it. Nil removes none.
 		HookStorage storage.Service
+		// ImportStorage holds the uploads of imports, as HookStorage does.
+		ImportStorage storage.Service
 		// LoginIconStorage holds sign-in providers' icons. Nil serves none.
 		LoginIconStorage storage.Service
 		// AvatarStorage holds sign-in pictures, written by Avatars. Nil
@@ -77,6 +99,9 @@ type (
 		// Machines are the daemon sockets this instance holds, to stop a
 		// deleted account's agents. May be nil.
 		Machines *machine.Registry
+		// MachineGone hears of a machine removed or disabled here, so what
+		// was kept of its terminals goes with it. Nil tells nobody.
+		MachineGone func(machineID int64)
 		// GitSyncRetryOnJoin, in cluster mode, leaves the accounts whose
 		// last push failed out of StartGitSync: each is queued by
 		// GitSyncJoined on the one instance it is routed to instead.
@@ -84,6 +109,9 @@ type (
 		// GitSyncDelay is how long a queued push waits for more changes to
 		// join it; 0 is 3 seconds.
 		GitSyncDelay time.Duration
+		// Closed is whether an account is closed: nothing of it is pushed
+		// until it is open. nil closes nobody.
+		Closed func(userID int64) bool
 		// MemoryPeers is the workspaces whose memory a workspace's agent
 		// reads, such as its team workspace's members'. Nil pushes only the
 		// workspace's own. MemoryPeersBy names the add-on that gives them:
@@ -111,12 +139,23 @@ type (
 		// Region is the one this server is in, where an account is made only
 		// for who chose it; empty without regions.
 		Region string
+		// SignUpsOff makes an account only for an address that holds a seat.
+		SignUpsOff bool
 		// AccountDeleted hears of an account deleted here, as soon as it is:
 		// its tokens stop working. Nil tells nobody.
 		AccountDeleted func(userID int64)
+		// AccountEmptied closes what this instance holds open for an account
+		// just emptied, whose workspaces were workspaceIDs.
+		AccountEmptied func(userID int64, workspaceIDs []int64)
 		// AccountIDs reads an account id kept outside the database, root's
 		// former one included. Nil knows of no former id.
 		AccountIDs AccountIDs
+		// Turns ends agents' turns on what a person takes from them; nil for
+		// none.
+		Turns Turns
+		// SlackLinks ends the tokens of the Slack links a deletion takes;
+		// nil ends none.
+		SlackLinks slacklinks.Controller
 	}
 
 	// AccountIDs is the part of the accountids controller this one reads.
@@ -134,6 +173,7 @@ type (
 		Efforts(ctx context.Context, ids []int64) (map[int64]string, error)
 		RegisterMode(ctx context.Context, name string) int64
 		Modes(ctx context.Context, ids []int64) (map[int64]string, error)
+		AgentID(name string) int64
 	}
 
 	Controller interface {
@@ -145,7 +185,10 @@ type (
 		PresetController
 		AccountSettingsController
 		AccountExportController
+		AccountImportController
+		DataFileController
 		AccountDeletionController
+		PausedTaskController
 		SkillController
 		GitHubController
 		GitLabController
@@ -168,6 +211,11 @@ type (
 	}
 
 	controller struct {
+		turns Turns // see Params.Turns
+		// started is when this server did: what it heard of agents begins then.
+		bigWork *bigwork.Turns
+		started time.Time
+
 		shown      *shownFiles
 		idgen      idgen.Service
 		repository base.Repository
@@ -177,11 +225,14 @@ type (
 		pubsub     pubsub.Service
 		limiter    ratelimit.Limiter
 		license    license.Limiter
+		headcount  headcount
 		region     string
+		signUpsOff bool
 
-		skillStorage storage.Service
-		panoStorage  storage.Service
-		hookStorage  storage.Service
+		skillStorage  storage.Service
+		panoStorage   storage.Service
+		hookStorage   storage.Service
+		importStorage storage.Service
 		// loginIconStorage is read by the public file route only; the
 		// admin page writes it through the loginicon controller.
 		loginIconStorage storage.Service
@@ -191,11 +242,14 @@ type (
 		skillImport   skillimport.Service
 		githubApp     githubapp.Service
 		gitlabApp     gitlabapp.Service
+		slackLinks    slacklinks.Controller
 		tokenKey      string
 		otherKey      string
 		taskAgents    TaskAgentNames
 
-		gitSync        gitsync.Service
+		gitSync gitsync.Service
+		// workers are those StartAccountDeletions and StartGitSync started.
+		workers        sync.WaitGroup
 		queue          fq.FileQueue
 		gitSyncStarted atomic.Bool
 		gitSyncOnJoin  bool
@@ -204,18 +258,24 @@ type (
 		gitSyncJoined  sync.Map
 		gitSyncNotify  chan struct{}
 		gitSyncPending sync.Map
-		gitSyncDelay   time.Duration
-		gitBreakerMu   sync.Mutex
-		gitBreakers    map[string]gitBreaker
-		memoryPeers    MemoryPeers
-		memoryPeersBy  string
-		gitLegacyBy    string
-		gitSyncAddOns  []*GitSyncAddOn
-		addOns         AddOns
+		closed         func(userID int64) bool
+		// gitSyncHeld are the pushes this process has put by until their
+		// account is open.
+		gitSyncHeld   sync.Map
+		gitSyncDelay  time.Duration
+		gitBreakerMu  sync.Mutex
+		gitBreakers   map[string]gitBreaker
+		memoryPeers   MemoryPeers
+		memoryPeersBy string
+		gitLegacyBy   string
+		gitSyncAddOns []*GitSyncAddOn
+		addOns        AddOns
 
 		accountDeleted func(userID int64)
+		accountEmptied func(userID int64, workspaceIDs []int64)
 		accountIDs     AccountIDs
 		machines       *machine.Registry
+		machineGone    func(machineID int64)
 		// deletionNotify wakes the worker clearing deleted accounts, and
 		// deletionRetry is how long it waits after a failure.
 		deletionNotify chan struct{}
@@ -244,8 +304,14 @@ func New(p Params) Controller {
 	if panoStorage == nil {
 		panoStorage = p.Storage
 	}
+	bigWork := p.BigWork
+	if bigWork == nil {
+		bigWork = bigwork.New(1)
+	}
 	return &controller{
+		bigWork:    bigWork,
 		shown:      newShownFiles(),
+		started:    time.Now(),
 		idgen:      p.IDGen,
 		repository: p.Repository,
 		storage:    p.Storage,
@@ -257,17 +323,21 @@ func New(p Params) Controller {
 		skillStorage:     skillStorage,
 		panoStorage:      panoStorage,
 		hookStorage:      p.HookStorage,
+		importStorage:    p.ImportStorage,
 		loginIconStorage: p.LoginIconStorage,
 		avatarStorage:    p.AvatarStorage,
 		skillImport:      p.SkillImport,
 		githubApp:        p.GitHubApp,
 		gitlabApp:        p.GitLabApp,
+		slackLinks:       p.SlackLinks,
 		tokenKey:         p.TokenKey,
 		otherKey:         p.TokenOtherKey,
 		taskAgents:       p.TaskAgents,
+		turns:            p.Turns,
 		gitSync:          p.GitSync,
 		queue:            p.Queue,
 		gitSyncOnJoin:    p.GitSyncRetryOnJoin,
+		closed:           p.Closed,
 		gitSyncNotify:    make(chan struct{}, 1),
 		gitSyncDelay:     cmp.Or(p.GitSyncDelay, gitSyncDelay),
 		memoryPeers:      p.MemoryPeers,
@@ -277,9 +347,12 @@ func New(p Params) Controller {
 		addOns:           p.AddOns,
 		license:          p.License,
 		region:           p.Region,
+		signUpsOff:       p.SignUpsOff,
 		accountDeleted:   p.AccountDeleted,
+		accountEmptied:   p.AccountEmptied,
 		accountIDs:       p.AccountIDs,
 		machines:         p.Machines,
+		machineGone:      p.MachineGone,
 		deletionNotify:   make(chan struct{}, 1),
 		deletionRetry:    deletionRetry,
 		reconnectGrace:   reconnectGrace,
@@ -294,7 +367,9 @@ func (c *controller) emitEvent(ctx context.Context, e entity.CRUDEvent) {
 
 // EmitEvent publishes a change on the CRUD topic, as the controller does,
 // its origin the context's when it names none; nil ps publishes nothing.
-func EmitEvent(ctx context.Context, ps pubsub.Service, e entity.CRUDEvent) {
+func EmitEvent(ctx context.Context, ps interface {
+	Publish(context.Context, pubsub.PublishRequest) (*pubsub.PublishResponse, error)
+}, e entity.CRUDEvent) {
 	if ps == nil {
 		return
 	}
@@ -351,6 +426,7 @@ type UserController interface {
 	FindUserByID(ctx context.Context, id int64) (entity.User, error)
 	FindOrCreateUser(ctx context.Context, req entity.FindOrCreateUserRequest) (*entity.FindOrCreateUserResponse, error)
 	AccountName(userID int64) string
+	LicenseSeats(ctx context.Context, fresh bool) (entity.LicenseSeats, error)
 }
 
 // TaskController defines task operations.
@@ -362,6 +438,7 @@ type TaskController interface {
 	GetTask(ctx context.Context, req entity.GetTaskRequest) (*entity.GetTaskResponse, error)
 	ListTaskToolCalls(ctx context.Context, req entity.ListTaskToolCallsRequest) (*entity.ListTaskToolCallsResponse, error)
 	GetTaskPlan(ctx context.Context, req entity.GetTaskPlanRequest) (*entity.GetTaskPlanResponse, error)
+	GetTaskPeople(ctx context.Context, req entity.GetTaskPeopleRequest) (*entity.GetTaskPeopleResponse, error)
 	ListTasks(ctx context.Context, req entity.ListTasksRequest) (*entity.ListTasksResponse, error)
 	// ListTaskChanges answers the tasks that changed after req.Since.
 	ListTaskChanges(ctx context.Context, req entity.ListTaskChangesRequest) (*entity.ListTaskChangesResponse, error)
@@ -373,11 +450,15 @@ type TaskController interface {
 	// on is left out.
 	MessageWriters(ctx context.Context, msgs []model.Message) (map[int64]entity.TaskAgent, error)
 	RespondToTask(ctx context.Context, req entity.RespondToTaskRequest) (*entity.RespondToTaskResponse, error)
+	// SendHeldMessage has a message a Stop left undelivered wait for the
+	// agent again, reopening its task as a reply does.
+	SendHeldMessage(ctx context.Context, req entity.SendHeldMessageRequest) (*entity.SendHeldMessageResponse, error)
 	ForkTask(ctx context.Context, req entity.ForkTaskRequest) (*entity.ForkTaskResponse, error)
 	UpdateTaskStatus(ctx context.Context, req entity.UpdateTaskStatusRequest) (*entity.UpdateTaskStatusResponse, error)
 	UpdateTaskOrder(ctx context.Context, req entity.UpdateTaskOrderRequest) (*entity.UpdateTaskOrderResponse, error)
 	UpdateTaskAssignee(ctx context.Context, req entity.UpdateTaskAssigneeRequest) (*entity.UpdateTaskAssigneeResponse, error)
 	UpdateTaskTitle(ctx context.Context, req entity.UpdateTaskTitleRequest) (*entity.UpdateTaskTitleResponse, error)
+	UpdateBlockerTaskIDs(ctx context.Context, req entity.UpdateBlockerTaskIDsRequest) (*entity.UpdateBlockerTaskIDsResponse, error)
 	MoveTask(ctx context.Context, req entity.MoveTaskRequest) (*entity.MoveTaskResponse, error)
 	UpdateTaskAllowAllCommands(ctx context.Context, req entity.UpdateTaskAllowAllCommandsRequest) (*entity.UpdateTaskAllowAllCommandsResponse, error)
 	UpdateTaskBody(ctx context.Context, req entity.UpdateTaskBodyRequest) (*entity.UpdateTaskBodyResponse, error)

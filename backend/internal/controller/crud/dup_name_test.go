@@ -7,6 +7,7 @@ package crud
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -28,7 +29,7 @@ func (m *realDB) Close(ctx context.Context)         {}
 
 type seqIDGen struct{ n int64 }
 
-func (s *seqIDGen) NextID() int64        { s.n++; return s.n }
+func (s *seqIDGen) NextID() int64        { return atomic.AddInt64(&s.n, 1) }
 func (s *seqIDGen) NextIDString() string { s.n++; return monoflake.ID(s.n).String() }
 
 // A name already taken by the same user must surface as ErrDuplicateName, not

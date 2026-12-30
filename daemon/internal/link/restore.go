@@ -6,6 +6,7 @@ package link
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -59,12 +60,12 @@ func (l *Link) Restore(ctx context.Context, conn *Conn, s restore.Session) {
 	}
 
 	report := func(state supervisor.State, reason string) {
-		_ = conn.Control(wire.Control{Op: wire.OpSessionState, Body: mustJSON(wire.SessionState{
+		_ = conn.ReportSessionState(wire.SessionState{
 			SessionID: s.ID,
 			State:     string(state),
 			Error:     reason,
 			Restored:  true,
-		})})
+		})
 	}
 
 	kind := supervisor.Kind(s.Kind)
@@ -111,6 +112,15 @@ func (l *Link) Restore(ctx context.Context, conn *Conn, s restore.Session) {
 		Rows:           s.Rows,
 	})
 	if err != nil {
+		if l.Supervisor.Dropped(l.Profile, s.ID) || errors.Is(err, supervisor.ErrStoppedWhileStarting) {
+			l.Supervisor.Abandon(s.ID)
+			return // stopped meanwhile, and its server has been told
+		}
+		if errors.Is(err, supervisor.ErrRestarting) {
+			// Still named as on its way: started should the restart not happen.
+			l.Supervisor.AfterRestart(func() { l.bringBack([]restore.Session{s}) })
+			return
+		}
 		l.Log.Warn("a session did not come back", "session", s.ID, "error", err)
 		l.Supervisor.Abandon(s.ID)
 		report(supervisor.StateFailed, err.Error())
@@ -127,11 +137,11 @@ func (l *Link) Restore(ctx context.Context, conn *Conn, s restore.Session) {
 			return
 		}
 		state, code, _ := sess.State()
-		_ = conn.Control(wire.Control{Op: wire.OpSessionState, Body: mustJSON(wire.SessionState{
+		_ = conn.ReportSessionState(wire.SessionState{
 			SessionID: s.ID,
 			State:     string(state),
 			ExitCode:  &code,
-		})})
+		})
 	}()
 
 	if tty := sess.PTY(); tty != nil {

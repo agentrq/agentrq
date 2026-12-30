@@ -26,6 +26,8 @@ import (
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/authz"
+	"github.com/agentrq/agentrq/backend/internal/service/dberr"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
 // notAsked are the scopes no add-on is asked about: reading who is signed in
@@ -90,26 +92,17 @@ func (h *handler) authzMiddleware() fiber.Handler {
 		objects, missing := h.routeObjects(ctx, c, route.Path)
 		refused, err := h.authz.Allow(ctx, SignedIn(c), route.Name, objects...)
 		switch {
-		case errors.Is(err, authz.ErrForbidden):
-			line := auditFailed(c, audit.AuthAccessDecide, "not_allowed").Str("scope", route.Name)
-			if refused.Type != "" {
-				line = line.Str("object_type", string(refused.Type)).Str("object_id", monoflake.ID(refused.ID).String())
-			}
-			line.Msg("request refused")
-			if refused.Type == "" {
-				c.Set(_headerContentType, _mimeJSON)
-				return c.Status(http.StatusForbidden).Send(mapper.FromMessageToHTTPResponse(authz.ErrForbidden.Error(), http.StatusForbidden))
-			}
+		case errors.Is(err, authz.ErrForbidden) && refused.Type != "":
+			auditFailed(c, audit.AuthAccessDecide, "not_allowed").Str("scope", route.Name).
+				Str("object_type", string(refused.Type)).Str("object_id", monoflake.ID(refused.ID).String()).Msg("request refused")
 			// As one that is not there: a 403 would tell which ids exist.
 			err = cmp.Or(missing, error(entity.ErrNotFound))
 		case err != nil:
-			zlog.Error().Err(err).Str("scope", route.Name).Msg("the add-on that decides what a person may do did not answer")
-			c.Set(_headerContentType, _mimeJSON)
-			return c.Status(http.StatusServiceUnavailable).Send(mapper.FromMessageToHTTPResponse(authz.ErrUnavailable.Error(), http.StatusServiceUnavailable))
+			return scopeRefused(c, route.Name, err)
 		case missing != nil:
 			err = missing
 		default:
-			err = access.PathThere(ctx, h.crud, h.pathThere(SignedIn(c).UserID, route, c.Path(), objects))
+			err = access.PathThere(ctx, h.crud, h.pathThere(signedin.AccountID(c), route, c.Path(), objects))
 		}
 		if err != nil {
 			c.Set(_headerContentType, _mimeJSON)
@@ -117,6 +110,33 @@ func (h *handler) authzMiddleware() fiber.Handler {
 		}
 		return c.Next()
 	}
+}
+
+// alsoAsks holds a route to a scope besides its own name, about no object.
+func (h *handler) alsoAsks(scope string) fiber.Handler {
+	return func(c fiber.Ctx) error {
+		ctx, cancel := newContext(c)
+		defer cancel()
+		if _, err := h.authz.Allow(ctx, SignedIn(c), scope); err != nil {
+			return scopeRefused(c, scope, err)
+		}
+		return c.Next()
+	}
+}
+
+// scopeRefused answers a request whose check about no object did not say yes,
+// for err: a no, or no answer.
+func scopeRefused(c fiber.Ctx, scope string, err error) error {
+	c.Set(_headerContentType, _mimeJSON)
+	switch {
+	case errors.Is(err, authz.ErrForbidden):
+		auditFailed(c, audit.AuthAccessDecide, "not_allowed").Str("scope", scope).Msg("request refused")
+		return c.Status(http.StatusForbidden).Send(mapper.FromMessageToHTTPResponse(authz.ErrForbidden.Error(), http.StatusForbidden))
+	case dberr.Away(err):
+		return notChecked(c, err, "")
+	}
+	zlog.Error().Err(err).Str("scope", scope).Msg("the add-on that decides what a person may do did not answer")
+	return c.Status(http.StatusServiceUnavailable).Send(mapper.FromMessageToHTTPResponse(authz.ErrUnavailable.Error(), http.StatusServiceUnavailable))
 }
 
 // pathThere is what the request's route names, for access.PathThere: objects
@@ -163,7 +183,7 @@ func (h *handler) streamRecheck(c fiber.Ctx, who auth.Identity, workspaceID int6
 		RemoteAddr: net.JoinHostPort(c.RequestCtx().RemoteIP().String(), "0"),
 		Header:     http.Header{"User-Agent": {strings.Clone(c.Get(fiber.HeaderUserAgent))}},
 	}
-	who.UserID = strings.Clone(who.UserID)
+	who.PersonID = strings.Clone(who.PersonID)
 	return func(ctx context.Context) error {
 		now, err := authn.Identify(ctx, who)
 		if err != nil {
@@ -171,7 +191,7 @@ func (h *handler) streamRecheck(c fiber.Ctx, who auth.Identity, workspaceID int6
 		}
 		refused, err := h.authz.Allow(ctx, now, scope, authz.Object{Type: addon.ObjectWorkspace, ID: workspaceID})
 		if errors.Is(err, authz.ErrForbidden) {
-			authz.Refused(r, audit.RequestSourceAPI, now.UserID, scope, refused)
+			authz.Refused(r, audit.RequestSourceAPI, now.PersonID, now.AccountID(), scope, refused)
 		}
 		return err
 	}
@@ -191,7 +211,8 @@ func (h *handler) routeObjects(ctx context.Context, c fiber.Ctx, pattern string)
 	if segments := strings.Split(c.Path(), "/"); at < len(segments) {
 		value = segments[at]
 	}
-	userID := SignedIn(c).UserID
+	// The objects are the account's: who may see them is asked about the person.
+	userID := signedin.AccountID(c)
 	switch kind {
 	case addon.ObjectSkill:
 		// Decoded as the handlers do; one that cannot be is "", no skill's name.
@@ -235,6 +256,11 @@ func (h *handler) addAddOnRoutes(app *fiber.App, routes []AddOnRoutes) error {
 			if len(route.Handlers) == 0 {
 				return fmt.Errorf("add-on %s: an app is mounted at %s: add its routes one by one, each named by its scope", r.AddOn, route.Path)
 			}
+			// Never reached there: what is under it and needs no sign-in is all
+			// that is answered. Here, as these hold what Use added too.
+			if underPublic(route.Path) {
+				return fmt.Errorf("add-on %s: the route %s %s is under %s, which is for Parts.PublicRoutes: use another path", r.AddOn, route.Method, route.Path, _publicPath)
+			}
 		}
 		was := map[string]bool{}
 		for _, route := range served {
@@ -265,6 +291,26 @@ func (h *handler) addAddOnRoutes(app *fiber.App, routes []AddOnRoutes) error {
 		}
 	}
 	return nil
+}
+
+// checkNoAccountRoutes tells of a route left open to somebody with no account
+// of their own that no add-on has: a page would call it and be refused. It is
+// no reason not to start: it may be of an add-on that is off.
+func (h *handler) checkNoAccountRoutes(app *fiber.App) {
+	if app == nil || h.addOnAuthn == nil || h.addOnAuthn.NoAccount == nil {
+		return
+	}
+	named := map[string]bool{}
+	for _, route := range app.GetRoutes(true) {
+		if h.addOnRoutes[route.Method+" "+route.Path] {
+			named[route.Name] = true
+		}
+	}
+	for _, name := range h.addOnAuthn.NoAccount.Open {
+		if !named[name] {
+			zlog.Warn().Str("route", name).Msg("NoAccount leaves a route open that no running add-on has")
+		}
+	}
 }
 
 // newRoutes are the routes of after that before lacks, and those of before

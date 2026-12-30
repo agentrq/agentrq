@@ -27,7 +27,7 @@ func TestBlockEndedTask(t *testing.T) {
 		updates := &[]string{}
 		rec.ps.updateStatus = func(ctx context.Context, taskID int64, s string) (entity.Task, error) {
 			*updates = append(*updates, monoflake.ID(taskID).String()+"="+s)
-			return entity.Task{}, nil
+			return entity.Task{ID: taskID, Status: s}, nil
 		}
 		return rec, updates
 	}
@@ -120,9 +120,6 @@ func TestBlockEndedTask(t *testing.T) {
 		rec.ps.updateStatus = func(ctx context.Context, taskID int64, s string) (entity.Task, error) { return entity.Task{}, errDown }
 		if ok, err := rec.ps.BlockEndedTask(ctx, "acp1:a", 1); ok || !errors.Is(err, errDown) {
 			t.Fatalf("BlockEndedTask returned %v, %v, want the write error", ok, err)
-		}
-		if err := rec.ps.MarkTaskBlocked(ctx, "acp1:a", 1); !errors.Is(err, errDown) {
-			t.Fatalf("MarkTaskBlocked returned %v, want the write error", err)
 		}
 	})
 }

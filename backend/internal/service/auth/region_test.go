@@ -38,23 +38,23 @@ type tokenKind struct {
 func mcpRead(s *tokenService, tok string) (*Claims, error) { return s.ValidateToken(tok) }
 
 var tokenKinds = map[string]tokenKind{
-	"workspace access":  {func(s *tokenService) (string, error) { return s.CreateMCPToken("u", wsA, "access") }, mcpRead, urlsAt("us.").WorkspaceMCP},
-	"workspace refresh": {func(s *tokenService) (string, error) { return s.CreateMCPToken("u", wsA, "refresh") }, mcpRead, urlsAt("us.").WorkspaceMCP},
-	"workspace code":    {func(s *tokenService) (string, error) { return s.CreateOAuthCodeToken("u", wsA, "c") }, mcpRead, urlsAt("us.").WorkspaceMCP},
+	"workspace access":  {func(s *tokenService) (string, error) { return s.CreateMCPToken("u", "", wsA, "access") }, mcpRead, urlsAt("us.").WorkspaceMCP},
+	"workspace refresh": {func(s *tokenService) (string, error) { return s.CreateMCPToken("u", "", wsA, "refresh") }, mcpRead, urlsAt("us.").WorkspaceMCP},
+	"workspace code":    {func(s *tokenService) (string, error) { return s.CreateOAuthCodeToken("u", "", wsA, "c") }, mcpRead, urlsAt("us.").WorkspaceMCP},
 	"supervisor access": {func(s *tokenService) (string, error) {
-		return s.CreateSupervisorToken("u", SupervisorResource, "access")
+		return s.CreateSupervisorToken("u", "", SupervisorResource, "access")
 	}, mcpRead, urlsAt("us.").CoreMCP},
 	"supervisor refresh": {func(s *tokenService) (string, error) {
-		return s.CreateSupervisorToken("u", SupervisorResource, "refresh")
+		return s.CreateSupervisorToken("u", "", SupervisorResource, "refresh")
 	}, mcpRead, urlsAt("us.").CoreMCP},
 	"read-only code": {func(s *tokenService) (string, error) {
-		return s.CreateOAuthCodeToken("u", SupervisorResourceReadOnly, "c")
+		return s.CreateOAuthCodeToken("u", "", SupervisorResourceReadOnly, "c")
 	}, mcpRead, urlsAt("us.").CoreMCP},
-	"supervisor launch": {func(s *tokenService) (string, error) { return s.CreateSupervisorLaunchToken("u", wsA) }, mcpRead, urlsAt("us.").CoreMCP},
-	"session":           {func(s *tokenService) (string, error) { return s.CreateToken("u", "", "", "") }, func(s *tokenService, tok string) (*Claims, error) { return s.ValidateSessionToken(tok) }, urlsAt("us.").App},
+	"supervisor launch": {func(s *tokenService) (string, error) { return s.CreateSupervisorLaunchToken("u", "", wsA, 0) }, mcpRead, urlsAt("us.").CoreMCP},
+	"session":           {func(s *tokenService) (string, error) { return s.CreateToken("u", "u", "", "", "") }, func(s *tokenService, tok string) (*Claims, error) { return s.ValidateSessionToken(tok) }, urlsAt("us.").App},
 	"session refresh":   {func(s *tokenService) (string, error) { return s.CreateRefreshToken("u") }, func(s *tokenService, tok string) (*Claims, error) { return s.ValidateRefreshToken(tok) }, urlsAt("us.").App},
-	"terminal ticket":   {func(s *tokenService) (string, error) { return s.CreateTerminalTicket("u", "9") }, func(s *tokenService, tok string) (*Claims, error) { return s.ValidateTerminalTicket(tok, "9") }, urlsAt("us.").App},
-	"browser ticket":    {func(s *tokenService) (string, error) { return s.CreateBrowserTicket("u") }, func(s *tokenService, tok string) (*Claims, error) { return s.ValidateBrowserTicket(tok) }, urlsAt("us.").App},
+	"terminal ticket":   {func(s *tokenService) (string, error) { return s.CreateTerminalTicket("u", "u", "9") }, func(s *tokenService, tok string) (*Claims, error) { return s.ValidateTerminalTicket(tok, "9") }, urlsAt("us.").App},
+	"browser ticket":    {func(s *tokenService) (string, error) { return s.CreateBrowserTicket("u", "u") }, func(s *tokenService, tok string) (*Claims, error) { return s.ValidateBrowserTicket(tok) }, urlsAt("us.").App},
 }
 
 func wantRefused(t *testing.T, err error, says ...string) {

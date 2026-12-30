@@ -6,6 +6,7 @@ package app
 
 import (
 	"context"
+	"database/sql/driver"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -102,6 +103,25 @@ func TestBuildAddOnsRefusesOneWithoutItsCheck(t *testing.T) {
 type noAccess struct{ crud.Controller }
 
 func (noAccess) CheckWorkspaceAccess(context.Context, int64, string) (bool, error) { return false, nil }
+
+type noDatabase struct{ crud.Controller }
+
+func (noDatabase) CheckWorkspaceAccess(context.Context, int64, string) (bool, error) {
+	return false, driver.ErrBadConn
+}
+
+// With no database to ask, a stream is not refused: the page tries again.
+func TestAStreamWithNoDatabaseIsAnOutage(t *testing.T) {
+	tokens := newTestTokenService(t)
+	r := httptest.NewRequest(http.MethodGet, "/x", nil)
+	r.SetPathValue("id", monoflake.ID(70).String())
+	r.AddCookie(&http.Cookie{Name: "at", Value: newTestToken(t, tokens, "user-1")})
+	w := httptest.NewRecorder()
+	eventsHandler(noDatabase{}, eventbus.New(), auth.NewAuthenticator(tokens), tokens).ServeHTTP(w, r)
+	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "could not reach its database") {
+		t.Errorf("answered %d %s", w.Code, w.Body)
+	}
+}
 
 // A workspace the person does not have is a 403 on its stream, and a 404, as
 // one refused is, while an add-on decides.

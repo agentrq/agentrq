@@ -5,6 +5,7 @@
 package auth
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -13,11 +14,15 @@ import (
 	"go/token"
 	"io/fs"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 	"unsafe"
+
+	"github.com/rs/zerolog"
+	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/data/rootaccount"
@@ -29,8 +34,8 @@ func newAuthenticatorTokens() TokenService {
 
 func TestAuthenticator(t *testing.T) {
 	ctx, tokens := context.Background(), newAuthenticatorTokens()
-	session, _ := tokens.CreateToken("0000000000A", "a@b.com", "A", "pic")
-	want := Identity{UserID: "0000000000A", Email: "a@b.com", Name: "A", Picture: "pic"}
+	session, _ := tokens.CreateToken("0000000000A", "0000000000A", "a@b.com", "A", "pic")
+	want := Identity{PersonID: "0000000000A", Email: "a@b.com", Name: "A", Picture: "pic"}
 	for name, a := range map[string]Authenticator{"own": NewAuthenticator(tokens), "nil": AuthenticatorOr(nil, tokens), "given": AuthenticatorOr(NewAuthenticator(tokens), nil)} {
 		if got, err := a.Authenticate(ctx, session); err != nil || got != want {
 			t.Errorf("%s: %+v, %v", name, got, err)
@@ -40,7 +45,7 @@ func TestAuthenticator(t *testing.T) {
 			t.Errorf("%s: a refresh token is %+v, %v", name, got, err)
 		}
 	}
-	if c := want.Claims(); c.Subject != want.UserID || !HasAudience(c, ActorHumanAudience) || c.Email != want.Email || c.Name != want.Name || c.Picture != want.Picture {
+	if c := want.Claims(); c.Subject != want.PersonID || !HasAudience(c, ActorHumanAudience) || c.Email != want.Email || c.Name != want.Name || c.Picture != want.Picture {
 		t.Errorf("claims %+v", c)
 	}
 }
@@ -49,8 +54,8 @@ func TestAuthenticator(t *testing.T) {
 // token the server refuses, or root's, and never makes one account another.
 func TestAddOnAuthenticator(t *testing.T) {
 	ctx, tokens := context.Background(), newAuthenticatorTokens()
-	mine, _ := tokens.CreateToken("0000000000A", "a@b.com", "A", "")
-	root, _ := tokens.CreateToken("0000000000B", rootaccount.Email, "Root", "")
+	mine, _ := tokens.CreateToken("0000000000A", "0000000000A", "a@b.com", "A", "")
+	root, _ := tokens.CreateToken("0000000000B", "0000000000B", rootaccount.Email, "Root", "")
 	refused := errors.New("refused")
 	for name, tc := range map[string]struct {
 		token  string
@@ -60,25 +65,25 @@ func TestAddOnAuthenticator(t *testing.T) {
 		want   Identity
 		wanted error
 	}{
-		"an organization": {mine, Identity{UserID: "0000000000A", OrganizationID: 7, Email: rootaccount.Email}, nil, true, Identity{UserID: "0000000000A", OrganizationID: 7, Email: "a@b.com", Name: "A"}, nil},
-		"refused":         {mine, Identity{UserID: "0000000000A"}, refused, true, Identity{}, refused},
-		"another account": {mine, Identity{UserID: "0000000000C"}, nil, true, Identity{}, errAnotherAccount},
+		"an organization": {mine, Identity{PersonID: "0000000000A", OrganizationID: 7, Email: rootaccount.Email}, nil, true, Identity{PersonID: "0000000000A", OrganizationID: 7, Email: "a@b.com", Name: "A"}, nil},
+		"refused":         {mine, Identity{PersonID: "0000000000A"}, refused, true, Identity{}, refused},
+		"another account": {mine, Identity{PersonID: "0000000000C"}, nil, true, Identity{}, errAnotherAccount},
 		"nobody":          {mine, Identity{}, nil, true, Identity{}, errAnotherAccount},
-		"root":            {root, Identity{}, refused, false, Identity{UserID: "0000000000B", Email: rootaccount.Email, Name: "Root"}, nil},
+		"root":            {root, Identity{}, refused, false, Identity{PersonID: "0000000000B", Email: rootaccount.Email, Name: "Root"}, nil},
 	} {
 		asked := false
 		a := NewAddOnAuthenticator(tokens, 0, func(_ context.Context, token string) (Identity, error) {
 			asked = token == tc.token
 			return tc.answer, tc.err
-		})
+		}, nil)
 		if got, err := a.Authenticate(ctx, tc.token); got != tc.want || !errors.Is(err, tc.wanted) || asked != tc.asked {
 			t.Errorf("%s: %+v, %v, asked %v", name, got, err, asked)
 		}
 	}
 	a := NewAddOnAuthenticator(tokens, 0, func(context.Context, string) (Identity, error) {
 		t.Error("asked about a token the server refuses")
-		return Identity{UserID: "0000000000A"}, nil
-	})
+		return Identity{PersonID: "0000000000A"}, nil
+	}, nil)
 	if _, err := a.Authenticate(ctx, "not.a.token"); err == nil {
 		t.Error("an invalid token was let in")
 	}
@@ -88,7 +93,7 @@ func TestAddOnAuthenticator(t *testing.T) {
 // server's own, so an expired one of theirs does not stand in the way.
 func TestRecheck(t *testing.T) {
 	ctx, tokens := context.Background(), newAuthenticatorTokens()
-	ada := Identity{UserID: "0000000000A", Email: "a@b.com", Name: "A", Picture: "pic"}
+	ada := Identity{PersonID: "0000000000A", Email: "a@b.com", Name: "A", Picture: "pic"}
 	if err := NewAuthenticator(tokens).Recheck(ctx, ada); err != nil {
 		t.Errorf("the server's own: %v", err)
 	}
@@ -101,20 +106,20 @@ func TestRecheck(t *testing.T) {
 	}{
 		"still in":        {ada, ada, nil, nil},
 		"refused":         {ada, Identity{}, refused, refused},
-		"another account": {ada, Identity{UserID: "0000000000C"}, nil, errAnotherAccount},
-		"root":            {Identity{UserID: "0000000000B", Email: rootaccount.Email}, Identity{}, refused, nil},
+		"another account": {ada, Identity{PersonID: "0000000000C"}, nil, errAnotherAccount},
+		"root":            {Identity{PersonID: "0000000000B", Email: rootaccount.Email}, Identity{}, refused, nil},
 	} {
 		a := NewAddOnAuthenticator(tokens, 0, func(ctx context.Context, token string) (Identity, error) {
 			if got, err := NewAuthenticator(tokens).Authenticate(ctx, token); err != nil || got != tc.who {
 				t.Errorf("%s: asked about %+v, %v", name, got, err)
 			}
 			return tc.answer, tc.err
-		})
+		}, nil)
 		if err := a.Recheck(ctx, tc.who); !errors.Is(err, tc.want) {
 			t.Errorf("%s: %v, want %v", name, err, tc.want)
 		}
 	}
-	if err := NewAddOnAuthenticator(unsigned{tokens}, 0, nil).Recheck(ctx, ada); err != errNotSessionToken {
+	if err := NewAddOnAuthenticator(unsigned{tokens}, 0, nil, nil).Recheck(ctx, ada); err != errNotSessionToken {
 		t.Errorf("a token that cannot be signed: %v", err)
 	}
 }
@@ -123,7 +128,7 @@ func TestRecheck(t *testing.T) {
 // time too, is the add-on failing, and says so.
 func TestTheAddOnFailing(t *testing.T) {
 	tokens := newAuthenticatorTokens()
-	mine, _ := tokens.CreateToken("0000000000A", "a@b.com", "A", "")
+	mine, _ := tokens.CreateToken("0000000000A", "0000000000A", "a@b.com", "A", "")
 	for name, tc := range map[string]struct {
 		answer Identity
 		err    error
@@ -131,14 +136,14 @@ func TestTheAddOnFailing(t *testing.T) {
 	}{
 		"kept out":        {Identity{}, fmt.Errorf("left: %w", addon.ErrNotSignedIn), false},
 		"down":            {Identity{}, errors.New("no database"), true},
-		"another account": {Identity{UserID: "0000000000C"}, nil, true},
+		"another account": {Identity{PersonID: "0000000000C"}, nil, true},
 	} {
 		a := NewAddOnAuthenticator(tokens, 0, func(ctx context.Context, _ string) (Identity, error) {
 			if by, ok := ctx.Deadline(); !ok || time.Until(by) > askWait {
 				t.Errorf("%s: asked with no time limit", name)
 			}
 			return tc.answer, tc.err
-		})
+		}, nil)
 		if _, err := a.Authenticate(context.Background(), mine); err == nil || errors.Is(err, ErrUnavailable) != tc.fails || errors.Is(err, addon.ErrNotSignedIn) == tc.fails {
 			t.Errorf("%s: %v", name, err)
 		}
@@ -148,13 +153,13 @@ func TestTheAddOnFailing(t *testing.T) {
 // Fiber writes the next request over a token's memory. The add-on may keep it.
 func TestTheAddOnMayKeepTheToken(t *testing.T) {
 	tokens := newAuthenticatorTokens()
-	mine, _ := tokens.CreateToken("0000000000A", "a@b.com", "A", "")
+	mine, _ := tokens.CreateToken("0000000000A", "0000000000A", "a@b.com", "A", "")
 	memory := []byte(mine)
 	var kept string
 	a := NewAddOnAuthenticator(tokens, 0, func(_ context.Context, token string) (Identity, error) {
 		kept = token
-		return Identity{UserID: "0000000000A"}, nil
-	})
+		return Identity{PersonID: "0000000000A"}, nil
+	}, nil)
 	if _, err := a.Authenticate(context.Background(), unsafe.String(&memory[0], len(memory))); err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +173,7 @@ func TestTheAddOnMayKeepTheToken(t *testing.T) {
 // failure to read who they are, or to answer, is asked about again.
 func TestWatch(t *testing.T) {
 	tokens := newAuthenticatorTokens()
-	ada := Identity{UserID: "0000000000A", Email: "a@b.com"}
+	ada := Identity{PersonID: "0000000000A", Email: "a@b.com"}
 	if NewAuthenticator(tokens).Watch(context.Background(), nil) != nil {
 		t.Error("the server's own check watches")
 	}
@@ -177,7 +182,7 @@ func TestWatch(t *testing.T) {
 	a := NewAddOnAuthenticator(tokens, time.Millisecond, func(context.Context, string) (Identity, error) {
 		asked++
 		return ada, answers[asked-1]
-	})
+	}, nil)
 	out := a.Watch(context.Background(), func(context.Context) (Identity, error) {
 		if reads++; reads == 1 {
 			return Identity{}, errors.New("no database")
@@ -208,6 +213,69 @@ func TestWatch(t *testing.T) {
 	if after.Load() != n {
 		t.Error("still watching a connection that ended")
 	}
+}
+
+// The organization a recheck answers is the selected account's, asked for only
+// once the person may work there.
+func TestIdentifyAnswersTheSelectedAccountsOrganization(t *testing.T) {
+	const person, second = "0000000000A", "0000000000C"
+	tokens := newAuthenticatorTokens()
+	may, fails := true, error(nil)
+	var asked []string
+	a := NewAddOnAuthenticator(tokens, 0, func(_ context.Context, token string) (Identity, error) {
+		claims, err := tokens.ValidateSessionToken(token)
+		if err != nil {
+			return Identity{}, err
+		}
+		asked = append(asked, claims.Account)
+		if claims.Account == second {
+			return Identity{PersonID: person, OrganizationID: 2, OrganizationName: "Second"}, fails
+		}
+		return Identity{PersonID: person, OrganizationID: 1, OrganizationName: "First"}, nil
+	}, func(context.Context, string, string) (bool, error) { return may, nil })
+	who := Identity{PersonID: person, Account: second, Email: "a@b.com"}
+
+	got, err := a.Identify(t.Context(), who)
+	if err != nil || got.Account != second || got.OrganizationID != 2 || got.OrganizationName != "Second" {
+		t.Errorf("a second account: %+v, %v", got, err)
+	}
+	if got, err := a.Identify(t.Context(), Identity{PersonID: person}); err != nil || got.OrganizationID != 1 {
+		t.Errorf("their own: %+v, %v", got, err)
+	}
+
+	asked = nil
+	if err := a.Recheck(t.Context(), who); err != nil || !slices.Equal(asked, []string{""}) {
+		t.Errorf("a recheck asked about %q, %v", asked, err)
+	}
+
+	fails = errors.New("no database")
+	if _, err := a.Identify(t.Context(), who); !errors.Is(err, ErrUnavailable) {
+		t.Errorf("no organization to be had: %v", err)
+	}
+
+	unsigned := NewAddOnAuthenticator(noTokensForOthers{tokens}, 0, func(context.Context, string) (Identity, error) {
+		return Identity{PersonID: person}, nil
+	}, func(context.Context, string, string) (bool, error) { return true, nil })
+	if _, err := unsigned.Identify(t.Context(), who); !errors.Is(err, errNoToken) {
+		t.Errorf("no token on the account: %v", err)
+	}
+
+	may, asked = false, nil
+	if _, err := a.Identify(t.Context(), who); !errors.Is(err, ErrAccountNotAllowed) || !slices.Equal(asked, []string{""}) {
+		t.Errorf("once refused: asked about %q, %v", asked, err)
+	}
+}
+
+var errNoToken = errors.New("no token")
+
+// noTokensForOthers signs no session on another account than the person's.
+type noTokensForOthers struct{ TokenService }
+
+func (n noTokensForOthers) CreateToken(personID, accountID, email, name, picture string) (string, error) {
+	if accountID != personID {
+		return "", errNoToken
+	}
+	return n.TokenService.CreateToken(personID, accountID, email, name, picture)
 }
 
 // An add-on that hangs whatever ctx says, or panics, is one that failed: the
@@ -246,9 +314,9 @@ func TestAskAddOnTakesAnAnswerAtTheDeadline(t *testing.T) {
 func TestWatchAsksAtOnce(t *testing.T) {
 	a := NewAddOnAuthenticator(newAuthenticatorTokens(), time.Hour, func(context.Context, string) (Identity, error) {
 		return Identity{}, addon.ErrNotSignedIn
-	})
+	}, nil)
 	select {
-	case <-a.Watch(context.Background(), func(context.Context) (Identity, error) { return Identity{UserID: "0000000000A"}, nil }):
+	case <-a.Watch(context.Background(), func(context.Context) (Identity, error) { return Identity{PersonID: "0000000000A"}, nil }):
 	case <-time.After(5 * time.Second):
 		t.Fatal("not asked as the connection opened")
 	}
@@ -262,17 +330,32 @@ func TestWatchSurvivesAnAddOnThatPanics(t *testing.T) {
 			panic("no such member")
 		}
 		return Identity{}, addon.ErrNotSignedIn
-	})
+	}, nil)
 	select {
-	case <-a.Watch(context.Background(), func(context.Context) (Identity, error) { return Identity{UserID: "0000000000A"}, nil }):
+	case <-a.Watch(context.Background(), func(context.Context) (Identity, error) { return Identity{PersonID: "0000000000A"}, nil }):
 	case <-time.After(5 * time.Second):
 		t.Fatal("not asked again after a panic")
 	}
 }
 
+// A panic's value may quote an address: its line keeps the token out.
+func TestAnAddOnsPanicIsLoggedScrubbed(t *testing.T) {
+	var log bytes.Buffer
+	old := zlog.Logger
+	t.Cleanup(func() { zlog.Logger = old })
+	zlog.Logger = zerolog.New(&log)
+
+	_, err := AskAddOn(context.Background(), time.Minute, func(context.Context) (Identity, error) {
+		panic("asking /mcp?token=kept-out")
+	})
+	if !errors.Is(err, ErrUnavailable) || !strings.Contains(log.String(), `"panic":"asking /mcp?token=*"`) {
+		t.Errorf("err %v, log = %s", err, log.String())
+	}
+}
+
 type unsigned struct{ TokenService }
 
-func (unsigned) CreateToken(_, _, _, _ string) (string, error) { return "", errNotSessionToken }
+func (unsigned) CreateToken(_, _, _, _, _ string) (string, error) { return "", errNotSessionToken }
 
 // Who a session stands for is the Authenticator's to say. A reader that asked
 // ValidateSessionToken itself would let in the people an add-on keeps out.
@@ -315,7 +398,7 @@ func TestOnlyTheAuthenticatorValidatesSessions(t *testing.T) {
 
 // Without an add-on a person is who their session says.
 func TestIdentifyWithoutAnAddOn(t *testing.T) {
-	who := Identity{UserID: "u", Email: "a@example.com"}
+	who := Identity{PersonID: "u", Email: "a@example.com"}
 	if got, err := NewAuthenticator(nil).Identify(t.Context(), who); err != nil || got != who {
 		t.Errorf("identified %+v %v", got, err)
 	}
@@ -328,14 +411,14 @@ func TestRootAuthenticator(t *testing.T) {
 	a := NewRootAuthenticator(tokens)
 	session := func(email string) string {
 		t.Helper()
-		token, err := tokens.CreateToken("00000000001", email, "N", "p")
+		token, err := tokens.CreateToken("00000000001", "00000000001", email, "N", "p")
 		if err != nil {
 			t.Fatal(err)
 		}
 		return token
 	}
-	root := Identity{UserID: "00000000001", Email: rootaccount.Email, Name: "N", Picture: "p"}
-	person := Identity{UserID: "00000000003", Email: "a@example.com"}
+	root := Identity{PersonID: "00000000001", Email: rootaccount.Email, Name: "N", Picture: "p"}
+	person := Identity{PersonID: "00000000003", Email: "a@example.com"}
 
 	if who, err := a.Authenticate(t.Context(), session(rootaccount.Email)); err != nil || who != root {
 		t.Errorf("root: %+v, %v", who, err)

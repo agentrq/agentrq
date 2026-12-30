@@ -9,6 +9,7 @@ import {
   applyMachineEvent,
   applySessionEventToMachines,
 } from '../src/composables/useMachines.js'
+import { startPageAccount } from '../src/utils/pageAccount.js'
 
 const machine = (over = {}) => ({
   id: 'm1',
@@ -477,5 +478,19 @@ describe('useMachines', () => {
     h.m.handleEvent({ type: 'task.updated', payload: {} })
     h.m.handleEvent(undefined)
     expect(h.m.machines.value[0]).toEqual(machine())
+  })
+})
+
+describe('useMachines on a second account', () => {
+  it('reads the list again for a machine it lacks', async () => {
+    startPageAccount('ada')
+    const h = harness()
+    startPageAccount(null)
+    await h.m.requestCode()
+    expect(h.createEnrolmentCode).toHaveBeenCalledTimes(1)
+    await h.m.handleEvent({ type: 'machine.updated', payload: { id: 'm1' } })
+    expect(h.m.machines.value.map((m) => m.id)).toEqual(['m1'])
+    await h.m.handleEvent({ type: 'machine.updated', payload: { id: 'm1' } })
+    expect(h.fetchMachines).toHaveBeenCalledTimes(1)
   })
 })

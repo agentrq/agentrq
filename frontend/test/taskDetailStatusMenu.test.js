@@ -41,10 +41,11 @@ vi.mock('../src/composables/useCachedTasks', () => ({
 }))
 
 let createdAt = new Date().toISOString()
+let status = 'ongoing'
 const task = () => ({
   id: 't1',
   title: 'Untitled',
-  status: 'ongoing',
+  status,
   assignee: 'agent',
   body: 'Fix the login page redirect',
   createdAt,
@@ -191,5 +192,34 @@ describe('the status menu on a task page', () => {
     const holder = $('[data-test=status-trigger]').parentElement
     expect(holder.parentElement.lastElementChild).toBe(holder)
     expect(holder.className).toContain('self-stretch')
+  })
+})
+
+describe('a status the server refuses', () => {
+  it('says why, and links the task in the way', async () => {
+    const { useToasts } = await import('../src/composables/useToasts')
+    updateTaskStatus.mockRejectedValue(Object.assign(new Error('«Fix the login» is still ongoing'), { ongoingTask: { id: 't9', workspaceId: 'w1' } }))
+    await mount()
+    await open()
+    options()[0].click()
+    await settle()
+
+    expect(useToasts().toasts.value.at(-1)).toMatchObject({
+      message: 'Failed to update status: «Fix the login» is still ongoing',
+      link: { taskId: 't9', workspaceId: 'w1' },
+    })
+  })
+})
+
+describe('a paused task', () => {
+  it('says who can start it again, and offers no other status', async () => {
+    status = 'paused'
+    await mount()
+    status = 'ongoing'
+    const notices = [...document.querySelectorAll('[data-test=paused-notice]')]
+    expect(notices.at(-1).textContent).toContain('An admin of the account can start it again.')
+    const trigger = [...document.querySelectorAll('[data-test=status-trigger]')].at(-1)
+    expect(trigger.disabled).toBe(true)
+    expect(trigger.textContent).toContain('paused')
   })
 })

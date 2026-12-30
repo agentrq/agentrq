@@ -43,6 +43,10 @@ const ErrRequestTimeout err = "machine: no reply from the daemon before the dead
 // also written to the database: an attach arriving at a different instance
 // finds nothing here and needs to know where to look.
 type Registry struct {
+	// OnHeld is told of each connection as it becomes held. Set before any is
+	// made; optional.
+	OnHeld func(Identity)
+
 	instanceID string
 
 	mu    sync.RWMutex
@@ -50,6 +54,13 @@ type Registry struct {
 	// caps is what each held connection's hello said it can do. Kept per
 	// connection: a reconnect may be a different daemon version.
 	caps map[int64][]string
+	// held are the machines whose connection nothing is sent to.
+	held map[int64]bool
+	// users is whose each connected machine is.
+	users map[int64]int64
+	// holds counts HoldAccount by account: what was read before one says
+	// nothing after it.
+	holds map[int64]uint64
 
 	pendingMu sync.RWMutex
 	pending   map[string]chan wire.Control
@@ -62,7 +73,7 @@ type Registry struct {
 // configured value. Two instances sharing an id would route to each other's
 // sockets.
 func NewRegistry(instanceID string) *Registry {
-	return &Registry{instanceID: instanceID, conns: map[int64]Conn{}, caps: map[int64][]string{}, pending: map[string]chan wire.Control{}}
+	return &Registry{instanceID: instanceID, conns: map[int64]Conn{}, caps: map[int64][]string{}, held: map[int64]bool{}, users: map[int64]int64{}, holds: map[int64]uint64{}, pending: map[string]chan wire.Control{}}
 }
 
 // InstanceID names this process.
@@ -77,10 +88,16 @@ func (r *Registry) InstanceID() string { return r.instanceID }
 // closing while holding the lock would block every other machine's traffic on
 // one socket's shutdown.
 func (r *Registry) Add(machineID int64, c Conn) (displaced Conn) {
+	return r.add(machineID, 0, c, false, r.Holds(0))
+}
+
+func (r *Registry) add(machineID, userID int64, c Conn, held bool, holds uint64) (displaced Conn) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	displaced = r.conns[machineID]
 	r.conns[machineID] = c
+	r.held[machineID] = held || r.holds[userID] != holds
+	r.users[machineID] = userID
 	delete(r.caps, machineID) // until this connection's hello says otherwise
 	return displaced
 }
@@ -102,6 +119,43 @@ func (r *Registry) Remove(machineID int64, c Conn) bool {
 	}
 	delete(r.conns, machineID)
 	delete(r.caps, machineID)
+	delete(r.held, machineID)
+	delete(r.users, machineID)
+	return true
+}
+
+// HoldAccount holds every connected machine of an account somebody has just
+// left, until each is checked again at its next word or pong.
+func (r *Registry) HoldAccount(userID int64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.holds[userID]++
+	for machineID, owner := range r.users {
+		if owner == userID {
+			r.held[machineID] = true
+		}
+	}
+}
+
+// Holds is how often an account's machines were held: read it before asking
+// whether one is to be held, and give it to Hold.
+func (r *Registry) Holds(userID int64) uint64 {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.holds[userID]
+}
+
+// Hold keeps a machine's connection, while it is still this one, from those who
+// would send to it: to them it is not connected. It lets one in only if the
+// account's machines were not held since holds was read, and reports whether
+// the answer was taken.
+func (r *Registry) Hold(machineID int64, c Conn, held bool, holds uint64) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.conns[machineID] != c || (!held && r.holds[r.users[machineID]] != holds) {
+		return held
+	}
+	r.held[machineID] = held
 	return true
 }
 
@@ -110,7 +164,7 @@ func (r *Registry) Get(machineID int64) (Conn, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	c, ok := r.conns[machineID]
-	if !ok {
+	if !ok || r.held[machineID] {
 		return nil, ErrNotConnected
 	}
 	return c, nil
@@ -135,6 +189,36 @@ func (r *Registry) HasCapability(machineID int64, capability string) bool {
 	return slices.Contains(r.caps[machineID], capability)
 }
 
+// current reports whether c is the connection held here for the machine.
+func (r *Registry) current(machineID int64, c Conn) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.conns[machineID] == c
+}
+
+// Says is what the machine's connection here, held or not, has said of
+// capability: said is false until its hello is read, and stays so when that
+// could not be.
+func (r *Registry) Says(machineID int64, capability string) (connected, said, can bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	_, connected = r.conns[machineID]
+	caps, said := r.caps[machineID]
+	return connected, said, slices.Contains(caps, capability)
+}
+
+// Holding is the machine's connection and whether it said it can do
+// capability, read at once: a reconnect may be another daemon version.
+func (r *Registry) Holding(machineID int64, capability string) (Conn, bool, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	c, ok := r.conns[machineID]
+	if !ok || r.held[machineID] {
+		return nil, false, ErrNotConnected
+	}
+	return c, slices.Contains(r.caps[machineID], capability), nil
+}
+
 // Send delivers a frame to a machine held by this instance.
 func (r *Registry) Send(machineID int64, f wire.Frame) error {
 	c, err := r.Get(machineID)
@@ -142,6 +226,36 @@ func (r *Registry) Send(machineID int64, f wire.Frame) error {
 		return err
 	}
 	return c.Send(f)
+}
+
+// sendEnding is Send for a frame that ends something, an agent or a terminal's
+// stream, which a held machine is sent too: nothing else would end it.
+func (r *Registry) sendEnding(machineID int64, f wire.Frame) error {
+	r.mu.RLock()
+	c, ok := r.conns[machineID]
+	r.mu.RUnlock()
+	if !ok {
+		return ErrNotConnected
+	}
+	return c.Send(f)
+}
+
+// isHeld is whether the machine's connection here is held.
+func (r *Registry) isHeld(machineID int64) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.held[machineID]
+}
+
+// Recheck has a machine's daemon answer now, so that a held one just let in is
+// looked at again at once.
+func (r *Registry) Recheck(machineID int64) {
+	r.mu.RLock()
+	c := r.conns[machineID]
+	r.mu.RUnlock()
+	if p, ok := c.(interface{ Ping() }); ok {
+		p.Ping()
+	}
 }
 
 // Count is how many daemons this instance is holding, for metrics and for
@@ -177,6 +291,8 @@ func (r *Registry) Drop(machineID int64) bool {
 	if ok {
 		delete(r.conns, machineID)
 		delete(r.caps, machineID)
+		delete(r.held, machineID)
+		delete(r.users, machineID)
 	}
 	r.mu.Unlock()
 
@@ -223,6 +339,10 @@ func (r *Registry) Deliver(c wire.Control) bool {
 // other failure, and it is the caller's job to decide what "no answer" means
 // for whatever it was asking; this package has no opinion on it.
 func (r *Registry) Ask(ctx context.Context, machineID int64, c wire.Control, timeout time.Duration) (wire.Control, error) {
+	return r.ask(ctx, machineID, c, timeout, r.Send)
+}
+
+func (r *Registry) ask(ctx context.Context, machineID int64, c wire.Control, timeout time.Duration, send func(int64, wire.Frame) error) (wire.Control, error) {
 	if c.ID == "" {
 		c.ID = uuid.NewString()
 	}
@@ -241,7 +361,7 @@ func (r *Registry) Ask(ctx context.Context, machineID int64, c wire.Control, tim
 	if err != nil {
 		return wire.Control{}, fmt.Errorf("machine: build request: %w", err)
 	}
-	if err := r.Send(machineID, f); err != nil {
+	if err := send(machineID, f); err != nil {
 		return wire.Control{}, err
 	}
 

@@ -195,3 +195,22 @@ func TestTurnQueue(t *testing.T) {
 		}
 	})
 }
+
+// Archiving a workspace stops every turn its links hold.
+func TestLinkTasks(t *testing.T) {
+	s := newStarts()
+	l := &link{e: &engineV1{q: s.queue}}
+	s.queue.deliver(2, "a", "", nil)
+	s.queue.deliver(1, "b", "", nil)
+	got := l.Tasks()
+	slices.Sort(got)
+	if !slices.Equal(got, []int64{1, 2}) {
+		t.Errorf("running and queued: %v", got)
+	}
+	s.queue.finish(2)
+	s.waitStarted(t, "2a", "1b")
+	s.queue.finish(1)
+	if got := l.Tasks(); len(got) != 0 {
+		t.Errorf("after both ended: %v", got)
+	}
+}

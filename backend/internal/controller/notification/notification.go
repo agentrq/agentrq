@@ -8,10 +8,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sync/atomic"
+	"time"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
+	"github.com/agentrq/agentrq/backend/internal/repository/noticerepo"
 	"github.com/agentrq/agentrq/backend/internal/service/memq"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
@@ -32,10 +35,14 @@ type (
 		// KeptOut is whether an account is kept from signing in, which is then
 		// sent nothing; nil keeps nobody out.
 		KeptOut func(ctx context.Context, userID int64) bool
+		// ClosedWelcome is what the welcome email says in place of the account
+		// being ready, of an add-on that closes new accounts; empty without one.
+		ClosedWelcome string
 	}
 
 	Controller interface {
 		Start(ctx context.Context) error
+		EmailAccount(ctx context.Context, userID int64, subject, body string) error
 	}
 
 	controller struct {
@@ -48,6 +55,11 @@ type (
 
 		smtpEnabled bool
 		keptOut     func(ctx context.Context, userID int64) bool
+
+		closedWelcome string
+		retryDelays   []time.Duration
+		// waiting is the emails held to be sent again.
+		waiting atomic.Int64
 	}
 )
 
@@ -71,6 +83,9 @@ func New(p Params) (Controller, error) {
 
 		smtpEnabled: p.SMTPEnabled,
 		keptOut:     p.KeptOut,
+
+		closedWelcome: p.ClosedWelcome,
+		retryDelays:   retryDelays,
 	}
 
 	// Add workers for email queue
@@ -87,7 +102,7 @@ func New(p Params) (Controller, error) {
 }
 
 func (c *controller) Start(ctx context.Context) error {
-	res, err := c.pubsub.Subscribe(ctx, pubsub.SubscribeRequest{PubSubID: entity.PubSubTopicCRUD})
+	res, err := c.pubsub.Subscribe(ctx, pubsub.SubscribeRequest{PubSubID: entity.PubSubTopicCRUD, Buffer: noticerepo.Buffer})
 	if err != nil {
 		return fmt.Errorf("failed to subscribe to global topic: %w", err)
 	}
@@ -95,13 +110,14 @@ func (c *controller) Start(ctx context.Context) error {
 	zlog.Info().Msg("[notification] started controller")
 
 	go func() {
+		defer res.Done()
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case msg, ok := <-res.Events:
 				if !ok {
-					zlog.Warn().Msg("[notification] pubsub channel closed")
+					zlog.Info().Msg("[notification] pubsub channel closed")
 					return
 				}
 
@@ -121,6 +137,7 @@ func (c *controller) Start(ctx context.Context) error {
 
 func (c *controller) processEvent(ctx context.Context, event entity.CRUDEvent) {
 	defer recovery.Log("[notification] handling an event")
+	ctx = noticerepo.Event(ctx)
 	switch event.ResourceType {
 	case entity.ResourceTask:
 		c.handleTaskEvent(ctx, event)
@@ -181,7 +198,10 @@ func (c *controller) handleTaskEvent(ctx context.Context, event entity.CRUDEvent
 	// Not ActionTaskComplete: a completion raises ActionTaskUpdate too, and
 	// would email twice.
 	case entity.ActionTaskUpdate:
-		c.NotifyTaskStatusUpdated(workspace, task)
+		// An edit, a move or a reply is an update too, and no status update.
+		if event.StatusChanged {
+			c.NotifyTaskStatusUpdated(workspace, task)
+		}
 	case entity.ActionTaskAllowAllCommandsToggle:
 		c.NotifyTaskAllowAllCommandsToggled(workspace, task)
 	}

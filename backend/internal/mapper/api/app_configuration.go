@@ -8,10 +8,12 @@ import (
 	"encoding/json"
 	"strconv"
 
-	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
+
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
 // FromAppConfigurationEntitiesToHTTPResponse renders the stored config blocks.
@@ -36,6 +38,7 @@ func fromAppConfigurationEntityToView(e entity.AppConfiguration) view.AppConfigu
 		v.AddOn = &view.AppConfigurationAddOn{
 			Name: e.AddOn.Name, License: e.AddOn.License, LicenseURL: e.AddOn.LicenseURL,
 			LicenseEmail: e.AddOn.LicenseEmail, LicenseSubject: e.AddOn.LicenseSubject,
+			LicenseField: e.AddOn.LicenseField, ServerLicensed: e.AddOn.ServerLicensed,
 			EnabledEnv: e.AddOn.EnabledEnv, OffReason: e.AddOn.OffReason,
 		}
 	}
@@ -55,7 +58,7 @@ func FromHTTPRequestToUpdateAppConfigurationRequestEntity(c fiber.Ctx) *entity.U
 // adminID is the admin signed in to the admin pages, whom the admin
 // middleware names.
 func adminID(c fiber.Ctx) int64 {
-	id, _ := c.Locals("user_id").(string)
+	id := signedin.PersonID(c)
 	return monoflake.IDFromBase62(id).Int64()
 }
 

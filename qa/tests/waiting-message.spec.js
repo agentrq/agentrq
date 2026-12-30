@@ -25,7 +25,10 @@ test('a message sent while the agent is away says so, and reaches it when it is 
   let stream = await openStream(origin, token, session)
   const task = await createTask(page, workspace.id, unique('waiting'), 'notstarted')
   await setTaskStatus(page, workspace.id, task.id, 'ongoing')
+  // Asked for once the page has the task: a message sent before that is not shown.
+  const loaded = page.waitForResponse((r) => r.url().endsWith(`/tasks/${task.id}/plan`))
   await page.goto(`/workspaces/${workspace.id}/tasks/${task.id}`)
+  await loaded
 
   stream.close()
   await page.waitForTimeout(500)

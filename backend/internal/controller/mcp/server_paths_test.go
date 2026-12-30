@@ -134,7 +134,7 @@ func TestToolsRememberTheSessionsTask(t *testing.T) {
 	t.Run("getTask with no task named", func(t *testing.T) {
 		replies := 0
 		ps := permissionServer(t, &replies)
-		ps.getNextTask = func(context.Context) (entity.Task, error) { return entity.Task{ID: 77, Title: "next"}, nil }
+		ps.getNextTask = func(context.Context, []string) (entity.Task, error) { return entity.Task{ID: 77, Title: "next"}, nil }
 		ss := namedSession(t, ps, "session-next")
 
 		res, _, _ := ps.handleGetTask(context.Background(), callOn(ss), GetTaskParams{})
@@ -473,16 +473,19 @@ func TestNotificationMiddleware_RebindsARequestAlreadyAsked(t *testing.T) {
 	}
 }
 
-// A request nothing can be filed under is not relayed to anyone.
-func TestNotificationMiddleware_DropsARequestWithNoTask(t *testing.T) {
+// A request nothing can be filed under is shown to nobody, and refused.
+func TestNotificationMiddleware_RefusesARequestWithNoTask(t *testing.T) {
 	replies := 0
 	ps := permissionServer(t, &replies)
 	ps.sessionTasks = map[string]int64{}
 	ps.listTasks = func(context.Context, ListTasksFilter) ([]entity.Task, error) { return nil, nil }
 	ss := namedSession(t, ps, "session-lost")
+	link := verdictLink{fakeLink: &fakeLink{id: "session-lost"}, delivered: make(chan string, 1)}
+	ps.AttachAgentLink(link)
 
 	relayThroughMiddleware(t, ps, middlewareRequest(ss, agentlink.PermissionRequest{RequestID: "req-lost", ToolName: "Write"}))
 
+	awaitVerdict(t, link, "req-lost=deny")
 	if replies != 0 {
 		t.Errorf("a request with no task was posted (%d replies)", replies)
 	}

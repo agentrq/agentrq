@@ -31,6 +31,15 @@ func (tokens) ValidateToken(s string) (*auth.Claims, error) {
 	return withPrefix(s, "tok-")
 }
 
+// "mbr-<user>" is a token a member made for alice's account.
+func (t tokens) AgentClaimsUnasked(token string) (*auth.Claims, error) {
+	if claims, err := withPrefix(token, "mbr-"); err == nil {
+		claims.Member, claims.Subject = claims.Subject, "alice"
+		return claims, nil
+	}
+	return t.ValidateToken(token)
+}
+
 func withPrefix(s, prefix string) (*auth.Claims, error) {
 	if len(s) > 4 && s[:4] == prefix {
 		return &auth.Claims{RegisteredClaims: jwt.RegisteredClaims{Subject: s[4:]}}, nil
@@ -256,6 +265,20 @@ func TestRetryAfterRoundsUpToAWholeSecond(t *testing.T) {
 	} {
 		if got := retryAfter(d); got != want {
 			t.Errorf("retryAfter(%v) = %q, want %q", d, got, want)
+		}
+	}
+}
+
+// A member's agent is counted as the member's, not as the account's owner.
+func TestLimitsAMembersAgentAsTheMember(t *testing.T) {
+	h := newHandler(100, 1)
+	for i, tc := range []struct {
+		token string
+		want  int
+	}{{"mbr-bob", http.StatusOK}, {"mbr-bob", http.StatusTooManyRequests}, {"tok-alice", http.StatusOK}, {"tok-bob", http.StatusTooManyRequests}} {
+		w := serve(h, "203.0.113.7:4000", map[string]string{"Authorization": "Bearer " + tc.token})
+		if w.Code != tc.want {
+			t.Errorf("request %d with %s: got %d, want %d", i+1, tc.token, w.Code, tc.want)
 		}
 	}
 }

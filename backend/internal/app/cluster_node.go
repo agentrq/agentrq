@@ -60,6 +60,8 @@ type clusterNode struct {
 	// lapsed reports the node lease lapsed, which silences this instance in
 	// the live list; nil without a lease.
 	lapsed func() bool
+	// databaseAway reports the database lost; set before anything is served.
+	databaseAway func() bool
 }
 
 // clusterHeld is what an instance holds for an account in its own memory,
@@ -130,19 +132,20 @@ func newClusterNode(cl ClusterConfig, clients *clientip.Resolver, held clusterHe
 	bus.Forward(notify)
 
 	n := &clusterNode{
-		internal:   fiber.New(fiber.Config{BodyLimit: 4 * 1024 * 1024}),
-		listener:   ln,
-		owned:      owned,
-		metrics:    m,
-		notify:     notify,
-		accounts:   accounts,
-		instanceID: cl.InstanceID,
+		internal:     fiber.New(fiber.Config{BodyLimit: 4 * 1024 * 1024}),
+		listener:     ln,
+		owned:        owned,
+		metrics:      m,
+		notify:       notify,
+		accounts:     accounts,
+		instanceID:   cl.InstanceID,
+		databaseAway: func() bool { return false },
 	}
 	// fasthttp recovers nothing, unlike the public listener's net/http.
 	n.internal.Use(fiberrecover.New(fiberrecover.Config{EnableStackTrace: true, StackTraceHandler: func(_ fiber.Ctx, v any) {
 		recovery.Report("cluster: an internal request", v)
 	}}))
-	n.record = clusteraccount.New(owned, clients.Trusted, accounts.Fenced)
+	n.record = clusteraccount.New(owned, clients.Trusted, accounts.Fenced, func() bool { return n.databaseAway() })
 	_, n.routes = internalapi.New(internalapi.Params{Router: n.internal, Auth: auth, InstanceID: cl.InstanceID, OnRefuse: refusedBy(m), Release: accounts.Release, Fenced: accounts.Fenced})
 	return n, nil
 }
@@ -180,6 +183,10 @@ func (n *clusterNode) instances(ctx context.Context) (entity.ClusterInstances, e
 	}
 	return n.members.Instances(ctx)
 }
+
+// away reports that this instance has lost the database and does not serve
+// its accounts yet.
+func (n *clusterNode) away() bool { return n.members != nil && n.members.Away() }
 
 // drain marks this instance draining in the live list, so the next list
 // leaves it out. Nothing without membership.

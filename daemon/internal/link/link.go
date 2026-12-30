@@ -40,10 +40,13 @@ type Dialer interface {
 // server restarted would need somebody to walk over to that machine, which is
 // the one thing this whole system exists to avoid.
 type Link struct {
-	Profile    string
-	URL        string
-	Identity   Identity
-	Dialer     Dialer
+	Profile  string
+	URL      string
+	Identity Identity
+	Dialer   Dialer
+	// KeepToken stores the token the server replaces Identity's with; nil,
+	// this daemon keeps the one it has.
+	KeepToken  func(token string) error
 	Supervisor *supervisor.Supervisor
 	Log        *slog.Logger
 
@@ -86,13 +89,20 @@ type Link struct {
 	ListAgentSignIn func(ctx context.Context, profile, agent string) wire.AgentSignIn
 	SaveAgentKey    func(ctx context.Context, profile string, req wire.SaveAgentKey) (wire.AgentSignIn, error)
 
-	streams  *streams
-	viewers  *viewerCount
-	restored bool
+	// siblings are the daemon's links; nil for one on its own.
+	siblings *Siblings
+	// owed are sessions to start again on the next connection, under mu.
+	owed []restore.Session
+
+	streams *streams
+	unheard *unheard
+	viewers *viewerCount
 	// answered is whether the last connection's server answered a keepalive.
 	// Run's goroutine only, which is also the one that reads the socket.
 	answered bool
 	switches typedSwitches
+	// interrupting are the sessions with an Esc not yet read.
+	interrupting sync.Map
 	// beat asks for a heartbeat now, so the panel hears a new cap at once.
 	beat chan struct{}
 
@@ -115,6 +125,7 @@ func New(profile, url string, id Identity, d Dialer, s *supervisor.Supervisor, l
 		PingEvery:      pingPeriod,
 		HeartbeatEvery: DefaultHeartbeat,
 		streams:        newStreams(),
+		unheard:        newUnheard(),
 		viewers:        newViewerCount(),
 		beat:           make(chan struct{}, 1),
 	}
@@ -122,7 +133,7 @@ func New(profile, url string, id Identity, d Dialer, s *supervisor.Supervisor, l
 
 // Run connects, serves, and reconnects until the context ends.
 func (l *Link) Run(ctx context.Context) error {
-	attempt := 0
+	attempt, sentOn := 0, false
 	for {
 		l.answered = false
 		err := l.once(ctx)
@@ -134,8 +145,12 @@ func (l *Link) Run(ctx context.Context) error {
 		wait := Backoff(attempt, l.Rand)
 		// The first ping goes out PingEvery after the dial, so an answer means
 		// the server kept this daemon that long and was still there. One that
-		// refuses it, or stays silent, is backed off as before.
-		if l.answered {
+		// refuses it, or stays silent, is backed off as before. One that sends
+		// it elsewhere (1001) may do so sooner, and worked too: once, or two
+		// that disagree on whose machine it is are dialled for ever.
+		again := sentOn
+		sentOn = websocket.IsCloseError(err, websocket.CloseGoingAway)
+		if l.answered || sentOn && !again {
 			attempt, wait = 1, Resume(l.Rand)
 		}
 		// Logged at the level it deserves: a machine that cannot reach its
@@ -168,6 +183,16 @@ func (l *Link) once(ctx context.Context) error {
 	}
 
 	conn := newConn(ws, l.PingEvery)
+	conn.lastScreen = l.streams.lastScreen
+	conn.keepScreen = l.streams.keepScreen
+	conn.unheard = l.unheard
+	conn.waiting = l.waiting
+	conn.live = func() *Conn {
+		if live := l.current(); live != nil {
+			return live.conn
+		}
+		return nil
+	}
 	defer func() {
 		l.setLive(nil)
 		_ = conn.Close()
@@ -185,6 +210,10 @@ func (l *Link) once(ctx context.Context) error {
 		// A peer may send a pong unasked, at any time: it is no answer.
 		if data == keepalive {
 			l.answered = true
+			// A server that holds the machine reads its reports and drops them.
+			if at := conn.pinged.Swap(0); at != 0 && !l.waiting() {
+				l.unheard.heard(time.Unix(0, at))
+			}
 		}
 		_ = ws.SetReadDeadline(time.Now().Add(pongWait))
 		return nil
@@ -196,6 +225,12 @@ func (l *Link) once(ctx context.Context) error {
 		<-connCtx.Done()
 		_ = conn.Close()
 	}()
+
+	// Before the hello, at which the backend forgets the sessions it does not list.
+	// A server that says when it takes the machine is told then what runs.
+	waiting := resp != nil && resp.Header.Get(wire.AcceptsHeader) != ""
+	sayable := func(k unheardState) bool { return !waiting || ended(k) }
+	l.sayAgain(conn, sayable)
 
 	hostname, _ := os.Hostname()
 	if err := conn.Control(wire.Control{Op: wire.OpHello, Body: mustJSON(wire.Hello{
@@ -212,7 +247,11 @@ func (l *Link) once(ctx context.Context) error {
 		return fmt.Errorf("hello: %w", err)
 	}
 	l.Log.Info("connected to the backend")
-	l.setLive(&liveConn{ctx: connCtx, conn: conn})
+	// A server that says when the machine is accepted is waited for: nothing
+	// saved is started on a machine it holds.
+	l.setLive(&liveConn{ctx: connCtx, conn: conn, waiting: waiting})
+	// Reported since, with no connection live.
+	l.sayAgain(conn, func(k unheardState) bool { return k.at.IsZero() && sayable(k) })
 
 	// The sessions that lived through the gap have pumps pointing at the
 	// socket that went. They are moved onto this one, and anything somebody is
@@ -228,17 +267,29 @@ func (l *Link) once(ctx context.Context) error {
 		go l.Updater.Watch(connCtx, conn)
 	}
 
-	// Once, on the first connection that works. A reconnect is not a restart,
-	// and restoring again would start a second copy of everything.
-	if !l.restored {
-		l.restored = true
-		for _, s := range l.Pending {
-			l.Restore(connCtx, conn, s)
-		}
-		l.Pending = nil
+	if !waiting {
+		l.bringPending(connCtx, conn)
 	}
 
 	return l.serve(connCtx, ws, conn)
+}
+
+// bringPending starts the agents waiting for a connection the server takes.
+func (l *Link) bringPending(ctx context.Context, conn *Conn) {
+	// Marked before they are taken, so no restart begins in between and leaves
+	// them out of its note. With one claimed, they are left for the note, and
+	// taken should it not happen.
+	done, ok := l.Supervisor.RestoringUnlessRestarting()
+	if !ok {
+		l.Supervisor.AfterRestart(func() { l.bringBack(l.takeOwed()) })
+		return
+	}
+	defer done()
+	// Taken once: a reconnect is not a restart, and restoring again would start
+	// a second copy of everything.
+	for _, s := range l.takeOwed() {
+		l.Restore(ctx, conn, s)
+	}
 }
 
 // DefaultHeartbeat is how often the machine reports itself.
@@ -348,6 +399,11 @@ func (l *Link) dispatch(ctx context.Context, conn *Conn, f wire.Frame) {
 	}
 
 	switch c.Op {
+	case wire.OpAccepted:
+		if l.accepted() {
+			l.sayAgain(conn, func(k unheardState) bool { return !ended(k) })
+		}
+		l.bringPending(ctx, conn)
 	case wire.OpAttach, wire.OpDetach:
 		l.attach(c)
 	case wire.OpStartSession:
@@ -377,6 +433,15 @@ func (l *Link) dispatch(ctx context.Context, conn *Conn, f wire.Frame) {
 		go l.acpGateway(conn, c)
 	case wire.OpSessionLimit:
 		l.sessionLimit(c)
+	case wire.OpRenewToken:
+		l.renewToken(conn, c)
+	case wire.OpInterruptSession:
+		// Its own goroutine: a program that reads nothing lets the terminal
+		// fill, and the write waits.
+		go l.interrupt(c)
+	case wire.OpKillSession:
+		// Its own goroutine: a program slow to leave takes seconds.
+		go l.stopSession(ctx, conn, c)
 	case wire.OpRemoveForkDir:
 		// Its own goroutine too: git and deleting a whole tree can take a
 		// minute, and every session on the machine rides this socket.
@@ -393,6 +458,64 @@ func (l *Link) handle(ctx context.Context, conn *Conn, c wire.Control) {
 	}
 }
 
+// interrupt types Esc into one of this profile's sessions, as a person at its
+// terminal would. Never over an open question, where Esc is an answer, nor
+// once no turn runs: the person's page may be a heartbeat behind.
+func (l *Link) interrupt(c wire.Control) {
+	var req wire.InterruptSession
+	if err := json.Unmarshal(c.Body, &req); err != nil {
+		l.Log.Warn("unreadable interrupt", "error", err)
+		return
+	}
+	pump, ok := l.streams.get(req.SessionID)
+	if !ok || !l.Supervisor.Owns(l.Profile, req.SessionID) {
+		l.Log.Info("no session to interrupt", "session", req.SessionID)
+		return
+	}
+	if pump.Screen.Asking() {
+		l.Log.Info("not interrupting a session with an open question", "session", req.SessionID)
+		return
+	}
+	if !pump.Screen.Interruptible() {
+		l.Log.Info("not interrupting a session with no turn running", "session", req.SessionID)
+		return
+	}
+	// One Esc at a time: more asked while the program reads nothing would all
+	// reach it after the turn they were meant for.
+	if _, waiting := l.interrupting.LoadOrStore(req.SessionID, struct{}{}); waiting {
+		l.Log.Info("an interrupt already waits to be read", "session", req.SessionID)
+		return
+	}
+	defer l.interrupting.Delete(req.SessionID)
+	// Owned, so it is held; one that ends meanwhile refuses the write.
+	sess, err := l.Supervisor.Get(req.SessionID)
+	if err == nil && sess.PTY() != nil {
+		_, err = sess.PTY().Write([]byte{0x1b})
+	}
+	if err != nil {
+		l.Log.Warn("could not interrupt a session", "session", req.SessionID, "error", err)
+	}
+}
+
+// stopSession passes a kill to the supervisor, and tells a server that waits
+// for the answer whether the agent ended.
+func (l *Link) stopSession(ctx context.Context, conn *Conn, c wire.Control) {
+	err := l.Supervisor.Handle(ctx, l.Profile, c, conn)
+	if err != nil {
+		l.Log.Warn("could not stop a session", "error", err)
+	}
+	// A server older than the answer sends no id.
+	var req wire.KillSession
+	if c.ID == "" || json.Unmarshal(c.Body, &req) != nil {
+		return
+	}
+	res := wire.StopResult{SessionID: req.SessionID}
+	if err != nil {
+		res.Error = strings.TrimPrefix(err.Error(), supervisor.ErrStillRunning.Error()+": ")
+	}
+	_ = conn.Control(wire.Control{ID: c.ID, Op: wire.OpStopResult, Body: mustJSON(res)})
+}
+
 // capturingReporter passes state reports through and remembers the last
 // failure, so it can be logged where the machine's owner will see it.
 type capturingReporter struct {
@@ -405,6 +528,8 @@ type capturingReporter struct {
 	// progress shows the launch in its terminal before the agent is running;
 	// nil when its stream is made only once it is.
 	progress supervisor.Progress
+	// reserved is called once the session is held; nil when nobody waits.
+	reserved func()
 	// lastWords is the last line the agent printed, set once its terminal is
 	// read. A failing exit carries it as the reason, because nobody can open
 	// the terminal of a session that has ended.
@@ -412,6 +537,12 @@ type capturingReporter struct {
 }
 
 func (r *capturingReporter) Progress() supervisor.Progress { return r.progress }
+
+func (r *capturingReporter) Reserved() {
+	if r.reserved != nil {
+		r.reserved()
+	}
+}
 
 func (r *capturingReporter) ReportSessionState(st wire.SessionState) error {
 	if st.Error == "" && st.ExitCode != nil && *st.ExitCode != 0 && r.lastWords != nil {
@@ -457,13 +588,13 @@ func (l *Link) updateNow(ctx context.Context, conn *Conn, c wire.Control) {
 	go func() {
 		if err := l.Updater.Apply(ctx, req.Version); err != nil {
 			l.Log.Error("update refused", "approved", req.Version, "error", err)
-			l.report(conn, c.ID, err.Error())
+			l.report(conn, c.ID, toldTo(l.Profile, err))
 			// A release came out after the offer. Offer it now, or the panel
 			// keeps the old version and the button fails until the hourly check.
 			if errors.Is(err, ErrNotWhatWasApproved) {
 				l.Updater.Check(ctx, conn)
 			}
-			l.recoverFrom(ctx, conn, err)
+			l.recoverFrom(err)
 		}
 	}()
 }
@@ -477,31 +608,36 @@ func (l *Link) restartNow(ctx context.Context, conn *Conn, c wire.Control) {
 	go func() {
 		if err := l.Restarter.Now(ctx); err != nil {
 			l.Log.Error("restart failed", "error", err)
-			l.report(conn, c.ID, err.Error())
-			l.recoverFrom(ctx, conn, err)
+			l.report(conn, c.ID, toldTo(l.Profile, err))
+			l.recoverFrom(err)
 		}
 	}()
 }
 
 // recoverFrom starts again, in this process, the agents a handover stopped for
-// a restart that did not happen — the next daemon was going to, and there is
-// not one. Only this link's; another profile's are reported lost.
-func (l *Link) recoverFrom(ctx context.Context, conn *Conn, err error) {
-	if !errors.Is(err, ErrNotRestarted) {
+// a restart that did not happen: the next daemon was going to, and there is
+// not one. Every profile's, each over its own link.
+func (l *Link) recoverFrom(err error) {
+	var off *calledOff
+	if !errors.As(err, &off) {
 		return
 	}
-	note, takeErr := restore.Take(l.Restarter.StateDir, time.Now())
-	if takeErr != nil {
-		l.Log.Warn("cannot bring the stopped sessions back", "error", takeErr)
+	if off.broughtBack != nil {
+		defer off.broughtBack()
 	}
-	for _, s := range note.Sessions {
-		if s.Profile != l.Profile {
-			l.Log.Warn("a session of another profile was stopped and is not coming back", "session", s.ID)
+	owed := map[*Link][]restore.Session{}
+	for _, s := range off.sessions {
+		peer := l.peer(s.Profile)
+		if peer == nil {
+			l.Log.Warn("a session of a profile with no connection was stopped and is not coming back", "session", s.ID)
+			l.Supervisor.Abandon(s.ID)
 			continue
 		}
-		l.Restore(ctx, conn, s)
+		owed[peer] = append(owed[peer], s)
 	}
-	l.Supervisor.Abandon()
+	for peer, sessions := range owed {
+		peer.bringBack(sessions)
+	}
 }
 
 // sessionLimit applies the server's limit for this profile, which wins over
@@ -520,7 +656,7 @@ func (l *Link) sessionLimit(c wire.Control) {
 	if !l.Supervisor.SetServerLimit(l.Profile, *req.Limit) {
 		return
 	}
-	l.Log.Info("the server set this account's session limit", "limit", req.Limit)
+	l.Log.Info("the server set this account's session limit", "limit", *req.Limit)
 	select {
 	case l.beat <- struct{}{}:
 	default:
@@ -538,14 +674,43 @@ func (l *Link) caps() *wire.SessionCaps {
 
 // capabilities is what the hello says this daemon can do.
 func (l *Link) capabilities() []string {
-	caps := []string{wire.CapabilityFork, wire.CapabilityForkCleanup, wire.CapabilityClaudeOptions, wire.CapabilityAutocompact, wire.CapabilityACPVersion, wire.CapabilityProfileSessions, wire.CapabilityCustomAgents, wire.CapabilityAcpGateway, wire.CapabilityAgentSignIn}
+	caps := []string{wire.CapabilityFork, wire.CapabilityForkCleanup, wire.CapabilityClaudeOptions, wire.CapabilityAutocompact, wire.CapabilityACPVersion, wire.CapabilityProfileSessions, wire.CapabilityCustomAgents, wire.CapabilityAcpGateway, wire.CapabilityAgentSignIn, wire.CapabilityStopResult, wire.CapabilityInterrupt, wire.CapabilityAwaitsAccept}
 	if l.Restarter != nil {
 		caps = append(caps, wire.CapabilityRestart)
 	}
 	if l.Updater != nil {
 		caps = append(caps, wire.CapabilityUpdate)
 	}
+	if l.KeepToken != nil {
+		caps = append(caps, wire.CapabilityRenewToken)
+	}
 	return caps
+}
+
+// ErrKeptUnknown is a [Link.KeepToken] that cannot say the old token is what
+// is stored.
+var ErrKeptUnknown = errors.New("link: which machine token is stored is not known")
+
+// renewToken keeps the token the server sent and connects again with it, which
+// ends the old one. Sessions run on.
+func (l *Link) renewToken(conn *Conn, c wire.Control) {
+	var req wire.RenewToken
+	if err := json.Unmarshal(c.Body, &req); err != nil || req.Token == "" || l.KeepToken == nil {
+		l.Log.Warn("unreadable machine token from the server")
+		return
+	}
+	if err := l.KeepToken(req.Token); err != nil {
+		l.Log.Error("could not keep the new machine token; the old one stays", "error", err)
+		// Said, so the server gives that one up and the machine's page says
+		// so. Not where it may be stored after all: it has to stay good.
+		if !errors.Is(err, ErrKeptUnknown) {
+			_ = conn.Control(wire.Control{Op: wire.OpTokenNotKept})
+		}
+		return
+	}
+	l.Identity.Token = req.Token
+	l.Log.Info("the server replaced this machine's token; connecting again with it")
+	_ = conn.Close()
 }
 
 // report sends an error back, correlated with whatever provoked it.
@@ -761,21 +926,32 @@ func (l *Link) start(ctx context.Context, conn *Conn, c wire.Control) {
 		l.Log.Warn("unreadable start request", "error", err)
 		return
 	}
-	if req.Fork != nil {
-		// Its own goroutine: a fork's first launch makes its folder, a git
-		// worktree or a copy of a whole project, and every session on the
-		// machine rides this socket.
-		go l.launch(ctx, conn, c, req)
+	if req.Fork == nil && supervisor.Kind(req.Kind) == supervisor.KindClaudeCode {
+		l.launch(ctx, conn, c, req, nil)
 		return
 	}
-	l.launch(ctx, conn, c, req)
+	// Its own goroutine: a fork's first launch makes its folder, a gateway's
+	// asks Node its version, and every session on the machine rides this
+	// socket. The next frame may be this session's stop, so it is read only
+	// once the session is there to be stopped, or was refused.
+	held := make(chan struct{})
+	reserved := sync.OnceFunc(func() { close(held) })
+	go func() {
+		defer reserved()
+		l.launch(ctx, conn, c, req, reserved)
+	}()
+	<-held
 }
 
-func (l *Link) launch(ctx context.Context, conn *Conn, c wire.Control, req wire.StartSession) {
+// launch starts a session; reserved, when given, is called once it is held.
+func (l *Link) launch(ctx context.Context, conn *Conn, c wire.Control, req wire.StartSession, reserved func()) {
 	// Wrapped so the reason a start was refused can be logged here as well as
 	// sent. The supervisor reports it and then returns nil, which is right for
 	// the connection and useless to the person at the machine.
-	rep := &capturingReporter{to: conn}
+	if supervisor.Kind(req.Kind) == supervisor.KindACPLogin {
+		l.streams.signIn(req.SessionID)
+	}
+	rep := &capturingReporter{to: conn, reserved: reserved}
 	var once sync.Once
 	rep.beforeRunning = func() { once.Do(func() { rep.lastWords = l.stream(conn, req) }) }
 	if req.Fork != nil {

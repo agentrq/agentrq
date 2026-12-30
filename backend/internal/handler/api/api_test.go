@@ -9,7 +9,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/agentrq/agentrq/backend/internal/service/hosts"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -18,6 +17,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/internal/service/hosts"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
+
+	"github.com/gofiber/fiber/v3"
+	"github.com/golang-jwt/jwt/v5"
+	"github.com/mustafaturan/monoflake"
+
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	mcpctrl "github.com/agentrq/agentrq/backend/internal/controller/mcp"
@@ -25,9 +31,6 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/rootaccount"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
-	"github.com/gofiber/fiber/v3"
-	"github.com/golang-jwt/jwt/v5"
-	"github.com/mustafaturan/monoflake"
 )
 
 type mockTokenSvc struct {
@@ -36,11 +39,11 @@ type mockTokenSvc struct {
 	createMCPTokenFunc func(userID, workspaceID, tokenType string) (string, error)
 }
 
-func (m *mockTokenSvc) CreateToken(userID, email, name, picture string) (string, error) {
+func (m *mockTokenSvc) CreateToken(userID, accountID, email, name, picture string) (string, error) {
 	return m.createTokenFunc(userID, email, name, picture)
 }
 
-func (m *mockTokenSvc) CreateMCPToken(userID, workspaceID, tokenType string) (string, error) {
+func (m *mockTokenSvc) CreateMCPToken(userID string, _ auth.Member, workspaceID, tokenType string) (string, error) {
 	return m.createMCPTokenFunc(userID, workspaceID, tokenType)
 }
 
@@ -123,7 +126,7 @@ func TestGetWorkspaceToken_Unauthorized(t *testing.T) {
 	}
 
 	app.Get("/api/v1/workspaces/:id/token", func(c fiber.Ctx) error {
-		c.Locals("user_id", "user1")
+		signedin.Set(c, "user1", "user1")
 		return h.getWorkspaceToken()(c)
 	})
 
@@ -188,7 +191,7 @@ func TestListTasks_InvalidWorkspaceID(t *testing.T) {
 	}
 
 	app.Get("/api/v1/workspaces/:id/tasks", func(c fiber.Ctx) error {
-		c.Locals("user_id", "user1")
+		signedin.Set(c, "user1", "user1")
 		return h.listTasks()(c)
 	})
 
@@ -217,7 +220,7 @@ func TestListTasks_GlobalRouteAllowsMissingWorkspaceID(t *testing.T) {
 	}
 
 	app.Get("/api/v1/tasks", func(c fiber.Ctx) error {
-		c.Locals("user_id", "user1")
+		signedin.Set(c, "user1", "user1")
 		return h.listTasks()(c)
 	})
 
@@ -248,7 +251,7 @@ func TestGetWorkspaceTaskCounts(t *testing.T) {
 	}
 
 	app.Get("/api/v1/workspaces/:id/tasks/counts", func(c fiber.Ctx) error {
-		c.Locals("user_id", "user1")
+		signedin.Set(c, "user1", "user1")
 		return h.getWorkspaceTaskCounts()(c)
 	})
 
@@ -304,7 +307,7 @@ func TestSendPermissionVerdict_RequiresWorkspaceAccess(t *testing.T) {
 	userID := monoflake.ID(100).String()
 
 	app.Post("/api/v1/workspaces/:id/tasks/:taskID/permission", func(c fiber.Ctx) error {
-		c.Locals("user_id", userID)
+		signedin.Set(c, userID, userID)
 		return h.sendPermissionVerdict()(c)
 	})
 
@@ -347,8 +350,8 @@ func TestStopTask_RequiresWorkspaceAccess(t *testing.T) {
 	userID := monoflake.ID(100).String()
 
 	app.Post("/api/v1/workspaces/:id/tasks/:taskID/stop", func(c fiber.Ctx) error {
-		c.Locals("user_id", userID)
-		return h.stopTask()(c)
+		signedin.Set(c, userID, userID)
+		return h.stopTask(false)(c)
 	})
 
 	crudCtrl.checkWorkspaceAccessFunc = func(ctx context.Context, id int64, gotUserID string) (bool, error) {
@@ -380,8 +383,8 @@ func TestStopTask_RejectsATaskIDThatIsNotOne(t *testing.T) {
 	h := &handler{crud: crudCtrl}
 
 	app.Post("/api/v1/workspaces/:id/tasks/:taskID/stop", func(c fiber.Ctx) error {
-		c.Locals("user_id", monoflake.ID(100).String())
-		return h.stopTask()(c)
+		signedin.Set(c, monoflake.ID(100).String(), monoflake.ID(100).String())
+		return h.stopTask(false)(c)
 	})
 
 	req := httptest.NewRequest(
@@ -432,7 +435,7 @@ func TestSendPermissionVerdict_RefusesADeciderThatIsNotAnExtension(t *testing.T)
 			}
 
 			app.Post("/api/v1/workspaces/:id/tasks/:taskID/permission", func(c fiber.Ctx) error {
-				c.Locals("user_id", monoflake.ID(100).String())
+				signedin.Set(c, monoflake.ID(100).String(), monoflake.ID(100).String())
 				return h.sendPermissionVerdict()(c)
 			})
 
@@ -472,8 +475,8 @@ func TestStopTask_RefusesWhenTheAgentCannotBeStopped(t *testing.T) {
 	}
 
 	app.Post("/api/v1/workspaces/:id/tasks/:taskID/stop", func(c fiber.Ctx) error {
-		c.Locals("user_id", monoflake.ID(100).String())
-		return h.stopTask()(c)
+		signedin.Set(c, monoflake.ID(100).String(), monoflake.ID(100).String())
+		return h.stopTask(false)(c)
 	})
 
 	req := httptest.NewRequest(
@@ -506,8 +509,8 @@ func TestStopTask_NothingRunningOnAnAgentThatCanStop(t *testing.T) {
 	srv := &fakeWorkspaceServer{stopOutcome: mcpctrl.StopOutcome{NothingRunning: true}}
 	h := &handler{crud: crudCtrl, mcpManager: &fakeMCPManager{server: srv, supportStop: true}}
 	app.Post("/api/v1/workspaces/:id/tasks/:taskID/stop", func(c fiber.Ctx) error {
-		c.Locals("user_id", monoflake.ID(100).String())
-		return h.stopTask()(c)
+		signedin.Set(c, monoflake.ID(100).String(), monoflake.ID(100).String())
+		return h.stopTask(false)(c)
 	})
 	resp, err := app.Test(httptest.NewRequest(http.MethodPost,
 		"/api/v1/workspaces/"+monoflake.ID(1).String()+"/tasks/"+monoflake.ID(2).String()+"/stop", nil))
@@ -539,8 +542,8 @@ func TestStopTask_WithoutAWorkspaceServer(t *testing.T) {
 	}
 
 	app.Post("/api/v1/workspaces/:id/tasks/:taskID/stop", func(c fiber.Ctx) error {
-		c.Locals("user_id", monoflake.ID(100).String())
-		return h.stopTask()(c)
+		signedin.Set(c, monoflake.ID(100).String(), monoflake.ID(100).String())
+		return h.stopTask(false)(c)
 	})
 
 	req := httptest.NewRequest(
@@ -573,7 +576,7 @@ func TestRespondToElicitation_RequiresWorkspaceAccess(t *testing.T) {
 	userID := monoflake.ID(100).String()
 
 	app.Post("/api/v1/workspaces/:id/tasks/:taskID/elicitation", func(c fiber.Ctx) error {
-		c.Locals("user_id", userID)
+		signedin.Set(c, userID, userID)
 		return h.respondToElicitation()(c)
 	})
 
@@ -650,7 +653,7 @@ func (m *refreshTokenSvc) ValidateRefreshToken(tokenStr string) (*auth.Claims, e
 	return m.validateRefreshFunc(tokenStr)
 }
 
-func (m *refreshTokenSvc) CreateToken(userID, email, name, picture string) (string, error) {
+func (m *refreshTokenSvc) CreateToken(userID, accountID, email, name, picture string) (string, error) {
 	return m.createTokenFunc(userID, email, name, picture)
 }
 
@@ -1073,7 +1076,7 @@ func TestSetAgentModel_RefusesACallerWithoutAccess(t *testing.T) {
 	h := &handler{crud: crudCtrl}
 
 	app.Post("/api/v1/workspaces/:id/agent/model", func(c fiber.Ctx) error {
-		c.Locals("user_id", monoflake.ID(100).String())
+		signedin.Set(c, monoflake.ID(100).String(), monoflake.ID(100).String())
 		return h.setAgentModel()(c)
 	})
 
@@ -1118,7 +1121,7 @@ func TestSetAgentModel_RejectsARequestNamingNoModel(t *testing.T) {
 			h := &handler{crud: crudCtrl}
 
 			app.Post("/api/v1/workspaces/:id/agent/model", func(c fiber.Ctx) error {
-				c.Locals("user_id", monoflake.ID(100).String())
+				signedin.Set(c, monoflake.ID(100).String(), monoflake.ID(100).String())
 				return h.setAgentModel()(c)
 			})
 
@@ -1155,7 +1158,7 @@ func TestSetAgentModel_ReportsThatNothingIsConnected(t *testing.T) {
 	h := &handler{crud: crudCtrl, mcpManager: &fakeMCPManager{}}
 
 	app.Post("/api/v1/workspaces/:id/agent/model", func(c fiber.Ctx) error {
-		c.Locals("user_id", monoflake.ID(100).String())
+		signedin.Set(c, monoflake.ID(100).String(), monoflake.ID(100).String())
 		return h.setAgentModel()(c)
 	})
 
@@ -1204,7 +1207,7 @@ func TestSetAgentModel_AsksTheConnectedAgent(t *testing.T) {
 	h := &handler{crud: crudCtrl, mcpManager: &fakeMCPManager{server: srv}}
 
 	app.Post("/api/v1/workspaces/:id/agent/model", func(c fiber.Ctx) error {
-		c.Locals("user_id", monoflake.ID(100).String())
+		signedin.Set(c, monoflake.ID(100).String(), monoflake.ID(100).String())
 		return h.setAgentModel()(c)
 	})
 
@@ -1282,7 +1285,7 @@ func TestSetAgentModel_MapsEveryRefusalToItsOwnStatus(t *testing.T) {
 			h := &handler{crud: crudCtrl, mcpManager: &fakeMCPManager{server: srv}}
 
 			app.Post("/api/v1/workspaces/:id/agent/model", func(c fiber.Ctx) error {
-				c.Locals("user_id", monoflake.ID(100).String())
+				signedin.Set(c, monoflake.ID(100).String(), monoflake.ID(100).String())
 				return h.setAgentModel()(c)
 			})
 
@@ -1321,7 +1324,7 @@ func TestSetAgentModel_StillSucceedsWhenTheCountFails(t *testing.T) {
 	h := &handler{crud: crudCtrl, mcpManager: &fakeMCPManager{server: srv}}
 
 	app.Post("/api/v1/workspaces/:id/agent/model", func(c fiber.Ctx) error {
-		c.Locals("user_id", monoflake.ID(100).String())
+		signedin.Set(c, monoflake.ID(100).String(), monoflake.ID(100).String())
 		return h.setAgentModel()(c)
 	})
 

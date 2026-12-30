@@ -57,6 +57,13 @@ type Pump struct {
 	lastOutput time.Time
 	limitLine  string
 	limitSeen  time.Time
+
+	// The turn with no sign of life the last heartbeat saw, when, and since
+	// which one it has stood.
+	stillSign string
+	stillSeen bool
+	stillAt   time.Time
+	stillFrom time.Time
 }
 
 // NewPump makes a pump for one session.
@@ -145,24 +152,20 @@ func (p *Pump) Detach() {
 	p.mu.Unlock()
 }
 
-// Run reads until the terminal ends.
+// Run reads until the terminal ends, and not only until the socket does: a
+// terminal nobody reads blocks its agent once it is full.
 func (p *Pump) Run(r io.Reader) error {
 	buf := make([]byte, 32*1024)
 	for {
 		n, err := r.Read(buf)
 		if n > 0 {
-			if writeErr := p.Feed(buf[:n]); writeErr != nil {
-				return writeErr
-			}
+			_ = p.Feed(buf[:n]) // the screen has it, and the next connection repaints
 		}
 		if err != nil {
 			// A pty read ends with an error rather than EOF when the child
 			// exits (EIO on Linux), so this is the ordinary way out. Send
 			// whatever is still pending before going.
 			_ = p.Flush()
-			if errors.Is(err, io.EOF) {
-				return nil
-			}
 			return nil
 		}
 	}

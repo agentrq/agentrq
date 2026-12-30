@@ -76,6 +76,8 @@ var (
 // Everything else in the file is written back as it was read: the other
 // servers with all their fields, and any other key at the top.
 func WriteMCPConfig(dir string, entries ...MCPEntry) (path string, replaced []string, err error) {
+	folderMu.Lock()
+	defer folderMu.Unlock()
 	if len(entries) == 0 {
 		return "", nil, ErrNoMCPURL
 	}

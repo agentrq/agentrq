@@ -66,6 +66,7 @@ func TestActionString(t *testing.T) {
 		{ActionMachineSessionRefuse, "machine_session_refuse"},
 		{ActionAccountSettingsUpdate, "account_settings_update"},
 		{ActionAccountExport, "account_export"},
+		{ActionAccountImport, "account_import"},
 		{ActionMachineEnrolCodeCreate, "machine_enrol_code_create"},
 		{ActionAgentConcurrencySelect, "agent_concurrency_select"},
 		{ActionAgentLaunchClaudeCode, "agent_launch_claude_code"},
@@ -85,11 +86,13 @@ func TestActionString(t *testing.T) {
 		{ActionMachineCustomAgentRemove, "machine_custom_agent_remove"},
 		{ActionMachineAcpGatewaySet, "machine_acp_gateway_set"},
 		{ActionAddOn, "addon"},
+		{ActionMessageSendHeld, "message_send_held"},
 		{ActionUISidePanelOpen, "ui_side_panel_open"},
 		{ActionUISidePanelLink, "ui_side_panel_link"},
 		{ActionOAuthConsentAllow, "oauth_consent_allow"},
 		{ActionOAuthConsentDeny, "oauth_consent_deny"},
 		{ActionTaskTitleUpdate, "task_title_update"},
+		{ActionTaskBlockersUpdate, "task_blockers_update"},
 		{ActionSkillEnable, "skill_enable"},
 		{ActionSkillDisable, "skill_disable"},
 		{ActionUIMessageReact, "ui_message_react"},
@@ -241,6 +244,9 @@ func TestAccountSettingsError_IsItsMessage(t *testing.T) {
 func TestAccountExportThrottledSaysTheCap(t *testing.T) {
 	if got := (&AccountExportThrottled{Limit: 1}).Error(); got != "Your data can be exported once a day" {
 		t.Errorf("a cap of 1 says %q", got)
+	}
+	if got := (&AccountExportThrottled{Kind: "team", Limit: 10}).Error(); got != "This can be exported 10 times a day" {
+		t.Errorf("a cap of a team's says %q", got)
 	}
 	if got := (&AccountExportThrottled{Limit: 3}).Error(); got != "Your data can be exported 3 times a day" {
 		t.Errorf("a cap of 3 says %q", got)

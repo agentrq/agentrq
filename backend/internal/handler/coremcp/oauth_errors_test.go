@@ -26,7 +26,7 @@ func (mintFailingTokens) CreateClientRegistrationToken([]string, string) (string
 	return "", errors.New("signing key unavailable")
 }
 
-func (mintFailingTokens) CreateSupervisorToken(string, string, string) (string, error) {
+func (mintFailingTokens) CreateSupervisorToken(string, auth.Member, string, string) (string, error) {
 	return "", errors.New("signing key unavailable")
 }
 
@@ -200,5 +200,17 @@ func TestSupervisorToken_ReportsAnAccessTokenThatCouldNotBeSigned(t *testing.T) 
 
 	if w.Code != http.StatusInternalServerError || !strings.Contains(w.Body.String(), "server_error") {
 		t.Fatalf("answered %d %q, want 500 server_error", w.Code, w.Body.String())
+	}
+}
+
+func TestOversizedSupervisorRegistration(t *testing.T) {
+	h, _ := consentHandler()
+	r := httptest.NewRequest(http.MethodPost, "/mcp/oauth2/register", strings.NewReader(strings.Repeat(" ", 4<<20)+"{}"))
+	r.ContentLength = -1
+	r.TransferEncoding = []string{"chunked"}
+	w := httptest.NewRecorder()
+	h.oauthRegisterHandler().ServeHTTP(w, r)
+	if w.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("register answered %d, want 413", w.Code)
 	}
 }

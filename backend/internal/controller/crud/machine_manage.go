@@ -17,6 +17,7 @@ import (
 	machinerules "github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/daemon/wire"
 )
 
 // MachineManageController is the control panel's view of enrolled machines.
@@ -38,6 +39,11 @@ type MachineManageController interface {
 	ApproveMachineUpdate(ctx context.Context, req entity.ApproveMachineUpdateRequest) (*entity.ApproveMachineUpdateResponse, error)
 	RestartDaemon(ctx context.Context, req entity.RestartDaemonRequest) (*entity.RestartDaemonResponse, error)
 	RecordMachineCommand(ctx context.Context, req entity.RecordMachineCommandRequest)
+	// MachineCredential is whether a connected machine is held, and the new
+	// token to send it; the daemon socket calls it.
+	MachineCredential(ctx context.Context, req entity.MachineCredentialRequest) (*entity.MachineCredentialResponse, error)
+	MachineTokenNotKept(ctx context.Context, req entity.MachineTokenNotKeptRequest) (bool, error)
+	ConfirmMachine(ctx context.Context, req entity.ConfirmMachineRequest) error
 	// MachineSessionLimit is the limit to send a machine's daemon, and the
 	// one that applies there; the daemon socket calls it.
 	MachineSessionLimit(ctx context.Context, req entity.MachineSessionLimitRequest) (*entity.MachineSessionLimitResponse, error)
@@ -136,15 +142,30 @@ func sameLimit(a, b *int) bool {
 	return *a == *b
 }
 
+// machineView is toMachineView with what only this server's connection says,
+// asked only of a machine whose row names this server: an agentrqd that cannot
+// keep a new token is asked about at its next connect, however it is renewed.
+// One that has not said what it can do may be such a one, and only one that
+// has said so is told to update.
+func (c *controller) machineView(m model.Machine, now time.Time, sessions int, number int64) entity.MachineView {
+	v := toMachineView(m, now, sessions, number)
+	if c.machines != nil && m.InstanceID == c.machines.InstanceID() {
+		if connected, said, can := c.machines.Says(m.ID, wire.CapabilityRenewToken); connected && !can {
+			v.WillNeedConfirmation, v.NeedsUpdate = true, said
+		}
+	}
+	return v
+}
+
 // toMachineView renders a machine for the API, deriving online from the last
 // heartbeat rather than reading a stored flag.
-func toMachineView(m model.Machine, now time.Time, sessions int) entity.MachineView {
+func toMachineView(m model.Machine, now time.Time, sessions int, number int64) entity.MachineView {
 	var lastSeen time.Time
 	if m.LastSeenAt != nil {
 		lastSeen = *m.LastSeenAt
 	}
 	applied, from := appliedLimit(m)
-	return entity.MachineView{
+	view := entity.MachineView{
 		ID:               monoflake.ID(m.ID).String(),
 		Name:             m.Name,
 		Hostname:         m.Hostname,
@@ -163,6 +184,15 @@ func toMachineView(m model.Machine, now time.Time, sessions int) entity.MachineV
 		SessionCeiling:   MachineMaxSessions,
 		Metrics:          toMetricsView(m),
 	}
+	view.NeedsConfirmation = machinerules.Held(standing(m), number, m.ConnectedFrom)
+	view.TokenNotKept = view.NeedsConfirmation && m.TokenNotKeptAt != nil
+	// Where from, for whoever is asked whether a machine is theirs.
+	if view.Online || view.NeedsConfirmation {
+		view.ConnectedFrom, view.ConnectedSince = m.ConnectedFrom, m.ConnectedAt
+	}
+	view.CredentialStale = !view.NeedsConfirmation && m.TokenNumber < number
+	view.WillNeedConfirmation = view.NeedsConfirmation || !view.Online || m.InstanceID == "" || machinerules.Contested(m.ContestedAt, now)
+	return view
 }
 
 // toMetricsView renders the last snapshot, or nothing.
@@ -368,10 +398,15 @@ func (c *controller) ListMachines(ctx context.Context, req entity.ListMachinesRe
 		counts = nil
 	}
 
+	number, err := c.repository.AgentTokenNumber(ctx, uid)
+	if err != nil {
+		return nil, err
+	}
+
 	now := time.Now()
 	out := make([]entity.MachineView, 0, len(rows))
 	for _, m := range rows {
-		out = append(out, toMachineView(m, now, counts[m.ID]))
+		out = append(out, c.machineView(m, now, counts[m.ID], number))
 	}
 	return &entity.ListMachinesResponse{Machines: out}, nil
 }
@@ -388,9 +423,16 @@ func (c *controller) GetMachine(ctx context.Context, req entity.GetMachineReques
 	}
 	counts, err := c.repository.CountLiveSessionsByUser(ctx, uid)
 	if err != nil {
+		if req.NeedSessions {
+			return nil, err
+		}
 		counts = nil
 	}
-	return &entity.GetMachineResponse{Machine: toMachineView(m, time.Now(), counts[m.ID])}, nil
+	number, err := c.repository.AgentTokenNumber(ctx, uid)
+	if err != nil {
+		return nil, err
+	}
+	return &entity.GetMachineResponse{Machine: c.machineView(m, time.Now(), counts[m.ID], number)}, nil
 }
 
 func (c *controller) CountRunningAgents(ctx context.Context, userID string) (int, error) {
@@ -465,6 +507,7 @@ func (c *controller) UpdateMachine(ctx context.Context, req entity.UpdateMachine
 		action := entity.ActionMachineEnable
 		if !updated.Enabled {
 			action = entity.ActionMachineDisable
+			c.forgetMachine(updated.ID)
 		}
 		c.emitEvent(ctx, entity.CRUDEvent{
 			Action:       action,
@@ -485,7 +528,10 @@ func (c *controller) UpdateMachine(ctx context.Context, req entity.UpdateMachine
 	}
 	// No count of sessions here: an update is a rename or a kill switch, and
 	// the caller has the list page's numbers already.
-	return &entity.UpdateMachineResponse{Machine: toMachineView(updated, time.Now(), 0)}, nil
+	// The change is made: a number that cannot be read leaves only its mark
+	// off this answer.
+	number, _ := c.repository.AgentTokenNumber(ctx, uid)
+	return &entity.UpdateMachineResponse{Machine: c.machineView(updated, time.Now(), 0, number)}, nil
 }
 
 // DeleteMachine removes a machine, which is how its token is revoked.
@@ -503,6 +549,7 @@ func (c *controller) DeleteMachine(ctx context.Context, req entity.DeleteMachine
 	if err := c.repository.DeleteMachine(ctx, id, uid); err != nil {
 		return err
 	}
+	c.forgetMachine(id)
 	c.emitEvent(ctx, entity.CRUDEvent{
 		Action:       entity.ActionMachineRemove,
 		UserID:       uid,
@@ -511,4 +558,11 @@ func (c *controller) DeleteMachine(ctx context.Context, req entity.DeleteMachine
 		Actor:        entity.ActorHuman,
 	})
 	return nil
+}
+
+// forgetMachine tells what keeps a machine's terminal text that it is gone.
+func (c *controller) forgetMachine(id int64) {
+	if c.machineGone != nil {
+		c.machineGone(id)
+	}
 }

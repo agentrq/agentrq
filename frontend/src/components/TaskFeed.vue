@@ -119,9 +119,10 @@
 
               <!-- Quick actions for Pending -->
               <div v-if="grp.title === 'Action Required' && requiresAllowDeny(t)" class="mt-3" @click.stop>
-                <div class="flex flex-wrap gap-2" v-if="isAgentConnected">
+                <PermissionAnswer v-if="isAgentConnected && asksToRun(t)" :task="t" name="feed" @allow="handleAction(t, 'allow')" @deny="handleAction(t, 'deny')" @open="openTask(t)" />
+                <div v-settled="t.id" class="flex flex-wrap gap-2" v-else-if="isAgentConnected">
                   <button @click="handleAction(t, 'allow')" data-test="feed-allow" :class="CHAT_PRIMARY_BUTTON">
-                    {{ isHumanNotStarted(t) ? 'Assign to agent' : 'Allow' }}
+                    Assign to agent
                   </button>
                   <button @click="handleAction(t, 'deny')" :class="CHAT_DANGER_BUTTON">
                     Deny
@@ -129,10 +130,13 @@
                 </div>
               </div>
 
+              <WaitingOnLabel :task="t" class="mt-2" />
+
               <div v-if="t.status === 'cron' && t.cronSchedule" class="mt-2 flex items-center gap-1.5 text-[9px] text-gray-500 dark:text-zinc-500 font-medium uppercase tracking-tight">
                 <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
                 <span>{{ getNextRunLabel(t.cronSchedule, t.missedAt) }}</span>
               </div>
+              <div v-else-if="t.status === 'paused'" data-test="task-paused" class="mt-2 text-[9px] text-orange-600 dark:text-orange-400 font-medium uppercase tracking-tight">{{ PAUSED_LABEL }}</div>
             </div>
             </TaskSwipeRow>
           </div>
@@ -154,9 +158,14 @@ import { CHAT_DANGER_BUTTON, CHAT_PRIMARY_BUTTON, COUNT_BADGE } from '../utils/f
 import { useRouter } from 'vue-router';
 import cronParser from 'cron-parser';
 import { deleteTask, respondToTask, updateTaskOrder, updateTaskStatus, updateTaskAssignee, moveTask, fetchTasks, fetchTaskCounts } from '../api';
-import { answerPendingPermission } from '../composables/usePendingPermission';
+import { moveNotice } from '../utils/moveNotice';
+import PermissionAnswer from './PermissionAnswer.vue';
+import WaitingOnLabel from './WaitingOnLabel.vue';
+import { answerPendingPermission, pendingCard } from '../composables/usePendingPermission';
+import { vSettled } from '../composables/useSettledAnswer';
+import { expiries, waitsOnPerson } from '../composables/useWaiting';
 import { useCron } from '../composables/useCron';
-import { taskDotClass } from '../composables/useTaskStatusStyle';
+import { PAUSED_LABEL, listedAs, taskDotClass } from '../composables/useTaskStatusStyle';
 import { menuItemsFor, parseSelection } from '../composables/useTaskContextMenu';
 import { useExtensionSurfaces } from '../composables/useExtensionSurfaces';
 import ExtensionViewPanel from './ExtensionViewPanel.vue';
@@ -446,6 +455,10 @@ watch(() => props.workspaceId, () => {
   loadCounts();
 });
 
+// A question's deadline passed: the list drops it by itself, the count is the
+// server's.
+watch(expiries, () => loadCounts());
+
 watch(() => props.liveEvents.length, (newLen, oldLen) => {
   if (newLen > oldLen) {
     const fresh = props.liveEvents.slice(oldLen);
@@ -463,7 +476,7 @@ watch(() => props.liveEvents.length, (newLen, oldLen) => {
       }
 
       if (ev.type === 'task.updated' || ev.type === 'task.created' || ev.type === 'status.updated' || ev.type === 'respond.ack') {
-        const t = ev.payload;
+        let t = ev.payload;
         if (t && t.workspaceId && String(t.workspaceId) !== String(props.workspaceId)) {
           return;
         }
@@ -476,11 +489,15 @@ watch(() => props.liveEvents.length, (newLen, oldLen) => {
           return [];
         };
 
-        const targetList = getListForStatus(t.status);
+        const targetList = getListForStatus(listedAs(t));
         const existing = targetList.find(x => String(x.id) === String(t.id));
-        if (existing && new Date(existing.updatedAt).getTime() >= new Date(t.updatedAt).getTime()) {
+        if (existing && new Date(existing.updatedAt).getTime() > new Date(t.updatedAt).getTime()) {
           return;
         }
+
+        // Left out where it was not looked up, which is not 0.
+        const shown = [...ongoingTasks.value, ...notStartedTasks.value, ...scheduledTasks.value].find(x => String(x.id) === String(t.id));
+        if (t.waitingOn === undefined && shown?.waitingOn !== undefined) t = { ...t, waitingOn: shown.waitingOn };
 
         ongoingTasks.value = ongoingTasks.value.filter(x => String(x.id) !== String(t.id));
         notStartedTasks.value = notStartedTasks.value.filter(x => String(x.id) !== String(t.id));
@@ -488,21 +505,17 @@ watch(() => props.liveEvents.length, (newLen, oldLen) => {
         pendingTasks.value = pendingTasks.value.filter(x => String(x.id) !== String(t.id));
         completedTasks.value = completedTasks.value.filter(x => String(x.id) !== String(t.id));
 
-        if (t.status === 'cron') {
+        if (listedAs(t) === 'cron') {
           scheduledTasks.value.push(t);
         } else if (['completed', 'rejected'].includes(t.status)) {
           completedTasks.value.push(t);
-        } else if (t.status === 'notstarted') {
+        } else if (listedAs(t) === 'notstarted') {
           notStartedTasks.value.push(t);
         } else if (['ongoing', 'blocked'].includes(t.status)) {
           ongoingTasks.value.push(t);
         }
 
-        const isPendingOnMe = t.status !== 'completed' && t.status !== 'rejected' && (
-          (t.status === 'notstarted' && t.assignee === 'human') ||
-          (t.messages && t.messages.some(m => m.metadata?.type === 'permission_request' && m.metadata?.status === 'pending'))
-        );
-        if (isPendingOnMe) {
+        if (waitsOnPerson(t)) {
           pendingTasks.value.push(t);
         }
 
@@ -536,6 +549,9 @@ function getTaskOrder(t) {
 
 // A task waiting on the human to hand it over: its Allow assigns it to the agent.
 const isHumanNotStarted = (t) => t?.status === 'notstarted' && t?.assignee === 'human';
+
+// Asked by the agent to run something: what, is shown with its Allow.
+const asksToRun = (t) => !isHumanNotStarted(t) && !!pendingCard(t);
 
 function requiresAllowDeny(t) {
   if (!t || typeof t !== 'object') return false;
@@ -657,7 +673,7 @@ const displayGroups = computed(() => {
   if (f === 'pending') {
     groups.push({ 
       title: 'Action Required', 
-      tasks: [...pendingTasks.value].sort((a,b) => getTaskOrder(b) - getTaskOrder(a)),
+      tasks: pendingTasks.value.filter(waitsOnPerson).sort((a,b) => getTaskOrder(b) - getTaskOrder(a)),
       hasMore: pendingHasMore.value,
       category: 'pending',
       totalCount: counts.value.pending
@@ -683,7 +699,7 @@ function startCreate() {
 
 function openTask(task) {
   const query = router.currentRoute.value.query;
-  if (task.status === 'cron') {
+  if (listedAs(task) === 'cron') {
     router.push({
       path: `/workspaces/${props.workspaceId}/tasks/${task.id}/instances`,
       query
@@ -806,7 +822,7 @@ async function onMoveConfirm(destinationWorkspaceId) {
   const taskId = taskToMoveId.value;
   if (!taskId) return;
   try {
-    await moveTask(props.workspaceId, taskId, destinationWorkspaceId);
+    const moved = await moveTask(props.workspaceId, taskId, destinationWorkspaceId);
     ongoingTasks.value = ongoingTasks.value.filter(x => x.id !== taskId);
     notStartedTasks.value = notStartedTasks.value.filter(x => x.id !== taskId);
     scheduledTasks.value = scheduledTasks.value.filter(x => x.id !== taskId);
@@ -814,7 +830,7 @@ async function onMoveConfirm(destinationWorkspaceId) {
     completedTasks.value = completedTasks.value.filter(x => x.id !== taskId);
     emitUpdatedTasks();
     loadCounts();
-    notifySuccess('Task moved');
+    notifySuccess(moveNotice(moved));
     if (String(props.selectedTaskId) === String(taskId)) {
       router.push(`/workspaces/${props.workspaceId}`);
     }

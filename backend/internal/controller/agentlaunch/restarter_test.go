@@ -170,8 +170,33 @@ func TestInUse(t *testing.T) {
 		if got != tc.want || (err != nil) != tc.fails {
 			t.Errorf("%s: %v, %v", name, got, err)
 		}
-		if a.TokenKey() != printOf("new") {
-			t.Errorf("signs with key %q", a.TokenKey())
+		key := func(userID string) string {
+			t.Helper()
+			k, err := a.TokenKey(t.Context(), userID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return k
+		}
+		if key("u") != printOf("new") {
+			t.Errorf("signs with key %q", key("u"))
+		}
+		// Somebody left u's account twice: what was launched before is stale.
+		a.p.Number = func(_ context.Context, userID string) (int64, error) { return map[string]int64{"u": 2}[userID], nil }
+		if key("u") != printOf("new")+".2" || key("v") != printOf("new") {
+			t.Errorf("after two left: %q and %q", key("u"), key("v"))
+		}
+		a.p.Number = func(context.Context, string) (int64, error) { return 0, errors.New("unreadable") }
+		if k, err := a.TokenKey(t.Context(), "u"); err == nil || k != "" {
+			t.Errorf("unreadable: %q, %v", k, err)
+		}
+		// Nothing is recorded as ended while it cannot be told whether the
+		// session starts again.
+		recorded := 0
+		at := time.Now()
+		if got := a.RecordState(t.Context(), restartID, 2, entity.UpdateSessionStateRequest{EndedAt: &at},
+			func(context.Context, entity.UpdateSessionStateRequest) error { recorded++; return nil }); got != nil || recorded != 0 {
+			t.Errorf("unreadable: %+v, recorded %d", got, recorded)
 		}
 	}
 }
@@ -265,6 +290,15 @@ func TestReconciled(t *testing.T) {
 			if want := map[bool]int{true: 1}[sendErr == nil]; audited != want || strings.Count(said, `"cause":"secret_replaced"`) != want {
 				t.Errorf("audited %d times, want %d: %s", audited, want, said)
 			}
+
+			// One made with this secret was ended by the account's number.
+			a.Reconciled(t.Context(), restartID, &entity.ReconcileSessionsResponse{
+				Stale: []entity.SessionView{{ID: monoflake.ID(3).String(), TokenKey: a.tokenKey}},
+			}, send, nil)
+			said = drain(lines)
+			if want := map[bool]int{true: 1}[sendErr == nil]; strings.Count(said, `"cause":"member_removed"`) != want {
+				t.Errorf("why it stopped: %s", said)
+			}
 		})
 	}
 }
@@ -280,7 +314,7 @@ func TestStart(t *testing.T) {
 		fails   bool
 	}{
 		"started":                  {says: "started an agent again", forgets: true},
-		"the launch fails":         {err: errors.New("no folder"), says: "could not start an agent again after the secret was replaced", forgets: true, fails: true},
+		"the launch fails":         {err: errors.New("no folder"), says: "could not start an agent again with a new token", forgets: true, fails: true},
 		"another is starting it":   {err: entity.ErrStartLater},
 		"it cannot be started yet": {err: fmt.Errorf("%w: %w", entity.ErrStartLater, errors.New("no database")), says: "could not start an agent again yet"},
 	} {
@@ -347,7 +381,10 @@ func TestTokenKeysAreKeptBeforeTheSecretIsReplaced(t *testing.T) {
 	ended := none.RecordState(t.Context(), restartID, 1, entity.UpdateSessionStateRequest{EndedAt: &now},
 		func(context.Context, entity.UpdateSessionStateRequest) error { recorded++; return nil })
 	none.Reconciled(t.Context(), restartID, &entity.ReconcileSessionsResponse{Ended: []entity.SessionView{{}}}, nil, nil)
-	if none != nil || none.TokenKey() != "" || ended != nil || recorded != 1 {
+	if key, err := none.TokenKey(t.Context(), "u"); key != "" || err != nil {
+		t.Errorf("no restarter: %q, %v", key, err)
+	}
+	if none != nil || ended != nil || recorded != 1 {
 		t.Error("a server without a stored config starts agents again")
 	}
 }
@@ -366,5 +403,17 @@ func TestAStoredSecretOfDigitsIsReadAsTheServersOwn(t *testing.T) {
 	}
 	if got, err := agentSecret(t.Context(), aStored{stored}); err != nil || got != digits {
 		t.Errorf("read %q, %v", got, err)
+	}
+}
+
+// A closed account's agents are not started again until it is open.
+func TestRestarterLeavesAClosedAccount(t *testing.T) {
+	a, launched := restarter(storedSecret{secret: "new"}, nil, nil)
+	a.p.Closed = func(userID int64) bool { return userID == restartID.UserID }
+	a.Start(restartID, entity.SessionView{ID: "s1"}, nil)
+	select {
+	case got := <-launched:
+		t.Errorf("started %s", got)
+	case <-time.After(100 * time.Millisecond):
 	}
 }

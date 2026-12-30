@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/handler/authzanswer"
+	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/authz"
 
 	"github.com/gorilla/websocket"
@@ -41,6 +42,11 @@ func (l fakeLookup) LookupSession(*http.Request, uint64) (Attachment, error) {
 // on the other side.
 func viewerServer(t *testing.T, sessionID uint64) (*httptest.Server, *Relay, *fakeConn) {
 	t.Helper()
+	return viewerServerFor(t, sessionID, 3)
+}
+
+func viewerServerFor(t *testing.T, sessionID uint64, accountID int64) (*httptest.Server, *Relay, *fakeConn) {
+	t.Helper()
 	reg := NewRegistry("pod-a")
 	daemon := &fakeConn{}
 	reg.Add(11, daemon)
@@ -48,12 +54,10 @@ func viewerServer(t *testing.T, sessionID uint64) (*httptest.Server, *Relay, *fa
 
 	h := &ViewerHandler{
 		Relay:     relay,
-		Lookup:    fakeLookup{at: Attachment{MachineID: 11, InstanceID: "pod-a", UserID: 3, ViewerName: "Ada"}},
+		Lookup:    fakeLookup{at: Attachment{MachineID: 11, InstanceID: "pod-a", PersonID: 3, AccountID: accountID, ViewerName: "Ada"}},
 		SessionID: func(*http.Request) uint64 { return sessionID },
 	}
-	srv := httptest.NewServer(h)
-	t.Cleanup(srv.Close)
-	return srv, relay, daemon
+	return newServer(t, h), relay, daemon
 }
 
 // readSession reads the next frame that belongs to the session, skipping the
@@ -108,12 +112,13 @@ func TestBytesSurviveARealSocketInBothDirections(t *testing.T) {
 	}
 
 	t.Run("daemon to browser", func(t *testing.T) {
+		sender := &Session{Identity: Identity{MachineID: 11}}
 		for name, payload := range payloads {
 			f, err := wire.SessionFrame(wire.TypeOutput, sessionID, payload)
 			if err != nil {
 				t.Fatal(err)
 			}
-			relay.FromDaemon(f)
+			relay.FromDaemon(sender, f)
 
 			got := readSession(t, ws, name)
 			if !bytes.Equal(got.Payload, payload) {
@@ -252,16 +257,36 @@ func TestViewerHandlerRefusesNonsense(t *testing.T) {
 	})
 }
 
+// The handler audits a detach after removing the viewer. Wait for both
+// before reading or replacing the audit logger.
+func awaitViewerDetach(t *testing.T, srv *httptest.Server) func() {
+	t.Helper()
+	done := make(chan struct{})
+	viewerHandlerOf(srv).OnDetach = func(*http.Request, uint64, Attachment) { close(done) }
+	return func() {
+		t.Helper()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the viewer never finished detaching")
+		}
+	}
+}
+
 // Detaching on disconnect is what stops a dead browser holding a session's
 // stream open forever.
 func TestClosingTheBrowserDetaches(t *testing.T) {
 	const sessionID = 7
 	srv, relay, _ := viewerServer(t, sessionID)
+	detached := awaitViewerDetach(t, srv)
 	ws := dialViewer(t, srv)
 	waitFor(t, func() bool { return relay.Viewers(sessionID) == 1 }, "never attached")
 
 	_ = ws.Close()
-	waitFor(t, func() bool { return relay.Viewers(sessionID) == 0 }, "the viewer was never detached")
+	detached()
+	if relay.Viewers(sessionID) != 0 || len(relay.rates) != 0 {
+		t.Fatal("the relay kept the viewer or its rate counter after disconnect")
+	}
 }
 
 // The audit record is the attach, and only the attach.
@@ -272,12 +297,13 @@ func TestClosingTheBrowserDetaches(t *testing.T) {
 func TestTheAttachIsAuditedAndTheKeystrokesAreNot(t *testing.T) {
 	const sessionID = 7
 
-	var logged bytes.Buffer
+	var logged syncBuffer
 	previous := log.Logger
 	log.Logger = zerolog.New(&logged)
 	t.Cleanup(func() { log.Logger = previous })
 
 	srv, relay, _ := viewerServer(t, sessionID)
+	detached := awaitViewerDetach(t, srv)
 	ws := dialViewer(t, srv)
 	waitFor(t, func() bool { return relay.Viewers(sessionID) == 1 }, "the viewer never attached")
 
@@ -294,15 +320,8 @@ func TestTheAttachIsAuditedAndTheKeystrokesAreNot(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = ws.Close()
-	// Waited on by what is being asserted. The relay's own count drops when
-	// the viewer detaches, and the audit line is written after that — so
-	// waiting for the count and then reading the log is testing an effect that
-	// has not necessarily happened yet.
-	var out string
-	waitFor(t, func() bool {
-		out = logged.String()
-		return strings.Contains(out, "terminal detached")
-	}, "the detach was never audited")
+	detached()
+	out := logged.String()
 
 	for _, want := range []string{"terminal attached", "terminal detached", `"action":"machine.terminal.attach"`, `"action":"machine.terminal.detach"`,
 		`"audit":1`, `"user_id":"00000000003"`, `"session_id":7`, `"machine_id":"0000000000B"`, `"ip":"127.0.0.1"`} {
@@ -397,9 +416,9 @@ func TestAnOpenTerminalClosesForAPersonKeptOut(t *testing.T) {
 	watched := make(chan context.Context, 1)
 	srv := httptest.NewServer(&ViewerHandler{
 		Relay:     NewRelay(reg),
-		Lookup:    fakeLookup{at: Attachment{MachineID: 11, InstanceID: "pod-a", UserID: 3}},
+		Lookup:    fakeLookup{at: Attachment{MachineID: 11, InstanceID: "pod-a", PersonID: 3, AccountID: 3}},
 		SessionID: func(*http.Request) uint64 { return 7 },
-		KeptOut: func(ctx context.Context, userID int64) <-chan struct{} {
+		KeptOut: func(ctx context.Context, userID, _ int64) <-chan struct{} {
 			if userID != 3 {
 				t.Errorf("watching over account %d", userID)
 			}
@@ -457,7 +476,7 @@ func TestATerminalTheAddOnRefuses(t *testing.T) {
 	out := make(chan struct{})
 	srv := httptest.NewServer(&ViewerHandler{
 		Relay: NewRelay(reg),
-		Lookup: fakeLookup{at: Attachment{MachineID: 11, InstanceID: "pod-a", UserID: 3,
+		Lookup: fakeLookup{at: Attachment{MachineID: 11, InstanceID: "pod-a", PersonID: 3, AccountID: 3,
 			Watch: func(context.Context, <-chan struct{}) <-chan struct{} { return out }}},
 		SessionID: func(*http.Request) uint64 { return 7 },
 	})
@@ -475,5 +494,130 @@ func TestATerminalTheAddOnRefuses(t *testing.T) {
 	var timeout net.Error
 	if errors.As(err, &timeout) && timeout.Timeout() {
 		t.Error("the terminal stayed open")
+	}
+}
+
+// A refusal about the account is told apart from a terminal that is not there.
+func TestATerminalRefusedForItsAccount(t *testing.T) {
+	// And an add-on that does not answer is a 503, as at every other door.
+	down := httptest.NewRecorder()
+	(&ViewerHandler{Lookup: fakeLookup{err: auth.ErrUnavailable}, SessionID: func(*http.Request) uint64 { return 7 }}).
+		ServeHTTP(down, httptest.NewRequest(http.MethodGet, "/", nil))
+	if down.Code != http.StatusServiceUnavailable {
+		t.Errorf("no answer: %d", down.Code)
+	}
+	for want, err := range map[int]error{http.StatusForbidden: auth.ErrAccountNotAllowed, http.StatusConflict: auth.ErrPageAccount} {
+		h := &ViewerHandler{Lookup: fakeLookup{err: err}, SessionID: func(*http.Request) uint64 { return 7 }}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/", nil))
+		if w.Code != want || w.Header().Get(auth.RefusalHeader) != err.Error() {
+			t.Errorf("%v: %d %v", err, w.Code, w.Header())
+		}
+	}
+}
+
+// All the requests resolve to the same person and session, as repeated
+// connections with one ticket do.
+func TestConcurrentViewerUpgrades(t *testing.T) {
+	srv, relay, _ := viewerServer(t, 7)
+	url := "ws" + strings.TrimPrefix(srv.URL, "http")
+	start := make(chan struct{})
+	type result struct {
+		ws     *websocket.Conn
+		status int
+		err    error
+	}
+	results := make(chan result, 2*maxSessionViewers)
+	for range cap(results) {
+		go func() {
+			<-start
+			ws, resp, err := websocket.DefaultDialer.Dial(url, nil)
+			var status int
+			if resp != nil {
+				status = resp.StatusCode
+				resp.Body.Close()
+			}
+			results <- result{ws, status, err}
+		}()
+	}
+	close(start)
+	var open []*websocket.Conn
+	for range cap(results) {
+		got := <-results
+		if got.err == nil {
+			open = append(open, got.ws)
+		} else if got.status != http.StatusTooManyRequests {
+			t.Errorf("upgrade returned %d: %v", got.status, got.err)
+		}
+	}
+	if len(open) != maxSessionViewers {
+		t.Errorf("upgraded %d connections, want %d", len(open), maxSessionViewers)
+	}
+	for _, ws := range open {
+		_ = ws.Close()
+	}
+	waitFor(t, func() bool {
+		relay.mu.RLock()
+		defer relay.mu.RUnlock()
+		return relay.total == 0 && len(relay.perPerson) == 0 && len(relay.perSession) == 0
+	}, "viewer reservations leaked")
+	dialViewer(t, srv)
+}
+
+func TestViewerReservationLimits(t *testing.T) {
+	r := NewRelay(nil)
+	for i := range maxViewers {
+		if !r.reserve(int64(i/maxPersonViewers+1), uint64(i+1)) {
+			t.Fatalf("reservation %d refused", i)
+		}
+		if i+1 == maxPersonViewers && r.reserve(1, maxViewers+1) {
+			t.Fatal("another terminal bypassed the person limit")
+		}
+	}
+	if r.reserve(maxViewers+1, maxViewers+1) {
+		t.Fatal("another person bypassed the server limit")
+	}
+	r.release(1, 1)
+	if !r.reserve(1, 1) {
+		t.Fatal("released slot unavailable")
+	}
+}
+
+func TestFailedViewerUpgradeReleasesSlot(t *testing.T) {
+	srv, r, _ := viewerServer(t, 7)
+	for range maxSessionViewers + 1 {
+		w := httptest.NewRecorder()
+		srv.Config.Handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/", nil))
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("invalid upgrade returned %d", w.Code)
+		}
+	}
+	r.CloseAccount(3)
+	ws := dialViewer(t, srv)
+	_ = ws.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if _, _, err := ws.ReadMessage(); err == nil {
+		t.Fatal("attach after deletion succeeded")
+	}
+	waitFor(t, func() bool {
+		r.mu.RLock()
+		defer r.mu.RUnlock()
+		return r.total == 0
+	}, "failed attach held a reservation")
+}
+
+func TestViewerQueueBoundsBytesAndClosesOnWriteError(t *testing.T) {
+	v := &viewerConn{ws: liveSocket(t), out: make(chan []byte, viewerQueueSize)}
+	f := outFrame(t, 7, make([]byte, wire.MaxPayload))
+	for range 2 {
+		if err := v.Send(f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := v.Send(f); !errors.Is(err, errViewerSlow) || !v.closed.Load() {
+		t.Fatalf("overfull queue returned %v, closed %v", err, v.closed.Load())
+	}
+	v.writeLoop(nil) // the socket closed with writes still pending
+	if got := v.queued.Load(); got != maxFrame {
+		t.Errorf("queued %d bytes", got)
 	}
 }

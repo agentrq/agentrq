@@ -1,7 +1,7 @@
 {
   "name": "@agentrq/dsh-plugin-agentrq",
   "version": "0.2.8",
-  "description": "AgentRQ task manager for DeepSeek Harness: create, manage, and auto-pull AgentRQ tasks without leaving the harness",
+  "description": "AgentRQ, task manager and orchestrator for AI agents, in DeepSeek Harness: create, manage and auto-pull tasks",
   "keywords": [
     "dsh-plugin",
     "deepseek-harness",

@@ -22,6 +22,7 @@ import (
 	crudentity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 	"github.com/agentrq/agentrq/daemon/wire"
 )
 
@@ -52,7 +53,7 @@ func customAgentsApp(c *customAgentsCrud, reg *machinectrl.Registry, cache *mach
 	h := &handler{crud: c, machineRegistry: reg, acpLookups: cache}
 	app := fiber.New()
 	app.Use(func(ctx fiber.Ctx) error {
-		ctx.Locals("user_id", "user-1")
+		signedin.Set(ctx, "person", "user-1")
 		return ctx.Next()
 	})
 	h.router = app
@@ -153,7 +154,7 @@ func TestSaveMachineCustomAgent(t *testing.T) {
 	app, conn, c, cache := customAgentsRig(t, []string{wire.CapabilityCustomAgents}, wire.CustomAgentsList{Agents: []wire.CustomAgent{bubAgent}})
 	trail := captureAudit(t)
 	defer func() {
-		trail.one(map[string]any{"action": "machine.custom_agent.save", "user_id": "user-1", "machine_id": monoflake.ID(11).String(), "agent": "bub"})
+		trail.one(map[string]any{"action": "machine.custom_agent.save", "user_id": "person", "account_id": "user-1", "machine_id": monoflake.ID(11).String(), "agent": "bub"})
 	}()
 	// Kept answers the change makes stale, and one it does not.
 	keep := func(key machinectrl.LookupKey) {
@@ -191,7 +192,7 @@ func TestRemoveMachineCustomAgent(t *testing.T) {
 	app, conn, c, _ := customAgentsRig(t, []string{wire.CapabilityCustomAgents}, wire.CustomAgentsList{Agents: []wire.CustomAgent{}})
 	trail := captureAudit(t)
 	defer func() {
-		trail.one(map[string]any{"action": "machine.custom_agent.delete", "user_id": "user-1", "machine_id": monoflake.ID(11).String(), "agent": "bub"})
+		trail.one(map[string]any{"action": "machine.custom_agent.delete", "user_id": "person", "account_id": "user-1", "machine_id": monoflake.ID(11).String(), "agent": "bub"})
 	}()
 	status, body := callCustomAgents(t, app, http.MethodDelete, customAgentsOf11+"/bub", "")
 	if status != http.StatusOK || body != `{"agents":[]}` {

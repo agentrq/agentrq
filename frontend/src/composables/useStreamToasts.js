@@ -51,6 +51,7 @@ export const STATUS_LABELS = {
   completed: 'Done',
   rejected: 'Rejected',
   cron: 'Scheduled',
+  paused: 'Paused',
 };
 
 const STATUS_NEWS = {
@@ -60,6 +61,7 @@ const STATUS_NEWS = {
   completed: 'The agent finished this task.',
   rejected: 'The agent declined this task.',
   cron: 'Turned into a scheduled task.',
+  paused: 'Waits for an admin to start it again.',
 };
 
 // The toast's title for a session that ended with a reason.

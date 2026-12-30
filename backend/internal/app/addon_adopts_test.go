@@ -154,6 +154,19 @@ func (u *upgrade) start(c func(*testing.T) config.Service, linked []addon.AddOn,
 	}
 }
 
+// refused is a start the config stops, before anything is stored.
+func (u *upgrade) refused(c func(*testing.T) config.Service, linked []addon.AddOn, want string) {
+	u.t.Helper()
+	withAddOns(u.t, linked...)
+	cfg, err := Load(c(u.t))
+	if err == nil {
+		cfg.DB.Close(context.Background())
+	}
+	if err == nil || !strings.Contains(err.Error(), want) {
+		u.t.Errorf("the start: %v, want %q", err, want)
+	}
+}
+
 func (u *upgrade) save(cfg Config, key, value string) {
 	u.t.Helper()
 	if _, err := cfg.AppConfig.Update(context.Background(), entity.UpdateAppConfigurationRequest{Reason: "why", Key: key, Value: json.RawMessage(value)}); err != nil {

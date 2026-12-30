@@ -6,6 +6,15 @@
 - Cron validation: `validateCronGranularity` enforces hourly-minimum granularity. Minute field must be a single fixed integer (0-59); wildcards/steps/ranges/comma-lists are rejected.
 - Creating a task with `cron_schedule` sets `status="cron"` on the model.
 
+## A task that waits on another is handed to no agent
+
+`SendChannelNotification` and the queue's `Ready` list hold a not started task
+until each task it waits on is `completed`. Hand a task out any other way and
+it starts too soon: go through `SendChannelNotification`, or ask `IsHeld`.
+An agent adds only tasks of its own workspace (`CheckBlockers`' `from`), and is
+told the ids of others, never their titles. `waitingOn` left out means not
+looked up, not 0; only `task_blockers` knows.
+
 ## A tool on the server is a tool in four other places
 
 The `mcp.AddTool(mcpSrv, …)` block in `server.go` is the source of truth for
@@ -82,6 +91,8 @@ The minute ping closes a session it cannot reach, except one whose client
 never opened a push stream: a ping cannot reach that client at all, and a
 client that only POSTs (Antigravity) took the 404 as final. Such a session
 goes after 24 h with no request, the longest idle first past 100 a workspace.
+It closes with `CloseUnlessBack`, never a look and then `Close`: a client that
+is back waits for the same ping, and gets its new stream just as that fails.
 
 **A permission answer belongs to a card, never to a request id**: agents use an
 id again. Each request is a `permissionCall` with a lock of its own; asking,
@@ -97,6 +108,11 @@ good. A server alone never closes on an answer, nor keeps one, a question's too
 (`ErrNotHeld`): another server on the database may hold the request. Its tool call row is cancelled with it: the app
 drops an answered card from the chat, and the row is what stays. `expired` is not
 a status of its own, so that whatever reads the card reads `cancelled`.
+A permission request lost with its server (`lost.go`): "ask again", then a no,
+never a no first or a held Allow. The next server says it at its first stream,
+of an answer stored but never handed over (`heldForAgent`) too;
+one with the database away holds its streams instead, as Claude Code gives up on
+one in seconds. Never say it as an account moves: the proxy cuts the stream.
 A stream that drops takes nothing more, even while `streamOpened` still runs
 (`serveGET` releases it at once), and its wait ends.
 A second GET on a session gets the stream only once the first's client left a
@@ -113,22 +129,57 @@ never answered a ping has what was written, or it is given it for ever.
 It waits for the agent its task names (`awaitsItsAgent`): after a restart
 another may be back first, and a push would give it the task. A permission
 answer is written again likewise (`unheardVerdict`), never once its request id is
-asked again: an old allow would run a new command. Its card is `heldForAgent`
-until the agent has it, so closing the task refuses it as any other; after that,
-or a Stop, the agent is told no (`answerNow`), or it waits at its prompt.
+asked again: an old allow would run a new command. It is written on its card
+before it goes out (`sayAnswer`), and `CheckClosedCard` refuses that under the
+card's lock once the task closed it: told first and written after, the agent and
+the card can say different things. The card is `heldForAgent` until the agent has
+the answer, so closing the task refuses it as any other; after that, or a Stop,
+the agent is told no (`answerNow`), or it waits at its prompt.
 Free that lock by a `defer`. A request a panic cuts short waits on its card;
 with none shown it is denied, and the task and the agent are told the server
 denied it, never a person (`askCut`).
+
+**A request nobody can be asked about is refused at once** (`unasked.go`), never
+dropped, and nothing of it is kept to be asked or allowed later: a kept one was
+answered for the wrong task or after a Stop. Its task is only marked, and the
+poller tells the agent to ask again. A ping's answer must still pass while the
+database is away, or the stream is closed.
+
+**Nothing that waits is dropped.** A Stop marks it `not_delivered`: it stays in
+the thread, is handed over by nothing, and goes when somebody sends it. Send Now
+stops the running turn alone (`EndTurn`), so what waits goes next; cancelling
+the task's queued deliveries there lost messages the task then ended without.
+Sending a held one only makes it wait again: the hand-over gives it, reading
+each again before it goes, so a Stop holds a copy already read. Pushed by the request too, it outran a later Stop, or went twice. No
+prompt holds a held one, a follow-up included.
 
 **A completed or rejected task is not approved or rejected again.** The
 repository refuses that under the row lock (`DecideTask`, so approve through
 `RespondToTask`, never a status write) and closes the waiting permission cards
 in the same write (`taskClosed` on the card); their requests are refused. An
 allow kept for the agent can still be written after that: read `closedByTask`,
-not the status, before handing one out. A
-request asked after that is still put to the person: a session's task is partly
-a guess, and agents go on working after completing one. An answer for a deleted
+not the status, before handing one out. An answer for a deleted
 task is refused, one deleted by another server included (`settleFromCard`).
+
+**A task a person (or the supervisor) rejected or completed, or whose workspace
+they archived, is taken from its agent** (`takenBy`: who closed it, never the
+status alone). Its turn ends as at Stop and a later request gets no card; other
+tasks are untouched, and writing in it wakes the agent. Without cluster mode an
+agent on another server stops only at its next request. After its **own**
+completion requests are still asked: agents go on working. A close on another
+server finds nothing to close there: a rule, allow-all, a card and a question
+each read `takenBy` again after they write, and an answer once more, and
+allow nothing if it fails. What the close holds back (not delivered, as at Stop) or refuses is settled in the
+write itself (an agent's status write, the waiting messages), and only a tool
+offered here, never a native agent's, is still asked for.
+
+**An archived workspace is read-only for its agent too**: ask `ps.writable`
+before writing a question, a permission card, a memory or an approval, and
+before any auto-allow. Refusing a permission request writes nothing and says no
+person denied it; a person may still deny or dismiss what was waiting. An
+answer goes by `UnarchivedAt`, so it is stamped as it arrives and the card keeps
+the time, or a valid allow is refused; an unsaved one stays in `tried`, or the
+card goes on saying an allow nobody has.
 
 **Waiting questions close the same way**, as `cancel` with `taskClosed`, and the
 waiting `elicit` is answered then, with a `reason`: without one an agent takes it
@@ -136,6 +187,9 @@ for a person who did not answer, and reopens the task. The card's write refuses
 an answer after that (`CheckClosedQuestion`); never decide it by a read, which
 can fail. A site tool's approval is such a question, so a late "allow" would run
 the tool.
+A question also ends when this instance lets go of the account
+(`streamsEnded`), with word to ask again: answers go to another server by then,
+and the agent would wait for good.
 A deleted workspace goes through
 `Manager.Delete`, not `Remove`, which would leave its agent waiting.
 
@@ -143,6 +197,10 @@ A deleted workspace goes through
 questions and pending tool call rows, `taskClosed: "moved"`. The agent asked
 works in the workspace the task leaves and is told no, so a task not found there
 is never allowed, nor handed an answer (`ErrTaskGone`).
+
+**A move takes it from that agent too** (`requestTask`), but for this server's
+own tools: refused, or asked on the moved task, it could take up no other. A
+session on a task its agent had completed is on none, not refused.
 
 **A bare rejection over REST tells the agent nothing** (`respondToTask`): a
 stale board's Deny would otherwise start a native agent on the rejected task.
@@ -283,7 +341,25 @@ written since it was due is not made up.
 ## CRUD task controller (`backend/internal/controller/crud/task.go`)
 
 - Cron validation also lives here for the REST API path (same rules).
-- `isValidTaskStatus` — valid statuses: `notstarted`, `ongoing`, `completed`, `rejected`, `cron`, `blocked`.
+- **Only `schedule.Parse` calls the cron library**, which panics on a time zone
+  with no fields (`TZ=`): a second caller ends a request, or the scheduler's
+  whole minute. Every refusal is a `schedule.ErrInvalid`, a 400 with its text.
+- `agenttask.CheckStatusChange` is the one status rule, the web's and the
+  agent's: only `notstarted`, `ongoing`, `completed`, `rejected`, `cron` and
+  `blocked`, in any case, and a scheduled task stays `cron`. It returns the
+  status to store: compare that, never what was sent.
+- **`paused` is a status of its own, not a column beside `cron`**, since an
+  older server starts what says `cron` or `notstarted`. `updateTask` refuses to
+  move one; only `StartPausedTasks` does. The REST lists and counts answer it
+  under `cron` or `notstarted` (`TaskFilter.WithPaused`), or an older app would
+  lose it.
+- **Whose work a task is (`made_for_user_id`, `changed_for_user_id`) is not who
+  created it** (`created_by_user_id`, empty for an agent). It comes from the
+  context: the person of the request, or those of the task the calling agent is
+  on; a trigger or step brings its own. A new door calls `entity.WithPerson` or,
+  for an agent, `entity.WithTokensPerson` and `entity.WithAgentAt`, or its tasks
+  are nobody's and never pause. Whoever is still there and changes what somebody
+  gone made takes it over, or all that comes of it stays paused.
 - **A blank title becomes `Untitled` here**, for the web form, whose browser then
   names it. Every other caller — both MCP servers, WebMCP, Slack — must refuse a
   blank title itself before calling `CreateTask`, or agents get `Untitled` tasks.
@@ -295,6 +371,10 @@ reassigned task immediately when nothing else is running, rather than waiting
 for `StartPoller`'s next tick. Both must call `PrepareTerminalForTask` before
 `SendChannelNotification`, exactly like the poller does — clear after, and the
 clear wipes the task text the agent was just handed.
+
+**Mark a connect offer and a creation push with `WithTaskOffer`**: a native link
+holding one drops the next that asks the same, which would run as a second turn
+after a Stop. One that asks something else is taken.
 
 **A pending task must never be able to hide the ones behind it.** The handler
 holds a push back only when the agent is already running a task — an agent
@@ -310,6 +390,9 @@ drops it, since every reply path (web, `/reply`, cards, Slack, follow-ups) ends
 there; checking in each caller left most of them pushing. **Nor does a
 message change its status**, whoever posts it: only a person does, by hand
 (`resumedByMessage`, and the agent's reply in `agenttask`).
+
+**Whether a message resumes a blocked task is decided by the row as the write
+holds it** (`ResumeIfBlocked`), or one blocked meanwhile stays blocked.
 
 **A task that names its agent (`Task.AgentID`) goes to that agent alone**, a
 link or MCP client matching by the id it was started as or the name it gave
@@ -339,10 +422,23 @@ With one agent the workspace is one lane, as before.
 nobody works. A reply in another open task of its agent does move it.
 
 **Where a request is shown may be a guess; what allow-all answers is not**
-(`allowsAll`), or one task's setting approves another's commands. Loosen none of
-`surelyStillOn`, `reconnectGrace` included, and never let it answer for a task
-assigned to the human, nor, once given back, for a card from before that
-(`GivenBackAt`).
+(`allowsAll`), or one task's setting approves another's commands. Never let it
+answer for a task assigned to the human, nor, once given back, for a card from
+before that (`GivenBackAt`).
+
+**A command that names no task is allowed only if every task it may be for
+allows it** (`eachAllows`), read from the tasks' rows and the clock, never from
+who was on what: each ongoing one of the agent's or naming none, and what it
+left within `leftoverFor` of the question: blocked, closed, handed on, moved.
+With nothing ongoing its blocked ones always count.
+
+**What no row tells is in `handNotes`, written by `noteHands` alone**: the not
+started tasks given to any session here (for a while after a start each one that
+may have been counts), and when a task that does not allow all was deleted or
+moved away. `TaskGoing` notes that before the write, or what waits because of the
+task is allowed in between. A task read by its id may only be looked at: that
+gives it a say, never takes another's (`taskRead`). Accepted gaps: a command left running longer than
+`leftoverFor`, and a restart just after a delete or a move.
 
 **A reply records its writer's agent, model and level as IDs, from the
 context** (`withTaskAgent`, `CreateMessage`); only the task read and the
@@ -389,6 +485,20 @@ Claude Code is doing.
 (`entity.ErrTaskStarted`): once taken up, the body is the brief its agent
 works from.
 
+## Waiting for a person
+
+A task waits while it is open and holds a pending approval, or a pending
+question within its deadline, **however many messages came after**: asking only
+the newest message hid it as soon as anybody wrote. One rule in three places:
+`data/card` (Go), `pending_card.go` (SQL: Pending on Me, counts, lists,
+`awaitingReply`) and `useWaiting.js` (web). The SQL starts with
+`idx_messages_pending`'s condition word for word, or every message is read.
+
+Postgres builds that index `CONCURRENTLY`, after the migration lock: inside it,
+the build and a second starting server wait for each other, and a plain
+`CREATE INDEX` stops an older server's writes. No event says a deadline passed:
+the web app's `expiries` reruns the lists and fetches the counts again.
+
 ## Status history is written by the repository
 
 `task_state_transitions` gets a row from `CreateTask`, `CreateTaskWithMessages`
@@ -397,6 +507,15 @@ through those, never with a column `Update`, or the change leaves no history.
 `needsinput` (code 7) is a state of the history only, synced from pending
 questions in `CreateMessage`/`UpdateMessageMetadata`; never make it a task
 status, since the poller and every count read the status.
+
+**A status email or push goes out only for a task update whose event carries
+`StatusChanged`**, copied from the row the write returned: a new status write
+that leaves it off tells nobody.
+
+**What tells people of an event reads through `noticerepo`** (email, push,
+Slack, add-on events), with `noticerepo.Event`'s context: it is told once, so a
+read lost with its connection is a notice nobody gets. Never that context for a
+request: Slack repeats one it waits 3 s for.
 
 **A question nobody waits for must not stay pending**, or its buttons can only
 fail and the task needs input for good. `askHuman` closes it however the wait

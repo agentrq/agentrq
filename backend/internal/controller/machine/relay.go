@@ -6,10 +6,12 @@ package machine
 
 import (
 	"encoding/json"
+	"errors"
 	"sort"
 	"sync"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 	"github.com/agentrq/agentrq/daemon/wire"
 )
 
@@ -25,9 +27,13 @@ type Viewer interface {
 	Name() string
 }
 
+// holder is a viewer that knows who watches it and whose terminal it is.
+type holder interface{ heldBy(id int64) bool }
+
 // Errors from attaching a viewer.
 const (
 	ErrSessionNotHere err = "machine: that session's machine is held by another instance"
+	errAccountDeleted err = "machine: the account was deleted"
 	ErrRateExceeded   err = "machine: session output rate exceeded"
 )
 
@@ -42,6 +48,20 @@ const RateLimit = 2 << 20 // 2 MiB/s
 // RateWindow is the period the limit is measured over.
 const RateWindow = time.Second
 
+// A daemon normally batches output every 25 ms per terminal. Count even
+// empty and unwatched frames against a single budget on the connection, wide
+// enough for what queued up while the server was slow to read: a frame dropped
+// here is not repainted.
+const daemonFrameLimit = 1 << 15
+
+// Leave room for a full repaint to reach every viewer in one window.
+const (
+	maxSessionViewers = 8
+	maxPersonViewers  = 32
+	maxViewers        = 512
+	maxSessionEgress  = maxSessionViewers * maxFrame
+)
+
 // Relay carries frames between the viewers of a session and its daemon.
 //
 // The backend never parses the stream. It authorises the attach and then
@@ -50,24 +70,97 @@ const RateWindow = time.Second
 type Relay struct {
 	registry *Registry
 
-	// sizeMu is held from working out a terminal's size to sending it, so
-	// two resizes cannot reach the daemon in the opposite order.
-	sizeMu sync.Mutex
-	mu     sync.RWMutex
+	// turns is held for a session from working out what to tell the daemon
+	// (attach, detach, a size) to sending it, so it arrives in that order. One
+	// a session: a send may wait for the database.
+	turns sessionLocks
+	mu    sync.RWMutex
 	// session → viewers, each with the window it last reported (zero until
 	// it has). The terminal is one size for all of them; see [Relay.FromViewer].
-	viewers  map[uint64]map[Viewer]wire.Resize
+	viewers map[uint64]map[Viewer]wire.Resize
+	// Reservations include upgrades and attaches still in progress.
+	perPerson  map[int64]int
+	perSession map[uint64]int
+	total      int
+	// gone are the deleted ids CloseAccount was told of: one that passed its
+	// check just before must not attach just after.
+	gone     map[int64]bool
 	machines map[uint64]int64 // session → machine
 	rates    map[uint64]*rate
+	// unsized holds, for each session whose size could not be sent, the one
+	// timer that tries it again.
+	unsized map[uint64]*time.Timer
+}
+
+// sessionLocks is a lock for each session, kept while somebody wants it.
+type sessionLocks struct {
+	mu    sync.Mutex
+	locks map[uint64]*sessionLock
+}
+
+type sessionLock struct {
+	sync.Mutex
+	wanted int
+}
+
+// lock waits for a session's lock and answers what lets go of it.
+func (l *sessionLocks) lock(sessionID uint64) (unlock func()) {
+	l.mu.Lock()
+	s := l.locks[sessionID]
+	if s == nil {
+		s = &sessionLock{}
+		l.locks[sessionID] = s
+	}
+	s.wanted++
+	l.mu.Unlock()
+	s.Lock()
+	return func() {
+		s.Unlock()
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		if s.wanted--; s.wanted == 0 {
+			delete(l.locks, sessionID)
+		}
+	}
 }
 
 // NewRelay makes one.
 func NewRelay(r *Registry) *Relay {
 	return &Relay{
-		registry: r,
-		viewers:  map[uint64]map[Viewer]wire.Resize{},
-		machines: map[uint64]int64{},
-		rates:    map[uint64]*rate{},
+		registry:   r,
+		perPerson:  map[int64]int{},
+		perSession: map[uint64]int{},
+		viewers:    map[uint64]map[Viewer]wire.Resize{},
+		gone:       map[int64]bool{},
+		machines:   map[uint64]int64{},
+		rates:      map[uint64]*rate{},
+		unsized:    map[uint64]*time.Timer{},
+		turns:      sessionLocks{locks: map[uint64]*sessionLock{}},
+	}
+}
+
+// reserve counts sockets before upgrade. A ticket can be used more than once.
+func (r *Relay) reserve(person int64, session uint64) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.total >= maxViewers || r.perPerson[person] >= maxPersonViewers || r.perSession[session] >= maxSessionViewers {
+		return false
+	}
+	r.total++
+	r.perPerson[person]++
+	r.perSession[session]++
+	return true
+}
+
+func (r *Relay) release(person int64, session uint64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.total--
+	if r.perPerson[person]--; r.perPerson[person] == 0 {
+		delete(r.perPerson, person)
+	}
+	if r.perSession[session]--; r.perSession[session] == 0 {
+		delete(r.perSession, session)
 	}
 }
 
@@ -81,9 +174,21 @@ func (r *Relay) Attach(sessionID uint64, machineID int64, v Viewer) error {
 		return ErrSessionNotHere
 	}
 
+	// Somebody joining waits for the first one's attach, and is the first
+	// where that failed.
+	defer r.turns.lock(sessionID)()
 	r.mu.Lock()
+	if h, ok := v.(holder); ok {
+		for id := range r.gone {
+			if h.heldBy(id) {
+				r.mu.Unlock()
+				return errAccountDeleted
+			}
+		}
+	}
 	if r.viewers[sessionID] == nil {
 		r.viewers[sessionID] = map[Viewer]wire.Resize{}
+		r.rates[sessionID] = &rate{}
 	}
 	r.viewers[sessionID][v] = wire.Resize{}
 	r.machines[sessionID] = machineID
@@ -100,13 +205,40 @@ func (r *Relay) Attach(sessionID uint64, machineID int64, v Viewer) error {
 	if !first {
 		return nil
 	}
-	return r.control(machineID, wire.OpAttach, wire.KillSession{SessionID: sessionID})
+	if err := r.control(machineID, wire.OpAttach, wire.KillSession{SessionID: sessionID}); err != nil {
+		// Or the next viewer would not be the first, and nothing would ever
+		// ask the daemon for the terminal.
+		r.mu.Lock()
+		r.forget(sessionID)
+		r.mu.Unlock()
+		return err
+	}
+	return nil
+}
+
+// forget drops what is kept of a session nobody watches. mu is held.
+func (r *Relay) forget(sessionID uint64) {
+	delete(r.viewers, sessionID)
+	delete(r.machines, sessionID)
+	delete(r.rates, sessionID)
+	r.stopResizing(sessionID)
+}
+
+// stopResizing drops a session's retry, and says whether it had one. mu is
+// held.
+func (r *Relay) stopResizing(sessionID uint64) bool {
+	t := r.unsized[sessionID]
+	if t == nil {
+		return false
+	}
+	t.Stop()
+	delete(r.unsized, sessionID)
+	return true
 }
 
 // Detach removes a viewer, and tells the daemon when the last one leaves.
 func (r *Relay) Detach(sessionID uint64, v Viewer) {
-	r.sizeMu.Lock()
-	defer r.sizeMu.Unlock()
+	defer r.turns.lock(sessionID)()
 	r.mu.Lock()
 	vs := r.viewers[sessionID]
 	before := smallest(vs)
@@ -115,14 +247,13 @@ func (r *Relay) Detach(sessionID uint64, v Viewer) {
 	last := len(vs) == 0
 	machineID := r.machines[sessionID]
 	if last {
-		delete(r.viewers, sessionID)
-		delete(r.machines, sessionID)
-		delete(r.rates, sessionID)
+		r.forget(sessionID)
 	}
 	r.mu.Unlock()
 
 	if last && machineID != 0 {
-		_ = r.control(machineID, wire.OpDetach, wire.KillSession{SessionID: sessionID})
+		// A held machine too: it would go on streaming to nobody.
+		_ = r.controlBy(r.registry.sendEnding, machineID, wire.OpDetach, wire.KillSession{SessionID: sessionID})
 		return
 	}
 	// Somebody left and somebody is still here. They are told, so a terminal
@@ -132,6 +263,34 @@ func (r *Relay) Detach(sessionID uint64, v Viewer) {
 	// or large: either way the ones still here get it back at their size.
 	if after != before && after != (wire.Resize{}) && machineID != 0 {
 		_ = r.resize(machineID, sessionID, after)
+	}
+}
+
+// CloseAccount closes the terminals open here that a deleted id has a part
+// in, as who watches or as whose terminal it is. Each one's handler then
+// detaches it, as when the browser goes.
+func (r *Relay) CloseAccount(id int64) {
+	r.mu.Lock()
+	r.gone[id] = true
+	r.mu.Unlock()
+	r.CloseOpen(id)
+}
+
+// CloseOpen closes what CloseAccount closes, of an account that stays: its
+// terminals may be opened again.
+func (r *Relay) CloseOpen(id int64) {
+	r.mu.Lock()
+	var held []Viewer
+	for _, vs := range r.viewers {
+		for v := range vs {
+			if h, ok := v.(holder); ok && h.heldBy(id) {
+				held = append(held, v)
+			}
+		}
+	}
+	r.mu.Unlock()
+	for _, v := range held {
+		_ = v.Close()
 	}
 }
 
@@ -186,27 +345,33 @@ func (r *Relay) announce(sessionID uint64) {
 // A viewer that cannot keep up is dropped rather than allowed to block the
 // others: one slow browser must not stall a session for every other person
 // looking at it, nor back up into the daemon.
-func (r *Relay) FromDaemon(f wire.Frame) {
-	if !r.allow(f.SessionID, len(f.Payload)) {
-		// Over the cap. The frame is not forwarded, and the daemon's own
-		// resync is what repairs the viewer's screen — dropping here without
-		// that would leave it permanently wrong.
+func (r *Relay) FromDaemon(s *Session, f wire.Frame) {
+	if !s.terminalFrames.allow(1, daemonFrameLimit) {
 		return
 	}
-
-	r.mu.RLock()
-	vs := make([]Viewer, 0, len(r.viewers[f.SessionID]))
-	for v := range r.viewers[f.SessionID] {
-		vs = append(vs, v)
-	}
-	r.mu.RUnlock()
-
-	for _, v := range vs {
+	for _, v := range r.recipients(s.Identity.MachineID, f.SessionID, len(f.Payload)) {
 		if err := v.Send(f); err != nil {
-			r.Detach(f.SessionID, v)
-			_ = v.Close()
+			_ = v.Close() // the read loop detaches without blocking the daemon
 		}
 	}
+}
+
+// recipients is who gets a frame from machineID: nobody unless that machine
+// runs the watched session and both the stream and its copies have room. A
+// late frame must neither recreate a counter nor reach a later set of viewers.
+func (r *Relay) recipients(machineID int64, sessionID uint64, n int) []Viewer {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	viewers := r.viewers[sessionID]
+	if len(viewers) == 0 || r.machines[sessionID] != machineID ||
+		!r.rates[sessionID].allowCopies(n, len(viewers)) {
+		return nil
+	}
+	vs := make([]Viewer, 0, len(viewers))
+	for v := range viewers {
+		vs = append(vs, v)
+	}
+	return vs
 }
 
 // FromViewer sends a viewer's input to the daemon.
@@ -238,8 +403,7 @@ func (r *Relay) FromViewer(sessionID uint64, v Viewer, f wire.Frame) error {
 		if err := json.Unmarshal(f.Payload, &size); err != nil || size.Cols == 0 || size.Rows == 0 {
 			break
 		}
-		r.sizeMu.Lock()
-		defer r.sizeMu.Unlock()
+		defer r.turns.lock(sessionID)()
 		r.mu.Lock()
 		vs := r.viewers[sessionID]
 		_, attached := vs[v]
@@ -252,17 +416,54 @@ func (r *Relay) FromViewer(sessionID uint64, v Viewer, f wire.Frame) error {
 		if !attached {
 			return nil
 		}
-		return r.resize(machineID, sessionID, size)
+		return dropUnchecked(r.resize(machineID, sessionID, size))
 	default:
 		return errViewerInput
 	}
-	return r.registry.Send(machineID, f)
+	return dropUnchecked(r.registry.Send(machineID, f))
 }
 
-// resize tells the daemon a session's terminal size.
+// dropUnchecked lets go what a viewer sent while the machine could not be
+// checked: an error would close the terminal.
+func dropUnchecked(err error) error {
+	if errors.Is(err, errNotChecked) {
+		return nil
+	}
+	return err
+}
+
+// resize tells the daemon a session's terminal size, and again later where it
+// could not: no window need change for it to be asked. The session's turn is
+// held.
 func (r *Relay) resize(machineID int64, sessionID uint64, size wire.Resize) error {
 	b, _ := json.Marshal(size) // two integers: it cannot fail
-	return r.registry.Send(machineID, wire.Frame{Type: wire.TypeResize, SessionID: sessionID, Payload: b})
+	err := r.registry.Send(machineID, wire.Frame{Type: wire.TypeResize, SessionID: sessionID, Payload: b})
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err == nil {
+		r.stopResizing(sessionID)
+		return nil
+	}
+	if r.unsized[sessionID] == nil {
+		r.unsized[sessionID] = time.AfterFunc(checkedFor, func() {
+			defer recovery.Log("[terminal] sending a size again")
+			r.resizeAgain(sessionID)
+		})
+	}
+	return err
+}
+
+// resizeAgain sends a size that could not be sent, as it is by now, while
+// somebody watches.
+func (r *Relay) resizeAgain(sessionID uint64) {
+	defer r.turns.lock(sessionID)()
+	r.mu.Lock()
+	machineID, size := r.machines[sessionID], smallest(r.viewers[sessionID])
+	unsized := r.stopResizing(sessionID)
+	r.mu.Unlock()
+	if unsized && size != (wire.Resize{}) {
+		_ = r.resize(machineID, sessionID, size)
+	}
 }
 
 // smallest is the size that fits every window that has reported one: the
@@ -312,6 +513,10 @@ func (r *Relay) Viewers(sessionID uint64) int {
 }
 
 func (r *Relay) control(machineID int64, op wire.Op, body any) error {
+	return r.controlBy(r.registry.Send, machineID, op, body)
+}
+
+func (r *Relay) controlBy(send func(int64, wire.Frame) error, machineID int64, op wire.Op, body any) error {
 	b, err := jsonMarshal(body)
 	if err != nil {
 		return err
@@ -320,17 +525,45 @@ func (r *Relay) control(machineID int64, op wire.Op, body any) error {
 	if err != nil {
 		return err
 	}
-	return r.registry.Send(machineID, f)
+	return send(machineID, f)
 }
 
-// rate is a simple fixed-window counter.
-//
-// Fixed rather than a token bucket because the question being asked is "is
-// this session producing an unreasonable amount of output", and a window is
-// both sufficient for that and obvious to reason about at 3am.
+// rate counts frames on a connection or bytes on a watched terminal.
 type rate struct {
-	windowStart time.Time
-	bytes       int
+	mu           sync.Mutex
+	windowStart  time.Time
+	used, egress int
+}
+
+func (r *rate) allow(n, limit int) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.roll()
+	if r.used <= limit {
+		r.used += n
+	}
+	return r.used <= limit
+}
+
+// allowCopies bounds both a terminal's stream and all its copies.
+func (r *rate) allowCopies(n, copies int) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.roll()
+	cost := (wire.HeaderSize + n) * copies
+	if r.used+n > RateLimit || r.egress+cost > maxSessionEgress {
+		return false
+	}
+	r.used += n
+	r.egress += cost
+	return true
+}
+
+// roll starts a new window once the last has passed. mu is held.
+func (r *rate) roll() {
+	if now := time.Now(); now.Sub(r.windowStart) >= RateWindow {
+		r.windowStart, r.used, r.egress = now, 0, 0
+	}
 }
 
 // Deliver routes a correlated reply from a daemon to whatever backend request
@@ -338,22 +571,4 @@ type rate struct {
 // [Registry.Deliver].
 func (r *Relay) Deliver(c wire.Control) bool {
 	return r.registry.Deliver(c)
-}
-
-func (r *Relay) allow(sessionID uint64, n int) bool {
-	now := time.Now()
-
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	st := r.rates[sessionID]
-	if st == nil {
-		st = &rate{windowStart: now}
-		r.rates[sessionID] = st
-	}
-	if now.Sub(st.windowStart) >= RateWindow {
-		st.windowStart = now
-		st.bytes = 0
-	}
-	st.bytes += n
-	return st.bytes <= RateLimit
 }

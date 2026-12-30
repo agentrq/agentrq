@@ -71,14 +71,16 @@ function canReact(m) {
  * @param {M[]} messages in thread order
  * @param {(m: M) => boolean} [canCarry] whether a message can be reacted to;
  *   one that cannot (a plan card) is skipped over, not reacted to
+ * @param {(m: M) => boolean} [onItsOwn] a reaction to show as a message all
+ *   the same
  * @returns {{ thread: M[], reactions: Record<string, M[]> }} the thread without
  *   its reactions, and the reactions on each message by its id
  */
-export function foldReactions(messages, canCarry = () => true) {
+export function foldReactions(messages, canCarry = () => true, onItsOwn = () => false) {
   const thread = [];
   const reactions = {};
   for (const m of messages) {
-    if (canReact(m)) {
+    if (canReact(m) && !onItsOwn(m)) {
       const side = sideOf(m);
       const target = thread.findLast((t) => sideOf(t) !== side && canCarry(t));
       if (target) {
@@ -95,7 +97,7 @@ export function foldReactions(messages, canCarry = () => true) {
  * One badge entry per emoji, in the order each was first used, with how many
  * times it was sent and by whom.
  *
- * @param {{ text: string, sender?: string }[]} list
+ * @param {{ text: string, sender?: string, personName?: string }[]} list
  * @returns {{ emoji: string, count: number, label: string }[]}
  */
 export function summarizeReactions(list) {
@@ -104,7 +106,7 @@ export function summarizeReactions(list) {
     const emoji = r.text.trim();
     const entry = byEmoji.get(emoji) ?? { emoji, count: 0, senders: [] };
     entry.count += 1;
-    const who = sideOf(r) === 'agent' ? 'Agent' : 'You';
+    const who = sideOf(r) === 'agent' ? 'Agent' : r.personName || 'You';
     if (!entry.senders.includes(who)) entry.senders.push(who);
     byEmoji.set(emoji, entry);
   }

@@ -14,6 +14,7 @@ import (
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
 )
 
 // supervisorWorkspaces is an account with a supervisor workspace, 9.
@@ -56,8 +57,11 @@ func supervisorWrites() map[string]supervisorWrite {
 		},
 		"followUp": {
 			expect: func(e *testEnv, by func(context.Context)) {
-				message(e, by)
-				update(e, by)
+				e.idgen.EXPECT().NextID().Return(int64(101))
+				e.repo.EXPECT().PostMessage(gomock.Any(), gomock.Any(), gomock.Any(), "Status").DoAndReturn(func(ctx context.Context, _ model.Message, m model.Task, _ ...string) (model.Task, error) {
+					by(ctx)
+					return m, nil
+				})
 			},
 			call: func(e *testEnv, bySupervisor bool) error {
 				_, err := e.controller.FollowUpTask(context.Background(), entity.FollowUpTaskRequest{WorkspaceID: 1, TaskID: 10, Text: "more", UserID: testUserIDStr, BySupervisor: bySupervisor})
@@ -67,7 +71,7 @@ func supervisorWrites() map[string]supervisorWrite {
 		"respond": {
 			expect: func(e *testEnv, by func(context.Context)) {
 				e.idgen.EXPECT().NextID().Return(int64(101))
-				e.repo.EXPECT().PostMessage(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, _ model.Message, m model.Task, _ ...string) (model.Task, error) {
+				e.repo.EXPECT().PostMessage(gomock.Any(), gomock.Any(), gomock.Any(), base.ResumeIfBlocked).DoAndReturn(func(ctx context.Context, _ model.Message, m model.Task, _ ...string) (model.Task, error) {
 					by(ctx)
 					return m, nil
 				})
@@ -219,7 +223,11 @@ func TestOnlyTheSupervisorsFollowUpWaitsForTheAgent(t *testing.T) {
 				posted = m
 				return nil
 			}).AnyTimes()
-			e.repo.EXPECT().PostMessage(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, m model.Message, _ model.Task, _ ...string) (model.Task, error) {
+			e.repo.EXPECT().PostMessage(gomock.Any(), gomock.Any(), gomock.Any(), base.ResumeIfBlocked).DoAndReturn(func(_ context.Context, m model.Message, _ model.Task, _ ...string) (model.Task, error) {
+				posted = m
+				return task, nil
+			}).AnyTimes()
+			e.repo.EXPECT().PostMessage(gomock.Any(), gomock.Any(), gomock.Any(), "Status").DoAndReturn(func(_ context.Context, m model.Message, _ model.Task, _ ...string) (model.Task, error) {
 				posted = m
 				return task, nil
 			}).AnyTimes()

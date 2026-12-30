@@ -5,11 +5,13 @@
 package api
 
 import (
-	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/gofiber/fiber/v3"
+
+	"github.com/agentrq/agentrq/backend/audit"
 
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
 // A child of the socket's path, so the stdlib mux's exact match on
@@ -25,7 +27,11 @@ func (h *handler) registerBrowserRoutes() {
 // this cookie-authenticated POST is how it trades the cookie for one.
 func (h *handler) browserTicket() fiber.Handler {
 	return func(c fiber.Ctx) error {
-		ticket, err := h.tokenSvc.CreateBrowserTicket(c.Locals("user_id").(string))
+		// The extension does not yet work on an account not the person's own.
+		if signedin.AccountID(c) != signedin.PersonID(c) {
+			return refuseAccount(c, fiber.StatusForbidden, auth.ErrOwnAccountOnly.Error())
+		}
+		ticket, err := h.tokenSvc.CreateBrowserTicket(signedin.PersonID(c), signedin.AccountID(c))
 		if err != nil {
 			e, status := mapper.FromErrorToHTTPResponse(err)
 			c.Status(status)

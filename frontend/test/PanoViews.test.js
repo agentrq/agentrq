@@ -16,6 +16,7 @@ import { createMemoryHistory, createRouter, RouterView } from 'vue-router';
 import { useShortcuts, resetShortcuts } from '../src/composables/useKeyboardShortcuts';
 
 const api = vi.hoisted(() => ({
+  apiFetch: (...args) => fetch(...args),
   fetchWorkspaces: vi.fn(),
   listPanoDocs: vi.fn(),
   getPanoDoc: vi.fn(),
@@ -552,14 +553,14 @@ describe('the chat box\'s task options', () => {
     expect($(el, 'task-clear-context')).toBeNull();
     await send(el);
     expect(sent().slice(0, 1)).toEqual(['sup']);
-    expect(sent().slice(3)).toEqual(['agent', [], 'notstarted', '', false, '', '', false, '', null]);
+    expect(sent().slice(3)).toEqual(['agent', [], 'notstarted', '', false, '', '', false, '', null, []]);
   });
 
   it('start from the supervisor\'s own settings', async () => {
     api.fetchWorkspaceSession.mockResolvedValue({ id: 'sess', kind: 'claude-code', status: 'running' });
     const { el } = await mount('/pano', [...WORKSPACES, { ...SUP, allowAllCommands: true, clearContextDefault: true }]);
     await send(el);
-    expect(sent().slice(3)).toEqual(['agent', [], 'notstarted', '', true, '', '', true, '', null]);
+    expect(sent().slice(3)).toEqual(['agent', [], 'notstarted', '', true, '', '', true, '', null, []]);
   });
 
   it('take what voice input dictates into the message', async () => {

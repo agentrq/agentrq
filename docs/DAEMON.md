@@ -242,6 +242,13 @@ or a private registry exported in `~/.zshrc` or `~/.profile`. A variable set
 for the service itself keeps its value. Restart the daemon after you change
 your profile.
 
+When `npx` starts the ACP gateway, agentrqd first checks `node --version`
+in the launch folder, or for a fork in its parent's folder. If the launch
+fails this check, select Node.js 22 or newer in that folder and restart
+agentrqd after changing your PATH. A version it cannot tell within 5 seconds
+does not stop the launch. A gateway configured by full path can supply its own
+runtime.
+
 `INSTALL.md` in the archive is the same instructions, for when you have the
 archive and not this page.
 
@@ -301,9 +308,9 @@ one is refused.
 It will not run a shell. A launch asks for a *kind* — one of those two names —
 and an agent by its id, and the daemon decides what that means from its own
 configuration. The one exception is a custom ACP agent (below): adding one from
-the machine page sends the daemon the program it is to start, so anyone who can
-sign in to the account can add one, exactly as they can already type into an
-agent's terminal. The daemon refuses a program not given by its full path, one
+the machine page sends the daemon the program it is to start, so whoever signs
+in to the account can add one, exactly as they can already type into an agent's
+terminal. The daemon refuses a program not given by its full path, one
 that is not on the machine, and any shell or `cmd.exe` metacharacter, and logs
 every change.
 
@@ -466,6 +473,10 @@ panel marks the sessions as restored so it is clear why the terminal starts
 over. Like every launch, the new terminal opens with the command the agent was
 started with.
 
+While a machine waits to be confirmed, agents saved for a restart are not
+started, and a restart or update of the daemon keeps them for later. Stopping
+the daemon then drops them, as it drops running agents.
+
 Before anything is replaced, the daemon:
 
 1. checks the release manifest's signature against a key built into it,
@@ -564,7 +575,8 @@ agentrqd new enough to offer it; an older one says to update.
 Both this and custom agents belong to the account that saved them. Enrolling a
 profile id for a different account, or on a different server, deletes them
 first, so the new account never runs a program the last one chose; the same
-account re-enrolling keeps them.
+account re-enrolling keeps them. Write them down before you
+[move to another server](MOVING.md).
 
 #### How many agents run here
 

@@ -77,11 +77,11 @@ func TestMCPSessionToken_NeverATokenNorTheReverse(t *testing.T) {
 		t.Error("a session id validated as a person's session token")
 	}
 
-	access, _ := svc.CreateMCPToken("user-1", "ws-1", "access")
+	access, _ := svc.CreateMCPToken("user-1", "", "ws-1", "access")
 	if _, err := svc.ValidateMCPSessionToken(context.Background(), access, "user-1", "ws-1"); err == nil {
 		t.Error("an access token validated as a session id")
 	}
-	cookie, _ := svc.CreateToken("user-1", "", "", "")
+	cookie, _ := svc.CreateToken("user-1", "user-1", "", "", "")
 	if _, err := svc.ValidateMCPSessionToken(context.Background(), cookie, "user-1", "ws-1"); err == nil {
 		t.Error("a person's session token validated as a session id")
 	}

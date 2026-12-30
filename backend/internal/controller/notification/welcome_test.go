@@ -11,6 +11,8 @@ import (
 	"testing"
 	"text/template"
 
+	"github.com/agentrq/agentrq/backend/addon"
+
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/service/memq"
@@ -145,5 +147,48 @@ func TestNew_KeepsSMTPEnabled(t *testing.T) {
 	}
 	if !c.(*controller).smtpEnabled {
 		t.Error("SMTPEnabled was not kept")
+	}
+}
+
+// Where an add-on closes a new account until its owner has done something, the
+// email says what the add-on gives in place of promising a ready account. Root
+// is never closed, so its email keeps the promise.
+func TestWelcomeEmail_AnAddOnThatClosesAccountsGivesTheSentence(t *testing.T) {
+	const given = "Your account opens once you finish setting it up."
+	const ready, create = "Your account is ready", "create a task in a workspace"
+
+	sent := func(t *testing.T, id int64, sentence string) string {
+		ctrl := gomock.NewController(t)
+		repo := mock_repository.NewMockRepository(ctrl)
+		mq := mock_memq.NewMockService(ctrl)
+		repo.EXPECT().SystemGetUser(gomock.Any(), id).Return(model.User{ID: id, Email: "a@example.com"}, nil)
+		var body string
+		mq.EXPECT().AddTask(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, req memq.AddTaskRequest) error {
+			body = req.Task.Val.(emailTask).Body
+			return nil
+		})
+		c := &controller{repo: repo, memq: mq, smtpEnabled: true, closedWelcome: sentence}
+		event := userCreated
+		event.ResourceID = id
+		c.handleUserEvent(context.Background(), event)
+		return body
+	}
+
+	closed := sent(t, 7, given)
+	for _, want := range []string{"Welcome to AgentRQ! " + given + "\n\nOpen AgentRQ:", "workspace-status-colors\n\nHappy shipping,"} {
+		if !strings.Contains(closed, want) {
+			t.Errorf("missing %q in:\n%s", want, closed)
+		}
+	}
+	for _, not := range []string{ready, create} {
+		if strings.Contains(closed, not) {
+			t.Errorf("promises %q to a closed account", not)
+		}
+	}
+
+	for name, body := range map[string]string{"no add-on": sent(t, 7, ""), "root": sent(t, addon.RootAccountID, given)} {
+		if !strings.Contains(body, ready) || !strings.Contains(body, create+" and the agent picks it up.") || strings.Contains(body, given) {
+			t.Errorf("%s:\n%s", name, body)
+		}
 	}
 }
