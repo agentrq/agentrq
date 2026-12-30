@@ -392,7 +392,7 @@ describe('a workspace task list', () => {
 
     button(el, 'Load More').click()
     await settle()
-    expect(fetchTasks).toHaveBeenLastCalledWith('w1', { status: 'notstarted', limit: 10, offset: 10 })
+    expect(fetchTasks).toHaveBeenLastCalledWith('w1', { status: 'notstarted', limit: 10, offset: 10, withForks: true })
     expect(rows(el)).toHaveLength(11)
     expect(button(el, 'Load More')).toBeUndefined()
   })

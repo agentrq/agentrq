@@ -73,6 +73,7 @@
                           :title="isAgentConnected(t) ? 'Agent Online' : 'Agent Offline'"></span>
                     <span class="truncate">{{ workspaceName(t) }}</span>
                   </span>
+                  <span v-else-if="isForks(t)" data-test="card-fork" :title="`In the fork ${workspaceName(t)}`"><ForkIcon class="size-3 text-gray-500 dark:text-zinc-400" /></span>
                 </div>
                 <div class="flex items-center gap-1 shrink-0">
                   <!-- The feed's Spin up button, on the card: hover on desktop,
@@ -214,7 +215,9 @@ import { PAUSED_LABEL, listedAs, taskAccentClass } from '../composables/useTaskS
 import { cardFooter, timingAfterMove } from '../composables/useCardTiming';
 import { getOrder, sortColumn, orderBetween } from '../composables/useKanbanOrder';
 import { useCron } from '../composables/useCron';
+import ForkIcon from '../components/ForkIcon.vue';
 import LoadMoreButton from '../components/LoadMoreButton.vue';
+import { listWorkspaceId } from '../composables/useWorkspaceForks';
 import OwnerAvatar from '../components/OwnerAvatar.vue';
 import { usePageMode } from '../composables/usePageMode';
 
@@ -226,10 +229,13 @@ const workspaceStore = useWorkspaceStore();
 
 // Under a workspace the board is that workspace's; on its own page (/kanban)
 // there is no workspace in the route and it holds every workspace's tasks.
-// Either way a card is acted on in the workspace it belongs to.
-const workspaceId = computed(() => route.params.id);
+// Either way a card is acted on in the workspace it belongs to. A workspace's
+// board holds its forks' tasks too, and a fork's is its parent's.
+const workspaceId = computed(() => (route.params.id ? listWorkspaceId(workspaceStore.getWorkspace(route.params.id)) || route.params.id : undefined));
 const isGlobal = computed(() => !workspaceId.value);
 const workspaceOf = (t) => t.workspaceId || workspaceId.value;
+const isListed = (id) => isGlobal.value || String(id) === String(workspaceId.value) || String(workspaceStore.getWorkspace(id)?.forkOfId) === String(workspaceId.value);
+const isForks = (t) => !isGlobal.value && String(workspaceOf(t)) !== String(workspaceId.value);
 
 // In a page mode (pageModes.js) the board is its own, such as a team's
 // (/teams/<id>/kanban): every shared workspace's tasks, read-only, each card
@@ -379,11 +385,11 @@ function openSpinUp(event, task) {
   spinUp.open(task, workspaceStore.getWorkspace(workspaceOf(task)), { x: rect.right, y: rect.bottom, top: rect.top });
 }
 
-// The same bookkeeping as a move: across every workspace the card stays and
-// names its new one; on one workspace's board it leaves.
+// The same bookkeeping as a move: the card stays, named by its new workspace,
+// unless that one is not on this board.
 function onSpinUpDone({ task, fork, failedStep }) {
   if (!fork || failedStep === 'move') return;
-  if (isGlobal.value) upsert({ ...task, workspaceId: fork.id });
+  if (isListed(fork.id)) upsert({ ...task, workspaceId: fork.id });
   else removeTask(task.id);
 }
 
@@ -398,7 +404,8 @@ async function paintFromCache() {
   const mine = shownBoard;
   const cached = isGlobal.value
     ? await readAllCachedTasks(sharedCache())
-    : await readCachedTasks(sharedCache(), workspaceId.value);
+    : (await Promise.all([workspaceId.value, ...workspaceStore.workspaces.filter(w => String(w.forkOfId) === String(workspaceId.value)).map(w => w.id)]
+      .map(id => readCachedTasks(sharedCache(), id)))).flat();
   if (mine === shownBoard && shouldPaintCache(tasks.value, cached)) tasks.value = cached;
 }
 
@@ -424,7 +431,7 @@ async function loadColumn(colId, isLoadMore = false) {
     if (inMode.value) {
       res = await reads.read(() => wait(() => pageMode.listTasks(query)));
     } else {
-      res = await reads.read(() => wait(() => (isGlobal.value ? fetchGlobalTasks(query) : fetchTasks(workspaceId.value, query))));
+      res = await reads.read(() => wait(() => (isGlobal.value ? fetchGlobalTasks(query) : fetchTasks(workspaceId.value, { ...query, withForks: true }))));
       // Write-through, same as the other lists: what the server just returned is
       // what the local copy should hold. A teammate's tasks are never in it.
       cacheTasks(sharedCache(), res.tasks || []);
@@ -574,7 +581,7 @@ async function onDrop(e, colId) {
 // column, and as its own page otherwise.
 function openTask(t) {
   if (draggingId.value) return;
-  const beside = workspaceId.value ? `/workspaces/${workspaceId.value}/board/chat/${t.id}` : `/kanban/chat/${workspaceOf(t)}/${t.id}`;
+  const beside = workspaceId.value ? `/workspaces/${workspaceOf(t)}/board/chat/${t.id}` : `/kanban/chat/${workspaceOf(t)}/${t.id}`;
   const wide = globalThis.matchMedia?.('(min-width: 1024px)').matches;
   router.push(link({ path: wide ? beside : `/workspaces/${workspaceOf(t)}/tasks/${t.id}`, query: route.query }));
 }
@@ -676,9 +683,8 @@ async function onMoveConfirm(destinationWorkspaceId) {
   if (!taskId) return;
   try {
     const moved = await moveTask(taskToMoveWorkspaceId.value, taskId, destinationWorkspaceId);
-    // A moved task leaves a workspace's board, but is still on the board of
-    // every workspace, now under its new one.
-    if (isGlobal.value) upsert(moved.task);
+    // A moved task leaves the board unless its new workspace is on it too.
+    if (isListed(destinationWorkspaceId)) upsert(moved.task);
     else removeTask(taskId);
     notifySuccess(moveNotice(moved));
   } catch (err) {
@@ -689,7 +695,8 @@ async function onMoveConfirm(destinationWorkspaceId) {
 }
 
 // ---- Live updates ----
-const { connect, disconnect, events, isConnected } = useEventBus(workspaceId);
+// The account's stream: a workspace's own leaves out its forks' tasks.
+const { connect, disconnect, events, isConnected } = useEventBus();
 useStreamReconnect(isConnected, loadColumns);
 
 watch(() => events.value.length, (newLen, oldLen) => {
@@ -707,7 +714,7 @@ watch(() => events.value.length, (newLen, oldLen) => {
     if (['task.created', 'task.updated', 'status.updated', 'respond.ack'].includes(ev.type)) {
       const t = ev.payload;
       if (!t) return;
-      if (!isGlobal.value && t.workspaceId && String(t.workspaceId) !== String(workspaceId.value)) return;
+      if (t.workspaceId && !isListed(t.workspaceId)) return;
       // A task moved out of the board's workspace or member filter leaves it.
       if (inMode.value && !pageMode.inFilter(t)) {
         removeTask(t.id);

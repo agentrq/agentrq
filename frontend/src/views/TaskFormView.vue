@@ -13,8 +13,8 @@
     <!-- Breadcrumb Header -->
     <header class="py-2 border-b border-gray-100 dark:border-zinc-800 shrink-0 flex items-center justify-between gap-4 page-surface sticky top-0 z-30 px-4">
       <div class="flex items-center gap-2 text-xs font-semibold min-w-0 flex-1">
-        <router-link :to="'/workspaces/' + workspaceId" class="text-gray-500 dark:text-zinc-400 hover:text-gray-900 dark:hover:text-zinc-50 transition-colors shrink-0">
-          {{ workspace?.name || 'Workspace' }}
+        <router-link :to="'/workspaces/' + listId" class="text-gray-500 dark:text-zinc-400 hover:text-gray-900 dark:hover:text-zinc-50 transition-colors shrink-0">
+          {{ workspaceStore.getWorkspace(listId)?.name || workspace?.name || 'Workspace' }}
         </router-link>
         <svg class="w-3 h-3 text-gray-300 dark:text-zinc-600 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" /></svg>
         <span class="text-gray-900 dark:text-zinc-50 truncate flex-1 min-w-0 text-sm">{{ isEditMode ? 'Edit Task' : 'New Task' }}</span>
@@ -135,7 +135,16 @@
           <div class="flex items-center justify-between px-3 pb-2 pt-2 border-t border-gray-100 dark:border-zinc-800 bg-gray-50/50 dark:bg-zinc-900/50 rounded-b-xl gap-1 @min-[40rem]:gap-2 relative">
              <div data-test="task-form-tools" class="flex items-center gap-0.5 @min-[40rem]:gap-2 flex-wrap min-w-0">
                 <TaskOptionsTools :opts="opts" v-model:text="bodyRef" :workspace="liveWorkspace" :workspace-id="workspaceId"
-                  :clear-context-offered="clearContextOffered" :is-edit-mode="isEditMode" :input-el="bodyInput" />
+                  :clear-context-offered="clearContextOffered && !newFork" :is-edit-mode="isEditMode" :input-el="bodyInput">
+                  <!-- Each fork has an agent of its own: which one takes it, or a new one. -->
+                  <template #after-assignee>
+                    <ItemPicker v-if="!isEditMode && takers.length > 1" v-model="taker" :items="takers" tool :chosen="taker !== listId"
+                                :aria-label="takerSays" data-test="fork-picker"
+                                @mouseenter="tooltipStore.show($event, takerSays, 'top')" @mouseleave="tooltipStore.hide()" @click="tooltipStore.hide()">
+                      <ForkIcon class="w-3.5 h-3.5 shrink-0" />
+                    </ItemPicker>
+                  </template>
+                </TaskOptionsTools>
              </div>
 
              <!-- The shortcut, said out loud. Hidden on narrow screens, where
@@ -165,10 +174,10 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, onMounted, onUnmounted, nextTick, reactive, shallowRef } from 'vue';
+import { ref, computed, watch, onMounted, onUnmounted, nextTick, reactive, shallowRef, inject } from 'vue';
 import { BUTTON_ROW, CANCEL_BUTTON } from '../utils/formStyles';
 import { useRoute, useRouter } from 'vue-router';
-import { getWorkspace, createTask, updateScheduledTask, getTask, fetchEvents, fetchWorkflows } from '../api';
+import { getWorkspace, createTask, forkWorkspace, updateScheduledTask, getTask, fetchEvents, fetchWorkflows } from '../api';
 import { useToasts } from '../composables/useToasts';
 import { startTaskAgent } from '../composables/useTaskAgentStart';
 import { useTaskOptions } from '../composables/useTaskOptions';
@@ -190,6 +199,11 @@ import { SERVER_AWAY, useServerWait } from '../composables/useServerWait';
 import { pasteFiles } from '../utils/pasteFiles';
 import { boardReturnPath } from '../utils/boardReturn';
 import FieldClash from '../components/FieldClash.vue';
+import ForkIcon from '../components/ForkIcon.vue';
+import ItemPicker from '../components/ItemPicker.vue';
+import { canFork, defaultForkName, forkShortName, isFork, listWorkspaceId } from '../composables/useWorkspaceForks';
+import { currentTask } from '../composables/useWorkspaceOverview';
+import { useFormat } from '../composables/useFormat';
 import { useChangedElsewhere } from '../composables/useChangedElsewhere';
 import { isOneTime, useCron } from '../composables/useCron';
 import { whileSaving } from '../utils/whileSaving';
@@ -197,9 +211,11 @@ import { whileSaving } from '../utils/whileSaving';
 const route = useRoute();
 const router = useRouter();
 const { notifyError, notifySuccess, notifyInfo } = useToasts();
+const { toKebabCase } = useFormat();
 const tooltipStore = useTooltipStore();
 
-const workspaceId = route.params.id;
+// A new task's may be changed to another of its forks.
+const workspaceId = ref(String(route.params.id));
 // Whether this workspace has a terminal to type /clear into. Asked once, on
 // mount; a workspace with no running Claude Code session simply never shows
 // the icon.
@@ -228,7 +244,45 @@ const workspaceStore = useWorkspaceStore();
 // cannot receive the confirming report, so it is a starting value rather than a
 // source: enough to draw the picker on a cold load, replaced the moment the
 // store knows about this workspace.
-const liveWorkspace = computed(() => workspaceStore.getWorkspace(workspaceId) || workspace.value);
+const liveWorkspace = computed(() => workspaceStore.getWorkspace(workspaceId.value) || workspace.value);
+
+const NEW_FORK = 'new';
+// The workspace whose page lists this task: a fork's parent.
+const listId = computed(() => listWorkspaceId(liveWorkspace.value) || workspaceId.value);
+const taskOverview = inject('taskOverview', ref(new Map()));
+// The workspace and its forks, each with what its agent is on.
+const takers = computed(() => {
+  const parent = workspaceStore.getWorkspace(listId.value);
+  const family = workspaceStore.workspaces
+    .filter((w) => !w.archivedAt && listWorkspaceId(w) === listId.value)
+    .sort((a, b) => isFork(a) - isFork(b))
+    .map((w) => ({
+      value: String(w.id),
+      label: isFork(w) ? forkShortName(w, parent) : toKebabCase(w.name),
+      detail: currentTask(taskOverview.value.get(String(w.id))?.tasks)?.title || (w.agentConnected ? 'Free' : 'No agent running'),
+    }));
+  return canFork(parent) ? [...family, { value: NEW_FORK, label: 'New fork', detail: 'Made with the task' }] : family;
+});
+// A fork made as the task is sent, not before.
+const newFork = ref(false);
+const taker = computed({
+  get: () => (newFork.value ? NEW_FORK : workspaceId.value),
+  set: (v) => {
+    newFork.value = v === NEW_FORK;
+    // Until it is made it is the parent's: its settings are what it will have.
+    workspaceId.value = newFork.value ? listId.value : v;
+  },
+});
+const takerSays = computed(() => (newFork.value ? 'Goes to a new fork' : `Goes to ${takers.value.find((t) => t.value === workspaceId.value)?.label}`));
+
+/** Makes the fork asked for, and picks it: a send tried again makes no second one. */
+async function makeFork() {
+  const parent = workspaceStore.getWorkspace(listId.value);
+  const { workspace: fork } = await forkWorkspace(parent.id, { name: defaultForkName(parent.name, workspaceStore.workspaces) });
+  await workspaceStore.fetchWorkspaces();
+  taker.value = String(fork.id);
+  return fork;
+}
 
 const newTask = ref({ title: '', body: '' });
 const opts = useTaskOptions();
@@ -376,11 +430,28 @@ const OPTION_FIELDS = [
 
 // The defaults the app already knows, until the workspace itself is read.
 if (!taskId) opts.applyWorkspaceDefaults(liveWorkspace.value);
-// The switches set by hand before the workspace's defaults are read: on or off,
-// they stay as they were set.
+// The switches set by hand: on or off, they stay as they were set when a
+// workspace's defaults are read, or another fork is picked.
 const switches = [opts.allowAllCommands, opts.clearContext];
 const setByHand = new Set();
-const stopNoting = switches.map((s) => watch(s, () => setByHand.add(s), { flush: 'sync' }));
+let applying = false;
+for (const s of switches) watch(s, () => { if (!applying) setByHand.add(s); }, { flush: 'sync' });
+function applyDefaults(from) {
+  const kept = [...setByHand].map((s) => [s, s.value]);
+  applying = true;
+  opts.applyWorkspaceDefaults(from);
+  for (const [s, value] of kept) s.value = value;
+  applying = false;
+}
+function askForSession() {
+  sessionKnown.value = false;
+  const asked = workspaceId.value;
+  loadClearContext().then(() => { if (asked === workspaceId.value) sessionKnown.value = true; });
+}
+watch(workspaceId, () => {
+  applyDefaults(liveWorkspace.value);
+  askForSession();
+});
 
 onMounted(async () => {
   bodyInput.value?.focus();
@@ -391,12 +462,13 @@ onMounted(async () => {
     read(() => fetchWorkflows()).then((res) => { opts.workflows.value = res.workflows ?? []; }, () => {});
     // Alongside the rest rather than after: it decides one icon, and the
     // form must not wait on it. It swallows its own failures.
-    loadClearContext().then(() => { sessionKnown.value = true; });
-    const wsRes = await read(() => getWorkspace(workspaceId));
+    askForSession();
+    const opened = workspaceId.value;
+    const wsRes = await read(() => getWorkspace(opened));
     workspace.value = wsRes.workspace;
 
     if (isEditMode.value) {
-      const taskRes = await read(() => getTask(workspaceId, taskId));
+      const taskRes = await read(() => getTask(workspaceId.value, taskId));
       const t = taskRes.task;
       newTask.value = { title: t.title, body: t.body };
       opts.assignee.value = t.assignee;
@@ -416,38 +488,46 @@ onMounted(async () => {
       document.title = `Edit Task | ${workspace.value?.name || 'Workspace'} | AgentRQ`;
     } else {
       // The form is in use while this is waited for.
-      const kept = [...setByHand].map((s) => [s, s.value]);
-      for (const stop of stopNoting) stop();
-      opts.applyWorkspaceDefaults(wsRes.workspace);
-      for (const [s, value] of kept) s.value = value;
+      if (workspaceId.value === opened) applyDefaults(wsRes.workspace);
       document.title = `New Task | ${workspace.value?.name || 'Workspace'} | AgentRQ`;
     }
   } catch (err) {
     notifyError("Access Error: " + err.message);
     // A new task being written is not thrown away for a read that failed.
-    if (isEditMode.value || err.status === 404) router.push(`/workspaces/${workspaceId}`);
+    if (isEditMode.value || err.status === 404) router.push(`/workspaces/${listId.value}`);
   }
 });
 
+// The fork made for this task, kept while a send failed after it.
+let made = null;
 async function submitHumanTask() {
   sending.value = true;
   try {
     const status = opts.scheduleType.value !== 'none' ? 'cron' : 'notstarted';
     const title = newTask.value.title.trim();
-    const res = await createTask(
-      workspaceId, title, newTask.value.body,
+    // Read before a fork is made: picking it takes its own defaults.
+    const task = [
+      title, newTask.value.body,
       opts.assignee.value, opts.attachments.value,
       status, opts.cronSchedule.value, opts.allowAllCommands.value,
       opts.selectedEventId.value, opts.selectedWorkflowId.value,
-      clearContextWanted(),
-      '', opts.chosen(), opts.blockerTaskIds()
-    );
-    if (!title) nameUntitledTask(workspaceId, res?.task?.id, newTask.value.body);
+      !newFork.value && clearContextWanted(),
+      '', opts.chosen(), opts.blockerTaskIds(),
+    ];
+    const [, body, assignee] = task;
+    if (newFork.value) made = await makeFork();
+    const id = workspaceId.value;
+    const fork = made && String(made.id) === id ? made : null;
+    const res = await createTask(id, ...task);
+    if (!title) nameUntitledTask(id, res?.task?.id, body);
     notifySuccess('Task Created successfully');
     // A task for an agent not running here starts it, rather than wait for it.
     const agent = status === 'notstarted' ? opts.chosen()?.agent : '';
-    if (agent) startTaskAgent(liveWorkspace.value, agent).then(({ reason }) => reason && notifyInfo(reason));
-    goBack(status === 'cron');
+    const starting = agent ? startTaskAgent(fork || liveWorkspace.value, agent) : null;
+    starting?.then(({ reason }) => reason && notifyInfo(reason));
+    // A fork just made has no agent: its own page starts one, unless this does.
+    if (fork && assignee === 'agent' && (await starting)?.state !== 'starting') router.push(`/workspaces/${id}`);
+    else goBack(status === 'cron');
   } catch(err) {
     notifyError("Dispatch Error: " + err.message);
   } finally { sending.value = false; }
@@ -456,7 +536,7 @@ async function submitHumanTask() {
 async function submitEditProtocol() {
   sending.value = true;
   try {
-    const { task, updatesKeepOmitted } = await whileSaving(getTask(workspaceId, taskId));
+    const { task, updatesKeepOmitted } = await whileSaving(getTask(workspaceId.value, taskId));
     // Left meanwhile, and so not saved.
     if (left) return;
     missedAt = task.missedAt;
@@ -487,7 +567,7 @@ async function submitEditProtocol() {
       for (const key of ['allowAllCommands', 'choice']) if (!changed.includes(key)) changed.push(key);
     }
     await updateScheduledTask(
-      workspaceId, taskId, fields.title, fields.body,
+      workspaceId.value, taskId, fields.title, fields.body,
       fields.assignee, fields.cronSchedule,
       allowAll,
       fields.clearContext,
@@ -511,9 +591,9 @@ function goBack(isScheduled = false) {
   if (fromBoard) {
     router.push(fromBoard);
   } else if (isScheduled) {
-    router.push({ path: `/workspaces/${workspaceId}`, query: { scheduled: 'true' } });
+    router.push({ path: `/workspaces/${listId.value}`, query: { scheduled: 'true' } });
   } else {
-    router.push(`/workspaces/${workspaceId}`);
+    router.push(`/workspaces/${listId.value}`);
   }
 }
 </script>

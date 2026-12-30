@@ -36,6 +36,9 @@ export function useTaskView(storage = globalThis.localStorage) {
   return { prefersBoard, rememberBoard };
 }
 
+/** The Tasks page as `useTasksPage` picks it, for a navigation guard, which is no component. */
+export const tasksHome = () => (prefersBoard.value && window.innerWidth >= 1024 ? '/kanban' : '/tasks/active');
+
 /**
  * Where the sidebar's task links open: the board when it was the last pick,
  * on a screen large enough for it (useViewport's isDesktop); else the list.

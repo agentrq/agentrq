@@ -53,16 +53,15 @@ test('a workspace\'s analytics count a completed task and follow the range and a
   traffic.expectClean()
 })
 
-test('the account\'s performance tab loads its stats', async ({ page }) => {
+test('the account\'s analytics page loads its stats', async ({ page }) => {
   const traffic = watchTraffic(page)
   // Not opened at '/': an account with no machine arrives on Machines instead.
   await page.goto('/machines')
   // Open, or the click below would still count as arriving.
   await expect(page.getByRole('heading', { name: 'Machines', exact: true })).toBeVisible()
-  await page.locator('nav a[href="/"]').first().click()
   const stats = nextResponse(page, 'GET', '/stats')
   const latency = nextResponse(page, 'GET', '/stats/latency')
-  await page.getByTestId('overview-tab-performance').click()
+  await page.locator('nav a[href="/analytics"]').first().click()
   expect((await stats).status(), 'the account stats request').toBe(200)
   expect((await latency).status(), 'the account task latency request').toBe(200)
   await expect(page.getByRole('heading', { name: 'Task Latency' }), 'the account\'s latency panel').toBeVisible()

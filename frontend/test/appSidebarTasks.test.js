@@ -39,6 +39,8 @@ afterEach(() => {
   useTaskView().rememberBoard(false)
 })
 
+const press = async (title) => { el.querySelector(`button[title="${title}"]`).click(); await nextTick() }
+
 async function mount(path) {
   const $route = reactive({ ...route, path, fullPath: path })
   el = document.createElement('div')
@@ -64,10 +66,10 @@ const lit = (a) => a.classList.contains('bg-gray-200')
 describe('your own sidebar\'s Tasks', () => {
   it('replaces Kanban, with its icon, at every width', async () => {
     let tasks = await mount('/pano')
+    await press('Collapse sidebar')
     // Folded to icons, it says nothing; opened, Tasks.
     expect(tasks.textContent.trim()).toBe('')
-    el.querySelector('button[title="Expand sidebar"]').click()
-    await nextTick()
+    await press('Expand sidebar')
     tasks = el.querySelector('[data-test=sidebar-tasks]')
     expect(tasks.textContent.trim()).toBe('Tasks')
     expect(tasks.className).not.toContain('hidden')
@@ -76,13 +78,28 @@ describe('your own sidebar\'s Tasks', () => {
     expect(lit(tasks)).toBe(false)
   })
 
+  it('starts open where a page has room beside it, and as icons on less', async () => {
+    const { innerWidth } = window
+    try {
+      for (const [width, title] of [[1024, 'Collapse sidebar'], [1023, 'Expand sidebar']]) {
+        window.innerWidth = width
+        await mount('/pano')
+        expect(el.querySelector(`button[title="${title}"]`), `at ${width}px`).not.toBeNull()
+        app.unmount()
+        el.remove()
+      }
+    } finally {
+      window.innerWidth = innerWidth
+    }
+  })
+
   it('lists the tasks by status only while folded to icons', async () => {
     const lists = () => ['scheduled', 'pending', 'notstarted', 'ongoing', 'completed']
       .filter((s) => el.querySelector(`a[href="/tasks/${s}"]`))
     await mount('/pano')
+    await press('Collapse sidebar')
     expect(lists()).toEqual(['scheduled', 'pending', 'notstarted', 'ongoing', 'completed'])
-    el.querySelector('button[title="Expand sidebar"]').click()
-    await nextTick()
+    await press('Expand sidebar')
     expect(lists()).toEqual([])
     expect([...el.querySelectorAll('span')].some((s) => s.textContent.trim() === 'Tasks' && s.classList.contains('text-[11px]'))).toBe(false)
   })

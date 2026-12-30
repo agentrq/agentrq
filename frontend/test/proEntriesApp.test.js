@@ -60,20 +60,19 @@ async function mount(signedIn) {
 }
 
 const $ = (test) => document.querySelector(`[data-test="${test}"]`)
-const expand = async () => {
-  el.querySelector('button[title="Expand sidebar"]').click()
+const fold = async () => {
+  el.querySelector('button[title="Collapse sidebar"]').click()
   await nextTick()
 }
 
 describe('the Pro entries in the sidebar', () => {
   it('are drawn on a server without teams or projects, the note opening from each', async () => {
     await mount({ id: 'me', addons: [], linkedAddons: [] })
-    await expand()
     expect($('pro-team-switch')).not.toBeNull()
     expect($('team-switcher')).toBeNull()
-    // Projects is under Workspaces and Pano.
+    // Projects is under Pano, before the tasks.
     const rows = [...el.querySelectorAll('nav a, nav [data-test=pro-projects]')].map((n) => n.textContent.replace(/\s+/g, ' ').trim())
-    expect(rows.slice(0, 3)).toEqual(['Workspaces', 'Pano', 'ProjectsPro'])
+    expect(rows.slice(0, 3)).toEqual(['Pano', 'ProjectsPro', 'Tasks'])
 
     $('pro-switch-team').click()
     await nextTick(); await nextTick()
@@ -90,6 +89,7 @@ describe('the Pro entries in the sidebar', () => {
 
   it('in the folded sidebar, are icons, the team icon opening the note beside it', async () => {
     await mount({ id: 'me', addons: [], linkedAddons: ['webhook'] })
+    await fold()
     expect($('pro-switch-team')).toBeNull()
     expect($('pro-projects').getAttribute('aria-label')).toBe('Projects')
     $('pro-team-icon').click()
@@ -106,7 +106,6 @@ describe('the Pro entries in the sidebar', () => {
 
   it('are not drawn on a server that has the add-ons but has them off', async () => {
     await mount({ id: 'me', addons: [], linkedAddons: ['teams', 'projects'] })
-    await expand()
     expect($('pro-team-switch')).toBeNull()
     expect($('team-switcher')).toBeNull()
     expect($('pro-projects')).toBeNull()
@@ -114,7 +113,6 @@ describe('the Pro entries in the sidebar', () => {
 
   it('are not drawn on an older server, which sends no linkedAddons', async () => {
     await mount({ id: 'me', addons: [] })
-    await expand()
     expect($('pro-team-switch')).toBeNull()
     expect($('pro-projects')).toBeNull()
   })

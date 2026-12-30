@@ -570,7 +570,8 @@ describe('each tool calls the interface the way the UI does', () => {
       'sendA2uiAction',
       ['ws1', 't1', { messageId: 'm1', surfaceId: 's1', name: 'approve', sourceComponentId: 'ok', context: { env: 'prod' } }],
     ],
-    ['getTaskCounts', { workspaceId: 'ws1' }, 'fetchTaskCounts', ['ws1']],
+    ['getTaskCounts', { workspaceId: 'ws1' }, 'fetchTaskCounts', ['ws1', {}]],
+    ['getTaskCounts', { workspaceId: 'ws1', withForks: true }, 'fetchTaskCounts', ['ws1', { withForks: true }]],
     ['getGlobalTaskStats', {}, 'fetchGlobalTaskStats', []],
 
     ['listEvents', {}, 'fetchEvents', []],

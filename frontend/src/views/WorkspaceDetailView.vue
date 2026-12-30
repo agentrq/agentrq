@@ -20,10 +20,10 @@
     </div>
     
     <template v-else>
-      <!-- Global Header -->
-      <!-- Global Header -->
+      <!-- Global Header, not over an open task: the sidebar names the workspace
+           and the task's own row leads back to the list. A board keeps it. -->
       <div class="w-full px-4 py-2 mb-6 shrink-0 flex flex-col @min-[40rem]:flex-row @min-[40rem]:items-start justify-between gap-3 @min-[40rem]:gap-4"
-           :class="{'hidden @min-[40rem]:flex': selectedTaskId}">
+           :class="selectedTaskId && (isFullPane ? 'hidden @min-[40rem]:flex' : 'hidden')" data-test="workspace-header">
         
         <!-- Title Row -->
         <div class="flex items-center gap-3 min-w-0 flex-1">
@@ -37,7 +37,7 @@
 
           <div class="flex flex-col min-w-0 flex-1">
             <h1 class="text-lg @min-[48rem]:text-2xl font-black text-gray-800 dark:text-zinc-200 tracking-tight leading-tight truncate">
-              <span v-if="isFullPane || selectedTaskId" class="opacity-50 cursor-pointer hover:opacity-100" title="Back to the task list" @click="router.push(`/workspaces/${workspaceId}`)">{{ toKebabCase(workspace?.name) }}</span>
+              <span v-if="isFullPane" class="opacity-50 cursor-pointer hover:opacity-100" title="Back to the task list" @click="router.push(listPath)">{{ toKebabCase(workspace?.name) }}</span>
               <span v-else>{{ toKebabCase(workspace?.name) || 'Workspace' }}</span>
               <!-- A span, not a <template>: page translation drops the empty
                    text nodes marking a fragment's ends, and removing it then
@@ -73,7 +73,7 @@
               <ToolbarIconButton icon="filters" label="Filters" :pressed="showMobileFilters" @click="showMobileFilters = !showMobileFilters" class="@min-[48rem]:hidden" />
 
               <!-- The task lists and the board (Top Right) -->
-              <TaskViewSwitcher v-if="showMobileFilters || !isMobile" :workspace-id="workspaceId"
+              <TaskViewSwitcher v-if="showMobileFilters || !isMobile" :workspace-id="listId"
                    @navigate="showMobileFilters = false"
                    class="mr-2 transition-all duration-300"
                    :class="[showMobileFilters ? 'absolute top-10 left-0 z-50 flex shadow-2xl border-gray-900 dark:border-white w-max animate-in fade-in slide-in-from-top-2' : 'hidden @min-[48rem]:flex items-center']" />
@@ -92,7 +92,7 @@
             <!-- Yellow while its agent's question waits there for the person. -->
             <ToolbarIconButton v-if="terminalOffered" data-test="workspace-terminal" icon="terminal"
                                :tone="terminalWaiting ? 'waiting' : 'live'"
-                               :label="terminalWaiting ? 'Claude Code is waiting for you in its terminal' : terminalLabel"
+                               :label="terminalSays"
                                @click="router.push(terminalPath)" />
             <!-- The same icon in the offline grey, while no agent runs here:
                  it opens the start panel, which a phone otherwise keeps
@@ -133,7 +133,7 @@
         <!-- Tasks Sidebar (Left Pane) -->
         <!-- The list or the open task, never both: the sidebar already names what
              each agent is on, so beside a task the list only said it again. -->
-        <div v-show="!isFullPane && !selectedTaskId && !(startAgentShown && isMobile)" data-test="workspace-list"
+        <div v-show="!isFullPane && !selectedTaskId && !forkPage && !startPage" data-test="workspace-list"
              class="w-full h-full flex flex-col min-h-0 bg-transparent" :class="listAlone ? 'flex-1' : '@min-[48rem]:w-96 shrink-0 @min-[48rem]:border-r border-gray-100 dark:border-zinc-800'">
           
           <!-- A wide screen's start panel says it beside the list. -->
@@ -143,7 +143,7 @@
           <div class="flex-1 flex flex-col min-h-0 overflow-hidden">
           <TaskFeed
             ref="taskFeed"
-            :workspaceId="workspaceId"
+            :workspaceId="listId"
             :initialTasks="tasks"
             :liveEvents="events"
             :isArchived="!!workspace?.archivedAt"
@@ -158,7 +158,7 @@
         </div>
         </div>
     <!-- Task Detail / Analytics Pane (Right) -->
-    <div v-show="selectedTaskId || isFullPane || (!isMobile && !listAlone) || startAgentShown"
+    <div v-show="selectedTaskId || isFullPane || (!isMobile && !listAlone) || startAgentShown || forkPage"
          class="flex-1 min-w-0 flex flex-col h-full bg-transparent">
       <router-view v-if="selectedTaskId || isFullPane" @shows-question="taskShowsQuestion = $event" @shows-no-answer="taskShowsNoAnswer = $event" />
       
@@ -255,7 +255,7 @@
 </template>
 
 <script setup>
-import { ref, onMounted, watch, computed, onUnmounted, inject } from 'vue';
+import { ref, onMounted, watch, computed, onUnmounted, inject, provide } from 'vue';
 import { PRIMARY_BUTTON } from '../utils/formStyles';
 import PageActionButton from '../components/PageActionButton.vue';
 import { workspaceDot } from '../composables/useWorkspaceOverview';
@@ -332,6 +332,11 @@ const workspaceStore = useWorkspaceStore();
 // workspace list has landed.
 const workspace = computed(() => workspaceStore.getWorkspace(workspaceId.value) || localWorkspace.value);
 const localWorkspace = ref(null);
+// A fork has no list of its own: its tasks are on its parent's.
+const listId = computed(() => String(workspace.value?.forkOfId || workspaceId.value));
+const listPath = computed(() => `/workspaces/${listId.value}`);
+// So a fork's own address only starts its agent, and is left once one runs.
+const forkPage = computed(() => listId.value !== String(workspaceId.value) && !isFullPane.value && !selectedTaskId.value);
 const tasks = ref([]);
 const loading = ref(true);
 const error = ref(null);
@@ -345,7 +350,8 @@ function openSearch() {
 const tooltipStore = useTooltipStore();
 const taskFeed = ref(null);
 
-const { connect, disconnect, events, isConnected } = useEventBus(workspaceId);
+// The account's stream: a workspace's own leaves out its forks' tasks.
+const { connect, disconnect, events, isConnected } = useEventBus();
 
 const scheduledCount = computed(() => tasks.value.filter(t => t.status === 'cron').length);
 const activeTaskCount = computed(() => tasks.value.length - scheduledCount.value);
@@ -371,6 +377,10 @@ const {
 // read, or the event stream said since. Never a copy kept from the page's
 // load: a list read again after the answer would bring it back.
 const terminalWaiting = computed(() => workspace.value?.agentAsking === true);
+const terminalSays = computed(() => (terminalWaiting.value ? 'Claude Code is waiting for you in its terminal' : terminalLabel.value));
+// An open task has no header above it, so it offers the terminal in its own row.
+provide('chatTerminal', computed(() => (terminalOffered.value && !isFullPane.value
+  ? { to: terminalPath.value, label: terminalSays.value, waiting: terminalWaiting.value } : null)));
 // An open task that says it under its own working line is left to say it, so
 // it is not said twice.
 const taskShowsQuestion = ref(false);
@@ -412,7 +422,7 @@ const startFormOpen = ref(false);
 // back button returns to the list; gone once an agent connects.
 const startAgentShown = computed(() => route.query.start === 'agent' && !isAgentConnected.value);
 // A phone showing the start pane instead of the list.
-const startPage = computed(() => startAgentShown.value && isMobile.value);
+const startPage = computed(() => (startAgentShown.value || forkPage.value) && isMobile.value);
 // In the page mode on screen, as a team's workspace page is.
 const { link } = usePageMode();
 function openStartAgent() {
@@ -423,8 +433,15 @@ function openStartAgent() {
 }
 function closeStartAgent() {
   const { start: _start, ...query } = route.query;
-  router.push(link({ path: `/workspaces/${workspaceId.value}`, query }));
+  router.push(link({ path: listPath.value, query }));
 }
+
+watch([forkPage, isAgentConnected, loading, isBoard], ([onForkPage, connected, busy]) => {
+  if (!busy && isBoard.value && !selectedTaskId.value && listId.value !== String(workspaceId.value)) return router.replace(link({ path: `${listPath.value}/board`, query: route.query }));
+  if (busy || !onForkPage || !connected) return;
+  const { start: _start, ...query } = route.query;
+  router.replace(link({ path: listPath.value, query }));
+}, { immediate: true });
 
 /**
  * What extensions offer for this workspace.
@@ -492,11 +509,9 @@ watch([isMobileWindow, isBoard], ([mobile, board]) => {
   if (mobile && board) router.replace(`/workspaces/${workspaceId.value}${selectedTaskId.value ? `/tasks/${selectedTaskId.value}` : ''}`);
 }, { immediate: true });
 
-watch(workspaceId, (newId) => {
-  if (newId) {
-    disconnect();
-    load();
-  }
+// Between a workspace and its forks the list stays, so it is not read again.
+watch([workspaceId, listId], ([newId, list], [oldId, oldList]) => {
+  if (newId && newId !== oldId) load(list !== oldList);
 });
 
 watch(isConnected, (val, old) => {

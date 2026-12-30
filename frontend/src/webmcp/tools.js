@@ -198,7 +198,7 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
       name: 'navigate',
       description:
         'Go to an in-app path (?query ok); IDs: getCurrentPage, lists.\n' +
-        '- "/" workspaces, "/workspaces/new".\n' +
+        '- "/" tasks, "/analytics", "/workspaces/new".\n' +
         '- "/kanban", "/tasks/<filter>" (active|notstarted|pending|ongoing|completed|scheduled|paused) of all ' +
         'workspaces; + "/<w>/<t>[/instances]".\n' +
         '- "/workspaces/<id>" ("?filter=" as above); under it "/{board[/chat/<t>],analytics,settings}", ' +
@@ -789,6 +789,7 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
         filter: str('Named filter, as used by the /tasks/<filter> pages.'),
         limit: int('How many to return. Defaults to 10.'),
         offset: int('How many to skip, for paging.'),
+        withForks: bool('With workspaceId: its forks\' tasks too, as its page lists them.'),
       },
       readOnly: true,
       run: ({ workspaceId, ...options } = {}) =>
@@ -1217,10 +1218,10 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
     tool({
       name: 'getTaskCounts',
       description: 'How many tasks a workspace has in each status.',
-      properties: { workspaceId: WORKSPACE_ID },
+      properties: { workspaceId: WORKSPACE_ID, withForks: bool('Its forks\' tasks counted too, as its page counts them.') },
       required: ['workspaceId'],
       readOnly: true,
-      run: ({ workspaceId }) => api.fetchTaskCounts(workspaceId),
+      run: ({ workspaceId, ...options }) => api.fetchTaskCounts(workspaceId, options),
     }),
     tool({
       name: 'getGlobalTaskStats',
@@ -1231,7 +1232,7 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
     tool({
       name: 'getTaskOverview',
       description:
-        "Every workspace's task counts and its first few active tasks (ongoing, then not started, scheduled and recently finished), as the workspaces page shows them.",
+        "Every workspace's task counts and its first few active tasks (ongoing, then not started, scheduled and recently finished); the sidebar names the one each is on.",
       readOnly: true,
       run: () => api.fetchTaskOverview(),
     }),

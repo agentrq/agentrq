@@ -39,11 +39,11 @@
                        @action="onExtensionAction" @input="extensions.setValue"
                        @submit="extensions.submit" @close="extensions.dismiss" />
 
-    <!-- Global Header -->
+    <!-- Global Header, not over an open task, as on a workspace's page. -->
     <!-- A page mode's title stands above its controls on a phone, as a
          workspace's does: they are too many to share its line. -->
     <div class="w-full px-4 py-2 mb-6 shrink-0 flex justify-between"
-         :class="[inMode ? 'flex-col @min-[40rem]:flex-row @min-[40rem]:items-start gap-3 @min-[40rem]:gap-4' : 'flex-row items-start gap-4', {'hidden @min-[40rem]:flex': selectedTaskId}]">
+         :class="[inMode ? 'flex-col @min-[40rem]:flex-row @min-[40rem]:items-start gap-3 @min-[40rem]:gap-4' : 'flex-row items-start gap-4', { hidden: selectedTaskId }]">
       <div class="flex flex-col min-w-0 flex-1">
         <!-- A page mode's list may be titled by its own, as a team
              workspace's is by its name, as a workspace's own page is, with no
@@ -71,10 +71,9 @@
     </div>
 
 
-    <!-- Content Area (Split Pane) -->
-    <div class="flex flex-col @min-[48rem]:flex-row flex-1 min-h-0 w-full bg-transparent">
-      <!-- Tasks Sidebar (Left Pane) -->
-      <div v-show="!selectedTaskId || !isMobile" class="w-full @min-[48rem]:w-96 shrink-0 h-full flex flex-col min-h-0 bg-transparent @min-[48rem]:border-r border-gray-100 dark:border-zinc-800">
+    <!-- The list or the open task, never both, as on a workspace's page. -->
+    <div class="flex flex-col flex-1 min-h-0 w-full bg-transparent">
+      <div v-show="!selectedTaskId" data-test="task-list" class="w-full flex-1 flex flex-col min-h-0 bg-transparent">
         
         <!-- Task List -->
         <div v-if="loading" class="flex-1 overflow-y-auto custom-scrollbar min-h-0 px-2 pb-20 relative flex items-center justify-center">
@@ -87,7 +86,7 @@
 
         <div v-else class="space-y-6 pb-20 @min-[48rem]:pb-0 overflow-y-auto custom-scrollbar px-4">
           <div v-for="grp in displayGroups" :key="grp.title" class="mb-4 @min-[48rem]:last:mb-0">
-            <div class="mb-3 flex items-center gap-3">
+            <div class="flex items-center gap-3" :class="isMobile ? 'mb-1.5' : 'mb-3'">
               <h3 class="text-[10px] font-semibold text-gray-500 dark:text-zinc-400 uppercase tracking-widest">{{ grp.title }}</h3>
               <span :class="COUNT_BADGE">{{ grp.tasks.length }}</span>
             </div>
@@ -96,98 +95,28 @@
               No {{ grp.title.toLowerCase() }} tasks found.
             </div>
 
-            <div v-else class="space-y-2">
-              <template v-for="task in grp.tasks" :key="task.id">
-                <!-- Consistent Compact Task Item (KeywordInbox Style) -->
-                <!-- On a phone the hover buttons sit behind the row, a swipe left away. -->
-                <TaskSwipeRow :row-key="task.id" :enabled="isMobile && !readOnly"
-                              :actions="swipeActions(task, isArchived(task), { reorder: canReorder(grp, task) })"
-                              @action="(key) => onSwipeAction(key, grp.tasks, task)"
-                              class="-mx-4 @min-[48rem]:mx-0 mb-1 rounded-xl">
-                <div @click="openTask(task)"
-                     @contextmenu.prevent.stop="openContextMenu($event, task)"
-                     :class="[ 'p-4 cursor-pointer border-b border-gray-50 dark:border-zinc-800/50 group relative rounded-xl', String(selectedTaskId) === String(task.id) ? 'bg-white dark:bg-zinc-800 border-gray-100 dark:border-zinc-800 z-10' : 'bg-transparent hover:bg-gray-50 dark:hover:bg-zinc-800/50 ' ]">
-                  
-                  <div v-if="String(selectedTaskId) === String(task.id)" class="absolute left-0 top-4 bottom-4 w-1 bg-black dark:bg-white rounded-full"></div>
-                  
-                  <div class="flex items-center justify-between mb-2">
-                    <div class="flex items-center gap-2">
-                      <div class="w-2 h-2 rounded-full shrink-0" :class="taskDotClass(task)"></div>
-                      <span class="text-[10px] font-bold text-gray-500 dark:text-zinc-400 bg-gray-50 dark:bg-zinc-800/50 px-1.5 py-0.5 rounded uppercase tracking-tight group-hover:bg-gray-100 dark:group-hover:bg-zinc-700 group-hover:text-black dark:group-hover:text-white transition-colors">
-                        {{ getWorkspaceName(task.workspaceId) }}
-                      </span>
-                    </div>
-                    <div class="flex items-center gap-2 relative">
-                       <!-- Action Menu: hover on desktop, a swipe away on a phone, as in a workspace's list -->
-                       <div v-if="!readOnly && !isMobile" class="opacity-0 group-hover:opacity-100 flex items-center gap-1 mr-2 transition-opacity duration-150">
-                          <template v-if="canReorder(grp, task)">
-                            <button @click.stop="reorderTask(grp.tasks, task, -1)" class="text-gray-500 hover:text-gray-900 dark:hover:text-zinc-50 hover:bg-gray-100 dark:hover:bg-zinc-700 p-1 rounded-sm transition-all" title="Move Up">
-                              <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="3"><path stroke-linecap="round" stroke-linejoin="round" d="M5 15l7-7 7 7" /></svg>
-                            </button>
-                            <button @click.stop="reorderTask(grp.tasks, task, 1)" class="text-gray-500 hover:text-gray-900 dark:hover:text-zinc-50 hover:bg-gray-100 dark:hover:bg-zinc-700 p-1 rounded-sm transition-all" title="Move Down">
-                              <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="3"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" /></svg>
-                            </button>
-                          </template>
-                          <button v-if="canMoveTask(task, isArchived(task))" @click.stop="taskToMove = task" class="text-gray-500 hover:text-gray-900 dark:hover:text-zinc-50 hover:bg-gray-100 dark:hover:bg-zinc-700 p-1 rounded-sm transition-all" title="Move Task">
-                            <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M7.5 21L3 16.5m0 0L7.5 12M3 16.5h13.5m0-13.5L21 7.5m0 0L16.5 12M21 7.5H7.5" /></svg>
-                          </button>
-                          <button v-if="canEditTask(task, isArchived(task))" @click.stop="router.push(taskEditPath(task))" class="text-gray-500 hover:text-gray-900 dark:hover:text-zinc-50 hover:bg-gray-100 dark:hover:bg-zinc-700 p-1 rounded-sm transition-all" title="Edit Task">
-                            <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" /></svg>
-                          </button>
-                          <button v-if="canDeleteTask(task, isArchived(task))" @click.stop="taskToDelete = task" class="text-gray-500 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-500/10 p-1 rounded-sm transition-all" title="Delete Task">
-                            <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
-                          </button>
-                       </div>
-                       <span class="text-[10px] text-gray-500 dark:text-zinc-400 font-bold uppercase tracking-wider tabular-nums shrink-0">
-                         {{ task.status === 'cron' ? formatDate(task.createdAt) : formatTime(task.createdAt) }}
-                       </span>
-                    </div>
-                  </div>
-
-                  <!-- The same weight as a workspace's list (TaskFeed), selected or not. -->
-                  <h3 :class="[ 'text-[13px] leading-relaxed truncate transition-colors font-medium', 
-                                 String(selectedTaskId) === String(task.id) ? 'text-gray-800 dark:text-zinc-200' : 
-                                 task.status === 'completed' ? 'text-gray-500 dark:text-zinc-500' : 
-                                 'text-gray-700 dark:text-zinc-200 group-hover:text-black dark:group-hover:text-white' ]">
-                    {{ task.title }}
-                  </h3>
-
-                  <!-- Whose task it is, in team mode. -->
-                  <OwnerAvatar v-if="inMode && task.owner" :owner="task.owner" label class="mt-2 max-w-full" data-test="task-owner" />
-                  
-                  <!-- Quick actions for Pending -->
-                  <div v-if="filterType === 'pending' && !readOnly" class="mt-3" @click.stop>
-                    <PermissionAnswer v-if="isAgentConnected(task.workspaceId) && asksToRun(task)" :task="task" name="list" @allow="handleAction(task, 'allow')" @deny="handleAction(task, 'deny')">
-                      <button data-test="list-open" data-not-an-answer @click="openTask(task)" class="px-2.5 py-1.5 bg-white dark:bg-zinc-800 text-gray-700 dark:text-zinc-200 border border-gray-100 dark:border-zinc-700 rounded-lg text-[9px] font-black uppercase tracking-widest hover:bg-gray-50 dark:hover:bg-zinc-700 transition-all shadow-sm">
-                        Review
+            <div v-else>
+              <TaskRow v-for="task in grp.tasks" :key="task.id" :task="task" :wide="!isMobile" :narrow="isMobile" :workspace="ofOneWorkspace ? '' : getWorkspaceName(task.workspaceId)" :fork="forkName(task.workspaceId)"
+                       :owner="inMode ? task.owner : null"
+                       :actions="readOnly ? [] : swipeActions(task, isArchived(task), { reorder: canReorder(grp, task) })"
+                       @open="openTask(task)" @menu="openContextMenu($event, task)" @action="(key) => onSwipeAction(key, grp.tasks, task)">
+                <template v-if="filterType === 'pending' && !readOnly && isAgentConnected(task.workspaceId)" #answer>
+                  <PermissionAnswer v-if="asksToRun(task)" :task="task" name="list" @allow="handleAction(task, 'allow')" @deny="handleAction(task, 'deny')">
+                    <button data-test="list-open" data-not-an-answer @click="openTask(task)" :class="REVIEW">Review</button>
+                  </PermissionAnswer>
+                  <div v-else v-settled="task.id" class="flex flex-wrap gap-2">
+                    <template v-if="requiresAllowDeny(task)">
+                      <button @click="handleAction(task, 'allow')" data-test="list-allow" :class="CHAT_PRIMARY_BUTTON">
+                        Assign to agent
                       </button>
-                    </PermissionAnswer>
-                    <div v-settled="task.id" class="flex flex-wrap gap-2" v-else-if="isAgentConnected(task.workspaceId)">
-                      <template v-if="requiresAllowDeny(task)">
-                        <button @click="handleAction(task, 'allow')" data-test="list-allow" :class="CHAT_PRIMARY_BUTTON">
-                          Assign to agent
-                        </button>
-                        <button @click="handleAction(task, 'deny')" :class="CHAT_DANGER_BUTTON">
-                          Deny
-                        </button>
-                      </template>
-                      <button data-not-an-answer @click="openTask(task)" class="px-2.5 py-1.5 bg-white dark:bg-zinc-800 text-gray-700 dark:text-zinc-200 border border-gray-100 dark:border-zinc-700 rounded-lg text-[9px] font-black uppercase tracking-widest hover:bg-gray-50 dark:hover:bg-zinc-700 transition-all shadow-sm">
-                        Review
+                      <button @click="handleAction(task, 'deny')" :class="CHAT_DANGER_BUTTON">
+                        Deny
                       </button>
-                    </div>
+                    </template>
+                    <button data-not-an-answer @click="openTask(task)" :class="REVIEW">Review</button>
                   </div>
-
-                  <WaitingOnLabel :task="task" class="mt-2" />
-
-                  <!-- Next execution for scheduled tasks -->
-                  <div v-if="task.status === 'cron' && task.cronSchedule" class="mt-2 flex items-center gap-1.5 text-[9px] text-gray-500 dark:text-zinc-500 font-medium uppercase tracking-tight">
-                    <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
-                    <span>{{ getNextRunLabel(task.cronSchedule, task.missedAt) }}</span>
-                  </div>
-                  <div v-else-if="task.status === 'paused'" data-test="task-paused" class="mt-2 text-[9px] text-orange-600 dark:text-orange-400 font-medium uppercase tracking-tight">{{ PAUSED_LABEL }}</div>
-                </div>
-                </TaskSwipeRow>
-              </template>
+                </template>
+              </TaskRow>
             </div>
 
             <!-- One page runs across every group, so the button closes the last one. -->
@@ -198,20 +127,8 @@
         </div>
       
 
-      <!-- Task Detail Pane (Right) -->
-      <div v-show="selectedTaskId || !isMobile" class="flex-1 min-w-0 flex flex-col h-full bg-transparent">
-        <router-view v-if="selectedTaskId" />
-        
-        <!-- Empty state when no task is selected -->
-        <div v-else class="flex-1 flex flex-col items-center justify-center m-4 p-8 text-center h-full bg-gray-50 dark:bg-zinc-900/50 rounded-sm border border-dashed border-gray-200 dark:border-zinc-800">
-          <div class="w-16 h-16 bg-white dark:bg-zinc-800 rounded-sm border border-gray-100 dark:border-zinc-700 flex items-center justify-center mb-4 shadow-sm">
-            <svg class="w-8 h-8 text-gray-300 dark:text-zinc-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01" />
-            </svg>
-          </div>
-          <p class="text-lg font-bold text-gray-800 dark:text-zinc-200 tracking-tight">Select a task</p>
-          <p class="text-sm text-gray-500 dark:text-zinc-400 mt-2 max-w-[420px] leading-relaxed">Choose a task from the list to view its details, conversation history, and take actions.</p>
-        </div>
+      <div v-if="selectedTaskId" class="flex-1 min-h-0 min-w-0 flex flex-col bg-transparent">
+        <router-view />
       </div>
     </div>
   </div>
@@ -224,11 +141,11 @@ import { useRoute, useRouter } from 'vue-router';
 import { fetchGlobalTasks, updateTaskAssignee, updateTaskStatus, updateTaskOrder, deleteTask, moveTask, respondToTask } from '../api';
 import { moveNotice } from '../utils/moveNotice';
 import PermissionAnswer from '../components/PermissionAnswer.vue';
-import WaitingOnLabel from '../components/WaitingOnLabel.vue';
 import { answerPendingPermission, pendingCard } from '../composables/usePendingPermission';
 import { vSettled } from '../composables/useSettledAnswer';
 import { useToasts } from '../composables/useToasts';
 import { useCron } from '../composables/useCron';
+import { isFork, listWorkspaceId } from '../composables/useWorkspaceForks';
 import { buildTaskGroups, pendingOnHuman } from '../composables/useTaskGroups';
 import { orderForStep } from '../composables/useKanbanOrder';
 import { PAUSED_LABEL, listedAs, taskDotClass } from '../composables/useTaskStatusStyle';
@@ -246,12 +163,11 @@ import ContextMenu from '../components/ContextMenu.vue';
 import ExtensionViewPanel from '../components/ExtensionViewPanel.vue';
 import NewTaskButton from '../components/NewTaskButton.vue';
 import { canEditTask, canDeleteTask, canMoveTask, swipeActions, taskEditPath, withoutTask } from '../composables/useTaskRowActions';
-import TaskSwipeRow from '../components/TaskSwipeRow.vue';
+import TaskRow from '../components/TaskRow.vue';
 import { menuItemsFor, parseSelection } from '../composables/useTaskContextMenu';
 import { useExtensionSurfaces } from '../composables/useExtensionSurfaces';
 import { cacheTasks, sharedCache } from '../composables/useCachedTasks';
 import { readAllCachedTasks, shouldPaintCache } from '../composables/useCachedReads';
-import OwnerAvatar from '../components/OwnerAvatar.vue';
 import TaskViewSwitcher from '../components/TaskViewSwitcher.vue';
 import ToolbarDivider from '../components/ToolbarDivider.vue';
 import ToolbarIconButton from '../components/ToolbarIconButton.vue';
@@ -443,9 +359,19 @@ const onExtensionAction = (action) => {
   extensions.invoke({ owner: panel.owner, id: panel.id, surface: 'task-menu' }, { ...task, action });
 };
 
+// Opens a task that waits on you, beside its answers.
+const REVIEW = 'px-2.5 py-1.5 bg-white dark:bg-zinc-800 text-gray-700 dark:text-zinc-200 border border-gray-100 dark:border-zinc-700 rounded-lg text-[9px] font-black uppercase tracking-widest hover:bg-gray-50 dark:hover:bg-zinc-700 transition-all shadow-sm';
+
 const getWorkspaceName = (workspaceId) => (inMode.value
   ? modeWorkspaces.value.find((w) => String(w.id) === String(workspaceId))?.name
-  : workspaceStore.getWorkspace(workspaceId)?.name) || '...';
+  : workspaceStore.getWorkspace(listWorkspaceId(workspaceStore.getWorkspace(workspaceId)))?.name) || '...';
+// A mode's page titled by one of its workspaces is that one's: its rows need not say it.
+const ofOneWorkspace = computed(() => inMode.value && modeWorkspaces.value.some((w) => w.name === modeTitle.value));
+// A fork's task reads as its parent's, with the fork mark.
+const forkName = (workspaceId) => {
+  const ws = inMode.value ? null : workspaceStore.getWorkspace(workspaceId);
+  return isFork(ws) ? ws.name : '';
+};
 
 const isAgentConnected = (workspaceId) => workspaceStore.isAgentConnected(workspaceId);
 
@@ -626,32 +552,6 @@ const openTask = (task) => {
   } else {
     router.push(link({ path: `/tasks/${filterType.value}/${task.workspaceId}/${task.id}`, query }));
   }
-};
-
-const formatDate = (dateStr) => {
-  if (!dateStr) return '';
-  const d = new Date(dateStr);
-  if (isNaN(d.getTime())) return '';
-  return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
-};
-
-const formatTime = (dateStr) => {
-  if (!dateStr) return '';
-  const d = new Date(dateStr);
-  if (isNaN(d.getTime())) return '';
-  
-  const now = new Date();
-  const diff = now - d;
-  const minutes = Math.floor(diff / 60000);
-  const hours = Math.floor(minutes / 60);
-  const days = Math.floor(hours / 24);
-
-  if (minutes < 1) return 'Just Now';
-  if (minutes < 60) return `${minutes}m ago`;
-  if (hours < 24) return `${hours}h ago`;
-  if (days < 7) return `${days}d ago`;
-  
-  return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
 };
 
 const headerIconPath = computed(() => {

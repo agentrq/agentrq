@@ -9,9 +9,7 @@
     <!-- Breadcrumb Header, the same shell as the new-task page -->
     <header class="py-2 border-b border-gray-100 dark:border-zinc-800 shrink-0 flex items-center justify-between gap-4 page-surface sticky top-0 z-30 px-4">
       <div class="flex items-center gap-2 text-xs font-semibold min-w-0 flex-1">
-        <router-link to="/" class="text-gray-500 dark:text-zinc-400 hover:text-gray-900 dark:hover:text-zinc-50 transition-colors shrink-0">
-          Workspaces
-        </router-link>
+        <span class="text-gray-500 dark:text-zinc-400 shrink-0">Workspaces</span>
         <svg class="w-3 h-3 text-gray-300 dark:text-zinc-600 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" /></svg>
         <span class="text-gray-900 dark:text-zinc-50 truncate flex-1 min-w-0 text-sm">New Workspace</span>
       </div>

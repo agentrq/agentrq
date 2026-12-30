@@ -27,6 +27,11 @@ export function isFork(ws) {
   return !!ws?.forkOfId;
 }
 
+/** The id of the workspace whose task list holds this one's: a fork's parent. */
+export function listWorkspaceId(ws) {
+  return String(ws?.forkOfId || ws?.id || '');
+}
+
 /** Whether this workspace may be forked: not a fork, not archived. */
 export function canFork(ws) {
   return !!ws && !isFork(ws) && !ws.archivedAt;

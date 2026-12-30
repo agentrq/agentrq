@@ -458,6 +458,69 @@ func TestRepository_CountTasks_FiltersByStatusAndAssignee(t *testing.T) {
 	}
 }
 
+// A workspace's list and counts take its forks' tasks in when asked, and never
+// another workspace's or another account's.
+func TestTasksWithForks(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&model.Workspace{}, &model.Task{}, &model.Message{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range []model.Workspace{
+		{ID: 100, UserID: 1, Name: "ops"}, {ID: 101, UserID: 1, Name: "ops-a", ForkOfID: 100}, {ID: 102, UserID: 1, Name: "ops-b", ForkOfID: 100},
+		{ID: 200, UserID: 1, Name: "docs"}, {ID: 201, UserID: 1, Name: "docs-a", ForkOfID: 200},
+	} {
+		if err := db.Create(&w).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, task := range []model.Task{
+		{ID: 1, WorkspaceID: 100, UserID: 1, Status: "notstarted", SortOrder: 30}, {ID: 2, WorkspaceID: 101, UserID: 1, Status: "notstarted", SortOrder: 10},
+		{ID: 3, WorkspaceID: 102, UserID: 1, Status: "notstarted", SortOrder: 20}, {ID: 4, WorkspaceID: 102, UserID: 1, Status: "blocked"},
+		{ID: 5, WorkspaceID: 200, UserID: 1, Status: "notstarted", SortOrder: 1}, {ID: 6, WorkspaceID: 201, UserID: 1, Status: "notstarted", SortOrder: 2},
+		{ID: 7, WorkspaceID: 101, UserID: 2, Status: "notstarted", SortOrder: 3},
+	} {
+		if err := db.Create(&task).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	repo := New(&mockDB{db: db})
+	for _, tc := range []struct {
+		name   string
+		filter TaskFilter
+		want   []int64
+	}{
+		{"its own", TaskFilter{WorkspaceID: 100, Status: []string{"notstarted"}}, []int64{1}},
+		{"with its forks, in one order", TaskFilter{WorkspaceID: 100, WithForks: true, Status: []string{"notstarted"}}, []int64{2, 3, 1}},
+		{"with its forks, the next page", TaskFilter{WorkspaceID: 100, WithForks: true, Status: []string{"notstarted"}, Limit: 1, Offset: 1}, []int64{3}},
+		{"a fork, which has none", TaskFilter{WorkspaceID: 102, WithForks: true, Status: []string{"notstarted"}}, []int64{3}},
+	} {
+		tasks, err := repo.ListTasks(t.Context(), tc.filter, 1)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		var got []int64
+		for _, task := range tasks {
+			got = append(got, task.ID)
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%s: tasks %v, want %v", tc.name, got, tc.want)
+		}
+	}
+	counts, err := repo.GetTaskCountsWithForks(t.Context(), 100, 1)
+	if err != nil || counts["notstarted"] != 3 || counts["blocked"] != 1 || counts["ongoing"] != 1 || counts["completed"] != 0 {
+		t.Errorf("counts with forks = %v, %v", counts, err)
+	}
+	if err := db.Migrator().DropTable(&model.Task{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.GetTaskCountsWithForks(t.Context(), 100, 1); err == nil {
+		t.Error("no error with the table gone")
+	}
+}
+
 func TestRepository_GetWorkspaceTaskCountsByCategory(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	if err != nil {

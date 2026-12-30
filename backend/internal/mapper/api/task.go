@@ -356,6 +356,7 @@ func FromHTTPRequestToListTasksRequestEntity(c fiber.Ctx) *entity.ListTasksReque
 
 	return &entity.ListTasksRequest{
 		WorkspaceID:     workspaceID,
+		WithForks:       c.Query("withForks") == "true",
 		CreatedBy:       c.Query("created_by"),
 		Status:          status,
 		Filter:          c.Query("filter"),

@@ -133,7 +133,7 @@ const dotOf = (ws) => workspaceDot(props.overview.get(ws.id)?.counts, ws.agentCo
           <!-- Results -->
           <ul v-if="results.length" class="max-h-80 overflow-y-auto py-1">
             <li v-for="({ workspace: ws, fork, match, label, rail }, i) in results" :key="ws.id" class="relative">
-              <!-- Forks hang under the original on the workspaces page's line:
+              <!-- Forks hang under the original on a line:
                    down from its dot, an elbow into each fork, carried on past
                    all but the last. -->
               <span v-if="rail === 'parent' || rail === 'more'" class="absolute left-[18px] bottom-0 border-l-2 border-gray-300 dark:border-zinc-700" :class="rail === 'parent' ? 'top-[calc(50%+5px)]' : 'top-0'" data-test="switcher-rail"></span>

@@ -19,13 +19,16 @@
   <div ref="root" class="relative" :class="block ? 'w-full' : 'inline-block min-w-0 max-w-[12rem]'" :data-shortcuts="open ? 'off' : null" @keydown="onKeydown">
     <button ref="trigger" type="button" :data-test="dataTest" :aria-label="ariaLabel" aria-haspopup="listbox" :aria-expanded="open"
             :disabled="disabled" @click="toggle"
-            :class="[block ? 'h-9' : 'h-8', icon ? '@max-[48rem]:w-8 @max-[48rem]:justify-center' : '']"
-            class="w-full flex items-center gap-1.5 min-w-0 px-2 bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-lg text-xs text-gray-700 dark:text-zinc-200 hover:border-gray-300 dark:hover:border-zinc-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-900/20 dark:focus-visible:ring-white/20 transition-colors disabled:opacity-50">
+            :class="tool ? toolClass : [FIELD, block ? 'h-9' : 'h-8', icon ? '@max-[48rem]:w-8 @max-[48rem]:justify-center' : '']">
+      <!-- A tool's icon, given as the slot. -->
+      <slot v-if="tool" />
+      <template v-else>
       <span v-if="selected?.owner" class="shrink-0 flex"><OwnerAvatar :owner="selected.owner" /></span>
       <span v-else-if="selected?.owners?.length" class="shrink-0 flex -space-x-1"><OwnerAvatar v-for="o in selected.owners.slice(0, 3)" :key="o.userId ?? o.name" :owner="o" /></span>
       <svg v-else-if="icon" data-test="picker-icon" class="hidden @max-[48rem]:block w-4 h-4 shrink-0 text-gray-500 dark:text-zinc-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" :d="icon" /></svg>
       <span class="flex-1 min-w-0 truncate text-left" :class="[label ? '' : 'text-gray-400 dark:text-zinc-500', icon ? '@max-[48rem]:hidden' : '']" data-test="picker-label">{{ label || placeholder }}</span>
       <svg class="w-3 h-3 shrink-0 text-gray-400 dark:text-zinc-500 transition-transform" :class="[open ? 'rotate-180' : '', icon ? '@max-[48rem]:hidden' : '']" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" /></svg>
+      </template>
     </button>
 
     <div v-if="open" ref="menu" :data-test="`${dataTest}-menu`"
@@ -48,7 +51,8 @@
                  name starts in the same place; the face is decoration, its
                  name is the row's. -->
             <span v-if="avatars" class="w-4 h-4 shrink-0 flex" aria-hidden="true" data-test="picker-avatar"><OwnerAvatar v-if="it.owner" :owner="it.owner" /></span>
-            <span class="flex-1 min-w-0 truncate" :class="checked(it) ? 'font-semibold' : 'font-medium'" @mouseenter="titleIfCut($event, it.label)" data-test="picker-option-label">{{ it.label }}</span>
+            <span class="truncate" :class="[checked(it) ? 'font-semibold' : 'font-medium', it.detail ? 'shrink-0 max-w-[55%]' : 'flex-1 min-w-0']" @mouseenter="titleIfCut($event, it.label)" data-test="picker-option-label">{{ it.label }}</span>
+            <span v-if="it.detail" class="flex-1 min-w-0 truncate text-right text-[11px] text-gray-400 dark:text-zinc-500" @mouseenter="titleIfCut($event, it.detail)" data-test="picker-option-detail">{{ it.detail }}</span>
             <span v-if="it.owners?.length" class="shrink-0 flex -space-x-1">
               <OwnerAvatar v-for="o in it.owners.slice(0, 3)" :key="o.userId ?? o.name" :owner="o" />
               <span v-if="it.owners.length > 3" class="text-[9px] text-gray-400 dark:text-zinc-500 pl-1.5">+{{ it.owners.length - 3 }}</span>
@@ -69,7 +73,7 @@ import { keepInList, titleIfCut, useAnchoredMenu } from '../composables/useAncho
 
 const props = defineProps({
   modelValue: { type: String, default: '' },
-  // [{ value, label, owner?, owners? }]
+  // [{ value, label, detail?, owner?, owners? }]
   items: { type: Array, default: () => [] },
   ariaLabel: { type: String, default: '' },
   placeholder: { type: String, default: 'Choose…' },
@@ -83,12 +87,20 @@ const props = defineProps({
   // The menu's edge: 'right' for a picker near the right of the screen.
   align: { type: String, default: 'left' },
   disabled: { type: Boolean, default: false },
+  // One of a composer's tools: only the icon in the slot, marked while `chosen`.
+  tool: { type: Boolean, default: false },
+  chosen: { type: Boolean, default: false },
   // Choices of a second kind, [{ value, label }], under a separator.
   extra: { type: Array, default: () => [] },
   // The chosen one of `extra`; '' for none.
   extraValue: { type: String, default: '' },
 });
 const emit = defineEmits(['update:modelValue', 'update:extraValue']);
+
+const FIELD = 'w-full flex items-center gap-1.5 min-w-0 px-2 bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-lg text-xs text-gray-700 dark:text-zinc-200 hover:border-gray-300 dark:hover:border-zinc-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-900/20 dark:focus-visible:ring-white/20 transition-colors disabled:opacity-50';
+const toolClass = computed(() => ['flex items-center justify-center w-7 h-7 rounded-md transition-all', props.chosen
+  ? 'bg-gray-900 text-white dark:bg-gray-100 dark:text-black border-transparent shadow-sm'
+  : 'bg-gray-100 dark:bg-zinc-800 text-gray-500 dark:text-zinc-400 hover:text-gray-900 dark:hover:text-zinc-50 hover:bg-gray-200 dark:hover:bg-zinc-700']);
 
 const root = ref(null);
 const trigger = ref(null);

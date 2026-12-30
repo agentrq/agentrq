@@ -426,6 +426,7 @@ func (c *controller) ListTasks(ctx context.Context, req entity.ListTasksRequest)
 func taskFilterOf(req entity.ListTasksRequest) base.TaskFilter {
 	return base.TaskFilter{
 		WorkspaceID:          req.WorkspaceID,
+		WithForks:            req.WithForks,
 		CreatedBy:            req.CreatedBy,
 		Assignee:             req.Assignee,
 		Status:               req.Status,
@@ -1837,5 +1838,8 @@ func (c *controller) GetTaskOverview(ctx context.Context, userID string) (*entit
 
 func (c *controller) GetWorkspaceTaskCounts(ctx context.Context, req entity.GetWorkspaceTaskCountsRequest) (map[string]int64, error) {
 	uid := monoflake.IDFromBase62(req.UserID).Int64()
+	if req.WithForks {
+		return c.repository.GetTaskCountsWithForks(ctx, req.WorkspaceID, uid)
+	}
 	return c.repository.GetWorkspaceTaskCountsByCategory(ctx, req.WorkspaceID, uid)
 }

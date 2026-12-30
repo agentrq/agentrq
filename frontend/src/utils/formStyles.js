@@ -227,3 +227,6 @@ const BADGE =
 export const COUNT_BADGE = `${BADGE} bg-black/5 dark:bg-white/10 text-gray-600 dark:text-zinc-300`;
 
 export const ALERT_BADGE = `${BADGE} bg-red-500 text-white`;
+
+/** A sidebar row's own button, over its end: on hover or focus, and always there on a touch screen. */
+export const SIDEBAR_ROW_BUTTON = 'absolute top-1/2 -translate-y-1/2 p-0.5 rounded text-gray-400 dark:text-zinc-500 hover:text-gray-900 dark:hover:text-zinc-50 hover:bg-gray-300/60 dark:hover:bg-zinc-600 opacity-100 md:opacity-0 md:group-hover/row:opacity-100 focus:opacity-100';

@@ -89,7 +89,6 @@ for (const [name, load] of Object.entries({
   form: () => import('../src/views/TaskFormView.vue'),
   list: () => import('../src/views/TaskListView.vue'),
   board: () => import('../src/views/KanbanBoardView.vue'),
-  home: () => import('../src/views/WorkspaceView.vue'),
   account: () => import('../src/views/AccountSettingsView.vue'),
   feed: () => import('../src/components/TaskFeed.vue'),
 })) views[name] = (await load()).default
@@ -149,7 +148,6 @@ const PAGES = {
   settings: { at: { path: '/workspaces/w1/settings', params: { id: 'w1' } }, shown: () => field('#workspaceName')?.value === 'ops' },
   list: { at: { path: '/tasks/notstarted', params: { filter: 'notstarted' } }, shown: () => el.textContent.includes('Ship it') },
   board: { at: { path: '/workspaces/w1/board', params: { id: 'w1' } }, shown: () => el.textContent.includes('Ship it') },
-  home: { at: { path: '/' }, shown: () => el.textContent.includes('ops') },
 }
 
 describe('a page opened while the server is away', () => {
@@ -193,7 +191,7 @@ describe('a page opened while the server is away', () => {
   it('keeps the workspaces it asked for when it is left before they arrive', async () => {
     let answer
     api.fetchWorkspaces.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve }))
-    await open('home', { path: '/' })
+    await open('list', PAGES.list.at)
     const store = useWorkspaceStore(pinia)
     app.unmount()
     app = null
@@ -271,16 +269,6 @@ describe('what a page waits for beside its content', () => {
     api.fetchGlobalTasks.mockImplementation(async () => { if (failure) throw failure; return structuredClone({ tasks: [TASK] }) })
   })
 
-  it('keeps the home page\'s list up when it is opened again', async () => {
-    await open('home', { path: '/' })
-    app.unmount()
-    el.remove()
-    failure = away()
-    await open('home', { path: '/' }, { keep: true })
-    expect(PAGES.home.shown()).toBe(true)
-    expect(el.textContent).not.toContain(SERVER_AWAY)
-  })
-
   it('sends nothing of the task opened meanwhile, whose turn never ended', async () => {
     const working = { ...TASK, status: 'ongoing', assignee: 'agent', messages: [{ id: 'm1', sender: 'human', text: 'go on', createdAt: '2026-12-01T00:00:00Z' }] }
     api.getWorkspace.mockResolvedValueOnce({ workspace: { ...WORKSPACE, agentConnected: true, agentSupportsStop: true } })
@@ -294,14 +282,6 @@ describe('what a page waits for beside its content', () => {
     expect(el.textContent).not.toContain('go on')
     expect(api.respondToTask).not.toHaveBeenCalled()
     expect(localStorage.getItem('agentrq:queued:w1:t2')).toContain('for later')
-  })
-
-  it('fills the home page\'s cards', async () => {
-    failure = away()
-    await open('home', { path: '/' })
-    const tries = api.fetchTaskOverview.mock.calls.length
-    await back()
-    expect(api.fetchTaskOverview.mock.calls.length).toBeGreaterThan(tries)
   })
 
   it('offers Git Sync in the settings', async () => {

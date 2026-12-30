@@ -1935,6 +1935,18 @@ func TestGetWorkspaceTaskCounts_Success(t *testing.T) {
 	}
 }
 
+func TestGetWorkspaceTaskCounts_WithForks(t *testing.T) {
+	e := newTestController(t)
+	e.repo.EXPECT().GetTaskCountsWithForks(gomock.Any(), int64(1), testUserID).Return(map[string]int64{"ongoing": 4}, nil)
+	counts, err := e.controller.GetWorkspaceTaskCounts(context.Background(), entity.GetWorkspaceTaskCountsRequest{WorkspaceID: 1, WithForks: true, UserID: testUserIDStr})
+	if err != nil || counts["ongoing"] != 4 {
+		t.Errorf("counts = %v, %v", counts, err)
+	}
+	if !taskFilterOf(entity.ListTasksRequest{WorkspaceID: 1, WithForks: true}).WithForks {
+		t.Error("a list with forks is asked for without them")
+	}
+}
+
 func TestGetWorkspaceTaskCounts_Error(t *testing.T) {
 	e := newTestController(t)
 

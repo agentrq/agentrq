@@ -31,7 +31,6 @@ vi.mock('../src/useEventBus', () => ({
 }));
 
 import WorkspaceFormView from '../src/views/WorkspaceFormView.vue';
-import WorkspaceView from '../src/views/WorkspaceView.vue';
 import { usePlatformStore } from '../src/stores/platformStore';
 import { CANCEL_BUTTON } from '../src/utils/formStyles';
 import { useToasts } from '../src/composables/useToasts';
@@ -280,21 +279,5 @@ describe('the create-workspace page', () => {
       expect(useToasts().toasts.value.at(-1).message).toContain('dialog broke');
       expect(button('Browse')).toBeDefined();
     });
-  });
-});
-
-describe('the overview', () => {
-  it('leads to the create page from the first-run empty state', async () => {
-    await mount(WorkspaceView);
-    expect($('form')).toBeNull();
-    button('New Workspace').click();
-    expect(push).toHaveBeenCalledWith('/workspaces/new');
-  });
-
-  it('leads to the create page from the New button beside the list', async () => {
-    fetchWorkspaces.mockResolvedValue({ workspaces: [{ id: 'w1', name: 'billing' }] });
-    await mount(WorkspaceView);
-    button('New').click();
-    expect(push).toHaveBeenCalledWith('/workspaces/new');
   });
 });

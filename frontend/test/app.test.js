@@ -38,6 +38,7 @@ describe('routes', () => {
   it('covers every view the app can reach', () => {
     expect(flatten(routes)).toEqual([
       '/',
+      '/analytics',
       '/workspaces/new',
       '/tasks/paused',
       '/tasks/:filter',
@@ -349,9 +350,9 @@ describe('createAgentRQApp', () => {
     fetchMachines.mockResolvedValueOnce({ machines: [] })
     await router.push('/')
     expect(router.currentRoute.value.path).toBe('/machines')
-    // Later, Workspaces is a choice and stays.
+    // Later, the home page is a choice, and is the tasks.
     await router.push('/')
-    expect(router.currentRoute.value.path).toBe('/')
+    expect(router.currentRoute.value.path).toBe('/tasks/active')
     signedInUser.mockResolvedValue(null)
   })
 

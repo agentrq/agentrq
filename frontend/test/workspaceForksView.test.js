@@ -91,7 +91,7 @@ describe('the sidebar', () => {
     useTaskView().rememberBoard(true)
     const width = window.innerWidth
     try {
-      expect(hrefs(sidebar().el)).toEqual(['/workspaces/p1/board', '/workspaces/f1/board', '/workspaces/w1/board', '/workspaces/s1/board'])
+      expect(hrefs(sidebar().el)).toEqual(['/workspaces/p1/board', '/workspaces/f1', '/workspaces/w1/board', '/workspaces/s1/board'])
       Object.defineProperty(window, 'innerWidth', { configurable: true, value: 900 })
       expect(hrefs(sidebar().el)).toEqual(['/workspaces/p1', '/workspaces/f1', '/workspaces/w1', '/workspaces/s1'])
     } finally {
@@ -106,7 +106,7 @@ describe('the sidebar', () => {
     const rows = [...el.querySelectorAll('[data-test=sidebar-workspace], [data-test=sidebar-fork]')].map((r) => `${r.dataset.test}:${text(r.querySelector('span.truncate'))}`)
     expect(rows).toEqual(['sidebar-workspace:ops', 'sidebar-fork:try', 'sidebar-workspace:web', 'sidebar-workspace:supervisor'])
     const fork = el.querySelector('[data-test=sidebar-fork] a')
-    expect(fork.title).toBe('ops try')
+    expect(fork.querySelector('span').title).toBe('ops try')
     expect(fork.querySelector('svg circle')).toBeTruthy()
   })
 
@@ -146,10 +146,17 @@ describe('the sidebar', () => {
     expect([...el.querySelectorAll('[data-test=sidebar-task]')].map((a) => `${text(a)} ${a.getAttribute('href')}`))
       .toEqual(['Task t1 /workspaces/p1/tasks/t1', 'Task t3 /workspaces/f1/tasks/t3'])
     expect([...el.querySelectorAll('[data-test=sidebar-mark]')].map((m) => m.dataset.tone)).toEqual(['ongoing', 'blocked'])
-    // The fork's row reads as its task alone; its icon still opens the fork.
+    // The fork's row reads as its task alone, and all of it opens the task.
     const fork = el.querySelector('[data-test=sidebar-fork]')
     expect(text(fork)).toBe('Task t3')
-    expect([fork.querySelector('a').getAttribute('href'), fork.querySelector('a').getAttribute('aria-label')]).toEqual(['/workspaces/f1', 'Open ops try'])
+    expect(fork.querySelectorAll('a')).toHaveLength(1)
+  })
+
+  it('opens a fork with no task on its parent\'s list, or on its own page to start its agent', async () => {
+    const list = [PARENT, { ...FORK, agentConnected: true }, { ...FORK, id: 'f2', name: 'ops two', agentConnected: false }]
+    const { el } = mount(SidebarWorkspaces, { workspaces: list }, list)
+    await settle()
+    expect([...el.querySelectorAll('[data-test=sidebar-fork] a')].map((a) => a.getAttribute('href'))).toEqual(['/workspaces/p1', '/workspaces/f2'])
   })
 
   it('counts how many of a workspace and its forks are at work, not those waiting, offline or without forks', async () => {
@@ -171,13 +178,13 @@ describe('the sidebar', () => {
     fold.click()
     await settle()
     expect(el.querySelector('[data-test=sidebar-fork]')).toBe(null)
-    expect(el.querySelector('[aria-label="Show 1 forks"]').getAttribute('aria-expanded')).toBe('false')
+    expect(el.querySelector('[aria-label="Show forks"]').getAttribute('aria-expanded')).toBe('false')
     expect(JSON.parse(localStorage.getItem('agentrq:sidebarCollapsedForks'))).toEqual(['p1'])
 
     const again = mount(SidebarWorkspaces, { workspaces: [PARENT, FORK] }).el
     await settle()
     expect(again.querySelector('[data-test=sidebar-fork]')).toBe(null)
-    again.querySelector('[aria-label="Show 1 forks"]').click()
+    again.querySelector('[aria-label="Show forks"]').click()
     await settle()
     expect(again.querySelector('[data-test=sidebar-fork]')).toBeTruthy()
   })

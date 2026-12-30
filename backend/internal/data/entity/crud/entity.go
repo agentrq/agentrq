@@ -691,6 +691,7 @@ type (
 
 	ListTasksRequest struct {
 		WorkspaceID          int64
+		WithForks            bool     // the tasks of WorkspaceID's forks with its own
 		CreatedBy            string   // optional filter
 		Assignee             string   // optional filter, e.g. "agent" | "human"
 		Status               []string // optional filter
@@ -1144,6 +1145,7 @@ type (
 
 	GetWorkspaceTaskCountsRequest struct {
 		WorkspaceID int64
+		WithForks   bool // the tasks of WorkspaceID's forks with its own
 		UserID      string
 	}
 

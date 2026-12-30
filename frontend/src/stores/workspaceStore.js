@@ -12,7 +12,7 @@ import { fetchWorkspaces as apiFetchWorkspaces, getWorkspace as apiGetWorkspace 
  *
  * `agentConnected` in particular has to live in exactly one place. It changes
  * from outside the app — an agent attaches or drops its MCP stream — and five
- * separate surfaces render it: the sidebar dot, the Overview cards, the task
+ * separate surfaces render it: the sidebar dot, the agent pickers, the task
  * list rows, the workspace header, and the reply box's disabled state. When a
  * view kept its own copy, the copy it fetched on mount was the only value it
  * ever showed, so the indicator went stale the moment an agent connected and
@@ -123,7 +123,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
    *
    * Lives here for the same reason `agentCommands` does: it changes from
    * outside the app — an agent reports its models when its session comes up,
-   * and again every time one is switched — and the name on the Overview card
+   * and again every time one is switched — and the name in the composer
    * was otherwise fixed at whatever the last page load fetched. IDs are
    * compared as strings for the reason `findIndex` gives.
    *

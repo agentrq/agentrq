@@ -25,7 +25,7 @@
     <MoveTaskModal
       :show="showMoveModal"
       :taskTitle="taskToMoveTitle"
-      :currentWorkspaceId="workspaceId"
+      :currentWorkspaceId="actedOnWorkspaceId"
       @close="closeMoveModal"
       @confirm="onMoveConfirm"
     />
@@ -52,7 +52,7 @@
     <div class="flex-1 overflow-y-auto pb-20 md:pb-0 custom-scrollbar relative px-4">
       <div class="space-y-6">
         <div v-for="grp in displayGroups" :key="grp.title" class="mb-4 md:last:mb-0">
-          <div class="mb-3 flex items-center gap-3">
+          <div class="flex items-center gap-3" :class="wide ? 'mb-3' : 'mb-1.5'">
             <h3 class="text-[10px] font-semibold text-gray-500 dark:text-zinc-400 uppercase tracking-widest">{{ grp.title }}</h3>
             <span :class="COUNT_BADGE">{{ grp.totalCount !== undefined ? grp.totalCount : grp.tasks.length }}</span>
           </div>
@@ -61,66 +61,14 @@
             {{ waiting ? SERVER_AWAY : `No ${grp.title.toLowerCase()} tasks found.` }}
           </div>
 
-          <div v-else :class="wide ? '' : 'space-y-2'">
-            <!-- On a phone the hover buttons sit behind the row, a swipe left away. -->
-            <TaskSwipeRow v-for="(t, idx) in grp.tasks" :key="t.id" :row-key="t.id" :enabled="narrow"
-                          :actions="swipeActions(t, isArchived, { reorder: canReorder(grp, t), spinUp: canSpinUp(t, currentWorkspace) })"
-                          @action="(key, e) => onSwipeAction(key, e, t)"
-                          :class="wide ? '-mx-3 rounded-md' : '-mx-4 @min-[48rem]:mx-0 mb-1 rounded-xl'">
-            <div @click="openTask(t)"
-                 @contextmenu.prevent.stop="openContextMenu($event, t)"
-                 :class="[ wide ? 'flex flex-wrap items-center gap-x-3 min-h-10 px-3 py-1.5 rounded-md' : 'p-4 border-b border-gray-50 dark:border-zinc-800/50 rounded-xl', 'cursor-pointer group relative', String(selectedTaskId) === String(t.id) ? 'bg-white dark:bg-zinc-800 border-gray-100 dark:border-zinc-800 z-10' : 'bg-transparent hover:bg-gray-50 dark:hover:bg-zinc-800/50 ' ]">
-              
-              <div v-if="String(selectedTaskId) === String(t.id)" class="absolute left-0 top-4 bottom-4 w-1 bg-black dark:bg-white rounded-full"></div>
-              
-              <div :class="wide ? 'contents' : 'flex items-center justify-between mb-2'">
-                <div class="flex items-center gap-2">
-                  <div class="w-1.5 h-1.5 rounded-full" :class="taskDotClass(t)"></div>
-                  <span :class="wide && 'w-12 text-center'" class="text-[10px] font-medium text-gray-500 dark:text-zinc-400 bg-gray-50 dark:bg-zinc-800/50 px-1.5 py-0.5 rounded uppercase tracking-tight group-hover:bg-gray-100 dark:group-hover:bg-zinc-700 group-hover:text-black dark:group-hover:text-white transition-colors">{{ t.assignee === 'agent' ? 'Agent' : 'Human' }}</span>
-                </div>
-                <div class="flex items-center gap-2" :class="wide && 'order-3'">
-                   <!-- Action Menu: hover on desktop, a swipe away on a phone -->
-                   <div v-if="!narrow" :class="wide ? 'hidden group-hover:flex' : 'flex opacity-0 group-hover:opacity-100'" class="items-center gap-1 mr-2 transition-opacity duration-150">
-                      <!-- Task Reordering -->
-                      <template v-if="canReorder(grp, t)">
-                        <button @click.stop="reorderTask(t, -1)" class="text-gray-500 hover:text-gray-900 dark:hover:text-zinc-50 hover:bg-gray-100 dark:hover:bg-zinc-700 p-1 rounded-sm transition-all" title="Move Up">
-                          <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="3"><path stroke-linecap="round" stroke-linejoin="round" d="M5 15l7-7 7 7" /></svg>
-                        </button>
-                        <button @click.stop="reorderTask(t, 1)" class="text-gray-500 hover:text-gray-900 dark:hover:text-zinc-50 hover:bg-gray-100 dark:hover:bg-zinc-700 p-1 rounded-sm transition-all" title="Move Down">
-                          <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="3"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" /></svg>
-                        </button>
-                      </template>
-
-                      <button v-if="canSpinUp(t, currentWorkspace)" @click.stop="openSpinUp($event, t)" class="text-gray-500 hover:text-gray-900 dark:hover:text-zinc-50 hover:bg-gray-100 dark:hover:bg-zinc-700 p-1 rounded-sm transition-all" title="Spin up in a fork">
-                        <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" /></svg>
-                      </button>
-                      <button v-if="canMoveTask(t, isArchived)" @click.stop="triggerMove(t)" class="text-gray-500 hover:text-gray-900 dark:hover:text-zinc-50 hover:bg-gray-100 dark:hover:bg-zinc-700 p-1 rounded-sm transition-all" title="Move Task">
-                        <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M7.5 21L3 16.5m0 0L7.5 12M3 16.5h13.5m0-13.5L21 7.5m0 0L16.5 12M21 7.5H7.5" /></svg>
-                      </button>
-                      <button v-if="canEditTask(t, isArchived)" @click.stop="triggerEdit(t)" class="text-gray-500 hover:text-gray-900 dark:hover:text-zinc-50 hover:bg-gray-100 dark:hover:bg-zinc-700 p-1 rounded-sm transition-all" title="Edit Task">
-                        <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" /></svg>
-                      </button>
-                      <button v-if="canDeleteTask(t, isArchived)" @click.stop="triggerDelete(t)" class="text-gray-500 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-500/10 p-1 rounded-sm transition-all" title="Delete Task">
-                        <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
-                      </button>
-                   </div>
-                   <span :class="wide && 'w-14 text-right'" class="text-[10px] text-gray-500 dark:text-zinc-400 font-medium uppercase tracking-wider tabular-nums shrink-0">
-                     {{ t.status === 'cron' ? formatDate(t.createdAt) : formatTime(t.createdAt) }}
-                   </span>
-                </div>
-              </div>
-
-              <h3 :class="[ wide && 'order-1 flex-1 min-w-0', 'text-[13px] leading-relaxed truncate transition-colors font-medium', 
-                             String(selectedTaskId) === String(t.id) ? 'text-gray-800 dark:text-zinc-200' : 
-                             t.status === 'completed' ? 'text-gray-500 dark:text-zinc-500' : 
-                             'text-gray-700 dark:text-zinc-200 group-hover:text-black dark:group-hover:text-white' ]">
-                {{ t.title }}
-              </h3>
-
-              <!-- Quick actions for Pending -->
-              <div v-if="grp.title === 'Action Required' && requiresAllowDeny(t)" :class="wide ? 'order-2' : 'mt-3'" @click.stop>
-                <PermissionAnswer v-if="isAgentConnected && asksToRun(t)" :task="t" name="feed" @allow="handleAction(t, 'allow')" @deny="handleAction(t, 'deny')" @open="openTask(t)" />
-                <div v-settled="t.id" class="flex flex-wrap gap-2" v-else-if="isAgentConnected">
+          <div v-else>
+            <TaskRow v-for="t in grp.tasks" :key="t.id" :task="t" :wide="wide" :narrow="narrow" :selected="String(selectedTaskId) === String(t.id)"
+                     :fork="forkOf(t)?.name"
+                     :actions="swipeActions(t, isArchived, { reorder: canReorder(grp, t), spinUp: canSpinUp(t, workspaceStore.getWorkspace(workspaceOf(t))) })"
+                     @open="openTask(t)" @menu="openContextMenu($event, t)" @action="(key, e) => onSwipeAction(key, e, t)">
+              <template v-if="grp.title === 'Action Required' && requiresAllowDeny(t) && agentIsOn(t)" #answer>
+                <PermissionAnswer v-if="asksToRun(t)" :task="t" name="feed" @allow="handleAction(t, 'allow')" @deny="handleAction(t, 'deny')" @open="openTask(t)" />
+                <div v-else v-settled="t.id" class="flex flex-wrap gap-2">
                   <button @click="handleAction(t, 'allow')" data-test="feed-allow" :class="CHAT_PRIMARY_BUTTON">
                     Assign to agent
                   </button>
@@ -128,17 +76,8 @@
                     Deny
                   </button>
                 </div>
-              </div>
-
-              <WaitingOnLabel :task="t" :class="wide ? 'order-2' : 'mt-2'" />
-
-              <div v-if="t.status === 'cron' && t.cronSchedule" :class="wide ? 'order-2' : 'mt-2'" class="flex items-center gap-1.5 text-[9px] text-gray-500 dark:text-zinc-500 font-medium uppercase tracking-tight">
-                <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
-                <span>{{ getNextRunLabel(t.cronSchedule, t.missedAt) }}</span>
-              </div>
-              <div v-else-if="t.status === 'paused'" data-test="task-paused" :class="wide ? 'order-2' : 'mt-2'" class="text-[9px] text-orange-600 dark:text-orange-400 font-medium uppercase tracking-tight">{{ PAUSED_LABEL }}</div>
-            </div>
-            </TaskSwipeRow>
+              </template>
+            </TaskRow>
           </div>
 
           <LoadMoreButton v-if="grp.hasMore" class="mt-2"
@@ -160,7 +99,6 @@ import cronParser from 'cron-parser';
 import { deleteTask, respondToTask, updateTaskOrder, updateTaskStatus, updateTaskAssignee, moveTask, fetchTasks, fetchTaskCounts } from '../api';
 import { moveNotice } from '../utils/moveNotice';
 import PermissionAnswer from './PermissionAnswer.vue';
-import WaitingOnLabel from './WaitingOnLabel.vue';
 import { answerPendingPermission, pendingCard } from '../composables/usePendingPermission';
 import { vSettled } from '../composables/useSettledAnswer';
 import { expiries, waitsOnPerson } from '../composables/useWaiting';
@@ -175,12 +113,11 @@ import { orderForStep } from '../composables/useKanbanOrder';
 import ContextMenu from './ContextMenu.vue';
 import LoadMoreButton from './LoadMoreButton.vue';
 import { canEditTask, canDeleteTask, canMoveTask, swipeActions, taskEditPath } from '../composables/useTaskRowActions';
-import TaskSwipeRow from './TaskSwipeRow.vue';
+import TaskRow from './TaskRow.vue';
 import { useToasts } from '../composables/useToasts';
 import { canSpinUp, useSpinUp } from '../composables/useSpinUp';
 import { useWorkspaceStore } from '../stores/workspaceStore';
 import SpinUpPopover from './SpinUpPopover.vue';
-import { withClock } from '../composables/useTimeFormat';
 import { SERVER_AWAY, useServerWait } from '../composables/useServerWait';
 import { coalesce } from '../composables/useWorkspaceOverview';
 
@@ -204,7 +141,7 @@ const loadCounts = coalesce(async () => {
   try {
     const data = await readCounts(() => {
       of = props.workspaceId;
-      return fetchTaskCounts(of);
+      return fetchTaskCounts(of, { withForks: true });
     });
     if (of !== props.workspaceId) return;
     counts.value = {
@@ -247,9 +184,25 @@ const taskToDeleteTitle = ref('');
 // Spin up forks this workspace, so it is offered only where one can be made:
 // the store's copy of the workspace is the one that says whether it is a fork.
 const workspaceStore = useWorkspaceStore();
-const currentWorkspace = computed(() => workspaceStore.getWorkspace(props.workspaceId));
 const spinUp = useSpinUp();
 
+// The list holds the workspace's tasks and its forks', each acted on in its own.
+const workspaceOf = (t) => String(t.workspaceId || props.workspaceId);
+const forkOf = (t) => (workspaceOf(t) === String(props.workspaceId) ? null : workspaceStore.getWorkspace(workspaceOf(t)));
+const isListed = (id) => String(id) === String(props.workspaceId) || String(workspaceStore.getWorkspace(id)?.forkOfId) === String(props.workspaceId);
+const agentIsOn = (t) => (workspaceOf(t) === String(props.workspaceId) ? props.isAgentConnected : workspaceStore.isAgentConnected(workspaceOf(t)));
+
+const lists = () => [ongoingTasks, notStartedTasks, scheduledTasks, pendingTasks, completedTasks];
+// A task moved: named by its new workspace, or gone when that is not on this list.
+function onMoved(taskId, workspaceId) {
+  for (const list of lists()) {
+    list.value = isListed(workspaceId)
+      ? list.value.map(x => (String(x.id) === String(taskId) ? { ...x, workspaceId } : x))
+      : list.value.filter(x => String(x.id) !== String(taskId));
+  }
+  emitUpdatedTasks();
+  loadCounts();
+}
 
 function onSwipeAction(key, event, task) {
   if (key === 'up' || key === 'down') reorderTask(task, key === 'up' ? -1 : 1);
@@ -261,20 +214,16 @@ function onSwipeAction(key, event, task) {
 
 function openSpinUp(event, task) {
   const rect = event.currentTarget.getBoundingClientRect();
-  spinUp.open(task, currentWorkspace.value, { x: rect.right, y: rect.bottom, top: rect.top });
+  spinUp.open(task, workspaceStore.getWorkspace(workspaceOf(task)), { x: rect.right, y: rect.bottom, top: rect.top });
 }
 
-// The task left this workspace unless the move itself is what failed.
+// The task is the fork's now, unless the move itself is what failed.
 function onSpinUpDone({ task, fork, failedStep }) {
-  if (!fork || failedStep === 'move') return;
-  const id = String(task.id);
-  for (const list of [ongoingTasks, notStartedTasks, scheduledTasks, pendingTasks, completedTasks]) {
-    list.value = list.value.filter(x => String(x.id) !== id);
-  }
-  emitUpdatedTasks();
-  loadCounts();
+  if (fork && failedStep !== 'move') onMoved(task.id, fork.id);
 }
 
+// The workspace of the task being moved or deleted.
+const actedOnWorkspaceId = ref('');
 const showMoveModal = ref(false);
 const taskToMoveId = ref(null);
 const taskToMoveTitle = ref('');
@@ -347,7 +296,7 @@ async function fetchGroup(category, isLoadMore = false) {
 
   // A first page is waited for; a later one has its button to try again with.
   const list = (query) => {
-    const fetch = () => fetchTasks(props.workspaceId, { ...query, limit: PAGE_SIZE, offset });
+    const fetch = () => fetchTasks(props.workspaceId, { ...query, limit: PAGE_SIZE, offset, withForks: true });
     return isLoadMore ? fetch() : read(fetch);
   };
   const stale = () => isLoadMore && mine !== shownList;
@@ -457,6 +406,14 @@ watch(() => props.workspaceId, () => {
   loadCounts();
 });
 
+// A fork merged back is gone, and its tasks are the workspace's.
+const forkIds = computed(() => workspaceStore.workspaces.filter(w => String(w.forkOfId) === String(props.workspaceId)).map(w => String(w.id)));
+watch(forkIds, (now, before) => {
+  if (!before.some(id => !now.includes(id))) return;
+  loadAllForFilter();
+  loadCounts();
+});
+
 // A question's deadline passed: the list drops it by itself, the count is the
 // server's.
 watch(expiries, () => loadCounts());
@@ -479,7 +436,8 @@ watch(() => props.liveEvents.length, (newLen, oldLen) => {
 
       if (ev.type === 'task.updated' || ev.type === 'task.created' || ev.type === 'status.updated' || ev.type === 'respond.ack') {
         let t = ev.payload;
-        if (t && t.workspaceId && String(t.workspaceId) !== String(props.workspaceId)) {
+        if (t && t.workspaceId && !isListed(t.workspaceId)) {
+          if (lists().some(l => l.value.some(x => String(x.id) === String(t.id)))) onMoved(t.id, t.workspaceId);
           return;
         }
 
@@ -527,20 +485,6 @@ watch(() => props.liveEvents.length, (newLen, oldLen) => {
     });
   }
 });
-
-function formatDate(dateStr) {
-  if (!dateStr) return '';
-  const d = new Date(dateStr);
-  if (isNaN(d.getTime())) return '';
-  return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
-}
-
-function formatTime(dateStr) {
-  if (!dateStr) return 'Just now';
-  const d = new Date(dateStr);
-  if (isNaN(d.getTime())) return 'Just now';
-  return d.toLocaleTimeString([], withClock({ hour: '2-digit', minute: '2-digit' }));
-}
 
 function getTaskOrder(t) {
   if (t.sortOrder) return t.sortOrder;
@@ -703,23 +647,24 @@ function openTask(task) {
   const query = router.currentRoute.value.query;
   if (listedAs(task) === 'cron') {
     router.push({
-      path: `/workspaces/${props.workspaceId}/tasks/${task.id}/instances`,
+      path: `/workspaces/${workspaceOf(task)}/tasks/${task.id}/instances`,
       query
     });
     return;
   }
   router.push({
-    path: `/workspaces/${props.workspaceId}/tasks/${task.id}`,
+    path: `/workspaces/${workspaceOf(task)}/tasks/${task.id}`,
     query
   });
 }
 
 function triggerEdit(task) {
-  router.push(taskEditPath({ ...task, workspaceId: props.workspaceId }));
+  router.push(taskEditPath({ ...task, workspaceId: workspaceOf(task) }));
 }
 
 async function triggerDelete(task) {
   taskToDeleteId.value = task.id;
+  actedOnWorkspaceId.value = workspaceOf(task);
   taskToDeleteTitle.value = task.title;
   showDeleteModal.value = true;
 }
@@ -734,7 +679,7 @@ async function onDeleteConfirm() {
   const taskId = taskToDeleteId.value;
   if (!taskId) return;
   try {
-    await deleteTask(props.workspaceId, taskId);
+    await deleteTask(actedOnWorkspaceId.value, taskId);
     ongoingTasks.value = ongoingTasks.value.filter(x => x.id !== taskId);
     notStartedTasks.value = notStartedTasks.value.filter(x => x.id !== taskId);
     scheduledTasks.value = scheduledTasks.value.filter(x => x.id !== taskId);
@@ -810,6 +755,7 @@ function onContextMenuSelect(key) {
 
 function triggerMove(task) {
   taskToMoveId.value = task.id;
+  actedOnWorkspaceId.value = workspaceOf(task);
   taskToMoveTitle.value = task.title;
   showMoveModal.value = true;
 }
@@ -824,14 +770,8 @@ async function onMoveConfirm(destinationWorkspaceId) {
   const taskId = taskToMoveId.value;
   if (!taskId) return;
   try {
-    const moved = await moveTask(props.workspaceId, taskId, destinationWorkspaceId);
-    ongoingTasks.value = ongoingTasks.value.filter(x => x.id !== taskId);
-    notStartedTasks.value = notStartedTasks.value.filter(x => x.id !== taskId);
-    scheduledTasks.value = scheduledTasks.value.filter(x => x.id !== taskId);
-    pendingTasks.value = pendingTasks.value.filter(x => x.id !== taskId);
-    completedTasks.value = completedTasks.value.filter(x => x.id !== taskId);
-    emitUpdatedTasks();
-    loadCounts();
+    const moved = await moveTask(actedOnWorkspaceId.value, taskId, destinationWorkspaceId);
+    onMoved(taskId, destinationWorkspaceId);
     notifySuccess(moveNotice(moved));
     if (String(props.selectedTaskId) === String(taskId)) {
       router.push(`/workspaces/${props.workspaceId}`);
@@ -843,20 +783,24 @@ async function onMoveConfirm(destinationWorkspaceId) {
   }
 }
 
+// Each workspace has a queue of its own, so a task moves among its own only.
+const queueOf = (grp, task) => grp.tasks.filter(x => workspaceOf(x) === workspaceOf(task));
+
 // A lone task has nowhere to move, so it gets no up/down buttons.
 function canReorder(grp, task) {
-  const count = grp.totalCount ?? grp.tasks.length;
-  return !props.isArchived && task.status === 'notstarted' && grp.title === 'Not Started' && count > 1;
+  // The count is of every workspace on the list, so it tells of this one's only without forks.
+  const more = grp.hasMore || (forkIds.value.length === 0 && grp.totalCount > 1);
+  return !props.isArchived && task.status === 'notstarted' && grp.title === 'Not Started' && (more || queueOf(grp, task).length > 1);
 }
 
 async function reorderTask(task, direction) {
   const group = displayGroups.value.find(g => g.title === 'Not Started');
   if (!group) return;
-  const newOrder = orderForStep(group.tasks, task, direction);
+  const newOrder = orderForStep(queueOf(group, task), task, direction);
   if (newOrder === null) return;
 
   try {
-    await updateTaskOrder(props.workspaceId, task.id, newOrder);
+    await updateTaskOrder(workspaceOf(task), task.id, newOrder);
     await fetchGroup('notstarted');
   } catch (err) {
     notifyError('Reorder Error: ' + err.message);

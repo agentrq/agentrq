@@ -150,6 +150,9 @@ function handleFileUpload(event) {
                   </template>
                 </SegmentedControl>
 
+                <!-- What else says who takes it, such as which fork. -->
+                <slot name="after-assignee" />
+
                 <!-- Clear-context toggle. Icon only, and shown only when the
                      workspace has a running Claude Code session to type /clear
                      into — see useClearContext for why it is hidden rather
