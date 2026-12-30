@@ -258,6 +258,15 @@ describe('a task opened in a read-only page mode', () => {
     expect(chatBox(el)).toBeNull()
   })
 
+  it('says why your own task could not be read, and asks the mode nothing', async () => {
+    getTask.mockRejectedValue(Object.assign(new Error('it broke'), { status: 500 }))
+    open('ws1')
+    const el = await mount([mine])
+
+    expect(el.textContent).toContain('it broke')
+    expect(read).not.toHaveBeenCalled()
+  })
+
   it('says your own deleted task is not found, not that it is unshared', async () => {
     open('ws1')
     const el = await mount([mine])
