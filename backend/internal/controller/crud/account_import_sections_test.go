@@ -318,13 +318,13 @@ func TestExportAccountData_AddOnsNotes(t *testing.T) {
 		expectExportReads(e)
 		e.repo.EXPECT().ExportTasks(gomock.Any(), testUserID, gomock.Any(), gomock.Any()).Return(nil, nil)
 		note := addon.DataNote{Text: "Teams are not in it", Link: "/teams", LinkText: "Teams"}
-		e.controller.(*controller).addOns.ExportNotes = []func(context.Context, int64, int64) ([]addon.DataNote, error){
-			func(_ context.Context, accountID, personID int64) ([]addon.DataNote, error) {
+		e.controller.(*controller).addOns.ExportNotes = []ExportNotes{{Name: "teams",
+			Say: func(_ context.Context, accountID, personID int64) ([]addon.DataNote, error) {
 				if accountID != testUserID || personID != testUserID {
 					t.Errorf("asked of %d and %d", accountID, personID)
 				}
 				return []addon.DataNote{note}, fails
-			}}
+			}}}
 		rs, err := e.controller.ExportAccountData(context.Background(), exportRequest(), func(*entity.AccountExport) error { return nil })
 		if !errors.Is(err, fails) {
 			t.Errorf("exported with %v, want %v", err, fails)

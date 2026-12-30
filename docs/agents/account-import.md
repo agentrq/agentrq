@@ -71,9 +71,9 @@ transaction in `repository/base`.
   field added to the export has the same gap: complete it here, or name it.
   Colors and lifetimes of docs are named, before the older file is approved.
 - **An admin's switch keeps teams or projects out of every file**, not only
-  their own: core leaves the add-on's section out of an account's, and tells an
-  add-on's own export through `DataFileQuery.Without`. Core cannot check that
-  the add-on heeds it.
+  their own: core leaves the add-on's section, notes and triggers out of an account's,
+  and tells the other add-ons through `addon.ExportWithout`. Core cannot check
+  that an add-on heeds it.
 - **A setting set otherwise here refuses only a first import.** After one it
   stays and is named: refusing would block every later file of whoever changed
   what an import brought.

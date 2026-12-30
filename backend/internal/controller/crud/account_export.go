@@ -72,6 +72,7 @@ func (c *controller) ExportAccountData(ctx context.Context, req entity.ExportAcc
 	if entity.ExportsOff.File(addon.AccountFileKind) {
 		return nil, entity.ErrExportOff
 	}
+	ctx = addon.WithExportWithout(ctx, entity.ExportsOff.AddOns())
 	person := cmp.Or(monoflake.IDFromBase62(req.PersonID).Int64(), uid)
 	// Before its turn, which one past the cap would only take from others.
 	counted, err := c.countExport(ctx, base.FileOf{UserID: uid, Kind: addon.AccountFileKind}, AccountMaxExportsPerDay, time.Now().UTC())
@@ -109,9 +110,13 @@ func (c *controller) ExportAccountData(ctx context.Context, req entity.ExportAcc
 	if x.linked {
 		x.notes = append(x.notes, addon.DataNote{Text: noteLinks})
 	}
-	for _, say := range c.addOns.ExportNotes {
+	for _, s := range c.addOns.ExportNotes {
+		if slices.Contains(addon.ExportWithout(ctx), s.Name) {
+			// It may name the export that is off.
+			continue
+		}
 		if err := guarded(func() error {
-			notes, err := say(ctx, uid, person)
+			notes, err := s.Say(ctx, uid, person)
 			x.notes = append(x.notes, notes...)
 			return err
 		}); err != nil {
@@ -281,6 +286,10 @@ func (c *controller) exportEvents(ctx context.Context, uid int64, out *entity.Ac
 		return err
 	}
 	for _, t := range triggers {
+		if entity.ExportsOff.File(t.TargetKind) {
+			// A target's kind is that of its file.
+			continue
+		}
 		out.Triggers = append(out.Triggers, mapper.FromEventTriggerModelToAccountExport(t))
 	}
 	workflows, err := c.repository.ListWorkflowsByUser(ctx, uid)

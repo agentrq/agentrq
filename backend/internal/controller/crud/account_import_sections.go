@@ -36,14 +36,20 @@ type AccountDataSection struct {
 	addon.AccountData
 }
 
+// ExportNotes are what the add-on Name says of an account's export.
+type ExportNotes struct {
+	Name string
+	Say  func(ctx context.Context, accountID, personID int64) ([]addon.DataNote, error)
+}
+
 // sections writes the add-ons' sections of the account, one at a time. One
 // that fails fails the export: a file short of it would look whole. One the
 // server's admin keeps here is left out, and named.
 func (x *accountExport) sections(ctx context.Context) error {
-	off := entity.ExportsOff.AddOns()
+	off := addon.ExportWithout(ctx)
 	for _, s := range x.c.addOns.AccountData {
 		if slices.Contains(off, s.Name) {
-			x.notes = append(x.notes, addon.DataNote{Text: fmt.Sprintf("The admin of this server has switched off exports of %s: this file has none of yours.", s.Name)})
+			x.notes = append(x.notes, addon.DataNote{Text: fmt.Sprintf("The admin of this server has switched off exports of %s: this file has none of yours, and no trigger that starts work in one.", s.Name)})
 			continue
 		}
 		var data json.RawMessage

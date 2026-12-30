@@ -581,7 +581,7 @@ type Parts struct {
 	DataFiles []DataFile
 	// ExportNotes are said to a person beside the export of their account's
 	// data, such as what is not in it and where that is exported; nil says
-	// nothing. An error fails the export.
+	// nothing. An error fails the export. See ExportWithout.
 	ExportNotes func(ctx context.Context, accountID, personID int64) ([]DataNote, error)
 }
 
@@ -910,8 +910,9 @@ type AccountData struct {
 	// over sections of this version and older ones; a newer one is left out.
 	Version int
 	// Export answers the account's section, as JSON, or nil when there is
-	// nothing to export. It never holds a secret, sealed or not. An error
-	// fails the whole export, so no file is short of a section unnoticed.
+	// nothing to export. It never holds a secret, sealed or not, nor what
+	// ExportWithout names. An error fails the whole export, so no file is
+	// short of a section unnoticed.
 	Export func(ctx context.Context, accountID int64) (json.RawMessage, error)
 	// Check says what Write would do, and writes nothing. It runs before the
 	// person approves the import, on a transaction that is rolled back, and
@@ -970,7 +971,7 @@ type DataFile struct {
 	// rows, write it, and keep nothing of it. No secret goes into it, sealed or
 	// not. An error fails the export, and nobody gets part of a file. What it
 	// answers are notes for the person beside the file, such as what is
-	// missing from it.
+	// missing from it. It leaves out what ExportWithout names.
 	Export func(ctx context.Context, q DataFileQuery, w DataFileWriter) ([]DataNote, error)
 	// Exported is told how each export ended, for the add-on's audit lines;
 	// nil when it keeps none.

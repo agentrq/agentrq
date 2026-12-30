@@ -17,6 +17,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/data/model"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 )
 
@@ -52,7 +53,16 @@ func TestExportAccountData_LeavesOutWhatIsSwitchedOff(t *testing.T) {
 		}
 		return s
 	}
-	e.controller.(*controller).addOns.AccountData = []AccountDataSection{of("teams"), of("projects")}
+	c := e.controller.(*controller)
+	c.addOns.AccountData = []AccountDataSection{of("teams"), of("projects")}
+	c.addOns.ExportNotes = []ExportNotes{
+		{Name: "teams", Say: func(context.Context, int64, int64) ([]addon.DataNote, error) {
+			return []addon.DataNote{{Text: "Export your teams on their own page"}}, nil
+		}},
+		{Name: "projects", Say: func(ctx context.Context, _, _ int64) ([]addon.DataNote, error) {
+			return []addon.DataNote{{Text: strings.Join(addon.ExportWithout(ctx), " ") + " asked"}}, nil
+		}},
+	}
 	var sections []string
 	rs, err := e.controller.ExportAccountData(context.Background(), exportRequest(), func(part *entity.AccountExport) error {
 		for name := range part.Sections {
@@ -63,8 +73,40 @@ func TestExportAccountData_LeavesOutWhatIsSwitchedOff(t *testing.T) {
 	if err != nil || !slices.Equal(sections, []string{"projects"}) {
 		t.Fatalf("exported %q, %v", sections, err)
 	}
-	if !slices.ContainsFunc(rs.Notes, func(n addon.DataNote) bool { return strings.Contains(n.Text, "switched off exports of teams") }) {
+	if len(rs.Notes) != 2 || !strings.Contains(rs.Notes[0].Text, "switched off exports of teams") || rs.Notes[1].Text != "teams asked" {
 		t.Errorf("said %+v", rs.Notes)
+	}
+}
+
+// A trigger into a project says what the project is asked to do.
+func TestExportAccountData_LeavesOutTriggersIntoWhatIsSwitchedOff(t *testing.T) {
+	noExportCap(t)
+	e := newCutoffEnv(t)
+	for _, row := range []any{
+		&model.Event{ID: 71, UserID: impUser, Name: "done"},
+		&model.EventTrigger{ID: 72, EventID: 71, UserID: impUser, Title: "Task", WorkspaceID: 5},
+		&model.EventTrigger{ID: 73, EventID: 71, UserID: impUser, Title: "Issue", TargetKind: "project", TargetID: 9},
+	} {
+		if err := e.db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	titles := func() (out []string) {
+		var x entity.AccountExport
+		if err := e.c.exportEvents(context.Background(), impUser, &x); err != nil {
+			t.Fatal(err)
+		}
+		for _, trigger := range x.Triggers {
+			out = append(out, trigger.Title)
+		}
+		return out
+	}
+	if got := titles(); !slices.Equal(got, []string{"Task", "Issue"}) {
+		t.Errorf("exported %q", got)
+	}
+	exportsOff(t, entity.ExportSwitches{Projects: true})
+	if got := titles(); !slices.Equal(got, []string{"Task"}) {
+		t.Errorf("exported %q with projects off", got)
 	}
 }
 
