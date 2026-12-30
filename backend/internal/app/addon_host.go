@@ -63,6 +63,7 @@ type addOnRepo interface {
 	FindUserByEmailFold(ctx context.Context, email string) (model.User, error)
 	CountUsers(ctx context.Context) (int64, error)
 	ListMessages(ctx context.Context, taskID int64) ([]model.Message, error)
+	CountOpenBlockers(ctx context.Context, taskIDs []int64) (map[int64]int, error)
 	ListWorkspaceIDResets(ctx context.Context, since time.Time) ([]model.WorkspaceIDReset, error)
 	ListAccountIDResets(ctx context.Context, since time.Time) ([]model.AccountIDReset, error)
 }

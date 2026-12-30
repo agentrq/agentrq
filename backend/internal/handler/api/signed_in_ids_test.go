@@ -712,6 +712,7 @@ var idCases = map[string]idCase{
 	"PATCH /workspaces/:id/skills/:name":                          {uses: usesAccount, body: `{"enabled":true}`},
 	"PATCH /workspaces/:id/tasks/:taskID/allow_all":               {uses: usesBoth, body: `{"allowAll":{"value":true}}`},
 	"PATCH /workspaces/:id/tasks/:taskID/assignee":                {uses: usesBoth, body: `{"assignee":{"value":"agent"}}`},
+	"PATCH /workspaces/:id/tasks/:taskID/blockers":                {uses: usesAccount, body: `{"removeTaskIds":["1"]}`},
 	"PATCH /workspaces/:id/tasks/:taskID/order":                   {uses: usesAccount, body: `{"order":{"sortOrder":2}}`},
 	"PATCH /workspaces/:id/tasks/:taskID/status":                  {uses: usesBoth, body: `{"status":{"value":"completed"}}`},
 	"PATCH /workspaces/:id/tasks/:taskID/title":                   {uses: usesBoth, body: `{"title":{"value":"x"}}`},

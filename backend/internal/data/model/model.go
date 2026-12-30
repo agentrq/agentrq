@@ -74,6 +74,9 @@ type (
 		// have, and that no other task of its workspace is ongoing.
 		IfStatus      string `gorm:"-"`
 		IfNoneOngoing bool   `gorm:"-"`
+		// BlockerTaskIDs are the tasks a new task waits on, written with its
+		// row as TaskBlockers.
+		BlockerTaskIDs []int64 `gorm:"-"`
 		// StatusChanged says the write returning this task changed its
 		// status, compared under the row's lock. Not stored.
 		StatusChanged bool `gorm:"-"`
@@ -1333,6 +1336,9 @@ const (
 	// An account's data imported: only one that is done is stored. Emitted by
 	// the backend, workspace 0.
 	ActionIDAccountImport
+	// What a task waits on changed, a new task's first ones included. Emitted
+	// by the backend.
+	ActionIDTaskBlockersUpdate
 )
 
 // SubActionID names which tool, resource or prompt an ActionIDMCPToolCall,

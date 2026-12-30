@@ -2627,6 +2627,15 @@ paths:
                 panoDocId:
                   type: string
                   description: A Pano doc of the account to link the task to as it is created; for a doc that is not found, no task is created.
+                blockerTaskIds:
+                  type: array
+                  maxItems: 20
+                  items: { type: string }
+                  description: |
+                    Tasks of the account the new one waits on: no agent is
+                    given it until each of them is `completed`. For one that
+                    is not found, or that repeats on a schedule, no task is
+                    created.
       responses:
         '201':
           description: Created
@@ -2987,6 +2996,55 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
           description: The task is more than 7 days old
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '422': { $ref: '#/components/responses/InvalidPayload' }
+
+  /workspaces/{id}/tasks/{taskID}/blockers:
+    parameters:
+      - $ref: '#/components/parameters/WorkspaceId'
+      - $ref: '#/components/parameters/TaskId'
+    patch:
+      tags: [Tasks]
+      summary: Change what a task waits on
+      description: |
+        Adds and removes tasks this one waits on, all or none, until it
+        starts. No agent is given it while one of them is not `completed`.
+        A link that is already there, or already gone, changes nothing.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                addTaskIds:
+                  type: array
+                  items: { type: string }
+                  description: Tasks of the account to wait on; at most 20 in all.
+                removeTaskIds:
+                  type: array
+                  items: { type: string }
+                  description: Tasks to wait on no more.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  task: { $ref: '#/components/schemas/Task' }
+                  blockedBy:
+                    type: array
+                    items: { $ref: '#/components/schemas/TaskBlocker' }
+                  blocks:
+                    type: array
+                    items: { $ref: '#/components/schemas/TaskBlocker' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: The task has started, or tasks would wait on each other
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -5707,6 +5765,13 @@ components:
             The workspace's self-learning note the agent was last handed
             the task with. Only on the single-task read; absent when no
             hand-off has been recorded.
+        waitingOn:
+          type: integer
+          readOnly: true
+          description: |
+            How many of the tasks this one waits on are not completed. Absent
+            when it was not looked up, which says nothing of it: on the live
+            stream, keep the number known before.
         chosenAgent:
           type: string
           description: |
@@ -5727,6 +5792,15 @@ components:
             The session mode of `chosenAgent` (such as `plan`) the task's first
             session opens in. Only a mode that still asks before a tool runs is
             used; any other is ignored.
+
+    TaskBlocker:
+      type: object
+      description: A task at the other end of a link, in any workspace of the account.
+      properties:
+        id: { type: string }
+        workspaceId: { type: string }
+        title: { type: string }
+        status: { $ref: '#/components/schemas/TaskStatus' }
 
     TaskEnvelope:
       type: object
@@ -5750,6 +5824,14 @@ components:
             properties:
               id: { type: string }
               title: { type: string }
+        blockedBy:
+          type: array
+          description: The tasks this one waits on, the first linked first; absent when it has none.
+          items: { $ref: '#/components/schemas/TaskBlocker' }
+        blocks:
+          type: array
+          description: The tasks waiting on this one; absent when there are none.
+          items: { $ref: '#/components/schemas/TaskBlocker' }
         agentDraft:
           type: object
           readOnly: true

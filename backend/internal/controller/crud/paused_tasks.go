@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/mustafaturan/monoflake"
+	zlog "github.com/rs/zerolog/log"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	modelMapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
@@ -119,6 +120,10 @@ func (c *controller) StartPausedTasks(ctx context.Context, req entity.StartPause
 		c.emitEvent(ctx, entity.CRUDEvent{Action: entity.ActionTaskUpdate, WorkspaceID: t.WorkspaceID, UserID: t.UserID,
 			ResourceType: entity.ResourceTask, ResourceID: t.ID, Actor: entity.ActorHuman, StatusChanged: true})
 		rs.Tasks = append(rs.Tasks, modelMapper.FromTaskModelToTaskEntity(t))
+	}
+	// They are started: a count that fails only leaves it out.
+	if err := c.countWaitingOn(ctx, rs.Tasks); err != nil {
+		zlog.Warn().Err(err).Msg("could not count what the started tasks wait on")
 	}
 	return rs, nil
 }

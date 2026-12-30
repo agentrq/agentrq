@@ -464,6 +464,8 @@ type (
 		Status   []string
 		Assignee string
 		Limit    int
+		// Ready leaves out the tasks waiting on another that is not completed.
+		Ready bool
 	}
 
 	// Task entity
@@ -529,6 +531,34 @@ type (
 		// Timing is what the task's card shows, filled with Agent; nil when
 		// the task has no history.
 		Timing *TaskListTiming
+		// BlockerTaskIDs are the tasks a new task waits on, on a create alone.
+		BlockerTaskIDs []int64
+		// WaitingOn is how many of the tasks it waits on are not completed; nil
+		// when that was not looked up.
+		WaitingOn *int
+	}
+
+	// TaskBlocker is a task at the other end of a link: one that a task waits
+	// on, or one waiting on it.
+	TaskBlocker struct {
+		TaskID      int64
+		WorkspaceID int64
+		Title       string
+		Status      string
+	}
+
+	UpdateBlockerTaskIDsRequest struct {
+		WorkspaceID   int64
+		TaskID        int64
+		UserID        string
+		AddTaskIDs    []int64
+		RemoveTaskIDs []int64
+	}
+
+	UpdateBlockerTaskIDsResponse struct {
+		Task      Task
+		BlockedBy []TaskBlocker
+		Blocks    []TaskBlocker
 	}
 
 	// TaskListTiming is a card's timing; see model.TaskListTiming.
@@ -566,6 +596,10 @@ type (
 		// PanoDocs are the Pano docs linked to the task, with only their id
 		// and title.
 		PanoDocs []PanoDoc
+		// BlockedBy are the tasks it waits on, and Blocks those waiting on it:
+		// beside the task, whose copies reach people who may not read them.
+		BlockedBy []TaskBlocker
+		Blocks    []TaskBlocker
 		// AgentDraft is the answer the agent is still writing, live state
 		// absent between turns.
 		AgentDraft *AgentDraft
@@ -2511,6 +2545,10 @@ const (
 	// An account's data import: approved, then done, refused or failed, one
 	// of AccountImportOutcomes. Emitted by the backend; no workspace.
 	ActionAccountImport Action = 180
+
+	// ActionTaskBlockersUpdate is a change of what a task waits on, by a
+	// person or an agent, a new task's first ones included.
+	ActionTaskBlockersUpdate Action = 181
 )
 
 // HookReceiveOutcomes are how a request to a hook URL ends: the sub-actions
@@ -2868,6 +2906,8 @@ func (a Action) String() string {
 		return "account_export"
 	case ActionAccountImport:
 		return "account_import"
+	case ActionTaskBlockersUpdate:
+		return "task_blockers_update"
 	case ActionAccountDelete:
 		return "account_delete"
 	case ActionUISessionRestart:
@@ -3856,6 +3896,25 @@ const ErrTaskTitleLocked err = "a task can only be renamed in the first 7 days a
 // ErrTaskStarted refuses a new body for a task that has started: its body is
 // then the brief its agent works from.
 const ErrTaskStarted err = "only a not started task's body can be changed"
+
+// TaskBlockerError is a change of a task's blockers the server refuses, with
+// the sentence to show its caller.
+type TaskBlockerError struct {
+	Message string
+	// Conflict is a refusal by what the tasks are now: started, or linked.
+	Conflict bool
+}
+
+func (e *TaskBlockerError) Error() string { return e.Message }
+
+// MayWait reports whether a task of this status has not started, so that a
+// blocker of its holds it back.
+func MayWait(status string) bool {
+	return status == "notstarted" || status == "paused" || status == "cron"
+}
+
+// Held reports whether the task is known to wait on another.
+func (t Task) Held() bool { return t.WaitingOn != nil && *t.WaitingOn > 0 }
 
 // ErrAnotherTaskOngoing refuses a task a second ongoing place in its workspace.
 // Its text is shown to the person as it is.

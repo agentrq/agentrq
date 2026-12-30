@@ -98,6 +98,7 @@ func FromErrorToStatus(err error) (int, string) {
 	var panoErr *entity.PanoError
 	var hookErr *entity.HookError
 	var presetErr *entity.PresetError
+	var blockerErr *entity.TaskBlockerError
 	var settingsErr *entity.AccountSettingsError
 	var a2uiErr *entity.A2uiActionError
 	var handOffErr *entity.HandOffError
@@ -178,6 +179,12 @@ func FromErrorToStatus(err error) (int, string) {
 			code = http.StatusConflict
 		}
 		msg = presetErr.Message
+	} else if errors.As(err, &blockerErr) {
+		code = http.StatusUnprocessableEntity
+		if blockerErr.Conflict {
+			code = http.StatusConflict
+		}
+		msg = blockerErr.Message
 	} else if errors.As(err, &adminErr) {
 		code = http.StatusUnprocessableEntity
 		if adminErr.Conflict {

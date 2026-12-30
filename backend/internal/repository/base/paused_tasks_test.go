@@ -28,7 +28,7 @@ const (
 func pauseDB(t *testing.T, fn func(t *testing.T, db *gorm.DB, r Repository)) {
 	t.Helper()
 	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
-		if err := db.AutoMigrate(&model.Task{}, &model.Message{}, &model.ToolCall{}, &model.TaskStateTransition{}, &model.TaskLatency{}, &model.AccountLeaver{}, &model.AccountDeletion{}, &model.EventTrigger{}, &model.WorkflowStep{}, &model.Workspace{}); err != nil {
+		if err := db.AutoMigrate(&model.Task{}, &model.TaskBlocker{}, &model.Message{}, &model.ToolCall{}, &model.TaskStateTransition{}, &model.TaskLatency{}, &model.AccountLeaver{}, &model.AccountDeletion{}, &model.EventTrigger{}, &model.WorkflowStep{}, &model.Workspace{}); err != nil {
 			t.Fatal(err)
 		}
 		fn(t, db, r)

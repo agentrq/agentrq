@@ -444,6 +444,9 @@ type (
 		// AgentNote is the workspace's note the agent was last handed the
 		// task with, on the single-task read; absent when none was recorded.
 		AgentNote *string `json:"agentNote,omitempty"`
+		// WaitingOn is how many tasks this one waits on are not completed; left
+		// out when it was not looked up, which says nothing of it.
+		WaitingOn *int `json:"waitingOn,omitempty"`
 	}
 
 	// TaskStatusChange is the "task.status" stream event: an agent moving a
@@ -461,6 +464,8 @@ type (
 		Task Task `json:"task"`
 		// PanoDocID links the new task to a Pano doc, as it is created.
 		PanoDocID string `json:"panoDocId,omitempty"`
+		// BlockerTaskIDs are the tasks the new one waits on.
+		BlockerTaskIDs []string `json:"blockerTaskIds,omitempty"`
 	}
 
 	CreateTaskResponse struct {
@@ -472,7 +477,10 @@ type (
 		StateTransitions []TaskStateTransition `json:"stateTransitions"`
 		Timing           TaskTiming            `json:"timing"`
 		PanoDocs         []TaskPanoDoc         `json:"panoDocs,omitempty"`
-		AgentDraft       *AgentDraft           `json:"agentDraft,omitempty"`
+		// BlockedBy are the tasks it waits on, and Blocks those waiting on it.
+		BlockedBy  []TaskBlocker `json:"blockedBy,omitempty"`
+		Blocks     []TaskBlocker `json:"blocks,omitempty"`
+		AgentDraft *AgentDraft   `json:"agentDraft,omitempty"`
 		// UpdatesKeepOmitted says an edit of the task's schedule may name only
 		// what it changes, with keepOmitted.
 		UpdatesKeepOmitted bool `json:"updatesKeepOmitted,omitempty"`
@@ -761,6 +769,26 @@ type (
 
 	UpdateTaskAssigneeResponse struct {
 		Task Task `json:"task"`
+	}
+
+	// TaskBlocker is a task at the other end of a link: one that a task waits
+	// on, or one waiting on it.
+	TaskBlocker struct {
+		ID          string `json:"id"`
+		WorkspaceID string `json:"workspaceId"`
+		Title       string `json:"title"`
+		Status      string `json:"status"`
+	}
+
+	UpdateBlockerTaskIDsRequest struct {
+		AddTaskIDs    []string `json:"addTaskIds"`
+		RemoveTaskIDs []string `json:"removeTaskIds"`
+	}
+
+	UpdateBlockerTaskIDsResponse struct {
+		Task      Task          `json:"task"`
+		BlockedBy []TaskBlocker `json:"blockedBy"`
+		Blocks    []TaskBlocker `json:"blocks"`
 	}
 
 	UpdateTaskTitleRequest struct {

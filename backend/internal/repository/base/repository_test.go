@@ -31,7 +31,7 @@ func TestRepository_GetNextTask(t *testing.T) {
 		t.Fatalf("failed to connect database: %v", err)
 	}
 
-	_ = db.AutoMigrate(&model.Task{}, &model.TaskStateTransition{}, &model.TaskLatency{})
+	_ = db.AutoMigrate(&model.Task{}, &model.TaskBlocker{}, &model.TaskStateTransition{}, &model.TaskLatency{})
 	repo := New(&mockDB{db: db})
 
 	ctx := context.Background()
