@@ -939,16 +939,16 @@ func (ps *WorkspaceServer) SendChannelNotification(ctx context.Context, taskID i
 
 		zlog.Debug().Str("session_id", svclog.Mark(sessID)).Str("auth", authStatus).Msg("found active session")
 		stream := sess.PushStream()
-		if t.Status == "notstarted" && ps.linkOf(sessID) == nil { // before the agent can act on it
-			t.ChosenAgentID = agentID
-			ps.noteGiven(sessID, t)
-		}
 		if err := sess.Notify(ctx, "notifications/claude/channel", params); err != nil {
 			zlog.Error().Err(err).Msg("MCP notify error for session")
 			continue
 		}
 		if ps.linkOf(sessID) == nil { // else a native agent's own, whose link has the message
 			ps.confirm(sess, sent{stream: stream, taskID: taskID, ids: agentlink.MessagesOf(ctx)})
+			if t.Status == "notstarted" {
+				t.ChosenAgentID = agentID
+				ps.noteGiven(sessID, t)
+			}
 		}
 	}
 	zlog.Debug().Int("sessions", sessionCount).Msg("MCP notification sent")

@@ -49,8 +49,11 @@ func (ps *WorkspaceServer) eachAllows(ctx context.Context, sessID string, t enti
 	if !hands.goneAt.Before(since) {
 		return false
 	}
-	given := map[int64]time.Time{}
+	given, known := map[int64]time.Time{}, map[int64]bool{} // known: to this session, by then
 	for _, g := range hands.given {
+		if g.sessID == sessID && !g.first.After(asked) {
+			known[g.id] = true
+		}
 		if ps.runsAgent(agent, g.agentID) && g.at.After(given[g.id]) {
 			given[g.id] = g.at
 		}
@@ -62,7 +65,7 @@ func (ps *WorkspaceServer) eachAllows(ctx context.Context, sessID string, t enti
 	working, givenWaits := false, false
 	for _, o := range tasks {
 		working = working || its(o) && o.Status == "ongoing" && !o.StartedSince
-		givenWaits = givenWaits || its(o) && o.Status == "notstarted" && !given[o.ID].IsZero()
+		givenWaits = givenWaits || its(o) && o.Status == "notstarted" && known[o.ID]
 	}
 	mayBeFor := func(o entity.TaskInHand) bool {
 		late, givenAt := !o.UpdatedAt.Before(since), given[o.ID]
@@ -89,7 +92,7 @@ func (ps *WorkspaceServer) eachAllows(ctx context.Context, sessID string, t enti
 			if !givenAt.IsZero() {
 				return !working || !givenAt.Before(since)
 			}
-			return !working && !givenWaits
+			return !working && !givenWaits // any, while it is not known which one
 		}
 		return false
 	}
@@ -121,12 +124,13 @@ func (c *permissionCall) askedAt(t entity.Task) time.Time {
 }
 
 // givenTask is a not started task that a session was given, pushed to it or read
-// as its next, and the agent it named then. left says that the session took up,
-// or replied in, another since.
+// as its next, first and last, and the agent it named then, else the session's,
+// 0 for one not known. left says that the session took up, or replied in, another
+// since.
 type givenTask struct {
 	id, agentID int64
 	sessID      string
-	at          time.Time
+	first, at   time.Time
 	left        bool
 }
 
@@ -161,9 +165,20 @@ func (ps *WorkspaceServer) hands() handNotes {
 }
 
 func (ps *WorkspaceServer) noteGiven(sessID string, t entity.Task) {
+	given := givenTask{id: t.ID, agentID: t.ChosenAgentID, sessID: sessID, at: time.Now()}
+	if name := launchName(ps.sessionClient(sessID)); given.agentID == 0 && name != "" && ps.agentSessions != nil {
+		given.agentID = ps.agentSessions.AgentID(name)
+	}
+	given.first = given.at
 	ps.noteHands(func(n *handNotes) {
-		n.given = slices.DeleteFunc(n.given, func(g givenTask) bool { return g.id == t.ID && g.sessID == sessID })
-		n.given = append(n.given, givenTask{id: t.ID, agentID: t.ChosenAgentID, sessID: sessID, at: time.Now()})
+		n.given = slices.DeleteFunc(n.given, func(g givenTask) bool {
+			again := g.id == t.ID && g.sessID == sessID
+			if again {
+				given.first = g.first
+			}
+			return again
+		})
+		n.given = append(n.given, given)
 	})
 }
 
