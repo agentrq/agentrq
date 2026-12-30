@@ -338,8 +338,44 @@ describe('Import data', () => {
   it('sends no file that is too large', async () => {
     const { pick } = await mount()
     await pick({ size: 32 * 1024 * 1024 + 1 })
-    expect(toasts().join()).toContain(IMPORT_TOO_LARGE)
-    expect(calls).toHaveLength(1)
+    expect(document.querySelector('[data-test="import-reasons"]').textContent).toContain(IMPORT_TOO_LARGE)
+    expect(calls.filter((c) => c.call.startsWith('POST'))).toEqual([])
+  })
+
+  it('asks for the limit again before it refuses a file, as it may be raised', async () => {
+    answers['GET /account/import'] = [[200, { import: null }], [200, { import: null, maxBytes: 64 * 1024 * 1024 }]]
+    answers['POST /account/import'] = [[409, { error: { message: 'Another import is running', code: 409 } }]]
+    const { q, pick } = await mount()
+    await pick({ size: 33 * 1024 * 1024 })
+    expect(q('import-reasons')).toBeNull()
+    expect(calls.at(-1).call).toBe('POST /account/import')
+  })
+
+  it('stays with the limit it has when it cannot ask again', async () => {
+    answers['GET /account/import'] = [[200, { import: null }], [500, {}]]
+    const { text, pick } = await mount()
+    await pick({ size: 33 * 1024 * 1024 })
+    expect(text('import-reasons')).toContain(IMPORT_TOO_LARGE)
+  })
+
+  it('has the server refuse a file while it has not said its limit', async () => {
+    answers['GET /account/import'] = [[403, { error: { message: 'no', code: 403 } }]]
+    answers['POST /account/import'] = [[413, { error: { message: 'It takes up to 64 MB', code: 413 } }]]
+    const { text, pick } = await mount()
+    expect(text('import-rules')).not.toContain('Imports take')
+    await pick({ size: 65 * 1024 * 1024 })
+    expect(text('import-reasons')).toContain('It takes up to 64 MB')
+  })
+
+  it('goes by the most this server takes', async () => {
+    answers['GET /account/import'] = [[200, { import: null, maxBytes: 64 * 1024 * 1024 }]]
+    answers['POST /account/import'] = [[422, { error: { message: 'It unpacks to too much', code: 422 } }]]
+    const { pick } = await mount()
+    expect(document.querySelector('[data-test="import-rules"]').textContent).toContain('up to 64 MB')
+    await pick({ size: 33 * 1024 * 1024 })
+    // It says what to do, so it stays.
+    expect(document.querySelector('[data-test="import-reasons"]').textContent).toContain('It unpacks to too much')
+    expect(toasts()).toHaveLength(0)
   })
 
   it('keeps the plan away when the approval is refused', async () => {

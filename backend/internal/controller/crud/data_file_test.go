@@ -205,8 +205,8 @@ func (brokenFile) Begin(string, int, time.Time) error { return errBroken }
 
 func TestTooLargeToImport(t *testing.T) {
 	for want, size := range map[string]entity.DataFileSize{
-		"is larger than 32 MB":       {Size: entity.AccountImportMaxUpload + 1, Data: entity.AccountImportMaxSectionBytes + 1},
-		"unpacks to more than 64 MB": {Size: entity.AccountImportMaxUpload, Data: entity.AccountImportMaxSectionBytes + 1},
+		"AGENTRQ_ACCOUNT_IMPORT_MAX_MB to 33 or more": {Size: entity.AccountImportMaxUpload() + 1, Data: entity.AccountImportMaxSectionBytes},
+		"unpacks to more than 64 MB":                  {Size: entity.AccountImportMaxUpload() + 1, Data: entity.AccountImportMaxSectionBytes + 1},
 	} {
 		if notes := tooLargeToImport(size); len(notes) != 1 || !strings.Contains(notes[0].Text, want) {
 			t.Errorf("%+v says %+v", size, notes)

@@ -11,6 +11,8 @@ type (
 	// approved, or its newest; null when it has none.
 	AccountImportResponse struct {
 		Import *AccountImport `json:"import"`
+		// MaxBytes is the most a file may be.
+		MaxBytes int `json:"maxBytes"`
 	}
 
 	// AccountImport is an import: checked, for the person to approve, with no

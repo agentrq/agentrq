@@ -971,7 +971,7 @@ paths:
         checked: the answer says what it would bring in, and nothing is kept.
         With `confirm=true` it is checked again and imported in the background;
         the person is emailed how it ended when SMTP is set up. Asks for the
-        `account:export` scope too. A file may be 32 MB, 128 MB unpacked, and
+        `account:export` scope too. A file may be 32 MB, or what account.importMaxMb says, unpack to four times that, and
         hold 500,000 messages and 100,000 of everything else; an add-on's
         section over 64 MB is left out. An account may
         start account.maxImportsPerDay imports in any 24 hours.
@@ -1017,7 +1017,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
         '413':
-          description: The upload is over 32 MB
+          description: The upload is larger than account.importMaxMb, 32 MB unless it is set
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -1181,7 +1181,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
         '413':
-          description: The upload is over 32 MB
+          description: The upload is larger than account.importMaxMb, 32 MB unless it is set
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -5105,6 +5105,7 @@ components:
     AccountImportResponse:
       type: object
       properties:
+        maxBytes: { type: integer, description: The most a file may be on this server. }
         import:
           type: object
           nullable: true

@@ -55,11 +55,13 @@ func ShownSize(text string) int {
 }
 
 const (
-	// AccountImportMaxUpload is the most an upload may be, gzipped as it
-	// comes, and AccountImportMaxUnpacked the most it may unpack to, which is
-	// what an import's memory follows: raise it only with a new measurement.
-	AccountImportMaxUpload   = 32 << 20
-	AccountImportMaxUnpacked = 128 << 20
+	// DefaultAccountImportMaxMB is the AccountImportMaxMB a server starts with,
+	// and MostAccountImportMaxMB the most it may be set to.
+	DefaultAccountImportMaxMB = 32
+	MostAccountImportMaxMB    = 256
+	// accountImportUnpacks is how many times its upload's limit a file may
+	// unpack to.
+	accountImportUnpacks = 4
 	// AccountImportMaxMessages is how many messages a file may hold, and
 	// AccountImportMaxRecords how many of everything else: each costs the
 	// server memory beside its text, a message a tenth of a task.
@@ -75,6 +77,36 @@ const (
 	// be: a larger one is left out, and the rest of the file comes in.
 	AccountImportMaxSectionBytes = 64 << 20
 )
+
+// AccountImportMaxMB is account.importMaxMb: the most an upload may be, gzipped
+// as it comes. An import's memory follows it.
+var AccountImportMaxMB = DefaultAccountImportMaxMB
+
+// AccountImportMaxUpload is AccountImportMaxMB in bytes.
+func AccountImportMaxUpload() int { return AccountImportMaxMB << 20 }
+
+// AccountImportMaxUnpacked is the most an upload may unpack to.
+func AccountImportMaxUnpacked() int { return accountImportUnpacks * AccountImportMaxUpload() }
+
+// AccountImportNeeds is the AccountImportMaxMB that takes a file of size bytes
+// which unpacks to unpacked.
+func AccountImportNeeds(size, unpacked int) int {
+	return (max(size, (unpacked+accountImportUnpacks-1)/accountImportUnpacks) + 1<<20 - 1) >> 20
+}
+
+// AccountImportTooLarge says what a file of an export needs of the server it is
+// to be imported on, which is most likely one with the default limit; "" for
+// nothing.
+func AccountImportTooLarge(size, unpacked int) string {
+	switch needs := AccountImportNeeds(size, unpacked); {
+	case needs <= DefaultAccountImportMaxMB:
+		return ""
+	case needs > MostAccountImportMaxMB:
+		return "This file cannot be imported: it is larger than any server takes"
+	default:
+		return fmt.Sprintf("This file is larger than a server takes unless it is set to: ask the people who run the new server to set AGENTRQ_ACCOUNT_IMPORT_MAX_MB to %d or more before you import it", needs)
+	}
+}
 
 // AccountImportRefused is an import refused before anything was written:
 // every problem the file has, or the account has with it, each a sentence

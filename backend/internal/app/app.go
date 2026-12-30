@@ -236,6 +236,8 @@ type (
 			// How many times one account may import such a file in any 24
 			// hours; 0 is no cap.
 			MaxImportsPerDay int `yaml:"maxImportsPerDay"`
+			// ImportMaxMB is the most such a file may be; 0 is the default.
+			ImportMaxMB int `yaml:"importMaxMb"`
 		} `yaml:"account"`
 		MCP struct {
 			// OpenAI's domain verification token for a plugin submission.
@@ -2013,6 +2015,7 @@ func applyLimits(cfg Config) error {
 	crud.MachineMaxSessions = cfg.Machines.MaxSessions
 	crud.AccountMaxExportsPerDay = cfg.Account.MaxExportsPerDay
 	accountimport.MaxPerDay = cfg.Account.MaxImportsPerDay
+	entity.AccountImportMaxMB = cmp.Or(cfg.Account.ImportMaxMB, entity.DefaultAccountImportMaxMB)
 	return nil
 }
 
@@ -2035,6 +2038,8 @@ func checkLimits(cfg Config) error {
 		return fmt.Errorf("account.maxExportsPerDay: %d is negative", cfg.Account.MaxExportsPerDay)
 	case cfg.Account.MaxImportsPerDay < 0:
 		return fmt.Errorf("account.maxImportsPerDay: %d is negative", cfg.Account.MaxImportsPerDay)
+	case cfg.Account.ImportMaxMB < 0 || cfg.Account.ImportMaxMB > entity.MostAccountImportMaxMB:
+		return fmt.Errorf("account.importMaxMb: %d is not between 0 and %d", cfg.Account.ImportMaxMB, entity.MostAccountImportMaxMB)
 	}
 	return nil
 }

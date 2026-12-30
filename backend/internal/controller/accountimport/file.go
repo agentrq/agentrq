@@ -29,6 +29,12 @@ const storeWithin = time.Hour
 
 const msgNotStored = "The server could not store your file, so nothing was imported; try again in a few minutes"
 
+// StoreWithin is how long the largest upload may take to or from a bucket: at
+// 2 Mbit/s it does.
+func StoreWithin() time.Duration {
+	return 30*time.Second + time.Duration(entity.AccountImportMaxMB)*4*time.Second
+}
+
 // store puts gz, which it changes, in the store. A bucket may be readable by
 // anybody who knows a key, so the key cannot be guessed, and the file is sealed
 // with a secret only the job's row has.

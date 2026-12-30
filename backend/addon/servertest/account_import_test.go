@@ -172,7 +172,7 @@ func TestAnAccountMovesToAnotherServer(t *testing.T) {
 			}
 			var n int64
 			s.must(s.DB().Model(&jot{}).Count(&n).Error)
-			if _, raw := s.Call(mover, http.MethodGet, "/account/import", ""); n != 0 || raw != `{"import":null}` {
+			if _, raw := s.Call(mover, http.MethodGet, "/account/import", ""); n != 0 || raw != `{"import":null,"maxBytes":33554432}` {
 				t.Errorf("a check left %d notes and %s", n, raw)
 			}
 			// Its workspace's mission is read before it is approved.
@@ -193,7 +193,7 @@ func TestAnAccountMovesToAnotherServer(t *testing.T) {
 			if status, raw := s.Call(mover, http.MethodGet, "/workspaces/"+b62(notes[0].WorkspaceID)+"/tasks", ""); status != http.StatusOK || !strings.Contains(raw, "Alice's") {
 				t.Errorf("the note's workspace holds %d %s", status, raw)
 			}
-			if _, raw := s.Call(alice, http.MethodGet, "/account/import", ""); raw != `{"import":null}` {
+			if _, raw := s.Call(alice, http.MethodGet, "/account/import", ""); raw != `{"import":null,"maxBytes":33554432}` {
 				t.Errorf("another account is told %s", raw)
 			}
 			// The same file again is refused, and the reason said.

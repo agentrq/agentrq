@@ -1298,9 +1298,10 @@ export async function exportDataFile(kind, of) {
   return exportFile(dataFilePath(kind, 'export', of), `agentrq-${kind}.json.gz`);
 }
 
-// The most an import's file may be: entity.AccountImportMaxUpload.
-export const IMPORT_MAX_UPLOAD = 32 * 1024 * 1024;
-export const IMPORT_TOO_LARGE = 'Imports take up to 32 MB; this file is larger';
+// The most an import's file may be on a server that does not say: one from
+// before it was a setting.
+const IMPORT_MAX_UPLOAD = 32 * 1024 * 1024;
+export const IMPORT_TOO_LARGE = 'This file is larger than this server takes. Write to the people who run it: they can let it take larger ones';
 
 // Sends file, the .json.gz Export my data downloads, as it is, for the server
 // to check: { status: 'checked', counts }, where counts says what it would
@@ -1350,8 +1351,8 @@ async function sendImport(path, file, query) {
   throw Object.assign(err, { status: res.status, reasons: body?.error?.reasons ?? [] });
 }
 
-// The account's newest import, null for none: { id, status, createdAt,
-// finishedAt, counts, reasons }.
+// { last, maxBytes }: the account's newest import, null for none, as { id,
+// status, createdAt, finishedAt, counts, reasons }, and the most a file may be.
 export async function getAccountImport() {
   return lastImport('/account/import');
 }
@@ -1364,7 +1365,8 @@ export async function getDataFileImport(kind, of) {
 async function lastImport(path) {
   const res = await apiFetch(`${API_BASE_URL}${path}`);
   if (!res.ok) throw await refusal(res, 'Failed to read your import');
-  return (await res.json()).import;
+  const body = await res.json();
+  return { last: body.import, maxBytes: body.maxBytes ?? IMPORT_MAX_UPLOAD };
 }
 
 // What people who left the account had waiting, for its admins:
