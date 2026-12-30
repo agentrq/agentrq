@@ -8,6 +8,7 @@ import (
 	"context"
 	"embed"
 
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
 	"github.com/agentrq/agentrq/backend/internal/service/mcpskill"
 )
@@ -15,7 +16,8 @@ import (
 // builtinSkillFiles are the skills every workspace server serves over the
 // MCP Skills extension, so an agent needs no plugin to get them.
 // skills/agentrq is the agentrq-workspace plugins' skill, kept identical to
-// theirs by coremcp's plugin_docs_test.go.
+// theirs by coremcp's plugin_docs_test.go. skills/agentrq-handoff is served
+// from here alone.
 //
 //go:embed skills
 var builtinSkillFiles embed.FS
@@ -29,6 +31,19 @@ const (
 	builtinSkillName = "agentrq"
 	builtinSkillURI  = "skill://agentrq/SKILL.md"
 )
+
+// PersonSkills are the built-in skills only a person starts, the ones whose
+// frontmatter says disable-model-invocation: the composer's / menu offers
+// them, and leaves out the guide an agent reads by itself.
+func PersonSkills() []entity.BuiltinSkill {
+	var out []entity.BuiltinSkill
+	for _, e := range builtinSkills.Entries() {
+		if e.Frontmatter["disable-model-invocation"] == true {
+			out = append(out, entity.BuiltinSkill{Name: e.Frontmatter["name"].(string), Description: e.Frontmatter["description"].(string)})
+		}
+	}
+	return out
+}
 
 // serveBuiltinSkills serves the built-in skills on srv, counting each call
 // against this workspace.

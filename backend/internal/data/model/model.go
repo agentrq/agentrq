@@ -1519,6 +1519,8 @@ const (
 	SubActionIDMCPRestartAgent
 	// The task tools' updateBlockerTaskIds action.
 	SubActionIDMCPUpdateBlockerTaskIDs
+	// The built-in agentrq-handoff skill, read as a resource.
+	SubActionIDMCPResourceHandoffSkill
 )
 
 // ForkSettings is the one list of what a workspace fork inherits from its

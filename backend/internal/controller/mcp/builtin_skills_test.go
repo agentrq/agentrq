@@ -247,3 +247,12 @@ func TestBuiltinSkills_LinksResolveToServedFiles(t *testing.T) {
 		}
 	}
 }
+
+// The composer's / menu offers the handoff skill, and not the workspace
+// guide, which an agent reads by itself.
+func TestPersonSkills(t *testing.T) {
+	got := PersonSkills()
+	if len(got) != 1 || got[0].Name != "agentrq-handoff" || got[0].Description == "" {
+		t.Errorf("PersonSkills() = %+v, want agentrq-handoff alone, described", got)
+	}
+}

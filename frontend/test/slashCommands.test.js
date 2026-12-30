@@ -372,6 +372,20 @@ describe('skills in the menu', () => {
     ])
   })
 
+  it('adds the server\'s built-in skills last, any other of the name winning', async () => {
+    const builtin = [{ name: 'agentrq-handoff', description: 'Hand off' }, { name: 'deploy' }, { name: 'plain' }]
+    const load = vi.fn().mockResolvedValue({ skills: [{ name: 'x', workspaceEnabled: true }], builtin })
+    const commands = useSkillCommands('ws1', { load, groups: () => teamGroup(vi.fn().mockResolvedValue({ skills: TEAM })) })
+    await new Promise((r) => setTimeout(r))
+    expect(commands.value).toEqual([
+      { name: 'x', description: '', skill: true },
+      { name: 'deploy', description: 'Ship it', skill: true, icon: 'P', iconLabel: 'Pinned skill' },
+      { name: 'bare', description: '', skill: true, icon: 'P', iconLabel: 'Pinned skill' },
+      { name: 'agentrq-handoff', description: 'Hand off', skill: true },
+      { name: 'plain', description: '', skill: true },
+    ])
+  })
+
   it('keeps the own skills when the group\'s cannot be read', async () => {
     const load = vi.fn().mockResolvedValue({ skills: [{ name: 'x', workspaceEnabled: true }] })
     const rejected = useSkillCommands('ws1', { load, groups: () => teamGroup(vi.fn().mockRejectedValue(new Error('down'))) })

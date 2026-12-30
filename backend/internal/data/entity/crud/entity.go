@@ -1432,6 +1432,15 @@ type (
 	SearchSkillsResponse struct {
 		Skills []Skill
 		Total  int
+		// Builtin are the server's own skills a person starts by name; only a
+		// workspace's list has them, and Total leaves them out.
+		Builtin []BuiltinSkill
+	}
+
+	// BuiltinSkill is a skill the server serves to every workspace.
+	BuiltinSkill struct {
+		Name        string
+		Description string
 	}
 
 	GetSkillRequest struct {

@@ -162,7 +162,7 @@ func TestSkillRoutes(t *testing.T) {
 			entity.DeleteSkillRequest{UserID: "user-1", Name: "tdd"}, nil},
 		{"a workspace lists the account's skills as it sees them", http.MethodGet, ws, "", 200,
 			entity.SearchSkillsRequest{WorkspaceID: 4242, UserID: "user-1"},
-			[]string{`"name":"tdd"`, `"workspaceEnabled":true`}},
+			[]string{`"name":"tdd"`, `"workspaceEnabled":true`, `"builtin":[{"name":"agentrq-handoff","description":"`}},
 		{"a workspace searches and pages the account's skills", http.MethodGet, ws + "?q=review&limit=20&offset=40", "", 200,
 			entity.SearchSkillsRequest{WorkspaceID: 4242, UserID: "user-1", Query: "review", Limit: 20, Offset: 40},
 			[]string{`"total":2`}},
@@ -194,6 +194,14 @@ func TestSkillRoutes(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The account's own list names no built-in skill: they are a workspace's to
+// start, and no page of the account has them.
+func TestSkillRoutes_AccountListHasNoBuiltinSkills(t *testing.T) {
+	if _, body := doSkill(t, &skillCrud{}, http.MethodGet, "/skills", ""); strings.Contains(body, "builtin") {
+		t.Errorf("the account's list %s names built-in skills", body)
 	}
 }
 

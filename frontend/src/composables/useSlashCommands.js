@@ -93,6 +93,15 @@ export function skillCommands(skills, workspaceId) {
 }
 
 /**
+ * The server's built-in skills a person starts, as menu entries. The server
+ * names them, so one that has none of them is never offered any.
+ */
+export function builtinSkillCommands(builtin) {
+  if (!Array.isArray(builtin)) return [];
+  return builtin.map((s) => ({ name: s.name, description: s.description || '', skill: true }));
+}
+
+/**
  * Two lists as one menu, the first winning a name both have: an agent's own
  * command and a skill of the same name are one `/name` to type.
  */
@@ -126,7 +135,9 @@ async function groupCommands(group, id) {
  * whenever the workspace changes. Only the newest load may write, so a quick
  * switch cannot leave the previous workspace's skills behind. A failed load
  * leaves the menu without skills rather than reporting it: the composer still
- * works without them. A group that fails leaves only its skills out.
+ * works without them. A group that fails leaves only its skills out. The
+ * server's built-in skills come last: any other skill of the name wins, as it
+ * does when the agent loads it.
  */
 export function useSkillCommands(
   workspaceId,
@@ -146,7 +157,9 @@ export function useSkillCommands(
           .then((list) => Promise.all(list.map((g) => groupCommands(g, id))))
           .catch(() => []);
         const [res, more] = await Promise.all([load(id), extra]);
-        if (mine === seq) commands.value = mergeCommands(skillCommands(res?.skills, id), ...more);
+        if (mine === seq) {
+          commands.value = mergeCommands(skillCommands(res?.skills, id), ...more, builtinSkillCommands(res?.builtin));
+        }
       } catch {
         // Already empty.
       }

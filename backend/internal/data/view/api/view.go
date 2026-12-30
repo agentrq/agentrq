@@ -1105,8 +1105,16 @@ type (
 	// SearchSkillsResponse is one page of matching skills; total counts every
 	// match, so a caller can tell whether there are more.
 	SearchSkillsResponse struct {
-		Skills []Skill `json:"skills"`
-		Total  int     `json:"total"`
+		Skills  []Skill        `json:"skills"`
+		Total   int            `json:"total"`
+		Builtin []BuiltinSkill `json:"builtin,omitempty"`
+	}
+
+	// BuiltinSkill is a skill the server serves to every workspace, which a
+	// person starts by name.
+	BuiltinSkill struct {
+		Name        string `json:"name"`
+		Description string `json:"description"`
 	}
 
 	GetSkillResponse struct {
