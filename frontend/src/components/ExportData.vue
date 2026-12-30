@@ -15,7 +15,7 @@
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import { exportAccountData, exportDataFile } from '../api'
 import { withClock } from '../composables/useTimeFormat'
 import { useToasts } from '../composables/useToasts'
@@ -35,6 +35,7 @@ const REVOKE_DELAY_MS = 40_000
 const { notifyError, notifySuccess } = useToasts()
 const exporting = ref(false)
 const notes = ref([])
+watch(() => [props.kind, props.of], () => { notes.value = [] })
 
 // When the next export is allowed, on the account's clock: a weekday too,
 // since it is often tomorrow.
@@ -42,9 +43,10 @@ const retryTime = (at) => at.toLocaleString('en-US', withClock({ weekday: 'short
 
 async function exportData() {
   exporting.value = true
+  const { kind, of } = props
   try {
-    const file = await (props.kind === 'account' ? exportAccountData() : exportDataFile(props.kind, props.of))
-    notes.value = file.notes ?? []
+    const file = await (kind === 'account' ? exportAccountData() : exportDataFile(kind, of))
+    if (kind === props.kind && of === props.of) notes.value = file.notes ?? []
     const url = URL.createObjectURL(file.blob)
     const a = document.createElement('a')
     a.href = url

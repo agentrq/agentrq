@@ -387,7 +387,7 @@ func TestDataFileResult_NamesOnlySoManyLeftOut(t *testing.T) {
 	for i := range entity.AccountImportMaxProblems + 2 {
 		r.Skipped = append(r.Skipped, fmt.Sprint(i))
 	}
-	n, err := dataFileResult(r)
+	n, err := dataFileResult(addon.DataFileQuery{}, r)
 	if err != nil || len(n.Skipped) != entity.AccountImportMaxProblems+1 || n.Skipped[entity.AccountImportMaxProblems] != "and 2 more left out" {
 		t.Errorf("answered %q, %v", n.Skipped, err)
 	}
@@ -425,6 +425,7 @@ func TestImportDataFile_StoresFirst(t *testing.T) {
 	}{
 		"comes in":        {},
 		"was in":          {written: true, dropped: true},
+		"was in, no room": {written: true, storeErr: boom, dropped: true},
 		"is not written":  {writeErr: boom, dropped: true},
 		"is not stored":   {storeErr: boom, dropped: true},
 		"commit in doubt": {writeErr: base.ErrCommit},
@@ -452,7 +453,7 @@ func TestImportDataFile_StoresFirst(t *testing.T) {
 			}
 			req.JobID, req.Attempts, req.Approved = fileJob, 1, n.Approval
 			_, err = e.c.ImportDataFile(context.Background(), req)
-			if want := errors.Join(tc.storeErr, tc.writeErr); (err == nil) != (want == nil) {
+			if want := errors.Join(tc.storeErr, tc.writeErr); (err == nil) != (want == nil || tc.written) {
 				t.Errorf("answered %v, want %v", err, want)
 			}
 			if last := r.in[len(r.in)-1]; tc.storeErr == nil && !tc.written && last.Stored != "key ab" {
@@ -463,6 +464,33 @@ func TestImportDataFile_StoresFirst(t *testing.T) {
 			}
 		})
 	}
+}
+
+// What is approved for one team is not for another, however alike.
+func TestCheckDataFile_ApprovesOneThing(t *testing.T) {
+	e, _ := newFileEnv(t)
+	seen := map[string]bool{}
+	for _, of := range []int64{fileTeam, fileTeam + 1} {
+		n, err := e.c.CheckDataFile(context.Background(), entity.DataFileImportRequest{DataFileRequest: teamOf(of), File: teamFile()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		seen[n.Approval] = true
+	}
+	if len(seen) != 2 {
+		t.Errorf("approved as %v", seen)
+	}
+}
+
+func TestDropStored_WhileStopping(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	dropStored(ctx, addon.DataFile{Drop: func(ctx context.Context, _ addon.DataFileQuery, _ any) {
+		if _, bounded := ctx.Deadline(); !bounded || ctx.Err() != nil {
+			t.Errorf("dropped with %v", ctx)
+		}
+		panic("gone")
+	}}, addon.DataFileImport{})
 }
 
 // How it ended is told with a word for the log.

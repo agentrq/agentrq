@@ -116,6 +116,27 @@ func TestDataFileRoutes_OfWhatIsNoID(t *testing.T) {
 	}
 }
 
+// The account's own file has routes of its own, which ask for more and count it.
+func TestDataFileRoutes_NeverTheAccounts(t *testing.T) {
+	url := strings.TrimSuffix(dataFileServer(t, nil, nil), "team") + "account"
+	for _, route := range []string{"GET /export", "GET /import", "POST /import"} {
+		method, path, _ := strings.Cut(route, " ")
+		if res, body := importCall(t, method, url+path+"?of="+monoflake.ID(500).String(), nil); res.StatusCode != http.StatusBadRequest {
+			t.Errorf("%s answered %d %s", route, res.StatusCode, body)
+		}
+	}
+}
+
+// Who may not take a file away may not bring one in.
+func TestImportDataFile_AsksForTheExportToo(t *testing.T) {
+	i := &imports{}
+	asked := ""
+	url := importServer(t, i, func(scope string) (bool, error) { asked = scope; return false, nil }).URL + "/api/v1/data/team/import"
+	if res, body := importCall(t, http.MethodPost, url, strings.NewReader("gz")); res.StatusCode != http.StatusForbidden || asked != "data_file:export" || i.saw.Kind != "" {
+		t.Errorf("answered %d %s, asked for %q", res.StatusCode, body, asked)
+	}
+}
+
 func TestIsFileRoute(t *testing.T) {
 	for path, want := range map[string]bool{
 		"/api/v1/account/import": true, "/API/v1/account/import/": true, "/api/v1/data/team/import": true, "/api/v1/Data/team/Import/": true,

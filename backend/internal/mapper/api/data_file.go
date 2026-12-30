@@ -28,11 +28,11 @@ import (
 // request is about, nil when what it is of is no id. Who asks is the handler's
 // to say.
 func FromHTTPRequestToDataFileRequestEntity(c fiber.Ctx) *entity.DataFileRequest {
-	of := importID(c.Query("of"))
-	if of < 0 {
+	of, kind := importID(c.Query("of")), c.Params("kind")
+	if of < 0 || kind == addon.AccountFileKind {
 		return nil
 	}
-	return &entity.DataFileRequest{Kind: c.Params("kind"), Of: of}
+	return &entity.DataFileRequest{Kind: kind, Of: of}
 }
 
 // DataFileWriter writes an add-on's file, gzipped, as its data comes, and keeps

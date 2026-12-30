@@ -19,7 +19,8 @@ import (
 func (h *handler) registerDataFileRoutes() {
 	r := h.router.Group("/data/:kind")
 	r.Get("/export", h.exportDataFile()).Name("data_file:export")
-	r.Post("/import", h.importDataFile()).Name("data_file:import")
+	// Who may not take data away may not bring any in either.
+	r.Post("/import", h.alsoAsks("data_file:export"), h.importDataFile()).Name("data_file:import")
 	r.Get("/import", h.getDataFileImport()).Name("data_file_import:read")
 }
 

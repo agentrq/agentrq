@@ -191,18 +191,15 @@ func (c *controller) ImportDataFile(ctx context.Context, req entity.DataFileImpo
 		defer func() {
 			// A failed commit may still count, and its files are then in use.
 			if !wrote && !errors.Is(failed, base.ErrCommit) {
-				_ = guarded(func() error {
-					d.Drop(context.WithoutCancel(ctx), in.DataFileQuery, in.Stored)
-					return nil
-				})
+				dropStored(ctx, d, in)
 			}
 		}()
-		if err := guarded(func() (err error) {
+		// One that fails does not end it here: an attempt before may have
+		// written it all.
+		refused = guarded(func() (err error) {
 			in.Stored, err = d.Store(ctx, in)
 			return err
-		}); err != nil {
-			return entity.AccountImported{}, importRefusal(err)
-		}
+		})
 	}
 	kept, err := c.repository.ImportDataFile(ctx, base.DataFileRun{
 		UserID: req.UserID, JobID: req.JobID, Attempts: req.Attempts,
@@ -234,6 +231,24 @@ func (c *controller) ImportDataFile(ctx context.Context, req entity.DataFileImpo
 		Str("job_id", monoflake.ID(req.JobID).String()).Str("sha256", req.SHA256).
 		Int("unchanged", n.Unchanged).Int("skipped", len(n.Skipped)).Msg("data file imported")
 	return n, nil
+}
+
+// dropStored has the add-on delete what it stored of in. A stopping server waits
+// for it only so long.
+func dropStored(ctx context.Context, d addon.DataFile, in addon.DataFileImport) {
+	stopping := ctx.Err() != nil
+	ctx = context.WithoutCancel(ctx)
+	if stopping {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, dropWhenStopping)
+		defer cancel()
+	}
+	if err := guarded(func() error {
+		d.Drop(ctx, in.DataFileQuery, in.Stored)
+		return nil
+	}); err != nil {
+		zlog.Error().Err(err).Str("kind", d.Kind).Msg("[crud] an add-on failed to delete what an import stored")
+	}
 }
 
 // notAllowedNow is MayImportDataFile's err for who approved the import and may
@@ -319,13 +334,13 @@ func askDataFile(tx base.Tx, step func(base.Tx, addon.DataFileImport) (addon.Dat
 	if err != nil {
 		return entity.AccountImported{}, err
 	}
-	return dataFileResult(r)
+	return dataFileResult(in.DataFileQuery, r)
 }
 
 // dataFileResult is r as an import answers it. It is refused when it names more
 // than a person can be shown.
-func dataFileResult(r addon.DataFileResult) (entity.AccountImported, error) {
-	n := entity.AccountImported{Unchanged: r.Unchanged, Notes: r.Notes, Approval: dataFileApproval(r)}
+func dataFileResult(q addon.DataFileQuery, r addon.DataFileResult) (entity.AccountImported, error) {
+	n := entity.AccountImported{Unchanged: r.Unchanged, Notes: r.Notes, Approval: dataFileApproval(q, r)}
 	for _, c := range r.Counts {
 		n.AddOns = append(n.AddOns, entity.AccountImportedCount{Label: c.Label, Count: c.N})
 	}
@@ -350,14 +365,14 @@ func dataFileResult(r addon.DataFileResult) (entity.AccountImported, error) {
 	return n, nil
 }
 
-// dataFileApproval stands for all of r. Its texts are in it one by one, as
+// dataFileApproval stands for all of r, brought into q's thing. Its texts are in it one by one, as
 // together they may be all of the file.
-func dataFileApproval(r addon.DataFileResult) string {
+func dataFileApproval(q addon.DataFileQuery, r addon.DataFileResult) string {
 	h := sha256.New()
 	enc := json.NewEncoder(h) // strings and numbers into a hash: it cannot fail
 	texts := r.Texts
 	r.Texts = nil
-	_ = enc.Encode(r)
+	_, _ = enc.Encode(q), enc.Encode(r)
 	for _, t := range texts {
 		_ = enc.Encode(t)
 	}

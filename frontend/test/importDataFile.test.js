@@ -8,7 +8,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { createApp, h } from 'vue'
+import { createApp, h, reactive } from 'vue'
 import { createPinia } from 'pinia'
 
 import ExportData from '../src/components/ExportData.vue'
@@ -121,6 +121,74 @@ describe('importing a file of an add-on\'s own', () => {
     await settle()
     expect(el.querySelectorAll('[data-test=import-texts] li')).toHaveLength(150)
     expect(q('import-texts-more')).toBeNull()
+  })
+})
+
+describe('going on to another thing on the same page', () => {
+  const pick = async (q) => {
+    Object.defineProperty(q('import-file'), 'files', { value: [new File(['gz'], 't.json.gz')], configurable: true })
+    q('import-file').dispatchEvent(new Event('change'))
+  }
+
+  it('drops the plan of the one before, and what is still answered about it', async () => {
+    answers['GET /data/team/import?of=t2'] = [[200, { import: null }]]
+    answers['POST /data/team/import?of=t1'] = [[200, { import: checked }]]
+    const props = reactive({ kind: 'team', of: 't1' })
+    const { q } = await mount(ImportData, props)
+    await pick(q)
+    await settle()
+    expect(q('import-plan')).not.toBeNull()
+    props.of = 't2'
+    await settle()
+    expect(q('import-plan')).toBeNull()
+    expect(calls.at(-1)).toBe('GET /data/team/import?of=t2')
+
+    // A check, a read and a refusal under way as it goes on.
+    props.of = 't1'
+    await settle()
+    await pick(q)
+    props.of = 't2'
+    await settle()
+    expect(q('import-plan')).toBeNull()
+    props.of = 't1'
+    await settle()
+    answers['POST /data/team/import?of=t1'] = [[422, { error: { message: 'no', reasons: ['bad'] } }]]
+    await pick(q)
+    props.of = 't2'
+    await settle()
+    expect(q('import-reasons')).toBeNull()
+    answers['GET /data/team/import?of=t1'] = [[200, { import: { id: 'j', status: 'failed', finishedAt: '2026-12-30T12:00:00Z', counts: null, reasons: ['old'] } }]]
+    props.of = 't1'
+    await Promise.resolve()
+    props.of = 't2'
+    await settle()
+    expect(q('import-reasons')).toBeNull()
+    answers['GET /data/team/import?of=t1'] = [[404, { error: { message: 'gone' } }]]
+    props.of = 't1'
+    await Promise.resolve()
+    props.of = 't2'
+    await settle()
+    expect(q('import-data')).not.toBeNull()
+  })
+
+  it('drops the notes of the export before', async () => {
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => 'blob:team', revokeObjectURL: () => {} }))
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    answers['GET /data/team/export?of=t1'] = [[200, 'gz', { 'X-Agentrq-Export-Notes': '[{"text":"Two skills are missing."}]' }]]
+    const props = reactive({ kind: 'team', of: 't1' })
+    const { q } = await mount(ExportData, props)
+    q('export-data').click()
+    await settle()
+    expect(q('export-notes')).not.toBeNull()
+    props.of = 't2'
+    await settle()
+    expect(q('export-notes')).toBeNull()
+    props.of = 't1'
+    await settle()
+    q('export-data').click()
+    props.of = 't2'
+    await settle()
+    expect(q('export-notes')).toBeNull()
   })
 })
 

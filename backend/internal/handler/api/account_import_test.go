@@ -75,6 +75,7 @@ func importServer(t *testing.T, i *imports, check func(scope string) (bool, erro
 		})
 	}
 	h.registerAccountRoutes()
+	h.registerDataFileRoutes()
 	s := httptest.NewServer(h.uploads.Handler(adaptor.FiberApp(app)))
 	t.Cleanup(s.Close)
 	t.Cleanup(func() {

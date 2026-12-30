@@ -983,11 +983,13 @@ type DataFile struct {
 	Check func(tx *gorm.DB, in DataFileImport) (DataFileResult, error)
 	Write func(tx *gorm.DB, in DataFileImport) (DataFileResult, error)
 	// Store puts the files of the import into the server's store before its
-	// transaction, which everybody else waits for, and Drop deletes them once it
-	// did not write them: both, or neither. What Store answers is Stored of Check
-	// and Write from then on, and Drop gets it even when Store failed half way.
-	// Neither runs before the person approved. A server that ends in between
-	// leaves the files behind, and a failed commit, which may yet count, too.
+	// transaction, which everybody else waits for, each time under new keys, and
+	// Drop deletes them once this run did not write them: both, or neither. What
+	// Store answers is Stored of Check and Write from then on, and Drop gets it
+	// even when Store failed half way. Neither runs before the person approved,
+	// and Store runs again for an import that is tried again, though that may be
+	// in already. A server that ends in between leaves the files behind, and a
+	// failed commit, which may yet count, too.
 	Store func(ctx context.Context, in DataFileImport) (stored any, err error)
 	Drop  func(ctx context.Context, q DataFileQuery, stored any)
 	// Imported is told how each approved import ended, once and after its

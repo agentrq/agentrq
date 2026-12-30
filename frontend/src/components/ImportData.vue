@@ -90,7 +90,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { getAccountImport, getDataFileImport, importAccountData, importDataFile, IMPORT_MAX_UPLOAD, IMPORT_TOO_LARGE } from '../api'
 import { useServerWait } from '../composables/useServerWait'
 import { withClock } from '../composables/useTimeFormat'
@@ -170,6 +170,8 @@ const refusal = computed(() => {
 
 let timer
 let gone = false
+// Counts what the page is about: an answer about the one before is dropped.
+let about = 0
 onUnmounted(() => {
   gone = true
   clearTimeout(timer)
@@ -178,10 +180,14 @@ onUnmounted(() => {
 // follow reads how the last import is until it has ended.
 async function follow() {
   const before = underWay.value
+  const mine = about
   try {
-    last.value = await read(readLast)
+    const newest = await read(readLast)
+    if (mine !== about) return
+    last.value = newest
     offered.value = true
   } catch (e) {
+    if (mine !== about) return
     // One that may not read it may still be let import.
     offered.value ||= e?.status !== 404
     return
@@ -194,13 +200,23 @@ async function follow() {
   }
 }
 onMounted(follow)
+watch(() => [props.kind, props.of], () => {
+  about++
+  clearTimeout(timer)
+  plan.value = refused.value = last.value = null
+  offered.value = false
+  follow()
+})
 
 // send sends the file, checked only or approved, and shows how it went.
 async function send(file, options) {
   busy.value = true
+  const mine = about
   try {
-    return await upload(file, options)
+    const sent = await upload(file, options)
+    return mine === about ? sent : null
   } catch (e) {
+    if (mine !== about) return null
     plan.value = null
     if (e.reasons?.length) refused.value = { message: 'This file cannot be imported.', reasons: e.reasons }
     else notifyError(e.retryAt ? `${e.message}. Try again after ${at(e.retryAt, { weekday: 'short' })}.` : e.message)
