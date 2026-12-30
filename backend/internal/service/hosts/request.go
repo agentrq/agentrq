@@ -17,7 +17,7 @@ import (
 
 // IsMCP reports whether host looks like the MCP host: its first label is mcp,
 // or its second, after a region's id. A label that only ends in mcp, as in
-// app.hasmcp.com, is not.
+// app.notmcp.example.com, is not.
 func IsMCP(host string) bool {
 	labels := strings.SplitN(Name(host), ".", 3)
 	return len(labels) > 1 && (labels[0] == "mcp" || len(labels) > 2 && labels[1] == "mcp")
