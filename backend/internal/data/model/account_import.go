@@ -79,10 +79,11 @@ type (
 	}
 
 	// AccountImportFileCount is how many files of an import are in Status, for
-	// Reason.
+	// Reason, AtHost for those that failed.
 	AccountImportFileCount struct {
 		Status int16
 		Reason string
+		AtHost string
 		Files  int
 	}
 

@@ -87,6 +87,9 @@ const (
 	DefaultAccountImportFilesMaxMB = 1024
 	// AccountImportMaxFileHosts is how many hosts an answer names.
 	AccountImportMaxFileHosts = 20
+	// AccountImportMaxFileNames is how many files that did not come it names of
+	// each host and reason.
+	AccountImportMaxFileNames = 50
 	// AccountImportMaxSkillFiles is how many files of skills an import
 	// stores: past it, a skill is left out. Each may be a request to a bucket.
 	AccountImportMaxSkillFiles = 10_000
@@ -251,6 +254,42 @@ type AccountImportFiles struct {
 	TooMany int `json:"tooMany,omitempty"`
 }
 
+// From are the hosts files are fetched from.
+func (f AccountImportFiles) From() []string {
+	var hosts []string
+	for _, h := range f.Hosts {
+		if h.Allowed {
+			hosts = append(hosts, h.Name)
+		}
+	}
+	return hosts
+}
+
+// Left says of the files that are not fetched where they are and why, and what
+// to do.
+func (f AccountImportFiles) Left() []string {
+	var left []string
+	files := func(n int, rest string) {
+		if n == 1 {
+			left = append(left, "1 file "+strings.Replace(rest, "download them", "download it", 1))
+		} else if n > 1 {
+			left = append(left, fmt.Sprintf("%d files %s", n, rest))
+		}
+	}
+	for _, h := range f.Hosts {
+		if !h.Allowed {
+			files(h.Files, "at "+h.Name+", which this server may not fetch files from")
+		}
+	}
+	files(f.OtherHosts, "at other hosts, which this server may not fetch files from")
+	if len(left) > 0 {
+		left = append(left, "To get the files at these hosts, ask the people who run this server to allow them. Then import this file once more: only what is missing comes in")
+	}
+	files(f.NoLink, "without a link this server can follow: download them from the old server")
+	files(f.TooMany, fmt.Sprintf("more than the %d this server fetches for one import: download them from the old server", AccountImportMaxFiles))
+	return left
+}
+
 // AccountImportFileHost is how many of the files are at a host, and whether the
 // server may fetch them from there.
 type AccountImportFileHost struct {
@@ -258,6 +297,9 @@ type AccountImportFileHost struct {
 	Files   int    `json:"files"`
 	Allowed bool   `json:"allowed,omitempty"`
 }
+
+// More is how many of the files Names leaves out.
+func (f AccountImportFilesFailed) More() int { return f.Files - len(f.Names) }
 
 // AccountImported counts what an import brings in, or would. The server keeps
 // it as JSON, so a field is never renamed.
@@ -392,6 +434,8 @@ type AccountImportJob struct {
 	// Notes are what to know before approving it, a sentence each.
 	Notes []string
 	AccountImportResult
+	// FilesNow is how far its files are, once it is done.
+	FilesNow AccountImportFilesNow
 }
 
 // AccountImportStored is a job's upload in the import store: its key, what
@@ -485,18 +529,22 @@ type (
 		SourceID                 string
 	}
 
-	// AccountImportFilesNow is how far the files of an import are: Waiting to be
-	// fetched, In, or given up, by why.
+	// AccountImportFilesNow is how far the files of an import are, with those of
+	// an earlier one still under way: Waiting to be fetched, In, or given up.
 	AccountImportFilesNow struct {
 		Waiting int
 		In      int
 		Failed  []AccountImportFilesFailed
 	}
 
-	// AccountImportFilesFailed is how many files were given up for Reason.
+	// AccountImportFilesFailed is how many files at Host were given up for
+	// Reason, Why in words, and Names the first AccountImportMaxFileNames of them.
 	AccountImportFilesFailed struct {
+		Host   string
 		Reason string
+		Why    string
 		Files  int
+		Names  []string
 	}
 
 	// AccountImportFile is a file to be fetched into UserID's account.

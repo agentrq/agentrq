@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -39,6 +40,8 @@ type imports struct {
 	last entity.DataFileRequest
 	at   int
 	text string
+	// stopped are the account and person StopFiles was called with.
+	stopped []int64
 }
 
 func (i *imports) Upload(_ context.Context, u entity.AccountImportUpload) (entity.AccountImportJob, error) {
@@ -57,6 +60,11 @@ func (i *imports) Last(_ context.Context, req entity.DataFileRequest) (entity.Ac
 func (i *imports) Text(_ context.Context, u entity.AccountImportUpload, at int) (string, error) {
 	i.saw, i.at = u, at
 	return i.text, i.err
+}
+
+func (i *imports) StopFiles(_ context.Context, userID, personID int64) (entity.AccountImportJob, error) {
+	i.stopped = []int64{userID, personID}
+	return i.job, i.err
 }
 
 func (*imports) Run(context.Context) {}
@@ -125,7 +133,7 @@ func TestImportAccountData(t *testing.T) {
 	// Larger than any other body the API takes, and not Fiber's to read.
 	file := bytes.Repeat([]byte("0123456789abcdef"), 5<<20/16)
 	res, body := importCall(t, http.MethodPost, url, bytes.NewReader(file))
-	want := `{"import":{"status":"checked","counts":{"workspaces":0,"tasks":2,"messages":0,"memories":0,"presets":0,"panoDocs":0,"settings":0,"events":0,"triggers":0,"workflows":0,"skills":0,"activeTriggers":[],"activeSteps":[],"addOns":[],"schedules":[],"activeTriggerTexts":[],"activeStepTexts":[],"scheduleTexts":[],"scheduleTimes":[],"completedTasks":[],"completedTaskTexts":[],"completedWorkspaces":[],"shown":[],"agentTexts":[],"unchanged":0,"skipped":["x"]},"reasons":[],"notes":[],"addOnNotes":[],"approval":"a+b"},"maxBytes":33554432}`
+	want := `{"import":{"status":"checked","counts":{"workspaces":0,"tasks":2,"messages":0,"memories":0,"presets":0,"panoDocs":0,"settings":0,"events":0,"triggers":0,"workflows":0,"skills":0,"activeTriggers":[],"activeSteps":[],"addOns":[],"schedules":[],"activeTriggerTexts":[],"activeStepTexts":[],"scheduleTexts":[],"scheduleTimes":[],"completedTasks":[],"completedTaskTexts":[],"completedWorkspaces":[],"shown":[],"agentTexts":[],"files":{"fetch":0,"from":[],"left":[]},"unchanged":0,"skipped":["x"]},"files":null,"reasons":[],"notes":[],"addOnNotes":[],"approval":"a+b"},"maxBytes":33554432}`
 	if res.StatusCode != http.StatusOK || body != want || res.Header.Get("Content-Type") != fiber.MIMEApplicationJSON {
 		t.Errorf("answered %d %s", res.StatusCode, body)
 	}
@@ -136,7 +144,7 @@ func TestImportAccountData(t *testing.T) {
 	i.job = entity.AccountImportJob{ID: 9, Status: entity.AccountImportQueued, CreatedAt: at}
 	// Of no said length, and with a name for another's upload.
 	res, body = importCall(t, http.MethodPost, url+"/?confirm=true&approval=a%2Bb", io.MultiReader(strings.NewReader("gz")), _uploadHeader, "guess")
-	want = `{"import":{"id":"00000000009","status":"queued","createdAt":"2026-12-29T10:00:00Z","counts":null,"reasons":[],"notes":[],"addOnNotes":[],"approval":""},"maxBytes":33554432}`
+	want = `{"import":{"id":"00000000009","status":"queued","createdAt":"2026-12-29T10:00:00Z","counts":null,"files":null,"reasons":[],"notes":[],"addOnNotes":[],"approval":""},"maxBytes":33554432}`
 	if res.StatusCode != http.StatusAccepted || body != want || !i.saw.Confirm || i.saw.Approved != "a+b" || i.saw.Size != -1 || string(i.file) != "gz" {
 		t.Errorf("answered %d %s, confirmed %v, read %q of %d", res.StatusCode, body, i.saw.Confirm, i.file, i.saw.Size)
 	}
@@ -223,7 +231,7 @@ func TestGetAccountImport(t *testing.T) {
 	i := &imports{job: entity.AccountImportJob{ID: 9, Status: entity.AccountImportFailed, CreatedAt: at, FinishedAt: &at, AccountImportResult: entity.AccountImportResult{Reasons: []string{"no"}}}}
 	url := importServer(t, i, nil).URL + "/api/v1/account/import"
 	if res, body := importCall(t, http.MethodGet, url, nil); res.StatusCode != http.StatusOK || i.last != (entity.DataFileRequest{Kind: "account", UserID: 7, PersonID: 8}) ||
-		body != `{"import":{"id":"00000000009","status":"failed","createdAt":"2026-12-29T10:00:00Z","finishedAt":"2026-12-29T10:00:00Z","counts":null,"reasons":["no"],"notes":[],"addOnNotes":[],"approval":""},"maxBytes":33554432}` {
+		body != `{"import":{"id":"00000000009","status":"failed","createdAt":"2026-12-29T10:00:00Z","finishedAt":"2026-12-29T10:00:00Z","counts":null,"files":null,"reasons":["no"],"notes":[],"addOnNotes":[],"approval":""},"maxBytes":33554432}` {
 		t.Errorf("answered %d %s of %+v", res.StatusCode, body, i.last)
 	}
 	i.err = entity.ErrNotFound
@@ -233,6 +241,19 @@ func TestGetAccountImport(t *testing.T) {
 	i.err = errors.New("disk")
 	if res, _ := importCall(t, http.MethodGet, url, nil); res.StatusCode != http.StatusInternalServerError {
 		t.Errorf("with the database away: %d", res.StatusCode)
+	}
+}
+
+func TestStopAccountImportFiles(t *testing.T) {
+	i := &imports{job: entity.AccountImportJob{ID: 9, Status: entity.AccountImportDone, FilesNow: entity.AccountImportFilesNow{In: 1, Failed: []entity.AccountImportFilesFailed{{Host: "h", Reason: "stopped", Why: "you stopped it", Files: 1, Names: []string{"a.png"}}}}}}
+	url := importServer(t, i, nil).URL + "/api/v1/account/import/files/stop"
+	res, body := importCall(t, http.MethodPost, url, nil)
+	if want := `"files":{"waiting":0,"in":1,"missing":[{"host":"h","why":"you stopped it","files":1,"names":["a.png"]}]}`; res.StatusCode != http.StatusOK || !slices.Equal(i.stopped, []int64{7, 8}) || !strings.Contains(body, want) {
+		t.Errorf("answered %d %s for %v", res.StatusCode, body, i.stopped)
+	}
+	i.err = entity.ErrNotFound
+	if res, body := importCall(t, http.MethodPost, url, nil); res.StatusCode != http.StatusOK || !strings.HasPrefix(body, `{"import":null`) {
+		t.Errorf("without an import: %d %s", res.StatusCode, body)
 	}
 }
 

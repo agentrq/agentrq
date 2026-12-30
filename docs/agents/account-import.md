@@ -106,6 +106,11 @@ transaction in `repository/base`.
   file, as here. Fetched for each run, a year of a daily schedule is 366 copies.
 - **A message's id is given in the file's order**, for all of a task's messages:
   agents read a conversation by id.
+- **A stop gives up what waits, and one being fetched right then**
+  (`StopAccountImportFiles`): its claim is over, so it is not added. It ends the
+  jobs too, or they email about what the person stopped.
+- **Why a file did not come is a word in the database and a sentence in the
+  answer** (`importfiles.why`), one for the page and the email.
 - **A stored file is in `deleted_files` until its row is written**, each try under
   a new id, so a server that ends in between leaves none behind.
 - **A record holds no list of the file's length**: a million empty ones are a

@@ -56,6 +56,9 @@ func FromAccountImportJobEntityToHTTPResponse(j *entity.AccountImportJob) []byte
 		if j.Status == entity.AccountImportChecked || j.Status == entity.AccountImportDone {
 			v.Counts = fromAccountImportedEntityToView(j.Imported)
 		}
+		if j.Status == entity.AccountImportDone {
+			v.Files = fromAccountImportFilesNowEntityToView(j.FilesNow)
+		}
 		out.Import = &v
 	}
 	b, _ := json.Marshal(out)
@@ -88,6 +91,7 @@ func fromAccountImportedEntityToView(n entity.AccountImported) *view.AccountImpo
 		ActiveTriggerTexts: append([]string{}, n.ActiveTriggerTexts...), ActiveStepTexts: append([]string{}, n.ActiveStepTexts...), ScheduleTexts: append([]string{}, n.ScheduleTexts...), ScheduleTimes: append([]string{}, n.ScheduleTimes...),
 		CompletedTasks: append([]string{}, n.CompletedTasks...), CompletedTaskTexts: append([]string{}, n.CompletedTaskTexts...), CompletedWorkspaces: append([]string{}, n.CompletedWorkspaces...),
 	}
+	out.Files = fromAccountImportFilesEntityToView(n.Files)
 	out.Shown = make([]view.AccountImportList, len(n.Shown))
 	for i, l := range n.Shown {
 		out.Shown[i] = view.AccountImportList{Label: l.Label, Items: append([]string{}, l.Items...)}

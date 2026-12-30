@@ -32,6 +32,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	hookctrl "github.com/agentrq/agentrq/backend/internal/controller/hook"
+	"github.com/agentrq/agentrq/backend/internal/controller/importfiles"
 	machinectrl "github.com/agentrq/agentrq/backend/internal/controller/machine"
 	mcpctrl "github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	pushctrl "github.com/agentrq/agentrq/backend/internal/controller/push"
@@ -437,7 +438,7 @@ func idServer(t *testing.T, db *gorm.DB, asked bool, signIn ...fiber.Handler) (*
 	tokens := idTokens{TokenService: auth.NewTokenService(auth.TokenConfig{APISecret: "api", MCPSecret: "mcp"}), seen: seen}
 
 	made, err := New(Params{
-		Imports:         accountimport.New(accountimport.Params{Repository: repo, Importer: idImporter{seen}, Read: mapper.FromAccountImportFileToEntity, ReadDataFile: mapper.FromDataFileToEntity, NextID: ids.NextID, Emit: func(context.Context, entity.CRUDEvent) {}}),
+		Imports:         accountimport.New(accountimport.Params{Repository: repo, Importer: idImporter{seen}, Files: importfiles.New(importfiles.Params{Repository: repo}), Read: mapper.FromAccountImportFileToEntity, ReadDataFile: mapper.FromDataFileToEntity, NextID: ids.NextID, Emit: func(context.Context, entity.CRUDEvent) {}}),
 		Router:          fiber.New().Group("/api/v1"),
 		Crud:            idCrud{crud.New(crud.Params{IDGen: ids, Repository: repo, Storage: flat, PubSub: idPubSub{seen}, GitHubApp: idGitHub{seen: seen}, GitLabApp: idGitLab{seen: seen}}), seen},
 		TokenSvc:        tokens,
@@ -632,6 +633,7 @@ var idCases = map[string]idCase{
 	"POST /data/:kind/import":                     {uses: usesBoth, body: importFile},
 	"GET /account/import":                         {uses: usesAccount},
 	"POST /account/import":                        {uses: usesBoth, body: importFile},
+	"POST /account/import/files/stop":             {uses: usesAccount},
 	"GET /account/presets":                        {uses: usesAccount},
 	"GET /account/paused-tasks":                   {uses: usesBoth},
 	"POST /account/paused-tasks/start":            {uses: usesBoth, body: `{"all":true}`},

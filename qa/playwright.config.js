@@ -99,6 +99,8 @@ export default defineConfig({
         }).privateKey,
         // Public file links are made from it, so they point at this server.
         AGENTRQ_BASE_URL: `http://localhost:${apiPort}`,
+        // Whose files an import fetches: a host that never answers.
+        AGENTRQ_ACCOUNT_IMPORT_FILE_HOSTS: process.env.QA_IMPORT_FILE_HOSTS || 'files.invalid',
         // QA_POSTGRES_HOST runs the server on Postgres instead of SQLite.
         ...(process.env.QA_POSTGRES_HOST
           ? { AGENTRQ_SQLITE_ENABLED: 'false', AGENTRQ_POSTGRES_ENABLED: 'true', AGENTRQ_POSTGRES_HOST: process.env.QA_POSTGRES_HOST }

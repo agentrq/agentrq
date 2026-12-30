@@ -974,6 +974,7 @@ func New(cfg Config) (*App, error) {
 		zlog.Error().Err(err).Msg("failed to start notification controller")
 	}
 
+	importFiles := importfiles.New(importfiles.Params{Repository: repo, Adder: crudCtrl, Getter: linkedfile.New(), Closed: closed.Closed, Email: notificationSvc.EmailAccount})
 	importCtrl := accountimport.New(accountimport.Params{
 		Repository:   repo,
 		Importer:     crudCtrl,
@@ -984,10 +985,10 @@ func New(cfg Config) (*App, error) {
 		Email:        notificationSvc.EmailAccount,
 		Emit:         func(ctx context.Context, e entity.CRUDEvent) { crud.EmitEvent(ctx, pubsubSvc, e) },
 		Closed:       closed.Closed,
+		Files:        importFiles,
 		Work:         bigWork,
 		OneWriter:    db.Conn(context.Background()).Dialector.Name() != "postgres",
 	})
-	importFiles := importfiles.New(importfiles.Params{Repository: repo, Adder: crudCtrl, Getter: linkedfile.New(), Closed: closed.Closed})
 	uploads := &handlerapi.Uploads{}
 
 	pushCtrl := pushctrl.New(pushctrl.Params{

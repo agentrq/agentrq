@@ -94,6 +94,8 @@ const (
 	// AccountImportFileAdd is how the files an import had fetched ended,
 	// once for all of them.
 	AccountImportFileAdd Action = "account.import_file.add"
+	// AccountImportFileStop is a person who stopped that.
+	AccountImportFileStop Action = "account.import_file.stop"
 	// The same of a file of an add-on's kind.
 	AccountDataFileImport        Action = "account.data_file.import"
 	AccountDataFileImportApprove Action = "account.data_file.import.approve"

@@ -55,3 +55,15 @@ func (f *importFile) keep(l fileList) []entity.AccountExportFile {
 	}
 	return slices.Clone(l.files[:n])
 }
+
+func fromAccountImportFilesEntityToView(n entity.AccountImportFiles) view.AccountImportFileCounts {
+	return view.AccountImportFileCounts{Fetch: n.Fetch, From: append([]string{}, n.From()...), Left: append([]string{}, n.Left()...)}
+}
+
+func fromAccountImportFilesNowEntityToView(n entity.AccountImportFilesNow) *view.AccountImportFiles {
+	out := &view.AccountImportFiles{Waiting: n.Waiting, In: n.In, Missing: make([]view.AccountImportFilesMissing, len(n.Failed))}
+	for i, f := range n.Failed {
+		out.Missing[i] = view.AccountImportFilesMissing{Host: f.Host, Why: f.Why, Files: f.Files, Names: append([]string{}, f.Names...)}
+	}
+	return out
+}

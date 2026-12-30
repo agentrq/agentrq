@@ -115,6 +115,31 @@ in this order:
 3. **The same team file once more.** It adds what needed your account, such as
    the workspaces you share with the team.
 
+## Attachments and files
+
+The new server fetches the attachments of tasks and messages, and the files of
+Pano docs, once the import is done. Two things are needed:
+
+1. **The old server is newer than v0.37.0 when you export.** Up to that version,
+   only a server with public links to its bucket (`AGENTRQ_S3_PUBLIC_URL`) put
+   links in the file, and v0.36.0 or before none.
+2. **Whoever runs the new server allows the old one's host**, in the admin's
+   Settings › Account or as `AGENTRQ_ACCOUNT_IMPORT_FILE_HOSTS`: such as
+   `agentrq.example.com`, and also the bucket's host if the links lead there.
+   The hosts are listed when you choose the file, before you import it.
+
+Settings › Profile › Your Data then says how many files are in, and you get an
+email at the end. It may take hours: a file that does not come is tried again,
+five times within a day. You can stop it there, too.
+
+**You imported already, or some files are missing?** Import the same file once
+more. Only the files that are missing come in. This also works for an import you
+made before this version, if its file has the links.
+
+An account gets up to 1 GB of files a day and 20,000 for one import, unless the
+new server sets other limits. For the rest, import the same file again the next
+day.
+
 ## Before you leave the old server
 
 - **Custom agents of your machines.** Open each machine's page and write down
@@ -124,11 +149,11 @@ in this order:
   them**, unless it is enrolled under another `--profile`. The custom agents are
   also in `~/.config/agentrqd/agents/<profile>.json`
   (`%AppData%\agentrqd\agents\` on Windows), which you can copy first.
-- **Attachments and files of Pano docs** do not come along yet. The file only
-  lists them, with a link to each where the old server has public ones
-  (`AGENTRQ_S3_PUBLIC_URL`). Whoever has the file can open those links, so keep
-  it private, and keep it: a later version may fetch the files from it.
-  Download the ones you need before the old server is gone.
+- **Attachments and files of Pano docs** are not in the file, which has a link
+  to each. The new server fetches them from the old one after the import, so
+  keep the old server running until it says that it is done. Whoever has the
+  file can open those links, so keep it private. See
+  [Attachments and files](#attachments-and-files).
 - **Teams.** Export each on its own page.
 
 ## Set up again on the new server

@@ -1,0 +1,19 @@
+{{- /*
+Copyright 2026 Contextual, Inc. https://agentrq.com
+This notice may not be modified or removed.
+SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+*/ -}}
+Hi,
+
+The files of your data import into AgentRQ have been fetched.
+
+  In your account now: {{.In}}
+{{range .Failed}}
+Not fetched from {{.Host}}, as {{.Why}}: {{.Files}}
+{{range .Names}}
+  - {{.}}{{end}}{{if gt .Files (len .Names)}}
+  - and {{.More}} more{{end}}
+{{end}}{{if .Failed}}
+To try these again, import the same file once more: only what is missing comes in. Or download them from the old server while it is there.
+{{end}}
+AgentRQ Team

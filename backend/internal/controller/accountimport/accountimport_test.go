@@ -230,6 +230,25 @@ type env struct {
 	emails   []sentEmail
 	events   []string
 	mailErr  error
+	// now is how far the files of an import are, asked how often, and stopped
+	// whose they are no longer fetched for.
+	now      entity.AccountImportFilesNow
+	askedNow int
+	stopped  []int64
+	filesErr error
+}
+
+// itsFiles stands in for what fetches the files.
+type itsFiles struct{ *env }
+
+func (f itsFiles) Now(context.Context, int64, int64) (entity.AccountImportFilesNow, error) {
+	f.askedNow++
+	return f.now, f.filesErr
+}
+
+func (f itsFiles) Stop(_ context.Context, userID int64) error {
+	f.stopped = append(f.stopped, userID)
+	return f.filesErr
 }
 
 func newEnv(t *testing.T) *env {
@@ -262,7 +281,7 @@ func newEnvOn(t *testing.T, db *gorm.DB) *env {
 	id.Store(time.Now().UnixNano())
 	e.controller = New(Params{
 		Repository: e.store, Store: e.files, Importer: e.importer, Read: mapper.FromAccountImportFileToEntity, ReadDataFile: mapper.FromDataFileToEntity,
-		NextID: func() int64 { return id.Add(1) },
+		NextID: func() int64 { return id.Add(1) }, Files: itsFiles{e},
 		Email: func(_ context.Context, to int64, subject, body string) error {
 			e.mu.Lock()
 			defer e.mu.Unlock()
@@ -390,7 +409,8 @@ func TestAnImportFromUploadToEmail(t *testing.T) {
 		}
 		return entity.AccountImported{Tasks: 2, HeldTasks: 6, Unchanged: 3, Skipped: []string{`task "c" is left out`}, Schedules: []string{"Daily"}, AddOns: []entity.AccountImportedCount{{Label: "Teams", Count: 4}},
 			Triggers: 1, Skills: 5, ActiveTriggers: []string{"Test it, on event deployed in Site"}, ActiveSteps: []string{"Tell, of release"},
-			CompletedTasks: []string{"Weekly, starts workflow release"}, CompletedWorkspaces: []string{"Site: notifications"}}, nil
+			CompletedTasks: []string{"Weekly, starts workflow release"}, CompletedWorkspaces: []string{"Site: notifications"},
+			Files: entity.AccountImportFiles{Fetch: 8, NoLink: 1}}, nil
 	}
 	e.workQueue(context.Background())
 	got := e.last(t)
@@ -410,13 +430,39 @@ func TestAnImportFromUploadToEmail(t *testing.T) {
 	if len(e.emails) != 1 || e.emails[0].to != person || e.emails[0].subject != doneEmail.subject {
 		t.Fatalf("emailed %+v", e.emails)
 	}
-	for _, want := range []string{"\n  Tasks: 2\n", "\n  Teams: 4\n", "3 records were left as they were", "\nLeft out, as they are in another account on this server: 6 tasks. ", "Anything else this import left out cannot", "  - task \"c\" is left out\n", "  - Daily\n", "\n  Triggers: 1\n", "\n  Skills: 5\n", "\n  - Test it, on event deployed in Site\n", "\n  - Tell, of release\n", "\n  - Weekly, starts workflow release\n", "\n  - Site: notifications\n", "Some things do not come along"} {
+	for _, want := range []string{"\n  Tasks: 2\n", "\n  Teams: 4\n", "3 records were left as they were", "\nLeft out, as they are in another account on this server: 6 tasks. ", "Anything else this import left out cannot", "  - task \"c\" is left out\n", "  - Daily\n", "\n  Triggers: 1\n", "\n  Skills: 5\n", "\n  - Test it, on event deployed in Site\n", "\n  - Tell, of release\n", "\n  - Weekly, starts workflow release\n", "\n  - Site: notifications\n",
+		"that follow: 8. They", "\n  - 1 file without a link this server can follow: download it from the old server\n", "Some things do not come along"} {
 		if !strings.Contains(e.emails[0].body, want) {
 			t.Errorf("the email misses %q:\n%s", want, e.emails[0].body)
 		}
 	}
 	if strings.HasPrefix(e.emails[0].body, "\n") || strings.Contains(e.emails[0].body, "Copyright") {
 		t.Errorf("the email starts %q", e.emails[0].body[:20])
+	}
+}
+
+// How far the files are is said once the import is done, and a stop answers it.
+func TestTheFilesOfAnImport(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t)
+	e.now = entity.AccountImportFilesNow{Waiting: 2, In: 1}
+	e.queued(t)
+	if j := e.last(t); j.FilesNow.Waiting != 0 || e.askedNow != 0 {
+		t.Errorf("before it ran: %+v", j.FilesNow)
+	}
+	e.workQueue(ctx)
+	if j := e.last(t); !reflect.DeepEqual(j.FilesNow, e.now) {
+		t.Errorf("once done: %+v", j.FilesNow)
+	}
+	if j, err := e.StopFiles(ctx, account, person); err != nil || !slices.Equal(e.stopped, []int64{account}) || !reflect.DeepEqual(j.FilesNow, e.now) {
+		t.Errorf("stopped %v, %+v, %v", e.stopped, j.FilesNow, err)
+	}
+	e.filesErr = errors.New("away")
+	if _, err := e.StopFiles(ctx, account, person); !errors.Is(err, e.filesErr) {
+		t.Errorf("a stop that failed: %v", err)
+	}
+	if _, err := e.Last(ctx, entity.DataFileRequest{Kind: addon.AccountFileKind, UserID: account}); !errors.Is(err, e.filesErr) {
+		t.Errorf("a count that failed: %v", err)
 	}
 }
 

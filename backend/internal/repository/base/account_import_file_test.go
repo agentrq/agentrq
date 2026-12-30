@@ -329,6 +329,63 @@ func TestImportsWithFilesOver(t *testing.T) {
 	})
 }
 
+func TestAccountImportFilesNow(t *testing.T) {
+	forEachImportFileDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		ctx, now := context.Background(), dbT0
+		over, open, last, theirs := importJob(6, 1, model.AccountImportDone, dbT0), importJob(7, 1, model.AccountImportDone, dbT0), importJob(8, 1, model.AccountImportDone, dbT0), importJob(9, 2, model.AccountImportDone, dbT0)
+		over.FilesEndedAt, last.FilesEndedAt = &now, &now
+		mustCreate(t, db, &over, &open, &last, &theirs)
+		file := func(id, job int64, status int16, name string) {
+			f := importedFile(id, id, 0)
+			f.JobID, f.Status, f.Name = job, status, name
+			if job == 9 {
+				f.UserID = 2
+			}
+			if status == model.AccountImportFileFailed {
+				f.Reason = "gone"
+			}
+			mustCreate(t, db, &f)
+		}
+		file(1, 6, model.AccountImportFileFailed, "old.png")
+		file(2, 7, model.AccountImportFileWaiting, "a.png")
+		file(3, 7, model.AccountImportFileFailed, "c.png")
+		file(4, 8, model.AccountImportFileFailed, "b.png")
+		file(5, 8, model.AccountImportFileDone, "")
+		file(6, 9, model.AccountImportFileWaiting, "theirs.png")
+		counts := func() []model.AccountImportFileCount {
+			t.Helper()
+			got, err := r.AccountImportFilesNow(ctx, 1, 8)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return got
+		}
+		if got := counts(); !slices.Equal(got, []model.AccountImportFileCount{{Status: model.AccountImportFileWaiting, Files: 1}, {Status: model.AccountImportFileDone, Files: 1}, {Status: model.AccountImportFileFailed, AtHost: "files.example.com", Reason: "gone", Files: 2}}) {
+			t.Errorf("counted %+v", got)
+		}
+		names, err := r.FailedImportFileNames(ctx, 1, 8, "files.example.com", "gone", 5)
+		if err != nil || !slices.Equal(names, []string{"b.png", "c.png"}) {
+			t.Errorf("named %q, %v", names, err)
+		}
+		if names, _ = r.FailedImportFileNames(ctx, 1, 8, "files.example.com", "gone", 1); len(names) != 1 {
+			t.Errorf("named %q of at most one", names)
+		}
+
+		if n, err := r.StopAccountImportFiles(ctx, 1, "stopped", now); n != 1 || err != nil {
+			t.Errorf("stopped %d, %v", n, err)
+		}
+		if n, err := r.StopAccountImportFiles(ctx, 1, "stopped", now); n != 0 || err != nil {
+			t.Errorf("stopped %d again, %v", n, err)
+		}
+		if _, last, err := r.EndAccountImportFiles(ctx, 7, now); last || err != nil {
+			t.Errorf("another ends it too: %v, %v", last, err)
+		}
+		if countRows(db, &model.AccountImportFile{}, "id = 2 AND link = '' AND reason = 'stopped' AND status = ?", model.AccountImportFileFailed) != 1 || countRows(db, &model.AccountImportFile{}, "id = 6 AND status = ?", model.AccountImportFileWaiting) != 1 {
+			t.Error("it stopped others, or kept the link")
+		}
+	})
+}
+
 // Two at once for one task lose neither.
 func TestAddImportedFile_TwoAtOnce(t *testing.T) {
 	forEachImportFileDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
@@ -377,7 +434,7 @@ func TestEndAccountImportFiles(t *testing.T) {
 			t.Errorf("ended twice: %v, %v", last, err)
 		}
 		counts, err := r.CountAccountImportFiles(ctx, 7)
-		if err != nil || !slices.Equal(counts, []model.AccountImportFileCount{{Status: model.AccountImportFileDone, Files: 1}, {Status: model.AccountImportFileFailed, Reason: "gone", Files: 2}}) {
+		if err != nil || !slices.Equal(counts, []model.AccountImportFileCount{{Status: model.AccountImportFileDone, Files: 1}, {Status: model.AccountImportFileFailed, AtHost: "files.example.com", Reason: "gone", Files: 2}}) {
 			t.Errorf("counted %+v, %v", counts, err)
 		}
 		if size, err := r.AccountImportFilesSize(ctx, 1, now); size != 5 || err != nil {
@@ -447,6 +504,10 @@ func TestAccountImportFiles_EveryStatementFailure(t *testing.T) {
 		},
 		"a workspace": func(_ *gorm.DB, r Repository) error {
 			_, err := r.TaskWorkspace(ctx, 5, 1)
+			return err
+		},
+		"a stop": func(_ *gorm.DB, r Repository) error {
+			_, err := r.StopAccountImportFiles(ctx, 1, "stopped", dbT0)
 			return err
 		},
 		"the end": func(db *gorm.DB, r Repository) error {

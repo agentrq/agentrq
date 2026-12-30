@@ -35,6 +35,7 @@ func (h *handler) registerAccountRoutes() {
 	// Whoever may not take the account's data away may not bring any in.
 	r.Post("/import", h.alsoAsks("account:export"), h.importAccountData()).Name("account:import")
 	r.Get("/import", h.getAccountImport()).Name("account_import:read")
+	r.Post("/import/files/stop", h.stopAccountImportFiles()).Name("account_import_file:stop")
 	r.Delete("", h.deleteAccount()).Name("account:delete")
 	r.Get("/paused-tasks", h.listPausedTasks()).Name("paused_task:list")
 	r.Post("/paused-tasks/start", h.startPausedTasks()).Name("paused_task:start")

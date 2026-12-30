@@ -225,6 +225,7 @@ describe('parity with the interface', () => {
     exportAccountData: 'saves a file to the person\'s disk; its data is read through other tools',
     importAccountData: 'takes a file from the person\'s own disk, and their approval of what is in it',
     getAccountImport: 'how the import above went, which only a person starts',
+    stopAccountImportFiles: 'ends what the person began by importing their own file; theirs to stop',
     exportDataFile: 'saves a file to the person\'s disk, as exportAccountData',
     importDataFile: 'takes a file from the person\'s own disk, as importAccountData',
     importAccountText: 'one text of the person\'s own file, for them to read before they approve it',

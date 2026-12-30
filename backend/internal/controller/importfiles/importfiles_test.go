@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -42,8 +43,10 @@ type fake struct {
 	addErr error
 	during func()
 
+	counts []model.AccountImportFileCount
 	wrote  []string
 	added  []string
+	mails  []string
 	forgot int
 }
 
@@ -94,7 +97,28 @@ func (f *fake) EndAccountImportFiles(context.Context, int64, time.Time) (model.A
 }
 
 func (f *fake) CountAccountImportFiles(context.Context, int64) ([]model.AccountImportFileCount, error) {
-	return []model.AccountImportFileCount{{Status: model.AccountImportFileDone, Files: 3}, {Status: model.AccountImportFileFailed, Reason: "gone", Files: 2}, {Status: model.AccountImportFileWaiting, Files: 1}}, f.broken["count"]
+	return f.counts, f.broken["count"]
+}
+
+func (f *fake) AccountImportFilesNow(_ context.Context, userID, jobID int64) ([]model.AccountImportFileCount, error) {
+	f.note("asked for %d/%d", userID, jobID)
+	return f.counts, f.broken["now"]
+}
+
+func (f *fake) FailedImportFileNames(_ context.Context, userID, jobID int64, host, reason string, most int) ([]string, error) {
+	return []string{"a.png", "b.png"}, f.broken["names"]
+}
+
+func (f *fake) StopAccountImportFiles(_ context.Context, userID int64, reason string, _ time.Time) (int64, error) {
+	f.note("stopped %d: %s", userID, reason)
+	return int64(len(f.queue)), f.broken["stop"]
+}
+
+func (f *fake) email(_ context.Context, personID int64, subject, body string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.mails = append(f.mails, fmt.Sprintf("%d: %s\n%s", personID, subject, body))
+	return f.broken["mail"]
 }
 
 func (f *fake) ForgetFailedImportFiles(context.Context, time.Time) error {
@@ -128,7 +152,7 @@ func (f adder) AddImportedFile(_ context.Context, file entity.AccountImportFile,
 }
 
 func fetcher(f *fake) *Fetcher {
-	return New(Params{Repository: f, Adder: adder{f}, Getter: f, Closed: func(id int64) bool { return id == 66 }})
+	return New(Params{Repository: f, Adder: adder{f}, Getter: f, Closed: func(id int64) bool { return id == 66 }, Email: f.email})
 }
 
 // logs are the lines written meanwhile.
@@ -144,6 +168,9 @@ func logs(t *testing.T) *bytes.Buffer {
 func file(attempts int) model.AccountImportFile {
 	return model.AccountImportFile{ID: 5, UserID: 1, JobID: 7, TaskID: 3, Link: link, Host: "files.example.com", Name: "a.png", Attempts: attempts}
 }
+
+// ended are how the files of an import may end.
+var ended = []model.AccountImportFileCount{{Status: model.AccountImportFileDone, Files: 3}, {Status: model.AccountImportFileFailed, AtHost: "files.example.com", Reason: "not_found", Files: 5}}
 
 func TestFetch(t *testing.T) {
 	before := entity.AccountImportFilesMaxMB
@@ -185,6 +212,8 @@ func TestFetch(t *testing.T) {
 		"nor postpone its host's":      {file: file(1), fake: fake{getErr: silent, broken: map[string]error{"host": errors.New("away")}}, want: "postponed 5/1, spent 1, for 1m0s; all of files.example.com: spent 1, for 1m0s "},
 		"nor give it up":               {file: file(5), fake: fake{getErr: again, broken: map[string]error{"fail": errors.New("away")}}, want: "failed 5/5: refused"},
 		"nor count the import's files": {file: file(1), fake: fake{broken: map[string]error{"count": errors.New("away")}}},
+		"nor name them":                {file: file(1), fake: fake{counts: ended, broken: map[string]error{"names": errors.New("away")}}},
+		"nor send an email":            {file: file(1), fake: fake{counts: ended, broken: map[string]error{"mail": errors.New("away")}}},
 		"nor end the import's files":   {file: file(1), fake: fake{broken: map[string]error{"end": errors.New("away")}}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -205,8 +234,9 @@ func TestFetch(t *testing.T) {
 				t.Errorf("logged %s", l)
 			}
 			ended := c.want == "" || strings.HasPrefix(c.want, "failed")
-			if audited := strings.Contains(out.String(), "account.import_file.add"); audited != (ended && f.broken == nil) {
-				t.Errorf("audited %v: %s", audited, out)
+			ended = ended && (f.broken == nil || f.broken["mail"] != nil)
+			if audited := strings.Contains(out.String(), "account.import_file.add"); audited != ended || (len(f.mails) == 1) != ended {
+				t.Errorf("audited %v, sent %q: %s", audited, f.mails, out)
 			}
 		})
 	}
@@ -288,5 +318,67 @@ func TestRun(t *testing.T) {
 	<-done
 	if !strings.Contains(out.String(), "failed to forget") {
 		t.Errorf("logged %s", out)
+	}
+}
+
+func TestTheEmailAtTheEnd(t *testing.T) {
+	out := logs(t)
+	f := &fake{queue: []model.AccountImportFile{file(1)}, data: []byte("hi"), counts: ended}
+	fetcher(f).next(context.Background())
+	want := "2: The files of your AgentRQ import\nHi,\n\nThe files of your data import into AgentRQ have been fetched.\n\n  In your account now: 3\n\n" +
+		"Not fetched from files.example.com, as they are no longer there: 5\n\n  - a.png\n  - b.png\n  - and 3 more\n\n" +
+		"To try these again, import the same file once more: only what is missing comes in. Or download them from the old server while it is there.\n\nAgentRQ Team\n"
+	if len(f.mails) != 1 || f.mails[0] != want {
+		t.Errorf("sent %q", f.mails)
+	}
+	if !strings.Contains(out.String(), `"files":3,"failed":5`) {
+		t.Errorf("audited %s", out)
+	}
+}
+
+func TestNow(t *testing.T) {
+	f := &fake{counts: append([]model.AccountImportFileCount{{Status: model.AccountImportFileWaiting, Files: 7}}, ended...)}
+	now, err := fetcher(f).Now(context.Background(), 1, 9)
+	want := entity.AccountImportFilesNow{Waiting: 7, In: 3, Failed: []entity.AccountImportFilesFailed{{Host: "files.example.com", Reason: "not_found", Why: "they are no longer there", Files: 5, Names: []string{"a.png", "b.png"}}}}
+	if err != nil || !reflect.DeepEqual(now, want) || f.wrote[0] != "asked for 1/9" {
+		t.Errorf("%+v, %v, %q", now, err, f.wrote)
+	}
+	for _, broken := range []string{"now", "names"} {
+		f.broken = map[string]error{broken: errors.New("away")}
+		if _, err := fetcher(f).Now(context.Background(), 1, 9); err == nil {
+			t.Errorf("no error with its %s away", broken)
+		}
+	}
+}
+
+func TestStop(t *testing.T) {
+	out := logs(t)
+	f := &fake{}
+	if err := fetcher(f).Stop(context.Background(), 1); err != nil || out.Len() != 0 {
+		t.Errorf("with none waiting: %v, %s", err, out)
+	}
+	f.queue = []model.AccountImportFile{file(1)}
+	if err := fetcher(f).Stop(context.Background(), 1); err != nil || !strings.Contains(out.String(), "account.import_file.stop") || f.wrote[1] != "stopped 1: stopped" {
+		t.Errorf("%v, %q, %s", err, f.wrote, out)
+	}
+	f.broken = map[string]error{"stop": errors.New("away")}
+	if fetcher(f).Stop(context.Background(), 1) == nil {
+		t.Error("no error with the database away")
+	}
+}
+
+// Each reason the server keeps is said in words of its own.
+func TestWhy(t *testing.T) {
+	other := why("")
+	said := map[string]bool{other: true}
+	for _, r := range []linkedfile.Reason{linkedfile.BadLink, linkedfile.HostNotAllowed, linkedfile.RedirectedAway, linkedfile.NotFound, linkedfile.Refused, linkedfile.TooLarge, linkedfile.Unreachable, reasonGone, reasonHere, reasonDayLimit, reasonOtherSize, reasonStopped} {
+		if w := why(r); said[w] {
+			t.Errorf("%s is %q as another", r, w)
+		} else {
+			said[w] = true
+		}
+	}
+	if why(linkedfile.Failed) != other {
+		t.Errorf("failed is %q", why(linkedfile.Failed))
 	}
 }
