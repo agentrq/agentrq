@@ -139,7 +139,8 @@ type User struct {
 	Picture string
 }
 
-// Seats are the accounts the server's license allows, and those taken.
+// Seats are the accounts the server's license allows, and those taken. While
+// the admin takes no new accounts they are 1 of 1, so none is free.
 type Seats struct {
 	// Max is the license's user limit; 0 is none.
 	Max int

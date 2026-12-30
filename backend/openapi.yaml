@@ -113,6 +113,12 @@ paths:
                   privacyUrl:
                     type: string
                     description: The https address of the operator's privacy policy, named together with the terms. Empty when none is set.
+                  signUpsOff:
+                    type: boolean
+                    description: Whether the server takes no new accounts. Whoever has one signs in as before.
+                  signUpUrl:
+                    type: string
+                    description: The https address people without an account are sent to while signUpsOff is true. Empty when none is set.
 
   /sentry:
     get:

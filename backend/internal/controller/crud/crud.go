@@ -136,6 +136,8 @@ type (
 		// Region is the one this server is in, where an account is made only
 		// for who chose it; empty without regions.
 		Region string
+		// SignUpsOff makes an account only for an address that holds a seat.
+		SignUpsOff bool
 		// AccountDeleted hears of an account deleted here, as soon as it is:
 		// its tokens stop working. Nil tells nobody.
 		AccountDeleted func(userID int64)
@@ -222,6 +224,7 @@ type (
 		license    license.Limiter
 		headcount  headcount
 		region     string
+		signUpsOff bool
 
 		skillStorage  storage.Service
 		panoStorage   storage.Service
@@ -341,6 +344,7 @@ func New(p Params) Controller {
 		addOns:           p.AddOns,
 		license:          p.License,
 		region:           p.Region,
+		signUpsOff:       p.SignUpsOff,
 		accountDeleted:   p.AccountDeleted,
 		accountEmptied:   p.AccountEmptied,
 		accountIDs:       p.AccountIDs,

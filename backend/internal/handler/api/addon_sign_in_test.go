@@ -58,6 +58,7 @@ func TestAddOnAccount(t *testing.T) {
 		"root":              {"a@b.com", entity.ErrRootAccountEmail, addon.ErrRootAccount},
 		"another region":    {"a@b.com", entity.ErrNoAccountInRegion, addon.ErrNoAccountInRegion},
 		"the license limit": {"a@b.com", entity.ErrLicenseUserLimit, addon.ErrLicenseUserLimit},
+		"sign-ups off":      {"a@b.com", entity.ErrSignUpsOff, addon.ErrSignUpsOff},
 		"no database":       {"a@b.com", down, down},
 	} {
 		ctrl := &authPathCrud{err: tc.crudErr}

@@ -231,6 +231,11 @@ account:
   exportsOff: ${AGENTRQ_ACCOUNT_EXPORTS_OFF:false}
   teamExportsOff: ${AGENTRQ_TEAM_EXPORTS_OFF:false}
   projectExportsOff: ${AGENTRQ_PROJECT_EXPORTS_OFF:false}
+  # true makes no new account, however somebody signs in. Whoever has one signs
+  # in as before, and an invitation from before the switch still makes one.
+  signUpsOff: ${AGENTRQ_ACCOUNT_SIGN_UPS_OFF:false}
+  # The https address people are then sent to; empty names none.
+  signUpUrl: "${AGENTRQ_ACCOUNT_SIGN_UP_URL:}"
 
 # The token OpenAI gives a plugin submission to prove the MCP server's domain,
 # served at /.well-known/openai-apps-challenge. Empty serves 404.

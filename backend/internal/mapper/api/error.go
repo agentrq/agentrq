@@ -112,7 +112,7 @@ func FromErrorToStatus(err error) (int, string) {
 	var closedErr *entity.TaskClosedError
 	var importErr *entity.AccountImportError
 	var importRefused *entity.AccountImportRefused
-	if errors.Is(err, entity.ErrLicenseUserLimit) || errors.Is(err, entity.ErrRootAccountEmail) || errors.Is(err, entity.ErrNoSignUp) ||
+	if errors.Is(err, entity.ErrLicenseUserLimit) || errors.Is(err, entity.ErrSignUpsOff) || errors.Is(err, entity.ErrRootAccountEmail) || errors.Is(err, entity.ErrNoSignUp) ||
 		errors.Is(err, entity.ErrPersonSetsAllowAll) || errors.Is(err, entity.ErrPersonNamesSupervisor) {
 		return http.StatusForbidden, err.Error()
 	}

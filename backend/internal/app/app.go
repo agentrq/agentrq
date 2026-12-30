@@ -251,6 +251,10 @@ type (
 			ExportsOff        bool `yaml:"exportsOff"`
 			TeamExportsOff    bool `yaml:"teamExportsOff"`
 			ProjectExportsOff bool `yaml:"projectExportsOff"`
+			// SignUpsOff makes no new account; SignUpURL is where people are
+			// sent instead, "" for nowhere.
+			SignUpsOff bool   `yaml:"signUpsOff"`
+			SignUpURL  string `yaml:"signUpUrl"`
 		} `yaml:"account"`
 		MCP struct {
 			// OpenAI's domain verification token for a plugin submission.
@@ -750,6 +754,7 @@ func New(cfg Config) (*App, error) {
 		AddOns:             addOnCrud(addOns),
 		License:            cfg.LicenseSvc,
 		Region:             signUpRegion(cfg.Regions),
+		SignUpsOff:         cfg.Account.SignUpsOff,
 		HookStorage:        hookStorageSvc,
 		ImportStorage:      importStorageSvc,
 		// An add-on may have taken them out of others' accounts as it was deleted.
@@ -1178,6 +1183,8 @@ func New(cfg Config) (*App, error) {
 		RootToken:         cfg.Auth.RootAccessToken,
 		RedirectDomains:   cfg.Auth.AllowedRedirectDomains,
 		TermsURL:          cfg.App.TermsURL,
+		SignUpsOff:        cfg.Account.SignUpsOff,
+		SignUpURL:         cfg.Account.SignUpURL,
 		PrivacyURL:        cfg.App.PrivacyURL,
 		Sentry:            frontendSentry(cfg.SentryFrontend, cfg.ConfigSvc),
 		Router:            apiGroup,

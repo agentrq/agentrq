@@ -850,6 +850,17 @@ more people is saved or accounts are removed.
 | `AGENTRQ_ACCOUNT_EXPORTS_OFF` | `false` | `true` lets nobody download an account's data. Imports go on. Whoever wants to move, or to have a copy of their data, then has to ask you. |
 | `AGENTRQ_TEAM_EXPORTS_OFF` | `false` | `true` lets nobody export a team, and leaves teams out of an account's file, which says so. Needs the Teams add-on. |
 | `AGENTRQ_PROJECT_EXPORTS_OFF` | `false` | The same for projects. Needs the Projects add-on. |
+| `AGENTRQ_ACCOUNT_SIGN_UPS_OFF` | `false` | `true` makes no new accounts, however somebody signs in: see [Closing sign-ups](#closing-sign-ups). |
+| `AGENTRQ_ACCOUNT_SIGN_UP_URL` | — | The https address people without an account are sent to while sign-ups are off. |
+
+#### Closing sign-ups
+
+Turn on `signUpsOff` under Account on the Config page of the admin pages, name in `signUpUrl` where people sign up instead, if anywhere, and restart every instance. The two variables above count at the first start of a release that has them; after that the Config page does.
+
+- Nobody gets a new account, with any provider or on a region's sign-up page. The sign-in and sign-up pages say "This server takes no new accounts. Sign up at" and your address, and so does a refused sign-in, which leaves an audit line with the reason `sign_ups_off`.
+- Whoever has an account signs in as before, also in a new browser or with another provider that has the same address. As always, an address written with other capital letters is another address: it would have been a new account before, and is refused now. Root and the admin pages are not affected.
+- An invitation sent before the restart still lets the invited address make its account, until the invitation ends. One sent while the license had no room for another account does not, as it holds none. One sent later can be accepted only by somebody who has an account. Whoever invites gets the same answer for every address, so that nobody can find out who has an account.
+- Each region has its own switch.
 
 A person deletes their account in Settings › Danger Zone. They are signed out at once, and their workspaces, tasks, files, connections and everything else are deleted right after, from a queue in the storage directory that a restart does not lose. Their name, email address and picture are erased at once: the account's row stays with only its id, its dates and `<account id>@deleted` in place of the email. Backups and logs outside the server are yours to expire. The same address can sign up again, as a new account.
 

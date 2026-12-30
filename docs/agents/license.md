@@ -20,6 +20,10 @@
   sign-up would fail an invitation already sent. So sign-up counts invited
   seats too, apart from the address's own (`LicenseSeats`), or a stranger
   takes the seat an invitation holds.
+- **With `account.signUpsOff` a reserved seat is the only way to a new
+  account**, so `Host.Seats` answers full: an invitation made then holds no
+  seat, or anybody could let anybody in by inviting them. Never refuse it for
+  having no account: the inviter would learn who has one.
 - **A licensed edition whose key does not hold locks the server**, in
   `licenselock`, outside Fiber so MCP is refused too. Never AGPL fallback: the
   human chose the lock. An expired key gets `Grace` first; a missing, forged or

@@ -22,6 +22,9 @@ const (
 	// ErrLicenseUserLimit is what SignIn.Account answers when the server's
 	// license has no room for another account.
 	ErrLicenseUserLimit err = "the license's user limit is reached"
+	// ErrSignUpsOff is what SignIn.Account answers for a person with no
+	// account and no reserved seat while the admin takes no new ones.
+	ErrSignUpsOff err = "the server takes no new accounts"
 	// ErrRootAccount is what SignIn answers for root's account, which signs
 	// in with the root access token alone.
 	ErrRootAccount err = "root signs in with the root access token only"
@@ -172,7 +175,7 @@ type SignIn struct {
 	CallbackURL func(c fiber.Ctx, path string) string
 	// Account is the account with an address the provider verified, made when
 	// there is none, by the server's own rules: ErrNoAccountInRegion,
-	// ErrLicenseUserLimit, and ErrRootAccount for root's.
+	// ErrLicenseUserLimit, ErrSignUpsOff, and ErrRootAccount for root's.
 	Account func(ctx context.Context, p Person) (User, error)
 	// Start signs a person in: it sets the session's cookies on the answer,
 	// counts the sign-in and writes its audit line. ErrNotFound when there is
@@ -233,7 +236,7 @@ type SignInRefusal struct {
 	// Reason is a fixed code for the audit line, such as email_unverified.
 	Reason string
 	// Code is what the login page says, one of its own: signInExpired,
-	// signInFailed (any other failure), licenseUserLimit, noAccountInRegion, googleEmailUnverified,
+	// signInFailed (any other failure), licenseUserLimit, signUpsOff, noAccountInRegion, googleEmailUnverified,
 	// githubEmailUnverified or oauth2EmailUnverified. It says nothing for
 	// another.
 	Code string

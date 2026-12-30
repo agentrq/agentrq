@@ -81,6 +81,8 @@ type signer struct {
 	push chan struct{}
 	// asked is how often it was asked about each session token.
 	asked map[string]int
+	// invited are the addresses it reserves a seat for.
+	invited []string
 	// accounts are those it lets a person work on besides their own.
 	accounts map[int64]bool
 }
@@ -129,6 +131,7 @@ func (g *signer) addOn() addon.AddOn {
 			Authn: &addon.Authn{Routes: g.routes, Authenticate: g.authenticate, WorksOn: g.worksOn, Shared: g.shared, StartsIn: g.startsIn, NoAccount: g.noAccount, LoginPage: func(context.Context) addon.LoginPage {
 				return addon.LoginPage{Google: true, Providers: []addon.LoginProvider{{ID: "acme", Name: "Acme"}}}
 			}},
+			ReservedSeats: func(context.Context, time.Time) ([]string, error) { return g.invited, nil },
 			Routes: func(r fiber.Router) {
 				r.Get("/me", func(c fiber.Ctx) error { return c.JSON(h.Identity(c)) }).Name("signer_me:read")
 			},
@@ -189,6 +192,9 @@ func (g *signer) routes(r fiber.Router) {
 			return err
 		}
 		user, err := in.Account(c.Context(), addon.Person{Email: p.Email, Name: p.Name, SignUpRegion: started.SignUpRegion})
+		if errors.Is(err, addon.ErrSignUpsOff) {
+			return in.Refuse(c, addon.SignInRefusal{Method: "google", Reason: "sign_ups_off", Code: "signUpsOff", RedirectURL: started.RedirectURL})
+		}
 		if err != nil {
 			return in.Refuse(c, addon.SignInRefusal{Method: "google", Reason: "no_account", Code: "licenseUserLimit", RedirectURL: started.RedirectURL})
 		}
@@ -396,6 +402,50 @@ func TestAnAddOnSignsAPersonIn(t *testing.T) {
 	}
 	if got := s.audited("auth.logout"); !slices.Equal(got, []string{"success " + b62(alice)}) {
 		t.Errorf("sign-out lines %q", got)
+	}
+}
+
+// With sign-ups off an account signs in on a new browser, an invited address
+// makes one, and anybody else is sent back to the login page, which says why.
+// The add-on finds no seat for a new invitation.
+func TestSignUpsOff(t *testing.T) {
+	g := &signer{email: "stranger@example.com", invited: []string{"invited@example.com"}}
+	s := g.start(t, map[string]string{"account": "signUpsOff: true\nsignUpUrl: https://app.example.com"})
+	signIn := func(email string) (string, bool) {
+		g.email = email
+		b := s.Browser()
+		res, err := b.Get(Origin + "/api/v1/auth/google/login?redirect_url=/workspaces")
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		return strings.TrimPrefix(res.Request.URL.String(), Origin), session(b) != ""
+	}
+	for _, tt := range []struct {
+		email, at string
+		in        bool
+	}{
+		{"stranger@example.com", "/login?error=signUpsOff&redirect_url=%2Fworkspaces", false},
+		{"alice@example.com", "/workspaces", true},
+		{"invited@example.com", "/workspaces", true},
+		{"stranger@example.com", "/login?error=signUpsOff&redirect_url=%2Fworkspaces", false},
+	} {
+		if at, in := signIn(tt.email); at != tt.at || in != tt.in {
+			t.Errorf("%s ends at %s, signed in: %v", tt.email, at, in)
+		}
+	}
+	if got := s.audited("auth.login"); len(got) != 4 || got[0] != "failure google sign_ups_off" || got[3] != got[0] {
+		t.Errorf("audit lines %q", got)
+	}
+	if _, err := g.host.UserByEmail(t.Context(), "stranger@example.com"); !errors.Is(err, addon.ErrNotFound) {
+		t.Errorf("the stranger has an account: %v", err)
+	}
+	if seats, err := g.host.Seats(t.Context()); err != nil || seats.Max <= 0 || seats.Taken < int64(seats.Max) {
+		t.Errorf("seats %+v, %v", seats, err)
+	}
+	res, err := s.Browser().Get(Origin + "/api/v1/auth/config")
+	if text := body(t, res, err); !strings.Contains(text, `"signUpsOff":true`) || !strings.Contains(text, `"signUpUrl":"https://app.example.com"`) {
+		t.Errorf("the login page is told %s", text)
 	}
 }
 
