@@ -47,6 +47,10 @@
         }
       },
       "experimental": {
+        "agentrq/attachmentLimits": {
+          "fileBytes": 4194304,
+          "requestBytes": 6640984
+        },
         "claude/channel": {},
         "claude/channel/permission": {}
       },
