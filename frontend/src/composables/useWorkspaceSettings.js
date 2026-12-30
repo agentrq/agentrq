@@ -158,6 +158,9 @@ function put(form, path, value) {
 }
 
 const without = (list, other) => list.filter((item) => !other.includes(item));
+/** The entries turned on or off between two lists, each with where it went. */
+const switched = (before, now) =>
+  Object.fromEntries([...without(now, before).map((name) => [name, true]), ...without(before, now).map((name) => [name, false])]);
 const copy = (value) => JSON.parse(JSON.stringify(value));
 
 /** Whether two values of one setting are the same; a list's order says nothing. */
@@ -200,8 +203,9 @@ function changedInBoth(form, was, latest) {
 }
 
 /**
- * What was changed on the page. A notification setting nothing is stored for
- * goes with a change to any of them.
+ * What was changed on the page. Where no channels are stored, those shown go
+ * with a change to any notification setting. A switch nothing is stored for is
+ * off without being sent, and sent it could undo another save's.
  */
 export function changesMade(form, was, workspace) {
   const changes = {};
@@ -211,8 +215,11 @@ export function changesMade(form, was, workspace) {
   const mine = form[NOTIFICATION];
   const changed = NOTIFICATION_KEYS.filter((key) => !same(mine[key], was[NOTIFICATION][key]));
   if (changed.length) {
-    const sent = NOTIFICATION_KEYS.filter((key) => changed.includes(key) || workspace?.[NOTIFICATION]?.[key] == null);
+    const sent = NOTIFICATION_KEYS.filter((key) => changed.includes(key) || (key === 'channels' && workspace?.[NOTIFICATION]?.[key] == null));
     changes[NOTIFICATION] = copy(Object.fromEntries(sent.map((key) => [key, mine[key]])));
+    // The server turns these alone, so a channel turned elsewhere at the same
+    // moment stays. An older server reads the list, which is still sent.
+    if (sent.includes('channels')) changes[NOTIFICATION].channelSwitches = switched(was[NOTIFICATION].channels, mine.channels);
   }
   return changes;
 }

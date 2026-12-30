@@ -410,6 +410,8 @@ paths:
         A setting left out of `workspace` stays as it is; one sent empty is
         emptied. An empty icon keeps the icon. In `notificationSettings`, too,
         a switch or the channels left out stay as they are.
+        `notificationSettings.channelSwitches` turns single channels on or off
+        and leaves the others, whoever else changed them meanwhile.
       requestBody:
         required: true
         content:
@@ -4959,6 +4961,17 @@ components:
           description: Null where none were ever stored.
           items: { type: string }
           example: ["email"]
+        channelSwitches:
+          type: object
+          writeOnly: true
+          description: >
+            Only in an update, and ignored by a create: channels to turn on or
+            off, applied to the stored list. `channels` then counts only where
+            no list is stored. More than 32, or a name longer than 64 bytes,
+            is refused (422).
+          maxProperties: 32
+          additionalProperties: { type: boolean }
+          example: { "email": false }
 
     Memory:
       type: object

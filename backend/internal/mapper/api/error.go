@@ -230,7 +230,7 @@ func FromErrorToStatus(err error) (int, string) {
 		code = http.StatusBadRequest
 		msg = err.Error()
 	} else if errors.Is(err, entity.ErrInvalidAssignee) || errors.Is(err, entity.ErrStatsWindow) || errors.Is(err, entity.ErrTitleRequired) ||
-		errors.Is(err, entity.ErrInvalidTaskStatus) || errors.Is(err, entity.ErrPushEndpoint) {
+		errors.Is(err, entity.ErrInvalidTaskStatus) || errors.Is(err, entity.ErrPushEndpoint) || errors.Is(err, entity.ErrChannelSwitches) {
 		code = http.StatusUnprocessableEntity
 		msg = err.Error()
 	} else if errors.As(err, &ongoingErr) {

@@ -5,6 +5,7 @@
 package coremcp
 
 import (
+	"maps"
 	"strings"
 	"testing"
 )
@@ -17,6 +18,7 @@ func TestAWorkspaceToolRefusesANotificationSettingOfTheWrongType(t *testing.T) {
 		"taskCreated":     {"taskCreated": "true", "channels": []string{"email"}},
 		"agentNeedsInput": {"agentNeedsInput": 1},
 		"channels":        {"channels": "email"},
+		"channelSwitches": {"channelSwitches": map[string]any{"email": "on"}},
 	} {
 		t.Run(field, func(t *testing.T) {
 			rec := &workspaceRecorder{}
@@ -37,5 +39,38 @@ func TestAWorkspaceToolRefusesANotificationSettingOfTheWrongType(t *testing.T) {
 				t.Errorf("something was written: %+v, %+v", rec.created, rec.updated)
 			}
 		})
+	}
+}
+
+// A new workspace takes its channels as a list. Switches taken and not read
+// would leave it sending nothing, with the call reported as a success.
+func TestCreatingAWorkspaceRefusesChannelSwitches(t *testing.T) {
+	rec := &workspaceRecorder{}
+	srv := &WorkspaceServer{crud: rec}
+	res, _, _ := srv.handleCreateWorkspace(authedContext(), nil, CreateWorkspaceParams{
+		Name: "made", NotificationSettings: map[string]any{"channelSwitches": map[string]any{"email": true}},
+	})
+	if !res.IsError || !strings.Contains(toolText(res), "notificationSettings.channelSwitches") {
+		t.Errorf("answered %q", toolText(res))
+	}
+	if rec.created.Name != "" {
+		t.Errorf("a workspace was made: %+v", rec.created)
+	}
+}
+
+// The workspace tool passes on the channels it switches, and a null one is
+// left out rather than turned off.
+func TestAWorkspaceToolPassesOnChannelSwitches(t *testing.T) {
+	rec := &workspaceRecorder{}
+	srv := &WorkspaceServer{crud: rec}
+	res, _, _ := srv.handleUpdateWorkspace(authedContext(), nil, UpdateWorkspaceParams{
+		ID:                   base62(testWorkspace),
+		NotificationSettings: map[string]any{"channelSwitches": map[string]any{"email": false, "sms": true, "push": nil}},
+	})
+	if res.IsError {
+		t.Fatalf("answered %q", toolText(res))
+	}
+	if want := map[string]bool{"email": false, "sms": true}; !maps.Equal(rec.switches, want) {
+		t.Errorf("switched %v, want %v", rec.switches, want)
 	}
 }

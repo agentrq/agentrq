@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -563,6 +564,9 @@ func (c *controller) UpdateWorkspace(ctx context.Context, req entity.UpdateWorks
 	if !validInputSendDelaySeconds[req.Workspace.InputSendDelaySeconds] {
 		return nil, fmt.Errorf("invalid inputSendDelaySeconds: %d", req.Workspace.InputSendDelaySeconds)
 	}
+	if err := checkChannelSwitches(req.ChannelSwitches); err != nil {
+		return nil, err
+	}
 	workingDirectory, err := normalizeWorkingDirectory(req.Workspace.WorkingDirectory)
 	if err != nil {
 		return nil, err
@@ -585,7 +589,7 @@ func (c *controller) UpdateWorkspace(ctx context.Context, req entity.UpdateWorks
 	setUnless(keep.InputSendDelaySeconds, &m.InputSendDelaySeconds, w.InputSendDelaySeconds)
 	setUnless(keep.WorkingDirectory, &m.WorkingDirectory, workingDirectory)
 	if w.NotificationSettings != nil {
-		m.NotificationSettings = changedNotifications(m.NotificationSettings, *w.NotificationSettings, keep.Notifications)
+		m.NotificationSettings = changedNotifications(m.NotificationSettings, *w.NotificationSettings, keep.Notifications, req.ChannelSwitches)
 	}
 	if req.Workspace.AutoAllowedTools != nil {
 		b, _ := json.Marshal(req.Workspace.AutoAllowedTools)
@@ -614,7 +618,7 @@ func (c *controller) UpdateWorkspace(ctx context.Context, req entity.UpdateWorks
 		// Merged again with what is stored at the write: a switch turned by
 		// another request since the read stays turned.
 		merge := func(stored datatypes.JSON) datatypes.JSON {
-			return changedNotifications(stored, *w.NotificationSettings, keep.Notifications)
+			return changedNotifications(stored, *w.NotificationSettings, keep.Notifications, req.ChannelSwitches)
 		}
 		updated, err = c.repository.UpdateWorkspaceNotifications(ctx, m, merge, changed...)
 	} else {
@@ -652,8 +656,9 @@ func (c *controller) UpdateWorkspace(ctx context.Context, req entity.UpdateWorks
 }
 
 // changedNotifications is the stored notification settings with what a change
-// carried: a switch, or the channels, left out stays as stored.
-func changedNotifications(stored datatypes.JSON, sent entity.NotificationSettings, keep entity.KeptNotifications) datatypes.JSON {
+// carried: a switch, or the channels, left out stays as stored. A change that
+// names channel switches turns those alone.
+func changedNotifications(stored datatypes.JSON, sent entity.NotificationSettings, keep entity.KeptNotifications, switches map[string]bool) datatypes.JSON {
 	var s entity.NotificationSettings
 	// Nothing stored, or nothing readable, is every switch off.
 	_ = json.Unmarshal(stored, &s)
@@ -663,9 +668,55 @@ func changedNotifications(stored datatypes.JSON, sent entity.NotificationSetting
 	setUnless(keep.WorkspaceArchived, &s.WorkspaceArchived, sent.WorkspaceArchived)
 	setUnless(keep.WorkspaceUnarchived, &s.WorkspaceUnarchived, sent.WorkspaceUnarchived)
 	setUnless(keep.AgentNeedsInput, &s.AgentNeedsInput, sent.AgentNeedsInput)
-	setUnless(keep.Channels, &s.Channels, sent.Channels)
+	if switches == nil {
+		setUnless(keep.Channels, &s.Channels, sent.Channels)
+	} else {
+		s.Channels = switchedChannels(s.Channels, sent.Channels, switches)
+	}
 	b, _ := json.Marshal(s)
 	return datatypes.JSON(b)
+}
+
+// The most one save switches. Each switch is looked up in the stored list with
+// the workspace's row locked.
+const (
+	maxChannelSwitches = 32
+	maxChannelName     = 64
+)
+
+func checkChannelSwitches(switches map[string]bool) error {
+	if len(switches) > maxChannelSwitches {
+		return entity.ErrChannelSwitches
+	}
+	for name := range switches {
+		if len(name) > maxChannelName {
+			return entity.ErrChannelSwitches
+		}
+	}
+	return nil
+}
+
+// switchedChannels is the channels after some were turned on or off: those
+// stored, or, where none are, those the change holds.
+func switchedChannels(stored, sent []string, switches map[string]bool) []string {
+	channels := stored
+	if channels == nil {
+		channels = slices.Clone(sent)
+	}
+	for _, name := range slices.Sorted(maps.Keys(switches)) {
+		// A switch turned stores a list, even an empty one: no list at all
+		// reads as email on the settings page.
+		if channels == nil {
+			channels = []string{}
+		}
+		switch has := slices.Contains(channels, name); {
+		case switches[name] && !has:
+			channels = append(channels, name)
+		case !switches[name] && has:
+			channels = slices.DeleteFunc(channels, func(c string) bool { return c == name })
+		}
+	}
+	return channels
 }
 
 // changedSettings names the settings that differ between a workspace as read

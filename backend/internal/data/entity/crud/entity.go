@@ -298,6 +298,10 @@ type (
 		// Keep names the settings the request did not carry, which stay as
 		// stored whatever Workspace says of them.
 		Keep KeptSettings
+		// ChannelSwitches are the notification channels turned on or off,
+		// nil when the request sends none. Sent, even naming none, the
+		// channels in Workspace only stand where none are stored.
+		ChannelSwitches map[string]bool
 	}
 
 	// KeptSettings are the workspace settings an update leaves alone. The
@@ -3975,6 +3979,10 @@ func (e *OngoingTaskError) Sentence(name string) string {
 
 // Over is whether there are more accounts than the license allows.
 func (s LicenseSeats) Over() bool { return s.Max > 0 && s.Accounts > s.Max }
+
+// ErrChannelSwitches refuses more channel switches, or a longer channel name,
+// than a save takes.
+const ErrChannelSwitches err = "channelSwitches takes at most 32 channels, each named in 64 bytes or fewer"
 
 // ErrWorkspaceArchived refuses a change in an archived workspace. Its text is
 // shown to the person as it is.

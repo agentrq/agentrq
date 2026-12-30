@@ -187,6 +187,9 @@ func FromHTTPRequestToUpdateWorkspaceRequestEntity(c fiber.Ctx) *entity.UpdateWo
 	}
 	w, keep := &rq.Workspace, &rq.Keep
 	w.NotificationSettings, keep.Notifications = FromNotificationChangesViewToEntity(in.NotificationSettings)
+	if n := in.NotificationSettings; n != nil {
+		rq.ChannelSwitches = FromChannelSwitchesViewToEntity(n.ChannelSwitches)
+	}
 	keep.Name = leftOut(&w.Name, in.Name)
 	keep.Description = leftOut(&w.Description, in.Description)
 	keep.AllowAllCommands = leftOut(&w.AllowAllCommands, in.AllowAllCommands)
@@ -213,6 +216,23 @@ func FromNotificationChangesViewToEntity(v *view.NotificationChanges) (*entity.N
 	keep.AgentNeedsInput = leftOut(&s.AgentNeedsInput, v.AgentNeedsInput)
 	keep.Channels = v.Channels == nil
 	return s, keep
+}
+
+// FromChannelSwitchesViewToEntity is the channels a change turns on or off,
+// nil when it sends none. One sent as null is left out, as any setting is, and
+// sent with none named the result is empty, not nil: the stored list stays.
+// Only an update reads it; a create ignores it, as any field it does not take.
+func FromChannelSwitchesViewToEntity(v map[string]*bool) map[string]bool {
+	if v == nil {
+		return nil
+	}
+	switches := make(map[string]bool, len(v))
+	for channel, on := range v {
+		if on != nil {
+			switches[channel] = *on
+		}
+	}
+	return switches
 }
 
 // leftOut copies into dst what a request sent, and reports that it sent none.

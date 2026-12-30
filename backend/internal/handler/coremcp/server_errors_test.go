@@ -179,6 +179,7 @@ type workspaceRecorder struct {
 	mockServerCrud
 	created, updated entity.Workspace
 	keep             entity.KeptSettings
+	switches         map[string]bool
 }
 
 func (r *workspaceRecorder) CreateWorkspace(ctx context.Context, req entity.CreateWorkspaceRequest) (*entity.CreateWorkspaceResponse, error) {
@@ -187,7 +188,7 @@ func (r *workspaceRecorder) CreateWorkspace(ctx context.Context, req entity.Crea
 }
 
 func (r *workspaceRecorder) UpdateWorkspace(ctx context.Context, req entity.UpdateWorkspaceRequest) (*entity.UpdateWorkspaceResponse, error) {
-	r.updated, r.keep = req.Workspace, req.Keep
+	r.updated, r.keep, r.switches = req.Workspace, req.Keep, req.ChannelSwitches
 	return r.mockServerCrud.UpdateWorkspace(ctx, req)
 }
 
