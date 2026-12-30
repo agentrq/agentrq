@@ -25,14 +25,13 @@ func TestGetFamilyTaskReadsOnlyTheForkFamily(t *testing.T) {
 		owner  int64
 		found  bool
 	}{
-		"a fork reads its parent's":       {fork, parent, memUser, true},
-		"a fork reads another fork's":     {fork, model.Workspace{ID: sibling, UserID: memUser, Name: "api-fork002", ForkOfID: memParent}, memUser, true},
-		"a parent reads its fork's":       {parent, fork, memUser, true},
-		"another workspace's":             {fork, model.Workspace{ID: stranger, UserID: memUser, Name: "web"}, memUser, false},
-		"a fork of another workspace":     {fork, model.Workspace{ID: sibling, UserID: memUser, ForkOfID: stranger}, memUser, false},
-		"another account's task":          {fork, parent, other, false},
-		"another account's workspace":     {fork, model.Workspace{ID: memParent, UserID: other}, memUser, false},
-		"a reader whose row was not read": {model.Workspace{}, parent, memUser, false},
+		"a fork reads its parent's":   {fork, parent, memUser, true},
+		"a fork reads another fork's": {fork, model.Workspace{ID: sibling, UserID: memUser, Name: "api-fork002", ForkOfID: memParent}, memUser, true},
+		"a parent reads its fork's":   {parent, fork, memUser, true},
+		"another workspace's":         {fork, model.Workspace{ID: stranger, UserID: memUser, Name: "web"}, memUser, false},
+		"a fork of another workspace": {fork, model.Workspace{ID: sibling, UserID: memUser, ForkOfID: stranger}, memUser, false},
+		"another account's task":      {fork, parent, other, false},
+		"another account's workspace": {fork, model.Workspace{ID: memParent, UserID: other}, memUser, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newEnv(t, tc.reader)
@@ -73,5 +72,24 @@ func TestGetFamilyTaskAnswersAFailedRead(t *testing.T) {
 				t.Fatalf("got %+v, %v; want the failure", got, err)
 			}
 		})
+	}
+}
+
+// A workspace that could not be read when its server started is read again:
+// its family's tasks are there all the same.
+func TestGetFamilyTaskReadsAgainAWorkspaceNotReadAtTheStart(t *testing.T) {
+	ctx := context.Background()
+	row := model.Task{ID: 101, WorkspaceID: memFork, UserID: memUser}
+	for _, failed := range []error{nil, errRepo} {
+		e := newEnv(t, model.Workspace{})
+		e.repo.EXPECT().SystemGetTask(ctx, int64(101)).Return(row, nil)
+		e.repo.EXPECT().SystemGetWorkspace(ctx, memParent).Return(model.Workspace{ID: memParent, UserID: memUser}, failed)
+		if failed == nil {
+			e.repo.EXPECT().SystemGetWorkspace(ctx, memFork).Return(model.Workspace{ID: memFork, UserID: memUser, ForkOfID: memParent}, nil)
+			e.repo.EXPECT().GetTask(ctx, memFork, int64(101), memUser).Return(row, nil)
+		}
+		if got, _, err := e.c.GetFamilyTask(ctx, 101); !errors.Is(err, failed) || (failed == nil) != (got.ID == 101) {
+			t.Errorf("after %v: got %+v, %v", failed, got, err)
+		}
 	}
 }

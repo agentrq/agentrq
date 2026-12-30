@@ -24,11 +24,17 @@ func (c Controller) GetFamilyTask(ctx context.Context, taskID int64) (entity.Tas
 	if row.UserID != c.uid() {
 		return entity.Task{}, "", base.ErrNotFound
 	}
+	own := c.started
+	if own.ID == 0 { // it could not be read when the server started
+		if own, err = c.Repo.SystemGetWorkspace(ctx, c.workspaceID); err != nil {
+			return entity.Task{}, "", err
+		}
+	}
 	w, err := c.Repo.SystemGetWorkspace(ctx, row.WorkspaceID)
 	if err != nil {
 		return entity.Task{}, "", err
 	}
-	if w.UserID != c.uid() || w.ContentID() != c.started.ContentID() {
+	if w.UserID != c.uid() || w.ContentID() != own.ContentID() {
 		return entity.Task{}, "", base.ErrNotFound
 	}
 	m, err := c.Repo.GetTask(ctx, w.ID, taskID, c.uid())

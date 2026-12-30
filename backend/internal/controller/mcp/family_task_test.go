@@ -46,7 +46,7 @@ func TestGetReadsATaskOfTheForkFamilyWithoutTakingIt(t *testing.T) {
 	ps.SetWorkspaceNotes(func(context.Context) string { return "the fork's note" }, nil)
 
 	id := monoflake.ID(task.ID).String()
-	want := "Task details (read only: it is a task of workspace \"api\", not yours to work on, change or reply to):\nID: " + id + "\nStatus: notstarted\nDetails: Do it."
+	want := "Task details (read only: it is a task of workspace \"api\", not yours to work on, change or reply to):\nID: " + id + "\nStatus: notstarted" + wantFollowUps + "\nDetails: Do it."
 	res, _, _ := ps.handleGetTask(context.Background(), nil, GetTaskParams{TaskID: id})
 	if got := resultText(t, res); res.IsError || got != want {
 		t.Errorf("get = %q, want %q", got, want)

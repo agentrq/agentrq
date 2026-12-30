@@ -29,19 +29,29 @@ func (ps *WorkspaceServer) followUpBlock(ctx context.Context, t entity.Task) str
 			msgs = full.Messages
 		}
 	}
+	followUps := followUpsIn(msgs)
+	// One sent again waits: offered with its task, it is not handed over too.
+	if t.Status == "notstarted" {
+		ps.given(context.WithoutCancel(ctx), t.ID, waitingIn(followUps))
+	}
+	return followUpText(followUps)
+}
+
+// followUpsIn is the follow-ups among msgs, the oldest first.
+func followUpsIn(msgs []entity.Message) []entity.Message {
 	var followUps []entity.Message
 	for _, m := range msgs {
 		if crud.IsFollowUp(m) && !m.NotDelivered { // a Stop holds it
 			followUps = append(followUps, m)
 		}
 	}
+	sort.Slice(followUps, func(i, j int) bool { return followUps[i].ID < followUps[j].ID })
+	return followUps
+}
+
+func followUpText(followUps []entity.Message) string {
 	if len(followUps) == 0 {
 		return ""
-	}
-	sort.Slice(followUps, func(i, j int) bool { return followUps[i].ID < followUps[j].ID })
-	// One sent again waits: offered with its task, it is not handed over too.
-	if t.Status == "notstarted" {
-		ps.given(context.WithoutCancel(ctx), t.ID, waitingIn(followUps))
 	}
 	var sb strings.Builder
 	sb.WriteString("\n" + followUpHeader)

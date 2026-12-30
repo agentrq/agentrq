@@ -36,7 +36,7 @@ func (ps *WorkspaceServer) readableTask(ctx context.Context, taskID int64) (t en
 // otherwise never be sent its waiting messages.
 func (ps *WorkspaceServer) familyTaskText(ctx context.Context, t entity.Task, workspace string, params GetTaskParams) string {
 	text := fmt.Sprintf("Task details (read only: it is a task of workspace %q, not yours to work on, change or reply to):\n", workspace) +
-		taskIDLine(t) + ps.taskText(ctx, t, "", t.Body)
+		taskIDLine(t) + ps.taskText(ctx, t, followUpText(followUpsIn(t.Messages)), t.Body)
 	if params.IncludeConversation {
 		text += "\n\nConversation:\n" + buildConversationJSON(t, params.Cursor, params.Limit)
 	}
