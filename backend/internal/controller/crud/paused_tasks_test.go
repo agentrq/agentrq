@@ -82,7 +82,8 @@ func TestStartPausedTasks(t *testing.T) {
 				}
 				e.repo.EXPECT().StartPausedTasks(gomock.Any(), testUserID, int64(7), tc.ids, gomock.Any(), gomock.Any()).
 					DoAndReturn(func(_ context.Context, _, _ int64, _ []int64, at time.Time, again func(string, int64, time.Time) (string, int64)) ([]model.Task, error) {
-						if spec, next := again("0 9 * * *", 5, at); spec != "0 9 * * *" || next <= at.Unix() || next > at.Add(24*time.Hour).Unix() {
+						// The minute it is started in counts, so at 09:00 it is this one.
+						if spec, next := again("0 9 * * *", 5, at); spec != "0 9 * * *" || next < at.Truncate(time.Minute).Unix() || next > at.Add(24*time.Hour).Unix() {
 							t.Errorf("a repeating schedule goes on as %q at %d, not at its next time", spec, next)
 						}
 						return started, tc.start
