@@ -98,9 +98,9 @@ type (
 	// AccountExported is how an export ended.
 	AccountExported struct {
 		ExportedAt time.Time
-		// Notes say what is missing from the file, a sentence each in plain
-		// ASCII, for the person who takes it: the file has none.
-		Notes []string
+		// Notes say what is missing from the file, for the person who takes it:
+		// the file has none.
+		Notes []addon.DataNote
 	}
 
 	// AccountExportSection is what an add-on keeps of the account, as JSON of

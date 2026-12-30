@@ -22,7 +22,8 @@ the last one was exported.
 
 An export of v0.35.1 or before has no events, triggers, workflows and skills,
 does not say what a task starts when it is done, has no notifications, clear
-context and send delay of your workspaces, and no teams, projects or webhooks.
+context and send delay of your workspaces, and no webhooks. Nor can such a
+server export a team.
 **Better wait until the old server is updated, then export and import once.**
 The page says so before you approve such a file.
 
@@ -46,7 +47,11 @@ Workspaces and their settings (archived ones and forks too), tasks with their
 messages and schedules, memories, presets, Pano docs, account settings, events
 with their triggers and workflows, and your skills with all their files, on in
 the workspaces they were on in. What a task publishes when it is done comes
-along too. An add-on may bring its own part, such as projects.
+along too. An add-on may bring its own part.
+
+**Teams and projects are not in this file.** Where a server has them, a team and
+its projects have a file of their own: export it on the team's page of the old
+server, and import it on that of the new one. One person does it for all.
 
 An event, a workflow or a skill whose name the new account already has stays as
 it is there, and the page says so. In workspaces that come in new, such a skill
@@ -64,7 +69,7 @@ it.
   also in `~/.config/agentrqd/agents/<profile>.json`
   (`%AppData%\agentrqd\agents\` on Windows), which you can copy first.
 - **Attachments and Pano files.** Download the ones you need.
-- **Triggers into a project.** Write them down.
+- **Teams.** Export each on its own page.
 
 ## Set up again on the new server
 

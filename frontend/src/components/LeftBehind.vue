@@ -29,7 +29,7 @@ const PARTS = [
     items: [
       ['Custom agents of your machines', 'open each machine’s page and write down the id, name and command of every custom agent, the ACP gateway if you set one, and your agents’ keys. They are kept on the machine only, and enrolling it on another server removes them.'],
       ['Attachments and Pano files', 'download the ones you need.'],
-      ['Triggers into a project', 'write them down.'],
+      ['Teams and their projects', 'are not in this file. Export each team on its own page, and import it there on the new server. One person does it for all.'],
     ],
   },
   {

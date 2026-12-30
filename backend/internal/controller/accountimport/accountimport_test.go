@@ -514,7 +514,11 @@ func TestTooLargeToImport(t *testing.T) {
 		first.Tasks, first.Sections = nil, nil
 		tally.Add(&first)
 		tally.Add(&entity.AccountExport{Tasks: e.Tasks, Sections: e.Sections})
-		return tally.TooLargeToImport(size, unpacked)
+		var said []string
+		for _, n := range tally.TooLargeToImport(size, unpacked) {
+			said = append(said, n.Text)
+		}
+		return said
 	}
 	if notes := notes(entity.AccountImportMaxUpload, entity.AccountImportMaxUnpacked); notes != nil {
 		t.Errorf("an ordinary file has %q", notes)

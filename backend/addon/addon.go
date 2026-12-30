@@ -579,9 +579,9 @@ type Parts struct {
 	// DataFiles are the kinds of files of the add-on's own that a person
 	// exports and imports beside their account's.
 	DataFiles []DataFile
-	// ExportNotes are what a person should know before they export their
-	// account's data, such as what is not in it and where that is exported;
-	// nil says nothing.
+	// ExportNotes are said to a person beside the export of their account's
+	// data, such as what is not in it and where that is exported; nil says
+	// nothing. An error fails the export.
 	ExportNotes func(ctx context.Context, accountID, personID int64) ([]DataNote, error)
 }
 

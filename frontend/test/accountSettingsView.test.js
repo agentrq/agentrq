@@ -302,12 +302,12 @@ describe('the account settings page', () => {
     const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
     try {
       route.query = { tab: 'profile' }
-      exportAccountData.mockResolvedValueOnce({ blob: new Blob(['{}']), filename: 'e.json.gz', notes: ['An import would leave out the projects of this file'] })
+      exportAccountData.mockResolvedValueOnce({ blob: new Blob(['{}']), filename: 'e.json.gz', notes: [{ text: 'An import would leave out the projects of this file' }] })
       const { q } = await mount()
       expect(q('export-notes')).toBeNull()
       q('export-data').click()
       await settle()
-      expect(q('export-notes').textContent).toBe('An import would leave out the projects of this file')
+      expect(q('export-notes').textContent.trim()).toBe('An import would leave out the projects of this file')
       q('export-data').click()
       await settle()
       expect(q('export-notes')).toBeNull()

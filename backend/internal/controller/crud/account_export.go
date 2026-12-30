@@ -101,6 +101,15 @@ func (c *controller) ExportAccountData(ctx context.Context, req entity.ExportAcc
 			return nil, err
 		}
 	}
+	for _, say := range c.addOns.ExportNotes {
+		if err := guarded(func() error {
+			notes, err := say(ctx, uid, person)
+			x.notes = append(x.notes, notes...)
+			return err
+		}); err != nil {
+			return nil, fmt.Errorf("an add-on's notes of the export: %w", err)
+		}
+	}
 	// Who asked, the person, is emailed that the data was taken, from this
 	// event.
 	c.emitEvent(ctx, entity.CRUDEvent{
@@ -119,7 +128,7 @@ type accountExport struct {
 	uid   int64
 	now   time.Time
 	write func(part *entity.AccountExport) error
-	notes []string
+	notes []addon.DataNote
 }
 
 // part writes e without what was made after the export began.

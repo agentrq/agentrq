@@ -114,6 +114,7 @@ func (a *accountImport) checkSections(tx base.Tx) error {
 	for _, s := range a.c.addOns.AccountData {
 		r := a.sections[s.Name]
 		a.n.Unchanged += r.Unchanged
+		a.n.Notes = append(a.n.Notes, r.Notes...)
 		for _, why := range r.Skipped {
 			a.skip("%s", why)
 		}

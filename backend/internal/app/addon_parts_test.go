@@ -654,3 +654,11 @@ func TestCheckDataFiles(t *testing.T) {
 		t.Errorf("the controller is given %+v", got)
 	}
 }
+
+func TestAddOnCrud_DataFilesAndNotes(t *testing.T) {
+	say := func(context.Context, int64, int64) ([]addon.DataNote, error) { return nil, nil }
+	c := addOnCrud([]builtAddOn{{name: "a", parts: addon.Parts{ExportNotes: say, DataFiles: []addon.DataFile{{Kind: "team"}}}}, {name: "b"}})
+	if len(c.ExportNotes) != 1 || len(c.DataFiles) != 1 {
+		t.Errorf("wired %d notes and %d files", len(c.ExportNotes), len(c.DataFiles))
+	}
+}

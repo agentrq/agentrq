@@ -128,7 +128,7 @@ type Params struct {
 const noteOneWriter = "This server keeps its data in SQLite, which takes one change at a time. While the import is written, all other changes on this server wait: a few seconds for most files, up to half a minute for the largest. A change that waits longer than 5 seconds fails and has to be made again. Import when nobody else, and no agent, is busy here."
 
 // noteOlder is what an import of an older server's file leaves behind.
-const noteOlder = "This file comes from an older version of AgentRQ. It has none of your events, triggers, workflows and skills, not what your tasks start when they are done, not all settings of your workspaces, and no teams, projects or webhooks. Better wait until the old server is updated, export there again and import that file instead. If you import this one now, a later file still brings in what is missing, but a task that comes in now gets nothing more from it than what it starts when it is done, and only if you have not changed it here by then."
+const noteOlder = "This file comes from an older version of AgentRQ. It has none of your events, triggers, workflows and skills, not what your tasks start when they are done, not all settings of your workspaces, and no webhooks. Teams and projects have a file of their own, which only an updated server makes. Better wait until the old server is updated, export there again and import that file instead. If you import this one now, a later file still brings in what is missing, but a task that comes in now gets nothing more from it than what it starts when it is done, and only if you have not changed it here by then."
 
 type controller struct {
 	Params
@@ -452,11 +452,11 @@ func (t *Tally) Add(part *entity.AccountExport) {
 // TooLargeToImport is what an import would not take of the export counted, a
 // file of size bytes that unpacks to unpacked: a sentence each, in plain
 // ASCII.
-func (t *Tally) TooLargeToImport(size, unpacked int) []string {
-	var notes []string
+func (t *Tally) TooLargeToImport(size, unpacked int) []addon.DataNote {
+	var notes []addon.DataNote
 	whole := func(over bool, is, most string) {
 		if over {
-			notes = append(notes, fmt.Sprintf("This file cannot be imported: it %s, and an import takes %s", is, most))
+			notes = append(notes, addon.DataNote{Text: fmt.Sprintf("This file cannot be imported: it %s, and an import takes %s", is, most)})
 		}
 	}
 	mb := func(n int) string { return fmt.Sprintf("%d MB", n>>20) }
@@ -465,21 +465,21 @@ func (t *Tally) TooLargeToImport(size, unpacked int) []string {
 	whole(t.messages > entity.AccountImportMaxMessages, fmt.Sprintf("has %d messages", t.messages), fmt.Sprintf("up to %d", entity.AccountImportMaxMessages))
 	whole(t.records > entity.AccountImportMaxRecords, fmt.Sprintf("has %d records beside its messages", t.records), fmt.Sprintf("up to %d", entity.AccountImportMaxRecords))
 	if t.skillFiles > entity.AccountImportMaxSkillFiles {
-		notes = append(notes, fmt.Sprintf("An import would leave out some skills of this file: they have %d files, and an import takes up to %d", t.skillFiles, entity.AccountImportMaxSkillFiles))
+		notes = append(notes, addon.DataNote{Text: fmt.Sprintf("An import would leave out some skills of this file: they have %d files, and an import takes up to %d", t.skillFiles, entity.AccountImportMaxSkillFiles)})
 	}
 	some := func(n, most int, what string) {
 		if n > most {
-			notes = append(notes, fmt.Sprintf("An import would leave out some %s of this file: it has %d, and an import takes up to %d", what, n, most))
+			notes = append(notes, addon.DataNote{Text: fmt.Sprintf("An import would leave out some %s of this file: it has %d, and an import takes up to %d", what, n, most)})
 		}
 	}
 	some(t.triggers, entity.AccountImportMaxTriggers, "triggers")
 	some(t.steps, entity.AccountImportMaxSteps, "workflow steps")
 	some(t.schedules, entity.AccountImportMaxSchedules, "schedules")
 	if t.text > entity.AccountImportMaxShownText {
-		notes = append(notes, fmt.Sprintf("An import would leave out some triggers, workflows or schedules of this file: their texts are more than %s together", mb(entity.AccountImportMaxShownText)))
+		notes = append(notes, addon.DataNote{Text: fmt.Sprintf("An import would leave out some triggers, workflows or schedules of this file: their texts are more than %s together", mb(entity.AccountImportMaxShownText))})
 	}
 	for _, name := range t.sections {
-		notes = append(notes, fmt.Sprintf("An import would leave out the %s of this file: they are larger than %s", name, mb(entity.AccountImportMaxSectionBytes)))
+		notes = append(notes, addon.DataNote{Text: fmt.Sprintf("An import would leave out the %s of this file: they are larger than %s", name, mb(entity.AccountImportMaxSectionBytes))})
 	}
 	return notes
 }

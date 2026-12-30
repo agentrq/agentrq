@@ -100,7 +100,7 @@ func (h *handler) exportAccountData() fiber.Handler {
 			_, _ = out.Close(), zw.Close() // into memory, which cannot fail
 			x := exported{name: "agentrq-export-" + rs.ExportedAt.Format("2006-01-02")}
 			if notes := append(rs.Notes, tally.TooLargeToImport(file.size, out.Size())...); len(notes) > 0 {
-				x.notes = mapper.FromAccountExportNotesToHeader(notes)
+				x.notes = mapper.FromDataNotesToHeader(notes)
 			}
 			return x, nil
 		})

@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
@@ -362,7 +363,7 @@ func exportedSkills(t *testing.T, e *skillEnv) (*skillsExport, error) {
 // skillsExport is what an export has of the skills, and says of them.
 type skillsExport struct {
 	entity.AccountExport
-	Notes []string
+	Notes []addon.DataNote
 }
 
 // newSkillExportEnv is newSkillEnv for reads at once: its database is in the
@@ -402,7 +403,7 @@ func TestExportSkills(t *testing.T) {
 	if want := []entity.AccountExportSkillWorkspace{{SkillID: id, WorkspaceID: skWS}}; !reflect.DeepEqual(out.SkillWorkspaces, want) {
 		t.Errorf("on in %+v", out.SkillWorkspaces)
 	}
-	if want := []string{leftOutNote([]string{"gone"})}; !reflect.DeepEqual(out.Notes, want) {
+	if want := []addon.DataNote{{Text: leftOutNote([]string{"gone"})}}; !reflect.DeepEqual(out.Notes, want) {
 		t.Errorf("notes %q", out.Notes)
 	}
 	if out.Records() != 4 {
@@ -576,7 +577,7 @@ func TestExportSkills_AMissingFileABucketRefuses(t *testing.T) {
 	store := e.c.skillStorage
 	e.c.skillStorage = refusing{Service: store}
 	out, err := exportedSkills(t, e)
-	if err != nil || len(out.Skills) != 1 || len(out.Notes) != 1 || !strings.Contains(out.Notes[0], "gone-0, gone-1, gone-2, gone-3, gone-4 and 2 more. ") {
+	if err != nil || len(out.Skills) != 1 || len(out.Notes) != 1 || !strings.Contains(out.Notes[0].Text, "gone-0, gone-1, gone-2, gone-3, gone-4 and 2 more. ") {
 		t.Errorf("exported %+v with notes %q, %v", out.Skills, out.Notes, err)
 	}
 	e.c.skillStorage = refusing{Service: store, all: true}

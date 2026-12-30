@@ -1267,12 +1267,8 @@ function exportNotes(res) {
   }
 }
 
-// Everything the account owns, as the gzipped JSON file the server names:
-// { blob, filename, notes }. Read through the session like every other call, so it
-// downloads in the desktop app too, where a plain link carries no cookie.
-// Past the server's daily cap the error carries `retryAt`, a Date.
-export async function exportAccountData() {
-  const res = await apiFetch(`${API_BASE_URL}/account/export`);
+async function exportFile(path, filename) {
+  const res = await apiFetch(`${API_BASE_URL}${path}`);
   if (!res.ok) {
     const err = await responseError(res, 'Failed to export your data');
     // A server up to v0.35.1 says it in a Retry-After instead.
@@ -1281,7 +1277,25 @@ export async function exportAccountData() {
     throw err;
   }
   const named = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') || '');
-  return { blob: await res.blob(), filename: named?.[1] || 'agentrq-export.json.gz', notes: exportNotes(res) };
+  return { blob: await res.blob(), filename: named?.[1] || filename, notes: exportNotes(res) };
+}
+
+// Everything the account owns, as the gzipped JSON file the server names:
+// { blob, filename, notes }, notes what to know of it, each { text, link,
+// linkText }. Read through the session like every other call, so it
+// downloads in the desktop app too, where a plain link carries no cookie.
+// Past the server's daily cap the error carries `retryAt`, a Date.
+export async function exportAccountData() {
+  return exportFile('/account/export', 'agentrq-export.json.gz');
+}
+
+// Where an add-on's own kind of file is exported and imported, such as a
+// team's: of is the thing's id, '' for one the import makes.
+const dataFilePath = (kind, what, of) => `/data/${encodeURIComponent(kind)}/${what}${of ? `?of=${encodeURIComponent(of)}` : ''}`;
+
+// exportAccountData of an add-on's own kind of file.
+export async function exportDataFile(kind, of) {
+  return exportFile(dataFilePath(kind, 'export', of), `agentrq-${kind}.json.gz`);
 }
 
 // The most an import's file may be: entity.AccountImportMaxUpload.
@@ -1296,8 +1310,18 @@ export const IMPORT_TOO_LARGE = 'Imports take up to 32 MB; this file is larger';
 // the server checks it again and imports it in the background: { id, status:
 // 'queued' }. A refusal carries every reason the file has (`reasons`), and,
 // when it may be tried again later, when (`retryAt`).
-export async function importAccountData(file, { confirm = false, approval = '' } = {}) {
-  const res = await apiFetch(`${API_BASE_URL}/account/import${confirm ? `?confirm=true&approval=${encodeURIComponent(approval)}` : ''}`, {
+export async function importAccountData(file, options) {
+  return importFile('/account/import', file, options);
+}
+
+// importAccountData of an add-on's own kind of file, into of.
+export async function importDataFile(kind, of, file, options) {
+  return importFile(dataFilePath(kind, 'import', of), file, options);
+}
+
+async function importFile(path, file, { confirm = false, approval = '' } = {}) {
+  const approved = confirm ? `${path.includes('?') ? '&' : '?'}confirm=true&approval=${encodeURIComponent(approval)}` : '';
+  const res = await apiFetch(`${API_BASE_URL}${path}${approved}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/gzip' },
     body: file,
@@ -1313,7 +1337,16 @@ export async function importAccountData(file, { confirm = false, approval = '' }
 // The account's newest import, null for none: { id, status, createdAt,
 // finishedAt, counts, reasons }.
 export async function getAccountImport() {
-  const res = await apiFetch(`${API_BASE_URL}/account/import`);
+  return lastImport('/account/import');
+}
+
+// getAccountImport of an add-on's own kind of file, the newest into of.
+export async function getDataFileImport(kind, of) {
+  return lastImport(dataFilePath(kind, 'import', of));
+}
+
+async function lastImport(path) {
+  const res = await apiFetch(`${API_BASE_URL}${path}`);
   if (!res.ok) throw await refusal(res, 'Failed to read your import');
   return (await res.json()).import;
 }
