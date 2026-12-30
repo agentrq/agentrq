@@ -289,7 +289,8 @@ func init() {
   what was written meanwhile. Delete every row the add-on has on the account
   there: the person was told that an anonymous record stays. What an
   add-on has to keep, its web add-on says in one sentence, `keptAtDeletion`,
-  shown before the deletion is confirmed.
+  shown before the deletion is confirmed. One with a gentler way out to offer
+  first draws that dialog itself, `deletionDialog`.
   `AccountEmptied` follows `Host.EmptyAccount`, inside its change: delete
   what the add-on keeps that the account owns, and keep who the person is
   and what they belong to. `AccountDeleted` does not run then, so an add-on
