@@ -422,16 +422,22 @@ With one agent the workspace is one lane, as before.
 nobody works. A reply in another open task of its agent does move it.
 
 **Where a request is shown may be a guess; what allow-all answers is not**
-(`allowsAll`), or one task's setting approves another's commands. Loosen none of
-`surelyStillOn`, `reconnectGrace` included, and never let it answer for a task
-assigned to the human, nor, once given back, for a card from before that
-(`GivenBackAt`).
+(`allowsAll`), or one task's setting approves another's commands. Never let it
+answer for a task assigned to the human, nor, once given back, for a card from
+before that (`GivenBackAt`).
 
-**In doubt, allow-all answers only if every task the command may be for allows
-it** (`session_doubt.go`): a task left out of `mayBeOn` is one whose commands
-another's setting approves. A waiting request keeps the tasks it was asked in
-doubt of (`mayBeFor`): that one of them closed since does not say the command
-was not its own.
+**A command that names no task is allowed only if every task it may be for
+allows it** (`eachAllows`), read from the tasks' rows and the clock, never from
+who was on what: each ongoing one of the agent's or naming none, and what it
+left within `leftoverFor` of the question: blocked, closed, handed on, moved.
+With nothing ongoing its blocked ones always count.
+
+**What no row tells is in `handNotes`, written by `noteHands` alone**: the not
+started tasks given to any session here (for a while after a start each one that
+may have been counts), and when a task that does not allow all was deleted or
+moved away. `TaskGoing` notes that before the write, or what waits because of the
+task is allowed in between. Accepted gaps: a command left running longer than
+`leftoverFor`, and a restart just after a delete or a move.
 
 **A reply records its writer's agent, model and level as IDs, from the
 context** (`withTaskAgent`, `CreateMessage`); only the task read and the

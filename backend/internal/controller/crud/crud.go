@@ -42,6 +42,9 @@ type (
 		// EndMovedTurn is EndTurn for a task they moved out of the workspace,
 		// true for an agent that cannot be stopped and may still be on it.
 		EndMovedTurn(ctx context.Context, workspaceID int64, userID string, taskID int64) bool
+		// TaskGoing says that a task is about to be deleted or moved away, while
+		// a command of its agent's may still be asked for.
+		TaskGoing(workspaceID int64, t entity.Task)
 		// EndWorkspaceTurns is EndTurn for every task of an archived workspace.
 		EndWorkspaceTurns(ctx context.Context, workspaceID int64, userID string)
 	}

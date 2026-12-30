@@ -541,6 +541,17 @@ type (
 		WaitingOn *int
 	}
 
+	// TaskInHand is a task that a command of a workspace's agent may be for, with
+	// only what allow-all goes by.
+	TaskInHand struct {
+		Task
+		// TakenUp says that the agent worked on it for that workspace, wherever
+		// it is and whoever's it is now.
+		TakenUp bool
+		// StartedSince says that it was set ongoing after the command was asked for.
+		StartedSince bool
+	}
+
 	// TaskBlocker is a task at the other end of a link: one that a task waits
 	// on, or one waiting on it.
 	TaskBlocker struct {

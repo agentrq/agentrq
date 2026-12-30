@@ -409,14 +409,25 @@ func (m *Manager) AllowOutstandingRequests(ctx context.Context, workspaceID, tas
 	return srv.AllowOutstandingRequests(ctx, taskID)
 }
 
-// RecheckRequests looks again at what waits and may be for a task whose status
-// changed, on the workspace's server if this instance runs one.
-func (m *Manager) RecheckRequests(ctx context.Context, workspaceID, taskID int64) {
+// RecheckRequests looks again at what waits as a task's status changed, on the
+// workspace's server if this instance runs one.
+func (m *Manager) RecheckRequests(ctx context.Context, workspaceID int64) {
 	m.mu.RLock()
 	srv := m.servers[workspaceID]
 	m.mu.RUnlock()
 	if srv != nil {
-		srv.RecheckRequests(ctx, taskID)
+		srv.RecheckRequests(ctx)
+	}
+}
+
+// TaskGoing notes a task about to be deleted from the workspace or moved out of
+// it, on the workspace's server if this instance runs one.
+func (m *Manager) TaskGoing(workspaceID int64, t entity.Task) {
+	m.mu.RLock()
+	srv := m.servers[workspaceID]
+	m.mu.RUnlock()
+	if srv != nil {
+		srv.TaskGoing(t)
 	}
 }
 

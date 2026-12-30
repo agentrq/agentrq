@@ -7,13 +7,10 @@ package mcp
 import (
 	"context"
 	"testing"
-	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
-	mock_auth "github.com/agentrq/agentrq/backend/internal/service/mocks/auth"
-	"github.com/golang/mock/gomock"
 	"github.com/mustafaturan/monoflake"
 )
 
@@ -40,8 +37,8 @@ func (b *taskBoard) wantUnasked(t *testing.T, id int64) {
 	awaitVerdict(t, b.link, "req-1=allow")
 }
 
-// A task's allow-all answers only what surely runs for that task. Wherever else
-// a request is shown, the person is asked.
+// A task's allow-all answers a command only when every task that may have run it
+// allows it. Else the person is asked, wherever the request is shown.
 func TestAllowAllAnswersOnlyTheSessionsOwnTask(t *testing.T) {
 	const claude, codex, gemini = "claude-code", "codex", "gemini"
 	for _, tc := range []struct {
@@ -77,7 +74,7 @@ func TestAllowAllAnswersOnlyTheSessionsOwnTask(t *testing.T) {
 				b.setStatus(t, taskA, "ongoing")
 				b.secondClaude(t)
 				b.ps.takeUp(callOn(b.session(t, "sess-two")), *b.task(taskA))
-			}, taskA, false},
+			}, taskA, true}, // whichever session runs it, it is for this one
 		{"a blocked one it replied in", []entity.Task{allowingAll(agentTask(taskB, "blocked")), agentTask(taskA, "notstarted")},
 			func(t *testing.T, b *taskBoard) { b.setStatus(t, taskA, "ongoing"); b.replyTo(t, taskB) }, taskB, false},
 		{"an ongoing one it replied in", []entity.Task{allowingAll(agentTask(taskB, "ongoing")), agentTask(taskA, "notstarted")},
@@ -96,7 +93,7 @@ func TestAllowAllAnswersOnlyTheSessionsOwnTask(t *testing.T) {
 				b.setStatus(t, taskB, "completed")
 				b.task(taskA).Status = "ongoing" // the person followed up
 				b.replyTo(t, taskA)
-			}, taskA, true},
+			}, taskA, false}, // it may still run a command for the later one
 		{"an earlier one it replied in, the later open", []entity.Task{allowingAll(agentTask(taskA, "notstarted")), agentTask(taskB, "notstarted")},
 			func(t *testing.T, b *taskBoard) {
 				b.setStatus(t, taskA, "ongoing")
@@ -145,24 +142,24 @@ func TestAllowAllAnswersOnlyTheSessionsOwnTask(t *testing.T) {
 				b.setStatus(t, taskB, "ongoing")
 				b.setStatus(t, taskB, "completed")
 				b.replyTo(t, taskA)
-			}, taskA, true},
+			}, taskA, false},
 		{"after a reconnect, beside an ongoing one naming no agent", []entity.Task{allowingAll(namedTask(taskA, "ongoing", claude)), agentTask(taskB, "ongoing")}, nil, taskA, false},
 		{"a blocked one it falls back to", []entity.Task{allowingAll(namedTask(taskB, "blocked", claude))}, nil, taskB, true},
 		{"a blocked one it falls back to, beside another", []entity.Task{allowingAll(namedTask(taskB, "blocked", claude)), namedTask(taskA, "blocked", claude)}, nil, taskB, false},
 		{"one of an agent that left", []entity.Task{allowingAll(namedTask(taskB, "blocked", gemini))}, nil, taskB, false},
-		{"one naming no agent it falls back to", []entity.Task{allowingAll(agentTask(taskB, "ongoing"))}, nil, taskB, false},
+		{"one naming no agent it falls back to", []entity.Task{allowingAll(agentTask(taskB, "ongoing"))}, nil, taskB, true},
 		{"after a reconnect, its only ongoing one", []entity.Task{allowingAll(namedTask(taskA, "ongoing", claude)), namedTask(taskB, "ongoing", codex)}, nil, taskA, true},
 		{"after a reconnect, that one once replied in", []entity.Task{allowingAll(namedTask(taskA, "ongoing", claude))},
 			func(t *testing.T, b *taskBoard) { b.replyTo(t, taskA) }, taskA, true},
 		{"after a reconnect, the only ongoing one, of an agent that left", []entity.Task{allowingAll(namedTask(taskA, "ongoing", gemini))}, nil, taskA, false},
 		{"after a reconnect, one of two ongoing", []entity.Task{allowingAll(namedTask(taskA, "ongoing", claude)), namedTask(taskB, "ongoing", claude)}, nil, taskA, false},
 		{"after a reconnect, beside another session of the agent", []entity.Task{allowingAll(namedTask(taskA, "ongoing", claude))},
-			func(t *testing.T, b *taskBoard) { b.secondClaude(t) }, taskA, false},
+			func(t *testing.T, b *taskBoard) { b.secondClaude(t) }, taskA, true},
 		{"after a reconnect, beside a native link of the agent", []entity.Task{allowingAll(namedTask(taskA, "ongoing", claude))},
 			func(t *testing.T, b *taskBoard) {
 				b.ps.agentIdentities["acp1:c"] = agentlink.ClientInfo{Agent: claude, Name: "Claude"}
 				b.ps.AttachAgentLink(&fakeLink{id: "acp1:c"})
-			}, taskA, false},
+			}, taskA, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b := boardBesideCodex(t, tc.tasks...)
@@ -309,132 +306,6 @@ func TestAReplyNeverTakesATaskFromAnotherSession(t *testing.T) {
 	}
 }
 
-// A person's message on another task may turn the agent to it at once: until
-// that is closed, or the agent says what it is on, the allow-all of the one it
-// took up before does not answer.
-func TestAMessageOnAnotherTaskStopsAllowAll(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		on      int64
-		then    func(*testing.T, *taskBoard)
-		unasked bool
-	}{
-		{"on another", taskB, nil, false},
-		{"on its own", taskA, nil, true},
-		{"on another, then on its own", taskB, func(_ *testing.T, b *taskBoard) {
-			b.ps.SendChannelNotification(context.Background(), taskA, "carry on")
-		}, false},
-		{"on another, closed since", taskB, func(t *testing.T, b *taskBoard) { b.setStatus(t, taskB, "completed") }, true},
-		{"on another, its own set ongoing since", taskB, func(t *testing.T, b *taskBoard) { b.setStatus(t, taskA, "ongoing") }, true},
-		{"on another agent's", taskB, func(_ *testing.T, b *taskBoard) { b.task(taskB).ChosenAgentID = agentID("codex") }, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			b := boardBesideCodex(t, allowingAll(agentTask(taskA, "notstarted")), agentTask(taskB, "notstarted"))
-			b.ps.SetAgentSessions(&fakeSessions{})
-			tokens := mock_auth.NewMockTokenService(gomock.NewController(t))
-			tokens.EXPECT().ValidateToken(gomock.Any()).Return(nil, errNotTheRealThing).AnyTimes()
-			b.ps.tokenSvc = tokens
-			b.setStatus(t, taskB, "ongoing")
-			b.setStatus(t, taskB, "completed")
-			b.setStatus(t, taskA, "ongoing")
-			b.task(tc.on).Status = "ongoing"
-			b.ps.SendChannelNotification(context.Background(), tc.on, "and this?")
-			if tc.then != nil {
-				tc.then(t, b)
-			}
-			b.ps.sessionTasksMu.Lock()
-			b.ps.sessionTasks["sess-agent"] = taskA // closing B leaves it there or not; the rule is about A
-			b.ps.sessionTasksMu.Unlock()
-			b.runCommand(t)
-			if tc.unasked {
-				b.wantUnasked(t, taskA)
-				return
-			}
-			b.wantAsked(t, taskA)
-		})
-	}
-}
-
-// A message noted before any take up stops nothing by itself.
-func TestAMessageBeforeAnyTakeUp(t *testing.T) {
-	b := boardBesideCodex(t, allowingAll(namedTask(taskA, "ongoing", "claude-code")))
-	b.ps.noteMessaged(*b.task(taskA))
-	b.runCommand(t)
-	b.wantUnasked(t, taskA)
-}
-
-// A task moved here from an agent that left is this one's, whoever took it up.
-func TestATaskMovedFromAnAgentThatLeft(t *testing.T) {
-	for from, trusted := range map[string]bool{"codex": true, "claude-code": false} {
-		b := boardBesideCodex(t, allowingAll(namedTask(taskA, "ongoing", "claude-code")))
-		b.ps.streamOpened(context.Background(), "sess-agent")
-		b.ps.takeUps++
-		b.ps.sessionTaken = map[string][]takenTask{"sess-gone": {{id: taskA, agentID: agentID(from), n: b.ps.takeUps}}}
-		if got := b.ps.surelyStillOn(context.Background(), "sess-agent", *b.task(taskA)); got != trusted {
-			t.Errorf("taken up by %s: trusted %v, want %v", from, got, trusted)
-		}
-	}
-}
-
-// Just after a server start the first session back may not be the only one, so
-// nothing is taken on trust until the rest have had time to come back: a blocked
-// task counts until then.
-func TestNoTaskIsTakenOnTrustJustAfterAStart(t *testing.T) {
-	for _, tc := range []struct {
-		age     time.Duration
-		unasked bool
-	}{{0, false}, {reconnectGrace - time.Second, false}, {reconnectGrace, true}} {
-		b := boardBesideCodex(t, allowingAll(namedTask(taskA, "ongoing", "claude-code")), namedTask(taskB, "blocked", "claude-code"))
-		b.ps.startedAt = time.Now().Add(-tc.age)
-		b.runCommand(t)
-		if tc.unasked {
-			b.wantUnasked(t, taskA)
-			continue
-		}
-		b.wantAsked(t, taskA)
-	}
-}
-
-// The wait counts from when the server is made.
-func TestANewServerNotesWhenItWasMade(t *testing.T) {
-	before := time.Now()
-	ps, _, _ := extended(t)
-	if ps.startedAt.Before(before) || ps.startedAt.After(time.Now()) {
-		t.Errorf("made at %v, want between %v and now", ps.startedAt, before)
-	}
-}
-
-// A task the session takes up itself needs no such wait.
-func TestATaskTakenUpNeedsNoWait(t *testing.T) {
-	b := boardBesideCodex(t, allowingAll(agentTask(taskA, "notstarted")))
-	b.ps.startedAt = time.Now()
-	b.setStatus(t, taskA, "ongoing")
-	b.runCommand(t)
-	b.wantUnasked(t, taskA)
-}
-
-// A list of ongoing tasks as long as one can be may be cut: another task of the
-// agent's may be missing from it.
-func TestAListThatMayBeCutTrustsNothing(t *testing.T) {
-	for n, asked := range map[int]bool{maybeOnLimit - 1: false, maybeOnLimit: true} {
-		b := boardBesideCodex(t, allowingAll(namedTask(taskA, "ongoing", "claude-code")))
-		list := b.ps.listTasks
-		b.ps.listTasks = func(ctx context.Context, f ListTasksFilter) ([]entity.Task, error) {
-			tasks, err := list(ctx, f)
-			for i := len(tasks); i < n; i++ {
-				tasks = append(tasks, entity.Task{ID: int64(1000 + i), Status: "ongoing", Assignee: "human"})
-			}
-			return tasks, err
-		}
-		b.runCommand(t)
-		if asked {
-			b.wantAsked(t, taskA)
-			continue
-		}
-		b.wantUnasked(t, taskA)
-	}
-}
-
 // The stream may drop again while what waited for it is answered: the card is
 // closed all the same.
 func TestAStreamThatDropsAgainStillClosesTheCard(t *testing.T) {
@@ -473,54 +344,6 @@ func TestAPermissionRequestReadsNoThread(t *testing.T) {
 	}
 }
 
-// cliSets has agentrq-ws set a task ongoing, on a session of its own.
-func (b *taskBoard) cliSets(t *testing.T, id int64) {
-	t.Helper()
-	b.ps.sessionTasksMu.Lock()
-	defer b.ps.sessionTasksMu.Unlock()
-	b.task(id).Status = "ongoing"
-	b.ps.takeUps++
-	if b.ps.sessionTaken == nil {
-		b.ps.sessionTaken = map[string][]takenTask{}
-	}
-	b.ps.sessionTaken["sess-cli"] = append(b.ps.sessionTaken["sess-cli"], takenTask{id: id, n: b.ps.takeUps, helper: true})
-}
-
-// A task agentrq-ws set ongoing may be what the agent runs now, so the
-// allow-all of one it took up before does not answer, until that is over.
-func TestATaskAHelperTookUpLater(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		act     func(*testing.T, *taskBoard)
-		unasked bool
-	}{
-		{"still ongoing", func(t *testing.T, b *taskBoard) { b.setStatus(t, taskA, "ongoing"); b.cliSets(t, taskB) }, false},
-		{"closed since", func(t *testing.T, b *taskBoard) {
-			b.setStatus(t, taskA, "ongoing")
-			b.cliSets(t, taskB)
-			b.task(taskB).Status = "completed"
-		}, true},
-		{"another agent's", func(t *testing.T, b *taskBoard) {
-			b.setStatus(t, taskA, "ongoing")
-			b.cliSets(t, taskB)
-			b.task(taskB).ChosenAgentID = agentID("codex")
-		}, true},
-		{"the same one", func(t *testing.T, b *taskBoard) { b.setStatus(t, taskA, "ongoing"); b.cliSets(t, taskA) }, true},
-		{"taken up before", func(t *testing.T, b *taskBoard) { b.cliSets(t, taskB); b.setStatus(t, taskA, "ongoing") }, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			b := boardBesideCodex(t, allowingAll(agentTask(taskA, "notstarted")), agentTask(taskB, "notstarted"))
-			tc.act(t, b)
-			b.runCommand(t)
-			if tc.unasked {
-				b.wantUnasked(t, taskA)
-				return
-			}
-			b.wantAsked(t, taskA)
-		})
-	}
-}
-
 // agentrq-ws takes a task up as a helper: the agent's own session keeps it.
 func TestAHelpersTakeUpLeavesTheAgentsOwn(t *testing.T) {
 	b := newTaskBoard(t, agentTask(taskA, "notstarted"))
@@ -548,34 +371,6 @@ func cliSession(t *testing.T, ps *WorkspaceServer) *mcp.ServerSession {
 	}
 	t.Cleanup(func() { _ = cs.Close() })
 	return ss
-}
-
-// A task another session of the agent took up after this one was first seen is
-// not left from before a reconnect, even while that session's stream is down.
-func TestAnotherSessionsTaskWhileItsStreamIsDown(t *testing.T) {
-	for name, first := range map[string]bool{"seen first": true, "seen after": false} {
-		b := boardBesideCodex(t, allowingAll(namedTask(taskA, "ongoing", "claude-code")))
-		if first {
-			b.ps.streamOpened(context.Background(), "sess-agent")
-		}
-		b.secondClaude(t)
-		b.ps.takeUp(callOn(b.session(t, "sess-two")), *b.task(taskA))
-		delete(b.ps.streaming, "sess-two")
-		b.ps.streamOpened(context.Background(), "sess-agent")
-		if got := b.ps.surelyStillOn(context.Background(), "sess-agent", *b.task(taskA)); got == first {
-			t.Errorf("%s: trusted %v, want %v", name, got, !first)
-		}
-	}
-}
-
-// One that agentrq-ws set ongoing meanwhile is no other session's: the helper
-// may work for this very agent.
-func TestAHelpersTakeUpAfterAReconnect(t *testing.T) {
-	b := boardBesideCodex(t, allowingAll(namedTask(taskA, "ongoing", "claude-code")))
-	b.ps.streamOpened(context.Background(), "sess-agent")
-	b.cliSets(t, taskA)
-	b.runCommand(t)
-	b.wantUnasked(t, taskA)
 }
 
 // A reply that was slow to post does not take its task up once the session took

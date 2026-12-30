@@ -45,7 +45,7 @@ func TestAllowAllStopsWhileTheHumanHasTheTask(t *testing.T) {
 	}
 }
 
-// Neither a request naming the human's task, nor one taken on trust, nor
+// Neither a request naming the human's task, nor one naming none, nor
 // allow-all turned on for it while a request waits, is answered for the agent.
 func TestNothingAnswersForTheHumansTask(t *testing.T) {
 	ctx := context.Background()
@@ -54,18 +54,19 @@ func TestNothingAnswersForTheHumansTask(t *testing.T) {
 	b := boardBesideCodex(t, theirs)
 
 	naming := agentlink.PermissionRequest{TaskID: monoflake.ID(taskA).String()}
-	for name, p := range map[string]agentlink.PermissionRequest{"naming it": naming, "on trust": {}} {
-		if b.ps.allowsAll(ctx, "sess-agent", p, theirs) {
+	for name, p := range map[string]agentlink.PermissionRequest{"naming it": naming, "naming none": {}} {
+		b.task(taskA).Assignee = "human"
+		if b.ps.allowsAll(ctx, "sess-agent", p, theirs, time.Now()) {
 			t.Errorf("%s: allow-all answered for the human's task", name)
 		}
 		agents := theirs
-		agents.Assignee = "agent"
-		if !b.ps.allowsAll(ctx, "sess-agent", p, agents) {
+		agents.Assignee, b.task(taskA).Assignee = "agent", "agent"
+		if !b.ps.allowsAll(ctx, "sess-agent", p, agents, time.Now()) {
 			t.Errorf("%s: allow-all did not answer for the agent's", name)
 		}
 	}
 
-	b.task(taskA).AllowAllCommands = false
+	b.task(taskA).AllowAllCommands, b.task(taskA).Assignee = false, "human"
 	b.runCommand(t)
 	b.wantAsked(t, taskA)
 	b.task(taskA).AllowAllCommands = true
@@ -87,7 +88,7 @@ func (b *taskBoard) remembered() (takeUps, lists int) {
 // forgetAll makes enough other take ups that every earlier one is forgotten.
 func (b *taskBoard) forgetAll() {
 	for i := range takenKept {
-		b.ps.noteMessaged(entity.Task{ID: int64(1000 + i)})
+		b.ps.takeUp(callOn(b.ss), entity.Task{ID: int64(1000 + i)})
 	}
 }
 
@@ -108,13 +109,9 @@ func TestTheTakeUpsRememberedAreBounded(t *testing.T) {
 	if n, lists := b.remembered(); n != takenKept || lists != 1 {
 		t.Errorf("after one more: %d in %d lists, want %d in 1", n, lists, takenKept)
 	}
-	b.ps.noteMessaged(entity.Task{ID: 5001})
-	if n, _ := b.remembered(); n != takenKept {
-		t.Errorf("after a message: %d, want %d", n, takenKept)
-	}
 	// The oldest went first.
-	if first := b.ps.sessionTaken["sess-agent"][0].id; first != 3 {
-		t.Errorf("the oldest kept is %d, want 3", first)
+	if first := b.ps.sessionTaken["sess-agent"][0].id; first != 2 {
+		t.Errorf("the oldest kept is %d, want 2", first)
 	}
 
 	// Taken up by another session, a task leaves a list empty.
@@ -123,78 +120,6 @@ func TestTheTakeUpsRememberedAreBounded(t *testing.T) {
 	if _, kept := b.ps.sessionTaken["sess-two"]; kept {
 		t.Error("an empty list is kept")
 	}
-}
-
-// A session is not trusted for another task once the one it took up may have
-// been forgotten: parked, that one is in no list of ongoing tasks. A session
-// first seen since has lost nothing.
-func TestASessionIsNotTrustedPastWhatIsForgotten(t *testing.T) {
-	b := boardBesideCodex(t, agentTask(taskB, "notstarted"), allowingAll(namedTask(taskA, "ongoing", "claude-code")))
-	b.task(taskA).Status = "notstarted"
-	b.setStatus(t, taskB, "ongoing")
-	b.setStatus(t, taskB, "blocked")
-	b.task(taskA).Status = "ongoing"
-	putOn(b.ps, "sess-agent", taskA)
-
-	b.forgetAll()
-	b.runCommand(t)
-	b.wantAsked(t, taskA)
-
-	b.ps.streamedSince("sess-new")
-	if b.ps.takenByAnotherSince("sess-new", *b.task(taskA)) {
-		t.Error("a session first seen since is not trusted")
-	}
-}
-
-// A live session keeps the task it is on, however many are taken up since, and
-// its other ones go. A later task that may be its own is still not forgotten.
-func TestALongRunKeepsItsAllowAll(t *testing.T) {
-	for name, tc := range map[string]struct {
-		later   func(*testing.T, *taskBoard)
-		unasked bool
-	}{
-		"nothing else": {func(*testing.T, *taskBoard) {}, true},
-		"its stream down meanwhile": {func(_ *testing.T, b *taskBoard) {
-			b.ps.streaming["sess-agent"] = 0
-			b.forgetAll()
-			b.ps.streaming["sess-agent"] = 1
-		}, false},
-		"a helper's task, since forgotten": {func(t *testing.T, b *taskBoard) { b.cliSets(t, taskB) }, false},
-		"a later one of its own, still open": {func(t *testing.T, b *taskBoard) {
-			b.setStatus(t, taskB, "ongoing")
-			b.replyTo(t, taskA)
-		}, false},
-	} {
-		t.Run(name, func(t *testing.T) {
-			b := newTaskBoard(t, allowingAll(agentTask(taskA, "notstarted")), agentTask(taskB, "notstarted"))
-			b.setStatus(t, taskA, "ongoing")
-			tc.later(t, b)
-			b.forgetAll()
-			b.forgetAll()
-			if n, _ := b.remembered(); n > takenKept {
-				t.Errorf("remembered %d, want at most %d", n, takenKept)
-			}
-			b.runCommand(t)
-			if tc.unasked {
-				b.wantUnasked(t, taskA)
-				return
-			}
-			b.wantAsked(t, taskA)
-		})
-	}
-}
-
-// Nor is a helper's task once only other sessions' take ups are remembered.
-func TestAHelpersTaskForgottenAmongOtherSessions(t *testing.T) {
-	b := newTaskBoard(t, allowingAll(agentTask(taskA, "notstarted")), agentTask(taskB, "notstarted"))
-	b.setStatus(t, taskA, "ongoing")
-	b.cliSets(t, taskB)
-	other := callOn(namedSession(t, b.ps, "sess-two"))
-	for i := range takenKept + 1 {
-		b.ps.takeUp(other, entity.Task{ID: int64(1000 + i)})
-	}
-	b.runCommand(t)
-	b.wantAsked(t, taskA)
 }
 
 // What may not be forgotten never holds up the rest.
@@ -233,21 +158,22 @@ func TestARememberedTakeUpStillAnswers(t *testing.T) {
 	b.wantUnasked(t, taskA)
 }
 
+// A reply so slow that take ups were forgotten meanwhile takes nothing up: another
+// session's may be among those.
+func TestAReplyOlderThanWhatIsForgotten(t *testing.T) {
+	b := newTaskBoard(t, agentTask(taskA, "notstarted"))
+	start := b.ps.beforeReply(t.Context(), callOn(b.ss), taskA)
+	b.ps.takenForgot = 1
+	b.ps.startedByReply(callOn(b.ss), start)
+	if len(b.ps.sessionTaken) != 0 {
+		t.Errorf("taken %v, want none", b.ps.sessionTaken)
+	}
+}
+
 // giveBack assigns a task to the agent again, as the controller does.
 func (b *taskBoard) giveBack(id int64) {
 	now := time.Now()
 	b.task(id).Assignee, b.task(id).GivenBackAt = "agent", &now
-}
-
-// A task a helper set ongoing may still run once the human takes it over: its
-// commands are not answered by the allow-all of the session's own.
-func TestATaskTakenFromAHelperStopsAllowAll(t *testing.T) {
-	b := newTaskBoard(t, allowingAll(agentTask(taskA, "notstarted")), agentTask(taskB, "notstarted"))
-	b.setStatus(t, taskA, "ongoing")
-	b.cliSets(t, taskB)
-	b.task(taskB).Assignee = "human"
-	b.runCommand(t)
-	b.wantAsked(t, taskA)
 }
 
 // wantStillWaiting is req-1 waiting for the person, no answer given.
@@ -258,6 +184,14 @@ func (b *taskBoard) wantStillWaiting(t *testing.T) {
 	}
 	if b.ps.askedBy("req-1") == "" {
 		t.Error("the request no longer waits")
+		return
+	}
+	// Decided, but not delivered yet, it still counts as asked.
+	call := callNamed(b.ps, "req-1")
+	call.lock(nil)
+	defer call.unlock()
+	if call.answer.Behavior != "" {
+		t.Errorf("the request was answered %q, want the person to answer", call.answer.Behavior)
 	}
 }
 

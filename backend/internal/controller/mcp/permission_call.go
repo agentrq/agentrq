@@ -30,6 +30,8 @@ import (
 // its request id: an agent may use an id again.
 type permissionCall struct {
 	p agentlink.PermissionRequest
+	// filedAt is when it was asked for, here first: see askedAt.
+	filedAt time.Time
 	// busy holds a value while the call is asked, answered or closed.
 	busy chan struct{}
 
@@ -69,9 +71,6 @@ type permissionCall struct {
 	// replacedAt is asks as its connection asked something else under its id.
 	replacedAt int
 	end        callEnd
-	// mayBeFor is every task it may have been for as a person was asked, 0 for
-	// one that could not be read; nil when nothing is known of that.
-	mayBeFor []int64
 }
 
 // callEnd is how a call ended.
@@ -148,7 +147,7 @@ func (ps *WorkspaceServer) fileCall(session string, taskID int64, p agentlink.Pe
 		}
 	}
 	if call == nil {
-		call = &permissionCall{p: p, busy: make(chan struct{}, 1), taskID: taskID}
+		call = &permissionCall{p: p, filedAt: time.Now(), busy: make(chan struct{}, 1), taskID: taskID}
 		call.busy <- struct{}{}
 		ps.calls = append(ps.calls, call)
 		filed = true
@@ -489,7 +488,7 @@ func (ps *WorkspaceServer) askCall(ctx context.Context, call *permissionCall, cl
 		if taskID, err = ps.guessTask(ctx, sessionID); err != nil {
 			return false, err
 		}
-		taskID = ps.givenInstead(ctx, sessionID, taskID)
+		taskID = ps.givenInstead(ctx, sessionID, p, taskID)
 		ps.placeCall(call, taskID, 0)
 	}
 	// One that closing its task refused, asked again after a restart.
@@ -529,12 +528,9 @@ func (ps *WorkspaceServer) askCall(ctx context.Context, call *permissionCall, cl
 		if cardID = openCard(task, p); cardID != 0 { // from before a restart
 			ps.placeCall(call, taskID, cardID)
 		}
-		if closing >= 0 && ps.allowsAll(ctx, sessionID, p, task) && !waitedForHuman(task, p.RequestID) {
+		if closing >= 0 && ps.allowsAllCall(ctx, call, task) && !waitedForHuman(task, p.RequestID) {
 			ps.allowUnasked(ctx, call, taskID, client)
 			return false, nil
-		}
-		if cardID == 0 && p.TaskID == "" {
-			ps.noteMayBeFor(ctx, call, task)
 		}
 	}
 	zlog.Info().Str("request_id", p.RequestID).Int64("task_id", taskID).Str("session_id", svclog.Mark(sessionID)).Msg("relaying permission request")
@@ -1165,45 +1161,16 @@ func (ps *WorkspaceServer) recheckAllowAll(ctx context.Context, call *permission
 	}
 }
 
-// allowsAllCall is allowsAll for a call already filed. Each task it may have been
-// for as it was asked must allow it too: that one of them closed since says
-// nothing of whose command it is.
+// allowsAllCall is allowsAll for a call already filed.
 func (ps *WorkspaceServer) allowsAllCall(ctx context.Context, call *permissionCall, t entity.Task) bool {
 	session, _ := ps.waitsOn(call)
-	for _, id := range ps.mayBeFor(call) {
-		if id == t.ID {
-			continue
-		}
-		if o, err := ps.taskRow(ctx, id); err != nil || !ps.wouldAllow(ctx, session, call.p.RequestID, t, o) {
-			return false
-		}
-	}
-	return ps.allowsAll(ctx, session, call.p, t)
+	return ps.allowsAll(ctx, session, call.p, t, call.askedAt(t))
 }
 
-func (ps *WorkspaceServer) mayBeFor(c *permissionCall) []int64 {
-	ps.callsMu.Lock()
-	defer ps.callsMu.Unlock()
-	return c.mayBeFor
-}
-
-// noteMayBeFor notes on a call which tasks it may be for, shown on t.
-func (ps *WorkspaceServer) noteMayBeFor(ctx context.Context, call *permissionCall, t entity.Task) {
-	session, _ := ps.waitsOn(call)
-	var ids []int64
-	tasks, _ := ps.mayBeOn(ctx, session, t)
-	for _, o := range tasks {
-		ids = append(ids, o.ID)
-	}
-	ps.callsMu.Lock()
-	defer ps.callsMu.Unlock()
-	call.mayBeFor = ids
-}
-
-// RecheckRequests is recheckAllowAll for every call that may be for a task, on
-// whichever one it is shown: a change of the task may have ended the doubt.
-func (ps *WorkspaceServer) RecheckRequests(ctx context.Context, taskID int64) {
-	for _, call := range ps.callsWhere(func(c *permissionCall) bool { return slices.Contains(c.mayBeFor, taskID) }) {
+// RecheckRequests is recheckAllowAll for every call that names no task: a change
+// of any task may have ended the doubt over which one it is for.
+func (ps *WorkspaceServer) RecheckRequests(ctx context.Context) {
+	for _, call := range ps.callsWhere(func(c *permissionCall) bool { return c.p.TaskID == "" }) {
 		ps.recheckAllowAll(ctx, call)
 	}
 }
@@ -1216,7 +1183,6 @@ func (ps *WorkspaceServer) streamOpened(stream context.Context, sessID string) {
 	// An answer is settled whole even when the stream drops again: cut between
 	// telling the agent and closing the card, the card would stay open for good.
 	ctx := context.WithoutCancel(stream)
-	ps.streamedSince(sessID)
 	ps.tellUnheard(ctx, sessID)
 	ps.tellLeft(ctx)
 	var waiting []*permissionCall
