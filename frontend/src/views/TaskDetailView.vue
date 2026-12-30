@@ -1708,13 +1708,29 @@ const { connect, disconnect, events, isConnected, onEvent } = useEventBus(comput
 const { draft: agentDraft, seed: seedAgentDraft } = useAgentDraft(taskId, onEvent);
 
 // The stream reopening (a drop, or the app back from the background) means
-// events may have been missed, and nothing replays them: re-read the task. Not
-// on a task's first open, which follows the load that just read it.
+// events may have been missed, and nothing replays them: re-read the task. On a
+// task's first open too, when its read was sent before the stream was there.
 let streamOpenedFor = '';
 watch(isConnected, (now) => {
   if (!now) return;
   if (streamOpenedFor === taskId.value) load();
+  else {
+    missed = true;
+    if (answered === taskId.value) lookAgain();
+  }
   streamOpenedFor = taskId.value;
+});
+
+// Whether the read under way may lack something: it was sent before the stream
+// opened, or the stream told of the task since. The task is then read once more.
+let missed = false;
+// The read under way takes the place of the task on screen, live events and all.
+let replacing = false;
+onEvent((event) => {
+  if (!loading || !replacing) return;
+  const { type, payload } = (inMode.value ? pageMode.event(event) : event) || {};
+  const id = type === 'toolCall.updated' ? payload?.toolCall?.taskId : type === 'messages.given' ? payload?.taskId : payload?.id;
+  if (id === taskId.value) missed = true;
 });
 
 const sortedMessages = computed(() => {
@@ -2153,23 +2169,30 @@ const { read, abandon, waiting } = useServerWait();
 // (it holds your own tasks), and with nothing to send. 404 is a task it no
 // longer shows, such as a share withdrawn while it was open; any other loss
 // of the mode's key goes back out of it.
-async function loadModeTask() {
+async function loadModeTask({ again = false } = {}) {
   try {
-    const res = await read(() => pageMode.getTask(taskId.value));
+    const res = await read(() => {
+      missed = false;
+      return pageMode.getTask(taskId.value);
+    });
+    const kept = again && answered === asked;
     loading = false;
     databaseAway.value = false;
     modeWorkspace.value = res.workspace || { id: res.task.workspaceId, name: '' };
     modeOwner.value = res.owner || res.task.owner || null;
-    task.value = res.task;
+    task.value = kept ? applyTaskUpdate(task.value, res.task) : res.task;
     answered = asked;
-    isDescriptionCollapsed.value = !res.task.body || !!res.task.messages?.length;
+    if (!kept) isDescriptionCollapsed.value = !res.task.body || !!res.task.messages?.length;
     stateTransitions.value = res.stateTransitions || [];
     panoDocs.value = [];
     applyTaskPlan({ taskId: taskId.value, plan: res.plan ?? null }, taskId.value);
-    connect();
-    nextTick(scrollToBottom);
+    nextTick(() => {
+      if (!kept) scrollToBottom();
+      if (missed) lookAgain();
+    });
   } catch (err) {
     loading = false;
+    if (!answered) disconnect();
     if (err.status === 404) gone.value = true;
     else if (pageMode.lost(err)) pageMode.leave();
     else loadFailed(err);
@@ -2218,7 +2241,8 @@ let asked;
 // from this device; and whether that answer is being drawn.
 let answered = null;
 let answering = false;
-async function load({ again = false } = {}) {
+// `catchUp`: again at once, for what the last read missed.
+async function load({ again = false, catchUp = false } = {}) {
   loading = true;
   if (waiting.value) dropOtherTask();
   abandon();
@@ -2228,7 +2252,10 @@ async function load({ again = false } = {}) {
   asked = taskId.value;
   gone.value = false;
   failed.value = '';
-  if (inMode.value) return loadModeTask();
+  replacing = !(again && answered === asked);
+  // Before the read: what is said while it is under way is told by nothing else.
+  connect();
+  if (inMode.value) return loadModeTask({ again });
   try {
     // The first frame, and only the first frame. Everything below replaces
     // this; nothing merges into it.
@@ -2237,11 +2264,10 @@ async function load({ again = false } = {}) {
     let tries = 0;
     const [me, pRes, tRes] = await read(async () => {
       tries += 1;
-      return [
-        await fetchUser(),
-        await getWorkspace(workspaceId.value),
-        await getTask(workspaceId.value, taskId.value),
-      ];
+      const me = await fetchUser();
+      const ws = await getWorkspace(workspaceId.value);
+      missed = false;
+      return [me, ws, await getTask(workspaceId.value, taskId.value)];
     });
     loading = false;
     databaseAway.value = false;
@@ -2265,20 +2291,25 @@ async function load({ again = false } = {}) {
     seedAgentDraft(tRes.agentDraft);
     cacheTask(sharedCache(), tRes.task);
     loadTaskPlan(workspaceId.value, taskId.value);
-    connect();
     nextTick(() => {
       answering = false;
       if (!kept) scrollToBottom();
+      // Whether the agent is mid-turn is not known before that read either.
+      if (missed) {
+        load({ again: true, catchUp: true });
+        return;
+      }
       // A queue restored from the last session has no turn-end to wait for if
       // the turn ended while the page was closed. This is the only other
       // moment it can be known, and by now the task is real rather than null.
       // Still one message: it starts a turn, and the watcher takes it from
       // there. A look that worked at once saw no outage end: what failed is a
       // write, and sending it again now would go round without a pause.
-      if (!agentWorking.value && !(kept && tries === 1)) sendNextQueued();
+      if (!agentWorking.value && !(kept && tries === 1 && !catchUp)) sendNextQueued();
     });
   } catch(err) {
     loading = false;
+    if (!answered) disconnect();
     console.error(err);
     if (err.status === 404 && !answered) {
       gone.value = true;
@@ -2792,8 +2823,11 @@ watch(events, (evts) => {
 
   // Deleted or moved while open, or gone from the team: no other event says so.
   if (last.type === 'task.deleted' && last.payload?.id === taskId.value) {
-    if (inMode.value) loadModeTask();
+    if (inMode.value) load();
     else {
+      // A read sent before it would bring the task back.
+      abandon();
+      loading = false;
       // Forgotten, or a reconnect's 404 would leave it on screen again.
       task.value = null;
       answered = null;
@@ -2801,6 +2835,9 @@ watch(events, (evts) => {
       followMove();
     }
   }
+
+  // Nothing is drawn before the server's answer: what comes meanwhile is `missed`.
+  if (answered !== taskId.value) return;
 
   if (['task.updated', 'task.created', 'reply.received', 'respond.ack', 'status.updated'].includes(last.type)) {
     if (last.payload && last.payload.id === taskId.value) {
