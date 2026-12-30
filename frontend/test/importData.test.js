@@ -77,8 +77,8 @@ describe('Import data', () => {
     const counts = {
       ...none, workspaces: 1, tasks: 1200, memories: 2, unchanged: 1, skipped: ['task "x" is left out'], schedules: ['Daily'], events: 2, triggers: 1, skills: 1, activeTriggers: ['Test it, on event deployed in Site'], addOns: [{ label: 'Teams', count: 3 }, { label: 'Hooks', count: 0 }],
     }
-    answers['POST /account/import'] = [[200, { import: { status: 'checked', counts, reasons: [], notes: ['Others wait.'] } }]]
-    answers['POST /account/import?confirm=true'] = [[202, { import: { id: 'a', status: 'queued', counts: null, reasons: [] } }]]
+    answers['POST /account/import'] = [[200, { import: { status: 'checked', counts, reasons: [], notes: ['Others wait.'], approval: 'a+b' } }]]
+    answers['POST /account/import?confirm=true&approval=a%2Bb'] = [[202, { import: { id: 'a', status: 'queued', counts: null, reasons: [] } }]]
     const { q, text, pick, click } = await mount()
     const opened = vi.spyOn(q('import-file'), 'click').mockImplementation(() => {})
     await click('import-data')
@@ -105,7 +105,7 @@ describe('Import data', () => {
       [200, { import: { id: 'a', status: 'done', finishedAt: '2026-12-29T12:00:06Z', counts, reasons: [] } }],
     ]
     await click('import-confirm')
-    expect(calls.at(-1)).toMatchObject({ call: 'POST /account/import?confirm=true', body: f })
+    expect(calls.at(-1)).toMatchObject({ call: 'POST /account/import?confirm=true&approval=a%2Bb', body: f })
     expect(q('import-plan')).toBeNull()
     expect(text('import-status')).toContain('under way')
     expect(q('import-data').disabled).toBe(true)
@@ -123,7 +123,7 @@ describe('Import data', () => {
 
   it('opens the text of what runs here, as text, with nothing unseen in it', async () => {
     const counts = {
-      ...none, schedules: ['Daily', 'Silent'], scheduleTexts: ['# Look\r\n<img src=x onerror="x()">\u200b\u{E0041} ok \u2764\uFE0F', ''],
+      ...none, workflows: 1, schedules: ['Daily\u{E0041}', 'Silent'], scheduleTexts: ['# Look\r\n<img src=x onerror="x()">\u200b\u{E0041} ok \u2764\uFE0F', ''],
       activeTriggers: ['Test it'], activeTriggerTexts: ['a\u202Eb'],
     }
     answers['POST /account/import'] = [[200, { import: { status: 'checked', counts, reasons: [], notes: [] } }]]
@@ -131,6 +131,8 @@ describe('Import data', () => {
     await pick(file())
     expect(text('import-read')).toContain('Open each')
     expect(q('import-text')).toBeNull()
+    expect(text('import-steps')).toContain('not shown here')
+    expect(text('import-schedules')).toContain('Daily[U+E0041]')
     const [daily, silent, trigger] = q('import-plan').querySelectorAll('details')
     const toggle = async (details, open) => {
       details.open = open
@@ -195,7 +197,7 @@ describe('Import data', () => {
 
   it('keeps the plan away when the approval is refused', async () => {
     answers['POST /account/import'] = [[200, { import: { status: 'checked', counts: none, reasons: [], notes: [] } }]]
-    answers['POST /account/import?confirm=true'] = [[422, { error: { message: 'x', reasons: ['too late'] } }]]
+    answers['POST /account/import?confirm=true&approval='] = [[422, { error: { message: 'x', reasons: ['too late'] } }]]
     const { q, text, pick, click } = await mount()
     await pick(file())
     await click('import-confirm')

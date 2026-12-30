@@ -128,7 +128,13 @@ func newImportEnv(t *testing.T, supervised bool, display string) *importEnv {
 
 // bring imports file into the account uid as its owner, as the job's run.
 func (e *importEnv) bring(ctx context.Context, uid, job int64, file *entity.AccountExport) (entity.AccountImported, error) {
-	return e.c.ImportAccountData(ctx, entity.AccountImportRequest{UserID: uid, PersonID: uid, JobID: job, File: file})
+	return e.c.ImportAccountData(ctx, entity.AccountImportRequest{UserID: uid, PersonID: uid, JobID: job, File: file, Approved: e.approved(ctx, uid, file)})
+}
+
+// approved is what a person would have approved of file, "" once it is refused.
+func (e *importEnv) approved(ctx context.Context, uid int64, file *entity.AccountExport) string {
+	n, _ := e.check(ctx, uid, file)
+	return n.Approval
 }
 
 // check is bring's check.
@@ -192,7 +198,7 @@ func importFile() *entity.AccountExport {
 func TestImportAccountData_BringsEverythingInAsTheAccountsOwn(t *testing.T) {
 	e := newImportEnv(t, true, "")
 	// What is no image, or larger than the server keeps one, is not decoded.
-	e.image.EXPECT().ResizeBase64(impIcon, 32, 32).Return("small-icon", nil)
+	e.image.EXPECT().ResizeBase64(impIcon, 32, 32).Return("small-icon", nil).Times(2) // checked, and imported
 
 	n, err := e.bring(context.Background(), impUser, 0, importFile())
 	if err != nil {

@@ -36,6 +36,9 @@
       <p v-if="plan.counts.scheduleTexts?.length || plan.counts.activeTriggerTexts?.length" data-test="import-read">
         Open each to read what your agents are told. Import it only if you know what it says.
       </p>
+      <p v-if="plan.counts.workflows" data-test="import-steps">
+        The steps of its workflows also tell your agents what to do, and are not shown here. Read them where the file comes from.
+      </p>
       <p v-if="plan.counts.unchanged" data-test="import-unchanged">
         Left as they are: {{ plural(plan.counts.unchanged, 'record') }} older than the file you imported last, or already in your account.
       </p>
@@ -155,10 +158,10 @@ async function follow() {
 onMounted(follow)
 
 // send sends the file, checked only or approved, and shows how it went.
-async function send(file, confirm) {
+async function send(file, options) {
   busy.value = true
   try {
-    return await importAccountData(file, { confirm })
+    return await importAccountData(file, options)
   } catch (e) {
     plan.value = null
     if (e.reasons?.length) refused.value = { message: 'This file cannot be imported.', reasons: e.reasons }
@@ -179,12 +182,12 @@ async function picked(event) {
     notifyError(IMPORT_TOO_LARGE)
     return
   }
-  const checked = await send(file, false)
-  if (checked) plan.value = { file, counts: checked.counts, notes: checked.notes }
+  const checked = await send(file)
+  if (checked) plan.value = { file, counts: checked.counts, notes: checked.notes, approval: checked.approval }
 }
 
 async function confirm() {
-  const queued = await send(plan.value.file, true)
+  const queued = await send(plan.value.file, { confirm: true, approval: plan.value.approval })
   if (!queued) return
   plan.value = null
   last.value = queued

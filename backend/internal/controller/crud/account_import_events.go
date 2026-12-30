@@ -5,6 +5,7 @@
 package crud
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/controller/agenttask"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/service/eventinstruction"
 	"github.com/agentrq/agentrq/backend/internal/service/idgen"
 )
 
@@ -41,9 +43,20 @@ type eventImport struct {
 	// start event here of each workflow here.
 	names, flows map[int64]string
 	starts       map[int64]int64
+	// told is what each event here adds to the text of a task that publishes
+	// it.
+	told map[int64]toldText
 	// targeted are the triggers into an add-on's target, for its section to
 	// bring in.
 	targeted []targetedTrigger
+	// older are those from before the last file their section came in from.
+	older []targetedTrigger
+}
+
+// toldText is a text an agent gets, and its bytes as JSON.
+type toldText struct {
+	text string
+	size int
 }
 
 // known is whether a record made as its id says is from before the last file
@@ -59,7 +72,7 @@ func (e *eventImport) known(id int64) bool {
 func (a *accountImport) planEvents(file *entity.AccountExport) {
 	a.ev = eventImport{
 		events: map[int64]int64{}, triggers: map[int64]int64{}, workflows: map[int64]int64{}, steps: map[int64]int64{},
-		names: map[int64]string{}, flows: map[int64]string{}, starts: map[int64]int64{},
+		names: map[int64]string{}, flows: map[int64]string{}, starts: map[int64]int64{}, told: map[int64]toldText{},
 	}
 	if a.state.Last != nil {
 		a.ev.cutoff = a.state.Last.Sections[eventsCutoff]
@@ -74,6 +87,7 @@ func (a *accountImport) planEventRows(events []entity.AccountExportEvent) {
 	here := make(map[string]entity.AccountExportEvent, len(a.state.Events))
 	for _, e := range a.state.Events {
 		here[e.Name] = e
+		a.ev.tell(e)
 	}
 	for _, e := range events {
 		mine, taken := here[e.Name]
@@ -102,6 +116,7 @@ func (a *accountImport) planEventRows(events []entity.AccountExportEvent) {
 			a.ev.events[e.ID] = id
 			e.ID = id
 			here[e.Name] = e
+			a.ev.tell(e)
 			a.rows.Events = append(a.rows.Events, e)
 		}
 	}
@@ -185,9 +200,46 @@ var tooManyTriggers = fmt.Sprintf("an import brings in up to %d triggers", entit
 // tooMuchText is why what runs here stays out when its text cannot be shown.
 var tooMuchText = fmt.Sprintf("the texts of an import's triggers and scheduled tasks are up to %d MB together", entity.AccountImportMaxShownText>>20)
 
-// canShow is whether the person can be shown text too.
-func (a *accountImport) canShow(text string) bool {
-	return a.shown+len(text) <= entity.AccountImportMaxShownText
+// notApproved is why an import that would run other than what was approved is
+// refused.
+const notApproved = "what it would run here is not what you approved: time has passed, or your account has changed. Import the file again, and read what it runs"
+
+// measured is text with its bytes as JSON, more than can be shown for one too
+// long to encode.
+func measured(text string) toldText {
+	if len(text) > entity.AccountImportMaxShownText {
+		return toldText{text: text, size: len(text)}
+	}
+	b, _ := json.Marshal(text) // a string cannot fail
+	return toldText{text: text, size: len(b)}
+}
+
+// tell keeps what e, an event here, adds to a task that publishes it, as the
+// scheduler and the event's triggers write it. The task has no id yet.
+func (ev *eventImport) tell(e entity.AccountExportEvent) {
+	ev.told[e.ID] = measured(eventinstruction.Build(eventinstruction.Params{EventName: e.Name, TaskID: "the task's id", PayloadGuidelines: e.PayloadGuidelines}))
+}
+
+// show is all an agent is told by work of that body that publishes the event,
+// 0 for none, and whether the person can be shown it with all before it.
+func (a *accountImport) show(body string, event int64) (string, bool) {
+	added := a.ev.told[event]
+	size := measured(body).size + added.size
+	if a.shown+size > entity.AccountImportMaxShownText {
+		return "", false
+	}
+	a.shown += size
+	return body + added.text, true
+}
+
+// approval stands for all that would run here as the person is shown it, ""
+// for nothing.
+func (a *accountImport) approval() string {
+	if len(a.n.ActiveTriggers)+len(a.n.Schedules) == 0 {
+		return ""
+	}
+	b, _ := json.Marshal([][]string{a.n.ActiveTriggers, a.triggerTexts, a.n.Schedules, a.scheduleTexts}) // strings cannot fail
+	return fmt.Sprintf("%x", sha256.Sum256(b))
 }
 
 // placeName is the name here of a workspace of the file, which the file may
@@ -229,12 +281,12 @@ func (a *accountImport) planTriggers(triggers []entity.AccountExportTrigger) {
 				a.skip("%s is left out: %s", what, tooManyTriggers)
 				continue
 			}
-			if !a.canShow(w.Body) {
+			text, ok := a.show(w.Body, w.EmitEventID)
+			if !ok {
 				a.skip("%s is left out: %s", what, tooMuchText)
 				continue
 			}
-			a.shown += len(w.Body)
-			a.triggerTexts = append(a.triggerTexts, w.Body)
+			a.triggerTexts = append(a.triggerTexts, text)
 			a.n.ActiveTriggers = append(a.n.ActiveTriggers, runs(w.Title, a.ev.names[t.EventID], "", a.placeName(t.WorkspaceID)))
 		}
 		id := a.c.idgen.NextID()
@@ -290,8 +342,11 @@ func (a *accountImport) giveTargeted(cutoffs map[string]time.Time) {
 			}
 		}
 		switch cutoff := cutoffs[t.section]; {
-		case t.section == "" && a.ev.known(t.ID), t.section != "" && !cutoff.IsZero() && !idgen.Time(t.ID).After(cutoff):
+		case t.section == "" && a.ev.known(t.ID):
 			a.n.Unchanged++
+			continue
+		case t.section != "" && !cutoff.IsZero() && !idgen.Time(t.ID).After(cutoff):
+			a.ev.older = append(a.ev.older, t)
 			continue
 		case t.section == "":
 			a.skip("%s is left out: it starts work in a %.32q, which this server cannot bring in; make it again here", what, t.TargetKind)
@@ -299,12 +354,12 @@ func (a *accountImport) giveTargeted(cutoffs map[string]time.Time) {
 		case !t.Paused && running == entity.AccountImportMaxTriggers:
 			a.skip("%s is left out: %s", what, tooManyTriggers)
 			continue
-		case !t.Paused && !a.canShow(t.Body):
-			a.skip("%s is left out: %s", what, tooMuchText)
-			continue
 		case !t.Paused:
+			if _, ok := a.show(t.Body, 0); !ok {
+				a.skip("%s is left out: %s", what, tooMuchText)
+				continue
+			}
 			running++
-			a.shown += len(t.Body)
 		}
 		given = append(given, t)
 	}
@@ -325,11 +380,19 @@ func (a *accountImport) triggersOf(section string) []addon.AccountDataTrigger {
 // settleTargeted takes the triggers a section brings in, once all are checked,
 // into what the person is shown, and leaves the others out.
 func (a *accountImport) settleTargeted() {
+	for _, t := range a.ev.older {
+		// A target this import makes was not here for the trigger to come in to.
+		if idgen.Time(a.sections[t.section].IDs[t.TargetID]).Before(a.now.Truncate(time.Millisecond)) {
+			a.n.Unchanged++
+			continue
+		}
+		a.skip("trigger %q does not come in: it is older than a file you imported before, and the %s it starts work in comes in only now; make it again, unless you have it here already", t.Title, t.TargetKind)
+	}
 	for _, t := range a.ev.targeted {
 		what := fmt.Sprintf("trigger %q", t.Title)
 		target, comes := a.sections[t.section].Triggers[t.ID]
 		if !comes {
-			a.skip("%s is left out: the %s it starts work in does not come in; make it again here", what, t.TargetKind)
+			a.skip("%s is left out: the %s it starts work in does not come in; make it again once the %s is here, as no later file brings it in", what, t.TargetKind, t.TargetKind)
 			continue
 		}
 		a.n.Triggers++

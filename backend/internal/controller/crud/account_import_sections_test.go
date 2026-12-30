@@ -224,7 +224,7 @@ func TestImportAccountData_SchedulesAndTimes(t *testing.T) {
 	}
 	f.Tasks[0].UpdatedAt = time.Now().Add(100 * 24 * time.Hour)
 	const person = impUser + 5
-	n, err := e.c.ImportAccountData(context.Background(), entity.AccountImportRequest{UserID: impUser, PersonID: person, JobID: 1, File: f})
+	n, err := e.c.ImportAccountData(context.Background(), entity.AccountImportRequest{UserID: impUser, PersonID: person, JobID: 1, File: f, Approved: e.approved(context.Background(), impUser, f)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -574,6 +574,7 @@ func TestCheckAccountImport_ShowsTheTextOfWhatRuns(t *testing.T) {
 	file := func(own, first, second, target int) *entity.AccountExport {
 		f := projectsFile()
 		mine := eventsFile().Triggers[0]
+		mine.EmitEventID = 0 // which would add to its text
 		mine.Body, f.Triggers[0].Body = strings.Repeat("a", own), strings.Repeat("d", target)
 		f.Triggers = append(f.Triggers[:1:1], mine)
 		f.Tasks = append(f.Tasks, daily(1, strings.Repeat("b", first)), daily(2, strings.Repeat("c", second)))
@@ -585,9 +586,9 @@ func TestCheckAccountImport_ShowsTheTextOfWhatRuns(t *testing.T) {
 		triggers, schedules string
 		skipped             string
 	}{
-		"all fit":                    {file(1, 1, 1, all-3), "ad", "bc", ""},
+		"all fit":                    {file(1, 1, 1, all-11), "ad", "bc", ""},
 		"a trigger does not":         {file(all+1, 1, 1, 1), "d", "bc", `Test it " is left out: the texts of an import's triggers`},
-		"a schedule does not":        {file(1, 1, all, 1), "ad", "b", `the schedule of task "Daily 2" is left out, as the texts of an import's triggers and scheduled tasks are up to 8 MB together`},
+		"a schedule does not":        {file(1, 1, all, 1), "ad", "b", `the schedule of task "Daily 2" is left out, as the texts of an import's triggers and scheduled tasks are up to 2 MB together`},
 		"a trigger to a target does": {file(1, 1, 1, all-2), "a", "bc", `trigger "File it" is left out: the texts`},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -628,5 +629,117 @@ func TestImportAccountData_KeepsNoText(t *testing.T) {
 	var last model.AccountImport
 	if err := e.db.Take(&last).Error; err != nil || !strings.Contains(last.Result, "Test it") || strings.Contains(last.Result, "do not keep") {
 		t.Errorf("kept %q, %v", last.Result, err)
+	}
+}
+
+// A project left out of one import may come in with a later file. Its older
+// triggers do not, and the person is told so then, and only then.
+func TestCheckAccountImport_ATargetThatComesInLaterThanItsTrigger(t *testing.T) {
+	made := func(ago time.Duration) map[int64]int64 { return map[int64]int64{5: mfID(time.Now().Add(-ago), 1)} }
+	for name, c := range map[string]struct {
+		ids  map[int64]int64
+		told bool
+	}{
+		"comes in now":     {made(-time.Second), true},
+		"was here already": {made(time.Minute), false},
+		"stays out":        {nil, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, rec := newProjectsEnv(t, nil, nil)
+			ctx := context.Background()
+			first := projectsFile()
+			first.Triggers = []entity.AccountExportTrigger{intoProject(trgComes, "File it")}
+			n, err := e.bring(ctx, impUser, 1, first)
+			if said := strings.Join(n.Skipped, "\n"); err != nil || !strings.Contains(said, "make it again once the project is here, as no later file brings it in") {
+				t.Fatalf("said %q, %v", said, err)
+			}
+			later := projectsFile()
+			later.ExportedAt, later.Triggers = tue10, first.Triggers
+			later.Tasks = append(later.Tasks, cutoffTask(mfID(mon12, 700), monSite, 0, "New", mon12))
+			rec.out.IDs = c.ids
+			n, err = e.check(ctx, impUser, later)
+			if err != nil {
+				t.Fatal(err)
+			}
+			unchanged := n.Unchanged
+			if told := strings.Contains(strings.Join(n.Skipped, "\n"), `trigger "File it" does not come in: it is older than a file you imported before, and the project it starts work in comes in only now; make it again, unless you have it here already`); told != c.told {
+				t.Errorf("told %v, want %v: %q", told, c.told, n.Skipped)
+			}
+			later.Triggers = nil
+			if n, err = e.check(ctx, impUser, later); err != nil || (unchanged == n.Unchanged) != c.told {
+				t.Errorf("%d unchanged with the trigger and %d without, %v", unchanged, n.Unchanged, err)
+			}
+		})
+	}
+}
+
+// An agent is also told how to publish the event its work leads on to, with
+// that event's guidelines: they are the file's words too, and shown.
+func TestCheckAccountImport_ShowsTheGuidelinesAnAgentIsGiven(t *testing.T) {
+	e := newCutoffEnv(t)
+	if err := e.db.Create(&model.Event{ID: 700, UserID: impUser, Name: "deployed", PayloadGuidelines: "words of mine"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	f := eventsFile()
+	for i := range f.Events {
+		f.Events[i].PayloadGuidelines = "words of the file"
+	}
+	f.Triggers[0].EmitEventID = evTested
+	daily := cutoffTask(mfID(mon09, 601), monSite, 0, "Daily", mon09)
+	daily.Status, daily.CronSchedule, daily.Body = "cron", "0 9 * * *", "write it"
+	daily.EventID, daily.CompletionTriggerType = evDeployed, entity.CompletionTriggerEvent
+	f.Tasks = append(f.Tasks, daily)
+	n, err := e.check(context.Background(), impUser, f)
+	if err != nil || len(n.ActiveTriggerTexts) != 1 || len(n.ScheduleTexts) != 1 {
+		t.Fatalf("checked %+v, %v", n, err)
+	}
+	if text := n.ActiveTriggerTexts[0]; !strings.HasPrefix(text, f.Triggers[0].Body) || !strings.Contains(text, `name: "tested"`) || !strings.HasSuffix(text, "Payload guidelines: words of the file") {
+		t.Errorf("the trigger's text is %q", text)
+	}
+	if text := n.ScheduleTexts[0]; !strings.HasPrefix(text, "write it") || !strings.Contains(text, `name: "deployed"`) || !strings.HasSuffix(text, "Payload guidelines: words of mine") {
+		t.Errorf("the schedule's text is %q", text)
+	}
+
+	// Guidelines count as text too, by what they take as JSON.
+	for i := range f.Events {
+		f.Events[i].PayloadGuidelines = strings.Repeat("<", entity.AccountImportMaxShownText/6)
+	}
+	n, err = e.check(context.Background(), impUser, f)
+	if err != nil || len(n.ActiveTriggers) != 0 || len(n.Schedules) != 1 {
+		t.Errorf("checked %q and %q, %v", n.ActiveTriggers, n.Schedules, err)
+	}
+}
+
+// What was approved is what runs: an import that would run anything else,
+// whatever changed since, is refused whole.
+func TestImportAccountData_RunsOnlyWhatWasApproved(t *testing.T) {
+	ctx := context.Background()
+	bring := func(e *importEnv, f *entity.AccountExport, approved string) error {
+		_, err := e.c.ImportAccountData(ctx, entity.AccountImportRequest{UserID: impUser, PersonID: impUser, JobID: 1, File: f, Approved: approved})
+		return err
+	}
+	e := newCutoffEnv(t)
+	f := eventsFile()
+	approved := e.approved(ctx, impUser, f)
+	if len(approved) != 64 {
+		t.Fatalf("the approval is %q", approved)
+	}
+	f.Triggers[0].Body += " and more"
+	for _, a := range []string{approved, ""} {
+		if r := refusal(t, bring(e, f, a)); !reflect.DeepEqual(r, []string{notApproved}) || len(rowsOf[model.EventTrigger](t, e)) != 0 {
+			t.Errorf("approved %q, refused with %q", a, r)
+		}
+	}
+	if err := bring(e, f, e.approved(ctx, impUser, f)); err != nil {
+		t.Error(err)
+	}
+	// What runs nothing needs no approval's name.
+	e, f = newCutoffEnv(t), eventsFile()
+	f.Triggers = nil
+	if a := e.approved(ctx, impUser, f); a != "" {
+		t.Errorf("nothing runs, and the approval is %q", a)
+	}
+	if err := bring(e, f, ""); err != nil {
+		t.Error(err)
 	}
 }

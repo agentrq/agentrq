@@ -522,3 +522,40 @@ func TestAServerWorksOnOneFileAtATime(t *testing.T) {
 		t.Errorf("%d files were worked on at once", most)
 	}
 }
+
+// The approval of what a file would run here goes from the check to the
+// upload that confirms it, and with the job to the import.
+func TestAnImportRunsAsItWasApproved(t *testing.T) {
+	e := newEnv(t)
+	approval := "a"
+	e.importer.check = func(context.Context, entity.AccountImportRequest) (entity.AccountImported, error) {
+		return entity.AccountImported{Approval: approval}, nil
+	}
+	var got string
+	e.importer.bring = func(_ context.Context, req entity.AccountImportRequest) (entity.AccountImported, error) {
+		got = req.Approved
+		return entity.AccountImported{}, nil
+	}
+	checked, err := e.Upload(context.Background(), upload(export(t), false))
+	if err != nil || checked.Imported.Approval != "a" {
+		t.Fatalf("checked %+v, %v", checked, err)
+	}
+	confirm := upload(export(t), true)
+	confirm.Approved = checked.Imported.Approval
+	approval = "b"
+	_, err = e.Upload(context.Background(), confirm)
+	refusedAs(t, err, http.StatusConflict, msgChanged)
+	if _, err := e.Last(context.Background(), account); !errors.Is(err, entity.ErrNotFound) {
+		t.Errorf("it was queued: %v", err)
+	}
+	approval = "a"
+	confirm = upload(export(t), true)
+	confirm.Approved = "a"
+	if _, err := e.Upload(context.Background(), confirm); err != nil {
+		t.Fatal(err)
+	}
+	e.workQueue(context.Background())
+	if got != "a" {
+		t.Errorf("imported as %q was approved", got)
+	}
+}

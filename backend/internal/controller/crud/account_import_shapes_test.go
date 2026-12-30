@@ -151,7 +151,7 @@ func TestCheckAccountImport_DeepAndWideTasks(t *testing.T) {
 // a fork of its own: the fork's tasks come into the account's supervisor.
 func TestImportAccountData_NoSecondSupervisor(t *testing.T) {
 	e := newImportEnv(t, true, "")
-	e.image.EXPECT().ResizeBase64(impIcon, 32, 32).Return("small-icon", nil)
+	e.image.EXPECT().ResizeBase64(impIcon, 32, 32).Return("small-icon", nil).Times(2) // checked, and imported
 	f := importFile()
 	f.Workspaces[0].Name = " supervisor "
 	f.Workspaces = append(f.Workspaces, entity.AccountExportWorkspace{ID: fid(9), Name: "supervisor (fork)", ForkOfID: fid(1), CreatedAt: impAt})

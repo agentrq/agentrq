@@ -107,13 +107,13 @@ func importCall(t *testing.T, method, url string, body io.Reader, headers ...str
 
 func TestImportAccountData(t *testing.T) {
 	at := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
-	i := &imports{job: entity.AccountImportJob{AccountImportResult: entity.AccountImportResult{Imported: entity.AccountImported{Tasks: 2, Skipped: []string{"x"}}}}}
+	i := &imports{job: entity.AccountImportJob{AccountImportResult: entity.AccountImportResult{Imported: entity.AccountImported{Tasks: 2, Skipped: []string{"x"}, Approval: "a+b"}}}}
 	url := importServer(t, i, nil).URL + "/api/v1/account/import"
 
 	// Larger than any other body the API takes, and not Fiber's to read.
 	file := bytes.Repeat([]byte("0123456789abcdef"), 5<<20/16)
 	res, body := importCall(t, http.MethodPost, url, bytes.NewReader(file))
-	want := `{"import":{"status":"checked","counts":{"workspaces":0,"tasks":2,"messages":0,"memories":0,"presets":0,"panoDocs":0,"settings":0,"events":0,"triggers":0,"workflows":0,"skills":0,"activeTriggers":[],"addOns":[],"schedules":[],"activeTriggerTexts":[],"scheduleTexts":[],"unchanged":0,"skipped":["x"]},"reasons":[],"notes":[]}}`
+	want := `{"import":{"status":"checked","counts":{"workspaces":0,"tasks":2,"messages":0,"memories":0,"presets":0,"panoDocs":0,"settings":0,"events":0,"triggers":0,"workflows":0,"skills":0,"activeTriggers":[],"addOns":[],"schedules":[],"activeTriggerTexts":[],"scheduleTexts":[],"unchanged":0,"skipped":["x"]},"reasons":[],"notes":[],"approval":"a+b"}}`
 	if res.StatusCode != http.StatusOK || body != want || res.Header.Get("Content-Type") != fiber.MIMEApplicationJSON {
 		t.Errorf("answered %d %s", res.StatusCode, body)
 	}
@@ -123,9 +123,9 @@ func TestImportAccountData(t *testing.T) {
 
 	i.job = entity.AccountImportJob{ID: 9, Status: entity.AccountImportQueued, CreatedAt: at}
 	// Of no said length, and with a name for another's upload.
-	res, body = importCall(t, http.MethodPost, url+"/?confirm=true", io.MultiReader(strings.NewReader("gz")), _uploadHeader, "guess")
-	want = `{"import":{"id":"00000000009","status":"queued","createdAt":"2026-12-29T10:00:00Z","counts":null,"reasons":[],"notes":[]}}`
-	if res.StatusCode != http.StatusAccepted || body != want || !i.saw.Confirm || i.saw.Size != -1 || string(i.file) != "gz" {
+	res, body = importCall(t, http.MethodPost, url+"/?confirm=true&approval=a%2Bb", io.MultiReader(strings.NewReader("gz")), _uploadHeader, "guess")
+	want = `{"import":{"id":"00000000009","status":"queued","createdAt":"2026-12-29T10:00:00Z","counts":null,"reasons":[],"notes":[],"approval":""}}`
+	if res.StatusCode != http.StatusAccepted || body != want || !i.saw.Confirm || i.saw.Approved != "a+b" || i.saw.Size != -1 || string(i.file) != "gz" {
 		t.Errorf("answered %d %s, confirmed %v, read %q of %d", res.StatusCode, body, i.saw.Confirm, i.file, i.saw.Size)
 	}
 }
@@ -195,7 +195,7 @@ func TestGetAccountImport(t *testing.T) {
 	i := &imports{job: entity.AccountImportJob{ID: 9, Status: entity.AccountImportFailed, CreatedAt: at, FinishedAt: &at, AccountImportResult: entity.AccountImportResult{Reasons: []string{"no"}}}}
 	url := importServer(t, i, nil).URL + "/api/v1/account/import"
 	if res, body := importCall(t, http.MethodGet, url, nil); res.StatusCode != http.StatusOK || i.last != 7 ||
-		body != `{"import":{"id":"00000000009","status":"failed","createdAt":"2026-12-29T10:00:00Z","finishedAt":"2026-12-29T10:00:00Z","counts":null,"reasons":["no"],"notes":[]}}` {
+		body != `{"import":{"id":"00000000009","status":"failed","createdAt":"2026-12-29T10:00:00Z","finishedAt":"2026-12-29T10:00:00Z","counts":null,"reasons":["no"],"notes":[],"approval":""}}` {
 		t.Errorf("answered %d %s of %d", res.StatusCode, body, i.last)
 	}
 	i.err = entity.ErrNotFound

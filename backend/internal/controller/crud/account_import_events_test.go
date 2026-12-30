@@ -80,7 +80,7 @@ func TestImportAccountData_EventsComeInNamingTheAccountsOwn(t *testing.T) {
 	})
 	f.Tasks[0].CompletionTriggerType, f.Tasks[0].EventID, f.Tasks[0].WorkflowID = entity.CompletionTriggerWorkflow, evDeployed, evRelease
 	f.Tasks[1].EventID, f.Tasks[1].CompletionTriggerType, f.Tasks[1].FromEventID, f.Tasks[1].WorkflowDepth = evTested, entity.CompletionTriggerEvent, evDeployed, -3
-	n, err := e.c.ImportAccountData(context.Background(), entity.AccountImportRequest{UserID: impUser, PersonID: 77, JobID: 1, File: f})
+	n, err := e.c.ImportAccountData(context.Background(), entity.AccountImportRequest{UserID: impUser, PersonID: 77, JobID: 1, File: f, Approved: e.approved(context.Background(), impUser, f)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -416,7 +416,7 @@ func TestImportAccountData_ATaskKeepsWhatIsHereOfItsLinks(t *testing.T) {
 func TestImportAccountData_OfAPersonWhoLeft(t *testing.T) {
 	e := newCutoffEnv(t)
 	ctx := context.Background()
-	req := entity.AccountImportRequest{UserID: impUser, PersonID: 77, JobID: 1, File: eventsFile()}
+	req := entity.AccountImportRequest{UserID: impUser, PersonID: 77, JobID: 1, File: eventsFile(), Approved: e.approved(ctx, impUser, eventsFile())}
 	if _, err := e.c.ImportAccountData(ctx, req); err != nil {
 		t.Fatal(err)
 	}

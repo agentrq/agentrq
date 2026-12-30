@@ -36,8 +36,10 @@ transaction in `repository/base`.
   the file uses the account's. No trigger or step comes in with allow-all, and
   the person can read every trigger and schedule, title and text, before
   approving: one past what is shown is left out, never switched on unseen. The
-  text is shown as text, with invisible characters written out: an agent reads
-  those too.
+  text is shown as text, with invisible characters written out, and with the
+  guidelines of the event the work publishes: an agent reads those too. The
+  approval names what was shown (`Approval`), and an import that would run
+  anything else is refused, as time passes between the two.
 - **A skill's files are stored before the transaction**, which a slow bucket
   would hold for minutes, and dropped after it unless the skill came in. After
   an `ErrCommit` they stay: the skill may be there. A check reads the skills

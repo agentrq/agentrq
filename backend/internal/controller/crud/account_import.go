@@ -66,7 +66,7 @@ func (c *controller) CheckAccountImport(ctx context.Context, req entity.AccountI
 		return entity.AccountImported{}, importRefusal(err)
 	}
 	n := a.imported()
-	n.ActiveTriggerTexts, n.ScheduleTexts = a.triggerTexts, a.scheduleTexts
+	n.ActiveTriggerTexts, n.ScheduleTexts, n.Approval = a.triggerTexts, a.scheduleTexts, a.approval()
 	return n, nil
 }
 
@@ -98,6 +98,10 @@ func (c *controller) CheckAccountImport(ctx context.Context, req entity.AccountI
 // Then come the add-ons' sections, each with a cutoff of its own, so one that
 // no add-on here read can still come in from a later file.
 //
+// It is refused when it would run a trigger or a schedule other than as the
+// check named by req.Approved showed them: time passes in between, and the
+// account changes.
+//
 // Called with the JobID of the account's last import, it writes nothing and
 // answers what that one brought in.
 //
@@ -128,6 +132,9 @@ func (c *controller) ImportAccountData(ctx context.Context, req entity.AccountIm
 			}
 			if err := a.checkSections(tx); err != nil {
 				return err
+			}
+			if a.approval() != req.Approved {
+				return &entity.AccountImportRefused{Problems: []string{notApproved}}
 			}
 			return a.writeSections(tx)
 		},
@@ -202,8 +209,8 @@ type accountImport struct {
 	// names.
 	skips int
 	// triggerTexts and scheduleTexts are the texts of what n names as
-	// ActiveTriggers and Schedules, and shown their bytes, those of the
-	// triggers given to a section among them.
+	// ActiveTriggers and Schedules, and shown their bytes as JSON, those of
+	// the triggers given to a section among them.
 	triggerTexts, scheduleTexts []string
 	shown                       int
 	// sections are what each add-on's section checked or wrote as, and
@@ -983,11 +990,16 @@ func (p *taskPlan) decide(t entity.AccountExportTask) taskFate {
 		}
 		runs[moment] = false
 	}
+	if m.Status == "cron" {
+		if text, ok := a.show(m.Body, m.EventID); ok {
+			a.n.Schedules, a.scheduleTexts = append(a.n.Schedules, m.Title), append(a.scheduleTexts, text)
+		} else {
+			m.Status, m.CronSchedule, m.CronDueAt, unscheduled = "blocked", "", 0, tooMuchText
+		}
+	}
 	a.rows.Tasks = append(a.rows.Tasks, m)
 	switch {
 	case m.Status == "cron":
-		a.n.Schedules, a.scheduleTexts = append(a.n.Schedules, m.Title), append(a.scheduleTexts, m.Body)
-		a.shown += len(m.Body)
 	case unscheduled != "":
 		a.skip("the schedule of %s is left out, as %s: %.64s", what, unscheduled, t.CronSchedule)
 	}
@@ -1066,9 +1078,6 @@ func (a *accountImport) planTask(t entity.AccountExportTask) (m entity.AccountIm
 	}
 	if status == "cron" && unscheduled == "" && len(a.n.Schedules) == entity.AccountImportMaxSchedules {
 		unscheduled = fmt.Sprintf("an import brings in up to %d schedules", entity.AccountImportMaxSchedules)
-	}
-	if status == "cron" && unscheduled == "" && !a.canShow(t.Body) {
-		unscheduled = tooMuchText
 	}
 	var due int64
 	if status == "cron" && unscheduled == "" {

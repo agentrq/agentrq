@@ -18,7 +18,7 @@ import (
 // FromHTTPRequestToAccountImportUploadRequestEntity says whether the person
 // approved the file they upload. The file is its handler's to give.
 func FromHTTPRequestToAccountImportUploadRequestEntity(c fiber.Ctx) *entity.AccountImportUpload {
-	return &entity.AccountImportUpload{Confirm: c.Query("confirm") == "true"}
+	return &entity.AccountImportUpload{Confirm: c.Query("confirm") == "true", Approved: c.Query("approval")}
 }
 
 // FromAccountImportJobEntityToHTTPResponse is an account's import, nil for
@@ -26,7 +26,7 @@ func FromHTTPRequestToAccountImportUploadRequestEntity(c fiber.Ctx) *entity.Acco
 func FromAccountImportJobEntityToHTTPResponse(j *entity.AccountImportJob) []byte {
 	out := view.AccountImportResponse{}
 	if j != nil {
-		v := view.AccountImport{Status: fromAccountImportStatusEntityToView(j.Status), FinishedAt: j.FinishedAt, Reasons: append([]string{}, j.Reasons...), Notes: append([]string{}, j.Notes...)}
+		v := view.AccountImport{Status: fromAccountImportStatusEntityToView(j.Status), FinishedAt: j.FinishedAt, Reasons: append([]string{}, j.Reasons...), Notes: append([]string{}, j.Notes...), Approval: j.Imported.Approval}
 		if j.ID != 0 {
 			v.ID, v.CreatedAt = monoflake.ID(j.ID).String(), &j.CreatedAt
 		}

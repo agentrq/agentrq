@@ -21,9 +21,10 @@ const AccountImportMaxTriggers = 1000
 // AccountImportMaxSchedules is the same of the scheduled tasks that run again.
 const AccountImportMaxSchedules = 1000
 
-// AccountImportMaxShownText is how much text, in bytes, those triggers and
-// scheduled tasks have together: whoever approves can open each.
-const AccountImportMaxShownText = 8 << 20
+// AccountImportMaxShownText is how much text, in bytes as JSON, those triggers
+// and scheduled tasks have together: whoever approves can open each, and a
+// check's answer holds them all.
+const AccountImportMaxShownText = 2 << 20
 
 const (
 	// AccountImportMaxUpload is the most an upload may be, gzipped as it
@@ -78,6 +79,8 @@ type AccountImportRequest struct {
 	PersonID int64
 	JobID    int64
 	File     *AccountExport
+	// Approved is the Approval of the check whose answer the person approved.
+	Approved string
 }
 
 // AccountImportedCount is how many of a kind an add-on's section brings in.
@@ -112,6 +115,9 @@ type AccountImported struct {
 	// them, and nothing keeps them.
 	ActiveTriggerTexts []string `json:"-"`
 	ScheduleTexts      []string `json:"-"`
+	// Approval stands for all four, "" when there is none of them: an import
+	// runs only what the person approved.
+	Approval string `json:"-"`
 	// Unchanged counts the records left as they are: older than the file
 	// the account imported last, or already the account's.
 	Unchanged int `json:"unchanged"`
@@ -153,6 +159,8 @@ type AccountImportUpload struct {
 	File    io.Reader
 	Size    int64
 	Confirm bool
+	// Approved is the Approval of what they approved.
+	Approved string
 }
 
 // AccountImportJob is an account's import, checked, waiting or over.
@@ -167,6 +175,8 @@ type AccountImportJob struct {
 	// its claim.
 	File     []byte
 	Attempts int
+	// Approved is the Approval of what the person approved.
+	Approved string
 	// Notes are what to know before approving it, a sentence each.
 	Notes []string
 	AccountImportResult

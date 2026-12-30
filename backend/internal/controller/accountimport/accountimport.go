@@ -55,6 +55,7 @@ const (
 	msgCut     = "The upload was cut short; try again"
 	msgBusy    = "An import is already running; you'll see here and get an email when it's done"
 	msgOneFile = "Your last file is still being checked; try again in a minute"
+	msgChanged = "What this file would run here has changed since you read it. Import it again, and read what it runs"
 	msgNoRoom  = "The server is working on other imports; try again in a minute"
 )
 
@@ -166,8 +167,12 @@ func (c *controller) Upload(ctx context.Context, u entity.AccountImportUpload) (
 		}
 		return j, nil
 	}
+	if imported.Approval != u.Approved {
+		return entity.AccountImportJob{}, &entity.AccountImportError{Status: http.StatusConflict, Message: msgChanged}
+	}
 	j := entity.AccountImportJob{
-		ID: c.NextID(), UserID: u.UserID, PersonID: u.PersonID, Status: entity.AccountImportQueued, CreatedAt: time.Now().UTC(), File: gz,
+		Approved: u.Approved,
+		ID:       c.NextID(), UserID: u.UserID, PersonID: u.PersonID, Status: entity.AccountImportQueued, CreatedAt: time.Now().UTC(), File: gz,
 	}
 	if err := c.queue(ctx, j); err != nil {
 		return entity.AccountImportJob{}, err
