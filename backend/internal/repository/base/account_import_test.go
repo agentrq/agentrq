@@ -805,11 +805,13 @@ func TestImportAccount_AnyFailedStatementWritesNothing(t *testing.T) {
 				t.Fatal(err)
 			}
 			var site model.Workspace
+			var here model.Task
 			d.db.Take(&site, 13)
+			d.db.Take(&here, 900)
 			run := lastImport(importRun(func(model.AccountImportState) (model.AccountImportRows, error) {
 				rows := importRows(at)
 				rows.Workspaces = append(rows.Workspaces, model.Workspace{ID: 1001, UserID: aiUser, ForkOfID: 1000, Name: "fork"}, model.Workspace{ID: 1002, UserID: aiUser, Name: "keeps"})
-				rows.TaskStarts = []model.Task{{ID: 900, UserID: aiUser, EventID: 31}}
+				rows.TaskStarts = []model.Task{{ID: 900, UserID: aiUser, Status: "notstarted", UpdatedAt: here.UpdatedAt, EventID: 31}}
 				rows.WorkspaceSettings = []model.AccountImportSettings{{Workspace: model.Workspace{ID: 13, UserID: aiUser, UpdatedAt: site.UpdatedAt, InputSendDelaySeconds: 30}, Columns: []string{"InputSendDelaySeconds"}}}
 				return rows, nil
 			}), model.AccountImport{UserID: aiUser, ExportedAt: at, ImportedAt: at})
@@ -916,7 +918,12 @@ func TestImportAccount_CompletesWhatIsHere(t *testing.T) {
 			var site model.Workspace
 			d.db.Take(&site, 13)
 			start := func(id int64) model.Task {
-				return model.Task{ID: id, UserID: aiUser, ChangedForUserID: aiOther, CompletionTriggerType: 2, EventID: 31, WorkflowID: 35, WorkflowDepth: 1, TriggerID: 33}
+				return model.Task{ID: id, UserID: aiUser, Status: "cron", UpdatedAt: at, ChangedForUserID: aiOther, CompletionTriggerType: 2, EventID: 31, WorkflowID: 35, WorkflowDepth: 1, TriggerID: 33}
+			}
+			with := func(change func(*model.Task)) model.Task {
+				task := start(7000)
+				change(&task)
+				return task
 			}
 			set := func(id int64, seen time.Time) model.AccountImportSettings {
 				return model.AccountImportSettings{Workspace: model.Workspace{ID: id, UserID: aiUser, UpdatedAt: seen, InputSendDelaySeconds: 30, Name: "never"}, Columns: []string{"InputSendDelaySeconds"}}
@@ -931,6 +938,8 @@ func TestImportAccount_CompletesWhatIsHere(t *testing.T) {
 				want error
 			}{
 				"a task linked since":         {bring([]model.Task{start(7000), start(7001)}), ErrVersionConflict},
+				"a task finished since":       {bring([]model.Task{with(func(t *model.Task) { t.Status = "notstarted" })}), ErrVersionConflict},
+				"a task edited since":         {bring([]model.Task{with(func(t *model.Task) { t.UpdatedAt = at.Add(-time.Second) })}), ErrVersionConflict},
 				"another account's task":      {bring([]model.Task{start(7002)}), ErrVersionConflict},
 				"a workspace changed since":   {bring([]model.Task{start(7000)}, set(13, site.UpdatedAt.Add(-time.Second))), ErrVersionConflict},
 				"another account's workspace": {bring(nil, set(20, at)), ErrNotFound},

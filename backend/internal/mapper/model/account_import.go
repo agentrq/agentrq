@@ -157,7 +157,7 @@ func FromAccountImportPlanEntityToRows(p entity.AccountImportPlan, nextID func()
 	}
 	for _, t := range p.TaskStarts {
 		rows.TaskStarts = append(rows.TaskStarts, model.Task{
-			ID: t.ID, UserID: p.UserID, ChangedForUserID: p.PersonID,
+			ID: t.ID, UserID: p.UserID, Status: t.Status, UpdatedAt: t.UpdatedAt, ChangedForUserID: p.PersonID,
 			CompletionTriggerType: t.CompletionTriggerType, EventID: t.EventID, WorkflowID: t.WorkflowID, WorkflowDepth: t.WorkflowDepth, TriggerID: t.FromEventID,
 		})
 	}

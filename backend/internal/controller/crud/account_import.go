@@ -223,8 +223,13 @@ type accountImport struct {
 	// JSON, those of the triggers given to a section among them.
 	triggerTexts, stepTexts, scheduleTexts []string
 	shown                                  int
-	// completedTexts are those of n's CompletedTasks.
+	// older are the imports a file with events has yet to complete, and
+	// completedTexts those of n's CompletedTasks, completedShown their bytes.
+	// unstarted are the tasks not completed, by why.
+	older          []olderFile
 	completedTexts []string
+	completedShown int
+	unstarted      map[string][]string
 	// scheduleTimes are when and where each of Schedules runs.
 	scheduleTimes []string
 	// sections are what each add-on's section checked or wrote as, and
@@ -897,6 +902,7 @@ func (a *accountImport) planTasks(tasks []entity.AccountExportTask) {
 	for _, id := range order {
 		p.settle(id)
 	}
+	a.skipUnstarted()
 }
 
 // parentOf is the task of the file t is under, 0 for none: one that was

@@ -29,6 +29,10 @@ const AccountImportMaxSchedules = 1000
 // file has start something when they are done.
 const AccountImportMaxCompleted = 1000
 
+// AccountImportMaxCompletedText is AccountImportMaxShownText for those tasks:
+// text of their own, so that none of them costs new work its place.
+const AccountImportMaxCompletedText = 1 << 20
+
 // AccountImportMaxShownText is how much text, in bytes as JSON, those triggers,
 // steps and scheduled tasks have together: whoever approves can open each, and a
 // check's answer holds them all.
@@ -360,6 +364,10 @@ type (
 		WorkflowID            int64
 		WorkflowDepth         int
 		FromEventID           int64
+		// Status and UpdatedAt are the task's as it was read: one changed
+		// since is not completed.
+		Status    string
+		UpdatedAt time.Time
 	}
 
 	// AccountImportWorkspaceSettings are settings of the account's workspace

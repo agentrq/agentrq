@@ -248,18 +248,33 @@ func startingTasks(db *gorm.DB, userID int64, ids []int64) ([]model.Task, error)
 
 // startTasks has each of tasks start what it says when it is done, as whose
 // change it says it is. It leaves updated_at alone: the dates stay those of
-// the old server. ErrVersionConflict when one starts something by now, or is
-// gone.
+// the old server. ErrVersionConflict when one was changed since it was read,
+// or is gone.
 func startTasks(tx *gorm.DB, tasks []model.Task) error {
-	for _, t := range tasks {
-		res := tx.Model(&model.Task{}).
-			Where("id = ? AND user_id = ? AND COALESCE(event_id, 0) = 0 AND COALESCE(workflow_id, 0) = 0", t.ID, t.UserID).
-			Select("CompletionTriggerType", "EventID", "WorkflowID", "WorkflowDepth", "TriggerID", "ChangedForUserID").UpdateColumns(&t)
-		if res.Error != nil {
-			return res.Error
+	for chunk := range slices.Chunk(tasks, accountImportBatch) {
+		ids := make([]int64, 0, len(chunk))
+		for _, t := range chunk {
+			ids = append(ids, t.ID)
 		}
-		if res.RowsAffected == 0 {
-			return ErrVersionConflict
+		var rows []model.Task
+		err := tx.Clauses(clause.Locking{Strength: "NO KEY UPDATE"}).Select("id", "status", "updated_at", "event_id", "workflow_id").
+			Where("user_id = ? AND id IN ?", chunk[0].UserID, ids).Order("id asc").Find(&rows).Error
+		if err != nil {
+			return err
+		}
+		now := make(map[int64]model.Task, len(rows))
+		for _, t := range rows {
+			now[t.ID] = t
+		}
+		for _, t := range chunk {
+			if n, there := now[t.ID]; !there || n.Status != t.Status || !n.UpdatedAt.Equal(t.UpdatedAt) || n.EventID != 0 || n.WorkflowID != 0 {
+				return ErrVersionConflict
+			}
+			err := tx.Model(&model.Task{}).Where("id = ? AND user_id = ?", t.ID, t.UserID).
+				Select("CompletionTriggerType", "EventID", "WorkflowID", "WorkflowDepth", "TriggerID", "ChangedForUserID").UpdateColumns(&t).Error
+			if err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -269,7 +284,11 @@ func startTasks(tx *gorm.DB, tasks []model.Task) error {
 // ErrVersionConflict when one was changed since it was read.
 func setWorkspaces(tx *gorm.DB, workspaces []model.AccountImportSettings) error {
 	for _, w := range workspaces {
-		now, err := lockWorkspace(tx, w.ID, w.UserID)
+		var now model.Workspace
+		err := owned(w.ID, w.UserID)(tx.Clauses(clause.Locking{Strength: "NO KEY UPDATE"})).Select("id", "updated_at").Take(&now).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return ErrNotFound
+		}
 		if err != nil {
 			return err
 		}
@@ -313,6 +332,8 @@ func taskRuns(db *gorm.DB, userID int64, held map[int64]model.AccountImportHeld,
 // skill and doc.
 func writeAccountImport(tx *gorm.DB, rows model.AccountImportRows) error {
 	steps := []func() error{
+		// Before any task: who starts one holds its workspace first, then it.
+		func() error { return setWorkspaces(tx, rows.WorkspaceSettings) },
 		func() error {
 			for _, w := range rows.Workspaces {
 				if err := importWorkspace(tx, w); err != nil {
@@ -336,7 +357,6 @@ func writeAccountImport(tx *gorm.DB, rows model.AccountImportRows) error {
 		func() error { return createInBatches(tx, rows.WorkspaceSkills) },
 		func() error { return createInBatches(tx, rows.Tasks) },
 		func() error { return startTasks(tx, rows.TaskStarts) },
-		func() error { return setWorkspaces(tx, rows.WorkspaceSettings) },
 		func() error { return createInBatches(tx, rows.Transitions) },
 		func() error { return createInBatches(tx, rows.Messages) },
 		func() error { return createInBatches(tx, rows.Memories) },

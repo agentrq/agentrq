@@ -48,9 +48,10 @@ transaction in `repository/base`.
   before its transaction too, or SQLite's one writer waits for their YAML.
 - **A skill says nothing of the repository it came from**: a file could make
   that up.
-- **What an older file left short is completed once**, by the first file with
+- **What an older file left short is completed once**, by the next file with
   events (`completes`), and never after: from then on an empty link or a setting
-  that is off is what a person wants. Only a task unchanged since its import, or
+  that is off is what a person wants. "Changed here since" is measured from the
+  import that had the task (`core.older:` in the sections), not the last one. Only a task unchanged since its import, or
   a setting still at its default, and shown by its name here, not the file's. A
   field added to the export has the same gap: complete it here, or name it.
 - **A record holds no list of the file's length**: a million empty ones are a

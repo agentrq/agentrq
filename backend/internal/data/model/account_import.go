@@ -86,8 +86,9 @@ type (
 		Memories    iter.Seq[Memory]
 		Presets     iter.Seq[Preset]
 		PanoDocs    iter.Seq[PanoDoc]
-		// TaskStarts have each task here that starts nothing yet start what its
-		// row says; WorkspaceSettings change workspaces nobody changed since.
+		// TaskStarts have each task here that starts nothing yet, and still has
+		// its row's Status and UpdatedAt, start what the row says;
+		// WorkspaceSettings change workspaces nobody changed since.
 		TaskStarts        []Task
 		WorkspaceSettings []AccountImportSettings
 		// Settings replace the person's groups of the same name.

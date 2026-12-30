@@ -67,7 +67,7 @@ test('an older server\'s file is completed by the updated one\'s', async ({ brow
   const tasks = page.getByTestId('import-completed-tasks')
   await expect(tasks).toContainText('"Weekly release", in "Site", starts workflow "release" after each run (0 9 * * 1)')
   await expect(page.getByTestId('import-completed-workspaces')).toContainText('"Site": notifications (Task Created, Agent Needs You, by email)')
-  await expect(page.getByTestId('import-skipped')).toContainText('what task "Finished there" starts when it is done is left out')
+  await expect(page.getByTestId('import-skipped')).toContainText('is finished on the old server: "Finished there"')
   await tasks.locator('summary').first().click()
   await expect(tasks.getByTestId('import-text')).toContainText('publishEvent')
   await shots(page, 'account-settings-import-completes', tasks)

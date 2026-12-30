@@ -77,6 +77,7 @@ func (a *accountImport) planEvents(file *entity.AccountExport) {
 	}
 	if a.state.Last != nil {
 		a.ev.cutoff = a.state.Last.Sections[eventsCutoff]
+		a.older = olderImports(a.state.Last.Sections)
 	}
 	a.planEventRows(file.Events)
 	a.planTriggers(file.Triggers)
@@ -226,12 +227,17 @@ func (ev *eventImport) tell(e entity.AccountExportEvent) {
 // show is all an agent is told by work of that body that publishes the event,
 // 0 for none, and whether the person can be shown it with all before it.
 func (a *accountImport) show(body string, event int64) (string, bool) {
+	return a.showOf(&a.shown, entity.AccountImportMaxShownText, body, event)
+}
+
+// showOf is show with a limit of its own, of which shown bytes are taken.
+func (a *accountImport) showOf(shown *int, limit int, body string, event int64) (string, bool) {
 	added := a.ev.told[event]
 	size := entity.ShownSize(body) + added.size
-	if a.shown+size > entity.AccountImportMaxShownText {
+	if *shown+size > limit {
 		return "", false
 	}
-	a.shown += size
+	*shown += size
 	return body + publishing(added.AccountExportEvent), true
 }
 

@@ -83,7 +83,7 @@ func TestAccountImportPlanAsRows(t *testing.T) {
 		Presets:    []entity.AccountImportPreset{{ID: 5, AccountExportPreset: entity.AccountExportPreset{WorkspaceID: 1, Name: "ship", Body: "b", CreatedAt: at}}},
 		PanoDocs:   []entity.AccountImportPanoDoc{{AccountExportPanoDoc: entity.AccountExportPanoDoc{ID: 6, Title: "Plan", Markdown: "# p", CreatedAt: at, UpdatedAt: at}, Excerpt: "p", ChecklistDone: 1, ChecklistTotal: 2, TTLDays: 3, ExpiresAt: now}},
 		Settings:   entity.AccountSettings{"display": {"timeFormat": "24h"}},
-		TaskStarts: []entity.AccountImportTaskStart{{ID: 11, CompletionTriggerType: 2, EventID: 12, WorkflowID: 13, WorkflowDepth: 1, FromEventID: 14}},
+		TaskStarts: []entity.AccountImportTaskStart{{ID: 11, CompletionTriggerType: 2, EventID: 12, WorkflowID: 13, WorkflowDepth: 1, FromEventID: 14, Status: "cron", UpdatedAt: at}},
 		WorkspaceSettings: []entity.AccountImportWorkspaceSettings{
 			{ID: 15, UpdatedAt: at, Notifications: &entity.NotificationSettings{TaskCreated: true}, ClearContextDefault: new(bool), InputSendDelaySeconds: &delay}, {ID: 16, UpdatedAt: at},
 		},
@@ -124,7 +124,7 @@ func TestAccountImportPlanAsRows(t *testing.T) {
 	if want := []model.AccountSetting{{UserID: 8, Name: "display", Value: `{"timeFormat":"24h"}`, UpdatedAt: now}}; !reflect.DeepEqual(rows.Settings, want) {
 		t.Errorf("settings %+v, want the person's", rows.Settings)
 	}
-	if want := []model.Task{{ID: 11, UserID: 7, ChangedForUserID: 8, CompletionTriggerType: 2, EventID: 12, WorkflowID: 13, WorkflowDepth: 1, TriggerID: 14}}; !reflect.DeepEqual(rows.TaskStarts, want) {
+	if want := []model.Task{{ID: 11, UserID: 7, Status: "cron", UpdatedAt: at, ChangedForUserID: 8, CompletionTriggerType: 2, EventID: 12, WorkflowID: 13, WorkflowDepth: 1, TriggerID: 14}}; !reflect.DeepEqual(rows.TaskStarts, want) {
 		t.Errorf("task starts %+v", rows.TaskStarts)
 	}
 	set := rows.WorkspaceSettings

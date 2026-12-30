@@ -119,8 +119,9 @@ func TestImportAccountData_Sections(t *testing.T) {
 	}
 	var row model.AccountImport
 	e.db.Where("user_id = ?", impUser).Take(&row)
-	if want := `{"projects":"2026-12-09T10:00:00Z","teams":"2026-12-07T10:00:00Z"}`; row.Sections != want {
-		t.Errorf("section cutoffs %s, want %s", row.Sections, want)
+	// None of the three files had events: each is kept until one that has.
+	if want := `"projects":"2026-12-09T10:00:00Z","teams":"2026-12-07T10:00:00Z"}`; !strings.HasSuffix(row.Sections, want) || strings.Count(row.Sections, olderImport) != 3 {
+		t.Errorf("section cutoffs %s, want %s and three older files", row.Sections, want)
 	}
 }
 

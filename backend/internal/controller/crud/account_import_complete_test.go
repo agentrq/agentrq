@@ -72,7 +72,7 @@ func TestImportAccountData_AFileOfV0285ThenTheUpdatedServers(t *testing.T) {
 		t.Errorf("completes the workspaces\n%s", strings.Join(n.CompletedWorkspaces, "\n"))
 	}
 	skipped(t, n, `workspace "Own" keeps what you set here, not the file's message send delay 60 seconds`, `Clear context before each task off: left out, as workspace "Quiet" is from before`,
-		`what task "Changed" starts when it is done is left out: it was changed here since you imported it`, `what task "Finished there" starts when it is done is left out: it is finished on the old server`)
+		`what a task starts when it is done is left out, as it is finished on the old server: "Finished there"`, `what a task starts when it is done is left out, as it was changed here since you imported it: "Changed"`)
 	if ship := named[model.Task](t, e, "title", "Ship it"); ship.EventID != 0 {
 		t.Errorf("a check completed %+v", ship)
 	}
@@ -156,11 +156,16 @@ func TestImportAccountData_WhatIsNotCompleted(t *testing.T) {
 		"an event the file does not have": {change: func(_ *importEnv, f *entity.AccountExport) {
 			f.Tasks[0].EventID = mfID(mon09, 999)
 		}, tasksN: 1},
-		"more than are shown": {tasks: entity.AccountImportMaxCompleted, tasksN: entity.AccountImportMaxCompleted, skips: []string{"an import completes up to 1000 tasks", "an import completes up to 1000 tasks"}},
+		"more than are shown": {tasks: entity.AccountImportMaxCompleted, tasksN: entity.AccountImportMaxCompleted, skips: []string{`an import completes up to 1000 tasks: "Task 998", "Task 999"`}},
 		"more text than is shown": {tasks: 60, change: func(_ *importEnv, f *entity.AccountExport) {
 			f.Events[0].PayloadGuidelines = strings.Repeat("g", 60_000)
 			f.Triggers, f.Workflows, f.WorkflowSteps = nil, nil, nil
-		}, tasksN: 34},
+		}, tasksN: 17, skips: []string{tooMuchCompleted + `: "Task 15", `}},
+		"many finished there": {tasks: 60, change: func(_ *importEnv, f *entity.AccountExport) {
+			for i := range f.Tasks[2:] {
+				f.Tasks[i+2].Status = "completed"
+			}
+		}, tasksN: 2, skips: []string{`finished on the old server: "Task 0", `}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newCutoffEnv(t)
@@ -182,12 +187,6 @@ func TestImportAccountData_WhatIsNotCompleted(t *testing.T) {
 			}
 			if !strings.HasSuffix(n.CompletedTasks[0], tc.ends) {
 				t.Errorf("says %q", n.CompletedTasks[0])
-			}
-			if name == "more text than is shown" {
-				if !strings.Contains(n.Skipped[0], tooMuchText) {
-					t.Errorf("left out %q", n.Skipped[0])
-				}
-				return
 			}
 			skipped(t, n, tc.skips...)
 		})
@@ -278,4 +277,93 @@ func TestNotifiedNamesEverySwitch(t *testing.T) {
 	if got := notified(&entity.NotificationSettings{Channels: []string{entity.NotificationEmail}}); got != nil {
 		t.Errorf("nothing is named %q", got)
 	}
+}
+
+// A task is as it came in when nobody changed it after the import that had
+// it, however many came later; and an older file after a newer one is
+// completed too, but what the newer one had is not.
+func TestImportAccountData_CompletesByTheImportThatHadTheTask(t *testing.T) {
+	ctx := context.Background()
+	e := newCutoffEnv(t)
+	step := func(job int64, f *entity.AccountExport) entity.AccountImported {
+		t.Helper()
+		n, err := e.bring(ctx, impUser, job, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	open := func(id int64, title string, at time.Time) entity.AccountExportTask {
+		task := cutoffTask(id, monSite, 0, title, at)
+		task.Status = "notstarted"
+		return task
+	}
+	monday := mondayFile()
+	monday.Tasks[0].Status = "notstarted"
+	step(1, monday)
+	e.db.Model(&model.Task{}).Where("id = ?", monFix).Update("title", "Fix it now")
+	wednesday, thursday := tue10.Add(24*time.Hour), tue10.Add(48*time.Hour)
+	second := mondayFile()
+	second.ExportedAt = wednesday
+	second.Tasks = append(second.Tasks, open(mfID(tue10, 1), "Late", tue10))
+	step(2, second)
+	f := linked(open(mfID(tue10, 1), "Late", tue10))
+	f.ExportedAt = thursday
+	n := step(3, f)
+	if len(n.CompletedTasks) != 1 || !strings.HasPrefix(n.CompletedTasks[0], `"Late"`) {
+		t.Errorf("completed %q", n.CompletedTasks)
+	}
+	skipped(t, n, `it was changed here since you imported it: "Fix it now"`)
+
+	// Another older file, and one with events after it.
+	e.db.Model(&model.Task{}).Where("1 = 1").UpdateColumns(map[string]any{"event_id": 0, "completion_trigger_type": 0})
+	at := thursday.Add(time.Hour)
+	third := mondayFile()
+	third.ExportedAt = at.Add(time.Hour)
+	third.Tasks = append(third.Tasks, open(mfID(at, 1), "Newest", at))
+	if n := step(4, third); n.Tasks != 1 {
+		t.Fatalf("imported %+v", n)
+	}
+	f = linked(open(mfID(tue10, 1), "Late", tue10), open(mfID(at, 1), "Newest", at))
+	f.ExportedAt = at.Add(2 * time.Hour)
+	off := false
+	f.Workspaces[1].ClearContextDefault = &off
+	if n := step(5, f); len(n.CompletedTasks) != 1 || !strings.HasPrefix(n.CompletedTasks[0], `"Newest"`) || len(n.CompletedWorkspaces) != 0 {
+		t.Errorf("completed %q and %q", n.CompletedTasks, n.CompletedWorkspaces)
+	}
+}
+
+func TestBroughtInIsOfNoTaskMadeAfterTheOlderFiles(t *testing.T) {
+	a := &accountImport{older: []olderFile{{exportedAt: mon10, importedAt: mon12}}}
+	if _, older := a.broughtIn(tueNew); older {
+		t.Error("an older file had a task made after it")
+	}
+	if at, older := a.broughtIn(monFix); !older || !at.Equal(mon12) {
+		t.Errorf("the task came in at %v, %v", at, older)
+	}
+}
+
+// Whose tasks were all moved into another workspace here gives it nothing.
+func TestImportAccountData_TwoWorkspacesThatAreOneHere(t *testing.T) {
+	ctx := context.Background()
+	e := newCutoffEnv(t)
+	files := []*entity.AccountExport{mondayFile(), eventsFile()}
+	for _, f := range files {
+		task := cutoffTask(monAtTen, monPart, 0, "Other", mon09)
+		f.Workspaces = append(f.Workspaces, entity.AccountExportWorkspace{ID: monPart, Name: "Second", CreatedAt: mon09})
+		f.Tasks = append(f.Tasks[:1:1], task)
+	}
+	if _, err := e.bring(ctx, impUser, 1, files[0]); err != nil {
+		t.Fatal(err)
+	}
+	site := named[model.Workspace](t, e, "name", "Site")
+	e.db.Model(&model.Task{}).Where("id = ?", monAtTen).UpdateColumn("workspace_id", site.ID)
+	files[1].ExportedAt = tue10
+	soon := 30
+	files[1].Workspaces[2].InputSendDelaySeconds = &soon
+	n, err := e.bring(ctx, impUser, 2, files[1])
+	if err != nil || len(n.CompletedWorkspaces) != 0 {
+		t.Fatalf("completed %q, %v", n.CompletedWorkspaces, err)
+	}
+	skipped(t, n, `message send delay 30 seconds: left out, as workspace "Second" of the file is one of several whose tasks are now in "Site" here`)
 }
