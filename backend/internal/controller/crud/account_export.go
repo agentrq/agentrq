@@ -7,6 +7,7 @@ package crud
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -38,9 +39,9 @@ const (
 )
 
 // exportWait is how long an export waits for its turn: with the wait for room
-// for its file, less than the minute a proxy gives a request. A test's is
+// for its file, a third of the minute a proxy gives a request. A test's is
 // shorter.
-var exportWait = 25 * time.Second
+var exportWait = 10 * time.Second
 
 // AccountExportController gathers everything an account owns, for the person
 // to download.
@@ -57,23 +58,32 @@ type AccountExportController interface {
 // It hands write a part at a time, in the order of the file, and keeps none:
 // a large account would take most of a small server's memory. For the same
 // reason a server writes one export at a time, and none while it reads an
-// import; who waits too long gets entity.ErrAccountExportBusy, uncounted.
-func (c *controller) ExportAccountData(ctx context.Context, req entity.ExportAccountDataRequest, write func(part *entity.AccountExport) error) (*entity.AccountExported, error) {
+// import; who waits too long gets entity.ErrAccountExportBusy. That one, and
+// one that fails, is not counted.
+func (c *controller) ExportAccountData(ctx context.Context, req entity.ExportAccountDataRequest, write func(part *entity.AccountExport) error) (_ *entity.AccountExported, failed error) {
 	uid := monoflake.IDFromBase62(req.UserID).Int64()
 	if uid == 0 {
 		return nil, fmt.Errorf("invalid request")
 	}
+	person := cmp.Or(monoflake.IDFromBase62(req.PersonID).Int64(), uid)
+	// Before its turn, which one past the cap would only take from others.
+	counted, err := c.countAccountExport(ctx, uid, time.Now().UTC())
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		// One nobody waited for stays counted: the server did its work.
+		if failed != nil && ctx.Err() == nil && counted != 0 {
+			failed = errors.Join(failed, c.repository.ForgetAccountExport(ctx, counted))
+		}
+	}()
 	leave, ok := c.bigWork.Take(ctx, exportWait)
 	if !ok {
 		return nil, entity.ErrAccountExportBusy
 	}
 	defer leave()
 	defer bigwork.Lighter()()
-	person := cmp.Or(monoflake.IDFromBase62(req.PersonID).Int64(), uid)
 	now := time.Now().UTC()
-	if err := c.countAccountExport(ctx, uid, now); err != nil {
-		return nil, err
-	}
 	x := &accountExport{c: c, uid: uid, now: now, write: write}
 	settings, err := c.repository.ListAccountSettings(ctx, person)
 	if err != nil {
@@ -268,30 +278,31 @@ func dropLater(e *entity.AccountExport) {
 
 // countAccountExport keeps this download and refuses it when it is past the
 // cap. Kept first and counted after, so two downloads at once cannot both
-// slip under it; a refused one is forgotten again.
-func (c *controller) countAccountExport(ctx context.Context, uid int64, now time.Time) error {
+// slip under it; a refused one is forgotten again. It answers its id, 0 when
+// nothing is counted.
+func (c *controller) countAccountExport(ctx context.Context, uid int64, now time.Time) (int64, error) {
 	limit := AccountMaxExportsPerDay
 	if limit <= 0 {
-		return nil
+		return 0, nil
 	}
 	id := c.idgen.NextID()
 	if err := c.repository.RecordAccountExport(ctx, model.AccountExport{ID: id, UserID: uid, CreatedAt: now}); err != nil {
-		return err
+		return 0, err
 	}
 	times, err := c.repository.ListAccountExportsSince(ctx, uid, now.Add(-exportWindow))
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if len(times) <= limit {
-		return nil
+		return id, nil
 	}
 	if err := c.repository.ForgetAccountExport(ctx, id); err != nil {
-		return err
+		return 0, err
 	}
 	// This one is the newest. Of the others, a slot frees when all but
 	// limit-1 of them have aged out.
 	others := times[:len(times)-1]
-	return &entity.AccountExportThrottled{Limit: limit, RetryAt: others[len(others)-limit].Add(exportWindow)}
+	return 0, &entity.AccountExportThrottled{Limit: limit, RetryAt: others[len(others)-limit].Add(exportWindow)}
 }
 
 // appendExportTasks adds a page of tasks to out, each with its messages.

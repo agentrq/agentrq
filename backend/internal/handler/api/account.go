@@ -6,6 +6,7 @@ package api
 
 import (
 	"compress/gzip"
+	"context"
 	"net/http"
 
 	"github.com/gofiber/fiber/v3"
@@ -81,7 +82,11 @@ func (h *handler) exportAccountData() fiber.Handler {
 		name, _ := c.Locals("user_name").(string)
 		ctx, cancel := newContext(c)
 		defer cancel()
-		file, err := h.exports.hold(ctx)
+		// Whoever leaves gives up their place.
+		ctx, stop := context.WithTimeout(ctx, _exportMost)
+		defer stop()
+		defer context.AfterFunc(h.uploads.asker(c), stop)()
+		file, err := h.exports.hold(ctx, signedin.AccountID(c))
 		if err != nil {
 			e, status := mapper.FromErrorToHTTPResponse(err)
 			c.Status(status)

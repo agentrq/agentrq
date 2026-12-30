@@ -24,21 +24,35 @@ const (
 
 // _exportWait is how long an export waits for one of the places; a test's is
 // shorter.
-var _exportWait = 15 * time.Second
+var _exportWait = 10 * time.Second
 
-// exportFiles holds the exports' files.
-type exportFiles struct{ room *bigwork.Turns }
+// _exportMost is how long an export may take to write, its wait for its turn
+// included: all others wait for it. A test's is shorter.
+var _exportMost = 3 * time.Minute
+
+// exportFiles holds the exports' files, one of each account's.
+type exportFiles struct {
+	room *bigwork.Turns
+	of   sync.Map // the accounts that have one
+}
 
 func newExportFiles() *exportFiles { return &exportFiles{room: bigwork.New(_exportsHeld)} }
 
-// hold makes an empty file, once there is room for it. Close gives the room
-// up.
-func (f *exportFiles) hold(ctx context.Context) (*exportFile, error) {
+// hold makes an empty file for account, once there is room for it. Close gives
+// the room up.
+func (f *exportFiles) hold(ctx context.Context, account string) (*exportFile, error) {
+	if _, has := f.of.LoadOrStore(account, true); has {
+		return nil, entity.ErrAccountExportRunning
+	}
 	leave, ok := f.room.Take(ctx, _exportWait)
 	if !ok {
+		f.of.Delete(account)
 		return nil, entity.ErrAccountExportBusy
 	}
-	return &exportFile{leave: sync.OnceFunc(leave)}, nil
+	return &exportFile{leave: sync.OnceFunc(func() {
+		f.of.Delete(account)
+		leave()
+	})}, nil
 }
 
 // exportFile is a file in memory. It is whole before the answer begins, so

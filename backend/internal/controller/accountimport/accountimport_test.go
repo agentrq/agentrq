@@ -524,7 +524,7 @@ func TestAServerWorksOnOneFileAtATime(t *testing.T) {
 	busy := func() {
 		t.Helper()
 		_, err := e.Upload(context.Background(), upload(export(t), false))
-		refusedAs(t, err, http.StatusServiceUnavailable, msgNoRoom)
+		refusedAs(t, err, http.StatusConflict, msgNoRoom)
 	}
 	busy()
 	leaveWork()

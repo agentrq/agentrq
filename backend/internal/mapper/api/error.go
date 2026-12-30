@@ -203,8 +203,13 @@ func FromErrorToStatus(err error) (int, string) {
 		}
 		msg = handOffErr.Message
 	} else if errors.Is(err, entity.ErrAccountExportBusy) {
-		code = http.StatusServiceUnavailable
+		// Not a 503, which has the web app take the server for overloaded and
+		// stop its calls.
+		code = http.StatusConflict
 		msg = entity.ErrAccountExportBusy.Error()
+	} else if errors.Is(err, entity.ErrAccountExportRunning) {
+		code = http.StatusConflict
+		msg = entity.ErrAccountExportRunning.Error()
 	} else if errors.As(err, &exportErr) {
 		code = http.StatusTooManyRequests
 		msg = exportErr.Error()

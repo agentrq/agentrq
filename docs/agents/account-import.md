@@ -31,6 +31,10 @@ transaction in `repository/base`.
   (`bigwork`): whole, two of a large account ended a 1 GB server. Its parts
   come in the file's order, and only the gzipped file is held, as its answer
   begins with what an import would not take.
+- **Whoever stops reading, or leaves, gives up the export's place.** A file
+  waits in memory for its download and only three fit: without the deadline in
+  `Uploads.download` three stalled ones end everybody's exports. Too busy is a
+  409: a 503 has the web app stop all its calls.
 - **An add-on's section may be 64 MB, any other record 16 MB.** A larger section
   is read to nowhere, so it never costs the rest of the file. The export says
   what an import would not take (`TooLargeToImport`): a new limit goes there too.

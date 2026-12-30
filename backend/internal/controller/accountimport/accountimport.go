@@ -198,7 +198,7 @@ func (c *controller) Last(ctx context.Context, userID int64) (entity.AccountImpo
 func enter(ctx context.Context, room *bigwork.Turns) (leave func(), err error) {
 	leave, ok := room.Take(ctx, roomWait)
 	if !ok {
-		return nil, &entity.AccountImportError{Status: http.StatusServiceUnavailable, Message: msgNoRoom}
+		return nil, &entity.AccountImportError{Status: http.StatusConflict, Message: msgNoRoom}
 	}
 	return leave, nil
 }
@@ -319,7 +319,7 @@ func (c *controller) unpack(gz []byte) *entity.AccountExport {
 func (c *controller) refused(ctx context.Context, u entity.AccountImportUpload, err error) error {
 	var file *entity.AccountImportError
 	var rules *entity.AccountImportRefused
-	if errors.As(err, &rules) || errors.As(err, &file) && file.Status != http.StatusServiceUnavailable {
+	if errors.As(err, &rules) || errors.As(err, &file) && file.Message != msgNoRoom {
 		c.count(ctx, entity.AccountImportOutcomeRefused, u.UserID)
 	}
 	return err

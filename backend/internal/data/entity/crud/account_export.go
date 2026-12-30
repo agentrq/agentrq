@@ -29,6 +29,10 @@ func (e *AccountExportThrottled) Error() string {
 // other accounts' files for too long.
 const ErrAccountExportBusy err = "The server is working on other exports and imports; try again in a minute"
 
+// ErrAccountExportRunning is an export refused because the account's last one
+// is still being written or downloaded.
+const ErrAccountExportRunning err = "Your data is being exported already; wait until that download is done"
+
 // AccountExportVersion is the shape of an export; it changes when a field
 // changes meaning or goes, not when one is added.
 const AccountExportVersion = 1

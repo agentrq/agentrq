@@ -8,8 +8,12 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"github.com/gofiber/fiber/v3/middleware/adaptor"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -33,13 +37,18 @@ type exportCrud struct {
 	saw      entity.ExportAccountDataRequest
 	sections map[string]entity.AccountExportSection
 	notes    []string
+	// during is run with half of the file written.
+	during func(context.Context)
 }
 
-func (e *exportCrud) ExportAccountData(_ context.Context, req entity.ExportAccountDataRequest, write func(*entity.AccountExport) error) (*entity.AccountExported, error) {
+func (e *exportCrud) ExportAccountData(ctx context.Context, req entity.ExportAccountDataRequest, write func(*entity.AccountExport) error) (*entity.AccountExported, error) {
 	e.saw = req
 	at := time.Date(2026, 11, 28, 18, 0, 0, 0, time.UTC)
 	if err := write(&entity.AccountExport{Version: entity.AccountExportVersion, ExportedAt: at, Profile: entity.AccountExportProfile{Email: req.Email, Name: req.Name}}); err != nil {
 		return nil, err
+	}
+	if e.during != nil {
+		e.during(ctx)
 	}
 	// It may fail with half of the file written.
 	if e.err != nil {
@@ -63,7 +72,7 @@ func exportRequest(t *testing.T, c crud.Controller, locals map[string]any) *http
 	})
 	h := &handler{crud: c, router: app.Group(""), exports: newExportFiles()}
 	h.registerAccountRoutes()
-	res, err := app.Test(httptest.NewRequest(http.MethodGet, "/account/export", nil))
+	res, err := app.Test(httptest.NewRequest(http.MethodGet, "/account/export", nil), fiber.TestConfig{Timeout: 30 * time.Second})
 	if err != nil {
 		t.Fatalf("GET /account/export: %v", err)
 	}
@@ -175,7 +184,7 @@ func TestExportAccountData_IsOfTheAccountWorkedOn(t *testing.T) {
 				req := httptest.NewRequest(http.MethodGet, path, nil)
 				req.AddCookie(&http.Cookie{Name: "at", Value: token})
 				req.Header.Set(auth.PageAccountHeader, tc.account)
-				res, err := app.Test(req)
+				res, err := app.Test(req, fiber.TestConfig{Timeout: 30 * time.Second})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -232,7 +241,7 @@ func TestExportAccountData_HoldsSoManyFiles(t *testing.T) {
 	h := &handler{crud: c, router: app.Group(""), exports: files}
 	h.registerAccountRoutes()
 	get := func() *http.Response {
-		res, err := app.Test(httptest.NewRequest(http.MethodGet, "/account/export", nil))
+		res, err := app.Test(httptest.NewRequest(http.MethodGet, "/account/export", nil), fiber.TestConfig{Timeout: 30 * time.Second})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -247,23 +256,114 @@ func TestExportAccountData_HoldsSoManyFiles(t *testing.T) {
 			t.Fatalf("export %d answered %d", i, res.StatusCode)
 		}
 	}
-	for range _exportsHeld {
-		file, err := files.hold(context.Background())
+	for i := range _exportsHeld {
+		file, err := files.hold(context.Background(), fmt.Sprint(i))
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer file.Close()
 	}
+	if _, err := files.hold(context.Background(), "0"); !errors.Is(err, entity.ErrAccountExportRunning) {
+		t.Errorf("a second of one account: %v", err)
+	}
 	c.saw = entity.ExportAccountDataRequest{UserID: "nobody"}
 	res := get()
 	body, _ := io.ReadAll(res.Body)
-	if res.StatusCode != http.StatusServiceUnavailable || !strings.Contains(string(body), "try again in a minute") || c.saw.UserID != "nobody" {
+	if res.StatusCode != http.StatusConflict || !strings.Contains(string(body), "try again in a minute") || c.saw.UserID != "nobody" {
 		t.Errorf("answered %d %s, and asked for %+v", res.StatusCode, body, c.saw)
 	}
-	// With one, the web app stops all its calls until then.
-	if got := res.Header.Get(fiber.HeaderRetryAfter); got != "" {
-		t.Errorf("Retry-After %q, want none", got)
+	// It left no claim on the account.
+	if _, has := files.of.Load(""); has {
+		t.Error("an account that found no room has an export under way")
 	}
+}
+
+// exportServer is the export route on a real server, as the app serves it.
+func exportServer(t *testing.T, c *exportCrud) (string, *exportFiles) {
+	t.Helper()
+	app := fiber.New()
+	h := &handler{crud: c, router: app.Group("/api/v1"), exports: newExportFiles(), uploads: &Uploads{}}
+	h.registerAccountRoutes()
+	s := httptest.NewServer(h.uploads.Handler(adaptor.FiberApp(app)))
+	t.Cleanup(s.Close)
+	return s.URL + "/api/v1/account/export", h.exports
+}
+
+// free waits until no export holds a place.
+func (f *exportFiles) free(t *testing.T) {
+	t.Helper()
+	for range _exportsHeld {
+		leave, ok := f.room.Take(context.Background(), 5*time.Second)
+		if !ok {
+			t.Fatal("an export kept its place")
+		}
+		defer leave()
+	}
+}
+
+// Who leaves while it is written, and one that takes too long, give their
+// place and turn up.
+func TestExportAccountData_EndsWithWhoAskedForIt(t *testing.T) {
+	before := _exportMost
+	t.Cleanup(func() { _exportMost = before })
+	for name, leaves := range map[string]bool{"who left": true, "too long": false} {
+		t.Run(name, func(t *testing.T) {
+			_exportMost = time.Minute
+			if !leaves {
+				_exportMost = 20 * time.Millisecond
+			}
+			ctx, leave := context.WithCancel(context.Background())
+			defer leave()
+			c := &exportCrud{err: errors.New("cut short")}
+			ended := make(chan struct{})
+			c.during = func(ctx context.Context) {
+				if leaves {
+					leave()
+				}
+				<-ctx.Done()
+				close(ended)
+			}
+			url, files := exportServer(t, c)
+			rq, _ := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+			if res, err := http.DefaultClient.Do(rq); err == nil {
+				res.Body.Close()
+			}
+			select {
+			case <-ended:
+			case <-time.After(5 * time.Second):
+				t.Fatal("it goes on")
+			}
+			files.free(t)
+		})
+	}
+}
+
+// A download that stops being read gives its place up, and one that is read
+// comes whole, with the connection good for the next.
+func TestExportAccountData_AStalledDownloadIsCut(t *testing.T) {
+	before := _uploadGrace
+	t.Cleanup(func() { _uploadGrace = before }) // once the server is closed
+	_uploadGrace = 500 * time.Millisecond
+	random := make([]byte, 24<<20)
+	_, _ = rand.Read(random)
+	c := &exportCrud{sections: map[string]entity.AccountExportSection{"teams": {Data: []byte(`"` + hex.EncodeToString(random) + `"`)}}}
+	url, files := exportServer(t, c)
+	for range 2 {
+		res, err := http.Get(url)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n, err := io.Copy(io.Discard, res.Body)
+		if res.Body.Close(); err != nil || n != res.ContentLength || n < 24<<20 {
+			t.Fatalf("read %d of %d bytes, %v", n, res.ContentLength, err)
+		}
+	}
+	res, err := http.Get(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	files.free(t)
 }
 
 func TestExportFile_IsReadAsItWasWritten(t *testing.T) {

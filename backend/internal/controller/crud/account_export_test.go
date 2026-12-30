@@ -454,11 +454,14 @@ func TestExportAccountData_WaitsForItsTurn(t *testing.T) {
 	before := exportWait
 	exportWait = time.Millisecond
 	t.Cleanup(func() { exportWait = before })
-	e := newMachineTelemetryEnv(t) // which expects no call: nothing is counted
+	e := newMachineTelemetryEnv(t)
+	e.idgen.EXPECT().NextID().Return(int64(77))
+	e.repo.EXPECT().RecordAccountExport(gomock.Any(), gomock.Any()).Return(nil)
+	e.repo.EXPECT().ListAccountExportsSince(gomock.Any(), testUserID, gomock.Any()).Return([]time.Time{{}}, nil)
+	e.repo.EXPECT().ForgetAccountExport(gomock.Any(), int64(77)).Return(nil)
 	turns := e.controller.(*controller).bigWork
 	leave, _ := turns.Take(context.Background(), 0)
-	_, err := exportWhole(e.controller, exportRequest())
-	if !errors.Is(err, entity.ErrAccountExportBusy) {
+	if _, err := exportWhole(e.controller, exportRequest()); !errors.Is(err, entity.ErrAccountExportBusy) {
 		t.Fatalf("returned %v, want ErrAccountExportBusy", err)
 	}
 	leave()
@@ -512,5 +515,35 @@ func TestExportAccountData_StopsWhenItCannotWrite(t *testing.T) {
 		if !errors.Is(err, full) || len(*e.events) != 0 {
 			t.Fatalf("part %d could not be written, and the export returned %v and published %v", at, err, *e.events)
 		}
+	}
+}
+
+// One that fails is no export of the day, unless who asked has gone: who leaves
+// each one early would never be past the cap.
+func TestExportAccountData_AFailedOneIsNotCounted(t *testing.T) {
+	failed := errors.New("away")
+	for name, leaves := range map[string]bool{"failed": false, "left": true} {
+		t.Run(name, func(t *testing.T) {
+			exportCap(t, 2)
+			e := newMachineTelemetryEnv(t)
+			ctx, leave := context.WithCancel(context.Background())
+			defer leave()
+			e.idgen.EXPECT().NextID().Return(int64(77))
+			e.repo.EXPECT().RecordAccountExport(gomock.Any(), gomock.Any()).Return(nil)
+			e.repo.EXPECT().ListAccountExportsSince(gomock.Any(), testUserID, gomock.Any()).Return([]time.Time{{}}, nil)
+			e.repo.EXPECT().ListAccountSettings(gomock.Any(), testUserID).DoAndReturn(func(context.Context, int64) ([]model.AccountSetting, error) {
+				if leaves {
+					leave()
+				}
+				return nil, failed
+			})
+			if !leaves {
+				e.repo.EXPECT().ForgetAccountExport(gomock.Any(), int64(77)).Return(nil)
+			}
+			_, err := e.controller.ExportAccountData(ctx, exportRequest(), func(*entity.AccountExport) error { return nil })
+			if !errors.Is(err, failed) {
+				t.Errorf("returned %v", err)
+			}
+		})
 	}
 }
