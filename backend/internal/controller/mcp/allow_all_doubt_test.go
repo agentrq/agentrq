@@ -13,8 +13,10 @@ import (
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/service/mcp"
 	mock_auth "github.com/agentrq/agentrq/backend/internal/service/mocks/auth"
 	"github.com/golang/mock/gomock"
+	"github.com/mustafaturan/monoflake"
 )
 
 const (
@@ -481,7 +483,7 @@ func TestEveryTaskGivenLatelyHasASay(t *testing.T) {
 	})
 	t.Run("to another agent, naming none then", func(t *testing.T) {
 		b := boardBesideCodex(t, allowingAll(namedTask(taskA, "ongoing", claude)), agentTask(taskB, "notstarted"))
-		b.ps.noteGiven("acp1:x", *b.task(taskB))
+		b.ps.noteGiven("acp1:x", *b.task(taskB), false)
 		b.task(taskB).Status, b.task(taskB).ChosenAgentID, b.task(taskB).UpdatedAt = "ongoing", agentID("codex"), time.Now()
 		b.expect(t, taskA, true)
 	})
@@ -499,7 +501,7 @@ func TestWhichNotStartedTaskIsKnown(t *testing.T) {
 		{"none given", nil, nil, false},
 		{"given before", func(_ *testing.T, b *taskBoard) { b.push(taskC) }, nil, true},
 		{"given after it was asked", nil, func(_ *testing.T, b *taskBoard) { b.push(taskC) }, false},
-		{"given to another agent", func(_ *testing.T, b *taskBoard) { b.ps.noteGiven("acp1:x", agentTask(taskC, "notstarted")) }, nil, false},
+		{"given to another agent", func(_ *testing.T, b *taskBoard) { b.ps.noteGiven("acp1:x", agentTask(taskC, "notstarted"), false) }, nil, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b := pushable(t, allowingAll(namedTask(taskA, "blocked", claude)), namedTask(taskB, "notstarted", claude), allowingAll(namedTask(taskC, "notstarted", claude)))
@@ -538,6 +540,65 @@ func TestAPushThatFailsGivesNothing(t *testing.T) {
 	}
 }
 
+// readByID has a session read a task by its id.
+func (b *taskBoard) readByID(t *testing.T, ss *mcp.ServerSession, id int64) {
+	t.Helper()
+	if res, _, _ := b.ps.handleGetTask(context.Background(), callOn(ss), GetTaskParams{TaskID: monoflake.ID(id).String()}); res.IsError {
+		t.Fatalf("get failed: %s", toolResultText(res))
+	}
+}
+
+// A not started task read by its id has a say as one given has, if it is the
+// reader's to run.
+func TestATaskReadByItsIDHasASay(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		task    entity.Task
+		ago     time.Duration
+		cli     bool
+		unasked bool
+	}{
+		{"off", agentTask(taskB, "notstarted"), 0, false, false},
+		{"off, a while ago", agentTask(taskB, "notstarted"), recent, false, false},
+		{"off, longer ago", agentTask(taskB, "notstarted"), old, false, true},
+		{"off, through agentrq-ws", agentTask(taskB, "notstarted"), 0, true, false},
+		{"on", allowingAll(agentTask(taskB, "notstarted")), 0, false, true},
+		{"another agent's", namedTask(taskB, "notstarted", "codex"), 0, false, true},
+		{"the human's", humanTask(taskB, "notstarted"), 0, false, true},
+		{"closed", agentTask(taskB, "completed"), 0, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := boardBesideCodex(t, allowingAll(namedTask(taskA, "ongoing", claude)), tc.task)
+			reader := b.ss
+			if tc.cli {
+				reader = cliSession(t, b.ps)
+			}
+			b.readByID(t, reader, taskB)
+			b.ps.noteHands(func(n *handNotes) {
+				for i := range n.given {
+					n.given[i].at = n.given[i].at.Add(-tc.ago)
+				}
+			})
+			b.expect(t, taskA, tc.unasked)
+		})
+	}
+}
+
+// A read by id may be a look alone: another not started task keeps its say, and
+// the request stays with the task given.
+func TestAReadByIDTellsNotWhatTheSessionIsOn(t *testing.T) {
+	b := pushable(t, allowingAll(namedTask(taskA, "blocked", claude)), namedTask(taskB, "notstarted", claude), allowingAll(namedTask(taskC, "notstarted", claude)))
+	putOn(b.ps, "sess-agent", taskA)
+	b.readByID(t, b.ss, taskC)
+	b.expect(t, taskA, false)
+
+	b = pushable(t, allowingAll(agentTask(taskB, "notstarted")), allowingAll(agentTask(taskC, "notstarted")))
+	b.push(taskB)
+	b.readByID(t, b.ss, taskC)
+	b.readByID(t, b.ss, taskB)
+	b.expect(t, taskB, true)
+}
+
 // For a while after a start it is not known what was given before: every not
 // started task that may have been has a say, and those alone.
 func TestANotStartedTaskAfterAStart(t *testing.T) {
@@ -570,9 +631,9 @@ func TestANotStartedTaskAfterAStart(t *testing.T) {
 func TestTheGivenTasksRememberedAreBounded(t *testing.T) {
 	b := newTaskBoard(t)
 	for i := range givenKept + 2 {
-		b.ps.noteGiven("sess-agent", entity.Task{ID: int64(1000 + i)})
+		b.ps.noteGiven("sess-agent", entity.Task{ID: int64(1000 + i)}, false)
 	}
-	b.ps.noteGiven("sess-agent", entity.Task{ID: 1002}) // again
+	b.ps.noteGiven("sess-agent", entity.Task{ID: 1002}, false) // again
 	notes := b.ps.hands()
 	if len(notes.given) != givenKept || notes.given[0].id != 1003 || notes.from.IsZero() || notes.from.After(notes.given[0].at) {
 		t.Errorf("kept %d from %v, the first %+v", len(notes.given), notes.from, notes.given[0])
@@ -626,7 +687,7 @@ func TestACommandForTheFirstTaskGiven(t *testing.T) {
 // place for a request.
 func TestATaskGivenToNoSession(t *testing.T) {
 	b := boardBesideCodex(t, allowingAll(namedTask(taskA, "ongoing", claude)), agentTask(taskB, "notstarted"))
-	b.ps.noteGiven("", *b.task(taskB))
+	b.ps.noteGiven("", *b.task(taskB), false)
 	if got := b.ps.givenInstead(context.Background(), "", agentlink.PermissionRequest{}, 0); got != 0 {
 		t.Errorf("shown on %d, want none", got)
 	}

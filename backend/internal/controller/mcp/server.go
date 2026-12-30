@@ -947,7 +947,7 @@ func (ps *WorkspaceServer) SendChannelNotification(ctx context.Context, taskID i
 			ps.confirm(sess, sent{stream: stream, taskID: taskID, ids: agentlink.MessagesOf(ctx)})
 			if t.Status == "notstarted" {
 				t.ChosenAgentID = agentID
-				ps.noteGiven(sessID, t)
+				ps.noteGiven(sessID, t, false)
 			}
 		}
 	}
@@ -2759,7 +2759,7 @@ func (ps *WorkspaceServer) handleGetTask(ctx context.Context, req *mcp.CallToolR
 
 		// Not started yet: an agent still on a task is only looking ahead.
 		ps.offerSessionTask(ctx, sessionIDOf(req), task, false)
-		ps.noteGiven(sessionIDOf(req), task)
+		ps.noteGiven(sessionIDOf(req), task, false)
 	} else {
 		id := monoflake.IDFromBase62(params.TaskID)
 		if id == 0 {
@@ -2773,6 +2773,9 @@ func (ps *WorkspaceServer) handleGetTask(ctx context.Context, req *mcp.CallToolR
 			return toolError("failed to get task: %v", err), nil, nil
 		}
 		task = t
+		if task.Status == "notstarted" && task.Assignee != "human" && ps.mayRun(ps.readerOf(req), task) {
+			ps.noteGiven(sessionIDOf(req), task, true)
+		}
 	}
 
 	var sb strings.Builder

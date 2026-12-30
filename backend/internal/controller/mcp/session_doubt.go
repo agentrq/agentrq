@@ -51,7 +51,7 @@ func (ps *WorkspaceServer) eachAllows(ctx context.Context, sessID string, t enti
 	}
 	given, known := map[int64]time.Time{}, map[int64]bool{} // known: to this session, by then
 	for _, g := range hands.given {
-		if g.sessID == sessID && !g.first.After(asked) {
+		if !g.read && g.sessID == sessID && !g.first.After(asked) {
 			known[g.id] = true
 		}
 		if ps.runsAgent(agent, g.agentID) && g.at.After(given[g.id]) {
@@ -126,12 +126,13 @@ func (c *permissionCall) askedAt(t entity.Task) time.Time {
 // givenTask is a not started task that a session was given, pushed to it or read
 // as its next, first and last, and the agent it named then, else the session's,
 // 0 for one not known. left says that the session took up, or replied in, another
-// since.
+// since. read says that it only read it by its id, maybe to look: that gives it a
+// say, but tells neither what the session is on nor where a request belongs.
 type givenTask struct {
 	id, agentID int64
 	sessID      string
 	first, at   time.Time
-	left        bool
+	left, read  bool
 }
 
 // handNotes is what no task's row tells: the not started tasks given, by session,
@@ -164,15 +165,15 @@ func (ps *WorkspaceServer) hands() handNotes {
 	return notes
 }
 
-func (ps *WorkspaceServer) noteGiven(sessID string, t entity.Task) {
-	given := givenTask{id: t.ID, agentID: t.ChosenAgentID, sessID: sessID, at: time.Now()}
+func (ps *WorkspaceServer) noteGiven(sessID string, t entity.Task, read bool) {
+	given := givenTask{id: t.ID, agentID: t.ChosenAgentID, sessID: sessID, at: time.Now(), read: read}
 	if name := launchName(ps.sessionClient(sessID)); given.agentID == 0 && name != "" && ps.agentSessions != nil {
 		given.agentID = ps.agentSessions.AgentID(name)
 	}
 	given.first = given.at
 	ps.noteHands(func(n *handNotes) {
 		n.given = slices.DeleteFunc(n.given, func(g givenTask) bool {
-			again := g.id == t.ID && g.sessID == sessID
+			again := g.id == t.ID && g.sessID == sessID && g.read == read
 			if again {
 				given.first = g.first
 			}
@@ -217,7 +218,7 @@ func (ps *WorkspaceServer) TaskGoing(t entity.Task) {
 func (ps *WorkspaceServer) givenInstead(ctx context.Context, sessID string, p agentlink.PermissionRequest, taskID int64) int64 {
 	var given givenTask
 	for _, g := range ps.hands().given {
-		if g.sessID == sessID {
+		if g.sessID == sessID && !g.read {
 			given = g
 		}
 	}
