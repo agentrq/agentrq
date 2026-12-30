@@ -1089,6 +1089,9 @@ func (c *controller) MoveTask(ctx context.Context, req entity.MoveTaskRequest) (
 	if err != nil {
 		return nil, err
 	}
+	if c.turns != nil {
+		c.turns.TaskGoing(req.WorkspaceID, modelMapper.FromTaskModelToTaskEntity(m))
+	}
 	m.WorkspaceID = req.DestinationWorkspaceID
 	m.UpdatedAt = time.Now()
 
@@ -1342,6 +1345,16 @@ func (c *controller) deleteTaskOf(ctx context.Context, w model.Workspace, taskID
 	waiting, err := c.repository.ListWaitingTasks(ctx, taskID)
 	if err != nil {
 		zlog.Warn().Err(err).Int64("taskID", taskID).Msg("could not list the tasks waiting on a deleted one: open pages show it until they load again")
+	}
+
+	// Ahead of the delete, or what waits because of the task could be answered
+	// in between.
+	if c.turns != nil {
+		going, err := c.repository.GetTaskRow(ctx, w.ID, taskID, uid)
+		if err != nil {
+			return err
+		}
+		c.turns.TaskGoing(w.ID, modelMapper.FromTaskModelToTaskEntity(going))
 	}
 
 	files, err := remove()

@@ -14,8 +14,8 @@ import (
 )
 
 // A command names no task, so allow-all answers it only if every task it may be
-// for allows it. Which those are follows from the tasks as stored and the clock:
-// nothing remembered of who was on what decides it.
+// for allows it. Which those are follows from the tasks as stored and the clock,
+// and from handNotes for what no row tells.
 
 // leftoverFor is how long an agent may still run a command for a task it left.
 const leftoverFor = 10 * time.Minute
@@ -40,22 +40,20 @@ func (ps *WorkspaceServer) eachAllows(ctx context.Context, sessID string, t enti
 	since := asked.Add(-leftoverFor)
 	// Before the list: a task set ongoing since is in that already.
 	on, _ := ps.mappedTask(sessID)
-	given := ps.givenTask(sessID)
 	tasks, err := ps.tasksInHand(ctx, ps.agentIDs(agent), since, asked)
 	if err != nil {
 		return false
 	}
-	listed := func(id int64) bool {
-		return slices.ContainsFunc(tasks, func(o entity.TaskInHand) bool { return o.ID == id })
-	}
-	// One of its own that is gone may have been off.
-	if on != 0 && !listed(on) {
-		if _, err := ps.taskRow(ctx, on); err != nil {
-			return false
-		}
-	}
-	if given.id != 0 && !given.at.Before(since) && !listed(given.id) {
+	// After it: one that is gone from the list was noted before it went.
+	hands := ps.hands()
+	if !hands.goneAt.Before(since) {
 		return false
+	}
+	given := map[int64]time.Time{}
+	for _, g := range hands.given {
+		if ps.runsAgent(agent, g.agentID) && g.at.After(given[g.id]) {
+			given[g.id] = g.at
+		}
 	}
 	// The human's own is an agent's only once one took it up.
 	its := func(o entity.TaskInHand) bool {
@@ -64,11 +62,11 @@ func (ps *WorkspaceServer) eachAllows(ctx context.Context, sessID string, t enti
 	working, givenWaits := false, false
 	for _, o := range tasks {
 		working = working || its(o) && o.Status == "ongoing" && !o.StartedSince
-		givenWaits = givenWaits || its(o) && o.Status == "notstarted" && o.ID == given.id
+		givenWaits = givenWaits || its(o) && o.Status == "notstarted" && !given[o.ID].IsZero()
 	}
 	mayBeFor := func(o entity.TaskInHand) bool {
-		late := !o.UpdatedAt.Before(since)
-		if o.ID == t.ID || late && (o.TakenUp || o.ID == on || o.ID == given.id) {
+		late, givenAt := !o.UpdatedAt.Before(since), given[o.ID]
+		if o.ID == t.ID || late && (o.TakenUp || o.ID == on || !givenAt.IsZero()) {
 			return true // whatever became of it: closed, handed on, moved
 		}
 		if !its(o) {
@@ -85,11 +83,13 @@ func (ps *WorkspaceServer) eachAllows(ctx context.Context, sessID string, t enti
 			if o.Assignee == "human" {
 				return false
 			}
-			if o.ID == given.id {
-				return !working || !given.at.Before(since)
+			if since.Before(hands.from) { // it may have been given before
+				return true
 			}
-			// Any, while it is not known which one the agent was given by then.
-			return !working && !givenWaits || given.at.After(asked)
+			if !givenAt.IsZero() {
+				return !working || !givenAt.Before(since)
+			}
+			return !working && !givenWaits
 		}
 		return false
 	}
@@ -120,39 +120,79 @@ func (c *permissionCall) askedAt(t entity.Task) time.Time {
 	return at
 }
 
-// givenTask is the not started task a session was given last: pushed to it, or
-// read as its next. left says that it took up, or replied in, another since.
+// givenTask is a not started task that a session was given, pushed to it or read
+// as its next, and the agent it named then. left says that the session took up,
+// or replied in, another since.
 type givenTask struct {
-	id   int64
-	at   time.Time
-	left bool
+	id, agentID int64
+	sessID      string
+	at          time.Time
+	left        bool
 }
 
-func (ps *WorkspaceServer) noteGiven(sessID string, taskID int64) {
-	if sessID == "" {
+// handNotes is what no task's row tells: the not started tasks given, by session,
+// the last one last; since when none of those is forgotten; and when a task that
+// does not allow all was last deleted or moved away.
+type handNotes struct {
+	given        []givenTask
+	from, goneAt time.Time
+}
+
+// givenKept is how many given tasks are remembered.
+const givenKept = 500
+
+// noteHands is the one write of handNotes, and hands the one read.
+func (ps *WorkspaceServer) noteHands(write func(*handNotes)) {
+	ps.handsMu.Lock()
+	defer ps.handsMu.Unlock()
+	write(&ps.handNotes)
+	if n := len(ps.handNotes.given) - givenKept; n > 0 {
+		ps.handNotes.from = ps.handNotes.given[n-1].at
+		ps.handNotes.given = slices.Delete(ps.handNotes.given, 0, n)
+	}
+}
+
+func (ps *WorkspaceServer) hands() handNotes {
+	ps.handsMu.Lock()
+	defer ps.handsMu.Unlock()
+	notes := ps.handNotes
+	notes.given = slices.Clone(notes.given)
+	return notes
+}
+
+func (ps *WorkspaceServer) noteGiven(sessID string, t entity.Task) {
+	ps.noteHands(func(n *handNotes) {
+		n.given = slices.DeleteFunc(n.given, func(g givenTask) bool { return g.id == t.ID && g.sessID == sessID })
+		n.given = append(n.given, givenTask{id: t.ID, agentID: t.ChosenAgentID, sessID: sessID, at: time.Now()})
+	})
+}
+
+// leaveGiven notes that a session went on to another task than those it was
+// given.
+func (ps *WorkspaceServer) leaveGiven(sessID string, to int64) {
+	ps.noteHands(func(n *handNotes) {
+		for i, g := range n.given {
+			n.given[i].left = g.left || g.sessID == sessID && g.id != to
+		}
+	})
+}
+
+// TaskGoing notes a task about to be deleted or moved away, whose row then no
+// longer says that a command may be for it. One closed ended when it was closed.
+func (ps *WorkspaceServer) TaskGoing(t entity.Task) {
+	humans := t.Assignee == "human"
+	if t.AllowAllCommands && !humans || humans && t.ChosenAgentID == 0 && t.Status == "notstarted" || t.Status == "cron" {
 		return
 	}
-	ps.sessionTasksMu.Lock()
-	defer ps.sessionTasksMu.Unlock()
-	if ps.sessionGiven == nil {
-		ps.sessionGiven = map[string]givenTask{}
+	at := time.Now()
+	if isClosed(t) {
+		at = t.UpdatedAt
 	}
-	ps.sessionGiven[sessID] = givenTask{id: taskID, at: time.Now()}
-}
-
-func (ps *WorkspaceServer) givenTask(sessID string) givenTask {
-	ps.sessionTasksMu.RLock()
-	defer ps.sessionTasksMu.RUnlock()
-	return ps.sessionGiven[sessID]
-}
-
-// leaveGivenLocked notes that a session went on to another task than it was
-// given. The caller holds sessionTasksMu.
-func (ps *WorkspaceServer) leaveGivenLocked(sessID string, to int64) {
-	if given, ok := ps.sessionGiven[sessID]; ok && given.id != to {
-		given.left = true
-		ps.sessionGiven[sessID] = given
-	}
+	ps.noteHands(func(n *handNotes) {
+		if at.After(n.goneAt) {
+			n.goneAt = at
+		}
+	})
 }
 
 // givenInstead is where a request is shown whose session is on taskID, 0 for
@@ -160,8 +200,13 @@ func (ps *WorkspaceServer) leaveGivenLocked(sessID string, to int64) {
 // where nobody looks. One not found was moved away: what is asked for it is
 // refused, never put on another. One asked there already stays on its card.
 func (ps *WorkspaceServer) givenInstead(ctx context.Context, sessID string, p agentlink.PermissionRequest, taskID int64) int64 {
-	given := ps.givenTask(sessID)
-	if given.id == 0 || given.left || given.id == taskID {
+	var given givenTask
+	for _, g := range ps.hands().given {
+		if g.sessID == sessID {
+			given = g
+		}
+	}
+	if sessID == "" || given.id == 0 || given.left || given.id == taskID {
 		return taskID
 	}
 	if taskID != 0 {

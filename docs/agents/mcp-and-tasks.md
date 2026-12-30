@@ -428,13 +428,16 @@ before that (`GivenBackAt`).
 
 **A command that names no task is allowed only if every task it may be for
 allows it** (`eachAllows`), read from the tasks' rows and the clock, never from
-what the server remembers of who was on what: each ongoing one of the agent's
-or naming none, the not started one it was given, and what it left within
-`leftoverFor` of the question: blocked, closed, handed on, moved. With nothing
-ongoing its blocked ones always count. Accepted gaps: a command left running
-longer than that, a deleted task that was neither its session's nor the one
-given, and one handed on or moved that the agent neither set ongoing nor wrote
-in.
+who was on what: each ongoing one of the agent's or naming none, and what it
+left within `leftoverFor` of the question: blocked, closed, handed on, moved.
+With nothing ongoing its blocked ones always count.
+
+**What no row tells is in `handNotes`, written by `noteHands` alone**: the not
+started tasks given to any session here (for a while after a start each one that
+may have been counts), and when a task that does not allow all was deleted or
+moved away. `TaskGoing` notes that before the write, or what waits because of the
+task is allowed in between. Accepted gaps: a command left running longer than
+`leftoverFor`, and a restart just after a delete or a move.
 
 **A reply records its writer's agent, model and level as IDs, from the
 context** (`withTaskAgent`, `CreateMessage`); only the task read and the
