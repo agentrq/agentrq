@@ -280,7 +280,7 @@ func TestSupervisorStreamable_ALargeCallWaitsForItsTurn(t *testing.T) {
 	req.ContentLength = -1
 	w := httptest.NewRecorder()
 	supervisorStreamHandler().streamableHandler().ServeHTTP(w, req)
-	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), entity.ErrLargeFilesBusy.Error()) {
+	if w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") != "15" || !strings.Contains(w.Body.String(), entity.ErrLargeFilesBusy.Error()) {
 		t.Errorf("answered %d: %s", w.Code, w.Body.String())
 	}
 }

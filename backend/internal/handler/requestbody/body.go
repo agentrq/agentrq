@@ -180,6 +180,18 @@ func (h *Held) Turn(ctx context.Context) (body []byte, leave func(), err error) 
 	}, nil
 }
 
+// NoTurn answers a call that Turn gave err. With none come it is a 429 that says
+// when to ask again: our command-line clients then send it again themselves, as
+// nothing of it was run.
+func NoTurn(w http.ResponseWriter, err error) {
+	status := http.StatusInternalServerError
+	if errors.Is(err, entity.ErrLargeFilesBusy) {
+		w.Header().Set("Retry-After", "15")
+		status = http.StatusTooManyRequests
+	}
+	http.Error(w, err.Error(), status)
+}
+
 func read(w http.ResponseWriter, r *http.Request, most int) (*Held, bool) {
 	controller := http.NewResponseController(w)
 	_ = controller.SetReadDeadline(time.Now().Add(waitFor(most)))

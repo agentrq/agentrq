@@ -270,6 +270,10 @@ func TestABodyThatCannotBeKept(t *testing.T) {
 	if _, _, err := broken.Turn(context.Background()); !errors.Is(err, entity.ErrAttachmentNotStored) {
 		t.Errorf("one that cannot be read again: %v", err)
 	}
+	w = httptest.NewRecorder()
+	if NoTurn(w, entity.ErrAttachmentNotStored); w.Code != http.StatusInternalServerError || w.Header().Get("Retry-After") != "" {
+		t.Errorf("that is answered %d, %v", w.Code, w.Header())
+	}
 	// And it gave up its turn.
 	turn(t, held(t, limit+1))()
 }

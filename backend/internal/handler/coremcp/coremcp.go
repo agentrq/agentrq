@@ -577,7 +577,7 @@ func (h *handler) streamableHandler() http.Handler {
 			defer held.Close()
 			body, leave, err := held.Turn(r.Context())
 			if err != nil {
-				http.Error(w, err.Error(), http.StatusServiceUnavailable)
+				requestbody.NoTurn(w, err)
 				return
 			}
 			defer leave()

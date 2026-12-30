@@ -244,7 +244,7 @@ func TestALargeCallWaitsForItsTurn(t *testing.T) {
 	r.Header.Set("Authorization", "Bearer "+token)
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, r)
-	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), entity.ErrLargeFilesBusy.Error()) || lookups.Load() != 0 {
+	if w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") != "15" || !strings.Contains(w.Body.String(), entity.ErrLargeFilesBusy.Error()) || lookups.Load() != 0 {
 		t.Errorf("answered %d %s after %d lookups", w.Code, w.Body, lookups.Load())
 	}
 }
