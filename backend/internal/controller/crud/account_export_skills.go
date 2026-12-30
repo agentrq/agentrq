@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
@@ -115,7 +116,7 @@ func (x *accountExport) skills(ctx context.Context) error {
 		}
 	}
 	if len(left) > 0 {
-		x.notes = append(x.notes, leftOutNote(left))
+		x.notes = append(x.notes, addon.DataNote{Text: leftOutNote(left)})
 	}
 	return x.part(last)
 }

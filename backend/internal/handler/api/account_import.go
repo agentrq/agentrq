@@ -14,6 +14,7 @@ import (
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
@@ -29,45 +30,57 @@ const _importWait = _uploadWait + 5*time.Minute
 // send once they have, it is checked again and queued: 202.
 func (h *handler) importAccountData() fiber.Handler {
 	return func(c fiber.Ctx) error {
-		c.Set(_headerContentType, _mimeJSON)
-		held := h.uploads.take(c)
-		rq := mapper.FromHTTPRequestToAccountImportUploadRequestEntity(c)
-		rq.UserID, rq.PersonID = monoflake.IDFromBase62(signedin.AccountID(c)).Int64(), monoflake.IDFromBase62(signedin.PersonID(c)).Int64()
-		rq.File, rq.Size = held.body, held.size
-		ctx, cancel := newContext(c)
-		defer cancel()
-		ctx, stop := context.WithTimeout(ctx, _importWait)
-		defer stop()
-		job, err := h.imports.Upload(ctx, *rq)
-		if err != nil {
-			e, status := mapper.FromErrorToHTTPResponse(err)
-			if status == http.StatusInternalServerError {
-				zlog.Error().Err(err).Msg("failed to take an account import")
-			}
-			return c.Status(status).Send(e)
-		}
-		if job.Status == entity.AccountImportQueued {
-			auditOK(c, audit.AccountImport).Str("job_id", monoflake.ID(job.ID).String()).Msg("account import approved")
-			c.Status(http.StatusAccepted)
-		}
-		return c.Send(mapper.FromAccountImportJobEntityToHTTPResponse(&job))
+		return h.upload(c, *mapper.FromHTTPRequestToAccountImportUploadRequestEntity(c))
 	}
+}
+
+// upload takes the body, the file rq is about, from the signed-in person.
+func (h *handler) upload(c fiber.Ctx, rq entity.AccountImportUpload) error {
+	c.Set(_headerContentType, _mimeJSON)
+	held := h.uploads.take(c)
+	rq.UserID, rq.PersonID = monoflake.IDFromBase62(signedin.AccountID(c)).Int64(), monoflake.IDFromBase62(signedin.PersonID(c)).Int64()
+	rq.File, rq.Size = held.body, held.size
+	ctx, cancel := newContext(c)
+	defer cancel()
+	ctx, stop := context.WithTimeout(ctx, _importWait)
+	defer stop()
+	job, err := h.imports.Upload(ctx, rq)
+	if err != nil {
+		e, status := mapper.FromErrorToHTTPResponse(err)
+		if status == http.StatusInternalServerError {
+			zlog.Error().Err(err).Msg("failed to take an account import")
+		}
+		return c.Status(status).Send(e)
+	}
+	if job.Status == entity.AccountImportQueued {
+		if rq.Kind == addon.AccountFileKind {
+			auditOK(c, audit.AccountImport).Str("job_id", monoflake.ID(job.ID).String()).Msg("account import approved")
+		} else {
+			auditOK(c, audit.AccountDataFileImport).Str("kind", rq.Kind).Str("of", monoflake.ID(rq.Of).String()).Str("job_id", monoflake.ID(job.ID).String()).Msg("data file import approved")
+		}
+		c.Status(http.StatusAccepted)
+	}
+	return c.Send(mapper.FromAccountImportJobEntityToHTTPResponse(&job))
 }
 
 // getAccountImport answers the account's newest import, null without one.
 func (h *handler) getAccountImport() fiber.Handler {
-	return func(c fiber.Ctx) error {
-		c.Set(_headerContentType, _mimeJSON)
-		ctx, cancel := newContext(c)
-		defer cancel()
-		job, err := h.imports.Last(ctx, monoflake.IDFromBase62(signedin.AccountID(c)).Int64())
-		if errors.Is(err, entity.ErrNotFound) {
-			return c.Send(mapper.FromAccountImportJobEntityToHTTPResponse(nil))
-		}
-		if err != nil {
-			e, status := mapper.FromErrorToHTTPResponse(err)
-			return c.Status(status).Send(e)
-		}
-		return c.Send(mapper.FromAccountImportJobEntityToHTTPResponse(&job))
+	return func(c fiber.Ctx) error { return h.lastImport(c, entity.DataFileRequest{Kind: addon.AccountFileKind}) }
+}
+
+// lastImport answers the newest import of the file rq is about.
+func (h *handler) lastImport(c fiber.Ctx, rq entity.DataFileRequest) error {
+	c.Set(_headerContentType, _mimeJSON)
+	ctx, cancel := newContext(c)
+	defer cancel()
+	rq.UserID, rq.PersonID = monoflake.IDFromBase62(signedin.AccountID(c)).Int64(), monoflake.IDFromBase62(signedin.PersonID(c)).Int64()
+	job, err := h.imports.Last(ctx, rq)
+	if errors.Is(err, entity.ErrNotFound) {
+		return c.Send(mapper.FromAccountImportJobEntityToHTTPResponse(nil))
 	}
+	if err != nil {
+		e, status := mapper.FromErrorToHTTPResponse(err)
+		return c.Status(status).Send(e)
+	}
+	return c.Send(mapper.FromAccountImportJobEntityToHTTPResponse(&job))
 }

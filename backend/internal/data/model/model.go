@@ -339,6 +339,10 @@ type (
 		ID        int64     `gorm:"primaryKey;autoIncrement:false"`
 		UserID    int64     `gorm:"index:idx_account_exports_user_id_created_at,priority:1"`
 		CreatedAt time.Time `gorm:"index:idx_account_exports_user_id_created_at,priority:2"`
+		// Kind is the file's, "account" for the account's own, and ThingID what
+		// an add-on's kind is of, 0 for none.
+		Kind    string `gorm:"size:32;not null;default:account"`
+		ThingID int64  `gorm:"not null;default:0;index:idx_account_exports_thing_id,where:thing_id <> 0"`
 	}
 
 	// AccountImport is the last import into an account: the export time of
@@ -375,6 +379,10 @@ type (
 		ByUserID int64 `gorm:"not null;default:0"`
 		// Status is one of the AccountImport* statuses below.
 		Status int16 `gorm:"not null;index:idx_account_import_jobs_status"`
+		// Kind and ThingID are AccountExport's; a thing has one active job,
+		// whoever asked for it.
+		Kind    string `gorm:"size:32;not null;default:account"`
+		ThingID int64  `gorm:"not null;default:0;index:idx_account_import_jobs_thing_id,where:thing_id <> 0;uniqueIndex:idx_account_import_jobs_thing_id_active,where:thing_id <> 0 AND status < 3"`
 		// File is the upload as it came, gzipped; nil once the job ended.
 		File []byte
 		// Approved stands for what the person approved to run here: the
@@ -388,7 +396,8 @@ type (
 		ClaimedAt  *time.Time
 		FinishedAt *time.Time
 		// Result is what the import brought in, or why it was refused, as
-		// JSON; empty until the job ended, and for one that failed.
+		// JSON; empty until the job ended, and for one that failed. A running
+		// job of an add-on's kind that has one is written already.
 		Result string `gorm:"type:text"`
 	}
 

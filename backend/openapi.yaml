@@ -925,7 +925,7 @@ paths:
             Content-Disposition:
               schema: { type: string, example: 'attachment; filename="agentrq-export-2026-11-28.json.gz"' }
             X-Agentrq-Export-Notes:
-              description: What an import would not take of this file, as a JSON list of sentences; left out when it takes it all.
+              description: What to know of this file, such as what an import would not take of it, as a JSON list of `{text, link, linkText}`, the link a path of the web app and only there when there is one. Left out when there is nothing.
               schema: { type: string }
           content:
             application/gzip:
@@ -1022,6 +1022,164 @@ paths:
           description: >
             The account already started account.maxImportsPerDay imports in the
             last 24 hours. `error.retryAt` says when the next one is taken.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /data/{kind}/export:
+    get:
+      tags: [Account]
+      summary: Export an add-on's own kind of file, such as a team
+      description: As GET /account/export, of one thing of an add-on's.
+      parameters:
+        - name: kind
+          in: path
+          required: true
+          description: The kind of file, as its add-on names it, such as `team`.
+          schema: { type: string }
+        - name: of
+          in: query
+          description: The id of the thing.
+          schema: { type: string }
+      responses:
+        '200':
+          description: The export, as an attachment
+          headers:
+            Content-Disposition:
+              schema: { type: string, example: 'attachment; filename="agentrq-core-2026-12-30.json.gz"' }
+            X-Agentrq-Export-Notes:
+              description: As GET /account/export's.
+              schema: { type: string }
+          content:
+            application/gzip:
+              schema:
+                type: string
+                format: binary
+                description: 'JSON, gzipped: `kind`, `version`, `exportedAt` and `data`, in a shape of the add-on''s own.'
+        '403':
+          description: The person may not do so with it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '404':
+          description: No add-on that is on has the kind, or there is no such thing
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '409':
+          description: Another export of the account is under way, or the server is working on others; try again in a minute
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '429':
+          description: It was exported as often as the kind allows in 24 hours. `error.retryAt` says when the next one is allowed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /data/{kind}/import:
+    get:
+      tags: [Account]
+      summary: The newest import of an add-on's own kind of file
+      parameters:
+        - name: kind
+          in: path
+          required: true
+          description: The kind of file, as its add-on names it, such as `team`.
+          schema: { type: string }
+        - name: of
+          in: query
+          description: The id of the thing; without it, of those that made a new one.
+          schema: { type: string }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccountImportResponse' }
+        '403':
+          description: The person may not do so with it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '404':
+          description: No add-on that is on has the kind, or there is no such thing
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+    post:
+      tags: [Account]
+      summary: Check, then import, an add-on's own kind of file
+      description: >
+        As POST /account/import, for a file GET /data/{kind}/export answered.
+        Asks for the `data_file:export` scope too.
+      parameters:
+        - name: kind
+          in: path
+          required: true
+          description: The kind of file, as its add-on names it, such as `team`.
+          schema: { type: string }
+        - name: of
+          in: query
+          description: The id of the thing it is brought into; without it the import makes a new one.
+          schema: { type: string }
+        - name: confirm
+          in: query
+          description: The person approved what the check found.
+          schema: { type: boolean, default: false }
+        - name: approval
+          in: query
+          description: >
+            With confirm, the `approval` the check answered. The import is refused when it would run anything other
+            than what that check listed.
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/gzip:
+            schema: { type: string, format: binary, description: 'The .json.gz file, as it was downloaded.' }
+      responses:
+        '200':
+          description: Checked; nothing was imported
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccountImportResponse' }
+        '202':
+          description: Approved, and queued
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccountImportResponse' }
+        '403':
+          description: The person may not do so with it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '404':
+          description: No add-on that is on has the kind, or there is no such thing
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '409':
+          description: Another import into the thing is under way, another file of the account is being checked, the server is working on other exports and imports (try again in a minute), or what the file would run here is not what was approved
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '413':
+          description: The upload is over 32 MB
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '422':
+          description: >
+            The file cannot be imported, or is of another kind.
+            `error.reasons` names every problem.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '429':
+          description: >
+            It was imported as often as the kind allows in 24 hours.
+            `error.retryAt` says when the next one is taken.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -4988,6 +5146,25 @@ components:
                   type: array
                   description: The workspaces that were here already, each with the settings the file changes; as completedTasks.
                   items: { type: string }
+                shown:
+                  type: array
+                  description: What the file of an add-on's own kind has the person see by name.
+                  items:
+                    type: object
+                    properties:
+                      label: { type: string }
+                      items: { type: array, items: { type: string } }
+                agentTexts:
+                  type: array
+                  description: >
+                    Every text of an add-on's own kind of file that agents may read by themselves; empty but for a
+                    file that was only checked. Anybody can write one: show it as plain text.
+                  items:
+                    type: object
+                    properties:
+                      kind: { type: string }
+                      title: { type: string }
+                      text: { type: string, nullable: true, description: Null when it is too long for this answer. }
                 unchanged: { type: integer, description: 'Records left as they are: older than the file imported last, or already here.' }
                 skipped:
                   type: array
@@ -5001,6 +5178,15 @@ components:
               type: array
               description: What to know before approving a file that was checked.
               items: { type: string }
+            addOnNotes:
+              type: array
+              description: The same, of the add-ons, with where in the web app to go on.
+              items:
+                type: object
+                properties:
+                  text: { type: string }
+                  link: { type: string }
+                  linkText: { type: string }
             approval:
               type: string
               description: Stands for all a checked file would run here, to be sent back with confirm; empty when it runs nothing.

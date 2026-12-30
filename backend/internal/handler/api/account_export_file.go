@@ -10,6 +10,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/gofiber/fiber/v3"
+
+	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
+
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/bigwork"
 )
@@ -94,4 +99,47 @@ func (f *exportFile) Close() error {
 	f.pieces = nil
 	f.leave()
 	return nil
+}
+
+// exported is an export that was written: the name of its file, before
+// .json.gz, and what the person should know of it, for the header, nil for
+// nothing.
+type exported struct {
+	name  string
+	notes []byte
+}
+
+// sendExport has write write an export, once there is room for its file, and
+// sends it. Whoever leaves gives up their place.
+func (h *handler) sendExport(ctx context.Context, c fiber.Ctx, write func(ctx context.Context, file *exportFile) (exported, error)) error {
+	ctx, stop := context.WithTimeout(ctx, _exportMost)
+	defer stop()
+	defer context.AfterFunc(h.uploads.asker(c), stop)()
+	refuse := func(err error) error {
+		c.Set(_headerContentType, _mimeJSON)
+		e, status := mapper.FromErrorToHTTPResponse(err)
+		return c.Status(status).Send(e)
+	}
+	file, err := h.exports.hold(ctx, signedin.AccountID(c))
+	if err != nil {
+		return refuse(err)
+	}
+	sent := false
+	defer func() {
+		if !sent {
+			_ = file.Close()
+		}
+	}()
+	x, err := write(ctx, file)
+	if err != nil {
+		return refuse(err)
+	}
+	if x.notes != nil {
+		c.Set(_exportNotesHeader, string(x.notes))
+	}
+	c.Set(_headerContentType, "application/gzip")
+	c.Set(fiber.HeaderContentDisposition, contentDisposition("attachment", x.name+".json.gz"))
+	c.Set(fiber.HeaderCacheControl, "no-store")
+	sent = true
+	return c.SendStream(file, file.size)
 }

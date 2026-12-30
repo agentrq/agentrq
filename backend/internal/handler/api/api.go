@@ -371,6 +371,7 @@ func (h *handler) registerSignedInRoutes() error {
 	h.registerMachineRoutes()
 	h.registerPanoRoutes()
 	h.registerAccountRoutes()
+	h.registerDataFileRoutes()
 	h.registerHookRoutes()
 	h.registerSessionRoutes()
 	h.registerAgentLaunchRoutes()

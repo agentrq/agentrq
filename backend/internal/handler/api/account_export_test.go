@@ -36,7 +36,7 @@ type exportCrud struct {
 	err      error
 	saw      entity.ExportAccountDataRequest
 	sections map[string]entity.AccountExportSection
-	notes    []string
+	notes    []addon.DataNote
 	// during is run with half of the file written.
 	during func(context.Context)
 }
@@ -222,9 +222,9 @@ func TestExportAccountData_SaysWhatAnImportWouldNotTake(t *testing.T) {
 	}
 	sections["projects"] = entity.AccountExportSection{Version: 1, Data: []byte(`"` + strings.Repeat("a", entity.AccountImportMaxSectionBytes) + `"`)}
 	res := exportRequest(t, &exportCrud{sections: sections}, nil)
-	var notes []string
-	if err := json.Unmarshal([]byte(res.Header.Get(_exportNotesHeader)), &notes); err != nil || len(notes) != 1 || !strings.Contains(notes[0], "leave out the projects") {
-		t.Errorf("answered %d with %q, %v", res.StatusCode, notes, err)
+	var notes []struct{ Text string }
+	if err := json.Unmarshal([]byte(res.Header.Get(_exportNotesHeader)), &notes); err != nil || len(notes) != 1 || !strings.Contains(notes[0].Text, "leave out the projects") {
+		t.Errorf("answered %d with %+v, %v", res.StatusCode, notes, err)
 	}
 }
 

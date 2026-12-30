@@ -9,22 +9,32 @@
      The server checks it at once and says what it would bring in, leave as it
      is and leave out; only once the person approves that is it imported, in
      the background, and how it ended is shown here, since a server may send no
-     email. -->
+     email. Also an add-on's own kind of file (`kind`), such as a team's,
+     brought into the thing `of`; without it the import makes a new one. The
+     slot is what is said above it. -->
 <template>
   <div v-if="offered" class="space-y-2" data-test="import">
-    <p :class="HELP" class="max-w-prose" data-test="import-rules">
+    <p :class="HELP" class="max-w-prose" data-test="import-rules"><slot>
       Bring in a file that Export my data downloaded, from this server or another. What is in your account stays. Your first import brings in everything in the file; after that, a file brings in only what was made after the file you imported last was exported. Imports take up to 32 MB.
-    </p>
+    </slot></p>
     <input ref="input" type="file" accept=".gz,application/gzip" class="hidden" data-test="import-file" @change="picked">
     <button v-if="!plan" type="button" data-test="import-data" :disabled="busy || underWay" :class="SECONDARY_BUTTON" @click="input.click()">
       <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M17 9l-5-5m0 0L7 9m5-5v12" /></svg>
-      {{ busy ? 'Checking…' : 'Import data' }}
+      {{ busy ? 'Checking…' : label }}
     </button>
     <div v-if="plan" data-test="import-plan" role="region" aria-label="What this import does" class="text-xs text-gray-600 dark:text-zinc-300 max-w-prose space-y-1.5 break-words">
       <p class="font-bold">{{ lines(plan.counts).length ? 'This file brings in:' : 'This file brings in nothing new.' }}</p>
       <ul class="list-disc pl-4 space-y-0.5" data-test="import-counts">
         <li v-for="line in lines(plan.counts)" :key="line">{{ line }}</li>
       </ul>
+      <div v-for="list in plan.counts.shown ?? []" :key="list.label" data-test="import-shown">
+        <p class="font-bold">{{ list.label }}:</p>
+        <ImportedWork :titles="list.items" />
+      </div>
+      <div v-if="plan.counts.agentTexts?.length" data-test="import-agent-texts">
+        <p class="font-bold">Your agents may read these by themselves. Open each to read it, and import it only if you know what it says:</p>
+        <ImportedTexts :texts="plan.counts.agentTexts" />
+      </div>
       <div v-if="plan.counts.schedules.length" data-test="import-schedules">
         <p class="font-bold">These scheduled tasks run again here. Stop them on the old server, or they run on both:</p>
         <ImportedWork :titles="plan.counts.schedules" :texts="plan.counts.scheduleTexts" :notes="plan.counts.scheduleTimes" />
@@ -59,6 +69,7 @@
         <p class="font-bold">What this import leaves out cannot be imported later.</p>
       </div>
       <p v-for="note in plan.notes" :key="note" data-test="import-note" class="text-amber-700 dark:text-amber-400">{{ note }}</p>
+      <DataNotes v-if="plan.addOnNotes?.length" :notes="plan.addOnNotes" data-test="import-add-on-notes" />
       <div class="flex gap-2">
         <button type="button" data-test="import-confirm" :disabled="busy" :class="PRIMARY_BUTTON" @click="confirm">
           {{ busy ? 'Starting…' : 'Import' }}
@@ -79,14 +90,28 @@
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { getAccountImport, importAccountData, IMPORT_MAX_UPLOAD, IMPORT_TOO_LARGE } from '../api'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { getAccountImport, getDataFileImport, importAccountData, importDataFile, IMPORT_MAX_UPLOAD, IMPORT_TOO_LARGE } from '../api'
 import { useServerWait } from '../composables/useServerWait'
 import { withClock } from '../composables/useTimeFormat'
 import { useToasts } from '../composables/useToasts'
 import { useWorkspaceStore } from '../stores/workspaceStore'
+import DataNotes from './DataNotes.vue'
+import ImportedTexts from './ImportedTexts.vue'
 import ImportedWork from './ImportedWork.vue'
 import { CANCEL_BUTTON, HELP, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles'
+
+const props = defineProps({
+  kind: { type: String, default: 'account' },
+  of: { type: String, default: '' },
+  label: { type: String, default: 'Import data' },
+})
+// An import ended while the page was open.
+const emit = defineEmits(['ended'])
+
+const own = computed(() => props.kind !== 'account')
+const readLast = () => (own.value ? getDataFileImport(props.kind, props.of) : getAccountImport())
+const upload = (file, options) => (own.value ? importDataFile(props.kind, props.of, file, options) : importAccountData(file, options))
 
 const POLL_MS = 3000
 // How long the page says how the last import ended.
@@ -145,6 +170,8 @@ const refusal = computed(() => {
 
 let timer
 let gone = false
+// Counts what the page is about: an answer about the one before is dropped.
+let about = 0
 onUnmounted(() => {
   gone = true
   clearTimeout(timer)
@@ -153,10 +180,14 @@ onUnmounted(() => {
 // follow reads how the last import is until it has ended.
 async function follow() {
   const before = underWay.value
+  const mine = about
   try {
-    last.value = await read(getAccountImport)
+    const newest = await read(readLast)
+    if (mine !== about) return
+    last.value = newest
     offered.value = true
   } catch (e) {
+    if (mine !== about) return
     // One that may not read it may still be let import.
     offered.value ||= e?.status !== 404
     return
@@ -165,16 +196,27 @@ async function follow() {
     timer = gone ? null : setTimeout(follow, POLL_MS)
   } else if (before) {
     workspaceStore.fetchWorkspaces()
+    emit('ended', last.value)
   }
 }
 onMounted(follow)
+watch(() => [props.kind, props.of], () => {
+  about++
+  clearTimeout(timer)
+  plan.value = refused.value = last.value = null
+  offered.value = false
+  follow()
+})
 
 // send sends the file, checked only or approved, and shows how it went.
 async function send(file, options) {
   busy.value = true
+  const mine = about
   try {
-    return await importAccountData(file, options)
+    const sent = await upload(file, options)
+    return mine === about ? sent : null
   } catch (e) {
+    if (mine !== about) return null
     plan.value = null
     if (e.reasons?.length) refused.value = { message: 'This file cannot be imported.', reasons: e.reasons }
     else notifyError(e.retryAt ? `${e.message}. Try again after ${at(e.retryAt, { weekday: 'short' })}.` : e.message)
@@ -195,7 +237,7 @@ async function picked(event) {
     return
   }
   const checked = await send(file)
-  if (checked) plan.value = { file, counts: checked.counts, notes: checked.notes, approval: checked.approval }
+  if (checked) plan.value = { file, counts: checked.counts, notes: checked.notes, addOnNotes: checked.addOnNotes, approval: checked.approval }
 }
 
 async function confirm() {

@@ -64,7 +64,7 @@ func withSections(f *entity.AccountExport, sections map[string]entity.AccountExp
 func TestImportAccountData_Sections(t *testing.T) {
 	e := newCutoffEnv(t)
 	ctx := context.Background()
-	teams := &sectionRec{out: addon.AccountDataResult{Counts: []addon.AccountDataCount{{Label: "Teams", N: 2}}, Unchanged: 1, Skipped: []string{"team x is left out"}, IDs: map[int64]int64{5: 50}}}
+	teams := &sectionRec{out: addon.AccountDataResult{Counts: []addon.AccountDataCount{{Label: "Teams", N: 2}}, Unchanged: 1, Skipped: []string{"team x is left out"}, Notes: []addon.DataNote{{Text: "Apart", Link: "/t", LinkText: "T"}}, IDs: map[int64]int64{5: 50}}}
 	projects := &sectionRec{out: addon.AccountDataResult{Counts: []addon.AccountDataCount{{Label: "Projects", N: 0}}}}
 	e.c.addOns.AccountData = []AccountDataSection{teams.section("teams", 2), projects.section("projects", 1)}
 	data := json.RawMessage(`{"a":1}`)
@@ -74,7 +74,7 @@ func TestImportAccountData_Sections(t *testing.T) {
 	n, err := e.check(ctx, impUser, f)
 	want := []entity.AccountImportedCount{{Label: "Teams", Count: 2}, {Label: "Projects"}}
 	skipped := []string{`section "zebra" is left out: this server does not have what it is for`, "team x is left out"}
-	if err != nil || !reflect.DeepEqual(n.AddOns, want) || !reflect.DeepEqual(n.Skipped, skipped) || n.Unchanged != 1 {
+	if err != nil || !reflect.DeepEqual(n.AddOns, want) || !reflect.DeepEqual(n.Skipped, skipped) || n.Unchanged != 1 || !reflect.DeepEqual(n.Notes, teams.out.Notes) {
 		t.Fatalf("the check answered %+v, %v", n, err)
 	}
 	if len(teams.checked) != 1 || len(teams.written) != 0 || count(t, e, &model.Preset{}, "body = ?", "teams") != 0 {
@@ -305,6 +305,33 @@ func TestExportAccountData_ASectionThatFailsFailsTheExport(t *testing.T) {
 	e.controller.(*controller).addOns.AccountData = []AccountDataSection{s}
 	if rs, err := exportWhole(e.controller, exportRequest()); !errors.Is(err, failing) || rs != nil {
 		t.Errorf("exported %v, %v", rs, err)
+	}
+}
+
+// The add-ons' notes are said with the account's own; one that cannot say its
+// fails the export.
+func TestExportAccountData_AddOnsNotes(t *testing.T) {
+	noExportCap(t)
+	failing := errors.New("away")
+	for _, fails := range []error{nil, failing} {
+		e := newMachineTelemetryEnv(t)
+		expectExportReads(e)
+		e.repo.EXPECT().ExportTasks(gomock.Any(), testUserID, gomock.Any(), gomock.Any()).Return(nil, nil)
+		note := addon.DataNote{Text: "Teams are not in it", Link: "/teams", LinkText: "Teams"}
+		e.controller.(*controller).addOns.ExportNotes = []func(context.Context, int64, int64) ([]addon.DataNote, error){
+			func(_ context.Context, accountID, personID int64) ([]addon.DataNote, error) {
+				if accountID != testUserID || personID != testUserID {
+					t.Errorf("asked of %d and %d", accountID, personID)
+				}
+				return []addon.DataNote{note}, fails
+			}}
+		rs, err := e.controller.ExportAccountData(context.Background(), exportRequest(), func(*entity.AccountExport) error { return nil })
+		if !errors.Is(err, fails) {
+			t.Errorf("exported with %v, want %v", err, fails)
+		}
+		if fails == nil && !reflect.DeepEqual(rs.Notes, []addon.DataNote{note}) {
+			t.Errorf("said %+v", rs.Notes)
+		}
 	}
 }
 

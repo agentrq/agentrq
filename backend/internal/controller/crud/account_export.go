@@ -12,9 +12,11 @@ import (
 	"slices"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/bigwork"
 	"github.com/agentrq/agentrq/backend/internal/service/idgen"
 	"github.com/mustafaturan/monoflake"
@@ -67,16 +69,11 @@ func (c *controller) ExportAccountData(ctx context.Context, req entity.ExportAcc
 	}
 	person := cmp.Or(monoflake.IDFromBase62(req.PersonID).Int64(), uid)
 	// Before its turn, which one past the cap would only take from others.
-	counted, err := c.countAccountExport(ctx, uid, time.Now().UTC())
+	counted, err := c.countExport(ctx, base.FileOf{UserID: uid, Kind: addon.AccountFileKind}, AccountMaxExportsPerDay, time.Now().UTC())
 	if err != nil {
 		return nil, err
 	}
-	defer func() {
-		// One nobody waited for stays counted: the server did its work.
-		if failed != nil && ctx.Err() == nil && counted != 0 {
-			failed = errors.Join(failed, c.repository.ForgetAccountExport(ctx, counted))
-		}
-	}()
+	defer func() { failed = c.uncounted(ctx, counted, failed) }()
 	leave, ok := c.bigWork.Take(ctx, exportWait)
 	if !ok {
 		return nil, entity.ErrAccountExportBusy
@@ -104,6 +101,15 @@ func (c *controller) ExportAccountData(ctx context.Context, req entity.ExportAcc
 			return nil, err
 		}
 	}
+	for _, say := range c.addOns.ExportNotes {
+		if err := guarded(func() error {
+			notes, err := say(ctx, uid, person)
+			x.notes = append(x.notes, notes...)
+			return err
+		}); err != nil {
+			return nil, fmt.Errorf("an add-on's notes of the export: %w", err)
+		}
+	}
 	// Who asked, the person, is emailed that the data was taken, from this
 	// event.
 	c.emitEvent(ctx, entity.CRUDEvent{
@@ -122,7 +128,7 @@ type accountExport struct {
 	uid   int64
 	now   time.Time
 	write func(part *entity.AccountExport) error
-	notes []string
+	notes []addon.DataNote
 }
 
 // part writes e without what was made after the export began.
@@ -276,20 +282,28 @@ func dropLater(e *entity.AccountExport) {
 	e.Tasks = slices.DeleteFunc(e.Tasks, func(t entity.AccountExportTask) bool { return later(t.ID) })
 }
 
-// countAccountExport keeps this download and refuses it when it is past the
-// cap. Kept first and counted after, so two downloads at once cannot both
+// uncounted forgets the export counted when it failed, and is failed. One
+// nobody waited for stays counted: the server did its work.
+func (c *controller) uncounted(ctx context.Context, counted int64, failed error) error {
+	if failed == nil || ctx.Err() != nil || counted == 0 {
+		return failed
+	}
+	return errors.Join(failed, c.repository.ForgetAccountExport(ctx, counted))
+}
+
+// countExport keeps this download of a file and refuses it when it is past
+// limit, the most in exportWindow; 0 is no cap. Kept first and counted after, so two downloads at once cannot both
 // slip under it; a refused one is forgotten again. It answers its id, 0 when
 // nothing is counted.
-func (c *controller) countAccountExport(ctx context.Context, uid int64, now time.Time) (int64, error) {
-	limit := AccountMaxExportsPerDay
+func (c *controller) countExport(ctx context.Context, of base.FileOf, limit int, now time.Time) (int64, error) {
 	if limit <= 0 {
 		return 0, nil
 	}
 	id := c.idgen.NextID()
-	if err := c.repository.RecordAccountExport(ctx, model.AccountExport{ID: id, UserID: uid, CreatedAt: now}); err != nil {
+	if err := c.repository.RecordAccountExport(ctx, model.AccountExport{ID: id, UserID: of.UserID, Kind: of.Kind, ThingID: of.ThingID, CreatedAt: now}); err != nil {
 		return 0, err
 	}
-	times, err := c.repository.ListAccountExportsSince(ctx, uid, now.Add(-exportWindow))
+	times, err := c.repository.ListAccountExportsSince(ctx, of, now.Add(-exportWindow))
 	if err != nil {
 		return 0, err
 	}
@@ -302,7 +316,7 @@ func (c *controller) countAccountExport(ctx context.Context, uid int64, now time
 	// This one is the newest. Of the others, a slot frees when all but
 	// limit-1 of them have aged out.
 	others := times[:len(times)-1]
-	return 0, &entity.AccountExportThrottled{Limit: limit, RetryAt: others[len(others)-limit].Add(exportWindow)}
+	return 0, &entity.AccountExportThrottled{Kind: of.Kind, Limit: limit, RetryAt: others[len(others)-limit].Add(exportWindow)}
 }
 
 // appendExportTasks adds a page of tasks to out, each with its messages.

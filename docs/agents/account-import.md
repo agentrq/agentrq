@@ -81,5 +81,11 @@ transaction in `repository/base`.
   on a 429 with one the web app stops all its calls until then.
 - **The daily cleanup counts an imported task from the day of the import**,
   while its dates stay the old ones.
+- **An add-on's own kind of file is a second user of all this**
+  (`addon.DataFile`, a team's): the same doors, limits, jobs and page, with a
+  `kind` and the thing's id. Its approval covers everything its check answers,
+  so nothing that changes with time alone may be in there. A thing has one
+  import at a time, whoever asks. The kind stands first in the file, so the
+  wrong page can say where the file belongs.
 - **`addon_*` tables are never read here.** An add-on's part is a section of
   its own (`addon.AccountData`, [ADDONS.md](../ADDONS.md)).

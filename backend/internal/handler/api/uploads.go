@@ -22,6 +22,8 @@ import (
 const (
 	_importPath = _routeBasePath + "/account/import"
 	_exportPath = _routeBasePath + "/account/export"
+	// _dataFilePath is where the add-ons' kinds of files have the same routes.
+	_dataFilePath = _routeBasePath + "/data/"
 	// _uploadHeader names a held upload to its handler. A client's own is
 	// dropped, and it could name none: each is random.
 	_uploadHeader = "X-Agentrq-Upload"
@@ -74,11 +76,11 @@ func (s *steady) Read(p []byte) (int, error) {
 // Handler is next, Fiber, with those bodies held back.
 func (u *Uploads) Handler(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodGet && strings.EqualFold(strings.TrimRight(r.URL.Path, "/"), _exportPath) {
+		if r.Method == http.MethodGet && isFileRoute(r.URL.Path, _exportPath, "/export") {
 			u.download(next, w, r)
 			return
 		}
-		if r.Method != http.MethodPost || !strings.EqualFold(strings.TrimRight(r.URL.Path, "/"), _importPath) {
+		if r.Method != http.MethodPost || !isFileRoute(r.URL.Path, _importPath, "/import") {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -102,6 +104,15 @@ func (u *Uploads) Handler(next http.Handler) http.Handler {
 			_, _ = io.Copy(io.Discard, body)
 		}
 	})
+}
+
+// isFileRoute is whether path is account, or that route of an add-on's kind of
+// file, as Fiber matches it: in any case, with a slash at the end or none.
+func isFileRoute(path, account, route string) bool {
+	path = strings.ToLower(strings.TrimRight(path, "/"))
+	rest, isDataFile := strings.CutPrefix(path, _dataFilePath)
+	kind, there := strings.CutSuffix(rest, route)
+	return path == account || isDataFile && there && kind != "" && !strings.Contains(kind, "/")
 }
 
 // download is next with an export for an answer.

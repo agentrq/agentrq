@@ -12,6 +12,7 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
 	"github.com/mustafaturan/monoflake"
@@ -66,6 +67,7 @@ func (x *AccountExportWriter) put(b []byte) error {
 func (x *AccountExportWriter) Write(part *entity.AccountExport) error {
 	if x.size == 0 {
 		head, _ := json.Marshal(view.AccountExportHead{ // no value of it can fail
+			Kind:    addon.AccountFileKind,
 			Version: part.Version, ExportedAt: part.ExportedAt, OrganizationName: part.OrganizationName,
 			Profile:  view.AccountExportProfile{ID: exportID(part.Profile.ID), Email: part.Profile.Email, Name: part.Profile.Name},
 			Settings: accountSettingsView(part.Settings),
@@ -210,11 +212,4 @@ func fromAccountExportEntityToView(rs *entity.AccountExport) view.AccountExport 
 		}
 	}
 	return out
-}
-
-// FromAccountExportNotesToHeader is notes, in plain ASCII, as a JSON list for
-// a header.
-func FromAccountExportNotesToHeader(notes []string) []byte {
-	b, _ := json.Marshal(notes)
-	return b
 }

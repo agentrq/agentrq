@@ -151,18 +151,18 @@ func TestAccountExports_RecordListAndForget(t *testing.T) {
 		}
 	}
 	since := now.Add(-24 * time.Hour)
-	got, err := repo.ListAccountExportsSince(ctx, memUserID, since)
+	got, err := repo.ListAccountExportsSince(ctx, FileOf{UserID: memUserID, Kind: "account"}, since)
 	if err != nil || len(got) != 2 || !got[0].Equal(now.Add(-2*time.Hour)) || !got[1].Equal(now.Add(-time.Hour)) {
 		t.Fatalf("ListAccountExportsSince returned %v, %v; want the two of the last day, oldest first", got, err)
 	}
 	if err := repo.ForgetAccountExport(ctx, 2); err != nil {
 		t.Fatalf("ForgetAccountExport returned %v", err)
 	}
-	got, err = repo.ListAccountExportsSince(ctx, memUserID, since)
+	got, err = repo.ListAccountExportsSince(ctx, FileOf{UserID: memUserID, Kind: "account"}, since)
 	if err != nil || len(got) != 1 {
 		t.Fatalf("after forgetting one, ListAccountExportsSince returned %v, %v; want one", got, err)
 	}
-	none, err := repo.ListAccountExportsSince(ctx, 99, since)
+	none, err := repo.ListAccountExportsSince(ctx, FileOf{UserID: 99, Kind: "account"}, since)
 	if err != nil || none == nil || len(none) != 0 {
 		t.Fatalf("an account with no exports read %v, %v; want an empty list", none, err)
 	}

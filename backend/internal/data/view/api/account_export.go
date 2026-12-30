@@ -40,6 +40,8 @@ type (
 
 	// AccountExportHead is what the file begins with.
 	AccountExportHead struct {
+		// Kind comes first: it tells the file from an add-on's.
+		Kind       string    `json:"kind"`
 		Version    int       `json:"version"`
 		ExportedAt time.Time `json:"exportedAt"`
 		// OrganizationName says whose data it is, for an account that is not

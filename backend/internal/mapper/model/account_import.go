@@ -234,7 +234,7 @@ func each[E, M any](es []E, row func(E) M) iter.Seq[M] {
 // FromAccountImportJobEntityToModel is a job as it is stored.
 func FromAccountImportJobEntityToModel(j entity.AccountImportJob) model.AccountImportJob {
 	return model.AccountImportJob{
-		ID: j.ID, UserID: j.UserID, ByUserID: j.PersonID, CreatedAt: j.CreatedAt, UpdatedAt: j.CreatedAt,
+		ID: j.ID, Kind: j.Kind, ThingID: j.Of, UserID: j.UserID, ByUserID: j.PersonID, CreatedAt: j.CreatedAt, UpdatedAt: j.CreatedAt,
 		Status: FromAccountImportStatusEntityToModel(j.Status), File: j.File, Approved: j.Approved,
 	}
 }
@@ -256,7 +256,7 @@ func FromAccountImportStatusEntityToModel(s entity.AccountImportStatus) int16 {
 // does not know reads as failed: the job is over for it.
 func FromAccountImportJobModelToEntity(m model.AccountImportJob) entity.AccountImportJob {
 	j := entity.AccountImportJob{
-		ID: m.ID, UserID: m.UserID, PersonID: m.ByUserID, Status: entity.AccountImportFailed,
+		ID: m.ID, Kind: m.Kind, Of: m.ThingID, UserID: m.UserID, PersonID: m.ByUserID, Status: entity.AccountImportFailed,
 		CreatedAt: m.CreatedAt, FinishedAt: m.FinishedAt, File: m.File, Attempts: m.Attempts, Approved: m.Approved,
 	}
 	switch m.Status {
@@ -267,9 +267,15 @@ func FromAccountImportJobModelToEntity(m model.AccountImportJob) entity.AccountI
 	case model.AccountImportDone:
 		j.Status = entity.AccountImportDone
 	}
-	// The server's own JSON, or empty until the job ended.
-	_ = json.Unmarshal([]byte(m.Result), &j.AccountImportResult)
+	j.AccountImportResult = FromJSONToAccountImportResultEntity(m.Result)
 	return j
+}
+
+// FromJSONToAccountImportResultEntity is a job's stored result: the server's own
+// JSON, or empty until the job ended.
+func FromJSONToAccountImportResultEntity(result string) (r entity.AccountImportResult) {
+	_ = json.Unmarshal([]byte(result), &r)
+	return r
 }
 
 // FromAccountImportResultEntityToJSON is how a job ended, as it is stored.
