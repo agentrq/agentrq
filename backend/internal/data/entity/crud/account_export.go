@@ -275,7 +275,8 @@ type (
 		ID   string
 		Name string
 		Type string
-		// Size is in bytes, 0 when the server keeps none: an attachment's.
+		// Size is in bytes, 0 when the server keeps none, as of an older
+		// attachment.
 		Size int64
 		// URL is where anybody can read it, "" when the server keeps no lasting
 		// public link to it.

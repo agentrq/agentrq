@@ -353,8 +353,8 @@ func TestWorkspaceServer_HandleReply(t *testing.T) {
 	}
 	// The server saves the files, under ids of its own, before posting.
 	want := []entity.Attachment{
-		{ID: monoflake.ID(900).String(), Filename: "f.txt", MimeType: "text/plain"},
-		{ID: monoflake.ID(901).String(), Filename: "n.md", MimeType: "text/markdown"},
+		{ID: monoflake.ID(900).String(), Filename: "f.txt", MimeType: "text/plain", Size: 2},
+		{ID: monoflake.ID(901).String(), Filename: "n.md", MimeType: "text/markdown", Size: 4},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("reply got attachments %#v", got)

@@ -588,13 +588,14 @@ func linkedBucket(t *testing.T, public string) storage.Service {
 }
 
 // Each attachment of a task and a message, and each file of a doc, is listed,
-// with an address only where that one lasts.
+// at the bucket's address when that is public, else at the server's own. One
+// from before links has none.
 func TestExportAccountData_ListsAttachments(t *testing.T) {
 	const key = "w-00000000007/0000000000A/00000000001"
-	atts := []byte(`[{"id":"00000000001","filename":"a.png","mimeType":"image/png","url":"https://files.example/files/` + key + `"},{"id":"00000000002","filename":"old.txt","mimeType":"text/plain"}]`)
+	atts := []byte(`[{"id":"00000000001","filename":"a.png","mimeType":"image/png","url":"https://files.example/files/` + key + `","size":7},{"id":"00000000002","filename":"old.txt","mimeType":"text/plain"}]`)
 	for name, tc := range map[string]struct{ public, image, doc string }{
 		"with a publicUrl": {"https://files.example", "https://files.example/files/" + key, "https://files.example/files/p/9"},
-		"with none":        {},
+		"with none":        {"", "https://app.example/storage/artifacts/" + key, "https://app.example/storage/artifacts/p/9"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			noExportCap(t)
@@ -619,7 +620,7 @@ func TestExportAccountData_ListsAttachments(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			want := []entity.AccountExportFile{{ID: "00000000001", Name: "a.png", Type: "image/png", URL: tc.image}, {ID: "00000000002", Name: "old.txt", Type: "text/plain"}}
+			want := []entity.AccountExportFile{{ID: "00000000001", Name: "a.png", Type: "image/png", Size: 7, URL: tc.image}, {ID: "00000000002", Name: "old.txt", Type: "text/plain"}}
 			if !reflect.DeepEqual(whole.Tasks[0].Files, want) || whole.Tasks[1].Files != nil || !reflect.DeepEqual(whole.Tasks[1].Messages[0].Files, want) {
 				t.Errorf("listed %+v", whole.Tasks)
 			}
@@ -627,7 +628,7 @@ func TestExportAccountData_ListsAttachments(t *testing.T) {
 			if whole.PanoDocs[0].Files != nil || !reflect.DeepEqual(whole.PanoDocs[1].Files, doc) {
 				t.Errorf("listed %+v", whole.PanoDocs)
 			}
-			if said := len(rs.Notes) == 1 && rs.Notes[0].Text == noteLinks; said != (tc.public != "") {
+			if len(rs.Notes) != 1 || rs.Notes[0].Text != noteLinks {
 				t.Errorf("noted %+v", rs.Notes)
 			}
 		})

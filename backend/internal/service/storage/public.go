@@ -55,15 +55,18 @@ func ReadURL(svc Service, id, stored string) string {
 	return stored
 }
 
-// BucketURL is a link anyone can read the blob svc keeps under id at: "" unless
-// the bucket has a publicUrl. saved is the link saved with it, if any. One saved
-// elsewhere, such as before the publicUrl, says nothing of where the blob is
-// now, so it gets the server's own link, which finds it.
-func BucketURL(svc Service, id, saved string) string {
+// ShareURL is a lasting link anyone can read the blob svc keeps under id at, ""
+// when svc keeps it private: the bucket's when it has a publicUrl, else the
+// server's own. saved is the link saved with the blob, if any. One saved
+// elsewhere than in the bucket, such as before the publicUrl, says nothing of
+// where the blob is now, so it gets the server's too, which finds it.
+func ShareURL(svc Service, id, saved string) string {
 	if b, ok := svc.(interface{ bucketURL(id, saved string) string }); ok {
-		return b.bucketURL(id, saved)
+		if link := b.bucketURL(id, saved); link != "" {
+			return link
+		}
 	}
-	return ""
+	return PublicURL(svc, id)
 }
 
 // WithFallback is primary, except that a blob primary does not have is read
@@ -117,7 +120,7 @@ func (s *fallbackService) CurrentURL(id string) string {
 	return ""
 }
 
-func (s *fallbackService) bucketURL(id, saved string) string { return BucketURL(s.primary, id, saved) }
+func (s *fallbackService) bucketURL(id, saved string) string { return ShareURL(s.primary, id, saved) }
 
 // SaveBlob saves a blob served with contentType and returns its public URL,
 // or "" when svc keeps blobs to be read through the server only.

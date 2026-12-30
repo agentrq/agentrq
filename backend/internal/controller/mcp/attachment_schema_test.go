@@ -135,7 +135,7 @@ func TestCreateTaskStoresAttachments(t *testing.T) {
 				if got[i].ID != "0000000001z" {
 					t.Fatalf("id %q", got[i].ID)
 				}
-				tc.want[i].ID = got[i].ID
+				tc.want[i].ID, tc.want[i].Size = got[i].ID, int64(len("hello\n"))
 				if tc.want[i].URL != "" {
 					tc.want[i].URL += got[i].ID
 				}

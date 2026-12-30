@@ -4968,7 +4968,7 @@ components:
         id: { type: string }
         name: { type: string }
         type: { type: string }
-        size: { type: integer, format: int64, description: 'In bytes; not there when the server does not know it, as of an attachment.' }
+        size: { type: integer, format: int64, description: 'In bytes; not there when the server does not know it, as of an older attachment.' }
         url: { type: string, description: 'Where anybody can read it; not there on a server that keeps no lasting public links.' }
         linked: { type: boolean, description: "The Pano doc's text links to it." }
     AccountExport:
