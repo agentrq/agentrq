@@ -45,6 +45,7 @@ import WorkspaceOverviewCard from '../src/components/WorkspaceOverviewCard.vue';
 import {
   OVERVIEW_TASKS,
   coalesce,
+  currentTask,
   countChips,
   sidebarActivity,
   workspaceDot,
@@ -563,3 +564,13 @@ describe('workspaceDot', () => {
     expect(workspaceDot(undefined, false)).toEqual({ dot: 'bg-gray-300 dark:bg-zinc-600', label: 'Agent Offline' });
   });
 });
+
+describe('currentTask', () => {
+  it('is the ongoing task, else the blocked one, else none', () => {
+    const [a, b, c] = ['ongoing', 'blocked', 'notstarted'].map((status) => ({ status }))
+    expect(currentTask([b, a, c])).toBe(a)
+    expect(currentTask([c, b])).toBe(b)
+    expect(currentTask([c])).toBe(null)
+    expect(currentTask()).toBe(null)
+  })
+})

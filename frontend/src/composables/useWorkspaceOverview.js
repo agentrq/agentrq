@@ -153,6 +153,16 @@ export function workspaceDot(counts, agentConnected, asking = false) {
 }
 
 /**
+ * The one task a sidebar row names: the ongoing one, else the blocked one, else
+ * none. The overview lists a workspace's ongoing tasks first, then its blocked.
+ *
+ * @param {Array<{ status: string }>} [tasks]  a workspace's overview tasks
+ */
+export function currentTask(tasks = []) {
+  return tasks.find((t) => t.status === 'ongoing') ?? tasks.find((t) => t.status === 'blocked') ?? null;
+}
+
+/**
  * A card's counts, the ones that are not zero, in the Active tab's order with
  * what needs the person first.
  */
