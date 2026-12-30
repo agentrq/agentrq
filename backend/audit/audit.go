@@ -88,15 +88,15 @@ const (
 // Data coming into the server.
 const (
 	AccountImport Action = "account.import"
-	// DataFileImport is a file of an add-on's kind brought in.
-	DataFileImport Action = "data_file.import"
+	// AccountDataFileImport is a file of an add-on's kind brought in.
+	AccountDataFileImport Action = "account.data_file.import"
 )
 
 // Data leaving the server or being destroyed.
 const (
 	AccountExport Action = "account.export"
-	// DataFileExport is a file of an add-on's kind, such as a team's.
-	DataFileExport Action = "data_file.export"
+	// AccountDataFileExport is a file of an add-on's kind, such as a team's.
+	AccountDataFileExport Action = "account.data_file.export"
 	// AccountDelete is an account deleted by its owner.
 	AccountDelete Action = "account.delete"
 	// AccountDataDelete is everything an account owned deleted, the account

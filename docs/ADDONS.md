@@ -895,7 +895,8 @@ and its routes are:
   not write them.
 - **`Exported`, `Imported` and `SHA256`** are for the add-on's audit lines. Log
   `Imported`'s `Reason`, not its `Err`, which may have text of the file. The
-  server's own lines are `data_file.export` and `data_file.import`.
+  server's own lines are `account.data_file.export` and
+  `account.data_file.import`.
 
 ### Closing an account
 

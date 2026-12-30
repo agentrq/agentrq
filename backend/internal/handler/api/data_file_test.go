@@ -98,7 +98,7 @@ func TestImportDataFile(t *testing.T) {
 	if res.StatusCode != http.StatusAccepted || !bytes.Equal(i.file, file) || i.saw.Kind != "team" || i.saw.Of != 500 || i.saw.UserID != 7 || i.saw.PersonID != 8 || !i.saw.Confirm || i.saw.Approved != "a" {
 		t.Errorf("answered %d %s for %+v", res.StatusCode, body, i.saw)
 	}
-	if lines := trail.lines(); len(lines) != 1 || lines[0]["action"] != "data_file.import" || lines[0]["kind"] != "team" || lines[0]["of"] != monoflake.ID(500).String() {
+	if lines := trail.lines(); len(lines) != 1 || lines[0]["action"] != "account.data_file.import" || lines[0]["kind"] != "team" || lines[0]["of"] != monoflake.ID(500).String() {
 		t.Errorf("audited as %v", trail.lines())
 	}
 	if res, _ := importCall(t, http.MethodGet, url+"/import", nil); res.StatusCode != http.StatusOK || i.last != (entity.DataFileRequest{Kind: "team", UserID: 7, PersonID: 8}) {

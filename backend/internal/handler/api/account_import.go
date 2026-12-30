@@ -56,7 +56,7 @@ func (h *handler) upload(c fiber.Ctx, rq entity.AccountImportUpload) error {
 		if rq.Kind == addon.AccountFileKind {
 			auditOK(c, audit.AccountImport).Str("job_id", monoflake.ID(job.ID).String()).Msg("account import approved")
 		} else {
-			auditOK(c, audit.DataFileImport).Str("kind", rq.Kind).Str("of", monoflake.ID(rq.Of).String()).Str("job_id", monoflake.ID(job.ID).String()).Msg("data file import approved")
+			auditOK(c, audit.AccountDataFileImport).Str("kind", rq.Kind).Str("of", monoflake.ID(rq.Of).String()).Str("job_id", monoflake.ID(job.ID).String()).Msg("data file import approved")
 		}
 		c.Status(http.StatusAccepted)
 	}
