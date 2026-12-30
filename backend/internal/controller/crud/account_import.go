@@ -343,7 +343,7 @@ func (a *accountImport) nothing() bool {
 			return false
 		}
 	}
-	return len(r.Workspaces)+len(r.Tasks)+len(r.Memories)+len(r.Presets)+len(r.PanoDocs)+len(r.Settings)+len(r.Events)+len(r.Triggers)+len(r.Workflows)+len(r.Skills) == 0
+	return len(r.Workspaces)+len(r.Tasks)+len(r.Memories)+len(r.Presets)+len(r.PanoDocs)+len(r.Settings)+len(r.Events)+a.n.Triggers+len(r.Workflows)+len(r.Skills) == 0
 }
 
 // checkCutoff takes the file's export time, refusing the file when it has

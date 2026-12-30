@@ -525,3 +525,36 @@ func TestImportAccountData_ATriggersWorkspaceIsShownByItsNameHere(t *testing.T) 
 		t.Errorf("shown %q, %v", n.ActiveTriggers, err)
 	}
 }
+
+// One trigger into a target that is here already is enough for a later file,
+// and one that stays out is not.
+func TestImportAccountData_ALaterFileOfATriggerIntoATarget(t *testing.T) {
+	id := mfID(mon12, 400)
+	to := map[int64]addon.AccountDataTarget{id: {ID: 55, Name: "Site"}}
+	for name, c := range map[string]struct {
+		to   map[int64]addon.AccountDataTarget
+		want int
+	}{"that comes in": {to, 1}, "that does not": {nil, 0}} {
+		t.Run(name, func(t *testing.T) {
+			e, _ := newProjectsEnv(t, c.to, c.to)
+			ctx := context.Background()
+			f := eventsFile()
+			f.Triggers = nil
+			if _, err := e.bring(ctx, impUser, 1, f); err != nil {
+				t.Fatal(err)
+			}
+			f = projectsFile()
+			f.ExportedAt = tue10
+			f.Triggers = []entity.AccountExportTrigger{intoProject(id, "New")}
+			n, err := e.bring(ctx, impUser, 2, f)
+			if n.Triggers != c.want || len(rowsOf[model.EventTrigger](t, e)) != c.want {
+				t.Errorf("imported %+v, %v", n, err)
+			}
+			if c.want == 0 {
+				refusal(t, err)
+			} else if err != nil {
+				t.Error(err)
+			}
+		})
+	}
+}
