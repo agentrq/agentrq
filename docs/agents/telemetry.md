@@ -47,6 +47,9 @@ makes them self-evidently true. A few happen entirely in the browser and are
   `metricsRegistry` returns, never the `*prometheus.Registry` itself: a metric
   registered on the registry has no version, and `prometheus_test.go` fails on
   it. Not `version`, which `go_info` already uses.
+- **A 404 is never logged, only counted**, in `http_requests_total`: a scanner
+  would fill the log. One that matches no route goes under the single path
+  `/__unmatched__`, never its own, or a scanner grows the label set.
 - The allowlist in `entity.ClientReportableAction` is the security boundary for
   `POST /api/v1/telemetry`: only names in it may be reported, and the controller
   additionally checks the caller owns the workspace.

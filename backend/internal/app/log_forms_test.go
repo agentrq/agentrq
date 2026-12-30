@@ -62,6 +62,9 @@ func TestTheLogMasksEveryFormOfAnAddress(t *testing.T) {
 					t.Errorf("status %d, the log holds %q:\n%s", status, secret, out)
 				}
 			}
+			if status == http.StatusNotFound {
+				return // Not logged.
+			}
 			// The log still says what was answered.
 			for _, want := range []string{`"method":"GET"`, `"status":` + strconv.Itoa(status)} {
 				if !strings.Contains(out, want) {
@@ -83,5 +86,36 @@ func TestTheLogNamesTheRoute(t *testing.T) {
 	// The router's line and Fiber's.
 	if out := log.String(); strings.Count(out, `"path":"`+path+`"`) != 2 {
 		t.Errorf("the log does not name the route:\n%s", out)
+	}
+}
+
+// A 404 writes no line, the router's or Fiber's, and is counted on Prometheus:
+// under its route, or under one label when it has none.
+func TestANotFoundIsCountedAndNotLogged(t *testing.T) {
+	t.Setenv("AGENTRQ_PROMETHEUS_ENABLED", "true")
+	t.Setenv("AGENTRQ_PROMETHEUS_TOKEN", testMetricsToken)
+	log := captureLog(t)
+	a := newTestApp(t, func(cfg *Config) { cfg.InTest = true }, keepingAccounts(t))
+
+	for path, label := range map[string]string{
+		"/wp-login.php":                 "/*",
+		"/storage/artifacts/a/b/c":      "/storage/*",
+		"/api/v1/public/nowhere":        "/__unmatched__",
+		"/api/v1/public/nowhere/either": "/__unmatched__",
+	} {
+		log.Reset()
+		if status := asRequest(a, http.MethodGet, path, "", nil).Code; status != http.StatusNotFound {
+			t.Fatalf("%s = %d, want 404", path, status)
+		}
+		if out := log.String(); strings.Contains(out, `"status":404`) {
+			t.Errorf("%s was logged:\n%s", path, out)
+		}
+		scrape := asRequest(a, http.MethodGet, "/metrics?prometheus_token="+testMetricsToken, "", nil).Body.String()
+		if !strings.Contains(scrape, `path="`+label+`",service="agentrq",status_code="404"} `) {
+			t.Errorf("%s is not counted under %s", path, label)
+		}
+		if strings.Contains(scrape, "nowhere") || strings.Contains(scrape, "wp-login") {
+			t.Errorf("the metrics name the path asked for, %s", path)
+		}
 	}
 }

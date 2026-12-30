@@ -76,6 +76,9 @@ func prometheusFiber(c PrometheusConfig, reg *prometheus.Registry, registerer pr
 		MetricsPath: metricsPath,
 		Registerer:  registerer,
 		Gatherer:    reg,
+		// A 404 is not logged, so one that matches no route is counted too, all
+		// under one label: a path of its own each would let a scanner grow it.
+		TrackUnmatchedRequests: true,
 	})}
 }
 

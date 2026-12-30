@@ -142,6 +142,10 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	sw := newStatusResponseWriter(w, r)
 
 	defer func() {
+		// A 404 is counted on Prometheus only: scanners would fill the log.
+		if sw.status == http.StatusNotFound {
+			return
+		}
 		duration := time.Since(start)
 		zlog.Info().
 			Str("method", r.Method).

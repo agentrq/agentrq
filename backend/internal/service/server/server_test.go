@@ -5,13 +5,18 @@
 package server
 
 import (
+	"bytes"
 	"crypto/x509"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/agentrq/agentrq/backend/internal/service/hosts"
+
+	"github.com/rs/zerolog"
+	zlog "github.com/rs/zerolog/log"
 )
 
 func TestServeHTTP(t *testing.T) {
@@ -284,6 +289,42 @@ func TestServeHTTPMarksTheDeploymentsOwnHosts(t *testing.T) {
 		s.(*service).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("POST", "http://"+tt.host+"/mcp/workspace", nil))
 		if reached != tt.wantReach || own != tt.wantOwn {
 			t.Errorf("domain %q, Host %s: reached %v own %v, want %v %v", tt.domain, tt.host, reached, own, tt.wantReach, tt.wantOwn)
+		}
+	}
+}
+
+// Every answer but a 404 writes the request's line.
+func TestANotFoundIsNotLogged(t *testing.T) {
+	var out bytes.Buffer
+	old := zlog.Logger
+	zlog.Logger = zerolog.New(&out)
+	defer func() { zlog.Logger = old }()
+	for _, tc := range []struct {
+		host   string
+		status int
+		lines  int
+	}{
+		{"app.example.com", http.StatusOK, 1},
+		{"app.example.com", http.StatusUnauthorized, 1},
+		{"app.example.com", http.StatusInternalServerError, 1},
+		{"app.example.com", http.StatusNotFound, 0},
+		{"attacker.com", http.StatusNotFound, 0},
+	} {
+		out.Reset()
+		s, err := New(Params{
+			Config: Config{Config: onDomain("example.com")},
+			Router: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(tc.status) }),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rr := httptest.NewRecorder()
+		s.(*service).ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "http://"+tc.host+"/x", nil))
+		if rr.Code != tc.status {
+			t.Fatalf("%s = %d, want %d", tc.host, rr.Code, tc.status)
+		}
+		if got := strings.Count(out.String(), "http request"); got != tc.lines {
+			t.Errorf("%s answering %d wrote %d lines, want %d", tc.host, tc.status, got, tc.lines)
 		}
 	}
 }
