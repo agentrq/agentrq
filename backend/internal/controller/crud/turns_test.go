@@ -31,6 +31,10 @@ func (e *endedTurns) EndMovedTurn(_ context.Context, workspaceID int64, userID s
 	return true
 }
 
+func (e *endedTurns) TaskGoing(workspaceID int64, t entity.Task) {
+	*e = append(*e, fmt.Sprintf("going %d/%d %s", workspaceID, t.ID, t.Status))
+}
+
 func (e *endedTurns) EndWorkspaceTurns(_ context.Context, workspaceID int64, userID string) {
 	*e = append(*e, fmt.Sprintf("%d/%s", workspaceID, userID))
 }
@@ -131,6 +135,9 @@ func TestMovingATaskEndsItsTurn(t *testing.T) {
 			e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(model.Task{ID: 10, WorkspaceID: 1, UserID: testUserID, Status: c.status, Assignee: c.assignee}, nil)
 			e.repo.EXPECT().GetTaskAgentSession(gomock.Any(), int64(10), int64(1), testUserID).Return(model.TaskAgentSession{}, base.ErrNotFound)
 			e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), "WorkspaceID", base.RestartIfOngoing).DoAndReturn(func(_ context.Context, m model.Task, _ ...string) (model.Task, error) {
+				if len(got) != 1 {
+					t.Errorf("told %v before the move, want that the task is going", got)
+				}
 				if c.restarted { // as the row is written
 					m.Status = "notstarted"
 				}
@@ -147,12 +154,37 @@ func TestMovingATaskEndsItsTurn(t *testing.T) {
 			if res.Restarted != c.restarted || res.TurnGoesOn != c.restarted {
 				t.Errorf("restarted %v, goes on %v; want both %v", res.Restarted, res.TurnGoesOn, c.restarted)
 			}
-			if !slices.Equal(got, endedTurns{"moved 1/" + testUserIDStr + "10"}) {
+			if !slices.Equal(got, endedTurns{"going 1/10 " + c.status, "moved 1/" + testUserIDStr + "10"}) {
 				t.Errorf("ended %v", got)
 			}
 			if i := slices.IndexFunc(*events, func(ev entity.CRUDEvent) bool { return ev.Action == entity.ActionTaskUpdate }); i < 0 || (*events)[i].StatusChanged != c.restarted {
 				t.Errorf("told %+v", *events)
 			}
 		})
+	}
+}
+
+// A delete is told of before it is made, and is not made when the task cannot be
+// read.
+func TestDeletingATaskIsToldOfFirst(t *testing.T) {
+	for _, fails := range []error{nil, errDBDown} {
+		e := newTestController(t)
+		var got endedTurns
+		e.controller.(*controller).turns = &got
+		e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
+		e.repo.EXPECT().ListPanoDocIDsOfTask(gomock.Any(), testUserID, int64(10)).Return(nil, nil)
+		e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(model.Task{ID: 10, WorkspaceID: 1, Status: "ongoing"}, fails)
+		if fails == nil {
+			e.repo.EXPECT().DeleteTask(gomock.Any(), int64(1), int64(10), testUserID).DoAndReturn(func(context.Context, int64, int64, int64) ([]model.TaskAttachment, error) {
+				if !slices.Equal(got, endedTurns{"going 1/10 ongoing"}) {
+					t.Errorf("told %v before the delete, want that the task is going", got)
+				}
+				return nil, nil
+			})
+		}
+		_, err := e.controller.DeleteTask(context.Background(), entity.DeleteTaskRequest{WorkspaceID: 1, TaskID: 10, UserID: testUserIDStr})
+		if !errors.Is(err, fails) {
+			t.Errorf("DeleteTask = %v, want %v", err, fails)
+		}
 	}
 }

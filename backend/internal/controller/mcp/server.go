@@ -206,9 +206,11 @@ type WorkspaceServer struct {
 	sessionTasks   map[string]int64        // sessionID -> taskID
 	sessionGuesses map[string]sessionGuess // sessionID -> the task its last request fell back to
 	sessionTaken   map[string][]takenTask  // sessionID -> the tasks it set ongoing itself, the last one last
-	sessionGiven   map[string]givenTask    // sessionID -> the not started task it was given last
 	takeUps        uint64
 	takenForgot    uint64 // the latest take up no longer in sessionTaken
+
+	handsMu   sync.Mutex
+	handNotes handNotes // through noteHands and hands alone
 
 	// The chat message standing for a plan or for a task's usage counters, so
 	// each revision rewrites that message instead of appending another one.
@@ -594,6 +596,7 @@ func NewWorkspaceServer(
 		userID:                 userID,
 		done:                   make(chan struct{}),
 		streamsEnded:           make(chan struct{}),
+		handNotes:              handNotes{from: time.Now()},
 		createTask:             createTask,
 		updateStatus:           updateStatus,
 		registerTaskAgent:      registerTaskAgent,
@@ -936,15 +939,16 @@ func (ps *WorkspaceServer) SendChannelNotification(ctx context.Context, taskID i
 
 		zlog.Debug().Str("session_id", svclog.Mark(sessID)).Str("auth", authStatus).Msg("found active session")
 		stream := sess.PushStream()
+		if t.Status == "notstarted" && ps.linkOf(sessID) == nil { // before the agent can act on it
+			t.ChosenAgentID = agentID
+			ps.noteGiven(sessID, t)
+		}
 		if err := sess.Notify(ctx, "notifications/claude/channel", params); err != nil {
 			zlog.Error().Err(err).Msg("MCP notify error for session")
 			continue
 		}
 		if ps.linkOf(sessID) == nil { // else a native agent's own, whose link has the message
 			ps.confirm(sess, sent{stream: stream, taskID: taskID, ids: agentlink.MessagesOf(ctx)})
-			if t.Status == "notstarted" {
-				ps.noteGiven(sessID, taskID)
-			}
 		}
 	}
 	zlog.Debug().Int("sessions", sessionCount).Msg("MCP notification sent")
@@ -2755,7 +2759,7 @@ func (ps *WorkspaceServer) handleGetTask(ctx context.Context, req *mcp.CallToolR
 
 		// Not started yet: an agent still on a task is only looking ahead.
 		ps.offerSessionTask(ctx, sessionIDOf(req), task, false)
-		ps.noteGiven(sessionIDOf(req), task.ID)
+		ps.noteGiven(sessionIDOf(req), task)
 	} else {
 		id := monoflake.IDFromBase62(params.TaskID)
 		if id == 0 {

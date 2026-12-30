@@ -108,7 +108,7 @@ func TestListTasksInHand(t *testing.T) {
 		wrote(44, ihClaude, ihHere, "agent")
 		seed(model.Task{ID: 45, WorkspaceID: ihHere, Status: "ongoing", Assignee: "human"}) // by agentrq-ws, which names nobody
 		started(45, 0, ihHere, old)
-		seed(model.Task{ID: 46, WorkspaceID: ihHere, Status: "ongoing", AgentID: ihCodex}) // the same, another's
+		seed(model.Task{ID: 46, WorkspaceID: ihHere, Status: "ongoing", AgentID: ihCodex}) // the same, handed on since
 		started(46, 0, ihHere, old)
 		seed(model.Task{ID: 47, WorkspaceID: ihThere, Status: "ongoing", UpdatedAt: late}) // moved
 		started(47, ihClaude, ihThere, old)
@@ -118,8 +118,16 @@ func TestListTasksInHand(t *testing.T) {
 		wrote(48, 0, ihHere, "human")
 		seed(model.Task{ID: 49, WorkspaceID: ihHere, Status: "ongoing", AgentID: ihClaude}) // started since
 		started(49, ihClaude, ihHere, asked.Add(time.Second))
-		if got, want := inHand(t, r, since, asked), []string{"40+", "41", "42+", "43", "44", "45+", "46", "47+", "48", "49+!"}; !slices.Equal(got, want) {
+		if got, want := inHand(t, r, since, asked), []string{"40+", "41", "42+", "43", "44", "45+", "46+", "47+", "48", "49+!"}; !slices.Equal(got, want) {
 			t.Errorf("taken up %v, want %v", got, want)
+		}
+
+		// From before the column that names the agent.
+		if err := db.Model(&model.Task{}).Where("id = ?", 45).UpdateColumn("agent_id", gorm.Expr("NULL")).Error; err != nil {
+			t.Fatal(err)
+		}
+		if got := inHand(t, r, since, asked); !slices.Contains(got, "45+") {
+			t.Errorf("listed %v, want 45 as taken up", got)
 		}
 
 		// An agent of no known name.
@@ -138,6 +146,49 @@ func TestListTasksInHand(t *testing.T) {
 			t.Errorf("read %+v", g)
 		}
 	})
+}
+
+// The clocks go back: what is later may read as earlier.
+func TestTasksInHandOverAClockChange(t *testing.T) {
+	summer, winter := time.FixedZone("", 2*3600), time.FixedZone("", 3600)
+	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		migrateTaskTables(t, db)
+		asked := time.Date(2026, 10, 25, 1, 5, 0, 0, time.UTC)
+		since := asked.Add(-ihMinutes * time.Minute)
+		for id, at := range map[int64]time.Time{1: since.Add(time.Minute), 2: since.Add(-time.Minute)} {
+			for i, zone := range []*time.Location{summer, winter} {
+				id := id + int64(10*i)
+				for _, row := range []any{
+					&model.Task{ID: id, WorkspaceID: ihHere, UserID: ihUser, Status: "completed", UpdatedAt: at.In(zone)},
+					&model.Task{ID: 100 + id, WorkspaceID: ihHere, UserID: ihUser, Status: "ongoing", UpdatedAt: at.In(zone)},
+					&model.TaskStateTransition{TaskID: 100 + id, UserID: ihUser, ToState: model.TaskStateOngoing, CreatedAt: asked.Add(at.Sub(since)).In(zone)},
+				} {
+					if err := db.Create(row).Error; err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+		}
+		for _, zone := range []*time.Location{summer, winter} {
+			if got, want := inHand(t, r, since.In(zone), asked.In(zone)), []string{"1", "101!", "102", "11", "111!", "112"}; !slices.Equal(got, want) {
+				t.Errorf("in hand %v, want %v", got, want)
+			}
+		}
+	})
+}
+
+func TestTasksInHandNotRead(t *testing.T) {
+	for _, table := range []string{"tasks", "task_state_transitions"} {
+		db, r := crudDB(t)
+		mustCreate(t, db, &model.Task{ID: 1, WorkspaceID: ihHere, UserID: ihUser, Status: "ongoing"})
+		if table == "tasks" {
+			failAll(t, db)
+		} else if err := db.Callback().Query().Before("gorm:query").Register("test:fail-query", func(tx *gorm.DB) { _ = tx.AddError(errInjected) }); err != nil {
+			t.Fatal(err)
+		}
+		_, err := r.ListTasksInHand(context.Background(), ihHere, ihUser, nil, time.Now(), time.Now())
+		wantInjected(t, table, err)
+	}
 }
 
 // As the writes really leave it: a task the agent worked on, moved away or

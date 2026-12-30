@@ -84,7 +84,7 @@ func (ps *WorkspaceServer) takeUpFrom(req *mcp.CallToolRequest, t entity.Task, f
 		return
 	}
 	ps.sessionTasks[sessID] = t.ID
-	ps.leaveGivenLocked(sessID, t.ID)
+	ps.leaveGiven(sessID, t.ID)
 	ps.takeUps++
 	taken.n = ps.takeUps
 	if ps.sessionTaken == nil {
@@ -274,9 +274,7 @@ func (ps *WorkspaceServer) moveSession(sessID string, from sessionPlace, taskID 
 // the human's, even one it took up: only setting that ongoing again is.
 func (ps *WorkspaceServer) followReply(ctx context.Context, sessID string, taskID int64) {
 	from := ps.placeOf(sessID)
-	ps.sessionTasksMu.Lock()
-	ps.leaveGivenLocked(sessID, taskID)
-	ps.sessionTasksMu.Unlock()
+	ps.leaveGiven(sessID, taskID)
 	if sessID == "" || from.taskID == taskID {
 		return
 	}

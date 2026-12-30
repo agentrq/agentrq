@@ -420,6 +420,17 @@ func (m *Manager) RecheckRequests(ctx context.Context, workspaceID int64) {
 	}
 }
 
+// TaskGoing notes a task about to be deleted from the workspace or moved out of
+// it, on the workspace's server if this instance runs one.
+func (m *Manager) TaskGoing(workspaceID int64, t entity.Task) {
+	m.mu.RLock()
+	srv := m.servers[workspaceID]
+	m.mu.RUnlock()
+	if srv != nil {
+		srv.TaskGoing(t)
+	}
+}
+
 // EndTurn ends the agent's turn on a task a person took from it. As Stop, it
 // makes the server if there is none yet: after a restart a turn is on record
 // with nobody connected, and left there it would be handed back.
