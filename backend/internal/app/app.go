@@ -508,11 +508,6 @@ func New(cfg Config) (*App, error) {
 		return nil, fmt.Errorf("hook storage: %w", err)
 	}
 
-	importStorageSvc, err := newImportStorage(cfg.ConfigSvc, filepath.Join(cfg.Storage.StorageDir, importStorageDir))
-	if err != nil {
-		return nil, fmt.Errorf("import storage: %w", err)
-	}
-
 	avatarStorageSvc, err := newAvatarStorage(cfg.ConfigSvc, filesURL+"/"+handlerapi.PublicFilesAvatars)
 	if err != nil {
 		return nil, fmt.Errorf("avatars: %w", err)
@@ -522,6 +517,11 @@ func New(cfg Config) (*App, error) {
 	loginIconStorageSvc, err := newLoginIconStorage(cfg.ConfigSvc, filepath.Join(cfg.Storage.StorageDir, handlerapi.PublicFilesLoginIcon), filesURL+"/"+handlerapi.PublicFilesLoginIcon)
 	if err != nil {
 		return nil, fmt.Errorf("login icon storage: %w", err)
+	}
+
+	importStorageSvc, err := newImportStorage(cfg.ConfigSvc, filepath.Join(cfg.Storage.StorageDir, importStorageDir))
+	if err != nil {
+		return nil, fmt.Errorf("import storage: %w", err)
 	}
 
 	cleanupSvc, err := cleanup.New(cfg.Storage)
