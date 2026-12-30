@@ -376,3 +376,12 @@ func TestSkills_EmitTelemetry(t *testing.T) {
 		t.Errorf("telemetry = %v, want %v", got, want)
 	}
 }
+
+// A client that sends files learns how large they may be, with no handshake too.
+func TestAttachmentLimitsAreAnnounced(t *testing.T) {
+	status, out, _ := corePost(t, newStatelessTestServer(t).URL, map[string]string{"MCP-Protocol-Version": "2026-07-28", "Mcp-Method": "server/discover"},
+		`{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}`)
+	if status != http.StatusOK || !strings.Contains(string(out), `"agentrq/attachmentLimits":{"fileBytes":4194304,"requestBytes":6640984}`) {
+		t.Errorf("server/discover: %d %s", status, out)
+	}
+}

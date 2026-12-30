@@ -125,7 +125,14 @@ func FromErrorToStatus(err error) (int, string) {
 		return http.StatusConflict, err.Error()
 	}
 	if errors.Is(err, entity.ErrRequestCutShort) {
-		return http.StatusBadRequest, err.Error()
+		// Not a 400, after which the web app never sends the message again.
+		return http.StatusRequestTimeout, err.Error()
+	}
+	if errors.Is(err, entity.ErrAttachmentNotStored) {
+		return http.StatusInternalServerError, err.Error()
+	}
+	if errors.Is(err, entity.ErrAttachmentNotBase64) {
+		return http.StatusUnprocessableEntity, err.Error()
 	}
 	if errors.Is(err, entity.ErrLicenseUserLimit) || errors.Is(err, entity.ErrSignUpsOff) || errors.Is(err, entity.ErrRootAccountEmail) || errors.Is(err, entity.ErrNoSignUp) ||
 		errors.Is(err, entity.ErrPersonSetsAllowAll) || errors.Is(err, entity.ErrPersonNamesSupervisor) {

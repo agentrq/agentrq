@@ -78,6 +78,7 @@ import (
 	handlercoremcp "github.com/agentrq/agentrq/backend/internal/handler/coremcp"
 	"github.com/agentrq/agentrq/backend/internal/handler/health"
 	handlermcp "github.com/agentrq/agentrq/backend/internal/handler/mcp"
+	"github.com/agentrq/agentrq/backend/internal/handler/requestbody"
 	handlerslack "github.com/agentrq/agentrq/backend/internal/handler/slack"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/repository/accounts"
@@ -500,6 +501,7 @@ func New(cfg Config) (*App, error) {
 	bus := eventbus.New()
 
 	cfg.Storage.StorageDir = storageDir(cfg.Storage)
+	requestbody.Dir = filepath.Join(cfg.Storage.StorageDir, "uploads")
 	// Local files are read publicly through the public file routes; see handlerapi.
 	filesURL := cfg.App.BaseURL + handlerapi.PublicFilesPrefix
 	moveBucketLinks(cfg.ConfigSvc, filesURL)

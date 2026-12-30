@@ -12,6 +12,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -140,9 +142,16 @@ func TestReadFilesTakesMore(t *testing.T) {
 	most := entity.AttachmentRequestMaxBytes()
 	for size, want := range map[int]int{limit + 1: http.StatusOK, most: http.StatusOK, most + 1: http.StatusRequestEntityTooLarge} {
 		w := httptest.NewRecorder()
-		body, ok := ReadFiles(w, httptest.NewRequest(http.MethodPost, "/", strings.NewReader(strings.Repeat("a", size))))
-		if w.Code != want || ok != (want == http.StatusOK) || ok && len(body) != size {
+		held, ok := ReadFiles(w, httptest.NewRequest(http.MethodPost, "/", strings.NewReader(strings.Repeat("a", size))))
+		if w.Code != want || ok != (want == http.StatusOK) {
 			t.Errorf("%d bytes: %d, ok=%t, %s", size, w.Code, ok, w.Body)
+		}
+		if ok {
+			body, leave, err := held.Turn(context.Background())
+			if err != nil || string(body) != strings.Repeat("a", size) {
+				t.Fatalf("%d bytes came back as %d, %v", size, len(body), err)
+			}
+			leave()
 		}
 		if !ok && !strings.Contains(w.Body.String(), "over the 6.3 MiB limit") {
 			t.Errorf("the refusal does not say the limit: %s", w.Body)
@@ -164,28 +173,103 @@ func TestLargeRequestsTakeTurns(t *testing.T) {
 	turnWait, turnMost = 20*time.Millisecond, time.Hour
 	ctx := context.Background()
 
-	leave, err := Turn(ctx, limit+1)
-	if err != nil {
-		t.Fatal(err)
+	leave := turn(t, held(t, limit+1))
+	small := held(t, limit)
+	if len(small.Small()) != limit {
+		t.Error("a small one is not in memory")
 	}
-	if small, err := Turn(ctx, limit); err != nil {
-		t.Errorf("a small one waits too: %v", err)
-	} else {
-		small()
+	turn(t, small)()
+	waiting := held(t, limit+1)
+	defer waiting.Close()
+	if waiting.Small() != nil {
+		t.Error("one that waits is in memory")
 	}
-	if _, err := Turn(ctx, limit+1); !errors.Is(err, entity.ErrLargeFilesBusy) {
+	if _, _, err := waiting.Turn(ctx); !errors.Is(err, entity.ErrLargeFilesBusy) {
 		t.Errorf("two at once: %v", err)
 	}
 	leave()
 	leave()
 
 	turnWait, turnMost = 5*time.Second, 20*time.Millisecond
-	if _, err = Turn(ctx, limit+1); err != nil {
-		t.Fatalf("the turn was not given up: %v", err)
-	}
-	next, err := Turn(ctx, limit+1)
+	turn(t, held(t, limit+1)) // never left
+	turn(t, waiting)()
+}
+
+func held(t *testing.T, size int) *Held {
+	t.Helper()
+	h, err := Hold(strings.NewReader(strings.Repeat("a", size)), entity.AttachmentRequestMaxBytes())
 	if err != nil {
-		t.Fatalf("a long call kept its turn: %v", err)
+		t.Fatal(err)
 	}
-	next()
+	return h
+}
+
+func turn(t *testing.T, h *Held) (leave func()) {
+	t.Helper()
+	_, leave, err := h.Turn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return leave
+}
+
+// What waits in a file leaves none behind, however its request ends.
+func TestHeldBodiesLeaveNoFile(t *testing.T) {
+	old := Dir
+	Dir = filepath.Join(t.TempDir(), "uploads")
+	t.Cleanup(func() { Dir = old })
+	most := entity.AttachmentRequestMaxBytes()
+	large := strings.Repeat("a", limit+1)
+
+	turn(t, held(t, limit+1))()
+	refused := held(t, limit+1)
+	refused.Close()
+	refused.Close()
+	if _, err := Hold(strings.NewReader(strings.Repeat("a", most+1)), most); !errors.Is(err, entity.ErrFilesTooLarge) {
+		t.Errorf("too large: %v", err)
+	}
+	if _, err := Hold(io.MultiReader(strings.NewReader(large), iotest.ErrReader(io.ErrUnexpectedEOF)), most); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Errorf("cut short: %v", err)
+	}
+	if _, err := Hold(strings.NewReader(large), limit); !errors.Is(err, entity.ErrFilesTooLarge) {
+		t.Errorf("too large for a request with no files: %v", err)
+	}
+	if left, err := os.ReadDir(Dir); err != nil || len(left) != 0 {
+		t.Errorf("left %v, %v", left, err)
+	}
+}
+
+// A full or read-only disk is said, never taken for a bad request.
+func TestABodyThatCannotBeKept(t *testing.T) {
+	old := Dir
+	t.Cleanup(func() { Dir = old })
+	file := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	Dir = file
+	w := httptest.NewRecorder()
+	if _, ok := ReadFiles(w, httptest.NewRequest(http.MethodPost, "/", strings.NewReader(strings.Repeat("a", limit+1)))); ok || w.Code != http.StatusInternalServerError || !strings.Contains(w.Body.String(), entity.ErrAttachmentNotStored.Error()) {
+		t.Errorf("answered %d %s", w.Code, w.Body)
+	}
+	Dir = filepath.Join(file, "below")
+	if _, err := newFile(); err == nil {
+		t.Error("a folder was made in a file")
+	}
+
+	Dir = old
+	makeFile := newFile
+	newFile = func() (*os.File, error) { return os.Open(file) } // takes no writes
+	_, err := Hold(strings.NewReader(strings.Repeat("a", limit+1)), entity.AttachmentRequestMaxBytes())
+	newFile = makeFile
+	if !errors.Is(err, entity.ErrAttachmentNotStored) {
+		t.Errorf("a full disk: %v", err)
+	}
+	broken := held(t, limit+1)
+	_ = broken.file.Close()
+	if _, _, err := broken.Turn(context.Background()); !errors.Is(err, entity.ErrAttachmentNotStored) {
+		t.Errorf("one that cannot be read again: %v", err)
+	}
+	// And it gave up its turn.
+	turn(t, held(t, limit+1))()
 }

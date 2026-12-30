@@ -158,7 +158,7 @@ func TestABodyCutShortCreatesNothing(t *testing.T) {
 	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
 	fmt.Fprintf(conn, "POST /api/v1/workspaces/1/tasks HTTP/1.1\r\nHost: h\r\nAuthorization: me\r\nContent-Length: %d\r\n\r\n{", entity.RequestMaxBytes+1)
 	res, err := http.ReadResponse(bufio.NewReader(conn), nil)
-	if err != nil || res.StatusCode != http.StatusBadRequest || c.got[0] != -1 {
+	if err != nil || res.StatusCode != http.StatusRequestTimeout || c.got[0] != -1 {
 		t.Fatalf("answered %v, %v, files %v", res, err, c.got)
 	}
 }
@@ -180,7 +180,11 @@ func TestTakesFiles(t *testing.T) {
 func TestLargeFilesWaitForTheirTurn(t *testing.T) {
 	c := &filesCrud{got: []int{-1}}
 	s := filesServer(t, c)
-	leave, err := requestbody.Turn(context.Background(), entity.RequestMaxBytes+1)
+	other, err := requestbody.Hold(strings.NewReader(strings.Repeat(" ", entity.RequestMaxBytes+1)), entity.AttachmentRequestMaxBytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, leave, err := other.Turn(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,5 +197,28 @@ func TestLargeFilesWaitForTheirTurn(t *testing.T) {
 	s.Config.Handler.ServeHTTP(w, r)
 	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), entity.ErrLargeFilesBusy.Error()) || c.got[0] != -1 {
 		t.Errorf("answered %d %s, files %v", w.Code, w.Body, c.got)
+	}
+}
+
+// A message's files may come as slowly as the web app waits for: 30 seconds, and
+// one more for every 10,000 bytes. An import's may not.
+func TestAMessagesFilesMayComeSlowly(t *testing.T) {
+	var until []time.Time
+	u := &Uploads{}
+	h := u.Handler(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		held, _ := u.held.Load(r.Header.Get(_uploadHeader))
+		s := held.(upload).body.(*steady)
+		s.deadline = func(at time.Time) error { until = append(until, at); return nil }
+		_, _ = io.Copy(io.Discard, s)
+		if last := until[len(until)-1].Sub(s.start); last < 520*time.Second || last > s.most {
+			t.Errorf("after 5 MB there are %v left of %v", last, s.most)
+		}
+		if s.most != 694*time.Second {
+			t.Errorf("the largest request has %v", s.most)
+		}
+	}))
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/v1/workspaces/1/tasks/2/respond", strings.NewReader(strings.Repeat("a", 5<<20))))
+	if len(until) == 0 {
+		t.Error("nothing was read")
 	}
 }

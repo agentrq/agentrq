@@ -651,6 +651,7 @@ func NewWorkspaceServer(
 	}
 	mcpskill.AddCapability(caps)
 	addA2UICapability(caps)
+	AddAttachmentLimits(caps)
 	mcpSrv := mcp.NewServer(
 		&mcp.Implementation{
 			Name:        fmt.Sprintf("agentrq-workspace-%s", workspaceIDStr),

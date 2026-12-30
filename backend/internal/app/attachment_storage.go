@@ -6,7 +6,9 @@ package app
 
 import (
 	"path/filepath"
+	"time"
 
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/cleanup"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
 	"github.com/agentrq/agentrq/backend/internal/service/s3"
@@ -31,10 +33,16 @@ func newAttachmentStorage(c config.Service, dir, urlBase string, flatOwner func(
 			return storage.NewNestedPublic(filepath.Join(dir, cleanup.ArtifactsDir), urlBase)
 		},
 		func(client s3.Service) storage.Service {
-			return storage.NewS3Public(client, attachmentS3Namespace, urlBase)
+			return storage.NewS3PublicLarge(client, attachmentS3Namespace, urlBase, attachmentWithin())
 		})
 	if err != nil {
 		return nil, err
 	}
 	return storage.WithFlatOwners(svc, legacy, flatOwner), nil
+}
+
+// attachmentWithin is how long the largest attachment may take to or from the
+// bucket: longer on a server that takes larger ones, so none needs a faster line.
+func attachmentWithin() time.Duration {
+	return time.Duration(max(entity.AttachmentMaxMB, entity.DefaultAttachmentMaxMB)) * 30 * time.Second / entity.DefaultAttachmentMaxMB
 }

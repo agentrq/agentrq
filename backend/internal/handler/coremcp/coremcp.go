@@ -570,11 +570,12 @@ func (h *handler) streamableHandler() http.Handler {
 		zlog.Debug().Str("user_id", userID).Str("method", r.Method).Msg("CoreMCP streamable handler")
 
 		if r.Method == http.MethodPost {
-			body, ok := requestbody.ReadFiles(w, r)
+			held, ok := requestbody.ReadFiles(w, r)
 			if !ok {
 				return
 			}
-			leave, err := requestbody.Turn(r.Context(), len(body))
+			defer held.Close()
+			body, leave, err := held.Turn(r.Context())
 			if err != nil {
 				http.Error(w, err.Error(), http.StatusServiceUnavailable)
 				return

@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -34,6 +35,9 @@ const (
 	// _uploadRate is how many bytes a second an upload and a download make at
 	// least, after _uploadGrace.
 	_uploadRate = 32 << 10
+	// _filesRate is that of a message's files: as slow as the web app waits for
+	// (RESPOND_BYTES_PER_SECOND), a phone's weak uplink.
+	_filesRate = 10000
 )
 
 // uploadWait is how long an upload is read for at most: five minutes up to
@@ -66,9 +70,11 @@ type upload struct {
 }
 
 // steady is a body that is to keep coming: its connection's reads end once it
-// is slower than _uploadRate, so none holds its place for want of sending.
+// is slower than rate, so none holds its place for want of sending.
 type steady struct {
 	body     io.Reader
+	rate     int64
+	most     time.Duration
 	deadline func(time.Time) error
 	start    time.Time
 	n        int64
@@ -79,7 +85,7 @@ func (s *steady) Read(p []byte) (int, error) {
 		s.start = time.Now()
 	}
 	// Fails only on a writer with no connection behind it.
-	_ = s.deadline(s.start.Add(min(uploadWait(), _uploadGrace+time.Duration(s.n/_uploadRate)*time.Second)))
+	_ = s.deadline(s.start.Add(min(s.most, _uploadGrace+time.Duration(s.n/s.rate)*time.Second)))
 	n, err := s.body.Read(p)
 	s.n += int64(n)
 	return n, err
@@ -92,13 +98,14 @@ func (u *Uploads) Handler(next http.Handler) http.Handler {
 			u.download(next, w, r)
 			return
 		}
-		most := int64(0)
+		most, rate, wait := int64(0), int64(_uploadRate), uploadWait()
 		switch {
 		case r.Method != http.MethodPost:
 		case isFileRoute(r.URL.Path, _importPath, "/import"):
 			most = int64(entity.AccountImportMaxUpload())
 		case takesFiles(r.URL.Path) && (r.ContentLength < 0 || r.ContentLength > entity.RequestMaxBytes):
-			most = int64(entity.AttachmentRequestMaxBytes())
+			most, rate = int64(entity.AttachmentRequestMaxBytes()), _filesRate
+			wait = _uploadGrace + time.Duration(most/rate)*time.Second
 		}
 		if most == 0 {
 			next.ServeHTTP(w, r)
@@ -106,9 +113,9 @@ func (u *Uploads) Handler(next http.Handler) http.Handler {
 		}
 		// Fails only on a writer with no connection behind it.
 		conn := http.NewResponseController(w)
-		_ = conn.SetReadDeadline(time.Now().Add(uploadWait()))
+		_ = conn.SetReadDeadline(time.Now().Add(wait))
 		// One byte more than is taken, for its reader to tell.
-		body := &steady{body: http.MaxBytesReader(w, r.Body, most+1), deadline: conn.SetReadDeadline}
+		body := &steady{body: http.MaxBytesReader(w, r.Body, most+1), rate: rate, most: wait, deadline: conn.SetReadDeadline}
 		name := rand.Text()
 		u.held.Store(name, upload{ctx: r.Context(), body: body, size: r.ContentLength})
 		defer u.held.Delete(name)
@@ -162,25 +169,24 @@ func (h *handler) withFiles(c fiber.Ctx) error {
 		e, status := mapper.FromErrorToHTTPResponse(err)
 		return c.Status(status).Send(e)
 	}
-	most := int64(entity.AttachmentRequestMaxBytes())
-	if up.size > most {
+	most := entity.AttachmentRequestMaxBytes()
+	if up.size > int64(most) {
 		return refuse(entity.ErrFilesTooLarge)
 	}
-	// Room for all of it at once: a buffer that grows holds it twice.
-	var body bytes.Buffer
-	body.Grow(int(max(up.size, 0)) + bytes.MinRead)
-	switch n, err := body.ReadFrom(io.LimitReader(up.body, most+1)); {
-	case err != nil:
+	whole, err := requestbody.Hold(up.body, most)
+	if errors.Is(err, entity.ErrFilesTooLarge) || errors.Is(err, entity.ErrAttachmentNotStored) {
+		return refuse(err)
+	}
+	if err != nil {
 		return refuse(entity.ErrRequestCutShort)
-	case n > most:
-		return refuse(entity.ErrFilesTooLarge)
 	}
-	leave, err := requestbody.Turn(up.ctx, body.Len())
+	defer whole.Close()
+	body, leave, err := whole.Turn(up.ctx)
 	if err != nil {
 		return refuse(err)
 	}
 	defer leave()
-	c.Request().SetBodyRaw(body.Bytes())
+	c.Request().SetBodyRaw(body)
 	return c.Next()
 }
 

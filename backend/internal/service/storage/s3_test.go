@@ -89,6 +89,22 @@ func TestS3Storage(t *testing.T) {
 	})
 }
 
+// A large public blob has longer to go too, and keeps its link.
+func TestS3PublicLarge(t *testing.T) {
+	client := s3mocks.NewMockService(gomock.NewController(t))
+	client.EXPECT().PutPrivate(gomock.Any(), "artifacts", "k", []byte("x"), gomock.Any()).DoAndReturn(func(ctx context.Context, _, _ string, _ []byte, _ string) (string, error) {
+		if at, _ := ctx.Deadline(); time.Until(at) < time.Minute {
+			t.Error("storing it is cut short")
+		}
+		return "", nil
+	})
+	client.EXPECT().PublicURL(gomock.Any(), "artifacts", "k").Return("")
+	s := NewS3PublicLarge(client, "artifacts", "https://app.example/storage/artifacts/", time.Hour)
+	if link, err := SaveBlob(s, "k", "eA==", ""); err != nil || link != "https://app.example/storage/artifacts/k" {
+		t.Errorf("answered %q, %v", link, err)
+	}
+}
+
 // A large blob has longer to go and come; deleting it does not.
 func TestS3Large(t *testing.T) {
 	client := s3mocks.NewMockService(gomock.NewController(t))

@@ -264,7 +264,11 @@ func TestSupervisorStreamable_AnOversizedCallSaysTheLimit(t *testing.T) {
 // While another's large call is worked on, one waits, and is then told to try
 // again.
 func TestSupervisorStreamable_ALargeCallWaitsForItsTurn(t *testing.T) {
-	leave, err := requestbody.Turn(context.Background(), entity.RequestMaxBytes+1)
+	other, err := requestbody.Hold(strings.NewReader(strings.Repeat(" ", entity.RequestMaxBytes+1)), entity.AttachmentRequestMaxBytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, leave, err := other.Turn(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -831,14 +831,22 @@ func (c *controller) HandleSlackEvent(ctx context.Context, payload SlackEventPay
 	ownerID := monoflake.ID(ws.UserID).String()
 
 	ctx = fromSlack(ctx, ownerID)
-	resp, err := c.crud.ReplyToTask(ctx, entity.ReplyToTaskRequest{
+	reply := entity.ReplyToTaskRequest{
 		WorkspaceID: thread.WorkspaceID,
 		TaskID:      thread.TaskID,
 		Text:        text,
 		UserID:      ownerID,
 		SlackUser:   ev.User,
 		Attachments: attachments,
-	})
+	}
+	resp, err := c.crud.ReplyToTask(ctx, reply)
+	if errors.Is(err, entity.ErrAttachmentNotStored) {
+		// The words arrive all the same, as with a file that was left out.
+		text = strings.TrimSpace(text + "\n[The files of this message could not be stored]")
+		attachments = nil
+		reply.Text, reply.Attachments = text, nil
+		resp, err = c.crud.ReplyToTask(ctx, reply)
+	}
 	if err != nil {
 		zlog.Error().Err(err).Int64("taskID", thread.TaskID).Msg("[slack] failed to reply to task from Slack")
 		return err

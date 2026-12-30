@@ -52,6 +52,12 @@ func NewS3Public(client s3.Service, namespace, urlBase string) Service {
 	return &publicS3Service{s3Service: s3Service{client: client, namespace: namespace}, urlBase: strings.TrimRight(urlBase, "/")}
 }
 
+// NewS3PublicLarge is NewS3Public for blobs that may each take up to within to
+// go or come.
+func NewS3PublicLarge(client s3.Service, namespace, urlBase string, within time.Duration) Service {
+	return &publicS3Service{s3Service: s3Service{client: client, namespace: namespace, large: within}, urlBase: strings.TrimRight(urlBase, "/")}
+}
+
 type publicS3Service struct {
 	s3Service
 	urlBase string

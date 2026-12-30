@@ -53,15 +53,16 @@ func (h *handler) staticHandler() http.Handler {
 		}
 		// A member's token is asked of an add-on, which may hang: an answer to
 		// the server's ping waits for it no longer than the server does.
-		var body []byte
+		var held *requestbody.Held
+		defer func() { held.Close() }()
 		check := r.Context()
 		if c, err := h.tokenSvc.AgentClaimsUnasked(token); err == nil && c.Member != "" && r.Method == http.MethodPost {
 			var ok bool
-			body, ok = requestbody.ReadFiles(w, r)
+			held, ok = requestbody.ReadFiles(w, r)
 			if !ok {
 				return
 			}
-			if isPingAnswer(body) {
+			if isPingAnswer(held.Small()) {
 				var cancel context.CancelFunc
 				check, cancel = context.WithTimeout(check, pingCheckTimeout)
 				defer cancel()
@@ -92,15 +93,17 @@ func (h *handler) staticHandler() http.Handler {
 			challengeUnauthorized(w, id, msgUnauthorized)
 			return
 		}
+		var body []byte
 		if r.Method == http.MethodPost {
-			if body == nil {
+			if held == nil {
 				var ok bool
-				body, ok = requestbody.ReadFiles(w, r)
+				held, ok = requestbody.ReadFiles(w, r)
 				if !ok {
 					return
 				}
 			}
-			leave, err := requestbody.Turn(r.Context(), len(body))
+			var leave func()
+			body, leave, err = held.Turn(r.Context())
 			if err != nil {
 				http.Error(w, err.Error(), http.StatusServiceUnavailable)
 				return

@@ -271,6 +271,22 @@ func addA2UICapability(caps *mcp.ServerCapabilities) {
 	}
 }
 
+// attachmentLimitsKey names what AddAttachmentLimits says.
+const attachmentLimitsKey = "agentrq/attachmentLimits"
+
+// AddAttachmentLimits tells a client that sends files, as our command-line ones
+// do, how large one may be, and the request with them. One that is told nothing
+// sends requests of 4 MB.
+func AddAttachmentLimits(caps *mcp.ServerCapabilities) {
+	if caps.Experimental == nil {
+		caps.Experimental = map[string]any{}
+	}
+	caps.Experimental[attachmentLimitsKey] = map[string]any{
+		"fileBytes":    entity.AttachmentMaxBytes(),
+		"requestBytes": entity.AttachmentRequestMaxBytes(),
+	}
+}
+
 // replyUI is a reply's ui as A2UI messages, and whether it came as A2UI's
 // MCP binding: an embedded resource whose text (or blob) is the array, which
 // an agent framework emitting A2UI posts unchanged.

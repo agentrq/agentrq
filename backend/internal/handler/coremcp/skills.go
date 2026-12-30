@@ -25,11 +25,12 @@ var builtinSkillFiles embed.FS
 var builtinSkills = mcpskill.MustLoad(builtinSkillFiles, "skills")
 
 // skillsCapabilities are what the mcp package infers, plus the Skills
-// extension. Setting any capability drops the package's default logging one, so it is kept
+// extension and how large a file may be. Setting any capability drops the package's default logging one, so it is kept
 // here to leave every other capability as it was.
 func skillsCapabilities() *mcp.ServerCapabilities {
 	caps := &mcp.ServerCapabilities{Logging: &mcp.LoggingCapabilities{}}
 	mcpskill.AddCapability(caps)
+	mcpevent.AddAttachmentLimits(caps)
 	return caps
 }
 

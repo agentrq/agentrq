@@ -93,3 +93,38 @@ func TestAFileTooLargeRefusesItsTaskAndMessage(t *testing.T) {
 		})
 	}
 }
+
+// secondFails stores one file, and notes what is there.
+type secondFails struct {
+	storage.Service
+	there map[string]bool
+}
+
+func (s *secondFails) Save(key, _ string) error {
+	s.there[key] = true
+	if len(s.there) > 1 {
+		return errors.New("the bucket did not answer")
+	}
+	return nil
+}
+
+func (s *secondFails) Delete(key string) error { delete(s.there, key); return nil }
+
+// A message never names a file nobody can open: with one that is not stored,
+// none is.
+func TestAFileThatIsNotStoredLeavesNone(t *testing.T) {
+	e := newTestController(t)
+	next := int64(62)
+	e.idgen.EXPECT().NextID().DoAndReturn(func() int64 { next++; return next }).AnyTimes()
+	store := &secondFails{there: map[string]bool{}}
+	if err := SaveAttachments(store, e.idgen, 1, 2, []entity.Attachment{{Data: "eA=="}, {Data: "eA=="}, {Data: "eA=="}}); !errors.Is(err, entity.ErrAttachmentNotStored) || len(store.there) != 0 {
+		t.Errorf("answered %v, and left %v", err, store.there)
+	}
+	files, err := storage.NewNested(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveAttachments(files, e.idgen, 1, 2, []entity.Attachment{{Data: "not base64!"}}); !errors.Is(err, entity.ErrAttachmentNotBase64) {
+		t.Errorf("answered %v", err)
+	}
+}

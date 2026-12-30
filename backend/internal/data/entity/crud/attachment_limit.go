@@ -41,6 +41,11 @@ const (
 	ErrFilesTooLarge err = "these files are too large to send in one message: send fewer at once, or smaller ones"
 	// ErrLargeFilesBusy asks to try again: others' large files are being stored.
 	ErrLargeFilesBusy err = "the server is storing other large files: try again in a minute"
+	// ErrAttachmentNotStored says that a file could not be stored, and so
+	// nothing was: a message naming a file nobody can open is worse.
+	ErrAttachmentNotStored err = "a file could not be stored, so nothing was sent: try again"
+	// ErrAttachmentNotBase64 refuses a file whose data cannot be read.
+	ErrAttachmentNotBase64 err = "a file's data is not base64"
 	// ErrRequestCutShort refuses one that did not arrive whole, or in time.
 	ErrRequestCutShort err = "the request did not arrive whole: check the connection and send it again"
 )

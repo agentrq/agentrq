@@ -1518,7 +1518,8 @@ func decodedSize(data string) int64 {
 // SaveAttachments stores each attachment of a task that carries data, and
 // records its size, and its public link when the store makes one. What the
 // caller sent of either is dropped: only the store makes links, so nobody can
-// plant one. With one over the limit it stores none.
+// plant one. It stores all of them or none: not with one over the limit, and
+// when one fails those before it are removed.
 func SaveAttachments(store storage.Service, ids idgen.Service, workspaceID, taskID int64, atts []entity.Attachment) error {
 	for _, a := range atts {
 		size := decodedSize(a.Data)
@@ -1529,21 +1530,36 @@ func SaveAttachments(store storage.Service, ids idgen.Service, workspaceID, task
 			return &entity.AttachmentTooLargeError{Name: a.Filename, Size: size}
 		}
 	}
+	var stored []string
 	for i := range atts {
 		atts[i].URL, atts[i].Size = "", 0
 		if atts[i].Data != "" || atts[i].Raw != nil {
 			// Always generate a server-controlled ID; never trust caller-provided IDs.
 			// This prevents slug-keyed files that break the download path.
 			atts[i].ID = monoflake.ID(ids.NextID()).String()
+			var err error
 			if atts[i].Raw != nil {
 				atts[i].Size = int64(len(*atts[i].Raw))
-				atts[i].URL, _ = storage.SaveRawAttachment(store, workspaceID, taskID, atts[i].ID, *atts[i].Raw, atts[i].MimeType)
+				atts[i].URL, err = storage.SaveRawAttachment(store, workspaceID, taskID, atts[i].ID, *atts[i].Raw, atts[i].MimeType)
 				atts[i].Raw = nil
 			} else {
 				atts[i].Size = decodedSize(atts[i].Data)
-				atts[i].URL, _ = storage.SaveAttachment(store, workspaceID, taskID, atts[i].ID, atts[i].Data, atts[i].MimeType)
+				atts[i].URL, err = storage.SaveAttachment(store, workspaceID, taskID, atts[i].ID, atts[i].Data, atts[i].MimeType)
 			}
 			atts[i].Data = "" // clear from metadata
+			// One that failed may be there all the same: its answer was lost.
+			stored = append(stored, storage.AttachmentKey(workspaceID, taskID, atts[i].ID))
+			if err != nil {
+				for _, key := range stored {
+					_ = store.Delete(key)
+				}
+				var corrupt base64.CorruptInputError
+				if errors.As(err, &corrupt) {
+					return entity.ErrAttachmentNotBase64
+				}
+				zlog.Error().Err(err).Int64("workspaceID", workspaceID).Int64("taskID", taskID).Msg("could not store an attachment")
+				return entity.ErrAttachmentNotStored
+			}
 		}
 	}
 	return nil
