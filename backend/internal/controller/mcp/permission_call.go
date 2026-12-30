@@ -492,7 +492,7 @@ func (ps *WorkspaceServer) askCall(ctx context.Context, call *permissionCall, cl
 		if taskID, err = ps.guessTask(ctx, sessionID); err != nil {
 			return false, err
 		}
-		taskID = ps.givenInstead(ctx, sessionID, taskID)
+		taskID = ps.givenInstead(ctx, sessionID, p, taskID)
 		ps.placeCall(call, taskID, 0)
 	}
 	// One that closing its task refused, asked again after a restart.
@@ -1196,7 +1196,7 @@ func (ps *WorkspaceServer) mayBeFor(c *permissionCall) []mayBeTask {
 
 // noteMayBeFor notes on a call, shown on t, which tasks it may be for: those of
 // its card, when it was asked before this server started. A card that does not
-// say leaves them unknown.
+// say, or is not found, leaves them unknown.
 func (ps *WorkspaceServer) noteMayBeFor(ctx context.Context, call *permissionCall, t entity.Task) {
 	if call.p.TaskID != "" || ps.mayBeFor(call) != nil {
 		return
@@ -1204,19 +1204,24 @@ func (ps *WorkspaceServer) noteMayBeFor(ctx context.Context, call *permissionCal
 	var may []mayBeTask
 	session, _ := ps.waitsOn(call)
 	if _, cardID := ps.cardPlace(call); cardID != 0 {
-		i := slices.IndexFunc(t.Messages, func(m entity.Message) bool { return m.ID == cardID })
-		for _, id := range cardOf(t.Messages[i]).MayBeFor {
-			may = append(may, mayBeTask{id: monoflake.IDFromBase62(id).Int64()})
+		var card cardMetadata
+		if i := slices.IndexFunc(t.Messages, func(m entity.Message) bool { return m.ID == cardID }); i >= 0 {
+			card = cardOf(t.Messages[i])
+		}
+		for _, id := range card.MayBeFor {
+			task, agent, _ := strings.Cut(id, ":")
+			may = append(may, mayBeTask{id: monoflake.IDFromBase62(task).Int64(), agentID: monoflake.IDFromBase62(agent).Int64()})
 		}
 		if may == nil {
 			may = []mayBeTask{{}}
 		}
 	} else {
-		known := ps.sessionClient(session) != nil
+		known, had := ps.sessionClient(session) != nil, ps.takenBySession(session)
 		tasks, _ := ps.mayBeOn(ctx, session, t)
 		for _, o := range tasks {
 			m := mayBeTask{id: o.ID}
-			if !known {
+			// One it took up is in doubt whoever has it now.
+			if !known && !slices.ContainsFunc(had, func(k takenTask) bool { return k.id == o.ID }) {
 				m.agentID = o.ChosenAgentID
 			}
 			may = append(may, m)
@@ -1227,14 +1232,16 @@ func (ps *WorkspaceServer) noteMayBeFor(ctx context.Context, call *permissionCal
 	call.mayBeFor = may
 }
 
-// mayBeForCard is what a call's card says of the tasks it may be for: nothing
-// for one that names its task, or whose agent was not known.
+// mayBeForCard is what a call's card says of the tasks it may be for, with
+// ":<agent>" after one that counts only for that agent: nothing for a call that
+// names its task.
 func (ps *WorkspaceServer) mayBeForCard(call *permissionCall) (ids []string) {
 	for _, m := range ps.mayBeFor(call) {
+		id := monoflake.ID(m.id).String()
 		if m.agentID != 0 {
-			return nil
+			id += ":" + monoflake.ID(m.agentID).String()
 		}
-		ids = append(ids, monoflake.ID(m.id).String())
+		ids = append(ids, id)
 	}
 	return ids
 }

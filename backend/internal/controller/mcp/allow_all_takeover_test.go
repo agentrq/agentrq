@@ -258,6 +258,14 @@ func (b *taskBoard) wantStillWaiting(t *testing.T) {
 	}
 	if b.ps.askedBy("req-1") == "" {
 		t.Error("the request no longer waits")
+		return
+	}
+	// Decided, but not delivered yet, it still counts as asked.
+	call := callNamed(b.ps, "req-1")
+	call.lock(nil)
+	defer call.unlock()
+	if call.answer.Behavior != "" {
+		t.Errorf("the request was answered %q, want the person to answer", call.answer.Behavior)
 	}
 }
 

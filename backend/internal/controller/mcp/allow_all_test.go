@@ -96,7 +96,7 @@ func TestAllowAllAnswersOnlyTheSessionsOwnTask(t *testing.T) {
 				b.setStatus(t, taskB, "completed")
 				b.task(taskA).Status = "ongoing" // the person followed up
 				b.replyTo(t, taskA)
-			}, taskA, true},
+			}, taskA, false}, // it may still run a command for the later one
 		{"an earlier one it replied in, the later open", []entity.Task{allowingAll(agentTask(taskA, "notstarted")), agentTask(taskB, "notstarted")},
 			func(t *testing.T, b *taskBoard) {
 				b.setStatus(t, taskA, "ongoing")
@@ -145,7 +145,7 @@ func TestAllowAllAnswersOnlyTheSessionsOwnTask(t *testing.T) {
 				b.setStatus(t, taskB, "ongoing")
 				b.setStatus(t, taskB, "completed")
 				b.replyTo(t, taskA)
-			}, taskA, true},
+			}, taskA, false},
 		{"after a reconnect, beside an ongoing one naming no agent", []entity.Task{allowingAll(namedTask(taskA, "ongoing", claude)), agentTask(taskB, "ongoing")}, nil, taskA, false},
 		{"a blocked one it falls back to", []entity.Task{allowingAll(namedTask(taskB, "blocked", claude))}, nil, taskB, true},
 		{"a blocked one it falls back to, beside another", []entity.Task{allowingAll(namedTask(taskB, "blocked", claude)), namedTask(taskA, "blocked", claude)}, nil, taskB, false},

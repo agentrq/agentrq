@@ -207,6 +207,7 @@ type WorkspaceServer struct {
 	sessionGuesses map[string]sessionGuess // sessionID -> the task its last request fell back to
 	sessionTaken   map[string][]takenTask  // sessionID -> the tasks it set ongoing itself, the last one last
 	sessionGiven   map[string]int64        // sessionID -> the not started task it was given last
+	sessionLost    map[string][]lostTask   // sessionID -> the tasks another session took up from it
 	takeUps        uint64
 	takenForgot    uint64            // the latest take up no longer in sessionTaken
 	helperForgot   uint64            // the latest of those by a helper or a person's message
@@ -3026,7 +3027,7 @@ func (ps *WorkspaceServer) requestTask(ctx context.Context, sessID string, p age
 		id, _ = ps.cardPlace(c)
 		return id
 	}
-	return ps.givenInstead(ctx, sessID, id)
+	return ps.givenInstead(ctx, sessID, p, id)
 }
 
 // namedOrMapped is knownTask, kept saying whether a task not found here is

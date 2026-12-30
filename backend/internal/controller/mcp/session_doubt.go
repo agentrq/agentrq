@@ -9,6 +9,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 )
 
@@ -69,7 +70,8 @@ func (ps *WorkspaceServer) wouldAllow(ctx context.Context, sessID, requestID str
 //
 // Shown on the ongoing one it took up, that is this one and what a helper or a
 // person's message set ongoing since; else, as it may turn to any, every one that
-// is ongoing, blocked or not started, and what ended since.
+// is ongoing, blocked or not started, and what ended since: of its own alone
+// while it has an ongoing one.
 func (ps *WorkspaceServer) mayBeOn(ctx context.Context, sessID string, t entity.Task) (tasks []entity.Task, held bool) {
 	tasks = []entity.Task{t}
 	add := func(more []entity.Task, read bool) {
@@ -106,17 +108,32 @@ func (ps *WorkspaceServer) mayBeOn(ctx context.Context, sessID string, t entity.
 	if held {
 		since = k.at
 	}
-	add(ps.endedSince(ctx, sessID, since))
+	add(ps.endedSince(ctx, sessID, since, held && on.Status == "ongoing"))
 	return tasks, held
 }
 
 // endedSince lists what a session may still run a command for although it was
-// closed, or handed on, since. read is false when one is gone or cannot be read.
-func (ps *WorkspaceServer) endedSince(ctx context.Context, sessID string, since time.Time) (ended []entity.Task, read bool) {
-	// The latest first, so a full list is whole when its last is from before.
-	closed, err := ps.listTasks(ctx, ListTasksFilter{Status: []string{"completed", "rejected"}, Limit: maybeOnLimit})
-	if err != nil || len(closed) >= maybeOnLimit && !closed[len(closed)-1].UpdatedAt.Before(since) {
-		return nil, false
+// closed, or handed on, since; with own, only of those it took up here. read is
+// false when one is gone or cannot be read.
+func (ps *WorkspaceServer) endedSince(ctx context.Context, sessID string, since time.Time, own bool) (ended []entity.Task, read bool) {
+	var closed []entity.Task
+	if !own {
+		var err error
+		// The latest first, so a full list is whole when its last is from before.
+		closed, err = ps.listTasks(ctx, ListTasksFilter{Status: []string{"completed", "rejected"}, Limit: maybeOnLimit})
+		if err != nil || len(closed) >= maybeOnLimit && !closed[len(closed)-1].UpdatedAt.Before(since) {
+			return nil, false
+		}
+	}
+	for _, lost := range ps.lostBySession(sessID) {
+		if lost.at.Before(since) {
+			continue
+		}
+		o, err := ps.taskRow(ctx, lost.id)
+		if err != nil {
+			return nil, false
+		}
+		ended = append(ended, o)
 	}
 	for _, k := range ps.takenBySession(sessID) {
 		o, err := ps.taskRow(ctx, k.id)
@@ -133,6 +150,57 @@ func (ps *WorkspaceServer) endedSince(ctx context.Context, sessID string, since 
 		}
 	}
 	return ended, true
+}
+
+// laterAllow reports whether each task a session took up after k, and has no
+// more, allowed all while it had it: it may still run a command for one of them.
+// One a person took from it, or that cannot be read, did not.
+func (ps *WorkspaceServer) laterAllow(ctx context.Context, sessID string, k takenTask) bool {
+	var ids []int64
+	for _, later := range ps.takenBySession(sessID) {
+		if later.n > k.n {
+			ids = append(ids, later.id)
+		}
+	}
+	for _, lost := range ps.lostBySession(sessID) {
+		if lost.at.After(k.at) {
+			ids = append(ids, lost.id)
+		}
+	}
+	return !slices.ContainsFunc(ids, func(id int64) bool {
+		o, err := ps.taskRow(ctx, id)
+		closing, _ := ps.takenBy(ctx, id)
+		return err != nil || closing != 0 || !o.AllowAllCommands || o.Assignee == "human" || !ps.mayBeIts(sessID, o)
+	})
+}
+
+// lostTask is a task another session took up from the one that had it, 0 for
+// those no longer remembered.
+type lostTask struct {
+	id int64
+	at time.Time
+}
+
+// lostKept is how many of them are remembered of a session.
+const lostKept = 50
+
+// loseLocked notes one. The caller holds sessionTasksMu.
+func (ps *WorkspaceServer) loseLocked(sessID string, t lostTask) {
+	if ps.sessionLost == nil {
+		ps.sessionLost = map[string][]lostTask{}
+	}
+	lost := append(ps.sessionLost[sessID], t)
+	if len(lost) > lostKept {
+		lost = lost[1:]
+		lost[0].id = 0
+	}
+	ps.sessionLost[sessID] = lost
+}
+
+func (ps *WorkspaceServer) lostBySession(sessID string) []lostTask {
+	ps.sessionTasksMu.RLock()
+	defer ps.sessionTasksMu.RUnlock()
+	return slices.Clone(ps.sessionLost[sessID])
 }
 
 // takenUp reports whether any session, a helper or a person's message took a
@@ -183,19 +251,19 @@ func (ps *WorkspaceServer) forgetGiven(sessID string, repliedIn int64) {
 // givenInstead is where a request is shown whose session is on taskID, 0 for
 // none: on the not started task it was given when that one is parked as blocked,
 // where nobody looks. One not found was moved away: what is asked for it is
-// refused, never put on another.
-func (ps *WorkspaceServer) givenInstead(ctx context.Context, sessID string, taskID int64) int64 {
+// refused, never put on another. One asked there already stays on its card.
+func (ps *WorkspaceServer) givenInstead(ctx context.Context, sessID string, p agentlink.PermissionRequest, taskID int64) int64 {
 	id := ps.givenTask(sessID)
 	if id == 0 || id == taskID {
 		return taskID
 	}
 	if taskID != 0 {
-		if on, err := ps.taskRow(ctx, taskID); err != nil || on.Status != "blocked" {
+		if on, err := ps.getTask(ctx, taskID); err != nil || on.Status != "blocked" || openCard(on, p) != 0 {
 			return taskID
 		}
 	}
 	t, err := ps.taskRow(ctx, id)
-	if err != nil || t.Status != "notstarted" || t.Assignee == "human" || !ps.mayBeIts(sessID, t) {
+	if err != nil || t.Status != "notstarted" || t.Assignee == "human" || t.ChosenAgentID != 0 && !ps.names(sessID, t) {
 		return taskID
 	}
 	return id

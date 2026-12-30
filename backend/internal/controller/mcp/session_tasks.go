@@ -100,6 +100,9 @@ func (ps *WorkspaceServer) takeUpFrom(req *mcp.CallToolRequest, t entity.Task, f
 	}
 	for id, tasks := range ps.sessionTaken {
 		if id == sessID || !taken.helper {
+			if id != sessID && slices.ContainsFunc(tasks, func(k takenTask) bool { return k.id == t.ID }) {
+				ps.loseLocked(id, lostTask{id: t.ID, at: taken.at})
+			}
 			ps.sessionTaken[id] = slices.DeleteFunc(tasks, func(k takenTask) bool { return k.id == t.ID })
 		}
 	}
@@ -198,7 +201,7 @@ func (ps *WorkspaceServer) allowsAll(ctx context.Context, sessID string, p agent
 	// Only the last one still held, and ongoing: a blocked one is parked, and the
 	// agent may be running another.
 	k, _, err := ps.lastHeld(ctx, sessID, t)
-	if err != nil {
+	if err != nil || !ps.laterAllow(ctx, sessID, k) {
 		return false
 	}
 	if k.id == 0 && ps.surelyStillOn(ctx, sessID, t) {
