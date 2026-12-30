@@ -48,4 +48,18 @@ describe('useTaskPeople', () => {
     expect(getTaskPeople).not.toHaveBeenCalled()
     scope.stop()
   })
+
+  it('asks for the names once the task turns out to be one\'s own', async () => {
+    getTaskPeople.mockResolvedValue({ people: [{ id: 'u2', name: 'Ada' }] })
+    const inMode = ref(true)
+    const scope = effectScope()
+    const { otherPerson } = scope.run(() => useTaskPeople(ref(taskBy('t1', 'u2')), ref([]), { inMode, owner: ref(null) }))
+    await flushPromises()
+
+    inMode.value = false
+    await flushPromises()
+
+    expect(otherPerson('u2').name).toBe('Ada')
+    scope.stop()
+  })
 })

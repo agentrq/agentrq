@@ -1234,14 +1234,21 @@ const localWorkspace = ref(null);
 // through it, such as a teammate's, shown read-only; the workspace is theirs,
 // as the mode's answer describes it.
 const pageMode = usePageMode();
-const { mode, modeKey, inMode, readOnly } = pageMode;
+const { mode, modeKey } = pageMode;
+// Your own task there, one in a workspace of yours, is read and written as on
+// your own page, so it can be answered; only the address and the header's
+// actions stay the mode's. It stays yours while that workspace is shown, though
+// your list drops it: archived, or forgotten on a sign-out.
+const ownWorkspaceId = computed((was) => (was === workspaceId.value || workspaceStore.getWorkspace(workspaceId.value) ? workspaceId.value : ''));
+const inMode = computed(() => pageMode.inMode.value && !ownWorkspaceId.value);
+const readOnly = computed(() => pageMode.readOnly.value && !ownWorkspaceId.value);
 const modeWorkspace = ref(null);
 const modeOwner = ref(null);
 // A task the mode no longer shows, such as a share withdrawn while it was open.
 const gone = ref(false);
 // Why the task could not be read, when the server has not answered with it yet.
 const failed = ref('');
-const goneCopy = computed(() => mode.value?.copy?.gone
+const goneCopy = computed(() => (inMode.value && mode.value.copy?.gone)
   || { title: 'Task not found', text: 'This task does not exist, or it was deleted or moved.' });
 const workspace = computed(() => (inMode.value
   ? modeWorkspace.value
@@ -2250,10 +2257,32 @@ async function load({ again = false } = {}) {
   } catch(err) {
     loading = false;
     console.error(err);
-    if (err.status === 404 && !answered) gone.value = true;
-    else loadFailed(err);
+    if (err.status === 404 && !answered) {
+      gone.value = true;
+      followMove();
+    } else loadFailed(err);
   }
 }
+
+// Your own task, gone from the workspace in a mode's address: the mode finds it
+// by its id alone, so one you moved is opened where it is now.
+async function followMove() {
+  if (!pageMode.inMode.value) return;
+  const { path, query } = route;
+  const moved = await pageMode.getTask(taskId.value).catch(() => null);
+  const to = moved?.task.workspaceId;
+  if (!to || to === workspaceId.value || route.path !== path) return;
+  router.replace({ path: path.replace(`/${workspaceId.value}/`, `/${to}/`), query });
+}
+
+// Your workspaces came in after the task was read: read it as yours. Not for
+// another task just opened, which its own watcher reads. The other stream
+// opening is this read's, not a reconnect, unless it was open already.
+watch(inMode, () => {
+  if (asked !== taskId.value) return;
+  nextTick(() => { streamOpenedFor = isConnected.value ? taskId.value : ''; });
+  load();
+});
 
 // A task moved to another workspace is opened there under the same id.
 watch(workspaceId, () => { if (gone.value) load(); });
@@ -2729,7 +2758,8 @@ watch(() => task.value?.status, async (status, previous) => {
 // Global SSE listener to update local task state
 watch(events, (evts) => {
   // In a page mode, its events and nothing else.
-  const last = pageMode.event(evts[evts.length - 1]);
+  const latest = evts[evts.length - 1];
+  const last = inMode.value ? pageMode.event(latest) : latest;
   if (!last) return;
 
   // Deleted or moved while open, or gone from the team: no other event says so.
@@ -2740,6 +2770,7 @@ watch(events, (evts) => {
       task.value = null;
       answered = null;
       gone.value = true;
+      followMove();
     }
   }
 

@@ -109,6 +109,12 @@ describe('a2ui media', () => {
     expect(isAllowedMedia('https://bucket.example/w/t/a1', attachments)).toBe(true)
     expect(isAllowedMedia('https://bucket.example/w/t/other', attachments)).toBe(false)
     expect(isAllowedMedia('https://bucket.example/w/t/a1')).toBe(false)
+    // A team's link too: only a file of the message.
+    const shared = '/api/v1/teams/c/tasks/t/attachments/a1'
+    expect(isAllowedMedia(shared, [{ url: shared }])).toBe(true)
+    expect(isAllowedMedia(shared, attachments)).toBe(false)
+    expect(isAllowedMedia('/storage/../api/v1/teams/c/anything')).toBe(false)
+    expect(isAllowedMedia('/api/v1/workspaces/../teams/c/anything')).toBe(false)
     expect(isAllowedMedia('https://bucket.example/w/t/a1', null)).toBe(false)
   })
 
