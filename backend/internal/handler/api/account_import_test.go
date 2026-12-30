@@ -284,7 +284,7 @@ func TestUploadsReadNoMoreThanAnImportTakes(t *testing.T) {
 // its place up after _uploadGrace.
 func TestAnUploadThatStallsIsCut(t *testing.T) {
 	var until []time.Time
-	s := &steady{body: &counted{}, deadline: func(at time.Time) error { until = append(until, at); return nil }}
+	s := &steady{body: &counted{}, rate: _uploadRate, most: uploadWait(), deadline: func(at time.Time) error { until = append(until, at); return nil }}
 	read := func(n int) time.Duration {
 		if _, err := s.Read(make([]byte, n)); err != nil {
 			t.Fatal(err)

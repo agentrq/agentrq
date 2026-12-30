@@ -24,7 +24,8 @@ transaction in `repository/base`.
   on a server, and links to old workspace ids in text are not rewritten.
 - **The body never reaches Fiber.** Its limit is 4 MB for every route, so
   `Uploads` stands in front and holds the body back, to be read only once the
-  request may import. Give no other route a larger limit this way.
+  request may import. Only the three task routes that take files do the same,
+  up to `AttachmentRequestMaxBytes`; give no other route a larger limit.
 - **16 MB, 128 MB unpacked, 500,000 messages, 100,000 of everything else, and
   one file at a time on a server** are what keeps an import within 400 MB on a
   1 GB server. Short messages pack five times, so four times the upload would

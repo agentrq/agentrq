@@ -707,6 +707,16 @@ Set in `.env`:
 AGENTRQ_APP_ATTACHMENT_RETENTION=30d
 ```
 
+### Attachment Size
+
+| Variable | Default | Description |
+|---|---|---|
+| `AGENTRQ_STORAGE_ATTACHMENT_MAX_MB` | `4` | The most one file of a task or a message may be, in MB, up to `16`. It counts for each file; the files of one message together may be little more. |
+
+A larger file is refused with its name, its size and the limit, whether it comes from the web app, an agent or Slack. Files of Pano docs keep their own limit of 2 MB each.
+
+A file is sent as base64 in one request, which is a third larger than the file. Requests over 4 MB are worked on one at a time, and wait for that in `uploads/` in the storage directory, not in memory. With the limit at `16`, an agent sending a 16 MB file took the server to about 280 MB of memory, and forty doing so at the same moment to about 415 MB. A load balancer or proxy in front must take such requests, see [Behind a Load Balancer or Proxy](#behind-a-load-balancer-or-proxy).
+
 Skill files are not attachments: cleanup never deletes them.
 
 ### Skill and Attachment Storage
@@ -920,7 +930,8 @@ reverse proxy in front all the same, it must:
 - pass WebSockets (`Upgrade` and `Connection`), with a read timeout above 25
   seconds, as for [native ACP](#native-acp).
 - take request bodies of up to 16 MB, the largest data import, or what
-  `AGENTRQ_ACCOUNT_IMPORT_MAX_MB` says.
+  `AGENTRQ_ACCOUNT_IMPORT_MAX_MB` says. Attachments need a third more than
+  `AGENTRQ_STORAGE_ATTACHMENT_MAX_MB`, plus 1 MB: 7 MB at its default, 23 MB at `16`.
 - with SSL off on the server, since the proxy ends TLS, set
   `AGENTRQ_COOKIE_SECURE=true`, or the server hands out `http://` addresses.
 - on the same host, reaching the server over loopback (`localhost` or

@@ -1198,6 +1198,7 @@ import { foldReactions, summarizeReactions, emojiKeyboardHint, openEmojiKeyboard
 import { insertAtCursor } from '../utils/insertAtCursor';
 import { useSelectionQuote, lineEnding, quoteText, appendQuote } from '../composables/useSelectionQuote';
 import { pasteFiles } from '../utils/pasteFiles';
+import { attachFiles } from '../utils/attachFiles';
 import { ongoingTaskLink } from '../utils/ongoingTask';
 import TrajectoryPanel from '../components/TrajectoryPanel.vue';
 import ToolActivityGroup from '../components/ToolActivityGroup.vue';
@@ -1573,19 +1574,7 @@ async function forkFromMessage(m) {
 }
 
 function processFiles(files) {
-  if (!files || files.length === 0) return;
-  for (const file of files) {
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      const base64Str = event.target.result.split(',')[1];
-      replyAttachments.value.push({
-        filename: file.name,
-        mimeType: file.type,
-        data: base64Str
-      });
-    };
-    reader.readAsDataURL(file);
-  }
+  return attachFiles(files, replyAttachments, notifyError);
 }
 
 function onDragEnter(e) {

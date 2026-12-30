@@ -125,7 +125,7 @@ func newServer(crudCtrl crud.Controller, baseURL string, pubsubSvc pubsub.Servic
 	// revision 2026-07-28. Older revisions are served exactly as before.
 	streamHandler := mcp.NewStreamableHTTPHandler(func(request *http.Request) *mcp.Server {
 		return srv
-	}, &mcp.StreamableHTTPOptions{Stateless: true, TrustedHost: hosts.IsOwnHost})
+	}, &mcp.StreamableHTTPOptions{Stateless: true, TrustedHost: hosts.IsOwnHost, MaxRequestBodyBytes: int64(entity.AttachmentRequestMaxBytes())})
 
 	ws := &WorkspaceServer{
 		server:       srv,
@@ -325,7 +325,7 @@ type CreateTaskParams struct {
 	Assignee       string                     `json:"assignee,omitempty" jsonschema:"enum: human, agent"`
 	CronSchedule   string                     `json:"cronSchedule,omitempty" jsonschema:"A 5-field cron schedule (minute hour dom month dow) in UTC to run the task on. At most hourly: a single minute 0-59. It runs once only when hour, dom and month are single values too and dow is '*', e.g. '30 14 25 4 *'; every other schedule repeats, e.g. '0 9 1 */3 *'."`
 	ParentID       string                     `json:"parentId,omitempty" jsonschema:"The task this one belongs under (base62)."`
-	Attachments    []mcpevent.AttachmentParam `json:"attachments,omitempty" jsonschema:"Optional files for the task: {filename, mimeType, data (base64) or textContent (plain text)}. The server gives each its own id. Send files from the shell instead wherever npx is available: npx -y @agentrq/agentrq-core@latest task create <workspaceId> <title> --attach a.png. A call is at most 4 MiB, base64 included."`
+	Attachments    []mcpevent.AttachmentParam `json:"attachments,omitempty" jsonschema:"Optional files for the task: {filename, mimeType, data (base64) or textContent (plain text)}. The server gives each its own id. Send files from the shell instead wherever npx is available: npx -y @agentrq/agentrq-core@latest task create <workspaceId> <title> --attach a.png. A file may be 4 MB unless the server is set otherwise, and all files of one call together little more."`
 	BlockerTaskIDs []string                   `json:"blockerTaskIds,omitempty" jsonschema:"Tasks of any workspace (base62) that must be completed before an agent is given this one, at most 20. Not for a repeating schedule."`
 	// AllowAllCommands is set with the task, never after: an agent task is
 	// handed over as it is made, and a request its agent makes before a
@@ -374,7 +374,7 @@ type ReplyToTaskParams struct {
 	WorkspaceID string                     `json:"workspaceId" jsonschema:"The workspace's ID (base62)."`
 	TaskID      string                     `json:"taskId" jsonschema:"The task's ID (base62)."`
 	Text        string                     `json:"text" jsonschema:"The message's text."`
-	Attachments []mcpevent.AttachmentParam `json:"attachments,omitempty" jsonschema:"Optional files for the message: {filename, mimeType, data (base64) or textContent (plain text)}. The server gives each its own id. Send files from the shell instead wherever npx is available: npx -y @agentrq/agentrq-core@latest reply <workspaceId> <taskId> <text> --attach a.png. A call is at most 4 MiB, base64 included."`
+	Attachments []mcpevent.AttachmentParam `json:"attachments,omitempty" jsonschema:"Optional files for the message: {filename, mimeType, data (base64) or textContent (plain text)}. The server gives each its own id. Send files from the shell instead wherever npx is available: npx -y @agentrq/agentrq-core@latest reply <workspaceId> <taskId> <text> --attach a.png. A file may be 4 MB unless the server is set otherwise, and all files of one call together little more."`
 	Verbose     bool                       `json:"verbose,omitempty" jsonschema:"true answers with the whole task, its body, messages and tool calls included; by default only its id, workspaceId, title, status, assignee and updatedAt."`
 }
 

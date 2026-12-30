@@ -112,6 +112,28 @@ func FromErrorToStatus(err error) (int, string) {
 	var closedErr *entity.TaskClosedError
 	var importErr *entity.AccountImportError
 	var importRefused *entity.AccountImportRefused
+	var fileErr *entity.AttachmentTooLargeError
+	if errors.As(err, &fileErr) {
+		return http.StatusRequestEntityTooLarge, fileErr.Error()
+	}
+	if errors.Is(err, entity.ErrFilesTooLarge) {
+		return http.StatusRequestEntityTooLarge, err.Error()
+	}
+	if errors.Is(err, entity.ErrLargeFilesBusy) {
+		// Not a 503, which has the web app take the server for overloaded and
+		// stop its calls.
+		return http.StatusConflict, err.Error()
+	}
+	if errors.Is(err, entity.ErrRequestCutShort) {
+		// Not a 400, after which the web app never sends the message again.
+		return http.StatusRequestTimeout, err.Error()
+	}
+	if errors.Is(err, entity.ErrAttachmentNotStored) {
+		return http.StatusInternalServerError, err.Error()
+	}
+	if errors.Is(err, entity.ErrAttachmentNotBase64) {
+		return http.StatusUnprocessableEntity, err.Error()
+	}
 	if errors.Is(err, entity.ErrLicenseUserLimit) || errors.Is(err, entity.ErrSignUpsOff) || errors.Is(err, entity.ErrRootAccountEmail) || errors.Is(err, entity.ErrNoSignUp) ||
 		errors.Is(err, entity.ErrPersonSetsAllowAll) || errors.Is(err, entity.ErrPersonNamesSupervisor) {
 		return http.StatusForbidden, err.Error()

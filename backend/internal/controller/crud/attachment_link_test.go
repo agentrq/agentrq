@@ -43,7 +43,9 @@ func TestSaveAttachments_LinksAndDropsCallerURLs(t *testing.T) {
 		{ID: "ref", Filename: "b.png", URL: "https://evil.example/b", Size: 99},
 	}
 	store := newPublicStore(t)
-	SaveAttachments(store, e.idgen, 1, 2, atts)
+	if err := SaveAttachments(store, e.idgen, 1, 2, atts); err != nil {
+		t.Fatal(err)
+	}
 	// A fresh server-made id, never the caller's.
 	id := atts[0].ID
 	if id != "00000000010" {
@@ -174,7 +176,10 @@ func TestRawAttachmentIsStoredAndRemovedWithTheReply(t *testing.T) {
 	c.storage = storage.WithFlatOwners(store, store, nil)
 	e.idgen.EXPECT().NextID().Return(int64(62))
 	atts := []entity.Attachment{{ID: "mine", Raw: &[]byte{0, 255}, URL: "https://example.org"}}
-	unsave := c.saveAttachments(1, 2, atts)
+	unsave, err := c.saveAttachments(1, 2, atts)
+	if err != nil {
+		t.Fatal(err)
+	}
 	key := storage.AttachmentKey(1, 2, "00000000010")
 	if atts[0].Raw != nil || atts[0].Data != "" || atts[0].URL != filesURL+"/"+key {
 		t.Fatalf("metadata %+v", atts)

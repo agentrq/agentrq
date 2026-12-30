@@ -44,7 +44,7 @@ func TestLimitsAreStatedBeforeTheyRefuse(t *testing.T) {
 		"events.createTrigger title": {help(server.eventsActions(), "createTrigger"), "Task title, at most 255 characters"},
 		"events.updateTrigger title": {help(server.eventsActions(), "updateTrigger"), "Task title, at most 255 characters"},
 		"workflows.createStep title": {help(server.workflowsActions(), "createStep"), "Task title, at most 255 characters"},
-		"task.create files":          {help(server.taskActions(), "create"), "at most 4 MiB"},
+		"task.create files":          {help(server.taskActions(), "create"), "A file may be 4 MB unless"},
 		"skills.search help":         {help(server.skillsActions(), "search"), "3 to 256 characters"},
 	} {
 		if !strings.Contains(c.text, c.want) {

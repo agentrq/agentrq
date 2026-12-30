@@ -1193,8 +1193,7 @@ func TestHandleSlackEventTellsTheAgentAboutTheFilesItSaved(t *testing.T) {
 	}
 	// Saves the files as the real ReplyToTask does.
 	f.crud.replyToTaskFunc = func(ctx context.Context, req entity.ReplyToTaskRequest) (*entity.ReplyToTaskResponse, error) {
-		crudctrl.SaveAttachments(store, ids, req.WorkspaceID, req.TaskID, req.Attachments)
-		return &entity.ReplyToTaskResponse{}, nil
+		return &entity.ReplyToTaskResponse{}, crudctrl.SaveAttachments(store, ids, req.WorkspaceID, req.TaskID, req.Attachments)
 	}
 	f.expectMentionThread(authorizedLink(t, 42), nil)
 	f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(model.Workspace{ID: 42, UserID: 100}, nil)
@@ -1211,6 +1210,31 @@ func TestHandleSlackEventTellsTheAgentAboutTheFilesItSaved(t *testing.T) {
 	}
 	if len(f.mcp.notified) != 1 || f.mcp.notified[0].ID != id {
 		t.Errorf("attachments handed over = %+v", f.mcp.notified)
+	}
+}
+
+// The words of a message arrive when its files cannot be stored, and say so.
+func TestHandleSlackEventKeepsTheWordsOfFilesNotStored(t *testing.T) {
+	f := newFlowFixture(t)
+	f.slack.files = map[string]string{"https://files.slack.com/shot": "png"}
+	var got []entity.ReplyToTaskRequest
+	f.crud.replyToTaskFunc = func(ctx context.Context, req entity.ReplyToTaskRequest) (*entity.ReplyToTaskResponse, error) {
+		if got = append(got, req); len(req.Attachments) > 0 {
+			return nil, entity.ErrAttachmentNotStored
+		}
+		return &entity.ReplyToTaskResponse{}, nil
+	}
+	f.expectMentionThread(authorizedLink(t, 42), nil)
+	f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(model.Workspace{ID: 42, UserID: 100}, nil)
+
+	err := f.controller().HandleSlackEvent(context.Background(), mention("see the shot", "1.1",
+		SlackFile{ID: "F1", Name: "shot.png", MimeType: "image/png", URLPrivateDownload: "https://files.slack.com/shot"}))
+	if err != nil {
+		t.Fatalf("HandleSlackEvent: %v", err)
+	}
+	want := "see the shot\n[The files of this message could not be stored]"
+	if len(got) != 2 || got[1].Text != want || !strings.HasSuffix(f.mcp.pushed, want) || len(f.mcp.notified) != 0 {
+		t.Errorf("sent %+v, pushed %q with %v", got, f.mcp.pushed, f.mcp.notified)
 	}
 }
 

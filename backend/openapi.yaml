@@ -2670,6 +2670,7 @@ paths:
               schema: { $ref: '#/components/schemas/TaskEnvelope' }
         '404': { $ref: '#/components/responses/NotFound' }
         '400': { $ref: '#/components/responses/InvalidSchedule' }
+        '413': { $ref: '#/components/responses/FilesTooLarge' }
         '422': { $ref: '#/components/responses/InvalidPayload' }
         '429': { $ref: '#/components/responses/RateLimited' }
 
@@ -2845,6 +2846,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/TaskEnvelope' }
+        '413': { $ref: '#/components/responses/FilesTooLarge' }
         '422': { $ref: '#/components/responses/InvalidPayload' }
         '429': { $ref: '#/components/responses/RateLimited' }
 
@@ -2889,8 +2891,9 @@ paths:
       description: |
         Attachment bytes travel as base64 in `data`, inside this JSON body. The
         server mints the attachment ID and clears `data` before storing the
-        metadata, so any `id` sent by the caller is ignored. The whole request
-        is subject to the server's 4 MB body limit.
+        metadata, so any `id` sent by the caller is ignored. A file may
+        be 4 MB, or what storage.attachmentMaxMb says, and the whole request
+        `attachmentLimits.requestBytes` of `/auth/user`.
       requestBody:
         required: true
         content:
@@ -2912,6 +2915,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/TaskEnvelope' }
+        '413': { $ref: '#/components/responses/FilesTooLarge' }
         '422': { $ref: '#/components/responses/InvalidPayload' }
         '429': { $ref: '#/components/responses/RateLimited' }
 
@@ -4615,6 +4619,14 @@ components:
       content:
         application/json:
           schema: { $ref: '#/components/schemas/ErrorResponse' }
+    FilesTooLarge:
+      description: >-
+        A file is larger than storage.attachmentMaxMb, 4 MB unless it is set,
+        or the files are too large together. Nothing is stored. The message
+        says which file, its size and the limit.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
     InvalidPayload:
       description: Invalid request payload
       content:
@@ -4742,6 +4754,20 @@ components:
             The names of every add-on linked into the server, on or off. The
             web app tells of a feature the server does not have, never of one
             an admin turned off.
+        attachmentLimits:
+          type: object
+          description: >-
+            What the files of a new task or a message may be. A server that
+            leaves it out takes requests of 4 MB.
+          properties:
+            fileBytes:
+              type: integer
+              format: int64
+              description: The most one file may be, before base64.
+            requestBytes:
+              type: integer
+              format: int64
+              description: The most the whole request may be, base64 included.
         appOrigins:
           type: array
           items: { type: string }

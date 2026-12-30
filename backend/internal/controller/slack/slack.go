@@ -831,14 +831,22 @@ func (c *controller) HandleSlackEvent(ctx context.Context, payload SlackEventPay
 	ownerID := monoflake.ID(ws.UserID).String()
 
 	ctx = fromSlack(ctx, ownerID)
-	resp, err := c.crud.ReplyToTask(ctx, entity.ReplyToTaskRequest{
+	reply := entity.ReplyToTaskRequest{
 		WorkspaceID: thread.WorkspaceID,
 		TaskID:      thread.TaskID,
 		Text:        text,
 		UserID:      ownerID,
 		SlackUser:   ev.User,
 		Attachments: attachments,
-	})
+	}
+	resp, err := c.crud.ReplyToTask(ctx, reply)
+	if errors.Is(err, entity.ErrAttachmentNotStored) {
+		// The words arrive all the same, as with a file that was left out.
+		text = strings.TrimSpace(text + "\n[The files of this message could not be stored]")
+		attachments = nil
+		reply.Text, reply.Attachments = text, nil
+		resp, err = c.crud.ReplyToTask(ctx, reply)
+	}
 	if err != nil {
 		zlog.Error().Err(err).Int64("taskID", thread.TaskID).Msg("[slack] failed to reply to task from Slack")
 		return err
@@ -1305,12 +1313,9 @@ func stripBotMention(text, botUserID string) string {
 	return strings.TrimSpace(strings.ReplaceAll(text, mention, ""))
 }
 
-// Keep a whole mention within the API request limit, even if Slack
+// A whole mention is held to one attachment's limit, even if Slack
 // sends more files than usual.
-const (
-	maxFiles     = 10
-	maxFileBytes = 4 << 20
-)
+const maxFiles = 10
 
 // filesTimeout bounds the downloads of one message together: its text waits
 // for them.
@@ -1345,8 +1350,8 @@ func (c *controller) slackFiles(ctx context.Context, token string, files []Slack
 	}
 	// Asked about after the downloads, or a slow answer takes the next file's time.
 	var refused []SlackFile
-	budget := slacksvc.FileBudget{Remaining: maxFileBytes}
-	const tooLarge = "would exceed the 4 MiB limit for this message"
+	budget := slacksvc.FileBudget{Remaining: int64(entity.AttachmentMaxBytes())}
+	tooLarge := fmt.Sprintf("would exceed the %d MiB limit for this message", entity.AttachmentMaxMB)
 	for i, f := range files {
 		if i == maxFiles {
 			left = append(left, fmt.Sprintf("[Files not downloaded: only the first %d files are considered]", maxFiles))

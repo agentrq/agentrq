@@ -213,19 +213,21 @@ func (ps *WorkspaceServer) attachmentURLs(taskID int64, atts []entity.Attachment
 // saveAttachments saves a reply's files and returns what removes them again
 // if the reply is not posted: only the files it stored, never an attachment
 // that came with no data and an id of its own, which may be another message's.
-func (ps *WorkspaceServer) saveAttachments(taskID int64, atts []entity.Attachment) (unsave func()) {
+func (ps *WorkspaceServer) saveAttachments(taskID int64, atts []entity.Attachment) (unsave func(), err error) {
 	var stored []int
 	for i := range atts {
 		if atts[i].Data != "" {
 			stored = append(stored, i)
 		}
 	}
-	crud.SaveAttachments(ps.storage, ps.idgen, ps.contentID(), taskID, atts)
+	if err := crud.SaveAttachments(ps.storage, ps.idgen, ps.contentID(), taskID, atts); err != nil {
+		return nil, err
+	}
 	return func() {
 		for _, i := range stored {
 			storage.DeleteAttachment(ps.storage, monoflake.IDFromBase62(ps.userID).Int64(), ps.contentID(), taskID, atts[i].ID)
 		}
-	}
+	}, nil
 }
 
 // presentUI is ui, or nil when it is absent: JSON null, which many clients
@@ -266,6 +268,22 @@ func addA2UICapability(caps *mcp.ServerCapabilities) {
 		"rendererCapabilities": map[string]any{
 			a2uiVersion: map[string]any{"supportedCatalogIds": a2ui.CatalogIDs},
 		},
+	}
+}
+
+// attachmentLimitsKey names what AddAttachmentLimits says.
+const attachmentLimitsKey = "agentrq/attachmentLimits"
+
+// AddAttachmentLimits tells a client that sends files, as our command-line ones
+// do, how large one may be, and the request with them. One that is told nothing
+// sends requests of 4 MB.
+func AddAttachmentLimits(caps *mcp.ServerCapabilities) {
+	if caps.Experimental == nil {
+		caps.Experimental = map[string]any{}
+	}
+	caps.Experimental[attachmentLimitsKey] = map[string]any{
+		"fileBytes":    entity.AttachmentMaxBytes(),
+		"requestBytes": entity.AttachmentRequestMaxBytes(),
 	}
 }
 

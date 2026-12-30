@@ -26,6 +26,8 @@ import (
 type Config struct {
 	// RetentionPeriod accepts Go duration strings ("168h") or day-suffixed values ("7d").
 	RetentionPeriod string `yaml:"attachmentRetentionPeriod"`
+	// AttachmentMaxMB is the most one attachment may be; 0 is the default.
+	AttachmentMaxMB int `yaml:"attachmentMaxMb"`
 	// StorageDir holds attachments, and skills under skills/ when they are local.
 	StorageDir string `yaml:"dir"`
 }

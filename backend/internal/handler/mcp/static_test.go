@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/handler/requestbody"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/golang-jwt/jwt/v5"
 )
@@ -207,7 +209,7 @@ func TestOversizedNotificationStopsBeforeDispatch(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		r := streamRequest(http.MethodPost, "http://localhost/mcp/workspace", askBody+strings.Repeat(" ", (4<<20)+1-len(askBody)))
+		r := streamRequest(http.MethodPost, "http://localhost/mcp/workspace", askBody+strings.Repeat(" ", entity.AttachmentRequestMaxBytes()+1-len(askBody)))
 		r.Header.Set("Authorization", "Bearer "+token)
 		r.ContentLength = -1
 		r.TransferEncoding = []string{"chunked"}
@@ -216,6 +218,34 @@ func TestOversizedNotificationStopsBeforeDispatch(t *testing.T) {
 		if w.Code != http.StatusRequestEntityTooLarge || lookups.Load() != 0 {
 			t.Errorf("member %q: got %d and %d lookups, want 413 and none", member, w.Code, lookups.Load())
 		}
+	}
+}
+
+// While another's large call is worked on, one waits, and is then told to try
+// again.
+func TestALargeCallWaitsForItsTurn(t *testing.T) {
+	mux, lookups := streamRouter(t, streamTokens, &accessCrud{allowed: true})
+	token, err := streamTokens.CreateMCPToken(streamUser, "", streamWorkspaceID, "access")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := requestbody.Hold(strings.NewReader(strings.Repeat(" ", entity.RequestMaxBytes+1)), entity.AttachmentRequestMaxBytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, leave, err := other.Turn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer leave()
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	r := streamRequest(http.MethodPost, "http://localhost/mcp/workspace", askBody+strings.Repeat(" ", entity.RequestMaxBytes)).WithContext(ctx)
+	r.Header.Set("Authorization", "Bearer "+token)
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, r)
+	if w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") != "15" || !strings.Contains(w.Body.String(), entity.ErrLargeFilesBusy.Error()) || lookups.Load() != 0 {
+		t.Errorf("answered %d %s after %d lookups", w.Code, w.Body, lookups.Load())
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -150,5 +151,30 @@ func TestCreateTaskStoresAttachments(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A file over the server's limit is named to the agent, and nothing is written.
+func TestAFileTooLargeIsRefusedByName(t *testing.T) {
+	ids := mock_idgen.NewMockService(gomock.NewController(t))
+	ids.EXPECT().NextID().Return(int64(123)).AnyTimes()
+	store, err := storage.NewNested(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ps := &WorkspaceServer{
+		workspaceID: 7, idgen: ids, bus: eventbus.New(), storage: store,
+		createTask: func(context.Context, entity.Task) (entity.Task, error) {
+			t.Error("a task was made")
+			return entity.Task{}, nil
+		},
+	}
+	files := []AttachmentParam{{Filename: "big.log", TextContent: strings.Repeat("x", entity.AttachmentMaxBytes()+1)}}
+	created, _, _ := ps.handleCreateTask(context.Background(), nil, CreateTaskParams{Title: "t", Body: "b", Attachments: files})
+	replied, _, _ := ps.handleReply(context.Background(), nil, ReplyParams{TaskID: "00000000010", Text: "hi", Attachments: files})
+	for name, res := range map[string]*mcp.CallToolResult{"create": created, "reply": replied} {
+		if text := res.Content[0].(*mcp.TextContent).Text; !res.IsError || !strings.HasPrefix(text, `"big.log" is 4.1 MB, and a file may be at most 4 MB`) {
+			t.Errorf("%s answered %q", name, text)
+		}
 	}
 }

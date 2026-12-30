@@ -142,7 +142,9 @@ func (c *controller) createTaskStoring(ctx context.Context, req entity.CreateTas
 	taskID := c.idgen.NextID()
 
 	// Save attachments binary to filesystem and clear Data for metadata DB storage
-	c.saveAttachments(w.ContentID(), taskID, req.Task.Attachments)
+	if _, err := c.saveAttachments(w.ContentID(), taskID, req.Task.Attachments); err != nil {
+		return nil, err
+	}
 
 	var attachJSON datatypes.JSON
 	if len(req.Task.Attachments) > 0 {
@@ -683,7 +685,9 @@ func (c *controller) RespondToTask(ctx context.Context, req entity.RespondToTask
 	var msg *model.Message
 	unsave := func() {} // removes the files this request saved
 	if createMsg && (msgText != "" || len(req.Attachments) > 0) {
-		unsave = c.saveAttachments(w.ContentID(), req.TaskID, req.Attachments)
+		if unsave, err = c.saveAttachments(w.ContentID(), req.TaskID, req.Attachments); err != nil {
+			return nil, err
+		}
 
 		var attsData []byte
 		if len(req.Attachments) > 0 {
@@ -1231,7 +1235,10 @@ func (c *controller) ReplyToTask(ctx context.Context, req entity.ReplyToTaskRequ
 		return nil, err
 	}
 
-	unsave := c.saveAttachments(w.ContentID(), req.TaskID, req.Attachments)
+	unsave, err := c.saveAttachments(w.ContentID(), req.TaskID, req.Attachments)
+	if err != nil {
+		return nil, err
+	}
 
 	var attsData []byte
 	if len(req.Attachments) > 0 {
@@ -1472,19 +1479,21 @@ func (c *controller) GetAttachment(ctx context.Context, req entity.GetAttachment
 // saveAttachments is SaveAttachments, and returns what removes the files it
 // stored again, for a write that did not come: never an attachment that came
 // with no data and an id of its own, which may be another message's.
-func (c *controller) saveAttachments(workspaceID, taskID int64, atts []entity.Attachment) (unsave func()) {
+func (c *controller) saveAttachments(workspaceID, taskID int64, atts []entity.Attachment) (unsave func(), err error) {
 	var stored []int
 	for i := range atts {
 		if atts[i].Data != "" || atts[i].Raw != nil {
 			stored = append(stored, i)
 		}
 	}
-	SaveAttachments(c.storage, c.idgen, workspaceID, taskID, atts)
+	if err := SaveAttachments(c.storage, c.idgen, workspaceID, taskID, atts); err != nil {
+		return nil, err
+	}
 	return func() {
 		for _, i := range stored {
 			_ = c.storage.Delete(storage.AttachmentKey(workspaceID, taskID, atts[i].ID))
 		}
-	}
+	}, nil
 }
 
 // unsaveIfTaskGone removes the files of a message that failed to be stored
@@ -1506,28 +1515,60 @@ func decodedSize(data string) int64 {
 	return int64(base64.RawStdEncoding.DecodedLen(len(data) - strings.Count(data, "\n") - strings.Count(data, "\r")))
 }
 
+// AttachmentStoredWithin is how long the largest attachment may take to or from
+// a bucket: longer on a server that takes larger ones, so none needs a faster line.
+func AttachmentStoredWithin() time.Duration {
+	return time.Duration(max(entity.AttachmentMaxMB, entity.DefaultAttachmentMaxMB)) * 30 * time.Second / entity.DefaultAttachmentMaxMB
+}
+
 // SaveAttachments stores each attachment of a task that carries data, and
 // records its size, and its public link when the store makes one. What the
 // caller sent of either is dropped: only the store makes links, so nobody can
-// plant one.
-func SaveAttachments(store storage.Service, ids idgen.Service, workspaceID, taskID int64, atts []entity.Attachment) {
+// plant one. It stores all of them or none: not with one over the limit, and
+// when one fails those before it are removed.
+func SaveAttachments(store storage.Service, ids idgen.Service, workspaceID, taskID int64, atts []entity.Attachment) error {
+	for _, a := range atts {
+		size := decodedSize(a.Data)
+		if a.Raw != nil {
+			size = int64(len(*a.Raw))
+		}
+		if size > int64(entity.AttachmentMaxBytes()) {
+			return &entity.AttachmentTooLargeError{Name: a.Filename, Size: size}
+		}
+	}
+	var stored []string
 	for i := range atts {
 		atts[i].URL, atts[i].Size = "", 0
 		if atts[i].Data != "" || atts[i].Raw != nil {
 			// Always generate a server-controlled ID; never trust caller-provided IDs.
 			// This prevents slug-keyed files that break the download path.
 			atts[i].ID = monoflake.ID(ids.NextID()).String()
+			var err error
 			if atts[i].Raw != nil {
 				atts[i].Size = int64(len(*atts[i].Raw))
-				atts[i].URL, _ = storage.SaveRawAttachment(store, workspaceID, taskID, atts[i].ID, *atts[i].Raw, atts[i].MimeType)
+				atts[i].URL, err = storage.SaveRawAttachment(store, workspaceID, taskID, atts[i].ID, *atts[i].Raw, atts[i].MimeType)
 				atts[i].Raw = nil
 			} else {
 				atts[i].Size = decodedSize(atts[i].Data)
-				atts[i].URL, _ = storage.SaveAttachment(store, workspaceID, taskID, atts[i].ID, atts[i].Data, atts[i].MimeType)
+				atts[i].URL, err = storage.SaveAttachment(store, workspaceID, taskID, atts[i].ID, atts[i].Data, atts[i].MimeType)
 			}
 			atts[i].Data = "" // clear from metadata
+			// One that failed may be there all the same: its answer was lost.
+			stored = append(stored, storage.AttachmentKey(workspaceID, taskID, atts[i].ID))
+			if err != nil {
+				for _, key := range stored {
+					_ = store.Delete(key)
+				}
+				var corrupt base64.CorruptInputError
+				if errors.As(err, &corrupt) {
+					return entity.ErrAttachmentNotBase64
+				}
+				zlog.Error().Err(err).Int64("workspaceID", workspaceID).Int64("taskID", taskID).Msg("could not store an attachment")
+				return entity.ErrAttachmentNotStored
+			}
 		}
 	}
+	return nil
 }
 func (c *controller) UpdateScheduledTask(ctx context.Context, req entity.UpdateScheduledTaskRequest) (*entity.UpdateScheduledTaskResponse, error) {
 	if _, err := c.ensureActiveWorkspace(ctx, req.WorkspaceID, req.UserID); err != nil {

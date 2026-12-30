@@ -5,15 +5,14 @@
 package mcp
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"io"
 	"net/http"
 
 	"github.com/agentrq/agentrq/backend/internal/handler/mcppage"
 	"github.com/agentrq/agentrq/backend/internal/handler/requestbody"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
+	mcpsvc "github.com/agentrq/agentrq/backend/internal/service/mcp"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp/jsonrpc"
 	"github.com/mustafaturan/monoflake"
 )
@@ -54,15 +53,16 @@ func (h *handler) staticHandler() http.Handler {
 		}
 		// A member's token is asked of an add-on, which may hang: an answer to
 		// the server's ping waits for it no longer than the server does.
-		var body []byte
+		var held *requestbody.Held
+		defer func() { held.Close() }()
 		check := r.Context()
 		if c, err := h.tokenSvc.AgentClaimsUnasked(token); err == nil && c.Member != "" && r.Method == http.MethodPost {
 			var ok bool
-			body, ok = requestbody.Read(w, r)
+			held, ok = requestbody.ReadFiles(w, r)
 			if !ok {
 				return
 			}
-			if isPingAnswer(body) {
+			if isPingAnswer(held.Small()) {
 				var cancel context.CancelFunc
 				check, cancel = context.WithTimeout(check, pingCheckTimeout)
 				defer cancel()
@@ -93,15 +93,23 @@ func (h *handler) staticHandler() http.Handler {
 			challengeUnauthorized(w, id, msgUnauthorized)
 			return
 		}
+		var body []byte
 		if r.Method == http.MethodPost {
-			if body == nil {
+			if held == nil {
 				var ok bool
-				body, ok = requestbody.Read(w, r)
+				held, ok = requestbody.ReadFiles(w, r)
 				if !ok {
 					return
 				}
 			}
-			r.Body = io.NopCloser(bytes.NewReader(body))
+			var leave func()
+			body, leave, err = held.Turn(r.Context())
+			if err != nil {
+				requestbody.NoTurn(w, err)
+				return
+			}
+			defer leave()
+			r.Body = mcpsvc.HeldBody(body)
 		}
 		workspaceID := monoflake.IDFromBase62(workspace).Int64()
 		if !unasked {

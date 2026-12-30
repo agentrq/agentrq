@@ -14,9 +14,12 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	mcpevent "github.com/agentrq/agentrq/backend/internal/controller/mcp"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/handler/oauthconsent/oauthconsenttest"
+	"github.com/agentrq/agentrq/backend/internal/handler/requestbody"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
 )
 
@@ -249,11 +252,35 @@ func TestReadOnlyToolsMiddleware_ToolsWithoutHintsOrSchema(t *testing.T) {
 func TestSupervisorStreamable_AnOversizedCallSaysTheLimit(t *testing.T) {
 	token := mintSupervisorToken(t, "user-1", resourceSupervisorReadOnly, "access")
 	req := supervisorStreamRequest(token)
-	req.Body = io.NopCloser(strings.NewReader(strings.Repeat(" ", 4<<20+1)))
+	req.Body = io.NopCloser(strings.NewReader(strings.Repeat(" ", entity.AttachmentRequestMaxBytes()+1)))
 	req.ContentLength = -1
 	w := httptest.NewRecorder()
 	supervisorStreamHandler().streamableHandler().ServeHTTP(w, req)
-	if w.Code != http.StatusRequestEntityTooLarge || !strings.Contains(w.Body.String(), "4 MiB limit") {
+	if w.Code != http.StatusRequestEntityTooLarge || !strings.Contains(w.Body.String(), "6.3 MiB limit") {
+		t.Errorf("answered %d: %s", w.Code, w.Body.String())
+	}
+}
+
+// While another's large call is worked on, one waits, and is then told to try
+// again.
+func TestSupervisorStreamable_ALargeCallWaitsForItsTurn(t *testing.T) {
+	other, err := requestbody.Hold(strings.NewReader(strings.Repeat(" ", entity.RequestMaxBytes+1)), entity.AttachmentRequestMaxBytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, leave, err := other.Turn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer leave()
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	req := supervisorStreamRequest(mintSupervisorToken(t, "user-1", resourceSupervisorReadOnly, "access")).WithContext(ctx)
+	req.Body = io.NopCloser(strings.NewReader(strings.Repeat(" ", entity.RequestMaxBytes+1)))
+	req.ContentLength = -1
+	w := httptest.NewRecorder()
+	supervisorStreamHandler().streamableHandler().ServeHTTP(w, req)
+	if w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") != "15" || !strings.Contains(w.Body.String(), entity.ErrLargeFilesBusy.Error()) {
 		t.Errorf("answered %d: %s", w.Code, w.Body.String())
 	}
 }

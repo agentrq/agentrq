@@ -301,7 +301,7 @@ export async function respondToTask(workspaceId, taskId, action, text = '', atta
       // for a body: the timeout is cleared, and it would hold the queue.
       const refused = res.status === 409 && action.startsWith('allow') ? await responseError(res, 'Failed to respond to task') : null;
       if (refused?.ongoingTask) throw Object.assign(refused, { status: res.status });
-      throw readError(res, 'Failed to respond to task');
+      throw readError(res, res.status === 413 ? 'its files are larger than this server takes' : 'Failed to respond to task');
     }
     return res.json();
   });

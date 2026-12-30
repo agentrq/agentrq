@@ -7,6 +7,7 @@ package app
 import (
 	"path/filepath"
 
+	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/cleanup"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
 	"github.com/agentrq/agentrq/backend/internal/service/s3"
@@ -31,7 +32,7 @@ func newAttachmentStorage(c config.Service, dir, urlBase string, flatOwner func(
 			return storage.NewNestedPublic(filepath.Join(dir, cleanup.ArtifactsDir), urlBase)
 		},
 		func(client s3.Service) storage.Service {
-			return storage.NewS3Public(client, attachmentS3Namespace, urlBase)
+			return storage.NewS3PublicLarge(client, attachmentS3Namespace, urlBase, crud.AttachmentStoredWithin())
 		})
 	if err != nil {
 		return nil, err

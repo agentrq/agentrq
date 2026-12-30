@@ -214,7 +214,8 @@ type decodeWire struct {
 // response, which must have an id.
 func Decode(data []byte) (Message, error) {
 	var w decodeWire
-	dec := json.NewDecoder(bytes.NewReader(data))
+	// A Buffer is read in place, where any other reader is copied first.
+	dec := json.NewDecoder(bytes.NewBuffer(data))
 	dec.UseNumber()
 	if err := dec.Decode(&w); err != nil {
 		return nil, fmt.Errorf("unmarshaling jsonrpc message: %w", err)

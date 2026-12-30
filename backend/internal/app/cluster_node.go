@@ -132,7 +132,7 @@ func newClusterNode(cl ClusterConfig, clients *clientip.Resolver, held clusterHe
 	bus.Forward(notify)
 
 	n := &clusterNode{
-		internal:     fiber.New(fiber.Config{BodyLimit: 4 * 1024 * 1024}),
+		internal:     fiber.New(fiber.Config{BodyLimit: entity.RequestMaxBytes}),
 		listener:     ln,
 		owned:        owned,
 		metrics:      m,

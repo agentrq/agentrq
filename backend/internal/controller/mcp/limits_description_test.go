@@ -12,6 +12,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agenttask"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/service/a2ui"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
@@ -38,6 +39,7 @@ func TestLimitsAreStatedBeforeTheyRefuse(t *testing.T) {
 	_, width, _ := strings.Cut(title.Tag.Get("gorm"), "varchar(")
 	width, _, _ = strings.Cut(width, ")")
 	request := fmt.Sprintf("at most %d MiB", mcp.DefaultMaxRequestBodyBytes>>20)
+	file := fmt.Sprintf("A file may be %d MB unless the server is set otherwise", entity.DefaultAttachmentMaxMB)
 	query := fmt.Sprintf("%d to %d characters", crud.MinSkillQueryLength, crud.MaxSkillQueryLength)
 
 	for where, c := range map[string]struct {
@@ -45,10 +47,10 @@ func TestLimitsAreStatedBeforeTheyRefuse(t *testing.T) {
 		want []string
 	}{
 		"task description":      {descriptions["task"], append([]string{"a title at most " + width + " characters"}, catalogs...)},
-		"task.create help":      {help(ps.taskActions(), "create"), []string{"at most " + width + " characters", request}},
+		"task.create help":      {help(ps.taskActions(), "create"), []string{"at most " + width + " characters", file}},
 		"task.create blockers":  {help(ps.taskActions(), "create"), []string{fmt.Sprintf("is given this one, at most %d", agenttask.MaxBlockers)}},
 		"task blockers help":    {help(ps.taskActions(), "updateBlockerTaskIds"), []string{fmt.Sprintf("at most %d in all", agenttask.MaxBlockers)}},
-		"task.reply help":       {help(ps.taskActions(), "reply"), append([]string{request}, catalogs...)},
+		"task.reply help":       {help(ps.taskActions(), "reply"), append([]string{file}, catalogs...)},
 		"memory description":    {descriptions["memory"], []string{"a name " + memoryName, fmt.Sprintf("a memory at most %d KiB", MaxMemoryBytes/1024)}},
 		"memory.load help":      {help(ps.memoryActions(), "load"), []string{memoryName}},
 		"memory.save help":      {help(ps.memoryActions(), "save"), []string{".md, " + memoryName}},

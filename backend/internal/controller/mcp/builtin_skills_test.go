@@ -57,6 +57,9 @@ func TestWorkspaceServer_ServesTheWorkspaceSkill(t *testing.T) {
 	if caps.Experimental["claude/channel"] == nil || caps.Experimental["claude/channel/permission"] == nil {
 		t.Errorf("the channel capabilities are no longer advertised: %v", caps.Experimental)
 	}
+	if want := (map[string]any{"fileBytes": 4194304.0, "requestBytes": 6640984.0}); !reflect.DeepEqual(caps.Experimental["agentrq/attachmentLimits"], want) {
+		t.Errorf("the attachment limits are %v, want %v", caps.Experimental["agentrq/attachmentLimits"], want)
+	}
 
 	list, err := cs.ListResources(ctx, nil)
 	if err != nil {

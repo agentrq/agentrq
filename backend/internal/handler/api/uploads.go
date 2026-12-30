@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -17,11 +18,15 @@ import (
 	"github.com/gofiber/fiber/v3"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/handler/requestbody"
+	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 )
 
 const (
 	_importPath = _routeBasePath + "/account/import"
 	_exportPath = _routeBasePath + "/account/export"
+	// _workspacesPath is where the routes are that take a message's files.
+	_workspacesPath = _routeBasePath + "/workspaces/"
 	// _dataFilePath is where the add-ons' kinds of files have the same routes.
 	_dataFilePath = _routeBasePath + "/data/"
 	// _uploadHeader names a held upload to its handler. A client's own is
@@ -30,6 +35,9 @@ const (
 	// _uploadRate is how many bytes a second an upload and a download make at
 	// least, after _uploadGrace.
 	_uploadRate = 32 << 10
+	// _filesRate is that of a message's files: as slow as the web app waits for
+	// (RESPOND_BYTES_PER_SECOND), a phone's weak uplink.
+	_filesRate = 10000
 )
 
 // uploadWait is how long an upload is read for at most: five minutes up to
@@ -44,7 +52,9 @@ var _uploadGrace = 30 * time.Second
 
 // Uploads keeps the body of an import's request out of Fiber, which reads a
 // body whole, and before anybody is asked who they are: the route reads it
-// itself, once the person may import and there is room for it.
+// itself, once the person may import and there is room for it. So is a task's
+// or a message's that is larger than any other request may be, for its files:
+// see withFiles.
 //
 // It stands in front of an export's answer too, which is to be taken steadily,
 // and tells the route when who asked has gone: Fiber says neither.
@@ -54,14 +64,17 @@ type Uploads struct {
 
 // upload is a request's body, size long, -1 when it does not say.
 type upload struct {
+	ctx  context.Context // its request's, over once who sends it has gone
 	body io.Reader
 	size int64
 }
 
 // steady is a body that is to keep coming: its connection's reads end once it
-// is slower than _uploadRate, so none holds its place for want of sending.
+// is slower than rate, so none holds its place for want of sending.
 type steady struct {
 	body     io.Reader
+	rate     int64
+	most     time.Duration
 	deadline func(time.Time) error
 	start    time.Time
 	n        int64
@@ -72,7 +85,7 @@ func (s *steady) Read(p []byte) (int, error) {
 		s.start = time.Now()
 	}
 	// Fails only on a writer with no connection behind it.
-	_ = s.deadline(s.start.Add(min(uploadWait(), _uploadGrace+time.Duration(s.n/_uploadRate)*time.Second)))
+	_ = s.deadline(s.start.Add(min(s.most, _uploadGrace+time.Duration(s.n/s.rate)*time.Second)))
 	n, err := s.body.Read(p)
 	s.n += int64(n)
 	return n, err
@@ -85,17 +98,26 @@ func (u *Uploads) Handler(next http.Handler) http.Handler {
 			u.download(next, w, r)
 			return
 		}
-		if r.Method != http.MethodPost || !isFileRoute(r.URL.Path, _importPath, "/import") {
+		most, rate, wait := int64(0), int64(_uploadRate), uploadWait()
+		switch {
+		case r.Method != http.MethodPost:
+		case isFileRoute(r.URL.Path, _importPath, "/import"):
+			most = int64(entity.AccountImportMaxUpload())
+		case takesFiles(r.URL.Path) && (r.ContentLength < 0 || r.ContentLength > entity.RequestMaxBytes):
+			most, rate = int64(entity.AttachmentRequestMaxBytes()), _filesRate
+			wait = _uploadGrace + time.Duration(most/rate)*time.Second
+		}
+		if most == 0 {
 			next.ServeHTTP(w, r)
 			return
 		}
 		// Fails only on a writer with no connection behind it.
 		conn := http.NewResponseController(w)
-		_ = conn.SetReadDeadline(time.Now().Add(uploadWait()))
+		_ = conn.SetReadDeadline(time.Now().Add(wait))
 		// One byte more than is taken, for its reader to tell.
-		body := &steady{body: http.MaxBytesReader(w, r.Body, int64(entity.AccountImportMaxUpload())+1), deadline: conn.SetReadDeadline}
+		body := &steady{body: http.MaxBytesReader(w, r.Body, most+1), rate: rate, most: wait, deadline: conn.SetReadDeadline}
 		name := rand.Text()
-		u.held.Store(name, upload{body: body, size: r.ContentLength})
+		u.held.Store(name, upload{ctx: r.Context(), body: body, size: r.ContentLength})
 		defer u.held.Delete(name)
 		r = r.Clone(r.Context())
 		r.Header.Set(_uploadHeader, name)
@@ -105,7 +127,7 @@ func (u *Uploads) Handler(next http.Handler) http.Handler {
 		next.ServeHTTP(w, r)
 		// What is left is read, to nowhere: a browser still sending does not
 		// read the answer, such as that its session is to be renewed.
-		if size <= int64(entity.AccountImportMaxUpload()) {
+		if size <= most {
 			_, _ = io.Copy(io.Discard, body)
 		}
 	})
@@ -118,6 +140,54 @@ func isFileRoute(path, account, route string) bool {
 	rest, isDataFile := strings.CutPrefix(path, _dataFilePath)
 	kind, there := strings.CutSuffix(rest, route)
 	return path == account || isDataFile && there && kind != "" && !strings.Contains(kind, "/")
+}
+
+// takesFiles is whether path is that of a new task, a response or a reply, as
+// Fiber matches it.
+func takesFiles(path string) bool {
+	rest, ok := strings.CutPrefix(strings.ToLower(strings.TrimRight(path, "/")), _workspacesPath)
+	parts := strings.Split(rest, "/")
+	if !ok || len(parts) < 2 || parts[1] != "tasks" {
+		return false
+	}
+	return len(parts) == 2 || len(parts) == 4 && (parts[3] == "respond" || parts[3] == "reply")
+}
+
+// withFiles gives the route its body when it was held back for its size: by
+// now who sends it is signed in, and may.
+func (h *handler) withFiles(c fiber.Ctx) error {
+	if h.uploads == nil {
+		return c.Next()
+	}
+	held, _ := h.uploads.held.Load(c.Get(_uploadHeader))
+	up, ok := held.(upload)
+	if !ok {
+		return c.Next()
+	}
+	refuse := func(err error) error {
+		c.Set(_headerContentType, _mimeJSON)
+		e, status := mapper.FromErrorToHTTPResponse(err)
+		return c.Status(status).Send(e)
+	}
+	most := entity.AttachmentRequestMaxBytes()
+	if up.size > int64(most) {
+		return refuse(entity.ErrFilesTooLarge)
+	}
+	whole, err := requestbody.Hold(up.body, most)
+	if errors.Is(err, entity.ErrFilesTooLarge) || errors.Is(err, entity.ErrAttachmentNotStored) {
+		return refuse(err)
+	}
+	if err != nil {
+		return refuse(entity.ErrRequestCutShort)
+	}
+	defer whole.Close()
+	body, leave, err := whole.Turn(up.ctx)
+	if err != nil {
+		return refuse(err)
+	}
+	defer leave()
+	c.Request().SetBodyRaw(body)
+	return c.Next()
 }
 
 // download is next with an export for an answer.
