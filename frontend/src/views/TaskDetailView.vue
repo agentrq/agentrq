@@ -24,7 +24,7 @@
         <!-- Title & Status Row -->
         <div class="flex items-start justify-between gap-2">
           <div class="flex items-center gap-1 flex-wrap flex-1 min-w-0">
-            <button @click="router.push(taskListPath(route))" data-test="task-back" class="@min-[48rem]:hidden h-7 w-7 -ml-1.5 text-gray-500 hover:text-black dark:hover:text-white transition-colors flex items-center justify-center" title="Back to tasks">
+            <button @click="router.push(taskListPath(route))" data-test="task-back" :class="ownPage ? '' : '@min-[48rem]:hidden'" class="h-7 w-7 -ml-1.5 text-gray-500 hover:text-black dark:hover:text-white transition-colors flex items-center justify-center" title="Back to tasks">
               <svg class="w-4.5 h-4.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7" /></svg>
             </button>
             <!-- Removed workspace name on mobile per user request -->
@@ -1690,6 +1690,8 @@ const hideTooltip = () => {
 };
 
 const { isMobile } = useViewport();
+// A workspace's page shows its list or this task, so the way back is always there.
+const ownPage = computed(() => /^\/workspaces\/[^/]+\/tasks\/[^/]+$/.test(route.path));
 const showHeader = ref(true);
 
 // A teammate's task's events come on your account stream, as team.<type>.

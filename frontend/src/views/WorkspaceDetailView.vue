@@ -37,7 +37,7 @@
 
           <div class="flex flex-col min-w-0 flex-1">
             <h1 class="text-lg @min-[48rem]:text-2xl font-black text-gray-800 dark:text-zinc-200 tracking-tight leading-tight truncate">
-              <span v-if="isFullPane" class="opacity-50 cursor-pointer hover:opacity-100" @click="router.push(`/workspaces/${workspaceId}`)">{{ toKebabCase(workspace?.name) }}</span>
+              <span v-if="isFullPane || selectedTaskId" class="opacity-50 cursor-pointer hover:opacity-100" title="Back to the task list" @click="router.push(`/workspaces/${workspaceId}`)">{{ toKebabCase(workspace?.name) }}</span>
               <span v-else>{{ toKebabCase(workspace?.name) || 'Workspace' }}</span>
               <!-- A span, not a <template>: page translation drops the empty
                    text nodes marking a fragment's ends, and removing it then
@@ -131,7 +131,10 @@
       <!-- Content Area (Split Pane) -->
       <div class="flex flex-col @min-[48rem]:flex-row flex-1 min-h-0 w-full bg-transparent">
         <!-- Tasks Sidebar (Left Pane) -->
-        <div v-show="!isFullPane && (!selectedTaskId || !isMobile) && !(startAgentShown && isMobile)" class="w-full @min-[48rem]:w-96 shrink-0 h-full flex flex-col min-h-0 bg-transparent @min-[48rem]:border-r border-gray-100 dark:border-zinc-800">
+        <!-- The list or the open task, never both: the sidebar already names what
+             each agent is on, so beside a task the list only said it again. -->
+        <div v-show="!isFullPane && !selectedTaskId && !(startAgentShown && isMobile)" data-test="workspace-list"
+             class="w-full h-full flex flex-col min-h-0 bg-transparent" :class="listAlone ? 'flex-1' : '@min-[48rem]:w-96 shrink-0 @min-[48rem]:border-r border-gray-100 dark:border-zinc-800'">
           
           <!-- A wide screen's start panel says it beside the list. -->
           <AgentOfflineNotice v-if="isMobile && !isAgentConnected" :workspace="workspace" only-held class="mx-3 mb-2" />
@@ -148,13 +151,14 @@
             :filter="activeFilter"
             :selectedTaskId="selectedTaskId"
             :narrow="isMobile"
+            :wide="listAlone"
             @filter-change="activeFilter = $event"
             @tasks-updated="tasks = $event"
           />
         </div>
         </div>
     <!-- Task Detail / Analytics Pane (Right) -->
-    <div v-show="selectedTaskId || isFullPane || !isMobile || startAgentShown"
+    <div v-show="selectedTaskId || isFullPane || (!isMobile && !listAlone) || startAgentShown"
          class="flex-1 min-w-0 flex flex-col h-full bg-transparent">
       <router-view v-if="selectedTaskId || isFullPane" @shows-question="taskShowsQuestion = $event" @shows-no-answer="taskShowsNoAnswer = $event" />
       
@@ -317,6 +321,10 @@ const sectionLabel = computed(() => {
   return '';
 });
 const isFullPane = computed(() => !!sectionLabel.value);
+
+// Whether the list has the page to itself: on a wide screen with an agent and
+// tasks. Without either, the pane beside it starts an agent or a first task.
+const listAlone = computed(() => !isMobile.value && isAgentConnected.value && tasks.value.length > 0);
 
 const workspaceStore = useWorkspaceStore();
 // The store first, because it is the copy the event stream keeps current. The

@@ -61,26 +61,26 @@
             {{ waiting ? SERVER_AWAY : `No ${grp.title.toLowerCase()} tasks found.` }}
           </div>
 
-          <div v-else class="space-y-2">
+          <div v-else :class="wide ? '' : 'space-y-2'">
             <!-- On a phone the hover buttons sit behind the row, a swipe left away. -->
             <TaskSwipeRow v-for="(t, idx) in grp.tasks" :key="t.id" :row-key="t.id" :enabled="narrow"
                           :actions="swipeActions(t, isArchived, { reorder: canReorder(grp, t), spinUp: canSpinUp(t, currentWorkspace) })"
                           @action="(key, e) => onSwipeAction(key, e, t)"
-                          class="-mx-4 @min-[48rem]:mx-0 mb-1 rounded-xl">
+                          :class="wide ? '-mx-3 rounded-md' : '-mx-4 @min-[48rem]:mx-0 mb-1 rounded-xl'">
             <div @click="openTask(t)"
                  @contextmenu.prevent.stop="openContextMenu($event, t)"
-                 :class="[ 'p-4 cursor-pointer border-b border-gray-50 dark:border-zinc-800/50 group relative rounded-xl', String(selectedTaskId) === String(t.id) ? 'bg-white dark:bg-zinc-800 border-gray-100 dark:border-zinc-800 z-10' : 'bg-transparent hover:bg-gray-50 dark:hover:bg-zinc-800/50 ' ]">
+                 :class="[ wide ? 'flex flex-wrap items-center gap-x-3 min-h-10 px-3 py-1.5 rounded-md' : 'p-4 border-b border-gray-50 dark:border-zinc-800/50 rounded-xl', 'cursor-pointer group relative', String(selectedTaskId) === String(t.id) ? 'bg-white dark:bg-zinc-800 border-gray-100 dark:border-zinc-800 z-10' : 'bg-transparent hover:bg-gray-50 dark:hover:bg-zinc-800/50 ' ]">
               
               <div v-if="String(selectedTaskId) === String(t.id)" class="absolute left-0 top-4 bottom-4 w-1 bg-black dark:bg-white rounded-full"></div>
               
-              <div class="flex items-center justify-between mb-2">
+              <div :class="wide ? 'contents' : 'flex items-center justify-between mb-2'">
                 <div class="flex items-center gap-2">
                   <div class="w-1.5 h-1.5 rounded-full" :class="taskDotClass(t)"></div>
-                  <span class="text-[10px] font-medium text-gray-500 dark:text-zinc-400 bg-gray-50 dark:bg-zinc-800/50 px-1.5 py-0.5 rounded uppercase tracking-tight group-hover:bg-gray-100 dark:group-hover:bg-zinc-700 group-hover:text-black dark:group-hover:text-white transition-colors">{{ t.assignee === 'agent' ? 'Agent' : 'Human' }}</span>
+                  <span :class="wide && 'w-12 text-center'" class="text-[10px] font-medium text-gray-500 dark:text-zinc-400 bg-gray-50 dark:bg-zinc-800/50 px-1.5 py-0.5 rounded uppercase tracking-tight group-hover:bg-gray-100 dark:group-hover:bg-zinc-700 group-hover:text-black dark:group-hover:text-white transition-colors">{{ t.assignee === 'agent' ? 'Agent' : 'Human' }}</span>
                 </div>
-                <div class="flex items-center gap-2">
+                <div class="flex items-center gap-2" :class="wide && 'order-3'">
                    <!-- Action Menu: hover on desktop, a swipe away on a phone -->
-                   <div v-if="!narrow" class="opacity-0 group-hover:opacity-100 flex items-center gap-1 mr-2 transition-opacity duration-150">
+                   <div v-if="!narrow" :class="wide ? 'hidden group-hover:flex' : 'flex opacity-0 group-hover:opacity-100'" class="items-center gap-1 mr-2 transition-opacity duration-150">
                       <!-- Task Reordering -->
                       <template v-if="canReorder(grp, t)">
                         <button @click.stop="reorderTask(t, -1)" class="text-gray-500 hover:text-gray-900 dark:hover:text-zinc-50 hover:bg-gray-100 dark:hover:bg-zinc-700 p-1 rounded-sm transition-all" title="Move Up">
@@ -104,13 +104,13 @@
                         <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
                       </button>
                    </div>
-                   <span class="text-[10px] text-gray-500 dark:text-zinc-400 font-medium uppercase tracking-wider tabular-nums shrink-0">
+                   <span :class="wide && 'w-14 text-right'" class="text-[10px] text-gray-500 dark:text-zinc-400 font-medium uppercase tracking-wider tabular-nums shrink-0">
                      {{ t.status === 'cron' ? formatDate(t.createdAt) : formatTime(t.createdAt) }}
                    </span>
                 </div>
               </div>
 
-              <h3 :class="[ 'text-[13px] leading-relaxed truncate transition-colors font-medium', 
+              <h3 :class="[ wide && 'order-1 flex-1 min-w-0', 'text-[13px] leading-relaxed truncate transition-colors font-medium', 
                              String(selectedTaskId) === String(t.id) ? 'text-gray-800 dark:text-zinc-200' : 
                              t.status === 'completed' ? 'text-gray-500 dark:text-zinc-500' : 
                              'text-gray-700 dark:text-zinc-200 group-hover:text-black dark:group-hover:text-white' ]">
@@ -118,7 +118,7 @@
               </h3>
 
               <!-- Quick actions for Pending -->
-              <div v-if="grp.title === 'Action Required' && requiresAllowDeny(t)" class="mt-3" @click.stop>
+              <div v-if="grp.title === 'Action Required' && requiresAllowDeny(t)" :class="wide ? 'order-2' : 'mt-3'" @click.stop>
                 <PermissionAnswer v-if="isAgentConnected && asksToRun(t)" :task="t" name="feed" @allow="handleAction(t, 'allow')" @deny="handleAction(t, 'deny')" @open="openTask(t)" />
                 <div v-settled="t.id" class="flex flex-wrap gap-2" v-else-if="isAgentConnected">
                   <button @click="handleAction(t, 'allow')" data-test="feed-allow" :class="CHAT_PRIMARY_BUTTON">
@@ -130,13 +130,13 @@
                 </div>
               </div>
 
-              <WaitingOnLabel :task="t" class="mt-2" />
+              <WaitingOnLabel :task="t" :class="wide ? 'order-2' : 'mt-2'" />
 
-              <div v-if="t.status === 'cron' && t.cronSchedule" class="mt-2 flex items-center gap-1.5 text-[9px] text-gray-500 dark:text-zinc-500 font-medium uppercase tracking-tight">
+              <div v-if="t.status === 'cron' && t.cronSchedule" :class="wide ? 'order-2' : 'mt-2'" class="flex items-center gap-1.5 text-[9px] text-gray-500 dark:text-zinc-500 font-medium uppercase tracking-tight">
                 <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
                 <span>{{ getNextRunLabel(t.cronSchedule, t.missedAt) }}</span>
               </div>
-              <div v-else-if="t.status === 'paused'" data-test="task-paused" class="mt-2 text-[9px] text-orange-600 dark:text-orange-400 font-medium uppercase tracking-tight">{{ PAUSED_LABEL }}</div>
+              <div v-else-if="t.status === 'paused'" data-test="task-paused" :class="wide ? 'order-2' : 'mt-2'" class="text-[9px] text-orange-600 dark:text-orange-400 font-medium uppercase tracking-tight">{{ PAUSED_LABEL }}</div>
             </div>
             </TaskSwipeRow>
           </div>
@@ -229,7 +229,9 @@ const props = defineProps({
   selectedTaskId: { type: [String, Number], default: null },
   // The page's phone layout. The list's own width cannot tell: on a desktop it
   // is a column narrower than a phone's breakpoint beside the open task.
-  narrow: { type: Boolean, default: false }
+  narrow: { type: Boolean, default: false },
+  // The page to itself: each task on one line.
+  wide: { type: Boolean, default: false }
 });
 
 const emit = defineEmits(['filter-change', 'tasks-updated']);
