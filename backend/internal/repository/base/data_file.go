@@ -5,6 +5,7 @@
 package base
 
 import (
+	"cmp"
 	"context"
 	"errors"
 
@@ -97,8 +98,5 @@ func (r *repository) ImportDataFile(ctx context.Context, run DataFileRun) (kept 
 // holdAccount holds the account until tx ends: it is not deleted meanwhile.
 // ErrNoAccount when there is none.
 func (r *repository) holdAccount(tx *gorm.DB, userID int64) error {
-	if err := accounts.Share(tx); err != nil {
-		return err
-	}
-	return r.lockAccount(tx, userID)
+	return cmp.Or(accounts.Share(tx), r.lockAccount(tx, userID))
 }

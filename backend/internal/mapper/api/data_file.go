@@ -87,8 +87,9 @@ func (x *DataFileWriter) Begin(kind string, version int, at time.Time) error {
 	return err
 }
 
-// name goes on to the next name of the data, which is new.
-func (x *DataFileWriter) name(name string) error {
+// name goes on to the next name of the data, which is new, and begin of its
+// value.
+func (x *DataFileWriter) name(name string, begin ...byte) error {
 	if x.names[name] {
 		return fmt.Errorf("%w: %q was written already", ErrExportOrder, name)
 	}
@@ -103,20 +104,17 @@ func (x *DataFileWriter) name(name string) error {
 		key = append([]byte(","), key...)
 	}
 	x.names[name] = true
-	return x.put(key, []byte(":"))
+	return x.put(key, []byte(":"), begin)
 }
 
 // Add writes records to the end of list, which it begins when it is new.
 func (x *DataFileWriter) Add(list string, records ...any) error {
 	if x.list != list || list == "" {
-		if err := x.name(list); err != nil {
+		if err := x.name(list, '['); err != nil {
 			return err
 		}
 		x.list = list
 		x.records[list] = 0
-		if err := x.put([]byte("[")); err != nil {
-			return err
-		}
 	}
 	for _, r := range records {
 		b, err := json.Marshal(r)
