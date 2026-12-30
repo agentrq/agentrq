@@ -5,13 +5,17 @@
 -->
 
 <!-- The button that downloads a file of data, the account's or an add-on's own
-     kind (`kind`, of the thing `of`), and what the server says of it. -->
+     kind (`kind`, of the thing `of`), and what the server says of it. The slot
+     is what is said beside it. -->
 <template>
+  <div v-if="$slots.default || !off" :class="ACTION_ROW" data-test="export-row">
+    <div v-if="$slots.default" class="min-w-0 flex-1 space-y-3"><slot /></div>
+    <button v-if="!off" type="button" data-test="export-data" :disabled="exporting" :class="[SECONDARY_BUTTON, ACTION_ROW_BUTTON]" @click="exportData">
+      <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5m0 0l5-5m-5 5V4" /></svg>
+      {{ exporting ? 'Preparing…' : label }}
+    </button>
+  </div>
   <p v-if="off" data-test="export-off" class="text-xs text-gray-500 dark:text-zinc-400 max-w-prose">The admin of this server has switched this export off. Ask them if you need your data.</p>
-  <button v-else type="button" data-test="export-data" :disabled="exporting" :class="SECONDARY_BUTTON" @click="exportData">
-    <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5m0 0l5-5m-5 5V4" /></svg>
-    {{ exporting ? 'Preparing…' : label }}
-  </button>
   <DataNotes v-if="notes.length" role="status" data-test="export-notes" :notes="notes" />
 </template>
 
@@ -20,7 +24,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { exportAccountData, exportDataFile, fetchUser } from '../api'
 import { withClock } from '../composables/useTimeFormat'
 import { useToasts } from '../composables/useToasts'
-import { SECONDARY_BUTTON } from '../utils/formStyles'
+import { ACTION_ROW, ACTION_ROW_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles'
 import DataNotes from './DataNotes.vue'
 
 const props = defineProps({
