@@ -7,6 +7,7 @@ package agenttask
 import (
 	"context"
 	"errors"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -438,6 +439,22 @@ func TestNameMessages(t *testing.T) {
 		if views[0].Agent != "" || views[1].Agent != "" {
 			t.Errorf("with %v named %+v, want nothing", w, views)
 		}
+	}
+}
+
+func TestInHand(t *testing.T) {
+	e := newEnv(t, model.Workspace{ID: memParent})
+	asked, back := time.Now(), time.Now().Add(-time.Hour)
+	since := asked.Add(-time.Minute)
+	row := base.TaskInHand{ID: 1, WorkspaceID: 2, AgentID: 3, Status: "blocked", Assignee: "agent", AllowAllCommands: true, UpdatedAt: since, GivenBackAt: &back, TakenUp: true, StartedSince: true}
+	e.repo.EXPECT().ListTasksInHand(gomock.Any(), e.c.workspaceID, e.c.uid(), []int64{3}, since, asked).Return([]base.TaskInHand{row}, nil)
+	want := entity.TaskInHand{TakenUp: true, StartedSince: true, Task: entity.Task{ID: 1, WorkspaceID: 2, ChosenAgentID: 3, Status: "blocked", Assignee: "agent", AllowAllCommands: true, UpdatedAt: since, GivenBackAt: &back}}
+	if got, err := e.c.InHand(context.Background(), []int64{3}, since, asked); err != nil || len(got) != 1 || !reflect.DeepEqual(got[0], want) {
+		t.Errorf("in hand %+v, %v; want %+v", got, err, want)
+	}
+	e.repo.EXPECT().ListTasksInHand(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, errRepo)
+	if _, err := e.c.InHand(context.Background(), nil, since, asked); !errors.Is(err, errRepo) {
+		t.Errorf("err %v, want the repository's", err)
 	}
 }
 

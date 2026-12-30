@@ -242,6 +242,19 @@ func (c Controller) ListTasks(ctx context.Context, filter entity.AgentTaskFilter
 	return modelMapper.FromTaskModelsToTaskEntities(rows), nil
 }
 
+// InHand lists the tasks that a command asked for at asked by the workspace's
+// agent, known by agentIDs, may be for: the open and not started ones here, and
+// the account's changed since.
+func (c Controller) InHand(ctx context.Context, agentIDs []int64, since, asked time.Time) ([]entity.TaskInHand, error) {
+	rows, err := c.Repo.ListTasksInHand(ctx, c.workspaceID, c.uid(), agentIDs, since, asked)
+	tasks := make([]entity.TaskInHand, len(rows))
+	for i, t := range rows {
+		tasks[i] = entity.TaskInHand{TakenUp: t.TakenUp, StartedSince: t.StartedSince, Task: entity.Task{ID: t.ID, WorkspaceID: t.WorkspaceID, ChosenAgentID: t.AgentID,
+			Status: t.Status, Assignee: t.Assignee, AllowAllCommands: t.AllowAllCommands, UpdatedAt: t.UpdatedAt, GivenBackAt: t.GivenBackAt}}
+	}
+	return tasks, err
+}
+
 // CountTasks counts the workspace's tasks filter names.
 func (c Controller) CountTasks(ctx context.Context, filter entity.AgentTaskFilter) (int64, error) {
 	return c.Repo.CountTasks(ctx, c.filter(filter), c.uid())

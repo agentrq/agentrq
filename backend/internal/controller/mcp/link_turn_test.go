@@ -55,8 +55,6 @@ func TestANativeAgentIsAtWorkOnItsTurnsTask(t *testing.T) {
 	turn("acp1:a/2", 4)
 	want("another session's turn: the agent's last", own, 4)
 	want("that session", other, 4)
-	b.ps.noteMessaged(entity.Task{ID: 6})
-	want("a person's message in another task", other, 4)
 	turn("acp1:b/1", 7)
 	want("another agent's turn", own, 4)
 

@@ -33,6 +33,9 @@ type taskBoard struct {
 	asked  []string      // the task each card was posted to
 	calls  recordedToolCalls
 	create entity.Task // what the workspace gives a task it creates
+
+	started map[int64]time.Time // when each task was set ongoing last
+	takenUp map[int64]bool      // by the agent
 }
 
 func (b *taskBoard) task(id int64) *entity.Task {
@@ -46,7 +49,7 @@ func (b *taskBoard) task(id int64) *entity.Task {
 func newTaskBoard(t *testing.T, tasks ...entity.Task) *taskBoard {
 	t.Helper()
 	replies := 0
-	b := &taskBoard{ps: permissionServer(t, &replies), tasks: tasks}
+	b := &taskBoard{ps: permissionServer(t, &replies), tasks: tasks, started: map[int64]time.Time{}, takenUp: map[int64]bool{}}
 	ps := b.ps
 	ps.sessionTasks = map[string]int64{}
 	ps.idgen = fixedIDs(t, taskB)
@@ -84,8 +87,26 @@ func newTaskBoard(t *testing.T, tasks ...entity.Task) *taskBoard {
 		return task, nil
 	}
 	ps.updateStatus = func(_ context.Context, id int64, status string) (entity.Task, error) {
-		b.task(id).Status = status
-		return *b.task(id), nil
+		on := b.task(id)
+		if on.Status != status {
+			on.Status, on.UpdatedAt = status, time.Now()
+			if status == "ongoing" {
+				b.started[id], b.takenUp[id] = on.UpdatedAt, true
+			}
+		}
+		return *on, nil
+	}
+	ps.tasksInHand = func(_ context.Context, _ []int64, since, asked time.Time) ([]entity.TaskInHand, error) {
+		var out []entity.TaskInHand
+		for _, task := range b.tasks {
+			if task.WorkspaceID == 0 {
+				task.WorkspaceID = ps.workspaceID
+			}
+			if !task.UpdatedAt.Before(since) || task.WorkspaceID == ps.workspaceID && (isOpen(task) || task.Status == "notstarted") {
+				out = append(out, entity.TaskInHand{Task: task, TakenUp: b.takenUp[task.ID], StartedSince: b.started[task.ID].After(asked)})
+			}
+		}
+		return out, nil
 	}
 	ps.reply = func(_ context.Context, chatID, _ string, _ []entity.Attachment, metadata any) (int64, error) {
 		if metadata != nil {
