@@ -27,16 +27,19 @@
       </ul>
       <div v-if="plan.counts.schedules.length" data-test="import-schedules">
         <p class="font-bold">These scheduled tasks run again here. Stop them on the old server, or they run on both:</p>
-        <ul class="list-disc pl-4 space-y-0.5 max-h-40 overflow-y-auto">
-          <li v-for="(title, i) in plan.counts.schedules" :key="i">{{ title }}</li>
-        </ul>
+        <ImportedWork :titles="plan.counts.schedules" :texts="plan.counts.scheduleTexts" :notes="plan.counts.scheduleTimes" />
       </div>
       <div v-if="plan.counts.activeTriggers.length" data-test="import-triggers">
         <p class="font-bold">These triggers make tasks for your agents when their event is published:</p>
-        <ul class="list-disc pl-4 space-y-0.5 max-h-40 overflow-y-auto">
-          <li v-for="(trigger, i) in plan.counts.activeTriggers" :key="i">{{ trigger }}</li>
-        </ul>
+        <ImportedWork :titles="plan.counts.activeTriggers" :texts="plan.counts.activeTriggerTexts" />
       </div>
+      <div v-if="plan.counts.activeSteps?.length" data-test="import-steps">
+        <p class="font-bold">These workflow steps make tasks for your agents when their workflow runs, which a scheduled task may start:</p>
+        <ImportedWork :titles="plan.counts.activeSteps" :texts="plan.counts.activeStepTexts" />
+      </div>
+      <p v-if="plan.counts.scheduleTexts?.length || plan.counts.activeTriggerTexts?.length || plan.counts.activeStepTexts?.length" data-test="import-read">
+        Open each to read what your agents are told. Import it only if you know what it says.
+      </p>
       <p v-if="plan.counts.unchanged" data-test="import-unchanged">
         Left as they are: {{ plural(plan.counts.unchanged, 'record') }} older than the file you imported last, or already in your account.
       </p>
@@ -74,6 +77,7 @@ import { useServerWait } from '../composables/useServerWait'
 import { withClock } from '../composables/useTimeFormat'
 import { useToasts } from '../composables/useToasts'
 import { useWorkspaceStore } from '../stores/workspaceStore'
+import ImportedWork from './ImportedWork.vue'
 import { CANCEL_BUTTON, HELP, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles'
 
 const POLL_MS = 3000
@@ -155,10 +159,10 @@ async function follow() {
 onMounted(follow)
 
 // send sends the file, checked only or approved, and shows how it went.
-async function send(file, confirm) {
+async function send(file, options) {
   busy.value = true
   try {
-    return await importAccountData(file, { confirm })
+    return await importAccountData(file, options)
   } catch (e) {
     plan.value = null
     if (e.reasons?.length) refused.value = { message: 'This file cannot be imported.', reasons: e.reasons }
@@ -179,12 +183,12 @@ async function picked(event) {
     notifyError(IMPORT_TOO_LARGE)
     return
   }
-  const checked = await send(file, false)
-  if (checked) plan.value = { file, counts: checked.counts, notes: checked.notes }
+  const checked = await send(file)
+  if (checked) plan.value = { file, counts: checked.counts, notes: checked.notes, approval: checked.approval }
 }
 
 async function confirm() {
-  const queued = await send(plan.value.file, true)
+  const queued = await send(plan.value.file, { confirm: true, approval: plan.value.approval })
   if (!queued) return
   plan.value = null
   last.value = queued

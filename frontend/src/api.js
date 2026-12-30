@@ -1292,11 +1292,12 @@ export const IMPORT_TOO_LARGE = 'Imports take up to 32 MB; this file is larger';
 // to check: { status: 'checked', counts }, where counts says what it would
 // bring in, how many records it leaves as they are (`unchanged`) and why it
 // leaves out each of `skipped`; `notes` say what to know before. With confirm, once the person approved that,
+// and the `approval` it was answered with,
 // the server checks it again and imports it in the background: { id, status:
 // 'queued' }. A refusal carries every reason the file has (`reasons`), and,
 // when it may be tried again later, when (`retryAt`).
-export async function importAccountData(file, { confirm = false } = {}) {
-  const res = await apiFetch(`${API_BASE_URL}/account/import${confirm ? '?confirm=true' : ''}`, {
+export async function importAccountData(file, { confirm = false, approval = '' } = {}) {
+  const res = await apiFetch(`${API_BASE_URL}/account/import${confirm ? `?confirm=true&approval=${encodeURIComponent(approval)}` : ''}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/gzip' },
     body: file,

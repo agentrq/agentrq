@@ -15,7 +15,7 @@ import { getAccountImport, importAccountData, IMPORT_TOO_LARGE } from '../src/ap
 import ImportData from '../src/components/ImportData.vue'
 import { useToasts } from '../src/composables/useToasts'
 
-const none = { workspaces: 0, tasks: 0, messages: 0, memories: 0, presets: 0, panoDocs: 0, settings: 0, events: 0, triggers: 0, workflows: 0, skills: 0, activeTriggers: [], addOns: [], schedules: [], unchanged: 0, skipped: [] }
+const none = { workspaces: 0, tasks: 0, messages: 0, memories: 0, presets: 0, panoDocs: 0, settings: 0, events: 0, triggers: 0, workflows: 0, skills: 0, activeTriggers: [], activeSteps: [], addOns: [], schedules: [], unchanged: 0, skipped: [] }
 const json = (status, body, headers) => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status, headers })
 
 let calls
@@ -77,8 +77,8 @@ describe('Import data', () => {
     const counts = {
       ...none, workspaces: 1, tasks: 1200, memories: 2, unchanged: 1, skipped: ['task "x" is left out'], schedules: ['Daily'], events: 2, triggers: 1, skills: 1, activeTriggers: ['Test it, on event deployed in Site'], addOns: [{ label: 'Teams', count: 3 }, { label: 'Hooks', count: 0 }],
     }
-    answers['POST /account/import'] = [[200, { import: { status: 'checked', counts, reasons: [], notes: ['Others wait.'] } }]]
-    answers['POST /account/import?confirm=true'] = [[202, { import: { id: 'a', status: 'queued', counts: null, reasons: [] } }]]
+    answers['POST /account/import'] = [[200, { import: { status: 'checked', counts, reasons: [], notes: ['Others wait.'], approval: 'a+b' } }]]
+    answers['POST /account/import?confirm=true&approval=a%2Bb'] = [[202, { import: { id: 'a', status: 'queued', counts: null, reasons: [] } }]]
     const { q, text, pick, click } = await mount()
     const opened = vi.spyOn(q('import-file'), 'click').mockImplementation(() => {})
     await click('import-data')
@@ -105,7 +105,7 @@ describe('Import data', () => {
       [200, { import: { id: 'a', status: 'done', finishedAt: '2026-12-29T12:00:06Z', counts, reasons: [] } }],
     ]
     await click('import-confirm')
-    expect(calls.at(-1)).toMatchObject({ call: 'POST /account/import?confirm=true', body: f })
+    expect(calls.at(-1)).toMatchObject({ call: 'POST /account/import?confirm=true&approval=a%2Bb', body: f })
     expect(q('import-plan')).toBeNull()
     expect(text('import-status')).toContain('under way')
     expect(q('import-data').disabled).toBe(true)
@@ -119,6 +119,37 @@ describe('Import data', () => {
     const asked = calls.length
     await settle(60_000)
     expect(calls.length).toBe(asked)
+  })
+
+  it('opens the text of what runs here, as text, with nothing unseen in it', async () => {
+    const counts = {
+      ...none, activeSteps: ['Tell, of release'], activeStepTexts: ['tell them'], schedules: ['Daily\u{E0041}', 'Silent'], scheduleTimes: ['0 9 * * *, in "Site"', '0 8 * * *, in "Site"'], scheduleTexts: ['# Look\r\n<img src=x onerror="x()">\u200b\u{E0041} ok \u2764\uFE0F', ''],
+      activeTriggers: ['Test it'], activeTriggerTexts: ['a\u202Eb'],
+    }
+    answers['POST /account/import'] = [[200, { import: { status: 'checked', counts, reasons: [], notes: [] } }]]
+    const { el, q, text, pick } = await mount()
+    await pick(file())
+    expect(text('import-read')).toContain('Open each')
+    expect(q('import-text')).toBeNull()
+    expect(text('import-steps')).toContain('Tell, of release')
+    expect(text('import-schedules')).toContain('Daily[U+E0041] (0 9 * * *, in "Site")')
+    const [daily, silent, trigger, step] = q('import-plan').querySelectorAll('details')
+    const toggle = async (details, open) => {
+      details.open = open
+      details.dispatchEvent(new Event('toggle'))
+      await settle()
+    }
+    await toggle(daily, true)
+    expect(daily.querySelector('pre').textContent).toBe('# Look\n<img src=x onerror="x()">[U+200B][U+E0041] ok \u2764\uFE0F')
+    expect(el.querySelector('img')).toBeNull()
+    await toggle(silent, true)
+    expect(silent.querySelector('pre').textContent).toBe('It has no text.')
+    await toggle(trigger, true)
+    expect(trigger.querySelector('pre').textContent).toBe('a[U+202E]b')
+    await toggle(step, true)
+    expect(step.querySelector('pre').textContent).toBe('tell them')
+    await toggle(trigger, false)
+    expect(trigger.querySelector('pre')).toBeNull()
   })
 
   it('says when a file brings in nothing', async () => {
@@ -168,7 +199,7 @@ describe('Import data', () => {
 
   it('keeps the plan away when the approval is refused', async () => {
     answers['POST /account/import'] = [[200, { import: { status: 'checked', counts: none, reasons: [], notes: [] } }]]
-    answers['POST /account/import?confirm=true'] = [[422, { error: { message: 'x', reasons: ['too late'] } }]]
+    answers['POST /account/import?confirm=true&approval='] = [[422, { error: { message: 'x', reasons: ['too late'] } }]]
     const { q, text, pick, click } = await mount()
     await pick(file())
     await click('import-confirm')

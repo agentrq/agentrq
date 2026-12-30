@@ -971,6 +971,12 @@ paths:
           in: query
           description: The person approved what the check found.
           schema: { type: boolean, default: false }
+        - name: approval
+          in: query
+          description: >
+            With confirm, the `approval` the check answered. The import is refused when it would run anything other
+            than what that check listed.
+          schema: { type: string }
       requestBody:
         required: true
         content:
@@ -988,7 +994,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/AccountImportResponse' }
         '409':
-          description: Another import into the account is under way, or another file of it is being checked
+          description: Another import into the account is under way, another file of it is being checked, or what the file would run here is not what was approved
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -4931,7 +4937,11 @@ components:
                 skills: { type: integer }
                 activeTriggers:
                   type: array
-                  description: The triggers that make tasks here, each with its event and workspace.
+                  description: The triggers that make tasks here, each with its event and workspace, and whether it comes in paused.
+                  items: { type: string }
+                activeSteps:
+                  type: array
+                  description: The workflow steps that make tasks here, each with its event, workspace and workflow, and whether it comes in paused.
                   items: { type: string }
                 addOns:
                   type: array
@@ -4944,6 +4954,24 @@ components:
                 schedules:
                   type: array
                   description: The titles of the scheduled tasks that run again here.
+                  items: { type: string }
+                activeTriggerTexts:
+                  type: array
+                  description: >
+                    All an agent is told by each of activeTriggers, in their order, up to 2 MB with the two others;
+                    empty but for a file that was only checked. Anybody can write one: show it as plain text.
+                  items: { type: string }
+                activeStepTexts:
+                  type: array
+                  description: The same of each of activeSteps.
+                  items: { type: string }
+                scheduleTexts:
+                  type: array
+                  description: The same of each of schedules.
+                  items: { type: string }
+                scheduleTimes:
+                  type: array
+                  description: When, as a cron expression, and where each of schedules runs; empty as the texts are.
                   items: { type: string }
                 unchanged: { type: integer, description: 'Records left as they are: older than the file imported last, or already here.' }
                 skipped:
@@ -4958,6 +4986,9 @@ components:
               type: array
               description: What to know before approving a file that was checked.
               items: { type: string }
+            approval:
+              type: string
+              description: Stands for all a checked file would run here, to be sent back with confirm; empty when it runs nothing.
 
     AccountSettings:
       type: object

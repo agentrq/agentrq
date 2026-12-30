@@ -28,6 +28,9 @@ type (
 		Reasons []string `json:"reasons"`
 		// Notes are what to know before approving a checked file.
 		Notes []string `json:"notes"`
+		// Approval stands for what a checked file would run here: whoever
+		// approves it sends it back. Empty when it runs nothing.
+		Approval string `json:"approval"`
 	}
 
 	// AccountImportCounts count the workspaces an import adds (the
@@ -48,10 +51,21 @@ type (
 		// ActiveTriggers say of each trigger that makes tasks here what it is
 		// called, its event and its workspace.
 		ActiveTriggers []string `json:"activeTriggers"`
+		// ActiveSteps say the same of each workflow step that makes tasks here,
+		// and its workflow.
+		ActiveSteps []string `json:"activeSteps"`
 		// AddOns are what the add-ons' sections bring in.
 		AddOns []AccountImportAddOnCount `json:"addOns"`
 		// Schedules are the titles of the scheduled tasks that run again here.
 		Schedules []string `json:"schedules"`
+		// ActiveTriggerTexts, ActiveStepTexts and ScheduleTexts are all an agent
+		// is told by each of ActiveTriggers, ActiveSteps and Schedules, in their order; empty but for a file
+		// that was only checked. To be shown as text, never rendered.
+		ActiveTriggerTexts []string `json:"activeTriggerTexts"`
+		ActiveStepTexts    []string `json:"activeStepTexts"`
+		ScheduleTexts      []string `json:"scheduleTexts"`
+		// ScheduleTimes are when and where each of Schedules runs, as the texts.
+		ScheduleTimes []string `json:"scheduleTimes"`
 		// Unchanged counts the records left as they are: older than the file
 		// the account imported last, or the account's already.
 		Unchanged int `json:"unchanged"`

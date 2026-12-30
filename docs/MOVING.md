@@ -9,7 +9,8 @@ as from the hosted app to a server of your own.
    downloads a `.json.gz` file. An export of v0.28.5 or later can be imported.
 3. On the new server, open the same page and choose **Import data**. The server
    checks the file and says what it would bring in and leave out. Nothing is
-   written until you approve that.
+   written until you approve that. Open each trigger, workflow step and
+   scheduled task it lists, and read what your agents would be told.
 4. Do what [Set up again](#set-up-again-on-the-new-server) lists.
 5. Pause your scheduled tasks on the old server, or they run on both.
 
@@ -66,7 +67,9 @@ does.
 
 A file may be 32 MB and unpack to 128 MB, with 500,000 messages and 100,000
 other records, among them 10,000 files of skills. One section of an add-on may
-be 64 MB; a larger one is left out and the rest comes in. The export says at
+be 64 MB; a larger one is left out and the rest comes in. An import takes up to
+1,000 triggers, 1,000 workflow steps and 1,000 scheduled tasks, with 2 MB of
+text together, as you can read all of it before you approve. The export says at
 once when an import would not take all of it, or when a skill could not be read:
 save that skill again and export once more before you import.
 

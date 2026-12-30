@@ -266,7 +266,7 @@ func TestAnImportFromUploadToEmail(t *testing.T) {
 			t.Errorf("imported %+v", req)
 		}
 		return entity.AccountImported{Tasks: 2, Unchanged: 3, Skipped: []string{`task "c" is left out`}, Schedules: []string{"Daily"}, AddOns: []entity.AccountImportedCount{{Label: "Teams", Count: 4}},
-			Triggers: 1, Skills: 5, ActiveTriggers: []string{"Test it, on event deployed in Site"}}, nil
+			Triggers: 1, Skills: 5, ActiveTriggers: []string{"Test it, on event deployed in Site"}, ActiveSteps: []string{"Tell, of release"}}, nil
 	}
 	e.workQueue(context.Background())
 	got := e.last(t)
@@ -283,7 +283,7 @@ func TestAnImportFromUploadToEmail(t *testing.T) {
 	if len(e.emails) != 1 || e.emails[0].to != person || e.emails[0].subject != doneSubject {
 		t.Fatalf("emailed %+v", e.emails)
 	}
-	for _, want := range []string{"\n  Tasks: 2\n", "\n  Teams: 4\n", "3 records were left as they were", "  - task \"c\" is left out\n", "  - Daily\n", "\n  Triggers: 1\n", "\n  Skills: 5\n", "\n  - Test it, on event deployed in Site\n", "Some things do not come along"} {
+	for _, want := range []string{"\n  Tasks: 2\n", "\n  Teams: 4\n", "3 records were left as they were", "  - task \"c\" is left out\n", "  - Daily\n", "\n  Triggers: 1\n", "\n  Skills: 5\n", "\n  - Test it, on event deployed in Site\n", "\n  - Tell, of release\n", "Some things do not come along"} {
 		if !strings.Contains(e.emails[0].body, want) {
 			t.Errorf("the email misses %q:\n%s", want, e.emails[0].body)
 		}
@@ -460,12 +460,24 @@ func TestTooLargeToImport(t *testing.T) {
 	e.Tasks[0].Messages = make([]entity.AccountExportMessage, entity.AccountImportMaxMessages+1)
 	e.SkillFiles, e.Tasks = make([]entity.AccountExportSkillFile, entity.AccountImportMaxSkillFiles+1), e.Tasks[:entity.AccountImportMaxRecords-entity.AccountImportMaxSkillFiles-1]
 	e.Sections["projects"] = entity.AccountExportSection{Data: make([]byte, entity.AccountImportMaxSectionBytes+1)}
+	many := e.Tasks[:entity.AccountImportMaxSchedules+1]
+	for i := range many {
+		many[i].Status = "cron"
+	}
+	e.Tasks = e.Tasks[:len(e.Tasks)-2*(entity.AccountImportMaxSteps+1)-1]
+	e.Triggers, e.WorkflowSteps = make([]entity.AccountExportTrigger, entity.AccountImportMaxTriggers+1), make([]entity.AccountExportWorkflowStep, entity.AccountImportMaxSteps+1)
+	e.Events = []entity.AccountExportEvent{{ID: 1, PayloadGuidelines: strings.Repeat("g", entity.AccountImportMaxShownText/2)}}
+	e.Triggers[0].EmitEventID, e.WorkflowSteps[0].EmitEventID = 1, 1
 	want := []string{
 		"This file cannot be imported: it is larger than 32 MB, and an import takes no more",
 		"This file cannot be imported: it unpacks to more than 128 MB, and an import takes no more",
 		"This file cannot be imported: it has 500001 messages, and an import takes up to 500000",
 		"This file cannot be imported: it has 100002 records beside its messages, and an import takes up to 100000",
 		"An import would leave out some skills of this file: they have 10001 files, and an import takes up to 10000",
+		"An import would leave out some triggers of this file: it has 1001, and an import takes up to 1000",
+		"An import would leave out some workflow steps of this file: it has 1001, and an import takes up to 1000",
+		"An import would leave out some schedules of this file: it has 1001, and an import takes up to 1000",
+		"An import would leave out some triggers, workflows or schedules of this file: their texts are more than 2 MB together",
 		fmt.Sprintf("An import would leave out the projects of this file: they are larger than %d MB", entity.AccountImportMaxSectionBytes>>20),
 	}
 	if notes := TooLargeToImport(e, entity.AccountImportMaxUpload+1, entity.AccountImportMaxUnpacked+1); !slices.Equal(notes, want) {
@@ -520,5 +532,42 @@ func TestAServerWorksOnOneFileAtATime(t *testing.T) {
 	all.Wait()
 	if most := e.importer.most.Load(); most != 1 {
 		t.Errorf("%d files were worked on at once", most)
+	}
+}
+
+// The approval of what a file would run here goes from the check to the
+// upload that confirms it, and with the job to the import.
+func TestAnImportRunsAsItWasApproved(t *testing.T) {
+	e := newEnv(t)
+	approval := "a"
+	e.importer.check = func(context.Context, entity.AccountImportRequest) (entity.AccountImported, error) {
+		return entity.AccountImported{Approval: approval}, nil
+	}
+	var got string
+	e.importer.bring = func(_ context.Context, req entity.AccountImportRequest) (entity.AccountImported, error) {
+		got = req.Approved
+		return entity.AccountImported{}, nil
+	}
+	checked, err := e.Upload(context.Background(), upload(export(t), false))
+	if err != nil || checked.Imported.Approval != "a" {
+		t.Fatalf("checked %+v, %v", checked, err)
+	}
+	confirm := upload(export(t), true)
+	confirm.Approved = checked.Imported.Approval
+	approval = "b"
+	_, err = e.Upload(context.Background(), confirm)
+	refusedAs(t, err, http.StatusConflict, msgChanged)
+	if _, err := e.Last(context.Background(), account); !errors.Is(err, entity.ErrNotFound) {
+		t.Errorf("it was queued: %v", err)
+	}
+	approval = "a"
+	confirm = upload(export(t), true)
+	confirm.Approved = "a"
+	if _, err := e.Upload(context.Background(), confirm); err != nil {
+		t.Fatal(err)
+	}
+	e.workQueue(context.Background())
+	if got != "a" {
+		t.Errorf("imported as %q was approved", got)
 	}
 }

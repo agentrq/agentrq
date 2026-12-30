@@ -198,7 +198,7 @@ func each[E, M any](es []E, row func(E) M) iter.Seq[M] {
 func FromAccountImportJobEntityToModel(j entity.AccountImportJob) model.AccountImportJob {
 	return model.AccountImportJob{
 		ID: j.ID, UserID: j.UserID, ByUserID: j.PersonID, CreatedAt: j.CreatedAt, UpdatedAt: j.CreatedAt,
-		Status: FromAccountImportStatusEntityToModel(j.Status), File: j.File,
+		Status: FromAccountImportStatusEntityToModel(j.Status), File: j.File, Approved: j.Approved,
 	}
 }
 
@@ -220,7 +220,7 @@ func FromAccountImportStatusEntityToModel(s entity.AccountImportStatus) int16 {
 func FromAccountImportJobModelToEntity(m model.AccountImportJob) entity.AccountImportJob {
 	j := entity.AccountImportJob{
 		ID: m.ID, UserID: m.UserID, PersonID: m.ByUserID, Status: entity.AccountImportFailed,
-		CreatedAt: m.CreatedAt, FinishedAt: m.FinishedAt, File: m.File, Attempts: m.Attempts,
+		CreatedAt: m.CreatedAt, FinishedAt: m.FinishedAt, File: m.File, Attempts: m.Attempts, Approved: m.Approved,
 	}
 	switch m.Status {
 	case model.AccountImportQueued:

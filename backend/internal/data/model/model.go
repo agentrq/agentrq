@@ -377,6 +377,9 @@ type (
 		Status int16 `gorm:"not null;index:idx_account_import_jobs_status"`
 		// File is the upload as it came, gzipped; nil once the job ended.
 		File []byte
+		// Approved stands for what the person approved to run here: the
+		// import is refused when it would run anything else.
+		Approved string `gorm:"size:64;not null;default:''"`
 		// Attempts counts the claims of the job: each run, and each run an
 		// instance that died left behind.
 		Attempts int `gorm:"not null;default:0"`

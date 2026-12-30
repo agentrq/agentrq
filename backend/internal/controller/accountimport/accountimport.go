@@ -55,6 +55,7 @@ const (
 	msgCut     = "The upload was cut short; try again"
 	msgBusy    = "An import is already running; you'll see here and get an email when it's done"
 	msgOneFile = "Your last file is still being checked; try again in a minute"
+	msgChanged = "What this file would run here has changed since you read it. Import it again, and read what it runs"
 	msgNoRoom  = "The server is working on other imports; try again in a minute"
 )
 
@@ -166,8 +167,12 @@ func (c *controller) Upload(ctx context.Context, u entity.AccountImportUpload) (
 		}
 		return j, nil
 	}
+	if imported.Approval != u.Approved {
+		return entity.AccountImportJob{}, &entity.AccountImportError{Status: http.StatusConflict, Message: msgChanged}
+	}
 	j := entity.AccountImportJob{
-		ID: c.NextID(), UserID: u.UserID, PersonID: u.PersonID, Status: entity.AccountImportQueued, CreatedAt: time.Now().UTC(), File: gz,
+		Approved: u.Approved,
+		ID:       c.NextID(), UserID: u.UserID, PersonID: u.PersonID, Status: entity.AccountImportQueued, CreatedAt: time.Now().UTC(), File: gz,
 	}
 	if err := c.queue(ctx, j); err != nil {
 		return entity.AccountImportJob{}, err
@@ -357,6 +362,34 @@ func TooLargeToImport(e *entity.AccountExport, size, unpacked int) []string {
 	whole(e.Records() > entity.AccountImportMaxRecords, fmt.Sprintf("has %d records beside its messages", e.Records()), fmt.Sprintf("up to %d", entity.AccountImportMaxRecords))
 	if len(e.SkillFiles) > entity.AccountImportMaxSkillFiles {
 		notes = append(notes, fmt.Sprintf("An import would leave out some skills of this file: they have %d files, and an import takes up to %d", len(e.SkillFiles), entity.AccountImportMaxSkillFiles))
+	}
+	schedules, text := 0, 0
+	events := map[int64]int{0: 0}
+	for _, ev := range e.Events {
+		events[ev.ID] = entity.ShownSize(ev.PayloadGuidelines)
+	}
+	for _, t := range e.Tasks {
+		if t.Status == "cron" {
+			schedules++
+			text += entity.ShownSize(t.Body) + events[t.EventID]
+		}
+	}
+	for _, t := range e.Triggers {
+		text += entity.ShownSize(t.Body) + events[t.EmitEventID]
+	}
+	for _, s := range e.WorkflowSteps {
+		text += entity.ShownSize(s.Body) + events[s.EmitEventID]
+	}
+	some := func(n, most int, what string) {
+		if n > most {
+			notes = append(notes, fmt.Sprintf("An import would leave out some %s of this file: it has %d, and an import takes up to %d", what, n, most))
+		}
+	}
+	some(len(e.Triggers), entity.AccountImportMaxTriggers, "triggers")
+	some(len(e.WorkflowSteps), entity.AccountImportMaxSteps, "workflow steps")
+	some(schedules, entity.AccountImportMaxSchedules, "schedules")
+	if text > entity.AccountImportMaxShownText {
+		notes = append(notes, fmt.Sprintf("An import would leave out some triggers, workflows or schedules of this file: their texts are more than %s together", mb(entity.AccountImportMaxShownText)))
 	}
 	for _, name := range slices.Sorted(maps.Keys(e.Sections)) {
 		if len(e.Sections[name].Data) > entity.AccountImportMaxSectionBytes {

@@ -5,6 +5,7 @@
 package crud
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"time"
@@ -18,8 +19,26 @@ const AccountImportMaxProblems = 50
 // brings in: whoever approves it is shown every one.
 const AccountImportMaxTriggers = 1000
 
+// AccountImportMaxSteps is the same of the workflow steps that make tasks.
+const AccountImportMaxSteps = 1000
+
 // AccountImportMaxSchedules is the same of the scheduled tasks that run again.
 const AccountImportMaxSchedules = 1000
+
+// AccountImportMaxShownText is how much text, in bytes as JSON, those triggers,
+// steps and scheduled tasks have together: whoever approves can open each, and a
+// check's answer holds them all.
+const AccountImportMaxShownText = 2 << 20
+
+// ShownSize is how much of AccountImportMaxShownText text takes: past it
+// already when it is too long to encode.
+func ShownSize(text string) int {
+	if len(text) > AccountImportMaxShownText {
+		return len(text)
+	}
+	b, _ := json.Marshal(text) // a string cannot fail
+	return len(b)
+}
 
 const (
 	// AccountImportMaxUpload is the most an upload may be, gzipped as it
@@ -74,6 +93,8 @@ type AccountImportRequest struct {
 	PersonID int64
 	JobID    int64
 	File     *AccountExport
+	// Approved is the Approval of the check whose answer the person approved.
+	Approved string
 }
 
 // AccountImportedCount is how many of a kind an add-on's section brings in.
@@ -96,13 +117,27 @@ type AccountImported struct {
 	Triggers   int `json:"triggers,omitempty"`
 	Workflows  int `json:"workflows,omitempty"`
 	Skills     int `json:"skills,omitempty"`
-	// ActiveTriggers name every trigger that makes tasks here, each with its
+	// ActiveTriggers name every trigger, those that come in paused too, each with its
 	// event and workspace.
 	ActiveTriggers []string `json:"activeTriggers,omitempty"`
+	// ActiveSteps name every workflow step in the same way, each with
+	// its event, workspace and workflow.
+	ActiveSteps []string `json:"activeSteps,omitempty"`
 	// AddOns are what the add-ons' sections bring in.
 	AddOns []AccountImportedCount `json:"addOns,omitempty"`
 	// Schedules are the titles of all the scheduled tasks that run again here.
 	Schedules []string `json:"schedules,omitempty"`
+	// ActiveTriggerTexts, ActiveStepTexts and ScheduleTexts are the text an
+	// agent gets of each of ActiveTriggers, ActiveSteps and Schedules, in their
+	// order. Only a check answers them, and nothing keeps them.
+	ActiveTriggerTexts []string `json:"-"`
+	ActiveStepTexts    []string `json:"-"`
+	ScheduleTexts      []string `json:"-"`
+	// ScheduleTimes are when and where each of Schedules runs, as the texts.
+	ScheduleTimes []string `json:"-"`
+	// Approval stands for all seven, "" when there is none of them: an import
+	// runs only what the person approved.
+	Approval string `json:"-"`
 	// Unchanged counts the records left as they are: older than the file
 	// the account imported last, or already the account's.
 	Unchanged int `json:"unchanged"`
@@ -144,6 +179,8 @@ type AccountImportUpload struct {
 	File    io.Reader
 	Size    int64
 	Confirm bool
+	// Approved is the Approval of what they approved.
+	Approved string
 }
 
 // AccountImportJob is an account's import, checked, waiting or over.
@@ -158,6 +195,8 @@ type AccountImportJob struct {
 	// its claim.
 	File     []byte
 	Attempts int
+	// Approved is the Approval of what the person approved.
+	Approved string
 	// Notes are what to know before approving it, a sentence each.
 	Notes []string
 	AccountImportResult

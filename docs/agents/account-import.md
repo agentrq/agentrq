@@ -33,9 +33,15 @@ transaction in `repository/base`.
 - **Events, triggers and workflows never refuse a file**, and have a cutoff of
   their own (`core.events`): an account that imported an older file still gets
   them from a later one. A name taken here stays as it is, and what names it in
-  the file uses the account's. No trigger or step comes in with allow-all, and
-  the person reads every trigger's name before approving: one past those shown
-  is left out, never switched on unseen.
+  the file uses the account's. No trigger or step comes in with allow-all.
+- **The person can read all that would run before approving**: every trigger,
+  step (a schedule can start a workflow by itself) and schedule, paused ones
+  too, as somebody may start them by title alone. The text is plain, with
+  invisible characters written out and the guidelines of the event the work
+  publishes, as an agent reads those too. What is past the limits is left out,
+  never switched on unseen, a workflow with all its steps. The approval names
+  what was shown (`Approval`), and an import that would run anything else is
+  refused, as time passes between the two.
 - **A skill's files are stored before the transaction**, which a slow bucket
   would hold for minutes, and dropped after it unless the skill came in. After
   an `ErrCommit` they stay: the skill may be there. A check reads the skills

@@ -820,7 +820,9 @@ file with no `sections`, from an older server, imports as any other.
   its id: the account's target, with the name the person knows it by. The server
   shows them before the approval, writes them, and says which are left out.
   `Write` has to name the same triggers and target names as `Check`, or the
-  import is refused; in `Check` the target's `ID` may be 0.
+  import is refused; in `Check` the target's `ID` may be 0. Name your targets in
+  `IDs` too, a new one by an id from `NextID`: a target that comes in later than
+  its triggers did not have them, and the server then tells the person.
 - **`Check` runs twice**: before the person approves, on a transaction that is
   rolled back, and again before the sections are written. What the workspaces
   map to differs between the two. All sections are checked before any is

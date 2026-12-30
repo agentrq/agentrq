@@ -5,6 +5,7 @@
 package crud
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/controller/agenttask"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/service/eventinstruction"
 	"github.com/agentrq/agentrq/backend/internal/service/idgen"
 )
 
@@ -41,9 +43,21 @@ type eventImport struct {
 	// start event here of each workflow here.
 	names, flows map[int64]string
 	starts       map[int64]int64
+	// told are the events here, each with what it adds to the text of a task
+	// that publishes it.
+	told map[int64]toldEvent
 	// targeted are the triggers into an add-on's target, for its section to
 	// bring in.
 	targeted []targetedTrigger
+	// older are those from before the last file their section came in from.
+	older []targetedTrigger
+}
+
+// toldEvent is an event, and the bytes as JSON of what it adds to a text. The
+// text itself is made once it is shown: a file may have many large ones.
+type toldEvent struct {
+	entity.AccountExportEvent
+	size int
 }
 
 // known is whether a record made as its id says is from before the last file
@@ -59,7 +73,7 @@ func (e *eventImport) known(id int64) bool {
 func (a *accountImport) planEvents(file *entity.AccountExport) {
 	a.ev = eventImport{
 		events: map[int64]int64{}, triggers: map[int64]int64{}, workflows: map[int64]int64{}, steps: map[int64]int64{},
-		names: map[int64]string{}, flows: map[int64]string{}, starts: map[int64]int64{},
+		names: map[int64]string{}, flows: map[int64]string{}, starts: map[int64]int64{}, told: map[int64]toldEvent{},
 	}
 	if a.state.Last != nil {
 		a.ev.cutoff = a.state.Last.Sections[eventsCutoff]
@@ -74,6 +88,7 @@ func (a *accountImport) planEventRows(events []entity.AccountExportEvent) {
 	here := make(map[string]entity.AccountExportEvent, len(a.state.Events))
 	for _, e := range a.state.Events {
 		here[e.Name] = e
+		a.ev.tell(e)
 	}
 	for _, e := range events {
 		mine, taken := here[e.Name]
@@ -102,6 +117,7 @@ func (a *accountImport) planEventRows(events []entity.AccountExportEvent) {
 			a.ev.events[e.ID] = id
 			e.ID = id
 			here[e.Name] = e
+			a.ev.tell(e)
 			a.rows.Events = append(a.rows.Events, e)
 		}
 	}
@@ -182,6 +198,53 @@ func (a *accountImport) workPlace(id int64) (workspace int64, why string) {
 // tooManyTriggers is why a trigger past those a person is shown stays out.
 var tooManyTriggers = fmt.Sprintf("an import brings in up to %d triggers", entity.AccountImportMaxTriggers)
 
+// tooManySteps is the same of a workflow's step.
+var tooManySteps = fmt.Sprintf("an import brings in up to %d workflow steps", entity.AccountImportMaxSteps)
+
+// tooMuchText is why what runs here stays out when its text cannot be shown.
+var tooMuchText = fmt.Sprintf("the texts of an import's triggers, workflow steps and scheduled tasks are up to %d MB together", entity.AccountImportMaxShownText>>20)
+
+// notApproved is why an import that would run other than what was approved is
+// refused.
+const notApproved = "what it would run here is not what you approved: time has passed, or your account has changed. Import the file again, and read what it runs"
+
+// publishing is what an agent is told of publishing e, as the scheduler and
+// the event's triggers write it. The task has no id yet.
+func publishing(e entity.AccountExportEvent) string {
+	return eventinstruction.Build(eventinstruction.Params{EventName: e.Name, TaskID: "the task's id", PayloadGuidelines: e.PayloadGuidelines})
+}
+
+// tell keeps e, an event here, for show.
+func (ev *eventImport) tell(e entity.AccountExportEvent) {
+	size := len(e.PayloadGuidelines)
+	if size <= entity.AccountImportMaxShownText {
+		size = entity.ShownSize(publishing(e))
+	}
+	ev.told[e.ID] = toldEvent{AccountExportEvent: e, size: size}
+}
+
+// show is all an agent is told by work of that body that publishes the event,
+// 0 for none, and whether the person can be shown it with all before it.
+func (a *accountImport) show(body string, event int64) (string, bool) {
+	added := a.ev.told[event]
+	size := entity.ShownSize(body) + added.size
+	if a.shown+size > entity.AccountImportMaxShownText {
+		return "", false
+	}
+	a.shown += size
+	return body + publishing(added.AccountExportEvent), true
+}
+
+// approval stands for all that would run here as the person is shown it, ""
+// for nothing.
+func (a *accountImport) approval() string {
+	if len(a.n.ActiveTriggers)+len(a.n.ActiveSteps)+len(a.n.Schedules) == 0 {
+		return ""
+	}
+	b, _ := json.Marshal([][]string{a.n.ActiveTriggers, a.triggerTexts, a.n.ActiveSteps, a.stepTexts, a.n.Schedules, a.scheduleTimes, a.scheduleTexts}) // strings cannot fail
+	return fmt.Sprintf("%x", sha256.Sum256(b))
+}
+
 // placeName is the name here of a workspace of the file, which the file may
 // give another.
 func (a *accountImport) placeName(id int64) string {
@@ -216,13 +279,17 @@ func (a *accountImport) planTriggers(triggers []entity.AccountExportTrigger) {
 			a.skip("%s is left out: %s", what, why)
 			continue
 		}
-		if !w.Paused {
-			if len(a.n.ActiveTriggers) == entity.AccountImportMaxTriggers {
-				a.skip("%s is left out: %s", what, tooManyTriggers)
-				continue
-			}
-			a.n.ActiveTriggers = append(a.n.ActiveTriggers, runs(w.Title, a.ev.names[t.EventID], "", a.placeName(t.WorkspaceID)))
+		if len(a.n.ActiveTriggers) == entity.AccountImportMaxTriggers {
+			a.skip("%s is left out: %s", what, tooManyTriggers)
+			continue
 		}
+		text, ok := a.show(w.Body, w.EmitEventID)
+		if !ok {
+			a.skip("%s is left out: %s", what, tooMuchText)
+			continue
+		}
+		a.triggerTexts = append(a.triggerTexts, text)
+		a.n.ActiveTriggers = append(a.n.ActiveTriggers, runs(w.Title, a.ev.names[t.EventID], "", a.placeName(t.WorkspaceID))+waits(w.Paused))
 		id := a.c.idgen.NextID()
 		a.ev.triggers[t.ID] = id
 		a.rows.Triggers = append(a.rows.Triggers, entity.AccountExportTrigger{ID: id, AccountExportWork: w})
@@ -276,18 +343,24 @@ func (a *accountImport) giveTargeted(cutoffs map[string]time.Time) {
 			}
 		}
 		switch cutoff := cutoffs[t.section]; {
-		case t.section == "" && a.ev.known(t.ID), t.section != "" && !cutoff.IsZero() && !idgen.Time(t.ID).After(cutoff):
+		case t.section == "" && a.ev.known(t.ID):
 			a.n.Unchanged++
+			continue
+		case t.section != "" && !cutoff.IsZero() && !idgen.Time(t.ID).After(cutoff):
+			a.ev.older = append(a.ev.older, t)
 			continue
 		case t.section == "":
 			a.skip("%s is left out: it starts work in a %.32q, which this server cannot bring in; make it again here", what, t.TargetKind)
 			continue
-		case !t.Paused && running == entity.AccountImportMaxTriggers:
+		case running == entity.AccountImportMaxTriggers:
 			a.skip("%s is left out: %s", what, tooManyTriggers)
 			continue
-		case !t.Paused:
-			running++
 		}
+		if _, ok := a.show(t.Body, 0); !ok {
+			a.skip("%s is left out: %s", what, tooMuchText)
+			continue
+		}
+		running++
 		given = append(given, t)
 	}
 	a.ev.targeted = given
@@ -307,19 +380,27 @@ func (a *accountImport) triggersOf(section string) []addon.AccountDataTrigger {
 // settleTargeted takes the triggers a section brings in, once all are checked,
 // into what the person is shown, and leaves the others out.
 func (a *accountImport) settleTargeted() {
+	for _, t := range a.ev.older {
+		// A target this import makes was not here for the trigger to come in to.
+		if idgen.Time(a.sections[t.section].IDs[t.TargetID]).Before(a.now.Truncate(time.Millisecond)) {
+			a.n.Unchanged++
+			continue
+		}
+		a.skip("trigger %q does not come in: it is older than a file you imported before, and the %s it starts work in comes in only now; make it again, unless you have it here already", t.Title, t.TargetKind)
+	}
 	for _, t := range a.ev.targeted {
 		what := fmt.Sprintf("trigger %q", t.Title)
 		target, comes := a.sections[t.section].Triggers[t.ID]
 		if !comes {
-			a.skip("%s is left out: the %s it starts work in does not come in; make it again here", what, t.TargetKind)
+			a.skip("%s is left out: the %s it starts work in does not come in; make it again once the %s is here, as no later file brings it in", what, t.TargetKind, t.TargetKind)
 			continue
 		}
 		a.n.Triggers++
 		if t.Paused {
 			a.skip("%s comes in paused, as whoever it worked for had left", what)
-			continue
 		}
-		a.n.ActiveTriggers = append(a.n.ActiveTriggers, runs(t.Title, t.event, t.TargetKind, target.Name))
+		a.triggerTexts = append(a.triggerTexts, t.Body)
+		a.n.ActiveTriggers = append(a.n.ActiveTriggers, runs(t.Title, t.event, t.TargetKind, target.Name)+waits(t.Paused))
 	}
 }
 
@@ -373,6 +454,15 @@ func runs(title, event, kind, place string) string {
 		where = kind + " " + where
 	}
 	return fmt.Sprintf("%q, on event %q, in %s", title, event, where)
+}
+
+// waits is what is said of work that comes in paused: somebody may start it
+// later, by its title alone.
+func waits(paused bool) string {
+	if paused {
+		return ", paused"
+	}
+	return ""
 }
 
 // badWork is why the title and body of what makes work cannot be, "" when
@@ -434,35 +524,60 @@ func (a *accountImport) planWorkflows(workflows []entity.AccountExportWorkflow, 
 			a.skip("%s has no start event: event%s is not in your account", what, a.eventName(w.StartEventID))
 		}
 		id := a.c.idgen.NextID()
-		a.ev.workflows[w.ID], a.ev.starts[id] = id, start
-		for _, s := range of[w.ID] {
-			a.planStep(what, id, s)
+		if why := a.planSteps(what, id, of[w.ID]); why != "" {
+			a.skip("%s is left out, with its steps: %s", what, why)
+			continue
 		}
+		a.ev.workflows[w.ID], a.ev.starts[id] = id, start
 		w.ID, w.StartEventID, w.Layout = id, start, a.planLayout(w.Layout)
 		here[w.Name] = w
 		a.rows.Workflows = append(a.rows.Workflows, w)
 	}
 }
 
-// planStep makes the row of a step of the workflow here.
-func (a *accountImport) planStep(of string, workflow int64, s entity.AccountExportWorkflowStep) {
+// planSteps makes the rows of the steps of the workflow here. When one cannot
+// be shown it makes none, and says why: a chain short of a link would stop
+// there, and its name be taken here.
+func (a *accountImport) planSteps(of string, workflow int64, steps []entity.AccountExportWorkflowStep) (why string) {
+	rows, active, shown := len(a.rows.WorkflowSteps), len(a.n.ActiveSteps), a.shown
+	for _, s := range steps {
+		if why := a.planStep(of, workflow, s); why != "" {
+			a.rows.WorkflowSteps, a.n.ActiveSteps, a.stepTexts, a.shown = a.rows.WorkflowSteps[:rows], a.n.ActiveSteps[:active], a.stepTexts[:active], shown
+			return why
+		}
+	}
+	return ""
+}
+
+// planStep makes the row of a step, or says why it cannot be shown.
+func (a *accountImport) planStep(of string, workflow int64, s entity.AccountExportWorkflowStep) (unshown string) {
 	what := fmt.Sprintf("step %q of %s", s.Title, of)
 	if s.ID == 0 || a.ev.steps[s.ID] != 0 {
 		a.skip("%s is left out: its id is missing, or another step's", what)
-		return
+		return ""
 	}
 	if a.later(s.ID) {
 		a.skip("%s is left out: %s", what, madeLater)
-		return
+		return ""
 	}
 	w, why := a.planWork(what, s.AccountExportWork)
 	if why != "" {
 		a.skip("%s is left out: %s", what, why)
-		return
+		return ""
 	}
+	if len(a.n.ActiveSteps) == entity.AccountImportMaxSteps {
+		return tooManySteps
+	}
+	text, ok := a.show(w.Body, w.EmitEventID)
+	if !ok {
+		return tooMuchText
+	}
+	a.stepTexts = append(a.stepTexts, text)
+	a.n.ActiveSteps = append(a.n.ActiveSteps, runs(w.Title, a.ev.names[s.EventID], "", a.placeName(s.WorkspaceID))+", of "+of+waits(w.Paused))
 	id := a.c.idgen.NextID()
 	a.ev.steps[s.ID] = id
 	a.rows.WorkflowSteps = append(a.rows.WorkflowSteps, entity.AccountExportWorkflowStep{ID: id, WorkflowID: workflow, AccountExportWork: w})
+	return ""
 }
 
 // loops is whether a run through steps, which name the file's events, could

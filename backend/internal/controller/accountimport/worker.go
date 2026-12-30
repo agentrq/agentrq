@@ -167,7 +167,7 @@ func (c *controller) bringIn(ctx context.Context, j entity.AccountImportJob, gz 
 		Actor: audit.ActorSystem, RequestSource: audit.RequestSourceInternal,
 		UserID: monoflake.ID(j.PersonID).String(), AccountID: monoflake.ID(j.UserID).String(),
 	})
-	return c.Importer.ImportAccountData(ctx, entity.AccountImportRequest{UserID: j.UserID, PersonID: j.PersonID, JobID: j.ID, File: c.unpack(gz)})
+	return c.Importer.ImportAccountData(ctx, entity.AccountImportRequest{UserID: j.UserID, PersonID: j.PersonID, JobID: j.ID, File: c.unpack(gz), Approved: j.Approved})
 }
 
 // beat keeps j claimed until done is closed.
