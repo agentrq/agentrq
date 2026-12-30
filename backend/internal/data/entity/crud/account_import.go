@@ -427,10 +427,17 @@ type (
 
 	// AccountImportHeldBack is what an import left out as another account had
 	// it: the ids of the tasks and Pano docs, which may still come in from the
-	// same file, and where the file's workspaces landed, for the tasks.
+	// same file, and where the files' workspaces landed, for the tasks.
 	AccountImportHeldBack struct {
-		IDs        []int64         `json:"ids,omitempty"`
-		Workspaces map[int64]int64 `json:"workspaces,omitempty"`
+		Files      []AccountImportHeldFile `json:"files,omitempty"`
+		Workspaces map[int64]int64         `json:"workspaces,omitempty"`
+	}
+
+	// AccountImportHeldFile is what is missing by the latest file that had it,
+	// told by its export time: an older one has it as it was before.
+	AccountImportHeldFile struct {
+		ExportedAt time.Time `json:"exportedAt"`
+		IDs        []int64   `json:"ids"`
 	}
 
 	// AccountImportPlan is what an import writes into the account UserID.

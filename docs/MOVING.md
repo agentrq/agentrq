@@ -57,7 +57,8 @@ into one account and then want them in another on the same server:
 If you have imported the file into the second account already, everything but
 those tasks and docs came in. Import the same file again once the first account
 is gone: it brings in only what was missing, into the workspaces of the first
-time. The page says before you approve how many tasks and docs stay out for this
+time. If you imported more than one file, take the latest that has what is
+missing: the page names it when you pick an older one. The page says before you approve how many tasks and docs stay out for this
 reason. A task that came in and that you deleted does not come back.
 
 ## What comes along

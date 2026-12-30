@@ -275,3 +275,110 @@ func TestImportAccountData_ATaskDeletedHereAndTakenThere(t *testing.T) {
 		t.Errorf("brought in %+v, %v", n, err)
 	}
 }
+
+// The workspace of the first time may get another id, or be a fork that is
+// merged, before the file is taken again.
+func TestImportAccountData_IntoAWorkspaceThatMoved(t *testing.T) {
+	e, ctx := newHeldEnv(t), context.Background()
+	f := mondayFile()
+	fork, inFork := mfID(mon08, 40), mfID(mon09, 41)
+	f.Workspaces = append(f.Workspaces, entity.AccountExportWorkspace{ID: fork, Name: "Fork", ForkOfID: monSite, CreatedAt: mon08})
+	f.Tasks = append(f.Tasks, cutoffTask(inFork, fork, 0, "In the fork", mon09))
+	if err := e.db.Create(&model.Task{ID: inFork, UserID: heldFirst, Title: "theirs"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if n, err := e.bring(ctx, impUser, 0, f); err != nil || n.HeldTasks != 3 {
+		t.Fatalf("brought in %+v, %v", n, err)
+	}
+	var site, forked model.Workspace
+	e.db.Where("user_id = ? AND name = ?", impUser, "Site").Take(&site)
+	e.db.Where("user_id = ? AND name = ?", impUser, "Fork").Take(&forked)
+	const reset = 700
+	if _, err := e.c.repository.ResetWorkspaceID(ctx, site.ID, reset, impUser); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.c.repository.MergeForkIntoParent(ctx, forked.ID, reset); err != nil {
+		t.Fatal(err)
+	}
+	e.leave(t)
+	e.clear(t)
+	if n, err := e.bring(ctx, impUser, 0, f); err != nil || n.Tasks != 3 {
+		t.Fatalf("the second time brought in %+v, %v", n, err)
+	}
+	if got := count(t, e, &model.Task{}, "user_id = ? AND workspace_id = ?", impUser, reset); got != 3 {
+		t.Errorf("%d tasks are in the workspace", got)
+	}
+}
+
+// What is missing comes from the latest file that has it: an older one would
+// bring it in as it was, for good.
+func TestImportAccountData_WhatIsMissingComesFromTheLatestFile(t *testing.T) {
+	e, ctx := newHeldEnv(t), context.Background()
+	for _, f := range []*entity.AccountExport{mondayFile(), tuesdayFile()} {
+		if n, err := e.bring(ctx, impUser, 0, f); err != nil || n.HeldTasks != 2 && f.ExportedAt.Equal(mon10) {
+			t.Fatalf("brought in %+v, %v", n, err)
+		}
+	}
+	e.leave(t)
+	e.clear(t)
+	_, err := e.bring(ctx, impUser, 0, mondayFile())
+	if p := refusal(t, err); len(p) != 1 || p[0] != "the file exported at "+stamp(tue10)+" has what is missing here as it was later: import that one again" {
+		t.Errorf("the older file: %q", p)
+	}
+	n, err := e.bring(ctx, impUser, 0, tuesdayFile())
+	if err != nil || n.Tasks != 3 || n.Messages != 2 {
+		t.Errorf("the latest file brought in %+v, %v", n, err)
+	}
+}
+
+// Nobody is told to delete an account for a task that would not come in then.
+func TestImportAccountData_WhatWouldNotComeInIsNotHeld(t *testing.T) {
+	e, ctx := newCutoffEnv(t), context.Background()
+	f := mondayFile()
+	f.Tasks = nil
+	if _, err := e.bring(ctx, impUser, 0, f); err != nil {
+		t.Fatal(err)
+	}
+	theirs, under := mfID(mon12, 50), mfID(mon12, 51)
+	for _, id := range []int64{theirs, under} {
+		if err := e.db.Create(&model.Task{ID: id, UserID: heldFirst, Title: "theirs"}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	f = tuesdayFile()
+	// Site is from before, and no task here tells which it is; Fix is gone.
+	f.Tasks = []entity.AccountExportTask{cutoffTask(theirs, monSite, 0, "Theirs", mon12), cutoffTask(monFix, tueSite2, 0, "Fix", mon09), cutoffTask(under, tueSite2, monFix, "Under", mon12)}
+	n, err := e.check(ctx, impUser, f)
+	if err != nil || n.HeldTasks != 0 || !slices.ContainsFunc(n.Skipped, func(s string) bool { return strings.HasPrefix(s, `task "Theirs" is left out: workspace "Site"`) }) ||
+		!slices.Contains(n.Skipped, `task "Under" is left out: its parent task is not in your account`) {
+		t.Errorf("would bring in %+v, %v", n, err)
+	}
+}
+
+// While something is missing, what is new in a workspace still goes where its
+// tasks are now.
+func TestImportAccountData_ALaterFileFollowsMovedTasks(t *testing.T) {
+	e, ctx := newHeldEnv(t), context.Background()
+	mine, run := mfID(mon09, 9), mfID(mon12, 60)
+	f := mondayFile()
+	f.Tasks = append(f.Tasks, cutoffTask(mine, monSite, 0, "Mine", mon09))
+	if _, err := e.bring(ctx, impUser, 0, f); err != nil {
+		t.Fatal(err)
+	}
+	other := model.Workspace{ID: 556, UserID: impUser, Name: "Elsewhere"}
+	if err := e.db.Create(&other).Error; err != nil {
+		t.Fatal(err)
+	}
+	e.db.Model(&model.Task{}).Where("id = ?", mine).Update("workspace_id", other.ID)
+	f.ExportedAt = tue10
+	f.Tasks = append(f.Tasks, cutoffTask(run, monSite, mine, "Run", mon12))
+	if n, err := e.bring(ctx, impUser, 0, f); err != nil || n.Tasks != 1 || count(t, e, &model.Task{}, "id = ? AND workspace_id = ?", run, other.ID) != 1 {
+		t.Fatalf("brought in %+v, %v", n, err)
+	}
+	// And what was missing still goes to its own.
+	e.leave(t)
+	e.clear(t)
+	if n, err := e.bring(ctx, impUser, 0, f); err != nil || n.Tasks != 2 || count(t, e, &model.Task{}, "workspace_id = ?", other.ID) != 2 {
+		t.Errorf("then brought in %+v, %v", n, err)
+	}
+}

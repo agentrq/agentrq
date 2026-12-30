@@ -6,6 +6,7 @@ package base
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"iter"
@@ -460,4 +461,28 @@ func createInBatches[T any](tx *gorm.DB, rows iter.Seq[T], after ...func(T) erro
 		}
 	}
 	return flush()
+}
+
+// moveImportPlace has the account's last import know from, where workspaces of
+// its file landed, as to: what it left out may still come in there.
+func moveImportPlace(tx *gorm.DB, userID, from, to int64) error {
+	var last model.AccountImport
+	// Locked, or an import that ends meanwhile has its own overwritten.
+	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("user_id", "held").Where("user_id = ? AND held LIKE ?", userID, "%workspaces%").Limit(1).Find(&last).Error
+	if err != nil || last.Held == "" {
+		return err
+	}
+	// The server's own JSON: it reads, and writes.
+	var held map[string]json.RawMessage
+	var places map[string]int64
+	_ = json.Unmarshal([]byte(last.Held), &held)
+	_ = json.Unmarshal(held["workspaces"], &places)
+	for theirs, here := range places {
+		if here == from {
+			places[theirs] = to
+		}
+	}
+	held["workspaces"], _ = json.Marshal(places)
+	out, _ := json.Marshal(held)
+	return tx.Model(&last).Update("held", string(out)).Error
 }

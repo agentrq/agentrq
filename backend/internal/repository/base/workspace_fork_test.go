@@ -39,7 +39,7 @@ func forkDB(t *testing.T) (*gorm.DB, Repository) {
 		&model.SlackTaskThread{}, &model.SlackWorkspaceLink{}, &model.EventTrigger{}, &model.WorkflowStep{}, &model.TaskStateTransition{},
 		&model.TaskLatency{}, &model.Skill{}, &model.SkillFile{}, &model.WorkspaceSkill{}, &model.SiteShare{}, &model.ForkFolder{}, &model.AgentNote{}, &model.PanoDoc{}, &model.PanoDocTask{}, &model.TaskPlan{}, &model.TaskAgentSession{}, &model.Preset{}, &model.WorkspaceGitSync{}, &model.RevokedWorkspace{},
 		&model.Telemetry{}, &model.HourlyTelemetry{}, &model.DailyTelemetry{}, &model.MonthlyTelemetry{},
-		&model.HourlyTaskLatency{}, &model.DailyTaskLatency{}, &model.MonthlyTaskLatency{}); err != nil {
+		&model.HourlyTaskLatency{}, &model.DailyTaskLatency{}, &model.MonthlyTaskLatency{}, &model.AccountImport{}); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 	now := time.Now()
@@ -405,6 +405,7 @@ func TestMergeForkIntoParent_EachStatementCanFail(t *testing.T) {
 		}
 		seedForkTask(t, db, wfFork, 200, "completed")
 		seedForkStats(t, db, wfFork, 1, 60, statsHour)
+		seedImportPlace(t, db, wfUser, wfFork)
 		seen := 0
 		failNth := func(tx *gorm.DB) {
 			if tx.DryRun {
