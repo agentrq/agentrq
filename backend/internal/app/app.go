@@ -1058,7 +1058,7 @@ func New(cfg Config) (*App, error) {
 
 	// ── Fiber & Routing ────────────────────────────────────────────────────────
 	fiberApp := fiber.New(fiber.Config{
-		BodyLimit: 4 * 1024 * 1024, // 4 MB
+		BodyLimit: entity.RequestMaxBytes, // one with files is read past it: see Uploads
 	})
 	if cfg.Sentry.Enabled {
 		fiberApp.Use(sentryFiber()...)
@@ -2041,6 +2041,7 @@ func applyLimits(cfg Config) error {
 	crud.MachineMaxSessions = cfg.Machines.MaxSessions
 	crud.AccountMaxExportsPerDay = cfg.Account.MaxExportsPerDay
 	accountimport.MaxPerDay = cfg.Account.MaxImportsPerDay
+	entity.AttachmentMaxMB = cmp.Or(cfg.Storage.AttachmentMaxMB, entity.DefaultAttachmentMaxMB)
 	entity.AccountImportMaxMB = cmp.Or(cfg.Account.ImportMaxMB, entity.DefaultAccountImportMaxMB)
 	entity.AccountImportFileHosts, _ = linkedfile.ParseHosts(cfg.Account.ImportFileHosts) // checked above
 	entity.AccountImportMaxFiles = cmp.Or(cfg.Account.ImportMaxFiles, entity.DefaultAccountImportMaxFiles)
@@ -2071,6 +2072,8 @@ func checkLimits(cfg Config) error {
 		return fmt.Errorf("account.maxExportsPerDay: %d is negative", cfg.Account.MaxExportsPerDay)
 	case cfg.Account.MaxImportsPerDay < 0:
 		return fmt.Errorf("account.maxImportsPerDay: %d is negative", cfg.Account.MaxImportsPerDay)
+	case cfg.Storage.AttachmentMaxMB < 0 || cfg.Storage.AttachmentMaxMB > entity.MostAttachmentMaxMB:
+		return fmt.Errorf("storage.attachmentMaxMb: %d is not between 0 and %d", cfg.Storage.AttachmentMaxMB, entity.MostAttachmentMaxMB)
 	case cfg.Account.ImportMaxMB < 0 || cfg.Account.ImportMaxMB > entity.MostAccountImportMaxMB:
 		return fmt.Errorf("account.importMaxMb: %d is not between 0 and %d", cfg.Account.ImportMaxMB, entity.MostAccountImportMaxMB)
 	case cfg.Account.ImportMaxFiles < 0 || cfg.Account.ImportMaxFiles > entity.MostAccountImportMaxFiles:

@@ -1193,8 +1193,7 @@ func TestHandleSlackEventTellsTheAgentAboutTheFilesItSaved(t *testing.T) {
 	}
 	// Saves the files as the real ReplyToTask does.
 	f.crud.replyToTaskFunc = func(ctx context.Context, req entity.ReplyToTaskRequest) (*entity.ReplyToTaskResponse, error) {
-		crudctrl.SaveAttachments(store, ids, req.WorkspaceID, req.TaskID, req.Attachments)
-		return &entity.ReplyToTaskResponse{}, nil
+		return &entity.ReplyToTaskResponse{}, crudctrl.SaveAttachments(store, ids, req.WorkspaceID, req.TaskID, req.Attachments)
 	}
 	f.expectMentionThread(authorizedLink(t, 42), nil)
 	f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(model.Workspace{ID: 42, UserID: 100}, nil)

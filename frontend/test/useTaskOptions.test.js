@@ -12,6 +12,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { nextTick } from 'vue'
 import { useTaskOptions } from '../src/composables/useTaskOptions'
+import { useToasts } from '../src/composables/useToasts'
 
 /** Local wall-clock time on a fixed day, the way the pickers hold it. */
 const LOCAL_NOON = '12:00'
@@ -249,6 +250,14 @@ describe('files and defaults', () => {
       { filename: 'a.txt', mimeType: 'text/plain', data: btoa('hi') },
       { filename: 'b.bin', mimeType: 'application/octet-stream', data: btoa('yo') },
     ])
+  })
+
+  it('leaves out a file larger than the server takes, and says so', async () => {
+    const { toasts } = useToasts()
+    const opts = useTaskOptions()
+    await opts.processFiles([new File([new Uint8Array(17 * 1024 * 1024)], 'film.mp4')])
+    expect(opts.attachments.value).toEqual([])
+    expect(toasts.value.at(-1).message).toMatch(/^"film\.mp4" is 17 MB\. A file may be at most /)
   })
 
   it('takes the workspace\'s defaults, and none from a workspace without them', () => {

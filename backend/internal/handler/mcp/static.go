@@ -5,15 +5,14 @@
 package mcp
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"io"
 	"net/http"
 
 	"github.com/agentrq/agentrq/backend/internal/handler/mcppage"
 	"github.com/agentrq/agentrq/backend/internal/handler/requestbody"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
+	mcpsvc "github.com/agentrq/agentrq/backend/internal/service/mcp"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp/jsonrpc"
 	"github.com/mustafaturan/monoflake"
 )
@@ -58,7 +57,7 @@ func (h *handler) staticHandler() http.Handler {
 		check := r.Context()
 		if c, err := h.tokenSvc.AgentClaimsUnasked(token); err == nil && c.Member != "" && r.Method == http.MethodPost {
 			var ok bool
-			body, ok = requestbody.Read(w, r)
+			body, ok = requestbody.ReadFiles(w, r)
 			if !ok {
 				return
 			}
@@ -96,12 +95,18 @@ func (h *handler) staticHandler() http.Handler {
 		if r.Method == http.MethodPost {
 			if body == nil {
 				var ok bool
-				body, ok = requestbody.Read(w, r)
+				body, ok = requestbody.ReadFiles(w, r)
 				if !ok {
 					return
 				}
 			}
-			r.Body = io.NopCloser(bytes.NewReader(body))
+			leave, err := requestbody.Turn(r.Context(), len(body))
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusServiceUnavailable)
+				return
+			}
+			defer leave()
+			r.Body = mcpsvc.HeldBody(body)
 		}
 		workspaceID := monoflake.IDFromBase62(workspace).Int64()
 		if !unasked {

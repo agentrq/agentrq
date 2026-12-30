@@ -42,6 +42,11 @@ describe('updateTaskStatus', () => {
     await expect(respondToTask('w1', 't1', 'text', 'hi')).rejects.toMatchObject({ message: 'Failed to respond to task', status: 409 })
   })
 
+  it('says of files the server refused for their size that they were too large', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 413 })))
+    await expect(respondToTask('w1', 't1', 'text', 'hi')).rejects.toMatchObject({ message: 'its files are larger than this server takes', status: 413 })
+  })
+
   it('falls back to its own words when the server gave none', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 502, json: async () => { throw new Error('not json') } }))
     await expect(updateTaskStatus('w1', 't1', 'ongoing')).rejects.toThrow('Failed to update task status')

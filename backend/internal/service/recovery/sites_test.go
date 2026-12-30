@@ -90,6 +90,7 @@ var sites = map[string]site{
 	"internal/controller/hook Stop func":       {plain: "waits"},
 	"internal/handler/api sendExport stop":     {plain: "cancels a context"},
 	"internal/handler/coremcp listen cancel":   {plain: "cancels a context"},
+	"internal/handler/requestbody Turn free":   {plain: "gives up a turn"},
 	"internal/service/cleanup Start func":      {plain: "stops the cron"},
 	"internal/service/egress Tunnel func":      {plain: "sets a deadline"},
 	"internal/service/mcp serveGET st.release": {plain: "releases a stream"},

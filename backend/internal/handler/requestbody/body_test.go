@@ -6,6 +6,8 @@ package requestbody
 
 import (
 	"bufio"
+	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -14,6 +16,8 @@ import (
 	"testing"
 	"testing/iotest"
 	"time"
+
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 )
 
 func TestRead(t *testing.T) {
@@ -128,4 +132,60 @@ func TestTheWaitEndsWithTheBody(t *testing.T) {
 	if said, err := io.ReadAll(res.Body); err != nil || string(said) != "still here" {
 		t.Fatalf("%q, %v", said, err)
 	}
+}
+
+// Only a request that may carry files is held to the larger limit, which has
+// longer to arrive.
+func TestReadFilesTakesMore(t *testing.T) {
+	most := entity.AttachmentRequestMaxBytes()
+	for size, want := range map[int]int{limit + 1: http.StatusOK, most: http.StatusOK, most + 1: http.StatusRequestEntityTooLarge} {
+		w := httptest.NewRecorder()
+		body, ok := ReadFiles(w, httptest.NewRequest(http.MethodPost, "/", strings.NewReader(strings.Repeat("a", size))))
+		if w.Code != want || ok != (want == http.StatusOK) || ok && len(body) != size {
+			t.Errorf("%d bytes: %d, ok=%t, %s", size, w.Code, ok, w.Body)
+		}
+		if !ok && !strings.Contains(w.Body.String(), "over the 6.3 MiB limit") {
+			t.Errorf("the refusal does not say the limit: %s", w.Body)
+		}
+	}
+	if waitFor(limit) != bodyWait || waitFor(2*limit) != 2*bodyWait {
+		t.Errorf("waits %v and %v", waitFor(limit), waitFor(2*limit))
+	}
+	if !strings.Contains(tooSlow(limit), "the 30 second limit") {
+		t.Error(tooSlow(limit))
+	}
+}
+
+// One request over the usual limit is worked on at a time, and a call that goes
+// on for long does not keep the others waiting.
+func TestLargeRequestsTakeTurns(t *testing.T) {
+	oldWait, oldMost := turnWait, turnMost
+	t.Cleanup(func() { turnWait, turnMost = oldWait, oldMost })
+	turnWait, turnMost = 20*time.Millisecond, time.Hour
+	ctx := context.Background()
+
+	leave, err := Turn(ctx, limit+1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if small, err := Turn(ctx, limit); err != nil {
+		t.Errorf("a small one waits too: %v", err)
+	} else {
+		small()
+	}
+	if _, err := Turn(ctx, limit+1); !errors.Is(err, entity.ErrLargeFilesBusy) {
+		t.Errorf("two at once: %v", err)
+	}
+	leave()
+	leave()
+
+	turnWait, turnMost = 5*time.Second, 20*time.Millisecond
+	if _, err = Turn(ctx, limit+1); err != nil {
+		t.Fatalf("the turn was not given up: %v", err)
+	}
+	next, err := Turn(ctx, limit+1)
+	if err != nil {
+		t.Fatalf("a long call kept its turn: %v", err)
+	}
+	next()
 }

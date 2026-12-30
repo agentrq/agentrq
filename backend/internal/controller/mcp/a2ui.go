@@ -213,19 +213,21 @@ func (ps *WorkspaceServer) attachmentURLs(taskID int64, atts []entity.Attachment
 // saveAttachments saves a reply's files and returns what removes them again
 // if the reply is not posted: only the files it stored, never an attachment
 // that came with no data and an id of its own, which may be another message's.
-func (ps *WorkspaceServer) saveAttachments(taskID int64, atts []entity.Attachment) (unsave func()) {
+func (ps *WorkspaceServer) saveAttachments(taskID int64, atts []entity.Attachment) (unsave func(), err error) {
 	var stored []int
 	for i := range atts {
 		if atts[i].Data != "" {
 			stored = append(stored, i)
 		}
 	}
-	crud.SaveAttachments(ps.storage, ps.idgen, ps.contentID(), taskID, atts)
+	if err := crud.SaveAttachments(ps.storage, ps.idgen, ps.contentID(), taskID, atts); err != nil {
+		return nil, err
+	}
 	return func() {
 		for _, i := range stored {
 			storage.DeleteAttachment(ps.storage, monoflake.IDFromBase62(ps.userID).Int64(), ps.contentID(), taskID, atts[i].ID)
 		}
-	}
+	}, nil
 }
 
 // presentUI is ui, or nil when it is absent: JSON null, which many clients

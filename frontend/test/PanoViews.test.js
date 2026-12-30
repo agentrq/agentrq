@@ -36,7 +36,7 @@ const api = vi.hoisted(() => ({
   serverOrigin: vi.fn(async () => 'https://srv'),
   getPanoFileUrl: (docId, fileId) => `/api/v1/pano/${docId}/files/${fileId}`,
   // Who is signed in: the add-ons on, none unless a test says.
-  fetchUser: vi.fn(),
+  fetchUser: vi.fn(async () => null),
 }));
 vi.mock('../src/api', () => api);
 

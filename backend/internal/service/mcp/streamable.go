@@ -5,6 +5,7 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -72,6 +73,25 @@ const takeOverEvery = time.Minute
 // DefaultMaxRequestBodyBytes caps a POST body unless the options say
 // otherwise.
 const DefaultMaxRequestBodyBytes = 4 << 20
+
+// heldBody is a request's body that was read whole already.
+type heldBody struct {
+	io.ReadCloser
+	all []byte
+}
+
+// HeldBody is all, a body read whole already, for a request handed on to a
+// StreamableHTTPHandler, which would hold a large one twice. Who read it held it
+// to a limit.
+func HeldBody(all []byte) io.ReadCloser { return heldBody{io.NopCloser(bytes.NewReader(all)), all} }
+
+// readBody is what is left of body, or all of a held one.
+func readBody(body io.Reader) ([]byte, error) {
+	if held, ok := body.(heldBody); ok {
+		return held.all, nil
+	}
+	return io.ReadAll(body)
+}
 
 // StreamableHTTPOptions configures a StreamableHTTPHandler.
 type StreamableHTTPOptions struct {
@@ -243,7 +263,7 @@ func (h *StreamableHTTPHandler) ServeHTTP(w http.ResponseWriter, req *http.Reque
 			return
 		}
 	}
-	if req.Body != nil && h.opts.MaxRequestBodyBytes > 0 {
+	if _, held := req.Body.(heldBody); !held && req.Body != nil && h.opts.MaxRequestBodyBytes > 0 {
 		req.Body = http.MaxBytesReader(w, req.Body, h.opts.MaxRequestBodyBytes)
 	}
 
@@ -552,7 +572,7 @@ func (h *StreamableHTTPHandler) servePOST(w http.ResponseWriter, req *http.Reque
 		http.Error(w, "can't send Last-Event-ID for POST request", http.StatusBadRequest)
 		return
 	}
-	body, err := io.ReadAll(req.Body)
+	body, err := readBody(req.Body)
 	if err != nil {
 		var tooBig *http.MaxBytesError
 		if errors.As(err, &tooBig) {

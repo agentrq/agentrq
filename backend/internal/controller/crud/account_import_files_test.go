@@ -478,7 +478,7 @@ func TestAddImportedFile_WhereItCannotBeAdded(t *testing.T) {
 
 func TestImportedFileMaxBytes(t *testing.T) {
 	doc := entity.AccountImportFile{AccountImportFileKey: entity.AccountImportFileKey{DocID: 1}}
-	if ImportedFileMaxBytes(doc) != PanoMaxFileBytes || ImportedFileMaxBytes(entity.AccountImportFile{}) != entity.AttachmentMaxBytes {
+	if ImportedFileMaxBytes(doc) != PanoMaxFileBytes || ImportedFileMaxBytes(entity.AccountImportFile{}) != int64(entity.AttachmentMaxBytes()) {
 		t.Error("the wrong limit")
 	}
 }

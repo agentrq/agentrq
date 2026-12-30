@@ -245,7 +245,7 @@ func ImportedFileMaxBytes(f entity.AccountImportFile) int64 {
 	if f.DocID != 0 {
 		return PanoMaxFileBytes
 	}
-	return entity.AttachmentMaxBytes
+	return int64(entity.AttachmentMaxBytes())
 }
 
 // AddImportedFile stores data, the file f, and adds it to what it is of, beside

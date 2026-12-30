@@ -5,13 +5,11 @@
 package coremcp
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"net/http"
 	"net/url"
@@ -32,6 +30,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/authz"
 	"github.com/agentrq/agentrq/backend/internal/service/hosts"
 	svclog "github.com/agentrq/agentrq/backend/internal/service/log"
+	mcpsvc "github.com/agentrq/agentrq/backend/internal/service/mcp"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp/jsonrpc"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 	"github.com/mustafaturan/monoflake"
@@ -571,11 +570,17 @@ func (h *handler) streamableHandler() http.Handler {
 		zlog.Debug().Str("user_id", userID).Str("method", r.Method).Msg("CoreMCP streamable handler")
 
 		if r.Method == http.MethodPost {
-			body, ok := requestbody.Read(w, r)
+			body, ok := requestbody.ReadFiles(w, r)
 			if !ok {
 				return
 			}
-			r.Body = io.NopCloser(bytes.NewReader(body))
+			leave, err := requestbody.Turn(r.Context(), len(body))
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusServiceUnavailable)
+				return
+			}
+			defer leave()
+			r.Body = mcpsvc.HeldBody(body)
 		}
 
 		h.coremcpServer.Handler().ServeHTTP(w, r.WithContext(ctx))

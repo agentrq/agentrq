@@ -125,5 +125,5 @@ In an Enterprise Grid, an app installed for one workspace cannot tell who else b
 ## 🚀 Usage Guide
 
 - **Create a Task**: In your connected Slack channel, type `/t "Create a user login screen" "Include email and Google login buttons"`.
-- **Add Replies**: Use `<@bot-name> <message>` (or `@agentrq <message>`) in any task thread. AgentRQ considers the first 10 files and downloads up to 4 MiB in total per reply. The message still arrives if a file is skipped, with a note explaining why.
+- **Add Replies**: Use `<@bot-name> <message>` (or `@agentrq <message>`) in any task thread. AgentRQ considers the first 10 files and downloads up to 4 MB in total per reply, or what the server's `AGENTRQ_STORAGE_ATTACHMENT_MAX_MB` says. The message still arrives if a file is skipped, with a note explaining why.
 - **Approve Permissions**: When an agent requests a manual action (like writing a file), Allowance buttons (Allow/Deny) will automatically appear in the task's Slack thread. Click them to grant authorization instantly!

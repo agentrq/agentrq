@@ -5,6 +5,8 @@
 import { computed, ref, watch } from 'vue'
 import { isOneTime, nextRun, useCron } from './useCron'
 import { MAX_BLOCKERS } from './useTaskBlockers'
+import { useToasts } from './useToasts'
+import { attachFiles } from '../utils/attachFiles'
 
 /**
  * What a new task carries besides its words: who it is for, whether the agent
@@ -16,6 +18,7 @@ import { MAX_BLOCKERS } from './useTaskBlockers'
  */
 export function useTaskOptions() {
   const { getNextRunLabel, daysOptions } = useCron()
+  const { notifyError } = useToasts()
 
   const assignee = ref('agent')
   const allowAllCommands = ref(false)
@@ -226,18 +229,7 @@ export function useTaskOptions() {
   }, { deep: true })
 
   function processFiles(files) {
-    for (let i = 0; i < files.length; i++) {
-      const fn = files[i]
-      const reader = new FileReader()
-      reader.onload = (e) => {
-        attachments.value.push({
-          filename: fn.name,
-          mimeType: fn.type || 'application/octet-stream',
-          data: e.target.result.split(',')[1],
-        })
-      }
-      reader.readAsDataURL(fn)
-    }
+    return attachFiles(files, attachments, notifyError)
   }
 
   /** Back to a task nobody has touched, as after one is sent. */

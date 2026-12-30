@@ -101,10 +101,6 @@ const (
 	AccountImportMaxSectionBytes = 64 << 20
 )
 
-// AttachmentMaxBytes is the most an attachment that comes in from another server
-// may be, as a request that uploads one may be no larger.
-const AttachmentMaxBytes = 4 << 20
-
 // AccountImportMaxMB is account.importMaxMb: the most an upload may be, gzipped
 // as it comes. An import's memory follows it.
 var AccountImportMaxMB = DefaultAccountImportMaxMB

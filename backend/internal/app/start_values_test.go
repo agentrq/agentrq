@@ -25,6 +25,7 @@ func TestARefusedEnvValueIsNotStored(t *testing.T) {
 		{"AGENTRQ_MACHINES_MAX_SESSIONS", "-1", "2", "machines.maxSessions", nil},
 		{"AGENTRQ_ACCOUNT_MAX_EXPORTS_PER_DAY", "-1", "1", "account.maxExportsPerDay", nil},
 		{"AGENTRQ_ACCOUNT_MAX_IMPORTS_PER_DAY", "-1", "1", "account.maxImportsPerDay", nil},
+		{"AGENTRQ_STORAGE_ATTACHMENT_MAX_MB", "17", "16", "storage.attachmentMaxMb", nil},
 		{"AGENTRQ_ACCOUNT_IMPORT_MAX_MB", "257", "64", "account.importMaxMb", nil},
 		{"AGENTRQ_ACCOUNT_IMPORT_FILE_HOSTS", "*.example.com", "files.example.com", "account.importFileHosts", nil},
 		{"AGENTRQ_ACCOUNT_IMPORT_MAX_FILES", "100001", "100", "account.importMaxFiles", nil},

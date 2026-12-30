@@ -115,6 +115,7 @@ export const CONFIG_HELP = {
   storage: 'Where files are kept on disk, and for how long.',
   'storage.dir': { help: 'The folder for files kept locally. Must be writable.', more: 'Each instance uses its own disk, so with several instances choose s3 storage or a shared folder.' },
   'storage.attachmentRetentionPeriod': { help: 'How long task attachments are kept, such as 7d.', short: true },
+  'storage.attachmentMaxMb': { help: 'The largest file of a task or a message. From 1 to 16.', more: 'All files of one message together may be little more. A larger file takes more of the server\'s memory while it is stored. A load balancer or proxy in front must take requests of a third more, plus 1 MB. Files in Pano docs stay at 2 MB each.', unit: 'MB' },
 
   s3: 'An S3-compatible store, used by every section set to s3 storage.',
   's3.endpoint': { url: true, help: 'The address of the store.', empty: 'AWS, in the region below' },

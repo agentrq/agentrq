@@ -31,6 +31,7 @@ func resetLimits(t *testing.T) {
 		crud.AccountMaxExportsPerDay = crud.DefaultAccountMaxExportsPerDay
 		accountimport.MaxPerDay = accountimport.DefaultMaxPerDay
 		entity.AccountImportMaxMB = entity.DefaultAccountImportMaxMB
+		entity.AttachmentMaxMB = entity.DefaultAttachmentMaxMB
 		entity.ExportsOff = entity.ExportSwitches{}
 		entity.AccountImportFileHosts = nil
 		entity.AccountImportMaxFiles, entity.AccountImportFilesMaxMB = entity.DefaultAccountImportMaxFiles, entity.DefaultAccountImportFilesMaxMB
@@ -53,6 +54,9 @@ func loadLimits(t *testing.T) (Config, error) {
 		return cfg, err
 	}
 	if err := svc.Populate("machines", &cfg.Machines); err != nil {
+		return cfg, err
+	}
+	if err := svc.Populate("storage", &cfg.Storage); err != nil {
 		return cfg, err
 	}
 	if err := svc.Populate("account", &cfg.Account); err != nil {
@@ -262,8 +266,8 @@ func TestLimitsRefuseAValueThatIsNotANumber(t *testing.T) {
 func TestApplyLimitsRefusesValuesItCannotHonour(t *testing.T) {
 	resetLimits(t)
 	for name, tc := range map[string]struct {
-		mem, size, files, ttl, defTTL, sessions, exports, imports, importMB int
-		want                                                                string
+		mem, size, files, ttl, defTTL, sessions, exports, imports, importMB, fileMB int
+		want                                                                        string
 	}{
 		"memory over the database cap":      {mem: model.MaxMemoryContentBytes + 1, want: "memory.maxFileSize"},
 		"negative memory":                   {mem: -1, want: "memory.maxFileSize"},
@@ -277,6 +281,8 @@ func TestApplyLimitsRefusesValuesItCannotHonour(t *testing.T) {
 		"negative export cap":               {exports: -1, want: "account.maxExportsPerDay"},
 		"negative import cap":               {imports: -1, want: "account.maxImportsPerDay"},
 		"negative import size":              {importMB: -1, want: "account.importMaxMb"},
+		"negative attachment size":          {fileMB: -1, want: "storage.attachmentMaxMb"},
+		"attachment size over the most":     {fileMB: entity.MostAttachmentMaxMB + 1, want: "storage.attachmentMaxMb"},
 		"import size over what one takes":   {importMB: entity.MostAccountImportMaxMB + 1, want: "account.importMaxMb"},
 	} {
 		var cfg Config
@@ -284,7 +290,7 @@ func TestApplyLimitsRefusesValuesItCannotHonour(t *testing.T) {
 		cfg.Pano.DefaultTTLDays = tc.defTTL
 		cfg.Machines.MaxSessions = tc.sessions
 		cfg.Account.MaxExportsPerDay, cfg.Account.MaxImportsPerDay = tc.exports, tc.imports
-		cfg.Account.ImportMaxMB = tc.importMB
+		cfg.Account.ImportMaxMB, cfg.Storage.AttachmentMaxMB = tc.importMB, tc.fileMB
 		if err := applyLimits(cfg); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: err = %v, want one naming %s", name, err, tc.want)
 		}
@@ -308,6 +314,21 @@ func TestNewRefusesABadLimitBeforeInitialization(t *testing.T) {
 	cfg.Memory.MaxFileSize = model.MaxMemoryContentBytes + 1
 	if _, err := New(cfg); err == nil || !strings.Contains(err.Error(), "memory.maxFileSize") {
 		t.Errorf("err = %v, want memory.maxFileSize refused", err)
+	}
+}
+
+func TestAttachmentMaxMBIsReadFromItsEnvVar(t *testing.T) {
+	for set, want := range map[string]int{"16": 16, "": entity.DefaultAttachmentMaxMB} {
+		resetLimits(t)
+		t.Setenv("ENV", "development")
+		t.Setenv("AGENTRQ_STORAGE_ATTACHMENT_MAX_MB", set)
+		cfg, err := loadLimits(t)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := applyLimits(cfg); err != nil || entity.AttachmentMaxMB != want {
+			t.Errorf("%q takes %d MB, %v", set, entity.AttachmentMaxMB, err)
+		}
 	}
 }
 
