@@ -48,7 +48,7 @@ func (s *addOnServices) files(a addon.AddOn) (addon.Files, error) {
 	if err != nil {
 		return nil, fmt.Errorf("add-on %s files: %w", a.Name, err)
 	}
-	return addOnFiles{svc: svc}, nil
+	return addOnFiles{svc: svc, refusals: &storage.Refusals{}}, nil
 }
 
 // addOnFileKey is a key Files takes: a slash-separated path of letters,
@@ -56,7 +56,10 @@ func (s *addOnServices) files(a addon.AddOn) (addon.Files, error) {
 var addOnFileKey = regexp.MustCompile(`^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$`)
 
 // addOnFiles is an add-on's file store over one of the server's.
-type addOnFiles struct{ svc storage.Service }
+type addOnFiles struct {
+	svc      storage.Service
+	refusals *storage.Refusals
+}
 
 func checkFileKey(key string) error {
 	if !addOnFileKey.MatchString(key) {
@@ -81,7 +84,7 @@ func (f addOnFiles) Load(key string) ([]byte, error) {
 	if err := checkFileKey(key); err != nil {
 		return nil, err
 	}
-	return f.svc.LoadRaw(key)
+	return f.refusals.LoadRaw(f.svc, key)
 }
 
 func (f addOnFiles) Delete(key string) error {

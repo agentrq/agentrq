@@ -43,7 +43,7 @@ func TestAccountImportJobs_OfAThing(t *testing.T) {
 		ctx, r := context.Background(), withTwoAccounts(t, db)
 		create := func(want bool, j model.AccountImportJob) {
 			t.Helper()
-			if created, err := r.CreateAccountImportJob(ctx, j); err != nil || created != want {
+			if created, err := r.CreateAccountImportJob(ctx, expected(t, r, j)); err != nil || created != want {
 				t.Errorf("job %d is stored: %v, %v, want %v", j.ID, created, err, want)
 			}
 		}

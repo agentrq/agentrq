@@ -235,8 +235,14 @@ func each[E, M any](es []E, row func(E) M) iter.Seq[M] {
 func FromAccountImportJobEntityToModel(j entity.AccountImportJob) model.AccountImportJob {
 	return model.AccountImportJob{
 		ID: j.ID, Kind: j.Kind, ThingID: j.Of, UserID: j.UserID, ByUserID: j.PersonID, CreatedAt: j.CreatedAt, UpdatedAt: j.CreatedAt,
-		Status: FromAccountImportStatusEntityToModel(j.Status), File: j.File, Approved: j.Approved,
+		Status: FromAccountImportStatusEntityToModel(j.Status), FileKey: j.File.Key, FileSecret: j.File.Secret, FileSize: j.File.Size, FileSum: j.File.Sum, Approved: j.Approved,
 	}
+}
+
+// FromImportFileKeyToDeletedFileModel is an import's file, by its key, among
+// those to delete.
+func FromImportFileKeyToDeletedFileModel(key string) model.DeletedFile {
+	return model.DeletedFile{Store: model.FileStoreImports, StorageKey: key}
 }
 
 // FromAccountImportStatusEntityToModel is a job's status as it is stored.
@@ -257,7 +263,7 @@ func FromAccountImportStatusEntityToModel(s entity.AccountImportStatus) int16 {
 func FromAccountImportJobModelToEntity(m model.AccountImportJob) entity.AccountImportJob {
 	j := entity.AccountImportJob{
 		ID: m.ID, Kind: m.Kind, Of: m.ThingID, UserID: m.UserID, PersonID: m.ByUserID, Status: entity.AccountImportFailed,
-		CreatedAt: m.CreatedAt, FinishedAt: m.FinishedAt, File: m.File, Attempts: m.Attempts, Approved: m.Approved,
+		CreatedAt: m.CreatedAt, FinishedAt: m.FinishedAt, File: entity.AccountImportStored{Key: m.FileKey, Secret: m.FileSecret, Size: m.FileSize, Sum: m.FileSum}, Attempts: m.Attempts, Approved: m.Approved,
 	}
 	switch m.Status {
 	case model.AccountImportQueued:

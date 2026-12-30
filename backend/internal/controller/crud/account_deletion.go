@@ -9,8 +9,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"io/fs"
-	"strings"
 	"time"
 
 	"github.com/mustafaturan/fq"
@@ -397,28 +395,6 @@ func (c *controller) RemoveDeletedFiles(ctx context.Context) error {
 	return errors.Join(failed...)
 }
 
-// keyless is a removal's error with the file's key left out: the key is the
-// file's public link, and a disk's or a bucket's error can carry it. The row in
-// deleted_files holds it.
-type keyless struct {
-	err error
-	key string
-}
-
-// withoutKey drops a disk's path whole, as it need not spell the key with
-// slashes, and takes the key out of any other error's text.
-func withoutKey(err error, key string) error {
-	var pe *fs.PathError
-	if errors.As(err, &pe) {
-		err = pe.Err
-	}
-	return keyless{err, key}
-}
-
-func (k keyless) Error() string { return strings.ReplaceAll(k.err.Error(), k.key, "<key>") }
-
-func (k keyless) Unwrap() error { return k.err }
-
 func (c *controller) removeDeletedFilesIn(ctx context.Context, store string) error {
 	remove := c.fileRemover(store)
 	var first error
@@ -428,7 +404,7 @@ func (c *controller) removeDeletedFilesIn(ctx context.Context, store string) err
 		if first == nil {
 			return nil
 		}
-		return fmt.Errorf("%d %s removals failed, listed in deleted_files; the first: %w", left, store, withoutKey(first, firstKey))
+		return fmt.Errorf("%d %s removals failed, listed in deleted_files; the first: %w", left, store, storage.Keyless(first, firstKey))
 	}
 	for {
 		files, err := c.repository.ListDeletedFiles(ctx, store, after, deletedFilesPage)
@@ -478,6 +454,7 @@ func (c *controller) fileRemover(store string) func(key string) error {
 		model.FileStorePano:        c.panoStorage,
 		model.FileStoreHooks:       c.hookStorage,
 		model.FileStoreAvatars:     c.avatarStorage,
+		model.FileStoreImports:     c.importStorage,
 	}[store]
 	if svc == nil {
 		return nil

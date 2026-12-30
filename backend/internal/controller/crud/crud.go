@@ -61,6 +61,8 @@ type (
 		// HookStorage holds hook modules, which the hook controller writes:
 		// a deleted account's are removed from it. Nil removes none.
 		HookStorage storage.Service
+		// ImportStorage holds the uploads of imports, as HookStorage does.
+		ImportStorage storage.Service
 		// LoginIconStorage holds sign-in providers' icons. Nil serves none.
 		LoginIconStorage storage.Service
 		// AvatarStorage holds sign-in pictures, written by Avatars. Nil
@@ -221,9 +223,10 @@ type (
 		headcount  headcount
 		region     string
 
-		skillStorage storage.Service
-		panoStorage  storage.Service
-		hookStorage  storage.Service
+		skillStorage  storage.Service
+		panoStorage   storage.Service
+		hookStorage   storage.Service
+		importStorage storage.Service
 		// loginIconStorage is read by the public file route only; the
 		// admin page writes it through the loginicon controller.
 		loginIconStorage storage.Service
@@ -314,6 +317,7 @@ func New(p Params) Controller {
 		skillStorage:     skillStorage,
 		panoStorage:      panoStorage,
 		hookStorage:      p.HookStorage,
+		importStorage:    p.ImportStorage,
 		loginIconStorage: p.LoginIconStorage,
 		avatarStorage:    p.AvatarStorage,
 		skillImport:      p.SkillImport,

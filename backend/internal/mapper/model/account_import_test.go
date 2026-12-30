@@ -153,7 +153,7 @@ func TestAccountImportJobKeepsItsStatusAndResult(t *testing.T) {
 	for status, stored := range map[entity.AccountImportStatus]int16{
 		entity.AccountImportQueued: 1, entity.AccountImportRunning: 2, entity.AccountImportDone: 3, entity.AccountImportFailed: 4,
 	} {
-		j := entity.AccountImportJob{ID: 1, UserID: 2, PersonID: 3, Status: status, CreatedAt: at, File: []byte("gz")}
+		j := entity.AccountImportJob{ID: 1, UserID: 2, PersonID: 3, Status: status, CreatedAt: at, File: entity.AccountImportStored{Key: "k", Secret: []byte("s"), Size: 2, Sum: "abc"}}
 		row := FromAccountImportJobEntityToModel(j)
 		if row.Status != stored || row.ByUserID != 3 || !row.UpdatedAt.Equal(at) {
 			t.Errorf("stored as %+v", row)

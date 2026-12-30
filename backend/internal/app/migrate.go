@@ -121,6 +121,13 @@ func migrateSchema(conn *gorm.DB) error {
 			return err
 		}
 	}
+	// account_import_jobs.file held the upload before it went to the store. No
+	// release had it either: an import that waited then fails.
+	if m.HasColumn(&model.AccountImportJob{}, "file") {
+		if err := m.DropColumn(&model.AccountImportJob{}, "file"); err != nil {
+			return err
+		}
+	}
 	// Last, once every table, an add-on's too, is as its model has it.
 	if err := base.MoveRootAccount(conn); err != nil {
 		return fmt.Errorf("move the root account: %w", err)

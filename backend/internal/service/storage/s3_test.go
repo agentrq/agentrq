@@ -89,6 +89,40 @@ func TestS3Storage(t *testing.T) {
 	})
 }
 
+// A large blob has longer to go and come; deleting it does not.
+func TestS3Large(t *testing.T) {
+	client := s3mocks.NewMockService(gomock.NewController(t))
+	s := NewS3Large(client, "imports", time.Hour)
+	long := func(ctx context.Context) bool { at, ok := ctx.Deadline(); return ok && time.Until(at) > time.Minute }
+	client.EXPECT().PutPrivate(gomock.Any(), "imports", "k", []byte("x"), gomock.Any()).DoAndReturn(func(ctx context.Context, _, _ string, _ []byte, _ string) (string, error) {
+		if !long(ctx) {
+			t.Error("storing it is cut short")
+		}
+		return "", nil
+	})
+	client.EXPECT().Get(gomock.Any(), "imports", "k").DoAndReturn(func(ctx context.Context, _, _ string) ([]byte, error) {
+		if !long(ctx) {
+			t.Error("reading it is cut short")
+		}
+		return []byte("x"), nil
+	})
+	client.EXPECT().Delete(gomock.Any(), "imports", "k").DoAndReturn(func(ctx context.Context, _, _ string) error {
+		if long(ctx) {
+			t.Error("a store that hangs is waited for")
+		}
+		return nil
+	})
+	if err := SaveRaw(s, "k", []byte("x"), ""); err != nil {
+		t.Error(err)
+	}
+	if _, err := s.LoadRaw("k"); err != nil {
+		t.Error(err)
+	}
+	if err := s.Delete("k"); err != nil {
+		t.Error(err)
+	}
+}
+
 func TestS3PublicStorage(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	client := s3mocks.NewMockService(ctrl)

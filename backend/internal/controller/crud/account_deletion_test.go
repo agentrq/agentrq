@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"maps"
 	"net/url"
 	"slices"
@@ -43,6 +42,7 @@ type deletionEnv struct {
 	*machineTelemetryEnv
 	c                                   *controller
 	files, skills, pano, hooks, avatars *deletes
+	imports                             *deletes
 	gitlab                              *fakeGitLabApp
 	told                                []int64
 	// left are the files still to remove, as the repository holds them.
@@ -51,9 +51,9 @@ type deletionEnv struct {
 
 func newDeletionEnv(t *testing.T) *deletionEnv {
 	t.Helper()
-	e := &deletionEnv{machineTelemetryEnv: newMachineTelemetryEnv(t), files: &deletes{}, skills: &deletes{}, pano: &deletes{}, hooks: &deletes{}, avatars: &deletes{}, gitlab: &fakeGitLabApp{}}
+	e := &deletionEnv{machineTelemetryEnv: newMachineTelemetryEnv(t), files: &deletes{}, skills: &deletes{}, pano: &deletes{}, hooks: &deletes{}, avatars: &deletes{}, imports: &deletes{}, gitlab: &fakeGitLabApp{}}
 	c := e.controller.(*controller)
-	c.storage, c.skillStorage, c.panoStorage, c.hookStorage, c.avatarStorage = e.files, e.skills, e.pano, e.hooks, e.avatars
+	c.storage, c.skillStorage, c.panoStorage, c.hookStorage, c.avatarStorage, c.importStorage = e.files, e.skills, e.pano, e.hooks, e.avatars, e.imports
 	c.gitlabApp, c.tokenKey = e.gitlab, testTokenKey
 	c.accountDeleted = func(id int64) { e.told = append(e.told, id) }
 	c.detach = func(f func()) { f() }
@@ -93,6 +93,7 @@ func oneOfEachFile() []model.DeletedFile {
 	return []model.DeletedFile{
 		{Store: model.FileStoreAttachments, StorageKey: "w-1/2/f"}, {Store: model.FileStoreSkills, StorageKey: "s"},
 		{Store: model.FileStorePano, StorageKey: "p"}, {Store: model.FileStoreHooks, StorageKey: "h"}, {Store: model.FileStoreAvatars, StorageKey: "a"},
+		{Store: model.FileStoreImports, StorageKey: "i"},
 	}
 }
 
@@ -313,7 +314,7 @@ func TestRemoveDeletedFiles_KeepsWhatFails(t *testing.T) {
 	if err := e.c.RemoveDeletedFiles(context.Background()); !errors.Is(err, errNoFileStore) {
 		t.Errorf("err = %v, want the first failure", err)
 	}
-	if want := []model.DeletedFile{e.left[0], e.left[1], e.left[4]}; !slices.Equal(forgotten, want) {
+	if want := []model.DeletedFile{e.left[0], e.left[1], e.left[4], e.left[5]}; !slices.Equal(forgotten, want) {
 		t.Errorf("forgot %v, want %v: a file still there keeps its row", forgotten, want)
 	}
 	if errNoFileStore.Error() == "" {
@@ -490,20 +491,5 @@ func TestASignInRemovesThePictureItReplaces(t *testing.T) {
 				t.Errorf("%v, removed %v, want %v", err, e.avatars.keys, tc.remove)
 			}
 		})
-	}
-}
-
-// A removal's error names neither the key nor the disk's path to it, however
-// the disk spells the path.
-func TestWithoutKey(t *testing.T) {
-	refused := errors.New("refused")
-	for name, err := range map[string]error{
-		"a disk":   &fs.PathError{Op: "remove", Path: `C:\srv\w-a\b\c`, Err: refused},
-		"a bucket": &url.Error{Op: "Delete", URL: "https://bucket.example/w-a/b/c", Err: refused},
-	} {
-		got := withoutKey(err, "w-a/b/c")
-		if !errors.Is(got, refused) || strings.Contains(got.Error(), "w-a") {
-			t.Errorf("%s: %v", name, got)
-		}
 	}
 }

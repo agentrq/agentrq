@@ -383,8 +383,13 @@ type (
 		// whoever asked for it.
 		Kind    string `gorm:"size:32;not null;default:account"`
 		ThingID int64  `gorm:"not null;default:0;index:idx_account_import_jobs_thing_id,where:thing_id <> 0;uniqueIndex:idx_account_import_jobs_thing_id_active,where:thing_id <> 0 AND status < 3"`
-		// File is the upload as it came, gzipped; nil once the job ended.
-		File []byte
+		// FileKey is the upload's key in the import store, sealed with
+		// FileSecret; both empty once the job ended, and the file deleted.
+		// FileSize and FileSum, its SHA-256 in hex, are of the file as it came.
+		FileKey    string `gorm:"size:64;not null;default:''"`
+		FileSecret []byte
+		FileSize   int64  `gorm:"not null;default:0"`
+		FileSum    string `gorm:"size:64;not null;default:''"`
 		// Approved stands for what the person approved to run here: the
 		// import is refused when it would run anything else.
 		Approved string `gorm:"size:64;not null;default:''"`
@@ -392,7 +397,8 @@ type (
 		// instance that died left behind.
 		Attempts int `gorm:"not null;default:0"`
 		// ClaimedAt is when its instance last said it is at it; a running job
-		// not heard of for long is taken by another.
+		// not heard of for long is taken by another. A job queued again waits
+		// until then.
 		ClaimedAt  *time.Time
 		FinishedAt *time.Time
 		// Result is what the import brought in, or why it was refused, as

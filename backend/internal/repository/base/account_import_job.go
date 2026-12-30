@@ -20,12 +20,24 @@ import (
 // for now: each one it loses, another instance took first.
 const accountImportClaimTries = 5
 
-// CreateAccountImportJob stores a job, its file with it, holding the account:
-// of two at once one is stored, and of two of one thing of an add-on's, by two
-// accounts, too. It answers false, storing nothing, while there is one of the
-// same file queued or running.
+// errImportFileGone is a job whose file took so long to store that it was, or
+// is being, deleted.
+const errImportFileGone err = "the import's file took too long to store"
+
+// ExpectImportFile says that a file is about to be stored under key. Unless a
+// job names it by until, it is deleted from then on: a server that ends in
+// between leaves none behind.
+func (r *repository) ExpectImportFile(ctx context.Context, key string, until time.Time) error {
+	return keepFiles(r.conn(ctx), until, map[string][]string{model.FileStoreImports: {key}})
+}
+
+// CreateAccountImportJob stores a job, whose file ExpectImportFile named,
+// holding the account: of two at once one is stored, and of two of one thing of
+// an add-on's, by two accounts, too. It answers false, storing nothing, while
+// there is one of the same file queued or running. After an ErrCommit it may be
+// stored.
 func (r *repository) CreateAccountImportJob(ctx context.Context, j model.AccountImportJob) (bool, error) {
-	created := false
+	created, written := false, false
 	err := r.change(ctx, func(tx *gorm.DB) error {
 		if err := accounts.Share(tx); err != nil {
 			return err
@@ -39,10 +51,17 @@ func (r *repository) CreateAccountImportJob(ctx context.Context, j model.Account
 		}
 		// The index of a thing's active job refuses another account's.
 		res := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&j)
-		created = res.RowsAffected > 0
+		if created = res.RowsAffected > 0; res.Error != nil || !created {
+			return res.Error
+		}
+		res = tx.Where("store = ? AND storage_key = ? AND created_at > ?", model.FileStoreImports, j.FileKey, j.CreatedAt).Delete(&model.DeletedFile{})
+		if res.Error == nil && res.RowsAffected == 0 {
+			return errImportFileGone
+		}
+		written = res.Error == nil
 		return res.Error
 	})
-	return created && err == nil, err
+	return created && err == nil, r.inDoubt(ctx, err, written)
 }
 
 // HasAccountImportJob is whether a file's import is queued or running.
@@ -58,11 +77,11 @@ func hasAccountImportJob(db *gorm.DB, of FileOf) (bool, error) {
 	return len(ids) > 0, err
 }
 
-// LastAccountImportJob is the newest job of a file, without the file itself, or
+// LastAccountImportJob is the newest job of a file, without what reads the file, or
 // ErrNotFound when there is none.
 func (r *repository) LastAccountImportJob(ctx context.Context, of FileOf) (model.AccountImportJob, error) {
 	var j model.AccountImportJob
-	err := of.rows(r.conn(ctx)).Omit("file").Order("created_at desc, id desc").Take(&j).Error
+	err := of.rows(r.conn(ctx)).Omit("file_secret").Order("created_at desc, id desc").Take(&j).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return model.AccountImportJob{}, ErrNotFound
 	}
@@ -78,16 +97,16 @@ func (r *repository) AccountImportJobTimes(ctx context.Context, of FileOf, since
 	return times, err
 }
 
-// ClaimAccountImportJob takes the oldest job that is queued, or running but
+// ClaimAccountImportJob takes the oldest job that is queued and due, or running but
 // last heard of before staleBefore (its instance died), and marks it running,
 // claimed at now, with one more attempt. The update is guarded by the status
 // and attempts it read, so of instances claiming at once one wins; the others
-// try the next. The job comes with its file; ok is false when there is none.
+// try the next. ok is false when there is none.
 func (r *repository) ClaimAccountImportJob(ctx context.Context, now, staleBefore time.Time) (j model.AccountImportJob, ok bool, err error) {
 	for range accountImportClaimTries {
 		var c model.AccountImportJob
 		err := r.conn(ctx).Select("id", "status", "attempts").
-			Where("status = ? OR (status = ? AND claimed_at < ?)", model.AccountImportQueued, model.AccountImportRunning, staleBefore).
+			Where("(status = ? AND (claimed_at IS NULL OR claimed_at <= ?)) OR (status = ? AND claimed_at < ?)", model.AccountImportQueued, now, model.AccountImportRunning, staleBefore).
 			Order("id asc").Take(&c).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return model.AccountImportJob{}, false, nil
@@ -110,16 +129,25 @@ func (r *repository) ClaimAccountImportJob(ctx context.Context, now, staleBefore
 }
 
 // FinishAccountImportJob ends a job a worker claimed, done or failed, with its
-// result, and drops its file. It changes nothing, and answers false, when the job is no
-// longer the claim attempts names: another instance took it meanwhile.
-func (r *repository) FinishAccountImportJob(ctx context.Context, id int64, attempts int, status int16, result string, now time.Time) (bool, error) {
-	return claimedAccountImportJob(r.conn(ctx), id, attempts, map[string]any{"status": status, "file": nil, "result": result, "finished_at": now, "updated_at": now})
+// result, and lists its file, under fileKey, among those to delete. It changes
+// nothing, and answers false, when the job is no longer the claim attempts
+// names: another instance took it meanwhile.
+func (r *repository) FinishAccountImportJob(ctx context.Context, id int64, attempts int, fileKey string, status int16, result string, now time.Time) (ended bool, err error) {
+	err = r.change(ctx, func(tx *gorm.DB) (err error) {
+		ended, err = claimedAccountImportJob(tx, id, attempts, map[string]any{"status": status, "file_key": "", "file_secret": nil, "result": result, "finished_at": now, "updated_at": now})
+		if err != nil || !ended || fileKey == "" {
+			return err
+		}
+		return keepFiles(tx, now, map[string][]string{model.FileStoreImports: {fileKey}})
+	})
+	return ended && err == nil, err
 }
 
 // RequeueAccountImportJob puts a job a worker claimed back in the queue, with
-// spent of its attempts used up; false as FinishAccountImportJob.
-func (r *repository) RequeueAccountImportJob(ctx context.Context, id int64, attempts, spent int, now time.Time) (bool, error) {
-	return claimedAccountImportJob(r.conn(ctx), id, attempts, map[string]any{"status": model.AccountImportQueued, "attempts": spent, "updated_at": now})
+// spent of its attempts used up, to be claimed at due or later; false as
+// FinishAccountImportJob.
+func (r *repository) RequeueAccountImportJob(ctx context.Context, id int64, attempts, spent int, now, due time.Time) (bool, error) {
+	return claimedAccountImportJob(r.conn(ctx), id, attempts, map[string]any{"status": model.AccountImportQueued, "attempts": spent, "claimed_at": due, "updated_at": now})
 }
 
 // HeartbeatAccountImportJob says the job's instance is still at it, while the

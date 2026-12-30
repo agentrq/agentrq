@@ -17,6 +17,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/glebarez/sqlite"
+	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
@@ -98,6 +99,63 @@ func TestMigrateDropsThePlainHookToken(t *testing.T) {
 	// A second run finds nothing to drop.
 	if err := migrateSchema(db); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A database that ran an earlier main has the upload in the job's row. No
+// insert fills it any more, so it goes, whether it was NOT NULL or not, and
+// jobs of before stay.
+func TestMigrateDropsTheUploadInTheRow(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "a.db")), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	testMigrateDropsTheUploadInTheRow(t, db)
+}
+
+func TestMigrateDropsTheUploadInTheRow_Postgres(t *testing.T) {
+	db, err := gorm.Open(postgres.Open(freshPostgres(t)), &gorm.Config{Logger: logger.Discard})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if c, err := db.DB(); err == nil {
+			_ = c.Close()
+		}
+	})
+	testMigrateDropsTheUploadInTheRow(t, db)
+}
+
+func testMigrateDropsTheUploadInTheRow(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	type legacy struct {
+		ID        int64 `gorm:"primaryKey;autoIncrement:false"`
+		UserID    int64 `gorm:"not null"`
+		CreatedAt time.Time
+		Status    int16  `gorm:"not null"`
+		File      []byte `gorm:"not null"`
+	}
+	jobs := func() *gorm.DB { return db.Table("account_import_jobs") }
+	if err := jobs().AutoMigrate(&legacy{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := jobs().Create(&legacy{ID: 1, UserID: 7, Status: model.AccountImportDone, File: []byte("gz")}).Error; err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := migrateSchema(db); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if db.Migrator().HasColumn(&model.AccountImportJob{}, "file") {
+		t.Error("the upload's column is still there")
+	}
+	if err := db.Create(&model.AccountImportJob{ID: 2, UserID: 7, Status: model.AccountImportQueued, FileKey: "k"}).Error; err != nil {
+		t.Errorf("a new job: %v", err)
+	}
+	var n int64
+	if err := db.Model(&model.AccountImportJob{}).Where("kind = 'account'").Count(&n).Error; err != nil || n != 2 {
+		t.Errorf("%d jobs, %v", n, err)
 	}
 }
 
