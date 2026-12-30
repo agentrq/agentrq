@@ -140,7 +140,8 @@ describe('which fork takes a new task', () => {
     let answer
     api.getWorkspace.mockReturnValue(new Promise((resolve) => { answer = resolve }))
     let first
-    api.fetchWorkspaceSession.mockImplementationOnce(() => new Promise((resolve) => { first = resolve }))
+    const late = new Promise((resolve) => { first = resolve })
+    api.fetchWorkspaceSession.mockImplementation((id) => (id === 'p1' ? late : Promise.resolve(null)))
     await open({ id: 'p1' })
     await pick('f1')
     answer({ workspace: { ...LIST[1] } })

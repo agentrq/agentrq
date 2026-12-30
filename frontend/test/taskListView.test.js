@@ -417,6 +417,25 @@ describe('a workspace task list', () => {
     expect(push).toHaveBeenCalledWith('/workspaces/w1/tasks/n0/edit')
   })
 
+  it('keeps a task moved into one of its forks, marked as that fork’s', async () => {
+    WORKSPACES.push({ id: 'w4', name: 'Ops-one', forkOfId: 'w1' })
+    try {
+      fetchTasksPages = [[task('n0'), task('n1')]]
+      const el = await mount(TaskFeed, { workspaceId: 'w1', filter: 'notstarted' })
+      await useWorkspaceStore().fetchWorkspaces()
+      rowOf(el, 'task n0').querySelector('[title="Move Task"]').click()
+      await settle()
+      document.querySelector('[data-test=move-fork]').click()
+      await settle()
+      button(el, 'Move').click()
+      await settle()
+      expect(moveTask).toHaveBeenCalledWith('w1', 'n0', 'w4')
+      expect(['n0', 'n1'].map((id) => rowOf(el, `task ${id}`).querySelector('[data-test=task-fork]')?.title)).toEqual(['In the fork Ops-one', undefined])
+    } finally {
+      WORKSPACES.pop()
+    }
+  })
+
   it('moves from the row, then Edit and Delete', async () => {
     fetchTasksPages = [[task('n0')]]
     const el = await mount(TaskFeed, { workspaceId: 'w1', filter: 'notstarted' })
@@ -470,6 +489,14 @@ describe('Assign to agent, Deny and Allow', () => {
     route.params = { filter: 'pending' }
     route.path = '/tasks/pending'
     fetchTasksPages = []
+  })
+
+  it('opens a task handed to you on Review, from the sidebar list', async () => {
+    const view = views['the sidebar list']
+    view.serve([handed('h1')])
+    const el = await view.mount()
+    ;[...rowOf(el, 'task h1').querySelectorAll('button')].find((b) => b.textContent.trim() === 'Review').click()
+    expect(JSON.stringify(push.mock.lastCall)).toContain('/h1')
   })
 
   for (const [name, view] of Object.entries(views)) {
