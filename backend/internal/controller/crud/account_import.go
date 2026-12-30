@@ -39,6 +39,7 @@ const (
 type AccountImportController interface {
 	CheckAccountImport(ctx context.Context, req entity.AccountImportRequest) (entity.AccountImported, error)
 	ImportAccountData(ctx context.Context, req entity.AccountImportRequest) (entity.AccountImported, error)
+	AddImportedFile(ctx context.Context, f entity.AccountImportFile, data []byte) error
 }
 
 // cronScheduleMaxChars is the width of the tasks.cron_schedule column.
@@ -195,6 +196,7 @@ func accountImportIDs(file *entity.AccountExport) base.AccountImportIDs {
 			ids.PanoDocs = append(ids.PanoDocs, d.ID)
 		}
 	}
+	addFileIDs(&ids, file)
 	return ids
 }
 
@@ -243,8 +245,8 @@ type accountImport struct {
 	// they come in though they are from before the cutoff, each from a file no
 	// older than the latest that had it, exported then. held are those this one
 	// leaves out so. again is whether the file is no later than the last
-	// one, and so taken for what it has of owed alone: nothing else of it is
-	// new, whatever changed here since, and no cutoff moves.
+	// one, and so taken for what it has of owed, and the files missing here,
+	// alone: nothing else of it is new, whatever changed here since, and no cutoff moves.
 	owed  map[int64]time.Time
 	held  []int64
 	again bool
@@ -258,6 +260,7 @@ type accountImport struct {
 	dest     map[int64]int64
 	existing map[int64]bool
 	unplaced map[int64]string
+	files    importFiles
 	ev       eventImport
 	sk       skillImport
 }
@@ -349,6 +352,7 @@ func (a *accountImport) plan(state entity.AccountImportState) (entity.AccountImp
 	a.n.Memories = len(a.rows.Memories)
 	a.n.Presets = len(a.rows.Presets)
 	a.n.PanoDocs = len(a.rows.PanoDocs)
+	a.n.Files = a.filesFound()
 	return a.rows, nil
 }
 
@@ -448,13 +452,13 @@ func (a *accountImport) nothing() bool {
 			return false
 		}
 	}
-	return len(r.Workspaces)+len(r.Tasks)+len(r.Memories)+len(r.Presets)+len(r.PanoDocs)+len(r.Settings)+len(r.Events)+a.n.Triggers+len(r.Workflows)+len(r.Skills)+len(r.TaskStarts)+len(r.WorkspaceSettings) == 0
+	return len(r.Workspaces)+len(r.Tasks)+len(r.Memories)+len(r.Presets)+len(r.PanoDocs)+len(r.Settings)+len(r.Events)+a.n.Triggers+len(r.Workflows)+len(r.Skills)+len(r.TaskStarts)+len(r.WorkspaceSettings)+len(r.Files) == 0
 }
 
 // checkCutoff takes the file's export time, refusing the file when it has
 // none, when it is past this server's clock, or when it is no later than the
-// account's last import's, unless it has what is owed; it answers whether the
-// file may come in.
+// account's last import's, unless it has what is owed, or files to fetch for
+// what is here; it answers whether the file may come in.
 func (a *accountImport) checkCutoff(exportedAt time.Time) bool {
 	// Ids tell their time to the millisecond.
 	a.exportedAt = exportedAt.UTC().Truncate(time.Millisecond)
@@ -467,10 +471,12 @@ func (a *accountImport) checkCutoff(exportedAt time.Time) bool {
 			}
 		}
 	}
+	a.planFilesHere()
 	past := !a.cutoff.IsZero() && !a.exportedAt.After(a.cutoff)
 	// newer is the latest file that has something of this one that is missing.
 	var newer time.Time
 	if past {
+		a.again = len(a.rows.Files) > 0
 		look := func(id int64) {
 			a.again = a.again || a.missing(id)
 			if at := a.owed[id]; at.After(newer) {
@@ -999,6 +1005,7 @@ func (a *accountImport) planPanoDocs(docs []entity.AccountExportPanoDoc) {
 			AccountExportPanoDoc: d, FileMarkdown: d.Markdown, Excerpt: panoExcerpt(d.Markdown), ChecklistDone: done, ChecklistTotal: total,
 			ExpiresAt: a.now.AddDate(0, 0, d.TTLDays),
 		})
+		a.planFiles(entity.AccountImportFileKey{DocID: d.ID}, 0, d.Files, nil)
 	}
 }
 
@@ -1192,6 +1199,7 @@ func (p *taskPlan) decide(t entity.AccountExportTask) taskFate {
 		}
 	}
 	a.n.Messages += len(t.Messages)
+	a.planTaskFiles(t, p.parentOf(t))
 	return taskNew
 }
 

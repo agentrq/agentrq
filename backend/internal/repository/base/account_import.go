@@ -34,6 +34,10 @@ type (
 		PanoDocs []int64
 		// Starting are those of Tasks that the file has publish an event.
 		Starting []int64
+		// FileTasks, FileMessages and FileDocs are what the file has files for.
+		FileTasks    []int64
+		FileMessages map[model.AccountImportMessageKey]bool
+		FileDocs     []int64
 	}
 
 	// AccountImportRun is one import, or, when it is only a Check, one tried
@@ -183,6 +187,10 @@ func accountImportState(db *gorm.DB, userID, personID int64, ids AccountImportID
 		},
 		func() error {
 			return db.Select("id", "name").Where("user_id = ? AND workspace_id = ?", userID, accountSkill).Order("name asc").Find(&state.Skills).Error
+		},
+		func() (err error) {
+			state.Files, err = accountImportFilesHere(db, userID, ids, state)
+			return err
 		},
 	}
 	for _, read := range reads {
@@ -387,6 +395,7 @@ func writeAccountImport(tx *gorm.DB, rows model.AccountImportRows) error {
 		},
 		func() error { return createInBatches(tx, rows.TaskBlockers) },
 		func() error { return createInBatches(tx, rows.PanoDocTasks) },
+		func() error { return waitForFiles(tx, rows.Files) },
 		func() error {
 			for _, s := range rows.Settings {
 				err := tx.Clauses(clause.OnConflict{

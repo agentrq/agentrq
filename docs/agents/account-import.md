@@ -88,10 +88,26 @@ transaction in `repository/base`.
 - **What the file turns off is said in one line each, last** (`skipUnasked`):
   a line for each workspace pushes out what is really lost, as only the first
   50 are shown.
-- **The export lists attachments; the import reads past them.** The records an
-  import reads have no such lists, as a file could make one any length and fill
-  the memory. Links are listed only where the bucket has a `publicUrl`, and a
-  file saved before it had one gets the server's own (`storage.BucketURL`).
+- **The lists of files are read one by one, up to 200,000 of
+  all together** (`fileList`): a file could make one any length and fill the
+  memory. The rest are counted, and refuse nothing.
+- **A file's link is a key to it**: never in a log, an error, an audit line or an
+  answer, only its host. Its row drops the link once the file ended. Go's
+  `url.Error` has it, so `linkedfile` takes it out.
+- **Files are fetched only by `linkedfile`**: from hosts an admin named in full,
+  one redirect, no header of ours, each connection's address checked. The file
+  chooses every link, so any looser way makes the server ask what it says.
+- **A file is added, never replaced, and only to what the account has**
+  (`account_import_files`, `controller/importfiles`). Its row stays once it is in,
+  or the next export brings it again. The same file may be imported again for
+  the files missing here alone (`planFilesHere`): that is how somebody who
+  imported before gets them.
+- **A run's file follows its schedule's** (`follows_task_id`): it is one stored
+  file, as here. Fetched for each run, a year of a daily schedule is 366 copies.
+- **A message's id is given in the file's order**, for all of a task's messages:
+  agents read a conversation by id.
+- **A stored file is in `deleted_files` until its row is written**, each try under
+  a new id, so a server that ends in between leaves none behind.
 - **A record holds no list of the file's length**: a million empty ones are a
   few MB of file and a GB of memory. Workflow steps are records of their own,
   read and counted one by one, and a workspace's channels are switches.

@@ -93,7 +93,10 @@ type (
 		// TaskBlockers and PanoDocTasks are links, each a record of its own.
 		// HasLinks is HasEvents of them, and of the color and lifetime of docs.
 		// LinksDropped counts those of a file past AccountImportMaxLinks.
-		HasLinks     bool
+		HasLinks bool
+		// MoreFiles is how many files an import read past, as the lists of
+		// them have more than AccountImportMaxListedFiles.
+		MoreFiles    int
 		LinksDropped int
 		TaskBlockers []AccountExportTaskBlocker
 		PanoDocTasks []AccountExportPanoDocTask
@@ -265,7 +268,7 @@ type (
 		// and 0 in an older file.
 		Color   string
 		TTLDays int
-		// Files are listed only, as a task's: an import reads past them.
+		// Files are listed only, as a task's: an import fetches them later.
 		Files []AccountExportFile
 	}
 
@@ -275,7 +278,8 @@ type (
 		ID   string
 		Name string
 		Type string
-		// Size is in bytes, 0 when the server keeps none: an attachment's.
+		// Size is in bytes, 0 when the server keeps none, as of an older
+		// attachment.
 		Size int64
 		// URL is where anybody can read it, "" when the server keeps no lasting
 		// public link to it.
@@ -317,6 +321,8 @@ type (
 		Text       string
 		CreatedAt  time.Time
 		Files      []AccountExportFile
+		// ID is what an import gives a message with files; 0 for any other.
+		ID int64
 	}
 )
 

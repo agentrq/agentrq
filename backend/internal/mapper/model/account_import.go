@@ -59,6 +59,7 @@ func FromAccountImportStateModelToEntity(m model.AccountImportState) entity.Acco
 	for _, s := range m.Skills {
 		out.Skills[s.Name] = s.ID
 	}
+	out.Files = fromFilesHereModelToEntity(m.Files)
 	for _, id := range m.Triggers {
 		out.Triggers[id] = true
 	}
@@ -129,7 +130,7 @@ func FromAccountImportPlanEntityToRows(p entity.AccountImportPlan, nextID func()
 					if at.IsZero() || at.After(p.Now) {
 						at = p.Now
 					}
-					if !yield(model.Message{ID: nextID(), CreatedAt: at, TaskID: t.ID, UserID: p.UserID, Sender: m.Sender, Text: m.Text}) {
+					if !yield(model.Message{ID: messageID(m, nextID), CreatedAt: at, TaskID: t.ID, UserID: p.UserID, Sender: m.Sender, Text: m.Text}) {
 						return
 					}
 				}
@@ -152,6 +153,7 @@ func FromAccountImportPlanEntityToRows(p entity.AccountImportPlan, nextID func()
 	}
 	addImportedSkills(&rows, p)
 	addImportedLinks(&rows, p)
+	rows.Files = each(p.Files, func(f entity.AccountImportFile) model.AccountImportFile { return fromImportedFileToModel(p.Now, f) })
 	for _, e := range p.Events {
 		rows.Events = append(rows.Events, model.Event{ID: e.ID, CreatedAt: p.Now, UpdatedAt: p.Now, UserID: p.UserID, Name: e.Name, PayloadGuidelines: e.PayloadGuidelines})
 	}

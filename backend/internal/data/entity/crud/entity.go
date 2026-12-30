@@ -400,6 +400,7 @@ type (
 		UserID      string
 	}
 
+	// Attachment is a file of a task or a message; see AttachmentMaxBytes.
 	Attachment struct {
 		ID       string  `json:"id"`
 		Filename string  `json:"filename"`
@@ -409,6 +410,8 @@ type (
 		// URL is where anyone can read the file, set when the store makes
 		// public links.
 		URL string `json:"url,omitempty"`
+		// Size is in bytes, 0 when it was saved before sizes were kept. An export says it.
+		Size int64 `json:"size,omitempty"`
 	}
 
 	Message struct {

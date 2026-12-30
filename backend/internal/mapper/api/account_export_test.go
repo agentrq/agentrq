@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -164,17 +165,24 @@ func TestAccountExportWriter_AnyFailedWriteIsItsError(t *testing.T) {
 	}
 }
 
-// An import takes no notice of the files a record lists, however many or
-// strange: step by step they would fill the memory.
-func TestImportReadsPastTheFilesOfARecord(t *testing.T) {
-	files := `[{"id":"f","name":"a","type":"b","size":3,"url":"https://files.example/f"},{"size":"no number"},7]`
+// The files a record lists are read one by one, as many as an import reads of
+// all together, and what is no file refuses nothing.
+func TestImportReadsTheFilesOfARecord(t *testing.T) {
+	maxListed = 7
+	t.Cleanup(func() { maxListed = entity.AccountImportMaxListedFiles })
+	files := `[{"id":"f","name":"a","type":"b","size":3,"url":"https://files.example/f"},{"id":"long","url":"https://` + strings.Repeat("a", 5000) + `"},7]`
 	raw := `{"kind":"account","version":1,"panoDocs":[{"title":"Plan","files":` + files + `}],"tasks":[{"title":"Fix","attachments":` + files + `,"messages":[{"text":"done","attachments":` + files + `}]}]}`
 	got := FromAccountImportFileToEntity(strings.NewReader(raw))
 	if got == nil {
 		t.Fatal("the file is taken for no export")
 	}
-	if len(got.PanoDocs) != 1 || got.PanoDocs[0].Title != "Plan" || got.PanoDocs[0].Files != nil || len(got.Tasks) != 1 || got.Tasks[0].Files != nil ||
-		len(got.Tasks[0].Messages) != 1 || got.Tasks[0].Messages[0].Text != "done" || got.Tasks[0].Messages[0].Files != nil {
+	want := []entity.AccountExportFile{{ID: "f", Name: "a", Type: "b", Size: 3, URL: "https://files.example/f"}, {ID: "long"}, {}}
+	if len(got.PanoDocs) != 1 || got.PanoDocs[0].Title != "Plan" || !slices.Equal(got.PanoDocs[0].Files, want) || len(got.Tasks) != 1 || !slices.Equal(got.Tasks[0].Files, want) ||
+		len(got.Tasks[0].Messages) != 1 || got.Tasks[0].Messages[0].Text != "done" || !slices.Equal(got.Tasks[0].Messages[0].Files, want[:1]) || got.MoreFiles != 2 {
+		t.Errorf("read %+v", got)
+	}
+	got = FromAccountImportFileToEntity(strings.NewReader(`{"kind":"account","version":1,"tasks":[{"title":"A","attachments":{"id":"f"}},{"title":"B","attachments":null},{"title":"C","attachments":[` + strings.Repeat("{},", 9) + `{}]},{"title":"D","attachments":[{}]}]}`))
+	if got == nil || len(got.Tasks) != 4 || got.Tasks[0].Files != nil || got.Tasks[1].Files != nil || len(got.Tasks[2].Files) != 7 || got.Tasks[3].Files != nil || got.MoreFiles != 4 {
 		t.Errorf("read %+v", got)
 	}
 }

@@ -33,7 +33,14 @@ func TestAccountImportPlannerWorksOnEntities(t *testing.T) {
 		Triggers:   []int64{9},
 		PersonLeft: true,
 		Skills:     []model.Skill{{ID: 10, Name: "ship"}},
-		Last:       &model.AccountImport{ExportedAt: at, ImportedAt: at, JobID: 9, Sections: `{"teams":"2026-12-07T10:00:00Z"}`, Result: `{"tasks":4}`, Held: `{"files":[{"exportedAt":"2026-12-07T10:00:00Z","ids":[5]}],"workspaces":{"6":7}}`},
+		Files: model.AccountImportFilesHere{
+			Tasks: map[int64][]string{5: {"a.png"}}, Docs: map[int64][]string{6: nil},
+			Messages: map[model.AccountImportMessageKey]model.AccountImportMessageHere{{TaskID: 5, At: 1}: {ID: 11, Files: []string{"b.png"}}},
+			Known: map[model.AccountImportFileKey]int16{
+				{TaskID: 5, SourceID: "in"}: model.AccountImportFileDone, {TaskID: 5, SourceID: "waits"}: model.AccountImportFileWaiting, {DocID: 6, SourceID: "failed"}: model.AccountImportFileFailed,
+			},
+		},
+		Last: &model.AccountImport{ExportedAt: at, ImportedAt: at, JobID: 9, Sections: `{"teams":"2026-12-07T10:00:00Z"}`, Result: `{"tasks":4}`, Held: `{"files":[{"exportedAt":"2026-12-07T10:00:00Z","ids":[5]}],"workspaces":{"6":7}}`},
 	}
 	want := entity.AccountImportState{
 		SupervisorID: 1,
@@ -50,7 +57,12 @@ func TestAccountImportPlannerWorksOnEntities(t *testing.T) {
 		Triggers:     map[int64]bool{9: true},
 		PersonLeft:   true,
 		Skills:       map[string]int64{"ship": 10},
-		Last:         &entity.AccountImportLast{ExportedAt: at, ImportedAt: at, JobID: 9, Sections: map[string]time.Time{"teams": at}, Imported: entity.AccountImported{Tasks: 4}, Held: entity.AccountImportHeldBack{Files: []entity.AccountImportHeldFile{{ExportedAt: at, IDs: []int64{5}}}, Workspaces: map[int64]int64{6: 7}}},
+		Files: entity.AccountImportFilesHere{
+			Tasks: map[int64][]string{5: {"a.png"}}, Docs: map[int64][]string{6: nil},
+			Messages: map[entity.AccountImportMessageKey]entity.AccountImportMessageHere{{TaskID: 5, At: 1}: {ID: 11, Files: []string{"b.png"}}},
+			Known:    map[entity.AccountImportFileKey]bool{{TaskID: 5, SourceID: "in"}: true, {TaskID: 5, SourceID: "waits"}: false},
+		},
+		Last: &entity.AccountImportLast{ExportedAt: at, ImportedAt: at, JobID: 9, Sections: map[string]time.Time{"teams": at}, Imported: entity.AccountImported{Tasks: 4}, Held: entity.AccountImportHeldBack{Files: []entity.AccountImportHeldFile{{ExportedAt: at, IDs: []int64{5}}}, Workspaces: map[int64]int64{6: 7}}},
 	}
 	failing := error(errors.New("refused"))
 	plan := FromAccountImportPlannerToModel(func(got entity.AccountImportState) (entity.AccountImportPlan, error) {

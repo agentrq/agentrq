@@ -38,9 +38,9 @@ func TestSaveAttachments_LinksAndDropsCallerURLs(t *testing.T) {
 	e := newTestController(t)
 	e.idgen.EXPECT().NextID().Return(int64(62))
 	atts := []entity.Attachment{
-		{ID: "mine", Filename: "a.png", MimeType: "image/png", Data: "cG5n", URL: "https://evil.example/a"},
+		{ID: "mine", Filename: "a.png", MimeType: "image/png", Data: "cG5n", URL: "https://evil.example/a", Size: 99},
 		// No data, so nothing is stored: the link the caller made up still goes.
-		{ID: "ref", Filename: "b.png", URL: "https://evil.example/b"},
+		{ID: "ref", Filename: "b.png", URL: "https://evil.example/b", Size: 99},
 	}
 	store := newPublicStore(t)
 	SaveAttachments(store, e.idgen, 1, 2, atts)
@@ -50,7 +50,7 @@ func TestSaveAttachments_LinksAndDropsCallerURLs(t *testing.T) {
 		t.Fatalf("id %q", id)
 	}
 	want := []entity.Attachment{
-		{ID: id, Filename: "a.png", MimeType: "image/png", URL: filesURL + "/w-00000000001/00000000002/" + id},
+		{ID: id, Filename: "a.png", MimeType: "image/png", URL: filesURL + "/w-00000000001/00000000002/" + id, Size: 3},
 		{ID: "ref", Filename: "b.png"},
 	}
 	if !reflect.DeepEqual(atts, want) {

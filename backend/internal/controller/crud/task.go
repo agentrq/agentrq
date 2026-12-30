@@ -6,6 +6,7 @@ package crud
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1485,20 +1486,30 @@ func (c *controller) unsaveIfTaskGone(ctx context.Context, taskID, userID int64,
 	}
 }
 
+// decodedSize is how many bytes data, base64, is; as decoding does, it reads
+// past the ends of lines.
+func decodedSize(data string) int64 {
+	data = strings.TrimRight(data, "=\r\n")
+	return int64(base64.RawStdEncoding.DecodedLen(len(data) - strings.Count(data, "\n") - strings.Count(data, "\r")))
+}
+
 // SaveAttachments stores each attachment of a task that carries data, and
-// records its public link when the store makes one. A url the caller sent is
-// dropped: only the store makes links, so nobody can plant one.
+// records its size, and its public link when the store makes one. What the
+// caller sent of either is dropped: only the store makes links, so nobody can
+// plant one.
 func SaveAttachments(store storage.Service, ids idgen.Service, workspaceID, taskID int64, atts []entity.Attachment) {
 	for i := range atts {
-		atts[i].URL = ""
+		atts[i].URL, atts[i].Size = "", 0
 		if atts[i].Data != "" || atts[i].Raw != nil {
 			// Always generate a server-controlled ID; never trust caller-provided IDs.
 			// This prevents slug-keyed files that break the download path.
 			atts[i].ID = monoflake.ID(ids.NextID()).String()
 			if atts[i].Raw != nil {
+				atts[i].Size = int64(len(*atts[i].Raw))
 				atts[i].URL, _ = storage.SaveRawAttachment(store, workspaceID, taskID, atts[i].ID, *atts[i].Raw, atts[i].MimeType)
 				atts[i].Raw = nil
 			} else {
+				atts[i].Size = decodedSize(atts[i].Data)
 				atts[i].URL, _ = storage.SaveAttachment(store, workspaceID, taskID, atts[i].ID, atts[i].Data, atts[i].MimeType)
 			}
 			atts[i].Data = "" // clear from metadata

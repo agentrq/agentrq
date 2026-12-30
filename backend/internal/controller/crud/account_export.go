@@ -239,7 +239,7 @@ func (x *accountExport) panoDocs(ctx context.Context) error {
 		}
 		of := map[int64][]entity.AccountExportFile{}
 		for _, f := range files {
-			of[f.DocID] = append(of[f.DocID], mapper.FromPanoFileModelToAccountExport(f, storage.BucketURL(x.c.panoStorage, f.StorageID, "")))
+			of[f.DocID] = append(of[f.DocID], mapper.FromPanoFileModelToAccountExport(f, storage.ShareURL(x.c.panoStorage, f.StorageID, "")))
 		}
 		var out entity.AccountExport
 		for _, d := range docs {
@@ -442,5 +442,5 @@ func (c *controller) attachmentURL(id, saved string) string {
 	if key == "" {
 		return ""
 	}
-	return storage.BucketURL(c.storage, key, saved)
+	return storage.ShareURL(c.storage, key, saved)
 }

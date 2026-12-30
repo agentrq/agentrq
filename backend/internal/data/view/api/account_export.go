@@ -199,14 +199,14 @@ type (
 
 	// AccountExportFile is an attachment, or a file of a Pano doc, whose content
 	// is not in the file. Each is part of the record it is of: of a message by
-	// its createdAt, as messages have no ids here. An import reads past them,
-	// which is why the records below are not those it reads: a file could make
-	// the lists any length.
+	// its createdAt, as messages have no ids here. An import reads them
+	// one by one, which is why the records below are not those it reads: a file
+	// could make the lists any length.
 	AccountExportFile struct {
 		ID   string `json:"id"`
 		Name string `json:"name"`
 		Type string `json:"type"`
-		// Size is in bytes; an attachment's is not known.
+		// Size is in bytes; that of an older attachment is not known.
 		Size int64 `json:"size,omitempty"`
 		// URL is where anybody can read it; none on a server that keeps no
 		// lasting public links.

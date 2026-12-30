@@ -411,6 +411,50 @@ type (
 		// JSON; empty until the job ended, and for one that failed. A running
 		// job of an add-on's kind that has one is written already.
 		Result string `gorm:"type:text"`
+		// FilesEndedAt is when the last of its AccountImportFiles was in or
+		// given up; nil before that, and for a job with none.
+		FilesEndedAt *time.Time
+	}
+
+	// AccountImportFile is a file a message, a task or a Pano doc had on the
+	// server an import came from, fetched after the import. One that is in
+	// stays, so that a later export of that server does not bring it twice.
+	AccountImportFile struct {
+		ID        int64     `gorm:"primaryKey;autoIncrement:false"`
+		UserID    int64     `gorm:"not null;index:idx_account_import_files_user_id_ended_at,priority:1"`
+		JobID     int64     `gorm:"not null;index:idx_account_import_files_job_id"`
+		CreatedAt time.Time `gorm:"not null"`
+		// TaskID and MessageID, 0 for the task's own, or DocID say what it is
+		// of. SourceID is its id on the other server, only ever compared.
+		TaskID    int64  `gorm:"not null;default:0;uniqueIndex:uk_account_import_files_task_id_message_id_doc_id_source_id,priority:1"`
+		MessageID int64  `gorm:"not null;default:0;uniqueIndex:uk_account_import_files_task_id_message_id_doc_id_source_id,priority:2"`
+		DocID     int64  `gorm:"not null;default:0;uniqueIndex:uk_account_import_files_task_id_message_id_doc_id_source_id,priority:3"`
+		SourceID  string `gorm:"size:64;not null;uniqueIndex:uk_account_import_files_task_id_message_id_doc_id_source_id,priority:4"`
+		// Linked is whether its doc names it. FollowsTaskID is, for a file of a
+		// scheduled run, the schedule whose own file it is: that one is
+		// fetched, and the run names it, as runs do.
+		Linked        bool  `gorm:"not null;default:false"`
+		FollowsTaskID int64 `gorm:"not null;default:0"`
+		// Link is where it is fetched from, and as good as a key to it: empty
+		// once the file ended, and never shown or logged. Host is its host.
+		Link string `gorm:"type:text;not null"`
+		Host string `gorm:"size:255;not null;default:''"`
+		// Name is empty once the file is in, which has it from then on.
+		Name     string `gorm:"size:255;not null;default:''"`
+		MimeType string `gorm:"size:255;not null;default:''"`
+		// Size is what the other server said, 0 for unknown, and once the file
+		// is in what it is.
+		Size int64 `gorm:"not null;default:0"`
+		// Status is one of the AccountImportFile* statuses below, and Reason
+		// why a file failed, as a code.
+		Status int16  `gorm:"not null"`
+		Reason string `gorm:"size:32;not null;default:''"`
+		// Attempts counts its claims, and names the last one. DueAt is when it
+		// may be claimed next: a claim moves it, so a file whose server died
+		// is due again by itself.
+		Attempts int        `gorm:"not null;default:0"`
+		DueAt    time.Time  `gorm:"not null;index:idx_account_import_files_due_at,where:status = 1"`
+		EndedAt  *time.Time `gorm:"index:idx_account_import_files_user_id_ended_at,priority:2"`
 	}
 
 	// Preset is a message kept for a workspace, which the composer puts in
@@ -1522,6 +1566,13 @@ func (w Workspace) IsSupervisor() bool {
 // ToolCallOutputMaxLen caps ToolCall.Output, in characters: the repository
 // trims anything longer before it is written.
 const ToolCallOutputMaxLen = 2000
+
+// The statuses of an AccountImportFile, as they are stored.
+const (
+	AccountImportFileWaiting int16 = iota + 1
+	AccountImportFileDone
+	AccountImportFileFailed
+)
 
 // An AccountImportJob's Status. Stored, so never renumbered or reused.
 const (

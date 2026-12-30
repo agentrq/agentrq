@@ -46,6 +46,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/flatfiles"
 	"github.com/agentrq/agentrq/backend/internal/controller/forkmerge"
 	"github.com/agentrq/agentrq/backend/internal/controller/hook"
+	"github.com/agentrq/agentrq/backend/internal/controller/importfiles"
 	"github.com/agentrq/agentrq/backend/internal/controller/livestream"
 	"github.com/agentrq/agentrq/backend/internal/controller/loginicon"
 	"github.com/agentrq/agentrq/backend/internal/controller/machine"
@@ -105,6 +106,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/kv"
 	"github.com/agentrq/agentrq/backend/internal/service/latencyaggregator"
 	"github.com/agentrq/agentrq/backend/internal/service/license"
+	"github.com/agentrq/agentrq/backend/internal/service/linkedfile"
 	svclog "github.com/agentrq/agentrq/backend/internal/service/log"
 	"github.com/agentrq/agentrq/backend/internal/service/memq"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
@@ -238,6 +240,13 @@ type (
 			MaxImportsPerDay int `yaml:"maxImportsPerDay"`
 			// ImportMaxMB is the most such a file may be; 0 is the default.
 			ImportMaxMB int `yaml:"importMaxMb"`
+			// ImportFileHosts are the hosts, comma separated, an import's files
+			// are fetched from; none fetches none. ImportMaxFiles is how many
+			// of them an import has, and ImportFilesMaxMB how many MB an
+			// account gets in 24 hours; 0 is the default of either.
+			ImportFileHosts  string `yaml:"importFileHosts"`
+			ImportMaxFiles   int    `yaml:"importMaxFiles"`
+			ImportFilesMaxMB int    `yaml:"importFilesMaxMb"`
 			// Whether nobody may export an account, a team or a project.
 			ExportsOff        bool `yaml:"exportsOff"`
 			TeamExportsOff    bool `yaml:"teamExportsOff"`
@@ -978,6 +987,7 @@ func New(cfg Config) (*App, error) {
 		Work:         bigWork,
 		OneWriter:    db.Conn(context.Background()).Dialector.Name() != "postgres",
 	})
+	importFiles := importfiles.New(importfiles.Params{Repository: repo, Adder: crudCtrl, Getter: linkedfile.New(), Closed: closed.Closed})
 	uploads := &handlerapi.Uploads{}
 
 	pushCtrl := pushctrl.New(pushctrl.Params{
@@ -1458,7 +1468,7 @@ func New(cfg Config) (*App, error) {
 	// announces the runs that came due while no server ran.
 	// And the crud controller's workers, all of them started by now.
 	jobs = append(jobs, scheduler.New(repo, ids, bus, pubsubSvc, closed.Closed).Start(jobsCtx), ending(crudCtrl.WaitForWorkers),
-		ending(func() { importCtrl.Run(jobsCtx) }))
+		ending(func() { importCtrl.Run(jobsCtx) }), ending(func() { importFiles.Run(jobsCtx) }))
 
 	if cluster != nil {
 		cluster.serve()
@@ -2022,12 +2032,18 @@ func applyLimits(cfg Config) error {
 	crud.AccountMaxExportsPerDay = cfg.Account.MaxExportsPerDay
 	accountimport.MaxPerDay = cfg.Account.MaxImportsPerDay
 	entity.AccountImportMaxMB = cmp.Or(cfg.Account.ImportMaxMB, entity.DefaultAccountImportMaxMB)
+	entity.AccountImportFileHosts, _ = linkedfile.ParseHosts(cfg.Account.ImportFileHosts) // checked above
+	entity.AccountImportMaxFiles = cmp.Or(cfg.Account.ImportMaxFiles, entity.DefaultAccountImportMaxFiles)
+	entity.AccountImportFilesMaxMB = cmp.Or(cfg.Account.ImportFilesMaxMB, entity.DefaultAccountImportFilesMaxMB)
 	entity.ExportsOff = entity.ExportSwitches{Accounts: cfg.Account.ExportsOff, Teams: cfg.Account.TeamExportsOff, Projects: cfg.Account.ProjectExportsOff}
 	return nil
 }
 
 // checkLimits refuses a limit out of its range.
 func checkLimits(cfg Config) error {
+	if _, err := linkedfile.ParseHosts(cfg.Account.ImportFileHosts); err != nil {
+		return fmt.Errorf("account.importFileHosts: %w", err)
+	}
 	switch {
 	case cfg.Memory.MaxFileSize < 0 || cfg.Memory.MaxFileSize > model.MaxMemoryContentBytes:
 		return fmt.Errorf("memory.maxFileSize: %d bytes is not between 0 and %d", cfg.Memory.MaxFileSize, model.MaxMemoryContentBytes)
@@ -2047,6 +2063,10 @@ func checkLimits(cfg Config) error {
 		return fmt.Errorf("account.maxImportsPerDay: %d is negative", cfg.Account.MaxImportsPerDay)
 	case cfg.Account.ImportMaxMB < 0 || cfg.Account.ImportMaxMB > entity.MostAccountImportMaxMB:
 		return fmt.Errorf("account.importMaxMb: %d is not between 0 and %d", cfg.Account.ImportMaxMB, entity.MostAccountImportMaxMB)
+	case cfg.Account.ImportMaxFiles < 0 || cfg.Account.ImportMaxFiles > entity.MostAccountImportMaxFiles:
+		return fmt.Errorf("account.importMaxFiles: %d is not between 0 and %d", cfg.Account.ImportMaxFiles, entity.MostAccountImportMaxFiles)
+	case cfg.Account.ImportFilesMaxMB < 0:
+		return fmt.Errorf("account.importFilesMaxMb: %d is negative", cfg.Account.ImportFilesMaxMB)
 	}
 	return nil
 }

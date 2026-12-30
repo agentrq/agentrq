@@ -155,6 +155,9 @@ export const CONFIG_HELP = {
   'account.exportsOff': { help: 'Lets nobody download their account\'s data. Imports go on.', more: 'Settings › Profile then says that you switched it off. Whoever wants to move, or a copy of their data, has to ask you.' },
   'account.teamExportsOff': { help: 'Lets nobody export a team, and leaves teams out of an account\'s file.', more: 'The file\'s notes say so. Needs the Teams add-on.' },
   'account.projectExportsOff': { help: 'Lets nobody export projects: they are left out of an account\'s file and a team\'s.', more: 'The file\'s notes say so. Needs the Projects add-on.' },
+  'account.importFileHosts': { help: 'The hosts an import\'s attachments and Pano files are fetched from, comma separated.', more: 'In full, such as files.example.com: the old server\'s, and its bucket\'s when its links lead there. Only by https, and never from a private address. Empty, no file is fetched.' },
+  'account.importMaxFiles': { help: 'How many of those files one import may have. From 1 to 100000.', more: 'Whoever has more imports the same file again, and gets the next ones.', unit: 'files' },
+  'account.importFilesMaxMb': { help: 'How much of those files one account may get.', more: 'In any 24 hours, counted across all instances. Somebody who has more imports the same file again a day later, and gets the rest.', unit: 'MB a day' },
 
   mcp: 'The MCP servers agents connect to.',
   'mcp.openaiAppsChallenge': { help: 'The domain verification token for an OpenAI plugin submission.', more: 'Served at /.well-known/openai-apps-challenge. With none, that address answers 404.', empty: 'None' },

@@ -23,7 +23,7 @@ func FromAttachmentsToAccountExport(raw datatypes.JSON, link func(id, saved stri
 	}
 	out := make([]entity.AccountExportFile, len(atts))
 	for i, a := range atts {
-		out[i] = entity.AccountExportFile{ID: a.ID, Name: a.Filename, Type: a.MimeType, URL: link(a.ID, a.URL)}
+		out[i] = entity.AccountExportFile{ID: a.ID, Name: a.Filename, Type: a.MimeType, Size: a.Size, URL: link(a.ID, a.URL)}
 	}
 	return out
 }
