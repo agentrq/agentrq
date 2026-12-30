@@ -308,6 +308,9 @@ the log (`dberr.Public`). Hand it the error, wrapped with `%w`, never `%v` or
 - **A save writes its workspace's row, unchanged, before the memory.** An agent
   outlives its workspace, and without it a late save leaves a memory nobody can
   see or delete. A lock alone is missed by the emptying of an account.
+- **Every start deletes the memories whose workspace has no row**, but those
+  under an id `workspace_id_resets` names. A change of a workspace's id must move
+  them and be recorded there in one transaction, or they are lost.
 - `memory.md` is the default for both tools and is meant to stay an index of the
   other named memories, linking them as `memory://<name>`. The server
   instructions tell connecting agents to load it first.

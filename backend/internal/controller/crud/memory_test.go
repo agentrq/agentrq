@@ -14,6 +14,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/golang/mock/gomock"
+	"github.com/mustafaturan/monoflake"
 )
 
 func storedMemory(name, content string) model.Memory {
@@ -178,4 +179,53 @@ func TestMemories_ReportStorageFailures(t *testing.T) {
 			t.Errorf("got %v, want ErrNotFound", err)
 		}
 	})
+}
+
+// The sweep goes on until a batch is not full, says how many went even when it
+// fails half way, and leaves a line of the trail for each.
+func TestDeleteOrphanedMemories(t *testing.T) {
+	batch := func(n int) []model.Memory {
+		out := make([]model.Memory, n)
+		for i := range out {
+			out[i] = model.Memory{ID: int64(i + 1), UserID: testUserID, WorkspaceID: 9, Name: "gone.md"}
+		}
+		return out
+	}
+	away := errors.New("away")
+	for name, tc := range map[string]struct {
+		batches []int
+		err     error
+		want    int
+	}{
+		"none":        {batches: []int{0}},
+		"a few":       {batches: []int{3}, want: 3},
+		"two batches": {batches: []int{orphanedMemoryBatch, 1}, want: orphanedMemoryBatch + 1},
+		"a fault":     {batches: []int{orphanedMemoryBatch}, err: away, want: orphanedMemoryBatch},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newTestController(t)
+			trail := auditLines(t)
+			var calls []*gomock.Call
+			for _, n := range tc.batches {
+				calls = append(calls, e.repo.EXPECT().SystemDeleteOrphanedMemories(gomock.Any(), orphanedMemoryBatch).Return(batch(n), nil))
+			}
+			if tc.err != nil {
+				calls = append(calls, e.repo.EXPECT().SystemDeleteOrphanedMemories(gomock.Any(), orphanedMemoryBatch).Return(nil, tc.err))
+			}
+			gomock.InOrder(calls...)
+
+			n, err := e.controller.DeleteOrphanedMemories(context.Background())
+			if n != tc.want || !errors.Is(err, tc.err) {
+				t.Errorf("deleted %d, %v, want %d, %v", n, err, tc.want, tc.err)
+			}
+			lines := trail()
+			if len(lines) != tc.want {
+				t.Fatalf("%d lines of the trail, want %d", len(lines), tc.want)
+			}
+			for _, l := range lines {
+				checkAuditLine(t, []map[string]any{l}, map[string]any{"action": "workspace.memory.sweep", "actor": "system", "memory_name": "gone.md",
+					"user_id": monoflake.ID(testUserID).String(), "workspace_id": monoflake.ID(9).String()})
+			}
+		})
+	}
 }

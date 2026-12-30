@@ -31,6 +31,9 @@ const (
 	AccountPanoExpire     Action = "account.pano.expire"
 	WorkspaceMemorySave   Action = "workspace.memory.save"
 	WorkspaceMemoryDelete Action = "workspace.memory.delete"
+	// WorkspaceMemorySweep is the server's own: a memory whose workspace was
+	// deleted without it.
+	WorkspaceMemorySweep Action = "workspace.memory.sweep"
 )
 
 // Workspaces and their settings.
