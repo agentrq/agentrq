@@ -140,9 +140,9 @@ describe('useAgentDraft', () => {
   function setup() {
     const taskId = ref('t1')
     let handler
-    const { draft, seed } = useAgentDraft(taskId, (fn) => { handler = fn })
+    const { draft, seed, asked } = useAgentDraft(taskId, (fn) => { handler = fn })
     const send = (type, payload) => handler({ type, payload })
-    return { taskId, draft, seed, send }
+    return { taskId, draft, seed, asked, send }
   }
 
   it('follows the task\'s frames and nothing else', () => {
@@ -166,6 +166,21 @@ describe('useAgentDraft', () => {
     seed({ turn: 8, text: 'x' })
     expect(draft.value.thought).toBe('')
     seed(undefined)
+    expect(draft.value).toBe(null)
+  })
+
+  it('is not put back by a read sent before its last frames', () => {
+    const { draft, seed, asked, send } = setup()
+    seed({ turn: 7, text: 'So' })
+    asked()
+    seed({ turn: 7, text: 'So far' }, { kept: true })
+    expect(draft.value.text).toBe('So far')
+    send('agent.draft', { taskId: 't1', turn: 7, offset: 6, text: ' good' })
+    seed({ turn: 7, text: 'So far' }, { kept: true })
+    expect(draft.value.text).toBe('So far good')
+    asked()
+    send('agent.draft', { taskId: 't1', done: true })
+    seed({ turn: 7, text: 'So far good' }, { kept: true })
     expect(draft.value).toBe(null)
   })
 })

@@ -25,10 +25,7 @@ test('a message sent while the agent is away says so, and reaches it when it is 
   let stream = await openStream(origin, token, session)
   const task = await createTask(page, workspace.id, unique('waiting'), 'notstarted')
   await setTaskStatus(page, workspace.id, task.id, 'ongoing')
-  // Asked for once the page has the task: a message sent before that is not shown.
-  const loaded = page.waitForResponse((r) => r.url().endsWith(`/tasks/${task.id}/plan`))
   await page.goto(`/workspaces/${workspace.id}/tasks/${task.id}`)
-  await loaded
 
   stream.close()
   await page.waitForTimeout(500)
@@ -71,5 +68,27 @@ test('a message sent while the agent is away says so, and reaches it when it is 
   expect(await place(), 'the page as the line goes').toBe(shown)
   stream.close()
   await answering
+  await setTaskStatus(page, workspace.id, task.id, 'completed')
+})
+
+test('a message sent while the task page loads is shown without a reload', async ({ page, workspace }) => {
+  const task = await createTask(page, workspace.id, unique('loading'), 'notstarted')
+  // The first answer is held back: read before the message, seen after it.
+  let release
+  const released = new Promise((resolve) => { release = resolve })
+  let held
+  const holding = new Promise((resolve) => { held = resolve })
+  await page.route(`**/api/v1/workspaces/${workspace.id}/tasks/${task.id}`, async (route) => {
+    const response = await route.fetch()
+    held()
+    await released
+    await route.fulfill({ response })
+  }, { times: 1 })
+  await page.goto(`/workspaces/${workspace.id}/tasks/${task.id}`)
+  await holding
+  const text = unique('meanwhile')
+  await replyToTask(page, workspace.id, task.id, text)
+  release()
+  await expect(page.locator('[data-minimap-id]', { hasText: text })).toBeVisible()
   await setTaskStatus(page, workspace.id, task.id, 'completed')
 })

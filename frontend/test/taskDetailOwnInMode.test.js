@@ -22,11 +22,12 @@ vi.mock('vue-router', () => ({
 const events = ref([])
 const isConnected = ref(false)
 let streamOf
+let handlers = []
 vi.mock('../src/useEventBus', () => ({
   useEventBus: (workspaceId) => {
     // The page's own stream, not the account's one its parts listen to.
     if (workspaceId) streamOf = workspaceId
-    return { connect() {}, disconnect() {}, onEvent: () => () => {}, events, isConnected }
+    return { connect() {}, disconnect() {}, onEvent: (fn) => { handlers.push(fn); return () => {} }, events, isConnected }
   },
 }))
 
@@ -137,6 +138,7 @@ beforeEach(() => {
   localStorage.clear()
   events.value = []
   isConnected.value = false
+  handlers = []
   replace.mockReset()
   getTask.mockReset().mockImplementation(async (_ws, id) => ({ task: task({ id }) }))
   read.mockReset().mockImplementation(async (_key, id) => ({ task: task({ id }), workspace: { id: 'ws2', name: 'Theirs' }, owner: { userId: 'u2', name: 'Sam' } }))
@@ -203,7 +205,7 @@ describe('a task opened in a read-only page mode', () => {
     expect(el.querySelector('[data-test="task-blockers"]')).toBeNull()
   })
 
-  it('gets the chat box once your workspaces are known, reading the task once more', async () => {
+  it('gets the chat box once your workspaces are known, reading the task again', async () => {
     open('ws1')
     const el = await mount([])
     expect(chatBox(el)).toBeNull()
@@ -217,7 +219,33 @@ describe('a task opened in a read-only page mode', () => {
     await settle()
 
     expect(chatBox(el)).toBeTruthy()
-    expect(getTask).toHaveBeenCalledTimes(1)
+    // Once more after that: its stream opened only after the read.
+    expect(getTask).toHaveBeenCalledTimes(2)
+  })
+
+  it('shows what was said on somebody else\'s while the page loaded', async () => {
+    const theirs = (extra) => ({ task: task(extra), workspace: { id: 'ws2', name: 'Theirs' }, owner: { userId: 'u2', name: 'Sam' } })
+    let answer
+    read.mockReset()
+      .mockImplementationOnce(() => new Promise((resolve) => { answer = () => resolve(theirs()) }))
+      .mockResolvedValue(theirs({ messages: [card, { id: 'm2', sender: 'human', text: 'Said meanwhile', createdAt }] }))
+    open('ws2')
+    const el = await mount([mine])
+    for (const fn of handlers) {
+      fn({ type: 'task.updated', payload: { id: 't1' } })
+      fn({ type: 'crew.task.updated', payload: { id: 't1' } })
+    }
+    answer()
+    await settle()
+    expect(read).toHaveBeenCalledTimes(2)
+    expect(el.textContent).toContain('Said meanwhile')
+  })
+
+  it('says so when somebody else\'s is not there to read', async () => {
+    read.mockReset().mockRejectedValue(Object.assign(new Error('not found'), { status: 404 }))
+    open('ws2')
+    const el = await mount([mine])
+    expect(el.textContent).toContain('No longer shared')
   })
 
   it('reads it again at the first reconnect when your workspace\'s stream was open already', async () => {
