@@ -475,7 +475,7 @@ describe('each tool calls the interface the way the UI does', () => {
       'createTask',
       { workspaceId: 'ws1', title: 'T', body: 'B' },
       'createTask',
-      ['ws1', 'T', 'B', 'agent', [], 'notstarted', '', false, '', '', false],
+      ['ws1', 'T', 'B', 'agent', [], 'notstarted', '', false, '', '', false, '', null, []],
     ],
     [
       'createTask',
@@ -490,10 +490,12 @@ describe('each tool calls the interface the way the UI does', () => {
         eventId: 'e1',
         workflowId: 'wf1',
         clearContext: true,
+        blockerTaskIds: ['t2'],
       },
       'createTask',
-      ['ws1', 'T', 'B', 'human', [], 'ongoing', '0 9 * * *', true, 'e1', 'wf1', true],
+      ['ws1', 'T', 'B', 'human', [], 'ongoing', '0 9 * * *', true, 'e1', 'wf1', true, '', null, ['t2']],
     ],
+    ['updateTaskBlockers', { workspaceId: 'ws1', taskId: 't1', addTaskIds: ['t2'] }, 'updateTaskBlockers', ['ws1', 't1', { addTaskIds: ['t2'], removeTaskIds: undefined }]],
     ['replyToTask', { workspaceId: 'ws1', taskId: 't1', text: 'hi' }, 'replyToTask', ['ws1', 't1', 'hi']],
     [
       'respondToTask',

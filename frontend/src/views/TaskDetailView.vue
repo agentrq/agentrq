@@ -193,6 +193,9 @@
             <TaskTimeline class="@min-[48rem]:hidden" compact :transitions="timelineTransitions" :current-tone="taskStatusTone(task)" />
           </div>
 
+          <TaskBlockers v-if="!inMode" class="mb-1" :task="task" :workspace-id="workspaceId" :blocked-by="blockedBy" :blocks="blocks" :read-only="offline || readOnly" @changed="blockersChanged" @stale="readAround" />
+          <WaitingOnLabel v-else class="mb-1" :task="task" />
+
           <!-- The progress card the person pinned: here, out of the scrolling conversation, and still updated in place -->
           <A2uiPinnedCard v-for="m in [cardPins.pinnedCard(task.messages)].filter(Boolean)" :key="m.id" class="mb-1" :message="m" :workspace-id="workspaceId"
                           :collapsed="cardPins.isCollapsed('pinned:' + m.id)" @toggle="cardPins.toggleCollapsed('pinned:' + m.id)" @unpin="cardPins.togglePin(m.id)"
@@ -1180,6 +1183,9 @@ import SegmentedControl from '../components/SegmentedControl.vue';
 import { isCardMetadata } from '../a2ui/surface.js';
 import TaskPlanPanel from '../components/TaskPlanPanel.vue';
 import TaskLinksPanel from '../components/TaskLinksPanel.vue';
+import TaskBlockers from '../components/TaskBlockers.vue';
+import WaitingOnLabel from '../components/WaitingOnLabel.vue';
+import { coalesce } from '../composables/useWorkspaceOverview';
 import ChatMinimap from '../components/ChatMinimap.vue';
 import { minimapEntries, minimapWindow, useChatMinimap, useAutoscrollPause } from '../composables/useChatMinimap';
 import { useTaskPlan, planCommentText } from '../composables/useTaskPlan';
@@ -1301,6 +1307,21 @@ function named(m) {
 }
 // The Pano docs linked to the task, for its links.
 const panoDocs = ref([]);
+// The tasks this one waits on, and those waiting on it.
+const blockedBy = ref([]);
+const blocks = ref([]);
+function setBlockers(res) {
+  blockedBy.value = res?.blockedBy || [];
+  blocks.value = res?.blocks || [];
+}
+// Counts the changes made here: a read asked for before one is older than it.
+let linkChanges = 0;
+function blockersChanged(res) {
+  if (res.task.id !== taskId.value) return;
+  linkChanges++;
+  setBlockers(res);
+  task.value = applyTaskUpdate(task.value, res.task);
+}
 const user = ref(null);
 
 const titleInput = ref(null);
@@ -2239,6 +2260,7 @@ async function load({ again = false } = {}) {
     if (!kept) isDescriptionCollapsed.value = !tRes.task.body || !!tRes.task.messages?.length;
     stateTransitions.value = tRes.stateTransitions || [];
     panoDocs.value = tRes.panoDocs || [];
+    setBlockers(tRes);
     seedAgentDraft(tRes.agentDraft);
     cacheTask(sharedCache(), tRes.task);
     loadTaskPlan(workspaceId.value, taskId.value);
@@ -2306,6 +2328,7 @@ watch(() => route.params.taskId, (newTaskId, oldTaskId) => {
     disconnect();
     stateTransitions.value = [];
     panoDocs.value = [];
+    setBlockers();
     load();
   }
 });
@@ -2738,21 +2761,25 @@ function formatDateTime(dateStr) {
 
 // A status change, from whichever side made it, is a new transition: fetch
 // the history again rather than guess the row the server wrote, the Pano
-// docs, which the agent may have linked meanwhile, and the note it was handed,
-// which only the single-task read carries.
-watch(() => task.value?.status, async (status, previous) => {
-  if (!previous || status === previous || inMode.value) return;
+// docs, which the agent may have linked meanwhile, the note it was handed,
+// which only the single-task read carries, and the tasks it waits on.
+const readAround = coalesce(async () => {
   const forTask = taskId.value;
+  const before = linkChanges;
   try {
     const res = await getTask(workspaceId.value, forTask);
     if (taskId.value === forTask) {
       stateTransitions.value = res.stateTransitions || [];
       panoDocs.value = res.panoDocs || [];
+      if (before === linkChanges) setBlockers(res);
       if (res.task && task.value) task.value = { ...task.value, agentNote: res.task.agentNote };
     }
   } catch {
     // The timeline keeps what it had; the next change tries again.
   }
+});
+watch(() => task.value?.status, (status, previous) => {
+  if (previous && !inMode.value) readAround();
 });
 
 // Global SSE listener to update local task state

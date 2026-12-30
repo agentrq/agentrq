@@ -1403,7 +1403,7 @@ describe('the chat with the supervisor', () => {
     expect(await sent).toEqual({ id: 't1', workspaceId: 's' });
     expect(api.createTask).toHaveBeenCalledWith(
       's', 'Post the plan', panoChatTask('Post the plan').body,
-      'agent', [], 'notstarted', '', false, '', '', false, '', null,
+      'agent', [], 'notstarted', '', false, '', '', false, '', null, [],
     );
     expect(chat.message.value).toBe('');
     expect(chat.sending.value).toBe(false);
@@ -1418,7 +1418,7 @@ describe('the chat with the supervisor', () => {
     await chat.send();
     expect(api.createTask).toHaveBeenCalledWith(
       's', 'Add the tag step', panoChatTask('Add the tag step', doc).body,
-      'agent', [], 'notstarted', '', false, '', '', false, 'd1', null,
+      'agent', [], 'notstarted', '', false, '', '', false, 'd1', null, [],
     );
     expect(chat.doc.value).toBeNull();
   });
@@ -1491,7 +1491,7 @@ describe('the chat with the supervisor', () => {
       expect(api.createTask).toHaveBeenCalledWith(
         's', 'Post the plan', panoChatTask('Post the plan').body,
         'human', [{ filename: 'plan.md', mimeType: 'text/markdown', data: 'IyBwbGFu' }],
-        'cron', '0 * * * *', false, 'e1', 'w1', true, '', null,
+        'cron', '0 * * * *', false, 'e1', 'w1', true, '', null, [],
       );
     });
 
@@ -1502,7 +1502,7 @@ describe('the chat with the supervisor', () => {
       chat.opts.agentChoice.value = { agent: 'claude-acp', model: 'opus', effort: 'high' };
       chat.message.value = 'Post the plan';
       await chat.send();
-      expect(api.createTask.mock.calls[0].at(-1)).toEqual({ agent: 'claude-acp', model: 'opus', effort: 'high' });
+      expect(api.createTask.mock.calls[0].at(-2)).toEqual({ agent: 'claude-acp', model: 'opus', effort: 'high' });
       expect(chat.opts.agentChoice.value).toBe(null);
     });
 

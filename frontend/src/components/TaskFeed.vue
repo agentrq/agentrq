@@ -130,6 +130,8 @@
                 </div>
               </div>
 
+              <WaitingOnLabel :task="t" class="mt-2" />
+
               <div v-if="t.status === 'cron' && t.cronSchedule" class="mt-2 flex items-center gap-1.5 text-[9px] text-gray-500 dark:text-zinc-500 font-medium uppercase tracking-tight">
                 <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
                 <span>{{ getNextRunLabel(t.cronSchedule, t.missedAt) }}</span>
@@ -158,6 +160,7 @@ import cronParser from 'cron-parser';
 import { deleteTask, respondToTask, updateTaskOrder, updateTaskStatus, updateTaskAssignee, moveTask, fetchTasks, fetchTaskCounts } from '../api';
 import { moveNotice } from '../utils/moveNotice';
 import PermissionAnswer from './PermissionAnswer.vue';
+import WaitingOnLabel from './WaitingOnLabel.vue';
 import { answerPendingPermission, pendingCard } from '../composables/usePendingPermission';
 import { vSettled } from '../composables/useSettledAnswer';
 import { expiries, waitsOnPerson } from '../composables/useWaiting';
@@ -473,7 +476,7 @@ watch(() => props.liveEvents.length, (newLen, oldLen) => {
       }
 
       if (ev.type === 'task.updated' || ev.type === 'task.created' || ev.type === 'status.updated' || ev.type === 'respond.ack') {
-        const t = ev.payload;
+        let t = ev.payload;
         if (t && t.workspaceId && String(t.workspaceId) !== String(props.workspaceId)) {
           return;
         }
@@ -491,6 +494,10 @@ watch(() => props.liveEvents.length, (newLen, oldLen) => {
         if (existing && new Date(existing.updatedAt).getTime() > new Date(t.updatedAt).getTime()) {
           return;
         }
+
+        // Left out where it was not looked up, which is not 0.
+        const shown = [...ongoingTasks.value, ...notStartedTasks.value, ...scheduledTasks.value].find(x => String(x.id) === String(t.id));
+        if (t.waitingOn === undefined && shown?.waitingOn !== undefined) t = { ...t, waitingOn: shown.waitingOn };
 
         ongoingTasks.value = ongoingTasks.value.filter(x => String(x.id) !== String(t.id));
         notStartedTasks.value = notStartedTasks.value.filter(x => String(x.id) !== String(t.id));

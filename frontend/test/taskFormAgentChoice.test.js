@@ -115,13 +115,13 @@ describe('the New Task form\'s model and effort', () => {
     await submit(el, 'Fix the login page')
     expect(api.setAgentModel).not.toHaveBeenCalled()
     expect(api.setAgentEffort).not.toHaveBeenCalled()
-    expect(api.createTask.mock.calls[0].at(-1)).toEqual({ agent: 'codex-acp', model: 'gpt-5-mini', effort: 'high' })
+    expect(api.createTask.mock.calls[0].at(-2)).toEqual({ agent: 'codex-acp', model: 'gpt-5-mini', effort: 'high' })
   })
 
   it('are left to the agent when nothing was picked', async () => {
     const el = await mount({ id: 'ws1' })
     await submit(el, 'Fix the login page')
-    expect(api.createTask.mock.calls[0].at(-1)).toBe(null)
+    expect(api.createTask.mock.calls[0].at(-2)).toBe(null)
   })
 
   it('of a scheduled task are shown, and sent back on its edit', async () => {
@@ -152,7 +152,7 @@ describe('the New Task form\'s model and effort', () => {
     await press(chip())
     await submit(el, 'Fix the login page')
     await settle()
-    expect(api.createTask.mock.calls[0].at(-1)).toEqual({ agent: 'claude-acp', model: '', effort: '' })
+    expect(api.createTask.mock.calls[0].at(-2)).toEqual({ agent: 'claude-acp', model: '', effort: '' })
     expect(api.launchAgent).toHaveBeenCalledWith('ws1', expect.objectContaining({ machineId: 'm1', kind: 'acp-gateway', agent: 'claude-acp' }))
 
     // With no machine to start it on, the person is told.
@@ -173,6 +173,6 @@ describe('the New Task form\'s model and effort', () => {
     await pick('gpt-5-mini', 'high')
     await press(el.querySelector('[data-test="task-assignee-human"]'))
     await submit(el, 'Call the client')
-    expect(api.createTask.mock.calls[0].at(-1)).toBe(null)
+    expect(api.createTask.mock.calls[0].at(-2)).toBe(null)
   })
 })

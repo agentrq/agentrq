@@ -241,14 +241,14 @@ export async function getTaskPlan(workspaceId, taskId) {
 // forms of "what fires when this completes", and the form only lets one be set.
 // panoDocId links the task to a Pano doc as it is created. choice, when
 // given, is the { agent, model, effort } the task is to run on.
-export async function createTask(workspaceId, title, body, assignee = 'agent', attachments = [], status = 'notstarted', cronSchedule = '', allowAllCommands = false, eventId = '', workflowId = '', clearContext = false, panoDocId = '', choice = null) {
+export async function createTask(workspaceId, title, body, assignee = 'agent', attachments = [], status = 'notstarted', cronSchedule = '', allowAllCommands = false, eventId = '', workflowId = '', clearContext = false, panoDocId = '', choice = null, blockerTaskIds = []) {
   const task = { title, body, createdBy: 'human', assignee, attachments, status, cronSchedule, allowAllCommands, clearContext, ...chosenFields(choice) };
   if (eventId) task.eventId = eventId;
   if (workflowId) task.workflowId = workflowId;
   const res = await apiFetch(`${API_BASE_URL}/workspaces/${workspaceId}/tasks`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(panoDocId ? { task, panoDocId } : { task })
+    body: JSON.stringify({ task, ...(panoDocId && { panoDocId }), ...(blockerTaskIds.length && { blockerTaskIds }) })
   });
   if (!res.ok) throw await refusal(res, 'Failed to create task');
   return res.json();
@@ -359,6 +359,17 @@ export async function updateTaskTitle(workspaceId, taskId, value) {
     body: JSON.stringify({ title: { value } })
   });
   if (!res.ok) throw await refusal(res, 'Failed to rename task');
+  return res.json();
+}
+
+/** Changes which tasks a task waits on, by id. Answers { task, blockedBy, blocks }. */
+export async function updateTaskBlockers(workspaceId, taskId, { addTaskIds = [], removeTaskIds = [] }) {
+  const res = await apiFetch(`${API_BASE_URL}/workspaces/${workspaceId}/tasks/${taskId}/blockers`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ addTaskIds, removeTaskIds })
+  });
+  if (!res.ok) throw await refusal(res, 'Failed to change what the task waits on');
   return res.json();
 }
 

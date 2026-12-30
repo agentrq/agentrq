@@ -38,10 +38,22 @@ vi.mock('../src/composables/useSpeechToText', async () => {
   }
 })
 
+vi.mock('../src/components/BlockerPicker.vue', async () => {
+  const { h } = await import('vue')
+  return {
+    default: {
+      props: ['exclude'],
+      emits: ['pick'],
+      setup: (p, { emit }) => () => h('button', { 'data-test': 'pick', 'data-exclude': p.exclude.join(), onClick: () => emit('pick', { id: `b${p.exclude.length}`, title: `Task ${p.exclude.length}`, status: 'notstarted' }) }),
+    },
+  }
+})
+
 const { default: TaskOptionsTools } = await import('../src/components/TaskOptionsTools.vue')
 const { default: TaskAttachmentChips } = await import('../src/components/TaskAttachmentChips.vue')
 const { useTaskOptions } = await import('../src/composables/useTaskOptions')
 const { useTooltipStore } = await import('../src/stores/tooltipStore')
+const { clickOutside } = await import('../src/app')
 
 const settle = () => new Promise((r) => setTimeout(r, 0))
 const $ = (el, test) => el.querySelector(`[data-test="${test}"]`)
@@ -59,7 +71,7 @@ let app
 let host
 
 /** Mounts the row over `opts`, with `text` as the text a parent would own. */
-async function mount(props = {}, opts = useTaskOptions()) {
+async function mount(props = {}, opts = useTaskOptions(), outside = {}) {
   host = document.createElement('div')
   document.body.append(host)
   const text = ref('hello')
@@ -69,7 +81,7 @@ async function mount(props = {}, opts = useTaskOptions()) {
     }),
   })
   app.use(createPinia())
-  app.directive('click-outside', {})
+  app.directive('click-outside', outside)
   app.mount(host)
   await settle()
   return { el: host, opts, text }
@@ -156,6 +168,30 @@ describe('pointing at a button', () => {
       'Emit Event or Run Workflow on Completion',
       'Event Emitted on Completion',
     ])
+  })
+})
+
+describe('Escape in the menu of tasks to wait for', () => {
+  it('closes the menu alone, never the page with the form in it', async () => {
+    const { el } = await mount()
+    const page = vi.fn()
+    window.addEventListener('keydown', page)
+    const escape = async (node, over = {}) => {
+      node.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, ...over }))
+      await settle()
+    }
+    await click($(el, 'task-wait-for'))
+    await escape($(el, 'pick'), { isComposing: true })
+    expect($(el, 'pick')).not.toBeNull()
+    page.mockClear()
+    await escape($(el, 'pick'))
+    expect($(el, 'pick')).toBeNull()
+    expect(page).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe($(el, 'task-wait-for'))
+    // Shut, it leaves the key to the page.
+    await escape($(el, 'task-wait-for'))
+    expect(page).toHaveBeenCalledTimes(1)
+    window.removeEventListener('keydown', page)
   })
 })
 
@@ -304,5 +340,57 @@ describe('the attachment chips', () => {
     app.mount(host)
     await click(host.querySelectorAll('[data-test="attachment-remove"]')[1])
     expect(removed).toHaveBeenCalledWith(1)
+  })
+})
+
+describe('the tasks it waits for', () => {
+  it('are picked, counted and taken away, and sent by id', async () => {
+    const { el, opts } = await mount()
+    const shown = vi.spyOn(useTooltipStore(), 'show')
+    await hover($(el, 'task-wait-for'))
+    await click($(el, 'task-wait-for'))
+    expect(opts.blockerTaskIds()).toEqual([])
+    await click($(el, 'pick'))
+    await hover($(el, 'task-wait-for'))
+    await click($(el, 'pick'))
+    await hover($(el, 'task-wait-for'))
+    expect(shown.mock.calls.map((c) => c[1])).toEqual(['Wait for other tasks', 'Waits for 1 task', 'Waits for 2 tasks'])
+    expect($(el, 'pick').dataset.exclude).toBe('b0,b1')
+    expect($(el, 'task-wait-count').textContent).toBe('2')
+    expect(opts.blockerTaskIds()).toEqual(['b0', 'b1'])
+    await click($(el, 'task-wait-remove'))
+    expect(opts.blockerTaskIds()).toEqual(['b1'])
+  })
+
+  it('stop at what the server takes, and are forgotten once sent', async () => {
+    const { el, opts } = await mount()
+    await click($(el, 'task-wait-for'))
+    for (let i = 0; i < 20; i++) await click($(el, 'pick'))
+    expect($(el, 'pick')).toBeNull()
+    opts.addBlocker({ id: 'more' })
+    expect(opts.blockerTaskIds()).toHaveLength(20)
+    opts.reset()
+    expect(opts.blockerTaskIds()).toEqual([])
+  })
+
+  it('are not offered for a repeating schedule or an edit, nor sent with one', async () => {
+    const { el, opts } = await mount()
+    opts.addBlocker({ id: 'b', title: 'B', status: 'ongoing' })
+    opts.scheduleType.value = 'repeated'
+    await settle()
+    expect($(el, 'task-wait-for')).toBeNull()
+    expect(opts.blockerTaskIds()).toEqual([])
+    app.unmount()
+    expect($((await mount({ isEditMode: true })).el, 'task-wait-for')).toBeNull()
+  })
+
+  it('close with a click outside, and as another menu opens', async () => {
+    const { el } = await mount({}, undefined, clickOutside)
+    await click($(el, 'task-wait-for'))
+    await click($(el, 'task-schedule'))
+    expect($(el, 'pick')).toBeNull()
+    await click($(el, 'task-wait-for'))
+    await click(document.body)
+    expect($(el, 'pick')).toBeNull()
   })
 })

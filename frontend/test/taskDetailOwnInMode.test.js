@@ -24,7 +24,8 @@ const isConnected = ref(false)
 let streamOf
 vi.mock('../src/useEventBus', () => ({
   useEventBus: (workspaceId) => {
-    streamOf = workspaceId
+    // The page's own stream, not the account's one its parts listen to.
+    if (workspaceId) streamOf = workspaceId
     return { connect() {}, disconnect() {}, onEvent: () => () => {}, events, isConnected }
   },
 }))
@@ -192,6 +193,14 @@ describe('a task opened in a read-only page mode', () => {
     events.value.push({ type: 'task.updated', payload: { id: 't1', title: 'Not the mode\'s' } })
     await settle()
     expect(title(el)).toBe('Run it')
+  })
+
+  it('says how many tasks somebody else\'s waits on, and names none', async () => {
+    read.mockResolvedValue({ task: task({ status: 'notstarted', waitingOn: 2 }), workspace: { id: 'ws2', name: 'Theirs' }, owner: { userId: 'u2', name: 'Sam' } })
+    open('ws2')
+    const el = await mount([mine])
+    expect(el.querySelector('[data-test="task-waiting-on"]').textContent.trim()).toBe('Waiting on 2')
+    expect(el.querySelector('[data-test="task-blockers"]')).toBeNull()
   })
 
   it('gets the chat box once your workspaces are known, reading the task once more', async () => {

@@ -439,7 +439,7 @@ async function submitHumanTask() {
       status, opts.cronSchedule.value, opts.allowAllCommands.value,
       opts.selectedEventId.value, opts.selectedWorkflowId.value,
       clearContextWanted(),
-      '', opts.chosen()
+      '', opts.chosen(), opts.blockerTaskIds()
     );
     if (!title) nameUntitledTask(workspaceId, res?.task?.id, newTask.value.body);
     notifySuccess('Task Created successfully');

@@ -177,6 +177,8 @@
                     </div>
                   </div>
 
+                  <WaitingOnLabel :task="task" class="mt-2" />
+
                   <!-- Next execution for scheduled tasks -->
                   <div v-if="task.status === 'cron' && task.cronSchedule" class="mt-2 flex items-center gap-1.5 text-[9px] text-gray-500 dark:text-zinc-500 font-medium uppercase tracking-tight">
                     <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
@@ -222,6 +224,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { fetchGlobalTasks, updateTaskAssignee, updateTaskStatus, updateTaskOrder, deleteTask, moveTask, respondToTask } from '../api';
 import { moveNotice } from '../utils/moveNotice';
 import PermissionAnswer from '../components/PermissionAnswer.vue';
+import WaitingOnLabel from '../components/WaitingOnLabel.vue';
 import { answerPendingPermission, pendingCard } from '../composables/usePendingPermission';
 import { vSettled } from '../composables/useSettledAnswer';
 import { useToasts } from '../composables/useToasts';
