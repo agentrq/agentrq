@@ -26,12 +26,12 @@
 </template>
 
 <script setup>
-import { onMounted, ref, watch } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { fetchGlobalTasks, getTask } from '../api';
 import { titleIfCut } from '../composables/useAnchoredMenu';
 import { searchCachedTasks } from '../composables/useCachedReads';
 import { sharedCache } from '../composables/useCachedTasks';
-import { findBlockers, OPEN_STATUSES } from '../composables/useTaskBlockers';
+import { findBlockers, OPEN_READS } from '../composables/useTaskBlockers';
 import { resolveTaskById, taskWorkspaceName } from '../composables/useTaskFinder';
 import { stepIndex } from '../composables/usePicker';
 import { taskDotClass } from '../composables/useTaskStatusStyle';
@@ -49,7 +49,10 @@ const query = ref('');
 const recent = ref([]);
 const found = ref([]);
 const active = ref(0);
-const searching = ref(true);
+const loading = ref(true);
+// The query the rows answer: until a newer one's are in, Enter picks none.
+const answered = ref('');
+const searching = computed(() => loading.value || answered.value !== query.value);
 
 async function lookUp(id) {
   const hit = await resolveTaskById(id, workspaceStore.workspaces.map((w) => w.id), getTask);
@@ -59,28 +62,31 @@ async function lookUp(id) {
 let asked = 0;
 async function run() {
   const mine = ++asked;
-  const tasks = await findBlockers(query.value, {
+  const q = query.value;
+  const tasks = await findBlockers(q, {
     recent: recent.value,
     exclude: props.exclude,
-    searchSaved: (q) => searchCachedTasks(sharedCache(), q),
+    // All of them: the ones not offered are dropped after.
+    searchSaved: (text) => searchCachedTasks(sharedCache(), text, { limit: Infinity }),
     lookUp,
   });
   // A slower search for an older query never overwrites a newer one's answer.
   if (mine !== asked) return;
+  // The same search again keeps the row the person is on.
+  const on = q === answered.value && found.value[active.value]?.id;
   found.value = tasks;
-  active.value = 0;
+  active.value = Math.max(0, tasks.findIndex((t) => t.id === on));
+  answered.value = q;
 }
 
-watch([query, () => props.exclude], run);
+watch([query, () => props.exclude.join()], run);
 
 onMounted(async () => {
   search.value.focus({ preventScroll: true });
-  try {
-    recent.value = (await fetchGlobalTasks({ status: OPEN_STATUSES, limit: 50 })).tasks || [];
-  } catch {
-    // What this device has saved can still be searched.
-  }
-  searching.value = false;
+  // One that fails is left out: what this device has saved can still be searched.
+  const reads = await Promise.allSettled(OPEN_READS.map((status) => fetchGlobalTasks({ status, limit: 50 })));
+  recent.value = reads.flatMap((r) => r.value?.tasks || []);
+  loading.value = false;
   run();
 });
 
@@ -91,13 +97,15 @@ function pick(task) {
 }
 
 function onKeydown(e) {
+  // An input method's own keys: its Enter accepts a word.
+  if (e.isComposing) return;
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
     e.preventDefault();
     active.value = stepIndex(active.value, e.key === 'ArrowDown' ? 1 : -1, found.value.length);
   } else if (e.key === 'Enter') {
     // Never the form's own submit.
     e.preventDefault();
-    if (found.value[active.value]) pick(found.value[active.value]);
+    if (!searching.value && found.value[active.value]) pick(found.value[active.value]);
   }
 }
 </script>

@@ -17,8 +17,10 @@ vi.mock('vue-router', () => ({
 }))
 
 const events = ref([])
+// The account's stream, which the panel listens to.
+const heard = new Set()
 vi.mock('../src/useEventBus', () => ({
-  useEventBus: () => ({ connect() {}, disconnect() {}, onEvent: () => () => {}, events, isConnected: ref(false) }),
+  useEventBus: (workspaceId) => ({ connect() {}, disconnect() {}, onEvent: (fn) => { if (!workspaceId) heard.add(fn) }, events, isConnected: ref(false) }),
 }))
 
 vi.mock('../src/composables/useSpeechToText', () => ({
@@ -114,6 +116,7 @@ beforeEach(() => {
   document.body.innerHTML = ''
   localStorage.clear()
   events.value = []
+  heard.clear()
   blockedBy = [linked('a', 'Build', 'ongoing'), linked('b', 'Notes', 'notstarted')]
   blocks = [linked('z', 'Post it', 'notstarted')]
   getTask.mockReset().mockImplementation(() => Promise.resolve({ task: task(), blockedBy, blocks }))
@@ -127,31 +130,54 @@ afterEach(() => {
 describe('TaskDetailView and what the task waits on', () => {
   const $ = (el, test) => el.querySelector(`[data-test="${test}"]`)
   const chips = (el) => [...el.querySelectorAll('[data-test="blocker-chip"]')].map((c) => c.textContent.trim())
-  const send = async (payload) => { events.value = [...events.value, { type: 'task.updated', payload }]; await settle() }
+  const send = async (payload, type = 'task.updated') => {
+    events.value = [...events.value, { type, payload }]
+    heard.forEach((fn) => fn({ type, payload }))
+    await settle()
+  }
 
-  it('is read with the task, and follows the linked tasks live', async () => {
+  it('is read with the task, and again as the linked tasks change', async () => {
     const el = await mount()
     expect(chips(el)).toEqual(['Build', 'Notes'])
     expect($(el, 'task-blocked-by').textContent).toContain('Waiting on 2')
     expect($(el, 'task-blocks').textContent).toContain('Post it')
 
+    // One of another workspace: only the account's stream tells of it.
+    blocks = [{ ...linked('z', 'Post it now', 'notstarted'), workspaceId: 'ws2' }]
     await send({ id: 'z', title: 'Post it now', status: 'notstarted' })
     expect($(el, 'needed-by-chip').textContent.trim()).toBe('Post it now')
-    await send({ id: 'a', title: 'Build', status: 'completed' })
-    expect(el.querySelector('.line-through').textContent).toBe('Build')
-    events.value = [...events.value, { type: 'task.updated' }]
-    await settle()
-    expect(chips(el)).toEqual(['Build', 'Notes'])
+    blocks = []
+    await send({ id: 'z' }, 'task.deleted')
+    expect($(el, 'task-blocks')).toBeNull()
+    blocks = [linked('y', 'Tell them', 'notstarted')]
+    await send({ id: 'y', title: 'Tell them', status: 'notstarted', waitingOn: 1 }, 'task.created')
+    expect($(el, 'needed-by-chip').textContent.trim()).toBe('Tell them')
+    getTask.mockClear()
+    await send(undefined)
+    await send({ id: 'x', title: 'Something else', status: 'ongoing' })
+    expect(getTask).not.toHaveBeenCalled()
   })
 
-  it('is read again when the count of them changes, as an agent changing them does', async () => {
+  it('shows one task swapped for another, though it waits on as many', async () => {
     const el = await mount()
-    blockedBy = [linked('b', 'Notes', 'notstarted')]
+    blockedBy = [linked('c', 'Review', 'ongoing'), linked('b', 'Notes', 'notstarted')]
     blocks = undefined
-    await send({ ...task(), waitingOn: 1 })
-    expect(getTask).toHaveBeenCalledTimes(2)
-    expect(chips(el)).toEqual(['Notes'])
+    await send(task())
+    expect(chips(el)).toEqual(['Review', 'Notes'])
     expect($(el, 'task-blocks')).toBeNull()
+  })
+
+  it('keeps a change made here over a read asked for before it', async () => {
+    const el = await mount()
+    let late
+    getTask.mockImplementationOnce(() => new Promise((r) => { late = r }))
+    await send(task())
+    updateTaskBlockers.mockResolvedValueOnce({ task: { ...task(), waitingOn: 1 }, blockedBy: [linked('b', 'Notes', 'notstarted')], blocks })
+    $(el, 'blocker-remove').click()
+    await settle()
+    late({ task: task(), blockedBy, blocks })
+    await settle()
+    expect(chips(el)).toEqual(['Notes'])
   })
 
   it('takes the answer to a change made here, unless another task is open by then', async () => {

@@ -15,7 +15,9 @@ import { clickOutside } from '../src/app';
 const api = vi.hoisted(() => ({ fetchGlobalTasks: vi.fn(), getTask: vi.fn(), updateTaskBlockers: vi.fn() }));
 vi.mock('../src/api', async (original) => ({ ...(await original()), ...api }));
 const saved = vi.hoisted(() => vi.fn());
-vi.mock('../src/composables/useCachedReads', async (original) => ({ ...(await original()), searchCachedTasks: (_db, q) => saved(q) }));
+vi.mock('../src/composables/useCachedReads', async (original) => ({ ...(await original()), searchCachedTasks: (_db, q, options) => saved(q, options) }));
+const heard = vi.hoisted(() => new Set());
+vi.mock('../src/useEventBus', () => ({ useEventBus: () => ({ connect: vi.fn(), onEvent: (fn) => heard.add(fn) }) }));
 
 const { default: BlockerPicker } = await import('../src/components/BlockerPicker.vue');
 const { default: TaskBlockers } = await import('../src/components/TaskBlockers.vue');
@@ -27,7 +29,7 @@ const settle = () => new Promise((r) => setTimeout(r, 0));
 const $ = (el, test) => el.querySelector(`[data-test="${test}"]`);
 const all = (el, test) => [...el.querySelectorAll(`[data-test="${test}"]`)];
 const click = async (node) => { node.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); await settle(); };
-const key = async (node, k) => { const e = new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }); node.dispatchEvent(e); await settle(); return e; };
+const key = async (node, k, over = {}) => { const e = new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...over }); node.dispatchEvent(e); await settle(); return e; };
 const type = async (node, value) => { node.value = value; node.dispatchEvent(new Event('input')); await settle(); };
 
 let app;
@@ -52,9 +54,11 @@ const RECENT = [
   { id: 'a', workspaceId: 'w1', title: 'Build', status: 'ongoing', body: 'x' },
   { id: 'b', workspaceId: 'w2', title: 'Pricing page', status: 'notstarted' },
 ];
+const listed = (tasks) => api.fetchGlobalTasks.mockImplementation(async ({ status }) => ({ tasks: tasks.filter((t) => status.split(',').includes(t.status)) }));
 beforeEach(() => {
   vi.clearAllMocks();
-  api.fetchGlobalTasks.mockResolvedValue({ tasks: RECENT });
+  heard.clear();
+  listed(RECENT);
   saved.mockResolvedValue([]);
 });
 afterEach(() => { app?.unmount(); host?.remove(); });
@@ -67,7 +71,8 @@ describe('the picker', () => {
     const outside = vi.fn();
     const { el, props } = await mount(BlockerPicker, { exclude: [], onPick });
     document.body.addEventListener('click', outside);
-    expect(api.fetchGlobalTasks).toHaveBeenCalledWith({ status: 'notstarted,ongoing,blocked,cron,paused', limit: 50 });
+    // Schedules in a read of their own: enough of them would hide all the rest.
+    expect(api.fetchGlobalTasks.mock.calls.map(([q]) => q)).toEqual(['ongoing,blocked', 'notstarted,paused', 'cron'].map((status) => ({ status, limit: 50 })));
     expect(options(el)).toEqual(['a', 'b']);
     expect(all(el, 'blocker-option')[1].textContent).toContain('Website');
     all(el, 'blocker-option')[0].querySelector('.truncate').dispatchEvent(new MouseEvent('mouseenter'));
@@ -121,6 +126,47 @@ describe('the picker', () => {
     late([{ id: 'c', title: 'Build it', status: 'notstarted' }]);
     await settle();
     expect(options(el)).toEqual(['b']);
+  });
+
+  it('picks nothing on Enter until the search typed is answered', async () => {
+    const onPick = vi.fn();
+    const { el } = await mount(BlockerPicker, { onPick });
+    const search = $(el, 'blocker-search');
+    let answer;
+    saved.mockImplementationOnce(() => new Promise((r) => { answer = r; }));
+    search.value = 'saved';
+    search.dispatchEvent(new Event('input'));
+    await key(search, 'Enter');
+    expect(onPick).not.toHaveBeenCalled();
+    answer([{ id: 'c', workspaceId: 'w1', title: 'Saved', status: 'notstarted' }]);
+    await settle();
+    await key(search, 'Enter');
+    expect(onPick.mock.calls[0][0].id).toBe('c');
+  });
+
+  it('leaves the keys of an input method alone', async () => {
+    const onPick = vi.fn();
+    const { el } = await mount(BlockerPicker, { onPick });
+    expect((await key($(el, 'blocker-search'), 'Enter', { isComposing: true })).defaultPrevented).toBe(false);
+    expect(onPick).not.toHaveBeenCalled();
+  });
+
+  it('keeps the row the person is on when the page draws again', async () => {
+    const { el, props } = await mount(BlockerPicker, { exclude: ['t'] });
+    const on = () => el.querySelector('[aria-selected="true"]').dataset.value;
+    await key($(el, 'blocker-search'), 'ArrowDown');
+    props.exclude = ['t'];
+    await settle();
+    expect(on()).toBe('b');
+    props.exclude = ['t', 'a'];
+    await settle();
+    expect(on()).toBe('b');
+  });
+
+  it('asks this device for every match, as the ones that ended are dropped after', async () => {
+    const { el } = await mount(BlockerPicker, {});
+    await type($(el, 'blocker-search'), 'release');
+    expect(saved).toHaveBeenLastCalledWith('release', { limit: Infinity });
   });
 
   it('still searches this device when the list cannot be read, or is empty', async () => {
@@ -196,6 +242,39 @@ describe('the panel on the task page', () => {
     expect(api.updateTaskBlockers).toHaveBeenLastCalledWith('w1', 't', { removeTaskIds: ['a'] });
   });
 
+  it('asks for the links again when they may have changed, in any workspace', async () => {
+    const onStale = vi.fn();
+    await mount(TaskBlockers, { task: T, workspaceId: 'w1', blockedBy: BY, blocks: [{ id: 'z', workspaceId: 'w2', title: 'Post', status: 'notstarted' }], onStale });
+    const send = (type, payload) => heard.forEach((fn) => fn({ type, payload }));
+    send('reply.received', { id: 't' });
+    send('task.updated', { id: 'other' });
+    expect(onStale).not.toHaveBeenCalled();
+    send('task.updated', { id: 't' });
+    send('status.updated', { id: 'b' });
+    send('task.deleted', { id: 'z' });
+    expect(onStale).toHaveBeenCalledTimes(3);
+  });
+
+  it('shuts the menu when nothing more can be added', async () => {
+    const { el, props } = await mount(TaskBlockers, { task: T, workspaceId: 'w1' });
+    await click($(el, 'blocker-add'));
+    expect($(el, 'blocker-menu').style.position).toBe('fixed');
+    props.task = { ...T, status: 'ongoing' };
+    await settle();
+    props.task = T;
+    await settle();
+    expect($(el, 'blocker-menu')).toBeNull();
+  });
+
+  it('shuts the menu when its button is scrolled out of sight', async () => {
+    const { el } = await mount(TaskBlockers, { task: T, workspaceId: 'w1' });
+    await click($(el, 'blocker-add'));
+    // Nothing has a size here, so nothing is in sight.
+    document.dispatchEvent(new Event('scroll'));
+    await settle();
+    expect($(el, 'blocker-menu')).toBeNull();
+  });
+
   it('says why a change was refused', async () => {
     api.updateTaskBlockers.mockRejectedValue(new Error('these tasks would wait on each other'));
     const { el } = await mount(TaskBlockers, { task: T, workspaceId: 'w1', blockedBy: BY });
@@ -209,6 +288,9 @@ describe('the panel on the task page', () => {
     const page = vi.fn();
     document.addEventListener('keydown', page);
     await click($(el, 'blocker-add'));
+    await key($(el, 'blocker-search'), 'Escape', { isComposing: true });
+    expect($(el, 'blocker-search')).not.toBeNull();
+    page.mockClear();
     await key($(el, 'blocker-search'), 'Escape');
     expect($(el, 'blocker-search')).toBeNull();
     expect(document.activeElement).toBe($(el, 'blocker-add'));

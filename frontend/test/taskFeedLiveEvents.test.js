@@ -64,6 +64,22 @@ const asking = (status, expiresAt) => ({
   messages: [{ id: 'm1', sender: 'agent', text: 'Which region?', createdAt: '2026-10-04T19:30:00Z', metadata: { type: 'elicitation_request', status, expiresAt } }],
 })
 
+describe('A task that waits on others, on the task list', () => {
+  it('keeps the number when an event does not say it, and takes the one it says', async () => {
+    const held = { id: 't2', workspaceId: 'p1', title: 'Announce', status: 'notstarted', assignee: 'agent', waitingOn: 2, updatedAt: '2026-10-04T20:00:00Z', createdAt: '2026-10-04T19:00:00Z' }
+    const { props } = await mountFeed()
+    const label = () => document.body.querySelector('[data-test="task-waiting-on"]')?.textContent.trim()
+    const send = async (payload) => { props.liveEvents.push({ type: 'task.updated', payload }); await settle() }
+    await send(held)
+    expect(label()).toBe('Waiting on 2')
+    const { waitingOn, ...unsaid } = held
+    await send({ ...unsaid, title: `Announce ${waitingOn}` })
+    expect(label()).toBe('Waiting on 2')
+    await send({ ...held, waitingOn: 0 })
+    expect(label()).toBeUndefined()
+  })
+})
+
 describe('Pending on Me of a workspace', () => {
   // Answering a card changes the message and not the task, so the event of it
   // carries the time the one before did.

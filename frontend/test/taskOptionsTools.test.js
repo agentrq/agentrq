@@ -171,6 +171,30 @@ describe('pointing at a button', () => {
   })
 })
 
+describe('Escape in the menu of tasks to wait for', () => {
+  it('closes the menu alone, never the page with the form in it', async () => {
+    const { el } = await mount()
+    const page = vi.fn()
+    window.addEventListener('keydown', page)
+    const escape = async (node, over = {}) => {
+      node.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, ...over }))
+      await settle()
+    }
+    await click($(el, 'task-wait-for'))
+    await escape($(el, 'pick'), { isComposing: true })
+    expect($(el, 'pick')).not.toBeNull()
+    page.mockClear()
+    await escape($(el, 'pick'))
+    expect($(el, 'pick')).toBeNull()
+    expect(page).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe($(el, 'task-wait-for'))
+    // Shut, it leaves the key to the page.
+    await escape($(el, 'task-wait-for'))
+    expect(page).toHaveBeenCalledTimes(1)
+    window.removeEventListener('keydown', page)
+  })
+})
+
 describe('voice input', () => {
   it('is drawn in each of its states, and writes into the text it was given', async () => {
     const { el, text } = await mount({ clearContextOffered: false })

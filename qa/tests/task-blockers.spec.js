@@ -22,6 +22,11 @@ test('a new task waits for the ones picked, and says so until they are completed
     await page.getByTestId('blocker-option').filter({ hasText: blocker.title }).click()
   }
   await expect(page.getByTestId('task-wait-chosen'), 'the tasks picked').toHaveCount(2)
+  // Escape shuts the menu, and leaves the form with what was typed.
+  await page.getByTestId('blocker-search').press('Escape')
+  await expect(page.getByTestId('blocker-search')).toHaveCount(0)
+  await expect(page.getByPlaceholder('Task Title (optional)')).toHaveValue(title)
+  await page.getByTestId('task-wait-for').click()
   await expect(page.getByTestId('task-wait-count')).toHaveText('2')
   await page.getByTestId('blocker-search').fill('')
   await shot(page, 'new-task')

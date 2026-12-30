@@ -49,6 +49,15 @@ const fileInput = ref(null)
 const showScheduleMenu = ref(false)
 const showEventMenu = ref(false)
 const showWaitMenu = ref(false)
+const waitButton = ref(null)
+
+// One Escape closes the menu, never the page with the form in it.
+function closeWaitMenu(e) {
+  if (!showWaitMenu.value || e.isComposing) return
+  e.stopPropagation()
+  showWaitMenu.value = false
+  waitButton.value.focus()
+}
 
 const {
   assignee, allowAllCommands, clearContext, cronSchedule, agentChoice, events, workflows,
@@ -228,8 +237,8 @@ function handleFileUpload(event) {
 
                 <!-- The tasks it waits for. A repeating one waits on nothing: each
                      run of it is a task of its own. -->
-                <div class="relative" v-if="!isEditMode && scheduleType !== 'repeated'" v-click-outside="() => showWaitMenu = false">
-                   <button type="button" data-test="task-wait-for" @click="showWaitMenu = !showWaitMenu; showScheduleMenu = showEventMenu = false; tooltipStore.hide()"
+                <div class="relative" v-if="!isEditMode && scheduleType !== 'repeated'" v-click-outside="() => showWaitMenu = false" @keydown.esc="closeWaitMenu">
+                   <button ref="waitButton" type="button" data-test="task-wait-for" @click="showWaitMenu = !showWaitMenu; showScheduleMenu = showEventMenu = false; tooltipStore.hide()"
                            @mouseenter="tooltipStore.show($event, blockers.length ? `Waits for ${blockers.length} ${blockers.length === 1 ? 'task' : 'tasks'}` : 'Wait for other tasks', 'top')"
                            @mouseleave="tooltipStore.hide()"
                            :class="blockers.length ? 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-900/30 dark:text-amber-400 dark:border-amber-800 shadow-sm' : 'bg-gray-100 dark:bg-zinc-800 text-gray-500 dark:text-zinc-400 hover:text-gray-900 dark:hover:text-zinc-50 hover:bg-gray-200 dark:hover:bg-zinc-700 border-gray-200 dark:border-zinc-700'"

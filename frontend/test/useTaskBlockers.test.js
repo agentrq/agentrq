@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 import { describe, it, expect, vi } from 'vitest';
-import { findBlockers, mayWait, repeats, waitingLabel, withTaskUpdate } from '../src/composables/useTaskBlockers';
+import { findBlockers, mayWait, repeats, waitingLabel, mayChangeLinks } from '../src/composables/useTaskBlockers';
 
 const task = (id, over = {}) => ({ id, title: `Task ${id}`, status: 'notstarted', ...over });
 const ids = (tasks) => tasks.map((t) => t.id);
@@ -58,10 +58,17 @@ describe('the tasks to offer', () => {
   });
 });
 
-it('follows a linked task that changes, and only then', () => {
-  const linked = [{ id: 'a', workspaceId: 'w', title: 'A', status: 'ongoing' }, { id: 'b', workspaceId: 'w', title: 'B', status: 'ongoing' }];
-  expect(withTaskUpdate(linked, { id: 'a', title: 'A', status: 'completed', body: 'x' }))
-    .toEqual([{ id: 'a', workspaceId: 'w', title: 'A', status: 'completed' }, linked[1]]);
-  expect(withTaskUpdate(linked, { id: 'a', title: 'A', status: 'ongoing' })).toBe(linked);
-  expect(withTaskUpdate(linked, { id: 'z', title: 'Z', status: 'ongoing' })).toBe(linked);
+it('reads the links again for what may have changed them, and for nothing else', () => {
+  const may = (type, payload) => mayChangeLinks({ type, payload }, 't', ['a']);
+  expect(may('task.updated', { id: 't' })).toBe(true);
+  expect(may('status.updated', { id: 'a' })).toBe(true);
+  expect(may('task.deleted', { id: 'a' })).toBe(true);
+  // One that waits on something may have just begun to wait on this one.
+  expect(may('task.created', { id: 'z', waitingOn: 1 })).toBe(true);
+  expect(may('task.updated', { id: 'z', waitingOn: 0 })).toBe(false);
+  expect(may('task.updated', { id: 'z' })).toBe(false);
+  expect(may('task.deleted', { id: 'z' })).toBe(false);
+  expect(may('reply.received', { id: 't' })).toBe(false);
+  expect(may('task.updated')).toBe(false);
+  expect(may('task.deleted')).toBe(false);
 });

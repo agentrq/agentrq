@@ -16,7 +16,12 @@ export const MAX_BLOCKERS = 20;
 
 /** What a task may still wait on: one that ended holds nothing back. */
 const OPEN = ['notstarted', 'ongoing', 'blocked', 'cron', 'paused'];
-export const OPEN_STATUSES = OPEN.join(',');
+
+/**
+ * The open statuses, by the reads they are listed with: the server caps a list
+ * after sorting it by status, so in one read many schedules hide the rest.
+ */
+export const OPEN_READS = ['ongoing,blocked', 'notstarted,paused', 'cron'];
 
 /** Whether the tasks this one waits on can still be changed. */
 export const mayWait = (task) => ['notstarted', 'cron', 'paused'].includes(task?.status);
@@ -54,8 +59,13 @@ export async function findBlockers(query, { recent, exclude, searchSaved, lookUp
   return found.slice(0, limit);
 }
 
-/** The linked tasks, with what a live event says of one of them. */
-export function withTaskUpdate(linked, task) {
-  if (!linked.some((t) => t.id === task.id && (t.status !== task.status || t.title !== task.title))) return linked;
-  return linked.map((t) => (t.id === task.id ? { ...t, title: task.title, status: task.status } : t));
+/**
+ * Whether a live event may have changed what task `id` waits on or what needs
+ * it, `linked` being the ids of those it has. No event names a task's links, so
+ * a task that waits on anything may be one that has just begun to need this one.
+ */
+export function mayChangeLinks({ type, payload }, id, linked) {
+  if (type === 'task.deleted') return linked.includes(payload?.id);
+  if (!['task.created', 'task.updated', 'status.updated'].includes(type) || !payload) return false;
+  return payload.id === id || linked.includes(payload.id) || payload.waitingOn > 0;
 }

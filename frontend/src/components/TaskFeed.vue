@@ -476,7 +476,7 @@ watch(() => props.liveEvents.length, (newLen, oldLen) => {
       }
 
       if (ev.type === 'task.updated' || ev.type === 'task.created' || ev.type === 'status.updated' || ev.type === 'respond.ack') {
-        const t = ev.payload;
+        let t = ev.payload;
         if (t && t.workspaceId && String(t.workspaceId) !== String(props.workspaceId)) {
           return;
         }
@@ -494,6 +494,10 @@ watch(() => props.liveEvents.length, (newLen, oldLen) => {
         if (existing && new Date(existing.updatedAt).getTime() > new Date(t.updatedAt).getTime()) {
           return;
         }
+
+        // Left out where it was not looked up, which is not 0.
+        const shown = [...ongoingTasks.value, ...notStartedTasks.value, ...scheduledTasks.value].find(x => String(x.id) === String(t.id));
+        if (t.waitingOn === undefined && shown?.waitingOn !== undefined) t = { ...t, waitingOn: shown.waitingOn };
 
         ongoingTasks.value = ongoingTasks.value.filter(x => String(x.id) !== String(t.id));
         notStartedTasks.value = notStartedTasks.value.filter(x => String(x.id) !== String(t.id));
