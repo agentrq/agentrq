@@ -14,7 +14,9 @@ transaction in `repository/base`.
   read, no second supervisor by a name or a fork.
 - **An ordinary file has odd ends, and is never refused for one**: runs of a
   deleted schedule, what was made while it was written, a one-time schedule
-  that ran since. Leave that part out and say so.
+  that ran since, a memory or preset of a workspace deleted long ago. Leave that
+  part out and say so. Not a task of a workspace the file lacks: its workspace
+  was made during the export, and no later file would bring the task in.
 - **The export only grows.** A file of v0.28.5 imports, with no `sections` and
   without what came after it, and its check says to wait for a newer one. A new
   field is optional at import; a field never changes its meaning.
