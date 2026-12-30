@@ -213,6 +213,7 @@ type Repository interface {
 	ListAccountExportsSince(ctx context.Context, of FileOf, since time.Time) ([]time.Time, error)
 	ExportPresets(ctx context.Context, userID int64) ([]model.Preset, error)
 	ExportMemories(ctx context.Context, userID, afterWorkspace int64, afterName string, limit int) ([]model.Memory, error)
+	ExportPanoFiles(ctx context.Context, docIDs []int64) ([]model.PanoFile, error)
 	ExportPanoDocs(ctx context.Context, userID int64, now time.Time, afterID int64, limit int) ([]model.PanoDoc, error)
 	ExportEventTriggers(ctx context.Context, userID int64) ([]model.EventTrigger, error)
 	ExportWorkflowSteps(ctx context.Context, userID int64) ([]model.WorkflowStep, error)

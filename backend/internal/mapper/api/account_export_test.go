@@ -46,11 +46,13 @@ func TestAccountExportResponse(t *testing.T) {
 		Presets:    []entity.AccountExportPreset{{WorkspaceID: 0, Name: "review", Body: "b", CreatedAt: at}},
 		Workspaces: []entity.AccountExportWorkspace{{ID: 7, Name: "Site", Description: "d", Icon: "i", WorkingDirectory: "/w", SelfLearningLoopNote: "n", ForkOfID: 3, CreatedAt: at, ArchivedAt: &archived}},
 		Memories:   []entity.AccountExportMemory{{WorkspaceID: 7, Name: "memory.md", Content: "# m", UpdatedAt: at}},
-		PanoDocs:   []entity.AccountExportPanoDoc{{ID: 4, Title: "Plan", Markdown: "# p", CreatedAt: at, UpdatedAt: at}},
+		PanoDocs: []entity.AccountExportPanoDoc{{ID: 4, Title: "Plan", Markdown: "# p", CreatedAt: at, UpdatedAt: at,
+			Files: []entity.AccountExportFile{{ID: "f", Name: "c.pdf", Type: "application/pdf", Size: 3, Linked: true}}}},
 		Tasks: []entity.AccountExportTask{{
 			ID: 10, WorkspaceID: 7, Title: "Fix", Body: "b", Status: "completed", CreatedBy: "human", Assignee: "agent",
 			CronSchedule: "0 9 * * *", CreatedAt: at, UpdatedAt: at,
-			Messages: []entity.AccountExportMessage{{Sender: "agent", Text: "done", CreatedAt: at}},
+			Files:    []entity.AccountExportFile{{ID: "t", Name: "a.png", Type: "image/png", URL: "https://files.example/t"}},
+			Messages: []entity.AccountExportMessage{{Sender: "agent", Text: "done", CreatedAt: at, Files: []entity.AccountExportFile{{ID: "m"}}}},
 		}},
 		Sections: map[string]entity.AccountExportSection{"teams": {Version: 2, Data: json.RawMessage(`{"teams":[]}`)}},
 	})
@@ -65,11 +67,13 @@ func TestAccountExportResponse(t *testing.T) {
 		Presets:    []view.AccountExportPreset{{WorkspaceID: "", Name: "review", Body: "b", CreatedAt: at}},
 		Workspaces: []view.AccountExportWorkspace{{ID: id(7), Name: "Site", Description: "d", Icon: "i", WorkingDirectory: "/w", SelfLearningLoopNote: "n", ForkOfID: id(3), CreatedAt: at, ArchivedAt: &archived}},
 		Memories:   []view.AccountExportMemory{{WorkspaceID: id(7), Name: "memory.md", Content: "# m", UpdatedAt: at}},
-		PanoDocs:   []view.AccountExportPanoDoc{{ID: id(4), Title: "Plan", Markdown: "# p", CreatedAt: at, UpdatedAt: at}},
-		Tasks: []view.AccountExportTask{{
+		PanoDocs: []view.AccountExportListedDoc{{AccountExportPanoDoc: view.AccountExportPanoDoc{ID: id(4), Title: "Plan", Markdown: "# p", CreatedAt: at, UpdatedAt: at},
+			Files: []view.AccountExportFile{{ID: "f", Name: "c.pdf", Type: "application/pdf", Size: 3, Linked: true}}}},
+		Tasks: []view.AccountExportListedTask{{AccountExportTask: view.AccountExportTask{
 			ID: id(10), WorkspaceID: id(7), ParentID: "", Title: "Fix", Body: "b", Status: "completed", CreatedBy: "human", Assignee: "agent",
-			CronSchedule: "0 9 * * *", CreatedAt: at, UpdatedAt: at,
-			Messages: []view.AccountExportMessage{{Sender: "agent", Text: "done", CreatedAt: at}},
+			CronSchedule: "0 9 * * *", CreatedAt: at, UpdatedAt: at},
+			Attachments: []view.AccountExportFile{{ID: "t", Name: "a.png", Type: "image/png", URL: "https://files.example/t"}},
+			Messages:    []view.AccountExportListedMessage{{AccountExportMessage: view.AccountExportMessage{Sender: "agent", Text: "done", CreatedAt: at}, Attachments: []view.AccountExportFile{{ID: "m"}}}},
 		}},
 		Events: []view.AccountExportEvent{}, Triggers: []view.AccountExportTrigger{}, Workflows: []view.AccountExportWorkflow{}, WorkflowSteps: []view.AccountExportWorkflowStep{},
 		Skills: []view.AccountExportSkill{}, SkillFiles: []view.AccountExportSkillFile{}, SkillWorkspaces: []view.AccountExportSkillWorkspace{},
@@ -153,5 +157,20 @@ func TestAccountExportWriter_AnyFailedWriteIsItsError(t *testing.T) {
 	}
 	if err := w.Close(); !errors.Is(err, io.ErrShortWrite) {
 		t.Errorf("closing answered %v", err)
+	}
+}
+
+// An import takes no notice of the files a record lists, however many or
+// strange: step by step they would fill the memory.
+func TestImportReadsPastTheFilesOfARecord(t *testing.T) {
+	files := `[{"id":"f","name":"a","type":"b","size":3,"url":"https://files.example/f"},{"size":"no number"},7]`
+	raw := `{"kind":"account","version":1,"panoDocs":[{"title":"Plan","files":` + files + `}],"tasks":[{"title":"Fix","attachments":` + files + `,"messages":[{"text":"done","attachments":` + files + `}]}]}`
+	got := FromAccountImportFileToEntity(strings.NewReader(raw))
+	if got == nil {
+		t.Fatal("the file is taken for no export")
+	}
+	if len(got.PanoDocs) != 1 || got.PanoDocs[0].Title != "Plan" || got.PanoDocs[0].Files != nil || len(got.Tasks) != 1 || got.Tasks[0].Files != nil ||
+		len(got.Tasks[0].Messages) != 1 || got.Tasks[0].Messages[0].Text != "done" || got.Tasks[0].Messages[0].Files != nil {
+		t.Errorf("read %+v", got)
 	}
 }

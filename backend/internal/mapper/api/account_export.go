@@ -177,8 +177,8 @@ func fromAccountExportEntityToView(rs *entity.AccountExport) view.AccountExport 
 		Presets:    make([]view.AccountExportPreset, len(rs.Presets)),
 		Workspaces: make([]view.AccountExportWorkspace, len(rs.Workspaces)),
 		Memories:   make([]view.AccountExportMemory, len(rs.Memories)),
-		PanoDocs:   make([]view.AccountExportPanoDoc, len(rs.PanoDocs)),
-		Tasks:      make([]view.AccountExportTask, len(rs.Tasks)),
+		PanoDocs:   make([]view.AccountExportListedDoc, len(rs.PanoDocs)),
+		Tasks:      make([]view.AccountExportListedTask, len(rs.Tasks)),
 	}
 	for i, p := range rs.Presets {
 		out.Presets[i] = view.AccountExportPreset{WorkspaceID: exportID(p.WorkspaceID), Name: p.Name, Body: p.Body, CreatedAt: p.CreatedAt}
@@ -197,19 +197,33 @@ func fromAccountExportEntityToView(rs *entity.AccountExport) view.AccountExport 
 		out.Memories[i] = view.AccountExportMemory{WorkspaceID: exportID(m.WorkspaceID), Name: m.Name, Content: m.Content, UpdatedAt: m.UpdatedAt}
 	}
 	for i, d := range rs.PanoDocs {
-		out.PanoDocs[i] = view.AccountExportPanoDoc{ID: exportID(d.ID), Title: d.Title, Markdown: d.Markdown, CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt}
+		out.PanoDocs[i] = view.AccountExportListedDoc{
+			AccountExportPanoDoc: view.AccountExportPanoDoc{ID: exportID(d.ID), Title: d.Title, Markdown: d.Markdown, CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt},
+			Files:                exportFilesView(d.Files),
+		}
 	}
 	for i, t := range rs.Tasks {
-		msgs := make([]view.AccountExportMessage, len(t.Messages))
+		msgs := make([]view.AccountExportListedMessage, len(t.Messages))
 		for j, m := range t.Messages {
-			msgs[j] = view.AccountExportMessage{Sender: m.Sender, PersonName: m.PersonName, Text: m.Text, CreatedAt: m.CreatedAt}
+			msgs[j] = view.AccountExportListedMessage{
+				AccountExportMessage: view.AccountExportMessage{Sender: m.Sender, PersonName: m.PersonName, Text: m.Text, CreatedAt: m.CreatedAt},
+				Attachments:          exportFilesView(m.Files),
+			}
 		}
-		out.Tasks[i] = view.AccountExportTask{
+		out.Tasks[i] = view.AccountExportListedTask{Messages: msgs, Attachments: exportFilesView(t.Files), AccountExportTask: view.AccountExportTask{
 			ID: exportID(t.ID), WorkspaceID: exportID(t.WorkspaceID), ParentID: exportID(t.ParentID),
 			Title: t.Title, Body: t.Body, Status: t.Status, CreatedBy: t.CreatedBy, CreatedByName: t.CreatedByName, Assignee: t.Assignee,
-			CronSchedule: t.CronSchedule, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt, Messages: msgs,
+			CronSchedule: t.CronSchedule, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt,
 			CompletionTriggerType: t.CompletionTriggerType, EventID: exportID(t.EventID), WorkflowID: exportID(t.WorkflowID), WorkflowDepth: t.WorkflowDepth, FromEventID: exportID(t.FromEventID),
-		}
+		}}
+	}
+	return out
+}
+
+func exportFilesView(files []entity.AccountExportFile) []view.AccountExportFile {
+	out := make([]view.AccountExportFile, len(files))
+	for i, f := range files {
+		out[i] = view.AccountExportFile(f)
 	}
 	return out
 }

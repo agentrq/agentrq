@@ -51,6 +51,14 @@ func (r *repository) ExportMemories(ctx context.Context, userID, afterWorkspace 
 	return memories, err
 }
 
+// ExportPanoFiles returns the files of the given docs, oldest first within
+// each.
+func (r *repository) ExportPanoFiles(ctx context.Context, docIDs []int64) ([]model.PanoFile, error) {
+	files := []model.PanoFile{}
+	err := r.conn(ctx).Where("doc_id IN ?", docIDs).Order("doc_id asc, id asc").Find(&files).Error
+	return files, err
+}
+
 // ExportPanoDocs returns up to limit of the account's Pano docs after afterID,
 // by id, that have not expired by now, with their markdown.
 func (r *repository) ExportPanoDocs(ctx context.Context, userID int64, now time.Time, afterID int64, limit int) ([]model.PanoDoc, error) {
