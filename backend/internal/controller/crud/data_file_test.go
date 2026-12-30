@@ -41,6 +41,7 @@ type fileRec struct {
 	in                                                  []addon.DataFileImport
 	out                                                 addon.DataFileResult
 	during                                              func()
+	without                                             []string
 }
 
 func (r *fileRec) kind() addon.DataFile {
@@ -48,7 +49,8 @@ func (r *fileRec) kind() addon.DataFile {
 		Kind: "team", Version: 2, Name: "a team's export", Where: "in the settings of a team", PerDay: 2,
 		MayExport: func(context.Context, addon.DataFileQuery) error { return r.mayExport },
 		MayImport: func(context.Context, addon.DataFileQuery) error { return r.mayImport },
-		Export: func(_ context.Context, q addon.DataFileQuery, w addon.DataFileWriter) ([]addon.DataNote, error) {
+		Export: func(ctx context.Context, q addon.DataFileQuery, w addon.DataFileWriter) ([]addon.DataNote, error) {
+			r.without = addon.ExportWithout(ctx)
 			if r.exportPanics {
 				panic("export")
 			}

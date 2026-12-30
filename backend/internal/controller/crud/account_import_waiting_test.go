@@ -19,8 +19,8 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 )
 
-// What a task waits on is not in the file, so a task that only waited must not
-// start once it came in: not at once, and not when what it waited on is done.
+// A task that only waited waits on in its new account, and must not start by
+// itself: not once it came in, and not when what it waited on is done.
 // Deleting an account takes its tasks' links along, and nobody else's.
 func TestImportAccountData_ATaskThatWaitedDoesNotStart(t *testing.T) {
 	noExportCap(t)
@@ -59,7 +59,7 @@ func TestImportAccountData_ATaskThatWaitedDoesNotStart(t *testing.T) {
 	}
 	// Its tasks as exported, in a workspace with an id that a server makes.
 	f := mondayFile()
-	f.ExportedAt, f.Tasks = exported.ExportedAt, exported.Tasks
+	f.ExportedAt, f.Tasks, f.TaskBlockers = exported.ExportedAt, exported.Tasks, exported.TaskBlockers
 	for i := range f.Tasks {
 		f.Tasks[i].WorkspaceID = monSite
 	}
@@ -89,15 +89,14 @@ func TestImportAccountData_ATaskThatWaitedDoesNotStart(t *testing.T) {
 			t.Errorf("%q came in as %s of %d", task.Title, task.Status, task.UserID)
 		}
 	}
-	if n := count(t, e, &model.TaskBlocker{}, "1 = 1"); n != 1 {
+	if n := count(t, e, &model.TaskBlocker{}, "1 = 1"); n != 4 {
 		t.Errorf("%d links after the import", n)
 	}
 	nothingStarts("after the import")
 	e.db.Model(&model.Task{}).Where("id = ?", first).Update("status", "completed")
 	nothingStarts("once what it waited on is done")
 
-	// The same tasks wait for each other in their new account, and it goes too.
-	wait(impUser, in[0].WorkspaceID, third, second)
+	// The account goes, and its links with it.
 	if err := r.DeleteAccount(ctx, impUser, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
@@ -156,18 +155,46 @@ func TestImportAccountData_NamesTheWorkspacesThatAllowedMore(t *testing.T) {
 	}
 }
 
-func TestCheckAccountImport_SaysWhenDocsLoseTheirLooks(t *testing.T) {
+func TestCheckAccountImport_SaysWhenAFileIsFromBeforeLinks(t *testing.T) {
 	e, ctx := newCutoffEnv(t), context.Background()
 	f := mondayFile()
-	if n, err := e.check(ctx, impUser, f); err != nil || !n.PlainDocs {
-		t.Errorf("a file without: %v, %v", n.PlainDocs, err)
+	if n, err := e.check(ctx, impUser, f); err != nil || !n.Unlinked {
+		t.Errorf("a file without: %v, %v", n.Unlinked, err)
 	}
-	f.PanoDocs[0].TTLDays = 30
-	if n, err := e.check(ctx, impUser, f); err != nil || n.PlainDocs {
-		t.Errorf("a file with: %v, %v", n.PlainDocs, err)
+	f.HasLinks = true
+	if n, err := e.check(ctx, impUser, f); err != nil || n.Unlinked {
+		t.Errorf("a file with: %v, %v", n.Unlinked, err)
 	}
-	f.PanoDocs = nil
-	if n, err := e.check(ctx, impUser, f); err != nil || n.PlainDocs {
-		t.Errorf("a file of no docs: %v, %v", n.PlainDocs, err)
+	f.HasLinks, f.PanoDocs, f.Tasks = false, nil, nil
+	if n, err := e.check(ctx, impUser, f); err != nil || n.Unlinked {
+		t.Errorf("a file of no tasks and docs: %v, %v", n.Unlinked, err)
 	}
+}
+
+// A setting changed here after an import stays, and refuses no later file.
+func TestImportAccountData_ASettingChangedSinceStays(t *testing.T) {
+	e, ctx := newCutoffEnv(t), context.Background()
+	with := func(f *entity.AccountExport, format string) *entity.AccountExport {
+		f.Settings = entity.AccountSettings{entity.SettingsDisplay: {entity.SettingTimeFormat: format}}
+		return f
+	}
+	stored := func(want string) {
+		t.Helper()
+		var s model.AccountSetting
+		if err := e.db.Where("user_id = ? AND name = ?", impUser, entity.SettingsDisplay).Take(&s).Error; err != nil || s.Value != want {
+			t.Errorf("stored %q, %v; want %q", s.Value, err, want)
+		}
+	}
+	if n, err := e.bring(ctx, impUser, 0, with(mondayFile(), entity.TimeFormat24h)); err != nil || n.Settings != 1 {
+		t.Fatalf("the first import brought %+v, %v", n, err)
+	}
+	stored(`{"timeFormat":"24h"}`)
+	if err := e.db.Model(&model.AccountSetting{}).Where("user_id = ?", impUser).Update("value", `{"timeFormat":"12h"}`).Error; err != nil {
+		t.Fatal(err)
+	}
+	n, err := e.bring(ctx, impUser, 0, with(tuesdayFile(), entity.TimeFormat24h))
+	if err != nil || n.Tasks == 0 || n.Settings != 0 || !slices.Contains(n.Skipped, `your setting timeFormat stays "12h", not the file's "24h"`) {
+		t.Errorf("a later import brought %+v, %v", n, err)
+	}
+	stored(`{"timeFormat":"12h"}`)
 }

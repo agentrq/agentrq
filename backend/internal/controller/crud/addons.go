@@ -43,7 +43,7 @@ type AddOns struct {
 	// DataFiles are the add-ons' own kinds of files, each kind once.
 	DataFiles []addon.DataFile
 	// ExportNotes are the add-ons', of an account's export.
-	ExportNotes []func(ctx context.Context, accountID, personID int64) ([]addon.DataNote, error)
+	ExportNotes []ExportNotes
 }
 
 // seatsTaken counts the seats a license's user limit holds apart from

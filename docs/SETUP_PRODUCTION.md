@@ -844,6 +844,9 @@ more people is saved or accounts are removed.
 | `AGENTRQ_ACCOUNT_MAX_EXPORTS_PER_DAY` | `2` | How many times one account may download all its data in any 24 hours. `0` is no cap. |
 | `AGENTRQ_ACCOUNT_MAX_IMPORTS_PER_DAY` | `2` | How many such files one account may import in any 24 hours. `0` is no cap. |
 | `AGENTRQ_ACCOUNT_IMPORT_MAX_MB` | `16` | The most such a file may be, in MB, up to `256`; unpacked it may be eight times that up to 128 MB, and four times beyond. An import takes about 270 MB of the server's memory at `16`, and up to 400 MB for a file that unpacks to 128 MB; about 400 MB at `32`, and 600 MB at `64`. A load balancer in front must take bodies of that size too. |
+| `AGENTRQ_ACCOUNT_EXPORTS_OFF` | `false` | `true` lets nobody download an account's data. Imports go on. Whoever wants to move, or to have a copy of their data, then has to ask you. |
+| `AGENTRQ_TEAM_EXPORTS_OFF` | `false` | `true` lets nobody export a team, and leaves teams out of an account's file, which says so. Needs the Teams add-on. |
+| `AGENTRQ_PROJECT_EXPORTS_OFF` | `false` | The same for projects. Needs the Projects add-on. |
 
 A person deletes their account in Settings › Danger Zone. They are signed out at once, and their workspaces, tasks, files, connections and everything else are deleted right after, from a queue in the storage directory that a restart does not lose. Their name, email address and picture are erased at once: the account's row stays with only its id, its dates and `<account id>@deleted` in place of the email. Backups and logs outside the server are yours to expire. The same address can sign up again, as a new account.
 

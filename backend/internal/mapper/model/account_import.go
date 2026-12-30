@@ -80,7 +80,7 @@ func FromAccountImportStateModelToEntity(m model.AccountImportState) entity.Acco
 func fromHeldModelsToEntities(m map[int64]model.AccountImportHeld) map[int64]entity.AccountImportHeld {
 	out := make(map[int64]entity.AccountImportHeld, len(m))
 	for id, h := range m {
-		out[id] = entity.AccountImportHeld{Mine: h.Mine, Leaving: h.Leaving, WorkspaceID: h.WorkspaceID}
+		out[id] = entity.AccountImportHeld(h)
 	}
 	return out
 }
@@ -151,6 +151,7 @@ func FromAccountImportPlanEntityToRows(p entity.AccountImportPlan, nextID func()
 		}),
 	}
 	addImportedSkills(&rows, p)
+	addImportedLinks(&rows, p)
 	for _, e := range p.Events {
 		rows.Events = append(rows.Events, model.Event{ID: e.ID, CreatedAt: p.Now, UpdatedAt: p.Now, UserID: p.UserID, Name: e.Name, PayloadGuidelines: e.PayloadGuidelines})
 	}

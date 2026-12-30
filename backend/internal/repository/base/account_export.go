@@ -100,3 +100,18 @@ func (r *repository) ExportMessages(ctx context.Context, taskIDs []int64) ([]mod
 	inTheOrderMade(messages)
 	return messages, err
 }
+
+// ExportTaskBlockers returns what every task of the account waits on.
+func (r *repository) ExportTaskBlockers(ctx context.Context, userID int64) ([]model.TaskBlocker, error) {
+	links := []model.TaskBlocker{}
+	err := r.conn(ctx).Select("task_id", "blocker_id").Where("user_id = ?", userID).Order("task_id asc, blocker_id asc").Find(&links).Error
+	return links, err
+}
+
+// ExportPanoDocTasks returns the links of the account's docs to tasks.
+func (r *repository) ExportPanoDocTasks(ctx context.Context, userID int64) ([]model.PanoDocTask, error) {
+	links := []model.PanoDocTask{}
+	docs := r.conn(ctx).Model(&model.PanoDoc{}).Select("id").Where("user_id = ?", userID)
+	err := r.conn(ctx).Select("doc_id", "task_id", "unticked").Where("user_id = ? AND doc_id IN (?)", userID, docs).Order("doc_id asc, task_id asc").Find(&links).Error
+	return links, err
+}

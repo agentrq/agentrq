@@ -90,7 +90,14 @@ type (
 		Skills          []AccountExportSkill
 		SkillFiles      []AccountExportSkillFile
 		SkillWorkspaces []AccountExportSkillWorkspace
-		Tasks           []AccountExportTask
+		// TaskBlockers and PanoDocTasks are links, each a record of its own.
+		// HasLinks is HasEvents of them, and of the color and lifetime of docs.
+		// LinksDropped counts those of a file past AccountImportMaxLinks.
+		HasLinks     bool
+		LinksDropped int
+		TaskBlockers []AccountExportTaskBlocker
+		PanoDocTasks []AccountExportPanoDocTask
+		Tasks        []AccountExportTask
 		// Sections are the add-ons', by name.
 		Sections map[string]AccountExportSection
 	}
@@ -226,6 +233,19 @@ type (
 	AccountExportSkillWorkspace struct {
 		SkillID     int64
 		WorkspaceID int64
+	}
+
+	// AccountExportTaskBlocker has TaskID wait until BlockerID is completed.
+	AccountExportTaskBlocker struct {
+		TaskID    int64
+		BlockerID int64
+	}
+
+	// AccountExportPanoDocTask links a doc to a task that worked on it.
+	AccountExportPanoDocTask struct {
+		DocID    int64
+		TaskID   int64
+		Unticked bool
 	}
 
 	AccountExportMemory struct {

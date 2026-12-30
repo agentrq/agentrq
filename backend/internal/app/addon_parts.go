@@ -225,7 +225,7 @@ func addOnCrud(built []builtAddOn) crud.AddOns {
 		}
 		out.DataFiles = append(out.DataFiles, b.parts.DataFiles...)
 		if b.parts.ExportNotes != nil {
-			out.ExportNotes = append(out.ExportNotes, b.parts.ExportNotes)
+			out.ExportNotes = append(out.ExportNotes, crud.ExportNotes{Name: b.name, Say: b.parts.ExportNotes})
 		}
 		if d := b.parts.AccountData; d != nil {
 			s := crud.AccountDataSection{Name: b.name, AccountData: *d}

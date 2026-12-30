@@ -80,7 +80,7 @@ func TestImportAccountData_Sections(t *testing.T) {
 	if len(teams.checked) != 1 || len(teams.written) != 0 || count(t, e, &model.Preset{}, "body = ?", "teams") != 0 {
 		t.Errorf("a check checked %d times and wrote %d", len(teams.checked), len(teams.written))
 	}
-	n.Older, n.PlainDocs, n.AgentTexts, n.Approval = false, false, nil, "" // what only a check says
+	n.Older, n.Unlinked, n.AgentTexts, n.Approval = false, false, nil, "" // what only a check says
 	if again, err := e.bring(ctx, impUser, 1, f); err != nil || !reflect.DeepEqual(again, n) {
 		t.Fatalf("the import answered %+v, %v; want the check's %+v", again, err, n)
 	}
@@ -318,13 +318,13 @@ func TestExportAccountData_AddOnsNotes(t *testing.T) {
 		expectExportReads(e)
 		e.repo.EXPECT().ExportTasks(gomock.Any(), testUserID, gomock.Any(), gomock.Any()).Return(nil, nil)
 		note := addon.DataNote{Text: "Teams are not in it", Link: "/teams", LinkText: "Teams"}
-		e.controller.(*controller).addOns.ExportNotes = []func(context.Context, int64, int64) ([]addon.DataNote, error){
-			func(_ context.Context, accountID, personID int64) ([]addon.DataNote, error) {
+		e.controller.(*controller).addOns.ExportNotes = []ExportNotes{{Name: "teams",
+			Say: func(_ context.Context, accountID, personID int64) ([]addon.DataNote, error) {
 				if accountID != testUserID || personID != testUserID {
 					t.Errorf("asked of %d and %d", accountID, personID)
 				}
 				return []addon.DataNote{note}, fails
-			}}
+			}}}
 		rs, err := e.controller.ExportAccountData(context.Background(), exportRequest(), func(*entity.AccountExport) error { return nil })
 		if !errors.Is(err, fails) {
 			t.Errorf("exported with %v, want %v", err, fails)

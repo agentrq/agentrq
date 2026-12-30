@@ -52,6 +52,8 @@ func joined(whole, part *entity.AccountExport) {
 	whole.SkillFiles = append(whole.SkillFiles, part.SkillFiles...)
 	whole.Skills = append(whole.Skills, part.Skills...)
 	whole.SkillWorkspaces = append(whole.SkillWorkspaces, part.SkillWorkspaces...)
+	whole.TaskBlockers = append(whole.TaskBlockers, part.TaskBlockers...)
+	whole.PanoDocTasks = append(whole.PanoDocTasks, part.PanoDocTasks...)
 	whole.Tasks = append(whole.Tasks, part.Tasks...)
 	for name, s := range part.Sections {
 		if whole.Sections == nil {
@@ -89,6 +91,13 @@ func expectExportReads(e *machineTelemetryEnv) {
 	e.repo.EXPECT().ExportMemories(gomock.Any(), testUserID, int64(0), "", exportMemoryPage).Return([]model.Memory{}, nil)
 	e.repo.EXPECT().ExportPanoDocs(gomock.Any(), testUserID, gomock.Any(), int64(0), exportDocPage).Return([]model.PanoDoc{}, nil)
 	expectEventReads(e, 6, nil)
+	expectLinkReads(e)
+}
+
+// expectLinkReads finds no links.
+func expectLinkReads(e *machineTelemetryEnv) {
+	e.repo.EXPECT().ExportTaskBlockers(gomock.Any(), testUserID).Return(nil, nil).AnyTimes()
+	e.repo.EXPECT().ExportPanoDocTasks(gomock.Any(), testUserID).Return(nil, nil).AnyTimes()
 }
 
 // expectEventReads takes the first n of an export's reads of events and
@@ -135,6 +144,7 @@ func expectReadsBeforeEvents(e *machineTelemetryEnv) {
 func TestExportAccountData_GathersEverythingTheAccountOwns(t *testing.T) {
 	noExportCap(t)
 	e := newMachineTelemetryEnv(t)
+	expectLinkReads(e)
 	at := time.Date(2026, 11, 28, 10, 0, 0, 0, time.UTC)
 	archived := at.Add(time.Hour)
 	e.repo.EXPECT().ListAccountSettings(gomock.Any(), testUserID).Return([]model.AccountSetting{displayRow(`{"timeFormat":"24h"}`)}, nil)
@@ -418,6 +428,7 @@ func TestExportAccountData_TellsThePersonOfAnotherAccountsExport(t *testing.T) {
 	noExportCap(t)
 	const person = int64(77)
 	e := newMachineTelemetryEnv(t)
+	expectLinkReads(e)
 	e.repo.EXPECT().ListAccountSettings(gomock.Any(), person).Return(nil, nil)
 	e.repo.EXPECT().ExportPresets(gomock.Any(), testUserID).Return(nil, nil)
 	e.repo.EXPECT().ListWorkspaces(gomock.Any(), testUserID, true).Return(nil, nil)
@@ -440,6 +451,7 @@ func TestExportAccountData_TellsThePersonOfAnotherAccountsExport(t *testing.T) {
 func TestExportAccountData_ReadsEveryPageOfMemoriesAndDocs(t *testing.T) {
 	noExportCap(t)
 	e := newMachineTelemetryEnv(t)
+	expectLinkReads(e)
 	e.repo.EXPECT().ListAccountSettings(gomock.Any(), testUserID).Return(nil, nil)
 	e.repo.EXPECT().ExportPresets(gomock.Any(), testUserID).Return(nil, nil)
 	e.repo.EXPECT().ListWorkspaces(gomock.Any(), testUserID, true).Return(nil, nil)
@@ -496,6 +508,7 @@ func TestExportAccountData_StopsWhenItCannotWrite(t *testing.T) {
 	full := errors.New("full")
 	for at := 1; ; at++ {
 		e := newMachineTelemetryEnv(t)
+		expectLinkReads(e)
 		e.repo.EXPECT().ListAccountSettings(gomock.Any(), testUserID).Return(nil, nil).AnyTimes()
 		e.repo.EXPECT().ExportPresets(gomock.Any(), testUserID).Return(nil, nil).AnyTimes()
 		e.repo.EXPECT().ListWorkspaces(gomock.Any(), testUserID, true).Return(nil, nil).AnyTimes()
@@ -586,6 +599,7 @@ func TestExportAccountData_ListsAttachments(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			noExportCap(t)
 			e := newMachineTelemetryEnv(t)
+			expectLinkReads(e)
 			c := e.controller.(*controller)
 			c.storage, c.panoStorage = linkedBucket(t, tc.public), linkedBucket(t, tc.public)
 			e.repo.EXPECT().ListAccountSettings(gomock.Any(), testUserID).Return(nil, nil)

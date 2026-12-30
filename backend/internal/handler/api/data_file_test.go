@@ -155,3 +155,14 @@ func gunzipped(t *testing.T, file []byte) string {
 	b, _ := io.ReadAll(zr)
 	return string(b)
 }
+
+func TestExportDataFile_SwitchedOffIs403(t *testing.T) {
+	res, err := http.Get(dataFileServer(t, &dataFileCrud{err: entity.ErrExportOff}, nil) + "/export")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if body, _ := io.ReadAll(res.Body); res.StatusCode != http.StatusForbidden || !strings.Contains(string(body), "switched this export off") {
+		t.Errorf("answered %d %s", res.StatusCode, body)
+	}
+}

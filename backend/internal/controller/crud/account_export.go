@@ -69,6 +69,10 @@ func (c *controller) ExportAccountData(ctx context.Context, req entity.ExportAcc
 	if uid == 0 {
 		return nil, fmt.Errorf("invalid request")
 	}
+	if entity.ExportsOff.File(addon.AccountFileKind) {
+		return nil, entity.ErrExportOff
+	}
+	ctx = addon.WithExportWithout(ctx, entity.ExportsOff.AddOns())
 	person := cmp.Or(monoflake.IDFromBase62(req.PersonID).Int64(), uid)
 	// Before its turn, which one past the cap would only take from others.
 	counted, err := c.countExport(ctx, base.FileOf{UserID: uid, Kind: addon.AccountFileKind}, AccountMaxExportsPerDay, time.Now().UTC())
@@ -98,7 +102,7 @@ func (c *controller) ExportAccountData(ctx context.Context, req entity.ExportAcc
 	}); err != nil {
 		return nil, err
 	}
-	for _, step := range []func(context.Context) error{x.presets, x.workspaces, x.memories, x.panoDocs, x.events, x.skills, x.tasks, x.sections} {
+	for _, step := range []func(context.Context) error{x.presets, x.workspaces, x.memories, x.panoDocs, x.events, x.skills, x.tasks, x.links, x.sections} {
 		if err := step(ctx); err != nil {
 			return nil, err
 		}
@@ -106,9 +110,13 @@ func (c *controller) ExportAccountData(ctx context.Context, req entity.ExportAcc
 	if x.linked {
 		x.notes = append(x.notes, addon.DataNote{Text: noteLinks})
 	}
-	for _, say := range c.addOns.ExportNotes {
+	for _, s := range c.addOns.ExportNotes {
+		if slices.Contains(addon.ExportWithout(ctx), s.Name) {
+			// It may name the export that is off.
+			continue
+		}
 		if err := guarded(func() error {
-			notes, err := say(ctx, uid, person)
+			notes, err := s.Say(ctx, uid, person)
 			x.notes = append(x.notes, notes...)
 			return err
 		}); err != nil {
@@ -264,6 +272,19 @@ func (x *accountExport) tasks(ctx context.Context) error {
 	})
 }
 
+// links are what waits for what, and the tasks of each doc.
+func (x *accountExport) links(ctx context.Context) error {
+	blockers, err := x.c.repository.ExportTaskBlockers(ctx, x.uid)
+	if err != nil {
+		return err
+	}
+	docs, err := x.c.repository.ExportPanoDocTasks(ctx, x.uid)
+	if err != nil {
+		return err
+	}
+	return x.part(mapper.FromLinkModelsToAccountExport(blockers, docs))
+}
+
 // exportEvents adds the account's events, their triggers and its workflows.
 func (c *controller) exportEvents(ctx context.Context, uid int64, out *entity.AccountExport) error {
 	events, err := c.repository.ListEventsByUser(ctx, uid)
@@ -278,6 +299,10 @@ func (c *controller) exportEvents(ctx context.Context, uid int64, out *entity.Ac
 		return err
 	}
 	for _, t := range triggers {
+		if entity.ExportsOff.File(t.TargetKind) {
+			// A target's kind is that of its file.
+			continue
+		}
 		out.Triggers = append(out.Triggers, mapper.FromEventTriggerModelToAccountExport(t))
 	}
 	workflows, err := c.repository.ListWorkflowsByUser(ctx, uid)
@@ -314,6 +339,8 @@ func dropLater(e *entity.AccountExport) {
 	e.SkillFiles = slices.DeleteFunc(e.SkillFiles, func(f entity.AccountExportSkillFile) bool { return later(f.SkillID) })
 	e.SkillWorkspaces = slices.DeleteFunc(e.SkillWorkspaces, func(w entity.AccountExportSkillWorkspace) bool { return later(w.SkillID) || later(w.WorkspaceID) })
 	e.Tasks = slices.DeleteFunc(e.Tasks, func(t entity.AccountExportTask) bool { return later(t.ID) })
+	e.TaskBlockers = slices.DeleteFunc(e.TaskBlockers, func(l entity.AccountExportTaskBlocker) bool { return later(l.TaskID) || later(l.BlockerID) })
+	e.PanoDocTasks = slices.DeleteFunc(e.PanoDocTasks, func(l entity.AccountExportPanoDocTask) bool { return later(l.DocID) || later(l.TaskID) })
 }
 
 // uncounted forgets the export counted when it failed, and is failed. One

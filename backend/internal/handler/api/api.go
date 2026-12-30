@@ -911,6 +911,8 @@ func (h *handler) getAuthenticatedUser() fiber.Handler {
 			"linkedAddons": linked,
 			// A link at any of them is to this server, the app's own page.
 			"appOrigins": h.appOrigins(),
+			// The kinds of file nobody may export here.
+			"exportsOff": entity.ExportsOff.Files(),
 		}
 		if none := noAccountOf(c); none != nil {
 			out["noAccount"] = fiber.Map{"pages": none.Pages}

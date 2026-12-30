@@ -12,6 +12,7 @@ read this page first.
    lists.
 2. Open **Settings → Profile → Your Data** and choose **Export my data**. It
    downloads a `.json.gz` file. An export of v0.28.5 or later can be imported.
+   If the page says that the admin has switched exports off, ask them.
 3. On the new server, open the same page and choose **Import data**. The server
    checks the file and says what it would bring in and leave out. Nothing is
    written until you approve that. Open each trigger, workflow step and
@@ -30,7 +31,8 @@ read this page first.
 
 Work that was still open comes in **blocked**, so that no agent takes it up by
 itself. You can import again later: a later file brings in what was made after
-the last one was exported.
+the last one was exported. An account setting you changed here meanwhile stays,
+and the page names it.
 
 A server that restarts while it imports starts the import again by itself. After
 a crash that can take five minutes, and until then the page says that the import
@@ -73,15 +75,17 @@ those tasks and docs came in. Import the same file again once the first account
 is gone: it brings in only what was missing, into the workspaces of the first
 time. If you imported more than one file, take the latest that has what is
 missing: the page names it when you pick an older one. The page says before you
-approve how many tasks and docs stay out for this reason. A task that came in and that you deleted does not come back.
+approve how many tasks and docs stay out for this reason. A task that came in
+and that you deleted does not come back.
 
 ## What comes along
 
 Workspaces and their settings (archived ones and forks too), tasks with their
-messages and schedules, memories, presets, Pano docs, account settings, events
-with their triggers and workflows, and your skills with all their files, on in
-the workspaces they were on in. What a task publishes when it is done comes
-along too. An add-on may bring its own part.
+messages, schedules and what they wait for, memories, presets, Pano docs with
+their links to tasks, account settings, events with their triggers and
+workflows, and your skills with all their files, on in the workspaces they were
+on in. What a task publishes when it is done comes along too. An add-on may
+bring its own part.
 
 **Teams and projects are not in this file.** Where a server has them, a team and
 its projects have a file of their own: export it on the team's page of the old
@@ -95,8 +99,9 @@ hand: to update one from its repository again, import it from there and replace
 it.
 
 A Pano doc keeps its color and how long it lives, counted from the day of the
-import. A file of v0.36.0 or before does not say them: its docs come in yellow
-and with the new server's usual lifetime, and a later file does not change that.
+import. A file of v0.36.0 or before does not say them, nor which tasks a doc is
+linked to and what a task waits for: its docs come in yellow and with the new
+server's usual lifetime, and a later file does not change that.
 
 ## Teams and projects
 
@@ -142,10 +147,10 @@ in this order:
 
 ## What stays behind
 
-Tool calls, plans and cards in messages, comments on Pano docs, and
-statistics. Also which person wrote a message, the order you gave tasks by hand,
-which tasks a Pano doc was linked to, and which task waited for which. A link in
-a text that names a workspace of the old server still does.
+Tool calls, plans and cards in messages, comments on Pano docs, and statistics.
+Also which person wrote a message, and the order you gave tasks by hand. A link
+in a text that names a workspace of the old server still does, but for a Pano
+doc's links to tasks.
 
 ## Limits
 

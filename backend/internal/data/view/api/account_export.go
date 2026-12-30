@@ -33,9 +33,26 @@ type (
 		Skills          []AccountExportSkill          `json:"skills"`
 		SkillWorkspaces []AccountExportSkillWorkspace `json:"skillWorkspaces"`
 		Tasks           []AccountExportListedTask     `json:"tasks"`
+		// What waits for what, and the tasks of each doc, came after v0.36.0.
+		TaskBlockers []AccountExportTaskBlocker `json:"taskBlockers"`
+		PanoDocTasks []AccountExportPanoDocTask `json:"panoDocTasks"`
 		// Sections are what the server's add-ons keep of the account, by the
 		// add-on's name; {} on a server with none.
 		Sections map[string]AccountExportSection `json:"sections"`
+	}
+
+	// AccountExportTaskBlocker is a task that waits until another is completed.
+	AccountExportTaskBlocker struct {
+		TaskID    string `json:"taskId"`
+		BlockerID string `json:"blockerId"`
+	}
+
+	// AccountExportPanoDocTask is a doc's link to a task. Unticked is whether
+	// its items stay unticked although the task is done.
+	AccountExportPanoDocTask struct {
+		DocID    string `json:"docId"`
+		TaskID   string `json:"taskId"`
+		Unticked bool   `json:"unticked,omitempty"`
 	}
 
 	// AccountExportHead is what the file begins with.

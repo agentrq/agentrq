@@ -802,6 +802,9 @@ file with no `sections`, from an older server, imports as any other.
   address or an invitation link. Say in `Skipped` what has to be set up again.
 - **An error of `Export` fails the whole export**, so no file looks whole that
   is not.
+- **`addon.ExportWithout(ctx)` names the add-ons whose data the server's admin
+  lets into no file.** Leave out what of theirs `Export` holds. Core leaves out
+  their own section, notes and triggers.
 - **Keep a section under 64 MB of JSON.** An import leaves a larger one out and
   brings in the rest; the export tells the person so. Read `Data` once in each
   of `Check` and `Write`, and keep nothing of it after: the server has about
@@ -881,6 +884,8 @@ and its routes are:
 - **Write in portions.** `Export` gets a writer: read a page of rows, `Add` them
   to their list, and keep nothing. One list ends when the next name begins, so
   write each at one go. An error fails the export, and nobody gets half a file.
+- **Leave out what `addon.ExportWithout(ctx)` names**, and say so in a note: a
+  team's file has no projects when the admin has switched their exports off.
 - **The rules of a section hold here too**: no secret in the file, believe
   nothing in it, `data` under 64 MB, and what is said of `Check`, `Write`,
   refusals and versions above.

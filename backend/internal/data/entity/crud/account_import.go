@@ -71,6 +71,9 @@ const (
 	// server memory beside its text, a message a tenth of a task.
 	AccountImportMaxMessages = 500_000
 	AccountImportMaxRecords  = 100_000
+	// AccountImportMaxLinks is how many links between tasks, and of docs to
+	// tasks, an import reads: more are left out, and refuse no file.
+	AccountImportMaxLinks = 200_000
 	// AccountImportMaxSkillFiles is how many files of skills an import
 	// stores: past it, a skill is left out. Each may be a request to a bucket.
 	AccountImportMaxSkillFiles = 10_000
@@ -260,9 +263,9 @@ type AccountImported struct {
 	// Older is whether the file is of a server from before exports had events,
 	// skills and workspace settings: a check says so.
 	Older bool `json:"-"`
-	// PlainDocs is whether Pano docs come in without their color and lifetime,
-	// which the file, of a server from before exports had them, does not say.
-	PlainDocs bool `json:"-"`
+	// Unlinked is whether tasks or Pano docs come in from a file of a server
+	// from before exports had their links, and the looks of docs.
+	Unlinked bool `json:"-"`
 	// HeldTasks and HeldPanoDocs count those left out as another account has
 	// them, or their parent task; HeldLeaving is whether such an account is
 	// being deleted.
@@ -433,6 +436,9 @@ type (
 		// Leaving is whether it is an account's that is being deleted.
 		Leaving     bool
 		WorkspaceID int64
+		// Status and CronSchedule are a task's of the account.
+		Status       string
+		CronSchedule string
 	}
 
 	// AccountImportLast is the account's last import: the export time of its
@@ -483,6 +489,10 @@ type (
 		// Skills have their files stored, but for a check's, which have none.
 		Skills          []AccountImportSkill
 		SkillWorkspaces []AccountImportSkillWorkspace
+		// TaskBlockers are what the tasks coming in wait on, and PanoDocTasks the
+		// links of a doc or a task coming in.
+		TaskBlockers []AccountExportTaskBlocker
+		PanoDocTasks []AccountImportPanoDocTask
 		// TaskStarts are what tasks of the account's start from now on, and
 		// WorkspaceSettings what is set of its workspaces: neither is new.
 		TaskStarts        []AccountImportTaskStart
@@ -495,6 +505,13 @@ type (
 		// Last is what the account keeps of the import, asked once all else is
 		// written; nil keeps nothing new.
 		Last func() AccountImportLast
+	}
+
+	// AccountImportPanoDocTask is a doc's link to a task in WorkspaceID.
+	AccountImportPanoDocTask struct {
+		AccountExportPanoDocTask
+		ID          int64
+		WorkspaceID int64
 	}
 
 	// AccountImportTask is a task coming in, with its next due time in Unix
@@ -570,7 +587,11 @@ type (
 	// AccountImportPanoDoc is a doc coming in, with what the server keeps of
 	// it beside its markdown.
 	AccountImportPanoDoc struct {
+		// AccountExportPanoDoc has the Markdown with its paths to tasks here, and
+		// FileMarkdown is the file's own: a check and the import that follows make
+		// new workspaces of different ids, so only that one can be approved.
 		AccountExportPanoDoc
+		FileMarkdown                  string
 		Excerpt                       string
 		ChecklistDone, ChecklistTotal int
 		ExpiresAt                     time.Time

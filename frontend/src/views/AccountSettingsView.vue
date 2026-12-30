@@ -94,9 +94,10 @@
                 <div class="flex-1 min-w-0">
                   <h2 class="text-sm font-bold text-red-600 dark:text-red-500">Delete Account</h2>
                   <p class="text-[11px] text-gray-600 dark:text-zinc-400 mt-1 font-medium">
-                    Permanently delete your account and all of its data. This action is irreversible. If you want a copy, export your data from
+                    Permanently delete your account and all of its data. This action is irreversible.
+                    <template v-if="!user?.exportsOff?.includes('account')">If you want a copy, export your data from
                     <button type="button" data-test="danger-export" class="font-bold underline underline-offset-2 text-gray-900 dark:text-zinc-100" @click="select('profile')">Profile</button> first.
-                    <span v-if="user?.accountId" data-test="danger-export-other">That export is of the account you are working on, not your own: switch to your own account to export that one too.</span>
+                    <span v-if="user?.accountId" data-test="danger-export-other">That export is of the account you are working on, not your own: switch to your own account to export that one too.</span></template>
                   </p>
                 </div>
                 <button type="button" data-test="delete-account" :disabled="!user || deleting" @click="confirmingDelete = true"

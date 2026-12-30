@@ -489,7 +489,7 @@ func TestAccountImportState_TellsWhoHoldsTheFilesIDs(t *testing.T) {
 			if err != nil {
 				t.Fatalf("model.AccountImportState: %v", err)
 			}
-			if len(state.Tasks) != accountImportBatch+2 || state.Tasks[7000] != (model.AccountImportHeld{Mine: true, WorkspaceID: 13}) ||
+			if len(state.Tasks) != accountImportBatch+2 || state.Tasks[7000] != (model.AccountImportHeld{Mine: true, WorkspaceID: 13, Status: "completed"}) ||
 				state.Tasks[7000+accountImportBatch+1] != (model.AccountImportHeld{}) {
 				t.Errorf("tasks %d held, %+v and %+v", len(state.Tasks), state.Tasks[7000], state.Tasks[7000+accountImportBatch+1])
 			}

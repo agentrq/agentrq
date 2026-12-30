@@ -290,11 +290,19 @@ describe('the account settings page', () => {
     }
   })
 
+  it('offers no export the admin switched off, nor before a deletion', async () => {
+    fetchUser.mockResolvedValue({ id: 'u1', name: 'Ada', email: 'ada@example.com', exportsOff: ['account'] })
+    route.query = { tab: 'profile' }
+    expect((await mount()).q('export-data')).toBeNull()
+    route.query = { tab: 'danger' }
+    expect((await mount()).q('danger-export')).toBeNull()
+  })
+
   it('says what does not come along, before the machines are enrolled elsewhere', async () => {
     route.query = { tab: 'profile' }
     const { q } = await mount()
     const text = q('left-behind').textContent
-    for (const part of ['Before you leave the old server', 'write down the id, name and command of every custom agent', 'Attachments', 'connect each machine to the new server by hand', 'choose machine and agent for each workspace again', 'Hooks', 'Allow all commands', 'the import names the workspaces that had them', 'which tasks a doc was linked to']) expect(text).toContain(part)
+    for (const part of ['Before you leave the old server', 'write down the id, name and command of every custom agent', 'Attachments', 'connect each machine to the new server by hand', 'choose machine and agent for each workspace again', 'Hooks', 'Allow all commands', 'the import names the workspaces that had them']) expect(text).toContain(part)
   })
 
   it('says what an import would not take of the file, until the next one', async () => {

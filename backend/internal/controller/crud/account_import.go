@@ -72,7 +72,7 @@ func (c *controller) CheckAccountImport(ctx context.Context, req entity.AccountI
 	}
 	n.ScheduleTimes, n.CompletedTaskTexts, n.Approval = a.scheduleTimes, a.completedTexts, a.approval(n.AgentTexts)
 	n.Older = !req.File.HasEvents
-	n.PlainDocs = n.PanoDocs > 0 && !slices.ContainsFunc(req.File.PanoDocs, func(d entity.AccountExportPanoDoc) bool { return d.TTLDays > 0 })
+	n.Unlinked = !req.File.HasLinks && n.PanoDocs+n.Tasks > 0
 	return n, nil
 }
 
@@ -996,7 +996,7 @@ func (a *accountImport) planPanoDocs(docs []entity.AccountExportPanoDoc) {
 		}
 		d.TTLDays = min(d.TTLDays, PanoMaxTTLDays)
 		a.rows.PanoDocs = append(a.rows.PanoDocs, entity.AccountImportPanoDoc{
-			AccountExportPanoDoc: d, Excerpt: panoExcerpt(d.Markdown), ChecklistDone: done, ChecklistTotal: total,
+			AccountExportPanoDoc: d, FileMarkdown: d.Markdown, Excerpt: panoExcerpt(d.Markdown), ChecklistDone: done, ChecklistTotal: total,
 			ExpiresAt: a.now.AddDate(0, 0, d.TTLDays),
 		})
 	}
@@ -1058,6 +1058,7 @@ func (a *accountImport) planTasks(tasks []entity.AccountExportTask) {
 		p.settle(id)
 	}
 	a.skipUnstarted()
+	a.planLinks(p)
 }
 
 // parentOf is the task of the file t is under, 0 for none: one that was
@@ -1298,8 +1299,9 @@ func (a *accountImport) planTask(t entity.AccountExportTask) (m entity.AccountIm
 }
 
 // planSettings makes the settings' rows: each group the importing person
-// keeps, with the file's values over their stored ones. A field they set to
-// another value refuses the import. What they agreed to be emailed about, they
+// keeps, with the file's values for what they never set. A field they set to
+// another value refuses a first import; after one it stays, and is named, as
+// they may have changed what that import brought. What they agreed to be emailed about, they
 // agreed to on another server: it stays out.
 func (a *accountImport) planSettings(settings entity.AccountSettings) {
 	for _, group := range sortedKeys(settings) {
@@ -1331,6 +1333,8 @@ func (a *accountImport) planSettings(settings entity.AccountSettings) {
 			case value == rule[0]:
 				// An export writes the default for a field never set: that
 				// says nothing to keep.
+			case set && mine != value && !a.cutoff.IsZero():
+				a.skip("your setting %s stays %q, not the file's %q", field, mine, value)
 			case set && mine != value:
 				a.refuse("setting %s: you have %q, the file %q", field, mine, value)
 			case !set:

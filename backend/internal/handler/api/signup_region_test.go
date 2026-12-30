@@ -169,7 +169,7 @@ func TestAuthenticatedUserNamesItsRegionAndOrigins(t *testing.T) {
 			`"region":{"id":"eu","name":"Europe","appUrl":"https://eu.app.example.com"}`,
 		}, ""},
 		{"a region before its list is saved", fixedRegions{regions: entity.Regions{Current: "us"}}, home, []string{`"appOrigins":["https://us.app.example.com","https://app.example.com"]`}, `"region"`},
-		{"no regions", nil, hosts.Deployment{BaseURL: "http://localhost:3000"}, []string{`"appOrigins":["http://localhost:3000"]`}, `"region"`},
+		{"no regions", nil, hosts.Deployment{BaseURL: "http://localhost:3000"}, []string{`"appOrigins":["http://localhost:3000"]`, `"exportsOff":[]`}, `"region"`},
 		{"no origins", nil, hosts.Deployment{}, []string{`"appOrigins":[]`}, `"region"`},
 	} {
 		h := &handler{regions: tc.regions, deployment: tc.d}

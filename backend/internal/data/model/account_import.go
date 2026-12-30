@@ -56,6 +56,9 @@ type (
 		Mine        bool
 		Leaving     bool
 		WorkspaceID int64
+		// Status and CronSchedule are a task's of the account.
+		Status       string
+		CronSchedule string
 	}
 
 	// AccountImportSettings is a workspace of the account's with the settings
@@ -88,6 +91,9 @@ type (
 		Memories    iter.Seq[Memory]
 		Presets     iter.Seq[Preset]
 		PanoDocs    iter.Seq[PanoDoc]
+		// TaskBlockers and PanoDocTasks link rows above, or some here.
+		TaskBlockers iter.Seq[TaskBlocker]
+		PanoDocTasks iter.Seq[PanoDocTask]
 		// TaskStarts have each task here that starts nothing yet, and still has
 		// its row's Status and UpdatedAt, start what the row says;
 		// WorkspaceSettings change workspaces nobody changed since.

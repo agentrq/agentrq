@@ -238,6 +238,10 @@ type (
 			MaxImportsPerDay int `yaml:"maxImportsPerDay"`
 			// ImportMaxMB is the most such a file may be; 0 is the default.
 			ImportMaxMB int `yaml:"importMaxMb"`
+			// Whether nobody may export an account, a team or a project.
+			ExportsOff        bool `yaml:"exportsOff"`
+			TeamExportsOff    bool `yaml:"teamExportsOff"`
+			ProjectExportsOff bool `yaml:"projectExportsOff"`
 		} `yaml:"account"`
 		MCP struct {
 			// OpenAI's domain verification token for a plugin submission.
@@ -2018,6 +2022,7 @@ func applyLimits(cfg Config) error {
 	crud.AccountMaxExportsPerDay = cfg.Account.MaxExportsPerDay
 	accountimport.MaxPerDay = cfg.Account.MaxImportsPerDay
 	entity.AccountImportMaxMB = cmp.Or(cfg.Account.ImportMaxMB, entity.DefaultAccountImportMaxMB)
+	entity.ExportsOff = entity.ExportSwitches{Accounts: cfg.Account.ExportsOff, Teams: cfg.Account.TeamExportsOff, Projects: cfg.Account.ProjectExportsOff}
 	return nil
 }
 

@@ -94,6 +94,10 @@ func (c *controller) ExportDataFile(ctx context.Context, req entity.DataFileRequ
 	if err := guarded(func() error { return d.MayExport(ctx, q) }); err != nil {
 		return nil, err
 	}
+	if entity.ExportsOff.File(req.Kind) {
+		return nil, entity.ErrExportOff
+	}
+	ctx = addon.WithExportWithout(ctx, entity.ExportsOff.AddOns())
 	of := base.FileOf{UserID: req.UserID, Kind: req.Kind, ThingID: req.Of}
 	counted, err := c.countExport(ctx, of, d.PerDay, time.Now().UTC())
 	if err != nil {

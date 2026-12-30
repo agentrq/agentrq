@@ -208,15 +208,17 @@ func accountImportState(db *gorm.DB, userID, personID int64, ids AccountImportID
 // is still being deleted.
 func heldIDs(db *gorm.DB, table any, inWorkspace bool, userID int64, ids []int64, held map[int64]model.AccountImportHeld) error {
 	type row struct {
-		ID          int64
-		UserID      int64
-		WorkspaceID int64
+		ID           int64
+		UserID       int64
+		WorkspaceID  int64
+		Status       string
+		CronSchedule string
 	}
 	for chunk := range slices.Chunk(ids, accountImportBatch) {
 		var rows []row
 		q := db.Model(table).Select("id", "user_id")
 		if inWorkspace {
-			q = db.Model(table).Select("id", "user_id", "workspace_id")
+			q = db.Model(table).Select("id", "user_id", "workspace_id", "status", "cron_schedule")
 		}
 		err := q.Where("id IN ?", chunk).Find(&rows).Error
 		if err != nil {
@@ -240,7 +242,7 @@ func heldIDs(db *gorm.DB, table any, inWorkspace bool, userID int64, ids []int64
 		}
 		for _, r := range rows {
 			if r.UserID == userID {
-				held[r.ID] = model.AccountImportHeld{Mine: true, WorkspaceID: r.WorkspaceID}
+				held[r.ID] = model.AccountImportHeld{Mine: true, WorkspaceID: r.WorkspaceID, Status: r.Status, CronSchedule: r.CronSchedule}
 			} else {
 				held[r.ID] = model.AccountImportHeld{Leaving: others[r.UserID]}
 			}
@@ -383,6 +385,8 @@ func writeAccountImport(tx *gorm.DB, rows model.AccountImportRows) error {
 		func() error {
 			return createInBatches(tx, rows.PanoDocs, func(d model.PanoDoc) error { return objectCreated(tx, addon.ObjectPano, d.ID, d.UserID) })
 		},
+		func() error { return createInBatches(tx, rows.TaskBlockers) },
+		func() error { return createInBatches(tx, rows.PanoDocTasks) },
 		func() error {
 			for _, s := range rows.Settings {
 				err := tx.Clauses(clause.OnConflict{

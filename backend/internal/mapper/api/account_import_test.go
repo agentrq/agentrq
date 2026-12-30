@@ -33,8 +33,11 @@ func TestAccountImportFileReadsAnExport(t *testing.T) {
 		Presets:    []entity.AccountExportPreset{{WorkspaceID: 0, Name: "review", Body: "b", CreatedAt: at}},
 		Workspaces: []entity.AccountExportWorkspace{{ID: 7, Name: "Site", Description: "d", Icon: "i", WorkingDirectory: "/w", SelfLearningLoopNote: "n", ForkOfID: 3, CreatedAt: at, ArchivedAt: &archived,
 			Notifications: &entity.AccountExportNotifications{TaskCreated: true, Email: true}, ClearContextDefault: new(bool), InputSendDelaySeconds: new(int), AllowAllCommands: true, AllowedTools: true}},
-		Memories: []entity.AccountExportMemory{{WorkspaceID: 7, Name: "memory.md", Content: "# m", UpdatedAt: at}},
-		PanoDocs: []entity.AccountExportPanoDoc{{ID: 4, Title: "Plan", Markdown: "# p", CreatedAt: at, UpdatedAt: at, Color: "blue", TTLDays: 30}},
+		HasLinks:     true,
+		TaskBlockers: []entity.AccountExportTaskBlocker{{TaskID: 10, BlockerID: 9}},
+		PanoDocTasks: []entity.AccountExportPanoDocTask{{DocID: 4, TaskID: 10, Unticked: true}, {DocID: 4, TaskID: 9}},
+		Memories:     []entity.AccountExportMemory{{WorkspaceID: 7, Name: "memory.md", Content: "# m", UpdatedAt: at}},
+		PanoDocs:     []entity.AccountExportPanoDoc{{ID: 4, Title: "Plan", Markdown: "# p", CreatedAt: at, UpdatedAt: at, Color: "blue", TTLDays: 30}},
 		Tasks: []entity.AccountExportTask{{
 			ID: 10, WorkspaceID: 7, ParentID: 9, Title: "Fix", Body: "b", Status: "completed", CreatedBy: "human", Assignee: "agent",
 			CronSchedule: "0 9 * * *", CreatedAt: at, UpdatedAt: at,
@@ -185,5 +188,22 @@ func TestAccountImportTextRequest(t *testing.T) {
 		if body, _ := io.ReadAll(res.Body); string(body) != `{"text":"`+want+`"}` {
 			t.Errorf("%q asks for %s, want %s", query, body, want)
 		}
+	}
+}
+
+// Links past the most an import reads are counted, and refuse nothing.
+func TestAccountImportFile_ReadsSoManyLinks(t *testing.T) {
+	var b strings.Builder
+	b.WriteString(`{"version":1,"exportedAt":"2026-11-28T10:00:00Z","taskBlockers":[`)
+	for i := range entity.AccountImportMaxLinks + 2 {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(`{}`)
+	}
+	b.WriteString(`],"panoDocTasks":[{"docId":"4"}],"tasks":[{"id":"5"}]}`)
+	out := FromAccountImportFileToEntity(strings.NewReader(b.String()))
+	if out == nil || len(out.TaskBlockers) != entity.AccountImportMaxLinks || len(out.PanoDocTasks) != 0 || out.LinksDropped != 3 || len(out.Tasks) != 1 || out.Records() != 1 {
+		t.Fatal("not read as it should be")
 	}
 }
