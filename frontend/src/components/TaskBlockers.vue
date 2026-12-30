@@ -11,7 +11,7 @@
     <div v-if="blockedBy.length || editable" data-test="task-blocked-by" class="flex flex-wrap items-center gap-1.5 min-w-0">
       <span v-if="blockedBy.length" class="flex items-center gap-1 shrink-0 text-[10px] font-semibold text-gray-500 dark:text-zinc-400">
         <svg class="w-3 h-3 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" :d="WAITING_ICON" /></svg>
-        {{ waitingLabel(task) || 'Waited on' }}
+        {{ label }}
       </span>
       <span v-for="t in blockedBy" :key="t.id" data-test="blocker-chip" :class="CHIP">
         <RouterLink :to="taskRoute(t)" class="flex items-center gap-1.5 min-w-0 hover:text-gray-900 dark:hover:text-white">
@@ -78,6 +78,12 @@ const opener = ref(null);
 const menu = ref(null);
 
 const editable = computed(() => !props.readOnly && mayWait(props.task) && !repeats(props.task));
+// "Waiting" only where the server holds the task back: not a blocked one, as an
+// import makes them, nor one started all the same.
+const label = computed(() => {
+  const open = props.task.status !== 'completed' && props.blockedBy.some((t) => t.status !== 'completed');
+  return waitingLabel(props.task) || (open ? 'Needs' : 'Waited on');
+});
 const canAdd = computed(() => editable.value && props.blockedBy.length < MAX_BLOCKERS);
 const exclude = computed(() => [props.task.id, ...props.blockedBy.map((t) => t.id)]);
 

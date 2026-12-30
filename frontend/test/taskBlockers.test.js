@@ -199,9 +199,22 @@ describe('the panel on the task page', () => {
     for (const title of el.querySelectorAll('.truncate')) title.dispatchEvent(new MouseEvent('mouseenter'));
   });
 
+  it.each(['blocked', 'ongoing'])('says a task that is %s needs what is open, and never that it waits', async (status) => {
+    const { el, props } = await mount(TaskBlockers, { task: { id: 't', status }, workspaceId: 'w1', blockedBy: BY, blocks: [] });
+    const label = () => $(el, 'task-blocked-by').querySelector('span').textContent.trim();
+    expect(label()).toBe('Needs');
+    props.task = { id: 't', status: 'completed' };
+    await settle();
+    expect(label()).toBe('Waited on');
+    props.task = { id: 't', status };
+    props.blockedBy = [BY[0]];
+    await settle();
+    expect(label()).toBe('Waited on');
+  });
+
   it('shows nothing to change once it started, for a reader, or on a repeating schedule', async () => {
     const { el, props } = await mount(TaskBlockers, { task: { ...T, status: 'ongoing' }, workspaceId: 'w1', blockedBy: BY, blocks: [] });
-    expect($(el, 'task-blocked-by').textContent).toContain('Waited on');
+    expect($(el, 'task-blocked-by').textContent).toContain('Needs');
     expect($(el, 'blocker-add') || $(el, 'blocker-remove')).toBeNull();
     props.blockedBy = [];
     await settle();
