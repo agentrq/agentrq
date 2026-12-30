@@ -116,7 +116,7 @@ describe('what it draws', () => {
     mount(file('text/markdown', { filename: 'report.md' }))
     await vi.waitFor(() => expect(el.querySelector('.md-body h1')?.textContent).toBe('Report'))
     expect(el.querySelector('.md-body table')).not.toBeNull()
-    expect([...el.querySelector('[data-test=markdown-file]').classList]).toEqual(expect.arrayContaining(['w-full', 'h-full']))
+    expect([...el.querySelector('[data-test=markdown-file]').parentElement.classList]).toEqual(expect.arrayContaining(['w-full', 'h-full']))
     vi.unstubAllGlobals()
   })
 

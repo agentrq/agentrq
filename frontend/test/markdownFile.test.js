@@ -4,7 +4,7 @@
 
 /** A markdown file shown as a page: which files count, and how one is drawn. */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createApp, h } from 'vue'
+import { createApp, h, nextTick } from 'vue'
 import { isMarkdownFile } from '../src/composables/useAttachmentDownload'
 import MarkdownFile from '../src/components/MarkdownFile.vue'
 
@@ -53,6 +53,30 @@ describe('MarkdownFile', () => {
     mount(() => Promise.resolve(new Response('wrapped\nby hand')))
     await vi.waitFor(() => expect(body()).not.toBeNull())
     expect(body().querySelector('br')).toBeNull()
+  })
+
+  it('switches to the file as it was written, and back', async () => {
+    const written = '# Plan\n\n<b>one</b>\nand **two**\n'
+    mount(() => Promise.resolve(new Response(written)))
+    await vi.waitFor(() => expect(body()).not.toBeNull())
+    const pick = async (name) => {
+      el.querySelector(`[data-test=markdown-view-${name}] input`).click()
+      await nextTick()
+    }
+    const source = () => el.querySelector('[data-test=markdown-source]')
+    expect(source()).toBeNull()
+    page().scrollTop = 40
+
+    await pick('markdown')
+    expect(source().textContent).toBe(written)
+    expect(source().children).toHaveLength(0)
+    expect(body()).toBeNull()
+    expect(page().scrollTop).toBe(0)
+
+    await pick('preview')
+    expect(source()).toBeNull()
+    expect(body().querySelector('h1').textContent).toBe('Plan')
+    expect(fetch).toHaveBeenCalledTimes(1)
   })
 
   it('runs no markup of the file', async () => {

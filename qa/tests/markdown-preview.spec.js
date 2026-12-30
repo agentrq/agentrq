@@ -60,6 +60,15 @@ test('a markdown attachment opens as a page to read, at every size and in both t
     await page.waitForTimeout(400)
     await page.screenshot({ path: test.info().outputPath(`${name}.png`) })
 
+    await page.getByTestId('markdown-view-markdown').click()
+    await expect(page.getByTestId('markdown-source')).toHaveText(report, { useInnerText: false })
+    await expect(file.getByRole('heading')).toHaveCount(0)
+    expect(await file.evaluate((el) => el.scrollWidth - el.clientWidth), `sideways scroll of the source on a ${name}`).toBe(0)
+    await page.waitForTimeout(400)
+    await page.screenshot({ path: test.info().outputPath(`${name}-markdown.png`) })
+    await page.getByTestId('markdown-view-preview').click()
+    await expect(file.getByRole('heading', { name: 'Weekly report' })).toBeVisible()
+
     await file.focus()
     await page.keyboard.press('End')
     await expect(file.getByRole('heading', { name: 'The end' })).toBeInViewport()
