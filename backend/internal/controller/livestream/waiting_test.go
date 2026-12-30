@@ -20,6 +20,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
+	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 )
 
 // unreadLinks is a repository whose reads of links fail.
@@ -33,8 +34,16 @@ func (unreadLinks) ListWaitingTasks(context.Context, int64) ([]model.Task, error
 	return nil, errors.New("boom")
 }
 
-// A change of a task's status sends open pages each unfinished task waiting
-// on it, with what it still waits on.
+// published keeps the events put on the topic.
+type published []entity.CRUDEvent
+
+func (p *published) Publish(_ context.Context, req pubsub.PublishRequest) (*pubsub.PublishResponse, error) {
+	*p = append(*p, req.Event.(entity.CRUDEvent))
+	return nil, nil
+}
+
+// A change of a task's status publishes one of each unfinished task waiting on
+// it, for open pages and add-ons alike; a page is sent what it still waits on.
 func TestRefreshWaitingTasks(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open("file::memory:"), &gorm.Config{TranslateError: true})
 	if err != nil {
@@ -88,7 +97,13 @@ func TestRefreshWaitingTasks(t *testing.T) {
 		}
 	}
 
-	changed := entity.CRUDEvent{WorkspaceID: memParent, UserID: memUser, ResourceType: entity.ResourceTask, Action: entity.ActionTaskUpdate, ResourceID: 1, StatusChanged: true}
+	changed := entity.CRUDEvent{WorkspaceID: memParent, UserID: memUser, ResourceType: entity.ResourceTask, Action: entity.ActionTaskUpdate, ResourceID: 1, StatusChanged: true, Actor: entity.ActorAgent, Origin: entity.OriginMCP}
+	// Its own status did not change, so nobody is notified of it and it
+	// refreshes no other; nor is it counted, as nobody made it.
+	refreshed := func(workspace, task int64) entity.CRUDEvent {
+		return entity.CRUDEvent{WorkspaceID: workspace, UserID: memUser, ResourceType: entity.ResourceTask, Action: entity.ActionTaskUpdate, ResourceID: task,
+			Actor: entity.ActorAgent, Origin: entity.OriginMCP, NotStored: true}
+	}
 	edited, message := changed, changed
 	edited.StatusChanged = false
 	message.ResourceType = entity.ResourceMessage
@@ -96,15 +111,16 @@ func TestRefreshWaitingTasks(t *testing.T) {
 		name string
 		repo base.Repository
 		ev   entity.CRUDEvent
-		want []string
+		want []entity.CRUDEvent
 	}{
-		{"a changed status", repo, changed, []string{"task.updated 3 waits on 1", "task.updated 4 waits on 0"}},
+		{"a changed status", repo, changed, []entity.CRUDEvent{refreshed(memParent, 3), refreshed(other, 4)}},
 		{"an edit", repo, edited, nil},
 		{"a message", repo, message, nil},
 		{"unread", unreadLinks{repo}, changed, nil},
 	} {
-		if got := sent(func(b *eventbus.Bus) { RefreshWaitingTasks(context.Background(), tc.repo, nil, b, tc.ev) }); !slices.Equal(got, tc.want) {
-			t.Errorf("%s sent %q, want %q", tc.name, got, tc.want)
+		var got published
+		if RefreshWaitingTasks(context.Background(), tc.repo, &got, tc.ev); !slices.Equal(got, tc.want) {
+			t.Errorf("%s published %+v, want %+v", tc.name, got, tc.want)
 		}
 	}
 
@@ -118,6 +134,7 @@ func TestRefreshWaitingTasks(t *testing.T) {
 		want string
 	}{
 		{repo, linked, "task.updated 3 waits on 1"},
+		{repo, refreshed(other, 4), "task.updated 4 waits on 0"},
 		{repo, started, "task.updated 2 waits on unsaid"},
 		{unreadLinks{repo}, linked, "task.updated 3 waits on unsaid"},
 	} {
