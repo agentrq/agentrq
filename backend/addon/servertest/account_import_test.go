@@ -86,8 +86,8 @@ func jotter(db func() *gorm.DB) addon.AddOn {
 
 type importAnswer struct {
 	Import *struct {
-		ID, Status string
-		Counts     *struct {
+		ID, Status, Approval string
+		Counts               *struct {
 			Workspaces, Tasks, Messages, Unchanged int
 			Skipped                                []string
 			AddOns                                 []struct {
@@ -175,7 +175,11 @@ func TestAnAccountMovesToAnotherServer(t *testing.T) {
 			if _, raw := s.Call(mover, http.MethodGet, "/account/import", ""); n != 0 || raw != `{"import":null}` {
 				t.Errorf("a check left %d notes and %s", n, raw)
 			}
-			if status, a := s.upload(mover, file, "?confirm=true"); status != http.StatusAccepted || a.Import.Status != "queued" {
+			// Its workspace's mission is read before it is approved.
+			if status, _ := s.upload(mover, file, "?confirm=true"); status != http.StatusConflict {
+				t.Errorf("approved unread: %d", status)
+			}
+			if status, a := s.upload(mover, file, "?confirm=true&approval="+checked.Import.Approval); status != http.StatusAccepted || a.Import.Status != "queued" {
 				t.Fatalf("approved: %d %+v", status, a)
 			}
 			if done := s.imported(mover); done.Import.Status != "done" || done.Import.Counts.Tasks != 1 {

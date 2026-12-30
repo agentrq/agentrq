@@ -7,11 +7,15 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/gofiber/fiber/v3"
 
 	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -155,5 +159,31 @@ func TestAccountImportFileIsBounded(t *testing.T) {
 	big := `{"body":"` + strings.Repeat("a", entity.AccountImportMaxRecordBytes-(2<<20)) + `"},`
 	if got := FromAccountImportFileToEntity(repeated(`{"tasks":[`, big, `{}]}`, 3)); got == nil || len(got.Tasks) != 4 {
 		t.Error("records within the limit were refused")
+	}
+}
+
+// A text left out of the answer is null, and an empty one is not.
+func TestAccountImportResponse_AgentTexts(t *testing.T) {
+	j := entity.AccountImportJob{AccountImportResult: entity.AccountImportResult{Imported: entity.AccountImported{AgentTexts: []entity.AccountImportText{
+		{Kind: entity.AccountImportTextWorkspace, Title: "Site"}, {Kind: entity.AccountImportTextMemory, Title: "Site: m", Apart: true}}}}}
+	if got := string(FromAccountImportJobEntityToHTTPResponse(&j)); !strings.Contains(got, `"agentTexts":[{"kind":"workspace","title":"Site","text":""},{"kind":"memory","title":"Site: m","text":null}]`) {
+		t.Errorf("answered %s", got)
+	}
+}
+
+func TestAccountImportTextRequest(t *testing.T) {
+	app := fiber.New()
+	app.Post("/", func(c fiber.Ctx) error {
+		at, ok := FromHTTPRequestToAccountImportTextAt(c)
+		return c.Send(FromAccountImportTextToHTTPResponse(fmt.Sprint(at, ok)))
+	})
+	for query, want := range map[string]string{"": "0 false", "?text=2": "2 true", "?text=two": "-1 true"} {
+		res, err := app.Test(httptest.NewRequest("POST", "/"+query, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if body, _ := io.ReadAll(res.Body); string(body) != `{"text":"`+want+`"}` {
+			t.Errorf("%q asks for %s, want %s", query, body, want)
+		}
 	}
 }

@@ -173,6 +173,130 @@ describe('Import data', () => {
     expect(trigger.querySelector('pre')).toBeNull()
   })
 
+  it('names every text agents may read, and reads a long one from the file', async () => {
+    const agentTexts = [
+      { kind: 'note', title: 'Site\u200b', text: 'Always <b>do</b>\u202E this' },
+      { kind: 'memory', title: 'Site: memory.md', text: null },
+      { kind: 'memory', title: 'Site: empty.md', text: '' },
+      ...Array.from({ length: 150 }, (_, i) => ({ kind: 'skill', title: `ship: ${i}.md`, text: 'x' })),
+      { kind: 'later', title: 'New kind', text: 'y' },
+    ]
+    answers['POST /account/import'] = [[200, { import: { status: 'checked', counts: { ...none, tasks: 2, agentTexts }, reasons: [], notes: [], approval: 'a+b' } }]]
+    const long = 'POST /account/import?text=1&approval=a%2Bb'
+    answers[long] = [[200, { text: '# long\u200b' }]]
+    const { q, text, pick } = await mount()
+    const f = file()
+    await pick(f)
+    const toggle = async (details, open = true) => {
+      details.open = open
+      details.dispatchEvent(new Event('toggle'))
+      await settle()
+    }
+    const items = (kind) => [...q(`import-texts-${kind}`).querySelectorAll('li details')]
+    expect(text('import-agent-texts')).toContain('What a workspace has its agent do after each task (1)')
+    expect(text('import-agent-texts')).toContain('Files of skills (150)')
+    expect(text('import-texts')).toBe('later (1)')
+    expect(text('import-tasks-note')).toBe('Tasks come in with all their messages. Finished ones stay finished and open ones come in blocked, so no agent starts one because of this import. Your agents can still look up any of them and read it: import only a file that you, or somebody you trust, exported.')
+    expect(text('import-read')).toContain('Open each')
+    expect(items('note')).toEqual([])
+
+    await toggle(q('import-texts-note'))
+    const [note] = items('note')
+    expect(note.querySelector('summary').textContent).toBe('Site[U+200B]')
+    await toggle(note)
+    expect(note.querySelector('pre').textContent).toBe('Always <b>do</b>[U+202E] this')
+
+    await toggle(q('import-texts-memory'))
+    const [memory, empty] = items('memory')
+    await toggle(empty)
+    expect(empty.querySelector('pre').textContent).toBe('It has no text.')
+    let refuse
+    fetch.mockImplementationOnce(() => new Promise((answer) => { refuse = () => answer(json(503, { error: { message: 'The server is busy' } })) }))
+    await toggle(memory)
+    expect(memory.textContent).toContain('Reading it from your file')
+    await toggle(memory) // asked for once
+    refuse()
+    await settle()
+    expect(memory.querySelector('[role=alert]').textContent).toContain('The server is busy')
+    await toggle(memory, false)
+    await toggle(memory)
+    expect(memory.querySelector('pre').textContent).toBe('# long[U+200B]')
+    await toggle(memory, false)
+    await toggle(memory)
+    const asked = calls.filter((c) => c.call === long)
+    expect(asked).toHaveLength(1)
+    expect(asked[0].body).toBe(f)
+
+    await toggle(q('import-texts-skill'))
+    expect(items('skill')).toHaveLength(100)
+    q('import-texts-more').click()
+    await settle()
+    expect(items('skill')).toHaveLength(150)
+    expect(q('import-texts-more')).toBeNull()
+  })
+
+  it('reads one text at a time, and imports once none is being read', async () => {
+    const agentTexts = ['a', 'b', 'c'].map((title) => ({ kind: 'memory', title, text: null }))
+    answers['POST /account/import'] = [[200, { import: { status: 'checked', counts: { ...none, tasks: 1, schedules: ['Daily'], agentTexts }, reasons: [], notes: [], approval: 'x' } }]]
+    answers['POST /account/import?confirm=true&approval=x'] = [[202, { import: { id: 'j', status: 'queued', counts: null, reasons: [] } }]]
+    answers['POST /account/import?text=1&approval=x'] = [[200, { text: 'two' }]]
+    const { q, text, pick, click } = await mount()
+    await pick(file())
+    expect(text('import-tasks-note')).toContain('so, but for the scheduled tasks above, no agent starts one')
+    const open = async (el) => {
+      el.open = true
+      el.dispatchEvent(new Event('toggle'))
+      await settle()
+    }
+    await open(q('import-texts-memory'))
+    const [a, b, c] = q('import-texts-memory').querySelectorAll('li details')
+    let answer
+    const slow = () => fetch.mockImplementationOnce(() => new Promise((r) => { answer = (body) => r(json(200, body)) }))
+    slow()
+    await open(a)
+    await open(b)
+    expect(calls.filter((x) => x.call.includes('text='))).toEqual([])
+    answer({ text: 'one' })
+    await settle()
+    expect(a.querySelector('pre').textContent).toBe('one')
+    expect(b.querySelector('pre').textContent).toBe('two')
+
+    for (const el of [a, b]) el.open = false
+    slow()
+    answers['POST /account/import?text=2&approval=x'] = [[200, { text: 'three' }]]
+    // c is being read as the person approves: that waits, and keeps the plan.
+    await open(c)
+    await click('import-confirm')
+    expect(calls.some((x) => x.call.includes('confirm'))).toBe(false)
+    expect(q('import-plan')).not.toBeNull()
+    answer({ text: 'three' })
+    await settle()
+    expect(calls.at(-1).call).toContain('confirm=true')
+    expect(text('import-status')).toContain('under way')
+  })
+
+  it('reads no text of a file that was put away meanwhile', async () => {
+    const agentTexts = ['a', 'b'].map((title) => ({ kind: 'memory', title, text: null }))
+    answers['POST /account/import'] = [[200, { import: { status: 'checked', counts: { ...none, agentTexts }, reasons: [], notes: [], approval: 'x' } }]]
+    const { q, pick, click } = await mount()
+    await pick(file())
+    const open = async (el) => {
+      el.open = true
+      el.dispatchEvent(new Event('toggle'))
+      await settle()
+    }
+    await open(q('import-texts-memory'))
+    const [a, b] = q('import-texts-memory').querySelectorAll('li details')
+    let answer
+    fetch.mockImplementationOnce(() => new Promise((r) => { answer = () => r(json(200, { text: 'one' })) }))
+    await open(a)
+    await open(b)
+    await click('import-cancel')
+    answer()
+    await settle()
+    expect(calls.some((x) => x.call.includes('text='))).toBe(false)
+  })
+
   it('says when a file brings in nothing', async () => {
     answers['POST /account/import'] = [[200, { import: { status: 'checked', counts: none, reasons: [], notes: [] } }]]
     answers['GET /account/import'] = [[200, { import: { status: 'done', finishedAt: '2026-12-29T11:00:00Z', counts: none, reasons: [], notes: [] } }]]

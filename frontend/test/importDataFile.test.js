@@ -71,6 +71,16 @@ const open = async (details) => {
 const words = (e) => e.textContent.replace(/\s+/g, ' ').trim()
 
 describe('importing a file of an add-on\'s own', () => {
+  it('may be imported again for what it leaves out', async () => {
+    answers['POST /data/team/import?of=t1'] = [[200, { import: { ...checked, counts: { ...counts, unchanged: 3, skipped: ['skill x is left out'] } } }]]
+    const { q } = await mount(ImportData, { kind: 'team', of: 't1' })
+    Object.defineProperty(q('import-file'), 'files', { value: [new File(['gz'], 't.json.gz')] })
+    q('import-file').dispatchEvent(new Event('change'))
+    await settle()
+    expect(words(q('import-unchanged'))).toBe('Left as they are: 3 records already in the team.')
+    expect(words(q('import-skipped'))).toBe('Left out:skill x is left out')
+  })
+
   it('checks it, shows everything it brings in, and imports it into the thing', async () => {
     answers['POST /data/team/import?of=t1'] = [[200, { import: checked }]]
     answers['POST /data/team/import?of=t1&confirm=true&approval=a%2Fb'] = [[202, { import: { id: 'j1', status: 'queued', counts: null, reasons: [] } }]]
@@ -94,10 +104,11 @@ describe('importing a file of an add-on\'s own', () => {
     expect(words(notes)).toBe('Notes (1)')
     await open(mission)
     const [core, long] = mission.querySelectorAll('li details')
+    answers['POST /data/team/import?of=t1&text=1&approval=a%2Fb'] = [[200, { text: 'All of it' }]]
     await open(core)
     await open(long)
     expect(core.querySelector('pre').textContent).toBe('<b>Do it</b>')
-    expect(long.querySelector('pre').textContent).toContain('too long to be shown')
+    expect(long.querySelector('pre').textContent).toBe('All of it')
 
     answers['GET /data/team/import?of=t1'] = [[200, { import: { id: 'j1', status: 'done', finishedAt: '2026-12-30T12:00:00Z', counts, reasons: [] } }]]
     q('import-confirm').click()
@@ -116,10 +127,10 @@ describe('importing a file of an add-on\'s own', () => {
     q('import-file').dispatchEvent(new Event('change'))
     await settle()
     await open(q('import-texts'))
-    expect(el.querySelectorAll('[data-test=import-texts] li')).toHaveLength(100)
+    expect(el.querySelectorAll('[data-test=import-texts] li details')).toHaveLength(100)
     q('import-texts-more').click()
     await settle()
-    expect(el.querySelectorAll('[data-test=import-texts] li')).toHaveLength(150)
+    expect(el.querySelectorAll('[data-test=import-texts] li details')).toHaveLength(150)
     expect(q('import-texts-more')).toBeNull()
   })
 })
@@ -169,6 +180,20 @@ describe('going on to another thing on the same page', () => {
     props.of = 't2'
     await settle()
     expect(q('import-data')).not.toBeNull()
+  })
+
+  it('sends nothing to the next one that was picked for the one before', async () => {
+    answers['GET /data/team/import?of=t2'] = [[200, { import: null }]]
+    answers['POST /data/team/import?of=t1'] = [[200, { import: checked }]]
+    const props = reactive({ kind: 'team', of: 't1' })
+    const { q } = await mount(ImportData, props)
+    await pick(q)
+    await settle()
+    await pick(q)
+    props.of = 't2'
+    q('import-data')?.click()
+    await settle()
+    expect(calls.filter((c) => c.startsWith('POST') && c.includes('t2'))).toEqual([])
   })
 
   it('drops the notes of the export before', async () => {

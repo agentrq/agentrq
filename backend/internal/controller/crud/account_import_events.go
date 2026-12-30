@@ -205,9 +205,9 @@ var tooManySteps = fmt.Sprintf("an import brings in up to %d workflow steps", en
 // tooMuchText is why what runs here stays out when its text cannot be shown.
 var tooMuchText = fmt.Sprintf("the texts of an import's triggers, workflow steps and scheduled tasks are up to %d MB together", entity.AccountImportMaxShownText>>20)
 
-// notApproved is why an import that would run other than what was approved is
-// refused.
-const notApproved = "what it would run here is not what you approved: time has passed, or your account has changed. Import the file again, and read what it runs"
+// notApproved is why an import that would run, or bring in, other than what was
+// approved is refused.
+const notApproved = "what it would run here, or tell your agents, is not what you approved: time has passed, or your account has changed. Import the file again, and read what it says"
 
 // publishing is what an agent is told of publishing e, as the scheduler and
 // the event's triggers write it. The task has no id yet.
@@ -241,14 +241,21 @@ func (a *accountImport) showOf(shown *int, limit int, body string, event int64) 
 	return body + publishing(added.AccountExportEvent), true
 }
 
-// approval stands for all that would run here, or be completed, as the person
-// is shown it, "" for nothing.
-func (a *accountImport) approval() string {
-	if len(a.n.ActiveTriggers)+len(a.n.ActiveSteps)+len(a.n.Schedules)+len(a.n.CompletedTasks)+len(a.n.CompletedWorkspaces) == 0 {
+// approval stands for all that would run here, or be completed, and for texts,
+// what agentTexts answers, as the person is shown them, "" for nothing.
+func (a *accountImport) approval(texts []entity.AccountImportText) string {
+	if len(a.n.ActiveTriggers)+len(a.n.ActiveSteps)+len(a.n.Schedules)+len(a.n.CompletedTasks)+len(a.n.CompletedWorkspaces)+len(texts) == 0 {
 		return ""
 	}
-	b, _ := json.Marshal([][]string{a.n.ActiveTriggers, a.triggerTexts, a.n.ActiveSteps, a.stepTexts, a.n.Schedules, a.scheduleTimes, a.scheduleTexts, a.n.CompletedTasks, a.completedTexts, a.n.CompletedWorkspaces}) // strings cannot fail
-	return fmt.Sprintf("%x", sha256.Sum256(b))
+	// Written to the sum one by one: together they may be most of the file.
+	sum := sha256.New()
+	out := json.NewEncoder(sum)
+	_ = out.Encode([][]string{a.n.ActiveTriggers, a.triggerTexts, a.n.ActiveSteps, a.stepTexts, a.n.Schedules, a.scheduleTimes, a.scheduleTexts, a.n.CompletedTasks, a.completedTexts, a.n.CompletedWorkspaces}) // strings cannot fail
+	for _, t := range texts {
+		_ = out.Encode([]string{string(t.Kind), t.Title})
+		_, _ = fmt.Fprintf(sum, "%x\n", sha256.Sum256([]byte(t.Text)))
+	}
+	return fmt.Sprintf("%x", sum.Sum(nil))
 }
 
 // placeName is the name here of a workspace of the file, which the file may

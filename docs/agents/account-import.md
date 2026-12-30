@@ -50,6 +50,10 @@ transaction in `repository/base`.
   never switched on unseen, a workflow with all its steps. The approval names
   what was shown (`Approval`), and an import that would run anything else is
   refused, as time passes between the two.
+- **Every text agents may read by themselves is named, and part of the
+  approval** (`agentTexts`): a new kind of text in the file goes there too, and an
+  add-on's section says its own in `Texts`. Tasks have one sentence. One
+  too long for the answer is read from the file sent again, as nothing is kept.
 - **A skill's files are stored before the transaction**, which a slow bucket
   would hold for minutes, and dropped after it unless the skill came in. After
   an `ErrCommit` they stay: the skill may be there. A check reads the skills

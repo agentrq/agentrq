@@ -30,9 +30,25 @@ type (
 		Notes []string `json:"notes"`
 		// AddOnNotes are an add-on's, beside Notes.
 		AddOnNotes []DataNote `json:"addOnNotes"`
-		// Approval stands for what a checked file would run here: whoever
-		// approves it sends it back. Empty when it runs nothing.
+		// Approval stands for what a checked file would run here, or tell
+		// agents: whoever approves it sends it back. Empty when it does neither.
 		Approval string `json:"approval"`
+	}
+
+	// AccountImportText is a text agents may read: a workspace's description
+	// ("workspace"), its self-learning note ("note"), a "memory", a file of a
+	// "skill", a "preset", a "panoDoc", an "event"'s payload guidelines or a
+	// "workflow"'s description; of an add-on's own file, under a label. Text is null when it is too long for the
+	// answer: it is asked for by its place in the list.
+	AccountImportText struct {
+		Kind  string  `json:"kind"`
+		Title string  `json:"title"`
+		Text  *string `json:"text"`
+	}
+
+	// AccountImportTextResponse is one such text.
+	AccountImportTextResponse struct {
+		Text string `json:"text"`
 	}
 
 	// AccountImportCounts count the workspaces an import adds (the
@@ -77,7 +93,7 @@ type (
 		CompletedWorkspaces []string `json:"completedWorkspaces"`
 		// Shown are what an add-on's file has the person see by name.
 		Shown []AccountImportList `json:"shown"`
-		// AgentTexts name every text of an add-on's file that agents may read by
+		// AgentTexts name every text the file brings in that agents may read by
 		// themselves; empty but for a file that was only checked. To be shown as
 		// text, never rendered.
 		AgentTexts []AccountImportText `json:"agentTexts"`
@@ -100,14 +116,6 @@ type (
 	AccountImportList struct {
 		Label string   `json:"label"`
 		Items []string `json:"items"`
-	}
-
-	// AccountImportText is a text agents may read, under its kind; null when
-	// it is too long for the answer.
-	AccountImportText struct {
-		Kind  string  `json:"kind"`
-		Title string  `json:"title"`
-		Text  *string `json:"text"`
 	}
 
 	// AccountImportAddOnCount is how many of a kind an add-on brings in, such

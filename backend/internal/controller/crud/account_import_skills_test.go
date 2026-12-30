@@ -281,6 +281,8 @@ func TestImportAccountData_NoFileOfASkillIsLeftBehind(t *testing.T) {
 		want    string
 		skipped string
 		files   int
+		// unseen is the skill the person had when they approved, and was not shown.
+		unseen bool
 	}{
 		"no read of the account's":  {set: func(e *importEnv) { e.c.repository = skillsRepo{Repository: e.c.repository, err: down} }, want: "down"},
 		"a storage that is full":    {set: func(e *importEnv) { e.c.skillStorage = &failingStorage{Service: e.c.skillStorage, failAfter: 2} }, want: "disk full"},
@@ -293,7 +295,7 @@ func TestImportAccountData_NoFileOfASkillIsLeftBehind(t *testing.T) {
 			set: func(e *importEnv) {
 				e.c.repository = skillsRepo{Repository: e.c.repository, have: []model.Skill{{Name: "ship"}}}
 			},
-			skipped: `skill "ship" is left out: you deleted yours by that name while the import ran`, files: 1,
+			skipped: `skill "ship" is left out: you deleted yours by that name while the import ran`, files: 1, unseen: true,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -305,7 +307,11 @@ func TestImportAccountData_NoFileOfASkillIsLeftBehind(t *testing.T) {
 			if c.file != nil {
 				c.file(f)
 			}
-			n, err := e.bring(context.Background(), impUser, 1, f)
+			seen := *f
+			if c.unseen {
+				seen.Skills, seen.SkillFiles = f.Skills[1:], f.SkillFiles[1:2]
+			}
+			n, err := e.c.ImportAccountData(context.Background(), entity.AccountImportRequest{UserID: impUser, PersonID: impUser, JobID: 1, File: f, Approved: e.approved(context.Background(), impUser, &seen)})
 			switch {
 			case c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)):
 				t.Errorf("answered %v, want %q", err, c.want)

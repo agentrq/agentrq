@@ -32,6 +32,8 @@ type skillImport struct {
 	// stored is each with its files in the storage, the zero value for one
 	// that was not stored; nil for a check, which stores none.
 	stored []entity.AccountImportSkill
+	// coming are those of read that come in.
+	coming []skillRead
 }
 
 // skillRead is a skill of the file as it would come in, or why it cannot.
@@ -241,6 +243,7 @@ func (a *accountImport) planSkills(file *entity.AccountExport) {
 		taken[r.Name] = true
 		came[id] = s
 		a.rows.Skills = append(a.rows.Skills, s)
+		a.sk.coming = append(a.sk.coming, r)
 	}
 	for _, f := range file.SkillFiles {
 		if !seen[f.SkillID] {

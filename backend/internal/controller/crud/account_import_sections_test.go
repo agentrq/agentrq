@@ -80,7 +80,7 @@ func TestImportAccountData_Sections(t *testing.T) {
 	if len(teams.checked) != 1 || len(teams.written) != 0 || count(t, e, &model.Preset{}, "body = ?", "teams") != 0 {
 		t.Errorf("a check checked %d times and wrote %d", len(teams.checked), len(teams.written))
 	}
-	n.Older = false // what only a check says
+	n.Older, n.AgentTexts, n.Approval = false, nil, "" // what only a check says
 	if again, err := e.bring(ctx, impUser, 1, f); err != nil || !reflect.DeepEqual(again, n) {
 		t.Fatalf("the import answered %+v, %v; want the check's %+v", again, err, n)
 	}
@@ -776,9 +776,10 @@ func TestImportAccountData_RunsOnlyWhatWasApproved(t *testing.T) {
 	if err := bring(e, f, e.approved(ctx, impUser, f)); err != nil {
 		t.Error(err)
 	}
-	// What runs nothing needs no approval's name.
-	e, f = newCutoffEnv(t), eventsFile()
-	f.Triggers, f.WorkflowSteps = nil, nil
+	// What runs nothing, and tells agents nothing, needs no approval's name.
+	e, f = newCutoffEnv(t), mondayFile()
+	f.Workspaces, f.Memories, f.Presets, f.PanoDocs = f.Workspaces[:1], nil, nil, nil
+	f.Tasks = []entity.AccountExportTask{cutoffTask(mfID(mon09, 77), f.Workspaces[0].ID, 0, "Fix", mon09)}
 	if a := e.approved(ctx, impUser, f); a != "" {
 		t.Errorf("nothing runs, and the approval is %q", a)
 	}
