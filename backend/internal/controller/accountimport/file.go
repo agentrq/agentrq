@@ -83,6 +83,9 @@ func (c *controller) drop(ctx context.Context, key string) {
 		return
 	}
 	err := storage.Remove(c.Store, key)
+	// However long that took.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), writeTimeout)
+	defer cancel()
 	if err == nil {
 		err = c.Repository.ForgetDeletedFile(ctx, mapper.FromImportFileKeyToDeletedFileModel(key))
 	}
@@ -99,7 +102,7 @@ func (c *controller) queueStored(ctx context.Context, j entity.AccountImportJob,
 	}
 	// A commit that failed may yet count.
 	if err = c.queue(ctx, j); err != nil && !errors.Is(err, base.ErrCommit) {
-		c.drop(context.WithoutCancel(ctx), j.File.Key)
+		c.drop(ctx, j.File.Key)
 	}
 	return err
 }

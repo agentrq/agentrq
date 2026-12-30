@@ -124,6 +124,9 @@ type importer struct {
 func (i *importer) run(ctx context.Context, req entity.AccountImportRequest, f func(context.Context, entity.AccountImportRequest) (entity.AccountImported, error)) (entity.AccountImported, error) {
 	i.most.Store(max(i.most.Load(), i.busy.Add(1)))
 	defer i.busy.Add(-1)
+	if f == nil && req.File == nil {
+		return entity.AccountImported{}, &entity.AccountImportRefused{Problems: []string{"it is no export"}}
+	}
 	if f == nil {
 		return entity.AccountImported{Tasks: len(req.File.Tasks)}, nil
 	}
@@ -176,6 +179,7 @@ type sentEmail struct {
 type files struct {
 	storage.Service
 	saveErr, loadErr, deleteErr error
+	deleting                    func()
 }
 
 func (f *files) Save(key, data string) error {
@@ -190,6 +194,9 @@ func (f *files) LoadRaw(key string) ([]byte, error) {
 }
 
 func (f *files) Delete(key string) error {
+	if f.deleting != nil {
+		f.deleting()
+	}
 	if f.deleteErr != nil {
 		return f.deleteErr
 	}

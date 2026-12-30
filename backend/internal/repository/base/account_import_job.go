@@ -34,9 +34,10 @@ func (r *repository) ExpectImportFile(ctx context.Context, key string, until tim
 // CreateAccountImportJob stores a job, whose file ExpectImportFile named,
 // holding the account: of two at once one is stored, and of two of one thing of
 // an add-on's, by two accounts, too. It answers false, storing nothing, while
-// there is one of the same file queued or running.
+// there is one of the same file queued or running. After an ErrCommit it may be
+// stored.
 func (r *repository) CreateAccountImportJob(ctx context.Context, j model.AccountImportJob) (bool, error) {
-	created := false
+	created, written := false, false
 	err := r.change(ctx, func(tx *gorm.DB) error {
 		if err := accounts.Share(tx); err != nil {
 			return err
@@ -57,9 +58,10 @@ func (r *repository) CreateAccountImportJob(ctx context.Context, j model.Account
 		if res.Error == nil && res.RowsAffected == 0 {
 			return errImportFileGone
 		}
+		written = res.Error == nil
 		return res.Error
 	})
-	return created && err == nil, err
+	return created && err == nil, r.inDoubt(ctx, err, written)
 }
 
 // HasAccountImportJob is whether a file's import is queued or running.

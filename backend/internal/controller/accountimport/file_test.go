@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"github.com/agentrq/agentrq/backend/addon"
 	"net/http"
 	"strings"
 	"testing"
@@ -172,7 +173,7 @@ func TestAnImportIsTriedAgainLater(t *testing.T) {
 	stopped, stop := context.WithCancel(context.Background())
 	stop()
 	for i, ctx := range []context.Context{context.Background(), context.Background(), stopped} {
-		e.run(ctx, entity.AccountImportJob{ID: 1, UserID: account, Attempts: i%2 + 1})
+		e.run(ctx, entity.AccountImportJob{ID: 1, UserID: account, Kind: addon.AccountFileKind, Attempts: i%2 + 1})
 	}
 	if len(d.in) != 3 || d.in[0] != time.Minute || d.in[1] != 5*time.Minute || d.in[2] != 0 {
 		t.Errorf("tried again in %v", d.in)
@@ -189,5 +190,34 @@ func TestAnImportFromBeforeTheStore(t *testing.T) {
 	e.next(context.Background())
 	if s := e.last(t).Status; s != entity.AccountImportFailed || len(e.emails) != 1 || e.emails[0].subject != failedSubject {
 		t.Errorf("it is %v, emailed %+v", s, e.emails)
+	}
+}
+
+// One that committed is done, though its file can no longer be read.
+func TestAnImportThatIsInWithTheStoreAway(t *testing.T) {
+	e := newEnv(t)
+	e.queued(t)
+	e.files.loadErr = boom
+	e.importer.bring = func(_ context.Context, req entity.AccountImportRequest) (entity.AccountImported, error) {
+		if req.File != nil {
+			t.Error("a file came from nowhere")
+		}
+		return entity.AccountImported{Tasks: 3}, nil
+	}
+	e.next(context.Background())
+	if j := e.last(t); j.Status != entity.AccountImportDone || j.Imported.Tasks != 3 {
+		t.Errorf("it ended as %+v", j)
+	}
+}
+
+// A store that hangs as it deletes keeps nobody from being told.
+func TestTheFileIsDeletedLast(t *testing.T) {
+	e := newEnv(t)
+	e.queued(t)
+	told := -1
+	e.files.deleting = func() { told = len(e.emails) }
+	e.next(context.Background())
+	if told != 1 || len(e.stored(t)) != 0 || e.toDelete(t) != 0 {
+		t.Errorf("%d were told before it was deleted, which left %v", told, e.stored(t))
 	}
 }

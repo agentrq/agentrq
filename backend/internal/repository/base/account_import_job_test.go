@@ -316,3 +316,27 @@ func TestClaimAccountImportJob_LosesOrFails(t *testing.T) {
 		}
 	})
 }
+
+// A job whose commit failed may be there, so its caller must keep its file.
+func TestCreateAccountImportJob_TellsAFailedCommitApart(t *testing.T) {
+	forEachImportJobDB(t, func(t *testing.T, plain *gorm.DB, _ Repository) {
+		ctx, r := context.Background(), keptByAddOn(t, plain)
+		if err := (addontest.Accounts{}).Create(plain, addon.Account{ID: 7, Email: "ada@example.com"}); err != nil {
+			t.Fatal(err)
+		}
+		job := expected(t, r, importJob(1, 7, model.AccountImportQueued, dbT0))
+		db := plain.Session(&gorm.Session{NewDB: true, Context: ctx})
+		db.Statement.ConnPool = lostCommit{db.Statement.ConnPool}
+		lost := NewWithAccounts(connOf{db}, func() addon.Accounts { return keptAccounts })
+		if created, err := lost.CreateAccountImportJob(ctx, job); created || err == nil || errors.Is(err, ErrCommit) != (plain.Name() == "postgres") {
+			t.Errorf("a lost reply: %v, %v", created, err)
+		}
+		if n := countRows(plain, &model.AccountImportJob{}, "id = ?", 1); n != 1 {
+			t.Errorf("%d jobs are stored", n)
+		}
+		// Nothing was written by this one.
+		if _, err := lost.CreateAccountImportJob(ctx, importJob(2, 8, model.AccountImportQueued, dbT0)); err == nil || errors.Is(err, ErrCommit) {
+			t.Errorf("into no account: %v", err)
+		}
+	})
+}

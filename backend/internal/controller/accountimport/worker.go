@@ -143,8 +143,9 @@ func (c *controller) run(ctx context.Context, j entity.AccountImportJob) bool {
 
 // bringIn unpacks j's file and imports it, keeping j claimed while it runs. Its
 // id names the run: a retry of one that committed is told so. With over, each
-// attempt ended its server, or it would have ended there: without its file it
-// writes nothing, and says if one of them committed.
+// attempt ended its server, or it would have ended there: it is run without its
+// file, as is one whose file cannot be read. Such a run writes nothing, and says
+// if one before it committed.
 func (c *controller) bringIn(ctx context.Context, j entity.AccountImportJob, over bool) (n entity.AccountImported, err error) {
 	defer recovery.Into(&err, "account import: bringing a file in")
 	// Asked again: it was queued a while ago.
@@ -164,8 +165,13 @@ func (c *controller) bringIn(ctx context.Context, j entity.AccountImportJob, ove
 	}()
 	var gz []byte
 	if !over {
-		if gz, err = c.fetch(j.File); err != nil {
-			return n, err
+		var unread error
+		if gz, unread = c.fetch(j.File); unread != nil {
+			defer func() {
+				if err != nil && !errors.Is(err, base.ErrNoAccount) {
+					err = unread
+				}
+			}()
 		}
 	}
 	ctx = entity.WithPerson(ctx, j.PersonID)
@@ -203,7 +209,7 @@ func (c *controller) beat(ctx context.Context, j entity.AccountImportJob, done <
 }
 
 // end writes how j ended, for failed or nil, counts it, tells the add-on whose
-// file it is, deletes the file, and sends mail about it, nil for none.
+// file it is, sends mail about it, nil for none, and deletes the file.
 // When another instance took j meanwhile, that one ends it itself.
 func (c *controller) end(ctx context.Context, j entity.AccountImportJob, outcome string, mail *endEmail, failed error) {
 	ok, err := c.Repository.FinishAccountImportJob(ctx, j.ID, j.Attempts, j.File.Key,
@@ -216,7 +222,8 @@ func (c *controller) end(ctx context.Context, j entity.AccountImportJob, outcome
 		zlog.Warn().Int64("jobID", j.ID).Msg("[accountimport] another instance took an import meanwhile")
 		return
 	}
-	c.drop(ctx, j.File.Key)
+	// Last: a store that hangs keeps nobody from being told.
+	defer c.drop(ctx, j.File.Key)
 	c.count(ctx, outcome, j.Kind, j.UserID)
 	if j.Kind != addon.AccountFileKind {
 		c.Importer.DataFileImported(ctx, entity.DataFileImportRequest{DataFileRequest: jobFile(j), SHA256: j.File.Sum, JobID: j.ID}, j.Imported, failed)

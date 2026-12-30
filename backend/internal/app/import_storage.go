@@ -6,6 +6,7 @@ package app
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/service/config"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
@@ -18,6 +19,10 @@ const (
 	importStorageDir  = "imports"
 	importS3Namespace = "imports"
 )
+
+// importTransfer is how long the largest upload may take to or from the bucket:
+// at 2 Mbit/s it does.
+const importTransfer = 2*time.Minute + 30*time.Second
 
 // newImportStorage keeps them in the bucket whenever the s3 section names one,
 // where any instance can run the import, and under localDir otherwise. Those
@@ -35,5 +40,5 @@ func newImportStorage(c config.Service, localDir string) (storage.Service, error
 	if err != nil {
 		return nil, fmt.Errorf("s3: %w", err)
 	}
-	return storage.WithFallback(storage.NewS3(client, importS3Namespace), local), nil
+	return storage.WithFallback(storage.NewS3Large(client, importS3Namespace, importTransfer), local), nil
 }

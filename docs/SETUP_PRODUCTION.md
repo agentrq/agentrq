@@ -764,7 +764,7 @@ Every file is kept at a key that names its workspace and task, or its account an
 
 An attachment's upload type is kept only when a browser cannot run it; anything else is stored as `application/octet-stream`.
 
-**Uploaded data files.** A file somebody imports with [Import data](MOVING.md) waits under `imports/` until the server has imported it, a minute at most in most cases, and is deleted then. It is in the bucket whenever `AGENTRQ_S3_BUCKET` is set, and under `AGENTRQ_STORAGE_DIR` otherwise. It is encrypted with a key that only the database has, no link reads it, and the bucket need not allow public reads there; the server's credentials need to read, write and delete under `imports/`.
+**Uploaded data files.** A file somebody imports with [Import data](MOVING.md) waits under `imports/` until the server has imported it, a minute at most in most cases, and is deleted then. It is in the bucket whenever `AGENTRQ_S3_BUCKET` is set, and under `AGENTRQ_STORAGE_DIR` otherwise: several servers on one database need the bucket, or that directory shared by all, as any of them may import it. It is encrypted with a key that only the database has, no link reads it, and the bucket need not allow public reads there; the server's credentials need to read, write and delete under `imports/`.
 
 **Retention.** The daily cleanup deletes local attachments, in `artifacts/` and flat in the storage directory where they were kept before, once they pass `AGENTRQ_APP_ATTACHMENT_RETENTION`. With S3, add a lifecycle rule that expires `artifacts/` after the same period. Pano docs need no rule: the server deletes each one, with its files, from either store within the hour after it expires.
 

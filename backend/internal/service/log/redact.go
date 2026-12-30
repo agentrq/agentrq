@@ -50,7 +50,8 @@ var loggedHeaders = map[string]bool{
 
 // fileKey is the shape of a stored file's key, which ends its public link.
 var fileKey = regexp.MustCompile(`w-[0-9A-Za-z]{11}/[0-9A-Za-z]{11}/[0-9A-Za-z]{11}` +
-	`|u-[0-9A-Za-z]{11}/(?:skill|pano)-[0-9A-Za-z]{11}/[0-9A-Za-z]{11}`)
+	`|u-[0-9A-Za-z]{11}/(?:skill|pano)-[0-9A-Za-z]{11}/[0-9A-Za-z]{11}` +
+	`|imports/[0-9a-f]{64}`)
 
 // An address in a text is its path, after the scheme and host if it has them.
 var addressPath = regexp.MustCompile(`((?:[a-zA-Z][a-zA-Z0-9+.-]*://[^/\s"'<>]*)?)((?:/|%(?:25)*2[Ff])[^\s"'<>?#\\]*[^\s"'<>?#\\:;,.)\]}])`)
