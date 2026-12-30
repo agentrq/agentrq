@@ -427,6 +427,12 @@ nobody works. A reply in another open task of its agent does move it.
 assigned to the human, nor, once given back, for a card from before that
 (`GivenBackAt`).
 
+**In doubt, allow-all answers only if every task the command may be for allows
+it** (`session_doubt.go`): a task left out of `mayBeOn` is one whose commands
+another's setting approves. A waiting request keeps the tasks it was asked in
+doubt of (`mayBeFor`): that one of them closed since does not say the command
+was not its own.
+
 **A reply records its writer's agent, model and level as IDs, from the
 context** (`withTaskAgent`, `CreateMessage`); only the task read and the
 reply's own events name them (`MessageWriters`). The page keeps a reply's

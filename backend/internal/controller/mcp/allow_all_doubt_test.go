@@ -293,21 +293,21 @@ func TestAWaitingRequestOnceTheOtherTaskIsGivenBack(t *testing.T) {
 	b.wantStillWaiting(t)
 
 	a, other := *b.task(taskA), *b.task(taskB)
-	for name, tc := range map[string]struct {
-		request string
-		spoil   func()
-		want    bool
+	for _, tc := range []struct {
+		name, request string
+		spoil         func()
+		want          bool
 	}{
-		"a new command":       {"req-2", func() {}, true},
-		"the one that waited": {"req-1", func() {}, false},
-		"its card on the other": {"req-1", func() {
+		{"a new command", "req-2", func() {}, true},
+		{"the one that waited", "req-1", func() {}, false},
+		{"its card on the other", "req-1", func() {
 			b.task(taskB).Messages, a.Messages = b.task(taskA).Messages, nil
 		}, false},
-		"the other not readable": {"req-2", func() { b.unreadable(taskB) }, false},
+		{"the other not readable", "req-2", func() { b.unreadable(taskB) }, false},
 	} {
 		tc.spoil()
 		if got := b.ps.wouldAllow(ctx, "sess-agent", tc.request, a, other); got != tc.want {
-			t.Errorf("%s: allowed %v, want %v", name, got, tc.want)
+			t.Errorf("%s: allowed %v, want %v", tc.name, got, tc.want)
 		}
 		a = *b.task(taskA)
 	}
