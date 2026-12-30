@@ -8,6 +8,8 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -55,6 +57,14 @@ func TestTheLogHoldsFewerHeadersAndAddresses(t *testing.T) {
 	asRequest(a, http.MethodPost, "/mcp", `{}`, unlisted)
 
 	const file = "w-00000000001/00000000002/00000000003"
+	// It is there: a 404 is not logged.
+	onDisk := filepath.Join(os.Getenv("AGENTRQ_STORAGE_DIR"), "artifacts", filepath.FromSlash(file))
+	if err := os.MkdirAll(filepath.Dir(onDisk), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(onDisk, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	asRequest(a, http.MethodGet, "/storage/artifacts/"+file, "", nil)
 	asRequest(a, http.MethodGet, "/api/v1/workspaces/00000000001/tasks/00000000002/attachments/00000000003", "", nil)
 

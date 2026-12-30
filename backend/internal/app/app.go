@@ -1077,6 +1077,7 @@ func New(cfg Config) (*App, error) {
 		Next: func(c fiber.Ctx) bool {
 			return c.Method() == fiber.MethodOptions
 		},
+		Skip: notFound,
 	}))
 
 	// Static Assets

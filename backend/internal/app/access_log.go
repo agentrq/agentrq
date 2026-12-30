@@ -17,3 +17,9 @@ import (
 func accessLogger(c fiber.Ctx) zerolog.Logger {
 	return zlog.Logger.With().Str("path", svclog.Path(c.Path())).Logger()
 }
+
+// notFound reports whether a request was answered 404, which is counted on
+// Prometheus and never logged: scanners would fill the log.
+func notFound(c fiber.Ctx) bool {
+	return c.Response().StatusCode() == fiber.StatusNotFound
+}
