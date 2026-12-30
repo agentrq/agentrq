@@ -7,7 +7,8 @@
 <script setup>
 /**
  * The controls of a new task, as a row of buttons: attach, voice, who it is
- * for, clear context, YOLO, schedule, what fires on completion, and the
+ * for, clear context, YOLO, schedule, which tasks it waits for, what fires on
+ * completion, and the
  * agent's model and effort. The New Task form and the Pano's chat box both draw it, over
  * the state of one `useTaskOptions`, so a control behaves the same in both.
  *
@@ -18,7 +19,11 @@ import { ref, toRef } from 'vue'
 import { useTooltipStore } from '../stores/tooltipStore'
 import { useSpeechToText } from '../composables/useSpeechToText'
 import { clearContextTooltip } from '../composables/useClearContext'
+import { MAX_BLOCKERS } from '../composables/useTaskBlockers'
+import { taskDotClass } from '../composables/useTaskStatusStyle'
+import { WAITING_ICON } from '../utils/icons'
 import AgentPickerChip from './AgentPickerChip.vue'
+import BlockerPicker from './BlockerPicker.vue'
 import ClockInput from './ClockInput.vue'
 import DateTimeInput from './DateTimeInput.vue'
 import SegmentedControl from './SegmentedControl.vue'
@@ -43,11 +48,12 @@ const tooltipStore = useTooltipStore()
 const fileInput = ref(null)
 const showScheduleMenu = ref(false)
 const showEventMenu = ref(false)
+const showWaitMenu = ref(false)
 
 const {
   assignee, allowAllCommands, clearContext, cronSchedule, agentChoice, events, workflows,
   selectedEventId, selectedWorkflowId, completionKind, completionTriggerLabel,
-  scheduleType, oneTimeDate, repeatPreset, repeatTime, selectedDays, daysOptions, nextRunPreview,
+  blockers, addBlocker, scheduleType, oneTimeDate, repeatPreset, repeatTime, selectedDays, daysOptions, nextRunPreview,
   savedRepeats, toggleDay, processFiles,
 } = props.opts
 
@@ -153,7 +159,7 @@ function handleFileUpload(event) {
 
                 <!-- Schedule / Cron Dropdown (Popover) -->
                 <div class="relative" v-click-outside="() => showScheduleMenu = false">
-                   <button type="button" data-test="task-schedule" @click="showScheduleMenu = !showScheduleMenu; showEventMenu = false; tooltipStore.hide()"
+                   <button type="button" data-test="task-schedule" @click="showScheduleMenu = !showScheduleMenu; showEventMenu = showWaitMenu = false; tooltipStore.hide()"
                            @mouseenter="tooltipStore.show($event, scheduleType === 'none' ? 'Set Schedule' : (cronSchedule || 'Schedule Active'), 'top')"
                            @mouseleave="tooltipStore.hide()"
                            :class="scheduleType !== 'none' ? 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-900/30 dark:text-blue-400 dark:border-blue-800 shadow-sm' : 'bg-gray-100 dark:bg-zinc-800 text-gray-500 dark:text-zinc-400 hover:text-gray-900 dark:hover:text-zinc-50 hover:bg-gray-200 dark:hover:bg-zinc-700 border border-gray-200 dark:border-zinc-700'"
@@ -220,9 +226,36 @@ function handleFileUpload(event) {
                    </div>
                 </div>
 
+                <!-- The tasks it waits for. A repeating one waits on nothing: each
+                     run of it is a task of its own. -->
+                <div class="relative" v-if="!isEditMode && scheduleType !== 'repeated'" v-click-outside="() => showWaitMenu = false">
+                   <button type="button" data-test="task-wait-for" @click="showWaitMenu = !showWaitMenu; showScheduleMenu = showEventMenu = false; tooltipStore.hide()"
+                           @mouseenter="tooltipStore.show($event, blockers.length ? `Waits for ${blockers.length} ${blockers.length === 1 ? 'task' : 'tasks'}` : 'Wait for other tasks', 'top')"
+                           @mouseleave="tooltipStore.hide()"
+                           :class="blockers.length ? 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-900/30 dark:text-amber-400 dark:border-amber-800 shadow-sm' : 'bg-gray-100 dark:bg-zinc-800 text-gray-500 dark:text-zinc-400 hover:text-gray-900 dark:hover:text-zinc-50 hover:bg-gray-200 dark:hover:bg-zinc-700 border-gray-200 dark:border-zinc-700'"
+                           class="flex items-center justify-center gap-1 h-7 min-w-7 px-1.5 rounded-md border transition-all text-[10px] font-bold tabular-nums">
+                     <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" :d="WAITING_ICON" /></svg>
+                     <span v-if="blockers.length" data-test="task-wait-count">{{ blockers.length }}</span>
+                   </button>
+                   <div v-if="showWaitMenu" class="fixed @min-[40rem]:absolute left-4 right-4 @min-[40rem]:left-0 @min-[40rem]:right-auto bottom-4 @min-[40rem]:bottom-full mb-3 w-auto @min-[40rem]:w-[340px] bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-xl shadow-2xl z-50 p-4 animate-in fade-in slide-in-from-bottom-2">
+                       <h3 class="text-[10px] font-bold uppercase tracking-wider text-gray-500 dark:text-zinc-400 mb-2 border-b border-gray-100 dark:border-zinc-800 pb-2">Wait for</h3>
+                       <p class="text-[10px] text-gray-400 dark:text-zinc-500 mb-2 leading-snug">No agent is given this task until these are completed.</p>
+                       <ul v-if="blockers.length" class="mb-2 max-h-32 overflow-y-auto custom-scrollbar">
+                         <li v-for="(t, i) in blockers" :key="t.id" data-test="task-wait-chosen" class="flex items-center gap-2 px-2 py-1 text-xs">
+                           <span class="w-1.5 h-1.5 rounded-full shrink-0" :class="taskDotClass(t.status)" :title="t.status"></span>
+                           <span class="flex-1 min-w-0 truncate font-medium text-gray-800 dark:text-zinc-100">{{ t.title }}</span>
+                           <button type="button" data-test="task-wait-remove" :aria-label="`Do not wait for ${t.title}`" @click.stop="blockers.splice(i, 1)" class="shrink-0 text-gray-400 hover:text-red-500 transition-colors">
+                             <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" d="M6 18L18 6M6 6l12 12" /></svg>
+                           </button>
+                         </li>
+                       </ul>
+                       <BlockerPicker v-if="blockers.length < MAX_BLOCKERS" :exclude="blockers.map((t) => t.id)" @pick="addBlocker" />
+                   </div>
+                </div>
+
                 <!-- On-completion trigger: a single event, or a whole workflow -->
                 <div class="relative" v-if="!isEditMode && (events.length > 0 || workflows.length > 0)" v-click-outside="() => showEventMenu = false">
-                   <button type="button" data-test="task-completion" @click="showEventMenu = !showEventMenu; showScheduleMenu = false; tooltipStore.hide()"
+                   <button type="button" data-test="task-completion" @click="showEventMenu = !showEventMenu; showScheduleMenu = showWaitMenu = false; tooltipStore.hide()"
                            @mouseenter="tooltipStore.show($event, completionTriggerLabel, 'top')"
                            @mouseleave="tooltipStore.hide()"
                            :class="(selectedEventId || selectedWorkflowId) ? 'bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-900/30 dark:text-purple-400 dark:border-purple-800 shadow-sm' : 'bg-gray-100 dark:bg-zinc-800 text-gray-500 dark:text-zinc-400 hover:text-gray-900 dark:hover:text-zinc-50 hover:bg-gray-200 dark:hover:bg-zinc-700 border border-gray-200 dark:border-zinc-700'"

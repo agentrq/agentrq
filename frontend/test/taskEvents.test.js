@@ -129,6 +129,12 @@ describe('mergeTaskUpdate', () => {
     expect('agentNote' in mergeTaskUpdate(task(), task({ status: 'completed' }))).toBe(false)
   })
 
+  it('keeps how many tasks it waits on when the payload did not look it up', () => {
+    expect(mergeTaskUpdate(task({ waitingOn: 2 }), task({ title: 'New' })).waitingOn).toBe(2)
+    expect(mergeTaskUpdate(task({ waitingOn: 2 }), task({ waitingOn: 0 })).waitingOn).toBe(0)
+    expect('waitingOn' in mergeTaskUpdate(task(), task())).toBe(false)
+  })
+
   it('does not mutate the task on screen', () => {
     const current = task()
 

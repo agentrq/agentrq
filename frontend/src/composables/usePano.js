@@ -1120,6 +1120,7 @@ export function usePanoChat({ api, store }) {
         clear.offered.value && opts.clearContext.value,
         doc.value?.id || '',
         opts.chosen(),
+        opts.blockerTaskIds(),
       )
       message.value = ''
       doc.value = null

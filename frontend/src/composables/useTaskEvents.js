@@ -50,7 +50,8 @@ function unionToolCalls(held, arriving) {
  * carries none and the current task does, each keeping the writer the view
  * named it with; tool calls are the union of both,
  * and toolCallCount the larger count. agentNote, which only the single-task
- * read carries, is kept when the event has none.
+ * read carries, is kept when the event has none, and so is waitingOn, which
+ * is left out where it was not looked up.
  *
  * @param {object|null} current  the task the view is holding, if any
  * @param {object|null} incoming the task payload the event carried
@@ -71,6 +72,7 @@ export function mergeTaskUpdate(current, incoming) {
   const messages = keepWriters(current.messages, keepNewerMessages(current.messages, merged.messages));
   if (messages !== merged.messages) merged.messages = messages;
   if (merged.agentNote === undefined && current.agentNote !== undefined) merged.agentNote = current.agentNote;
+  if (merged.waitingOn === undefined && current.waitingOn !== undefined) merged.waitingOn = current.waitingOn;
   const toolCalls = unionToolCalls(current.toolCalls, incoming.toolCalls);
   if (toolCalls !== undefined) merged.toolCalls = toolCalls;
   const count = Math.max(current.toolCallCount || 0, incoming.toolCallCount || 0, toolCalls?.length || 0);

@@ -41,6 +41,7 @@ const int = (description) => ({ type: 'integer', description })
 const WORKSPACE_ID = str('The workspace ID (base62), as it appears in the URL.')
 const PRESET_WORKSPACE_ID = str('The workspace ID (base62), as it appears in the URL; leave it out for the account\'s own presets.')
 const TASK_ID = str('The task ID (base62), as it appears in the URL.')
+const taskIds = (description) => ({ type: 'array', items: { type: 'string' }, description })
 const MACHINE_ID = str('The machine ID (base62), as it appears in the URL.')
 // What the machines pages show in red next to an old version.
 const DAEMON_VERSION_NOTE = ` An agentrqd older than ${MIN_FORK_VERSION} should be updated to use new features such as workspace forks.`
@@ -901,6 +902,7 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
           'Send /clear to the agent before it picks this task up, so it starts on a clean ' +
           'context. Ignored when the workspace has no running Claude Code session.'
         ),
+        blockerTaskIds: taskIds('The tasks it waits on, in any workspace, at most 20: no agent is given it until they are completed.'),
       },
       required: ['workspaceId', 'title', 'body'],
       screen: after((a, r) => (r?.task?.id ? taskPage({ ...a, taskId: r.task.id }) : workspacePage(a))),
@@ -915,6 +917,7 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
         eventId = '',
         workflowId = '',
         clearContext = false,
+        blockerTaskIds = [],
       }) =>
         api.createTask(
           workspaceId,
@@ -927,7 +930,10 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
           allowAllCommands,
           eventId,
           workflowId,
-          clearContext
+          clearContext,
+          '',
+          null,
+          blockerTaskIds
         ),
     }),
     tool({
@@ -998,6 +1004,20 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
       required: ['workspaceId', 'taskId', 'order'],
       screen: before(workspacePage),
       run: ({ workspaceId, taskId, order }) => api.updateTaskOrder(workspaceId, taskId, order),
+    }),
+    tool({
+      name: 'updateTaskBlockers',
+      description: 'Change which tasks a task waits on, until it starts: no agent is given it until they are completed.',
+      properties: {
+        workspaceId: WORKSPACE_ID,
+        taskId: TASK_ID,
+        addTaskIds: taskIds('Tasks it must wait on, in any workspace; at most 20 in all.'),
+        removeTaskIds: taskIds('Tasks it no longer waits on.'),
+      },
+      required: ['workspaceId', 'taskId'],
+      screen: before(taskPage),
+      run: ({ workspaceId, taskId, addTaskIds, removeTaskIds }) =>
+        api.updateTaskBlockers(workspaceId, taskId, { addTaskIds, removeTaskIds }),
     }),
     tool({
       name: 'moveTask',

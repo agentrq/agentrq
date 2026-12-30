@@ -109,6 +109,8 @@
                 <span class="truncate">{{ t.agent }}</span>
               </div>
 
+              <WaitingOnLabel :task="t" class="mt-1.5" />
+
               <!-- How long it was worked on, and how long it has been where it
                    is. Text trimmed to cap height, or the icons sit low. -->
               <div v-if="footerOf(t)" data-test="card-timing"
@@ -188,6 +190,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { fetchTasks, fetchGlobalTasks, updateTaskStatus, updateTaskOrder, moveTask, updateTaskAssignee, respondToTask } from '../api';
 import { moveNotice } from '../utils/moveNotice';
 import PermissionAnswer from '../components/PermissionAnswer.vue';
+import WaitingOnLabel from '../components/WaitingOnLabel.vue';
 import { vSettled } from '../composables/useSettledAnswer';
 import { answerPendingPermission, pendingCard } from '../composables/usePendingPermission';
 import { waitsOnPerson } from '../composables/useWaiting';
