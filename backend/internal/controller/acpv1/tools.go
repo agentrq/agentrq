@@ -143,7 +143,9 @@ func namedWorkspaceTool(title string, servers []string, offered map[string]struc
 
 // providerCall reads an MCP call stated in its input, as Cursor states it:
 // {providerIdentifier, toolName, args}, as mcp__<server>__<tool> and its args.
-func providerCall(raw json.RawMessage) (name string, args json.RawMessage, ok bool) {
+// Many agents send the model's own arguments as the input, so the title must
+// name that server too, as Cursor's does: alone, or as "<server>-<tool>".
+func providerCall(title string, raw json.RawMessage) (name string, args json.RawMessage, ok bool) {
 	var in struct {
 		Provider string          `json:"providerIdentifier"`
 		Tool     string          `json:"toolName"`
@@ -152,10 +154,20 @@ func providerCall(raw json.RawMessage) (name string, args json.RawMessage, ok bo
 	if json.Unmarshal(raw, &in) != nil || in.Provider == "" || in.Tool == "" {
 		return "", nil, false
 	}
-	if len(in.Args) == 0 {
-		in.Args = json.RawMessage(`{}`)
+	if head, titled := titledCall(title); titled {
+		title = head
 	}
-	return "mcp__" + in.Provider + "__" + in.Tool, in.Args, true
+	if title != in.Provider && title != in.Provider+"-"+in.Tool {
+		return "", nil, false
+	}
+	return mcpCall(in.Provider, in.Tool, in.Args)
+}
+
+func mcpCall(server, tool string, args json.RawMessage) (string, json.RawMessage, bool) {
+	if len(args) == 0 {
+		args = json.RawMessage(`{}`)
+	}
+	return "mcp__" + server + "__" + tool, args, true
 }
 
 // titledCall reads a title of the form "<server>-<tool>: <tool>", as Cursor

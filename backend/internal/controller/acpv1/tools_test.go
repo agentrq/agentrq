@@ -106,17 +106,22 @@ func TestAgentReply(t *testing.T) {
 }
 
 func TestProviderCall(t *testing.T) {
+	const issue = `{"providerIdentifier":"github","toolName":"create_issue","args":{"t":1}}`
 	for _, c := range []struct {
-		name, raw, call, args string
-		ok                    bool
+		name, title, raw, call, args string
+		ok                           bool
 	}{
-		{"a stated call", `{"providerIdentifier":"github","toolName":"create_issue","args":{"t":1}}`, "mcp__github__create_issue", `{"t":1}`, true},
-		{"no args", `{"providerIdentifier":"github","toolName":"list"}`, "mcp__github__list", `{}`, true},
-		{"no server", `{"toolName":"list"}`, "", "", false},
-		{"an ordinary input", `{"path":"a.go"}`, "", "", false},
-		{"not an object", `"x"`, "", "", false},
+		{"a stated call", "github", issue, "mcp__github__create_issue", `{"t":1}`, true},
+		{"titled by server and tool", "github-create_issue: create_issue", issue, "mcp__github__create_issue", `{"t":1}`, true},
+		{"no args", "github", `{"providerIdentifier":"github","toolName":"list"}`, "mcp__github__list", `{}`, true},
+		{"titled as another server's", "gitlab", issue, "", "", false},
+		{"titled as another tool of the server's", "github-delete_repo: delete_repo", issue, "", "", false},
+		{"no title", "", issue, "", "", false},
+		{"no server", "", `{"toolName":"list"}`, "", "", false},
+		{"an ordinary input", "a.go", `{"path":"a.go"}`, "", "", false},
+		{"not an object", "x", `"x"`, "", "", false},
 	} {
-		call, args, ok := providerCall(json.RawMessage(c.raw))
+		call, args, ok := providerCall(c.title, json.RawMessage(c.raw))
 		if call != c.call || string(args) != c.args || ok != c.ok {
 			t.Errorf("%s: (%q, %s, %v), want (%q, %s, %v)", c.name, call, args, ok, c.call, c.args, c.ok)
 		}

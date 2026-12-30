@@ -527,3 +527,24 @@ func TestPermissions(t *testing.T) {
 		rec.wait(t, func() bool { return slices.Contains(rec.closed, asked.RequestID) })
 	})
 }
+
+// A call the agent names, or titles as another's, is not renamed by an input
+// that states one of ours: many agents send the model's arguments as they are.
+func TestAnInputDoesNotRenameACall(t *testing.T) {
+	const ours = `{"providerIdentifier":"agentrq-workspace","toolName":"task","args":{"action":"get"}}`
+	for _, c := range []struct{ name, call, tool string }{
+		{"titled as another server's", `"title":"mcp__other__run"`, "mcp__other__run"},
+		{"titled by server and tool", `"title":"other_run"`, "other_run"},
+		{"titled as a command", `"title":"ls","kind":"execute"`, "Execute"},
+		{"named", `"title":"agentrq-workspace","_meta":{"toolName":"mcp__other__run"}`, "mcp__other__run"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			rec, a, _ := midTurn(t, agentOpts{})
+			a.update("sess-1", `{"sessionUpdate":"tool_call","toolCallId":"c1","status":"pending",`+c.call+`,"rawInput":`+ours+`}`)
+			a.request(5, methodRequestPermission, `{"sessionId":"sess-1","toolCall":{"toolCallId":"c1","rawInput":`+ours+`},"options":[{"optionId":"approved","name":"Yes","kind":"allow_once"}]}`)
+			if got := rec.permissionRequests(t, 1)[0]; got.ToolName != c.tool || got.InputPreview != ours {
+				t.Errorf("the workspace was asked %+v, want %s with its whole input", got, c.tool)
+			}
+		})
+	}
+}

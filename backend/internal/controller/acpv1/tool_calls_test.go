@@ -152,7 +152,7 @@ func TestToolCallRows(t *testing.T) {
 		calls, _ := rec.rows()
 		want := []recordedCall{
 			{42, 100, agentlink.ToolCall{ToolName: "mcp__github__create_issue", Description: "github", InputPreview: "{}", Status: "running", ID: "c2"}},
-			{42, 101, agentlink.ToolCall{ToolName: "own_name", Description: "Named", InputPreview: `{"a":1}`, Status: "running", ID: "c3"}},
+			{42, 101, agentlink.ToolCall{ToolName: "own_name", Description: "Named", InputPreview: `{"providerIdentifier":"github","toolName":"list","args":{"a":1}}`, Status: "running", ID: "c3"}},
 		}
 		if !slices.Equal(calls, want) {
 			t.Fatalf("the rows were %+v, want %+v", calls, want)

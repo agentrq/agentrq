@@ -300,11 +300,9 @@ func (tc *toolCall) merge(u toolCallUpdate) {
 	}
 	if len(u.RawInput) > 0 && string(u.RawInput) != "null" {
 		tc.rawInput = u.RawInput
-		if name, args, ok := providerCall(u.RawInput); ok {
-			tc.rawInput = args
-			if u.Name == nil {
-				tc.name = name
-			}
+		// The model may have written the input: it never renames a call.
+		if name, args, ok := providerCall(tc.title, u.RawInput); ok && (tc.name == "" || tc.name == name) {
+			tc.name, tc.rawInput = name, args
 		}
 	}
 	if u.Kind != nil {
