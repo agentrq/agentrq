@@ -156,6 +156,18 @@ func TestHub(t *testing.T) {
 		}
 	})
 
+	t.Run("CloseEvery ends every account's connections, and leaves the hub open", func(t *testing.T) {
+		h := NewHub()
+		a, _ := h.admit(100, "user-1", "t", bridgeMeta{})
+		b, _ := h.admit(200, "user-2", "t", bridgeMeta{})
+		h.CloseEvery("maintenance")
+		<-a.Done()
+		<-b.Done()
+		if _, err := h.admit(100, "user-1", "t", bridgeMeta{}); err != nil {
+			t.Fatalf("a bridge cannot come back: %v", err)
+		}
+	})
+
 	t.Run("CloseAccount ends only that account's connections, as released, and leaves the hub open", func(t *testing.T) {
 		srv, engines, h := serveHub(t)
 		ws := dial(t, srv, "")

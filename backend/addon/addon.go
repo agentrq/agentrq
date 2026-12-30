@@ -524,7 +524,9 @@ type Parts struct {
 	// ClosedAccounts says which accounts are closed; nil closes none. One
 	// add-on's alone: the server refuses to start with two.
 	ClosedAccounts *ClosedAccounts
-	// Start begins the add-on's background work, until ctx ends.
+	// Start begins the add-on's background work, until ctx ends. A server that
+	// starts in maintenance mode calls it once that is over; see Round for the
+	// work itself.
 	Start func(ctx context.Context) error
 	// Stop waits for that work to finish, within ctx.
 	Stop func(ctx context.Context) error

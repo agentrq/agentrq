@@ -21,6 +21,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/data/writepass"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/linkedfile"
@@ -124,6 +125,11 @@ func every(ctx context.Context, period time.Duration, do func()) {
 
 func (c *Fetcher) forget(ctx context.Context) {
 	defer recovery.Log("import files: forgetting old ones")
+	end, ok := writepass.Begin(ctx)
+	if !ok {
+		return
+	}
+	defer end()
 	if err := c.Repository.ForgetFailedImportFiles(ctx, time.Now().UTC().Add(-failedKept)); err != nil && ctx.Err() == nil {
 		zlog.Error().Err(err).Msg("[importfiles] failed to forget old files")
 	}
@@ -140,9 +146,11 @@ func (c *Fetcher) forget(ctx context.Context) {
 // next fetches a file that is due, false when there is none now.
 func (c *Fetcher) next(ctx context.Context) bool {
 	defer recovery.Log("import files: fetching one")
-	if ctx.Err() != nil {
+	end, ok := writepass.Begin(ctx)
+	if !ok {
 		return false
 	}
+	defer end()
 	now := time.Now().UTC()
 	m, ok, err := c.Repository.ClaimAccountImportFile(ctx, now, now.Add(claimTime))
 	if err != nil {

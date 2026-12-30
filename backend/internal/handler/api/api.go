@@ -47,6 +47,7 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/rootaccount"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
+	"github.com/agentrq/agentrq/backend/internal/data/writepass"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/authz"
@@ -160,6 +161,8 @@ type (
 		Mail maildelivery.Controller
 		// Mailing writes to every account, nil for no such page.
 		Mailing mailing.Controller
+		// Maintenance is maintenance mode, nil for none.
+		Maintenance Maintenance
 		// Imports bring an account's data export into an account, and Uploads
 		// holds those uploads back from Fiber; nil, Fiber reads them.
 		Imports accountimport.Controller
@@ -239,6 +242,7 @@ type (
 		appAdmins        appadmin.Controller
 		mail             maildelivery.Controller
 		mailing          mailing.Controller
+		maintenance      Maintenance
 		imports          accountimport.Controller
 		exports          *exportFiles
 		uploads          *Uploads
@@ -316,6 +320,7 @@ func New(p Params) (Handler, error) {
 		appAdmins:        p.AppAdmins,
 		mail:             p.Mail,
 		mailing:          p.Mailing,
+		maintenance:      p.Maintenance,
 		imports:          p.Imports,
 		exports:          newExportFiles(),
 		uploads:          p.Uploads,
@@ -328,6 +333,7 @@ func New(p Params) (Handler, error) {
 
 	h.router.Use(tryAgainSoon)
 	h.registerPublicAuthRoutes()
+	h.registerMaintenanceRoute()
 	// Enrolment cannot be authenticated: a daemon enrolling for the first time
 	// has only its code. Registered here, before the middleware below, because
 	// registration order is what makes a route public.
@@ -404,7 +410,7 @@ func newContext(c fiber.Ctx) (context.Context, context.CancelFunc) {
 		if !ok {
 			client = auditClient(c)
 		}
-		ctx = audit.ContextWithClient(ctx, client)
+		ctx = writepass.Copy(audit.ContextWithClient(ctx, client), c.Context())
 		// Who is signed in, for what the request writes: an admin's is 0.
 		if signedin.AccountID(c) != "" {
 			ctx = entity.WithPerson(ctx, monoflake.IDFromBase62(signedin.PersonID(c)).Int64())

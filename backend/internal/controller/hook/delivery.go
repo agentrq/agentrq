@@ -19,6 +19,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/event"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/data/writepass"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/hookrunner"
@@ -411,14 +412,19 @@ func (c *controller) dispatch(ctx context.Context) (started int) {
 			if !c.q.take(d.HookID) {
 				continue
 			}
-			if !c.claim(context.WithoutCancel(ctx), d) {
+			// Before the claim, whose lease would run out in maintenance.
+			end, ok := writepass.Begin(ctx)
+			if !ok || !c.claim(context.WithoutCancel(ctx), d) {
+				if ok {
+					end()
+				}
 				c.q.give(d.HookID)
 				continue
 			}
 			n++
 			c.q.running.Add(1)
 			go func() {
-				defer func() { c.q.give(d.HookID); c.q.running.Done(); c.nudge() }()
+				defer func() { end(); c.q.give(d.HookID); c.q.running.Done(); c.nudge() }()
 				defer recovery.Log("hooks: working a delivery")
 				c.work(ctx, d)
 			}()

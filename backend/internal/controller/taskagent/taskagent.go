@@ -66,6 +66,8 @@ type (
 		Modes(ctx context.Context, ids []int64) (map[int64]string, error)
 		// Close writes the names still pending and stops.
 		Close()
+		// Flush writes the names still pending now.
+		Flush()
 	}
 
 	Params struct {
@@ -273,6 +275,9 @@ func (c *controller) Names(ctx context.Context, agentIDs, modelIDs []int64) (map
 	}
 	return agents, models, nil
 }
+
+// Flush writes the pending names now.
+func (c *controller) Flush() { c.writePending() }
 
 func (c *controller) Close() {
 	c.closeOnce.Do(func() { close(c.stop) })

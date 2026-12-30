@@ -23,6 +23,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/data/writepass"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/mailings"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
@@ -349,6 +350,11 @@ func (c *controller) step(ctx context.Context) (wait time.Duration) {
 	if !c.setUp {
 		return wait
 	}
+	end, ok := writepass.Begin(ctx)
+	if !ok {
+		return wait
+	}
+	defer end()
 	if due, err := c.repo.Due(ctx, _unclearAfter); err != nil || !due {
 		logFailed(err, "look for what is due")
 		return wait

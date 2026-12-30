@@ -16,6 +16,8 @@ func Migrated() []any {
 		&AppConfiguration{},
 		&AppConfigurationHistory{},
 		&ServerRegion{},
+		&ServerMaintenance{},
+		&ServerMaintenanceInstance{},
 		&AppAdmin{},
 		&AppAdminOIDC{},
 		&MailFailure{},

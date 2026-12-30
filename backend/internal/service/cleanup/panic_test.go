@@ -26,6 +26,6 @@ func TestAPanicCleaningUpIsRecovered(t *testing.T) {
 				panic("boom")
 			}
 		}))
-		(&service{}).daily()
+		(&service{}).daily(t.Context())
 	})
 }

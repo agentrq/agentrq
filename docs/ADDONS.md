@@ -96,6 +96,12 @@ func init() {
   an add-on it needs is not on, wrapped with why, leaves the add-on off and
   the server starting, and the admin config page shows that error on the
   add-on's block; any other error stops the start.
+- `addon.Round(ctx)` begins one round of an add-on's own work: a look of a
+  timer, an item of a queue. In [maintenance mode](MAINTENANCE.md) it waits
+  until that is over. Call it before reading what the round will write, call
+  the `end` it answers when done, and stop when `ok` is false. A `Build` must
+  not write to the database at all; a `Start` may, and runs after maintenance
+  on a server that starts in it.
 - `Host` gives:
   - `Config`, `DB` and `NextID` (ids unique across instances). `Config` reads
     the server's blocks too: the operator's terms are at `app.termsUrl` and

@@ -255,3 +255,20 @@ func TestAddAfterCloseAccountHandsTheSocketBack(t *testing.T) {
 		}
 	}
 }
+
+// Maintenance closes every browser's socket, and they may come back.
+func TestCloseEveryClosesEverySocket(t *testing.T) {
+	h := NewHub("i", counter())
+	a, b := &closingConn{}, &closingConn{}
+	h.Add(1, 1, "a", a)
+	h.Add(2, 2, "b", b)
+	h.CloseEvery()
+	if !a.closed || !b.closed {
+		t.Errorf("closed: %v and %v", a.closed, b.closed)
+	}
+	h.Remove(1, "a", a)
+	h.Add(1, 1, "a", &closingConn{})
+	if !h.Online(1, "a") {
+		t.Error("a browser cannot come back")
+	}
+}

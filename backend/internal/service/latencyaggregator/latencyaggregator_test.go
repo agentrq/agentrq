@@ -6,9 +6,11 @@ package latencyaggregator
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/internal/data/writepass"
 	mock_repo "github.com/agentrq/agentrq/backend/internal/service/mocks/repository"
 	"github.com/agentrq/agentrq/backend/internal/service/tasklatency"
 	"github.com/golang/mock/gomock"
@@ -32,6 +34,7 @@ func TestStartStop(t *testing.T) {
 	claimed := make(chan struct{})
 	repo.EXPECT().ClaimTelemetryAggregation(gomock.Any(), tasklatency.ClaimBackfill, tasklatency.BackfillKey).
 		DoAndReturn(func(context.Context, string, string) (bool, error) { close(claimed); return false, nil })
+	repo.EXPECT().LatestTelemetryAggregation(gomock.Any(), gomock.Any()).Return("", false, nil).AnyTimes()
 	a.every = time.Millisecond
 	ticked := make(chan struct{}, 1)
 	a.now = func() time.Time {
@@ -126,3 +129,33 @@ func TestTick_ClaimLostOrFailed(t *testing.T) {
 	repo.EXPECT().AggregateHourlyTaskLatency(gomock.Any(), gomock.Any(), gomock.Any()).Return(context.DeadlineExceeded)
 	a.tick(context.Background(), time.Date(2026, 9, 20, 16, 0, 0, 0, time.UTC))
 }
+
+// A pause's hours, days and months are made up, in that order, each once.
+func TestCatchUp(t *testing.T) {
+	a, repo := newAggregator(t)
+	a.now = func() time.Time { return time.Date(2026, 10, 1, 1, 7, 0, 0, time.UTC) }
+	latest := func(kind, key string) *gomock.Call {
+		return repo.EXPECT().LatestTelemetryAggregation(gomock.Any(), kind).Return(key, true, nil)
+	}
+	claim := func(kind, key string) *gomock.Call {
+		return repo.EXPECT().ClaimTelemetryAggregation(gomock.Any(), kind, key).Return(false, nil)
+	}
+	gomock.InOrder(
+		latest(tasklatency.ClaimHourly, "2026-09-30T22"),
+		claim(tasklatency.ClaimHourly, "2026-09-30T23"), claim(tasklatency.ClaimHourly, "2026-10-01T00"),
+		latest(tasklatency.ClaimDaily, "2026-09-29"),
+		claim(tasklatency.ClaimDaily, "2026-09-30"),
+		latest(tasklatency.ClaimMonthly, "2026-09-30"),
+		claim(tasklatency.ClaimMonthly, "2026-10-01"),
+	)
+	a.round(context.Background())
+	a.round(context.Background()) // just looked
+
+	repo.EXPECT().LatestTelemetryAggregation(gomock.Any(), gomock.Any()).Return("", false, errors.New("away")).Times(3)
+	a.catchUp(context.Background(), a.now())
+	a.round(writepass.WithRounds(context.Background(), noRounds{}))
+}
+
+type noRounds struct{}
+
+func (noRounds) Begin(context.Context) (func(), bool) { return nil, false }

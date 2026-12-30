@@ -106,6 +106,9 @@ Each line says what the note will stop you getting wrong.
   target, why the owned-accounts recorder wraps outside `clientip`, why
   only the live list's lock session writes it and every time is the database's,
   and why an instance that loses its node lease exits.
+- **[Maintenance mode](docs/agents/maintenance.md)** — read before adding a job
+  or a write outside a request. Why the database itself refuses writes, how a
+  job waits it out, and why an agent's stream is held and not refused.
 - **[Audit logs](docs/agents/audit.md)** — read before adding *any* write:
   each one gets a zlog line labelled `"audit":1`, from its controller, never
   left to its row. Why the entry point, not the controller, names the

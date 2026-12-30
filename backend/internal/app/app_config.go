@@ -11,12 +11,15 @@ import (
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlaunch"
 	"github.com/agentrq/agentrq/backend/internal/controller/appconfig"
+	"github.com/agentrq/agentrq/backend/internal/controller/maintenance"
 	regionctrl "github.com/agentrq/agentrq/backend/internal/controller/region"
 	"github.com/agentrq/agentrq/backend/internal/controller/rekey"
+	"github.com/agentrq/agentrq/backend/internal/data/writepass"
 	handlerapi "github.com/agentrq/agentrq/backend/internal/handler/api"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/clientip"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/repository/dbconn"
+	maintenancerepo "github.com/agentrq/agentrq/backend/internal/repository/maintenance"
 	regionrepo "github.com/agentrq/agentrq/backend/internal/repository/region"
 	"github.com/agentrq/agentrq/backend/internal/repository/sealed"
 	"github.com/agentrq/agentrq/backend/internal/service/cleanup"
@@ -82,6 +85,8 @@ func Load(cfgSvc config.Service) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	// Settings an admin gives a start are theirs to write, in maintenance too.
+	starting := writepass.WithAdmin(context.Background())
 	// The license takes an admin's save at once: the setup step comes
 	// before anything else, and must not wait for a restart.
 	var lic license.Service
@@ -98,10 +103,10 @@ func Load(cfgSvc config.Service) (Config, error) {
 		err = rekey.CheckKeyLost(context.Background(), sealed.New(db))
 	}
 	if err == nil {
-		err = agentlaunch.KeepTokenKeys(context.Background(), stored, security.Keys{Current: yamlCfg.Auth.SecretsEncryptionKey, Other: yamlCfg.Auth.SecretsEncryptionOtherKey}, base.New(db))
+		err = agentlaunch.KeepTokenKeys(starting, stored, security.Keys{Current: yamlCfg.Auth.SecretsEncryptionKey, Other: yamlCfg.Auth.SecretsEncryptionOtherKey}, base.New(db))
 	}
 	if err == nil {
-		cfgSvc, err = stored.Load(context.Background())
+		cfgSvc, err = stored.Load(starting)
 	}
 	var cfg Config
 	if err == nil {
@@ -162,7 +167,12 @@ func openMigratedDatabase(c config.Service) (dbconn.DBConn, error) {
 	}
 	// The migration runs the add-ons' AccountIDReset hooks.
 	base.SetHooks(migrationHooks(addon.Registered()))
-	if err := migrateDatabase(db.Conn(context.Background())); err != nil {
+	// In maintenance the database may be being copied, so nothing migrates it.
+	closed, err := maintenance.MayStart(context.Background(), maintenancerepo.New(db), schemaRelease(c.Version()))
+	if err == nil && !closed {
+		err = migrateDatabase(db.Conn(context.Background()))
+	}
+	if err != nil {
 		db.Close(context.Background())
 		return nil, fmt.Errorf("migrate db: %w", err)
 	}

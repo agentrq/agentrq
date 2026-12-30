@@ -23,7 +23,7 @@ const asideLifetime = time.Hour
 // to open: it is answered as it is. The caller closes what Aside answers,
 // which leaves db open.
 func Aside(db dbconn.DBConn, conns int) (dbconn.DBConn, error) {
-	d, ok := db.Conn(context.Background()).Dialector.(*postgres.Dialector)
+	d, ok := dbconn.Dialector(db.Conn(context.Background())).(*postgres.Dialector)
 	if !ok || d.DSN == "" {
 		return shared{db}, nil
 	}

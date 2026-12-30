@@ -168,11 +168,11 @@ describe('LoginView in admin mode', () => {
 })
 
 describe('AdminLayout', () => {
-  it('links only Hooks and Config and signs out', async () => {
+  it('links the pages of the operator and signs out', async () => {
     const seen = serve({ [LOGOUT]: [{ status: 'ok' }, 200] })
     const el = await mount(AdminLayout)
     expect(el.querySelector('a[href="/admin/hooks"]').className).toContain('bg-gray-200')
-    expect([...el.querySelectorAll('nav a')].map((a) => a.getAttribute('href'))).toEqual(['/admin/hooks', '/admin/config', '/admin/admins'])
+    expect([...el.querySelectorAll('nav a')].map((a) => a.getAttribute('href'))).toEqual(['/admin/hooks', '/admin/config', '/admin/maintenance', '/admin/admins'])
 
     q(el, 'admin-logout').dispatchEvent(new MouseEvent('click'))
     await settle()

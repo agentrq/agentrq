@@ -566,6 +566,9 @@
                  :taskTitle="profileToRemove ? profileTitle(profileToRemove) : ''"
                  message="This signs that account out on this computer and forgets its session. Nothing on the server is deleted."
                  @close="profileToRemove = null" @confirm="confirmRemoveProfile" />
+
+    <!-- Over the page, which keeps what was typed in it. -->
+    <MaintenancePage v-if="maintenance && !onAdminPage(router)" />
   </div>
 </template>
 
@@ -582,6 +585,9 @@ import { fetchUser, fetchWorkspaces, API_BASE_URL, TELEMETRY_UI_COPY_CODE, TELEM
 import * as api from './api'
 import { addOnApi, addOnsOn, textLinks } from './addons'
 import { onAdminPage } from './utils/adminPages'
+import MaintenancePage from './components/MaintenancePage.vue'
+import { MAINTENANCE_EVENT, askMaintenance, maintenance } from './utils/maintenance'
+import { apiBreaker } from './utils/circuitBreaker'
 import { ownOrigins } from './utils/regions'
 import { setTextLinks } from './utils/textLinks'
 import { useToasts } from './composables/useToasts'
@@ -1247,7 +1253,21 @@ const presenceToast = createPresenceToasts({
   wasConnected: (workspaceId) => workspaceStore.getWorkspace(workspaceId)?.agentConnected,
 })
 
+// Maintenance over: a page opened in it has read nothing, and opens afresh;
+// any other goes on where it was.
+watch(maintenance, (now) => {
+  if (now) return
+  if (!user.value) return window.location.reload()
+  apiBreaker.over()
+  reopenStreams()
+})
+
 onEvent((event) => {
+  // Began, or ended: then every page hears it at one moment, and waits a little.
+  if (event.type === MAINTENANCE_EVENT) {
+    if (maintenance.value) setTimeout(() => askMaintenance(api.fetchMaintenance), Math.random() * 5000)
+    else askMaintenance(api.fetchMaintenance)
+  }
   // Handle agent connection status updates globally
   if (event.type === 'agent.connected') {
     const { connected, workspaceId } = event.payload

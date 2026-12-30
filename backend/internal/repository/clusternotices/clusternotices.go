@@ -12,6 +12,9 @@ import (
 	"context"
 	"time"
 
+	"gorm.io/gorm"
+
+	"github.com/agentrq/agentrq/backend/internal/data/writepass"
 	"github.com/agentrq/agentrq/backend/internal/repository/dbconn"
 )
 
@@ -57,23 +60,28 @@ func New(db dbconn.DBConn) Repository {
 	return &repository{db: db}
 }
 
+// conn runs on in maintenance: its table has no guard.
+func (r *repository) conn(ctx context.Context) *gorm.DB {
+	return r.db.Conn(ctx).WithContext(writepass.WithServer(ctx))
+}
+
 func (r *repository) Insert(ctx context.Context, body string) (int64, error) {
 	var row int64
-	err := r.db.Conn(ctx).WithContext(ctx).Raw(sqlInsert, body).Scan(&row).Error
+	err := r.conn(ctx).Raw(sqlInsert, body).Scan(&row).Error
 	return row, err
 }
 
 func (r *repository) Take(ctx context.Context, row int64) (string, error) {
 	var body string
-	err := r.db.Conn(ctx).WithContext(ctx).Raw(sqlTake, row).Scan(&body).Error
+	err := r.conn(ctx).Raw(sqlTake, row).Scan(&body).Error
 	return body, err
 }
 
 func (r *repository) Sweep(ctx context.Context, age time.Duration) (int64, error) {
-	res := r.db.Conn(ctx).WithContext(ctx).Exec(sqlSweep, age.Seconds())
+	res := r.conn(ctx).Exec(sqlSweep, age.Seconds())
 	return res.RowsAffected, res.Error
 }
 
 func (r *repository) Notify(ctx context.Context, payload string) error {
-	return r.db.Conn(ctx).WithContext(ctx).Exec(sqlSend, Channel, payload).Error
+	return r.conn(ctx).Exec(sqlSend, Channel, payload).Error
 }

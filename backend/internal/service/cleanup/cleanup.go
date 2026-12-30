@@ -19,6 +19,7 @@ import (
 	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq/backend/audit"
+	"github.com/agentrq/agentrq/backend/internal/data/writepass"
 	svclog "github.com/agentrq/agentrq/backend/internal/service/log"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 )
@@ -56,7 +57,7 @@ func New(cfg Config) (Service, error) {
 // Start registers a daily midnight UTC cron job that deletes old attachments.
 func (s *service) Start(ctx context.Context) {
 	c := cron.New(cron.WithLogger(svclog.Cron{}))
-	_, err := c.AddFunc("0 0 * * *", s.daily)
+	_, err := c.AddFunc("0 0 * * *", func() { s.daily(ctx) })
 	if err != nil {
 		zlog.Error().Err(err).Msg("cleanup: failed to register daily cleanup job")
 		return
@@ -74,8 +75,13 @@ func (s *service) Start(ctx context.Context) {
 }
 
 // daily is the scheduled cleanup.
-func (s *service) daily() {
+func (s *service) daily(ctx context.Context) {
 	defer recovery.Log("cleanup: deleting old attachments")
+	end, ok := writepass.Begin(ctx)
+	if !ok {
+		return
+	}
+	defer end()
 	if err := s.RunOnce(context.Background()); err != nil {
 		zlog.Error().Err(err).Msg("cleanup: attachment cleanup failed")
 	}

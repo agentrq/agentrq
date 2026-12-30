@@ -121,6 +121,10 @@ func New(p Params) (dbconn.DBConn, error) {
 		dbi.SetConnMaxLifetime(cfg.MaxConnLifetime)
 	}
 
+	if err := dbconn.Guard(db); err != nil {
+		return nil, fmt.Errorf(_logPrefix+"failed to guard the database: %w", err)
+	}
+
 	return &repository{db: db}, nil
 }
 

@@ -613,6 +613,7 @@ A dsh profile serves one workspace and carries that workspace's token, so run on
 AgentRQ supports multi-tenant Slack integration for real-time task creation, thread replies sync, and agent permission requests:
 - [Slack Integration Setup & Usage Guide](docs/SLACK.md)
 - [Moving Your Account to Another Server](docs/MOVING.md)
+- [Maintenance Mode, and Moving a Server's Database](docs/MAINTENANCE.md)
 
 ## 🧪 Test Coverage
 

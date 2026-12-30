@@ -28,6 +28,7 @@ import { usePlatformStore } from './stores/platformStore'
 import { firstMachineLanding } from './composables/useFirstMachine'
 import { onAdminPage } from './utils/adminPages'
 import { SIGN_IN_UNAVAILABLE } from './utils/loginRedirect'
+import { maintenance } from './utils/maintenance'
 import { LOCKED_EVENT, LOCKED_PATH, lockMessage } from './utils/licenseLock'
 import { NO_ACCOUNT_EVENT, noAccount, noteNoAccount, openWithNoAccount } from './utils/noAccount'
 import { CLOSED_EVENT, accountNoter, closedAccount, noteAccount, openWhileClosed } from './utils/closedAccount'
@@ -175,6 +176,7 @@ export const adminRoutes = [
   { path: '/admin/login', component: () => import('./views/LoginView.vue'), props: { admin: true }, meta: { public: true } },
   { path: '/admin/hooks', component: () => import('./views/AdminHooksView.vue'), meta: { public: true } },
   { path: '/admin/config', component: () => import('./views/AdminConfigView.vue'), meta: { public: true } },
+  { path: '/admin/maintenance', component: () => import('./views/AdminMaintenanceView.vue'), meta: { public: true } },
   { path: '/admin/admins', component: () => import('./views/AdminUsersView.vue'), meta: { public: true } },
   { path: '/admin/setup', component: () => import('./views/AdminSetupView.vue'), meta: { public: true } },
   // Last: an add-on's page never takes one of these over.
@@ -249,6 +251,8 @@ export function createAuthGuard(fetchUserFn = fetchUser, onSignedIn = () => {}) 
       noteAccount(user.closed)
       if (user.closed && !openWhileClosed(to.path, user.closed.pages)) return user.closed.pages[0]
     } catch (err) {
+      // The maintenance page lies over this one, which opens afresh after it.
+      if (maintenance.value) return
       if (await leaveLostAccount()) return false
       if (err?.status !== 503) return signIn
       return { path: '/login', query: { error: SIGN_IN_UNAVAILABLE, redirect_url: BASE_PATH + to.fullPath } }

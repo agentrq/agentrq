@@ -44,18 +44,24 @@ func load(cfgSvc config.Service) (app.Config, error) {
 	return app.Load(cfgSvc)
 }
 
-// rekey runs "agentrq rekey" and answers the process's exit code. It serves
-// nothing: see app.Rekey.
-func rekey(args []string, stdout, stderr io.Writer) int {
+// commands are what the server's program does in place of serving: see
+// app.Rekey and app.Maintenance.
+var commands = map[string]func(context.Context, config.Service, []string, io.Writer) error{
+	"rekey":       app.Rekey,
+	"maintenance": app.Maintenance,
+}
+
+// command runs "agentrq <name>" and answers the process's exit code.
+func command(name string, args []string, stdout, stderr io.Writer) int {
 	cfgSvc, err := config.NewFS(bundled)
 	if err == nil {
 		svclog.Setup(cfgSvc, false)
 		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 		defer stop()
-		err = app.Rekey(ctx, cfgSvc, args, stdout)
+		err = commands[name](ctx, cfgSvc, args, stdout)
 	}
 	if err != nil {
-		fmt.Fprintln(stderr, "rekey:", err)
+		fmt.Fprintln(stderr, name+":", err)
 		return 1
 	}
 	return 0
@@ -63,8 +69,8 @@ func rekey(args []string, stdout, stderr io.Writer) int {
 
 func main() {
 	// Any other argument is ignored, as it always was: the server starts.
-	if len(os.Args) > 1 && os.Args[1] == "rekey" {
-		os.Exit(rekey(os.Args[2:], os.Stdout, os.Stderr))
+	if len(os.Args) > 1 && commands[os.Args[1]] != nil {
+		os.Exit(command(os.Args[1], os.Args[2:], os.Stdout, os.Stderr))
 	}
 
 	// Before anything reaches out: net/http reads the proxy settings once.

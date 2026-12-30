@@ -24,6 +24,7 @@ import (
 	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/data/writepass"
 	repo "github.com/agentrq/agentrq/backend/internal/repository/appadmins"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/idgen"
@@ -282,7 +283,7 @@ func (c *controller) SignIn(ctx context.Context, rq entity.AdminSignInRequest) (
 	if !ok {
 		return none, entity.ErrAdminNotAllowed
 	}
-	id, err := c.repo.SignIn(ctx, email, time.Now().UTC())
+	id, err := c.repo.SignIn(writepass.WithAdmin(ctx), email, time.Now().UTC())
 	if err != nil {
 		return none, err
 	}

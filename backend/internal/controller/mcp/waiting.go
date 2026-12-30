@@ -18,6 +18,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/data/writepass"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 )
@@ -516,6 +517,11 @@ func (m *Manager) StartWaitingCheck(ctx context.Context, list listWaitedOn) {
 
 func (m *Manager) handOverWaiting(ctx context.Context, list listWaitedOn) {
 	defer recovery.Log("mcp: handing over waiting messages")
+	end, ok := writepass.Begin(ctx)
+	if !ok {
+		return
+	}
+	defer end()
 	m.mu.RLock()
 	var ids []int64
 	for id, srv := range m.servers {

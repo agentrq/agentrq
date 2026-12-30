@@ -23,6 +23,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/column"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/data/writepass"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/githubapp"
 	"github.com/agentrq/agentrq/backend/internal/service/gitsync"
@@ -351,8 +352,16 @@ func (c *controller) GitSyncChanged(ctx context.Context, userID int64) {
 // runGitSync pushes the queued accounts until ctx ends or the queue closes.
 // What is still queued then stays on disk, for the next start.
 func (c *controller) runGitSync(ctx context.Context) {
-	for ctx.Err() == nil {
+	for {
+		// Before one leaves the disk, so a stop in maintenance loses none.
+		end, ok := writepass.Begin(ctx)
+		if !ok {
+			return
+		}
 		data, err := c.queue.Pop(ctx, gitSyncQueueID)
+		if err != nil || len(data) != 8 {
+			end()
+		}
 		switch {
 		case err == nil && len(data) == 8:
 			userID := int64(binary.BigEndian.Uint64(data))
@@ -363,6 +372,7 @@ func (c *controller) runGitSync(ctx context.Context) {
 			if err := c.handleGitSync(ctx, userID); err != nil {
 				zlog.Warn().Err(err).Msg("[git sync] list the syncs to push")
 			}
+			end()
 			continue
 		case err == nil:
 			continue

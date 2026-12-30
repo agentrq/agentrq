@@ -26,6 +26,7 @@ import (
 	"github.com/robfig/cron/v3"
 
 	"github.com/agentrq/agentrq/backend/audit"
+	"github.com/agentrq/agentrq/backend/internal/data/writepass"
 )
 
 type Service interface {
@@ -80,6 +81,13 @@ func (s *scheduler) Start(ctx context.Context) <-chan struct{} {
 
 func (s *scheduler) tick(ctx context.Context) {
 	defer recovery.Log("scheduler: reading the schedules")
+	// The minute is read once maintenance is over: a run missed is made up as
+	// after a stop.
+	end, ok := writepass.Begin(ctx)
+	if !ok {
+		return
+	}
+	defer end()
 	s.tickAt(ctx, time.Now().UTC().Truncate(time.Minute))
 }
 
