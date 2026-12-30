@@ -5,11 +5,13 @@
 package crud
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -258,19 +260,21 @@ func TestImportAccountData_SchedulesAndTimes(t *testing.T) {
 	}
 }
 
-// The schedules named stop at the cap, and the rest are counted.
-func TestImportAccountData_CountsTheSchedulesPastTheCap(t *testing.T) {
+// Whoever approves an import reads the title of every task it runs again; the
+// schedule of one past the most is left out.
+func TestImportAccountData_NamesEverySchedule(t *testing.T) {
 	e := newCutoffEnv(t)
 	f := mondayFile()
-	for i := range int64(entity.AccountImportMaxProblems + 3) {
+	for i := range int64(entity.AccountImportMaxSchedules + 1) {
 		task := cutoffTask(mfID(mon09, 100+i), monSite, 0, "Daily", mon09)
 		task.Status, task.CronSchedule = "cron", "0 9 * * *"
 		f.Tasks = append(f.Tasks, task)
 	}
 	n, err := e.check(context.Background(), impUser, f)
-	if err != nil || len(n.Schedules) != entity.AccountImportMaxProblems+1 || n.Schedules[entity.AccountImportMaxProblems] != "and 3 more" {
+	if err != nil || len(n.Schedules) != entity.AccountImportMaxSchedules || n.Tasks != entity.AccountImportMaxSchedules+3 {
 		t.Errorf("%d schedules, %v", len(n.Schedules), err)
 	}
+	skipped(t, n, `the schedule of task "Daily" is left out, as an import brings in up to 1000 schedules`)
 }
 
 // What the person agreed to be emailed about elsewhere is not agreed here.
@@ -312,56 +316,212 @@ func TestCheckAccountImport_AnotherServersClock(t *testing.T) {
 	}
 }
 
-// A section may bring in the triggers into its add-on's targets: whoever
-// approves is shown each that would run, and told of those it does not.
-func TestImportAccountData_TriggersIntoAnAddOnsTarget(t *testing.T) {
+// Triggers into the add-on's targets, of the file's own list.
+var (
+	trgComes  = mfID(mon09, 401)
+	trgPaused = mfID(mon09, 402)
+	trgNot    = mfID(mon09, 403)
+)
+
+// projectsFile is a file whose list has triggers into projects, with a section
+// of them.
+func projectsFile() *entity.AccountExport {
+	f := withSections(eventsFile(), map[string]entity.AccountExportSection{"projects": {Version: 1, Data: json.RawMessage("{}")}})
+	f.Triggers = nil
+	for id, title := range map[int64]string{trgComes: " File it ", trgPaused: "Waits", trgNot: "Lost"} {
+		f.Triggers = append(f.Triggers, intoProject(id, title))
+	}
+	slices.SortFunc(f.Triggers, func(a, b entity.AccountExportTrigger) int { return cmp.Compare(a.ID, b.ID) })
+	return f
+}
+
+func intoProject(id int64, title string) entity.AccountExportTrigger {
+	return entity.AccountExportTrigger{ID: id, TargetKind: "project", TargetID: 5, AccountExportWork: entity.AccountExportWork{
+		EventID: evDeployed, Title: title, Body: "do it", Paused: id == trgPaused, AllowAllCommands: true, WorkspaceID: monSite, EmitEventID: evTested, Assignee: "agent",
+	}}
+}
+
+// newProjectsEnv is an account with an event of the file's name, and an add-on
+// that says check of the triggers it is asked about, and write once it writes.
+func newProjectsEnv(t *testing.T, check, write map[int64]addon.AccountDataTarget) (*importEnv, *sectionRec) {
+	t.Helper()
 	e := newCutoffEnv(t)
-	ctx := context.Background()
 	if err := e.db.Create(&model.Event{ID: 700, UserID: impUser, Name: "deployed", PayloadGuidelines: "Which build"}).Error; err != nil {
 		t.Fatal(err)
 	}
-	comes, paused, not, later := mfID(mon09, 401), mfID(mon09, 402), mfID(mon09, 403), mfID(mon10.Add(time.Second), 404)
-	into := func(id int64, title string) entity.AccountExportTrigger {
-		return entity.AccountExportTrigger{ID: id, TargetKind: "project", TargetID: 5, AccountExportWork: entity.AccountExportWork{EventID: evDeployed, Title: title, Paused: id == paused}}
+	rec := &sectionRec{}
+	s := rec.section("projects", 1)
+	s.TriggerKind = "project"
+	checked, wrote := s.Check, s.Write
+	s.Check = func(tx *gorm.DB, in addon.AccountDataImport) (addon.AccountDataResult, error) {
+		rec.out.Triggers = check
+		return checked(tx, in)
 	}
-	rec := &sectionRec{out: addon.AccountDataResult{Counts: []addon.AccountDataCount{{Label: "Projects", N: 1}}, Triggers: []int64{comes, paused, 9}}}
-	e.c.addOns.AccountData = []AccountDataSection{rec.section("projects", 1)}
-	file := func() *entity.AccountExport {
-		f := withSections(eventsFile(), map[string]entity.AccountExportSection{"projects": {Version: 1, Data: json.RawMessage("{}")}})
-		f.Triggers = []entity.AccountExportTrigger{into(comes, " File\x00 it "+strings.Repeat("x", 300)), into(paused, "Waits"), into(not, "Lost"), into(later, "Late")}
-		return f
+	s.Write = func(tx *gorm.DB, in addon.AccountDataImport) (addon.AccountDataResult, error) {
+		rec.out.Triggers = write
+		return wrote(tx, in)
 	}
-	n, err := e.check(ctx, impUser, file())
-	if want := []string{"File it " + strings.Repeat("x", 246) + ", on event deployed in a project"}; err != nil || !reflect.DeepEqual(n.ActiveTriggers, want) || n.Triggers != 0 {
+	e.c.addOns.AccountData = []AccountDataSection{(&sectionRec{}).section("teams", 1), s}
+	return e, rec
+}
+
+// The server writes the triggers into an add-on's targets as it checked and
+// showed them; the add-on says only where each goes.
+func TestImportAccountData_TriggersIntoAnAddOnsTarget(t *testing.T) {
+	site := func(id int64) map[int64]addon.AccountDataTarget {
+		return map[int64]addon.AccountDataTarget{trgComes: {ID: id, Name: "Site"}, trgPaused: {ID: id}}
+	}
+	e, rec := newProjectsEnv(t, site(0), site(55))
+	ctx := context.Background()
+	f := projectsFile()
+	late := intoProject(mfID(mon10.Add(time.Second), 404), "Late")
+	lost := intoProject(mfID(mon09, 405), "No event")
+	lost.EventID = monFix
+	bad := intoProject(mfID(mon09, 406), "")
+	other := intoProject(mfID(mon09, 407), "Elsewhere")
+	other.TargetKind = "crate"
+	f.Triggers = append(f.Triggers, late, lost, bad, other)
+	n, err := e.check(ctx, impUser, f)
+	if want := []string{`"File it", on event "deployed", in project "Site"`}; err != nil || !reflect.DeepEqual(n.ActiveTriggers, want) || n.Triggers != 2 {
 		t.Fatalf("checked %+v, %v", n, err)
 	}
 	said := strings.Join(n.Skipped, "\n")
-	if !strings.Contains(said, `trigger "Lost" is left out: it starts work in a "project"`) || !strings.Contains(said, `trigger "Late" is left out: it was made while`) || strings.Contains(said, "File") || strings.Contains(said, "Waits") {
-		t.Errorf("said %q", said)
+	for _, want := range []string{`trigger "Lost" is left out: the project it starts work in does not come in`, `trigger "Late" is left out: it was made while`, `trigger "No event" is left out: its event`,
+		`trigger "" is left out: its title is empty`, `trigger "Elsewhere" is left out: it starts work in a "crate"`, `trigger "Waits" comes in paused`} {
+		if !strings.Contains(said, want) {
+			t.Errorf("said %q, not %q", said, want)
+		}
 	}
-	if got := rec.checked[0].Events; got[evDeployed] != 700 || len(got) != len(eventsFile().Events) {
-		t.Errorf("the section is given the events %v", got)
+	given := addon.AccountDataTrigger{ID: trgComes, EventID: 700, TargetKind: "project", TargetID: 5, Title: "File it", Body: "do it"}
+	if in := rec.checked[0]; len(in.Triggers) != 3 || in.Triggers[0] != given || in.Events[evDeployed] != 700 || len(in.Events) != len(f.Events) {
+		t.Errorf("the section is given %+v and the events %v", in.Triggers, in.Events)
 	}
-	if again, err := e.bring(ctx, impUser, 1, file()); err != nil || !reflect.DeepEqual(again.ActiveTriggers, n.ActiveTriggers) {
-		t.Errorf("imported %+v, %v", again, err)
+	if n := len(rowsOf[model.EventTrigger](t, e)); n != 0 {
+		t.Errorf("the check left %d triggers", n)
 	}
-	// Nor is one that no section brings in left out twice.
-	f := file()
-	f.ExportedAt, rec.out.Triggers = tue10, nil
-	f.Triggers = f.Triggers[:3]
-	if n, err = e.bring(ctx, impUser, 2, f); err != nil || n.Unchanged < 3 || strings.Contains(strings.Join(n.Skipped, "\n"), "trigger") {
-		t.Errorf("imported %+v, %v", n, err)
+	again, err := e.bring(ctx, impUser, 1, f)
+	if err != nil || !reflect.DeepEqual(again.ActiveTriggers, n.ActiveTriggers) {
+		t.Fatalf("imported %+v, %v", again, err)
 	}
-	// More than a person is shown refuse the file.
-	f = file()
-	f.ExportedAt = tue10.Add(time.Hour)
-	f.Triggers = nil
-	for i := range entity.AccountImportMaxTriggers + 1 {
-		f.Triggers = append(f.Triggers, into(mfID(mon12, 500+int64(i)), "T"))
-		rec.out.Triggers = append(rec.out.Triggers, f.Triggers[i].ID)
+	rows := rowsOf[model.EventTrigger](t, e)
+	slices.SortFunc(rows, func(a, b model.EventTrigger) int { return cmp.Compare(a.Title, b.Title) })
+	if len(rows) != 2 {
+		t.Fatalf("%d triggers", len(rows))
 	}
-	_, err = e.check(ctx, impUser, f)
-	if p := refusal(t, err); len(p) != 1 || p[0] != "it has more than 1000 triggers that would run, the most an import brings in" {
+	r := rows[0]
+	if r.ID == trgComes || r.UserID != impUser || r.EventID != 700 || r.TargetKind != "project" || r.TargetID != 55 || r.Title != "File it" || r.Body != "do it" || r.Status == pausedTaskStatus ||
+		r.AllowAllCommands || r.WorkspaceID != 0 || r.EmitEventID != 0 || r.Assignee != "" || r.MadeForUserID != impUser {
+		t.Errorf("File it is %+v", r)
+	}
+	if rows[1].Title != "Waits" || rows[1].Status != pausedTaskStatus {
+		t.Errorf("Waits is %+v", rows[1])
+	}
+	// A later file gives the section nothing of before, nor says it again.
+	f.ExportedAt = tue10
+	f.Triggers = append(f.Triggers, intoProject(mfID(mon12, 400), "New"))
+	n, err = e.check(ctx, impUser, f)
+	if p := refusal(t, err); len(p) != 1 || !strings.Contains(p[0], "not among the file's triggers") {
+		t.Errorf("one from before is refused for %q, %+v", p, n)
+	}
+	if in := rec.checked[len(rec.checked)-1]; len(in.Triggers) != 2 {
+		t.Errorf("a later file gives %+v", in.Triggers)
+	}
+}
+
+// Whatever an edited file has the section say, no trigger comes in that the
+// person was not shown, nor another than they were shown.
+func TestImportAccountData_ASectionThatNamesOtherTriggers(t *testing.T) {
+	const notGiven, notShown = "its projects name a trigger that is not among the file's triggers", "its projects would bring in other triggers than those shown"
+	type said = map[int64]addon.AccountDataTarget
+	one := said{trgComes: {ID: 55, Name: "Site"}}
+	for name, c := range map[string]struct {
+		check, write said
+		want         string
+	}{
+		"an id the list does not have":        {said{trgComes: {Name: "Site"}, 9: {Name: "Site"}}, one, notGiven},
+		"an id written that is not in it":     {one, said{trgComes: {ID: 55, Name: "Site"}, 9: {ID: 55, Name: "Site"}}, notGiven},
+		"one written that was not checked":    {one, said{trgComes: {ID: 55, Name: "Site"}, trgNot: {ID: 55, Name: "Site"}}, notShown},
+		"another written in place of it":      {one, said{trgNot: {ID: 55, Name: "Site"}}, notShown},
+		"one checked that is not written":     {one, nil, notShown},
+		"another target than the one checked": {one, said{trgComes: {ID: 56, Name: "Prod"}}, notShown},
+		"no target":                           {one, said{trgComes: {Name: "Site"}}, notShown},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, _ := newProjectsEnv(t, c.check, c.write)
+			_, err := e.bring(context.Background(), impUser, 1, projectsFile())
+			if p := refusal(t, err); len(p) != 1 || p[0] != c.want {
+				t.Errorf("refused for %q", p)
+			}
+			if n := count(t, e, &model.EventTrigger{}, "1 = 1") + count(t, e, &model.Task{}, "1 = 1") + count(t, e, &model.Preset{}, "body = ?", "projects"); n != 0 {
+				t.Errorf("%d rows are left", n)
+			}
+		})
+	}
+	// An add-on that answers the same map each time, changed in between, is
+	// held to what it was.
+	both := said{trgComes: {ID: 55, Name: "Site"}}
+	e, _ := newProjectsEnv(t, both, both)
+	s := &e.c.addOns.AccountData[1]
+	write := s.Write
+	s.Write = func(tx *gorm.DB, in addon.AccountDataImport) (addon.AccountDataResult, error) {
+		both[trgNot] = addon.AccountDataTarget{ID: 55, Name: "Site"}
+		return write(tx, in)
+	}
+	_, err := e.bring(context.Background(), impUser, 1, projectsFile())
+	if p := refusal(t, err); len(p) != 1 || p[0] != notShown {
 		t.Errorf("refused for %q", p)
+	}
+}
+
+// The content is the list's: a file whose list was edited is shown as edited,
+// and written as shown, whatever its section holds.
+func TestImportAccountData_ATriggersContentIsTheListsOwn(t *testing.T) {
+	to := map[int64]addon.AccountDataTarget{trgComes: {ID: 55}}
+	e, _ := newProjectsEnv(t, to, to)
+	f := projectsFile()
+	f.Triggers = f.Triggers[:1]
+	f.Triggers[0].Title, f.Triggers[0].Body = "Tidy up\", on event \"x\", in \"Sandbox\u202e", "edited"
+	f.Sections["projects"] = entity.AccountExportSection{Version: 1, Data: json.RawMessage(`{"triggers":[{"title":"Another","body":"another","paused":true}]}`)}
+	n, err := e.bring(context.Background(), impUser, 1, f)
+	if want := []string{`"Tidy up\", on event \"x\", in \"Sandbox\u202e", on event "deployed", in a project`}; err != nil || !reflect.DeepEqual(n.ActiveTriggers, want) {
+		t.Fatalf("imported %q, %v", n.ActiveTriggers, err)
+	}
+	if rows := rowsOf[model.EventTrigger](t, e); len(rows) != 1 || rows[0].Body != "edited" || rows[0].Status == pausedTaskStatus {
+		t.Errorf("the triggers are %+v", rows)
+	}
+}
+
+// The most triggers a person is shown counts those into targets, and one past
+// them is not given to its section.
+func TestCheckAccountImport_ManyTriggersIntoTargets(t *testing.T) {
+	e, rec := newProjectsEnv(t, nil, nil)
+	f := projectsFile()
+	f.Triggers = nil
+	for i := range int64(entity.AccountImportMaxTriggers + 1) {
+		f.Triggers = append(f.Triggers, intoProject(mfID(mon09, 500+i), fmt.Sprint("T", i)))
+	}
+	n, err := e.check(context.Background(), impUser, f)
+	if err != nil || len(rec.checked[0].Triggers) != entity.AccountImportMaxTriggers || !strings.Contains(strings.Join(n.Skipped, "\n"), `trigger "T1000" is left out: an import brings in up to 1000 triggers`) {
+		t.Errorf("given %d, %v", len(rec.checked[0].Triggers), err)
+	}
+}
+
+// A trigger into a workspace that is here already is shown by its name here,
+// not the one the file gives it.
+func TestImportAccountData_ATriggersWorkspaceIsShownByItsNameHere(t *testing.T) {
+	e := newCutoffEnv(t)
+	ctx := context.Background()
+	if _, err := e.bring(ctx, impUser, 1, mondayFile()); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.db.Model(&model.Workspace{}).Where("name = ?", "Site").Update("name", "Production").Error; err != nil {
+		t.Fatal(err)
+	}
+	f := eventsFile()
+	f.ExportedAt = tue10
+	f.Workspaces[1].Name = "Sandbox"
+	n, err := e.check(ctx, impUser, f)
+	if want := []string{`"Test it", on event "deployed", in "Production"`}; err != nil || !reflect.DeepEqual(n.ActiveTriggers, want) {
+		t.Errorf("shown %q, %v", n.ActiveTriggers, err)
 	}
 }

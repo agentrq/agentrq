@@ -78,6 +78,9 @@ type (
 		PanoDocs    iter.Seq[PanoDoc]
 		// Settings replace the person's groups of the same name.
 		Settings []AccountSetting
+		// TargetTriggers are the triggers into the add-ons' targets, asked once
+		// Finish has them written; nil for none.
+		TargetTriggers func() []EventTrigger
 		// Last is what the account keeps of the import, asked once all else
 		// is written; nil keeps nothing new.
 		Last func() AccountImport

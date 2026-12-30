@@ -815,10 +815,12 @@ file with no `sections`, from an older server, imports as any other.
   in the order the add-ons registered, and each names its own in `IDs`.
 - **`Events` maps the file's event ids to the account's**, those the account
   had by that name among them. One that is missing was left out.
-- **A trigger into a target of yours is yours to bring in.** Name its id in the
-  file in `Triggers`, from `Check` too: whoever approves the import is shown
-  each one that would run. Of any other the server says that it is left out, so
-  do not say it again. `Paused` in the file means paused here.
+- **Triggers into your target come from the server**, in `in.Triggers`. Keep them
+  out of your section, and write none. Answer in `Triggers` where each goes, by
+  its id: the account's target, with the name the person knows it by. The server
+  shows them before the approval, writes them, and says which are left out.
+  `Write` has to name the same triggers and target names as `Check`, or the
+  import is refused; in `Check` the target's `ID` may be 0.
 - **`Check` runs twice**: before the person approves, on a transaction that is
   rolled back, and again before the sections are written. What the workspaces
   map to differs between the two. All sections are checked before any is

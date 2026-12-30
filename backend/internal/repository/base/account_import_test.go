@@ -248,6 +248,9 @@ func importRows(at time.Time) model.AccountImportRows {
 		Workflows:       []model.Workflow{{ID: 7100, UserID: aiUser, Name: strings.Repeat("w", 129), StartEventID: 7000, Layout: []byte(`{}`)}},
 		Triggers:        slices.Values([]model.EventTrigger{{ID: 7200, UserID: aiUser, EventID: 7000, WorkspaceID: 1000, Title: strings.Repeat("t", 255), Assignee: "agent"}}),
 		WorkflowSteps:   slices.Values([]model.WorkflowStep{{ID: 7300, UserID: aiUser, WorkflowID: 7100, EventID: 7000, WorkspaceID: 1000, Title: strings.Repeat("s", 255), Assignee: "agent"}}),
+		TargetTriggers: func() []model.EventTrigger {
+			return []model.EventTrigger{{ID: 7201, UserID: aiUser, EventID: 7000, TargetKind: "project", TargetID: 5, Title: "T"}}
+		},
 	}
 }
 
@@ -290,7 +293,7 @@ func TestImportAccount_WritesEveryRowInOneGo(t *testing.T) {
 			if history != accountImportBatch+1 {
 				t.Errorf("%d history rows, want one a task", history)
 			}
-			want := map[string]int64{"workspaces": 1, "tasks": accountImportBatch + 1, "messages": accountImportBatch + 1, "memories": 1, "presets": 1, "docs": 1, "events": 1, "workflows": 1, "triggers": 1, "steps": 1, "skills": 1, "on": 1}
+			want := map[string]int64{"workspaces": 1, "tasks": accountImportBatch + 1, "messages": accountImportBatch + 1, "memories": 1, "presets": 1, "docs": 1, "events": 1, "workflows": 1, "triggers": 2, "steps": 1, "skills": 1, "on": 1}
 			if fmt.Sprint(counts) != fmt.Sprint(want) {
 				t.Errorf("wrote %v, want %v", counts, want)
 			}

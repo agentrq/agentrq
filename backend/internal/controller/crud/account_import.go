@@ -197,9 +197,8 @@ type accountImport struct {
 	problems []string
 	dropped  int
 	// skips counts the records left out and said so, past those Skipped
-	// names, and schedules the scheduled tasks past those Schedules names.
-	skips     int
-	schedules int
+	// names.
+	skips int
 	// sections are what each add-on's section checked or wrote as, and
 	// sectionCutoffs their export times, the account's others with them.
 	sections       map[string]addon.AccountDataResult
@@ -257,7 +256,7 @@ func (c *controller) newAccountImport(req entity.AccountImportRequest) *accountI
 // or refuses it with every problem it has.
 func (a *accountImport) plan(state entity.AccountImportState) (entity.AccountImportPlan, error) {
 	a.state = state
-	a.rows = entity.AccountImportPlan{UserID: a.uid, PersonID: a.person, Now: a.now, Settings: entity.AccountSettings{}, Last: a.last}
+	a.rows = entity.AccountImportPlan{UserID: a.uid, PersonID: a.person, Now: a.now, Settings: entity.AccountSettings{}, TargetTriggers: a.targetedRows, Last: a.last}
 	file := a.file
 	switch {
 	case state.PersonLeft:
@@ -313,9 +312,6 @@ func (a *accountImport) imported() entity.AccountImported {
 	n := a.n
 	if a.skips > 0 {
 		n.Skipped = append(slices.Clone(n.Skipped), fmt.Sprintf("and %d more left out", a.skips))
-	}
-	if a.schedules > 0 {
-		n.Schedules = append(slices.Clone(n.Schedules), fmt.Sprintf("and %d more", a.schedules))
 	}
 	return n
 }
@@ -982,8 +978,6 @@ func (p *taskPlan) decide(t entity.AccountExportTask) taskFate {
 	}
 	a.rows.Tasks = append(a.rows.Tasks, m)
 	switch {
-	case m.Status == "cron" && len(a.n.Schedules) == entity.AccountImportMaxProblems:
-		a.schedules++
 	case m.Status == "cron":
 		a.n.Schedules = append(a.n.Schedules, m.Title)
 	case unscheduled != "":
@@ -1061,6 +1055,9 @@ func (a *accountImport) planTask(t entity.AccountExportTask) (m entity.AccountIm
 	case !agenttask.ValidAssignee(t.CreatedBy) || !agenttask.ValidAssignee(t.Assignee):
 		a.refuse("%s: its creator and assignee are each human or agent", what)
 		return m, "", false
+	}
+	if status == "cron" && unscheduled == "" && len(a.n.Schedules) == entity.AccountImportMaxSchedules {
+		unscheduled = fmt.Sprintf("an import brings in up to %d schedules", entity.AccountImportMaxSchedules)
 	}
 	var due int64
 	if status == "cron" && unscheduled == "" {

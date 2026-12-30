@@ -18,6 +18,9 @@ const AccountImportMaxProblems = 50
 // brings in: whoever approves it is shown every one.
 const AccountImportMaxTriggers = 1000
 
+// AccountImportMaxSchedules is the same of the scheduled tasks that run again.
+const AccountImportMaxSchedules = 1000
+
 const (
 	// AccountImportMaxUpload is the most an upload may be, gzipped as it
 	// comes, and AccountImportMaxUnpacked the most it may unpack to, which is
@@ -98,8 +101,7 @@ type AccountImported struct {
 	ActiveTriggers []string `json:"activeTriggers,omitempty"`
 	// AddOns are what the add-ons' sections bring in.
 	AddOns []AccountImportedCount `json:"addOns,omitempty"`
-	// Schedules are the titles of the scheduled tasks that run again here, up
-	// to AccountImportMaxProblems, then how many more.
+	// Schedules are the titles of all the scheduled tasks that run again here.
 	Schedules []string `json:"schedules,omitempty"`
 	// Unchanged counts the records left as they are: older than the file
 	// the account imported last, or already the account's.
@@ -257,6 +259,9 @@ type (
 		SkillWorkspaces []AccountImportSkillWorkspace
 		// Settings are whole groups of the person's.
 		Settings AccountSettings
+		// TargetTriggers are the triggers into the add-ons' targets, asked once
+		// the sections, which make the targets, are written; nil for none.
+		TargetTriggers func() []AccountExportTrigger
 		// Last is what the account keeps of the import, asked once all else is
 		// written; nil keeps nothing new.
 		Last func() AccountImportLast

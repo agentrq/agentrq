@@ -84,7 +84,7 @@ func TestImportAccountData_EventsComeInNamingTheAccountsOwn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n.Events != 2 || n.Triggers != 1 || n.Workflows != 1 || !reflect.DeepEqual(n.ActiveTriggers, []string{"Test it, on event deployed in Site"}) {
+	if n.Events != 2 || n.Triggers != 1 || n.Workflows != 1 || !reflect.DeepEqual(n.ActiveTriggers, []string{`"Test it", on event "deployed", in "Site"`}) {
 		t.Errorf("imported %+v", n)
 	}
 	skipped(t, n)
@@ -274,7 +274,7 @@ func TestImportAccountData_WhatOfEventsStaysOut(t *testing.T) {
 		"trigger with no id":     {trigger(0, func(*entity.AccountExportTrigger) {}), `trigger "X" is left out: its id is missing`},
 		"trigger twice":          {trigger(evTrigger, func(*entity.AccountExportTrigger) {}), `trigger "X" is left out: its id is missing, or another`},
 		"trigger made later":     {trigger(during, func(*entity.AccountExportTrigger) {}), `trigger "X" is left out: it was made while`},
-		"trigger to an add-on":   {trigger(id, func(t *entity.AccountExportTrigger) { t.TargetKind = "project" }), `it starts work in a "project"`},
+		"trigger to an add-on":   {trigger(id, func(t *entity.AccountExportTrigger) { t.TargetKind = "project" }), `it starts work in a "project", which this server cannot bring in`},
 		"trigger of no event":    {trigger(id, func(t *entity.AccountExportTrigger) { t.EventID = monFix }), `trigger "X" is left out: its event is not in your account`},
 		"trigger to nowhere":     {trigger(id, func(t *entity.AccountExportTrigger) { t.WorkspaceID = monFix }), `its workspace is not in the file`},
 		"trigger to a fork":      {trigger(id, func(t *entity.AccountExportTrigger) { t.WorkspaceID = fork }), `its workspace, "Fork", is a fork`},

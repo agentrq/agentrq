@@ -106,7 +106,13 @@ func (r *repository) ImportAccount(ctx context.Context, run AccountImportRun) er
 			return err
 		case run.Check:
 			return errRolledBack
-		case rows.Last == nil:
+		}
+		if rows.TargetTriggers != nil {
+			if err := createInBatches(tx, slices.Values(rows.TargetTriggers())); err != nil {
+				return err
+			}
+		}
+		if rows.Last == nil {
 			written = true
 			return nil
 		}

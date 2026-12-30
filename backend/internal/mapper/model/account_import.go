@@ -163,6 +163,14 @@ func FromAccountImportPlanEntityToRows(p entity.AccountImportPlan, nextID func()
 		value, _ := json.Marshal(p.Settings[name]) // strings only: it cannot fail
 		rows.Settings = append(rows.Settings, model.AccountSetting{UserID: p.PersonID, Name: name, Value: string(value), UpdatedAt: p.Now})
 	}
+	if p.TargetTriggers != nil {
+		rows.TargetTriggers = func() (out []model.EventTrigger) {
+			for _, t := range p.TargetTriggers() {
+				out = append(out, fromImportedTriggerToModel(p, t))
+			}
+			return out
+		}
+	}
 	if p.Last != nil {
 		rows.Last = func() model.AccountImport {
 			last := p.Last()

@@ -191,7 +191,11 @@ func addOnCrud(built []builtAddOn) crud.AddOns {
 			out.ConsentLabels = append(out.ConsentLabels, *l)
 		}
 		if d := b.parts.AccountData; d != nil {
-			out.AccountData = append(out.AccountData, crud.AccountDataSection{Name: b.name, AccountData: *d})
+			s := crud.AccountDataSection{Name: b.name, AccountData: *d}
+			if t := b.parts.Triggers; t != nil {
+				s.TriggerKind = t.Kind
+			}
+			out.AccountData = append(out.AccountData, s)
 		}
 	}
 	if len(reserve) > 0 {
