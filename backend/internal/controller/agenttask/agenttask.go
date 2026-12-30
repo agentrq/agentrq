@@ -82,6 +82,11 @@ func (c Controller) CreateTask(ctx context.Context, task entity.Task) (entity.Ta
 	if !ValidAssignee(task.Assignee) {
 		return entity.Task{}, entity.ErrInvalidAssignee
 	}
+	blockers, err := CheckBlockers(ctx, c.Repo, task, c.workspaceID, task.BlockerTaskIDs)
+	if err != nil {
+		return entity.Task{}, err
+	}
+	task.BlockerTaskIDs = blockers
 	row := c.withDefaults(ctx, modelMapper.FromTaskEntityToTaskModel(task))
 	res, err := c.Repo.CreateTask(ctx, row)
 	if err != nil {
@@ -104,6 +109,9 @@ func (c Controller) CreateTask(ctx context.Context, task entity.Task) (entity.Ta
 				Origin:       entity.OriginMCP,
 			},
 		})
+		if len(blockers) > 0 {
+			c.blockersChanged(res.ID)
+		}
 	}
 	return modelMapper.FromTaskModelToTaskEntity(res), err
 }

@@ -1,7 +1,7 @@
 {
   "name": "agentrq",
   "displayName": "AgentRQ",
-  "version": "1.0.17",
+  "version": "1.0.18",
   "description": "Task manager and orchestrator for AI agents",
   "author": {
     "name": "Mustafa Turan",

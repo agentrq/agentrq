@@ -74,7 +74,7 @@ const PANO_ACTIONS = actions('save', 'edit', 'read', 'comment', 'attach', 'delet
  * action (`"task.create"`), and the broker holds a call to the action it names.
  */
 export const WORKSPACE_ACTIONS = Object.freeze({
-  task: actions('create', 'get', 'updateStatus', 'updateBody', 'reply', 'elicit', 'getAttachment'),
+  task: actions('create', 'get', 'updateStatus', 'updateBody', 'updateBlockerTaskIds', 'reply', 'elicit', 'getAttachment'),
   memory: actions('load', 'save', 'delete'),
   skills: actions('search', 'load', 'save', 'delete'),
   workspace: actions('get', 'publishEvent'),
@@ -99,6 +99,7 @@ export const SUPERVISOR_ACTIONS = Object.freeze({
     'updateAssignee',
     'updateAllowAll',
     'updateBody',
+    'updateBlockerTaskIds',
     'updateSchedule',
     'delete',
     'getAttachment',

@@ -125,7 +125,7 @@ type WorkspaceServer struct {
 	registerTaskAgent  RegisterTaskAgentFunc
 	getTask            GetTaskFunc
 	getTaskRow         GetTaskFunc
-	hasOpenBlockers    func(ctx context.Context, taskID int64) (bool, error) // see SetOpenBlockers
+	blockers           TaskBlockers
 	// emptyField empties what ToldOfDeny ticks off; nil ticks nothing off.
 	emptyField func(ctx context.Context, taskID, messageID int64, field string) error
 	// blockAfterDeny is BlockAfterDeny's write; nil blocks nothing.
@@ -346,6 +346,8 @@ type CreateTaskParams struct {
 	Attachments  []AttachmentParam `json:"attachments,omitempty" jsonschema:"Optional attachments: {id, filename, mimeType, data (base64) or textContent (plain text)}. Send files from the shell instead wherever npx is available: npx -y @agentrq/agentrq-ws@latest task create <title> --body @brief.md --attach a.png. A call is at most 4 MiB, base64 included."`
 	CronSchedule string            `json:"cronSchedule,omitempty" jsonschema:"Optional cron schedule (5-field format: minute hour dom month dow) in UTC, at most hourly: the minute is a single integer 0-59. It runs ONCE only when hour, day of month and month are single values too and day of week is '*' (e.g. '30 14 25 4 *'); every other schedule REPEATS (e.g. '30 * * * *' hourly, '0 9 1 */3 *' every quarter)."`
 	EventID      string            `json:"eventId,omitempty" jsonschema:"Optional event ID (base62) — when this task completes the named event is published automatically."`
+	// BlockerTaskIDs are the tasks the new one waits on.
+	BlockerTaskIDs []string `json:"blockerTaskIds,omitempty" jsonschema:"Optional IDs of tasks of this workspace that must be completed before an agent is given this one, at most 20. Not for a repeating schedule."`
 	// ClearContext is unlisted: workspaces start tasks on a clean slate by
 	// default, and older agents still send it.
 	ClearContext bool `json:"clearContext,omitempty" mcp:"unlisted"`
@@ -1847,6 +1849,11 @@ func (ps *WorkspaceServer) handleCreateTask(ctx context.Context, req *mcp.CallTo
 		}
 	}
 
+	blockers, ok := toTaskIDs(params.BlockerTaskIDs)
+	if !ok {
+		return toolError("invalid id in blockerTaskIds"), nil, nil
+	}
+
 	// The attachments are filed under the task, so it needs its id first.
 	taskID := ps.idgen.NextID()
 
@@ -1881,6 +1888,8 @@ func (ps *WorkspaceServer) handleCreateTask(ctx context.Context, req *mcp.CallTo
 		CronSchedule: params.CronSchedule,
 		EventID:      eventID,
 		ClearContext: params.ClearContext,
+
+		BlockerTaskIDs: blockers,
 	}
 
 	created, err := ps.createTask(ps.atWork(ctx, req), t)
@@ -2790,6 +2799,7 @@ func (ps *WorkspaceServer) taskDetails(ctx context.Context, task entity.Task) st
 	if task.Status != "" {
 		fmt.Fprintf(&sb, "\nStatus: %s", task.Status)
 	}
+	sb.WriteString(ps.waitingOnLine(ctx, task.ID))
 	sb.WriteString(ps.followUpBlock(ctx, task))
 	fmt.Fprintf(&sb, "\nDetails: %s", ps.getTaskBody(ctx, task))
 	if atts := formatAttachments(task.Attachments); atts != "" {

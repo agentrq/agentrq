@@ -1473,6 +1473,8 @@ const (
 	SubActionIDMCPAddOnTool
 	// The supervisor machines tool's restartAgent action.
 	SubActionIDMCPRestartAgent
+	// The task tools' updateBlockerTaskIds action.
+	SubActionIDMCPUpdateBlockerTaskIDs
 )
 
 // ForkSettings is the one list of what a workspace fork inherits from its

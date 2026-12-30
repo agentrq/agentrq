@@ -890,7 +890,7 @@ func New(cfg Config) (*App, error) {
 		srv.SetAgentSessions(tasks.Sessions())
 		srv.SetWaitingMessages(tasks.Waiting())
 		srv.SetTaskBodies(tasks.UpdateBody)
-		srv.SetOpenBlockers(tasks.IsHeld)
+		srv.SetTaskBlockers(tasks)
 		srv.SetTaskRow(tasks.GetTaskRow)
 		srv.SetDenyBlock(tasks.BlockAfterDeny)
 		srv.SetDenyTold(tasks.EmptyMessageField)

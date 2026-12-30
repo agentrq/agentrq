@@ -26,10 +26,11 @@ func TestAnAgentGoesByTheWorkspaceAsItIsNow(t *testing.T) {
 	}
 	writes := func(id string) map[string]map[string]any {
 		return map[string]map[string]any{
-			"create":       {"title": "t", "body": "b"},
-			"updateBody":   {"taskId": id, "body": "new"},
-			"reply":        {"taskId": id, "text": "hi"},
-			"updateStatus": {"taskId": id, "status": "blocked"},
+			"create":               {"title": "t", "body": "b"},
+			"updateBody":           {"taskId": id, "body": "new"},
+			"updateBlockerTaskIds": {"taskId": id, "removeTaskIds": []string{id}},
+			"reply":                {"taskId": id, "text": "hi"},
+			"updateStatus":         {"taskId": id, "status": "blocked"},
 		}
 	}
 	now := time.Now()

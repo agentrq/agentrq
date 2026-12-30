@@ -7,10 +7,34 @@ package mcp
 import (
 	"context"
 	"errors"
+	"reflect"
 	"testing"
+	"time"
+
+	"github.com/mustafaturan/monoflake"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 )
+
+// fakeBlockers answers for the links between tasks; update is told what was
+// asked of it.
+type fakeBlockers struct {
+	held   func(id int64) (bool, error)
+	by     []entity.TaskBlocker
+	err    error
+	update *[3][]int64
+}
+
+func (f fakeBlockers) IsHeld(_ context.Context, id int64) (bool, error) { return f.held(id) }
+
+func (f fakeBlockers) BlockedBy(context.Context, int64) ([]entity.TaskBlocker, error) {
+	return f.by, f.err
+}
+
+func (f fakeBlockers) UpdateBlockerTaskIDs(_ context.Context, id int64, add, remove []int64) ([]entity.TaskBlocker, error) {
+	*f.update = [3][]int64{{id}, add, remove}
+	return f.by, f.err
+}
 
 // No push reaches an agent on a not started task that waits on another, nor
 // is an agent's context cleared for one; a task already started is nobody's
@@ -25,12 +49,12 @@ func TestAPushOnATaskThatWaitsReachesNoAgent(t *testing.T) {
 		4: {ID: 4, Status: "notstarted", Assignee: "agent"},
 	}
 	ps.getTask = func(_ context.Context, id int64) (entity.Task, error) { return tasks[id], nil }
-	ps.SetOpenBlockers(func(_ context.Context, id int64) (bool, error) {
+	ps.SetTaskBlockers(fakeBlockers{held: func(id int64) (bool, error) {
 		if id == 4 {
 			return false, errors.New("database unavailable")
 		}
 		return id != 2, nil
-	})
+	}})
 	l := attachLink(ps, "acp1:a")
 	clears, cleared := countingClear(ps, nil), map[int64]bool{}
 
@@ -57,7 +81,7 @@ func TestPollOnceOffersOnlyWhatWaitsOnNothing(t *testing.T) {
 	ps.getTask = func(context.Context, int64) (entity.Task, error) { return next, nil }
 	l := attachLink(ps, "acp1:a")
 	waits := true
-	ps.SetOpenBlockers(func(context.Context, int64) (bool, error) { return waits, nil })
+	ps.SetTaskBlockers(fakeBlockers{held: func(int64) (bool, error) { return waits, nil }})
 
 	repo, asked := recordingTaskRepo(next)
 	ps.pollOnce(repo)
@@ -73,5 +97,62 @@ func TestPollOnceOffersOnlyWhatWaitsOnNothing(t *testing.T) {
 	ps.pollOnce(repo)
 	if got, _, _ := l.recorded(); len(got) != 1 {
 		t.Errorf("sent %v once it waits on nothing, want it", got)
+	}
+}
+
+func TestTaskTool_UpdateBlockerTaskIDs(t *testing.T) {
+	archived := time.Now()
+	const one, two, task = "00000000001", "00000000002", "0kGogHmaqvZ"
+	by := []entity.TaskBlocker{{TaskID: 1, Title: "secret", Status: "ongoing"}, {TaskID: 2, Status: "completed"}}
+	for _, tc := range []struct {
+		name    string
+		ps      *WorkspaceServer
+		links   *fakeBlockers
+		payload map[string]any
+		want    string
+		refused bool
+	}{
+		{"waits", &WorkspaceServer{}, &fakeBlockers{by: by}, map[string]any{"taskId": task, "addTaskIds": []string{one}, "removeTaskIds": []string{two}}, "task " + task + " waits on: " + one + " (ongoing), " + two + " (completed)", false},
+		{"waits no more", &WorkspaceServer{}, &fakeBlockers{}, map[string]any{"taskId": task, "addTaskIds": []string{one}, "removeTaskIds": []string{two}}, "task " + task + " waits on no task", false},
+		{"refused", &WorkspaceServer{}, &fakeBlockers{err: errors.New("the reason")}, map[string]any{"taskId": task, "addTaskIds": []string{one}, "removeTaskIds": []string{two}}, "failed to update blockerTaskIds: the reason", true},
+		{"archived", &WorkspaceServer{archivedAt: &archived}, nil, map[string]any{"taskId": task}, "workspace is archived and read-only", true},
+		{"bad task", &WorkspaceServer{}, nil, map[string]any{"taskId": "!"}, "invalid taskId format", true},
+		{"bad blocker", &WorkspaceServer{}, nil, map[string]any{"taskId": task, "addTaskIds": []string{"!"}}, "invalid id in addTaskIds or removeTaskIds", true},
+		{"bad removal", &WorkspaceServer{}, nil, map[string]any{"taskId": task, "removeTaskIds": []string{""}}, "invalid id in addTaskIds or removeTaskIds", true},
+		{"no links", &WorkspaceServer{}, nil, map[string]any{"taskId": task, "addTaskIds": []string{one}}, "this server cannot have a task wait on others", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var asked [3][]int64
+			if tc.links != nil {
+				tc.links.update = &asked
+				tc.ps.SetTaskBlockers(*tc.links)
+			}
+			res, _, err := tc.ps.handleTask(context.Background(), nil, TaskParams{Action: "updateBlockerTaskIds", Payload: tc.payload})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if text, isErr := taskResult(t, res); isErr != tc.refused || text != tc.want {
+				t.Errorf("answered %q (error %v), want %q", text, isErr, tc.want)
+			}
+			if tc.links != nil && !reflect.DeepEqual(asked, [3][]int64{{monoflake.IDFromBase62(task).Int64()}, {1}, {2}}) {
+				t.Errorf("asked for %v", asked)
+			}
+		})
+	}
+}
+
+// A task's details name what it waits on by id and status, never by title.
+func TestTheDetailsOfATaskSayWhatItWaitsOn(t *testing.T) {
+	for want, ps := range map[string]*WorkspaceServer{
+		"\nWaiting on: 00000000001 (ongoing)": {blockers: fakeBlockers{by: []entity.TaskBlocker{{TaskID: 1, Title: "secret", Status: "ongoing"}}}},
+		"":                                    {},
+	} {
+		if got := ps.waitingOnLine(context.Background(), 7); got != want {
+			t.Errorf("says %q, want %q", got, want)
+		}
+	}
+	ps := &WorkspaceServer{blockers: fakeBlockers{err: errors.New("boom")}}
+	if got := ps.waitingOnLine(context.Background(), 7); got != "" {
+		t.Errorf("unread, it says %q", got)
 	}
 }

@@ -1,7 +1,7 @@
 {
   "name": "agentrq-custom-supervisor",
   "description": "Task manager and orchestrator for AI agents, for a self-hosted server",
-  "version": "1.0.18",
+  "version": "1.0.19",
   "icon": "./.claude-plugin/icon.png",
   "privacyPolicyUrl": "https://agentrq.com/privacy",
   "userConfig": {

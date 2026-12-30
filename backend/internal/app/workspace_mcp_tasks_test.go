@@ -144,8 +144,8 @@ func TestWorkspaceMCP_CreateTask(t *testing.T) {
 		}{
 			{map[string]any{"title": "", "body": "b"}, "title is required"},
 			{map[string]any{"title": "t", "body": ""}, "body is required"},
-			{map[string]any{"body": "b"}, `create: payload needs title; create takes {title, body, assignee?, attachments?, cronSchedule?, eventId?}, like {"title": "Review the release notes", "body": "Check the v0.9.20 notes before Friday.", "assignee": "human"}`},
-			{map[string]any{"title": "t"}, `create: payload needs body; create takes {title, body, assignee?, attachments?, cronSchedule?, eventId?}, like {"title": "Review the release notes", "body": "Check the v0.9.20 notes before Friday.", "assignee": "human"}`},
+			{map[string]any{"body": "b"}, `create: payload needs title; create takes {title, body, assignee?, attachments?, cronSchedule?, eventId?, blockerTaskIds?}, like {"title": "Review the release notes", "body": "Check the v0.9.20 notes before Friday.", "assignee": "human"}`},
+			{map[string]any{"title": "t"}, `create: payload needs body; create takes {title, body, assignee?, attachments?, cronSchedule?, eventId?, blockerTaskIds?}, like {"title": "Review the release notes", "body": "Check the v0.9.20 notes before Friday.", "assignee": "human"}`},
 			{map[string]any{"title": "t", "body": "b", "cronSchedule": "* * * * *"}, `cron schedule granularity too fine: minute field must be a single fixed value (0-59), not "*" - only hourly or coarser schedules are allowed`},
 		} {
 			if text, refused := env.agent.tool("task", "create", c.payload); text != c.want || !refused {
