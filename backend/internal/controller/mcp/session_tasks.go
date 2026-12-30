@@ -91,6 +91,7 @@ func (ps *WorkspaceServer) takeUpFrom(req *mcp.CallToolRequest, t entity.Task, f
 		return
 	}
 	ps.sessionTasks[sessID] = t.ID
+	delete(ps.sessionGiven, sessID) // it went on to this one
 	ps.seenLocked(sessID)
 	ps.takeUps++
 	taken.n = ps.takeUps
@@ -358,8 +359,8 @@ func (ps *WorkspaceServer) otherOngoing(ctx context.Context, sessID string, t en
 // maybeOnLimit is how many tasks are read: a list that long may be cut.
 const maybeOnLimit = 100
 
-// maybeOn lists the tasks of a status among which that name the session's agent,
-// or name none, and so may be this one's. read is false when they cannot be read
+// maybeOn lists the tasks of a status among which that may be this session's
+// agent's (mayBeIts). read is false when they cannot be read
 // whole.
 func (ps *WorkspaceServer) maybeOn(ctx context.Context, sessID string, which func(entity.Task) bool, status ...string) (tasks []entity.Task, read bool) {
 	tasks, err := ps.listTasks(ctx, ListTasksFilter{Status: status, Limit: maybeOnLimit})
@@ -369,9 +370,10 @@ func (ps *WorkspaceServer) maybeOn(ctx context.Context, sessID string, which fun
 	return slices.DeleteFunc(tasks, func(o entity.Task) bool { return !which(o) || !ps.mayBeIts(sessID, o) }), true
 }
 
-// mayBeIts reports whether a task names the session's agent, or none.
+// mayBeIts reports whether a task names the session's agent, or none; any does
+// while that agent is not known.
 func (ps *WorkspaceServer) mayBeIts(sessID string, t entity.Task) bool {
-	return t.ChosenAgentID == 0 || ps.names(sessID, t)
+	return ps.mayRun(ps.sessionClient(sessID), t)
 }
 
 // attachedElsewhere reports whether another session than sessID runs the agent.
@@ -437,7 +439,7 @@ func (ps *WorkspaceServer) followReply(ctx context.Context, sessID string, taskI
 	if err != nil {
 		return
 	}
-	if isOpen(t) && t.Assignee != "human" && ps.mayBeIts(sessID, t) {
+	if isOpen(t) && t.Assignee != "human" && (t.ChosenAgentID == 0 || ps.names(sessID, t)) {
 		ps.moveSession(sessID, from, taskID)
 		return
 	}

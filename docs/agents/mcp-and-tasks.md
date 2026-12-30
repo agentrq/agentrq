@@ -429,9 +429,10 @@ assigned to the human, nor, once given back, for a card from before that
 
 **In doubt, allow-all answers only if every task the command may be for allows
 it** (`session_doubt.go`): a task left out of `mayBeOn` is one whose commands
-another's setting approves. A waiting request keeps the tasks it was asked in
-doubt of (`mayBeFor`): that one of them closed since does not say the command
-was not its own.
+another's setting approves: one closed, handed on (which puts it back to
+`notstarted`) or moved since still counts. A request keeps the tasks it was in
+doubt of (`mayBeFor`, on its card for the next server), noted before it is
+decided: that one of them closed since does not say the command was not its own.
 
 **A reply records its writer's agent, model and level as IDs, from the
 context** (`withTaskAgent`, `CreateMessage`); only the task read and the

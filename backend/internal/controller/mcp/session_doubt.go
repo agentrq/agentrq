@@ -6,7 +6,6 @@ package mcp
 
 import (
 	"context"
-	"errors"
 	"slices"
 	"time"
 
@@ -21,8 +20,11 @@ import (
 // eachAllows reports whether every task a session's command may be for, shown on
 // t, would allow it.
 func (ps *WorkspaceServer) eachAllows(ctx context.Context, sessID, requestID string, t entity.Task) bool {
+	if ps.sessionClient(sessID) == nil {
+		return false
+	}
 	tasks, held := ps.mayBeOn(ctx, sessID, t)
-	if len(tasks) == 0 || !held && !ps.itsOwn(sessID, t) {
+	if !held && !ps.itsOwn(sessID, t) {
 		return false
 	}
 	return !slices.ContainsFunc(tasks, func(o entity.Task) bool { return !ps.wouldAllow(ctx, sessID, requestID, t, o) })
@@ -63,15 +65,12 @@ func (ps *WorkspaceServer) wouldAllow(ctx context.Context, sessID, requestID str
 
 // mayBeOn lists every task a session's command may be for: t, which it is shown
 // on, first, and an empty one for what cannot be read. held says that the session
-// has one it took up. None when its agent is not known.
+// has one it took up. While its agent is not known, any agent's count.
 //
-// On an ongoing one it took up, that is this one and what a helper or a person's
-// message set ongoing since; else, as it may turn to any, every one that is
-// ongoing, blocked or not started, and what ended since.
+// Shown on the ongoing one it took up, that is this one and what a helper or a
+// person's message set ongoing since; else, as it may turn to any, every one that
+// is ongoing, blocked or not started, and what ended since.
 func (ps *WorkspaceServer) mayBeOn(ctx context.Context, sessID string, t entity.Task) (tasks []entity.Task, held bool) {
-	if ps.sessionClient(sessID) == nil {
-		return nil, false
-	}
 	tasks = []entity.Task{t}
 	add := func(more []entity.Task, read bool) {
 		if !read {
@@ -89,13 +88,12 @@ func (ps *WorkspaceServer) mayBeOn(ctx context.Context, sessID string, t entity.
 	case err != nil:
 		add(nil, false)
 		return tasks, false
-	case held && on.Status == "ongoing":
-		add([]entity.Task{on}, true)
+	case held && on.ID == t.ID && on.Status == "ongoing":
 		add(ps.helperTookLater(ctx, sessID, k))
 		return tasks, true
 	case held:
 		add([]entity.Task{on}, true)
-	case t.Status == "ongoing" && ps.names(sessID, t) && time.Since(ps.startedAt) >= reconnectGrace:
+	case t.Status == "ongoing" && t.ChosenAgentID != 0 && ps.mayBeIts(sessID, t) && time.Since(ps.startedAt) >= reconnectGrace:
 		add(ps.otherOngoing(ctx, sessID, t)) // as surelyStillOn
 		return tasks, false
 	}
@@ -125,7 +123,7 @@ func (ps *WorkspaceServer) endedSince(ctx context.Context, sessID string, since 
 		if err != nil {
 			return nil, false
 		}
-		if isOpen(o) && !k.stillHas(o) && !o.UpdatedAt.Before(since) {
+		if !k.stillHas(o) && !o.UpdatedAt.Before(since) {
 			ended = append(ended, o)
 		}
 	}
@@ -184,14 +182,15 @@ func (ps *WorkspaceServer) forgetGiven(sessID string, repliedIn int64) {
 
 // givenInstead is where a request is shown whose session is on taskID, 0 for
 // none: on the not started task it was given when that one is parked as blocked,
-// where nobody looks.
+// where nobody looks. One not found was moved away: what is asked for it is
+// refused, never put on another.
 func (ps *WorkspaceServer) givenInstead(ctx context.Context, sessID string, taskID int64) int64 {
 	id := ps.givenTask(sessID)
 	if id == 0 || id == taskID {
 		return taskID
 	}
 	if taskID != 0 {
-		if on, err := ps.taskRow(ctx, taskID); err != nil && !errors.Is(err, entity.ErrNotFound) || err == nil && on.Status != "blocked" {
+		if on, err := ps.taskRow(ctx, taskID); err != nil || on.Status != "blocked" {
 			return taskID
 		}
 	}

@@ -69,10 +69,13 @@ type permissionCall struct {
 	// replacedAt is asks as its connection asked something else under its id.
 	replacedAt int
 	end        callEnd
-	// mayBeFor is every task it may have been for as a person was asked, 0 for
-	// one that could not be read; nil when nothing is known of that.
-	mayBeFor []int64
+	// mayBeFor is every task it may have been for as it was asked.
+	mayBeFor []mayBeTask
 }
+
+// mayBeTask is a task a call may be for, 0 for one that could not be read, and
+// the agent it named while the call's own was not known, else 0.
+type mayBeTask struct{ id, agentID int64 }
 
 // callEnd is how a call ended.
 type callEnd uint8
@@ -529,12 +532,12 @@ func (ps *WorkspaceServer) askCall(ctx context.Context, call *permissionCall, cl
 		if cardID = openCard(task, p); cardID != 0 { // from before a restart
 			ps.placeCall(call, taskID, cardID)
 		}
-		if closing >= 0 && ps.allowsAll(ctx, sessionID, p, task) && !waitedForHuman(task, p.RequestID) {
+		// Before it is decided, and kept: a task that closes meanwhile stays in
+		// doubt.
+		ps.noteMayBeFor(ctx, call, task)
+		if closing >= 0 && ps.allowsAllCall(ctx, call, task) && !waitedForHuman(task, p.RequestID) {
 			ps.allowUnasked(ctx, call, taskID, client)
 			return false, nil
-		}
-		if cardID == 0 && p.TaskID == "" {
-			ps.noteMayBeFor(ctx, call, task)
 		}
 	}
 	zlog.Info().Str("request_id", p.RequestID).Int64("task_id", taskID).Str("session_id", svclog.Mark(sessionID)).Msg("relaying permission request")
@@ -554,6 +557,9 @@ func (ps *WorkspaceServer) askCall(ctx context.Context, call *permissionCall, cl
 		}
 		if call.row != 0 { // which recorded call this asks about
 			asked["toolCallId"] = monoflake.ID(call.row).String()
+		}
+		if ids := ps.mayBeForCard(call); ids != nil { // for a server started since
+			asked["mayBeFor"] = ids
 		}
 		cardID, postErr = ps.reply(ctx, monoflake.ID(taskID).String(), permissionRequestMessageText(p.ToolName, p.Description), nil, asked)
 		ps.placeCall(call, taskID, cardID)
@@ -1170,40 +1176,75 @@ func (ps *WorkspaceServer) recheckAllowAll(ctx context.Context, call *permission
 // nothing of whose command it is.
 func (ps *WorkspaceServer) allowsAllCall(ctx context.Context, call *permissionCall, t entity.Task) bool {
 	session, _ := ps.waitsOn(call)
-	for _, id := range ps.mayBeFor(call) {
-		if id == t.ID {
+	client := ps.sessionClient(session)
+	for _, m := range ps.mayBeFor(call) {
+		if m.id == t.ID || m.agentID != 0 && client != nil && !ps.runsAgent(client, m.agentID) {
 			continue
 		}
-		if o, err := ps.taskRow(ctx, id); err != nil || !ps.wouldAllow(ctx, session, call.p.RequestID, t, o) {
+		if o, err := ps.taskRow(ctx, m.id); err != nil || !ps.wouldAllow(ctx, session, call.p.RequestID, t, o) {
 			return false
 		}
 	}
 	return ps.allowsAll(ctx, session, call.p, t)
 }
 
-func (ps *WorkspaceServer) mayBeFor(c *permissionCall) []int64 {
+func (ps *WorkspaceServer) mayBeFor(c *permissionCall) []mayBeTask {
 	ps.callsMu.Lock()
 	defer ps.callsMu.Unlock()
 	return c.mayBeFor
 }
 
-// noteMayBeFor notes on a call which tasks it may be for, shown on t.
+// noteMayBeFor notes on a call, shown on t, which tasks it may be for: those of
+// its card, when it was asked before this server started. A card that does not
+// say leaves them unknown.
 func (ps *WorkspaceServer) noteMayBeFor(ctx context.Context, call *permissionCall, t entity.Task) {
+	if call.p.TaskID != "" || ps.mayBeFor(call) != nil {
+		return
+	}
+	var may []mayBeTask
 	session, _ := ps.waitsOn(call)
-	var ids []int64
-	tasks, _ := ps.mayBeOn(ctx, session, t)
-	for _, o := range tasks {
-		ids = append(ids, o.ID)
+	if _, cardID := ps.cardPlace(call); cardID != 0 {
+		i := slices.IndexFunc(t.Messages, func(m entity.Message) bool { return m.ID == cardID })
+		for _, id := range cardOf(t.Messages[i]).MayBeFor {
+			may = append(may, mayBeTask{id: monoflake.IDFromBase62(id).Int64()})
+		}
+		if may == nil {
+			may = []mayBeTask{{}}
+		}
+	} else {
+		known := ps.sessionClient(session) != nil
+		tasks, _ := ps.mayBeOn(ctx, session, t)
+		for _, o := range tasks {
+			m := mayBeTask{id: o.ID}
+			if !known {
+				m.agentID = o.ChosenAgentID
+			}
+			may = append(may, m)
+		}
 	}
 	ps.callsMu.Lock()
 	defer ps.callsMu.Unlock()
-	call.mayBeFor = ids
+	call.mayBeFor = may
+}
+
+// mayBeForCard is what a call's card says of the tasks it may be for: nothing
+// for one that names its task, or whose agent was not known.
+func (ps *WorkspaceServer) mayBeForCard(call *permissionCall) (ids []string) {
+	for _, m := range ps.mayBeFor(call) {
+		if m.agentID != 0 {
+			return nil
+		}
+		ids = append(ids, monoflake.ID(m.id).String())
+	}
+	return ids
 }
 
 // RecheckRequests is recheckAllowAll for every call that may be for a task, on
 // whichever one it is shown: a change of the task may have ended the doubt.
 func (ps *WorkspaceServer) RecheckRequests(ctx context.Context, taskID int64) {
-	for _, call := range ps.callsWhere(func(c *permissionCall) bool { return slices.Contains(c.mayBeFor, taskID) }) {
+	for _, call := range ps.callsWhere(func(c *permissionCall) bool {
+		return slices.ContainsFunc(c.mayBeFor, func(m mayBeTask) bool { return m.id == taskID })
+	}) {
 		ps.recheckAllowAll(ctx, call)
 	}
 }
