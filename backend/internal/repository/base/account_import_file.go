@@ -428,10 +428,64 @@ func (r *repository) AccountImportFilesSize(ctx context.Context, userID int64, s
 
 // CountAccountImportFiles counts a job's files.
 func (r *repository) CountAccountImportFiles(ctx context.Context, jobID int64) ([]model.AccountImportFileCount, error) {
+	return countImportFiles(r.conn(ctx).Where("job_id = ?", jobID))
+}
+
+// AccountImportFilesNow counts the files of one of an account's jobs and those
+// of its jobs that are not over.
+func (r *repository) AccountImportFilesNow(ctx context.Context, userID, jobID int64) ([]model.AccountImportFileCount, error) {
+	return countImportFiles(r.importFilesNow(ctx, userID, jobID))
+}
+
+func (r *repository) importFilesNow(ctx context.Context, userID, jobID int64) *gorm.DB {
+	open := r.conn(ctx).Model(&model.AccountImportJob{}).Select("id").Where("user_id = ? AND files_ended_at IS NULL", userID)
+	return r.conn(ctx).Where("user_id = ? AND (job_id = ? OR job_id IN (?))", userID, jobID, open)
+}
+
+func countImportFiles(q *gorm.DB) ([]model.AccountImportFileCount, error) {
 	var out []model.AccountImportFileCount
-	err := r.conn(ctx).Model(&model.AccountImportFile{}).Where("job_id = ?", jobID).
-		Select("status", "reason", "COUNT(*) AS files").Group("status, reason").Order("status asc, reason asc").Scan(&out).Error
+	// The host only of those that failed: the rest are counted together.
+	host := gorm.Expr("CASE WHEN status = ? THEN host ELSE '' END", model.AccountImportFileFailed)
+	err := q.Model(&model.AccountImportFile{}).
+		Select("status, reason, ? AS at_host, COUNT(*) AS files", host).Group("status, reason, at_host").Order("status asc, at_host asc, reason asc").Scan(&out).Error
 	return out, err
+}
+
+// FailedImportFileNames are the names of those AccountImportFilesNow counts at
+// host as given up for reason, up to most, by name; with alone, of those
+// CountAccountImportFiles does.
+func (r *repository) FailedImportFileNames(ctx context.Context, userID, jobID int64, alone bool, host, reason string, most int) ([]string, error) {
+	files := r.conn(ctx).Where("job_id = ?", jobID)
+	if !alone {
+		files = r.importFilesNow(ctx, userID, jobID)
+	}
+	var names []string
+	err := files.Model(&model.AccountImportFile{}).
+		Where("status = ? AND host = ? AND reason = ?", model.AccountImportFileFailed, host, reason).
+		Order("name asc, id asc").Limit(most).Pluck("name", &names).Error
+	return names, err
+}
+
+// StopAccountImportFiles gives every file an account waits for up for reason,
+// also one being fetched now, and ends their jobs, so that nobody else does: not
+// a job whose files ended before, which its person is still to be told of. It
+// answers how many files there were.
+func (r *repository) StopAccountImportFiles(ctx context.Context, userID int64, reason string, now time.Time) (int64, error) {
+	var stopped int64
+	err := r.change(ctx, func(tx *gorm.DB) error {
+		waiting := tx.Model(&model.AccountImportFile{}).Where("user_id = ? AND status = ?", userID, model.AccountImportFileWaiting).Session(&gorm.Session{})
+		var jobs []int64
+		if err := waiting.Distinct().Pluck("job_id", &jobs).Error; err != nil || len(jobs) == 0 {
+			return err
+		}
+		res := waiting.Updates(map[string]any{"status": model.AccountImportFileFailed, "reason": reason, "link": "", "ended_at": now})
+		if stopped = res.RowsAffected; res.Error != nil {
+			return res.Error
+		}
+		return tx.Model(&model.AccountImportJob{}).Where("id IN ? AND files_ended_at IS NULL", jobs).
+			UpdateColumn("files_ended_at", now).Error
+	})
+	return stopped, err
 }
 
 // EndAccountImportFiles marks a job's files as ended once none is waiting. It

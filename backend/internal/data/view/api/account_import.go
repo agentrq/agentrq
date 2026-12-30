@@ -25,6 +25,9 @@ type (
 		// Counts are what it brings in, or brought in; null while it waits or
 		// runs, and once it failed.
 		Counts *AccountImportCounts `json:"counts"`
+		// Files are how far its files are, which follow it, with those of an
+		// earlier one; null before it is done, unless some of those wait.
+		Files *AccountImportFiles `json:"files"`
 		// Reasons are why it was refused; none when it failed on the server's
 		// side.
 		Reasons []string `json:"reasons"`
@@ -102,11 +105,40 @@ type (
 		// HeldBack says how many tasks and Pano docs are left out as another
 		// account on this server has them, and what to do.
 		HeldBack string `json:"heldBack,omitempty"`
+		// Files are the files that do not come in with the rest.
+		Files AccountImportFileCounts `json:"files"`
 		// Unchanged counts the records left as they are: older than the file
 		// the account imported last, or the account's already.
 		Unchanged int `json:"unchanged"`
 		// Skipped says why of each record left out the person should know of.
 		Skipped []string `json:"skipped"`
+	}
+
+	// AccountImportFiles are how far the files of an import are, with those of
+	// an earlier one still under way: Waiting to be fetched, In, and Missing,
+	// given up.
+	AccountImportFiles struct {
+		Waiting int                         `json:"waiting"`
+		In      int                         `json:"in"`
+		Missing []AccountImportFilesMissing `json:"missing"`
+	}
+
+	// AccountImportFilesMissing is how many files at Host were given up, Why as
+	// the end of a sentence, and the names of the first of them.
+	AccountImportFilesMissing struct {
+		Host  string   `json:"host"`
+		Why   string   `json:"why"`
+		Files int      `json:"files"`
+		Names []string `json:"names"`
+	}
+
+	// AccountImportFileCounts are the attachments and files of Pano docs that
+	// are not here: Fetch are fetched once the import is done, from the hosts
+	// From. Left says of the others where they are and why, a sentence each.
+	AccountImportFileCounts struct {
+		Fetch int      `json:"fetch"`
+		From  []string `json:"from"`
+		Left  []string `json:"left"`
 	}
 
 	// DataNote is a sentence, as text, and where to go on, a path of the web

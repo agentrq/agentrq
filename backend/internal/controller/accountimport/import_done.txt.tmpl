@@ -16,7 +16,13 @@ Your data import into AgentRQ is done. It brought in:
 These were left out:
 {{range .Imported.Skipped}}
   - {{.}}{{end}}
-{{end}}{{if .Imported.Schedules}}
+{{end}}{{with .Imported.Files}}{{if .Fetch}}
+Attachments and files of Pano docs that follow: {{.Fetch}}. They are fetched from the old server now, which may take hours. You get another email when that is over.
+{{end}}{{with .Left}}
+These attachments and files of Pano docs do not come along:
+{{range .}}
+  - {{.}}{{end}}
+{{end}}{{end}}{{if .Imported.Schedules}}
 These scheduled tasks run again here, from their next time. Delete them on your old server, or they run on both:
 {{range .Imported.Schedules}}
   - {{.}}{{end}}
@@ -41,6 +47,6 @@ Each task comes in once. {{if .Imported.HeldBack}}Anything else this import left
 
 Tasks that were still open came in blocked, so no agent takes old work up by itself. Unblock those you want worked on.
 
-Some things do not come along, such as attachments, hooks, connections and machines. Settings, Profile, Your Data lists them, with what to do about each.
+Some things do not come along, such as hooks, connections and machines. Settings, Profile, Your Data lists them, with what to do about each.
 
 AgentRQ Team

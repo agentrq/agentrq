@@ -243,6 +243,9 @@ type Repository interface {
 	AddImportedFile(ctx context.Context, in ImportedFile, now time.Time) error
 	AccountImportFilesSize(ctx context.Context, userID int64, since time.Time) (int64, error)
 	CountAccountImportFiles(ctx context.Context, jobID int64) ([]model.AccountImportFileCount, error)
+	AccountImportFilesNow(ctx context.Context, userID, jobID int64) ([]model.AccountImportFileCount, error)
+	FailedImportFileNames(ctx context.Context, userID, jobID int64, alone bool, host, reason string, most int) ([]string, error)
+	StopAccountImportFiles(ctx context.Context, userID int64, reason string, now time.Time) (int64, error)
 	EndAccountImportFiles(ctx context.Context, jobID int64, now time.Time) (j model.AccountImportJob, last bool, err error)
 	ForgetFailedImportFiles(ctx context.Context, before time.Time) error
 	// GitHub App installations an account imports private skills through.

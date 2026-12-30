@@ -98,6 +98,84 @@ describe('Import data', () => {
     expect(text('import-status')).toMatch(/is done: 1 workspace\. Left out: 2 tasks\.$/)
   })
 
+  it('says which files follow and which do not, and imports a file for them alone', async () => {
+    const plan = (files) => [200, { import: { status: 'checked', counts: { ...none, files }, reasons: [], notes: [], approval: '' } }]
+    answers['POST /account/import'] = [plan({ fetch: 1200, from: ['a.example.com', 'b.example.com'], left: ['2 files at <b>x</b>.example, not allowed'] }), plan({ fetch: 1, from: ['a.example.com'], left: [] }), plan({ fetch: 0, from: [], left: [] })]
+    const { q, text, pick, click } = await mount()
+    await pick(file())
+    expect(text('import-counts')).toBe('1,200 files fetched afterwards')
+    expect(text('import-files-fetch')).toBe('1,200 files follow once the import is done. This server fetches them from a.example.com and b.example.com.')
+    expect(text('import-files-left')).toBe('These do not come along:2 files at <b>x</b>.example, not allowed')
+    expect(q('import-files-stop')).toBeNull()
+    await click('import-cancel')
+    await pick(file())
+    expect(text('import-files-fetch')).toBe('1 file follows once the import is done. This server fetches it from a.example.com.')
+    expect(q('import-files-left')).toBeNull()
+    await click('import-cancel')
+    await pick(file())
+    expect(q('import-files')).toBeNull()
+  })
+
+  it('counts the files as they come, and says what did not', async () => {
+    const at = (files) => [200, { import: { id: 'a', status: 'done', finishedAt: new Date().toISOString(), counts: { ...none, tasks: 1, files: { fetch: 5, from: ['a.example.com'], left: [] } }, files, reasons: [] } }]
+    answers['GET /account/import'] = [at({ waiting: 4, in: 1, missing: [] }), at({ waiting: 0, in: 2, missing: [{ host: 'a.example.com', why: 'they are no longer there', files: 3, names: ['<i>x</i>.png', 'y.png'] }] })]
+    const { q, text } = await mount()
+    expect(text('import-files-now')).toBe('1 of 5 files are here. The rest is being fetched, which may take hours. You can leave this page.')
+    expect(q('import-files-again')).toBeNull()
+    await settle(15000)
+    expect(text('import-files-now')).toBe('2 of 5 files are here.')
+    expect(text('import-files-missing')).toBe('3 files at a.example.com did not come, as they are no longer there:<i>x</i>.pngy.pngand 1 more')
+    expect(q('import-files-again')).not.toBeNull()
+    expect(q('import-files-stop')).toBeNull()
+    const read = calls.length
+    await settle(60000)
+    expect(calls.length).toBe(read)
+  })
+
+  it('goes on counting after a poll that failed, and shows an earlier import\'s files beside one that failed', async () => {
+    const at = (files) => [200, { import: { id: 'b', status: 'failed', finishedAt: new Date().toISOString(), counts: null, files, reasons: ['no'] } }]
+    answers['GET /account/import'] = [at({ waiting: 4, in: 1, missing: [] }), [500, {}], at({ waiting: 0, in: 5, missing: [] })]
+    const { q, text } = await mount()
+    expect(text('import-reasons')).toContain('brought nothing in')
+    expect(text('import-files-now')).toContain('1 of 5 files are here.')
+    expect(q('import-files-stop')).not.toBeNull()
+    await settle(15000)
+    expect(text('import-files-now')).toContain('1 of 5 files are here.')
+    await settle(15000)
+    expect(text('import-files-now')).toBe('5 of 5 files are here.')
+  })
+
+  it('drops a poll sent before the person started an import or stopped its files', async () => {
+    const files = { fetch: 1, from: ['a.example.com'], left: [] }
+    const at = (waiting) => ({ import: { id: 'a', status: 'done', finishedAt: new Date().toISOString(), counts: { ...none, files }, files: { waiting, in: 1, missing: [] }, reasons: [] } })
+    answers['GET /account/import'] = [[200, at(1)]]
+    answers['POST /account/import/files/stop'] = [[200, at(0)]]
+    const { q, text } = await mount()
+    const real = globalThis.fetch
+    let late
+    vi.stubGlobal('fetch', vi.fn((url, init = {}) => (init.method ? real(url, init) : new Promise((r) => { late = () => r(json(200, at(1))) }))))
+    await settle(15000)
+    q('import-files-stop').click()
+    await settle()
+    expect(text('import-files-now')).toBe('1 of 1 file is here.')
+    late()
+    await settle()
+    expect(q('import-files-stop')).toBeNull()
+  })
+
+  it('stops the files', async () => {
+    const at = (files) => ({ import: { id: 'a', status: 'done', finishedAt: new Date().toISOString(), counts: { ...none, files: { fetch: 1, from: ['a.example.com'], left: [] } }, files, reasons: [] } })
+    answers['GET /account/import'] = [[200, at({ waiting: 1, in: 0, missing: [] })]]
+    answers['POST /account/import/files/stop'] = [[500, {}], [200, at({ waiting: 0, in: 0, missing: [{ host: 'a.example.com', why: 'you stopped it', files: 1, names: ['x.png'] }] })]]
+    const { q, text, click } = await mount()
+    await click('import-files-stop')
+    expect(toasts()).toEqual(['Failed to stop fetching the files'])
+    expect(q('import-files-stop').disabled).toBe(false)
+    await click('import-files-stop')
+    expect(text('import-files-missing')).toBe('1 file at a.example.com did not come, as you stopped it:x.png')
+    expect(q('import-files-stop')).toBeNull()
+  })
+
   it('checks a file, imports it once approved, and says how it ended', async () => {
     const counts = {
       ...none, workspaces: 1, tasks: 1200, memories: 2, unchanged: 1, skipped: ['task "x" is left out'], schedules: ['Daily'], events: 2, triggers: 1, skills: 1, activeTriggers: ['Test it, on event deployed in Site'], addOns: [{ label: 'Teams', count: 3 }, { label: 'Hooks', count: 0 }],

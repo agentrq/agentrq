@@ -68,6 +68,8 @@
       <p v-if="plan.counts.agentTexts?.length || plan.counts.completedTaskTexts?.length || plan.counts.scheduleTexts?.length || plan.counts.activeTriggerTexts?.length || plan.counts.activeStepTexts?.length" data-test="import-read">
         Open each to read what your agents are told. Import it only if you know what it says.
       </p>
+      <!-- Not there on a server from before it. -->
+      <ImportedFiles v-if="plan.counts.files" :found="plan.counts.files" />
       <p v-if="plan.counts.unchanged" data-test="import-unchanged">
         Left as they are: {{ plural(plan.counts.unchanged, 'record') }} {{ own ? `already in the ${kind}` : 'older than the file you imported last, or already in your account' }}.
       </p>
@@ -90,6 +92,8 @@
       </div>
     </div>
     <p v-if="status" data-test="import-status" role="status" class="text-xs text-gray-600 dark:text-zinc-300 max-w-prose">{{ status }}</p>
+    <!-- An earlier import's files may still be on their way. -->
+    <ImportedFiles v-if="!plan && last?.files && (last.files.waiting || ended)" :found="ended?.counts?.files" :now="last.files" :stopping="stopping" @stop="stop" />
     <div v-if="refusal" data-test="import-reasons" role="alert" class="text-xs text-red-600 dark:text-red-400 max-w-prose space-y-1 break-words">
       <p class="font-bold">{{ refusal.message }}</p>
       <ul v-if="refusal.reasons.length" class="list-disc pl-4 space-y-0.5 max-h-40 overflow-y-auto">
@@ -101,12 +105,13 @@
 
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { getAccountImport, getDataFileImport, importAccountData, importAccountText, importDataFile, importDataFileText, IMPORT_TOO_LARGE } from '../api'
+import { getAccountImport, getDataFileImport, importAccountData, importAccountText, importDataFile, importDataFileText, stopAccountImportFiles, IMPORT_TOO_LARGE } from '../api'
 import { useServerWait } from '../composables/useServerWait'
 import { withClock } from '../composables/useTimeFormat'
 import { useToasts } from '../composables/useToasts'
 import { useWorkspaceStore } from '../stores/workspaceStore'
 import DataNotes from './DataNotes.vue'
+import ImportedFiles from './ImportedFiles.vue'
 import ImportedTexts from './ImportedTexts.vue'
 import ImportedWork from './ImportedWork.vue'
 import { CANCEL_BUTTON, HELP, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles'
@@ -124,6 +129,8 @@ const readLast = () => (own.value ? getDataFileImport(props.kind, props.of) : ge
 const upload = (file, options) => (own.value ? importDataFile(props.kind, props.of, file, options) : importAccountData(file, options))
 
 const POLL_MS = 3000
+// The files of an import may take hours.
+const FILES_POLL_MS = 15000
 // How long the page says how the last import ended.
 const TOLD_MS = 7 * 24 * 60 * 60 * 1000
 
@@ -162,6 +169,7 @@ const lines = (counts) => [
   // Not there on a server from before it.
   ...(counts.completedTasks?.length ? [`what ${plural(counts.completedTasks.length, 'task')} here ${counts.completedTasks.length === 1 ? 'starts' : 'start'} when done`] : []),
   ...(counts.completedWorkspaces?.length ? [`settings of ${plural(counts.completedWorkspaces.length, 'workspace')} here`] : []),
+  ...(counts.files?.fetch ? [`${plural(counts.files.fetch, 'file')} fetched afterwards`] : []),
   ...counts.addOns.filter((a) => a.count).map((a) => `${a.label}: ${a.count.toLocaleString('en-US')}`),
 ]
 
@@ -186,6 +194,9 @@ let timer
 let gone = false
 // Counts what the page is about: an answer about the one before is dropped.
 let about = 0
+// Counts what the person did about the last import: a poll sent before that
+// says how it was.
+let done = 0
 onUnmounted(() => {
   gone = true
   clearTimeout(timer)
@@ -195,9 +206,10 @@ onUnmounted(() => {
 async function follow() {
   const before = underWay.value
   const mine = about
+  const asked = done
   try {
     const newest = await read(readLast)
-    if (mine !== about) return
+    if (mine !== about || asked !== done) return
     last.value = newest.last
     maxBytes.value = newest.maxBytes
     offered.value = true
@@ -205,14 +217,19 @@ async function follow() {
     if (mine !== about) return
     // One that may not read it may still be let import.
     offered.value ||= e?.status !== 404
+    if (asked === done) keepFollowing()
     return
   }
-  if (underWay.value) {
-    timer = gone ? null : setTimeout(follow, POLL_MS)
-  } else if (before) {
+  keepFollowing()
+  if (before && !underWay.value) {
     workspaceStore.fetchWorkspaces()
     emit('ended', last.value)
   }
+}
+function keepFollowing() {
+  clearTimeout(timer)
+  const wait = underWay.value ? POLL_MS : last.value?.files?.waiting ? FILES_POLL_MS : 0
+  timer = gone || !wait ? null : setTimeout(follow, wait)
 }
 onMounted(follow)
 watch(() => [props.kind, props.of], () => {
@@ -294,11 +311,30 @@ function textAt(at) {
   return text
 }
 
+// Whether the files of the last import are being stopped.
+const stopping = ref(false)
+async function stop() {
+  stopping.value = true
+  const mine = about
+  try {
+    const newest = await stopAccountImportFiles()
+    if (mine !== about) return
+    done++
+    last.value = newest.last
+    keepFollowing()
+  } catch (e) {
+    if (mine === about) notifyError(e.message)
+  } finally {
+    stopping.value = false
+  }
+}
+
 async function confirm() {
   const queued = await send(plan.value.file, { confirm: true, approval: plan.value.approval })
   if (!queued) return
   plan.value = null
+  done++
   last.value = queued
-  timer = setTimeout(follow, POLL_MS)
+  keepFollowing()
 }
 </script>

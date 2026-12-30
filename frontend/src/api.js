@@ -1373,9 +1373,18 @@ export async function getDataFileImport(kind, of) {
   return lastImport(dataFilePath(kind, 'import', of));
 }
 
+// Fetches no more files for the account's imports; those that are in stay.
+// Answers what getAccountImport does, whose last.files say how far they are.
+export async function stopAccountImportFiles() {
+  return answeredImport(await apiFetch(`${API_BASE_URL}/account/import/files/stop`, { method: 'POST' }), 'Failed to stop fetching the files');
+}
+
 async function lastImport(path) {
-  const res = await apiFetch(`${API_BASE_URL}${path}`);
-  if (!res.ok) throw await refusal(res, 'Failed to read your import');
+  return answeredImport(await apiFetch(`${API_BASE_URL}${path}`), 'Failed to read your import');
+}
+
+async function answeredImport(res, failed) {
+  if (!res.ok) throw await refusal(res, failed);
   const body = await res.json();
   return { last: body.import, maxBytes: body.maxBytes ?? IMPORT_MAX_UPLOAD };
 }

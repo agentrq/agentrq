@@ -1041,6 +1041,19 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
 
+  /account/import/files/stop:
+    post:
+      tags: [Account]
+      summary: Stop fetching the files of an import
+      description: >
+        Fetches no more attachments and files of Pano docs for the account's imports. Those that are in stay, and the
+        same file, imported again, brings in the rest. Answers what GET /account/import does.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccountImportResponse' }
   /data/{kind}/export:
     get:
       tags: [Account]
@@ -5286,11 +5299,35 @@ components:
                       title: { type: string }
                       text: { type: string, nullable: true, description: 'Null when it is too long for this answer: ask for it with the `text` parameter.' }
                 heldBack: { type: string, description: 'How many tasks and Pano docs are left out as another account on this server has them, and what to do. Left out when there are none.' }
+                files:
+                  type: object
+                  description: The attachments and files of Pano docs that are not here yet.
+                  properties:
+                    fetch: { type: integer, description: How many the server fetches once the import is done. }
+                    from: { type: array, items: { type: string }, description: 'The hosts it fetches them from, of those in account.importFileHosts.' }
+                    left: { type: array, items: { type: string }, description: 'Of the others, where they are and why they stay there, a sentence each.' }
                 unchanged: { type: integer, description: 'Records left as they are: older than the file imported last, or already here.' }
                 skipped:
                   type: array
                   description: Why each record that is left out is.
                   items: { type: string }
+            files:
+              type: object
+              nullable: true
+              description: How far the fetching of its files is, with those of an earlier import still under way; null before it is done, or once it failed, unless an earlier one's are under way.
+              properties:
+                waiting: { type: integer, description: How many are still to be fetched. }
+                in: { type: integer }
+                missing:
+                  type: array
+                  description: Those given up, by host and reason. The same file, imported again, tries them once more.
+                  items:
+                    type: object
+                    properties:
+                      host: { type: string }
+                      why: { type: string, description: 'The reason, as the end of a sentence.' }
+                      files: { type: integer }
+                      names: { type: array, items: { type: string }, description: 'The first 50 of their names, to be shown as text.' }
             reasons:
               type: array
               description: Why it was refused; none when it failed on the server's side.

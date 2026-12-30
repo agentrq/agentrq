@@ -82,6 +82,23 @@ func (h *handler) lastImport(c fiber.Ctx, rq entity.DataFileRequest) error {
 	defer cancel()
 	rq.UserID, rq.PersonID = monoflake.IDFromBase62(signedin.AccountID(c)).Int64(), monoflake.IDFromBase62(signedin.PersonID(c)).Int64()
 	job, err := h.imports.Last(ctx, rq)
+	return sendImport(c, job, err)
+}
+
+// stopAccountImportFiles fetches no more files for the account's imports, and
+// answers the newest.
+func (h *handler) stopAccountImportFiles() fiber.Handler {
+	return func(c fiber.Ctx) error {
+		c.Set(_headerContentType, _mimeJSON)
+		ctx, cancel := newContext(c)
+		defer cancel()
+		job, err := h.imports.StopFiles(ctx, monoflake.IDFromBase62(signedin.AccountID(c)).Int64(), monoflake.IDFromBase62(signedin.PersonID(c)).Int64())
+		return sendImport(c, job, err)
+	}
+}
+
+// sendImport answers an import, or null where err says there is none.
+func sendImport(c fiber.Ctx, job entity.AccountImportJob, err error) error {
 	if errors.Is(err, entity.ErrNotFound) {
 		return c.Send(mapper.FromAccountImportJobEntityToHTTPResponse(nil))
 	}

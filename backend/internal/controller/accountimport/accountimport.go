@@ -92,6 +92,9 @@ type Controller interface {
 	// Last is the newest import of a file, entity.ErrNotFound without one: of
 	// the account's own, or of an add-on's kind, for who may import it.
 	Last(ctx context.Context, req entity.DataFileRequest) (entity.AccountImportJob, error)
+	// StopFiles fetches no more files for the account's own imports, and answers
+	// Last.
+	StopFiles(ctx context.Context, userID, personID int64) (entity.AccountImportJob, error)
 	// Run works the queue until ctx ends.
 	Run(ctx context.Context)
 }
@@ -106,6 +109,12 @@ type Importer interface {
 	ImportDataFile(ctx context.Context, req entity.DataFileImportRequest) (entity.AccountImported, error)
 	DataFileNames(kind string) (entity.DataFileNames, bool)
 	DataFileImported(ctx context.Context, req entity.DataFileImportRequest, n entity.AccountImported, failed error)
+}
+
+// Files is what fetches the files of imports.
+type Files interface {
+	Now(ctx context.Context, userID, jobID int64) (entity.AccountImportFilesNow, error)
+	Stop(ctx context.Context, userID int64) error
 }
 
 // Params are a controller's dependencies.
@@ -131,6 +140,8 @@ type Params struct {
 	// OneWriter is whether the database takes one writer at a time, as SQLite
 	// does: whoever approves an import is told what that costs the others.
 	OneWriter bool
+	// Files fetches the files of an import once it is done.
+	Files Files
 	// Work is the server's one place for a whole account's data, which an
 	// export takes too; nil makes one.
 	Work *bigwork.Turns
@@ -270,8 +281,20 @@ func (c *controller) Last(ctx context.Context, req entity.DataFileRequest) (enti
 			return entity.AccountImportJob{}, err
 		}
 	}
-	j, err := c.Repository.LastAccountImportJob(ctx, base.FileOf{UserID: req.UserID, Kind: req.Kind, ThingID: req.Of})
-	return mapper.FromAccountImportJobModelToEntity(j), err
+	m, err := c.Repository.LastAccountImportJob(ctx, base.FileOf{UserID: req.UserID, Kind: req.Kind, ThingID: req.Of})
+	j := mapper.FromAccountImportJobModelToEntity(m)
+	// Whatever became of this one, an earlier one's may still be under way.
+	if err == nil && req.Kind == addon.AccountFileKind {
+		j.FilesNow, err = c.Files.Now(ctx, j.UserID, j.ID)
+	}
+	return j, err
+}
+
+func (c *controller) StopFiles(ctx context.Context, userID, personID int64) (entity.AccountImportJob, error) {
+	if err := c.Files.Stop(ctx, userID); err != nil {
+		return entity.AccountImportJob{}, err
+	}
+	return c.Last(ctx, entity.DataFileRequest{Kind: addon.AccountFileKind, UserID: userID, PersonID: personID})
 }
 
 // inline is texts with those a check's answer has room for, in their order,

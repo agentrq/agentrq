@@ -76,7 +76,7 @@ func FromAccountImportFileCountModelsToEntity(ms []model.AccountImportFileCount)
 		case model.AccountImportFileDone:
 			out.In += m.Files
 		default:
-			out.Failed = append(out.Failed, entity.AccountImportFilesFailed{Reason: m.Reason, Files: m.Files})
+			out.Failed = append(out.Failed, entity.AccountImportFilesFailed{Host: m.AtHost, Reason: m.Reason, Files: m.Files})
 		}
 	}
 	return out

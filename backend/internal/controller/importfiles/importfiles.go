@@ -45,7 +45,7 @@ const (
 	failedKept = 30 * day
 )
 
-// Why a file is given up, beside linkedfile's reasons. The API answers these
+// Why a file is given up, beside linkedfile's reasons. The database keeps these
 // words, which never change.
 const (
 	// reasonGone is a file whose task, message or doc is gone.
@@ -56,6 +56,8 @@ const (
 	reasonDayLimit linkedfile.Reason = "day_limit"
 	// reasonOtherSize is one of another size than its entry says.
 	reasonOtherSize linkedfile.Reason = "other_size"
+	// reasonStopped is one the person stopped.
+	reasonStopped linkedfile.Reason = "stopped"
 )
 
 var (
@@ -81,6 +83,8 @@ type Params struct {
 	}
 	// Closed says whether an account is closed, which gets no file.
 	Closed func(userID int64) bool
+	// Email tells a person, by their id, how the files of their import ended.
+	Email func(ctx context.Context, personID int64, subject, body string) error
 }
 
 // Fetcher fetches the files.
@@ -265,11 +269,14 @@ func (c *Fetcher) ended(ctx context.Context, jobID int64) {
 		return
 	}
 	counts, err := c.Repository.CountAccountImportFiles(ctx, jobID)
+	now, failed := mapper.FromAccountImportFileCountModelsToEntity(counts), 0
+	if err == nil {
+		err = c.name(ctx, j.UserID, jobID, true, now.Failed)
+	}
 	if err != nil {
-		zlog.Error().Err(err).Int64("jobID", jobID).Msg("[importfiles] failed to count the files of an import")
+		zlog.Error().Err(err).Int64("jobID", jobID).Msg("[importfiles] failed to read how the files of an import ended")
 		return
 	}
-	now, failed := mapper.FromAccountImportFileCountModelsToEntity(counts), 0
 	for _, n := range now.Failed {
 		failed += n.Files
 	}
@@ -279,4 +286,7 @@ func (c *Fetcher) ended(ctx context.Context, jobID int64) {
 	})
 	audit.SuccessFromContext(ctx, audit.AccountImportFileAdd).Str("job_id", monoflake.ID(jobID).String()).
 		Int("files", now.In).Int("failed", failed).Msg("an import's files ended")
+	if err := c.Email(ctx, j.ByUserID, endedSubject, endedBody(now)); err != nil {
+		zlog.Error().Err(err).Int64("jobID", jobID).Msg("[importfiles] failed to email how the files of an import ended")
+	}
 }
