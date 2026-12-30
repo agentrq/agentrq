@@ -42,7 +42,7 @@ func checkTwoChannelSwitches(t *testing.T, servers []*App) {
 		t.Fatal(err)
 	}
 	token, err := auth.NewTokenService(auth.TokenConfig{APISecret: "acp-test-secret", MCPSecret: "acp-test-secret"}).
-		CreateToken(monoflake.ID(contractUser).String(), "contract@example.com", "Contract", "")
+		CreateToken(monoflake.ID(contractUser).String(), monoflake.ID(contractUser).String(), "contract@example.com", "Contract", "")
 	if err != nil {
 		t.Fatal(err)
 	}
