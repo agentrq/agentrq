@@ -383,6 +383,8 @@ func writeAccountImport(tx *gorm.DB, rows model.AccountImportRows) error {
 		func() error {
 			return createInBatches(tx, rows.PanoDocs, func(d model.PanoDoc) error { return objectCreated(tx, addon.ObjectPano, d.ID, d.UserID) })
 		},
+		func() error { return createInBatches(tx, rows.TaskBlockers) },
+		func() error { return createInBatches(tx, rows.PanoDocTasks) },
 		func() error {
 			for _, s := range rows.Settings {
 				err := tx.Clauses(clause.OnConflict{

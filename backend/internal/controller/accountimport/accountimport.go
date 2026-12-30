@@ -141,10 +141,10 @@ type Params struct {
 const noteOneWriter = "This server keeps its data in SQLite, which takes one change at a time. While the import is written, all other changes on this server wait: a few seconds for most files, up to half a minute for the largest. A change that waits longer than 5 seconds fails and has to be made again. Import when nobody else, and no agent, is busy here."
 
 // noteOlder is what an import of an older server's file leaves behind.
-const noteOlder = "This file comes from an older version of AgentRQ. It has none of your events, triggers, workflows and skills, not what your tasks start when they are done, not all settings of your workspaces, not the color and lifetime of your Pano docs, and no webhooks. Teams and projects have a file of their own, which only an updated server makes. Better wait until the old server is updated, export there again and import that file instead. If you import this one now, a later file still brings in what is missing, but a task that comes in now gets nothing more from it than what it starts when it is done, and only if you have not changed it here by then."
+const noteOlder = "This file comes from an older version of AgentRQ. It has none of your events, triggers, workflows and skills, not what your tasks start when they are done, not all settings of your workspaces, not the color, lifetime and tasks of your Pano docs, and no webhooks. Teams and projects have a file of their own, which only an updated server makes. Better wait until the old server is updated, export there again and import that file instead. If you import this one now, a later file still brings in what is missing, but a task that comes in now gets nothing more from it than what it starts when it is done, and only if you have not changed it here by then."
 
-// notePlainDocs is what a file from before exports had them does to its docs.
-const notePlainDocs = "This file does not say what color your Pano docs have and how long they live, so they come in yellow and with this server's usual lifetime, and no later file changes that. To keep both, update the old server first and export there again."
+// noteUnlinked is what a file from before exports had links does without.
+const noteUnlinked = "This file comes from AgentRQ v0.36.0 or before. It does not say what your tasks wait for, nor which tasks your Pano docs are linked to, what color they have and how long they live: they come in yellow and with this server's usual lifetime. No later file changes that. To keep it all, update the old server first and export there again."
 
 type controller struct {
 	Params
@@ -243,8 +243,8 @@ func (c *controller) take(ctx context.Context, u entity.AccountImportUpload, gz 
 		if imported.Older {
 			j.Notes = append(j.Notes, noteOlder)
 		}
-		if imported.PlainDocs && !imported.Older {
-			j.Notes = append(j.Notes, notePlainDocs)
+		if imported.Unlinked && !imported.Older {
+			j.Notes = append(j.Notes, noteUnlinked)
 		}
 		if c.OneWriter {
 			j.Notes = append(j.Notes, noteOneWriter)

@@ -346,9 +346,9 @@ func TestACheckSaysWhatAnOlderFileLacks(t *testing.T) {
 	e.OneWriter = true
 	for _, older := range []bool{false, true} {
 		e.importer.check = func(context.Context, entity.AccountImportRequest) (entity.AccountImported, error) {
-			return entity.AccountImported{Older: older, PlainDocs: true}, nil
+			return entity.AccountImported{Older: older, Unlinked: true}, nil
 		}
-		want := []string{notePlainDocs, noteOneWriter}
+		want := []string{noteUnlinked, noteOneWriter}
 		if older {
 			want = []string{noteOlder, noteOneWriter}
 		}

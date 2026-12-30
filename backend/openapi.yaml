@@ -5120,6 +5120,23 @@ components:
             properties:
               skillId: { type: string }
               workspaceId: { type: string }
+        taskBlockers:
+          type: array
+          description: Which task waits until which other is completed. Not in a file of v0.36.0 or before.
+          items:
+            type: object
+            properties:
+              taskId: { type: string }
+              blockerId: { type: string }
+        panoDocTasks:
+          type: array
+          description: The tasks each Pano doc is linked to. Not in a file of v0.36.0 or before.
+          items:
+            type: object
+            properties:
+              docId: { type: string }
+              taskId: { type: string }
+              unticked: { type: boolean, description: "Whether the task's items in the doc stay unticked although it is done." }
         tasks:
           type: array
           items:

@@ -218,6 +218,8 @@ type Repository interface {
 	ExportEventTriggers(ctx context.Context, userID int64) ([]model.EventTrigger, error)
 	ExportWorkflowSteps(ctx context.Context, userID int64) ([]model.WorkflowStep, error)
 	ExportTasks(ctx context.Context, userID, afterID int64, limit int) ([]model.Task, error)
+	ExportTaskBlockers(ctx context.Context, userID int64) ([]model.TaskBlocker, error)
+	ExportPanoDocTasks(ctx context.Context, userID int64) ([]model.PanoDocTask, error)
 	ExportMessages(ctx context.Context, taskIDs []int64) ([]model.Message, error)
 	ImportAccount(ctx context.Context, run AccountImportRun) error
 	ExpectImportFile(ctx context.Context, key string, until time.Time) error

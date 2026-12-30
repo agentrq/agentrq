@@ -176,3 +176,27 @@ func TestExportPanoFiles_OfTheDocsAsked(t *testing.T) {
 		t.Errorf("read %+v, %v", files, err)
 	}
 }
+
+func TestExportLinks_AreTheAccountsOwn(t *testing.T) {
+	db, repo := exportDB(t)
+	if err := db.AutoMigrate(&model.TaskBlocker{}, &model.PanoDocTask{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range []any{
+		&model.TaskBlocker{TaskID: 902, BlockerID: 901, UserID: memUserID}, &model.TaskBlocker{TaskID: 901, BlockerID: 903, UserID: memUserID}, &model.TaskBlocker{TaskID: 904, BlockerID: 905, UserID: memUserID + 1},
+		&model.PanoDoc{ID: 911, UserID: memUserID}, &model.PanoDoc{ID: 912, UserID: memUserID + 1},
+		&model.PanoDocTask{ID: 1, UserID: memUserID, DocID: 911, TaskID: 902, Unticked: true}, &model.PanoDocTask{ID: 2, UserID: memUserID + 1, DocID: 912, TaskID: 904}, &model.PanoDocTask{ID: 3, UserID: memUserID, DocID: 913, TaskID: 902},
+	} {
+		if err := db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	blockers, err := repo.ExportTaskBlockers(context.Background(), memUserID)
+	if err != nil || len(blockers) != 2 || blockers[0].TaskID != 901 || blockers[0].BlockerID != 903 || blockers[1].TaskID != 902 {
+		t.Errorf("waits %+v, %v", blockers, err)
+	}
+	docs, err := repo.ExportPanoDocTasks(context.Background(), memUserID)
+	if err != nil || len(docs) != 1 || docs[0].DocID != 911 || docs[0].TaskID != 902 || !docs[0].Unticked {
+		t.Errorf("docs %+v, %v", docs, err)
+	}
+}

@@ -41,7 +41,7 @@ type AccountExportWriter struct {
 
 // exportFields are the file's fields after its head, in their order; sections
 // alone is an object.
-var exportFields = []string{"presets", "workspaces", "memories", "panoDocs", "events", "triggers", "workflows", "workflowSteps", "skillFiles", "skills", "skillWorkspaces", "tasks", exportSections}
+var exportFields = []string{"presets", "workspaces", "memories", "panoDocs", "events", "triggers", "workflows", "workflowSteps", "skillFiles", "skills", "skillWorkspaces", "tasks", "taskBlockers", "panoDocTasks", exportSections}
 
 const exportSections = "sections"
 
@@ -80,7 +80,7 @@ func (x *AccountExportWriter) Write(part *entity.AccountExport) error {
 	for i, write := range []func(int) error{
 		values(x, v.Presets), values(x, v.Workspaces), values(x, v.Memories), values(x, v.PanoDocs),
 		values(x, v.Events), values(x, v.Triggers), values(x, v.Workflows), values(x, v.WorkflowSteps),
-		values(x, v.SkillFiles), values(x, v.Skills), values(x, v.SkillWorkspaces), values(x, v.Tasks), x.sections(part.Sections),
+		values(x, v.SkillFiles), values(x, v.Skills), values(x, v.SkillWorkspaces), values(x, v.Tasks), values(x, v.TaskBlockers), values(x, v.PanoDocTasks), x.sections(part.Sections),
 	} {
 		if err := write(i); err != nil {
 			return err
@@ -194,6 +194,7 @@ func fromAccountExportEntityToView(rs *entity.AccountExport) view.AccountExport 
 	}
 	exportEventsView(&out, rs)
 	exportSkillsView(&out, rs)
+	exportLinksView(&out, rs)
 	for i, m := range rs.Memories {
 		out.Memories[i] = view.AccountExportMemory{WorkspaceID: exportID(m.WorkspaceID), Name: m.Name, Content: m.Content, UpdatedAt: m.UpdatedAt}
 	}

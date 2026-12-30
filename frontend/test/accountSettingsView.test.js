@@ -302,7 +302,7 @@ describe('the account settings page', () => {
     route.query = { tab: 'profile' }
     const { q } = await mount()
     const text = q('left-behind').textContent
-    for (const part of ['Before you leave the old server', 'write down the id, name and command of every custom agent', 'Attachments', 'connect each machine to the new server by hand', 'choose machine and agent for each workspace again', 'Hooks', 'Allow all commands', 'the import names the workspaces that had them', 'which tasks a doc was linked to']) expect(text).toContain(part)
+    for (const part of ['Before you leave the old server', 'write down the id, name and command of every custom agent', 'Attachments', 'connect each machine to the new server by hand', 'choose machine and agent for each workspace again', 'Hooks', 'Allow all commands', 'the import names the workspaces that had them']) expect(text).toContain(part)
   })
 
   it('says what an import would not take of the file, until the next one', async () => {

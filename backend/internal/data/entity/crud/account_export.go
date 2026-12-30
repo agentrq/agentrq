@@ -90,7 +90,12 @@ type (
 		Skills          []AccountExportSkill
 		SkillFiles      []AccountExportSkillFile
 		SkillWorkspaces []AccountExportSkillWorkspace
-		Tasks           []AccountExportTask
+		// TaskBlockers and PanoDocTasks are links, each a record of its own.
+		// HasLinks is HasEvents of them, and of the color and lifetime of docs.
+		HasLinks     bool
+		TaskBlockers []AccountExportTaskBlocker
+		PanoDocTasks []AccountExportPanoDocTask
+		Tasks        []AccountExportTask
 		// Sections are the add-ons', by name.
 		Sections map[string]AccountExportSection
 	}
@@ -228,6 +233,19 @@ type (
 		WorkspaceID int64
 	}
 
+	// AccountExportTaskBlocker has TaskID wait until BlockerID is completed.
+	AccountExportTaskBlocker struct {
+		TaskID    int64
+		BlockerID int64
+	}
+
+	// AccountExportPanoDocTask links a doc to a task that worked on it.
+	AccountExportPanoDocTask struct {
+		DocID    int64
+		TaskID   int64
+		Unticked bool
+	}
+
 	AccountExportMemory struct {
 		WorkspaceID int64
 		Name        string
@@ -304,7 +322,7 @@ type (
 func (e *AccountExport) Records() int {
 	return len(e.Presets) + len(e.Workspaces) + len(e.Memories) + len(e.PanoDocs) + len(e.Tasks) + len(e.Sections) +
 		len(e.Events) + len(e.Triggers) + len(e.Workflows) + len(e.WorkflowSteps) +
-		len(e.Skills) + len(e.SkillFiles) + len(e.SkillWorkspaces)
+		len(e.Skills) + len(e.SkillFiles) + len(e.SkillWorkspaces) + len(e.TaskBlockers) + len(e.PanoDocTasks)
 }
 
 // Messages is how many messages e's tasks have.

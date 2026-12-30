@@ -88,6 +88,9 @@ type (
 		Memories    iter.Seq[Memory]
 		Presets     iter.Seq[Preset]
 		PanoDocs    iter.Seq[PanoDoc]
+		// TaskBlockers and PanoDocTasks link rows above, or some here.
+		TaskBlockers iter.Seq[TaskBlocker]
+		PanoDocTasks iter.Seq[PanoDocTask]
 		// TaskStarts have each task here that starts nothing yet, and still has
 		// its row's Status and UpdatedAt, start what the row says;
 		// WorkspaceSettings change workspaces nobody changed since.

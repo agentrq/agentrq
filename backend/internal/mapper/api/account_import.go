@@ -341,6 +341,9 @@ func (f *importFile) field(key string, out *entity.AccountExport) error {
 	if known, err := f.skillField(key, out); known {
 		return err
 	}
+	if known, err := f.linkField(key, out); known {
+		return err
+	}
 	return f.skip()
 }
 

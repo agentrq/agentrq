@@ -72,7 +72,7 @@ func (c *controller) CheckAccountImport(ctx context.Context, req entity.AccountI
 	}
 	n.ScheduleTimes, n.CompletedTaskTexts, n.Approval = a.scheduleTimes, a.completedTexts, a.approval(n.AgentTexts)
 	n.Older = !req.File.HasEvents
-	n.PlainDocs = n.PanoDocs > 0 && !slices.ContainsFunc(req.File.PanoDocs, func(d entity.AccountExportPanoDoc) bool { return d.TTLDays > 0 })
+	n.Unlinked = !req.File.HasLinks && n.PanoDocs+n.Tasks > 0
 	return n, nil
 }
 
@@ -1058,6 +1058,7 @@ func (a *accountImport) planTasks(tasks []entity.AccountExportTask) {
 		p.settle(id)
 	}
 	a.skipUnstarted()
+	a.planLinks(p)
 }
 
 // parentOf is the task of the file t is under, 0 for none: one that was

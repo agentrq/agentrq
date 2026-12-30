@@ -69,7 +69,11 @@ transaction in `repository/base`.
   import that had the task (`core.older:` in the sections), not the last one. Only a task unchanged since its import, or
   a setting still at its default, and shown by its name here, not the file's. A
   field added to the export has the same gap: complete it here, or name it.
-  Colors and lifetimes of docs are named, before the older file is approved.
+  Links, and the looks of docs, are named before the older file is approved
+  (`HasLinks`).
+- **A link comes in only with what it starts from**: a task that comes in waits
+  on what is here, one that was here waits on nothing new, or a later file puts
+  back what a person took away. So a loop can be among new tasks alone.
 - **An admin's switch keeps teams or projects out of every file**, not only
   their own: core leaves the add-on's section, notes and triggers out of an account's,
   and tells the other add-ons through `addon.ExportWithout`. Core cannot check

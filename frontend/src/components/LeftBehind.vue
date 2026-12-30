@@ -44,7 +44,7 @@ const PARTS = [
   {
     title: 'Stays behind',
     items: [
-      ['History', 'tool calls, plans, cards in messages, comments on Pano docs, which tasks a doc was linked to, which task waited for which, which person wrote a message, the order you gave tasks by hand, and statistics.'],
+      ['History', 'tool calls, plans, cards in messages, comments on Pano docs, which person wrote a message, the order you gave tasks by hand, and statistics.'],
     ],
   },
 ]
