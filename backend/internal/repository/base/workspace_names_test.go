@@ -100,7 +100,11 @@ func TestAMissingWorkspaceIsNotAnError(t *testing.T) {
 // sessions unnamed rather than by guessing at names.
 func TestWorkspaceNamesReportsAFailure(t *testing.T) {
 	// A database with no workspaces table at all: the query cannot run.
-	repo := New(&mockDB{db: memoryDB(t)})
+	db := memoryDB(t)
+	if err := db.Migrator().DropTable(&model.Workspace{}); err != nil {
+		t.Fatal(err)
+	}
+	repo := New(&mockDB{db: db})
 
 	if _, err := repo.WorkspaceNamesByID(context.Background(), []int64{7}, memUserID); err == nil {
 		t.Error("a query that could not run reported success")

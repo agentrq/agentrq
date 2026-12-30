@@ -305,6 +305,9 @@ the log (`dberr.Public`). Hand it the error, wrapped with `%w`, never `%v` or
 - **A save carries the version its agent loaded**, and no version only creates.
   Agents sharing a workspace read, edit and save the same `memory.md`; letting a
   save without a version overwrite would bring back the lost-learnings race.
+- **A save writes its workspace's row, unchanged, before the memory.** An agent
+  outlives its workspace, and without it a late save leaves a memory nobody can
+  see or delete. A lock alone is missed by the emptying of an account.
 - `memory.md` is the default for both tools and is meant to stay an index of the
   other named memories, linking them as `memory://<name>`. The server
   instructions tell connecting agents to load it first.

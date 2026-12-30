@@ -62,23 +62,7 @@ func seedReset(t *testing.T, db *gorm.DB) {
 			t.Fatalf("seed workspace: %v", err)
 		}
 	}
-	// One row naming the workspace in each table, the task row 1 among them.
-	for i, m := range resetTables() {
-		row := reflect.New(reflect.TypeOf(m).Elem())
-		row.Elem().FieldByName("WorkspaceID").SetInt(rsOld)
-		if fork := row.Elem().FieldByName("ForkWorkspaceID"); fork.IsValid() {
-			fork.SetInt(rsOld)
-		}
-		if id := row.Elem().FieldByName("ID"); id.IsValid() && id.Kind() == reflect.Int64 {
-			id.SetInt(int64(i + 1))
-		}
-		if task := row.Elem().FieldByName("TaskID"); task.IsValid() && task.Kind() == reflect.Int64 {
-			task.SetInt(1) // Postgres holds some to a task there is
-		}
-		if err := db.Create(row.Interface()).Error; err != nil {
-			t.Fatalf("seed %T: %v", m, err)
-		}
-	}
+	seedNaming(t, db, rsOld, 1)
 	rows := []any{
 		&model.SkillShare{ID: 1, SkillID: 1, TargetWorkspaceID: rsOld},
 		&model.PanoDoc{ID: 1, CreatedByWorkspaceID: rsOld, UpdatedByWorkspaceID: rsOld},
@@ -87,6 +71,31 @@ func seedReset(t *testing.T, db *gorm.DB) {
 	for _, r := range rows {
 		if err := db.Create(r).Error; err != nil {
 			t.Fatalf("seed %T: %v", r, err)
+		}
+	}
+}
+
+// seedNaming writes one row naming the workspace in each table a reset
+// touches, with ids from first on: its task's is first.
+func seedNaming(t *testing.T, db *gorm.DB, workspaceID, first int64) {
+	t.Helper()
+	for i, m := range resetTables() {
+		row := reflect.New(reflect.TypeOf(m).Elem())
+		row.Elem().FieldByName("WorkspaceID").SetInt(workspaceID)
+		if fork := row.Elem().FieldByName("ForkWorkspaceID"); fork.IsValid() {
+			fork.SetInt(workspaceID)
+		}
+		if origin := row.Elem().FieldByName("Origin"); origin.IsValid() {
+			origin.SetString(fmt.Sprint("https://", workspaceID, ".example")) // one share a site
+		}
+		if id := row.Elem().FieldByName("ID"); id.IsValid() && id.Kind() == reflect.Int64 {
+			id.SetInt(first + int64(i))
+		}
+		if task := row.Elem().FieldByName("TaskID"); task.IsValid() && task.Kind() == reflect.Int64 {
+			task.SetInt(first) // Postgres holds some to a task there is
+		}
+		if err := db.Create(row.Interface()).Error; err != nil {
+			t.Fatalf("seed %T: %v", m, err)
 		}
 	}
 }

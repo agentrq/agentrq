@@ -25,8 +25,13 @@ func memoryDB(t *testing.T) *gorm.DB {
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
-	if err := db.AutoMigrate(&model.Memory{}); err != nil {
+	if err := db.AutoMigrate(&model.Workspace{}, &model.Memory{}); err != nil {
 		t.Fatalf("migrate: %v", err)
+	}
+	for _, id := range []int64{memWorkspaceID, memOtherWSID} {
+		if err := db.Create(&model.Workspace{ID: id, UserID: memUserID, Name: "w"}).Error; err != nil {
+			t.Fatalf("seed workspace: %v", err)
+		}
 	}
 	return db
 }
@@ -176,11 +181,10 @@ func TestSaveMemory_UpdateOfADeletedMemoryIsNotFound(t *testing.T) {
 
 // An update that cannot land surfaces the failure.
 func TestSaveMemory_ReportsAnUpdateThatFailed(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file::memory:"), &gorm.Config{})
-	if err != nil {
-		t.Fatalf("open db: %v", err)
+	db := memoryDB(t)
+	if err := db.Migrator().DropTable(&model.Memory{}); err != nil {
+		t.Fatal(err)
 	}
-	// Deliberately not migrated: there is no memories table to write to.
 	repo := New(&mockDB{db: db})
 
 	m := memory(1, memUserID, memWorkspaceID, "memory.md", "x")
@@ -190,11 +194,24 @@ func TestSaveMemory_ReportsAnUpdateThatFailed(t *testing.T) {
 	}
 }
 
+// One whose workspace cannot be read is a failure, not a workspace gone.
+func TestSaveMemory_ReportsAWorkspaceItCannotHold(t *testing.T) {
+	db := memoryDB(t)
+	if err := db.Migrator().DropTable(&model.Workspace{}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := New(&mockDB{db: db}).SaveMemory(context.Background(), memory(1, memUserID, memWorkspaceID, "memory.md", "x"))
+	if err == nil || errors.Is(err, ErrWorkspaceGone) {
+		t.Errorf("got %v, want the database's error", err)
+	}
+}
+
 // The unique key spans all three columns. Tagging only Name would make a memory
 // name unique across every workspace and every account, so one workspace saving
 // MEMORY.md would take the name from everyone else.
 func TestSaveMemory_NameIsScopedToOwnerAndWorkspace(t *testing.T) {
-	repo := New(&mockDB{db: memoryDB(t)})
+	db := memoryDB(t)
+	repo := New(&mockDB{db: db})
 	ctx := context.Background()
 
 	if _, err := repo.SaveMemory(ctx, memory(1, memUserID, memWorkspaceID, "MEMORY.md", "workspace one")); err != nil {
@@ -203,7 +220,9 @@ func TestSaveMemory_NameIsScopedToOwnerAndWorkspace(t *testing.T) {
 	if _, err := repo.SaveMemory(ctx, memory(2, memUserID, memOtherWSID, "MEMORY.md", "workspace two")); err != nil {
 		t.Fatalf("same name in another workspace must be allowed: %v", err)
 	}
-	if _, err := repo.SaveMemory(ctx, memory(3, memOtherUserID, memWorkspaceID, "MEMORY.md", "another owner")); err != nil {
+	// A save refuses a workspace that is not the owner's; the key does not.
+	theirs := memory(3, memOtherUserID, memWorkspaceID, "MEMORY.md", "another owner")
+	if err := db.Create(&theirs).Error; err != nil {
 		t.Fatalf("same name for another owner must be allowed: %v", err)
 	}
 
@@ -301,11 +320,10 @@ func TestMemoryName_LongerThanTheColumnIsNotSilentlyTruncated(t *testing.T) {
 // memory as though it had been stored: saveMemory reports success to an agent,
 // which will then trust that its notes are safe.
 func TestSaveMemory_ReportsAWriteThatFailed(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file::memory:"), &gorm.Config{})
-	if err != nil {
-		t.Fatalf("open db: %v", err)
+	db := memoryDB(t)
+	if err := db.Migrator().DropTable(&model.Memory{}); err != nil {
+		t.Fatal(err)
 	}
-	// Deliberately not migrated: there is no memories table to write to.
 	repo := New(&mockDB{db: db})
 
 	if _, err := repo.SaveMemory(context.Background(), memory(1, memUserID, memWorkspaceID, "MEMORY.md", "x")); err == nil {
@@ -345,7 +363,8 @@ func TestDeleteMemory_MissingIsNotFound(t *testing.T) {
 // lookup — deleting under one owner/workspace must never remove another's row
 // that merely shares a name.
 func TestDeleteMemory_ScopedToOwnerAndWorkspace(t *testing.T) {
-	repo := New(&mockDB{db: memoryDB(t)})
+	db := memoryDB(t)
+	repo := New(&mockDB{db: db})
 	ctx := context.Background()
 
 	if _, err := repo.SaveMemory(ctx, memory(1, memUserID, memWorkspaceID, "MEMORY.md", "mine")); err != nil {
@@ -354,7 +373,8 @@ func TestDeleteMemory_ScopedToOwnerAndWorkspace(t *testing.T) {
 	if _, err := repo.SaveMemory(ctx, memory(2, memUserID, memOtherWSID, "MEMORY.md", "other workspace")); err != nil {
 		t.Fatalf("seed other workspace: %v", err)
 	}
-	if _, err := repo.SaveMemory(ctx, memory(3, memOtherUserID, memWorkspaceID, "MEMORY.md", "other owner")); err != nil {
+	theirs := memory(3, memOtherUserID, memWorkspaceID, "MEMORY.md", "other owner")
+	if err := db.Create(&theirs).Error; err != nil {
 		t.Fatalf("seed other owner: %v", err)
 	}
 
