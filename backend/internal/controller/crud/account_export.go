@@ -69,6 +69,9 @@ func (c *controller) ExportAccountData(ctx context.Context, req entity.ExportAcc
 	if uid == 0 {
 		return nil, fmt.Errorf("invalid request")
 	}
+	if entity.ExportsOff.File(addon.AccountFileKind) {
+		return nil, entity.ErrExportOff
+	}
 	person := cmp.Or(monoflake.IDFromBase62(req.PersonID).Int64(), uid)
 	// Before its turn, which one past the cap would only take from others.
 	counted, err := c.countExport(ctx, base.FileOf{UserID: uid, Kind: addon.AccountFileKind}, AccountMaxExportsPerDay, time.Now().UTC())

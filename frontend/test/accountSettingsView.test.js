@@ -290,6 +290,14 @@ describe('the account settings page', () => {
     }
   })
 
+  it('offers no export the admin switched off, nor before a deletion', async () => {
+    fetchUser.mockResolvedValue({ id: 'u1', name: 'Ada', email: 'ada@example.com', exportsOff: ['account'] })
+    route.query = { tab: 'profile' }
+    expect((await mount()).q('export-data')).toBeNull()
+    route.query = { tab: 'danger' }
+    expect((await mount()).q('danger-export')).toBeNull()
+  })
+
   it('says what does not come along, before the machines are enrolled elsewhere', async () => {
     route.query = { tab: 'profile' }
     const { q } = await mount()

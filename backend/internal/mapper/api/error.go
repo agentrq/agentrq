@@ -214,6 +214,9 @@ func FromErrorToStatus(err error) (int, string) {
 		// stop its calls.
 		code = http.StatusConflict
 		msg = entity.ErrAccountExportBusy.Error()
+	} else if errors.Is(err, entity.ErrExportOff) {
+		code = http.StatusForbidden
+		msg = entity.ErrExportOff.Error()
 	} else if errors.Is(err, entity.ErrAccountExportRunning) {
 		code = http.StatusConflict
 		msg = entity.ErrAccountExportRunning.Error()

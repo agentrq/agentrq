@@ -12,6 +12,7 @@ read this page first.
    lists.
 2. Open **Settings → Profile → Your Data** and choose **Export my data**. It
    downloads a `.json.gz` file. An export of v0.28.5 or later can be imported.
+   If the page says that the admin has switched exports off, ask them.
 3. On the new server, open the same page and choose **Import data**. The server
    checks the file and says what it would bring in and leave out. Nothing is
    written until you approve that. Open each trigger, workflow step and

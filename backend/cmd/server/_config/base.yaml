@@ -218,6 +218,11 @@ account:
   # The most such a file may be, in MB, up to 256; unpacked it may be eight
   # times that up to 128 MB, and four times beyond. The server needs memory for it: docs/SETUP_PRODUCTION.md says how much.
   importMaxMb: ${AGENTRQ_ACCOUNT_IMPORT_MAX_MB:16}
+  # true lets nobody export an account, a team or a project. Teams and projects
+  # then stay out of an account's file too. Imports go on.
+  exportsOff: ${AGENTRQ_ACCOUNT_EXPORTS_OFF:false}
+  teamExportsOff: ${AGENTRQ_TEAM_EXPORTS_OFF:false}
+  projectExportsOff: ${AGENTRQ_PROJECT_EXPORTS_OFF:false}
 
 # The token OpenAI gives a plugin submission to prove the MCP server's domain,
 # served at /.well-known/openai-apps-challenge. Empty serves 404.

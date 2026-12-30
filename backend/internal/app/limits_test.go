@@ -30,6 +30,7 @@ func resetLimits(t *testing.T) {
 		crud.AccountMaxExportsPerDay = crud.DefaultAccountMaxExportsPerDay
 		accountimport.MaxPerDay = accountimport.DefaultMaxPerDay
 		entity.AccountImportMaxMB = entity.DefaultAccountImportMaxMB
+		entity.ExportsOff = entity.ExportSwitches{}
 	})
 }
 
@@ -293,5 +294,27 @@ func TestAccountImportMaxMBIsReadFromItsEnvVar(t *testing.T) {
 		if err := applyLimits(cfg); err != nil || entity.AccountImportMaxMB != want {
 			t.Errorf("%q takes %d MB, %v", set, entity.AccountImportMaxMB, err)
 		}
+	}
+}
+
+func TestExportsAreSwitchedOffByTheirEnvVars(t *testing.T) {
+	for env, want := range map[string]entity.ExportSwitches{
+		"":                            {},
+		"AGENTRQ_ACCOUNT_EXPORTS_OFF": {Accounts: true}, "AGENTRQ_TEAM_EXPORTS_OFF": {Teams: true}, "AGENTRQ_PROJECT_EXPORTS_OFF": {Projects: true},
+	} {
+		t.Run(env, func(t *testing.T) {
+			resetLimits(t)
+			t.Setenv("ENV", "development")
+			if env != "" {
+				t.Setenv(env, "true")
+			}
+			cfg, err := loadLimits(t)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := applyLimits(cfg); err != nil || entity.ExportsOff != want {
+				t.Errorf("switched off %+v, %v", entity.ExportsOff, err)
+			}
+		})
 	}
 }

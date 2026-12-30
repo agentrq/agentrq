@@ -47,6 +47,10 @@ type DataFileQuery struct {
 	PersonID  int64
 	// Of is the id of the thing, 0 for an import that makes a new one.
 	Of int64
+	// Without names the add-ons whose data the server's admin lets into no
+	// export, such as "projects": Export leaves theirs out, and says so in a
+	// note. Empty but for Export.
+	Without []string
 }
 
 // DataFileWriter writes the data of a file: an object of lists and values, in

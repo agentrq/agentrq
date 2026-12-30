@@ -12,6 +12,7 @@ import { createApp, h, reactive } from 'vue'
 import { createPinia } from 'pinia'
 
 import ExportData from '../src/components/ExportData.vue'
+import { forgetUser } from '../src/api'
 import ImportData from '../src/components/ImportData.vue'
 import { useToasts } from '../src/composables/useToasts'
 
@@ -29,7 +30,8 @@ let app
 beforeEach(() => {
   vi.useFakeTimers({ now: new Date('2026-12-30T12:00:00Z'), toFake: ['setTimeout', 'clearTimeout', 'Date'] })
   calls = []
-  answers = { 'GET /data/team/import?of=t1': [[200, { import: null }]], 'GET /workspaces': [[200, { workspaces: [] }]] }
+  forgetUser()
+  answers = { 'GET /auth/user': [[200, { id: 'u1' }]], 'GET /data/team/import?of=t1': [[200, { import: null }]], 'GET /workspaces': [[200, { workspaces: [] }]] }
   vi.stubGlobal('fetch', vi.fn(async (url, init = {}) => {
     const call = `${init.method || 'GET'} ${String(url).replace('/api/v1', '')}`
     calls.push(call)
@@ -233,5 +235,17 @@ describe('exporting a file of an add-on\'s own', () => {
     q('export-data').click()
     await settle()
     expect(q('export-notes')).toBeNull()
+  })
+
+  it('is no button where the admin switched this kind off', async () => {
+    answers['GET /auth/user'] = [[200, { id: 'u1', exportsOff: ['team'] }]]
+    const props = reactive({ kind: 'team', of: 't1' })
+    const { q } = await mount(ExportData, props)
+    expect(q('export-data')).toBeNull()
+    expect(words(q('export-off'))).toBe('The admin of this server has switched this export off. Ask them if you need your data.')
+    props.kind = 'project'
+    await settle()
+    expect(q('export-off')).toBeNull()
+    expect(q('export-data')).not.toBeNull()
   })
 })

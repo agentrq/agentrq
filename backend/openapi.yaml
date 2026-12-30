@@ -934,6 +934,11 @@ paths:
                 type: string
                 format: binary
                 description: An AccountExport as JSON, gzipped.
+        '403':
+          description: The server's admin has switched this export off, with account.exportsOff
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
         '429':
           description: >
             The account already downloaded its data account.maxExportsPerDay
@@ -1067,7 +1072,7 @@ paths:
                 format: binary
                 description: 'JSON, gzipped: `kind`, `version`, `exportedAt` and `data`, in a shape of the add-on''s own.'
         '403':
-          description: The person may not do so with it
+          description: The person may not do so with it, or the server's admin has switched this export off
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -4723,6 +4728,10 @@ components:
             Every origin this server's web app is served at, lowercase, the
             one it hands out first. A link at any of them is a page of the
             app; another region's origin is never among them.
+        exportsOff:
+          type: array
+          items: { type: string }
+          description: The kinds of file the server's admin lets nobody export, of `account`, `team` and `project`.
         region:
           type: object
           description: The region the account is in. Absent on a server with no regions.
