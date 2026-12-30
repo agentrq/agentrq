@@ -18,6 +18,9 @@ const AccountImportMaxProblems = 50
 // brings in: whoever approves it is shown every one.
 const AccountImportMaxTriggers = 1000
 
+// AccountImportMaxSchedules is the same of the scheduled tasks that run again.
+const AccountImportMaxSchedules = 1000
+
 const (
 	// AccountImportMaxUpload is the most an upload may be, gzipped as it
 	// comes, and AccountImportMaxUnpacked the most it may unpack to, which is
@@ -29,6 +32,9 @@ const (
 	// server memory beside its text, a message a tenth of a task.
 	AccountImportMaxMessages = 500_000
 	AccountImportMaxRecords  = 100_000
+	// AccountImportMaxSkillFiles is how many files of skills an import
+	// stores: past it, a skill is left out. Each may be a request to a bucket.
+	AccountImportMaxSkillFiles = 10_000
 	// AccountImportMaxRecordBytes is about how much JSON one record may be, a
 	// task's messages counted one by one: it is held whole to be read.
 	AccountImportMaxRecordBytes = 16 << 20
@@ -89,13 +95,13 @@ type AccountImported struct {
 	Events     int `json:"events,omitempty"`
 	Triggers   int `json:"triggers,omitempty"`
 	Workflows  int `json:"workflows,omitempty"`
+	Skills     int `json:"skills,omitempty"`
 	// ActiveTriggers name every trigger that makes tasks here, each with its
 	// event and workspace.
 	ActiveTriggers []string `json:"activeTriggers,omitempty"`
 	// AddOns are what the add-ons' sections bring in.
 	AddOns []AccountImportedCount `json:"addOns,omitempty"`
-	// Schedules are the titles of the scheduled tasks that run again here, up
-	// to AccountImportMaxProblems, then how many more.
+	// Schedules are the titles of all the scheduled tasks that run again here.
 	Schedules []string `json:"schedules,omitempty"`
 	// Unchanged counts the records left as they are: older than the file
 	// the account imported last, or already the account's.
@@ -201,6 +207,8 @@ type (
 		Events    []AccountExportEvent
 		Workflows []AccountExportWorkflow
 		Triggers  map[int64]bool
+		// Skills are the ids of the account's, by name.
+		Skills map[string]int64
 	}
 
 	// AccountImportWorkspace is one of the account's workspaces.
@@ -246,8 +254,14 @@ type (
 		Triggers      []AccountExportTrigger
 		Workflows     []AccountExportWorkflow
 		WorkflowSteps []AccountExportWorkflowStep
+		// Skills have their files stored, but for a check's, which have none.
+		Skills          []AccountImportSkill
+		SkillWorkspaces []AccountImportSkillWorkspace
 		// Settings are whole groups of the person's.
 		Settings AccountSettings
+		// TargetTriggers are the triggers into the add-ons' targets, asked once
+		// the sections, which make the targets, are written; nil for none.
+		TargetTriggers func() []AccountExportTrigger
 		// Last is what the account keeps of the import, asked once all else is
 		// written; nil keeps nothing new.
 		Last func() AccountImportLast
@@ -258,6 +272,32 @@ type (
 	AccountImportTask struct {
 		AccountExportTask
 		CronDueAt int64
+	}
+
+	// AccountImportSkill is a skill coming in, with its files as they are
+	// stored.
+	AccountImportSkill struct {
+		AccountExportSkill
+		Description string
+		SourceType  string
+		TotalBytes  int
+		Files       []AccountImportSkillFile
+	}
+
+	AccountImportSkillFile struct {
+		ID        int64
+		Path      string
+		SizeBytes int
+		SHA256    string
+		StorageID string
+	}
+
+	// AccountImportSkillWorkspace turns a skill coming in on in a workspace
+	// of the account.
+	AccountImportSkillWorkspace struct {
+		ID          int64
+		SkillID     int64
+		WorkspaceID int64
 	}
 
 	// AccountImportMemory is a memory coming in.

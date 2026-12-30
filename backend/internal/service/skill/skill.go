@@ -119,6 +119,34 @@ func CheckContent(p string, content []byte) error {
 	return nil
 }
 
+// textFields are the fields of doc's mapping by keys whose value is text, or
+// the key it has twice.
+func textFields(doc yaml.Node, keys ...string) (fields map[string]string, twice string) {
+	fields = map[string]string{}
+	if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
+		return fields, ""
+	}
+	seen := map[string]bool{}
+	pairs := doc.Content[0].Content
+	for i := 0; i+1 < len(pairs); i += 2 {
+		key, value := pairs[i].Value, pairs[i+1]
+		if !slices.Contains(keys, key) {
+			continue
+		}
+		if seen[key] {
+			return nil, key
+		}
+		seen[key] = true
+		if value.Kind == yaml.AliasNode {
+			value = value.Alias
+		}
+		if value.Kind == yaml.ScalarNode && value.ShortTag() == "!!str" {
+			fields[key] = value.Value
+		}
+	}
+	return fields, ""
+}
+
 // ParseSkillFile reads a SKILL.md's frontmatter and checks it.
 //
 // dirName is what the skill is called when the frontmatter names nothing: the
@@ -139,14 +167,19 @@ func ParseSkillFile(content []byte, dirName string) (Frontmatter, error) {
 		return Frontmatter{}, fmt.Errorf("%s frontmatter is not closed; end it with a line of ---", FileName)
 	}
 
-	var raw map[string]any
-	if err := yaml.Unmarshal([]byte(rest[:end]), &raw); err != nil {
+	// Read, not decoded: that would expand every alias, which a small file can
+	// have a great many of.
+	var doc yaml.Node
+	if err := yaml.Unmarshal([]byte(rest[:end]), &doc); err != nil {
 		return Frontmatter{}, fmt.Errorf("%s frontmatter is not valid YAML: %v", FileName, err)
+	}
+	raw, twice := textFields(doc, "name", "description")
+	if twice != "" {
+		return Frontmatter{}, fmt.Errorf("%s frontmatter is not valid YAML: it has %s twice", FileName, twice)
 	}
 
 	var fm Frontmatter
-	description, _ := raw["description"].(string)
-	fm.Description = strings.TrimSpace(description)
+	fm.Description = strings.TrimSpace(raw["description"])
 	if fm.Description == "" {
 		return Frontmatter{}, fmt.Errorf("%s frontmatter needs a description: say what the skill does and when to use it, since that is how an agent decides to load it", FileName)
 	}
@@ -157,7 +190,7 @@ func ParseSkillFile(content []byte, dirName string) (Frontmatter, error) {
 		return Frontmatter{}, fmt.Errorf("%s description may not contain < or >", FileName)
 	}
 
-	name, _ := raw["name"].(string)
+	name := raw["name"]
 	if strings.TrimSpace(name) == "" {
 		name = dirName
 	}

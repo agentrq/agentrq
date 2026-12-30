@@ -13,6 +13,7 @@ import (
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/golang/mock/gomock"
 	"github.com/mustafaturan/monoflake"
 )
@@ -43,11 +44,11 @@ func expectExportReads(e *machineTelemetryEnv) {
 	e.repo.EXPECT().ListWorkspaces(gomock.Any(), testUserID, true).Return([]model.Workspace{}, nil)
 	e.repo.EXPECT().ExportMemories(gomock.Any(), testUserID).Return([]model.Memory{}, nil)
 	e.repo.EXPECT().ExportPanoDocs(gomock.Any(), testUserID, gomock.Any()).Return([]model.PanoDoc{}, nil)
-	expectEventReads(e, 4, nil)
+	expectEventReads(e, 6, nil)
 }
 
-// expectEventReads takes the first n of an export's four reads of events and
-// what follows from them, the last failing with err.
+// expectEventReads takes the first n of an export's reads of events and
+// what follows from them, and of skills, the last failing with err.
 func expectEventReads(e *machineTelemetryEnv, n int, err error) {
 	at := func(i int) error {
 		if i == n {
@@ -70,6 +71,12 @@ func expectEventReads(e *machineTelemetryEnv, n int, err error) {
 	if n > 3 {
 		e.repo.EXPECT().ExportWorkflowSteps(gomock.Any(), testUserID).Return([]model.WorkflowStep{{ID: 25, WorkflowID: 24, EventID: 21, WorkspaceID: 7, Title: "S", Assignee: "agent"}}, at(4))
 	}
+	if n > 4 {
+		e.repo.EXPECT().SearchSkills(gomock.Any(), testUserID, "", base.SkillFilter{}, 0, 0).Return(nil, int64(0), at(5))
+	}
+	if n > 5 {
+		e.repo.EXPECT().ListSkillWorkspaces(gomock.Any(), []int64{}).Return(nil, at(6))
+	}
 }
 
 // expectReadsBeforeEvents are an export's of an account with nothing.
@@ -90,7 +97,7 @@ func TestExportAccountData_GathersEverythingTheAccountOwns(t *testing.T) {
 	e.repo.EXPECT().ExportPresets(gomock.Any(), testUserID).Return([]model.Preset{{WorkspaceID: 0, Name: "review", Body: "Review it", CreatedAt: at}}, nil)
 	e.repo.EXPECT().ListWorkspaces(gomock.Any(), testUserID, true).Return([]model.Workspace{{ID: 7, Name: "Site", Description: "d", Icon: "i", WorkingDirectory: "/w", SelfLearningLoopNote: "n", ForkOfID: 3, CreatedAt: at, ArchivedAt: &archived, InputSendDelaySeconds: 10, AllowAllCommands: true,
 		NotificationSettings: []byte(`{"TaskCreated":true,"Channels":["pigeon","email"]}`)}}, nil)
-	expectEventReads(e, 4, nil)
+	expectEventReads(e, 6, nil)
 	e.repo.EXPECT().ExportMemories(gomock.Any(), testUserID).Return([]model.Memory{{WorkspaceID: 7, Name: "memory.md", Content: "# m", UpdatedAt: at}}, nil)
 	e.repo.EXPECT().ExportPanoDocs(gomock.Any(), testUserID, gomock.Any()).Return([]model.PanoDoc{{ID: 4, Title: "Plan", Markdown: "# p", CreatedAt: at, UpdatedAt: at}}, nil)
 	e.repo.EXPECT().ExportTasks(gomock.Any(), testUserID, int64(0), exportTaskPage).Return([]model.Task{
@@ -239,6 +246,8 @@ func TestExportAccountData_StopsAtTheFirstFailedRead(t *testing.T) {
 		{"triggers", func(e *machineTelemetryEnv) { expectReadsBeforeEvents(e); expectEventReads(e, 2, failed) }},
 		{"workflows", func(e *machineTelemetryEnv) { expectReadsBeforeEvents(e); expectEventReads(e, 3, failed) }},
 		{"workflow steps", func(e *machineTelemetryEnv) { expectReadsBeforeEvents(e); expectEventReads(e, 4, failed) }},
+		{"skills", func(e *machineTelemetryEnv) { expectReadsBeforeEvents(e); expectEventReads(e, 5, failed) }},
+		{"where skills are on", func(e *machineTelemetryEnv) { expectReadsBeforeEvents(e); expectEventReads(e, 6, failed) }},
 		{"tasks", func(e *machineTelemetryEnv) {
 			expectExportReads(e)
 			e.repo.EXPECT().ExportTasks(gomock.Any(), testUserID, int64(0), exportTaskPage).Return(nil, failed)
@@ -375,7 +384,7 @@ func TestExportAccountData_TellsThePersonOfAnotherAccountsExport(t *testing.T) {
 	e.repo.EXPECT().ListWorkspaces(gomock.Any(), testUserID, true).Return(nil, nil)
 	e.repo.EXPECT().ExportMemories(gomock.Any(), testUserID).Return(nil, nil)
 	e.repo.EXPECT().ExportPanoDocs(gomock.Any(), testUserID, gomock.Any()).Return(nil, nil)
-	expectEventReads(e, 4, nil)
+	expectEventReads(e, 6, nil)
 	e.repo.EXPECT().ExportTasks(gomock.Any(), testUserID, int64(0), exportTaskPage).Return(nil, nil)
 	req := exportRequest()
 	req.PersonID = monoflake.ID(person).String()

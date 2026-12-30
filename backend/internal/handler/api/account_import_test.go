@@ -113,7 +113,7 @@ func TestImportAccountData(t *testing.T) {
 	// Larger than any other body the API takes, and not Fiber's to read.
 	file := bytes.Repeat([]byte("0123456789abcdef"), 5<<20/16)
 	res, body := importCall(t, http.MethodPost, url, bytes.NewReader(file))
-	want := `{"import":{"status":"checked","counts":{"workspaces":0,"tasks":2,"messages":0,"memories":0,"presets":0,"panoDocs":0,"settings":0,"events":0,"triggers":0,"workflows":0,"activeTriggers":[],"addOns":[],"schedules":[],"unchanged":0,"skipped":["x"]},"reasons":[],"notes":[]}}`
+	want := `{"import":{"status":"checked","counts":{"workspaces":0,"tasks":2,"messages":0,"memories":0,"presets":0,"panoDocs":0,"settings":0,"events":0,"triggers":0,"workflows":0,"skills":0,"activeTriggers":[],"addOns":[],"schedules":[],"unchanged":0,"skipped":["x"]},"reasons":[],"notes":[]}}`
 	if res.StatusCode != http.StatusOK || body != want || res.Header.Get("Content-Type") != fiber.MIMEApplicationJSON {
 		t.Errorf("answered %d %s", res.StatusCode, body)
 	}

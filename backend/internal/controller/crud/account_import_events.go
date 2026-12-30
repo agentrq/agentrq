@@ -13,6 +13,7 @@ import (
 
 	"github.com/mustafaturan/monoflake"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/controller/agenttask"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/idgen"
@@ -40,6 +41,9 @@ type eventImport struct {
 	// start event here of each workflow here.
 	names, flows map[int64]string
 	starts       map[int64]int64
+	// targeted are the triggers into an add-on's target, for its section to
+	// bring in.
+	targeted []targetedTrigger
 }
 
 // known is whether a record made as its id says is from before the last file
@@ -115,12 +119,10 @@ func (a *accountImport) planWork(what string, w entity.AccountExportWork) (out e
 		return out, why
 	}
 	title := strings.TrimSpace(w.Title)
-	switch {
-	case title == "" || utf8.RuneCountInString(title) > taskTitleMaxChars:
-		return out, fmt.Sprintf("its title is empty, or longer than %d characters", taskTitleMaxChars)
-	case hasNUL(w.Title, w.Body):
-		return out, "it holds a NUL character"
-	case !agenttask.ValidAssignee(w.Assignee):
+	if why := badWork(title, w.Body); why != "" {
+		return out, why
+	}
+	if !agenttask.ValidAssignee(w.Assignee) {
 		return out, "its assignee is neither human nor agent"
 	}
 	if !agenttask.ValidAssignee(w.CreatedBy) {
@@ -177,6 +179,18 @@ func (a *accountImport) workPlace(id int64) (workspace int64, why string) {
 	return workspace, ""
 }
 
+// tooManyTriggers is why a trigger past those a person is shown stays out.
+var tooManyTriggers = fmt.Sprintf("an import brings in up to %d triggers", entity.AccountImportMaxTriggers)
+
+// placeName is the name here of a workspace of the file, which the file may
+// give another.
+func (a *accountImport) placeName(id int64) string {
+	if row := a.accountWorkspaces[a.dest[id]]; row.ID != 0 {
+		return row.Name
+	}
+	return a.workspaces[id].Name
+}
+
 func (a *accountImport) planTriggers(triggers []entity.AccountExportTrigger) {
 	seen := make(map[int64]bool, len(triggers))
 	for _, t := range triggers {
@@ -187,14 +201,14 @@ func (a *accountImport) planTriggers(triggers []entity.AccountExportTrigger) {
 		case t.ID == 0 || twice:
 			a.skip("%s is left out: its id is missing, or another trigger's", what)
 			continue
+		case t.TargetKind != "":
+			a.planTargeted(what, t)
+			continue
 		case a.state.Triggers[t.ID] || a.ev.known(t.ID):
 			a.n.Unchanged++
 			continue
 		case a.later(t.ID):
 			a.skip("%s is left out: %s", what, madeLater)
-			continue
-		case t.TargetKind != "":
-			a.skip("%s is left out: it starts work in a %.32q, which an import does not set up; make it again here", what, t.TargetKind)
 			continue
 		}
 		w, why := a.planWork(what, t.AccountExportWork)
@@ -204,15 +218,173 @@ func (a *accountImport) planTriggers(triggers []entity.AccountExportTrigger) {
 		}
 		if !w.Paused {
 			if len(a.n.ActiveTriggers) == entity.AccountImportMaxTriggers {
-				a.skip("%s is left out: an import brings in up to %d triggers", what, entity.AccountImportMaxTriggers)
+				a.skip("%s is left out: %s", what, tooManyTriggers)
 				continue
 			}
-			a.n.ActiveTriggers = append(a.n.ActiveTriggers, fmt.Sprintf("%s, on event %s in %s", w.Title, a.ev.names[t.EventID], a.workspaces[t.WorkspaceID].Name))
+			a.n.ActiveTriggers = append(a.n.ActiveTriggers, runs(w.Title, a.ev.names[t.EventID], "", a.placeName(t.WorkspaceID)))
 		}
 		id := a.c.idgen.NextID()
 		a.ev.triggers[t.ID] = id
 		a.rows.Triggers = append(a.rows.Triggers, entity.AccountExportTrigger{ID: id, AccountExportWork: w})
 	}
+}
+
+// targetedTrigger is a trigger of the file into an add-on's target: checked,
+// with its own id and its target's as the file has them. The add-on's section
+// says only where it goes, so what is shown is what is written.
+type targetedTrigger struct {
+	entity.AccountExportTrigger
+	// event is its event's name.
+	event string
+	// section is the one it is given to.
+	section string
+}
+
+// planTargeted keeps t for its add-on's section, or says why it stays out.
+func (a *accountImport) planTargeted(what string, t entity.AccountExportTrigger) {
+	event, ok := a.ev.events[t.EventID]
+	title := strings.TrimSpace(t.Title)
+	why := badWork(title, t.Body)
+	if !ok {
+		why = fmt.Sprintf("its event%s is not in your account", a.eventName(t.EventID))
+	}
+	switch {
+	case a.state.Triggers[t.ID] || why != "" && a.ev.known(t.ID):
+		a.n.Unchanged++
+	case a.later(t.ID):
+		a.skip("%s is left out: %s", what, madeLater)
+	case why != "":
+		a.skip("%s is left out: %s", what, why)
+	default:
+		a.ev.targeted = append(a.ev.targeted, targetedTrigger{event: a.ev.names[t.EventID], AccountExportTrigger: entity.AccountExportTrigger{
+			ID: t.ID, TargetKind: t.TargetKind, TargetID: t.TargetID,
+			AccountExportWork: entity.AccountExportWork{EventID: event, Title: title, Body: t.Body, Paused: t.Paused},
+		}})
+	}
+}
+
+// giveTargeted has each trigger into an add-on's target go to its section,
+// but for one from before the last file that section came in from.
+func (a *accountImport) giveTargeted(cutoffs map[string]time.Time) {
+	running := len(a.n.ActiveTriggers)
+	given := a.ev.targeted[:0]
+	for _, t := range a.ev.targeted {
+		what := fmt.Sprintf("trigger %q", t.Title)
+		for _, s := range a.c.addOns.AccountData {
+			if _, read := a.section(s); read && s.TriggerKind == t.TargetKind {
+				t.section = s.Name
+			}
+		}
+		switch cutoff := cutoffs[t.section]; {
+		case t.section == "" && a.ev.known(t.ID), t.section != "" && !cutoff.IsZero() && !idgen.Time(t.ID).After(cutoff):
+			a.n.Unchanged++
+			continue
+		case t.section == "":
+			a.skip("%s is left out: it starts work in a %.32q, which this server cannot bring in; make it again here", what, t.TargetKind)
+			continue
+		case !t.Paused && running == entity.AccountImportMaxTriggers:
+			a.skip("%s is left out: %s", what, tooManyTriggers)
+			continue
+		case !t.Paused:
+			running++
+		}
+		given = append(given, t)
+	}
+	a.ev.targeted = given
+}
+
+// triggersOf are the triggers given to the section of that name.
+func (a *accountImport) triggersOf(section string) []addon.AccountDataTrigger {
+	var out []addon.AccountDataTrigger
+	for _, t := range a.ev.targeted {
+		if t.section == section {
+			out = append(out, addon.AccountDataTrigger{ID: t.ID, EventID: t.EventID, TargetKind: t.TargetKind, TargetID: t.TargetID, Title: t.Title, Body: t.Body, Paused: t.Paused})
+		}
+	}
+	return out
+}
+
+// settleTargeted takes the triggers a section brings in, once all are checked,
+// into what the person is shown, and leaves the others out.
+func (a *accountImport) settleTargeted() {
+	for _, t := range a.ev.targeted {
+		what := fmt.Sprintf("trigger %q", t.Title)
+		target, comes := a.sections[t.section].Triggers[t.ID]
+		if !comes {
+			a.skip("%s is left out: the %s it starts work in does not come in; make it again here", what, t.TargetKind)
+			continue
+		}
+		a.n.Triggers++
+		if t.Paused {
+			a.skip("%s comes in paused, as whoever it worked for had left", what)
+			continue
+		}
+		a.n.ActiveTriggers = append(a.n.ActiveTriggers, runs(t.Title, t.event, t.TargetKind, target.Name))
+	}
+}
+
+// holdTargeted is why what a section answers of its triggers cannot be: one
+// it was not given, or, once it was checked, not what the person was shown.
+func (a *accountImport) holdTargeted(section string, checked, answered map[int64]addon.AccountDataTarget, writing bool) error {
+	given := map[int64]bool{}
+	for _, t := range a.ev.targeted {
+		if t.section == section {
+			given[t.ID] = true
+		}
+	}
+	same := !writing || len(checked) == len(answered)
+	for id, target := range answered {
+		if !given[id] {
+			return &entity.AccountImportRefused{Problems: []string{fmt.Sprintf("its %s name a trigger that is not among the file's triggers", section)}}
+		}
+		was, shown := checked[id]
+		if writing && (!shown || was.Name != target.Name || target.ID == 0) {
+			same = false
+		}
+	}
+	if !same {
+		return &entity.AccountImportRefused{Problems: []string{fmt.Sprintf("its %s would bring in other triggers than those shown", section)}}
+	}
+	return nil
+}
+
+// targetedRows are the triggers that came in with the sections, as they are
+// written.
+func (a *accountImport) targetedRows() []entity.AccountExportTrigger {
+	var out []entity.AccountExportTrigger
+	for _, t := range a.ev.targeted {
+		if target, comes := a.sections[t.section].Triggers[t.ID]; comes {
+			row := t.AccountExportTrigger
+			row.ID, row.TargetID = a.c.idgen.NextID(), target.ID
+			out = append(out, row)
+		}
+	}
+	return out
+}
+
+// runs is a trigger that makes work here, as whoever approves the import
+// reads it: quoted, so no title passes for another place.
+func runs(title, event, kind, place string) string {
+	where := fmt.Sprintf("%.*q", workspaceNameMaxChars, place)
+	switch {
+	case place == "":
+		where = "a " + kind
+	case kind != "":
+		where = kind + " " + where
+	}
+	return fmt.Sprintf("%q, on event %q, in %s", title, event, where)
+}
+
+// badWork is why the title and body of what makes work cannot be, "" when
+// they can.
+func badWork(title, body string) string {
+	switch {
+	case title == "" || utf8.RuneCountInString(title) > taskTitleMaxChars:
+		return fmt.Sprintf("its title is empty, or longer than %d characters", taskTitleMaxChars)
+	case hasNUL(title, body):
+		return "it holds a NUL character"
+	}
+	return ""
 }
 
 func (a *accountImport) planWorkflows(workflows []entity.AccountExportWorkflow, steps []entity.AccountExportWorkflowStep) {

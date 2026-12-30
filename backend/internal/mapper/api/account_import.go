@@ -59,7 +59,7 @@ func fromAccountImportedEntityToView(n entity.AccountImported) *view.AccountImpo
 	out := &view.AccountImportCounts{
 		Workspaces: n.Workspaces, Tasks: n.Tasks, Messages: n.Messages, Memories: n.Memories,
 		Presets: n.Presets, PanoDocs: n.PanoDocs, Settings: n.Settings, Unchanged: n.Unchanged,
-		Events: n.Events, Triggers: n.Triggers, Workflows: n.Workflows, ActiveTriggers: append([]string{}, n.ActiveTriggers...),
+		Events: n.Events, Triggers: n.Triggers, Workflows: n.Workflows, Skills: n.Skills, ActiveTriggers: append([]string{}, n.ActiveTriggers...),
 		AddOns: make([]view.AccountImportAddOnCount, len(n.AddOns)), Schedules: append([]string{}, n.Schedules...), Skipped: append([]string{}, n.Skipped...),
 	}
 	for i, a := range n.AddOns {
@@ -292,6 +292,9 @@ func (f *importFile) field(key string, out *entity.AccountExport) error {
 		return f.sections(out.Sections)
 	}
 	if known, err := f.eventField(key, out); known {
+		return err
+	}
+	if known, err := f.skillField(key, out); known {
 		return err
 	}
 	return f.skip()

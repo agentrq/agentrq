@@ -28,6 +28,8 @@ const (
 type AccountDataSection struct {
 	// Name is the add-on's, and the section's.
 	Name string
+	// TriggerKind is the kind of the add-on's trigger target, "" for none.
+	TriggerKind string
 	addon.AccountData
 }
 
@@ -78,6 +80,9 @@ func (a *accountImport) checkSections(tx base.Tx) error {
 	if a.file.HasEvents {
 		a.sectionCutoffs[eventsCutoff] = a.exportedAt
 	}
+	if a.file.HasSkills {
+		a.sectionCutoffs[skillsCutoff] = a.exportedAt
+	}
 	for _, s := range a.c.addOns.AccountData {
 		known[s.Name] = true
 		in, there := a.file.Sections[s.Name]
@@ -94,7 +99,8 @@ func (a *accountImport) checkSections(tx base.Tx) error {
 			a.skip("section %.64q is left out: this server does not have what it is for", name)
 		}
 	}
-	if err := a.runSections(before, func(s AccountDataSection, in addon.AccountDataImport) (addon.AccountDataResult, error) {
+	a.giveTargeted(before)
+	if err := a.runSections(before, false, func(s AccountDataSection, in addon.AccountDataImport) (addon.AccountDataResult, error) {
 		return s.Check(tx, in)
 	}); err != nil {
 		return err
@@ -106,6 +112,7 @@ func (a *accountImport) checkSections(tx base.Tx) error {
 			a.skip("%s", why)
 		}
 	}
+	a.settleTargeted()
 	a.countSections()
 	if !a.cutoff.IsZero() && a.nothing() {
 		a.refuseNothing()
@@ -116,7 +123,7 @@ func (a *accountImport) checkSections(tx base.Tx) error {
 // writeSections has each add-on write its section, checked already.
 func (a *accountImport) writeSections(tx base.Tx) error {
 	before := maps.Clone(a.sectionCutoffs)
-	err := a.runSections(before, func(s AccountDataSection, in addon.AccountDataImport) (addon.AccountDataResult, error) {
+	err := a.runSections(before, true, func(s AccountDataSection, in addon.AccountDataImport) (addon.AccountDataResult, error) {
 		return s.Write(tx, in)
 	})
 	if err != nil {
@@ -139,17 +146,25 @@ func (a *accountImport) countSections() {
 	}
 }
 
+// section is the file's section of s, and whether this server reads it.
+func (a *accountImport) section(s AccountDataSection) (in entity.AccountExportSection, read bool) {
+	in, there := a.file.Sections[s.Name]
+	return in, there && !in.TooLarge && in.Version >= 1 && in.Version <= s.Version
+}
+
 // runSections runs step for each section of the file an add-on here reads, in
 // the order the add-ons registered, each given the ids of those before it.
-func (a *accountImport) runSections(cutoffs map[string]time.Time, step func(AccountDataSection, addon.AccountDataImport) (addon.AccountDataResult, error)) error {
+// Writing, each is held to what it said of its triggers when it was checked.
+func (a *accountImport) runSections(cutoffs map[string]time.Time, writing bool, step func(AccountDataSection, addon.AccountDataImport) (addon.AccountDataResult, error)) error {
 	coming := make(map[int64]bool, len(a.rows.Tasks))
 	for _, t := range a.rows.Tasks {
 		coming[t.ID] = true
 	}
+	checked := a.sections
 	a.sections = map[string]addon.AccountDataResult{}
 	for _, s := range a.c.addOns.AccountData {
-		in, there := a.file.Sections[s.Name]
-		if !there || in.TooLarge || in.Version < 1 || in.Version > s.Version {
+		in, read := a.section(s)
+		if !read {
 			continue
 		}
 		var out addon.AccountDataResult
@@ -157,8 +172,8 @@ func (a *accountImport) runSections(cutoffs map[string]time.Time, step func(Acco
 			out, err = step(s, addon.AccountDataImport{
 				AccountID: a.uid, PersonID: a.person, Version: in.Version, Data: in.Data,
 				ExportedAt: a.exportedAt, Cutoff: cutoffs[s.Name],
-				Workspaces: maps.Clone(a.dest),
-				HasTask:    func(id int64) bool { return coming[id] || a.state.Tasks[id].Mine },
+				Workspaces: maps.Clone(a.dest), Events: maps.Clone(a.ev.events), Triggers: a.triggersOf(s.Name),
+				HasTask: func(id int64) bool { return coming[id] || a.state.Tasks[id].Mine },
 				NewID: func(section string, id int64) (int64, bool) {
 					became, ok := a.sections[section].IDs[id]
 					return became, ok
@@ -173,6 +188,10 @@ func (a *accountImport) runSections(cutoffs map[string]time.Time, step func(Acco
 		if err != nil {
 			return fmt.Errorf("the %s section: %w", s.Name, err)
 		}
+		if err := a.holdTargeted(s.Name, checked[s.Name].Triggers, out.Triggers, writing); err != nil {
+			return err
+		}
+		out.Triggers = maps.Clone(out.Triggers) // the add-on may use its own again
 		a.sections[s.Name] = out
 	}
 	return nil

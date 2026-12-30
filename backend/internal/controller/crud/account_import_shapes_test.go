@@ -95,6 +95,8 @@ func TestDropLater(t *testing.T) {
 		Tasks:      []entity.AccountExportTask{{ID: was}, {ID: late}},
 		Events:     []entity.AccountExportEvent{{ID: late}, {ID: was}}, Triggers: []entity.AccountExportTrigger{{ID: late}, {ID: was}},
 		Workflows: []entity.AccountExportWorkflow{{ID: was}, {ID: late}}, WorkflowSteps: []entity.AccountExportWorkflowStep{{ID: late, WorkflowID: was}, {ID: was, WorkflowID: was}, {ID: was, WorkflowID: late}},
+		Skills: []entity.AccountExportSkill{{ID: late}, {ID: was}}, SkillFiles: []entity.AccountExportSkillFile{{SkillID: was}, {SkillID: late}},
+		SkillWorkspaces: []entity.AccountExportSkillWorkspace{{SkillID: was, WorkspaceID: was}, {SkillID: late, WorkspaceID: was}, {SkillID: was, WorkspaceID: late}},
 	}
 	dropLater(e)
 	want := &entity.AccountExport{
@@ -106,6 +108,7 @@ func TestDropLater(t *testing.T) {
 		Tasks:      []entity.AccountExportTask{{ID: was}},
 		Events:     []entity.AccountExportEvent{{ID: was}}, Triggers: []entity.AccountExportTrigger{{ID: was}},
 		Workflows: []entity.AccountExportWorkflow{{ID: was}}, WorkflowSteps: []entity.AccountExportWorkflowStep{{ID: was, WorkflowID: was}},
+		Skills: []entity.AccountExportSkill{{ID: was}}, SkillFiles: []entity.AccountExportSkillFile{{SkillID: was}}, SkillWorkspaces: []entity.AccountExportSkillWorkspace{{SkillID: was, WorkspaceID: was}},
 	}
 	if !reflect.DeepEqual(e, want) {
 		t.Errorf("left %+v", e)

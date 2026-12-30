@@ -28,6 +28,14 @@ type AccountDataImport struct {
 	// Workspaces are the account's workspaces by the ids the file gives
 	// them. One that was left out is missing.
 	Workspaces map[int64]int64
+	// Events are the account's events by the ids the file gives them: those
+	// that come in, and those of a name the account had, which stay. One that
+	// was left out is missing.
+	Events map[int64]int64
+	// Triggers are the file's event triggers into the add-on's own targets,
+	// checked by the server. The section is no place for them: whoever
+	// approves the import is shown these.
+	Triggers []AccountDataTrigger
 	// HasTask is whether the account has the task: one keeps its id.
 	HasTask func(id int64) bool
 	// NewID is what an id of an earlier section became, by the add-on's
@@ -47,6 +55,35 @@ type AccountDataResult struct {
 	// IDs are the ids of the section and what each became, for the sections
 	// after it.
 	IDs map[int64]int64
+	// Triggers say where each of the AccountDataImport's Triggers goes that is
+	// to come in, by its id there. The server writes it, as it checked it, and
+	// says that any other is left out. An id that was not given, or a Write
+	// that names another trigger or target than Check did, refuses the import.
+	Triggers map[int64]AccountDataTarget
+}
+
+// AccountDataTrigger is an event trigger of the file into an add-on's target.
+type AccountDataTrigger struct {
+	// ID is the trigger's in the file, and EventID the account's event.
+	ID      int64
+	EventID int64
+	// TargetKind is the add-on's TriggerTarget's, and TargetID the target's id
+	// in the file: never one here.
+	TargetKind string
+	TargetID   int64
+	Title      string
+	Body       string
+	// Paused is whether it comes in paused.
+	Paused bool
+}
+
+// AccountDataTarget is the target here of a trigger that comes in: one of the
+// account's.
+type AccountDataTarget struct {
+	// ID may be 0 in Check, before the target is written.
+	ID int64
+	// Name is what the person who approves the import knows it by.
+	Name string
 }
 
 // AccountDataCount is how many of a kind come in, as in "Projects: 3".

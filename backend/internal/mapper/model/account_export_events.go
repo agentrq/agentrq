@@ -87,6 +87,7 @@ func statusOf(w entity.AccountExportWork) string {
 func fromImportedTriggerToModel(p entity.AccountImportPlan, t entity.AccountExportTrigger) model.EventTrigger {
 	return model.EventTrigger{
 		ID: t.ID, CreatedAt: p.Now, UpdatedAt: p.Now, UserID: p.UserID, EventID: t.EventID, EmitEventID: t.EmitEventID, WorkspaceID: t.WorkspaceID,
+		TargetKind: t.TargetKind, TargetID: t.TargetID,
 		Title: t.Title, Body: t.Body, Assignee: t.Assignee, CreatedBy: t.CreatedBy, Status: statusOf(t.AccountExportWork),
 		MadeForUserID: p.PersonID, ChangedForUserID: p.PersonID,
 	}

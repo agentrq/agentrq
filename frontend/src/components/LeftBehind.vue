@@ -36,7 +36,6 @@ const PARTS = [
     title: 'Set up again on the new server',
     items: [
       ['Machines', 'connect each machine to the new server by hand and add its custom agents, then choose machine and agent for each workspace again. Nothing in the file points to a machine.'],
-      ['Skills', 'import or write them again.'],
       ['Hooks', 'add them again and enter their inputs. Each gets a new URL and token, so change the address in the service that calls it.'],
       ['Connections', 'connect GitHub, GitLab, Slack, shared websites and browser notifications again, then Git Sync.'],
       ['Allowed tools and Allow all commands', 'turn them on again where you want them. A file never turns them on.'],

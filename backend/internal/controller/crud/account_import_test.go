@@ -96,7 +96,7 @@ func newImportEnv(t *testing.T, supervised bool, display string) *importEnv {
 			_ = sqlDB.Close()
 		}
 	})
-	if err := db.AutoMigrate(&model.Workspace{}, &model.Task{}, &model.Message{}, &model.Memory{}, &model.Preset{}, &model.PanoDoc{}, &model.Event{}, &model.EventTrigger{}, &model.Workflow{}, &model.WorkflowStep{}, &model.AccountLeaver{}, &model.AccountDeletion{}, &model.AccountSetting{}, &model.TaskStateTransition{}, &model.AccountImport{}); err != nil {
+	if err := db.AutoMigrate(&model.Workspace{}, &model.Task{}, &model.Message{}, &model.Memory{}, &model.Preset{}, &model.PanoDoc{}, &model.Event{}, &model.EventTrigger{}, &model.Workflow{}, &model.WorkflowStep{}, &model.Skill{}, &model.SkillFile{}, &model.WorkspaceSkill{}, &model.AccountLeaver{}, &model.AccountDeletion{}, &model.AccountSetting{}, &model.TaskStateTransition{}, &model.AccountImport{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := errors.Join(addontest.Accounts{}.Migrate(db), addontest.Accounts{}.Create(db, addon.Account{ID: impUser, Email: "ada@example.com"})); err != nil {

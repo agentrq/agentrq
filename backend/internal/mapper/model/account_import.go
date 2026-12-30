@@ -25,6 +25,7 @@ func FromAccountImportStateModelToEntity(m model.AccountImportState) entity.Acco
 		Settings:     entity.AccountSettings{},
 		Tasks:        fromHeldModelsToEntities(m.Tasks),
 		Runs:         m.Runs,
+		Skills:       make(map[string]int64, len(m.Skills)),
 		PanoDocs:     fromHeldModelsToEntities(m.PanoDocs),
 		Triggers:     make(map[int64]bool, len(m.Triggers)),
 	}
@@ -42,6 +43,9 @@ func FromAccountImportStateModelToEntity(m model.AccountImportState) entity.Acco
 	}
 	for _, w := range m.Workflows {
 		out.Workflows = append(out.Workflows, entity.AccountExportWorkflow{ID: w.ID, Name: w.Name, StartEventID: w.StartEventID})
+	}
+	for _, s := range m.Skills {
+		out.Skills[s.Name] = s.ID
 	}
 	for _, id := range m.Triggers {
 		out.Triggers[id] = true
@@ -133,6 +137,7 @@ func FromAccountImportPlanEntityToRows(p entity.AccountImportPlan, nextID func()
 			}
 		}),
 	}
+	addImportedSkills(&rows, p)
 	for _, e := range p.Events {
 		rows.Events = append(rows.Events, model.Event{ID: e.ID, CreatedAt: p.Now, UpdatedAt: p.Now, UserID: p.UserID, Name: e.Name, PayloadGuidelines: e.PayloadGuidelines})
 	}
@@ -157,6 +162,14 @@ func FromAccountImportPlanEntityToRows(p entity.AccountImportPlan, nextID func()
 	for _, name := range slices.Sorted(maps.Keys(p.Settings)) {
 		value, _ := json.Marshal(p.Settings[name]) // strings only: it cannot fail
 		rows.Settings = append(rows.Settings, model.AccountSetting{UserID: p.PersonID, Name: name, Value: string(value), UpdatedAt: p.Now})
+	}
+	if p.TargetTriggers != nil {
+		rows.TargetTriggers = func() (out []model.EventTrigger) {
+			for _, t := range p.TargetTriggers() {
+				out = append(out, fromImportedTriggerToModel(p, t))
+			}
+			return out
+		}
 	}
 	if p.Last != nil {
 		rows.Last = func() model.AccountImport {

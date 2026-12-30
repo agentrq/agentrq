@@ -355,6 +355,9 @@ func TooLargeToImport(e *entity.AccountExport, size, unpacked int) []string {
 	whole(unpacked > entity.AccountImportMaxUnpacked, "unpacks to more than "+mb(entity.AccountImportMaxUnpacked), "no more")
 	whole(e.Messages() > entity.AccountImportMaxMessages, fmt.Sprintf("has %d messages", e.Messages()), fmt.Sprintf("up to %d", entity.AccountImportMaxMessages))
 	whole(e.Records() > entity.AccountImportMaxRecords, fmt.Sprintf("has %d records beside its messages", e.Records()), fmt.Sprintf("up to %d", entity.AccountImportMaxRecords))
+	if len(e.SkillFiles) > entity.AccountImportMaxSkillFiles {
+		notes = append(notes, fmt.Sprintf("An import would leave out some skills of this file: they have %d files, and an import takes up to %d", len(e.SkillFiles), entity.AccountImportMaxSkillFiles))
+	}
 	for _, name := range slices.Sorted(maps.Keys(e.Sections)) {
 		if len(e.Sections[name].Data) > entity.AccountImportMaxSectionBytes {
 			notes = append(notes, fmt.Sprintf("An import would leave out the %s of this file: they are larger than %s", name, mb(entity.AccountImportMaxSectionBytes)))

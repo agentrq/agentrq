@@ -155,7 +155,7 @@ func (f *fakeAddOnAccountSkills) AccountSkillFiles(_ context.Context, uid int64,
 	return s, files, contents, nil
 }
 
-func (f *fakeAddOnAccountSkills) WriteAccountSkill(s model.Skill, files []SkillContent) (model.Skill, []model.SkillFile, []string, error) {
+func (f *fakeAddOnAccountSkills) WriteAccountSkill(_ context.Context, s model.Skill, files []SkillContent) (model.Skill, []model.SkillFile, []string, error) {
 	var rows []model.SkillFile
 	var keys []string
 	for i, file := range files {
@@ -334,7 +334,7 @@ func TestAddOnAccountSkills_OverTheServersStore(t *testing.T) {
 
 	// A skill written with no time is written as of now.
 	e.c.skillStorage = e.c.skillStorage.(*failingStorage).Service
-	if _, rows, _, err := e.c.WriteAccountSkill(model.Skill{ID: 9, UserID: skUser, Name: "x"}, []SkillContent{{Path: "SKILL.md", Content: []byte(md("x", "X."))}}); err != nil || rows[0].CreatedAt.IsZero() {
+	if _, rows, _, err := e.c.WriteAccountSkill(e.ctx, model.Skill{ID: 9, UserID: skUser, Name: "x"}, []SkillContent{{Path: "SKILL.md", Content: []byte(md("x", "X."))}}); err != nil || rows[0].CreatedAt.IsZero() {
 		t.Fatalf("written with no time: %+v, %v", rows, err)
 	}
 	// Reads that fail say so.

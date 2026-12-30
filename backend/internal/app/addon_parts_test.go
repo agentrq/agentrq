@@ -349,8 +349,11 @@ func TestCheckAddOnParts(t *testing.T) {
 func TestAddOnAccountData(t *testing.T) {
 	got := addOnCrud([]builtAddOn{
 		{name: "teams", parts: addon.Parts{AccountData: &addon.AccountData{Version: 2}}}, {name: "none"},
-		{name: "projects", parts: addon.Parts{AccountData: &addon.AccountData{Version: 1}}},
+		{name: "projects", parts: addon.Parts{AccountData: &addon.AccountData{Version: 1}, Triggers: &addon.TriggerTarget{Kind: "project"}}},
 	}).AccountData
+	if len(got) != 2 || got[0].TriggerKind != "" || got[1].TriggerKind != "project" {
+		t.Errorf("the sections' triggers are of %+v", got)
+	}
 	if len(got) != 2 || got[0].Name != "teams" || got[0].Version != 2 || got[1].Name != "projects" {
 		t.Errorf("sections %+v", got)
 	}

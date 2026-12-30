@@ -25,7 +25,7 @@ type AccountSkillStore interface {
 	// and answers s with its count and size, its file rows, and their
 	// blobs, to purge if s is never created. On a failure it purges what
 	// it wrote.
-	WriteAccountSkill(s model.Skill, files []SkillContent) (model.Skill, []model.SkillFile, []string, error)
+	WriteAccountSkill(ctx context.Context, s model.Skill, files []SkillContent) (model.Skill, []model.SkillFile, []string, error)
 }
 
 // SkillContent is a file of a skill and its content.
@@ -52,7 +52,7 @@ func (c *controller) AccountSkillFiles(ctx context.Context, uid int64, name stri
 	return s, files, contents, nil
 }
 
-func (c *controller) WriteAccountSkill(s model.Skill, files []SkillContent) (model.Skill, []model.SkillFile, []string, error) {
+func (c *controller) WriteAccountSkill(ctx context.Context, s model.Skill, files []SkillContent) (model.Skill, []model.SkillFile, []string, error) {
 	now := s.UpdatedAt
 	if now.IsZero() {
 		now = time.Now()
@@ -62,7 +62,11 @@ func (c *controller) WriteAccountSkill(s model.Skill, files []SkillContent) (mod
 	written := make([]string, 0, len(files))
 	for _, f := range files {
 		row := model.SkillFile{ID: c.idgen.NextID(), CreatedAt: now, UpdatedAt: now, SkillID: s.ID, Path: f.Path, Version: 1}
-		if err := c.storeSkillBlob(s, &row, f.Content); err != nil {
+		err := ctx.Err()
+		if err == nil {
+			err = c.storeSkillBlob(s, &row, f.Content)
+		}
+		if err != nil {
 			c.purge(written)
 			return model.Skill{}, nil, nil, err
 		}

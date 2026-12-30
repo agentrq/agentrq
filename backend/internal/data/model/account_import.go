@@ -42,6 +42,8 @@ type (
 		Events    []Event
 		Workflows []Workflow
 		Triggers  []int64
+		// Skills are the account's, their id and name only.
+		Skills []Skill
 	}
 
 	// AccountImportHeld is a row holding an id of the file: whether it is
@@ -63,7 +65,11 @@ type (
 		Workflows     []Workflow
 		Triggers      iter.Seq[EventTrigger]
 		WorkflowSteps iter.Seq[WorkflowStep]
-		Tasks         iter.Seq[Task]
+		// Skills have their files' content stored already.
+		Skills          []Skill
+		SkillFiles      iter.Seq[SkillFile]
+		WorkspaceSkills iter.Seq[WorkspaceSkill]
+		Tasks           iter.Seq[Task]
 		// Transitions start each task's history.
 		Transitions iter.Seq[TaskStateTransition]
 		Messages    iter.Seq[Message]
@@ -72,6 +78,9 @@ type (
 		PanoDocs    iter.Seq[PanoDoc]
 		// Settings replace the person's groups of the same name.
 		Settings []AccountSetting
+		// TargetTriggers are the triggers into the add-ons' targets, asked once
+		// Finish has them written; nil for none.
+		TargetTriggers func() []EventTrigger
 		// Last is what the account keeps of the import, asked once all else
 		// is written; nil keeps nothing new.
 		Last func() AccountImport

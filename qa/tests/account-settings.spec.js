@@ -190,7 +190,7 @@ test('an account\'s export is imported once it is approved', async ({ page }) =>
     for (; n > 0n; n /= 62n) text = digits[Number(n % 62n)] + text
     return text.padStart(11, '0')
   }
-  const [site, task, daily, event, trigger, workflow, step] = Array.from({ length: 7 }, id)
+  const [site, task, daily, event, trigger, workflow, step, skill] = Array.from({ length: 8 }, id)
   const ago = (minutes) => new Date(Date.now() - minutes * 60_000).toISOString()
   const name = unique('moved')
   const deployed = `deployed_${event.toLowerCase()}`
@@ -208,6 +208,9 @@ test('an account\'s export is imported once it is approved', async ({ page }) =>
     triggers: [{ id: trigger, ...work }],
     workflows: [{ id: workflow, name: `flow_${workflow.toLowerCase()}`, description: '', startEventId: event, layout: { [`event:${event}`]: { x: 40, y: 40 } } }],
     workflowSteps: [{ id: step, workflowId: workflow, ...work }],
+    skills: [{ id: skill, name: `skill-${skill.toLowerCase()}`, disabled: false, createdAt: ago(58), updatedAt: ago(58) }],
+    skillFiles: [{ skillId: skill, path: 'SKILL.md', content: `---\nname: skill-${skill.toLowerCase()}\ndescription: Checks a site\n---\n# Look at every page` }],
+    skillWorkspaces: [{ skillId: skill, workspaceId: site }],
     sections: { gone: { version: 1, data: [] } },
   }))
   const file = { name: 'agentrq-export.json.gz', mimeType: 'application/gzip', buffer: data }
@@ -217,7 +220,7 @@ test('an account\'s export is imported once it is approved', async ({ page }) =>
   await expect(page.getByTestId('import-counts')).toContainText('2 tasks')
   await expect(page.getByTestId('import-schedules')).toContainText('Daily report')
   await expect(page.getByTestId('import-skipped')).toContainText('gone')
-  await expect(page.getByTestId('import-triggers')).toContainText(`Check the site, on event ${deployed} in ${name}`)
+  await expect(page.getByTestId('import-triggers')).toContainText(`"Check the site", on event "${deployed}", in "${name}"`)
   await expect(page.getByTestId('import-skipped')).toContainText('Allow all commands of trigger "Check the site"')
   await shots(page, 'account-settings-import', page.getByTestId('import-confirm'))
   const workspaces = async () => (await (await page.request.get('/api/v1/workspaces')).json()).workspaces
@@ -236,6 +239,9 @@ test('an account\'s export is imported once it is approved', async ({ page }) =>
   await page.goto(`/workflows/${workflows.find((w) => w.name.startsWith('flow_')).id}`)
   await expect(page.getByText('Check the site').first()).toBeVisible()
   await shots(page, 'account-settings-imported-workflow', page.getByText('Check the site').first())
+
+  const read = await page.request.get(`/api/v1/skills/skill-${skill.toLowerCase()}/files/SKILL.md`)
+  expect(await read.text(), 'the skill, as it was').toContain('Look at every page')
 
   await page.goto('/settings?tab=profile')
   await page.getByTestId('import-file').setInputFiles(file)

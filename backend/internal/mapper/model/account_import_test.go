@@ -30,6 +30,7 @@ func TestAccountImportPlannerWorksOnEntities(t *testing.T) {
 		Workflows:  []model.Workflow{{ID: 8, Name: "release", StartEventID: 7}},
 		Triggers:   []int64{9},
 		PersonLeft: true,
+		Skills:     []model.Skill{{ID: 10, Name: "ship"}},
 		Last:       &model.AccountImport{ExportedAt: at, JobID: 9, Sections: `{"teams":"2026-12-07T10:00:00Z"}`, Result: `{"tasks":4}`},
 	}
 	want := entity.AccountImportState{
@@ -45,6 +46,7 @@ func TestAccountImportPlannerWorksOnEntities(t *testing.T) {
 		Workflows:    []entity.AccountExportWorkflow{{ID: 8, Name: "release", StartEventID: 7}},
 		Triggers:     map[int64]bool{9: true},
 		PersonLeft:   true,
+		Skills:       map[string]int64{"ship": 10},
 		Last:         &entity.AccountImportLast{ExportedAt: at, JobID: 9, Sections: map[string]time.Time{"teams": at}, Imported: entity.AccountImported{Tasks: 4}},
 	}
 	failing := error(errors.New("refused"))
@@ -150,5 +152,26 @@ func TestAccountImportJobKeepsItsStatusAndResult(t *testing.T) {
 	}
 	if got := FromAccountImportJobModelToEntity(model.AccountImportJob{Status: 77}); got.Status != entity.AccountImportFailed {
 		t.Errorf("an unknown status reads as %v", got.Status)
+	}
+}
+
+// The files of all skills are one row after another, and end when no more are
+// wanted.
+func TestImportedSkillFilesAreOneSequence(t *testing.T) {
+	rows := FromAccountImportPlanEntityToRows(entity.AccountImportPlan{Skills: []entity.AccountImportSkill{
+		{ID: 1, Files: []entity.AccountImportSkillFile{{ID: 10, Path: "SKILL.md"}, {ID: 11, Path: "a.md"}}},
+		{ID: 2, Files: []entity.AccountImportSkillFile{{ID: 12, Path: "SKILL.md"}}},
+	}}, func() int64 { return 1 })
+	var all, two []int64
+	for f := range rows.SkillFiles {
+		all = append(all, f.SkillID, f.ID)
+	}
+	for f := range rows.SkillFiles {
+		if two = append(two, f.ID); len(two) == 2 {
+			break
+		}
+	}
+	if !slices.Equal(all, []int64{1, 10, 1, 11, 2, 12}) || !slices.Equal(two, []int64{10, 11}) {
+		t.Errorf("the files are %v, the first two %v", all, two)
 	}
 }
