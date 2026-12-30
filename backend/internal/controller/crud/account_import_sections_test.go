@@ -80,7 +80,7 @@ func TestImportAccountData_Sections(t *testing.T) {
 	if len(teams.checked) != 1 || len(teams.written) != 0 || count(t, e, &model.Preset{}, "body = ?", "teams") != 0 {
 		t.Errorf("a check checked %d times and wrote %d", len(teams.checked), len(teams.written))
 	}
-	n.Older, n.AgentTexts, n.Approval = false, nil, "" // what only a check says
+	n.Older, n.PlainDocs, n.AgentTexts, n.Approval = false, false, nil, "" // what only a check says
 	if again, err := e.bring(ctx, impUser, 1, f); err != nil || !reflect.DeepEqual(again, n) {
 		t.Fatalf("the import answered %+v, %v; want the check's %+v", again, err, n)
 	}

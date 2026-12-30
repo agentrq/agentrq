@@ -110,37 +110,64 @@ func TestImportAccountData_ATaskThatWaitedDoesNotStart(t *testing.T) {
 }
 
 // A file turns nothing on that an agent may do unasked, and the person is told
-// which workspaces had it, each the first time only; a fork has its parent's.
+// which workspaces had it, in the last lines; a fork has its parent's.
 func TestImportAccountData_NamesTheWorkspacesThatAllowedMore(t *testing.T) {
 	e, ctx := newCutoffEnv(t), context.Background()
 	f := mondayFile()
 	for i := range f.Workspaces {
 		f.Workspaces[i].AllowAllCommands, f.Workspaces[i].AllowedTools = f.Workspaces[i].ID == monSite, true
 	}
-	only := entity.AccountExportWorkspace{ID: mfID(mon08, 80), Name: "Only commands", CreatedAt: mon08, AllowAllCommands: true}
-	fork := entity.AccountExportWorkspace{ID: mfID(mon08, 81), Name: "Fork", ForkOfID: monSite, CreatedAt: mon08, AllowAllCommands: true, AllowedTools: true}
-	f.Workspaces = append(f.Workspaces, only, fork)
+	f.Workspaces = append(f.Workspaces, entity.AccountExportWorkspace{ID: mfID(mon08, 81), Name: "Fork", ForkOfID: monSite, CreatedAt: mon08, AllowAllCommands: true, AllowedTools: true})
 	n, err := e.bring(ctx, impUser, 0, f)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := slices.Sorted(slices.Values(n.Skipped))
 	want := []string{
-		`Allow all commands and the allowed tools of workspace "Site" are left out: turn them on here if you want them`,
-		`Allow all commands of workspace "Only commands" is left out: turn it on here if you want it`,
-		`The allowed tools of workspace "supervisor" are left out: allow them here if you want them`,
+		`Allow all commands is off here, and was on there, in workspaces: "Site". Turn it on where you want it`,
+		`No tools are allowed here, and some were there, in workspaces: "supervisor", "Site". Allow them where you want them`,
 	}
-	if !slices.Equal(got, want) {
-		t.Errorf("left out %q", got)
+	if !slices.Equal(n.Skipped, want) {
+		t.Errorf("left out %q", n.Skipped)
 	}
 	if on := count(t, e, &model.Workspace{}, "user_id = ? AND name <> 'supervisor' AND (allow_all_commands = ? OR LENGTH(auto_allowed_tools) > 4)", impUser, true); on != 0 {
 		t.Errorf("%d workspaces allow something", on)
 	}
+
+	// Nothing new says only that; and what was turned on here is no more named.
+	same := *f
+	same.ExportedAt = mon12
+	_, err = e.bring(ctx, impUser, 0, &same)
+	if p := refusal(t, err); len(p) != 1 || p[0] != "nothing in it is newer than the file you imported last" {
+		t.Errorf("a file with nothing new: %q", p)
+	}
+	if err := e.db.Model(&model.Workspace{}).Where("user_id = ? AND name = ?", impUser, "Site").Updates(map[string]any{"allow_all_commands": true, "name": "My site"}).Error; err != nil {
+		t.Fatal(err)
+	}
 	later := tuesdayFile()
 	for i := range later.Workspaces {
-		later.Workspaces[i].AllowedTools = later.Workspaces[i].ID == monSite || later.Workspaces[i].ID == monSup
+		if later.Workspaces[i].ID == monSite {
+			later.Workspaces[i].AllowAllCommands, later.Workspaces[i].AllowedTools = true, true
+		}
 	}
-	if n, err := e.bring(ctx, impUser, 0, later); err != nil || slices.ContainsFunc(n.Skipped, func(s string) bool { return strings.Contains(s, "allowed tools") }) {
+	n, err = e.bring(ctx, impUser, 0, later)
+	if err != nil || len(n.Skipped) == 0 || n.Skipped[len(n.Skipped)-1] != `No tools are allowed here, and some were there, in workspaces: "My site". Allow them where you want them` ||
+		slices.ContainsFunc(n.Skipped, func(s string) bool { return strings.HasPrefix(s, "Allow all commands") }) {
 		t.Errorf("a later file says %q, %v", n.Skipped, err)
+	}
+}
+
+func TestCheckAccountImport_SaysWhenDocsLoseTheirLooks(t *testing.T) {
+	e, ctx := newCutoffEnv(t), context.Background()
+	f := mondayFile()
+	if n, err := e.check(ctx, impUser, f); err != nil || !n.PlainDocs {
+		t.Errorf("a file without: %v, %v", n.PlainDocs, err)
+	}
+	f.PanoDocs[0].TTLDays = 30
+	if n, err := e.check(ctx, impUser, f); err != nil || n.PlainDocs {
+		t.Errorf("a file with: %v, %v", n.PlainDocs, err)
+	}
+	f.PanoDocs = nil
+	if n, err := e.check(ctx, impUser, f); err != nil || n.PlainDocs {
+		t.Errorf("a file of no docs: %v, %v", n.PlainDocs, err)
 	}
 }

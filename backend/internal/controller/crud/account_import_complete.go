@@ -20,8 +20,8 @@ import (
 // file's export time follows, and its value is when it came in.
 const olderImport = "core.older:"
 
-// maxUnstartedNamed is how many tasks one line of what is left out names.
-const maxUnstartedNamed = 20
+// maxListed is how many names one line of what is left out has.
+const maxListed = 20
 
 // tooMuchCompleted is tooMuchText for the tasks an import completes.
 var tooMuchCompleted = fmt.Sprintf("the texts of the tasks an import completes are up to %d MB together", entity.AccountImportMaxCompletedText>>20)
@@ -119,13 +119,17 @@ func (a *accountImport) completeTask(t entity.AccountExportTask) bool {
 // reason: one for each task would push out what else is left out.
 func (a *accountImport) skipUnstarted() {
 	for _, why := range sortedKeys(a.unstarted) {
-		names := a.unstarted[why]
-		more := ""
-		if n := len(names) - maxUnstartedNamed; n > 0 {
-			names, more = names[:maxUnstartedNamed], fmt.Sprintf(" and %d more", n)
-		}
-		a.skip("what a task starts when it is done is left out, as %s: %s%s", why, strings.Join(names, ", "), more)
+		a.skip("what a task starts when it is done is left out, as %s: %s", why, listed(a.unstarted[why]))
 	}
+}
+
+// listed is names in a line, the first maxListed of them.
+func listed(names []string) string {
+	more := ""
+	if n := len(names) - maxListed; n > 0 {
+		names, more = names[:maxListed], fmt.Sprintf(" and %d more", n)
+	}
+	return strings.Join(names, ", ") + more
 }
 
 // starts says what the task here starts from now on, t naming the event and

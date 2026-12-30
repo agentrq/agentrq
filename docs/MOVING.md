@@ -95,7 +95,8 @@ hand: to update one from its repository again, import it from there and replace
 it.
 
 A Pano doc keeps its color and how long it lives, counted from the day of the
-import.
+import. A file of v0.36.0 or before does not say them: its docs come in yellow
+and with the new server's usual lifetime, and a later file does not change that.
 
 ## Teams and projects
 

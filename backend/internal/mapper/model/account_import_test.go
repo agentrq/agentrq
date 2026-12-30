@@ -20,7 +20,7 @@ func TestAccountImportPlannerWorksOnEntities(t *testing.T) {
 	at := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
 	state := model.AccountImportState{
 		Supervisor: model.Workspace{ID: 1},
-		Workspaces: []model.Workspace{{ID: 1, Name: "supervisor"}, {ID: 2, Name: "fork", ForkOfID: 3, ArchivedAt: &at, UpdatedAt: at, ClearContextDefault: true, InputSendDelaySeconds: 5, NotificationSettings: []byte(`{"TaskCreated":true}`)}},
+		Workspaces: []model.Workspace{{ID: 1, Name: "supervisor"}, {ID: 2, Name: "fork", ForkOfID: 3, ArchivedAt: &at, AllowAllCommands: true, AutoAllowedTools: []byte(`["Bash"]`), UpdatedAt: at, ClearContextDefault: true, InputSendDelaySeconds: 5, NotificationSettings: []byte(`{"TaskCreated":true}`)}},
 		Starting:   []model.Task{{ID: 5, Title: "Fix", Status: "cron", CronSchedule: "0 9 * * *", WorkspaceID: 2, UpdatedAt: at, WorkflowID: 8}, {ID: 6}},
 		Presets:    []model.Preset{{WorkspaceID: 1, Name: "ship", Body: "b", CreatedAt: at}},
 		Memories:   []model.Memory{{WorkspaceID: 1, Name: "memory.md", Content: "c", UpdatedAt: at}},
@@ -37,7 +37,7 @@ func TestAccountImportPlannerWorksOnEntities(t *testing.T) {
 	}
 	want := entity.AccountImportState{
 		SupervisorID: 1,
-		Workspaces:   []entity.AccountImportWorkspace{{ID: 1, Name: "supervisor"}, {ID: 2, Name: "fork", ForkOfID: 3, Archived: true, UpdatedAt: at, ClearContextDefault: true, InputSendDelaySeconds: 5, Notifications: &entity.NotificationSettings{TaskCreated: true}}},
+		Workspaces:   []entity.AccountImportWorkspace{{ID: 1, Name: "supervisor"}, {ID: 2, Name: "fork", ForkOfID: 3, Archived: true, AllowAllCommands: true, AllowedTools: true, UpdatedAt: at, ClearContextDefault: true, InputSendDelaySeconds: 5, Notifications: &entity.NotificationSettings{TaskCreated: true}}},
 		Starting:     map[int64]entity.AccountImportStarting{5: {Title: "Fix", Status: "cron", CronSchedule: "0 9 * * *", WorkspaceID: 2, UpdatedAt: at, Starts: true}, 6: {}},
 		Presets:      []entity.AccountExportPreset{{WorkspaceID: 1, Name: "ship", Body: "b", CreatedAt: at}},
 		Memories:     []entity.AccountExportMemory{{WorkspaceID: 1, Name: "memory.md", Content: "c", UpdatedAt: at}},
