@@ -173,8 +173,8 @@ func (b *boundedReader) Read(p []byte) (int, error) {
 type importFile struct {
 	bounded boundedReader
 	dec     *json.Decoder
-	// records and messages count what was read.
-	records, messages int
+	// records, messages and links count what was read.
+	records, messages, links int
 }
 
 // read goes on with r.

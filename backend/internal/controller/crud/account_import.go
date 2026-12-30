@@ -996,7 +996,7 @@ func (a *accountImport) planPanoDocs(docs []entity.AccountExportPanoDoc) {
 		}
 		d.TTLDays = min(d.TTLDays, PanoMaxTTLDays)
 		a.rows.PanoDocs = append(a.rows.PanoDocs, entity.AccountImportPanoDoc{
-			AccountExportPanoDoc: d, Excerpt: panoExcerpt(d.Markdown), ChecklistDone: done, ChecklistTotal: total,
+			AccountExportPanoDoc: d, FileMarkdown: d.Markdown, Excerpt: panoExcerpt(d.Markdown), ChecklistDone: done, ChecklistTotal: total,
 			ExpiresAt: a.now.AddDate(0, 0, d.TTLDays),
 		})
 	}

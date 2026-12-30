@@ -61,7 +61,7 @@ func (a *accountImport) agentTexts() []entity.AccountImportText {
 		add(entity.AccountImportTextPreset, in(p.WorkspaceID, p.Name), p.Body)
 	}
 	for _, d := range a.rows.PanoDocs {
-		add(entity.AccountImportTextPanoDoc, d.Title, d.Markdown)
+		add(entity.AccountImportTextPanoDoc, d.Title, d.FileMarkdown)
 	}
 	for _, e := range a.rows.Events {
 		if e.PayloadGuidelines != "" {

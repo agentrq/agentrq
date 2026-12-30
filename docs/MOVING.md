@@ -147,9 +147,10 @@ in this order:
 
 ## What stays behind
 
-Tool calls, plans and cards in messages, comments on Pano docs, and
-statistics. Also which person wrote a message, and the order you gave tasks by
-hand. A link in a text that names a workspace of the old server still does.
+Tool calls, plans and cards in messages, comments on Pano docs, and statistics.
+Also which person wrote a message, and the order you gave tasks by hand. A link
+in a text that names a workspace of the old server still does, but for a Pano
+doc's links to tasks.
 
 ## Limits
 

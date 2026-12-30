@@ -56,6 +56,9 @@ type (
 		Mine        bool
 		Leaving     bool
 		WorkspaceID int64
+		// Status and CronSchedule are a task's of the account.
+		Status       string
+		CronSchedule string
 	}
 
 	// AccountImportSettings is a workspace of the account's with the settings

@@ -5,6 +5,8 @@
 package api
 
 import (
+	"math"
+
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
 )
@@ -25,19 +27,33 @@ func (f *importFile) linkField(key string, out *entity.AccountExport) (known boo
 	switch key {
 	case "taskBlockers":
 		out.HasLinks = true
-		return true, f.array(func() error {
+		return true, f.items(&f.links, math.MaxInt, func() error {
 			var l view.AccountExportTaskBlocker
-			err := f.value(&l)
+			if err := f.value(&l); err != nil || !f.keepsLink(out) {
+				return err
+			}
 			out.TaskBlockers = append(out.TaskBlockers, entity.AccountExportTaskBlocker{TaskID: importID(l.TaskID), BlockerID: importID(l.BlockerID)})
-			return err
+			return nil
 		})
 	case "panoDocTasks":
-		return true, f.array(func() error {
+		return true, f.items(&f.links, math.MaxInt, func() error {
 			var l view.AccountExportPanoDocTask
-			err := f.value(&l)
+			if err := f.value(&l); err != nil || !f.keepsLink(out) {
+				return err
+			}
 			out.PanoDocTasks = append(out.PanoDocTasks, entity.AccountExportPanoDocTask{DocID: importID(l.DocID), TaskID: importID(l.TaskID), Unticked: l.Unticked})
-			return err
+			return nil
 		})
 	}
 	return false, nil
+}
+
+// keepsLink is whether the link just read is one of those an import takes; any
+// other is counted.
+func (f *importFile) keepsLink(out *entity.AccountExport) bool {
+	if f.links < entity.AccountImportMaxLinks {
+		return true
+	}
+	out.LinksDropped++
+	return false
 }

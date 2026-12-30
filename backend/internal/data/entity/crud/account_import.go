@@ -71,6 +71,9 @@ const (
 	// server memory beside its text, a message a tenth of a task.
 	AccountImportMaxMessages = 500_000
 	AccountImportMaxRecords  = 100_000
+	// AccountImportMaxLinks is how many links between tasks, and of docs to
+	// tasks, an import reads: more are left out, and refuse no file.
+	AccountImportMaxLinks = 200_000
 	// AccountImportMaxSkillFiles is how many files of skills an import
 	// stores: past it, a skill is left out. Each may be a request to a bucket.
 	AccountImportMaxSkillFiles = 10_000
@@ -433,6 +436,9 @@ type (
 		// Leaving is whether it is an account's that is being deleted.
 		Leaving     bool
 		WorkspaceID int64
+		// Status and CronSchedule are a task's of the account.
+		Status       string
+		CronSchedule string
 	}
 
 	// AccountImportLast is the account's last import: the export time of its
@@ -581,7 +587,11 @@ type (
 	// AccountImportPanoDoc is a doc coming in, with what the server keeps of
 	// it beside its markdown.
 	AccountImportPanoDoc struct {
+		// AccountExportPanoDoc has the Markdown with its paths to tasks here, and
+		// FileMarkdown is the file's own: a check and the import that follows make
+		// new workspaces of different ids, so only that one can be approved.
 		AccountExportPanoDoc
+		FileMarkdown                  string
 		Excerpt                       string
 		ChecklistDone, ChecklistTotal int
 		ExpiresAt                     time.Time

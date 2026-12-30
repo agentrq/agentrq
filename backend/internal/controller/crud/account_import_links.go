@@ -6,9 +6,14 @@ package crud
 
 import (
 	"fmt"
+	"regexp"
+	"strings"
+
+	"github.com/mustafaturan/monoflake"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agenttask"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/schedule"
 )
 
@@ -17,28 +22,64 @@ import (
 // linked to by itself: a person may have taken that away.
 func (a *accountImport) planLinks(p *taskPlan) {
 	a.planBlockers(p)
-	workspaces := make(map[int64]int64, len(a.rows.Tasks))
+	coming := make(map[int64]base.PanoTaskStatus, len(a.rows.Tasks))
 	for _, t := range a.rows.Tasks {
-		workspaces[t.ID] = t.WorkspaceID
+		coming[t.ID] = base.PanoTaskStatus{TaskID: t.ID, WorkspaceID: t.WorkspaceID, Status: t.Status}
 	}
 	docs := make(map[int64]bool, len(a.rows.PanoDocs))
+	links := a.file.PanoDocTasks
 	for _, d := range a.rows.PanoDocs {
 		docs[d.ID] = true
-	}
-	seen := map[[2]int64]bool{}
-	for _, l := range a.file.PanoDocTasks {
-		workspace, coming := workspaces[l.TaskID]
-		if !coming && a.state.Tasks[l.TaskID].Mine {
-			workspace = a.state.Tasks[l.TaskID].WorkspaceID
+		if !a.file.HasLinks {
+			// An older file's docs still name the tasks of their items.
+			for _, id := range panoAssignedTaskIDs(d.Markdown) {
+				links = append(links, entity.AccountExportPanoDocTask{DocID: d.ID, TaskID: id})
+			}
 		}
+	}
+	// find is a task of the file as it is here once it is in.
+	find := func(id int64) (t base.PanoTaskStatus, isNew, ok bool) {
+		if t, isNew = coming[id]; isNew {
+			return t, true, true
+		}
+		h := a.state.Tasks[id]
+		return base.PanoTaskStatus{TaskID: id, WorkspaceID: h.WorkspaceID, Status: h.Status}, false, h.Mine
+	}
+	of := map[int64][]base.PanoTaskStatus{}
+	seen := map[[2]int64]bool{}
+	for _, l := range links {
+		task, isNew, ok := find(l.TaskID)
 		pair := [2]int64{l.DocID, l.TaskID}
-		if workspace == 0 || seen[pair] || !docs[l.DocID] && !(coming && a.state.PanoDocs[l.DocID].Mine) {
+		if !ok || seen[pair] || !docs[l.DocID] && !(isNew && a.state.PanoDocs[l.DocID].Mine) {
 			continue
 		}
 		seen[pair] = true
-		a.rows.PanoDocTasks = append(a.rows.PanoDocTasks, entity.AccountImportPanoDocTask{AccountExportPanoDocTask: l, ID: a.c.idgen.NextID(), WorkspaceID: workspace})
+		task.Unticked = l.Unticked
+		of[l.DocID] = append(of[l.DocID], task)
+		a.rows.PanoDocTasks = append(a.rows.PanoDocTasks, entity.AccountImportPanoDocTask{AccountExportPanoDocTask: l, ID: a.c.idgen.NextID(), WorkspaceID: task.WorkspaceID})
+	}
+	for i := range a.rows.PanoDocs {
+		d := &a.rows.PanoDocs[i]
+		moved := panoTaskTarget.ReplaceAllStringFunc(d.Markdown, func(link string) string {
+			id := monoflake.IDFromBase62(link[strings.LastIndexByte(link, '/')+1:]).Int64()
+			if t, _, ok := find(id); ok {
+				return "](" + panoTaskPath(t.WorkspaceID, id)
+			}
+			return link
+		})
+		if len(moved) <= PanoMaxMarkdownBytes {
+			d.Markdown, d.Excerpt = moved, panoExcerpt(moved)
+		}
+		d.ChecklistDone, _ = panoChecklist(panoOverlay(d.Markdown, of[d.ID]))
+	}
+	if n := a.file.LinksDropped; n > 0 {
+		a.skip("%d links of tasks to each other and to Pano docs are left out, as an import takes up to %d", n, entity.AccountImportMaxLinks)
 	}
 }
+
+// panoTaskTarget is a link to a task in a doc's markdown, up to its id's end: an
+// item is its task's only by the whole path, with the workspace's id here.
+var panoTaskTarget = regexp.MustCompile(`\]\(/workspaces/[0-9A-Za-z]+/tasks/[0-9A-Za-z]+`)
 
 // planBlockers has each task that comes in wait on what it waited on, as far
 // as that is here, held to the rules of agenttask.CheckBlockers. As only tasks
@@ -54,8 +95,12 @@ func (a *accountImport) planBlockers(p *taskPlan) {
 			continue
 		}
 		seen[pair] = true
-		here := p.fates[l.BlockerID] == taskNew || p.fates[l.BlockerID] == taskHere
-		if !here || schedule.Repeats(p.byID[l.BlockerID].CronSchedule) || len(waits[l.TaskID]) == agenttask.MaxBlockers {
+		cron, here := p.byID[l.BlockerID].CronSchedule, p.fates[l.BlockerID] == taskNew
+		if p.fates[l.BlockerID] == taskHere {
+			// It may have been set to repeat here since.
+			cron, here = a.state.Tasks[l.BlockerID].CronSchedule, true
+		}
+		if !here || schedule.Repeats(cron) || len(waits[l.TaskID]) == agenttask.MaxBlockers {
 			short[l.TaskID] = true
 			continue
 		}

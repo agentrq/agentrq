@@ -80,7 +80,7 @@ func FromAccountImportStateModelToEntity(m model.AccountImportState) entity.Acco
 func fromHeldModelsToEntities(m map[int64]model.AccountImportHeld) map[int64]entity.AccountImportHeld {
 	out := make(map[int64]entity.AccountImportHeld, len(m))
 	for id, h := range m {
-		out[id] = entity.AccountImportHeld{Mine: h.Mine, Leaving: h.Leaving, WorkspaceID: h.WorkspaceID}
+		out[id] = entity.AccountImportHeld(h)
 	}
 	return out
 }

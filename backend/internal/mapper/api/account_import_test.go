@@ -190,3 +190,20 @@ func TestAccountImportTextRequest(t *testing.T) {
 		}
 	}
 }
+
+// Links past the most an import reads are counted, and refuse nothing.
+func TestAccountImportFile_ReadsSoManyLinks(t *testing.T) {
+	var b strings.Builder
+	b.WriteString(`{"version":1,"exportedAt":"2026-11-28T10:00:00Z","taskBlockers":[`)
+	for i := range entity.AccountImportMaxLinks + 2 {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(`{}`)
+	}
+	b.WriteString(`],"panoDocTasks":[{"docId":"4"}],"tasks":[{"id":"5"}]}`)
+	out := FromAccountImportFileToEntity(strings.NewReader(b.String()))
+	if out == nil || len(out.TaskBlockers) != entity.AccountImportMaxLinks || len(out.PanoDocTasks) != 0 || out.LinksDropped != 3 || len(out.Tasks) != 1 || out.Records() != 1 {
+		t.Fatal("not read as it should be")
+	}
+}

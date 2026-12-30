@@ -92,7 +92,9 @@ type (
 		SkillWorkspaces []AccountExportSkillWorkspace
 		// TaskBlockers and PanoDocTasks are links, each a record of its own.
 		// HasLinks is HasEvents of them, and of the color and lifetime of docs.
+		// LinksDropped counts those of a file past AccountImportMaxLinks.
 		HasLinks     bool
+		LinksDropped int
 		TaskBlockers []AccountExportTaskBlocker
 		PanoDocTasks []AccountExportPanoDocTask
 		Tasks        []AccountExportTask
@@ -322,7 +324,7 @@ type (
 func (e *AccountExport) Records() int {
 	return len(e.Presets) + len(e.Workspaces) + len(e.Memories) + len(e.PanoDocs) + len(e.Tasks) + len(e.Sections) +
 		len(e.Events) + len(e.Triggers) + len(e.Workflows) + len(e.WorkflowSteps) +
-		len(e.Skills) + len(e.SkillFiles) + len(e.SkillWorkspaces) + len(e.TaskBlockers) + len(e.PanoDocTasks)
+		len(e.Skills) + len(e.SkillFiles) + len(e.SkillWorkspaces)
 }
 
 // Messages is how many messages e's tasks have.

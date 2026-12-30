@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mustafaturan/monoflake"
+
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
@@ -135,6 +137,80 @@ func TestImportAccountData_DocsKeepTheirTasks(t *testing.T) {
 	}
 	if !slices.Equal(got, [][2]int64{{monDoc, tueNew}, {tueDoc, monFix}}) {
 		t.Errorf("linked %v", got)
+	}
+}
+
+// An item of a doc is its task's only by the whole path, so the paths follow
+// the tasks to their workspaces here; a file from before links has them made
+// from the items.
+func TestImportAccountData_ADocsItemsFollowTheirTasks(t *testing.T) {
+	for _, linked := range []bool{true, false} {
+		e, ctx := newCutoffEnv(t), context.Background()
+		item := func(ws, task int64, status string) string {
+			return "- [ ] Ship → [@Site](" + panoTaskPath(ws, task) + ` "` + status + `")`
+		}
+		f := mondayFile()
+		var done, open int64 = monFix, mfID(mon09, 201)
+		f.Tasks = append(f.Tasks, waiting(open, "Open"))
+		gone := item(monSite, mfID(mon09, 202), "ongoing")
+		f.PanoDocs[0].Markdown = strings.Join([]string{item(monSite, done, "ongoing"), item(monSite, open, "ongoing"), gone, "See [it](" + panoTaskPath(monSite, done) + ")"}, "\n")
+		if f.HasLinks = linked; linked {
+			f.PanoDocTasks = []entity.AccountExportPanoDocTask{{DocID: monDoc, TaskID: done}, {DocID: monDoc, TaskID: open}}
+		}
+		if _, err := e.bring(ctx, impUser, 0, f); err != nil {
+			t.Fatal(err)
+		}
+		var task model.Task
+		var doc model.PanoDoc
+		if err := errors.Join(e.db.Take(&task, done).Error, e.db.Take(&doc, monDoc).Error); err != nil {
+			t.Fatal(err)
+		}
+		want := strings.Join([]string{item(task.WorkspaceID, done, "ongoing"), item(task.WorkspaceID, open, "ongoing"), gone, "See [it](" + panoTaskPath(task.WorkspaceID, done) + ")"}, "\n")
+		if task.WorkspaceID == monSite || doc.Markdown != want || doc.ChecklistDone != 1 || doc.ChecklistTotal != 3 || doc.Excerpt != panoExcerpt(want) {
+			t.Errorf("linked %v: the doc is %q, %d of %d done", linked, doc.Markdown, doc.ChecklistDone, doc.ChecklistTotal)
+		}
+		if n := count(t, e, &model.PanoDocTask{}, "doc_id = ?", monDoc); n != 2 {
+			t.Errorf("linked %v: %d links", linked, n)
+		}
+	}
+}
+
+// Paths of a forged file may be shorter than those here: a doc never outgrows
+// its limit by them.
+func TestImportAccountData_ADocStaysWithinItsLimit(t *testing.T) {
+	e := newCutoffEnv(t)
+	f := mondayFile()
+	short := "[a](/workspaces/1/tasks/" + monoflake.ID(monFix).String() + ")"
+	f.PanoDocs[0].Markdown = short + strings.Repeat("x", PanoMaxMarkdownBytes-len(short))
+	if _, err := e.bring(context.Background(), impUser, 0, f); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, e, &model.PanoDoc{}, "markdown = ?", f.PanoDocs[0].Markdown); n != 1 {
+		t.Error("the doc did not stay as it was")
+	}
+}
+
+// What repeats here never completes, whatever the file says of it.
+func TestImportAccountData_NoTaskWaitsOnOneThatRepeatsHere(t *testing.T) {
+	e, ctx := newCutoffEnv(t), context.Background()
+	if _, err := e.bring(ctx, impUser, 0, mondayFile()); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.db.Model(&model.Task{}).Where("id = ?", monFix).Updates(map[string]any{"status": "cron", "cron_schedule": "0 9 * * *"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	later := tuesdayFile()
+	later.Tasks = append(later.Tasks, waiting(tueOnly, "Late"))
+	later.TaskBlockers = []entity.AccountExportTaskBlocker{{TaskID: tueOnly, BlockerID: monFix}}
+	later.LinksDropped = 3
+	n, err := e.bring(ctx, impUser, 1, later)
+	if err != nil || len(waitsOn(t, e)) != 0 {
+		t.Fatalf("%v wait, %v", waitsOn(t, e), err)
+	}
+	for _, want := range []string{`so they no longer wait for it: "Late"`, "3 links of tasks to each other and to Pano docs are left out"} {
+		if !slices.ContainsFunc(n.Skipped, func(s string) bool { return strings.Contains(s, want) }) {
+			t.Errorf("left out %q, want %q", n.Skipped, want)
+		}
 	}
 }
 
