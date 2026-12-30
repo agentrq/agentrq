@@ -141,6 +141,8 @@ func (h *handler) addOnAccount(ctx context.Context, p addon.Person) (addon.User,
 		return addon.User{}, addon.ErrNoAccountInRegion
 	case errors.Is(err, entity.ErrLicenseUserLimit):
 		return addon.User{}, addon.ErrLicenseUserLimit
+	case errors.Is(err, entity.ErrSignUpsOff):
+		return addon.User{}, addon.ErrSignUpsOff
 	case err != nil:
 		return addon.User{}, err
 	}

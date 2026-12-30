@@ -137,7 +137,8 @@ func init() {
   - `Users` and `UserByEmail` (ignoring case), accounts' names, addresses and
     pictures (a picture an add-on reads from a table of accounts itself is passed through
     `storedlink.Read`, `backend/storedlink`, before it is answered); `LockUser`, an account's row held until a transaction ends;
-    `Seats`, the license's user limit and the accounts taken. They answer from
+    `Seats`, the license's user limit and the accounts taken, with none free
+    while the admin takes no new accounts. They answer from
     wherever the accounts are kept: read them there, never from the `users`
     table, and once the server runs, not in `Build`, when the add-on that keeps
     them may not be built yet.
@@ -368,7 +369,8 @@ func init() {
   - `ReservedSeats`, the addresses holding one of the license's seats with no
     account yet, such as an open invitation's, so a stranger's sign-up does
     not take it. Sign-up counts each address once, across add-ons, and none
-    with an account or signing up.
+    with an account or signing up. While the admin takes no new accounts only
+    these addresses can sign up: reserve none that `Seats` had no room for.
   - `ConsentLabels`, the names the OAuth consent page writes beside an
     account's workspaces (`Labels`, by workspace id), the word shown for one
     that could mislead (`Unnamed`), and what they name for its search
@@ -597,7 +599,7 @@ func callback(c fiber.Ctx) error {
 	person, err := exchange(c.Query("code"), h.SignIn.CallbackURL(c, "/google/callback"))
 	// ... refuse an address the provider did not verify
 	user, err := h.SignIn.Account(c.Context(), addon.Person{Email: person.Email, SignUpRegion: started.SignUpRegion})
-	// ... refuse ErrLicenseUserLimit, ErrNoAccountInRegion and ErrRootAccount
+	// ... refuse ErrLicenseUserLimit, ErrSignUpsOff, ErrNoAccountInRegion and ErrRootAccount
 	if err := h.SignIn.Start(c, addon.NewSession{User: user, Method: "google"}); err != nil {
 		return err
 	}

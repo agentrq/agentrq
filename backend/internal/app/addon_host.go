@@ -374,7 +374,7 @@ func (s *addOnServices) PostTask(ctx context.Context, t addon.NewTask) (addon.Po
 // taskReads are the host's task reads, over the controller as it is when
 // one runs: it is made after the hosts. Team mode reads through them too.
 func (s *addOnServices) taskReads() addonread.Reads {
-	return addonread.New(func() addonread.Owner { return s.workspaces }, s.repo, s.cfg.LicenseSvc)
+	return addonread.New(func() addonread.Owner { return s.workspaces }, s.repo, s.cfg.LicenseSvc, s.cfg.Account.SignUpsOff)
 }
 
 // addOnError is a server's error as an add-on reads it: not found as

@@ -294,7 +294,7 @@ const words = (key) => configWords(settingPath(key))
  * sorted by name, puts them: the setting, and the one it follows. A block's
  * enabled switch always comes first.
  */
-const AFTER = { 'auth.mcpJwtSecret': 'apiJwtSecret' }
+const AFTER = { 'auth.mcpJwtSecret': 'apiJwtSecret', 'account.signUpUrl': 'signUpsOff' }
 
 /**
  * Blocks whose settings read best in sections, by block: each section's

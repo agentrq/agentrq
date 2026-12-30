@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -64,7 +65,7 @@ func (c *controller) seatsTaken(ctx context.Context, email string, now time.Time
 	seen := map[string]bool{email: true}
 	var others []string
 	for _, a := range reserved {
-		a = strings.ToLower(strings.TrimSpace(a))
+		a = foldEmail(a)
 		if a != "" && !seen[a] {
 			seen[a] = true
 			others = append(others, a)
@@ -79,6 +80,19 @@ func (c *controller) seatsTaken(ctx context.Context, email string, now time.Time
 	}
 	return users + int64(len(others)) - known, nil
 }
+
+// holdsSeat is whether an add-on reserves a seat for email, as for one with an
+// open invitation.
+func (c *controller) holdsSeat(ctx context.Context, email string, now time.Time) (bool, error) {
+	if c.addOns.ReservedSeats == nil {
+		return false, nil
+	}
+	reserved, err := c.addOns.ReservedSeats(ctx, now)
+	return slices.ContainsFunc(reserved, func(a string) bool { return foldEmail(a) == foldEmail(email) }), err
+}
+
+// foldEmail is an address as two are compared here.
+func foldEmail(email string) string { return strings.ToLower(strings.TrimSpace(email)) }
 
 // heardMessage tells the add-ons of a message saved on task t.
 func (c *controller) heardMessage(ctx context.Context, t model.Task, m model.Message) {

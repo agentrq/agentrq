@@ -46,11 +46,11 @@
           </p>
         </div>
         <div class="hidden lg:block mb-8">
-          <h1 class="text-[26px] font-bold leading-tight tracking-tight text-gray-900 dark:text-zinc-50 mb-2">{{ admin ? 'Admin sign in' : signUp ? 'Create your account' : 'Sign in' }}</h1>
-          <p v-if="!(admin && rootClosed)" class="text-sm text-gray-500 dark:text-zinc-400">{{ admin ? (adminOidc ? 'Continue with your admin account, or paste the root access token.' : 'Paste the root access token of this server.') : signUp ? 'Set up your workspaces and agents.' : 'Continue to your workspaces and agents.' }}</p>
+          <h1 class="text-[26px] font-bold leading-tight tracking-tight text-gray-900 dark:text-zinc-50 mb-2">{{ admin ? 'Admin sign in' : signUp ? signUpTitle : 'Sign in' }}</h1>
+          <p v-if="!(admin && rootClosed) && !(signUp && signUpsOff)" class="text-sm text-gray-500 dark:text-zinc-400">{{ admin ? (adminOidc ? 'Continue with your admin account, or paste the root access token.' : 'Paste the root access token of this server.') : signUp ? 'Set up your workspaces and agents.' : 'Continue to your workspaces and agents.' }}</p>
         </div>
 
-        <h1 v-if="signUp" class="mb-6 text-center text-lg font-bold text-gray-900 dark:text-zinc-50 lg:hidden">Create your account</h1>
+        <h1 v-if="signUp" class="mb-6 text-center text-lg font-bold text-gray-900 dark:text-zinc-50 lg:hidden">{{ signUpTitle }}</h1>
 
         <div ref="step" class="space-y-4">
           <div v-if="loadingConfig" class="flex flex-col items-center gap-3 py-6">
@@ -82,21 +82,26 @@
               <router-link :to="{ path: '/login', query: { ...route.query, chooseRegion: '1' } }" aria-label="Change region" :class="TEXT_LINK">Change</router-link>
             </p>
 
-            <div v-if="noAccount" role="alert" data-test="no-account" class="p-4 border border-gray-200 dark:border-zinc-700 rounded-2xl space-y-3 text-sm text-gray-500 dark:text-zinc-400">
-              <div>
+            <div v-if="noAccount || noNewAccounts" role="alert" :data-test="noAccount ? 'no-account' : 'sign-ups-off'" class="p-4 border border-gray-200 dark:border-zinc-700 rounded-2xl space-y-3 text-sm text-gray-500 dark:text-zinc-400">
+              <div v-if="noAccount">
                 <p class="font-bold text-gray-900 dark:text-zinc-50">No account in {{ regions.current.name }}</p>
                 <p class="mt-1">{{ regions.others.length ? 'Create one here, or sign in to the region your account is in.' : 'Create one, or sign in with another account.' }}</p>
               </div>
-              <ul class="space-y-2">
-                <li>
+              <div v-else>
+                <p><SignUpsOff :url="signUpUrl" /></p>
+                <!-- Reached with a region chosen: whoever is invited still makes one. -->
+                <p v-if="signUpRegion" class="mt-1">If you were invited before, continue with the address the invitation was sent to.</p>
+              </div>
+              <ul v-if="noAccount || regions.others.length" class="space-y-2">
+                <li v-if="noAccount">
                   <router-link :to="signUpHere" :title="regions.current.name" class="flex items-center justify-between gap-3 px-3 py-2.5 pointer-coarse:min-h-11 rounded-lg border border-gray-200 dark:border-zinc-700 font-bold text-gray-900 dark:text-zinc-50 hover:bg-gray-50 dark:hover:bg-zinc-800 transition-colors">
                     <span class="min-w-0 truncate">Create an account in {{ regions.current.name }}</span>
                     <svg class="w-4 h-4 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4" /></svg>
                   </router-link>
                 </li>
                 <li v-for="r in regions.others" :key="r.id">
-                  <a :href="`${r.appUrl}/login`" :title="r.name" @click="openRegion($event, r, '/login')" class="flex items-center justify-between gap-3 px-3 py-2.5 pointer-coarse:min-h-11 rounded-lg border border-gray-200 dark:border-zinc-700 font-bold text-gray-900 dark:text-zinc-50 hover:bg-gray-50 dark:hover:bg-zinc-800 transition-colors">
-                    <span class="min-w-0 truncate">Sign in to {{ r.name }}</span>
+                  <a :href="`${r.appUrl}${otherPage(r)}`" :title="r.name" @click="openRegion($event, r, otherPage(r))" class="flex items-center justify-between gap-3 px-3 py-2.5 pointer-coarse:min-h-11 rounded-lg border border-gray-200 dark:border-zinc-700 font-bold text-gray-900 dark:text-zinc-50 hover:bg-gray-50 dark:hover:bg-zinc-800 transition-colors">
+                    <span class="min-w-0 truncate">{{ signUp ? 'Sign up in' : 'Sign in to' }} {{ r.name }}</span>
                     <svg class="w-4 h-4 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4" /></svg>
                   </a>
                 </li>
@@ -106,7 +111,9 @@
             <p v-else-if="elsewhere" data-test="last-region" class="text-center text-sm text-gray-500 dark:text-zinc-400">
               You last used {{ elsewhere.name }}. <a :href="`${elsewhere.appUrl}/login`" :class="TEXT_LINK" @click="openRegion($event, elsewhere, '/login')">Sign in there</a>
             </p>
+          </template>
 
+          <template v-if="!loadingConfig && !choosingRegion && !signUpShut">
             <p v-if="signInError" role="alert" class="p-4 bg-red-50 dark:bg-red-900/20 border border-red-100 dark:border-red-900/30 rounded-2xl text-sm text-red-600 dark:text-red-400 font-medium text-center">{{ signInError }}<a v-if="unavailable" data-test="try-again" :href="redirect || `${BASE_PATH}/`" class="ml-1 underline">Try again</a></p>
 
             <p v-if="!admin && authConfig?.addOnSignInOff && !rootClosed" data-test="sign-in-off" class="p-4 border border-gray-200 dark:border-zinc-700 rounded-2xl text-sm text-gray-500 dark:text-zinc-400 text-center">
@@ -200,8 +207,9 @@
             </form>
           </template>
 
-          <p v-if="!loadingConfig && (signUp || (!admin && regions.current && anyProvider && !noAccount))" data-test="other-page" class="text-center text-sm text-gray-500 dark:text-zinc-400">
+          <p v-if="!loadingConfig && (signUp || (!admin && (regions.current || signUpsOff) && anyProvider && !noAccount && !noNewAccounts))" data-test="other-page" class="text-center text-sm text-gray-500 dark:text-zinc-400">
             <template v-if="signUp">Already have an account? <router-link :to="pageLink('/login')" :class="TEXT_LINK">Sign in</router-link></template>
+            <template v-else-if="signUpsOff">New to AgentRQ? <SignUpsOff :url="signUpUrl" /></template>
             <template v-else>New to AgentRQ? <router-link :to="pageLink('/signup')" :class="TEXT_LINK">Create an account</router-link></template>
           </p>
 
@@ -226,8 +234,9 @@ import { ADMIN_OIDC_LOGIN_URL, API_BASE_URL, BASE_PATH, adminLogin, fetchAdminSi
 import { signInOffers } from '../addons'
 import { usePlatformStore } from '../stores/platformStore'
 import RegionChooser from '../components/RegionChooser.vue'
+import SignUpsOff from '../components/SignUpsOff.vue'
 import TermsLine from '../components/TermsLine.vue'
-import { loginRedirect, providerLoginUrl, loginErrorMessage, NO_ACCOUNT_IN_REGION, SIGN_IN_UNAVAILABLE } from '../utils/loginRedirect'
+import { loginRedirect, providerLoginUrl, loginErrorMessage, NO_ACCOUNT_IN_REGION, SIGN_IN_UNAVAILABLE, SIGN_UPS_OFF } from '../utils/loginRedirect'
 import { readRegions, lastRegion } from '../utils/regions'
 import { noAutofill } from '../utils/secretFields'
 import { tooManyAttempts } from '../utils/tooManyAttempts'
@@ -293,7 +302,15 @@ const regions = computed(() => (pinned.value && read.value.current ? { current: 
 const signUpRegion = computed(() => (props.signUp && regions.value.current && route.query.region === regions.value.current.id ? regions.value.current : null))
 // The desktop sign-in page offers the move with Change, as ?chooseRegion=1.
 const signInRegion = computed(() => (desktop && !props.admin && !props.signUp && regions.value.others.length ? regions.value.current : null))
-const choosingRegion = computed(() => (props.signUp && !!regions.value.current && !signUpRegion.value) || (!!signInRegion.value && route.query.chooseRegion === '1'))
+const choosingRegion = computed(() => (props.signUp && !signUpsOff.value && !!regions.value.current && !signUpRegion.value) || (!!signInRegion.value && route.query.chooseRegion === '1'))
+// The admin takes no new accounts, and may name where to sign up instead.
+const signUpsOff = computed(() => !props.admin && authConfig.value?.signUpsOff === true)
+const signUpUrl = computed(() => authConfig.value?.signUpUrl)
+const signUpTitle = computed(() => (signUpsOff.value ? 'Sign-ups are closed' : 'Create your account'))
+// The sign-up page then offers nothing, but to who comes with a region chosen,
+// as someone invited does.
+const signUpShut = computed(() => props.signUp && signUpsOff.value && !signUpRegion.value)
+const noNewAccounts = computed(() => (props.signUp ? signUpsOff.value : !props.admin && route.query.error === SIGN_UPS_OFF))
 const pickedRegion = ref('')
 const regionError = ref('')
 // Why the desktop app could not move to another region, as its shell says.
@@ -308,6 +325,8 @@ const elsewhere = computed(() => {
   return regions.value.others.find((r) => r.id === last)
 })
 
+// The page of another region that is this one here.
+const otherPage = (region) => (props.signUp ? `/signup?region=${region.id}` : '/login')
 // The other of the two pages, keeping where the person is going after it.
 const pageLink = (path) => ({ path, query: redirect.value ? { redirect_url: redirect.value } : {} })
 // Straight to the providers, as the region is the one the person just tried.

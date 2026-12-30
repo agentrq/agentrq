@@ -75,6 +75,12 @@ func TestFromErrorToHTTPResponse_AFullLicense(t *testing.T) {
 	}
 }
 
+func TestFromErrorToHTTPResponse_SignUpsOff(t *testing.T) {
+	if code, msg := FromErrorToStatus(entity.ErrSignUpsOff); code != http.StatusForbidden || msg != "this server takes no new accounts" {
+		t.Fatalf("= %d %s", code, msg)
+	}
+}
+
 func TestFromErrorToHTTPResponse_ARefusedAccountDeletion(t *testing.T) {
 	body, status := FromErrorToHTTPResponse(fmt.Errorf("delete: %w", &entity.AccountDeletionError{Message: "type the sentence"}))
 	if status != http.StatusUnprocessableEntity || !strings.Contains(string(body), "type the sentence") {

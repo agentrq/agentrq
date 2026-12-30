@@ -30,12 +30,34 @@ func TestLegalLinksFromEnv(t *testing.T) {
 	}
 }
 
+func TestSignUpsOffFromEnv(t *testing.T) {
+	for _, on := range []bool{false, true} {
+		setConfigEnv(t)
+		url := ""
+		if on {
+			url = "https://app.example.com"
+			t.Setenv("AGENTRQ_ACCOUNT_SIGN_UPS_OFF", "true")
+			t.Setenv("AGENTRQ_ACCOUNT_SIGN_UP_URL", url)
+		}
+		var cfg Config
+		if err := bundledConfig(t).Populate("account", &cfg.Account); err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Account.SignUpsOff != on || cfg.Account.SignUpURL != url {
+			t.Errorf("got %v and %q, want %v and %q", cfg.Account.SignUpsOff, cfg.Account.SignUpURL, on, url)
+		}
+	}
+}
+
 // An address the sign-in page could not link to is refused at a save, and at a
 // start.
 func TestCheckLegalLinks(t *testing.T) {
 	setConfigEnv(t)
 	base := bundledConfig(t)
 	for _, tt := range []struct{ block, want string }{
+		{`{"signUpUrl":"https://app.example.com"}`, ""},
+		{`{"signUpUrl":"http://app.example.com"}`, "account.signUpUrl: "},
+		{`{"signUpUrl":"app.example.com"}`, "account.signUpUrl: "},
 		{`{"termsUrl":"https://example.com/terms","privacyUrl":"https://example.com/privacy#top"}`, ""},
 		{`{"termsUrl":"","privacyUrl":""}`, ""},
 		{`{"termsUrl":"http://example.com/terms"}`, "app.termsUrl: "},
@@ -45,7 +67,11 @@ func TestCheckLegalLinks(t *testing.T) {
 		{`{"termsUrl":"https://example.com/%zz"}`, "app.termsUrl: "},
 		{`{"privacyUrl":"http://example.com/privacy"}`, "app.privacyUrl: "},
 	} {
-		svc, err := config.Overlay(base, map[string][]byte{"app": []byte(tt.block)})
+		key := "app"
+		if strings.Contains(tt.block, "signUpUrl") {
+			key = "account"
+		}
+		svc, err := config.Overlay(base, map[string][]byte{key: []byte(tt.block)})
 		if err != nil {
 			t.Fatal(err)
 		}

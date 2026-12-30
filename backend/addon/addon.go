@@ -545,7 +545,9 @@ type Parts struct {
 	// ReservedSeats are the addresses that hold one of the license's seats
 	// at now with no account yet, such as those with an open invitation, so
 	// a stranger's sign-up does not take it. Sign-up counts each address
-	// once, across add-ons, and none with an account or signing up.
+	// once, across add-ons, and none with an account or signing up. While the
+	// admin takes no new accounts, only these addresses may sign up: reserve
+	// none that Host.Seats had no room for.
 	ReservedSeats func(ctx context.Context, now time.Time) ([]string, error)
 	// ConsentLabels are what the OAuth consent page writes beside an
 	// account's workspaces; nil writes none.

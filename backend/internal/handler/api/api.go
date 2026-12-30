@@ -116,6 +116,10 @@ type (
 		// TermsURL and PrivacyURL are the operator's, "" for none.
 		TermsURL   string
 		PrivacyURL string
+		// SignUpsOff is whether the server takes no new accounts, and SignUpURL
+		// where people are sent instead, "" for nowhere.
+		SignUpsOff bool
+		SignUpURL  string
 		Router     fiber.Router
 		// Root is the router outside Router's prefix, for the public file routes.
 		Root      fiber.Router
@@ -220,6 +224,8 @@ type (
 		redirectHosts    map[string]struct{}
 		termsURL         string
 		privacyURL       string
+		signUpsOff       bool
+		signUpURL        string
 		router           fiber.Router
 		slackCtrl        slackctrl.Controller
 		pushCtrl         pushctrl.Controller
@@ -295,6 +301,8 @@ func New(p Params) (Handler, error) {
 		redirectDomains:  withOwnHosts(p.RedirectDomains, p.Deployment),
 		termsURL:         p.TermsURL,
 		privacyURL:       p.PrivacyURL,
+		signUpsOff:       p.SignUpsOff,
+		signUpURL:        p.SignUpURL,
 		router:           p.Router,
 		slackCtrl:        p.SlackCtrl,
 		pushCtrl:         p.PushCtrl,
@@ -1070,6 +1078,9 @@ func (h *handler) authConfig() fiber.Handler {
 			// What going on agrees to; "" where the operator names none.
 			"termsUrl":   h.termsURL,
 			"privacyUrl": h.privacyURL,
+			// No new accounts, and where to sign up instead; "" names nowhere.
+			"signUpsOff": h.signUpsOff,
+			"signUpUrl":  h.signUpURL,
 		}
 		// Said to anybody: no number or name of an account goes with it.
 		out["providerSignInUnavailable"] = h.noProviders
