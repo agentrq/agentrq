@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"strings"
 	"time"
 
 	"github.com/agentrq/agentrq/backend/addon"
@@ -79,6 +80,9 @@ func (a *accountImport) checkSections(tx base.Tx) error {
 	before := maps.Clone(a.sectionCutoffs)
 	if a.file.HasEvents {
 		a.sectionCutoffs[eventsCutoff] = a.exportedAt
+		maps.DeleteFunc(a.sectionCutoffs, func(name string, _ time.Time) bool { return strings.HasPrefix(name, olderImport) })
+	} else {
+		a.sectionCutoffs[olderImport+a.exportedAt.Format(time.RFC3339Nano)] = a.now
 	}
 	if a.file.HasSkills {
 		a.sectionCutoffs[skillsCutoff] = a.exportedAt

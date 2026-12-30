@@ -80,6 +80,7 @@ func TestImportAccountData_Sections(t *testing.T) {
 	if len(teams.checked) != 1 || len(teams.written) != 0 || count(t, e, &model.Preset{}, "body = ?", "teams") != 0 {
 		t.Errorf("a check checked %d times and wrote %d", len(teams.checked), len(teams.written))
 	}
+	n.Older = false // what only a check says
 	if again, err := e.bring(ctx, impUser, 1, f); err != nil || !reflect.DeepEqual(again, n) {
 		t.Fatalf("the import answered %+v, %v; want the check's %+v", again, err, n)
 	}
@@ -118,8 +119,9 @@ func TestImportAccountData_Sections(t *testing.T) {
 	}
 	var row model.AccountImport
 	e.db.Where("user_id = ?", impUser).Take(&row)
-	if want := `{"projects":"2026-12-09T10:00:00Z","teams":"2026-12-07T10:00:00Z"}`; row.Sections != want {
-		t.Errorf("section cutoffs %s, want %s", row.Sections, want)
+	// None of the three files had events: each is kept until one that has.
+	if want := `"projects":"2026-12-09T10:00:00Z","teams":"2026-12-07T10:00:00Z"}`; !strings.HasSuffix(row.Sections, want) || strings.Count(row.Sections, olderImport) != 3 {
+		t.Errorf("section cutoffs %s, want %s and three older files", row.Sections, want)
 	}
 }
 

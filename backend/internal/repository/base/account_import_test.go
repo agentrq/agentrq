@@ -566,15 +566,17 @@ func TestAccountImportState_StopsAtAFailedReadOfRuns(t *testing.T) {
 	}
 	boom := errors.New("boom")
 	err := db.Callback().Query().After("gorm:query").Register("fail_runs", func(db *gorm.DB) {
-		if strings.Contains(db.Statement.SQL.String(), "parent_id IN") {
+		if sql := db.Statement.SQL.String(); strings.Contains(sql, "parent_id IN") || strings.Contains(sql, "cron_schedule`,") {
 			_ = db.AddError(boom)
 		}
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := readImportState(keptByAddOn(t, db), AccountImportIDs{Tasks: []int64{7000}}); !errors.Is(err, boom) {
-		t.Errorf("model.AccountImportState returned %v, want the read's error", err)
+	for _, ids := range []AccountImportIDs{{Tasks: []int64{7000}}, {Starting: []int64{7000}}} {
+		if _, err := readImportState(keptByAddOn(t, db), ids); !errors.Is(err, boom) {
+			t.Errorf("model.AccountImportState returned %v, want the read's error", err)
+		}
 	}
 }
 
@@ -799,9 +801,18 @@ func TestImportAccount_AnyFailedStatementWritesNothing(t *testing.T) {
 				t.Fatal(err)
 			}
 			at := time.Now().UTC()
+			if err := d.db.Create(&model.Task{ID: 900, UserID: aiUser, WorkspaceID: 13, Title: "here", Status: "notstarted"}).Error; err != nil {
+				t.Fatal(err)
+			}
+			var site model.Workspace
+			var here model.Task
+			d.db.Take(&site, 13)
+			d.db.Take(&here, 900)
 			run := lastImport(importRun(func(model.AccountImportState) (model.AccountImportRows, error) {
 				rows := importRows(at)
 				rows.Workspaces = append(rows.Workspaces, model.Workspace{ID: 1001, UserID: aiUser, ForkOfID: 1000, Name: "fork"}, model.Workspace{ID: 1002, UserID: aiUser, Name: "keeps"})
+				rows.TaskStarts = []model.Task{{ID: 900, UserID: aiUser, Status: "notstarted", UpdatedAt: here.UpdatedAt, EventID: 31}}
+				rows.WorkspaceSettings = []model.AccountImportSettings{{Workspace: model.Workspace{ID: 13, UserID: aiUser, UpdatedAt: site.UpdatedAt, InputSendDelaySeconds: 30}, Columns: []string{"InputSendDelaySeconds"}}}
 				return rows, nil
 			}), model.AccountImport{UserID: aiUser, ExportedAt: at, ImportedAt: at})
 			run.PersonID = aiOther // whom it asks first whether they left
@@ -810,6 +821,7 @@ func TestImportAccount_AnyFailedStatementWritesNothing(t *testing.T) {
 				for _, m := range []any{&model.Workspace{}, &model.Task{}, &model.Message{}, &model.Memory{}, &model.Preset{}, &model.PanoDoc{}, &model.Event{}, &model.Workflow{}, &model.EventTrigger{}, &model.WorkflowStep{}, &model.Skill{}, &model.SkillFile{}, &model.WorkspaceSkill{}} {
 					left += countRows(d.db, m, "id >= ?", 1000)
 				}
+				left += countRows(d.db, &model.Task{}, "id = 900 AND event_id = ?", 31) + countRows(d.db, &model.Workspace{}, "id = 13 AND input_send_delay_seconds = ?", 30)
 				return left + countRows(d.db, &model.AccountImport{}, "user_id = ?", aiUser)
 			}
 			for i := 1; ; i++ {
@@ -873,5 +885,86 @@ func TestImportAccount_TellsAFailedCommitApart(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestImportAccount_CompletesWhatIsHere(t *testing.T) {
+	for _, d := range accountImportDBs(t) {
+		t.Run(d.name, func(t *testing.T) {
+			seedAccountImport(t, d.db)
+			at := time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)
+			for _, r := range []any{
+				&[]model.Task{
+					{ID: 7000, UserID: aiUser, WorkspaceID: 13, Title: "Weekly", Body: "b", Status: "cron", CronSchedule: "0 9 * * 1", UpdatedAt: at},
+					{ID: 7001, UserID: aiUser, WorkspaceID: 13, Title: "Linked", Status: "notstarted", EventID: 31, UpdatedAt: at},
+					{ID: 7002, UserID: aiOther, WorkspaceID: 20, Title: "Theirs", Status: "notstarted", UpdatedAt: at},
+				},
+				&model.Workspace{ID: 14, UserID: aiUser, Name: "fork", ForkOfID: 13, InputSendDelaySeconds: 5, UpdatedAt: at},
+			} {
+				if err := d.db.Create(r).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			repo := keptByAddOn(t, d.db)
+			state, err := readImportState(repo, AccountImportIDs{Starting: []int64{7000, 7001, 7002, 7003}})
+			if err != nil || len(state.Starting) != 2 {
+				t.Fatalf("read %+v, %v", state.Starting, err)
+			}
+			for _, s := range state.Starting {
+				if s.Body != "" || s.Title == "" || s.WorkspaceID != 13 || !s.UpdatedAt.Equal(at) || (s.ID == 7001) != (s.EventID == 31) {
+					t.Errorf("read %+v", s)
+				}
+			}
+			var site model.Workspace
+			d.db.Take(&site, 13)
+			start := func(id int64) model.Task {
+				return model.Task{ID: id, UserID: aiUser, Status: "cron", UpdatedAt: at, ChangedForUserID: aiOther, CompletionTriggerType: 2, EventID: 31, WorkflowID: 35, WorkflowDepth: 1, TriggerID: 33}
+			}
+			with := func(change func(*model.Task)) model.Task {
+				task := start(7000)
+				change(&task)
+				return task
+			}
+			set := func(id int64, seen time.Time) model.AccountImportSettings {
+				return model.AccountImportSettings{Workspace: model.Workspace{ID: id, UserID: aiUser, UpdatedAt: seen, InputSendDelaySeconds: 30, Name: "never"}, Columns: []string{"InputSendDelaySeconds"}}
+			}
+			bring := func(tasks []model.Task, workspaces ...model.AccountImportSettings) error {
+				return repo.ImportAccount(context.Background(), importRun(func(model.AccountImportState) (model.AccountImportRows, error) {
+					return model.AccountImportRows{TaskStarts: tasks, WorkspaceSettings: workspaces}, nil
+				}))
+			}
+			for name, tc := range map[string]struct {
+				err  error
+				want error
+			}{
+				"a task linked since":         {bring([]model.Task{start(7000), start(7001)}), ErrVersionConflict},
+				"a task finished since":       {bring([]model.Task{with(func(t *model.Task) { t.Status = "notstarted" })}), ErrVersionConflict},
+				"a task edited since":         {bring([]model.Task{with(func(t *model.Task) { t.UpdatedAt = at.Add(-time.Second) })}), ErrVersionConflict},
+				"another account's task":      {bring([]model.Task{start(7002)}), ErrVersionConflict},
+				"a workspace changed since":   {bring([]model.Task{start(7000)}, set(13, site.UpdatedAt.Add(-time.Second))), ErrVersionConflict},
+				"another account's workspace": {bring(nil, set(20, at)), ErrNotFound},
+			} {
+				if !errors.Is(tc.err, tc.want) {
+					t.Errorf("%s: %v, want %v", name, tc.err, tc.want)
+				}
+			}
+			if n := countRows(d.db, &model.Task{}, "workflow_id = ?", 35); n != 0 {
+				t.Fatalf("%d tasks were linked by an import that failed", n)
+			}
+			if err := bring([]model.Task{start(7000)}, set(13, site.UpdatedAt)); err != nil {
+				t.Fatal(err)
+			}
+			var task model.Task
+			d.db.Take(&task, 7000)
+			if task.EventID != 31 || task.WorkflowID != 35 || task.CompletionTriggerType != 2 || task.WorkflowDepth != 1 || task.TriggerID != 33 || task.ChangedForUserID != aiOther || !task.UpdatedAt.Equal(at) || task.Body != "b" || task.Status != "cron" {
+				t.Errorf("the task is %+v", task)
+			}
+			for _, id := range []int64{13, 14} {
+				var w model.Workspace
+				if d.db.Take(&w, id); w.InputSendDelaySeconds != 30 || w.Name == "never" || !w.UpdatedAt.After(at) {
+					t.Errorf("the workspace is %+v", w)
+				}
+			}
+		})
 	}
 }

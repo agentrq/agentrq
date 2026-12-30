@@ -113,6 +113,9 @@ type Params struct {
 // writer.
 const noteOneWriter = "This server keeps its data in SQLite, which takes one change at a time. While the import is written, all other changes on this server wait: a few seconds for most files, up to half a minute for the largest. A change that waits longer than 5 seconds fails and has to be made again. Import when nobody else, and no agent, is busy here."
 
+// noteOlder is what an import of an older server's file leaves behind.
+const noteOlder = "This file comes from an older version of AgentRQ. It has none of your events, triggers, workflows and skills, not what your tasks start when they are done, not all settings of your workspaces, and no teams, projects or webhooks. Better wait until the old server is updated, export there again and import that file instead. If you import this one now, a later file still brings in what is missing, but a task that comes in now gets nothing more from it than what it starts when it is done, and only if you have not changed it here by then."
+
 type controller struct {
 	Params
 	// room holds an upload each, and work the one file being checked or
@@ -162,8 +165,11 @@ func (c *controller) Upload(ctx context.Context, u entity.AccountImportUpload) (
 	if !u.Confirm {
 		// Nothing is kept of a file not yet approved.
 		j := entity.AccountImportJob{Status: entity.AccountImportChecked, AccountImportResult: entity.AccountImportResult{Imported: imported}}
+		if imported.Older {
+			j.Notes = append(j.Notes, noteOlder)
+		}
 		if c.OneWriter {
-			j.Notes = []string{noteOneWriter}
+			j.Notes = append(j.Notes, noteOneWriter)
 		}
 		return j, nil
 	}

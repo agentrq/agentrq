@@ -18,6 +18,28 @@ Work that was still open comes in **blocked**, so that no agent takes it up by
 itself. You can import again later: a later file brings in what was made after
 the last one was exported.
 
+## A file from an older version
+
+An export of v0.35.1 or before has no events, triggers, workflows and skills,
+does not say what a task starts when it is done, has no notifications, clear
+context and send delay of your workspaces, and no teams, projects or webhooks.
+**Better wait until the old server is updated, then export and import once.**
+The page says so before you approve such a file.
+
+If you have imported one already, export again after the update and import that
+file too. It brings in the events, triggers, workflows and skills, and, this one
+time, completes what the older file left short:
+
+- An open or scheduled task that came in before gets the event or workflow it
+  starts when it is done, if you have not changed the task here since.
+- A workspace gets its notifications, clear context and send delay, each where
+  you have not set your own here.
+
+The page lists each of them before you approve, and names those that stay as
+they are, with the reason. Nothing else of a task that came in before changes:
+messages, edits and a new status from the old server do not come along, and a
+finished task does not get what it had started.
+
 ## What comes along
 
 Workspaces and their settings (archived ones and forks too), tasks with their

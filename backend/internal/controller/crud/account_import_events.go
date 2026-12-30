@@ -77,6 +77,7 @@ func (a *accountImport) planEvents(file *entity.AccountExport) {
 	}
 	if a.state.Last != nil {
 		a.ev.cutoff = a.state.Last.Sections[eventsCutoff]
+		a.older = olderImports(a.state.Last.Sections)
 	}
 	a.planEventRows(file.Events)
 	a.planTriggers(file.Triggers)
@@ -226,22 +227,27 @@ func (ev *eventImport) tell(e entity.AccountExportEvent) {
 // show is all an agent is told by work of that body that publishes the event,
 // 0 for none, and whether the person can be shown it with all before it.
 func (a *accountImport) show(body string, event int64) (string, bool) {
+	return a.showOf(&a.shown, entity.AccountImportMaxShownText, body, event)
+}
+
+// showOf is show with a limit of its own, of which shown bytes are taken.
+func (a *accountImport) showOf(shown *int, limit int, body string, event int64) (string, bool) {
 	added := a.ev.told[event]
 	size := entity.ShownSize(body) + added.size
-	if a.shown+size > entity.AccountImportMaxShownText {
+	if *shown+size > limit {
 		return "", false
 	}
-	a.shown += size
+	*shown += size
 	return body + publishing(added.AccountExportEvent), true
 }
 
-// approval stands for all that would run here as the person is shown it, ""
-// for nothing.
+// approval stands for all that would run here, or be completed, as the person
+// is shown it, "" for nothing.
 func (a *accountImport) approval() string {
-	if len(a.n.ActiveTriggers)+len(a.n.ActiveSteps)+len(a.n.Schedules) == 0 {
+	if len(a.n.ActiveTriggers)+len(a.n.ActiveSteps)+len(a.n.Schedules)+len(a.n.CompletedTasks)+len(a.n.CompletedWorkspaces) == 0 {
 		return ""
 	}
-	b, _ := json.Marshal([][]string{a.n.ActiveTriggers, a.triggerTexts, a.n.ActiveSteps, a.stepTexts, a.n.Schedules, a.scheduleTimes, a.scheduleTexts}) // strings cannot fail
+	b, _ := json.Marshal([][]string{a.n.ActiveTriggers, a.triggerTexts, a.n.ActiveSteps, a.stepTexts, a.n.Schedules, a.scheduleTimes, a.scheduleTexts, a.n.CompletedTasks, a.completedTexts, a.n.CompletedWorkspaces}) // strings cannot fail
 	return fmt.Sprintf("%x", sha256.Sum256(b))
 }
 
@@ -657,7 +663,7 @@ func (a *accountImport) linkTask(what string, t *entity.AccountExportTask) {
 	if eventHere != 0 && (kind == entity.CompletionTriggerEvent || kind == entity.CompletionTriggerWorkflow) {
 		t.CompletionTriggerType = kind
 	}
-	if t.Status == "completed" || t.Status == "rejected" {
+	if isOver(t.Status) {
 		return
 	}
 	// What the file does not have did nothing there either.

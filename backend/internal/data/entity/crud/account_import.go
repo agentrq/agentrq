@@ -25,6 +25,14 @@ const AccountImportMaxSteps = 1000
 // AccountImportMaxSchedules is the same of the scheduled tasks that run again.
 const AccountImportMaxSchedules = 1000
 
+// AccountImportMaxCompleted is the same of the tasks here already that a later
+// file has start something when they are done.
+const AccountImportMaxCompleted = 1000
+
+// AccountImportMaxCompletedText is AccountImportMaxShownText for those tasks:
+// text of their own, so that none of them costs new work its place.
+const AccountImportMaxCompletedText = 1 << 20
+
 // AccountImportMaxShownText is how much text, in bytes as JSON, those triggers,
 // steps and scheduled tasks have together: whoever approves can open each, and a
 // check's answer holds them all.
@@ -127,6 +135,14 @@ type AccountImported struct {
 	AddOns []AccountImportedCount `json:"addOns,omitempty"`
 	// Schedules are the titles of all the scheduled tasks that run again here.
 	Schedules []string `json:"schedules,omitempty"`
+	// CompletedTasks name each task that was here already and now starts
+	// something when it is done, and CompletedWorkspaces each workspace that was
+	// and now has settings of the file's, with which.
+	CompletedTasks      []string `json:"completedTasks,omitempty"`
+	CompletedWorkspaces []string `json:"completedWorkspaces,omitempty"`
+	// CompletedTaskTexts are what an agent is told more by each of
+	// CompletedTasks, as the texts below.
+	CompletedTaskTexts []string `json:"-"`
 	// ActiveTriggerTexts, ActiveStepTexts and ScheduleTexts are the text an
 	// agent gets of each of ActiveTriggers, ActiveSteps and Schedules, in their
 	// order. Only a check answers them, and nothing keeps them.
@@ -135,9 +151,12 @@ type AccountImported struct {
 	ScheduleTexts      []string `json:"-"`
 	// ScheduleTimes are when and where each of Schedules runs, as the texts.
 	ScheduleTimes []string `json:"-"`
-	// Approval stands for all seven, "" when there is none of them: an import
-	// runs only what the person approved.
+	// Approval stands for all of these lists, "" when there is none of them: an
+	// import runs only what the person approved.
 	Approval string `json:"-"`
+	// Older is whether the file is of a server from before exports had events,
+	// skills and workspace settings: a check says so.
+	Older bool `json:"-"`
 	// Unchanged counts the records left as they are: older than the file
 	// the account imported last, or already the account's.
 	Unchanged int `json:"unchanged"`
@@ -239,6 +258,8 @@ type (
 		// Settings are the importing person's, as they are stored.
 		Settings AccountSettings
 		Tasks    map[int64]AccountImportHeld
+		// Starting are those of the account's that the file has publish an event.
+		Starting map[int64]AccountImportStarting
 		Runs     map[int64][]time.Time
 		PanoDocs map[int64]AccountImportHeld
 		// Events and Workflows are the account's, a workflow with its start
@@ -256,6 +277,22 @@ type (
 		Name     string
 		ForkOfID int64
 		Archived bool
+		// UpdatedAt and what follows are what completeWorkspaces goes by.
+		UpdatedAt             time.Time
+		Notifications         *NotificationSettings
+		ClearContextDefault   bool
+		InputSendDelaySeconds int
+	}
+
+	// AccountImportStarting is a task of the account's as it is here, and
+	// whether it starts something when it is done.
+	AccountImportStarting struct {
+		Title        string
+		Status       string
+		CronSchedule string
+		WorkspaceID  int64
+		UpdatedAt    time.Time
+		Starts       bool
 	}
 
 	// AccountImportHeld is a row holding an id of the file: whether it is the
@@ -266,10 +303,11 @@ type (
 	}
 
 	// AccountImportLast is the account's last import: the export time of its
-	// file, those of the last files whose add-on sections came in, by the
+	// file, when it came in, the export times of the last files whose add-on sections came in, by the
 	// section's name, and the job that brought it in, with what.
 	AccountImportLast struct {
 		ExportedAt time.Time
+		ImportedAt time.Time
 		Sections   map[string]time.Time
 		JobID      int64
 		Imported   AccountImported
@@ -296,6 +334,10 @@ type (
 		// Skills have their files stored, but for a check's, which have none.
 		Skills          []AccountImportSkill
 		SkillWorkspaces []AccountImportSkillWorkspace
+		// TaskStarts are what tasks of the account's start from now on, and
+		// WorkspaceSettings what is set of its workspaces: neither is new.
+		TaskStarts        []AccountImportTaskStart
+		WorkspaceSettings []AccountImportWorkspaceSettings
 		// Settings are whole groups of the person's.
 		Settings AccountSettings
 		// TargetTriggers are the triggers into the add-ons' targets, asked once
@@ -311,6 +353,31 @@ type (
 	AccountImportTask struct {
 		AccountExportTask
 		CronDueAt int64
+	}
+
+	// AccountImportTaskStart is what the task ID of the account starts when it
+	// is done, in the ids here.
+	AccountImportTaskStart struct {
+		ID                    int64
+		CompletionTriggerType int16
+		EventID               int64
+		WorkflowID            int64
+		WorkflowDepth         int
+		FromEventID           int64
+		// Status and UpdatedAt are the task's as it was read: one changed
+		// since is not completed.
+		Status    string
+		UpdatedAt time.Time
+	}
+
+	// AccountImportWorkspaceSettings are settings of the account's workspace
+	// ID, last changed at UpdatedAt; nil for one that stays.
+	AccountImportWorkspaceSettings struct {
+		ID                    int64
+		UpdatedAt             time.Time
+		Notifications         *NotificationSettings
+		ClearContextDefault   *bool
+		InputSendDelaySeconds *int
 	}
 
 	// AccountImportSkill is a skill coming in, with its files as they are

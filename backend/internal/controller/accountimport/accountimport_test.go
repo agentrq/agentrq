@@ -235,6 +235,24 @@ func refusedAs(t *testing.T, err error, status int, message string) *entity.Acco
 	return refused
 }
 
+// Whoever approves an older server's file reads first what it does not have.
+func TestACheckSaysWhatAnOlderFileLacks(t *testing.T) {
+	e := newEnv(t)
+	e.OneWriter = true
+	for _, older := range []bool{false, true} {
+		e.importer.check = func(context.Context, entity.AccountImportRequest) (entity.AccountImported, error) {
+			return entity.AccountImported{Older: older}, nil
+		}
+		want := []string{noteOneWriter}
+		if older {
+			want = []string{noteOlder, noteOneWriter}
+		}
+		if checked, err := e.Upload(context.Background(), upload(export(t), false)); err != nil || !slices.Equal(checked.Notes, want) {
+			t.Errorf("older %v: checked %+v, %v", older, checked, err)
+		}
+	}
+}
+
 // Whoever approves an import into a server on SQLite reads first that others
 // wait for it.
 func TestACheckSaysWhatAnImportCostsAServerWithOneWriter(t *testing.T) {
@@ -266,7 +284,8 @@ func TestAnImportFromUploadToEmail(t *testing.T) {
 			t.Errorf("imported %+v", req)
 		}
 		return entity.AccountImported{Tasks: 2, Unchanged: 3, Skipped: []string{`task "c" is left out`}, Schedules: []string{"Daily"}, AddOns: []entity.AccountImportedCount{{Label: "Teams", Count: 4}},
-			Triggers: 1, Skills: 5, ActiveTriggers: []string{"Test it, on event deployed in Site"}, ActiveSteps: []string{"Tell, of release"}}, nil
+			Triggers: 1, Skills: 5, ActiveTriggers: []string{"Test it, on event deployed in Site"}, ActiveSteps: []string{"Tell, of release"},
+			CompletedTasks: []string{"Weekly, starts workflow release"}, CompletedWorkspaces: []string{"Site: notifications"}}, nil
 	}
 	e.workQueue(context.Background())
 	got := e.last(t)
@@ -283,7 +302,7 @@ func TestAnImportFromUploadToEmail(t *testing.T) {
 	if len(e.emails) != 1 || e.emails[0].to != person || e.emails[0].subject != doneSubject {
 		t.Fatalf("emailed %+v", e.emails)
 	}
-	for _, want := range []string{"\n  Tasks: 2\n", "\n  Teams: 4\n", "3 records were left as they were", "  - task \"c\" is left out\n", "  - Daily\n", "\n  Triggers: 1\n", "\n  Skills: 5\n", "\n  - Test it, on event deployed in Site\n", "\n  - Tell, of release\n", "Some things do not come along"} {
+	for _, want := range []string{"\n  Tasks: 2\n", "\n  Teams: 4\n", "3 records were left as they were", "  - task \"c\" is left out\n", "  - Daily\n", "\n  Triggers: 1\n", "\n  Skills: 5\n", "\n  - Test it, on event deployed in Site\n", "\n  - Tell, of release\n", "\n  - Weekly, starts workflow release\n", "\n  - Site: notifications\n", "Some things do not come along"} {
 		if !strings.Contains(e.emails[0].body, want) {
 			t.Errorf("the email misses %q:\n%s", want, e.emails[0].body)
 		}

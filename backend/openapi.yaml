@@ -4973,6 +4973,18 @@ components:
                   type: array
                   description: When, as a cron expression, and where each of schedules runs; empty as the texts are.
                   items: { type: string }
+                completedTasks:
+                  type: array
+                  description: The tasks that were here already, each with what it starts from now on when it is done; only from the first file with events after an older one.
+                  items: { type: string }
+                completedTaskTexts:
+                  type: array
+                  description: What an agent is told more by each of completedTasks; as the texts above.
+                  items: { type: string }
+                completedWorkspaces:
+                  type: array
+                  description: The workspaces that were here already, each with the settings the file changes; as completedTasks.
+                  items: { type: string }
                 unchanged: { type: integer, description: 'Records left as they are: older than the file imported last, or already here.' }
                 skipped:
                   type: array
