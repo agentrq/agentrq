@@ -206,6 +206,7 @@ type WorkspaceServer struct {
 	sessionTasks   map[string]int64        // sessionID -> taskID
 	sessionGuesses map[string]sessionGuess // sessionID -> the task its last request fell back to
 	sessionTaken   map[string][]takenTask  // sessionID -> the tasks it set ongoing itself, the last one last
+	sessionGiven   map[string]int64        // sessionID -> the not started task it was given last
 	takeUps        uint64
 	takenForgot    uint64            // the latest take up no longer in sessionTaken
 	helperForgot   uint64            // the latest of those by a helper or a person's message
@@ -947,6 +948,9 @@ func (ps *WorkspaceServer) SendChannelNotification(ctx context.Context, taskID i
 		}
 		if ps.linkOf(sessID) == nil { // else a native agent's own, whose link has the message
 			ps.confirm(sess, sent{stream: stream, taskID: taskID, ids: agentlink.MessagesOf(ctx)})
+			if t.Status == "notstarted" {
+				ps.noteGiven(sessID, taskID)
+			}
 		}
 	}
 	zlog.Debug().Int("sessions", sessionCount).Msg("MCP notification sent")
@@ -1243,6 +1247,7 @@ func (ps *WorkspaceServer) denyOutstandingRequests(ctx context.Context, taskID i
 // before the switch (a task created, then switched by a second call) keeps
 // waiting on a person the setting says need not be asked.
 func (ps *WorkspaceServer) AllowOutstandingRequests(ctx context.Context, taskID int64) int {
+	defer ps.RecheckRequests(ctx, taskID)
 	calls := ps.outstandingCalls(taskID)
 	if len(calls) == 0 {
 		return 0
@@ -2756,6 +2761,7 @@ func (ps *WorkspaceServer) handleGetTask(ctx context.Context, req *mcp.CallToolR
 
 		// Not started yet: an agent still on a task is only looking ahead.
 		ps.offerSessionTask(ctx, sessionIDOf(req), task, false)
+		ps.noteGiven(sessionIDOf(req), task.ID)
 	} else {
 		id := monoflake.IDFromBase62(params.TaskID)
 		if id == 0 {
@@ -3006,10 +3012,14 @@ func (ps *WorkspaceServer) requestTask(ctx context.Context, sessID string, p age
 		return ps.knownTask(ctx, sessID, p.TaskID)
 	}
 	named := monoflake.IDFromBase62(p.TaskID).Int64()
-	return ps.namedOrMapped(ctx, sessID, p.TaskID, func(id int64) bool {
+	id := ps.namedOrMapped(ctx, sessID, p.TaskID, func(id int64) bool {
 		closing, status := ps.takenBy(ctx, id)
 		return closing < 0 || status == taskMovedAway && (closing > 0 || id == named)
 	})
+	if id == 0 || id == named {
+		return id
+	}
+	return ps.givenInstead(ctx, sessID, id)
 }
 
 // namedOrMapped is knownTask, kept saying whether a task not found here is

@@ -290,8 +290,8 @@ func TestAReplyMovesTheSessionOnlyToAnOpenAgentTask(t *testing.T) {
 	}
 }
 
-// Asking for the next task takes it up only with nothing open: until then the
-// agent is still on the one it has.
+// Asking for the next task takes it up only with nothing ongoing: until then the
+// agent is still on the one it has. A blocked one is parked.
 func TestGettingTheNextTaskTakesItUpOnlyWithNothingOpen(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -299,7 +299,7 @@ func TestGettingTheNextTaskTakesItUpOnlyWithNothingOpen(t *testing.T) {
 		want  int64
 	}{
 		{"while on an ongoing task", "ongoing", taskA},
-		{"while on a blocked task", "blocked", taskA},
+		{"while on a blocked task", "blocked", taskB},
 		{"after completing one", "completed", taskB},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -53,7 +53,7 @@ func TestAllowAllAnswersOnlyTheSessionsOwnTask(t *testing.T) {
 	}{
 		{"the task it set ongoing", []entity.Task{allowingAll(agentTask(taskA, "notstarted"))},
 			func(t *testing.T, b *taskBoard) { b.setStatus(t, taskA, "ongoing") }, taskA, true},
-		{"its own once blocked, which parks it", []entity.Task{allowingAll(agentTask(taskA, "notstarted"))},
+		{"its own once blocked, which parks it, beside one not started", []entity.Task{allowingAll(agentTask(taskA, "notstarted")), agentTask(taskB, "notstarted")},
 			func(t *testing.T, b *taskBoard) { b.setStatus(t, taskA, "ongoing"); b.setStatus(t, taskA, "blocked") }, taskA, false},
 		{"its own named after it", []entity.Task{allowingAll(agentTask(taskA, "notstarted"))},
 			func(t *testing.T, b *taskBoard) {
@@ -119,7 +119,7 @@ func TestAllowAllAnswersOnlyTheSessionsOwnTask(t *testing.T) {
 			func(t *testing.T, b *taskBoard) {
 				b.setStatus(t, taskB, "ongoing")
 				b.setStatus(t, taskB, "blocked")
-			}, taskB, false},
+			}, taskB, true}, // nothing else it may be on
 		{"an earlier one it replied in, the later blocked", []entity.Task{allowingAll(agentTask(taskA, "notstarted")), agentTask(taskB, "notstarted")},
 			func(t *testing.T, b *taskBoard) {
 				b.setStatus(t, taskA, "ongoing")
@@ -147,7 +147,8 @@ func TestAllowAllAnswersOnlyTheSessionsOwnTask(t *testing.T) {
 				b.replyTo(t, taskA)
 			}, taskA, true},
 		{"after a reconnect, beside an ongoing one naming no agent", []entity.Task{allowingAll(namedTask(taskA, "ongoing", claude)), agentTask(taskB, "ongoing")}, nil, taskA, false},
-		{"a blocked one it falls back to", []entity.Task{allowingAll(namedTask(taskB, "blocked", claude))}, nil, taskB, false},
+		{"a blocked one it falls back to", []entity.Task{allowingAll(namedTask(taskB, "blocked", claude))}, nil, taskB, true},
+		{"a blocked one it falls back to, beside another", []entity.Task{allowingAll(namedTask(taskB, "blocked", claude)), namedTask(taskA, "blocked", claude)}, nil, taskB, false},
 		{"one of an agent that left", []entity.Task{allowingAll(namedTask(taskB, "blocked", gemini))}, nil, taskB, false},
 		{"one naming no agent it falls back to", []entity.Task{allowingAll(agentTask(taskB, "ongoing"))}, nil, taskB, false},
 		{"after a reconnect, its only ongoing one", []entity.Task{allowingAll(namedTask(taskA, "ongoing", claude)), namedTask(taskB, "ongoing", codex)}, nil, taskA, true},
@@ -236,7 +237,7 @@ func TestAllowAllForARequestNamingItsTask(t *testing.T) {
 // Turning a task's allow-all on answers what runs for it, not a request only
 // shown there.
 func TestTurningAllowAllOnLeavesARequestOnlyShownThere(t *testing.T) {
-	b := boardBesideCodex(t, namedTask(taskB, "blocked", "claude-code"))
+	b := boardBesideCodex(t, namedTask(taskB, "blocked", "claude-code"), agentTask(taskA, "notstarted"))
 	b.runCommand(t)
 	b.wantAsked(t, taskB)
 	b.task(taskB).AllowAllCommands = true
@@ -376,13 +377,14 @@ func TestATaskMovedFromAnAgentThatLeft(t *testing.T) {
 }
 
 // Just after a server start the first session back may not be the only one, so
-// nothing is taken on trust until the rest have had time to come back.
+// nothing is taken on trust until the rest have had time to come back: a blocked
+// task counts until then.
 func TestNoTaskIsTakenOnTrustJustAfterAStart(t *testing.T) {
 	for _, tc := range []struct {
 		age     time.Duration
 		unasked bool
 	}{{0, false}, {reconnectGrace - time.Second, false}, {reconnectGrace, true}} {
-		b := boardBesideCodex(t, allowingAll(namedTask(taskA, "ongoing", "claude-code")))
+		b := boardBesideCodex(t, allowingAll(namedTask(taskA, "ongoing", "claude-code")), namedTask(taskB, "blocked", "claude-code"))
 		b.ps.startedAt = time.Now().Add(-tc.age)
 		b.runCommand(t)
 		if tc.unasked {
@@ -618,14 +620,14 @@ func TestAQuestionThatStartsATaskTakesItUp(t *testing.T) {
 }
 
 // A task parked as blocked approves nothing for a task the agent was handed
-// and has not set ongoing yet.
+// and has not set ongoing yet, which is where the person is asked.
 func TestABlockedTaskApprovesNothingForTheNextOne(t *testing.T) {
 	b := boardBesideCodex(t, allowingAll(agentTask(taskA, "notstarted")), agentTask(taskB, "notstarted"))
 	b.setStatus(t, taskA, "ongoing")
 	b.setStatus(t, taskA, "blocked")
 	b.getNext(t)
 	b.runCommand(t)
-	b.wantAsked(t, taskA)
+	b.wantAsked(t, taskB)
 }
 
 // A request sent before the session's stream was back is answered once it is:
