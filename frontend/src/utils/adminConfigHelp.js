@@ -70,7 +70,7 @@ export const CONFIG_HELP = {
 
   ddos: { help: 'Blocks a client address that sends too many requests in one second.', more: `The settings apply on every instance. ${PER_INSTANCE}` },
   'ddos.enabled': 'Turns the guard on for every instance.',
-  'ddos.maxRequestsPerSecond': { help: 'What one client address may send to one instance.', more: 'A first visit to the web app is about 160 requests, so keep it well above that.', unit: 'requests a second' },
+  'ddos.maxRequestsPerSecond': { help: 'What one client address may send to one instance.', more: 'A first visit to the web app is about 35 requests, so keep it well above that.', unit: 'requests a second' },
   'ddos.blockDuration': { help: 'How long an instance refuses a client after it goes over, such as 1m.', more: 'Other instances keep serving that client.', short: true },
 
   ratelimit: { help: 'Limits the requests of each client address and each signed-in user in a window of time.', more: `The settings apply on every instance. ${PER_INSTANCE}` },

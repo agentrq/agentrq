@@ -10,6 +10,7 @@ import { describe, expect, it } from 'vitest'
 import { JSDOM } from 'jsdom'
 import sharp from 'sharp'
 
+import { precacheGlobs } from '../chunks.vite.js'
 import { END, START, launchScreens } from '../scripts/ios-launch-screens.mjs'
 
 const file = (path) => fileURLToPath(new URL(`../${path}`, import.meta.url))
@@ -44,6 +45,6 @@ describe('the iOS launch screens', () => {
   it('stay small and out of the precache', () => {
     const bytes = screens.reduce((n, s) => n + statSync(file(`public/${s.file}`)).size, 0)
     expect(bytes).toBeLessThan(512 * 1024)
-    expect(readFileSync(file('vite.config.js'), 'utf-8')).toMatch(/globIgnores: \[[^\]]*'\*\*\/launch\/\*\*'/)
+    expect(precacheGlobs.filter((glob) => glob.includes('png'))).toEqual(['pwa-192x192.png'])
   })
 })
