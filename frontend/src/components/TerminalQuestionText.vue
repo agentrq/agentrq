@@ -31,8 +31,13 @@ onMounted(() => {
   observer.observe(box.value)
 })
 onBeforeUnmount(() => observer?.disconnect())
-// Only another question: the same one read again leaves the reader's place.
-watch(() => props.text, toEnd, { flush: 'post' })
+// The same question drawn again leaves the reader's place: moving to another
+// choice moves its mark, and how far above it the text starts.
+const bare = (text) => text.replace(/[❯\s]/g, '')
+const same = (a, b) => a.endsWith(b) || b.endsWith(a)
+watch(() => props.text, (now, was) => {
+  if (atEnd || !same(bare(now), bare(was))) toEnd()
+}, { flush: 'post' })
 </script>
 
 <template>
