@@ -295,6 +295,7 @@ func (f *importFile) field(key string, out *entity.AccountExport) error {
 				WorkingDirectory: w.WorkingDirectory, SelfLearningLoopNote: w.SelfLearningLoopNote,
 				ForkOfID: importID(w.ForkOfID), CreatedAt: w.CreatedAt, ArchivedAt: w.ArchivedAt,
 				Notifications: (*entity.AccountExportNotifications)(w.Notifications), ClearContextDefault: w.ClearContextDefault, InputSendDelaySeconds: w.InputSendDelaySeconds,
+				AllowAllCommands: w.AllowAllCommands, AllowedTools: w.AllowedTools,
 			})
 			return nil
 		})
@@ -322,7 +323,7 @@ func (f *importFile) field(key string, out *entity.AccountExport) error {
 			if err := f.value(&d); err != nil {
 				return err
 			}
-			out.PanoDocs = append(out.PanoDocs, entity.AccountExportPanoDoc{ID: importID(d.ID), Title: d.Title, Markdown: d.Markdown, CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt})
+			out.PanoDocs = append(out.PanoDocs, entity.AccountExportPanoDoc{ID: importID(d.ID), Title: d.Title, Markdown: d.Markdown, CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt, Color: d.Color, TTLDays: d.TTLDays})
 			return nil
 		})
 	case "tasks":

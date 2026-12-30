@@ -235,7 +235,7 @@ func (x *accountExport) panoDocs(ctx context.Context) error {
 		}
 		var out entity.AccountExport
 		for _, d := range docs {
-			out.PanoDocs = append(out.PanoDocs, entity.AccountExportPanoDoc{ID: d.ID, Title: d.Title, Markdown: d.Markdown, CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt, Files: of[d.ID]})
+			out.PanoDocs = append(out.PanoDocs, entity.AccountExportPanoDoc{ID: d.ID, Title: d.Title, Markdown: d.Markdown, CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt, Color: entity.PanoColor(d.Color).String(), TTLDays: d.TTLDays, Files: of[d.ID]})
 		}
 		return x.part(out)
 	})

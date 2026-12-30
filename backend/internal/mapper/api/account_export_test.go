@@ -46,7 +46,7 @@ func TestAccountExportResponse(t *testing.T) {
 		Presets:    []entity.AccountExportPreset{{WorkspaceID: 0, Name: "review", Body: "b", CreatedAt: at}},
 		Workspaces: []entity.AccountExportWorkspace{{ID: 7, Name: "Site", Description: "d", Icon: "i", WorkingDirectory: "/w", SelfLearningLoopNote: "n", ForkOfID: 3, CreatedAt: at, ArchivedAt: &archived}},
 		Memories:   []entity.AccountExportMemory{{WorkspaceID: 7, Name: "memory.md", Content: "# m", UpdatedAt: at}},
-		PanoDocs: []entity.AccountExportPanoDoc{{ID: 4, Title: "Plan", Markdown: "# p", CreatedAt: at, UpdatedAt: at,
+		PanoDocs: []entity.AccountExportPanoDoc{{ID: 4, Title: "Plan", Markdown: "# p", CreatedAt: at, UpdatedAt: at, Color: "blue", TTLDays: 30,
 			Files: []entity.AccountExportFile{{ID: "f", Name: "c.pdf", Type: "application/pdf", Size: 3, Linked: true}}}},
 		Tasks: []entity.AccountExportTask{{
 			ID: 10, WorkspaceID: 7, Title: "Fix", Body: "b", Status: "completed", CreatedBy: "human", Assignee: "agent",
@@ -67,7 +67,7 @@ func TestAccountExportResponse(t *testing.T) {
 		Presets:    []view.AccountExportPreset{{WorkspaceID: "", Name: "review", Body: "b", CreatedAt: at}},
 		Workspaces: []view.AccountExportWorkspace{{ID: id(7), Name: "Site", Description: "d", Icon: "i", WorkingDirectory: "/w", SelfLearningLoopNote: "n", ForkOfID: id(3), CreatedAt: at, ArchivedAt: &archived}},
 		Memories:   []view.AccountExportMemory{{WorkspaceID: id(7), Name: "memory.md", Content: "# m", UpdatedAt: at}},
-		PanoDocs: []view.AccountExportListedDoc{{AccountExportPanoDoc: view.AccountExportPanoDoc{ID: id(4), Title: "Plan", Markdown: "# p", CreatedAt: at, UpdatedAt: at},
+		PanoDocs: []view.AccountExportListedDoc{{AccountExportPanoDoc: view.AccountExportPanoDoc{ID: id(4), Title: "Plan", Markdown: "# p", CreatedAt: at, UpdatedAt: at, Color: "blue", TTLDays: 30},
 			Files: []view.AccountExportFile{{ID: "f", Name: "c.pdf", Type: "application/pdf", Size: 3, Linked: true}}}},
 		Tasks: []view.AccountExportListedTask{{AccountExportTask: view.AccountExportTask{
 			ID: id(10), WorkspaceID: id(7), ParentID: "", Title: "Fix", Body: "b", Status: "completed", CreatedBy: "human", Assignee: "agent",

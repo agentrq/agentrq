@@ -69,6 +69,10 @@ transaction in `repository/base`.
   import that had the task (`core.older:` in the sections), not the last one. Only a task unchanged since its import, or
   a setting still at its default, and shown by its name here, not the file's. A
   field added to the export has the same gap: complete it here, or name it.
+  Colors and lifetimes of docs are named, before the older file is approved.
+- **What the file turns off is said in one line each, last** (`skipUnasked`):
+  a line for each workspace pushes out what is really lost, as only the first
+  50 are shown.
 - **The export lists attachments; the import reads past them.** The records an
   import reads have no such lists, as a file could make one any length and fill
   the memory. Links are listed only where the bucket has a `publicUrl`, and a

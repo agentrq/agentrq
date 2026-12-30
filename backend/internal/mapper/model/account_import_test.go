@@ -20,7 +20,7 @@ func TestAccountImportPlannerWorksOnEntities(t *testing.T) {
 	at := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
 	state := model.AccountImportState{
 		Supervisor: model.Workspace{ID: 1},
-		Workspaces: []model.Workspace{{ID: 1, Name: "supervisor"}, {ID: 2, Name: "fork", ForkOfID: 3, ArchivedAt: &at, UpdatedAt: at, ClearContextDefault: true, InputSendDelaySeconds: 5, NotificationSettings: []byte(`{"TaskCreated":true}`)}},
+		Workspaces: []model.Workspace{{ID: 1, Name: "supervisor"}, {ID: 2, Name: "fork", ForkOfID: 3, ArchivedAt: &at, AllowAllCommands: true, AutoAllowedTools: []byte(`["Bash"]`), UpdatedAt: at, ClearContextDefault: true, InputSendDelaySeconds: 5, NotificationSettings: []byte(`{"TaskCreated":true}`)}},
 		Starting:   []model.Task{{ID: 5, Title: "Fix", Status: "cron", CronSchedule: "0 9 * * *", WorkspaceID: 2, UpdatedAt: at, WorkflowID: 8}, {ID: 6}},
 		Presets:    []model.Preset{{WorkspaceID: 1, Name: "ship", Body: "b", CreatedAt: at}},
 		Memories:   []model.Memory{{WorkspaceID: 1, Name: "memory.md", Content: "c", UpdatedAt: at}},
@@ -37,7 +37,7 @@ func TestAccountImportPlannerWorksOnEntities(t *testing.T) {
 	}
 	want := entity.AccountImportState{
 		SupervisorID: 1,
-		Workspaces:   []entity.AccountImportWorkspace{{ID: 1, Name: "supervisor"}, {ID: 2, Name: "fork", ForkOfID: 3, Archived: true, UpdatedAt: at, ClearContextDefault: true, InputSendDelaySeconds: 5, Notifications: &entity.NotificationSettings{TaskCreated: true}}},
+		Workspaces:   []entity.AccountImportWorkspace{{ID: 1, Name: "supervisor"}, {ID: 2, Name: "fork", ForkOfID: 3, Archived: true, AllowAllCommands: true, AllowedTools: true, UpdatedAt: at, ClearContextDefault: true, InputSendDelaySeconds: 5, Notifications: &entity.NotificationSettings{TaskCreated: true}}},
 		Starting:     map[int64]entity.AccountImportStarting{5: {Title: "Fix", Status: "cron", CronSchedule: "0 9 * * *", WorkspaceID: 2, UpdatedAt: at, Starts: true}, 6: {}},
 		Presets:      []entity.AccountExportPreset{{WorkspaceID: 1, Name: "ship", Body: "b", CreatedAt: at}},
 		Memories:     []entity.AccountExportMemory{{WorkspaceID: 1, Name: "memory.md", Content: "c", UpdatedAt: at}},
@@ -81,7 +81,7 @@ func TestAccountImportPlanAsRows(t *testing.T) {
 		}, CronDueAt: 99}},
 		Memories:   []entity.AccountImportMemory{{ID: 4, AccountExportMemory: entity.AccountExportMemory{WorkspaceID: 1, Name: "memory.md", Content: "c", UpdatedAt: at}}},
 		Presets:    []entity.AccountImportPreset{{ID: 5, AccountExportPreset: entity.AccountExportPreset{WorkspaceID: 1, Name: "ship", Body: "b", CreatedAt: at}}},
-		PanoDocs:   []entity.AccountImportPanoDoc{{AccountExportPanoDoc: entity.AccountExportPanoDoc{ID: 6, Title: "Plan", Markdown: "# p", CreatedAt: at, UpdatedAt: at}, Excerpt: "p", ChecklistDone: 1, ChecklistTotal: 2, TTLDays: 3, ExpiresAt: now}},
+		PanoDocs:   []entity.AccountImportPanoDoc{{AccountExportPanoDoc: entity.AccountExportPanoDoc{ID: 6, Title: "Plan", Markdown: "# p", CreatedAt: at, UpdatedAt: at, Color: "blue", TTLDays: 3}, Excerpt: "p", ChecklistDone: 1, ChecklistTotal: 2, ExpiresAt: now}},
 		Settings:   entity.AccountSettings{"display": {"timeFormat": "24h"}},
 		TaskStarts: []entity.AccountImportTaskStart{{ID: 11, CompletionTriggerType: 2, EventID: 12, WorkflowID: 13, WorkflowDepth: 1, FromEventID: 14, Status: "cron", UpdatedAt: at}},
 		WorkspaceSettings: []entity.AccountImportWorkspaceSettings{
@@ -118,7 +118,7 @@ func TestAccountImportPlanAsRows(t *testing.T) {
 	if got, want := slices.Collect(rows.Presets), []model.Preset{{ID: 5, UserID: 7, WorkspaceID: 1, Name: "ship", Body: "b", CreatedAt: at}}; !reflect.DeepEqual(got, want) {
 		t.Errorf("presets %+v", got)
 	}
-	if got, want := slices.Collect(rows.PanoDocs), []model.PanoDoc{{ID: 6, UserID: 7, Title: "Plan", Markdown: "# p", SizeBytes: 3, Excerpt: "p", ChecklistDone: 1, ChecklistTotal: 2, TTLDays: 3, ExpiresAt: now, Version: 1, CreatedAt: at, UpdatedAt: at}}; !reflect.DeepEqual(got, want) {
+	if got, want := slices.Collect(rows.PanoDocs), []model.PanoDoc{{ID: 6, UserID: 7, Title: "Plan", Markdown: "# p", SizeBytes: 3, Excerpt: "p", ChecklistDone: 1, ChecklistTotal: 2, Color: uint8(entity.PanoColorBlue), TTLDays: 3, ExpiresAt: now, Version: 1, CreatedAt: at, UpdatedAt: at}}; !reflect.DeepEqual(got, want) {
 		t.Errorf("docs %+v", got)
 	}
 	if want := []model.AccountSetting{{UserID: 8, Name: "display", Value: `{"timeFormat":"24h"}`, UpdatedAt: now}}; !reflect.DeepEqual(rows.Settings, want) {

@@ -132,7 +132,7 @@ describe('Import data', () => {
     await click('import-confirm')
     expect(calls.at(-1)).toMatchObject({ call: 'POST /account/import?confirm=true&approval=a%2Bb', body: f })
     expect(q('import-plan')).toBeNull()
-    expect(text('import-status')).toContain('under way')
+    expect(text('import-status')).toContain('If the server restarts meanwhile, it goes on by itself, after up to 5 minutes.')
     expect(q('import-data').disabled).toBe(true)
     await settle(3000)
     expect(text('import-status')).toContain('under way')

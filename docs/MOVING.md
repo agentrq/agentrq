@@ -3,6 +3,11 @@
 You can bring what your account holds from one AgentRQ server to another, such
 as from the hosted app to a server of your own.
 
+Wait until the old server is updated, then export and import once: see
+[A file from an older version](#a-file-from-an-older-version). An account may
+export twice and import twice in 24 hours, unless its server says otherwise, so
+read this page first.
+
 1. On the old server, do what [Before you leave](#before-you-leave-the-old-server)
    lists.
 2. Open **Settings → Profile → Your Data** and choose **Export my data**. It
@@ -26,6 +31,10 @@ as from the hosted app to a server of your own.
 Work that was still open comes in **blocked**, so that no agent takes it up by
 itself. You can import again later: a later file brings in what was made after
 the last one was exported.
+
+A server that restarts while it imports starts the import again by itself. After
+a crash that can take five minutes, and until then the page says that the import
+is under way. You need not do anything.
 
 ## A file from an older version
 
@@ -63,8 +72,8 @@ If you have imported the file into the second account already, everything but
 those tasks and docs came in. Import the same file again once the first account
 is gone: it brings in only what was missing, into the workspaces of the first
 time. If you imported more than one file, take the latest that has what is
-missing: the page names it when you pick an older one. The page says before you approve how many tasks and docs stay out for this
-reason. A task that came in and that you deleted does not come back.
+missing: the page names it when you pick an older one. The page says before you
+approve how many tasks and docs stay out for this reason. A task that came in and that you deleted does not come back.
 
 ## What comes along
 
@@ -84,6 +93,10 @@ it is there, and the page says so. In workspaces that come in new, such a skill
 is on where the file has it on. A skill comes in as if you had written it by
 hand: to update one from its repository again, import it from there and replace
 it.
+
+A Pano doc keeps its color and how long it lives, counted from the day of the
+import. A file of v0.36.0 or before does not say them: its docs come in yellow
+and with the new server's usual lifetime, and a later file does not change that.
 
 ## Teams and projects
 
@@ -124,13 +137,15 @@ in this order:
 - **Connections.** GitHub, GitLab, Slack, shared websites and browser
   notifications, and then Git Sync.
 - **Allowed tools and Allow all commands**, of workspaces, tasks, triggers and
-  workflow steps. A file never turns them on, as anybody can write one.
+  workflow steps. A file never turns them on, as anybody can write one. The page
+  names the workspaces, triggers and steps that had them.
 
 ## What stays behind
 
 Tool calls, plans and cards in messages, comments on Pano docs, and
-statistics. A link in a text that names a workspace of the old server still
-does.
+statistics. Also which person wrote a message, the order you gave tasks by hand,
+which tasks a Pano doc was linked to, and which task waited for which. A link in
+a text that names a workspace of the old server still does.
 
 ## Limits
 
@@ -142,6 +157,11 @@ be 64 MB; a larger one is left out and the rest comes in. An import takes up to
 text together, as you can read all of it before you approve. The export says at
 once when an import would not take all of it, or when a skill could not be read:
 save that skill again and export once more before you import.
+
+**Is your file too large?** The export says which limit it needs. Write to the
+people who run the new server: they can raise it, up to 256 MB, and
+[SETUP_PRODUCTION.md](SETUP_PRODUCTION.md) says how much memory that takes. Or
+delete old tasks on the old server and export again.
 
 ## A server on SQLite
 

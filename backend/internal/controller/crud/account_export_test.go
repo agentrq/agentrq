@@ -143,7 +143,7 @@ func TestExportAccountData_GathersEverythingTheAccountOwns(t *testing.T) {
 		NotificationSettings: []byte(`{"TaskCreated":true,"Channels":["pigeon","email"]}`)}}, nil)
 	expectEventReads(e, 6, nil)
 	e.repo.EXPECT().ExportMemories(gomock.Any(), testUserID, int64(0), "", exportMemoryPage).Return([]model.Memory{{WorkspaceID: 7, Name: "memory.md", Content: "# m", UpdatedAt: at}}, nil)
-	e.repo.EXPECT().ExportPanoDocs(gomock.Any(), testUserID, gomock.Any(), int64(0), exportDocPage).Return([]model.PanoDoc{{ID: 4, Title: "Plan", Markdown: "# p", CreatedAt: at, UpdatedAt: at}}, nil)
+	e.repo.EXPECT().ExportPanoDocs(gomock.Any(), testUserID, gomock.Any(), int64(0), exportDocPage).Return([]model.PanoDoc{{ID: 4, Title: "Plan", Markdown: "# p", CreatedAt: at, UpdatedAt: at, Color: uint8(entity.PanoColorGreen), TTLDays: 30}}, nil)
 	e.repo.EXPECT().ExportPanoFiles(gomock.Any(), []int64{4}).Return(nil, nil)
 	e.repo.EXPECT().ExportTasks(gomock.Any(), testUserID, int64(0), exportTaskPage).Return([]model.Task{
 		{ID: 10, WorkspaceID: 7, ParentID: 2, Title: "Fix", Body: "b", Status: "completed", CreatedBy: "human", Assignee: "agent", CronSchedule: "", CreatedAt: at, UpdatedAt: at,
@@ -193,7 +193,7 @@ func TestExportAccountData_GathersEverythingTheAccountOwns(t *testing.T) {
 	if len(rs.Memories) != 1 || rs.Memories[0] != (entity.AccountExportMemory{WorkspaceID: 7, Name: "memory.md", Content: "# m", UpdatedAt: at}) {
 		t.Errorf("memories %+v", rs.Memories)
 	}
-	if len(rs.PanoDocs) != 1 || !reflect.DeepEqual(rs.PanoDocs[0], entity.AccountExportPanoDoc{ID: 4, Title: "Plan", Markdown: "# p", CreatedAt: at, UpdatedAt: at}) {
+	if len(rs.PanoDocs) != 1 || !reflect.DeepEqual(rs.PanoDocs[0], entity.AccountExportPanoDoc{ID: 4, Title: "Plan", Markdown: "# p", CreatedAt: at, UpdatedAt: at, Color: "green", TTLDays: 30}) {
 		t.Errorf("pano docs %+v", rs.PanoDocs)
 	}
 	if len(rs.Tasks) != 2 {

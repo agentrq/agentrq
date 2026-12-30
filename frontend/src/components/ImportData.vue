@@ -38,7 +38,7 @@
         <ImportedWork :titles="list.items" />
       </div>
       <div v-if="plan.counts.schedules.length" data-test="import-schedules">
-        <p class="font-bold">These scheduled tasks run again here. Stop them on the old server, or they run on both:</p>
+        <p class="font-bold">These scheduled tasks run again here. Once the import is done, delete them on the old server, or they run on both:</p>
         <ImportedWork :titles="plan.counts.schedules" :texts="plan.counts.scheduleTexts" :notes="plan.counts.scheduleTimes" />
       </div>
       <div v-if="plan.counts.activeTriggers.length" data-test="import-triggers">
@@ -169,7 +169,7 @@ const inWords = new Intl.ListFormat('en', { type: 'conjunction' })
 const at = (time, day) => new Date(time).toLocaleString('en-US', withClock({ ...day, hour: '2-digit', minute: '2-digit' }))
 
 const status = computed(() => {
-  if (underWay.value) return 'Your import is under way. You can leave this page.'
+  if (underWay.value) return 'Your import is under way. You can leave this page. If the server restarts meanwhile, it goes on by itself, after up to 5 minutes.'
   if (ended.value?.status !== 'done') return ''
   return `Your import of ${at(ended.value.finishedAt, { month: 'short', day: 'numeric' })} is done: ${inWords.format(lines(ended.value.counts)) || 'nothing was new'}.${ended.value.counts.heldBack ? ` ${ended.value.counts.heldBack}` : ''}`
 })

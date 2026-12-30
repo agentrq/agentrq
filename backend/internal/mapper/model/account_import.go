@@ -38,9 +38,11 @@ func FromAccountImportStateModelToEntity(m model.AccountImportState) entity.Acco
 		_ = json.Unmarshal([]byte(m.Last.Held), &out.Last.Held)
 	}
 	for _, w := range m.Workspaces {
+		here := FromWorkspaceModelToWorkspaceEntity(w)
 		out.Workspaces = append(out.Workspaces, entity.AccountImportWorkspace{
 			ID: w.ID, Name: w.Name, ForkOfID: w.ForkOfID, Archived: w.ArchivedAt != nil, UpdatedAt: w.UpdatedAt,
-			Notifications: FromWorkspaceModelToWorkspaceEntity(w).NotificationSettings, ClearContextDefault: w.ClearContextDefault, InputSendDelaySeconds: w.InputSendDelaySeconds,
+			AllowAllCommands: w.AllowAllCommands, AllowedTools: len(here.AutoAllowedTools) > 0,
+			Notifications: here.NotificationSettings, ClearContextDefault: w.ClearContextDefault, InputSendDelaySeconds: w.InputSendDelaySeconds,
 		})
 	}
 	for _, t := range m.Starting {
@@ -140,10 +142,11 @@ func FromAccountImportPlanEntityToRows(p entity.AccountImportPlan, nextID func()
 			return model.Preset{ID: r.ID, CreatedAt: r.CreatedAt, UserID: p.UserID, WorkspaceID: r.WorkspaceID, Name: r.Name, Body: r.Body}
 		}),
 		PanoDocs: each(p.PanoDocs, func(d entity.AccountImportPanoDoc) model.PanoDoc {
+			color, _ := entity.ParsePanoColor(d.Color) // the first for one unknown
 			return model.PanoDoc{
 				ID: d.ID, CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt, UserID: p.UserID,
 				Title: d.Title, Excerpt: d.Excerpt, Markdown: d.Markdown, SizeBytes: len(d.Markdown),
-				TTLDays: d.TTLDays, ExpiresAt: d.ExpiresAt, ChecklistDone: d.ChecklistDone, ChecklistTotal: d.ChecklistTotal, Version: 1,
+				Color: uint8(color), TTLDays: d.TTLDays, ExpiresAt: d.ExpiresAt, ChecklistDone: d.ChecklistDone, ChecklistTotal: d.ChecklistTotal, Version: 1,
 			}
 		}),
 	}

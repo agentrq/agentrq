@@ -143,6 +143,10 @@ type (
 		Notifications         *AccountExportNotifications
 		ClearContextDefault   *bool
 		InputSendDelaySeconds *int
+		// AllowAllCommands and AllowedTools are whether its agent may run all
+		// commands, or some tools, unasked: said to the person, never turned on.
+		AllowAllCommands bool
+		AllowedTools     bool
 	}
 
 	// AccountExportNotifications are what a workspace emails its account's
@@ -237,6 +241,10 @@ type (
 		Markdown  string
 		CreatedAt time.Time
 		UpdatedAt time.Time
+		// Color is a PanoColor's name, and TTLDays how long the doc lives; ""
+		// and 0 in an older file.
+		Color   string
+		TTLDays int
 		// Files are listed only, as a task's: an import reads past them.
 		Files []AccountExportFile
 	}

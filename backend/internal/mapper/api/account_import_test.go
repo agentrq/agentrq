@@ -32,9 +32,9 @@ func TestAccountImportFileReadsAnExport(t *testing.T) {
 		Settings:   entity.AccountSettings{entity.SettingsDisplay: {entity.SettingTimeFormat: "24h"}},
 		Presets:    []entity.AccountExportPreset{{WorkspaceID: 0, Name: "review", Body: "b", CreatedAt: at}},
 		Workspaces: []entity.AccountExportWorkspace{{ID: 7, Name: "Site", Description: "d", Icon: "i", WorkingDirectory: "/w", SelfLearningLoopNote: "n", ForkOfID: 3, CreatedAt: at, ArchivedAt: &archived,
-			Notifications: &entity.AccountExportNotifications{TaskCreated: true, Email: true}, ClearContextDefault: new(bool), InputSendDelaySeconds: new(int)}},
+			Notifications: &entity.AccountExportNotifications{TaskCreated: true, Email: true}, ClearContextDefault: new(bool), InputSendDelaySeconds: new(int), AllowAllCommands: true, AllowedTools: true}},
 		Memories: []entity.AccountExportMemory{{WorkspaceID: 7, Name: "memory.md", Content: "# m", UpdatedAt: at}},
-		PanoDocs: []entity.AccountExportPanoDoc{{ID: 4, Title: "Plan", Markdown: "# p", CreatedAt: at, UpdatedAt: at}},
+		PanoDocs: []entity.AccountExportPanoDoc{{ID: 4, Title: "Plan", Markdown: "# p", CreatedAt: at, UpdatedAt: at, Color: "blue", TTLDays: 30}},
 		Tasks: []entity.AccountExportTask{{
 			ID: 10, WorkspaceID: 7, ParentID: 9, Title: "Fix", Body: "b", Status: "completed", CreatedBy: "human", Assignee: "agent",
 			CronSchedule: "0 9 * * *", CreatedAt: at, UpdatedAt: at,

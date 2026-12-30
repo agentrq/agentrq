@@ -260,6 +260,9 @@ type AccountImported struct {
 	// Older is whether the file is of a server from before exports had events,
 	// skills and workspace settings: a check says so.
 	Older bool `json:"-"`
+	// PlainDocs is whether Pano docs come in without their color and lifetime,
+	// which the file, of a server from before exports had them, does not say.
+	PlainDocs bool `json:"-"`
 	// HeldTasks and HeldPanoDocs count those left out as another account has
 	// them, or their parent task; HeldLeaving is whether such an account is
 	// being deleted.
@@ -402,6 +405,9 @@ type (
 		Name     string
 		ForkOfID int64
 		Archived bool
+		// Whether its agent may run all commands, or some tools, unasked.
+		AllowAllCommands bool
+		AllowedTools     bool
 		// UpdatedAt and what follows are what completeWorkspaces goes by.
 		UpdatedAt             time.Time
 		Notifications         *NotificationSettings
@@ -567,7 +573,6 @@ type (
 		AccountExportPanoDoc
 		Excerpt                       string
 		ChecklistDone, ChecklistTotal int
-		TTLDays                       int
 		ExpiresAt                     time.Time
 	}
 )

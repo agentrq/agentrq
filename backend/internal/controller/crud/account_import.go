@@ -72,6 +72,7 @@ func (c *controller) CheckAccountImport(ctx context.Context, req entity.AccountI
 	}
 	n.ScheduleTimes, n.CompletedTaskTexts, n.Approval = a.scheduleTimes, a.completedTexts, a.approval(n.AgentTexts)
 	n.Older = !req.File.HasEvents
+	n.PlainDocs = n.PanoDocs > 0 && !slices.ContainsFunc(req.File.PanoDocs, func(d entity.AccountExportPanoDoc) bool { return d.TTLDays > 0 })
 	return n, nil
 }
 
@@ -338,6 +339,7 @@ func (a *accountImport) plan(state entity.AccountImportState) (entity.AccountImp
 		a.planSkills(file)
 		a.planTasks(file.Tasks)
 		a.planSettings(file.Settings)
+		a.skipUnasked(file.Workspaces)
 	}
 	if err := a.refusal(); err != nil {
 		return entity.AccountImportPlan{}, err
@@ -756,6 +758,39 @@ func (a *accountImport) planWorkspace(w entity.AccountExportWorkspace) {
 	a.rows.Workspaces = append(a.rows.Workspaces, m)
 }
 
+// skipUnasked names the workspaces whose agents could do more unasked where the
+// file is from than they may here, as a file turns none of it on: a line for
+// each kind, after all else that is left out, or they would push that out. A
+// workspace that was here is named only beside something that comes in.
+func (a *accountImport) skipUnasked(workspaces []entity.AccountExportWorkspace) {
+	var all, tools []string
+	seen, nothing := map[int64]bool{}, a.nothing()
+	for _, w := range workspaces {
+		id, placed := a.dest[w.ID]
+		// A fork has its parent's.
+		if !placed || w.ForkOfID != 0 || seen[id] || a.existing[w.ID] && nothing {
+			continue
+		}
+		seen[id] = true
+		here, name := a.accountWorkspaces[id], strings.TrimSpace(w.Name)
+		if a.existing[w.ID] {
+			name = here.Name
+		}
+		if w.AllowAllCommands && !here.AllowAllCommands {
+			all = append(all, fmt.Sprintf("%q", name))
+		}
+		if w.AllowedTools && !here.AllowedTools {
+			tools = append(tools, fmt.Sprintf("%q", name))
+		}
+	}
+	if len(all) > 0 {
+		a.skip("Allow all commands is off here, and was on there, in workspaces: %s. Turn it on where you want it", listed(all))
+	}
+	if len(tools) > 0 {
+		a.skip("No tools are allowed here, and some were there, in workspaces: %s. Allow them where you want them", listed(tools))
+	}
+}
+
 // keeper is the workspace a preset or memory of the file belongs to here,
 // and whether it merges into what the account has: 0, the account's own, or
 // one the account had. ok is false when it can be none: with the problem
@@ -909,10 +944,9 @@ func (a *accountImport) planMemories(memories []entity.AccountExportMemory) {
 }
 
 // planPanoDocs makes the docs' rows, held to the rules a saved doc is, and
-// living from now as a new doc does.
+// living from now as long as they did, or as a new doc does.
 func (a *accountImport) planPanoDocs(docs []entity.AccountExportPanoDoc) {
 	seen := map[int64]bool{}
-	ttl := min(PanoDefaultTTLDays, PanoMaxTTLDays)
 	for _, d := range docs {
 		what := fmt.Sprintf("Pano doc %q", d.Title)
 		title := strings.TrimSpace(d.Title)
@@ -957,9 +991,13 @@ func (a *accountImport) planPanoDocs(docs []entity.AccountExportPanoDoc) {
 		}
 		done, total := panoChecklist(d.Markdown)
 		d.Title, d.CreatedAt, d.UpdatedAt = title, a.at(d.CreatedAt), a.at(d.UpdatedAt)
+		if d.TTLDays <= 0 {
+			d.TTLDays = PanoDefaultTTLDays
+		}
+		d.TTLDays = min(d.TTLDays, PanoMaxTTLDays)
 		a.rows.PanoDocs = append(a.rows.PanoDocs, entity.AccountImportPanoDoc{
 			AccountExportPanoDoc: d, Excerpt: panoExcerpt(d.Markdown), ChecklistDone: done, ChecklistTotal: total,
-			TTLDays: ttl, ExpiresAt: a.now.AddDate(0, 0, ttl),
+			ExpiresAt: a.now.AddDate(0, 0, d.TTLDays),
 		})
 	}
 }
