@@ -99,6 +99,9 @@ type (
 		// themselves; empty but for a file that was only checked. To be shown as
 		// text, never rendered.
 		AgentTexts []AccountImportText `json:"agentTexts"`
+		// HeldBack says how many tasks and Pano docs are left out as another
+		// account on this server has them, and what to do.
+		HeldBack string `json:"heldBack,omitempty"`
 		// Unchanged counts the records left as they are: older than the file
 		// the account imported last, or the account's already.
 		Unchanged int `json:"unchanged"`

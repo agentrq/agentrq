@@ -32,10 +32,11 @@ const (
 	_uploadRate = 32 << 10
 )
 
-// uploadWait is how long an upload is read for at most: longer on a server that
-// takes larger ones, so none needs a faster line there.
+// uploadWait is how long an upload is read for at most: five minutes up to
+// 32 MB, and longer on a server that takes larger ones, so none needs a faster
+// line there.
 func uploadWait() time.Duration {
-	return time.Duration(max(entity.AccountImportMaxMB, entity.DefaultAccountImportMaxMB)) * 5 * time.Minute / entity.DefaultAccountImportMaxMB
+	return time.Duration(max(entity.AccountImportMaxMB, 32)) * 5 * time.Minute / 32
 }
 
 // _uploadGrace is how long one may take to begin; a test's is shorter.

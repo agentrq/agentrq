@@ -139,14 +139,19 @@ const MEDIA = { Image: ['url'], Video: ['url', 'posterUrl'], AudioPlayer: ['url'
 
 /**
  * Whether url is a link the server resolved an attachment to: the public
- * /storage/ route, the task's attachment route, or an absolute public link,
- * a bucket's or the server's own, which is http on a server without TLS.
+ * /storage/ route, the task's attachment route or its team's, or an absolute
+ * public link, a bucket's or the server's own, which is http on a server
+ * without TLS.
  */
 export function isStoredMediaUrl(url) {
-  return isOwnMediaRoute(url) || (typeof url === 'string' && /^https?:\/\/[^/]/.test(url))
+  return isOwnMediaRoute(url) || staysOn(TEAM_MEDIA, url) || (typeof url === 'string' && /^https?:\/\/[^/]/.test(url))
 }
 
 const OWN_MEDIA = /^\/(storage|api\/v1\/workspaces)\//
+// A teammate reads a shared task's files on the team's route. Not one of our
+// own: it is drawn only as the link of a file of the same message.
+const TEAM_MEDIA = /^\/api\/v1\/teams\//
+const staysOn = (route, url) => typeof url === 'string' && route.test(url) && route.test(new URL(url, 'https://own.invalid').pathname)
 
 /**
  * Whether url is a relative link to our own stored files, as the browser
@@ -154,7 +159,7 @@ const OWN_MEDIA = /^\/(storage|api\/v1\/workspaces)\//
  * are resolved first, so none climbs out of those routes.
  */
 export function isOwnMediaRoute(url) {
-  return typeof url === 'string' && OWN_MEDIA.test(url) && OWN_MEDIA.test(new URL(url, 'https://own.invalid').pathname)
+  return staysOn(OWN_MEDIA, url)
 }
 
 const MESSAGES = {

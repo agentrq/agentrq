@@ -244,7 +244,7 @@ func TestImportAccountData_ANewerFileWithNothingNewIsRefused(t *testing.T) {
 }
 
 // What is new, but whose place here cannot be told for sure, is left out and
-// said so; so is what another account holds the id of.
+// said so; what another account has the id of is counted.
 func TestImportAccountData_LeavesOutWhatItCannotPlace(t *testing.T) {
 	e := newCutoffEnv(t)
 	ctx := context.Background()
@@ -302,10 +302,7 @@ func TestImportAccountData_LeavesOutWhatItCannotPlace(t *testing.T) {
 		`workspace "Unknown (fork)", a fork of it, is left out: workspace "Unknown" is from before the file you imported last, and its tasks here do not tell which of your workspaces it is`,
 		`workspace "Of elsewhere" is a fork of "Elsewhere", which is archived, a fork, or a supervisor here`,
 		`memory "lost.md" is left out: workspace "Unknown" is from before`,
-		`Pano doc "Later" is left out: another account holds its id`,
 		`task "Lost" is left out: workspace "Unknown" is from before`,
-		`task "Taken" is left out: another account holds its id`,
-		`task "Under taken" is left out: its parent task is`,
 		`task "Under here" is left out: its parent task is in another of your workspaces`,
 		`task "Under gone" is left out: its parent task is not in your account`,
 		`task "Same moment" is left out: its parent here has another subtask created at the same moment`,
@@ -320,7 +317,7 @@ func TestImportAccountData_LeavesOutWhatItCannotPlace(t *testing.T) {
 		t.Errorf("%d skipped, want %d", len(n.Skipped), len(want))
 	}
 	// Tuesday's site 2 still comes in, and New.
-	if n.Tasks != 3 || count(t, e, &model.Task{}, "id = ?", tueNew) != 1 {
+	if n.Tasks != 3 || n.HeldTasks != 2 || n.HeldPanoDocs != 1 || count(t, e, &model.Task{}, "id = ?", tueNew) != 1 {
 		t.Errorf("imported %+v", n)
 	}
 }
@@ -349,11 +346,8 @@ func TestImportAccountData_CountsTheSkippedPastTheCap(t *testing.T) {
 	f := &entity.AccountExport{Version: entity.AccountExportVersion, ExportedAt: tue10,
 		Workspaces: []entity.AccountExportWorkspace{{ID: monSite, Name: "Site", CreatedAt: mon12}}}
 	for i := range entity.AccountImportMaxProblems + 3 {
-		id := mfID(mon12, int64(100+i))
-		if err := e.db.Create(&model.Task{ID: id, UserID: impUser + 1, Title: "theirs"}).Error; err != nil {
-			t.Fatal(err)
-		}
-		f.Tasks = append(f.Tasks, cutoffTask(id, monSite, 0, fmt.Sprint(i), mon12))
+		// Made after the export.
+		f.Tasks = append(f.Tasks, cutoffTask(mfID(tue10.Add(time.Hour), int64(100+i)), monSite, 0, fmt.Sprint(i), mon12))
 	}
 	n, err := e.check(context.Background(), impUser, f)
 	if err != nil || len(n.Skipped) != entity.AccountImportMaxProblems+1 || n.Skipped[entity.AccountImportMaxProblems] != "and 3 more left out" {

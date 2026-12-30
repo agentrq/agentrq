@@ -971,7 +971,7 @@ paths:
         checked: the answer says what it would bring in, and nothing is kept.
         With `confirm=true` it is checked again and imported in the background;
         the person is emailed how it ended when SMTP is set up. Asks for the
-        `account:export` scope too. A file may be 32 MB, or what account.importMaxMb says, unpack to four times that, and
+        `account:export` scope too. A file may be 16 MB, or what account.importMaxMb says, unpack to eight times that up to 128 MB and four times beyond, and
         hold 500,000 messages and 100,000 of everything else; an add-on's
         section over 64 MB is left out. An account may
         start account.maxImportsPerDay imports in any 24 hours.
@@ -1017,7 +1017,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
         '413':
-          description: The upload is larger than account.importMaxMb, 32 MB unless it is set
+          description: The upload is larger than account.importMaxMb, 16 MB unless it is set
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -1181,7 +1181,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
         '413':
-          description: The upload is larger than account.importMaxMb, 32 MB unless it is set
+          description: The upload is larger than account.importMaxMb, 16 MB unless it is set
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -5257,6 +5257,7 @@ components:
                       kind: { type: string, description: 'workspace, note, memory, skill, preset, panoDoc, event or workflow; in the file of an add-on''s own kind, words of the add-on''s to show.' }
                       title: { type: string }
                       text: { type: string, nullable: true, description: 'Null when it is too long for this answer: ask for it with the `text` parameter.' }
+                heldBack: { type: string, description: 'How many tasks and Pano docs are left out as another account on this server has them, and what to do. Left out when there are none.' }
                 unchanged: { type: integer, description: 'Records left as they are: older than the file imported last, or already here.' }
                 skipped:
                   type: array

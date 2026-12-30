@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	"github.com/agentrq/agentrq/backend/addon"
@@ -57,11 +58,14 @@ func ShownSize(text string) int {
 const (
 	// DefaultAccountImportMaxMB is the AccountImportMaxMB a server starts with,
 	// and MostAccountImportMaxMB the most it may be set to.
-	DefaultAccountImportMaxMB = 32
+	DefaultAccountImportMaxMB = 16
 	MostAccountImportMaxMB    = 256
 	// accountImportUnpacks is how many times its upload's limit a file may
-	// unpack to.
-	accountImportUnpacks = 4
+	// unpack to, up to accountImportUnpacksMB, as short messages pack five
+	// times; and accountImportUnpacksLarge past it, which costs less memory.
+	accountImportUnpacks      = 8
+	accountImportUnpacksMB    = 128
+	accountImportUnpacksLarge = 4
 	// AccountImportMaxMessages is how many messages a file may hold, and
 	// AccountImportMaxRecords how many of everything else: each costs the
 	// server memory beside its text, a message a tenth of a task.
@@ -86,12 +90,21 @@ var AccountImportMaxMB = DefaultAccountImportMaxMB
 func AccountImportMaxUpload() int { return AccountImportMaxMB << 20 }
 
 // AccountImportMaxUnpacked is the most an upload may unpack to.
-func AccountImportMaxUnpacked() int { return accountImportUnpacks * AccountImportMaxUpload() }
+func AccountImportMaxUnpacked() int { return accountImportUnpacked(AccountImportMaxMB) << 20 }
+
+// accountImportUnpacked is how many MB a file may unpack to at a limit of mb.
+func accountImportUnpacked(mb int) int {
+	return max(min(accountImportUnpacks*mb, accountImportUnpacksMB), accountImportUnpacksLarge*mb)
+}
 
 // AccountImportNeeds is the AccountImportMaxMB that takes a file of size bytes
 // which unpacks to unpacked.
 func AccountImportNeeds(size, unpacked int) int {
-	return (max(size, (unpacked+accountImportUnpacks-1)/accountImportUnpacks) + 1<<20 - 1) >> 20
+	times := accountImportUnpacks
+	if unpacked > accountImportUnpacksMB<<20 {
+		times = accountImportUnpacksLarge
+	}
+	return (max(size, (unpacked+times-1)/times) + 1<<20 - 1) >> 20
 }
 
 // AccountImportTooLarge says what a file of an export needs of the server it is
@@ -104,7 +117,11 @@ func AccountImportTooLarge(size, unpacked int) string {
 	case needs > MostAccountImportMaxMB:
 		return "This file cannot be imported: it is larger than any server takes"
 	default:
-		return fmt.Sprintf("This file is larger than a server takes unless it is set to: ask the people who run the new server to set AGENTRQ_ACCOUNT_IMPORT_MAX_MB to %d or more before you import it", needs)
+		is := fmt.Sprintf("is larger than %d MB", DefaultAccountImportMaxMB)
+		if size <= DefaultAccountImportMaxMB<<20 {
+			is = fmt.Sprintf("unpacks to more than %d MB", accountImportUnpacked(DefaultAccountImportMaxMB))
+		}
+		return fmt.Sprintf("This file %s, which is as much as a server takes unless its admin has raised it: ask the admin of the new server to set AGENTRQ_ACCOUNT_IMPORT_MAX_MB to %d or more before you import it", is, needs)
 	}
 }
 
@@ -243,6 +260,12 @@ type AccountImported struct {
 	// Older is whether the file is of a server from before exports had events,
 	// skills and workspace settings: a check says so.
 	Older bool `json:"-"`
+	// HeldTasks and HeldPanoDocs count those left out as another account has
+	// them, or their parent task; HeldLeaving is whether such an account is
+	// being deleted.
+	HeldTasks    int  `json:"heldTasks,omitempty"`
+	HeldPanoDocs int  `json:"heldPanoDocs,omitempty"`
+	HeldLeaving  bool `json:"heldLeaving,omitempty"`
 	// Unchanged counts the records left as they are: older than the file
 	// the account imported last, or already the account's.
 	Unchanged int `json:"unchanged"`
@@ -400,7 +423,9 @@ type (
 	// AccountImportHeld is a row holding an id of the file: whether it is the
 	// account's, and if so, the workspace it is in.
 	AccountImportHeld struct {
-		Mine        bool
+		Mine bool
+		// Leaving is whether it is an account's that is being deleted.
+		Leaving     bool
 		WorkspaceID int64
 	}
 
@@ -413,6 +438,22 @@ type (
 		Sections   map[string]time.Time
 		JobID      int64
 		Imported   AccountImported
+		Held       AccountImportHeldBack
+	}
+
+	// AccountImportHeldBack is what an import left out as another account had
+	// it: the ids of the tasks and Pano docs, which may still come in from the
+	// same file, and where the files' workspaces landed, for the tasks.
+	AccountImportHeldBack struct {
+		Files      []AccountImportHeldFile `json:"files,omitempty"`
+		Workspaces map[int64]int64         `json:"workspaces,omitempty"`
+	}
+
+	// AccountImportHeldFile is what is missing by the latest file that had it,
+	// told by its export time: an older one has it as it was before.
+	AccountImportHeldFile struct {
+		ExportedAt time.Time `json:"exportedAt"`
+		IDs        []int64   `json:"ids"`
 	}
 
 	// AccountImportPlan is what an import writes into the account UserID.
@@ -530,3 +571,28 @@ type (
 		ExpiresAt                     time.Time
 	}
 )
+
+// HeldBack says what another account on this server has of the file, and what
+// to do, "" for nothing. It never says whose account that is.
+func (n AccountImported) HeldBack() string {
+	var what []string
+	for _, c := range []struct {
+		n    int
+		noun string
+	}{{n.HeldTasks, "task"}, {n.HeldPanoDocs, "Pano doc"}} {
+		switch {
+		case c.n == 1:
+			what = append(what, "1 "+c.noun)
+		case c.n > 1:
+			what = append(what, fmt.Sprintf("%d %ss", c.n, c.noun))
+		}
+	}
+	if len(what) == 0 {
+		return ""
+	}
+	todo := "To have them here, delete that account first, if it is yours. Then import this file again: it brings in what is missing."
+	if n.HeldLeaving {
+		todo = "Such an account is being deleted right now: import this file again in a few minutes, and it brings in what is missing."
+	}
+	return fmt.Sprintf("Left out, as they are in another account on this server: %s. %s", strings.Join(what, " and "), todo)
+}

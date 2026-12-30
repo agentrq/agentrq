@@ -277,6 +277,8 @@ describe('a2ui validate: stored media links', () => {
   it('names our storage routes and https bucket links', () => {
     expect(isStoredMediaUrl('/storage/w-1/2/3')).toBe(true)
     expect(isStoredMediaUrl('/api/v1/workspaces/a/tasks/b/attachments/c')).toBe(true)
+    expect(isStoredMediaUrl('/api/v1/teams/a/tasks/b/attachments/c')).toBe(true)
+    expect(isStoredMediaUrl('/api/v1/teams/../user')).toBe(false)
     expect(isStoredMediaUrl('https://bucket.example/k')).toBe(true)
     expect(isStoredMediaUrl('http://localhost:3000/storage/w-1/2/3')).toBe(true)
     expect(isStoredMediaUrl('http:///a')).toBe(false)

@@ -62,9 +62,12 @@ func (i *imports) Text(_ context.Context, u entity.AccountImportUpload, at int) 
 func (*imports) Run(context.Context) {}
 
 // importServer is the account routes on a real server, for person 8 on
-// account 7, with uploads held back; check is an add-on's, nil without one.
+// account 7, with uploads held back; check is an add-on's, nil without one. It
+// takes imports of 32 MB, more than Fiber takes of any body.
 func importServer(t *testing.T, i *imports, check func(scope string) (bool, error)) *httptest.Server {
 	t.Helper()
+	t.Cleanup(func() { entity.AccountImportMaxMB = entity.DefaultAccountImportMaxMB })
+	entity.AccountImportMaxMB = 32
 	app := fiber.New(fiber.Config{BodyLimit: 4 << 20})
 	r := app.Group("/api/v1")
 	r.Use(func(c fiber.Ctx) error {

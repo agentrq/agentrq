@@ -15,8 +15,13 @@ as from the hosted app to a server of your own.
    Pano docs, events and workflows. Import only what you know. Tasks and their
    messages are not listed one by one, and your agents can look them up: import
    only a file that you, or somebody you trust, exported.
+   **If you have a team, bring it in first**: see
+   [Teams and projects](#teams-and-projects).
 4. Do what [Set up again](#set-up-again-on-the-new-server) lists.
-5. Pause your scheduled tasks on the old server, or they run on both.
+5. Stop your scheduled tasks on the old server, or they run on both: once the
+   import is done, open each there and **delete** it. The new server has them
+   by then. There is no pause, and archiving a workspace does not stop its
+   schedules.
 
 Work that was still open comes in **blocked**, so that no agent takes it up by
 itself. You can import again later: a later file brings in what was made after
@@ -45,6 +50,22 @@ they are, with the reason. Nothing else of a task that came in before changes:
 messages, edits and a new status from the old server do not come along, and a
 finished task does not get what it had started.
 
+## The same file in a second account
+
+Tasks and Pano docs can be in only one account on a server. If you imported them
+into one account and then want them in another on the same server:
+
+1. **Delete the first account**, if it is yours.
+2. Import the file into the second one. While the first is still being deleted,
+   which takes a few minutes, the page says so: try again then.
+
+If you have imported the file into the second account already, everything but
+those tasks and docs came in. Import the same file again once the first account
+is gone: it brings in only what was missing, into the workspaces of the first
+time. If you imported more than one file, take the latest that has what is
+missing: the page names it when you pick an older one. The page says before you approve how many tasks and docs stay out for this
+reason. A task that came in and that you deleted does not come back.
+
 ## What comes along
 
 Workspaces and their settings (archived ones and forks too), tasks with their
@@ -55,13 +76,26 @@ along too. An add-on may bring its own part.
 
 **Teams and projects are not in this file.** Where a server has them, a team and
 its projects have a file of their own: export it on the team's page of the old
-server, and import it on that of the new one. One person does it for all.
+server, and import it on that of the new one. One person does it for all, in
+the order that [Teams and projects](#teams-and-projects) gives.
 
 An event, a workflow or a skill whose name the new account already has stays as
 it is there, and the page says so. In workspaces that come in new, such a skill
 is on where the file has it on. A skill comes in as if you had written it by
 hand: to update one from its repository again, import it from there and replace
 it.
+
+## Teams and projects
+
+Export your account and each team on the old server. Then import on the new one,
+in this order:
+
+1. **The team.** Its projects come in with it.
+2. **Your account.** Triggers of yours that work in the team's projects find
+   them there. With the account first they are left out, and importing the
+   account's file again does not bring them in.
+3. **The same team file once more.** It adds what needed your account, such as
+   the workspaces you share with the team.
 
 ## Before you leave the old server
 
@@ -100,8 +134,8 @@ does.
 
 ## Limits
 
-A file may be 32 MB and unpack to 128 MB, unless the server takes larger ones
-(`AGENTRQ_ACCOUNT_IMPORT_MAX_MB`), with 500,000 messages and 100,000
+A file may be 16 MB and unpack to 128 MB, unless the admin of the new server has
+raised it (`AGENTRQ_ACCOUNT_IMPORT_MAX_MB`, up to 256), with 500,000 messages and 100,000
 other records, among them 10,000 files of skills. One section of an add-on may
 be 64 MB; a larger one is left out and the rest comes in. An import takes up to
 1,000 triggers, 1,000 workflow steps and 1,000 scheduled tasks, with 2 MB of

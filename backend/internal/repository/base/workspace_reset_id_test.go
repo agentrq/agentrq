@@ -238,6 +238,7 @@ func TestResetWorkspaceID_AFailureAtAnyStepChangesNothing(t *testing.T) {
 		mustCreate(t, db,
 			&model.Task{ID: 500, WorkspaceID: rsFork, UserID: rsUser, Attachments: attachments(rsOld)},
 			&model.Message{ID: 1, TaskID: 500, Attachments: attachments(rsOld)})
+		seedImportPlace(t, db, rsUser, rsOld)
 		before := everyRow(t, db)
 		for step := 1; ; step++ {
 			ran := failNth(db, step)

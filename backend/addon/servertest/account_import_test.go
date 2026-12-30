@@ -18,6 +18,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq/backend/addon"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/idgen"
 )
 
@@ -166,13 +167,14 @@ func TestAnAccountMovesToAnotherServer(t *testing.T) {
 			// another there.
 			const mover = int64(77)
 			s.AddUser(mover, "Mover")
+			none := fmt.Sprintf(`{"import":null,"maxBytes":%d}`, entity.AccountImportMaxUpload())
 			status, checked := s.upload(mover, file, "")
 			if status != http.StatusOK || checked.Import.Status != "checked" || checked.Import.Counts.Tasks != 1 || len(checked.Import.Counts.AddOns) != 1 || checked.Import.Counts.AddOns[0].Count != 1 {
 				t.Fatalf("checked: %d %+v", status, checked)
 			}
 			var n int64
 			s.must(s.DB().Model(&jot{}).Count(&n).Error)
-			if _, raw := s.Call(mover, http.MethodGet, "/account/import", ""); n != 0 || raw != `{"import":null,"maxBytes":33554432}` {
+			if _, raw := s.Call(mover, http.MethodGet, "/account/import", ""); n != 0 || raw != none {
 				t.Errorf("a check left %d notes and %s", n, raw)
 			}
 			// Its workspace's mission is read before it is approved.
@@ -193,7 +195,7 @@ func TestAnAccountMovesToAnotherServer(t *testing.T) {
 			if status, raw := s.Call(mover, http.MethodGet, "/workspaces/"+b62(notes[0].WorkspaceID)+"/tasks", ""); status != http.StatusOK || !strings.Contains(raw, "Alice's") {
 				t.Errorf("the note's workspace holds %d %s", status, raw)
 			}
-			if _, raw := s.Call(alice, http.MethodGet, "/account/import", ""); raw != `{"import":null,"maxBytes":33554432}` {
+			if _, raw := s.Call(alice, http.MethodGet, "/account/import", ""); raw != none {
 				t.Errorf("another account is told %s", raw)
 			}
 			// The same file again is refused, and the reason said.
