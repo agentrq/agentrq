@@ -131,8 +131,11 @@ describe('the question\'s text', () => {
   const text = () => el.querySelector('[data-testid="terminal-question-text"]')
   afterEach(() => { opened.taskId = undefined; opened.shows = false })
 
-  it('is shown at the workspace', async () => {
+  it('is one line at the workspace, and opens there', async () => {
     await mount(true)
+    expect(text()).toBeNull()
+    el.querySelector('[data-testid="terminal-question-toggle"]').click()
+    await nextTick()
     expect(text().textContent).toBe('Do you want to proceed?')
   })
 
@@ -149,7 +152,7 @@ describe('the question beside an open task that does not show it', () => {
   it('stays at the workspace', async () => {
     opened.taskId = 't1'
     await mount(true)
-    expect(el.querySelector('[data-testid="terminal-question-text"]').textContent).toBe('Do you want to proceed?')
+    expect(el.querySelector('[data-testid="terminal-question"]').textContent).toContain('is waiting for you in its terminal')
   })
 })
 

@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { createApp, effectScope, h, nextTick, ref } from 'vue'
+import { createApp, effectScope, h, nextTick, reactive, ref } from 'vue'
 
 const api = vi.hoisted(() => ({ getTerminalText: vi.fn() }))
 vi.mock('../src/api', () => api)
@@ -181,6 +181,12 @@ describe('useTerminalText', () => {
 })
 
 describe('TerminalText', () => {
+  // jsdom lays nothing out: every element is this tall inside.
+  beforeEach(() => {
+    vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockReturnValue(900)
+  })
+  afterEach(() => vi.restoreAllMocks())
+
   function mount(props) {
     const el = document.createElement('div')
     const app = createApp({ render: () => h(TerminalText, props) })
@@ -189,11 +195,79 @@ describe('TerminalText', () => {
     return el
   }
 
-  it('shows the question as plain text, with a way to the terminal', () => {
+  const text = (el) => el.querySelector('[data-testid="terminal-question-text"]')
+  const toggle = (el) => el.querySelector('[data-testid="terminal-question-toggle"]')
+
+  it('is one line until opened, then plain text, with a way to the terminal', async () => {
     const el = mount({ asking: true, question: '<img src=x>\n**bold**', to: '/sessions/s/terminal' })
-    expect(el.querySelector('[data-testid="terminal-question-text"]').textContent).toBe('<img src=x>\n**bold**')
+    expect(text(el)).toBe(null)
+    expect(toggle(el).textContent).toBe('Show')
+    expect(toggle(el).getAttribute('aria-expanded')).toBe('false')
+    toggle(el).click()
+    await nextTick()
+    expect(toggle(el).textContent).toBe('Hide')
+    expect(toggle(el).getAttribute('aria-expanded')).toBe('true')
+    expect(text(el).textContent).toBe('<img src=x>\n**bold**')
     expect(el.querySelector('img')).toBe(null)
     expect(el.querySelector('[data-testid="terminal-question-open"]').getAttribute('href')).toBe('/sessions/s/terminal')
+  })
+
+  it('opens at the end, and goes there again only for another question', async () => {
+    const props = reactive({ asking: true, question: 'a long command\nProceed?' })
+    const el = mount(props)
+    toggle(el).click()
+    await nextTick()
+    expect(text(el).scrollTop).toBe(900)
+    text(el).scrollTop = 10
+    props.to = '/sessions/s/terminal'
+    await nextTick()
+    expect(text(el).scrollTop).toBe(10)
+    props.question = 'Another?'
+    await nextTick()
+    expect(text(el).scrollTop).toBe(900)
+  })
+
+  it('stays at its end when it is resized, unless the person scrolled up', async () => {
+    let resized
+    const disconnect = vi.fn()
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(fn) { resized = fn }
+      observe() {}
+      disconnect() { disconnect() }
+    })
+    const el = mount({ asking: true, question: 'a long command\nProceed?' })
+    toggle(el).click()
+    await nextTick()
+    vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockReturnValue(1200)
+    resized()
+    expect(text(el).scrollTop).toBe(1200)
+    text(el).scrollTop = 10
+    text(el).dispatchEvent(new Event('scroll'))
+    resized()
+    expect(text(el).scrollTop).toBe(10)
+    toggle(el).click()
+    await nextTick()
+    expect(disconnect).toHaveBeenCalledOnce()
+    vi.unstubAllGlobals()
+  })
+
+  it('keeps the person\'s choice for the next question', async () => {
+    const props = reactive({ asking: true, question: 'First?' })
+    const el = mount(props)
+    const next = async (question) => {
+      Object.assign(props, { asking: false, question: '' })
+      await nextTick()
+      Object.assign(props, { asking: true, question })
+      await nextTick()
+    }
+    await next('Second?')
+    expect(text(el)).toBe(null)
+    toggle(el).click()
+    await next('Third?')
+    expect(text(el).textContent).toBe('Third?')
+    toggle(el).click()
+    await next('Fourth?')
+    expect(text(el)).toBe(null)
   })
 
   it('says it waits there when the text is not to be had', () => {
@@ -201,6 +275,7 @@ describe('TerminalText', () => {
     expect(el.textContent).toContain('Claude Code is waiting for you in its terminal')
     expect(el.querySelector('pre')).toBe(null)
     expect(el.querySelector('a')).toBe(null)
+    expect(toggle(el)).toBe(null)
   })
 
   it('folds a stopped agent\'s last screen, and draws nothing without one', () => {
