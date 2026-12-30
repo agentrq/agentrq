@@ -32,6 +32,15 @@ export const isHtmlFile = (att) => {
   return type === 'text/html' || ((!type || type === 'application/octet-stream') && /\.html?$/i.test(att?.filename || ''))
 }
 
+const MARKDOWN_TYPES = new Set(['text/markdown', 'text/x-markdown'])
+const UNTOLD_TYPES = new Set(['', 'text/plain', 'application/octet-stream'])
+
+/** Whether an attachment is markdown, by its type or, sent as plain text or without one, its name. */
+export const isMarkdownFile = (att) => {
+  const type = String(att?.mimeType || '').split(';')[0].trim().toLowerCase()
+  return MARKDOWN_TYPES.has(type) || (UNTOLD_TYPES.has(type) && /\.(md|markdown)$/i.test(att?.filename || ''))
+}
+
 /** Long enough for the browser to start reading the blob before it goes. */
 export const REVOKE_DELAY_MS = 40_000
 
