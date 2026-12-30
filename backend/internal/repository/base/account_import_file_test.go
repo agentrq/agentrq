@@ -31,6 +31,13 @@ func importedFile(id, task, message int64) model.AccountImportFile {
 	return model.AccountImportFile{ID: id, UserID: 1, JobID: 7, CreatedAt: dbT0, TaskID: task, MessageID: message, SourceID: "s", Link: "https://files.example.com/s", Host: "files.example.com", Name: "a.png", Status: model.AccountImportFileWaiting, DueAt: dbT0}
 }
 
+// claimed is importedFile under a claim.
+func claimed(id int64, attempts int) model.AccountImportFile {
+	f := importedFile(id, id, 0)
+	f.Attempts = attempts
+	return f
+}
+
 func TestAccountImportFiles_ALifeOfOne(t *testing.T) {
 	forEachImportFileDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
 		ctx := context.Background()
@@ -53,16 +60,16 @@ func TestAccountImportFiles_ALifeOfOne(t *testing.T) {
 		if got, ok, err = r.ClaimAccountImportFile(ctx, dbT0.Add(time.Minute), dbT0.Add(2*time.Minute)); err != nil || !ok || got.Attempts != 2 {
 			t.Fatalf("claimed %+v, %v, %v", got, ok, err)
 		}
-		if ok, err := r.FailAccountImportFile(ctx, 1, 1, "gone", dbT0); ok || err != nil {
+		if ok, err := r.FailAccountImportFile(ctx, claimed(1, 1), "gone", dbT0); ok || err != nil {
 			t.Errorf("the first claim ended it: %v, %v", ok, err)
 		}
-		if ok, err := r.PostponeAccountImportFile(ctx, 1, 2, 1, dbT0.Add(time.Hour)); !ok || err != nil {
+		if ok, err := r.PostponeAccountImportFile(ctx, claimed(1, 2), 1, dbT0.Add(time.Hour)); !ok || err != nil {
 			t.Errorf("not postponed: %v, %v", ok, err)
 		}
 		if got, ok, _ = r.ClaimAccountImportFile(ctx, dbT0.Add(time.Hour), dbT0.Add(2*time.Hour)); !ok || got.Attempts != 2 {
 			t.Fatalf("claimed %+v, %v", got, ok)
 		}
-		if ok, err := r.FailAccountImportFile(ctx, 1, 2, "gone", dbT0); !ok || err != nil {
+		if ok, err := r.FailAccountImportFile(ctx, claimed(1, 2), "gone", dbT0); !ok || err != nil {
 			t.Errorf("not given up: %v, %v", ok, err)
 		}
 		var kept model.AccountImportFile
@@ -93,7 +100,7 @@ func TestAccountImportFiles_ALifeOfOne(t *testing.T) {
 			t.Error("another account's file keeps this one's out")
 		}
 
-		if ok, err := r.FailAccountImportFile(ctx, 3, 0, "gone", dbT0); !ok || err != nil {
+		if ok, err := r.FailAccountImportFile(ctx, claimed(3, 0), "gone", dbT0); !ok || err != nil {
 			t.Fatal(ok, err)
 		}
 		if err := r.ForgetFailedImportFiles(ctx, dbT0); err != nil || countRows(db, &model.AccountImportFile{}, "1 = 1") != 1 {
@@ -226,6 +233,102 @@ func TestAddImportedFile(t *testing.T) {
 	})
 }
 
+// An account with many files keeps no other waiting, and a host that says
+// nothing is asked for one of them, not for each.
+func TestAccountImportFiles_ManyOfOneAccount(t *testing.T) {
+	forEachImportFileDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		ctx := context.Background()
+		for i := range int64(60) {
+			f := importedFile(i+1, i+1, 0)
+			mustCreate(t, db, &f)
+		}
+		theirs := importedFile(100, 100, 0)
+		theirs.UserID, theirs.DueAt = 2, dbT0.Add(time.Second)
+		run := importedFile(101, 101, 0)
+		run.FollowsTaskID = 60
+		elsewhere := importedFile(102, 102, 0)
+		elsewhere.Host = "b.example.com"
+		mustCreate(t, db, &theirs, &run, &elsewhere)
+		now := dbT0.Add(time.Minute)
+		seen := map[int64]bool{}
+		var last model.AccountImportFile
+		for range 40 {
+			f, ok, err := r.ClaimAccountImportFile(ctx, now, now.Add(time.Hour))
+			if err != nil || !ok || f.ID == run.ID {
+				t.Fatalf("claimed %+v, %v, %v", f, ok, err)
+			}
+			if seen[f.UserID] = true; f.Host == theirs.Host && f.UserID == 1 {
+				last = f
+			}
+		}
+		if !seen[2] {
+			t.Error("the other account's file is not among 40 of 61")
+		}
+		waiting := func(q string, args ...any) int64 {
+			return countRows(db, &model.AccountImportFile{}, "status = ? AND user_id = 1 AND host = 'files.example.com'"+q, append([]any{model.AccountImportFileWaiting}, args...)...)
+		}
+		free := waiting(" AND attempts = 0 AND follows_task_id = 0")
+		if err := r.HostGaveNoAnswer(ctx, last, 1, now.Add(time.Minute), "", now); err != nil || free == 0 || waiting(" AND attempts = 0 AND follows_task_id = 0") != 0 || waiting(" AND due_at = ?", now.Add(time.Minute)) != free {
+			t.Errorf("of %d files %d wait for the host, %v", free, waiting(" AND due_at = ?", now.Add(time.Minute)), err)
+		}
+		// The claimed ones are tried by whoever has them.
+		if err := db.Model(&model.AccountImportFile{}).Where("user_id = 1").Updates(map[string]any{"attempts": 4, "due_at": dbT0}).Error; err != nil {
+			t.Fatal(err)
+		}
+		last.Attempts = 5
+		if err := r.HostGaveNoAnswer(ctx, last, 0, now, "unreachable", now); err != nil || waiting("") != 0 || countRows(db, &model.AccountImportFile{}, "status = ?", model.AccountImportFileWaiting) != 2 {
+			t.Errorf("%d still wait for a host that never answered, %v", waiting(""), err)
+		}
+	})
+}
+
+// The runs of a schedule end with its file: they name it, or are given up too.
+func TestAccountImportFiles_ThoseThatFollow(t *testing.T) {
+	forEachImportFileDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		ctx := context.Background()
+		mustCreate(t, db, &model.Task{ID: 5, UserID: 1, WorkspaceID: 3}, &model.Task{ID: 6, UserID: 1, WorkspaceID: 3, ParentID: 5}, &model.Task{ID: 7, UserID: 1, WorkspaceID: 3})
+		begin := func() model.AccountImportFile {
+			t.Helper()
+			db.Where("1 = 1").Delete(&model.AccountImportFile{})
+			first, run, moved := importedFile(1, 5, 0), importedFile(2, 6, 0), importedFile(3, 7, 0)
+			run.FollowsTaskID, moved.FollowsTaskID = 5, 5
+			mustCreate(t, db, &first, &run, &moved)
+			return first
+		}
+		f := begin()
+		if err := r.ExpectFile(ctx, model.FileStoreAttachments, "k", dbT0.Add(time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.AddImportedFile(ctx, ImportedFile{File: f, Attachment: []byte(`{"id":"new"}`), Store: model.FileStoreAttachments, Key: "k", Size: 4}, dbT0); err != nil {
+			t.Fatal(err)
+		}
+		if countRows(db, &model.AccountImportFile{}, "id = 2 AND status = ? AND size = 0", model.AccountImportFileDone) != 1 || countRows(db, &model.AccountImportFile{}, "id = 3 AND status = ? AND follows_task_id = 0", model.AccountImportFileWaiting) != 1 {
+			t.Error("the run has no file, or a task no longer under the schedule does not get its own")
+		}
+		if ok, err := r.FailAccountImportFile(ctx, begin(), "gone", dbT0); !ok || err != nil || countRows(db, &model.AccountImportFile{}, "status = ?", model.AccountImportFileFailed) != 3 {
+			t.Errorf("not all given up: %v, %v", ok, err)
+		}
+	})
+}
+
+func TestImportsWithFilesOver(t *testing.T) {
+	forEachImportFileDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		over, waits, ended, none := importJob(7, 1, model.AccountImportDone, dbT0), importJob(8, 1, model.AccountImportDone, dbT0), importJob(9, 1, model.AccountImportDone, dbT0), importJob(10, 1, model.AccountImportDone, dbT0)
+		ended.FilesEndedAt = &over.CreatedAt
+		mustCreate(t, db, &over, &waits, &ended, &none)
+		for i, job := range []int64{7, 8, 8, 9} {
+			f := importedFile(int64(i+1), int64(i+1), 0)
+			if f.JobID = job; i != 2 {
+				f.Status = model.AccountImportFileDone
+			}
+			mustCreate(t, db, &f)
+		}
+		if ids, err := r.ImportsWithFilesOver(context.Background()); err != nil || !slices.Equal(ids, []int64{7}) {
+			t.Errorf("over are %v, %v", ids, err)
+		}
+	})
+}
+
 // Two at once for one task lose neither.
 func TestAddImportedFile_TwoAtOnce(t *testing.T) {
 	forEachImportFileDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
@@ -264,7 +367,7 @@ func TestEndAccountImportFiles(t *testing.T) {
 		if _, last, err := r.EndAccountImportFiles(ctx, 7, now); last || err != nil {
 			t.Errorf("ended with one waiting: %v, %v", last, err)
 		}
-		if ok, err := r.FailAccountImportFile(ctx, 3, 0, "gone", now); !ok || err != nil {
+		if ok, err := r.FailAccountImportFile(ctx, claimed(3, 0), "gone", now); !ok || err != nil {
 			t.Fatal(ok, err)
 		}
 		if j, last, err := r.EndAccountImportFiles(ctx, 7, now); !last || err != nil || j.UserID != 1 || j.ByUserID != 9 {
@@ -335,6 +438,13 @@ func TestAccountImportFiles_EveryStatementFailure(t *testing.T) {
 		},
 		"to a task": func(_ *gorm.DB, r Repository) error { return add(r, importedFile(1, 5, 0)) },
 		"to a doc":  func(_ *gorm.DB, r Repository) error { return add(r, doc) },
+		"a give-up": func(_ *gorm.DB, r Repository) error {
+			_, err := r.FailAccountImportFile(ctx, importedFile(1, 5, 0), "gone", dbT0)
+			return err
+		},
+		"a silent host": func(_ *gorm.DB, r Repository) error {
+			return r.HostGaveNoAnswer(ctx, claimed(1, 1), 0, dbT0, "gone", dbT0)
+		},
 		"a workspace": func(_ *gorm.DB, r Repository) error {
 			_, err := r.TaskWorkspace(ctx, 5, 1)
 			return err
@@ -350,12 +460,13 @@ func TestAccountImportFiles_EveryStatementFailure(t *testing.T) {
 				if err := db.AutoMigrate(&model.AccountImportFile{}, &model.AccountImportJob{}, &model.DeletedFile{}, &model.PanoDoc{}, &model.PanoFile{}); err != nil {
 					t.Fatal(err)
 				}
-				task, page := importedFile(1, 5, 0), doc
+				task, page, run := importedFile(1, 5, 0), doc, importedFile(3, 6, 0)
+				run.FollowsTaskID = 5
 				job := importJob(7, 1, model.AccountImportDone, dbT0)
 				rows := []any{&model.Workspace{ID: 3, UserID: 1, Name: "Site"}, &model.Task{ID: 5, UserID: 1, WorkspaceID: 3}, &model.Message{ID: 50, TaskID: 5, UserID: 1, Text: "see", CreatedAt: dbT0},
 					&model.PanoDoc{ID: 8, UserID: 1, Title: "Plan", ExpiresAt: dbT0.Add(time.Hour)}, &job}
 				if name != "the end" {
-					rows = append(rows, &task, &page)
+					rows = append(rows, &task, &page, &run, &model.Task{ID: 6, UserID: 1, WorkspaceID: 3, ParentID: 5})
 				}
 				mustCreate(t, db, rows...)
 				if err := r.ExpectFile(ctx, "pano", "k", dbT0.Add(time.Hour)); err != nil {

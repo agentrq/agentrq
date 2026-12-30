@@ -79,7 +79,10 @@ const (
 	// Pano docs an import has fetched, and MostAccountImportMaxFiles the most
 	// it may be set to: their links are held in memory.
 	DefaultAccountImportMaxFiles = 20_000
-	MostAccountImportMaxFiles    = 100_000
+	// AccountImportMaxListedFiles is how many files an import reads of a file's
+	// lists: more than it fetches, as many may be here already.
+	AccountImportMaxListedFiles = 200_000
+	MostAccountImportMaxFiles   = 100_000
 	// DefaultAccountImportFilesMaxMB is how much of them an account gets a day.
 	DefaultAccountImportFilesMaxMB = 1024
 	// AccountImportMaxFileHosts is how many hosts an answer names.
@@ -504,7 +507,11 @@ type (
 		JobID  int64
 		// Link is as good as a key to the file: it stands in no log, no audit
 		// line and no answer.
-		Link     string
+		Link string
+		// Linked is whether its doc names it, and Follows the schedule whose
+		// file it is, for one of a run.
+		Linked   bool
+		Follows  int64
 		Host     string
 		Name     string
 		MimeType string

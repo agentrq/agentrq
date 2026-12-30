@@ -5,6 +5,7 @@
 package base
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -204,44 +205,88 @@ func attachmentNames(raw datatypes.JSON) []string {
 func waitForFiles(tx *gorm.DB, files iter.Seq[model.AccountImportFile]) error {
 	return createInBatches(tx.Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "task_id"}, {Name: "message_id"}, {Name: "doc_id"}, {Name: "source_id"}},
-		DoUpdates: clause.AssignmentColumns([]string{"id", "user_id", "job_id", "created_at", "link", "host", "name", "mime_type", "size", "status", "reason", "attempts", "due_at", "ended_at"}),
+		DoUpdates: clause.AssignmentColumns([]string{"id", "user_id", "job_id", "created_at", "link", "host", "name", "mime_type", "size", "linked", "follows_task_id", "status", "reason", "attempts", "due_at", "ended_at"}),
 		Where:     clause.Where{Exprs: []clause.Expression{gorm.Expr("account_import_files.status = ? OR account_import_files.user_id <> excluded.user_id", model.AccountImportFileFailed)}},
 	}).Session(&gorm.Session{}), files)
 }
 
 // ClaimAccountImportFile takes a file that is due, with one more attempt, for
-// whoever calls until then. ok is false when there is none.
+// whoever calls until then. ok is false when there is none. Each account with
+// files that are due has the same chance, however many it has.
 func (r *repository) ClaimAccountImportFile(ctx context.Context, now, until time.Time) (f model.AccountImportFile, ok bool, err error) {
-	var due []model.AccountImportFile
-	err = r.conn(ctx).Select("id", "attempts").Where("status = ? AND due_at <= ?", model.AccountImportFileWaiting, now).
-		Order("due_at asc, id asc").Limit(importFileClaims).Find(&due).Error
-	if err != nil {
+	due := r.conn(ctx).Where("status = ? AND follows_task_id = 0 AND due_at <= ?", model.AccountImportFileWaiting, now).Session(&gorm.Session{})
+	var accounts []int64
+	if err := due.Model(&model.AccountImportFile{}).Distinct().Pluck("user_id", &accounts).Error; err != nil {
 		return f, false, err
 	}
-	rand.Shuffle(len(due), func(i, j int) { due[i], due[j] = due[j], due[i] })
-	for _, d := range due {
-		took, err := claimedImportFile(r.conn(ctx), d.ID, d.Attempts, map[string]any{"attempts": d.Attempts + 1, "due_at": until})
-		if err != nil {
+	rand.Shuffle(len(accounts), func(i, j int) { accounts[i], accounts[j] = accounts[j], accounts[i] })
+	for _, userID := range accounts {
+		var files []model.AccountImportFile
+		if err := due.Select("id", "attempts").Where("user_id = ?", userID).Order("due_at asc, id asc").Limit(importFileClaims).Find(&files).Error; err != nil {
 			return f, false, err
 		}
-		if took {
-			err = r.conn(ctx).Where("id = ?", d.ID).Take(&f).Error
-			return f, err == nil, err
+		rand.Shuffle(len(files), func(i, j int) { files[i], files[j] = files[j], files[i] })
+		for _, d := range files {
+			took, err := claimedImportFile(r.conn(ctx), d.ID, d.Attempts, map[string]any{"attempts": d.Attempts + 1, "due_at": until})
+			if err != nil {
+				return f, false, err
+			}
+			if took {
+				err = r.conn(ctx).Where("id = ?", d.ID).Take(&f).Error
+				return f, err == nil, err
+			}
 		}
 	}
 	return f, false, nil
 }
 
-// PostponeAccountImportFile has a claimed file, with spent of its attempts used
-// up, claimed again at due or later; false when it is no longer that claim's.
-func (r *repository) PostponeAccountImportFile(ctx context.Context, id int64, attempts, spent int, due time.Time) (bool, error) {
-	return claimedImportFile(r.conn(ctx), id, attempts, map[string]any{"attempts": spent, "due_at": due})
+// PostponeAccountImportFile has the claimed file f, with spent of its attempts
+// used up, claimed again at due or later; false when it is no longer that
+// claim's.
+func (r *repository) PostponeAccountImportFile(ctx context.Context, f model.AccountImportFile, spent int, due time.Time) (bool, error) {
+	return claimedImportFile(r.conn(ctx), f.ID, f.Attempts, map[string]any{"attempts": spent, "due_at": due})
 }
 
-// FailAccountImportFile gives a claimed file up for reason, and forgets its
-// link; false as PostponeAccountImportFile.
-func (r *repository) FailAccountImportFile(ctx context.Context, id int64, attempts int, reason string, now time.Time) (bool, error) {
-	return claimedImportFile(r.conn(ctx), id, attempts, map[string]any{"status": model.AccountImportFileFailed, "reason": reason, "link": "", "ended_at": now})
+// FailAccountImportFile gives the claimed file f up for reason, with those that
+// follow it, and forgets their link; false as PostponeAccountImportFile.
+func (r *repository) FailAccountImportFile(ctx context.Context, f model.AccountImportFile, reason string, now time.Time) (ok bool, err error) {
+	set := map[string]any{"status": model.AccountImportFileFailed, "reason": reason, "link": "", "ended_at": now}
+	err = r.change(ctx, func(tx *gorm.DB) error {
+		if ok, err = claimedImportFile(tx, f.ID, f.Attempts, set); err != nil || !ok {
+			return err
+		}
+		return followers(tx, f).Updates(set).Error
+	})
+	return ok && err == nil, err
+}
+
+// followers are the files of runs that wait for f, their schedule's.
+func followers(tx *gorm.DB, f model.AccountImportFile) *gorm.DB {
+	return tx.Model(&model.AccountImportFile{}).Where("user_id = ? AND follows_task_id = ? AND source_id = ? AND status = ?",
+		f.UserID, cmp.Or(f.TaskID, -1), f.SourceID, model.AccountImportFileWaiting)
+}
+
+// HostGaveNoAnswer has the account's files at f's host that were tried as often
+// as f before it, and are due, wait as f does: until due with spent attempts,
+// or given up for reason when that is not "". Each would wait as long for the
+// same nothing.
+func (r *repository) HostGaveNoAnswer(ctx context.Context, f model.AccountImportFile, spent int, due time.Time, reason string, now time.Time) error {
+	return r.change(ctx, func(tx *gorm.DB) error {
+		waiting := func() *gorm.DB {
+			return tx.Model(&model.AccountImportFile{}).Where("user_id = ? AND host = ? AND status = ?", f.UserID, f.Host, model.AccountImportFileWaiting)
+		}
+		alike := waiting().Where("follows_task_id = 0 AND attempts = ? AND due_at <= ?", f.Attempts-1, now)
+		if reason == "" {
+			return alike.Updates(map[string]any{"attempts": spent, "due_at": due}).Error
+		}
+		set := map[string]any{"status": model.AccountImportFileFailed, "reason": reason, "link": "", "ended_at": now}
+		if err := alike.Updates(set).Error; err != nil {
+			return err
+		}
+		// Those that follow one given up here.
+		first := tx.Table("account_import_files AS first").Select("1").Where("first.task_id = account_import_files.follows_task_id AND first.message_id = 0 AND first.doc_id = 0 AND first.source_id = account_import_files.source_id AND first.status = ?", model.AccountImportFileWaiting)
+		return waiting().Where("follows_task_id <> 0 AND NOT EXISTS (?)", first).Updates(set).Error
+	})
 }
 
 func claimedImportFile(db *gorm.DB, id int64, attempts int, set map[string]any) (bool, error) {
@@ -297,10 +342,34 @@ func (r *repository) AddImportedFile(ctx context.Context, in ImportedFile, now t
 		default:
 			err = appendAttachment(tx.Model(&model.Task{}).Where("id = ? AND user_id = ?", f.TaskID, f.UserID), in.Attachment)
 		}
+		if err == nil && f.TaskID != 0 && f.MessageID == 0 {
+			err = addToRuns(tx, f, in.Attachment, now)
+		}
 		written = err == nil
 		return err
 	})
 	return r.inDoubt(ctx, err, written)
+}
+
+// addToRuns has the runs whose files follow f, their schedule's, name the file
+// att. One no longer under the schedule could not read it, and gets its own.
+func addToRuns(tx *gorm.DB, f model.AccountImportFile, att datatypes.JSON, now time.Time) error {
+	in := tx.Model(&model.Task{}).Select("workspace_id").Where("id = ?", f.TaskID)
+	runs := tx.Model(&model.Task{}).Select("id").Where("user_id = ? AND parent_id = ? AND workspace_id = (?)", f.UserID, f.TaskID, in)
+	if err := followers(tx, f).Where("task_id NOT IN (?)", runs).UpdateColumn("follows_task_id", 0).Error; err != nil {
+		return err
+	}
+	var ids []int64
+	if err := followers(tx, f).Order("task_id asc").Pluck("task_id", &ids).Error; err != nil || len(ids) == 0 {
+		return err
+	}
+	for _, id := range ids {
+		if err := appendAttachment(tx.Model(&model.Task{}).Where("id = ? AND user_id = ?", id, f.UserID), att); err != nil {
+			return err
+		}
+	}
+	// Of no size: the file is one.
+	return followers(tx, f).Updates(map[string]any{"status": model.AccountImportFileDone, "link": "", "name": "", "size": 0, "ended_at": now}).Error
 }
 
 func addImportedPanoFile(tx *gorm.DB, userID int64, f model.PanoFile, most int, now time.Time) error {
@@ -376,6 +445,17 @@ func (r *repository) EndAccountImportFiles(ctx context.Context, jobID int64, now
 	}
 	err = r.conn(ctx).Select("id", "user_id", "by_user_id").Where("id = ?", jobID).Take(&j).Error
 	return j, err == nil, err
+}
+
+// ImportsWithFilesOver are the jobs all of whose files ended, though nobody
+// said so: a server stopped just then.
+func (r *repository) ImportsWithFilesOver(ctx context.Context) ([]int64, error) {
+	files := r.conn(ctx).Model(&model.AccountImportFile{}).Select("1").Where("account_import_files.job_id = account_import_jobs.id").Session(&gorm.Session{})
+	var ids []int64
+	err := r.conn(ctx).Model(&model.AccountImportJob{}).
+		Where("files_ended_at IS NULL AND EXISTS (?) AND NOT EXISTS (?)", files, files.Where("account_import_files.status = ?", model.AccountImportFileWaiting)).
+		Pluck("id", &ids).Error
+	return ids, err
 }
 
 // ForgetFailedImportFiles drops the files given up before then.

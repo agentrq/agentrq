@@ -1005,7 +1005,7 @@ func (a *accountImport) planPanoDocs(docs []entity.AccountExportPanoDoc) {
 			AccountExportPanoDoc: d, FileMarkdown: d.Markdown, Excerpt: panoExcerpt(d.Markdown), ChecklistDone: done, ChecklistTotal: total,
 			ExpiresAt: a.now.AddDate(0, 0, d.TTLDays),
 		})
-		a.planFiles(entity.AccountImportFileKey{DocID: d.ID}, d.Files, nil)
+		a.planFiles(entity.AccountImportFileKey{DocID: d.ID}, 0, d.Files, nil)
 	}
 }
 
@@ -1199,7 +1199,7 @@ func (p *taskPlan) decide(t entity.AccountExportTask) taskFate {
 		}
 	}
 	a.n.Messages += len(t.Messages)
-	a.planTaskFiles(t)
+	a.planTaskFiles(t, p.parentOf(t))
 	return taskNew
 }
 

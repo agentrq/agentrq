@@ -124,6 +124,14 @@ func (c *Fetcher) forget(ctx context.Context) {
 	if err := c.Repository.ForgetFailedImportFiles(ctx, time.Now().UTC().Add(-failedKept)); err != nil && ctx.Err() == nil {
 		zlog.Error().Err(err).Msg("[importfiles] failed to forget old files")
 	}
+	// A server that stopped after a last file came never said so.
+	jobs, err := c.Repository.ImportsWithFilesOver(ctx)
+	if err != nil && ctx.Err() == nil {
+		zlog.Error().Err(err).Msg("[importfiles] failed to look for files that ended")
+	}
+	for _, id := range jobs {
+		c.ended(ctx, id)
+	}
 }
 
 // next fetches a file that is due, false when there is none now.
@@ -209,23 +217,34 @@ func (c *Fetcher) end(ctx context.Context, f entity.AccountImportFile, err error
 		// The server's own fault.
 		why = &linkedfile.Error{Reason: linkedfile.Failed}
 	}
+	row, now := mapper.FromAccountImportFileEntityToModel(f), time.Now().UTC()
 	line := zlog.Warn().Err(err).Int64("fileID", f.ID).Str("host", f.Host).Int("attempt", f.Attempts)
 	if !why.Final && (stopped || f.Attempts <= len(againAfter)) {
 		// Cut short by a stop, it is none of its tries.
-		spent, due := f.Attempts-1, time.Now().UTC()
+		spent, due := f.Attempts-1, now
 		if !stopped {
 			due = due.Add(againAfter[spent])
 			spent++
 			line.Msg("[importfiles] a file did not come; it is tried again")
 		}
-		if _, err := c.Repository.PostponeAccountImportFile(ctx, f.ID, f.Attempts, spent, due); err != nil {
+		waits, err := c.Repository.PostponeAccountImportFile(ctx, row, spent, due)
+		if err == nil && why.NoAnswer && !stopped {
+			err = c.Repository.HostGaveNoAnswer(ctx, row, spent, due, "", now)
+		}
+		if err != nil {
 			// Its claim ends by itself.
 			zlog.Error().Err(err).Int64("fileID", f.ID).Msg("[importfiles] failed to postpone a file")
+		} else if !waits {
+			// It is in: only the answer to that was lost.
+			c.ended(ctx, f.JobID)
 		}
 		return
 	}
 	line.Msg("[importfiles] a file is given up")
-	gaveUp, err := c.Repository.FailAccountImportFile(ctx, f.ID, f.Attempts, string(why.Reason), time.Now().UTC())
+	gaveUp, err := c.Repository.FailAccountImportFile(ctx, row, string(why.Reason), now)
+	if err == nil && why.NoAnswer {
+		err = c.Repository.HostGaveNoAnswer(ctx, row, 0, now, string(why.Reason), now)
+	}
 	if err != nil {
 		zlog.Error().Err(err).Int64("fileID", f.ID).Msg("[importfiles] failed to give a file up")
 		return

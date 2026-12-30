@@ -417,8 +417,6 @@ func TestSaveRawAttachment(t *testing.T) {
 // Only a blob known to be in the bucket gets the bucket's link, any other the
 // server's own.
 func TestShareURL(t *testing.T) {
-	client := s3mocks.NewMockService(gomock.NewController(t))
-	s := WithFallback(NewS3Public(client, "a", "https://app.example/storage/a"), NewS3(client, "old"))
 	for name, tc := range map[string]struct{ public, saved, want string }{
 		"no publicUrl":          {"", "https://app.example/storage/a/k", "https://app.example/storage/a/k"},
 		"saved under it":        {"https://cdn/a/k", "https://cdn/a/k", "https://cdn/a/k"},
@@ -427,7 +425,10 @@ func TestShareURL(t *testing.T) {
 		"at its former address": {"https://cdn/a/k", "https://old.example/storage/a/k", "https://app.example/storage/a/k"},
 		"no link saved":         {"https://cdn/a/k", "", "https://cdn/a/k"},
 	} {
+		// One each: a mock keeps to the first answer it was given.
+		client := s3mocks.NewMockService(gomock.NewController(t))
 		client.EXPECT().PublicURL(gomock.Any(), "a", "k").Return(tc.public).AnyTimes()
+		s := WithFallback(NewS3Public(client, "a", "https://app.example/storage/a"), NewS3(client, "old"))
 		if got := ShareURL(s, "k", tc.saved); got != tc.want {
 			t.Errorf("%s: %q, want %q", name, got, tc.want)
 		}

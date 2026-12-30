@@ -15,12 +15,15 @@ import (
 )
 
 // fileList is the list of files of one record. A file could make it any length,
-// so it is read one by one, and those past what an import takes are counted. It
+// so it is read one by one, and those past what an import reads are counted. It
 // refuses no record: what is no file has no link.
 type fileList struct {
 	files []entity.AccountExportFile
 	more  int
 }
+
+// maxListed is entity.AccountImportMaxListedFiles; a test's is lower.
+var maxListed = entity.AccountImportMaxListedFiles
 
 func (l *fileList) UnmarshalJSON(b []byte) error {
 	dec := json.NewDecoder(bytes.NewReader(b))
@@ -30,7 +33,7 @@ func (l *fileList) UnmarshalJSON(b []byte) error {
 	for dec.More() {
 		var v view.AccountExportFile
 		_ = dec.Decode(&v) // JSON already, so it can only be of another shape
-		if len(l.files) >= entity.AccountImportMaxFiles {
+		if len(l.files) >= maxListed {
 			l.more++
 			continue
 		}
@@ -44,7 +47,7 @@ func (l *fileList) UnmarshalJSON(b []byte) error {
 
 // keep is l's files, as many as the import still takes.
 func (f *importFile) keep(l fileList) []entity.AccountExportFile {
-	n := min(len(l.files), entity.AccountImportMaxFiles-f.files)
+	n := min(len(l.files), maxListed-f.files)
 	f.files += n
 	f.moreFiles += l.more + len(l.files) - n
 	if n == 0 {

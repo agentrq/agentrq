@@ -165,11 +165,11 @@ func TestAccountExportWriter_AnyFailedWriteIsItsError(t *testing.T) {
 	}
 }
 
-// The files a record lists are read one by one, as many as an import takes of
+// The files a record lists are read one by one, as many as an import reads of
 // all together, and what is no file refuses nothing.
 func TestImportReadsTheFilesOfARecord(t *testing.T) {
-	entity.AccountImportMaxFiles = 7
-	t.Cleanup(func() { entity.AccountImportMaxFiles = entity.DefaultAccountImportMaxFiles })
+	maxListed = 7
+	t.Cleanup(func() { maxListed = entity.AccountImportMaxListedFiles })
 	files := `[{"id":"f","name":"a","type":"b","size":3,"url":"https://files.example/f"},{"id":"long","url":"https://` + strings.Repeat("a", 5000) + `"},7]`
 	raw := `{"kind":"account","version":1,"panoDocs":[{"title":"Plan","files":` + files + `}],"tasks":[{"title":"Fix","attachments":` + files + `,"messages":[{"text":"done","attachments":` + files + `}]}]}`
 	got := FromAccountImportFileToEntity(strings.NewReader(raw))

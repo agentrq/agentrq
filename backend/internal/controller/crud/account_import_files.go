@@ -35,11 +35,14 @@ const storedFileTime = time.Hour
 
 // importFiles is what an import finds of the files its file lists.
 type importFiles struct {
-	// hosts count the files at each host, seen the files listed already.
-	hosts  map[string]int
-	seen   map[entity.AccountImportFileKey]bool
-	fetch  int
-	noLink int
+	// hosts count the files at each host, seen has the links of the files
+	// listed already.
+	hosts map[string]int
+	seen  map[entity.AccountImportFileKey]string
+	// fetch counts the files that come in, asked those the old server is asked
+	// for, and over those past AccountImportMaxFiles.
+	fetch, asked, over int
+	noLink             int
 }
 
 // fileMessages calls each with every message of the file that has files, and
@@ -82,47 +85,56 @@ func addFileIDs(ids *base.AccountImportIDs, file *entity.AccountExport) {
 func (a *accountImport) planFilesHere() {
 	here := a.state.Files
 	for _, t := range a.file.Tasks {
-		if a.state.Tasks[t.ID].Mine {
-			a.planFiles(entity.AccountImportFileKey{TaskID: t.ID}, t.Files, here.Tasks[t.ID])
+		if at := a.state.Tasks[t.ID]; at.Mine {
+			parent := t.ParentID
+			if a.state.Tasks[parent].WorkspaceID != at.WorkspaceID {
+				parent = 0
+			}
+			a.planFiles(entity.AccountImportFileKey{TaskID: t.ID}, parent, t.Files, here.Tasks[t.ID])
 		}
 	}
 	fileMessages(a.file.Tasks, func(m entity.AccountExportMessage, k entity.AccountImportMessageKey) {
 		if to, ok := here.Messages[k]; ok {
-			a.planFiles(entity.AccountImportFileKey{TaskID: k.TaskID, MessageID: to.ID}, m.Files, to.Files)
+			a.planFiles(entity.AccountImportFileKey{TaskID: k.TaskID, MessageID: to.ID}, 0, m.Files, to.Files)
 		}
 	})
 	for _, d := range a.file.PanoDocs {
 		if a.state.PanoDocs[d.ID].Mine {
-			a.planFiles(entity.AccountImportFileKey{DocID: d.ID}, d.Files, here.Docs[d.ID])
+			a.planFiles(entity.AccountImportFileKey{DocID: d.ID}, 0, d.Files, here.Docs[d.ID])
 		}
 	}
 }
 
-// planTaskFiles has the files of t, which comes in, and of its messages fetched.
-func (a *accountImport) planTaskFiles(t entity.AccountExportTask) {
-	a.planFiles(entity.AccountImportFileKey{TaskID: t.ID}, t.Files, nil)
+// planTaskFiles has the files of t, which comes in under parent, and of its
+// messages fetched.
+func (a *accountImport) planTaskFiles(t entity.AccountExportTask, parent int64) {
+	a.planFiles(entity.AccountImportFileKey{TaskID: t.ID}, parent, t.Files, nil)
+	if !slices.ContainsFunc(t.Messages, func(m entity.AccountExportMessage) bool { return len(m.Files) > 0 }) {
+		return
+	}
 	for i := range t.Messages {
-		// The plan's task has the same messages.
-		if m := &t.Messages[i]; len(m.Files) > 0 {
-			m.ID = a.c.idgen.NextID()
-			a.planFiles(entity.AccountImportFileKey{TaskID: t.ID, MessageID: m.ID}, m.Files, nil)
-		}
+		// The plan's task has the same messages. Each gets its id here, as a
+		// conversation is read in the order of its ids.
+		m := &t.Messages[i]
+		m.ID = a.c.idgen.NextID()
+		a.planFiles(entity.AccountImportFileKey{TaskID: t.ID, MessageID: m.ID}, 0, m.Files, nil)
 	}
 }
 
 // planFiles has files, of what of names, fetched: but for those on their way,
 // and those that are there. have are the names of the files it has, as a file
-// that came another way has another id.
-func (a *accountImport) planFiles(of entity.AccountImportFileKey, files []entity.AccountExportFile, have []string) {
+// that came another way has another id. A run's file that is its schedule's,
+// parent, is fetched once, for the schedule.
+func (a *accountImport) planFiles(of entity.AccountImportFileKey, parent int64, files []entity.AccountExportFile, have []string) {
 	if len(files) == 0 {
 		return
 	}
 	if a.files.seen == nil {
-		a.files.hosts, a.files.seen = map[string]int{}, map[entity.AccountImportFileKey]bool{}
+		a.files.hosts, a.files.seen = map[string]int{}, map[entity.AccountImportFileKey]string{}
 	}
 	left := map[string]int{}
 	for _, name := range have {
-		left[name]++
+		left[fileName(name)]++
 	}
 	known := func(f entity.AccountExportFile) (done, ok bool) {
 		of.SourceID = f.ID
@@ -135,8 +147,10 @@ func (a *accountImport) planFiles(of entity.AccountImportFileKey, files []entity
 		}
 	}
 	for _, f := range files {
-		_, ok := known(f)
-		if ok || a.files.seen[of] {
+		if _, ok := known(f); ok {
+			continue
+		}
+		if _, twice := a.files.seen[of]; twice {
 			continue
 		}
 		name := fileName(f.Name)
@@ -149,22 +163,34 @@ func (a *accountImport) planFiles(of entity.AccountImportFileKey, files []entity
 			a.files.noLink++
 			continue
 		}
-		a.files.seen[of] = true
+		allowed := slices.Contains(entity.AccountImportFileHosts, host)
+		var follows int64
+		if link, ok := a.files.seen[entity.AccountImportFileKey{TaskID: parent, SourceID: f.ID}]; parent != 0 && ok && link == f.URL {
+			follows = parent
+		}
+		if allowed && follows == 0 {
+			if a.files.asked >= entity.AccountImportMaxFiles {
+				a.files.over++
+				continue
+			}
+			a.files.asked++
+		}
+		a.files.seen[of] = f.URL
 		a.files.hosts[host]++
-		if !slices.Contains(entity.AccountImportFileHosts, host) {
+		if !allowed {
 			continue
 		}
 		a.files.fetch++
 		a.rows.Files = append(a.rows.Files, entity.AccountImportFile{
 			AccountImportFileKey: of, ID: a.c.idgen.NextID(), UserID: a.uid, JobID: a.job,
-			Link: f.URL, Host: host, Name: name, MimeType: fileType(f.Type), Size: max(f.Size, 0),
+			Linked: f.Linked, Follows: follows, Link: f.URL, Host: host, Name: name, MimeType: fileType(f.Type), Size: max(f.Size, 0),
 		})
 	}
 }
 
 // filesFound is what an answer says of the files.
 func (a *accountImport) filesFound() entity.AccountImportFiles {
-	n := entity.AccountImportFiles{Fetch: a.files.fetch, NoLink: a.files.noLink, TooMany: a.file.MoreFiles}
+	n := entity.AccountImportFiles{Fetch: a.files.fetch, NoLink: a.files.noLink, TooMany: a.files.over + a.file.MoreFiles}
 	for host, files := range a.files.hosts {
 		n.Hosts = append(n.Hosts, entity.AccountImportFileHost{Name: host, Files: files, Allowed: slices.Contains(entity.AccountImportFileHosts, host)})
 	}
@@ -244,7 +270,7 @@ func (c *controller) AddImportedFile(ctx context.Context, f entity.AccountImport
 		key := panoStorageID(f.UserID, f.DocID, c.idgen.NextID())
 		in.Pano = mapper.FromImportedPanoFileToModel(f.DocID, entity.PanoFile{
 			ID: c.idgen.NextID(), CreatedAt: now, Filename: f.Name, MimeType: mimeType, SizeBytes: len(data),
-		}, links[f.Name] && panoLinkedName.MatchString(f.Name), key)
+		}, f.Linked && links[f.Name] && panoLinkedName.MatchString(f.Name), key)
 		if err := expect(base.FileStorePano, key); err != nil {
 			return err
 		}

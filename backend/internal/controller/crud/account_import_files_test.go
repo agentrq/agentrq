@@ -6,6 +6,7 @@ package crud
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
@@ -61,12 +63,14 @@ func filedFile() *entity.AccountExport {
 				{Sender: "human", Text: "see", CreatedAt: mon09, Files: []entity.AccountExportFile{linkedAt("m2", "b.png")}},
 				{Sender: "agent", Text: "no file", CreatedAt: mon09},
 			}
+			f.Tasks[i].Messages = append([]entity.AccountExportMessage{{Sender: "human", Text: "the first", CreatedAt: mon09}}, f.Tasks[i].Messages...)
 		}
 	}
 	for i := range f.PanoDocs {
 		if f.PanoDocs[i].ID == monDoc {
 			f.PanoDocs[i].Markdown = "# Plan\n![c](c.png)"
 			f.PanoDocs[i].Files = []entity.AccountExportFile{linkedAt("d1", "c.png"), linkedAt("d2", "d.png")}
+			f.PanoDocs[i].Files[0].Linked = true
 		}
 	}
 	return f
@@ -159,8 +163,12 @@ func TestImportAccountData_ItsFilesFollow(t *testing.T) {
 	}
 	check(task.Attachments, "a.png")
 	var messages []model.Message
-	if err := e.db.Where("task_id = ?", monFix).Order("id").Find(&messages).Error; err != nil || len(messages) != 3 {
+	if err := e.db.Where("task_id = ?", monFix).Order("id").Find(&messages).Error; err != nil || len(messages) != 4 {
 		t.Fatalf("%d messages, %v", len(messages), err)
+	}
+	// Read by their ids, they are in the order of the file.
+	if messages[0].Text != "the first" || messages[3].Text != "no file" {
+		t.Errorf("the messages are in the order %q, %q, %q, %q", messages[0].Text, messages[1].Text, messages[2].Text, messages[3].Text)
 	}
 	for _, m := range messages {
 		if m.Text == "see" {
@@ -194,7 +202,7 @@ func TestImportAccountData_ItsFilesFollow(t *testing.T) {
 	if err := e.db.Model(&model.AccountImportFile{}).Where("source_id = 'm2'").Update("status", model.AccountImportFileFailed).Error; err != nil {
 		t.Fatal(err)
 	}
-	for _, m := range messages[:2] {
+	for _, m := range messages[1:3] {
 		if f := waits["m2"]; m.ID == f.MessageID {
 			if err := e.db.Model(&m).Update("attachments", nil).Error; err != nil {
 				t.Fatal(err)
@@ -225,7 +233,8 @@ func TestImportAccountData_TheFilesOfAnEarlierImport(t *testing.T) {
 		t.Error("the same file again is taken with nothing to fetch")
 	}
 	allowHosts(t, filesFrom)
-	// Somebody added one of them by hand.
+	// Somebody added one of them by hand, or it is of this server: its name
+	// may have what a fetched one's has not.
 	if err := e.db.Model(&model.Task{}).Where("id = ?", monFix).Update("attachments", []byte(`[{"id":"x","filename":"a.png"}]`)).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -282,6 +291,121 @@ func TestImportAccountData_FilesThatCannotBeFetched(t *testing.T) {
 	}
 	if f := waitingFiles(t, e)["t1"]; f.Name != ".._a.png" || f.MimeType != "" {
 		t.Errorf("waits as %+v", f)
+	}
+}
+
+// A file of this server is known by its name, though that has what a fetched
+// one's has not.
+func TestImportAccountData_AFileThatIsHereUnderItsOldName(t *testing.T) {
+	allowHosts(t, filesFrom)
+	e, ctx := newFilesEnv(t), context.Background()
+	f := filedFile()
+	i := slices.IndexFunc(f.Tasks, func(t entity.AccountExportTask) bool { return t.ID == monFix })
+	f.Tasks[i].Files[0].Name = "docs/a.png"
+	if _, err := e.bring(ctx, impUser, 1, mondayFile()); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.db.Model(&model.Task{}).Where("id = ?", monFix).Update("attachments", []byte(`[{"id":"x","filename":"docs/a.png"}]`)).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.bring(ctx, impUser, 2, f); err != nil {
+		t.Fatal(err)
+	}
+	if ids := sourceIDs(waitingFiles(t, e)); slices.Contains(ids, "t1") || !slices.Contains(ids, "d1") {
+		t.Errorf("fetches %v", ids)
+	}
+}
+
+// The next import of the same file gets those past the most one fetches.
+func TestImportAccountData_MoreFilesThanOneImportFetches(t *testing.T) {
+	allowHosts(t, filesFrom)
+	before := entity.AccountImportMaxFiles
+	entity.AccountImportMaxFiles = 2
+	t.Cleanup(func() { entity.AccountImportMaxFiles = before })
+	e := newFilesEnv(t)
+	for job, want := range []entity.AccountImportFiles{{Fetch: 2, TooMany: 3}, {Fetch: 2, TooMany: 1}, {Fetch: 1}} {
+		n, err := e.bring(context.Background(), impUser, int64(job+1), filedFile())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n.Files.Fetch != want.Fetch || n.Files.TooMany != want.TooMany {
+			t.Errorf("import %d found %+v", job+1, n.Files)
+		}
+		addAll(t, e)
+	}
+}
+
+// A schedule's file is fetched once, and its runs name it.
+func TestImportAccountData_TheFileOfASchedulesRuns(t *testing.T) {
+	allowHosts(t, filesFrom)
+	e, ctx := newFilesEnv(t), context.Background()
+	f := filedFile()
+	i := slices.IndexFunc(f.Tasks, func(t entity.AccountExportTask) bool { return t.ID == monFix })
+	run := func(n int64, files ...entity.AccountExportFile) int64 {
+		r := f.Tasks[i]
+		r.ID, r.ParentID, r.Messages, r.Files = mfID(mon09, 400+n), monFix, nil, files
+		r.CreatedAt = r.CreatedAt.Add(time.Duration(n) * time.Hour)
+		f.Tasks = append(f.Tasks, r)
+		return r.ID
+	}
+	first, second, own := run(1, linkedAt("t1", "a.png")), run(2, linkedAt("t1", "a.png")), run(3, linkedAt("o1", "own.png"))
+	n, err := e.bring(ctx, impUser, 1, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var follow int64
+	e.db.Model(&model.AccountImportFile{}).Where("follows_task_id = ? AND task_id IN ?", monFix, []int64{first, second}).Count(&follow)
+	if n.Files.Fetch != 8 || follow != 2 {
+		t.Fatalf("%d files, of which %d follow: %+v", n.Files.Fetch, follow, n.Files)
+	}
+	add := func(task int64) {
+		t.Helper()
+		var m model.AccountImportFile
+		if err := e.db.Where("task_id = ? AND message_id = 0", task).Take(&m).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := e.c.AddImportedFile(ctx, mapper.FromAccountImportFileModelToEntity(m), []byte("data")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add(monFix)
+	add(own)
+	named := map[string]bool{}
+	for _, id := range []int64{monFix, first, second} {
+		var task model.Task
+		if err := e.db.Take(&task, id).Error; err != nil {
+			t.Fatal(err)
+		}
+		atts := attachmentsOf(t, task.Attachments)
+		if len(atts) != 1 {
+			t.Fatalf("%d has %+v", id, atts)
+		}
+		named[atts[0].ID] = true
+		data, err := storage.LoadAttachment(e.c.storage, impUser, task.WorkspaceID, storage.AttachmentRef{TaskID: id, ParentID: task.ParentID, ID: atts[0].ID, Link: atts[0].URL})
+		if err != nil || string(data) != "data" {
+			t.Errorf("%d reads %q, %v", id, data, err)
+		}
+	}
+	var size, waiting int64
+	e.db.Model(&model.AccountImportFile{}).Where("source_id = 't1'").Select("SUM(size)").Scan(&size)
+	e.db.Model(&model.AccountImportFile{}).Where("status = ? AND source_id IN ('t1', 'o1')", model.AccountImportFileWaiting).Count(&waiting)
+	if len(named) != 1 || size != 4 || waiting != 0 {
+		t.Errorf("%d files of %d bytes for one, %d still waiting", len(named), size, waiting)
+	}
+}
+
+func TestDecodedSize(t *testing.T) {
+	for _, n := range []int{0, 1, 2, 3, 57, 58, 200} {
+		data := base64.StdEncoding.EncodeToString(make([]byte, n))
+		wrapped := data
+		for at := 76; at < len(wrapped); at += 78 {
+			wrapped = wrapped[:at] + "\r\n" + wrapped[at:]
+		}
+		for _, d := range []string{data, wrapped, wrapped + "\n"} {
+			if got := decodedSize(d); got != int64(n) {
+				t.Errorf("%d bytes are %d in %q", n, got, d)
+			}
+		}
 	}
 }
 

@@ -32,6 +32,10 @@ type fake struct {
 	queue  []model.AccountImportFile
 	size   int64
 	broken map[string]error
+	// isIn is whether a file that is postponed is no longer waiting, and over
+	// are the jobs nobody ended.
+	isIn bool
+	over []int64
 
 	data   []byte
 	getErr error
@@ -60,13 +64,22 @@ func (f *fake) note(format string, args ...any) {
 	f.wrote = append(f.wrote, fmt.Sprintf(format, args...))
 }
 
-func (f *fake) PostponeAccountImportFile(_ context.Context, id int64, attempts, spent int, due time.Time) (bool, error) {
-	f.note("postponed %d/%d, spent %d, for %s", id, attempts, spent, time.Until(due).Round(time.Minute))
-	return true, f.broken["postpone"]
+func (f *fake) PostponeAccountImportFile(_ context.Context, m model.AccountImportFile, spent int, due time.Time) (bool, error) {
+	f.note("postponed %d/%d, spent %d, for %s", m.ID, m.Attempts, spent, time.Until(due).Round(time.Minute))
+	return !f.isIn, f.broken["postpone"]
 }
 
-func (f *fake) FailAccountImportFile(_ context.Context, id int64, attempts int, reason string, _ time.Time) (bool, error) {
-	f.note("failed %d/%d: %s", id, attempts, reason)
+func (f *fake) HostGaveNoAnswer(_ context.Context, m model.AccountImportFile, spent int, due time.Time, reason string, _ time.Time) error {
+	f.note("all of %s: spent %d, for %s %s", m.Host, spent, time.Until(due).Round(time.Minute), reason)
+	return f.broken["host"]
+}
+
+func (f *fake) ImportsWithFilesOver(context.Context) ([]int64, error) {
+	return f.over, f.broken["over"]
+}
+
+func (f *fake) FailAccountImportFile(_ context.Context, m model.AccountImportFile, reason string, _ time.Time) (bool, error) {
+	f.note("failed %d/%d: %s", m.ID, m.Attempts, reason)
 	return true, f.broken["fail"]
 }
 
@@ -142,6 +155,7 @@ func TestFetch(t *testing.T) {
 		return f
 	}
 	again := &linkedfile.Error{Reason: linkedfile.Refused}
+	silent := &linkedfile.Error{Reason: linkedfile.Unreachable, NoAnswer: true}
 	for name, c := range map[string]*struct {
 		fake
 		file model.AccountImportFile
@@ -166,6 +180,9 @@ func TestFetch(t *testing.T) {
 		"a store that is away":         {file: file(1), fake: fake{addErr: errors.New("away")}, want: "postponed 5/1, spent 1, for 1m0s"},
 		"a database that is":           {file: file(1), fake: fake{broken: map[string]error{"size": errors.New("away")}}, want: "postponed 5/1, spent 1, for 1m0s"},
 		"and cannot postpone":          {file: file(1), fake: fake{getErr: again, broken: map[string]error{"postpone": errors.New("away")}}, want: "postponed 5/1, spent 1, for 1m0s"},
+		"no answer":                    {file: file(1), fake: fake{getErr: silent}, want: "postponed 5/1, spent 1, for 1m0s; all of files.example.com: spent 1, for 1m0s "},
+		"no answer to the last":        {file: file(5), fake: fake{getErr: silent}, want: "failed 5/5: unreachable; all of files.example.com: spent 0, for 0s unreachable"},
+		"nor postpone its host's":      {file: file(1), fake: fake{getErr: silent, broken: map[string]error{"host": errors.New("away")}}, want: "postponed 5/1, spent 1, for 1m0s; all of files.example.com: spent 1, for 1m0s "},
 		"nor give it up":               {file: file(5), fake: fake{getErr: again, broken: map[string]error{"fail": errors.New("away")}}, want: "failed 5/5: refused"},
 		"nor count the import's files": {file: file(1), fake: fake{broken: map[string]error{"count": errors.New("away")}}},
 		"nor end the import's files":   {file: file(1), fake: fake{broken: map[string]error{"end": errors.New("away")}}},
@@ -206,6 +223,30 @@ func TestFetch_AStopIsNoneOfItsTries(t *testing.T) {
 	}
 	if c.next(ctx) {
 		t.Error("went on after a stop")
+	}
+}
+
+// The database took it, but its answer was lost: the file is in, and may have
+// been the last.
+func TestFetch_AFileThatIsInAfterAll(t *testing.T) {
+	out := logs(t)
+	f := &fake{queue: []model.AccountImportFile{file(1)}, addErr: errors.New("commit"), isIn: true}
+	fetcher(f).next(context.Background())
+	if !strings.Contains(out.String(), "account.import_file.add") {
+		t.Errorf("nobody ended its import: %s", out)
+	}
+}
+
+func TestForget_EndsWhatNobodyDid(t *testing.T) {
+	out := logs(t)
+	f := &fake{over: []int64{7, 8}}
+	fetcher(f).forget(context.Background())
+	if n := strings.Count(out.String(), "account.import_file.add"); n != 2 {
+		t.Errorf("ended %d of 2: %s", n, out)
+	}
+	fetcher(&fake{broken: map[string]error{"over": errors.New("away")}}).forget(context.Background())
+	if !strings.Contains(out.String(), "failed to look") {
+		t.Errorf("logged %s", out)
 	}
 }
 

@@ -95,7 +95,7 @@ type (
 		// LinksDropped counts those of a file past AccountImportMaxLinks.
 		HasLinks bool
 		// MoreFiles is how many files an import read past, as the lists of
-		// them have more than AccountImportMaxFiles.
+		// them have more than AccountImportMaxListedFiles.
 		MoreFiles    int
 		LinksDropped int
 		TaskBlockers []AccountExportTaskBlocker

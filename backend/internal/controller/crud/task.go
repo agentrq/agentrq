@@ -1486,6 +1486,13 @@ func (c *controller) unsaveIfTaskGone(ctx context.Context, taskID, userID int64,
 	}
 }
 
+// decodedSize is how many bytes data, base64, is; as decoding does, it reads
+// past the ends of lines.
+func decodedSize(data string) int64 {
+	data = strings.TrimRight(data, "=\r\n")
+	return int64(base64.RawStdEncoding.DecodedLen(len(data) - strings.Count(data, "\n") - strings.Count(data, "\r")))
+}
+
 // SaveAttachments stores each attachment of a task that carries data, and
 // records its size, and its public link when the store makes one. What the
 // caller sent of either is dropped: only the store makes links, so nobody can
@@ -1502,7 +1509,7 @@ func SaveAttachments(store storage.Service, ids idgen.Service, workspaceID, task
 				atts[i].URL, _ = storage.SaveRawAttachment(store, workspaceID, taskID, atts[i].ID, *atts[i].Raw, atts[i].MimeType)
 				atts[i].Raw = nil
 			} else {
-				atts[i].Size = int64(base64.RawStdEncoding.DecodedLen(len(strings.TrimRight(atts[i].Data, "="))))
+				atts[i].Size = decodedSize(atts[i].Data)
 				atts[i].URL, _ = storage.SaveAttachment(store, workspaceID, taskID, atts[i].ID, atts[i].Data, atts[i].MimeType)
 			}
 			atts[i].Data = "" // clear from metadata

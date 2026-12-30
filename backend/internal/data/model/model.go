@@ -430,6 +430,11 @@ type (
 		MessageID int64  `gorm:"not null;default:0;uniqueIndex:uk_account_import_files_task_id_message_id_doc_id_source_id,priority:2"`
 		DocID     int64  `gorm:"not null;default:0;uniqueIndex:uk_account_import_files_task_id_message_id_doc_id_source_id,priority:3"`
 		SourceID  string `gorm:"size:64;not null;uniqueIndex:uk_account_import_files_task_id_message_id_doc_id_source_id,priority:4"`
+		// Linked is whether its doc names it. FollowsTaskID is, for a file of a
+		// scheduled run, the schedule whose own file it is: that one is
+		// fetched, and the run names it, as runs do.
+		Linked        bool  `gorm:"not null;default:false"`
+		FollowsTaskID int64 `gorm:"not null;default:0"`
 		// Link is where it is fetched from, and as good as a key to it: empty
 		// once the file ended, and never shown or logged. Host is its host.
 		Link string `gorm:"type:text;not null"`

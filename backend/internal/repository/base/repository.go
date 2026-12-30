@@ -234,8 +234,10 @@ type Repository interface {
 	RequeueAccountImportJob(ctx context.Context, id int64, attempts, spent int, now, due time.Time) (bool, error)
 	HeartbeatAccountImportJob(ctx context.Context, id int64, attempts int, now time.Time) error
 	ClaimAccountImportFile(ctx context.Context, now, until time.Time) (f model.AccountImportFile, ok bool, err error)
-	PostponeAccountImportFile(ctx context.Context, id int64, attempts, spent int, due time.Time) (bool, error)
-	FailAccountImportFile(ctx context.Context, id int64, attempts int, reason string, now time.Time) (bool, error)
+	PostponeAccountImportFile(ctx context.Context, f model.AccountImportFile, spent int, due time.Time) (bool, error)
+	HostGaveNoAnswer(ctx context.Context, f model.AccountImportFile, spent int, due time.Time, reason string, now time.Time) error
+	ImportsWithFilesOver(ctx context.Context) ([]int64, error)
+	FailAccountImportFile(ctx context.Context, f model.AccountImportFile, reason string, now time.Time) (bool, error)
 	ExpectFile(ctx context.Context, store, key string, until time.Time) error
 	TaskWorkspace(ctx context.Context, taskID, userID int64) (model.Workspace, error)
 	AddImportedFile(ctx context.Context, in ImportedFile, now time.Time) error

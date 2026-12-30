@@ -52,7 +52,10 @@ type Error struct {
 	Reason Reason
 	// Final is whether asking again is no use.
 	Final bool
-	cause error
+	// NoAnswer is whether the host said nothing at all, as it will of its
+	// other files.
+	NoAnswer bool
+	cause    error
 }
 
 func (e *Error) Error() string {
@@ -184,7 +187,12 @@ func (c *Client) ask(ctx context.Context, address string, most int64) (data []by
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, "", failed(ctx, Unreachable, err)
+		err := failed(ctx, Unreachable, err)
+		var down *Error
+		if errors.As(err, &down) {
+			down.NoAnswer = true
+		}
+		return nil, "", err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	switch code := resp.StatusCode; code {

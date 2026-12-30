@@ -152,7 +152,7 @@ func TestGet(t *testing.T) {
 				return
 			}
 			var why *Error
-			if !errors.As(err, &why) || why.Reason != c.reason || why.Final != c.final || data != nil {
+			if !errors.As(err, &why) || why.Reason != c.reason || why.Final != c.final || why.NoAnswer || data != nil {
 				t.Errorf("had %q, %v; want %s, final %v", data, err, c.reason, c.final)
 			}
 			if err != nil && (strings.Contains(err.Error(), "secret") || strings.Contains(err.Error(), "://")) {
@@ -166,7 +166,7 @@ func TestGet(t *testing.T) {
 func TestGet_AnAllowedNameThatPointsInside(t *testing.T) {
 	_, err := New().Get(context.Background(), Hosts{"localhost.localdomain"}, "https://localhost.localdomain/a?key=secret", 5)
 	var why *Error
-	if !errors.As(err, &why) || why.Reason != Unreachable || errors.Unwrap(err) == nil || strings.Contains(err.Error(), "secret") {
+	if !errors.As(err, &why) || why.Reason != Unreachable || !why.NoAnswer || errors.Unwrap(err) == nil || strings.Contains(err.Error(), "secret") {
 		t.Errorf("reached it: %v", err)
 	}
 }

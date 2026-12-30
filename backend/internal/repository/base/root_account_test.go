@@ -37,7 +37,7 @@ var otherIDs = map[string]string{
 	"fork_workspace_id":       "a workspace",
 	"created_by_workspace_id": "a workspace", "updated_by_workspace_id": "a workspace", "by_workspace_id": "a workspace",
 	"target_workspace_id": "a workspace", "team_workspace_id": "a team workspace", "team_id": "a Slack team", "enterprise_id": "a Slack organisation",
-	"task_id": "a task", "message_id": "a message", "source_id": "a file's id on another server", "blocker_id": "a task", "parent_id": "a task", "trigger_id": "an event trigger", "event_id": "an event, or Slack's",
+	"task_id": "a task", "message_id": "a message", "source_id": "a file's id on another server", "blocker_id": "a task", "follows_task_id": "a task", "parent_id": "a task", "trigger_id": "an event trigger", "event_id": "an event, or Slack's",
 	"emit_event_id": "an event", "start_event_id": "an event", "workflow_id": "a workflow", "target_id": "an add-on's target",
 	"agent_note_id": "a note, moved by rekeyAgentNotes", "agent_id": "an agent", "agent_model_id": "a model",
 	"agent_effort_id": "an effort", "agent_mode_id": "a mode", "model_id": "a model", "effort_id": "an effort",

@@ -43,7 +43,7 @@ func fromFilesHereModelToEntity(m model.AccountImportFilesHere) entity.AccountIm
 func fromImportedFileToModel(now time.Time, f entity.AccountImportFile) model.AccountImportFile {
 	return model.AccountImportFile{
 		ID: f.ID, UserID: f.UserID, JobID: f.JobID, CreatedAt: now, TaskID: f.TaskID, MessageID: f.MessageID, DocID: f.DocID, SourceID: f.SourceID,
-		Link: f.Link, Host: f.Host, Name: f.Name, MimeType: f.MimeType, Size: f.Size, Status: model.AccountImportFileWaiting, DueAt: now,
+		Linked: f.Linked, FollowsTaskID: f.Follows, Link: f.Link, Host: f.Host, Name: f.Name, MimeType: f.MimeType, Size: f.Size, Status: model.AccountImportFileWaiting, DueAt: now,
 	}
 }
 
@@ -51,13 +51,13 @@ func fromImportedFileToModel(now time.Time, f entity.AccountImportFile) model.Ac
 func FromAccountImportFileModelToEntity(m model.AccountImportFile) entity.AccountImportFile {
 	return entity.AccountImportFile{
 		AccountImportFileKey: entity.AccountImportFileKey{TaskID: m.TaskID, MessageID: m.MessageID, DocID: m.DocID, SourceID: m.SourceID},
-		ID:                   m.ID, UserID: m.UserID, JobID: m.JobID, Link: m.Link, Host: m.Host, Name: m.Name, MimeType: m.MimeType, Size: m.Size, Attempts: m.Attempts,
+		ID:                   m.ID, UserID: m.UserID, JobID: m.JobID, Linked: m.Linked, Link: m.Link, Host: m.Host, Name: m.Name, MimeType: m.MimeType, Size: m.Size, Attempts: m.Attempts,
 	}
 }
 
 // FromAccountImportFileEntityToModel names f's row, its claim, and what it is of.
 func FromAccountImportFileEntityToModel(f entity.AccountImportFile) model.AccountImportFile {
-	return model.AccountImportFile{ID: f.ID, UserID: f.UserID, JobID: f.JobID, TaskID: f.TaskID, MessageID: f.MessageID, DocID: f.DocID, Attempts: f.Attempts}
+	return model.AccountImportFile{ID: f.ID, UserID: f.UserID, JobID: f.JobID, TaskID: f.TaskID, MessageID: f.MessageID, DocID: f.DocID, SourceID: f.SourceID, Host: f.Host, Attempts: f.Attempts}
 }
 
 // FromAttachmentEntityToJSON is one entry of a row's attachments.
