@@ -30,8 +30,8 @@ type (
 		Notes []string `json:"notes"`
 		// AddOnNotes are an add-on's, beside Notes.
 		AddOnNotes []DataNote `json:"addOnNotes"`
-		// Approval stands for what a checked file would run here: whoever
-		// approves it sends it back. Empty when it runs nothing.
+		// Approval stands for what a checked file would run here, or tell
+		// agents: whoever approves it sends it back. Empty when it does neither.
 		Approval string `json:"approval"`
 	}
 
