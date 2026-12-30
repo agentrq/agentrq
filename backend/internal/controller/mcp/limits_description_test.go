@@ -38,7 +38,6 @@ func TestLimitsAreStatedBeforeTheyRefuse(t *testing.T) {
 	title, _ := reflect.TypeFor[model.Task]().FieldByName("Title")
 	_, width, _ := strings.Cut(title.Tag.Get("gorm"), "varchar(")
 	width, _, _ = strings.Cut(width, ")")
-	request := fmt.Sprintf("at most %d MiB", mcp.DefaultMaxRequestBodyBytes>>20)
 	file := fmt.Sprintf("A file may be %d MB unless the server is set otherwise", entity.DefaultAttachmentMaxMB)
 	query := fmt.Sprintf("%d to %d characters", crud.MinSkillQueryLength, crud.MaxSkillQueryLength)
 
@@ -59,9 +58,10 @@ func TestLimitsAreStatedBeforeTheyRefuse(t *testing.T) {
 		"skills.save help":      {help(ps.skillsActions(), "save"), []string{fmt.Sprintf("at most %d characters", skill.MaxPathLength), "with no < or >"}},
 		"skills.search help":    {help(ps.skillsActions(), "search"), []string{query}},
 		"siteTools description": {descriptions["siteTools"], []string{fmt.Sprintf("%d to %d characters", minSiteToolsQuery, maxSiteToolsQuery)}},
-		"pano.save help":        {help(PanoActions(nil, "", 0), "save"), []string{fmt.Sprintf("From 1 to %d.", crud.PanoMaxTTLDays), fmt.Sprintf("at most %d letters", crud.PanoMaxLinkedNameChars), request}},
+		"pano.save help":        {help(PanoActions(nil, "", 0), "save"), []string{fmt.Sprintf("From 1 to %d.", crud.PanoMaxTTLDays), fmt.Sprintf("at most %d letters", crud.PanoMaxLinkedNameChars), file}},
 		"pano.comment help":     {help(PanoActions(nil, "", 0), "comment"), []string{fmt.Sprintf("at most %d KiB", crud.PanoMaxCommentBytes>>10)}},
-		"pano.attach help":      {help(PanoActions(nil, "", 0), "attach"), []string{"at most 255 bytes", "at most 4 MiB"}},
+		"pano.attach help":      {help(PanoActions(nil, "", 0), "attach"), []string{"at most 255 bytes", file}},
+		"pano description":      {descriptions["pano"], []string{fmt.Sprintf("%d files of %d MB unless set otherwise", crud.PanoMaxFiles, entity.DefaultAttachmentMaxMB)}},
 	} {
 		for _, w := range c.want {
 			if !strings.Contains(c.text, w) {

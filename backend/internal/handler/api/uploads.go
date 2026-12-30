@@ -27,6 +27,8 @@ const (
 	_exportPath = _routeBasePath + "/account/export"
 	// _workspacesPath is where the routes are that take a message's files.
 	_workspacesPath = _routeBasePath + "/workspaces/"
+	// _panoPath is where the Pano's routes are, three of which take a doc's.
+	_panoPath = _routeBasePath + "/pano"
 	// _dataFilePath is where the add-ons' kinds of files have the same routes.
 	_dataFilePath = _routeBasePath + "/data/"
 	// _uploadHeader names a held upload to its handler. A client's own is
@@ -35,7 +37,7 @@ const (
 	// _uploadRate is how many bytes a second an upload and a download make at
 	// least, after _uploadGrace.
 	_uploadRate = 32 << 10
-	// _filesRate is that of a message's files: as slow as the web app waits for
+	// _filesRate is that of the files of a message or a doc: as slow as the web app waits for
 	// (RESPOND_BYTES_PER_SECOND), a phone's weak uplink.
 	_filesRate = 10000
 )
@@ -52,9 +54,9 @@ var _uploadGrace = 30 * time.Second
 
 // Uploads keeps the body of an import's request out of Fiber, which reads a
 // body whole, and before anybody is asked who they are: the route reads it
-// itself, once the person may import and there is room for it. So is a task's
-// or a message's that is larger than any other request may be, for its files:
-// see withFiles.
+// itself, once the person may import and there is room for it. So is that of a
+// task, a message or a Pano doc that is larger than any other request may be,
+// for its files: see withFiles.
 //
 // It stands in front of an export's answer too, which is to be taken steadily,
 // and tells the route when who asked has gone: Fiber says neither.
@@ -100,10 +102,9 @@ func (u *Uploads) Handler(next http.Handler) http.Handler {
 		}
 		most, rate, wait := int64(0), int64(_uploadRate), uploadWait()
 		switch {
-		case r.Method != http.MethodPost:
-		case isFileRoute(r.URL.Path, _importPath, "/import"):
+		case r.Method == http.MethodPost && isFileRoute(r.URL.Path, _importPath, "/import"):
 			most = int64(entity.AccountImportMaxUpload())
-		case takesFiles(r.URL.Path) && (r.ContentLength < 0 || r.ContentLength > entity.RequestMaxBytes):
+		case takesFiles(r.Method, r.URL.Path) && (r.ContentLength < 0 || r.ContentLength > entity.RequestMaxBytes):
 			most, rate = int64(entity.AttachmentRequestMaxBytes()), _filesRate
 			wait = _uploadGrace + time.Duration(most/rate)*time.Second
 		}
@@ -142,12 +143,23 @@ func isFileRoute(path, account, route string) bool {
 	return path == account || isDataFile && there && kind != "" && !strings.Contains(kind, "/")
 }
 
-// takesFiles is whether path is that of a new task, a response or a reply, as
-// Fiber matches it.
-func takesFiles(path string) bool {
-	rest, ok := strings.CutPrefix(strings.ToLower(strings.TrimRight(path, "/")), _workspacesPath)
+// takesFiles is whether a request is a new task, a response or a reply, or
+// writes or attaches to a Pano doc, as Fiber matches it.
+func takesFiles(method, path string) bool {
+	path = strings.ToLower(strings.TrimRight(path, "/"))
+	if rest, ok := strings.CutPrefix(path, _panoPath); ok {
+		parts := strings.Split(rest, "/")
+		switch len(parts) {
+		case 1:
+			return method == http.MethodPost && rest == ""
+		case 2:
+			return method == http.MethodPut && parts[0] == ""
+		}
+		return method == http.MethodPost && len(parts) == 3 && parts[0] == "" && parts[1] != "" && parts[2] == "attachments"
+	}
+	rest, ok := strings.CutPrefix(path, _workspacesPath)
 	parts := strings.Split(rest, "/")
-	if !ok || len(parts) < 2 || parts[1] != "tasks" {
+	if !ok || method != http.MethodPost || len(parts) < 2 || parts[1] != "tasks" {
 		return false
 	}
 	return len(parts) == 2 || len(parts) == 4 && (parts[3] == "respond" || parts[3] == "reply")

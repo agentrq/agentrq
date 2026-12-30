@@ -23,8 +23,8 @@ const (
 	attachmentRequestRest = 1 << 20
 )
 
-// AttachmentMaxMB is storage.attachmentMaxMb: the most one file of a task or a
-// message may be. A Pano doc's files have a limit of their own.
+// AttachmentMaxMB is storage.attachmentMaxMb: the most one file of a task, a
+// message or a Pano doc may be.
 var AttachmentMaxMB = DefaultAttachmentMaxMB
 
 // AttachmentMaxBytes is AttachmentMaxMB in bytes.

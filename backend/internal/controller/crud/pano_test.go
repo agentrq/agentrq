@@ -302,7 +302,6 @@ func wantPanoRefusal(t *testing.T, err error, contains string) {
 }
 
 func TestPano_SaveRefusals(t *testing.T) {
-	big := b64(strings.Repeat("x", PanoMaxFileBytes+1))
 	long := strings.Repeat("a", panoMaxFilenameBytes+1)
 	for _, tc := range []struct {
 		name string
@@ -320,7 +319,6 @@ func TestPano_SaveRefusals(t *testing.T) {
 		{"a file with no name is refused", entity.SavePanoDocRequest{Title: "t", Markdown: "m", Files: []entity.PanoUpload{{Filename: " "}}}, "every file needs a filename"},
 		{"a linked file whose name a link cannot name is refused", entity.SavePanoDocRequest{Title: "t", Markdown: "[a](a b.png)", Files: []entity.PanoUpload{{Filename: "a b.png"}}}, `"a b.png" cannot be linked`},
 		{"a file that is not base64 is refused", entity.SavePanoDocRequest{Title: "t", Markdown: "[a](a.png)", Files: []entity.PanoUpload{{Filename: "a.png", Data: "!!"}}}, "a.png: data is not base64"},
-		{"a file over the limit is refused", entity.SavePanoDocRequest{Title: "t", Markdown: "[a](a.png)", Files: []entity.PanoUpload{{Filename: "a.png", Data: big}}}, "over the 2097152 byte limit"},
 		{"a file sent twice is refused", entity.SavePanoDocRequest{Title: "t", Markdown: "[a](a.png)", Files: []entity.PanoUpload{{Filename: "a.png"}, {Filename: "a.png"}}}, "a.png is sent twice"},
 		{"a file the markdown does not link is refused, saying how to link it", entity.SavePanoDocRequest{Title: "t", Markdown: "no links", Files: []entity.PanoUpload{{Filename: "chart.png"}}}, "chart.png is not linked from the markdown: link it, as [chart.png](chart.png)"},
 		{"an attachment-only name over the byte limit is refused as a linked file", entity.SavePanoDocRequest{Title: "t", Markdown: "m", Files: []entity.PanoUpload{{Filename: long}}}, "cannot be linked"},
@@ -335,6 +333,36 @@ func TestPano_SaveRefusals(t *testing.T) {
 			}
 			e.wantEvents(t)
 		})
+	}
+}
+
+// A doc's file may be as large as a task's, and no byte more, linked or not.
+func TestPano_FileSize(t *testing.T) {
+	e := newPanoEnv(t)
+	most := strings.Repeat("x", entity.AttachmentMaxBytes())
+	save := func(data string) (*entity.SavePanoDocResponse, error) {
+		return e.c.SavePanoDoc(e.ctx, entity.SavePanoDocRequest{UserID: skUserStr, Title: "t", Markdown: "[a](a.bin)", Files: []entity.PanoUpload{{Filename: "a.bin", Data: b64(data)}}})
+	}
+	rs, err := save(most)
+	if err != nil || rs.Doc.Files[0].SizeBytes != len(most) {
+		t.Fatalf("the largest file: %v", err)
+	}
+	attach := func(data string) error {
+		_, err := e.c.AttachPanoFiles(e.ctx, entity.AttachPanoFilesRequest{UserID: skUserStr, ID: rs.Doc.ID, Files: []entity.PanoUpload{{Filename: "b.bin", Data: b64(data)}}})
+		return err
+	}
+	if err := attach(most); err != nil {
+		t.Errorf("the largest attachment: %v", err)
+	}
+	_, err = save(most + "x")
+	for name, err := range map[string]error{"a.bin": err, "b.bin": attach(most + "x")} {
+		var tooLarge *entity.AttachmentTooLargeError
+		if !errors.As(err, &tooLarge) || tooLarge.Name != name || tooLarge.Size != int64(len(most)+1) {
+			t.Errorf("%s, a byte over the limit: %v", name, err)
+		}
+	}
+	if n := len(e.blobs(t)); n != 2 {
+		t.Errorf("storage holds %d blobs, want the two files", n)
 	}
 }
 
@@ -543,8 +571,8 @@ func TestPano_StorageFailures(t *testing.T) {
 			doc := e.save(t, entity.SavePanoDocRequest{Title: "t", Markdown: "m"})
 			before := len(e.blobs(t))
 			e.c.panoStorage = &panoFailingStore{Service: e.c.panoStorage, failAfter: tc.failAfter}
-			if err := tc.call(e, doc.ID); err == nil || !strings.Contains(err.Error(), "S3 unavailable") {
-				t.Fatalf("the call returned %v, want the storage failure", err)
+			if err := tc.call(e, doc.ID); !errors.Is(err, entity.ErrAttachmentNotStored) {
+				t.Fatalf("the call returned %v, want that a file was not stored", err)
 			}
 			if n := len(e.blobs(t)); n != before {
 				t.Errorf("storage went from %d to %d blobs across a failed call", before, n)

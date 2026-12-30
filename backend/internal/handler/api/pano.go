@@ -19,12 +19,12 @@ import (
 func (h *handler) registerPanoRoutes() {
 	r := h.router.Group("/pano")
 	r.Get("", h.listPanoDocs()).Name("pano:list")
-	r.Post("", h.savePanoDoc()).Name("pano:create")
+	r.Post("", h.withFiles, h.savePanoDoc()).Name("pano:create")
 	r.Get("/:id", h.getPanoDoc()).Name("pano:read")
-	r.Put("/:id", h.savePanoDoc()).Name("pano:update")
+	r.Put("/:id", h.withFiles, h.savePanoDoc()).Name("pano:update")
 	r.Delete("/:id", h.deletePanoDoc()).Name("pano:delete")
 	r.Post("/:id/comments", h.addPanoComment()).Name("pano_comment:create")
-	r.Post("/:id/attachments", h.attachPanoFiles()).Name("pano_attachment:create")
+	r.Post("/:id/attachments", h.withFiles, h.attachPanoFiles()).Name("pano_attachment:create")
 	r.Get("/:id/files/:fileId", h.getPanoFile()).Name("pano_file:read")
 }
 

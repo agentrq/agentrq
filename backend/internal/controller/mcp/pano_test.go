@@ -226,6 +226,8 @@ func TestRunPano_PassesOnTheControllersError(t *testing.T) {
 				want string
 			}{
 				{&entity.PanoError{Message: "a Pano doc needs a title"}, "a Pano doc needs a title"},
+				{&entity.AttachmentTooLargeError{Name: "a.pdf", Size: 5 << 20}, `"a.pdf" is 5.0 MB, and a file may be at most 4 MB on this server: send a smaller one`},
+				{entity.ErrAttachmentNotStored, entity.ErrAttachmentNotStored.Error()},
 				{entity.ErrNotFound, "Pano doc not found"},
 				{errors.New("database unavailable"), "failed to " + action.verb + " the Pano doc: database unavailable"},
 			} {

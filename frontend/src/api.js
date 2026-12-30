@@ -115,6 +115,7 @@ async function responseError(res, fallback) {
   const error = new Error(body?.error?.message || fallback);
   // A start or approval refused for another task names it: see ongoingTaskLink.
   if (body?.error?.ongoingTask) error.ongoingTask = body.error.ongoingTask;
+  if (body?.error?.reason) error.reason = body.error.reason;
   if (body?.error?.retryAt) error.retryAt = new Date(body.error.retryAt);
   return error;
 }

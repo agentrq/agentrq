@@ -1818,6 +1818,8 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/PanoDocResponse' }
+        '409': { $ref: '#/components/responses/FilesBusy' }
+        '413': { $ref: '#/components/responses/FilesTooLarge' }
         '422': { $ref: '#/components/responses/InvalidPayload' }
 
   /pano/{id}:
@@ -1857,10 +1859,15 @@ paths:
               schema: { $ref: '#/components/schemas/PanoDocResponse' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: The doc changed since `version` was read, or no version was sent. Read the doc again and redo the change.
+          description: >-
+            The doc changed since `version` was read, or no version was sent:
+            read the doc again and redo the change. With `error.reason`
+            `filesBusy`, the server is storing others' large files: send the
+            same again in a minute.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '413': { $ref: '#/components/responses/FilesTooLarge' }
         '422': { $ref: '#/components/responses/InvalidPayload' }
     delete:
       tags: [Pano]
@@ -1931,6 +1938,8 @@ paths:
                     type: array
                     items: { $ref: '#/components/schemas/PanoFile' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/FilesBusy' }
+        '413': { $ref: '#/components/responses/FilesTooLarge' }
         '422': { $ref: '#/components/responses/InvalidPayload' }
 
   /skills:
@@ -4619,6 +4628,13 @@ components:
       content:
         application/json:
           schema: { $ref: '#/components/schemas/ErrorResponse' }
+    FilesBusy:
+      description: >-
+        The server is storing others' large files (`error.reason` is
+        `filesBusy`). Nothing is stored: send the same again in a minute.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
     FilesTooLarge:
       description: >-
         A file is larger than storage.attachmentMaxMb, 4 MB unless it is set,
@@ -4757,7 +4773,7 @@ components:
         attachmentLimits:
           type: object
           description: >-
-            What the files of a new task or a message may be. A server that
+            What the files of a new task, a message or a Pano doc may be. A server that
             leaves it out takes requests of 4 MB.
           properties:
             fileBytes:
@@ -5492,7 +5508,7 @@ components:
       properties:
         filename: { type: string }
         mimeType: { type: string }
-        data: { type: string, format: byte, description: 'The content, base64; at most 2 MiB.' }
+        data: { type: string, format: byte, description: 'The content, base64; at most 4 MB before it, or what storage.attachmentMaxMb says.' }
 
     SavePanoDocRequest:
       type: object

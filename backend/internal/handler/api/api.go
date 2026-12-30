@@ -921,8 +921,8 @@ func (h *handler) getAuthenticatedUser() fiber.Handler {
 			"appOrigins": h.appOrigins(),
 			// The kinds of file nobody may export here.
 			"exportsOff": entity.ExportsOff.Files(),
-			// What a file of a task or a message may be, and a request with all
-			// of a message's, in base64.
+			// What a file of a task, a message or a Pano doc may be, and a request
+			// with all that are sent together, in base64.
 			"attachmentLimits": fiber.Map{"fileBytes": entity.AttachmentMaxBytes(), "requestBytes": entity.AttachmentRequestMaxBytes()},
 		}
 		if none := noAccountOf(c); none != nil {

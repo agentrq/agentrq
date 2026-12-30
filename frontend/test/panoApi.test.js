@@ -85,6 +85,11 @@ describe('the Pano API', () => {
     await expect(createPanoDoc({ title: 'T', markdown: 'M' })).rejects.toMatchObject({ message: 'file x.png is not linked from the markdown', status: 422 });
   });
 
+  it('passes on why a write was refused, for the page to tell one 409 from another', async () => {
+    serve({ error: { message: 'the server is storing other large files', reason: 'filesBusy' } }, 409);
+    await expect(updatePanoDoc('d1', { title: 'T', markdown: 'M', version: 1 })).rejects.toMatchObject({ status: 409, reason: 'filesBusy' });
+  });
+
   it('passes a stale version on as a 409 with the server\'s sentence', async () => {
     serve({ error: { message: 'the Pano doc changed since you read it' } }, 409);
     await expect(updatePanoDoc('d1', { title: 'T', markdown: 'M', version: 1 })).rejects.toMatchObject({ message: 'the Pano doc changed since you read it', status: 409 });

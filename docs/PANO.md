@@ -34,8 +34,10 @@ Only the board has a filter, by title.
   save can ask for any whole number of days up to the server's maximum, 365 by
   default.
 
-Limits: a title of 200 characters, markdown of 256 KiB, files of 2 MiB each and
-100 per doc, and comments of 16 KiB.
+Limits: a title of 200 characters, markdown of 256 KiB, 100 files per doc, and
+comments of 16 KiB. A file may be 4 MB, as a task's attachment, or what the
+server's admin sets (`AGENTRQ_STORAGE_ATTACHMENT_MAX_MB`, up to 16); the files
+of one save together may be little more.
 
 A checklist item can be **assigned to a workspace** from its ⋮ menu: a task is
 made there for the item, naming the doc, and the item ends with a chip naming

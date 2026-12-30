@@ -42,6 +42,9 @@ func FromErrorToHTTPResponse(err error) ([]byte, int) {
 	if code == http.StatusServiceUnavailable && dberr.Away(err) {
 		e.Error.Reason = ReasonDatabaseAway
 	}
+	if errors.Is(err, entity.ErrLargeFilesBusy) {
+		e.Error.Reason = ReasonFilesBusy
+	}
 	var refused *entity.AccountImportRefused
 	if errors.As(err, &refused) {
 		e.Error.Reasons = refused.Problems
@@ -71,6 +74,10 @@ func FromErrorToHTTPResponse(err error) ([]byte, int) {
 // ReasonDatabaseAway is the reason of every 503 for want of the database, by
 // which a page tells it from the server's other ones.
 const ReasonDatabaseAway = "databaseAway"
+
+// ReasonFilesBusy is the reason of ErrLargeFilesBusy, by which a page tells it
+// from the 409 of a doc that changed since.
+const ReasonFilesBusy = "filesBusy"
 
 // MsgDatabaseAway is what a person or an agent is told then.
 const MsgDatabaseAway = "The server could not reach its database. Try again in a moment."
