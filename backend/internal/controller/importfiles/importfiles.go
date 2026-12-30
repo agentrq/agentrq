@@ -271,7 +271,7 @@ func (c *Fetcher) ended(ctx context.Context, jobID int64) {
 	counts, err := c.Repository.CountAccountImportFiles(ctx, jobID)
 	now, failed := mapper.FromAccountImportFileCountModelsToEntity(counts), 0
 	if err == nil {
-		err = c.name(ctx, j.UserID, jobID, now.Failed)
+		err = c.name(ctx, j.UserID, jobID, true, now.Failed)
 	}
 	if err != nil {
 		zlog.Error().Err(err).Int64("jobID", jobID).Msg("[importfiles] failed to read how the files of an import ended")

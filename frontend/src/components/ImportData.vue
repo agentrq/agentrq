@@ -92,7 +92,8 @@
       </div>
     </div>
     <p v-if="status" data-test="import-status" role="status" class="text-xs text-gray-600 dark:text-zinc-300 max-w-prose">{{ status }}</p>
-    <ImportedFiles v-if="ended?.files && ended.counts.files" :found="ended.counts.files" :now="ended.files" :stopping="stopping" @stop="stop" />
+    <!-- An earlier import's files may still be on their way. -->
+    <ImportedFiles v-if="!plan && last?.files && (last.files.waiting || ended)" :found="ended?.counts?.files" :now="last.files" :stopping="stopping" @stop="stop" />
     <div v-if="refusal" data-test="import-reasons" role="alert" class="text-xs text-red-600 dark:text-red-400 max-w-prose space-y-1 break-words">
       <p class="font-bold">{{ refusal.message }}</p>
       <ul v-if="refusal.reasons.length" class="list-disc pl-4 space-y-0.5 max-h-40 overflow-y-auto">
@@ -193,6 +194,9 @@ let timer
 let gone = false
 // Counts what the page is about: an answer about the one before is dropped.
 let about = 0
+// Counts what the person did about the last import: a poll sent before that
+// says how it was.
+let done = 0
 onUnmounted(() => {
   gone = true
   clearTimeout(timer)
@@ -202,9 +206,10 @@ onUnmounted(() => {
 async function follow() {
   const before = underWay.value
   const mine = about
+  const asked = done
   try {
     const newest = await read(readLast)
-    if (mine !== about) return
+    if (mine !== about || asked !== done) return
     last.value = newest.last
     maxBytes.value = newest.maxBytes
     offered.value = true
@@ -212,21 +217,19 @@ async function follow() {
     if (mine !== about) return
     // One that may not read it may still be let import.
     offered.value ||= e?.status !== 404
+    if (asked === done) keepFollowing()
     return
   }
-  if (underWay.value) {
-    again(POLL_MS)
-    return
-  }
-  if (last.value?.files?.waiting) again(FILES_POLL_MS)
-  if (before) {
+  keepFollowing()
+  if (before && !underWay.value) {
     workspaceStore.fetchWorkspaces()
     emit('ended', last.value)
   }
 }
-function again(after) {
+function keepFollowing() {
   clearTimeout(timer)
-  timer = gone ? null : setTimeout(follow, after)
+  const wait = underWay.value ? POLL_MS : last.value?.files?.waiting ? FILES_POLL_MS : 0
+  timer = gone || !wait ? null : setTimeout(follow, wait)
 }
 onMounted(follow)
 watch(() => [props.kind, props.of], () => {
@@ -315,7 +318,10 @@ async function stop() {
   const mine = about
   try {
     const newest = await stopAccountImportFiles()
-    if (mine === about) last.value = newest.last
+    if (mine !== about) return
+    done++
+    last.value = newest.last
+    keepFollowing()
   } catch (e) {
     if (mine === about) notifyError(e.message)
   } finally {
@@ -327,7 +333,8 @@ async function confirm() {
   const queued = await send(plan.value.file, { confirm: true, approval: plan.value.approval })
   if (!queued) return
   plan.value = null
+  done++
   last.value = queued
-  again(POLL_MS)
+  keepFollowing()
 }
 </script>

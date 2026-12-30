@@ -46,7 +46,7 @@ import { computed } from 'vue'
 import { CANCEL_BUTTON } from '../utils/formStyles'
 
 const props = defineProps({
-  found: { type: Object, required: true },
+  found: { type: Object, default: () => ({ fetch: 0, from: [], left: [] }) },
   now: { type: Object, default: null },
   stopping: Boolean,
 })

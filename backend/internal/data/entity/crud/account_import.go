@@ -434,7 +434,7 @@ type AccountImportJob struct {
 	// Notes are what to know before approving it, a sentence each.
 	Notes []string
 	AccountImportResult
-	// FilesNow is how far its files are, once it is done.
+	// FilesNow is how far its files are, with those of an earlier one.
 	FilesNow AccountImportFilesNow
 }
 

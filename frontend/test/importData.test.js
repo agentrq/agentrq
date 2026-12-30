@@ -132,6 +132,37 @@ describe('Import data', () => {
     expect(calls.length).toBe(read)
   })
 
+  it('goes on counting after a poll that failed, and shows an earlier import\'s files beside one that failed', async () => {
+    const at = (files) => [200, { import: { id: 'b', status: 'failed', finishedAt: new Date().toISOString(), counts: null, files, reasons: ['no'] } }]
+    answers['GET /account/import'] = [at({ waiting: 4, in: 1, missing: [] }), [500, {}], at({ waiting: 0, in: 5, missing: [] })]
+    const { q, text } = await mount()
+    expect(text('import-reasons')).toContain('brought nothing in')
+    expect(text('import-files-now')).toContain('1 of 5 files are here.')
+    expect(q('import-files-stop')).not.toBeNull()
+    await settle(15000)
+    expect(text('import-files-now')).toContain('1 of 5 files are here.')
+    await settle(15000)
+    expect(text('import-files-now')).toBe('5 of 5 files are here.')
+  })
+
+  it('drops a poll sent before the person started an import or stopped its files', async () => {
+    const files = { fetch: 1, from: ['a.example.com'], left: [] }
+    const at = (waiting) => ({ import: { id: 'a', status: 'done', finishedAt: new Date().toISOString(), counts: { ...none, files }, files: { waiting, in: 1, missing: [] }, reasons: [] } })
+    answers['GET /account/import'] = [[200, at(1)]]
+    answers['POST /account/import/files/stop'] = [[200, at(0)]]
+    const { q, text } = await mount()
+    const real = globalThis.fetch
+    let late
+    vi.stubGlobal('fetch', vi.fn((url, init = {}) => (init.method ? real(url, init) : new Promise((r) => { late = () => r(json(200, at(1))) }))))
+    await settle(15000)
+    q('import-files-stop').click()
+    await settle()
+    expect(text('import-files-now')).toBe('1 of 1 file is here.')
+    late()
+    await settle()
+    expect(q('import-files-stop')).toBeNull()
+  })
+
   it('stops the files', async () => {
     const at = (files) => ({ import: { id: 'a', status: 'done', finishedAt: new Date().toISOString(), counts: { ...none, files: { fetch: 1, from: ['a.example.com'], left: [] } }, files, reasons: [] } })
     answers['GET /account/import'] = [[200, at({ waiting: 1, in: 0, missing: [] })]]

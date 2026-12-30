@@ -25,8 +25,8 @@ type (
 		// Counts are what it brings in, or brought in; null while it waits or
 		// runs, and once it failed.
 		Counts *AccountImportCounts `json:"counts"`
-		// Files are how far its files are, which follow it; null before it is
-		// done.
+		// Files are how far its files are, which follow it, with those of an
+		// earlier one; null before it is done, unless some of those wait.
 		Files *AccountImportFiles `json:"files"`
 		// Reasons are why it was refused; none when it failed on the server's
 		// side.

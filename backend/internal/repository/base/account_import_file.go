@@ -452,27 +452,37 @@ func countImportFiles(q *gorm.DB) ([]model.AccountImportFileCount, error) {
 }
 
 // FailedImportFileNames are the names of those AccountImportFilesNow counts at
-// host as given up for reason, up to most, by name.
-func (r *repository) FailedImportFileNames(ctx context.Context, userID, jobID int64, host, reason string, most int) ([]string, error) {
+// host as given up for reason, up to most, by name; with alone, of those
+// CountAccountImportFiles does.
+func (r *repository) FailedImportFileNames(ctx context.Context, userID, jobID int64, alone bool, host, reason string, most int) ([]string, error) {
+	files := r.conn(ctx).Where("job_id = ?", jobID)
+	if !alone {
+		files = r.importFilesNow(ctx, userID, jobID)
+	}
 	var names []string
-	err := r.importFilesNow(ctx, userID, jobID).Model(&model.AccountImportFile{}).
+	err := files.Model(&model.AccountImportFile{}).
 		Where("status = ? AND host = ? AND reason = ?", model.AccountImportFileFailed, host, reason).
 		Order("name asc, id asc").Limit(most).Pluck("name", &names).Error
 	return names, err
 }
 
 // StopAccountImportFiles gives every file an account waits for up for reason,
-// also one being fetched now, and ends their jobs, so that nobody else does. It
+// also one being fetched now, and ends their jobs, so that nobody else does: not
+// a job whose files ended before, which its person is still to be told of. It
 // answers how many files there were.
 func (r *repository) StopAccountImportFiles(ctx context.Context, userID int64, reason string, now time.Time) (int64, error) {
 	var stopped int64
 	err := r.change(ctx, func(tx *gorm.DB) error {
-		res := tx.Model(&model.AccountImportFile{}).Where("user_id = ? AND status = ?", userID, model.AccountImportFileWaiting).
-			Updates(map[string]any{"status": model.AccountImportFileFailed, "reason": reason, "link": "", "ended_at": now})
-		if stopped = res.RowsAffected; res.Error != nil || stopped == 0 {
+		waiting := tx.Model(&model.AccountImportFile{}).Where("user_id = ? AND status = ?", userID, model.AccountImportFileWaiting).Session(&gorm.Session{})
+		var jobs []int64
+		if err := waiting.Distinct().Pluck("job_id", &jobs).Error; err != nil || len(jobs) == 0 {
+			return err
+		}
+		res := waiting.Updates(map[string]any{"status": model.AccountImportFileFailed, "reason": reason, "link": "", "ended_at": now})
+		if stopped = res.RowsAffected; res.Error != nil {
 			return res.Error
 		}
-		return tx.Model(&model.AccountImportJob{}).Where("user_id = ? AND status = ? AND files_ended_at IS NULL", userID, model.AccountImportDone).
+		return tx.Model(&model.AccountImportJob{}).Where("id IN ? AND files_ended_at IS NULL", jobs).
 			UpdateColumn("files_ended_at", now).Error
 	})
 	return stopped, err

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -47,6 +48,7 @@ type fake struct {
 	wrote  []string
 	added  []string
 	mails  []string
+	alone  []bool
 	forgot int
 }
 
@@ -105,7 +107,8 @@ func (f *fake) AccountImportFilesNow(_ context.Context, userID, jobID int64) ([]
 	return f.counts, f.broken["now"]
 }
 
-func (f *fake) FailedImportFileNames(_ context.Context, userID, jobID int64, host, reason string, most int) ([]string, error) {
+func (f *fake) FailedImportFileNames(_ context.Context, userID, jobID int64, alone bool, host, reason string, most int) ([]string, error) {
+	f.alone = append(f.alone, alone)
 	return []string{"a.png", "b.png"}, f.broken["names"]
 }
 
@@ -331,6 +334,9 @@ func TestTheEmailAtTheEnd(t *testing.T) {
 	if len(f.mails) != 1 || f.mails[0] != want {
 		t.Errorf("sent %q", f.mails)
 	}
+	if !slices.Equal(f.alone, []bool{true}) {
+		t.Error("it names the files of other imports")
+	}
 	if !strings.Contains(out.String(), `"files":3,"failed":5`) {
 		t.Errorf("audited %s", out)
 	}
@@ -340,7 +346,7 @@ func TestNow(t *testing.T) {
 	f := &fake{counts: append([]model.AccountImportFileCount{{Status: model.AccountImportFileWaiting, Files: 7}}, ended...)}
 	now, err := fetcher(f).Now(context.Background(), 1, 9)
 	want := entity.AccountImportFilesNow{Waiting: 7, In: 3, Failed: []entity.AccountImportFilesFailed{{Host: "files.example.com", Reason: "not_found", Why: "they are no longer there", Files: 5, Names: []string{"a.png", "b.png"}}}}
-	if err != nil || !reflect.DeepEqual(now, want) || f.wrote[0] != "asked for 1/9" {
+	if err != nil || !reflect.DeepEqual(now, want) || f.wrote[0] != "asked for 1/9" || !slices.Equal(f.alone, []bool{false}) {
 		t.Errorf("%+v, %v, %q", now, err, f.wrote)
 	}
 	for _, broken := range []string{"now", "names"} {
@@ -371,7 +377,7 @@ func TestStop(t *testing.T) {
 func TestWhy(t *testing.T) {
 	other := why("")
 	said := map[string]bool{other: true}
-	for _, r := range []linkedfile.Reason{linkedfile.BadLink, linkedfile.HostNotAllowed, linkedfile.RedirectedAway, linkedfile.NotFound, linkedfile.Refused, linkedfile.TooLarge, linkedfile.Unreachable, reasonGone, reasonHere, reasonDayLimit, reasonOtherSize, reasonStopped} {
+	for _, r := range []linkedfile.Reason{linkedfile.BadLink, linkedfile.HostNotAllowed, linkedfile.RedirectedAway, linkedfile.NotFound, linkedfile.Refused, linkedfile.TooLarge, linkedfile.Unreachable, linkedfile.BadAnswer, reasonGone, reasonHere, reasonDayLimit, reasonOtherSize, reasonStopped} {
 		if w := why(r); said[w] {
 			t.Errorf("%s is %q as another", r, w)
 		} else {

@@ -234,6 +234,10 @@ func TestGetAccountImport(t *testing.T) {
 		body != `{"import":{"id":"00000000009","status":"failed","createdAt":"2026-12-29T10:00:00Z","finishedAt":"2026-12-29T10:00:00Z","counts":null,"files":null,"reasons":["no"],"notes":[],"addOnNotes":[],"approval":""},"maxBytes":33554432}` {
 		t.Errorf("answered %d %s of %+v", res.StatusCode, body, i.last)
 	}
+	i.job.FilesNow = entity.AccountImportFilesNow{Waiting: 3}
+	if _, body := importCall(t, http.MethodGet, url, nil); !strings.Contains(body, `"counts":null,"files":{"waiting":3,"in":0,"missing":[]}`) {
+		t.Errorf("with an earlier one's files under way: %s", body)
+	}
 	i.err = entity.ErrNotFound
 	if res, body := importCall(t, http.MethodGet, url, nil); res.StatusCode != http.StatusOK || body != `{"import":null,"maxBytes":33554432}` {
 		t.Errorf("without one: %d %s", res.StatusCode, body)

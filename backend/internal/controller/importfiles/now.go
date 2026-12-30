@@ -41,15 +41,16 @@ func (c *Fetcher) Now(ctx context.Context, userID, jobID int64) (entity.AccountI
 		return entity.AccountImportFilesNow{}, err
 	}
 	now := mapper.FromAccountImportFileCountModelsToEntity(counts)
-	return now, c.name(ctx, userID, jobID, now.Failed)
+	return now, c.name(ctx, userID, jobID, false, now.Failed)
 }
 
-// name says of each of failed why, and names its first files.
-func (c *Fetcher) name(ctx context.Context, userID, jobID int64, failed []entity.AccountImportFilesFailed) (err error) {
+// name says of each of failed why, and names its first files: with alone those
+// of the job, else as Now counts.
+func (c *Fetcher) name(ctx context.Context, userID, jobID int64, alone bool, failed []entity.AccountImportFilesFailed) (err error) {
 	for i := range failed {
 		f := &failed[i]
 		f.Why = why(linkedfile.Reason(f.Reason))
-		if f.Names, err = c.Repository.FailedImportFileNames(ctx, userID, jobID, f.Host, f.Reason, entity.AccountImportMaxFileNames); err != nil {
+		if f.Names, err = c.Repository.FailedImportFileNames(ctx, userID, jobID, alone, f.Host, f.Reason, entity.AccountImportMaxFileNames); err != nil {
 			return err
 		}
 	}
@@ -82,6 +83,8 @@ func why(r linkedfile.Reason) string {
 		return "they are larger than this server takes"
 	case linkedfile.Unreachable:
 		return "that server could not be reached"
+	case linkedfile.BadAnswer:
+		return "that server answered with an error"
 	case reasonGone:
 		return "what they belong to is no longer here"
 	case reasonHere:

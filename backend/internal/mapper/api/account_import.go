@@ -56,7 +56,7 @@ func FromAccountImportJobEntityToHTTPResponse(j *entity.AccountImportJob) []byte
 		if j.Status == entity.AccountImportChecked || j.Status == entity.AccountImportDone {
 			v.Counts = fromAccountImportedEntityToView(j.Imported)
 		}
-		if j.Status == entity.AccountImportDone {
+		if j.Status == entity.AccountImportDone || j.FilesNow.Waiting > 0 {
 			v.Files = fromAccountImportFilesNowEntityToView(j.FilesNow)
 		}
 		out.Import = &v

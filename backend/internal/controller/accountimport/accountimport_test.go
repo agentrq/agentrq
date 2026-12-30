@@ -230,10 +230,9 @@ type env struct {
 	emails   []sentEmail
 	events   []string
 	mailErr  error
-	// now is how far the files of an import are, asked how often, and stopped
-	// whose they are no longer fetched for.
+	// now is how far the files of an import are, and stopped whose they are no
+	// longer fetched for.
 	now      entity.AccountImportFilesNow
-	askedNow int
 	stopped  []int64
 	filesErr error
 }
@@ -242,7 +241,6 @@ type env struct {
 type itsFiles struct{ *env }
 
 func (f itsFiles) Now(context.Context, int64, int64) (entity.AccountImportFilesNow, error) {
-	f.askedNow++
 	return f.now, f.filesErr
 }
 
@@ -447,7 +445,8 @@ func TestTheFilesOfAnImport(t *testing.T) {
 	e := newEnv(t)
 	e.now = entity.AccountImportFilesNow{Waiting: 2, In: 1}
 	e.queued(t)
-	if j := e.last(t); j.FilesNow.Waiting != 0 || e.askedNow != 0 {
+	// Those of an earlier import.
+	if j := e.last(t); j.Status != entity.AccountImportQueued || !reflect.DeepEqual(j.FilesNow, e.now) {
 		t.Errorf("before it ran: %+v", j.FilesNow)
 	}
 	e.workQueue(ctx)

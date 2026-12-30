@@ -120,7 +120,7 @@ in this order:
 The new server fetches the attachments of tasks and messages, and the files of
 Pano docs, once the import is done. Two things are needed:
 
-1. **The old server is newer than v0.37.0 when you export.** Up to that version,
+1. **The old server is newer than v0.37.2 when you export.** Up to that version,
    only a server with public links to its bucket (`AGENTRQ_S3_PUBLIC_URL`) put
    links in the file, and v0.36.0 or before none.
 2. **Whoever runs the new server allows the old one's host**, in the admin's

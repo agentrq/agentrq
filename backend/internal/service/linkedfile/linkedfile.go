@@ -44,7 +44,10 @@ const (
 	Refused        Reason = "refused"
 	TooLarge       Reason = "too_large"
 	Unreachable    Reason = "unreachable"
-	Failed         Reason = "failed"
+	// BadAnswer is any other answer of the host than the file.
+	BadAnswer Reason = "bad_answer"
+	// Failed is a fault of this server.
+	Failed Reason = "failed"
 )
 
 // Error is why a file is not had.
@@ -199,7 +202,7 @@ func (c *Client) ask(ctx context.Context, address string, most int64) (data []by
 	case http.StatusOK:
 	case http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther, http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
 		if next = resp.Header.Get("Location"); next == "" {
-			return nil, "", final(Failed)
+			return nil, "", final(BadAnswer)
 		}
 		return nil, next, nil
 	case http.StatusNotFound, http.StatusGone:
@@ -209,7 +212,7 @@ func (c *Client) ask(ctx context.Context, address string, most int64) (data []by
 		// own keys change.
 		return nil, "", &Error{Reason: Refused}
 	default:
-		return nil, "", &Error{Reason: Failed, cause: fmt.Errorf("status %d", code)}
+		return nil, "", &Error{Reason: BadAnswer, cause: fmt.Errorf("status %d", code)}
 	}
 	if resp.ContentLength > most {
 		return nil, "", final(TooLarge)

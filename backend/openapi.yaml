@@ -5314,7 +5314,7 @@ components:
             files:
               type: object
               nullable: true
-              description: How far the fetching of its files is, with those of an earlier import still under way; null before it is done.
+              description: How far the fetching of its files is, with those of an earlier import still under way; null before it is done, or once it failed, unless an earlier one's are under way.
               properties:
                 waiting: { type: integer, description: How many are still to be fetched. }
                 in: { type: integer }

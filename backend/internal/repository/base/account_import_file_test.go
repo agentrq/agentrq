@@ -363,13 +363,20 @@ func TestAccountImportFilesNow(t *testing.T) {
 		if got := counts(); !slices.Equal(got, []model.AccountImportFileCount{{Status: model.AccountImportFileWaiting, Files: 1}, {Status: model.AccountImportFileDone, Files: 1}, {Status: model.AccountImportFileFailed, AtHost: "files.example.com", Reason: "gone", Files: 2}}) {
 			t.Errorf("counted %+v", got)
 		}
-		names, err := r.FailedImportFileNames(ctx, 1, 8, "files.example.com", "gone", 5)
+		names, err := r.FailedImportFileNames(ctx, 1, 8, false, "files.example.com", "gone", 5)
 		if err != nil || !slices.Equal(names, []string{"b.png", "c.png"}) {
 			t.Errorf("named %q, %v", names, err)
 		}
-		if names, _ = r.FailedImportFileNames(ctx, 1, 8, "files.example.com", "gone", 1); len(names) != 1 {
+		if names, _ = r.FailedImportFileNames(ctx, 1, 8, false, "files.example.com", "gone", 1); len(names) != 1 {
 			t.Errorf("named %q of at most one", names)
 		}
+		if names, err = r.FailedImportFileNames(ctx, 1, 8, true, "files.example.com", "gone", 5); err != nil || !slices.Equal(names, []string{"b.png"}) {
+			t.Errorf("named %q of the last alone, %v", names, err)
+		}
+		// All of its files ended, and nobody said so yet.
+		untold := importJob(10, 1, model.AccountImportDone, dbT0)
+		mustCreate(t, db, &untold)
+		file(7, 10, model.AccountImportFileDone, "")
 
 		if n, err := r.StopAccountImportFiles(ctx, 1, "stopped", now); n != 1 || err != nil {
 			t.Errorf("stopped %d, %v", n, err)
@@ -382,6 +389,9 @@ func TestAccountImportFilesNow(t *testing.T) {
 		}
 		if countRows(db, &model.AccountImportFile{}, "id = 2 AND link = '' AND reason = 'stopped' AND status = ?", model.AccountImportFileFailed) != 1 || countRows(db, &model.AccountImportFile{}, "id = 6 AND status = ?", model.AccountImportFileWaiting) != 1 {
 			t.Error("it stopped others, or kept the link")
+		}
+		if _, last, err := r.EndAccountImportFiles(ctx, 10, now); !last || err != nil {
+			t.Errorf("a stop kept another import's end from its person: %v, %v", last, err)
 		}
 	})
 }

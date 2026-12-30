@@ -106,13 +106,13 @@ func TestGet(t *testing.T) {
 		"a redirect to plain http":       {h: redirect("http://bucket.example.net/b"), reason: RedirectedAway, final: true, asked: 1},
 		"a redirect to another port":     {h: redirect("https://bucket.example.net:8443/b"), reason: RedirectedAway, final: true, asked: 1},
 		"two redirects":                  {h: redirect("/a"), reason: RedirectedAway, final: true, asked: 2},
-		"a redirect to nowhere":          {h: status(http.StatusFound), reason: Failed, final: true, asked: 1},
+		"a redirect to nowhere":          {h: status(http.StatusFound), reason: BadAnswer, final: true, asked: 1},
 		"a host not allowed":             {link: "https://evil.example/a", reason: HostNotAllowed, final: true},
 		"a subdomain of an allowed host": {link: "https://a.files.example.com/a", reason: HostNotAllowed, final: true},
 		"no link":                        {link: "file:///etc/passwd", reason: BadLink, final: true},
 		"gone":                           {h: status(http.StatusGone), reason: NotFound, final: true, asked: 1},
 		"forbidden":                      {h: status(http.StatusForbidden), reason: Refused, asked: 1},
-		"a server that fails":            {h: status(http.StatusBadGateway), reason: Failed, asked: 1},
+		"a server that fails":            {h: status(http.StatusBadGateway), reason: BadAnswer, asked: 1},
 		"one that says it is too large": {h: func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Length", "6")
 			_, _ = w.Write([]byte("hello!"))

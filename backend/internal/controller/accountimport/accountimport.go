@@ -283,7 +283,8 @@ func (c *controller) Last(ctx context.Context, req entity.DataFileRequest) (enti
 	}
 	m, err := c.Repository.LastAccountImportJob(ctx, base.FileOf{UserID: req.UserID, Kind: req.Kind, ThingID: req.Of})
 	j := mapper.FromAccountImportJobModelToEntity(m)
-	if err == nil && req.Kind == addon.AccountFileKind && j.Status == entity.AccountImportDone {
+	// Whatever became of this one, an earlier one's may still be under way.
+	if err == nil && req.Kind == addon.AccountFileKind {
 		j.FilesNow, err = c.Files.Now(ctx, j.UserID, j.ID)
 	}
 	return j, err
