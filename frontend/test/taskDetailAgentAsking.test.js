@@ -80,13 +80,11 @@ vi.mock('../src/api', () => ({
   stopTask: vi.fn(),
   updateTaskAllowAllCommands: vi.fn(),
   recordTelemetry: () => Promise.resolve(),
-  TELEMETRY_UI_AUTOSCROLL_PAUSE: 'ui_autoscroll_pause',
   API_BASE_URL: '/api/v1',
 }))
 
 const { default: TaskDetailView } = await import('../src/views/TaskDetailView.vue')
 const { useWorkspaceStore } = await import('../src/stores/workspaceStore')
-const { resetAutoscrollPauses } = await import('../src/composables/useChatMinimap')
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 30))
 const mounted = []
@@ -138,87 +136,10 @@ describe('the working line while a question waits in the terminal', () => {
     expect(link().getAttribute('href')).toBe('/sessions/sess9')
   })
 
-  it('is one line until opened, and the next question keeps that choice', async () => {
-    const { el, store } = await mount(true)
-    const text = () => el.querySelector('[data-testid="agent-asking-question"]')
-    const toggle = () => el.querySelector('[data-testid="agent-asking-toggle"]')
-    const next = async () => {
-      store.updateAgentAsking('ws1', false)
-      await settle()
-      expect(text()).toBeNull()
-      expect(toggle()).toBeNull()
-      store.updateAgentAsking('ws1', true)
-      await settle()
-    }
-    expect(text()).toBeNull()
-    expect(toggle().textContent).toBe('Show')
-    await next()
-    expect(text()).toBeNull()
-    toggle().click()
-    await settle()
-    expect(text().textContent).toBe('Do you want to proceed?')
-    expect(toggle().textContent).toBe('Hide')
-    expect(toggle().getAttribute('aria-expanded')).toBe('true')
-    await next()
-    expect(text().textContent).toBe('Do you want to proceed?')
-    toggle().click()
-    await settle()
-    expect(text()).toBeNull()
-  })
-
-  it('brings the opened question into view, and to its end', async () => {
-    const tall = vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockReturnValue(900)
-    const { el } = await mount(true)
-    const toggle = () => el.querySelector('[data-testid="agent-asking-toggle"]')
-    const pane = toggle().closest('.overflow-y-auto')
-    pane.scrollTop = 0
-    toggle().click()
-    await settle()
-    expect(pane.scrollTop).toBe(900)
-    expect(el.querySelector('[data-testid="agent-asking-question"]').scrollTop).toBe(900)
-    tall.mockRestore()
-  })
-
-  it('brings a question opened by hand into view while autoscroll is paused', async () => {
-    const tall = vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockReturnValue(900)
-    const { el } = await mount(true)
-    await vi.waitFor(() => expect(el.querySelector('[data-testid="chat-minimap-autoscroll"]')).not.toBeNull())
-    el.querySelector('[data-testid="chat-minimap-autoscroll"]').click()
-    await settle()
-    const toggle = el.querySelector('[data-testid="agent-asking-toggle"]')
-    const pane = toggle.closest('.overflow-y-auto')
-    pane.scrollTop = 0
-    toggle.click()
-    await settle()
-    expect(pane.scrollTop).toBe(900)
-    tall.mockRestore()
-    resetAutoscrollPauses()
-  })
-
-  it('keeps a chat at its end there when the minimap narrows it, and no other', async () => {
-    const { el } = await mount(true)
-    const minimap = () => el.querySelector('[data-testid="chat-minimap-autoscroll"]')
-    const pane = el.querySelector('[data-testid="agent-asking-toggle"]').closest('.overflow-y-auto')
-    expect(minimap()).toBeNull()
-    // Drawn with the minimap, the text wraps onto more lines.
-    let height = 900
-    const tall = vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockImplementation(() => (minimap() ? height + 200 : height))
-    pane.scrollTop = 900
-    pane.dispatchEvent(new Event('scroll'))
-    await vi.waitFor(() => expect(minimap()).not.toBeNull())
-    await settle()
-    expect(pane.scrollTop).toBe(1100)
-
-    height = -200
-    pane.dispatchEvent(new Event('scroll'))
-    await vi.waitFor(() => expect(minimap()).toBeNull())
-    height = 900
-    pane.scrollTop = 100
-    pane.dispatchEvent(new Event('scroll'))
-    await vi.waitFor(() => expect(minimap()).not.toBeNull())
-    await settle()
-    expect(pane.scrollTop).toBe(100)
-    tall.mockRestore()
+  it('never shows the question\'s text in the chat', async () => {
+    const { el, line } = await mount(true)
+    expect(el.textContent).not.toContain('Do you want to proceed?')
+    expect(line().querySelector('button')).toBeNull()
   })
 
   it('tells the workspace whether it shows the question', async () => {

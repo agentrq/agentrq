@@ -127,16 +127,13 @@ describe('a question waiting in the agent\'s terminal', () => {
   })
 })
 
-describe('the question\'s text', () => {
-  const text = () => el.querySelector('[data-testid="terminal-question-text"]')
+describe('the line that says a question waits', () => {
   afterEach(() => { opened.taskId = undefined; opened.shows = false })
 
-  it('is one line at the workspace, and opens there', async () => {
+  it('is at the workspace, without the question\'s text', async () => {
     await mount(true)
-    expect(text()).toBeNull()
-    el.querySelector('[data-testid="terminal-question-toggle"]').click()
-    await nextTick()
-    expect(text().textContent).toBe('Do you want to proceed?')
+    expect(el.querySelector('[data-testid="terminal-question"]').textContent).toContain('is waiting for you in its terminal')
+    expect(el.textContent).not.toContain('Do you want to proceed?')
   })
 
   it('is left to an open task that says it itself', async () => {
