@@ -715,7 +715,7 @@ AGENTRQ_APP_ATTACHMENT_RETENTION=30d
 
 A larger file is refused with its name, its size and the limit, whether it comes from the web app, an agent or Slack.
 
-A file is sent as base64 in one request, which is a third larger than the file. Requests over 4 MB are worked on one at a time, and wait for that in `uploads/` in the storage directory, not in memory. With the limit at `16`, an agent sending a 16 MB file took the server to about 280 MB of memory, and forty doing so at the same moment to about 415 MB. A load balancer or proxy in front must take such requests, see [Behind a Load Balancer or Proxy](#behind-a-load-balancer-or-proxy).
+A file is sent as base64 in one request, which is a third larger than the file. Requests over 4 MB are worked on one at a time, and wait for that in `uploads/` in the storage directory, not in memory. With the limit at `16`, an agent sending a 16 MB file took the server to about 280 MB of memory, and forty files at the same moment to between 450 and 800 MB. A load balancer or proxy in front must take such requests, see [Behind a Load Balancer or Proxy](#behind-a-load-balancer-or-proxy).
 
 Skill files are not attachments: cleanup never deletes them.
 
