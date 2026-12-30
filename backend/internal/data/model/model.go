@@ -342,6 +342,10 @@ type (
 		ID        int64     `gorm:"primaryKey;autoIncrement:false"`
 		UserID    int64     `gorm:"index:idx_account_exports_user_id_created_at,priority:1"`
 		CreatedAt time.Time `gorm:"index:idx_account_exports_user_id_created_at,priority:2"`
+		// Kind is the file's, "account" for the account's own, and ThingID what
+		// an add-on's kind is of, 0 for none.
+		Kind    string `gorm:"size:32;not null;default:account"`
+		ThingID int64  `gorm:"not null;default:0;index:idx_account_exports_thing_id,where:thing_id <> 0"`
 	}
 
 	// AccountImport is the last import into an account: the export time of
@@ -378,17 +382,31 @@ type (
 		ByUserID int64 `gorm:"not null;default:0"`
 		// Status is one of the AccountImport* statuses below.
 		Status int16 `gorm:"not null;index:idx_account_import_jobs_status"`
-		// File is the upload as it came, gzipped; nil once the job ended.
-		File []byte
+		// Kind and ThingID are AccountExport's; a thing has one active job,
+		// whoever asked for it.
+		Kind    string `gorm:"size:32;not null;default:account"`
+		ThingID int64  `gorm:"not null;default:0;index:idx_account_import_jobs_thing_id,where:thing_id <> 0;uniqueIndex:idx_account_import_jobs_thing_id_active,where:thing_id <> 0 AND status < 3"`
+		// FileKey is the upload's key in the import store, sealed with
+		// FileSecret; both empty once the job ended, and the file deleted.
+		// FileSize and FileSum, its SHA-256 in hex, are of the file as it came.
+		FileKey    string `gorm:"size:64;not null;default:''"`
+		FileSecret []byte
+		FileSize   int64  `gorm:"not null;default:0"`
+		FileSum    string `gorm:"size:64;not null;default:''"`
+		// Approved stands for what the person approved to run here: the
+		// import is refused when it would run anything else.
+		Approved string `gorm:"size:64;not null;default:''"`
 		// Attempts counts the claims of the job: each run, and each run an
 		// instance that died left behind.
 		Attempts int `gorm:"not null;default:0"`
 		// ClaimedAt is when its instance last said it is at it; a running job
-		// not heard of for long is taken by another.
+		// not heard of for long is taken by another. A job queued again waits
+		// until then.
 		ClaimedAt  *time.Time
 		FinishedAt *time.Time
 		// Result is what the import brought in, or why it was refused, as
-		// JSON; empty until the job ended, and for one that failed.
+		// JSON; empty until the job ended, and for one that failed. A running
+		// job of an add-on's kind that has one is written already.
 		Result string `gorm:"type:text"`
 	}
 

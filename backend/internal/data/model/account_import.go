@@ -32,6 +32,9 @@ type (
 		// account's or another's: only an account's own tell their
 		// workspace.
 		Tasks map[int64]AccountImportHeld
+		// Starting are the account's own of the run's Starting ids: only what
+		// they are called, how they stand and what they start.
+		Starting []Task
 		// Runs are when each of the account's tasks among them had a
 		// subtask made, as the scheduler keeps one a moment.
 		Runs map[int64][]time.Time
@@ -53,8 +56,15 @@ type (
 		WorkspaceID int64
 	}
 
-	// AccountImportRows are the rows an import writes, every one new and the
-	// account's. The many of a large file are made as they are written, never
+	// AccountImportSettings is a workspace of the account's with the settings
+	// Columns names changed, and its UpdatedAt as it was read.
+	AccountImportSettings struct {
+		Workspace
+		Columns []string
+	}
+
+	// AccountImportRows are the rows an import writes, every one new, but for
+	// TaskStarts and WorkspaceSettings, and the account's. The many of a large file are made as they are written, never
 	// all at once.
 	AccountImportRows struct {
 		// Workspaces have parents before their forks, whose settings are
@@ -76,6 +86,11 @@ type (
 		Memories    iter.Seq[Memory]
 		Presets     iter.Seq[Preset]
 		PanoDocs    iter.Seq[PanoDoc]
+		// TaskStarts have each task here that starts nothing yet, and still has
+		// its row's Status and UpdatedAt, start what the row says;
+		// WorkspaceSettings change workspaces nobody changed since.
+		TaskStarts        []Task
+		WorkspaceSettings []AccountImportSettings
 		// Settings replace the person's groups of the same name.
 		Settings []AccountSetting
 		// TargetTriggers are the triggers into the add-ons' targets, asked once

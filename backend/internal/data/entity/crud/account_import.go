@@ -5,9 +5,12 @@
 package crud
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"time"
+
+	"github.com/agentrq/agentrq/backend/addon"
 )
 
 // AccountImportMaxProblems is how many problems a refused import names; the
@@ -18,15 +21,47 @@ const AccountImportMaxProblems = 50
 // brings in: whoever approves it is shown every one.
 const AccountImportMaxTriggers = 1000
 
+// AccountImportMaxSteps is the same of the workflow steps that make tasks.
+const AccountImportMaxSteps = 1000
+
 // AccountImportMaxSchedules is the same of the scheduled tasks that run again.
 const AccountImportMaxSchedules = 1000
 
+// AccountImportMaxCompleted is the same of the tasks here already that a later
+// file has start something when they are done.
+const AccountImportMaxCompleted = 1000
+
+// AccountImportMaxCompletedText is AccountImportMaxShownText for those tasks:
+// text of their own, so that none of them costs new work its place.
+const AccountImportMaxCompletedText = 1 << 20
+
+// AccountImportMaxShownText is how much text, in bytes as JSON, those triggers,
+// steps and scheduled tasks have together: whoever approves can open each, and a
+// check's answer holds them all.
+const AccountImportMaxShownText = 2 << 20
+
+// AccountImportMaxNames is how much the names of the texts for agents take, in
+// bytes as JSON, whose texts are read one by one past the limit below.
+const AccountImportMaxNames = 8 << 20
+
+// ShownSize is how much of AccountImportMaxShownText text takes: past it
+// already when it is too long to encode.
+func ShownSize(text string) int {
+	if len(text) > AccountImportMaxShownText {
+		return len(text)
+	}
+	b, _ := json.Marshal(text) // a string cannot fail
+	return len(b)
+}
+
 const (
-	// AccountImportMaxUpload is the most an upload may be, gzipped as it
-	// comes, and AccountImportMaxUnpacked the most it may unpack to, which is
-	// what an import's memory follows: raise it only with a new measurement.
-	AccountImportMaxUpload   = 32 << 20
-	AccountImportMaxUnpacked = 128 << 20
+	// DefaultAccountImportMaxMB is the AccountImportMaxMB a server starts with,
+	// and MostAccountImportMaxMB the most it may be set to.
+	DefaultAccountImportMaxMB = 32
+	MostAccountImportMaxMB    = 256
+	// accountImportUnpacks is how many times its upload's limit a file may
+	// unpack to.
+	accountImportUnpacks = 4
 	// AccountImportMaxMessages is how many messages a file may hold, and
 	// AccountImportMaxRecords how many of everything else: each costs the
 	// server memory beside its text, a message a tenth of a task.
@@ -43,6 +78,36 @@ const (
 	AccountImportMaxSectionBytes = 64 << 20
 )
 
+// AccountImportMaxMB is account.importMaxMb: the most an upload may be, gzipped
+// as it comes. An import's memory follows it.
+var AccountImportMaxMB = DefaultAccountImportMaxMB
+
+// AccountImportMaxUpload is AccountImportMaxMB in bytes.
+func AccountImportMaxUpload() int { return AccountImportMaxMB << 20 }
+
+// AccountImportMaxUnpacked is the most an upload may unpack to.
+func AccountImportMaxUnpacked() int { return accountImportUnpacks * AccountImportMaxUpload() }
+
+// AccountImportNeeds is the AccountImportMaxMB that takes a file of size bytes
+// which unpacks to unpacked.
+func AccountImportNeeds(size, unpacked int) int {
+	return (max(size, (unpacked+accountImportUnpacks-1)/accountImportUnpacks) + 1<<20 - 1) >> 20
+}
+
+// AccountImportTooLarge says what a file of an export needs of the server it is
+// to be imported on, which is most likely one with the default limit; "" for
+// nothing.
+func AccountImportTooLarge(size, unpacked int) string {
+	switch needs := AccountImportNeeds(size, unpacked); {
+	case needs <= DefaultAccountImportMaxMB:
+		return ""
+	case needs > MostAccountImportMaxMB:
+		return "This file cannot be imported: it is larger than any server takes"
+	default:
+		return fmt.Sprintf("This file is larger than a server takes unless it is set to: ask the people who run the new server to set AGENTRQ_ACCOUNT_IMPORT_MAX_MB to %d or more before you import it", needs)
+	}
+}
+
 // AccountImportRefused is an import refused before anything was written:
 // every problem the file has, or the account has with it, each a sentence
 // for the person, in the file's order.
@@ -51,6 +116,8 @@ const (
 type AccountImportRefused struct {
 	Problems []string
 	Dropped  int
+	// Reason is why, in a word, for an add-on's file; "" for its rules.
+	Reason addon.DataFileReason
 }
 
 // Error names the first problem, and says how many more there are.
@@ -74,12 +141,53 @@ type AccountImportRequest struct {
 	PersonID int64
 	JobID    int64
 	File     *AccountExport
+	// Approved is the Approval of the check whose answer the person approved.
+	Approved string
+}
+
+// AccountImportMaxInlineText is how much of the AgentTexts, in bytes as JSON, a
+// check answers with their names; a longer one after it is asked for by itself.
+const AccountImportMaxInlineText = 2 << 20
+
+// AccountImportTextKind is what an AccountImportText is. The API answers these
+// words, which never change; of an add-on's own file it is a label.
+type AccountImportTextKind string
+
+const (
+	// AccountImportTextWorkspace is a workspace's description, its mission,
+	// and AccountImportTextNote what its agent is told to do after each task.
+	AccountImportTextWorkspace AccountImportTextKind = "workspace"
+	AccountImportTextNote      AccountImportTextKind = "note"
+	AccountImportTextMemory    AccountImportTextKind = "memory"
+	// AccountImportTextSkill is one file of a skill.
+	AccountImportTextSkill    AccountImportTextKind = "skill"
+	AccountImportTextPreset   AccountImportTextKind = "preset"
+	AccountImportTextPanoDoc  AccountImportTextKind = "panoDoc"
+	AccountImportTextEvent    AccountImportTextKind = "event"
+	AccountImportTextWorkflow AccountImportTextKind = "workflow"
+)
+
+// AccountImportText is a text an import brings in that agents may read by
+// themselves.
+type AccountImportText struct {
+	Kind  AccountImportTextKind
+	Title string
+	Text  string
+	// Apart is whether the text is too long for the check's answer, and asked
+	// for by itself.
+	Apart bool
 }
 
 // AccountImportedCount is how many of a kind an add-on's section brings in.
 type AccountImportedCount struct {
 	Label string `json:"label"`
 	Count int    `json:"count"`
+}
+
+// AccountImportedList is a list shown under its label.
+type AccountImportedList struct {
+	Label string   `json:"label"`
+	Items []string `json:"items"`
 }
 
 // AccountImported counts what an import brings in, or would. The server keeps
@@ -96,13 +204,45 @@ type AccountImported struct {
 	Triggers   int `json:"triggers,omitempty"`
 	Workflows  int `json:"workflows,omitempty"`
 	Skills     int `json:"skills,omitempty"`
-	// ActiveTriggers name every trigger that makes tasks here, each with its
+	// Shown are what an add-on's file has the person see by name.
+	Shown []AccountImportedList `json:"shown,omitempty"`
+	// ActiveTriggers name every trigger, those that come in paused too, each with its
 	// event and workspace.
 	ActiveTriggers []string `json:"activeTriggers,omitempty"`
+	// ActiveSteps name every workflow step in the same way, each with
+	// its event, workspace and workflow.
+	ActiveSteps []string `json:"activeSteps,omitempty"`
 	// AddOns are what the add-ons' sections bring in.
 	AddOns []AccountImportedCount `json:"addOns,omitempty"`
 	// Schedules are the titles of all the scheduled tasks that run again here.
 	Schedules []string `json:"schedules,omitempty"`
+	// CompletedTasks name each task that was here already and now starts
+	// something when it is done, and CompletedWorkspaces each workspace that was
+	// and now has settings of the file's, with which.
+	CompletedTasks      []string `json:"completedTasks,omitempty"`
+	CompletedWorkspaces []string `json:"completedWorkspaces,omitempty"`
+	// CompletedTaskTexts are what an agent is told more by each of
+	// CompletedTasks, as the texts below.
+	CompletedTaskTexts []string `json:"-"`
+	// ActiveTriggerTexts, ActiveStepTexts and ScheduleTexts are the text an
+	// agent gets of each of ActiveTriggers, ActiveSteps and Schedules, in their
+	// order. Only a check answers them, and nothing keeps them.
+	ActiveTriggerTexts []string `json:"-"`
+	ActiveStepTexts    []string `json:"-"`
+	ScheduleTexts      []string `json:"-"`
+	// ScheduleTimes are when and where each of Schedules runs, as the texts.
+	ScheduleTimes []string `json:"-"`
+	// AgentTexts are every text agents may read without a task of the file
+	// being started, and Notes what to know before approving it, with a link.
+	// Only a check answers them.
+	AgentTexts []AccountImportText `json:"-"`
+	Notes      []addon.DataNote    `json:"-"`
+	// Approval stands for all of these lists, "" when there is none of them: an
+	// import runs, and tells agents, only what the person approved.
+	Approval string `json:"-"`
+	// Older is whether the file is of a server from before exports had events,
+	// skills and workspace settings: a check says so.
+	Older bool `json:"-"`
 	// Unchanged counts the records left as they are: older than the file
 	// the account imported last, or already the account's.
 	Unchanged int `json:"unchanged"`
@@ -137,6 +277,10 @@ const (
 // AccountImportUpload is a file a person uploads to be checked, and, once
 // Confirm says they approved what that found, imported.
 type AccountImportUpload struct {
+	// Kind and Of are a DataFileRequest's; addon.AccountFileKind and 0 for an
+	// account's.
+	Kind     string
+	Of       int64
 	UserID   int64
 	PersonID int64
 	// File is read once there is room for it; Size is how long it says it
@@ -144,23 +288,39 @@ type AccountImportUpload struct {
 	File    io.Reader
 	Size    int64
 	Confirm bool
+	// Approved is the Approval of what they approved, or of what they read a
+	// text of.
+	Approved string
 }
 
-// AccountImportJob is an account's import, checked, waiting or over.
+// AccountImportJob is an import into an account, or of an add-on's file, checked, waiting or over.
 type AccountImportJob struct {
 	ID         int64
+	Kind       string
+	Of         int64
 	UserID     int64
 	PersonID   int64
 	Status     AccountImportStatus
 	CreatedAt  time.Time
 	FinishedAt *time.Time
-	// File is the upload, for the worker that runs the job; Attempts names
-	// its claim.
-	File     []byte
+	// File is where the upload waits for the worker that runs the job; Attempts
+	// names its claim.
+	File     AccountImportStored
 	Attempts int
+	// Approved is the Approval of what the person approved.
+	Approved string
 	// Notes are what to know before approving it, a sentence each.
 	Notes []string
 	AccountImportResult
+}
+
+// AccountImportStored is a job's upload in the import store: its key, what
+// unseals it, and the size and SHA-256, in hex, it had as it came.
+type AccountImportStored struct {
+	Key    string
+	Secret []byte
+	Size   int64
+	Sum    string
 }
 
 // AccountImportResult is how an import ended. The server keeps it as JSON, so
@@ -200,6 +360,8 @@ type (
 		// Settings are the importing person's, as they are stored.
 		Settings AccountSettings
 		Tasks    map[int64]AccountImportHeld
+		// Starting are those of the account's that the file has publish an event.
+		Starting map[int64]AccountImportStarting
 		Runs     map[int64][]time.Time
 		PanoDocs map[int64]AccountImportHeld
 		// Events and Workflows are the account's, a workflow with its start
@@ -217,6 +379,22 @@ type (
 		Name     string
 		ForkOfID int64
 		Archived bool
+		// UpdatedAt and what follows are what completeWorkspaces goes by.
+		UpdatedAt             time.Time
+		Notifications         *NotificationSettings
+		ClearContextDefault   bool
+		InputSendDelaySeconds int
+	}
+
+	// AccountImportStarting is a task of the account's as it is here, and
+	// whether it starts something when it is done.
+	AccountImportStarting struct {
+		Title        string
+		Status       string
+		CronSchedule string
+		WorkspaceID  int64
+		UpdatedAt    time.Time
+		Starts       bool
 	}
 
 	// AccountImportHeld is a row holding an id of the file: whether it is the
@@ -227,10 +405,11 @@ type (
 	}
 
 	// AccountImportLast is the account's last import: the export time of its
-	// file, those of the last files whose add-on sections came in, by the
+	// file, when it came in, the export times of the last files whose add-on sections came in, by the
 	// section's name, and the job that brought it in, with what.
 	AccountImportLast struct {
 		ExportedAt time.Time
+		ImportedAt time.Time
 		Sections   map[string]time.Time
 		JobID      int64
 		Imported   AccountImported
@@ -257,6 +436,10 @@ type (
 		// Skills have their files stored, but for a check's, which have none.
 		Skills          []AccountImportSkill
 		SkillWorkspaces []AccountImportSkillWorkspace
+		// TaskStarts are what tasks of the account's start from now on, and
+		// WorkspaceSettings what is set of its workspaces: neither is new.
+		TaskStarts        []AccountImportTaskStart
+		WorkspaceSettings []AccountImportWorkspaceSettings
 		// Settings are whole groups of the person's.
 		Settings AccountSettings
 		// TargetTriggers are the triggers into the add-ons' targets, asked once
@@ -272,6 +455,31 @@ type (
 	AccountImportTask struct {
 		AccountExportTask
 		CronDueAt int64
+	}
+
+	// AccountImportTaskStart is what the task ID of the account starts when it
+	// is done, in the ids here.
+	AccountImportTaskStart struct {
+		ID                    int64
+		CompletionTriggerType int16
+		EventID               int64
+		WorkflowID            int64
+		WorkflowDepth         int
+		FromEventID           int64
+		// Status and UpdatedAt are the task's as it was read: one changed
+		// since is not completed.
+		Status    string
+		UpdatedAt time.Time
+	}
+
+	// AccountImportWorkspaceSettings are settings of the account's workspace
+	// ID, last changed at UpdatedAt; nil for one that stays.
+	AccountImportWorkspaceSettings struct {
+		ID                    int64
+		UpdatedAt             time.Time
+		Notifications         *NotificationSettings
+		ClearContextDefault   *bool
+		InputSendDelaySeconds *int
 	}
 
 	// AccountImportSkill is a skill coming in, with its files as they are

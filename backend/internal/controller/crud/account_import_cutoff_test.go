@@ -425,3 +425,16 @@ func TestCheckAccountImport_RefusesTooManyRecords(t *testing.T) {
 		}
 	}
 }
+
+// A schedule that comes in during the minute it is due runs again from its next
+// time.
+func TestPlanTask_ItsScheduleIsDueNow(t *testing.T) {
+	a := (&controller{}).newAccountImport(entity.AccountImportRequest{File: &entity.AccountExport{}})
+	a.now = time.Date(2026, 12, 30, 9, 30, 20, 0, time.UTC)
+	f := cutoffTask(1, monSite, 0, "Daily", mon09)
+	f.Status, f.CronSchedule = "cron", "30 9 * * *"
+	m, unscheduled, ok := a.planTask(f)
+	if want := time.Date(2026, 12, 31, 9, 30, 0, 0, time.UTC).Unix(); !ok || unscheduled != "" || m.Status != "cron" || m.CronDueAt != want {
+		t.Errorf("planned %q due at %d, %q, %v, want %d", m.Status, m.CronDueAt, unscheduled, ok, want)
+	}
+}

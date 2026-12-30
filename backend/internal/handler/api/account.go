@@ -5,8 +5,8 @@
 package api
 
 import (
-	"bytes"
 	"compress/gzip"
+	"context"
 	"net/http"
 
 	"github.com/gofiber/fiber/v3"
@@ -82,27 +82,27 @@ func (h *handler) exportAccountData() fiber.Handler {
 		name, _ := c.Locals("user_name").(string)
 		ctx, cancel := newContext(c)
 		defer cancel()
-		rs, err := h.crud.ExportAccountData(ctx, entity.ExportAccountDataRequest{
-			UserID: signedin.AccountID(c), PersonID: signedin.PersonID(c), Email: email, Name: name,
-			OrganizationName: organizationWorkedOn(c),
+		return h.sendExport(ctx, c, exportAudit{start: audit.AccountExportStart, end: audit.AccountExport}, func(ctx context.Context, file *exportFile) (exported, error) {
+			zw := gzip.NewWriter(file)
+			out := mapper.NewAccountExportWriter(zw)
+			var tally accountimport.Tally
+			rs, err := h.crud.ExportAccountData(ctx, entity.ExportAccountDataRequest{
+				UserID: signedin.AccountID(c), PersonID: signedin.PersonID(c), Email: email, Name: name,
+				OrganizationName: organizationWorkedOn(c),
+			}, func(part *entity.AccountExport) error {
+				tally.Add(part)
+				return out.Write(part)
+			})
+			if err != nil {
+				return exported{}, err
+			}
+			_, _ = out.Close(), zw.Close() // into memory, which cannot fail
+			x := exported{name: "agentrq-export-" + rs.ExportedAt.Format("2006-01-02")}
+			if notes := append(rs.Notes, tally.TooLargeToImport(file.size, out.Size())...); len(notes) > 0 {
+				x.notes = mapper.FromDataNotesToHeader(notes)
+			}
+			return x, nil
 		})
-		if err != nil {
-			e, status := mapper.FromErrorToHTTPResponse(err)
-			c.Status(status)
-			return c.Send(e)
-		}
-		auditOK(c, audit.AccountExport).Msg("account data exported")
-		var file bytes.Buffer
-		zw := gzip.NewWriter(&file)
-		unpacked, _ := zw.Write(mapper.FromAccountExportResponseEntityToHTTPResponse(rs))
-		_ = zw.Close() // into memory, which cannot fail
-		if notes := append(rs.Notes, accountimport.TooLargeToImport(rs, file.Len(), unpacked)...); len(notes) > 0 {
-			c.Set(_exportNotesHeader, string(mapper.FromAccountExportNotesToHeader(notes)))
-		}
-		c.Set(_headerContentType, "application/gzip")
-		c.Set(fiber.HeaderContentDisposition, contentDisposition("attachment", "agentrq-export-"+rs.ExportedAt.Format("2006-01-02")+".json.gz"))
-		c.Set(fiber.HeaderCacheControl, "no-store")
-		return c.Send(file.Bytes())
 	}
 }
 

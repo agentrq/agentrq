@@ -22,6 +22,18 @@ These scheduled tasks run again here, from their next time. Pause them on your o
 These triggers make tasks here from now on:
 {{range .Imported.ActiveTriggers}}
   - {{.}}{{end}}
+{{end}}{{if .Imported.ActiveSteps}}
+These workflow steps make tasks here when their workflow runs:
+{{range .Imported.ActiveSteps}}
+  - {{.}}{{end}}
+{{end}}{{if .Imported.CompletedTasks}}
+These tasks were here already, and start something from now on:
+{{range .Imported.CompletedTasks}}
+  - {{.}}{{end}}
+{{end}}{{if .Imported.CompletedWorkspaces}}
+These workspaces were here already, and got settings from the file:
+{{range .Imported.CompletedWorkspaces}}
+  - {{.}}{{end}}
 {{end}}
 Each task comes in once. What this import left out cannot be imported later: a later file brings in only what was made after this one was exported.
 

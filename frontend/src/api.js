@@ -1278,12 +1278,8 @@ function exportNotes(res) {
   }
 }
 
-// Everything the account owns, as the gzipped JSON file the server names:
-// { blob, filename, notes }. Read through the session like every other call, so it
-// downloads in the desktop app too, where a plain link carries no cookie.
-// Past the server's daily cap the error carries `retryAt`, a Date.
-export async function exportAccountData() {
-  const res = await apiFetch(`${API_BASE_URL}/account/export`);
+async function exportFile(path, filename) {
+  const res = await apiFetch(`${API_BASE_URL}${path}`);
   if (!res.ok) {
     const err = await responseError(res, 'Failed to export your data');
     // A server up to v0.35.1 says it in a Retry-After instead.
@@ -1292,40 +1288,96 @@ export async function exportAccountData() {
     throw err;
   }
   const named = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') || '');
-  return { blob: await res.blob(), filename: named?.[1] || 'agentrq-export.json.gz', notes: exportNotes(res) };
+  return { blob: await res.blob(), filename: named?.[1] || filename, notes: exportNotes(res) };
 }
 
-// The most an import's file may be: entity.AccountImportMaxUpload.
-export const IMPORT_MAX_UPLOAD = 32 * 1024 * 1024;
-export const IMPORT_TOO_LARGE = 'Imports take up to 32 MB; this file is larger';
+// Everything the account owns, as the gzipped JSON file the server names:
+// { blob, filename, notes }, notes what to know of it, each { text, link,
+// linkText }. Read through the session like every other call, so it
+// downloads in the desktop app too, where a plain link carries no cookie.
+// Past the server's daily cap the error carries `retryAt`, a Date.
+export async function exportAccountData() {
+  return exportFile('/account/export', 'agentrq-export.json.gz');
+}
+
+// Where an add-on's own kind of file is exported and imported, such as a
+// team's: of is the thing's id, '' for one the import makes.
+const dataFilePath = (kind, what, of) => `/data/${encodeURIComponent(kind)}/${what}${of ? `?of=${encodeURIComponent(of)}` : ''}`;
+
+// exportAccountData of an add-on's own kind of file.
+export async function exportDataFile(kind, of) {
+  return exportFile(dataFilePath(kind, 'export', of), `agentrq-${kind}.json.gz`);
+}
+
+// The most an import's file may be on a server that does not say: one from
+// before it was a setting.
+const IMPORT_MAX_UPLOAD = 32 * 1024 * 1024;
+export const IMPORT_TOO_LARGE = 'This file is larger than this server takes. Write to the people who run it: they can let it take larger ones';
 
 // Sends file, the .json.gz Export my data downloads, as it is, for the server
 // to check: { status: 'checked', counts }, where counts says what it would
 // bring in, how many records it leaves as they are (`unchanged`) and why it
 // leaves out each of `skipped`; `notes` say what to know before. With confirm, once the person approved that,
+// and the `approval` it was answered with,
 // the server checks it again and imports it in the background: { id, status:
 // 'queued' }. A refusal carries every reason the file has (`reasons`), and,
 // when it may be tried again later, when (`retryAt`).
-export async function importAccountData(file, { confirm = false } = {}) {
-  const res = await apiFetch(`${API_BASE_URL}/account/import${confirm ? '?confirm=true' : ''}`, {
+export async function importAccountData(file, options) {
+  return sendApproval('/account/import', file, options);
+}
+
+// importAccountData of an add-on's own kind of file, into of.
+export async function importDataFile(kind, of, file, options) {
+  return sendApproval(dataFilePath(kind, 'import', of), file, options);
+}
+
+// One text of a checked file that was too long for the check's answer: the one
+// at that place in counts.agentTexts. The file is sent again, as the server
+// kept nothing of it.
+export async function importAccountText(file, { at, approval }) {
+  return (await sendImport('/account/import', file, { text: at, approval })).text;
+}
+
+// importAccountText of an add-on's own kind of file.
+export async function importDataFileText(kind, of, file, { at, approval }) {
+  return (await sendImport(dataFilePath(kind, 'import', of), file, { text: at, approval })).text;
+}
+
+async function sendApproval(path, file, { confirm = false, approval = '' } = {}) {
+  return (await sendImport(path, file, confirm ? { confirm, approval } : {})).import;
+}
+
+async function sendImport(path, file, query) {
+  const search = new URLSearchParams(query).toString();
+  const res = await apiFetch(`${API_BASE_URL}${path}${search && `${path.includes('?') ? '&' : '?'}${search}`}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/gzip' },
     body: file,
   });
   const body = await res.json().catch(() => null);
-  if (res.ok) return body.import;
+  if (res.ok) return body;
   // A proxy in front may refuse the size itself, with no words of ours.
   const err = new Error(body?.error?.message || (res.status === 413 ? IMPORT_TOO_LARGE : 'Failed to import your data'));
   if (body?.error?.retryAt) err.retryAt = new Date(body.error.retryAt);
   throw Object.assign(err, { status: res.status, reasons: body?.error?.reasons ?? [] });
 }
 
-// The account's newest import, null for none: { id, status, createdAt,
-// finishedAt, counts, reasons }.
+// { last, maxBytes }: the account's newest import, null for none, as { id,
+// status, createdAt, finishedAt, counts, reasons }, and the most a file may be.
 export async function getAccountImport() {
-  const res = await apiFetch(`${API_BASE_URL}/account/import`);
+  return lastImport('/account/import');
+}
+
+// getAccountImport of an add-on's own kind of file, the newest into of.
+export async function getDataFileImport(kind, of) {
+  return lastImport(dataFilePath(kind, 'import', of));
+}
+
+async function lastImport(path) {
+  const res = await apiFetch(`${API_BASE_URL}${path}`);
   if (!res.ok) throw await refusal(res, 'Failed to read your import');
-  return (await res.json()).import;
+  const body = await res.json();
+  return { last: body.import, maxBytes: body.maxBytes ?? IMPORT_MAX_UPLOAD };
 }
 
 // What people who left the account had waiting, for its admins:

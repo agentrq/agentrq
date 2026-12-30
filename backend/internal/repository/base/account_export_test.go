@@ -6,6 +6,7 @@ package base
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -20,7 +21,7 @@ func exportDB(t *testing.T) (*gorm.DB, Repository) {
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
-	if err := db.AutoMigrate(&model.AccountExport{}, &model.Preset{}, &model.WorkspaceGitSync{}, &model.Memory{}, &model.PanoDoc{}, &model.Task{}, &model.Message{}); err != nil {
+	if err := db.AutoMigrate(&model.AccountExport{}, &model.Preset{}, &model.WorkspaceGitSync{}, &model.Memory{}, &model.PanoDoc{}, &model.PanoFile{}, &model.Task{}, &model.Message{}); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 	return db, New(&mockDB{db: db})
@@ -52,9 +53,25 @@ func TestExportPresetsAndMemories_OnlyTheAccountsInOrder(t *testing.T) {
 	if err != nil || len(presets) != 3 || presets[0].ID != 2 || presets[1].ID != 3 || presets[2].ID != 1 {
 		t.Fatalf("ExportPresets returned %+v, %v; want 2, 3, 1", presets, err)
 	}
-	memories, err := repo.ExportMemories(ctx, memUserID)
+	memories, err := repo.ExportMemories(ctx, memUserID, 0, "", 10)
 	if err != nil || len(memories) != 2 || memories[0].ID != 2 || memories[1].ID != 1 {
 		t.Fatalf("ExportMemories returned %+v, %v; want 2, 1", memories, err)
+	}
+	create(t, db, &model.Memory{ID: 4, UserID: memUserID, WorkspaceID: 9, Name: "c.md"})
+	var read []int64
+	for last := (model.Memory{}); ; {
+		page, err := repo.ExportMemories(ctx, memUserID, last.WorkspaceID, last.Name, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(page) == 0 {
+			break
+		}
+		last = page[0]
+		read = append(read, last.ID)
+	}
+	if !slices.Equal(read, []int64{2, 1, 4}) {
+		t.Errorf("read a page at a time: %v, want 2, 1, 4", read)
 	}
 }
 
@@ -67,9 +84,15 @@ func TestExportPanoDocs_LeavesOutTheExpiredAndKeepsTheMarkdown(t *testing.T) {
 		&model.PanoDoc{ID: 3, UserID: memUserID, ExpiresAt: now.Add(-time.Hour)},
 		&model.PanoDoc{ID: 4, UserID: memOtherUserID, ExpiresAt: now.Add(time.Hour)},
 	)
-	docs, err := repo.ExportPanoDocs(context.Background(), memUserID, now)
+	docs, err := repo.ExportPanoDocs(context.Background(), memUserID, now, 0, 10)
 	if err != nil || len(docs) != 2 || docs[0].ID != 1 || docs[0].Markdown != "# one" || docs[1].ID != 2 {
 		t.Fatalf("ExportPanoDocs returned %+v, %v; want 1 then 2 with markdown", docs, err)
+	}
+	if docs, err := repo.ExportPanoDocs(context.Background(), memUserID, now, 0, 1); err != nil || len(docs) != 1 || docs[0].ID != 1 {
+		t.Errorf("a page of one is %+v, %v", docs, err)
+	}
+	if docs, err := repo.ExportPanoDocs(context.Background(), memUserID, now, 1, 1); err != nil || len(docs) != 1 || docs[0].ID != 2 {
+		t.Errorf("the page after 1 is %+v, %v", docs, err)
 	}
 }
 
@@ -128,19 +151,28 @@ func TestAccountExports_RecordListAndForget(t *testing.T) {
 		}
 	}
 	since := now.Add(-24 * time.Hour)
-	got, err := repo.ListAccountExportsSince(ctx, memUserID, since)
+	got, err := repo.ListAccountExportsSince(ctx, FileOf{UserID: memUserID, Kind: "account"}, since)
 	if err != nil || len(got) != 2 || !got[0].Equal(now.Add(-2*time.Hour)) || !got[1].Equal(now.Add(-time.Hour)) {
 		t.Fatalf("ListAccountExportsSince returned %v, %v; want the two of the last day, oldest first", got, err)
 	}
 	if err := repo.ForgetAccountExport(ctx, 2); err != nil {
 		t.Fatalf("ForgetAccountExport returned %v", err)
 	}
-	got, err = repo.ListAccountExportsSince(ctx, memUserID, since)
+	got, err = repo.ListAccountExportsSince(ctx, FileOf{UserID: memUserID, Kind: "account"}, since)
 	if err != nil || len(got) != 1 {
 		t.Fatalf("after forgetting one, ListAccountExportsSince returned %v, %v; want one", got, err)
 	}
-	none, err := repo.ListAccountExportsSince(ctx, 99, since)
+	none, err := repo.ListAccountExportsSince(ctx, FileOf{UserID: 99, Kind: "account"}, since)
 	if err != nil || none == nil || len(none) != 0 {
 		t.Fatalf("an account with no exports read %v, %v; want an empty list", none, err)
+	}
+}
+
+func TestExportPanoFiles_OfTheDocsAsked(t *testing.T) {
+	db, repo := exportDB(t)
+	create(t, db, &model.PanoFile{ID: 3, DocID: 1}, &model.PanoFile{ID: 2, DocID: 5}, &model.PanoFile{ID: 1, DocID: 5}, &model.PanoFile{ID: 4, DocID: 6})
+	files, err := repo.ExportPanoFiles(context.Background(), []int64{5, 1})
+	if err != nil || len(files) != 3 || files[0].ID != 3 || files[1].ID != 1 || files[2].ID != 2 {
+		t.Errorf("read %+v, %v", files, err)
 	}
 }

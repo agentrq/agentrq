@@ -36,7 +36,7 @@ describe('exportAccountData', () => {
   });
 
   it('passes on what an import would not take of the file', async () => {
-    const said = ['An import would leave out the projects of this file: they are larger than 64 MB'];
+    const said = [{ text: 'An import would leave out the projects of this file: they are larger than 64 MB' }];
     serve(new Response('gz', { status: 200, headers: { 'X-Agentrq-Export-Notes': JSON.stringify(said) } }));
     expect((await exportAccountData()).notes).toEqual(said);
     serve(new Response('gz', { status: 200, headers: { 'X-Agentrq-Export-Notes': 'not a list' } }));

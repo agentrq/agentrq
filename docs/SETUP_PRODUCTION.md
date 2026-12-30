@@ -613,7 +613,7 @@ Each line has:
 
 Every line the server writes, audit or not, names it with OpenTelemetry's attributes, nested: `"service":{"name":"agentrq","version":"…"}` and `"deployment":{"environment":{"name":"…"}}`. CloudWatch Logs Insights and OpenSearch show them as `service.name` and so on, a CloudWatch filter selects them as `$.service.name`, and Loki's `| json` parser names them `service_name`. `service.version` says exactly what is running in one field: the agentrq-pro release when the server runs licensed under one, AgentRQ's version, and the AgentRQ commit it was built from, such as `v0.3.5-0.27.13-1a2b3c4` (or `v0.27.13-1a2b3c4` without agentrq-pro), each left out when there is none. The reverse proxy, agentrq-rp, writes `"service":{"name":"agentrq-rp"}`.
 
-Whichever way it came, a change is logged when it changes how the system behaves or protects users: sign-ins and sign-outs, admin sign-ins, apps allowed into a workspace and the tokens they are issued, who can reach a team, what agents may run unattended, workspace memory and skills, events, workflows and hooks, machines and their connections, integrations, admin configuration (each setting before and after, with secrets, addresses and user names shown only as set or by domain), deletions, deleted accounts, account exports and destroyed workspaces. A person's own work and choices are not: tasks, messages, plans and Pano text. Lines carry ids, never what was written: no emails, names, titles, tokens or secrets.
+Whichever way it came, a change is logged when it changes how the system behaves or protects users: sign-ins and sign-outs, admin sign-ins, apps allowed into a workspace and the tokens they are issued, who can reach a team, what agents may run unattended, workspace memory and skills, events, workflows and hooks, machines and their connections, integrations, admin configuration (each setting before and after, with secrets, addresses and user names shown only as set or by domain), deletions, deleted accounts, account exports and imports (approved, how each ended, and its uploaded file stored and deleted) and destroyed workspaces. A person's own work and choices are not: tasks, messages, plans and Pano text. Lines carry ids, never what was written: no emails, names, titles, tokens or secrets.
 
 A client refused more than 30 times in a minute gets one `audit.suppress` line, and no more until the minute ends.
 
@@ -764,6 +764,8 @@ Every file is kept at a key that names its workspace and task, or its account an
 
 An attachment's upload type is kept only when a browser cannot run it; anything else is stored as `application/octet-stream`.
 
+**Uploaded data files.** A file somebody imports with [Import data](MOVING.md) waits under `imports/` until the server has imported it, a minute at most in most cases, and is deleted then. It is in the bucket whenever `AGENTRQ_S3_BUCKET` is set, and under `AGENTRQ_STORAGE_DIR` otherwise: several servers on one database need the bucket, or that directory shared by all, as any of them may import it. It is encrypted with a key that only the database has, no link reads it, and the bucket need not allow public reads there; the server's credentials need to read, write and delete under `imports/`.
+
 **Retention.** The daily cleanup deletes local attachments, in `artifacts/` and flat in the storage directory where they were kept before, once they pass `AGENTRQ_APP_ATTACHMENT_RETENTION`. With S3, add a lifecycle rule that expires `artifacts/` after the same period. Pano docs need no rule: the server deletes each one, with its files, from either store within the hour after it expires.
 
 **Switching** does not move files already saved. Attachments kept flat in the storage directory before this layout are still found there, whichever store is in use, but have no public link. Each is checked against its account, so leave them where they are: one copied into the bucket by hand is not read from it alone. Copy skills' `w-*` directories from `<storage dir>/skills/` to `skills/` in the bucket, or re-import them.
@@ -841,6 +843,7 @@ more people is saved or accounts are removed.
 |---|---|---|
 | `AGENTRQ_ACCOUNT_MAX_EXPORTS_PER_DAY` | `2` | How many times one account may download all its data in any 24 hours. `0` is no cap. |
 | `AGENTRQ_ACCOUNT_MAX_IMPORTS_PER_DAY` | `2` | How many such files one account may import in any 24 hours. `0` is no cap. |
+| `AGENTRQ_ACCOUNT_IMPORT_MAX_MB` | `32` | The most such a file may be, in MB, up to `256`; unpacked it may be four times that. An import takes up to about 400 MB of the server's memory at `32`, and 600 MB at `64`. A load balancer in front must take bodies of that size too. |
 
 A person deletes their account in Settings › Danger Zone. They are signed out at once, and their workspaces, tasks, files, connections and everything else are deleted right after, from a queue in the storage directory that a restart does not lose. Their name, email address and picture are erased at once: the account's row stays with only its id, its dates and `<account id>@deleted` in place of the email. Backups and logs outside the server are yours to expire. The same address can sign up again, as a new account.
 
@@ -899,7 +902,8 @@ reverse proxy in front all the same, it must:
   server answers only its own hosts.
 - pass WebSockets (`Upgrade` and `Connection`), with a read timeout above 25
   seconds, as for [native ACP](#native-acp).
-- take request bodies of up to 32 MB, the largest data import.
+- take request bodies of up to 32 MB, the largest data import, or what
+  `AGENTRQ_ACCOUNT_IMPORT_MAX_MB` says.
 - with SSL off on the server, since the proxy ends TLS, set
   `AGENTRQ_COOKIE_SECURE=true`, or the server hands out `http://` addresses.
 - on the same host, reaching the server over loopback (`localhost` or

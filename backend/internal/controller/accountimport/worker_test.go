@@ -96,16 +96,14 @@ func TestAPanicIsAFailure(t *testing.T) {
 	if s := e.last(t).Status; s != entity.AccountImportQueued {
 		t.Errorf("after a panic it is %v", s)
 	}
-	// A stored file that no longer unpacks is no export, and no panic.
+	// A file that no longer unpacks is no export, and no panic.
 	e.importer.bring = func(_ context.Context, req entity.AccountImportRequest) (entity.AccountImported, error) {
 		if req.File != nil {
 			t.Errorf("read %+v", req.File)
 		}
 		return entity.AccountImported{}, nil
 	}
-	if err := e.db.Model(&model.AccountImportJob{}).Where("true").Update("file", []byte("no gzip")).Error; err != nil {
-		t.Fatal(err)
-	}
+	e.storedAs(t, []byte("no gzip"))
 	e.workQueue(context.Background())
 	if s := e.last(t).Status; s != entity.AccountImportDone {
 		t.Errorf("run again it is %v", s)
@@ -148,7 +146,7 @@ func TestAStopQueuesTheJobAgain(t *testing.T) {
 		t.Errorf("%d attempts, %v: want the one that was stopped given back", j.Attempts, err)
 	}
 	// Stopped, it takes no more.
-	e.work <- struct{}{}
+	e.Work.Take(context.Background(), 0)
 	if e.next(ctx) {
 		t.Error("a stopped worker goes on")
 	}
@@ -163,7 +161,7 @@ func TestAJobPastItsAttempts(t *testing.T) {
 		subject string
 	}{
 		"none came to an end": {err: &entity.AccountImportRefused{Problems: []string{"it is not an AgentRQ data export"}}, want: entity.AccountImportFailed, subject: failedSubject},
-		"one had committed":   {want: entity.AccountImportDone, subject: doneSubject},
+		"one had committed":   {want: entity.AccountImportDone, subject: doneEmail.subject},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newEnv(t)
@@ -269,7 +267,7 @@ func TestTwoServers(t *testing.T) {
 	tick = 5 * time.Millisecond
 	t.Cleanup(func() { tick = before })
 	a := newEnv(t)
-	b := newEnvOn(a.db)
+	b := newEnvOn(t, a.db)
 	var runs atomic.Int64
 	bring := func(context.Context, entity.AccountImportRequest) (entity.AccountImported, error) {
 		runs.Add(1)
@@ -293,7 +291,11 @@ func TestTwoServers(t *testing.T) {
 	a.queued(t)
 	ended("queued here")
 	long := time.Now().UTC().Add(-time.Hour)
-	if err := a.db.Create(&model.AccountImportJob{ID: 1 << 62, UserID: account, CreatedAt: time.Now().UTC().Add(time.Minute), Status: model.AccountImportRunning, Attempts: 1, ClaimedAt: &long, File: export(t)}).Error; err != nil {
+	f, err := a.controller.store(context.Background(), export(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.db.Create(&model.AccountImportJob{ID: 1 << 62, UserID: account, CreatedAt: time.Now().UTC().Add(time.Minute), Status: model.AccountImportRunning, Attempts: 1, ClaimedAt: &long, FileKey: f.Key, FileSecret: f.Secret, FileSum: f.Sum}).Error; err != nil {
 		t.Fatal(err)
 	}
 	ended("left behind")

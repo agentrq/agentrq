@@ -5,6 +5,8 @@
 package app
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/service/s3"
+	"github.com/agentrq/agentrq/backend/internal/service/storage"
 )
 
 // An add-on's files are kept like the kind it names: on disk under
@@ -41,8 +44,8 @@ func TestAddOnFiles(t *testing.T) {
 	if err := f.Delete("t-1/skill/SKILL.md"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.Load("t-1/skill/SKILL.md"); err == nil {
-		t.Fatal("a deleted file loads")
+	if _, err := f.Load("t-1/skill/SKILL.md"); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("a deleted file: %v", err)
 	}
 	for _, key := range []string{"", "/a", "a/", "a//b", "../a", "a/../b", "a/./b", "a b", "a\\b", "é"} {
 		if err := f.Save(key, []byte("x")); err == nil {
@@ -89,5 +92,36 @@ func TestCheckFilesLike(t *testing.T) {
 	}
 	if _, err := (&addOnServices{storageDir: t.TempDir()}).files(addon.AddOn{Name: "a", FilesLike: "avatars"}); err == nil {
 		t.Error("files of an unknown kind")
+	}
+}
+
+// noList is a bucket that refuses a file it does not hold, as one without the
+// right to list does.
+type noList struct{ storage.Service }
+
+func (b noList) LoadRaw(key string) ([]byte, error) {
+	data, err := b.Service.LoadRaw(key)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, s3.ErrAccessDenied
+	}
+	return data, err
+}
+
+// A lost file is fs.ErrNotExist to an add-on on such a bucket too, as Files
+// promises: one lost file fails no export.
+func TestAddOnFiles_LostInABucketThatDoesNotList(t *testing.T) {
+	disk, err := storage.NewNested(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := addOnFiles{svc: noList{disk}, refusals: &storage.Refusals{}}
+	if err := f.Save("there", []byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := f.Load("there"); err != nil || string(b) != "x" {
+		t.Errorf("%q, %v", b, err)
+	}
+	if _, err := f.Load("lost"); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a lost file: %v", err)
 	}
 }

@@ -9,14 +9,13 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"io/fs"
-	"strings"
 	"time"
 
 	"github.com/mustafaturan/fq"
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/agentrq/agentrq/backend/internal/controller/addonread"
 	"github.com/agentrq/agentrq/backend/internal/controller/machine"
@@ -25,6 +24,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/rootaccount"
 	modelMapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
+	svclog "github.com/agentrq/agentrq/backend/internal/service/log"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
 )
@@ -244,17 +244,35 @@ func (c *controller) ClearDeletedAccount(ctx context.Context, userID int64) erro
 	if err != nil {
 		return err
 	}
-	c.letGo(ctx, gone)
+	c.letGo(ctx, gone, "account_deleted")
 	return nil
 }
 
 // letGo undoes what an account's cleared rows held outside the database. Only
-// once they are gone, or a daemon whose socket closed would be let back in.
-func (c *controller) letGo(ctx context.Context, gone model.DeletedAccount) {
+// once they are gone, or a daemon whose socket closed would be let back in. why
+// is the reason in the audit lines of the imports that end with them.
+func (c *controller) letGo(ctx context.Context, gone model.DeletedAccount, why string) {
+	for _, j := range gone.Imports {
+		endedImport(ctx, j, why)
+	}
 	machine.StopAll(c.machines, gone.Sessions, gone.MachineIDs)
 	if gone.GitLab != nil {
 		c.revokeGitLab(ctx, *gone.GitLab)
 	}
+}
+
+// endedImport audits that j was cleared before it ended, as its worker does of
+// one it ends: that worker finds j gone, and says nothing.
+func endedImport(ctx context.Context, j model.AccountImportJob, why string) {
+	ctx = audit.ContextWithClient(ctx, audit.Client{
+		Actor: audit.ActorSystem, RequestSource: audit.RequestSourceInternal,
+		UserID: monoflake.ID(j.ByUserID).String(), AccountID: monoflake.ID(j.UserID).String(),
+	})
+	e := audit.EndedFromContext(ctx, audit.AccountImport, why)
+	if j.Kind != addon.AccountFileKind {
+		e = audit.EndedFromContext(ctx, audit.AccountDataFileImport, why).Str("kind", j.Kind).Str("of", monoflake.ID(j.ThingID).String())
+	}
+	e.Str("job_id", monoflake.ID(j.ID).String()).Str("sha256", j.FileSum).Msg("import ended")
 }
 
 // EmptyAccount deletes everything an account owns, with its files, and stops
@@ -276,7 +294,7 @@ func (c *controller) EmptyAccount(ctx context.Context, userID int64, by string, 
 	auditedFor(ctx, audit.AccountDataDelete, userID).Str("addon", by).Interface("deleted", gone.Counts).Msg("account emptied")
 	// Gone already, so what follows is not the caller's to cut short.
 	ctx = context.WithoutCancel(ctx)
-	c.letGo(ctx, gone)
+	c.letGo(ctx, gone, "account_emptied")
 	// Once the links are gone, so a token a link that stays shares is kept.
 	if c.slackLinks != nil {
 		for _, l := range gone.SlackLinks {
@@ -397,28 +415,6 @@ func (c *controller) RemoveDeletedFiles(ctx context.Context) error {
 	return errors.Join(failed...)
 }
 
-// keyless is a removal's error with the file's key left out: the key is the
-// file's public link, and a disk's or a bucket's error can carry it. The row in
-// deleted_files holds it.
-type keyless struct {
-	err error
-	key string
-}
-
-// withoutKey drops a disk's path whole, as it need not spell the key with
-// slashes, and takes the key out of any other error's text.
-func withoutKey(err error, key string) error {
-	var pe *fs.PathError
-	if errors.As(err, &pe) {
-		err = pe.Err
-	}
-	return keyless{err, key}
-}
-
-func (k keyless) Error() string { return strings.ReplaceAll(k.err.Error(), k.key, "<key>") }
-
-func (k keyless) Unwrap() error { return k.err }
-
 func (c *controller) removeDeletedFilesIn(ctx context.Context, store string) error {
 	remove := c.fileRemover(store)
 	var first error
@@ -428,7 +424,7 @@ func (c *controller) removeDeletedFilesIn(ctx context.Context, store string) err
 		if first == nil {
 			return nil
 		}
-		return fmt.Errorf("%d %s removals failed, listed in deleted_files; the first: %w", left, store, withoutKey(first, firstKey))
+		return fmt.Errorf("%d %s removals failed, listed in deleted_files; the first: %w", left, store, storage.Keyless(first, firstKey))
 	}
 	for {
 		files, err := c.repository.ListDeletedFiles(ctx, store, after, deletedFilesPage)
@@ -450,6 +446,11 @@ func (c *controller) removeDeletedFilesIn(ctx context.Context, store string) err
 			}
 			if err == nil {
 				inARow = 0
+				if store == model.FileStoreImports {
+					// An upload no import has any more. Its mark joins it to the line
+					// that says it was stored.
+					audit.SuccessFromContext(ctx, audit.AccountImportFileDelete).Str("file", svclog.Mark(f.StorageKey)).Msg("an import's file deleted")
+				}
 				continue
 			}
 			if first == nil {
@@ -478,6 +479,7 @@ func (c *controller) fileRemover(store string) func(key string) error {
 		model.FileStorePano:        c.panoStorage,
 		model.FileStoreHooks:       c.hookStorage,
 		model.FileStoreAvatars:     c.avatarStorage,
+		model.FileStoreImports:     c.importStorage,
 	}[store]
 	if svc == nil {
 		return nil

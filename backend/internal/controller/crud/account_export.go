@@ -7,14 +7,19 @@ package crud
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
+	"github.com/agentrq/agentrq/backend/internal/service/bigwork"
 	"github.com/agentrq/agentrq/backend/internal/service/idgen"
+	"github.com/agentrq/agentrq/backend/internal/service/storage"
 	"github.com/mustafaturan/monoflake"
 )
 
@@ -28,109 +33,88 @@ const DefaultAccountMaxExportsPerDay = 2
 // exportWindow is the window AccountMaxExportsPerDay counts over.
 const exportWindow = 24 * time.Hour
 
-// exportTaskPage is how many tasks, with their messages, an export reads at
-// a time.
-const exportTaskPage = 500
+// How much an export reads at a time: tasks with their messages, memories,
+// and Pano docs.
+const (
+	exportTaskPage   = 100
+	exportMemoryPage = 100
+	exportDocPage    = 10
+)
+
+// exportWait is how long an export waits for its turn: with the wait for room
+// for its file, a third of the minute a proxy gives a request. A test's is
+// shorter.
+var exportWait = 10 * time.Second
 
 // AccountExportController gathers everything an account owns, for the person
 // to download.
 type AccountExportController interface {
-	ExportAccountData(ctx context.Context, req entity.ExportAccountDataRequest) (*entity.AccountExport, error)
+	ExportAccountData(ctx context.Context, req entity.ExportAccountDataRequest, write func(part *entity.AccountExport) error) (*entity.AccountExported, error)
 }
 
 // ExportAccountData counts the download against AccountMaxExportsPerDay,
 // then reads the account's settings, presets, workspaces
 // (archived too), memories, Pano docs, events with their triggers and
 // workflows, skills with their files, and every task with its conversation.
-// Attachments are left out: they are downloaded where they are shown.
-func (c *controller) ExportAccountData(ctx context.Context, req entity.ExportAccountDataRequest) (*entity.AccountExport, error) {
+// Attachments are only listed, each with its link where the server keeps a
+// lasting public one.
+//
+// It hands write a part at a time, in the order of the file, and keeps none:
+// a large account would take most of a small server's memory. For the same
+// reason a server writes one export at a time, and none while it reads an
+// import; who waits too long gets entity.ErrAccountExportBusy. That one, and
+// one that fails, is not counted.
+func (c *controller) ExportAccountData(ctx context.Context, req entity.ExportAccountDataRequest, write func(part *entity.AccountExport) error) (_ *entity.AccountExported, failed error) {
 	uid := monoflake.IDFromBase62(req.UserID).Int64()
 	if uid == 0 {
 		return nil, fmt.Errorf("invalid request")
 	}
 	person := cmp.Or(monoflake.IDFromBase62(req.PersonID).Int64(), uid)
-	now := time.Now().UTC()
-	if err := c.countAccountExport(ctx, uid, now); err != nil {
+	// Before its turn, which one past the cap would only take from others.
+	counted, err := c.countExport(ctx, base.FileOf{UserID: uid, Kind: addon.AccountFileKind}, AccountMaxExportsPerDay, time.Now().UTC())
+	if err != nil {
 		return nil, err
 	}
-	out := &entity.AccountExport{
-		Version:    entity.AccountExportVersion,
-		ExportedAt: now,
-		Profile:    entity.AccountExportProfile{ID: person, Email: req.Email, Name: req.Name},
-		Presets:    []entity.AccountExportPreset{},
-		Workspaces: []entity.AccountExportWorkspace{},
-		Memories:   []entity.AccountExportMemory{},
-		PanoDocs:   []entity.AccountExportPanoDoc{},
-		Tasks:      []entity.AccountExportTask{},
-
-		OrganizationName: req.OrganizationName,
+	defer func() { failed = c.uncounted(ctx, counted, failed) }()
+	leave, ok := c.bigWork.Take(ctx, exportWait)
+	if !ok {
+		return nil, entity.ErrAccountExportBusy
 	}
-
+	defer leave()
+	defer bigwork.Lighter()()
+	now := time.Now().UTC()
+	x := &accountExport{c: c, uid: uid, now: now, write: write}
 	settings, err := c.repository.ListAccountSettings(ctx, person)
 	if err != nil {
 		return nil, err
 	}
-	out.Settings = accountSettingsOf(settings)
-
-	presets, err := c.repository.ExportPresets(ctx, uid)
-	if err != nil {
+	// The first part, which alone says whose the file is.
+	if err := write(&entity.AccountExport{
+		Version:          entity.AccountExportVersion,
+		ExportedAt:       now,
+		Profile:          entity.AccountExportProfile{ID: person, Email: req.Email, Name: req.Name},
+		OrganizationName: req.OrganizationName,
+		Settings:         accountSettingsOf(settings),
+	}); err != nil {
 		return nil, err
 	}
-	for _, p := range presets {
-		out.Presets = append(out.Presets, entity.AccountExportPreset{WorkspaceID: p.WorkspaceID, Name: p.Name, Body: p.Body, CreatedAt: p.CreatedAt})
-	}
-
-	workspaces, err := c.repository.ListWorkspaces(ctx, uid, true)
-	if err != nil {
-		return nil, err
-	}
-	for _, w := range workspaces {
-		out.Workspaces = append(out.Workspaces, mapper.FromWorkspaceEntityToAccountExport(mapper.FromWorkspaceModelToWorkspaceEntity(w)))
-	}
-
-	memories, err := c.repository.ExportMemories(ctx, uid)
-	if err != nil {
-		return nil, err
-	}
-	for _, m := range memories {
-		out.Memories = append(out.Memories, entity.AccountExportMemory{WorkspaceID: m.WorkspaceID, Name: m.Name, Content: m.Content, UpdatedAt: m.UpdatedAt})
-	}
-
-	docs, err := c.repository.ExportPanoDocs(ctx, uid, now)
-	if err != nil {
-		return nil, err
-	}
-	for _, d := range docs {
-		out.PanoDocs = append(out.PanoDocs, entity.AccountExportPanoDoc{ID: d.ID, Title: d.Title, Markdown: d.Markdown, CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt})
-	}
-
-	if err := c.exportEvents(ctx, uid, out); err != nil {
-		return nil, err
-	}
-	if err := c.exportSkills(ctx, uid, out); err != nil {
-		return nil, err
-	}
-
-	for after := int64(0); ; {
-		tasks, err := c.repository.ExportTasks(ctx, uid, after, exportTaskPage)
-		if err != nil {
+	for _, step := range []func(context.Context) error{x.presets, x.workspaces, x.memories, x.panoDocs, x.events, x.skills, x.tasks, x.sections} {
+		if err := step(ctx); err != nil {
 			return nil, err
 		}
-		if len(tasks) == 0 {
-			break
-		}
-		if err := c.appendExportTasks(ctx, out, tasks); err != nil {
-			return nil, err
-		}
-		if len(tasks) < exportTaskPage {
-			break
-		}
-		after = tasks[len(tasks)-1].ID
 	}
-	if out.Sections, err = c.exportSections(ctx, uid); err != nil {
-		return nil, err
+	if x.linked {
+		x.notes = append(x.notes, addon.DataNote{Text: noteLinks})
 	}
-	dropLater(out)
+	for _, say := range c.addOns.ExportNotes {
+		if err := guarded(func() error {
+			notes, err := say(ctx, uid, person)
+			x.notes = append(x.notes, notes...)
+			return err
+		}); err != nil {
+			return nil, fmt.Errorf("an add-on's notes of the export: %w", err)
+		}
+	}
 	// Who asked, the person, is emailed that the data was taken, from this
 	// event.
 	c.emitEvent(ctx, entity.CRUDEvent{
@@ -140,12 +124,148 @@ func (c *controller) ExportAccountData(ctx context.Context, req entity.ExportAcc
 		ResourceID:   person,
 		Actor:        entity.ActorHuman,
 	})
-	return out, nil
+	return &entity.AccountExported{ExportedAt: now, Notes: x.notes}, nil
+}
+
+// accountExport is one export under way.
+type accountExport struct {
+	c     *controller
+	uid   int64
+	now   time.Time
+	write func(part *entity.AccountExport) error
+	notes []addon.DataNote
+	// linked is whether the file has a link to an attachment.
+	linked bool
+}
+
+// noteLinks is what the links in a file mean to who has it.
+const noteLinks = "The file has links to your attachments and to the files of your Pano docs. They work until this server, or its data, is gone. Keep the export private: whoever has it can open them."
+
+// hasLinks reports whether e has a file with a link.
+func hasLinks(e *entity.AccountExport) bool {
+	linked := func(files []entity.AccountExportFile) bool {
+		return slices.ContainsFunc(files, func(f entity.AccountExportFile) bool { return f.URL != "" })
+	}
+	return slices.ContainsFunc(e.PanoDocs, func(d entity.AccountExportPanoDoc) bool { return linked(d.Files) }) ||
+		slices.ContainsFunc(e.Tasks, func(t entity.AccountExportTask) bool {
+			return linked(t.Files) || slices.ContainsFunc(t.Messages, func(m entity.AccountExportMessage) bool { return linked(m.Files) })
+		})
+}
+
+// part writes e without what was made after the export began.
+func (x *accountExport) part(e entity.AccountExport) error {
+	e.ExportedAt = x.now
+	dropLater(&e)
+	x.linked = x.linked || hasLinks(&e)
+	return x.write(&e)
+}
+
+func (x *accountExport) presets(ctx context.Context) error {
+	presets, err := x.c.repository.ExportPresets(ctx, x.uid)
+	if err != nil {
+		return err
+	}
+	var out entity.AccountExport
+	for _, p := range presets {
+		out.Presets = append(out.Presets, entity.AccountExportPreset{WorkspaceID: p.WorkspaceID, Name: p.Name, Body: p.Body, CreatedAt: p.CreatedAt})
+	}
+	return x.part(out)
+}
+
+func (x *accountExport) workspaces(ctx context.Context) error {
+	workspaces, err := x.c.repository.ListWorkspaces(ctx, x.uid, true)
+	if err != nil {
+		return err
+	}
+	var out entity.AccountExport
+	for _, w := range workspaces {
+		out.Workspaces = append(out.Workspaces, mapper.FromWorkspaceEntityToAccountExport(mapper.FromWorkspaceModelToWorkspaceEntity(w)))
+	}
+	return x.part(out)
+}
+
+// pages writes what read answers for the row before it, nil at first, until a
+// page is not full.
+func pages[M any](full int, read func(last *M) ([]M, error), write func([]M) error) error {
+	for last := (*M)(nil); ; {
+		page, err := read(last)
+		if err != nil || len(page) == 0 {
+			return err
+		}
+		if err := write(page); err != nil || len(page) < full {
+			return err
+		}
+		last = &page[len(page)-1]
+	}
+}
+
+func (x *accountExport) memories(ctx context.Context) error {
+	return pages(exportMemoryPage, func(last *model.Memory) ([]model.Memory, error) {
+		if last == nil {
+			last = &model.Memory{}
+		}
+		return x.c.repository.ExportMemories(ctx, x.uid, last.WorkspaceID, last.Name, exportMemoryPage)
+	}, func(memories []model.Memory) error {
+		var out entity.AccountExport
+		for _, m := range memories {
+			out.Memories = append(out.Memories, entity.AccountExportMemory{WorkspaceID: m.WorkspaceID, Name: m.Name, Content: m.Content, UpdatedAt: m.UpdatedAt})
+		}
+		return x.part(out)
+	})
+}
+
+func (x *accountExport) panoDocs(ctx context.Context) error {
+	return pages(exportDocPage, func(last *model.PanoDoc) ([]model.PanoDoc, error) {
+		if last == nil {
+			last = &model.PanoDoc{}
+		}
+		return x.c.repository.ExportPanoDocs(ctx, x.uid, x.now, last.ID, exportDocPage)
+	}, func(docs []model.PanoDoc) error {
+		ids := make([]int64, len(docs))
+		for i, d := range docs {
+			ids[i] = d.ID
+		}
+		files, err := x.c.repository.ExportPanoFiles(ctx, ids)
+		if err != nil {
+			return err
+		}
+		of := map[int64][]entity.AccountExportFile{}
+		for _, f := range files {
+			of[f.DocID] = append(of[f.DocID], mapper.FromPanoFileModelToAccountExport(f, storage.BucketURL(x.c.panoStorage, f.StorageID, "")))
+		}
+		var out entity.AccountExport
+		for _, d := range docs {
+			out.PanoDocs = append(out.PanoDocs, entity.AccountExportPanoDoc{ID: d.ID, Title: d.Title, Markdown: d.Markdown, CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt, Files: of[d.ID]})
+		}
+		return x.part(out)
+	})
+}
+
+func (x *accountExport) events(ctx context.Context) error {
+	var out entity.AccountExport
+	if err := x.c.exportEvents(ctx, x.uid, &out); err != nil {
+		return err
+	}
+	return x.part(out)
+}
+
+func (x *accountExport) tasks(ctx context.Context) error {
+	return pages(exportTaskPage, func(last *model.Task) ([]model.Task, error) {
+		if last == nil {
+			last = &model.Task{}
+		}
+		return x.c.repository.ExportTasks(ctx, x.uid, last.ID, exportTaskPage)
+	}, func(tasks []model.Task) error {
+		var out entity.AccountExport
+		if err := x.c.appendExportTasks(ctx, &out, tasks); err != nil {
+			return err
+		}
+		return x.part(out)
+	})
 }
 
 // exportEvents adds the account's events, their triggers and its workflows.
 func (c *controller) exportEvents(ctx context.Context, uid int64, out *entity.AccountExport) error {
-	out.HasEvents = true
 	events, err := c.repository.ListEventsByUser(ctx, uid)
 	if err != nil {
 		return err
@@ -196,32 +316,41 @@ func dropLater(e *entity.AccountExport) {
 	e.Tasks = slices.DeleteFunc(e.Tasks, func(t entity.AccountExportTask) bool { return later(t.ID) })
 }
 
-// countAccountExport keeps this download and refuses it when it is past the
-// cap. Kept first and counted after, so two downloads at once cannot both
-// slip under it; a refused one is forgotten again.
-func (c *controller) countAccountExport(ctx context.Context, uid int64, now time.Time) error {
-	limit := AccountMaxExportsPerDay
+// uncounted forgets the export counted when it failed, and is failed. One
+// nobody waited for stays counted: the server did its work.
+func (c *controller) uncounted(ctx context.Context, counted int64, failed error) error {
+	if failed == nil || ctx.Err() != nil || counted == 0 {
+		return failed
+	}
+	return errors.Join(failed, c.repository.ForgetAccountExport(ctx, counted))
+}
+
+// countExport keeps this download of a file and refuses it when it is past
+// limit, the most in exportWindow; 0 is no cap. Kept first and counted after, so two downloads at once cannot both
+// slip under it; a refused one is forgotten again. It answers its id, 0 when
+// nothing is counted.
+func (c *controller) countExport(ctx context.Context, of base.FileOf, limit int, now time.Time) (int64, error) {
 	if limit <= 0 {
-		return nil
+		return 0, nil
 	}
 	id := c.idgen.NextID()
-	if err := c.repository.RecordAccountExport(ctx, model.AccountExport{ID: id, UserID: uid, CreatedAt: now}); err != nil {
-		return err
+	if err := c.repository.RecordAccountExport(ctx, model.AccountExport{ID: id, UserID: of.UserID, Kind: of.Kind, ThingID: of.ThingID, CreatedAt: now}); err != nil {
+		return 0, err
 	}
-	times, err := c.repository.ListAccountExportsSince(ctx, uid, now.Add(-exportWindow))
+	times, err := c.repository.ListAccountExportsSince(ctx, of, now.Add(-exportWindow))
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if len(times) <= limit {
-		return nil
+		return id, nil
 	}
 	if err := c.repository.ForgetAccountExport(ctx, id); err != nil {
-		return err
+		return 0, err
 	}
 	// This one is the newest. Of the others, a slot frees when all but
 	// limit-1 of them have aged out.
 	others := times[:len(times)-1]
-	return &entity.AccountExportThrottled{Limit: limit, RetryAt: others[len(others)-limit].Add(exportWindow)}
+	return 0, &entity.AccountExportThrottled{Kind: of.Kind, Limit: limit, RetryAt: others[len(others)-limit].Add(exportWindow)}
 }
 
 // appendExportTasks adds a page of tasks to out, each with its messages.
@@ -262,7 +391,7 @@ func (c *controller) appendExportTasks(ctx context.Context, out *entity.AccountE
 	}
 	byTask := make(map[int64][]entity.AccountExportMessage, len(tasks))
 	for _, m := range messages {
-		byTask[m.TaskID] = append(byTask[m.TaskID], entity.AccountExportMessage{Sender: m.Sender, PersonName: name(m.ByUserID), Text: m.Text, CreatedAt: m.CreatedAt})
+		byTask[m.TaskID] = append(byTask[m.TaskID], entity.AccountExportMessage{Sender: m.Sender, PersonName: name(m.ByUserID), Text: m.Text, CreatedAt: m.CreatedAt, Files: mapper.FromAttachmentsToAccountExport(m.Attachments, c.attachmentURL)})
 	}
 	for _, t := range tasks {
 		msgs := byTask[t.ID]
@@ -272,9 +401,19 @@ func (c *controller) appendExportTasks(ctx context.Context, out *entity.AccountE
 		out.Tasks = append(out.Tasks, entity.AccountExportTask{
 			ID: t.ID, WorkspaceID: t.WorkspaceID, ParentID: t.ParentID, Title: t.Title, Body: t.Body,
 			Status: t.Status, CreatedBy: t.CreatedBy, CreatedByName: name(t.CreatedByUserID), Assignee: t.Assignee, CronSchedule: t.CronSchedule,
-			CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt, Messages: msgs,
+			CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt, Messages: msgs, Files: mapper.FromAttachmentsToAccountExport(t.Attachments, c.attachmentURL),
 			CompletionTriggerType: t.CompletionTriggerType, EventID: t.EventID, WorkflowID: t.WorkflowID, WorkflowDepth: t.WorkflowDepth, FromEventID: t.TriggerID,
 		})
 	}
 	return nil
+}
+
+// attachmentURL is where anybody can read the attachment id, saved being the link saved with it; "" when nobody can.
+func (c *controller) attachmentURL(id, saved string) string {
+	// One from before the links was kept flat, and never got one.
+	key := storage.LinkedKey(saved, id)
+	if key == "" {
+		return ""
+	}
+	return storage.BucketURL(c.storage, key, saved)
 }

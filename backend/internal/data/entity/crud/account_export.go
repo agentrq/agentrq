@@ -8,22 +8,38 @@ import (
 	"encoding/json"
 	"fmt"
 	"time"
+
+	"github.com/agentrq/agentrq/backend/addon"
 )
 
 // AccountExportThrottled is an export refused because the account already
 // took account.maxExportsPerDay of them in the last 24 hours; RetryAt is
 // when the oldest of those ages out.
 type AccountExportThrottled struct {
+	// Kind is the file's, addon.AccountFileKind for an account's.
+	Kind    string
 	Limit   int
 	RetryAt time.Time
 }
 
 func (e *AccountExportThrottled) Error() string {
-	if e.Limit == 1 {
-		return "Your data can be exported once a day"
+	what := "Your data"
+	if e.Kind != "" && e.Kind != addon.AccountFileKind {
+		what = "This"
 	}
-	return fmt.Sprintf("Your data can be exported %d times a day", e.Limit)
+	if e.Limit == 1 {
+		return what + " can be exported once a day"
+	}
+	return fmt.Sprintf("%s can be exported %d times a day", what, e.Limit)
 }
+
+// ErrAccountExportBusy is an export refused because the server wrote or read
+// other accounts' files for too long.
+const ErrAccountExportBusy err = "The server is working on other exports and imports; try again in a minute"
+
+// ErrAccountExportRunning is an export refused because the account's last one
+// is still being written or downloaded.
+const ErrAccountExportRunning err = "Your data is being exported already; wait until that download is done"
 
 // AccountExportVersion is the shape of an export; it changes when a field
 // changes meaning or goes, not when one is added.
@@ -49,6 +65,9 @@ type (
 	// AccountExport is an account's data: what it is, its settings, and
 	// what it made in every workspace, archived ones too.
 	AccountExport struct {
+		// Kind is what an imported file says it is, if it does: one that is not
+		// addon.AccountFileKind is no account's, and not read further.
+		Kind       string
 		Version    int
 		ExportedAt time.Time
 		// OrganizationName is the request's.
@@ -74,9 +93,14 @@ type (
 		Tasks           []AccountExportTask
 		// Sections are the add-ons', by name.
 		Sections map[string]AccountExportSection
-		// Notes say what is missing from the file, a sentence each in plain
-		// ASCII, for the person who takes it: the file has none.
-		Notes []string
+	}
+
+	// AccountExported is how an export ended.
+	AccountExported struct {
+		ExportedAt time.Time
+		// Notes say what is missing from the file, for the person who takes it:
+		// the file has none.
+		Notes []addon.DataNote
 	}
 
 	// AccountExportSection is what an add-on keeps of the account, as JSON of
@@ -213,6 +237,23 @@ type (
 		Markdown  string
 		CreatedAt time.Time
 		UpdatedAt time.Time
+		// Files are listed only, as a task's: an import reads past them.
+		Files []AccountExportFile
+	}
+
+	// AccountExportFile is an attachment of a task or a message, or a file of a
+	// Pano doc, whose content is not in the export.
+	AccountExportFile struct {
+		ID   string
+		Name string
+		Type string
+		// Size is in bytes, 0 when the server keeps none: an attachment's.
+		Size int64
+		// URL is where anybody can read it, "" when the server keeps no lasting
+		// public link to it.
+		URL string
+		// Linked is a Pano doc's file its text links to, not one attached.
+		Linked bool
 	}
 
 	AccountExportTask struct {
@@ -238,6 +279,7 @@ type (
 		WorkflowDepth         int
 		FromEventID           int64
 		Messages              []AccountExportMessage
+		Files                 []AccountExportFile
 	}
 
 	AccountExportMessage struct {
@@ -246,6 +288,7 @@ type (
 		PersonName string
 		Text       string
 		CreatedAt  time.Time
+		Files      []AccountExportFile
 	}
 )
 

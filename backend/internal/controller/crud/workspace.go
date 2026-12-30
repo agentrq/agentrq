@@ -488,6 +488,9 @@ func DefaultWorkingDirectory(id int64) string {
 	return "~/.agentrq/" + monoflake.ID(id).String()
 }
 
+// workingDirectoryMaxBytes is the longest path Linux takes.
+const workingDirectoryMaxBytes = 4096
+
 // normalizeWorkingDirectory validates the optional working directory a workspace
 // hands to its agent, returning the value to store.
 //
@@ -501,6 +504,9 @@ func DefaultWorkingDirectory(id int64) string {
 // the agent expands it, and it is what a person naturally types.
 func normalizeWorkingDirectory(dir string) (string, error) {
 	trimmed := strings.TrimSpace(dir)
+	if len(trimmed) > workingDirectoryMaxBytes {
+		return "", fmt.Errorf("working directory must not be longer than %d bytes", workingDirectoryMaxBytes)
+	}
 	if trimmed == "" {
 		// The field is optional; blank means "wherever the agent already is".
 		return "", nil

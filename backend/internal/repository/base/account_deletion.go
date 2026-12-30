@@ -367,6 +367,8 @@ func deleteAccountRows(tx *gorm.DB, userID int64, at time.Time, keep []any, done
 		mine(&model.Session{}).Select("machine_id", "id").Where("status IN ?", liveSessions).Scan(&out.Sessions),
 		tx.Where("user_id = ?", userID).Limit(1).Find(&gitlab),
 		tx.Where("workspace_id IN (?)", ids(&model.Workspace{})).Find(&out.SlackLinks),
+		tx.Select("id", "user_id", "by_user_id", "kind", "thing_id", "file_sum").Where("user_id = ? AND status IN ?", userID, []int16{model.AccountImportQueued, model.AccountImportRunning}).
+			Order("id").Find(&out.Imports),
 	} {
 		if read.Error != nil {
 			return out, read.Error
@@ -454,17 +456,19 @@ func deleteAccountRows(tx *gorm.DB, userID int64, at time.Time, keep []any, done
 func accountFiles(tx *gorm.DB, userID int64, workspaces []model.Workspace) (map[string][]string, int64, error) {
 	mine := func(m any) *gorm.DB { return tx.Model(m).Select("id").Where("user_id = ?", userID) }
 	keys := map[string][]string{}
-	var skills, pano, hooked []string
+	var skills, pano, hooked, imports []string
 	for _, read := range []*gorm.DB{
 		tx.Model(&model.SkillFile{}).Where("skill_id IN (?)", mine(&model.Skill{})).Pluck("storage_id", &skills),
 		tx.Model(&model.PanoFile{}).Where("doc_id IN (?)", mine(&model.PanoDoc{})).Pluck("storage_id", &pano),
 		tx.Model(&model.Hook{}).Where("user_id = ?", userID).Pluck("blob_key", &hooked),
+		tx.Model(&model.AccountImportJob{}).Where("user_id = ? AND file_key <> ''", userID).Pluck("file_key", &imports),
 	} {
 		if read.Error != nil {
 			return nil, 0, read.Error
 		}
 	}
 	keys[model.FileStoreSkills], keys[model.FileStorePano], keys[model.FileStoreHooks] = skills, pano, hooked
+	keys[model.FileStoreImports] = imports
 
 	// The tasks', by account and not by workspace: one written behind the
 	// deletion has no workspace left. A fork's files are its parent's.
@@ -540,11 +544,11 @@ func keepFiles(tx *gorm.DB, at time.Time, keys map[string][]string) error {
 	return tx.Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(files, 200).Error
 }
 
-// ListDeletedFiles lists the files deleted accounts left in store, up to
-// limit, past the key after in the order they are listed.
+// ListDeletedFiles lists the files to remove from store, up to limit, past the
+// key after in the order they are listed.
 func (r *repository) ListDeletedFiles(ctx context.Context, store, after string, limit int) ([]model.DeletedFile, error) {
 	var files []model.DeletedFile
-	err := r.conn(ctx).Where("store = ? AND storage_key > ?", store, after).Order("storage_key").Limit(limit).Find(&files).Error
+	err := r.conn(ctx).Where("store = ? AND storage_key > ? AND created_at <= ?", store, after, time.Now().UTC()).Order("storage_key").Limit(limit).Find(&files).Error
 	return files, err
 }
 

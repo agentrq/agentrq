@@ -234,6 +234,7 @@ type (
 		mail             maildelivery.Controller
 		mailing          mailing.Controller
 		imports          accountimport.Controller
+		exports          *exportFiles
 		uploads          *Uploads
 		sentry           sentryRelay
 	}
@@ -308,6 +309,7 @@ func New(p Params) (Handler, error) {
 		mail:             p.Mail,
 		mailing:          p.Mailing,
 		imports:          p.Imports,
+		exports:          newExportFiles(),
 		uploads:          p.Uploads,
 		sentry:           newSentryRelay(p.Sentry),
 	}
@@ -369,6 +371,7 @@ func (h *handler) registerSignedInRoutes() error {
 	h.registerMachineRoutes()
 	h.registerPanoRoutes()
 	h.registerAccountRoutes()
+	h.registerDataFileRoutes()
 	h.registerHookRoutes()
 	h.registerSessionRoutes()
 	h.registerAgentLaunchRoutes()

@@ -159,6 +159,12 @@ func TestEveryRefusalWithAClientIsBounded(t *testing.T) {
 	if ua, _ := got[0]["user_agent"].(string); len(ua) != maxUserAgent {
 		t.Errorf("user_agent is %d bytes, want %d", len(ua), maxUserAgent)
 	}
+	// How something ended whose start has a line is no refusal: never hidden.
+	buf.Reset()
+	EndedFromContext(ctx, AccountExport, "broken_off").Msg("")
+	if got := lines(buf); len(got) != 1 || got[0]["outcome"] != "failure" || got[0]["reason"] != "broken_off" || got[0]["ip"] != "203.0.113.9" || got[0]["user_id"] != "0u" {
+		t.Errorf("an end past the limit is %v", got)
+	}
 	// With no client, the server's own refusal is always written.
 	buf.Reset()
 	for range maxRefusals + 2 {

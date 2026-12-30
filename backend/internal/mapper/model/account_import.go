@@ -28,15 +28,24 @@ func FromAccountImportStateModelToEntity(m model.AccountImportState) entity.Acco
 		Skills:       make(map[string]int64, len(m.Skills)),
 		PanoDocs:     fromHeldModelsToEntities(m.PanoDocs),
 		Triggers:     make(map[int64]bool, len(m.Triggers)),
+		Starting:     make(map[int64]entity.AccountImportStarting, len(m.Starting)),
 	}
 	if m.Last != nil {
-		out.Last = &entity.AccountImportLast{ExportedAt: m.Last.ExportedAt, JobID: m.Last.JobID}
+		out.Last = &entity.AccountImportLast{ExportedAt: m.Last.ExportedAt, ImportedAt: m.Last.ImportedAt, JobID: m.Last.JobID}
 		// The server's own JSON: it reads.
 		_ = json.Unmarshal([]byte(m.Last.Sections), &out.Last.Sections)
 		_ = json.Unmarshal([]byte(m.Last.Result), &out.Last.Imported)
 	}
 	for _, w := range m.Workspaces {
-		out.Workspaces = append(out.Workspaces, entity.AccountImportWorkspace{ID: w.ID, Name: w.Name, ForkOfID: w.ForkOfID, Archived: w.ArchivedAt != nil})
+		out.Workspaces = append(out.Workspaces, entity.AccountImportWorkspace{
+			ID: w.ID, Name: w.Name, ForkOfID: w.ForkOfID, Archived: w.ArchivedAt != nil, UpdatedAt: w.UpdatedAt,
+			Notifications: FromWorkspaceModelToWorkspaceEntity(w).NotificationSettings, ClearContextDefault: w.ClearContextDefault, InputSendDelaySeconds: w.InputSendDelaySeconds,
+		})
+	}
+	for _, t := range m.Starting {
+		out.Starting[t.ID] = entity.AccountImportStarting{
+			Title: t.Title, Status: t.Status, CronSchedule: t.CronSchedule, WorkspaceID: t.WorkspaceID, UpdatedAt: t.UpdatedAt, Starts: t.EventID != 0 || t.WorkflowID != 0,
+		}
 	}
 	for _, e := range m.Events {
 		out.Events = append(out.Events, FromEventModelToAccountExport(e))
@@ -146,17 +155,21 @@ func FromAccountImportPlanEntityToRows(p entity.AccountImportPlan, nextID func()
 			ID: w.ID, CreatedAt: p.Now, UpdatedAt: p.Now, UserID: p.UserID, Name: w.Name, Description: w.Description, StartEventID: w.StartEventID, Layout: datatypes.JSON(w.Layout),
 		})
 	}
+	for _, t := range p.TaskStarts {
+		rows.TaskStarts = append(rows.TaskStarts, model.Task{
+			ID: t.ID, UserID: p.UserID, Status: t.Status, UpdatedAt: t.UpdatedAt, ChangedForUserID: p.PersonID,
+			CompletionTriggerType: t.CompletionTriggerType, EventID: t.EventID, WorkflowID: t.WorkflowID, WorkflowDepth: t.WorkflowDepth, TriggerID: t.FromEventID,
+		})
+	}
+	for _, s := range p.WorkspaceSettings {
+		rows.WorkspaceSettings = append(rows.WorkspaceSettings, fromImportedSettingsToModel(p.UserID, s))
+	}
 	for _, w := range p.Workspaces {
-		var notifications datatypes.JSON
-		if w.NotificationSettings != nil {
-			b, _ := json.Marshal(w.NotificationSettings) // switches and strings: it cannot fail
-			notifications = b
-		}
 		rows.Workspaces = append(rows.Workspaces, model.Workspace{
 			ID: w.ID, CreatedAt: w.CreatedAt, UpdatedAt: w.UpdatedAt, UserID: w.UserID, Name: w.Name, Description: w.Description, Icon: w.Icon,
 			ArchivedAt: w.ArchivedAt, ClearContextDefault: w.ClearContextDefault, SelfLearningLoopNote: w.SelfLearningLoopNote,
 			InputSendDelaySeconds: w.InputSendDelaySeconds, WorkingDirectory: w.WorkingDirectory, ForkOfID: w.ForkOfID,
-			NotificationSettings: notifications,
+			NotificationSettings: notificationsJSON(w.NotificationSettings),
 		})
 	}
 	for _, name := range slices.Sorted(maps.Keys(p.Settings)) {
@@ -183,6 +196,30 @@ func FromAccountImportPlanEntityToRows(p entity.AccountImportPlan, nextID func()
 	return rows
 }
 
+// notificationsJSON is s as a workspace's row has it, nil for none.
+func notificationsJSON(s *entity.NotificationSettings) datatypes.JSON {
+	if s == nil {
+		return nil
+	}
+	b, _ := json.Marshal(s) // switches and strings: it cannot fail
+	return b
+}
+
+// fromImportedSettingsToModel is the workspace s changes, and its columns.
+func fromImportedSettingsToModel(userID int64, s entity.AccountImportWorkspaceSettings) model.AccountImportSettings {
+	out := model.AccountImportSettings{Workspace: model.Workspace{ID: s.ID, UserID: userID, UpdatedAt: s.UpdatedAt}}
+	if s.Notifications != nil {
+		out.NotificationSettings, out.Columns = notificationsJSON(s.Notifications), append(out.Columns, "NotificationSettings")
+	}
+	if s.ClearContextDefault != nil {
+		out.ClearContextDefault, out.Columns = *s.ClearContextDefault, append(out.Columns, "ClearContextDefault")
+	}
+	if s.InputSendDelaySeconds != nil {
+		out.InputSendDelaySeconds, out.Columns = *s.InputSendDelaySeconds, append(out.Columns, "InputSendDelaySeconds")
+	}
+	return out
+}
+
 // each is what row makes of each of es, one at a time.
 func each[E, M any](es []E, row func(E) M) iter.Seq[M] {
 	return func(yield func(M) bool) {
@@ -197,9 +234,15 @@ func each[E, M any](es []E, row func(E) M) iter.Seq[M] {
 // FromAccountImportJobEntityToModel is a job as it is stored.
 func FromAccountImportJobEntityToModel(j entity.AccountImportJob) model.AccountImportJob {
 	return model.AccountImportJob{
-		ID: j.ID, UserID: j.UserID, ByUserID: j.PersonID, CreatedAt: j.CreatedAt, UpdatedAt: j.CreatedAt,
-		Status: FromAccountImportStatusEntityToModel(j.Status), File: j.File,
+		ID: j.ID, Kind: j.Kind, ThingID: j.Of, UserID: j.UserID, ByUserID: j.PersonID, CreatedAt: j.CreatedAt, UpdatedAt: j.CreatedAt,
+		Status: FromAccountImportStatusEntityToModel(j.Status), FileKey: j.File.Key, FileSecret: j.File.Secret, FileSize: j.File.Size, FileSum: j.File.Sum, Approved: j.Approved,
 	}
+}
+
+// FromImportFileKeyToDeletedFileModel is an import's file, by its key, among
+// those to delete.
+func FromImportFileKeyToDeletedFileModel(key string) model.DeletedFile {
+	return model.DeletedFile{Store: model.FileStoreImports, StorageKey: key}
 }
 
 // FromAccountImportStatusEntityToModel is a job's status as it is stored.
@@ -219,8 +262,8 @@ func FromAccountImportStatusEntityToModel(s entity.AccountImportStatus) int16 {
 // does not know reads as failed: the job is over for it.
 func FromAccountImportJobModelToEntity(m model.AccountImportJob) entity.AccountImportJob {
 	j := entity.AccountImportJob{
-		ID: m.ID, UserID: m.UserID, PersonID: m.ByUserID, Status: entity.AccountImportFailed,
-		CreatedAt: m.CreatedAt, FinishedAt: m.FinishedAt, File: m.File, Attempts: m.Attempts,
+		ID: m.ID, Kind: m.Kind, Of: m.ThingID, UserID: m.UserID, PersonID: m.ByUserID, Status: entity.AccountImportFailed,
+		CreatedAt: m.CreatedAt, FinishedAt: m.FinishedAt, File: entity.AccountImportStored{Key: m.FileKey, Secret: m.FileSecret, Size: m.FileSize, Sum: m.FileSum}, Attempts: m.Attempts, Approved: m.Approved,
 	}
 	switch m.Status {
 	case model.AccountImportQueued:
@@ -230,9 +273,15 @@ func FromAccountImportJobModelToEntity(m model.AccountImportJob) entity.AccountI
 	case model.AccountImportDone:
 		j.Status = entity.AccountImportDone
 	}
-	// The server's own JSON, or empty until the job ended.
-	_ = json.Unmarshal([]byte(m.Result), &j.AccountImportResult)
+	j.AccountImportResult = FromJSONToAccountImportResultEntity(m.Result)
 	return j
+}
+
+// FromJSONToAccountImportResultEntity is a job's stored result: the server's own
+// JSON, or empty until the job ended.
+func FromJSONToAccountImportResultEntity(result string) (r entity.AccountImportResult) {
+	_ = json.Unmarshal([]byte(result), &r)
+	return r
 }
 
 // FromAccountImportResultEntityToJSON is how a job ended, as it is stored.

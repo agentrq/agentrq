@@ -915,7 +915,8 @@ paths:
         agentrq-export-YYYY-MM-DD.json.gz: its profile, settings, presets,
         workspaces (archived ones too), memories, Pano docs, events with their
         triggers and workflows, skills with their files, and every task with
-        its messages. Attachments are left out. An account may download it
+        its messages. Attachments, and the files of Pano docs, are only listed, each with its
+        link where the server keeps a lasting public one (`s3.publicUrl`). An account may download it
         account.maxExportsPerDay times in any 24 hours, and is emailed each
         time when SMTP is set up.
       responses:
@@ -925,7 +926,7 @@ paths:
             Content-Disposition:
               schema: { type: string, example: 'attachment; filename="agentrq-export-2026-11-28.json.gz"' }
             X-Agentrq-Export-Notes:
-              description: What an import would not take of this file, as a JSON list of sentences; left out when it takes it all.
+              description: What to know of this file, such as what an import would not take of it, as a JSON list of `{text, link, linkText}`, the link a path of the web app and only there when there is one. Left out when there is nothing.
               schema: { type: string }
           content:
             application/gzip:
@@ -938,6 +939,14 @@ paths:
             The account already downloaded its data account.maxExportsPerDay
             times in the last 24 hours. `error.retryAt` says when the next
             download is allowed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '409':
+          description: >
+            The server is working on other exports and imports, one at a time:
+            try again in a minute. Or the account's last export is still being
+            written or downloaded. Neither is counted.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -962,7 +971,7 @@ paths:
         checked: the answer says what it would bring in, and nothing is kept.
         With `confirm=true` it is checked again and imported in the background;
         the person is emailed how it ended when SMTP is set up. Asks for the
-        `account:export` scope too. A file may be 32 MB, 128 MB unpacked, and
+        `account:export` scope too. A file may be 32 MB, or what account.importMaxMb says, unpack to four times that, and
         hold 500,000 messages and 100,000 of everything else; an add-on's
         section over 64 MB is left out. An account may
         start account.maxImportsPerDay imports in any 24 hours.
@@ -971,6 +980,18 @@ paths:
           in: query
           description: The person approved what the check found.
           schema: { type: boolean, default: false }
+        - name: approval
+          in: query
+          description: >
+            With confirm or text, the `approval` the check answered. The import is refused when it would run anything other
+            than what that check listed, or bring in other texts for agents.
+          schema: { type: string }
+        - name: text
+          in: query
+          description: >
+            Answers one of the check's `agentTexts` instead, by its place in the list from 0: one whose `text` was
+            null, too long for that answer. Send the same file; nothing is imported.
+          schema: { type: integer, minimum: 0 }
       requestBody:
         required: true
         content:
@@ -978,22 +999,25 @@ paths:
             schema: { type: string, format: binary, description: 'The .json.gz file, as it was downloaded.' }
       responses:
         '200':
-          description: Checked; nothing was imported
+          description: Checked; nothing was imported. With `text`, that text.
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/AccountImportResponse' }
+              schema:
+                oneOf:
+                  - { $ref: '#/components/schemas/AccountImportResponse' }
+                  - { $ref: '#/components/schemas/AccountImportTextResponse' }
         '202':
           description: Approved, and queued
           content:
             application/json:
               schema: { $ref: '#/components/schemas/AccountImportResponse' }
         '409':
-          description: Another import into the account is under way, or another file of it is being checked
+          description: Another import into the account is under way, another file of it is being checked, the server is working on other exports and imports (try again in a minute), or what the file would run here is not what was approved
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
         '413':
-          description: The upload is over 32 MB
+          description: The upload is larger than account.importMaxMb, 32 MB unless it is set
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -1011,8 +1035,167 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
-        '503':
-          description: The server is busy with other imports; `error.retryAt` says when to try again
+
+  /data/{kind}/export:
+    get:
+      tags: [Account]
+      summary: Export an add-on's own kind of file, such as a team
+      description: As GET /account/export, of one thing of an add-on's.
+      parameters:
+        - name: kind
+          in: path
+          required: true
+          description: The kind of file, as its add-on names it, such as `team`.
+          schema: { type: string }
+        - name: of
+          in: query
+          description: The id of the thing.
+          schema: { type: string }
+      responses:
+        '200':
+          description: The export, as an attachment
+          headers:
+            Content-Disposition:
+              schema: { type: string, example: 'attachment; filename="agentrq-core-2026-12-30.json.gz"' }
+            X-Agentrq-Export-Notes:
+              description: As GET /account/export's.
+              schema: { type: string }
+          content:
+            application/gzip:
+              schema:
+                type: string
+                format: binary
+                description: 'JSON, gzipped: `kind`, `version`, `exportedAt` and `data`, in a shape of the add-on''s own.'
+        '403':
+          description: The person may not do so with it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '404':
+          description: No add-on that is on has the kind, or there is no such thing
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '409':
+          description: Another export of the account is under way, or the server is working on others; try again in a minute
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '429':
+          description: It was exported as often as the kind allows in 24 hours. `error.retryAt` says when the next one is allowed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /data/{kind}/import:
+    get:
+      tags: [Account]
+      summary: The newest import of an add-on's own kind of file
+      parameters:
+        - name: kind
+          in: path
+          required: true
+          description: The kind of file, as its add-on names it, such as `team`.
+          schema: { type: string }
+        - name: of
+          in: query
+          description: The id of the thing; without it, of those that made a new one.
+          schema: { type: string }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccountImportResponse' }
+        '403':
+          description: The person may not do so with it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '404':
+          description: No add-on that is on has the kind, or there is no such thing
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+    post:
+      tags: [Account]
+      summary: Check, then import, an add-on's own kind of file
+      description: >
+        As POST /account/import, for a file GET /data/{kind}/export answered.
+        Asks for the `data_file:export` scope too.
+      parameters:
+        - name: kind
+          in: path
+          required: true
+          description: The kind of file, as its add-on names it, such as `team`.
+          schema: { type: string }
+        - name: of
+          in: query
+          description: The id of the thing it is brought into; without it the import makes a new one.
+          schema: { type: string }
+        - name: confirm
+          in: query
+          description: The person approved what the check found.
+          schema: { type: boolean, default: false }
+        - name: approval
+          in: query
+          description: >
+            With confirm, the `approval` the check answered. The import is refused when it would run anything other
+            than what that check listed.
+          schema: { type: string }
+        - name: text
+          in: query
+          description: >
+            Answers one of the check's `agentTexts` instead, by its place in the list from 0: one whose `text` was
+            null, too long for that answer. Send the same file; nothing is imported.
+          schema: { type: integer, minimum: 0 }
+      requestBody:
+        required: true
+        content:
+          application/gzip:
+            schema: { type: string, format: binary, description: 'The .json.gz file, as it was downloaded.' }
+      responses:
+        '200':
+          description: Checked; nothing was imported
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccountImportResponse' }
+        '202':
+          description: Approved, and queued
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccountImportResponse' }
+        '403':
+          description: The person may not do so with it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '404':
+          description: No add-on that is on has the kind, or there is no such thing
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '409':
+          description: Another import into the thing is under way, another file of the account is being checked, the server is working on other exports and imports (try again in a minute), or what the file would run here is not what was approved
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '413':
+          description: The upload is larger than account.importMaxMb, 32 MB unless it is set
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '422':
+          description: >
+            The file cannot be imported, or is of another kind.
+            `error.reasons` names every problem.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '429':
+          description: >
+            It was imported as often as the kind allows in 24 hours.
+            `error.retryAt` says when the next one is taken.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -4769,6 +4952,16 @@ components:
             Present only when a single memory was requested by name; the list
             omits it.
 
+    AccountExportFile:
+      type: object
+      description: An attachment, or a file of a Pano doc, whose content is not in the export. An import does not take them yet.
+      properties:
+        id: { type: string }
+        name: { type: string }
+        type: { type: string }
+        size: { type: integer, format: int64, description: 'In bytes; not there when the server does not know it, as of an attachment.' }
+        url: { type: string, description: 'Where anybody can read it; not there on a server that keeps no lasting public links.' }
+        linked: { type: boolean, description: "The Pano doc's text links to it." }
     AccountExport:
       type: object
       description: >
@@ -4838,6 +5031,7 @@ components:
               markdown: { type: string }
               createdAt: { type: string, format: date-time }
               updatedAt: { type: string, format: date-time }
+              files: { type: array, items: { $ref: '#/components/schemas/AccountExportFile' } }
         events:
           type: array
           items:
@@ -4940,6 +5134,7 @@ components:
               workflowId: { type: string }
               workflowDepth: { type: integer }
               fromEventId: { type: string, description: The event that made it. }
+              attachments: { type: array, items: { $ref: '#/components/schemas/AccountExportFile' } }
               messages:
                 type: array
                 items:
@@ -4951,6 +5146,7 @@ components:
                       description: Who wrote it, or answered it, when a person did.
                     text: { type: string }
                     createdAt: { type: string, format: date-time }
+                    attachments: { type: array, items: { $ref: '#/components/schemas/AccountExportFile' } }
         sections:
           type: object
           description: What the server's add-ons keep of the account, by the add-on's name.
@@ -4960,9 +5156,14 @@ components:
               version: { type: integer, description: The shape of `data`. }
               data: { description: In a shape of the add-on's own. }
 
+    AccountImportTextResponse:
+      type: object
+      properties:
+        text: { type: string }
     AccountImportResponse:
       type: object
       properties:
+        maxBytes: { type: integer, description: The most a file may be on this server. }
         import:
           type: object
           nullable: true
@@ -4989,7 +5190,11 @@ components:
                 skills: { type: integer }
                 activeTriggers:
                   type: array
-                  description: The triggers that make tasks here, each with its event and workspace.
+                  description: The triggers that make tasks here, each with its event and workspace, and whether it comes in paused.
+                  items: { type: string }
+                activeSteps:
+                  type: array
+                  description: The workflow steps that make tasks here, each with its event, workspace and workflow, and whether it comes in paused.
                   items: { type: string }
                 addOns:
                   type: array
@@ -5003,6 +5208,55 @@ components:
                   type: array
                   description: The titles of the scheduled tasks that run again here.
                   items: { type: string }
+                activeTriggerTexts:
+                  type: array
+                  description: >
+                    All an agent is told by each of activeTriggers, in their order, up to 2 MB with the two others;
+                    empty but for a file that was only checked. Anybody can write one: show it as plain text.
+                  items: { type: string }
+                activeStepTexts:
+                  type: array
+                  description: The same of each of activeSteps.
+                  items: { type: string }
+                scheduleTexts:
+                  type: array
+                  description: The same of each of schedules.
+                  items: { type: string }
+                scheduleTimes:
+                  type: array
+                  description: When, as a cron expression, and where each of schedules runs; empty as the texts are.
+                  items: { type: string }
+                completedTasks:
+                  type: array
+                  description: The tasks that were here already, each with what it starts from now on when it is done; only from the first file with events after an older one.
+                  items: { type: string }
+                completedTaskTexts:
+                  type: array
+                  description: What an agent is told more by each of completedTasks; as the texts above.
+                  items: { type: string }
+                completedWorkspaces:
+                  type: array
+                  description: The workspaces that were here already, each with the settings the file changes; as completedTasks.
+                  items: { type: string }
+                shown:
+                  type: array
+                  description: What the file of an add-on's own kind has the person see by name.
+                  items:
+                    type: object
+                    properties:
+                      label: { type: string }
+                      items: { type: array, items: { type: string } }
+                agentTexts:
+                  type: array
+                  description: >
+                    Every text the file brings in that agents may read by themselves; empty but for a file only checked.
+                    To be shown as text, never rendered.
+                  items:
+                    type: object
+                    properties:
+                      kind: { type: string, description: 'workspace, note, memory, skill, preset, panoDoc, event or workflow; in the file of an add-on''s own kind, words of the add-on''s to show.' }
+                      title: { type: string }
+                      text: { type: string, nullable: true, description: 'Null when it is too long for this answer: ask for it with the `text` parameter.' }
                 unchanged: { type: integer, description: 'Records left as they are: older than the file imported last, or already here.' }
                 skipped:
                   type: array
@@ -5016,6 +5270,18 @@ components:
               type: array
               description: What to know before approving a file that was checked.
               items: { type: string }
+            addOnNotes:
+              type: array
+              description: The same, of the add-ons, with where in the web app to go on.
+              items:
+                type: object
+                properties:
+                  text: { type: string }
+                  link: { type: string }
+                  linkText: { type: string }
+            approval:
+              type: string
+              description: Stands for all a checked file would run here, to be sent back with confirm; empty when it runs nothing.
 
     AccountSettings:
       type: object
