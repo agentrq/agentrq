@@ -27,14 +27,17 @@
         {{ task.title }}
       </h3>
 
+      <!-- Always laid out: shown only on hover they would move an Allow from under
+           the pointer, and a click on a card that just moved is not taken. -->
+      <div v-if="!narrow && actions.length" class="shrink-0 flex items-center gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity duration-150">
+        <button v-for="a in actions" :key="a.key" type="button" :title="ROW_ACTION_TITLES[a.key]" @click.stop="emit('action', a.key, $event)"
+                :class="a.key === 'delete' ? 'hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-500/10' : 'hover:text-gray-900 dark:hover:text-zinc-50 hover:bg-gray-100 dark:hover:bg-zinc-700'"
+                class="text-gray-500 p-1 rounded-sm transition-all">
+          <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" :stroke-width="a.key === 'up' || a.key === 'down' ? 3 : 2"><path stroke-linecap="round" stroke-linejoin="round" :d="ROW_ACTION_ICONS[a.key]" /></svg>
+        </button>
+      </div>
+
       <div class="flex items-center gap-2 shrink-0" :class="wide && 'order-3'">
-        <div v-if="!narrow && actions.length" class="hidden group-hover:flex items-center gap-1 mr-2">
-          <button v-for="a in actions" :key="a.key" type="button" :title="ROW_ACTION_TITLES[a.key]" @click.stop="emit('action', a.key, $event)"
-                  :class="a.key === 'delete' ? 'hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-500/10' : 'hover:text-gray-900 dark:hover:text-zinc-50 hover:bg-gray-100 dark:hover:bg-zinc-700'"
-                  class="text-gray-500 p-1 rounded-sm transition-all">
-            <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" :stroke-width="a.key === 'up' || a.key === 'down' ? 3 : 2"><path stroke-linecap="round" stroke-linejoin="round" :d="ROW_ACTION_ICONS[a.key]" /></svg>
-          </button>
-        </div>
         <span v-if="fork" data-test="task-fork" :title="`In the fork ${fork}`"><ForkIcon class="size-3 text-gray-400 dark:text-zinc-500" /></span>
         <OwnerAvatar v-if="owner && !wide" :owner="owner" data-test="task-owner" />
         <span :class="wide ? 'min-w-14 text-[10px] uppercase tracking-wider' : 'text-[11px]'" class="text-right text-gray-500 dark:text-zinc-400 font-medium tabular-nums">{{ madeAgo }}</span>

@@ -51,6 +51,13 @@ describe('a task\'s row', () => {
     expect([says(made(0, { createdAt: undefined })), says(made(0, { createdAt: 'soon' }))]).toEqual(['', ''])
   })
 
+  it('keeps room for its buttons before the pointer is on it, so that an Allow never moves from under it', () => {
+    const el = mount(TaskRow, { task: made(5), wide: true, actions: [{ key: 'edit' }, { key: 'delete' }] }, { answer: () => h('button', 'Allow') })
+    const buttons = el.querySelector('[title="Delete Task"]').parentElement
+    expect(buttons.className).toContain('opacity-0')
+    expect(buttons.className).not.toMatch(/\bhidden\b/)
+  })
+
   it('names a teammate where there is room, and shows their face where there is not', () => {
     const owner = { userId: 'U1', name: 'Sam' }
     expect(text(mount(TaskRow, { task: made(5), owner, wide: true }).querySelector('[data-test=task-owner]'))).toContain('Sam')
