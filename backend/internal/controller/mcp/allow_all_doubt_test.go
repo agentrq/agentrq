@@ -13,8 +13,10 @@ import (
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/service/mcp"
 	mock_auth "github.com/agentrq/agentrq/backend/internal/service/mocks/auth"
 	"github.com/golang/mock/gomock"
+	"github.com/mustafaturan/monoflake"
 )
 
 const (
@@ -536,6 +538,131 @@ func TestAPushThatFailsGivesNothing(t *testing.T) {
 	if given := b.ps.hands().given; len(given) != 1 || given[0].sessID != "sess-agent" {
 		t.Errorf("given %+v, want to the session it reached alone", given)
 	}
+}
+
+// readByID has a session read a task by its id.
+func (b *taskBoard) readByID(t *testing.T, ss *mcp.ServerSession, id int64) {
+	t.Helper()
+	if res, _, _ := b.ps.handleGetTask(context.Background(), callOn(ss), GetTaskParams{TaskID: monoflake.ID(id).String()}); res.IsError {
+		t.Fatalf("get failed: %s", toolResultText(res))
+	}
+}
+
+// readsAgo has what was read by id read earlier.
+func (b *taskBoard) readsAgo(ago time.Duration) {
+	b.ps.noteHands(func(n *handNotes) {
+		for i := range n.reads {
+			n.reads[i].at = n.reads[i].at.Add(-ago)
+		}
+	})
+}
+
+// A not started or blocked task read by its id lately has a say, if it is the
+// agent's to run, or was.
+func TestATaskReadByItsIDHasASay(t *testing.T) {
+	changed := func(status, assignee, agent string) func(*entity.Task) {
+		return func(o *entity.Task) {
+			o.Status, o.Assignee, o.ChosenAgentID, o.UpdatedAt = status, assignee, agentID(agent), time.Now()
+		}
+	}
+	untouched := namedTask(taskB, "blocked", claude)
+	untouched.UpdatedAt = time.Now().Add(-old)
+	for _, tc := range []struct {
+		name    string
+		task    entity.Task
+		ago     time.Duration
+		cli     bool
+		then    func(*entity.Task)
+		unasked bool
+	}{
+		{"off", agentTask(taskB, "notstarted"), 0, false, nil, false},
+		{"off, a while ago", agentTask(taskB, "notstarted"), recent, false, nil, false},
+		{"off, longer ago", agentTask(taskB, "notstarted"), old, false, nil, true},
+		{"off, through agentrq-ws", agentTask(taskB, "notstarted"), 0, true, nil, false},
+		{"off, blocked before", untouched, 0, false, nil, false},
+		{"on", allowingAll(agentTask(taskB, "notstarted")), 0, false, nil, true},
+		{"another agent's", namedTask(taskB, "notstarted", "codex"), 0, false, nil, true},
+		{"another agent's, started since", namedTask(taskB, "notstarted", "codex"), 0, false, changed("ongoing", "agent", "codex"), true},
+		{"another agent's, handed to this one since", namedTask(taskB, "notstarted", "codex"), 0, false, changed("notstarted", "agent", claude), false},
+		{"handed to another agent since", agentTask(taskB, "notstarted"), 0, false, changed("ongoing", "agent", "codex"), false},
+		{"longer ago, and handed on lately", agentTask(taskB, "notstarted"), old, false, changed("ongoing", "agent", "codex"), true},
+		{"taken by the human since", allowingAll(agentTask(taskB, "notstarted")), 0, false, changed("notstarted", "human", claude), false},
+		{"longer ago, and taken by the human lately", allowingAll(agentTask(taskB, "notstarted")), old, false, changed("notstarted", "human", claude), true},
+		{"the human's", humanTask(taskB, "notstarted"), 0, false, nil, true},
+		{"closed", agentTask(taskB, "completed"), 0, false, nil, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := boardBesideCodex(t, allowingAll(namedTask(taskA, "ongoing", claude)), tc.task)
+			reader := b.ss
+			if tc.cli {
+				reader = cliSession(t, b.ps)
+			}
+			b.readByID(t, reader, taskB)
+			b.readsAgo(tc.ago)
+			if tc.then != nil {
+				tc.then(b.task(taskB))
+			}
+			b.expect(t, taskA, tc.unasked)
+		})
+	}
+	t.Run("by another agent's tools", func(t *testing.T) {
+		b := boardBesideCodex(t, allowingAll(namedTask(taskA, "ongoing", claude)), agentTask(taskB, "notstarted"))
+		namedSession(t, b.ps, "sess-tools")
+		b.ps.streamTokens = map[string]string{"sess-tools": "codex-token"}
+		b.ps.streaming["sess-tools"] = 1
+		b.readByID(t, b.session(t, "sess-tools"), taskB)
+		b.expect(t, taskA, true)
+	})
+	t.Run("after it was asked", func(t *testing.T) {
+		b := boardBesideCodex(t, allowingAll(namedTask(taskA, "ongoing", claude)), namedTask(taskC, "ongoing", claude), agentTask(taskB, "notstarted"))
+		putOn(b.ps, "sess-agent", taskA)
+		b.runCommand(t)
+		b.wantAsked(t, taskA)
+		b.readByID(t, b.ss, taskB)
+		b.task(taskC).AllowAllCommands = true
+		b.ps.AllowOutstandingRequests(context.Background(), taskC)
+		awaitVerdict(t, b.link, "req-1=allow")
+	})
+}
+
+// A read by id may be a look alone: another not started task keeps its say, and
+// the request stays with the task given.
+func TestAReadByIDTellsNotWhatTheSessionIsOn(t *testing.T) {
+	parked := func() *taskBoard {
+		b := pushable(t, allowingAll(namedTask(taskA, "blocked", claude)), namedTask(taskB, "notstarted", claude), allowingAll(namedTask(taskC, "notstarted", claude)))
+		putOn(b.ps, "sess-agent", taskA)
+		return b
+	}
+	b := parked()
+	b.readByID(t, b.ss, taskC)
+	b.expect(t, taskA, false)
+
+	b = parked() // nor does one long ago outlast the task given
+	b.readByID(t, b.ss, taskB)
+	b.readsAgo(old)
+	b.push(taskC)
+	b.expect(t, taskC, true)
+
+	b = pushable(t, allowingAll(agentTask(taskB, "notstarted")), allowingAll(agentTask(taskC, "notstarted")))
+	b.push(taskB)
+	b.readByID(t, b.ss, taskC)
+	b.expect(t, taskB, true)
+}
+
+// However much is read, no given task is forgotten for it, and what is forgotten
+// of the reads counts as read.
+func TestTheReadsRememberedAreBounded(t *testing.T) {
+	b := boardBesideCodex(t, allowingAll(namedTask(taskA, "ongoing", claude)), agentTask(taskB, "notstarted"), allowingAll(namedTask(taskC, "notstarted", claude)))
+	b.ps.noteGiven("sess-agent", *b.task(taskC))
+	b.readByID(t, b.ss, taskB)
+	for range givenKept {
+		b.readByID(t, b.ss, taskC)
+	}
+	notes := b.ps.hands()
+	if len(notes.given) != 1 || !notes.from.IsZero() || len(notes.reads) != givenKept || notes.reads[0].id != taskC || notes.readsFrom.IsZero() {
+		t.Errorf("kept %d given from %v and %d reads from %v", len(notes.given), notes.from, len(notes.reads), notes.readsFrom)
+	}
+	b.expect(t, taskA, false)
 }
 
 // For a while after a start it is not known what was given before: every not

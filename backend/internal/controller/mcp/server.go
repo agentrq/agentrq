@@ -2773,6 +2773,9 @@ func (ps *WorkspaceServer) handleGetTask(ctx context.Context, req *mcp.CallToolR
 			return toolError("failed to get task: %v", err), nil, nil
 		}
 		task = t
+		if task.Status == "notstarted" || task.Status == "blocked" {
+			ps.noteRead(ps.readerOf(req), task)
+		}
 	}
 
 	var sb strings.Builder

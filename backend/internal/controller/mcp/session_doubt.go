@@ -58,6 +58,12 @@ func (ps *WorkspaceServer) eachAllows(ctx context.Context, sessID string, t enti
 			given[g.id] = g.at
 		}
 	}
+	reads := map[int64]bool{} // by this agent in that time; true: then its own to run
+	for _, r := range hands.reads {
+		if ps.runsAgent(agent, r.agentID) && !r.at.Before(since) && !r.at.After(asked) {
+			reads[r.id] = reads[r.id] || !r.humans && ps.runsAgent(agent, r.named)
+		}
+	}
 	// The human's own is an agent's only once one took it up.
 	its := func(o entity.TaskInHand) bool {
 		return o.WorkspaceID == ps.workspaceID && ps.runsAgent(agent, o.ChosenAgentID) && (o.Assignee != "human" || o.ChosenAgentID != 0 || o.TakenUp)
@@ -69,7 +75,9 @@ func (ps *WorkspaceServer) eachAllows(ctx context.Context, sessID string, t enti
 	}
 	mayBeFor := func(o entity.TaskInHand) bool {
 		late, givenAt := !o.UpdatedAt.Before(since), given[o.ID]
-		if o.ID == t.ID || late && (o.TakenUp || o.ID == on || !givenAt.IsZero()) {
+		wasIts, read := reads[o.ID]
+		read = read || since.Before(hands.readsFrom) // or it may have been
+		if o.ID == t.ID || late && (o.TakenUp || o.ID == on || !givenAt.IsZero() || wasIts) {
 			return true // whatever became of it: closed, handed on, moved
 		}
 		if !its(o) {
@@ -79,14 +87,14 @@ func (ps *WorkspaceServer) eachAllows(ctx context.Context, sessID string, t enti
 		case "ongoing":
 			return true
 		case "blocked":
-			return late || !working
+			return late || read || !working
 		case "completed", "rejected", "paused":
 			return late
 		case "notstarted":
 			if o.Assignee == "human" {
 				return false
 			}
-			if since.Before(hands.from) { // it may have been given before
+			if read || since.Before(hands.from) { // it may have been given before
 				return true
 			}
 			if !givenAt.IsZero() {
@@ -134,15 +142,27 @@ type givenTask struct {
 	left        bool
 }
 
-// handNotes is what no task's row tells: the not started tasks given, by session,
-// the last one last; since when none of those is forgotten; and when a task that
-// does not allow all was last deleted or moved away.
-type handNotes struct {
-	given        []givenTask
-	from, goneAt time.Time
+// taskRead is a read of a not started or blocked task by its id: by which agent,
+// 0 for one not known, and whose the task was then. It may be only a look, so it
+// gives the task a say and never takes another's, nor tells where a request
+// belongs.
+type taskRead struct {
+	id, agentID, named int64
+	humans             bool
+	at                 time.Time
 }
 
-// givenKept is how many given tasks are remembered.
+// handNotes is what no task's row tells: the not started tasks given, by session,
+// the last one last, and those read by id; since when none of either is
+// forgotten; and when a task that does not allow all was last deleted or moved
+// away.
+type handNotes struct {
+	given                   []givenTask
+	reads                   []taskRead
+	from, readsFrom, goneAt time.Time
+}
+
+// givenKept is how many given tasks are remembered, and how many reads.
 const givenKept = 500
 
 // noteHands is the one write of handNotes, and hands the one read.
@@ -154,13 +174,17 @@ func (ps *WorkspaceServer) noteHands(write func(*handNotes)) {
 		ps.handNotes.from = ps.handNotes.given[n-1].at
 		ps.handNotes.given = slices.Delete(ps.handNotes.given, 0, n)
 	}
+	if n := len(ps.handNotes.reads) - givenKept; n > 0 {
+		ps.handNotes.readsFrom = ps.handNotes.reads[n-1].at
+		ps.handNotes.reads = slices.Delete(ps.handNotes.reads, 0, n)
+	}
 }
 
 func (ps *WorkspaceServer) hands() handNotes {
 	ps.handsMu.Lock()
 	defer ps.handsMu.Unlock()
 	notes := ps.handNotes
-	notes.given = slices.Clone(notes.given)
+	notes.given, notes.reads = slices.Clone(notes.given), slices.Clone(notes.reads)
 	return notes
 }
 
@@ -180,6 +204,14 @@ func (ps *WorkspaceServer) noteGiven(sessID string, t entity.Task) {
 		})
 		n.given = append(n.given, given)
 	})
+}
+
+func (ps *WorkspaceServer) noteRead(reader *agentlink.ClientInfo, t entity.Task) {
+	read := taskRead{id: t.ID, named: t.ChosenAgentID, humans: t.Assignee == "human", at: time.Now()}
+	if name := launchName(reader); name != "" && ps.agentSessions != nil {
+		read.agentID = ps.agentSessions.AgentID(name)
+	}
+	ps.noteHands(func(n *handNotes) { n.reads = append(n.reads, read) })
 }
 
 // leaveGiven notes that a session went on to another task than those it was
