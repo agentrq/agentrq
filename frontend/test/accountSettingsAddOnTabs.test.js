@@ -120,4 +120,31 @@ describe('an add-on\'s account settings tab', () => {
     expect(await said()).toBe(`${erased}An anonymous record that an account was deleted stays.`)
     await mount()
   })
+
+  it('has an add-on that is on draw the dialog that confirms the deletion', async () => {
+    const drawn = (name) => ({
+      props: ['show', 'title', 'confirmText', 'confirmLabel'],
+      emits: ['close', 'confirm'],
+      template: `<div v-if="show" data-test="${name}">{{ title }}|{{ confirmText }}|{{ confirmLabel }}|<slot /><button data-test="keep" @click="$emit('close')" /></div>`,
+    })
+    const open = async () => {
+      const page = await mount('danger')
+      page.el.querySelector('[data-test=delete-account]').click()
+      await settle()
+    }
+    const one = (name) => document.querySelector(`[data-test=${name}]`)
+    setRegisteredAddOns([{ name: 'off', deletionDialog: drawn('off') }, { name: 'notes', deletionDialog: drawn('first') }, { name: 'pins', deletionDialog: drawn('second') }])
+    await open()
+    expect(one('first').textContent).toMatch(/^Delete your account\?\|DELETE ALL MY DATA\|Delete my account\|Your workspaces, .* An anonymous record that an account was deleted stays\.$/)
+    expect([one('off'), one('second'), one('confirm-text')]).toEqual([null, null, null])
+    one('keep').click()
+    await settle()
+    expect(one('first')).toBeNull()
+    app.unmount()
+    document.body.innerHTML = ''
+    // Without one it is the usual dialog.
+    fetchUser.mockResolvedValue({ id: 'u1', addons: [] })
+    await open()
+    expect(one('confirm-text')).not.toBeNull()
+  })
 })

@@ -112,19 +112,19 @@
       </div>
     </div>
 
-    <DeleteModal :show="confirmingDelete" title="Delete your account?" :confirm-text="DELETE_ACCOUNT_PHRASE" confirm-label="Delete my account"
-                 @close="confirmingDelete = false" @confirm="removeAccount">
+    <component :is="confirmDialog" :show="confirmingDelete" title="Delete your account?" :confirm-text="DELETE_ACCOUNT_PHRASE" confirm-label="Delete my account"
+               @close="confirmingDelete = false" @confirm="removeAccount">
       <p>{{ elsewhere ? 'Your own' : 'Your' }} workspaces, tasks, messages, files, memories, skills, Pano docs, machines and connections are deleted for good. Agents on your machines that are online stop, and you are signed out everywhere.</p>
       <p v-if="elsewhere" data-test="delete-account-elsewhere">What you wrote or made in {{ elsewhere }} stays there.</p>
       <p data-test="delete-account-kept">{{ keptText }}</p>
-    </DeleteModal>
+    </component>
   </div>
 </template>
 
 <script setup>
 import { computed, inject, onMounted, ref, shallowRef } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { accountSettingsTabs, keptAtDeletion, onAddOns } from '../addons';
+import { accountSettingsTabs, deletionDialog, keptAtDeletion, onAddOns } from '../addons';
 import { deleteAccount, fetchUser, getGitHubConnection, getGitLabConnection } from '../api';
 import DeleteModal from '../components/DeleteModal.vue';
 import ExportData from '../components/ExportData.vue';
@@ -178,9 +178,11 @@ const connectionsOffered = ref(null);
 // null until the server says which add-ons are on.
 const addOnTabs = shallowRef(null);
 const addOnsKeep = ref('');
+const confirmDialog = shallowRef(DeleteModal);
 onAddOns().then((on) => {
   addOnTabs.value = accountSettingsTabs(on);
   addOnsKeep.value = keptAtDeletion(on);
+  confirmDialog.value = deletionDialog(on) ?? DeleteModal;
 });
 // The other accounts they work on: theirs to leave, not to delete. One with a
 // page of its own (`to`) is an invitation still to be answered.

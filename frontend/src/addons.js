@@ -26,6 +26,12 @@
  * - `keptAtDeletion`: one sentence, about what the add-on still keeps once an
  *   account, or everything it holds, is deleted. Wherever a person is asked to
  *   confirm such a deletion reads it (see `keptAtDeletion`).
+ * - `deletionDialog`: a component drawn in the place of the dialog that
+ *   confirms the deletion of the person's account, for an add-on with a
+ *   gentler way out to offer beside it. It has DeleteModal's `show`, `title`,
+ *   `confirmText` and `confirmLabel`, its default slot (what is deleted) and
+ *   its `close` and `confirm` events, and deletes only through `confirm`. One
+ *   add-on's alone: a second's is not drawn.
  * - `api`: `{ name: fn }`, the REST calls its WebMCP tools make; WebMCP gets
  *   them beside src/api.js's, and its tools mirror them as core's mirror
  *   api.js (test/webmcpTools.test.js).
@@ -163,6 +169,11 @@ export function accountSettingsTabs(addOns) {
 /** What the add-ons that are on keep at a deletion, sentence after sentence; '' for nothing. */
 export function keptAtDeletion(addOns) {
   return addOns.flatMap((a) => a.keptAtDeletion ?? []).join(' ')
+}
+
+/** The dialog that confirms an account's deletion, the first add-on's that has one; else null. */
+export function deletionDialog(addOns) {
+  return addOns.find((a) => a.deletionDialog)?.deletionDialog ?? null
 }
 
 const addOnTabId = (addOn, tab) => `addon-${addOn.name}-${tab.id}`
