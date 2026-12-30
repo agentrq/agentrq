@@ -59,6 +59,8 @@
  */
 :root {
   color-scheme: light;
+  /* For a script to read: `env()` is CSS's alone. */
+  --inset-top: env(safe-area-inset-top, 0px);
 }
 
 .dark {

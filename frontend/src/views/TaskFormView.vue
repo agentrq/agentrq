@@ -47,8 +47,9 @@
 
         <!-- Not before the task is read: it replaces whatever the form holds. -->
         <LoadingState v-if="!formReady" class="py-10" :label="waiting ? SERVER_AWAY : 'Loading task…'" />
+        <!-- Over the header, which a menu opening upward on a phone may reach. -->
         <form v-show="formReady" id="taskForm" data-input-box @submit.prevent="isEditMode ? submitEditProtocol() : submitHumanTask()" 
-              class="flex flex-col bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-700 rounded-xl focus-within:border-gray-900 dark:focus-within:border-white focus-within:ring-0 transition-all shadow-xl relative overflow-visible z-10">
+              class="flex flex-col bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-700 rounded-xl focus-within:border-gray-900 dark:focus-within:border-white focus-within:ring-0 transition-all shadow-xl relative overflow-visible z-40">
 
           <!-- Its edges widen the form only when dragged, both sides at once so
                it stays centred; a double-click gives the page's width back.
