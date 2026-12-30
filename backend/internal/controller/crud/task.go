@@ -132,7 +132,7 @@ func (c *controller) createTaskStoring(ctx context.Context, req entity.CreateTas
 
 	now := time.Now()
 
-	blockers, err := agenttask.CheckBlockers(ctx, c.repository, model.Task{UserID: userID, Status: status, CronSchedule: req.Task.CronSchedule}, 0, req.Task.BlockerTaskIDs)
+	blockers, err := agenttask.CheckBlockers(ctx, c.repository, entity.Task{UserID: userID, Status: status, CronSchedule: req.Task.CronSchedule}, 0, req.Task.BlockerTaskIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -1338,6 +1338,11 @@ func (c *controller) deleteTaskOf(ctx context.Context, w model.Workspace, taskID
 	if err != nil {
 		zlog.Warn().Err(err).Int64("taskID", taskID).Msg("could not list the task's docs: their counts wait for their next save")
 	}
+	// Nor can anyone tell who waited on it once the links are gone.
+	waiting, err := c.repository.ListWaitingTasks(ctx, taskID)
+	if err != nil {
+		zlog.Warn().Err(err).Int64("taskID", taskID).Msg("could not list the tasks waiting on a deleted one: open pages show it until they load again")
+	}
 
 	files, err := remove()
 	if err != nil {
@@ -1353,6 +1358,9 @@ func (c *controller) deleteTaskOf(ctx context.Context, w model.Workspace, taskID
 		ResourceID:   taskID,
 		Actor:        actor,
 	})
+	for _, t := range waiting {
+		c.emitEvent(ctx, entity.CRUDEvent{Action: entity.ActionTaskUpdate, WorkspaceID: t.WorkspaceID, UserID: t.UserID, ResourceType: entity.ResourceTask, ResourceID: t.ID, Actor: actor})
+	}
 
 	c.deleteNamedFiles(ctx, uid, w.ContentID(), files)
 	return nil
@@ -1536,7 +1544,7 @@ func (c *controller) UpdateScheduledTask(ctx context.Context, req entity.UpdateS
 		}
 	}
 	if schedule.Repeats(req.CronSchedule) && !schedule.Repeats(m.CronSchedule) {
-		if err := agenttask.CheckRepeats(ctx, c.repository, m); err != nil {
+		if err := agenttask.CheckRepeats(ctx, c.repository, modelMapper.FromTaskModelToTaskEntity(m)); err != nil {
 			return nil, err
 		}
 	}

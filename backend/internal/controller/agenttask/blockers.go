@@ -15,7 +15,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/internal/data/dataerr"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	"github.com/agentrq/agentrq/backend/internal/data/model"
+	modelMapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/schedule"
 )
@@ -24,7 +24,7 @@ import (
 const MaxBlockers = 20
 
 // waits refuses to have t wait on other tasks unless it has not started.
-func waits(t model.Task) error {
+func waits(t entity.Task) error {
 	if !entity.MayWait(t.Status) {
 		return &entity.TaskBlockerError{Conflict: true, Message: "only a task that has not started can wait on other tasks; this one is " + t.Status}
 	}
@@ -34,7 +34,7 @@ func waits(t model.Task) error {
 // CheckBlockers is ids, each once, when t may wait on them all. from, when
 // not 0, is the one workspace they may be in: an agent names only its own
 // workspace's tasks.
-func CheckBlockers(ctx context.Context, repo base.Repository, t model.Task, from int64, ids []int64) ([]int64, error) {
+func CheckBlockers(ctx context.Context, repo base.Repository, t entity.Task, from int64, ids []int64) ([]int64, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
@@ -58,14 +58,15 @@ func CheckBlockers(ctx context.Context, repo base.Repository, t model.Task, from
 	if err != nil {
 		return nil, err
 	}
+	blockers := modelMapper.FromTaskModelsToTaskEntities(rows)
 	for _, id := range once {
-		i := slices.IndexFunc(rows, func(r model.Task) bool { return r.ID == id })
+		i := slices.IndexFunc(blockers, func(b entity.Task) bool { return b.ID == id })
 		switch {
-		case from != 0 && (i < 0 || rows[i].WorkspaceID != from):
+		case from != 0 && (i < 0 || blockers[i].WorkspaceID != from):
 			return nil, &entity.TaskBlockerError{Message: fmt.Sprintf("task %s is not in this workspace", monoflake.ID(id))}
 		case i < 0:
 			return nil, fmt.Errorf("task %s: %w", monoflake.ID(id), entity.ErrNotFound)
-		case schedule.Repeats(rows[i].CronSchedule):
+		case schedule.Repeats(blockers[i].CronSchedule):
 			return nil, &entity.TaskBlockerError{Message: fmt.Sprintf("task %s is a repeating scheduled task, which no task can wait on: it never completes", monoflake.ID(id))}
 		}
 	}
@@ -74,7 +75,7 @@ func CheckBlockers(ctx context.Context, repo base.Repository, t model.Task, from
 
 // ChangeBlockers adds and removes what t waits on, if it has not started.
 // from is CheckBlockers'; it narrows only what is added.
-func ChangeBlockers(ctx context.Context, repo base.Repository, t model.Task, from int64, add, remove []int64) error {
+func ChangeBlockers(ctx context.Context, repo base.Repository, t entity.Task, from int64, add, remove []int64) error {
 	if len(add)+len(remove) == 0 {
 		return &entity.TaskBlockerError{Message: "addTaskIds or removeTaskIds is required"}
 	}
@@ -90,8 +91,9 @@ func ChangeBlockers(ctx context.Context, repo base.Repository, t model.Task, fro
 	if err != nil {
 		return err
 	}
-	t.IfStatus = t.Status
-	err = repo.ChangeTaskBlockers(ctx, t, add, remove, MaxBlockers)
+	row := modelMapper.FromTaskEntityToTaskModel(t)
+	row.IfStatus = t.Status
+	err = repo.ChangeTaskBlockers(ctx, row, add, remove, MaxBlockers)
 	var loop *dataerr.BlockerLoop
 	switch {
 	case errors.As(err, &loop):
@@ -106,7 +108,7 @@ func ChangeBlockers(ctx context.Context, repo base.Repository, t model.Task, fro
 
 // CheckRepeats refuses to make a task that is linked to another repeat: a run
 // is a task of its own, without the links.
-func CheckRepeats(ctx context.Context, repo base.Repository, t model.Task) error {
+func CheckRepeats(ctx context.Context, repo base.Repository, t entity.Task) error {
 	blockedBy, blocks, err := repo.ListTaskBlockers(ctx, t.UserID, t.ID)
 	if err != nil {
 		return err

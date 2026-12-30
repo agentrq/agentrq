@@ -24,19 +24,20 @@ func (c *controller) UpdateBlockerTaskIDs(ctx context.Context, req entity.Update
 	if err != nil {
 		return nil, err
 	}
-	if err := agenttask.ChangeBlockers(ctx, c.repository, m, 0, req.AddTaskIDs, req.RemoveTaskIDs); err != nil {
+	t := modelMapper.FromTaskModelToTaskEntity(m)
+	if err := agenttask.ChangeBlockers(ctx, c.repository, t, 0, req.AddTaskIDs, req.RemoveTaskIDs); err != nil {
 		return nil, err
 	}
 	c.emitEvent(ctx, entity.CRUDEvent{
 		Action:       entity.ActionTaskBlockersUpdate,
-		WorkspaceID:  m.WorkspaceID,
-		UserID:       m.UserID,
+		WorkspaceID:  t.WorkspaceID,
+		UserID:       t.UserID,
 		ResourceType: entity.ResourceTask,
-		ResourceID:   m.ID,
+		ResourceID:   t.ID,
 		Actor:        actorOf(ctx),
 	})
-	rs := &entity.UpdateBlockerTaskIDsResponse{Task: modelMapper.FromTaskModelToTaskEntity(m)}
-	rs.BlockedBy, rs.Blocks, err = c.taskBlockers(ctx, uid, m.ID)
+	rs := &entity.UpdateBlockerTaskIDsResponse{Task: t}
+	rs.BlockedBy, rs.Blocks, err = c.taskBlockers(ctx, uid, t.ID)
 	if err != nil {
 		return nil, err
 	}

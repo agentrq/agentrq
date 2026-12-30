@@ -66,6 +66,7 @@ func newTestController(t *testing.T) *testEnv {
 	// database of their own.
 	repo.EXPECT().ListTaskBlockers(gomock.Any(), gomock.Any(), gomock.Any()).AnyTimes()
 	repo.EXPECT().CountOpenBlockers(gomock.Any(), gomock.Any()).AnyTimes()
+	repo.EXPECT().ListWaitingTasks(gomock.Any(), gomock.Any()).AnyTimes()
 	return env
 }
 

@@ -1012,6 +1012,7 @@ func New(cfg Config) (*App, error) {
 			// Forwarded in the background, so a slow read never holds up the topic.
 			apart("forwarding an event to open pages", func() { livestream.ForwardCRUDEvent(context.Background(), repo, crudCtrl, bus, event) })
 			apart("syncing pano assignees", func() { livestream.SyncPanoAssignees(context.Background(), crudCtrl, bus, event) })
+			apart("refreshing waiting tasks", func() { livestream.RefreshWaitingTasks(context.Background(), repo, crudCtrl, bus, event) })
 			apart("telling task listeners", func() { livestream.NotifyTaskListeners(context.Background(), repo, taskListeners, event) })
 			apart("answering for allow all", func() { allowWhenAllowAll(context.Background(), mcpManager, event) })
 			apart("refusing for a closed task", func() { livestream.RefuseClosedTaskRequests(context.Background(), repo, mcpManager, event) })

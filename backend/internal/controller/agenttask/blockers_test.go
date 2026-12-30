@@ -46,24 +46,24 @@ func TestCheckBlockers(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name     string
-		task     model.Task
+		task     entity.Task
 		from     int64
 		ids      []int64
 		want     []int64
 		says     string
 		conflict bool
 	}{
-		{name: "none", task: model.Task{Status: "ongoing"}},
-		{name: "each once, in any workspace", task: model.Task{Status: "notstarted"}, ids: []int64{1, 2, 1, 3}, want: []int64{1, 2, 3}},
-		{name: "for a paused task", task: model.Task{Status: "paused"}, ids: []int64{1}, want: []int64{1}},
-		{name: "for a one-time schedule", task: model.Task{Status: "cron", CronSchedule: oneTime}, ids: []int64{1}, want: []int64{1}},
-		{name: "for a repeating one", task: model.Task{Status: "cron", CronSchedule: repeating}, ids: []int64{1}, says: "a repeating scheduled task cannot wait"},
-		{name: "for a started task", task: model.Task{Status: "ongoing"}, ids: []int64{1}, says: "this one is ongoing", conflict: true},
-		{name: "a repeating blocker", task: model.Task{Status: "notstarted"}, ids: []int64{1, 4}, says: id62(4) + " is a repeating scheduled task"},
-		{name: "too many", task: model.Task{Status: "notstarted"}, ids: many, says: "at most 20"},
-		{name: "an agent's own", task: model.Task{Status: "notstarted"}, from: here, ids: []int64{1, 3}, want: []int64{1, 3}},
-		{name: "an agent's, elsewhere", task: model.Task{Status: "notstarted"}, from: here, ids: []int64{2}, says: id62(2) + " is not in this workspace"},
-		{name: "an agent's, nowhere", task: model.Task{Status: "notstarted"}, from: here, ids: []int64{9}, says: id62(9) + " is not in this workspace"},
+		{name: "none", task: entity.Task{Status: "ongoing"}},
+		{name: "each once, in any workspace", task: entity.Task{Status: "notstarted"}, ids: []int64{1, 2, 1, 3}, want: []int64{1, 2, 3}},
+		{name: "for a paused task", task: entity.Task{Status: "paused"}, ids: []int64{1}, want: []int64{1}},
+		{name: "for a one-time schedule", task: entity.Task{Status: "cron", CronSchedule: oneTime}, ids: []int64{1}, want: []int64{1}},
+		{name: "for a repeating one", task: entity.Task{Status: "cron", CronSchedule: repeating}, ids: []int64{1}, says: "a repeating scheduled task cannot wait"},
+		{name: "for a started task", task: entity.Task{Status: "ongoing"}, ids: []int64{1}, says: "this one is ongoing", conflict: true},
+		{name: "a repeating blocker", task: entity.Task{Status: "notstarted"}, ids: []int64{1, 4}, says: id62(4) + " is a repeating scheduled task"},
+		{name: "too many", task: entity.Task{Status: "notstarted"}, ids: many, says: "at most 20"},
+		{name: "an agent's own", task: entity.Task{Status: "notstarted"}, from: here, ids: []int64{1, 3}, want: []int64{1, 3}},
+		{name: "an agent's, elsewhere", task: entity.Task{Status: "notstarted"}, from: here, ids: []int64{2}, says: id62(2) + " is not in this workspace"},
+		{name: "an agent's, nowhere", task: entity.Task{Status: "notstarted"}, from: here, ids: []int64{9}, says: id62(9) + " is not in this workspace"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t, model.Workspace{})
@@ -82,22 +82,22 @@ func TestCheckBlockers(t *testing.T) {
 
 	e := newEnv(t, model.Workspace{})
 	e.repo.EXPECT().ListTaskRows(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, nil)
-	if _, err := CheckBlockers(context.Background(), e.repo, model.Task{Status: "notstarted"}, 0, []int64{9}); !errors.Is(err, entity.ErrNotFound) {
+	if _, err := CheckBlockers(context.Background(), e.repo, entity.Task{Status: "notstarted"}, 0, []int64{9}); !errors.Is(err, entity.ErrNotFound) {
 		t.Errorf("a person's, not theirs: %v, want ErrNotFound", err)
 	}
 	boom := errors.New("boom")
 	e.repo.EXPECT().ListTaskRows(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, boom)
-	if _, err := CheckBlockers(context.Background(), e.repo, model.Task{Status: "notstarted"}, 0, []int64{9}); !errors.Is(err, boom) {
+	if _, err := CheckBlockers(context.Background(), e.repo, entity.Task{Status: "notstarted"}, 0, []int64{9}); !errors.Is(err, boom) {
 		t.Errorf("unread: %v, want its error", err)
 	}
 }
 
 func TestChangeBlockers(t *testing.T) {
 	boom := errors.New("boom")
-	task := model.Task{ID: 101, UserID: memUser, WorkspaceID: memParent, Status: "notstarted"}
+	task := entity.Task{ID: 101, UserID: memUser, WorkspaceID: memParent, Status: "notstarted"}
 	for _, tc := range []struct {
 		name        string
-		task        model.Task
+		task        entity.Task
 		add, remove []int64
 		stored      error // what the repository answers, when it is asked
 		asked       bool
@@ -108,7 +108,7 @@ func TestChangeBlockers(t *testing.T) {
 		{name: "neither", task: task, says: "addTaskIds or removeTaskIds is required"},
 		{name: "one in both", task: task, add: []int64{1}, remove: []int64{1}, says: id62(1) + " is in both"},
 		{name: "one that is not there", task: task, add: []int64{9}, says: "is not in this workspace"},
-		{name: "a started task's", task: model.Task{Status: "blocked"}, remove: []int64{1}, says: "this one is blocked", conflict: true},
+		{name: "a started task's", task: entity.Task{Status: "blocked"}, remove: []int64{1}, says: "this one is blocked", conflict: true},
 		{name: "itself", task: task, add: []int64{1}, asked: true, stored: &dataerr.BlockerLoop{Path: []int64{101, 101}}, says: "cannot wait on itself", conflict: true},
 		{name: "a loop", task: task, add: []int64{1}, asked: true, stored: &dataerr.BlockerLoop{Path: []int64{101, 1, 101}}, says: id62(101) + " → " + id62(1) + " → " + id62(101), conflict: true},
 		{name: "too many in all", task: task, add: []int64{1}, asked: true, stored: dataerr.ErrTooManyBlockers, says: "at most 20"},
@@ -119,9 +119,12 @@ func TestChangeBlockers(t *testing.T) {
 			e := newEnv(t, model.Workspace{})
 			e.repo.EXPECT().ListTaskRows(gomock.Any(), gomock.Any(), gomock.Any()).Return([]model.Task{{ID: 1, WorkspaceID: memParent}}, nil).MaxTimes(1)
 			if tc.asked {
-				read := tc.task
-				read.IfStatus = "notstarted"
-				e.repo.EXPECT().ChangeTaskBlockers(gomock.Any(), read, tc.add, tc.remove, int64(MaxBlockers)).Return(tc.stored)
+				e.repo.EXPECT().ChangeTaskBlockers(gomock.Any(), gomock.Any(), tc.add, tc.remove, int64(MaxBlockers)).DoAndReturn(func(_ context.Context, m model.Task, _, _ []int64, _ int64) error {
+					if m.ID != tc.task.ID || m.UserID != memUser || m.WorkspaceID != memParent || m.IfStatus != "notstarted" {
+						t.Errorf("changed %+v, want the task, if it is still not started", m)
+					}
+					return tc.stored
+				})
 			}
 			err := ChangeBlockers(context.Background(), e.repo, tc.task, memParent, tc.add, tc.remove)
 			switch {
@@ -151,7 +154,7 @@ func TestCheckRepeats(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t, model.Workspace{})
 			e.repo.EXPECT().ListTaskBlockers(gomock.Any(), memUser, int64(101)).Return(tc.blockedBy, tc.blocks, tc.err)
-			err := CheckRepeats(context.Background(), e.repo, model.Task{ID: 101, UserID: memUser})
+			err := CheckRepeats(context.Background(), e.repo, entity.Task{ID: 101, UserID: memUser})
 			if tc.says != "" {
 				refusedWith(t, err, tc.says, true)
 			} else if !errors.Is(err, tc.err) {

@@ -45,6 +45,13 @@ func (r *unreadLinks) ListTaskBlockers(ctx context.Context, userID, taskID int64
 	return r.Repository.ListTaskBlockers(ctx, userID, taskID)
 }
 
+func (r *unreadLinks) ListWaitingTasks(ctx context.Context, blockerID int64) ([]model.Task, error) {
+	if r.err != nil {
+		return nil, r.err
+	}
+	return r.Repository.ListWaitingTasks(ctx, blockerID)
+}
+
 type blockerEnv struct {
 	c      Controller
 	db     *gorm.DB
@@ -286,6 +293,33 @@ func TestStartedPausedTasksSayWhatTheyWaitOn(t *testing.T) {
 		}
 		if got := rs.Tasks[0]; got.Held() != (unread == nil) {
 			t.Errorf("unread %v: waiting on %d", unread, waitingOn(got))
+		}
+	}
+}
+
+// A deleted task holds nothing, and open pages hear of each that waited on it.
+func TestDeletingABlockerTellsOfTheTasksThatWaitedOnIt(t *testing.T) {
+	for _, unread := range []error{nil, errors.New("boom")} {
+		e := newBlockerEnv(t)
+		if _, err := e.update([]int64{10}, nil); err != nil {
+			t.Fatal(err)
+		}
+		e.events, e.repo.err = nil, unread
+		if _, err := e.c.DeleteTask(context.Background(), entity.DeleteTaskRequest{WorkspaceID: 1, TaskID: 10, UserID: testUserIDStr}); err != nil {
+			t.Fatal(err)
+		}
+		var told []int64
+		for _, ev := range e.events {
+			if ev.Action == entity.ActionTaskUpdate && !ev.StatusChanged && ev.WorkspaceID == 1 && ev.UserID == testUserID {
+				told = append(told, ev.ResourceID)
+			}
+		}
+		if want := unread == nil; slices.Equal(told, []int64{11}) != want {
+			t.Errorf("unread %v: told of %v, want task 11: %v", unread, told, want)
+		}
+		e.repo.err = nil
+		if got, err := e.c.GetTask(context.Background(), entity.GetTaskRequest{WorkspaceID: 1, TaskID: 11, UserID: testUserIDStr}); err != nil || got.Task.Held() || len(got.BlockedBy) != 0 {
+			t.Errorf("task 11 reads %+v, %v; want nothing holding it", got, err)
 		}
 	}
 }

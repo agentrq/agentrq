@@ -67,6 +67,10 @@ func (f *fakeAddOnRepo) FindUserByEmailFold(_ context.Context, email string) (mo
 
 func (f *fakeAddOnRepo) CountUsers(context.Context) (int64, error) { return 1, f.err }
 
+func (*fakeAddOnRepo) CountOpenBlockers(context.Context, []int64) (map[int64]int, error) {
+	return nil, nil
+}
+
 func (f *fakeAddOnRepo) ListMessages(context.Context, int64) ([]model.Message, error) {
 	return nil, f.err
 }
