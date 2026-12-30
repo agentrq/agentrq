@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"github.com/glebarez/sqlite"
@@ -20,7 +21,49 @@ import (
 
 type gateOf struct{ err error }
 
-func (g gateOf) Allow(ctx context.Context) (bool, error) { return writepass.Admin(ctx), g.err }
+func (g gateOf) Allow(ctx context.Context) (bool, func(), error) {
+	return writepass.Admin(ctx), func() {}, g.err
+}
+
+// counting lets every write go, and counts those that are not over.
+type counting struct{ open, all int }
+
+func (c *counting) Allow(context.Context) (bool, func(), error) {
+	c.open, c.all = c.open+1, c.all+1
+	return false, sync.OnceFunc(func() { c.open-- }), nil
+}
+
+// A write let go says when it is over, however it ends.
+func TestEveryWriteSaysWhenItIsOver(t *testing.T) {
+	c := &counting{}
+	db := guardedFile(t, c)
+	for _, fail := range []error{nil, errors.New("rolled back")} {
+		if err := db.Transaction(func(tx *gorm.DB) error {
+			if c.open != 1 {
+				t.Errorf("%d open in a transaction", c.open)
+			}
+			return fail
+		}); !errors.Is(err, fail) {
+			t.Error(err)
+		}
+	}
+	if _, err := db.ConnPool.ExecContext(t.Context(), "INSERT INTO notes VALUES (1)"); err != nil {
+		t.Error(err)
+	}
+	rows, err := db.ConnPool.QueryContext(t.Context(), "INSERT INTO notes VALUES (1) RETURNING id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = rows.Close()
+	gone, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := db.WithContext(gone).Transaction(func(*gorm.DB) error { return nil }); err == nil {
+		t.Error("a transaction of a caller that left")
+	}
+	if c.open != 0 || c.all != 5 {
+		t.Errorf("%d of %d still open", c.open, c.all)
+	}
+}
 
 func guardedFile(t *testing.T, gate Gate) *gorm.DB {
 	t.Helper()

@@ -37,9 +37,10 @@ const (
 
 // Gate says whether a write may go to the database now: it returns at once,
 // waits, or answers why not. pass is whether the guards on the tables let it
-// through too, as an admin's.
+// through too, as an admin's. Unless it answers why not, done says that the
+// write is over: the guards wait for those let go before.
 type Gate interface {
-	Allow(ctx context.Context) (pass bool, err error)
+	Allow(ctx context.Context) (pass bool, done func(), err error)
 }
 
 // guard is the pool every write passes: it asks the gate, gives an admin's
@@ -78,9 +79,9 @@ func SetGate(db *gorm.DB, gate Gate) error {
 // GetDBConn is the pool behind it, for db.DB().
 func (g *guard) GetDBConn() (*sql.DB, error) { return g.DB, nil }
 
-func (g *guard) allow(ctx context.Context) (pass bool, err error) {
+func (g *guard) allow(ctx context.Context) (pass bool, done func(), err error) {
 	if g.gate == nil {
-		return writepass.Admin(ctx), nil
+		return writepass.Admin(ctx), func() {}, nil
 	}
 	return g.gate.Allow(ctx)
 }
@@ -91,18 +92,19 @@ func (g *guard) BeginTx(ctx context.Context, opts *sql.TxOptions) (gorm.ConnPool
 	if opts != nil && opts.ReadOnly {
 		return g.DB.BeginTx(ctx, opts)
 	}
-	pass, err := g.allow(ctx)
+	pass, done, err := g.allow(ctx)
 	if err != nil {
 		return nil, err
 	}
 	tx, err := g.DB.BeginTx(ctx, opts)
 	if err != nil {
+		done()
 		return nil, err
 	}
-	t := &guardedTx{Tx: tx}
+	t := &guardedTx{Tx: tx, done: done}
 	if pass {
 		if err := t.pass(ctx, g.postgres); err != nil {
-			_ = tx.Rollback()
+			_ = t.Rollback()
 			return nil, fmt.Errorf("give an admin's write its pass: %w", err)
 		}
 	}
@@ -115,10 +117,11 @@ func (g *guard) ExecContext(ctx context.Context, query string, args ...any) (sql
 	if !writes(query) {
 		return g.DB.ExecContext(ctx, query, args...)
 	}
-	pass, err := g.allow(ctx)
+	pass, done, err := g.allow(ctx)
 	if err != nil {
 		return nil, err
 	}
+	defer done()
 	if !pass {
 		return g.DB.ExecContext(ctx, query, args...)
 	}
@@ -140,9 +143,11 @@ func (g *guard) ExecContext(ctx context.Context, query string, args ...any) (sql
 // maintenance unless its caller opens one.
 func (g *guard) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
 	if writes(query) {
-		if _, err := g.allow(ctx); err != nil {
+		_, done, err := g.allow(ctx)
+		if err != nil {
 			return nil, err
 		}
+		defer done()
 	}
 	rows, err := g.DB.QueryContext(ctx, query, args...)
 	return rows, refusal(err)
@@ -151,6 +156,7 @@ func (g *guard) QueryContext(ctx context.Context, query string, args ...any) (*s
 // guardedTx is a transaction of guard's.
 type guardedTx struct {
 	*sql.Tx
+	done func()
 	// passed is whether a pass row is to be taken out again.
 	passed bool
 }
@@ -174,7 +180,13 @@ func (t *guardedTx) QueryContext(ctx context.Context, query string, args ...any)
 	return rows, refusal(err)
 }
 
+func (t *guardedTx) Rollback() error {
+	defer t.done()
+	return t.Tx.Rollback()
+}
+
 func (t *guardedTx) Commit() error {
+	defer t.done()
 	if t.passed {
 		// The one that ends maintenance has dropped the table.
 		if _, err := t.Exec(sqlPassRowRemoved); err != nil && !strings.Contains(err.Error(), "no such table") {

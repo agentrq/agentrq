@@ -141,7 +141,7 @@ func serve(t *testing.T, dsn, name string) *server {
 		Repository: s.repo, ID: name, Name: name, Release: "v1",
 		Closing: func() { s.closing.Add(1) }, Ended: func() { s.ended.Add(1) },
 		Idle: func() bool { return !s.busy.Load() }, Flush: func() { s.flush.Add(1) },
-		Poll: 10 * time.Millisecond, Settle: 30 * time.Millisecond, DrainLimit: 2 * time.Second, GuardEvery: 20 * time.Millisecond,
+		Poll: 10 * time.Millisecond, Settle: 150 * time.Millisecond, DrainLimit: 2 * time.Second, GuardEvery: 20 * time.Millisecond,
 	}).(*controller)
 	must(t, dbconn.SetGate(db, s))
 	ctx, cancel := context.WithCancel(context.Background())
@@ -215,7 +215,7 @@ func TestBothServersFollow(t *testing.T) {
 			t.Errorf("a request's write: %v", err)
 		}
 		must(t, s.write(writepass.WithAdmin(t.Context())))
-		if pass, err := s.Allow(writepass.WithServer(t.Context())); pass || err != nil {
+		if pass, _, err := s.Allow(writepass.WithServer(t.Context())); pass || err != nil {
 			t.Errorf("the cluster's own write: %v, %v", pass, err)
 		}
 		if s.closing.Load() != 1 || s.flush.Load() != 1 || s.ended.Load() != 0 {
@@ -366,6 +366,43 @@ func TestAGuardThatCannotBePutOn(t *testing.T) {
 	must(t, <-done)
 	if st := s.quiet(t); st.Problem != "" {
 		t.Errorf("still told: %s", st.Problem)
+	}
+}
+
+// A write let go before the guards is waited for, though no round has it: they
+// would fail it.
+func TestWaitsForAWriteUnderWay(t *testing.T) {
+	for _, how := range []string{"written", "ended", "stopped", "too long"} {
+		t.Run(how, func(t *testing.T) {
+			s := serve(t, database(t), "a")
+			if how == "too long" {
+				s.p.DrainLimit = 100 * time.Millisecond
+			}
+			_, done, err := s.Allow(t.Context())
+			must(t, err)
+			must(t, s.Start(t.Context(), entity.MaintenanceRequest{}))
+			eventually(t, "held", func() bool { s.mu.Lock(); defer s.mu.Unlock(); return s.held })
+			time.Sleep(50 * time.Millisecond)
+			if st, err := s.Status(t.Context()); err != nil || st.Phase != entity.MaintenanceClosing || st.Servers[0].Drained {
+				t.Errorf("%+v, %v", st, err)
+			}
+			switch how {
+			case "written":
+				done()
+				if st := s.quiet(t); !st.Servers[0].Drained {
+					t.Error("not finished, though it was written")
+				}
+			case "ended":
+				must(t, s.End(t.Context()))
+				must(t, s.write(t.Context()))
+			case "stopped":
+				s.stop()
+			default:
+				if st := s.quiet(t); st.Servers[0].Drained {
+					t.Error("finished with a write under way")
+				}
+			}
+		})
 	}
 }
 

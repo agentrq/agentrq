@@ -62,7 +62,7 @@ type (
 		Admit() (leave func(), ok bool)
 		// Allow is dbconn.Gate: an admin's write passes, a request's is refused
 		// once it is on, and a job's waits until it is over.
-		Allow(ctx context.Context) (pass bool, err error)
+		Allow(ctx context.Context) (pass bool, done func(), err error)
 		// Build runs a step of a server's start whose writes carry no mark and
 		// cannot wait: they pass as an admin's. An earlier start of this same
 		// release has made them, so they change nothing.
@@ -122,7 +122,9 @@ type (
 		// seen is when this server learned of the round.
 		seen             time.Time
 		requests, rounds int
-		waitingFor       string
+		// writes are those let go that are not over.
+		writes     int
+		waitingFor string
 		// problem is why the guards could not be put on, last time.
 		problem string
 		// left is whether guards may be left on the tables, which let
@@ -277,29 +279,32 @@ func (c *controller) done(n *int) {
 	*n--
 }
 
-func (c *controller) Allow(ctx context.Context) (bool, error) {
+func (c *controller) Allow(ctx context.Context) (bool, func(), error) {
 	if writepass.Admin(ctx) || writepass.Server(ctx) {
-		return writepass.Admin(ctx), nil
+		return writepass.Admin(ctx), func() {}, nil
 	}
 	for {
 		c.mu.Lock()
 		held, over, building := c.held, c.over, c.building
+		if !held {
+			c.writes++
+		}
 		c.mu.Unlock()
 		if !held {
-			return false, nil
+			return false, sync.OnceFunc(func() { c.done(&c.writes) }), nil
 		}
 		if writepass.Request(ctx) {
-			return false, entity.ErrMaintenance
+			return false, nil, entity.ErrMaintenance
 		}
 		if building {
-			return true, nil
+			return true, func() {}, nil
 		}
 		select {
 		case <-over:
 		case <-c.stop:
-			return false, entity.ErrMaintenance
+			return false, nil, entity.ErrMaintenance
 		case <-ctx.Done():
-			return false, ctx.Err()
+			return false, nil, ctx.Err()
 		}
 	}
 }
@@ -463,13 +468,37 @@ func (c *controller) drain(round int64, over, closed <-chan struct{}) {
 		c.held = true
 	}
 	c.mu.Unlock()
-	if !mine {
+	if !mine || !c.written(ctx, over) {
 		return
 	}
 	if err := c.p.Repository.Drained(context.WithoutCancel(ctx), c.p.ID, round); err != nil {
 		zlog.Warn().Err(err).Msg("maintenance: could not note that this server has finished")
 	}
 	c.look()
+}
+
+// written waits for the writes let go before they were held, which the guards
+// would fail: SQLite may have one wait seconds for its lock.
+func (c *controller) written(ctx context.Context, over <-chan struct{}) bool {
+	tick := time.NewTicker(time.Millisecond)
+	defer tick.Stop()
+	for {
+		c.mu.Lock()
+		left := c.writes
+		c.mu.Unlock()
+		if left == 0 {
+			return true
+		}
+		select {
+		case <-tick.C:
+		case <-over:
+			return false
+		case <-c.stop:
+			return false
+		case <-ctx.Done():
+			return false
+		}
+	}
 }
 
 func (c *controller) finished(closed <-chan struct{}) bool {

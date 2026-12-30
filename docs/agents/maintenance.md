@@ -13,6 +13,9 @@
   copies the mark, or that work hangs until maintenance is over. The mark ends
   with the request: what it left running is a job. Fiber's adaptor drops the
   context, so `maintenancegate.Mark` sets it again inside.
+- **A server says it has finished once the writes it let go are over**
+  (`Gate.Allow`'s done). SQLite may have one wait seconds for its lock, and the
+  guards would then fail a job that had been let through.
 - **A job begins each round with `writepass.Begin`** (`addon.Round` in an
   add-on), before it reads what it will write or takes an item off a queue, and
   ends it before it waits. Without it the job waits at its first write with old
