@@ -202,6 +202,9 @@ func FromErrorToStatus(err error) (int, string) {
 			code = http.StatusConflict
 		}
 		msg = handOffErr.Message
+	} else if errors.Is(err, entity.ErrAccountExportBusy) {
+		code = http.StatusServiceUnavailable
+		msg = entity.ErrAccountExportBusy.Error()
 	} else if errors.As(err, &exportErr) {
 		code = http.StatusTooManyRequests
 		msg = exportErr.Error()

@@ -104,3 +104,12 @@ func TestFromErrorToStatus_ARefusedSchedule(t *testing.T) {
 		}
 	}
 }
+
+// One that found the server busy says so, and not that the account has had its
+// exports.
+func TestFromErrorToHTTPResponse_AnExportThatFoundNoTurn(t *testing.T) {
+	body, status := FromErrorToHTTPResponse(entity.ErrAccountExportBusy)
+	if status != http.StatusServiceUnavailable || !strings.Contains(string(body), "try again in a minute") {
+		t.Errorf("answered %d %s", status, body)
+	}
+}

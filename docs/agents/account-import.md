@@ -27,6 +27,10 @@ transaction in `repository/base`.
   one file at a time on a server** are what keeps an import within 400 MB on a
   1 GB server. The counts matter as much as the bytes: many empty records cost
   more memory than a few large ones. Measure before raising one.
+- **An export holds a part at a time, and takes the import's turn**
+  (`bigwork`): whole, two of a large account ended a 1 GB server. Its parts
+  come in the file's order, and only the gzipped file is held, as its answer
+  begins with what an import would not take.
 - **An add-on's section may be 64 MB, any other record 16 MB.** A larger section
   is read to nowhere, so it never costs the rest of the file. The export says
   what an import would not take (`TooLargeToImport`): a new limit goes there too.

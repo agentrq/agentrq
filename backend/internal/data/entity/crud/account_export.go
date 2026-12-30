@@ -25,6 +25,10 @@ func (e *AccountExportThrottled) Error() string {
 	return fmt.Sprintf("Your data can be exported %d times a day", e.Limit)
 }
 
+// ErrAccountExportBusy is an export refused because the server wrote or read
+// other accounts' files for too long.
+const ErrAccountExportBusy err = "The server is working on other exports and imports; try again in a minute"
+
 // AccountExportVersion is the shape of an export; it changes when a field
 // changes meaning or goes, not when one is added.
 const AccountExportVersion = 1
@@ -74,6 +78,11 @@ type (
 		Tasks           []AccountExportTask
 		// Sections are the add-ons', by name.
 		Sections map[string]AccountExportSection
+	}
+
+	// AccountExported is how an export ended.
+	AccountExported struct {
+		ExportedAt time.Time
 		// Notes say what is missing from the file, a sentence each in plain
 		// ASCII, for the person who takes it: the file has none.
 		Notes []string

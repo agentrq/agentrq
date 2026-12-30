@@ -5,6 +5,7 @@
 package api
 
 import (
+	"bytes"
 	"compress/gzip"
 	"context"
 	"encoding/json"
@@ -31,19 +32,23 @@ type exportCrud struct {
 	err      error
 	saw      entity.ExportAccountDataRequest
 	sections map[string]entity.AccountExportSection
+	notes    []string
 }
 
-func (e *exportCrud) ExportAccountData(_ context.Context, req entity.ExportAccountDataRequest) (*entity.AccountExport, error) {
+func (e *exportCrud) ExportAccountData(_ context.Context, req entity.ExportAccountDataRequest, write func(*entity.AccountExport) error) (*entity.AccountExported, error) {
 	e.saw = req
+	at := time.Date(2026, 11, 28, 18, 0, 0, 0, time.UTC)
+	if err := write(&entity.AccountExport{Version: entity.AccountExportVersion, ExportedAt: at, Profile: entity.AccountExportProfile{Email: req.Email, Name: req.Name}}); err != nil {
+		return nil, err
+	}
+	// It may fail with half of the file written.
 	if e.err != nil {
 		return nil, e.err
 	}
-	return &entity.AccountExport{
-		Sections:   e.sections,
-		Version:    entity.AccountExportVersion,
-		ExportedAt: time.Date(2026, 11, 28, 18, 0, 0, 0, time.UTC),
-		Profile:    entity.AccountExportProfile{Email: req.Email, Name: req.Name},
-	}, nil
+	if err := write(&entity.AccountExport{ExportedAt: at, Sections: e.sections}); err != nil {
+		return nil, err
+	}
+	return &entity.AccountExported{ExportedAt: at, Notes: e.notes}, nil
 }
 
 func exportRequest(t *testing.T, c crud.Controller, locals map[string]any) *http.Response {
@@ -56,7 +61,7 @@ func exportRequest(t *testing.T, c crud.Controller, locals map[string]any) *http
 		}
 		return ctx.Next()
 	})
-	h := &handler{crud: c, router: app.Group("")}
+	h := &handler{crud: c, router: app.Group(""), exports: newExportFiles()}
 	h.registerAccountRoutes()
 	res, err := app.Test(httptest.NewRequest(http.MethodGet, "/account/export", nil))
 	if err != nil {
@@ -148,7 +153,7 @@ func TestExportAccountData_IsOfTheAccountWorkedOn(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			tokens := auth.NewTokenService(auth.TokenConfig{APISecret: "api", MCPSecret: "mcp"})
 			c := &exportCrud{}
-			h := &handler{crud: c, tokenSvc: tokens, addOnAuthn: &addon.Authn{NoAccount: &addon.NoAccount{}},
+			h := &handler{crud: c, exports: newExportFiles(), tokenSvc: tokens, addOnAuthn: &addon.Authn{NoAccount: &addon.NoAccount{}},
 				authn: auth.NewAddOnAuthenticator(tokens, 0, func(context.Context, string) (auth.Identity, error) {
 					who := auth.Identity{PersonID: person}
 					if tc.account != person {
@@ -211,5 +216,75 @@ func TestExportAccountData_SaysWhatAnImportWouldNotTake(t *testing.T) {
 	var notes []string
 	if err := json.Unmarshal([]byte(res.Header.Get(_exportNotesHeader)), &notes); err != nil || len(notes) != 1 || !strings.Contains(notes[0], "leave out the projects") {
 		t.Errorf("answered %d with %q, %v", res.StatusCode, notes, err)
+	}
+}
+
+// Files wait in memory for who takes them slowly, so there are only so many: a
+// place is free again once its file was sent, or failed, and who waits too
+// long is told to come again, with nothing asked of the controller.
+func TestExportAccountData_HoldsSoManyFiles(t *testing.T) {
+	before := _exportWait
+	_exportWait = time.Millisecond
+	t.Cleanup(func() { _exportWait = before })
+	files := newExportFiles()
+	app := fiber.New()
+	c := &exportCrud{}
+	h := &handler{crud: c, router: app.Group(""), exports: files}
+	h.registerAccountRoutes()
+	get := func() *http.Response {
+		res, err := app.Test(httptest.NewRequest(http.MethodGet, "/account/export", nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	for i := range 2 * _exportsHeld {
+		c.err = nil
+		if i%2 == 1 {
+			c.err = errors.New("away")
+		}
+		if res := get(); (res.StatusCode == http.StatusOK) != (c.err == nil) {
+			t.Fatalf("export %d answered %d", i, res.StatusCode)
+		}
+	}
+	for range _exportsHeld {
+		file, err := files.hold(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer file.Close()
+	}
+	c.saw = entity.ExportAccountDataRequest{UserID: "nobody"}
+	res := get()
+	body, _ := io.ReadAll(res.Body)
+	if res.StatusCode != http.StatusServiceUnavailable || !strings.Contains(string(body), "try again in a minute") || c.saw.UserID != "nobody" {
+		t.Errorf("answered %d %s, and asked for %+v", res.StatusCode, body, c.saw)
+	}
+	// With one, the web app stops all its calls until then.
+	if got := res.Header.Get(fiber.HeaderRetryAfter); got != "" {
+		t.Errorf("Retry-After %q, want none", got)
+	}
+}
+
+func TestExportFile_IsReadAsItWasWritten(t *testing.T) {
+	left := 0
+	f := &exportFile{leave: func() { left++ }}
+	var want bytes.Buffer
+	for i := range 40 {
+		p := bytes.Repeat([]byte{byte(i)}, i*2_000)
+		want.Write(p)
+		if n, err := f.Write(p); n != len(p) || err != nil {
+			t.Fatalf("wrote %d, %v", n, err)
+		}
+	}
+	if f.size != want.Len() || len(f.pieces) != want.Len()/_exportPiece+1 {
+		t.Errorf("holds %d bytes in %d pieces, want %d", f.size, len(f.pieces), want.Len())
+	}
+	got, err := io.ReadAll(f)
+	if err != nil || !bytes.Equal(got, want.Bytes()) || len(f.pieces) != 0 {
+		t.Errorf("read %d bytes, %v, and %d pieces are left", len(got), err, len(f.pieces))
+	}
+	if f.Close(); left != 1 {
+		t.Error("its place was not given up")
 	}
 }

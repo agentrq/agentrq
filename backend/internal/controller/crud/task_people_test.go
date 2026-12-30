@@ -71,7 +71,7 @@ func TestExportAccountData_NamesThePeople(t *testing.T) {
 	}, nil)
 	e.repo.EXPECT().SystemListUsers(gomock.Any(), []int64{3, 5}).Return([]model.User{{ID: 3, Name: "Ada"}}, nil)
 
-	rs, err := e.controller.ExportAccountData(context.Background(), exportRequest())
+	rs, err := exportWhole(e.controller, exportRequest())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +89,7 @@ func TestExportAccountData_ReportsAFailedRead_OfTheNames(t *testing.T) {
 	e.repo.EXPECT().ExportTasks(gomock.Any(), testUserID, int64(0), exportTaskPage).Return([]model.Task{{ID: 1, CreatedByUserID: 5}}, nil)
 	e.repo.EXPECT().ExportMessages(gomock.Any(), []int64{1}).Return(nil, nil)
 	e.repo.EXPECT().SystemListUsers(gomock.Any(), []int64{5}).Return(nil, failed)
-	if _, err := e.controller.ExportAccountData(context.Background(), exportRequest()); !errors.Is(err, failed) {
+	if _, err := exportWhole(e.controller, exportRequest()); !errors.Is(err, failed) {
 		t.Errorf("ExportAccountData returned %v, want the failed read's error", err)
 	}
 }

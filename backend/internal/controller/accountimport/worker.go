@@ -17,6 +17,7 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
+	"github.com/agentrq/agentrq/backend/internal/service/bigwork"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 )
 
@@ -72,12 +73,11 @@ func (c *controller) workQueue(ctx context.Context) {
 // false when there is nothing more to do now.
 func (c *controller) next(ctx context.Context) bool {
 	defer recovery.Log("account import: running the queue")
-	select {
-	case c.work <- struct{}{}:
-		defer func() { <-c.work }()
-	case <-ctx.Done():
+	leave, ok := c.Work.Take(ctx, 0)
+	if !ok {
 		return false
 	}
+	defer leave()
 	now := time.Now().UTC()
 	m, ok, err := c.Repository.ClaimAccountImportJob(ctx, now, now.Add(-staleAfter))
 	if err != nil {
@@ -89,7 +89,7 @@ func (c *controller) next(ctx context.Context) bool {
 	if !ok {
 		return false
 	}
-	defer lighter()()
+	defer bigwork.Lighter()()
 	return c.run(ctx, mapper.FromAccountImportJobModelToEntity(m))
 }
 

@@ -18,6 +18,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/avatar"
+	"github.com/agentrq/agentrq/backend/internal/service/bigwork"
 	"github.com/agentrq/agentrq/backend/internal/service/githubapp"
 	"github.com/agentrq/agentrq/backend/internal/service/gitlabapp"
 	"github.com/agentrq/agentrq/backend/internal/service/gitsync"
@@ -46,7 +47,10 @@ type (
 	}
 
 	Params struct {
-		IDGen      idgen.Service
+		IDGen idgen.Service
+		// BigWork is the server's one place for a whole account's data, which
+		// an import takes too. Nil makes one.
+		BigWork    *bigwork.Turns
 		Repository base.Repository
 		Storage    storage.Service
 		// SkillStorage holds skill file content. Nil falls back to Storage.
@@ -201,6 +205,7 @@ type (
 	controller struct {
 		turns Turns // see Params.Turns
 		// started is when this server did: what it heard of agents begins then.
+		bigWork *bigwork.Turns
 		started time.Time
 
 		shown      *shownFiles
@@ -289,7 +294,12 @@ func New(p Params) Controller {
 	if panoStorage == nil {
 		panoStorage = p.Storage
 	}
+	bigWork := p.BigWork
+	if bigWork == nil {
+		bigWork = bigwork.New(1)
+	}
 	return &controller{
+		bigWork:    bigWork,
 		shown:      newShownFiles(),
 		started:    time.Now(),
 		idgen:      p.IDGen,

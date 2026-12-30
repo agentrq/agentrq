@@ -212,8 +212,8 @@ type Repository interface {
 	ForgetAccountExport(ctx context.Context, id int64) error
 	ListAccountExportsSince(ctx context.Context, userID int64, since time.Time) ([]time.Time, error)
 	ExportPresets(ctx context.Context, userID int64) ([]model.Preset, error)
-	ExportMemories(ctx context.Context, userID int64) ([]model.Memory, error)
-	ExportPanoDocs(ctx context.Context, userID int64, now time.Time) ([]model.PanoDoc, error)
+	ExportMemories(ctx context.Context, userID, afterWorkspace int64, afterName string, limit int) ([]model.Memory, error)
+	ExportPanoDocs(ctx context.Context, userID int64, now time.Time, afterID int64, limit int) ([]model.PanoDoc, error)
 	ExportEventTriggers(ctx context.Context, userID int64) ([]model.EventTrigger, error)
 	ExportWorkflowSteps(ctx context.Context, userID int64) ([]model.WorkflowStep, error)
 	ExportTasks(ctx context.Context, userID, afterID int64, limit int) ([]model.Task, error)

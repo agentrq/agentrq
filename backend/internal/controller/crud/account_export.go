@@ -14,6 +14,7 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
+	"github.com/agentrq/agentrq/backend/internal/service/bigwork"
 	"github.com/agentrq/agentrq/backend/internal/service/idgen"
 	"github.com/mustafaturan/monoflake"
 )
@@ -28,14 +29,23 @@ const DefaultAccountMaxExportsPerDay = 2
 // exportWindow is the window AccountMaxExportsPerDay counts over.
 const exportWindow = 24 * time.Hour
 
-// exportTaskPage is how many tasks, with their messages, an export reads at
-// a time.
-const exportTaskPage = 500
+// How much an export reads at a time: tasks with their messages, memories,
+// and Pano docs.
+const (
+	exportTaskPage   = 100
+	exportMemoryPage = 100
+	exportDocPage    = 10
+)
+
+// exportWait is how long an export waits for its turn: with the wait for room
+// for its file, less than the minute a proxy gives a request. A test's is
+// shorter.
+var exportWait = 25 * time.Second
 
 // AccountExportController gathers everything an account owns, for the person
 // to download.
 type AccountExportController interface {
-	ExportAccountData(ctx context.Context, req entity.ExportAccountDataRequest) (*entity.AccountExport, error)
+	ExportAccountData(ctx context.Context, req entity.ExportAccountDataRequest, write func(part *entity.AccountExport) error) (*entity.AccountExported, error)
 }
 
 // ExportAccountData counts the download against AccountMaxExportsPerDay,
@@ -43,94 +53,47 @@ type AccountExportController interface {
 // (archived too), memories, Pano docs, events with their triggers and
 // workflows, skills with their files, and every task with its conversation.
 // Attachments are left out: they are downloaded where they are shown.
-func (c *controller) ExportAccountData(ctx context.Context, req entity.ExportAccountDataRequest) (*entity.AccountExport, error) {
+//
+// It hands write a part at a time, in the order of the file, and keeps none:
+// a large account would take most of a small server's memory. For the same
+// reason a server writes one export at a time, and none while it reads an
+// import; who waits too long gets entity.ErrAccountExportBusy, uncounted.
+func (c *controller) ExportAccountData(ctx context.Context, req entity.ExportAccountDataRequest, write func(part *entity.AccountExport) error) (*entity.AccountExported, error) {
 	uid := monoflake.IDFromBase62(req.UserID).Int64()
 	if uid == 0 {
 		return nil, fmt.Errorf("invalid request")
 	}
+	leave, ok := c.bigWork.Take(ctx, exportWait)
+	if !ok {
+		return nil, entity.ErrAccountExportBusy
+	}
+	defer leave()
+	defer bigwork.Lighter()()
 	person := cmp.Or(monoflake.IDFromBase62(req.PersonID).Int64(), uid)
 	now := time.Now().UTC()
 	if err := c.countAccountExport(ctx, uid, now); err != nil {
 		return nil, err
 	}
-	out := &entity.AccountExport{
-		Version:    entity.AccountExportVersion,
-		ExportedAt: now,
-		Profile:    entity.AccountExportProfile{ID: person, Email: req.Email, Name: req.Name},
-		Presets:    []entity.AccountExportPreset{},
-		Workspaces: []entity.AccountExportWorkspace{},
-		Memories:   []entity.AccountExportMemory{},
-		PanoDocs:   []entity.AccountExportPanoDoc{},
-		Tasks:      []entity.AccountExportTask{},
-
-		OrganizationName: req.OrganizationName,
-	}
-
+	x := &accountExport{c: c, uid: uid, now: now, write: write}
 	settings, err := c.repository.ListAccountSettings(ctx, person)
 	if err != nil {
 		return nil, err
 	}
-	out.Settings = accountSettingsOf(settings)
-
-	presets, err := c.repository.ExportPresets(ctx, uid)
-	if err != nil {
+	// The first part, which alone says whose the file is.
+	if err := write(&entity.AccountExport{
+		Version:          entity.AccountExportVersion,
+		ExportedAt:       now,
+		Profile:          entity.AccountExportProfile{ID: person, Email: req.Email, Name: req.Name},
+		OrganizationName: req.OrganizationName,
+		Settings:         accountSettingsOf(settings),
+	}); err != nil {
 		return nil, err
 	}
-	for _, p := range presets {
-		out.Presets = append(out.Presets, entity.AccountExportPreset{WorkspaceID: p.WorkspaceID, Name: p.Name, Body: p.Body, CreatedAt: p.CreatedAt})
-	}
-
-	workspaces, err := c.repository.ListWorkspaces(ctx, uid, true)
-	if err != nil {
-		return nil, err
-	}
-	for _, w := range workspaces {
-		out.Workspaces = append(out.Workspaces, mapper.FromWorkspaceEntityToAccountExport(mapper.FromWorkspaceModelToWorkspaceEntity(w)))
-	}
-
-	memories, err := c.repository.ExportMemories(ctx, uid)
-	if err != nil {
-		return nil, err
-	}
-	for _, m := range memories {
-		out.Memories = append(out.Memories, entity.AccountExportMemory{WorkspaceID: m.WorkspaceID, Name: m.Name, Content: m.Content, UpdatedAt: m.UpdatedAt})
-	}
-
-	docs, err := c.repository.ExportPanoDocs(ctx, uid, now)
-	if err != nil {
-		return nil, err
-	}
-	for _, d := range docs {
-		out.PanoDocs = append(out.PanoDocs, entity.AccountExportPanoDoc{ID: d.ID, Title: d.Title, Markdown: d.Markdown, CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt})
-	}
-
-	if err := c.exportEvents(ctx, uid, out); err != nil {
-		return nil, err
-	}
-	if err := c.exportSkills(ctx, uid, out); err != nil {
-		return nil, err
-	}
-
-	for after := int64(0); ; {
-		tasks, err := c.repository.ExportTasks(ctx, uid, after, exportTaskPage)
-		if err != nil {
+	for _, step := range []func(context.Context) error{x.presets, x.workspaces, x.memories, x.panoDocs, x.events, x.skills, x.tasks, x.sections} {
+		if err := step(ctx); err != nil {
 			return nil, err
 		}
-		if len(tasks) == 0 {
-			break
-		}
-		if err := c.appendExportTasks(ctx, out, tasks); err != nil {
-			return nil, err
-		}
-		if len(tasks) < exportTaskPage {
-			break
-		}
-		after = tasks[len(tasks)-1].ID
 	}
-	if out.Sections, err = c.exportSections(ctx, uid); err != nil {
-		return nil, err
-	}
-	dropLater(out)
 	// Who asked, the person, is emailed that the data was taken, from this
 	// event.
 	c.emitEvent(ctx, entity.CRUDEvent{
@@ -140,12 +103,119 @@ func (c *controller) ExportAccountData(ctx context.Context, req entity.ExportAcc
 		ResourceID:   person,
 		Actor:        entity.ActorHuman,
 	})
-	return out, nil
+	return &entity.AccountExported{ExportedAt: now, Notes: x.notes}, nil
+}
+
+// accountExport is one export under way.
+type accountExport struct {
+	c     *controller
+	uid   int64
+	now   time.Time
+	write func(part *entity.AccountExport) error
+	notes []string
+}
+
+// part writes e without what was made after the export began.
+func (x *accountExport) part(e entity.AccountExport) error {
+	e.ExportedAt = x.now
+	dropLater(&e)
+	return x.write(&e)
+}
+
+func (x *accountExport) presets(ctx context.Context) error {
+	presets, err := x.c.repository.ExportPresets(ctx, x.uid)
+	if err != nil {
+		return err
+	}
+	var out entity.AccountExport
+	for _, p := range presets {
+		out.Presets = append(out.Presets, entity.AccountExportPreset{WorkspaceID: p.WorkspaceID, Name: p.Name, Body: p.Body, CreatedAt: p.CreatedAt})
+	}
+	return x.part(out)
+}
+
+func (x *accountExport) workspaces(ctx context.Context) error {
+	workspaces, err := x.c.repository.ListWorkspaces(ctx, x.uid, true)
+	if err != nil {
+		return err
+	}
+	var out entity.AccountExport
+	for _, w := range workspaces {
+		out.Workspaces = append(out.Workspaces, mapper.FromWorkspaceEntityToAccountExport(mapper.FromWorkspaceModelToWorkspaceEntity(w)))
+	}
+	return x.part(out)
+}
+
+// pages writes what read answers for the row before it, nil at first, until a
+// page is not full.
+func pages[M any](full int, read func(last *M) ([]M, error), write func([]M) error) error {
+	for last := (*M)(nil); ; {
+		page, err := read(last)
+		if err != nil || len(page) == 0 {
+			return err
+		}
+		if err := write(page); err != nil || len(page) < full {
+			return err
+		}
+		last = &page[len(page)-1]
+	}
+}
+
+func (x *accountExport) memories(ctx context.Context) error {
+	return pages(exportMemoryPage, func(last *model.Memory) ([]model.Memory, error) {
+		if last == nil {
+			last = &model.Memory{}
+		}
+		return x.c.repository.ExportMemories(ctx, x.uid, last.WorkspaceID, last.Name, exportMemoryPage)
+	}, func(memories []model.Memory) error {
+		var out entity.AccountExport
+		for _, m := range memories {
+			out.Memories = append(out.Memories, entity.AccountExportMemory{WorkspaceID: m.WorkspaceID, Name: m.Name, Content: m.Content, UpdatedAt: m.UpdatedAt})
+		}
+		return x.part(out)
+	})
+}
+
+func (x *accountExport) panoDocs(ctx context.Context) error {
+	return pages(exportDocPage, func(last *model.PanoDoc) ([]model.PanoDoc, error) {
+		if last == nil {
+			last = &model.PanoDoc{}
+		}
+		return x.c.repository.ExportPanoDocs(ctx, x.uid, x.now, last.ID, exportDocPage)
+	}, func(docs []model.PanoDoc) error {
+		var out entity.AccountExport
+		for _, d := range docs {
+			out.PanoDocs = append(out.PanoDocs, entity.AccountExportPanoDoc{ID: d.ID, Title: d.Title, Markdown: d.Markdown, CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt})
+		}
+		return x.part(out)
+	})
+}
+
+func (x *accountExport) events(ctx context.Context) error {
+	var out entity.AccountExport
+	if err := x.c.exportEvents(ctx, x.uid, &out); err != nil {
+		return err
+	}
+	return x.part(out)
+}
+
+func (x *accountExport) tasks(ctx context.Context) error {
+	return pages(exportTaskPage, func(last *model.Task) ([]model.Task, error) {
+		if last == nil {
+			last = &model.Task{}
+		}
+		return x.c.repository.ExportTasks(ctx, x.uid, last.ID, exportTaskPage)
+	}, func(tasks []model.Task) error {
+		var out entity.AccountExport
+		if err := x.c.appendExportTasks(ctx, &out, tasks); err != nil {
+			return err
+		}
+		return x.part(out)
+	})
 }
 
 // exportEvents adds the account's events, their triggers and its workflows.
 func (c *controller) exportEvents(ctx context.Context, uid int64, out *entity.AccountExport) error {
-	out.HasEvents = true
 	events, err := c.repository.ListEventsByUser(ctx, uid)
 	if err != nil {
 		return err

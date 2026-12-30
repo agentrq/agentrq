@@ -12,18 +12,14 @@ import (
 // AccountExport is the file an account's data is downloaded as. Ids are the
 // API's; a workspaceId of "" is the account's own.
 type (
+	// AccountExport is the whole file, which is written part by part, in the
+	// order of its fields.
 	AccountExport struct {
-		Version    int       `json:"version"`
-		ExportedAt time.Time `json:"exportedAt"`
-		// OrganizationName says whose data it is, for an account that is not
-		// the person's own.
-		OrganizationName string                   `json:"organizationName,omitempty"`
-		Profile          AccountExportProfile     `json:"profile"`
-		Settings         AccountSettings          `json:"settings"`
-		Presets          []AccountExportPreset    `json:"presets"`
-		Workspaces       []AccountExportWorkspace `json:"workspaces"`
-		Memories         []AccountExportMemory    `json:"memories"`
-		PanoDocs         []AccountExportPanoDoc   `json:"panoDocs"`
+		AccountExportHead
+		Presets    []AccountExportPreset    `json:"presets"`
+		Workspaces []AccountExportWorkspace `json:"workspaces"`
+		Memories   []AccountExportMemory    `json:"memories"`
+		PanoDocs   []AccountExportPanoDoc   `json:"panoDocs"`
 		// Events, triggers, workflows and steps came after v0.35.1: a file
 		// without them does not say the account had none.
 		Events        []AccountExportEvent        `json:"events"`
@@ -32,13 +28,25 @@ type (
 		WorkflowSteps []AccountExportWorkflowStep `json:"workflowSteps"`
 		// So did the skills. Their files, as text, and the workspaces they are
 		// on in are records of their own: a file could make a list any length.
-		Skills          []AccountExportSkill          `json:"skills"`
+		// The files come first: only a skill that has some is in the file.
 		SkillFiles      []AccountExportSkillFile      `json:"skillFiles"`
+		Skills          []AccountExportSkill          `json:"skills"`
 		SkillWorkspaces []AccountExportSkillWorkspace `json:"skillWorkspaces"`
 		Tasks           []AccountExportTask           `json:"tasks"`
 		// Sections are what the server's add-ons keep of the account, by the
 		// add-on's name; {} on a server with none.
 		Sections map[string]AccountExportSection `json:"sections"`
+	}
+
+	// AccountExportHead is what the file begins with.
+	AccountExportHead struct {
+		Version    int       `json:"version"`
+		ExportedAt time.Time `json:"exportedAt"`
+		// OrganizationName says whose data it is, for an account that is not
+		// the person's own.
+		OrganizationName string               `json:"organizationName,omitempty"`
+		Profile          AccountExportProfile `json:"profile"`
+		Settings         AccountSettings      `json:"settings"`
 	}
 
 	// AccountExportSection is an add-on's: Data is in a shape of its own,

@@ -941,6 +941,13 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '503':
+          description: >
+            The server is working on other exports and imports, one at a time.
+            Try again in a minute; this one is not counted.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
 
   /account/import:
     get:
@@ -1018,7 +1025,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
         '503':
-          description: The server is busy with other imports; `error.retryAt` says when to try again
+          description: The server is working on other exports and imports; try again in a minute
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
