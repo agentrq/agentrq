@@ -12,6 +12,7 @@ import { useToasts } from './useToasts'
 import { showCopied, writeClipboard } from './useMarkdownLinks'
 import { isSupervisor } from '../stores/workspaceStore'
 import { serverIsAway, useServerWait } from './useServerWait'
+import { readFiles } from '../utils/attachFiles'
 
 /**
  * The Pano: the account's board of markdown docs, written by every workspace's
@@ -19,9 +20,13 @@ import { serverIsAway, useServerWait } from './useServerWait'
  * they follow is here, where it is tested.
  */
 
-// The server's limits, mirrored so the page can refuse before uploading. The
-// server checks them again whatever is sent.
-export const PANO_MAX_FILE_BYTES = 2 * 1024 * 1024
+// How a doc's files are read (utils/attachFiles): room for the largest markdown
+// beside them, and the 2 MB of a server from before it said its limits.
+const PANO_FILES = { textBytes: 512 * 1024, olderFileBytes: 2 * 1024 * 1024 }
+
+// A write the server refused as others' large files came first is a 409 too,
+// but the doc is as it was read.
+const docChanged = (err) => err.status === 409 && err.reason !== 'filesBusy'
 
 // A linked file's name, as the server accepts one: one plain path segment.
 const LINKED_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
@@ -109,16 +114,6 @@ export function addFileLink(markdown, name, mimeType) {
   const text = String(markdown || '')
   if (!text) return link
   return text.endsWith('\n') ? `${text}${link}` : `${text}\n\n${link}`
-}
-
-/** A browser File as the API takes one: its content base64. */
-export async function readPanoUpload(file, filename = file.name) {
-  const bytes = new Uint8Array(await file.arrayBuffer())
-  let binary = ''
-  for (let i = 0; i < bytes.length; i += 0x8000) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
-  }
-  return { filename, mimeType: file.type || '', data: btoa(binary) }
 }
 
 // A link's target as a file name: no "./", query or fragment, decoded.
@@ -816,7 +811,7 @@ export function usePanoDoc(id, { api, color = PANO_COLORS[0].name }) {
     try {
       return await write()
     } catch (err) {
-      if (err.status === 409) {
+      if (docChanged(err)) {
         await reread()
         throw new Error('This note changed while you were working on it, and has been reloaded. Try again.')
       }
@@ -883,19 +878,31 @@ export function usePanoDoc(id, { api, color = PANO_COLORS[0].name }) {
     startEditing()
   }
 
+  // The files still being read into the draft: a save waits for them, and those
+  // picked next come after, or together they pass the limit.
+  let reading = Promise.resolve()
+
   /**
-   * Adds a file to the draft, linked from the markdown so the save accepts it.
-   * Refuses one over the size limit, rather than have the upload fail.
+   * Adds files to the draft, linked from the markdown so the save accepts them.
+   * Tells `refuse` why one is left out, rather than have the save fail.
    */
-  async function addDraftFile(file) {
-    if (file.size > PANO_MAX_FILE_BYTES) {
-      throw new Error(`${file.name} is over the ${formatFileSize(PANO_MAX_FILE_BYTES)} limit`)
-    }
-    const name = panoLinkName(file.name)
-    const upload = await readPanoUpload(file, name)
+  function addDraftFiles(files, refuse) {
+    const picked = [...files]
     const d = draft.value
-    d.files = [...d.files.filter((f) => f.filename !== name), upload]
-    d.markdown = addFileLink(d.markdown, name, upload.mimeType)
+    const others = (file) => d.files.filter((f) => f.filename !== panoLinkName(file.name))
+    reading = reading.then(() => readFiles(picked, {
+      ...PANO_FILES,
+      refuse,
+      others,
+      together: 'one save',
+      instead: 'Save the note first, then add it.',
+      add: (file, data) => {
+        const upload = { filename: panoLinkName(file.name), mimeType: file.type || '', data }
+        d.files = [...others(file), upload]
+        d.markdown = addFileLink(d.markdown, upload.filename, upload.mimeType)
+      },
+    }))
+    return reading
   }
 
   function removeDraftFile(filename) {
@@ -906,6 +913,7 @@ export function usePanoDoc(id, { api, color = PANO_COLORS[0].name }) {
   async function save() {
     busy.value = true
     try {
+      await reading
       const d = draft.value
       const body = { title: d.title, markdown: d.markdown, ttlDays: Number(d.ttlDays) || 0, color: d.color, files: d.files }
       let res
@@ -913,7 +921,7 @@ export function usePanoDoc(id, { api, color = PANO_COLORS[0].name }) {
         res = await (id ? api.updatePanoDoc(id, { ...body, version: draftVersion }) : api.createPanoDoc(body))
       } catch (err) {
         // The draft stays in the editor, so nothing the person wrote is lost.
-        if (err.status === 409) {
+        if (docChanged(err)) {
           conflict.value = true
           throw new Error('This note changed while you were editing it. Your changes are not saved: load the latest version, or copy your text first.')
         }
@@ -992,15 +1000,23 @@ export function usePanoDoc(id, { api, color = PANO_COLORS[0].name }) {
     }
   }
 
-  async function attach(files) {
-    for (const f of files) {
-      if (f.size > PANO_MAX_FILE_BYTES) throw new Error(`${f.name} is over the ${formatFileSize(PANO_MAX_FILE_BYTES)} limit`)
-    }
+  /** Attaches the files the server takes, and returns how many; `refuse` is told why one is left out. */
+  async function attach(files, refuse) {
     busy.value = true
     try {
-      const uploads = await Promise.all([...files].map((f) => readPanoUpload(f)))
+      const uploads = []
+      await readFiles(files, {
+        ...PANO_FILES,
+        refuse,
+        others: () => uploads,
+        together: 'one upload',
+        instead: 'Attach it after these.',
+        add: (file, data) => uploads.push({ filename: file.name, mimeType: file.type || '', data }),
+      })
+      if (!uploads.length) return 0
       await api.attachPanoFiles(id, uploads)
       await reread()
+      return uploads.length
     } finally {
       busy.value = false
     }
@@ -1008,7 +1024,7 @@ export function usePanoDoc(id, { api, color = PANO_COLORS[0].name }) {
 
   return {
     doc, loading, waiting, error, busy, editing, draft, conflict,
-    load, startEditing, cancelEditing, reloadEditing, addDraftFile, removeDraftFile, save, checkItem, tickByHand, assignItem, remove, comment, attach,
+    load, startEditing, cancelEditing, reloadEditing, addDraftFiles, removeDraftFile, save, checkItem, tickByHand, assignItem, remove, comment, attach,
   }
 }
 

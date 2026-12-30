@@ -20,7 +20,6 @@ import (
 	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq/backend/audit"
-	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
@@ -167,7 +166,7 @@ func final(r linkedfile.Reason) error { return &linkedfile.Error{Reason: r, Fina
 
 // fetch brings f in.
 func (c *Fetcher) fetch(ctx context.Context, f entity.AccountImportFile) error {
-	most := crud.ImportedFileMaxBytes(f)
+	most := int64(entity.AttachmentMaxBytes()) // a Pano doc's too
 	switch {
 	case f.Attempts > len(againAfter)+1:
 		// Its last try ended its server.

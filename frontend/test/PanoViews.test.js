@@ -86,7 +86,7 @@ const { useWorkspaceStore } = await import('../src/stores/workspaceStore');
 const { notifyWebMCPChange } = await import('../src/composables/useWebMCPChanges');
 const { CANCEL_BUTTON, ICON_BUTTON, PRIMARY_BUTTON } = await import('../src/utils/formStyles');
 const { expectButtonRow } = await import('./buttonRow');
-const { PANO_COLORS, PANO_MAX_FILE_BYTES, panoTilt, isPanoChatRoute } = await import('../src/composables/usePano');
+const { PANO_COLORS, panoTilt, isPanoChatRoute } = await import('../src/composables/usePano');
 const { default: PanoChatColumn } = await import('../src/components/PanoChatColumn.vue');
 const { taskRingClass } = await import('../src/composables/useTaskStatusStyle');
 const { toasts } = (await import('../src/composables/useToasts')).useToasts();
@@ -170,6 +170,15 @@ const pick = async (input, files) => {
   Object.defineProperty(input, 'files', { value: files, configurable: true });
   input.dispatchEvent(new Event('change'));
   await settle();
+  // Read here too, after the page began: once these are done, so are its own.
+  for (const file of files) {
+    await new Promise((done) => {
+      const reader = new FileReader();
+      reader.onload = done;
+      reader.readAsDataURL(file);
+    });
+    await settle();
+  }
 };
 const deferred = () => {
   let resolve;
@@ -186,10 +195,11 @@ const dialogGone = async () => {
 };
 const modalButton = (label) => [...document.querySelectorAll('[role="dialog"] button')].find((b) => text(b) === label);
 
-/** A browser File as far as the Pano reads one. */
-function fakeFile(name, { type: mime = 'text/plain', size } = {}) {
-  const data = new Uint8Array([104, 105]);
-  return { name, type: mime, size: size ?? data.length, arrayBuffer: () => Promise.resolve(data.buffer) };
+/** A picked File, which may say it is larger than it is. */
+function fakeFile(name, { type = 'text/plain', bytes = [104, 105], size } = {}) {
+  const file = new File([new Uint8Array(bytes)], name, { type });
+  if (size) Object.defineProperty(file, 'size', { value: size });
+  return file;
 }
 
 beforeEach(() => {
@@ -1331,9 +1341,12 @@ describe('a doc', () => {
       await pick(input, []);
       expect(api.attachPanoFiles).not.toHaveBeenCalled();
       expect(toasts.value).toEqual([]);
-      await pick(input, [fakeFile('big.bin', { size: PANO_MAX_FILE_BYTES + 1 })]);
-      expect(lastToast()).toMatchObject({ type: 'error', message: 'big.bin is over the 2.0 MB limit' });
+      await pick(input, [fakeFile('big.bin', { size: 3 * 1024 * 1024 })]);
+      expect(toasts.value).toMatchObject([{ type: 'error', message: '"big.bin" is 3 MB. A file may be at most 2 MB here.' }]);
       expect(api.attachPanoFiles).not.toHaveBeenCalled();
+      api.attachPanoFiles.mockRejectedValueOnce(new Error('the server is storing other large files'));
+      await pick(input, [fakeFile('a.txt')]);
+      expect(lastToast()).toMatchObject({ type: 'error', message: 'the server is storing other large files' });
     });
 
     it('deletes the doc after asking, and goes back to the board', async () => {
@@ -1624,8 +1637,8 @@ describe('a doc', () => {
 
     it('refuses a draft file over the limit, and still adds the rest', async () => {
       const { el } = await mount('/pano/d1?edit=1');
-      await pick($(el, 'pano-draft-file'), [fakeFile('huge.bin', { size: PANO_MAX_FILE_BYTES + 1 }), fakeFile('ok.txt')]);
-      expect(lastToast()).toMatchObject({ type: 'error', message: 'huge.bin is over the 2.0 MB limit' });
+      await pick($(el, 'pano-draft-file'), [fakeFile('huge.bin', { size: 3 * 1024 * 1024 }), fakeFile('ok.txt')]);
+      expect(lastToast()).toMatchObject({ type: 'error', message: '"huge.bin" is 3 MB. A file may be at most 2 MB here.' });
       expect([...$(el, 'pano-editor').querySelectorAll('li span')].map((s) => s.textContent)).toEqual(['ok.txt']);
     });
 

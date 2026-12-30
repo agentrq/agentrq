@@ -5,6 +5,7 @@
 package app
 
 import (
+	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
 	"github.com/agentrq/agentrq/backend/internal/service/s3"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
@@ -19,5 +20,7 @@ const panoS3Namespace = "pano"
 func newPanoStorage(c config.Service, localDir, urlBase string) (storage.Service, error) {
 	return newBlobStorage(c, "pano",
 		func() (storage.Service, error) { return storage.NewNestedPublic(localDir, urlBase) },
-		func(client s3.Service) storage.Service { return storage.NewS3Public(client, panoS3Namespace, urlBase) })
+		func(client s3.Service) storage.Service {
+			return storage.NewS3PublicLarge(client, panoS3Namespace, urlBase, crud.AttachmentStoredWithin())
+		})
 }

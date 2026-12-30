@@ -39,7 +39,7 @@ var panoCLIDetails = map[string]string{
 var PanoToolDescription = "Read and write the Pano: markdown docs shared by every workspace of this account. " +
 	"Help with payload {\"topic\": \"<action>\"} gives an action's payload. " +
 	"save: no id creates a doc, returning its id and version; with an id it replaces title and markdown, both required. " +
-	"Every write changes a doc's version; save or edit needs the version you read: if refused, read again, redo your change, retry. " +
+	"Every write changes a doc's version; save or edit needs the version you read: if refused, read again, redo, retry. " +
 	"edit: id, version and ops, all or none: {op: append, text} adds at the end; {op: replace, oldString, newString} swaps oldString, which must occur once; a task link's status and box match any; {op: replaceSection, section, markdown} swaps a section, heading included. Tick an item by replacing \"- [ ] x\" with \"- [x] x\". " +
 	"A checklist item ending → [@workspace](/workspaces/<id>/tasks/<id> \"status\") is assigned to that task: keep the link. " +
 	"A read shows the task's status now, and the box ticks when it completes; unticked by hand, it stays so until the status changes. " +
@@ -49,7 +49,7 @@ var PanoToolDescription = "Read and write the Pano: markdown docs shared by ever
 	"files must each be linked from the markdown by filename, [text](name) or ![alt](name), or the save is refused; one no longer linked is dropped. " +
 	"read: a doc by id, with its version and linked files; includeComments and includeAttachments add those; in a long doc, outline lists its headings, section reads one. Also comment, attach (files that need no link) and delete. " +
 	"Your workspace (a fork's parent) is the author. No search: share a doc's id with the agents that need it. " +
-	fmt.Sprintf("Limits: title %d characters, markdown %d KiB, file %d MiB, %d files per doc.", crud.PanoMaxTitleChars, crud.PanoMaxMarkdownBytes>>10, crud.PanoMaxFileBytes>>20, crud.PanoMaxFiles)
+	fmt.Sprintf("Limits: title %d characters, markdown %d KiB, %d files of %d MB unless set otherwise.", crud.PanoMaxTitleChars, crud.PanoMaxMarkdownBytes>>10, crud.PanoMaxFiles, entity.DefaultAttachmentMaxMB)
 
 // PanoParams is the input to the pano tool.
 type PanoParams struct {
@@ -66,7 +66,7 @@ type (
 		Markdown string          `json:"markdown" jsonschema:"The doc's full markdown, replacing what it had. A fenced a2ui block holds an A2UI card the doc draws: a chart, tabs, cards, images, video or audio (the agentrq skill's references/pano-a2ui.md)."`
 		TTLDays  int             `json:"ttlDays,omitempty" jsonschema:"How many days the doc lives from this save before it is deleted. Leave it out to keep the doc's own, the server's default for a new doc."`
 		Color    string          `json:"color,omitempty" jsonschema:"enum: yellow, pink, green, blue, orange, purple, amber"`
-		Files    []PanoFileParam `json:"files,omitempty" jsonschema:"Linked files, each linked from the markdown by its filename: at most 128 letters, digits, '.', '_' or '-', starting with a letter or digit. A call is at most 4 MiB, base64 included."`
+		Files    []PanoFileParam `json:"files,omitempty" jsonschema:"Linked files, each linked from the markdown by its filename: at most 128 letters, digits, '.', '_' or '-', starting with a letter or digit. A file may be 4 MB unless the server is set otherwise, and all files of one call together little more."`
 	}
 	PanoEditPayload struct {
 		ID      string       `json:"id" jsonschema:"The doc's ID (base62)."`
@@ -86,7 +86,7 @@ type (
 	}
 	PanoAttachPayload struct {
 		ID    string          `json:"id" jsonschema:"The doc's ID (base62)."`
-		Files []PanoFileParam `json:"files" jsonschema:"The attachments: {filename, mimeType, data (base64)}. A filename is at most 255 bytes; a call at most 4 MiB, base64 included."`
+		Files []PanoFileParam `json:"files" jsonschema:"The attachments: {filename, mimeType, data (base64)}. A filename is at most 255 bytes. A file may be 4 MB unless the server is set otherwise, and all files of one call together little more."`
 	}
 	PanoDeletePayload struct {
 		ID string `json:"id" jsonschema:"The doc's ID (base62)."`
@@ -257,11 +257,14 @@ func jsonResult(v any) *mcp.CallToolResult {
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(b)}}}
 }
 
-// panoFailure is a refusal passed on as written, a missing doc as such, or
-// any other error prefixed with what was being attempted.
+// panoFailure is a refusal passed on as written, a file's too, a missing doc as
+// such, or any other error prefixed with what was being attempted.
 func panoFailure(err error, action string) *mcp.CallToolResult {
 	var refusal *entity.PanoError
+	var tooLarge *entity.AttachmentTooLargeError
 	switch {
+	case errors.As(err, &tooLarge), errors.Is(err, entity.ErrAttachmentNotStored):
+		return toolError("%v", err)
 	case errors.As(err, &refusal):
 		return toolError("%s", refusal.Message)
 	case errors.Is(err, entity.ErrNotFound):

@@ -21,6 +21,7 @@ import (
 
 	"github.com/mustafaturan/monoflake"
 	"github.com/rs/zerolog"
+	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -59,12 +60,11 @@ type PanoController interface {
 }
 
 // Limits on what a Pano doc holds. Anything over one is refused, never cut,
-// so the caller can decide what to leave out. A file is capped so that it fits,
-// base64, in one 4 MB request.
+// so the caller can decide what to leave out. A file may be as large as a
+// task's: entity.AttachmentMaxBytes.
 const (
 	PanoMaxTitleChars    = 200
 	PanoMaxMarkdownBytes = 256 << 10
-	PanoMaxFileBytes     = 2 << 20
 	PanoMaxFiles         = 100
 	PanoMaxCommentBytes  = 16 << 10
 	panoExcerptChars     = 280
@@ -741,12 +741,12 @@ func decodePanoUploads(files []entity.PanoUpload, linked bool) ([]panoUpload, er
 		case len(name) > panoMaxFilenameBytes:
 			return nil, panoRefuse("the filename %q is longer than %d bytes", name, panoMaxFilenameBytes)
 		}
+		if size := decodedSize(f.Data); size > int64(entity.AttachmentMaxBytes()) {
+			return nil, &entity.AttachmentTooLargeError{Name: name, Size: size}
+		}
 		content, err := base64.StdEncoding.DecodeString(f.Data)
 		if err != nil {
 			return nil, panoRefuse("%s: data is not base64", name)
-		}
-		if len(content) > PanoMaxFileBytes {
-			return nil, panoRefuse("%s is %d bytes, over the %d byte limit", name, len(content), PanoMaxFileBytes)
 		}
 		mimeType := strings.TrimSpace(f.MimeType)
 		if mimeType == "" {
@@ -776,8 +776,9 @@ func (c *controller) storePanoUploads(uid, docID, workspaceID int64, linked bool
 			SizeBytes:   len(u.content),
 			StorageID:   panoStorageID(uid, docID, c.idgen.NextID()),
 		}
-		if _, err := storage.SaveBlob(c.panoStorage, f.StorageID, base64.StdEncoding.EncodeToString(u.content), storage.SafeContentType(u.mimeType)); err != nil {
-			return files, fmt.Errorf("store pano file %s: %w", u.filename, err)
+		if err := storage.SaveRaw(c.panoStorage, f.StorageID, u.content, storage.SafeContentType(u.mimeType)); err != nil {
+			zlog.Error().Err(err).Int64("docID", docID).Msg("could not store a Pano file")
+			return files, entity.ErrAttachmentNotStored
 		}
 		files = append(files, f)
 	}

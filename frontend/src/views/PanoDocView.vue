@@ -41,7 +41,7 @@ const router = useRouter()
 const id = route.path === '/pano/new' ? null : String(route.params.docId ?? route.params.id)
 const {
   doc, loading, waiting, error, busy, editing, draft, conflict,
-  load, startEditing, cancelEditing, reloadEditing, addDraftFile, removeDraftFile, save, checkItem, tickByHand, assignItem, remove, comment, attach,
+  load, startEditing, cancelEditing, reloadEditing, addDraftFiles, removeDraftFile, save, checkItem, tickByHand, assignItem, remove, comment, attach,
 } = usePanoDoc(id, { api, color: route.query.color })
 const { workspaces } = storeToRefs(useWorkspaceStore())
 // Shared with a team, a doc is read by its members; in none, there is no one to share with.
@@ -147,8 +147,9 @@ function edit() {
 }
 
 async function onDraftFiles(event) {
-  for (const file of event.target.files) await run(() => addDraftFile(file))
+  const files = [...event.target.files]
   event.target.value = ''
+  await addDraftFiles(files, notifyError)
 }
 
 async function onSave() {
@@ -327,7 +328,8 @@ async function onComment() {
 async function onAttach(event) {
   const files = [...event.target.files]
   event.target.value = ''
-  if (files.length) await run(() => attach(files), files.length === 1 ? 'File attached' : 'Files attached')
+  const attached = files.length ? await run(() => attach(files, notifyError)) : 0
+  if (attached) notifySuccess(attached === 1 ? 'File attached' : 'Files attached')
 }
 
 async function onDelete() {

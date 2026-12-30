@@ -122,7 +122,7 @@ services:
 
       # Attachment retention
       AGENTRQ_APP_ATTACHMENT_RETENTION: ${AGENTRQ_APP_ATTACHMENT_RETENTION:-7d}
-      # The most one file of a task or a message may be, in MB, up to 16
+      # The most one file of a task, a message or a Pano doc may be, in MB, up to 16
       AGENTRQ_STORAGE_ATTACHMENT_MAX_MB: ${AGENTRQ_STORAGE_ATTACHMENT_MAX_MB:-4}
 
       # Instance identity

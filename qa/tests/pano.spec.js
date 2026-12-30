@@ -486,3 +486,28 @@ test('P opens the Pano, except while typing', async ({ page, workspace }) => {
   await sheet.screenshot({ path: test.info().outputPath('shortcuts-help.png'), animations: 'disabled' })
   traffic.expectClean()
 })
+
+// A doc's file may be as large as a task's, 4 MB here: more than any other
+// request may be. The page says which is larger before it sends anything.
+test('a doc takes a file as large as a task does, and names one that is larger', async ({ page }) => {
+  const traffic = watchTraffic(page)
+  const bin = (name, size) => ({ name, mimeType: 'application/octet-stream', buffer: Buffer.alloc(size, 7) })
+  const most = 4 * 1024 * 1024
+  const title = unique('Large files')
+
+  await page.goto('/pano/new')
+  await page.getByTestId('pano-title-input').fill(title)
+  await page.getByTestId('pano-markdown-input').fill('With files.')
+  await page.getByTestId('pano-draft-file').setInputFiles([bin('over.bin', most + 1), bin('linked.bin', most)])
+  await expect(page.getByText('"over.bin" is 4.1 MB. A file may be at most 4 MB here.')).toBeVisible()
+  await expect(page.getByTestId('pano-markdown-input')).toHaveValue('With files.\n\n[linked.bin](linked.bin)')
+  await page.getByTestId('pano-save').click()
+  await expect(page).toHaveURL(/\/pano\/[0-9A-Za-z]{11}$/)
+
+  await page.getByTestId('pano-attach-input').setInputFiles([bin('too-large.bin', most + 1), bin('attached.bin', most)])
+  await expect(page.getByText('"too-large.bin" is 4.1 MB.')).toBeVisible()
+  await expect(page.getByTestId('pano-attachments')).toContainText('attached.bin')
+  await expect(page.getByTestId('pano-attachments')).toContainText('4.0 MB')
+  await expect(page.getByTestId('pano-attachments')).not.toContainText('too-large.bin')
+  traffic.expectClean()
+})

@@ -7,7 +7,6 @@ package crud
 import (
 	"cmp"
 	"context"
-	"encoding/base64"
 	"fmt"
 	"mime"
 	"net/http"
@@ -240,14 +239,6 @@ func fileType(t string) string {
 	return t
 }
 
-// ImportedFileMaxBytes is the most a file f may be, as of one uploaded here.
-func ImportedFileMaxBytes(f entity.AccountImportFile) int64 {
-	if f.DocID != 0 {
-		return PanoMaxFileBytes
-	}
-	return int64(entity.AttachmentMaxBytes())
-}
-
 // AddImportedFile stores data, the file f, and adds it to what it is of, beside
 // what is there. Its id and link are this server's. ErrNotFound when what it is
 // of is gone; base.ErrImportFileHere and base.ErrImportFileTaken are the
@@ -274,7 +265,7 @@ func (c *controller) AddImportedFile(ctx context.Context, f entity.AccountImport
 		if err := expect(base.FileStorePano, key); err != nil {
 			return err
 		}
-		if _, err := storage.SaveBlob(c.panoStorage, key, base64.StdEncoding.EncodeToString(data), storage.SafeContentType(mimeType)); err != nil {
+		if err := storage.SaveRaw(c.panoStorage, key, data, storage.SafeContentType(mimeType)); err != nil {
 			return fmt.Errorf("store an imported file: %w", err)
 		}
 		return c.repository.AddImportedFile(ctx, in, time.Now().UTC())

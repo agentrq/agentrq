@@ -164,8 +164,8 @@ storage:
   # Attachments, and skills under skills/ when they are local. Must be writable.
   dir: ${AGENTRQ_STORAGE_DIR:./_storage}
   attachmentRetentionPeriod: ${AGENTRQ_APP_ATTACHMENT_RETENTION:7d}
-  # The most one file of a task or a message may be, in MB, up to 16. The files
-  # of one message together may be little more. Pano docs keep their own 2 MB.
+  # The most one file of a task, a message or a Pano doc may be, in MB, up to 16.
+  # The files sent together may be little more.
   attachmentMaxMb: ${AGENTRQ_STORAGE_ATTACHMENT_MAX_MB:4}
 
 # Most bytes one workspace memory may hold: 16384 (16 KiB) by default, 131072 at most.

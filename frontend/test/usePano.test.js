@@ -4,7 +4,7 @@
 
 import { timeFormat } from '../src/composables/useTimeFormat';
 import { useToasts } from '../src/composables/useToasts';
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { reactive } from 'vue';
 import { renderMarkdown } from '../src/utils/markdown';
 
@@ -14,7 +14,6 @@ import {
   PANO_CHAT_WIDTH_KEY,
   PANO_ENLARGED_KEY,
   PANO_COLORS,
-  PANO_MAX_FILE_BYTES,
   addFileLink,
   checkPanoItem,
   checklistPercent,
@@ -48,7 +47,6 @@ import {
   panoTilt,
   panoLinkName,
   panoTaskBody,
-  readPanoUpload,
   recolorPanoDoc,
   timeAgo,
   togglePanoCheckbox,
@@ -77,12 +75,19 @@ import {
   panoTickByHand,
 } from '../src/composables/usePano';
 
+// What the server says a file and a request may be; see attachFiles.
+const { fetchUser } = vi.hoisted(() => ({ fetchUser: vi.fn() }));
+vi.mock('../src/api', async (original) => ({ ...(await original()), fetchUser }));
+const MB = 1024 * 1024;
+beforeEach(() => fetchUser.mockReset().mockResolvedValue({ attachmentLimits: { fileBytes: 4 * MB, requestBytes: 6640984 } }));
+
 const DAY = 24 * 60 * 60 * 1000;
 
-/** A browser File as far as the Pano reads one. */
+/** A picked File, which may say it is larger than it is. */
 function fakeFile(name, { type = 'text/plain', bytes = [104, 105], size } = {}) {
-  const data = new Uint8Array(bytes);
-  return { name, type, size: size ?? data.length, arrayBuffer: () => Promise.resolve(data.buffer) };
+  const file = new File([new Uint8Array(bytes)], name, { type });
+  if (size) Object.defineProperty(file, 'size', { value: size });
+  return file;
 }
 
 describe('the post-it colors', () => {
@@ -205,24 +210,6 @@ describe('linking a file from the markdown', () => {
   it('puts the link on a line of its own', () => {
     expect(addFileLink('# Notes\n', 'a.txt', 'text/plain')).toBe('# Notes\n[a.txt](a.txt)');
     expect(addFileLink('# Notes', 'a.txt', 'text/plain')).toBe('# Notes\n\n[a.txt](a.txt)');
-  });
-});
-
-describe('reading an upload', () => {
-  it('base64s the content under the file\'s own name and type', async () => {
-    await expect(readPanoUpload(fakeFile('hi.txt'))).resolves.toEqual({ filename: 'hi.txt', mimeType: 'text/plain', data: 'aGk=' });
-  });
-
-  it('takes another name, and no type as empty', async () => {
-    await expect(readPanoUpload(fakeFile('hi there.txt', { type: '' }), 'hi-there.txt')).resolves.toEqual({
-      filename: 'hi-there.txt', mimeType: '', data: 'aGk=',
-    });
-  });
-
-  it('reads a file larger than one chunk whole', async () => {
-    const bytes = Array.from({ length: 0x8000 * 2 + 5 }, (_, i) => i % 256);
-    const upload = await readPanoUpload(fakeFile('big.bin', { bytes }));
-    expect(Uint8Array.from(atob(upload.data), (c) => c.charCodeAt(0))).toEqual(new Uint8Array(bytes));
   });
 });
 
@@ -459,7 +446,7 @@ describe('dates and sizes', () => {
     expect(formatFileSize('abc')).toBe('0 B');
     expect(formatFileSize(1023)).toBe('1023 B');
     expect(formatFileSize(1536)).toBe('1.5 KB');
-    expect(formatFileSize(PANO_MAX_FILE_BYTES)).toBe('2.0 MB');
+    expect(formatFileSize(2 * MB)).toBe('2.0 MB');
   });
 });
 
@@ -861,20 +848,73 @@ describe('one doc', () => {
 
   it('adds a file to the draft, linked, and replaces one of the same name', async () => {
     const d = usePanoDoc(null, { api: fakeApi() });
-    await d.addDraftFile(fakeFile('my chart.png', { type: 'image/png' }));
+    await d.addDraftFiles([fakeFile('my chart.png', { type: 'image/png' })]);
     expect(d.draft.value.markdown).toBe('![my-chart.png](my-chart.png)');
-    await d.addDraftFile(fakeFile('notes.txt'));
-    await d.addDraftFile(fakeFile('my chart.png', { type: 'image/png', bytes: [1] }));
+    await d.addDraftFiles([fakeFile('notes.txt', { type: '' }), fakeFile('my chart.png', { type: 'image/png', bytes: [1] })]);
     expect(d.draft.value.files.map((f) => f.filename)).toEqual(['notes.txt', 'my-chart.png']);
+    // No type is left to the server, which knows it by the name.
+    expect(d.draft.value.files[0]).toEqual({ filename: 'notes.txt', mimeType: '', data: 'aGk=' });
     expect(d.draft.value.files[1].data).toBe('AQ==');
     d.removeDraftFile('notes.txt');
     expect(d.draft.value.files.map((f) => f.filename)).toEqual(['my-chart.png']);
   });
 
-  it('refuses a draft file over the limit', async () => {
+  it('says why a draft file is left out, and adds the rest', async () => {
     const d = usePanoDoc(null, { api: fakeApi() });
-    await expect(d.addDraftFile(fakeFile('huge.bin', { size: PANO_MAX_FILE_BYTES + 1 }))).rejects.toThrow('huge.bin is over the 2.0 MB limit');
-    expect(d.draft.value.files).toEqual([]);
+    const said = [];
+    await d.addDraftFiles([fakeFile('huge.bin', { size: 4 * MB + 1 }), fakeFile('ok.txt')], (why) => said.push(why));
+    expect(said).toEqual(['"huge.bin" is 4.1 MB. A file may be at most 4 MB here.']);
+    expect(d.draft.value.files.map((f) => f.filename)).toEqual(['ok.txt']);
+    expect(d.draft.value.markdown).toBe('[ok.txt](ok.txt)');
+  });
+
+  it('holds the files of a draft to one save, not counting the one a file replaces', async () => {
+    const d = usePanoDoc(null, { api: fakeApi() });
+    const said = [];
+    const large = { bytes: new Uint8Array(4 * MB) };
+    await d.addDraftFiles([fakeFile('a.bin', large), fakeFile('a.bin', large), fakeFile('b.bin', { size: MB })], (why) => said.push(why));
+    expect(said).toEqual(['"b.bin" does not fit: the files of one save may be about 4 MB together. Save the note first, then add it.']);
+    expect(d.draft.value.files.map((f) => f.filename)).toEqual(['a.bin']);
+  });
+
+  it('saves a file that was still being read', async () => {
+    const api = fakeApi();
+    const d = usePanoDoc(null, { api });
+    d.draft.value = { title: 'T', markdown: 'M', ttlDays: 0, color: '', files: [] };
+    d.addDraftFiles([fakeFile('slow.txt')]);
+    const saved = d.save();
+    expect(d.busy.value).toBe(true);
+    await saved;
+    expect(api.createPanoDoc.mock.calls[0][0]).toMatchObject({ markdown: 'M\n\n[slow.txt](slow.txt)', files: [{ filename: 'slow.txt' }] });
+  });
+
+  it('counts the files of an earlier pick that are still being read', async () => {
+    const d = usePanoDoc(null, { api: fakeApi() });
+    const said = [];
+    d.addDraftFiles([fakeFile('a.bin', { bytes: new Uint8Array(4 * MB) })], (why) => said.push(why));
+    await d.addDraftFiles([fakeFile('b.bin', { size: MB })], (why) => said.push(why));
+    expect(said).toEqual([expect.stringContaining('"b.bin" does not fit')]);
+    expect(d.draft.value.files.map((f) => f.filename)).toEqual(['a.bin']);
+  });
+
+  it('adds no file to a draft opened after the one it was picked for', async () => {
+    const d = usePanoDoc('d1', { api: fakeApi() });
+    await d.load();
+    d.startEditing();
+    const read = d.addDraftFiles([fakeFile('late.txt')]);
+    d.cancelEditing();
+    d.startEditing();
+    await read;
+    expect(d.draft.value).toMatchObject({ markdown: DOC.markdown, files: [] });
+  });
+
+  it('takes 2 MB a file on a server from before it said its limits', async () => {
+    fetchUser.mockResolvedValue({ id: 'u' });
+    const d = usePanoDoc(null, { api: fakeApi() });
+    const said = [];
+    await d.addDraftFiles([fakeFile('at.bin', { bytes: new Uint8Array(2 * MB) }), fakeFile('over.bin', { size: 2 * MB + 1 })], (why) => said.push(why));
+    expect(said).toEqual(['"over.bin" is 2.1 MB. A file may be at most 2 MB here.']);
+    expect(d.draft.value.files.map((f) => f.filename)).toEqual(['at.bin']);
   });
 
   it('posts a new doc and returns its id', async () => {
@@ -935,6 +975,19 @@ describe('one doc', () => {
     api.updatePanoDoc.mockImplementation(() => Promise.resolve({ doc: DOC }));
     await d.save();
     expect(api.updatePanoDoc).toHaveBeenLastCalledWith('d1', expect.objectContaining({ markdown: 'theirs', version: 6 }));
+  });
+
+  it('says the server is busy, not that the doc changed, when others\' large files come first', async () => {
+    const busy = () => Promise.reject(Object.assign(new Error('the server is storing other large files'), { status: 409, reason: 'filesBusy' }));
+    const api = fakeApi({ updatePanoDoc: vi.fn(busy) });
+    const d = usePanoDoc('d1', { api });
+    await d.load();
+    d.startEditing();
+    await expect(d.save()).rejects.toThrow('the server is storing other large files');
+    expect(d.conflict.value).toBe(false);
+    expect(d.editing.value).toBe(true);
+    await expect(d.tickByHand(0, true)).rejects.toThrow('the server is storing other large files');
+    expect(api.getPanoDoc).toHaveBeenCalledTimes(1);
   });
 
   it('keeps the draft when the reload finds no doc, and cancelling clears the conflict', async () => {
@@ -1095,11 +1148,19 @@ describe('one doc', () => {
     expect(d.busy.value).toBe(false);
   });
 
-  it('refuses to attach anything when one file is over the limit', async () => {
+  it('attaches the files the server takes, and says why the others are not', async () => {
     const api = fakeApi();
     const d = usePanoDoc('d1', { api });
-    await expect(d.attach([fakeFile('ok'), fakeFile('big', { size: PANO_MAX_FILE_BYTES + 1 })])).rejects.toThrow('big is over the 2.0 MB limit');
-    expect(api.attachPanoFiles).not.toHaveBeenCalled();
+    const said = [];
+    const refuse = (why) => said.push(why);
+    expect(await d.attach([fakeFile('ok'), fakeFile('big', { size: 4 * MB + 1 }), fakeFile('more', { bytes: new Uint8Array(4 * MB) }), fakeFile('last', { size: MB })], refuse)).toBe(2);
+    expect(api.attachPanoFiles.mock.calls[0][1].map((f) => f.filename)).toEqual(['ok', 'more']);
+    expect(said).toEqual([
+      '"big" is 4.1 MB. A file may be at most 4 MB here.',
+      '"last" does not fit: the files of one upload may be about 4 MB together. Attach it after these.',
+    ]);
+    expect(await d.attach([fakeFile('big', { size: 4 * MB + 1 })], refuse)).toBe(0);
+    expect(api.attachPanoFiles).toHaveBeenCalledTimes(1);
     expect(d.busy.value).toBe(false);
   });
 });
