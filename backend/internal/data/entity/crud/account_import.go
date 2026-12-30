@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	"github.com/agentrq/agentrq/backend/addon"
@@ -243,6 +244,12 @@ type AccountImported struct {
 	// Older is whether the file is of a server from before exports had events,
 	// skills and workspace settings: a check says so.
 	Older bool `json:"-"`
+	// HeldTasks and HeldPanoDocs count those left out as another account has
+	// them, or their parent task; HeldLeaving is whether such an account is
+	// being deleted.
+	HeldTasks    int  `json:"heldTasks,omitempty"`
+	HeldPanoDocs int  `json:"heldPanoDocs,omitempty"`
+	HeldLeaving  bool `json:"heldLeaving,omitempty"`
 	// Unchanged counts the records left as they are: older than the file
 	// the account imported last, or already the account's.
 	Unchanged int `json:"unchanged"`
@@ -400,7 +407,9 @@ type (
 	// AccountImportHeld is a row holding an id of the file: whether it is the
 	// account's, and if so, the workspace it is in.
 	AccountImportHeld struct {
-		Mine        bool
+		Mine bool
+		// Leaving is whether it is an account's that is being deleted.
+		Leaving     bool
 		WorkspaceID int64
 	}
 
@@ -413,6 +422,15 @@ type (
 		Sections   map[string]time.Time
 		JobID      int64
 		Imported   AccountImported
+		Held       AccountImportHeldBack
+	}
+
+	// AccountImportHeldBack is what an import left out as another account had
+	// it: the ids of the tasks and Pano docs, which may still come in from the
+	// same file, and where the file's workspaces landed, for the tasks.
+	AccountImportHeldBack struct {
+		IDs        []int64         `json:"ids,omitempty"`
+		Workspaces map[int64]int64 `json:"workspaces,omitempty"`
 	}
 
 	// AccountImportPlan is what an import writes into the account UserID.
@@ -530,3 +548,28 @@ type (
 		ExpiresAt                     time.Time
 	}
 )
+
+// HeldBack says what another account on this server has of the file, and what
+// to do, "" for nothing. It never says whose account that is.
+func (n AccountImported) HeldBack() string {
+	var what []string
+	for _, c := range []struct {
+		n    int
+		noun string
+	}{{n.HeldTasks, "task"}, {n.HeldPanoDocs, "Pano doc"}} {
+		switch {
+		case c.n == 1:
+			what = append(what, "1 "+c.noun)
+		case c.n > 1:
+			what = append(what, fmt.Sprintf("%d %ss", c.n, c.noun))
+		}
+	}
+	if len(what) == 0 {
+		return ""
+	}
+	todo := "To have them here, delete that account first, if it is yours. Then import this file again: it brings in what is missing."
+	if n.HeldLeaving {
+		todo = "Such an account is being deleted right now: import this file again in a few minutes, and it brings in what is missing."
+	}
+	return fmt.Sprintf("Left out, as they are in another account on this server: %s. %s", strings.Join(what, " and "), todo)
+}

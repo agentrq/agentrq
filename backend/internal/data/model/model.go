@@ -360,6 +360,9 @@ type (
 		Sections string `gorm:"type:text"`
 		JobID    int64  `gorm:"not null;default:0"`
 		Result   string `gorm:"type:text"`
+		// Held is what another account had of its file, JSON of an
+		// entity.AccountImportHeldBack: a later import may still bring it in.
+		Held string `gorm:"type:text"`
 		// ImportedAt is when, in UTC: the cleanup of finished tasks takes the
 		// account's as touched then, so what came in with old dates stays.
 		ImportedAt time.Time

@@ -75,6 +75,6 @@ func endedLine(ctx context.Context, j entity.AccountImportJob, failed error) {
 		Int("presets", n.Presets).Int("pano_docs", n.PanoDocs).Int("settings", n.Settings).
 		Int("events", n.Events).Int("triggers", n.Triggers).Int("workflows", n.Workflows).Int("skills", n.Skills).
 		Int("completed_tasks", len(n.CompletedTasks)).Int("completed_workspaces", len(n.CompletedWorkspaces)).
-		Int("sections", len(n.AddOns)).Int("unchanged", n.Unchanged).Int("skipped", len(n.Skipped)).
+		Int("sections", len(n.AddOns)).Int("unchanged", n.Unchanged).Int("held_tasks", n.HeldTasks).Int("held_pano_docs", n.HeldPanoDocs).Int("skipped", len(n.Skipped)).
 		Msg("import ended")
 }

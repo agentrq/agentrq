@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"iter"
+	"maps"
 	"slices"
 	"time"
 
@@ -121,7 +122,7 @@ func (r *repository) ImportAccount(ctx context.Context, run AccountImportRun) er
 		last := rows.Last()
 		err = tx.Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "user_id"}},
-			DoUpdates: clause.AssignmentColumns([]string{"exported_at", "sections", "job_id", "result", "imported_at"}),
+			DoUpdates: clause.AssignmentColumns([]string{"exported_at", "sections", "job_id", "result", "held", "imported_at"}),
 		}).Create(&last).Error
 		written = err == nil
 		return err
@@ -202,7 +203,8 @@ func accountImportState(db *gorm.DB, userID, personID int64, ids AccountImportID
 }
 
 // heldIDs marks in held which of ids a row of table holds, and whether it
-// is userID's, in what workspace when inWorkspace.
+// is userID's, in what workspace when inWorkspace, or an account's whose data
+// is still being deleted.
 func heldIDs(db *gorm.DB, table any, inWorkspace bool, userID int64, ids []int64, held map[int64]model.AccountImportHeld) error {
 	type row struct {
 		ID          int64
@@ -219,11 +221,27 @@ func heldIDs(db *gorm.DB, table any, inWorkspace bool, userID int64, ids []int64
 		if err != nil {
 			return err
 		}
+		others := map[int64]bool{}
+		for _, r := range rows {
+			if r.UserID != userID {
+				others[r.UserID] = false
+			}
+		}
+		var leaving []int64
+		if len(others) > 0 {
+			err := db.Model(&model.AccountDeletion{}).Where("user_id IN ?", slices.Collect(maps.Keys(others))).Pluck("user_id", &leaving).Error
+			if err != nil {
+				return err
+			}
+		}
+		for _, id := range leaving {
+			others[id] = true
+		}
 		for _, r := range rows {
 			if r.UserID == userID {
 				held[r.ID] = model.AccountImportHeld{Mine: true, WorkspaceID: r.WorkspaceID}
 			} else {
-				held[r.ID] = model.AccountImportHeld{}
+				held[r.ID] = model.AccountImportHeld{Leaving: others[r.UserID]}
 			}
 		}
 	}

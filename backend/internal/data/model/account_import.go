@@ -50,9 +50,11 @@ type (
 	}
 
 	// AccountImportHeld is a row holding an id of the file: whether it is
-	// the account's, and if so, the workspace it is in.
+	// the account's, and if so, the workspace it is in; if not, whether that
+	// account is being deleted.
 	AccountImportHeld struct {
 		Mine        bool
+		Leaving     bool
 		WorkspaceID int64
 	}
 

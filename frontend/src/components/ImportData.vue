@@ -17,16 +17,22 @@
     <p :class="HELP" class="max-w-prose" data-test="import-rules"><slot>
       Bring in a file that Export my data downloaded, from this server or another. What is in your account stays. Your first import brings in everything in the file; after that, a file brings in only what was made after the file you imported last was exported.{{ maxBytes ? ` Imports take up to ${maxBytes >> 20} MB.` : '' }}
     </slot></p>
+    <p v-if="!own" :class="HELP" class="max-w-prose" data-test="import-one-account">
+      Tasks and Pano docs can be in only one account on this server. If you imported them into another account here, delete that account first.
+    </p>
     <input ref="input" type="file" accept=".gz,application/gzip" class="hidden" data-test="import-file" @change="picked">
     <button v-if="!plan" type="button" data-test="import-data" :disabled="busy || underWay" :class="SECONDARY_BUTTON" @click="input.click()">
       <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M17 9l-5-5m0 0L7 9m5-5v12" /></svg>
       {{ busy ? 'Checking…' : label }}
     </button>
     <div v-if="plan" data-test="import-plan" role="region" aria-label="What this import does" class="text-xs text-gray-600 dark:text-zinc-300 max-w-prose space-y-1.5 break-words">
+      <!-- Not there on a server from before it. First when no task or doc comes in. -->
+      <p v-if="plan.counts.heldBack && noneComes" data-test="import-held" class="font-bold text-amber-700 dark:text-amber-400">No task or Pano doc of this file comes in. {{ plan.counts.heldBack }}</p>
       <p class="font-bold">{{ lines(plan.counts).length ? 'This file brings in:' : 'This file brings in nothing new.' }}</p>
       <ul class="list-disc pl-4 space-y-0.5" data-test="import-counts">
         <li v-for="line in lines(plan.counts)" :key="line">{{ line }}</li>
       </ul>
+      <p v-if="plan.counts.heldBack && !noneComes" data-test="import-held" class="text-amber-700 dark:text-amber-400">{{ plan.counts.heldBack }}</p>
       <div v-for="list in plan.counts.shown ?? []" :key="list.label" data-test="import-shown">
         <p class="font-bold">{{ list.label }}:</p>
         <ImportedWork :titles="list.items" />
@@ -70,7 +76,7 @@
         <ul class="list-disc pl-4 space-y-0.5 max-h-40 overflow-y-auto">
           <li v-for="(why, i) in plan.counts.skipped" :key="i">{{ why }}</li>
         </ul>
-        <p v-if="!own" class="font-bold">What this import leaves out cannot be imported later.</p>
+        <p v-if="!own" class="font-bold">{{ plan.counts.heldBack ? 'Of what is left out, only what is in another account can be imported later.' : 'What this import leaves out cannot be imported later.' }}</p>
       </div>
       <p v-for="note in plan.notes" :key="note" data-test="import-note" class="text-amber-700 dark:text-amber-400">{{ note }}</p>
       <DataNotes v-if="plan.addOnNotes?.length" :notes="plan.addOnNotes" data-test="import-add-on-notes" />
@@ -141,6 +147,8 @@ const maxBytes = ref(null)
 
 const underWay = computed(() => ['queued', 'running'].includes(last.value?.status))
 
+const noneComes = computed(() => !plan.value.counts.tasks && !plan.value.counts.panoDocs)
+
 const ended = computed(() => (plan.value || !last.value?.finishedAt || Date.now() - new Date(last.value.finishedAt) > TOLD_MS ? null : last.value))
 
 const KINDS = [
@@ -163,7 +171,7 @@ const at = (time, day) => new Date(time).toLocaleString('en-US', withClock({ ...
 const status = computed(() => {
   if (underWay.value) return 'Your import is under way. You can leave this page.'
   if (ended.value?.status !== 'done') return ''
-  return `Your import of ${at(ended.value.finishedAt, { month: 'short', day: 'numeric' })} is done: ${inWords.format(lines(ended.value.counts)) || 'nothing was new'}.`
+  return `Your import of ${at(ended.value.finishedAt, { month: 'short', day: 'numeric' })} is done: ${inWords.format(lines(ended.value.counts)) || 'nothing was new'}.${ended.value.counts.heldBack ? ` ${ended.value.counts.heldBack}` : ''}`
 })
 const refusal = computed(() => {
   if (refused.value || ended.value?.status !== 'failed') return refused.value

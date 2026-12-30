@@ -105,3 +105,8 @@ transaction in `repository/base`.
   wrong page can say where the file belongs.
 - **`addon_*` tables are never read here.** An add-on's part is a section of
   its own (`addon.AccountData`, [ADDONS.md](../ADDONS.md)).
+- **What another account has is owed, not lost**: `account_imports.held` keeps
+  its ids and where the file's workspaces landed, so a file no later than the
+  last may come again (`again`) for those alone: it must bring in, compare or
+  move nothing else, as the account changed since. Lowering the cutoff instead would bring back what the
+  person deleted. The page never says whose account it is.
