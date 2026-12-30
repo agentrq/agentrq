@@ -51,11 +51,17 @@ func (ps *WorkspaceServer) eachAllows(ctx context.Context, sessID string, t enti
 	}
 	given, known := map[int64]time.Time{}, map[int64]bool{} // known: to this session, by then
 	for _, g := range hands.given {
-		if !g.read && g.sessID == sessID && !g.first.After(asked) {
+		if g.sessID == sessID && !g.first.After(asked) {
 			known[g.id] = true
 		}
 		if ps.runsAgent(agent, g.agentID) && g.at.After(given[g.id]) {
 			given[g.id] = g.at
+		}
+	}
+	reads := map[int64]bool{} // by this agent in that time; true: then its own to run
+	for _, r := range hands.reads {
+		if ps.runsAgent(agent, r.agentID) && !r.at.Before(since) && !r.at.After(asked) {
+			reads[r.id] = reads[r.id] || !r.humans && ps.runsAgent(agent, r.named)
 		}
 	}
 	// The human's own is an agent's only once one took it up.
@@ -69,7 +75,9 @@ func (ps *WorkspaceServer) eachAllows(ctx context.Context, sessID string, t enti
 	}
 	mayBeFor := func(o entity.TaskInHand) bool {
 		late, givenAt := !o.UpdatedAt.Before(since), given[o.ID]
-		if o.ID == t.ID || late && (o.TakenUp || o.ID == on || !givenAt.IsZero()) {
+		wasIts, read := reads[o.ID]
+		read = read || since.Before(hands.readsFrom) // or it may have been
+		if o.ID == t.ID || late && (o.TakenUp || o.ID == on || !givenAt.IsZero() || wasIts) {
 			return true // whatever became of it: closed, handed on, moved
 		}
 		if !its(o) {
@@ -79,14 +87,14 @@ func (ps *WorkspaceServer) eachAllows(ctx context.Context, sessID string, t enti
 		case "ongoing":
 			return true
 		case "blocked":
-			return late || !working
+			return late || read || !working
 		case "completed", "rejected", "paused":
 			return late
 		case "notstarted":
 			if o.Assignee == "human" {
 				return false
 			}
-			if since.Before(hands.from) { // it may have been given before
+			if read || since.Before(hands.from) { // it may have been given before
 				return true
 			}
 			if !givenAt.IsZero() {
@@ -126,24 +134,35 @@ func (c *permissionCall) askedAt(t entity.Task) time.Time {
 // givenTask is a not started task that a session was given, pushed to it or read
 // as its next, first and last, and the agent it named then, else the session's,
 // 0 for one not known. left says that the session took up, or replied in, another
-// since. read says that it only read it by its id, maybe to look: that gives it a
-// say, but tells neither what the session is on nor where a request belongs.
+// since.
 type givenTask struct {
 	id, agentID int64
 	sessID      string
 	first, at   time.Time
-	left, read  bool
+	left        bool
+}
+
+// taskRead is a read of a not started or blocked task by its id: by which agent,
+// 0 for one not known, and whose the task was then. It may be only a look, so it
+// gives the task a say and never takes another's, nor tells where a request
+// belongs.
+type taskRead struct {
+	id, agentID, named int64
+	humans             bool
+	at                 time.Time
 }
 
 // handNotes is what no task's row tells: the not started tasks given, by session,
-// the last one last; since when none of those is forgotten; and when a task that
-// does not allow all was last deleted or moved away.
+// the last one last, and those read by id; since when none of either is
+// forgotten; and when a task that does not allow all was last deleted or moved
+// away.
 type handNotes struct {
-	given        []givenTask
-	from, goneAt time.Time
+	given                   []givenTask
+	reads                   []taskRead
+	from, readsFrom, goneAt time.Time
 }
 
-// givenKept is how many given tasks are remembered.
+// givenKept is how many given tasks are remembered, and how many reads.
 const givenKept = 500
 
 // noteHands is the one write of handNotes, and hands the one read.
@@ -155,25 +174,29 @@ func (ps *WorkspaceServer) noteHands(write func(*handNotes)) {
 		ps.handNotes.from = ps.handNotes.given[n-1].at
 		ps.handNotes.given = slices.Delete(ps.handNotes.given, 0, n)
 	}
+	if n := len(ps.handNotes.reads) - givenKept; n > 0 {
+		ps.handNotes.readsFrom = ps.handNotes.reads[n-1].at
+		ps.handNotes.reads = slices.Delete(ps.handNotes.reads, 0, n)
+	}
 }
 
 func (ps *WorkspaceServer) hands() handNotes {
 	ps.handsMu.Lock()
 	defer ps.handsMu.Unlock()
 	notes := ps.handNotes
-	notes.given = slices.Clone(notes.given)
+	notes.given, notes.reads = slices.Clone(notes.given), slices.Clone(notes.reads)
 	return notes
 }
 
-func (ps *WorkspaceServer) noteGiven(sessID string, t entity.Task, read bool) {
-	given := givenTask{id: t.ID, agentID: t.ChosenAgentID, sessID: sessID, at: time.Now(), read: read}
+func (ps *WorkspaceServer) noteGiven(sessID string, t entity.Task) {
+	given := givenTask{id: t.ID, agentID: t.ChosenAgentID, sessID: sessID, at: time.Now()}
 	if name := launchName(ps.sessionClient(sessID)); given.agentID == 0 && name != "" && ps.agentSessions != nil {
 		given.agentID = ps.agentSessions.AgentID(name)
 	}
 	given.first = given.at
 	ps.noteHands(func(n *handNotes) {
 		n.given = slices.DeleteFunc(n.given, func(g givenTask) bool {
-			again := g.id == t.ID && g.sessID == sessID && g.read == read
+			again := g.id == t.ID && g.sessID == sessID
 			if again {
 				given.first = g.first
 			}
@@ -181,6 +204,14 @@ func (ps *WorkspaceServer) noteGiven(sessID string, t entity.Task, read bool) {
 		})
 		n.given = append(n.given, given)
 	})
+}
+
+func (ps *WorkspaceServer) noteRead(reader *agentlink.ClientInfo, t entity.Task) {
+	read := taskRead{id: t.ID, named: t.ChosenAgentID, humans: t.Assignee == "human", at: time.Now()}
+	if name := launchName(reader); name != "" && ps.agentSessions != nil {
+		read.agentID = ps.agentSessions.AgentID(name)
+	}
+	ps.noteHands(func(n *handNotes) { n.reads = append(n.reads, read) })
 }
 
 // leaveGiven notes that a session went on to another task than those it was
@@ -218,7 +249,7 @@ func (ps *WorkspaceServer) TaskGoing(t entity.Task) {
 func (ps *WorkspaceServer) givenInstead(ctx context.Context, sessID string, p agentlink.PermissionRequest, taskID int64) int64 {
 	var given givenTask
 	for _, g := range ps.hands().given {
-		if g.sessID == sessID && !g.read {
+		if g.sessID == sessID {
 			given = g
 		}
 	}

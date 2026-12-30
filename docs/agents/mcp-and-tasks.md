@@ -437,7 +437,7 @@ started tasks given to any session here (for a while after a start each one that
 may have been counts), and when a task that does not allow all was deleted or
 moved away. `TaskGoing` notes that before the write, or what waits because of the
 task is allowed in between. A task read by its id may only be looked at: that
-gives it a say, never takes another's (`read`). Accepted gaps: a command left running longer than
+gives it a say, never takes another's (`taskRead`). Accepted gaps: a command left running longer than
 `leftoverFor`, and a restart just after a delete or a move.
 
 **A reply records its writer's agent, model and level as IDs, from the
