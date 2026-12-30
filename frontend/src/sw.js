@@ -19,6 +19,7 @@ import {
   withinSizeCap,
 } from './composables/useAttachmentCache'
 import { PERSON_CACHES, PUSH_DROP_CACHE, PUSH_LAPSED_CACHE } from './utils/personCaches'
+import { SHOWN_ASSET_CACHE, isShownAsset } from './utils/shownAssets'
 import { accountCacheKey } from './utils/pageAccountNames'
 import { claimOpenPages, precacheProgressPlugin, precacheTotal } from './composables/usePwaUpdateProgress'
 import { appPath, openNotificationUrl } from './composables/useNotificationClick'
@@ -59,6 +60,13 @@ addPlugins([
 ])
 precacheAndRoute(manifest)
 cleanupOutdatedCaches()
+
+// What the precache leaves out (`precacheGlobs` in chunks.vite.js), kept once
+// shown so that it is there offline too.
+registerRoute(
+  ({ url }) => isShownAsset(url.href, self.registration.scope),
+  new CacheFirst({ cacheName: SHOWN_ASSET_CACHE, plugins: [new CacheableResponsePlugin({ statuses: [200] })] })
+)
 
 const [ATTACHMENT_CACHE, API_CACHE] = PERSON_CACHES
 

@@ -8,7 +8,7 @@ import tailwindcss from '@tailwindcss/vite'
 import { VitePWA } from 'vite-plugin-pwa'
 import { readFileSync } from 'node:fs'
 
-import { chunkGroups } from './chunks.vite.js'
+import { chunkGroups, precacheGlobs } from './chunks.vite.js'
 import { drawersPlugin } from './drawers.vite.js'
 import { serviceWorkerAddress } from './serviceWorker.vite.js'
 
@@ -103,18 +103,19 @@ export default defineConfig({
       srcDir: 'src',
       filename: 'sw.js',
       registerType: 'prompt',
-      includeAssets: ['favicon.ico', 'favicon.svg', 'agentrq.png', 'robots.txt'],
+      // The browser and the system fetch the manifest's icons themselves.
+      includeManifestIcons: false,
       manifest,
       injectManifest: {
-        globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
-        // Only the install sheet shows the screenshots, and iOS fetches its
-        // one launch screen when the app is added; no need to precache them.
+        globPatterns: precacheGlobs,
         // The diagram drawers are megabytes, fetched only when a block needs one.
-        globIgnores: ['**/screenshots/**', '**/launch/**', '**/drawers/**'],
+        globIgnores: ['**/drawers/**'],
       },
     }),
   ],
   build: {
+    // One stylesheet: the others are a few lines each, and a request each.
+    cssCodeSplit: false,
     rolldownOptions: { output: { codeSplitting: { groups: chunkGroups } } },
   },
   optimizeDeps: {

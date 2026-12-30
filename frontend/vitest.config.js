@@ -56,6 +56,7 @@ export default defineConfig({
         'src/utils/sessionLock.js',
         'src/utils/moveNotice.js',
         'src/utils/personCaches.js',
+        'src/utils/shownAssets.js',
         'src/composables/useForgetPerson.js',
         'src/composables/useAccountSwitch.js',
         'src/composables/useLostAccount.js',
