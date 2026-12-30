@@ -125,6 +125,7 @@ type WorkspaceServer struct {
 	registerTaskAgent  RegisterTaskAgentFunc
 	getTask            GetTaskFunc
 	getTaskRow         GetTaskFunc
+	getFamilyTask      GetFamilyTaskFunc // see SetFamilyTask
 	blockers           TaskBlockers
 	// emptyField empties what ToldOfDeny ticks off; nil ticks nothing off.
 	emptyField func(ctx context.Context, taskID, messageID int64, field string) error
@@ -2085,7 +2086,7 @@ func (ps *WorkspaceServer) handleGetAttachment(ctx context.Context, req *mcp.Cal
 	}
 	taskID := id.Int64()
 
-	task, err := ps.getTask(ctx, taskID)
+	task, _, _, err := ps.readableTask(ctx, taskID)
 	if err != nil {
 		return toolError("failed to get task: %v", err), nil, nil
 	}
@@ -2768,9 +2769,14 @@ func (ps *WorkspaceServer) handleGetTask(ctx context.Context, req *mcp.CallToolR
 				Content: []mcp.Content{&mcp.TextContent{Text: "invalid taskId format"}},
 			}, nil, nil
 		}
-		t, err := ps.getTask(ctx, id.Int64())
+		t, workspace, own, err := ps.readableTask(ctx, id.Int64())
 		if err != nil {
 			return toolError("failed to get task: %v", err), nil, nil
+		}
+		if !own {
+			return &mcp.CallToolResult{
+				Content: []mcp.Content{&mcp.TextContent{Text: ps.familyTaskText(ctx, t, workspace, params)}},
+			}, nil, nil
 		}
 		task = t
 		if task.Status == "notstarted" || task.Status == "blocked" {
@@ -2802,13 +2808,19 @@ func (ps *WorkspaceServer) handleGetTask(ctx context.Context, req *mcp.CallToolR
 // taskDetails is a task as get answers it, after its ID and before its
 // conversation.
 func (ps *WorkspaceServer) taskDetails(ctx context.Context, task entity.Task) string {
+	return ps.taskText(ctx, task, ps.followUpBlock(ctx, task), ps.getTaskBody(ctx, task))
+}
+
+// taskText is taskDetails with the follow-ups and body to show, for a reader
+// the task is not handed to.
+func (ps *WorkspaceServer) taskText(ctx context.Context, task entity.Task, followUps, body string) string {
 	var sb strings.Builder
 	if task.Status != "" {
 		fmt.Fprintf(&sb, "\nStatus: %s", task.Status)
 	}
 	sb.WriteString(ps.waitingOnLine(ctx, task.ID))
-	sb.WriteString(ps.followUpBlock(ctx, task))
-	fmt.Fprintf(&sb, "\nDetails: %s", ps.getTaskBody(ctx, task))
+	sb.WriteString(followUps)
+	fmt.Fprintf(&sb, "\nDetails: %s", body)
 	if atts := formatAttachments(task.Attachments); atts != "" {
 		sb.WriteString("\n")
 		sb.WriteString(atts)

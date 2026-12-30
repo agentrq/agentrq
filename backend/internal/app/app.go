@@ -910,6 +910,7 @@ func New(cfg Config) (*App, error) {
 		srv.SetTaskBodies(tasks.UpdateBody)
 		srv.SetTaskBlockers(tasks)
 		srv.SetTaskRow(tasks.GetTaskRow)
+		srv.SetFamilyTask(tasks.GetFamilyTask)
 		srv.SetTasksInHand(tasks.InHand)
 		srv.SetDenyBlock(tasks.BlockAfterDeny)
 		srv.SetDenyTold(tasks.EmptyMessageField)

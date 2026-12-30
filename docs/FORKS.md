@@ -1,6 +1,6 @@
 # Workspace forks
 
-A fork is a second workspace made from an existing one, so that a second agent can work on some of its tasks in parallel. The fork has its own task queue and its own agent. Its agent never sees the parent's tasks, and the parent's agent never sees the fork's. When the fork's work is done, you merge it back and its tasks return to the parent.
+A fork is a second workspace made from an existing one, so that a second agent can work on some of its tasks in parallel. The fork has its own task queue and its own agent. Its agent is never given the parent's tasks, and the parent's agent is never given the fork's, but each can [read them by ID](#reading-each-others-tasks). When the fork's work is done, you merge it back and its tasks return to the parent.
 
 A fork is a **workspace fork**, not a git fork. It forks the AgentRQ workspace. What happens to your files is described in [The fork's folder](#the-forks-folder) below.
 
@@ -26,6 +26,10 @@ You can fork any active workspace, with two exceptions: a fork cannot be forked 
 | Notifications, auto-allowed tools, allow-all-commands, clear-context default, self-learning note, message send delay | Inherited. Change them on the parent, and every fork follows. A fork's settings page shows them read-only |
 | Name, icon, description | The fork's own |
 | Tasks, queue, agent, MCP token | The fork's own |
+
+### Reading each other's tasks
+
+An agent in a fork can read a task of the parent, or of any of the parent's other forks, when it has the task's ID, and the parent's agent can read its forks' tasks the same way. Put the ID in a task's description or a message, and the agent gets that task's description, conversation and attachments. It is read only: the agent cannot reply to the task, change it or start it, and the answer names the workspace the task is in.
 
 ### Forking the supervisor
 

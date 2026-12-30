@@ -47,6 +47,7 @@ func (ps *WorkspaceServer) taskActions() []ToolAction {
 		NewToolAction("create", "Create a task for the human or the agent, optionally scheduled. Returns its ID.", ps.handleCreateTask).
 			WithExample(`{"title": "Review the release notes", "body": "Check the v0.9.20 notes before Friday.", "assignee": "human"}`),
 		NewToolAction("get", "Get a task, or with no taskId the next not started task assigned to the agent (dequeues the work queue).", ps.handleGetTask).
+			WithDetails("A taskId may also be a task of this workspace's parent or of the parent's forks: it is answered read only, naming its workspace, and only get and getAttachment take it.").
 			WithExample(`{"taskId": "0kGogHmaqvZ", "includeConversation": true, "limit": 10}`).ReadOnly(),
 		NewToolAction("updateStatus", "Set a task's status: ongoing when you start, completed when you finish, blocked when you need the human.", ps.handleUpdateTaskStatus).
 			WithExample(`{"taskId": "0kGogHmaqvZ", "status": "ongoing"}`),
