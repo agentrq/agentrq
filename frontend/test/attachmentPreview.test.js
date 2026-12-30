@@ -111,6 +111,15 @@ describe('what it draws', () => {
     vi.unstubAllGlobals()
   })
 
+  it('shows a markdown file as a page, filling the window', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(new Response('# Report\n\n| a |\n|---|\n| 1 |'))))
+    mount(file('text/markdown', { filename: 'report.md' }))
+    await vi.waitFor(() => expect(el.querySelector('.md-body h1')?.textContent).toBe('Report'))
+    expect(el.querySelector('.md-body table')).not.toBeNull()
+    expect([...el.querySelector('[data-test=markdown-file]').classList]).toEqual(expect.arrayContaining(['w-full', 'h-full']))
+    vi.unstubAllGlobals()
+  })
+
   it('names any other file, with its type', () => {
     mount(file('text/csv', { filename: 'owners.csv' }))
     expect(el.querySelector('p.break-all').textContent).toBe('owners.csv')
@@ -165,7 +174,7 @@ describe('a file gone from storage', () => {
     expect(message()).toBeUndefined()
   })
 
-  it.each([['application/pdf'], ['text/html']])('is said on opening a %s', async (mime) => {
+  it.each([['application/pdf'], ['text/html'], ['text/markdown']])('is said on opening a %s', async (mime) => {
     const fetch = answers(404)
     mount(file(mime))
     await vi.waitFor(() => expect(message()).toBe('File no longer available'))
