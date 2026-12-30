@@ -45,6 +45,8 @@ func (c *dataFileCrud) ExportDataFile(_ context.Context, rq entity.DataFileReque
 
 func dataFileServer(t *testing.T, c *dataFileCrud, i *imports) string {
 	t.Helper()
+	t.Cleanup(func() { entity.AccountImportMaxMB = entity.DefaultAccountImportMaxMB })
+	entity.AccountImportMaxMB = 32
 	app := fiber.New(fiber.Config{BodyLimit: 1 << 20})
 	r := app.Group("/api/v1", func(c fiber.Ctx) error {
 		signedin.Set(c, monoflake.ID(8).String(), monoflake.ID(7).String())

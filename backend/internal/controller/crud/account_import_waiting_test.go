@@ -1,0 +1,108 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package crud
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/mustafaturan/monoflake"
+
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
+)
+
+// What a task waits on is not in the file, so a task that only waited must not
+// start once it came in: not at once, and not when what it waited on is done.
+// Deleting an account takes its tasks' links along, and nobody else's.
+func TestImportAccountData_ATaskThatWaitedDoesNotStart(t *testing.T) {
+	noExportCap(t)
+	e, ctx := newHeldEnv(t), context.Background()
+	r := e.c.repository
+	var site model.Workspace
+	if err := e.db.Where("user_id = ?", heldFirst).Take(&site).Error; err != nil {
+		t.Fatal(err)
+	}
+	first, second, third := mfID(mon09, 70), mfID(mon09, 71), mfID(mon09, 72)
+	wait := func(user, workspace, task int64, on ...int64) {
+		t.Helper()
+		if err := r.ChangeTaskBlockers(ctx, model.Task{ID: task, UserID: user, WorkspaceID: workspace}, on, nil, 10); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for id, status := range map[int64]string{first: "ongoing", second: "notstarted", third: "notstarted"} {
+		if err := e.db.Create(&model.Task{ID: id, UserID: heldFirst, WorkspaceID: site.ID, Title: status, Status: status, Assignee: "agent", CreatedBy: "human", CreatedAt: mon09, UpdatedAt: mon09}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	wait(heldFirst, site.ID, second, first)
+	wait(heldFirst, site.ID, third, second, monFix)
+	// A link of the other account, which stays.
+	other := model.Workspace{ID: 557, UserID: impUser, Name: "Other"}
+	for _, row := range []any{&other, &model.Task{ID: 1, UserID: impUser, WorkspaceID: other.ID, Status: "blocked"}, &model.Task{ID: 2, UserID: impUser, WorkspaceID: other.ID, Status: "blocked"}} {
+		if err := e.db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	wait(impUser, other.ID, 1, 2)
+
+	exported, err := exportWhole(New(Params{Repository: r}), entity.ExportAccountDataRequest{UserID: monoflake.ID(heldFirst).String(), PersonID: monoflake.ID(heldFirst).String()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Its tasks as exported, in a workspace with an id that a server makes.
+	f := mondayFile()
+	f.ExportedAt, f.Tasks = exported.ExportedAt, exported.Tasks
+	for i := range f.Tasks {
+		f.Tasks[i].WorkspaceID = monSite
+	}
+	e.leave(t)
+	e.clear(t)
+	if mine, all := count(t, e, &model.TaskBlocker{}, "task_id = 1 AND blocker_id = 2"), count(t, e, &model.TaskBlocker{}, "1 = 1"); mine != 1 || all != 1 {
+		t.Fatalf("%d links are left, %d of them the other account's", all, mine)
+	}
+
+	if _, err := e.bring(ctx, impUser, 0, f); err != nil {
+		t.Fatal(err)
+	}
+	var in []model.Task
+	if err := e.db.Where("id IN ?", []int64{first, second, third}).Find(&in).Error; err != nil || len(in) != 3 {
+		t.Fatalf("%d tasks came in, %v", len(in), err)
+	}
+	nothingStarts := func(when string) {
+		t.Helper()
+		for _, task := range in {
+			if next, err := r.GetNextTask(ctx, task.WorkspaceID, impUser, []int64{0}); !errors.Is(err, base.ErrNotFound) {
+				t.Errorf("%s: an agent would start %q, %v", when, next.Title, err)
+			}
+		}
+	}
+	for _, task := range in {
+		if task.UserID != impUser || task.Status != "blocked" {
+			t.Errorf("%q came in as %s of %d", task.Title, task.Status, task.UserID)
+		}
+	}
+	if n := count(t, e, &model.TaskBlocker{}, "1 = 1"); n != 1 {
+		t.Errorf("%d links after the import", n)
+	}
+	nothingStarts("after the import")
+	e.db.Model(&model.Task{}).Where("id = ?", first).Update("status", "completed")
+	nothingStarts("once what it waited on is done")
+
+	// The same tasks wait for each other in their new account, and it goes too.
+	wait(impUser, in[0].WorkspaceID, third, second)
+	if err := r.DeleteAccount(ctx, impUser, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.ClearDeletedAccount(ctx, impUser, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, e, &model.TaskBlocker{}, "1 = 1") + count(t, e, &model.Task{}, "1 = 1"); n != 0 {
+		t.Errorf("%d tasks and links are left", n)
+	}
+}

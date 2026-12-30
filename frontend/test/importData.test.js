@@ -362,7 +362,7 @@ describe('Import data', () => {
 
   it('sends no file that is too large', async () => {
     const { pick } = await mount()
-    await pick({ size: 32 * 1024 * 1024 + 1 })
+    await pick({ size: 16 * 1024 * 1024 + 1 })
     expect(document.querySelector('[data-test="import-reasons"]').textContent).toContain(IMPORT_TOO_LARGE)
     expect(calls.filter((c) => c.call.startsWith('POST'))).toEqual([])
   })
