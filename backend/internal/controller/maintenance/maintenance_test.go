@@ -194,7 +194,9 @@ func TestBothServersFollow(t *testing.T) {
 			t.Errorf("a request's write: %v", err)
 		}
 		must(t, s.write(writepass.WithAdmin(t.Context())))
-		must(t, s.Allow(writepass.WithServer(t.Context())))
+		if pass, err := s.Allow(writepass.WithServer(t.Context())); pass || err != nil {
+			t.Errorf("the cluster's own write: %v, %v", pass, err)
+		}
 		if s.closing.Load() != 1 || s.flush.Load() != 1 || s.ended.Load() != 0 {
 			t.Errorf("closed %d, flushed %d, ended %d", s.closing.Load(), s.flush.Load(), s.ended.Load())
 		}
@@ -448,6 +450,52 @@ func TestLeavesWhileItFinishes(t *testing.T) {
 	if s.flush.Load() != 0 {
 		t.Error("it flushed as if it had finished")
 	}
+}
+
+// What a start writes with no mark passes, and nobody's request beside it.
+func TestBuild(t *testing.T) {
+	s := serve(t, database(t), "a")
+	must(t, s.Start(t.Context(), entity.MaintenanceRequest{}))
+	s.quiet(t)
+	must(t, s.Build(func() error {
+		if err := s.write(asRequest); !errors.Is(err, entity.ErrMaintenance) {
+			t.Errorf("a request's write: %v", err)
+		}
+		return s.write(t.Context())
+	}))
+	soon, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+	if err := s.write(soon); err == nil {
+		t.Error("a write passes after the start")
+	}
+}
+
+// For what is asked of the server it lasts until the add-ons have started.
+func TestUntilStarted(t *testing.T) {
+	s := serve(t, database(t), "a")
+	started := make(chan struct{})
+	u := UntilStarted(s, started)
+	soon, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+	u.Wait(soon)
+	if _, ok := u.Begin(soon); ok {
+		t.Error("a round began before they listen")
+	}
+	if _, ok := u.Admit(); ok || !u.Now().Active() || s.Now().Active() {
+		t.Error("a request was let in before they listen")
+	}
+	close(started)
+	u.Wait(t.Context())
+	leave, ok := u.Admit()
+	if !ok || u.Now().Active() {
+		t.Fatal("a request is refused once they listen")
+	}
+	leave()
+	end, ok := u.Begin(t.Context())
+	if !ok {
+		t.Fatal("no round begins once they listen")
+	}
+	end()
 }
 
 // It may end while this server still finishes.

@@ -85,9 +85,8 @@ func afterMaintenance(ctx context.Context, m maintenance.Controller, step func()
 
 // startAddOnsLater starts them once maintenance is over: a start may write,
 // and the server's own would wait for it. The add-ons answered are stopped
-// only where they were started.
-func startAddOnsLater(ctx context.Context, m maintenance.Controller, built []builtAddOn) []builtAddOn {
-	over := make(chan struct{})
+// only where they were started. over is closed once it is done with them.
+func startAddOnsLater(ctx context.Context, m maintenance.Controller, built []builtAddOn, over chan struct{}) []builtAddOn {
 	started := make([]bool, len(built))
 	recovery.Go("maintenance: starting the add-ons", func() {
 		defer close(over)

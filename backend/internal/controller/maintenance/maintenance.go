@@ -58,9 +58,13 @@ type (
 
 		// Admit counts a request in until leave, or refuses it.
 		Admit() (leave func(), ok bool)
-		// Allow is dbconn.Gate: a request's write is refused once it is on,
-		// and a job's waits until it is over.
-		Allow(ctx context.Context) error
+		// Allow is dbconn.Gate: an admin's write passes, a request's is refused
+		// once it is on, and a job's waits until it is over.
+		Allow(ctx context.Context) (pass bool, err error)
+		// Build runs a step of a server's start whose writes carry no mark and
+		// cannot wait: they pass as an admin's. An earlier start of this same
+		// release has made them, so they change nothing.
+		Build(step func() error) error
 		// Begin is writepass.Rounds: it waits until it is over.
 		Begin(ctx context.Context) (end func(), ok bool)
 
@@ -108,6 +112,8 @@ type (
 		// held is whether writes with no pass are held here: from the moment
 		// this server has finished what it ran.
 		held bool
+		// building is whether Build runs.
+		building bool
 		// over is closed when it ends; made when it begins.
 		over chan struct{}
 		// seen is when this server learned of the round.
@@ -264,28 +270,43 @@ func (c *controller) done(n *int) {
 	*n--
 }
 
-func (c *controller) Allow(ctx context.Context) error {
+func (c *controller) Allow(ctx context.Context) (bool, error) {
 	if writepass.Admin(ctx) || writepass.Server(ctx) {
-		return nil
+		return writepass.Admin(ctx), nil
 	}
 	for {
 		c.mu.Lock()
-		held, over := c.held, c.over
+		held, over, building := c.held, c.over, c.building
 		c.mu.Unlock()
 		if !held {
-			return nil
+			return false, nil
 		}
 		if writepass.Request(ctx) {
-			return entity.ErrMaintenance
+			return false, entity.ErrMaintenance
+		}
+		if building {
+			return true, nil
 		}
 		select {
 		case <-over:
 		case <-c.stop:
-			return entity.ErrMaintenance
+			return false, entity.ErrMaintenance
 		case <-ctx.Done():
-			return ctx.Err()
+			return false, ctx.Err()
 		}
 	}
+}
+
+func (c *controller) Build(step func() error) error {
+	c.setBuilding(true)
+	defer c.setBuilding(false)
+	return step()
+}
+
+func (c *controller) setBuilding(on bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.building = on
 }
 
 func (c *controller) Begin(ctx context.Context) (func(), bool) {

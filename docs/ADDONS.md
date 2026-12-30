@@ -99,9 +99,10 @@ func init() {
 - `addon.Round(ctx)` begins one round of an add-on's own work: a look of a
   timer, an item of a queue. In [maintenance mode](MAINTENANCE.md) it waits
   until that is over. Call it before reading what the round will write, call
-  the `end` it answers when done, and stop when `ok` is false. A `Build` must
-  not write to the database at all; a `Start` may, and runs after maintenance
-  on a server that starts in it.
+  the `end` it answers when done, and stop when `ok` is false. A
+  `Build` runs in maintenance too, on a server that starts in it: it may only
+  repeat what an earlier start of the same release wrote, so that nothing
+  changes. `Start` runs once maintenance is over, before anybody is served.
 - `Host` gives:
   - `Config`, `DB` and `NextID` (ids unique across instances). `Config` reads
     the server's blocks too: the operator's terms are at `app.termsUrl` and

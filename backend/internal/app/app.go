@@ -448,7 +448,11 @@ func New(cfg Config) (*App, error) {
 		return nil, err
 	}
 	// Every job under these asks before it begins a round of its work.
-	appCtx, jobsCtx = writepass.WithRounds(appCtx, maintained), writepass.WithRounds(jobsCtx, maintained)
+	// The server's own, and what is asked of it, wait for the add-ons too: they
+	// start late where this server starts in maintenance.
+	started := make(chan struct{})
+	complete := maintenance.UntilStarted(maintained, started)
+	appCtx, jobsCtx = writepass.WithRounds(appCtx, maintained), writepass.WithRounds(jobsCtx, complete)
 	if cfg.Cluster.Enabled {
 		if err := withMigrationLock(db.Conn(context.Background()), migrateClusterSchema); err != nil {
 			return nil, fmt.Errorf("migrate cluster tables: %w", err)
@@ -667,7 +671,12 @@ func New(cfg Config) (*App, error) {
 		numbers:  numbers,
 		authn:    auth.NewAuthenticator(tokenSvc),
 	}
-	addOns, addOnsOff, err := buildAddOns(cfg.ConfigSvc, addOnSvc.host)
+	var addOns []builtAddOn
+	var addOnsOff map[string]string
+	err = maintained.Build(func() (err error) {
+		addOns, addOnsOff, err = buildAddOns(cfg.ConfigSvc, addOnSvc.host)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -945,7 +954,7 @@ func New(cfg Config) (*App, error) {
 	if cfg.Cluster.Enabled {
 		mcpManager.SetRouted()
 	}
-	mcpManager.SetPaused(func() bool { return maintained.Now().Active() })
+	mcpManager.SetPaused(func() bool { return complete.Now().Active() })
 	turns.Manager = mcpManager
 
 	mcpManager.StartWaitingCheck(appCtx, agenttask.WaitedOn(repo))
@@ -1230,7 +1239,7 @@ func New(cfg Config) (*App, error) {
 		LoginIcons:        loginicon.New(loginicon.Params{Storage: loginIconStorageSvc, Image: imgSvc}),
 		Mail:              mailCtrl,
 		Mailing:           mailingCtrl,
-		Maintenance:       maintained,
+		Maintenance:       complete,
 		Imports:           importCtrl,
 		Uploads:           uploads,
 		AppAdmins: appadmin.New(appadmin.Params{
@@ -1397,7 +1406,7 @@ func New(cfg Config) (*App, error) {
 	var finalRouter = handlerapi.PublicBody(publicFilesFirst(mux, fiberHandler), deployment.CoreMCPHosts())
 	// Inside the throttles, so a server that refuses still counts what it does.
 	finalRouter = licenselock.New(cfg.LicenseSvc, deployment.CoreMCPHosts())(finalRouter)
-	finalRouter = maintenancegate.New(maintained, deployment.CoreMCPHosts())(finalRouter)
+	finalRouter = maintenancegate.New(complete, deployment.CoreMCPHosts())(finalRouter)
 	// By the server's own check, never the add-on's: this runs on every request,
 	// static files too, and only asks whose it is.
 	finalRouter = ratelimit.New(cfg.Ratelimit.Enabled, cfg.Ratelimit.MaxPerIP, cfg.Ratelimit.MaxPerUser, cfg.Ratelimit.Window, tokenSvc, addOnSvc.authn)(finalRouter)
@@ -1496,9 +1505,11 @@ func New(cfg Config) (*App, error) {
 
 	// Last, so no step after it can fail and leave their work running.
 	if maintained.Now().Active() {
-		addOns = startAddOnsLater(appCtx, maintained, addOns)
+		addOns = startAddOnsLater(appCtx, maintained, addOns, started)
 	} else if err := startAddOns(appCtx, appCancel, addOns); err != nil {
 		return nil, err
+	} else {
+		close(started)
 	}
 	// Only now: a delivery waiting from before this start tells the listeners
 	// above of its tasks, and has the add-ons make their work.

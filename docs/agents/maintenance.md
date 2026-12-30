@@ -17,7 +17,9 @@
   data in hand. Never nest rounds: the inner one waits for the outer to end.
 - **A start may not write in maintenance.** Run such a step through
   `afterMaintenance`, or the server hangs before it listens and no admin can
-  switch it off.
+  switch it off. An add-on's `Build` is let through (`Controller.Build`): it only
+  repeats what it wrote before. The server refuses everybody until the add-ons
+  have started (`UntilStarted`), or they miss the first events.
 - **Only the release that switched it on starts in it**, add-on tables
   included: another would migrate a database being copied.
 - **"No such table" alone means off.** Any other failed read of the state is an

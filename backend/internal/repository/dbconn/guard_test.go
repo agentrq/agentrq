@@ -20,7 +20,7 @@ import (
 
 type gateOf struct{ err error }
 
-func (g gateOf) Allow(context.Context) error { return g.err }
+func (g gateOf) Allow(ctx context.Context) (bool, error) { return writepass.Admin(ctx), g.err }
 
 func guardedFile(t *testing.T, gate Gate) *gorm.DB {
 	t.Helper()

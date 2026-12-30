@@ -36,9 +36,10 @@ const (
 )
 
 // Gate says whether a write may go to the database now: it returns at once,
-// waits, or answers why not.
+// waits, or answers why not. pass is whether the guards on the tables let it
+// through too, as an admin's.
 type Gate interface {
-	Allow(ctx context.Context) error
+	Allow(ctx context.Context) (pass bool, err error)
 }
 
 // guard is the pool every write passes: it asks the gate, gives an admin's
@@ -77,9 +78,9 @@ func SetGate(db *gorm.DB, gate Gate) error {
 // GetDBConn is the pool behind it, for db.DB().
 func (g *guard) GetDBConn() (*sql.DB, error) { return g.DB, nil }
 
-func (g *guard) allow(ctx context.Context) error {
+func (g *guard) allow(ctx context.Context) (pass bool, err error) {
 	if g.gate == nil {
-		return nil
+		return writepass.Admin(ctx), nil
 	}
 	return g.gate.Allow(ctx)
 }
@@ -90,7 +91,8 @@ func (g *guard) BeginTx(ctx context.Context, opts *sql.TxOptions) (gorm.ConnPool
 	if opts != nil && opts.ReadOnly {
 		return g.DB.BeginTx(ctx, opts)
 	}
-	if err := g.allow(ctx); err != nil {
+	pass, err := g.allow(ctx)
+	if err != nil {
 		return nil, err
 	}
 	tx, err := g.DB.BeginTx(ctx, opts)
@@ -98,7 +100,7 @@ func (g *guard) BeginTx(ctx context.Context, opts *sql.TxOptions) (gorm.ConnPool
 		return nil, err
 	}
 	t := &guardedTx{Tx: tx}
-	if writepass.Admin(ctx) {
+	if pass {
 		if err := t.pass(ctx, g.postgres); err != nil {
 			_ = tx.Rollback()
 			return nil, fmt.Errorf("give an admin's write its pass: %w", err)
@@ -113,10 +115,11 @@ func (g *guard) ExecContext(ctx context.Context, query string, args ...any) (sql
 	if !writes(query) {
 		return g.DB.ExecContext(ctx, query, args...)
 	}
-	if !writepass.Admin(ctx) {
-		if err := g.allow(ctx); err != nil {
-			return nil, err
-		}
+	pass, err := g.allow(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !pass {
 		return g.DB.ExecContext(ctx, query, args...)
 	}
 	tx, err := g.BeginTx(ctx, nil)
@@ -137,7 +140,7 @@ func (g *guard) ExecContext(ctx context.Context, query string, args ...any) (sql
 // maintenance unless its caller opens one.
 func (g *guard) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
 	if writes(query) {
-		if err := g.allow(ctx); err != nil {
+		if _, err := g.allow(ctx); err != nil {
 			return nil, err
 		}
 	}

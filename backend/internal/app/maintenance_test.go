@@ -23,6 +23,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/internal/controller/maintenance"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/data/writepass"
@@ -314,7 +315,11 @@ func TestAServerStartsInMaintenance(t *testing.T) {
 
 	started, stopped := make(chan struct{}, 1), make(chan struct{}, 1)
 	withAddOns(t, addon.AddOn{Name: "late", Block: "late", Defaults: []byte("enabled: false\n"), Sealed: &addon.Sealed{},
-		Build: func(addon.Host) (addon.Parts, error) {
+		Build: func(h addon.Host) (addon.Parts, error) {
+			// As one that follows an account's new id: again, and for nothing.
+			if err := h.DB(context.Background()).Exec("UPDATE workspaces SET user_id = 1 WHERE user_id = 987654").Error; err != nil {
+				return addon.Parts{}, err
+			}
 			return addon.Parts{
 				Start: func(context.Context) error { started <- struct{}{}; return nil },
 				Stop:  func(context.Context) error { stopped <- struct{}{}; return nil },
@@ -369,7 +374,9 @@ func TestAServerStopsInMaintenance(t *testing.T) {
 	if err := afterMaintenance(ctx, a.maintenance, func() error { left <- struct{}{}; return errors.New("no") })(); err != nil {
 		t.Errorf("a step left for later: %v", err)
 	}
-	later := startAddOnsLater(ctx, a.maintenance, built)
+	started := make(chan struct{})
+	complete := maintenance.UntilStarted(a.maintenance, started)
+	later := startAddOnsLater(ctx, a.maintenance, built, started)
 	short, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	defer cancel()
 	if err := later[1].parts.Stop(short); !errors.Is(err, context.DeadlineExceeded) {
@@ -378,12 +385,16 @@ func TestAServerStopsInMaintenance(t *testing.T) {
 	if err := a.maintenance.End(t.Context()); err != nil {
 		t.Fatal(err)
 	}
+	complete.Wait(t.Context())
+	if complete.Now().Active() {
+		t.Error("it lasts though the add-ons had their turn")
+	}
 	<-left
 	if err := later[1].parts.Stop(t.Context()); err != nil || stops != 0 {
 		t.Errorf("an add-on that did not start was stopped: %v, %d", err, stops)
 	}
 	admin.shut()
-	later = startAddOnsLater(ctx, a.maintenance, built)
+	later = startAddOnsLater(ctx, a.maintenance, built, make(chan struct{}))
 	began := time.Now()
 	a.maintenance.Stop()
 	if err := later[1].parts.Stop(t.Context()); err != nil || stops != 0 || time.Since(began) > time.Second {
