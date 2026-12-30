@@ -192,12 +192,17 @@ func (c *controller) runAccountDeletions(ctx context.Context) {
 		case err == nil && len(data) == 8:
 			userID := int64(binary.BigEndian.Uint64(data))
 			if _, here := c.deletionsHere.LoadAndDelete(userID); !here && held {
+				// Not in the round, which maintenance waits for. Stopped here, the
+				// daily job deletes it.
+				end()
 				select {
 				case <-ctx.Done():
-					end()
 					return
 				case <-reconnected:
 					held = false
+				}
+				if end, ok = writepass.Begin(ctx); !ok {
+					return
 				}
 			}
 			finished := c.finishAccountDeletion(ctx, userID)

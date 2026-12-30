@@ -31,6 +31,9 @@
             <p v-else-if="status.unguarded.length" class="mt-1 text-xs/5 wrap-anywhere">
               This cannot be proved for these tables: <span class="font-mono text-[11px]">{{ status.unguarded.join(', ') }}</span>
             </p>
+            <p v-else-if="status.problem" class="mt-1 text-xs/5 wrap-anywhere">
+              The database cannot be closed yet, it is tried again: <span class="font-mono text-[11px]">{{ status.problem }}</span>
+            </p>
             <p v-else-if="status.waitingFor" class="mt-1 text-xs/5 wrap-anywhere">
               A write to <span class="font-mono text-[11px]">{{ status.waitingFor }}</span> is still open.
             </p>

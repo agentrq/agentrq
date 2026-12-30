@@ -272,7 +272,8 @@ func TestMaintenanceKeepsEveryTableAsItIs(t *testing.T) {
 				t.Fatalf("only %d tables", len(before))
 			}
 			// What passes the server is refused by the database itself.
-			if err := db.WithContext(context.Background()).Session(&gorm.Session{}).WithContext(writepass.WithRequest(t.Context())).
+			request, _ := writepass.WithRequest(t.Context())
+			if err := db.WithContext(context.Background()).Session(&gorm.Session{}).WithContext(request).
 				Model(&model.Workspace{}).Where("1 = 1").UpdateColumn("name", "x").Error; !errors.Is(err, entity.ErrMaintenance) {
 				t.Errorf("a request's write: %v", err)
 			}
@@ -321,15 +322,19 @@ func TestAServerStartsInMaintenance(t *testing.T) {
 				return addon.Parts{}, err
 			}
 			return addon.Parts{
-				Start: func(context.Context) error { started <- struct{}{}; return nil },
-				Stop:  func(context.Context) error { stopped <- struct{}{}; return nil },
+				// First turned on now: its action has no id yet.
+				WorkspaceTools: []addon.Tool{probeTool("late")},
+				Start:          func(context.Context) error { started <- struct{}{}; return nil },
+				Stop:           func(context.Context) error { stopped <- struct{}{}; return nil },
 			}, nil
 		}})
 	db := openPostgres(t, dsn)
 	before := content(t, db)
 	a := newTestApp(t, clusterOnPostgres(t, dsn, freeAddr(t)), unthrottled, turnedOn(t, "late"))
 	inTime(t, "the cluster keeps itself alive", func() bool { return !a.cluster.accounts.Fenced() })
-	if changed := changedTables(before, content(t, db)); slices.ContainsFunc(changed, func(name string) bool { return !slices.Contains(maintenancerepo.Open, name) }) {
+	if changed := changedTables(before, content(t, db)); slices.ContainsFunc(changed, func(name string) bool {
+		return !slices.Contains(maintenancerepo.Open, name) && name != "telemetry_addon_actions"
+	}) {
 		t.Errorf("a start wrote %v", changed)
 	}
 	if !a.maintenance.Now().Active() || len(started) != 0 {

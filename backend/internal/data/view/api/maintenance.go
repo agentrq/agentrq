@@ -26,6 +26,7 @@ type (
 		Quiet      bool                `json:"quiet"`
 		Unguarded  []string            `json:"unguarded"`
 		WaitingFor string              `json:"waitingFor,omitempty"`
+		Problem    string              `json:"problem,omitempty"`
 		Servers    []MaintenanceServer `json:"servers"`
 		// OpenTables are those the servers of a cluster go on writing.
 		OpenTables []string `json:"openTables"`

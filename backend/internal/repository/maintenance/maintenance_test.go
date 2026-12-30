@@ -155,7 +155,8 @@ func TestEveryWriteIsRefusedAndTheAdminsAreNot(t *testing.T) {
 				return db.Model(&model.ServerMaintenance{ID: 1}).Update("phase", PhaseOff).Error
 			},
 		} {
-			for _, c := range []context.Context{ctx, writepass.WithRequest(ctx), writepass.WithServer(ctx)} {
+			request, _ := writepass.WithRequest(ctx)
+			for _, c := range []context.Context{ctx, request, writepass.WithServer(ctx)} {
 				if err := write(db.WithContext(c)); !errors.Is(err, dataerr.ErrMaintenance) {
 					t.Errorf("%s = %v", name, err)
 				}

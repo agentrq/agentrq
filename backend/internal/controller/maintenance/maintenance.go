@@ -40,6 +40,8 @@ const (
 	defaultSettle     = 4 * time.Second
 	defaultDrainLimit = 30 * time.Second
 	defaultGuardEvery = 10 * time.Second
+	// A dump may hold the tables for hours, and each try holds up a table.
+	defaultCleanEvery = time.Minute
 	drainPoll         = 20 * time.Millisecond
 )
 
@@ -96,8 +98,9 @@ type (
 
 		// How often the database is read, how long every server surely has
 		// read it after, how long what runs may take, and how often a guard
-		// that is missing is looked for. The defaults when zero.
-		Poll, Settle, DrainLimit, GuardEvery time.Duration
+		// that is missing is looked for, or one left over tried again. The
+		// defaults when zero.
+		Poll, Settle, DrainLimit, GuardEvery, CleanEvery time.Duration
 	}
 
 	controller struct {
@@ -120,15 +123,19 @@ type (
 		seen             time.Time
 		requests, rounds int
 		waitingFor       string
+		// problem is why the guards could not be put on, last time.
+		problem string
 		// left is whether guards may be left on the tables, which let
-		// everything through.
-		left bool
+		// everything through, and cleaned when it was last tried to take them
+		// off.
+		left    bool
+		cleaned time.Time
 	}
 )
 
 // New returns the controller, for which it is off until Load.
 func New(p Params) Controller {
-	for d, or := range map[*time.Duration]time.Duration{&p.Poll: defaultPoll, &p.Settle: defaultSettle, &p.DrainLimit: defaultDrainLimit, &p.GuardEvery: defaultGuardEvery} {
+	for d, or := range map[*time.Duration]time.Duration{&p.Poll: defaultPoll, &p.Settle: defaultSettle, &p.DrainLimit: defaultDrainLimit, &p.GuardEvery: defaultGuardEvery, &p.CleanEvery: defaultCleanEvery} {
 		if *d == 0 {
 			*d = or
 		}
@@ -172,7 +179,7 @@ func (c *controller) Status(ctx context.Context) (entity.MaintenanceStatus, erro
 	out.Servers = mapper.FromServerMaintenanceInstanceModelsToEntities(rows)
 	if out.Phase == entity.MaintenanceClosing {
 		c.mu.Lock()
-		out.WaitingFor = c.waitingFor
+		out.WaitingFor, out.Problem = c.waitingFor, c.problem
 		c.mu.Unlock()
 		return out, nil
 	}
@@ -378,7 +385,7 @@ func (c *controller) apply(m entity.Maintenance) {
 	begins := m.Active() && (!was.Active() || m.Round != was.Round)
 	ends := was.Active() && (!m.Active() || m.Round != was.Round)
 	if ends {
-		c.held, c.left, c.waitingFor = false, true, ""
+		c.held, c.left, c.waitingFor, c.problem, c.cleaned = false, true, "", "", time.Time{}
 		close(c.over)
 		c.over = nil
 	}
@@ -399,9 +406,12 @@ func (c *controller) apply(m entity.Maintenance) {
 	}
 	if begins {
 		zlog.Info().Int64("round", m.Round).Str("phase", m.Phase).Msg("maintenance: begun, only admins are served")
-		c.p.Closing()
+		// Beside the rest: a link may take seconds to close, and the others
+		// would put the guards on meanwhile, not knowing of this server.
+		closed := make(chan struct{})
+		recovery.Go("maintenance: closing the links", func() { defer close(closed); c.p.Closing() })
 		if m.Phase == entity.MaintenanceClosing {
-			recovery.Go("maintenance: finishing what runs", func() { c.drain(m.Round, over) })
+			recovery.Go("maintenance: finishing what runs", func() { c.drain(m.Round, over, closed) })
 		}
 	}
 	// Never for what did not change: Follow comes here on every look.
@@ -419,7 +429,7 @@ func (c *controller) look() {
 
 // drain waits for what this server runs, and says when it has finished. Past
 // DrainLimit what still runs is held at its next write.
-func (c *controller) drain(round int64, over <-chan struct{}) {
+func (c *controller) drain(round int64, over, closed <-chan struct{}) {
 	ctx, cancel := context.WithTimeout(context.Background(), c.p.DrainLimit)
 	defer cancel()
 	if err := c.p.Repository.Arrive(ctx, mapper.ToServerMaintenanceInstanceModel(c.p.ID, c.p.Name, round)); err != nil {
@@ -427,14 +437,15 @@ func (c *controller) drain(round int64, over <-chan struct{}) {
 	}
 	tick := time.NewTicker(drainPoll)
 	defer tick.Stop()
-	finished := c.finished()
-	for !finished {
+	for !c.finished(closed) {
 		select {
 		case <-over:
 			return
 		case <-c.stop:
 			return
 		case <-ctx.Done():
+			// Held, its writer would drop what waits to be written.
+			c.p.Flush()
 			c.mu.Lock()
 			zlog.Warn().Int("requests", c.requests).Int("jobs", c.rounds).Msg("maintenance: not everything finished in time; what is left is held at its next write")
 			if c.now.Round == round && c.now.Active() {
@@ -443,7 +454,6 @@ func (c *controller) drain(round int64, over <-chan struct{}) {
 			c.mu.Unlock()
 			return
 		case <-tick.C:
-			finished = c.finished()
 		}
 	}
 	c.p.Flush()
@@ -462,7 +472,12 @@ func (c *controller) drain(round int64, over <-chan struct{}) {
 	c.look()
 }
 
-func (c *controller) finished() bool {
+func (c *controller) finished(closed <-chan struct{}) bool {
+	select {
+	case <-closed:
+	default:
+		return false
+	}
 	c.mu.Lock()
 	busy := c.requests + c.rounds
 	c.mu.Unlock()
@@ -508,7 +523,7 @@ func (c *controller) step(ctx context.Context, looked *time.Time) (err error) {
 	}
 	c.apply(mapper.FromServerMaintenanceModelToEntity(m))
 	c.mu.Lock()
-	since, left := time.Since(c.seen), c.left
+	since, left := time.Since(c.seen), c.left && time.Since(c.cleaned) >= c.p.CleanEvery
 	c.mu.Unlock()
 	switch m.Phase {
 	case repo.PhaseClosing:
@@ -524,11 +539,9 @@ func (c *controller) step(ctx context.Context, looked *time.Time) (err error) {
 		return nil
 	}
 	clean, err := c.p.Repository.Clean(ctx)
-	if clean {
-		c.mu.Lock()
-		c.left = false
-		c.mu.Unlock()
-	}
+	c.mu.Lock()
+	c.left, c.cleaned = !clean, time.Now()
+	c.mu.Unlock()
 	return quietly(err)
 }
 
@@ -548,13 +561,16 @@ func (c *controller) shut(ctx context.Context, round int64, since time.Duration)
 		}
 	}
 	err := c.p.Repository.Shut(ctx, round)
-	busy := ""
-	if errors.Is(err, repo.ErrBusy) {
+	busy, problem := "", ""
+	switch {
+	case errors.Is(err, repo.ErrBusy):
 		busy = strings.TrimPrefix(err.Error(), repo.ErrBusy.Error()+": ")
 		err = nil
+	case quietly(err) != nil:
+		problem = strings.TrimPrefix(err.Error(), "maintenance: ")
 	}
 	c.mu.Lock()
-	c.waitingFor = busy
+	c.waitingFor, c.problem = busy, problem
 	c.mu.Unlock()
 	if err == nil {
 		c.look()

@@ -71,6 +71,10 @@ func Command(ctx context.Context, p Params, what, message string, endsAt *time.T
 			told = s.WaitingFor
 			fmt.Fprintf(out, "Waiting for a write to the table %s that is still open.\n", told)
 		}
+		if s.Problem != "" && s.Problem != told {
+			told = s.Problem
+			fmt.Fprintf(out, "The database cannot be closed yet, it is tried again: %s\n", told)
+		}
 		select {
 		case <-ctx.Done():
 		case <-time.After(statusEvery):

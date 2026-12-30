@@ -22,6 +22,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gofiber/fiber/v3"
+
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/writepass"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
@@ -56,9 +58,20 @@ var (
 	holdSpread = 5 * time.Second
 )
 
+// Mark marks a request inside Fiber, whose adaptor drops the context New gave
+// it: without a mark its write waits as a job's does. An admin's route marks
+// its own over it.
+func Mark(c fiber.Ctx) error {
+	ctx, over := writepass.WithRequest(c.Context())
+	defer over()
+	c.SetContext(ctx)
+	return c.Next()
+}
+
 // New wraps next. mcpHosts are the hosts CoreMCP answers on at every path
-// (hosts.Deployment.CoreMCPHosts).
-func New(m Maintenance, mcpHosts []string) func(http.Handler) http.Handler {
+// (hosts.Deployment.CoreMCPHosts), and minted is whether this server gave out
+// an agent's session id: nobody else's stream is held.
+func New(m Maintenance, mcpHosts []string, minted func(sessionID string) bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			path := strings.ToLower(r.URL.Path)
@@ -71,13 +84,13 @@ func New(m Maintenance, mcpHosts []string) func(http.Handler) http.Handler {
 			if !ok {
 				mcp := onMCPHost || path == "/mcp" || strings.HasPrefix(path, "/mcp/")
 				switch {
-				case !mcp || r.Header.Get("Mcp-Session-Id") == "":
+				case !mcp || !minted(r.Header.Get("Mcp-Session-Id")):
 				case stays(r):
 					hold(w, r, m)
 					return
 				case answersPing(r):
 					// Unanswered, the server closes the session and its stream.
-					next.ServeHTTP(w, r.WithContext(writepass.WithRequest(r.Context())))
+					serve(next, w, r)
 					return
 				}
 				refuse(w, r, m.Now(), mcp)
@@ -90,9 +103,15 @@ func New(m Maintenance, mcpHosts []string) func(http.Handler) http.Handler {
 			} else {
 				defer leave()
 			}
-			next.ServeHTTP(w, r.WithContext(writepass.WithRequest(r.Context())))
+			serve(next, w, r)
 		})
 	}
+}
+
+func serve(next http.Handler, w http.ResponseWriter, r *http.Request) {
+	ctx, over := writepass.WithRequest(r.Context())
+	defer over()
+	next.ServeHTTP(w, r.WithContext(ctx))
 }
 
 // open is a request that is always answered. The path is in lower case, as

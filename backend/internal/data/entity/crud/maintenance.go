@@ -48,7 +48,9 @@ type (
 		Unguarded []string
 		// WaitingFor is the table whose last open write is waited for.
 		WaitingFor string
-		Servers    []MaintenanceServer
+		// Problem is why the guards could not be put on; it is tried again.
+		Problem string
+		Servers []MaintenanceServer
 		// Open are the tables a cluster's servers go on writing, by design.
 		Open []string
 	}

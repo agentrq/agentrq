@@ -55,6 +55,8 @@ const (
 	// A lock is asked for this long at a time: while it is waited for, every
 	// other statement on the table waits behind it.
 	sqlLockTimeout = "SET LOCAL lock_timeout = '2s'"
+	// Reads wait behind this one too, and nobody waits for a guard to go.
+	pgCleanTimeout = "SET LOCAL lock_timeout = '100ms'"
 
 	pgRefuse = `CREATE OR REPLACE FUNCTION ` + guard + `() RETURNS trigger LANGUAGE plpgsql AS $guard$
 BEGIN
@@ -395,7 +397,6 @@ func (r *repository) Clean(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	clean := true
 	for _, t := range tables {
 		if !t.Placed {
 			continue
@@ -404,17 +405,19 @@ func (r *repository) Clean(ctx context.Context) (bool, error) {
 			if m.Phase != PhaseOff {
 				return ErrPhase
 			}
+			if err := tx.Exec(pgCleanTimeout).Error; err != nil {
+				return err
+			}
 			return tx.Exec(pgRemove, clause.Table{Name: t.Name}).Error
 		})
 		if err != nil && strings.Contains(err.Error(), "55P03") {
-			clean = false
-			continue
+			return false, nil // what reads this table most likely holds the rest
 		}
 		if err != nil {
 			return false, err
 		}
 	}
-	return clean, nil
+	return true, nil
 }
 
 func (r *repository) unguarded(ctx context.Context) ([]table, error) {

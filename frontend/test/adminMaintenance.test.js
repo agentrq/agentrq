@@ -94,6 +94,9 @@ describe('the page', () => {
     await vi.advanceTimersByTimeAsync(2000)
     expect(get('maintenance-status').textContent).toContain('A write to tasks is still open')
     expect(get('maintenance-status').textContent).toContain('b: is finishing')
+    now = { ...on, phase: 'closing', quiet: false, problem: 'guard odd: permission denied' }
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(get('maintenance-status').textContent).toContain('cannot be closed yet, it is tried again: guard odd: permission denied')
   })
 
   it('follows another admin\'s text until this one types, and saves it', async () => {

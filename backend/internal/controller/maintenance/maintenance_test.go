@@ -43,6 +43,23 @@ type counted struct {
 	fail  atomic.Pointer[error]
 	// writes is the error of everything else but Shut and End.
 	writes atomic.Pointer[error]
+	// refused has a table that cannot be guarded, dumped one that is read all
+	// the time; cleans counts the tries to take the guards off.
+	refused, dumped atomic.Bool
+	cleans          atomic.Int64
+}
+
+func (r *counted) Shut(ctx context.Context, round int64) error {
+	if r.refused.Load() {
+		return errors.New("maintenance: guard odd: permission denied")
+	}
+	return r.Repository.Shut(ctx, round)
+}
+
+func (r *counted) Clean(ctx context.Context) (bool, error) {
+	r.cleans.Add(1)
+	clean, err := r.Repository.Clean(ctx)
+	return clean && !r.dumped.Load(), err
 }
 
 func (r *counted) failure() error {
@@ -94,6 +111,10 @@ func (r *counted) State(ctx context.Context) (model.ServerMaintenance, error) {
 	}
 	return r.Repository.State(ctx)
 }
+
+type tellOf chan string
+
+func (c tellOf) Write(b []byte) (int, error) { c <- string(b); return len(b), nil }
 
 // server is one server on a database it may share.
 type server struct {
@@ -168,7 +189,7 @@ func (s *server) quiet(t *testing.T) entity.MaintenanceStatus {
 	return st
 }
 
-var asRequest = writepass.WithRequest(context.Background())
+var asRequest, _ = writepass.WithRequest(context.Background())
 
 // Two servers: one switches it on, the other follows; what is not the
 // admin's is refused or waits on both, and goes on after.
@@ -287,8 +308,64 @@ func TestTheLimit(t *testing.T) {
 	if err := s.write(short); !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("held: %v", err)
 	}
-	if s.flush.Load() != 0 {
-		t.Error("flushed under a job that runs")
+	if s.flush.Load() != 1 {
+		t.Error("what waited to be written was not, before it was held")
+	}
+}
+
+// A link that takes its time to close is waited for, and the others know that
+// this server is not done.
+func TestALinkClosesSlowly(t *testing.T) {
+	s := serve(t, database(t), "a")
+	closed := make(chan struct{})
+	s.p.Closing = func() { <-closed }
+	must(t, s.Start(t.Context(), entity.MaintenanceRequest{}))
+	time.Sleep(100 * time.Millisecond)
+	if st, err := s.Status(t.Context()); err != nil || st.Phase != entity.MaintenanceClosing || len(st.Servers) != 1 || st.Servers[0].Drained {
+		t.Errorf("%+v, %v", st, err)
+	}
+	close(closed)
+	s.quiet(t)
+}
+
+// Guards that something holds are left for a while, as each try holds up
+// a table.
+func TestCleansNowAndThen(t *testing.T) {
+	s := serve(t, database(t), "a")
+	s.repo.dumped.Store(true)
+	must(t, s.Start(t.Context(), entity.MaintenanceRequest{}))
+	s.quiet(t)
+	s.repo.cleans.Store(0)
+	must(t, s.End(t.Context()))
+	time.Sleep(100 * time.Millisecond)
+	if n := s.repo.cleans.Load(); n != 1 {
+		t.Errorf("tried %d times", n)
+	}
+}
+
+// What keeps the guards off is told to the admin.
+func TestAGuardThatCannotBePutOn(t *testing.T) {
+	s := serve(t, database(t), "a")
+	s.repo.refused.Store(true)
+	must(t, s.Start(t.Context(), entity.MaintenanceRequest{}))
+	eventually(t, "the problem", func() bool {
+		st, err := s.Status(t.Context())
+		must(t, err)
+		return st.Problem == "guard odd: permission denied"
+	})
+	must(t, s.End(t.Context()))
+	said := make(tellOf, 8)
+	done := make(chan error, 1)
+	go func() { done <- Command(t.Context(), s.p, "on", "", nil, said) }()
+	for line := range said {
+		if strings.HasSuffix(line, "tried again: guard odd: permission denied\n") {
+			break
+		}
+	}
+	s.repo.refused.Store(false)
+	must(t, <-done)
+	if st := s.quiet(t); st.Problem != "" {
+		t.Errorf("still told: %s", st.Problem)
 	}
 }
 

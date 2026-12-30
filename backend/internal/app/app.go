@@ -727,7 +727,8 @@ func New(cfg Config) (*App, error) {
 	}
 	// After the add-ons, whose tools' series it primes.
 	telemetryCtrl := telemetry.New(telemetryParams(cfg.Telemetry, db, pubsubSvc, metricsRegisterer, addOnToolLabels(addOns)))
-	startTelemetry(appCtx, telemetryCtrl)
+	// It names the actions of an add-on an admin has just turned on.
+	_ = maintained.Build(func() error { startTelemetry(appCtx, telemetryCtrl); return nil })
 	base.SetHooks(addOnHooks(addon.Registered()))
 	sharedMemory, sharedMemoryBy := addOnWorkspaceMemory(addOns)
 	workspaceSkills := addOnWorkspaceSkills(addOns)
@@ -1094,6 +1095,7 @@ func New(cfg Config) (*App, error) {
 	fiberApp := fiber.New(fiber.Config{
 		BodyLimit: entity.RequestMaxBytes, // one with files is read past it: see Uploads
 	})
+	fiberApp.Use(maintenancegate.Mark)
 	if cfg.Sentry.Enabled {
 		fiberApp.Use(sentryFiber()...)
 	}
@@ -1406,7 +1408,7 @@ func New(cfg Config) (*App, error) {
 	var finalRouter = handlerapi.PublicBody(publicFilesFirst(mux, fiberHandler), deployment.CoreMCPHosts())
 	// Inside the throttles, so a server that refuses still counts what it does.
 	finalRouter = licenselock.New(cfg.LicenseSvc, deployment.CoreMCPHosts())(finalRouter)
-	finalRouter = maintenancegate.New(complete, deployment.CoreMCPHosts())(finalRouter)
+	finalRouter = maintenancegate.New(complete, deployment.CoreMCPHosts(), tokenSvc.MintedMCPSession)(finalRouter)
 	// By the server's own check, never the add-on's: this runs on every request,
 	// static files too, and only asks whose it is.
 	finalRouter = ratelimit.New(cfg.Ratelimit.Enabled, cfg.Ratelimit.MaxPerIP, cfg.Ratelimit.MaxPerUser, cfg.Ratelimit.Window, tokenSvc, addOnSvc.authn)(finalRouter)

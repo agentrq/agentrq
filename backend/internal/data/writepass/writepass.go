@@ -7,7 +7,10 @@
 // job's. It imports nothing of ours, so every layer can read it.
 package writepass
 
-import "context"
+import (
+	"context"
+	"sync/atomic"
+)
 
 type key int
 
@@ -20,9 +23,11 @@ type owner int
 
 const (
 	admin owner = iota + 1
-	request
 	server
 )
+
+// running is a request, until it is over.
+type running struct{ over atomic.Bool }
 
 // Rounds holds the work a server does on its own while maintenance lasts.
 type Rounds interface {
@@ -35,9 +40,11 @@ type Rounds interface {
 func WithAdmin(ctx context.Context) context.Context { return context.WithValue(ctx, ownerKey, admin) }
 
 // WithRequest marks a request of anybody else's: refused in maintenance,
-// where a job, which carries no mark, waits.
-func WithRequest(ctx context.Context) context.Context {
-	return context.WithValue(ctx, ownerKey, request)
+// where a job, which carries no mark, waits. After over, what the request left
+// running is a job: nobody is there to be told, and to send it again.
+func WithRequest(ctx context.Context) (marked context.Context, over func()) {
+	r := &running{}
+	return context.WithValue(ctx, ownerKey, r), func() { r.over.Store(true) }
 }
 
 // WithServer marks the writes a cluster's servers keep each other alive by,
@@ -47,15 +54,18 @@ func WithServer(ctx context.Context) context.Context { return context.WithValue(
 // Admin is whether ctx is an admin's.
 func Admin(ctx context.Context) bool { return ctx.Value(ownerKey) == admin }
 
-// Request is whether ctx is a request of anybody else's.
-func Request(ctx context.Context) bool { return ctx.Value(ownerKey) == request }
+// Request is whether ctx is a request of anybody else's, still running.
+func Request(ctx context.Context) bool {
+	r, ok := ctx.Value(ownerKey).(*running)
+	return ok && !r.over.Load()
+}
 
 // Server is whether ctx is the cluster's own.
 func Server(ctx context.Context) bool { return ctx.Value(ownerKey) == server }
 
 // Copy gives to the mark from carries, for a context built afresh.
 func Copy(to, from context.Context) context.Context {
-	if o, ok := from.Value(ownerKey).(owner); ok {
+	if o := from.Value(ownerKey); o != nil {
 		return context.WithValue(to, ownerKey, o)
 	}
 	return to

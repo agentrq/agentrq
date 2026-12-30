@@ -13,6 +13,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gofiber/fiber/v3"
+	"github.com/gofiber/fiber/v3/middleware/adaptor"
+
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/writepass"
 )
@@ -36,7 +39,7 @@ func (f *fake) Admit() (func(), bool) {
 }
 
 func (f *fake) serve(method, url string, header map[string]string, body string) *httptest.ResponseRecorder {
-	h := New(f, []string{"mcp.example.com"})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	h := New(f, []string{"mcp.example.com"}, func(id string) bool { return id == "s" })(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.requestMark, f.leftAtAnswer = writepass.Request(r.Context()), f.left
 		w.WriteHeader(http.StatusTeapot)
 	}))
@@ -190,8 +193,33 @@ func TestAnAgentsStreamIsHeld(t *testing.T) {
 	f.now = on
 	hold(noFlush{httptest.NewRecorder()}, r, f) // nothing gets through to it
 
-	if w := f.serve(http.MethodGet, "/mcp", map[string]string{"Accept": "text/event-stream"}, ""); w.Code != http.StatusServiceUnavailable {
-		t.Errorf("a stream of no session: %d", w.Code)
+	delete(header, "Mcp-Session-Id")
+	for _, id := range []string{"", "made up"} {
+		if id != "" {
+			header["Mcp-Session-Id"] = id
+		}
+		if w := f.serve(http.MethodGet, "/mcp", header, ""); w.Code != http.StatusServiceUnavailable {
+			t.Errorf("a stream of session %q: %d", id, w.Code)
+		}
+	}
+}
+
+// Fiber's handlers see the request's mark, and what one leaves running is a
+// job once it has answered.
+func TestTheMarkReachesFiber(t *testing.T) {
+	app := fiber.New()
+	app.Use(Mark)
+	var kept context.Context
+	app.Get("/api/v1/x", func(c fiber.Ctx) error {
+		if kept = c.Context(); !writepass.Request(kept) {
+			t.Error("a REST request has no mark")
+		}
+		return nil
+	})
+	h := New(&fake{}, nil, nil)(adaptor.FiberApp(app))
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/x", nil))
+	if kept == nil || writepass.Request(kept) {
+		t.Error("it is a request's still after it")
 	}
 }
 

@@ -71,7 +71,7 @@ func FromMaintenanceEntityToHTTPResponse(m entity.Maintenance) []byte {
 func FromMaintenanceStatusEntityToHTTPResponse(s entity.MaintenanceStatus) []byte {
 	out := view.MaintenanceStatus{
 		Phase: s.Phase, Message: s.Message, EndsAt: s.EndsAt, StartedAt: s.StartedAt, OnAt: s.OnAt,
-		Quiet: s.Quiet, Unguarded: append([]string{}, s.Unguarded...), WaitingFor: s.WaitingFor,
+		Quiet: s.Quiet, Unguarded: append([]string{}, s.Unguarded...), WaitingFor: s.WaitingFor, Problem: s.Problem,
 		Servers: make([]view.MaintenanceServer, len(s.Servers)), OpenTables: append([]string{}, s.Open...),
 	}
 	for i, srv := range s.Servers {

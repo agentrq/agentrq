@@ -60,6 +60,15 @@ func (s *tokenService) CreateMCPSessionToken(_ context.Context, userID, workspac
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(s.sessionKey)
 }
 
+// MintedMCPSession is whether id is one CreateMCPSessionToken made, for
+// whomever: enough to hold a stream open for, never to let anybody in.
+func (s *tokenService) MintedMCPSession(id string) bool {
+	_, err := jwt.ParseWithClaims(id, &mcpSessionClaims{}, func(*jwt.Token) (any, error) {
+		return s.sessionKey, nil
+	}, jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}))
+	return err == nil
+}
+
 // ValidateMCPSessionToken reads back an id CreateMCPSessionToken minted for
 // userID's session with workspaceID. Any other id is an error, and so is one
 // minted when ids still expired, once it has.
