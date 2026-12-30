@@ -131,16 +131,20 @@ func (r *repository) ClaimAccountImportJob(ctx context.Context, now, staleBefore
 // FinishAccountImportJob ends a job a worker claimed, done or failed, with its
 // result, and lists its file, under fileKey, among those to delete. It changes
 // nothing, and answers false, when the job is no longer the claim attempts
-// names: another instance took it meanwhile.
+// names: another instance took it meanwhile. After an ErrCommit it may have
+// ended.
 func (r *repository) FinishAccountImportJob(ctx context.Context, id int64, attempts int, fileKey string, status int16, result string, now time.Time) (ended bool, err error) {
 	err = r.change(ctx, func(tx *gorm.DB) (err error) {
 		ended, err = claimedAccountImportJob(tx, id, attempts, map[string]any{"status": status, "file_key": "", "file_secret": nil, "result": result, "finished_at": now, "updated_at": now})
 		if err != nil || !ended || fileKey == "" {
 			return err
 		}
-		return keepFiles(tx, now, map[string][]string{model.FileStoreImports: {fileKey}})
+		if err = keepFiles(tx, now, map[string][]string{model.FileStoreImports: {fileKey}}); err != nil {
+			ended = false
+		}
+		return err
 	})
-	return ended && err == nil, err
+	return ended && err == nil, r.inDoubt(ctx, err, ended)
 }
 
 // RequeueAccountImportJob puts a job a worker claimed back in the queue, with

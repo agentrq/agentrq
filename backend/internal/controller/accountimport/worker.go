@@ -101,6 +101,11 @@ func (c *controller) next(ctx context.Context) bool {
 // attempt, which it answers false for.
 func (c *controller) run(ctx context.Context, j entity.AccountImportJob) bool {
 	over := j.Attempts > maxAttempts
+	ctx = entity.WithPerson(ctx, j.PersonID)
+	ctx = audit.ContextWithClient(ctx, audit.Client{
+		Actor: audit.ActorSystem, RequestSource: audit.RequestSourceInternal,
+		UserID: monoflake.ID(j.PersonID).String(), AccountID: monoflake.ID(j.UserID).String(),
+	})
 	imported, err := c.bringIn(ctx, j, over)
 	if over && err != nil && !errors.Is(err, base.ErrNoAccount) {
 		err = errGivenUp
@@ -174,11 +179,6 @@ func (c *controller) bringIn(ctx context.Context, j entity.AccountImportJob, ove
 			}()
 		}
 	}
-	ctx = entity.WithPerson(ctx, j.PersonID)
-	ctx = audit.ContextWithClient(ctx, audit.Client{
-		Actor: audit.ActorSystem, RequestSource: audit.RequestSourceInternal,
-		UserID: monoflake.ID(j.PersonID).String(), AccountID: monoflake.ID(j.UserID).String(),
-	})
 	if j.Kind != addon.AccountFileKind {
 		return c.Importer.ImportDataFile(ctx, entity.DataFileImportRequest{
 			DataFileRequest: jobFile(j),
@@ -208,13 +208,18 @@ func (c *controller) beat(ctx context.Context, j entity.AccountImportJob, done <
 	}
 }
 
-// end writes how j ended, for failed or nil, counts it, tells the add-on whose
+// end writes how j ended, for failed or nil, audits and counts it, tells the add-on whose
 // file it is, sends mail about it, nil for none, and deletes the file.
 // When another instance took j meanwhile, that one ends it itself.
 func (c *controller) end(ctx context.Context, j entity.AccountImportJob, outcome string, mail *endEmail, failed error) {
 	ok, err := c.Repository.FinishAccountImportJob(ctx, j.ID, j.Attempts, j.File.Key,
 		mapper.FromAccountImportStatusEntityToModel(j.Status), mapper.FromAccountImportResultEntityToJSON(j.AccountImportResult), time.Now().UTC())
 	if err != nil {
+		if errors.Is(err, base.ErrCommit) {
+			// It may have ended, and then nothing else says so. If not, the next
+			// attempt's line follows this one.
+			endedLine(ctx, j, failed)
+		}
 		zlog.Error().Err(err).Int64("jobID", j.ID).Msg("[accountimport] failed to end an import")
 		return
 	}
@@ -223,7 +228,8 @@ func (c *controller) end(ctx context.Context, j entity.AccountImportJob, outcome
 		return
 	}
 	// Last: a store that hangs keeps nobody from being told.
-	defer c.drop(ctx, j.File.Key)
+	defer c.drop(ctx, j)
+	endedLine(ctx, j, failed)
 	c.count(ctx, outcome, j.Kind, j.UserID)
 	if j.Kind != addon.AccountFileKind {
 		c.Importer.DataFileImported(ctx, entity.DataFileImportRequest{DataFileRequest: jobFile(j), SHA256: j.File.Sum, JobID: j.ID}, j.Imported, failed)

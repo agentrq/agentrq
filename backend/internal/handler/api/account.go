@@ -82,7 +82,7 @@ func (h *handler) exportAccountData() fiber.Handler {
 		name, _ := c.Locals("user_name").(string)
 		ctx, cancel := newContext(c)
 		defer cancel()
-		return h.sendExport(ctx, c, func(ctx context.Context, file *exportFile) (exported, error) {
+		return h.sendExport(ctx, c, exportAudit{start: audit.AccountExportStart, end: audit.AccountExport}, func(ctx context.Context, file *exportFile) (exported, error) {
 			zw := gzip.NewWriter(file)
 			out := mapper.NewAccountExportWriter(zw)
 			var tally accountimport.Tally
@@ -96,7 +96,6 @@ func (h *handler) exportAccountData() fiber.Handler {
 			if err != nil {
 				return exported{}, err
 			}
-			auditOK(c, audit.AccountExport).Msg("account data exported")
 			_, _ = out.Close(), zw.Close() // into memory, which cannot fail
 			x := exported{name: "agentrq-export-" + rs.ExportedAt.Format("2006-01-02")}
 			if notes := append(rs.Notes, tally.TooLargeToImport(file.size, out.Size())...); len(notes) > 0 {

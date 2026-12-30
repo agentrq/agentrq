@@ -15,7 +15,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/agentrq/agentrq/backend/addon"
-	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/agentrq/agentrq/backend/internal/controller/agenttask"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
@@ -157,13 +156,6 @@ func (c *controller) ImportAccountData(ctx context.Context, req entity.AccountIm
 		return *done, nil
 	}
 	n := a.imported()
-	auditedFor(ctx, audit.AccountImport, req.UserID).
-		Int("workspaces", n.Workspaces).Int("tasks", n.Tasks).Int("messages", n.Messages).Int("memories", n.Memories).
-		Int("presets", n.Presets).Int("pano_docs", n.PanoDocs).Int("settings", n.Settings).
-		Int("events", n.Events).Int("triggers", n.Triggers).Int("workflows", n.Workflows).Int("skills", n.Skills).
-		Int("completed_tasks", len(n.CompletedTasks)).Int("completed_workspaces", len(n.CompletedWorkspaces)).
-		Int("sections", len(a.sections)).Int("unchanged", n.Unchanged).Int("skipped", len(n.Skipped)).
-		Msg("account data imported")
 	// The supervisor's memories, and the skills, may be synced to a repository.
 	c.GitSyncChanged(ctx, req.UserID)
 	return n, nil

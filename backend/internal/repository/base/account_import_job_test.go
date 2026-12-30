@@ -340,3 +340,30 @@ func TestCreateAccountImportJob_TellsAFailedCommitApart(t *testing.T) {
 		}
 	})
 }
+
+// An end whose commit failed may count, so its caller says so.
+func TestFinishAccountImportJob_TellsAFailedCommitApart(t *testing.T) {
+	forEachImportJobDB(t, func(t *testing.T, plain *gorm.DB, _ Repository) {
+		ctx := context.Background()
+		job := importJob(1, 7, model.AccountImportRunning, dbT0)
+		job.Attempts = 1
+		if err := plain.Create(&job).Error; err != nil {
+			t.Fatal(err)
+		}
+		db := plain.Session(&gorm.Session{NewDB: true, Context: ctx})
+		db.Statement.ConnPool = lostCommit{db.Statement.ConnPool}
+		lost := NewWithAccounts(connOf{db}, func() addon.Accounts { return keptAccounts })
+		if ended, err := lost.FinishAccountImportJob(ctx, 1, 1, "key", model.AccountImportDone, "", dbT0); ended || err == nil || errors.Is(err, ErrCommit) != (plain.Name() == "postgres") {
+			t.Errorf("a lost reply: %v, %v", ended, err)
+		}
+		if err := plain.Migrator().DropTable(&model.DeletedFile{}); err != nil {
+			t.Fatal(err)
+		}
+		if err := plain.Model(&job).Update("status", model.AccountImportRunning).Error; err != nil {
+			t.Fatal(err)
+		}
+		if ended, err := lost.FinishAccountImportJob(ctx, 1, 1, "key", model.AccountImportDone, "", dbT0); ended || err == nil || errors.Is(err, ErrCommit) {
+			t.Errorf("a file that cannot be listed: %v, %v", ended, err)
+		}
+	})
+}

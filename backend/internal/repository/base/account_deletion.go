@@ -367,6 +367,8 @@ func deleteAccountRows(tx *gorm.DB, userID int64, at time.Time, keep []any, done
 		mine(&model.Session{}).Select("machine_id", "id").Where("status IN ?", liveSessions).Scan(&out.Sessions),
 		tx.Where("user_id = ?", userID).Limit(1).Find(&gitlab),
 		tx.Where("workspace_id IN (?)", ids(&model.Workspace{})).Find(&out.SlackLinks),
+		tx.Select("id", "user_id", "by_user_id", "kind", "thing_id", "file_sum").Where("user_id = ? AND status IN ?", userID, []int16{model.AccountImportQueued, model.AccountImportRunning}).
+			Order("id").Find(&out.Imports),
 	} {
 		if read.Error != nil {
 			return out, read.Error

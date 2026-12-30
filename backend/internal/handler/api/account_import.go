@@ -15,7 +15,6 @@ import (
 	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq/backend/addon"
-	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/agentrq/agentrq/backend/internal/controller/accountimport"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
@@ -66,11 +65,6 @@ func (h *handler) upload(c fiber.Ctx, rq entity.AccountImportUpload) error {
 		return c.Status(status).Send(e)
 	}
 	if job.Status == entity.AccountImportQueued {
-		if rq.Kind == addon.AccountFileKind {
-			auditOK(c, audit.AccountImport).Str("job_id", monoflake.ID(job.ID).String()).Msg("account import approved")
-		} else {
-			auditOK(c, audit.AccountDataFileImport).Str("kind", rq.Kind).Str("of", monoflake.ID(rq.Of).String()).Str("job_id", monoflake.ID(job.ID).String()).Msg("data file import approved")
-		}
 		c.Status(http.StatusAccepted)
 	}
 	return c.Send(mapper.FromAccountImportJobEntityToHTTPResponse(&job))

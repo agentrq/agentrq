@@ -10,6 +10,7 @@ import (
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
 
+	"github.com/agentrq/agentrq/backend/audit"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
@@ -34,7 +35,7 @@ func (h *handler) exportDataFile() fiber.Handler {
 		rq.UserID, rq.PersonID = monoflake.IDFromBase62(signedin.AccountID(c)).Int64(), monoflake.IDFromBase62(signedin.PersonID(c)).Int64()
 		ctx, cancel := newContext(c)
 		defer cancel()
-		return h.sendExport(ctx, c, func(ctx context.Context, file *exportFile) (exported, error) {
+		return h.sendExport(ctx, c, exportAudit{start: audit.AccountDataFileExportStart, end: audit.AccountDataFileExport, kind: rq.Kind, of: rq.Of}, func(ctx context.Context, file *exportFile) (exported, error) {
 			rs, err := h.crud.ExportDataFile(ctx, *rq, mapper.NewDataFileWriter(file))
 			if err != nil {
 				return exported{}, err
