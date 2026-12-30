@@ -15,7 +15,7 @@ import { getAccountImport, importAccountData, IMPORT_TOO_LARGE } from '../src/ap
 import ImportData from '../src/components/ImportData.vue'
 import { useToasts } from '../src/composables/useToasts'
 
-const none = { workspaces: 0, tasks: 0, messages: 0, memories: 0, presets: 0, panoDocs: 0, settings: 0, events: 0, triggers: 0, workflows: 0, skills: 0, activeTriggers: [], addOns: [], schedules: [], unchanged: 0, skipped: [] }
+const none = { workspaces: 0, tasks: 0, messages: 0, memories: 0, presets: 0, panoDocs: 0, settings: 0, events: 0, triggers: 0, workflows: 0, skills: 0, activeTriggers: [], activeSteps: [], addOns: [], schedules: [], unchanged: 0, skipped: [] }
 const json = (status, body, headers) => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status, headers })
 
 let calls
@@ -123,7 +123,7 @@ describe('Import data', () => {
 
   it('opens the text of what runs here, as text, with nothing unseen in it', async () => {
     const counts = {
-      ...none, workflows: 1, schedules: ['Daily\u{E0041}', 'Silent'], scheduleTexts: ['# Look\r\n<img src=x onerror="x()">\u200b\u{E0041} ok \u2764\uFE0F', ''],
+      ...none, activeSteps: ['Tell, of release'], activeStepTexts: ['tell them'], schedules: ['Daily\u{E0041}', 'Silent'], scheduleTexts: ['# Look\r\n<img src=x onerror="x()">\u200b\u{E0041} ok \u2764\uFE0F', ''],
       activeTriggers: ['Test it'], activeTriggerTexts: ['a\u202Eb'],
     }
     answers['POST /account/import'] = [[200, { import: { status: 'checked', counts, reasons: [], notes: [] } }]]
@@ -131,9 +131,9 @@ describe('Import data', () => {
     await pick(file())
     expect(text('import-read')).toContain('Open each')
     expect(q('import-text')).toBeNull()
-    expect(text('import-steps')).toContain('not shown here')
+    expect(text('import-steps')).toContain('Tell, of release')
     expect(text('import-schedules')).toContain('Daily[U+E0041]')
-    const [daily, silent, trigger] = q('import-plan').querySelectorAll('details')
+    const [daily, silent, trigger, step] = q('import-plan').querySelectorAll('details')
     const toggle = async (details, open) => {
       details.open = open
       details.dispatchEvent(new Event('toggle'))
@@ -146,6 +146,8 @@ describe('Import data', () => {
     expect(silent.querySelector('pre').textContent).toBe('It has no text.')
     await toggle(trigger, true)
     expect(trigger.querySelector('pre').textContent).toBe('a[U+202E]b')
+    await toggle(step, true)
+    expect(step.querySelector('pre').textContent).toBe('tell them')
     await toggle(trigger, false)
     expect(trigger.querySelector('pre')).toBeNull()
   })

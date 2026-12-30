@@ -33,11 +33,12 @@
         <p class="font-bold">These triggers make tasks for your agents when their event is published:</p>
         <ImportedWork :titles="plan.counts.activeTriggers" :texts="plan.counts.activeTriggerTexts" />
       </div>
-      <p v-if="plan.counts.scheduleTexts?.length || plan.counts.activeTriggerTexts?.length" data-test="import-read">
+      <div v-if="plan.counts.activeSteps?.length" data-test="import-steps">
+        <p class="font-bold">These workflow steps make tasks for your agents when their workflow runs, which a scheduled task may start:</p>
+        <ImportedWork :titles="plan.counts.activeSteps" :texts="plan.counts.activeStepTexts" />
+      </div>
+      <p v-if="plan.counts.scheduleTexts?.length || plan.counts.activeTriggerTexts?.length || plan.counts.activeStepTexts?.length" data-test="import-read">
         Open each to read what your agents are told. Import it only if you know what it says.
-      </p>
-      <p v-if="plan.counts.workflows" data-test="import-steps">
-        The steps of its workflows also tell your agents what to do, and are not shown here. Read them where the file comes from.
       </p>
       <p v-if="plan.counts.unchanged" data-test="import-unchanged">
         Left as they are: {{ plural(plan.counts.unchanged, 'record') }} older than the file you imported last, or already in your account.

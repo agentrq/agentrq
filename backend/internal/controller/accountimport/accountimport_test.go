@@ -266,7 +266,7 @@ func TestAnImportFromUploadToEmail(t *testing.T) {
 			t.Errorf("imported %+v", req)
 		}
 		return entity.AccountImported{Tasks: 2, Unchanged: 3, Skipped: []string{`task "c" is left out`}, Schedules: []string{"Daily"}, AddOns: []entity.AccountImportedCount{{Label: "Teams", Count: 4}},
-			Triggers: 1, Skills: 5, ActiveTriggers: []string{"Test it, on event deployed in Site"}}, nil
+			Triggers: 1, Skills: 5, ActiveTriggers: []string{"Test it, on event deployed in Site"}, ActiveSteps: []string{"Tell, of release"}}, nil
 	}
 	e.workQueue(context.Background())
 	got := e.last(t)
@@ -283,7 +283,7 @@ func TestAnImportFromUploadToEmail(t *testing.T) {
 	if len(e.emails) != 1 || e.emails[0].to != person || e.emails[0].subject != doneSubject {
 		t.Fatalf("emailed %+v", e.emails)
 	}
-	for _, want := range []string{"\n  Tasks: 2\n", "\n  Teams: 4\n", "3 records were left as they were", "  - task \"c\" is left out\n", "  - Daily\n", "\n  Triggers: 1\n", "\n  Skills: 5\n", "\n  - Test it, on event deployed in Site\n", "Some things do not come along"} {
+	for _, want := range []string{"\n  Tasks: 2\n", "\n  Teams: 4\n", "3 records were left as they were", "  - task \"c\" is left out\n", "  - Daily\n", "\n  Triggers: 1\n", "\n  Skills: 5\n", "\n  - Test it, on event deployed in Site\n", "\n  - Tell, of release\n", "Some things do not come along"} {
 		if !strings.Contains(e.emails[0].body, want) {
 			t.Errorf("the email misses %q:\n%s", want, e.emails[0].body)
 		}

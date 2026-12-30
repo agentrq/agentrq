@@ -66,7 +66,7 @@ func (c *controller) CheckAccountImport(ctx context.Context, req entity.AccountI
 		return entity.AccountImported{}, importRefusal(err)
 	}
 	n := a.imported()
-	n.ActiveTriggerTexts, n.ScheduleTexts, n.Approval = a.triggerTexts, a.scheduleTexts, a.approval()
+	n.ActiveTriggerTexts, n.ActiveStepTexts, n.ScheduleTexts, n.Approval = a.triggerTexts, a.stepTexts, a.scheduleTexts, a.approval()
 	return n, nil
 }
 
@@ -98,7 +98,7 @@ func (c *controller) CheckAccountImport(ctx context.Context, req entity.AccountI
 // Then come the add-ons' sections, each with a cutoff of its own, so one that
 // no add-on here read can still come in from a later file.
 //
-// It is refused when it would run a trigger or a schedule other than as the
+// It is refused when it would run a trigger, a step or a schedule other than as the
 // check named by req.Approved showed them: time passes in between, and the
 // account changes.
 //
@@ -208,11 +208,11 @@ type accountImport struct {
 	// skips counts the records left out and said so, past those Skipped
 	// names.
 	skips int
-	// triggerTexts and scheduleTexts are the texts of what n names as
-	// ActiveTriggers and Schedules, and shown their bytes as JSON, those of
-	// the triggers given to a section among them.
-	triggerTexts, scheduleTexts []string
-	shown                       int
+	// triggerTexts, stepTexts and scheduleTexts are the texts of what n names
+	// as ActiveTriggers, ActiveSteps and Schedules, and shown their bytes as
+	// JSON, those of the triggers given to a section among them.
+	triggerTexts, stepTexts, scheduleTexts []string
+	shown                                  int
 	// sections are what each add-on's section checked or wrote as, and
 	// sectionCutoffs their export times, the account's others with them.
 	sections       map[string]addon.AccountDataResult

@@ -197,8 +197,11 @@ func (a *accountImport) workPlace(id int64) (workspace int64, why string) {
 // tooManyTriggers is why a trigger past those a person is shown stays out.
 var tooManyTriggers = fmt.Sprintf("an import brings in up to %d triggers", entity.AccountImportMaxTriggers)
 
+// tooManySteps is the same of a workflow's step.
+var tooManySteps = fmt.Sprintf("an import brings in up to %d workflow steps", entity.AccountImportMaxSteps)
+
 // tooMuchText is why what runs here stays out when its text cannot be shown.
-var tooMuchText = fmt.Sprintf("the texts of an import's triggers and scheduled tasks are up to %d MB together", entity.AccountImportMaxShownText>>20)
+var tooMuchText = fmt.Sprintf("the texts of an import's triggers, workflow steps and scheduled tasks are up to %d MB together", entity.AccountImportMaxShownText>>20)
 
 // notApproved is why an import that would run other than what was approved is
 // refused.
@@ -235,10 +238,10 @@ func (a *accountImport) show(body string, event int64) (string, bool) {
 // approval stands for all that would run here as the person is shown it, ""
 // for nothing.
 func (a *accountImport) approval() string {
-	if len(a.n.ActiveTriggers)+len(a.n.Schedules) == 0 {
+	if len(a.n.ActiveTriggers)+len(a.n.ActiveSteps)+len(a.n.Schedules) == 0 {
 		return ""
 	}
-	b, _ := json.Marshal([][]string{a.n.ActiveTriggers, a.triggerTexts, a.n.Schedules, a.scheduleTexts}) // strings cannot fail
+	b, _ := json.Marshal([][]string{a.n.ActiveTriggers, a.triggerTexts, a.n.ActiveSteps, a.stepTexts, a.n.Schedules, a.scheduleTexts}) // strings cannot fail
 	return fmt.Sprintf("%x", sha256.Sum256(b))
 }
 
@@ -541,6 +544,19 @@ func (a *accountImport) planStep(of string, workflow int64, s entity.AccountExpo
 	if why != "" {
 		a.skip("%s is left out: %s", what, why)
 		return
+	}
+	if !w.Paused {
+		if len(a.n.ActiveSteps) == entity.AccountImportMaxSteps {
+			a.skip("%s is left out: %s", what, tooManySteps)
+			return
+		}
+		text, ok := a.show(w.Body, w.EmitEventID)
+		if !ok {
+			a.skip("%s is left out: %s", what, tooMuchText)
+			return
+		}
+		a.stepTexts = append(a.stepTexts, text)
+		a.n.ActiveSteps = append(a.n.ActiveSteps, runs(w.Title, a.ev.names[s.EventID], "", a.placeName(s.WorkspaceID))+", of "+of)
 	}
 	id := a.c.idgen.NextID()
 	a.ev.steps[s.ID] = id

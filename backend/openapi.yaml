@@ -4939,6 +4939,10 @@ components:
                   type: array
                   description: The triggers that make tasks here, each with its event and workspace.
                   items: { type: string }
+                activeSteps:
+                  type: array
+                  description: The workflow steps that make tasks here, each with its event, workspace and workflow.
+                  items: { type: string }
                 addOns:
                   type: array
                   description: What the add-ons' sections bring in.
@@ -4954,8 +4958,12 @@ components:
                 activeTriggerTexts:
                   type: array
                   description: >
-                    All an agent is told by each of activeTriggers, in their order, up to 2 MB with scheduleTexts;
+                    All an agent is told by each of activeTriggers, in their order, up to 2 MB with the two others;
                     empty but for a file that was only checked. Anybody can write one: show it as plain text.
+                  items: { type: string }
+                activeStepTexts:
+                  type: array
+                  description: The same of each of activeSteps.
                   items: { type: string }
                 scheduleTexts:
                   type: array

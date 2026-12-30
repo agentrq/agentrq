@@ -18,11 +18,14 @@ const AccountImportMaxProblems = 50
 // brings in: whoever approves it is shown every one.
 const AccountImportMaxTriggers = 1000
 
+// AccountImportMaxSteps is the same of the workflow steps that make tasks.
+const AccountImportMaxSteps = 1000
+
 // AccountImportMaxSchedules is the same of the scheduled tasks that run again.
 const AccountImportMaxSchedules = 1000
 
-// AccountImportMaxShownText is how much text, in bytes as JSON, those triggers
-// and scheduled tasks have together: whoever approves can open each, and a
+// AccountImportMaxShownText is how much text, in bytes as JSON, those triggers,
+// steps and scheduled tasks have together: whoever approves can open each, and a
 // check's answer holds them all.
 const AccountImportMaxShownText = 2 << 20
 
@@ -106,16 +109,20 @@ type AccountImported struct {
 	// ActiveTriggers name every trigger that makes tasks here, each with its
 	// event and workspace.
 	ActiveTriggers []string `json:"activeTriggers,omitempty"`
+	// ActiveSteps name every workflow step that makes tasks here, each with
+	// its event, workspace and workflow.
+	ActiveSteps []string `json:"activeSteps,omitempty"`
 	// AddOns are what the add-ons' sections bring in.
 	AddOns []AccountImportedCount `json:"addOns,omitempty"`
 	// Schedules are the titles of all the scheduled tasks that run again here.
 	Schedules []string `json:"schedules,omitempty"`
-	// ActiveTriggerTexts and ScheduleTexts are the text an agent gets of each
-	// of ActiveTriggers and Schedules, in their order. Only a check answers
-	// them, and nothing keeps them.
+	// ActiveTriggerTexts, ActiveStepTexts and ScheduleTexts are the text an
+	// agent gets of each of ActiveTriggers, ActiveSteps and Schedules, in their
+	// order. Only a check answers them, and nothing keeps them.
 	ActiveTriggerTexts []string `json:"-"`
+	ActiveStepTexts    []string `json:"-"`
 	ScheduleTexts      []string `json:"-"`
-	// Approval stands for all four, "" when there is none of them: an import
+	// Approval stands for all six, "" when there is none of them: an import
 	// runs only what the person approved.
 	Approval string `json:"-"`
 	// Unchanged counts the records left as they are: older than the file

@@ -34,8 +34,8 @@ transaction in `repository/base`.
   their own (`core.events`): an account that imported an older file still gets
   them from a later one. A name taken here stays as it is, and what names it in
   the file uses the account's. No trigger or step comes in with allow-all, and
-  the person can read every trigger and schedule, title and text, before
-  approving: one past what is shown is left out, never switched on unseen. The
+  the person can read every trigger, step and schedule, title and text, before
+  approving (a schedule can start a workflow by itself): one past what is shown is left out, never switched on unseen. The
   text is shown as text, with invisible characters written out, and with the
   guidelines of the event the work publishes: an agent reads those too. The
   approval names what was shown (`Approval`), and an import that would run

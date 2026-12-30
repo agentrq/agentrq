@@ -573,6 +573,7 @@ func TestCheckAccountImport_ShowsTheTextOfWhatRuns(t *testing.T) {
 	}
 	file := func(own, first, second, target int) *entity.AccountExport {
 		f := projectsFile()
+		f.WorkflowSteps = nil // whose texts count too
 		mine := eventsFile().Triggers[0]
 		mine.EmitEventID = 0 // which would add to its text
 		mine.Body, f.Triggers[0].Body = strings.Repeat("a", own), strings.Repeat("d", target)
@@ -588,7 +589,7 @@ func TestCheckAccountImport_ShowsTheTextOfWhatRuns(t *testing.T) {
 	}{
 		"all fit":                    {file(1, 1, 1, all-11), "ad", "bc", ""},
 		"a trigger does not":         {file(all+1, 1, 1, 1), "d", "bc", `Test it " is left out: the texts of an import's triggers`},
-		"a schedule does not":        {file(1, 1, all, 1), "ad", "b", `the schedule of task "Daily 2" is left out, as the texts of an import's triggers and scheduled tasks are up to 2 MB together`},
+		"a schedule does not":        {file(1, 1, all, 1), "ad", "b", `the schedule of task "Daily 2" is left out, as the texts of an import's triggers, workflow steps and scheduled tasks are up to 2 MB together`},
 		"a trigger to a target does": {file(1, 1, 1, all-2), "a", "bc", `trigger "File it" is left out: the texts`},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -735,11 +736,54 @@ func TestImportAccountData_RunsOnlyWhatWasApproved(t *testing.T) {
 	}
 	// What runs nothing needs no approval's name.
 	e, f = newCutoffEnv(t), eventsFile()
-	f.Triggers = nil
+	f.Triggers, f.WorkflowSteps = nil, nil
 	if a := e.approved(ctx, impUser, f); a != "" {
 		t.Errorf("nothing runs, and the approval is %q", a)
 	}
 	if err := bring(e, f, ""); err != nil {
 		t.Error(err)
+	}
+}
+
+// A scheduled task can start a workflow by itself, so its steps are shown as
+// triggers are, and held to the same limits.
+func TestCheckAccountImport_ShowsWhatTheStepsOfAWorkflowSay(t *testing.T) {
+	e := newCutoffEnv(t)
+	ctx := context.Background()
+	check := func(f *entity.AccountExport) entity.AccountImported {
+		t.Helper()
+		n, err := e.check(ctx, impUser, f)
+		if err != nil || len(n.ActiveSteps) != len(n.ActiveStepTexts) {
+			t.Fatalf("checked %+v, %v", n, err)
+		}
+		return n
+	}
+	f := eventsFile()
+	f.Triggers = nil
+	f.WorkflowSteps[0].Body, f.WorkflowSteps[1].Body = "test it", "tell them"
+	n := check(f)
+	if len(n.ActiveSteps) != 2 || n.ActiveSteps[0] != `"Test", on event "deployed", in "Site", of workflow "release"` {
+		t.Fatalf("named %q", n.ActiveSteps)
+	}
+	if texts := n.ActiveStepTexts; !strings.HasPrefix(texts[0], "test it") || !strings.Contains(texts[0], `name: "tested"`) || texts[1] != "tell them" {
+		t.Errorf("the texts are %q", texts)
+	}
+	// What the steps say is approved too.
+	f.WorkflowSteps[1].Body = "tell nobody"
+	if check(f).Approval == n.Approval {
+		t.Error("another text has the same approval")
+	}
+
+	f.WorkflowSteps[0].Body, f.WorkflowSteps[1].Paused = strings.Repeat("a", entity.AccountImportMaxShownText), true
+	if n = check(f); len(n.ActiveSteps) != 0 || !strings.Contains(strings.Join(n.Skipped, "\n"), `step "Test" of workflow "release" is left out: the texts of`) {
+		t.Errorf("named %q, said %q", n.ActiveSteps, n.Skipped)
+	}
+
+	f.WorkflowSteps = nil
+	for i := range int64(entity.AccountImportMaxSteps + 1) {
+		f.WorkflowSteps = append(f.WorkflowSteps, entity.AccountExportWorkflowStep{ID: mfID(mon09, 1000+i), WorkflowID: evRelease, AccountExportWork: evWork(evDeployed, 0, monSite, fmt.Sprint(i))})
+	}
+	if n = check(f); len(n.ActiveSteps) != entity.AccountImportMaxSteps || !strings.Contains(strings.Join(n.Skipped, "\n"), `step "1000" of workflow "release" is left out: an import brings in up to 1000 workflow steps`) {
+		t.Errorf("named %d, said %q", len(n.ActiveSteps), n.Skipped)
 	}
 }
