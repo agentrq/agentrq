@@ -265,6 +265,9 @@ type Repository interface {
 	RecordWorkspaceGitSync(ctx context.Context, row model.WorkspaceGitSync) error
 	DeleteWorkspaceGitSync(ctx context.Context, userID, workspaceID int64) error
 	DeleteMemory(ctx context.Context, userID, workspaceID int64, name string) error
+	// SystemDeleteOrphanedMemories deletes up to limit memories, of any
+	// account, whose workspace is gone, and returns them without their text.
+	SystemDeleteOrphanedMemories(ctx context.Context, limit int) ([]model.Memory, error)
 
 	// Hook — WebAssembly modules that turn outside requests into events.
 	// UserID 0 is a built-in. The module is in storage, never here.
@@ -3925,6 +3928,40 @@ func (r *repository) DeleteMemory(ctx context.Context, userID, workspaceID int64
 		return ErrNotFound
 	}
 	return nil
+}
+
+// SystemDeleteOrphanedMemories takes a memory whose workspace has no row for a
+// deleted workspace's: an id is never given again. One under an id that was
+// reset stays: an agent may have saved it there just after the reset, and its
+// workspace may still be there under the new id. A row another server is
+// deleting is left to it, so of several at once none waits for another.
+func (r *repository) SystemDeleteOrphanedMemories(ctx context.Context, limit int) ([]model.Memory, error) {
+	var orphans []model.Memory
+	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		if tx.Name() != "postgres" {
+			// SQLite locks no row; see heldMessage.
+			if err := tx.Model(&model.Memory{}).Where("1 = 0").UpdateColumn("content", "").Error; err != nil {
+				return err
+			}
+		}
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).
+			Select("id", "user_id", "workspace_id", "name").
+			Where("NOT EXISTS (SELECT 1 FROM workspaces w WHERE w.id = memories.workspace_id)").
+			Where("NOT EXISTS (SELECT 1 FROM workspace_id_resets i WHERE i.old_id = memories.workspace_id)").
+			Order("id").Limit(limit).Find(&orphans).Error
+		if err != nil || len(orphans) == 0 {
+			return err
+		}
+		ids := make([]int64, len(orphans))
+		for i, m := range orphans {
+			ids[i] = m.ID
+		}
+		return tx.Where("id IN ?", ids).Delete(&model.Memory{}).Error
+	})
+	if err != nil {
+		return nil, err
+	}
+	return orphans, nil
 }
 
 func (r *repository) CreateEvent(ctx context.Context, e model.Event) (model.Event, error) {

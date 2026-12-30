@@ -8,21 +8,28 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/mustafaturan/monoflake"
 )
 
+// orphanedMemoryBatch is how many memories one step of the sweep deletes.
+const orphanedMemoryBatch = 100
+
 // MemoryController reads a workspace's memories.
 //
-// Read-only on purpose. Agents own the writing, through the MCP memory tools;
+// Read-only on purpose, but for those of a workspace that is gone. Agents own the writing, through the MCP memory tools;
 // there is no endpoint here that writes one, because an agent reading back a
 // memory a human had quietly rewritten is a confusing failure to debug from
 // either side.
 type MemoryController interface {
 	ListMemories(ctx context.Context, req entity.ListMemoriesRequest) (*entity.ListMemoriesResponse, error)
 	GetMemory(ctx context.Context, req entity.GetMemoryRequest) (*entity.GetMemoryResponse, error)
+	// DeleteOrphanedMemories deletes every memory, of any account, whose
+	// workspace is gone, and returns how many it deleted.
+	DeleteOrphanedMemories(ctx context.Context) (int, error)
 }
 
 // memoryOwner resolves the account a workspace's memories are filed under, and
@@ -91,6 +98,27 @@ func (c *controller) GetMemory(ctx context.Context, req entity.GetMemoryRequest)
 		return nil, err
 	}
 	return &entity.GetMemoryResponse{Memory: fromModelMemory(m)}, nil
+}
+
+// DeleteOrphanedMemories deletes a batch at a time, until none is left. Every
+// backend instance may run it at once: each takes what the others have not.
+func (c *controller) DeleteOrphanedMemories(ctx context.Context) (int, error) {
+	deleted := 0
+	for {
+		gone, err := c.repository.SystemDeleteOrphanedMemories(ctx, orphanedMemoryBatch)
+		if err != nil {
+			return deleted, err
+		}
+		for _, m := range gone {
+			// The server's own sweep: the owner is named, as no one acts.
+			audit.SuccessFromContext(ctx, audit.WorkspaceMemorySweep).Str("user_id", monoflake.ID(m.UserID).String()).
+				Str("workspace_id", monoflake.ID(m.WorkspaceID).String()).Str("memory_name", m.Name).Msg("memory of a deleted workspace deleted")
+		}
+		deleted += len(gone)
+		if len(gone) < orphanedMemoryBatch {
+			return deleted, nil
+		}
+	}
 }
 
 func fromModelMemory(m model.Memory) entity.Memory {

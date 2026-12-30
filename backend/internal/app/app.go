@@ -804,7 +804,8 @@ func New(cfg Config) (*App, error) {
 		ending(func() {
 			defer recovery.Log("pano: backfilling doc-task links")
 			backfillPanoDocTasks(jobsCtx, repo, crudCtrl)
-		}))
+		}),
+		ending(func() { sweepOrphanedMemories(jobsCtx, crudCtrl) }))
 
 	// ── Telemetry aggregator ─────────────────────────────────────────────────
 	telemetryAggSvc := telemetryaggregator.New(repo)
