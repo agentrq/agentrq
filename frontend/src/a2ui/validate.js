@@ -139,14 +139,16 @@ const MEDIA = { Image: ['url'], Video: ['url', 'posterUrl'], AudioPlayer: ['url'
 
 /**
  * Whether url is a link the server resolved an attachment to: the public
- * /storage/ route, the task's attachment route, or an absolute public link,
- * a bucket's or the server's own, which is http on a server without TLS.
+ * /storage/ route, the task's attachment route or its team's, or an absolute
+ * public link, a bucket's or the server's own, which is http on a server
+ * without TLS.
  */
 export function isStoredMediaUrl(url) {
   return isOwnMediaRoute(url) || (typeof url === 'string' && /^https?:\/\/[^/]/.test(url))
 }
 
-const OWN_MEDIA = /^\/(storage|api\/v1\/workspaces)\//
+// A teammate reads a shared task's files on the team's route.
+const OWN_MEDIA = /^\/(storage|api\/v1\/(workspaces|teams))\//
 
 /**
  * Whether url is a relative link to our own stored files, as the browser
