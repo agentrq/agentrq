@@ -11,7 +11,7 @@
  */
 import { ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { downloadAttachment, isHtmlFile, isInlineImage } from '../composables/useAttachmentDownload'
+import { downloadAttachment, isHtmlFile, isInlineImage, isMarkdownFile } from '../composables/useAttachmentDownload'
 import { useEscapeKey } from '../composables/useEscapeKey'
 import { useToasts } from '../composables/useToasts'
 import { recordUiAction } from '../composables/useUiTelemetry'
@@ -19,6 +19,7 @@ import { writeClipboard } from '../composables/useMarkdownLinks'
 import { apiFetch, TELEMETRY_UI_COPY_LINK } from '../api'
 import { usePlatformStore } from '../stores/platformStore'
 import HtmlPageFrame from './HtmlPageFrame.vue'
+import MarkdownFile from './MarkdownFile.vue'
 import CopiedIcon from './CopiedIcon.vue'
 
 const props = defineProps({
@@ -51,10 +52,11 @@ async function checkGone() {
   if (res?.status === 404 && att === props.attachment) gone.value = true
 }
 
-// A frame says nothing when its file is not there, so it is asked first.
+// A frame says nothing when its file is not there, and a page only that it
+// could not load, so it is asked first.
 watch(() => props.attachment, (att) => {
   gone.value = false
-  if (att && (att.mimeType?.includes('pdf') || isHtmlFile(att))) checkGone()
+  if (att && (att.mimeType?.includes('pdf') || isHtmlFile(att) || isMarkdownFile(att))) checkGone()
 }, { immediate: true })
 
 // The file is read whole before it is saved, which takes a while for a large
@@ -103,6 +105,7 @@ async function copyLink() {
         <audio controls autoplay :src="src" class="w-[min(400px,70vw)]" @error="checkGone()" />
       </div>
       <HtmlPageFrame v-else-if="isHtmlFile(attachment)" :key="src" :src="src" class="w-full h-full" />
+      <MarkdownFile v-else-if="isMarkdownFile(attachment)" :key="src" :src="src" :workspace-id="route.params.id" class="w-full h-full" />
       <iframe v-else-if="attachment.mimeType?.includes('pdf')" :src="src" class="w-full h-full" frameborder="0"></iframe>
       <div v-else class="p-8 @min-[40rem]:p-20 flex flex-col items-center gap-4 min-w-0">
         <svg class="w-24 h-24 text-white/20" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1"><path d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z" /></svg>

@@ -251,12 +251,14 @@ function frameCodeBlock(pre) {
  * @param {{ skillName: string, skillFiles: Array<string|{path: string}>, currentPath?: string }} [skill]
  *   The skill file being rendered, which makes its references to the skill's
  *   other files clickable. Without it, rendering is exactly as it always was.
+ * @param {{ breaks?: boolean }} [options]
+ *   `breaks: false` reads a single newline as a space, as a markdown file means it.
  */
-export function renderMarkdown(text, skill) {
+export function renderMarkdown(text, skill, { breaks = true } = {}) {
   skillContext = skill?.skillName ? skill : null;
   let html;
   try {
-    html = marked.parse(text || '', { breaks: true });
+    html = marked.parse(text || '', { breaks });
   } finally {
     skillContext = null;
   }

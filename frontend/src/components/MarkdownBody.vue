@@ -8,7 +8,7 @@
   <div class="md-body">
     <template v-for="(segment, i) in segments" :key="i">
       <!-- Markdown, exactly as before: marked, then DOMPurify, then the DOM. -->
-      <div v-if="segment.type === 'markdown'" v-html="renderMarkdown(segment.text)"></div>
+      <div v-if="segment.type === 'markdown'" v-html="renderMarkdown(segment.text, null, { breaks })"></div>
 
       <!-- A fence somebody claimed. Drawn from what the extension answered,
            which is a view spec in the closed vocabulary — never its markup. -->
@@ -17,7 +17,7 @@
       <!-- Until the extension answers, and if it never usefully does, the
            fence stays what it was. A block that vanishes while something is
            being asked about it is worse than one that simply renders. -->
-      <div v-else v-html="renderMarkdown(segment.fence)"></div>
+      <div v-else v-html="renderMarkdown(segment.fence, null, { breaks })"></div>
     </template>
   </div>
 </template>
@@ -62,6 +62,8 @@ const props = defineProps({
   text: { type: String, default: '' },
   /** Which workspace this message is in, so a renderer can decide about it. */
   workspaceId: { type: String, default: '' },
+  /** Whether a single newline breaks the line, as in chat. */
+  breaks: { type: Boolean, default: true },
 });
 
 const renderers = useExtensionRenderers({ workspaceId: props.workspaceId });
