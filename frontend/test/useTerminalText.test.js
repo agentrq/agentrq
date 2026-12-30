@@ -227,6 +227,23 @@ describe('TerminalText', () => {
     expect(text(el).scrollTop).toBe(900)
   })
 
+  it('keeps the reader\'s place when the same question is drawn again', async () => {
+    const props = reactive({ asking: true, question: 'cut\nrun it\nProceed?\n❯ 1. Yes\n  2. No' })
+    const el = mount(props)
+    toggle(el).click()
+    await nextTick()
+    text(el).scrollTop = 10
+    text(el).dispatchEvent(new Event('scroll'))
+    // Another choice selected: its text starts further down.
+    props.question = 'run it\nProceed?\n  1. Yes\n❯ 2. No'
+    await nextTick()
+    expect(text(el).textContent).toContain('❯ 2. No')
+    expect(text(el).scrollTop).toBe(10)
+    props.question = 'Another?\n❯ 1. Yes\n  2. No'
+    await nextTick()
+    expect(text(el).scrollTop).toBe(900)
+  })
+
   it('stays at its end when it is resized, unless the person scrolled up', async () => {
     let resized
     const disconnect = vi.fn()

@@ -851,7 +851,7 @@
           <span class="min-w-0 truncate">{{ workingAgent }} is waiting for you<span :class="terminalQuestionPath || askingTerminalPath ? 'hidden @min-[28rem]:inline' : ''"> in its terminal</span> · {{ busyElapsed }}</span>
           <RouterLink v-if="terminalQuestionPath || askingTerminalPath" :to="terminalQuestionPath || askingTerminalPath" data-testid="agent-asking-terminal"
                       class="shrink-0 underline underline-offset-2 hover:text-yellow-700 dark:hover:text-yellow-300 transition-colors">Open terminal</RouterLink>
-          <button v-if="terminalQuestion" type="button" data-testid="agent-asking-toggle" :aria-expanded="questionShown" @click="questionShown = !questionShown"
+          <button v-if="terminalQuestion" type="button" data-testid="agent-asking-toggle" :aria-expanded="questionShown" @click="toggleQuestion"
                   class="shrink-0 underline underline-offset-2 hover:text-yellow-700 dark:hover:text-yellow-300 transition-colors">{{ questionShown ? 'Hide' : 'Show' }}</button>
         </template>
         <template v-else>
@@ -1788,6 +1788,11 @@ const questionOpen = computed(() => agentAsking.value && questionShown.value && 
 watch(questionOpen, (open) => {
   if (open && !autoscrollPaused.value) scrollToBottom();
 });
+// Opened by hand it comes into view, autoscroll paused or not.
+function toggleQuestion() {
+  questionShown.value = !questionShown.value;
+  if (questionShown.value) scrollToBottom();
+}
 // The workspace says it itself while this task does not.
 const emit = defineEmits(['shows-question', 'shows-no-answer']);
 watch(agentAsking, (shows) => emit('shows-question', shows), { immediate: true });
@@ -1934,6 +1939,12 @@ const drawnThread = computed(() => withDraft(shownThread.value.thread, shownDraf
 // The person's own messages, as dots down the side of the chat to jump between.
 const minimap = computed(() => minimapEntries(shownThread.value.thread));
 const { activeId: minimapActiveId, shown: minimapShown, jumpTo: jumpToMessage } = useChatMinimap(scrollContainer, minimap);
+// The minimap narrows the chat, whose text wraps again: a chat at its end stays
+// there. Runs before the page is drawn with it, so it measures the chat as it was.
+watch(minimapShown, () => {
+  const el = scrollContainer.value;
+  if (el && el.scrollTop + el.clientHeight >= el.scrollHeight - 2) scrollToBottom();
+});
 const minimapDots = computed(() => minimapWindow(minimap.value, minimapActiveId.value));
 const { paused: autoscrollPaused, pause: pauseAutoscroll, toggle: toggleAutoscroll } = useAutoscrollPause(taskId, () => recordUiAction(TELEMETRY_UI_AUTOSCROLL_PAUSE, route));
 // Jumping to a message is reading back: the chat stays there until resumed.
