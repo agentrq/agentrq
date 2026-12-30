@@ -30,7 +30,8 @@ read this page first.
 
 Work that was still open comes in **blocked**, so that no agent takes it up by
 itself. You can import again later: a later file brings in what was made after
-the last one was exported.
+the last one was exported. An account setting you changed here meanwhile stays,
+and the page names it.
 
 A server that restarts while it imports starts the import again by itself. After
 a crash that can take five minutes, and until then the page says that the import

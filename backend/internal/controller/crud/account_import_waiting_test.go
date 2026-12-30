@@ -171,3 +171,31 @@ func TestCheckAccountImport_SaysWhenDocsLoseTheirLooks(t *testing.T) {
 		t.Errorf("a file of no docs: %v, %v", n.PlainDocs, err)
 	}
 }
+
+// A setting changed here after an import stays, and refuses no later file.
+func TestImportAccountData_ASettingChangedSinceStays(t *testing.T) {
+	e, ctx := newCutoffEnv(t), context.Background()
+	with := func(f *entity.AccountExport, format string) *entity.AccountExport {
+		f.Settings = entity.AccountSettings{entity.SettingsDisplay: {entity.SettingTimeFormat: format}}
+		return f
+	}
+	stored := func(want string) {
+		t.Helper()
+		var s model.AccountSetting
+		if err := e.db.Where("user_id = ? AND name = ?", impUser, entity.SettingsDisplay).Take(&s).Error; err != nil || s.Value != want {
+			t.Errorf("stored %q, %v; want %q", s.Value, err, want)
+		}
+	}
+	if n, err := e.bring(ctx, impUser, 0, with(mondayFile(), entity.TimeFormat24h)); err != nil || n.Settings != 1 {
+		t.Fatalf("the first import brought %+v, %v", n, err)
+	}
+	stored(`{"timeFormat":"24h"}`)
+	if err := e.db.Model(&model.AccountSetting{}).Where("user_id = ?", impUser).Update("value", `{"timeFormat":"12h"}`).Error; err != nil {
+		t.Fatal(err)
+	}
+	n, err := e.bring(ctx, impUser, 0, with(tuesdayFile(), entity.TimeFormat24h))
+	if err != nil || n.Tasks == 0 || n.Settings != 0 || !slices.Contains(n.Skipped, `your setting timeFormat stays "12h", not the file's "24h"`) {
+		t.Errorf("a later import brought %+v, %v", n, err)
+	}
+	stored(`{"timeFormat":"12h"}`)
+}

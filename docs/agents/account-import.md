@@ -70,6 +70,9 @@ transaction in `repository/base`.
   a setting still at its default, and shown by its name here, not the file's. A
   field added to the export has the same gap: complete it here, or name it.
   Colors and lifetimes of docs are named, before the older file is approved.
+- **A setting set otherwise here refuses only a first import.** After one it
+  stays and is named: refusing would block every later file of whoever changed
+  what an import brought.
 - **What the file turns off is said in one line each, last** (`skipUnasked`):
   a line for each workspace pushes out what is really lost, as only the first
   50 are shown.

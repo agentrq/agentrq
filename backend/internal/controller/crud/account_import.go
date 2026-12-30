@@ -1298,8 +1298,9 @@ func (a *accountImport) planTask(t entity.AccountExportTask) (m entity.AccountIm
 }
 
 // planSettings makes the settings' rows: each group the importing person
-// keeps, with the file's values over their stored ones. A field they set to
-// another value refuses the import. What they agreed to be emailed about, they
+// keeps, with the file's values for what they never set. A field they set to
+// another value refuses a first import; after one it stays, and is named, as
+// they may have changed what that import brought. What they agreed to be emailed about, they
 // agreed to on another server: it stays out.
 func (a *accountImport) planSettings(settings entity.AccountSettings) {
 	for _, group := range sortedKeys(settings) {
@@ -1331,6 +1332,8 @@ func (a *accountImport) planSettings(settings entity.AccountSettings) {
 			case value == rule[0]:
 				// An export writes the default for a field never set: that
 				// says nothing to keep.
+			case set && mine != value && !a.cutoff.IsZero():
+				a.skip("your setting %s stays %q, not the file's %q", field, mine, value)
 			case set && mine != value:
 				a.refuse("setting %s: you have %q, the file %q", field, mine, value)
 			case !set:
