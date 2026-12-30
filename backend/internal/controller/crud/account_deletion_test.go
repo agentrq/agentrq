@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"maps"
 	"net/url"
 	"slices"
@@ -25,6 +24,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	svclog "github.com/agentrq/agentrq/backend/internal/service/log"
 	"github.com/agentrq/agentrq/backend/internal/service/security"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
 )
@@ -43,6 +43,7 @@ type deletionEnv struct {
 	*machineTelemetryEnv
 	c                                   *controller
 	files, skills, pano, hooks, avatars *deletes
+	imports                             *deletes
 	gitlab                              *fakeGitLabApp
 	told                                []int64
 	// left are the files still to remove, as the repository holds them.
@@ -51,9 +52,9 @@ type deletionEnv struct {
 
 func newDeletionEnv(t *testing.T) *deletionEnv {
 	t.Helper()
-	e := &deletionEnv{machineTelemetryEnv: newMachineTelemetryEnv(t), files: &deletes{}, skills: &deletes{}, pano: &deletes{}, hooks: &deletes{}, avatars: &deletes{}, gitlab: &fakeGitLabApp{}}
+	e := &deletionEnv{machineTelemetryEnv: newMachineTelemetryEnv(t), files: &deletes{}, skills: &deletes{}, pano: &deletes{}, hooks: &deletes{}, avatars: &deletes{}, imports: &deletes{}, gitlab: &fakeGitLabApp{}}
 	c := e.controller.(*controller)
-	c.storage, c.skillStorage, c.panoStorage, c.hookStorage, c.avatarStorage = e.files, e.skills, e.pano, e.hooks, e.avatars
+	c.storage, c.skillStorage, c.panoStorage, c.hookStorage, c.avatarStorage, c.importStorage = e.files, e.skills, e.pano, e.hooks, e.avatars, e.imports
 	c.gitlabApp, c.tokenKey = e.gitlab, testTokenKey
 	c.accountDeleted = func(id int64) { e.told = append(e.told, id) }
 	c.detach = func(f func()) { f() }
@@ -93,6 +94,7 @@ func oneOfEachFile() []model.DeletedFile {
 	return []model.DeletedFile{
 		{Store: model.FileStoreAttachments, StorageKey: "w-1/2/f"}, {Store: model.FileStoreSkills, StorageKey: "s"},
 		{Store: model.FileStorePano, StorageKey: "p"}, {Store: model.FileStoreHooks, StorageKey: "h"}, {Store: model.FileStoreAvatars, StorageKey: "a"},
+		{Store: model.FileStoreImports, StorageKey: "i"},
 	}
 }
 
@@ -313,7 +315,7 @@ func TestRemoveDeletedFiles_KeepsWhatFails(t *testing.T) {
 	if err := e.c.RemoveDeletedFiles(context.Background()); !errors.Is(err, errNoFileStore) {
 		t.Errorf("err = %v, want the first failure", err)
 	}
-	if want := []model.DeletedFile{e.left[0], e.left[1], e.left[4]}; !slices.Equal(forgotten, want) {
+	if want := []model.DeletedFile{e.left[0], e.left[1], e.left[4], e.left[5]}; !slices.Equal(forgotten, want) {
 		t.Errorf("forgot %v, want %v: a file still there keeps its row", forgotten, want)
 	}
 	if errNoFileStore.Error() == "" {
@@ -443,6 +445,22 @@ func TestClearDeletedAccount(t *testing.T) {
 		t.Errorf("revoked %v", e.gitlab.revoked)
 	}
 	l.none(t)
+	for _, tc := range []struct {
+		job  model.AccountImportJob
+		a    audit.Action
+		want map[string]any
+	}{
+		{model.AccountImportJob{ID: 5, UserID: testUserID, ByUserID: 3, Kind: "account", FileSum: "s"}, audit.AccountImport,
+			map[string]any{"job_id": monoflake.ID(5).String(), "sha256": "s", "reason": "account_deleted", "user_id": monoflake.ID(3).String(), "account_id": monoflake.ID(testUserID).String()}},
+		{model.AccountImportJob{ID: 5, UserID: testUserID, Kind: "team", ThingID: 9}, audit.AccountDataFileImport,
+			map[string]any{"kind": "team", "of": monoflake.ID(9).String(), "reason": "account_deleted"}},
+	} {
+		e.repo.EXPECT().ClearDeletedAccount(gomock.Any(), testUserID, gomock.Any()).Return(model.DeletedAccount{Imports: []model.AccountImportJob{tc.job}}, nil)
+		if err := e.c.ClearDeletedAccount(ctx, testUserID); err != nil {
+			t.Fatal(err)
+		}
+		l.only(t, tc.a, tc.want)
+	}
 	for _, tc := range []struct{ err, want error }{{entity.ErrNotFound, nil}, {errDBDown, errDBDown}} {
 		e.repo.EXPECT().ClearDeletedAccount(gomock.Any(), testUserID, gomock.Any()).Return(model.DeletedAccount{}, tc.err)
 		if err := e.c.ClearDeletedAccount(ctx, testUserID); !errors.Is(err, tc.want) {
@@ -493,17 +511,22 @@ func TestASignInRemovesThePictureItReplaces(t *testing.T) {
 	}
 }
 
-// A removal's error names neither the key nor the disk's path to it, however
-// the disk spells the path.
-func TestWithoutKey(t *testing.T) {
-	refused := errors.New("refused")
-	for name, err := range map[string]error{
-		"a disk":   &fs.PathError{Op: "remove", Path: `C:\srv\w-a\b\c`, Err: refused},
-		"a bucket": &url.Error{Op: "Delete", URL: "https://bucket.example/w-a/b/c", Err: refused},
-	} {
-		got := withoutKey(err, "w-a/b/c")
-		if !errors.Is(got, refused) || strings.Contains(got.Error(), "w-a") {
-			t.Errorf("%s: %v", name, got)
+// An upload of an import that the clean-up deletes is audited, by its mark; an
+// attachment is not.
+func TestRemoveDeletedFiles_AuditsAnImportsUpload(t *testing.T) {
+	e := newMachineTelemetryEnv(t)
+	c := e.controller.(*controller)
+	c.importStorage, c.storage = &deletes{}, &deletes{}
+	e.repo.EXPECT().ListDeletedFiles(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, store, after string, _ int) ([]model.DeletedFile, error) {
+		if after != "" || store != model.FileStoreImports && store != model.FileStoreAttachments {
+			return nil, nil
 		}
+		return []model.DeletedFile{{Store: store, StorageKey: "the key"}}, nil
+	}).AnyTimes()
+	e.repo.EXPECT().ForgetDeletedFile(gomock.Any(), gomock.Any()).Return(nil).Times(2)
+	l := captureAudit(t)
+	if err := c.RemoveDeletedFiles(context.Background()); err != nil {
+		t.Fatal(err)
 	}
+	l.only(t, audit.AccountImportFileDelete, map[string]any{"file": svclog.Mark("the key"), "actor": "system"})
 }

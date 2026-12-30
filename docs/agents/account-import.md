@@ -16,8 +16,8 @@ transaction in `repository/base`.
   deleted schedule, what was made while it was written, a one-time schedule
   that ran since. Leave that part out and say so.
 - **The export only grows.** A file of v0.28.5 imports, with no `sections` and
-  without what came after it. A new field is optional at import; a field never
-  changes its meaning.
+  without what came after it, and its check says to wait for a newer one. A new
+  field is optional at import; a field never changes its meaning.
 - **A task keeps its id, a workspace gets a new one.** So a task comes in once
   on a server, and links to old workspace ids in text are not rewritten.
 - **The body never reaches Fiber.** Its limit is 4 MB for every route, so
@@ -26,27 +26,63 @@ transaction in `repository/base`.
 - **32 MB, 128 MB unpacked, 500,000 messages, 100,000 of everything else, and
   one file at a time on a server** are what keeps an import within 400 MB on a
   1 GB server. The counts matter as much as the bytes: many empty records cost
-  more memory than a few large ones. Measure before raising one.
+  more memory than a few large ones. Measure before raising one. An operator
+  raises the bytes alone (`account.importMaxMb`), at the memory
+  SETUP_PRODUCTION.md names: a default that is raised costs every server.
+- **An export holds a part at a time, and takes the import's turn**
+  (`bigwork`): whole, two of a large account ended a 1 GB server. Its parts
+  come in the file's order, and only the gzipped file is held, as its answer
+  begins with what an import would not take.
+- **Whoever stops reading, or leaves, gives up the export's place.** A file
+  waits in memory for its download and only three fit: without the deadline in
+  `Uploads.download` three stalled ones end everybody's exports. Too busy is a
+  409: a 503 has the web app stop all its calls.
 - **An add-on's section may be 64 MB, any other record 16 MB.** A larger section
   is read to nowhere, so it never costs the rest of the file. The export says
   what an import would not take (`TooLargeToImport`): a new limit goes there too.
 - **Events, triggers and workflows never refuse a file**, and have a cutoff of
   their own (`core.events`): an account that imported an older file still gets
   them from a later one. A name taken here stays as it is, and what names it in
-  the file uses the account's. No trigger or step comes in with allow-all, and
-  the person reads every trigger's name before approving: one past those shown
-  is left out, never switched on unseen.
+  the file uses the account's. No trigger or step comes in with allow-all.
+- **The person can read all that would run before approving**: every trigger,
+  step (a schedule can start a workflow by itself) and schedule, paused ones
+  too, as somebody may start them by title alone. The text is plain, with
+  invisible characters written out and the guidelines of the event the work
+  publishes, as an agent reads those too. What is past the limits is left out,
+  never switched on unseen, a workflow with all its steps. The approval names
+  what was shown (`Approval`), and an import that would run anything else is
+  refused, as time passes between the two.
+- **Every text agents may read by themselves is named, and part of the
+  approval** (`agentTexts`): a new kind of text in the file goes there too, and an
+  add-on's section says its own in `Texts`. Tasks have one sentence. One
+  too long for the answer is read from the file sent again, as nothing is kept.
 - **A skill's files are stored before the transaction**, which a slow bucket
   would hold for minutes, and dropped after it unless the skill came in. After
   an `ErrCommit` they stay: the skill may be there. A check reads the skills
   before its transaction too, or SQLite's one writer waits for their YAML.
 - **A skill says nothing of the repository it came from**: a file could make
   that up.
+- **What an older file left short is completed once**, by the next file with
+  events (`completes`), and never after: from then on an empty link or a setting
+  that is off is what a person wants. "Changed here since" is measured from the
+  import that had the task (`core.older:` in the sections), not the last one. Only a task unchanged since its import, or
+  a setting still at its default, and shown by its name here, not the file's. A
+  field added to the export has the same gap: complete it here, or name it.
+- **The export lists attachments; the import reads past them.** The records an
+  import reads have no such lists, as a file could make one any length and fill
+  the memory. Links are listed only where the bucket has a `publicUrl`, and a
+  file saved before it had one gets the server's own (`storage.BucketURL`).
 - **A record holds no list of the file's length**: a million empty ones are a
   few MB of file and a GB of memory. Workflow steps are records of their own,
   read and counted one by one, and a workspace's channels are switches.
 - **What does not come along is in three places**: `LeftBehind.vue`,
   [MOVING.md](../MOVING.md) and the email. Keep them in step.
+- **An approved file waits in the file store** (`accountimport/file.go`), so any
+  server can run the job: in the bucket whenever `s3` names one, else on disk
+  under `imports/`. It is sealed with a key only its job's row has, as a bucket
+  with a public address serves whatever it holds. Its `deleted_files` row is
+  written first, and goes with the job's insert: whatever ends in between
+  leaves a file the clean-up deletes. A worker compares its SHA-256.
 - **It is held in memory, never in a temp file**: the image has no `/tmp`.
 - **Nothing is kept before the person approves**, so the file is sent twice,
   and checked again the second time and when it is imported.
@@ -61,5 +97,11 @@ transaction in `repository/base`.
   on a 429 with one the web app stops all its calls until then.
 - **The daily cleanup counts an imported task from the day of the import**,
   while its dates stay the old ones.
+- **An add-on's own kind of file is a second user of all this**
+  (`addon.DataFile`, a team's): the same doors, limits, jobs and page, with a
+  `kind` and the thing's id. Its approval covers everything its check answers,
+  so nothing that changes with time alone may be in there. A thing has one
+  import at a time, whoever asks. The kind stands first in the file, so the
+  wrong page can say where the file belongs.
 - **`addon_*` tables are never read here.** An add-on's part is a section of
   its own (`addon.AccountData`, [ADDONS.md](../ADDONS.md)).

@@ -30,6 +30,8 @@ type (
 	AccountImportIDs struct {
 		Tasks    []int64
 		PanoDocs []int64
+		// Starting are those of Tasks that the file has publish an event.
+		Starting []int64
 	}
 
 	// AccountImportRun is one import, or, when it is only a Check, one tried
@@ -165,6 +167,10 @@ func accountImportState(db *gorm.DB, userID, personID int64, ids AccountImportID
 		},
 		func() error { return heldIDs(db, &model.Task{}, true, userID, ids.Tasks, state.Tasks) },
 		func() error { return heldIDs(db, &model.PanoDoc{}, false, userID, ids.PanoDocs, state.PanoDocs) },
+		func() (err error) {
+			state.Starting, err = startingTasks(db, userID, ids.Starting)
+			return err
+		},
 		func() error { return taskRuns(db, userID, state.Tasks, state.Runs) },
 		func() error { return db.Where("user_id = ?", userID).Order("id asc").Find(&state.Events).Error },
 		func() error {
@@ -224,6 +230,79 @@ func heldIDs(db *gorm.DB, table any, inWorkspace bool, userID int64, ids []int64
 	return nil
 }
 
+// startingTasks are those of ids that are userID's, as
+// model.AccountImportState has them.
+func startingTasks(db *gorm.DB, userID int64, ids []int64) ([]model.Task, error) {
+	var out []model.Task
+	for chunk := range slices.Chunk(ids, accountImportBatch) {
+		var rows []model.Task
+		err := db.Select("id", "title", "status", "cron_schedule", "workspace_id", "updated_at", "event_id", "workflow_id").
+			Where("user_id = ? AND id IN ?", userID, chunk).Find(&rows).Error
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, rows...)
+	}
+	return out, nil
+}
+
+// startTasks has each of tasks start what it says when it is done, as whose
+// change it says it is. It leaves updated_at alone: the dates stay those of
+// the old server. ErrVersionConflict when one was changed since it was read,
+// or is gone.
+func startTasks(tx *gorm.DB, tasks []model.Task) error {
+	for chunk := range slices.Chunk(tasks, accountImportBatch) {
+		ids := make([]int64, 0, len(chunk))
+		for _, t := range chunk {
+			ids = append(ids, t.ID)
+		}
+		var rows []model.Task
+		err := tx.Clauses(clause.Locking{Strength: "NO KEY UPDATE"}).Select("id", "status", "updated_at", "event_id", "workflow_id").
+			Where("user_id = ? AND id IN ?", chunk[0].UserID, ids).Order("id asc").Find(&rows).Error
+		if err != nil {
+			return err
+		}
+		now := make(map[int64]model.Task, len(rows))
+		for _, t := range rows {
+			now[t.ID] = t
+		}
+		for _, t := range chunk {
+			if n, there := now[t.ID]; !there || n.Status != t.Status || !n.UpdatedAt.Equal(t.UpdatedAt) || n.EventID != 0 || n.WorkflowID != 0 {
+				return ErrVersionConflict
+			}
+			err := tx.Model(&model.Task{}).Where("id = ? AND user_id = ?", t.ID, t.UserID).
+				Select("CompletionTriggerType", "EventID", "WorkflowID", "WorkflowDepth", "TriggerID", "ChangedForUserID").UpdateColumns(&t).Error
+			if err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// setWorkspaces changes the settings of workspaces, and of their forks.
+// ErrVersionConflict when one was changed since it was read.
+func setWorkspaces(tx *gorm.DB, workspaces []model.AccountImportSettings) error {
+	for _, w := range workspaces {
+		var now model.Workspace
+		err := owned(w.ID, w.UserID)(tx.Clauses(clause.Locking{Strength: "NO KEY UPDATE"})).Select("id", "updated_at").Take(&now).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if !now.UpdatedAt.Equal(w.UpdatedAt) {
+			return ErrVersionConflict
+		}
+		w.UpdatedAt = time.Now()
+		if _, err := updateWorkspace(tx, w.Workspace, w.Columns); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // taskRuns reads into runs when each of the account's tasks in held had a
 // subtask made.
 func taskRuns(db *gorm.DB, userID int64, held map[int64]model.AccountImportHeld, runs map[int64][]time.Time) error {
@@ -248,11 +327,13 @@ func taskRuns(db *gorm.DB, userID int64, held map[int64]model.AccountImportHeld,
 	return nil
 }
 
-// writeAccountImport inserts rows on tx, parents before what names them, and
+// writeAccountImport writes rows on tx, parents before what names them, and
 // tells the add-ons' ObjectCreated hooks of each workspace, event, workflow,
 // skill and doc.
 func writeAccountImport(tx *gorm.DB, rows model.AccountImportRows) error {
 	steps := []func() error{
+		// Before any task: who starts one holds its workspace first, then it.
+		func() error { return setWorkspaces(tx, rows.WorkspaceSettings) },
 		func() error {
 			for _, w := range rows.Workspaces {
 				if err := importWorkspace(tx, w); err != nil {
@@ -275,6 +356,7 @@ func writeAccountImport(tx *gorm.DB, rows model.AccountImportRows) error {
 		func() error { return createInBatches(tx, rows.SkillFiles) },
 		func() error { return createInBatches(tx, rows.WorkspaceSkills) },
 		func() error { return createInBatches(tx, rows.Tasks) },
+		func() error { return startTasks(tx, rows.TaskStarts) },
 		func() error { return createInBatches(tx, rows.Transitions) },
 		func() error { return createInBatches(tx, rows.Messages) },
 		func() error { return createInBatches(tx, rows.Memories) },

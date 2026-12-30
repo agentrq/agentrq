@@ -88,6 +88,7 @@ var sites = map[string]site{
 	"internal/app New func":                    {plain: "starts every part of an event's fan-out under apart, which recovers it"},
 	"internal/app serve n.listen":              {plain: "the internal listener's handlers recover"},
 	"internal/controller/hook Stop func":       {plain: "waits"},
+	"internal/handler/api sendExport stop":     {plain: "cancels a context"},
 	"internal/handler/coremcp listen cancel":   {plain: "cancels a context"},
 	"internal/service/cleanup Start func":      {plain: "stops the cron"},
 	"internal/service/egress Tunnel func":      {plain: "sets a deadline"},

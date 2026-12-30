@@ -443,6 +443,7 @@ var secretColumn = regexp.MustCompile(`(?i)nonce|secret|token|password|inputs|en
 // plainColumns are the columns so named that hold nothing encrypted.
 var plainColumns = map[string]string{
 	"_app_configurations.config_key":    "a block's name",
+	"account_import_jobs.file_key":      "a path in storage",
 	"_app_admin_oidc.token_url":         "the provider's address",
 	"deleted_files.storage_key":         "a path in storage",
 	"hooks.blob_key":                    "a path in storage",

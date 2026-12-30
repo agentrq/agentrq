@@ -5,7 +5,6 @@
 package crud
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -80,7 +79,7 @@ func TestExportAccountData_IsOfOneAccountWithThePersonsSettings(t *testing.T) {
 			}
 			c := New(Params{Repository: base.New(gormConn{db: db})})
 			for account, organization := range map[int64]string{person: "", other: "Engine Works"} {
-				rs, err := c.ExportAccountData(context.Background(), entity.ExportAccountDataRequest{
+				rs, err := exportWhole(c, entity.ExportAccountDataRequest{
 					UserID: monoflake.ID(account).String(), PersonID: monoflake.ID(person).String(),
 					Email: "ada@example.com", Name: "Ada", OrganizationName: organization,
 				})

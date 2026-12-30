@@ -12,18 +12,14 @@ import (
 // AccountExport is the file an account's data is downloaded as. Ids are the
 // API's; a workspaceId of "" is the account's own.
 type (
+	// AccountExport is the whole file, which is written part by part, in the
+	// order of its fields.
 	AccountExport struct {
-		Version    int       `json:"version"`
-		ExportedAt time.Time `json:"exportedAt"`
-		// OrganizationName says whose data it is, for an account that is not
-		// the person's own.
-		OrganizationName string                   `json:"organizationName,omitempty"`
-		Profile          AccountExportProfile     `json:"profile"`
-		Settings         AccountSettings          `json:"settings"`
-		Presets          []AccountExportPreset    `json:"presets"`
-		Workspaces       []AccountExportWorkspace `json:"workspaces"`
-		Memories         []AccountExportMemory    `json:"memories"`
-		PanoDocs         []AccountExportPanoDoc   `json:"panoDocs"`
+		AccountExportHead
+		Presets    []AccountExportPreset    `json:"presets"`
+		Workspaces []AccountExportWorkspace `json:"workspaces"`
+		Memories   []AccountExportMemory    `json:"memories"`
+		PanoDocs   []AccountExportListedDoc `json:"panoDocs"`
 		// Events, triggers, workflows and steps came after v0.35.1: a file
 		// without them does not say the account had none.
 		Events        []AccountExportEvent        `json:"events"`
@@ -32,13 +28,27 @@ type (
 		WorkflowSteps []AccountExportWorkflowStep `json:"workflowSteps"`
 		// So did the skills. Their files, as text, and the workspaces they are
 		// on in are records of their own: a file could make a list any length.
-		Skills          []AccountExportSkill          `json:"skills"`
+		// The files come first: only a skill that has some is in the file.
 		SkillFiles      []AccountExportSkillFile      `json:"skillFiles"`
+		Skills          []AccountExportSkill          `json:"skills"`
 		SkillWorkspaces []AccountExportSkillWorkspace `json:"skillWorkspaces"`
-		Tasks           []AccountExportTask           `json:"tasks"`
+		Tasks           []AccountExportListedTask     `json:"tasks"`
 		// Sections are what the server's add-ons keep of the account, by the
 		// add-on's name; {} on a server with none.
 		Sections map[string]AccountExportSection `json:"sections"`
+	}
+
+	// AccountExportHead is what the file begins with.
+	AccountExportHead struct {
+		// Kind comes first: it tells the file from an add-on's.
+		Kind       string    `json:"kind"`
+		Version    int       `json:"version"`
+		ExportedAt time.Time `json:"exportedAt"`
+		// OrganizationName says whose data it is, for an account that is not
+		// the person's own.
+		OrganizationName string               `json:"organizationName,omitempty"`
+		Profile          AccountExportProfile `json:"profile"`
+		Settings         AccountSettings      `json:"settings"`
 	}
 
 	// AccountExportSection is an add-on's: Data is in a shape of its own,
@@ -164,6 +174,39 @@ type (
 		UpdatedAt time.Time `json:"updatedAt"`
 	}
 
+	// AccountExportFile is an attachment, or a file of a Pano doc, whose content
+	// is not in the file. Each is part of the record it is of: of a message by
+	// its createdAt, as messages have no ids here. An import reads past them,
+	// which is why the records below are not those it reads: a file could make
+	// the lists any length.
+	AccountExportFile struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+		Type string `json:"type"`
+		// Size is in bytes; an attachment's is not known.
+		Size int64 `json:"size,omitempty"`
+		// URL is where anybody can read it; none on a server that keeps no
+		// lasting public links.
+		URL    string `json:"url,omitempty"`
+		Linked bool   `json:"linked,omitempty"`
+	}
+
+	AccountExportListedDoc struct {
+		AccountExportPanoDoc
+		Files []AccountExportFile `json:"files,omitempty"`
+	}
+
+	AccountExportListedTask struct {
+		AccountExportTask
+		Attachments []AccountExportFile          `json:"attachments,omitempty"`
+		Messages    []AccountExportListedMessage `json:"messages"`
+	}
+
+	AccountExportListedMessage struct {
+		AccountExportMessage
+		Attachments []AccountExportFile `json:"attachments,omitempty"`
+	}
+
 	AccountExportTask struct {
 		ID            string    `json:"id"`
 		WorkspaceID   string    `json:"workspaceId"`
@@ -178,12 +221,11 @@ type (
 		CreatedAt     time.Time `json:"createdAt"`
 		UpdatedAt     time.Time `json:"updatedAt"`
 		// What the task publishes when it is done, and the event that made it.
-		CompletionTriggerType int16                  `json:"completionTriggerType,omitempty"`
-		EventID               string                 `json:"eventId,omitempty"`
-		WorkflowID            string                 `json:"workflowId,omitempty"`
-		WorkflowDepth         int                    `json:"workflowDepth,omitempty"`
-		FromEventID           string                 `json:"fromEventId,omitempty"`
-		Messages              []AccountExportMessage `json:"messages"`
+		CompletionTriggerType int16  `json:"completionTriggerType,omitempty"`
+		EventID               string `json:"eventId,omitempty"`
+		WorkflowID            string `json:"workflowId,omitempty"`
+		WorkflowDepth         int    `json:"workflowDepth,omitempty"`
+		FromEventID           string `json:"fromEventId,omitempty"`
 	}
 
 	AccountExportMessage struct {

@@ -203,6 +203,9 @@ func TestWhatALibraryLogsIsScrubbed(t *testing.T) {
 func TestAnErrorIsWrittenWithoutFileKeys(t *testing.T) {
 	const att = "w-00000000001/00000000002/00000000003"
 	const skill = "u-00000000001/skill-00000000002/00000000003"
+	if upload := "imports/" + strings.Repeat("0123456789abcdef", 4); Scrub("put "+upload+" done") != "put "+Mark(upload)+" done" {
+		t.Errorf("an upload is written as %q", Scrub(upload))
+	}
 	var out bytes.Buffer
 	l := zerolog.New(&out)
 	l.Error().Err(fmt.Errorf("openat %s: no such file; Get https://host/skills/%s?x=1: timeout", att, skill)).Send()

@@ -6,6 +6,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"io"
 	"net/http"
@@ -20,22 +21,34 @@ import (
 
 const (
 	_importPath = _routeBasePath + "/account/import"
+	_exportPath = _routeBasePath + "/account/export"
+	// _dataFilePath is where the add-ons' kinds of files have the same routes.
+	_dataFilePath = _routeBasePath + "/data/"
 	// _uploadHeader names a held upload to its handler. A client's own is
 	// dropped, and it could name none: each is random.
 	_uploadHeader = "X-Agentrq-Upload"
-	// _uploadWait is how long an upload is read for at most, and _uploadGrace
-	// and _uploadRate (bytes a second) how long what has come of it may have
-	// taken.
-	_uploadWait  = 5 * time.Minute
-	_uploadGrace = 30 * time.Second
-	_uploadRate  = 32 << 10
+	// _uploadRate is how many bytes a second an upload and a download make at
+	// least, after _uploadGrace.
+	_uploadRate = 32 << 10
 )
+
+// uploadWait is how long an upload is read for at most: longer on a server that
+// takes larger ones, so none needs a faster line there.
+func uploadWait() time.Duration {
+	return time.Duration(max(entity.AccountImportMaxMB, entity.DefaultAccountImportMaxMB)) * 5 * time.Minute / entity.DefaultAccountImportMaxMB
+}
+
+// _uploadGrace is how long one may take to begin; a test's is shorter.
+var _uploadGrace = 30 * time.Second
 
 // Uploads keeps the body of an import's request out of Fiber, which reads a
 // body whole, and before anybody is asked who they are: the route reads it
 // itself, once the person may import and there is room for it.
+//
+// It stands in front of an export's answer too, which is to be taken steadily,
+// and tells the route when who asked has gone: Fiber says neither.
 type Uploads struct {
-	held sync.Map // its name to an upload
+	held sync.Map // its name to an upload, or an export's request's context
 }
 
 // upload is a request's body, size long, -1 when it does not say.
@@ -58,7 +71,7 @@ func (s *steady) Read(p []byte) (int, error) {
 		s.start = time.Now()
 	}
 	// Fails only on a writer with no connection behind it.
-	_ = s.deadline(s.start.Add(min(_uploadWait, _uploadGrace+time.Duration(s.n/_uploadRate)*time.Second)))
+	_ = s.deadline(s.start.Add(min(uploadWait(), _uploadGrace+time.Duration(s.n/_uploadRate)*time.Second)))
 	n, err := s.body.Read(p)
 	s.n += int64(n)
 	return n, err
@@ -67,15 +80,19 @@ func (s *steady) Read(p []byte) (int, error) {
 // Handler is next, Fiber, with those bodies held back.
 func (u *Uploads) Handler(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || !strings.EqualFold(strings.TrimRight(r.URL.Path, "/"), _importPath) {
+		if r.Method == http.MethodGet && isFileRoute(r.URL.Path, _exportPath, "/export") {
+			u.download(next, w, r)
+			return
+		}
+		if r.Method != http.MethodPost || !isFileRoute(r.URL.Path, _importPath, "/import") {
 			next.ServeHTTP(w, r)
 			return
 		}
 		// Fails only on a writer with no connection behind it.
 		conn := http.NewResponseController(w)
-		_ = conn.SetReadDeadline(time.Now().Add(_uploadWait))
+		_ = conn.SetReadDeadline(time.Now().Add(uploadWait()))
 		// One byte more than is taken, for its reader to tell.
-		body := &steady{body: http.MaxBytesReader(w, r.Body, entity.AccountImportMaxUpload+1), deadline: conn.SetReadDeadline}
+		body := &steady{body: http.MaxBytesReader(w, r.Body, int64(entity.AccountImportMaxUpload())+1), deadline: conn.SetReadDeadline}
 		name := rand.Text()
 		u.held.Store(name, upload{body: body, size: r.ContentLength})
 		defer u.held.Delete(name)
@@ -87,17 +104,80 @@ func (u *Uploads) Handler(next http.Handler) http.Handler {
 		next.ServeHTTP(w, r)
 		// What is left is read, to nowhere: a browser still sending does not
 		// read the answer, such as that its session is to be renewed.
-		if size <= entity.AccountImportMaxUpload {
+		if size <= int64(entity.AccountImportMaxUpload()) {
 			_, _ = io.Copy(io.Discard, body)
 		}
 	})
 }
 
+// isFileRoute is whether path is account, or that route of an add-on's kind of
+// file, as Fiber matches it: in any case, with a slash at the end or none.
+func isFileRoute(path, account, route string) bool {
+	path = strings.ToLower(strings.TrimRight(path, "/"))
+	rest, isDataFile := strings.CutPrefix(path, _dataFilePath)
+	kind, there := strings.CutSuffix(rest, route)
+	return path == account || isDataFile && there && kind != "" && !strings.Contains(kind, "/")
+}
+
+// download is next with an export for an answer.
+func (u *Uploads) download(next http.Handler, w http.ResponseWriter, r *http.Request) {
+	name := rand.Text()
+	u.held.Store(name, r.Context())
+	defer u.held.Delete(name)
+	r = r.Clone(r.Context())
+	r.Header.Set(_uploadHeader, name)
+	conn := http.NewResponseController(w)
+	next.ServeHTTP(&steadyAnswer{ResponseWriter: w, conn: conn}, r)
+	// The connection's next answer has all the time it needs.
+	_ = conn.SetWriteDeadline(time.Time{})
+}
+
+// asker is the context of c's request, over once who asked has gone.
+func (u *Uploads) asker(c fiber.Ctx) context.Context {
+	if u != nil {
+		if held, ok := u.held.Load(c.Get(_uploadHeader)); ok {
+			if ctx, ok := held.(context.Context); ok {
+				return ctx
+			}
+		}
+	}
+	return context.Background()
+}
+
+// steadyAnswer is an answer that is to be taken steadily, as steady is a body:
+// a file waits in memory for who takes it.
+type steadyAnswer struct {
+	http.ResponseWriter
+	conn  *http.ResponseController
+	start time.Time
+	n     int64
+}
+
+func (s *steadyAnswer) Write(p []byte) (int, error) {
+	now := time.Now()
+	if s.start.IsZero() {
+		s.start = now
+	}
+	until := s.start.Add(_uploadGrace + time.Duration(s.n/_uploadRate)*time.Second)
+	if stalled := now.Add(_uploadGrace); stalled.Before(until) {
+		// However much was taken before, it is to go on.
+		until = stalled
+	}
+	_ = s.conn.SetWriteDeadline(until)
+	n, err := s.ResponseWriter.Write(p)
+	s.n += int64(n)
+	return n, err
+}
+
+func (s *steadyAnswer) Flush() { _ = s.conn.Flush() }
+
 // take is the upload held for c's request, or the body Fiber read.
 func (u *Uploads) take(c fiber.Ctx) upload {
 	if u != nil {
 		if held, ok := u.held.Load(c.Get(_uploadHeader)); ok {
-			return held.(upload)
+			if up, ok := held.(upload); ok {
+				return up
+			}
 		}
 	}
 	return upload{body: bytes.NewReader(c.Body()), size: int64(len(c.Body()))}

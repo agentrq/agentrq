@@ -15,7 +15,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/agentrq/agentrq/backend/addon"
-	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/agentrq/agentrq/backend/internal/controller/agenttask"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
@@ -65,7 +64,15 @@ func (c *controller) CheckAccountImport(ctx context.Context, req entity.AccountI
 	if err != nil {
 		return entity.AccountImported{}, importRefusal(err)
 	}
-	return a.imported(), nil
+	n := a.imported()
+	n.ActiveTriggerTexts, n.ActiveStepTexts, n.ScheduleTexts = a.triggerTexts, a.stepTexts, a.scheduleTexts
+	n.AgentTexts = a.agentTexts()
+	if err := tooManyNames(n.AgentTexts); err != nil {
+		return entity.AccountImported{}, err
+	}
+	n.ScheduleTimes, n.CompletedTaskTexts, n.Approval = a.scheduleTimes, a.completedTexts, a.approval(n.AgentTexts)
+	n.Older = !req.File.HasEvents
+	return n, nil
 }
 
 // ImportAccountData brings a file into the account in one transaction, checked
@@ -95,6 +102,15 @@ func (c *controller) CheckAccountImport(ctx context.Context, req entity.AccountI
 //
 // Then come the add-ons' sections, each with a cutoff of its own, so one that
 // no add-on here read can still come in from a later file.
+//
+// The first file with events after one with none also completes what the older
+// one left short of what was here since; see completeTask and
+// completeWorkspaces.
+//
+// It is refused when it would run a trigger, a step or a schedule, complete
+// anything, or bring in a text agents read by themselves, other than as the
+// check named by req.Approved showed them: time passes in between, and the
+// account changes.
 //
 // Called with the JobID of the account's last import, it writes nothing and
 // answers what that one brought in.
@@ -127,6 +143,9 @@ func (c *controller) ImportAccountData(ctx context.Context, req entity.AccountIm
 			if err := a.checkSections(tx); err != nil {
 				return err
 			}
+			if a.approval(a.agentTexts()) != req.Approved {
+				return &entity.AccountImportRefused{Problems: []string{notApproved}}
+			}
 			return a.writeSections(tx)
 		},
 	})
@@ -137,12 +156,6 @@ func (c *controller) ImportAccountData(ctx context.Context, req entity.AccountIm
 		return *done, nil
 	}
 	n := a.imported()
-	auditedFor(ctx, audit.AccountImport, req.UserID).
-		Int("workspaces", n.Workspaces).Int("tasks", n.Tasks).Int("messages", n.Messages).Int("memories", n.Memories).
-		Int("presets", n.Presets).Int("pano_docs", n.PanoDocs).Int("settings", n.Settings).
-		Int("events", n.Events).Int("triggers", n.Triggers).Int("workflows", n.Workflows).Int("skills", n.Skills).
-		Int("sections", len(a.sections)).Int("unchanged", n.Unchanged).Int("skipped", len(n.Skipped)).
-		Msg("account data imported")
 	// The supervisor's memories, and the skills, may be synced to a repository.
 	c.GitSyncChanged(ctx, req.UserID)
 	return n, nil
@@ -171,6 +184,9 @@ func accountImportIDs(file *entity.AccountExport) base.AccountImportIDs {
 	for _, t := range file.Tasks {
 		if t.ID > 0 {
 			ids.Tasks = append(ids.Tasks, t.ID)
+			if t.EventID != 0 {
+				ids.Starting = append(ids.Starting, t.ID)
+			}
 		}
 	}
 	for _, d := range file.PanoDocs {
@@ -199,6 +215,20 @@ type accountImport struct {
 	// skips counts the records left out and said so, past those Skipped
 	// names.
 	skips int
+	// triggerTexts, stepTexts and scheduleTexts are the texts of what n names
+	// as ActiveTriggers, ActiveSteps and Schedules, and shown their bytes as
+	// JSON, those of the triggers given to a section among them.
+	triggerTexts, stepTexts, scheduleTexts []string
+	shown                                  int
+	// older are the imports a file with events has yet to complete, and
+	// completedTexts those of n's CompletedTasks, completedShown their bytes.
+	// unstarted are the tasks not completed, by why.
+	older          []olderFile
+	completedTexts []string
+	completedShown int
+	unstarted      map[string][]string
+	// scheduleTimes are when and where each of Schedules runs.
+	scheduleTimes []string
 	// sections are what each add-on's section checked or wrote as, and
 	// sectionCutoffs their export times, the account's others with them.
 	sections       map[string]addon.AccountDataResult
@@ -262,6 +292,8 @@ func (a *accountImport) plan(state entity.AccountImportState) (entity.AccountImp
 	case state.PersonLeft:
 		// They approved it, and left before it began.
 		a.refuse("you no longer work on this account")
+	case file != nil && file.Kind != "" && file.Kind != addon.AccountFileKind:
+		a.refuse("%s", a.c.otherKind(file.Kind))
 	case file == nil || file.Version == 0:
 		a.refuse("it is not an AgentRQ data export")
 	case file.Version != entity.AccountExportVersion:
@@ -280,6 +312,7 @@ func (a *accountImport) plan(state entity.AccountImportState) (entity.AccountImp
 		a.planMemories(file.Memories)
 		a.planPanoDocs(file.PanoDocs)
 		a.planEvents(file)
+		a.completeWorkspaces(file.Workspaces)
 		a.planSkills(file)
 		a.planTasks(file.Tasks)
 		a.planSettings(file.Settings)
@@ -343,7 +376,7 @@ func (a *accountImport) nothing() bool {
 			return false
 		}
 	}
-	return len(r.Workspaces)+len(r.Tasks)+len(r.Memories)+len(r.Presets)+len(r.PanoDocs)+len(r.Settings)+len(r.Events)+a.n.Triggers+len(r.Workflows)+len(r.Skills) == 0
+	return len(r.Workspaces)+len(r.Tasks)+len(r.Memories)+len(r.Presets)+len(r.PanoDocs)+len(r.Settings)+len(r.Events)+a.n.Triggers+len(r.Workflows)+len(r.Skills)+len(r.TaskStarts)+len(r.WorkspaceSettings) == 0
 }
 
 // checkCutoff takes the file's export time, refusing the file when it has
@@ -598,15 +631,7 @@ func (a *accountImport) planWorkspace(w entity.AccountExportWorkspace) {
 	if s := w.InputSendDelaySeconds; s != nil && validInputSendDelaySeconds[*s] {
 		m.InputSendDelaySeconds = *s
 	}
-	if s := w.Notifications; s != nil {
-		m.NotificationSettings = &entity.NotificationSettings{
-			TaskCreated: s.TaskCreated, TaskStatusUpdated: s.TaskStatusUpdated, TaskReceivedMessage: s.TaskReceivedMessage,
-			WorkspaceArchived: s.WorkspaceArchived, WorkspaceUnarchived: s.WorkspaceUnarchived, AgentNeedsInput: s.AgentNeedsInput, Channels: []string{},
-		}
-		if s.Email {
-			m.NotificationSettings.Channels = []string{entity.NotificationEmail}
-		}
-	}
+	m.NotificationSettings = importedNotifications(w.Notifications)
 	// An icon that is not an image is left out, as a new workspace's is.
 	// One the server exported is no larger than it keeps them.
 	if w.Icon != "" && a.c.image != nil && image.Within(w.Icon, 32) {
@@ -876,6 +901,7 @@ func (a *accountImport) planTasks(tasks []entity.AccountExportTask) {
 	for _, id := range order {
 		p.settle(id)
 	}
+	a.skipUnstarted()
 }
 
 // parentOf is the task of the file t is under, 0 for none: one that was
@@ -929,7 +955,9 @@ func (p *taskPlan) decide(t entity.AccountExportTask) taskFate {
 	held, taken := a.state.Tasks[t.ID]
 	switch {
 	case held.Mine:
-		a.n.Unchanged++
+		if !a.completeTask(t) {
+			a.n.Unchanged++
+		}
 		return taskHere
 	case a.old(idgen.Time(t.ID)):
 		// Even when the account deleted it.
@@ -976,10 +1004,17 @@ func (p *taskPlan) decide(t entity.AccountExportTask) taskFate {
 		}
 		runs[moment] = false
 	}
+	if m.Status == "cron" {
+		if text, ok := a.show(m.Body, m.EventID); ok {
+			a.n.Schedules, a.scheduleTexts = append(a.n.Schedules, m.Title), append(a.scheduleTexts, text)
+			a.scheduleTimes = append(a.scheduleTimes, fmt.Sprintf("%s, in %.*q", m.CronSchedule, workspaceNameMaxChars, a.placeName(t.WorkspaceID)))
+		} else {
+			m.Status, m.CronSchedule, m.CronDueAt, unscheduled = "blocked", "", 0, tooMuchText
+		}
+	}
 	a.rows.Tasks = append(a.rows.Tasks, m)
 	switch {
 	case m.Status == "cron":
-		a.n.Schedules = append(a.n.Schedules, m.Title)
 	case unscheduled != "":
 		a.skip("the schedule of %s is left out, as %s: %.64s", what, unscheduled, t.CronSchedule)
 	}
@@ -1069,7 +1104,8 @@ func (a *accountImport) planTask(t entity.AccountExportTask) (m entity.AccountIm
 			a.refuse("%s: %v", what, err)
 			return m, "", false
 		}
-		from := a.now
+		// The minute it is now is the other server's to run.
+		from := a.now.Add(time.Minute)
 		if schedule.OneTime(cronSchedule) {
 			// Its one minute may have passed: it is not due again in a year.
 			from = a.at(t.UpdatedAt)

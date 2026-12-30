@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
@@ -280,6 +281,8 @@ func TestImportAccountData_NoFileOfASkillIsLeftBehind(t *testing.T) {
 		want    string
 		skipped string
 		files   int
+		// unseen is the skill the person had when they approved, and was not shown.
+		unseen bool
 	}{
 		"no read of the account's":  {set: func(e *importEnv) { e.c.repository = skillsRepo{Repository: e.c.repository, err: down} }, want: "down"},
 		"a storage that is full":    {set: func(e *importEnv) { e.c.skillStorage = &failingStorage{Service: e.c.skillStorage, failAfter: 2} }, want: "disk full"},
@@ -292,7 +295,7 @@ func TestImportAccountData_NoFileOfASkillIsLeftBehind(t *testing.T) {
 			set: func(e *importEnv) {
 				e.c.repository = skillsRepo{Repository: e.c.repository, have: []model.Skill{{Name: "ship"}}}
 			},
-			skipped: `skill "ship" is left out: you deleted yours by that name while the import ran`, files: 1,
+			skipped: `skill "ship" is left out: you deleted yours by that name while the import ran`, files: 1, unseen: true,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -304,7 +307,11 @@ func TestImportAccountData_NoFileOfASkillIsLeftBehind(t *testing.T) {
 			if c.file != nil {
 				c.file(f)
 			}
-			n, err := e.bring(context.Background(), impUser, 1, f)
+			seen := *f
+			if c.unseen {
+				seen.Skills, seen.SkillFiles = f.Skills[1:], f.SkillFiles[1:2]
+			}
+			n, err := e.c.ImportAccountData(context.Background(), entity.AccountImportRequest{UserID: impUser, PersonID: impUser, JobID: 1, File: f, Approved: e.approved(context.Background(), impUser, &seen)})
 			switch {
 			case c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)):
 				t.Errorf("answered %v, want %q", err, c.want)
@@ -350,11 +357,19 @@ func TestEachAtOnce(t *testing.T) {
 }
 
 // exportedSkills is an account's export, read back as an import's file.
-func exportedSkills(t *testing.T, e *skillEnv) (*entity.AccountExport, error) {
+func exportedSkills(t *testing.T, e *skillEnv) (*skillsExport, error) {
 	t.Helper()
-	out := &entity.AccountExport{ExportedAt: time.Now().Add(time.Hour)}
-	err := e.c.exportSkills(e.ctx, skUser, out)
+	out := &skillsExport{}
+	x := &accountExport{c: e.c, uid: skUser, now: time.Now().Add(time.Hour), write: func(part *entity.AccountExport) error { joined(&out.AccountExport, part); return nil }}
+	err := x.skills(e.ctx)
+	out.Notes = x.notes
 	return out, err
+}
+
+// skillsExport is what an export has of the skills, and says of them.
+type skillsExport struct {
+	entity.AccountExport
+	Notes []addon.DataNote
 }
 
 // newSkillExportEnv is newSkillEnv for reads at once: its database is in the
@@ -384,7 +399,7 @@ func TestExportSkills(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, err := exportedSkills(t, e)
-	if err != nil || !out.HasSkills || len(out.Skills) != 1 || out.Skills[0].Name != "ship" {
+	if err != nil || len(out.Skills) != 1 || out.Skills[0].Name != "ship" {
 		t.Fatalf("exported %+v, %v", out.Skills, err)
 	}
 	id := out.Skills[0].ID
@@ -394,7 +409,7 @@ func TestExportSkills(t *testing.T) {
 	if want := []entity.AccountExportSkillWorkspace{{SkillID: id, WorkspaceID: skWS}}; !reflect.DeepEqual(out.SkillWorkspaces, want) {
 		t.Errorf("on in %+v", out.SkillWorkspaces)
 	}
-	if want := []string{leftOutNote([]string{"gone"})}; !reflect.DeepEqual(out.Notes, want) {
+	if want := []addon.DataNote{{Text: leftOutNote([]string{"gone"})}}; !reflect.DeepEqual(out.Notes, want) {
 		t.Errorf("notes %q", out.Notes)
 	}
 	if out.Records() != 4 {
@@ -568,7 +583,7 @@ func TestExportSkills_AMissingFileABucketRefuses(t *testing.T) {
 	store := e.c.skillStorage
 	e.c.skillStorage = refusing{Service: store}
 	out, err := exportedSkills(t, e)
-	if err != nil || len(out.Skills) != 1 || len(out.Notes) != 1 || !strings.Contains(out.Notes[0], "gone-0, gone-1, gone-2, gone-3, gone-4 and 2 more. ") {
+	if err != nil || len(out.Skills) != 1 || len(out.Notes) != 1 || !strings.Contains(out.Notes[0].Text, "gone-0, gone-1, gone-2, gone-3, gone-4 and 2 more. ") {
 		t.Errorf("exported %+v with notes %q, %v", out.Skills, out.Notes, err)
 	}
 	e.c.skillStorage = refusing{Service: store, all: true}
@@ -584,5 +599,15 @@ func TestExportSkillFiles_OfASkillMadeAgain(t *testing.T) {
 	e.save(t, 0, "ship", "SKILL.md", md("ship", "Ships it."))
 	if files, err := e.c.exportSkillFiles(e.ctx, skUser, 1, "ship"); err != nil || files != nil {
 		t.Errorf("read %v, %v", files, err)
+	}
+}
+
+func TestExportSkills_StopsWhenItCannotWrite(t *testing.T) {
+	e := newSkillExportEnv(t)
+	e.save(t, skWS, "ship", "SKILL.md", md("ship", "Ships it."))
+	full := errors.New("full")
+	x := &accountExport{c: e.c, uid: skUser, now: time.Now().Add(time.Hour), write: func(*entity.AccountExport) error { return full }}
+	if err := x.skills(e.ctx); !errors.Is(err, full) {
+		t.Errorf("answered %v", err)
 	}
 }

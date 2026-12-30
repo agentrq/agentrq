@@ -576,6 +576,13 @@ type Parts struct {
 	// AccountData is the add-on's section of an account's data export, and
 	// its part in importing one; every add-on's that gives one counts.
 	AccountData *AccountData
+	// DataFiles are the kinds of files of the add-on's own that a person
+	// exports and imports beside their account's.
+	DataFiles []DataFile
+	// ExportNotes are said to a person beside the export of their account's
+	// data, such as what is not in it and where that is exported; nil says
+	// nothing. An error fails the export.
+	ExportNotes func(ctx context.Context, accountID, personID int64) ([]DataNote, error)
 }
 
 // WorkspaceMemory is how a workspace's agent reads other workspaces' memory
@@ -916,4 +923,77 @@ type AccountData struct {
 	// server's own rows are written: an error, as Check's, leaves nothing of
 	// the whole import. It may run again after a failure.
 	Write func(tx *gorm.DB, in AccountDataImport) (AccountDataResult, error)
+}
+
+// DataFile is a kind of file an add-on owns, such as all there is of a team: a
+// person exports one thing of the add-on's to it, and imports it on another
+// server. The server writes, sends, takes, checks and keeps the file, and runs
+// the import, all as it does an account's; the add-on says who may, and reads
+// and writes its own rows. Every field is required but Store, Drop,
+// Exported and Imported.
+//
+// The file is gzipped JSON:
+//
+//	{"kind":"team","version":1,"exportedAt":"…","data":{…}}
+//
+// Its routes, for the signed-in person, are
+//
+//	GET  /api/v1/data/{kind}/export?of={id}
+//	POST /api/v1/data/{kind}/import?of={id}   as POST /api/v1/account/import
+//	GET  /api/v1/data/{kind}/import?of={id}   the newest import
+//
+// where of is the thing's id, as the API writes ids; an import that makes a
+// new thing leaves it out.
+type DataFile struct {
+	// Kind names the file: lower case letters and digits, starting with a
+	// letter, and neither another add-on's nor AccountFileKind. It stands in
+	// every file and never changes.
+	Kind string
+	// Version is the shape of data, as AccountData.Version.
+	Version int
+	// Name is what a person calls such a file, "a team's export", and Where the
+	// place it is imported, "in the settings of a team": who brings it anywhere
+	// else is told both.
+	Name  string
+	Where string
+	// PerDay is how many exports, and how many imports, of one thing are taken
+	// in any 24 hours. Imports that make a new one are counted for the account.
+	PerDay int
+
+	// MayExport and MayImport say whether the person may: nil, ErrNotFound for
+	// a thing they are not to know of, or a *Refusal. Any other error is the
+	// server's failure, not a no. MayImport is asked again before the import is
+	// written, which may be minutes after the person approved it.
+	MayExport func(ctx context.Context, q DataFileQuery) error
+	MayImport func(ctx context.Context, q DataFileQuery) error
+	// Export writes the file's data to w, a portion at a time: read a page of
+	// rows, write it, and keep nothing of it. No secret goes into it, sealed or
+	// not. An error fails the export, and nobody gets part of a file. What it
+	// answers are notes for the person beside the file, such as what is
+	// missing from it.
+	Export func(ctx context.Context, q DataFileQuery, w DataFileWriter) ([]DataNote, error)
+	// Exported is told how each export ended, for the add-on's audit lines;
+	// nil when it keeps none.
+	Exported func(ctx context.Context, q DataFileQuery, r DataFileExported)
+
+	// Check and Write are as AccountData's: Check says what Write would do and
+	// writes nothing, before the person approves and again before the import is
+	// written; Write brings it in on tx. The import is refused when what Check
+	// answers then is not what the person was shown.
+	Check func(tx *gorm.DB, in DataFileImport) (DataFileResult, error)
+	Write func(tx *gorm.DB, in DataFileImport) (DataFileResult, error)
+	// Store puts the files of the import into the server's store before its
+	// transaction, which everybody else waits for, each time under new keys, and
+	// Drop deletes them once this run did not write them: both, or neither. What
+	// Store answers is Stored of Check and Write from then on, and Drop gets it
+	// even when Store failed half way. Neither runs before the person approved,
+	// and Store runs again for an import that is tried again, though that may be
+	// in already. A server that ends in between leaves the files behind, and a
+	// failed commit, which may yet count, too.
+	Store func(ctx context.Context, in DataFileImport) (stored any, err error)
+	Drop  func(ctx context.Context, q DataFileQuery, stored any)
+	// Imported is told how each approved import ended, once and after its
+	// commit, for the add-on's audit lines. An import a server ended right after
+	// is told to nobody.
+	Imported func(ctx context.Context, q DataFileQuery, r DataFileImported)
 }

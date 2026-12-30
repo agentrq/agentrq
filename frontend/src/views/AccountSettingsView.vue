@@ -82,14 +82,7 @@
                 <p v-if="user?.organizationName" data-test="export-organization" class="text-xs text-gray-900 dark:text-zinc-100 max-w-prose break-words">
                   It is of <span class="font-bold">{{ user.organizationName }}</span>, the organization you are working in.
                 </p>
-                <button type="button" data-test="export-data" :disabled="exporting" @click="exportData"
-                        :class="SECONDARY_BUTTON">
-                  <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5m0 0l5-5m-5 5V4" /></svg>
-                  {{ exporting ? 'Preparing…' : 'Export my data' }}
-                </button>
-                <ul v-if="exportNotes.length" role="status" data-test="export-notes" class="text-xs text-amber-700 dark:text-amber-400 max-w-prose space-y-1">
-                  <li v-for="note in exportNotes" :key="note">{{ note }}</li>
-                </ul>
+                <ExportData />
                 <LeftBehind />
                 <!-- A closed account is refused it. -->
                 <ImportData v-if="user && !closedAccount" />
@@ -130,8 +123,9 @@
 import { computed, inject, onMounted, ref, shallowRef } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { accountSettingsTabs, keptAtDeletion, onAddOns } from '../addons';
-import { deleteAccount, exportAccountData, fetchUser, getGitHubConnection, getGitLabConnection } from '../api';
+import { deleteAccount, fetchUser, getGitHubConnection, getGitLabConnection } from '../api';
 import DeleteModal from '../components/DeleteModal.vue';
+import ExportData from '../components/ExportData.vue';
 import GitHubConnection from '../components/GitHubConnection.vue';
 import GitLabConnection from '../components/GitLabConnection.vue';
 import ImportData from '../components/ImportData.vue';
@@ -140,7 +134,7 @@ import NewsEmailSwitch from '../components/NewsEmailSwitch.vue';
 import SegmentedControl from '../components/SegmentedControl.vue';
 import SettingsTabs from '../components/SettingsTabs.vue';
 import ToastSilence from '../components/ToastSilence.vue';
-import { DANGER_BUTTON, HELP, LABEL, READONLY_FIELD, SECONDARY_BUTTON } from '../utils/formStyles';
+import { DANGER_BUTTON, HELP, LABEL, READONLY_FIELD } from '../utils/formStyles';
 import { closedAccount } from '../utils/closedAccount';
 import { DANGER_TAB, withAddOnTabs } from '../utils/settingsTabs';
 import WorkspacePresetsPanel from '../components/WorkspacePresetsPanel.vue';
@@ -159,10 +153,6 @@ const BUILT_IN_TABS = [
   { id: 'connections', label: 'Connections', icon: 'M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1' },
   { id: 'profile', label: 'Profile', icon: 'M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z' },
 ];
-
-// How long the saved file's address outlives the click: long enough for the
-// browser to start reading it.
-const REVOKE_DELAY_MS = 40_000;
 
 // What the server asks to be typed: entity.AccountDeletionPhrase.
 const DELETE_ACCOUNT_PHRASE = 'DELETE ALL MY DATA';
@@ -227,9 +217,6 @@ const picked = computed({
 const example = computed(() => new Date().toLocaleTimeString('en-US', withClock({ hour: '2-digit', minute: '2-digit' })));
 
 const user = ref(null);
-const exporting = ref(false);
-// What an import would not take of the last export.
-const exportNotes = ref([]);
 const { read } = useServerWait();
 
 onMounted(async () => {
@@ -240,32 +227,6 @@ onMounted(async () => {
 onMounted(async () => {
   user.value = await read(() => fetchUser()).catch(() => null);
 });
-
-// When the next export is allowed, on the account's clock: a weekday too,
-// since it is often tomorrow.
-const retryTime = (at) => at.toLocaleString('en-US', withClock({ weekday: 'short', hour: '2-digit', minute: '2-digit' }));
-
-async function exportData() {
-  exporting.value = true;
-  try {
-    const { blob, filename, notes } = await exportAccountData();
-    exportNotes.value = notes ?? [];
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), REVOKE_DELAY_MS);
-    notifySuccess('Your data is downloading');
-  } catch (e) {
-    const message = e?.message || 'Failed to export your data';
-    notifyError(e?.retryAt ? `${message}. Try again after ${retryTime(e.retryAt)}.` : message);
-  } finally {
-    exporting.value = false;
-  }
-}
 
 const signOut = inject('signOut', () => {});
 const confirmingDelete = ref(false);

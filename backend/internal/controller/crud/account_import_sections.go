@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"strings"
 	"time"
 
 	"github.com/agentrq/agentrq/backend/addon"
@@ -20,8 +21,9 @@ import (
 const (
 	// ErrAccountSection is a section an add-on answered that is no JSON.
 	ErrAccountSection err = "an add-on's section of an account's data is not JSON"
-	// ErrAccountSectionPanic is an add-on that panicked over its section.
-	ErrAccountSectionPanic err = "an add-on panicked over its section of an account's data"
+	// ErrAccountSectionPanic is an add-on that panicked over its section, or a
+	// file of its own.
+	ErrAccountSectionPanic err = "an add-on panicked over a data file"
 )
 
 // AccountDataSection is an add-on's section of an account's data.
@@ -33,27 +35,28 @@ type AccountDataSection struct {
 	addon.AccountData
 }
 
-// exportSections are the add-ons' sections of the account. One that fails
-// fails the export: a file short of it would look whole.
-func (c *controller) exportSections(ctx context.Context, accountID int64) (map[string]entity.AccountExportSection, error) {
-	out := map[string]entity.AccountExportSection{}
-	for _, s := range c.addOns.AccountData {
+// sections writes the add-ons' sections of the account, one at a time. One
+// that fails fails the export: a file short of it would look whole.
+func (x *accountExport) sections(ctx context.Context) error {
+	for _, s := range x.c.addOns.AccountData {
 		var data json.RawMessage
 		if err := guarded(func() (err error) {
-			data, err = s.Export(ctx, accountID)
+			data, err = s.Export(ctx, x.uid)
 			return err
 		}); err != nil {
-			return nil, fmt.Errorf("export the %s section: %w", s.Name, err)
+			return fmt.Errorf("export the %s section: %w", s.Name, err)
 		}
 		if data == nil {
 			continue
 		}
 		if !json.Valid(data) {
-			return nil, fmt.Errorf("%w: %s", ErrAccountSection, s.Name)
+			return fmt.Errorf("%w: %s", ErrAccountSection, s.Name)
 		}
-		out[s.Name] = entity.AccountExportSection{Version: s.Version, Data: data}
+		if err := x.part(entity.AccountExport{Sections: map[string]entity.AccountExportSection{s.Name: {Version: s.Version, Data: data}}}); err != nil {
+			return err
+		}
 	}
-	return out, nil
+	return nil
 }
 
 // guarded runs an add-on's f, a panic in it as an error, so it ends neither
@@ -79,6 +82,9 @@ func (a *accountImport) checkSections(tx base.Tx) error {
 	before := maps.Clone(a.sectionCutoffs)
 	if a.file.HasEvents {
 		a.sectionCutoffs[eventsCutoff] = a.exportedAt
+		maps.DeleteFunc(a.sectionCutoffs, func(name string, _ time.Time) bool { return strings.HasPrefix(name, olderImport) })
+	} else {
+		a.sectionCutoffs[olderImport+a.exportedAt.Format(time.RFC3339Nano)] = a.now
 	}
 	if a.file.HasSkills {
 		a.sectionCutoffs[skillsCutoff] = a.exportedAt
@@ -108,6 +114,7 @@ func (a *accountImport) checkSections(tx base.Tx) error {
 	for _, s := range a.c.addOns.AccountData {
 		r := a.sections[s.Name]
 		a.n.Unchanged += r.Unchanged
+		a.n.Notes = append(a.n.Notes, r.Notes...)
 		for _, why := range r.Skipped {
 			a.skip("%s", why)
 		}

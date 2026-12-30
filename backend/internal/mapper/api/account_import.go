@@ -9,7 +9,9 @@ import (
 	"errors"
 	"github.com/gofiber/fiber/v3"
 	"io"
+	"strconv"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
 	"github.com/mustafaturan/monoflake"
@@ -18,15 +20,36 @@ import (
 // FromHTTPRequestToAccountImportUploadRequestEntity says whether the person
 // approved the file they upload. The file is its handler's to give.
 func FromHTTPRequestToAccountImportUploadRequestEntity(c fiber.Ctx) *entity.AccountImportUpload {
-	return &entity.AccountImportUpload{Confirm: c.Query("confirm") == "true"}
+	return &entity.AccountImportUpload{Kind: addon.AccountFileKind, Confirm: c.Query("confirm") == "true", Approved: c.Query("approval")}
+}
+
+// FromHTTPRequestToAccountImportTextAt is the text of a checked file asked for,
+// by its place in agentTexts, -1 for one that is none; ok is false when the
+// file is sent for another reason.
+func FromHTTPRequestToAccountImportTextAt(c fiber.Ctx) (at int, ok bool) {
+	q := c.Query("text")
+	if q == "" {
+		return 0, false
+	}
+	at, err := strconv.Atoi(q)
+	if err != nil {
+		return -1, true
+	}
+	return at, true
+}
+
+// FromAccountImportTextToHTTPResponse is one text of a checked file.
+func FromAccountImportTextToHTTPResponse(text string) []byte {
+	b, _ := json.Marshal(view.AccountImportTextResponse{Text: text})
+	return b
 }
 
 // FromAccountImportJobEntityToHTTPResponse is an account's import, nil for
 // none.
 func FromAccountImportJobEntityToHTTPResponse(j *entity.AccountImportJob) []byte {
-	out := view.AccountImportResponse{}
+	out := view.AccountImportResponse{MaxBytes: entity.AccountImportMaxUpload()}
 	if j != nil {
-		v := view.AccountImport{Status: fromAccountImportStatusEntityToView(j.Status), FinishedAt: j.FinishedAt, Reasons: append([]string{}, j.Reasons...), Notes: append([]string{}, j.Notes...)}
+		v := view.AccountImport{Status: fromAccountImportStatusEntityToView(j.Status), FinishedAt: j.FinishedAt, Reasons: append([]string{}, j.Reasons...), Notes: append([]string{}, j.Notes...), Approval: j.Imported.Approval, AddOnNotes: fromDataNotesToViews(j.Imported.Notes)}
 		if j.ID != 0 {
 			v.ID, v.CreatedAt = monoflake.ID(j.ID).String(), &j.CreatedAt
 		}
@@ -61,6 +84,20 @@ func fromAccountImportedEntityToView(n entity.AccountImported) *view.AccountImpo
 		Presets: n.Presets, PanoDocs: n.PanoDocs, Settings: n.Settings, Unchanged: n.Unchanged,
 		Events: n.Events, Triggers: n.Triggers, Workflows: n.Workflows, Skills: n.Skills, ActiveTriggers: append([]string{}, n.ActiveTriggers...),
 		AddOns: make([]view.AccountImportAddOnCount, len(n.AddOns)), Schedules: append([]string{}, n.Schedules...), Skipped: append([]string{}, n.Skipped...),
+		ActiveSteps:        append([]string{}, n.ActiveSteps...),
+		ActiveTriggerTexts: append([]string{}, n.ActiveTriggerTexts...), ActiveStepTexts: append([]string{}, n.ActiveStepTexts...), ScheduleTexts: append([]string{}, n.ScheduleTexts...), ScheduleTimes: append([]string{}, n.ScheduleTimes...),
+		CompletedTasks: append([]string{}, n.CompletedTasks...), CompletedTaskTexts: append([]string{}, n.CompletedTaskTexts...), CompletedWorkspaces: append([]string{}, n.CompletedWorkspaces...),
+	}
+	out.Shown = make([]view.AccountImportList, len(n.Shown))
+	for i, l := range n.Shown {
+		out.Shown[i] = view.AccountImportList{Label: l.Label, Items: append([]string{}, l.Items...)}
+	}
+	out.AgentTexts = make([]view.AccountImportText, len(n.AgentTexts))
+	for i, t := range n.AgentTexts {
+		out.AgentTexts[i] = view.AccountImportText{Kind: string(t.Kind), Title: t.Title}
+		if !t.Apart {
+			out.AgentTexts[i].Text = &t.Text
+		}
 	}
 	for i, a := range n.AddOns {
 		out.AddOns[i] = view.AccountImportAddOnCount{Label: a.Label, Count: a.Count}
@@ -94,7 +131,7 @@ func FromAccountImportFileToEntity(file io.Reader) *entity.AccountExport {
 	in.read(file)
 	out := &entity.AccountExport{Settings: entity.AccountSettings{}, Sections: map[string]entity.AccountExportSection{}}
 	err := in.object(func(key string) error { return in.field(key, out) })
-	if errors.Is(err, errEnoughRecords) {
+	if errors.Is(err, errEnoughRecords) || errors.Is(err, errOtherKind) {
 		return out
 	}
 	if err != nil {
@@ -113,6 +150,7 @@ func (e importErr) Error() string { return string(e) }
 const (
 	errImportShape   importErr = "not JSON of an export's shape"
 	errRecordTooLong importErr = "a record of the file is too long"
+	errOtherKind     importErr = "a file of another kind"
 	errEnoughRecords importErr = "the file holds more records than an import takes"
 )
 
@@ -228,6 +266,11 @@ func (f *importFile) skip() error {
 // field reads the value of key, one of the file's own, into out.
 func (f *importFile) field(key string, out *entity.AccountExport) error {
 	switch key {
+	case "kind":
+		if err := f.value(&out.Kind); err != nil || out.Kind == addon.AccountFileKind {
+			return err
+		}
+		return errOtherKind
 	case "version":
 		return f.value(&out.Version)
 	case "exportedAt":

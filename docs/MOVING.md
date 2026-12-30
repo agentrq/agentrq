@@ -9,7 +9,12 @@ as from the hosted app to a server of your own.
    downloads a `.json.gz` file. An export of v0.28.5 or later can be imported.
 3. On the new server, open the same page and choose **Import data**. The server
    checks the file and says what it would bring in and leave out. Nothing is
-   written until you approve that.
+   written until you approve that. Open each trigger, workflow step and
+   scheduled task it lists, and each text your agents can read by themselves:
+   missions and self-learning notes of workspaces, memories, skills, presets,
+   Pano docs, events and workflows. Import only what you know. Tasks and their
+   messages are not listed one by one, and your agents can look them up: import
+   only a file that you, or somebody you trust, exported.
 4. Do what [Set up again](#set-up-again-on-the-new-server) lists.
 5. Pause your scheduled tasks on the old server, or they run on both.
 
@@ -17,13 +22,40 @@ Work that was still open comes in **blocked**, so that no agent takes it up by
 itself. You can import again later: a later file brings in what was made after
 the last one was exported.
 
+## A file from an older version
+
+An export of v0.35.1 or before has no events, triggers, workflows and skills,
+does not say what a task starts when it is done, has no notifications, clear
+context and send delay of your workspaces, and no webhooks. Nor can such a
+server export a team.
+**Better wait until the old server is updated, then export and import once.**
+The page says so before you approve such a file.
+
+If you have imported one already, export again after the update and import that
+file too. It brings in the events, triggers, workflows and skills, and, this one
+time, completes what the older file left short:
+
+- An open or scheduled task that came in before gets the event or workflow it
+  starts when it is done, if you have not changed the task here since.
+- A workspace gets its notifications, clear context and send delay, each where
+  you have not set your own here.
+
+The page lists each of them before you approve, and names those that stay as
+they are, with the reason. Nothing else of a task that came in before changes:
+messages, edits and a new status from the old server do not come along, and a
+finished task does not get what it had started.
+
 ## What comes along
 
 Workspaces and their settings (archived ones and forks too), tasks with their
 messages and schedules, memories, presets, Pano docs, account settings, events
 with their triggers and workflows, and your skills with all their files, on in
 the workspaces they were on in. What a task publishes when it is done comes
-along too. An add-on may bring its own part, such as projects.
+along too. An add-on may bring its own part.
+
+**Teams and projects are not in this file.** Where a server has them, a team and
+its projects have a file of their own: export it on the team's page of the old
+server, and import it on that of the new one. One person does it for all.
 
 An event, a workflow or a skill whose name the new account already has stays as
 it is there, and the page says so. In workspaces that come in new, such a skill
@@ -40,8 +72,12 @@ it.
   them**, unless it is enrolled under another `--profile`. The custom agents are
   also in `~/.config/agentrqd/agents/<profile>.json`
   (`%AppData%\agentrqd\agents\` on Windows), which you can copy first.
-- **Attachments and Pano files.** Download the ones you need.
-- **Triggers into a project.** Write them down.
+- **Attachments and files of Pano docs** do not come along yet. The file only
+  lists them, with a link to each where the old server has public ones
+  (`AGENTRQ_S3_PUBLIC_URL`). Whoever has the file can open those links, so keep
+  it private, and keep it: a later version may fetch the files from it.
+  Download the ones you need before the old server is gone.
+- **Teams.** Export each on its own page.
 
 ## Set up again on the new server
 
@@ -64,9 +100,12 @@ does.
 
 ## Limits
 
-A file may be 32 MB and unpack to 128 MB, with 500,000 messages and 100,000
+A file may be 32 MB and unpack to 128 MB, unless the server takes larger ones
+(`AGENTRQ_ACCOUNT_IMPORT_MAX_MB`), with 500,000 messages and 100,000
 other records, among them 10,000 files of skills. One section of an add-on may
-be 64 MB; a larger one is left out and the rest comes in. The export says at
+be 64 MB; a larger one is left out and the rest comes in. An import takes up to
+1,000 triggers, 1,000 workflow steps and 1,000 scheduled tasks, with 2 MB of
+text together, as you can read all of it before you approve. The export says at
 once when an import would not take all of it, or when a skill could not be read:
 save that skill again and export once more before you import.
 

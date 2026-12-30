@@ -90,6 +90,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/a2ui"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/authz"
+	"github.com/agentrq/agentrq/backend/internal/service/bigwork"
 	"github.com/agentrq/agentrq/backend/internal/service/cleanup"
 	"github.com/agentrq/agentrq/backend/internal/service/clustermetrics"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
@@ -235,6 +236,8 @@ type (
 			// How many times one account may import such a file in any 24
 			// hours; 0 is no cap.
 			MaxImportsPerDay int `yaml:"maxImportsPerDay"`
+			// ImportMaxMB is the most such a file may be; 0 is the default.
+			ImportMaxMB int `yaml:"importMaxMb"`
 		} `yaml:"account"`
 		MCP struct {
 			// OpenAI's domain verification token for a plugin submission.
@@ -518,6 +521,11 @@ func New(cfg Config) (*App, error) {
 		return nil, fmt.Errorf("login icon storage: %w", err)
 	}
 
+	importStorageSvc, err := newImportStorage(cfg.ConfigSvc, filepath.Join(cfg.Storage.StorageDir, importStorageDir))
+	if err != nil {
+		return nil, fmt.Errorf("import storage: %w", err)
+	}
+
 	cleanupSvc, err := cleanup.New(cfg.Storage)
 	if err != nil {
 		return nil, fmt.Errorf("cleanup: %w", err)
@@ -692,7 +700,10 @@ func New(cfg Config) (*App, error) {
 	turns := &agentTurns{}
 	// Set once what it closes is there, before any add-on can empty one.
 	var onEmptied func(userID int64, workspaceIDs []int64)
+	// One at a time on a server: an account's export, or the file of an import.
+	bigWork := bigwork.New(1)
 	crudCtrl := crud.New(crud.Params{
+		BigWork:          bigWork,
 		Turns:            turns,
 		SlackLinks:       slackLinks,
 		IDGen:            ids,
@@ -727,6 +738,7 @@ func New(cfg Config) (*App, error) {
 		License:            cfg.LicenseSvc,
 		Region:             signUpRegion(cfg.Regions),
 		HookStorage:        hookStorageSvc,
+		ImportStorage:      importStorageSvc,
 		// An add-on may have taken them out of others' accounts as it was deleted.
 		AccountDeleted: func(userID int64) { deletedAccounts.Add(userID); numbers.Refresh(appCtx) },
 		AccountEmptied: func(userID int64, workspaceIDs []int64) { onEmptied(userID, workspaceIDs) },
@@ -950,14 +962,17 @@ func New(cfg Config) (*App, error) {
 	}
 
 	importCtrl := accountimport.New(accountimport.Params{
-		Repository: repo,
-		Importer:   crudCtrl,
-		Read:       mapper.FromAccountImportFileToEntity,
-		NextID:     ids.NextID,
-		Email:      notificationSvc.EmailAccount,
-		Emit:       func(ctx context.Context, e entity.CRUDEvent) { crud.EmitEvent(ctx, pubsubSvc, e) },
-		Closed:     closed.Closed,
-		OneWriter:  db.Conn(context.Background()).Dialector.Name() != "postgres",
+		Repository:   repo,
+		Importer:     crudCtrl,
+		Store:        importStorageSvc,
+		Read:         mapper.FromAccountImportFileToEntity,
+		ReadDataFile: mapper.FromDataFileToEntity,
+		NextID:       ids.NextID,
+		Email:        notificationSvc.EmailAccount,
+		Emit:         func(ctx context.Context, e entity.CRUDEvent) { crud.EmitEvent(ctx, pubsubSvc, e) },
+		Closed:       closed.Closed,
+		Work:         bigWork,
+		OneWriter:    db.Conn(context.Background()).Dialector.Name() != "postgres",
 	})
 	uploads := &handlerapi.Uploads{}
 
@@ -2002,6 +2017,7 @@ func applyLimits(cfg Config) error {
 	crud.MachineMaxSessions = cfg.Machines.MaxSessions
 	crud.AccountMaxExportsPerDay = cfg.Account.MaxExportsPerDay
 	accountimport.MaxPerDay = cfg.Account.MaxImportsPerDay
+	entity.AccountImportMaxMB = cmp.Or(cfg.Account.ImportMaxMB, entity.DefaultAccountImportMaxMB)
 	return nil
 }
 
@@ -2024,6 +2040,8 @@ func checkLimits(cfg Config) error {
 		return fmt.Errorf("account.maxExportsPerDay: %d is negative", cfg.Account.MaxExportsPerDay)
 	case cfg.Account.MaxImportsPerDay < 0:
 		return fmt.Errorf("account.maxImportsPerDay: %d is negative", cfg.Account.MaxImportsPerDay)
+	case cfg.Account.ImportMaxMB < 0 || cfg.Account.ImportMaxMB > entity.MostAccountImportMaxMB:
+		return fmt.Errorf("account.importMaxMb: %d is not between 0 and %d", cfg.Account.ImportMaxMB, entity.MostAccountImportMaxMB)
 	}
 	return nil
 }

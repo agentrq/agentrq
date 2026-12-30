@@ -1,0 +1,22 @@
+{{- /*
+Copyright 2026 Contextual, Inc. https://agentrq.com
+This notice may not be modified or removed.
+SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+*/ -}}
+Hi,
+
+Your import of {{.File.Name}} into AgentRQ is done. It brought in:
+{{range .Imported.AddOns}}
+  {{.Label}}: {{.Count}}{{end}}
+{{if .Imported.Unchanged}}
+{{.Imported.Unchanged}} records were left as they were.
+{{end}}{{if .Imported.Skipped}}
+These were left out:
+{{range .Imported.Skipped}}
+  - {{.}}{{end}}
+{{end}}{{range .Imported.Shown}}
+{{.Label}}:
+{{range .Items}}
+  - {{.}}{{end}}
+{{end}}
+AgentRQ Team

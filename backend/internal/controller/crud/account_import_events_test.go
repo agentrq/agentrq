@@ -80,7 +80,7 @@ func TestImportAccountData_EventsComeInNamingTheAccountsOwn(t *testing.T) {
 	})
 	f.Tasks[0].CompletionTriggerType, f.Tasks[0].EventID, f.Tasks[0].WorkflowID = entity.CompletionTriggerWorkflow, evDeployed, evRelease
 	f.Tasks[1].EventID, f.Tasks[1].CompletionTriggerType, f.Tasks[1].FromEventID, f.Tasks[1].WorkflowDepth = evTested, entity.CompletionTriggerEvent, evDeployed, -3
-	n, err := e.c.ImportAccountData(context.Background(), entity.AccountImportRequest{UserID: impUser, PersonID: 77, JobID: 1, File: f})
+	n, err := e.c.ImportAccountData(context.Background(), entity.AccountImportRequest{UserID: impUser, PersonID: 77, JobID: 1, File: f, Approved: e.approved(context.Background(), impUser, f)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +221,7 @@ func TestImportAccountData_NoTriggerOrStepComesInWithAllowAll(t *testing.T) {
 	f.Triggers[0].AllowAllCommands, f.Triggers[0].Paused, f.Triggers[0].CreatedBy = true, true, "root"
 	f.WorkflowSteps[0].AllowAllCommands, f.WorkflowSteps[1].Paused = true, true
 	n, err := e.bring(context.Background(), impUser, 1, f)
-	if err != nil || n.Triggers != 1 || len(n.ActiveTriggers) != 0 {
+	if err != nil || n.Triggers != 1 || !reflect.DeepEqual(n.ActiveTriggers, []string{`"Test it", on event "deployed", in "Site", paused`}) {
 		t.Fatalf("imported %+v, %v", n, err)
 	}
 	skipped(t, n, `Allow all commands of trigger " Test it " is left out`, `trigger " Test it " comes in paused`, `Allow all commands of step "Test" of workflow "release"`, `step "Tell" of workflow "release" comes in paused`)
@@ -416,7 +416,7 @@ func TestImportAccountData_ATaskKeepsWhatIsHereOfItsLinks(t *testing.T) {
 func TestImportAccountData_OfAPersonWhoLeft(t *testing.T) {
 	e := newCutoffEnv(t)
 	ctx := context.Background()
-	req := entity.AccountImportRequest{UserID: impUser, PersonID: 77, JobID: 1, File: eventsFile()}
+	req := entity.AccountImportRequest{UserID: impUser, PersonID: 77, JobID: 1, File: eventsFile(), Approved: e.approved(ctx, impUser, eventsFile())}
 	if _, err := e.c.ImportAccountData(ctx, req); err != nil {
 		t.Fatal(err)
 	}

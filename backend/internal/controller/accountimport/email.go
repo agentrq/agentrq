@@ -10,15 +10,17 @@ import (
 	"strings"
 	"text/template"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 )
 
-const (
-	doneSubject   = "Your AgentRQ import is done"
-	failedSubject = "Your AgentRQ import failed"
-)
-
-type emailTemplate = *template.Template
+// endEmail is what a person gets once their import ended.
+type endEmail struct {
+	subject string
+	// account and file are its text, for an account's import and for one of an
+	// add-on's file.
+	account, file *template.Template
+}
 
 var (
 	//go:embed import_done.txt.tmpl
@@ -27,11 +29,23 @@ var (
 	refusedText string
 	//go:embed import_failed.txt.tmpl
 	failedText string
+	//go:embed file_done.txt.tmpl
+	fileDoneText string
+	//go:embed file_refused.txt.tmpl
+	fileRefusedText string
+	//go:embed file_failed.txt.tmpl
+	fileFailedText string
 
-	doneTemplate    = template.Must(template.New("importDone").Funcs(template.FuncMap{"counts": countLines}).Parse(doneText))
-	refusedTemplate = template.Must(template.New("importRefused").Parse(refusedText))
-	failedTemplate  = template.Must(template.New("importFailed").Parse(failedText))
+	doneEmail    = endEmail{"Your AgentRQ import is done", emailText(doneText), emailText(fileDoneText)}
+	refusedEmail = endEmail{failedSubject, emailText(refusedText), emailText(fileRefusedText)}
+	failedEmail  = endEmail{failedSubject, emailText(failedText), emailText(fileFailedText)}
 )
+
+const failedSubject = "Your AgentRQ import failed"
+
+func emailText(text string) *template.Template {
+	return template.Must(template.New("import").Funcs(template.FuncMap{"counts": countLines}).Parse(text))
+}
 
 // countLines are what an import brought in, a line each.
 func countLines(n entity.AccountImported) []string {
@@ -54,9 +68,16 @@ func countLines(n entity.AccountImported) []string {
 	return lines
 }
 
-// render is t's plain text about r.
-func render(t emailTemplate, r entity.AccountImportResult) string {
+// render is the email's plain text about j, a file with those names.
+func (e *endEmail) render(j entity.AccountImportJob, names entity.DataFileNames) string {
+	t := e.account
+	if j.Kind != addon.AccountFileKind {
+		t = e.file
+	}
 	var body strings.Builder
-	_ = t.Execute(&body, r) // strings and numbers: it cannot fail
+	_ = t.Execute(&body, struct {
+		entity.AccountImportResult
+		File entity.DataFileNames
+	}{j.AccountImportResult, names}) // strings and numbers: it cannot fail
 	return body.String()
 }

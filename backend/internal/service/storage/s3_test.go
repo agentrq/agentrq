@@ -89,6 +89,40 @@ func TestS3Storage(t *testing.T) {
 	})
 }
 
+// A large blob has longer to go and come; deleting it does not.
+func TestS3Large(t *testing.T) {
+	client := s3mocks.NewMockService(gomock.NewController(t))
+	s := NewS3Large(client, "imports", time.Hour)
+	long := func(ctx context.Context) bool { at, ok := ctx.Deadline(); return ok && time.Until(at) > time.Minute }
+	client.EXPECT().PutPrivate(gomock.Any(), "imports", "k", []byte("x"), gomock.Any()).DoAndReturn(func(ctx context.Context, _, _ string, _ []byte, _ string) (string, error) {
+		if !long(ctx) {
+			t.Error("storing it is cut short")
+		}
+		return "", nil
+	})
+	client.EXPECT().Get(gomock.Any(), "imports", "k").DoAndReturn(func(ctx context.Context, _, _ string) ([]byte, error) {
+		if !long(ctx) {
+			t.Error("reading it is cut short")
+		}
+		return []byte("x"), nil
+	})
+	client.EXPECT().Delete(gomock.Any(), "imports", "k").DoAndReturn(func(ctx context.Context, _, _ string) error {
+		if long(ctx) {
+			t.Error("a store that hangs is waited for")
+		}
+		return nil
+	})
+	if err := SaveRaw(s, "k", []byte("x"), ""); err != nil {
+		t.Error(err)
+	}
+	if _, err := s.LoadRaw("k"); err != nil {
+		t.Error(err)
+	}
+	if err := s.Delete("k"); err != nil {
+		t.Error(err)
+	}
+}
+
 func TestS3PublicStorage(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	client := s3mocks.NewMockService(ctrl)
@@ -377,5 +411,31 @@ func TestSaveRawAttachment(t *testing.T) {
 	}
 	if b, err := local.LoadRaw(key); err != nil || string(b) != "html" {
 		t.Fatalf("stored %q, %v", b, err)
+	}
+}
+
+// Only a blob known to be in the bucket gets the bucket's link.
+func TestBucketURL(t *testing.T) {
+	client := s3mocks.NewMockService(gomock.NewController(t))
+	s := WithFallback(NewS3Public(client, "a", "https://app.example/storage/a"), NewS3(client, "old"))
+	for name, tc := range map[string]struct{ public, saved, want string }{
+		"no publicUrl":          {"", "https://app.example/storage/a/k", ""},
+		"saved under it":        {"https://cdn/a/k", "https://cdn/a/k", "https://cdn/a/k"},
+		"saved at the bucket":   {"https://cdn/a/k", "https://s3.example/b/a/k", "https://app.example/storage/a/k"},
+		"saved by the server":   {"https://cdn/a/k", "https://app.example/storage/a/k", "https://app.example/storage/a/k"},
+		"at its former address": {"https://cdn/a/k", "https://old.example/storage/a/k", "https://app.example/storage/a/k"},
+		"no link saved":         {"https://cdn/a/k", "", "https://cdn/a/k"},
+	} {
+		client.EXPECT().PublicURL(gomock.Any(), "a", "k").Return(tc.public)
+		if got := BucketURL(s, "k", tc.saved); got != tc.want {
+			t.Errorf("%s: %q, want %q", name, got, tc.want)
+		}
+	}
+	local, err := NewNestedPublic(t.TempDir(), "https://app.example/storage/a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := BucketURL(local, "k", ""); got != "" {
+		t.Errorf("on disk: %q", got)
 	}
 }

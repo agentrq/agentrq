@@ -405,6 +405,8 @@ func init() {
     add-on gave under its name; while the add-on is off, a workspace's push
     keeps what it gave last, files and all. Every add-on's that gives one
     counts.
+  - `DataFiles`, the add-on's own kinds of files that a person exports and
+    imports; see [A file of your own](#a-file-of-your-own-export-and-import)
   - `AccountData`, the add-on's section of an account's data export, and how
     an import brings it back: see
     [An account's data](#an-accounts-data-export-and-import). Every add-on's
@@ -769,6 +771,7 @@ people.
 | `PUT /workflows/:id/text` | events and workspaces |
 | `POST /workflows/:id/steps` | events, a workspace |
 | `PATCH /workflows/:id/steps/:stepID` | an event to emit, a workspace |
+| `POST /data/:kind/import` | what the file is of, which its add-on checks |
 | `POST /hooks/registrations` | a hook, events |
 | `PATCH /hooks/registrations/:id` | a hook, events |
 
@@ -820,7 +823,9 @@ file with no `sections`, from an older server, imports as any other.
   its id: the account's target, with the name the person knows it by. The server
   shows them before the approval, writes them, and says which are left out.
   `Write` has to name the same triggers and target names as `Check`, or the
-  import is refused; in `Check` the target's `ID` may be 0.
+  import is refused; in `Check` the target's `ID` may be 0. Name your targets in
+  `IDs` too, a new one by an id from `NextID`: a target that comes in later than
+  its triggers did not have them, and the server then tells the person.
 - **`Check` runs twice**: before the person approves, on a transaction that is
   rolled back, and again before the sections are written. What the workspaces
   map to differs between the two. All sections are checked before any is
@@ -841,6 +846,59 @@ file with no `sections`, from an older server, imports as any other.
   over older versions, so keep reading them, and leaves out a newer one. A
   section no add-on here has is left out too, and the person is told; neither
   is an error.
+
+### A file of your own: export and import
+
+What belongs to no single account, such as a team, gets a file of its own: an
+`addon.DataFile`. The server writes, sends, takes, checks and keeps the file,
+counts it and runs its import in the background, as it does an account's; the
+add-on says who may, and reads and writes its rows.
+
+```go
+addon.Parts{DataFiles: []addon.DataFile{{
+	Kind: "team", Version: 1,
+	Name: "a team's export", Where: "in the settings of a team",
+	PerDay:    10,
+	MayExport: files.MayExport, Export: files.Export, Exported: files.Exported,
+	MayImport: files.MayImport, Check: files.Check, Write: files.Write,
+}}}
+```
+
+The file is `{"kind":"team","version":1,"exportedAt":"…","data":{…}}`, gzipped,
+and its routes are:
+
+- `GET /api/v1/data/{kind}/export?of={id}`: the file, with notes for the person
+  in `X-Agentrq-Export-Notes`, a JSON list of `{text, link, linkText}`.
+- `POST /api/v1/data/{kind}/import?of={id}`: as `POST /api/v1/account/import`,
+  checked, then queued with `confirm=true` and the `approval` the check answered.
+- `GET /api/v1/data/{kind}/import?of={id}`: the newest import.
+
+`of` is the id of the thing. An import that makes a new one leaves it out.
+
+- **Write in portions.** `Export` gets a writer: read a page of rows, `Add` them
+  to their list, and keep nothing. One list ends when the next name begins, so
+  write each at one go. An error fails the export, and nobody gets half a file.
+- **The rules of a section hold here too**: no secret in the file, believe
+  nothing in it, `data` under 64 MB, and what is said of `Check`, `Write`,
+  refusals and versions above.
+- **`MayExport` and `MayImport` are the only check of the person's right.** They
+  run before the file is read or counted, and `MayImport` again before it is
+  written. Answer `addon.ErrNotFound` for what the person is not to know of.
+- **The person approves everything `Check` answers**: counts, what is left out,
+  the lists in `Shown`, such as who comes in, and `Texts`, which agents may read.
+  The import is refused when any of it differs by the time it is written, so
+  answer the same for the same rows, in the same order.
+- **The server keeps no export time of the last file.** Whether a file came in
+  already is `Check`'s to tell.
+- **Files go into the store before the transaction**: `Store` puts them there
+  and its answer is `Stored` of `Write`; `Drop` deletes them when this run did
+  not write them.
+- **`Exported`, `Imported` and `SHA256`** are for the add-on's audit lines. Log
+  `Imported`'s `Reason`, not its `Err`, which may have text of the file. The
+  server's own lines are `account.data_file.export.start` and
+  `account.data_file.export`, `account.data_file.import.approve` and
+  `account.data_file.import`, and `account.import.file.store` and `.delete` for
+  the upload.
 
 ### Closing an account
 

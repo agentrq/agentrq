@@ -245,6 +245,9 @@ func TestAccountExportThrottledSaysTheCap(t *testing.T) {
 	if got := (&AccountExportThrottled{Limit: 1}).Error(); got != "Your data can be exported once a day" {
 		t.Errorf("a cap of 1 says %q", got)
 	}
+	if got := (&AccountExportThrottled{Kind: "team", Limit: 10}).Error(); got != "This can be exported 10 times a day" {
+		t.Errorf("a cap of a team's says %q", got)
+	}
 	if got := (&AccountExportThrottled{Limit: 3}).Error(); got != "Your data can be exported 3 times a day" {
 		t.Errorf("a cap of 3 says %q", got)
 	}

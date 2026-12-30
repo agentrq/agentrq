@@ -215,6 +215,9 @@ machines:
 account:
   maxExportsPerDay: ${AGENTRQ_ACCOUNT_MAX_EXPORTS_PER_DAY:2}
   maxImportsPerDay: ${AGENTRQ_ACCOUNT_MAX_IMPORTS_PER_DAY:2}
+  # The most such a file may be, in MB, up to 256; unpacked it may be four times
+  # that. The server needs memory for it: docs/SETUP_PRODUCTION.md says how much.
+  importMaxMb: ${AGENTRQ_ACCOUNT_IMPORT_MAX_MB:32}
 
 # The token OpenAI gives a plugin submission to prove the MCP server's domain,
 # served at /.well-known/openai-apps-challenge. Empty serves 404.

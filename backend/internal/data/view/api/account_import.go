@@ -11,6 +11,8 @@ type (
 	// approved, or its newest; null when it has none.
 	AccountImportResponse struct {
 		Import *AccountImport `json:"import"`
+		// MaxBytes is the most a file may be.
+		MaxBytes int `json:"maxBytes"`
 	}
 
 	// AccountImport is an import: checked, for the person to approve, with no
@@ -28,6 +30,27 @@ type (
 		Reasons []string `json:"reasons"`
 		// Notes are what to know before approving a checked file.
 		Notes []string `json:"notes"`
+		// AddOnNotes are an add-on's, beside Notes.
+		AddOnNotes []DataNote `json:"addOnNotes"`
+		// Approval stands for what a checked file would run here, or tell
+		// agents: whoever approves it sends it back. Empty when it does neither.
+		Approval string `json:"approval"`
+	}
+
+	// AccountImportText is a text agents may read: a workspace's description
+	// ("workspace"), its self-learning note ("note"), a "memory", a file of a
+	// "skill", a "preset", a "panoDoc", an "event"'s payload guidelines or a
+	// "workflow"'s description; of an add-on's own file, under a label. Text is null when it is too long for the
+	// answer: it is asked for by its place in the list.
+	AccountImportText struct {
+		Kind  string  `json:"kind"`
+		Title string  `json:"title"`
+		Text  *string `json:"text"`
+	}
+
+	// AccountImportTextResponse is one such text.
+	AccountImportTextResponse struct {
+		Text string `json:"text"`
 	}
 
 	// AccountImportCounts count the workspaces an import adds (the
@@ -48,15 +71,53 @@ type (
 		// ActiveTriggers say of each trigger that makes tasks here what it is
 		// called, its event and its workspace.
 		ActiveTriggers []string `json:"activeTriggers"`
+		// ActiveSteps say the same of each workflow step that makes tasks here,
+		// and its workflow.
+		ActiveSteps []string `json:"activeSteps"`
 		// AddOns are what the add-ons' sections bring in.
 		AddOns []AccountImportAddOnCount `json:"addOns"`
 		// Schedules are the titles of the scheduled tasks that run again here.
 		Schedules []string `json:"schedules"`
+		// ActiveTriggerTexts, ActiveStepTexts and ScheduleTexts are all an agent
+		// is told by each of ActiveTriggers, ActiveSteps and Schedules, in their order; empty but for a file
+		// that was only checked. To be shown as text, never rendered.
+		ActiveTriggerTexts []string `json:"activeTriggerTexts"`
+		ActiveStepTexts    []string `json:"activeStepTexts"`
+		ScheduleTexts      []string `json:"scheduleTexts"`
+		// ScheduleTimes are when and where each of Schedules runs, as the texts.
+		ScheduleTimes []string `json:"scheduleTimes"`
+		// CompletedTasks say of each task that was here already what it starts
+		// from now on when it is done, and CompletedTaskTexts what an agent is
+		// told more by it, as the texts above; CompletedWorkspaces of each
+		// workspace that was here which of its settings the file changes.
+		CompletedTasks      []string `json:"completedTasks"`
+		CompletedTaskTexts  []string `json:"completedTaskTexts"`
+		CompletedWorkspaces []string `json:"completedWorkspaces"`
+		// Shown are what an add-on's file has the person see by name.
+		Shown []AccountImportList `json:"shown"`
+		// AgentTexts name every text the file brings in that agents may read by
+		// themselves; empty but for a file that was only checked. To be shown as
+		// text, never rendered.
+		AgentTexts []AccountImportText `json:"agentTexts"`
 		// Unchanged counts the records left as they are: older than the file
 		// the account imported last, or the account's already.
 		Unchanged int `json:"unchanged"`
 		// Skipped says why of each record left out the person should know of.
 		Skipped []string `json:"skipped"`
+	}
+
+	// DataNote is a sentence, as text, and where to go on, a path of the web
+	// app; a link has both, or neither.
+	DataNote struct {
+		Text     string `json:"text"`
+		Link     string `json:"link,omitempty"`
+		LinkText string `json:"linkText,omitempty"`
+	}
+
+	// AccountImportList is a list shown under its label.
+	AccountImportList struct {
+		Label string   `json:"label"`
+		Items []string `json:"items"`
 	}
 
 	// AccountImportAddOnCount is how many of a kind an add-on brings in, such
