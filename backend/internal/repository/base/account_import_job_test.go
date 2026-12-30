@@ -31,13 +31,13 @@ func forEachImportJobDB(t *testing.T, fn func(t *testing.T, db *gorm.DB, r Repos
 }
 
 func importJob(id, user int64, status int16, at time.Time) model.AccountImportJob {
-	return model.AccountImportJob{ID: id, UserID: user, ByUserID: 9, Status: status, File: []byte("file"), CreatedAt: at, UpdatedAt: at}
+	return model.AccountImportJob{ID: id, Kind: "account", UserID: user, ByUserID: 9, Status: status, File: []byte("file"), CreatedAt: at, UpdatedAt: at}
 }
 
 func TestAccountImportJobs_ALifeOfOne(t *testing.T) {
 	forEachImportJobDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
 		ctx, stale := context.Background(), dbT0.Add(-5*time.Minute)
-		if _, err := r.LastAccountImportJob(ctx, 1); !errors.Is(err, ErrNotFound) {
+		if _, err := r.LastAccountImportJob(ctx, FileOf{UserID: 1, Kind: "account"}); !errors.Is(err, ErrNotFound) {
 			t.Errorf("the last job of none: %v", err)
 		}
 		if _, ok, err := r.ClaimAccountImportJob(ctx, dbT0, stale); ok || err != nil {
@@ -54,17 +54,17 @@ func TestAccountImportJobs_ALifeOfOne(t *testing.T) {
 			}
 		}
 		for user, want := range map[int64]bool{1: true, 2: true, 3: false} {
-			if active, err := r.HasAccountImportJob(ctx, user); err != nil || active != want {
+			if active, err := r.HasAccountImportJob(ctx, FileOf{UserID: user, Kind: "account"}); err != nil || active != want {
 				t.Errorf("account %d has one: %v, %v", user, active, err)
 			}
 		}
-		if at, err := r.AccountImportJobTimes(ctx, 1, dbT0.Add(-time.Hour)); err != nil || len(at) != 2 || !at[0].Equal(dbT0.Add(-time.Hour)) {
+		if at, err := r.AccountImportJobTimes(ctx, FileOf{UserID: 1, Kind: "account"}, dbT0.Add(-time.Hour)); err != nil || len(at) != 2 || !at[0].Equal(dbT0.Add(-time.Hour)) {
 			t.Errorf("times %v, %v", at, err)
 		}
 		if err := db.Delete(&model.AccountImportJob{}, 3).Error; err != nil {
 			t.Fatal(err)
 		}
-		if last, err := r.LastAccountImportJob(ctx, 1); err != nil || last.ID != 2 || last.File != nil {
+		if last, err := r.LastAccountImportJob(ctx, FileOf{UserID: 1, Kind: "account"}); err != nil || last.ID != 2 || last.File != nil {
 			t.Errorf("last %+v, %v: want 2, without its file", last, err)
 		}
 
@@ -241,7 +241,7 @@ func TestClaimAccountImportJob_LosesOrFails(t *testing.T) {
 		if _, ok, err := r.ClaimAccountImportJob(ctx, dbT0, dbT0); ok || !errors.Is(err, boom) {
 			t.Errorf("a failed read: %v, %v", ok, err)
 		}
-		if _, err := r.LastAccountImportJob(ctx, 1); !errors.Is(err, boom) || strings.Contains(err.Error(), "not found") {
+		if _, err := r.LastAccountImportJob(ctx, FileOf{UserID: 1, Kind: "account"}); !errors.Is(err, boom) || strings.Contains(err.Error(), "not found") {
 			t.Errorf("a failed read of the last: %v", err)
 		}
 	})

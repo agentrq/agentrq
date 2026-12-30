@@ -21,8 +21,9 @@ import (
 const (
 	// ErrAccountSection is a section an add-on answered that is no JSON.
 	ErrAccountSection err = "an add-on's section of an account's data is not JSON"
-	// ErrAccountSectionPanic is an add-on that panicked over its section.
-	ErrAccountSectionPanic err = "an add-on panicked over its section of an account's data"
+	// ErrAccountSectionPanic is an add-on that panicked over its section, or a
+	// file of its own.
+	ErrAccountSectionPanic err = "an add-on panicked over a data file"
 )
 
 // AccountDataSection is an add-on's section of an account's data.

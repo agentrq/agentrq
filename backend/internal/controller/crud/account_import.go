@@ -295,6 +295,8 @@ func (a *accountImport) plan(state entity.AccountImportState) (entity.AccountImp
 	case state.PersonLeft:
 		// They approved it, and left before it began.
 		a.refuse("you no longer work on this account")
+	case file != nil && file.Kind != "" && file.Kind != addon.AccountFileKind:
+		a.refuse("%s", a.c.otherKind(file.Kind))
 	case file == nil || file.Version == 0:
 		a.refuse("it is not an AgentRQ data export")
 	case file.Version != entity.AccountExportVersion:

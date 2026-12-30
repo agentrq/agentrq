@@ -40,6 +40,8 @@ type AddOns struct {
 	// AccountData are the add-ons' sections of an account's data, in the
 	// order they registered.
 	AccountData []AccountDataSection
+	// DataFiles are the add-ons' own kinds of files, each kind once.
+	DataFiles []addon.DataFile
 }
 
 // seatsTaken counts the seats a license's user limit holds apart from

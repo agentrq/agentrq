@@ -163,7 +163,7 @@ func TestAJobPastItsAttempts(t *testing.T) {
 		subject string
 	}{
 		"none came to an end": {err: &entity.AccountImportRefused{Problems: []string{"it is not an AgentRQ data export"}}, want: entity.AccountImportFailed, subject: failedSubject},
-		"one had committed":   {want: entity.AccountImportDone, subject: doneSubject},
+		"one had committed":   {want: entity.AccountImportDone, subject: doneEmail.subject},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newEnv(t)

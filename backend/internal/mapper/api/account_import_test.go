@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 )
 
@@ -46,6 +47,7 @@ func TestAccountImportFileReadsAnExport(t *testing.T) {
 		Sections: map[string]entity.AccountExportSection{"teams": {Version: 2, Data: json.RawMessage(`{"teams":[]}`)}},
 	}
 	got := FromAccountImportFileToEntity(bytes.NewReader(exportFileOf(t, &export)))
+	export.Kind = addon.AccountFileKind
 	// The profile is the exporting account's, and never read back.
 	if got == nil || !reflect.DeepEqual(*got, export) {
 		t.Errorf("read back\n%+v\nwant\n%+v", got, export)

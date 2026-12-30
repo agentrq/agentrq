@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"io"
 	"time"
+
+	"github.com/agentrq/agentrq/backend/addon"
 )
 
 // AccountImportMaxProblems is how many problems a refused import names; the
@@ -37,6 +39,10 @@ const AccountImportMaxCompletedText = 1 << 20
 // steps and scheduled tasks have together: whoever approves can open each, and a
 // check's answer holds them all.
 const AccountImportMaxShownText = 2 << 20
+
+// AccountImportMaxInlineText is how much of the AgentTexts, in bytes as JSON, a
+// check answers with their names.
+const AccountImportMaxInlineText = 2 << 20
 
 // ShownSize is how much of AccountImportMaxShownText text takes: past it
 // already when it is too long to encode.
@@ -78,6 +84,8 @@ const (
 type AccountImportRefused struct {
 	Problems []string
 	Dropped  int
+	// Reason is why, in a word, for an add-on's file; "" for its rules.
+	Reason addon.DataFileReason
 }
 
 // Error names the first problem, and says how many more there are.
@@ -111,6 +119,26 @@ type AccountImportedCount struct {
 	Count int    `json:"count"`
 }
 
+// AccountImportedList is a list shown under its label.
+type AccountImportedList struct {
+	Label string   `json:"label"`
+	Items []string `json:"items"`
+}
+
+// AccountImportTextKind is what an AccountImportText is, of an add-on's file
+// its label.
+type AccountImportTextKind string
+
+// AccountImportText is a text an import brings in that agents may read by
+// themselves.
+type AccountImportText struct {
+	Kind  AccountImportTextKind
+	Title string
+	Text  string
+	// Apart is whether the text is too long for the check's answer.
+	Apart bool
+}
+
 // AccountImported counts what an import brings in, or would. The server keeps
 // it as JSON, so a field is never renamed.
 type AccountImported struct {
@@ -125,6 +153,13 @@ type AccountImported struct {
 	Triggers   int `json:"triggers,omitempty"`
 	Workflows  int `json:"workflows,omitempty"`
 	Skills     int `json:"skills,omitempty"`
+	// Shown are what an add-on's file has the person see by name.
+	Shown []AccountImportedList `json:"shown,omitempty"`
+	// AgentTexts are every text of an add-on's file that agents may read by
+	// themselves, and Notes what to know before approving it, with a link. Only a
+	// check answers them.
+	AgentTexts []AccountImportText `json:"-"`
+	Notes      []addon.DataNote    `json:"-"`
 	// ActiveTriggers name every trigger, those that come in paused too, each with its
 	// event and workspace.
 	ActiveTriggers []string `json:"activeTriggers,omitempty"`
@@ -191,6 +226,10 @@ const (
 // AccountImportUpload is a file a person uploads to be checked, and, once
 // Confirm says they approved what that found, imported.
 type AccountImportUpload struct {
+	// Kind and Of are a DataFileRequest's; addon.AccountFileKind and 0 for an
+	// account's.
+	Kind     string
+	Of       int64
 	UserID   int64
 	PersonID int64
 	// File is read once there is room for it; Size is how long it says it
@@ -202,9 +241,11 @@ type AccountImportUpload struct {
 	Approved string
 }
 
-// AccountImportJob is an account's import, checked, waiting or over.
+// AccountImportJob is an import into an account, or of an add-on's file, checked, waiting or over.
 type AccountImportJob struct {
 	ID         int64
+	Kind       string
+	Of         int64
 	UserID     int64
 	PersonID   int64
 	Status     AccountImportStatus

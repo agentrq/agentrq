@@ -12,15 +12,19 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"maps"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
@@ -47,13 +51,14 @@ var roomWait = 30 * time.Second
 
 // What an upload the server will not take is answered.
 const (
-	msgNotGzip = "Upload the .json.gz file that Export my data downloads"
-	msgCorrupt = "The file is not a readable .json.gz file; download it again with Export my data"
-	msgCut     = "The upload was cut short; try again"
-	msgBusy    = "An import is already running; you'll see here and get an email when it's done"
-	msgOneFile = "Your last file is still being checked; try again in a minute"
-	msgChanged = "What this file would run here has changed since you read it. Import it again, and read what it runs"
-	msgNoRoom  = "The server is working on other exports and imports; try again in a minute"
+	msgNotGzip  = "Upload the .json.gz file that Export my data downloads"
+	msgNoExport = "Upload the .json.gz file of an export"
+	msgCorrupt  = "The file is not a readable .json.gz file; download it again with Export my data"
+	msgCut      = "The upload was cut short; try again"
+	msgBusy     = "An import is already running; you'll see here and get an email when it's done"
+	msgOneFile  = "Your last file is still being checked; try again in a minute"
+	msgChanged  = "What this file would do here has changed since you read it. Import it again, and read what it says"
+	msgNoRoom   = "The server is working on other exports and imports; try again in a minute"
 )
 
 // MsgTooLarge is what an upload over entity.AccountImportMaxUpload is
@@ -74,8 +79,9 @@ type Controller interface {
 	// that cannot take it now is an *entity.AccountImportError, and a file
 	// the account's rules refuse an *entity.AccountImportRefused.
 	Upload(ctx context.Context, u entity.AccountImportUpload) (entity.AccountImportJob, error)
-	// Last is the account's newest import, entity.ErrNotFound without one.
-	Last(ctx context.Context, userID int64) (entity.AccountImportJob, error)
+	// Last is the newest import of a file, entity.ErrNotFound without one: of
+	// the account's own, or of an add-on's kind, for who may import it.
+	Last(ctx context.Context, req entity.DataFileRequest) (entity.AccountImportJob, error)
 	// Run works the queue until ctx ends.
 	Run(ctx context.Context)
 }
@@ -84,6 +90,12 @@ type Controller interface {
 type Importer interface {
 	CheckAccountImport(ctx context.Context, req entity.AccountImportRequest) (entity.AccountImported, error)
 	ImportAccountData(ctx context.Context, req entity.AccountImportRequest) (entity.AccountImported, error)
+	// Those of the add-ons' own kinds of files.
+	MayImportDataFile(ctx context.Context, req entity.DataFileRequest) error
+	CheckDataFile(ctx context.Context, req entity.DataFileImportRequest) (entity.AccountImported, error)
+	ImportDataFile(ctx context.Context, req entity.DataFileImportRequest) (entity.AccountImported, error)
+	DataFileNames(kind string) (entity.DataFileNames, bool)
+	DataFileImported(ctx context.Context, req entity.DataFileImportRequest, n entity.AccountImported, failed error)
 }
 
 // Params are a controller's dependencies.
@@ -92,6 +104,8 @@ type Params struct {
 	Importer   Importer
 	// Read is an unpacked file read into an export, nil when it is none.
 	Read func(io.Reader) *entity.AccountExport
+	// ReadDataFile is Read of an add-on's file.
+	ReadDataFile func(io.Reader) *entity.DataFile
 	// NextID makes the jobs' ids.
 	NextID func() int64
 	// Email tells a person, by their id, how their import ended.
@@ -144,7 +158,7 @@ func (c *controller) Upload(ctx context.Context, u entity.AccountImportUpload) (
 	if u.Size > entity.AccountImportMaxUpload {
 		return entity.AccountImportJob{}, tooLarge()
 	}
-	if err := c.mayImport(ctx, u.UserID, time.Now().UTC()); err != nil {
+	if err := c.mayImport(ctx, u, time.Now().UTC()); err != nil {
 		return entity.AccountImportJob{}, err
 	}
 	if _, there := c.uploading.LoadOrStore(u.UserID, true); there {
@@ -156,7 +170,7 @@ func (c *controller) Upload(ctx context.Context, u entity.AccountImportUpload) (
 		return entity.AccountImportJob{}, err
 	}
 	defer leave()
-	gz, err := readUpload(u.File, u.Size)
+	gz, err := readUpload(u)
 	if err != nil {
 		return entity.AccountImportJob{}, c.refused(ctx, u, err)
 	}
@@ -167,6 +181,7 @@ func (c *controller) Upload(ctx context.Context, u entity.AccountImportUpload) (
 	if !u.Confirm {
 		// Nothing is kept of a file not yet approved.
 		j := entity.AccountImportJob{Status: entity.AccountImportChecked, AccountImportResult: entity.AccountImportResult{Imported: imported}}
+		j.Imported.AgentTexts = inline(imported.AgentTexts)
 		if imported.Older {
 			j.Notes = append(j.Notes, noteOlder)
 		}
@@ -180,7 +195,7 @@ func (c *controller) Upload(ctx context.Context, u entity.AccountImportUpload) (
 	}
 	j := entity.AccountImportJob{
 		Approved: u.Approved,
-		ID:       c.NextID(), UserID: u.UserID, PersonID: u.PersonID, Status: entity.AccountImportQueued, CreatedAt: time.Now().UTC(), File: gz,
+		ID:       c.NextID(), Kind: u.Kind, Of: u.Of, UserID: u.UserID, PersonID: u.PersonID, Status: entity.AccountImportQueued, CreatedAt: time.Now().UTC(), File: gz,
 	}
 	if err := c.queue(ctx, j); err != nil {
 		return entity.AccountImportJob{}, err
@@ -189,8 +204,29 @@ func (c *controller) Upload(ctx context.Context, u entity.AccountImportUpload) (
 	return j, nil
 }
 
-func (c *controller) Last(ctx context.Context, userID int64) (entity.AccountImportJob, error) {
-	j, err := c.Repository.LastAccountImportJob(ctx, userID)
+// inline keeps the texts a check's answer has room for, in their order, and
+// marks the others.
+func inline(texts []entity.AccountImportText) []entity.AccountImportText {
+	left := entity.AccountImportMaxInlineText
+	for i := range texts {
+		t := &texts[i]
+		if size := entity.ShownSize(t.Text); size <= left {
+			t.Text = strings.Clone(t.Text)
+			left -= size
+		} else {
+			t.Text, t.Apart = "", true
+		}
+	}
+	return texts
+}
+
+func (c *controller) Last(ctx context.Context, req entity.DataFileRequest) (entity.AccountImportJob, error) {
+	if req.Kind != addon.AccountFileKind {
+		if err := c.Importer.MayImportDataFile(ctx, req); err != nil {
+			return entity.AccountImportJob{}, err
+		}
+	}
+	j, err := c.Repository.LastAccountImportJob(ctx, base.FileOf{UserID: req.UserID, Kind: req.Kind, ThingID: req.Of})
 	return mapper.FromAccountImportJobModelToEntity(j), err
 }
 
@@ -214,7 +250,20 @@ func (c *controller) check(ctx context.Context, u entity.AccountImportUpload, gz
 	if err := fits(gz); err != nil {
 		return entity.AccountImported{}, err
 	}
-	return c.Importer.CheckAccountImport(ctx, entity.AccountImportRequest{UserID: u.UserID, PersonID: u.PersonID, File: c.unpack(gz)})
+	if u.Kind != addon.AccountFileKind {
+		return c.Importer.CheckDataFile(ctx, entity.DataFileImportRequest{DataFileRequest: dataFileOf(u), File: unpack(gz, c.ReadDataFile), SHA256: sum(gz)})
+	}
+	return c.Importer.CheckAccountImport(ctx, entity.AccountImportRequest{UserID: u.UserID, PersonID: u.PersonID, File: unpack(gz, c.Read)})
+}
+
+func dataFileOf(u entity.AccountImportUpload) entity.DataFileRequest {
+	return entity.DataFileRequest{Kind: u.Kind, Of: u.Of, UserID: u.UserID, PersonID: u.PersonID}
+}
+
+// sum is gz's SHA-256, in hex.
+func sum(gz []byte) string {
+	h := sha256.Sum256(gz)
+	return hex.EncodeToString(h[:])
 }
 
 // queue stores j for a worker, unless another upload's was stored since
@@ -227,7 +276,7 @@ func (c *controller) queue(ctx context.Context, j entity.AccountImportJob) error
 	case !created:
 		return busy()
 	}
-	c.count(ctx, entity.AccountImportOutcomeQueued, j.UserID)
+	c.count(ctx, entity.AccountImportOutcomeQueued, j.Kind, j.UserID)
 	select {
 	case c.kick <- struct{}{}:
 	default: // one waiting is enough
@@ -235,27 +284,36 @@ func (c *controller) queue(ctx context.Context, j entity.AccountImportJob) error
 	return nil
 }
 
-// mayImport refuses an account whose import is under way, or past its cap,
-// saying when the next is taken: once all but MaxPerDay-1 of those in the
-// window have aged out.
-func (c *controller) mayImport(ctx context.Context, userID int64, now time.Time) error {
-	active, err := c.Repository.HasAccountImportJob(ctx, userID)
+// mayImport refuses who may not import an add-on's file, and a file whose last
+// import is under way, or past its cap, saying when the next is taken: once all
+// but one less than the cap of those in the window have aged out.
+func (c *controller) mayImport(ctx context.Context, u entity.AccountImportUpload, now time.Time) error {
+	most := MaxPerDay
+	if u.Kind != addon.AccountFileKind {
+		if err := c.Importer.MayImportDataFile(ctx, dataFileOf(u)); err != nil {
+			return err
+		}
+		names, _ := c.Importer.DataFileNames(u.Kind)
+		most = names.PerDay
+	}
+	of := base.FileOf{UserID: u.UserID, Kind: u.Kind, ThingID: u.Of}
+	active, err := c.Repository.HasAccountImportJob(ctx, of)
 	switch {
 	case err != nil:
 		return err
 	case active:
 		return busy()
-	case MaxPerDay <= 0:
+	case most <= 0:
 		return nil
 	}
-	times, err := c.Repository.AccountImportJobTimes(ctx, userID, now.Add(-window))
-	if err != nil || len(times) < MaxPerDay {
+	times, err := c.Repository.AccountImportJobTimes(ctx, of, now.Add(-window))
+	if err != nil || len(times) < most {
 		return err
 	}
 	return &entity.AccountImportError{
 		Status:  http.StatusTooManyRequests,
-		Message: fmt.Sprintf("You can import %s a day", plural(MaxPerDay, "time")),
-		RetryAt: times[len(times)-MaxPerDay].Add(window),
+		Message: fmt.Sprintf("You can import %s a day", plural(most, "time")),
+		RetryAt: times[len(times)-most].Add(window),
 	}
 }
 
@@ -271,10 +329,14 @@ func unreadable(message string) error {
 	return &entity.AccountImportError{Status: http.StatusUnprocessableEntity, Message: message}
 }
 
-// readUpload is an upload as it came, size long when that is not negative.
-func readUpload(r io.Reader, size int64) ([]byte, error) {
+// readUpload is an upload as it came, u.Size long when that is not negative.
+func readUpload(u entity.AccountImportUpload) ([]byte, error) {
+	r, size := u.File, u.Size
 	start := make([]byte, len(gzipMagic))
 	if n, _ := io.ReadFull(r, start); !bytes.Equal(start[:n], gzipMagic) {
+		if u.Kind != addon.AccountFileKind {
+			return nil, unreadable(msgNoExport)
+		}
 		return nil, unreadable(msgNotGzip)
 	}
 	var gz bytes.Buffer
@@ -306,13 +368,13 @@ func fits(gz []byte) error {
 	return nil
 }
 
-// unpack reads gz, which fits.
-func (c *controller) unpack(gz []byte) *entity.AccountExport {
+// unpack has read read gz, which fits.
+func unpack[F any](gz []byte, read func(io.Reader) *F) *F {
 	zr, err := gzip.NewReader(bytes.NewReader(gz))
 	if err != nil {
 		return nil
 	}
-	return c.Read(zr)
+	return read(zr)
 }
 
 // refused counts err when it is the file's fault, and is err.
@@ -320,7 +382,7 @@ func (c *controller) refused(ctx context.Context, u entity.AccountImportUpload, 
 	var file *entity.AccountImportError
 	var rules *entity.AccountImportRefused
 	if errors.As(err, &rules) || errors.As(err, &file) && file.Message != msgNoRoom {
-		c.count(ctx, entity.AccountImportOutcomeRefused, u.UserID)
+		c.count(ctx, entity.AccountImportOutcomeRefused, u.Kind, u.UserID)
 	}
 	return err
 }
@@ -333,7 +395,11 @@ func plural(n int, what string) string {
 	return fmt.Sprintf("%d %ss", n, what)
 }
 
-func (c *controller) count(ctx context.Context, outcome string, userID int64) {
+// count counts the import of an account's file: an add-on counts its own.
+func (c *controller) count(ctx context.Context, outcome, kind string, userID int64) {
+	if kind != addon.AccountFileKind {
+		return
+	}
 	c.Emit(ctx, entity.CRUDEvent{
 		Action: entity.ActionAccountImport, SubAction: outcome, UserID: userID,
 		ResourceType: entity.ResourceUser, ResourceID: userID, Actor: entity.ActorHuman,

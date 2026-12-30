@@ -210,7 +210,7 @@ type Repository interface {
 	// order; tasks a page at a time. Each download is kept to count them.
 	RecordAccountExport(ctx context.Context, e model.AccountExport) error
 	ForgetAccountExport(ctx context.Context, id int64) error
-	ListAccountExportsSince(ctx context.Context, userID int64, since time.Time) ([]time.Time, error)
+	ListAccountExportsSince(ctx context.Context, of FileOf, since time.Time) ([]time.Time, error)
 	ExportPresets(ctx context.Context, userID int64) ([]model.Preset, error)
 	ExportMemories(ctx context.Context, userID, afterWorkspace int64, afterName string, limit int) ([]model.Memory, error)
 	ExportPanoDocs(ctx context.Context, userID int64, now time.Time, afterID int64, limit int) ([]model.PanoDoc, error)
@@ -220,9 +220,11 @@ type Repository interface {
 	ExportMessages(ctx context.Context, taskIDs []int64) ([]model.Message, error)
 	ImportAccount(ctx context.Context, run AccountImportRun) error
 	CreateAccountImportJob(ctx context.Context, j model.AccountImportJob) (bool, error)
-	HasAccountImportJob(ctx context.Context, userID int64) (bool, error)
-	LastAccountImportJob(ctx context.Context, userID int64) (model.AccountImportJob, error)
-	AccountImportJobTimes(ctx context.Context, userID int64, since time.Time) ([]time.Time, error)
+	HasAccountImportJob(ctx context.Context, of FileOf) (bool, error)
+	LastAccountImportJob(ctx context.Context, of FileOf) (model.AccountImportJob, error)
+	CheckDataFile(ctx context.Context, userID int64, check func(tx Tx) error) error
+	ImportDataFile(ctx context.Context, run DataFileRun) (kept string, err error)
+	AccountImportJobTimes(ctx context.Context, of FileOf, since time.Time) ([]time.Time, error)
 	ClaimAccountImportJob(ctx context.Context, now, staleBefore time.Time) (model.AccountImportJob, bool, error)
 	FinishAccountImportJob(ctx context.Context, id int64, attempts int, status int16, result string, now time.Time) (bool, error)
 	RequeueAccountImportJob(ctx context.Context, id int64, attempts, spent int, now time.Time) (bool, error)

@@ -8,21 +8,29 @@ import (
 	"encoding/json"
 	"fmt"
 	"time"
+
+	"github.com/agentrq/agentrq/backend/addon"
 )
 
 // AccountExportThrottled is an export refused because the account already
 // took account.maxExportsPerDay of them in the last 24 hours; RetryAt is
 // when the oldest of those ages out.
 type AccountExportThrottled struct {
+	// Kind is the file's, addon.AccountFileKind for an account's.
+	Kind    string
 	Limit   int
 	RetryAt time.Time
 }
 
 func (e *AccountExportThrottled) Error() string {
-	if e.Limit == 1 {
-		return "Your data can be exported once a day"
+	what := "Your data"
+	if e.Kind != "" && e.Kind != addon.AccountFileKind {
+		what = "This"
 	}
-	return fmt.Sprintf("Your data can be exported %d times a day", e.Limit)
+	if e.Limit == 1 {
+		return what + " can be exported once a day"
+	}
+	return fmt.Sprintf("%s can be exported %d times a day", what, e.Limit)
 }
 
 // ErrAccountExportBusy is an export refused because the server wrote or read
@@ -57,6 +65,9 @@ type (
 	// AccountExport is an account's data: what it is, its settings, and
 	// what it made in every workspace, archived ones too.
 	AccountExport struct {
+		// Kind is what an imported file says it is, if it does: one that is not
+		// addon.AccountFileKind is no account's, and not read further.
+		Kind       string
 		Version    int
 		ExportedAt time.Time
 		// OrganizationName is the request's.

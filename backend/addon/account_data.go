@@ -52,6 +52,9 @@ type AccountDataResult struct {
 	// each one left out, a sentence for the person.
 	Unchanged int
 	Skipped   []string
+	// Notes are what to know before approving it, such as that something is not
+	// in this file and where it is imported.
+	Notes []DataNote
 	// IDs are the ids of the section and what each became, for the sections
 	// after it.
 	IDs map[int64]int64

@@ -617,3 +617,40 @@ func TestAddOnGitSync(t *testing.T) {
 		t.Fatal("no add-on gave parts")
 	}
 }
+
+// A kind of file says all the server needs of it, and is nobody else's.
+func TestCheckDataFiles(t *testing.T) {
+	whole := func() addon.DataFile {
+		may := func(context.Context, addon.DataFileQuery) error { return nil }
+		bring := func(*gorm.DB, addon.DataFileImport) (addon.DataFileResult, error) { return addon.DataFileResult{}, nil }
+		return addon.DataFile{
+			Kind: "team", Version: 1, Name: "a team's export", Where: "in its settings", PerDay: 10, MayExport: may, MayImport: may, Check: bring, Write: bring,
+			Export: func(context.Context, addon.DataFileQuery, addon.DataFileWriter) ([]addon.DataNote, error) {
+				return nil, nil
+			},
+		}
+	}
+	before := []builtAddOn{{name: "teams", parts: addon.Parts{DataFiles: []addon.DataFile{{Kind: "taken"}}}}}
+	for want, change := range map[string]func(d *addon.DataFile){
+		"":                                        func(*addon.DataFile) {},
+		`data file "Team" is not a kind`:          func(d *addon.DataFile) { d.Kind = "Team" },
+		"there is a data file account already":    func(d *addon.DataFile) { d.Kind = "account" },
+		"there is a data file taken already":      func(d *addon.DataFile) { d.Kind = "taken" },
+		"team needs a Version and PerDay from 1":  func(d *addon.DataFile) { d.PerDay = 0 },
+		"team needs MayExport, Export, MayImport": func(d *addon.DataFile) { d.Check = nil },
+		"team needs both Store and Drop":          func(d *addon.DataFile) { d.Drop = func(context.Context, addon.DataFileQuery, any) {} },
+	} {
+		d := whole()
+		change(&d)
+		err := checkAddOnParts("new", addon.Parts{DataFiles: []addon.DataFile{d}}, before)
+		if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
+			t.Errorf("answered %v, want %q", err, want)
+		}
+	}
+	if err := checkAddOnParts("new", addon.Parts{DataFiles: []addon.DataFile{whole(), whole()}}, nil); err == nil {
+		t.Error("one kind twice is taken")
+	}
+	if got := addOnCrud([]builtAddOn{{parts: addon.Parts{DataFiles: []addon.DataFile{whole()}}}}).DataFiles; len(got) != 1 || got[0].Kind != "team" {
+		t.Errorf("the controller is given %+v", got)
+	}
+}

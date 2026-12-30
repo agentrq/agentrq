@@ -13,6 +13,7 @@ import (
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
@@ -97,13 +98,14 @@ func (c *controller) next(ctx context.Context) bool {
 // attempt, which it answers false for.
 func (c *controller) run(ctx context.Context, j entity.AccountImportJob) bool {
 	gz := j.File
-	j.File = nil
 	over := j.Attempts > maxAttempts
 	if over {
 		// Each attempt ended its server, or it would have ended here. Without
 		// its file it writes nothing, and says if one of them committed.
 		gz = nil
 	}
+	sha := sum(j.File)
+	j.File = nil
 	imported, err := c.bringIn(ctx, j, gz)
 	if over && err != nil && !errors.Is(err, base.ErrNoAccount) {
 		err = errGivenUp
@@ -115,14 +117,14 @@ func (c *controller) run(ctx context.Context, j entity.AccountImportJob) bool {
 	switch {
 	case err == nil:
 		j.Status, j.Imported = entity.AccountImportDone, imported
-		c.end(wctx, j, entity.AccountImportOutcomeImported, doneSubject, doneTemplate)
+		c.end(wctx, j, entity.AccountImportOutcomeImported, &doneEmail, sha, nil)
 	case errors.As(err, &refused):
 		j.Status, j.Reasons = entity.AccountImportFailed, shortened(refused.Problems)
-		c.end(wctx, j, entity.AccountImportOutcomeRefused, failedSubject, refusedTemplate)
+		c.end(wctx, j, entity.AccountImportOutcomeRefused, &refusedEmail, sha, err)
 	case errors.Is(err, base.ErrNoAccount):
 		// Nobody to tell.
 		j.Status = entity.AccountImportFailed
-		c.end(wctx, j, entity.AccountImportOutcomeFailed, "", nil)
+		c.end(wctx, j, entity.AccountImportOutcomeFailed, nil, sha, err)
 	case j.Attempts < maxAttempts || ctx.Err() != nil:
 		// Cut short by a stop, it is not the job's fault, nor one of its
 		// attempts: another instance, or the next start, runs it again.
@@ -138,7 +140,7 @@ func (c *controller) run(ctx context.Context, j entity.AccountImportJob) bool {
 	default:
 		zlog.Error().Err(err).Int64("jobID", j.ID).Int("attempt", j.Attempts).Msg("[accountimport] an import failed for good")
 		j.Status = entity.AccountImportFailed
-		c.end(wctx, j, entity.AccountImportOutcomeFailed, failedSubject, failedTemplate)
+		c.end(wctx, j, entity.AccountImportOutcomeFailed, &failedEmail, sha, err)
 	}
 	return true
 }
@@ -149,7 +151,7 @@ func (c *controller) bringIn(ctx context.Context, j entity.AccountImportJob, gz 
 	defer recovery.Into(&err, "account import: bringing a file in")
 	// Asked again: it was queued a while ago.
 	if c.Closed(j.UserID) {
-		return n, &entity.AccountImportRefused{Problems: []string{reasonClosed}}
+		return n, &entity.AccountImportRefused{Problems: []string{reasonClosed}, Reason: addon.DataFileNotAllowed}
 	}
 	done := make(chan struct{})
 	var beating sync.WaitGroup
@@ -167,7 +169,17 @@ func (c *controller) bringIn(ctx context.Context, j entity.AccountImportJob, gz 
 		Actor: audit.ActorSystem, RequestSource: audit.RequestSourceInternal,
 		UserID: monoflake.ID(j.PersonID).String(), AccountID: monoflake.ID(j.UserID).String(),
 	})
-	return c.Importer.ImportAccountData(ctx, entity.AccountImportRequest{UserID: j.UserID, PersonID: j.PersonID, JobID: j.ID, File: c.unpack(gz), Approved: j.Approved})
+	if j.Kind != addon.AccountFileKind {
+		return c.Importer.ImportDataFile(ctx, entity.DataFileImportRequest{
+			DataFileRequest: jobFile(j),
+			File:            unpack(gz, c.ReadDataFile), SHA256: sum(gz), JobID: j.ID, Attempts: j.Attempts, Approved: j.Approved,
+		})
+	}
+	return c.Importer.ImportAccountData(ctx, entity.AccountImportRequest{UserID: j.UserID, PersonID: j.PersonID, JobID: j.ID, File: unpack(gz, c.Read), Approved: j.Approved})
+}
+
+func jobFile(j entity.AccountImportJob) entity.DataFileRequest {
+	return entity.DataFileRequest{Kind: j.Kind, Of: j.Of, UserID: j.UserID, PersonID: j.PersonID}
 }
 
 // beat keeps j claimed until done is closed.
@@ -186,9 +198,10 @@ func (c *controller) beat(ctx context.Context, j entity.AccountImportJob, done <
 	}
 }
 
-// end writes how j ended, counts it, and emails t about it, nil for nobody.
+// end writes how j ended, for failed or nil, counts it, tells the add-on whose
+// file it is, sha its SHA-256, and sends mail about it, nil for none.
 // When another instance took j meanwhile, that one ends it itself.
-func (c *controller) end(ctx context.Context, j entity.AccountImportJob, outcome, subject string, t emailTemplate) {
+func (c *controller) end(ctx context.Context, j entity.AccountImportJob, outcome string, mail *endEmail, sha string, failed error) {
 	ok, err := c.Repository.FinishAccountImportJob(ctx, j.ID, j.Attempts,
 		mapper.FromAccountImportStatusEntityToModel(j.Status), mapper.FromAccountImportResultEntityToJSON(j.AccountImportResult), time.Now().UTC())
 	if err != nil {
@@ -199,11 +212,15 @@ func (c *controller) end(ctx context.Context, j entity.AccountImportJob, outcome
 		zlog.Warn().Int64("jobID", j.ID).Msg("[accountimport] another instance took an import meanwhile")
 		return
 	}
-	c.count(ctx, outcome, j.UserID)
-	if t == nil {
+	c.count(ctx, outcome, j.Kind, j.UserID)
+	if j.Kind != addon.AccountFileKind {
+		c.Importer.DataFileImported(ctx, entity.DataFileImportRequest{DataFileRequest: jobFile(j), SHA256: sha, JobID: j.ID}, j.Imported, failed)
+	}
+	if mail == nil {
 		return
 	}
-	if err := c.Email(ctx, j.PersonID, subject, render(t, j.AccountImportResult)); err != nil {
+	names, _ := c.Importer.DataFileNames(j.Kind)
+	if err := c.Email(ctx, j.PersonID, mail.subject, mail.render(j, names)); err != nil {
 		zlog.Error().Err(err).Int64("jobID", j.ID).Msg("[accountimport] failed to email how an import ended")
 	}
 }

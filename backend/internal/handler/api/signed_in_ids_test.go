@@ -261,6 +261,11 @@ func (c idCrud) DeleteAccount(_ context.Context, rq entity.DeleteAccountRequest)
 	return entity.ErrNotFound
 }
 
+func (c idCrud) ExportDataFile(_ context.Context, rq entity.DataFileRequest, _ entity.DataFileOut) (*entity.DataFileExported, error) {
+	c.seen.note(rq.UserID, rq.PersonID)
+	return nil, entity.ErrNotFound
+}
+
 func (c idCrud) ImportSkills(_ context.Context, rq entity.ImportSkillsRequest) (*entity.ImportSkillsResponse, error) {
 	c.seen.note(rq.UserID)
 	return nil, entity.ErrNotFound
@@ -307,6 +312,26 @@ func (i idImporter) CheckAccountImport(_ context.Context, rq entity.AccountImpor
 
 func (i idImporter) ImportAccountData(ctx context.Context, rq entity.AccountImportRequest) (entity.AccountImported, error) {
 	return i.CheckAccountImport(ctx, rq)
+}
+
+func (i idImporter) MayImportDataFile(_ context.Context, rq entity.DataFileRequest) error {
+	i.seen.note(rq.UserID, rq.PersonID)
+	return nil
+}
+
+func (i idImporter) CheckDataFile(ctx context.Context, rq entity.DataFileImportRequest) (entity.AccountImported, error) {
+	return entity.AccountImported{}, i.MayImportDataFile(ctx, rq.DataFileRequest)
+}
+
+func (i idImporter) ImportDataFile(ctx context.Context, rq entity.DataFileImportRequest) (entity.AccountImported, error) {
+	return i.CheckDataFile(ctx, rq)
+}
+
+func (idImporter) DataFileImported(context.Context, entity.DataFileImportRequest, entity.AccountImported, error) {
+}
+
+func (idImporter) DataFileNames(string) (entity.DataFileNames, bool) {
+	return entity.DataFileNames{PerDay: 1}, true
 }
 
 type idForks struct{ seen *seenIDs }
@@ -412,7 +437,7 @@ func idServer(t *testing.T, db *gorm.DB, asked bool, signIn ...fiber.Handler) (*
 	tokens := idTokens{TokenService: auth.NewTokenService(auth.TokenConfig{APISecret: "api", MCPSecret: "mcp"}), seen: seen}
 
 	made, err := New(Params{
-		Imports:         accountimport.New(accountimport.Params{Repository: repo, Importer: idImporter{seen}, Read: mapper.FromAccountImportFileToEntity, NextID: ids.NextID, Emit: func(context.Context, entity.CRUDEvent) {}}),
+		Imports:         accountimport.New(accountimport.Params{Repository: repo, Importer: idImporter{seen}, Read: mapper.FromAccountImportFileToEntity, ReadDataFile: mapper.FromDataFileToEntity, NextID: ids.NextID, Emit: func(context.Context, entity.CRUDEvent) {}}),
 		Router:          fiber.New().Group("/api/v1"),
 		Crud:            idCrud{crud.New(crud.Params{IDGen: ids, Repository: repo, Storage: flat, PubSub: idPubSub{seen}, GitHubApp: idGitHub{seen: seen}, GitLabApp: idGitLab{seen: seen}}), seen},
 		TokenSvc:        tokens,
@@ -602,6 +627,9 @@ var idCases = map[string]idCase{
 	"DELETE /workspaces/:id/slack":                {uses: usesAccount},
 	"DELETE /workspaces/:id/tasks/:taskID":        {uses: usesAccount},
 	"GET /account/export":                         {uses: usesBoth},
+	"GET /data/:kind/export":                      {uses: usesBoth},
+	"GET /data/:kind/import":                      {uses: usesBoth},
+	"POST /data/:kind/import":                     {uses: usesBoth, body: importFile},
 	"GET /account/import":                         {uses: usesAccount},
 	"POST /account/import":                        {uses: usesBoth, body: importFile},
 	"GET /account/presets":                        {uses: usesAccount},

@@ -57,7 +57,7 @@ func TestAccountExportResponse(t *testing.T) {
 	assertCamelCase(t, raw)
 	checkResponse(t, raw, view.AccountExport{
 		AccountExportHead: view.AccountExportHead{
-			Version:    1,
+			Kind: "account", Version: 1,
 			ExportedAt: at,
 			Profile:    view.AccountExportProfile{ID: id(5), Email: "ada@example.com", Name: "Ada"},
 			Settings:   view.AccountSettings{Display: view.DisplaySettings{TimeFormat: "24h"}, Email: view.EmailSettings{News: "on"}},

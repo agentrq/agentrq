@@ -25,11 +25,11 @@ func (r *repository) ForgetAccountExport(ctx context.Context, id int64) error {
 	return r.conn(ctx).Where("id = ?", id).Delete(&model.AccountExport{}).Error
 }
 
-// ListAccountExportsSince returns when the account downloaded its data since
-// a time, oldest first.
-func (r *repository) ListAccountExportsSince(ctx context.Context, userID int64, since time.Time) ([]time.Time, error) {
+// ListAccountExportsSince returns when a file was downloaded since a time,
+// oldest first.
+func (r *repository) ListAccountExportsSince(ctx context.Context, of FileOf, since time.Time) ([]time.Time, error) {
 	times := []time.Time{}
-	err := r.conn(ctx).Model(&model.AccountExport{}).Where("user_id = ? AND created_at > ?", userID, since).
+	err := of.rows(r.conn(ctx).Model(&model.AccountExport{})).Where("created_at > ?", since).
 		Order("created_at asc, id asc").Pluck("created_at", &times).Error
 	return times, err
 }

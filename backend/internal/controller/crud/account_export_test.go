@@ -307,7 +307,7 @@ func TestExportAccountData_CountsEachDownloadAgainstTheCap(t *testing.T) {
 		return nil
 	})
 	var since time.Time
-	e.repo.EXPECT().ListAccountExportsSince(gomock.Any(), testUserID, gomock.Any()).DoAndReturn(func(_ context.Context, _ int64, s time.Time) ([]time.Time, error) {
+	e.repo.EXPECT().ListAccountExportsSince(gomock.Any(), base.FileOf{UserID: testUserID, Kind: "account"}, gomock.Any()).DoAndReturn(func(_ context.Context, _ base.FileOf, s time.Time) ([]time.Time, error) {
 		since = s
 		return []time.Time{kept.CreatedAt.Add(-time.Hour), kept.CreatedAt}, nil
 	})
@@ -346,7 +346,7 @@ func TestExportAccountData_RefusesADownloadPastTheCap(t *testing.T) {
 				now = x.CreatedAt
 				return nil
 			})
-			e.repo.EXPECT().ListAccountExportsSince(gomock.Any(), testUserID, gomock.Any()).DoAndReturn(func(context.Context, int64, time.Time) ([]time.Time, error) {
+			e.repo.EXPECT().ListAccountExportsSince(gomock.Any(), base.FileOf{UserID: testUserID, Kind: "account"}, gomock.Any()).DoAndReturn(func(context.Context, base.FileOf, time.Time) ([]time.Time, error) {
 				times := []time.Time{}
 				for _, d := range tc.earlier {
 					times = append(times, now.Add(-d))
@@ -381,11 +381,11 @@ func TestExportAccountData_ACountThatFailsIsNoDownload(t *testing.T) {
 		}},
 		{"counting", func(e *machineTelemetryEnv) {
 			e.repo.EXPECT().RecordAccountExport(gomock.Any(), gomock.Any()).Return(nil)
-			e.repo.EXPECT().ListAccountExportsSince(gomock.Any(), testUserID, gomock.Any()).Return(nil, failed)
+			e.repo.EXPECT().ListAccountExportsSince(gomock.Any(), base.FileOf{UserID: testUserID, Kind: "account"}, gomock.Any()).Return(nil, failed)
 		}},
 		{"forgetting a refused one", func(e *machineTelemetryEnv) {
 			e.repo.EXPECT().RecordAccountExport(gomock.Any(), gomock.Any()).Return(nil)
-			e.repo.EXPECT().ListAccountExportsSince(gomock.Any(), testUserID, gomock.Any()).Return([]time.Time{{}, {}, {}}, nil)
+			e.repo.EXPECT().ListAccountExportsSince(gomock.Any(), base.FileOf{UserID: testUserID, Kind: "account"}, gomock.Any()).Return([]time.Time{{}, {}, {}}, nil)
 			e.repo.EXPECT().ForgetAccountExport(gomock.Any(), int64(77)).Return(failed)
 		}},
 	} {
@@ -457,7 +457,7 @@ func TestExportAccountData_WaitsForItsTurn(t *testing.T) {
 	e := newMachineTelemetryEnv(t)
 	e.idgen.EXPECT().NextID().Return(int64(77))
 	e.repo.EXPECT().RecordAccountExport(gomock.Any(), gomock.Any()).Return(nil)
-	e.repo.EXPECT().ListAccountExportsSince(gomock.Any(), testUserID, gomock.Any()).Return([]time.Time{{}}, nil)
+	e.repo.EXPECT().ListAccountExportsSince(gomock.Any(), base.FileOf{UserID: testUserID, Kind: "account"}, gomock.Any()).Return([]time.Time{{}}, nil)
 	e.repo.EXPECT().ForgetAccountExport(gomock.Any(), int64(77)).Return(nil)
 	turns := e.controller.(*controller).bigWork
 	leave, _ := turns.Take(context.Background(), 0)
@@ -530,7 +530,7 @@ func TestExportAccountData_AFailedOneIsNotCounted(t *testing.T) {
 			defer leave()
 			e.idgen.EXPECT().NextID().Return(int64(77))
 			e.repo.EXPECT().RecordAccountExport(gomock.Any(), gomock.Any()).Return(nil)
-			e.repo.EXPECT().ListAccountExportsSince(gomock.Any(), testUserID, gomock.Any()).Return([]time.Time{{}}, nil)
+			e.repo.EXPECT().ListAccountExportsSince(gomock.Any(), base.FileOf{UserID: testUserID, Kind: "account"}, gomock.Any()).Return([]time.Time{{}}, nil)
 			e.repo.EXPECT().ListAccountSettings(gomock.Any(), testUserID).DoAndReturn(func(context.Context, int64) ([]model.AccountSetting, error) {
 				if leaves {
 					leave()

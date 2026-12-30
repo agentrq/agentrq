@@ -53,18 +53,18 @@ type store struct {
 	beats    atomic.Int64
 }
 
-func (s *store) HasAccountImportJob(ctx context.Context, userID int64) (bool, error) {
+func (s *store) HasAccountImportJob(ctx context.Context, of base.FileOf) (bool, error) {
 	if err := s.fail["active"]; err != nil {
 		return false, err
 	}
-	return s.Repository.HasAccountImportJob(ctx, userID)
+	return s.Repository.HasAccountImportJob(ctx, of)
 }
 
-func (s *store) AccountImportJobTimes(ctx context.Context, userID int64, since time.Time) ([]time.Time, error) {
+func (s *store) AccountImportJobTimes(ctx context.Context, of base.FileOf, since time.Time) ([]time.Time, error) {
 	if err := s.fail["times"]; err != nil {
 		return nil, err
 	}
-	return s.Repository.AccountImportJobTimes(ctx, userID, since)
+	return s.Repository.AccountImportJobTimes(ctx, of, since)
 }
 
 func (s *store) CreateAccountImportJob(ctx context.Context, j model.AccountImportJob) (bool, error) {
@@ -108,6 +108,12 @@ type importer struct {
 	check, bring func(ctx context.Context, req entity.AccountImportRequest) (entity.AccountImported, error)
 	// busy is how many files are worked on now, and most how many ever were.
 	busy, most atomic.Int64
+	// Those of an add-on's file: what was asked, and what it answers.
+	asked          []entity.DataFileRequest
+	files          []entity.DataFileImportRequest
+	mayNot, failed error
+	ended          []endedFile
+	imported       entity.AccountImported
 }
 
 func (i *importer) run(ctx context.Context, req entity.AccountImportRequest, f func(context.Context, entity.AccountImportRequest) (entity.AccountImported, error)) (entity.AccountImported, error) {
@@ -125,6 +131,35 @@ func (i *importer) CheckAccountImport(ctx context.Context, req entity.AccountImp
 
 func (i *importer) ImportAccountData(ctx context.Context, req entity.AccountImportRequest) (entity.AccountImported, error) {
 	return i.run(ctx, req, i.bring)
+}
+
+func (i *importer) MayImportDataFile(_ context.Context, req entity.DataFileRequest) error {
+	i.asked = append(i.asked, req)
+	return i.mayNot
+}
+
+func (i *importer) CheckDataFile(_ context.Context, req entity.DataFileImportRequest) (entity.AccountImported, error) {
+	i.files = append(i.files, req)
+	return i.imported, nil
+}
+
+func (i *importer) ImportDataFile(_ context.Context, req entity.DataFileImportRequest) (entity.AccountImported, error) {
+	i.files = append(i.files, req)
+	return i.imported, i.failed
+}
+
+func (i *importer) DataFileImported(_ context.Context, req entity.DataFileImportRequest, n entity.AccountImported, failed error) {
+	i.ended = append(i.ended, endedFile{req, n, failed})
+}
+
+func (*importer) DataFileNames(kind string) (entity.DataFileNames, bool) {
+	return entity.DataFileNames{Name: "a team's export", Where: "in the settings of a team", PerDay: 3}, kind == "team"
+}
+
+type endedFile struct {
+	req entity.DataFileImportRequest
+	n   entity.AccountImported
+	err error
 }
 
 type sentEmail struct {
@@ -166,7 +201,7 @@ func newEnvOn(db *gorm.DB) *env {
 	var id atomic.Int64
 	id.Store(time.Now().UnixNano())
 	e.controller = New(Params{
-		Repository: e.store, Importer: e.importer, Read: mapper.FromAccountImportFileToEntity,
+		Repository: e.store, Importer: e.importer, Read: mapper.FromAccountImportFileToEntity, ReadDataFile: mapper.FromDataFileToEntity,
 		NextID: func() int64 { return id.Add(1) },
 		Email: func(_ context.Context, to int64, subject, body string) error {
 			e.mu.Lock()
@@ -204,7 +239,7 @@ func export(t testing.TB) []byte {
 }
 
 func upload(gz []byte, confirm bool) entity.AccountImportUpload {
-	return entity.AccountImportUpload{UserID: account, PersonID: person, File: bytes.NewReader(gz), Size: int64(len(gz)), Confirm: confirm}
+	return entity.AccountImportUpload{Kind: addon.AccountFileKind, UserID: account, PersonID: person, File: bytes.NewReader(gz), Size: int64(len(gz)), Confirm: confirm}
 }
 
 // queued uploads and approves an export.
@@ -219,7 +254,7 @@ func (e *env) queued(t *testing.T) entity.AccountImportJob {
 
 func (e *env) last(t *testing.T) entity.AccountImportJob {
 	t.Helper()
-	j, err := e.Last(context.Background(), account)
+	j, err := e.Last(context.Background(), entity.DataFileRequest{Kind: addon.AccountFileKind, UserID: account})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -268,14 +303,14 @@ func TestACheckSaysWhatAnImportCostsAServerWithOneWriter(t *testing.T) {
 
 func TestAnImportFromUploadToEmail(t *testing.T) {
 	e := newEnv(t)
-	if _, err := e.Last(context.Background(), account); !errors.Is(err, entity.ErrNotFound) {
+	if _, err := e.Last(context.Background(), entity.DataFileRequest{Kind: addon.AccountFileKind, UserID: account}); !errors.Is(err, entity.ErrNotFound) {
 		t.Errorf("the last import of none: %v", err)
 	}
 	checked, err := e.Upload(context.Background(), upload(export(t), false))
 	if err != nil || checked.Status != entity.AccountImportChecked || checked.ID != 0 || checked.Imported.Tasks != 2 {
 		t.Fatalf("checked %+v, %v", checked, err)
 	}
-	if _, err := e.Last(context.Background(), account); !errors.Is(err, entity.ErrNotFound) {
+	if _, err := e.Last(context.Background(), entity.DataFileRequest{Kind: addon.AccountFileKind, UserID: account}); !errors.Is(err, entity.ErrNotFound) {
 		t.Errorf("a check kept something: %v", err)
 	}
 	job := e.queued(t)
@@ -299,7 +334,7 @@ func TestAnImportFromUploadToEmail(t *testing.T) {
 	if want := []string{"queued", "imported"}; !slices.Equal(e.events, want) {
 		t.Errorf("counted %v, want %v", e.events, want)
 	}
-	if len(e.emails) != 1 || e.emails[0].to != person || e.emails[0].subject != doneSubject {
+	if len(e.emails) != 1 || e.emails[0].to != person || e.emails[0].subject != doneEmail.subject {
 		t.Fatalf("emailed %+v", e.emails)
 	}
 	for _, want := range []string{"\n  Tasks: 2\n", "\n  Teams: 4\n", "3 records were left as they were", "  - task \"c\" is left out\n", "  - Daily\n", "\n  Triggers: 1\n", "\n  Skills: 5\n", "\n  - Test it, on event deployed in Site\n", "\n  - Tell, of release\n", "\n  - Weekly, starts workflow release\n", "\n  - Site: notifications\n", "Some things do not come along"} {
@@ -333,7 +368,7 @@ func TestAnUploadThatIsNoExportIsRefused(t *testing.T) {
 		"unpacks to a great lot": {bytes.NewReader(gzipped(t, io.LimitReader(zeros{}, entity.AccountImportMaxUnpacked+1))), -1, http.StatusUnprocessableEntity, msgUnpacksLarge},
 	} {
 		e := newEnv(t)
-		_, err := e.Upload(context.Background(), entity.AccountImportUpload{UserID: account, PersonID: person, File: tc.file, Size: tc.size, Confirm: true})
+		_, err := e.Upload(context.Background(), entity.AccountImportUpload{Kind: addon.AccountFileKind, UserID: account, PersonID: person, File: tc.file, Size: tc.size, Confirm: true})
 		var refused *entity.AccountImportError
 		if !errors.As(err, &refused) || refused.Status != tc.status || refused.Message != tc.message {
 			t.Errorf("%s: answered %v, want %d %q", name, err, tc.status, tc.message)
@@ -587,7 +622,7 @@ func TestAnImportRunsAsItWasApproved(t *testing.T) {
 	approval = "b"
 	_, err = e.Upload(context.Background(), confirm)
 	refusedAs(t, err, http.StatusConflict, msgChanged)
-	if _, err := e.Last(context.Background(), account); !errors.Is(err, entity.ErrNotFound) {
+	if _, err := e.Last(context.Background(), entity.DataFileRequest{Kind: addon.AccountFileKind, UserID: account}); !errors.Is(err, entity.ErrNotFound) {
 		t.Errorf("it was queued: %v", err)
 	}
 	approval = "a"

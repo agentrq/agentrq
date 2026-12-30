@@ -179,6 +179,7 @@ type (
 		AccountSettingsController
 		AccountExportController
 		AccountImportController
+		DataFileController
 		AccountDeletionController
 		PausedTaskController
 		SkillController

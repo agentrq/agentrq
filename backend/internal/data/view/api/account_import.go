@@ -28,6 +28,8 @@ type (
 		Reasons []string `json:"reasons"`
 		// Notes are what to know before approving a checked file.
 		Notes []string `json:"notes"`
+		// AddOnNotes are an add-on's, beside Notes.
+		AddOnNotes []DataNote `json:"addOnNotes"`
 		// Approval stands for what a checked file would run here: whoever
 		// approves it sends it back. Empty when it runs nothing.
 		Approval string `json:"approval"`
@@ -73,11 +75,39 @@ type (
 		CompletedTasks      []string `json:"completedTasks"`
 		CompletedTaskTexts  []string `json:"completedTaskTexts"`
 		CompletedWorkspaces []string `json:"completedWorkspaces"`
+		// Shown are what an add-on's file has the person see by name.
+		Shown []AccountImportList `json:"shown"`
+		// AgentTexts name every text of an add-on's file that agents may read by
+		// themselves; empty but for a file that was only checked. To be shown as
+		// text, never rendered.
+		AgentTexts []AccountImportText `json:"agentTexts"`
 		// Unchanged counts the records left as they are: older than the file
 		// the account imported last, or the account's already.
 		Unchanged int `json:"unchanged"`
 		// Skipped says why of each record left out the person should know of.
 		Skipped []string `json:"skipped"`
+	}
+
+	// DataNote is a sentence, as text, and where to go on, a path of the web
+	// app; a link has both, or neither.
+	DataNote struct {
+		Text     string `json:"text"`
+		Link     string `json:"link,omitempty"`
+		LinkText string `json:"linkText,omitempty"`
+	}
+
+	// AccountImportList is a list shown under its label.
+	AccountImportList struct {
+		Label string   `json:"label"`
+		Items []string `json:"items"`
+	}
+
+	// AccountImportText is a text agents may read, under its kind; null when
+	// it is too long for the answer.
+	AccountImportText struct {
+		Kind  string  `json:"kind"`
+		Title string  `json:"title"`
+		Text  *string `json:"text"`
 	}
 
 	// AccountImportAddOnCount is how many of a kind an add-on brings in, such

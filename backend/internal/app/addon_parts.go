@@ -26,6 +26,9 @@ import (
 // lowerName is a tool's or a trigger target's name: lower case letters.
 var lowerName = regexp.MustCompile(`^[a-z]{1,32}$`)
 
+// dataFileKind is a data file's kind.
+var dataFileKind = regexp.MustCompile(`^[a-z][a-z0-9]{0,31}$`)
+
 // checkAddOnParts refuses the parts of add-on name that would clash with the
 // server's own, or with those of the add-ons built before it: a tool's name
 // on each server, and a trigger target's kind.
@@ -47,6 +50,9 @@ func checkAddOnParts(name string, p addon.Parts, before []builtAddOn) error {
 	if d := p.AccountData; d != nil && (d.Version < 1 || d.Export == nil || d.Check == nil || d.Write == nil) {
 		return fmt.Errorf("add-on %s: AccountData needs a Version from 1, Export, Check and Write", name)
 	}
+	if err := checkDataFiles(name, p.DataFiles, before); err != nil {
+		return err
+	}
 	t := p.Triggers
 	if t == nil {
 		return nil
@@ -63,6 +69,33 @@ func checkAddOnParts(name string, p addon.Parts, before []builtAddOn) error {
 		if b.parts.Triggers != nil && b.parts.Triggers.Kind == t.Kind {
 			return fmt.Errorf("add-on %s: %s already has the trigger target %s", name, b.name, t.Kind)
 		}
+	}
+	return nil
+}
+
+// checkDataFiles refuses an add-on's kinds of files that lack something, or
+// whose kind is the server's or taken.
+func checkDataFiles(name string, files []addon.DataFile, before []builtAddOn) error {
+	taken := map[string]bool{addon.AccountFileKind: true}
+	for _, b := range before {
+		for _, d := range b.parts.DataFiles {
+			taken[d.Kind] = true
+		}
+	}
+	for _, d := range files {
+		switch {
+		case !dataFileKind.MatchString(d.Kind):
+			return fmt.Errorf("add-on %s: data file %q is not a kind: lower case letters and digits", name, d.Kind)
+		case taken[d.Kind]:
+			return fmt.Errorf("add-on %s: there is a data file %s already", name, d.Kind)
+		case d.Version < 1 || d.PerDay < 1 || d.Name == "" || d.Where == "":
+			return fmt.Errorf("add-on %s: data file %s needs a Version and PerDay from 1, Name and Where", name, d.Kind)
+		case d.MayExport == nil || d.Export == nil || d.MayImport == nil || d.Check == nil || d.Write == nil:
+			return fmt.Errorf("add-on %s: data file %s needs MayExport, Export, MayImport, Check and Write", name, d.Kind)
+		case (d.Store == nil) != (d.Drop == nil):
+			return fmt.Errorf("add-on %s: data file %s needs both Store and Drop, or neither", name, d.Kind)
+		}
+		taken[d.Kind] = true
 	}
 	return nil
 }
@@ -190,6 +223,7 @@ func addOnCrud(built []builtAddOn) crud.AddOns {
 		if l := b.parts.ConsentLabels; l != nil && l.Labels != nil {
 			out.ConsentLabels = append(out.ConsentLabels, *l)
 		}
+		out.DataFiles = append(out.DataFiles, b.parts.DataFiles...)
 		if d := b.parts.AccountData; d != nil {
 			s := crud.AccountDataSection{Name: b.name, AccountData: *d}
 			if t := b.parts.Triggers; t != nil {

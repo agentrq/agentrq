@@ -953,15 +953,16 @@ func New(cfg Config) (*App, error) {
 	}
 
 	importCtrl := accountimport.New(accountimport.Params{
-		Repository: repo,
-		Importer:   crudCtrl,
-		Read:       mapper.FromAccountImportFileToEntity,
-		NextID:     ids.NextID,
-		Email:      notificationSvc.EmailAccount,
-		Emit:       func(ctx context.Context, e entity.CRUDEvent) { crud.EmitEvent(ctx, pubsubSvc, e) },
-		Closed:     closed.Closed,
-		Work:       bigWork,
-		OneWriter:  db.Conn(context.Background()).Dialector.Name() != "postgres",
+		Repository:   repo,
+		Importer:     crudCtrl,
+		Read:         mapper.FromAccountImportFileToEntity,
+		ReadDataFile: mapper.FromDataFileToEntity,
+		NextID:       ids.NextID,
+		Email:        notificationSvc.EmailAccount,
+		Emit:         func(ctx context.Context, e entity.CRUDEvent) { crud.EmitEvent(ctx, pubsubSvc, e) },
+		Closed:       closed.Closed,
+		Work:         bigWork,
+		OneWriter:    db.Conn(context.Background()).Dialector.Name() != "postgres",
 	})
 	uploads := &handlerapi.Uploads{}
 
