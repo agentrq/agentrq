@@ -131,6 +131,7 @@ type WorkspaceServer struct {
 	// blockAfterDeny is BlockAfterDeny's write; nil blocks nothing.
 	blockAfterDeny   func(ctx context.Context, taskID int64, since time.Time, except []int64) (bool, error)
 	closings         func(ctx context.Context, taskID int64, since time.Time) (int, error) // see SetClosings
+	tasksInHand      tasksInHandFunc                                                       // see SetTasksInHand
 	taken            func(ctx context.Context, taskID int64) (int64, string, error)        // see SetTaken
 	ended            map[int64]int64                                                       // the closing each taken task's turn was ended at
 	endingMu         sync.Mutex
@@ -189,7 +190,6 @@ type WorkspaceServer struct {
 	stopping           <-chan struct{} // the Manager's: closed as the server shuts down
 	autoAllowedToolsMu sync.RWMutex
 	autoAllowedTools   []string
-	startedAt          time.Time // when this server was made
 
 	// callsMu is only ever held for a look: never while a call's own lock is
 	// waited for.
@@ -206,12 +206,9 @@ type WorkspaceServer struct {
 	sessionTasks   map[string]int64        // sessionID -> taskID
 	sessionGuesses map[string]sessionGuess // sessionID -> the task its last request fell back to
 	sessionTaken   map[string][]takenTask  // sessionID -> the tasks it set ongoing itself, the last one last
-	sessionGiven   map[string]int64        // sessionID -> the not started task it was given last
-	sessionLost    map[string][]lostTask   // sessionID -> the tasks another session took up from it
+	sessionGiven   map[string]givenTask    // sessionID -> the not started task it was given last
 	takeUps        uint64
-	takenForgot    uint64            // the latest take up no longer in sessionTaken
-	helperForgot   uint64            // the latest of those by a helper or a person's message
-	sessionSince   map[string]uint64 // sessionID -> takeUps when it was first seen
+	takenForgot    uint64 // the latest take up no longer in sessionTaken
 
 	// The chat message standing for a plan or for a task's usage counters, so
 	// each revision rewrites that message instead of appending another one.
@@ -597,7 +594,6 @@ func NewWorkspaceServer(
 		userID:                 userID,
 		done:                   make(chan struct{}),
 		streamsEnded:           make(chan struct{}),
-		startedAt:              time.Now(),
 		createTask:             createTask,
 		updateStatus:           updateStatus,
 		registerTaskAgent:      registerTaskAgent,
@@ -885,9 +881,6 @@ func (ps *WorkspaceServer) SendChannelNotification(ctx context.Context, taskID i
 	}
 	if t.Status == "notstarted" && ps.waitsOnTask(ctx, taskID) {
 		return
-	}
-	if t.Status == "ongoing" {
-		ps.noteMessaged(t)
 	}
 	agentID := t.ChosenAgentID
 	switch {
@@ -1248,7 +1241,7 @@ func (ps *WorkspaceServer) denyOutstandingRequests(ctx context.Context, taskID i
 // before the switch (a task created, then switched by a second call) keeps
 // waiting on a person the setting says need not be asked.
 func (ps *WorkspaceServer) AllowOutstandingRequests(ctx context.Context, taskID int64) int {
-	defer ps.RecheckRequests(ctx, taskID)
+	defer ps.RecheckRequests(ctx)
 	calls := ps.outstandingCalls(taskID)
 	if len(calls) == 0 {
 		return 0

@@ -30,6 +30,8 @@ import (
 // its request id: an agent may use an id again.
 type permissionCall struct {
 	p agentlink.PermissionRequest
+	// filedAt is when it was asked for, here first: see askedAt.
+	filedAt time.Time
 	// busy holds a value while the call is asked, answered or closed.
 	busy chan struct{}
 
@@ -69,13 +71,7 @@ type permissionCall struct {
 	// replacedAt is asks as its connection asked something else under its id.
 	replacedAt int
 	end        callEnd
-	// mayBeFor is every task it may have been for as it was asked.
-	mayBeFor []mayBeTask
 }
-
-// mayBeTask is a task a call may be for, 0 for one that could not be read, and
-// the agent it named while the call's own was not known, else 0.
-type mayBeTask struct{ id, agentID int64 }
 
 // callEnd is how a call ended.
 type callEnd uint8
@@ -151,7 +147,7 @@ func (ps *WorkspaceServer) fileCall(session string, taskID int64, p agentlink.Pe
 		}
 	}
 	if call == nil {
-		call = &permissionCall{p: p, busy: make(chan struct{}, 1), taskID: taskID}
+		call = &permissionCall{p: p, filedAt: time.Now(), busy: make(chan struct{}, 1), taskID: taskID}
 		call.busy <- struct{}{}
 		ps.calls = append(ps.calls, call)
 		filed = true
@@ -532,9 +528,6 @@ func (ps *WorkspaceServer) askCall(ctx context.Context, call *permissionCall, cl
 		if cardID = openCard(task, p); cardID != 0 { // from before a restart
 			ps.placeCall(call, taskID, cardID)
 		}
-		// Before it is decided, and kept: a task that closes meanwhile stays in
-		// doubt.
-		ps.noteMayBeFor(ctx, call, task)
 		if closing >= 0 && ps.allowsAllCall(ctx, call, task) && !waitedForHuman(task, p.RequestID) {
 			ps.allowUnasked(ctx, call, taskID, client)
 			return false, nil
@@ -557,9 +550,6 @@ func (ps *WorkspaceServer) askCall(ctx context.Context, call *permissionCall, cl
 		}
 		if call.row != 0 { // which recorded call this asks about
 			asked["toolCallId"] = monoflake.ID(call.row).String()
-		}
-		if ids := ps.mayBeForCard(call); ids != nil { // for a server started since
-			asked["mayBeFor"] = ids
 		}
 		cardID, postErr = ps.reply(ctx, monoflake.ID(taskID).String(), permissionRequestMessageText(p.ToolName, p.Description), nil, asked)
 		ps.placeCall(call, taskID, cardID)
@@ -1171,87 +1161,16 @@ func (ps *WorkspaceServer) recheckAllowAll(ctx context.Context, call *permission
 	}
 }
 
-// allowsAllCall is allowsAll for a call already filed. Each task it may have been
-// for as it was asked must allow it too: that one of them closed since says
-// nothing of whose command it is.
+// allowsAllCall is allowsAll for a call already filed.
 func (ps *WorkspaceServer) allowsAllCall(ctx context.Context, call *permissionCall, t entity.Task) bool {
 	session, _ := ps.waitsOn(call)
-	client := ps.sessionClient(session)
-	for _, m := range ps.mayBeFor(call) {
-		if m.id == t.ID || m.agentID != 0 && client != nil && !ps.runsAgent(client, m.agentID) {
-			continue
-		}
-		if o, err := ps.taskRow(ctx, m.id); err != nil || !ps.wouldAllow(ctx, session, call.p.RequestID, t, o) {
-			return false
-		}
-	}
-	return ps.allowsAll(ctx, session, call.p, t)
+	return ps.allowsAll(ctx, session, call.p, t, call.askedAt(t))
 }
 
-func (ps *WorkspaceServer) mayBeFor(c *permissionCall) []mayBeTask {
-	ps.callsMu.Lock()
-	defer ps.callsMu.Unlock()
-	return c.mayBeFor
-}
-
-// noteMayBeFor notes on a call, shown on t, which tasks it may be for: those of
-// its card, when it was asked before this server started. A card that does not
-// say, or is not found, leaves them unknown.
-func (ps *WorkspaceServer) noteMayBeFor(ctx context.Context, call *permissionCall, t entity.Task) {
-	if call.p.TaskID != "" || ps.mayBeFor(call) != nil {
-		return
-	}
-	var may []mayBeTask
-	session, _ := ps.waitsOn(call)
-	if _, cardID := ps.cardPlace(call); cardID != 0 {
-		var card cardMetadata
-		if i := slices.IndexFunc(t.Messages, func(m entity.Message) bool { return m.ID == cardID }); i >= 0 {
-			card = cardOf(t.Messages[i])
-		}
-		for _, id := range card.MayBeFor {
-			task, agent, _ := strings.Cut(id, ":")
-			may = append(may, mayBeTask{id: monoflake.IDFromBase62(task).Int64(), agentID: monoflake.IDFromBase62(agent).Int64()})
-		}
-		if may == nil {
-			may = []mayBeTask{{}}
-		}
-	} else {
-		known, had := ps.sessionClient(session) != nil, ps.takenBySession(session)
-		tasks, _ := ps.mayBeOn(ctx, session, t)
-		for _, o := range tasks {
-			m := mayBeTask{id: o.ID}
-			// One it took up is in doubt whoever has it now.
-			if !known && !slices.ContainsFunc(had, func(k takenTask) bool { return k.id == o.ID }) {
-				m.agentID = o.ChosenAgentID
-			}
-			may = append(may, m)
-		}
-	}
-	ps.callsMu.Lock()
-	defer ps.callsMu.Unlock()
-	call.mayBeFor = may
-}
-
-// mayBeForCard is what a call's card says of the tasks it may be for, with
-// ":<agent>" after one that counts only for that agent: nothing for a call that
-// names its task.
-func (ps *WorkspaceServer) mayBeForCard(call *permissionCall) (ids []string) {
-	for _, m := range ps.mayBeFor(call) {
-		id := monoflake.ID(m.id).String()
-		if m.agentID != 0 {
-			id += ":" + monoflake.ID(m.agentID).String()
-		}
-		ids = append(ids, id)
-	}
-	return ids
-}
-
-// RecheckRequests is recheckAllowAll for every call that may be for a task, on
-// whichever one it is shown: a change of the task may have ended the doubt.
-func (ps *WorkspaceServer) RecheckRequests(ctx context.Context, taskID int64) {
-	for _, call := range ps.callsWhere(func(c *permissionCall) bool {
-		return slices.ContainsFunc(c.mayBeFor, func(m mayBeTask) bool { return m.id == taskID })
-	}) {
+// RecheckRequests is recheckAllowAll for every call that names no task: a change
+// of any task may have ended the doubt over which one it is for.
+func (ps *WorkspaceServer) RecheckRequests(ctx context.Context) {
+	for _, call := range ps.callsWhere(func(c *permissionCall) bool { return c.p.TaskID == "" }) {
 		ps.recheckAllowAll(ctx, call)
 	}
 }
@@ -1264,7 +1183,6 @@ func (ps *WorkspaceServer) streamOpened(stream context.Context, sessID string) {
 	// An answer is settled whole even when the stream drops again: cut between
 	// telling the agent and closing the card, the card would stay open for good.
 	ctx := context.WithoutCancel(stream)
-	ps.streamedSince(sessID)
 	ps.tellUnheard(ctx, sessID)
 	ps.tellLeft(ctx)
 	var waiting []*permissionCall

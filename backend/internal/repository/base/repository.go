@@ -111,6 +111,7 @@ type Repository interface {
 	GetTaskRow(ctx context.Context, workspaceID, taskID int64, userID int64) (model.Task, error)
 	ListTasks(ctx context.Context, req TaskFilter, userID int64) ([]model.Task, error)
 	ListTasksInWorkspaces(ctx context.Context, req TaskFilter, workspaceIDs []int64) ([]model.Task, error)
+	ListTasksInHand(ctx context.Context, workspaceID, userID int64, agentIDs []int64, since, asked time.Time) ([]TaskInHand, error)
 	// CheckTaskOwner answers ErrNotFound unless the task is the account's, in
 	// whichever workspace it is.
 	CheckTaskOwner(ctx context.Context, taskID, userID int64) error

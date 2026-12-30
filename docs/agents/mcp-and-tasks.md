@@ -422,17 +422,19 @@ With one agent the workspace is one lane, as before.
 nobody works. A reply in another open task of its agent does move it.
 
 **Where a request is shown may be a guess; what allow-all answers is not**
-(`allowsAll`), or one task's setting approves another's commands. Loosen none of
-`surelyStillOn`, `reconnectGrace` included, and never let it answer for a task
-assigned to the human, nor, once given back, for a card from before that
-(`GivenBackAt`).
+(`allowsAll`), or one task's setting approves another's commands. Never let it
+answer for a task assigned to the human, nor, once given back, for a card from
+before that (`GivenBackAt`).
 
-**In doubt, allow-all answers only if every task the command may be for allows
-it** (`session_doubt.go`): a task left out of `mayBeOn` is one whose commands
-another's setting approves: one closed, handed on (which puts it back to
-`notstarted`) or moved since still counts. A request keeps the tasks it was in
-doubt of (`mayBeFor`, on its card for the next server), noted before it is
-decided: that one of them closed since does not say the command was not its own.
+**A command that names no task is allowed only if every task it may be for
+allows it** (`eachAllows`), read from the tasks' rows and the clock, never from
+what the server remembers of who was on what: each ongoing one of the agent's
+or naming none, the not started one it was given, and what it left within
+`leftoverFor` of the question: blocked, closed, handed on, moved. With nothing
+ongoing its blocked ones always count. Accepted gaps: a command left running
+longer than that, a deleted task that was neither its session's nor the one
+given, and one handed on or moved that the agent neither set ongoing nor wrote
+in.
 
 **A reply records its writer's agent, model and level as IDs, from the
 context** (`withTaskAgent`, `CreateMessage`); only the task read and the

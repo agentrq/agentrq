@@ -176,7 +176,8 @@ func TestAutoAllowedViaTaskAllowAllIsNotCountedAsManual(t *testing.T) {
 		ps.getTask = func(ctx context.Context, taskID int64) (entity.Task, error) {
 			return entity.Task{ID: taskID, Status: "ongoing", AllowAllCommands: true}, nil
 		}
-		ps.sessionTaken = map[string][]takenTask{"sess-1": {{id: 42}}}
+		ps.agentIdentities = map[string]agentlink.ClientInfo{"sess-1": {Name: "claude-code"}}
+		ps.SetTasksInHand(func(context.Context, []int64, time.Time, time.Time) ([]entity.TaskInHand, error) { return nil, nil })
 
 		ps.HandleCustomNotification(context.Background(), "sess-1", permissionNotification("req-2", "Read"))
 

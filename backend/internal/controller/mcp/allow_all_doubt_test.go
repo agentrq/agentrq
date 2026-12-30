@@ -6,8 +6,8 @@ package mcp
 
 import (
 	"context"
+	"fmt"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -34,14 +34,14 @@ func pushable(t *testing.T, tasks ...entity.Task) *taskBoard {
 
 func (b *taskBoard) push(id int64) {
 	b.ps.SendChannelNotification(context.Background(), id, "a message")
-	if b.task(id).Status == "notstarted" && b.ps.givenTask("sess-agent") != id {
+	if b.task(id).Status == "notstarted" && b.ps.givenTask("sess-agent").id != id {
 		panic("the task went to another session")
 	}
 }
 
 // messaged is a person's message on a blocked task, which sets it ongoing.
 func (b *taskBoard) messaged(id int64) {
-	b.task(id).Status = "ongoing"
+	b.task(id).Status, b.task(id).UpdatedAt, b.started[id] = "ongoing", time.Now(), time.Now()
 	b.push(id)
 }
 
@@ -57,7 +57,9 @@ func (b *taskBoard) unreadable(id int64) {
 }
 
 func (b *taskBoard) unlisted() {
-	b.ps.listTasks = func(context.Context, ListTasksFilter) ([]entity.Task, error) { return nil, errNotTheRealThing }
+	b.ps.tasksInHand = func(context.Context, []int64, time.Time, time.Time) ([]entity.TaskInHand, error) {
+		return nil, errNotTheRealThing
+	}
 }
 
 func (b *taskBoard) expect(t *testing.T, on int64, unasked bool) {
@@ -70,170 +72,233 @@ func (b *taskBoard) expect(t *testing.T, on int64, unasked bool) {
 	b.wantAsked(t, on)
 }
 
-// The agent works on A when the person writes in B, which was blocked: it may
-// be on either, so both must allow the command.
-func TestAMessageInAnotherTaskWhileBothAllowAll(t *testing.T) {
+// How long ago a task changed, as each case below is tried.
+const (
+	recent = leftoverFor - time.Minute
+	old    = leftoverFor + time.Minute
+)
+
+// Every state another task may be in beside the one a command is shown on, which
+// allows all: whether that other one, with allow-all off, has the person asked,
+// once it changed lately and once it did longer ago. With allow-all on none does.
+func TestWhichTasksHaveASay(t *testing.T) {
+	const other, elsewhere = "codex", int64(200)
+	in := func(status, agent, assignee string) entity.Task {
+		task := namedTask(taskC, status, agent)
+		task.Assignee = assignee
+		return task
+	}
+	moved := func(task entity.Task) entity.Task {
+		task.WorkspaceID = elsewhere
+		return task
+	}
+	for _, tc := range []struct {
+		name         string
+		other        entity.Task
+		takenUp      bool
+		parked       bool // the one the command is shown on is blocked, so nothing is ongoing
+		lately, then bool // whether it has a say
+	}{
+		{"ongoing", in("ongoing", claude, "agent"), false, false, true, true},
+		{"ongoing, naming none", in("ongoing", "", "agent"), false, false, true, true},
+		{"ongoing, another agent's", in("ongoing", other, "agent"), false, false, false, false},
+		{"ongoing, taken over by another agent", in("ongoing", other, "agent"), true, false, true, false},
+		{"blocked", in("blocked", claude, "agent"), false, false, true, false},
+		{"blocked, nothing ongoing", in("blocked", claude, "agent"), false, true, true, true},
+		{"blocked, naming none, nothing ongoing", in("blocked", "", "agent"), false, true, true, true},
+		{"blocked, another agent's, nothing ongoing", in("blocked", other, "agent"), false, true, false, false},
+		{"completed", in("completed", claude, "agent"), false, false, true, false},
+		{"rejected, nothing ongoing", in("rejected", "", "agent"), false, true, true, false},
+		{"paused", in("paused", claude, "agent"), false, false, true, false},
+		{"completed by another agent", in("completed", other, "agent"), false, false, false, false},
+		{"completed, handed on before", in("completed", other, "agent"), true, false, true, false},
+		{"scheduled", in("cron", claude, "agent"), false, true, false, false},
+		{"not started", in("notstarted", claude, "agent"), false, false, false, false},
+		{"not started, nothing ongoing", in("notstarted", claude, "agent"), false, true, true, true},
+		{"not started, another agent's", in("notstarted", other, "agent"), false, true, false, false},
+		{"handed on", in("notstarted", other, "agent"), true, false, true, false},
+		{"put back to not started", in("notstarted", claude, "agent"), true, false, true, false},
+		{"moved", moved(in("notstarted", claude, "agent")), true, false, true, false},
+		{"moved, still blocked, nothing ongoing", moved(in("blocked", claude, "agent")), true, true, true, false},
+		{"another workspace's", moved(in("ongoing", claude, "agent")), false, true, false, false},
+	} {
+		for _, age := range []time.Duration{0, recent, old, 100 * old} {
+			for _, on := range []bool{true, false} {
+				t.Run(fmt.Sprintf("%s, %v ago, allow-all %v", tc.name, age, on), func(t *testing.T) {
+					shown := allowingAll(namedTask(taskA, "ongoing", claude))
+					if tc.parked {
+						shown.Status = "blocked"
+					}
+					task := tc.other
+					task.AllowAllCommands, task.UpdatedAt = on, time.Now().Add(-age)
+					b := boardBesideCodex(t, shown, task)
+					putOn(b.ps, "sess-agent", taskA)
+					b.takenUp[taskC] = tc.takenUp
+					says := tc.then
+					if age < leftoverFor {
+						says = tc.lately
+					}
+					b.expect(t, taskA, on || !says)
+				})
+			}
+		}
+	}
+}
+
+// One of the human's has a say, whatever its setting, once an agent took it up.
+func TestATaskOfTheHumansHasASay(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
-		then    func(*taskBoard)
+		status  string
+		agent   string
+		takenUp bool
+		age     time.Duration
 		unasked bool
 	}{
-		{"both on", func(*taskBoard) {}, true},
-		{"the other off", func(b *taskBoard) { b.task(taskB).AllowAllCommands = false }, false},
-		{"its own off", func(b *taskBoard) { b.task(taskA).AllowAllCommands = false }, false},
-		{"the other the human's", func(b *taskBoard) { b.task(taskB).Assignee = "human" }, false},
-		{"the other not readable", func(b *taskBoard) { b.unlisted() }, false},
-		{"the other taken from the agent", func(b *taskBoard) {
-			b.ps.SetTaken(func(_ context.Context, id int64) (int64, string, error) {
-				if id == taskB {
-					return 1, "completed", nil
-				}
-				return 0, "", nil
-			})
-		}, false},
-		{"whether the other was taken not readable", func(b *taskBoard) {
-			b.ps.SetTaken(func(_ context.Context, id int64) (int64, string, error) {
-				if id == taskB {
-					return 0, "", errNotTheRealThing
-				}
-				return 0, "", nil
-			})
-		}, false},
-		{"its own another agent's", func(b *taskBoard) { b.task(taskA).ChosenAgentID = agentID("codex") }, false},
-		{"the account closed", func(b *taskBoard) { b.ps.accountClosed = func() bool { return true } }, false},
-		{"a blocked and a not started one beside, off", func(b *taskBoard) {
-			b.tasks = append(b.tasks, namedTask(taskC, "blocked", claude), agentTask(78, "notstarted"))
-		}, true}, // on its own ongoing one, it is on neither
+		{"their own", "ongoing", "", false, 0, true},
+		{"their own, not started", "notstarted", claude, false, 0, true},
+		{"taken over", "ongoing", claude, true, old, false},
+		{"taken over, naming none", "ongoing", "", true, old, false},
+		{"taken over and closed", "completed", claude, true, recent, false},
+		{"taken over and closed before", "completed", claude, true, old, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			b := pushable(t, allowingAll(namedTask(taskA, "notstarted", claude)), allowingAll(namedTask(taskB, "blocked", claude)))
-			b.setStatus(t, taskA, "ongoing")
-			b.messaged(taskB)
-			tc.then(b)
+			theirs := allowingAll(namedTask(taskC, tc.status, tc.agent))
+			theirs.Assignee, theirs.UpdatedAt = "human", time.Now().Add(-tc.age)
+			b := boardBesideCodex(t, allowingAll(namedTask(taskA, "blocked", claude)), theirs)
+			putOn(b.ps, "sess-agent", taskA)
+			b.takenUp[taskC] = tc.takenUp
 			b.expect(t, taskA, tc.unasked)
 		})
 	}
 }
 
-// The same once the agent answered in B: the request is shown there.
-func TestAReplyInTheMessagedTask(t *testing.T) {
-	for _, ownOn := range []bool{true, false} {
-		a := allowingAll(namedTask(taskA, "notstarted", claude))
-		b := pushable(t, a, allowingAll(namedTask(taskB, "blocked", claude)))
-		b.setStatus(t, taskA, "ongoing")
-		b.messaged(taskB)
-		b.replyTo(t, taskB)
-		b.task(taskA).AllowAllCommands = ownOn
-		b.expect(t, taskB, ownOn)
-	}
-}
-
-// The agent's last task is blocked, and it runs a command for the one it was
-// given before it sets that ongoing. taken says whether it took the blocked one
-// up on this server or before a restart.
-func TestAGivenTaskBesideABlockedOne(t *testing.T) {
+// The agent works on A when the person writes in B, which was blocked: it may
+// be on either, so both must allow the command.
+func TestAMessageInAnotherTaskWhileBothAllowAll(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		then    func(*testing.T, *taskBoard)
 		on      int64
 		unasked bool
 	}{
-		{"both on", nil, taskB, true},
-		{"the blocked one off", func(_ *testing.T, b *taskBoard) { b.task(taskA).AllowAllCommands = false }, taskB, false},
-		{"the given one off", func(_ *testing.T, b *taskBoard) { b.task(taskB).AllowAllCommands = false }, taskB, false},
-		{"the blocked one the human's", func(_ *testing.T, b *taskBoard) { b.task(taskA).Assignee = "human" }, taskB, false},
-		{"the given one the human's", func(_ *testing.T, b *taskBoard) { b.task(taskB).Assignee = "human" }, taskA, true},
-		{"the given one another agent's", func(_ *testing.T, b *taskBoard) { b.task(taskB).ChosenAgentID = agentID("codex") }, taskA, true},
-		{"the list not readable", func(_ *testing.T, b *taskBoard) {
-			b.ps.getTaskRow = b.ps.getTask
-			putOn(b.ps, "sess-agent", taskA)
-			b.unlisted()
+		{"both on", func(*testing.T, *taskBoard) {}, taskA, true},
+		{"both on, once it replied there", func(t *testing.T, b *taskBoard) { b.replyTo(t, taskB) }, taskB, true},
+		{"the other off", func(_ *testing.T, b *taskBoard) { b.task(taskB).AllowAllCommands = false }, taskA, false},
+		{"its own off", func(_ *testing.T, b *taskBoard) { b.task(taskA).AllowAllCommands = false }, taskA, false},
+		{"its own off, once it replied there", func(t *testing.T, b *taskBoard) {
+			b.replyTo(t, taskB)
+			b.task(taskA).AllowAllCommands = false
 		}, taskB, false},
-		{"another blocked one of its own, off", func(_ *testing.T, b *taskBoard) {
-			b.tasks = append(b.tasks, namedTask(taskC, "blocked", claude))
-		}, taskB, false},
-		{"another agent's blocked one, off", func(_ *testing.T, b *taskBoard) {
-			b.tasks = append(b.tasks, namedTask(taskC, "blocked", "codex"))
-		}, taskB, true},
-		{"the human's own, off", func(_ *testing.T, b *taskBoard) { b.tasks = append(b.tasks, humanTask(taskC, "blocked")) }, taskB, true},
-		{"another ongoing one, off", func(_ *testing.T, b *taskBoard) {
-			b.tasks = append(b.tasks, namedTask(taskC, "ongoing", claude))
-			putOn(b.ps, "sess-agent", taskA)
-		}, taskB, false},
-		{"one that ended since", func(_ *testing.T, b *taskBoard) {
-			ended := allowingAll(namedTask(taskC, "completed", claude))
-			ended.UpdatedAt = time.Now().Add(time.Second)
-			b.tasks = append(b.tasks, ended)
-		}, taskB, false},
-		{"one that ended before", func(_ *testing.T, b *taskBoard) {
-			b.ps.startedAt = time.Now().Add(-time.Hour)
-			ended := namedTask(taskC, "completed", claude)
-			ended.UpdatedAt = time.Now().Add(-2 * time.Hour)
-			b.tasks = append(b.tasks, ended)
-		}, taskB, true},
+		{"the other the human's", func(_ *testing.T, b *taskBoard) { b.task(taskB).Assignee = "human" }, taskA, false},
+		{"not readable", func(_ *testing.T, b *taskBoard) { b.unlisted() }, taskA, false},
+		{"no read of them", func(_ *testing.T, b *taskBoard) { b.ps.SetTasksInHand(nil) }, taskA, false},
+		{"its own another agent's", func(_ *testing.T, b *taskBoard) { b.task(taskA).ChosenAgentID = agentID("codex") }, taskA, false},
+		{"the account closed", func(_ *testing.T, b *taskBoard) { b.ps.accountClosed = func() bool { return true } }, taskA, false},
 	} {
-		for name, taken := range map[string]bool{"": true, ", after a restart": false} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := pushable(t, allowingAll(namedTask(taskA, "notstarted", claude)), allowingAll(namedTask(taskB, "blocked", claude)))
+			b.setStatus(t, taskA, "ongoing")
+			b.messaged(taskB)
+			tc.then(t, b)
+			b.expect(t, tc.on, tc.unasked)
+		})
+	}
+}
+
+// The agent's last task is blocked, and it runs a command for the one it was
+// given before it sets that ongoing. before says whether it took the blocked one
+// up on this server or before a restart.
+func TestAGivenTaskBesideABlockedOne(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		then    func(*taskBoard)
+		on      int64
+		unasked bool
+	}{
+		{"both on", func(*taskBoard) {}, taskB, true},
+		{"the blocked one off", func(b *taskBoard) { b.task(taskA).AllowAllCommands = false }, taskB, false},
+		{"the given one off", func(b *taskBoard) { b.task(taskB).AllowAllCommands = false }, taskB, false},
+		{"the blocked one the human's", func(b *taskBoard) { b.task(taskA).Assignee = "human" }, taskB, false},
+		{"another not started, off", func(b *taskBoard) { b.tasks = append(b.tasks, agentTask(taskC, "notstarted")) }, taskB, true},
+		{"the given one handed on, off", func(b *taskBoard) {
+			*b.task(taskB) = namedTask(taskB, "notstarted", "codex")
+			b.task(taskB).UpdatedAt = time.Now()
+		}, taskA, false},
+		{"the given one gone", func(b *taskBoard) { b.tasks = b.tasks[:1] }, taskA, false},
+	} {
+		for name, before := range map[string]bool{"": false, ", after a restart": true} {
 			t.Run(tc.name+name, func(t *testing.T) {
 				b := pushable(t, allowingAll(namedTask(taskA, "blocked", claude)), allowingAll(agentTask(taskB, "notstarted")))
-				if taken {
+				if !before {
 					b.setStatus(t, taskA, "ongoing")
 					b.setStatus(t, taskA, "blocked")
 				}
 				b.push(taskB)
-				if tc.then != nil {
-					tc.then(t, b)
-				}
+				tc.then(b)
 				b.expect(t, tc.on, tc.unasked)
 			})
 		}
 	}
 }
 
-// Just after a restart the session took up nothing here, and nobody knows yet
-// who else comes back: one open task that allows all is still no doubt.
-func TestAllowAllRightAfterARestart(t *testing.T) {
-	for name, tc := range map[string]struct {
-		beside  []entity.Task
-		then    func(*testing.T, *taskBoard)
-		unasked bool
-	}{
-		"its one open task":           {nil, nil, true},
-		"beside one that allows":      {[]entity.Task{allowingAll(namedTask(taskB, "blocked", claude))}, nil, true},
-		"beside one that does not":    {[]entity.Task{namedTask(taskB, "blocked", claude)}, nil, false},
-		"beside an ongoing one, on":   {[]entity.Task{allowingAll(namedTask(taskB, "ongoing", claude))}, nil, true},
-		"beside another session":      {nil, func(t *testing.T, b *taskBoard) { b.secondClaude(t) }, false},
-		"beside one naming no agent":  {[]entity.Task{agentTask(taskB, "ongoing")}, nil, false},
-		"its account closed":          {nil, func(_ *testing.T, b *taskBoard) { b.ps.accountClosed = func() bool { return true } }, false},
-		"beside a closed one of late": {[]entity.Task{{ID: taskB, Status: "completed", Assignee: "agent", AllowAllCommands: true, UpdatedAt: time.Now()}}, nil, false},
-	} {
-		t.Run(name, func(t *testing.T) {
-			b := boardBesideCodex(t, append([]entity.Task{allowingAll(namedTask(taskA, "ongoing", claude))}, tc.beside...)...)
-			b.ps.startedAt = time.Now()
-			if tc.then != nil {
-				tc.then(t, b)
-			}
-			b.expect(t, taskA, tc.unasked)
-		})
+// Beside an ongoing task, one given has a say only for a while.
+func TestATaskGivenBesideAnOngoingOne(t *testing.T) {
+	for age, unasked := range map[time.Duration]bool{0: false, recent: false, old: true} {
+		b := pushable(t, allowingAll(namedTask(taskA, "ongoing", claude)), agentTask(taskB, "notstarted"))
+		putOn(b.ps, "sess-agent", taskA)
+		b.ps.sessionGiven = map[string]givenTask{"sess-agent": {id: taskB, at: time.Now().Add(-age)}}
+		b.expect(t, taskA, unasked)
 	}
 }
 
-// Asked before its stream was back, it is answered once it is, grace or not.
-func TestARequestThatWaitedForItsStreamAfterARestart(t *testing.T) {
-	b := boardBesideCodex(t, allowingAll(namedTask(taskA, "ongoing", claude)))
-	b.ps.startedAt = time.Now()
-	b.ps.streaming = map[string]int{}
-	b.runCommand(t)
-	b.wantAsked(t, taskA)
-	b.ps.streaming["sess-agent"] = 1
-	b.ps.streamOpened(context.Background(), "sess-agent")
-	awaitVerdict(t, b.link, "req-1=allow")
+// Just after a restart the session took up nothing here: one open task that
+// allows all is no doubt, beside another session or not.
+func TestAllowAllRightAfterARestart(t *testing.T) {
+	for _, second := range []bool{false, true} {
+		b := boardBesideCodex(t, allowingAll(namedTask(taskA, "ongoing", claude)))
+		if second {
+			b.secondClaude(t)
+		}
+		b.expect(t, taskA, true)
+	}
 }
 
-// A command that waits for the doubt over B is answered only once B allows it
-// too. That B ended, or that the agent says it is on A, tells nothing of which
-// task the command was for.
+// Asked before its stream was back, a command is answered once it is, unless
+// another task has a say in it by then.
+func TestARequestThatWaitedForItsStream(t *testing.T) {
+	for _, beside := range []bool{false, true} {
+		b := boardBesideCodex(t, allowingAll(namedTask(taskA, "ongoing", claude)))
+		if beside {
+			b.tasks = append(b.tasks, namedTask(taskC, "ongoing", claude))
+		}
+		b.ps.streaming = map[string]int{}
+		b.runCommand(t)
+		b.wantAsked(t, taskA)
+		if beside { // handed on and taken up while the connection was down
+			b.takenUp[taskC] = true
+			b.task(taskC).ChosenAgentID, b.task(taskC).UpdatedAt = agentID("codex"), time.Now()
+		}
+		b.ps.streaming["sess-agent"] = 1
+		b.ps.streamOpened(context.Background(), "sess-agent")
+		if beside {
+			b.wantStillWaiting(t)
+			continue
+		}
+		awaitVerdict(t, b.link, "req-1=allow")
+	}
+}
+
+// A command that waits for B is answered once B allows it too, not because B
+// ended, changed hands or is gone.
 func TestAWaitingRequestOnceTheOtherTaskChanges(t *testing.T) {
 	ctx := context.Background()
+	changed := func(b *taskBoard, id int64, to entity.Task) {
+		b.takenUp[id] = true
+		to.UpdatedAt = time.Now()
+		*b.task(id) = to
+		b.ps.RecheckRequests(ctx)
+	}
 	for _, tc := range []struct {
 		name    string
 		then    func(*testing.T, *taskBoard)
@@ -243,29 +308,24 @@ func TestAWaitingRequestOnceTheOtherTaskChanges(t *testing.T) {
 			b.task(taskB).AllowAllCommands = true
 			b.ps.AllowOutstandingRequests(ctx, taskB)
 		}, true},
-		{"closed", func(_ *testing.T, b *taskBoard) {
-			b.task(taskB).Status = "completed"
-			b.ps.RecheckRequests(ctx, taskB)
-		}, false},
-		{"closed, then the stream back", func(_ *testing.T, b *taskBoard) {
-			b.task(taskB).Status = "completed"
-			b.ps.streamOpened(ctx, "sess-agent")
-		}, false},
+		{"on, and closed", func(_ *testing.T, b *taskBoard) {
+			changed(b, taskB, allowingAll(namedTask(taskB, "completed", claude)))
+		}, true},
+		{"closed", func(_ *testing.T, b *taskBoard) { changed(b, taskB, namedTask(taskB, "completed", claude)) }, false},
+		{"handed on", func(_ *testing.T, b *taskBoard) { changed(b, taskB, namedTask(taskB, "notstarted", "codex")) }, false},
+		{"blocked again", func(_ *testing.T, b *taskBoard) { changed(b, taskB, namedTask(taskB, "blocked", claude)) }, false},
 		{"closed, then its own switched on again", func(_ *testing.T, b *taskBoard) {
-			b.task(taskB).Status = "completed"
+			b.task(taskB).Status, b.task(taskB).UpdatedAt = "completed", time.Now()
 			b.ps.AllowOutstandingRequests(ctx, taskA)
-		}, false},
-		{"gone", func(_ *testing.T, b *taskBoard) {
-			b.tasks = b.tasks[:1]
-			b.ps.RecheckRequests(ctx, taskB)
 		}, false},
 		{"its own set ongoing again", func(t *testing.T, b *taskBoard) {
 			b.setStatus(t, taskA, "ongoing")
-			b.ps.RecheckRequests(ctx, taskA)
+			b.ps.RecheckRequests(ctx)
 		}, false},
-		{"on, and closed", func(_ *testing.T, b *taskBoard) {
-			b.task(taskB).AllowAllCommands, b.task(taskB).Status = true, "completed"
-			b.ps.AllowOutstandingRequests(ctx, taskB)
+		{"on, given back since it was asked", func(_ *testing.T, b *taskBoard) {
+			b.task(taskB).AllowAllCommands = true
+			b.giveBack(taskB)
+			b.ps.RecheckRequests(ctx)
 		}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -284,127 +344,67 @@ func TestAWaitingRequestOnceTheOtherTaskChanges(t *testing.T) {
 	}
 }
 
-// One of the tasks was the human's as the command was asked, and may be why they
-// took it: given back, it answers nothing that waited, and only that.
-func TestAWaitingRequestOnceTheOtherTaskIsGivenBack(t *testing.T) {
-	ctx := context.Background()
-	b := pushable(t, allowingAll(namedTask(taskA, "notstarted", claude)), allowingAll(namedTask(taskB, "blocked", claude)))
-	b.setStatus(t, taskA, "ongoing")
-	b.messaged(taskB)
-	b.task(taskB).Assignee = "human"
+// What a command that waits is for is judged as of when it was asked: a task
+// started since does not end the doubt over a blocked one.
+func TestAWaitingRequestOnceItsTaskIsStarted(t *testing.T) {
+	b := boardBesideCodex(t, allowingAll(namedTask(taskA, "blocked", claude)), namedTask(taskC, "blocked", claude))
 	b.runCommand(t)
 	b.wantAsked(t, taskA)
-	b.giveBack(taskB)
-	b.ps.RecheckRequests(ctx, taskB)
-	b.wantStillWaiting(t)
-
-	a, other := *b.task(taskA), *b.task(taskB)
-	for _, tc := range []struct {
-		name, request string
-		spoil         func()
-		want          bool
-	}{
-		{"a new command", "req-2", func() {}, true},
-		{"the one that waited", "req-1", func() {}, false},
-		{"its card on the other", "req-1", func() {
-			b.task(taskB).Messages, a.Messages = b.task(taskA).Messages, nil
-		}, false},
-		{"the other not readable", "req-2", func() { b.unreadable(taskB) }, false},
-	} {
-		tc.spoil()
-		if got := b.ps.wouldAllow(ctx, "sess-agent", tc.request, a, other); got != tc.want {
-			t.Errorf("%s: allowed %v, want %v", tc.name, got, tc.want)
-		}
-		a = *b.task(taskA)
-	}
-}
-
-// A request asked while a task could not be read is the person's, whatever is
-// read later.
-func TestAWaitingRequestAskedWhenATaskCouldNotBeRead(t *testing.T) {
-	ctx := context.Background()
-	b := pushable(t, allowingAll(namedTask(taskA, "notstarted", claude)), allowingAll(namedTask(taskB, "blocked", claude)))
 	b.setStatus(t, taskA, "ongoing")
-	b.messaged(taskB)
-	list := b.ps.listTasks
-	b.unlisted()
-	b.runCommand(t)
-	b.wantAsked(t, taskA)
-	b.ps.listTasks = list
-	b.ps.RecheckRequests(ctx, taskA)
-	b.ps.streamOpened(ctx, "sess-agent")
+	b.ps.RecheckRequests(context.Background())
 	b.wantStillWaiting(t)
 }
 
-// What a session took up and lost since it took up the one it is on may still
-// run a command: closed after, handed on, gone or not readable.
-func TestWhatEndedSinceIsStillInDoubt(t *testing.T) {
-	later := func() time.Time { return time.Now().Add(time.Second) }
-	for _, tc := range []struct {
-		name    string
-		then    func(*taskBoard)
-		unasked bool
-	}{
-		{"still blocked, and on", func(*taskBoard) {}, true},
-		{"closed since", func(b *taskBoard) { b.task(taskC).Status, b.task(taskC).UpdatedAt = "completed", later() }, false},
-		{"closed before", func(b *taskBoard) { b.task(taskC).Status = "completed" }, true},
-		{"handed on since", func(b *taskBoard) {
-			b.task(taskC).ChosenAgentID, b.task(taskC).UpdatedAt = agentID("codex"), later()
-		}, false},
-		{"handed on before", func(b *taskBoard) { b.task(taskC).ChosenAgentID = agentID("codex") }, true},
-		{"gone", func(b *taskBoard) { b.tasks = b.tasks[:1] }, false},
-		{"not readable", func(b *taskBoard) { b.unreadable(taskC) }, false},
-		{"closed ones not readable", func(b *taskBoard) {
-			list := b.ps.listTasks
-			b.ps.listTasks = func(ctx context.Context, f ListTasksFilter) ([]entity.Task, error) {
-				if f.Status[0] == "completed" {
-					return nil, errNotTheRealThing
-				}
-				return list(ctx, f)
-			}
-		}, false},
-		{"a list of closed ones that may be cut", func(b *taskBoard) {
-			for i := range maybeOnLimit {
-				b.tasks = append(b.tasks, entity.Task{ID: int64(1000 + i), Status: "completed", Assignee: "human", UpdatedAt: later()})
-			}
-		}, false},
-		{"a list of closed ones, its last from before", func(b *taskBoard) {
-			for i := range maybeOnLimit {
-				b.tasks = append(b.tasks, entity.Task{ID: int64(1000 + i), Status: "completed", Assignee: "human"})
-			}
-		}, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			b := boardBesideCodex(t, allowingAll(agentTask(taskA, "notstarted")), allowingAll(agentTask(taskC, "notstarted")))
-			b.setStatus(t, taskC, "ongoing")
-			b.setStatus(t, taskC, "blocked")
-			b.setStatus(t, taskA, "ongoing")
-			b.setStatus(t, taskA, "blocked")
-			tc.then(b)
-			b.expect(t, taskA, tc.unasked)
-		})
-	}
-}
-
-// The human's own ongoing task is no agent's, unless one was seen to take it up,
-// or that may be forgotten.
-func TestTheHumansOngoingTaskInDoubt(t *testing.T) {
+// A server started since goes by when the card was posted.
+func TestADoubtOutlivesARestart(t *testing.T) {
+	const asked = 3 * time.Hour
 	for name, tc := range map[string]struct {
-		then    func(*testing.T, *taskBoard)
-		unasked bool
-	}{
-		"their own":            {func(*testing.T, *taskBoard) {}, true},
-		"set ongoing by a cli": {func(t *testing.T, b *taskBoard) { b.cliSets(t, taskC) }, false},
-		"long ago":             {func(_ *testing.T, b *taskBoard) { b.ps.takenForgot = 1 }, false},
-	} {
+		closed  time.Duration // how long before it was asked
+		allowed bool
+	}{"closed just before": {recent, false}, "closed after": {-time.Hour, false}, "closed long before": {old, true}} {
 		t.Run(name, func(t *testing.T) {
-			b := boardBesideCodex(t, allowingAll(agentTask(taskA, "notstarted")), humanTask(taskC, "ongoing"))
-			b.setStatus(t, taskA, "ongoing")
-			b.setStatus(t, taskA, "blocked")
-			tc.then(t, b)
-			b.expect(t, taskA, tc.unasked)
+			b := boardBesideCodex(t, allowingAll(namedTask(taskA, "ongoing", claude)), namedTask(taskC, "ongoing", claude))
+			b.runCommand(t)
+			b.wantAsked(t, taskA)
+			b.task(taskA).Messages[0].CreatedAt = time.Now().Add(-asked)
+			b.task(taskC).Status, b.task(taskC).UpdatedAt = "completed", time.Now().Add(-asked-tc.closed)
+
+			b = boardBesideCodex(t, b.tasks...)
+			b.runCommand(t)
+			if len(b.asked) != 0 {
+				t.Errorf("a second card was posted on %v", b.asked)
+			}
+			if tc.allowed {
+				awaitVerdict(t, b.link, "req-1=allow")
+				return
+			}
+			b.wantStillWaiting(t)
 		})
 	}
+}
+
+// The agent may be named by any of the names it goes by, and 0 names nobody.
+func TestAgentIDs(t *testing.T) {
+	b := boardBesideCodex(t)
+	for _, tc := range []struct {
+		agent agentlink.ClientInfo
+		want  []int64
+	}{
+		{agentlink.ClientInfo{Name: "Codex CLI", Agent: "codex"}, []int64{agentID("Codex CLI"), agentID("codex")}},
+		{agentlink.ClientInfo{Name: claude}, []int64{agentID(claude)}},
+	} {
+		if got := b.ps.agentIDs(&tc.agent); !slices.Equal(got, tc.want) {
+			t.Errorf("%+v: %v, want %v", tc.agent, got, tc.want)
+		}
+	}
+}
+
+// Its own task that is gone, or cannot be read, leaves unknown what a command is
+// for.
+func TestACommandOnceItsOwnTaskIsGone(t *testing.T) {
+	b := boardBesideCodex(t, allowingAll(namedTask(taskA, "ongoing", claude)))
+	putOn(b.ps, "sess-agent", taskC)
+	b.expect(t, taskA, false)
 }
 
 // Where a request is shown: on the task the agent was given only while its own
@@ -469,9 +469,9 @@ func TestTheManagerRechecksRequests(t *testing.T) {
 	b.wantAsked(t, taskA)
 	b.task(taskB).AllowAllCommands = true
 	m := &Manager{servers: map[int64]*WorkspaceServer{1: b.ps}}
-	m.RecheckRequests(ctx, 2, taskB)
+	m.RecheckRequests(ctx, 2)
 	b.wantStillWaiting(t)
-	m.RecheckRequests(ctx, 1, taskB)
+	m.RecheckRequests(ctx, 1)
 	awaitVerdict(t, b.link, "req-1=allow")
 }
 
@@ -500,136 +500,6 @@ func TestAGivenTaskNeverAnswersForAMovedOne(t *testing.T) {
 	awaitVerdict(t, b.link, "req-1=deny")
 }
 
-// A hand-off puts its task back to not started, for the next agent: what the one
-// that left it still runs is not for its other task's setting.
-func TestATaskHandedOnIsStillInDoubt(t *testing.T) {
-	for _, status := range []string{"notstarted", "ongoing", "completed"} {
-		b := boardBesideCodex(t, allowingAll(agentTask(taskA, "notstarted")), agentTask(taskC, "notstarted"))
-		for _, id := range []int64{taskC, taskA} {
-			b.setStatus(t, id, "ongoing")
-			b.setStatus(t, id, "blocked")
-		}
-		c := b.task(taskC)
-		c.Status, c.ChosenAgentID, c.UpdatedAt = status, agentID("codex"), time.Now().Add(time.Second)
-		b.expect(t, taskA, false)
-	}
-}
-
-// Shown on a task it replied in, and holding another: it turns from one to the
-// next, so any it has open may be the one.
-func TestARequestShownOnAnotherThanTheOneHeld(t *testing.T) {
-	for _, on := range []bool{true, false} {
-		d := namedTask(78, "blocked", claude)
-		d.AllowAllCommands = on
-		b := boardBesideCodex(t, allowingAll(agentTask(taskA, "notstarted")), d, allowingAll(namedTask(taskC, "blocked", claude)))
-		b.setStatus(t, taskA, "ongoing")
-		b.replyTo(t, 78)
-		b.replyTo(t, taskC)
-		b.expect(t, taskC, on)
-	}
-}
-
-// A server started since knows of the doubt from the card.
-func TestADoubtOutlivesARestart(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		then    func(*taskBoard)
-		allowed bool
-	}{
-		{"the other closed long ago", func(b *taskBoard) { b.task(taskB).Status = "completed" }, false},
-		{"the other on by now", func(b *taskBoard) { b.task(taskB).AllowAllCommands = true }, true},
-		{"a card that says nothing of it", func(b *taskBoard) {
-			b.task(taskB).AllowAllCommands = true
-			raw := b.task(taskA).Messages[0].MetadataJSON
-			b.task(taskA).Messages[0].MetadataJSON = []byte(strings.Replace(string(raw), "mayBeFor", "other", 1))
-		}, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			b := pushable(t, allowingAll(namedTask(taskA, "notstarted", claude)), namedTask(taskB, "blocked", claude))
-			b.setStatus(t, taskA, "ongoing")
-			b.messaged(taskB)
-			b.runCommand(t)
-			b.wantAsked(t, taskA)
-			b.task(taskB).UpdatedAt = time.Now().Add(-2 * time.Hour)
-			tc.then(b)
-
-			b = boardBesideCodex(t, b.tasks...)
-			b.ps.startedAt = time.Now().Add(-time.Hour)
-			b.runCommand(t)
-			if tc.allowed {
-				awaitVerdict(t, b.link, "req-1=allow")
-				return
-			}
-			b.wantStillWaiting(t)
-			// Turned on for the other, it is looked at again on this server too.
-			b.task(taskB).Status, b.task(taskB).AllowAllCommands = "ongoing", true
-			b.ps.AllowOutstandingRequests(context.Background(), taskB)
-			if tc.name == "the other closed long ago" {
-				awaitVerdict(t, b.link, "req-1=allow")
-			}
-		})
-	}
-}
-
-// The other task closes just as the person is asked: the doubt is the one from
-// before.
-func TestTheOtherTaskClosesAsTheQuestionIsAsked(t *testing.T) {
-	b := pushable(t, allowingAll(namedTask(taskA, "notstarted", claude)), namedTask(taskB, "blocked", claude))
-	b.setStatus(t, taskA, "ongoing")
-	b.messaged(taskB)
-	list, reads := b.ps.listTasks, 0
-	b.ps.listTasks = func(ctx context.Context, f ListTasksFilter) ([]entity.Task, error) {
-		tasks, err := list(ctx, f)
-		if reads++; reads == 2 {
-			b.task(taskB).Status = "completed"
-		}
-		return tasks, err
-	}
-	b.runCommand(t)
-	b.wantAsked(t, taskA)
-	b.wantStillWaiting(t)
-}
-
-// Asked while its stream was down, its agent is not known: the doubt is over
-// every task that some agent may be on, and only its own count once it is.
-func TestADoubtFromBeforeTheStreamWasBack(t *testing.T) {
-	ctx := context.Background()
-	for _, tc := range []struct {
-		name    string
-		other   entity.Task
-		allowed bool
-	}{
-		{"its own, closed since", namedTask(taskB, "blocked", claude), false},
-		{"another agent's, closed since", namedTask(taskB, "blocked", "codex"), true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			b := pushable(t, allowingAll(namedTask(taskA, "notstarted", claude)), tc.other)
-			b.setStatus(t, taskA, "ongoing")
-			b.messaged(taskB)
-			b.ps.streaming = map[string]int{}
-			b.runCommand(t)
-			b.wantAsked(t, taskA)
-			b.task(taskB).Status = "completed"
-			b.ps.streaming["sess-agent"] = 1
-			b.ps.streamOpened(ctx, "sess-agent")
-			if tc.allowed {
-				awaitVerdict(t, b.link, "req-1=allow")
-				return
-			}
-			b.wantStillWaiting(t)
-		})
-	}
-}
-
-// A task given before the session took another up is not what it turns to.
-func TestATaskTakenUpSinceOneWasGiven(t *testing.T) {
-	b := pushable(t, agentTask(taskB, "notstarted"), agentTask(taskA, "notstarted"))
-	b.getNext(t)
-	b.setStatus(t, taskA, "ongoing")
-	b.setStatus(t, taskA, "blocked")
-	b.expect(t, taskA, false)
-}
-
 // Asked again, a request stays on the card it has.
 func TestARequestAskedAgainOnceATaskIsGiven(t *testing.T) {
 	b := pushable(t, namedTask(taskA, "blocked", claude), namedTask(taskB, "notstarted", claude))
@@ -638,175 +508,6 @@ func TestARequestAskedAgainOnceATaskIsGiven(t *testing.T) {
 	b.push(taskB)
 	b.runCommand(t)
 	b.wantAsked(t, taskA)
-}
-
-// parked is a board whose session took C (allow-all off) up and then A
-// (allow-all on), both blocked by now.
-func parked(t *testing.T) *taskBoard {
-	t.Helper()
-	b := pushable(t, allowingAll(agentTask(taskA, "notstarted")), agentTask(taskC, "notstarted"))
-	for _, id := range []int64{taskC, taskA} {
-		b.setStatus(t, id, "ongoing")
-		b.setStatus(t, id, "blocked")
-	}
-	return b
-}
-
-// handOn gives a task to codex, as a hand-off does.
-func (b *taskBoard) handOn(id int64) {
-	on := b.task(id)
-	on.Status, on.ChosenAgentID, on.UpdatedAt = "notstarted", agentID("codex"), time.Now()
-}
-
-// The next agent that takes a task up does not end the doubt of the first.
-func TestATaskHandedOnAndTakenUp(t *testing.T) {
-	b := parked(t)
-	b.handOn(taskC)
-	b.secondClaude(t)
-	b.ps.takeUp(callOn(b.session(t, "sess-two")), *b.task(taskC))
-	b.task(taskC).Status = "ongoing"
-	delete(b.ps.streaming, "sess-two")
-	b.expect(t, taskA, false)
-}
-
-// Nor does its name on the task, for a command asked while the stream was down.
-func TestATaskHandedOnWhileTheStreamWasDown(t *testing.T) {
-	b := parked(t)
-	b.handOn(taskC)
-	b.ps.streaming = map[string]int{}
-	b.runCommand(t)
-	b.wantAsked(t, taskA)
-	b.ps.streaming["sess-agent"] = 1
-	b.setStatus(t, taskA, "ongoing")
-	b.ps.streamOpened(context.Background(), "sess-agent")
-	b.wantStillWaiting(t)
-}
-
-// A session back on its earlier task may still run a command for the later one:
-// that one has a say until the session sets a task ongoing again.
-func TestALaterTaskThatEndedHasASay(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		then    func(*testing.T, *taskBoard)
-		unasked bool
-	}{
-		{"off", func(*testing.T, *taskBoard) {}, false},
-		{"on", func(_ *testing.T, b *taskBoard) { b.task(taskC).AllowAllCommands = true }, true},
-		{"on, and closed by the person", func(_ *testing.T, b *taskBoard) {
-			b.task(taskC).AllowAllCommands = true
-			b.ps.SetTaken(func(_ context.Context, id int64) (int64, string, error) {
-				if id == taskC {
-					return 1, "completed", nil
-				}
-				return 0, "", nil
-			})
-		}, false},
-		{"on, and gone", func(_ *testing.T, b *taskBoard) { b.tasks = b.tasks[:1] }, false},
-		{"off, its own set ongoing again", func(t *testing.T, b *taskBoard) { b.setStatus(t, taskA, "ongoing") }, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			b := boardBesideCodex(t, allowingAll(agentTask(taskA, "notstarted")), agentTask(taskC, "notstarted"))
-			b.setStatus(t, taskA, "ongoing")
-			b.setStatus(t, taskC, "ongoing")
-			b.setStatus(t, taskC, "completed")
-			tc.then(t, b)
-			b.ps.sessionTasksMu.Lock()
-			b.ps.sessionTasks["sess-agent"] = taskA
-			b.ps.sessionTasksMu.Unlock()
-			b.expect(t, taskA, tc.unasked)
-		})
-	}
-}
-
-// A reply in the messaged task while another agent task, never this session's,
-// was closed: nothing of that one is in doubt.
-func TestAReplyInTheMessagedTaskBesideAClosedOne(t *testing.T) {
-	closed := allowingAll(namedTask(taskC, "completed", claude))
-	closed.UpdatedAt = time.Now().Add(time.Minute)
-	b := pushable(t, allowingAll(namedTask(taskA, "notstarted", claude)), allowingAll(namedTask(taskB, "blocked", claude)), closed)
-	b.setStatus(t, taskA, "ongoing")
-	b.messaged(taskB)
-	b.replyTo(t, taskB)
-	b.expect(t, taskB, true)
-}
-
-// A given task handed on since is no place for a request, nor while the
-// session's agent is not known.
-func TestAGivenTaskHandedOn(t *testing.T) {
-	b := pushable(t, allowingAll(agentTask(taskA, "notstarted")), agentTask(taskB, "notstarted"))
-	b.setStatus(t, taskA, "ongoing")
-	b.setStatus(t, taskA, "blocked")
-	b.push(taskB)
-	b.handOn(taskB)
-	b.ps.streaming = map[string]int{}
-	b.expect(t, taskA, false)
-}
-
-// Asked again after a restart, a request stays on its card, whatever was given
-// meanwhile.
-func TestACardStaysItsRequestsAfterARestart(t *testing.T) {
-	b := pushable(t, allowingAll(namedTask(taskA, "blocked", claude)), namedTask(taskC, "blocked", claude))
-	b.runCommand(t)
-	b.wantAsked(t, taskA)
-	b.task(taskC).Status, b.task(taskC).UpdatedAt = "completed", time.Now().Add(-2*time.Hour)
-
-	b = pushable(t, append(b.tasks, allowingAll(namedTask(taskB, "notstarted", claude)))...)
-	b.ps.startedAt = time.Now().Add(-time.Hour)
-	b.push(taskB)
-	b.runCommand(t)
-	if len(b.asked) != 0 {
-		t.Errorf("a second card was posted on %v", b.asked)
-	}
-	b.wantStillWaiting(t)
-}
-
-// The card says it also for a request asked while the agent was not known.
-func TestADoubtOnTheCardOfAnUnknownAgent(t *testing.T) {
-	for other, allowed := range map[string]bool{claude: false, "codex": true} {
-		b := pushable(t, allowingAll(namedTask(taskA, "ongoing", claude)), namedTask(taskB, "ongoing", other))
-		b.ps.startedAt = time.Now().Add(-time.Hour)
-		b.ps.streaming = map[string]int{}
-		b.runCommand(t)
-		b.wantAsked(t, taskA)
-		b.task(taskB).Status, b.task(taskB).UpdatedAt = "completed", time.Now().Add(-2*time.Hour)
-
-		b = boardBesideCodex(t, b.tasks...)
-		b.ps.startedAt = time.Now().Add(-time.Hour)
-		b.runCommand(t)
-		if allowed {
-			awaitVerdict(t, b.link, "req-1=allow")
-			continue
-		}
-		b.wantStillWaiting(t)
-	}
-}
-
-// What a session lost is bounded; one forgotten counts as unreadable from then.
-func TestTheTasksASessionLostAreBounded(t *testing.T) {
-	b := newTaskBoard(t)
-	other := callOn(namedSession(t, b.ps, "sess-two"))
-	for i := range lostKept + 2 {
-		task := entity.Task{ID: int64(1000 + i)}
-		b.ps.takeUp(callOn(b.ss), task)
-		b.ps.takeUp(other, task)
-	}
-	lost := b.ps.lostBySession("sess-agent")
-	if len(lost) != lostKept || lost[0].id != 0 || lost[1].id != 1003 {
-		t.Errorf("kept %d, the first %+v, want %d with an unknown one first", len(lost), lost[:2], lostKept)
-	}
-}
-
-// A card that is not among the messages read says nothing: the person answers.
-func TestADoubtWhoseCardIsNotFound(t *testing.T) {
-	b := boardBesideCodex(t, allowingAll(namedTask(taskA, "ongoing", claude)))
-	call := &permissionCall{p: agentlink.PermissionRequest{RequestID: "req-1", ToolName: "Bash"}, session: "sess-agent", taskID: taskA, cardID: 999}
-	b.ps.noteMayBeFor(context.Background(), call, *b.task(taskA))
-	if may := b.ps.mayBeFor(call); len(may) != 1 || may[0].id != 0 {
-		t.Errorf("noted %+v, want one unknown", may)
-	}
-	if b.ps.allowsAllCall(context.Background(), call, *b.task(taskA)) {
-		t.Error("allowed, want the person asked")
-	}
 }
 
 // Asked on the task it was given, a request stays there when it is asked again
@@ -820,20 +521,4 @@ func TestARequestAskedAgainOnceItsOwnTaskGoesOn(t *testing.T) {
 	b.task(taskA).Status = "ongoing"
 	b.runCommand(t)
 	b.wantAsked(t, taskB)
-}
-
-// Of the tasks another session took over only those since count, and one that
-// cannot be read leaves all of it unknown.
-func TestEndedSinceCountsWhatWasTakenOver(t *testing.T) {
-	ctx, now := context.Background(), time.Now()
-	b := boardBesideCodex(t, agentTask(taskA, "ongoing"), agentTask(taskC, "ongoing"))
-	b.ps.sessionLost = map[string][]lostTask{"sess-agent": {{id: taskA, at: now.Add(-time.Hour)}, {id: taskC, at: now}}}
-	ended, read := b.ps.endedSince(ctx, "sess-agent", now.Add(-time.Minute), true)
-	if !read || len(ended) != 1 || ended[0].ID != taskC {
-		t.Errorf("ended %+v, read %v; want task %d alone", ended, read, taskC)
-	}
-	b.unreadable(taskC)
-	if _, read = b.ps.endedSince(ctx, "sess-agent", now.Add(-time.Minute), true); read {
-		t.Error("read, want it unknown")
-	}
 }

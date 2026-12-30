@@ -13,214 +13,121 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 )
 
-// A command names no task, and which one its session is on is not always sure: a
-// person wrote in another, its own is blocked, the server has just started. Then
-// allow-all answers only if every task the command may be for allows it: with
-// one that does not, or that cannot be read, the person is asked.
+// A command names no task, so allow-all answers it only if every task it may be
+// for allows it. Which those are follows from the tasks as stored and the clock:
+// nothing remembered of who was on what decides it.
 
-// eachAllows reports whether every task a session's command may be for, shown on
-// t, would allow it.
-func (ps *WorkspaceServer) eachAllows(ctx context.Context, sessID, requestID string, t entity.Task) bool {
-	if ps.sessionClient(sessID) == nil {
-		return false
-	}
-	tasks, held := ps.mayBeOn(ctx, sessID, t)
-	if !held && !ps.itsOwn(sessID, t) {
-		return false
-	}
-	return !slices.ContainsFunc(tasks, func(o entity.Task) bool { return !ps.wouldAllow(ctx, sessID, requestID, t, o) })
-}
+// leftoverFor is how long an agent may still run a command for a task it left.
+const leftoverFor = 10 * time.Minute
 
-// itsOwn reports whether t is surely for this session, which took none up here:
-// it names its agent, or was given to it, and no other session may have it.
-func (ps *WorkspaceServer) itsOwn(sessID string, t entity.Task) bool {
-	agentID := t.ChosenAgentID
-	if agentID == 0 && ps.agentSessions != nil {
-		agentID = ps.agentSessions.AgentID(launchName(ps.sessionClient(sessID)))
-	}
-	return (ps.names(sessID, t) || ps.givenTask(sessID) == t.ID) && !ps.attachedElsewhere(sessID, agentID) && !ps.takenByAnotherSince(sessID, t)
-}
+// tasksInHandFunc lists what a command asked for at asked by the agent known by
+// agentIDs may be for: this workspace's open and not started tasks, and the
+// account's changed since.
+type tasksInHandFunc func(ctx context.Context, agentIDs []int64, since, asked time.Time) ([]entity.TaskInHand, error)
 
-// wouldAllow reports whether o, which a command shown on t may be for, would by
-// itself allow it. What only t's own answer depends on is its caller's to check.
-func (ps *WorkspaceServer) wouldAllow(ctx context.Context, sessID, requestID string, t, o entity.Task) bool {
-	if !o.AllowAllCommands || o.Assignee == "human" || !isOpen(o) && o.Status != "notstarted" || !ps.mayBeIts(sessID, o) {
-		return false
-	}
-	if o.ID == t.ID {
-		return true
-	}
-	if closing, _ := ps.takenBy(ctx, o.ID); closing != 0 {
-		return false
-	}
-	if o.GivenBackAt == nil {
-		return true
-	}
-	// Its card may be on either.
-	if waitedForHuman(entity.Task{GivenBackAt: o.GivenBackAt, Messages: t.Messages}, requestID) {
-		return false
-	}
-	whole, err := ps.getTask(ctx, o.ID)
-	return err == nil && !waitedForHuman(whole, requestID)
-}
+// SetTasksInHand gives the server that read. Without it allow-all answers only a
+// request that names its task.
+func (ps *WorkspaceServer) SetTasksInHand(read tasksInHandFunc) { ps.tasksInHand = read }
 
-// mayBeOn lists every task a session's command may be for: t, which it is shown
-// on, first, and an empty one for what cannot be read. held says that the session
-// has one it took up. While its agent is not known, any agent's count.
-//
-// Shown on the ongoing one it took up, that is this one and what a helper or a
-// person's message set ongoing since; else, as it may turn to any, every one that
-// is ongoing, blocked or not started, and what ended since: of its own alone
-// while it has an ongoing one.
-func (ps *WorkspaceServer) mayBeOn(ctx context.Context, sessID string, t entity.Task) (tasks []entity.Task, held bool) {
-	tasks = []entity.Task{t}
-	add := func(more []entity.Task, read bool) {
-		if !read {
-			more = []entity.Task{{}}
+// eachAllows reports whether every task that a session's command, asked for at
+// asked and shown on t, may be for allows it. Leave none out: another's setting
+// would approve its commands. What cannot be read allows nothing.
+func (ps *WorkspaceServer) eachAllows(ctx context.Context, sessID string, t entity.Task, asked time.Time) bool {
+	agent := ps.sessionClient(sessID)
+	if agent == nil || ps.tasksInHand == nil || !ps.runsAgent(agent, t.ChosenAgentID) || !isOpen(t) && t.Status != "notstarted" {
+		return false
+	}
+	since := asked.Add(-leftoverFor)
+	// Before the list: a task set ongoing since is in that already.
+	on, _ := ps.mappedTask(sessID)
+	given := ps.givenTask(sessID)
+	tasks, err := ps.tasksInHand(ctx, ps.agentIDs(agent), since, asked)
+	if err != nil {
+		return false
+	}
+	listed := func(id int64) bool {
+		return slices.ContainsFunc(tasks, func(o entity.TaskInHand) bool { return o.ID == id })
+	}
+	// One of its own that is gone may have been off.
+	if on != 0 && !listed(on) {
+		if _, err := ps.taskRow(ctx, on); err != nil {
+			return false
 		}
-		for _, o := range more {
-			if !slices.ContainsFunc(tasks, func(in entity.Task) bool { return in.ID == o.ID }) {
-				tasks = append(tasks, o)
+	}
+	if given.id != 0 && !given.at.Before(since) && !listed(given.id) {
+		return false
+	}
+	// The human's own is an agent's only once one took it up.
+	its := func(o entity.TaskInHand) bool {
+		return o.WorkspaceID == ps.workspaceID && ps.runsAgent(agent, o.ChosenAgentID) && (o.Assignee != "human" || o.ChosenAgentID != 0 || o.TakenUp)
+	}
+	working, givenWaits := false, false
+	for _, o := range tasks {
+		working = working || its(o) && o.Status == "ongoing" && !o.StartedSince
+		givenWaits = givenWaits || its(o) && o.Status == "notstarted" && o.ID == given.id
+	}
+	mayBeFor := func(o entity.TaskInHand) bool {
+		late := !o.UpdatedAt.Before(since)
+		if o.ID == t.ID || late && (o.TakenUp || o.ID == on || o.ID == given.id) {
+			return true // whatever became of it: closed, handed on, moved
+		}
+		if !its(o) {
+			return false
+		}
+		switch o.Status {
+		case "ongoing":
+			return true
+		case "blocked":
+			return late || !working
+		case "completed", "rejected", "paused":
+			return late
+		case "notstarted":
+			if o.Assignee == "human" {
+				return false
 			}
+			if o.ID == given.id {
+				return !working || !given.at.Before(since)
+			}
+			// Any, while it is not known which one the agent was given by then.
+			return !working && !givenWaits || given.at.After(asked)
 		}
+		return false
 	}
-	k, on, err := ps.lastHeld(ctx, sessID, t)
-	held = k.id != 0
-	switch {
-	case err != nil:
-		add(nil, false)
-		return tasks, false
-	case held && on.ID == t.ID && on.Status == "ongoing":
-		add(ps.helperTookLater(ctx, sessID, k))
-		return tasks, true
-	case held:
-		add([]entity.Task{on}, true)
-	case t.Status == "ongoing" && t.ChosenAgentID != 0 && ps.mayBeIts(sessID, t) && time.Since(ps.startedAt) >= reconnectGrace:
-		add(ps.otherOngoing(ctx, sessID, t)) // as surelyStillOn
-		return tasks, false
-	}
-	// The human's own counts only once an agent had it.
-	agents := func(o entity.Task) bool {
-		return o.Assignee != "human" || o.ChosenAgentID != 0 || o.Status == "ongoing" && ps.takenUp(o.ID)
-	}
-	add(ps.maybeOn(ctx, sessID, agents, "ongoing", "blocked", "notstarted"))
-	since := ps.startedAt.Add(-reconnectGrace)
-	if held {
-		since = k.at
-	}
-	add(ps.endedSince(ctx, sessID, since, held && on.Status == "ongoing"))
-	return tasks, held
-}
-
-// endedSince lists what a session may still run a command for although it was
-// closed, or handed on, since; with own, only of those it took up here. read is
-// false when one is gone or cannot be read.
-func (ps *WorkspaceServer) endedSince(ctx context.Context, sessID string, since time.Time, own bool) (ended []entity.Task, read bool) {
-	var closed []entity.Task
-	if !own {
-		var err error
-		// The latest first, so a full list is whole when its last is from before.
-		closed, err = ps.listTasks(ctx, ListTasksFilter{Status: []string{"completed", "rejected"}, Limit: maybeOnLimit})
-		if err != nil || len(closed) >= maybeOnLimit && !closed[len(closed)-1].UpdatedAt.Before(since) {
-			return nil, false
-		}
-	}
-	for _, lost := range ps.lostBySession(sessID) {
-		if lost.at.Before(since) {
-			continue
-		}
-		o, err := ps.taskRow(ctx, lost.id)
-		if err != nil {
-			return nil, false
-		}
-		ended = append(ended, o)
-	}
-	for _, k := range ps.takenBySession(sessID) {
-		o, err := ps.taskRow(ctx, k.id)
-		if err != nil {
-			return nil, false
-		}
-		if !k.stillHas(o) && !o.UpdatedAt.Before(since) {
-			ended = append(ended, o)
-		}
-	}
-	for _, o := range closed {
-		if !o.UpdatedAt.Before(since) && ps.mayBeIts(sessID, o) && (o.Assignee != "human" || o.ChosenAgentID != 0) {
-			ended = append(ended, o)
-		}
-	}
-	return ended, true
-}
-
-// laterAllow reports whether each task a session took up after k, and has no
-// more, allowed all while it had it: it may still run a command for one of them.
-// One a person took from it, or that cannot be read, did not.
-func (ps *WorkspaceServer) laterAllow(ctx context.Context, sessID string, k takenTask) bool {
-	var ids []int64
-	for _, later := range ps.takenBySession(sessID) {
-		if later.n > k.n {
-			ids = append(ids, later.id)
-		}
-	}
-	for _, lost := range ps.lostBySession(sessID) {
-		if lost.at.After(k.at) {
-			ids = append(ids, lost.id)
-		}
-	}
-	return !slices.ContainsFunc(ids, func(id int64) bool {
-		o, err := ps.taskRow(ctx, id)
-		closing, _ := ps.takenBy(ctx, id)
-		return err != nil || closing != 0 || !o.AllowAllCommands || o.Assignee == "human" || !ps.mayBeIts(sessID, o)
+	return !slices.ContainsFunc(tasks, func(o entity.TaskInHand) bool {
+		return mayBeFor(o) && (!o.AllowAllCommands || o.Assignee == "human" ||
+			o.ID != t.ID && o.GivenBackAt != nil && asked.Before(*o.GivenBackAt)) // t's own is waitedForHuman's
 	})
 }
 
-// lostTask is a task another session took up from the one that had it, 0 for
-// those no longer remembered.
-type lostTask struct {
-	id int64
-	at time.Time
+// agentIDs are what tasks, and their history, may name an agent by.
+func (ps *WorkspaceServer) agentIDs(agent *agentlink.ClientInfo) []int64 {
+	if ps.agentSessions == nil {
+		return nil
+	}
+	ids := []int64{ps.agentSessions.AgentID(agent.Name), ps.agentSessions.AgentID(agent.Agent)}
+	return slices.DeleteFunc(ids, func(id int64) bool { return id == 0 }) // 0 names nobody
 }
 
-// lostKept is how many of them are remembered of a session.
-const lostKept = 50
-
-// loseLocked notes one. The caller holds sessionTasksMu.
-func (ps *WorkspaceServer) loseLocked(sessID string, t lostTask) {
-	if ps.sessionLost == nil {
-		ps.sessionLost = map[string][]lostTask{}
-	}
-	lost := append(ps.sessionLost[sessID], t)
-	if len(lost) > lostKept {
-		lost = lost[1:]
-		lost[0].id = 0
-	}
-	ps.sessionLost[sessID] = lost
-}
-
-func (ps *WorkspaceServer) lostBySession(sessID string) []lostTask {
-	ps.sessionTasksMu.RLock()
-	defer ps.sessionTasksMu.RUnlock()
-	return slices.Clone(ps.sessionLost[sessID])
-}
-
-// takenUp reports whether any session, a helper or a person's message took a
-// task up, or may have.
-func (ps *WorkspaceServer) takenUp(taskID int64) bool {
-	ps.sessionTasksMu.RLock()
-	defer ps.sessionTasksMu.RUnlock()
-	if ps.takenForgot > 0 {
-		return true
-	}
-	for _, tasks := range ps.sessionTaken {
-		if slices.ContainsFunc(tasks, func(k takenTask) bool { return k.id == taskID }) {
-			return true
+// askedAt is when a call shown on t was first asked for, before a restart too.
+func (c *permissionCall) askedAt(t entity.Task) time.Time {
+	at := c.filedAt
+	for _, m := range t.Messages {
+		if card := cardOf(m); m.CreatedAt.Before(at) && card.Type == messageTypePermission && card.RequestID == c.p.RequestID &&
+			(card.Status == "pending" || card.Expired) && card.asksFor(c.p) {
+			at = m.CreatedAt
 		}
 	}
-	return false
+	return at
 }
 
-// noteGiven notes the not started task a session was given: pushed to it, or
-// read as its next.
+// givenTask is the not started task a session was given last: pushed to it, or
+// read as its next. left says that it took up, or replied in, another since.
+type givenTask struct {
+	id   int64
+	at   time.Time
+	left bool
+}
+
 func (ps *WorkspaceServer) noteGiven(sessID string, taskID int64) {
 	if sessID == "" {
 		return
@@ -228,23 +135,23 @@ func (ps *WorkspaceServer) noteGiven(sessID string, taskID int64) {
 	ps.sessionTasksMu.Lock()
 	defer ps.sessionTasksMu.Unlock()
 	if ps.sessionGiven == nil {
-		ps.sessionGiven = map[string]int64{}
+		ps.sessionGiven = map[string]givenTask{}
 	}
-	ps.sessionGiven[sessID] = taskID
+	ps.sessionGiven[sessID] = givenTask{id: taskID, at: time.Now()}
 }
 
-func (ps *WorkspaceServer) givenTask(sessID string) int64 {
+func (ps *WorkspaceServer) givenTask(sessID string) givenTask {
 	ps.sessionTasksMu.RLock()
 	defer ps.sessionTasksMu.RUnlock()
 	return ps.sessionGiven[sessID]
 }
 
-// forgetGiven notes that a session replied in another task than it was given.
-func (ps *WorkspaceServer) forgetGiven(sessID string, repliedIn int64) {
-	ps.sessionTasksMu.Lock()
-	defer ps.sessionTasksMu.Unlock()
-	if ps.sessionGiven[sessID] != repliedIn {
-		delete(ps.sessionGiven, sessID)
+// leaveGivenLocked notes that a session went on to another task than it was
+// given. The caller holds sessionTasksMu.
+func (ps *WorkspaceServer) leaveGivenLocked(sessID string, to int64) {
+	if given, ok := ps.sessionGiven[sessID]; ok && given.id != to {
+		given.left = true
+		ps.sessionGiven[sessID] = given
 	}
 }
 
@@ -253,8 +160,8 @@ func (ps *WorkspaceServer) forgetGiven(sessID string, repliedIn int64) {
 // where nobody looks. One not found was moved away: what is asked for it is
 // refused, never put on another. One asked there already stays on its card.
 func (ps *WorkspaceServer) givenInstead(ctx context.Context, sessID string, p agentlink.PermissionRequest, taskID int64) int64 {
-	id := ps.givenTask(sessID)
-	if id == 0 || id == taskID {
+	given := ps.givenTask(sessID)
+	if given.id == 0 || given.left || given.id == taskID {
 		return taskID
 	}
 	if taskID != 0 {
@@ -262,9 +169,9 @@ func (ps *WorkspaceServer) givenInstead(ctx context.Context, sessID string, p ag
 			return taskID
 		}
 	}
-	t, err := ps.taskRow(ctx, id)
+	t, err := ps.taskRow(ctx, given.id)
 	if err != nil || t.Status != "notstarted" || t.Assignee == "human" || t.ChosenAgentID != 0 && !ps.names(sessID, t) {
 		return taskID
 	}
-	return id
+	return given.id
 }
