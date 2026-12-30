@@ -395,6 +395,7 @@ type toolCallUpdate struct {
 	Content    []toolContent   `json:"content"`
 	Locations  []toolLocation  `json:"locations"`
 	RawOutput  json.RawMessage `json:"rawOutput"`
+	mcpCall    bool            // codex-acp marks it as an MCP call
 }
 
 // UnmarshalJSON takes a call with no name of its own by the one its _meta
@@ -413,6 +414,7 @@ func (u *toolCallUpdate) UnmarshalJSON(b []byte) error {
 	*u = toolCallUpdate(w.plain)
 	var meta struct {
 		ToolName string `json:"toolName"`
+		MCPCall  bool   `json:"is_mcp_tool_call"`
 		Goose    struct {
 			ToolCall struct {
 				ToolName string `json:"toolName"`
@@ -428,6 +430,7 @@ func (u *toolCallUpdate) UnmarshalJSON(b []byte) error {
 			return nil
 		}
 	}
+	u.mcpCall = meta.MCPCall
 	return nil
 }
 

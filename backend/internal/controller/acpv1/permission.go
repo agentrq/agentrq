@@ -57,22 +57,9 @@ func (e *engineV1) requestPermission(ctx context.Context, params json.RawMessage
 		return cancelled, nil
 	}
 	known := s.proj.toolCall(req.ToolCall.ToolCallID)
-	title, rawInput := describeToolCall(known, req.ToolCall)
-	name := deref(req.ToolCall.Name)
-	if called, args, ok := providerCall(rawInput); ok {
-		rawInput = args
-		if name == "" {
-			name = called
-		}
-	}
-	if name == "" {
-		name = known.name
-	}
-	kind := deref(req.ToolCall.Kind)
-	if kind == "" {
-		kind = known.kind
-	}
-	if _, ours := e.ownTool(title, name); ours {
+	call := describeToolCall(known, req.ToolCall)
+	title, name, kind, rawInput := call.label(), call.name, call.kind, call.rawInput
+	if _, ours := e.ownTool(call); ours {
 		return requestPermissionResponse{Outcome: allowOwnTool(req.Options)}, nil
 	}
 	if e.taskOf(s) == 0 {
@@ -370,20 +357,20 @@ func (e *engineV1) permissionWait() time.Duration {
 	return e.lim.permission
 }
 
-// describeToolCall names a call the way the card shows it: the request's own
-// title, else what an earlier tool_call update said, else its name, else
-// "Unknown Tool" — some agents send the request with nothing but the id.
-func describeToolCall(known toolCall, tc toolCallUpdate) (string, json.RawMessage) {
-	raw := tc.RawInput
-	if len(raw) == 0 || string(raw) == "null" || (string(raw) == "{}" && len(known.rawInput) > 0) {
-		raw = known.rawInput
-	}
-	for _, title := range []string{deref(tc.Title), known.title, deref(tc.Name), known.name} {
-		if title != "" {
-			return title, raw
+// describeToolCall is a call the way its card shows it: what the request says of
+// it, else what an earlier tool_call update said. Some agents send the request
+// with nothing but the id.
+func describeToolCall(known toolCall, u toolCallUpdate) toolCall {
+	for _, said := range []**string{&u.Title, &u.Name, &u.Kind} {
+		if deref(*said) == "" {
+			*said = nil
 		}
 	}
-	return "Unknown Tool", raw
+	if string(u.RawInput) == "{}" && len(known.input) > 0 {
+		u.RawInput = nil
+	}
+	known.merge(u)
+	return known
 }
 
 func inputPreview(raw json.RawMessage) string {

@@ -37,10 +37,13 @@ const terminalOutput = "Output stayed in the agent's terminal."
 type toolCall struct {
 	id, title, name string
 	rawInput        json.RawMessage
-	row             int64  // the tool_calls row recorded for it, 0 for none yet
-	gated           bool   // a permission request asked about it, and owns its row
-	allowed         bool   // that request was answered with an allow option
-	shown           string // the status its row had when its turn was taken over
+	given           string          // the name the agent gave; name may be read from the input
+	input           json.RawMessage // as the agent sent it; rawInput is the arguments in it
+	mcpCall         bool            // the input came marked as an MCP call
+	row             int64           // the tool_calls row recorded for it, 0 for none yet
+	gated           bool            // a permission request asked about it, and owns its row
+	allowed         bool            // that request was answered with an allow option
+	shown           string          // the status its row had when its turn was taken over
 	kind            string
 	status          string // its last ACP status
 	locations       []toolLocation
@@ -296,17 +299,12 @@ func (tc *toolCall) merge(u toolCallUpdate) {
 		tc.title = *u.Title
 	}
 	if u.Name != nil {
-		tc.name = *u.Name
+		tc.given = *u.Name
 	}
 	if len(u.RawInput) > 0 && string(u.RawInput) != "null" {
-		tc.rawInput = u.RawInput
-		if name, args, ok := providerCall(u.RawInput); ok {
-			tc.rawInput = args
-			if u.Name == nil {
-				tc.name = name
-			}
-		}
+		tc.input, tc.mcpCall = u.RawInput, u.mcpCall
 	}
+	tc.readCall()
 	if u.Kind != nil {
 		tc.kind = *u.Kind
 	}
@@ -321,6 +319,23 @@ func (tc *toolCall) merge(u toolCallUpdate) {
 	}
 	if len(u.RawOutput) > 0 && string(u.RawOutput) != "null" {
 		tc.rawOutput = u.RawOutput
+	}
+}
+
+// readCall names a call the agent gave no name by the server and tool its title
+// and input state together. Read again at every update, or a request that asks
+// for another call under the same id would keep the first one's name.
+func (tc *toolCall) readCall() {
+	tc.name, tc.rawInput = tc.given, tc.input
+	if tc.given != "" {
+		return
+	}
+	read := providerCall
+	if tc.mcpCall {
+		read = markedCall
+	}
+	if name, args, ok := read(tc.title, tc.input); ok {
+		tc.name, tc.rawInput = name, args
 	}
 }
 
@@ -356,7 +371,7 @@ func (p *projector) request(u toolCallUpdate, asks string, own func(agentlink.Ta
 		delete(call.asked, "")
 	}
 	if r == nil {
-		r = &toolCall{id: call.id, title: call.title, name: call.name, kind: call.kind, asked: call.asked, activity: &activityStream{}}
+		r = &toolCall{id: call.id, title: call.title, given: call.given, input: call.input, mcpCall: call.mcpCall, kind: call.kind, asked: call.asked, activity: &activityStream{}}
 	}
 	call.asked[asks] = r
 	r.gated, r.taken = true, nil
@@ -484,7 +499,7 @@ func (p *projector) adopt(id string, c agentlink.TakenCall, asked bool, others m
 		tc.gated, tc.allowed = false, false
 	}
 	for asks, o := range others {
-		r := &toolCall{id: id, title: tc.title, name: tc.name, kind: tc.kind, asked: tc.asked, activity: &activityStream{}}
+		r := &toolCall{id: id, title: tc.title, name: tc.name, given: tc.given, input: tc.input, mcpCall: tc.mcpCall, kind: tc.kind, asked: tc.asked, activity: &activityStream{}}
 		r.take(o)
 		tc.asked[asks] = r
 	}
@@ -1462,7 +1477,7 @@ func (e *engineV1) keepCall(s *session, u toolCallUpdate) (toolCall, string, boo
 	defer s.proj.rows.Unlock()
 	e.adoptRow(s, u.ToolCallID)
 	tc := s.proj.rememberCall(u)
-	tool, ours := e.ownTool(tc.title, tc.name)
+	tool, ours := e.ownTool(tc)
 	if !ours {
 		tc.row = e.recordCall(s, tc, rowStatus(u.Status))
 		e.streamActivity(s, tc, isFinished(u.Status))
