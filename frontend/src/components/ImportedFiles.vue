@@ -9,18 +9,20 @@
      begun, how far it is (`now`), with a button that stops it. Names and hosts
      come from the file, so they are shown as text. -->
 <template>
-  <div v-if="found.fetch || found.left.length || started" data-test="import-files" class="text-xs text-gray-600 dark:text-zinc-300 max-w-prose space-y-1.5 break-words">
+  <div v-if="found.fetch || found.left.length || started" data-test="import-files" class="text-xs text-gray-600 dark:text-zinc-300 space-y-1.5 break-words">
     <p class="font-bold">Attachments and files of Pano docs:</p>
     <p v-if="!now && found.fetch" data-test="import-files-fetch">
       {{ plural(found.fetch) }} {{ found.fetch === 1 ? 'follows' : 'follow' }} once the import is done. This server fetches {{ found.fetch === 1 ? 'it' : 'them' }} from {{ inWords.format(found.from) }}.
     </p>
     <template v-if="started">
-      <p data-test="import-files-now" role="status">
-        {{ now.in.toLocaleString('en-US') }} of {{ plural(all) }} {{ all === 1 ? 'is' : 'are' }} here{{ now.waiting ? '. The rest is being fetched, which may take hours. You can leave this page.' : '.' }}
-      </p>
-      <button v-if="now.waiting" type="button" data-test="import-files-stop" :disabled="stopping" :class="CANCEL_BUTTON" @click="$emit('stop')">
-        {{ stopping ? 'Stopping…' : 'Stop fetching' }}
-      </button>
+      <div :class="ACTION_ROW">
+        <p data-test="import-files-now" class="min-w-0 flex-1" role="status">
+          {{ now.in.toLocaleString('en-US') }} of {{ plural(all) }} {{ all === 1 ? 'is' : 'are' }} here{{ now.waiting ? '. The rest is being fetched, which may take hours. You can leave this page.' : '.' }}
+        </p>
+        <button v-if="now.waiting" type="button" data-test="import-files-stop" :disabled="stopping" :class="[CANCEL_BUTTON, ACTION_ROW_BUTTON]" @click="$emit('stop')">
+          {{ stopping ? 'Stopping…' : 'Stop fetching' }}
+        </button>
+      </div>
       <div v-for="miss in now.missing" :key="`${miss.host} ${miss.why}`" data-test="import-files-missing">
         <p>{{ plural(miss.files) }} at {{ miss.host }} did not come, as {{ miss.why }}:</p>
         <ul class="list-disc pl-4 space-y-0.5 max-h-40 overflow-y-auto">
@@ -43,7 +45,7 @@
 
 <script setup>
 import { computed } from 'vue'
-import { CANCEL_BUTTON } from '../utils/formStyles'
+import { ACTION_ROW, ACTION_ROW_BUTTON, CANCEL_BUTTON } from '../utils/formStyles'
 
 const props = defineProps({
   found: { type: Object, default: () => ({ fetch: 0, from: [], left: [] }) },

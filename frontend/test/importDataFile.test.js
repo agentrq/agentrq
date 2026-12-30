@@ -15,6 +15,7 @@ import ExportData from '../src/components/ExportData.vue'
 import { forgetUser } from '../src/api'
 import ImportData from '../src/components/ImportData.vue'
 import { useToasts } from '../src/composables/useToasts'
+import { ACTION_ROW, ACTION_ROW_BUTTON } from '../src/utils/formStyles'
 
 const counts = {
   workspaces: 0, tasks: 0, messages: 0, memories: 0, presets: 0, panoDocs: 0, settings: 0, events: 0, triggers: 0, workflows: 0, skills: 0,
@@ -247,5 +248,45 @@ describe('exporting a file of an add-on\'s own', () => {
     await settle()
     expect(q('export-off')).toBeNull()
     expect(q('export-data')).not.toBeNull()
+  })
+})
+
+describe('where the buttons are', () => {
+  const buttons = (e) => [...e.querySelectorAll('button')].map((b) => b.dataset.test)
+  const classes = (e) => [...e.classList]
+
+  it('puts the export button on one row with what is said of it, at the right', async () => {
+    const { q } = await mount(ExportData, { kind: 'team', of: 't1' }, { default: () => h('p', 'All of it.') })
+    expect(classes(q('export-row'))).toEqual(expect.arrayContaining(ACTION_ROW.split(' ')))
+    expect(words(q('export-row'))).toBe('All of it. Export my data')
+    expect(classes(q('export-row').lastElementChild)).toEqual(expect.arrayContaining(ACTION_ROW_BUTTON.split(' ')))
+  })
+
+  it('keeps the export button at the right with nothing said beside it', async () => {
+    const { q } = await mount(ExportData, { kind: 'team', of: 't1' })
+    expect(q('export-row').children).toHaveLength(1)
+    expect(classes(q('export-data'))).toContain('sm:ml-auto')
+  })
+
+  it('still says what the file is where the export is switched off', async () => {
+    answers['GET /auth/user'] = [[200, { id: 'u1', exportsOff: ['team'] }]]
+    const { q } = await mount(ExportData, { kind: 'team', of: 't1' }, { default: () => h('p', 'All of it.') })
+    expect(words(q('export-row'))).toBe('All of it.')
+    expect(q('export-off')).not.toBeNull()
+  })
+
+  it('puts the import button on one row with its rules, and Cancel before Import at the right', async () => {
+    answers['POST /data/team/import?of=t1'] = [[200, { import: checked }]]
+    const { q } = await mount(ImportData, { kind: 'team', of: 't1' })
+    expect(classes(q('import-row'))).toEqual(expect.arrayContaining(ACTION_ROW.split(' ')))
+    expect(q('import-row').lastElementChild).toBe(q('import-data'))
+    expect(classes(q('import-data'))).toEqual(expect.arrayContaining(ACTION_ROW_BUTTON.split(' ')))
+
+    Object.defineProperty(q('import-file'), 'files', { value: [new File(['gz'], 't.json.gz')] })
+    q('import-file').dispatchEvent(new Event('change'))
+    await settle()
+    expect(q('import-data')).toBeNull()
+    expect(buttons(q('import-actions'))).toEqual(['import-cancel', 'import-confirm'])
+    expect(classes(q('import-actions'))).toContain('justify-end')
   })
 })

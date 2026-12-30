@@ -11,20 +11,24 @@
      the background, and how it ended is shown here, since a server may send no
      email. Also an add-on's own kind of file (`kind`), such as a team's,
      brought into the thing `of`; without it the import makes a new one. The
-     slot is what is said above it. -->
+     slot is what is said beside its button. -->
 <template>
   <div v-if="offered" class="space-y-2" data-test="import">
-    <p :class="HELP" class="max-w-prose" data-test="import-rules"><slot>
-      Bring in a file that Export my data downloaded, from this server or another. What is in your account stays. Your first import brings in everything in the file; after that, a file brings in only what was made after the file you imported last was exported.{{ maxBytes ? ` Imports take up to ${maxBytes >> 20} MB.` : '' }}
-    </slot></p>
-    <p v-if="!own" :class="HELP" class="max-w-prose" data-test="import-one-account">
-      Tasks and Pano docs can be in only one account on this server. If you imported them into another account here, delete that account first.
-    </p>
+    <div :class="ACTION_ROW" data-test="import-row">
+      <div class="min-w-0 flex-1 space-y-2">
+        <p :class="HELP" class="max-w-prose" data-test="import-rules"><slot>
+          Bring in a file that Export my data downloaded, from this server or another. What is in your account stays. Your first import brings in everything in the file; after that, a file brings in only what was made after the file you imported last was exported.{{ maxBytes ? ` Imports take up to ${maxBytes >> 20} MB.` : '' }}
+        </slot></p>
+        <p v-if="!own" :class="HELP" class="max-w-prose" data-test="import-one-account">
+          Tasks and Pano docs can be in only one account on this server. If you imported them into another account here, delete that account first.
+        </p>
+      </div>
+      <button v-if="!plan" type="button" data-test="import-data" :disabled="busy || underWay" :class="[SECONDARY_BUTTON, ACTION_ROW_BUTTON]" @click="input.click()">
+        <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M17 9l-5-5m0 0L7 9m5-5v12" /></svg>
+        {{ busy ? 'Checking…' : label }}
+      </button>
+    </div>
     <input ref="input" type="file" accept=".gz,application/gzip" class="hidden" data-test="import-file" @change="picked">
-    <button v-if="!plan" type="button" data-test="import-data" :disabled="busy || underWay" :class="SECONDARY_BUTTON" @click="input.click()">
-      <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M17 9l-5-5m0 0L7 9m5-5v12" /></svg>
-      {{ busy ? 'Checking…' : label }}
-    </button>
     <div v-if="plan" data-test="import-plan" role="region" aria-label="What this import does" class="text-xs text-gray-600 dark:text-zinc-300 max-w-prose space-y-1.5 break-words">
       <!-- Not there on a server from before it. First when no task or doc comes in. -->
       <p v-if="plan.counts.heldBack && noneComes" data-test="import-held" class="font-bold text-amber-700 dark:text-amber-400">No task or Pano doc of this file comes in. {{ plan.counts.heldBack }}</p>
@@ -82,14 +86,14 @@
       </div>
       <p v-for="note in plan.notes" :key="note" data-test="import-note" class="text-amber-700 dark:text-amber-400">{{ note }}</p>
       <DataNotes v-if="plan.addOnNotes?.length" :notes="plan.addOnNotes" data-test="import-add-on-notes" />
-      <div class="flex gap-2">
-        <button type="button" data-test="import-confirm" :disabled="busy" :class="PRIMARY_BUTTON" @click="confirm">
-          {{ busy ? 'Starting…' : 'Import' }}
-        </button>
-        <button type="button" data-test="import-cancel" :disabled="busy" :class="CANCEL_BUTTON" @click="plan = null">
-          Cancel
-        </button>
-      </div>
+    </div>
+    <div v-if="plan" :class="BUTTON_ROW" data-test="import-actions">
+      <button type="button" data-test="import-cancel" :disabled="busy" :class="CANCEL_BUTTON" @click="plan = null">
+        Cancel
+      </button>
+      <button type="button" data-test="import-confirm" :disabled="busy" :class="PRIMARY_BUTTON" @click="confirm">
+        {{ busy ? 'Starting…' : 'Import' }}
+      </button>
     </div>
     <p v-if="status" data-test="import-status" role="status" class="text-xs text-gray-600 dark:text-zinc-300 max-w-prose">{{ status }}</p>
     <!-- An earlier import's files may still be on their way. -->
@@ -114,7 +118,7 @@ import DataNotes from './DataNotes.vue'
 import ImportedFiles from './ImportedFiles.vue'
 import ImportedTexts from './ImportedTexts.vue'
 import ImportedWork from './ImportedWork.vue'
-import { CANCEL_BUTTON, HELP, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles'
+import { ACTION_ROW, ACTION_ROW_BUTTON, BUTTON_ROW, CANCEL_BUTTON, HELP, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles'
 
 const props = defineProps({
   kind: { type: String, default: 'account' },

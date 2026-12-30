@@ -163,6 +163,15 @@ export const ACTIONS =
 export const BUTTON_ROW = 'flex flex-wrap items-center justify-end gap-2';
 
 /**
+ * What a button does and the button, on one row: the text first, the button
+ * (ACTION_ROW_BUTTON) at the right, under the text on a phone. The button
+ * stays at the right with no text beside it, too.
+ */
+export const ACTION_ROW = 'flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-6';
+
+export const ACTION_ROW_BUTTON = 'shrink-0 self-end sm:self-auto sm:ml-auto';
+
+/**
  * Puts an ACTIONS band drawn inside a settings card's `p-4 sm:p-8` padding at
  * the card's foot, its full width, where Update Workspace's is.
  */
