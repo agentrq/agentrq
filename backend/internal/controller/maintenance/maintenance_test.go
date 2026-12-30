@@ -649,3 +649,37 @@ func TestAnOldReadChangesNothing(t *testing.T) {
 		}
 	}
 }
+
+// The command says why it did not wait to the end: it was stopped, or the
+// database went away. Maintenance stays on.
+func TestTheCommandGivesUp(t *testing.T) {
+	away := errors.New("away")
+	for name, cut := range map[string]func(s *server, stop func()) error{
+		"stopped": func(_ *server, stop func()) error { stop(); return context.Canceled },
+		"no database": func(s *server, _ func()) error {
+			s.repo.fail.Store(&away)
+			return away
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := serve(t, database(t), "a")
+			s.busy.Store(true)
+			ctx, stop := context.WithCancel(t.Context())
+			defer stop()
+			said, done := make(tellOf, 8), make(chan error, 1)
+			go func() { done <- Command(ctx, s.p, "on", "", nil, said) }()
+			<-said
+			want := cut(s, stop)
+			if err := <-done; !errors.Is(err, want) {
+				t.Errorf("got %v, want %v", err, want)
+			}
+			s.repo.fail.Store(nil)
+			if st, err := s.Status(t.Context()); err != nil || !st.Active() {
+				t.Errorf("%+v, %v", st, err)
+			}
+		})
+	}
+	if e := (&entity.MaintenanceError{Message: "No."}); e.Error() != "No." {
+		t.Error(e)
+	}
+}
