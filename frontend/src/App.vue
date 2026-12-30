@@ -160,18 +160,14 @@
           <div v-if="!isCollapsed || isMobileMenuOpen" class="p-2 border-gray-200/50 dark:border-zinc-600/50">
             <span class="text-[11px] font-medium text-gray-500 dark:text-zinc-400">Overview</span>
           </div>
-          <router-link to="/"
-              @mouseenter="showTooltip($event, 'Workspaces')" @mouseleave="hideTooltip"
-              class="flex items-center gap-2.5 px-2 py-1.5 text-xs transition-all duration-150 rounded-md"
-              :class="[
-                (isCollapsed && !isMobileMenuOpen) ? 'justify-center' : '',
-                $route.path === '/' ? 'bg-gray-200 dark:bg-zinc-800 text-black dark:text-white' : 'text-gray-500 dark:text-zinc-400 hover:bg-gray-200 dark:hover:bg-zinc-700 hover:text-gray-900 dark:hover:text-zinc-50'
-              ]">
+          <!-- Folded, there is no room for the workspaces: this unfolds them. -->
+          <button v-if="isCollapsed && !isMobileMenuOpen" type="button" data-test="sidebar-unfold-workspaces" aria-label="Workspaces"
+              @click="hideTooltip(); isCollapsed = false" @mouseenter="showTooltip($event, 'Workspaces')" @mouseleave="hideTooltip"
+              class="w-full flex items-center justify-center px-2 py-1.5 text-xs transition-all duration-150 rounded-md text-gray-500 dark:text-zinc-400 hover:bg-gray-200 dark:hover:bg-zinc-700 hover:text-gray-900 dark:hover:text-zinc-50">
             <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
               <path stroke-linecap="round" stroke-linejoin="round" :d="WORKSPACE_ICON" />
             </svg>
-            <span v-if="!isCollapsed || isMobileMenuOpen">Workspaces</span>
-          </router-link>
+          </button>
 
           <router-link to="/pano"
               @mouseenter="showTooltip($event, 'Pano')" @mouseleave="hideTooltip"
@@ -204,9 +200,13 @@
             <span v-if="!isCollapsed || isMobileMenuOpen">Tasks</span>
           </router-link>
 
-          <template v-if="workspaces.length > 0 && (!isCollapsed || isMobileMenuOpen)">
-            <div class="p-2 border-gray-200/50 dark:border-zinc-600/50">
+          <template v-if="!isCollapsed || isMobileMenuOpen">
+            <div class="flex items-center justify-between py-2 pl-2 pr-[5px]">
               <span class="text-[11px] font-medium text-gray-500 dark:text-zinc-400">Workspaces</span>
+              <router-link to="/workspaces/new" data-test="sidebar-new-workspace" title="New workspace" aria-label="New workspace"
+                  class="size-5 -my-1 flex items-center justify-center rounded text-gray-500 dark:text-zinc-400 hover:bg-gray-200 dark:hover:bg-zinc-700 hover:text-gray-900 dark:hover:text-zinc-50">
+                <svg class="size-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 5v14M5 12h14" /></svg>
+              </router-link>
             </div>
 
             <SidebarWorkspaces :workspaces="workspaces" :overview="taskOverview" :show-tooltip="showTooltip" :hide-tooltip="hideTooltip" />
