@@ -5,16 +5,15 @@
 -->
 <script setup>
 /**
- * What the agent's terminal showed, as plain text: never Markdown or HTML,
- * since an agent's screen can hold what anyone wrote.
+ * That a question waits in the agent's terminal, in one line and without its
+ * text, and a stopped agent's last screen, as plain text: never Markdown or
+ * HTML, since an agent's screen can hold what anyone wrote.
  */
-import { computed, ref } from 'vue'
+import { computed } from 'vue'
 import { withClock } from '../composables/useTimeFormat'
-import TerminalQuestionText from './TerminalQuestionText.vue'
 
 const props = defineProps({
   asking: Boolean,
-  question: { type: String, default: '' },
   screen: { type: String, default: '' },
   screenAt: { type: String, default: null },
   // Where the terminal is; empty while there is none to open.
@@ -25,9 +24,6 @@ const props = defineProps({
 const when = computed(() => (props.screenAt
   ? new Date(props.screenAt).toLocaleTimeString([], withClock({ hour: '2-digit', minute: '2-digit' }))
   : ''))
-
-// One line until the person opens it; the next question keeps their choice.
-const questionShown = ref(false)
 </script>
 
 <template>
@@ -39,10 +35,7 @@ const questionShown = ref(false)
       <span class="min-w-0 truncate">{{ agent }} is waiting for you<span :class="to ? 'hidden @min-[28rem]:inline' : ''"> in its terminal</span></span>
       <RouterLink v-if="to" :to="to" data-testid="terminal-question-open"
                   class="shrink-0 underline underline-offset-2">Open terminal</RouterLink>
-      <button v-if="question" type="button" data-testid="terminal-question-toggle" :aria-expanded="questionShown"
-              class="shrink-0 underline underline-offset-2" @click="questionShown = !questionShown">{{ questionShown ? 'Hide' : 'Show' }}</button>
     </div>
-    <TerminalQuestionText v-if="question && questionShown" :text="question" data-testid="terminal-question-text" class="mt-1.5" />
   </div>
   <details v-else-if="screen" data-testid="terminal-last-screen"
            class="px-3 py-2 border-b border-gray-100 dark:border-zinc-800 text-[11px] font-medium text-gray-500 dark:text-zinc-400">
