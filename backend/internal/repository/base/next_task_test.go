@@ -23,7 +23,7 @@ func TestGetNextTaskKeepsToTheAgentsAskedFor(t *testing.T) {
 
 func keepsToTheAgentsAskedFor(t *testing.T, db *gorm.DB, repo Repository) {
 	t.Helper()
-	if err := db.AutoMigrate(&model.Task{}); err != nil {
+	if err := db.AutoMigrate(&model.Task{}, &model.TaskBlocker{}); err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.Background()

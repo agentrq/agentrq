@@ -524,6 +524,23 @@ type Repository interface {
 	// GetNextTask is the agent task waiting longest to be started among those
 	// naming one of agentIDs, 0 standing for no agent.
 	GetNextTask(ctx context.Context, workspaceID int64, userID int64, agentIDs []int64) (model.Task, error)
+	// ChangeTaskBlockers adds and removes what t waits on, all or nothing. It
+	// is ErrVersionConflict when t's status is no longer t.IfStatus, a
+	// *dataerr.BlockerLoop when tasks would wait on each other, and
+	// dataerr.ErrTooManyBlockers when t would wait on more than limit.
+	ChangeTaskBlockers(ctx context.Context, t model.Task, add, remove []int64, limit int64) error
+	// ListTaskBlockers is the tasks taskID waits on, and those waiting on it,
+	// each with only its id, workspace, title and status.
+	ListTaskBlockers(ctx context.Context, userID, taskID int64) (blockedBy, blocks []model.Task, err error)
+	// ListWaitingTasks is the unfinished tasks waiting on blockerID, each with
+	// only its id, workspace and account.
+	ListWaitingTasks(ctx context.Context, blockerID int64) ([]model.Task, error)
+	// ListTaskRows is userID's tasks among ids, each with only its id,
+	// workspace, status and schedule.
+	ListTaskRows(ctx context.Context, userID int64, ids []int64) ([]model.Task, error)
+	// CountOpenBlockers is how many tasks not completed each of taskIDs waits
+	// on; one that waits on none is left out.
+	CountOpenBlockers(ctx context.Context, taskIDs []int64) (map[int64]int, error)
 	GetGlobalTaskStats(ctx context.Context, userID int64) (pending, scheduled int64, err error)
 
 	// Slack integration
@@ -1143,6 +1160,9 @@ func deleteWorkspaceRows(tx *gorm.DB, id int64, userID int64) ([]model.TaskAttac
 	if err := tx.Where("workspace_id = ?", id).Delete(&model.PanoDocTask{}).Error; err != nil {
 		return nil, err
 	}
+	if err := tx.Where("task_id IN (?) OR blocker_id IN (?)", taskIDs, taskIDs).Delete(&model.TaskBlocker{}).Error; err != nil {
+		return nil, err
+	}
 	if err := runHooks(hooks.tasksDeleted, func(f func(*gorm.DB, any) error) error { return f(tx, taskIDs) }); err != nil {
 		return nil, err
 	}
@@ -1193,6 +1213,9 @@ func deleteWorkspaceRows(tx *gorm.DB, id int64, userID int64) ([]model.TaskAttac
 			if err := tx.Where("task_id IN ?", late).Delete(m).Error; err != nil {
 				return nil, err
 			}
+		}
+		if err := tx.Where("task_id IN ? OR blocker_id IN ?", late, late).Delete(&model.TaskBlocker{}).Error; err != nil {
+			return nil, err
 		}
 		for _, m := range []any{&model.TaskPlan{}, &model.TaskAgentSession{}} {
 			if err := tx.Where("id IN ?", late).Delete(m).Error; err != nil {
@@ -1544,6 +1567,9 @@ func createTask(tx *gorm.DB, t *model.Task) error {
 	if err := namePeople(tx, t); err != nil {
 		return err
 	}
+	if err := addTaskBlockers(tx, t.UserID, t.ID, t.BlockerTaskIDs, t.CreatedAt); err != nil {
+		return err
+	}
 	return recordTaskStateTransition(tx, *t, model.TaskStateNone, model.TaskStateFromStatus(t.Status))
 }
 
@@ -1633,6 +1659,8 @@ type TaskFilter struct {
 	// WithPaused lists a paused schedule among the scheduled tasks Status asks
 	// for, and another paused task among the not started ones.
 	WithPaused bool
+	// Ready leaves out the tasks waiting on another that is not completed.
+	Ready bool
 }
 
 func (r *repository) ListTasks(ctx context.Context, req TaskFilter, userID int64) ([]model.Task, error) {
@@ -1676,6 +1704,9 @@ func (r *repository) listTasks(ctx context.Context, q *gorm.DB, req TaskFilter, 
 		q = q.Where("status = ?", req.Status[0])
 	} else if len(req.Status) > 0 {
 		q = q.Where("status IN ?", req.Status)
+	}
+	if req.Ready {
+		q = q.Where(notHeld)
 	}
 	if req.Search != "" {
 		// LIKE's own wildcards in Search are matched literally.
@@ -1831,6 +1862,7 @@ func (r *repository) GetNextTask(ctx context.Context, workspaceID int64, userID 
 		Where("workspace_id = ? AND user_id = ? AND status = ? AND assignee = ?", workspaceID, userID, "notstarted", "agent").
 		// A row older than the column holds NULL: it names no agent.
 		Where("COALESCE(agent_id, 0) IN ?", agentIDs).
+		Where(notHeld).
 		Order(fmt.Sprintf("%s ASC, id ASC", sortExpr)).
 		First(&t).Error
 
@@ -2200,6 +2232,9 @@ func deleteTask(tx *gorm.DB, workspaceID, taskID, userID int64) ([]model.TaskAtt
 		return nil, err
 	}
 	if err := tx.Where("task_id = ?", taskID).Delete(&model.PanoDocTask{}).Error; err != nil {
+		return nil, err
+	}
+	if err := tx.Where("task_id = ? OR blocker_id = ?", taskID, taskID).Delete(&model.TaskBlocker{}).Error; err != nil {
 		return nil, err
 	}
 	if err := runHooks(hooks.tasksDeleted, func(f func(*gorm.DB, any) error) error { return f(tx, []int64{taskID}) }); err != nil {

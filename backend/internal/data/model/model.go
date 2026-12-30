@@ -74,6 +74,9 @@ type (
 		// have, and that no other task of its workspace is ongoing.
 		IfStatus      string `gorm:"-"`
 		IfNoneOngoing bool   `gorm:"-"`
+		// BlockerTaskIDs are the tasks a new task waits on, written with its
+		// row as TaskBlockers.
+		BlockerTaskIDs []int64 `gorm:"-"`
 		// StatusChanged says the write returning this task changed its
 		// status, compared under the row's lock. Not stored.
 		StatusChanged bool `gorm:"-"`
