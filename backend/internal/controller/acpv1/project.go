@@ -38,6 +38,7 @@ type toolCall struct {
 	id, title, name string
 	rawInput        json.RawMessage
 	given           string          // the name the agent gave; name may be read from the input
+	own             string          // our own tool its last request was allowed as: for its row, never for another request
 	input           json.RawMessage // as the agent sent it; rawInput is the arguments in it
 	mcpCall         bool            // the input came marked as an MCP call
 	row             int64           // the tool_calls row recorded for it, 0 for none yet
@@ -95,7 +96,23 @@ var toolKindNames = map[string]string{
 // else its title when that is one word, as an MCP tool's is. A title is often
 // the whole command, which the description keeps; it is no name.
 func (tc toolCall) toolName() string {
+	if tc.name == "" && (!tc.statesInput() || notOurs(tc)) {
+		if kind, ok := toolKindNames[tc.kind]; ok {
+			return kind
+		}
+		if strings.Contains(strings.ToLower(tc.title), "agentrq") {
+			return "Unknown Tool" // the workspace takes a call by our tool's name for ours
+		}
+	}
 	return toolNameOf(tc.name, tc.kind, tc.title)
+}
+
+// statesInput reports whether the agent said what the call was given. Without
+// it nothing tells a title that names a tool from one that is a command, or the
+// model's words. Our tools take an object, and a command is never empty.
+func (tc toolCall) statesInput() bool {
+	var in map[string]json.RawMessage
+	return json.Unmarshal(tc.input, &in) == nil && (len(in) > 0 || tc.kind != "execute")
 }
 
 func toolNameOf(name, kind, title string) string {
@@ -416,6 +433,19 @@ func (tc *toolCall) otherOpen() (last *toolCall) {
 		}
 	}
 	return last
+}
+
+// allowedOwn remembers the tool of ours a call was allowed as, "" for a request
+// about anything else: what the agent reports of it next may not say.
+func (p *projector) allowedOwn(id, tool string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	switch el := p.calls[id]; {
+	case el != nil:
+		el.Value.(*toolCall).own = tool
+	case tool != "":
+		p.keep(&toolCall{id: id, own: tool, activity: &activityStream{}})
+	}
 }
 
 // setRequestRow remembers the row recorded for a request.
@@ -1478,7 +1508,10 @@ func (e *engineV1) keepCall(s *session, u toolCallUpdate) (toolCall, string, boo
 	e.adoptRow(s, u.ToolCallID)
 	tc := s.proj.rememberCall(u)
 	tool, ours := e.ownTool(tc)
-	if !ours {
+	if !ours && tc.own != "" {
+		tool, ours = tc.own, true
+	}
+	if !ours || tc.row != 0 { // one that has a row, from before it said so, is seen to its end
 		tc.row = e.recordCall(s, tc, rowStatus(u.Status))
 		e.streamActivity(s, tc, isFinished(u.Status))
 	}
