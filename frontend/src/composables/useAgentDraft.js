@@ -128,17 +128,27 @@ export function withDraft(thread, draft) {
  */
 export function useAgentDraft(taskId, onEvent) {
   const draft = ref(null)
+  // Whether a frame has moved the draft on since the read was sent.
+  let moved = false
 
-  /** Starts from a task read: its draft so far, or none. */
-  function seed(snapshot) {
+  /** A task read is sent: from here on, a frame is newer than its answer. */
+  function asked() {
+    moved = false
+  }
+
+  /** Starts from a task read: its draft so far, or none. `kept`: not over a newer one. */
+  function seed(snapshot, { kept = false } = {}) {
+    if (kept && moved) return
     draft.value = snapshot ? wholeDraft(snapshot) : null
   }
 
   onEvent((event) => {
     if (event.type !== 'agent.draft' || event.payload.taskId !== unref(taskId)) return
-    draft.value = applyDraftFrame(draft.value, event.payload)
+    const next = applyDraftFrame(draft.value, event.payload)
+    if (event.payload.done || next?.text !== draft.value?.text) moved = true
+    draft.value = next
   })
   watch(() => unref(taskId), () => { draft.value = null })
 
-  return { draft, seed }
+  return { draft, seed, asked }
 }

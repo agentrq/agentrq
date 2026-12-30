@@ -1705,7 +1705,7 @@ const showHeader = ref(true);
 
 // A teammate's task's events come on your account stream, as team.<type>.
 const { connect, disconnect, events, isConnected, onEvent } = useEventBus(computed(() => (inMode.value ? '' : workspaceId.value)));
-const { draft: agentDraft, seed: seedAgentDraft } = useAgentDraft(taskId, onEvent);
+const { draft: agentDraft, seed: seedAgentDraft, asked: draftAsked } = useAgentDraft(taskId, onEvent);
 
 // The stream reopening (a drop, or the app back from the background) means
 // events may have been missed, and nothing replays them: re-read the task. On a
@@ -1716,7 +1716,7 @@ watch(isConnected, (now) => {
   if (streamOpenedFor === taskId.value) load();
   else {
     missed = true;
-    if (answered === taskId.value) lookAgain();
+    if (answered === taskId.value && !loading) load({ again: true, catchUp: true });
   }
   streamOpenedFor = taskId.value;
 });
@@ -1726,11 +1726,30 @@ watch(isConnected, (now) => {
 let missed = false;
 // The read under way takes the place of the task on screen, live events and all.
 let replacing = false;
+// What the stream told since a read that keeps it was sent: the task whole, or
+// calls of it. The answer is older, and must not put back what they changed.
+let toldTask = false;
+let toldCalls = [];
+function readSent() {
+  missed = false;
+  toldTask = false;
+  toldCalls = [];
+  draftAsked();
+}
+function keepTold(answer) {
+  if (toldTask) return applyTaskUpdate(answer, task.value);
+  return applyTaskUpdate(task.value, toldCalls.reduce(upsertToolCall, answer));
+}
+const TASK_EVENTS = ['task.updated', 'task.created', 'reply.received', 'respond.ack', 'status.updated'];
 onEvent((event) => {
-  if (!loading || !replacing) return;
+  if (!loading) return;
   const { type, payload } = (inMode.value ? pageMode.event(event) : event) || {};
-  const id = type === 'toolCall.updated' ? payload?.toolCall?.taskId : type === 'messages.given' ? payload?.taskId : payload?.id;
-  if (id === taskId.value) missed = true;
+  const id = type === 'toolCall.updated' ? payload?.toolCall?.taskId
+    : ['messages.given', 'taskPlan.updated'].includes(type) ? payload?.taskId : payload?.id;
+  if (id !== taskId.value) return;
+  if (replacing) missed = true;
+  else if (type === 'toolCall.updated') toldCalls.push(payload.toolCall);
+  else if (TASK_EVENTS.includes(type)) toldTask = true;
 });
 
 const sortedMessages = computed(() => {
@@ -2172,7 +2191,7 @@ const { read, abandon, waiting } = useServerWait();
 async function loadModeTask({ again = false } = {}) {
   try {
     const res = await read(() => {
-      missed = false;
+      readSent();
       return pageMode.getTask(taskId.value);
     });
     const kept = again && answered === asked;
@@ -2180,7 +2199,7 @@ async function loadModeTask({ again = false } = {}) {
     databaseAway.value = false;
     modeWorkspace.value = res.workspace || { id: res.task.workspaceId, name: '' };
     modeOwner.value = res.owner || res.task.owner || null;
-    task.value = kept ? applyTaskUpdate(task.value, res.task) : res.task;
+    task.value = kept ? keepTold(res.task) : res.task;
     answered = asked;
     if (!kept) isDescriptionCollapsed.value = !res.task.body || !!res.task.messages?.length;
     stateTransitions.value = res.stateTransitions || [];
@@ -2266,7 +2285,7 @@ async function load({ again = false, catchUp = false } = {}) {
       tries += 1;
       const me = await fetchUser();
       const ws = await getWorkspace(workspaceId.value);
-      missed = false;
+      readSent();
       return [me, ws, await getTask(workspaceId.value, taskId.value)];
     });
     loading = false;
@@ -2282,14 +2301,15 @@ async function load({ again = false, catchUp = false } = {}) {
     // told more since this was read, and its reader keeps their place.
     const kept = again && answered === asked;
     answering = true;
-    task.value = kept ? applyTaskUpdate(task.value, tRes.task) : tRes.task;
+    task.value = kept ? keepTold(tRes.task) : tRes.task;
     answered = asked;
     if (!kept) isDescriptionCollapsed.value = !tRes.task.body || !!tRes.task.messages?.length;
     stateTransitions.value = tRes.stateTransitions || [];
     panoDocs.value = tRes.panoDocs || [];
     setBlockers(tRes);
-    seedAgentDraft(tRes.agentDraft);
-    cacheTask(sharedCache(), tRes.task);
+    seedAgentDraft(tRes.agentDraft, { kept });
+    // Kept, it is cached as merged.
+    if (!kept) cacheTask(sharedCache(), tRes.task);
     loadTaskPlan(workspaceId.value, taskId.value);
     nextTick(() => {
       answering = false;
@@ -2315,6 +2335,8 @@ async function load({ again = false, catchUp = false } = {}) {
       gone.value = true;
       followMove();
     } else loadFailed(err);
+    // Left to this read, and no turn's end may come to send it.
+    if (catchUp && answered === taskId.value && !agentWorking.value) sendNextQueued();
   }
 }
 
@@ -2839,7 +2861,7 @@ watch(events, (evts) => {
   // Nothing is drawn before the server's answer: what comes meanwhile is `missed`.
   if (answered !== taskId.value) return;
 
-  if (['task.updated', 'task.created', 'reply.received', 'respond.ack', 'status.updated'].includes(last.type)) {
+  if (TASK_EVENTS.includes(last.type)) {
     if (last.payload && last.payload.id === taskId.value) {
       // Merged, not assigned: a payload built without the task's tool calls
       // would otherwise wipe the trajectory — see useTaskEvents. The cache gets

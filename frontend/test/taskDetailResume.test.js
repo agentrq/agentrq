@@ -193,6 +193,7 @@ describe('TaskDetailView while its first read is under way', () => {
   it.each([
     ['a message', () => ({ type: 'task.updated', payload: said('Said meanwhile') })],
     ['a message given to the agent', () => ({ type: 'messages.given', payload: { taskId: 't1', messageIds: ['m1'] } })],
+    ['a plan', () => ({ type: 'taskPlan.updated', payload: { taskId: 't1', plan: null } })],
     ['a tool call', () => ({ type: 'toolCall.updated', payload: { toolCall: call(52) } })],
   ])('shows what came meanwhile, told of %s', async (_what, event) => {
     const el = await mount()
@@ -276,10 +277,10 @@ describe('TaskDetailView while its first read is under way', () => {
   it.each([
     ['holds a queued message when that read finds the agent at work', true],
     ['sends a queued message once that read finds the agent free', false],
-  ])('%s', async (_name, working) => {
+  ])('%s', async (name, working) => {
     const footer = { id: 'u1', sender: 'agent', text: '', createdAt: at(51), metadata: { type: 'agent_usage' } }
     const idle = { ...task(), messages: [...task().messages, footer] }
-    localStorage.setItem('agentrq:queued:ws1:t1', JSON.stringify([{ id: 1, key: 'k1', text: 'left', atts: [] }]))
+    localStorage.setItem('agentrq:queued:ws1:t1', JSON.stringify([{ id: 1, key: name, text: 'left', atts: [] }]))
     respondToTask.mockReset().mockReturnValue(new Promise(() => {}))
     getTask.mockReset()
       .mockImplementationOnce(() => new Promise((resolve) => { answer = () => resolve({ task: idle }) }))
@@ -289,6 +290,55 @@ describe('TaskDetailView while its first read is under way', () => {
     answer()
     await settle()
     expect(respondToTask.mock.calls.map((c) => c[3])).toEqual(working ? [] : ['left'])
+  })
+
+  it.each([
+    ['when that read fails', true],
+    ['when the turn ended before the stream opened', false],
+  ])('sends a queued message %s', async (name, fails) => {
+    const footer = { id: 'u1', sender: 'agent', text: '', createdAt: at(56), metadata: { type: 'agent_usage' } }
+    const idle = { ...task(), messages: [...task().messages, footer] }
+    const busy = said('Go on')
+    localStorage.setItem('agentrq:queued:ws1:t1', JSON.stringify([{ id: 1, key: name, text: 'left', atts: [] }]))
+    respondToTask.mockReset().mockReturnValue(new Promise(() => {}))
+    getTask.mockReset().mockImplementationOnce(() => new Promise((resolve) => { answer = () => resolve({ task: fails ? idle : busy }) }))
+    if (fails) getTask.mockRejectedValue(Object.assign(new Error('broken'), { status: 500 }))
+    else {
+      getTask.mockResolvedValue({ task: idle })
+      connect.mockReset()
+    }
+    await mount()
+    if (fails) tell({ type: 'task.updated', payload: idle })
+    answer()
+    await settle()
+    if (!fails) {
+      expect(respondToTask).not.toHaveBeenCalled()
+      isConnected.value = true
+      await settle()
+    }
+    expect(respondToTask.mock.calls.map((c) => c[3])).toEqual(['left'])
+  })
+
+  // The second read's answer is older than what the stream told since.
+  it.each([
+    ['the task', () => ({ type: 'task.updated', payload: { ...said('Said since'), title: 'Renamed since' } }), 'Renamed since'],
+    ['a tool call', () => ({ type: 'toolCall.updated', payload: { toolCall: { ...call(52), status: 'denied' } } }), 'Run the migration'],
+    ['a message given', () => ({ type: 'messages.given', payload: { taskId: 't1', messageIds: ['m1'] } }), 'Run the migration'],
+  ])('keeps what was told during the second read, of %s', async (_what, event, title) => {
+    const el = await mount()
+    let second
+    getTask.mockImplementationOnce(() => new Promise((resolve) => { second = () => resolve({ task: said('Said meanwhile') }) }))
+    tell({ type: 'task.updated', payload: said('Said meanwhile') })
+    answer()
+    await settle()
+    tell(event())
+    await settle()
+    const cached = cacheTask.mock.calls.length
+    second()
+    await settle()
+    expect(el.querySelector('[data-test="task-title"]').textContent.trim()).toBe(title)
+    // The older answer never goes over the merged copy on this device.
+    expect(cacheTask.mock.calls).toHaveLength(cached)
   })
 
   it('leaves the stream when there is no such task', async () => {
