@@ -125,6 +125,7 @@ type WorkspaceServer struct {
 	registerTaskAgent  RegisterTaskAgentFunc
 	getTask            GetTaskFunc
 	getTaskRow         GetTaskFunc
+	hasOpenBlockers    func(ctx context.Context, taskID int64) (bool, error) // see SetOpenBlockers
 	// emptyField empties what ToldOfDeny ticks off; nil ticks nothing off.
 	emptyField func(ctx context.Context, taskID, messageID int64, field string) error
 	// blockAfterDeny is BlockAfterDeny's write; nil blocks nothing.
@@ -878,6 +879,9 @@ func (ps *WorkspaceServer) SendChannelNotification(ctx context.Context, taskID i
 	if t.Assignee == "human" || t.Status == "paused" {
 		return
 	}
+	if t.Status == "notstarted" && ps.waitsOnTask(ctx, taskID) {
+		return
+	}
 	if t.Status == "ongoing" {
 		ps.noteMessaged(t)
 	}
@@ -1432,6 +1436,9 @@ func (ps *WorkspaceServer) prepareTerminalFor(ctx context.Context, task entity.T
 // immediately, rather than waiting for StartPoller. They pass only what
 // prepareTerminalFor reads, and the agent the task names is read here.
 func (ps *WorkspaceServer) PrepareTerminalForTask(ctx context.Context, taskID int64, clearContext bool) {
+	if t := ps.routedTask(ctx, taskID); t.Status == "notstarted" && ps.waitsOnTask(ctx, taskID) {
+		return // it is not pushed either, and the agent is on something else
+	}
 	ps.prepareTerminalFor(ctx, entity.Task{ID: taskID, ClearContext: clearContext, ChosenAgentID: ps.taskAgentID(ctx, taskID)})
 }
 
@@ -1624,6 +1631,7 @@ func (ps *WorkspaceServer) pollOnce(tasks TaskLister) int64 {
 	pendingReq := ListTasksFilter{
 		Status:   []string{"notstarted"},
 		Assignee: "agent",
+		Ready:    true,
 	}
 	pendingTasks, err := tasks.ListTasks(context.Background(), pendingReq)
 	if err != nil {

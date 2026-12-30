@@ -62,6 +62,10 @@ func newTestController(t *testing.T) *testEnv {
 	}
 	repo.EXPECT().AgentTokenNumber(gomock.Any(), gomock.Any()).
 		DoAndReturn(func(context.Context, int64) (int64, error) { return env.number, env.numberErr }).AnyTimes()
+	// No task waits on another, but in the tests of those that do, which have a
+	// database of their own.
+	repo.EXPECT().ListTaskBlockers(gomock.Any(), gomock.Any(), gomock.Any()).AnyTimes()
+	repo.EXPECT().CountOpenBlockers(gomock.Any(), gomock.Any()).AnyTimes()
 	return env
 }
 

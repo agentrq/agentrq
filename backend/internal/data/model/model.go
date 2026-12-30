@@ -1318,6 +1318,9 @@ const (
 	// An account's data imported: only one that is done is stored. Emitted by
 	// the backend, workspace 0.
 	ActionIDAccountImport
+	// What a task waits on changed, a new task's first ones included. Emitted
+	// by the backend.
+	ActionIDTaskBlockersUpdate
 )
 
 // SubActionID names which tool, resource or prompt an ActionIDMCPToolCall,

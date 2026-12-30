@@ -43,7 +43,10 @@ func (p *pausedCrud) StartPausedTasks(_ context.Context, rq entity.StartPausedTa
 	task := func(id, workspace int64, status string) entity.Task {
 		return entity.Task{ID: id, WorkspaceID: workspace, Status: status, Assignee: "agent"}
 	}
-	return &entity.StartPausedTasksResponse{Tasks: []entity.Task{task(5, 1, "cron"), task(6, 2, "notstarted"), task(7, 2, "notstarted"), task(8, 3, "notstarted")}}, p.err
+	waits := task(4, 3, "notstarted")
+	waits.WaitingOn = new(int)
+	*waits.WaitingOn = 1
+	return &entity.StartPausedTasksResponse{Tasks: []entity.Task{waits, task(5, 1, "cron"), task(6, 2, "notstarted"), task(7, 2, "notstarted"), task(8, 3, "notstarted")}}, p.err
 }
 
 // ListTasks says every agent is at work, so none is sent anything.
@@ -116,7 +119,7 @@ func TestPausedWorkOverREST(t *testing.T) {
 	}
 
 	status, body := sendPaused(t, h, account, account, http.MethodPost, `{"taskIds":["00000000005","00000000006"]}`)
-	if status != http.StatusOK || body != `{"started":["00000000005","00000000006","00000000007","00000000008"]}` {
+	if status != http.StatusOK || body != `{"started":["00000000004","00000000005","00000000006","00000000007","00000000008"]}` {
 		t.Errorf("started: %d %s", status, body)
 	}
 	if rq := c.started; rq.All || !slices.Equal(rq.TaskIDs, []int64{5, 6}) || rq.UserID != account || rq.PersonID != account {

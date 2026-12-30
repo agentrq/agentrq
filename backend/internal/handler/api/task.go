@@ -44,6 +44,7 @@ const (
 	_routePathScheduled   = "/workspaces/:id/tasks/:taskID/scheduled"
 	_routePathAssignee    = "/workspaces/:id/tasks/:taskID/assignee"
 	_routePathTitle       = "/workspaces/:id/tasks/:taskID/title"
+	_routePathBlockers    = "/workspaces/:id/tasks/:taskID/blockers"
 	_routePathWorkspace   = "/workspaces/:id/tasks/:taskID/workspace"
 	_routePathAllowAll    = "/workspaces/:id/tasks/:taskID/allow_all"
 	_routePathPermission  = "/workspaces/:id/tasks/:taskID/permission"
@@ -80,6 +81,7 @@ func (h *handler) registerTaskRoutes() error {
 	h.router.Patch(_routePathOrder, h.updateTaskOrder()).Name("task:update")
 	h.router.Patch(_routePathAssignee, h.updateTaskAssignee()).Name("task:update")
 	h.router.Patch(_routePathTitle, h.updateTaskTitle()).Name("task:update")
+	h.router.Patch(_routePathBlockers, h.updateBlockerTaskIDs()).Name("task:update")
 	h.router.Patch(_routePathWorkspace, h.moveTask()).Name("task:move")
 	h.router.Patch(_routePathAllowAll, h.updateTaskAllowAllCommands()).Name("task_allow_all:update")
 	h.router.Put(_routePathScheduled, h.updateScheduledTask()).Name("task:update")
@@ -128,9 +130,10 @@ func (h *handler) createTask() fiber.Handler {
 // offerHumanTask hands a task a person just created to the workspace's agent
 // via the MCP channel, ONLY if status is NOT 'cron' (don't notify for template
 // creation) or 'paused' and the task is assigned to the agent: a task the human made for
-// themselves is theirs to do, and pushing it started the agent on it.
+// themselves is theirs to do, and pushing it started the agent on it. One
+// waiting on another is the poller's to offer, once it waits no more.
 func (h *handler) offerHumanTask(ctx context.Context, userID string, t entity.Task) {
-	if t.Assignee == "agent" && t.Status != "cron" && t.Status != "paused" {
+	if t.Assignee == "agent" && t.Status != "cron" && t.Status != "paused" && !t.Held() {
 		if h.agentHasRoom(ctx, t.WorkspaceID, userID, t.ID) {
 			h.pushTaskToAgent(ctx, userID, t)
 		}

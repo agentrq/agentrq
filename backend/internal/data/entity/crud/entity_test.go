@@ -92,6 +92,7 @@ func TestActionString(t *testing.T) {
 		{ActionOAuthConsentAllow, "oauth_consent_allow"},
 		{ActionOAuthConsentDeny, "oauth_consent_deny"},
 		{ActionTaskTitleUpdate, "task_title_update"},
+		{ActionTaskBlockersUpdate, "task_blockers_update"},
 		{ActionSkillEnable, "skill_enable"},
 		{ActionSkillDisable, "skill_disable"},
 		{ActionUIMessageReact, "ui_message_react"},

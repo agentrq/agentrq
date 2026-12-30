@@ -132,6 +132,11 @@ func (c *controller) createTaskStoring(ctx context.Context, req entity.CreateTas
 
 	now := time.Now()
 
+	blockers, err := agenttask.CheckBlockers(ctx, c.repository, model.Task{UserID: userID, Status: status, CronSchedule: req.Task.CronSchedule}, 0, req.Task.BlockerTaskIDs)
+	if err != nil {
+		return nil, err
+	}
+
 	// The attachments are filed under the task, so it needs its id first.
 	taskID := c.idgen.NextID()
 
@@ -206,6 +211,7 @@ func (c *controller) createTaskStoring(ctx context.Context, req entity.CreateTas
 		WorkflowID:            req.Task.WorkflowID,
 		CompletionTriggerType: completionTrigger,
 		CreatedByWorkspaceID:  createdByWorkspaceID,
+		BlockerTaskIDs:        blockers,
 	}
 	putTaskChoice(&m, req.Task)
 	var created model.Task
@@ -238,6 +244,25 @@ func (c *controller) createTaskStoring(ctx context.Context, req entity.CreateTas
 
 	task := modelMapper.FromTaskModelToTaskEntity(created)
 	takeTaskChoice(&task, req.Task)
+	none := 0
+	task.WaitingOn = &none
+	if len(blockers) > 0 {
+		c.emitEvent(ctx, entity.CRUDEvent{
+			Action:       entity.ActionTaskBlockersUpdate,
+			WorkspaceID:  created.WorkspaceID,
+			UserID:       created.UserID,
+			ResourceType: entity.ResourceTask,
+			ResourceID:   created.ID,
+			Actor:        actorOf(ctx),
+		})
+		// The task is made: a count that fails says all of them hold it, and
+		// the next read says better.
+		if open, err := c.repository.CountOpenBlockers(ctx, []int64{created.ID}); err == nil {
+			*task.WaitingOn = open[created.ID]
+		} else {
+			*task.WaitingOn = len(blockers)
+		}
+	}
 	return &entity.CreateTaskResponse{Task: task}, nil
 }
 
@@ -332,8 +357,15 @@ func (c *controller) GetTask(ctx context.Context, req entity.GetTaskRequest) (*e
 			task.AgentNote = &note.Text
 		}
 	}
+	blockedBy, blocks, err := c.taskBlockers(ctx, uid, m.ID)
+	if err != nil {
+		return nil, err
+	}
+	task.WaitingOn = openBlockers(blockedBy)
 	return &entity.GetTaskResponse{
 		Task:             task,
+		BlockedBy:        blockedBy,
+		Blocks:           blocks,
 		StateTransitions: transitions,
 		Timing:           taskTiming(rows, time.Now()),
 		PanoDocs:         panoDocs,
@@ -425,6 +457,9 @@ func (c *controller) taskListResponse(ctx context.Context, ms []model.Task, forC
 		tasks[i] = modelMapper.FromTaskModelToTaskEntity(m)
 	}
 	if err := c.nameTaskChoices(ctx, tasks); err != nil {
+		return nil, err
+	}
+	if err := c.countWaitingOn(ctx, tasks); err != nil {
 		return nil, err
 	}
 	if !forCards || len(tasks) == 0 {
@@ -1497,6 +1532,11 @@ func (c *controller) UpdateScheduledTask(ctx context.Context, req entity.UpdateS
 	var columns []string
 	if !req.Keep.CronSchedule && req.CronSchedule != "" {
 		if err := validateCronForContext(ctx, req.CronSchedule); err != nil {
+			return nil, err
+		}
+	}
+	if schedule.Repeats(req.CronSchedule) && !schedule.Repeats(m.CronSchedule) {
+		if err := agenttask.CheckRepeats(ctx, c.repository, m); err != nil {
 			return nil, err
 		}
 	}

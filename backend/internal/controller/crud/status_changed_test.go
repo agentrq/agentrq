@@ -41,7 +41,7 @@ func TestTaskUpdateSaysWhetherTheStatusChanged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.Workspace{}, &model.Task{}, &model.Message{}, &model.ToolCall{}, &model.TaskStateTransition{},
+	if err := db.AutoMigrate(&model.Workspace{}, &model.Task{}, &model.TaskBlocker{}, &model.Message{}, &model.ToolCall{}, &model.TaskStateTransition{},
 		&model.TaskLatency{}, &model.SlackTaskThread{}, &model.TaskAgentSession{}, &model.Agent{}, &model.AgentModel{},
 		&model.AgentEffort{}, &model.AgentMode{}, &model.PanoDocTask{}); err != nil {
 		t.Fatal(err)
