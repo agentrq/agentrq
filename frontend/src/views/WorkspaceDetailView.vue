@@ -124,7 +124,7 @@
 
       <!-- What the agent's terminal shows: its waiting question, or a stopped
            agent's last screen. -->
-      <TerminalText :asking="questionHere" :question="terminalQuestion" :screen="terminalScreen"
+      <TerminalText :asking="questionHere" :screen="terminalScreen"
                     :screen-at="terminalScreenAt" :to="terminalQuestionPath || (terminalOffered ? terminalPath : '')" class="shrink-0" />
       <NoAnswer :workspace-id="workspaceId" :since="noAnswerSince" :session-id="workspace?.noAnswerSessionId" />
 
@@ -374,7 +374,7 @@ const listed = computed(() => workspaceStore.getWorkspace(workspaceId.value));
 const noAnswerSince = computed(() => (isAgentConnected.value && !(selectedTaskId.value && taskShowsNoAnswer.value)
   ? listed.value?.noAnswerSince : null));
 const questionHere = computed(() => terminalWaiting.value && !(selectedTaskId.value && taskShowsQuestion.value));
-const { question: terminalQuestion, questionPath: terminalQuestionPath, screen: terminalScreen, screenAt: terminalScreenAt } = useTerminalText({
+const { questionPath: terminalQuestionPath, screen: terminalScreen, screenAt: terminalScreenAt } = useTerminalText({
   workspaceId,
   asking: questionHere,
   // Unknown until the workspace is read: nothing is asked for before.

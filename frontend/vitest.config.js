@@ -75,7 +75,6 @@ export default defineConfig({
         'src/composables/useToastSilence.js',
         'src/composables/useWaitingMessages.js',
         'src/components/TerminalText.vue',
-        'src/components/TerminalQuestionText.vue',
         'src/components/ToastSilence.vue',
         'src/components/NotDeliveredRow.vue',
         'src/composables/useHiddenTabNotifications.js',
