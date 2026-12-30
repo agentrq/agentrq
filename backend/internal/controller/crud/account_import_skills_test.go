@@ -350,11 +350,19 @@ func TestEachAtOnce(t *testing.T) {
 }
 
 // exportedSkills is an account's export, read back as an import's file.
-func exportedSkills(t *testing.T, e *skillEnv) (*entity.AccountExport, error) {
+func exportedSkills(t *testing.T, e *skillEnv) (*skillsExport, error) {
 	t.Helper()
-	out := &entity.AccountExport{ExportedAt: time.Now().Add(time.Hour)}
-	err := e.c.exportSkills(e.ctx, skUser, out)
+	out := &skillsExport{}
+	x := &accountExport{c: e.c, uid: skUser, now: time.Now().Add(time.Hour), write: func(part *entity.AccountExport) error { joined(&out.AccountExport, part); return nil }}
+	err := x.skills(e.ctx)
+	out.Notes = x.notes
 	return out, err
+}
+
+// skillsExport is what an export has of the skills, and says of them.
+type skillsExport struct {
+	entity.AccountExport
+	Notes []string
 }
 
 // newSkillExportEnv is newSkillEnv for reads at once: its database is in the
@@ -384,7 +392,7 @@ func TestExportSkills(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, err := exportedSkills(t, e)
-	if err != nil || !out.HasSkills || len(out.Skills) != 1 || out.Skills[0].Name != "ship" {
+	if err != nil || len(out.Skills) != 1 || out.Skills[0].Name != "ship" {
 		t.Fatalf("exported %+v, %v", out.Skills, err)
 	}
 	id := out.Skills[0].ID
@@ -584,5 +592,15 @@ func TestExportSkillFiles_OfASkillMadeAgain(t *testing.T) {
 	e.save(t, 0, "ship", "SKILL.md", md("ship", "Ships it."))
 	if files, err := e.c.exportSkillFiles(e.ctx, skUser, 1, "ship"); err != nil || files != nil {
 		t.Errorf("read %v, %v", files, err)
+	}
+}
+
+func TestExportSkills_StopsWhenItCannotWrite(t *testing.T) {
+	e := newSkillExportEnv(t)
+	e.save(t, skWS, "ship", "SKILL.md", md("ship", "Ships it."))
+	full := errors.New("full")
+	x := &accountExport{c: e.c, uid: skUser, now: time.Now().Add(time.Hour), write: func(*entity.AccountExport) error { return full }}
+	if err := x.skills(e.ctx); !errors.Is(err, full) {
+		t.Errorf("answered %v", err)
 	}
 }

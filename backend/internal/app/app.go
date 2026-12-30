@@ -90,6 +90,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/a2ui"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/authz"
+	"github.com/agentrq/agentrq/backend/internal/service/bigwork"
 	"github.com/agentrq/agentrq/backend/internal/service/cleanup"
 	"github.com/agentrq/agentrq/backend/internal/service/clustermetrics"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
@@ -692,7 +693,10 @@ func New(cfg Config) (*App, error) {
 	turns := &agentTurns{}
 	// Set once what it closes is there, before any add-on can empty one.
 	var onEmptied func(userID int64, workspaceIDs []int64)
+	// One at a time on a server: an account's export, or the file of an import.
+	bigWork := bigwork.New(1)
 	crudCtrl := crud.New(crud.Params{
+		BigWork:          bigWork,
 		Turns:            turns,
 		SlackLinks:       slackLinks,
 		IDGen:            ids,
@@ -956,6 +960,7 @@ func New(cfg Config) (*App, error) {
 		Email:      notificationSvc.EmailAccount,
 		Emit:       func(ctx context.Context, e entity.CRUDEvent) { crud.EmitEvent(ctx, pubsubSvc, e) },
 		Closed:     closed.Closed,
+		Work:       bigWork,
 		OneWriter:  db.Conn(context.Background()).Dialector.Name() != "postgres",
 	})
 	uploads := &handlerapi.Uploads{}

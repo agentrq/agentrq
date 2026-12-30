@@ -5,7 +5,12 @@
 package api
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
+	"io"
+	"maps"
+	"slices"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
@@ -20,22 +25,158 @@ func exportID(id int64) string {
 	return monoflake.ID(id).String()
 }
 
-func FromAccountExportResponseEntityToHTTPResponse(rs *entity.AccountExport) []byte {
-	out := view.AccountExport{
-		Version:          rs.Version,
-		ExportedAt:       rs.ExportedAt,
-		OrganizationName: rs.OrganizationName,
-		Profile:          view.AccountExportProfile{ID: exportID(rs.Profile.ID), Email: rs.Profile.Email, Name: rs.Profile.Name},
-		Settings:         accountSettingsView(rs.Settings),
-		Presets:          make([]view.AccountExportPreset, len(rs.Presets)),
-		Workspaces:       make([]view.AccountExportWorkspace, len(rs.Workspaces)),
-		Memories:         make([]view.AccountExportMemory, len(rs.Memories)),
-		PanoDocs:         make([]view.AccountExportPanoDoc, len(rs.PanoDocs)),
-		Tasks:            make([]view.AccountExportTask, len(rs.Tasks)),
-		Sections:         make(map[string]view.AccountExportSection, len(rs.Sections)),
+// AccountExportWriter writes an export's file as its parts come, and keeps
+// none of them.
+type AccountExportWriter struct {
+	w io.Writer
+	// size is how much was written.
+	size int
+	// field is the one of exportFields being written, -1 before the first, and
+	// some whether it has a value already.
+	field int
+	some  bool
+	buf   bytes.Buffer
+}
+
+// exportFields are the file's fields after its head, in their order; sections
+// alone is an object.
+var exportFields = []string{"presets", "workspaces", "memories", "panoDocs", "events", "triggers", "workflows", "workflowSteps", "skillFiles", "skills", "skillWorkspaces", "tasks", exportSections}
+
+const exportSections = "sections"
+
+// ErrExportOrder is a part of an export that came after one it goes before.
+const ErrExportOrder importErr = "a part of the export came out of its order"
+
+// NewAccountExportWriter returns one that writes to w.
+func NewAccountExportWriter(w io.Writer) *AccountExportWriter {
+	return &AccountExportWriter{w: w, field: -1}
+}
+
+// Size is how many bytes were written.
+func (x *AccountExportWriter) Size() int { return x.size }
+
+func (x *AccountExportWriter) put(b []byte) error {
+	n, err := x.w.Write(b)
+	x.size += n
+	return err
+}
+
+// Write adds part to the file. The first is its head; of the others, none may
+// have what goes before what is written already.
+func (x *AccountExportWriter) Write(part *entity.AccountExport) error {
+	if x.size == 0 {
+		head, _ := json.Marshal(view.AccountExportHead{ // no value of it can fail
+			Version: part.Version, ExportedAt: part.ExportedAt, OrganizationName: part.OrganizationName,
+			Profile:  view.AccountExportProfile{ID: exportID(part.Profile.ID), Email: part.Profile.Email, Name: part.Profile.Name},
+			Settings: accountSettingsView(part.Settings),
+		})
+		if err := x.put(head[:len(head)-1]); err != nil {
+			return err
+		}
 	}
-	for name, s := range rs.Sections {
-		out.Sections[name] = view.AccountExportSection{Version: s.Version, Data: s.Data}
+	v := fromAccountExportEntityToView(part)
+	for i, write := range []func(int) error{
+		values(x, v.Presets), values(x, v.Workspaces), values(x, v.Memories), values(x, v.PanoDocs),
+		values(x, v.Events), values(x, v.Triggers), values(x, v.Workflows), values(x, v.WorkflowSteps),
+		values(x, v.SkillFiles), values(x, v.Skills), values(x, v.SkillWorkspaces), values(x, v.Tasks), x.sections(part.Sections),
+	} {
+		if err := write(i); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Close ends the file, with the fields nothing came for empty.
+func (x *AccountExportWriter) Close() error {
+	if err := x.open(len(exportFields) - 1); err != nil {
+		return err
+	}
+	return x.put([]byte("}}"))
+}
+
+// open goes on to the field i, ending those before it.
+func (x *AccountExportWriter) open(i int) error {
+	if i < x.field {
+		return ErrExportOrder
+	}
+	for x.field < i {
+		if x.field >= 0 {
+			if err := x.put([]byte("]")); err != nil {
+				return err
+			}
+		}
+		x.field++
+		x.some = false
+		begin := "["
+		if exportFields[x.field] == exportSections {
+			begin = "{"
+		}
+		if err := x.put([]byte(`,"` + exportFields[x.field] + `":` + begin)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// values writes each of vs to the field it is given.
+func values[V any](x *AccountExportWriter, vs []V) func(field int) error {
+	return func(field int) error {
+		for _, v := range vs {
+			x.buf.Reset()
+			if err := x.next(field); err != nil {
+				return err
+			}
+			// Into memory, texts, numbers and layouts read as JSON: it cannot fail.
+			_ = json.NewEncoder(&x.buf).Encode(v)
+			if err := x.put(bytes.TrimRight(x.buf.Bytes(), "\n")); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+}
+
+// next opens the field for one more value.
+func (x *AccountExportWriter) next(field int) error {
+	if err := x.open(field); err != nil {
+		return err
+	}
+	if x.some {
+		return x.put([]byte(","))
+	}
+	x.some = true
+	return nil
+}
+
+// sections writes the add-ons' as they are: one encoded again would be held
+// three times.
+func (x *AccountExportWriter) sections(sections map[string]entity.AccountExportSection) func(field int) error {
+	return func(field int) error {
+		for _, name := range slices.Sorted(maps.Keys(sections)) {
+			if err := x.next(field); err != nil {
+				return err
+			}
+			key, _ := json.Marshal(name)
+			s := sections[name]
+			for _, b := range [][]byte{key, fmt.Appendf(nil, `:{"version":%d,"data":`, s.Version), s.Data, []byte("}")} {
+				if err := x.put(b); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+}
+
+// fromAccountExportEntityToView is what a part has of the file's lists.
+func fromAccountExportEntityToView(rs *entity.AccountExport) view.AccountExport {
+	out := view.AccountExport{
+		Presets:    make([]view.AccountExportPreset, len(rs.Presets)),
+		Workspaces: make([]view.AccountExportWorkspace, len(rs.Workspaces)),
+		Memories:   make([]view.AccountExportMemory, len(rs.Memories)),
+		PanoDocs:   make([]view.AccountExportPanoDoc, len(rs.PanoDocs)),
+		Tasks:      make([]view.AccountExportTask, len(rs.Tasks)),
 	}
 	for i, p := range rs.Presets {
 		out.Presets[i] = view.AccountExportPreset{WorkspaceID: exportID(p.WorkspaceID), Name: p.Name, Body: p.Body, CreatedAt: p.CreatedAt}
@@ -68,8 +209,7 @@ func FromAccountExportResponseEntityToHTTPResponse(rs *entity.AccountExport) []b
 			CompletionTriggerType: t.CompletionTriggerType, EventID: exportID(t.EventID), WorkflowID: exportID(t.WorkflowID), WorkflowDepth: t.WorkflowDepth, FromEventID: exportID(t.FromEventID),
 		}
 	}
-	payload, _ := json.Marshal(out)
-	return payload
+	return out
 }
 
 // FromAccountExportNotesToHeader is notes, in plain ASCII, as a JSON list for

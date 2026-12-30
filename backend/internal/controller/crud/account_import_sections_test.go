@@ -163,27 +163,32 @@ func TestImportAccountData_ASectionThatDoesNotComeInStopsTheImport(t *testing.T)
 func TestExportSections(t *testing.T) {
 	rec := &sectionRec{}
 	c := &controller{}
-	ctx := context.Background()
-	if out, err := c.exportSections(ctx, 7); err != nil || out == nil || len(out) != 0 {
-		t.Errorf("no add-on exported %v, %v: want an empty object", out, err)
+	export := func() (map[string]entity.AccountExportSection, error) {
+		var out entity.AccountExport
+		x := &accountExport{c: c, uid: 7, write: func(part *entity.AccountExport) error { joined(&out, part); return nil }}
+		err := x.sections(context.Background())
+		return out.Sections, err
+	}
+	if out, err := export(); err != nil || len(out) != 0 {
+		t.Errorf("no add-on exported %v, %v: want nothing", out, err)
 	}
 	empty := rec.section("empty", 1)
 	empty.Export = func(context.Context, int64) (json.RawMessage, error) { return nil, nil }
 	c.addOns.AccountData = []AccountDataSection{rec.section("teams", 3), empty}
-	out, err := c.exportSections(ctx, 7)
+	out, err := export()
 	if err != nil || !reflect.DeepEqual(out, map[string]entity.AccountExportSection{"teams": {Version: 3, Data: json.RawMessage(`{"of":7}`)}}) {
 		t.Errorf("exported %v, %v", out, err)
 	}
 	failing := errors.New("away")
-	for want, export := range map[error]func(context.Context, int64) (json.RawMessage, error){
+	for want, of := range map[error]func(context.Context, int64) (json.RawMessage, error){
 		failing:                func(context.Context, int64) (json.RawMessage, error) { return nil, failing },
 		ErrAccountSection:      func(context.Context, int64) (json.RawMessage, error) { return json.RawMessage("{"), nil },
 		ErrAccountSectionPanic: func(context.Context, int64) (json.RawMessage, error) { panic("no") },
 	} {
 		s := rec.section("teams", 1)
-		s.Export = export
+		s.Export = of
 		c.addOns.AccountData = []AccountDataSection{s}
-		if _, err := c.exportSections(ctx, 7); !errors.Is(err, want) || !strings.Contains(err.Error(), "teams") {
+		if _, err := export(); !errors.Is(err, want) || !strings.Contains(err.Error(), "teams") {
 			t.Errorf("exported with %v, want %v naming the section", err, want)
 		}
 	}
@@ -298,7 +303,7 @@ func TestExportAccountData_ASectionThatFailsFailsTheExport(t *testing.T) {
 	s := (&sectionRec{}).section("teams", 1)
 	s.Export = func(context.Context, int64) (json.RawMessage, error) { return nil, failing }
 	e.controller.(*controller).addOns.AccountData = []AccountDataSection{s}
-	if rs, err := e.controller.ExportAccountData(context.Background(), exportRequest()); !errors.Is(err, failing) || rs != nil {
+	if rs, err := exportWhole(e.controller, exportRequest()); !errors.Is(err, failing) || rs != nil {
 		t.Errorf("exported %v, %v", rs, err)
 	}
 }

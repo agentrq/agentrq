@@ -37,13 +37,55 @@ func exportRequest() entity.ExportAccountDataRequest {
 	return entity.ExportAccountDataRequest{UserID: testUserIDStr, Email: "ada@example.com", Name: "Ada"}
 }
 
+// joined puts part's records after whole's.
+func joined(whole, part *entity.AccountExport) {
+	whole.Presets = append(whole.Presets, part.Presets...)
+	whole.Workspaces = append(whole.Workspaces, part.Workspaces...)
+	whole.Memories = append(whole.Memories, part.Memories...)
+	whole.PanoDocs = append(whole.PanoDocs, part.PanoDocs...)
+	whole.Events = append(whole.Events, part.Events...)
+	whole.Triggers = append(whole.Triggers, part.Triggers...)
+	whole.Workflows = append(whole.Workflows, part.Workflows...)
+	whole.WorkflowSteps = append(whole.WorkflowSteps, part.WorkflowSteps...)
+	whole.SkillFiles = append(whole.SkillFiles, part.SkillFiles...)
+	whole.Skills = append(whole.Skills, part.Skills...)
+	whole.SkillWorkspaces = append(whole.SkillWorkspaces, part.SkillWorkspaces...)
+	whole.Tasks = append(whole.Tasks, part.Tasks...)
+	for name, s := range part.Sections {
+		if whole.Sections == nil {
+			whole.Sections = map[string]entity.AccountExportSection{}
+		}
+		whole.Sections[name] = s
+	}
+}
+
+// exportWhole is an export with its parts put together again.
+func exportWhole(c AccountExportController, req entity.ExportAccountDataRequest) (*entity.AccountExport, error) {
+	var whole *entity.AccountExport
+	rs, err := c.ExportAccountData(context.Background(), req, func(part *entity.AccountExport) error {
+		if whole == nil {
+			whole = part
+			return nil
+		}
+		joined(whole, part)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if !rs.ExportedAt.Equal(whole.ExportedAt) {
+		return nil, errors.New("the export and its file are of different times")
+	}
+	return whole, nil
+}
+
 // expectExportReads sets every read but the tasks to answer with nothing.
 func expectExportReads(e *machineTelemetryEnv) {
 	e.repo.EXPECT().ListAccountSettings(gomock.Any(), testUserID).Return([]model.AccountSetting{}, nil)
 	e.repo.EXPECT().ExportPresets(gomock.Any(), testUserID).Return([]model.Preset{}, nil)
 	e.repo.EXPECT().ListWorkspaces(gomock.Any(), testUserID, true).Return([]model.Workspace{}, nil)
-	e.repo.EXPECT().ExportMemories(gomock.Any(), testUserID).Return([]model.Memory{}, nil)
-	e.repo.EXPECT().ExportPanoDocs(gomock.Any(), testUserID, gomock.Any()).Return([]model.PanoDoc{}, nil)
+	e.repo.EXPECT().ExportMemories(gomock.Any(), testUserID, int64(0), "", exportMemoryPage).Return([]model.Memory{}, nil)
+	e.repo.EXPECT().ExportPanoDocs(gomock.Any(), testUserID, gomock.Any(), int64(0), exportDocPage).Return([]model.PanoDoc{}, nil)
 	expectEventReads(e, 6, nil)
 }
 
@@ -84,8 +126,8 @@ func expectReadsBeforeEvents(e *machineTelemetryEnv) {
 	e.repo.EXPECT().ListAccountSettings(gomock.Any(), testUserID).Return(nil, nil)
 	e.repo.EXPECT().ExportPresets(gomock.Any(), testUserID).Return(nil, nil)
 	e.repo.EXPECT().ListWorkspaces(gomock.Any(), testUserID, true).Return(nil, nil)
-	e.repo.EXPECT().ExportMemories(gomock.Any(), testUserID).Return(nil, nil)
-	e.repo.EXPECT().ExportPanoDocs(gomock.Any(), testUserID, gomock.Any()).Return(nil, nil)
+	e.repo.EXPECT().ExportMemories(gomock.Any(), testUserID, int64(0), "", exportMemoryPage).Return(nil, nil)
+	e.repo.EXPECT().ExportPanoDocs(gomock.Any(), testUserID, gomock.Any(), int64(0), exportDocPage).Return(nil, nil)
 }
 
 func TestExportAccountData_GathersEverythingTheAccountOwns(t *testing.T) {
@@ -98,8 +140,8 @@ func TestExportAccountData_GathersEverythingTheAccountOwns(t *testing.T) {
 	e.repo.EXPECT().ListWorkspaces(gomock.Any(), testUserID, true).Return([]model.Workspace{{ID: 7, Name: "Site", Description: "d", Icon: "i", WorkingDirectory: "/w", SelfLearningLoopNote: "n", ForkOfID: 3, CreatedAt: at, ArchivedAt: &archived, InputSendDelaySeconds: 10, AllowAllCommands: true,
 		NotificationSettings: []byte(`{"TaskCreated":true,"Channels":["pigeon","email"]}`)}}, nil)
 	expectEventReads(e, 6, nil)
-	e.repo.EXPECT().ExportMemories(gomock.Any(), testUserID).Return([]model.Memory{{WorkspaceID: 7, Name: "memory.md", Content: "# m", UpdatedAt: at}}, nil)
-	e.repo.EXPECT().ExportPanoDocs(gomock.Any(), testUserID, gomock.Any()).Return([]model.PanoDoc{{ID: 4, Title: "Plan", Markdown: "# p", CreatedAt: at, UpdatedAt: at}}, nil)
+	e.repo.EXPECT().ExportMemories(gomock.Any(), testUserID, int64(0), "", exportMemoryPage).Return([]model.Memory{{WorkspaceID: 7, Name: "memory.md", Content: "# m", UpdatedAt: at}}, nil)
+	e.repo.EXPECT().ExportPanoDocs(gomock.Any(), testUserID, gomock.Any(), int64(0), exportDocPage).Return([]model.PanoDoc{{ID: 4, Title: "Plan", Markdown: "# p", CreatedAt: at, UpdatedAt: at}}, nil)
 	e.repo.EXPECT().ExportTasks(gomock.Any(), testUserID, int64(0), exportTaskPage).Return([]model.Task{
 		{ID: 10, WorkspaceID: 7, ParentID: 2, Title: "Fix", Body: "b", Status: "completed", CreatedBy: "human", Assignee: "agent", CronSchedule: "", CreatedAt: at, UpdatedAt: at,
 			CompletionTriggerType: 2, EventID: 21, WorkflowID: 24, WorkflowDepth: 3, TriggerID: 23},
@@ -109,7 +151,7 @@ func TestExportAccountData_GathersEverythingTheAccountOwns(t *testing.T) {
 		{TaskID: 10, Sender: "agent", Text: "done", CreatedAt: at},
 	}, nil)
 
-	rs, err := e.controller.ExportAccountData(context.Background(), exportRequest())
+	rs, err := exportWhole(e.controller, exportRequest())
 	if err != nil {
 		t.Fatalf("ExportAccountData returned %v", err)
 	}
@@ -132,7 +174,7 @@ func TestExportAccountData_GathersEverythingTheAccountOwns(t *testing.T) {
 		t.Errorf("workspace settings %+v", w)
 	}
 	work := entity.AccountExportWork{EventID: 21, EmitEventID: 23, WorkspaceID: 7, Title: "T", Body: "B", Assignee: "agent", CreatedBy: "human", AllowAllCommands: true, Paused: true}
-	if want := []entity.AccountExportTrigger{{ID: 22, AccountExportWork: work}, {ID: 26, AccountExportWork: entity.AccountExportWork{EventID: 21, Title: "P"}, TargetKind: "project", TargetID: 5}}; !rs.HasEvents || !reflect.DeepEqual(rs.Triggers, want) {
+	if want := []entity.AccountExportTrigger{{ID: 22, AccountExportWork: work}, {ID: 26, AccountExportWork: entity.AccountExportWork{EventID: 21, Title: "P"}, TargetKind: "project", TargetID: 5}}; !reflect.DeepEqual(rs.Triggers, want) {
 		t.Errorf("triggers %+v", rs.Triggers)
 	}
 	if want := []entity.AccountExportEvent{{ID: 21, Name: "deployed", PayloadGuidelines: "g"}}; !reflect.DeepEqual(rs.Events, want) {
@@ -183,30 +225,16 @@ func TestExportAccountData_ReadsEveryPageOfTasks(t *testing.T) {
 	)
 	e.repo.EXPECT().ExportMessages(gomock.Any(), gomock.Len(exportTaskPage)).Return([]model.Message{}, nil)
 
-	rs, err := e.controller.ExportAccountData(context.Background(), exportRequest())
+	rs, err := exportWhole(e.controller, exportRequest())
 	if err != nil || len(rs.Tasks) != exportTaskPage {
 		t.Fatalf("ExportAccountData returned %d tasks, %v; want %d", len(rs.Tasks), err, exportTaskPage)
-	}
-}
-
-func TestExportAccountData_AnAccountWithNothingIsEmptyLists(t *testing.T) {
-	noExportCap(t)
-	e := newMachineTelemetryEnv(t)
-	expectExportReads(e)
-	e.repo.EXPECT().ExportTasks(gomock.Any(), testUserID, int64(0), exportTaskPage).Return([]model.Task{}, nil)
-	rs, err := e.controller.ExportAccountData(context.Background(), exportRequest())
-	if err != nil {
-		t.Fatalf("ExportAccountData returned %v", err)
-	}
-	if rs.Presets == nil || rs.Workspaces == nil || rs.Memories == nil || rs.PanoDocs == nil || rs.Tasks == nil {
-		t.Errorf("an empty account exported %+v, want empty lists, not none", rs)
 	}
 }
 
 func TestExportAccountData_RefusesNoAccount(t *testing.T) {
 	noExportCap(t)
 	e := newMachineTelemetryEnv(t)
-	if _, err := e.controller.ExportAccountData(context.Background(), entity.ExportAccountDataRequest{}); err == nil {
+	if _, err := exportWhole(e.controller, entity.ExportAccountDataRequest{}); err == nil {
 		t.Fatal("ExportAccountData with no account succeeded")
 	}
 }
@@ -233,14 +261,14 @@ func TestExportAccountData_StopsAtTheFirstFailedRead(t *testing.T) {
 			e.repo.EXPECT().ListAccountSettings(gomock.Any(), testUserID).Return(nil, nil)
 			e.repo.EXPECT().ExportPresets(gomock.Any(), testUserID).Return(nil, nil)
 			e.repo.EXPECT().ListWorkspaces(gomock.Any(), testUserID, true).Return(nil, nil)
-			e.repo.EXPECT().ExportMemories(gomock.Any(), testUserID).Return(nil, failed)
+			e.repo.EXPECT().ExportMemories(gomock.Any(), testUserID, int64(0), "", exportMemoryPage).Return(nil, failed)
 		}},
 		{"pano docs", func(e *machineTelemetryEnv) {
 			e.repo.EXPECT().ListAccountSettings(gomock.Any(), testUserID).Return(nil, nil)
 			e.repo.EXPECT().ExportPresets(gomock.Any(), testUserID).Return(nil, nil)
 			e.repo.EXPECT().ListWorkspaces(gomock.Any(), testUserID, true).Return(nil, nil)
-			e.repo.EXPECT().ExportMemories(gomock.Any(), testUserID).Return(nil, nil)
-			e.repo.EXPECT().ExportPanoDocs(gomock.Any(), testUserID, gomock.Any()).Return(nil, failed)
+			e.repo.EXPECT().ExportMemories(gomock.Any(), testUserID, int64(0), "", exportMemoryPage).Return(nil, nil)
+			e.repo.EXPECT().ExportPanoDocs(gomock.Any(), testUserID, gomock.Any(), int64(0), exportDocPage).Return(nil, failed)
 		}},
 		{"events", func(e *machineTelemetryEnv) { expectReadsBeforeEvents(e); expectEventReads(e, 1, failed) }},
 		{"triggers", func(e *machineTelemetryEnv) { expectReadsBeforeEvents(e); expectEventReads(e, 2, failed) }},
@@ -262,7 +290,7 @@ func TestExportAccountData_StopsAtTheFirstFailedRead(t *testing.T) {
 			noExportCap(t)
 			e := newMachineTelemetryEnv(t)
 			tc.expect(e)
-			if _, err := e.controller.ExportAccountData(context.Background(), exportRequest()); !errors.Is(err, failed) {
+			if _, err := exportWhole(e.controller, exportRequest()); !errors.Is(err, failed) {
 				t.Fatalf("ExportAccountData returned %v, want the failed read's error", err)
 			}
 		})
@@ -286,7 +314,7 @@ func TestExportAccountData_CountsEachDownloadAgainstTheCap(t *testing.T) {
 	expectExportReads(e)
 	e.repo.EXPECT().ExportTasks(gomock.Any(), testUserID, int64(0), exportTaskPage).Return([]model.Task{}, nil)
 
-	if _, err := e.controller.ExportAccountData(context.Background(), exportRequest()); err != nil {
+	if _, err := exportWhole(e.controller, exportRequest()); err != nil {
 		t.Fatalf("the second download of the day returned %v", err)
 	}
 	if kept.ID != 77 || kept.UserID != testUserID || kept.CreatedAt.IsZero() {
@@ -327,7 +355,7 @@ func TestExportAccountData_RefusesADownloadPastTheCap(t *testing.T) {
 			})
 			e.repo.EXPECT().ForgetAccountExport(gomock.Any(), int64(77)).Return(nil)
 
-			_, err := e.controller.ExportAccountData(context.Background(), exportRequest())
+			_, err := exportWhole(e.controller, exportRequest())
 			var throttled *entity.AccountExportThrottled
 			if !errors.As(err, &throttled) {
 				t.Fatalf("returned %v, want AccountExportThrottled", err)
@@ -366,7 +394,7 @@ func TestExportAccountData_ACountThatFailsIsNoDownload(t *testing.T) {
 			e := newMachineTelemetryEnv(t)
 			e.idgen.EXPECT().NextID().Return(int64(77))
 			tc.expect(e)
-			if _, err := e.controller.ExportAccountData(context.Background(), exportRequest()); !errors.Is(err, failed) {
+			if _, err := exportWhole(e.controller, exportRequest()); !errors.Is(err, failed) {
 				t.Fatalf("returned %v, want the failed write's error", err)
 			}
 		})
@@ -382,16 +410,140 @@ func TestExportAccountData_TellsThePersonOfAnotherAccountsExport(t *testing.T) {
 	e.repo.EXPECT().ListAccountSettings(gomock.Any(), person).Return(nil, nil)
 	e.repo.EXPECT().ExportPresets(gomock.Any(), testUserID).Return(nil, nil)
 	e.repo.EXPECT().ListWorkspaces(gomock.Any(), testUserID, true).Return(nil, nil)
-	e.repo.EXPECT().ExportMemories(gomock.Any(), testUserID).Return(nil, nil)
-	e.repo.EXPECT().ExportPanoDocs(gomock.Any(), testUserID, gomock.Any()).Return(nil, nil)
+	e.repo.EXPECT().ExportMemories(gomock.Any(), testUserID, int64(0), "", exportMemoryPage).Return(nil, nil)
+	e.repo.EXPECT().ExportPanoDocs(gomock.Any(), testUserID, gomock.Any(), int64(0), exportDocPage).Return(nil, nil)
 	expectEventReads(e, 6, nil)
 	e.repo.EXPECT().ExportTasks(gomock.Any(), testUserID, int64(0), exportTaskPage).Return(nil, nil)
 	req := exportRequest()
 	req.PersonID = monoflake.ID(person).String()
-	if _, err := e.controller.ExportAccountData(context.Background(), req); err != nil {
+	if _, err := exportWhole(e.controller, req); err != nil {
 		t.Fatal(err)
 	}
 	if ev := e.only(t); ev.UserID != testUserID || ev.ResourceID != person {
 		t.Errorf("published %+v, want the account %d and the person %d", ev, testUserID, person)
+	}
+}
+
+// Memories and Pano docs are read a page at a time, each after the last of the
+// one before it.
+func TestExportAccountData_ReadsEveryPageOfMemoriesAndDocs(t *testing.T) {
+	noExportCap(t)
+	e := newMachineTelemetryEnv(t)
+	e.repo.EXPECT().ListAccountSettings(gomock.Any(), testUserID).Return(nil, nil)
+	e.repo.EXPECT().ExportPresets(gomock.Any(), testUserID).Return(nil, nil)
+	e.repo.EXPECT().ListWorkspaces(gomock.Any(), testUserID, true).Return(nil, nil)
+	memories, docs := make([]model.Memory, exportMemoryPage), make([]model.PanoDoc, exportDocPage)
+	memories[exportMemoryPage-1] = model.Memory{WorkspaceID: 7, Name: "z.md"}
+	docs[exportDocPage-1].ID = 9
+	e.repo.EXPECT().ExportMemories(gomock.Any(), testUserID, int64(0), "", exportMemoryPage).Return(memories, nil)
+	e.repo.EXPECT().ExportMemories(gomock.Any(), testUserID, int64(7), "z.md", exportMemoryPage).Return([]model.Memory{{WorkspaceID: 8}}, nil)
+	e.repo.EXPECT().ExportPanoDocs(gomock.Any(), testUserID, gomock.Any(), int64(0), exportDocPage).Return(docs, nil)
+	e.repo.EXPECT().ExportPanoDocs(gomock.Any(), testUserID, gomock.Any(), int64(9), exportDocPage).Return(nil, nil)
+	expectEventReads(e, 6, nil)
+	e.repo.EXPECT().ExportTasks(gomock.Any(), testUserID, int64(0), exportTaskPage).Return(nil, nil)
+	rs, err := exportWhole(e.controller, exportRequest())
+	if err != nil || len(rs.Memories) != exportMemoryPage+1 || len(rs.PanoDocs) != exportDocPage {
+		t.Fatalf("exported %+v, %v", rs, err)
+	}
+}
+
+// One export or import at a time: who waits too long is told to come
+// again, and it is not one of their exports of the day.
+func TestExportAccountData_WaitsForItsTurn(t *testing.T) {
+	exportCap(t, 2)
+	before := exportWait
+	exportWait = time.Millisecond
+	t.Cleanup(func() { exportWait = before })
+	e := newMachineTelemetryEnv(t)
+	e.idgen.EXPECT().NextID().Return(int64(77))
+	e.repo.EXPECT().RecordAccountExport(gomock.Any(), gomock.Any()).Return(nil)
+	e.repo.EXPECT().ListAccountExportsSince(gomock.Any(), testUserID, gomock.Any()).Return([]time.Time{{}}, nil)
+	e.repo.EXPECT().ForgetAccountExport(gomock.Any(), int64(77)).Return(nil)
+	turns := e.controller.(*controller).bigWork
+	leave, _ := turns.Take(context.Background(), 0)
+	if _, err := exportWhole(e.controller, exportRequest()); !errors.Is(err, entity.ErrAccountExportBusy) {
+		t.Fatalf("returned %v, want ErrAccountExportBusy", err)
+	}
+	leave()
+	noExportCap(t)
+	expectExportReads(e)
+	e.repo.EXPECT().ExportTasks(gomock.Any(), testUserID, int64(0), exportTaskPage).Return(nil, nil)
+	if _, err := exportWhole(e.controller, exportRequest()); err != nil {
+		t.Fatal(err)
+	}
+	if leave, free := turns.Take(context.Background(), time.Millisecond); !free {
+		t.Error("the export kept its turn")
+	} else {
+		leave()
+	}
+}
+
+// A file that cannot be written ends the export at that part, whichever.
+func TestExportAccountData_StopsWhenItCannotWrite(t *testing.T) {
+	noExportCap(t)
+	full := errors.New("full")
+	for at := 1; ; at++ {
+		e := newMachineTelemetryEnv(t)
+		e.repo.EXPECT().ListAccountSettings(gomock.Any(), testUserID).Return(nil, nil).AnyTimes()
+		e.repo.EXPECT().ExportPresets(gomock.Any(), testUserID).Return(nil, nil).AnyTimes()
+		e.repo.EXPECT().ListWorkspaces(gomock.Any(), testUserID, true).Return(nil, nil).AnyTimes()
+		e.repo.EXPECT().ExportMemories(gomock.Any(), testUserID, int64(0), "", exportMemoryPage).Return([]model.Memory{{}}, nil).AnyTimes()
+		e.repo.EXPECT().ExportPanoDocs(gomock.Any(), testUserID, gomock.Any(), int64(0), exportDocPage).Return([]model.PanoDoc{{}}, nil).AnyTimes()
+		e.repo.EXPECT().ListEventsByUser(gomock.Any(), testUserID).Return(nil, nil).AnyTimes()
+		e.repo.EXPECT().ExportEventTriggers(gomock.Any(), testUserID).Return(nil, nil).AnyTimes()
+		e.repo.EXPECT().ListWorkflowsByUser(gomock.Any(), testUserID).Return(nil, nil).AnyTimes()
+		e.repo.EXPECT().ExportWorkflowSteps(gomock.Any(), testUserID).Return(nil, nil).AnyTimes()
+		e.repo.EXPECT().SearchSkills(gomock.Any(), testUserID, "", base.SkillFilter{}, 0, 0).Return(nil, int64(0), nil).AnyTimes()
+		e.repo.EXPECT().ListSkillWorkspaces(gomock.Any(), gomock.Any()).Return(nil, nil).AnyTimes()
+		e.repo.EXPECT().ExportTasks(gomock.Any(), testUserID, int64(0), exportTaskPage).Return([]model.Task{{ID: 1}}, nil).AnyTimes()
+		e.repo.EXPECT().ExportMessages(gomock.Any(), []int64{1}).Return(nil, nil).AnyTimes()
+		s := (&sectionRec{}).section("teams", 1)
+		e.controller.(*controller).addOns.AccountData = []AccountDataSection{s}
+		parts := 0
+		_, err := e.controller.ExportAccountData(context.Background(), exportRequest(), func(*entity.AccountExport) error {
+			if parts++; parts == at {
+				return full
+			}
+			return nil
+		})
+		if parts < at {
+			if err != nil || at < 10 {
+				t.Fatalf("an export of %d parts: %v", parts, err)
+			}
+			return
+		}
+		if !errors.Is(err, full) || len(*e.events) != 0 {
+			t.Fatalf("part %d could not be written, and the export returned %v and published %v", at, err, *e.events)
+		}
+	}
+}
+
+// One that fails is no export of the day, unless who asked has gone: who leaves
+// each one early would never be past the cap.
+func TestExportAccountData_AFailedOneIsNotCounted(t *testing.T) {
+	failed := errors.New("away")
+	for name, leaves := range map[string]bool{"failed": false, "left": true} {
+		t.Run(name, func(t *testing.T) {
+			exportCap(t, 2)
+			e := newMachineTelemetryEnv(t)
+			ctx, leave := context.WithCancel(context.Background())
+			defer leave()
+			e.idgen.EXPECT().NextID().Return(int64(77))
+			e.repo.EXPECT().RecordAccountExport(gomock.Any(), gomock.Any()).Return(nil)
+			e.repo.EXPECT().ListAccountExportsSince(gomock.Any(), testUserID, gomock.Any()).Return([]time.Time{{}}, nil)
+			e.repo.EXPECT().ListAccountSettings(gomock.Any(), testUserID).DoAndReturn(func(context.Context, int64) ([]model.AccountSetting, error) {
+				if leaves {
+					leave()
+				}
+				return nil, failed
+			})
+			if !leaves {
+				e.repo.EXPECT().ForgetAccountExport(gomock.Any(), int64(77)).Return(nil)
+			}
+			_, err := e.controller.ExportAccountData(ctx, exportRequest(), func(*entity.AccountExport) error { return nil })
+			if !errors.Is(err, failed) {
+				t.Errorf("returned %v", err)
+			}
+		})
 	}
 }

@@ -17,7 +17,6 @@ import (
 	"io"
 	"maps"
 	"net/http"
-	"runtime/debug"
 	"slices"
 	"sync"
 	"time"
@@ -25,6 +24,7 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
+	"github.com/agentrq/agentrq/backend/internal/service/bigwork"
 )
 
 // MaxPerDay is account.maxImportsPerDay: how many imports one account may
@@ -40,9 +40,6 @@ const (
 	// uploads is how many uploads an instance holds at once: one being
 	// checked and one coming in. Each may be entity.AccountImportMaxUpload.
 	uploads = 2
-	// gcPercent is how much garbage, in percent of what is in use, is let grow
-	// while a file is worked on; Go's own is 100.
-	gcPercent = 20
 )
 
 // roomWait is how long a request waits for its turn; a test's is shorter.
@@ -56,7 +53,7 @@ const (
 	msgBusy    = "An import is already running; you'll see here and get an email when it's done"
 	msgOneFile = "Your last file is still being checked; try again in a minute"
 	msgChanged = "What this file would run here has changed since you read it. Import it again, and read what it runs"
-	msgNoRoom  = "The server is working on other imports; try again in a minute"
+	msgNoRoom  = "The server is working on other exports and imports; try again in a minute"
 )
 
 // MsgTooLarge is what an upload over entity.AccountImportMaxUpload is
@@ -107,6 +104,9 @@ type Params struct {
 	// OneWriter is whether the database takes one writer at a time, as SQLite
 	// does: whoever approves an import is told what that costs the others.
 	OneWriter bool
+	// Work is the server's one place for a whole account's data, which an
+	// export takes too; nil makes one.
+	Work *bigwork.Turns
 }
 
 // noteOneWriter is what an import does to a server whose database takes one
@@ -118,10 +118,9 @@ const noteOlder = "This file comes from an older version of AgentRQ. It has none
 
 type controller struct {
 	Params
-	// room holds an upload each, and work the one file being checked or
+	// room holds an upload each, and Work the one file being checked or
 	// imported: either is most of the memory an import takes.
-	room chan struct{}
-	work chan struct{}
+	room *bigwork.Turns
 	// uploading are the accounts with an upload in, one each: no account
 	// takes all the room.
 	uploading sync.Map
@@ -134,7 +133,10 @@ func New(p Params) Controller {
 	if p.Closed == nil {
 		p.Closed = func(int64) bool { return false }
 	}
-	return &controller{Params: p, room: make(chan struct{}, uploads), work: make(chan struct{}, 1), kick: make(chan struct{}, 1)}
+	if p.Work == nil {
+		p.Work = bigwork.New(1)
+	}
+	return &controller{Params: p, room: bigwork.New(uploads), kick: make(chan struct{}, 1)}
 }
 
 func (c *controller) Upload(ctx context.Context, u entity.AccountImportUpload) (entity.AccountImportJob, error) {
@@ -193,36 +195,22 @@ func (c *controller) Last(ctx context.Context, userID int64) (entity.AccountImpo
 }
 
 // enter takes a place in room, and answers what gives it up again.
-func enter(ctx context.Context, room chan struct{}) (leave func(), err error) {
-	ctx, cancel := context.WithTimeout(ctx, roomWait)
-	defer cancel()
-	select {
-	case room <- struct{}{}:
-		return func() { <-room }, nil
-	case <-ctx.Done():
-		return nil, &entity.AccountImportError{Status: http.StatusServiceUnavailable, Message: msgNoRoom, RetryAt: time.Now().Add(time.Minute)}
+func enter(ctx context.Context, room *bigwork.Turns) (leave func(), err error) {
+	leave, ok := room.Take(ctx, roomWait)
+	if !ok {
+		return nil, &entity.AccountImportError{Status: http.StatusConflict, Message: msgNoRoom}
 	}
-}
-
-// lighter has the garbage of reading a file collected sooner until what it
-// answers is called, which gives the memory back to the system. Only for who
-// holds the place in work: the setting is the whole server's.
-func lighter() (done func()) {
-	before := debug.SetGCPercent(gcPercent)
-	return func() {
-		debug.SetGCPercent(before)
-		debug.FreeOSMemory()
-	}
+	return leave, nil
 }
 
 // check holds gz to the server's limits, then to the account's rules.
 func (c *controller) check(ctx context.Context, u entity.AccountImportUpload, gz []byte) (entity.AccountImported, error) {
-	leave, err := enter(ctx, c.work)
+	leave, err := enter(ctx, c.Work)
 	if err != nil {
 		return entity.AccountImported{}, err
 	}
 	defer leave()
-	defer lighter()()
+	defer bigwork.Lighter()()
 	if err := fits(gz); err != nil {
 		return entity.AccountImported{}, err
 	}
@@ -331,7 +319,7 @@ func (c *controller) unpack(gz []byte) *entity.AccountExport {
 func (c *controller) refused(ctx context.Context, u entity.AccountImportUpload, err error) error {
 	var file *entity.AccountImportError
 	var rules *entity.AccountImportRefused
-	if errors.As(err, &rules) || errors.As(err, &file) && file.Status != http.StatusServiceUnavailable {
+	if errors.As(err, &rules) || errors.As(err, &file) && file.Message != msgNoRoom {
 		c.count(ctx, entity.AccountImportOutcomeRefused, u.UserID)
 	}
 	return err
@@ -352,9 +340,53 @@ func (c *controller) count(ctx context.Context, outcome string, userID int64) {
 	})
 }
 
-// TooLargeToImport is what an import would not take of e, a file of size
-// bytes that unpacks to unpacked: a sentence each, in plain ASCII.
-func TooLargeToImport(e *entity.AccountExport, size, unpacked int) []string {
+// Tally counts what an export writes, for what an import would take of it.
+type Tally struct {
+	records, messages, skillFiles, triggers, steps, schedules int
+	// text is that of the triggers, steps and schedules, as an import shows it.
+	text int
+	// events have what each adds to a text that publishes it.
+	events map[int64]int
+	// sections are those larger than an import takes.
+	sections []string
+}
+
+// Add counts part of an export. Events come before what publishes them.
+func (t *Tally) Add(part *entity.AccountExport) {
+	t.records += part.Records()
+	t.messages += part.Messages()
+	t.skillFiles += len(part.SkillFiles)
+	t.triggers += len(part.Triggers)
+	t.steps += len(part.WorkflowSteps)
+	for _, e := range part.Events {
+		if t.events == nil {
+			t.events = map[int64]int{}
+		}
+		t.events[e.ID] = entity.ShownSize(e.PayloadGuidelines)
+	}
+	for _, task := range part.Tasks {
+		if task.Status == "cron" {
+			t.schedules++
+			t.text += entity.ShownSize(task.Body) + t.events[task.EventID]
+		}
+	}
+	for _, w := range part.Triggers {
+		t.text += entity.ShownSize(w.Body) + t.events[w.EmitEventID]
+	}
+	for _, w := range part.WorkflowSteps {
+		t.text += entity.ShownSize(w.Body) + t.events[w.EmitEventID]
+	}
+	for _, name := range slices.Sorted(maps.Keys(part.Sections)) {
+		if len(part.Sections[name].Data) > entity.AccountImportMaxSectionBytes {
+			t.sections = append(t.sections, name)
+		}
+	}
+}
+
+// TooLargeToImport is what an import would not take of the export counted, a
+// file of size bytes that unpacks to unpacked: a sentence each, in plain
+// ASCII.
+func (t *Tally) TooLargeToImport(size, unpacked int) []string {
 	var notes []string
 	whole := func(over bool, is, most string) {
 		if over {
@@ -364,43 +396,24 @@ func TooLargeToImport(e *entity.AccountExport, size, unpacked int) []string {
 	mb := func(n int) string { return fmt.Sprintf("%d MB", n>>20) }
 	whole(size > entity.AccountImportMaxUpload, "is larger than "+mb(entity.AccountImportMaxUpload), "no more")
 	whole(unpacked > entity.AccountImportMaxUnpacked, "unpacks to more than "+mb(entity.AccountImportMaxUnpacked), "no more")
-	whole(e.Messages() > entity.AccountImportMaxMessages, fmt.Sprintf("has %d messages", e.Messages()), fmt.Sprintf("up to %d", entity.AccountImportMaxMessages))
-	whole(e.Records() > entity.AccountImportMaxRecords, fmt.Sprintf("has %d records beside its messages", e.Records()), fmt.Sprintf("up to %d", entity.AccountImportMaxRecords))
-	if len(e.SkillFiles) > entity.AccountImportMaxSkillFiles {
-		notes = append(notes, fmt.Sprintf("An import would leave out some skills of this file: they have %d files, and an import takes up to %d", len(e.SkillFiles), entity.AccountImportMaxSkillFiles))
-	}
-	schedules, text := 0, 0
-	events := map[int64]int{0: 0}
-	for _, ev := range e.Events {
-		events[ev.ID] = entity.ShownSize(ev.PayloadGuidelines)
-	}
-	for _, t := range e.Tasks {
-		if t.Status == "cron" {
-			schedules++
-			text += entity.ShownSize(t.Body) + events[t.EventID]
-		}
-	}
-	for _, t := range e.Triggers {
-		text += entity.ShownSize(t.Body) + events[t.EmitEventID]
-	}
-	for _, s := range e.WorkflowSteps {
-		text += entity.ShownSize(s.Body) + events[s.EmitEventID]
+	whole(t.messages > entity.AccountImportMaxMessages, fmt.Sprintf("has %d messages", t.messages), fmt.Sprintf("up to %d", entity.AccountImportMaxMessages))
+	whole(t.records > entity.AccountImportMaxRecords, fmt.Sprintf("has %d records beside its messages", t.records), fmt.Sprintf("up to %d", entity.AccountImportMaxRecords))
+	if t.skillFiles > entity.AccountImportMaxSkillFiles {
+		notes = append(notes, fmt.Sprintf("An import would leave out some skills of this file: they have %d files, and an import takes up to %d", t.skillFiles, entity.AccountImportMaxSkillFiles))
 	}
 	some := func(n, most int, what string) {
 		if n > most {
 			notes = append(notes, fmt.Sprintf("An import would leave out some %s of this file: it has %d, and an import takes up to %d", what, n, most))
 		}
 	}
-	some(len(e.Triggers), entity.AccountImportMaxTriggers, "triggers")
-	some(len(e.WorkflowSteps), entity.AccountImportMaxSteps, "workflow steps")
-	some(schedules, entity.AccountImportMaxSchedules, "schedules")
-	if text > entity.AccountImportMaxShownText {
+	some(t.triggers, entity.AccountImportMaxTriggers, "triggers")
+	some(t.steps, entity.AccountImportMaxSteps, "workflow steps")
+	some(t.schedules, entity.AccountImportMaxSchedules, "schedules")
+	if t.text > entity.AccountImportMaxShownText {
 		notes = append(notes, fmt.Sprintf("An import would leave out some triggers, workflows or schedules of this file: their texts are more than %s together", mb(entity.AccountImportMaxShownText)))
 	}
-	for _, name := range slices.Sorted(maps.Keys(e.Sections)) {
-		if len(e.Sections[name].Data) > entity.AccountImportMaxSectionBytes {
-			notes = append(notes, fmt.Sprintf("An import would leave out the %s of this file: they are larger than %s", name, mb(entity.AccountImportMaxSectionBytes)))
-		}
+	for _, name := range t.sections {
+		notes = append(notes, fmt.Sprintf("An import would leave out the %s of this file: they are larger than %s", name, mb(entity.AccountImportMaxSectionBytes)))
 	}
 	return notes
 }

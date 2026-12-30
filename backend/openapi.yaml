@@ -941,6 +941,14 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '409':
+          description: >
+            The server is working on other exports and imports, one at a time:
+            try again in a minute. Or the account's last export is still being
+            written or downloaded. Neither is counted.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
 
   /account/import:
     get:
@@ -994,7 +1002,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/AccountImportResponse' }
         '409':
-          description: Another import into the account is under way, another file of it is being checked, or what the file would run here is not what was approved
+          description: Another import into the account is under way, another file of it is being checked, the server is working on other exports and imports (try again in a minute), or what the file would run here is not what was approved
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -1014,11 +1022,6 @@ paths:
           description: >
             The account already started account.maxImportsPerDay imports in the
             last 24 hours. `error.retryAt` says when the next one is taken.
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
-        '503':
-          description: The server is busy with other imports; `error.retryAt` says when to try again
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }

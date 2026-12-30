@@ -34,27 +34,28 @@ type AccountDataSection struct {
 	addon.AccountData
 }
 
-// exportSections are the add-ons' sections of the account. One that fails
-// fails the export: a file short of it would look whole.
-func (c *controller) exportSections(ctx context.Context, accountID int64) (map[string]entity.AccountExportSection, error) {
-	out := map[string]entity.AccountExportSection{}
-	for _, s := range c.addOns.AccountData {
+// sections writes the add-ons' sections of the account, one at a time. One
+// that fails fails the export: a file short of it would look whole.
+func (x *accountExport) sections(ctx context.Context) error {
+	for _, s := range x.c.addOns.AccountData {
 		var data json.RawMessage
 		if err := guarded(func() (err error) {
-			data, err = s.Export(ctx, accountID)
+			data, err = s.Export(ctx, x.uid)
 			return err
 		}); err != nil {
-			return nil, fmt.Errorf("export the %s section: %w", s.Name, err)
+			return fmt.Errorf("export the %s section: %w", s.Name, err)
 		}
 		if data == nil {
 			continue
 		}
 		if !json.Valid(data) {
-			return nil, fmt.Errorf("%w: %s", ErrAccountSection, s.Name)
+			return fmt.Errorf("%w: %s", ErrAccountSection, s.Name)
 		}
-		out[s.Name] = entity.AccountExportSection{Version: s.Version, Data: data}
+		if err := x.part(entity.AccountExport{Sections: map[string]entity.AccountExportSection{s.Name: {Version: s.Version, Data: data}}}); err != nil {
+			return err
+		}
 	}
-	return out, nil
+	return nil
 }
 
 // guarded runs an add-on's f, a panic in it as an error, so it ends neither

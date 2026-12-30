@@ -472,7 +472,16 @@ func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
 // comes in whole.
 func TestTooLargeToImport(t *testing.T) {
 	e := &entity.AccountExport{Sections: map[string]entity.AccountExportSection{"teams": {Data: []byte("{}")}}}
-	if notes := TooLargeToImport(e, entity.AccountImportMaxUpload, entity.AccountImportMaxUnpacked); notes != nil {
+	notes := func(size, unpacked int) []string {
+		// In two parts, as an export hands them.
+		var tally Tally
+		first := *e
+		first.Tasks, first.Sections = nil, nil
+		tally.Add(&first)
+		tally.Add(&entity.AccountExport{Tasks: e.Tasks, Sections: e.Sections})
+		return tally.TooLargeToImport(size, unpacked)
+	}
+	if notes := notes(entity.AccountImportMaxUpload, entity.AccountImportMaxUnpacked); notes != nil {
 		t.Errorf("an ordinary file has %q", notes)
 	}
 	e.Tasks = make([]entity.AccountExportTask, entity.AccountImportMaxRecords)
@@ -499,7 +508,7 @@ func TestTooLargeToImport(t *testing.T) {
 		"An import would leave out some triggers, workflows or schedules of this file: their texts are more than 2 MB together",
 		fmt.Sprintf("An import would leave out the projects of this file: they are larger than %d MB", entity.AccountImportMaxSectionBytes>>20),
 	}
-	if notes := TooLargeToImport(e, entity.AccountImportMaxUpload+1, entity.AccountImportMaxUnpacked+1); !slices.Equal(notes, want) {
+	if notes := notes(entity.AccountImportMaxUpload+1, entity.AccountImportMaxUnpacked+1); !slices.Equal(notes, want) {
 		t.Errorf("notes %q", notes)
 	}
 }
@@ -511,21 +520,23 @@ func TestAServerWorksOnOneFileAtATime(t *testing.T) {
 	roomWait = 50 * time.Millisecond
 	t.Cleanup(func() { roomWait = before })
 	e := newEnv(t)
-	e.work <- struct{}{}
+	leaveWork, _ := e.Work.Take(context.Background(), 0)
 	busy := func() {
 		t.Helper()
 		_, err := e.Upload(context.Background(), upload(export(t), false))
-		if refused := refusedAs(t, err, http.StatusServiceUnavailable, msgNoRoom); refused.RetryAt.IsZero() {
-			t.Error("not told when to come back")
-		}
+		refusedAs(t, err, http.StatusConflict, msgNoRoom)
 	}
 	busy()
-	<-e.work
-	e.room <- struct{}{}
-	e.room <- struct{}{}
+	leaveWork()
+	var leave []func()
+	for range uploads {
+		out, _ := e.room.Take(context.Background(), 0)
+		leave = append(leave, out)
+	}
 	busy()
-	<-e.room
-	<-e.room
+	for _, out := range leave {
+		out()
+	}
 	if len(e.events) != 0 {
 		t.Errorf("counted %v: the file was not refused", e.events)
 	}

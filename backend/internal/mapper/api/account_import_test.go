@@ -45,7 +45,7 @@ func TestAccountImportFileReadsAnExport(t *testing.T) {
 		SkillFiles: []entity.AccountExportSkillFile{{SkillID: 31, Path: "SKILL.md", Content: "# s"}}, SkillWorkspaces: []entity.AccountExportSkillWorkspace{{SkillID: 31, WorkspaceID: 7}},
 		Sections: map[string]entity.AccountExportSection{"teams": {Version: 2, Data: json.RawMessage(`{"teams":[]}`)}},
 	}
-	got := FromAccountImportFileToEntity(bytes.NewReader(FromAccountExportResponseEntityToHTTPResponse(&export)))
+	got := FromAccountImportFileToEntity(bytes.NewReader(exportFileOf(t, &export)))
 	// The profile is the exporting account's, and never read back.
 	if got == nil || !reflect.DeepEqual(*got, export) {
 		t.Errorf("read back\n%+v\nwant\n%+v", got, export)

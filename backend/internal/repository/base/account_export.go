@@ -42,18 +42,20 @@ func (r *repository) ExportPresets(ctx context.Context, userID int64) ([]model.P
 	return presets, err
 }
 
-// ExportMemories returns every memory of the account's workspaces.
-func (r *repository) ExportMemories(ctx context.Context, userID int64) ([]model.Memory, error) {
+// ExportMemories returns up to limit memories of the account's workspaces, by
+// workspace and name, after the one of that name in afterWorkspace.
+func (r *repository) ExportMemories(ctx context.Context, userID, afterWorkspace int64, afterName string, limit int) ([]model.Memory, error) {
 	memories := []model.Memory{}
-	err := r.conn(ctx).Where("user_id = ?", userID).Order("workspace_id asc, name asc").Find(&memories).Error
+	err := r.conn(ctx).Where("user_id = ? AND (workspace_id > ? OR (workspace_id = ? AND name > ?))", userID, afterWorkspace, afterWorkspace, afterName).
+		Order("workspace_id asc, name asc").Limit(limit).Find(&memories).Error
 	return memories, err
 }
 
-// ExportPanoDocs returns the account's Pano docs that have not expired by
-// now, with their markdown.
-func (r *repository) ExportPanoDocs(ctx context.Context, userID int64, now time.Time) ([]model.PanoDoc, error) {
+// ExportPanoDocs returns up to limit of the account's Pano docs after afterID,
+// by id, that have not expired by now, with their markdown.
+func (r *repository) ExportPanoDocs(ctx context.Context, userID int64, now time.Time, afterID int64, limit int) ([]model.PanoDoc, error) {
 	docs := []model.PanoDoc{}
-	err := r.conn(ctx).Where("user_id = ? AND expires_at > ?", userID, now).Order("id asc").Find(&docs).Error
+	err := r.conn(ctx).Where("user_id = ? AND id > ? AND expires_at > ?", userID, afterID, now).Order("id asc").Limit(limit).Find(&docs).Error
 	return docs, err
 }
 

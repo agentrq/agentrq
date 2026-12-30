@@ -6,6 +6,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -101,6 +102,19 @@ func TestFromErrorToStatus_ARefusedSchedule(t *testing.T) {
 	for _, err := range []error{schedule.ValidateCronSyntax("TZ="), schedule.ValidateCronGranularity("* * * * *"), schedule.ErrMissing} {
 		if code, msg := FromErrorToStatus(fmt.Errorf("create: %w", err)); code != http.StatusBadRequest || msg != "create: "+err.Error() {
 			t.Errorf("%v: %d %q, want 400 with its text", err, code, msg)
+		}
+	}
+}
+
+// One that found no turn, or another of the account's under way, says so. Never
+// as a 503, which would have the web app stop all its calls.
+func TestFromErrorToHTTPResponse_AnExportThatFoundNoTurn(t *testing.T) {
+	for err, says := range map[error]string{
+		errors.Join(entity.ErrAccountExportBusy, errors.New("secret")): "try again in a minute", entity.ErrAccountExportRunning: "being exported already",
+	} {
+		body, status := FromErrorToHTTPResponse(err)
+		if status != http.StatusConflict || !strings.Contains(string(body), says) || strings.Contains(string(body), "secret") {
+			t.Errorf("answered %d %s", status, body)
 		}
 	}
 }

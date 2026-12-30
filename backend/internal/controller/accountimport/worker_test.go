@@ -148,7 +148,7 @@ func TestAStopQueuesTheJobAgain(t *testing.T) {
 		t.Errorf("%d attempts, %v: want the one that was stopped given back", j.Attempts, err)
 	}
 	// Stopped, it takes no more.
-	e.work <- struct{}{}
+	e.Work.Take(context.Background(), 0)
 	if e.next(ctx) {
 		t.Error("a stopped worker goes on")
 	}

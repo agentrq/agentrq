@@ -56,12 +56,12 @@ func eachAtOnce(ctx context.Context, n int, f func(i int) error) error {
 	return nil
 }
 
-// exportSkills adds the account's own skills, with their files as text and
-// the workspaces each is on in. One with a file that is gone from the storage
-// is left out, and Notes says so: it would refuse every export otherwise.
-func (c *controller) exportSkills(ctx context.Context, uid int64, out *entity.AccountExport) error {
-	out.HasSkills = true
-	skills, _, err := c.repository.SearchSkills(ctx, uid, "", base.SkillFilter{}, 0, 0)
+// skills writes the account's skills: their files first, skillsAtOnce skills at
+// a time, then those that had any and the workspaces they are on in. A skill
+// whose file is lost is left out, and named.
+func (x *accountExport) skills(ctx context.Context) error {
+	c := x.c
+	skills, _, err := c.repository.SearchSkills(ctx, x.uid, "", base.SkillFilter{}, 0, 0)
 	if err != nil {
 		return err
 	}
@@ -72,21 +72,6 @@ func (c *controller) exportSkills(ctx context.Context, uid int64, out *entity.Ac
 	missing := func(err error) bool {
 		return storage.NoFile(err) || storage.Refused(err) && refusesMissing()
 	}
-	files, lost := make([][]entity.AccountExportSkillFile, len(skills)), make([]bool, len(skills))
-	err = eachAtOnce(ctx, len(skills), func(i int) (err error) {
-		files[i], err = c.exportSkillFiles(ctx, uid, skills[i].ID, skills[i].Name)
-		if missing(err) {
-			// Saved again meanwhile, its old file is gone, and the new is there.
-			files[i], err = c.exportSkillFiles(ctx, uid, skills[i].ID, skills[i].Name)
-		}
-		if lost[i] = missing(err); lost[i] {
-			return nil
-		}
-		return err
-	})
-	if err != nil {
-		return err
-	}
 	ids := make([]int64, len(skills))
 	for i, s := range skills {
 		ids[i] = s.ID
@@ -95,24 +80,44 @@ func (c *controller) exportSkills(ctx context.Context, uid int64, out *entity.Ac
 	if err != nil {
 		return err
 	}
+	var last entity.AccountExport
 	var left []string
-	for i, s := range skills {
-		if lost[i] {
-			left = append(left, s.Name)
+	for some := range slices.Chunk(skills, skillsAtOnce) {
+		files, lost := make([][]entity.AccountExportSkillFile, len(some)), make([]bool, len(some))
+		err := eachAtOnce(ctx, len(some), func(i int) (err error) {
+			files[i], err = c.exportSkillFiles(ctx, x.uid, some[i].ID, some[i].Name)
+			if missing(err) {
+				// Saved again meanwhile, its old file is gone, and the new is there.
+				files[i], err = c.exportSkillFiles(ctx, x.uid, some[i].ID, some[i].Name)
+			}
+			if lost[i] = missing(err); lost[i] {
+				return nil
+			}
+			return err
+		})
+		if err != nil {
+			return err
 		}
-		if len(files[i]) == 0 {
-			continue
+		if err := x.part(entity.AccountExport{SkillFiles: slices.Concat(files...)}); err != nil {
+			return err
 		}
-		out.Skills = append(out.Skills, mapper.FromSkillModelToAccountExport(s))
-		out.SkillFiles = append(out.SkillFiles, files[i]...)
-		for _, w := range on[s.ID] {
-			out.SkillWorkspaces = append(out.SkillWorkspaces, entity.AccountExportSkillWorkspace{SkillID: s.ID, WorkspaceID: w})
+		for i, s := range some {
+			if lost[i] {
+				left = append(left, s.Name)
+			}
+			if len(files[i]) == 0 {
+				continue
+			}
+			last.Skills = append(last.Skills, mapper.FromSkillModelToAccountExport(s))
+			for _, w := range on[s.ID] {
+				last.SkillWorkspaces = append(last.SkillWorkspaces, entity.AccountExportSkillWorkspace{SkillID: s.ID, WorkspaceID: w})
+			}
 		}
 	}
 	if len(left) > 0 {
-		out.Notes = append(out.Notes, leftOutNote(left))
+		x.notes = append(x.notes, leftOutNote(left))
 	}
-	return nil
+	return x.part(last)
 }
 
 // skillsNamed is how many skills a note names: it is sent in a header.

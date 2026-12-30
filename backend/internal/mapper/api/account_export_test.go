@@ -5,7 +5,10 @@
 package api
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -15,11 +18,27 @@ import (
 	"github.com/mustafaturan/monoflake"
 )
 
+// exportFileOf is the file of an export, written in the parts given.
+func exportFileOf(t *testing.T, parts ...*entity.AccountExport) []byte {
+	t.Helper()
+	var file bytes.Buffer
+	w := NewAccountExportWriter(&file)
+	for _, part := range parts {
+		if err := w.Write(part); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Close(); err != nil || w.Size() != file.Len() {
+		t.Fatalf("closed %d bytes as %d, %v", file.Len(), w.Size(), err)
+	}
+	return file.Bytes()
+}
+
 func TestAccountExportResponse(t *testing.T) {
 	at := time.Date(2026, 11, 28, 10, 0, 0, 0, time.UTC)
 	archived := at.Add(time.Hour)
 	id := func(n int64) string { return monoflake.ID(n).String() }
-	raw := FromAccountExportResponseEntityToHTTPResponse(&entity.AccountExport{
+	raw := exportFileOf(t, &entity.AccountExport{
 		Version:    1,
 		ExportedAt: at,
 		Profile:    entity.AccountExportProfile{ID: 5, Email: "ada@example.com", Name: "Ada"},
@@ -37,10 +56,12 @@ func TestAccountExportResponse(t *testing.T) {
 	})
 	assertCamelCase(t, raw)
 	checkResponse(t, raw, view.AccountExport{
-		Version:    1,
-		ExportedAt: at,
-		Profile:    view.AccountExportProfile{ID: id(5), Email: "ada@example.com", Name: "Ada"},
-		Settings:   view.AccountSettings{Display: view.DisplaySettings{TimeFormat: "24h"}, Email: view.EmailSettings{News: "on"}},
+		AccountExportHead: view.AccountExportHead{
+			Version:    1,
+			ExportedAt: at,
+			Profile:    view.AccountExportProfile{ID: id(5), Email: "ada@example.com", Name: "Ada"},
+			Settings:   view.AccountSettings{Display: view.DisplaySettings{TimeFormat: "24h"}, Email: view.EmailSettings{News: "on"}},
+		},
 		Presets:    []view.AccountExportPreset{{WorkspaceID: "", Name: "review", Body: "b", CreatedAt: at}},
 		Workspaces: []view.AccountExportWorkspace{{ID: id(7), Name: "Site", Description: "d", Icon: "i", WorkingDirectory: "/w", SelfLearningLoopNote: "n", ForkOfID: id(3), CreatedAt: at, ArchivedAt: &archived}},
 		Memories:   []view.AccountExportMemory{{WorkspaceID: id(7), Name: "memory.md", Content: "# m", UpdatedAt: at}},
@@ -57,10 +78,80 @@ func TestAccountExportResponse(t *testing.T) {
 }
 
 func TestAccountExportResponse_AnEmptyAccountIsEmptyLists(t *testing.T) {
-	raw := FromAccountExportResponseEntityToHTTPResponse(&entity.AccountExport{})
+	raw := exportFileOf(t, &entity.AccountExport{})
 	for _, key := range []string{`"presets":[]`, `"workspaces":[]`, `"memories":[]`, `"panoDocs":[]`, `"tasks":[]`, `"events":[]`, `"triggers":[]`, `"workflows":[]`, `"workflowSteps":[]`, `"skills":[]`, `"skillFiles":[]`, `"skillWorkspaces":[]`, `"sections":{}`} {
 		if !strings.Contains(string(raw), key) {
 			t.Errorf("%s has no %s", raw, key)
 		}
+	}
+}
+
+// The parts put one after another are the file that all at once makes, and a
+// file is an ordinary JSON of its view.
+func TestAccountExportWriter_PartsAreTheWholeFile(t *testing.T) {
+	head := entity.AccountExport{Version: 1, OrganizationName: "Engine <Works>"}
+	tasks := []entity.AccountExportTask{{ID: 1, Title: "a & b"}, {ID: 2}, {ID: 3}}
+	sections := map[string]entity.AccountExportSection{"projects": {Version: 2, Data: json.RawMessage(`{"a": 1}`)}, "teams": {Version: 1, Data: json.RawMessage(`[]`)}}
+	whole := head
+	whole.Presets, whole.Tasks, whole.Sections = []entity.AccountExportPreset{{Name: "p"}}, tasks, sections
+	parts := exportFileOf(t, &head, &entity.AccountExport{Presets: whole.Presets}, &entity.AccountExport{}, &entity.AccountExport{Tasks: tasks[:2]}, &entity.AccountExport{Tasks: tasks[2:]},
+		&entity.AccountExport{Sections: map[string]entity.AccountExportSection{"projects": sections["projects"]}}, &entity.AccountExport{Sections: map[string]entity.AccountExportSection{"teams": sections["teams"]}})
+	if all := exportFileOf(t, &whole); !bytes.Equal(parts, all) {
+		t.Errorf("in parts\n%s\nat once\n%s", parts, all)
+	}
+	var read view.AccountExport
+	if err := json.Unmarshal(parts, &read); err != nil || len(read.Tasks) != 3 || read.Tasks[0].Title != "a & b" || len(read.Sections) != 2 || read.OrganizationName != "Engine <Works>" {
+		t.Fatalf("read %+v, %v", read, err)
+	}
+	encoded, _ := json.Marshal(read)
+	if string(encoded) != string(bytes.Replace(parts, []byte(`{"a": 1}`), []byte(`{"a":1}`), 1)) {
+		t.Errorf("the file is\n%s\nand its view\n%s", parts, encoded)
+	}
+}
+
+func TestAccountExportWriter_APartOutOfItsOrder(t *testing.T) {
+	w := NewAccountExportWriter(io.Discard)
+	if err := w.Write(&entity.AccountExport{Tasks: []entity.AccountExportTask{{ID: 1}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Write(&entity.AccountExport{Presets: []entity.AccountExportPreset{{Name: "p"}}}); !errors.Is(err, ErrExportOrder) {
+		t.Errorf("wrote it: %v", err)
+	}
+}
+
+// failingAfter takes n writes and fails the next.
+type failingAfter struct{ n int }
+
+func (f *failingAfter) Write(p []byte) (int, error) {
+	if f.n--; f.n < 0 {
+		return 0, io.ErrShortWrite
+	}
+	return len(p), nil
+}
+
+func TestAccountExportWriter_AnyFailedWriteIsItsError(t *testing.T) {
+	part := &entity.AccountExport{Presets: []entity.AccountExportPreset{{}, {}}, Sections: map[string]entity.AccountExportSection{"teams": {Data: json.RawMessage("1")}}}
+	for n := 0; ; n++ {
+		w := NewAccountExportWriter(&failingAfter{n})
+		err := w.Write(part)
+		if err == nil {
+			err = w.Close()
+		}
+		if err == nil {
+			if n < 20 {
+				t.Errorf("a file took %d writes", n)
+			}
+			break
+		}
+		if !errors.Is(err, io.ErrShortWrite) {
+			t.Fatalf("write %d failed, and it answered %v", n+1, err)
+		}
+	}
+	w := NewAccountExportWriter(&failingAfter{1})
+	if err := w.Write(&entity.AccountExport{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); !errors.Is(err, io.ErrShortWrite) {
+		t.Errorf("closing answered %v", err)
 	}
 }
