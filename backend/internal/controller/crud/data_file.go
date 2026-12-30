@@ -142,16 +142,11 @@ func writeDataFile(ctx context.Context, d addon.DataFile, q addon.DataFileQuery,
 
 // tooLargeToImport says that an import would not take a file.
 func tooLargeToImport(size entity.DataFileSize) []addon.DataNote {
-	for _, l := range []struct {
-		n, most int
-		is      string
-	}{
-		{size.Size, entity.AccountImportMaxUpload, "is larger than"},
-		{size.Data, entity.AccountImportMaxSectionBytes, "unpacks to more than"},
-	} {
-		if l.n > l.most {
-			return []addon.DataNote{{Text: fmt.Sprintf("This file cannot be imported: it %s %d MB, the most an import takes", l.is, l.most>>20)}}
-		}
+	if size.Data > entity.AccountImportMaxSectionBytes {
+		return []addon.DataNote{{Text: fmt.Sprintf("This file cannot be imported: it unpacks to more than %d MB, the most an import takes", entity.AccountImportMaxSectionBytes>>20)}}
+	}
+	if why := entity.AccountImportTooLarge(size.Size, size.Data); why != "" {
+		return []addon.DataNote{{Text: why}}
 	}
 	return nil
 }

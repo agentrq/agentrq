@@ -422,7 +422,7 @@ func TestAnImportFromUploadToEmail(t *testing.T) {
 
 func TestAnUploadThatIsNoExportIsRefused(t *testing.T) {
 	// Fewer bytes than its size says, and one more than an upload may be.
-	long := io.MultiReader(bytes.NewReader(gzipMagic), io.LimitReader(zeros{}, entity.AccountImportMaxUpload))
+	long := io.MultiReader(bytes.NewReader(gzipMagic), io.LimitReader(zeros{}, int64(entity.AccountImportMaxUpload())))
 	broken := export(t)
 	broken = broken[:len(broken)-6]
 	for name, tc := range map[string]struct {
@@ -436,9 +436,9 @@ func TestAnUploadThatIsNoExportIsRefused(t *testing.T) {
 		"a broken start":         {strings.NewReader("\x1f\x8bnope"), 6, http.StatusUnprocessableEntity, msgCorrupt},
 		"a broken end":           {bytes.NewReader(broken), int64(len(broken)), http.StatusUnprocessableEntity, msgCorrupt},
 		"cut short":              {io.MultiReader(bytes.NewReader(gzipMagic), iotest.ErrReader(io.ErrUnexpectedEOF)), 100, http.StatusBadRequest, msgCut},
-		"too large and says so":  {iotest.ErrReader(errors.New("read")), entity.AccountImportMaxUpload + 1, http.StatusRequestEntityTooLarge, MsgTooLarge},
-		"too large, says not":    {long, -1, http.StatusRequestEntityTooLarge, MsgTooLarge},
-		"unpacks to a great lot": {bytes.NewReader(gzipped(t, io.LimitReader(zeros{}, entity.AccountImportMaxUnpacked+1))), -1, http.StatusUnprocessableEntity, msgUnpacksLarge},
+		"too large and says so":  {iotest.ErrReader(errors.New("read")), int64(entity.AccountImportMaxUpload()) + 1, http.StatusRequestEntityTooLarge, msgTooLarge()},
+		"too large, says not":    {long, -1, http.StatusRequestEntityTooLarge, msgTooLarge()},
+		"unpacks to a great lot": {bytes.NewReader(gzipped(t, io.LimitReader(zeros{}, int64(entity.AccountImportMaxUnpacked())+1))), -1, http.StatusUnprocessableEntity, msgUnpacksLarge()},
 	} {
 		e := newEnv(t)
 		_, err := e.Upload(context.Background(), entity.AccountImportUpload{Kind: addon.AccountFileKind, UserID: account, PersonID: person, File: tc.file, Size: tc.size, Confirm: true})
@@ -449,12 +449,15 @@ func TestAnUploadThatIsNoExportIsRefused(t *testing.T) {
 		if e.importer.most.Load() != 0 {
 			t.Errorf("%s: it was read as an export", name)
 		}
-		if want := []string{"refused"}; tc.size <= entity.AccountImportMaxUpload && !slices.Equal(e.events, want) {
+		if want := []string{"refused"}; tc.size <= int64(entity.AccountImportMaxUpload()) && !slices.Equal(e.events, want) {
 			t.Errorf("%s: counted %v", name, e.events)
 		}
 	}
-	if MsgTooLarge != "Imports take up to 32 MB; this file is larger" || msgUnpacksLarge != "The file unpacks to more than 128 MB, the most an import takes" {
-		t.Errorf("said %q and %q", MsgTooLarge, msgUnpacksLarge)
+	if got := msgTooLarge(); got != "This server takes imports of up to 32 MB, and this file is larger. Write to the people who run this server: they can let it take larger ones" {
+		t.Errorf("said %q", got)
+	}
+	if got := msgUnpacksLarge(); got != "The file unpacks to more than 128 MB, the most this server takes. Write to the people who run this server: they can let it take larger ones" {
+		t.Errorf("said %q", got)
 	}
 }
 
@@ -593,7 +596,7 @@ func TestTooLargeToImport(t *testing.T) {
 		}
 		return said
 	}
-	if notes := notes(entity.AccountImportMaxUpload, entity.AccountImportMaxUnpacked); notes != nil {
+	if notes := notes(entity.AccountImportMaxUpload(), entity.AccountImportMaxUnpacked()); notes != nil {
 		t.Errorf("an ordinary file has %q", notes)
 	}
 	e.Tasks = make([]entity.AccountExportTask, entity.AccountImportMaxRecords)
@@ -609,8 +612,7 @@ func TestTooLargeToImport(t *testing.T) {
 	e.Events = []entity.AccountExportEvent{{ID: 1, PayloadGuidelines: strings.Repeat("g", entity.AccountImportMaxShownText/2)}}
 	e.Triggers[0].EmitEventID, e.WorkflowSteps[0].EmitEventID = 1, 1
 	want := []string{
-		"This file cannot be imported: it is larger than 32 MB, and an import takes no more",
-		"This file cannot be imported: it unpacks to more than 128 MB, and an import takes no more",
+		"This file is larger than a server takes unless it is set to: ask the people who run the new server to set AGENTRQ_ACCOUNT_IMPORT_MAX_MB to 33 or more before you import it",
 		"This file cannot be imported: it has 500001 messages, and an import takes up to 500000",
 		"This file cannot be imported: it has 100002 records beside its messages, and an import takes up to 100000",
 		"An import would leave out some skills of this file: they have 10001 files, and an import takes up to 10000",
@@ -620,7 +622,7 @@ func TestTooLargeToImport(t *testing.T) {
 		"An import would leave out some triggers, workflows or schedules of this file: their texts are more than 2 MB together",
 		fmt.Sprintf("An import would leave out the projects of this file: they are larger than %d MB", entity.AccountImportMaxSectionBytes>>20),
 	}
-	if notes := notes(entity.AccountImportMaxUpload+1, entity.AccountImportMaxUnpacked+1); !slices.Equal(notes, want) {
+	if notes := notes(entity.AccountImportMaxUpload()+1, entity.AccountImportMaxUnpacked()+1); !slices.Equal(notes, want) {
 		t.Errorf("notes %q", notes)
 	}
 }
@@ -745,5 +747,22 @@ func TestTextsThatAreTooLongAreReadOneByOne(t *testing.T) {
 	refusedAs(t, err, http.StatusConflict, msgChanged)
 	if _, err := e.Last(ctx, entity.DataFileRequest{Kind: addon.AccountFileKind, UserID: account}); !errors.Is(err, entity.ErrNotFound) {
 		t.Errorf("reading a text left an import: %v", err)
+	}
+}
+
+// A server set to take larger files does.
+func TestAServerThatTakesLargerFiles(t *testing.T) {
+	entity.AccountImportMaxMB = 33
+	t.Cleanup(func() { entity.AccountImportMaxMB = entity.DefaultAccountImportMaxMB })
+	if got := StoreWithin(); got != 162*time.Second {
+		t.Errorf("its bucket has %v for one", got)
+	}
+	e := newEnv(t)
+	for size, want := range map[int64]int{33 << 20: http.StatusUnprocessableEntity, 33<<20 + 1: http.StatusRequestEntityTooLarge} {
+		_, err := e.Upload(context.Background(), entity.AccountImportUpload{Kind: addon.AccountFileKind, UserID: account, PersonID: account, Size: size, File: strings.NewReader("no gzip")})
+		var refused *entity.AccountImportError
+		if !errors.As(err, &refused) || refused.Status != want {
+			t.Errorf("%d bytes: %v, want %d", size, err, want)
+		}
 	}
 }

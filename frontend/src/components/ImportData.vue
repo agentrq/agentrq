@@ -15,7 +15,7 @@
 <template>
   <div v-if="offered" class="space-y-2" data-test="import">
     <p :class="HELP" class="max-w-prose" data-test="import-rules"><slot>
-      Bring in a file that Export my data downloaded, from this server or another. What is in your account stays. Your first import brings in everything in the file; after that, a file brings in only what was made after the file you imported last was exported. Imports take up to 32 MB.
+      Bring in a file that Export my data downloaded, from this server or another. What is in your account stays. Your first import brings in everything in the file; after that, a file brings in only what was made after the file you imported last was exported.{{ maxBytes ? ` Imports take up to ${maxBytes >> 20} MB.` : '' }}
     </slot></p>
     <input ref="input" type="file" accept=".gz,application/gzip" class="hidden" data-test="import-file" @change="picked">
     <button v-if="!plan" type="button" data-test="import-data" :disabled="busy || underWay" :class="SECONDARY_BUTTON" @click="input.click()">
@@ -95,7 +95,7 @@
 
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { getAccountImport, getDataFileImport, importAccountData, importAccountText, importDataFile, importDataFileText, IMPORT_MAX_UPLOAD, IMPORT_TOO_LARGE } from '../api'
+import { getAccountImport, getDataFileImport, importAccountData, importAccountText, importDataFile, importDataFileText, IMPORT_TOO_LARGE } from '../api'
 import { useServerWait } from '../composables/useServerWait'
 import { withClock } from '../composables/useTimeFormat'
 import { useToasts } from '../composables/useToasts'
@@ -136,6 +136,8 @@ const plan = ref(null)
 const refused = ref(null)
 // The account's last import, null for none.
 const last = ref(null)
+// The most a file may be, null until the server said.
+const maxBytes = ref(null)
 
 const underWay = computed(() => ['queued', 'running'].includes(last.value?.status))
 
@@ -188,7 +190,8 @@ async function follow() {
   try {
     const newest = await read(readLast)
     if (mine !== about) return
-    last.value = newest
+    last.value = newest.last
+    maxBytes.value = newest.maxBytes
     offered.value = true
   } catch (e) {
     if (mine !== about) return
@@ -207,7 +210,7 @@ onMounted(follow)
 watch(() => [props.kind, props.of], () => {
   about++
   clearTimeout(timer)
-  plan.value = refused.value = last.value = null
+  plan.value = refused.value = last.value = maxBytes.value = null
   offered.value = false
   follow()
 })
@@ -225,11 +228,31 @@ async function send(file, options) {
     if (mine !== about) return null
     plan.value = null
     if (e.reasons?.length) refused.value = { message: 'This file cannot be imported.', reasons: e.reasons }
+    // What to do about the file itself stays to be read.
+    else if ([413, 422].includes(e.status)) refused.value = { message: e.message, reasons: [] }
     else notifyError(e.retryAt ? `${e.message}. Try again after ${at(e.retryAt, { weekday: 'short' })}.` : e.message)
     return null
   } finally {
     busy.value = false
   }
+}
+
+// tooLarge asks for the limit again before it says so: whoever runs the server
+// may have raised it since the page was opened.
+async function tooLarge(file) {
+  const over = () => maxBytes.value !== null && file.size > maxBytes.value
+  if (!over()) return false
+  const mine = about
+  busy.value = true
+  try {
+    const { maxBytes: most } = await readLast()
+    if (mine === about) maxBytes.value = most
+  } catch {
+    // The one it said before stands.
+  } finally {
+    busy.value = false
+  }
+  return over()
 }
 
 async function picked(event) {
@@ -238,8 +261,11 @@ async function picked(event) {
   event.target.value = ''
   if (!file) return
   refused.value = null
-  if (file.size > IMPORT_MAX_UPLOAD) {
-    notifyError(IMPORT_TOO_LARGE)
+  const mine = about
+  const over = await tooLarge(file)
+  if (mine !== about) return
+  if (over) {
+    refused.value = { message: IMPORT_TOO_LARGE, reasons: [] }
     return
   }
   const checked = await send(file)

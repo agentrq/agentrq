@@ -62,11 +62,17 @@ const (
 	msgNoRoom   = "The server is working on other exports and imports; try again in a minute"
 )
 
-// MsgTooLarge is what an upload over entity.AccountImportMaxUpload is
-// answered.
-var MsgTooLarge = fmt.Sprintf("Imports take up to %d MB; this file is larger", entity.AccountImportMaxUpload>>20)
+// askForMore is what to do about a file over the server's limit.
+const askForMore = "Write to the people who run this server: they can let it take larger ones"
 
-var msgUnpacksLarge = fmt.Sprintf("The file unpacks to more than %d MB, the most an import takes", entity.AccountImportMaxUnpacked>>20)
+// msgTooLarge is what an upload over entity.AccountImportMaxUpload is answered.
+func msgTooLarge() string {
+	return fmt.Sprintf("This server takes imports of up to %d MB, and this file is larger. %s", entity.AccountImportMaxMB, askForMore)
+}
+
+func msgUnpacksLarge() string {
+	return fmt.Sprintf("The file unpacks to more than %d MB, the most this server takes. %s", entity.AccountImportMaxUnpacked()>>20, askForMore)
+}
 
 // gzipMagic starts every gzip file.
 var gzipMagic = []byte{0x1f, 0x8b}
@@ -165,7 +171,7 @@ func New(p Params) Controller {
 // for agents may be most of the file, so then has only what keep keeps of them.
 func (c *controller) checked(ctx context.Context, u entity.AccountImportUpload, keep func(n entity.AccountImported) []entity.AccountImportText, then func(gz []byte, n entity.AccountImported) error) error {
 	// Before any of the file is read.
-	if u.Size > entity.AccountImportMaxUpload {
+	if u.Size > int64(entity.AccountImportMaxUpload()) {
 		return tooLarge()
 	}
 	if err := c.mayImport(ctx, u, time.Now().UTC()); err != nil {
@@ -374,7 +380,7 @@ func busy() error {
 }
 
 func tooLarge() error {
-	return &entity.AccountImportError{Status: http.StatusRequestEntityTooLarge, Message: MsgTooLarge}
+	return &entity.AccountImportError{Status: http.StatusRequestEntityTooLarge, Message: msgTooLarge()}
 }
 
 func unreadable(message string) error {
@@ -395,10 +401,10 @@ func readUpload(u entity.AccountImportUpload) ([]byte, error) {
 	// Grown once: doubled as it fills, it would take twice the room.
 	gz.Grow(int(max(size, 0)) + bytes.MinRead)
 	gz.Write(start)
-	switch _, err := gz.ReadFrom(io.LimitReader(r, entity.AccountImportMaxUpload+1-int64(len(start)))); {
+	switch _, err := gz.ReadFrom(io.LimitReader(r, int64(entity.AccountImportMaxUpload()+1-len(start)))); {
 	case err != nil:
 		return nil, &entity.AccountImportError{Status: http.StatusBadRequest, Message: msgCut}
-	case gz.Len() > entity.AccountImportMaxUpload:
+	case gz.Len() > entity.AccountImportMaxUpload():
 		return nil, tooLarge()
 	}
 	return gz.Bytes(), nil
@@ -411,11 +417,11 @@ func fits(gz []byte) error {
 	if err != nil {
 		return unreadable(msgCorrupt)
 	}
-	switch n, err := io.Copy(io.Discard, io.LimitReader(zr, entity.AccountImportMaxUnpacked+1)); {
+	switch n, err := io.Copy(io.Discard, io.LimitReader(zr, int64(entity.AccountImportMaxUnpacked())+1)); {
 	case err != nil:
 		return unreadable(msgCorrupt)
-	case n > entity.AccountImportMaxUnpacked:
-		return unreadable(msgUnpacksLarge)
+	case n > int64(entity.AccountImportMaxUnpacked()):
+		return unreadable(msgUnpacksLarge())
 	}
 	return nil
 }
@@ -512,8 +518,9 @@ func (t *Tally) TooLargeToImport(size, unpacked int) []addon.DataNote {
 		}
 	}
 	mb := func(n int) string { return fmt.Sprintf("%d MB", n>>20) }
-	whole(size > entity.AccountImportMaxUpload, "is larger than "+mb(entity.AccountImportMaxUpload), "no more")
-	whole(unpacked > entity.AccountImportMaxUnpacked, "unpacks to more than "+mb(entity.AccountImportMaxUnpacked), "no more")
+	if why := entity.AccountImportTooLarge(size, unpacked); why != "" {
+		notes = append(notes, addon.DataNote{Text: why})
+	}
 	whole(t.messages > entity.AccountImportMaxMessages, fmt.Sprintf("has %d messages", t.messages), fmt.Sprintf("up to %d", entity.AccountImportMaxMessages))
 	whole(t.records > entity.AccountImportMaxRecords, fmt.Sprintf("has %d records beside its messages", t.records), fmt.Sprintf("up to %d", entity.AccountImportMaxRecords))
 	if t.skillFiles > entity.AccountImportMaxSkillFiles {

@@ -16,13 +16,17 @@ import (
 
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/audit"
+	"github.com/agentrq/agentrq/backend/internal/controller/accountimport"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
-// _importWait bounds an import's request: the upload, its turn and the check.
-const _importWait = _uploadWait + 5*time.Minute
+// importWait bounds an import's request: the upload, its turn, the check, and
+// its way to the file store.
+func importWait() time.Duration {
+	return uploadWait() + 3*time.Minute + accountimport.StoreWithin()
+}
 
 // importAccountData takes the body, the .json.gz file Export my data
 // downloads, and checks it: 200 with what it would bring in, leave as it is
@@ -43,7 +47,7 @@ func (h *handler) upload(c fiber.Ctx, rq entity.AccountImportUpload) error {
 	rq.File, rq.Size = held.body, held.size
 	ctx, cancel := newContext(c)
 	defer cancel()
-	ctx, stop := context.WithTimeout(ctx, _importWait)
+	ctx, stop := context.WithTimeout(ctx, importWait())
 	defer stop()
 	if at, ok := mapper.FromHTTPRequestToAccountImportTextAt(c); ok {
 		text, err := h.imports.Text(ctx, rq, at)

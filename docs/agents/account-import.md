@@ -26,7 +26,9 @@ transaction in `repository/base`.
 - **32 MB, 128 MB unpacked, 500,000 messages, 100,000 of everything else, and
   one file at a time on a server** are what keeps an import within 400 MB on a
   1 GB server. The counts matter as much as the bytes: many empty records cost
-  more memory than a few large ones. Measure before raising one.
+  more memory than a few large ones. Measure before raising one. An operator
+  raises the bytes alone (`account.importMaxMb`), at the memory
+  SETUP_PRODUCTION.md names: a default that is raised costs every server.
 - **An export holds a part at a time, and takes the import's turn**
   (`bigwork`): whole, two of a large account ended a 1 GB server. Its parts
   come in the file's order, and only the gzipped file is held, as its answer

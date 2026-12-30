@@ -27,12 +27,16 @@ const (
 	// _uploadHeader names a held upload to its handler. A client's own is
 	// dropped, and it could name none: each is random.
 	_uploadHeader = "X-Agentrq-Upload"
-	// _uploadWait is how long an upload is read for at most.
-	_uploadWait = 5 * time.Minute
 	// _uploadRate is how many bytes a second an upload and a download make at
 	// least, after _uploadGrace.
 	_uploadRate = 32 << 10
 )
+
+// uploadWait is how long an upload is read for at most: longer on a server that
+// takes larger ones, so none needs a faster line there.
+func uploadWait() time.Duration {
+	return time.Duration(max(entity.AccountImportMaxMB, entity.DefaultAccountImportMaxMB)) * 5 * time.Minute / entity.DefaultAccountImportMaxMB
+}
 
 // _uploadGrace is how long one may take to begin; a test's is shorter.
 var _uploadGrace = 30 * time.Second
@@ -67,7 +71,7 @@ func (s *steady) Read(p []byte) (int, error) {
 		s.start = time.Now()
 	}
 	// Fails only on a writer with no connection behind it.
-	_ = s.deadline(s.start.Add(min(_uploadWait, _uploadGrace+time.Duration(s.n/_uploadRate)*time.Second)))
+	_ = s.deadline(s.start.Add(min(uploadWait(), _uploadGrace+time.Duration(s.n/_uploadRate)*time.Second)))
 	n, err := s.body.Read(p)
 	s.n += int64(n)
 	return n, err
@@ -86,9 +90,9 @@ func (u *Uploads) Handler(next http.Handler) http.Handler {
 		}
 		// Fails only on a writer with no connection behind it.
 		conn := http.NewResponseController(w)
-		_ = conn.SetReadDeadline(time.Now().Add(_uploadWait))
+		_ = conn.SetReadDeadline(time.Now().Add(uploadWait()))
 		// One byte more than is taken, for its reader to tell.
-		body := &steady{body: http.MaxBytesReader(w, r.Body, entity.AccountImportMaxUpload+1), deadline: conn.SetReadDeadline}
+		body := &steady{body: http.MaxBytesReader(w, r.Body, int64(entity.AccountImportMaxUpload())+1), deadline: conn.SetReadDeadline}
 		name := rand.Text()
 		u.held.Store(name, upload{body: body, size: r.ContentLength})
 		defer u.held.Delete(name)
@@ -100,7 +104,7 @@ func (u *Uploads) Handler(next http.Handler) http.Handler {
 		next.ServeHTTP(w, r)
 		// What is left is read, to nowhere: a browser still sending does not
 		// read the answer, such as that its session is to be renewed.
-		if size <= entity.AccountImportMaxUpload {
+		if size <= int64(entity.AccountImportMaxUpload()) {
 			_, _ = io.Copy(io.Discard, body)
 		}
 	})

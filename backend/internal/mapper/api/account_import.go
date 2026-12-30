@@ -47,7 +47,7 @@ func FromAccountImportTextToHTTPResponse(text string) []byte {
 // FromAccountImportJobEntityToHTTPResponse is an account's import, nil for
 // none.
 func FromAccountImportJobEntityToHTTPResponse(j *entity.AccountImportJob) []byte {
-	out := view.AccountImportResponse{}
+	out := view.AccountImportResponse{MaxBytes: entity.AccountImportMaxUpload()}
 	if j != nil {
 		v := view.AccountImport{Status: fromAccountImportStatusEntityToView(j.Status), FinishedAt: j.FinishedAt, Reasons: append([]string{}, j.Reasons...), Notes: append([]string{}, j.Notes...), Approval: j.Imported.Approval, AddOnNotes: fromDataNotesToViews(j.Imported.Notes)}
 		if j.ID != 0 {
