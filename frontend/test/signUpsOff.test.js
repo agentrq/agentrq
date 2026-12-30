@@ -17,6 +17,7 @@ setActivePinia(createPinia())
 
 const URL_ = 'https://app.example.com'
 const SAID = `This server takes no new accounts. Sign up at ${URL_}`
+const INVITED = 'If you were invited before, continue with the address the invitation was sent to.'
 const US = { id: 'us', name: 'United States', appUrl: 'https://us.app.test' }
 const EU = { id: 'eu', name: 'Europe', appUrl: 'https://eu.app.test' }
 const OFF = { signUpsOff: true, signUpUrl: URL_, githubLoginEnabled: true, rootLoginEnabled: true }
@@ -26,6 +27,7 @@ const settle = () => new Promise((r) => setTimeout(r, 0))
 const text = (el) => el?.textContent.replace(/\s+/g, ' ').trim()
 const providers = (el) => [...el.querySelectorAll('a[href*="/auth/"]')].map((a) => a.getAttribute('href'))
 const box = (el) => el.querySelector('[data-test="sign-ups-off"]')
+const invited = (el) => el.querySelector('[data-test="invited-before"]')
 const other = (el) => el.querySelector('[data-test="other-page"]')
 const links = (el) => [...el.querySelectorAll('li a')].map((a) => [text(a), a.getAttribute('href')])
 let app
@@ -61,7 +63,7 @@ afterEach(() => {
 describe('the sign-up page with sign-ups off', () => {
   it('says so in place of every way to sign up', async () => {
     const el = await open('/signup', OFF)
-    expect(text(box(el))).toBe(SAID)
+    expect(text(box(el))).toBe(`${SAID}${INVITED}`)
     expect(box(el).querySelector('a').getAttribute('href')).toBe(URL_)
     expect([...el.querySelectorAll('h1')].map(text)).toEqual(['Sign-ups are closed', 'Sign-ups are closed'])
     expect(text(el)).not.toContain('Set up your workspaces')
@@ -72,8 +74,16 @@ describe('the sign-up page with sign-ups off', () => {
 
   it('names nowhere else when the admin does not', async () => {
     const el = await open('/signup', { ...OFF, signUpUrl: '' })
-    expect(text(box(el))).toBe('This server takes no new accounts.')
-    expect(box(el).querySelector('a')).toBeNull()
+    expect(text(box(el))).toBe(`This server takes no new accounts.${INVITED}`)
+    expect(box(el).querySelector('a[target]')).toBeNull()
+  })
+
+  it.each([
+    ['/signup?redirect_url=/pano', OFF, '/login?redirect_url=https://us.app.test/pano'],
+    ['/signup', REGIONS, '/signup?region=us'],
+  ])('leads somebody invited from %s to the ways to sign in', async (path, config, to) => {
+    const el = await open(path, config)
+    expect(invited(el).querySelector('a').getAttribute('href')).toBe(to)
   })
 
   it('offers the other regions, which have a switch of their own', async () => {
@@ -86,7 +96,8 @@ describe('the sign-up page with sign-ups off', () => {
 
   it('lets somebody invited go on in the region they chose', async () => {
     const el = await open('/signup?region=us', REGIONS)
-    expect(text(box(el))).toContain('If you were invited before, continue with the address the invitation was sent to.')
+    expect(text(box(el))).toContain(INVITED)
+    expect(invited(el).querySelector('a')).toBeNull()
     expect(providers(el)).toContain('/api/v1/auth/github/login?region=us')
   })
 })
@@ -110,6 +121,13 @@ describe('the sign-in page with sign-ups off', () => {
   it('leads who is refused to the region their account may be in', async () => {
     const el = await open('/login?error=signUpsOff', REGIONS)
     expect(links(el)).toEqual([['Sign in to Europe', 'https://eu.app.test/login']])
+    expect(text(other(el))).toBe('New to AgentRQ? Sign up in another region')
+  })
+
+  it('leads who is new to the regions that may take them', async () => {
+    const el = await open('/login', REGIONS)
+    expect(text(other(el))).toBe(`New to AgentRQ? ${SAID} Sign up in another region`)
+    expect([...other(el).querySelectorAll('a')].at(-1).getAttribute('href')).toBe('/signup')
   })
 
   it('still offers somebody invited an account in this region', async () => {

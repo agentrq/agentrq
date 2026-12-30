@@ -547,7 +547,8 @@ type Parts struct {
 	// a stranger's sign-up does not take it. Sign-up counts each address
 	// once, across add-ons, and none with an account or signing up. While the
 	// admin takes no new accounts, only these addresses may sign up: reserve
-	// none that Host.Seats had no room for.
+	// them with no limit on the license too, and none that Host.Seats had no
+	// room for.
 	ReservedSeats func(ctx context.Context, now time.Time) ([]string, error)
 	// ConsentLabels are what the OAuth consent page writes beside an
 	// account's workspaces; nil writes none.

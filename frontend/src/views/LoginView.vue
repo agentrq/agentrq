@@ -89,8 +89,8 @@
               </div>
               <div v-else>
                 <p><SignUpsOff :url="signUpUrl" /></p>
-                <!-- Reached with a region chosen: whoever is invited still makes one. -->
-                <p v-if="signUpRegion" class="mt-1">If you were invited before, continue with the address the invitation was sent to.</p>
+                <!-- Whoever was invited still makes one, with the ways to sign in. -->
+                <p v-if="signUp" data-test="invited-before" class="mt-1">If you were invited before, <router-link v-if="signUpShut" :to="regions.current ? signUpHere : pageLink('/login')" :class="TEXT_LINK">continue</router-link><template v-else>continue</template> with the address the invitation was sent to.</p>
               </div>
               <ul v-if="noAccount || regions.others.length" class="space-y-2">
                 <li v-if="noAccount">
@@ -207,9 +207,9 @@
             </form>
           </template>
 
-          <p v-if="!loadingConfig && (signUp || (!admin && (regions.current || signUpsOff) && anyProvider && !noAccount && !noNewAccounts))" data-test="other-page" class="text-center text-sm text-gray-500 dark:text-zinc-400">
+          <p v-if="!loadingConfig && (signUp || (!admin && (regions.current || signUpsOff) && anyProvider && !noAccount && (!noNewAccounts || regions.others.length)))" data-test="other-page" class="text-center text-sm text-gray-500 dark:text-zinc-400">
             <template v-if="signUp">Already have an account? <router-link :to="pageLink('/login')" :class="TEXT_LINK">Sign in</router-link></template>
-            <template v-else-if="signUpsOff">New to AgentRQ? <SignUpsOff :url="signUpUrl" /></template>
+            <template v-else-if="signUpsOff">New to AgentRQ? <SignUpsOff v-if="!noNewAccounts" :url="signUpUrl" /> <router-link v-if="regions.others.length" :to="pageLink('/signup')" :class="TEXT_LINK">Sign up in another region</router-link></template>
             <template v-else>New to AgentRQ? <router-link :to="pageLink('/signup')" :class="TEXT_LINK">Create an account</router-link></template>
           </p>
 
