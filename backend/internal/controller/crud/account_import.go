@@ -66,7 +66,8 @@ func (c *controller) CheckAccountImport(ctx context.Context, req entity.AccountI
 		return entity.AccountImported{}, importRefusal(err)
 	}
 	n := a.imported()
-	n.ActiveTriggerTexts, n.ActiveStepTexts, n.ScheduleTexts, n.Approval = a.triggerTexts, a.stepTexts, a.scheduleTexts, a.approval()
+	n.ActiveTriggerTexts, n.ActiveStepTexts, n.ScheduleTexts = a.triggerTexts, a.stepTexts, a.scheduleTexts
+	n.ScheduleTimes, n.Approval = a.scheduleTimes, a.approval()
 	return n, nil
 }
 
@@ -213,6 +214,8 @@ type accountImport struct {
 	// JSON, those of the triggers given to a section among them.
 	triggerTexts, stepTexts, scheduleTexts []string
 	shown                                  int
+	// scheduleTimes are when and where each of Schedules runs.
+	scheduleTimes []string
 	// sections are what each add-on's section checked or wrote as, and
 	// sectionCutoffs their export times, the account's others with them.
 	sections       map[string]addon.AccountDataResult
@@ -993,6 +996,7 @@ func (p *taskPlan) decide(t entity.AccountExportTask) taskFate {
 	if m.Status == "cron" {
 		if text, ok := a.show(m.Body, m.EventID); ok {
 			a.n.Schedules, a.scheduleTexts = append(a.n.Schedules, m.Title), append(a.scheduleTexts, text)
+			a.scheduleTimes = append(a.scheduleTimes, fmt.Sprintf("%s, in %.*q", m.CronSchedule, workspaceNameMaxChars, a.placeName(t.WorkspaceID)))
 		} else {
 			m.Status, m.CronSchedule, m.CronDueAt, unscheduled = "blocked", "", 0, tooMuchText
 		}

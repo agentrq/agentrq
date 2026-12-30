@@ -13,7 +13,7 @@
       <!-- A server from before it sends no texts. -->
       <template v-if="!texts">{{ showUnseen(title) }}</template>
       <details v-else @toggle="open[i] = $event.target.open">
-        <summary class="cursor-pointer">{{ showUnseen(title) }}</summary>
+        <summary class="cursor-pointer">{{ showUnseen(title) }}<span v-if="notes?.[i]" class="text-gray-500 dark:text-zinc-400"> ({{ showUnseen(notes[i]) }})</span></summary>
         <pre v-if="open[i]" data-test="import-text" class="my-1 p-2 rounded-md bg-gray-100 dark:bg-zinc-800 font-mono whitespace-pre-wrap break-words">{{ showUnseen(texts[i]) || 'It has no text.' }}</pre>
       </details>
     </li>
@@ -27,6 +27,8 @@ import { showUnseen } from '../utils/plainText'
 defineProps({
   titles: { type: Array, required: true },
   texts: { type: Array, default: null },
+  // What to say beside each title, such as when it runs.
+  notes: { type: Array, default: null },
 })
 
 // Those opened: a file may have megabytes of text.

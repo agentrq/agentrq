@@ -221,7 +221,7 @@ func TestImportAccountData_NoTriggerOrStepComesInWithAllowAll(t *testing.T) {
 	f.Triggers[0].AllowAllCommands, f.Triggers[0].Paused, f.Triggers[0].CreatedBy = true, true, "root"
 	f.WorkflowSteps[0].AllowAllCommands, f.WorkflowSteps[1].Paused = true, true
 	n, err := e.bring(context.Background(), impUser, 1, f)
-	if err != nil || n.Triggers != 1 || len(n.ActiveTriggers) != 0 {
+	if err != nil || n.Triggers != 1 || !reflect.DeepEqual(n.ActiveTriggers, []string{`"Test it", on event "deployed", in "Site", paused`}) {
 		t.Fatalf("imported %+v, %v", n, err)
 	}
 	skipped(t, n, `Allow all commands of trigger " Test it " is left out`, `trigger " Test it " comes in paused`, `Allow all commands of step "Test" of workflow "release"`, `step "Tell" of workflow "release" comes in paused`)

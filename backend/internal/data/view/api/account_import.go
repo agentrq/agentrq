@@ -64,6 +64,8 @@ type (
 		ActiveTriggerTexts []string `json:"activeTriggerTexts"`
 		ActiveStepTexts    []string `json:"activeStepTexts"`
 		ScheduleTexts      []string `json:"scheduleTexts"`
+		// ScheduleTimes are when and where each of Schedules runs, as the texts.
+		ScheduleTimes []string `json:"scheduleTimes"`
 		// Unchanged counts the records left as they are: older than the file
 		// the account imported last, or the account's already.
 		Unchanged int `json:"unchanged"`

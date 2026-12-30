@@ -382,7 +382,7 @@ func TestImportAccountData_TriggersIntoAnAddOnsTarget(t *testing.T) {
 	other.TargetKind = "crate"
 	f.Triggers = append(f.Triggers, late, lost, bad, other)
 	n, err := e.check(ctx, impUser, f)
-	if want := []string{`"File it", on event "deployed", in project "Site"`}; err != nil || !reflect.DeepEqual(n.ActiveTriggers, want) || n.Triggers != 2 {
+	if want := []string{`"File it", on event "deployed", in project "Site"`, `"Waits", on event "deployed", in a project, paused`}; err != nil || !reflect.DeepEqual(n.ActiveTriggers, want) || n.Triggers != 2 {
 		t.Fatalf("checked %+v, %v", n, err)
 	}
 	said := strings.Join(n.Skipped, "\n")
@@ -393,7 +393,7 @@ func TestImportAccountData_TriggersIntoAnAddOnsTarget(t *testing.T) {
 		}
 	}
 	given := addon.AccountDataTrigger{ID: trgComes, EventID: 700, TargetKind: "project", TargetID: 5, Title: "File it", Body: "do it"}
-	if !reflect.DeepEqual(n.ActiveTriggerTexts, []string{"do it"}) {
+	if !reflect.DeepEqual(n.ActiveTriggerTexts, []string{"do it", "do it"}) {
 		t.Errorf("the texts are %q", n.ActiveTriggerTexts)
 	}
 	if in := rec.checked[0]; len(in.Triggers) != 3 || in.Triggers[0] != given || in.Events[evDeployed] != 700 || len(in.Events) != len(f.Events) {
@@ -697,6 +697,14 @@ func TestCheckAccountImport_ShowsTheGuidelinesAnAgentIsGiven(t *testing.T) {
 	if text := n.ActiveTriggerTexts[0]; !strings.HasPrefix(text, f.Triggers[0].Body) || !strings.Contains(text, `name: "tested"`) || !strings.HasSuffix(text, "Payload guidelines: words of the file") {
 		t.Errorf("the trigger's text is %q", text)
 	}
+	if want := []string{`0 9 * * *, in "Site"`}; !reflect.DeepEqual(n.ScheduleTimes, want) {
+		t.Errorf("the schedule runs %q", n.ScheduleTimes)
+	}
+	at := n.Approval
+	f.Tasks[len(f.Tasks)-1].CronSchedule = "30 * * * *"
+	if again, err := e.check(context.Background(), impUser, f); err != nil || again.Approval == at {
+		t.Errorf("another time has the same approval, %v", err)
+	}
 	if text := n.ScheduleTexts[0]; !strings.HasPrefix(text, "write it") || !strings.Contains(text, `name: "deployed"`) || !strings.HasSuffix(text, "Payload guidelines: words of mine") {
 		t.Errorf("the schedule's text is %q", text)
 	}
@@ -774,8 +782,15 @@ func TestCheckAccountImport_ShowsWhatTheStepsOfAWorkflowSay(t *testing.T) {
 		t.Error("another text has the same approval")
 	}
 
-	f.WorkflowSteps[0].Body, f.WorkflowSteps[1].Paused = strings.Repeat("a", entity.AccountImportMaxShownText), true
-	if n = check(f); len(n.ActiveSteps) != 0 || !strings.Contains(strings.Join(n.Skipped, "\n"), `step "Test" of workflow "release" is left out: the texts of`) {
+	// Somebody may start a paused one later, by its title alone.
+	f.WorkflowSteps[1].Paused = true
+	if n = check(f); len(n.ActiveSteps) != 2 || !strings.HasSuffix(n.ActiveSteps[1], `of workflow "release", paused`) || n.ActiveStepTexts[1] != "tell nobody" {
+		t.Errorf("named %q", n.ActiveSteps)
+	}
+
+	// A workflow comes in with all its steps, or not at all.
+	f.WorkflowSteps[1].Body = strings.Repeat("a", entity.AccountImportMaxShownText)
+	if n = check(f); len(n.ActiveSteps) != 0 || n.Workflows != 0 || !strings.Contains(strings.Join(n.Skipped, "\n"), `workflow "release" is left out, with its steps: the texts of`) {
 		t.Errorf("named %q, said %q", n.ActiveSteps, n.Skipped)
 	}
 
@@ -783,7 +798,7 @@ func TestCheckAccountImport_ShowsWhatTheStepsOfAWorkflowSay(t *testing.T) {
 	for i := range int64(entity.AccountImportMaxSteps + 1) {
 		f.WorkflowSteps = append(f.WorkflowSteps, entity.AccountExportWorkflowStep{ID: mfID(mon09, 1000+i), WorkflowID: evRelease, AccountExportWork: evWork(evDeployed, 0, monSite, fmt.Sprint(i))})
 	}
-	if n = check(f); len(n.ActiveSteps) != entity.AccountImportMaxSteps || !strings.Contains(strings.Join(n.Skipped, "\n"), `step "1000" of workflow "release" is left out: an import brings in up to 1000 workflow steps`) {
+	if n = check(f); len(n.ActiveSteps) != 0 || !strings.Contains(strings.Join(n.Skipped, "\n"), `workflow "release" is left out, with its steps: an import brings in up to 1000 workflow steps`) {
 		t.Errorf("named %d, said %q", len(n.ActiveSteps), n.Skipped)
 	}
 }

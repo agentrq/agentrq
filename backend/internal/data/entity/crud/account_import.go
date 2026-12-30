@@ -5,6 +5,7 @@
 package crud
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"time"
@@ -28,6 +29,16 @@ const AccountImportMaxSchedules = 1000
 // steps and scheduled tasks have together: whoever approves can open each, and a
 // check's answer holds them all.
 const AccountImportMaxShownText = 2 << 20
+
+// ShownSize is how much of AccountImportMaxShownText text takes: past it
+// already when it is too long to encode.
+func ShownSize(text string) int {
+	if len(text) > AccountImportMaxShownText {
+		return len(text)
+	}
+	b, _ := json.Marshal(text) // a string cannot fail
+	return len(b)
+}
 
 const (
 	// AccountImportMaxUpload is the most an upload may be, gzipped as it
@@ -106,10 +117,10 @@ type AccountImported struct {
 	Triggers   int `json:"triggers,omitempty"`
 	Workflows  int `json:"workflows,omitempty"`
 	Skills     int `json:"skills,omitempty"`
-	// ActiveTriggers name every trigger that makes tasks here, each with its
+	// ActiveTriggers name every trigger, those that come in paused too, each with its
 	// event and workspace.
 	ActiveTriggers []string `json:"activeTriggers,omitempty"`
-	// ActiveSteps name every workflow step that makes tasks here, each with
+	// ActiveSteps name every workflow step in the same way, each with
 	// its event, workspace and workflow.
 	ActiveSteps []string `json:"activeSteps,omitempty"`
 	// AddOns are what the add-ons' sections bring in.
@@ -122,7 +133,9 @@ type AccountImported struct {
 	ActiveTriggerTexts []string `json:"-"`
 	ActiveStepTexts    []string `json:"-"`
 	ScheduleTexts      []string `json:"-"`
-	// Approval stands for all six, "" when there is none of them: an import
+	// ScheduleTimes are when and where each of Schedules runs, as the texts.
+	ScheduleTimes []string `json:"-"`
+	// Approval stands for all seven, "" when there is none of them: an import
 	// runs only what the person approved.
 	Approval string `json:"-"`
 	// Unchanged counts the records left as they are: older than the file

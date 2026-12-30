@@ -4937,11 +4937,11 @@ components:
                 skills: { type: integer }
                 activeTriggers:
                   type: array
-                  description: The triggers that make tasks here, each with its event and workspace.
+                  description: The triggers that make tasks here, each with its event and workspace, and whether it comes in paused.
                   items: { type: string }
                 activeSteps:
                   type: array
-                  description: The workflow steps that make tasks here, each with its event, workspace and workflow.
+                  description: The workflow steps that make tasks here, each with its event, workspace and workflow, and whether it comes in paused.
                   items: { type: string }
                 addOns:
                   type: array
@@ -4968,6 +4968,10 @@ components:
                 scheduleTexts:
                   type: array
                   description: The same of each of schedules.
+                  items: { type: string }
+                scheduleTimes:
+                  type: array
+                  description: When, as a cron expression, and where each of schedules runs; empty as the texts are.
                   items: { type: string }
                 unchanged: { type: integer, description: 'Records left as they are: older than the file imported last, or already here.' }
                 skipped:

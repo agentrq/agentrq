@@ -123,7 +123,7 @@ describe('Import data', () => {
 
   it('opens the text of what runs here, as text, with nothing unseen in it', async () => {
     const counts = {
-      ...none, activeSteps: ['Tell, of release'], activeStepTexts: ['tell them'], schedules: ['Daily\u{E0041}', 'Silent'], scheduleTexts: ['# Look\r\n<img src=x onerror="x()">\u200b\u{E0041} ok \u2764\uFE0F', ''],
+      ...none, activeSteps: ['Tell, of release'], activeStepTexts: ['tell them'], schedules: ['Daily\u{E0041}', 'Silent'], scheduleTimes: ['0 9 * * *, in "Site"', '0 8 * * *, in "Site"'], scheduleTexts: ['# Look\r\n<img src=x onerror="x()">\u200b\u{E0041} ok \u2764\uFE0F', ''],
       activeTriggers: ['Test it'], activeTriggerTexts: ['a\u202Eb'],
     }
     answers['POST /account/import'] = [[200, { import: { status: 'checked', counts, reasons: [], notes: [] } }]]
@@ -132,7 +132,7 @@ describe('Import data', () => {
     expect(text('import-read')).toContain('Open each')
     expect(q('import-text')).toBeNull()
     expect(text('import-steps')).toContain('Tell, of release')
-    expect(text('import-schedules')).toContain('Daily[U+E0041]')
+    expect(text('import-schedules')).toContain('Daily[U+E0041] (0 9 * * *, in "Site")')
     const [daily, silent, trigger, step] = q('import-plan').querySelectorAll('details')
     const toggle = async (details, open) => {
       details.open = open

@@ -363,6 +363,34 @@ func TooLargeToImport(e *entity.AccountExport, size, unpacked int) []string {
 	if len(e.SkillFiles) > entity.AccountImportMaxSkillFiles {
 		notes = append(notes, fmt.Sprintf("An import would leave out some skills of this file: they have %d files, and an import takes up to %d", len(e.SkillFiles), entity.AccountImportMaxSkillFiles))
 	}
+	schedules, text := 0, 0
+	events := map[int64]int{0: 0}
+	for _, ev := range e.Events {
+		events[ev.ID] = entity.ShownSize(ev.PayloadGuidelines)
+	}
+	for _, t := range e.Tasks {
+		if t.Status == "cron" {
+			schedules++
+			text += entity.ShownSize(t.Body) + events[t.EventID]
+		}
+	}
+	for _, t := range e.Triggers {
+		text += entity.ShownSize(t.Body) + events[t.EmitEventID]
+	}
+	for _, s := range e.WorkflowSteps {
+		text += entity.ShownSize(s.Body) + events[s.EmitEventID]
+	}
+	some := func(n, most int, what string) {
+		if n > most {
+			notes = append(notes, fmt.Sprintf("An import would leave out some %s of this file: it has %d, and an import takes up to %d", what, n, most))
+		}
+	}
+	some(len(e.Triggers), entity.AccountImportMaxTriggers, "triggers")
+	some(len(e.WorkflowSteps), entity.AccountImportMaxSteps, "workflow steps")
+	some(schedules, entity.AccountImportMaxSchedules, "schedules")
+	if text > entity.AccountImportMaxShownText {
+		notes = append(notes, fmt.Sprintf("An import would leave out some triggers, workflows or schedules of this file: their texts are more than %s together", mb(entity.AccountImportMaxShownText)))
+	}
 	for _, name := range slices.Sorted(maps.Keys(e.Sections)) {
 		if len(e.Sections[name].Data) > entity.AccountImportMaxSectionBytes {
 			notes = append(notes, fmt.Sprintf("An import would leave out the %s of this file: they are larger than %s", name, mb(entity.AccountImportMaxSectionBytes)))

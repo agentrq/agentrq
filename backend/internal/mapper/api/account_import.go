@@ -62,7 +62,7 @@ func fromAccountImportedEntityToView(n entity.AccountImported) *view.AccountImpo
 		Events: n.Events, Triggers: n.Triggers, Workflows: n.Workflows, Skills: n.Skills, ActiveTriggers: append([]string{}, n.ActiveTriggers...),
 		AddOns: make([]view.AccountImportAddOnCount, len(n.AddOns)), Schedules: append([]string{}, n.Schedules...), Skipped: append([]string{}, n.Skipped...),
 		ActiveSteps:        append([]string{}, n.ActiveSteps...),
-		ActiveTriggerTexts: append([]string{}, n.ActiveTriggerTexts...), ActiveStepTexts: append([]string{}, n.ActiveStepTexts...), ScheduleTexts: append([]string{}, n.ScheduleTexts...),
+		ActiveTriggerTexts: append([]string{}, n.ActiveTriggerTexts...), ActiveStepTexts: append([]string{}, n.ActiveStepTexts...), ScheduleTexts: append([]string{}, n.ScheduleTexts...), ScheduleTimes: append([]string{}, n.ScheduleTimes...),
 	}
 	for i, a := range n.AddOns {
 		out.AddOns[i] = view.AccountImportAddOnCount{Label: a.Label, Count: a.Count}

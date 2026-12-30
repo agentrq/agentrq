@@ -27,7 +27,7 @@
       </ul>
       <div v-if="plan.counts.schedules.length" data-test="import-schedules">
         <p class="font-bold">These scheduled tasks run again here. Stop them on the old server, or they run on both:</p>
-        <ImportedWork :titles="plan.counts.schedules" :texts="plan.counts.scheduleTexts" />
+        <ImportedWork :titles="plan.counts.schedules" :texts="plan.counts.scheduleTexts" :notes="plan.counts.scheduleTimes" />
       </div>
       <div v-if="plan.counts.activeTriggers.length" data-test="import-triggers">
         <p class="font-bold">These triggers make tasks for your agents when their event is published:</p>

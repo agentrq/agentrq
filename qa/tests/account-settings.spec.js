@@ -218,7 +218,7 @@ test('an account\'s export is imported once it is approved', async ({ page }) =>
   await page.goto('/settings?tab=profile')
   await page.getByTestId('import-file').setInputFiles(file)
   await expect(page.getByTestId('import-counts')).toContainText('2 tasks')
-  await expect(page.getByTestId('import-schedules')).toContainText('Daily report')
+  await expect(page.getByTestId('import-schedules')).toContainText(`Daily report (0 9 * * *, in "${name}")`)
   await expect(page.getByTestId('import-skipped')).toContainText('gone')
   await expect(page.getByTestId('import-triggers')).toContainText(`"Check the site", on event "${deployed}", in "${name}"`)
   await page.getByTestId('import-triggers').locator('summary').click()

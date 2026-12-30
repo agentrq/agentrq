@@ -67,7 +67,9 @@ does.
 
 A file may be 32 MB and unpack to 128 MB, with 500,000 messages and 100,000
 other records, among them 10,000 files of skills. One section of an add-on may
-be 64 MB; a larger one is left out and the rest comes in. The export says at
+be 64 MB; a larger one is left out and the rest comes in. An import takes up to
+1,000 triggers, 1,000 workflow steps and 1,000 scheduled tasks, with 2 MB of
+text together, as you can read all of it before you approve. The export says at
 once when an import would not take all of it, or when a skill could not be read:
 save that skill again and export once more before you import.
 
