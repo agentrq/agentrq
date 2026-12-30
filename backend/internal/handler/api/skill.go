@@ -11,6 +11,7 @@ import (
 	"github.com/gofiber/fiber/v3"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
+	mcpctrl "github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
@@ -74,6 +75,9 @@ func (h *handler) searchSkills() fiber.Handler {
 		rs, err := h.crud.SearchSkills(ctx, *rq)
 		if err != nil {
 			return sendSkillError(c, err)
+		}
+		if rq.WorkspaceID != 0 {
+			rs.Builtin = mcpctrl.PersonSkills()
 		}
 		return c.Send(mapper.FromSearchSkillsResponseEntityToHTTPResponse(rs))
 	}

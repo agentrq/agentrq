@@ -36,6 +36,10 @@ description: Use when reviewing a pull request, before leaving any comments.
 
 Anything over a limit is refused, never truncated. The error says what to change.
 
+## Built-in skills
+
+Every workspace has `agentrq-handoff`, with nothing to install or turn on. Type `/` in a task's chat box, choose `/agentrq-handoff` and send it, and the agent saves a [Pano](PANO.md) doc of what is done and what is left, and replies with its link and the message that starts a fresh agent on it. What you type after the name is what the next agent should focus on. A skill of your own with that name is used instead.
+
 ## Importing from GitHub or GitLab
 
 On the **Skills** page, or in a workspace's **Settings → Skills**, paste a public GitHub or GitLab link, tick the workspaces to turn the skills on in, and choose **Import**. From a workspace, that workspace is ticked already. Accepted forms:

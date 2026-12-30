@@ -229,7 +229,7 @@ func TestLoadSkill_FallsBackToTheBuiltinSkill(t *testing.T) {
 		t.Errorf("SKILL.md: %v %q", isErr, text)
 	}
 	for uri := range builtinSkills.Files() {
-		if uri != "skill://agentrq/SKILL.md" && !strings.Contains(text, "\n"+uri+"\n") {
+		if strings.HasPrefix(uri, "skill://agentrq/") && uri != "skill://agentrq/SKILL.md" && !strings.Contains(text, "\n"+uri+"\n") {
 			t.Errorf("SKILL.md's footer lacks %s", uri)
 		}
 	}
@@ -241,6 +241,25 @@ func TestLoadSkill_FallsBackToTheBuiltinSkill(t *testing.T) {
 	own, _ := skillServer(t, &fakeSkills{files: map[string]map[string]string{"agentrq": {"references/a2ui.md": "ours"}}})
 	if text, _ := call(own.handleLoadSkill(ctx, nil, LoadSkillParams{URI: "skill://agentrq/references/a2ui.md"})); text != "ours" {
 		t.Errorf("the account's own agentrq skill: %q", text)
+	}
+}
+
+// A message with /agentrq-handoff has the agent load skill://agentrq-handoff,
+// which every workspace answers with nothing installed; an account's own skill
+// of that name still wins.
+func TestLoadSkill_ServesTheHandoffSkill(t *testing.T) {
+	ctx := context.Background()
+	ps, _ := skillServer(t, tddSkills())
+
+	want := string(builtinSkills.Files()["skill://agentrq-handoff/SKILL.md"])
+	text, isErr := call(ps.handleLoadSkill(ctx, nil, LoadSkillParams{URI: "skill://agentrq-handoff"}))
+	if isErr || want == "" || text != want {
+		t.Errorf("the handoff skill: %v %q", isErr, text)
+	}
+
+	own, _ := skillServer(t, &fakeSkills{files: map[string]map[string]string{"agentrq-handoff": {"SKILL.md": "ours"}}})
+	if text, _ := call(own.handleLoadSkill(ctx, nil, LoadSkillParams{URI: "skill://agentrq-handoff"})); text != "ours" {
+		t.Errorf("the account's own handoff skill: %q", text)
 	}
 }
 

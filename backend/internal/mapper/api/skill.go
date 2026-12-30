@@ -114,7 +114,11 @@ func FromSearchSkillsResponseEntityToHTTPResponse(rs *entity.SearchSkillsRespons
 	for i, s := range rs.Skills {
 		skills[i] = fromEntitySkillToView(s)
 	}
-	payload, _ := json.Marshal(view.SearchSkillsResponse{Skills: skills, Total: rs.Total})
+	var builtin []view.BuiltinSkill
+	for _, s := range rs.Builtin {
+		builtin = append(builtin, view.BuiltinSkill{Name: s.Name, Description: s.Description})
+	}
+	payload, _ := json.Marshal(view.SearchSkillsResponse{Skills: skills, Total: rs.Total, Builtin: builtin})
 	return payload
 }
 

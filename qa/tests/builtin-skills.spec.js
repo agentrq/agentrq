@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 import { test, expect } from '../lib/fixtures.js'
+import { createTask, nextResponse, watchTraffic } from '../lib/app.js'
 import { mcpPost, workspaceToken } from '../lib/mcp.js'
 import { apiPort } from '../lib/settings.js'
 
@@ -14,6 +15,7 @@ import { apiPort } from '../lib/settings.js'
 
 const origin = `http://localhost:${apiPort}`
 const skillURI = 'skill://agentrq/SKILL.md'
+const handoffURI = 'skill://agentrq-handoff/SKILL.md'
 
 test('an agent reads the workspace skill and every reference it links, over MCP', async ({ page, workspace }) => {
   const token = await workspaceToken(page, workspace.id)
@@ -36,13 +38,13 @@ test('an agent reads the workspace skill and every reference it links, over MCP'
 
   // A client that knows the extension lists the skill with every file in it.
   const { skills } = await rpc('skills/list', {})
-  expect(skills.map((s) => s.uri), 'skills/list').toEqual([skillURI])
+  expect(skills.map((s) => s.uri), 'skills/list').toEqual([skillURI, handoffURI])
   const manifest = skills[0].resources.map((r) => r.uri)
 
   // Any client sees the same files among the resources.
   const { resources } = await rpc('resources/list', {})
   const listed = resources.map((r) => r.uri).filter((uri) => uri.startsWith('skill://'))
-  expect(listed.sort(), 'the skill files are resources').toEqual([...manifest].sort())
+  expect(listed.sort(), 'the skill files are resources').toEqual([...manifest, handoffURI].sort())
 
   const read = async (uri) => {
     const { contents } = await rpc('resources/read', { uri })
@@ -70,4 +72,28 @@ test('an agent reads the workspace skill and every reference it links, over MCP'
   // The skills tool reads them too when the account has no agentrq skill.
   const loaded = await rpc('tools/call', { name: 'skills', arguments: { action: 'load', payload: { uri: 'skill://agentrq/references/a2ui.md' } } })
   expect(loaded.content[0].text, 'the skills tool on a built-in file').toBe(await read('skill://agentrq/references/a2ui.md'))
+
+  // A message with /agentrq-handoff has the agent load that skill by name.
+  const handoff = await rpc('tools/call', { name: 'skills', arguments: { action: 'load', payload: { uri: 'skill://agentrq-handoff' } } })
+  expect(handoff.content[0].text, 'the handoff skill by name').toBe(await read(handoffURI))
+})
+
+// The / menu offers the built-in handoff skill in a workspace that has no
+// skill of its own, and not the workspace guide, which is the agent's to read.
+test('the / menu offers the built-in handoff skill', async ({ page, workspace }) => {
+  const traffic = watchTraffic(page)
+  const task = await createTask(page, workspace.id, 'Hand me off', 'ongoing', { assignee: 'human' })
+  const listed = nextResponse(page, 'GET', `/workspaces/${workspace.id}/skills`)
+  await page.goto(`/workspaces/${workspace.id}/tasks/${task.id}`)
+  expect((await listed).status(), 'the skills list request').toBe(200)
+
+  const composer = page.locator('form textarea').last()
+  await composer.fill('/agentrq')
+  const options = page.getByTestId('slash-menu').getByRole('option')
+  await expect(options, 'only the skill a person starts').toHaveCount(1)
+  await expect(options).toContainText('/agentrq-handoff')
+  await composer.press('Enter')
+  await expect(composer, 'the name, and room for what to focus on').toHaveValue('/agentrq-handoff ')
+
+  traffic.expectClean({ allow: ['404 /plan'] })
 })

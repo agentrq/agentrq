@@ -98,6 +98,8 @@ func TestSkillResponses(t *testing.T) {
 	checkResponse(t, FromGetSkillFileResponseEntityToHTTPResponse(&entity.GetSkillFileResponse{Skill: bare, File: file}),
 		view.GetSkillFileResponse{Skill: wantBare, File: wantFile})
 
+	checkResponse(t, FromSearchSkillsResponseEntityToHTTPResponse(&entity.SearchSkillsResponse{Builtin: []entity.BuiltinSkill{{Name: "hand", Description: "Off."}}}),
+		view.SearchSkillsResponse{Skills: []view.Skill{}, Builtin: []view.BuiltinSkill{{Name: "hand", Description: "Off."}}})
 	if got := string(FromSearchSkillsResponseEntityToHTTPResponse(&entity.SearchSkillsResponse{})); got != `{"skills":[],"total":0}` {
 		t.Errorf("no skills = %s", got)
 	}

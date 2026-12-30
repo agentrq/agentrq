@@ -784,6 +784,7 @@ var subActionIDByToolName = map[string]uint8{
 	"resource:delegated-tasks":      model.SubActionIDMCPResourceDelegatedTasks,
 	"subscriptions/listen":          model.SubActionIDMCPSubscriptionsListen,
 	"resource:agentrq":              model.SubActionIDMCPResourceAgentrqSkill,
+	"resource:agentrq-handoff":      model.SubActionIDMCPResourceHandoffSkill,
 	"skills/list":                   model.SubActionIDMCPSkillsList,
 	"skills/get":                    model.SubActionIDMCPSkillsGet,
 	"resources/directory/read":      model.SubActionIDMCPDirectoryRead,
