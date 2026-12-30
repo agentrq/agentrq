@@ -843,7 +843,7 @@ more people is saved or accounts are removed.
 |---|---|---|
 | `AGENTRQ_ACCOUNT_MAX_EXPORTS_PER_DAY` | `2` | How many times one account may download all its data in any 24 hours. `0` is no cap. |
 | `AGENTRQ_ACCOUNT_MAX_IMPORTS_PER_DAY` | `2` | How many such files one account may import in any 24 hours. `0` is no cap. |
-| `AGENTRQ_ACCOUNT_IMPORT_MAX_MB` | `32` | The most such a file may be, in MB, up to `256`; unpacked it may be four times that. An import takes up to about 400 MB of the server's memory at `32`, and 600 MB at `64`. A load balancer in front must take bodies of that size too. |
+| `AGENTRQ_ACCOUNT_IMPORT_MAX_MB` | `16` | The most such a file may be, in MB, up to `256`; unpacked it may be eight times that up to 128 MB, and four times beyond. An import takes about 270 MB of the server's memory at `16`, and up to 400 MB for a file that unpacks to 128 MB; about 400 MB at `32`, and 600 MB at `64`. A load balancer in front must take bodies of that size too. |
 
 A person deletes their account in Settings › Danger Zone. They are signed out at once, and their workspaces, tasks, files, connections and everything else are deleted right after, from a queue in the storage directory that a restart does not lose. Their name, email address and picture are erased at once: the account's row stays with only its id, its dates and `<account id>@deleted` in place of the email. Backups and logs outside the server are yours to expire. The same address can sign up again, as a new account.
 
@@ -902,7 +902,7 @@ reverse proxy in front all the same, it must:
   server answers only its own hosts.
 - pass WebSockets (`Upgrade` and `Connection`), with a read timeout above 25
   seconds, as for [native ACP](#native-acp).
-- take request bodies of up to 32 MB, the largest data import, or what
+- take request bodies of up to 16 MB, the largest data import, or what
   `AGENTRQ_ACCOUNT_IMPORT_MAX_MB` says.
 - with SSL off on the server, since the proxy ends TLS, set
   `AGENTRQ_COOKIE_SECURE=true`, or the server hands out `http://` addresses.

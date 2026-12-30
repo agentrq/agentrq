@@ -58,11 +58,14 @@ func ShownSize(text string) int {
 const (
 	// DefaultAccountImportMaxMB is the AccountImportMaxMB a server starts with,
 	// and MostAccountImportMaxMB the most it may be set to.
-	DefaultAccountImportMaxMB = 32
+	DefaultAccountImportMaxMB = 16
 	MostAccountImportMaxMB    = 256
 	// accountImportUnpacks is how many times its upload's limit a file may
-	// unpack to.
-	accountImportUnpacks = 4
+	// unpack to, up to accountImportUnpacksMB, as short messages pack five
+	// times; and accountImportUnpacksLarge past it, which costs less memory.
+	accountImportUnpacks      = 8
+	accountImportUnpacksMB    = 128
+	accountImportUnpacksLarge = 4
 	// AccountImportMaxMessages is how many messages a file may hold, and
 	// AccountImportMaxRecords how many of everything else: each costs the
 	// server memory beside its text, a message a tenth of a task.
@@ -87,12 +90,21 @@ var AccountImportMaxMB = DefaultAccountImportMaxMB
 func AccountImportMaxUpload() int { return AccountImportMaxMB << 20 }
 
 // AccountImportMaxUnpacked is the most an upload may unpack to.
-func AccountImportMaxUnpacked() int { return accountImportUnpacks * AccountImportMaxUpload() }
+func AccountImportMaxUnpacked() int { return accountImportUnpacked(AccountImportMaxMB) << 20 }
+
+// accountImportUnpacked is how many MB a file may unpack to at a limit of mb.
+func accountImportUnpacked(mb int) int {
+	return max(min(accountImportUnpacks*mb, accountImportUnpacksMB), accountImportUnpacksLarge*mb)
+}
 
 // AccountImportNeeds is the AccountImportMaxMB that takes a file of size bytes
 // which unpacks to unpacked.
 func AccountImportNeeds(size, unpacked int) int {
-	return (max(size, (unpacked+accountImportUnpacks-1)/accountImportUnpacks) + 1<<20 - 1) >> 20
+	times := accountImportUnpacks
+	if unpacked > accountImportUnpacksMB<<20 {
+		times = accountImportUnpacksLarge
+	}
+	return (max(size, (unpacked+times-1)/times) + 1<<20 - 1) >> 20
 }
 
 // AccountImportTooLarge says what a file of an export needs of the server it is
@@ -105,7 +117,11 @@ func AccountImportTooLarge(size, unpacked int) string {
 	case needs > MostAccountImportMaxMB:
 		return "This file cannot be imported: it is larger than any server takes"
 	default:
-		return fmt.Sprintf("This file is larger than a server takes unless it is set to: ask the people who run the new server to set AGENTRQ_ACCOUNT_IMPORT_MAX_MB to %d or more before you import it", needs)
+		is := fmt.Sprintf("is larger than %d MB", DefaultAccountImportMaxMB)
+		if size <= DefaultAccountImportMaxMB<<20 {
+			is = fmt.Sprintf("unpacks to more than %d MB", accountImportUnpacked(DefaultAccountImportMaxMB))
+		}
+		return fmt.Sprintf("This file %s, which is as much as a server takes unless its admin has raised it: ask the admin of the new server to set AGENTRQ_ACCOUNT_IMPORT_MAX_MB to %d or more before you import it", is, needs)
 	}
 }
 

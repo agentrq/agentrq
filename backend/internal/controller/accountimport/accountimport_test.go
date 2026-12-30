@@ -453,7 +453,7 @@ func TestAnUploadThatIsNoExportIsRefused(t *testing.T) {
 			t.Errorf("%s: counted %v", name, e.events)
 		}
 	}
-	if got := msgTooLarge(); got != "This server takes imports of up to 32 MB, and this file is larger. Write to the people who run this server: they can let it take larger ones" {
+	if got := msgTooLarge(); got != "This server takes imports of up to 16 MB, and this file is larger. Write to the people who run this server: they can let it take larger ones" {
 		t.Errorf("said %q", got)
 	}
 	if got := msgUnpacksLarge(); got != "The file unpacks to more than 128 MB, the most this server takes. Write to the people who run this server: they can let it take larger ones" {
@@ -612,7 +612,7 @@ func TestTooLargeToImport(t *testing.T) {
 	e.Events = []entity.AccountExportEvent{{ID: 1, PayloadGuidelines: strings.Repeat("g", entity.AccountImportMaxShownText/2)}}
 	e.Triggers[0].EmitEventID, e.WorkflowSteps[0].EmitEventID = 1, 1
 	want := []string{
-		"This file is larger than a server takes unless it is set to: ask the people who run the new server to set AGENTRQ_ACCOUNT_IMPORT_MAX_MB to 33 or more before you import it",
+		"This file is larger than 16 MB, which is as much as a server takes unless its admin has raised it: ask the admin of the new server to set AGENTRQ_ACCOUNT_IMPORT_MAX_MB to 33 or more before you import it",
 		"This file cannot be imported: it has 500001 messages, and an import takes up to 500000",
 		"This file cannot be imported: it has 100002 records beside its messages, and an import takes up to 100000",
 		"An import would leave out some skills of this file: they have 10001 files, and an import takes up to 10000",
