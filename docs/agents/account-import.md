@@ -16,8 +16,8 @@ transaction in `repository/base`.
   deleted schedule, what was made while it was written, a one-time schedule
   that ran since. Leave that part out and say so.
 - **The export only grows.** A file of v0.28.5 imports, with no `sections` and
-  without what came after it. A new field is optional at import; a field never
-  changes its meaning.
+  without what came after it, and its check says to wait for a newer one. A new
+  field is optional at import; a field never changes its meaning.
 - **A task keeps its id, a workspace gets a new one.** So a task comes in once
   on a server, and links to old workspace ids in text are not rewritten.
 - **The body never reaches Fiber.** Its limit is 4 MB for every route, so
@@ -48,6 +48,11 @@ transaction in `repository/base`.
   before its transaction too, or SQLite's one writer waits for their YAML.
 - **A skill says nothing of the repository it came from**: a file could make
   that up.
+- **What an older file left short is completed once**, by the first file with
+  events (`completes`), and never after: from then on an empty link or a setting
+  that is off is what a person wants. Only a task unchanged since its import, or
+  a setting still at its default, and shown by its name here, not the file's. A
+  field added to the export has the same gap: complete it here, or name it.
 - **A record holds no list of the file's length**: a million empty ones are a
   few MB of file and a GB of memory. Workflow steps are records of their own,
   read and counted one by one, and a workspace's channels are switches.

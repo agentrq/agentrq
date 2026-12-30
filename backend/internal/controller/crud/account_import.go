@@ -67,7 +67,8 @@ func (c *controller) CheckAccountImport(ctx context.Context, req entity.AccountI
 	}
 	n := a.imported()
 	n.ActiveTriggerTexts, n.ActiveStepTexts, n.ScheduleTexts = a.triggerTexts, a.stepTexts, a.scheduleTexts
-	n.ScheduleTimes, n.Approval = a.scheduleTimes, a.approval()
+	n.ScheduleTimes, n.CompletedTaskTexts, n.Approval = a.scheduleTimes, a.completedTexts, a.approval()
+	n.Older = !req.File.HasEvents
 	return n, nil
 }
 
@@ -99,8 +100,12 @@ func (c *controller) CheckAccountImport(ctx context.Context, req entity.AccountI
 // Then come the add-ons' sections, each with a cutoff of its own, so one that
 // no add-on here read can still come in from a later file.
 //
-// It is refused when it would run a trigger, a step or a schedule other than as the
-// check named by req.Approved showed them: time passes in between, and the
+// The first file with events after one with none also completes what the older
+// one left short of what was here since; see completeTask and
+// completeWorkspaces.
+//
+// It is refused when it would run a trigger, a step or a schedule, or complete
+// anything, other than as the check named by req.Approved showed them: time passes in between, and the
 // account changes.
 //
 // Called with the JobID of the account's last import, it writes nothing and
@@ -151,6 +156,7 @@ func (c *controller) ImportAccountData(ctx context.Context, req entity.AccountIm
 		Int("workspaces", n.Workspaces).Int("tasks", n.Tasks).Int("messages", n.Messages).Int("memories", n.Memories).
 		Int("presets", n.Presets).Int("pano_docs", n.PanoDocs).Int("settings", n.Settings).
 		Int("events", n.Events).Int("triggers", n.Triggers).Int("workflows", n.Workflows).Int("skills", n.Skills).
+		Int("completed_tasks", len(n.CompletedTasks)).Int("completed_workspaces", len(n.CompletedWorkspaces)).
 		Int("sections", len(a.sections)).Int("unchanged", n.Unchanged).Int("skipped", len(n.Skipped)).
 		Msg("account data imported")
 	// The supervisor's memories, and the skills, may be synced to a repository.
@@ -181,6 +187,9 @@ func accountImportIDs(file *entity.AccountExport) base.AccountImportIDs {
 	for _, t := range file.Tasks {
 		if t.ID > 0 {
 			ids.Tasks = append(ids.Tasks, t.ID)
+			if t.EventID != 0 {
+				ids.Starting = append(ids.Starting, t.ID)
+			}
 		}
 	}
 	for _, d := range file.PanoDocs {
@@ -214,6 +223,8 @@ type accountImport struct {
 	// JSON, those of the triggers given to a section among them.
 	triggerTexts, stepTexts, scheduleTexts []string
 	shown                                  int
+	// completedTexts are those of n's CompletedTasks.
+	completedTexts []string
 	// scheduleTimes are when and where each of Schedules runs.
 	scheduleTimes []string
 	// sections are what each add-on's section checked or wrote as, and
@@ -297,6 +308,7 @@ func (a *accountImport) plan(state entity.AccountImportState) (entity.AccountImp
 		a.planMemories(file.Memories)
 		a.planPanoDocs(file.PanoDocs)
 		a.planEvents(file)
+		a.completeWorkspaces(file.Workspaces)
 		a.planSkills(file)
 		a.planTasks(file.Tasks)
 		a.planSettings(file.Settings)
@@ -360,7 +372,7 @@ func (a *accountImport) nothing() bool {
 			return false
 		}
 	}
-	return len(r.Workspaces)+len(r.Tasks)+len(r.Memories)+len(r.Presets)+len(r.PanoDocs)+len(r.Settings)+len(r.Events)+a.n.Triggers+len(r.Workflows)+len(r.Skills) == 0
+	return len(r.Workspaces)+len(r.Tasks)+len(r.Memories)+len(r.Presets)+len(r.PanoDocs)+len(r.Settings)+len(r.Events)+a.n.Triggers+len(r.Workflows)+len(r.Skills)+len(r.TaskStarts)+len(r.WorkspaceSettings) == 0
 }
 
 // checkCutoff takes the file's export time, refusing the file when it has
@@ -615,15 +627,7 @@ func (a *accountImport) planWorkspace(w entity.AccountExportWorkspace) {
 	if s := w.InputSendDelaySeconds; s != nil && validInputSendDelaySeconds[*s] {
 		m.InputSendDelaySeconds = *s
 	}
-	if s := w.Notifications; s != nil {
-		m.NotificationSettings = &entity.NotificationSettings{
-			TaskCreated: s.TaskCreated, TaskStatusUpdated: s.TaskStatusUpdated, TaskReceivedMessage: s.TaskReceivedMessage,
-			WorkspaceArchived: s.WorkspaceArchived, WorkspaceUnarchived: s.WorkspaceUnarchived, AgentNeedsInput: s.AgentNeedsInput, Channels: []string{},
-		}
-		if s.Email {
-			m.NotificationSettings.Channels = []string{entity.NotificationEmail}
-		}
-	}
+	m.NotificationSettings = importedNotifications(w.Notifications)
 	// An icon that is not an image is left out, as a new workspace's is.
 	// One the server exported is no larger than it keeps them.
 	if w.Icon != "" && a.c.image != nil && image.Within(w.Icon, 32) {
@@ -946,7 +950,9 @@ func (p *taskPlan) decide(t entity.AccountExportTask) taskFate {
 	held, taken := a.state.Tasks[t.ID]
 	switch {
 	case held.Mine:
-		a.n.Unchanged++
+		if !a.completeTask(t) {
+			a.n.Unchanged++
+		}
 		return taskHere
 	case a.old(idgen.Time(t.ID)):
 		// Even when the account deleted it.

@@ -121,6 +121,27 @@ describe('Import data', () => {
     expect(calls.length).toBe(asked)
   })
 
+  it('shows what it completes of what an older file brought in', async () => {
+    const plans = [
+      { completedTasks: ['"Weekly", in "Site", starts workflow "release"'], completedTaskTexts: ['publish\u200b it'], completedWorkspaces: ['"Site": notifications'] },
+      { completedTasks: ['a', 'b'], completedTaskTexts: ['', ''], completedWorkspaces: ['c', 'd'] },
+    ]
+    answers['POST /account/import'] = plans.map((p) => [200, { import: { status: 'checked', counts: { ...none, ...p }, reasons: [], notes: [], approval: 'a' } }])
+    const { q, text, pick } = await mount()
+    await pick(file())
+    expect([...q('import-counts').children].map((li) => li.textContent)).toEqual(['what 1 task here starts when done', 'settings of 1 workspace here'])
+    expect(text('import-completed-tasks')).toContain('"Weekly", in "Site", starts workflow "release"')
+    expect(text('import-completed-workspaces')).toContain('"Site": notifications')
+    expect(text('import-read')).toContain('Open each')
+    const details = q('import-completed-tasks').querySelector('details')
+    details.open = true
+    details.dispatchEvent(new Event('toggle'))
+    await settle()
+    expect(details.querySelector('pre').textContent).toBe('publish[U+200B] it')
+    await pick(file())
+    expect([...q('import-counts').children].map((li) => li.textContent)).toEqual(['what 2 tasks here start when done', 'settings of 2 workspaces here'])
+  })
+
   it('opens the text of what runs here, as text, with nothing unseen in it', async () => {
     const counts = {
       ...none, activeSteps: ['Tell, of release'], activeStepTexts: ['tell them'], schedules: ['Daily\u{E0041}', 'Silent'], scheduleTimes: ['0 9 * * *, in "Site"', '0 8 * * *, in "Site"'], scheduleTexts: ['# Look\r\n<img src=x onerror="x()">\u200b\u{E0041} ok \u2764\uFE0F', ''],

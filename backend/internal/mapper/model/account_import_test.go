@@ -8,6 +8,7 @@ import (
 	"errors"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -19,7 +20,8 @@ func TestAccountImportPlannerWorksOnEntities(t *testing.T) {
 	at := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
 	state := model.AccountImportState{
 		Supervisor: model.Workspace{ID: 1},
-		Workspaces: []model.Workspace{{ID: 1, Name: "supervisor"}, {ID: 2, Name: "fork", ForkOfID: 3, ArchivedAt: &at}},
+		Workspaces: []model.Workspace{{ID: 1, Name: "supervisor"}, {ID: 2, Name: "fork", ForkOfID: 3, ArchivedAt: &at, UpdatedAt: at, ClearContextDefault: true, InputSendDelaySeconds: 5, NotificationSettings: []byte(`{"TaskCreated":true}`)}},
+		Starting:   []model.Task{{ID: 5, Title: "Fix", Status: "cron", CronSchedule: "0 9 * * *", WorkspaceID: 2, UpdatedAt: at, WorkflowID: 8}, {ID: 6}},
 		Presets:    []model.Preset{{WorkspaceID: 1, Name: "ship", Body: "b", CreatedAt: at}},
 		Memories:   []model.Memory{{WorkspaceID: 1, Name: "memory.md", Content: "c", UpdatedAt: at}},
 		Settings:   []model.AccountSetting{{Name: "display", Value: `{"timeFormat":"24h"}`}, {Name: "bad", Value: "{"}},
@@ -31,11 +33,12 @@ func TestAccountImportPlannerWorksOnEntities(t *testing.T) {
 		Triggers:   []int64{9},
 		PersonLeft: true,
 		Skills:     []model.Skill{{ID: 10, Name: "ship"}},
-		Last:       &model.AccountImport{ExportedAt: at, JobID: 9, Sections: `{"teams":"2026-12-07T10:00:00Z"}`, Result: `{"tasks":4}`},
+		Last:       &model.AccountImport{ExportedAt: at, ImportedAt: at, JobID: 9, Sections: `{"teams":"2026-12-07T10:00:00Z"}`, Result: `{"tasks":4}`},
 	}
 	want := entity.AccountImportState{
 		SupervisorID: 1,
-		Workspaces:   []entity.AccountImportWorkspace{{ID: 1, Name: "supervisor"}, {ID: 2, Name: "fork", ForkOfID: 3, Archived: true}},
+		Workspaces:   []entity.AccountImportWorkspace{{ID: 1, Name: "supervisor"}, {ID: 2, Name: "fork", ForkOfID: 3, Archived: true, UpdatedAt: at, ClearContextDefault: true, InputSendDelaySeconds: 5, Notifications: &entity.NotificationSettings{TaskCreated: true}}},
+		Starting:     map[int64]entity.AccountImportStarting{5: {Title: "Fix", Status: "cron", CronSchedule: "0 9 * * *", WorkspaceID: 2, UpdatedAt: at, Starts: true}, 6: {}},
 		Presets:      []entity.AccountExportPreset{{WorkspaceID: 1, Name: "ship", Body: "b", CreatedAt: at}},
 		Memories:     []entity.AccountExportMemory{{WorkspaceID: 1, Name: "memory.md", Content: "c", UpdatedAt: at}},
 		Settings:     entity.AccountSettings{"display": {"timeFormat": "24h"}},
@@ -47,7 +50,7 @@ func TestAccountImportPlannerWorksOnEntities(t *testing.T) {
 		Triggers:     map[int64]bool{9: true},
 		PersonLeft:   true,
 		Skills:       map[string]int64{"ship": 10},
-		Last:         &entity.AccountImportLast{ExportedAt: at, JobID: 9, Sections: map[string]time.Time{"teams": at}, Imported: entity.AccountImported{Tasks: 4}},
+		Last:         &entity.AccountImportLast{ExportedAt: at, ImportedAt: at, JobID: 9, Sections: map[string]time.Time{"teams": at}, Imported: entity.AccountImported{Tasks: 4}},
 	}
 	failing := error(errors.New("refused"))
 	plan := FromAccountImportPlannerToModel(func(got entity.AccountImportState) (entity.AccountImportPlan, error) {
@@ -68,7 +71,7 @@ func TestAccountImportPlannerWorksOnEntities(t *testing.T) {
 func TestAccountImportPlanAsRows(t *testing.T) {
 	now := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
 	at := now.Add(-time.Hour)
-	id := int64(100)
+	id, delay := int64(100), 30
 	plan := entity.AccountImportPlan{
 		UserID: 7, PersonID: 8, Now: now,
 		Workspaces: []entity.Workspace{{ID: 1, UserID: 7, Name: "Site", CreatedAt: at, UpdatedAt: now, ClearContextDefault: true, ForkOfID: 2, WorkingDirectory: "/w"}},
@@ -76,10 +79,14 @@ func TestAccountImportPlanAsRows(t *testing.T) {
 			ID: 3, WorkspaceID: 1, ParentID: 2, Title: "Fix", Body: "b", Status: "cron", CreatedBy: "human", CreatedByName: "Eve", Assignee: "agent", CronSchedule: "0 9 * * *", CreatedAt: at, UpdatedAt: at,
 			Messages: []entity.AccountExportMessage{{Sender: "human", PersonName: "Eve", Text: "go", CreatedAt: at}, {Sender: "agent", Text: "soon", CreatedAt: now.Add(time.Hour)}, {Sender: "agent"}},
 		}, CronDueAt: 99}},
-		Memories: []entity.AccountImportMemory{{ID: 4, AccountExportMemory: entity.AccountExportMemory{WorkspaceID: 1, Name: "memory.md", Content: "c", UpdatedAt: at}}},
-		Presets:  []entity.AccountImportPreset{{ID: 5, AccountExportPreset: entity.AccountExportPreset{WorkspaceID: 1, Name: "ship", Body: "b", CreatedAt: at}}},
-		PanoDocs: []entity.AccountImportPanoDoc{{AccountExportPanoDoc: entity.AccountExportPanoDoc{ID: 6, Title: "Plan", Markdown: "# p", CreatedAt: at, UpdatedAt: at}, Excerpt: "p", ChecklistDone: 1, ChecklistTotal: 2, TTLDays: 3, ExpiresAt: now}},
-		Settings: entity.AccountSettings{"display": {"timeFormat": "24h"}},
+		Memories:   []entity.AccountImportMemory{{ID: 4, AccountExportMemory: entity.AccountExportMemory{WorkspaceID: 1, Name: "memory.md", Content: "c", UpdatedAt: at}}},
+		Presets:    []entity.AccountImportPreset{{ID: 5, AccountExportPreset: entity.AccountExportPreset{WorkspaceID: 1, Name: "ship", Body: "b", CreatedAt: at}}},
+		PanoDocs:   []entity.AccountImportPanoDoc{{AccountExportPanoDoc: entity.AccountExportPanoDoc{ID: 6, Title: "Plan", Markdown: "# p", CreatedAt: at, UpdatedAt: at}, Excerpt: "p", ChecklistDone: 1, ChecklistTotal: 2, TTLDays: 3, ExpiresAt: now}},
+		Settings:   entity.AccountSettings{"display": {"timeFormat": "24h"}},
+		TaskStarts: []entity.AccountImportTaskStart{{ID: 11, CompletionTriggerType: 2, EventID: 12, WorkflowID: 13, WorkflowDepth: 1, FromEventID: 14}},
+		WorkspaceSettings: []entity.AccountImportWorkspaceSettings{
+			{ID: 15, UpdatedAt: at, Notifications: &entity.NotificationSettings{TaskCreated: true}, ClearContextDefault: new(bool), InputSendDelaySeconds: &delay}, {ID: 16, UpdatedAt: at},
+		},
 		Last: func() entity.AccountImportLast {
 			return entity.AccountImportLast{ExportedAt: at, JobID: 9, Sections: map[string]time.Time{"teams": at}, Imported: entity.AccountImported{Tasks: 1}}
 		},
@@ -116,6 +123,14 @@ func TestAccountImportPlanAsRows(t *testing.T) {
 	}
 	if want := []model.AccountSetting{{UserID: 8, Name: "display", Value: `{"timeFormat":"24h"}`, UpdatedAt: now}}; !reflect.DeepEqual(rows.Settings, want) {
 		t.Errorf("settings %+v, want the person's", rows.Settings)
+	}
+	if want := []model.Task{{ID: 11, UserID: 7, ChangedForUserID: 8, CompletionTriggerType: 2, EventID: 12, WorkflowID: 13, WorkflowDepth: 1, TriggerID: 14}}; !reflect.DeepEqual(rows.TaskStarts, want) {
+		t.Errorf("task starts %+v", rows.TaskStarts)
+	}
+	set := rows.WorkspaceSettings
+	if len(set) != 2 || !slices.Equal(set[0].Columns, []string{"NotificationSettings", "ClearContextDefault", "InputSendDelaySeconds"}) || set[0].UserID != 7 || !set[0].UpdatedAt.Equal(at) ||
+		!strings.Contains(string(set[0].NotificationSettings), `"TaskCreated":true`) || set[0].ClearContextDefault || set[0].InputSendDelaySeconds != 30 || set[1].ID != 16 || len(set[1].Columns) != 0 {
+		t.Errorf("workspace settings %+v", set)
 	}
 	last := rows.Last()
 	if last.UserID != 7 || last.JobID != 9 || last.Sections != `{"teams":"2026-12-08T09:00:00Z"}` || !last.ImportedAt.Equal(now) || !last.ExportedAt.Equal(at) {

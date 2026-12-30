@@ -66,6 +66,13 @@ type (
 		ScheduleTexts      []string `json:"scheduleTexts"`
 		// ScheduleTimes are when and where each of Schedules runs, as the texts.
 		ScheduleTimes []string `json:"scheduleTimes"`
+		// CompletedTasks say of each task that was here already what it starts
+		// from now on when it is done, and CompletedTaskTexts what an agent is
+		// told more by it, as the texts above; CompletedWorkspaces of each
+		// workspace that was here which of its settings the file changes.
+		CompletedTasks      []string `json:"completedTasks"`
+		CompletedTaskTexts  []string `json:"completedTaskTexts"`
+		CompletedWorkspaces []string `json:"completedWorkspaces"`
 		// Unchanged counts the records left as they are: older than the file
 		// the account imported last, or the account's already.
 		Unchanged int `json:"unchanged"`

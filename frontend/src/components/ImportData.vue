@@ -37,7 +37,15 @@
         <p class="font-bold">These workflow steps make tasks for your agents when their workflow runs, which a scheduled task may start:</p>
         <ImportedWork :titles="plan.counts.activeSteps" :texts="plan.counts.activeStepTexts" />
       </div>
-      <p v-if="plan.counts.scheduleTexts?.length || plan.counts.activeTriggerTexts?.length || plan.counts.activeStepTexts?.length" data-test="import-read">
+      <div v-if="plan.counts.completedTasks?.length" data-test="import-completed-tasks">
+        <p class="font-bold">These tasks are here already, from an older file. From now on each starts something, and its agent is told this in addition:</p>
+        <ImportedWork :titles="plan.counts.completedTasks" :texts="plan.counts.completedTaskTexts" />
+      </div>
+      <div v-if="plan.counts.completedWorkspaces?.length" data-test="import-completed-workspaces">
+        <p class="font-bold">These workspaces are here already, and get settings from this file:</p>
+        <ImportedWork :titles="plan.counts.completedWorkspaces" />
+      </div>
+      <p v-if="plan.counts.completedTaskTexts?.length || plan.counts.scheduleTexts?.length || plan.counts.activeTriggerTexts?.length || plan.counts.activeStepTexts?.length" data-test="import-read">
         Open each to read what your agents are told. Import it only if you know what it says.
       </p>
       <p v-if="plan.counts.unchanged" data-test="import-unchanged">
@@ -112,6 +120,9 @@ const KINDS = [
 const plural = (n, one, many = `${one}s`) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`
 const lines = (counts) => [
   ...KINDS.filter(([key]) => counts[key]).map(([key, one, many]) => plural(counts[key], one, many)),
+  // Not there on a server from before it.
+  ...(counts.completedTasks?.length ? [`what ${plural(counts.completedTasks.length, 'task')} here ${counts.completedTasks.length === 1 ? 'starts' : 'start'} when done`] : []),
+  ...(counts.completedWorkspaces?.length ? [`settings of ${plural(counts.completedWorkspaces.length, 'workspace')} here`] : []),
   ...counts.addOns.filter((a) => a.count).map((a) => `${a.label}: ${a.count.toLocaleString('en-US')}`),
 ]
 
