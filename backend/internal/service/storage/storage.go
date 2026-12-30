@@ -94,6 +94,14 @@ func SaveAttachment(svc Service, workspaceID, taskID int64, id, dataBase64, cont
 // The outer store still determines the public link.
 func SaveRawAttachment(svc Service, workspaceID, taskID int64, id string, data []byte, contentType string) (string, error) {
 	key := AttachmentKey(workspaceID, taskID, id)
+	if err := SaveRaw(svc, key, data, contentType); err != nil {
+		return "", err
+	}
+	return PublicURL(svc, key), nil
+}
+
+// SaveRaw is Save of data as it is: base64 of a large file is a third more.
+func SaveRaw(svc Service, key string, data []byte, contentType string) error {
 	store := svc
 	for {
 		switch s := store.(type) {
@@ -104,12 +112,10 @@ func SaveRawAttachment(svc Service, workspaceID, taskID int64, id string, data [
 		case interface {
 			saveRaw(string, []byte, string) error
 		}:
-			if err := s.saveRaw(key, data, contentType); err != nil {
-				return "", err
-			}
-			return PublicURL(svc, key), nil
+			return s.saveRaw(key, data, contentType)
 		default:
-			return SaveBlob(svc, key, base64.StdEncoding.EncodeToString(data), contentType)
+			_, err := SaveBlob(svc, key, base64.StdEncoding.EncodeToString(data), contentType)
+			return err
 		}
 	}
 }

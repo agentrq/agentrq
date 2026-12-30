@@ -46,6 +46,9 @@ var (
 	// heartbeat is how often a running job's instance says it is still at
 	// it, well inside staleAfter.
 	heartbeat = time.Minute
+	// againAfter is how long a job waits for each next attempt: a store or a
+	// database that is away may be back by then.
+	againAfter = []time.Duration{time.Minute, 5 * time.Minute}
 )
 
 func (c *controller) Run(ctx context.Context) {
@@ -97,16 +100,8 @@ func (c *controller) next(ctx context.Context) bool {
 // run brings j in and ends it: done, failed, or back in the queue for another
 // attempt, which it answers false for.
 func (c *controller) run(ctx context.Context, j entity.AccountImportJob) bool {
-	gz := j.File
 	over := j.Attempts > maxAttempts
-	if over {
-		// Each attempt ended its server, or it would have ended here. Without
-		// its file it writes nothing, and says if one of them committed.
-		gz = nil
-	}
-	sha := sum(j.File)
-	j.File = nil
-	imported, err := c.bringIn(ctx, j, gz)
+	imported, err := c.bringIn(ctx, j, over)
 	if over && err != nil && !errors.Is(err, base.ErrNoAccount) {
 		err = errGivenUp
 	}
@@ -117,37 +112,40 @@ func (c *controller) run(ctx context.Context, j entity.AccountImportJob) bool {
 	switch {
 	case err == nil:
 		j.Status, j.Imported = entity.AccountImportDone, imported
-		c.end(wctx, j, entity.AccountImportOutcomeImported, &doneEmail, sha, nil)
+		c.end(wctx, j, entity.AccountImportOutcomeImported, &doneEmail, nil)
 	case errors.As(err, &refused):
 		j.Status, j.Reasons = entity.AccountImportFailed, shortened(refused.Problems)
-		c.end(wctx, j, entity.AccountImportOutcomeRefused, &refusedEmail, sha, err)
+		c.end(wctx, j, entity.AccountImportOutcomeRefused, &refusedEmail, err)
 	case errors.Is(err, base.ErrNoAccount):
 		// Nobody to tell.
 		j.Status = entity.AccountImportFailed
-		c.end(wctx, j, entity.AccountImportOutcomeFailed, nil, sha, err)
+		c.end(wctx, j, entity.AccountImportOutcomeFailed, nil, err)
 	case j.Attempts < maxAttempts || ctx.Err() != nil:
 		// Cut short by a stop, it is not the job's fault, nor one of its
 		// attempts: another instance, or the next start, runs it again.
-		spent := j.Attempts
+		spent, now := j.Attempts, time.Now().UTC()
+		due := now.Add(againAfter[min(spent, len(againAfter))-1])
 		if ctx.Err() != nil {
-			spent--
+			spent, due = spent-1, now
 		}
 		zlog.Warn().Err(err).Int64("jobID", j.ID).Int("attempt", j.Attempts).Msg("[accountimport] an import failed; it is queued again")
-		if _, err := c.Repository.RequeueAccountImportJob(wctx, j.ID, j.Attempts, spent, time.Now().UTC()); err != nil {
+		if _, err := c.Repository.RequeueAccountImportJob(wctx, j.ID, j.Attempts, spent, now, due); err != nil {
 			zlog.Error().Err(err).Int64("jobID", j.ID).Msg("[accountimport] failed to queue an import again")
 		}
 		return false
 	default:
 		zlog.Error().Err(err).Int64("jobID", j.ID).Int("attempt", j.Attempts).Msg("[accountimport] an import failed for good")
 		j.Status = entity.AccountImportFailed
-		c.end(wctx, j, entity.AccountImportOutcomeFailed, &failedEmail, sha, err)
+		c.end(wctx, j, entity.AccountImportOutcomeFailed, &failedEmail, err)
 	}
 	return true
 }
 
-// bringIn unpacks j's file, gz, and imports it, keeping j claimed while it
-// runs. Its id names the run: a retry of one that committed is told so.
-func (c *controller) bringIn(ctx context.Context, j entity.AccountImportJob, gz []byte) (n entity.AccountImported, err error) {
+// bringIn unpacks j's file and imports it, keeping j claimed while it runs. Its
+// id names the run: a retry of one that committed is told so. With over, each
+// attempt ended its server, or it would have ended there: without its file it
+// writes nothing, and says if one of them committed.
+func (c *controller) bringIn(ctx context.Context, j entity.AccountImportJob, over bool) (n entity.AccountImported, err error) {
 	defer recovery.Into(&err, "account import: bringing a file in")
 	// Asked again: it was queued a while ago.
 	if c.Closed(j.UserID) {
@@ -164,6 +162,12 @@ func (c *controller) bringIn(ctx context.Context, j entity.AccountImportJob, gz 
 		close(done)
 		beating.Wait()
 	}()
+	var gz []byte
+	if !over {
+		if gz, err = c.fetch(j.File); err != nil {
+			return n, err
+		}
+	}
 	ctx = entity.WithPerson(ctx, j.PersonID)
 	ctx = audit.ContextWithClient(ctx, audit.Client{
 		Actor: audit.ActorSystem, RequestSource: audit.RequestSourceInternal,
@@ -172,7 +176,7 @@ func (c *controller) bringIn(ctx context.Context, j entity.AccountImportJob, gz 
 	if j.Kind != addon.AccountFileKind {
 		return c.Importer.ImportDataFile(ctx, entity.DataFileImportRequest{
 			DataFileRequest: jobFile(j),
-			File:            unpack(gz, c.ReadDataFile), SHA256: sum(gz), JobID: j.ID, Attempts: j.Attempts, Approved: j.Approved,
+			File:            unpack(gz, c.ReadDataFile), SHA256: j.File.Sum, JobID: j.ID, Attempts: j.Attempts, Approved: j.Approved,
 		})
 	}
 	return c.Importer.ImportAccountData(ctx, entity.AccountImportRequest{UserID: j.UserID, PersonID: j.PersonID, JobID: j.ID, File: unpack(gz, c.Read), Approved: j.Approved})
@@ -199,10 +203,10 @@ func (c *controller) beat(ctx context.Context, j entity.AccountImportJob, done <
 }
 
 // end writes how j ended, for failed or nil, counts it, tells the add-on whose
-// file it is, sha its SHA-256, and sends mail about it, nil for none.
+// file it is, deletes the file, and sends mail about it, nil for none.
 // When another instance took j meanwhile, that one ends it itself.
-func (c *controller) end(ctx context.Context, j entity.AccountImportJob, outcome string, mail *endEmail, sha string, failed error) {
-	ok, err := c.Repository.FinishAccountImportJob(ctx, j.ID, j.Attempts,
+func (c *controller) end(ctx context.Context, j entity.AccountImportJob, outcome string, mail *endEmail, failed error) {
+	ok, err := c.Repository.FinishAccountImportJob(ctx, j.ID, j.Attempts, j.File.Key,
 		mapper.FromAccountImportStatusEntityToModel(j.Status), mapper.FromAccountImportResultEntityToJSON(j.AccountImportResult), time.Now().UTC())
 	if err != nil {
 		zlog.Error().Err(err).Int64("jobID", j.ID).Msg("[accountimport] failed to end an import")
@@ -212,9 +216,10 @@ func (c *controller) end(ctx context.Context, j entity.AccountImportJob, outcome
 		zlog.Warn().Int64("jobID", j.ID).Msg("[accountimport] another instance took an import meanwhile")
 		return
 	}
+	c.drop(ctx, j.File.Key)
 	c.count(ctx, outcome, j.Kind, j.UserID)
 	if j.Kind != addon.AccountFileKind {
-		c.Importer.DataFileImported(ctx, entity.DataFileImportRequest{DataFileRequest: jobFile(j), SHA256: sha, JobID: j.ID}, j.Imported, failed)
+		c.Importer.DataFileImported(ctx, entity.DataFileImportRequest{DataFileRequest: jobFile(j), SHA256: j.File.Sum, JobID: j.ID}, j.Imported, failed)
 	}
 	if mail == nil {
 		return

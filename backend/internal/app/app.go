@@ -508,6 +508,11 @@ func New(cfg Config) (*App, error) {
 		return nil, fmt.Errorf("hook storage: %w", err)
 	}
 
+	importStorageSvc, err := newImportStorage(cfg.ConfigSvc, filepath.Join(cfg.Storage.StorageDir, importStorageDir))
+	if err != nil {
+		return nil, fmt.Errorf("import storage: %w", err)
+	}
+
 	avatarStorageSvc, err := newAvatarStorage(cfg.ConfigSvc, filesURL+"/"+handlerapi.PublicFilesAvatars)
 	if err != nil {
 		return nil, fmt.Errorf("avatars: %w", err)
@@ -731,6 +736,7 @@ func New(cfg Config) (*App, error) {
 		License:            cfg.LicenseSvc,
 		Region:             signUpRegion(cfg.Regions),
 		HookStorage:        hookStorageSvc,
+		ImportStorage:      importStorageSvc,
 		// An add-on may have taken them out of others' accounts as it was deleted.
 		AccountDeleted: func(userID int64) { deletedAccounts.Add(userID); numbers.Refresh(appCtx) },
 		AccountEmptied: func(userID int64, workspaceIDs []int64) { onEmptied(userID, workspaceIDs) },
@@ -955,6 +961,7 @@ func New(cfg Config) (*App, error) {
 	importCtrl := accountimport.New(accountimport.Params{
 		Repository:   repo,
 		Importer:     crudCtrl,
+		Store:        importStorageSvc,
 		Read:         mapper.FromAccountImportFileToEntity,
 		ReadDataFile: mapper.FromDataFileToEntity,
 		NextID:       ids.NextID,

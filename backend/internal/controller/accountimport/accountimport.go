@@ -29,6 +29,7 @@ import (
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/bigwork"
+	"github.com/agentrq/agentrq/backend/internal/service/storage"
 )
 
 // MaxPerDay is account.maxImportsPerDay: how many imports one account may
@@ -109,6 +110,9 @@ type Params struct {
 	Read func(io.Reader) *entity.AccountExport
 	// ReadDataFile is Read of an add-on's file.
 	ReadDataFile func(io.Reader) *entity.DataFile
+	// Store keeps the uploads that wait for a worker, where no public route
+	// reads.
+	Store storage.Service
 	// NextID makes the jobs' ids.
 	NextID func() int64
 	// Email tells a person, by their id, how their import ended.
@@ -240,12 +244,11 @@ func (c *controller) take(ctx context.Context, u entity.AccountImportUpload, gz 
 	}
 	j := entity.AccountImportJob{
 		Approved: u.Approved,
-		ID:       c.NextID(), Kind: u.Kind, Of: u.Of, UserID: u.UserID, PersonID: u.PersonID, Status: entity.AccountImportQueued, CreatedAt: time.Now().UTC(), File: gz,
+		ID:       c.NextID(), Kind: u.Kind, Of: u.Of, UserID: u.UserID, PersonID: u.PersonID, Status: entity.AccountImportQueued, CreatedAt: time.Now().UTC(),
 	}
-	if err := c.queue(ctx, j); err != nil {
+	if err := c.queueStored(ctx, j, gz); err != nil {
 		return entity.AccountImportJob{}, err
 	}
-	j.File = nil
 	return j, nil
 }
 

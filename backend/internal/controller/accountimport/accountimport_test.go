@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -31,6 +32,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
+	"github.com/agentrq/agentrq/backend/internal/service/storage"
 )
 
 const (
@@ -85,16 +87,18 @@ func (s *store) ClaimAccountImportJob(ctx context.Context, now, stale time.Time)
 	return s.Repository.ClaimAccountImportJob(ctx, now, stale)
 }
 
-func (s *store) FinishAccountImportJob(ctx context.Context, id int64, attempts int, status int16, result string, now time.Time) (bool, error) {
+func (s *store) FinishAccountImportJob(ctx context.Context, id int64, attempts int, fileKey string, status int16, result string, now time.Time) (bool, error) {
 	if err := s.fail["finish"]; err != nil {
 		return false, err
 	}
-	return s.Repository.FinishAccountImportJob(ctx, id, attempts, status, result, now)
+	return s.Repository.FinishAccountImportJob(ctx, id, attempts, fileKey, status, result, now)
 }
 
-func (s *store) RequeueAccountImportJob(ctx context.Context, id int64, attempts, spent int, now time.Time) (bool, error) {
+func (s *store) RequeueAccountImportJob(ctx context.Context, id int64, attempts, spent int, now, _ time.Time) (bool, error) {
+	// Due at once, so that a test need not wait; TestAnImportIsTriedAgainLater
+	// is about when.
 	return true, errors.Join(s.fail["requeue"], func() error {
-		_, err := s.Repository.RequeueAccountImportJob(ctx, id, attempts, spent, now)
+		_, err := s.Repository.RequeueAccountImportJob(ctx, id, attempts, spent, now, now)
 		return err
 	}())
 }
@@ -168,10 +172,52 @@ type sentEmail struct {
 	subject, body string
 }
 
+// files is the store on disk, but for the calls a test has fail.
+type files struct {
+	storage.Service
+	saveErr, loadErr, deleteErr error
+}
+
+func (f *files) Save(key, data string) error {
+	return errors.Join(f.saveErr, f.Service.Save(key, data))
+}
+
+func (f *files) LoadRaw(key string) ([]byte, error) {
+	if f.loadErr != nil {
+		return nil, f.loadErr
+	}
+	return f.Service.LoadRaw(key)
+}
+
+func (f *files) Delete(key string) error {
+	if f.deleteErr != nil {
+		return f.deleteErr
+	}
+	return f.Service.Delete(key)
+}
+
+// stored are the files that are in the store, by key.
+func (e *env) stored(t *testing.T) map[string][]byte {
+	t.Helper()
+	dir := filepath.Join(filepath.Dir(e.db.Dialector.(*sqlite.Dialector).DSN), "imports")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := map[string][]byte{}
+	for _, f := range entries {
+		if all[f.Name()], err = os.ReadFile(filepath.Join(dir, f.Name())); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return all
+}
+
 type env struct {
 	*controller
 	db       *gorm.DB
 	store    *store
+	files    *files
 	importer *importer
 	mu       sync.Mutex
 	emails   []sentEmail
@@ -190,19 +236,25 @@ func newEnv(t *testing.T) *env {
 			_ = c.Close()
 		}
 	})
-	if err := errors.Join(db.AutoMigrate(&model.AccountImportJob{}), addontest.Accounts{}.Migrate(db),
+	if err := errors.Join(db.AutoMigrate(&model.AccountImportJob{}, &model.DeletedFile{}), addontest.Accounts{}.Migrate(db),
 		addontest.Accounts{}.Create(db, addon.Account{ID: account, Email: "ada@example.com"})); err != nil {
 		t.Fatal(err)
 	}
-	return newEnvOn(db)
+	return newEnvOn(t, db)
 }
 
-func newEnvOn(db *gorm.DB) *env {
-	e := &env{db: db, store: &store{Repository: base.NewWithAccounts(conn{db}, func() addon.Accounts { return addontest.Accounts{} }), fail: map[string]error{}}, importer: &importer{}}
+func newEnvOn(t *testing.T, db *gorm.DB) *env {
+	t.Helper()
+	dir := filepath.Dir(db.Dialector.(*sqlite.Dialector).DSN)
+	disk, err := storage.NewNested(filepath.Join(dir, "imports"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := &env{db: db, files: &files{Service: disk}, store: &store{Repository: base.NewWithAccounts(conn{db}, func() addon.Accounts { return addontest.Accounts{} }), fail: map[string]error{}}, importer: &importer{}}
 	var id atomic.Int64
 	id.Store(time.Now().UnixNano())
 	e.controller = New(Params{
-		Repository: e.store, Importer: e.importer, Read: mapper.FromAccountImportFileToEntity, ReadDataFile: mapper.FromDataFileToEntity,
+		Repository: e.store, Store: e.files, Importer: e.importer, Read: mapper.FromAccountImportFileToEntity, ReadDataFile: mapper.FromDataFileToEntity,
 		NextID: func() int64 { return id.Add(1) },
 		Email: func(_ context.Context, to int64, subject, body string) error {
 			e.mu.Lock()
@@ -247,10 +299,20 @@ func upload(gz []byte, confirm bool) entity.AccountImportUpload {
 func (e *env) queued(t *testing.T) entity.AccountImportJob {
 	t.Helper()
 	j, err := e.Upload(context.Background(), upload(export(t), true))
-	if err != nil || j.ID == 0 || j.Status != entity.AccountImportQueued || j.File != nil {
+	if err != nil || j.ID == 0 || j.Status != entity.AccountImportQueued || j.File.Key != "" || j.File.Secret != nil {
 		t.Fatalf("queued %+v, %v", j, err)
 	}
 	return j
+}
+
+// toDelete is how many files the clean-up is to delete, now or later.
+func (e *env) toDelete(t *testing.T) int64 {
+	t.Helper()
+	var n int64
+	if err := e.db.Model(&model.DeletedFile{}).Count(&n).Error; err != nil {
+		t.Fatal(err)
+	}
+	return n
 }
 
 func (e *env) last(t *testing.T) entity.AccountImportJob {
@@ -329,8 +391,11 @@ func TestAnImportFromUploadToEmail(t *testing.T) {
 		t.Errorf("the job ended as %+v", got)
 	}
 	var row model.AccountImportJob
-	if err := e.db.Take(&row, job.ID).Error; err != nil || row.File != nil || row.ByUserID != person {
+	if err := e.db.Take(&row, job.ID).Error; err != nil || row.FileKey != "" || row.FileSecret != nil || row.FileSum != sum(export(t)) || row.FileSize != int64(len(export(t))) || row.ByUserID != person {
 		t.Errorf("the row is %+v, %v: want no file", row, err)
+	}
+	if left := e.stored(t); len(left) != 0 || e.toDelete(t) != 0 {
+		t.Errorf("the store has %v, and %d rows say so", left, e.toDelete(t))
 	}
 	if want := []string{"queued", "imported"}; !slices.Equal(e.events, want) {
 		t.Errorf("counted %v, want %v", e.events, want)

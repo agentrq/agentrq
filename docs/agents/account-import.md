@@ -71,6 +71,12 @@ transaction in `repository/base`.
   read and counted one by one, and a workspace's channels are switches.
 - **What does not come along is in three places**: `LeftBehind.vue`,
   [MOVING.md](../MOVING.md) and the email. Keep them in step.
+- **An approved file waits in the file store** (`accountimport/file.go`), so any
+  server can run the job: in the bucket whenever `s3` names one, else on disk
+  under `imports/`. It is sealed with a key only its job's row has, as a bucket
+  with a public address serves whatever it holds. Its `deleted_files` row is
+  written first, and goes with the job's insert: whatever ends in between
+  leaves a file the clean-up deletes. A worker compares its SHA-256.
 - **It is held in memory, never in a temp file**: the image has no `/tmp`.
 - **Nothing is kept before the person approves**, so the file is sent twice,
   and checked again the second time and when it is imported.

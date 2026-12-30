@@ -271,15 +271,24 @@ type AccountImportJob struct {
 	Status     AccountImportStatus
 	CreatedAt  time.Time
 	FinishedAt *time.Time
-	// File is the upload, for the worker that runs the job; Attempts names
-	// its claim.
-	File     []byte
+	// File is where the upload waits for the worker that runs the job; Attempts
+	// names its claim.
+	File     AccountImportStored
 	Attempts int
 	// Approved is the Approval of what the person approved.
 	Approved string
 	// Notes are what to know before approving it, a sentence each.
 	Notes []string
 	AccountImportResult
+}
+
+// AccountImportStored is a job's upload in the import store: its key, what
+// unseals it, and the size and SHA-256, in hex, it had as it came.
+type AccountImportStored struct {
+	Key    string
+	Secret []byte
+	Size   int64
+	Sum    string
 }
 
 // AccountImportResult is how an import ended. The server keeps it as JSON, so
