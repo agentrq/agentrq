@@ -120,8 +120,7 @@ function onWorkspaceMenuSelect(key) {
 <template>
   <div class="space-y-0.5">
     <!-- Each workspace heads a tree: its own current task, then each fork with
-         its own, hung on a rail. A name opens the workspace, a task opens the
-         task. The row's menu (right-click, its ⋯ button, or Shift+F10) forks a
+         its own, hung on a rail. A task opens the task. The row's menu (right-click, its ⋯ button, or Shift+F10) forks a
          workspace, or merges a fork back. -->
     <div v-for="group in workspaceGroups" :key="group.workspace.id" class="pb-1" data-test="sidebar-group">
       <div v-for="ws in [group.workspace]" :key="ws.id" class="relative group/row" data-test="sidebar-workspace">
@@ -170,21 +169,22 @@ function onWorkspaceMenuSelect(key) {
         <div class="flex items-center h-7 pr-12 md:pr-7 rounded-md text-xs transition-all duration-150"
              :class="(row.fork ? isOpen(row.ws) : isTaskOpen(row.ws)) ? ROW_OPEN : [ROW, 'text-gray-500 dark:text-zinc-400']"
              @contextmenu.prevent.stop="openWorkspaceMenu($event, row.ws)">
-          <router-link v-if="row.fork" :to="workspacePath(row.ws)" :title="row.ws.name"
+          <!-- The agent's icon opens the workspace; its name is there to read
+               only where there is no task to name. -->
+          <router-link :to="workspacePath(row.ws)" :title="row.ws.name" :aria-label="`Open ${row.ws.name}`"
               @keydown="onWorkspaceRowKeydown($event, row.ws)"
-              class="flex items-center gap-1.5 h-full pl-1 shrink-0 font-medium text-gray-800 dark:text-zinc-200 hover:text-black dark:hover:text-white"
-              :class="currentOf(row.ws) ? 'max-w-[55%]' : 'max-w-full'">
+              class="flex items-center gap-1.5 h-full pl-1" :class="currentOf(row.ws) ? 'shrink-0' : 'flex-1 min-w-0'">
             <span class="size-[18px] shrink-0 rounded-full flex items-center justify-center bg-white dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700">
               <AgentLogo v-if="row.ws.agentClient?.name" :name="row.ws.agentClient.name" :size="10" :class="row.ws.agentConnected ? '' : 'grayscale opacity-60'" />
+              <svg v-else-if="!row.fork" class="size-2.5 text-gray-400 dark:text-zinc-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" :d="WORKSPACE_ICON" /></svg>
               <ForkIcon v-else class="size-2.5 text-gray-400 dark:text-zinc-500" />
             </span>
-            <span class="truncate tabular-nums" :class="currentOf(row.ws) ? '' : 'font-normal text-gray-500 dark:text-zinc-500'">{{ forkShortName(row.ws, group.workspace) }}</span>
+            <span v-if="!currentOf(row.ws)" class="truncate text-gray-400 dark:text-zinc-500">{{ forkShortName(row.ws, group.workspace) }}</span>
           </router-link>
           <router-link v-if="currentOf(row.ws)" :to="taskPath(row.ws)" :title="currentOf(row.ws).title" data-test="sidebar-task"
-              class="flex-1 min-w-0 h-full flex items-center hover:text-gray-900 dark:hover:text-zinc-50" :class="row.fork ? 'pl-1.5 font-normal' : 'pl-1'">
+              class="flex-1 min-w-0 h-full flex items-center pl-1.5 hover:text-gray-900 dark:hover:text-zinc-50">
             <span class="truncate">{{ currentOf(row.ws).title }}</span>
           </router-link>
-          <span v-else class="flex-1"></span>
           <span v-if="row.fork && activityOf(row.ws).queued" data-test="sidebar-queued"
                 :title="`${activityOf(row.ws).queued} queued for the agent`"
                 :class="[COUNT_BADGE, 'shrink-0 ml-1']">{{ activityOf(row.ws).queued }}</span>

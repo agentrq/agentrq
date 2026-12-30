@@ -146,6 +146,10 @@ describe('the sidebar', () => {
     expect([...el.querySelectorAll('[data-test=sidebar-task]')].map((a) => `${text(a)} ${a.getAttribute('href')}`))
       .toEqual(['Task t1 /workspaces/p1/tasks/t1', 'Task t3 /workspaces/f1/tasks/t3'])
     expect([...el.querySelectorAll('[data-test=sidebar-mark]')].map((m) => m.dataset.tone)).toEqual(['ongoing', 'blocked'])
+    // The fork's row reads as its task alone; its icon still opens the fork.
+    const fork = el.querySelector('[data-test=sidebar-fork]')
+    expect(text(fork)).toBe('Task t3')
+    expect([fork.querySelector('a').getAttribute('href'), fork.querySelector('a').getAttribute('aria-label')]).toEqual(['/workspaces/f1', 'Open ops try'])
   })
 
   it('counts how many of a workspace and its forks are at work, not those waiting, offline or without forks', async () => {
