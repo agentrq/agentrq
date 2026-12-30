@@ -23,6 +23,8 @@ import { whileOn } from './addOnRegistry';
  *   to(location, key)       a location ({ path, query }) under key's prefix
  *   routes                  pages of its own under the prefix
  *   readOnly                write controls are hidden, not disabled
+ *                           (but for a task of a workspace of yours, on its
+ *                           page: read and written as on your own page)
  *   hiddenViews             the task views it has not (TaskViewSwitcher's ids)
  *   filters(query)          the page's filters it reads from the query
  *   title(query)            the list's and the board's title, '' for core's

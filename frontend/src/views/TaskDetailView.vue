@@ -1234,14 +1234,20 @@ const localWorkspace = ref(null);
 // through it, such as a teammate's, shown read-only; the workspace is theirs,
 // as the mode's answer describes it.
 const pageMode = usePageMode();
-const { mode, modeKey, inMode, readOnly } = pageMode;
+const { mode, modeKey } = pageMode;
+// Your own task there, one in a workspace of yours, is read and written as on
+// your own page, so it can be answered; only the address and the header's
+// actions stay the mode's.
+const isOwn = computed(() => !!workspaceStore.getWorkspace(workspaceId.value));
+const inMode = computed(() => pageMode.inMode.value && !isOwn.value);
+const readOnly = computed(() => pageMode.readOnly.value && !isOwn.value);
 const modeWorkspace = ref(null);
 const modeOwner = ref(null);
 // A task the mode no longer shows, such as a share withdrawn while it was open.
 const gone = ref(false);
 // Why the task could not be read, when the server has not answered with it yet.
 const failed = ref('');
-const goneCopy = computed(() => mode.value?.copy?.gone
+const goneCopy = computed(() => (inMode.value && mode.value.copy?.gone)
   || { title: 'Task not found', text: 'This task does not exist, or it was deleted or moved.' });
 const workspace = computed(() => (inMode.value
   ? modeWorkspace.value
@@ -2255,6 +2261,16 @@ async function load({ again = false } = {}) {
   }
 }
 
+// Your workspaces came in after the task was read, or no longer hold it: read
+// it the other way. Not for another task just opened, which its own watcher
+// reads, nor on a sign-out, which forgets them all. The other stream opening
+// is this read's, not a reconnect.
+watch(inMode, () => {
+  if (asked !== taskId.value || !workspaceStore.workspaces.length) return;
+  streamOpenedFor = '';
+  load();
+});
+
 // A task moved to another workspace is opened there under the same id.
 watch(workspaceId, () => { if (gone.value) load(); });
 
@@ -2729,7 +2745,8 @@ watch(() => task.value?.status, async (status, previous) => {
 // Global SSE listener to update local task state
 watch(events, (evts) => {
   // In a page mode, its events and nothing else.
-  const last = pageMode.event(evts[evts.length - 1]);
+  const latest = evts[evts.length - 1];
+  const last = inMode.value ? pageMode.event(latest) : latest;
   if (!last) return;
 
   // Deleted or moved while open, or gone from the team: no other event says so.
