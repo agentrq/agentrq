@@ -81,7 +81,7 @@ func TestCodexReplyIsNotPostedTwice(t *testing.T) {
 	l := a.ready(rec, `{"sessionId":"sess-1"}`)
 	a.turn(rec, l, monoflake.IDFromBase62(taskReplyID).Int64(), "sess-1", "end_turn", func() {
 		a.update("sess-1", codexCall("c1", "agentrq-workspace: task", `{"server":"agentrq-workspace","tool":"task","arguments":{"action":"reply","payload":{"taskId":"`+taskReplyID+`","text":"Sent."}}}`, codexMark))
-		a.update("sess-1", `{"sessionUpdate":"tool_call_update","toolCallId":"c1","title":"agentrq-workspace: task","status":"completed"}`)
+		a.update("sess-1", `{"sessionUpdate":"tool_call_update","toolCallId":"c1","status":"completed","rawInput":{"server":"agentrq-workspace","tool":"task","arguments":{"action":"reply","payload":{"taskId":"`+taskReplyID+`","text":"Sent."}}},"_meta":`+codexMark+`}`)
 		a.chunk("sess-1", "agent_message_chunk", "Sent.")
 	})
 	rec.read(func() {

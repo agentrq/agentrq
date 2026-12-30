@@ -113,6 +113,7 @@ func TestProviderCall(t *testing.T) {
 	}{
 		{"a stated call", "github", issue, "mcp__github__create_issue", `{"t":1}`, true},
 		{"titled by server and tool", "github-create_issue: create_issue", issue, "mcp__github__create_issue", `{"t":1}`, true},
+		{"titled after a server with a space", "My Server-list: list", `{"providerIdentifier":"My Server","toolName":"list"}`, "mcp__My Server__list", `{}`, true},
 		{"no args", "github", `{"providerIdentifier":"github","toolName":"list"}`, "mcp__github__list", `{}`, true},
 		{"titled as another server's", "gitlab", issue, "", "", false},
 		{"titled as another tool of the server's", "github-delete_repo: delete_repo", issue, "", "", false},

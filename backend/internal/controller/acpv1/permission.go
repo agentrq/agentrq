@@ -59,7 +59,7 @@ func (e *engineV1) requestPermission(ctx context.Context, params json.RawMessage
 	known := s.proj.toolCall(req.ToolCall.ToolCallID)
 	call := describeToolCall(known, req.ToolCall)
 	title, name, kind, rawInput := call.label(), call.name, call.kind, call.rawInput
-	if _, ours := e.ownTool(title, name); ours {
+	if _, ours := e.ownTool(call); ours {
 		return requestPermissionResponse{Outcome: allowOwnTool(req.Options)}, nil
 	}
 	if e.taskOf(s) == 0 {
@@ -366,7 +366,7 @@ func describeToolCall(known toolCall, u toolCallUpdate) toolCall {
 			*said = nil
 		}
 	}
-	if string(u.RawInput) == "{}" && len(known.rawInput) > 0 {
+	if string(u.RawInput) == "{}" && len(known.input) > 0 {
 		u.RawInput = nil
 	}
 	known.merge(u)

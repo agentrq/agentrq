@@ -147,12 +147,15 @@ func TestToolCallRows(t *testing.T) {
 		rec, a, l := midTurn(t, agentOpts{})
 		a.update("sess-1", `{"sessionUpdate":"tool_call","toolCallId":"c1","title":"agentrq-workspace","status":"in_progress","rawInput":{"providerIdentifier":"agentrq-workspace","toolName":"task","args":{"action":"get"}}}`)
 		a.update("sess-1", `{"sessionUpdate":"tool_call","toolCallId":"c2","title":"github","status":"in_progress","rawInput":{"providerIdentifier":"github","toolName":"create_issue"}}`)
+		a.update("sess-1", `{"sessionUpdate":"tool_call","toolCallId":"c4","title":"MCP","rawInput":{"providerIdentifier":"github","toolName":"list","args":{"b":2}}}`)
+		a.update("sess-1", `{"sessionUpdate":"tool_call_update","toolCallId":"c4","title":"github-list: list","status":"in_progress"}`)
 		a.update("sess-1", `{"sessionUpdate":"tool_call","toolCallId":"c3","title":"Named","name":"own_name","status":"in_progress","rawInput":{"providerIdentifier":"github","toolName":"list","args":{"a":1}}}`)
 		a.sync(l)
 		calls, _ := rec.rows()
 		want := []recordedCall{
 			{42, 100, agentlink.ToolCall{ToolName: "mcp__github__create_issue", Description: "github", InputPreview: "{}", Status: "running", ID: "c2"}},
-			{42, 101, agentlink.ToolCall{ToolName: "own_name", Description: "Named", InputPreview: `{"providerIdentifier":"github","toolName":"list","args":{"a":1}}`, Status: "running", ID: "c3"}},
+			{42, 101, agentlink.ToolCall{ToolName: "mcp__github__list", Description: "github-list: list", InputPreview: `{"b":2}`, Status: "running", ID: "c4"}},
+			{42, 102, agentlink.ToolCall{ToolName: "own_name", Description: "Named", InputPreview: `{"providerIdentifier":"github","toolName":"list","args":{"a":1}}`, Status: "running", ID: "c3"}},
 		}
 		if !slices.Equal(calls, want) {
 			t.Fatalf("the rows were %+v, want %+v", calls, want)

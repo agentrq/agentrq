@@ -5,7 +5,9 @@
 package acpv1
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
 	"slices"
 	"strconv"
 	"sync"
@@ -546,5 +548,38 @@ func TestAnInputDoesNotRenameACall(t *testing.T) {
 				t.Errorf("the workspace was asked %+v, want %s with its whole input", got, c.tool)
 			}
 		})
+	}
+}
+
+// A title may be a command, or the model's words for one: it makes no call that
+// runs a command ours.
+func TestACommandTitledAsOurToolIsAsked(t *testing.T) {
+	for _, c := range []struct{ name, title, kind, input string }{
+		{"more than the tool after a Cursor title", "agentrq-workspace-task: ; ls", "execute", ""},
+		{"the tool and more after a Cursor title", "agentrq-workspace-task: task; ls", "other", ""},
+		{"more after an attributed title", "task (agentrq-workspace MCP); ls", "other", ""},
+		{"a command after an attributed title", "task (agentrq-workspace MCP Server): x; ls", "execute", ""},
+		{"a command described as our tool", "mcp__agentrq-workspace__task", "other", `{"command":"ls"}`},
+		{"a command described as our tool, by another key", "agentrq-workspace_task", "execute", `{"cmd":["ls"]}`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			rec, a, _ := midTurn(t, agentOpts{})
+			call, _ := json.Marshal(map[string]any{"toolCallId": "c1", "title": c.title, "kind": c.kind, "rawInput": json.RawMessage(cmp.Or(c.input, "null"))})
+			a.request(5, methodRequestPermission, `{"sessionId":"sess-1","toolCall":`+string(call)+`,"options":[{"optionId":"approved","name":"Yes","kind":"allow_once"}]}`)
+			if got := rec.permissionRequests(t, 1)[0]; got.Description != c.title {
+				t.Errorf("the workspace was asked %+v, want %q", got, c.title)
+			}
+		})
+	}
+}
+
+// An agent may ask for another call under an id it has used: the name read from
+// the first one's input is not the second's.
+func TestAnotherCallUnderOneIDIsNamedByItsOwnInput(t *testing.T) {
+	rec, a, _ := midTurn(t, agentOpts{})
+	a.update("sess-1", `{"sessionUpdate":"tool_call","toolCallId":"c1","title":"agentrq-workspace","status":"pending","rawInput":{"providerIdentifier":"agentrq-workspace","toolName":"task","args":{"action":"get"}}}`)
+	a.request(5, methodRequestPermission, `{"sessionId":"sess-1","toolCall":{"toolCallId":"c1","title":"other","rawInput":{"providerIdentifier":"other","toolName":"run","args":{"a":1}}},"options":[{"optionId":"approved","name":"Yes","kind":"allow_once"}]}`)
+	if got := rec.permissionRequests(t, 1)[0]; got.ToolName != "mcp__other__run" || got.InputPreview != `{"a":1}` {
+		t.Errorf("the workspace was asked %+v, want mcp__other__run", got)
 	}
 }

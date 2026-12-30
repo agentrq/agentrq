@@ -40,7 +40,11 @@ var AccountTools = map[string]struct{}{
 // workspace's, or, in the supervisor workspace and its forks, the account-wide
 // server's. Whether this is one of those is a lookup, so only a call to that
 // server asks.
-func (e *engineV1) ownTool(title, name string) (string, bool) {
+func (e *engineV1) ownTool(call toolCall) (string, bool) {
+	if runsCommand(call) {
+		return "", false
+	}
+	title, name := call.title, call.name
 	if tool, ok := workspaceTool(title, name, e.ownServers(), e.ws.ToolNames()); ok {
 		return tool, true
 	}
@@ -52,7 +56,8 @@ func (e *engineV1) ownTool(title, name string) (string, bool) {
 }
 
 var (
-	attributedCall = regexp.MustCompile(`(?i)^\s*([A-Za-z0-9_]+)\s*\(\s*([^()\s]+)\s+MCP\b`)
+	// attributedCall is <tool> (<server> MCP Server), and what may follow it.
+	attributedCall = regexp.MustCompile(`(?is)^\s*([A-Za-z0-9_]+)\s*\(\s*([^()\s]+)\s+MCP(?:\s+Server)?\s*\)\s*(:.*)?$`)
 	// RE2 has no back-references, so each separator of the qualified form has
 	// its own pattern.
 	qualifiedCalls = []*regexp.Regexp{
@@ -67,10 +72,27 @@ var (
 	// mcp_<server>.<tool>, the server's hyphens written as underscores.
 	underscoredCall = regexp.MustCompile(`^\s*mcp_([A-Za-z0-9_]+)\.([A-Za-z0-9_]+)\s*$`)
 	bareTitle       = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+	separated       = regexp.MustCompile(`.[._-]$`)
 	nameSeparator   = regexp.MustCompile(`__|[._-]`)
 	replyTool       = regexp.MustCompile(`(^|[._-])reply$`)
 	taskTool        = regexp.MustCompile(`(^|[._-])task$`)
 )
+
+// runsCommand reports a call that runs a command, whatever its title says:
+// many agents title one with the command, or with the model's words for it. No
+// tool of ours takes a command.
+func runsCommand(call toolCall) bool {
+	var in map[string]json.RawMessage
+	if json.Unmarshal(call.input, &in) == nil {
+		for _, key := range []string{"command", "commands", "cmd", "script"} {
+			if _, ok := in[key]; ok {
+				return true
+			}
+		}
+	}
+	m := attributedCall.FindStringSubmatch(call.title)
+	return call.kind == "execute" && m != nil && m[3] != ""
+}
 
 // workspaceTool reports which of the workspace's own tools a call is, if it
 // is one. Both halves must check out: a server named exactly one of servers,
@@ -154,10 +176,8 @@ func providerCall(title string, raw json.RawMessage) (name string, args json.Raw
 	if json.Unmarshal(raw, &in) != nil || in.Provider == "" || in.Tool == "" {
 		return "", nil, false
 	}
-	if head, titled := titledCall(title); titled {
-		title = head
-	}
-	if title != in.Provider && title != in.Provider+"-"+in.Tool {
+	named := in.Provider + "-" + in.Tool
+	if title != in.Provider && title != named && title != named+": "+in.Tool {
 		return "", nil, false
 	}
 	return mcpCall(in.Provider, in.Tool, in.Args)
@@ -185,10 +205,12 @@ func mcpCall(server, tool string, args json.RawMessage) (string, json.RawMessage
 }
 
 // titledCall reads a title of the form "<server>-<tool>: <tool>", as Cursor
-// titles an MCP call, as its "<server>-<tool>" part.
+// titles an MCP call, as its "<server>-<tool>" part. Nothing but the tool may
+// follow: a command can begin the same way.
 func titledCall(title string) (string, bool) {
-	head, _, found := strings.Cut(title, ": ")
-	return head, found && bareTitle.MatchString(head) && nameSeparator.MatchString(head)
+	head, tool, _ := strings.Cut(title, ": ")
+	server, found := strings.CutSuffix(head, tool)
+	return head, found && tool != "" && bareTitle.MatchString(head) && separated.MatchString(server)
 }
 
 // agentReply reads the task and text of a reply the agent sent through the
