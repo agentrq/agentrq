@@ -5257,6 +5257,7 @@ components:
                       kind: { type: string, description: 'workspace, note, memory, skill, preset, panoDoc, event or workflow; in the file of an add-on''s own kind, words of the add-on''s to show.' }
                       title: { type: string }
                       text: { type: string, nullable: true, description: 'Null when it is too long for this answer: ask for it with the `text` parameter.' }
+                heldBack: { type: string, description: 'How many tasks and Pano docs are left out as another account on this server has them, and what to do. Left out when there are none.' }
                 unchanged: { type: integer, description: 'Records left as they are: older than the file imported last, or already here.' }
                 skipped:
                   type: array

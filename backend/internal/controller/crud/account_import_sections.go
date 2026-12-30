@@ -72,12 +72,19 @@ func guarded(f func() error) (err error) {
 
 // checkSections asks each add-on what its section would bring in, and names
 // the sections no add-on here reads. A file that then brings in nothing at
-// all is refused, once the account has a cutoff.
+// all is refused, once the account has a cutoff. None is asked of a file that
+// is taken again.
 func (a *accountImport) checkSections(tx base.Tx) error {
 	known := map[string]bool{}
 	a.sectionCutoffs = map[string]time.Time{}
 	if a.state.Last != nil {
 		maps.Copy(a.sectionCutoffs, a.state.Last.Sections)
+	}
+	if a.again {
+		if a.nothing() {
+			a.refuseNothing()
+		}
+		return a.refusal()
 	}
 	before := maps.Clone(a.sectionCutoffs)
 	if a.file.HasEvents {
@@ -129,6 +136,9 @@ func (a *accountImport) checkSections(tx base.Tx) error {
 
 // writeSections has each add-on write its section, checked already.
 func (a *accountImport) writeSections(tx base.Tx) error {
+	if a.again {
+		return nil
+	}
 	before := maps.Clone(a.sectionCutoffs)
 	err := a.runSections(before, true, func(s AccountDataSection, in addon.AccountDataImport) (addon.AccountDataResult, error) {
 		return s.Write(tx, in)

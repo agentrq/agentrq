@@ -238,6 +238,15 @@ type accountImport struct {
 	// import's, zero when it has none.
 	exportedAt time.Time
 	cutoff     time.Time
+	// owed are the ids earlier imports left out as another account had them:
+	// they come in though they are from before the cutoff, each from a file no
+	// older than the latest that had it, exported then. held are those this one
+	// leaves out so. again is whether the file is no later than the last
+	// one, and so taken for what it has of owed alone: nothing else of it is
+	// new, whatever changed here since, and no cutoff moves.
+	owed  map[int64]time.Time
+	held  []int64
+	again bool
 
 	// workspaces are the file's by its id; accountWorkspaces the account's.
 	workspaces        map[int64]entity.AccountExportWorkspace
@@ -274,7 +283,15 @@ func (a *accountImport) skip(format string, args ...any) {
 // old is whether a record made, or last changed, at t is from before the
 // cutoff, and so left as it is; one with no time is, once there is a cutoff.
 func (a *accountImport) old(t time.Time) bool {
-	return !a.cutoff.IsZero() && !t.After(a.cutoff)
+	return a.again || !a.cutoff.IsZero() && !t.After(a.cutoff)
+}
+
+// hold leaves the task or Pano doc id out, as another account has it or the
+// task it is under; h is what is known of that one.
+func (a *accountImport) hold(id int64, count *int, h entity.AccountImportHeld) {
+	*count++
+	a.held = append(a.held, id)
+	a.n.HeldLeaving = a.n.HeldLeaving || h.Leaving
 }
 
 // newAccountImport is req's, before anything is read.
@@ -306,6 +323,11 @@ func (a *accountImport) plan(state entity.AccountImportState) (entity.AccountImp
 		// The whole file is refused.
 	case !a.checkIDs(file):
 		// Rows cannot be told apart, or wired together, by ids that are not.
+	case a.again:
+		a.planWorkspaces(file.Workspaces, file.Tasks)
+		a.planPanoDocs(file.PanoDocs)
+		a.planEvents(file)
+		a.planTasks(file.Tasks)
 	default:
 		a.planWorkspaces(file.Workspaces, file.Tasks)
 		a.planPresets(file.Presets)
@@ -351,18 +373,66 @@ func (a *accountImport) imported() entity.AccountImported {
 
 // last is what the account keeps of the import.
 func (a *accountImport) last() entity.AccountImportLast {
-	return entity.AccountImportLast{ExportedAt: a.exportedAt, Sections: a.sectionCutoffs, JobID: a.job, Imported: a.imported()}
+	last := entity.AccountImportLast{ExportedAt: a.exportedAt, Sections: a.sectionCutoffs, JobID: a.job, Imported: a.imported()}
+	if a.again {
+		last.ExportedAt = a.cutoff
+	}
+	last.Held = a.heldBack()
+	return last
+}
+
+// heldBack is what is still owed once this import is done: what it leaves out
+// so, and what was owed and did not come in, as a file of another server says
+// nothing of it.
+func (a *accountImport) heldBack() entity.AccountImportHeldBack {
+	settled := map[int64]bool{}
+	for _, t := range a.rows.Tasks {
+		settled[t.ID] = true
+	}
+	for _, d := range a.rows.PanoDocs {
+		settled[d.ID] = true
+	}
+	for _, id := range a.held {
+		settled[id] = true
+	}
+	var out entity.AccountImportHeldBack
+	if len(a.held) > 0 {
+		out.Files = append(out.Files, entity.AccountImportHeldFile{ExportedAt: a.exportedAt, IDs: a.held})
+	}
+	places := maps.Clone(a.dest)
+	if last := a.state.Last; last != nil {
+		for _, f := range last.Held.Files {
+			ids := slices.DeleteFunc(slices.Clone(f.IDs), func(id int64) bool { return settled[id] })
+			if len(ids) > 0 {
+				out.Files = append(out.Files, entity.AccountImportHeldFile{ExportedAt: f.ExportedAt, IDs: ids})
+			}
+		}
+		// Where one landed first is known; where its tasks are now is a guess.
+		for theirs := range last.Held.Workspaces {
+			if here := a.landed(theirs); here != 0 {
+				places[theirs] = here
+			}
+		}
+	}
+	if len(out.Files) > 0 {
+		out.Workspaces = places
+	}
+	return out
 }
 
 // refuseNothing refuses a file past the cutoff that brings nothing in,
 // saying why each record it could have was left out, so the cutoff stays
 // for a file that does.
 func (a *accountImport) refuseNothing() {
-	if len(a.n.Skipped) == 0 {
+	held := a.n.HeldBack()
+	if len(a.n.Skipped) == 0 && held == "" {
 		a.refuse("nothing in it is newer than the file you imported last")
 		return
 	}
 	a.refuse("nothing in it can be imported")
+	if held != "" {
+		a.refuse("%s", held)
+	}
 	for _, why := range a.n.Skipped {
 		a.refuse("%s", why)
 	}
@@ -381,24 +451,56 @@ func (a *accountImport) nothing() bool {
 
 // checkCutoff takes the file's export time, refusing the file when it has
 // none, when it is past this server's clock, or when it is no later than the
-// account's last import's; it answers whether the file may come in.
+// account's last import's, unless it has what is owed; it answers whether the
+// file may come in.
 func (a *accountImport) checkCutoff(exportedAt time.Time) bool {
 	// Ids tell their time to the millisecond.
 	a.exportedAt = exportedAt.UTC().Truncate(time.Millisecond)
 	if a.state.Last != nil {
 		a.cutoff = a.state.Last.ExportedAt.UTC().Truncate(time.Millisecond)
+		a.owed = map[int64]time.Time{}
+		for _, f := range a.state.Last.Held.Files {
+			for _, id := range f.IDs {
+				a.owed[id] = f.ExportedAt
+			}
+		}
+	}
+	past := !a.cutoff.IsZero() && !a.exportedAt.After(a.cutoff)
+	// newer is the latest file that has something of this one that is missing.
+	var newer time.Time
+	if past {
+		look := func(id int64) {
+			a.again = a.again || a.missing(id)
+			if at := a.owed[id]; at.After(newer) {
+				newer = at
+			}
+		}
+		for _, t := range a.file.Tasks {
+			look(t.ID)
+		}
+		for _, d := range a.file.PanoDocs {
+			look(d.ID)
+		}
 	}
 	switch {
 	case exportedAt.IsZero():
 		a.refuse("it has no export time")
 	case a.exportedAt.After(a.now.Add(accountImportClockSkew)):
 		a.refuse("it says it was exported at %s, later than this server's clock", stamp(a.exportedAt))
-	case !a.cutoff.IsZero() && !a.exportedAt.After(a.cutoff):
+	case past && newer.After(a.exportedAt):
+		a.refuse("the file exported at %s has what is missing here as it was later: import that one again", stamp(newer))
+	case past && !a.again:
 		a.refuse("it was exported at %s, no later than the file you imported last, exported at %s; export again", stamp(a.exportedAt), stamp(a.cutoff))
 	default:
 		return true
 	}
 	return false
+}
+
+// missing is whether id is owed, and this file has it as well as any.
+func (a *accountImport) missing(id int64) bool {
+	at, owed := a.owed[id]
+	return owed && !a.exportedAt.Before(at)
 }
 
 // stamp writes t for a person.
@@ -529,6 +631,11 @@ func (a *accountImport) planWorkspaces(workspaces []entity.AccountExportWorkspac
 				a.skip("%s", a.unplaced[w.ID])
 			case !a.old(w.CreatedAt):
 				a.planWorkspace(w)
+			case a.landed(w.ID) != 0 && (a.again || len(here[w.ID]) != 1):
+				// Known, wherever its tasks were moved to since; but what is new
+				// in it goes where they are.
+				a.dest[w.ID], a.existing[w.ID] = a.landed(w.ID), true
+				a.n.Unchanged++
 			case len(here[w.ID]) == 1:
 				for id := range here[w.ID] {
 					a.dest[w.ID], a.existing[w.ID] = id, true
@@ -540,6 +647,12 @@ func (a *accountImport) planWorkspaces(workspaces []entity.AccountExportWorkspac
 			}
 		}
 	}
+}
+
+// landed is where an earlier import, which there was, put a workspace of the
+// file; 0 when it kept none, or the account has it no more.
+func (a *accountImport) landed(id int64) int64 {
+	return a.accountWorkspaces[a.state.Last.Held.Workspaces[id]].ID
 }
 
 // mergedFork is whether w is a fork of the file's supervisor, whose place here
@@ -814,11 +927,14 @@ func (a *accountImport) planPanoDocs(docs []entity.AccountExportPanoDoc) {
 		seen[d.ID] = true
 		held, taken := a.state.PanoDocs[d.ID]
 		switch {
-		case a.old(d.CreatedAt) || held.Mine:
+		case held.Mine:
+			a.n.Unchanged++
+			continue
+		case a.old(d.CreatedAt) && !a.missing(d.ID):
 			a.n.Unchanged++
 			continue
 		case taken:
-			a.skip("%s is left out: another account holds its id", what)
+			a.hold(d.ID, &a.n.HeldPanoDocs, held)
 			continue
 		case a.later(d.ID):
 			a.skip("%s is left out: %s", what, madeLater)
@@ -867,6 +983,8 @@ const (
 	taskGone
 	// taskSkipped is left out, said why.
 	taskSkipped
+	// taskHeld is left out as another account has it, or a task above it.
+	taskHeld
 	// taskRefused refuses the import, its problem added.
 	taskRefused
 )
@@ -959,13 +1077,10 @@ func (p *taskPlan) decide(t entity.AccountExportTask) taskFate {
 			a.n.Unchanged++
 		}
 		return taskHere
-	case a.old(idgen.Time(t.ID)):
+	case a.old(idgen.Time(t.ID)) && !a.missing(t.ID):
 		// Even when the account deleted it.
 		a.n.Unchanged++
 		return taskGone
-	case taken:
-		a.skip("%s is left out: another account holds its id", what)
-		return taskSkipped
 	case a.later(t.ID):
 		a.skip("%s is left out: %s", what, madeLater)
 		return taskSkipped
@@ -982,6 +1097,16 @@ func (p *taskPlan) decide(t entity.AccountExportTask) taskFate {
 	if !placed {
 		// Its workspace is refused, its problem already named.
 		return taskRefused
+	}
+	// Held only when it would come in once it can.
+	if taken {
+		if p.parentOf(t) != 0 {
+			if f := p.under(t, ws); f != taskNew {
+				return f
+			}
+		}
+		a.hold(t.ID, &a.n.HeldTasks, held)
+		return taskHeld
 	}
 	m, unscheduled, ok := a.planTask(t)
 	if !ok {
@@ -1049,6 +1174,9 @@ func (p *taskPlan) under(t entity.AccountExportTask, ws int64) taskFate {
 		a.skip("%s is left out: its parent task is not in your account", what)
 	case taskSkipped:
 		a.skip("%s is left out: its parent task is", what)
+	case taskHeld:
+		a.hold(t.ID, &a.n.HeldTasks, a.state.Tasks[t.ParentID])
+		return taskHeld
 	default:
 		// Its parent's problem is already named.
 		return taskRefused

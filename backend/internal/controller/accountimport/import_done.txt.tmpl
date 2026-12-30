@@ -10,6 +10,8 @@ Your data import into AgentRQ is done. It brought in:
   {{.}}{{end}}
 {{if .Imported.Unchanged}}
 {{.Imported.Unchanged}} records were left as they were: they are older than the file you imported last, or already in your account.
+{{end}}{{with .Imported.HeldBack}}
+{{.}}
 {{end}}{{if .Imported.Skipped}}
 These were left out:
 {{range .Imported.Skipped}}
@@ -35,7 +37,7 @@ These workspaces were here already, and got settings from the file:
 {{range .Imported.CompletedWorkspaces}}
   - {{.}}{{end}}
 {{end}}
-Each task comes in once. What this import left out cannot be imported later: a later file brings in only what was made after this one was exported.
+Each task comes in once. {{if .Imported.HeldBack}}Anything else this import left out{{else}}What this import left out{{end}} cannot be imported later: a later file brings in only what was made after this one was exported.
 
 Tasks that were still open came in blocked, so no agent takes old work up by itself. Unblock those you want worked on.
 

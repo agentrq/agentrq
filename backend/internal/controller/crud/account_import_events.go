@@ -79,6 +79,13 @@ func (a *accountImport) planEvents(file *entity.AccountExport) {
 		a.ev.cutoff = a.state.Last.Sections[eventsCutoff]
 		a.older = olderImports(a.state.Last.Sections)
 	}
+	if a.again {
+		// Only what each became here is asked: none comes in.
+		a.ev.cutoff = a.now
+		a.planEventRows(file.Events)
+		a.planWorkflows(file.Workflows, nil)
+		return
+	}
 	a.planEventRows(file.Events)
 	a.planTriggers(file.Triggers)
 	a.planWorkflows(file.Workflows, file.WorkflowSteps)

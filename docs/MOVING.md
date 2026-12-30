@@ -45,6 +45,22 @@ they are, with the reason. Nothing else of a task that came in before changes:
 messages, edits and a new status from the old server do not come along, and a
 finished task does not get what it had started.
 
+## The same file in a second account
+
+Tasks and Pano docs can be in only one account on a server. If you imported them
+into one account and then want them in another on the same server:
+
+1. **Delete the first account**, if it is yours.
+2. Import the file into the second one. While the first is still being deleted,
+   which takes a few minutes, the page says so: try again then.
+
+If you have imported the file into the second account already, everything but
+those tasks and docs came in. Import the same file again once the first account
+is gone: it brings in only what was missing, into the workspaces of the first
+time. If you imported more than one file, take the latest that has what is
+missing: the page names it when you pick an older one. The page says before you approve how many tasks and docs stay out for this
+reason. A task that came in and that you deleted does not come back.
+
 ## What comes along
 
 Workspaces and their settings (archived ones and forks too), tasks with their

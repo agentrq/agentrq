@@ -35,6 +35,7 @@ func FromAccountImportStateModelToEntity(m model.AccountImportState) entity.Acco
 		// The server's own JSON: it reads.
 		_ = json.Unmarshal([]byte(m.Last.Sections), &out.Last.Sections)
 		_ = json.Unmarshal([]byte(m.Last.Result), &out.Last.Imported)
+		_ = json.Unmarshal([]byte(m.Last.Held), &out.Last.Held)
 	}
 	for _, w := range m.Workspaces {
 		out.Workspaces = append(out.Workspaces, entity.AccountImportWorkspace{
@@ -77,7 +78,7 @@ func FromAccountImportStateModelToEntity(m model.AccountImportState) entity.Acco
 func fromHeldModelsToEntities(m map[int64]model.AccountImportHeld) map[int64]entity.AccountImportHeld {
 	out := make(map[int64]entity.AccountImportHeld, len(m))
 	for id, h := range m {
-		out[id] = entity.AccountImportHeld{Mine: h.Mine, WorkspaceID: h.WorkspaceID}
+		out[id] = entity.AccountImportHeld{Mine: h.Mine, Leaving: h.Leaving, WorkspaceID: h.WorkspaceID}
 	}
 	return out
 }
@@ -190,7 +191,8 @@ func FromAccountImportPlanEntityToRows(p entity.AccountImportPlan, nextID func()
 			// Counts, strings and times: neither can fail.
 			result, _ := json.Marshal(last.Imported)
 			sections, _ := json.Marshal(last.Sections)
-			return model.AccountImport{UserID: p.UserID, ExportedAt: last.ExportedAt, Sections: string(sections), JobID: last.JobID, Result: string(result), ImportedAt: p.Now}
+			held, _ := json.Marshal(last.Held)
+			return model.AccountImport{UserID: p.UserID, ExportedAt: last.ExportedAt, Sections: string(sections), JobID: last.JobID, Result: string(result), Held: string(held), ImportedAt: p.Now}
 		}
 	}
 	return rows
