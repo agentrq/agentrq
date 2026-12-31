@@ -164,6 +164,24 @@ func TestRenderPutsMarksInsideOneAnother(t *testing.T) {
 	}
 }
 
+// In the middle of a sentence an address stands in brackets.
+func TestRenderSaysALinksAddressInTheText(t *testing.T) {
+	for written, want := range map[string]string{
+		"The [guide](https://example.com/g) shows each step.":       "The guide (https://example.com/g) shows each step.",
+		"Read the [guide](https://example.com/g).":                  "Read the guide: https://example.com/g.",
+		"(Read the [guide](https://example.com/g)) ":                "(Read the guide: https://example.com/g) ",
+		"[a](https://example.com/a), or [b](https://example.com/b)": "a (https://example.com/a), or b: https://example.com/b",
+		"[a](https://example.com/a) **now**":                        "a (https://example.com/a) now",
+		"[a](https://example.com/a) 🎉":                              "a (https://example.com/a) 🎉",
+		"- [a](https://example.com/a)":                              "- a: https://example.com/a",
+		"See https://example.com/a now":                             "See https://example.com/a now",
+	} {
+		if got, _ := render("S", written, ""); !strings.HasPrefix(got, want+"\n\n-- \n") {
+			t.Errorf("%q says %q, want %q", written, got, want)
+		}
+	}
+}
+
 // Only a paragraph that is nothing but a link is a button.
 func TestRenderMakesAButtonOfALoneLink(t *testing.T) {
 	const link = "[Go](https://example.com)"

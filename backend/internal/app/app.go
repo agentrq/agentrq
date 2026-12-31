@@ -580,6 +580,7 @@ func New(cfg Config) (*App, error) {
 		SetUp:    mailSetUp,
 		Failures: mailfailuresrepo.New(db),
 		Admins:   appadminsrepo.New(db),
+		BaseURL:  cfg.App.BaseURL,
 	})
 	slackSvc := slacksvc.New(cfg.Slack)
 	zlog.Info().

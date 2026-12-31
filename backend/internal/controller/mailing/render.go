@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"unicode"
 
 	"github.com/agentrq/agentrq/backend/internal/service/mailhtml"
 )
@@ -85,16 +86,32 @@ func read(body string, said *strings.Builder) []mailhtml.Block {
 	return blocks
 }
 
-// plain is a line as text: a link with a label is the label, then its address.
+// plain is a line as text. A link with a label is the label and its address:
+// "label: address" where it ends the line, "label (address)" where the
+// sentence goes on.
 func plain(line mailhtml.Line) string {
 	var out strings.Builder
-	for _, s := range line {
+	for i, s := range line {
 		out.WriteString(s.Text)
-		if s.Href != "" && s.Href != s.Text {
+		switch {
+		case s.Href == "" || s.Href == s.Text:
+		case goesOn(line[i+1:]):
+			out.WriteString(" (" + s.Href + ")")
+		default:
 			out.WriteString(": " + s.Href)
 		}
 	}
 	return out.String()
+}
+
+// goesOn is whether rest has words: a full stop alone ends the line.
+func goesOn(rest mailhtml.Line) bool {
+	for _, s := range rest {
+		if strings.ContainsFunc(s.Text, func(r rune) bool { return !unicode.IsPunct(r) && !unicode.IsSpace(r) }) {
+			return true
+		}
+	}
+	return false
 }
 
 // inline splits a line at its links and, unless it is bold already, its bold

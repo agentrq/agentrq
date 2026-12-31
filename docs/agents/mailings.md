@@ -37,3 +37,9 @@
   on its cell. The template drops comments, so Outlook's go through `outlook`.
 - **Text and HTML come from one reading** (`read` in `render.go`), and a mark it
   does not know stays as written in both.
+- **Every other email is text, and gets its HTML in `maildelivery.Send`**
+  (`mailhtml.OfText`), so an add-on's looks alike with no change to it. Its
+  words may be an agent's: they are never read as markdown, and the only button
+  is the last line that is nothing but `Label: <the app's own address>`.
+- **The inbox's preview line** (`preview`) leaves out a greeting and what the
+  subject beside it says already, or every notification starts alike there.

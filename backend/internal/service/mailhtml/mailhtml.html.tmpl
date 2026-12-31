@@ -51,8 +51,8 @@ The dark button keeps white words, as some apps lighten dark ones on top of this
 {{else if eq .Kind "button"}}{{range .Lines}}{{range .}}<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:24px 0;border-collapse:separate"><tr><td align="center" bgcolor="#26422C" class="button" style="border-radius:10px;background-color:#26422C;mso-padding-alt:14px 28px"><a href="{{.Href}}" style="display:inline-block;padding:14px 28px;color:#FFFFFF;font-size:16px;line-height:20px;font-weight:600;text-decoration:none">{{.Text}}</a></td></tr></table>
 {{end}}{{end}}{{else}}<p style="margin:0 0 16px">{{template "lines" .Lines}}</p>
 {{end}}{{end}}</td></tr>
-<tr><td class="in" style="padding:0 40px 32px"><p class="line quiet" style="margin:0;padding:20px 0 0;border-top:1px solid #E4E4E7;color:#52525B;font-size:13px;line-height:1.5">{{range .Footer}}{{if .Href}}<a href="{{.Href}}" style="color:#52525B;text-decoration:underline">{{.Text}}</a>{{else}}{{.Text}}{{end}}{{end}}</p></td></tr>
-</table>
+{{if .Footer}}<tr><td class="in" style="padding:0 40px 32px"><p class="line quiet" style="margin:0;padding:20px 0 0;border-top:1px solid #E4E4E7;color:#52525B;font-size:13px;line-height:1.5">{{range .Footer}}{{if .Href}}<a href="{{.Href}}" style="color:#52525B;text-decoration:underline">{{.Text}}</a>{{else}}{{.Text}}{{end}}{{end}}</p></td></tr>
+{{end}}</table>
 {{outlook "</td></tr></table>"}}
 </td></tr>
 </table>

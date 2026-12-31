@@ -18,7 +18,7 @@ import (
 const Name = "AgentRQ"
 
 // _maxPreview is as much of an email as an inbox shows beside its subject, and
-// _minPreview what says something: less is a greeting.
+// _minPreview what says something: less goes on with the next paragraph.
 const (
 	_maxPreview = 140
 	_minPreview = 40
@@ -75,16 +75,24 @@ func Render(e Email) string {
 		Name, Preview string
 		// Filler keeps an inbox from showing what follows a short preview.
 		Filler []struct{}
-	}{e, Name, preview(e.Blocks), make([]struct{}, _maxPreview/2)})
+	}{e, Name, preview(e), make([]struct{}, _maxPreview/2)})
 	return out.String()
 }
 
-// preview is the first paragraph on one line, with the next ones where it is
-// only a greeting. Without paragraphs it is the first block.
-func preview(blocks []Block) string {
+// preview is what the email says first, on one line: its first paragraph, with
+// what follows where it is short or ends with a colon. A greeting is left out, and so is what the
+// subject beside it says already, unless there is nothing else.
+func preview(e Email) string {
+	blocks := e.Blocks
+	if len(blocks) > 1 && isGreeting(blocks[0]) {
+		blocks = blocks[1:]
+	}
+	if len(blocks) > 1 && inSubject(blocks[0], e.Subject) {
+		blocks = blocks[1:]
+	}
 	said := ""
 	for _, b := range blocks {
-		if b.Kind == Paragraph && utf8.RuneCountInString(said) < _minPreview {
+		if b.Kind == Paragraph && utf8.RuneCountInString(said) < _minPreview || strings.HasSuffix(said, ":") {
 			said = strings.TrimSpace(said + " " + words(b))
 		}
 	}
@@ -96,6 +104,20 @@ func preview(blocks []Block) string {
 		return said
 	}
 	return strings.TrimSpace(string(runes[:_maxPreview-1])) + "…"
+}
+
+// isGreeting is whether b is one short line that ends with a comma: "Hi Ada,".
+func isGreeting(b Block) bool {
+	said := words(b)
+	return b.Kind == Paragraph && len(b.Lines) == 1 && utf8.RuneCountInString(said) < _minPreview &&
+		(strings.HasSuffix(said, ",") || strings.HasSuffix(said, "，"))
+}
+
+// inSubject is whether b is one line, "Workspace: Garden", whose value the
+// subject has too.
+func inSubject(b Block, subject string) bool {
+	_, value, found := strings.Cut(words(b), ": ")
+	return found && b.Kind == Paragraph && len(b.Lines) == 1 && strings.Contains(subject, "["+value+"]")
 }
 
 // words is what a block says, on one line.

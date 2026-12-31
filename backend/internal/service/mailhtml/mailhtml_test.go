@@ -66,22 +66,33 @@ func TestNothingIsLoaded(t *testing.T) {
 	}
 }
 
-func TestThePreviewIsTheFirstParagraph(t *testing.T) {
+func TestThePreviewIsWhatTheEmailSaysFirst(t *testing.T) {
 	long := strings.Repeat("é", 300)
+	long40 := strings.TrimSpace(strings.Repeat("w ", 40))
 	for what, tc := range map[string]struct {
 		blocks []Block
 		want   string
 	}{
-		"a paragraph after a heading": {[]Block{text(Heading, "H"), text(Paragraph, " One ", "two"), text(Paragraph, strings.Repeat("w ", 40)), text(Paragraph, "last")}, "One two" + strings.Repeat(" w", 40)},
+		"a paragraph after a heading": {[]Block{text(Heading, "H"), text(Paragraph, " One ", "two"), text(Paragraph, long40), text(Paragraph, "last")}, "One two " + long40},
 		"no paragraph":                {[]Block{text(List, "a", "b")}, "a b"},
 		"nothing":                     {nil, ""},
 		"a long one":                  {[]Block{text(Paragraph, long)}, strings.Repeat("é", _maxPreview-1) + "…"},
+		"a greeting":                  {[]Block{text(Paragraph, "Hello Ada,"), text(Paragraph, long40)}, long40},
+		"a wide comma":                {[]Block{text(Paragraph, "您好，"), text(Paragraph, long40)}, long40},
+		"only a greeting":             {[]Block{text(Paragraph, "Hi,")}, "Hi,"},
+		"a greeting and a list":       {[]Block{text(Paragraph, "Hi,"), text(List, "a", "b")}, "a b"},
+		"a line that goes on":         {[]Block{text(Paragraph, "Hi,", "all"), text(Paragraph, long40)}, "Hi, all " + long40},
+		"a long line with a comma":    {[]Block{text(Paragraph, long40+","), text(Paragraph, "b")}, long40 + ","},
+		"the subject's workspace":     {[]Block{text(Paragraph, "Workspace: Garden"), text(Paragraph, long40)}, long40},
+		"what a colon announces":      {[]Block{text(Paragraph, long40+":"), text(List, "a", "b"), text(Paragraph, "c")}, long40 + ": a b"},
+		"another workspace":           {[]Block{text(Paragraph, "Workspace: Gar"), text(Paragraph, long40)}, "Workspace: Gar " + long40},
 	} {
-		got := preview(tc.blocks)
+		e := Email{Subject: "New Task: Dig [Garden]", Blocks: tc.blocks}
+		got := preview(e)
 		if got != tc.want || !utf8.ValidString(got) {
 			t.Errorf("%s: %q, want %q", what, got, tc.want)
 		}
-		if tc.want != "" && !strings.Contains(Render(Email{Blocks: tc.blocks}), "opacity:0\">"+tc.want+"&#847;") {
+		if tc.want != "" && !strings.Contains(Render(e), "opacity:0\">"+tc.want+"&#847;") {
 			t.Errorf("%s: it is not the hidden first line", what)
 		}
 	}
