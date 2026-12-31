@@ -276,6 +276,7 @@ import NoAnswer from '../components/NoAnswer.vue';
 import { usePageMode } from '../composables/usePageMode';
 import { SERVER_AWAY, useServerWait } from '../composables/useServerWait';
 import { skillsTabPath } from '../composables/useSkills';
+import { listWorkspaceId } from '../composables/useWorkspaceForks';
 import ExtensionViewPanel from '../components/ExtensionViewPanel.vue';
 import AgentOfflineNotice from '../components/AgentOfflineNotice.vue';
 import TaskFeed from '../components/TaskFeed.vue';
@@ -308,11 +309,14 @@ const platformStore = usePlatformStore();
 const findTaskHint = computed(() =>
   shortcutHint('find-task', { mac: usesCommandKey(platformStore.$state) })
 );
-const workspaceId = computed(() => route.params.id);
-const selectedTaskId = computed(() => route.params.taskId);
-
 // The board, with or without a card's chat open beside it.
 const isBoard = computed(() => /\/board(\/chat\/[^/]+)?$/.test(route.path));
+const workspaceStore = useWorkspaceStore();
+// A fork's card open beside the board has the fork in the address, but the
+// board and everything in its header are the parent's.
+const workspaceId = computed(() => (isBoard.value && listWorkspaceId(workspaceStore.getWorkspace(route.params.id))) || route.params.id);
+const selectedTaskId = computed(() => route.params.taskId);
+
 // Full-width sub-views replace the task list/detail split pane.
 const sectionLabel = computed(() => {
   if (route.path.endsWith('/settings') || route.path.includes('/settings/skills/')) return 'Settings';
@@ -326,7 +330,6 @@ const isFullPane = computed(() => !!sectionLabel.value);
 // tasks. Without either, the pane beside it starts an agent or a first task.
 const listAlone = computed(() => !isMobile.value && isAgentConnected.value && tasks.value.length > 0);
 
-const workspaceStore = useWorkspaceStore();
 // The store first, because it is the copy the event stream keeps current. The
 // locally fetched one is only a fallback for the moment before the shell's
 // workspace list has landed.
@@ -438,7 +441,7 @@ function closeStartAgent() {
 
 // A fork has no board or analytics of its own: both are its parent's.
 const parentsTab = computed(() => {
-  if (selectedTaskId.value || listId.value === String(workspaceId.value)) return '';
+  if (selectedTaskId.value || listId.value === String(route.params.id)) return '';
   return { Board: 'board', Analytics: 'analytics' }[sectionLabel.value] || '';
 });
 watch([forkPage, isAgentConnected, loading, parentsTab], ([onForkPage, connected, busy, tab]) => {
@@ -511,7 +514,7 @@ watch(() => route.query.filter, (newFilter) => {
 // The kanban board is desktop-only; if a narrow viewport lands on /board
 // (direct link or window resize), fall back to the list view.
 watch([isMobileWindow, isBoard], ([mobile, board]) => {
-  if (mobile && board) router.replace(`/workspaces/${workspaceId.value}${selectedTaskId.value ? `/tasks/${selectedTaskId.value}` : ''}`);
+  if (mobile && board) router.replace(`/workspaces/${route.params.id}${selectedTaskId.value ? `/tasks/${selectedTaskId.value}` : ''}`);
 }, { immediate: true });
 
 // Between a workspace and its forks the list stays, so it is not read again.
