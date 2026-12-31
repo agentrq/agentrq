@@ -140,15 +140,19 @@ function handleFileUpload(event) {
                 <!-- Divider: left out on a phone, for the room. -->
                 <div class="hidden @min-[40rem]:block w-px h-4 bg-gray-200 dark:bg-zinc-700 mx-1"></div>
 
-                <!-- Agent/Human Toggle -->
-                <SegmentedControl chat :options="ASSIGNEES" v-model="assignee" tip-placement="top">
-                  <template #default="{ option }">
-                    <span class="inline-flex items-center">
-                      <span class="hidden @min-[40rem]:inline">{{ option.label }}</span>
-                      <AssigneeIcon :human="option.value !== 'agent'" stroke-width="2.5" class="@min-[40rem]:hidden w-3.5 h-3.5" />
-                    </span>
-                  </template>
-                </SegmentedControl>
+                <!-- Agent/Human Toggle. On a phone it is one button, lit for the
+                     agent, as YOLO is: two pills there wrapped the row. -->
+                <button type="button" data-test="task-assignee-toggle" aria-label="Assign to Agent" :aria-pressed="assignee === 'agent'"
+                        @click.stop="assignee = assignee === 'agent' ? 'human' : 'agent'; tooltipStore.hide()"
+                        @mouseenter="tooltipStore.show($event, assignee === 'agent' ? 'Agent on: the task goes to the agent' : 'Agent off: the task goes to a human', 'top')"
+                        @mouseleave="tooltipStore.hide()"
+                        :class="assignee === 'agent' ? 'bg-gray-900 text-white dark:bg-gray-100 dark:text-black border-transparent shadow-sm' : 'bg-gray-100 dark:bg-zinc-800 text-gray-500 dark:text-zinc-400 hover:text-gray-900 dark:hover:text-zinc-50 hover:bg-gray-200 dark:hover:bg-zinc-700 border border-gray-200 dark:border-zinc-700'"
+                        class="flex @min-[40rem]:hidden items-center justify-center w-7 h-7 rounded-md transition-all">
+                  <AssigneeIcon stroke-width="2.5" class="w-3.5 h-3.5 shrink-0" />
+                </button>
+                <div class="hidden @min-[40rem]:flex">
+                  <SegmentedControl chat :options="ASSIGNEES" v-model="assignee" tip-placement="top" />
+                </div>
 
                 <!-- What else says who takes it, such as which fork. -->
                 <slot name="after-assignee" />
