@@ -54,12 +54,8 @@ test('a workspace forked from the sidebar merges back into its parent, but not w
   const forkRow = page.locator('[data-test="sidebar-fork"]').filter({ has: page.locator('span.truncate', { hasText: /^fork001$/ }) })
   await expect(forkRow, 'the fork is listed under its parent, as "fork001"').toBeVisible()
 
-  // Its menu opens the parent's new task form with the fork already picked,
-  // and says that no agent's terminal is there to open.
+  // Its menu opens the parent's new task form with the fork already picked.
   await openRowMenu(page, fork.name)
-  const terminal = page.getByRole('menuitem', { name: /^Open terminal/ })
-  await expect(terminal).toContainText('No agent terminal is running')
-  await expect(terminal).toBeDisabled()
   await page.getByRole('menuitem', { name: 'New task' }).click()
   await expect(page).toHaveURL(new RegExp(`/workspaces/${parent.id}/tasks/new\\?fork=${fork.id}$`))
   await expect(page.locator('[data-test="fork-picker"]'), 'the form is on the fork').toHaveAttribute('aria-label', 'Goes to fork001')
@@ -71,10 +67,16 @@ test('a workspace forked from the sidebar merges back into its parent, but not w
   expect(createRes.ok(), 'the new task request').toBe(true)
   const { task } = await createRes.json()
 
-  // An unfinished task keeps the fork from merging: the menu says why, and the
-  // server refuses too when asked directly.
+  // With a task its row opens that, so its menu is the way to start its agent.
   await page.reload()
   await openSidebar(page)
+  await openRowMenu(page, fork.name)
+  await page.getByRole('menuitem', { name: 'Start agent' }).click()
+  await expect(page).toHaveURL(`/workspaces/${fork.id}`)
+  await expect(page.getByText('This workspace is offline. Set up a machine to run its agent.'), 'the page that starts the fork\'s agent').toBeVisible()
+
+  // An unfinished task keeps the fork from merging: the menu says why, and the
+  // server refuses too when asked directly.
   await openRowMenu(page, fork.name)
   const merge = page.getByRole('menuitem', { name: new RegExp(`Merge into ${parent.name}`) })
   await expect(merge, 'Merge is offered but disabled while a task is unfinished').toBeDisabled()
