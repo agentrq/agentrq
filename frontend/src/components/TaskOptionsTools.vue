@@ -15,7 +15,7 @@
  * It asks no breakpoint of the window: it is laid out by the width of the
  * nearest `@container` above it, as the form is.
  */
-import { ref, toRef, watch } from 'vue'
+import { computed, ref, toRef, watch } from 'vue'
 import { useTooltipStore } from '../stores/tooltipStore'
 import { useSpeechToText } from '../composables/useSpeechToText'
 import { useAnchoredMenu } from '../composables/useAnchoredMenu'
@@ -90,6 +90,7 @@ const ASSIGNEES = [
   { value: 'agent', label: 'Agent', tip: 'Assign to Agent', test: 'task-assignee-agent' },
   { value: 'human', label: 'Human', tip: 'Assign to Human', test: 'task-assignee-human' },
 ]
+const assigneeTip = computed(() => (assignee.value === 'agent' ? 'For the agent: switch to human' : 'For a human: switch to agent'))
 const SCHEDULES = [
   { value: 'none', label: 'None', test: 'task-schedule-none' },
   { value: 'onetime', label: 'One-time', test: 'task-schedule-onetime' },
@@ -140,15 +141,14 @@ function handleFileUpload(event) {
                 <!-- Divider: left out on a phone, for the room. -->
                 <div class="hidden @min-[40rem]:block w-px h-4 bg-gray-200 dark:bg-zinc-700 mx-1"></div>
 
-                <!-- Agent/Human Toggle. On a phone it is one button, lit for the
-                     agent, as YOLO is: two pills there wrapped the row. -->
-                <button type="button" data-test="task-assignee-toggle" aria-label="Assign to Agent" :aria-pressed="assignee === 'agent'"
+                <!-- Agent/Human Toggle. On a phone it is one button showing who the
+                     task is for: two pills there wrapped the row. -->
+                <button type="button" data-test="task-assignee-toggle" :aria-label="assigneeTip"
                         @click.stop="assignee = assignee === 'agent' ? 'human' : 'agent'; tooltipStore.hide()"
-                        @mouseenter="tooltipStore.show($event, assignee === 'agent' ? 'Agent on: the task goes to the agent' : 'Agent off: the task goes to a human', 'top')"
+                        @mouseenter="tooltipStore.show($event, assigneeTip, 'top')"
                         @mouseleave="tooltipStore.hide()"
-                        :class="assignee === 'agent' ? 'bg-gray-900 text-white dark:bg-gray-100 dark:text-black border-transparent shadow-sm' : 'bg-gray-100 dark:bg-zinc-800 text-gray-500 dark:text-zinc-400 hover:text-gray-900 dark:hover:text-zinc-50 hover:bg-gray-200 dark:hover:bg-zinc-700 border border-gray-200 dark:border-zinc-700'"
-                        class="flex @min-[40rem]:hidden items-center justify-center w-7 h-7 rounded-md transition-all">
-                  <AssigneeIcon stroke-width="2.5" class="w-3.5 h-3.5 shrink-0" />
+                        class="flex @min-[40rem]:hidden items-center justify-center w-7 h-7 rounded-md transition-all bg-gray-100 dark:bg-zinc-800 text-gray-500 dark:text-zinc-400 hover:text-gray-900 dark:hover:text-zinc-50 hover:bg-gray-200 dark:hover:bg-zinc-700 border border-gray-200 dark:border-zinc-700">
+                  <AssigneeIcon :human="assignee !== 'agent'" stroke-width="2.5" class="w-3.5 h-3.5 shrink-0" />
                 </button>
                 <div class="hidden @min-[40rem]:flex">
                   <SegmentedControl chat :options="ASSIGNEES" v-model="assignee" tip-placement="top" />

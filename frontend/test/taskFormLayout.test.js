@@ -27,7 +27,7 @@ describe('TaskFormView layout', () => {
     for (const t of [template, toolsTemplate]) expect(t.match(/(?<=[\s"'])(sm|md|lg|xl|2xl):[\w[\]-]+/g)).toBeNull()
   })
 
-  it('shows one agent button until the form has room for the Agent/Human switcher', () => {
+  it('shows one assignee button until the form has room for the Agent/Human switcher', () => {
     expect(toolsTemplate).toMatch(/data-test="task-assignee-toggle"[^>]*class="flex @min-\[40rem\]:hidden /)
     expect(toolsTemplate).toMatch(/<div class="hidden @min-\[40rem\]:flex">\s*<SegmentedControl chat :options="ASSIGNEES"/)
   })
