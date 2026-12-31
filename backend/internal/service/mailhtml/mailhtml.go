@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 // Package mailhtml is the look of the server's emails: one column that reads
-// on a phone and in Outlook, light and dark, and loads nothing.
+// on a phone and in Outlook, light and dark, and loads nothing from a server.
 package mailhtml
 
 import (

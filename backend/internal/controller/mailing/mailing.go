@@ -26,6 +26,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/writepass"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/mailings"
+	"github.com/agentrq/agentrq/backend/internal/service/mailhtml"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 	"github.com/agentrq/agentrq/backend/internal/service/security"
 	"github.com/agentrq/agentrq/backend/internal/service/smtp"
@@ -166,7 +167,7 @@ func (c *controller) Preview(rq entity.MailingText) (entity.MailingPreview, erro
 		link = c.unsubscribeAt + "…"
 	}
 	text, html := render(rq.Subject, rq.Body, link)
-	return entity.MailingPreview{Subject: rq.Subject, Text: text, HTML: html}, nil
+	return entity.MailingPreview{Subject: rq.Subject, Text: text, HTML: mailhtml.InPage(html)}, nil
 }
 
 func (c *controller) Overview(ctx context.Context, adminID int64) (entity.MailingOverview, error) {

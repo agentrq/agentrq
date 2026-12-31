@@ -5,6 +5,9 @@
 package mailhtml
 
 import (
+	"bytes"
+	"encoding/base64"
+	"image/png"
 	"math"
 	"regexp"
 	"strconv"
@@ -56,13 +59,37 @@ func TestRender(t *testing.T) {
 	}
 }
 
-// Opening an email tells nobody, and it looks the same with images off.
+// Opening an email tells nobody: its one image is inside it.
 func TestNothingIsLoaded(t *testing.T) {
 	html := Render(sample)
-	for _, bad := range []string{"<img", "<script", "<link", "<iframe", "@import", "@font-face", "url(", "src=", "background="} {
-		if strings.Contains(html, bad) {
-			t.Errorf("it has %q", bad)
+	const icon = `<img src="cid:` + IconID + `" width="28" height="28" alt="" `
+	if strings.Count(html, icon) != 1 {
+		t.Errorf("no %q", icon)
+	}
+	for _, page := range []string{html, InPage(html)} {
+		rest := strings.Replace(page, "<img src=", "", 1)
+		for _, bad := range []string{"<img", "<script", "<link", "<iframe", "@import", "@font-face", "url(", "src=", "background="} {
+			if strings.Contains(rest, bad) {
+				t.Errorf("it has %q", bad)
+			}
 		}
+	}
+}
+
+func TestTheIconIsSharpAndSmall(t *testing.T) {
+	size, err := png.DecodeConfig(bytes.NewReader(Icon))
+	if err != nil || size.Width != 3*28 || size.Height != 3*28 || len(Icon) > 4096 {
+		t.Errorf("%d by %d px, %d bytes, %v", size.Width, size.Height, len(Icon), err)
+	}
+}
+
+// A web page has nothing at a Content-ID.
+func TestInPageHasTheIconInIt(t *testing.T) {
+	page := InPage(Render(sample))
+	_, after, _ := strings.Cut(page, `<img src="data:image/png;base64,`)
+	data, _, _ := strings.Cut(after, `"`)
+	if got, err := base64.StdEncoding.DecodeString(data); err != nil || !bytes.Equal(got, Icon) || strings.Contains(page, "cid:") {
+		t.Errorf("%d bytes of an icon, %v", len(got), err)
 	}
 }
 
@@ -134,7 +161,7 @@ func TestEveryColourCanBeRead(t *testing.T) {
 	html := Render(sample)
 	for what, pair := range map[string][2]string{
 		"text": {"#18181B", "#FFFFFF"}, "a link": {"#26422C", "#FFFFFF"}, "a button": {"#FFFFFF", "#26422C"}, "the footer": {"#52525B", "#FFFFFF"},
-		"dark text": {"#F4F4F5", "#18181B"}, "a dark link": {"#A7D3B0", "#18181B"}, "a dark button": {"#FFFFFF", "#428353"}, "the mark": {"#FFFFFF", "#18181B"}, "the dark mark": {"#18181B", "#F4F4F5"}, "the dark footer": {"#A1A1AA", "#18181B"},
+		"dark text": {"#F4F4F5", "#18181B"}, "a dark link": {"#A7D3B0", "#18181B"}, "a dark button": {"#FFFFFF", "#428353"}, "the dark footer": {"#A1A1AA", "#18181B"},
 	} {
 		if got := contrast(pair[0], pair[1]); got < 4.5 {
 			t.Errorf("%s has a contrast of %.1f", what, got)

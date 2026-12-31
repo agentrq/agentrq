@@ -96,6 +96,9 @@ func (c *controller) Send(ctx context.Context, req smtp.SendRequest) error {
 		// Its text stays as it is, for a reader that shows no HTML.
 		req.HTML = mailhtml.OfText(req.Subject, req.Body, c.baseURL)
 	}
+	if req.HTML != "" {
+		req.Images = []smtp.Image{{ID: mailhtml.IconID, Name: "agentrq.png", Kind: "image/png", Data: mailhtml.Icon}}
+	}
 	err := c.smtp.Send(ctx, req)
 	if err != nil {
 		err = redact(err)

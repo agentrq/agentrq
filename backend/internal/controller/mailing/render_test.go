@@ -141,7 +141,7 @@ func TestRenderShowsTheRestAsWritten(t *testing.T) {
 		if shown != written || !strings.HasPrefix(plain, written+"\n\n-- \n") {
 			t.Errorf("%q is shown as %q, in text %q", written, shown, plain)
 		}
-		for _, bad := range []string{"<script", "<img", "javascript:alert(1)\"", "<strong>"} {
+		for _, bad := range []string{"<script", "<img src=x", "javascript:alert(1)\"", "<strong>"} {
 			if strings.Contains(html, bad) {
 				t.Errorf("%q gives %q", written, bad)
 			}
@@ -179,6 +179,19 @@ func TestRenderSaysALinksAddressInTheText(t *testing.T) {
 		if got, _ := render("S", written, ""); !strings.HasPrefix(got, want+"\n\n-- \n") {
 			t.Errorf("%q says %q, want %q", written, got, want)
 		}
+	}
+}
+
+// The email shows the icon that goes inside it; the admin's page has no such
+// thing, so its preview has the icon written in.
+func TestTheIconInTheEmailAndInThePreview(t *testing.T) {
+	const inside = `src="cid:` + mailhtml.IconID + `"`
+	if _, html := render(text.Subject, text.Body, ""); !strings.Contains(html, inside) {
+		t.Error("no icon in the email")
+	}
+	preview, err := (&controller{}).Preview(text)
+	if err != nil || strings.Contains(preview.HTML, "cid:") || !strings.Contains(preview.HTML, `src="data:image/png;base64,`) {
+		t.Errorf("no icon in the preview, %v", err)
 	}
 }
 
