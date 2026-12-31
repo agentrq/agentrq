@@ -49,13 +49,17 @@ func FromHTTPRequestToMailingRateEntity(c fiber.Ctx) (int, bool) {
 
 // FromMailingPreviewEntityToHTTPResponse is the email as it goes out.
 func FromMailingPreviewEntityToHTTPResponse(p entity.MailingPreview) []byte {
-	b, _ := json.Marshal(view.AdminMailingPreview{Subject: p.Subject, Text: p.Text, HTML: p.HTML})
+	out := view.AdminMailingPreview{Subject: p.Subject, Text: p.Text, HTML: p.HTML, Name: p.Name}
+	if w := p.WithoutName; w != nil {
+		out.WithoutName = &view.AdminMailingPreview{Subject: w.Subject, Text: w.Text, HTML: w.HTML}
+	}
+	b, _ := json.Marshal(out)
 	return b
 }
 
 // FromTestedMailingEntityToHTTPResponse says where a mailing's test went.
 func FromTestedMailingEntityToHTTPResponse(t entity.TestedMailing) []byte {
-	b, _ := json.Marshal(view.AdminMailingTested{ID: monoflake.ID(t.ID).String(), SentTo: t.SentTo, Recipients: t.Recipients})
+	b, _ := json.Marshal(view.AdminMailingTested{ID: monoflake.ID(t.ID).String(), SentTo: t.SentTo, Recipients: t.Recipients, WithoutName: t.WithoutName})
 	return b
 }
 

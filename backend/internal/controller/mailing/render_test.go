@@ -40,7 +40,7 @@ func TestRenderEndsALinkAtItsSentence(t *testing.T) {
 // A text with no marks in it says what it said, line for line.
 func TestRender(t *testing.T) {
 	body := "One <b>line</b>\nsee (https://en.example.org/a_(b)) and https://example.com/?x=1&y=2.\n\n\n\nBye: http://example.com/bye!"
-	plain, html := render("A <subject>", body, "")
+	_, plain, html := render("A <subject>", body, "", "")
 	if plain != body+"\n\n-- \n"+_footer+"\n" {
 		t.Errorf("text:\n%s", plain)
 	}
@@ -63,7 +63,7 @@ func TestRender(t *testing.T) {
 }
 
 func TestRenderReadsTheMarks(t *testing.T) {
-	plain, html := render("News", strings.Join([]string{
+	_, plain, html := render("News", strings.Join([]string{
 		"Hello, **all** of you.",
 		"## What is **new**",
 		"Two things:",
@@ -76,7 +76,7 @@ func TestRenderReadsTheMarks(t *testing.T) {
 		"[Open the **app**](https://example.com/app)",
 		"",
 		"Bye",
-	}, "\n"), "https://example.com/u?token=t")
+	}, "\n"), "", "https://example.com/u?token=t")
 	want := strings.Join([]string{
 		"Hello, all of you.",
 		"",
@@ -125,7 +125,7 @@ func TestRenderShowsTheRestAsWritten(t *testing.T) {
 		"# One", "### Three", "##Two", "##", "-", "-no item", "* star", "1. one", "`code`", "> quote", "_it_",
 		"<script>alert(1)</script>", `<img src=x onerror="alert(1)">`, "&lt;b&gt;", strings.Repeat("w", 5000),
 	} {
-		blocks := read(written, &strings.Builder{})
+		blocks := read(written, "", &strings.Builder{})
 		if len(blocks) != 1 || blocks[0].Kind != mailhtml.Paragraph || len(blocks[0].Lines) != 1 {
 			t.Errorf("%q is %+v, want a paragraph", written, blocks)
 			continue
@@ -137,7 +137,7 @@ func TestRenderShowsTheRestAsWritten(t *testing.T) {
 				t.Errorf("%q has %+v", written, s)
 			}
 		}
-		plain, html := render("S", written, "")
+		_, plain, html := render("S", written, "", "")
 		if shown != written || !strings.HasPrefix(plain, written+"\n\n-- \n") {
 			t.Errorf("%q is shown as %q, in text %q", written, shown, plain)
 		}
@@ -176,7 +176,7 @@ func TestRenderSaysALinksAddressInTheText(t *testing.T) {
 		"- [a](https://example.com/a)":                              "- a: https://example.com/a",
 		"See https://example.com/a now":                             "See https://example.com/a now",
 	} {
-		if got, _ := render("S", written, ""); !strings.HasPrefix(got, want+"\n\n-- \n") {
+		if _, got, _ := render("S", written, "", ""); !strings.HasPrefix(got, want+"\n\n-- \n") {
 			t.Errorf("%q says %q, want %q", written, got, want)
 		}
 	}
@@ -186,10 +186,10 @@ func TestRenderSaysALinksAddressInTheText(t *testing.T) {
 // thing, so its preview has the icon written in.
 func TestTheIconInTheEmailAndInThePreview(t *testing.T) {
 	const inside = `src="cid:` + mailhtml.IconID + `"`
-	if _, html := render(text.Subject, text.Body, ""); !strings.Contains(html, inside) {
+	if _, _, html := render(text.Subject, text.Body, "", ""); !strings.Contains(html, inside) {
 		t.Error("no icon in the email")
 	}
-	preview, err := (&controller{}).Preview(text)
+	preview, err := (&controller{}).Preview(bg, adminID, text)
 	if err != nil || strings.Contains(preview.HTML, "cid:") || !strings.Contains(preview.HTML, `src="data:image/png;base64,`) {
 		t.Errorf("no icon in the preview, %v", err)
 	}
@@ -202,7 +202,7 @@ func TestRenderMakesAButtonOfALoneLink(t *testing.T) {
 		link: 1, "Hi\n\n" + link + "\n\nBye": 1, link + "\n\n" + link: 2,
 		link + ".": 0, "Hi\n" + link: 0, link + "\nBye": 0, link + "\n" + link: 0, "- " + link: 0, "https://example.com": 0,
 	} {
-		_, html := render("S", written, "")
+		_, _, html := render("S", written, "", "")
 		if got := strings.Count(html, `class="button"`); got != buttons {
 			t.Errorf("%q has %d buttons, want %d", written, got, buttons)
 		}
@@ -213,7 +213,7 @@ func TestRenderMakesAButtonOfALoneLink(t *testing.T) {
 func TestALongTextIsNotCutOff(t *testing.T) {
 	const part = "## A heading\n\nSome words about what is new, and what it means for you, over a line or two of an email.\n\n- **One** thing\n- Another, with a [link](https://example.com/one)\n\n"
 	body := strings.Repeat(part, _maxBody/len(part))
-	if _, html := render("S", body, ""); len(html) > 90_000 {
+	if _, _, html := render("S", body, "", ""); len(html) > 90_000 {
 		t.Errorf("%d bytes for the longest text an admin may send", len(html))
 	}
 }

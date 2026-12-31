@@ -78,8 +78,9 @@ type Mail interface {
 // Controller is the mailings.
 type Controller interface {
 	Overview(ctx context.Context, adminID int64) (entity.MailingOverview, error)
-	// Preview is the email a text makes.
-	Preview(rq entity.MailingText) (entity.MailingPreview, error)
+	// Preview is the email a text makes for the asking admin, and for an
+	// account without a name where the text has one.
+	Preview(ctx context.Context, adminID int64, rq entity.MailingText) (entity.MailingPreview, error)
 	// Test sends a text to the asking admin, and keeps it to send to all.
 	Test(ctx context.Context, rq entity.TestMailingRequest) (entity.TestedMailing, error)
 	// Send starts sending the admin's tested text id to every account.
@@ -151,12 +152,15 @@ func checked(rq entity.MailingText) (entity.MailingText, error) {
 	case utf8.RuneCountInString(rq.Body) > _maxBody:
 		why = "The text may have at most 20,000 characters."
 	default:
+		why = misplaced(rq)
+	}
+	if why == "" {
 		return rq, nil
 	}
 	return rq, &entity.MailingError{Message: why}
 }
 
-func (c *controller) Preview(rq entity.MailingText) (entity.MailingPreview, error) {
+func (c *controller) Preview(ctx context.Context, adminID int64, rq entity.MailingText) (entity.MailingPreview, error) {
 	rq, err := checked(rq)
 	if err != nil {
 		return entity.MailingPreview{}, err
@@ -166,8 +170,37 @@ func (c *controller) Preview(rq entity.MailingText) (entity.MailingPreview, erro
 		// Each account's own link has its token.
 		link = c.unsubscribeAt + "…"
 	}
-	text, html := render(rq.Subject, rq.Body, link)
-	return entity.MailingPreview{Subject: rq.Subject, Text: text, HTML: mailhtml.InPage(html)}, nil
+	to := func(name string) entity.MailingPreview {
+		subject, text, html := render(rq.Subject, rq.Body, name, link)
+		return entity.MailingPreview{Subject: subject, Text: text, HTML: mailhtml.InPage(html)}
+	}
+	if !usesName(rq) {
+		return to(""), nil
+	}
+	status, err := c.mail.Status(ctx, adminID)
+	if err != nil {
+		return entity.MailingPreview{}, err
+	}
+	name, err := c.nameAt(ctx, status.TestAddress)
+	if err != nil {
+		return entity.MailingPreview{}, err
+	}
+	out, without := to(name), to("")
+	out.Name, out.WithoutName = name, &without
+	return out, nil
+}
+
+// nameAt is the first name of the account with this address, "" where there is
+// none or the address is "", as the superadmin's.
+func (c *controller) nameAt(ctx context.Context, address string) (string, error) {
+	if address == "" {
+		return "", nil
+	}
+	full, err := c.repo.NameAt(ctx, address)
+	if errors.Is(err, mailings.ErrNotFound) {
+		return "", nil
+	}
+	return firstName(full), err
 }
 
 func (c *controller) Overview(ctx context.Context, adminID int64) (entity.MailingOverview, error) {
@@ -218,7 +251,13 @@ func (c *controller) Test(ctx context.Context, rq entity.TestMailingRequest) (en
 	if text.Kind == entity.MailingNews {
 		link = c.unsubscribeAt + TestToken
 	}
-	if err := c.mail.Send(ctx, message(to, text, link)); err != nil {
+	name := ""
+	if usesName(text) {
+		if name, err = c.nameAt(ctx, status.TestAddress); err != nil {
+			return entity.TestedMailing{}, err
+		}
+	}
+	if err := c.mail.Send(ctx, message(to, text, name, link)); err != nil {
 		return entity.TestedMailing{}, &entity.MailingError{Message: "The test email did not go out: " + err.Error()}
 	}
 	out := entity.TestedMailing{ID: c.nextID(), SentTo: to}
@@ -231,6 +270,16 @@ func (c *controller) Test(ctx context.Context, rq entity.TestMailingRequest) (en
 	}
 	if out.Recipients, err = count(ctx); err != nil {
 		return entity.TestedMailing{}, err
+	}
+	if usesName(text) {
+		out.WithoutName = new(int64)
+		if err := c.repo.EachName(ctx, text.Kind, func(full string) {
+			if firstName(full) == "" {
+				*out.WithoutName++
+			}
+		}); err != nil {
+			return entity.TestedMailing{}, err
+		}
 	}
 	audit.SuccessFromContext(ctx, audit.AdminMailingTestSend).Int64("mailing_id", out.ID).Str("kind", text.Kind).Msg("mailing test sent")
 	return out, nil
@@ -291,10 +340,11 @@ func (c *controller) SetRate(ctx context.Context, perMinute int) error {
 	return nil
 }
 
-// message is the email of mail to to; news carries the unsubscribe link.
-func message(to string, mail entity.MailingText, unsubscribe string) smtp.SendRequest {
-	text, html := render(mail.Subject, mail.Body, unsubscribe)
-	return smtp.SendRequest{To: []string{to}, Subject: mail.Subject, Body: text, HTML: html, Unsubscribe: unsubscribe}
+// message is the email of mail to to, called name; news carries the
+// unsubscribe link.
+func message(to string, mail entity.MailingText, name, unsubscribe string) smtp.SendRequest {
+	subject, text, html := render(mail.Subject, mail.Body, name, unsubscribe)
+	return smtp.SendRequest{To: []string{to}, Subject: subject, Body: text, HTML: html, Unsubscribe: unsubscribe}
 }
 
 func (c *controller) Unsubscribable(token string) bool {
@@ -399,7 +449,7 @@ func (c *controller) send(ctx context.Context, claim entity.MailingClaim) {
 		}
 	}
 
-	address, err := c.repo.Address(ctx, claim.UserID)
+	address, fullName, err := c.repo.Recipient(ctx, claim.UserID)
 	if errors.Is(err, mailings.ErrNotFound) {
 		logFailed(c.repo.Drop(ctx, held), "drop a deleted account's email")
 		return
@@ -431,7 +481,7 @@ func (c *controller) send(ctx context.Context, claim entity.MailingClaim) {
 	if text.Kind == entity.MailingNews {
 		link = c.unsubscribeAt + security.NewsToken(c.secret, claim.UserID)
 	}
-	err = c.mail.Send(ctx, message(to.Address, text, link))
+	err = c.mail.Send(ctx, message(to.Address, text, firstName(fullName), link))
 	if err == nil {
 		finish(entity.EmailSent, 0)
 		return

@@ -55,6 +55,10 @@ type (
 		Subject string
 		Text    string
 		HTML    string
+		// WithoutName is it for an account without a name, nil for a text that
+		// has no name in it. Name is the asking admin's, "" for none.
+		WithoutName *MailingPreview
+		Name        string
 	}
 
 	// TestMailingRequest sends a mailing to the asking admin alone. To is used
@@ -66,11 +70,13 @@ type (
 	}
 
 	// TestedMailing is a test that went out: ID starts sending the same text
-	// to every account, Recipients of them.
+	// to every account, Recipients of them. WithoutName of them have no name to
+	// put in, nil for a text that has none in it.
 	TestedMailing struct {
-		ID         int64
-		SentTo     string
-		Recipients int64
+		ID          int64
+		SentTo      string
+		Recipients  int64
+		WithoutName *int64
 	}
 
 	// Mailing is a started mailing and how its emails stand.

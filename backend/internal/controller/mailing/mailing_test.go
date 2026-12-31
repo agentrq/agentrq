@@ -447,7 +447,7 @@ func TestWhatIsRefused(t *testing.T) {
 		} {
 			m := text
 			tc.change(&m)
-			_, err := c.Preview(m)
+			_, err := c.Preview(bg, adminID, m)
 			if tc.want == "" {
 				if err != nil {
 					t.Errorf("%s: %v", what, err)

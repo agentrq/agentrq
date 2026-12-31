@@ -65,7 +65,7 @@ func forEachDB(t *testing.T, ids []int64, fn func(t *testing.T, db *gorm.DB, r R
 			t.Fatalf("%s: migrate: %v", name, err)
 		}
 		for _, id := range ids {
-			if err := store.Create(db, addon.Account{ID: id, Email: fmt.Sprintf("a%d@example.com", id)}); err != nil {
+			if err := store.Create(db, addon.Account{ID: id, Name: "Maria Silva", Email: fmt.Sprintf("a%d@example.com", id)}); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -329,14 +329,14 @@ func TestStopLeavesTheRestUnsent(t *testing.T) {
 func TestADeletedAccountIsDropped(t *testing.T) {
 	forEachDB(t, []int64{11, 12}, func(t *testing.T, db *gorm.DB, r Repository) {
 		started(t, r, 100)
-		if email, err := r.Address(bg, 11); err != nil || email != "a11@example.com" {
-			t.Errorf("%q, %v", email, err)
+		if email, name, err := r.Recipient(bg, 11); err != nil || email != "a11@example.com" || name != "Maria Silva" {
+			t.Errorf("%q, %q, %v", email, name, err)
 		}
 		now := time.Now()
 		if err := (addontest.Accounts{}).MarkDeleted(db, addon.Account{ID: 11, Email: "11@deleted", DeletedAt: &now}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := r.Address(bg, 11); !errors.Is(err, ErrNotFound) {
+		if _, _, err := r.Recipient(bg, 11); !errors.Is(err, ErrNotFound) {
 			t.Errorf("a deleted account has an address: %v", err)
 		}
 		c := claim(t, r)
@@ -410,11 +410,13 @@ func TestAFailingDatabaseIsAnError(t *testing.T) {
 	_, _, slot := r.TakeSlot(bg)
 	_, claimed := r.Claim(bg)
 	_, count := r.Recipients(bg)
-	_, address := r.Address(bg, 2)
+	_, _, recipient := r.Recipient(bg, 2)
+	_, name := r.NameAt(bg, "a@example.com")
 	for what, err := range map[string]error{
 		"Draft": r.Draft(bg, model.Mailing{ID: 1}), "Start": start, "Get": get, "Stop": r.Stop(bg, 1), "List": list,
 		"Due": due, "PerMinute": rate, "SetPerMinute": r.SetPerMinute(bg, 1), "TakeSlot": slot, "Pause": r.Pause(bg, time.Second),
-		"Claim": claimed, "Finish": r.Finish(bg, c, model.DeliverySent, 0), "Drop": r.Drop(bg, c), "Recipients": count, "Address": address,
+		"Claim": claimed, "Finish": r.Finish(bg, c, model.DeliverySent, 0), "Drop": r.Drop(bg, c), "Recipients": count, "Recipient": recipient, "NameAt": name,
+		"EachName": r.EachName(bg, "terms", func(string) {}),
 	} {
 		if err == nil || errors.Is(err, ErrNotFound) {
 			t.Errorf("%s: %v", what, err)
@@ -502,6 +504,45 @@ func TestAnEmailOnItsWayIsCounted(t *testing.T) {
 		rows, err := r.List(bg, 10, time.Minute)
 		if err != nil || len(rows) != 1 || rows[0].Sending != 1 || rows[0].Open != 1 {
 			t.Fatalf("%+v, %v", rows, err)
+		}
+	})
+}
+
+func TestTheNamesOfThoseAMailingGoesTo(t *testing.T) {
+	// One page and one more, once 11 is deleted.
+	ids := make([]int64, 0, pageSize+2)
+	for i := range pageSize + 2 {
+		ids = append(ids, int64(10+i))
+	}
+	forEachDB(t, ids, func(t *testing.T, db *gorm.DB, r Repository) {
+		if err := db.AutoMigrate(&model.AccountSetting{}); err != nil {
+			t.Fatal(err)
+		}
+		// 5 said yes and is no account.
+		for _, id := range []int64{5, 10, 11, 12} {
+			if err := db.Create(&model.AccountSetting{UserID: id, Name: model.NewsSettings, Value: `{"news":"on"}`}).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		now := time.Now()
+		if err := (addontest.Accounts{}).MarkDeleted(db, addon.Account{ID: 11, Email: "11@deleted", DeletedAt: &now}); err != nil {
+			t.Fatal(err)
+		}
+		for kind, want := range map[string]int{"terms": pageSize + 1, model.MailingNews: 2} {
+			n := 0
+			if err := r.EachName(bg, kind, func(name string) {
+				if name == "Maria Silva" {
+					n++
+				}
+			}); err != nil || n != want {
+				t.Errorf("%s: %d names, want %d, %v", kind, n, want, err)
+			}
+		}
+		if name, err := r.NameAt(bg, "A12@Example.com"); err != nil || name != "Maria Silva" {
+			t.Errorf("%q, %v", name, err)
+		}
+		if _, err := r.NameAt(bg, "a11@example.com"); !errors.Is(err, ErrNotFound) {
+			t.Errorf("a deleted account has a name: %v", err)
 		}
 	})
 }

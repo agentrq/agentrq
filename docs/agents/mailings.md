@@ -23,7 +23,7 @@
 - **An instance with no mail server takes nothing.**
 - **One row paces every instance**, by the database's time. Every instance
   sends, cluster mode or not: the claim is what keeps it to once.
-- **A row holds no address.** It is read from the account as the email goes out,
+- **A row holds no address and no name.** They are read from the account as the email goes out,
   so a deleted account gets nothing. Errors pass `maildelivery`, which blanks
   addresses, before they are logged or shown.
 - **The test is the permission to send**: a draft exists only once its test
@@ -40,6 +40,12 @@
   on its cell. The template drops comments, so Outlook's go through `outlook`.
 - **Text and HTML come from one reading** (`read` in `render.go`), and a mark it
   does not know stays as written in both.
+- **`{{name}}` is filled in after the reading** (`filled`), span by span: put in
+  before it, a name is read as markdown and may be a link or a button.
+- **`firstName` returns "" in any doubt**: a family name in a greeting is worse
+  than no name. One word alone, or a family name of a family-name-first
+  language, is doubt. The name comes with the address, in the one read.
+- **A placeholder it does not know is refused in `checked`**, so no draft has one.
 - **Every other email is text, and gets its HTML in `maildelivery.Send`**
   (`mailhtml.OfText`), so an add-on's looks alike with no change to it. Its
   words may be an agent's: they are never read as markdown, and the only button
