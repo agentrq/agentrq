@@ -292,6 +292,7 @@ export default defineConfig({
         'src/composables/useTaskRename.js',
         'src/utils/markdown.js',
         'src/utils/csv.js',
+        'src/utils/prettyJson.js',
         'src/utils/textLinks.js',
         'src/utils/insertAtCursor.js',
         'src/utils/pasteFiles.js',

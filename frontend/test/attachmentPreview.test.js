@@ -131,6 +131,14 @@ describe('what it draws', () => {
     vi.unstubAllGlobals()
   })
 
+  it('shows a TypeScript file as code, though it is sent as a video', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(new Response('let a = 1'))))
+    mount(file('video/mp2t', { filename: 'main.ts' }))
+    await vi.waitFor(() => expect(el.querySelector('[data-test=text-code] > code')?.textContent).toBe('let a = 1'))
+    expect(el.querySelector('video')).toBeNull()
+    vi.unstubAllGlobals()
+  })
+
   it('only names a text file too large to show, and shows the next one', async () => {
     let text = 'x'.repeat(64 * 1024)
     vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(new Response(text))))
