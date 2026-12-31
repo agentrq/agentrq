@@ -12,6 +12,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/service/storage"
 )
 
 // What an add-on's route is given of the server's own routes, through its
@@ -39,8 +40,8 @@ func AuditRefused(c fiber.Ctx, a audit.Action, reason string) *zerolog.Event {
 // SendFile answers with a file as a task's attachment is answered:
 // sandboxed, with its name.
 func SendFile(c fiber.Ctx, mimeType, filename string, data []byte) error {
-	c.Set(fiber.HeaderContentDisposition, contentDisposition(sandboxFile(c, mimeType), filename))
-	return c.Send(data)
+	c.Set(fiber.HeaderContentDisposition, contentDisposition(sandboxFile(c, storage.FileType(mimeType, filename)), filename))
+	return sendRange(c, data)
 }
 
 // TaskOfferer offers a task a person just made to its workspace's agent, as

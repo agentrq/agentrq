@@ -11,7 +11,7 @@
  */
 import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { downloadAttachment, isHtmlFile, isInlineImage, textFileKind } from '../composables/useAttachmentDownload'
+import { downloadAttachment, isHtmlFile, isInlineImage, mediaKind, textFileKind } from '../composables/useAttachmentDownload'
 import { useEscapeKey } from '../composables/useEscapeKey'
 import { useToasts } from '../composables/useToasts'
 import { recordUiAction } from '../composables/useUiTelemetry'
@@ -48,6 +48,9 @@ const gone = ref(false)
 const textKind = computed(() => textFileKind(props.attachment))
 // Said by the preview, which reads the file: such a file is only named.
 const tooLarge = ref(false)
+const media = computed(() => mediaKind(props.attachment))
+// A video or audio format this browser does not play: such a file is only named.
+const unplayable = ref(false)
 
 // The headers alone say it: the file itself is not read a second time.
 async function checkGone() {
@@ -56,12 +59,19 @@ async function checkGone() {
   if (res?.status === 404 && att === props.attachment) gone.value = true
 }
 
+async function cannotPlay() {
+  const att = props.attachment
+  await checkGone()
+  if (att === props.attachment) unplayable.value = true
+}
+
 // A frame says nothing when its file is not there, and a page only that it
 // could not load, so it is asked first.
 watch(() => props.attachment, (att) => {
   gone.value = false
   tooLarge.value = false
-  if (att && (att.mimeType?.includes('pdf') || isHtmlFile(att) || textKind.value)) checkGone()
+  unplayable.value = false
+  if (att && (media.value === 'pdf' || isHtmlFile(att) || textKind.value)) checkGone()
 }, { immediate: true })
 
 // The file is read whole before it is saved, which takes a while for a large
@@ -104,15 +114,15 @@ async function copyLink() {
       <img v-else-if="isInlineImage(attachment)" :src="src" class="w-full h-full object-scale-down" @error="checkGone()" />
       <!-- Before the video: browsers send a TypeScript file as one. -->
       <TextFile v-else-if="textKind && !tooLarge" :key="src" :src="src" :kind="textKind" :workspace-id="route.params.id" class="w-full h-full" @too-large="tooLarge = true" />
-      <video v-else-if="attachment.mimeType?.startsWith('video/')" controls autoplay :src="src" class="w-full h-full" @error="checkGone()" />
-      <div v-else-if="attachment.mimeType?.startsWith('audio/')" class="p-16 flex flex-col items-center gap-6">
+      <video v-else-if="media === 'video' && !unplayable" controls autoplay playsinline :src="src" class="w-full h-full" @error="cannotPlay()" />
+      <div v-else-if="media === 'audio' && !unplayable" class="p-16 flex flex-col items-center gap-6">
         <div class="w-20 h-20 rounded-full bg-gray-900 dark:bg-white flex items-center justify-center shadow-lg">
           <svg class="w-10 h-10 text-white" fill="currentColor" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
         </div>
-        <audio controls autoplay :src="src" class="w-[min(400px,70vw)]" @error="checkGone()" />
+        <audio controls autoplay :src="src" class="w-[min(400px,70vw)]" @error="cannotPlay()" />
       </div>
       <HtmlPageFrame v-else-if="isHtmlFile(attachment)" :key="src" :src="src" class="w-full h-full" />
-      <iframe v-else-if="attachment.mimeType?.includes('pdf')" :src="src" class="w-full h-full" frameborder="0"></iframe>
+      <iframe v-else-if="media === 'pdf'" :src="src" class="w-full h-full" frameborder="0"></iframe>
       <div v-else class="p-8 @min-[40rem]:p-20 flex flex-col items-center gap-4 min-w-0">
         <svg class="w-24 h-24 text-white/20" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1"><path d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z" /></svg>
         <p class="text-white font-bold text-sm text-center break-all">{{ attachment.filename }}</p>

@@ -21,10 +21,29 @@
  * as a download (so no script in it runs on the app's origin), and an <img>
  * of it would show broken.
  */
-const INLINE_IMAGES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/bmp'])
+const INLINE_IMAGES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/bmp', 'image/avif'])
+
+// The server's mediaTypes (service/storage/public.go) is the same list.
+const MEDIA_TYPES = new Map(Object.entries({
+  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp', avif: 'image/avif',
+  mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', flac: 'audio/flac', ogg: 'audio/ogg', oga: 'audio/ogg', opus: 'audio/ogg', weba: 'audio/webm',
+  mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', ogv: 'video/ogg',
+  pdf: 'application/pdf',
+}))
+
+/** An attachment's type or, sent without one, the media type its name says. */
+const typeOf = (att) => {
+  const type = String(att?.mimeType || '').trim().toLowerCase()
+  if (type && type !== 'application/octet-stream') return type
+  const [, ending] = /\.(\w+)$/.exec(att?.filename || '') ?? []
+  return MEDIA_TYPES.get(ending?.toLowerCase()) ?? type
+}
 
 /** Whether an attachment is drawn as an image rather than offered as a file. */
-export const isInlineImage = (att) => INLINE_IMAGES.has(String(att?.mimeType || '').trim().toLowerCase())
+export const isInlineImage = (att) => INLINE_IMAGES.has(typeOf(att))
+
+/** What plays or shows an attachment, 'video', 'audio' or 'pdf'; '' when it is none of them. */
+export const mediaKind = (att) => /^(?:(video|audio)\/|application\/(pdf))/.exec(typeOf(att))?.slice(1).find(Boolean) ?? ''
 
 /** Whether an attachment is a web page, by its type or, sent without one, its name. */
 export const isHtmlFile = (att) => {

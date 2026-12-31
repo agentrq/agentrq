@@ -1029,8 +1029,7 @@ func (h *handler) getAttachment() fiber.Handler {
 			return c.Send(e)
 		}
 
-		c.Set(fiber.HeaderContentDisposition, contentDisposition(sandboxFile(c, res.MimeType), res.Filename))
-		return c.Send(res.Data)
+		return SendFile(c, res.MimeType, res.Filename, res.Data)
 	}
 }
 
