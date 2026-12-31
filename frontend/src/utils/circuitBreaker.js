@@ -125,6 +125,11 @@ export function createCircuitBreaker({ now = () => Date.now(), random = () => Ma
     unproven = before;
   }
 
+  /** The server says itself that what it asked a pause for is over. */
+  function over() {
+    close();
+  }
+
   /** How long until a call may reach the server; 0 when it may now. */
   function retryIn() {
     return Math.max(0, openUntil - now());
@@ -173,6 +178,7 @@ export function createCircuitBreaker({ now = () => Date.now(), random = () => Ma
     retryIn,
     onRecover,
     answered,
+    over,
   };
 }
 

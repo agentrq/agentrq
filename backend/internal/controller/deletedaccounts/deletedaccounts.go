@@ -18,6 +18,7 @@ import (
 	"github.com/robfig/cron/v3"
 	zlog "github.com/rs/zerolog/log"
 
+	"github.com/agentrq/agentrq/backend/internal/data/writepass"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	svclog "github.com/agentrq/agentrq/backend/internal/service/log"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
@@ -242,6 +243,11 @@ func (c *controller) Start(ctx context.Context, w Work) <-chan struct{} {
 // twice finds nothing the second time.
 func (c *controller) Run(ctx context.Context, w Work) {
 	defer recovery.Log("accounts: clearing the deleted accounts")
+	end, ok := writepass.Begin(ctx)
+	if !ok {
+		return
+	}
+	defer end()
 	now := c.now().UTC()
 	toClear, err := c.repo.ListAccountsToClear(ctx, now.Add(-clearWindow), now.Add(-clearAgain))
 	if err != nil {

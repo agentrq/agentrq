@@ -10,8 +10,10 @@ import (
 
 	zlog "github.com/rs/zerolog/log"
 
+	"github.com/agentrq/agentrq/backend/internal/data/writepass"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
+	"github.com/agentrq/agentrq/backend/internal/service/rollup"
 )
 
 const (
@@ -35,6 +37,9 @@ type aggregator struct {
 	// A test sets these: how often the clock is looked at, and the clock.
 	every time.Duration
 	now   func() time.Time
+	// looked is the last tick, by which one after a pause makes up for what
+	// it missed.
+	looked time.Time
 }
 
 // New builds the telemetry aggregator. It rolls the raw telemetries table up
@@ -61,7 +66,7 @@ func (a *aggregator) Start(ctx context.Context) <-chan struct{} {
 			case <-ticker.C:
 				// Both may have been ready: a stopped one starts no new run.
 				if ctx.Err() == nil {
-					a.tick(context.WithoutCancel(ctx), a.now().UTC())
+					a.round(ctx)
 				}
 			}
 		}
@@ -69,11 +74,49 @@ func (a *aggregator) Start(ctx context.Context) <-chan struct{} {
 	return done
 }
 
+// round is a tick, held while maintenance lasts. The first of a server, and
+// one after a pause, first makes up for the periods nobody rolled up.
+func (a *aggregator) round(ctx context.Context) {
+	end, ok := writepass.Begin(ctx)
+	if !ok {
+		return
+	}
+	defer end()
+	ctx, now := context.WithoutCancel(ctx), a.now().UTC()
+	if now.Sub(a.looked) > 2*a.every {
+		a.catchUp(ctx, now)
+	}
+	a.looked = now
+	a.tick(ctx, now)
+}
+
+// catchUp runs what was missed, in the order it was due: the days are rolled
+// up from the hours, and the months from the days.
+func (a *aggregator) catchUp(ctx context.Context, now time.Time) {
+	defer recovery.Log("telemetryaggregator: catching up")
+	missed := func(claimType, layout string, step time.Duration, now time.Time) []time.Time {
+		key, _, err := a.repo.LatestTelemetryAggregation(ctx, claimType)
+		if err != nil {
+			zlog.Error().Err(err).Msg("telemetryaggregator: failed to look for missed periods")
+		}
+		return rollup.Missed(key, layout, step, now)
+	}
+	const day = 24 * time.Hour
+	for _, hour := range missed(aggregationTypeHourly, hourKeyFormat, time.Hour, now) {
+		a.runHourly(ctx, hour.Add(time.Hour))
+	}
+	for _, d := range missed(aggregationTypeDaily, dayKeyFormat, day, now.Add(-15*time.Minute)) {
+		a.runDaily(ctx, d.Add(day))
+	}
+	// Claimed under the day it ran, the one after the last it sums.
+	for _, d := range missed(aggregationTypeMonthly, dayKeyFormat, day, now.Add(day-30*time.Minute)) {
+		a.runMonthly(ctx, d)
+	}
+}
+
 // tick checks the current UTC minute against the three fixed run times.
-// Ticks are 1 minute apart and the checks are exact-match, so a tick that is
-// skipped (a slow previous run, a paused process) skips that run entirely
-// rather than firing late — matching the scheduler's tick semantics in
-// internal/service/scheduler.
+// Ticks are 1 minute apart and the checks are exact-match: a run whose minute
+// passes in a slow previous run is made by catchUp.
 func (a *aggregator) tick(ctx context.Context, now time.Time) {
 	now = now.Truncate(time.Minute)
 

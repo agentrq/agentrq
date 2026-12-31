@@ -19,10 +19,10 @@ func TestRekeyCommand(t *testing.T) {
 	t.Setenv("AGENTRQ_SQLITE_DSN", filepath.Join(t.TempDir(), "agentrq.db"))
 	t.Setenv("AGENTRQ_SECRETS_ENCRYPTION_KEY", "a-key-of-this-test-servers-own-x")
 	var out, errOut bytes.Buffer
-	if code := rekey([]string{"-h"}, &out, &errOut); code != 0 || !strings.Contains(out.String(), "-check") || errOut.Len() != 0 {
+	if code := command("rekey", []string{"-h"}, &out, &errOut); code != 0 || !strings.Contains(out.String(), "-check") || errOut.Len() != 0 {
 		t.Errorf("-h = %d, %q, %q", code, out.String(), errOut.String())
 	}
-	if code := rekey(nil, &out, &errOut); code != 1 || !strings.HasPrefix(errOut.String(), "rekey: ") {
+	if code := command("rekey", nil, &out, &errOut); code != 1 || !strings.HasPrefix(errOut.String(), "rekey: ") {
 		t.Errorf("without another key = %d, %q", code, errOut.String())
 	}
 }

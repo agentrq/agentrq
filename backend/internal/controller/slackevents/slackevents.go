@@ -16,6 +16,7 @@ import (
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/data/writepass"
 	repo "github.com/agentrq/agentrq/backend/internal/repository/slackevents"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 	zlog "github.com/rs/zerolog/log"
@@ -110,6 +111,11 @@ func (c *controller) Start(ctx context.Context) <-chan struct{} {
 // next sweep deletes them.
 func (c *controller) sweep(ctx context.Context) {
 	defer recovery.Log("[slack/events] sweeping old event claims")
+	end, ok := writepass.Begin(ctx)
+	if !ok {
+		return
+	}
+	defer end()
 	n, err := c.repo.Sweep(ctx, c.now().Add(-c.keep))
 	if err != nil {
 		zlog.Warn().Err(err).Msg("[slack/events] sweeping old event claims failed")

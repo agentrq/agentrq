@@ -645,6 +645,14 @@ up to 15 more, before the process exits. Set the platform's stop limit (Docker's
 `terminationGracePeriodSeconds`) to at least the drain delay plus 30 seconds: a
 process killed sooner leaves that work undone.
 
+Both stay `200` in maintenance mode.
+
+### Maintenance mode
+
+To copy the database or move it to another server, switch maintenance on under
+**/admin → Maintenance**: only admins are served, and nothing else is written.
+See [Maintenance mode](MAINTENANCE.md).
+
 ### A database outage in cluster mode
 
 An instance holds its node number in the database. After about 25 s without

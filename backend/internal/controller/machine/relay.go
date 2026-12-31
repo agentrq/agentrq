@@ -294,6 +294,21 @@ func (r *Relay) CloseOpen(id int64) {
 	}
 }
 
+// CloseEvery closes every terminal open here.
+func (r *Relay) CloseEvery() {
+	r.mu.Lock()
+	var open []Viewer
+	for _, vs := range r.viewers {
+		for v := range vs {
+			open = append(open, v)
+		}
+	}
+	r.mu.Unlock()
+	for _, v := range open {
+		_ = v.Close()
+	}
+}
+
 // announce tells every viewer of a session who is watching it.
 //
 // Send errors are ignored rather than detaching: a viewer whose socket has

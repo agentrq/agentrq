@@ -1574,7 +1574,7 @@ func (ps *WorkspaceServer) pollOnce(tasks TaskLister) int64 {
 	if ps.looks != nil {
 		ps.looks.underWay.RLock()
 		defer ps.looks.underWay.RUnlock()
-		if ps.looks.stopped.Load() {
+		if ps.looks.stopped.Load() || ps.looks.paused != nil && ps.looks.paused() {
 			return 0
 		}
 	}

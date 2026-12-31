@@ -57,6 +57,8 @@ type (
 
 	Controller interface {
 		Start(ctx context.Context) error
+		// Flush writes what is buffered now.
+		Flush()
 		Close()
 	}
 
@@ -65,6 +67,7 @@ type (
 		pubsub    pubsub.Service
 		queue     chan model.Telemetry
 		stop      chan struct{}
+		flushNow  chan chan struct{}
 		closeOnce sync.Once
 		wg        sync.WaitGroup
 		batchSize int
@@ -106,6 +109,7 @@ func New(p Params) Controller {
 	c := &controller{
 		pubsub:      p.PubSub,
 		queue:       make(chan model.Telemetry, 10000),
+		flushNow:    make(chan chan struct{}),
 		stop:        make(chan struct{}),
 		batchSize:   p.BatchSize,
 		interval:    p.Interval,
@@ -976,8 +980,24 @@ func (c *controller) worker() {
 		buffer = buffer[:0]
 	}
 
+	// drain takes in what is still queued.
+	drain := func() {
+		for {
+			select {
+			case record := <-c.queue:
+				buffer = append(buffer, record)
+			default:
+				return
+			}
+		}
+	}
+
 	for {
 		select {
+		case done := <-c.flushNow:
+			drain()
+			flush()
+			close(done)
 		case record := <-c.queue:
 			buffer = append(buffer, record)
 			if len(buffer) >= c.batchSize {
@@ -987,15 +1007,9 @@ func (c *controller) worker() {
 			flush()
 		case <-c.stop:
 			// Drain anything still queued so a shutdown flush loses nothing, then flush.
-			for {
-				select {
-				case record := <-c.queue:
-					buffer = append(buffer, record)
-				default:
-					flush()
-					return
-				}
-			}
+			drain()
+			flush()
+			return
 		}
 	}
 }
@@ -1005,6 +1019,15 @@ func (c *controller) write(batch []model.Telemetry) {
 	defer recovery.Log("[telemetry] writing a batch")
 	if err := c.repo.AddRecords(context.Background(), batch); err != nil {
 		zlog.Error().Err(err).Msg("[telemetry] flush error")
+	}
+}
+
+func (c *controller) Flush() {
+	done := make(chan struct{})
+	select {
+	case c.flushNow <- done:
+		<-done
+	case <-c.stop:
 	}
 }
 

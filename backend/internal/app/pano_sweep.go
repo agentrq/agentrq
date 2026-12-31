@@ -10,6 +10,7 @@ import (
 
 	zlog "github.com/rs/zerolog/log"
 
+	"github.com/agentrq/agentrq/backend/internal/data/writepass"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 )
 
@@ -46,6 +47,11 @@ func startPanoSweep(ctx context.Context, p panoSweeper, every, jitter time.Durat
 
 func sweepPano(ctx context.Context, p panoSweeper) {
 	defer recovery.Log("pano: deleting expired docs")
+	end, ok := writepass.Begin(ctx)
+	if !ok {
+		return
+	}
+	defer end()
 	n, err := p.DeleteExpiredPanoDocs(ctx)
 	if err != nil {
 		zlog.Error().Err(err).Int("deleted", n).Msg("pano: deleting expired docs failed; the rest are retried at the next sweep")

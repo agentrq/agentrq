@@ -16,6 +16,7 @@ import { apiBreaker } from './utils/circuitBreaker';
 import { watchForLock } from './utils/licenseLock';
 import { namePageAccount, notePageAccount } from './utils/pageAccount';
 import { watchForDatabase } from './utils/databaseAway';
+import { watchForMaintenance } from './utils/maintenance';
 import { watchForClosed } from './utils/closedAccount';
 import { watchForNoAccount } from './utils/noAccount';
 import { onForgetPerson, sessionEnded } from './utils/personState';
@@ -33,7 +34,7 @@ import { tooManyAttempts } from './utils/tooManyAttempts';
  * rather than hammering it.
  */
 const authedFetch = createAuthedFetch({
-  fetchImpl: watchForNoAccount(watchForClosed(watchForLock(apiBreaker.wrap(watchForDatabase(namePageAccount((input, init) => fetch(input, init), API_BASE_URL)))))),
+  fetchImpl: watchForNoAccount(watchForClosed(watchForLock(apiBreaker.wrap(watchForMaintenance(watchForDatabase(namePageAccount((input, init) => fetch(input, init), API_BASE_URL))))))),
   refreshUrl: `${API_BASE_URL}/auth/refresh`,
   onSessionEnded: sessionEnded,
 });
@@ -2249,6 +2250,43 @@ export async function updateAdminOidc(provider) {
   if (res.status === 401) return null;
   if (!res.ok) throw await responseError(res, 'Failed to save the provider');
   return res.json();
+}
+
+// Whether maintenance lasts: { active, message, endsAt }. Plain fetch, past the
+// breaker, as every other call is refused meanwhile.
+export async function fetchMaintenance() {
+  const res = await fetch(`${API_BASE_URL}/maintenance`, { cache: 'no-store' });
+  if (!res.ok) throw readError(res, 'Failed to read whether maintenance is over');
+  return res.json();
+}
+
+// Maintenance mode as the server stands: phase off, closing or on, and whether
+// the database is quiet. Each answers it anew, or null once the admin session
+// has ended.
+async function adminMaintenance(path, method, body, failed) {
+  const res = await fetch(`${ADMIN_BASE_URL}/maintenance${path}`, {
+    method,
+    ...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}),
+  });
+  if (res.status === 401) return null;
+  if (!res.ok) throw await responseError(res, failed);
+  return res.json();
+}
+
+export async function fetchAdminMaintenance() {
+  return adminMaintenance('', 'GET', undefined, 'Failed to read whether maintenance is on');
+}
+
+export async function startAdminMaintenance({ message, endsAt }) {
+  return adminMaintenance('/start', 'POST', { message, endsAt }, 'Failed to switch maintenance on');
+}
+
+export async function updateAdminMaintenance({ message, endsAt }) {
+  return adminMaintenance('', 'PUT', { message, endsAt }, 'Failed to save the text');
+}
+
+export async function endAdminMaintenance() {
+  return adminMaintenance('/end', 'POST', undefined, 'Failed to switch maintenance off');
 }
 
 // The built-in hooks every account can register; null once the admin session

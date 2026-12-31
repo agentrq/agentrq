@@ -79,3 +79,14 @@ func TestClosingATerminalDoesNotWaitForItsWrite(t *testing.T) {
 		t.Fatal("closing waited for the write")
 	}
 }
+
+// Maintenance closes every terminal open here, whosever.
+func TestCloseEveryClosesEveryTerminal(t *testing.T) {
+	const sessionID = 7
+	srv, relay, _ := viewerServerFor(t, sessionID, 4)
+	dialViewer(t, srv)
+	dialViewer(t, srv)
+	waitFor(t, func() bool { return relay.Viewers(sessionID) == 2 }, "the viewers never attached")
+	relay.CloseEvery()
+	waitFor(t, func() bool { return relay.Viewers(sessionID) == 0 }, "a terminal stayed attached")
+}

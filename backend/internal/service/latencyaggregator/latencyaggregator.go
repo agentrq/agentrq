@@ -11,8 +11,10 @@ import (
 
 	zlog "github.com/rs/zerolog/log"
 
+	"github.com/agentrq/agentrq/backend/internal/data/writepass"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
+	"github.com/agentrq/agentrq/backend/internal/service/rollup"
 	"github.com/agentrq/agentrq/backend/internal/service/tasklatency"
 )
 
@@ -27,6 +29,9 @@ type aggregator struct {
 	repo  base.Repository
 	every time.Duration
 	now   func() time.Time
+	// looked is the last tick, by which one after a pause makes up for what
+	// it missed.
+	looked time.Time
 }
 
 // New builds the task latency aggregator. On the telemetry aggregator's
@@ -52,7 +57,7 @@ func (a *aggregator) Start(ctx context.Context) <-chan struct{} {
 			case <-ticker.C:
 				// Both may have been ready: a stopped one starts no new run.
 				if ctx.Err() == nil {
-					a.tick(work, a.now().UTC())
+					a.round(ctx)
 				}
 			}
 		}
@@ -65,8 +70,48 @@ func (a *aggregator) Start(ctx context.Context) <-chan struct{} {
 	return done
 }
 
-// tick matches the minute exactly, like the telemetry aggregator: a missed
-// tick skips that run rather than firing late.
+// round is a tick, held while maintenance lasts. The first of a server, and
+// one after a pause, first makes up for the periods nobody rolled up.
+func (a *aggregator) round(ctx context.Context) {
+	end, ok := writepass.Begin(ctx)
+	if !ok {
+		return
+	}
+	defer end()
+	ctx, now := context.WithoutCancel(ctx), a.now().UTC()
+	if now.Sub(a.looked) > 2*a.every {
+		a.catchUp(ctx, now)
+	}
+	a.looked = now
+	a.tick(ctx, now)
+}
+
+// catchUp runs what was missed, in the order it was due: the days are rolled
+// up from the hours, and the months from the days.
+func (a *aggregator) catchUp(ctx context.Context, now time.Time) {
+	defer recovery.Log("latencyaggregator: catching up")
+	missed := func(claimType, layout string, step time.Duration, now time.Time) []time.Time {
+		key, _, err := a.repo.LatestTelemetryAggregation(ctx, claimType)
+		if err != nil {
+			zlog.Error().Err(err).Msg("latencyaggregator: failed to look for missed periods")
+		}
+		return rollup.Missed(key, layout, step, now)
+	}
+	const day = 24 * time.Hour
+	for _, hour := range missed(tasklatency.ClaimHourly, tasklatency.HourKeyFormat, time.Hour, now) {
+		a.tick(ctx, hour.Add(time.Hour))
+	}
+	for _, d := range missed(tasklatency.ClaimDaily, tasklatency.DayKeyFormat, day, now.Add(-15*time.Minute)) {
+		a.tick(ctx, d.Add(day+15*time.Minute))
+	}
+	// Claimed under the day it ran, the one after the last it sums.
+	for _, d := range missed(tasklatency.ClaimMonthly, tasklatency.DayKeyFormat, day, now.Add(day-30*time.Minute)) {
+		a.tick(ctx, d.Add(30*time.Minute))
+	}
+}
+
+// tick matches the minute exactly, like the telemetry aggregator: a run whose
+// minute passes is made by catchUp.
 func (a *aggregator) tick(ctx context.Context, now time.Time) {
 	now = now.Truncate(time.Minute)
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)

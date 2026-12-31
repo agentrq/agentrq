@@ -29,6 +29,11 @@ func TestMCPSessionToken_RoundTrips(t *testing.T) {
 		t.Fatalf("session id %q is not a JWT", tok)
 	}
 
+	other := NewTokenService(TokenConfig{APISecret: "api-secret", MCPSecret: "another"})
+	if !svc.MintedMCPSession(tok) || other.MintedMCPSession(tok) || svc.MintedMCPSession("") || svc.MintedMCPSession("s") {
+		t.Error("a session id is known by its signature only")
+	}
+
 	got, err := svc.ValidateMCPSessionToken(context.Background(), tok, "user-1", "ws-1")
 	if err != nil {
 		t.Fatalf("its own session id was refused: %v", err)

@@ -24,6 +24,8 @@ type (
 		// Drain refuses new tasks, waits for the queued and running ones
 		// to finish, then closes. It gives up when ctx is done.
 		Drain(ctx context.Context) error
+		// Idle is whether every task added has been processed.
+		Idle() bool
 		Close()
 	}
 
@@ -111,7 +113,7 @@ func (s *service) Drain(ctx context.Context) error {
 
 	ticker := time.NewTicker(drainPoll)
 	defer ticker.Stop()
-	for !s.idle() {
+	for !s.Idle() {
 		select {
 		case <-ctx.Done():
 			s.Close()
@@ -123,8 +125,7 @@ func (s *service) Drain(ctx context.Context) error {
 	return nil
 }
 
-// idle reports whether every task added has been processed.
-func (s *service) idle() bool {
+func (s *service) Idle() bool {
 	idle := true
 	s.queues.Range(func(_, value any) bool {
 		q := value.(*queue)

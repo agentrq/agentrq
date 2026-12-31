@@ -24,6 +24,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/data/writepass"
 	svclog "github.com/agentrq/agentrq/backend/internal/service/log"
 	"github.com/agentrq/agentrq/backend/internal/service/security"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
@@ -269,6 +270,37 @@ func TestAccountDeletionWorker_WaitsForMachinesAfterARestart(t *testing.T) {
 		if _, ok := cleared[4]; ok {
 			t.Error("cleared before its machines were back")
 		}
+	})
+}
+
+// oneRound begins once, and counts the rounds that run.
+type oneRound struct{ began, running int }
+
+func (r *oneRound) Begin(context.Context) (func(), bool) {
+	if r.began++; r.began > 1 {
+		return nil, false
+	}
+	r.running++
+	return func() { r.running-- }, true
+}
+
+// The wait for the machines is in no round, which maintenance would wait for
+// too; a server stopped in maintenance then leaves the account to the daily job.
+func TestAccountDeletionWorker_WaitsInNoRound(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newDeletionEnv(t)
+		e.c.queue = &fakeFQ{pops: []fakePop{{data: account(5)}}}
+		r := &oneRound{}
+		ended := make(chan struct{})
+		go func() {
+			defer close(ended)
+			e.c.runAccountDeletions(writepass.WithRounds(context.Background(), r))
+		}()
+		time.Sleep(reconnectGrace / 2)
+		if r.began != 1 || r.running != 0 {
+			t.Errorf("%d rounds begun, %d running while it waits", r.began, r.running)
+		}
+		<-ended
 	})
 }
 

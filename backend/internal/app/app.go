@@ -52,6 +52,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/machine"
 	"github.com/agentrq/agentrq/backend/internal/controller/maildelivery"
 	"github.com/agentrq/agentrq/backend/internal/controller/mailing"
+	"github.com/agentrq/agentrq/backend/internal/controller/maintenance"
 	"github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	"github.com/agentrq/agentrq/backend/internal/controller/nodelease"
 	"github.com/agentrq/agentrq/backend/internal/controller/notification"
@@ -68,11 +69,13 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/terminaltext"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/data/writepass"
 	handlerapi "github.com/agentrq/agentrq/backend/internal/handler/api"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/clientip"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/ddos"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/leasegate"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/licenselock"
+	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/maintenancegate"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/ratelimit"
 	"github.com/agentrq/agentrq/backend/internal/handler/authzanswer"
 	handlercoremcp "github.com/agentrq/agentrq/backend/internal/handler/coremcp"
@@ -318,6 +321,8 @@ type (
 		taskListeners interface{ Close() }
 		// hooks' workers are stopped on shutdown.
 		hooks interface{ Stop(context.Context) }
+		// maintenance is told on shutdown, so nothing goes on waiting for it.
+		maintenance maintenance.Controller
 		// questions are those agents wait on a human for, closed on shutdown.
 		questions interface {
 			CloseQuestions()
@@ -437,6 +442,17 @@ func New(cfg Config) (*App, error) {
 		}
 		ownDB = db
 	}
+	links := &lateLinks{}
+	maintained, err := newMaintenance(appCtx, db, cfg.ConfigSvc, links)
+	if err != nil {
+		return nil, err
+	}
+	// Every job under these asks before it begins a round of its work.
+	// The server's own, and what is asked of it, wait for the add-ons too: they
+	// start late where this server starts in maintenance.
+	started := make(chan struct{})
+	complete := maintenance.UntilStarted(maintained, started)
+	appCtx, jobsCtx = writepass.WithRounds(appCtx, maintained), writepass.WithRounds(jobsCtx, complete)
 	if cfg.Cluster.Enabled {
 		if err := withMigrationLock(db.Conn(context.Background()), migrateClusterSchema); err != nil {
 			return nil, fmt.Errorf("migrate cluster tables: %w", err)
@@ -510,7 +526,7 @@ func New(cfg Config) (*App, error) {
 		return nil, fmt.Errorf("storage: %w", err)
 	}
 	// Before anything is served: a file not yet recorded is nobody's.
-	if err := flatfiles.Claim(appCtx, repo, cfg.Storage.StorageDir); err != nil {
+	if err := flatfiles.Claim(writepass.WithAdmin(appCtx), repo, cfg.Storage.StorageDir); err != nil {
 		return nil, err
 	}
 
@@ -655,7 +671,12 @@ func New(cfg Config) (*App, error) {
 		numbers:  numbers,
 		authn:    auth.NewAuthenticator(tokenSvc),
 	}
-	addOns, addOnsOff, err := buildAddOns(cfg.ConfigSvc, addOnSvc.host)
+	var addOns []builtAddOn
+	var addOnsOff map[string]string
+	err = maintained.Build(func() (err error) {
+		addOns, addOnsOff, err = buildAddOns(cfg.ConfigSvc, addOnSvc.host)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -696,14 +717,18 @@ func New(cfg Config) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := withMigrationLock(db.Conn(context.Background()), func(conn *gorm.DB) error {
-		return moveTeamSkillFiles(conn, crud.AddOnSkillFiles(skillStorageSvc), teamSkillFiles)
-	}); err != nil {
-		return nil, err
+	// In maintenance an earlier start of this same release has done it.
+	if !maintained.Now().Active() {
+		if err := withMigrationLock(db.Conn(context.Background()), func(conn *gorm.DB) error {
+			return moveTeamSkillFiles(conn, crud.AddOnSkillFiles(skillStorageSvc), teamSkillFiles)
+		}); err != nil {
+			return nil, err
+		}
 	}
 	// After the add-ons, whose tools' series it primes.
 	telemetryCtrl := telemetry.New(telemetryParams(cfg.Telemetry, db, pubsubSvc, metricsRegisterer, addOnToolLabels(addOns)))
-	startTelemetry(appCtx, telemetryCtrl)
+	// It names the actions of an add-on an admin has just turned on.
+	_ = maintained.Build(func() error { startTelemetry(appCtx, telemetryCtrl); return nil })
 	base.SetHooks(addOnHooks(addon.Registered()))
 	sharedMemory, sharedMemoryBy := addOnWorkspaceMemory(addOns)
 	workspaceSkills := addOnWorkspaceSkills(addOns)
@@ -799,7 +824,9 @@ func New(cfg Config) (*App, error) {
 	// Agents read the docs add-ons let their account read too, by id: those
 	// shared with its teams.
 	agentPano := crud.WithPanoAccess(crudCtrl, addOnPanoAccess(addOns))
-	moveLegacySkills(context.Background(), crudCtrl)
+	if !maintained.Now().Active() {
+		moveLegacySkills(context.Background(), crudCtrl)
+	}
 	jobs = append(jobs,
 		startPanoSweep(jobsCtx, crudCtrl, panoSweepInterval, sweepJitter),
 		startMachineSweep(jobsCtx, crudCtrl, machineSweepInterval, sweepJitter),
@@ -928,6 +955,7 @@ func New(cfg Config) (*App, error) {
 	if cfg.Cluster.Enabled {
 		mcpManager.SetRouted()
 	}
+	mcpManager.SetPaused(func() bool { return complete.Now().Active() })
 	turns.Manager = mcpManager
 
 	mcpManager.StartWaitingCheck(appCtx, agenttask.WaitedOn(repo))
@@ -1014,7 +1042,10 @@ func New(cfg Config) (*App, error) {
 		zlog.Error().Err(err).Msg("failed to start push controller")
 	}
 
-	eventConsumer.Start(context.Background())
+	// A clean-up, left to the next start in maintenance.
+	if !maintained.Now().Active() {
+		eventConsumer.Start(context.Background())
+	}
 
 	// The supervisor's listens to tasks, told of changes by the forwarder below.
 	taskListeners := handlercoremcp.NewTaskListeners()
@@ -1064,6 +1095,7 @@ func New(cfg Config) (*App, error) {
 	fiberApp := fiber.New(fiber.Config{
 		BodyLimit: entity.RequestMaxBytes, // one with files is read past it: see Uploads
 	})
+	fiberApp.Use(maintenancegate.Mark)
 	if cfg.Sentry.Enabled {
 		fiberApp.Use(sentryFiber()...)
 	}
@@ -1209,6 +1241,7 @@ func New(cfg Config) (*App, error) {
 		LoginIcons:        loginicon.New(loginicon.Params{Storage: loginIconStorageSvc, Image: imgSvc}),
 		Mail:              mailCtrl,
 		Mailing:           mailingCtrl,
+		Maintenance:       complete,
 		Imports:           importCtrl,
 		Uploads:           uploads,
 		AppAdmins: appadmin.New(appadmin.Params{
@@ -1373,8 +1406,9 @@ func New(cfg Config) (*App, error) {
 	}
 
 	var finalRouter = handlerapi.PublicBody(publicFilesFirst(mux, fiberHandler), deployment.CoreMCPHosts())
-	// Inside the throttles, so a locked server still counts what it refuses.
+	// Inside the throttles, so a server that refuses still counts what it does.
 	finalRouter = licenselock.New(cfg.LicenseSvc, deployment.CoreMCPHosts())(finalRouter)
+	finalRouter = maintenancegate.New(complete, deployment.CoreMCPHosts(), tokenSvc.MintedMCPSession)(finalRouter)
 	// By the server's own check, never the add-on's: this runs on every request,
 	// static files too, and only asks whose it is.
 	finalRouter = ratelimit.New(cfg.Ratelimit.Enabled, cfg.Ratelimit.MaxPerIP, cfg.Ratelimit.MaxPerUser, cfg.Ratelimit.Window, tokenSvc, addOnSvc.authn)(finalRouter)
@@ -1465,15 +1499,19 @@ func New(cfg Config) (*App, error) {
 		HTTPPortGuard: func(h http.Handler) http.Handler { return clients.Middleware(floodGuard(h)) },
 		Probes:        map[string]http.Handler{health.LivePath: probes, health.ReadyPath: probes},
 		CertStore:     certStore,
-		Listening:     onListening(recordRegion(appCtx, cfg.RegionCtrl), recordAddOnsOn(appCtx, cfg.AppConfig, addOns)),
+		Listening:     onListening(afterMaintenance(appCtx, maintained, recordRegion(appCtx, cfg.RegionCtrl)), afterMaintenance(appCtx, maintained, recordAddOnsOn(appCtx, cfg.AppConfig, addOns))),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("server service: %w", err)
 	}
 
 	// Last, so no step after it can fail and leave their work running.
-	if err := startAddOns(appCtx, appCancel, addOns); err != nil {
+	if maintained.Now().Active() {
+		addOns = startAddOnsLater(appCtx, maintained, addOns, started)
+	} else if err := startAddOns(appCtx, appCancel, addOns); err != nil {
 		return nil, err
+	} else {
+		close(started)
 	}
 	// Only now: a delivery waiting from before this start tells the listeners
 	// above of its tasks, and has the add-ons make their work.
@@ -1484,6 +1522,12 @@ func New(cfg Config) (*App, error) {
 	jobs = append(jobs, scheduler.New(repo, ids, bus, pubsubSvc, closed.Closed).Start(jobsCtx), ending(crudCtrl.WaitForWorkers),
 		ending(func() { importCtrl.Run(jobsCtx) }), ending(func() { importFiles.Run(jobsCtx) }))
 
+	links.set(maintenanceLinks{
+		machines: machineRegistry, terminals: machineRelay, browsers: siteHub, acp: acpV1Hub, bus: bus,
+		mail: mqSvc, slack: slackHandling, flush: []interface{ Flush() }{telemetryCtrl, taskAgentCtrl},
+	})
+	jobs = append(jobs, maintained.Follow(jobsCtx))
+
 	if cluster != nil {
 		cluster.serve()
 	}
@@ -1493,7 +1537,7 @@ func New(cfg Config) (*App, error) {
 	}
 
 	cancelOnErr = nil // App takes ownership; defer must not cancel.
-	return &App{cluster: cluster, lease: lease, liveness: liveness, beats: beats, hooks: hookCtrl, server: serverSvc, bus: bus, pubsub: pubsubSvc, telemetry: telemetryCtrl, taskAgents: taskAgentCtrl, terminalTexts: terminalTexts, acpV1Hub: acpV1Hub, taskListeners: taskListeners, questions: mcpManager, probes: probes, memq: mqSvc, queue: queue, addOns: addOns, db: ownDB, drainDelay: cfg.App.DrainDelay, cancel: appCancel, stopJobs: stopJobs, jobs: jobs, slackHandling: slackHandling}, nil
+	return &App{maintenance: maintained, cluster: cluster, lease: lease, liveness: liveness, beats: beats, hooks: hookCtrl, server: serverSvc, bus: bus, pubsub: pubsubSvc, telemetry: telemetryCtrl, taskAgents: taskAgentCtrl, terminalTexts: terminalTexts, acpV1Hub: acpV1Hub, taskListeners: taskListeners, questions: mcpManager, probes: probes, memq: mqSvc, queue: queue, addOns: addOns, db: ownDB, drainDelay: cfg.App.DrainDelay, cancel: appCancel, stopJobs: stopJobs, jobs: jobs, slackHandling: slackHandling}, nil
 }
 
 // instanceID names this backend process for the (machineId, instanceId)
@@ -1903,6 +1947,10 @@ func (a *App) Run() error {
 // it returns.
 // Safe to call once on SIGINT/SIGTERM.
 func (a *App) Shutdown(ctx context.Context) error {
+	// Before anything is waited for: in maintenance it may wait itself.
+	if a.maintenance != nil {
+		a.maintenance.Stop()
+	}
 	// First, so the next live list leaves this instance out while it drains.
 	if a.cluster != nil {
 		a.cluster.drain(ctx)

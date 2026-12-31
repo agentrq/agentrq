@@ -7,6 +7,8 @@ package sitetools
 import (
 	"context"
 	"encoding/json"
+	"maps"
+	"slices"
 	"sync"
 	"time"
 )
@@ -133,6 +135,16 @@ func (h *Hub) CloseOpen(userID int64) {
 			conns = append(conns, c)
 		}
 	}
+	h.mu.Unlock()
+	for _, c := range conns {
+		_ = c.Close()
+	}
+}
+
+// CloseEvery closes every browser's socket here. They may connect again.
+func (h *Hub) CloseEvery() {
+	h.mu.Lock()
+	conns := slices.Collect(maps.Values(h.conns))
 	h.mu.Unlock()
 	for _, c := range conns {
 		_ = c.Close()

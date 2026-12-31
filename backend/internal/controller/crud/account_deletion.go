@@ -22,6 +22,7 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/data/rootaccount"
+	"github.com/agentrq/agentrq/backend/internal/data/writepass"
 	modelMapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	svclog "github.com/agentrq/agentrq/backend/internal/service/log"
@@ -155,7 +156,12 @@ func (c *controller) runFileRemovals(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-c.filesNotify:
+			end, ok := writepass.Begin(ctx)
+			if !ok {
+				return
+			}
 			c.removeDeletedFiles(ctx)
+			end()
 		}
 	}
 }
@@ -173,19 +179,35 @@ func (c *controller) runAccountDeletions(ctx context.Context) {
 	reconnected := time.After(c.reconnectGrace)
 	held := true
 	for {
+		// Before one leaves the disk, so a stop in maintenance loses none.
+		end, ok := writepass.Begin(ctx)
+		if !ok {
+			return
+		}
 		data, err := c.queue.Pop(ctx, accountDeletionQueueID)
+		if err != nil || len(data) != 8 {
+			end()
+		}
 		switch {
 		case err == nil && len(data) == 8:
 			userID := int64(binary.BigEndian.Uint64(data))
 			if _, here := c.deletionsHere.LoadAndDelete(userID); !here && held {
+				// Not in the round, which maintenance waits for. Stopped here, the
+				// daily job deletes it.
+				end()
 				select {
 				case <-ctx.Done():
 					return
 				case <-reconnected:
 					held = false
 				}
+				if end, ok = writepass.Begin(ctx); !ok {
+					return
+				}
 			}
-			if c.finishAccountDeletion(ctx, userID) {
+			finished := c.finishAccountDeletion(ctx, userID)
+			end()
+			if finished {
 				select {
 				case c.filesNotify <- struct{}{}:
 				default:

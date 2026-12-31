@@ -20,6 +20,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/data/writepass"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/security"
@@ -129,6 +130,7 @@ func (h *handler) registerAdminRoutes(root fiber.Router, addOns ...AddOnRoutes) 
 	h.registerAdminConfigRoutes(r)
 	h.registerAdminClusterRoutes(r)
 	h.registerAdminMailRoutes(r)
+	h.registerAdminMaintenanceRoutes(r)
 	h.registerAdminMailingRoutes(r)
 	for _, a := range addOns {
 		a.Add(r.Group("/addons/" + a.AddOn))
@@ -166,6 +168,8 @@ func setAdmin(c fiber.Ctx, id int64) {
 	c.Locals(_localAuditActor, adminRole(id))
 	// An admin is a person who works on no account.
 	signedin.Set(c, monoflake.ID(id).String(), "")
+	// What an admin does is written in maintenance too.
+	c.SetContext(writepass.WithAdmin(c.Context()))
 }
 
 // superAdminOnly refuses action to every admin but the superadmin.

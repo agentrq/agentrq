@@ -43,6 +43,8 @@ type Manager struct {
 // looks are the pollers' looks for a task on every server, one removed since
 // included: each holds underWay while it looks, and none begins once stopped.
 type looks struct {
+	// paused is whether none is to be offered now: nil, never.
+	paused   func() bool
 	underWay sync.RWMutex
 	stopped  atomic.Bool
 }
@@ -83,6 +85,11 @@ func (m *Manager) SetRouted() {
 	defer m.mu.Unlock()
 	m.routed = true
 }
+
+// SetPaused has the pollers offer no task while paused says so: maintenance
+// mode refuses the agent that takes one. Called before the first workspace
+// server is made.
+func (m *Manager) SetPaused(paused func() bool) { m.looks.paused = paused }
 
 // SetAway hands the manager cluster mode's word on whether this instance has
 // lost the database and does not serve its accounts yet (see letGo).

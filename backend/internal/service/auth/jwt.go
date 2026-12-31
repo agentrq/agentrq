@@ -362,6 +362,7 @@ type TokenService interface {
 	ValidateConnectStateToken(tokenStr, provider string) (ConnectState, error)
 	ValidateClientRegistrationToken(tokenStr string) (*ClientRegistrationClaims, error)
 	CreateMCPSessionToken(ctx context.Context, userID, workspaceID string, session MCPSession) (string, error)
+	MintedMCPSession(id string) bool
 	ValidateMCPSessionToken(ctx context.Context, tokenStr, userID, workspaceID string) (*MCPSession, error)
 }
 

@@ -228,6 +228,13 @@ func (h *Hub) CloseAccount(userID, reason string) int {
 	return len(account)
 }
 
+// CloseEvery is CloseAccount for every account with a bridge here.
+func (h *Hub) CloseEvery(reason string) {
+	for _, userID := range h.Accounts() {
+		h.CloseAccount(userID, reason)
+	}
+}
+
 // SessionEnded is told by userID's machine that its session has ended. A
 // killed gateway said no goodbye, and its link would keep the agent's tasks for
 // the whole grace window from the one started again meanwhile.

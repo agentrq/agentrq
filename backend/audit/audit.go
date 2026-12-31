@@ -83,6 +83,10 @@ const (
 	AdminMailingRateUpdate Action = "admin.mailing.rate.update"
 	// Everything stored encrypted was encrypted with a new key.
 	AdminEncryptionKeyRotate Action = "admin.encryption_key.rotate"
+	// Maintenance mode, in which only an admin writes.
+	AdminMaintenanceStart  Action = "admin.maintenance.start"
+	AdminMaintenanceUpdate Action = "admin.maintenance.update"
+	AdminMaintenanceStop   Action = "admin.maintenance.stop"
 )
 
 // Data coming into the server.

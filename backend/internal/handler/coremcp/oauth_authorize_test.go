@@ -125,6 +125,7 @@ func (authorizeTokenSvc) ValidateClientRegistrationToken(tokenStr string) (*auth
 func (authorizeTokenSvc) CreateMCPSessionToken(context.Context, string, string, auth.MCPSession) (string, error) {
 	return "", errors.New("not implemented")
 }
+func (authorizeTokenSvc) MintedMCPSession(string) bool { return false }
 func (authorizeTokenSvc) ValidateMCPSessionToken(context.Context, string, string, string) (*auth.MCPSession, error) {
 	return nil, errors.New("not implemented")
 }

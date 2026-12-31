@@ -81,6 +81,7 @@ func (f *failingTelemetry) Start(context.Context) error {
 	f.started = true
 	return errors.New("no pubsub")
 }
+func (f *failingTelemetry) Flush() {}
 func (f *failingTelemetry) Close() {}
 
 // A controller that fails to start is logged, and the server goes on.

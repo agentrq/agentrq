@@ -230,6 +230,7 @@
 import { ref, reactive, computed, nextTick, onMounted, useTemplateRef, watch } from 'vue'
 import { SERVER_AWAY, serverIsAway, useServerWait } from '../composables/useServerWait'
 import { useRoute, useRouter } from 'vue-router'
+import { watchForMaintenance } from '../utils/maintenance'
 import { ADMIN_OIDC_LOGIN_URL, API_BASE_URL, BASE_PATH, adminLogin, fetchAdminSignIn } from '../api'
 import { signInOffers } from '../addons'
 import { usePlatformStore } from '../stores/platformStore'
@@ -396,8 +397,12 @@ watch(() => route.fullPath, async () => {
 // A server that is restarting is asked again until it answers.
 const { read: whenBack, waiting } = useServerWait()
 
+// An admin signs in all the same.
+const plainFetch = (input, init) => fetch(input, init)
+const watchedFetch = props.admin ? plainFetch : watchForMaintenance(plainFetch)
+
 async function fetchAuthConfig() {
-  const res = await fetch(`${API_BASE_URL}/auth/config`)
+  const res = await watchedFetch(`${API_BASE_URL}/auth/config`)
   const away = { status: res.status }
   if (serverIsAway(away)) throw Object.assign(new Error('the server is away'), away)
   // An error's body is no config: read as one, it offers a Google button.
@@ -470,7 +475,7 @@ const submitRootLogin = async () => {
   errorMsg.value = ''
 
   try {
-    const res = await fetch(`${API_BASE_URL}/auth/root/login`, {
+    const res = await watchedFetch(`${API_BASE_URL}/auth/root/login`, {
       method: 'POST',
       // X-Requested-With: no other site's page can send it (fromAnotherSite in api.go).
       headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' },

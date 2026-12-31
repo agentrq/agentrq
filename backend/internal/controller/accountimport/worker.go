@@ -16,6 +16,7 @@ import (
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/data/writepass"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/bigwork"
@@ -77,6 +78,11 @@ func (c *controller) workQueue(ctx context.Context) {
 // false when there is nothing more to do now.
 func (c *controller) next(ctx context.Context) bool {
 	defer recovery.Log("account import: running the queue")
+	end, ok := writepass.Begin(ctx)
+	if !ok {
+		return false
+	}
+	defer end()
 	leave, ok := c.Work.Take(ctx, 0)
 	if !ok {
 		return false

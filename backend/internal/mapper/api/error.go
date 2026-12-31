@@ -45,6 +45,9 @@ func FromErrorToHTTPResponse(err error) ([]byte, int) {
 	if errors.Is(err, entity.ErrLargeFilesBusy) {
 		e.Error.Reason = ReasonFilesBusy
 	}
+	if errors.Is(err, entity.ErrMaintenance) {
+		e.Error.Reason = ReasonMaintenance
+	}
 	var refused *entity.AccountImportRefused
 	if errors.As(err, &refused) {
 		e.Error.Reasons = refused.Problems
@@ -125,6 +128,13 @@ func FromErrorToStatus(err error) (int, string) {
 	}
 	if errors.Is(err, entity.ErrFilesTooLarge) {
 		return http.StatusRequestEntityTooLarge, err.Error()
+	}
+	if errors.Is(err, entity.ErrMaintenance) {
+		return http.StatusServiceUnavailable, err.Error()
+	}
+	var maintenanceErr *entity.MaintenanceError
+	if errors.As(err, &maintenanceErr) {
+		return http.StatusConflict, maintenanceErr.Message
 	}
 	if errors.Is(err, entity.ErrLargeFilesBusy) {
 		// Not a 503, which has the web app take the server for overloaded and

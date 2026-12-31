@@ -53,7 +53,7 @@ describe("an add-on's page among the operator's", () => {
   it('opens, and is last in the menu, while the add-on is on', async () => {
     const { el } = await open('/admin/boards')
     expect(el.querySelector('[data-test="board-admin"]')).not.toBeNull()
-    expect(links((await open('/admin/hooks')).el)).toEqual(['/admin/hooks', '/admin/config', '/admin/admins', '/admin/boards'])
+    expect(links((await open('/admin/hooks')).el)).toEqual(['/admin/hooks', '/admin/config', '/admin/maintenance', '/admin/admins', '/admin/boards'])
   })
 
   it('goes to the first page, and is not in the menu, while the add-on is off, and opens once it is on', async () => {
@@ -61,7 +61,7 @@ describe("an add-on's page among the operator's", () => {
     session = () => new Response(JSON.stringify({ id: '00000000001', role: 'sys_superadmin' }))
     const { el, router } = await open('/admin/boards')
     expect(router.currentRoute.value.path).toBe('/admin/hooks')
-    expect(links(el)).toEqual(['/admin/hooks', '/admin/config', '/admin/admins'])
+    expect(links(el)).toEqual(['/admin/hooks', '/admin/config', '/admin/maintenance', '/admin/admins'])
     session = on
     await router.push('/admin/boards')
     await settle()
@@ -76,7 +76,7 @@ describe("an add-on's page among the operator's", () => {
   it('opens when who is signed in cannot be read, and leaves the menu as it is', async () => {
     session = () => new Response('{}', { status: 500 })
     expect((await open('/admin/boards')).el.querySelector('[data-test="board-admin"]')).not.toBeNull()
-    expect(links((await open('/admin/hooks')).el)).toEqual(['/admin/hooks', '/admin/config', '/admin/admins'])
+    expect(links((await open('/admin/hooks')).el)).toEqual(['/admin/hooks', '/admin/config', '/admin/maintenance', '/admin/admins'])
   })
 })
 

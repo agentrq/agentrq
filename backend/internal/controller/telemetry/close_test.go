@@ -56,3 +56,10 @@ func TestClose_DrainsAndFlushes(t *testing.T) {
 
 	c.Close() // idempotent: must not panic or hang
 }
+
+// Flush after Close has nothing to wait for.
+func TestFlushAfterClose(t *testing.T) {
+	c := &controller{flushNow: make(chan chan struct{}), stop: make(chan struct{})}
+	close(c.stop)
+	c.Flush()
+}
