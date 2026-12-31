@@ -166,6 +166,7 @@ func TestGetWorkspace_SaysNoAnswerOnlyOfClaudeCode(t *testing.T) {
 // A server just started heard nothing before: its clock begins with it.
 func TestNoAnswerIsCountedFromTheServersStart(t *testing.T) {
 	env := newTestController(t)
+	env.repo.EXPECT().HasArchivedWorkspaces(gomock.Any(), testUserID).Return(false, nil)
 	env.repo.EXPECT().ListWorkspaces(gomock.Any(), testUserID, false).Return([]model.Workspace{{ID: 7}}, nil)
 	env.repo.EXPECT().ListLiveSessionsByUser(gomock.Any(), testUserID).Return([]model.Session{{ID: 10, WorkspaceID: 7, Kind: "claude-code", QuietSince: ago(time.Hour), HeardAt: ago(0)}}, nil)
 	rs, err := env.controller.ListWorkspaces(t.Context(), entity.ListWorkspacesRequest{UserID: testUserIDStr})

@@ -284,6 +284,9 @@ type (
 
 	ListWorkspacesResponse struct {
 		Workspaces []Workspace `json:"workspaces"`
+		// HasArchived is whether the account has an archived workspace, listed
+		// or not. Only the REST answer says it.
+		HasArchived *bool `json:"hasArchived,omitempty"`
 	}
 
 	// Task views

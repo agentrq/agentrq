@@ -181,11 +181,11 @@ func TestWorkspaceResponses(t *testing.T) {
 }
 
 func TestListWorkspacesResponses(t *testing.T) {
-	rs := &entity.ListWorkspacesResponse{Workspaces: []entity.Workspace{fullWorkspace, bareWorkspace}}
+	rs := &entity.ListWorkspacesResponse{Workspaces: []entity.Workspace{fullWorkspace, bareWorkspace}, HasArchived: true}
 	const mcpURL = "https://mcp/workspace"
 
 	checkResponse(t, FromListWorkspacesResponseEntityToHTTPResponse(rs, mcpURL),
-		view.ListWorkspacesResponse{Workspaces: []view.Workspace{fullWorkspaceView, bareWorkspaceView}})
+		view.ListWorkspacesResponse{Workspaces: []view.Workspace{fullWorkspaceView, bareWorkspaceView}, HasArchived: &rs.HasArchived})
 
 	noIcon, bareNoIcon := fullWorkspaceView, bareWorkspaceView
 	noIcon.Icon, bareNoIcon.Icon = "", ""
@@ -203,8 +203,14 @@ func TestListWorkspacesResponses(t *testing.T) {
 		"MCP":     FromListWorkspacesResponseEntityToMCPResponse(empty, mcpURL),
 		"summary": FromListWorkspacesResponseEntityToMCPSummaryResponse(empty),
 	} {
-		if string(raw) != `{"workspaces":[]}` {
-			t.Errorf("%s: no workspaces = %s, want an empty list", name, raw)
+		want := `{"workspaces":[]}`
+		if name == "HTTP" {
+			// Said even when there is none: a client shows the archived row
+			// of a server that does not say.
+			want = `{"workspaces":[],"hasArchived":false}`
+		}
+		if string(raw) != want {
+			t.Errorf("%s: no workspaces = %s, want %s", name, raw, want)
 		}
 	}
 }

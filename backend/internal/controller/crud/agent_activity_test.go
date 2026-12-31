@@ -125,6 +125,7 @@ func askingByName(ws []entity.Workspace) map[string]bool {
 // shows it: the live event that first said so is never sent again.
 func TestListWorkspaces_SaysWhichAgentsAreAsking(t *testing.T) {
 	env := newTestController(t)
+	env.repo.EXPECT().HasArchivedWorkspaces(gomock.Any(), testUserID).Return(false, nil)
 	env.repo.EXPECT().ListWorkspaces(gomock.Any(), testUserID, false).
 		Return([]model.Workspace{{ID: 7, Name: "api"}, {ID: 8, Name: "web"}, {ID: 9, Name: "docs"}}, nil)
 	env.repo.EXPECT().ListLiveSessionsByUser(gomock.Any(), testUserID).Return(askingSessions, nil)
@@ -171,6 +172,7 @@ func TestGetWorkspace_SaysWhetherItsAgentIsAsking(t *testing.T) {
 func TestWorkspaceReads_AskingIsBestEffort(t *testing.T) {
 	t.Run("list", func(t *testing.T) {
 		env := newTestController(t)
+		env.repo.EXPECT().HasArchivedWorkspaces(gomock.Any(), testUserID).Return(false, nil)
 		env.repo.EXPECT().ListWorkspaces(gomock.Any(), testUserID, false).Return([]model.Workspace{{ID: 7, Name: "api"}}, nil)
 		env.repo.EXPECT().ListLiveSessionsByUser(gomock.Any(), testUserID).Return(nil, errors.New("database unavailable"))
 		rs, err := env.controller.ListWorkspaces(t.Context(), entity.ListWorkspacesRequest{UserID: testUserIDStr})
@@ -193,6 +195,7 @@ func TestWorkspaceReads_AskingIsBestEffort(t *testing.T) {
 // read for it.
 func TestListWorkspaces_NoneReadsNoSessions(t *testing.T) {
 	env := newTestController(t)
+	env.repo.EXPECT().HasArchivedWorkspaces(gomock.Any(), testUserID).Return(false, nil)
 	env.repo.EXPECT().ListWorkspaces(gomock.Any(), testUserID, false).Return(nil, nil)
 	rs, err := env.controller.ListWorkspaces(t.Context(), entity.ListWorkspacesRequest{UserID: testUserIDStr})
 	if err != nil || len(rs.Workspaces) != 0 {

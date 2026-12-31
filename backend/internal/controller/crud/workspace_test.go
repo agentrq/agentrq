@@ -262,6 +262,7 @@ func TestListWorkspaces_Success(t *testing.T) {
 		{ID: 1, UserID: testUserID, Name: "W1"},
 		{ID: 2, UserID: testUserID, Name: "W2"},
 	}
+	e.repo.EXPECT().HasArchivedWorkspaces(gomock.Any(), testUserID).Return(false, nil)
 	e.repo.EXPECT().ListWorkspaces(gomock.Any(), testUserID, false).Return(ms, nil)
 	e.repo.EXPECT().ListLiveSessionsByUser(gomock.Any(), testUserID).Return(nil, nil)
 
@@ -271,6 +272,33 @@ func TestListWorkspaces_Success(t *testing.T) {
 	}
 	if len(resp.Workspaces) != 2 {
 		t.Errorf("expected 2 workspaces, got %d", len(resp.Workspaces))
+	}
+}
+
+func TestListWorkspaces_SaysWhetherAnyIsArchived(t *testing.T) {
+	archivedAt := time.Now()
+	archived := model.Workspace{ID: 2, UserID: testUserID, Name: "old", ArchivedAt: &archivedAt}
+	for name, tc := range map[string]struct {
+		include, want bool
+		listed        []model.Workspace
+	}{
+		"left out, some": {want: true},
+		"left out, none": {want: false},
+		"included, some": {include: true, listed: []model.Workspace{{ID: 1}, archived}, want: true},
+		"included, none": {include: true, listed: []model.Workspace{{ID: 1}}, want: false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newTestController(t)
+			e.repo.EXPECT().ListWorkspaces(gomock.Any(), testUserID, tc.include).Return(tc.listed, nil)
+			if !tc.include {
+				e.repo.EXPECT().HasArchivedWorkspaces(gomock.Any(), testUserID).Return(tc.want, nil)
+			}
+			e.repo.EXPECT().ListLiveSessionsByUser(gomock.Any(), testUserID).Return(nil, nil).AnyTimes()
+			rs, err := e.controller.ListWorkspaces(context.Background(), entity.ListWorkspacesRequest{UserID: testUserIDStr, IncludeArchived: tc.include})
+			if err != nil || rs.HasArchived != tc.want {
+				t.Errorf("HasArchived = %v, %v; want %v", rs, err, tc.want)
+			}
+		})
 	}
 }
 

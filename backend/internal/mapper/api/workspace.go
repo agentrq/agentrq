@@ -76,7 +76,7 @@ func FromListWorkspacesResponseEntityToHTTPResponse(rs *entity.ListWorkspacesRes
 	for i, p := range rs.Workspaces {
 		workspaces[i] = fromEntityWorkspaceToView(p, mcpURL)
 	}
-	payload, _ := json.Marshal(view.ListWorkspacesResponse{Workspaces: workspaces})
+	payload, _ := json.Marshal(view.ListWorkspacesResponse{Workspaces: workspaces, HasArchived: &rs.HasArchived})
 	return payload
 }
 

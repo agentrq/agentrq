@@ -73,6 +73,7 @@ type Repository interface {
 	ListWorkspacesByActivity(ctx context.Context, userID int64) ([]model.Workspace, error)
 	RedeemOAuthCode(ctx context.Context, redemption model.OAuthCodeRedemption, expired time.Time) (bool, error)
 	ListWorkspaces(ctx context.Context, userID int64, includeArchived bool) ([]model.Workspace, error)
+	HasArchivedWorkspaces(ctx context.Context, userID int64) (bool, error)
 	DeleteWorkspace(ctx context.Context, id int64, userID int64) ([]model.TaskAttachment, error)
 	UpdateWorkspace(ctx context.Context, p model.Workspace, columns ...string) (model.Workspace, error)
 	UpdateWorkspaceNotifications(ctx context.Context, p model.Workspace, merge func(stored datatypes.JSON) datatypes.JSON, columns ...string) (model.Workspace, error)
@@ -809,6 +810,13 @@ func (r *repository) ListWorkspaces(ctx context.Context, userID int64, includeAr
 	}
 	err := query.Order("created_at desc").Find(&workspaces).Error
 	return workspaces, err
+}
+
+// HasArchivedWorkspaces reports whether any of the user's workspaces is archived.
+func (r *repository) HasArchivedWorkspaces(ctx context.Context, userID int64) (bool, error) {
+	var n int64
+	err := r.conn(ctx).Model(&model.Workspace{}).Where("user_id = ? AND archived_at IS NOT NULL", userID).Count(&n).Error
+	return n > 0, err
 }
 
 // ListWorkspacesByActivity lists the user's workspaces that are not archived,

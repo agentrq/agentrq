@@ -4,8 +4,9 @@
   SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 -->
 
-<!-- The archived workspaces, folded at the end of the sidebar's list. The
-     store holds none of them, so they are asked for once it is opened. -->
+<!-- The archived workspaces, folded at the end of the sidebar's list, which
+     draws this only where there are some. The store holds none of them, so they
+     are asked for once it is opened. -->
 <script setup>
 import { ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
