@@ -41,14 +41,14 @@ const FAMILY = [
 const settle = () => new Promise((r) => setTimeout(r, 30))
 let app, el, store
 
-async function open(path, component = WorkspaceDetailView) {
+async function open(path, component = WorkspaceDetailView, workspaces = FAMILY) {
   go(path)
   el = document.body.appendChild(document.createElement('div'))
   app = createApp({ render: () => h(component) })
   const pinia = createPinia()
   app.use(pinia)
   store = useWorkspaceStore(pinia)
-  store.workspaces = FAMILY.map((w) => ({ ...w }))
+  store.workspaces = workspaces.map((w) => ({ ...w }))
   app.component('RouterView', { render: () => h('div', { 'data-test': 'open-task' }) })
   app.component('RouterLink', { props: ['to'], setup: (p, { slots }) => () => h('a', {}, slots.default?.()) })
   app.directive('click-outside', {})
@@ -187,6 +187,36 @@ describe("a workspace's page", () => {
     app.unmount()
     await open('/workspaces/f2/board')
     expect(router.replace).toHaveBeenLastCalledWith({ path: '/workspaces/p1/board', query: {} })
+  })
+
+  it('keeps its board\'s header while a fork\'s card is open beside it', async () => {
+    await open('/workspaces/p1/board')
+    api.getWorkspace.mockClear()
+    go('/workspaces/f2/board/chat/b')
+    await settle()
+    expect($('h1').textContent).toMatch(/^\s*ops\s*\/\s*Board\s*$/)
+    expect(api.getWorkspace).not.toHaveBeenCalled()
+    $('[title="New Task"]').click()
+    expect(router.push).toHaveBeenLastCalledWith('/workspaces/p1/tasks/new')
+    expect(router.replace).not.toHaveBeenCalled()
+  })
+
+  it('names the parent on a board link to a fork\'s card once the list is read', async () => {
+    await open('/workspaces/f2/board/chat/b', WorkspaceDetailView, [])
+    store.workspaces = FAMILY.map((w) => ({ ...w }))
+    await settle()
+    expect($('h1').textContent).toMatch(/^\s*ops\s*\/\s*Board\s*$/)
+  })
+
+  it('gives a phone the fork\'s task itself, in the fork', async () => {
+    const width = window.innerWidth
+    window.innerWidth = 390
+    try {
+      await open('/workspaces/f2/board/chat/b')
+    } finally {
+      window.innerWidth = width
+    }
+    expect(router.replace).toHaveBeenCalledWith('/workspaces/f2/tasks/b')
   })
 
   it('leads from a fork to its parent\'s analytics, by the button and by the address', async () => {

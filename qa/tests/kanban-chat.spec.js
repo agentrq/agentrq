@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 import { test, expect } from '../lib/fixtures.js'
-import { createTask, replyToTask, unique, watchTraffic } from '../lib/app.js'
+import { createTask, forkWorkspace, mergeFork, replyToTask, setTaskStatus, unique, watchTraffic } from '../lib/app.js'
 
 test('a Kanban card opens its task chat beside the board, and the back arrow closes it', async ({ page, workspace }) => {
   const traffic = watchTraffic(page)
@@ -56,5 +56,36 @@ test('a workspace board opens a card\'s chat beside it, hiding the Scheduled col
   await expect(page).toHaveURL(`/workspaces/${workspace.id}/board`)
   await expect(chat, 'the chat column, closed').toHaveCount(0)
   await expect(scheduled, 'the Scheduled column, back').toBeVisible()
+  traffic.expectClean({ allow: ['404 /plan'] })
+})
+
+test('a fork\'s card opens beside its workspace\'s own board, never one of the fork\'s', async ({ page, workspace }) => {
+  const traffic = watchTraffic(page)
+  const fork = await forkWorkspace(page, workspace.id, `${workspace.name}-try`)
+  const own = await createTask(page, workspace.id, unique('a card of the workspace itself'), 'notstarted', { assignee: 'human' })
+  const task = await createTask(page, fork.id, unique('a card of its fork'), 'notstarted', { assignee: 'human' })
+  await page.goto(`/workspaces/${workspace.id}/board`)
+
+  const ownCard = page.locator('[draggable]', { hasText: own.title })
+  const card = page.locator('[draggable]', { hasText: task.title })
+  const heading = page.locator('[data-test="workspace-header"] h1')
+  await expect(ownCard).toBeVisible()
+  await card.click()
+  await expect(page).toHaveURL(`/workspaces/${fork.id}/board/chat/${task.id}`)
+  const chat = page.locator('[data-pano-chat]')
+  await expect(chat.locator('[data-test="task-back"]')).toBeVisible()
+  await page.screenshot({ path: test.info().outputPath('fork-board-chat.png') })
+  await expect(ownCard, 'the workspace\'s own card, still on the board').toBeVisible()
+  await expect(heading, 'the workspace\'s name, not the fork\'s').toHaveText(new RegExp(`^${workspace.name}\\s*/\\s*Board$`))
+
+  await page.reload()
+  await expect(ownCard, 'the same board, opened from the link').toBeVisible()
+  await expect(heading).toHaveText(new RegExp(`^${workspace.name}\\s*/\\s*Board$`))
+
+  await chat.locator('[data-test="task-back"]').click()
+  await expect(page).toHaveURL(`/workspaces/${workspace.id}/board`)
+  await expect(ownCard).toBeVisible()
+  await setTaskStatus(page, fork.id, task.id, 'completed')
+  await mergeFork(page, fork.id)
   traffic.expectClean({ allow: ['404 /plan'] })
 })
