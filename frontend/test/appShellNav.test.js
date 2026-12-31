@@ -40,6 +40,7 @@ vi.mock('../src/components/DesktopTitleBar.vue', () => ({
 
 const { default: App } = await import('../src/App.vue')
 const { usePlatformStore } = await import('../src/stores/platformStore')
+const { TOOLBAR_ICONS } = await import('../src/utils/toolbarIcons')
 
 let app, el
 afterEach(() => { app?.unmount(); el?.remove(); nav.push.mockClear() })
@@ -78,6 +79,11 @@ describe('the shell without a workspaces page', () => {
     await nextTick()
     expect($('[data-test=sidebar-unfold-workspaces]')).toBe(null)
     expect($('[data-test=sidebar-workspace]')).not.toBe(null)
+  })
+
+  it('draws Analytics with the icon a workspace\'s own Analytics button has', async () => {
+    await mount()
+    expect($('a[href="/analytics"] path').getAttribute('d')).toBe(TOOLBAR_ICONS.analytics)
   })
 
   it('lights Analytics on its page, and titles the page', async () => {

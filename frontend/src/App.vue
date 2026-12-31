@@ -208,7 +208,7 @@
                 $route.path.startsWith('/analytics') ? 'bg-gray-200 dark:bg-zinc-800 text-black dark:text-white' : 'text-gray-500 dark:text-zinc-400 hover:bg-gray-200 dark:hover:bg-zinc-700 hover:text-gray-900 dark:hover:text-zinc-50'
               ]">
             <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M4 20V10m5.33 10V4m5.34 16v-7M20 20V8" />
+              <path stroke-linecap="round" stroke-linejoin="round" :d="TOOLBAR_ICONS.analytics" />
             </svg>
             <span v-if="!isCollapsed || isMobileMenuOpen">Analytics</span>
           </router-link>
@@ -647,6 +647,7 @@ import { usePageMode } from './composables/usePageMode'
 import { stripMode } from './pageModes'
 import { shellPartsOn, shellSignInPaths } from './shellParts'
 import { MACHINE_ICON, WORKSPACE_ICON } from './utils/icons'
+import { TOOLBAR_ICONS } from './utils/toolbarIcons'
 import { useTasksPage } from './composables/useTaskView'
 import { coalesce, currentTask, indexOverview } from './composables/useWorkspaceOverview'
 import { setBadge, waitingOnYou } from './composables/useAppBadge'
