@@ -146,6 +146,33 @@ describe('useWorkspaceTerminal', () => {
     expect(t.offered.value).toBe(false)
   })
 
+  it('never offers one workspace the terminal of another it was asked for before', async () => {
+    const answers = {}
+    const fetchWorkspaceSession = vi.fn((id) => new Promise((resolve) => { answers[id] = resolve }))
+    const { t, workspaceId, settle } = harness({ fetchWorkspaceSession })
+    await settle()
+    answers.ws1({ ...RUNNING })
+    await settle()
+    expect(t.to.value).toBe('/sessions/s77')
+
+    workspaceId.value = 'ws2'
+    await settle()
+    expect(t.to.value).toBe('') // not known yet, so not ws1's
+    expect(t.loading.value).toBe(true)
+    workspaceId.value = 'ws3'
+    await settle()
+    answers.ws3({ ...RUNNING, id: 's3' })
+    await settle()
+    answers.ws2({ ...RUNNING, id: 's2' }) // late
+    await settle()
+    expect(t.to.value).toBe('/sessions/s3')
+
+    workspaceId.value = null
+    await settle()
+    expect(t.to.value).toBe('')
+    expect(t.loading.value).toBe(false)
+  })
+
   it('re-asks when an agent connects, which is what brings the button', async () => {
     const fetchWorkspaceSession = vi
       .fn()

@@ -9,10 +9,10 @@ import { canFork, isFork, mergeBlockedReason, parentName } from './useWorkspaceF
  * What a right-click on a sidebar workspace offers.
  *
  * The same shape as `useTaskContextMenu`, so `ContextMenu.vue` draws both. A
- * workspace offers Fork; a fork offers a new task of its own, and Merge
- * instead of Fork, because a fork cannot have forks of its own and merging is
- * the only way out of one. An archived workspace offers none of them, so its
- * menu is empty and never opens.
+ * workspace offers Fork; a fork offers a new task of its own, its agent's
+ * terminal, and Merge instead of Fork, because a fork cannot have forks of its
+ * own and merging is the only way out of one. An archived workspace offers none
+ * of them, so its menu is empty and never opens.
  */
 
 /** The items AgentRQ itself offers on a workspace. */
@@ -23,11 +23,17 @@ export const BUILT_IN_ITEMS = [{ key: 'fork', label: 'Fork workspace' }];
  *
  * Merge is listed even while blocked, disabled with the reason beside it: a
  * menu that silently lacked it would leave somebody looking for the way out.
+ * The terminal likewise; `terminal` is its `{ to, loading }`.
  */
-export function workspaceMenuItems(ws, workspaces = []) {
+export function workspaceMenuItems(ws, workspaces = [], { to = '', loading = false } = {}) {
   if (isFork(ws)) {
     const reason = mergeBlockedReason(ws);
     return [{ key: 'newTask', label: 'New task' }, {
+      key: 'terminal',
+      label: 'Open terminal',
+      disabled: !to,
+      detail: to || loading ? '' : 'No agent terminal is running',
+    }, {
       key: 'merge',
       label: `Merge into ${parentName(ws, workspaces)}`,
       disabled: !!reason,
@@ -42,14 +48,15 @@ export function workspaceMenuItems(ws, workspaces = []) {
  *
  * `workspaces` is a getter so the items follow the list: the menu refreshes it
  * on open, and a task that finished a moment ago should enable Merge without
- * the menu being opened again.
+ * the menu being opened again. `terminal` is one for the same reason: it is
+ * asked for as the menu opens.
  */
-export function useWorkspaceContextMenu({ workspaces = () => [], onOpen = () => {} } = {}) {
+export function useWorkspaceContextMenu({ workspaces = () => [], terminal = () => ({}), onOpen = () => {} } = {}) {
   const state = reactive({ show: false, x: 0, y: 0, workspace: null, keyboard: false });
 
   return {
     menu: computed(() => state),
-    items: computed(() => workspaceMenuItems(state.workspace, workspaces())),
+    items: computed(() => workspaceMenuItems(state.workspace, workspaces(), terminal())),
 
     /** From a right-click, at the pointer. Nothing opens for a workspace with no items. */
     open(event, ws) {
@@ -78,7 +85,7 @@ export function useWorkspaceContextMenu({ workspaces = () => [], onOpen = () => 
     select(key) {
       const ws = state.workspace;
       state.show = false;
-      const item = workspaceMenuItems(ws, workspaces()).find((i) => i.key === key);
+      const item = workspaceMenuItems(ws, workspaces(), terminal()).find((i) => i.key === key);
       if (!ws || !item || item.disabled) return null;
       return { key, workspace: ws };
     },

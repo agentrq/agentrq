@@ -26,8 +26,10 @@ const fetchWorkspaces = vi.fn(() => Promise.resolve({ workspaces: workspaceList 
 const forkWorkspace = vi.fn(() => Promise.resolve({ workspace: { id: 'f9', name: 'ops fork' } }))
 const mergeFork = vi.fn(() => Promise.resolve({ parentId: 'p1', movedTasks: 2 }))
 const fetchTaskCounts = vi.fn(() => Promise.resolve({ ongoing: 0, notstarted: 0, scheduled: 0, completed: 2 }))
+const fetchWorkspaceSession = vi.fn(async () => null)
 vi.mock('../src/api', async (importOriginal) => ({
   ...(await importOriginal()),
+  fetchWorkspaceSession: (...a) => fetchWorkspaceSession(...a),
   fetchWorkspaces: (...a) => fetchWorkspaces(...a),
   forkWorkspace: (...a) => forkWorkspace(...a),
   mergeFork: (...a) => mergeFork(...a),
@@ -222,12 +224,12 @@ describe('the sidebar', () => {
     await settle()
     el.querySelector('[aria-label="ops try actions"]').click()
     await settle()
-    expect(menuButtons().map((b) => text(b.querySelector('span')))).toEqual(['New task', 'Merge into ops'])
+    expect(menuButtons().map((b) => text(b.querySelector('span')))).toEqual(['New task', 'Open terminal', 'Merge into ops'])
     document.body.querySelector('[role=menu]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     await settle()
     el.querySelector('[data-test=sidebar-fork] a').dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true }))
     await settle()
-    expect(menuButtons()).toHaveLength(2)
+    expect(menuButtons()).toHaveLength(3)
   })
 
   it('shows its forks when what it remembered cannot be read', async () => {
@@ -299,7 +301,7 @@ describe('the sidebar', () => {
     await settle()
     el.querySelector('[data-test=sidebar-fork] a').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
     await settle()
-    const [, merge] = menuButtons()
+    const [, , merge] = menuButtons()
     expect([...merge.querySelectorAll('span')].map(text)).toEqual(['Merge into ops', '2 tasks are not finished'])
     expect(merge.disabled).toBe(true)
     merge.click()
@@ -319,12 +321,35 @@ describe('the sidebar', () => {
     expect(menuButtons()).toHaveLength(0)
   })
 
+  it('opens the terminal of the fork\'s agent, asked for only as the fork\'s menu opens', async () => {
+    fetchWorkspaceSession.mockResolvedValueOnce({ id: 's7', kind: 'claude-code', status: 'running', workspaceId: 'f1' })
+    const { el } = sidebar()
+    await settle()
+    el.querySelector('[aria-label="ops actions"]').click()
+    await settle()
+    expect(fetchWorkspaceSession).not.toHaveBeenCalled()
+    el.querySelector('[aria-label="ops try actions"]').click()
+    await settle()
+    expect(fetchWorkspaceSession).toHaveBeenCalledExactlyOnceWith('f1')
+    menuButtons()[1].click()
+    await settle()
+    expect(push).toHaveBeenCalledExactlyOnceWith('/sessions/s7')
+    expect(menuButtons()).toHaveLength(0)
+
+    // Its agent stopped since: the menu says so, and opens nothing.
+    el.querySelector('[aria-label="ops try actions"]').click()
+    await settle()
+    const item = menuButtons()[1]
+    expect([...item.querySelectorAll('span')].map(text)).toEqual(['Open terminal', 'No agent terminal is running'])
+    expect(item.disabled).toBe(true)
+  })
+
   it('confirms a merge with what will happen, then says how many moved and goes to the parent', async () => {
     const { el } = sidebar()
     await settle()
     el.querySelector('[data-test=sidebar-fork] a').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
     await settle()
-    menuButtons()[1].click()
+    menuButtons()[2].click()
     await settle()
     const dialog = document.body.querySelector('[data-test=merge-modal]')
     expect(text(dialog.querySelector('h3'))).toBe('Merge into ops')
@@ -344,7 +369,7 @@ describe('the sidebar', () => {
     const open = async () => {
       el.querySelector('[data-test=sidebar-fork] a').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
       await settle()
-      menuButtons()[1].click()
+      menuButtons()[2].click()
       await settle()
       return document.body.querySelector('[data-test=merge-modal]')
     }
@@ -372,7 +397,7 @@ describe('the sidebar', () => {
     await settle()
     el.querySelector('[data-test=sidebar-fork] a').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
     await settle()
-    menuButtons()[1].click()
+    menuButtons()[2].click()
     await settle()
     const dialog = document.body.querySelector('[data-test=merge-modal]')
     expect(dialog.querySelector('[data-test=merge-delete-folder]')).toBe(null)
@@ -387,7 +412,7 @@ describe('the sidebar', () => {
     await settle()
     el.querySelector('[data-test=sidebar-fork] a').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
     await settle()
-    menuButtons()[1].click()
+    menuButtons()[2].click()
     await settle()
     ;[...document.body.querySelectorAll('[data-test=merge-modal] button')].find((b) => text(b) === 'Merge').click()
     await settle()
