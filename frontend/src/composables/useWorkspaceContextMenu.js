@@ -9,9 +9,10 @@ import { canFork, isFork, mergeBlockedReason, parentName } from './useWorkspaceF
  * What a right-click on a sidebar workspace offers.
  *
  * The same shape as `useTaskContextMenu`, so `ContextMenu.vue` draws both. A
- * workspace offers Fork; a fork offers Merge instead, because a fork cannot
- * have forks of its own and merging is the only way out of one. An archived
- * workspace offers neither, so its menu is empty and never opens.
+ * workspace offers Fork; a fork offers a new task of its own, and Merge
+ * instead of Fork, because a fork cannot have forks of its own and merging is
+ * the only way out of one. An archived workspace offers none of them, so its
+ * menu is empty and never opens.
  */
 
 /** The items AgentRQ itself offers on a workspace. */
@@ -26,7 +27,7 @@ export const BUILT_IN_ITEMS = [{ key: 'fork', label: 'Fork workspace' }];
 export function workspaceMenuItems(ws, workspaces = []) {
   if (isFork(ws)) {
     const reason = mergeBlockedReason(ws);
-    return [{
+    return [{ key: 'newTask', label: 'New task' }, {
       key: 'merge',
       label: `Merge into ${parentName(ws, workspaces)}`,
       disabled: !!reason,

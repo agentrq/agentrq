@@ -9,10 +9,10 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { createApp, h, ref } from 'vue'
+import { createApp, h, reactive, ref } from 'vue'
 import { createPinia } from 'pinia'
 
-const route = { params: { id: 'p1' }, query: {} }
+const route = reactive({ params: { id: 'p1' }, query: {} })
 const push = vi.fn()
 vi.mock('vue-router', () => ({ useRoute: () => route, useRouter: () => ({ push }) }))
 vi.mock('../src/composables/useSpeechToText', () => ({
@@ -54,8 +54,8 @@ const { nameUntitledTask } = await import('../src/composables/useUntitledTaskTit
 
 const settle = () => new Promise((r) => setTimeout(r, 30))
 let app, el
-async function open(params) {
-  route.params = params
+async function open(params, query = {}) {
+  Object.assign(route, { params, query })
   el = document.body.appendChild(document.createElement('div'))
   app = createApp({ render: () => h(TaskFormView) })
   const pinia = createPinia()
@@ -161,6 +161,63 @@ describe('which fork takes a new task', () => {
     api.getTask.mockResolvedValue({ task: { id: 't1', title: 'Nightly', body: 'Run', assignee: 'agent', cronSchedule: '0 0 * * *' } })
     await open({ id: 'f1', taskId: 't1' })
     expect(picker()).toBe(null)
+  })
+})
+
+describe('opened for a fork, with ?fork=', () => {
+  it('has it picked, and sends it the task from its parent\'s form', async () => {
+    await open({ id: 'p1' }, { fork: 'f1' })
+    expect(says()).toBe('Goes to one')
+    expect(api.getWorkspace).toHaveBeenCalledExactlyOnceWith('f1')
+    await write('Try the other layout')
+    await send()
+    const sent = api.createTask.mock.calls[0]
+    expect([sent[0], sent[7]]).toEqual(['f1', true])
+    expect(push).toHaveBeenCalledExactlyOnceWith('/workspaces/p1')
+  })
+
+  it('changes to another fork asked for while it is open, and keeps what was written', async () => {
+    await open({ id: 'p1' }, { fork: 'f1' })
+    await write('Try the other layout')
+    route.query = { fork: 'f2' }
+    await settle()
+    expect([says(), el.querySelector('#taskForm textarea').value]).toEqual(['Goes to two', 'Try the other layout'])
+    route.query = {}
+    await settle()
+    expect(says()).toBe('Goes to two')
+    Object.assign(route, { params: { id: 'w1' }, query: { fork: 'f1' } })
+    await settle()
+    expect(says()).toBe('Goes to two')
+  })
+
+  it('goes to the parent when the fork was merged since', async () => {
+    api.getWorkspace.mockImplementationOnce(() => Promise.reject(Object.assign(new Error('not found'), { status: 404 })))
+    await open({ id: 'p1' }, { fork: 'gone' })
+    expect(says()).toBe('Goes to ops')
+    expect(push).not.toHaveBeenCalled()
+    await write('Go')
+    await send()
+    expect(api.createTask.mock.calls[0][0]).toBe('p1')
+  })
+
+  it('leaves a parent that is gone too, as before', async () => {
+    api.getWorkspace.mockImplementation(() => Promise.reject(Object.assign(new Error('not found'), { status: 404 })))
+    await open({ id: 'p1' }, { fork: 'gone' })
+    expect(push).toHaveBeenCalledExactlyOnceWith('/workspaces/p1')
+  })
+
+  it('stays on the fork when reading it fails any other way', async () => {
+    api.getWorkspace.mockImplementation(() => Promise.reject(Object.assign(new Error('not allowed'), { status: 403 })))
+    await open({ id: 'p1' }, { fork: 'f1' })
+    expect(says()).toBe('Goes to one')
+    expect(api.getWorkspace).toHaveBeenCalledExactlyOnceWith('f1')
+    expect(push).not.toHaveBeenCalled()
+  })
+
+  it('means nothing to a task that already has its workspace', async () => {
+    api.getTask.mockResolvedValue({ task: { id: 't1', title: 'Nightly', body: 'Run', assignee: 'agent', cronSchedule: '0 0 * * *' } })
+    await open({ id: 'p1', taskId: 't1' }, { fork: 'f1' })
+    expect(api.getTask).toHaveBeenCalledWith('p1', 't1')
   })
 })
 

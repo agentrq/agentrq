@@ -191,12 +191,12 @@ describe('the sidebar', () => {
     await settle()
     el.querySelector('[aria-label="ops try actions"]').click()
     await settle()
-    expect(menuButtons().map((b) => text(b.querySelector('span')))).toEqual(['Merge into ops'])
+    expect(menuButtons().map((b) => text(b.querySelector('span')))).toEqual(['New task', 'Merge into ops'])
     document.body.querySelector('[role=menu]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     await settle()
     el.querySelector('[data-test=sidebar-fork] a').dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true }))
     await settle()
-    expect(menuButtons()).toHaveLength(1)
+    expect(menuButtons()).toHaveLength(2)
   })
 
   it('shows its forks when what it remembered cannot be read', async () => {
@@ -268,7 +268,7 @@ describe('the sidebar', () => {
     await settle()
     el.querySelector('[data-test=sidebar-fork] a').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
     await settle()
-    const [merge] = menuButtons()
+    const [, merge] = menuButtons()
     expect([...merge.querySelectorAll('span')].map(text)).toEqual(['Merge into ops', '2 tasks are not finished'])
     expect(merge.disabled).toBe(true)
     merge.click()
@@ -276,12 +276,24 @@ describe('the sidebar', () => {
     expect(document.body.querySelector('[data-test=merge-modal]')).toBe(null)
   })
 
+  it('opens the parent\'s new task form on the fork, though an unfinished task holds its merge', async () => {
+    const busy = { ...FORK, unfinishedTasks: 2 }
+    const { el } = mount(SidebarWorkspaces, { workspaces: [PARENT, busy] }, [PARENT, busy])
+    await settle()
+    el.querySelector('[aria-label="ops try actions"]').click()
+    await settle()
+    menuButtons()[0].click()
+    await settle()
+    expect(push).toHaveBeenCalledExactlyOnceWith({ path: '/workspaces/p1/tasks/new', query: { fork: 'f1' } })
+    expect(menuButtons()).toHaveLength(0)
+  })
+
   it('confirms a merge with what will happen, then says how many moved and goes to the parent', async () => {
     const { el } = sidebar()
     await settle()
     el.querySelector('[data-test=sidebar-fork] a').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
     await settle()
-    menuButtons()[0].click()
+    menuButtons()[1].click()
     await settle()
     const dialog = document.body.querySelector('[data-test=merge-modal]')
     expect(text(dialog.querySelector('h3'))).toBe('Merge into ops')
@@ -301,7 +313,7 @@ describe('the sidebar', () => {
     const open = async () => {
       el.querySelector('[data-test=sidebar-fork] a').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
       await settle()
-      menuButtons()[0].click()
+      menuButtons()[1].click()
       await settle()
       return document.body.querySelector('[data-test=merge-modal]')
     }
@@ -329,7 +341,7 @@ describe('the sidebar', () => {
     await settle()
     el.querySelector('[data-test=sidebar-fork] a').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
     await settle()
-    menuButtons()[0].click()
+    menuButtons()[1].click()
     await settle()
     const dialog = document.body.querySelector('[data-test=merge-modal]')
     expect(dialog.querySelector('[data-test=merge-delete-folder]')).toBe(null)
@@ -344,7 +356,7 @@ describe('the sidebar', () => {
     await settle()
     el.querySelector('[data-test=sidebar-fork] a').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
     await settle()
-    menuButtons()[0].click()
+    menuButtons()[1].click()
     await settle()
     ;[...document.body.querySelectorAll('[data-test=merge-modal] button')].find((b) => text(b) === 'Merge').click()
     await settle()

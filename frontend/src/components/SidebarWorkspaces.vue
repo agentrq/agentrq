@@ -107,6 +107,8 @@ function onWorkspaceMenuSelect(key) {
   const chosen = workspaceMenu.select(key)
   if (chosen?.key === 'fork') forkActions.startFork(chosen.workspace)
   if (chosen?.key === 'merge') forkActions.startMerge(chosen.workspace)
+  // A fork's tasks are its parent's list's, so the parent's form, on that fork.
+  if (chosen?.key === 'newTask') router.push({ path: `/workspaces/${listWorkspaceId(chosen.workspace)}/tasks/new`, query: { fork: chosen.workspace.id } })
 }
 </script>
 
@@ -114,7 +116,7 @@ function onWorkspaceMenuSelect(key) {
   <div class="space-y-0.5">
     <!-- Each workspace heads a tree: its own current task, then each fork with
          its own, hung on a rail. A task opens the task. The row's menu (right-click, its ⋯ button, or Shift+F10) forks a
-         workspace, or merges a fork back. -->
+         workspace, or gives a fork a new task or merges it back. -->
     <div v-for="group in workspaceGroups" :key="group.workspace.id" class="pb-1" data-test="sidebar-group">
       <SidebarWorkspaceRow v-for="ws in [group.workspace]" :key="ws.id" data-test="sidebar-workspace" :to="workspacePath(ws)" :name="toKebabCase(ws.name)"
           :open="isOpen(ws) && !isTaskOpen(ws)" :working="workingIn(group)" :of="group.forks.length + 1" :queued="activityOf(ws).queued"
