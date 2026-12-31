@@ -28,8 +28,9 @@ defineProps({
 </script>
 
 <template>
-  <div class="relative group/row pl-[30px]">
-    <!-- The rail: an elbow into each row, carried on past every row but the last. -->
+  <div class="relative group/row pl-[30px] py-px">
+    <!-- The space between rows is padding, so the rail runs through it.
+         The rail: an elbow into each row, carried on past every row but the last. -->
     <span class="absolute left-4 w-2.5 border-l border-b rounded-bl-md border-gray-300 dark:border-zinc-700" :class="first ? '-top-1 h-[calc(50%+4px)]' : 'top-0 h-1/2'" aria-hidden="true"></span>
     <span v-if="!last" class="absolute left-4 inset-y-0 border-l border-gray-300 dark:border-zinc-700" aria-hidden="true"></span>
     <div class="flex items-center h-7 rounded-md text-xs transition-all duration-150"

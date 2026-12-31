@@ -29,7 +29,7 @@ import { SIDEBAR_ROW_BUTTON } from '../utils/formStyles'
 import { useFoldedRows } from '../composables/useFoldedRows'
 import { useToasts } from '../composables/useToasts'
 import { useFormat } from '../composables/useFormat'
-import { currentTask, lastCompletedTask, sidebarActivity, workspaceDot } from '../composables/useWorkspaceOverview'
+import { currentTask, nextOrLastTask, sidebarActivity, workspaceDot } from '../composables/useWorkspaceOverview'
 import { useTasksPage } from '../composables/useTaskView'
 
 const props = defineProps({
@@ -52,8 +52,8 @@ const workspacePath = (ws) => (isFork(ws) && !ws.agentConnected
   ? `/workspaces/${ws.id}`
   : `/workspaces/${listWorkspaceId(ws)}${opensBoard.value ? '/board' : ''}`)
 const currentOf = (ws) => currentTask(props.overview.get(ws.id)?.tasks)
-// The task a row names: the current one, else the last a fork completed.
-const shownOf = (ws) => currentOf(ws) ?? (isFork(ws) ? lastCompletedTask(props.overview.get(ws.id)?.tasks) : null)
+// The task a row names: the current one, else a fork's next, else its last.
+const shownOf = (ws) => currentOf(ws) ?? (isFork(ws) ? nextOrLastTask(props.overview.get(ws.id)?.tasks) : null)
 const taskPath = (ws) => `/workspaces/${ws.id}/tasks/${shownOf(ws).id}`
 const isOpen = (ws) => route.path.startsWith(`/workspaces/${ws.id}`)
 const isTaskOpen = (ws) => !!currentOf(ws) && route.path === taskPath(ws)
@@ -117,7 +117,7 @@ function onWorkspaceMenuSelect(key) {
 <template>
   <div class="space-y-0.5">
     <!-- Each workspace heads a tree: its own current task, then each fork with
-         its own or the last it completed, hung on a rail. A task opens the task. The row's menu (right-click, its ⋯ button, or Shift+F10) forks a
+         its own, its next or its last, hung on a rail. A task opens the task. The row's menu (right-click, its ⋯ button, or Shift+F10) forks a
          workspace, or gives a fork a new task or merges it back. -->
     <div v-for="group in workspaceGroups" :key="group.workspace.id" class="pb-1" data-test="sidebar-group">
       <SidebarWorkspaceRow v-for="ws in [group.workspace]" :key="ws.id" data-test="sidebar-workspace" :to="workspacePath(ws)" :name="toKebabCase(ws.name)"
