@@ -198,7 +198,7 @@ func waitFor(t *testing.T, cond func() bool, msg string) {
 
 func TestStartRunsTheResolvedCommandInTheWorkspaceFolder(t *testing.T) {
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 
 	req := claudeRequest(t, 1)
 	sess, err := s.Start(t.Context(), "work", req)
@@ -228,7 +228,7 @@ func TestAnAgentStartsWithGitsPromptOff(t *testing.T) {
 	os.Unsetenv("GIT_TERMINAL_PROMPT")
 	t.Setenv("AGENTRQ_TEST_INHERITED", "yes")
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 	if _, err := s.Start(t.Context(), "work", claudeRequest(t, 1)); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
@@ -262,7 +262,7 @@ func TestGitEnvKeepsAPromptSettingAlreadyMade(t *testing.T) {
 // rejected request leaves nothing behind.
 func TestAnUnknownKindNeverSpawnsAnything(t *testing.T) {
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 
 	req := claudeRequest(t, 1)
 	req.Kind = "bash"
@@ -277,43 +277,9 @@ func TestAnUnknownKindNeverSpawnsAnything(t *testing.T) {
 	}
 }
 
-// The whole-machine cap is the one that protects anything: two accounts that
-// cannot see each other will otherwise exhaust a box neither believes it is
-// overloading.
-func TestCapsRefuseFurtherSessions(t *testing.T) {
-	t.Run("whole machine", func(t *testing.T) {
-		st := &recordingStarter{}
-		s := New(st.start, 0, 2)
-		for i := uint64(1); i <= 2; i++ {
-			if _, err := s.Start(t.Context(), "work", claudeRequest(t, i)); err != nil {
-				t.Fatalf("Start %d: %v", i, err)
-			}
-		}
-		// A different profile must not get past the machine-wide cap.
-		if _, err := s.Start(t.Context(), "other", claudeRequest(t, 3)); !errors.Is(err, ErrAtCapacity) {
-			t.Errorf("error = %v, want ErrAtCapacity", err)
-		}
-	})
-
-	t.Run("per profile", func(t *testing.T) {
-		st := &recordingStarter{}
-		s := New(st.start, 1, 10)
-		if _, err := s.Start(t.Context(), "work", claudeRequest(t, 1)); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := s.Start(t.Context(), "work", claudeRequest(t, 2)); !errors.Is(err, ErrAtCapacity) {
-			t.Errorf("error = %v, want ErrAtCapacity", err)
-		}
-		// Another profile still has room.
-		if _, err := s.Start(t.Context(), "personal", claudeRequest(t, 3)); err != nil {
-			t.Errorf("a different profile was refused: %v", err)
-		}
-	})
-}
-
 func TestDuplicateSessionIDIsRefused(t *testing.T) {
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 	if _, err := s.Start(t.Context(), "work", claudeRequest(t, 1)); err != nil {
 		t.Fatal(err)
 	}
@@ -326,7 +292,7 @@ func TestDuplicateSessionIDIsRefused(t *testing.T) {
 // machine slowly refuses everything.
 func TestAFailedStartReleasesItsSlot(t *testing.T) {
 	st := &recordingStarter{err: errors.New("no pty for you")}
-	s := New(st.start, 0, 1)
+	s := limited(st, 1)
 
 	if _, err := s.Start(t.Context(), "work", claudeRequest(t, 1)); err == nil {
 		t.Fatal("expected the start to fail")
@@ -343,7 +309,7 @@ func TestAFailedStartReleasesItsSlot(t *testing.T) {
 
 func TestExitIsRecordedWithItsCode(t *testing.T) {
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 	sess, err := s.Start(t.Context(), "work", claudeRequest(t, 1))
 	if err != nil {
 		t.Fatal(err)
@@ -363,7 +329,7 @@ func TestExitIsRecordedWithItsCode(t *testing.T) {
 // confusing answer, so a finished session stays until it is forgotten.
 func TestAFinishedSessionIsStillReadable(t *testing.T) {
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 	if _, err := s.Start(t.Context(), "work", claudeRequest(t, 1)); err != nil {
 		t.Fatal(err)
 	}
@@ -382,7 +348,7 @@ func TestAFinishedSessionIsStillReadable(t *testing.T) {
 
 func TestKill(t *testing.T) {
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 	sess, err := s.Start(t.Context(), "work", claudeRequest(t, 1))
 	if err != nil {
 		t.Fatal(err)
@@ -414,7 +380,7 @@ func TestKill(t *testing.T) {
 // kill is the cause, and the exit is its consequence.
 func TestKillWinsOverTheExitItCauses(t *testing.T) {
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 	sess, err := s.Start(t.Context(), "work", claudeRequest(t, 1))
 	if err != nil {
 		t.Fatal(err)
@@ -432,7 +398,7 @@ func TestKillWinsOverTheExitItCauses(t *testing.T) {
 // nothing can kill.
 func TestForgetOnlyDropsFinishedSessions(t *testing.T) {
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 	if _, err := s.Start(t.Context(), "work", claudeRequest(t, 1)); err != nil {
 		t.Fatal(err)
 	}
@@ -460,7 +426,7 @@ func TestForgetOnlyDropsFinishedSessions(t *testing.T) {
 // before the process does.
 func TestMCPConfigIsWrittenBeforeTheProcessStarts(t *testing.T) {
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 	req := claudeRequest(t, 1)
 
 	if _, err := s.Start(t.Context(), "work", req); err != nil {
@@ -479,7 +445,7 @@ func TestMCPConfigIsWrittenBeforeTheProcessStarts(t *testing.T) {
 // .mcp.json". This test used to assert the opposite.
 func TestTheGatewayGetsItsMCPConfigToo(t *testing.T) {
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 	req := Request{
 		ID: 1, Kind: KindACPGateway,
 		Params: Params{
@@ -501,7 +467,7 @@ func TestTheGatewayGetsItsMCPConfigToo(t *testing.T) {
 // sign in, so an expired token there leaves the agent without its workspace.
 func TestARelaunchedGatewayGetsThisLaunchsToken(t *testing.T) {
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 	req := Request{
 		ID: 1, Kind: KindACPGateway,
 		Params: Params{Agent: "antigravity-acp", ServerName: "agentrq-workspace"},
@@ -550,7 +516,7 @@ func realStarter(ctx context.Context, spec pty.Spec) (pty.Session, error) {
 // reconnecting backend needs in order to correct rows it believes are alive.
 func TestRunningListsOnlyLiveSessions(t *testing.T) {
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 	dir := t.TempDir()
 
 	for _, id := range []uint64{9, 3, 5} {
@@ -586,7 +552,7 @@ func TestRunningListsOnlyLiveSessions(t *testing.T) {
 // agents are actually working in.
 func TestDirsAreTheFoldersOfLiveSessions(t *testing.T) {
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 	one, two := t.TempDir(), t.TempDir()
 
 	// Two sessions in the same folder are one filesystem, not two entries.
@@ -619,7 +585,7 @@ func TestDirsAreTheFoldersOfLiveSessions(t *testing.T) {
 // workspace.
 func TestStopAllEndsEverySession(t *testing.T) {
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 	dir := t.TempDir()
 
 	for _, id := range []uint64{9, 3, 5} {
@@ -651,7 +617,7 @@ func TestStopAllEndsEverySession(t *testing.T) {
 
 // Shutting down with nothing running is the ordinary case and must not wait.
 func TestStopAllWithNothingRunning(t *testing.T) {
-	s := New((&recordingStarter{}).start, 0, 0)
+	s := New((&recordingStarter{}).start)
 	start := time.Now()
 	if stopped := s.StopAll(t.Context(), 5*time.Second); len(stopped) != 0 {
 		t.Errorf("stopped %v", stopped)
@@ -664,7 +630,7 @@ func TestStopAllWithNothingRunning(t *testing.T) {
 // A shutdown that waits for ever is a machine somebody has to go and find.
 func TestStopAllGivesUpRatherThanHanging(t *testing.T) {
 	stubborn := &recordingStarter{}
-	s := New(stubborn.start, 0, 0)
+	s := New(stubborn.start)
 	if _, err := s.Start(t.Context(), "work", Request{
 		ID: 9, Kind: KindACPGateway, Dir: t.TempDir(), MCPURL: testURL,
 		Params: Params{Model: "m", Agent: "a", ServerName: "agentrq-workspace"},
@@ -686,7 +652,7 @@ func TestStopAllGivesUpRatherThanHanging(t *testing.T) {
 // A shutdown that is itself cut short stops waiting.
 func TestStopAllStopsWhenItsContextDoes(t *testing.T) {
 	stubborn := &recordingStarter{}
-	s := New(stubborn.start, 0, 0)
+	s := New(stubborn.start)
 	if _, err := s.Start(t.Context(), "work", Request{
 		ID: 9, Kind: KindACPGateway, Dir: t.TempDir(), MCPURL: testURL,
 		Params: Params{Model: "m", Agent: "a", ServerName: "agentrq-workspace"},
@@ -715,7 +681,7 @@ func TestStopAllStopsWhenItsContextDoes(t *testing.T) {
 // the machine whenever the daemon reconnected.
 func TestTheConnectionDroppingDoesNotKillTheAgents(t *testing.T) {
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 
 	connCtx, drop := context.WithCancel(context.Background())
 	sess, err := s.Start(connCtx, "work", claudeRequest(t, 9))
@@ -742,7 +708,7 @@ func TestTheConnectionDroppingDoesNotKillTheAgents(t *testing.T) {
 // or a trace the caller put in.
 func TestTheStartContextKeepsItsValues(t *testing.T) {
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 
 	type key struct{}
 	ctx := context.WithValue(context.Background(), key{}, "carried")
@@ -775,52 +741,29 @@ func endAndWait(t *testing.T, s *Supervisor, p *fakePTY, id uint64) {
 // agents refused the next one for ever, saying four were running when none
 // were, and only a restart of the daemon cleared it.
 func TestAFinishedSessionGivesItsSlotBack(t *testing.T) {
-	t.Run("per profile", func(t *testing.T) {
-		st := &recordingStarter{}
-		s := New(st.start, 2, 0)
-		for i := uint64(1); i <= 2; i++ {
-			if _, err := s.Start(t.Context(), "work", claudeRequest(t, i)); err != nil {
-				t.Fatalf("Start %d: %v", i, err)
-			}
+	st := &recordingStarter{}
+	s := limited(st, 2)
+	for i := uint64(1); i <= 2; i++ {
+		if _, err := s.Start(t.Context(), "work", claudeRequest(t, i)); err != nil {
+			t.Fatalf("Start %d: %v", i, err)
 		}
-		if _, err := s.Start(t.Context(), "work", claudeRequest(t, 3)); !errors.Is(err, ErrAtCapacity) {
-			t.Fatalf("error = %v, want ErrAtCapacity", err)
-		}
+	}
+	if _, err := s.Start(t.Context(), "work", claudeRequest(t, 3)); !errors.Is(err, ErrAtCapacity) {
+		t.Fatalf("error = %v, want ErrAtCapacity", err)
+	}
 
-		endAndWait(t, s, st.nth(0), 1)
+	endAndWait(t, s, st.nth(0), 1)
 
-		if _, err := s.Start(t.Context(), "work", claudeRequest(t, 3)); err != nil {
-			t.Errorf("a finished session still held its slot: %v", err)
-		}
-	})
-
-	t.Run("whole machine", func(t *testing.T) {
-		st := &recordingStarter{}
-		s := New(st.start, 0, 2)
-		if _, err := s.Start(t.Context(), "work", claudeRequest(t, 1)); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := s.Start(t.Context(), "other", claudeRequest(t, 2)); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := s.Start(t.Context(), "third", claudeRequest(t, 3)); !errors.Is(err, ErrAtCapacity) {
-			t.Fatalf("error = %v, want ErrAtCapacity", err)
-		}
-
-		// The slot is freed for any profile, not only the one that used it.
-		endAndWait(t, s, st.nth(0), 1)
-
-		if _, err := s.Start(t.Context(), "third", claudeRequest(t, 3)); err != nil {
-			t.Errorf("a finished session still held its slot: %v", err)
-		}
-	})
+	if _, err := s.Start(t.Context(), "work", claudeRequest(t, 3)); err != nil {
+		t.Errorf("a finished session still held its slot: %v", err)
+	}
 }
 
 // A refusal has to say how many are really running, or the log sends whoever
 // reads it looking for agents that are not there.
 func TestCapacityRefusalCountsOnlyLiveSessions(t *testing.T) {
 	st := &recordingStarter{}
-	s := New(st.start, 2, 0)
+	s := limited(st, 2)
 	for i := uint64(1); i <= 2; i++ {
 		if _, err := s.Start(t.Context(), "work", claudeRequest(t, i)); err != nil {
 			t.Fatalf("Start %d: %v", i, err)
@@ -847,7 +790,7 @@ func TestCapacityRefusalCountsOnlyLiveSessions(t *testing.T) {
 // process.
 func TestFinishedSessionsAreDroppedAfterTheirWindow(t *testing.T) {
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 	s.finishedRetention = 0
 
 	if _, err := s.Start(t.Context(), "work", claudeRequest(t, 1)); err != nil {
@@ -872,7 +815,7 @@ func TestFinishedSessionsAreDroppedAfterTheirWindow(t *testing.T) {
 // just watching" becomes "no such session".
 func TestAJustFinishedSessionCanStillBeAskedAbout(t *testing.T) {
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 	if _, err := s.Start(t.Context(), "work", claudeRequest(t, 1)); err != nil {
 		t.Fatal(err)
 	}
@@ -894,7 +837,7 @@ func TestAJustFinishedSessionCanStillBeAskedAbout(t *testing.T) {
 // launched from the panel, because there is nobody at that terminal.
 func TestClaudeCodeGetsItsPermissionsBeforeTheProcessStarts(t *testing.T) {
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 	req := claudeRequest(t, 1)
 
 	if _, err := s.Start(t.Context(), "work", req); err != nil {
@@ -911,7 +854,7 @@ func TestClaudeCodeGetsItsPermissionsBeforeTheProcessStarts(t *testing.T) {
 // nothing applies.
 func TestTheGatewayGetsNoPermissionsFile(t *testing.T) {
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 	req := Request{
 		ID: 1, Kind: KindACPGateway,
 		Params: Params{Agent: "antigravity-acp", ServerName: "agentrq-workspace"},
@@ -930,7 +873,7 @@ func TestTheGatewayGetsNoPermissionsFile(t *testing.T) {
 // of that out for itself.
 func TestTheCoreServerIsWrittenWhenTheBackendSendsIt(t *testing.T) {
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 	req := claudeRequest(t, 1)
 	req.CoreMCPURL = "https://mcp.agentrq.com/mcp"
 
@@ -952,7 +895,7 @@ func TestTheCoreServerIsWrittenWhenTheBackendSendsIt(t *testing.T) {
 // expires, so the one an earlier launch wrote would leave the agent without it.
 func TestARelaunchGivesTheCoreServerItsNewToken(t *testing.T) {
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 	req := claudeRequest(t, 1)
 	writeFile(t, filepath.Join(req.Dir, MCPConfigName),
 		`{"mcpServers":{"agentrq":{"type":"http","url":"https://mcp.agentrq.com/mcp"}}}`)
@@ -971,7 +914,7 @@ func TestARelaunchGivesTheCoreServerItsNewToken(t *testing.T) {
 // daemon otherwise.
 func TestAnOrdinaryWorkspaceGetsNoCoreServer(t *testing.T) {
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 	req := claudeRequest(t, 1)
 
 	if _, err := s.Start(t.Context(), "work", req); err != nil {
@@ -990,7 +933,7 @@ func TestAnOrdinaryWorkspaceGetsNoCoreServer(t *testing.T) {
 // whether it is checked in belongs to the repository.
 func TestALaunchIntoARepositoryExcludesTheCredentialFile(t *testing.T) {
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 	req := claudeRequest(t, 1)
 	req.Dir = repo(t)
 
@@ -1011,7 +954,7 @@ func TestALaunchIntoARepositoryExcludesTheCredentialFile(t *testing.T) {
 // folder it was not asked to touch.
 func TestARestoredSessionWritesNothing(t *testing.T) {
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 	req := claudeRequest(t, 1)
 	if _, _, err := WriteMCPConfig(req.Dir, ws(testURL)); err != nil {
 		t.Fatal(err)
@@ -1060,7 +1003,7 @@ func TestAFolderThatCannotBeSetUpRefusesTheLaunch(t *testing.T) {
 	for name, setup := range cases {
 		t.Run(name, func(t *testing.T) {
 			st := &recordingStarter{}
-			s := New(st.start, 0, 0)
+			s := New(st.start)
 			req := claudeRequest(t, 1)
 			setup(t, req.Dir)
 
@@ -1079,7 +1022,7 @@ func TestAFolderThatCannotBeSetUpRefusesTheLaunch(t *testing.T) {
 func TestALaunchSaysWhatItReplaced(t *testing.T) {
 	var logged strings.Builder
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 	s.Log = slog.New(slog.NewTextHandler(&logged, nil))
 
 	req := claudeRequest(t, 1)
@@ -1121,7 +1064,7 @@ func TestALaunchSaysItSwitchedTheWorkspaceAtTheSameURL(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			var logged strings.Builder
 			st := &recordingStarter{}
-			s := New(st.start, 0, 0)
+			s := New(st.start)
 			s.Log = slog.New(slog.NewTextHandler(&logged, nil))
 
 			req := claudeRequest(t, 1)
@@ -1151,7 +1094,7 @@ func TestALaunchSaysItSwitchedTheWorkspaceAtTheSameURL(t *testing.T) {
 // logger is the fallback, not a nil dereference.
 func TestALaunchWithNoLoggerConfiguredStillWorks(t *testing.T) {
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 	req := claudeRequest(t, 1)
 	theirs := `{"mcpServers":{"agentrq-workspace":{"type":"http","url":"https://their-own.example/mcp"}}}`
 	if err := os.WriteFile(filepath.Join(req.Dir, MCPConfigName), []byte(theirs), 0o600); err != nil {
@@ -1207,7 +1150,7 @@ func TestTheWorkspaceFolderIsCheckedBeforeAnythingIsWritten(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			st := &recordingStarter{}
-			s := New(st.start, 0, 0)
+			s := New(st.start)
 			req := claudeRequest(t, 1)
 			req.Dir = tc.dir(t)
 
@@ -1264,7 +1207,7 @@ func TestAWorkspaceFolderWithDotDotInItsNameIsRefused(t *testing.T) {
 // One folder, one spelling, however the path was typed.
 func TestTheWorkspaceFolderIsCleaned(t *testing.T) {
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 	req := claudeRequest(t, 1)
 	clean := req.Dir
 	req.Dir = filepath.Join(req.Dir, "sub", "..") + string(filepath.Separator)
@@ -1293,7 +1236,7 @@ func TestAFolderThatCannotBeStattedIsReported(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chmod(parent, 0o700) })
 
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 	req := claudeRequest(t, 1)
 	req.Dir = dir
 

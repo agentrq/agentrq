@@ -253,7 +253,7 @@ func TestACheckoutThatTakesTooLongLeavesNothingBehind(t *testing.T) {
 func TestAForkKilledWhileItChecksOutStopsTheCheckout(t *testing.T) {
 	root := slowRepo(t)
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 	s.Home = t.TempDir()
 	shown := &recordingProgress{}
 	req := forkRequest(t, 1, root)

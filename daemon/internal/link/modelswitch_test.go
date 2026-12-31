@@ -274,7 +274,7 @@ func TestAFailedModelSwitchConfirmationIsLogged(t *testing.T) {
 	tty := &unwritableTTY{newTTY()}
 	var logged syncBuffer
 	h := start(t, newBackend(t), logTo(&logged), func(l *Link) {
-		l.Supervisor = supervisor.New(func(context.Context, pty.Spec) (pty.Session, error) { return tty, nil }, 0, 0)
+		l.Supervisor = supervisor.New(func(context.Context, pty.Spec) (pty.Session, error) { return tty, nil })
 	})
 	h.sup = h.link.Supervisor
 	sess := restoreClaudeCode(t, h, "agentrq-workspace")
@@ -289,7 +289,7 @@ func TestASwitchTheTerminalRefusesIsLogged(t *testing.T) {
 	tty := &unwritableTTY{newTTY()}
 	var logged syncBuffer
 	h := start(t, newBackend(t), logTo(&logged), func(l *Link) {
-		l.Supervisor = supervisor.New(func(context.Context, pty.Spec) (pty.Session, error) { return tty, nil }, 0, 0)
+		l.Supervisor = supervisor.New(func(context.Context, pty.Spec) (pty.Session, error) { return tty, nil })
 	})
 	h.sup = h.link.Supervisor
 	restoreClaudeCode(t, h, "agentrq-workspace")

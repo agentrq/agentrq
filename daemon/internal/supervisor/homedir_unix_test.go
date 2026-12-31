@@ -23,7 +23,7 @@ func TestAFolderThatCannotBeWrittenToSaysTheFolderIsNotSet(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
 
-	s := New((&recordingStarter{}).start, 0, 0)
+	s := New((&recordingStarter{}).start)
 	_, err := s.prepareDir(dir)
 	if !errors.Is(err, ErrNoFolder) || !errors.Is(err, os.ErrPermission) {
 		t.Fatalf("err = %v, want ErrNoFolder and a permission error", err)
@@ -37,7 +37,7 @@ func TestAFolderInAHomeThatCannotBeWrittenToSaysTheFolderIsNotSet(t *testing.T) 
 	if os.Geteuid() == 0 {
 		t.Skip("root can write anywhere")
 	}
-	s := New((&recordingStarter{}).start, 0, 0)
+	s := New((&recordingStarter{}).start)
 	s.Home = t.TempDir()
 	if err := os.Chmod(s.Home, 0o500); err != nil {
 		t.Fatal(err)

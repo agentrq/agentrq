@@ -226,7 +226,7 @@ func TestAnAgentStartsWithNpxFromTheProfilesPath(t *testing.T) {
 	dir := npxOnly(t, "#!/bin/sh\n")
 	withProfileEnv(t, "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 	if _, err := s.Start(t.Context(), "work", gatewayRequest(t, 1)); err != nil {
 		t.Fatalf("Start: %v", err)
 	}

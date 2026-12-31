@@ -34,7 +34,7 @@ func TestATildeIsThisMachinesHome(t *testing.T) {
 // made on its first launch.
 func TestAWorkspacesDefaultFolderIsMadeInHome(t *testing.T) {
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 	s.Home = t.TempDir()
 	req := claudeRequest(t, 1)
 	req.Dir = "~/.agentrq/0kCWYxrVpuj"
@@ -63,7 +63,7 @@ func TestAWorkspacesDefaultFolderIsMadeInHome(t *testing.T) {
 
 func TestAMissingWorkingDirectoryIsMade(t *testing.T) {
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 	req := claudeRequest(t, 1)
 	req.Dir = filepath.Join(t.TempDir(), "projects", "app")
 
@@ -80,7 +80,7 @@ func TestAMissingWorkingDirectoryIsMade(t *testing.T) {
 }
 
 func TestAnExistingFolderIsKeptAsItIs(t *testing.T) {
-	s := New((&recordingStarter{}).start, 0, 0)
+	s := New((&recordingStarter{}).start)
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "notes.md"), "kept")
 	got, err := s.prepareDir(dir)
@@ -96,7 +96,7 @@ func TestAHomeFolderWithNoHomeIsRefused(t *testing.T) {
 	t.Setenv("HOME", "")
 	t.Setenv("USERPROFILE", "")
 	t.Setenv("home", "")
-	s := New((&recordingStarter{}).start, 0, 0)
+	s := New((&recordingStarter{}).start)
 	req := claudeRequest(t, 1)
 	req.Dir = "~/.agentrq/0kCWYxrVpuj"
 	if _, err := s.Start(t.Context(), "work", req); err == nil {
@@ -107,7 +107,7 @@ func TestAHomeFolderWithNoHomeIsRefused(t *testing.T) {
 // A fork of a workspace whose folder was never made is made from it, empty.
 func TestAForkOfAFolderThatWasNeverMadeMakesItFirst(t *testing.T) {
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 	s.Home = t.TempDir()
 	req := claudeRequest(t, 1)
 	req.Fork = &wire.ForkSpec{ID: forkID, From: "~/.agentrq/0kCWYxrVpuj"}
@@ -125,7 +125,7 @@ func TestAForkOfAFolderThatWasNeverMadeMakesItFirst(t *testing.T) {
 }
 
 func TestAForkFromAFolderThatCannotBeMadeIsRefused(t *testing.T) {
-	s := New((&recordingStarter{}).start, 0, 0)
+	s := New((&recordingStarter{}).start)
 	s.Home = t.TempDir()
 	writeFile(t, filepath.Join(s.Home, ".agentrq"), "")
 	req := claudeRequest(t, 1)
@@ -136,7 +136,7 @@ func TestAForkFromAFolderThatCannotBeMadeIsRefused(t *testing.T) {
 }
 
 func TestAFolderHoldingDotDotIsRefused(t *testing.T) {
-	s := New((&recordingStarter{}).start, 0, 0)
+	s := New((&recordingStarter{}).start)
 	if _, err := s.prepareDir(dotDotDir(t)); !errors.Is(err, ErrBadParameter) {
 		t.Fatalf("err = %v, want ErrBadParameter", err)
 	}

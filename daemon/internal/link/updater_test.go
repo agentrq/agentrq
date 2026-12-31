@@ -130,7 +130,7 @@ func newUpdater(t *testing.T, f *feed, current string) *updaterHarness {
 	}
 
 	tty := newTTY()
-	sup := supervisor.New(func(context.Context, pty.Spec) (pty.Session, error) { return tty, nil }, 0, 0)
+	sup := supervisor.New(func(context.Context, pty.Spec) (pty.Session, error) { return tty, nil })
 
 	h := &updaterHarness{dir: dir, state: state, binary: binary, tty: tty}
 	h.r = &Restarter{

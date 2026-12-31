@@ -60,7 +60,7 @@ func (r *slowRig) option(l *Link) {
 			return &deafTTY{fakeTTY: newTTY(), asked: r.asked}, nil
 		}
 		return newTTY(), nil
-	}, 0, 0)
+	})
 	l.Restarter.Supervisor = l.Supervisor
 }
 
@@ -179,7 +179,7 @@ func TestARestartIsRefusedWhileAnAgentStarts(t *testing.T) {
 			close(spawning)
 			<-spawn
 			return newTTY(), nil
-		}, 0, 0)
+		})
 		l.Restarter.Supervisor = l.Supervisor
 	})
 	b.send(t, controlFrame(t, wire.OpStartSession, wire.StartSession{
@@ -467,7 +467,7 @@ func TestAStopWhileARestoreStartsStays(t *testing.T) {
 			close(spawning)
 			<-spawn
 			return newTTY(), nil
-		}, 0, 0)
+		})
 		l.Restarter.Supervisor = l.Supervisor
 	})
 	waitFor(t, func() bool { return len(b.controls(t, wire.OpHello)) == 1 }, "never connected")

@@ -240,7 +240,7 @@ const limitText = computed(() => {
   const n = machine.value?.sessionLimit
   return n ? `${n} agents at once` : 'No limit'
 })
-// The agentrqd setting that holds a machine below the server's limit, by sessionLimitFrom.
+// The setting of an older agentrqd that holds a machine below the server's limit, by sessionLimitFrom.
 const daemonSettings = {
   machineFlag: '--max-per-machine',
   machineEnv: 'AGENTRQD_MAX_PER_MACHINE',
@@ -248,7 +248,7 @@ const daemonSettings = {
   profileEnv: 'AGENTRQD_MAX_PER_PROFILE',
   profileDefault: 'default',
 }
-// agentrqd takes the server's limit, so it shows only when one of its own settings holds the machine lower.
+// agentrqd has only the server's limit, so it shows only when an older one's own setting holds the machine lower.
 // The setting is its own part, kept on one line: a flag broken at its hyphen reads as two.
 const limitSources = computed(() => {
   const say = (n, unset) => (n == null ? unset : n === 0 ? 'no limit' : n)

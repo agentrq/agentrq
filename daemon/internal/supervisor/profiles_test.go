@@ -19,7 +19,7 @@ import (
 func twoProfiles(t *testing.T) (*Supervisor, *recordingStarter) {
 	t.Helper()
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 	for _, c := range []struct {
 		profile string
 		id      uint64

@@ -107,6 +107,14 @@ type (
 		// starting counts each user's launches in flight past the
 		// license's agent limit, which the session rows do not show yet.
 		starting map[string]int
+		// turns holds each machine's launch between its count of the
+		// machine's sessions and its own row, and how many wait for it.
+		turns map[int64]*turn
+	}
+
+	turn struct {
+		held    chan struct{}
+		waiting int
 	}
 
 	// launchKey is what one launch at a time holds: a workspace, and the
@@ -233,6 +241,16 @@ func (l *Launcher) launch(ctx context.Context, rq Request, wanted func() error, 
 		}
 		defer l.freeSeat(rq.UserID)
 	}
+	// Launches at once in several workspaces would all pass the same count, so
+	// a machine takes them one at a time until each has its row. A restart
+	// adds none. On this instance; past it, agentrqd refuses the extra ones.
+	hasRow := func() {}
+	if old == nil {
+		if hasRow, err = l.takeTurn(ctx, machineID); err != nil {
+			return nil, err
+		}
+		defer hasRow()
+	}
 	// A restart stops an agent on the strength of the count, so a count that
 	// failed refuses it rather than reading as nothing running.
 	machine, err := l.Crud.GetMachine(ctx, entity.GetMachineRequest{UserID: rq.UserID, MachineID: rq.MachineID, NeedSessions: old != nil})
@@ -245,9 +263,9 @@ func (l *Launcher) launch(ctx context.Context, rq Request, wanted func() error, 
 	if machine.Machine.NeedsConfirmation {
 		return nil, entity.NewLaunchError(entity.ErrLaunchUnreachable, "confirm that machine on its page first")
 	}
-	// The same words as agentrqd's own refusal, which still stands behind
-	// this one with its own --max-per-profile: so a restart over the limit,
-	// which that would refuse once the old agent ended, is refused here.
+	// agentrqd holds the same limit, and an older one may hold a lower cap of
+	// its own: so a restart over the limit, which that would refuse once the
+	// old agent ended, is refused here.
 	running := machine.Machine.Sessions
 	if old != nil && old.MachineID == rq.MachineID {
 		running--
@@ -424,6 +442,7 @@ func (l *Launcher) launch(ctx context.Context, rq Request, wanted func() error, 
 		TokenKey:        sessionTokenKey(l.TokenKey, number),
 		Restart:         wanted != nil,
 	})
+	hasRow()
 	if err != nil {
 		if old != nil {
 			zlog.Warn().Err(err).Str("session", old.ID).Msg("[launch] stopped an agent to restart it, and could not start it again")
@@ -610,6 +629,37 @@ func (l *Launcher) release(key launchKey) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	delete(l.launching, key)
+}
+
+// takeTurn waits for the launches before this one on a machine to have their
+// rows, or for ctx. What it returns ends the turn, once however often called.
+func (l *Launcher) takeTurn(ctx context.Context, machineID int64) (func(), error) {
+	l.mu.Lock()
+	t := l.turns[machineID]
+	if t == nil {
+		if l.turns == nil {
+			l.turns = map[int64]*turn{}
+		}
+		t = &turn{held: make(chan struct{}, 1)}
+		l.turns[machineID] = t
+	}
+	t.waiting++
+	l.mu.Unlock()
+
+	leave := func() {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		if t.waiting--; t.waiting == 0 {
+			delete(l.turns, machineID)
+		}
+	}
+	select {
+	case t.held <- struct{}{}:
+		return sync.OnceFunc(func() { <-t.held; leave() }), nil
+	case <-ctx.Done():
+		leave()
+		return nil, ctx.Err()
+	}
 }
 
 // holdSeat takes one of a user's running-agent seats for a launch in flight,

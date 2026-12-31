@@ -67,7 +67,7 @@ func TestTheUpdaterNeedsARestarterAndAKey(t *testing.T) {
 	if u := newUpdater(nil, log, DefaultManifestURL, proxy.Settings{}); u != nil {
 		t.Error("an updater with nothing to restart")
 	}
-	r := newRestarter(t.TempDir(), log, supervisor.New(nil, 0, 0))
+	r := newRestarter(t.TempDir(), log, supervisor.New(nil))
 	if r == nil || r.BinaryPath == "" {
 		t.Fatalf("restarter = %+v", r)
 	}
@@ -82,7 +82,7 @@ func TestTheUpdaterNeedsARestarterAndAKey(t *testing.T) {
 	if u := newUpdater(r, log, DefaultManifestURL, proxy.Settings{}); u == nil || u.Restarter != r {
 		t.Errorf("updater = %+v", u)
 	}
-	if r, u := remoteControl(t.TempDir(), log, supervisor.New(nil, 0, 0), DefaultManifestURL, proxy.Settings{}); r == nil || u == nil || u.Restarter != r {
+	if r, u := remoteControl(t.TempDir(), log, supervisor.New(nil), DefaultManifestURL, proxy.Settings{}); r == nil || u == nil || u.Restarter != r {
 		t.Errorf("remoteControl = %+v, %+v", r, u)
 	}
 }
@@ -92,7 +92,7 @@ func TestADaemonThatCannotFindItselfCannotBeRestarted(t *testing.T) {
 	executable = func() (string, error) { return "", errors.New("no /proc here") }
 	t.Cleanup(func() { executable = os.Executable })
 
-	r, u := remoteControl(t.TempDir(), slog.New(slog.NewTextHandler(io.Discard, nil)), supervisor.New(nil, 0, 0), DefaultManifestURL, proxy.Settings{})
+	r, u := remoteControl(t.TempDir(), slog.New(slog.NewTextHandler(io.Discard, nil)), supervisor.New(nil), DefaultManifestURL, proxy.Settings{})
 	if r != nil || u != nil {
 		t.Errorf("remoteControl = %+v, %+v", r, u)
 	}

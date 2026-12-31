@@ -42,7 +42,7 @@ func (r *restartRig) option(l *Link) {
 			return nil, err
 		}
 		return newTTY(), nil
-	}, 0, 0)
+	})
 	l.Restarter = &Restarter{
 		BinaryPath: "/usr/local/bin/agentrqd",
 		Version:    "test",
@@ -492,7 +492,7 @@ func TestARestoredClaudeCodeAgentResumesItsConversation(t *testing.T) {
 		l.Supervisor = supervisor.New(func(_ context.Context, spec pty.Spec) (pty.Session, error) {
 			argv = spec.Argv
 			return newTTY(), nil
-		}, 0, 0)
+		})
 	})
 	dir := t.TempDir()
 	if _, _, err := supervisor.WriteMCPConfig(dir, supervisor.MCPEntry{Name: "agentrq-workspace", URL: "https://agentrq.example/mcp/ws?token=abc"}); err != nil {

@@ -57,7 +57,8 @@ const (
 	// report of its end. An older backend ignores it.
 	OpSessionScreen Op = "sessionScreen" // daemon → backend
 	// OpSessionLimit is the most agents the server lets this machine's
-	// account run there. An older daemon ignores it and keeps its own caps.
+	// account run there, a daemon's only cap. One of 0.22.10 or older ignores
+	// it and keeps its own.
 	OpSessionLimit Op = "sessionLimit" // backend → daemon
 	// OpRenewToken hands the daemon a new machine token: see
 	// [CapabilityRenewToken].
@@ -280,7 +281,8 @@ type SessionLimit struct {
 
 // SessionCaps are a daemon's caps in force: PerProfile for the profile on the
 // socket, PerMachine for the whole machine, 0 for no cap. Each From is one
-// of the CapFrom constants.
+// of the CapFrom constants. This daemon has only the server's limit, in
+// PerProfile, and leaves PerMachine empty; an older one also sends its own.
 type SessionCaps struct {
 	PerProfile     int    `json:"perProfile"`
 	PerProfileFrom string `json:"perProfileFrom"`
@@ -290,7 +292,9 @@ type SessionCaps struct {
 
 // Where a cap in [SessionCaps] came from: the server's [OpSessionLimit], a
 // command-line flag, an environment variable, the daemon's built-in default,
-// or, for the machine cap alone, worked out from the per-profile caps.
+// or, for the machine cap alone, worked out from the per-profile caps. This
+// daemon sends "server", and "default" with no cap until the limit arrives; the
+// others are an older daemon's.
 const (
 	CapFromServer  = "server"
 	CapFromFlag    = "flag"

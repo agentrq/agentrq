@@ -332,7 +332,7 @@ func TestAForkRefusedForItsNodeLeavesNoFolder(t *testing.T) {
 		asked = dir
 		return []byte("v20.19.0"), nil
 	})
-	s := New(nil, 0, 0)
+	s := New(nil)
 	s.Home = t.TempDir()
 	s.PrepareDir = func(context.Context, string, string, string, Progress) (string, error) {
 		t.Error("made the folder of a fork that was then refused")
@@ -357,7 +357,7 @@ func TestARestoredGatewayIsNotCheckedAgain(t *testing.T) {
 	st := &recordingStarter{}
 	req := gatewayRequest(t, 1)
 	req.Restored = true
-	if _, err := New(st.start, 0, 0).Start(t.Context(), "work", req); err != nil {
+	if _, err := New(st.start).Start(t.Context(), "work", req); err != nil {
 		t.Fatal(err)
 	}
 	_, tty := st.last()
@@ -379,7 +379,7 @@ func TestGatewayChecksNodeBeforeLaunch(t *testing.T) {
 		t.Fatal(err)
 	}
 	st := &recordingStarter{}
-	s := New(st.start, 1, 1)
+	s := limited(st, 1)
 	req := wire.StartSession{
 		SessionID: 7, Kind: string(KindACPGateway), Agent: "a", Dir: dir,
 		MCPURL: testURL, ServerName: "agentrq-workspace",
@@ -428,7 +428,7 @@ func TestOnlyNpxLaunchesCheckNode(t *testing.T) {
 		return []byte("v18.0.0"), nil
 	}
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 	login := gatewayRequest(t, 1)
 	login.Kind, login.Params.AuthMethod = KindACPLogin, "terminal-login"
 	if _, err := s.Start(t.Context(), "work", login); err == nil || !strings.Contains(err.Error(), "v18.0.0") {
@@ -447,7 +447,7 @@ func TestOnlyNpxLaunchesCheckNode(t *testing.T) {
 func TestStopDuringGatewayNodeCheck(t *testing.T) {
 	was := GatewayNodeVersion
 	t.Cleanup(func() { GatewayNodeVersion = was })
-	s := New(nil, 0, 0)
+	s := New(nil)
 	GatewayNodeVersion = func(ctx context.Context, _ string, _ []string) ([]byte, error) {
 		if err := s.Kill(1); err != nil {
 			t.Fatal(err)

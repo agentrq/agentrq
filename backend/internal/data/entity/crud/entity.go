@@ -3112,8 +3112,8 @@ type (
 		MaxSessions    *int `json:"maxSessions"`
 		SessionLimit   int  `json:"sessionLimit"`
 		SessionCeiling int  `json:"sessionCeiling"`
-		// SessionLimitFrom names the agentrqd setting that holds the machine
-		// below the server's limit, such as "machineFlag" for its
+		// SessionLimitFrom names the setting of an older agentrqd that holds
+		// the machine below the server's limit, such as "machineFlag" for its
 		// --max-per-machine, or "olderDaemon" for an agentrqd too old to
 		// take the server's limit; empty when SessionLimit is the server's.
 		SessionLimitFrom string `json:"sessionLimitFrom,omitempty"`
@@ -4206,9 +4206,9 @@ func ParseDaemonCapSource(name string) DaemonCapSource {
 	return DaemonCapUnknown
 }
 
-// SessionLimitSource is the agentrqd setting that holds a machine below the
-// server's limit, stored on its row. Zero is none: the server's limit
-// applies. Appended, never reordered.
+// SessionLimitSource is the setting of an older agentrqd that holds a machine
+// below the server's limit, stored on its row. Zero is none: the server's
+// limit applies. Appended, never reordered.
 type SessionLimitSource uint8
 
 const (

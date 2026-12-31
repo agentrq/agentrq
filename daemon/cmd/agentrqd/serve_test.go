@@ -9,6 +9,8 @@ import (
 	"errors"
 	"io"
 	"maps"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -17,128 +19,114 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gorilla/websocket"
+
 	"github.com/agentrq/agentrq/daemon/internal/config"
 	"github.com/agentrq/agentrq/daemon/internal/localstatus"
 	"github.com/agentrq/agentrq/daemon/internal/supervisor"
 )
 
-// The precedence, decided once: the server's limit > --max-per-profile >
-// AGENTRQD_MAX_PER_PROFILE > 8. A flag counts only when it is given. The
-// machine cap is --max-per-machine > AGENTRQD_MAX_PER_MACHINE > automatic,
-// the largest per-profile cap in force and never below 16.
-func TestSessionCapsPrecedence(t *testing.T) {
+// The flags and variables that capped the agents here are accepted with any
+// value and named, not applied: a service file still has them.
+func TestOldCapSettingsAreIgnored(t *testing.T) {
 	for _, tc := range []struct {
-		name    string
-		args    []string
-		env     map[string]string
-		server  []int // limits the server sent, in order; nil is none yet
-		profile supervisor.Cap
-		machine supervisor.Cap
+		name string
+		args []string
+		env  map[string]string
+		want []string
 	}{
-		{name: "the default alone", profile: supervisor.Cap{Limit: 8, From: "default"}, machine: supervisor.Cap{Limit: 16, From: "auto"}},
-		{name: "the variable over the default", env: map[string]string{"AGENTRQD_MAX_PER_PROFILE": "12"},
-			profile: supervisor.Cap{Limit: 12, From: "env"}, machine: supervisor.Cap{Limit: 16, From: "auto"}},
-		{name: "the flag over the variable", args: []string{"--max-per-profile", "5"}, env: map[string]string{"AGENTRQD_MAX_PER_PROFILE": "12"},
-			profile: supervisor.Cap{Limit: 5, From: "flag"}, machine: supervisor.Cap{Limit: 16, From: "auto"}},
-		{name: "a flag given as 8, the default, still beats the variable", args: []string{"--max-per-profile", "8"}, env: map[string]string{"AGENTRQD_MAX_PER_PROFILE": "12"},
-			profile: supervisor.Cap{Limit: 8, From: "flag"}, machine: supervisor.Cap{Limit: 16, From: "auto"}},
-		{name: "nothing sent yet, or an old server that never sends: the flag", args: []string{"--max-per-profile", "30"},
-			profile: supervisor.Cap{Limit: 30, From: "flag"}, machine: supervisor.Cap{Limit: 30, From: "auto"}},
-		{name: "the server's limit over a lower flag", args: []string{"--max-per-profile", "4"}, server: []int{24},
-			profile: supervisor.Cap{Limit: 24, From: "server"}, machine: supervisor.Cap{Limit: 24, From: "auto"}},
-		{name: "the server's limit over a higher flag", args: []string{"--max-per-profile", "30"}, server: []int{24},
-			profile: supervisor.Cap{Limit: 24, From: "server"}, machine: supervisor.Cap{Limit: 24, From: "auto"}},
-		{name: "the server's limit over the variable", env: map[string]string{"AGENTRQD_MAX_PER_PROFILE": "2"}, server: []int{24},
-			profile: supervisor.Cap{Limit: 24, From: "server"}, machine: supervisor.Cap{Limit: 24, From: "auto"}},
-		{name: "the server's 0 is no cap, on the machine too", args: []string{"--max-per-profile", "4"}, server: []int{0},
-			profile: supervisor.Cap{Limit: 0, From: "server"}, machine: supervisor.Cap{Limit: 0, From: "auto"}},
-		{name: "a server limit changed while running", server: []int{24, 10},
-			profile: supervisor.Cap{Limit: 10, From: "server"}, machine: supervisor.Cap{Limit: 16, From: "auto"}},
-		{name: "an explicit machine cap holds a server limit above it", args: []string{"--max-per-machine", "16"}, server: []int{24},
-			profile: supervisor.Cap{Limit: 24, From: "server"}, machine: supervisor.Cap{Limit: 16, From: "flag"}},
-		{name: "the machine flag over its variable", args: []string{"--max-per-machine", "20"}, env: map[string]string{"AGENTRQD_MAX_PER_MACHINE": "40"},
-			profile: supervisor.Cap{Limit: 8, From: "default"}, machine: supervisor.Cap{Limit: 20, From: "flag"}},
-		{name: "the machine variable over automatic", env: map[string]string{"AGENTRQD_MAX_PER_MACHINE": "6"}, server: []int{24},
-			profile: supervisor.Cap{Limit: 24, From: "server"}, machine: supervisor.Cap{Limit: 6, From: "env"}},
-		{name: "a machine flag of 0 is no cap", args: []string{"--max-per-machine", "0"}, env: map[string]string{"AGENTRQD_MAX_PER_MACHINE": "6"},
-			profile: supervisor.Cap{Limit: 8, From: "default"}, machine: supervisor.Cap{Limit: 0, From: "flag"}},
+		{name: "none"},
+		{name: "an empty variable is not set", env: map[string]string{"AGENTRQD_MAX_PER_PROFILE": ""}},
+		{name: "both flags", args: []string{"--max-per-profile", "4", "--max-per-machine=16"}, want: []string{"--max-per-profile", "--max-per-machine"}},
+		{name: "values the old daemon refused", args: []string{"--max-per-profile", "-1", "--max-per-machine", "ten"}, want: []string{"--max-per-profile", "--max-per-machine"}},
+		{name: "variables, one not a number", env: map[string]string{"AGENTRQD_MAX_PER_PROFILE": "ten", "AGENTRQD_MAX_PER_MACHINE": "6"},
+			want: []string{"AGENTRQD_MAX_PER_PROFILE", "AGENTRQD_MAX_PER_MACHINE"}},
+		{name: "a flag and its variable", args: []string{"--max-per-machine", "0"}, env: map[string]string{"AGENTRQD_MAX_PER_MACHINE": "6"},
+			want: []string{"--max-per-machine", "AGENTRQD_MAX_PER_MACHINE"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fs := newFlags("serve")
-			caps := capFlags(fs)
-			if err := fs.Parse(tc.args); err != nil {
+			ignored := oldCapFlags(fs)
+			profile := fs.String("profile", "", "")
+			if err := fs.Parse(append(tc.args, "--profile", "work")); err != nil {
 				t.Fatal(err)
 			}
-			got, err := caps(func(k string) string { return tc.env[k] })
-			if err != nil {
-				t.Fatalf("caps from %v and %v: %v", tc.args, tc.env, err)
+			if got := ignored(func(k string) string { return tc.env[k] }); !slices.Equal(got, tc.want) {
+				t.Errorf("ignored %q, want %q", got, tc.want)
 			}
-			got.Profiles = []string{"work"}
-			sup := supervisor.NewWithCaps(nil, got)
-			for _, n := range tc.server {
-				sup.SetServerLimit("work", n)
-			}
-			profile, machine := sup.Caps("work")
-			if profile != tc.profile || machine != tc.machine {
-				t.Errorf("caps = %+v and machine %+v, want %+v and machine %+v", profile, machine, tc.profile, tc.machine)
+			if *profile != "work" {
+				t.Errorf("--profile after them = %q, want work", *profile)
 			}
 		})
 	}
 }
 
-// A negative flag, or a variable that is not a whole number of 0 or more,
-// refuses to start, naming what was wrong, rather than reading as unlimited
-// or as the default.
-func TestSessionCapsRefuseWhatTheyCannotRead(t *testing.T) {
-	for _, tc := range []struct {
-		args []string
-		env  map[string]string
-		want string
-	}{
-		{args: []string{"--max-per-profile", "-1"}, want: "--max-per-profile cannot be negative: -1"},
-		{args: []string{"--max-per-machine", "-1"}, want: "--max-per-machine cannot be negative: -1"},
-		{env: map[string]string{"AGENTRQD_MAX_PER_PROFILE": "-1"}, want: `AGENTRQD_MAX_PER_PROFILE must be a whole number, 0 or more: "-1"`},
-		{env: map[string]string{"AGENTRQD_MAX_PER_PROFILE": "ten"}, want: `AGENTRQD_MAX_PER_PROFILE must be a whole number, 0 or more: "ten"`},
-		{env: map[string]string{"AGENTRQD_MAX_PER_PROFILE": "+5"}, want: `AGENTRQD_MAX_PER_PROFILE must be a whole number, 0 or more: "+5"`},
-		{env: map[string]string{"AGENTRQD_MAX_PER_PROFILE": " 5"}, want: `AGENTRQD_MAX_PER_PROFILE must be a whole number, 0 or more: " 5"`},
-		{env: map[string]string{"AGENTRQD_MAX_PER_PROFILE": "2.5"}, want: `AGENTRQD_MAX_PER_PROFILE must be a whole number, 0 or more: "2.5"`},
-		{env: map[string]string{"AGENTRQD_MAX_PER_MACHINE": "99999999999999999999"}, want: `AGENTRQD_MAX_PER_MACHINE must be a whole number, 0 or more: "99999999999999999999"`},
-		{env: map[string]string{"AGENTRQD_MAX_PER_MACHINE": "-0"}, want: `AGENTRQD_MAX_PER_MACHINE must be a whole number, 0 or more: "-0"`},
-	} {
-		fs := newFlags("serve")
-		caps := capFlags(fs)
-		if err := fs.Parse(tc.args); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := caps(func(k string) string { return tc.env[k] }); err == nil || err.Error() != tc.want {
-			t.Errorf("caps from %v and %v: error %v, want %q", tc.args, tc.env, err, tc.want)
-		}
-	}
-	// A bad variable refuses to start even beside the flag that wins over
-	// it: strictly parsed, so it is found now and not when the flag goes.
-	for _, tc := range []struct{ flag, env string }{
-		{"--max-per-profile", "AGENTRQD_MAX_PER_PROFILE"},
-		{"--max-per-machine", "AGENTRQD_MAX_PER_MACHINE"},
-	} {
-		fs := newFlags("serve")
-		caps := capFlags(fs)
-		_ = fs.Parse([]string{tc.flag, "3"})
-		_, err := caps(func(k string) string {
-			if k == tc.env {
-				return "bad"
-			}
-			return ""
-		})
-		if want := tc.env + ` must be a whole number, 0 or more: "bad"`; err == nil || err.Error() != want {
-			t.Errorf("%s 3 beside %s=bad: error %v, want %q", tc.flag, tc.env, err, want)
-		}
-	}
-	if err := cmdServe(context.Background(), []string{"--max-per-profile", "-2"}); err == nil || !strings.Contains(err.Error(), "--max-per-profile") {
-		t.Errorf("serve with a negative --max-per-profile: %v", err)
+// A daemon started by a service file from before, with both flags and a
+// variable that is no number, connects, and says once what it ignores.
+func TestServeStartsWithAnOldServiceFile(t *testing.T) {
+	dir := t.TempDir()
+	for _, k := range []string{"HOME", "XDG_CONFIG_HOME", "APPDATA"} {
+		t.Setenv(k, dir)
 	}
 	t.Setenv("AGENTRQD_MAX_PER_PROFILE", "lots")
-	if err := cmdServe(context.Background(), nil); err == nil || !strings.Contains(err.Error(), `AGENTRQD_MAX_PER_PROFILE must be a whole number, 0 or more: "lots"`) {
-		t.Errorf("serve with AGENTRQD_MAX_PER_PROFILE=lots: %v", err)
+	hello := make(chan struct{}, 8)
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		for {
+			if _, _, err := c.ReadMessage(); err != nil {
+				return
+			}
+			hello <- struct{}{}
+		}
+	}))
+	defer backend.Close()
+	st, err := stores()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := (config.File{}).Add(config.Profile{ID: "default", ServerURL: backend.URL, MachineID: "m1", UserID: "u1", Insecure: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(st.save(f), st.tokens.Set("default", "t1")); err != nil {
+		t.Fatal(err)
+	}
+	logged, err := os.Create(filepath.Join(dir, "log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer logged.Close()
+	stderr := os.Stderr
+	os.Stderr = logged
+	defer func() { os.Stderr = stderr }()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- cmdServe(ctx, []string{"--foreground", "--max-per-profile", "4", "--max-per-machine", "16"})
+	}()
+	select {
+	case <-hello:
+	case err := <-done:
+		t.Fatalf("serve returned before connecting: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("serve never reached the backend")
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	out, err := os.ReadFile(logged.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `ignored="--max-per-profile, AGENTRQD_MAX_PER_PROFILE, --max-per-machine"`; strings.Count(string(out), want) != 1 {
+		t.Errorf("logged %s\nwant %s once", out, want)
 	}
 }
 
@@ -248,14 +236,6 @@ func TestPackageIndexes(t *testing.T) {
 		if err := cmdServe(context.Background(), []string{flag, "ftp://x"}); err == nil || !strings.Contains(err.Error(), flag) {
 			t.Errorf("serve with a bad %s: %v", flag, err)
 		}
-	}
-}
-
-// The defaults are what somebody gets without saying anything, and they are
-// the numbers the docs and the usage text promise.
-func TestDefaultCaps(t *testing.T) {
-	if sessionsPerProfile != 8 || supervisor.AutoMachineFloor != 16 {
-		t.Errorf("defaults = %d, %d; want 8, 16", sessionsPerProfile, supervisor.AutoMachineFloor)
 	}
 }
 

@@ -30,7 +30,7 @@ func gatewayLaunch(t *testing.T, s *Supervisor, id uint64, dir, agent string) *S
 
 func ownTrustSupervisor(t *testing.T) *Supervisor {
 	t.Helper()
-	s := New((&recordingStarter{}).start, 0, 0)
+	s := New((&recordingStarter{}).start)
 	s.Home = trustHome(t)
 	return s
 }
