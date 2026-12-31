@@ -51,7 +51,7 @@
       "katex": "$katex"
     },
     "workbox-build": {
-      "glob": "^15.0.0"
+      "glob": "^15.0.20"
     }
   }
 }
