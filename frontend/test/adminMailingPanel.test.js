@@ -121,6 +121,19 @@ describe('the email to all accounts', () => {
     expect(p.find('mailing-preview')).toBeNull()
   })
 
+  it('shows the email as wide as on a computer and on a phone, and says how to mark a text', async () => {
+    serve({ [LIST]: [[page(), 200]], [PREVIEW]: [[shown, 200]] })
+    const p = await mount()
+    for (const mark of ['## Heading', '- list item', '**bold**', '[label](https://…)']) expect(p.text('mailing-marks')).toContain(mark)
+    await p.write()
+    await p.click('mailing-preview-button')
+    expect(p.find('mailing-html').getAttribute('width')).toBe('680')
+    await p.click('mailing-phone')
+    expect(p.find('mailing-html').getAttribute('width')).toBe('390')
+    await p.click('mailing-computer')
+    expect(p.find('mailing-html').getAttribute('width')).toBe('680')
+  })
+
   it('drops an answer about a text changed while it was asked', async () => {
     serve({ [LIST]: [[page(), 200]], [TEST]: [[tested, 200]] })
     const p = await mount()

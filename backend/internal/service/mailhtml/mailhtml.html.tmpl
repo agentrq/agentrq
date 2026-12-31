@@ -1,0 +1,60 @@
+{{- /* Every colour stands beside its background, so an app that turns colours around turns both.
+The dark ones need a style element: an app that drops it shows the light ones.
+The dark button keeps white words, as some apps lighten dark ones on top of this. */ -}}
+{{define "spans"}}{{range .}}{{if .Bold}}<strong>{{end}}{{if .Href}}<a class="link" href="{{.Href}}" style="color:#26422C;text-decoration:underline">{{.Text}}</a>{{else}}{{.Text}}{{end}}{{if .Bold}}</strong>{{end}}{{end}}{{end -}}
+{{define "lines"}}{{range $i, $line := .}}{{if $i}}<br>{{end}}{{template "spans" $line}}{{end}}{{end -}}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="supported-color-schemes" content="light dark">
+<meta name="format-detection" content="telephone=no, date=no, address=no, email=no">
+<title>{{.Subject}}</title>
+<style>
+:root{color-scheme:light dark;supported-color-schemes:light dark}
+@media (max-width:480px){
+.page{padding:0 !important}
+.card{border:0 !important;border-radius:0 !important}
+.in{padding-left:20px !important;padding-right:20px !important}
+}
+@media (prefers-color-scheme:dark){
+.page{background-color:#09090B !important}
+.card{background-color:#18181B !important;border-color:#3F3F46 !important}
+.ink{color:#F4F4F5 !important}
+.mark{background-color:#F4F4F5 !important;color:#18181B !important}
+.quiet,.quiet a{color:#A1A1AA !important}
+.line{border-color:#3F3F46 !important}
+.link{color:#A7D3B0 !important}
+.button{background-color:#428353 !important}
+}
+</style>
+{{outlook "<style>body,table,td,p,a,li,h1,h2{font-family:'Segoe UI',Arial,sans-serif !important}</style>"}}
+</head>
+<body class="page" style="margin:0;padding:0;background-color:#F4F4F5;-webkit-text-size-adjust:100%;text-size-adjust:100%">
+<div style="display:none;max-height:0;overflow:hidden;mso-hide:all;font-size:1px;line-height:1px;opacity:0">{{.Preview}}{{range .Filler}}&#847;&zwnj;&nbsp;{{end}}</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#F4F4F5" class="page" style="background-color:#F4F4F5">
+<tr><td align="center" class="page" style="padding:32px 12px">
+{{outlook "<table role=\"presentation\" width=\"600\" align=\"center\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\"><tr><td>"}}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#FFFFFF" class="card ink" style="max-width:600px;border:1px solid #E4E4E7;border-radius:16px;border-collapse:separate;background-color:#FFFFFF;color:#18181B;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:16px;line-height:1.5;text-align:left;word-break:break-word;overflow-wrap:anywhere">
+<tr><td class="in" style="padding:32px 40px 0"><table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:separate"><tr>
+<td aria-hidden="true" width="28" height="28" align="center" valign="middle" bgcolor="#18181B" class="mark" style="width:28px;height:28px;border-radius:8px;background-color:#18181B;color:#FFFFFF;font-size:15px;line-height:28px;font-weight:700">A</td>
+<td class="ink" style="padding:0 0 0 10px;color:#18181B;font-size:16px;line-height:28px;font-weight:700">{{.Name}}</td>
+</tr></table></td></tr>
+<tr><td class="in" style="padding:32px 40px 24px">
+<h1 class="ink" style="margin:0 0 24px;color:#18181B;font-size:26px;line-height:1.25;font-weight:700;letter-spacing:-0.02em">{{.Subject}}</h1>
+{{range .Blocks}}{{if eq .Kind "heading"}}<h2 class="ink" style="margin:32px 0 8px;color:#18181B;font-size:19px;line-height:1.35;font-weight:700;letter-spacing:-0.01em">{{template "lines" .Lines}}</h2>
+{{else if eq .Kind "list"}}<ul style="margin:0 0 16px;padding:0 0 0 24px">
+{{range .Lines}}<li style="margin:0 0 6px">{{template "spans" .}}</li>
+{{end}}</ul>
+{{else if eq .Kind "button"}}{{range .Lines}}{{range .}}<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:24px 0;border-collapse:separate"><tr><td align="center" bgcolor="#26422C" class="button" style="border-radius:10px;background-color:#26422C;mso-padding-alt:14px 28px"><a href="{{.Href}}" style="display:inline-block;padding:14px 28px;color:#FFFFFF;font-size:16px;line-height:20px;font-weight:600;text-decoration:none">{{.Text}}</a></td></tr></table>
+{{end}}{{end}}{{else}}<p style="margin:0 0 16px">{{template "lines" .Lines}}</p>
+{{end}}{{end}}</td></tr>
+<tr><td class="in" style="padding:0 40px 32px"><p class="line quiet" style="margin:0;padding:20px 0 0;border-top:1px solid #E4E4E7;color:#52525B;font-size:13px;line-height:1.5">{{range .Footer}}{{if .Href}}<a href="{{.Href}}" style="color:#52525B;text-decoration:underline">{{.Text}}</a>{{else}}{{.Text}}{{end}}{{end}}</p></td></tr>
+</table>
+{{outlook "</td></tr></table>"}}
+</td></tr>
+</table>
+</body>
+</html>

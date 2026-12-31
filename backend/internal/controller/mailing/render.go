@@ -5,92 +5,183 @@
 package mailing
 
 import (
-	_ "embed"
-	"html/template"
+	"net/url"
 	"regexp"
 	"strings"
+
+	"github.com/agentrq/agentrq/backend/internal/service/mailhtml"
 )
 
 // The footers say why the email came: a service one cannot be switched off,
 // news can, at the link after it.
 const (
 	_footer     = "You get this email because you have an account on this server. It is a service message and goes to every account."
-	_newsFooter = "You get this email because you asked for news about new features. Unsubscribe: "
+	_newsFooter = "You get this email because you asked for news about new features. "
 )
 
-//go:embed mailing.html.tmpl
-var mailingHTML string
-
-var htmlTemplate = template.Must(template.New("mailing").Parse(mailingHTML))
-
-// links is a web address as written in a text.
-var links = regexp.MustCompile(`https?://[^\s<>"“”‘’«»…。、，．！？；：（）【】「」『』]+`)
-
-// part is a run of a line: text, or a link to Href.
-type part struct{ Text, Href string }
-
-// render is the email of a subject and body, in plain text and in HTML. The
-// HTML says what the text says: its only links are the addresses written there
-// and unsubscribe, which news has and a service email, given "", has not.
+// render is the email of a subject and body, in plain text and in HTML. Both
+// are made from one reading, so they say the same. The only links are the ones
+// written there and unsubscribe, which news has and a service email, given "",
+// has not.
 func render(subject, body, unsubscribe string) (text, html string) {
-	var paragraphs [][][]part
-	for _, paragraph := range strings.Split(body, "\n\n") {
-		if paragraph = strings.Trim(paragraph, "\n"); paragraph == "" {
-			continue
-		}
-		var lines [][]part
-		for _, line := range strings.Split(paragraph, "\n") {
-			lines = append(lines, parts(line))
-		}
-		paragraphs = append(paragraphs, lines)
-	}
-	footer := []part{{Text: _footer}}
+	email := mailhtml.Email{Subject: subject, Footer: mailhtml.Line{{Text: _footer}}}
 	if unsubscribe != "" {
-		footer = []part{{Text: _newsFooter}, {Text: unsubscribe, Href: unsubscribe}}
+		email.Footer = mailhtml.Line{{Text: _newsFooter}, {Text: "Unsubscribe", Href: unsubscribe}}
 	}
-	said := ""
-	for _, p := range footer {
-		said += p.Text
-	}
-	var out strings.Builder
-	// It writes to memory, from data the template always takes.
-	_ = htmlTemplate.Execute(&out, struct {
-		Subject    string
-		Footer     []part
-		Paragraphs [][][]part
-	}{subject, footer, paragraphs})
-	return body + "\n\n-- \n" + said + "\n", out.String()
+	var said strings.Builder
+	email.Blocks = read(body, &said)
+	return said.String() + "\n-- \n" + plain(email.Footer) + "\n", mailhtml.Render(email)
 }
 
-// parts splits a line at its web addresses. Punctuation after one is the
-// sentence's.
-func parts(line string) []part {
-	var out []part
-	at := 0
-	for _, m := range links.FindAllStringIndex(line, -1) {
-		link := line[m[0]:m[1]]
-		for {
-			trimmed := strings.TrimRight(link, ".,;:!?'")
-			// A closing bracket with no opening one is the sentence's.
-			for _, pair := range []string{"()", "[]", "{}"} {
-				open, shut := pair[:1], pair[1:]
-				if strings.HasSuffix(trimmed, shut) && strings.Count(trimmed, shut) > strings.Count(trimmed, open) {
-					trimmed = strings.TrimSuffix(trimmed, shut)
-				}
-			}
-			if trimmed == link {
-				break
-			}
-			link = trimmed
+// read is the blocks of body, whose plain text it writes to said, line for
+// line. What is not one of the few marks an admin may use stays as written.
+func read(body string, said *strings.Builder) []mailhtml.Block {
+	var blocks []mailhtml.Block
+	// open is whether the last block goes on in the next line.
+	open := false
+	add := func(kind mailhtml.Kind, line mailhtml.Line) {
+		if last := len(blocks) - 1; open && blocks[last].Kind == kind {
+			blocks[last].Lines = append(blocks[last].Lines, line)
+			return
 		}
-		if m[0] > at {
-			out = append(out, part{Text: line[at:m[0]]})
-		}
-		out = append(out, part{Text: link, Href: link})
-		at = m[0] + len(link)
+		blocks = append(blocks, mailhtml.Block{Kind: kind, Lines: []mailhtml.Line{line}})
+		open = true
 	}
-	if at < len(line) {
-		out = append(out, part{Text: line[at:]})
+	lines := strings.Split(body, "\n")
+	blank := func(i int) bool { return i < 0 || i >= len(lines) || strings.TrimSpace(lines[i]) == "" }
+	for i, line := range lines {
+		if blank(i) {
+			// Items an empty line apart are still one list.
+			open = open && blocks[len(blocks)-1].Kind == mailhtml.List
+			said.WriteString("\n")
+			continue
+		}
+		words := strings.TrimSpace(line)
+		if heading, ok := strings.CutPrefix(words, "## "); ok {
+			if !blank(i - 1) {
+				said.WriteString("\n")
+			}
+			open = false
+			add(mailhtml.Heading, inline(strings.TrimSpace(heading), false))
+			open = false
+			said.WriteString(plain(blocks[len(blocks)-1].Lines[0]) + "\n")
+			continue
+		}
+		if item, ok := strings.CutPrefix(words, "- "); ok {
+			spans := inline(strings.TrimSpace(item), false)
+			add(mailhtml.List, spans)
+			said.WriteString("- " + plain(spans) + "\n")
+			continue
+		}
+		if link, n := labelled(words); n == len(words) && blank(i-1) && blank(i+1) {
+			add(mailhtml.Button, mailhtml.Line{link})
+			said.WriteString(plain(mailhtml.Line{link}) + "\n")
+			continue
+		}
+		spans := inline(line, false)
+		add(mailhtml.Paragraph, spans)
+		said.WriteString(plain(spans) + "\n")
+	}
+	return blocks
+}
+
+// plain is a line as text: a link with a label is the label, then its address.
+func plain(line mailhtml.Line) string {
+	var out strings.Builder
+	for _, s := range line {
+		out.WriteString(s.Text)
+		if s.Href != "" && s.Href != s.Text {
+			out.WriteString(": " + s.Href)
+		}
+	}
+	return out.String()
+}
+
+// inline splits a line at its links and, unless it is bold already, its bold
+// runs.
+func inline(line string, bold bool) mailhtml.Line {
+	var out mailhtml.Line
+	from := 0
+	for at := 0; at < len(line); {
+		var found mailhtml.Line
+		n := 1
+		switch line[at] {
+		case 'h':
+			if link := mailhtml.Address(line[at:]); link != "" {
+				found, n = mailhtml.Line{{Text: link, Href: link, Bold: bold}}, len(link)
+			}
+		case '[':
+			if link, length := labelled(line[at:]); length > 0 {
+				link.Bold = bold
+				found, n = mailhtml.Line{link}, length
+			}
+		case '*':
+			n = stars(line[at:])
+			if inner := strong(line[at:]); inner != "" && !bold {
+				found, n = inline(inner, true), len(inner)+4
+			}
+		}
+		if found != nil {
+			if at > from {
+				out = append(out, mailhtml.Span{Text: line[from:at], Bold: bold})
+			}
+			out = append(out, found...)
+			from = at + n
+		}
+		at += n
+	}
+	if from < len(line) {
+		out = append(out, mailhtml.Span{Text: line[from:], Bold: bold})
 	}
 	return out
+}
+
+// stars is how many asterisks text starts with.
+func stars(text string) int { return len(text) - len(strings.TrimLeft(text, "*")) }
+
+// strong is what stands between the two asterisks text starts with and the
+// next two, "" where they are not a pair around words.
+func strong(text string) string {
+	if stars(text) != 2 || strings.TrimLeft(text[2:], " \t") != text[2:] {
+		return ""
+	}
+	for at := 2; at < len(text); at++ {
+		n := stars(text[at:])
+		if n == 2 && !strings.ContainsAny(text[at-1:at], " \t") {
+			return text[2:at]
+		}
+		at += n
+	}
+	return ""
+}
+
+// label is the start of a link with a label, up to its address.
+var label = regexp.MustCompile(`^\[([^\[\]]*[^\[\]\s][^\[\]]*)\]\(https?://`)
+
+// labelled is the [label](address) text starts with, and its length: 0 where
+// it is not one, or leads anywhere but to an http or https address.
+func labelled(text string) (mailhtml.Span, int) {
+	m := label.FindStringSubmatch(text)
+	if m == nil {
+		return mailhtml.Span{}, 0
+	}
+	from, depth := len(m[1])+3, 0
+	for at := from; at < len(text); at++ {
+		switch text[at] {
+		case ' ', '\t', '<', '>', '"':
+			return mailhtml.Span{}, 0
+		case '(':
+			depth++
+		case ')':
+			if depth--; depth >= 0 {
+				continue
+			}
+			address := text[from:at]
+			if to, err := url.Parse(address); err != nil || to.Host == "" {
+				return mailhtml.Span{}, 0
+			}
+			return mailhtml.Span{Text: plain(inline(strings.TrimSpace(m[1]), false)), Href: address}, at + 1
+		}
+	}
+	return mailhtml.Span{}, 0
 }

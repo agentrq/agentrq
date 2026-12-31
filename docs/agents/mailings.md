@@ -1,7 +1,7 @@
 # Email to accounts
 
-> Read before changing `controller/mailing`, `repository/mailings`, the
-> unsubscribe link or how `service/smtp` reports a failure.
+> Read before changing `controller/mailing`, `repository/mailings`,
+> `service/mailhtml`, the unsubscribe link or how `service/smtp` reports a failure.
 
 - **News goes only to a saved yes**, asked again as each email goes out, and
   never to a closed or kept-out account. A service email has no unsubscribe.
@@ -28,3 +28,12 @@
   addresses, before they are logged or shown.
 - **The test is the permission to send**: a draft exists only once its test
   went out, a changed text needs a new one, and only its admin can start it.
+- **The layout loads nothing** (`service/mailhtml`): no image, font or script,
+  as each tells its server who opened the email. Styles are inline; the style
+  element holds only what an app may drop: dark colours and phone margins.
+- **A colour stands beside its background**, or an app that turns colours
+  around by itself turns one of the two.
+- **The button's padding is said twice**: Outlook reads only `mso-padding-alt`
+  on its cell. The template drops comments, so Outlook's go through `outlook`.
+- **Text and HTML come from one reading** (`read` in `render.go`), and a mark it
+  does not know stays as written in both.
