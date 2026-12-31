@@ -85,8 +85,7 @@ func (h *handler) getPanoFile() fiber.Handler {
 		if err != nil {
 			return sendPanoError(c, err)
 		}
-		c.Set(fiber.HeaderContentDisposition, contentDisposition(sandboxFile(c, rs.MimeType), rs.Filename))
-		return c.Send(rs.Data)
+		return SendFile(c, rs.MimeType, rs.Filename, rs.Data)
 	}
 }
 

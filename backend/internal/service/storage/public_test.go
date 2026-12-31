@@ -119,3 +119,25 @@ func TestLoadRawWithoutItsDirectory(t *testing.T) {
 		t.Error("read from a directory that is gone")
 	}
 }
+
+func TestFileType(t *testing.T) {
+	for _, c := range [][3]string{
+		{"", "voice.m4a", "audio/mp4"},
+		{"application/octet-stream", "CLIP.MP4", "video/mp4"},
+		{" Application/Octet-Stream ", "a.pdf", "application/pdf"},
+		{"audio/x-m4a", "voice.m4a", "audio/x-m4a"},
+		{"text/html", "clip.mp4", "text/html"},
+		{"application/octet-stream", "page.html", "application/octet-stream"},
+		{"", "drawing.svg", ""},
+		{"", "", ""},
+	} {
+		if got := FileType(c[0], c[1]); got != c[2] {
+			t.Errorf("FileType(%q, %q) = %q, want %q", c[0], c[1], got, c[2])
+		}
+	}
+	for ending, mediaType := range mediaTypes {
+		if SafeContentType(mediaType) != mediaType {
+			t.Errorf("%s is %s, which is not shown inline", ending, mediaType)
+		}
+	}
+}

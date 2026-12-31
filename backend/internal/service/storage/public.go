@@ -5,7 +5,9 @@
 package storage
 
 import (
+	"cmp"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -134,7 +136,7 @@ func SaveBlob(svc Service, id, dataBase64, contentType string) (string, error) {
 // inlineTypes are the content types a public file may be shown as in a
 // browser. None of them can run script on the origin serving it.
 var inlineTypes = map[string]bool{
-	"image/png": true, "image/jpeg": true, "image/gif": true, "image/webp": true, "image/bmp": true,
+	"image/png": true, "image/jpeg": true, "image/gif": true, "image/webp": true, "image/bmp": true, "image/avif": true,
 	"application/pdf": true, "text/plain": true, "text/plain; charset=utf-8": true,
 }
 
@@ -153,6 +155,24 @@ func SafeContentType(contentType string) string {
 }
 
 const octetStream = "application/octet-stream"
+
+// mediaTypes are the types of the files a browser shows, by the ending of
+// their name. The frontend's MEDIA_TYPES (useAttachmentDownload.js) is the same list.
+var mediaTypes = map[string]string{
+	".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".bmp": "image/bmp", ".avif": "image/avif",
+	".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".aac": "audio/aac", ".wav": "audio/wav", ".flac": "audio/flac", ".ogg": "audio/ogg", ".oga": "audio/ogg", ".opus": "audio/ogg", ".weba": "audio/webm",
+	".mp4": "video/mp4", ".m4v": "video/mp4", ".mov": "video/quicktime", ".webm": "video/webm", ".ogv": "video/ogg",
+	".pdf": "application/pdf",
+}
+
+// FileType is contentType, or, for a file sent without a type of its own, the
+// media type its name says: Safari plays nothing served as octet-stream.
+func FileType(contentType, filename string) string {
+	if ct := strings.ToLower(strings.TrimSpace(contentType)); ct != "" && ct != octetStream {
+		return contentType
+	}
+	return cmp.Or(mediaTypes[strings.ToLower(filepath.Ext(filename))], contentType)
+}
 
 // NewNestedPublic is NewNested for blobs anyone can read, at urlBase followed
 // by the blob's key. Something must serve them there; see the public file

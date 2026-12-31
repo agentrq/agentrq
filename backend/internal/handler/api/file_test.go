@@ -303,3 +303,61 @@ func TestNew_PublicFilesNeedNoSession(t *testing.T) {
 		t.Errorf("file routes without a root: %d", status)
 	}
 }
+
+// Safari asks for two bytes of a video first, and plays none that comes whole.
+func TestSendFile_AnswersARange(t *testing.T) {
+	app := fiber.New()
+	app.Get("/f", func(c fiber.Ctx) error { return SendFile(c, "", "clip.mp4", []byte("0123456789")) })
+
+	for _, c := range []struct {
+		method, rng, ifRange string
+		status               int
+		body, contentRange   string
+	}{
+		{"GET", "", "", 200, "0123456789", ""},
+		{"GET", "bytes=0-1", "", 206, "01", "bytes 0-1/10"},
+		{"GET", "bytes=4-", "", 206, "456789", "bytes 4-9/10"},
+		{"GET", "bytes=-3", "", 206, "789", "bytes 7-9/10"},
+		{"GET", "bytes=8-99", "", 206, "89", "bytes 8-9/10"},
+		{"GET", "bytes=10-", "", 416, "", "bytes */10"},
+		{"GET", "bytes=0-1,4-5", "", 200, "0123456789", ""},
+		{"GET", "bytes=5-2", "", 200, "0123456789", ""},
+		{"GET", "lines=0-1", "", 200, "0123456789", ""},
+		{"GET", "bytes=0-1", `"v1"`, 200, "0123456789", ""},
+		{"HEAD", "bytes=0-1", "", 200, "", ""},
+	} {
+		req, _ := http.NewRequest(c.method, "/f", nil)
+		if c.rng != "" {
+			req.Header.Set("Range", c.rng)
+		}
+		if c.ifRange != "" {
+			req.Header.Set("If-Range", c.ifRange)
+		}
+		res, err := app.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		if res.StatusCode != c.status || string(body) != c.body || res.Header.Get("Content-Range") != c.contentRange {
+			t.Errorf("%s %q: %d %q %q", c.method, c.rng, res.StatusCode, body, res.Header.Get("Content-Range"))
+		}
+		if h := res.Header; h.Get("Accept-Ranges") != "bytes" || h.Get("Content-Type") != "video/mp4" || h.Get("Content-Disposition") != `inline; filename="clip.mp4"` {
+			t.Errorf("%s %q: headers %v", c.method, c.rng, h)
+		}
+	}
+}
+
+func TestPublicFile_AnswersARange(t *testing.T) {
+	f := publicFileApp(t)
+	req, _ := http.NewRequest(http.MethodGet, "http://agentrq.example/storage/skills/"+f.skillKey, nil)
+	req.Header.Set("Range", "bytes=0-0")
+	res, err := f.app.Test(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if body, _ := io.ReadAll(res.Body); res.StatusCode != http.StatusPartialContent || string(body) != "#" {
+		t.Errorf("%d %q", res.StatusCode, body)
+	}
+}

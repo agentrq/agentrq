@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { downloadAttachment, isInlineImage, REVOKE_DELAY_MS } from '../src/composables/useAttachmentDownload'
+import { readFileSync } from 'node:fs'
+import { downloadAttachment, isInlineImage, mediaKind, REVOKE_DELAY_MS } from '../src/composables/useAttachmentDownload'
 
 const links = { source: '/api/v1/workspaces/ws1/tasks/t1/attachments/a1', fallback: 'https://agentrq.example/storage/a1' }
 
@@ -93,5 +94,36 @@ describe('isInlineImage', () => {
     for (const mimeType of ['image/png', 'IMAGE/JPEG', 'image/gif', 'image/webp', 'image/bmp']) expect(isInlineImage({ mimeType })).toBe(true)
     for (const mimeType of ['image/svg+xml', 'text/html', '', undefined]) expect(isInlineImage({ mimeType })).toBe(false)
     expect(isInlineImage(null)).toBe(false)
+  })
+})
+
+describe('mediaKind', () => {
+  it.each([
+    [{ mimeType: 'video/mp4' }, 'video'],
+    [{ mimeType: ' Audio/X-M4A ' }, 'audio'],
+    [{ mimeType: 'application/pdf' }, 'pdf'],
+    [{ mimeType: 'application/octet-stream', filename: 'voice.M4A' }, 'audio'],
+    [{ filename: 'clip.mp4' }, 'video'],
+    [{ filename: 'report.pdf' }, 'pdf'],
+    [{ mimeType: 'application/zip', filename: 'clip.mp4' }, ''],
+    [{ filename: 'photo.png' }, ''],
+    [{ filename: 'a.constructor' }, ''],
+    [{ mimeType: 'application/octet-stream' }, ''],
+    [null, ''],
+  ])('%o is %s', (att, want) => expect(mediaKind(att)).toBe(want))
+
+  it('draws an image sent without a type, by its name', () => {
+    expect(isInlineImage({ mimeType: 'application/octet-stream', filename: 'photo.JPG' })).toBe(true)
+    expect(isInlineImage({ filename: 'drawing.svg' })).toBe(false)
+  })
+
+  it('knows the names the server does', () => {
+    const pairs = (path, start, pattern) => {
+      const source = readFileSync(new URL(path, import.meta.url), 'utf8').split(start)[1].split('\n}')[0]
+      return Object.fromEntries([...source.matchAll(pattern)].map(([, name, type]) => [name, type]))
+    }
+    const here = pairs('../src/composables/useAttachmentDownload.js', 'const MEDIA_TYPES = ', /(\w+): '([^']+)'/g)
+    expect(Object.keys(here).length).toBeGreaterThan(15)
+    expect(here).toEqual(pairs('../../backend/internal/service/storage/public.go', 'var mediaTypes = ', /"\.(\w+)": "([^"]+)"/g))
   })
 })

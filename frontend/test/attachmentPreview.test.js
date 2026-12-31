@@ -101,6 +101,11 @@ describe('what it draws', () => {
     expect(el.querySelector(tag).getAttribute('src')).toBe(SRC)
   })
 
+  it.each([['voice.m4a', 'audio'], ['clip.mp4', 'video'], ['report.pdf', 'iframe'], ['photo.png', 'img']])('knows %s, sent without a type, by its name', (filename, tag) => {
+    mount(file('application/octet-stream', { filename }))
+    expect(el.querySelector(tag).getAttribute('src')).toBe(SRC)
+  })
+
   it('shows an HTML file in the sandbox, never at its own address', () => {
     vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})))
     mount(file('text/html', { filename: 'report.html' }))
@@ -193,6 +198,29 @@ describe('a file gone from storage', () => {
     await vi.waitFor(() => expect(message()).toBe('File no longer available'))
     expect(el.querySelector(tag)).toBeNull()
     expect(fetch).toHaveBeenCalledWith(SRC, { method: 'HEAD' })
+  })
+
+  it.each([['video/x-msvideo', 'video'], ['audio/x-ms-wma', 'audio']])('is not said of a %s this browser cannot play, which is named', async (mime, tag) => {
+    answers(200)
+    mount(file(mime, { filename: 'old.bin' }))
+    el.querySelector(tag).dispatchEvent(new Event('error'))
+    await vi.waitFor(() => expect(el.querySelector('p.break-all')?.textContent).toBe('old.bin'))
+    expect(message()).toBeUndefined()
+    attachment.value = file('video/mp4', { id: 'a2' })
+    await nextTick()
+    expect(el.querySelector('video')).not.toBeNull()
+  })
+
+  it('leaves the next file alone when one that cannot play was closed meanwhile', async () => {
+    let finish
+    vi.stubGlobal('fetch', vi.fn(() => new Promise((resolve) => { finish = resolve })))
+    mount(file('video/mp4'))
+    el.querySelector('video').dispatchEvent(new Event('error'))
+    attachment.value = file('video/mp4', { id: 'a2' })
+    await nextTick()
+    finish({ ok: true, status: 200 })
+    await new Promise((r) => setTimeout(r, 0))
+    expect(el.querySelector('video')).not.toBeNull()
   })
 
   it('is not said of a file that is there and does not load', async () => {

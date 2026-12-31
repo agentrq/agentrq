@@ -5,6 +5,8 @@
 package api
 
 import (
+	"errors"
+	"fmt"
 	"regexp"
 	"strconv"
 	"time"
@@ -77,8 +79,29 @@ func (h *handler) getPublicFile() fiber.Handler {
 		c.Set(fiber.HeaderContentDisposition, sandboxFile(c, res.ContentType))
 		// A blob is never rewritten, only replaced under a new key.
 		c.Set(fiber.HeaderCacheControl, "public, max-age=86400, immutable")
-		return c.Send(res.Data)
+		return sendRange(c, res.Data)
 	}
+}
+
+// sendRange answers with data, or the one part of it a Range header asks for:
+// Safari plays no audio or video without, and other browsers cannot skip ahead.
+// Any other header, If-Range included as no version is ever sent, gets it whole.
+func sendRange(c fiber.Ctx, data []byte) error {
+	c.Set(fiber.HeaderAcceptRanges, "bytes")
+	if c.Method() != fiber.MethodGet || c.Get(fiber.HeaderRange) == "" || c.Get(fiber.HeaderIfRange) != "" {
+		return c.Send(data)
+	}
+	rng, err := c.Range(int64(len(data)))
+	if errors.Is(err, fiber.ErrRequestedRangeNotSatisfiable) {
+		// Range has set the status and the size.
+		return c.Send(nil)
+	}
+	if err != nil || len(rng.Ranges) != 1 {
+		return c.Status(fiber.StatusOK).Send(data)
+	}
+	part := rng.Ranges[0]
+	c.Set(fiber.HeaderContentRange, fmt.Sprintf("bytes %d-%d/%d", part.Start, part.End, len(data)))
+	return c.Status(fiber.StatusPartialContent).Send(data[part.Start : part.End+1])
 }
 
 // sandboxFile sets the headers every route serving a stored file sends, and
