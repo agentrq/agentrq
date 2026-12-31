@@ -24,6 +24,7 @@ import SidebarTaskRow from './SidebarTaskRow.vue'
 import SidebarWorkspaceRow from './SidebarWorkspaceRow.vue'
 import { forkShortName, isFork, listWorkspaceId, onlineFirst, parentName, useForkActions, workspaceTree } from '../composables/useWorkspaceForks'
 import { useWorkspaceContextMenu, workspaceMenuItems } from '../composables/useWorkspaceContextMenu'
+import { useWorkspaceTerminal } from '../composables/useWorkspaceTerminal'
 import { useWorkspaceStore } from '../stores/workspaceStore'
 import { SIDEBAR_ROW_BUTTON } from '../utils/formStyles'
 import { useFoldedRows } from '../composables/useFoldedRows'
@@ -87,7 +88,16 @@ const { isFolded, toggleFold } = useFoldedRows()
 // the task that finished a moment ago rather than by the last page load.
 const workspaceMenu = useWorkspaceContextMenu({
   workspaces: () => workspaces.value,
+  terminal: () => ({ to: forkTerminal.to.value, loading: forkTerminal.loading.value }),
   onOpen: () => workspaceStore.fetchWorkspaces(),
+})
+// The terminal of the fork whose menu is open. A fork has no page with a header
+// to offer it in, unless one of its tasks is open.
+const forkTerminal = useWorkspaceTerminal({
+  workspaceId: computed(() => {
+    const { show, workspace } = workspaceMenu.menu.value
+    return show && isFork(workspace) ? workspace.id : null
+  }),
 })
 const forkActions = useForkActions({ router, store: workspaceStore, toasts: useToasts() })
 
@@ -108,6 +118,7 @@ function onWorkspaceRowKeydown(event, ws) {
 function onWorkspaceMenuSelect(key) {
   const chosen = workspaceMenu.select(key)
   if (chosen?.key === 'fork') forkActions.startFork(chosen.workspace)
+  if (chosen?.key === 'terminal') router.push(forkTerminal.to.value)
   if (chosen?.key === 'merge') forkActions.startMerge(chosen.workspace)
   // A fork's tasks are its parent's list's, so the parent's form, on that fork.
   if (chosen?.key === 'newTask') router.push({ path: `/workspaces/${listWorkspaceId(chosen.workspace)}/tasks/new`, query: { fork: chosen.workspace.id } })
@@ -118,7 +129,7 @@ function onWorkspaceMenuSelect(key) {
   <div class="space-y-0.5">
     <!-- Each workspace heads a tree: its own current task, then each fork with
          its own, its next or its last, hung on a rail. A task opens the task. The row's menu (right-click, its ⋯ button, or Shift+F10) forks a
-         workspace, or gives a fork a new task or merges it back. -->
+         workspace, or gives a fork a new task, opens its terminal or merges it back. -->
     <div v-for="group in workspaceGroups" :key="group.workspace.id" class="pb-1" data-test="sidebar-group">
       <SidebarWorkspaceRow v-for="ws in [group.workspace]" :key="ws.id" data-test="sidebar-workspace" :to="workspacePath(ws)" :name="toKebabCase(ws.name)"
           :open="isOpen(ws) && !isTaskOpen(ws)" :working="workingIn(group)" :of="group.forks.length + 1" :queued="activityOf(ws).queued"

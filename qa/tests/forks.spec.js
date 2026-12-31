@@ -54,8 +54,12 @@ test('a workspace forked from the sidebar merges back into its parent, but not w
   const forkRow = page.locator('[data-test="sidebar-fork"]').filter({ has: page.locator('span.truncate', { hasText: /^fork001$/ }) })
   await expect(forkRow, 'the fork is listed under its parent, as "fork001"').toBeVisible()
 
-  // Its menu opens the parent's new task form with the fork already picked.
+  // Its menu opens the parent's new task form with the fork already picked,
+  // and says that no agent's terminal is there to open.
   await openRowMenu(page, fork.name)
+  const terminal = page.getByRole('menuitem', { name: /^Open terminal/ })
+  await expect(terminal).toContainText('No agent terminal is running')
+  await expect(terminal).toBeDisabled()
   await page.getByRole('menuitem', { name: 'New task' }).click()
   await expect(page).toHaveURL(new RegExp(`/workspaces/${parent.id}/tasks/new\\?fork=${fork.id}$`))
   await expect(page.locator('[data-test="fork-picker"]'), 'the form is on the fork').toHaveAttribute('aria-label', 'Goes to fork001')

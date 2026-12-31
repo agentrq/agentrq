@@ -64,6 +64,7 @@ export function useWorkspaceTerminal(deps = {}) {
 
   const session = ref(null)
   const loading = ref(false)
+  let askedFor
 
   /** Whether to draw the button at all. */
   const offered = computed(() => isWatchable(session.value))
@@ -103,18 +104,21 @@ export function useWorkspaceTerminal(deps = {}) {
    */
   async function load() {
     const id = workspaceId?.value
-    if (!id) {
-      session.value = null
-      return
-    }
-    loading.value = true
+    // Another workspace's session is dropped at once, and an answer that comes
+    // after the workspace changed is not taken: either opens a wrong terminal.
+    if (id !== askedFor) session.value = null
+    askedFor = id
+    loading.value = !!id
+    if (!id) return
+    let found = null
     try {
-      session.value = await fetchWorkspaceSession(id)
+      found = await fetchWorkspaceSession(id)
     } catch {
-      session.value = null
-    } finally {
-      loading.value = false
+      // No button, as said above.
     }
+    if (askedFor !== id) return
+    session.value = found
+    loading.value = false
   }
 
   /**
