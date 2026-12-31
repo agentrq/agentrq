@@ -141,3 +141,54 @@ test('a CSV attachment opens as a table and a text one as written, unless it is 
     await expect(panel).toHaveCount(0)
   }
 })
+
+const workflow = `name: test
+on: [push]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - run: go test ./... ${'-tags one,two,three '.repeat(12)}
+${Array.from({ length: 60 }, (_, i) => `      - run: echo "<b>step ${i + 1}</b>"`).join('\n')}
+`
+const main = 'package main\n\nfunc main() {\n\tif ready() {\n\t\trun()\n\t}\n}\n'
+const settings = '{"name":"agentrq","ports":[3911,5912],"id":12345678901234567890}'
+
+test('code opens with its lines numbered and JSON indented, each with a switch to the raw file', async ({ page, workspace }) => {
+  const task = await createTask(page, workspace.id, unique('a task with code'), 'notstarted', {
+    attachments: [
+      { id: 'qa-yaml', filename: 'test.yaml', mimeType: 'application/octet-stream', data: base64(workflow) },
+      { id: 'qa-go', filename: 'main.go', mimeType: 'text/x-go', data: base64(main) },
+      { id: 'qa-json', filename: 'settings.json', mimeType: 'application/json', data: base64(settings) },
+    ],
+  })
+  const file = page.getByTestId('text-file')
+  const code = page.getByTestId('text-code').locator('code')
+  for (const [name, width, height, theme] of [['phone', 390, 844, 'light'], ['desktop', 1400, 900, 'light'], ['dark', 1400, 900, 'dark']]) {
+    await page.setViewportSize({ width, height })
+    await page.goto(`/workspaces/${workspace.id}/tasks/${task.id}`)
+    await page.evaluate((dark) => document.documentElement.classList.toggle('dark', dark), theme === 'dark')
+    for (const [filename, shown, written] of [
+      ['test.yaml', workflow.trimEnd(), workflow],
+      ['main.go', main.trimEnd(), main],
+      ['settings.json', '{\n  "name": "agentrq",\n  "ports": [\n    3911,\n    5912\n  ],\n  "id": 12345678901234567890\n}', settings],
+    ]) {
+      await page.getByText(filename, { exact: true }).first().click()
+      await expect(code).toBeVisible()
+      expect(await code.textContent()).toBe(shown)
+      const lines = shown.split('\n').length
+      const [codeHeight, lineHeight] = await code.evaluate((el) => [el.getBoundingClientRect().height, parseFloat(getComputedStyle(el).lineHeight)])
+      expect(Math.round(codeHeight / lineHeight), `a line of ${filename} wraps on a ${name}`).toBe(lines)
+      await page.waitForTimeout(400)
+      await page.screenshot({ path: test.info().outputPath(`${name}-${filename}.png`) })
+
+      await page.getByTestId('text-view-source').click()
+      expect(await page.getByTestId('text-source').textContent()).toBe(written)
+      expect(await file.evaluate((el) => el.scrollWidth - el.clientWidth), `sideways scroll of raw ${filename} on a ${name}`).toBe(0)
+      await page.waitForTimeout(400)
+      await page.screenshot({ path: test.info().outputPath(`${name}-${filename}-raw.png`) })
+      await page.keyboard.press('Escape')
+      await expect(file).toHaveCount(0)
+    }
+  }
+})

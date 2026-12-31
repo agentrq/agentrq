@@ -102,6 +102,8 @@ async function copyLink() {
     <div class="flex-1 min-h-0 w-full overflow-hidden flex items-center justify-center">
       <p v-if="gone" role="alert" class="p-8 text-sm font-bold text-white">File no longer available</p>
       <img v-else-if="isInlineImage(attachment)" :src="src" class="w-full h-full object-scale-down" @error="checkGone()" />
+      <!-- Before the video: browsers send a TypeScript file as one. -->
+      <TextFile v-else-if="textKind && !tooLarge" :key="src" :src="src" :kind="textKind" :workspace-id="route.params.id" class="w-full h-full" @too-large="tooLarge = true" />
       <video v-else-if="attachment.mimeType?.startsWith('video/')" controls autoplay :src="src" class="w-full h-full" @error="checkGone()" />
       <div v-else-if="attachment.mimeType?.startsWith('audio/')" class="p-16 flex flex-col items-center gap-6">
         <div class="w-20 h-20 rounded-full bg-gray-900 dark:bg-white flex items-center justify-center shadow-lg">
@@ -110,7 +112,6 @@ async function copyLink() {
         <audio controls autoplay :src="src" class="w-[min(400px,70vw)]" @error="checkGone()" />
       </div>
       <HtmlPageFrame v-else-if="isHtmlFile(attachment)" :key="src" :src="src" class="w-full h-full" />
-      <TextFile v-else-if="textKind && !tooLarge" :key="src" :src="src" :kind="textKind" :workspace-id="route.params.id" class="w-full h-full" @too-large="tooLarge = true" />
       <iframe v-else-if="attachment.mimeType?.includes('pdf')" :src="src" class="w-full h-full" frameborder="0"></iframe>
       <div v-else class="p-8 @min-[40rem]:p-20 flex flex-col items-center gap-4 min-w-0">
         <svg class="w-24 h-24 text-white/20" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1"><path d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z" /></svg>

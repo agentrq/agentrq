@@ -24,6 +24,30 @@ describe('textFileKind', () => {
     [{ mimeType: 'text/plain', filename: 'plan.txt' }, 'text'],
     [{ mimeType: 'text/plain; charset=utf-8' }, 'text'],
     [{ mimeType: 'application/octet-stream', filename: 'plan.TXT' }, 'text'],
+    [{ mimeType: 'text/plain', filename: 'server.log' }, 'text'],
+    [{ mimeType: 'text/plain', filename: 'plan.unknown' }, 'text'],
+    [{ mimeType: 'application/json' }, 'json'],
+    [{ mimeType: 'text/plain', filename: 'package.JSON' }, 'json'],
+    [{ mimeType: 'application/ld+json' }, 'code'],
+    [{ mimeType: 'application/x-yaml', filename: 'a' }, 'code'],
+    [{ mimeType: 'application/x-sh' }, 'code'],
+    [{ mimeType: 'text/x-python; charset=utf-8' }, 'code'],
+    [{ filename: 'deploy.yml' }, 'code'],
+    [{ filename: 'deploy.yaml' }, 'code'],
+    [{ mimeType: 'text/plain', filename: 'run.py' }, 'code'],
+    [{ mimeType: 'application/octet-stream', filename: 'run.sh' }, 'code'],
+    [{ mimeType: 'application/octet-stream', filename: 'main.go' }, 'code'],
+    [{ mimeType: 'video/mp2t', filename: 'main.ts' }, 'code'],
+    [{ mimeType: 'video/mp2t', filename: 'clip.m2ts' }, ''],
+    [{ filename: 'Dockerfile' }, 'code'],
+    [{ filename: 'Dockerfile.dev' }, 'code'],
+    [{ filename: '.env.local' }, 'code'],
+    [{ filename: '.gitignore' }, 'code'],
+    [{ filename: 'gopher' }, ''],
+    [{ mimeType: 'text/html', filename: 'a.html' }, ''],
+    [{ mimeType: 'text/rtf', filename: 'a.rtf' }, ''],
+    [{ mimeType: 'image/svg+xml', filename: 'a.svg' }, ''],
+    [{ mimeType: 'application/zip', filename: 'a.zip' }, ''],
     [{ mimeType: 'application/octet-stream', filename: 'plan.bin' }, ''],
     [{ mimeType: 'image/png', filename: 'plan.md' }, ''],
     [{ mimeType: 'constructor', filename: 'plan.bin' }, ''],
@@ -125,7 +149,32 @@ describe('TextFile', () => {
     expect(el.querySelector('.md-table')).toBeNull()
   })
 
-  it.each(['text', 'csv'])('refuses a %s file at the limit, not one under it', async (kind) => {
+  const code = () => el.querySelector('[data-test=text-code] > code')
+  const gutter = () => el.querySelector('.rich-gutter').textContent
+
+  it('numbers the lines of code, and shows it as it was written', async () => {
+    const written = 'jobs:\r\n  test: <b>go</b>\r\n'
+    mount(() => Promise.resolve(new Response(written)), 'code')
+    await vi.waitFor(() => expect(code()?.textContent).toBe('jobs:\n  test: <b>go</b>'))
+    expect(code().children).toHaveLength(0)
+    expect(gutter()).toBe('1\n2')
+    expect(el.querySelector('[data-test=text-view-source]').textContent.trim()).toBe('Raw')
+
+    await pick('source')
+    expect(source().textContent).toBe(written)
+    expect(code()).toBeNull()
+  })
+
+  it('indents JSON, and shows it as it was written', async () => {
+    const written = '{"id":12345678901234567890}'
+    mount(() => Promise.resolve(new Response(written)), 'json')
+    await vi.waitFor(() => expect(code()?.textContent).toBe('{\n  "id": 12345678901234567890\n}'))
+    expect(gutter()).toBe('1\n2\n3')
+    await pick('source')
+    expect(source().textContent).toBe(written)
+  })
+
+  it.each(['text', 'csv', 'json', 'code'])('refuses a %s file at the limit, not one under it', async (kind) => {
     mount(() => Promise.resolve(new Response('x'.repeat(MAX_PREVIEW_BYTES))), kind)
     await vi.waitFor(() => expect(refusals).toBe(1))
     expect(page().getAttribute('aria-busy')).toBe('true')
