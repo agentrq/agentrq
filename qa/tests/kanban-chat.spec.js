@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 import { test, expect } from '../lib/fixtures.js'
-import { createTask, forkWorkspace, mergeFork, replyToTask, setTaskStatus, unique, watchTraffic } from '../lib/app.js'
+import { createTask, finishOngoingTasks, forkWorkspace, mergeFork, replyToTask, setTaskStatus, unique, watchTraffic } from '../lib/app.js'
 
 test('a Kanban card opens its task chat beside the board, and the back arrow closes it', async ({ page, workspace }) => {
   const traffic = watchTraffic(page)
@@ -62,8 +62,10 @@ test('a workspace board opens a card\'s chat beside it, hiding the Scheduled col
 test('a fork\'s card opens beside its workspace\'s own board, never one of the fork\'s', async ({ page, workspace }) => {
   const traffic = watchTraffic(page)
   const fork = await forkWorkspace(page, workspace.id, `${workspace.name}-try`)
-  const own = await createTask(page, workspace.id, unique('a card of the workspace itself'), 'notstarted', { assignee: 'human' })
-  const task = await createTask(page, fork.id, unique('a card of its fork'), 'notstarted', { assignee: 'human' })
+  // Ongoing, emptied first: a column shows ten cards, and the other tests' fill Not Started.
+  await finishOngoingTasks(page, workspace.id)
+  const own = await createTask(page, workspace.id, unique('a card of the workspace itself'), 'ongoing', { assignee: 'human' })
+  const task = await createTask(page, fork.id, unique('a card of its fork'), 'ongoing', { assignee: 'human' })
   await page.goto(`/workspaces/${workspace.id}/board`)
 
   const ownCard = page.locator('[draggable]', { hasText: own.title })
