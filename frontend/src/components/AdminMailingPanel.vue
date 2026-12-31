@@ -44,7 +44,7 @@
         <label class="flex flex-col gap-1.5">
           <span :class="LABEL">Text</span>
           <textarea v-model="draft.body" data-test="mailing-body" rows="8" :class="FIELD" />
-          <span :class="HELP">Plain text. An empty line starts a new paragraph, and web addresses become links.</span>
+          <span data-test="mailing-marks" :class="HELP">## Heading, - list item, **bold**, [label](https://…) for a link, or for a button when it is alone in its paragraph. An empty line starts a new paragraph.</span>
         </label>
 
         <div class="flex flex-wrap items-center gap-3">
@@ -57,8 +57,12 @@
 
         <div v-if="shown" data-test="mailing-preview" class="flex flex-col gap-2 rounded-lg border border-gray-200 dark:border-zinc-800 p-3">
           <p class="text-xs/5 text-gray-900 dark:text-zinc-100 break-words"><span class="font-bold">Subject:</span> {{ shown.subject }}</p>
-          <!-- Sandboxed with no allowance: the email runs nothing and opens nothing here. -->
-          <iframe data-test="mailing-html" title="The email as people will see it" sandbox="" :srcdoc="shown.html" class="w-full h-72 rounded-sm bg-white" />
+          <SegmentedControl v-model="width" chat class="self-start" aria-label="Width of the preview" :options="WIDTHS" />
+          <!-- As wide as there, whatever the page is: an email lays itself out by its width. -->
+          <div class="overflow-x-auto">
+            <!-- Sandboxed with no allowance: the email runs nothing and opens nothing here. -->
+            <iframe data-test="mailing-html" title="The email as people will see it" sandbox="" :srcdoc="shown.html" :width="width" class="block box-content h-[36rem] max-w-none mx-auto rounded-lg border border-gray-200 dark:border-zinc-700 bg-white" />
+          </div>
           <details>
             <summary class="cursor-pointer text-xs/5 text-quiet">Plain text version</summary>
             <pre data-test="mailing-text" class="mt-2 whitespace-pre-wrap break-words font-mono text-[11px]/5 text-gray-700 dark:text-zinc-300">{{ shown.text }}</pre>
@@ -119,11 +123,14 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { fetchAdminMailings, previewAdminMailing, sendAdminMailing, setAdminMailingRate, stopAdminMailing, testAdminMailing } from '../api'
 import { SERVER_AWAY, useServerWait } from '../composables/useServerWait'
+import SegmentedControl from './SegmentedControl.vue'
 import { withClock } from '../composables/useTimeFormat'
 import { CANCEL_BUTTON, ERROR, FIELD, HELP, LABEL, PRIMARY_BUTTON, QUIET_DANGER_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles'
 
 const KINDS = { terms: 'Changed terms', security: 'Security', change: 'Change to the service', news: 'News about features' }
 const REFRESH_MS = 5000
+// The email is at most 600 px wide, with its page around it on a computer.
+const WIDTHS = [{ value: 680, label: 'Computer', test: 'mailing-computer' }, { value: 390, label: 'Phone', test: 'mailing-phone' }]
 
 // The page holds the text, so it stays while another tab of it is open.
 const props = defineProps({ draft: { type: Object, required: true } })
@@ -134,6 +141,7 @@ const loadError = ref('')
 const error = ref('')
 const busy = ref(false)
 const shown = ref(null)
+const width = ref(WIDTHS[0].value)
 const tested = ref(null)
 const confirming = ref(false)
 const to = ref('')

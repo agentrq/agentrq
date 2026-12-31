@@ -282,7 +282,8 @@ func TestEveryAccountGetsItOnceFromTwoServers(t *testing.T) {
 		if got := w.mails.Recipients(); !slices.Equal(got, want) {
 			t.Errorf("sent to %v, want each of %v once", got, want)
 		}
-		if first := w.mails.Messages()[0].Data; !strings.Contains(first, "Subject: New terms") || !strings.Contains(first, "text/html") ||
+		// Unfolded, as the encoding breaks long lines.
+		if first := strings.NewReplacer("=\r\n", "", "=\n", "").Replace(w.mails.Messages()[0].Data); !strings.Contains(first, "Subject: New terms") || !strings.Contains(first, "text/html") ||
 			!strings.Contains(first, `href=3D"https://example.com/terms"`) {
 			t.Errorf("the email:\n%s", first)
 		}
@@ -487,54 +488,6 @@ func TestWhatIsRefused(t *testing.T) {
 			t.Errorf("%d drafts of a failed test", drafts)
 		}
 	})
-}
-
-// An address ends where the sentence around it goes on.
-func TestRenderEndsALinkAtItsSentence(t *testing.T) {
-	for written, want := range map[string]string{
-		"[https://example.com/a]":            "https://example.com/a",
-		"{https://example.com/a}.":           "https://example.com/a",
-		"https://example.com/a。次":            "https://example.com/a",
-		"（https://example.com/a）、":           "https://example.com/a",
-		"“https://example.com/a”":            "https://example.com/a",
-		"https://example.com/a…":             "https://example.com/a",
-		"https://example.com/a?x[0]=1":       "https://example.com/a?x[0]=1",
-		"https://example.com/a?x={y} then":   "https://example.com/a?x={y}",
-		"https://example.com/Grüße, and on.": "https://example.com/Grüße",
-	} {
-		var got []string
-		for _, p := range parts(written) {
-			if p.Href != "" {
-				got = append(got, p.Href)
-			}
-		}
-		if !slices.Equal(got, []string{want}) {
-			t.Errorf("%q links %q, want %q", written, got, want)
-		}
-	}
-}
-
-func TestRender(t *testing.T) {
-	plain, html := render("A <subject>", "One <b>line</b>\nsee (https://en.example.org/a_(b)) and https://example.com/?x=1&y=2.\n\n\n\nBye: http://example.com/bye!", "")
-	if !strings.HasPrefix(plain, "One <b>line</b>\nsee (https://") || !strings.HasSuffix(plain, "-- \n"+_footer+"\n") {
-		t.Errorf("text:\n%s", plain)
-	}
-	for _, want := range []string{
-		"<title>A &lt;subject&gt;</title>", "One &lt;b&gt;line&lt;/b&gt;<br>see (",
-		`<a href="https://en.example.org/a_%28b%29">https://en.example.org/a_(b)</a>) and `,
-		`<a href="https://example.com/?x=1&amp;y=2">https://example.com/?x=1&amp;y=2</a>.</p>`,
-		`Bye: <a href="http://example.com/bye">http://example.com/bye</a>!</p>`,
-	} {
-		if !strings.Contains(html, want) {
-			t.Errorf("no %q in\n%s", want, html)
-		}
-	}
-	if n := strings.Count(html, "<a "); n != 3 {
-		t.Errorf("%d links, want only the three written", n)
-	}
-	if n := strings.Count(html, "<p "); n != 3 {
-		t.Errorf("%d paragraphs", n)
-	}
 }
 
 // An instance with no mail server set up, as one not yet restarted, leaves the
