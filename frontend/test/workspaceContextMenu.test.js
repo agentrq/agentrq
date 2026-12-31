@@ -14,18 +14,21 @@ import {
 const parent = { id: 'p1', name: 'ops' };
 const fork = { id: 'f1', name: 'ops fork', forkOfId: 'p1', forkOf: { id: 'p1', name: 'ops' } };
 
+const NEW_TASK = { key: 'newTask', label: 'New task' };
+
 describe('workspaceMenuItems', () => {
   it('offers Fork on a workspace', () => {
     expect(workspaceMenuItems(parent)).toEqual(BUILT_IN_ITEMS);
     expect(BUILT_IN_ITEMS).toEqual([{ key: 'fork', label: 'Fork workspace' }]);
   });
 
-  it('offers Merge instead of Fork on a fork, named for the parent', () => {
-    expect(workspaceMenuItems(fork)).toEqual([{ key: 'merge', label: 'Merge into ops', disabled: false, detail: '' }]);
+  it('offers a new task, and Merge instead of Fork, on a fork, named for the parent', () => {
+    expect(workspaceMenuItems(fork)).toEqual([NEW_TASK, { key: 'merge', label: 'Merge into ops', disabled: false, detail: '' }]);
   });
 
   it('keeps Merge listed but disabled, with the reason, while a task is unfinished', () => {
     expect(workspaceMenuItems({ ...fork, unfinishedTasks: 2 })).toEqual([
+      NEW_TASK,
       { key: 'merge', label: 'Merge into ops', disabled: true, detail: '2 tasks are not finished' },
     ]);
   });
@@ -46,7 +49,7 @@ describe('useWorkspaceContextMenu', () => {
     expect(menu.open({ clientX: 10, clientY: 20 }, list.value[1])).toBe(true);
     expect(menu.menu.value).toMatchObject({ show: true, x: 10, y: 20, keyboard: false });
     expect(onOpen).toHaveBeenCalledWith(list.value[1]);
-    expect(menu.items.value[0].disabled).toBe(true);
+    expect(menu.items.value.map((i) => !!i.disabled)).toEqual([false, true]);
   });
 
   it('never opens an empty menu', () => {
@@ -75,6 +78,8 @@ describe('useWorkspaceContextMenu', () => {
 
     menu.open({ clientX: 0, clientY: 0 }, { ...fork, unfinishedTasks: 3 });
     expect(menu.select('merge')).toBe(null);
+    menu.open({ clientX: 0, clientY: 0 }, { ...fork, unfinishedTasks: 3 });
+    expect(menu.select('newTask')?.key).toBe('newTask');
     menu.open({ clientX: 0, clientY: 0 }, fork);
     expect(menu.select('fork')).toBe(null);
     expect(useWorkspaceContextMenu().select('fork')).toBe(null);

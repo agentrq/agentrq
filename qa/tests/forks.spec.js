@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 import { test, expect } from '../lib/fixtures.js'
-import { createTask, forkWorkspace, getTask, mergeFork, nextResponse, setTaskStatus, unique, watchTraffic } from '../lib/app.js'
+import { forkWorkspace, getTask, mergeFork, nextResponse, setTaskStatus, unique, watchTraffic } from '../lib/app.js'
 
 // Opens the sidebar if it is folded to icons, so the workspace rows show.
 async function openSidebar(page) {
@@ -54,9 +54,21 @@ test('a workspace forked from the sidebar merges back into its parent, but not w
   const forkRow = page.locator('[data-test="sidebar-fork"]').filter({ has: page.locator('span.truncate', { hasText: /^fork001$/ }) })
   await expect(forkRow, 'the fork is listed under its parent, as "fork001"').toBeVisible()
 
+  // Its menu opens the parent's new task form with the fork already picked.
+  await openRowMenu(page, fork.name)
+  await page.getByRole('menuitem', { name: 'New task' }).click()
+  await expect(page).toHaveURL(new RegExp(`/workspaces/${parent.id}/tasks/new\\?fork=${fork.id}$`))
+  await expect(page.locator('[data-test="fork-picker"]'), 'the form is on the fork').toHaveAttribute('aria-label', 'Goes to fork001')
+  await page.getByPlaceholder('Task Title (optional)').fill('a task that must move to the parent')
+  await page.locator('#taskForm textarea').fill('Created by the QA suite')
+  const created = nextResponse(page, 'POST', `/workspaces/${fork.id}/tasks`)
+  await page.locator('#taskForm textarea').press('Control+Enter')
+  const createRes = await created
+  expect(createRes.ok(), 'the new task request').toBe(true)
+  const { task } = await createRes.json()
+
   // An unfinished task keeps the fork from merging: the menu says why, and the
   // server refuses too when asked directly.
-  const task = await createTask(page, fork.id, 'a task that must move to the parent', 'ongoing')
   await page.reload()
   await openSidebar(page)
   await openRowMenu(page, fork.name)

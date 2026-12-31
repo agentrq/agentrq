@@ -214,8 +214,11 @@ const { notifyError, notifySuccess, notifyInfo } = useToasts();
 const { toKebabCase } = useFormat();
 const tooltipStore = useTooltipStore();
 
+const home = String(route.params.id);
+// The fork a new task was opened for: ?fork=<id> on its parent's form.
+const askedFork = () => (!route.params.taskId && String(route.params.id) === home && route.query.fork) || '';
 // A new task's may be changed to another of its forks.
-const workspaceId = ref(String(route.params.id));
+const workspaceId = ref(String(askedFork() || home));
 // Whether this workspace has a terminal to type /clear into. Asked once, on
 // mount; a workspace with no running Claude Code session simply never shows
 // the icon.
@@ -273,6 +276,8 @@ const taker = computed({
     workspaceId.value = newFork.value ? listId.value : v;
   },
 });
+// Asked for another fork while the form is open: what was written stays.
+watch(askedFork, (id) => { if (id) taker.value = String(id); });
 const takerSays = computed(() => (newFork.value ? 'Goes to a new fork' : `Goes to ${takers.value.find((t) => t.value === workspaceId.value)?.label}`));
 
 /** Makes the fork asked for, and picks it: a send tried again makes no second one. */
@@ -463,8 +468,13 @@ onMounted(async () => {
     // Alongside the rest rather than after: it decides one icon, and the
     // form must not wait on it. It swallows its own failures.
     askForSession();
-    const opened = workspaceId.value;
-    const wsRes = await read(() => getWorkspace(opened));
+    let opened = workspaceId.value;
+    const wsRes = await read(() => getWorkspace(opened).catch((err) => {
+      if (err.status !== 404 || opened === home) throw err;
+      // The fork asked for was merged since: its parent takes the task.
+      workspaceId.value = opened = home;
+      return getWorkspace(home);
+    }));
     workspace.value = wsRes.workspace;
 
     if (isEditMode.value) {
