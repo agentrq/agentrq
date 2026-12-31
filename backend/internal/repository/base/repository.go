@@ -540,6 +540,9 @@ type Repository interface {
 	ListTaskLatencies(ctx context.Context, workspaceID, userID, start, end int64) ([]model.TaskLatency, error)
 	ListTaskLatencyRollups(ctx context.Context, g tasklatency.Granularity, workspaceID, userID, start, end int64) ([]model.TaskLatencyRollup, error)
 	BackfillTaskLatency(ctx context.Context, hourCut, dayCut int64) (int, error)
+	// MoveForkStatistics gives every fork's statistics to its parent, and
+	// answers how many forks had some.
+	MoveForkStatistics(ctx context.Context) (int, error)
 	FindUserByEmail(ctx context.Context, email string) (model.User, error)
 	CreateUser(ctx context.Context, u model.User) (model.User, error)
 	CountAccountsWithEmails(ctx context.Context, emails []string) (int64, error)
@@ -971,13 +974,8 @@ func (r *repository) CountUnfinishedTasks(ctx context.Context, workspaceIDs []in
 func (r *repository) MergeForkIntoParent(ctx context.Context, forkID, parentID int64) ([]int64, error) {
 	var moved []int64
 	err := r.change(ctx, func(tx *gorm.DB) error {
-		var fork model.Workspace
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			Where("id = ? AND fork_of_id = ?", forkID, parentID).
-			Take(&fork).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return ErrNotFound
-			}
+		fork, err := lockFork(tx, forkID, parentID)
+		if err != nil {
 			return err
 		}
 
@@ -1018,7 +1016,7 @@ func (r *repository) MergeForkIntoParent(ctx context.Context, forkID, parentID i
 		}
 
 		// The columns a task move keeps in step (MoveTask, UpdateTask).
-		for _, m := range []any{&model.ToolCall{}, &model.SlackTaskThread{}, &model.TaskStateTransition{}, &model.TaskLatency{}} {
+		for _, m := range []any{&model.ToolCall{}, &model.SlackTaskThread{}, &model.TaskStateTransition{}} {
 			if err := tx.Model(m).Where("workspace_id = ?", forkID).
 				Update("workspace_id", parentID).Error; err != nil {
 				return err
@@ -1043,16 +1041,13 @@ func (r *repository) MergeForkIntoParent(ctx context.Context, forkID, parentID i
 				return err
 			}
 		}
-		// Its statistics too, or the stats page shows them under a deleted
-		// workspace.
-		if err := moveTelemetry(tx, forkID, parentID); err != nil {
-			return err
-		}
-		if err := moveTaskLatencyRollups(tx, forkID, parentID); err != nil {
+		// What an older server still counted under the fork, or the stats page
+		// shows it under a deleted workspace.
+		if err := moveStatistics(tx, forkID, parentID); err != nil {
 			return err
 		}
 		// No task of the fork's is left, so there is no file to remove.
-		_, err := deleteWorkspaceRows(tx, forkID, fork.UserID)
+		_, err = deleteWorkspaceRows(tx, forkID, fork.UserID)
 		return err
 	})
 	if err != nil {
@@ -2169,9 +2164,13 @@ func (r *repository) updateTask(ctx context.Context, t model.Task, columns []str
 				Update("workspace_id", res.WorkspaceID).Error; err != nil {
 				return err
 			}
+			counted, err := statisticsWorkspace(tx, res.WorkspaceID)
+			if err != nil {
+				return err
+			}
 			if err := tx.Model(&model.TaskLatency{}).
 				Where("task_id = ?", t.ID).
-				Update("workspace_id", res.WorkspaceID).Error; err != nil {
+				Update("workspace_id", counted).Error; err != nil {
 				return err
 			}
 			// What the old workspace's agent did is the new one's to answer

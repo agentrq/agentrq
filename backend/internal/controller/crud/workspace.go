@@ -825,11 +825,13 @@ func (c *controller) GetDetailedWorkspaceStats(ctx context.Context, req entity.G
 
 	uid := monoflake.IDFromBase62(req.UserID).Int64()
 	// Verify user ownership to prevent IDOR
-	if _, err := c.repository.GetWorkspace(ctx, req.ID, uid); err != nil {
+	m, err := c.repository.GetWorkspace(ctx, req.ID, uid)
+	if err != nil {
 		return nil, err
 	}
 
-	stats, err := c.repository.GetDetailedWorkspaceStats(ctx, req.ID, startTime, endTime)
+	// A fork's are its parent's: it has none of its own.
+	stats, err := c.repository.GetDetailedWorkspaceStats(ctx, cmp.Or(m.ForkOfID, req.ID), startTime, endTime)
 	if err != nil {
 		return nil, err
 	}

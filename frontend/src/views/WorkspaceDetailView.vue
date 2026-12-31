@@ -79,7 +79,7 @@
                    :class="[showMobileFilters ? 'absolute top-10 left-0 z-50 flex shadow-2xl border-gray-900 dark:border-white w-max animate-in fade-in slide-in-from-top-2' : 'hidden @min-[48rem]:flex items-center']" />
             </div>
 
-            <ToolbarIconButton icon="analytics" label="Analytics" @click="router.push(`/workspaces/${workspaceId}/analytics`)" />
+            <ToolbarIconButton icon="analytics" label="Analytics" @click="router.push(`/workspaces/${listId}/analytics`)" />
             <!-- This workspace's skills: the sidebar has no Skills page. Not
                  on its settings, whose own Skills tab is the same place. -->
             <ToolbarIconButton v-if="!workspace?.archivedAt && sectionLabel !== 'Settings'" data-test="workspace-skills-link" icon="skills" label="Skills" @click="router.push(skillsTabPath(workspaceId))" />
@@ -436,8 +436,13 @@ function closeStartAgent() {
   router.push(link({ path: listPath.value, query }));
 }
 
-watch([forkPage, isAgentConnected, loading, isBoard], ([onForkPage, connected, busy]) => {
-  if (!busy && isBoard.value && !selectedTaskId.value && listId.value !== String(workspaceId.value)) return router.replace(link({ path: `${listPath.value}/board`, query: route.query }));
+// A fork has no board or analytics of its own: both are its parent's.
+const parentsTab = computed(() => {
+  if (selectedTaskId.value || listId.value === String(workspaceId.value)) return '';
+  return { Board: 'board', Analytics: 'analytics' }[sectionLabel.value] || '';
+});
+watch([forkPage, isAgentConnected, loading, parentsTab], ([onForkPage, connected, busy, tab]) => {
+  if (!busy && tab) return router.replace(link({ path: `${listPath.value}/${tab}`, query: route.query }));
   if (busy || !onForkPage || !connected) return;
   const { start: _start, ...query } = route.query;
   router.replace(link({ path: listPath.value, query }));

@@ -19,6 +19,9 @@ import (
 type Repository interface {
 	// AddRecords writes a batch of records.
 	AddRecords(ctx context.Context, records []model.Telemetry) error
+	// ForkParents reads the parent of each fork among workspaceIDs, by the
+	// fork's id; a workspace that is no fork, or is gone, is left out.
+	ForkParents(ctx context.Context, workspaceIDs []int64) (map[int64]int64, error)
 	// AddMCPClient writes client unless its id is there already.
 	AddMCPClient(ctx context.Context, client model.MCPClient) error
 	// AddOnActions reads the ids given to add-ons' actions, lowest first.
@@ -38,6 +41,16 @@ func New(db dbconn.DBConn) Repository {
 
 func (r *repository) AddRecords(ctx context.Context, records []model.Telemetry) error {
 	return r.db.Conn(ctx).Create(&records).Error
+}
+
+func (r *repository) ForkParents(ctx context.Context, workspaceIDs []int64) (map[int64]int64, error) {
+	var forks []model.Workspace
+	err := r.db.Conn(ctx).Select("id", "fork_of_id").Where("id IN ? AND fork_of_id <> 0", workspaceIDs).Find(&forks).Error
+	parents := make(map[int64]int64, len(forks))
+	for _, f := range forks {
+		parents[f.ID] = f.ForkOfID
+	}
+	return parents, err
 }
 
 func (r *repository) AddMCPClient(ctx context.Context, client model.MCPClient) error {

@@ -28,12 +28,16 @@ func unix(y int, m time.Month, d, h int) int64 {
 
 // The poller ticks until its context ends; at a quiet minute a tick does
 // nothing, which the mock enforces. The backfill starts beside it and, its
-// claim lost as on any restart after the first, does nothing either.
+// claim lost as on any restart after the first, does nothing either; the forks'
+// statistics are moved after it, at every start.
 func TestStartStop(t *testing.T) {
 	a, repo := newAggregator(t)
-	claimed := make(chan struct{})
-	repo.EXPECT().ClaimTelemetryAggregation(gomock.Any(), tasklatency.ClaimBackfill, tasklatency.BackfillKey).
-		DoAndReturn(func(context.Context, string, string) (bool, error) { close(claimed); return false, nil })
+	moved := make(chan struct{})
+	gomock.InOrder(
+		repo.EXPECT().ClaimTelemetryAggregation(gomock.Any(), tasklatency.ClaimBackfill, tasklatency.BackfillKey).Return(false, nil),
+		repo.EXPECT().MoveForkStatistics(gomock.Any()).
+			DoAndReturn(func(context.Context) (int, error) { close(moved); return 0, nil }),
+	)
 	repo.EXPECT().LatestTelemetryAggregation(gomock.Any(), gomock.Any()).Return("", false, nil).AnyTimes()
 	a.every = time.Millisecond
 	ticked := make(chan struct{}, 1)
@@ -47,9 +51,20 @@ func TestStartStop(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	a.Start(ctx)
 	<-ticked
-	<-claimed
+	<-moved
 	cancel()
 	time.Sleep(5 * time.Millisecond)
+}
+
+// A failed move ends there, without panicking: the next start tries again.
+func TestMoveForkStatistics(t *testing.T) {
+	a, repo := newAggregator(t)
+	repo.EXPECT().MoveForkStatistics(gomock.Any()).Return(2, nil)
+	a.moveForkStatistics(context.Background())
+	repo.EXPECT().MoveForkStatistics(gomock.Any()).Return(1, context.DeadlineExceeded)
+	a.moveForkStatistics(context.Background())
+	// Nothing is read while maintenance lasts.
+	a.moveForkStatistics(writepass.WithRounds(context.Background(), noRounds{}))
 }
 
 func TestBackfill(t *testing.T) {

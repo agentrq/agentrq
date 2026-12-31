@@ -17,6 +17,7 @@ import (
 	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/service/tasklatency"
 	"github.com/golang/mock/gomock"
 	"github.com/mustafaturan/monoflake"
 	"gorm.io/datatypes"
@@ -409,6 +410,28 @@ func TestGetDetailedWorkspaceStats_Success(t *testing.T) {
 	}
 	if resp.Summary.TasksCompleted != 10 {
 		t.Errorf("expected 10 tasks completed")
+	}
+}
+
+// A fork has no statistics of its own: asked for, they are its parent's.
+func TestStatsOfAForkAreItsParents(t *testing.T) {
+	e := newTestController(t)
+	ctx := context.Background()
+	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(2), testUserID).Return(model.Workspace{ID: 2, UserID: testUserID, ForkOfID: 1}, nil).Times(2)
+	e.repo.EXPECT().GetDetailedWorkspaceStats(gomock.Any(), int64(1), gomock.Any(), gomock.Any()).
+		Return(model.DetailedStats{Summary: model.StatsSummary{Messages: 4}}, nil)
+	stats, err := e.controller.GetDetailedWorkspaceStats(ctx, entity.GetWorkspaceStatsRequest{ID: 2, UserID: testUserIDStr, Range: "7d"})
+	if err != nil || stats.Summary.Messages != 4 {
+		t.Errorf("the statistics are %+v, %v, want the parent's", stats, err)
+	}
+
+	e.repo.EXPECT().LatestTelemetryAggregation(gomock.Any(), tasklatency.ClaimHourly).Return("2026-09-27T09", true, nil)
+	e.repo.EXPECT().ListTaskLatencyRollups(gomock.Any(), tasklatency.Hour, int64(1), testUserID, gomock.Any(), gomock.Any()).
+		Return([]model.TaskLatencyRollup{rollupRow(latencyHour(9), model.LatencyMetricWorked, 600)}, nil)
+	e.repo.EXPECT().ListTaskLatencies(gomock.Any(), int64(1), testUserID, gomock.Any(), gomock.Any()).Return(nil, nil)
+	latency, err := e.controller.GetTaskLatencyStats(ctx, latencyDayRequest(2, "max"))
+	if err != nil || seconds(latency.Summary.Worked) != 600 {
+		t.Errorf("the latency is %+v, %v, want the parent's", latency, err)
 	}
 }
 

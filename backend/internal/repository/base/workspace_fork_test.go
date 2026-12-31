@@ -315,7 +315,14 @@ func TestMergeForkIntoParent_GivesTheParentTheForksStatistics(t *testing.T) {
 	if _, err := repo.MergeForkIntoParent(context.Background(), wfFork, wfParent); err != nil {
 		t.Fatalf("merge: %v", err)
 	}
+	wantForkStatsWithParent(t, db)
+}
 
+// wantForkStatsWithParent checks that the statistics seedForkStats gave the
+// fork (3 of 600 seconds in two hours) are added to the parent's (2 of 30 in
+// the first), once, and another workspace's (7 of 60) are as they were.
+func wantForkStatsWithParent(t *testing.T, db *gorm.DB) {
+	t.Helper()
 	if n := countIn(t, db, &model.Telemetry{}, wfParent); n != 2 {
 		t.Errorf("the parent has %d telemetry events, want its own and the fork's", n)
 	}

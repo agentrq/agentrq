@@ -108,6 +108,9 @@ makes them self-evidently true. A few happen entirely in the browser and are
   controller methods with the MCP skill tools, so MCP callers mark their ctx
   `OriginMCP` and the controller skips it; drop the mark and every agent read
   counts twice.
+- **A fork's events are stored as its parent's** (`countForParents`, once a
+  batch, just before it is written). Do it at the event instead and every one
+  costs a query; cache the answer and a workspace whose id was reset is missed.
 - **Rollups live in three separate tables** (`internal/service/telemetryaggregator`):
   hourly sums the raw `telemetries` table, daily sums hourly, monthly sums
   daily — never the raw table twice. Monthly re-runs **every day**, not once

@@ -5,6 +5,7 @@
 package crud
 
 import (
+	"cmp"
 	"context"
 	"time"
 
@@ -23,9 +24,12 @@ import (
 func (c *controller) GetTaskLatencyStats(ctx context.Context, req entity.GetTaskLatencyStatsRequest) (*entity.GetTaskLatencyStatsResponse, error) {
 	uid := monoflake.IDFromBase62(req.UserID).Int64()
 	if req.WorkspaceID != 0 {
-		if _, err := c.repository.GetWorkspace(ctx, req.WorkspaceID, uid); err != nil {
+		m, err := c.repository.GetWorkspace(ctx, req.WorkspaceID, uid)
+		if err != nil {
 			return nil, err
 		}
+		// A fork's is its parent's: it has none of its own.
+		req.WorkspaceID = cmp.Or(m.ForkOfID, req.WorkspaceID)
 	}
 
 	now := time.Now()
