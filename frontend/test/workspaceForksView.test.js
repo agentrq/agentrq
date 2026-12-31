@@ -152,6 +152,27 @@ describe('the sidebar', () => {
     expect(fork.querySelectorAll('a')).toHaveLength(1)
   })
 
+  it('names a fork on no task by its next, else by the last it completed, greyed and checked, and a workspace by neither', async () => {
+    const task = (id, status) => ({ id, status, title: `Task ${id}` })
+    const overview = new Map([
+      ['p1', { counts: { completed: 1 }, tasks: [task('t1', 'completed')] }],
+      ['f1', { counts: { completed: 2 }, tasks: [task('t2', 'completed'), task('t3', 'completed')] }],
+      ['f2', { counts: { blocked: 1, completed: 1 }, tasks: [task('t4', 'blocked'), task('t5', 'completed')] }],
+      ['f3', { counts: { rejected: 1 }, tasks: [task('t6', 'rejected')] }],
+      ['f4', { counts: { notstarted: 2, completed: 1 }, tasks: [task('t7', 'notstarted'), task('t8', 'notstarted'), task('t9', 'completed')] }],
+    ])
+    const list = [PARENT, FORK, { ...FORK, id: 'f2', name: 'ops two' }, { ...FORK, id: 'f3', name: 'ops three' }, { ...FORK, id: 'f4', name: 'ops four' }]
+    const { el } = mount(SidebarWorkspaces, { workspaces: list, overview }, list)
+    await settle()
+    expect(el.querySelector('[data-test=sidebar-own-task]')).toBe(null)
+    const rows = [...el.querySelectorAll('[data-test=sidebar-fork]')]
+    expect(rows.map((r) => `${text(r)} ${r.querySelector('[data-test=sidebar-mark]').dataset.tone} ${r.querySelector('a').getAttribute('href')}`))
+      .toEqual(['Task t2 completed /workspaces/f1/tasks/t2', 'Task t4 blocked /workspaces/f2/tasks/t4', 'three idle /workspaces/f3', 'Task t7 notstarted /workspaces/f4/tasks/t7'])
+    expect(rows.map((r) => r.querySelector('span.truncate').classList.contains('text-gray-400'))).toEqual([true, false, true, false])
+    expect(rows[0].querySelector('a span').title).toBe('ops try')
+    expect(rows[0].querySelector('[data-test=sidebar-mark]').getAttribute('aria-label')).toBe('Completed')
+  })
+
   it('opens a fork with no task on its parent\'s list, or on its own page to start its agent', async () => {
     const list = [PARENT, { ...FORK, agentConnected: true }, { ...FORK, id: 'f2', name: 'ops two', agentConnected: false }]
     const { el } = mount(SidebarWorkspaces, { workspaces: list }, list)

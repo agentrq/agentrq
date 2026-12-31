@@ -77,6 +77,17 @@ export function currentTask(tasks = []) {
 }
 
 /**
+ * The task a fork's row names while it is on none: its next not started one,
+ * else the last it completed, else none. The overview lists the not started in
+ * queue order, and the finished newest first.
+ *
+ * @param {Array<{ status: string }>} [tasks]  a workspace's overview tasks
+ */
+export function nextOrLastTask(tasks = []) {
+  return tasks.find((t) => t.status === 'notstarted') ?? tasks.find((t) => t.status === 'completed') ?? null;
+}
+
+/**
  * Runs `reload` once for any number of calls made while it is running, and
  * once more afterwards if any were: a burst of task events costs two fetches,
  * not one each, and the last one always sees the latest state.
