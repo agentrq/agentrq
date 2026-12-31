@@ -32,13 +32,28 @@ export const isHtmlFile = (att) => {
   return type === 'text/html' || ((!type || type === 'application/octet-stream') && /\.html?$/i.test(att?.filename || ''))
 }
 
-const MARKDOWN_TYPES = new Set(['text/markdown', 'text/x-markdown'])
-const UNTOLD_TYPES = new Set(['', 'text/plain', 'application/octet-stream'])
+/** A CSV or plain text file is previewed under this size, in bytes. */
+export const MAX_PREVIEW_BYTES = 64 * 1024
 
-/** Whether an attachment is markdown, by its type or, sent as plain text or without one, its name. */
-export const isMarkdownFile = (att) => {
+const TEXT_KINDS = new Map([
+  ['text/markdown', 'markdown'],
+  ['text/x-markdown', 'markdown'],
+  ['text/csv', 'csv'],
+  ['text/plain', 'text'],
+])
+// Types that leave it to the name. Windows with Excel sends a CSV as Excel's.
+const UNTOLD_TYPES = new Set(['', 'text/plain', 'application/octet-stream', 'application/vnd.ms-excel'])
+const NAMED_KINDS = [[/\.(md|markdown)$/i, 'markdown'], [/\.csv$/i, 'csv'], [/\.txt$/i, 'text']]
+
+/**
+ * The kind of text file an attachment is previewed as, 'markdown', 'csv' or
+ * 'text', by its type or, sent as plain text or without one, its name; ''
+ * when it is none of them.
+ */
+export const textFileKind = (att) => {
   const type = String(att?.mimeType || '').split(';')[0].trim().toLowerCase()
-  return MARKDOWN_TYPES.has(type) || (UNTOLD_TYPES.has(type) && /\.(md|markdown)$/i.test(att?.filename || ''))
+  const named = UNTOLD_TYPES.has(type) && NAMED_KINDS.find(([name]) => name.test(att?.filename || ''))
+  return named ? named[1] : TEXT_KINDS.get(type) ?? ''
 }
 
 /** Long enough for the browser to start reading the blob before it goes. */

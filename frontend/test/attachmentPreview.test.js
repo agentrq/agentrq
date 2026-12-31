@@ -116,18 +116,41 @@ describe('what it draws', () => {
     mount(file('text/markdown', { filename: 'report.md' }))
     await vi.waitFor(() => expect(el.querySelector('.md-body h1')?.textContent).toBe('Report'))
     expect(el.querySelector('.md-body table')).not.toBeNull()
-    expect([...el.querySelector('[data-test=markdown-file]').parentElement.classList]).toEqual(expect.arrayContaining(['w-full', 'h-full']))
+    expect([...el.querySelector('[data-test=text-file]').parentElement.classList]).toEqual(expect.arrayContaining(['w-full', 'h-full']))
+    vi.unstubAllGlobals()
+  })
+
+  it('shows a CSV file as a table, and a text file as written', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(new Response('a,b\n1,2'))))
+    mount(file('text/csv', { filename: 'owners.csv' }))
+    await vi.waitFor(() => expect(el.querySelectorAll('.md-table td')).toHaveLength(2))
+    app.unmount()
+    el.remove()
+    mount(file('text/plain', { filename: 'notes.txt' }))
+    await vi.waitFor(() => expect(el.querySelector('[data-test=text-source]')?.textContent).toBe('a,b\n1,2'))
+    vi.unstubAllGlobals()
+  })
+
+  it('only names a text file too large to show, and shows the next one', async () => {
+    let text = 'x'.repeat(64 * 1024)
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(new Response(text))))
+    mount(file('text/plain', { filename: 'long.txt' }))
+    await vi.waitFor(() => expect(el.querySelector('p.break-all')?.textContent).toBe('long.txt'))
+    expect(el.querySelector('[data-test=text-file]')).toBeNull()
+    text = 'short'
+    attachment.value = file('text/plain', { id: 'a2', filename: 'short.txt' })
+    await vi.waitFor(() => expect(el.querySelector('[data-test=text-source]')?.textContent).toBe('short'))
     vi.unstubAllGlobals()
   })
 
   it('names any other file, with its type', () => {
-    mount(file('text/csv', { filename: 'owners.csv' }))
-    expect(el.querySelector('p.break-all').textContent).toBe('owners.csv')
-    expect(el.textContent).toContain('text/csv')
+    mount(file('application/zip', { filename: 'owners.zip' }))
+    expect(el.querySelector('p.break-all').textContent).toBe('owners.zip')
+    expect(el.textContent).toContain('application/zip')
   })
 
   it('offers Open in browser and Copy link only for a public link', () => {
-    mount(file('text/csv'), '')
+    mount(file('application/zip'), '')
     expect(button('Download').getAttribute('href')).toBe(SRC)
     expect(button('Download').hasAttribute('target')).toBe(false)
     expect(button('Open in browser')).toBeNull()
@@ -135,7 +158,7 @@ describe('what it draws', () => {
   })
 
   it('opens the public link in a new tab', () => {
-    mount(file('text/csv'))
+    mount(file('application/zip'))
     expect(button('Download').getAttribute('href')).toBe(LINK)
     expect(button('Download').getAttribute('target')).toBe('_blank')
     expect(button('Open in browser').getAttribute('href')).toBe(LINK)
@@ -174,7 +197,7 @@ describe('a file gone from storage', () => {
     expect(message()).toBeUndefined()
   })
 
-  it.each([['application/pdf'], ['text/html'], ['text/markdown']])('is said on opening a %s', async (mime) => {
+  it.each([['application/pdf'], ['text/html'], ['text/markdown'], ['text/csv'], ['text/plain']])('is said on opening a %s', async (mime) => {
     const fetch = answers(404)
     mount(file(mime))
     await vi.waitFor(() => expect(message()).toBe('File no longer available'))
@@ -184,7 +207,7 @@ describe('a file gone from storage', () => {
 
   it('is said when a download finds it so, and not of the next file', async () => {
     downloadAttachment.mockImplementationOnce(() => Promise.resolve(null))
-    mount(file('text/csv'))
+    mount(file('application/zip'))
     button('Download').click()
     await vi.waitFor(() => expect(message()).toBe('File no longer available'))
     attachment.value = file('image/png', { id: 'a2' })
@@ -196,7 +219,7 @@ describe('a file gone from storage', () => {
   it('is not said of a file opened while the gone one was downloading', async () => {
     let finish
     downloadAttachment.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
-    mount(file('text/csv'))
+    mount(file('application/zip'))
     button('Download').click()
     attachment.value = file('image/png', { id: 'a2' })
     await nextTick()
@@ -243,14 +266,14 @@ describe('full screen', () => {
 
 describe('Download', () => {
   it('saves from the signed-in route, falling back to the public link', () => {
-    const att = file('text/csv')
+    const att = file('application/zip')
     mount(att)
     button('Download').click()
     expect(downloadAttachment).toHaveBeenCalledWith(att, { source: SRC, fallback: LINK })
   })
 
   it('falls back to the signed-in route when there is no public link', () => {
-    const att = file('text/csv')
+    const att = file('application/zip')
     mount(att, '')
     button('Download').click()
     expect(downloadAttachment).toHaveBeenCalledWith(att, { source: SRC, fallback: SRC })
@@ -259,7 +282,7 @@ describe('Download', () => {
   it('says it is downloading until the file is saved, and ignores clicks meanwhile', async () => {
     let finish
     downloadAttachment.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
-    mount(file('text/csv'))
+    mount(file('application/zip'))
     const link = button('Download')
     expect(link.getAttribute('aria-busy')).toBe('false')
 
@@ -282,7 +305,7 @@ describe('Download', () => {
 
   it('lets the button go again when saving throws', async () => {
     downloadAttachment.mockImplementationOnce(() => Promise.reject(new Error('no')))
-    mount(file('text/csv'))
+    mount(file('application/zip'))
     const errors = []
     app.config.errorHandler = (e) => errors.push(e)
     button('Download').click()
@@ -298,7 +321,7 @@ describe('Copy link', () => {
     vi.useFakeTimers()
     const writeText = vi.fn(() => Promise.resolve())
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
-    mount(file('text/csv'))
+    mount(file('application/zip'))
     button('Copy link').click()
     await vi.advanceTimersByTimeAsync(0)
     expect(writeText).toHaveBeenCalledWith(LINK)
@@ -311,7 +334,7 @@ describe('Copy link', () => {
   it('uses the desktop shell clipboard when there is one', async () => {
     const write = vi.fn(() => Promise.resolve())
     window.agentrq = { clipboard: { write } }
-    mount(file('text/csv'))
+    mount(file('application/zip'))
     button('Copy link').click()
     await nextTick(); await nextTick()
     expect(write).toHaveBeenCalledWith(LINK)
@@ -320,10 +343,10 @@ describe('Copy link', () => {
   it('keeps the tick on a newer copy when an older one expires', async () => {
     vi.useFakeTimers()
     Object.defineProperty(navigator, 'clipboard', { value: { writeText: () => Promise.resolve() }, configurable: true })
-    mount(file('text/csv'))
+    mount(file('application/zip'))
     button('Copy link').click()
     await vi.advanceTimersByTimeAsync(1000)
-    attachment.value = file('text/csv', { id: 'a2' })
+    attachment.value = file('application/zip', { id: 'a2' })
     await nextTick()
     button('Copy link').click()
     await vi.advanceTimersByTimeAsync(600)
@@ -332,7 +355,7 @@ describe('Copy link', () => {
 
   it('says so when the clipboard refuses, and counts nothing', async () => {
     Object.defineProperty(navigator, 'clipboard', { value: { writeText: () => Promise.reject(new Error('no focus')) }, configurable: true })
-    mount(file('text/csv'))
+    mount(file('application/zip'))
     button('Copy link').click()
     await new Promise((r) => setTimeout(r, 0))
     expect(useToasts().toasts.value.at(-1).message).toBe('Could not copy to the clipboard.')
@@ -343,13 +366,13 @@ describe('Copy link', () => {
 
 describe('closing', () => {
   it('closes on Escape, taking the key', async () => {
-    mount(file('text/csv'))
+    mount(file('application/zip'))
     expect(escape().defaultPrevented).toBe(true)
     expect(closed).toBe(1)
   })
 
   it('closes from its button', () => {
-    mount(file('text/csv'))
+    mount(file('application/zip'))
     button('Close').click()
     expect(closed).toBe(1)
   })

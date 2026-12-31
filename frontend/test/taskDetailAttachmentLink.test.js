@@ -65,6 +65,7 @@ const recordTelemetry = vi.fn(() => Promise.resolve())
 vi.mock('../src/api', () => ({
   getWorkspace: () => Promise.resolve({ workspace: { id: 'ws1', name: 'Ops', agentConnected: true } }),
   getTask: () => Promise.resolve({ task: task() }),
+  apiFetch: () => Promise.resolve(new Response('notes')),
   fetchUser: () => Promise.resolve({ id: 'u1', name: 'Dev' }),
   fetchTasks: () => Promise.resolve({ tasks: [] }),
   forkTask: (...args) => forkTask(...args),
