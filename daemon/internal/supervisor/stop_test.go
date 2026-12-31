@@ -20,7 +20,7 @@ func oneSession(t *testing.T, with func(*fakePTY)) (*Supervisor, *Session, *fake
 	t.Helper()
 	tty := newFakePTY()
 	with(tty)
-	s := New(func(context.Context, pty.Spec) (pty.Session, error) { return tty, nil }, 4, 4)
+	s := New(func(context.Context, pty.Spec) (pty.Session, error) { return tty, nil })
 	s.killGrace = 20 * time.Millisecond
 	sess, err := s.Start(t.Context(), "", Request{ID: 1, Kind: KindClaudeCode, Dir: t.TempDir(),
 		Params: Params{Workspace: "w", ServerName: "agentrq-w"}, MCPURL: "https://mcp.example.com/?token=t"})
@@ -121,7 +121,7 @@ func spawning(t *testing.T, tty *fakePTY) (*Supervisor, error, error) {
 			time.Sleep(time.Millisecond)
 		}
 		return tty, nil
-	}, 4, 4)
+	})
 	s.killGrace = 200 * time.Millisecond
 	_, err := s.Start(t.Context(), "", Request{ID: 1, Kind: KindClaudeCode, Dir: t.TempDir(),
 		Params: Params{Workspace: "w", ServerName: "agentrq-w"}, MCPURL: "https://mcp.example.com/?token=t"})
@@ -206,7 +206,7 @@ func TestASecondStopWhileSpawningIsNotAnsweredForAProgramThatStays(t *testing.T)
 		go func() { second <- s.Kill(1) }()
 		time.Sleep(20 * time.Millisecond)
 		return tty, nil
-	}, 4, 4)
+	})
 	s.killGrace = 200 * time.Millisecond
 	if _, err := s.Start(t.Context(), "", Request{ID: 1, Kind: KindClaudeCode, Dir: t.TempDir(),
 		Params: Params{Workspace: "w", ServerName: "agentrq-w"}, MCPURL: "https://mcp.example.com/?token=t"}); err != nil {

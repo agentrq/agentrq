@@ -294,7 +294,7 @@ func gatewayFork(t *testing.T, id uint64, from string) Request {
 
 func TestLaunchingAForkPassesOnTrust(t *testing.T) {
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 	s.Home = trustHome(t)
 	from := filepath.Join(s.Home, "code", "app")
 	mkdirs(t, from)
@@ -325,7 +325,7 @@ func TestLaunchingAForkPassesOnTrust(t *testing.T) {
 // Claude Code asks in its terminal, where the person can answer.
 func TestLaunchingAClaudeForkPassesOnNoTrust(t *testing.T) {
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 	s.Home = trustHome(t)
 	from := filepath.Join(s.Home, "code", "app")
 	mkdirs(t, from)
@@ -341,7 +341,7 @@ func TestLaunchingAClaudeForkPassesOnNoTrust(t *testing.T) {
 
 func TestAForkStartsWhenItsTrustCannotBePassedOn(t *testing.T) {
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 	s.Home = trustHome(t)
 	from := filepath.Join(s.Home, "code", "app")
 	mkdirs(t, from)
@@ -359,7 +359,7 @@ func TestAForkStartsWhenItsTrustCannotBePassedOn(t *testing.T) {
 // was another holds that folder's files, which the new parent's trust is not for.
 func TestTrustIsNotPassedOnToAFolderMadeFromAnotherParent(t *testing.T) {
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 	s.Home = trustHome(t)
 	untrusted, trusted := filepath.Join(s.Home, "downloads", "repo"), filepath.Join(s.Home, "code", "app")
 	mkdirs(t, untrusted, trusted)
@@ -399,7 +399,7 @@ func TestTrustIsNotPassedOnToAFolderMadeFromAnotherParent(t *testing.T) {
 
 func TestAForkFolderMadeElsewhereIsNotTrusted(t *testing.T) {
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 	s.Home = trustHome(t)
 	from := filepath.Join(s.Home, "code", "app")
 	mkdirs(t, from)

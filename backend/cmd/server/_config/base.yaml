@@ -207,9 +207,9 @@ hooks:
 
 # The most agents one account may run on one machine. A machine's page can set
 # a lower cap, never a higher one; 0 is no cap, and then a machine's page may set
-# any. agentrqd keeps --max-per-profile too.
+# any. agentrqd applies this limit and has none of its own.
 machines:
-  maxSessions: ${AGENTRQ_MACHINES_MAX_SESSIONS:8}
+  maxSessions: ${AGENTRQ_MACHINES_MAX_SESSIONS:20}
 
 # What an account may do with its own data. One account may download all its data at
 # most maxExportsPerDay times in any 24 hours; 0 is no cap. Each download is emailed

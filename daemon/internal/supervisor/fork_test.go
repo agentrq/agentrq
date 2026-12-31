@@ -216,7 +216,7 @@ func forkRequest(t *testing.T, id uint64, from string) Request {
 
 func TestAForkStartsInItsOwnFolder(t *testing.T) {
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 	s.Home = t.TempDir()
 	from := t.TempDir()
 	writeFile(t, filepath.Join(from, MCPConfigName), `{"mcpServers":{"agentrq-workspace":{"type":"http","url":"https://parent.example.com/mcp"}}}`)
@@ -248,7 +248,7 @@ func TestAForkReplacesAnEntryThatPointsElsewhere(t *testing.T) {
 		`"tools":{"command":"run-tools","args":["--fast"]}},"inputs":[1]}`
 	root := gitRepo(t, map[string]string{MCPConfigName: committed})
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 	s.Home = t.TempDir()
 
 	sess, err := s.Start(t.Context(), "work", forkRequest(t, 1, root))
@@ -282,7 +282,7 @@ func TestAForkReplacesAnEntryThatPointsElsewhere(t *testing.T) {
 // does not claim it did.
 func TestAForkOfAPlainFolderReplacesAnEntryWithoutGit(t *testing.T) {
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 	s.Home = t.TempDir()
 	target := filepath.Join(s.Home, ".agentrq", "forks", forkID)
 	// Made by hand, as a relaunch would find it.
@@ -301,7 +301,7 @@ func TestAForkOfAPlainFolderReplacesAnEntryWithoutGit(t *testing.T) {
 // entry differs from the fork's own by the token alone.
 func TestAForkSaysItReplacedItsParentsEntryAtTheSameURL(t *testing.T) {
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 	s.Home = t.TempDir()
 	target := filepath.Join(s.Home, ".agentrq", "forks", forkID)
 	writeFile(t, filepath.Join(target, MCPConfigName),
@@ -320,7 +320,7 @@ func TestAForkSaysItReplacedItsParentsEntryAtTheSameURL(t *testing.T) {
 
 func TestAForkThatCannotBeMadeIsRefused(t *testing.T) {
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 	s.Home = t.TempDir()
 	req := forkRequest(t, 1, t.TempDir())
 	req.Fork.ID = "not/base62"
@@ -332,7 +332,7 @@ func TestAForkThatCannotBeMadeIsRefused(t *testing.T) {
 func TestAForkWithNoHomeIsRefused(t *testing.T) {
 	t.Setenv("HOME", "")
 	t.Setenv("USERPROFILE", "")
-	s := New((&recordingStarter{}).start, 0, 0)
+	s := New((&recordingStarter{}).start)
 	if _, err := s.Start(t.Context(), "work", forkRequest(t, 1, t.TempDir())); err == nil {
 		t.Fatal("a fork started with nowhere to put its folder")
 	}
@@ -340,7 +340,7 @@ func TestAForkWithNoHomeIsRefused(t *testing.T) {
 
 func TestTheForkFolderIsReportedWithRunning(t *testing.T) {
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 	s.Home = t.TempDir()
 	rep := &recordingReporter{}
 	from := t.TempDir()
@@ -363,7 +363,7 @@ func TestTheForkFolderIsReportedWithRunning(t *testing.T) {
 func TestAForkStartsInTheConfiguredForksFolder(t *testing.T) {
 	t.Setenv("HOME", "")
 	t.Setenv("USERPROFILE", "")
-	s := New((&recordingStarter{}).start, 0, 0)
+	s := New((&recordingStarter{}).start)
 	s.ForksDir = filepath.Join(t.TempDir(), "forks")
 	sess, err := s.Start(t.Context(), "work", forkRequest(t, 1, t.TempDir()))
 	if err != nil {
@@ -419,7 +419,7 @@ func TestAForkDefaultsToTheUsersHome(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
-	s := New((&recordingStarter{}).start, 0, 0)
+	s := New((&recordingStarter{}).start)
 	sess, err := s.Start(t.Context(), "work", forkRequest(t, 1, t.TempDir()))
 	if err != nil {
 		t.Fatalf("Start: %v", err)
@@ -502,7 +502,7 @@ func TestAForkOfAnAncestorOfHomeLeavesTheForksOut(t *testing.T) {
 // same endpoint, older token — and gets this launch's token without a word.
 func TestARelaunchedForkRenewsItsOwnEntry(t *testing.T) {
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 	s.Home = t.TempDir()
 	from := t.TempDir()
 
@@ -653,7 +653,7 @@ func TestRemovingAForkIsRefusedWhenItsNamesAreNotAcceptable(t *testing.T) {
 // dead, and may already have merged the fork away.
 func TestAForkKilledWhileItsFolderIsMadeNeverStarts(t *testing.T) {
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 	s.Home = t.TempDir()
 	made := t.TempDir()
 	preparing, release := make(chan struct{}), make(chan struct{})
@@ -688,7 +688,7 @@ func TestAForkKilledWhileItsFolderIsMadeNeverStarts(t *testing.T) {
 // is the kill, not that failure.
 func TestAForkKilledMidCheckoutIsStoppedNotFailed(t *testing.T) {
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 	s.Home = t.TempDir()
 	preparing := make(chan struct{})
 	s.PrepareDir = func(ctx context.Context, _, _, _ string, _ Progress) (string, error) {
@@ -718,7 +718,7 @@ func TestAForkKilledMidCheckoutIsStoppedNotFailed(t *testing.T) {
 // given back.
 func TestAForkWhoseFolderIsUnusableIsRefused(t *testing.T) {
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 	s.Home = t.TempDir()
 	s.PrepareDir = func(context.Context, string, string, string, Progress) (string, error) {
 		return filepath.Join(s.Home, "never-made"), nil
@@ -744,7 +744,7 @@ func (r *progressReporter) Progress() Progress { return r.shown }
 func TestAForkShowsItsProgressAsItHappens(t *testing.T) {
 	root := gitRepo(t, map[string]string{"a": "1"})
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 	s.Home = t.TempDir()
 	rep := &progressReporter{shown: &recordingProgress{}}
 

@@ -17,7 +17,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -33,80 +32,38 @@ import (
 	"github.com/agentrq/agentrq/daemon/internal/secret"
 	"github.com/agentrq/agentrq/daemon/internal/supervisor"
 	"github.com/agentrq/agentrq/daemon/internal/update"
-	"github.com/agentrq/agentrq/daemon/wire"
-)
-
-// Capacity limits, per profile and for the machine as a whole.
-//
-// Two numbers rather than one because they answer different questions: the
-// per-profile cap stops one account filling a shared machine, and the machine
-// cap is what stops the machine falling over. Either alone leaves the other
-// case open.
-//
-// The per-profile cap is the server's once it sends one; until then, or with
-// a server too old to, --max-per-profile, then AGENTRQD_MAX_PER_PROFILE, then
-// this default. The machine cap is --max-per-machine, then
-// AGENTRQD_MAX_PER_MACHINE, and otherwise automatic: the largest per-profile
-// cap in force, never below supervisor.AutoMachineFloor.
-const sessionsPerProfile = 8
-
-// The variables that set the caps when their flag is not given.
-const (
-	envMaxPerProfile = "AGENTRQD_MAX_PER_PROFILE"
-	envMaxPerMachine = "AGENTRQD_MAX_PER_MACHINE"
 )
 
 // envACPGateway names the acp-gateway program run in place of npx.
 const envACPGateway = "AGENTRQD_ACP_GATEWAY"
 
-// capFlags adds --max-per-profile and --max-per-machine to a command. What it
-// returns is called after Parse: the caps from the flags given, then the
-// environment, then the default.
-//
-// A flag counts only when it was given, so --max-per-profile 8 still beats
-// the variable. Zero is allowed and means no cap: a real answer for a machine
-// somebody owns outright. A negative, or a variable that is not a whole
-// number, refuses to start rather than silently reading as something else,
-// even beside the flag that would win over it.
-func capFlags(fs *flag.FlagSet) func(getenv func(string) string) (supervisor.Caps, error) {
-	perProfile := fs.Int("max-per-profile", sessionsPerProfile, "most agents one account may run here until its server sends its limit, which then wins (0 for no limit; default $"+envMaxPerProfile+", else 8). To cap one machine lower, set its own cap on the machine's page")
-	perMachine := fs.Int("max-per-machine", 0, "most agents this machine will run at once, all accounts together (0 for no limit; default $"+envMaxPerMachine+", else the largest per-account cap, at least 16)")
-	return func(getenv func(string) string) (supervisor.Caps, error) {
+// oldCaps are the flags and variables that capped the agents here before the
+// server's limit became the only cap.
+var oldCaps = []struct{ flag, env string }{
+	{"max-per-profile", "AGENTRQD_MAX_PER_PROFILE"},
+	{"max-per-machine", "AGENTRQD_MAX_PER_MACHINE"},
+}
+
+// oldCapFlags keeps accepting the flags of [oldCaps], whatever their value: a
+// service file that has one must still start after an update nobody watches.
+// What it returns is called after Parse and names those given, variables too.
+func oldCapFlags(fs *flag.FlagSet) func(getenv func(string) string) []string {
+	for _, c := range oldCaps {
+		fs.String(c.flag, "", "no longer used and ignored: the server's limit applies, set on the machine's page")
+	}
+	return func(getenv func(string) string) []string {
 		given := map[string]bool{}
 		fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
-		pick := func(name, env string, value int) (*supervisor.Cap, error) {
-			// The variable is read even when its flag wins: a bad one is
-			// refused now, not on the day the flag is dropped.
-			var fromEnv *supervisor.Cap
-			if raw, ok := lookupEnv(getenv, env); ok {
-				n, err := strconv.Atoi(raw)
-				if err != nil || strings.Trim(raw, "0123456789") != "" {
-					return nil, fmt.Errorf("%s must be a whole number, 0 or more: %q", env, raw)
-				}
-				fromEnv = &supervisor.Cap{Limit: n, From: wire.CapFromEnv}
+		var ignored []string
+		for _, c := range oldCaps {
+			if given[c.flag] {
+				ignored = append(ignored, "--"+c.flag)
 			}
-			if given[name] {
-				if value < 0 {
-					return nil, fmt.Errorf("--%s cannot be negative: %d", name, value)
-				}
-				return &supervisor.Cap{Limit: value, From: wire.CapFromFlag}, nil
+			if _, ok := lookupEnv(getenv, c.env); ok {
+				ignored = append(ignored, c.env)
 			}
-			return fromEnv, nil
 		}
-
-		own, err := pick("max-per-profile", envMaxPerProfile, *perProfile)
-		if err != nil {
-			return supervisor.Caps{}, err
-		}
-		whole, err := pick("max-per-machine", envMaxPerMachine, *perMachine)
-		if err != nil {
-			return supervisor.Caps{}, err
-		}
-		caps := supervisor.Caps{PerProfile: supervisor.Cap{Limit: sessionsPerProfile, From: wire.CapFromDefault}, PerMachine: whole}
-		if own != nil {
-			caps.PerProfile = *own
-		}
-		return caps, nil
+		return ignored
 	}
 }
 
@@ -244,15 +201,15 @@ const reportGrace = 300 * time.Millisecond
 
 // cmdServe connects every enrolled profile and stays connected.
 //
-// One supervisor across all of them, deliberately: the machine-wide cap is a
-// property of the machine, and a supervisor per profile could not enforce it.
+// One supervisor across all of them, deliberately: a restart stops and brings
+// back every profile's agents together.
 func cmdServe(ctx context.Context, args []string) error {
 	fs := newFlags("serve")
 	only := fs.String("profile", "", "connect only this profile (default: all of them)")
 	verbose := fs.Bool("verbose", false, "log every frame decision")
 	foreground := fs.Bool("foreground", false, "stay attached to this terminal instead of running in the background")
 	manifestURL := fs.String("release-feed", DefaultManifestURL, "where to look for newer releases")
-	sessionCaps := capFlags(fs)
+	ignoredCaps := oldCapFlags(fs)
 	forksFlag := fs.String("forks-dir", "", "the folder workspace forks are made in (default ~/.agentrq/forks)")
 	indexes := indexFlags(fs)
 	proxySettings := proxyFlags(fs)
@@ -264,10 +221,6 @@ func cmdServe(ctx context.Context, args []string) error {
 		return err
 	}
 
-	caps, err := sessionCaps(os.Getenv)
-	if err != nil {
-		return err
-	}
 	forks, err := forksDir(*forksFlag)
 	if err != nil {
 		return err
@@ -313,11 +266,13 @@ func cmdServe(ctx context.Context, args []string) error {
 	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
 
-	supervisor.LoadProfileEnv(log)
-	for _, p := range profiles {
-		caps.Profiles = append(caps.Profiles, p.ID)
+	if ignored := ignoredCaps(os.Getenv); len(ignored) > 0 {
+		log.Warn("agentrqd no longer has a limit of its own on how many agents run here, so these settings are ignored; the server's limit applies, and the machine's page can lower it",
+			"ignored", strings.Join(ignored, ", "))
 	}
-	sup := supervisor.NewWithCaps(pty.Start, caps)
+
+	supervisor.LoadProfileEnv(log)
+	sup := supervisor.New(pty.Start)
 	sup.Log = log
 	sup.ForksDir = forks
 

@@ -27,7 +27,7 @@ func gatewayRequest(t *testing.T, id uint64) Request {
 // the backend deletes the row of anything a heartbeat leaves out.
 func TestHandOverStopsTheSessionsAndKeepsNamingThem(t *testing.T) {
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 	for _, id := range []uint64{4, 2} {
 		if _, err := s.Start(t.Context(), "work", gatewayRequest(t, id)); err != nil {
 			t.Fatal(err)
@@ -64,7 +64,7 @@ func TestHandOverStopsTheSessionsAndKeepsNamingThem(t *testing.T) {
 // needs to be listed and stopped.
 func TestAHandedOverSessionsEndIsNotReported(t *testing.T) {
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 	rep := &recordingReporter{}
 	c := control(t, wire.OpStartSession, wire.StartSession{
 		SessionID: 7, Kind: string(KindACPGateway), Dir: t.TempDir(),
@@ -89,7 +89,7 @@ func TestAHandedOverSessionsEndIsNotReported(t *testing.T) {
 // the agent beside it is handed over as before.
 func TestAHandOverReportsTheEndOfALogin(t *testing.T) {
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 	rep := &recordingReporter{}
 	login := control(t, wire.OpStartSession, wire.StartSession{
 		SessionID: 7, Kind: string(KindACPLogin), Agent: "antigravity-acp", AuthMethod: "terminal-login", Dir: t.TempDir(),
@@ -123,7 +123,7 @@ func TestAHandOverReportsTheEndOfALogin(t *testing.T) {
 // stays listed as the live process it still is.
 func TestHandOverGivesUpOnAProcessThatWillNotGo(t *testing.T) {
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 	if _, err := s.Start(t.Context(), "work", gatewayRequest(t, 9)); err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +147,7 @@ func TestHandOverGivesUpOnAProcessThatWillNotGo(t *testing.T) {
 
 func TestHandOverWaitsNoLongerThanItsGrace(t *testing.T) {
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 	if _, err := s.Start(t.Context(), "work", gatewayRequest(t, 9)); err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +163,7 @@ func TestHandOverWaitsNoLongerThanItsGrace(t *testing.T) {
 
 // A session expected back that is running already is named once.
 func TestAnExpectedSessionAlreadyRunningIsNamedOnce(t *testing.T) {
-	s := New((&recordingStarter{}).start, 0, 0)
+	s := New((&recordingStarter{}).start)
 	if _, err := s.Start(t.Context(), "work", gatewayRequest(t, 5)); err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +180,7 @@ func TestAStartThatHangsDoesNotHoldRestartsBackForGood(t *testing.T) {
 		close(spawning)
 		<-spawn
 		return nil, errors.New("gave up")
-	}, 0, 0)
+	})
 	restored := s.Restoring()
 	defer restored()
 	started := make(chan error, 1)
@@ -211,7 +211,7 @@ func TestAStartThatHangsDoesNotHoldRestartsBackForGood(t *testing.T) {
 
 // What waits for the restart runs once it is given up, and at once without one.
 func TestWhatWaitsForARestartRunsOnceItIsGivenUp(t *testing.T) {
-	s := New((&recordingStarter{}).start, 0, 0)
+	s := New((&recordingStarter{}).start)
 	ran := make(chan int, 2)
 	s.AfterRestart(func() { ran <- 1 })
 	<-ran
@@ -241,7 +241,7 @@ func TestWhatWaitsForARestartRunsOnceItIsGivenUp(t *testing.T) {
 // A stop is kept until the note is closed, then refused; one for another
 // profile's agent is not this one's to keep or refuse.
 func TestAStopAgainstAClosedNoteIsRefused(t *testing.T) {
-	s := New((&recordingStarter{}).start, 0, 0)
+	s := New((&recordingStarter{}).start)
 	if _, err := s.Start(t.Context(), "work", gatewayRequest(t, 1)); err != nil {
 		t.Fatal(err)
 	}
@@ -279,7 +279,7 @@ func TestAStopAgainstAClosedNoteIsRefused(t *testing.T) {
 
 // A stop already on its way when a hand-over begins is not undone by it.
 func TestAStopOnItsWayIsLeftOutOfAHandOver(t *testing.T) {
-	s := New((&recordingStarter{}).start, 0, 0)
+	s := New((&recordingStarter{}).start)
 	if _, err := s.Start(t.Context(), "work", gatewayRequest(t, 1)); err != nil {
 		t.Fatal(err)
 	}

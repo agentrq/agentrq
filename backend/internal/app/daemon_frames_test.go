@@ -1103,6 +1103,8 @@ func TestAHeartbeatsCapsAreRecordedAndCorrected(t *testing.T) {
 		{"the flag, before the server's limit arrived", &wire.SessionCaps{PerProfile: 8, PerProfileFrom: "flag", PerMachine: 16, PerMachineFrom: "flag"}, true},
 		{"a stale limit from the server", &wire.SessionCaps{PerProfile: 10, PerProfileFrom: "server", PerMachine: 16, PerMachineFrom: "flag"}, true},
 		{"the server's limit", &wire.SessionCaps{PerProfile: 24, PerProfileFrom: "server", PerMachine: 16, PerMachineFrom: "flag"}, false},
+		{"the server's limit, from a daemon with none of its own", &wire.SessionCaps{PerProfile: 24, PerProfileFrom: "server"}, false},
+		{"that daemon before the limit arrived", &wire.SessionCaps{PerProfileFrom: "default"}, true},
 		{"the same number from the daemon's own flag", &wire.SessionCaps{PerProfile: 24, PerProfileFrom: "flag", PerMachine: 24, PerMachineFrom: "auto"}, true},
 	} {
 		before := len(limitsSent(t, conn))
@@ -1136,7 +1138,7 @@ func TestAHeartbeatsCapsAreRecordedAndCorrected(t *testing.T) {
 			t.Errorf("%s: announced %v, want the limit that applies, 16 from machineFlag", tc.name, payload)
 		}
 	}
-	if got := limitsSent(t, conn); !slices.Equal(got, []int{24, 24, 24}) {
+	if got := limitsSent(t, conn); !slices.Equal(got, []int{24, 24, 24, 24}) {
 		t.Errorf("limits sent = %v, want the server's 24 each time", got)
 	}
 
@@ -1147,7 +1149,7 @@ func TestAHeartbeatsCapsAreRecordedAndCorrected(t *testing.T) {
 	if err := handle(context.Background(), session, heartbeatFrame(t, wire.Heartbeat{MemTotal: 2, Caps: &wire.SessionCaps{PerProfileFrom: "flag"}})); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := sent[0].evt.Payload.(map[string]any)["sessionLimit"]; ok || len(limitsSent(t, conn)) != 3 {
+	if _, ok := sent[0].evt.Payload.(map[string]any)["sessionLimit"]; ok || len(limitsSent(t, conn)) != 4 {
 		t.Errorf("with no limit to read: announced %v and sent %v", sent[0].evt.Payload, limitsSent(t, conn))
 	}
 	rec.limits = &entity.MachineSessionLimitResponse{Limit: 5, Applied: 5}

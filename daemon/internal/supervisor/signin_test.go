@@ -411,7 +411,8 @@ func TestStartSignsTheAgentIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	st := &recordingStarter{}
-	s := New(st.start, 1, 1)
+	s := New(st.start)
+	s.SetServerLimit(me, 1)
 	gw := Request{ID: 1, Kind: KindACPGateway, Params: Params{Agent: "antigravity-acp", ServerName: "agentrq-workspace"}, Dir: t.TempDir(), MCPURL: testURL}
 	if _, err := s.Start(t.Context(), me, gw); err != nil {
 		t.Fatal(err)
@@ -459,7 +460,7 @@ func TestALoginLeftWaitingIsStopped(t *testing.T) {
 	loginDeadline = 20 * time.Millisecond
 	t.Cleanup(func() { loginDeadline = was })
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 	if _, err := s.Start(t.Context(), "work", Request{ID: 2, Kind: KindACPLogin, Params: Params{Agent: "antigravity-acp", AuthMethod: "terminal-login"}, Dir: t.TempDir()}); err != nil {
 		t.Fatal(err)
 	}

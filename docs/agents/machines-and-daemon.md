@@ -36,18 +36,18 @@ pseudo-terminals, and streams them to the browser.
   finished session stays in the supervisor's map so its exit can still be
   reported and `Forget` is never called, so counting the map refused new agents
   on a machine running none. Skip terminal states, as `Running`, `Live` and
-  `Dirs` already do. **The per-profile number is the server's once it sends
-  `sessionLimit`** (hello, a cap change, a heartbeat reporting another): flag,
-  env and default count only before that, or the operator's limit stops at 8.
-  The machine cap with no flag or env is the largest per-profile cap in force,
-  never below 16, or a server limit of 24 stops at 16. A restore after
-  Update or Restart skips the caps (`Request.Restored`): it runs before the
-  server's limit arrives, and checked it lost every agent past 8.
-  The server checks the per-profile cap first, in `agentlaunch` (a profile is
-  one machine row): the row's `MaxSessions`, held to `machines.maxSessions` as
-  a ceiling, since the owner sets the row and the operator the ceiling. The
-  per-machine cap spans accounts the server cannot see, so only the daemon
-  can hold it.
+  `Dirs` already do. **The server's limit is the daemon's only
+  cap** (`sessionLimit`: on hello, a cap change, a heartbeat reporting another).
+  Give it a default or a machine cap again and it silently undoes the
+  operator's number. The heartbeat still sends `caps`: without them the server
+  says "too old to take the limit". The old flags and variables parse with any
+  value, or an unattended update leaves a service that cannot start.
+  Restores skip the limit (`Request.Restored`), or an update loses agents.
+  `agentlaunch` counts first, one launch at a time per machine (`takeTurn`),
+  but only on its own instance: across instances the daemon's check is the one
+  that holds. The limit is the row's `MaxSessions`, held to
+  `machines.maxSessions` as a ceiling: the owner sets the row, the operator
+  the ceiling.
 - **A refused launch is only ever explained by the event.** The session row is
   deleted the instant it fails, so `session.updated` carries the reason and
   nothing else does — the terminal page it navigated to has nothing left to

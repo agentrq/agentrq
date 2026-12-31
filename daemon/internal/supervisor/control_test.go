@@ -64,7 +64,7 @@ func control(t *testing.T, op wire.Op, body any) wire.Control {
 
 func TestHandleStartRunsAndReports(t *testing.T) {
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 	rep := &recordingReporter{}
 
 	c := control(t, wire.OpStartSession, wire.StartSession{
@@ -85,7 +85,7 @@ func TestHandleStartRunsAndReports(t *testing.T) {
 // The consent to an unverified install reaches the gateway's command line.
 func TestHandleStartPassesTheConsentToAnUnverifiedInstall(t *testing.T) {
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 	rep := &recordingReporter{}
 
 	c := control(t, wire.OpStartSession, wire.StartSession{
@@ -108,7 +108,7 @@ func TestHandleStartPassesTheConsentToAnUnverifiedInstall(t *testing.T) {
 // forever, blocking the workspace's next launch.
 func TestARefusedStartIsReportedRatherThanSilent(t *testing.T) {
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 	rep := &recordingReporter{}
 
 	c := control(t, wire.OpStartSession, wire.StartSession{
@@ -135,7 +135,7 @@ func TestARefusedStartIsReportedRatherThanSilent(t *testing.T) {
 // The server cannot make this check — the agent runs elsewhere.
 func TestAWorkingDirectoryThatCannotBeMadeIsReportedWithItsPath(t *testing.T) {
 	// The real starter, so the directory check is the real one.
-	sup := New(realStarter, 0, 0)
+	sup := New(realStarter)
 	rep := &recordingReporter{}
 
 	// Join, not concatenation: a "/" pasted onto a Windows path makes a
@@ -167,7 +167,7 @@ func TestAWorkingDirectoryThatCannotBeMadeIsReportedWithItsPath(t *testing.T) {
 // Returning an error here would close the socket, turning one bad launch into
 // every session on the machine losing its connection.
 func TestABadLaunchDoesNotEndTheConnection(t *testing.T) {
-	sup := New(realStarter, 0, 0)
+	sup := New(realStarter)
 	rep := &recordingReporter{}
 	c := control(t, wire.OpStartSession, wire.StartSession{
 		SessionID: 7, Kind: string(KindClaudeCode), Dir: "/definitely/not/here",
@@ -180,7 +180,7 @@ func TestABadLaunchDoesNotEndTheConnection(t *testing.T) {
 
 func TestHandleKillReportsEvenWhenAlreadyGone(t *testing.T) {
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 	rep := &recordingReporter{}
 
 	// A session that never existed: the backend asked for it to be dead, and
@@ -198,7 +198,7 @@ func TestHandleKillReportsEvenWhenAlreadyGone(t *testing.T) {
 // Dropping the connection over an unrecognised message would make every new
 // control op a breaking change for daemons already in the field.
 func TestAnUnknownOpIsIgnoredRatherThanFatal(t *testing.T) {
-	s := New((&recordingStarter{}).start, 0, 0)
+	s := New((&recordingStarter{}).start)
 	rep := &recordingReporter{}
 	if err := s.Handle(t.Context(), "work", wire.Control{Op: "somethingNewer"}, rep); err != nil {
 		t.Errorf("Handle = %v, want nil", err)
@@ -212,13 +212,13 @@ func TestAnUnknownOpIsIgnoredRatherThanFatal(t *testing.T) {
 	if err := s.Handle(t.Context(), "work", wire.Control{Op: wire.OpSessionLimit, Body: []byte(`{"limit":24}`)}, rep); err != nil {
 		t.Errorf("Handle(sessionLimit) = %v, want nil", err)
 	}
-	if own, _ := s.Caps("work"); own.From == wire.CapFromServer {
-		t.Errorf("the supervisor applied a limit only the link should: %+v", own)
+	if got, sent := s.ServerLimit("work"); sent {
+		t.Errorf("the supervisor applied a limit only the link should: %d", got)
 	}
 }
 
 func TestMalformedControlBodiesAreErrors(t *testing.T) {
-	s := New((&recordingStarter{}).start, 0, 0)
+	s := New((&recordingStarter{}).start)
 	rep := &recordingReporter{}
 	for _, op := range []wire.Op{wire.OpStartSession, wire.OpKillSession, wire.OpRemoveForkDir} {
 		c := wire.Control{Op: op, Body: json.RawMessage("{not json")}
@@ -231,7 +231,7 @@ func TestMalformedControlBodiesAreErrors(t *testing.T) {
 // A session that dies on its own must not sit in the UI as running forever.
 func TestAnExitIsReportedWithoutBeingAsked(t *testing.T) {
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 	rep := &recordingReporter{}
 
 	c := control(t, wire.OpStartSession, wire.StartSession{
@@ -257,7 +257,7 @@ func TestAnExitIsReportedWithoutBeingAsked(t *testing.T) {
 
 func TestRemoveForkDirOpDeletesTheForksFolder(t *testing.T) {
 	home := t.TempDir()
-	s := New((&recordingStarter{}).start, 0, 0)
+	s := New((&recordingStarter{}).start)
 	s.Home = home
 	target := filepath.Join(home, ".agentrq", "forks", forkID)
 	if err := os.MkdirAll(target, 0o700); err != nil {
@@ -276,7 +276,7 @@ func TestRemoveForkDirOpDeletesTheForksFolder(t *testing.T) {
 // The removal is the one a test can put in its place, given the forks folder
 // and the fork's id.
 func TestRemoveForkDirOpUsesTheSupervisorsRemover(t *testing.T) {
-	s := New((&recordingStarter{}).start, 0, 0)
+	s := New((&recordingStarter{}).start)
 	s.Home = t.TempDir()
 	var gotForks, gotID string
 	s.RemoveDir = func(forks, forkID string) error {
@@ -295,7 +295,7 @@ func TestRemoveForkDirOpUsesTheSupervisorsRemover(t *testing.T) {
 // With --forks-dir, a merge removes the folder from there: making and
 // removing a fork's folder read the same setting (#1444).
 func TestRemoveForkDirOpDeletesFromTheConfiguredForksFolder(t *testing.T) {
-	s := New((&recordingStarter{}).start, 0, 0)
+	s := New((&recordingStarter{}).start)
 	s.Home = t.TempDir()
 	s.ForksDir = t.TempDir()
 	target := filepath.Join(s.ForksDir, forkID)
@@ -312,7 +312,7 @@ func TestRemoveForkDirOpDeletesFromTheConfiguredForksFolder(t *testing.T) {
 }
 
 func TestRemoveForkDirOpNeedsAHome(t *testing.T) {
-	s := New((&recordingStarter{}).start, 0, 0)
+	s := New((&recordingStarter{}).start)
 	t.Setenv("HOME", "")
 	t.Setenv("USERPROFILE", "")
 	c := control(t, wire.OpRemoveForkDir, wire.RemoveForkDir{ForkID: forkID})
@@ -325,7 +325,7 @@ func TestRemoveForkDirOpNeedsAHome(t *testing.T) {
 // no page about one, since it is no agent.
 func TestALoginsReportsSayItIsALogin(t *testing.T) {
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 	rep := &recordingReporter{}
 	c := control(t, wire.OpStartSession, wire.StartSession{
 		SessionID: 7, Kind: string(KindACPLogin), Agent: "antigravity-acp", AuthMethod: "terminal-login", Dir: t.TempDir(),

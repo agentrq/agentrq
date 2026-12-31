@@ -460,7 +460,7 @@ it, because approving means:
 > again
 
 A restart is the same without replacing the daemon. Either one starts it with
-the arguments and environment it was started with; the per-account cap still
+the arguments and environment it was started with; the limit on agents still
 comes from the server, so raising `machines.maxSessions` needs no change on the
 machine. Restart the server, and every daemon has the new limit as soon as it
 reconnects.
@@ -529,7 +529,6 @@ agentrqd enroll --server <url> --code <code> [--profile <id>]
                 [--npm-registry <url>] [--pypi-index <url>]
                 [--acp-gateway <path>]
 agentrqd serve  [--profile <id>] [--foreground] [--verbose]
-                [--max-per-profile <n>] [--max-per-machine <n>]
                 [--forks-dir <path>] [--proxy <url>] [--no-proxy <hosts>]
                 [--npm-registry <url>] [--pypi-index <url>]
                 [--acp-gateway <path>]
@@ -580,44 +579,39 @@ account re-enrolling keeps them. Write them down before you
 
 #### How many agents run here
 
-Two caps bound how many agents run here at once: one per account (profile),
-one for the whole machine. `0` is no limit for either. A refused launch says
-why in the panel and in this daemon's log.
+The server decides, and agentrqd has no limit of its own. One account may run 20
+agents at once on one machine unless the operator sets `machines.maxSessions`
+(`AGENTRQ_MACHINES_MAX_SESSIONS`), and the machine's page can set a lower limit
+for that machine, never a higher one. `0` is no limit. **To hold one machine
+lower, set its limit on its page.** A server first started when the default was
+8 keeps 8 until an admin changes **Max sessions** on its config page and
+restarts it.
 
-**The server sets the per-account cap.** It is 8 agents per account on one
-machine unless the operator sets `machines.maxSessions`
-(`AGENTRQ_MACHINES_MAX_SESSIONS`), and the machine's page can set a lower cap
-for that machine, never a higher one. The server sends that limit to the
-daemon when it connects and whenever the machine's cap changes, and the daemon
-applies it. **To cap one machine lower, set its own cap on its page.**
+The server counts before it sends a launch. It also sends the limit to the
+daemon when it connects and whenever it changes, and the daemon refuses what is
+past it, so launches that arrive together stop at the limit too. Until the
+limit has arrived, or with a server too old to send one, the daemon runs what
+the server sends it. A refused launch says why in the panel.
 
-The daemon's own setting matters only until the server's limit arrives, or
-with a server too old to send one. The first of these it has applies:
+The limit is per account. Nothing limits a machine as a whole: with two
+accounts enrolled on one machine, each may run up to its own limit there, so
+lower them on the machine's page of each account if the machine is small.
 
-1. the server's limit,
-2. `--max-per-profile`, when given on the command line,
-3. the `AGENTRQD_MAX_PER_PROFILE` environment variable,
-4. 8.
-
-The machine cap is `--max-per-machine`, else `AGENTRQD_MAX_PER_MACHINE`, else
-automatic: the largest per-account cap in force, never below 16, and no limit
-when any account has none. Automatic means a server limit of 24 is not held
-at 16; an explicit machine cap does hold it, and the machine's page then says
-so.
-
-A cap stops new agents, never running ones: lowering it refuses the next
+A limit stops new agents, never running ones: lowering it refuses the next
 launch, and the agents that come back after **Restart** or **Update daemon**
 are never refused, however many there are.
 
-Each variable must be a whole number, 0 or more; anything else stops
-`agentrqd serve` with a message naming the variable and its value, even when
-its flag is also given. The daemon
-reports its caps, and where each came from, with every heartbeat; the
-machine's page shows the limit that actually applies, and names the agentrqd
-setting when that is lower than the server's. An agentrqd released before the
-server could send its limit (0.22.10 or older) keeps its own
-`--max-per-profile`, 8 unless set: the machine's page says so, and **Update
-daemon** fixes it with no flags and no manual step.
+`--max-per-profile`, `--max-per-machine`, `AGENTRQD_MAX_PER_PROFILE` and
+`AGENTRQD_MAX_PER_MACHINE` were agentrqd's own limits and no longer do
+anything. A service file that still has them keeps working, whatever their
+value: agentrqd names them once in its log when it starts, and they can be
+removed. **If you held a machine lower with one of them, set that number on the
+machine's page instead.**
+
+An agentrqd from before this change still applies its own limits, and the
+machine's page names the setting when it is lower than the server's. One of
+0.22.10 or older does not take the server's limit at all, and the page says
+so. **Update daemon** ends both, with no flags and no manual step.
 
 Installation is at the top of this page; the archive carries the same steps as
 `INSTALL.md`, plus the systemd unit and the macOS LaunchAgent themselves.

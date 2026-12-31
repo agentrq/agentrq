@@ -34,7 +34,7 @@ func TestARestartIsCalledOffWhenAnAgentWillNotStop(t *testing.T) {
 			defer rig.mu.Unlock()
 			ttys = append(ttys, newTTY())
 			return ttys[len(ttys)-1], nil
-		}, 0, 0)
+		})
 		l.Restarter.Supervisor = l.Supervisor
 	})
 	launch(t, b, h, 1)
@@ -86,7 +86,7 @@ func TestACalledOffRestartBringsEveryProfilesAgentsBack(t *testing.T) {
 		tty := newTTY()
 		ttys[spec.Dir] = tty
 		return tty, nil
-	}, 0, 0)
+	})
 	rig.option(&Link{})
 	siblings := &Siblings{}
 	join := func(l *Link) {

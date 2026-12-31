@@ -26,7 +26,7 @@ func quietLog() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, n
 func idleSupervisor() *supervisor.Supervisor {
 	return supervisor.New(func(context.Context, pty.Spec) (pty.Session, error) {
 		return nil, errors.New("nothing is started here")
-	}, 0, 0)
+	})
 }
 
 func TestRestoredReadsTheNoteOnceAndRemovesIt(t *testing.T) {
@@ -418,12 +418,11 @@ func TestRestoredNamesEachSessionUnderItsProfile(t *testing.T) {
 	}
 }
 
-// After Update daemon or Restart, every agent comes back, even past the
-// daemon's own caps: the server's limit that let them run has not arrived
-// when the restores run, and an update must not lose agent 9 of 20.
-func TestRestoresAreNotRefusedByTheDaemonsOwnCaps(t *testing.T) {
-	sup := supervisor.NewWithCaps(func(context.Context, pty.Spec) (pty.Session, error) { return newTTY(), nil },
-		supervisor.Caps{PerProfile: supervisor.Cap{Limit: 1, From: "default"}})
+// After Update daemon or Restart, every agent comes back, even past a limit
+// the server has lowered since: it stops new agents, never running ones.
+func TestRestoresAreNotRefusedByTheServersLimit(t *testing.T) {
+	sup := supervisor.New(func(context.Context, pty.Spec) (pty.Session, error) { return newTTY(), nil })
+	sup.SetServerLimit("work", 1)
 	l := New("work", "ws://unused", Identity{}, realDialer{}, sup, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	conn := &Conn{out: make(chan []byte, 8), done: make(chan struct{})}
 	for id := uint64(1); id <= 2; id++ {
@@ -438,7 +437,7 @@ func TestRestoresAreNotRefusedByTheDaemonsOwnCaps(t *testing.T) {
 			t.Fatal(err)
 		}
 		if st.State != string(supervisor.StateRunning) {
-			t.Errorf("restored session %d under a cap of 1: %+v, want running", id, st)
+			t.Errorf("restored session %d under a limit of 1: %+v, want running", id, st)
 		}
 	}
 }

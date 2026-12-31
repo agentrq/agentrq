@@ -42,7 +42,7 @@ func saveConversation(t *testing.T, dir string, sessionID uint64) {
 func TestConversationArgs(t *testing.T) {
 	claude := t.TempDir()
 	saveConversation(t, claude, 7)
-	s := New((&recordingStarter{}).start, 0, 0)
+	s := New((&recordingStarter{}).start)
 	s.ClaudeDir = claude
 	id7, id8 := ConversationID(7), ConversationID(8)
 
@@ -66,7 +66,7 @@ func TestConversationArgs(t *testing.T) {
 
 // Where claude-code keeps them unless told otherwise, and where it is told.
 func TestConversationsAreLookedForWhereClaudeCodeKeepsThem(t *testing.T) {
-	s := New((&recordingStarter{}).start, 0, 0)
+	s := New((&recordingStarter{}).start)
 
 	config := t.TempDir()
 	saveConversation(t, config, 7)
@@ -98,7 +98,7 @@ func TestConversationsAreLookedForWhereClaudeCodeKeepsThem(t *testing.T) {
 // The process is started with them, not just told about them.
 func TestAClaudeCodeLaunchStartsItsConversation(t *testing.T) {
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 	s.ClaudeDir = t.TempDir()
 	if _, err := s.Start(t.Context(), "work", claudeRequest(t, 7)); err != nil {
 		t.Fatal(err)

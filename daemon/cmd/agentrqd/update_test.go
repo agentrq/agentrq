@@ -417,7 +417,7 @@ func connectedLink(t *testing.T, options ...func(*link.Link)) *link.Link {
 		}
 	}))
 	t.Cleanup(srv.Close)
-	sup := supervisor.New(pty.Start, 0, 0)
+	sup := supervisor.New(pty.Start)
 	l := link.New("work", "ws"+strings.TrimPrefix(srv.URL, "http"), link.Identity{Version: "0.7.0"}, dialer{}, sup, quietLogger())
 	for _, o := range options {
 		o(l)

@@ -83,9 +83,8 @@ type Request struct {
 	// when there is one saved.
 	Resume bool
 	// Restored is an agent that was running before agentrqd restarted, and
-	// the caps do not refuse it. A cap stops new agents, never running ones,
-	// and the restores run before the server's limit arrives: checked, an
-	// update would lose every agent past the built-in 8 and 16.
+	// the server's limit does not refuse it: a limit stops new agents, never
+	// running ones, so an update must not lose those past a lowered one.
 	Restored bool
 
 	Cols uint16
@@ -215,13 +214,8 @@ type Supervisor struct {
 	// default logger.
 	Log *slog.Logger
 
-	// caps hold one account and the box; see [Caps].
-	//
-	// The machine cap is the one that protects anything. CPU and memory are
-	// physical and shared, and two accounts that cannot see each other will
-	// otherwise exhaust a machine neither believes it is overloading.
-	caps Caps
-	// serverLimits are the limits each profile's server sent, under mu.
+	// serverLimits are the limits each profile's server sent, under mu. The
+	// daemon has none of its own.
 	serverLimits map[string]int
 
 	// Home is the user's home folder, for ~; empty means os.UserHomeDir.
@@ -265,19 +259,10 @@ type Supervisor struct {
 	startLimit time.Duration
 }
 
-// New makes a supervisor with both caps set, as flags would.
-func New(start Starter, perProfile, wholeMachine int) *Supervisor {
-	return NewWithCaps(start, Caps{
-		PerProfile: Cap{Limit: perProfile, From: wire.CapFromFlag},
-		PerMachine: &Cap{Limit: wholeMachine, From: wire.CapFromFlag},
-	})
-}
-
-// NewWithCaps makes a supervisor.
-func NewWithCaps(start Starter, caps Caps) *Supervisor {
+// New makes a supervisor.
+func New(start Starter) *Supervisor {
 	return &Supervisor{
 		start:             start,
-		caps:              caps,
 		serverLimits:      map[string]int{},
 		finishedRetention: FinishedRetention,
 		sessions:          map[uint64]*Session{},
@@ -379,7 +364,7 @@ func refuseDotDot(dir string) error {
 
 // Start launches an agent.
 //
-// The order matters and is deliberate: resolve the command, check the caps,
+// The order matters and is deliberate: resolve the command, check the limit,
 // write the MCP config, then spawn. Everything that can be refused is refused
 // before a process exists, so a rejected request leaves nothing behind.
 func (s *Supervisor) Start(ctx context.Context, profile string, req Request) (*Session, error) {
@@ -443,7 +428,7 @@ func (s *Supervisor) Start(ctx context.Context, profile string, req Request) (*S
 		s.mu.Unlock()
 		return nil, fmt.Errorf("%w: %d", ErrAlreadyExists, req.ID)
 	}
-	// A login is no agent: it never counts against the cap on agents.
+	// A login is no agent: it never counts against the limit on agents.
 	if !req.Restored && req.Kind != KindACPLogin {
 		if err := s.checkCapacityLocked(profile); err != nil {
 			s.mu.Unlock()
@@ -685,7 +670,9 @@ func (s *Supervisor) Start(ctx context.Context, profile string, req Request) (*S
 	return sess, nil
 }
 
-// checkCapacityLocked refuses a start that would exceed either cap.
+// checkCapacityLocked refuses a start past the limit the profile's server sent.
+// The server checks first, but launches from two of its instances at once can
+// both pass there; here they are taken one at a time.
 //
 // Only live sessions count, and that is the whole point of the loop. A
 // finished session stays in the map so its exit can still be reported, and
@@ -693,27 +680,20 @@ func (s *Supervisor) Start(ctx context.Context, profile string, req Request) (*S
 // the daemon restarted: four that had exited, and the next launch was refused
 // as "4 running". Running, Live and Dirs already skip them for the same reason.
 func (s *Supervisor) checkCapacityLocked(profile string) error {
-	machine, forProfile := 0, 0
+	running := 0
 	for id, sess := range s.sessions {
 		// A login is no agent, and holds no agent's slot.
-		if state, _, _ := sess.State(); state.Terminal() || sess.Kind == KindACPLogin {
+		if state, _, _ := sess.State(); s.profiles[id] != profile || state.Terminal() || sess.Kind == KindACPLogin {
 			continue
 		}
-		machine++
-		if s.profiles[id] == profile {
-			forProfile++
-		}
+		running++
 	}
 	// The limit is named as well as the count. The reason reaches a person, in
 	// a toast that is the only place they will see it, and "8 running" without
 	// "the limit is 8" reads as a fact rather than as something to act on.
-	if whole := s.machineCapLocked().Limit; whole > 0 && machine >= whole {
-		return fmt.Errorf("%w: %d already running on this machine, and the limit is %d",
-			ErrAtCapacity, machine, whole)
-	}
-	if own := s.profileCapLocked(profile).Limit; own > 0 && forProfile >= own {
+	if limit := s.serverLimits[profile]; limit > 0 && running >= limit {
 		return fmt.Errorf("%w: %d already running for profile %q, and the limit is %d",
-			ErrAtCapacity, forProfile, profile, own)
+			ErrAtCapacity, running, profile, limit)
 	}
 	return nil
 }

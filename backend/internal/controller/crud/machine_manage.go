@@ -54,8 +54,8 @@ type MachineManageController interface {
 // 0 is no ceiling.
 var MachineMaxSessions = DefaultMachineMaxSessions
 
-// DefaultMachineMaxSessions matches agentrqd's own --max-per-profile default.
-const DefaultMachineMaxSessions = 8
+// DefaultMachineMaxSessions is machines.maxSessions when it is not set.
+const DefaultMachineMaxSessions = 20
 
 // MaxMachineSessionsOverride bounds a machine's own cap when the server sets
 // no ceiling; 0 (no cap) is the way past it.
@@ -74,8 +74,8 @@ func sessionLimit(m model.Machine) int {
 	return ceiling
 }
 
-// appliedLimit is the cap that holds m: the server's, or the daemon's own when
-// that is lower, with the setting it comes from. A daemon too old to report
+// appliedLimit is the cap that holds m: the server's, or an older daemon's own
+// when that is lower, with the setting it comes from. One too old to report
 // its caps is named, since its own may be lower.
 func appliedLimit(m model.Machine) (int, string) {
 	limit := sessionLimit(m)
@@ -89,10 +89,10 @@ func appliedLimit(m model.Machine) (int, string) {
 }
 
 // daemonLimit is the cap among a daemon's own that holds it lowest, and which
-// one it is. Only its own: one from the server is the server's limit, read
-// fresh from the row, and the automatic machine cap is never below the
-// per-profile caps it is worked out from. A daemon that reports no caps is
-// an older one.
+// one it is. Only an older daemon has any. One from the server is the server's
+// limit, read fresh from the row, and the automatic machine cap is never below
+// the per-profile caps it is worked out from. A daemon that reports no caps is
+// older still.
 func daemonLimit(c *entity.DaemonCaps) (*int, entity.SessionLimitSource) {
 	if c == nil {
 		return nil, entity.SessionLimitFromOlderDaemon

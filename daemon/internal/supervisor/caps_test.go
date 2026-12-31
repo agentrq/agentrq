@@ -7,14 +7,21 @@ package supervisor
 import (
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 )
 
-// The server's limit is what refuses a launch once it is sent, past a lower
-// flag and short of a higher one, and only for its own profile.
+// limited is a supervisor whose server lets "work" run limit agents.
+func limited(st *recordingStarter, limit int) *Supervisor {
+	s := New(st.start)
+	s.SetServerLimit("work", limit)
+	return s
+}
+
+// The server's limit is what refuses a launch, and only for its own profile.
 func TestTheServersLimitIsWhatRefuses(t *testing.T) {
 	st := &recordingStarter{}
-	s := NewWithCaps(st.start, Caps{PerProfile: Cap{Limit: 1, From: "flag"}, Profiles: []string{"work", "personal"}})
+	s := New(st.start)
 	if !s.SetServerLimit("work", 3) {
 		t.Fatal("a first limit from the server changed nothing")
 	}
@@ -27,12 +34,10 @@ func TestTheServersLimitIsWhatRefuses(t *testing.T) {
 	if !errors.Is(err, ErrAtCapacity) || !strings.Contains(err.Error(), "the limit is 3") {
 		t.Errorf("a fourth start under the server's 3: %v, want ErrAtCapacity naming 3", err)
 	}
-	// The other profile's server sent nothing: the flag's 1 holds it.
+	// Another account's agents neither count here nor are held by it.
+	s.SetServerLimit("personal", 1)
 	if _, err := s.Start(t.Context(), "personal", claudeRequest(t, 5)); err != nil {
-		t.Fatalf("the first start for a profile with no server limit: %v", err)
-	}
-	if _, err := s.Start(t.Context(), "personal", claudeRequest(t, 6)); !errors.Is(err, ErrAtCapacity) {
-		t.Errorf("a second start under the flag's 1: %v, want ErrAtCapacity", err)
+		t.Errorf("another profile's first start under its own limit of 1: %v", err)
 	}
 	// Lowered while running: nothing is stopped, the next one is refused.
 	s.SetServerLimit("work", 2)
@@ -42,78 +47,79 @@ func TestTheServersLimitIsWhatRefuses(t *testing.T) {
 	if n := len(s.Running("work")); n != 3 {
 		t.Errorf("%d sessions still running after the limit fell, want the 3 that were", n)
 	}
-}
-
-// The automatic machine cap follows the largest per-profile cap in force, so
-// a server limit of 24 is not stopped at 16; it refuses past its own number,
-// and no cap anywhere is no machine cap.
-func TestTheAutomaticMachineCap(t *testing.T) {
-	st := &recordingStarter{}
-	s := NewWithCaps(st.start, Caps{PerProfile: Cap{Limit: 2, From: "default"}, Profiles: []string{"work", "personal"}})
-	if _, got := s.Caps("work"); got != (Cap{Limit: AutoMachineFloor, From: "auto"}) {
-		t.Errorf("machine cap before any server limit = %+v, want the floor, %d", got, AutoMachineFloor)
-	}
-	s.SetServerLimit("work", 24)
-	s.SetServerLimit("personal", 3)
-	if _, got := s.Caps("personal"); got != (Cap{Limit: 24, From: "auto"}) {
-		t.Errorf("machine cap with server limits 24 and 3 = %+v, want 24", got)
-	}
-	s.SetServerLimit("personal", 0)
-	if _, got := s.Caps("work"); got != (Cap{Limit: 0, From: "auto"}) {
-		t.Errorf("machine cap with one profile uncapped = %+v, want no cap", got)
-	}
-
-	// With no profiles named, the daemon's own cap counts, and so does any
-	// profile its server sent a limit for.
-	s = NewWithCaps(st.start, Caps{PerProfile: Cap{Limit: 20, From: "env"}})
-	if _, got := s.Caps("work"); got != (Cap{Limit: 20, From: "auto"}) {
-		t.Errorf("machine cap with AGENTRQD_MAX_PER_PROFILE=20 and no profiles named = %+v, want 20", got)
-	}
-	s.SetServerLimit("work", 30)
-	if _, got := s.Caps("work"); got != (Cap{Limit: 30, From: "auto"}) {
-		t.Errorf("machine cap with a server limit of 30 for a profile not named = %+v, want 30", got)
-	}
-
-	// Refused at the automatic cap, across profiles: the server's 17 lifts
-	// it past the floor, and no further.
-	s = NewWithCaps(st.start, Caps{PerProfile: Cap{Limit: 1, From: "flag"}, Profiles: []string{"work", "personal"}})
-	s.SetServerLimit("work", 17)
-	s.SetServerLimit("personal", 17)
-	for i := uint64(1); i <= 17; i++ {
-		profile := "work"
-		if i > 16 {
-			profile = "personal"
-		}
-		if _, err := s.Start(t.Context(), profile, claudeRequest(t, i)); err != nil {
-			t.Fatalf("start %d under an automatic machine cap of 17: %v", i, err)
-		}
-	}
-	_, err := s.Start(t.Context(), "personal", claudeRequest(t, 18))
-	if !errors.Is(err, ErrAtCapacity) || !strings.Contains(err.Error(), "17 already running on this machine, and the limit is 17") {
-		t.Errorf("an 18th start under an automatic machine cap of 17: %v, want the machine's refusal", err)
+	// 0 is no cap.
+	s.SetServerLimit("work", 0)
+	if _, err := s.Start(t.Context(), "work", claudeRequest(t, 8)); err != nil {
+		t.Errorf("a start with no cap from the server: %v", err)
 	}
 }
 
-// An explicit machine cap stays, whatever the servers send.
-func TestAnExplicitMachineCapHoldsTheServersLimit(t *testing.T) {
-	st := &recordingStarter{}
-	s := NewWithCaps(st.start, Caps{PerProfile: Cap{Limit: 8, From: "default"}, PerMachine: &Cap{Limit: 2, From: "env"}})
-	s.SetServerLimit("work", 24)
-	for i := uint64(1); i <= 2; i++ {
-		if _, err := s.Start(t.Context(), "work", claudeRequest(t, i)); err != nil {
-			t.Fatalf("start %d: %v", i, err)
+// The daemon has no cap of its own, for an account or the whole machine: it
+// held at 8 and 16 before, whatever the server allowed.
+func TestTheDaemonHasNoCapOfItsOwn(t *testing.T) {
+	for name, tc := range map[string]struct {
+		limits map[string]int
+		starts map[string]int
+	}{
+		"nothing sent, as by an old server":  {nil, map[string]int{"work": 20}},
+		"a server limit above 16":            {map[string]int{"work": 20}, map[string]int{"work": 20}},
+		"two accounts, each under its limit": {map[string]int{"work": 12, "personal": 12}, map[string]int{"work": 12, "personal": 12}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := New((&recordingStarter{}).start)
+			for profile, n := range tc.limits {
+				s.SetServerLimit(profile, n)
+			}
+			id := uint64(0)
+			for profile, n := range tc.starts {
+				for i := 1; i <= n; i++ {
+					id++
+					if _, err := s.Start(t.Context(), profile, claudeRequest(t, id)); err != nil {
+						t.Fatalf("start %d for %q, %d on the machine: %v", i, profile, id, err)
+					}
+				}
+			}
+			for profile := range tc.limits {
+				if _, err := s.Start(t.Context(), profile, claudeRequest(t, 100)); !errors.Is(err, ErrAtCapacity) {
+					t.Errorf("a start for %q past its server's limit: %v, want ErrAtCapacity", profile, err)
+				}
+			}
+		})
+	}
+}
+
+// Launches the server let through together, as two of its instances can, are
+// taken one at a time here: exactly the limit start.
+func TestLaunchesAtOnceStopAtTheServersLimit(t *testing.T) {
+	s := limited(&recordingStarter{}, 5)
+	var wg sync.WaitGroup
+	errs := make([]error, 20)
+	for i := range errs {
+		req := claudeRequest(t, uint64(i+1))
+		wg.Go(func() { _, errs[i] = s.Start(t.Context(), "work", req) })
+	}
+	wg.Wait()
+	started := 0
+	for _, err := range errs {
+		switch {
+		case err == nil:
+			started++
+		case !errors.Is(err, ErrAtCapacity):
+			t.Errorf("a refused start: %v, want ErrAtCapacity", err)
 		}
 	}
-	_, err := s.Start(t.Context(), "work", claudeRequest(t, 3))
-	if !errors.Is(err, ErrAtCapacity) || !strings.Contains(err.Error(), "on this machine, and the limit is 2") {
-		t.Errorf("a third start under AGENTRQD_MAX_PER_MACHINE=2: %v, want the machine's refusal", err)
+	if n := len(s.Running("work")); started != 5 || n != 5 {
+		t.Errorf("%d of 20 started at once and %d run, want 5, the server's limit", started, n)
 	}
 }
 
 // SetServerLimit says whether anything changed, so the daemon reports only a
 // change, and refuses a negative, which no server sends.
 func TestSetServerLimitReportsAChange(t *testing.T) {
-	s := New(nil, 8, 0)
+	s := New(nil)
+	if got, sent := s.ServerLimit("work"); got != 0 || sent {
+		t.Errorf("limit before the server's = %d, %v; want none sent", got, sent)
+	}
 	for _, tc := range []struct {
 		limit int
 		want  bool
@@ -122,25 +128,27 @@ func TestSetServerLimitReportsAChange(t *testing.T) {
 			t.Errorf("SetServerLimit(%d) = %v, want %v", tc.limit, got, tc.want)
 		}
 	}
-	if got, _ := s.Caps("work"); got != (Cap{Limit: 5, From: "server"}) {
-		t.Errorf("cap after the server's 24, 0, -1 and 5 = %+v, want 5 from the server", got)
+	if got, sent := s.ServerLimit("work"); got != 5 || !sent {
+		t.Errorf("limit after the server's 24, 0, -1 and 5 = %d, %v; want 5", got, sent)
+	}
+	if got := New(nil).SetServerLimit("work", 0); !got {
+		t.Error("a first limit of 0, no cap, was not a change")
 	}
 }
 
-// An agent coming back after a restart is not refused by the caps: they stop
-// new agents, never running ones, and the restores run before the server's
-// limit arrives. It still counts, so the next new one is refused.
-func TestARestoredSessionIsNotRefusedByTheCaps(t *testing.T) {
-	st := &recordingStarter{}
-	s := NewWithCaps(st.start, Caps{PerProfile: Cap{Limit: 1, From: "default"}, PerMachine: &Cap{Limit: 2, From: "flag"}})
+// An agent coming back after a restart is not refused by the limit, which
+// stops new agents, never running ones. It still counts, so the next new one
+// is refused.
+func TestARestoredSessionIsNotRefusedByTheLimit(t *testing.T) {
+	s := limited(&recordingStarter{}, 1)
 	for i := uint64(1); i <= 3; i++ {
 		req := claudeRequest(t, i)
 		req.Restored = true
 		if _, err := s.Start(t.Context(), "work", req); err != nil {
-			t.Fatalf("restoring session %d past a per-profile cap of 1 and a machine cap of 2: %v", i, err)
+			t.Fatalf("restoring session %d past a limit of 1: %v", i, err)
 		}
 	}
 	if _, err := s.Start(t.Context(), "work", claudeRequest(t, 4)); !errors.Is(err, ErrAtCapacity) {
-		t.Errorf("a new start beside 3 restored sessions under a cap of 1: %v, want ErrAtCapacity", err)
+		t.Errorf("a new start beside 3 restored sessions under a limit of 1: %v, want ErrAtCapacity", err)
 	}
 }

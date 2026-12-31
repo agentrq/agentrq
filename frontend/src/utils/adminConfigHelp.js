@@ -148,7 +148,7 @@ export const CONFIG_HELP = {
   'hooks.maxPayloadSize': { help: 'The largest event payload a hook may write. From 1024 to 1048576.', unit: 'bytes' },
 
   machines: 'Machines running agentrqd for an account.',
-  'machines.maxSessions': { help: 'The most agents one account may run on one machine.', more: 'A machine page can set a lower cap, never a higher one. Counted across all instances. agentrqd still applies its own --max-per-profile.', unit: 'agents a machine', empty: 'No cap' },
+  'machines.maxSessions': { help: 'The most agents one account may run on one machine.', more: 'A machine page can set a lower cap, never a higher one. Counted across all instances. An older agentrqd may hold a machine lower with its own settings until it is updated.', unit: 'agents a machine', empty: 'No cap' },
   account: 'Who may sign up, and what an account may do with its own data.',
   'account.maxExportsPerDay': { help: 'How often one account may download all its data, from Settings › Profile.', more: 'In any 24 hours, counted across all instances. Each download is emailed to the account when SMTP is set up.', unit: 'times a day', empty: 'No cap' },
   'account.maxImportsPerDay': { help: 'How often one account may import such a file, from Settings › Profile.', more: 'In any 24 hours, counted across all instances. Checking a file is not counted.', unit: 'times a day', empty: 'No cap' },

@@ -21,7 +21,7 @@ func TestCommandLineQuotesOnlyWhatNeedsIt(t *testing.T) {
 // The terminal says what the agent runs as, in the folder it runs in.
 func TestALaunchNamesItsCommand(t *testing.T) {
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 	sess, err := s.Start(t.Context(), "work", claudeRequest(t, 1))
 	if err != nil {
 		t.Fatalf("Start: %v", err)
@@ -36,7 +36,7 @@ func TestALaunchNamesItsCommand(t *testing.T) {
 // the folder was reused.
 func TestAForkNamesHowItsFolderWasMade(t *testing.T) {
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 	s.Home = t.TempDir()
 	from := t.TempDir()
 	target := filepath.Join(s.Home, ".agentrq", "forks", forkID)

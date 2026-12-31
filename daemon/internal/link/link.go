@@ -640,9 +640,8 @@ func (l *Link) recoverFrom(err error) {
 	}
 }
 
-// sessionLimit applies the server's limit for this profile, which wins over
-// the daemon's own flag, variable and default, and says so in the next
-// heartbeat, sent now.
+// sessionLimit applies the server's limit for this profile, the only cap there
+// is, and says so in the next heartbeat, sent now.
 func (l *Link) sessionLimit(c wire.Control) {
 	// A pointer, so a missing or null limit is refused rather than read as
 	// 0, which would lift the cap altogether.
@@ -663,13 +662,15 @@ func (l *Link) sessionLimit(c wire.Control) {
 	}
 }
 
-// caps are the caps in force for this profile, for the heartbeat.
+// caps is the server's limit as this daemon applies it, for the heartbeat, or
+// no cap until one is sent. Never nil: a server reads a heartbeat without caps
+// as an agentrqd too old to take its limit.
 func (l *Link) caps() *wire.SessionCaps {
-	own, whole := l.Supervisor.Caps(l.Profile)
-	return &wire.SessionCaps{
-		PerProfile: own.Limit, PerProfileFrom: own.From,
-		PerMachine: whole.Limit, PerMachineFrom: whole.From,
+	limit, sent := l.Supervisor.ServerLimit(l.Profile)
+	if !sent {
+		return &wire.SessionCaps{PerProfileFrom: wire.CapFromDefault}
 	}
+	return &wire.SessionCaps{PerProfile: limit, PerProfileFrom: wire.CapFromServer}
 }
 
 // capabilities is what the hello says this daemon can do.

@@ -23,7 +23,7 @@ func (f *fakePTY) writes() []byte {
 func startedSession(t *testing.T) (*Supervisor, *recordingStarter) {
 	t.Helper()
 	st := &recordingStarter{}
-	s := New(st.start, 0, 0)
+	s := New(st.start)
 	if _, err := s.Start(t.Context(), "work", claudeRequest(t, 1)); err != nil {
 		t.Fatalf("Start: %v", err)
 	}

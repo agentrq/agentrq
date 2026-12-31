@@ -271,7 +271,7 @@ type harness struct {
 func start(t *testing.T, b *fakeBackend, options ...func(*Link)) *harness {
 	t.Helper()
 	tty := newTTY()
-	sup := supervisor.New(starter(tty), 0, 0)
+	sup := supervisor.New(starter(tty))
 
 	l := New("work", b.url(), Identity{MachineID: "m1", UserID: "u1", Token: "tkn", Version: "test"},
 		realDialer{}, sup, slog.New(slog.NewTextHandler(io.Discard, nil)))
@@ -492,7 +492,7 @@ func TestItReconnects(t *testing.T) {
 	b.rejectAt = 2 // refuse the first two attempts
 
 	tty := newTTY()
-	sup := supervisor.New(starter(tty), 0, 0)
+	sup := supervisor.New(starter(tty))
 	l := New("work", b.url(), Identity{Token: "tkn", Version: "test"}, realDialer{}, sup,
 		slog.New(slog.NewTextHandler(io.Discard, nil)))
 	// No jitter, so the retries are the fixed half of the window and this test
@@ -887,7 +887,7 @@ func TestARefusedDialNamesTheStatus(t *testing.T) {
 	defer srv.Close()
 
 	l := New("work", "ws"+strings.TrimPrefix(srv.URL, "http")+Path, Identity{Token: "t"},
-		realDialer{}, supervisor.New(starter(newTTY()), 0, 0), slog.New(slog.NewTextHandler(io.Discard, nil)))
+		realDialer{}, supervisor.New(starter(newTTY())), slog.New(slog.NewTextHandler(io.Discard, nil)))
 
 	err := l.once(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "403") {
@@ -938,7 +938,7 @@ func TestNoHeartbeatUntilThereIsSomethingToSay(t *testing.T) {
 	b := newBackend(t)
 
 	measured := false
-	sup := supervisor.New(starter(newTTY()), 0, 0)
+	sup := supervisor.New(starter(newTTY()))
 	l := New("work", b.url(), Identity{Token: "tkn", Version: "test"}, realDialer{}, sup,
 		slog.New(slog.NewTextHandler(io.Discard, nil)))
 	l.HeartbeatEvery = 20 * time.Millisecond
@@ -1241,17 +1241,17 @@ func TestTheServersLimitRoundTrips(t *testing.T) {
 		return out
 	}
 	waitFor(t, func() bool { return len(caps()) == 1 }, "the first heartbeat carried no caps")
-	if got, want := caps()[0], (wire.SessionCaps{PerProfile: 0, PerProfileFrom: "flag", PerMachine: 0, PerMachineFrom: "flag"}); got != want {
-		t.Errorf("caps before the server's limit = %+v, want %+v", got, want)
+	if got, want := caps()[0], (wire.SessionCaps{PerProfileFrom: "default"}); got != want {
+		t.Errorf("caps before the server's limit = %+v, want %+v, no cap", got, want)
 	}
 
 	b.send(t, controlFrame(t, wire.OpSessionLimit, wire.SessionLimit{Limit: 24}))
 	waitFor(t, func() bool { return len(caps()) == 2 }, "no heartbeat followed the server's limit")
-	if got, want := caps()[1], (wire.SessionCaps{PerProfile: 24, PerProfileFrom: "server", PerMachine: 0, PerMachineFrom: "flag"}); got != want {
+	if got, want := caps()[1], (wire.SessionCaps{PerProfile: 24, PerProfileFrom: "server"}); got != want {
 		t.Errorf("caps after the server's 24 = %+v, want %+v", got, want)
 	}
-	if own, _ := h.sup.Caps("work"); own.Limit != 24 {
-		t.Errorf("the supervisor's cap = %+v, want the server's 24", own)
+	if got, _ := h.sup.ServerLimit("work"); got != 24 {
+		t.Errorf("the supervisor's limit = %d, want the server's 24", got)
 	}
 
 	b.send(t, controlFrame(t, wire.OpSessionLimit, wire.SessionLimit{Limit: 24}))
@@ -1262,8 +1262,8 @@ func TestTheServersLimitRoundTrips(t *testing.T) {
 	if got := caps(); len(got) != 3 || got[2].PerProfile != 10 {
 		t.Errorf("heartbeats after 24 again, -3, a string and 10 = %+v, want one more, for 10", got)
 	}
-	if own, _ := h.sup.Caps("work"); own != (supervisor.Cap{Limit: 10, From: "server"}) {
-		t.Errorf("the supervisor's cap = %+v, want the server's 10", own)
+	if got, _ := h.sup.ServerLimit("work"); got != 10 {
+		t.Errorf("the supervisor's limit = %d, want the server's 10", got)
 	}
 }
 
@@ -1272,27 +1272,41 @@ func TestTheServersLimitRoundTrips(t *testing.T) {
 // a negative or one too big for an int. Only a whole number of 0 or more is
 // the server's.
 func TestAnUnreadableLimitChangesNothing(t *testing.T) {
-	sup := supervisor.New(nil, 8, 0)
+	sup := supervisor.New(nil)
+	sup.SetServerLimit("work", 8)
 	l := New("work", "ws://unused", Identity{}, realDialer{}, sup, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	for _, body := range []string{``, `null`, `{}`, `{"limit":null}`, `{"limit":"24"}`, `{"limit":2.5}`, `{"limit":-1}`, `{"limit":99999999999999999999}`, `[24]`} {
 		l.sessionLimit(wire.Control{Op: wire.OpSessionLimit, Body: json.RawMessage(body)})
-		if own, _ := sup.Caps("work"); own != (supervisor.Cap{Limit: 8, From: "flag"}) {
-			t.Errorf("after a session limit of %s, the cap = %+v; want the flag's 8, unchanged", body, own)
+		if got, _ := sup.ServerLimit("work"); got != 8 {
+			t.Errorf("after a session limit of %s, the limit = %d; want 8, unchanged", body, got)
 		}
 	}
 	if len(l.beat) != 0 {
 		t.Error("an unreadable limit asked for a heartbeat")
 	}
 	l.sessionLimit(wire.Control{Op: wire.OpSessionLimit, Body: json.RawMessage(`{"limit":0}`)})
-	if own, _ := sup.Caps("work"); own != (supervisor.Cap{Limit: 0, From: "server"}) {
-		t.Errorf("after the server's 0, the cap = %+v; want no cap, from the server", own)
+	if got, sent := sup.ServerLimit("work"); got != 0 || !sent {
+		t.Errorf("after the server's 0, the limit = %d, %v; want no cap, from the server", got, sent)
 	}
+}
+
+// With a server too old to send a limit, the daemon runs what it is sent: the
+// server counted before sending, and a second number here only disagreed.
+func TestAnOldServersLaunchesAreNotCapped(t *testing.T) {
+	b := newBackend(t)
+	h := start(t, b)
+	for id := uint64(1); id <= 20; id++ {
+		b.send(t, controlFrame(t, wire.OpStartSession, wire.StartSession{
+			SessionID: id, Kind: "claude-code", Workspace: "demo", Dir: t.TempDir(), MCPURL: "https://agentrq.example/mcp/ws?token=test", ServerName: "agentrq-workspace", Cols: 80, Rows: 24,
+		}))
+	}
+	waitFor(t, func() bool { return len(h.sup.Running("work")) == 20 }, "not all 20 agents started")
 }
 
 // The log says the limit itself, not where it is held in memory.
 func TestTheSessionLimitIsLoggedAsANumber(t *testing.T) {
 	var logged bytes.Buffer
-	l := New("work", "ws://unused", Identity{}, realDialer{}, supervisor.New(nil, 8, 0), slog.New(slog.NewTextHandler(&logged, nil)))
+	l := New("work", "ws://unused", Identity{}, realDialer{}, supervisor.New(nil), slog.New(slog.NewTextHandler(&logged, nil)))
 	l.sessionLimit(wire.Control{Op: wire.OpSessionLimit, Body: json.RawMessage(`{"limit":24}`)})
 	if !strings.Contains(logged.String(), "limit=24\n") {
 		t.Errorf("logged %q, want limit=24", logged.String())

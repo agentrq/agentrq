@@ -64,7 +64,7 @@ func TestAnAgentThatStartsAcrossAReconnectIsReportedAndShown(t *testing.T) {
 					close(asked)
 					<-goOn
 					return tty, nil
-				}, 0, 0)
+				})
 			})
 			startSeven(t, b)
 			<-asked

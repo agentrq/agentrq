@@ -28,6 +28,8 @@ func TestDaemonLimit(t *testing.T) {
 	}{
 		{"an older daemon reports nothing", nil, nil, entity.SessionLimitFromOlderDaemon},
 		{"the server's and automatic", &entity.DaemonCaps{PerProfile: 24, PerProfileFrom: entity.DaemonCapServer, PerMachine: 24, PerMachineFrom: entity.DaemonCapAuto}, nil, entity.SessionLimitFromServer},
+		{"a daemon with no caps of its own", &entity.DaemonCaps{PerProfile: 24, PerProfileFrom: entity.DaemonCapServer}, nil, entity.SessionLimitFromServer},
+		{"that daemon before the limit arrived", &entity.DaemonCaps{PerProfileFrom: entity.DaemonCapDefault}, nil, entity.SessionLimitFromServer},
 		{"an explicit --max-per-machine", &entity.DaemonCaps{PerProfile: 24, PerProfileFrom: entity.DaemonCapServer, PerMachine: 16, PerMachineFrom: entity.DaemonCapFlag}, intPtr(16), entity.SessionLimitFromMachineFlag},
 		{"AGENTRQD_MAX_PER_MACHINE", &entity.DaemonCaps{PerProfile: 24, PerProfileFrom: entity.DaemonCapServer, PerMachine: 12, PerMachineFrom: entity.DaemonCapEnv}, intPtr(12), entity.SessionLimitFromMachineEnv},
 		{"a machine cap of 0 is none", &entity.DaemonCaps{PerProfile: 24, PerProfileFrom: entity.DaemonCapServer, PerMachine: 0, PerMachineFrom: entity.DaemonCapFlag}, nil, entity.SessionLimitFromServer},
@@ -92,6 +94,7 @@ func TestRecordMachineMetricsStoresTheDaemonsLimit(t *testing.T) {
 	}{
 		{&entity.DaemonCaps{PerProfile: 24, PerProfileFrom: entity.DaemonCapServer, PerMachine: 16, PerMachineFrom: entity.DaemonCapFlag}, intPtr(16), entity.SessionLimitFromMachineFlag},
 		{nil, nil, entity.SessionLimitFromOlderDaemon},
+		{&entity.DaemonCaps{PerProfileFrom: entity.DaemonCapDefault}, nil, entity.SessionLimitFromServer},
 		{&entity.DaemonCaps{PerProfile: 24, PerProfileFrom: entity.DaemonCapServer, PerMachine: 24, PerMachineFrom: entity.DaemonCapAuto}, nil, entity.SessionLimitFromServer},
 	} {
 		env := newTestController(t)
