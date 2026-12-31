@@ -437,6 +437,7 @@ func TestAllowWorkspaceTool_ForkWritesItsParent(t *testing.T) {
 func TestListWorkspaces_FillsInForks(t *testing.T) {
 	env := newMachineTelemetryEnv(t)
 	orphan := model.Workspace{ID: 30, UserID: testUserID, Name: "orphan", ForkOfID: 99}
+	env.repo.EXPECT().HasArchivedWorkspaces(gomock.Any(), testUserID).Return(false, nil)
 	env.repo.EXPECT().ListWorkspaces(gomock.Any(), testUserID, false).
 		Return([]model.Workspace{forkWorkspace(), parentWorkspace(), orphan, {ID: 40, Name: "plain"}}, nil)
 	env.repo.EXPECT().CountUnfinishedTasks(gomock.Any(), []int64{fkFork, 30}).Return(map[int64]int64{fkFork: 2}, nil)
@@ -461,6 +462,7 @@ func TestListWorkspaces_FillsInForks(t *testing.T) {
 	}
 
 	env = newMachineTelemetryEnv(t)
+	env.repo.EXPECT().HasArchivedWorkspaces(gomock.Any(), testUserID).Return(false, nil)
 	env.repo.EXPECT().ListWorkspaces(gomock.Any(), testUserID, false).Return([]model.Workspace{forkWorkspace()}, nil)
 	env.repo.EXPECT().CountUnfinishedTasks(gomock.Any(), gomock.Any()).Return(nil, errors.New("database unavailable"))
 	if _, err := env.controller.ListWorkspaces(context.Background(), entity.ListWorkspacesRequest{UserID: testUserIDStr}); err == nil {

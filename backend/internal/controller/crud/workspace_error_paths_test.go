@@ -50,8 +50,16 @@ func TestWorkspaceReads_PassOnFailures(t *testing.T) {
 		_, err := e.controller.ListWorkspaces(ctx, entity.ListWorkspacesRequest{UserID: testUserIDStr, IncludeArchived: true})
 		wantErrIs(t, "ListWorkspaces", err, errDBDown)
 	})
+	t.Run("list: whether any is archived", func(t *testing.T) {
+		e := newTestController(t)
+		e.repo.EXPECT().ListWorkspaces(gomock.Any(), testUserID, false).Return(nil, nil)
+		e.repo.EXPECT().HasArchivedWorkspaces(gomock.Any(), testUserID).Return(false, errDBDown)
+		_, err := e.controller.ListWorkspaces(ctx, entity.ListWorkspacesRequest{UserID: testUserIDStr})
+		wantErrIs(t, "ListWorkspaces", err, errDBDown)
+	})
 	t.Run("list: the forks' unfinished tasks", func(t *testing.T) {
 		e := newTestController(t)
+		e.repo.EXPECT().HasArchivedWorkspaces(gomock.Any(), testUserID).Return(false, nil)
 		e.repo.EXPECT().ListWorkspaces(gomock.Any(), testUserID, false).Return([]model.Workspace{{ID: 1, Name: "api"}, {ID: 2, Name: "api fork", ForkOfID: 1}}, nil)
 		e.repo.EXPECT().CountUnfinishedTasks(gomock.Any(), []int64{2}).Return(nil, errDBDown)
 		_, err := e.controller.ListWorkspaces(ctx, entity.ListWorkspacesRequest{UserID: testUserIDStr})

@@ -156,7 +156,7 @@ function onWorkspaceMenuSelect(key) {
         </template>
       </SidebarTaskRow>
     </div>
-    <SidebarArchived />
+    <SidebarArchived v-if="workspaceStore.hasArchived" />
 
     <!-- A sidebar workspace's menu, and what its items open. -->
     <ContextMenu :show="workspaceMenu.menu.value.show" :x="workspaceMenu.menu.value.x" :y="workspaceMenu.menu.value.y"

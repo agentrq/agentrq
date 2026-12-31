@@ -27,6 +27,8 @@ export const byName = (a, b) => isSupervisor(b) - isSupervisor(a)
 export const useWorkspaceStore = defineStore('workspace', () => {
   const workspaces = ref([]);
   const loading = ref(false);
+  // Whether any workspace is archived; `workspaces` holds none of those.
+  const hasArchived = ref(false);
 
   // A quiet agent is said again at each heartbeat, every 15 seconds. One not
   // said for this long is dropped: its machine sleeps, its session is gone, or
@@ -65,6 +67,8 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       }
       const list = res.workspaces || [];
       workspaces.value = list.sort(byName);
+      // An older server does not say, and may have some.
+      hasArchived.value = res.hasArchived !== false;
       for (const w of list) keepNoAnswer(w.id, w.noAnswerSince);
     } catch (err) {
       if (rethrow && fetchId !== latestFetch) return newerAnswer();
@@ -281,6 +285,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   onForgetPerson(() => {
     latestFetch += 1;
     workspaces.value = [];
+    hasArchived.value = false;
     loading.value = false;
     resumingTasks.value = new Set();
     clientReads.clear();
@@ -290,6 +295,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
 
   return {
     workspaces,
+    hasArchived,
     loading,
     fetchWorkspaces,
     updateWorkspaceMetadata,

@@ -136,6 +136,11 @@ func TestRepository_WorkspaceLookups(t *testing.T) {
 	if err != nil || len(all) != 2 || all[0].ID != crudWS || all[1].ID != crudWS+1 {
 		t.Errorf("ListWorkspaces(all) = %v, %v; want both, newest first", all, err)
 	}
+	for user, want := range map[int64]bool{crudUser: true, crudOther: false} {
+		if got, err := repo.HasArchivedWorkspaces(ctx, user); err != nil || got != want {
+			t.Errorf("HasArchivedWorkspaces(%d) = %v, %v; want %v", user, got, err, want)
+		}
+	}
 	if w, err := repo.SystemGetWorkspace(ctx, crudWS+2); err != nil || w.Name != "theirs" {
 		t.Errorf("SystemGetWorkspace = %v, %v", w, err)
 	}

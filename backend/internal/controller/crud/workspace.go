@@ -173,6 +173,12 @@ func (c *controller) ListWorkspaces(ctx context.Context, req entity.ListWorkspac
 	if err != nil {
 		return nil, err
 	}
+	hasArchived := slices.ContainsFunc(ms, func(m model.Workspace) bool { return m.ArchivedAt != nil })
+	if !req.IncludeArchived {
+		if hasArchived, err = c.repository.HasArchivedWorkspaces(ctx, uid); err != nil {
+			return nil, err
+		}
+	}
 	workspaces := make([]entity.Workspace, len(ms))
 	for i, m := range ms {
 		workspaces[i] = modelMapper.FromWorkspaceModelToWorkspaceEntity(m)
@@ -187,7 +193,7 @@ func (c *controller) ListWorkspaces(ctx context.Context, req entity.ListWorkspac
 			setNoAnswer(&workspaces[i], noAnswer)
 		}
 	}
-	return &entity.ListWorkspacesResponse{Workspaces: workspaces}, nil
+	return &entity.ListWorkspacesResponse{Workspaces: workspaces, HasArchived: hasArchived}, nil
 }
 
 // endSlackToken ends the token of the workspace's Slack link, which is about

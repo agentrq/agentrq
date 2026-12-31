@@ -43,6 +43,7 @@ async function mount(component, props = {}) {
   app.use(pinia)
   store = useWorkspaceStore(pinia)
   store.workspaces = [{ ...LIVE }]
+  store.hasArchived = true
   app.component('RouterLink', { props: ['to'], setup: (p, { slots, attrs }) => () => h('a', { ...attrs, href: String(p.to), onClick: (e) => { e.preventDefault(); attrs.onClick?.(e) } }, slots.default?.()) })
   app.directive('click-outside', {})
   app.mount(document.body.appendChild(document.createElement('div')))
@@ -52,7 +53,7 @@ async function mount(component, props = {}) {
 let archived
 beforeEach(() => {
   archived = [{ ...OLD }]
-  api.fetchWorkspaces.mockImplementation(async (all) => ({ workspaces: [{ ...LIVE }, ...(all ? archived : [])] }))
+  api.fetchWorkspaces.mockImplementation(async (all) => ({ workspaces: [{ ...LIVE }, ...(all ? archived : [])], hasArchived: archived.length > 0 }))
   api.unarchiveWorkspace.mockImplementation(async () => { archived = [] })
 })
 afterEach(() => {
@@ -97,11 +98,33 @@ describe('the archived workspaces', () => {
     expect(text($('[data-test=sidebar-archived-note]'))).toBe('None.')
   })
 
+  it('have no row where there are none, and one once a workspace is archived', async () => {
+    const kept = archived
+    archived = []
+    await mount(SidebarWorkspaces)
+    await store.fetchWorkspaces()
+    await settle()
+    expect($('[data-test=sidebar-archived]')).toBe(null)
+    archived = kept
+    await store.fetchWorkspaces()
+    await settle()
+    expect($('[data-test=sidebar-archived-toggle]').getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('keep their row where an older server does not say', async () => {
+    api.fetchWorkspaces.mockResolvedValue({ workspaces: [{ ...LIVE }] })
+    await mount(SidebarWorkspaces)
+    store.hasArchived = false
+    await store.fetchWorkspaces()
+    await settle()
+    expect($('[data-test=sidebar-archived]')).not.toBe(null)
+  })
+
   it('come back to the list when restored', async () => {
     await open()
     await click($('[data-test=sidebar-restore]'))
     expect(api.unarchiveWorkspace).toHaveBeenCalledWith('o1')
-    expect(text($('[data-test=sidebar-archived-note]'))).toBe('None.')
+    expect($('[data-test=sidebar-archived]')).toBe(null)
     expect(useToasts().toasts.value.at(-1).message).toBe('Restored Old Site')
   })
 

@@ -260,6 +260,9 @@ type (
 
 	ListWorkspacesResponse struct {
 		Workspaces []Workspace
+		// HasArchived is whether the account has an archived workspace, listed
+		// or not.
+		HasArchived bool
 	}
 
 	DeleteWorkspaceRequest struct {
