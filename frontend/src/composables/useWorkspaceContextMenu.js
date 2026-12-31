@@ -10,7 +10,7 @@ import { canFork, isFork, mergeBlockedReason, parentName } from './useWorkspaceF
  *
  * The same shape as `useTaskContextMenu`, so `ContextMenu.vue` draws both. A
  * workspace offers Fork; a fork offers a new task of its own, its agent's
- * terminal, and Merge instead of Fork, because a fork cannot have forks of its
+ * terminal or a start of it, and Merge instead of Fork, because a fork cannot have forks of its
  * own and merging is the only way out of one. An archived workspace offers none
  * of them, so its menu is empty and never opens.
  */
@@ -23,17 +23,16 @@ export const BUILT_IN_ITEMS = [{ key: 'fork', label: 'Fork workspace' }];
  *
  * Merge is listed even while blocked, disabled with the reason beside it: a
  * menu that silently lacked it would leave somebody looking for the way out.
- * The terminal likewise; `terminal` is its `{ to, loading }`.
+ * The terminal likewise, but Start agent takes its place while the fork's agent
+ * is offline and has none; `terminal` is its `{ to, loading }`.
  */
 export function workspaceMenuItems(ws, workspaces = [], { to = '', loading = false } = {}) {
   if (isFork(ws)) {
     const reason = mergeBlockedReason(ws);
-    return [{ key: 'newTask', label: 'New task' }, {
-      key: 'terminal',
-      label: 'Open terminal',
-      disabled: !to,
-      detail: to || loading ? '' : 'No agent terminal is running',
-    }, {
+    const agent = to || ws.agentConnected
+      ? { key: 'terminal', label: 'Open terminal', disabled: !to, detail: to || loading ? '' : 'No agent terminal is running' }
+      : { key: 'startAgent', label: 'Start agent', disabled: loading };
+    return [{ key: 'newTask', label: 'New task' }, agent, {
       key: 'merge',
       label: `Merge into ${parentName(ws, workspaces)}`,
       disabled: !!reason,

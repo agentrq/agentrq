@@ -224,7 +224,7 @@ describe('the sidebar', () => {
     await settle()
     el.querySelector('[aria-label="ops try actions"]').click()
     await settle()
-    expect(menuButtons().map((b) => text(b.querySelector('span')))).toEqual(['New task', 'Open terminal', 'Merge into ops'])
+    expect(menuButtons().map((b) => text(b.querySelector('span')))).toEqual(['New task', 'Start agent', 'Merge into ops'])
     document.body.querySelector('[role=menu]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     await settle()
     el.querySelector('[data-test=sidebar-fork] a').dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true }))
@@ -336,12 +336,13 @@ describe('the sidebar', () => {
     expect(push).toHaveBeenCalledExactlyOnceWith('/sessions/s7')
     expect(menuButtons()).toHaveLength(0)
 
-    // Its agent stopped since: the menu says so, and opens nothing.
+    // Its agent stopped since: the menu starts one, on the fork's own page.
     el.querySelector('[aria-label="ops try actions"]').click()
     await settle()
-    const item = menuButtons()[1]
-    expect([...item.querySelectorAll('span')].map(text)).toEqual(['Open terminal', 'No agent terminal is running'])
-    expect(item.disabled).toBe(true)
+    expect(text(menuButtons()[1])).toBe('Start agent')
+    menuButtons()[1].click()
+    await settle()
+    expect(push).toHaveBeenLastCalledWith('/workspaces/f1')
   })
 
   it('confirms a merge with what will happen, then says how many moved and goes to the parent', async () => {
