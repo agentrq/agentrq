@@ -16,7 +16,7 @@
 import { reactive } from 'vue';
 import * as api from '../api';
 import { useFormat } from './useFormat';
-import { byName } from '../stores/workspaceStore';
+import { byName, isSupervisor } from '../stores/workspaceStore';
 
 const { toKebabCase } = useFormat();
 
@@ -113,8 +113,19 @@ export function workspaceTree(workspaces = []) {
 }
 
 /**
- * The workspaces in the sidebar's order, flat: by name, each fork right under
- * its parent. A fork's row carries `fork: true`.
+ * A tree with the online above the offline, each part in the order it came,
+ * and so each workspace's forks. A workspace is as online as any of its forks,
+ * or a fork at work would sink with it; the supervisor leads either way.
+ */
+export function onlineFirst(tree) {
+  const split = (list, up) => [...list.filter(up), ...list.filter((x) => !up(x))];
+  const online = (w) => !!w.agentConnected;
+  return split(tree, ({ workspace: w, forks }) => isSupervisor(w) || online(w) || forks.some(online))
+    .map((g) => ({ ...g, forks: split(g.forks, online) }));
+}
+
+/**
+ * The workspaces by name, flat, each fork right under its parent. A fork's row carries `fork: true`.
  */
 export function sidebarOrder(workspaces = []) {
   return workspaceTree([...workspaces].sort(byName))
