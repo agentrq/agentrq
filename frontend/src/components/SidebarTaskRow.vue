@@ -28,11 +28,10 @@ defineProps({
 </script>
 
 <template>
-  <div class="relative group/row pl-[30px] py-px">
-    <!-- The space between rows is padding, so the rail runs through it.
-         The rail: an elbow into each row, carried on past every row but the last. -->
-    <span class="absolute left-4 w-2.5 border-l border-b rounded-bl-md border-gray-300 dark:border-zinc-700" :class="first ? '-top-1 h-[calc(50%+4px)]' : 'top-0 h-1/2'" aria-hidden="true"></span>
-    <span v-if="!last" class="absolute left-4 inset-y-0 border-l border-gray-300 dark:border-zinc-700" aria-hidden="true"></span>
+  <div class="relative group/row pl-[30px] mt-px">
+    <!-- The rail, drawn up through the space between rows: an elbow into each row, carried on past every row but the last. -->
+    <span class="absolute left-4 w-2.5 border-l border-b rounded-bl-md border-gray-300 dark:border-zinc-700" :class="first ? '-top-[5px] h-[calc(50%+5px)]' : '-top-px h-[calc(50%+1px)]'" aria-hidden="true"></span>
+    <span v-if="!last" class="absolute left-4 -top-px bottom-0 border-l border-gray-300 dark:border-zinc-700" aria-hidden="true"></span>
     <div class="flex items-center h-7 rounded-md text-xs transition-all duration-150"
          :class="[$slots.menu ? 'pr-12 md:pr-7' : 'pr-7', open ? 'bg-gray-200 dark:bg-zinc-800 text-black dark:text-white font-medium' : 'hover:bg-gray-200 dark:hover:bg-zinc-800 text-gray-500 dark:text-zinc-400']">
       <router-link :to="to" :data-test="task ? 'sidebar-task' : undefined"
