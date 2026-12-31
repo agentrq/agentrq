@@ -116,7 +116,7 @@ Under every task, a timeline shows each status it has been in and for how long: 
 
 ### Speech-to-Text
 
-Click the mic on any task description or reply and dictate it instead. Transcription runs on an in-browser Whisper model — your voice is processed on-device and never uploaded anywhere.
+Click the mic on any task description or reply and dictate it instead. On a computer, an in-browser [Whisper](https://github.com/openai/whisper) model turns your voice into text on your device, and AgentRQ uploads no audio. On an iPhone, iPad or Android device, AgentRQ uses the device's own dictation instead, which Apple or Google may process on their servers.
 
 <img src="docs/assets/readme/speech-to-text.svg" width="1200" alt="AgentRQ speech-to-text: you click the mic on the New Task form and say 'Add a dark mode toggle to settings'. The first time, a Whisper model downloads into the browser; it turns your voice into text on the device, uploading nothing, and the text lands in the description. agy takes the task, asks a question, you dictate the reply, agy finishes and the agents celebrate." />
 
@@ -646,3 +646,5 @@ AgentRQ is dual-licensed:
 [AgentRQ Pro](https://github.com/agentrq/agentrq-pro) is a separate image with a license of its own, free for personal use and paid per user for commercial use: see [Which Image Needs a License Key?](#which-image-needs-a-license-key).
 
 The [`agentrqd`](daemon) machine daemon, the desktop and `agentrqd` [install scripts](installers), and the separately published packages — the plugins under [`plugins/`](plugins) — keep their own Apache-2.0 licence.
+
+The AI models that run in your browser are downloaded from Hugging Face and are free for commercial use: [Whisper Base](https://huggingface.co/onnx-community/whisper-base) by OpenAI for voice input (MIT at OpenAI, Apache-2.0 as published there), and [our task title model](https://huggingface.co/agentrq/task-title-350m-ONNX), based on IBM Granite 4.0 (Apache-2.0).
