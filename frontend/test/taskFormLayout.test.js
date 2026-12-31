@@ -5,8 +5,8 @@
 /**
  * The New Task form is laid out by its own width, not the window's. On the
  * desktop the form can be a phone's width in a wide window — beside the side
- * panel — and a window breakpoint there showed the Agent/Human toggle's words
- * where a phone shows its icons.
+ * panel — and a window breakpoint there showed the Agent/Human switcher
+ * where a phone shows one button.
  */
 
 import { describe, it, expect } from 'vitest'
@@ -27,7 +27,8 @@ describe('TaskFormView layout', () => {
     for (const t of [template, toolsTemplate]) expect(t.match(/(?<=[\s"'])(sm|md|lg|xl|2xl):[\w[\]-]+/g)).toBeNull()
   })
 
-  it('shows the toggle as icons until the form has room for the words', () => {
-    expect(toolsTemplate).toContain('<span class="hidden @min-[40rem]:inline">{{ option.label }}</span>')
+  it('shows one assignee button until the form has room for the Agent/Human switcher', () => {
+    expect(toolsTemplate).toMatch(/data-test="task-assignee-toggle"[^>]*class="flex @min-\[40rem\]:hidden /)
+    expect(toolsTemplate).toMatch(/<div class="hidden @min-\[40rem\]:flex">\s*<SegmentedControl chat :options="ASSIGNEES"/)
   })
 })

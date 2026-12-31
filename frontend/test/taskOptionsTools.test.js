@@ -171,6 +171,29 @@ describe('pointing at a button', () => {
   })
 })
 
+describe('the one button a phone picks the assignee with', () => {
+  it('shows a robot for the agent and a person for a human, lit for neither', async () => {
+    const { el, opts } = await mount()
+    const shown = vi.spyOn(useTooltipStore(), 'show')
+    const button = $(el, 'task-assignee-toggle')
+    const robot = () => button.querySelector('svg rect') !== null
+    const look = button.className
+    expect(robot()).toBe(true)
+    await hover(button)
+    await click(button)
+    expect(opts.assignee.value).toBe('human')
+    expect(robot()).toBe(false)
+    expect(button.className).toBe(look)
+    expect($(el, 'task-yolo')).toBeNull()
+    await hover(button)
+    await click(button)
+    expect(opts.assignee.value).toBe('agent')
+    expect(robot()).toBe(true)
+    expect($(el, 'task-yolo')).not.toBeNull()
+    expect(shown.mock.calls.map((c) => c[1])).toEqual(['For the agent: switch to human', 'For a human: switch to agent'])
+  })
+})
+
 describe('Escape in the menu of tasks to wait for', () => {
   it('closes the menu alone, never the page with the form in it', async () => {
     const { el } = await mount()
