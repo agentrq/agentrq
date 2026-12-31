@@ -24,6 +24,7 @@ import { MAX_BLOCKERS } from '../composables/useTaskBlockers'
 import { taskDotClass } from '../composables/useTaskStatusStyle'
 import { WAITING_ICON } from '../utils/icons'
 import AgentPickerChip from './AgentPickerChip.vue'
+import AssigneeIcon from './AssigneeIcon.vue'
 import BlockerPicker from './BlockerPicker.vue'
 import ClockInput from './ClockInput.vue'
 import DateTimeInput from './DateTimeInput.vue'
@@ -144,11 +145,13 @@ function handleFileUpload(event) {
                   <template #default="{ option }">
                     <span class="inline-flex items-center">
                       <span class="hidden @min-[40rem]:inline">{{ option.label }}</span>
-                      <svg v-if="option.value === 'agent'" class="@min-[40rem]:hidden w-3.5 h-3.5" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8V4H8"></path><rect width="16" height="12" x="4" y="8" rx="2"></rect><path d="M2 14h2"></path><path d="M20 14h2"></path><path d="M15 13v2"></path><path d="M9 13v2"></path></svg>
-                      <svg v-else class="@min-[40rem]:hidden w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" /></svg>
+                      <AssigneeIcon :human="option.value !== 'agent'" stroke-width="2.5" class="@min-[40rem]:hidden w-3.5 h-3.5" />
                     </span>
                   </template>
                 </SegmentedControl>
+
+                <!-- What else says who takes it, such as which fork. -->
+                <slot name="after-assignee" />
 
                 <!-- Clear-context toggle. Icon only, and shown only when the
                      workspace has a running Claude Code session to type /clear

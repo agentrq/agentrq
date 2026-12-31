@@ -3,88 +3,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 /**
- * The workspaces page: each workspace a card with its first few Active tasks,
- * and its forks under it rather than beside it.
- *
- * Kept out of the view so the decisions are plain functions with tests: which
- * card a fork sits under, what a search leaves, which column a card goes in,
- * and what a card's counts say.
+ * What the sidebar says of each workspace, from the task overview: its dot, its
+ * counts and the one task it is on.
  */
 
 import { taskDotClass } from './useTaskStatusStyle';
-
-/** How many tasks a card shows, one fewer than the server's preview holds. */
-export const OVERVIEW_TASKS = 3;
-
-/** On a phone a card shows as many. */
-export const OVERVIEW_TASKS_NARROW = 3;
-
-const FINISHED = new Set(['completed', 'rejected']);
-
-/**
- * Workspaces as cards: every workspace that is not a fork, each with its forks.
- *
- * A fork whose parent is not in the list (archived, or not loaded yet) stands
- * as a card of its own rather than disappearing.
- *
- * @param {Array<{ id: string, forkOfId?: string }>} workspaces
- * @returns {Array<{ workspace: object, forks: object[] }>}
- */
-export function groupWorkspaces(workspaces) {
-  const ids = new Set(workspaces.map((w) => w.id));
-  const forksOf = new Map();
-  for (const w of workspaces) {
-    if (w.forkOfId && ids.has(w.forkOfId)) {
-      if (!forksOf.has(w.forkOfId)) forksOf.set(w.forkOfId, []);
-      forksOf.get(w.forkOfId).push(w);
-    }
-  }
-  return workspaces
-    .filter((w) => !(w.forkOfId && ids.has(w.forkOfId)))
-    .map((workspace) => ({ workspace, forks: forksOf.get(workspace.id) ?? [] }));
-}
-
-/** Whether a workspace's name or description contains the query, ignoring case. */
-export function workspaceMatches(workspace, query) {
-  const q = query.toLowerCase();
-  return workspace.name.toLowerCase().includes(q) || !!workspace.description?.toLowerCase().includes(q);
-}
-
-/**
- * The cards a search leaves. A parent that matches keeps all its forks; one
- * that does not stays, dimmed, only to hold the forks that do.
- *
- * @returns {Array<{ workspace: object, forks: object[], dimmed: boolean }>}
- */
-export function filterWorkspaceGroups(groups, query) {
-  if (!query) return groups.map((g) => ({ ...g, dimmed: false }));
-  const result = [];
-  for (const g of groups) {
-    if (workspaceMatches(g.workspace, query)) {
-      result.push({ ...g, dimmed: false });
-      continue;
-    }
-    const forks = g.forks.filter((f) => workspaceMatches(f, query));
-    if (forks.length > 0) result.push({ workspace: g.workspace, forks, dimmed: true });
-  }
-  return result;
-}
-
-/**
- * Cards into columns, each into whichever is shortest so far, counting a card
- * with its forks as that many cards. Reading order stays roughly row by row,
- * and a workspace with forks does not leave a gap beside it.
- */
-export function splitIntoColumns(groups, columns) {
-  const cols = Array.from({ length: columns }, () => []);
-  const heights = new Array(columns).fill(0);
-  for (const g of groups) {
-    const i = heights.indexOf(Math.min(...heights));
-    cols[i].push(g);
-    heights[i] += 1 + g.forks.length;
-  }
-  return cols;
-}
 
 /**
  * The overview response as a lookup by workspace id. A workspace with no tasks
@@ -96,15 +19,6 @@ export function splitIntoColumns(groups, columns) {
 export function indexOverview(res) {
   return new Map((res?.workspaces ?? []).map((w) => [w.workspaceId, { counts: w.counts ?? {}, tasks: w.tasks ?? [] }]));
 }
-
-// Each count's dot is the status dot of the tasks it counts, without the glow
-// and the pulse: a row of them would be all motion.
-const CHIPS = [
-  { key: 'pending', label: 'Action required', short: 'Action', text: 'text-yellow-600 dark:text-yellow-400', dot: 'bg-yellow-400' },
-  { key: 'ongoing', label: 'Ongoing', short: 'Ongoing', text: 'text-green-600 dark:text-green-500', dot: 'bg-green-500' },
-  { key: 'notstarted', label: 'Not started', short: 'To do', text: 'text-gray-500 dark:text-zinc-400', dot: 'bg-gray-400 dark:bg-zinc-500' },
-  { key: 'scheduled', label: 'Scheduled', short: 'Scheduled', text: 'text-cyan-600 dark:text-cyan-400', dot: 'bg-cyan-400' },
-];
 
 // The sidebar's mark for a workspace, most urgent first: a task waiting on the
 // person's approval, then a blocked one, then one running.
@@ -153,16 +67,13 @@ export function workspaceDot(counts, agentConnected, asking = false) {
 }
 
 /**
- * A card's counts, the ones that are not zero, in the Active tab's order with
- * what needs the person first.
+ * The one task a sidebar row names: the ongoing one, else the blocked one, else
+ * none. The overview lists a workspace's ongoing tasks first, then its blocked.
+ *
+ * @param {Array<{ status: string }>} [tasks]  a workspace's overview tasks
  */
-export function countChips(counts = {}) {
-  return CHIPS.filter((c) => counts[c.key] > 0).map((c) => ({ ...c, count: counts[c.key] }));
-}
-
-/** Whether a preview row is a finished task, shown greyed. */
-export function isFinished(task) {
-  return FINISHED.has(task.status);
+export function currentTask(tasks = []) {
+  return tasks.find((t) => t.status === 'ongoing') ?? tasks.find((t) => t.status === 'blocked') ?? null;
 }
 
 /**

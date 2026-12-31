@@ -1397,6 +1397,7 @@ func (h *handler) getWorkspaceTaskCounts() fiber.Handler {
 
 		counts, err := h.crud.GetWorkspaceTaskCounts(ctx, entity.GetWorkspaceTaskCountsRequest{
 			WorkspaceID: workspaceID,
+			WithForks:   c.Query("withForks") == "true",
 			UserID:      userID,
 		})
 		if err != nil {

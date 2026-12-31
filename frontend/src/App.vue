@@ -24,7 +24,7 @@
                      :side-panel-open="sidePanel.state.open"
                      :tabs="isLoginPage ? [] : titleBarTabs" :overview="taskOverview" :inset="isCollapsed ? 64 : 256"
                      :forkable="!modeReadOnly"
-                     @open-workspace="router.push(modeLink(`/workspaces/${$event}`))"
+                     @open-workspace="openWorkspaceTab"
                      @fork-workspace="titleBarForks.startFork($event)"
                      @switch="switchToProfile" @remove="removeProfile" @add="addProfile"
                      @toggle-side-panel="sidePanel.toggle()" />
@@ -160,18 +160,14 @@
           <div v-if="!isCollapsed || isMobileMenuOpen" class="p-2 border-gray-200/50 dark:border-zinc-600/50">
             <span class="text-[11px] font-medium text-gray-500 dark:text-zinc-400">Overview</span>
           </div>
-          <router-link to="/"
-              @mouseenter="showTooltip($event, 'Workspaces')" @mouseleave="hideTooltip"
-              class="flex items-center gap-2.5 px-2 py-1.5 text-xs transition-all duration-150 rounded-md"
-              :class="[
-                (isCollapsed && !isMobileMenuOpen) ? 'justify-center' : '',
-                $route.path === '/' ? 'bg-gray-200 dark:bg-zinc-800 text-black dark:text-white' : 'text-gray-500 dark:text-zinc-400 hover:bg-gray-200 dark:hover:bg-zinc-700 hover:text-gray-900 dark:hover:text-zinc-50'
-              ]">
+          <!-- Folded, there is no room for the workspaces: this unfolds them. -->
+          <button v-if="isCollapsed && !isMobileMenuOpen" type="button" data-test="sidebar-unfold-workspaces" aria-label="Workspaces"
+              @click="hideTooltip(); isCollapsed = false" @mouseenter="showTooltip($event, 'Workspaces')" @mouseleave="hideTooltip"
+              class="w-full flex items-center justify-center px-2 py-1.5 text-xs transition-all duration-150 rounded-md text-gray-500 dark:text-zinc-400 hover:bg-gray-200 dark:hover:bg-zinc-700 hover:text-gray-900 dark:hover:text-zinc-50">
             <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
               <path stroke-linecap="round" stroke-linejoin="round" :d="WORKSPACE_ICON" />
             </svg>
-            <span v-if="!isCollapsed || isMobileMenuOpen">Workspaces</span>
-          </router-link>
+          </button>
 
           <router-link to="/pano"
               @mouseenter="showTooltip($event, 'Pano')" @mouseleave="hideTooltip"
@@ -204,9 +200,26 @@
             <span v-if="!isCollapsed || isMobileMenuOpen">Tasks</span>
           </router-link>
 
-          <template v-if="workspaces.length > 0 && (!isCollapsed || isMobileMenuOpen)">
-            <div class="p-2 border-gray-200/50 dark:border-zinc-600/50">
+          <router-link to="/analytics"
+              @mouseenter="showTooltip($event, 'Analytics')" @mouseleave="hideTooltip"
+              class="flex items-center gap-2.5 px-2 py-1.5 text-xs transition-all duration-150 rounded-md"
+              :class="[
+                (isCollapsed && !isMobileMenuOpen) ? 'justify-center' : '',
+                $route.path.startsWith('/analytics') ? 'bg-gray-200 dark:bg-zinc-800 text-black dark:text-white' : 'text-gray-500 dark:text-zinc-400 hover:bg-gray-200 dark:hover:bg-zinc-700 hover:text-gray-900 dark:hover:text-zinc-50'
+              ]">
+            <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M4 20V10m5.33 10V4m5.34 16v-7M20 20V8" />
+            </svg>
+            <span v-if="!isCollapsed || isMobileMenuOpen">Analytics</span>
+          </router-link>
+
+          <template v-if="!isCollapsed || isMobileMenuOpen">
+            <div class="flex items-center justify-between py-2 pl-2 pr-[5px]">
               <span class="text-[11px] font-medium text-gray-500 dark:text-zinc-400">Workspaces</span>
+              <router-link to="/workspaces/new" data-test="sidebar-new-workspace" title="New workspace" aria-label="New workspace"
+                  class="size-5 -my-1 flex items-center justify-center rounded text-gray-500 dark:text-zinc-400 hover:bg-gray-200 dark:hover:bg-zinc-700 hover:text-gray-900 dark:hover:text-zinc-50">
+                <svg class="size-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 5v14M5 12h14" /></svg>
+              </router-link>
             </div>
 
             <SidebarWorkspaces :workspaces="workspaces" :overview="taskOverview" :show-tooltip="showTooltip" :hide-tooltip="hideTooltip" />
@@ -629,7 +642,7 @@ import { stripMode } from './pageModes'
 import { shellPartsOn, shellSignInPaths } from './shellParts'
 import { MACHINE_ICON, WORKSPACE_ICON } from './utils/icons'
 import { useTasksPage } from './composables/useTaskView'
-import { coalesce, indexOverview } from './composables/useWorkspaceOverview'
+import { coalesce, currentTask, indexOverview } from './composables/useWorkspaceOverview'
 import { setBadge, waitingOnYou } from './composables/useAppBadge'
 import { expiries } from './composables/useWaiting'
 import DesktopTitleBar from './components/DesktopTitleBar.vue'
@@ -903,7 +916,8 @@ async function addProfile() {
   }
 }
 const isWorkspaceDropdownOpen = ref(false)
-const isCollapsed = ref(true);
+// Open where there is room beside a page: it is the list of the workspaces.
+const isCollapsed = ref(window.innerWidth < 1024);
 const isMobileMenuOpen = ref(false);
 const workspaceDropdownRef = ref(null)
 const userMenuRef = ref(null)
@@ -980,6 +994,11 @@ watch(expiries, () => loadTaskOverview())
 watch(() => workspaces.value.map((w) => w.id).join(), (ids) => { if (ids) loadTaskOverview() }, { immediate: true })
 
 const currentWorkspaceId = computed(() => routeWorkspaceId(route))
+// A fork has no list of its own, so its tab opens its current task.
+function openWorkspaceTab(id) {
+  const task = workspaceStore.getWorkspace(id)?.forkOfId && currentTask(taskOverview.value.get(id)?.tasks)
+  router.push(modeLink(`/workspaces/${id}${task ? `/tasks/${task.id}` : ''}`))
+}
 const titleBarForks = useForkActions({ router, store: workspaceStore, toasts: useToasts() })
 // In a page mode, its copy of the workspace and its forks, such as a team's
 // shared ones: a team workspace page then joins its tab as a Me one does, and
@@ -1654,8 +1673,7 @@ watch(() => route.fullPath, (fullPath) => {
   hideTooltip()
   
   const path = stripMode(route.path);
-  if (path === '/') document.title = 'Workspaces | AgentRQ';
-  else if (path === '/login') document.title = 'Login | AgentRQ';
+  if (path === '/login') document.title = 'Login | AgentRQ';
   else if (path === '/signup') document.title = 'Sign up | AgentRQ';
   else if (path === '/admin/login') document.title = 'Admin | AgentRQ';
   else if (path === '/admin/hooks') document.title = 'Admin hooks | AgentRQ';
@@ -1663,6 +1681,7 @@ watch(() => route.fullPath, (fullPath) => {
   else if (path.startsWith('/kanban')) document.title = 'Kanban | AgentRQ';
   else if (path.startsWith('/events')) document.title = 'Events | AgentRQ';
   else if (path.startsWith('/workflows')) document.title = 'Workflows | AgentRQ';
+  else if (path === '/analytics') document.title = 'Analytics | AgentRQ';
   else if (path.startsWith('/machines')) document.title = 'Machines | AgentRQ';
   else if (path.startsWith('/pano')) document.title = 'Pano | AgentRQ';
   else if (path.startsWith('/skills')) document.title = 'Skills | AgentRQ';

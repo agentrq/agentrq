@@ -34,7 +34,7 @@ test('the skills tab offers to connect GitHub, and a return not made for the acc
   await expect(page.getByTestId('github-callback')).toHaveAttribute('data-state', 'failed')
   await expect(page.getByTestId('github-callback-message')).toContainText('has expired or was started by another account')
   await page.getByTestId('github-callback-back').click()
-  await expect(page).toHaveURL(/\/$/)
+  await expect(page, 'the first page, the tasks').toHaveURL(/\/tasks\/active$/)
 
   traffic.expectClean({ allow: ['422 /github/installations'] })
 })

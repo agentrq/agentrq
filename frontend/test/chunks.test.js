@@ -53,8 +53,8 @@ describe('the files the app is built into', () => {
 
   it('bring no other page with the ones opened first', () => {
     expect(pagesWith('LoginView')).toEqual(['LicenseLockedView', 'LoginView'])
-    expect(pagesWith('WorkspaceView')).toEqual(['TaskListView', 'WorkspaceView'])
-    expect(pagesWith('TaskDetailView')).toEqual(['TaskDetailView', 'TaskListView', 'WorkspaceDetailView', 'WorkspaceView'])
+    expect(pagesWith('TaskListView')).toEqual(['TaskListView'])
+    expect(pagesWith('TaskDetailView')).toEqual(['TaskDetailView', 'TaskListView', 'WorkspaceDetailView'])
   })
 
   it('bring xterm only to the terminal', () => {

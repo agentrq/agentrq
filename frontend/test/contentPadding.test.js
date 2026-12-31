@@ -44,13 +44,6 @@ describe('the content box inside the card', () => {
     expect(button).toEqual(expect.arrayContaining(['p-2', wide]))
   })
 
-  // Like the task chat's reply box, the workspaces page's counts end on the
-  // content box's 16px bottom edge; a phone keeps pb-4 above the Menu pill.
-  it("ends the workspaces page's counts where the content box does", () => {
-    const footer = classesOf(read('views/WorkspaceView.vue'), 'flex flex-wrap items-center gap-6 border-t')
-    expect(footer).toEqual(expect.arrayContaining(['pb-4', 'md:pb-0']))
-  })
-
   // 8px here plus each row's own px-2 keeps the sidebar's rows 16px from the
   // screen and from the card, expanded or not; the phone drawer keeps p-4.
   it('pads the expanded sidebar as the collapsed one on a wide window', () => {

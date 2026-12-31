@@ -88,13 +88,15 @@ export function useClearContext(deps = {}) {
    * offer to type into it.
    */
   async function load() {
-    const id = workspaceId?.value ?? workspaceId
+    const current = () => workspaceId?.value ?? workspaceId
+    const id = current()
     if (!id) return
+    let found = null
     try {
-      session.value = await read(() => fetchWorkspaceSession(id))
-    } catch {
-      session.value = null
-    }
+      found = await read(() => fetchWorkspaceSession(id))
+    } catch { /* not known, as above */ }
+    // Another workspace was picked meanwhile, and asks for its own.
+    if (current() === id) session.value = found
   }
 
   return { session, offered, load }

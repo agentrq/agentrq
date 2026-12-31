@@ -85,7 +85,7 @@ export function matchWorkspaces(workspaces, query, limit = 8) {
  * brings the parent along, as an unmatched row, so a fork is never shown
  * without the name its short name hangs off. Groups keep the order of their
  * best match; a fork whose parent is not in the list stands alone. `rail`
- * says where the workspaces page's fork line runs through a row: 'parent' from
+ * says where the fork line runs through a row: 'parent' from
  * a parent down to its forks, 'more' past a fork to the next, 'last' into the
  * group's last fork.
  *

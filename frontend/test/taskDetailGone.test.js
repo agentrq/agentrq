@@ -80,6 +80,7 @@ const read = vi.fn(() => Promise.resolve({ task: { ...task(), workspaceId: 'ws1'
 addPageModes([{
   name: 'shared',
   keyOf: (path) => path.match(/^\/shared\/([^/]+)/)?.[1] || '',
+  strip: (path) => path.replace(/^\/shared\/[^/]+/, ''),
   to: (location) => location,
   event: (ev) => ev,
   lost: () => false,

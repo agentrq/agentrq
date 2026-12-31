@@ -91,7 +91,7 @@ describe('the sidebar', () => {
     useTaskView().rememberBoard(true)
     const width = window.innerWidth
     try {
-      expect(hrefs(sidebar().el)).toEqual(['/workspaces/p1/board', '/workspaces/f1/board', '/workspaces/w1/board', '/workspaces/s1/board'])
+      expect(hrefs(sidebar().el)).toEqual(['/workspaces/p1/board', '/workspaces/f1', '/workspaces/w1/board', '/workspaces/s1/board'])
       Object.defineProperty(window, 'innerWidth', { configurable: true, value: 900 })
       expect(hrefs(sidebar().el)).toEqual(['/workspaces/p1', '/workspaces/f1', '/workspaces/w1', '/workspaces/s1'])
     } finally {
@@ -101,22 +101,19 @@ describe('the sidebar', () => {
   })
 
   it('lists each fork under its parent, indented, with the fork mark, its name without the parent\'s', async () => {
-    const showTooltip = vi.fn()
-    const { el } = mount(SidebarWorkspaces, { workspaces: [PARENT, FORK, WEB, SUPERVISOR], showTooltip })
+    const { el } = sidebar()
     await settle()
-    const rows = [...el.querySelectorAll('[data-test]')].map((r) => `${r.dataset.test}:${text(r.querySelector('span.truncate'))}`)
+    const rows = [...el.querySelectorAll('[data-test=sidebar-workspace], [data-test=sidebar-fork]')].map((r) => `${r.dataset.test}:${text(r.querySelector('span.truncate'))}`)
     expect(rows).toEqual(['sidebar-workspace:ops', 'sidebar-fork:try', 'sidebar-workspace:web', 'sidebar-workspace:supervisor'])
     const fork = el.querySelector('[data-test=sidebar-fork] a')
-    fork.dispatchEvent(new MouseEvent('mouseenter'))
-    expect(showTooltip).toHaveBeenCalledWith(expect.anything(), 'ops try')
-    expect(fork.className).toMatch(/pl-6/)
+    expect(fork.querySelector('span').title).toBe('ops try')
     expect(fork.querySelector('svg circle')).toBeTruthy()
   })
 
   it('marks a row by its tasks, pulsing red when a task is ongoing with the agent offline, and counts those queued for the agent', async () => {
     const overview = new Map([
       ['p1', { counts: { pending: 1, ongoing: 1, queued: 2 } }],
-      ['f1', { counts: { ongoing: 1 } }],
+      ['f1', { counts: { ongoing: 1 }, tasks: [{ id: 't1', status: 'ongoing', title: 'x' }] }],
       ['w1', { counts: { ongoing: 1 } }],
       ['s1', { counts: { ongoing: 0, queued: 0 } }],
     ])
@@ -128,13 +125,85 @@ describe('the sidebar', () => {
     expect(mark(rows[0]).title).toBe('Waiting on you')
     expect(mark(rows[0]).className).toMatch(/bg-yellow-400/)
     expect(text(rows[0].querySelector('[data-test=sidebar-queued]'))).toBe('2')
-    expect(mark(rows[1]).className).toContain('bg-green-500')
-    expect(mark(rows[1]).className).toContain('animate-pulse')
+    expect(rows[1].querySelector('[data-test=sidebar-mark]').dataset.tone).toBe('ongoing')
     expect(mark(rows[2]).className).toContain('bg-red-500')
     expect(mark(rows[2]).className).toContain('animate-pulse')
     expect(rows[2].querySelector('[data-test=sidebar-queued]')).toBe(null)
     expect(mark(rows[3])).toBe(null)
     expect(rows[3].querySelector('[title="Agent Offline"]')).toBeTruthy()
+  })
+
+  it('names each workspace\'s one current task, ongoing before blocked, which opens the task', async () => {
+    const task = (id, status) => ({ id, status, title: `Task ${id}` })
+    const overview = new Map([
+      ['p1', { counts: { ongoing: 1, blocked: 1 }, tasks: [task('t1', 'ongoing'), task('t2', 'blocked')] }],
+      ['f1', { counts: { blocked: 1 }, tasks: [task('t3', 'blocked'), task('t4', 'notstarted')] }],
+      ['w1', { counts: { notstarted: 1 }, tasks: [task('t5', 'notstarted')] }],
+    ])
+    const list = [{ ...PARENT, agentConnected: true }, { ...FORK, agentConnected: true }, WEB]
+    const { el } = mount(SidebarWorkspaces, { workspaces: list, overview }, list)
+    await settle()
+    expect([...el.querySelectorAll('[data-test=sidebar-task]')].map((a) => `${text(a)} ${a.getAttribute('href')}`))
+      .toEqual(['Task t1 /workspaces/p1/tasks/t1', 'Task t3 /workspaces/f1/tasks/t3'])
+    expect([...el.querySelectorAll('[data-test=sidebar-mark]')].map((m) => m.dataset.tone)).toEqual(['ongoing', 'blocked'])
+    // The fork's row reads as its task alone, and all of it opens the task.
+    const fork = el.querySelector('[data-test=sidebar-fork]')
+    expect(text(fork)).toBe('Task t3')
+    expect(fork.querySelectorAll('a')).toHaveLength(1)
+  })
+
+  it('opens a fork with no task on its parent\'s list, or on its own page to start its agent', async () => {
+    const list = [PARENT, { ...FORK, agentConnected: true }, { ...FORK, id: 'f2', name: 'ops two', agentConnected: false }]
+    const { el } = mount(SidebarWorkspaces, { workspaces: list }, list)
+    await settle()
+    expect([...el.querySelectorAll('[data-test=sidebar-fork] a')].map((a) => a.getAttribute('href'))).toEqual(['/workspaces/p1', '/workspaces/f2'])
+  })
+
+  it('counts how many of a workspace and its forks are at work, not those waiting, offline or without forks', async () => {
+    const at = (id, more) => ({ ...FORK, id, name: `ops ${id}`, agentConnected: true, ...more })
+    const list = [{ ...PARENT, agentConnected: true }, at('f1'), at('f2', { agentConnected: false }), at('f3'), at('f4', { agentAsking: true }), at('f5'), { ...WEB, agentConnected: true }]
+    const ongoing = (id, counts = {}) => [id, { counts: { ongoing: 1, ...counts }, tasks: [{ id: `t${id}`, status: 'ongoing', title: 'x' }] }]
+    const overview = new Map([ongoing('p1'), ongoing('f1'), ongoing('f2'), ongoing('f3', { pending: 1 }), ongoing('f4'), ongoing('w1')])
+    const { el } = mount(SidebarWorkspaces, { workspaces: list, overview }, list)
+    await settle()
+    expect([...el.querySelectorAll('[data-test=sidebar-working]')].map(text)).toEqual(['2 of 6 working'])
+    expect([...el.querySelectorAll('[data-test=sidebar-fork] [data-test=sidebar-mark]')].map((m) => m.dataset.tone))
+      .toEqual(['ongoing', 'stalled', 'pending', 'pending', 'idle'])
+  })
+
+  it('says a row\'s name on hover, and greys the logo of an agent that is away', async () => {
+    const [showTooltip, hideTooltip] = [vi.fn(), vi.fn()]
+    const agentClient = { name: 'claude-code' }
+    const list = [{ ...PARENT, agentClient, agentConnected: true }, { ...FORK, agentClient }, { ...WEB, agentClient }, { ...FORK, id: 'f2', name: 'ops two', agentClient, agentConnected: true }]
+    const { el } = mount(SidebarWorkspaces, { workspaces: list, showTooltip, hideTooltip }, list)
+    await settle()
+    const [parent, web] = el.querySelectorAll('[data-test=sidebar-workspace]')
+    const [fork, on] = el.querySelectorAll('[data-test=sidebar-fork]')
+    parent.dispatchEvent(new MouseEvent('mouseenter'))
+    parent.dispatchEvent(new MouseEvent('mouseleave'))
+    expect(showTooltip).toHaveBeenCalledWith(expect.any(Event), 'ops')
+    expect(hideTooltip).toHaveBeenCalled()
+    expect([parent, web, fork, on].map((r) => !!r.querySelector('.grayscale'))).toEqual([false, true, true, false])
+  })
+
+  it('opens a fork\'s menu from its button and the keyboard', async () => {
+    const { el } = sidebar()
+    await settle()
+    el.querySelector('[aria-label="ops try actions"]').click()
+    await settle()
+    expect(menuButtons().map((b) => text(b.querySelector('span')))).toEqual(['Merge into ops'])
+    document.body.querySelector('[role=menu]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await settle()
+    el.querySelector('[data-test=sidebar-fork] a').dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true }))
+    await settle()
+    expect(menuButtons()).toHaveLength(1)
+  })
+
+  it('shows its forks when what it remembered cannot be read', async () => {
+    localStorage.setItem('agentrq:sidebarCollapsedForks', 'nope')
+    const { el } = sidebar()
+    await settle()
+    expect(el.querySelector('[data-test=sidebar-fork]')).toBeTruthy()
   })
 
   it('folds a parent\'s forks away, and remembers it', async () => {
@@ -144,13 +213,13 @@ describe('the sidebar', () => {
     fold.click()
     await settle()
     expect(el.querySelector('[data-test=sidebar-fork]')).toBe(null)
-    expect(el.querySelector('[aria-label="Show 1 forks"]').getAttribute('aria-expanded')).toBe('false')
+    expect(el.querySelector('[aria-label="Show forks"]').getAttribute('aria-expanded')).toBe('false')
     expect(JSON.parse(localStorage.getItem('agentrq:sidebarCollapsedForks'))).toEqual(['p1'])
 
     const again = mount(SidebarWorkspaces, { workspaces: [PARENT, FORK] }).el
     await settle()
     expect(again.querySelector('[data-test=sidebar-fork]')).toBe(null)
-    again.querySelector('[aria-label="Show 1 forks"]').click()
+    again.querySelector('[aria-label="Show forks"]').click()
     await settle()
     expect(again.querySelector('[data-test=sidebar-fork]')).toBeTruthy()
   })

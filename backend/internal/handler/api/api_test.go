@@ -29,6 +29,7 @@ import (
 	mcpctrl "github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/rootaccount"
+	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 )
@@ -270,6 +271,31 @@ func TestGetWorkspaceTaskCounts(t *testing.T) {
 			t.Errorf("Expected status 200, got %d", resp.StatusCode)
 		}
 	})
+}
+
+// The list and the counts take the forks in only when the page asks.
+func TestTasksAskedForWithForks(t *testing.T) {
+	var counted, listed []bool
+	crudCtrl := &mockCrudTaskCounts{getWorkspaceTaskCountsFunc: func(_ context.Context, req entity.GetWorkspaceTaskCountsRequest) (map[string]int64, error) {
+		counted = append(counted, req.WithForks)
+		return nil, nil
+	}}
+	app := fiber.New()
+	app.Get("/workspaces/:id/tasks/counts", (&handler{crud: crudCtrl}).getWorkspaceTaskCounts())
+	app.Get("/workspaces/:id/tasks", func(c fiber.Ctx) error {
+		listed = append(listed, mapper.FromHTTPRequestToListTasksRequestEntity(c).WithForks)
+		return nil
+	})
+	for _, query := range []string{"", "?withForks=true"} {
+		for _, path := range []string{"/workspaces/work1/tasks/counts", "/workspaces/work1/tasks"} {
+			if _, err := app.Test(httptest.NewRequest("GET", path+query, nil)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if want := []bool{false, true}; !slices.Equal(counted, want) || !slices.Equal(listed, want) {
+		t.Errorf("counted %v, listed %v; want %v for both", counted, listed, want)
+	}
 }
 
 type mockCrudWorkspaceAccess struct {

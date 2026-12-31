@@ -24,7 +24,7 @@
         <!-- Title & Status Row -->
         <div class="flex items-start justify-between gap-2">
           <div class="flex items-center gap-1 flex-wrap flex-1 min-w-0">
-            <button @click="router.push(taskListPath(route))" data-test="task-back" class="@min-[48rem]:hidden h-7 w-7 -ml-1.5 text-gray-500 hover:text-black dark:hover:text-white transition-colors flex items-center justify-center" title="Back to tasks">
+            <button @click="router.push(taskListPath(route, workspace?.forkOfId || route.params.id))" data-test="task-back" :class="ownPage ? '' : '@min-[48rem]:hidden'" class="h-7 w-7 -ml-1.5 text-gray-500 hover:text-black dark:hover:text-white transition-colors flex items-center justify-center" title="Back to tasks">
               <svg class="w-4.5 h-4.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7" /></svg>
             </button>
             <!-- Removed workspace name on mobile per user request -->
@@ -35,7 +35,8 @@
                    @keydown.enter.prevent="saveRename" @keydown.esc.prevent="cancelRename" @blur="saveRename"
                    class="text-lg @min-[48rem]:text-xl font-black text-gray-800 dark:text-zinc-200 tracking-tight leading-tight flex-1 min-w-0 bg-transparent outline-none border-b border-gray-300 dark:border-zinc-600 focus:border-gray-900 dark:focus:border-white" />
             <!-- The hint is drawn in the title row itself, beside the text, on
-                 hover or keyboard focus; a phone, with no hover, just taps. -->
+                 hover or keyboard focus; a phone, with no hover, just taps, and
+                 its title keeps the room. -->
             <h1 v-else class="flex items-baseline gap-2 flex-1 min-w-0 text-lg @min-[48rem]:text-xl font-black text-gray-800 dark:text-zinc-200 tracking-tight leading-tight">
               <span data-test="task-title"
                     :role="canRename ? 'button' : undefined" :tabindex="canRename ? 0 : undefined"
@@ -44,7 +45,7 @@
                     :class="canRename ? 'peer cursor-text outline-none focus-visible:underline' : ''"
                     class="truncate min-w-0">{{ task.title }}</span>
               <span v-if="canRename" data-test="task-title-hint" aria-hidden="true"
-                    class="shrink-0 text-[9px] font-bold uppercase tracking-widest text-gray-400 dark:text-zinc-500 opacity-0 peer-hover:opacity-100 peer-focus-visible:opacity-100 transition-opacity pointer-events-none">Click to rename</span>
+                    class="hidden @min-[48rem]:inline shrink-0 text-[9px] font-bold uppercase tracking-widest text-gray-400 dark:text-zinc-500 opacity-0 peer-hover:opacity-100 peer-focus-visible:opacity-100 transition-opacity pointer-events-none">Click to rename</span>
             </h1>
           </div>
 
@@ -69,6 +70,16 @@
                 </span>
               </template>
             </SegmentedControl>
+
+            <!-- Watch the agent in its terminal. Not on a phone, whose row is full. -->
+            <button v-if="chatTerminal" type="button" data-test="chat-terminal" @click.stop="tooltipStore.hide(); router.push(chatTerminal.to)"
+                    :aria-label="chatTerminal.label"
+                    @mouseenter="tooltipStore.show($event, chatTerminal.label, 'bottom')"
+                    @mouseleave="tooltipStore.hide()"
+                    :class="chatTerminal.waiting ? 'text-yellow-500 dark:text-yellow-400' : 'text-emerald-600 dark:text-emerald-400'"
+                    class="self-stretch shrink-0 w-[26px] @min-[40rem]:w-[29px] rounded-lg border border-gray-200 dark:border-zinc-700/50 bg-gray-100 dark:bg-zinc-800 transition-all hidden @min-[40rem]:flex items-center justify-center">
+              <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" :d="TOOLBAR_ICONS.terminal" /></svg>
+            </button>
 
             <!-- Beside a board or a doc: opens the task on its own page. -->
             <button v-if="taskPage" type="button" data-test="task-expand" @click.stop="tooltipStore.hide(); router.push(taskPage)"
@@ -278,7 +289,7 @@
         <div v-if="m._draft" data-testid="agent-draft" class="flex w-full">
           <div class="flex flex-col items-stretch flex-1 min-w-0 max-w-full">
             <div class="flex items-center gap-1.5 mb-1.5 text-gray-500 dark:text-zinc-400">
-              <span class="text-gray-400 dark:text-zinc-500" title="Agent"><svg class="w-3 h-3" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8V4H8"></path><rect width="16" height="12" x="4" y="8" rx="2"></rect><path d="M2 14h2"></path><path d="M20 14h2"></path><path d="M15 13v2"></path><path d="M9 13v2"></path></svg></span>
+              <span class="text-gray-400 dark:text-zinc-500" title="Agent"><AssigneeIcon class="w-3 h-3" /></span>
               <span class="text-[9px] font-semibold">{{ workingAgent }} · writing…</span>
             </div>
             <AgentDraftBody :text="m.text" class="text-[13px] text-gray-800 dark:text-zinc-200" />
@@ -341,7 +352,7 @@
           <div class="flex flex-col items-stretch flex-1 min-w-0 max-w-full">
              <div class="min-w-0 max-w-full">
                <div class="flex items-center gap-1.5 mb-1.5 text-gray-500 dark:text-zinc-400">
-                 <span class="text-gray-400 dark:text-zinc-500" title="Agent"><svg class="w-3 h-3" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8V4H8"></path><rect width="16" height="12" x="4" y="8" rx="2"></rect><path d="M2 14h2"></path><path d="M20 14h2"></path><path d="M15 13v2"></path><path d="M9 13v2"></path></svg></span>
+                 <span class="text-gray-400 dark:text-zinc-500" title="Agent"><AssigneeIcon class="w-3 h-3" /></span>
                  <!-- One span pair, no gap: the writer may be cut short, the time never. -->
                  <span class="flex min-w-0 text-[9px] font-semibold whitespace-pre"><span class="truncate" data-test="message-writer">{{ messageWriter(workspace, m) }}</span><span class="shrink-0"> · {{ formatDateTime(m.createdAt) }}</span></span>
                  <!-- How long the agent took over what it is answering; room for it on a wide screen only. -->
@@ -742,7 +753,7 @@
                  <span v-else class="flex min-w-0 text-[9px] font-semibold whitespace-pre text-gray-500 dark:text-zinc-400"><span class="truncate" data-test="person-writer">{{ writerName(m) }}</span><span class="shrink-0"> · {{ formatDateTime(m.createdAt) }}</span></span>
                  <div class="flex items-center gap-1.5 shrink-0 ml-2">
                    <OwnerAvatar v-if="otherPerson(m.byUserId)" :owner="otherPerson(m.byUserId)" size="xs" />
-                   <span v-else class="text-gray-400 dark:text-zinc-500" title="You"><svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" /></svg></span>
+                   <span v-else class="text-gray-400 dark:text-zinc-500" title="You"><AssigneeIcon human class="w-3 h-3" /></span>
                  </div>
                </div>
                <!-- A queued message is edited in place. It has not been sent,
@@ -1111,9 +1122,10 @@
 </template>
 
 <script setup>
-import { ref, onMounted, computed, onUnmounted, watch, nextTick } from 'vue';
+import { ref, onMounted, computed, onUnmounted, watch, nextTick, inject } from 'vue';
 import { useEscapeKey } from '../composables/useEscapeKey';
 import { isInlineImage } from '../composables/useAttachmentDownload';
+import AssigneeIcon from '../components/AssigneeIcon.vue';
 import AttachmentPreview from '../components/AttachmentPreview.vue';
 import LoadingState from '../components/LoadingState.vue';
 import NotDeliveredRow from '../components/NotDeliveredRow.vue';
@@ -1132,6 +1144,8 @@ import { useWaitingMessages } from '../composables/useWaitingMessages';
 import { scrollToBottom as scrollContainerToBottom, shouldScrollOnViewChange } from '../composables/useChatScroll';
 import { useEventBus } from '../useEventBus';
 import { useWorkspaceStore } from '../stores/workspaceStore';
+import { stripMode } from '../pageModes';
+import { TOOLBAR_ICONS } from '../utils/toolbarIcons';
 import { useWorkspaceTerminal } from '../composables/useWorkspaceTerminal';
 import { useTerminalText } from '../composables/useTerminalText';
 import NoAnswer from '../components/NoAnswer.vue';
@@ -1690,6 +1704,10 @@ const hideTooltip = () => {
 };
 
 const { isMobile } = useViewport();
+// A workspace's page shows its list or this task, so the way back is always there.
+// The workspace page's, while its agent has a terminal to watch.
+const chatTerminal = inject('chatTerminal', ref(null));
+const ownPage = computed(() => /^\/(workspaces\/[^/]+\/tasks|tasks\/[^/]+\/[^/]+)\/[^/]+$/.test(stripMode(route.path)));
 const showHeader = ref(true);
 
 // A teammate's task's events come on your account stream, as team.<type>.

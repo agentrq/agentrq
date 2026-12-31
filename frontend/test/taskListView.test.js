@@ -150,6 +150,19 @@ describe('the sidebar task list', () => {
     expect(push).toHaveBeenCalledWith('/workspaces/w1/tasks/a0/edit')
   })
 
+  it('names a fork’s task by its fork, marked', async () => {
+    WORKSPACES.push({ id: 'w4', name: 'Ops-one', forkOfId: 'w1' })
+    try {
+      pages = [[task('f0', 'w4'), task('a0')]]
+      const el = await mount(TaskListView)
+      const says = (title) => { const n = rowOf(el, title).querySelector('[data-test=task-workspace]'); return [n.textContent.trim(), !!n.querySelector('svg')] }
+      expect(says('task f0')).toEqual(['Ops-one', true])
+      expect(says('task a0')).toEqual(['Ops', false])
+    } finally {
+      WORKSPACES.pop()
+    }
+  })
+
   it('leaves an archived workspace’s task read-only', async () => {
     const el = await mount(TaskListView)
     const row = rowOf(el, 'task arch')
@@ -392,7 +405,7 @@ describe('a workspace task list', () => {
 
     button(el, 'Load More').click()
     await settle()
-    expect(fetchTasks).toHaveBeenLastCalledWith('w1', { status: 'notstarted', limit: 10, offset: 10 })
+    expect(fetchTasks).toHaveBeenLastCalledWith('w1', { status: 'notstarted', limit: 10, offset: 10, withForks: true })
     expect(rows(el)).toHaveLength(11)
     expect(button(el, 'Load More')).toBeUndefined()
   })
@@ -402,6 +415,25 @@ describe('a workspace task list', () => {
     const el = await mount(TaskFeed, { workspaceId: 'w1', filter: 'notstarted' })
     rowOf(el, 'task n0').querySelector('[title="Edit Task"]').click()
     expect(push).toHaveBeenCalledWith('/workspaces/w1/tasks/n0/edit')
+  })
+
+  it('keeps a task moved into one of its forks, marked as that fork’s', async () => {
+    WORKSPACES.push({ id: 'w4', name: 'Ops-one', forkOfId: 'w1' })
+    try {
+      fetchTasksPages = [[task('n0'), task('n1')]]
+      const el = await mount(TaskFeed, { workspaceId: 'w1', filter: 'notstarted' })
+      await useWorkspaceStore().fetchWorkspaces()
+      rowOf(el, 'task n0').querySelector('[title="Move Task"]').click()
+      await settle()
+      document.querySelector('[data-test=move-fork]').click()
+      await settle()
+      button(el, 'Move').click()
+      await settle()
+      expect(moveTask).toHaveBeenCalledWith('w1', 'n0', 'w4')
+      expect(['n0', 'n1'].map((id) => rowOf(el, `task ${id}`).querySelector('[data-test=task-fork]')?.textContent.trim())).toEqual(['one', undefined])
+    } finally {
+      WORKSPACES.pop()
+    }
   })
 
   it('moves from the row, then Edit and Delete', async () => {
@@ -457,6 +489,14 @@ describe('Assign to agent, Deny and Allow', () => {
     route.params = { filter: 'pending' }
     route.path = '/tasks/pending'
     fetchTasksPages = []
+  })
+
+  it('opens a task handed to you on Review, from the sidebar list', async () => {
+    const view = views['the sidebar list']
+    view.serve([handed('h1')])
+    const el = await view.mount()
+    ;[...rowOf(el, 'task h1').querySelectorAll('button')].find((b) => b.textContent.trim() === 'Review').click()
+    expect(JSON.stringify(push.mock.lastCall)).toContain('/h1')
   })
 
   for (const [name, view] of Object.entries(views)) {

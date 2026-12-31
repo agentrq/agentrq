@@ -35,13 +35,13 @@ import { startSentry } from './utils/sentry'
 import { adminPageRoutes } from './addons'
 import { pageModeRoutes } from './pageModes'
 import { shellPageRoutes, shellParts } from './shellParts'
+import { tasksHome } from './composables/useTaskView'
 
 // The pages opened most, which the web app also fetches ahead once it is idle
 // (main.js), so the first click on one does not wait for its file.
-const WorkspaceView = () => import('./views/WorkspaceView.vue')
 const TaskListView = () => import('./views/TaskListView.vue')
 const TaskDetailView = () => import('./views/TaskDetailView.vue')
-export const mainPages = [WorkspaceView, TaskListView, TaskDetailView]
+export const mainPages = [TaskListView, TaskDetailView]
 
 // The Pano's board, shared by its two routes below.
 const PanoView = () => import('./views/PanoView.vue')
@@ -54,7 +54,9 @@ const KanbanBoardView = () => import('./views/KanbanBoardView.vue')
 // reuses the mounted page when only the params change, so without a fresh
 // instance /events/a → /events/b keeps drawing a — see `pageKey`.
 export const routes = [
-  { path: '/', component: WorkspaceView },
+  // Home is the Tasks page: see homeLanding.
+  { path: '/', component: TaskListView },
+  { path: '/analytics', component: () => import('./views/AnalyticsView.vue') },
   // Ranked above /workspaces/:id by the router, since a static segment wins.
   { path: '/workspaces/new', component: () => import('./views/WorkspaceFormView.vue') },
   // An account's paused work, ranked above the lists by its static segment.
@@ -199,6 +201,11 @@ export const clickOutside = {
   },
 }
 
+/** The home page opens the tasks, on the board or the list as they were last looked at. */
+export function homeLanding(to) {
+  return to.path === '/' ? { path: tasksHome(), query: to.query, replace: true } : undefined
+}
+
 /** How long after a refusal read as open the user is read again. */
 export const CLOSED_RECHECK_MS = 10_000
 
@@ -215,10 +222,15 @@ export const CLOSED_RECHECK_MS = 10_000
  * `fetchUserFn` is a parameter so the guard can be tested without a network.
  */
 export function createAuthGuard(fetchUserFn = fetchUser, onSignedIn = () => {}) {
+  // The navigation the user was last read for, by where it first led.
+  let readFor = null
   return async function authGuard(to, from) {
     if (to.meta.public) return
     // A sign-in leaves a public page without a reload, perhaps as someone else.
-    if (from?.meta.public) forgetUser()
+    // A guard sending it on, as from the home page to the tasks, is no other.
+    const sentOn = !!to.redirectedFrom && to.redirectedFrom === readFor
+    if (from?.meta.public && !sentOn) forgetUser()
+    readFor = to.redirectedFrom || to
 
     const signIn = to.meta.resume ? { path: '/login', query: { redirect_url: BASE_PATH + to.fullPath } } : '/login'
     try {
@@ -344,8 +356,10 @@ export function createAgentRQApp({ history, platform = 'web', os = '' } = {}) {
     if (part.landing) router.beforeEach((to, from) => part.landing(to, from))
   }
   // An account with no machine can start no agent, so it arrives on Machines,
-  // open on the install steps, rather than on workspaces none of which can run.
+  // open on the install steps, rather than on tasks nothing can run.
   router.beforeEach((to, from) => firstMachineLanding(to, from))
+  // Last, so what is said of the home page above is said first.
+  router.beforeEach(homeLanding)
   // Each page opened, as a shell part keeps it: where the Me | Team switch
   // returns to a mode with no page like the one on screen.
   router.afterEach((to, _from, failure) => {

@@ -112,7 +112,7 @@ describe('the shell\'s streams and the session', () => {
   // Not before: a page's stream would be opened again for nobody.
   it('reopens every stream on sign-out, once the pages have left', async () => {
     await mount()
-    el.querySelector('button[aria-expanded]').click()
+    el.querySelector('[data-test=user-menu]').click()
     await nextTick()
     const logOut = [...el.querySelectorAll('button[role="menuitem"]')].find((b) => b.textContent.includes('Log out'))
 
@@ -129,7 +129,7 @@ describe('the shell\'s streams and the session', () => {
     localStorage.setItem('auto_title_w1', 'off')
     localStorage.setItem('theme', 'dark')
     await mount()
-    const avatar = () => el.querySelector('button[aria-expanded]').textContent.trim()
+    const avatar = () => el.querySelector('[data-test=user-menu] div').textContent.trim()
     expect(avatar()).toBe('D')
     const { useToasts } = await import('../src/composables/useToasts')
     const { addToast, toasts } = useToasts()
@@ -181,7 +181,7 @@ describe('the shell\'s streams and the session', () => {
 
   it('forgets what the shell holds even where the login page cannot be opened', async () => {
     await mount()
-    const avatar = () => el.querySelector('button[aria-expanded]').textContent.trim()
+    const avatar = () => el.querySelector('[data-test=user-menu] div').textContent.trim()
     nav.push.mockRejectedValueOnce(new Error('no such chunk'))
 
     await expect(shell.signOut()).rejects.toThrow('no such chunk')

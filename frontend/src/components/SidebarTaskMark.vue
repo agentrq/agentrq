@@ -1,0 +1,46 @@
+<!--
+  Copyright 2026 Contextual, Inc. https://agentrq.com
+  This notice may not be modified or removed.
+  SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+-->
+
+<!--
+  How a sidebar row's task stands, in the task dot's colours: a turning arc
+  while its agent works, a ring with a dot when it is blocked, waits on the
+  person or has lost its agent, and a dashed ring when there is no task.
+-->
+<script setup>
+defineProps({
+  /** 'ongoing' | 'stalled' | 'blocked' | 'pending' | 'idle' */
+  tone: { type: String, required: true },
+})
+
+const LABEL = {
+  ongoing: 'Task ongoing',
+  stalled: 'Task ongoing, agent offline',
+  blocked: 'Blocked',
+  pending: 'Waiting on you',
+  idle: 'No current task',
+}
+const COLOR = {
+  ongoing: 'text-green-500',
+  stalled: 'text-red-500 animate-pulse',
+  blocked: 'text-red-500',
+  pending: 'text-yellow-500 dark:text-yellow-400',
+  idle: 'text-gray-400 dark:text-zinc-600',
+}
+</script>
+
+<template>
+  <svg class="size-3.5" :class="COLOR[tone]" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" role="img" :aria-label="LABEL[tone]" :data-tone="tone" data-test="sidebar-mark">
+    <template v-if="tone === 'ongoing'">
+      <circle cx="8" cy="8" r="6" class="opacity-25" />
+      <path d="M8 2a6 6 0 0 1 6 6" stroke-linecap="round" class="origin-center animate-spin motion-reduce:animate-none" />
+    </template>
+    <circle v-else-if="tone === 'idle'" cx="8" cy="8" r="6" stroke-width="1.5" stroke-dasharray="2.2 2.51" />
+    <template v-else>
+      <circle cx="8" cy="8" r="6" class="opacity-40" />
+      <circle cx="8" cy="8" r="2.5" fill="currentColor" stroke="none" />
+    </template>
+  </svg>
+</template>

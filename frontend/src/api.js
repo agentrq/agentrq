@@ -176,12 +176,14 @@ export async function mergeFork(workspaceId, { deleteFolder = false } = {}) {
   return res.json();
 }
 
-export async function fetchTasks(workspaceId, { status, filter, limit = 10, offset = 0 } = {}) {
+// `withForks` lists the tasks of the workspace's forks with its own.
+export async function fetchTasks(workspaceId, { status, filter, limit = 10, offset = 0, withForks } = {}) {
   const params = new URLSearchParams();
   if (status) params.append('status', status);
   if (filter) params.append('filter', filter);
   if (limit) params.append('limit', limit);
   if (offset) params.append('offset', offset);
+  if (withForks) params.append('withForks', 'true');
 
   const res = await apiFetch(`${API_BASE_URL}/workspaces/${workspaceId}/tasks?${params.toString()}`);
   if (!res.ok) throw readError(res, 'Failed to fetch tasks');
@@ -1061,8 +1063,8 @@ export async function updateScheduledTask(workspaceId, taskId, title, body, assi
   return res.json();
 }
 
-export async function fetchTaskCounts(workspaceId) {
-  const res = await apiFetch(`${API_BASE_URL}/workspaces/${workspaceId}/tasks/counts`);
+export async function fetchTaskCounts(workspaceId, { withForks } = {}) {
+  const res = await apiFetch(`${API_BASE_URL}/workspaces/${workspaceId}/tasks/counts${withForks ? '?withForks=true' : ''}`);
   if (!res.ok) throw readError(res, 'Failed to fetch task counts');
   return res.json();
 }
@@ -1755,7 +1757,7 @@ export async function fetchGlobalTaskStats() {
 }
 
 // Every workspace's task counts and first few Active tasks, in one call: what
-// the workspaces page shows on each card.
+// the sidebar says of each workspace.
 export async function fetchTaskOverview() {
   const res = await apiFetch(`${API_BASE_URL}/tasks/overview`);
   if (!res.ok) throw readError(res, 'Failed to fetch the task overview');
@@ -2096,7 +2098,7 @@ export const TELEMETRY_UI_TRAJECTORY_VIEW = 'ui_trajectory_view';
 export const TELEMETRY_UI_PLAN_COMMENT = 'ui_plan_comment';
 // A link followed from a task's links panel.
 export const TELEMETRY_UI_TASK_LINK_OPEN = 'ui_task_link_open';
-// A task opened from its workspace's card on the workspaces page.
+// A task opened from its workspace's row in the sidebar.
 export const TELEMETRY_UI_OVERVIEW_TASK_OPEN = 'ui_overview_task_open';
 // A preset put into the composer with #name.
 export const TELEMETRY_UI_PRESET_INSERT = 'ui_preset_insert';

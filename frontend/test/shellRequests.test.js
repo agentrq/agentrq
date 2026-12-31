@@ -118,7 +118,7 @@ async function signIn() {
   field.value = 'root-token'
   field.dispatchEvent(new Event('input'))
   field.closest('form').dispatchEvent(new Event('submit'))
-  await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/'), { timeout: 20_000 })
+  await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/tasks/active'), { timeout: 20_000 })
   await settle()
 }
 

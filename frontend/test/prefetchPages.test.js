@@ -80,8 +80,8 @@ describe('prefetchPages', () => {
 })
 
 describe('mainPages', () => {
-  it('are the Workspaces, Task list and Task detail pages', async () => {
+  it('are the Task list and Task detail pages', async () => {
     const names = (await Promise.all(mainPages.map((load) => load()))).map((m) => m.default.__name)
-    expect(names).toEqual(['WorkspaceView', 'TaskListView', 'TaskDetailView'])
+    expect(names).toEqual(['TaskListView', 'TaskDetailView'])
   })
 })

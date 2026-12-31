@@ -178,6 +178,25 @@ describe('the task list in a page mode', () => {
     expect(el.textContent).toContain('Demo room')
   })
 
+  it('offers nothing to do to a task where the mode only shows them', async () => {
+    const actions = async () => (await mount(TaskListView)).querySelectorAll('h3.truncate ~ button, .group button[title]').length
+    expect(await actions()).toBeGreaterThan(0)
+    demo.readOnly = true
+    try {
+      expect(await actions()).toBe(0)
+    } finally {
+      demo.readOnly = false
+    }
+  })
+
+  it('leaves the workspace off the rows of a page titled by it', async () => {
+    demo.loadWorkspaces.mockImplementationOnce(async () => { demoWorkspaces.value = [{ id: 'dw', name: 'Room 2' }] })
+    route.query = { room: '2' }
+    const el = await mount(TaskListView)
+    expect(el.querySelector('h1').textContent).toBe('Room 2')
+    expect(el.textContent.match(/Room 2/g)).toHaveLength(1)
+  })
+
   it('shows the mode\'s empty part once it has no workspace', async () => {
     demo.loadWorkspaces.mockImplementationOnce(async () => { demoWorkspaces.value = [] })
     const el = await mount(TaskListView)

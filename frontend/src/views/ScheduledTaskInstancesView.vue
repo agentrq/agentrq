@@ -21,7 +21,10 @@
 
           <!-- Title -->
           <div class="flex items-center justify-between gap-4">
-            <div class="flex items-center gap-3 min-w-0">
+            <div class="flex items-center gap-2 min-w-0">
+              <button @click="router.push(taskListPath(route, workspaceStore.getWorkspace(route.params.id)?.forkOfId || route.params.id))" data-test="task-back" class="h-7 w-7 -ml-1.5 shrink-0 text-gray-500 hover:text-black dark:hover:text-white transition-colors flex items-center justify-center" title="Back to tasks">
+                <svg class="w-4.5 h-4.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7" /></svg>
+              </button>
               <h1 class="text-lg md:text-xl font-black text-gray-800 dark:text-zinc-200 tracking-tight leading-tight truncate">
                 {{ scheduledTask.title }}
               </h1>
@@ -156,11 +159,14 @@ import CopiedIcon from '../components/CopiedIcon.vue';
 import { useCron } from '../composables/useCron';
 import { taskDotClass } from '../composables/useTaskStatusStyle';
 import { withClock } from '../composables/useTimeFormat';
+import { taskListPath } from '../composables/taskListPath';
+import { useWorkspaceStore } from '../stores/workspaceStore';
 
 const { formatCron, getNextRunLabel, getNextRunDateTime } = useCron();
 
 const route = useRoute();
 const router = useRouter();
+const workspaceStore = useWorkspaceStore();
 
 const workspaceId = computed(() => route.params.id || route.params.workspaceId);
 const taskId = computed(() => route.params.taskId);

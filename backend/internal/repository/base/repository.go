@@ -519,6 +519,7 @@ type Repository interface {
 	GetDetailedUserStats(ctx context.Context, userID int64, startTime, endTime int64) (model.UserStats, error)
 	GetWorkspaceTaskCounts(ctx context.Context, workspaceID int64) (int64, int64, error)
 	GetWorkspaceTaskCountsByCategory(ctx context.Context, workspaceID int64, userID int64) (map[string]int64, error)
+	GetTaskCountsWithForks(ctx context.Context, workspaceID int64, userID int64) (map[string]int64, error)
 	GetTaskCountsByWorkspace(ctx context.Context, userID int64) (map[int64]map[string]int64, error)
 	ListTaskPreviews(ctx context.Context, userID int64, perWorkspace int) ([]model.Task, error)
 
@@ -1675,9 +1676,11 @@ func getTask(db *gorm.DB, workspaceID, taskID int64, userID int64) (model.Task, 
 // TaskFilter narrows and pages a task listing; a zero field narrows nothing.
 type TaskFilter struct {
 	WorkspaceID int64
-	CreatedBy   string
-	Assignee    string
-	Status      []string
+	// WithForks lists the tasks of WorkspaceID's forks with its own.
+	WithForks bool
+	CreatedBy string
+	Assignee  string
+	Status    []string
 	// Filter "pending_approval" keeps the open tasks with a card waiting for a
 	// person: an approval or a question, whatever was written after it.
 	Filter string
@@ -1701,6 +1704,9 @@ type TaskFilter struct {
 	Ready bool
 }
 
+// inWorkspaceOrForks keeps the tasks of a workspace, given twice, and its forks.
+const inWorkspaceOrForks = "workspace_id IN (SELECT id FROM workspaces WHERE id = ? OR fork_of_id = ?)"
+
 func (r *repository) ListTasks(ctx context.Context, req TaskFilter, userID int64) ([]model.Task, error) {
 	return r.listTasks(ctx, r.conn(ctx).Where("user_id = ?", userID), req, "")
 }
@@ -1720,7 +1726,9 @@ func (r *repository) ListTasksInWorkspaces(ctx context.Context, req TaskFilter, 
 func (r *repository) listTasks(ctx context.Context, q *gorm.DB, req TaskFilter, order string) ([]model.Task, error) {
 	var tasks []model.Task
 
-	if req.WorkspaceID != 0 {
+	if req.WorkspaceID != 0 && req.WithForks {
+		q = q.Where(inWorkspaceOrForks, req.WorkspaceID, req.WorkspaceID)
+	} else if req.WorkspaceID != 0 {
 		q = q.Where("workspace_id = ?", req.WorkspaceID)
 	}
 	if req.CreatedBy != "" {
@@ -3630,7 +3638,7 @@ func (r *repository) GetGlobalTaskStats(ctx context.Context, userID int64) (pend
 }
 
 func (r *repository) GetWorkspaceTaskCountsByCategory(ctx context.Context, workspaceID int64, userID int64) (map[string]int64, error) {
-	byWorkspace, err := r.taskCountsByCategory(ctx, userID, workspaceID)
+	byWorkspace, err := r.taskCountsByCategory(ctx, userID, workspaceID, false)
 	if err != nil {
 		return nil, err
 	}
@@ -3640,10 +3648,26 @@ func (r *repository) GetWorkspaceTaskCountsByCategory(ctx context.Context, works
 	return newTaskCategoryCounts(), nil
 }
 
+// GetTaskCountsWithForks is GetWorkspaceTaskCountsByCategory over a workspace
+// and its forks together.
+func (r *repository) GetTaskCountsWithForks(ctx context.Context, workspaceID int64, userID int64) (map[string]int64, error) {
+	byWorkspace, err := r.taskCountsByCategory(ctx, userID, workspaceID, true)
+	if err != nil {
+		return nil, err
+	}
+	total := newTaskCategoryCounts()
+	for _, counts := range byWorkspace {
+		for category, n := range counts {
+			total[category] += n
+		}
+	}
+	return total, nil
+}
+
 // GetTaskCountsByWorkspace is GetWorkspaceTaskCountsByCategory for every
 // workspace of the user at once. A workspace with no tasks has no entry.
 func (r *repository) GetTaskCountsByWorkspace(ctx context.Context, userID int64) (map[int64]map[string]int64, error) {
-	return r.taskCountsByCategory(ctx, userID, 0)
+	return r.taskCountsByCategory(ctx, userID, 0, false)
 }
 
 func newTaskCategoryCounts() map[string]int64 {
@@ -3659,16 +3683,18 @@ func newTaskCategoryCounts() map[string]int64 {
 }
 
 // taskCountsByCategory counts the user's tasks by workspace and category, in
-// one workspace or, when workspaceID is 0, in all of them. Categories
-// collapse statuses the way the task feed groups them, and pending counts the
+// one workspace, with its forks if asked, or, when workspaceID is 0, in all of
+// them. Categories collapse statuses the way the task feed groups them, and pending counts the
 // open tasks with a card waiting for a person. Blocked (also counted in
 // ongoing) and queued, the not started tasks the agent will pick up, are what
 // the sidebar marks a workspace with. A paused task counts where the lists
 // show it: a schedule as scheduled, another as not started, and not as queued.
-func (r *repository) taskCountsByCategory(ctx context.Context, userID, workspaceID int64) (map[int64]map[string]int64, error) {
+func (r *repository) taskCountsByCategory(ctx context.Context, userID, workspaceID int64, withForks bool) (map[int64]map[string]int64, error) {
 	scope := func() *gorm.DB {
 		q := r.conn(ctx).Model(&model.Task{}).Where("user_id = ?", userID)
-		if workspaceID != 0 {
+		if workspaceID != 0 && withForks {
+			q = q.Where(inWorkspaceOrForks, workspaceID, workspaceID)
+		} else if workspaceID != 0 {
 			q = q.Where("workspace_id = ?", workspaceID)
 		}
 		return q

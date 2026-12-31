@@ -265,6 +265,7 @@ describe('the navigate tool\'s map of the interface', () => {
   // tells agents about it.
   const DESCRIBED = [
     '/',
+    '/analytics',
     '/workspaces/new',
     '/tasks/pending',
     '/tasks/paused',

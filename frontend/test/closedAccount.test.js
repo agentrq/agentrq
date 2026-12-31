@@ -205,7 +205,7 @@ describe('a closed account', () => {
     const { noteAccount } = await import('../src/utils/closedAccount')
     noteAccount(null)
     await settle()
-    expect(offered()).toEqual(expect.arrayContaining(['/', '/pano', '/events', '/workflows', '/machines']))
+    expect(offered()).toEqual(expect.arrayContaining(['/workspaces/new', '/pano', '/events', '/workflows', '/machines']))
   })
 
   it('keeps its settings, without the presets, and is told why there', async () => {

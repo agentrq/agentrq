@@ -17,7 +17,7 @@
               :class="tone(a.key)"
               @click.stop="pick(a, $event)">
         <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" :stroke-width="a.key === 'up' || a.key === 'down' ? 3 : 2">
-          <path stroke-linecap="round" stroke-linejoin="round" :d="ICONS[a.key]" />
+          <path stroke-linecap="round" stroke-linejoin="round" :d="ROW_ACTION_ICONS[a.key]" />
         </svg>
         {{ a.label }}
       </button>
@@ -45,6 +45,7 @@ export const SLOP = 8;
 
 <script setup>
 import { computed, watch } from 'vue';
+import { ROW_ACTION_ICONS } from '../composables/useTaskRowActions';
 
 const props = defineProps({
   rowKey: { type: [String, Number], required: true },
@@ -52,15 +53,6 @@ const props = defineProps({
   enabled: { type: Boolean, default: false },
 });
 const emit = defineEmits(['action']);
-
-const ICONS = {
-  up: 'M5 15l7-7 7 7',
-  down: 'M19 9l-7 7-7-7',
-  spinUp: 'M13 10V3L4 14h7v7l9-11h-7z',
-  move: 'M7.5 21L3 16.5m0 0L7.5 12M3 16.5h13.5m0-13.5L21 7.5m0 0L16.5 12M21 7.5H7.5',
-  edit: 'M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z',
-  delete: 'M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16',
-};
 
 // The app's own greys, with only Delete in red, as its quiet danger buttons are.
 const tone = (key) => (key === 'delete'
