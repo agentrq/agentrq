@@ -714,6 +714,7 @@ paths:
     get:
       tags: [Workspaces]
       summary: Activity statistics for a workspace
+      description: What happens in a fork counts for its parent, so a fork's id answers its parent's statistics.
       parameters:
         - name: range
           in: query
@@ -754,7 +755,8 @@ paths:
         and the period is widened to whole buckets. `min` and `max` are exact;
         `p50` is interpolated from a fixed histogram. A bucket with no closed
         task has `seconds: null`. A task that closes again after a reopen is
-        counted again, in the bucket of its new close.
+        counted again, in the bucket of its new close. A fork's
+        id answers its parent's, where a fork's tasks are counted.
       parameters:
         - name: range
           in: query

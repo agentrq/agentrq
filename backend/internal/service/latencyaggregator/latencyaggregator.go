@@ -46,7 +46,10 @@ func New(repo base.Repository) Service {
 func (a *aggregator) Start(ctx context.Context) <-chan struct{} {
 	work := context.WithoutCancel(ctx)
 	var running sync.WaitGroup
-	running.Go(func() { a.backfill(work) })
+	running.Go(func() {
+		a.backfill(work)
+		a.moveForkStatistics(ctx) // after it, as it writes under the workspace a task is in
+	})
 	ticker := time.NewTicker(a.every)
 	running.Go(func() {
 		defer ticker.Stop()
@@ -145,6 +148,26 @@ func (a *aggregator) run(ctx context.Context, claimType, key string, start, end 
 	}
 	if err := aggregate(ctx, start.Unix(), end.Unix()); err != nil {
 		zlog.Error().Err(err).Str("type", claimType).Time("period_start", start).Msg("latencyaggregator: aggregation failed")
+	}
+}
+
+// moveForkStatistics gives the parents what their forks still count on their
+// own. It runs at every start and under no claim: it finds nothing once moved,
+// and an older server still running during an update may have counted more.
+func (a *aggregator) moveForkStatistics(ctx context.Context) {
+	defer recovery.Log("latencyaggregator: moveForkStatistics")
+	end, ok := writepass.Begin(ctx)
+	if !ok {
+		return
+	}
+	defer end()
+	moved, err := a.repo.MoveForkStatistics(context.WithoutCancel(ctx))
+	if err != nil {
+		zlog.Error().Err(err).Int("forks", moved).Msg("latencyaggregator: failed to move the forks' statistics to their parents; the next start tries again")
+		return
+	}
+	if moved > 0 {
+		zlog.Info().Int("forks", moved).Msg("latencyaggregator: moved the forks' statistics to their parents")
 	}
 }
 

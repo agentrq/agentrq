@@ -22,7 +22,7 @@ func latencyDB(t *testing.T) *gorm.DB {
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
-	if err := db.AutoMigrate(&model.Task{}, &model.Message{}, &model.ToolCall{}, &model.TaskStateTransition{}, &model.TaskLatency{},
+	if err := db.AutoMigrate(&model.Workspace{}, &model.Task{}, &model.Message{}, &model.ToolCall{}, &model.TaskStateTransition{}, &model.TaskLatency{},
 		&model.HourlyTaskLatency{}, &model.DailyTaskLatency{}, &model.MonthlyTaskLatency{}, &model.TelemetryAggregation{},
 		&model.TaskAgentSession{}); err != nil {
 		t.Fatalf("migrate: %v", err)
@@ -145,6 +145,8 @@ func TestTaskLatency_WriteFailures(t *testing.T) {
 	}{
 		{"latency write", "create", "task_latencies", false},
 		{"latency move", "update", "task_latencies", true},
+		{"whether it closed in a fork", "query", "workspaces", false},
+		{"whether it moved to a fork", "query", "workspaces", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db := latencyDB(t)

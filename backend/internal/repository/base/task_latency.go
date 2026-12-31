@@ -27,14 +27,18 @@ var taskLatencyRollupTable = map[tasklatency.Granularity]string{
 }
 
 // recordTaskLatency writes the closed task's timing from its whole history,
-// replacing the row an earlier close left.
+// replacing the row an earlier close left. A fork's counts for its parent.
 func recordTaskLatency(tx *gorm.DB, t model.Task) error {
 	var rows []model.TaskStateTransition
 	if err := tx.Where("task_id = ?", t.ID).Order("created_at asc, id asc").Find(&rows).Error; err != nil {
 		return err
 	}
+	counted, err := statisticsWorkspace(tx, t.WorkspaceID)
+	if err != nil {
+		return err
+	}
 	l := latencyOfHistory(rows)
-	l.TaskID, l.UserID, l.WorkspaceID = t.ID, t.UserID, t.WorkspaceID
+	l.TaskID, l.UserID, l.WorkspaceID = t.ID, t.UserID, counted
 	return tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&l).Error
 }
 

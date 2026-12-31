@@ -20,4 +20,5 @@ func TestAPanicAggregatingIsRecovered(t *testing.T) {
 		a.run(context.Background(), "", "", time.Time{}, time.Time{}, nil)
 	})
 	recoverytest.Want(t, "latencyaggregator: backfill", func() { a.backfill(context.Background()) })
+	recoverytest.Want(t, "latencyaggregator: moveForkStatistics", func() { a.moveForkStatistics(context.Background()) })
 }

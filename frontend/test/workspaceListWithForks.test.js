@@ -188,6 +188,19 @@ describe("a workspace's page", () => {
     await open('/workspaces/f2/board')
     expect(router.replace).toHaveBeenLastCalledWith({ path: '/workspaces/p1/board', query: {} })
   })
+
+  it('leads from a fork to its parent\'s analytics, by the button and by the address', async () => {
+    await open('/workspaces/f2')
+    $('[aria-label="Analytics"], [title="Analytics"]').click()
+    expect(router.push).toHaveBeenLastCalledWith('/workspaces/p1/analytics')
+    app.unmount()
+    await open('/workspaces/f2/analytics')
+    expect(router.replace).toHaveBeenLastCalledWith({ path: '/workspaces/p1/analytics', query: {} })
+    app.unmount()
+    router.replace.mockClear()
+    await open('/workspaces/p1/analytics')
+    expect(router.replace).not.toHaveBeenCalled()
+  })
 })
 
 describe("a workspace's board", () => {

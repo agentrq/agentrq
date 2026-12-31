@@ -20,6 +20,28 @@ type conn struct{ db *gorm.DB }
 func (c conn) Conn(ctx context.Context) *gorm.DB { return c.db.WithContext(ctx) }
 func (c conn) Close(context.Context)             {}
 
+// Only a fork has a parent: a workspace that is none, or is gone, is left out.
+func TestForkParents(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open("file:"+filepath.Join(t.TempDir(), "t.db")), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := New(conn{db})
+	if _, err := r.ForkParents(t.Context(), []int64{1}); err == nil {
+		t.Error("no error with no workspaces table")
+	}
+	if err := db.AutoMigrate(&model.Workspace{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&[]model.Workspace{{ID: 1, Name: "a"}, {ID: 2, Name: "a-fork", ForkOfID: 1}, {ID: 3, Name: "a-fork2", ForkOfID: 1}}).Error; err != nil {
+		t.Fatal(err)
+	}
+	parents, err := r.ForkParents(t.Context(), []int64{1, 2, 4})
+	if err != nil || len(parents) != 1 || parents[2] != 1 {
+		t.Errorf("the parents are %v, %v, want 2's to be 1", parents, err)
+	}
+}
+
 // A client and an action's id are written once: the first one stays.
 func TestRepository(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open("file:"+filepath.Join(t.TempDir(), "t.db")), &gorm.Config{})

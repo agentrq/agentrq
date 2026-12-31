@@ -25,6 +25,7 @@ You can fork any active workspace, with two exceptions: a fork cannot be forked 
 | Websites shared from the Chrome extension | Shared |
 | Attachments | Shared storage, so an attachment still opens after its task moves between the two |
 | Notifications, auto-allowed tools, allow-all-commands, clear-context default, self-learning note, message send delay | Inherited. Change them on the parent, and every fork follows. A fork's settings page shows them read-only |
+| Analytics | The parent's: what happens in a fork counts for its parent, and a fork has no numbers of its own |
 | Name, icon, description | The fork's own |
 | Tasks, queue, agent, MCP token | The fork's own |
 

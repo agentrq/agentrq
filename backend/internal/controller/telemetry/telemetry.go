@@ -95,6 +95,11 @@ type (
 		// doesn't hit the DB for every single event from an already-known client.
 		seenClientsMu sync.Mutex
 		seenClients   map[int64]struct{}
+
+		// mergedForks are the forks merged since this process started, to
+		// their parents: a merge deletes the row that says so, while what
+		// happened in the fork last still waits to be written.
+		mergedForks sync.Map
 	}
 )
 
@@ -345,6 +350,9 @@ func (c *controller) recordCRUD(event entity.CRUDEvent) {
 	// counted already as the skills tool call that made it.
 	if event.ResourceType == entity.ResourceTeamSkill && event.Origin == entity.OriginMCP {
 		return
+	}
+	if event.Action == entity.ActionWorkspaceForkMerge {
+		c.mergedForks.Store(event.ResourceID, event.WorkspaceID)
 	}
 	action, ok := crudActionID(event.Action)
 	if !ok {
@@ -1017,8 +1025,36 @@ func (c *controller) worker() {
 // write stores a batch. One that panics is dropped, not tried again for ever.
 func (c *controller) write(batch []model.Telemetry) {
 	defer recovery.Log("[telemetry] writing a batch")
+	c.countForParents(context.Background(), batch)
 	if err := c.repo.AddRecords(context.Background(), batch); err != nil {
 		zlog.Error().Err(err).Msg("[telemetry] flush error")
+	}
+}
+
+// countForParents counts for its parent what happened in a fork, which has no
+// statistics of its own. Every record passes here, so forks are read once a
+// batch, and not kept: a parent's id can be reset. When they cannot be read
+// the batch is stored as it came, and the next start moves it.
+func (c *controller) countForParents(ctx context.Context, batch []model.Telemetry) {
+	seen := map[int64]struct{}{}
+	for _, t := range batch {
+		if t.WorkspaceID != 0 {
+			seen[t.WorkspaceID] = struct{}{}
+		}
+	}
+	if len(seen) == 0 {
+		return
+	}
+	parents, err := c.repo.ForkParents(ctx, slices.Collect(maps.Keys(seen)))
+	if err != nil {
+		zlog.Warn().Err(err).Msg("[telemetry] failed to read which workspaces are forks")
+	}
+	for i, t := range batch {
+		if parent, ok := parents[t.WorkspaceID]; ok {
+			batch[i].WorkspaceID = parent
+		} else if parent, ok := c.mergedForks.Load(t.WorkspaceID); ok {
+			batch[i].WorkspaceID = parent.(int64)
+		}
 	}
 }
 
