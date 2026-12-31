@@ -18,6 +18,7 @@ import {
   unfinishedLabel,
   useForkActions,
   workspaceTabs,
+  onlineFirst,
   workspaceTree,
 } from '../src/composables/useWorkspaceForks';
 
@@ -82,6 +83,17 @@ describe('names', () => {
     expect(parentName({ forkOfId: 'p1' }, [parent])).toBe('ops');
     expect(parentName({ forkOfId: 'zz' }, [parent])).toBe('its parent');
     expect(parentName(null)).toBe('its parent');
+  });
+});
+
+describe('onlineFirst', () => {
+  it('puts the online above the offline, forks too, each in the order they came, the supervisor first', () => {
+    const w = (id, agentConnected, forkOfId) => ({ id, name: id, agentConnected, forkOfId });
+    const tree = workspaceTree([w('supervisor', false), w('a', false), w('b', true), w('c'), w('d', false), w('e', true),
+      w('d1', false, 'd'), w('d2', true, 'd'), w('d3', undefined, 'd'), w('d4', true, 'd')]);
+    expect(onlineFirst(tree).map((g) => [g.workspace.id, ...g.forks.map((f) => f.id)].join(' ')))
+      .toEqual(['supervisor', 'b', 'd d2 d4 d1 d3', 'e', 'a', 'c']);
+    expect(tree[1].workspace.id).toBe('a');
   });
 });
 

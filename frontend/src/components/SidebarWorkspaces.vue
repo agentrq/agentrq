@@ -22,7 +22,7 @@ import MergeForkModal from './MergeForkModal.vue'
 import SidebarArchived from './SidebarArchived.vue'
 import SidebarTaskRow from './SidebarTaskRow.vue'
 import SidebarWorkspaceRow from './SidebarWorkspaceRow.vue'
-import { forkShortName, isFork, listWorkspaceId, parentName, useForkActions, workspaceTree } from '../composables/useWorkspaceForks'
+import { forkShortName, isFork, listWorkspaceId, onlineFirst, parentName, useForkActions, workspaceTree } from '../composables/useWorkspaceForks'
 import { useWorkspaceContextMenu, workspaceMenuItems } from '../composables/useWorkspaceContextMenu'
 import { useWorkspaceStore } from '../stores/workspaceStore'
 import { SIDEBAR_ROW_BUTTON } from '../utils/formStyles'
@@ -79,8 +79,8 @@ function noteOpened(ws) {
 // As many as have a turning arc: one waiting on the person is not at work.
 const workingIn = (group) => [group.workspace, ...group.forks].filter((ws) => markOf(ws) === 'ongoing').length
 
-// Forks nested under their parent, and which parents have them folded away.
-const workspaceGroups = computed(() => workspaceTree(workspaces.value))
+// Forks nested under their parent, the online ones first, and which parents have them folded away.
+const workspaceGroups = computed(() => onlineFirst(workspaceTree(workspaces.value)))
 const { isFolded, toggleFold } = useFoldedRows()
 
 // The row menu. Opening it re-reads the list, so a fork's Merge is enabled by

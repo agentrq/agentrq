@@ -11,7 +11,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { createApp, h, ref } from 'vue'
+import { createApp, h, reactive, ref } from 'vue'
 import { createPinia } from 'pinia'
 
 const route = { path: '/workspaces/p1', params: { id: 'p1' }, query: {} }
@@ -83,17 +83,17 @@ afterEach(() => {
 })
 
 describe('the sidebar', () => {
-  const sidebar = () => mount(SidebarWorkspaces, { workspaces: [PARENT, FORK, WEB, SUPERVISOR] })
+  const sidebar = () => mount(SidebarWorkspaces, { workspaces: [SUPERVISOR, PARENT, FORK, WEB] })
 
   it('opens a workspace on its board once the board was the last pick, on a large screen only', async () => {
     const hrefs = (el) => [...el.querySelectorAll('a')].map((a) => a.getAttribute('href'))
-    expect(hrefs(sidebar().el)).toEqual(['/workspaces/p1', '/workspaces/f1', '/workspaces/w1', '/workspaces/s1'])
+    expect(hrefs(sidebar().el)).toEqual(['/workspaces/s1', '/workspaces/p1', '/workspaces/f1', '/workspaces/w1'])
     useTaskView().rememberBoard(true)
     const width = window.innerWidth
     try {
-      expect(hrefs(sidebar().el)).toEqual(['/workspaces/p1/board', '/workspaces/f1', '/workspaces/w1/board', '/workspaces/s1/board'])
+      expect(hrefs(sidebar().el)).toEqual(['/workspaces/s1/board', '/workspaces/p1/board', '/workspaces/f1', '/workspaces/w1/board'])
       Object.defineProperty(window, 'innerWidth', { configurable: true, value: 900 })
-      expect(hrefs(sidebar().el)).toEqual(['/workspaces/p1', '/workspaces/f1', '/workspaces/w1', '/workspaces/s1'])
+      expect(hrefs(sidebar().el)).toEqual(['/workspaces/s1', '/workspaces/p1', '/workspaces/f1', '/workspaces/w1'])
     } finally {
       Object.defineProperty(window, 'innerWidth', { configurable: true, value: width })
       useTaskView().rememberBoard(false)
@@ -104,7 +104,7 @@ describe('the sidebar', () => {
     const { el } = sidebar()
     await settle()
     const rows = [...el.querySelectorAll('[data-test=sidebar-workspace], [data-test=sidebar-fork]')].map((r) => `${r.dataset.test}:${text(r.querySelector('span.truncate'))}`)
-    expect(rows).toEqual(['sidebar-workspace:ops', 'sidebar-fork:try', 'sidebar-workspace:web', 'sidebar-workspace:supervisor'])
+    expect(rows).toEqual(['sidebar-workspace:supervisor', 'sidebar-workspace:ops', 'sidebar-fork:try', 'sidebar-workspace:web'])
     const fork = el.querySelector('[data-test=sidebar-fork] a')
     expect(fork.querySelector('span').title).toBe('ops try')
     expect(fork.querySelector('svg circle')).toBeTruthy()
@@ -117,7 +117,7 @@ describe('the sidebar', () => {
       ['w1', { counts: { ongoing: 1 } }],
       ['s1', { counts: { ongoing: 0, queued: 0 } }],
     ])
-    const list = [PARENT, { ...FORK, agentConnected: true }, { ...WEB, agentConnected: false }, SUPERVISOR]
+    const list = [PARENT, { ...FORK, agentConnected: true }, { ...WEB, agentConnected: false }, { ...WEB, id: 's1', name: 'zed' }]
     const { el } = mount(SidebarWorkspaces, { workspaces: list, overview }, list)
     await settle()
     const rows = [...el.querySelectorAll('[data-test=sidebar-workspace], [data-test=sidebar-fork]')]
@@ -131,6 +131,16 @@ describe('the sidebar', () => {
     expect(rows[2].querySelector('[data-test=sidebar-queued]')).toBe(null)
     expect(mark(rows[3])).toBe(null)
     expect(rows[3].querySelector('[title="Agent Offline"]')).toBeTruthy()
+  })
+
+  it('lists the online above the offline, and moves a row as its agent comes and goes', async () => {
+    const list = reactive([{ ...PARENT }, { ...FORK }, { ...FORK, id: 'f2', name: 'ops two' }, { ...WEB, agentConnected: true }])
+    const { el } = mount(SidebarWorkspaces, { workspaces: list }, list)
+    const names = () => [...el.querySelectorAll('[data-test=sidebar-workspace], [data-test=sidebar-fork]')].map((r) => text(r.querySelector('span.truncate')))
+    expect(names()).toEqual(['web', 'ops', 'try', 'two'])
+    list[2].agentConnected = true
+    await settle()
+    expect(names()).toEqual(['ops', 'two', 'try', 'web'])
   })
 
   it('names each workspace\'s one current task, ongoing before blocked, which opens the task', async () => {
@@ -189,7 +199,7 @@ describe('the sidebar', () => {
     await settle()
     expect([...el.querySelectorAll('[data-test=sidebar-working]')].map(text)).toEqual(['2 of 6 working'])
     expect([...el.querySelectorAll('[data-test=sidebar-fork] [data-test=sidebar-mark]')].map((m) => m.dataset.tone))
-      .toEqual(['ongoing', 'stalled', 'pending', 'pending', 'idle'])
+      .toEqual(['ongoing', 'pending', 'pending', 'idle', 'stalled'])
   })
 
   it('says a row\'s name on hover, and greys the logo of an agent that is away', async () => {
@@ -199,7 +209,7 @@ describe('the sidebar', () => {
     const { el } = mount(SidebarWorkspaces, { workspaces: list, showTooltip, hideTooltip }, list)
     await settle()
     const [parent, web] = el.querySelectorAll('[data-test=sidebar-workspace]')
-    const [fork, on] = el.querySelectorAll('[data-test=sidebar-fork]')
+    const [on, fork] = el.querySelectorAll('[data-test=sidebar-fork]')
     parent.dispatchEvent(new MouseEvent('mouseenter'))
     parent.dispatchEvent(new MouseEvent('mouseleave'))
     expect(showTooltip).toHaveBeenCalledWith(expect.any(Event), 'ops')
@@ -248,7 +258,7 @@ describe('the sidebar', () => {
   it('offers Fork on a right-click, prompts on "<name>-fork001", forks and goes to it', async () => {
     const { el } = sidebar()
     await settle()
-    const row = el.querySelector('[data-test=sidebar-workspace] a')
+    const row = el.querySelectorAll('[data-test=sidebar-workspace] a')[1]
     row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 30, clientY: 40 }))
     await settle()
     expect(fetchWorkspaces).toHaveBeenCalled()
@@ -397,7 +407,7 @@ describe('the sidebar', () => {
     await settle()
     expect(menuButtons()).toHaveLength(0)
 
-    el.querySelectorAll('[data-test=sidebar-workspace] a')[1].dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true }))
+    el.querySelectorAll('[data-test=sidebar-workspace] a')[2].dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true }))
     await settle()
     expect(menuButtons().map(text)).toEqual(['Fork workspace'])
     menuButtons()[0].click()
