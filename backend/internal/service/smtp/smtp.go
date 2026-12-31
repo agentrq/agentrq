@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"mime"
@@ -44,9 +45,17 @@ type (
 		Body    string
 		// HTML, when set, goes beside Body as the same message in HTML.
 		HTML string
+		// Images go inside the message, for HTML to show.
+		Images []Image
 		// Unsubscribe, when set, is the address that takes the recipient off
 		// what this was sent to them by, with one POST and no sign-in.
 		Unsubscribe string
+	}
+
+	// Image is shown by an HTML message at cid:ID.
+	Image struct {
+		ID, Name, Kind string
+		Data           []byte
 	}
 
 	service struct {
@@ -80,7 +89,7 @@ func (s *service) Send(ctx context.Context, req SendRequest) error {
 	}
 	msg := []byte(head + "Content-Type: text/plain; charset=UTF-8\r\n\r\n" + req.Body)
 	if req.HTML != "" {
-		msg = alternative(head, req.Body, req.HTML)
+		msg = alternative(head, req)
 	}
 
 	auth := smtp.PlainAuth("", s.cfg.Username, s.cfg.Password, s.cfg.Host)
@@ -109,25 +118,55 @@ func subjectHeader(subject string) string {
 	return strings.ReplaceAll(mime.QEncoding.Encode("utf-8", subject), "?= =?", "?=\r\n =?")
 }
 
-// alternative is a message of head with text and, for a reader that shows it,
-// html in its place. Encoded, no line is longer than a mail server takes.
-func alternative(head, text, html string) []byte {
+// alternative is a message of head with req's text and, for a reader that shows
+// it, its HTML in its place. Encoded, no line is longer than a mail server
+// takes. The images are the HTML's own part (RFC 2387): beside the text they
+// would be attachments.
+func alternative(head string, req SendRequest) []byte {
 	var out bytes.Buffer
 	parts := multipart.NewWriter(&out)
 	fmt.Fprintf(&out, "%sDate: %s\r\nMIME-Version: 1.0\r\nContent-Type: multipart/alternative; boundary=%s\r\n\r\n",
 		head, time.Now().Format(time.RFC1123Z), parts.Boundary())
 	// None of these fail: they write to memory.
-	for _, p := range []struct{ kind, body string }{{"text/plain", text}, {"text/html", html}} {
+	quoted(parts, "text/plain", req.Body)
+	if len(req.Images) == 0 {
+		quoted(parts, "text/html", req.HTML)
+	} else {
+		var related bytes.Buffer
+		inner := multipart.NewWriter(&related)
+		quoted(inner, "text/html", req.HTML)
+		for _, image := range req.Images {
+			w, _ := inner.CreatePart(textproto.MIMEHeader{
+				"Content-Type":              {mime.FormatMediaType(image.Kind, map[string]string{"name": image.Name})},
+				"Content-Transfer-Encoding": {"base64"},
+				"Content-ID":                {"<" + image.ID + ">"},
+				"Content-Disposition":       {mime.FormatMediaType("inline", map[string]string{"filename": image.Name})},
+			})
+			for data := base64.StdEncoding.EncodeToString(image.Data); data != ""; {
+				n := min(len(data), 76)
+				_, _ = io.WriteString(w, data[:n]+"\r\n")
+				data = data[n:]
+			}
+		}
+		_ = inner.Close()
 		w, _ := parts.CreatePart(textproto.MIMEHeader{
-			"Content-Type":              {p.kind + "; charset=UTF-8"},
-			"Content-Transfer-Encoding": {"quoted-printable"},
+			"Content-Type": {`multipart/related; type="text/html"; boundary=` + inner.Boundary()},
 		})
-		body := quotedprintable.NewWriter(w)
-		_, _ = io.WriteString(body, p.body)
-		_ = body.Close()
+		_, _ = w.Write(related.Bytes())
 	}
 	_ = parts.Close()
 	return out.Bytes()
+}
+
+// quoted adds body to parts as text of kind.
+func quoted(parts *multipart.Writer, kind, body string) {
+	w, _ := parts.CreatePart(textproto.MIMEHeader{
+		"Content-Type":              {kind + "; charset=UTF-8"},
+		"Content-Transfer-Encoding": {"quoted-printable"},
+	})
+	out := quotedprintable.NewWriter(w)
+	_, _ = io.WriteString(out, body)
+	_ = out.Close()
 }
 
 // deliver hands msg to the server at addr, over TLS from the start where

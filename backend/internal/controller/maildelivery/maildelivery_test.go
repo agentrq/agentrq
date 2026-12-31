@@ -21,6 +21,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/appadmins"
 	"github.com/agentrq/agentrq/backend/internal/repository/mailfailures"
+	"github.com/agentrq/agentrq/backend/internal/service/mailhtml"
 	"github.com/agentrq/agentrq/backend/internal/service/smtp"
 )
 
@@ -61,7 +62,7 @@ func setUp(t *testing.T, on bool) (Controller, *server, *gorm.DB) {
 		}
 	}
 	srv := &server{}
-	return New(Params{SMTP: srv, SetUp: on, Failures: mailfailures.New(gormConn{db}), Admins: appadmins.New(gormConn{db})}), srv, db
+	return New(Params{SMTP: srv, SetUp: on, Failures: mailfailures.New(gormConn{db}), Admins: appadmins.New(gormConn{db}), BaseURL: "https://app.example.com"}), srv, db
 }
 
 func status(t *testing.T, c Controller) entity.MailStatus {
@@ -116,6 +117,30 @@ func TestSend_KeepsHowItWent(t *testing.T) {
 	}
 	if s := status(t, c); !s.FailingSince.IsZero() || s.Reason != "" {
 		t.Errorf("after one went out: %+v", s)
+	}
+}
+
+// Every email that is only text goes out in the layout too, its text as it was;
+// one with HTML of its own keeps it. The icon goes with the HTML, and with a text
+// too long to have one there is nothing to show it.
+func TestSend_GivesATextItsLayout(t *testing.T) {
+	c, srv, _ := setUp(t, true)
+	const body = "Workspace: **Garden**\n\nView Task: https://app.example.com/tasks/1"
+	for _, req := range []smtp.SendRequest{{Subject: "New Task", Body: body}, {Subject: "News", Body: "text", HTML: "<p>own</p>"}, {Subject: "Long", Body: strings.Repeat("word ", 20_000)}} {
+		if err := c.Send(context.Background(), req); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := srv.sent[0]; got.Body != body || !strings.Contains(got.HTML, ">Workspace: **Garden**</p>") || !strings.Contains(got.HTML, `<a href="https://app.example.com/tasks/1"`) {
+		t.Errorf("a text went out as %+v", got)
+	}
+	if got := srv.sent[1]; got.Body != "text" || got.HTML != "<p>own</p>" {
+		t.Errorf("one with HTML went out as %+v", got)
+	}
+	for i, want := range []int{1, 1, 0} {
+		if got := srv.sent[i]; len(got.Images) != want || want == 1 && (got.Images[0].ID != mailhtml.IconID || len(got.Images[0].Data) == 0) {
+			t.Errorf("email %d has %d images, want %d", i, len(got.Images), want)
+		}
 	}
 }
 

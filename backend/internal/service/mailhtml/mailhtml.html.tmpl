@@ -1,6 +1,8 @@
 {{- /* Every colour stands beside its background, so an app that turns colours around turns both.
 The dark ones need a style element: an app that drops it shows the light ones.
-The dark button keeps white words, as some apps lighten dark ones on top of this. */ -}}
+The dark button keeps white words, as some apps lighten dark ones on top of this.
+The icon has no fixed size on a screen, or a broken picture's frame shows where images are off. Outlook skips
+that rule, and an app that drops it has the size in the icon's own style. */ -}}
 {{define "spans"}}{{range .}}{{if .Bold}}<strong>{{end}}{{if .Href}}<a class="link" href="{{.Href}}" style="color:#26422C;text-decoration:underline">{{.Text}}</a>{{else}}{{.Text}}{{end}}{{if .Bold}}</strong>{{end}}{{end}}{{end -}}
 {{define "lines"}}{{range $i, $line := .}}{{if $i}}<br>{{end}}{{template "spans" $line}}{{end}}{{end -}}
 <!DOCTYPE html>
@@ -14,6 +16,9 @@ The dark button keeps white words, as some apps lighten dark ones on top of this
 <title>{{.Subject}}</title>
 <style>
 :root{color-scheme:light dark;supported-color-schemes:light dark}
+@media screen{
+.icon{width:auto !important;height:auto !important;max-width:28px !important}
+}
 @media (max-width:480px){
 .page{padding:0 !important}
 .card{border:0 !important;border-radius:0 !important}
@@ -23,7 +28,7 @@ The dark button keeps white words, as some apps lighten dark ones on top of this
 .page{background-color:#09090B !important}
 .card{background-color:#18181B !important;border-color:#3F3F46 !important}
 .ink{color:#F4F4F5 !important}
-.mark{background-color:#F4F4F5 !important;color:#18181B !important}
+.icon{box-shadow:0 0 0 1px #52525B !important}
 .quiet,.quiet a{color:#A1A1AA !important}
 .line{border-color:#3F3F46 !important}
 .link{color:#A7D3B0 !important}
@@ -39,7 +44,7 @@ The dark button keeps white words, as some apps lighten dark ones on top of this
 {{outlook "<table role=\"presentation\" width=\"600\" align=\"center\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\"><tr><td>"}}
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#FFFFFF" class="card ink" style="max-width:600px;border:1px solid #E4E4E7;border-radius:16px;border-collapse:separate;background-color:#FFFFFF;color:#18181B;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:16px;line-height:1.5;text-align:left;word-break:break-word;overflow-wrap:anywhere">
 <tr><td class="in" style="padding:32px 40px 0"><table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:separate"><tr>
-<td aria-hidden="true" width="28" height="28" align="center" valign="middle" bgcolor="#18181B" class="mark" style="width:28px;height:28px;border-radius:8px;background-color:#18181B;color:#FFFFFF;font-size:15px;line-height:28px;font-weight:700">A</td>
+<td valign="middle" style="padding:0;font-size:0;line-height:0"><img src="cid:icon@agentrq" width="28" height="28" alt="" class="icon" style="width:28px;height:28px;border:0;border-radius:7px"></td>
 <td class="ink" style="padding:0 0 0 10px;color:#18181B;font-size:16px;line-height:28px;font-weight:700">{{.Name}}</td>
 </tr></table></td></tr>
 <tr><td class="in" style="padding:32px 40px 24px">
@@ -51,8 +56,8 @@ The dark button keeps white words, as some apps lighten dark ones on top of this
 {{else if eq .Kind "button"}}{{range .Lines}}{{range .}}<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:24px 0;border-collapse:separate"><tr><td align="center" bgcolor="#26422C" class="button" style="border-radius:10px;background-color:#26422C;mso-padding-alt:14px 28px"><a href="{{.Href}}" style="display:inline-block;padding:14px 28px;color:#FFFFFF;font-size:16px;line-height:20px;font-weight:600;text-decoration:none">{{.Text}}</a></td></tr></table>
 {{end}}{{end}}{{else}}<p style="margin:0 0 16px">{{template "lines" .Lines}}</p>
 {{end}}{{end}}</td></tr>
-<tr><td class="in" style="padding:0 40px 32px"><p class="line quiet" style="margin:0;padding:20px 0 0;border-top:1px solid #E4E4E7;color:#52525B;font-size:13px;line-height:1.5">{{range .Footer}}{{if .Href}}<a href="{{.Href}}" style="color:#52525B;text-decoration:underline">{{.Text}}</a>{{else}}{{.Text}}{{end}}{{end}}</p></td></tr>
-</table>
+{{if .Footer}}<tr><td class="in" style="padding:0 40px 32px"><p class="line quiet" style="margin:0;padding:20px 0 0;border-top:1px solid #E4E4E7;color:#52525B;font-size:13px;line-height:1.5">{{range .Footer}}{{if .Href}}<a href="{{.Href}}" style="color:#52525B;text-decoration:underline">{{.Text}}</a>{{else}}{{.Text}}{{end}}{{end}}</p></td></tr>
+{{end}}</table>
 {{outlook "</td></tr></table>"}}
 </td></tr>
 </table>

@@ -17,6 +17,7 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/repository/appadmins"
 	"github.com/agentrq/agentrq/backend/internal/repository/mailfailures"
+	"github.com/agentrq/agentrq/backend/internal/service/mailhtml"
 	"github.com/agentrq/agentrq/backend/internal/service/smtp"
 	zlog "github.com/rs/zerolog/log"
 )
@@ -53,10 +54,13 @@ type Params struct {
 	SetUp    bool
 	Failures mailfailures.Repository
 	Admins   appadmins.Repository
+	// BaseURL is the app's own address: a link to it is an email's button.
+	BaseURL string
 }
 
 type controller struct {
 	smtp     smtp.Service
+	baseURL  string
 	setUp    bool
 	failures mailfailures.Repository
 	admins   appadmins.Repository
@@ -64,7 +68,7 @@ type controller struct {
 
 // New returns the controller.
 func New(p Params) Controller {
-	return &controller{smtp: p.SMTP, setUp: p.SetUp, failures: p.Failures, admins: p.Admins}
+	return &controller{smtp: p.SMTP, baseURL: p.BaseURL, setUp: p.SetUp, failures: p.Failures, admins: p.Admins}
 }
 
 // sendError is a send's failure with its addresses blanked. It unwraps to the
@@ -88,6 +92,13 @@ func redact(err error) error {
 }
 
 func (c *controller) Send(ctx context.Context, req smtp.SendRequest) error {
+	if req.HTML == "" {
+		// Its text stays as it is, for a reader that shows no HTML.
+		req.HTML = mailhtml.OfText(req.Subject, req.Body, c.baseURL)
+	}
+	if req.HTML != "" {
+		req.Images = []smtp.Image{{ID: mailhtml.IconID, Name: "agentrq.png", Kind: "image/png", Data: mailhtml.Icon}}
+	}
 	err := c.smtp.Send(ctx, req)
 	if err != nil {
 		err = redact(err)
