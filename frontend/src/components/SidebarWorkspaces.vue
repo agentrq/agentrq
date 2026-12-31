@@ -29,7 +29,7 @@ import { SIDEBAR_ROW_BUTTON } from '../utils/formStyles'
 import { useFoldedRows } from '../composables/useFoldedRows'
 import { useToasts } from '../composables/useToasts'
 import { useFormat } from '../composables/useFormat'
-import { currentTask, sidebarActivity, workspaceDot } from '../composables/useWorkspaceOverview'
+import { currentTask, lastCompletedTask, sidebarActivity, workspaceDot } from '../composables/useWorkspaceOverview'
 import { useTasksPage } from '../composables/useTaskView'
 
 const props = defineProps({
@@ -52,7 +52,9 @@ const workspacePath = (ws) => (isFork(ws) && !ws.agentConnected
   ? `/workspaces/${ws.id}`
   : `/workspaces/${listWorkspaceId(ws)}${opensBoard.value ? '/board' : ''}`)
 const currentOf = (ws) => currentTask(props.overview.get(ws.id)?.tasks)
-const taskPath = (ws) => `/workspaces/${ws.id}/tasks/${currentOf(ws).id}`
+// The task a row names: the current one, else the last a fork completed.
+const shownOf = (ws) => currentOf(ws) ?? (isFork(ws) ? lastCompletedTask(props.overview.get(ws.id)?.tasks) : null)
+const taskPath = (ws) => `/workspaces/${ws.id}/tasks/${shownOf(ws).id}`
 const isOpen = (ws) => route.path.startsWith(`/workspaces/${ws.id}`)
 const isTaskOpen = (ws) => !!currentOf(ws) && route.path === taskPath(ws)
 const activityOf = (ws) => sidebarActivity(props.overview.get(ws.id)?.counts, ws.agentConnected)
@@ -62,7 +64,7 @@ const dotOf = (ws) => workspaceDot(props.overview.get(ws.id)?.counts, ws.agentCo
 // stands, an ongoing one whose agent is away apart from a running one.
 function markOf(ws) {
   if (ws.agentAsking === true || activityOf(ws).tone === 'pending') return 'pending'
-  const status = currentOf(ws)?.status
+  const status = shownOf(ws)?.status
   return status === 'ongoing' && !ws.agentConnected ? 'stalled' : status ?? 'idle'
 }
 
@@ -72,7 +74,7 @@ const rowsOf = (group) => [
   ...(isFolded(group.workspace.id) ? [] : group.forks.map((ws) => ({ ws, fork: true }))),
 ]
 function noteOpened(ws) {
-  if (currentOf(ws)) recordTelemetry(TELEMETRY_UI_OVERVIEW_TASK_OPEN, ws.id)
+  if (shownOf(ws)) recordTelemetry(TELEMETRY_UI_OVERVIEW_TASK_OPEN, ws.id)
 }
 // As many as have a turning arc: one waiting on the person is not at work.
 const workingIn = (group) => [group.workspace, ...group.forks].filter((ws) => markOf(ws) === 'ongoing').length
@@ -115,7 +117,7 @@ function onWorkspaceMenuSelect(key) {
 <template>
   <div class="space-y-0.5">
     <!-- Each workspace heads a tree: its own current task, then each fork with
-         its own, hung on a rail. A task opens the task. The row's menu (right-click, its ⋯ button, or Shift+F10) forks a
+         its own or the last it completed, hung on a rail. A task opens the task. The row's menu (right-click, its ⋯ button, or Shift+F10) forks a
          workspace, or gives a fork a new task or merges it back. -->
     <div v-for="group in workspaceGroups" :key="group.workspace.id" class="pb-1" data-test="sidebar-group">
       <SidebarWorkspaceRow v-for="ws in [group.workspace]" :key="ws.id" data-test="sidebar-workspace" :to="workspacePath(ws)" :name="toKebabCase(ws.name)"
@@ -139,7 +141,7 @@ function onWorkspaceMenuSelect(key) {
       </SidebarWorkspaceRow>
 
       <SidebarTaskRow v-for="(row, i) in rowsOf(group)" :key="row.ws.id" :data-test="row.fork ? 'sidebar-fork' : 'sidebar-own-task'"
-          :to="currentOf(row.ws) ? taskPath(row.ws) : workspacePath(row.ws)" :task="currentOf(row.ws)?.title" :label="forkShortName(row.ws, group.workspace)" :name="row.ws.name"
+          :to="shownOf(row.ws) ? taskPath(row.ws) : workspacePath(row.ws)" :task="shownOf(row.ws)?.title" :label="forkShortName(row.ws, group.workspace)" :name="row.ws.name"
           :tone="markOf(row.ws)" :open="row.fork ? isOpen(row.ws) : isTaskOpen(row.ws)" :first="i === 0" :last="i === rowsOf(group).length - 1"
           :queued="row.fork ? activityOf(row.ws).queued : 0" @click="noteOpened(row.ws)"
           @contextmenu.prevent.stop="openWorkspaceMenu($event, row.ws)" @keydown="onWorkspaceRowKeydown($event, row.ws)">

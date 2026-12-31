@@ -7,11 +7,12 @@
 <!--
   How a sidebar row's task stands, in the task dot's colours: a turning arc
   while its agent works, a ring with a dot when it is blocked, waits on the
-  person or has lost its agent, and a dashed ring when there is no task.
+  person or has lost its agent, a check once it is completed, and a dashed ring
+  when there is no task.
 -->
 <script setup>
 defineProps({
-  /** 'ongoing' | 'stalled' | 'blocked' | 'pending' | 'idle' */
+  /** 'ongoing' | 'stalled' | 'blocked' | 'pending' | 'completed' | 'idle' */
   tone: { type: String, required: true },
 })
 
@@ -20,6 +21,7 @@ const LABEL = {
   stalled: 'Task ongoing, agent offline',
   blocked: 'Blocked',
   pending: 'Waiting on you',
+  completed: 'Completed',
   idle: 'No current task',
 }
 const COLOR = {
@@ -27,6 +29,7 @@ const COLOR = {
   stalled: 'text-red-500 animate-pulse',
   blocked: 'text-red-500',
   pending: 'text-yellow-500 dark:text-yellow-400',
+  completed: 'text-green-500',
   idle: 'text-gray-400 dark:text-zinc-600',
 }
 </script>
@@ -38,6 +41,10 @@ const COLOR = {
       <path d="M8 2a6 6 0 0 1 6 6" stroke-linecap="round" class="origin-center animate-spin motion-reduce:animate-none" />
     </template>
     <circle v-else-if="tone === 'idle'" cx="8" cy="8" r="6" stroke-width="1.5" stroke-dasharray="2.2 2.51" />
+    <template v-else-if="tone === 'completed'">
+      <circle cx="8" cy="8" r="6" class="opacity-40" />
+      <path d="M5.5 8.2l1.8 1.8 3.4-3.8" stroke-linecap="round" stroke-linejoin="round" />
+    </template>
     <template v-else>
       <circle cx="8" cy="8" r="6" class="opacity-40" />
       <circle cx="8" cy="8" r="2.5" fill="currentColor" stroke="none" />

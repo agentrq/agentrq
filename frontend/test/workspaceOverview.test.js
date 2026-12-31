@@ -8,7 +8,7 @@
  */
 
 import { describe, it, expect, vi } from 'vitest';
-import { coalesce, currentTask, indexOverview, sidebarActivity, workspaceDot } from '../src/composables/useWorkspaceOverview';
+import { coalesce, currentTask, indexOverview, lastCompletedTask, sidebarActivity, workspaceDot } from '../src/composables/useWorkspaceOverview';
 
 const settle = () => new Promise((r) => setTimeout(r, 30));
 
@@ -102,5 +102,14 @@ describe('currentTask', () => {
     expect(currentTask([c, b])).toBe(b)
     expect(currentTask([c])).toBe(null)
     expect(currentTask()).toBe(null)
+  })
+})
+
+describe('lastCompletedTask', () => {
+  it('is the first completed task listed, past a rejected one, else none', () => {
+    const [a, b, c, d] = ['notstarted', 'rejected', 'completed', 'completed'].map((status) => ({ status }))
+    expect(lastCompletedTask([a, b, c, d])).toBe(c)
+    expect(lastCompletedTask([a, b])).toBe(null)
+    expect(lastCompletedTask()).toBe(null)
   })
 })

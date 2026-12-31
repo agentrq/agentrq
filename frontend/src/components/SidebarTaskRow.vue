@@ -13,7 +13,7 @@ import SidebarTaskMark from './SidebarTaskMark.vue'
 
 defineProps({
   to: { type: [String, Object], required: true },
-  /** The current task's title, '' for none. */
+  /** The title of the task it names, '' for none. */
   task: { type: String, default: '' },
   /** What the row reads without one. */
   label: { type: String, default: '' },
@@ -37,7 +37,7 @@ defineProps({
       <router-link :to="to" :data-test="task ? 'sidebar-task' : undefined"
           class="flex items-center gap-1.5 h-full pl-1 flex-1 min-w-0" :class="task && 'hover:text-gray-900 dark:hover:text-zinc-50'">
         <span :title="name" class="size-[18px] shrink-0 rounded-full flex items-center justify-center bg-white dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700"><slot name="icon" /></span>
-        <span class="truncate" :title="task || name" :class="!task && 'text-gray-400 dark:text-zinc-500'">{{ task || label }}</span>
+        <span class="truncate" :title="task || name" :class="(!task || (tone === 'completed' && !open)) && 'text-gray-400 dark:text-zinc-500'">{{ task || label }}</span>
       </router-link>
       <span v-if="queued" data-test="sidebar-queued" :title="`${queued} queued for the agent`" :class="[COUNT_BADGE, 'shrink-0 ml-1']">{{ queued }}</span>
     </div>
