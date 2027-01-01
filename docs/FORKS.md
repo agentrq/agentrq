@@ -68,6 +68,8 @@ A merge leaves the fork's files alone unless you ask otherwise. The worktree or 
 
 To have the merge delete the folder too, tick **Delete the fork's folder on the machine** in the merge dialog. `agentrqd` removes the worktree or the copy and keeps the git branch, so the fork's commits are not lost. Uncommitted changes in the folder go with it. The merge is refused, before anything moves, if a machine that ran the fork is offline or runs an `agentrqd` that cannot delete the folder yet; merge without the box ticked, or bring the machine back. A fork last launched before AgentRQ kept a record of its machines is refused too, because nothing says where its folder is; merge it without the box ticked and delete the folder by hand.
 
+To merge several at once, open the parent's **⋯** menu in the sidebar and choose **Merge forks**. It merges every inactive fork: one whose agent is offline and whose tasks are all `completed` or `rejected`. The dialog lists them first, and the other forks are left alone; with no inactive fork the item is greyed out. Tick **Delete the forks' folders on the machine** to have their folders deleted too. Here a folder that cannot be deleted does not hold the merge up: that fork is merged, its folder stays in `~/.agentrq/forks` on its machine for you to delete, and you are told how many were kept. A fork that cannot be merged is named, and the rest are still merged.
+
 A fork cannot be deleted or archived. Merging is the only way to remove it, so its tasks are never lost with it. For the same reason, a workspace that has forks cannot be deleted or archived until they are merged.
 
 ## From an agent

@@ -264,7 +264,7 @@ describe('the sidebar', () => {
     row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 30, clientY: 40 }))
     await settle()
     expect(fetchWorkspaces).toHaveBeenCalled()
-    expect(menuButtons().map(text)).toEqual(['Fork workspace'])
+    expect(menuButtons().map(text)).toEqual(['Fork workspace', 'Merge forks'])
 
     menuButtons()[0].click()
     await settle()
@@ -390,6 +390,54 @@ describe('the sidebar', () => {
     ;[...dialog.querySelectorAll('button')].find((b) => text(b) === 'Merge').click()
     await settle()
     expect(mergeFork).toHaveBeenLastCalledWith('f1', { deleteFolder: true })
+  })
+
+  it('merges a workspace\'s inactive forks from its own menu, each named, the folders deleted once ticked', async () => {
+    const list = [PARENT, FORK, { ...FORK, id: 'f2', name: 'ops idle' }, { ...FORK, id: 'f3', name: 'ops on', agentConnected: true }]
+    const { el } = mount(SidebarWorkspaces, { workspaces: list }, list)
+    await settle()
+    const open = async () => {
+      el.querySelector('[aria-label="ops actions"]').click()
+      await settle()
+      expect(menuButtons().map(text)).toEqual(['Fork workspace', 'Merge forks'])
+      menuButtons()[1].click()
+      await settle()
+      return document.body.querySelector('[data-test=merge-forks-modal]')
+    }
+    const press = async (dialog, label) => {
+      ;[...dialog.querySelectorAll('button')].find((b) => text(b) === label).click()
+      await settle()
+    }
+    let dialog = await open()
+    expect(text(dialog.querySelector('h3'))).toBe('Merge forks into ops')
+    expect([...dialog.querySelectorAll('[data-test=merge-forks-list] li')].map(text)).toEqual(['idle', 'try'])
+    dialog.querySelector('[data-test=merge-forks-delete-folders]').click()
+    await settle()
+    expect(text(dialog.querySelector('[data-test=merge-forks-message]'))).toMatch(/are deleted with any uncommitted changes/)
+    await press(dialog, 'Cancel')
+    expect(document.body.querySelector('[data-test=merge-forks-modal]')).toBe(null)
+
+    dialog = await open()
+    const box = dialog.querySelector('[data-test=merge-forks-delete-folders]')
+    expect(box.checked).toBe(false)
+    box.click()
+    await settle()
+    await press(dialog, 'Merge')
+    expect(mergeFork.mock.calls).toEqual([['f2', { deleteFolder: true }], ['f1', { deleteFolder: true }]])
+    expect(useToasts().toasts.value.at(-1).message).toBe('Merged 2 forks into ops: 4 tasks moved back')
+    expect(push).toHaveBeenCalledWith('/workspaces/p1')
+    expect(document.body.querySelector('[data-test=merge-forks-modal]')).toBe(null)
+  })
+
+  it('offers no checkbox for forks with no folder yet', async () => {
+    const list = [PARENT, { ...FORK, workingDirectory: '' }]
+    const { el } = mount(SidebarWorkspaces, { workspaces: list }, list)
+    await settle()
+    el.querySelector('[aria-label="ops actions"]').click()
+    await settle()
+    menuButtons()[1].click()
+    await settle()
+    expect(document.body.querySelector('[data-test=merge-forks-delete-folders]')).toBe(null)
   })
 
   it('offers no checkbox for a fork with no folder yet', async () => {

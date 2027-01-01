@@ -6,7 +6,7 @@
 
 <!--
   The sidebar's workspaces: each one with its current task and its forks', and
-  the row menu that forks a workspace or merges a fork back. Its own component
+  the row menu that forks a workspace or merges its forks back. Its own component
   so the shell stays about the shell, and so this can be mounted by itself.
 -->
 <script setup>
@@ -19,6 +19,7 @@ import ContextMenu from './ContextMenu.vue'
 import ForkIcon from './ForkIcon.vue'
 import ForkNameModal from './ForkNameModal.vue'
 import MergeForkModal from './MergeForkModal.vue'
+import MergeForksModal from './MergeForksModal.vue'
 import SidebarArchived from './SidebarArchived.vue'
 import SidebarTaskRow from './SidebarTaskRow.vue'
 import SidebarWorkspaceRow from './SidebarWorkspaceRow.vue'
@@ -122,6 +123,7 @@ function onWorkspaceMenuSelect(key) {
   // A fork's own page starts its agent; its row opens its task instead.
   if (chosen?.key === 'startAgent') router.push(`/workspaces/${chosen.workspace.id}`)
   if (chosen?.key === 'merge') forkActions.startMerge(chosen.workspace)
+  if (chosen?.key === 'mergeForks') forkActions.startMergeForks(chosen.workspace)
   // A fork's tasks are its parent's list's, so the parent's form, on that fork.
   if (chosen?.key === 'newTask') router.push({ path: `/workspaces/${listWorkspaceId(chosen.workspace)}/tasks/new`, query: { fork: chosen.workspace.id } })
 }
@@ -186,6 +188,8 @@ function onWorkspaceMenuSelect(key) {
     <MergeForkModal :fork="forkActions.state.merging" :parent-name="parentName(forkActions.state.merging, workspaces)"
                     :busy="forkActions.state.busy"
                     @close="forkActions.cancelMerge()" @confirm="forkActions.confirmMerge($event)" />
+    <MergeForksModal :merging="forkActions.state.mergingForks" :busy="forkActions.state.busy"
+                     @close="forkActions.cancelMergeForks()" @confirm="forkActions.confirmMergeForks($event)" />
     </Teleport>
   </div>
 </template>
