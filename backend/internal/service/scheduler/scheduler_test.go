@@ -163,8 +163,8 @@ func TestScheduler(t *testing.T) {
 		mockIdgen := mock_idgen.NewMockService(ctrl)
 		mockPubSub := mock_pubsub.NewMockService(ctrl)
 		s := New(mockRepo, mockIdgen, bus, mockPubSub, nil)
-		ch := bus.Subscribe(10, "", "")
-		defer bus.Unsubscribe(10, "", ch)
+		ch := bus.Subscribe(10, monoflake.ID(1).String(), monoflake.ID(1).String())
+		defer bus.Unsubscribe(10, monoflake.ID(1).String(), ch)
 
 		task := model.Task{ID: 1, WorkspaceID: 10, UserID: 1, Status: "cron", CronSchedule: "0 9 1 1 *", Body: "once"}
 		// No NextID, CreateTask or DeleteTask expectation: gomock fails the
@@ -207,8 +207,8 @@ func TestScheduler(t *testing.T) {
 		mockIdgen := mock_idgen.NewMockService(ctrl)
 		mockPubSub := mock_pubsub.NewMockService(ctrl)
 		s := New(mockRepo, mockIdgen, bus, mockPubSub, nil)
-		ch := bus.Subscribe(10, "", "")
-		defer bus.Unsubscribe(10, "", ch)
+		ch := bus.Subscribe(10, monoflake.ID(1).String(), monoflake.ID(1).String())
+		defer bus.Unsubscribe(10, monoflake.ID(1).String(), ch)
 		logs := captureLogs(t)
 
 		task := model.Task{ID: 1, WorkspaceID: 10, UserID: 1, Status: "cron", CronSchedule: "0 9 1 1 *"}
@@ -277,8 +277,8 @@ func TestScheduler(t *testing.T) {
 		mockIdgen := mock_idgen.NewMockService(ctrl)
 		mockPubSub := mock_pubsub.NewMockService(ctrl)
 		s := New(mockRepo, mockIdgen, bus, mockPubSub, nil)
-		ch := bus.Subscribe(10, "", "")
-		defer bus.Unsubscribe(10, "", ch)
+		ch := bus.Subscribe(10, monoflake.ID(1).String(), monoflake.ID(1).String())
+		defer bus.Unsubscribe(10, monoflake.ID(1).String(), ch)
 		logs := captureLogs(t)
 
 		task := model.Task{ID: 1, WorkspaceID: 10, UserID: 1, CronSchedule: "0 9 * * *"}
@@ -443,8 +443,8 @@ func TestScheduler(t *testing.T) {
 		mockRepo := mock_repo.NewMockRepository(ctrl)
 		mockIdgen := mock_idgen.NewMockService(ctrl)
 		s := New(mockRepo, mockIdgen, bus, nil, nil)
-		ch := bus.Subscribe(10, "", "")
-		defer bus.Unsubscribe(10, "", ch)
+		ch := bus.Subscribe(10, monoflake.ID(1).String(), monoflake.ID(1).String())
+		defer bus.Unsubscribe(10, monoflake.ID(1).String(), ch)
 
 		task := model.Task{ID: 1, WorkspaceID: 10, UserID: 1, CronSchedule: "0 9 * * *"}
 		mockRepo.EXPECT().SystemCheckTaskExists(gomock.Any(), int64(10), int64(1), gomock.Any()).Return(false, nil).Times(2)

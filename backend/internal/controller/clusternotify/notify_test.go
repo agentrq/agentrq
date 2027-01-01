@@ -46,7 +46,7 @@ func TestANotificationIsAppliedOnlyByItsOwnerAndOnlyOnce(t *testing.T) {
 	admitNow(n, testEventAccount)
 	user := monoflake.ID(testEventAccount).String()
 	ch := n.bus.Subscribe(0, user, user)
-	ws := n.bus.Subscribe(7, "", "")
+	ws := n.bus.Subscribe(7, user, user)
 
 	n.receive(notice("a", "agentrq-other", testEventAccount, `{"type":"x"}`))
 	if got := receive(t, ch); got != "data: {\"type\":\"x\"}\n\n" {

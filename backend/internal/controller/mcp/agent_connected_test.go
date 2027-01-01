@@ -24,8 +24,8 @@ func TestPublishAgentConnected_NamesTheWorkspaceInBase62(t *testing.T) {
 	const userID = "0iAx25vra8v"
 
 	bus := eventbus.New()
-	sub := bus.Subscribe(workspaceID, "", "")
-	defer bus.Unsubscribe(workspaceID, "", sub)
+	sub := bus.Subscribe(workspaceID, userID, userID)
+	defer bus.Unsubscribe(workspaceID, userID, sub)
 
 	ps := &WorkspaceServer{bus: bus, workspaceID: workspaceID, userID: userID}
 

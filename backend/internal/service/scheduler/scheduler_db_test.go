@@ -25,6 +25,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 	"github.com/glebarez/sqlite"
 	"github.com/golang/mock/gomock"
+	"github.com/mustafaturan/monoflake"
 	"github.com/rs/zerolog"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
@@ -92,7 +93,7 @@ func openDB(t *testing.T, d gorm.Dialector, sqlLogs *bytes.Buffer) *gorm.DB {
 	return db
 }
 
-var taskTables = []any{&model.Task{}, &model.TaskStateTransition{}, &model.TaskLatency{}}
+var taskTables = []any{&model.Workspace{}, &model.Task{}, &model.TaskStateTransition{}, &model.TaskLatency{}}
 
 // freshDB empties the task tables and migrates them as the app does.
 func freshDB(t *testing.T, d dialect) *gorm.DB {
@@ -168,7 +169,7 @@ func TestTwoInstancesRecurringRun(t *testing.T) {
 			ctrl := gomock.NewController(t)
 			db := freshDB(t, d)
 			bus := eventbus.New()
-			sse := bus.Subscribe(10, "", "")
+			sse := bus.Subscribe(10, monoflake.ID(1).String(), monoflake.ID(1).String())
 			logs := captureLogs(t)
 			tmpl := seedTemplate(t, db, 1, "0 9 * * *")
 
@@ -333,7 +334,7 @@ func TestTwoInstancesOneTimeRun(t *testing.T) {
 			ctrl := gomock.NewController(t)
 			db := freshDB(t, d)
 			bus := eventbus.New()
-			sse := bus.Subscribe(10, "", "")
+			sse := bus.Subscribe(10, monoflake.ID(1).String(), monoflake.ID(1).String())
 			tmpl := seedTemplate(t, db, 1, "0 9 1 1 *")
 
 			a := newInstance(t, ctrl, base.New(testConn{db}), 1, bus)

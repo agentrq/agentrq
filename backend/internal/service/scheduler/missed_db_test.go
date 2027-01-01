@@ -41,12 +41,6 @@ type server struct {
 func newServer(t *testing.T, d dialect) server {
 	t.Helper()
 	db := freshDB(t, d)
-	if err := db.Migrator().DropTable(&model.Workspace{}); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.AutoMigrate(&model.Workspace{}); err != nil {
-		t.Fatal(err)
-	}
 	archived := clock.Add(-30 * day)
 	for _, w := range []model.Workspace{{ID: 10, UserID: 1}, {ID: 20, UserID: 1, ArchivedAt: &archived}} {
 		if err := db.Create(&w).Error; err != nil {

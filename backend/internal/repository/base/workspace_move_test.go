@@ -442,6 +442,13 @@ func TestMovedMeanwhile(t *testing.T) {
 		if _, err := r.CreateTask(ctx, model.Task{ID: 701, WorkspaceID: rsOld, UserID: mvTo, Status: "notstarted"}); err != nil {
 			t.Errorf("a new task of its account's: %v", err)
 		}
+		down := errors.New("database unavailable")
+		if err := db.Callback().Query().Before("gorm:query").Register("test:down", func(tx *gorm.DB) { _ = tx.AddError(down) }); err != nil {
+			t.Fatal(err)
+		}
+		if err := ownedStill(db, rsOld, mvTo); !errors.Is(err, down) {
+			t.Errorf("whose it is not read: %v", err)
+		}
 	})
 }
 
@@ -450,7 +457,8 @@ func TestMovedMeanwhile(t *testing.T) {
 func TestMoveWorkspace_KeepsItsFinishedTasks(t *testing.T) {
 	forEachMoveDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
 		ctx, now := context.Background(), time.Now()
-		mustCreate(t, db, &model.Task{ID: 500, WorkspaceID: rsOld, UserID: rsUser, Status: "completed"})
+		mustCreate(t, db, &model.Task{ID: 500, WorkspaceID: rsOld, UserID: rsUser, Status: "completed"},
+			&model.FlatAttachment{ID: "flat1", UserID: rsUser}) // which no task of its names
 		db.Model(&model.Task{}).Where("id = 500").UpdateColumn("updated_at", now.AddDate(-1, 0, 0))
 		if _, err := r.MoveWorkspace(ctx, rsOld, rsUser, mvTo, allowed, asItWas); err != nil {
 			t.Fatal(err)
