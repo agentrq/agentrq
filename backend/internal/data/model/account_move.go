@@ -30,6 +30,9 @@ type AccountMoveRequest struct {
 	// SupervisorName is what the supervisor ToUserID had is called from now
 	// on, if it was ever used.
 	SupervisorName string
+	// EventRenamed is the body of the task taskID once the event it publishes
+	// goes by another name.
+	EventRenamed func(body, taskID, name, payloadGuidelines string) string
 }
 
 // MovedAccount is what an account's move leaves to do outside the database.

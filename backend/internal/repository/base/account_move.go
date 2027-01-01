@@ -18,7 +18,6 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/dataerr"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/accounts"
-	"github.com/agentrq/agentrq/backend/internal/service/eventinstruction"
 	"github.com/mustafaturan/monoflake"
 )
 
@@ -298,7 +297,7 @@ func moveAccount(tx *gorm.DB, m model.AccountMoveRequest, now, quietSince time.T
 		}
 		out.Renamed = append(out.Renamed, renamed...)
 	}
-	if err := renameInTasks(tx, from, out.Renamed); err != nil {
+	if err := renameInTasks(tx, m, out.Renamed); err != nil {
 		return out, err
 	}
 	if err := moveMachines(tx, &out, from, to); err != nil {
@@ -398,7 +397,7 @@ func leaveGitLab(tx *gorm.DB, out *model.MovedAccount, from, to int64) error {
 
 // renameInTasks has the tasks that publish an event which goes by another name
 // now say that one.
-func renameInTasks(tx *gorm.DB, from int64, renamed []model.RenamedRow) error {
+func renameInTasks(tx *gorm.DB, m model.AccountMoveRequest, renamed []model.RenamedRow) error {
 	for _, e := range renamed {
 		if e.Table != "events" {
 			continue
@@ -408,15 +407,14 @@ func renameInTasks(tx *gorm.DB, from int64, renamed []model.RenamedRow) error {
 			return err
 		}
 		var tasks []model.Task
-		if err := tx.Select("id", "body").Where("user_id = ? AND event_id = ?", from, e.ID).Find(&tasks).Error; err != nil {
+		if err := tx.Select("id", "body").Where("user_id = ? AND event_id = ?", m.UserID, e.ID).Find(&tasks).Error; err != nil {
 			return err
 		}
 		for _, t := range tasks {
-			id := monoflake.ID(t.ID).String()
-			if !eventinstruction.In(t.Body, id) {
+			body := m.EventRenamed(t.Body, monoflake.ID(t.ID).String(), e.To, event.PayloadGuidelines)
+			if body == t.Body {
 				continue
 			}
-			body := eventinstruction.Without(t.Body, id) + eventinstruction.Build(eventinstruction.Params{EventName: e.To, TaskID: id, PayloadGuidelines: event.PayloadGuidelines})
 			if err := tx.Model(&model.Task{}).Where("id = ?", t.ID).UpdateColumn("body", body).Error; err != nil {
 				return err
 			}

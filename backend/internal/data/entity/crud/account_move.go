@@ -31,6 +31,16 @@ type MoveAccountRequest struct {
 	By string
 }
 
+// MovedAccount is what moved of an account, for what is not in the database.
+type MovedAccount struct {
+	WorkspaceIDs, MachineIDs []int64
+	// DeletedWorkspaceID is the other account's supervisor nobody had used, and
+	// RenamedWorkspaceID the one that was; 0 for none.
+	DeletedWorkspaceID, RenamedWorkspaceID int64
+	// Renamed is how many things go by another name, as both had one of it.
+	Renamed int
+}
+
 // AccountMoveState is how far an account's move is.
 type AccountMoveState string
 

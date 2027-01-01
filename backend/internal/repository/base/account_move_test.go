@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,7 +17,6 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq/backend/internal/data/model"
-	"github.com/agentrq/agentrq/backend/internal/service/eventinstruction"
 )
 
 const (
@@ -27,7 +27,10 @@ const (
 
 func nobodyUsed(Tx, int64) (bool, error) { return false, nil }
 
-var amRequest = model.AccountMoveRequest{UserID: amFrom, ToUserID: amTo, Holder: "run", SupervisorName: "supervisor-old"}
+var amRequest = model.AccountMoveRequest{UserID: amFrom, ToUserID: amTo, Holder: "run", SupervisorName: "supervisor-old",
+	EventRenamed: func(body, taskID, name, payloadGuidelines string) string {
+		return strings.Replace(body, "publish a of "+taskID, "publish "+name+" of "+taskID+payloadGuidelines, 1)
+	}}
 
 // forEachAccountMoveDB has an account with a row in every table, one it goes to
 // that has nothing, and a third with a row in every table too.
@@ -359,10 +362,12 @@ func TestMoveAccount_AUsedSupervisorStays(t *testing.T) {
 func TestMoveAccount_ARenamedEventIsRenamedInItsTasks(t *testing.T) {
 	forEachAccountMoveDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
 		id := monoflake.ID(70).String()
-		said := eventinstruction.Build(eventinstruction.Params{EventName: "a", TaskID: id, PayloadGuidelines: "a"})
 		mustCreate(t, db, &model.Event{ID: 1, UserID: amTo, Name: "a"},
-			&model.Task{ID: 70, UserID: amFrom, WorkspaceID: amFrom, EventID: amFrom, Body: "do it" + said},
+			&model.Task{ID: 70, UserID: amFrom, WorkspaceID: amFrom, EventID: amFrom, Body: "publish a of " + id},
 			&model.Task{ID: 71, UserID: amFrom, WorkspaceID: amFrom, EventID: amFrom, Body: "says nothing"})
+		if err := db.Model(&model.Event{}).Where("id = ?", amFrom).UpdateColumn("payload_guidelines", ", with care").Error; err != nil {
+			t.Fatal(err)
+		}
 		holdMove(t, r)
 		if _, err := r.MoveAccount(context.Background(), amRequest, time.Now(), allowed, nobodyUsed); err != nil {
 			t.Fatal(err)
@@ -371,7 +376,7 @@ func TestMoveAccount_ARenamedEventIsRenamedInItsTasks(t *testing.T) {
 		if err := db.Model(&model.Task{}).Where("id IN (70, 71)").Order("id").Pluck("body", &bodies).Error; err != nil {
 			t.Fatal(err)
 		}
-		if want := "do it" + eventinstruction.Build(eventinstruction.Params{EventName: "a_2", TaskID: id, PayloadGuidelines: "a"}); len(bodies) != 2 || bodies[0] != want || bodies[1] != "says nothing" {
+		if want := "publish a_2 of " + id + ", with care"; len(bodies) != 2 || bodies[0] != want || bodies[1] != "says nothing" {
 			t.Errorf("the tasks say %q", bodies)
 		}
 	})
@@ -444,7 +449,7 @@ func TestMoveAccount_IsAllOrNothing(t *testing.T) {
 			&model.Workspace{ID: 61, UserID: amTo, Name: model.SupervisorWorkspaceName, CreatedAt: now, UpdatedAt: now},
 			&model.Workspace{ID: 62, UserID: amTo, Name: model.SupervisorWorkspaceName, CreatedAt: now, UpdatedAt: now.Add(time.Minute)},
 			&model.Event{ID: 1, UserID: amTo, Name: "a"}, &model.GitLabConnection{UserID: amTo}, &model.AgentTokenNumber{UserID: amTo, Number: 4},
-			&model.Task{ID: 70, UserID: amFrom, WorkspaceID: amFrom, EventID: amFrom, Body: "do it" + eventinstruction.Build(eventinstruction.Params{EventName: "a", TaskID: id})})
+			&model.Task{ID: 70, UserID: amFrom, WorkspaceID: amFrom, EventID: amFrom, Body: "publish a of " + id})
 		if err := db.Model(&model.AgentTokenNumber{}).Where("user_id = ?", amFrom).UpdateColumn("number", 3).Error; err != nil {
 			t.Fatal(err)
 		}
