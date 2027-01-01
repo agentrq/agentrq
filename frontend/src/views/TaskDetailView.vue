@@ -204,8 +204,7 @@
             <TaskTimeline class="@min-[48rem]:hidden" compact :transitions="timelineTransitions" :current-tone="taskStatusTone(task)" />
           </div>
 
-          <TaskBlockers v-if="!inMode" class="mb-1" :task="task" :workspace-id="workspaceId" :blocked-by="blockedBy" :blocks="blocks" :read-only="offline || readOnly" @changed="blockersChanged" @stale="readAround" />
-          <WaitingOnLabel v-else class="mb-1" :task="task" />
+          <WaitingOnLabel v-if="inMode" class="mb-1" :task="task" />
 
           <!-- The progress card the person pinned: here, out of the scrolling conversation, and still updated in place -->
           <A2uiPinnedCard v-for="m in [cardPins.pinnedCard(task.messages)].filter(Boolean)" :key="m.id" class="mb-1" :message="m" :workspace-id="workspaceId"
@@ -215,9 +214,10 @@
           <!-- The agent's plan, pinned here so it stays in view however long the conversation gets -->
           <TaskPlanPanel v-if="taskPlan" class="mb-1" :plan="taskPlan" :messages="task.messages || []" :disabled="offline || readOnly" @comment="commentOnPlan" />
 
-          <!-- Every link the task mentions. Pinned over the conversation where
-               there is room for it; here, under the plan, where there is not. -->
-          <TaskLinksPanel class="mb-1 @min-[48rem]:hidden" :task="task" :task-id="taskId" :pano-docs="panoDocs" @follow="recordUiAction(TELEMETRY_UI_TASK_LINK_OPEN, route)" />
+          <!-- The tasks it waits on, those that need it, and every link it
+               mentions. Pinned over the conversation where there is room for
+               it; here, under the plan, where there is not. -->
+          <TaskLinksPanel class="mb-1 @min-[48rem]:hidden" :task="task" :task-id="taskId" :pano-docs="panoDocs" :workspace-id="workspaceId" :blocked-by="blockedBy" :blocks="blocks" :read-only="offline || readOnly || inMode" @changed="blockersChanged" @stale="readAround" @follow="recordUiAction(TELEMETRY_UI_TASK_LINK_OPEN, route)" />
 
           <!-- Attachments -->
           <div v-if="task.attachments && task.attachments.length > 0" class="mt-8 flex flex-wrap gap-3">
@@ -908,7 +908,7 @@
       </ul>
     </div>
     <ChatMinimap v-if="minimapShown" class="flex shrink-0" :entries="minimapDots" :active-id="minimapActiveId" :paused="autoscrollPaused" @jump="jumpToMessageAndPause" @toggle-autoscroll="toggleAutoscroll" />
-    <TaskLinksPanel pinned class="hidden @min-[48rem]:flex absolute top-0 z-10 max-h-[calc(100%-0.5rem)] shadow-lg" :class="minimapShown ? 'right-10' : 'right-4'" :task="task" :task-id="taskId" :pano-docs="panoDocs" @follow="recordUiAction(TELEMETRY_UI_TASK_LINK_OPEN, route)" />
+    <TaskLinksPanel pinned class="hidden @min-[48rem]:flex absolute top-0 z-10 has-[[data-test=blocker-menu]]:z-30 max-h-[calc(100%-0.5rem)] shadow-lg" :class="minimapShown ? 'right-10' : 'right-4'" :task="task" :task-id="taskId" :pano-docs="panoDocs" :workspace-id="workspaceId" :blocked-by="blockedBy" :blocks="blocks" :read-only="offline || readOnly || inMode" @changed="blockersChanged" @stale="readAround" @follow="recordUiAction(TELEMETRY_UI_TASK_LINK_OPEN, route)" />
     </div>
 
     <!-- Tool call trajectory (replaces the chat area in place) -->
@@ -1197,8 +1197,8 @@ import SegmentedControl from '../components/SegmentedControl.vue';
 import { isCardMetadata } from '../a2ui/surface.js';
 import TaskPlanPanel from '../components/TaskPlanPanel.vue';
 import TaskLinksPanel from '../components/TaskLinksPanel.vue';
-import TaskBlockers from '../components/TaskBlockers.vue';
 import WaitingOnLabel from '../components/WaitingOnLabel.vue';
+import { mayChangeLinks } from '../composables/useTaskBlockers';
 import { coalesce } from '../composables/useWorkspaceOverview';
 import ChatMinimap from '../components/ChatMinimap.vue';
 import { minimapEntries, minimapWindow, useChatMinimap, useAutoscrollPause } from '../composables/useChatMinimap';
@@ -2842,6 +2842,13 @@ const readAround = coalesce(async () => {
 watch(() => task.value?.status, (status, previous) => {
   if (previous && !inMode.value) readAround();
 });
+// The account's stream: a task linked to this one may be in any workspace.
+const { connect: connectLinked, onEvent: onLinkedEvent } = useEventBus(undefined, { buffer: false });
+onLinkedEvent((ev) => {
+  if (!task.value || inMode.value) return;
+  if (mayChangeLinks(ev, taskId.value, [...blockedBy.value, ...blocks.value].map((t) => t.id))) readAround();
+});
+onMounted(connectLinked);
 
 // Global SSE listener to update local task state
 watch(events, (evts) => {

@@ -16,8 +16,6 @@ const api = vi.hoisted(() => ({ fetchGlobalTasks: vi.fn(), getTask: vi.fn(), upd
 vi.mock('../src/api', async (original) => ({ ...(await original()), ...api }));
 const saved = vi.hoisted(() => vi.fn());
 vi.mock('../src/composables/useCachedReads', async (original) => ({ ...(await original()), searchCachedTasks: (_db, q, options) => saved(q, options) }));
-const heard = vi.hoisted(() => new Set());
-vi.mock('../src/useEventBus', () => ({ useEventBus: () => ({ connect: vi.fn(), onEvent: (fn) => heard.add(fn) }) }));
 
 const { default: BlockerPicker } = await import('../src/components/BlockerPicker.vue');
 const { default: TaskBlockers } = await import('../src/components/TaskBlockers.vue');
@@ -57,7 +55,6 @@ const RECENT = [
 const listed = (tasks) => api.fetchGlobalTasks.mockImplementation(async ({ status }) => ({ tasks: tasks.filter((t) => status.split(',').includes(t.status)) }));
 beforeEach(() => {
   vi.clearAllMocks();
-  heard.clear();
   listed(RECENT);
   saved.mockResolvedValue([]);
 });
@@ -186,7 +183,7 @@ describe('the picker', () => {
   });
 });
 
-describe('the panel on the task page', () => {
+describe('the groups in the Links panel', () => {
   const T = { id: 't', status: 'notstarted', waitingOn: 1 };
   const BY = [{ id: 'a', workspaceId: 'w1', title: 'Build', status: 'completed' }, { id: 'b', workspaceId: 'w2', title: 'Pricing page', status: 'ongoing' }];
 
@@ -195,7 +192,7 @@ describe('the panel on the task page', () => {
     expect($(el, 'task-blocked-by').textContent).toContain('Waiting on 1');
     expect(all(el, 'blocker-chip').map((c) => c.querySelector('a').getAttribute('href'))).toEqual(['/workspaces/w1/tasks/a', '/workspaces/w2/tasks/b']);
     expect(all(el, 'blocker-chip')[0].querySelector('.line-through')).not.toBeNull();
-    expect($(el, 'needed-by-chip').getAttribute('href')).toBe('/workspaces/w1/tasks/z');
+    expect($(el, 'needed-by-chip').querySelector('a').getAttribute('href')).toBe('/workspaces/w1/tasks/z');
     for (const title of el.querySelectorAll('.truncate')) title.dispatchEvent(new MouseEvent('mouseenter'));
   });
 
@@ -218,18 +215,18 @@ describe('the panel on the task page', () => {
     expect($(el, 'blocker-add') || $(el, 'blocker-remove')).toBeNull();
     props.blockedBy = [];
     await settle();
-    expect($(el, 'task-blockers')).toBeNull();
+    expect($(el, 'task-blocked-by')).toBeNull();
     props.task = T;
     props.readOnly = true;
     await settle();
-    expect($(el, 'task-blockers')).toBeNull();
+    expect($(el, 'task-blocked-by') || $(el, 'task-blocks')).toBeNull();
     props.readOnly = false;
     props.task = { ...T, status: 'cron', cronSchedule: '0 9 * * *' };
     await settle();
-    expect($(el, 'task-blockers')).toBeNull();
+    expect($(el, 'task-blocked-by') || $(el, 'task-blocks')).toBeNull();
     props.task = T;
     await settle();
-    expect($(el, 'blocker-add').textContent).toContain('Wait for a task');
+    expect($(el, 'task-blocked-by').textContent).toMatch(/Waits on.*Add a task/);
   });
 
   it('offers no more than the server takes', async () => {
@@ -255,17 +252,50 @@ describe('the panel on the task page', () => {
     expect(api.updateTaskBlockers).toHaveBeenLastCalledWith('w1', 't', { removeTaskIds: ['a'] });
   });
 
-  it('asks for the links again when they may have changed, in any workspace', async () => {
+  it('makes another task wait on this one, or no longer, by changing that task', async () => {
+    const onChanged = vi.fn();
     const onStale = vi.fn();
-    await mount(TaskBlockers, { task: T, workspaceId: 'w1', blockedBy: BY, blocks: [{ id: 'z', workspaceId: 'w2', title: 'Post', status: 'notstarted' }], onStale });
-    const send = (type, payload) => heard.forEach((fn) => fn({ type, payload }));
-    send('reply.received', { id: 't' });
-    send('task.updated', { id: 'other' });
-    expect(onStale).not.toHaveBeenCalled();
-    send('task.updated', { id: 't' });
-    send('status.updated', { id: 'b' });
-    send('task.deleted', { id: 'z' });
-    expect(onStale).toHaveBeenCalledTimes(3);
+    api.updateTaskBlockers.mockResolvedValue({ task: { id: 'b' }, blockedBy: [], blocks: [] });
+    const blocks = [{ id: 'z', workspaceId: 'w2', title: 'Post', status: 'notstarted' }, { id: 'y', workspaceId: 'w2', title: 'Begun', status: 'ongoing' }];
+    const { el, props } = await mount(TaskBlockers, { task: { id: 't', status: 'ongoing' }, workspaceId: 'w1', blocks, onChanged, onStale });
+    // One that started can no longer be changed.
+    expect(all(el, 'needed-by-remove').map((b) => b.getAttribute('aria-label'))).toEqual(['Post no longer waits on this task']);
+    await click($(el, 'needed-by-remove'));
+    expect(api.updateTaskBlockers).toHaveBeenLastCalledWith('w2', 'z', { removeTaskIds: ['t'] });
+    await click($(el, 'needed-by-add'));
+    // Only those that have not started, so the ongoing ones are not even read.
+    expect(api.fetchGlobalTasks.mock.calls.map(([q]) => q.status)).toEqual(['notstarted,paused', 'cron']);
+    expect(all(el, 'blocker-option').map((o) => o.dataset.value)).toEqual(['b']);
+    await click($(el, 'blocker-option'));
+    expect(api.updateTaskBlockers).toHaveBeenLastCalledWith('w2', 'b', { addTaskIds: ['t'] });
+    // The answer is about the other task: this one is read again instead.
+    expect(onStale).toHaveBeenCalledTimes(2);
+    expect(onChanged).not.toHaveBeenCalled();
+    props.task = { id: 't', status: 'completed' };
+    await settle();
+    expect($(el, 'needed-by-add')).toBeNull();
+    props.task = { id: 't', status: 'ongoing' };
+    await settle();
+    expect($(el, 'needed-by-add')).not.toBeNull();
+    props.readOnly = true;
+    await settle();
+    expect($(el, 'needed-by-remove')).toBeNull();
+  });
+
+  it('offers on neither side a task linked on the other, which would be a loop', async () => {
+    const { el } = await mount(TaskBlockers, { task: T, workspaceId: 'w1', blockedBy: [RECENT[0]], blocks: [RECENT[1]] });
+    for (const add of ['blocker-add', 'needed-by-add']) {
+      await click($(el, add));
+      expect(all(el, 'blocker-option')).toEqual([]);
+      await click(document.body);
+    }
+  });
+
+  it('tells when a task is opened from it', async () => {
+    const onFollow = vi.fn();
+    const { el } = await mount(TaskBlockers, { task: T, workspaceId: 'w1', blockedBy: BY, blocks: BY, pinned: true, onFollow });
+    for (const chip of ['blocker-chip', 'needed-by-chip']) await click($(el, chip).querySelector('a'));
+    expect(onFollow).toHaveBeenCalledTimes(2);
   });
 
   it('shuts the menu when nothing more can be added', async () => {
