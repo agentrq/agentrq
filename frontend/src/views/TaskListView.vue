@@ -91,9 +91,9 @@
             <template v-for="(part, n) in partsOf(grp)" :key="part.id">
               <!-- In a section of several workspaces: whose the tasks under it are. -->
               <div v-if="!ofOneWorkspace" class="group/ws flex items-center gap-2 h-7 min-w-0 pr-2 text-xs font-medium text-gray-600 dark:text-zinc-300" :class="[indented(grp) ? 'pl-9' : 'pl-2', n > 0 && 'mt-1']" data-test="section-workspace">
-                <span class="size-5 shrink-0 rounded-full flex items-center justify-center bg-white dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700">
-                  <AgentLogo v-if="part.workspace?.agentClient?.name" :name="part.workspace.agentClient.name" :size="12" :class="part.workspace.agentConnected ? '' : 'grayscale opacity-60'" />
-                  <svg v-else class="size-3 text-gray-400 dark:text-zinc-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" :d="WORKSPACE_ICON" /></svg>
+                <span class="size-5 shrink-0 flex items-center justify-center">
+                  <AgentLogo v-if="part.workspace?.agentClient?.name" :name="part.workspace.agentClient.name" :size="16" :class="part.workspace.agentConnected ? '' : 'grayscale opacity-60'" />
+                  <svg v-else class="size-4 text-gray-400 dark:text-zinc-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" :d="WORKSPACE_ICON" /></svg>
                 </span>
                 <span class="min-w-0 truncate [text-box:trim-both_cap_alphabetic] py-1 -my-1">{{ part.workspace?.name || getWorkspaceName(part.id) }}</span>
                 <button v-if="part.workspace && !inMode && !part.workspace.archivedAt" type="button" :title="`New task in ${part.workspace.name}`" :aria-label="`New task in ${part.workspace.name}`" @click="router.push(`/workspaces/${part.id}/tasks/new`)" data-test="group-new-task"

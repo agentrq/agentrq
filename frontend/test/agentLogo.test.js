@@ -35,6 +35,8 @@ describe('AgentLogo', () => {
   it('draws a PNG icon, inverted on the dark theme when it is black on clear', () => {
     const mono = mount({ name: 'codex-acp Codex' }).querySelector('img')
     expect(mono.className).toContain('dark:invert')
+    // Its white ground is black then, and blended away.
+    expect(mono.className).toContain('dark:mix-blend-screen')
     expect(mono.style.transform).toBe('')
     app.unmount()
     const colour = mount({ name: 'gemini Gemini CLI' }).querySelector('img')
