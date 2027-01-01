@@ -5,51 +5,75 @@
 package ratelimit
 
 import (
-	"errors"
+	"context"
+	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/callingagent"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/clientip"
-
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
-	"github.com/golang-jwt/jwt/v5"
+	"github.com/mustafaturan/monoflake"
 )
 
-// tokens accepts "ses-<user>" as a session (the at cookie) and "tok-<user>"
-// as an MCP token, and nothing else.
-type tokens struct{ auth.TokenService }
+// Ids as AgentRQ spells them: a token's workspace is read only from one.
+var (
+	alice = monoflake.ID(101).String()
+	bob   = monoflake.ID(102).String()
+	api   = monoflake.ID(201).String()
+	web   = monoflake.ID(202).String()
+)
 
-func (tokens) ValidateSessionToken(s string) (*auth.Claims, error) {
-	return withPrefix(s, "ses-")
+var tokenSvc = auth.NewTokenService(auth.TokenConfig{APISecret: "api", MCPSecret: "mcp", Members: unasked{}})
+
+// unasked is the add-on that knows an account's members. The limiter runs on
+// every request, so it never asks it.
+type unasked struct{}
+
+func (unasked) Check(context.Context, string, string) error { panic("the limiter asked an add-on") }
+
+func (unasked) Gone(context.Context, string, string) <-chan struct{} {
+	panic("the limiter asked an add-on")
 }
 
-func (tokens) ValidateToken(s string) (*auth.Claims, error) {
-	return withPrefix(s, "tok-")
-}
-
-// "mbr-<user>" is a token a member made for alice's account.
-func (t tokens) AgentClaimsUnasked(token string) (*auth.Claims, error) {
-	if claims, err := withPrefix(token, "mbr-"); err == nil {
-		claims.Member, claims.Subject = claims.Subject, "alice"
-		return claims, nil
+func must(token string, err error) string {
+	if err != nil {
+		panic(err)
 	}
-	return t.ValidateToken(token)
+	return token
 }
 
-func withPrefix(s, prefix string) (*auth.Claims, error) {
-	if len(s) > 4 && s[:4] == prefix {
-		return &auth.Claims{RegisteredClaims: jwt.RegisteredClaims{Subject: s[4:]}}, nil
+// agent are the headers of user's agent in workspace.
+func agent(user, workspace string) map[string]string {
+	return map[string]string{"Authorization": "Bearer " + must(tokenSvc.CreateMCPToken(user, "", workspace, "access"))}
+}
+
+// browser are the headers of user's browser.
+func browser(user string) map[string]string {
+	return map[string]string{"Cookie": "at=" + must(tokenSvc.CreateToken(user, user, "", "", ""))}
+}
+
+func handler(enabled bool, limits Limits, next http.HandlerFunc) http.Handler {
+	return callingagent.Middleware(tokenSvc)(New(enabled, limits, tokenSvc, auth.NewAuthenticator(tokenSvc))(next))
+}
+
+func answersOK(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }
+
+func limited(limits Limits) http.Handler {
+	if limits.Window == 0 {
+		limits.Window = time.Minute
 	}
-	return nil, errors.New("invalid")
+	return handler(true, limits, answersOK)
 }
 
 func newHandler(perIP, perUser int) http.Handler {
-	ok := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
-	return New(true, perIP, perUser, time.Minute, tokens{}, auth.NewAuthenticator(tokens{}))(ok)
+	return limited(Limits{PerIP: perIP, PerUser: perUser})
 }
 
 func serve(h http.Handler, remote string, headers map[string]string) *httptest.ResponseRecorder {
@@ -77,7 +101,7 @@ func TestLimitsAnAnonymousPeer(t *testing.T) {
 
 func TestLimitsAUserAcrossAddresses(t *testing.T) {
 	h := newHandler(100, 2)
-	bearer := map[string]string{"Authorization": "Bearer tok-alice"}
+	bearer := browser(alice)
 	for i := 0; i < 2; i++ {
 		if w := serve(h, fmt.Sprintf("203.0.113.%d:4000", i), bearer); w.Code != http.StatusOK {
 			t.Fatalf("request %d: got %d", i+1, w.Code)
@@ -143,8 +167,7 @@ func TestATrustedProxysClientsAreCountedApart(t *testing.T) {
 }
 
 func TestDisabledPassesEverythingThrough(t *testing.T) {
-	ok := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
-	h := New(false, 1, 1, time.Minute, tokens{}, auth.NewAuthenticator(tokens{}))(ok)
+	h := handler(false, Limits{PerIP: 1, PerUser: 1, Window: time.Minute}, answersOK)
 	for i := 0; i < 5; i++ {
 		w := serve(h, "203.0.113.7:4000", nil)
 		if w.Code != http.StatusOK {
@@ -156,57 +179,29 @@ func TestDisabledPassesEverythingThrough(t *testing.T) {
 	}
 }
 
-func serveURL(h http.Handler, remote, target string, headers map[string]string) *httptest.ResponseRecorder {
-	r := httptest.NewRequest(http.MethodGet, target, nil)
-	r.RemoteAddr = remote
-	for k, v := range headers {
-		r.Header.Set(k, v)
+// A signed-in person is counted wherever their browser is.
+func TestCountsAUserFromTheCookie(t *testing.T) {
+	h := newHandler(100, 1)
+	w := serve(h, "203.0.113.1:4000", browser(bob))
+	if w.Code != http.StatusOK || w.Header().Get("X-RateLimit-Limit-User") != "1" || w.Header().Get("X-RateLimit-Limit") != "1" {
+		t.Fatalf("bob's first request: got %d, headers %v", w.Code, w.Header())
 	}
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, r)
-	return w
-}
-
-// The user is read from the at cookie, the bearer header or the token query
-// parameter; whichever names them, they share one quota.
-func TestCountsAUserFromCookieOrQuery(t *testing.T) {
-	h := newHandler(100, 2)
-
-	w := serve(h, "203.0.113.1:4000", map[string]string{"Cookie": "at=ses-bob"})
-	if w.Code != http.StatusOK {
-		t.Fatalf("first request as bob (cookie): got %d", w.Code)
+	if w := serve(h, "203.0.113.3:4000", browser(bob)); w.Code != http.StatusTooManyRequests || !strings.Contains(w.Body.String(), `"user ratelimited"`) {
+		t.Fatalf("bob's second request: got %d %s, want 429", w.Code, w.Body)
 	}
-	if got := w.Header().Get("X-RateLimit-Limit-User"); got != "2" {
-		t.Fatalf("a cookie user should get user headers, X-RateLimit-Limit-User = %q", got)
-	}
-
-	w = serveURL(h, "203.0.113.2:4000", "/?token=tok-bob", nil)
-	if w.Code != http.StatusOK {
-		t.Fatalf("second request as bob (query): got %d", w.Code)
-	}
-	if got := w.Header().Get("X-RateLimit-Remaining-User"); got != "0" {
-		t.Fatalf("X-RateLimit-Remaining-User = %q, want 0 after two requests as bob", got)
-	}
-
-	if w := serve(h, "203.0.113.3:4000", map[string]string{"Cookie": "at=ses-bob"}); w.Code != http.StatusTooManyRequests {
-		t.Fatalf("third request as bob: got %d, want 429", w.Code)
-	}
-
-	// A query token that does not validate leaves the request anonymous.
-	w = serveURL(h, "203.0.113.4:4000", "/?token=forged", nil)
-	if w.Code != http.StatusOK || w.Header().Get("X-RateLimit-Limit-User") != "" {
-		t.Fatalf("an invalid query token: got %d with user limit %q, want an anonymous 200", w.Code, w.Header().Get("X-RateLimit-Limit-User"))
+	// Refused for bob, it used up nothing of the address's.
+	if w := serve(h, "203.0.113.3:4000", nil); w.Header().Get("X-RateLimit-Remaining-IP") != "99" {
+		t.Fatalf("the address has %q left, want 99", w.Header().Get("X-RateLimit-Remaining-IP"))
 	}
 }
 
 // Once the window has passed, both the peer's and the user's counts start over.
 func TestQuotaResetsAfterTheWindow(t *testing.T) {
 	const window = 20 * time.Millisecond
-	ok := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
-	bearer := map[string]string{"Authorization": "Bearer tok-alice"}
+	bearer := browser(alice)
 
 	// One peer, so the peer's count is what limits.
-	h := New(true, 1, 100, window, tokens{}, auth.NewAuthenticator(tokens{}))(ok)
+	h := limited(Limits{PerIP: 1, PerUser: 100, Window: window})
 	if w := serve(h, "203.0.113.7:4000", nil); w.Code != http.StatusOK {
 		t.Fatalf("peer's first request: got %d", w.Code)
 	}
@@ -215,7 +210,7 @@ func TestQuotaResetsAfterTheWindow(t *testing.T) {
 	}
 
 	// One user from many peers, so the user's count is what limits.
-	u := New(true, 100, 1, window, tokens{}, auth.NewAuthenticator(tokens{}))(ok)
+	u := limited(Limits{PerIP: 100, PerUser: 1, Window: window})
 	if w := serve(u, "203.0.113.8:4000", bearer); w.Code != http.StatusOK {
 		t.Fatalf("user's first request: got %d", w.Code)
 	}
@@ -251,7 +246,7 @@ func TestTellsALimitedClientWhenToRetry(t *testing.T) {
 	}
 
 	u := newHandler(100, 1)
-	bearer := map[string]string{"Authorization": "Bearer tok-alice"}
+	bearer := browser(alice)
 	serve(u, "203.0.113.8:4000", bearer)
 	if got := serve(u, "203.0.113.9:4000", bearer).Header().Get("Retry-After"); !inWindow(got) {
 		t.Fatalf("user limit: Retry-After %q, want the rest of the minute", got)
@@ -269,16 +264,147 @@ func TestRetryAfterRoundsUpToAWholeSecond(t *testing.T) {
 	}
 }
 
-// A member's agent is counted as the member's, not as the account's owner.
-func TestLimitsAMembersAgentAsTheMember(t *testing.T) {
-	h := newHandler(100, 1)
-	for i, tc := range []struct {
-		token string
-		want  int
-	}{{"mbr-bob", http.StatusOK}, {"mbr-bob", http.StatusTooManyRequests}, {"tok-alice", http.StatusOK}, {"tok-bob", http.StatusTooManyRequests}} {
-		w := serve(h, "203.0.113.7:4000", map[string]string{"Authorization": "Bearer " + tc.token})
-		if w.Code != tc.want {
-			t.Errorf("request %d with %s: got %d, want %d", i+1, tc.token, w.Code, tc.want)
+const home = "203.0.113.7:4000"
+
+// expect sends each request in turn from one address.
+func expect(t *testing.T, h http.Handler, steps ...step) {
+	t.Helper()
+	for i, s := range steps {
+		if w := serve(h, home, s.headers); w.Code != s.want {
+			t.Errorf("request %d, %s: got %d, want %d", i+1, s.name, w.Code, s.want)
+		}
+	}
+}
+
+type step struct {
+	name    string
+	headers map[string]string
+	want    int
+}
+
+// A busy agent stops itself, and neither the person's other agents nor their
+// browser beside it.
+func TestEachAgentHasALimitOfItsOwn(t *testing.T) {
+	expect(t, limited(Limits{PerIP: 100, PerUser: 1, PerUserAgents: 100}),
+		step{"alice's agent in api", agent(alice, api), http.StatusOK},
+		step{"the same agent again", agent(alice, api), http.StatusTooManyRequests},
+		step{"her agent in web", agent(alice, web), http.StatusOK},
+		step{"her browser", browser(alice), http.StatusOK},
+		step{"her browser again", browser(alice), http.StatusTooManyRequests},
+	)
+}
+
+// Making more workspaces gets nobody past the limit for all their agents, and
+// what an agent's own limit refuses does not count towards it.
+func TestAllAgentsOfAPersonShareALimit(t *testing.T) {
+	third := monoflake.ID(203).String()
+	expect(t, limited(Limits{PerIP: 100, PerUser: 100, PerAgent: 1, PerUserAgents: 2}),
+		step{"alice's agent in api", agent(alice, api), http.StatusOK},
+		step{"the same agent again", agent(alice, api), http.StatusTooManyRequests},
+		step{"her agent in web", agent(alice, web), http.StatusOK},
+		step{"her third agent", agent(alice, third), http.StatusTooManyRequests},
+		step{"bob's agent", agent(bob, third), http.StatusOK},
+		step{"alice's browser", browser(alice), http.StatusOK},
+	)
+}
+
+// Agents on one machine share its address, with each other and with a browser.
+func TestAgentsUseUpNothingOfTheirAddress(t *testing.T) {
+	h := newHandler(1, 100)
+	for range 5 {
+		w := serve(h, home, agent(alice, api))
+		if w.Code != http.StatusOK || w.Header().Get("X-RateLimit-Limit-IP") != "" {
+			t.Fatalf("an agent: got %d, address limit %q", w.Code, w.Header().Get("X-RateLimit-Limit-IP"))
+		}
+	}
+	expect(t, h, step{"a browser beside them", browser(alice), http.StatusOK}, step{"a request with no token", nil, http.StatusTooManyRequests})
+	expect(t, h, step{"an agent of an address past its limit", agent(alice, api), http.StatusOK})
+}
+
+// A teammate's agent is counted as theirs: in the same workspace it takes
+// nothing of the owner's agent.
+func TestAMembersAgentIsCountedAsTheMembers(t *testing.T) {
+	bobs := map[string]string{"Authorization": "Bearer " + must(tokenSvc.CreateMCPToken(alice, auth.Member(bob), api, "access"))}
+	expect(t, limited(Limits{PerIP: 100, PerUser: 1, PerUserAgents: 1}),
+		step{"bob's agent for alice's account", bobs, http.StatusOK},
+		step{"the same again", bobs, http.StatusTooManyRequests},
+		step{"alice's agent in the same workspace", agent(alice, api), http.StatusOK},
+		step{"bob's agent on his own account", agent(bob, web), http.StatusTooManyRequests},
+	)
+}
+
+// Unset, the new limits follow the one per user, whatever a server set it to:
+// no agent may send less than while it shared that one.
+func TestUnsetAgentLimitsFollowTheUsers(t *testing.T) {
+	for _, tc := range []struct{ set, want Limits }{
+		{Limits{PerUser: 600}, Limits{PerUser: 600, PerAgent: 600, PerUserAgents: 3000}},
+		{Limits{PerUser: 5000, PerAgent: 10}, Limits{PerUser: 5000, PerAgent: 10, PerUserAgents: 25000}},
+		{Limits{PerUser: 60, PerUserAgents: 60}, Limits{PerUser: 60, PerAgent: 60, PerUserAgents: 60}},
+		{Limits{PerUser: 0}, Limits{}},
+		{Limits{PerUser: math.MaxInt}, Limits{PerUser: math.MaxInt, PerAgent: math.MaxInt, PerUserAgents: math.MaxInt}},
+	} {
+		if got := tc.set.filled(); got != tc.want {
+			t.Errorf("%+v filled is %+v, want %+v", tc.set, got, tc.want)
+		}
+	}
+}
+
+// Past either limit an agent is told what to do, before anything reads its
+// request, whichever way it presents its token.
+func TestARefusedAgentIsToldWhatToDoBeforeAnyWork(t *testing.T) {
+	token := must(tokenSvc.CreateMCPToken(alice, "", api, "access"))
+	for name, tc := range map[string]struct {
+		limits Limits
+		want   string
+	}{
+		"its own limit":        {Limits{PerIP: 100, PerUser: 100, PerAgent: 1}, "Too many requests from this agent. Nothing was done. Wait 60 seconds, then send the same call again."},
+		"all agents' together": {Limits{PerIP: 100, PerUser: 100, PerUserAgents: 1}, "Too many requests from all of this person's agents together. Nothing was done. Wait 60 seconds, then send the same call again."},
+	} {
+		for way, target := range map[string]string{"header": "/mcp/workspace", "query": "/mcp/workspace?token=" + token} {
+			t.Run(name+"/"+way, func(t *testing.T) {
+				served := 0
+				tc.limits.Window = time.Minute
+				h := handler(true, tc.limits, func(w http.ResponseWriter, _ *http.Request) { served++ })
+				send := func() (*httptest.ResponseRecorder, *strings.Reader) {
+					body := strings.NewReader("{}")
+					r := httptest.NewRequest(http.MethodPost, target, body)
+					if way == "header" {
+						r.Header.Set("Authorization", "Bearer "+token)
+					}
+					w := httptest.NewRecorder()
+					h.ServeHTTP(w, r)
+					return w, body
+				}
+				send()
+				w, body := send()
+				var got struct{ Error struct{ Message string } }
+				if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+					t.Fatal(err)
+				}
+				if w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") != "60" || got.Error.Message != tc.want {
+					t.Errorf("got %d, Retry-After %q, %q", w.Code, w.Header().Get("Retry-After"), got.Error.Message)
+				}
+				if served != 1 || body.Len() != 2 {
+					t.Errorf("served %d requests, want 1; %d bytes of the refused body unread, want 2", served, body.Len())
+				}
+			})
+		}
+	}
+}
+
+// An agent's headers show both of its limits, and first the one it meets first.
+func TestAnAgentsHeadersShowTheTighterLimit(t *testing.T) {
+	h := limited(Limits{PerIP: 100, PerUser: 100, PerAgent: 3, PerUserAgents: 4})
+	serve(h, home, agent(alice, web))
+	serve(h, home, agent(alice, web))
+	got := serve(h, home, agent(alice, api)).Header()
+	for name, want := range map[string]string{
+		"X-RateLimit-Limit-Agent": "3", "X-RateLimit-Remaining-Agent": "2",
+		"X-RateLimit-Limit-Agents": "4", "X-RateLimit-Remaining-Agents": "1",
+		"X-RateLimit-Limit": "4", "X-RateLimit-Remaining": "1",
+	} {
+		if got.Get(name) != want {
+			t.Errorf("%s is %q, want %s", name, got.Get(name), want)
 		}
 	}
 }

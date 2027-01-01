@@ -277,6 +277,16 @@ older code during a rolling deploy reads only the audience. Read it with
 `auth.WorkspaceOf`, which also takes tokens minted before `wid`; it answers for
 a supervisor launch token too, so still check the token's type.
 
+## An agent's requests are counted by its token, not its address
+
+`middleware/callingagent` reads the token before both throttles: many agents
+share one address, with their person's browser. It takes only a token with an
+agent's audience, as an OAuth client id is signed with the same key and anybody
+may register one. It reads no database and asks no add-on, since it runs before
+the flood guard can block. It runs only with the rate limiter on, or nothing
+would limit an agent. An agent is keyed by person and workspace: by workspace
+alone, teammates' agents there would share what each had.
+
 ## `/mcp/workspace` is one URL for every workspace
 
 The token alone names the workspace (`handler/mcp/static.go`).

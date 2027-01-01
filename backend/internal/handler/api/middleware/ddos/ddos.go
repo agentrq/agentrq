@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/callingagent"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/clientip"
 	zlog "github.com/rs/zerolog/log"
 )
@@ -54,6 +55,13 @@ func New(enabled bool, maxRequestsPerSecond int, blockDuration time.Duration) fu
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// The rate limiter counts agents, each on its own: many share an
+			// address, and may all start in the same second.
+			if _, ok := callingagent.Of(r); ok {
+				next.ServeHTTP(w, r)
+				return
+			}
+
 			ip := clientip.FromRequest(r)
 
 			now := time.Now()

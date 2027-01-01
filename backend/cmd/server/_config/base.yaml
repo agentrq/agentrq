@@ -138,18 +138,25 @@ webPush:
 
 # Per client address: past maxRequestsPerSecond in one second, every request is
 # refused for blockDuration. A first visit to the web app, with its service
-# worker's precache, is about 35 requests in under a second.
+# worker's precache, is about 35 requests in under a second. Requests with a
+# valid agent token are left out while the rate limit below is on.
 ddos:
   enabled: ${AGENTRQ_DDOS_ENABLED:true}
   maxRequestsPerSecond: ${AGENTRQ_DDOS_MAX_REQ_PER_SEC:200}
   blockDuration: ${AGENTRQ_DDOS_BLOCK_DURATION:1m}
 
-# Per client address, and per signed-in user, in each window. Agents' MCP calls
-# from one machine share its address.
+# Per client address, and per signed-in user, in each window. Requests with a
+# valid agent token count towards neither, but per agent (one user's in one
+# workspace) and for all agents of one user together. At 0, maxPerAgent is
+# maxPerUser, and maxPerUserAgents is 5 times maxPerUser. If you lowered
+# maxPerUser to protect a small server: one user's browser and agents together
+# may send up to 6 times that number; set maxPerUserAgents to bring it down.
 ratelimit:
   enabled: ${AGENTRQ_RATELIMIT_ENABLED:true}
   maxPerIP: ${AGENTRQ_RATELIMIT_MAX_PER_IP:1200}
   maxPerUser: ${AGENTRQ_RATELIMIT_MAX_PER_USER:600}
+  maxPerAgent: ${AGENTRQ_RATELIMIT_MAX_PER_AGENT:0}
+  maxPerUserAgents: ${AGENTRQ_RATELIMIT_MAX_PER_USER_AGENTS:0}
   window: ${AGENTRQ_RATELIMIT_WINDOW:60s}
 
 # Who the throttles count. The header is believed only from these proxies

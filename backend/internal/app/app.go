@@ -71,6 +71,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/data/writepass"
 	handlerapi "github.com/agentrq/agentrq/backend/internal/handler/api"
+	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/callingagent"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/clientip"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/ddos"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/leasegate"
@@ -205,10 +206,13 @@ type (
 			BlockDuration        time.Duration `yaml:"blockDuration"`
 		} `yaml:"ddos"`
 		Ratelimit struct {
-			Enabled    bool          `yaml:"enabled"`
-			MaxPerIP   int           `yaml:"maxPerIP"`
-			MaxPerUser int           `yaml:"maxPerUser"`
-			Window     time.Duration `yaml:"window"`
+			Enabled    bool `yaml:"enabled"`
+			MaxPerIP   int  `yaml:"maxPerIP"`
+			MaxPerUser int  `yaml:"maxPerUser"`
+			// Zero follows MaxPerUser, for these two.
+			MaxPerAgent      int           `yaml:"maxPerAgent"`
+			MaxPerUserAgents int           `yaml:"maxPerUserAgents"`
+			Window           time.Duration `yaml:"window"`
 		} `yaml:"ratelimit"`
 		// The proxies whose client-address header is believed, and that header.
 		Network struct {
@@ -1412,9 +1416,17 @@ func New(cfg Config) (*App, error) {
 	finalRouter = maintenancegate.New(complete, deployment.CoreMCPHosts(), tokenSvc.MintedMCPSession)(finalRouter)
 	// By the server's own check, never the add-on's: this runs on every request,
 	// static files too, and only asks whose it is.
-	finalRouter = ratelimit.New(cfg.Ratelimit.Enabled, cfg.Ratelimit.MaxPerIP, cfg.Ratelimit.MaxPerUser, cfg.Ratelimit.Window, tokenSvc, addOnSvc.authn)(finalRouter)
+	finalRouter = ratelimit.New(cfg.Ratelimit.Enabled, ratelimit.Limits{
+		PerIP: cfg.Ratelimit.MaxPerIP, PerUser: cfg.Ratelimit.MaxPerUser,
+		PerAgent: cfg.Ratelimit.MaxPerAgent, PerUserAgents: cfg.Ratelimit.MaxPerUserAgents,
+		Window: cfg.Ratelimit.Window,
+	}, tokenSvc, addOnSvc.authn)(finalRouter)
 	floodGuard := ddos.New(cfg.Ddos.Enabled, cfg.Ddos.MaxRequestsPerSecond, cfg.Ddos.BlockDuration)
 	finalRouter = floodGuard(finalRouter)
+	// With the rate limiter off, agents stay in the flood guard's count.
+	if cfg.Ratelimit.Enabled {
+		finalRouter = callingagent.Middleware(tokenSvc)(finalRouter)
+	}
 	finalRouter = clients.Middleware(finalRouter)
 	// Cluster mode only: off, there is no listener, set or middleware.
 	if cfg.Cluster.Enabled {

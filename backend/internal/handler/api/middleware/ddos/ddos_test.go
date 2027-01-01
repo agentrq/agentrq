@@ -11,7 +11,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/callingagent"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/clientip"
+	"github.com/agentrq/agentrq/backend/internal/service/auth"
+	"github.com/mustafaturan/monoflake"
 )
 
 func serve(h http.Handler, remote string, headers map[string]string) int {
@@ -165,4 +168,32 @@ func TestRetryAfterRoundsUpToAWholeSecond(t *testing.T) {
 			t.Errorf("retryAfter(%v) = %q, want %q", d, got, want)
 		}
 	}
+}
+
+// Agents of one machine may all start in the same second: with a valid token
+// they neither get their address blocked nor wait out its block, and a made-up
+// token does both.
+func TestAgentsAreLeftToTheRateLimiter(t *testing.T) {
+	tokens := auth.NewTokenService(auth.TokenConfig{APISecret: "api", MCPSecret: "mcp"})
+	token, err := tokens.CreateMCPToken(monoflake.ID(1).String(), "", monoflake.ID(2).String(), "access")
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent := map[string]string{"Authorization": "Bearer " + token}
+	h := callingagent.Middleware(tokens)(newHandler(3))
+	send := func(name string, headers map[string]string, want int) {
+		t.Helper()
+		if code := serve(h, "203.0.113.7:4000", headers); code != want {
+			t.Errorf("%s: got %d, want %d", name, code, want)
+		}
+	}
+	for range 20 {
+		send("an agent", agent, http.StatusOK)
+	}
+	for range 3 {
+		send("a made-up token", map[string]string{"Authorization": "Bearer " + token + "x"}, http.StatusOK)
+	}
+	send("a made-up token over the rate", map[string]string{"Authorization": "Bearer " + token + "x"}, http.StatusTooManyRequests)
+	send("a browser while blocked", nil, http.StatusTooManyRequests)
+	send("an agent while blocked", agent, http.StatusOK)
 }
