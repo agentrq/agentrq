@@ -1,21 +1,22 @@
 # desktop/
 
-The AgentRQ desktop app is built in
-[agentrq/agentrq-desktop](https://github.com/agentrq/agentrq-desktop), on Tauri.
-It pins this repository as a submodule and builds from it. This folder holds the
-parts it takes from here:
+The AgentRQ desktop app is a native Rust app, drawn with GPUI, in
+[agentrq/agentrq-desktop](https://github.com/agentrq/agentrq-desktop). Nothing in
+this folder runs in it. Up to v0.38.0 the app showed this repository's web app in
+a webview, and this folder holds what it took for that, which the native app is
+still checked against:
 
-| Path | What the app does with it |
+| Path | What it is for now |
 |---|---|
-| `src/renderer/` | The renderer entry: the same `createAgentRQApp` from `frontend/src/app.js` that the browser runs |
-| `src/contract.js` | The `window.agentrq` contract: each member, the command it invokes or the event it listens to, and the payload keys. The app's bridge is tested against it member for member |
+| `src/contract.js` | The list of what the page could ask of the desktop shell (`window.agentrq`). The native app's tests compare its own features with it, member for member |
+| `src/renderer/` | The page that started the web app in the desktop shell. The native app's visual comparisons build from it |
 | `src/copyright.js`, `scripts/copyright.mjs` | The repository-wide copyright check (`Copyright` workflow) |
 | `src/version.js`, `scripts/check-versions.mjs` | The check that desktop, frontend and backend versions agree |
 
-A change here reaches the app when agentrq-desktop next moves its pin; CI in
-this repository cannot see it break the app, and no workflow here runs these
-tests, so run them before pushing a change to this folder. See
-[`docs/agents/desktop.md`](../docs/agents/desktop.md).
+agentrq-desktop pins this repository as a submodule. A release here that changes
+this folder or `frontend/` waits there for somebody to port what is needed. No
+workflow here runs these tests, so run them before pushing a change to this
+folder. See [`docs/agents/desktop.md`](../docs/agents/desktop.md).
 
 ```bash
 cd desktop && npm install

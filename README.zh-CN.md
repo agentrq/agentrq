@@ -132,10 +132,10 @@ AgentRQ 采用前后端分离和 MCP 服务层组合的架构。
 
 ### Desktop
 
-- 桌面端直接复用 Web 端的同一套 Vue 组件与路由，两者不会出现功能差异。
-- 系统级通知：窗口在后台时也能收到 Agent 的动态，并在 Dock / 任务栏显示未读数。
+- 原生应用：使用 Rust 编写，界面由 GPUI 绘制，代码位于 [agentrq/agentrq-desktop](https://github.com/agentrq/agentrq-desktop)。只有附件预览和侧边栏浏览器使用网页内容。
+- 系统级通知：窗口在后台时也能收到 Agent 的动态；macOS 在 Dock 上显示未读数，托盘图标显示未读圆点。
 - 托盘图标、全局快捷键（`Cmd/Ctrl+Shift+N` 新建任务）、`agentrq-tauri://` 深链接。
-- 自动更新：后台检查并下载，重启后生效。
+- 更新：后台检查新版本，点击 **Update now** 后下载、校验签名并安装。`.deb` 需手动安装新版本。
 
 更多设计细节见 [ARCHITECTURE.md](ARCHITECTURE.md)。
 
@@ -165,7 +165,7 @@ irm https://agentrq.com/install.ps1 | iex
 
 手动下载的构建在 macOS 与 Windows 首次启动时可能会有安全提示；用上面的安装命令可在 macOS 上避免。安装、连接服务端与常见问题详见[桌面端指南](docs/DESKTOP.md)。
 
-桌面端基于 Tauri，在 [agentrq/agentrq-desktop](https://github.com/agentrq/agentrq-desktop) 中由本仓库的前端构建，从源码运行的方法见其 README。
+桌面端自 v1.2.0 起是用 Rust 编写的原生应用，不再使用本仓库的前端。从更早的版本升级后，需要在每个 Profile 中重新登录一次，并重新设置静音等本地偏好；应用不再支持扩展。从源码构建的方法见 [agentrq/agentrq-desktop](https://github.com/agentrq/agentrq-desktop)。
 
 ## Chrome 扩展
 

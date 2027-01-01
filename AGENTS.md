@@ -21,8 +21,8 @@ index: the detail lives in `docs/agents/`, one note per subsystem.
 
 - `backend/` — Go backend (Fiber HTTP, GORM, MCP server)
 - `backend/addon` — the public API of **add-ons**, features an admin turns on, each in a repository of its own (Teams, Projects and Webhooks: [agentrq/agentrq-pro](https://github.com/agentrq/agentrq-pro)) and registered here and in `frontend/src/addons.js` (see [the note](docs/agents/addons.md))
-- `frontend/` — Vue3 frontend, and the single source of UI for **both** the web and desktop builds
-- `desktop/` — the code the desktop app (agentrq/agentrq-desktop, Tauri) builds from here: its renderer entry and the `window.agentrq` bridge contract
+- `frontend/` — Vue3 frontend: the web app, which the Chrome extension also shows. The desktop app draws its own screens
+- `desktop/` — what the native desktop app (agentrq/agentrq-desktop, Rust) is checked against, left from when it ran the web app: the `window.agentrq` contract and its renderer entry. Also the copyright and version checks
 - `daemon/` — `agentrqd`, which runs agents on somebody's machine. A **separate Go module**, wired in with a `replace` directive, and **Apache-2.0**: it must never import the AGPL `backend/`
 - `wasm-hooks/` — the built-in event hooks (WebAssembly, built for `wasip1`) and the Go SDK for writing one. A **separate Go module** and **Apache-2.0**, like `daemon/`. Not `hooks/`: a root folder by that name would ship inside the Gemini extension
 - `installers/` — the desktop and `agentrqd` install scripts (Apache-2.0); agentrq.com serves agentrq-landing's copy of each
@@ -35,16 +35,12 @@ index: the detail lives in `docs/agents/`, one note per subsystem.
 
 Each line says what the note will stop you getting wrong.
 
-- **[Desktop app](docs/agents/desktop.md)** — `desktop/`, and *any* frontend
-  change, since the desktop app renders the same Vue app. Why a cross-origin
-  API call can never carry the auth cookie, why `window.agentrq` is one file
-  member for member, and two traps that leave no trace in source — Tailwind's
-  scan root and the macOS title bar.
-- **The desktop app lives in
-  [agentrq/agentrq-desktop](https://github.com/agentrq/agentrq-desktop)**, with
-  its notes. It pins this repository and builds `frontend/`,
-  `desktop/src/renderer` and `desktop/src/contract.js` as they are, so a change
-  there can break it; CI here cannot tell you.
+- **[Desktop app](docs/agents/desktop.md)** — `desktop/`, a screen, an API
+  response. The desktop app is native Rust in
+  [agentrq/agentrq-desktop](https://github.com/agentrq/agentrq-desktop) and runs
+  no code from here, so a changed screen has to be ported there, a renamed
+  response field breaks installed apps, and a renamed icon stops its build; CI
+  here cannot tell you. Also why an absolute API URL carries no auth cookie.
 - **[Machines and the daemon](docs/agents/machines-and-daemon.md)** — `daemon/`,
   the machines pages, terminals. Why a reconnect must not kill the agents and a
   shutdown must; why the browser names no session; why the terminal socket
@@ -228,8 +224,8 @@ area they belong to — while adding a route, or a single API call.
   server that sends no `updatesKeepOmitted` empties what it is not sent.
 - **Never introduce an absolute API URL in the frontend.** It addresses the API
   with same-origin relative URLs and authenticates with the `at` cookie; an
-  absolute URL works in the browser and breaks the desktop app, where it becomes
-  a cross-origin request with no cookie. `terminalSocketUrl` and `serverOrigin`
+  absolute URL works at the address you tried and breaks at the server's others,
+  where it is a cross-origin request with no cookie. `terminalSocketUrl` and `serverOrigin`
   are the only exceptions, for a reason given in
   [the daemon note](docs/agents/machines-and-daemon.md).
 - **A new dependency starts at its latest release**, and its range floor is
