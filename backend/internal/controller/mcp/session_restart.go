@@ -70,7 +70,10 @@ func (ps *WorkspaceServer) sessionGone(ctx context.Context, sessID string, info 
 	ps.goneMu.Lock()
 	defer ps.goneMu.Unlock()
 	maps.DeleteFunc(ps.gone, func(_ lostID, g *goneSession) bool { return time.Since(g.at) > reconnectGrace })
-	if ps.gone[id] != nil {
+	if g := ps.gone[id]; g != nil {
+		if g.next == "" {
+			g.at = time.Now() // its client did not start over the last time
+		}
 		return
 	}
 	if ps.gone == nil {

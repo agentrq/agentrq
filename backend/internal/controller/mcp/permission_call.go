@@ -68,7 +68,7 @@ type permissionCall struct {
 	cardID  int64  // its card's message id, 0 for none
 	session string // the connection waiting for the answer
 	key     string // agentKey of who asked last
-	// wasOn are the tasks the lost sessions it was asked on were on: see
+	// wasOn are the tasks that other sessions it was asked on were on: see
 	// eachAllows.
 	wasOn []int64
 	asks  int // how often it was asked, the last time by session
@@ -142,23 +142,28 @@ func (ps *WorkspaceServer) outstandingCalls(taskID int64) []*permissionCall {
 // that one asked something else under its id, which would get its answer.
 func (ps *WorkspaceServer) fileCall(ctx context.Context, session string, taskID int64, p agentlink.PermissionRequest, own bool) (call *permissionCall, ask int, filed bool, older []*permissionCall) {
 	on, _ := ps.mappedTask(session)
+	same := func(c *permissionCall) bool {
+		return c.p.SameCall(p) && (taskID == 0 || c.taskID == 0 || c.taskID == taskID)
+	}
 	ps.confirmingMu.Lock()
 	defer ps.confirmingMu.Unlock()
 	ps.callsMu.Lock()
 	defer ps.callsMu.Unlock()
 	now := ps.sessionNow(ctx, session)
+	lastAnswer := func(v *unheardVerdict) bool { return v.sessID == now && v.requestID == p.RequestID }
 	late := now != session && !slices.ContainsFunc(ps.calls, func(c *permissionCall) bool {
-		return c.session == now && c.p.RequestID == p.RequestID && !c.p.SameCall(p)
+		return c.session == now && c.p.RequestID == p.RequestID && !same(c)
 	}) && !slices.ContainsFunc(ps.unheard, func(v *unheardVerdict) bool {
-		return v.sessID == now && v.requestID == p.RequestID && (v.call == nil || !v.call.p.SameCall(p))
+		return lastAnswer(v) && (v.call == nil || !same(v.call))
 	})
 	if late {
 		session = now
+		ps.unheard = slices.DeleteFunc(ps.unheard, lastAnswer) // it is asked anew
 	}
 	for _, c := range ps.calls {
 		switch {
 		case c.p.RequestID != p.RequestID:
-		case call == nil && c.p.SameCall(p) && (!own || c.session == session) && (taskID == 0 || c.taskID == 0 || c.taskID == taskID):
+		case call == nil && same(c) && (!own || c.session == session):
 			call = c
 		case c.session == session:
 			c.replacedAt = c.asks
@@ -173,6 +178,10 @@ func (ps *WorkspaceServer) fileCall(ctx context.Context, session string, taskID 
 	}
 	if call.taskID == 0 {
 		call.taskID = taskID
+	}
+	if !filed && call.session != session {
+		was, _ := ps.mappedTask(call.session)
+		call.wasOn = append(call.wasOn, was)
 	}
 	call.session = session
 	if key := agentKey(ctx); key != "" { // none for a sender not checked

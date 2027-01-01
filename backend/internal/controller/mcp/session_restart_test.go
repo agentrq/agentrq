@@ -394,30 +394,58 @@ func TestAMovedRequestIsStillInDoubt(t *testing.T) {
 }
 
 // A late request stays on the lost session when the new one asked something
-// else under its id, open or answered: that one would get its answer.
+// else under its id, open or answered: that one would get its answer. An answer
+// it had before is not given again, as it is asked anew.
 func TestALateRequestLeavesANewerOneUnderItsIDAlone(t *testing.T) {
 	ctx, key := withToken(tokenOf("", 1)), agentKey(withToken(tokenOf("", 1)))
 	late := agentlink.PermissionRequest{RequestID: "1", ToolName: "Bash"}
-	newer := &permissionCall{session: "new", p: agentlink.PermissionRequest{RequestID: "1", ToolName: "Write"}}
+	another := &permissionCall{session: "new", p: agentlink.PermissionRequest{RequestID: "1", ToolName: "Write"}}
+	elsewhere := &permissionCall{session: "new", p: late, taskID: 43}
+	answered := func(session string, call *permissionCall) *WorkspaceServer {
+		return &WorkspaceServer{unheard: []*unheardVerdict{{sessID: session, requestID: "1", call: call}}}
+	}
+	open := func(call *permissionCall) *WorkspaceServer {
+		return &WorkspaceServer{calls: []*permissionCall{call}}
+	}
 	for name, c := range map[string]struct {
 		ps   *WorkspaceServer
 		want string
+		kept int // answers
 	}{
-		"nothing":              {&WorkspaceServer{}, "new"},
-		"open":                 {&WorkspaceServer{calls: []*permissionCall{newer}}, "old"},
-		"answered":             {&WorkspaceServer{unheard: []*unheardVerdict{{sessID: "new", requestID: "1", call: newer}}}, "old"},
-		"answered, not known":  {&WorkspaceServer{unheard: []*unheardVerdict{{sessID: "new", requestID: "1"}}}, "old"},
-		"the same, answered":   {&WorkspaceServer{unheard: []*unheardVerdict{{sessID: "new", requestID: "1", call: &permissionCall{p: late}}}}, "new"},
-		"answered for another": {&WorkspaceServer{unheard: []*unheardVerdict{{sessID: "another", requestID: "1", call: newer}}}, "new"},
+		"nothing":                            {&WorkspaceServer{}, "new", 0},
+		"another command":                    {open(another), "old", 0},
+		"the same on another task":           {open(elsewhere), "old", 0},
+		"another command, answered":          {answered("new", another), "old", 1},
+		"the same on another task, answered": {answered("new", elsewhere), "old", 1},
+		"not known, answered":                {answered("new", nil), "old", 1},
+		"the same, answered":                 {answered("new", &permissionCall{p: late, taskID: 42}), "new", 0},
+		"another session's, answered":        {answered("another", another), "new", 1},
 	} {
 		c.ps.gone = map[lostID]*goneSession{{"old", key}: {next: "new", moved: true}}
-		call, _, _, older := c.ps.fileCall(ctx, "old", 0, late, false)
-		if call.session != c.want || len(older) != 0 || call.key != key {
-			t.Errorf("%s: filed for %q, closing %d, want %q", name, call.session, len(older), c.want)
+		call, _, _, older := c.ps.fileCall(ctx, "old", 42, late, false)
+		if call.session != c.want || len(older) != 0 || call.key != key || len(c.ps.unheard) != c.kept {
+			t.Errorf("%s: filed for %q, closing %d, %d answers kept, want %q and %d", name, call.session, len(older), len(c.ps.unheard), c.want, c.kept)
 		}
 		// A sender who could not be checked does not change whose it is.
-		if again, _, _, _ := c.ps.fileCall(context.Background(), call.session, 0, late, true); again != call || call.key != key {
+		if again, _, _, _ := c.ps.fileCall(context.Background(), call.session, 42, late, true); again != call || call.key != key {
 			t.Errorf("%s: an unchecked asking changed whose it is", name)
+		}
+	}
+}
+
+// A client that asks again itself on its next session leaves the doubt of the
+// session it asked on before.
+func TestARequestAskedAgainIsStillInDoubt(t *testing.T) {
+	ps := &WorkspaceServer{sessionTasks: map[string]int64{"old": 43}}
+	p := agentlink.PermissionRequest{RequestID: "1", ToolName: "Bash"}
+	for _, session := range []string{"old", "old", "new", "new"} {
+		call, _, _, _ := ps.fileCall(context.Background(), session, 42, p, false)
+		want := []int64{43}
+		if session == "old" {
+			want = nil
+		}
+		if !slices.Equal(call.wasOn, want) {
+			t.Errorf("asked on %s: was on %v, want %v", session, call.wasOn, want)
 		}
 	}
 }
@@ -511,10 +539,17 @@ func TestLostSessionsAreForgotten(t *testing.T) {
 	if len(ps.gone) != 1 || ps.gone[old].next != "" {
 		t.Fatalf("noted %v", ps.gone)
 	}
-	at := ps.gone[old].at
+	// A client may start over on a later 404 only, and once it has, it is done.
+	at := ps.gone[old].at.Add(-restartWithin)
+	ps.gone[old].at = at
+	ps.sessionGone(ctx, "old", mcp.SessionInfo{ClientName: claude})
+	if time.Since(ps.gone[old].at) >= restartWithin {
+		t.Error("a later 404 does not count")
+	}
+	ps.gone[old].at, ps.gone[old].next = at, "next"
 	ps.sessionGone(ctx, "old", mcp.SessionInfo{ClientName: claude})
 	if ps.gone[old].at != at {
-		t.Error("a second 404 counts as another loss")
+		t.Error("a 404 after the new session started counts as another loss")
 	}
 	ps.gone[old].at = at.Add(-reconnectGrace - time.Second)
 	ps.sessionGone(ctx, "new", mcp.SessionInfo{ClientName: claude})
