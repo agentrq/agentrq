@@ -23,15 +23,34 @@ const OPEN = ['notstarted', 'ongoing', 'blocked', 'cron', 'paused'];
  */
 export const OPEN_READS = ['ongoing,blocked', 'notstarted,paused', 'cron'];
 
+/** Those of them that list the tasks that may still be made to wait. */
+export const WAITING_READS = OPEN_READS.slice(1);
+
 /** Whether the tasks this one waits on can still be changed. */
 export const mayWait = (task) => ['notstarted', 'cron', 'paused'].includes(task?.status);
 
 /** Whether the task runs again and again: it never completes, and waits on none. */
 export const repeats = (task) => !!task?.cronSchedule && !isOneTime(task.cronSchedule);
 
+/** Whether a person may change what the task waits on. */
+export const mayChangeWaits = (task) => mayWait(task) && !repeats(task);
+
+/** Whether another task may be made to wait on this one: one that ended holds nothing back. */
+export const mayBeNeeded = (task) => OPEN.includes(task?.status) && !repeats(task);
+
 /** "Waiting on 2" for a task held back, '' for any other. */
 export const waitingLabel = (task) =>
   (mayWait(task) && task.waitingOn > 0 ? `Waiting on ${task.waitingOn}` : '');
+
+/**
+ * What the tasks in `blockedBy` are to the task. "Waiting" only where the
+ * server holds it back: not a blocked one, as an import makes them, nor one
+ * started all the same.
+ */
+export function blockedByLabel(task, blockedBy) {
+  const open = task.status !== 'completed' && blockedBy.some((t) => t.status !== 'completed');
+  return waitingLabel(task) || (open ? 'Needs' : 'Waited on');
+}
 
 /**
  * The tasks to offer for `query`: the recent ones first, then those only this
@@ -43,12 +62,13 @@ export const waitingLabel = (task) =>
  * @param {string[]} from.exclude ids not to offer
  * @param {(query: string) => Promise<object[]|null>} from.searchSaved
  * @param {(id: string) => Promise<object|null>} from.lookUp
+ * @param {boolean} [from.toWait] offer the tasks that may be made to wait, not those to wait on
  * @param {number} [limit]
  */
-export async function findBlockers(query, { recent, exclude, searchSaved, lookUp }, limit = 8) {
+export async function findBlockers(query, { recent, exclude, searchSaved, lookUp, toWait = false }, limit = 8) {
   const seen = new Set(exclude);
   const offered = (tasks) => (tasks || []).filter((t) => {
-    if (!t || seen.has(t.id) || !OPEN.includes(t.status) || repeats(t)) return false;
+    if (!t || seen.has(t.id) || !(toWait ? mayChangeWaits(t) : mayBeNeeded(t))) return false;
     seen.add(t.id);
     return true;
   });

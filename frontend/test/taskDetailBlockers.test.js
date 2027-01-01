@@ -148,7 +148,7 @@ describe('TaskDetailView and what the task waits on', () => {
     expect($(el, 'needed-by-chip').textContent.trim()).toBe('Post it now')
     blocks = []
     await send({ id: 'z' }, 'task.deleted')
-    expect($(el, 'task-blocks')).toBeNull()
+    expect($(el, 'needed-by-chip')).toBeNull()
     blocks = [linked('y', 'Tell them', 'notstarted')]
     await send({ id: 'y', title: 'Tell them', status: 'notstarted', waitingOn: 1 }, 'task.created')
     expect($(el, 'needed-by-chip').textContent.trim()).toBe('Tell them')
@@ -164,7 +164,7 @@ describe('TaskDetailView and what the task waits on', () => {
     blocks = undefined
     await send(task())
     expect(chips(el)).toEqual(['Review', 'Notes'])
-    expect($(el, 'task-blocks')).toBeNull()
+    expect($(el, 'needed-by-chip')).toBeNull()
   })
 
   it('keeps a change made here over a read asked for before it', async () => {
@@ -194,5 +194,26 @@ describe('TaskDetailView and what the task waits on', () => {
     await settle()
     expect(chips(el)).toEqual(['Notes'])
     expect($(el, 'task-blocked-by').textContent).toContain('Waiting on 1')
+  })
+
+  it('is in the Links panel, pinned or on a narrow page, and changed in both', async () => {
+    const el = await mount()
+    const [narrow, pinned] = el.querySelectorAll('[data-testid="task-links"]')
+    expect($(pinned, 'task-blocked-by')).not.toBeNull()
+    expect(narrow.querySelector('[data-testid="task-links-summary"]').textContent).toBe('· Waiting on 2 · Needed by 1')
+    narrow.querySelector('[data-testid="task-links-toggle"]').click()
+    await settle()
+    expect($(narrow, 'blocker-add')).not.toBeNull()
+    updateTaskBlockers.mockResolvedValue({ task: { ...task(), id: 'z' }, blockedBy: [], blocks: [] })
+    for (const panel of [narrow, pinned]) {
+      blocks = [linked('z', 'Post it', 'notstarted')]
+      await send(task())
+      // No event comes here: the page reads the task again by itself.
+      blocks = []
+      $(panel, 'needed-by-remove').click()
+      await settle()
+      expect(updateTaskBlockers).toHaveBeenLastCalledWith('ws1', 'z', { removeTaskIds: ['t1'] })
+      expect($(el, 'needed-by-chip')).toBeNull()
+    }
   })
 })

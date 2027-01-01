@@ -5,7 +5,7 @@
 -->
 
 <!-- The open tasks of every workspace, searched by title or ID, to pick one
-     that another task has to wait on. A picked row leaves the list, so its
+     that another task has to wait on, or is to wait on it. A picked row leaves the list, so its
      click stops here: the menu around it would take it for one outside. -->
 <template>
   <div @keydown="onKeydown">
@@ -31,7 +31,7 @@ import { fetchGlobalTasks, getTask } from '../api';
 import { titleIfCut } from '../composables/useAnchoredMenu';
 import { searchCachedTasks } from '../composables/useCachedReads';
 import { sharedCache } from '../composables/useCachedTasks';
-import { findBlockers, OPEN_READS } from '../composables/useTaskBlockers';
+import { findBlockers, OPEN_READS, WAITING_READS } from '../composables/useTaskBlockers';
 import { resolveTaskById, taskWorkspaceName } from '../composables/useTaskFinder';
 import { stepIndex } from '../composables/usePicker';
 import { taskDotClass } from '../composables/useTaskStatusStyle';
@@ -40,6 +40,8 @@ import { useWorkspaceStore } from '../stores/workspaceStore';
 const props = defineProps({
   // Ids not to offer: the task itself, and those it waits on already.
   exclude: { type: Array, default: () => [] },
+  // Offers the tasks that have not started, to make the one picked wait.
+  toWait: { type: Boolean, default: false },
 });
 const emit = defineEmits(['pick']);
 
@@ -66,6 +68,7 @@ async function run() {
   const tasks = await findBlockers(q, {
     recent: recent.value,
     exclude: props.exclude,
+    toWait: props.toWait,
     // All of them: the ones not offered are dropped after.
     searchSaved: (text) => searchCachedTasks(sharedCache(), text, { limit: Infinity }),
     lookUp,
@@ -84,7 +87,7 @@ watch([query, () => props.exclude.join()], run);
 onMounted(async () => {
   search.value.focus({ preventScroll: true });
   // One that fails is left out: what this device has saved can still be searched.
-  const reads = await Promise.allSettled(OPEN_READS.map((status) => fetchGlobalTasks({ status, limit: 50 })));
+  const reads = await Promise.allSettled((props.toWait ? WAITING_READS : OPEN_READS).map((status) => fetchGlobalTasks({ status, limit: 50 })));
   recent.value = reads.flatMap((r) => r.value?.tasks || []);
   loading.value = false;
   run();

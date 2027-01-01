@@ -17,14 +17,15 @@ const { panelLinkFromEvent } = await import('../src/composables/useMarkdownLinks
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 const mounted = []
 
-function mount(task, { taskId = 't1', pinned = false, panoDocs } = {}) {
-  const state = reactive({ task, panoDocs, followed: 0 })
+function mount(task, { taskId = 't1', pinned = false, panoDocs, ...linked } = {}) {
+  const state = reactive({ task, panoDocs, linked, followed: 0 })
   const el = document.createElement('div')
   document.body.appendChild(el)
   const app = createApp({
-    render: () => h(TaskLinksPanel, { task: state.task, taskId, pinned, panoDocs: state.panoDocs, onFollow: () => state.followed++ }),
+    render: () => h(TaskLinksPanel, { task: state.task, taskId, pinned, panoDocs: state.panoDocs, ...state.linked, onFollow: () => state.followed++ }),
   })
   app.component('RouterLink', { props: ['to'], setup: (p, { slots }) => () => h('a', { 'data-to': p.to }, slots.default?.()) })
+  app.directive('click-outside', {})
   mounted.push(app)
   app.mount(el)
   const q = (id) => el.querySelector(`[data-testid="${id}"]`)
@@ -357,5 +358,48 @@ describe('TaskLinksPanel', () => {
     q('task-links-toggle').click()
     await settle()
     expect(q('task-links-pano')).not.toBeNull()
+  })
+
+  it('lists the linked tasks first, counted once though the conversation links one too', async () => {
+    const blockedBy = [{ id: 't2', workspaceId: 'w1', title: 'Login', status: 'ongoing' }]
+    const blocks = [{ id: 't3', workspaceId: 'w1', title: 'Post', status: 'notstarted' }]
+    const { q, state } = mount({ ...task, status: 'ongoing' }, { blockedBy, blocks })
+    await settle()
+    expect(q('task-links-count').textContent.trim()).toBe('5')
+    expect(q('task-links-summary').textContent).toBe('· Needs 1 · Needed by 1 · agentrq#1099 · Roadmap · docs')
+    q('task-links-toggle').click()
+    await settle()
+    expect(q('task-links-task')).toBeNull()
+    expect([...q('task-links-body').children].map((g) => g.dataset.test || g.dataset.testid)).toEqual(['task-blocked-by', 'task-blocks', 'task-links-pr', 'task-links-pano', 'task-links-external'])
+    q('task-links-body').querySelector('[data-test="blocker-chip"] a').click()
+    expect(state.followed).toBe(1)
+  })
+
+  it('pinned with nothing to list, is folded to its icon until there is something, and then stays open', async () => {
+    const { q, state } = mount({ status: 'notstarted' }, { pinned: true })
+    await settle()
+    expect(q('task-links-body')).toBeNull()
+    expect(q('task-links-toggle').textContent.trim()).toBe('')
+    expect(q('task-links-toggle').getAttribute('title')).toBe('Links')
+    state.linked = { blockedBy: [{ id: 't2', workspaceId: 'w1', title: 'Login', status: 'ongoing' }] }
+    await settle()
+    expect(q('task-links-body')).not.toBeNull()
+    // Taking the last one away leaves the place to add another.
+    state.linked = { blockedBy: [] }
+    await settle()
+    expect(q('task-links-body')).not.toBeNull()
+  })
+
+  it('is there with no links while the task may still be made to wait, unless it is only read', async () => {
+    const { q, el, state } = mount({ status: 'notstarted' })
+    await settle()
+    expect(q('task-links-count')).toBeNull()
+    expect(q('task-links-summary').textContent).toBe('· None yet')
+    q('task-links-toggle').click()
+    await settle()
+    expect(el.querySelector('[data-test="blocker-add"]')).not.toBeNull()
+    state.linked = { readOnly: true }
+    await settle()
+    expect(q('task-links')).toBeNull()
   })
 })
