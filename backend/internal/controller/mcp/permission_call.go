@@ -1187,12 +1187,8 @@ func (ps *WorkspaceServer) closeCall(ctx context.Context, call *permissionCall) 
 		return
 	}
 	if taskID, cardID := ps.cardPlace(call); cardID != 0 && ps.updateMessageMetadata != nil {
-		update := map[string]any{"status": "cancelled"}
-		if call.marked { // with an answer that was not sent: no server is to tell it
-			update[messageMetadataHeld], update[messageMetadataAnswered] = nil, nil
-			maps.Copy(update, byNobody)
-		}
-		_ = ps.patchMessage(ctx, taskID, cardID, update)
+		// No server is to tell an answer it may say.
+		_ = ps.patchMessage(ctx, taskID, cardID, map[string]any{"status": "cancelled", messageMetadataHeld: nil, messageMetadataAnswered: nil})
 	}
 	if call.row != 0 {
 		ps.markRow(ctx, call.row, "cancelled")

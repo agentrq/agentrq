@@ -637,6 +637,23 @@ func TestAnAnswerAsAnotherCommandComes(t *testing.T) {
 	got.wantOnlyHeard(t, "")
 }
 
+// The card of a closed request keeps no answer for its agent, whatever is left
+// of giving one, but goes on saying who gave it: a connection may have it.
+func TestAClosedRequestsCardKeepsNoAnswer(t *testing.T) {
+	for _, marked := range []bool{true, false} {
+		c := newCards(t)
+		c.ask("one", bash("r", "ls"))
+		call := callNamed(c.ps, "r")
+		call.marked = marked
+		_, card := c.ps.cardPlace(call)
+		_ = c.ps.patchMessage(context.Background(), 42, card, map[string]any{"status": "deny", messageMetadataHeld: true, messageMetadataAnswered: time.Now(), "decidedBy": "extension"})
+		c.ps.closeCall(context.Background(), call)
+		if got := c.card(t, 42); got.Status != "cancelled" || got.Held || !got.AnsweredAt.IsZero() || got.DecidedBy != "extension" {
+			t.Errorf("marked %t: the card says %+v", marked, got)
+		}
+	}
+}
+
 // A late copy stays on the task its request is shown on, though the lost
 // session's own goes on by now.
 func TestALateCopyStaysOnItsCard(t *testing.T) {
