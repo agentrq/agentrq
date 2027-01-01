@@ -144,6 +144,9 @@ func init() {
   - `Email`, a plain text email to an account, when the server sends email.
   - `Mail`, a plain text email to any address, which says whether it went
     (`ErrMailOff` when the server sends none); `MailOn` says whether it does.
+  - `SendMail`, such an email with more to it: a footer, an address that
+    answers go to, and an unsubscribe link with the headers for one click.
+    `MailPage` is how it looks, for a preview.
   - `Users` and `UserByEmail` (ignoring case), accounts' names, addresses and
     pictures (a picture an add-on reads from a table of accounts itself is passed through
     `storedlink.Read`, `backend/storedlink`, before it is answered); `LockUser`, an account's row held until a transaction ends;

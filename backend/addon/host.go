@@ -131,6 +131,25 @@ type Files interface {
 // ErrMailOff is what Host.Mail answers when the server sends no email.
 const ErrMailOff err = "the server sends no email"
 
+// Mail is an email Host.SendMail sends to one address and Host.MailPage shows.
+type Mail struct {
+	To, Subject string
+	// Body is plain text, which gets the look of the server's emails: its web
+	// addresses are links, and the last paragraph that is only
+	// "Label: address", with an address of the app, is a button.
+	Body string
+	// Footer is one line under the body, in small: who sends it and why.
+	Footer string
+	// ReplyTo is where an answer goes, "" for the server's own sender.
+	ReplyTo string
+	// Unsubscribe is the address that takes whoever it goes to off such emails,
+	// "" for none. It is a link at the end of the footer, and a mail program's
+	// own button sends it a POST with no sign-in (RFC 8058). Opening it must
+	// only ask, as mail scanners open every link. At "/unsubscribe" among the
+	// add-on's PublicRoutes it works while the server's license is locked too.
+	Unsubscribe string
+}
+
 // User is an account as an add-on reads it.
 type User struct {
 	ID      int64

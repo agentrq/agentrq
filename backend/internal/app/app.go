@@ -671,7 +671,7 @@ func New(cfg Config) (*App, error) {
 	// once it exists.
 	addOnSvc := &addOnServices{
 		cfg: cfg, deployment: deployment, db: db.Conn, nextID: ids.NextID, repo: repo, pubsub: pubsubSvc, bus: bus, names: taskAgentCtrl,
-		mailer: smtpMailer(cfg.SMTP, mailCtrl), storageDir: cfg.Storage.StorageDir, tokenKey: cfg.Auth.SecretsEncryptionKey, otherKey: cfg.Auth.SecretsEncryptionOtherKey,
+		mailer: smtpMailer(cfg.SMTP, mailCtrl), baseURL: cfg.App.BaseURL, storageDir: cfg.Storage.StorageDir, tokenKey: cfg.Auth.SecretsEncryptionKey, otherKey: cfg.Auth.SecretsEncryptionOtherKey,
 		accounts: kept.Store,
 		numbers:  numbers,
 		authn:    auth.NewAuthenticator(tokenSvc),

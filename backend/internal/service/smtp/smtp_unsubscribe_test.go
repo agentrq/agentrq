@@ -33,3 +33,24 @@ func TestAnUnsubscribeAddressIsSaidInBothHeaders(t *testing.T) {
 		t.Fatal(err, len(catcher.Messages()))
 	}
 }
+
+func TestAnAnswerGoesToTheReplyAddress(t *testing.T) {
+	catcher := smtptest.New(t)
+	s := smtp.New(smtp.Config{Enabled: true, Host: "127.0.0.1", Port: catcher.Port(), Username: "u", Password: "p", From: "a@example.com"})
+	rq := smtp.SendRequest{To: []string{"b@example.com"}, Subject: "s", Body: "b", ReplyTo: "Help Desk <help@example.com>"}
+	if err := s.Send(context.Background(), rq); err != nil {
+		t.Fatal(err)
+	}
+	head, _, _ := strings.Cut(catcher.Messages()[0].Data, "\n\n")
+	if want := "Reply-To: \"Help Desk\" <help@example.com>"; !strings.Contains(head+"\n", want+"\n") {
+		t.Errorf("no %q in\n%s", want, head)
+	}
+
+	// It cannot end the header and start another, and nothing is sent.
+	for _, bad := range []string{"help@example.com\r\nBcc: c@example.com", "help", "a@example.com, b@example.com"} {
+		rq.ReplyTo = bad
+		if err := s.Send(context.Background(), rq); err == nil || strings.Contains(err.Error(), "example.com") || len(catcher.Messages()) != 1 {
+			t.Errorf("%q: %v, %d sent", bad, err, len(catcher.Messages()))
+		}
+	}
+}

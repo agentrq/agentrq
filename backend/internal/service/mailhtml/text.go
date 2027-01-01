@@ -20,9 +20,10 @@ const (
 // shown whole. Its words may be an agent's or another person's, so no mark in
 // them means anything: only web addresses become links, and the last paragraph
 // that is just "Label: address", with an address of the app at baseURL, a
-// button. The server writes its own link after the words of others.
-func OfText(subject, body, baseURL string) string {
-	email := Email{Subject: strings.TrimPrefix(subject, "["+Name+"] ")}
+// button. The server writes its own link after the words of others. footer is
+// small, under it.
+func OfText(subject, body, baseURL string, footer ...Span) string {
+	email := Email{Subject: strings.TrimPrefix(subject, "["+Name+"] "), Footer: footer}
 	button := -1
 	open := false
 	for _, line := range strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n") {
