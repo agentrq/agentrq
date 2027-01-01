@@ -458,7 +458,7 @@ type Repository interface {
 	StartTaskAgentQuestion(ctx context.Context, taskID, workspaceID, userID int64, at time.Time) (bool, error)
 	ListTaskStateTransitions(ctx context.Context, taskID int64) ([]model.TaskStateTransition, error)
 	ListTaskPersonIDs(ctx context.Context, taskID int64) ([]int64, error)
-	ListLastTaskAgents(ctx context.Context, taskIDs []int64) (map[int64]int64, error)
+	ListLastTaskAgents(ctx context.Context, taskIDs []int64) (map[int64]model.TaskStateTransition, error)
 	ListTaskHistories(ctx context.Context, taskIDs []int64) (map[int64][]model.TaskStateTransition, error)
 	CreateAgents(ctx context.Context, agents []model.Agent) error
 	CreateAgentModels(ctx context.Context, models []model.AgentModel) error

@@ -439,7 +439,11 @@ type (
 		CreatedByUserID string `json:"createdByUserId,omitempty"`
 		// Agent is the agent that last changed the task's status, as it
 		// named itself: the one working on it, or the one that did.
-		Agent string `json:"agent,omitempty"`
+		// AgentModel and AgentEffort are the model and reasoning level it ran
+		// then, as far as it said.
+		Agent       string `json:"agent,omitempty"`
+		AgentModel  string `json:"agentModel,omitempty"`
+		AgentEffort string `json:"agentEffort,omitempty"`
 		// ChosenAgent, ChosenModel, ChosenEffort and ChosenMode are the agent,
 		// model, reasoning level and session mode the task was created to run
 		// on; empty for none.

@@ -752,6 +752,8 @@ func FromEntityTaskToView(t entity.Task) view.Task {
 		AllowAllCommands: t.AllowAllCommands,
 		ClearContext:     t.ClearContext,
 		Agent:            t.Agent,
+		AgentModel:       t.AgentModel,
+		AgentEffort:      t.AgentEffort,
 		ChosenAgent:      t.ChosenAgent,
 		ChosenModel:      t.ChosenModel,
 		ChosenEffort:     t.ChosenEffort,

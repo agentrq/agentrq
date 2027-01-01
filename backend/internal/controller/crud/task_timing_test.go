@@ -19,7 +19,8 @@ import (
 // asked for.
 type stubAgentNamer struct {
 	agents, models     map[int64]string
-	err                error
+	efforts            map[int64]string
+	err, effortsErr    error
 	agentIDs, modelIDs []int64
 }
 
@@ -33,10 +34,12 @@ func (f *stubAgentNamer) Names(_ context.Context, agentIDs, modelIDs []int64) (m
 func (f *stubAgentNamer) Register(context.Context, entity.TaskAgent) entity.TaskAgent {
 	return entity.TaskAgent{}
 }
-func (f *stubAgentNamer) RegisterEffort(context.Context, string) int64               { return 0 }
-func (f *stubAgentNamer) Efforts(context.Context, []int64) (map[int64]string, error) { return nil, nil }
-func (f *stubAgentNamer) RegisterMode(context.Context, string) int64                 { return 0 }
-func (f *stubAgentNamer) Modes(context.Context, []int64) (map[int64]string, error)   { return nil, nil }
+func (f *stubAgentNamer) RegisterEffort(context.Context, string) int64 { return 0 }
+func (f *stubAgentNamer) Efforts(context.Context, []int64) (map[int64]string, error) {
+	return f.efforts, f.effortsErr
+}
+func (f *stubAgentNamer) RegisterMode(context.Context, string) int64               { return 0 }
+func (f *stubAgentNamer) Modes(context.Context, []int64) (map[int64]string, error) { return nil, nil }
 
 // useAgentNamer rebuilds the test controller so that it names agents through
 // namer.
@@ -127,7 +130,7 @@ func TestGetTask_NoTaskAgents(t *testing.T) {
 // each task's latest agent, asking the namer once, and times each task.
 func TestListTasks_PreloadAgents(t *testing.T) {
 	e := newTestController(t)
-	namer := &stubAgentNamer{agents: map[int64]string{7: "claude-code"}}
+	namer := &stubAgentNamer{agents: map[int64]string{7: "claude-code"}, models: map[int64]string{70: "Opus"}, efforts: map[int64]string{700: "High"}}
 	useAgentNamer(e, namer)
 	t0 := time.Date(2026, 11, 26, 10, 0, 0, 0, time.UTC)
 	at := func(m int) time.Time { return t0.Add(time.Duration(m) * time.Minute) }
@@ -138,7 +141,7 @@ func TestListTasks_PreloadAgents(t *testing.T) {
 	e.repo.EXPECT().ListTaskHistories(gomock.Any(), []int64{10, 11, 12}).Return(map[int64][]model.TaskStateTransition{
 		10: {
 			{TaskID: 10, ToState: model.TaskStateOngoing, AgentID: 7, CreatedAt: at(0)},
-			{TaskID: 10, FromState: model.TaskStateOngoing, ToState: model.TaskStateBlocked, AgentID: 7, CreatedAt: at(5)},
+			{TaskID: 10, FromState: model.TaskStateOngoing, ToState: model.TaskStateBlocked, AgentID: 7, AgentModelID: 70, AgentEffortID: 700, CreatedAt: at(5)},
 			{TaskID: 10, FromState: model.TaskStateBlocked, ToState: model.TaskStateOngoing, CreatedAt: at(9)},
 		},
 		12: {
@@ -154,8 +157,11 @@ func TestListTasks_PreloadAgents(t *testing.T) {
 	if got := []string{resp.Tasks[0].Agent, resp.Tasks[1].Agent, resp.Tasks[2].Agent}; got[0] != "claude-code" || got[1] != "" || got[2] != "" {
 		t.Fatalf("agents = %q, want claude-code on the first task (the latest change naming one), none on the one no agent changed nor on the one whose agent is unnamed", got)
 	}
-	if len(namer.agentIDs) != 2 || namer.modelIDs != nil {
-		t.Fatalf("namer was asked for agents %v and models %v, want agents 7 and 42 and no models", namer.agentIDs, namer.modelIDs)
+	if first, last := resp.Tasks[0], resp.Tasks[2]; first.AgentModel != "Opus" || first.AgentEffort != "High" || last.AgentModel != "" || last.AgentEffort != "" {
+		t.Fatalf("first = %q at %q, last = %q at %q; want Opus at High, and nothing for an unnamed agent", first.AgentModel, first.AgentEffort, last.AgentModel, last.AgentEffort)
+	}
+	if len(namer.agentIDs) != 2 {
+		t.Fatalf("namer was asked for agents %v, want 7 and 42 in one lookup", namer.agentIDs)
 	}
 	if tm := resp.Tasks[0].Timing; tm == nil || tm.WorkedSeconds != 300 || tm.WorkingSince == nil || !tm.WorkingSince.Equal(at(9)) || tm.StatusSince == nil || !tm.StatusSince.Equal(at(9)) {
 		t.Fatalf("ongoing timing = %+v; want 300s worked, working and ongoing since +9m", tm)
@@ -204,6 +210,31 @@ func TestListTasks_PreloadAgentsErrors(t *testing.T) {
 	})
 }
 
+// A live update's agent comes with the model and reasoning level of the same
+// change; a failed read of either the changes or the names is an error.
+func TestLastTaskAgents(t *testing.T) {
+	away := errors.New("database unavailable")
+	row := map[int64]model.TaskStateTransition{10: {TaskID: 10, AgentID: 7, AgentModelID: 70, AgentEffortID: 700}}
+	for name, tc := range map[string]struct {
+		readErr, effortsErr error
+		want                entity.TaskAgent
+	}{
+		"named":           {want: entity.TaskAgent{Name: "claude-code", Model: "Opus", Effort: "High"}},
+		"changes failed":  {readErr: away},
+		"a level's names": {effortsErr: away},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newTestController(t)
+			useAgentNamer(e, &stubAgentNamer{agents: map[int64]string{7: "claude-code"}, models: map[int64]string{70: "Opus"}, efforts: map[int64]string{700: "High"}, effortsErr: tc.effortsErr})
+			e.repo.EXPECT().ListLastTaskAgents(gomock.Any(), []int64{10}).Return(row, tc.readErr)
+			got, err := e.controller.LastTaskAgents(context.Background(), []int64{10})
+			if (err != nil) != (tc.want.Name == "") || got[10] != tc.want {
+				t.Fatalf("LastTaskAgents = %+v, %v; want %+v", got, err, tc.want)
+			}
+		})
+	}
+}
+
 // Without a namer, or with no agent in any history, the names are empty and
 // the namer is never asked.
 func TestLastTaskAgents_Unnamed(t *testing.T) {
@@ -214,7 +245,7 @@ func TestLastTaskAgents_Unnamed(t *testing.T) {
 
 	namer := &stubAgentNamer{}
 	useAgentNamer(e, namer)
-	e.repo.EXPECT().ListLastTaskAgents(gomock.Any(), []int64{10}).Return(map[int64]int64{}, nil)
+	e.repo.EXPECT().ListLastTaskAgents(gomock.Any(), []int64{10}).Return(map[int64]model.TaskStateTransition{}, nil)
 	if got, err := e.controller.LastTaskAgents(context.Background(), []int64{10}); err != nil || got != nil {
 		t.Fatalf("no agents = %v, %v; want nothing", got, err)
 	}

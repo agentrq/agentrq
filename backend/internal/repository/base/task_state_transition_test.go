@@ -7,6 +7,7 @@ package base
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -646,7 +647,7 @@ func TestListLastTaskAgents(t *testing.T) {
 	repo := New(&mockDB{db: db})
 	now := time.Now()
 	byAgent := func(id int64) context.Context {
-		return attribution.WithAgent(context.Background(), attribution.Agent{ID: id})
+		return attribution.WithAgent(context.Background(), attribution.Agent{ID: id, ModelID: id * 10, EffortID: id * 100})
 	}
 	move := func(ctx context.Context, task model.Task, status string) model.Task {
 		t.Helper()
@@ -677,8 +678,12 @@ func TestListLastTaskAgents(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
-	if len(got) != 2 || got[dtTaskID] != 8 || got[dtTaskID+1] != 7 {
-		t.Fatalf("agents = %v, want agent 8 on the first task, 7 on the second and none on the rest", got)
+	want := map[int64]model.TaskStateTransition{
+		dtTaskID:     {TaskID: dtTaskID, AgentID: 8, AgentModelID: 80, AgentEffortID: 800},
+		dtTaskID + 1: {TaskID: dtTaskID + 1, AgentID: 7, AgentModelID: 70, AgentEffortID: 700},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("agents = %+v, want agent 8 on the first task, 7 on the second, each with its model and level, and none on the rest", got)
 	}
 
 	if got, err := repo.ListLastTaskAgents(context.Background(), nil); err != nil || got != nil {
@@ -707,7 +712,7 @@ func TestListTaskHistories(t *testing.T) {
 	}
 	task := seed(dtTaskID)
 	task.Status = "ongoing"
-	ctx := attribution.WithAgent(context.Background(), attribution.Agent{ID: 7})
+	ctx := attribution.WithAgent(context.Background(), attribution.Agent{ID: 7, ModelID: 70, EffortID: 700})
 	if _, err := repo.UpdateTask(ctx, task, "Status"); err != nil {
 		t.Fatalf("update: %v", err)
 	}
@@ -722,7 +727,7 @@ func TestListTaskHistories(t *testing.T) {
 		t.Fatalf("histories = %+v, want two rows for the first task, one for the second, none for the unknown", got)
 	}
 	if first[0].ToState != model.TaskStateNotStarted || first[1].FromState != model.TaskStateNotStarted ||
-		first[1].ToState != model.TaskStateOngoing || first[1].AgentID != 7 || first[1].TaskID != dtTaskID || first[1].CreatedAt.IsZero() {
+		first[1].ToState != model.TaskStateOngoing || first[1].AgentID != 7 || first[1].AgentModelID != 70 || first[1].AgentEffortID != 700 || first[1].TaskID != dtTaskID || first[1].CreatedAt.IsZero() {
 		t.Fatalf("first history = %+v, want notstarted then ongoing by agent 7", first)
 	}
 	if first[1].UserID != 0 || first[1].WorkspaceID != 0 {

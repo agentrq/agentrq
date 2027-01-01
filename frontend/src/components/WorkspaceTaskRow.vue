@@ -33,7 +33,7 @@
         <!-- What answers it where nothing more is to be read. -->
         <div v-if="$slots.quick && !small" class="shrink-0 self-center -my-1" @click.stop><slot name="quick" /></div>
         <!-- Its own: each fork may run another. Kept when empty, so the times and icons are columns. -->
-        <span class="w-4 shrink-0 self-center flex justify-center" :title="task.agent" data-test="task-agent"><AgentLogo v-if="task.agent" :name="task.agent" :size="14" /></span>
+        <span class="w-4 shrink-0 self-center flex justify-center" :role="task.agent && 'img'" :aria-label="task.agent" data-test="task-agent"><AgentLogo v-if="task.agent" :name="task.agent" :size="14" @pointerenter="showAgent" @pointerleave="hideAgent" /></span>
         <span :class="small ? !isSchedule && 'w-7' : isSchedule ? 'w-16' : 'w-9'" class="shrink-0 text-right text-[11px] leading-4 tabular-nums text-gray-500 dark:text-zinc-400" :title="whenTip" data-test="task-when">{{ when }}</span>
       </div>
 
@@ -53,12 +53,13 @@
 </template>
 
 <script setup>
-import { computed } from 'vue';
+import { computed, onBeforeUnmount } from 'vue';
 import AgentLogo from './AgentLogo.vue';
 import ForkIcon from './ForkIcon.vue';
 import OwnerAvatar from './OwnerAvatar.vue';
 import TaskSwipeRow from './TaskSwipeRow.vue';
 import WaitingOnLabel from './WaitingOnLabel.vue';
+import { taskAgentTip } from '../composables/useAgentPicker';
 import { shortAgo } from '../composables/useCardTiming';
 import { isOneTime, useCron } from '../composables/useCron';
 import { asksPerson, lastMessageOf } from '../composables/useTaskGroups';
@@ -68,6 +69,8 @@ import { PAUSED_LABEL, listedAs } from '../composables/useTaskStatusStyle';
 import { withClock } from '../composables/useTimeFormat';
 import { fitsInRow, readToolInput } from '../composables/useToolInput';
 import { waitsOnPerson } from '../composables/useWaiting';
+import { useTooltipStore } from '../stores/tooltipStore';
+import { useWorkspaceStore } from '../stores/workspaceStore';
 
 const props = defineProps({
   task: { type: Object, required: true },
@@ -108,6 +111,20 @@ const needs = computed(() => {
 const refused = computed(() => props.task.status === 'rejected');
 const said = computed(() => needs.value || (refused.value ? 'Rejected' : isSchedule.value ? cadence(props.task.cronSchedule) : ''));
 const saidClass = computed(() => (refused.value ? 'font-medium text-red-600 dark:text-red-400' : needs.value ? 'font-medium text-amber-700 dark:text-amber-400' : 'text-gray-500 dark:text-zinc-400'));
+
+// A mouse's only: iOS takes a tap that shows one for a hover, and opens nothing.
+// Hidden with the row too, which a live update can take from under the pointer.
+let agentShown = false;
+function showAgent(event) {
+  if (event.pointerType !== 'mouse') return;
+  agentShown = true;
+  useTooltipStore().show(event, taskAgentTip(useWorkspaceStore().getWorkspace(props.task.workspaceId), props.task), 'left');
+}
+function hideAgent() {
+  if (agentShown) useTooltipStore().hide();
+  agentShown = false;
+}
+onBeforeUnmount(hideAgent);
 
 const at = computed(() => last.value?.at || (props.task.status === 'notstarted' ? props.task.createdAt : props.task.updatedAt));
 const when = computed(() => {

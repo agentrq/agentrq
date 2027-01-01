@@ -43,13 +43,13 @@ func (r *repository) ListTaskPersonIDs(ctx context.Context, taskID int64) ([]int
 
 // ListTaskHistories returns each task's transitions, oldest first, for a
 // page of task cards: one query on the task_id index, and only the columns a
-// card is built from (no user, workspace or model ids).
+// card is built from (no user or workspace ids).
 func (r *repository) ListTaskHistories(ctx context.Context, taskIDs []int64) (map[int64][]model.TaskStateTransition, error) {
 	if len(taskIDs) == 0 {
 		return nil, nil
 	}
 	var rows []model.TaskStateTransition
-	if err := r.conn(ctx).Select("id, task_id, from_state, to_state, agent_id, created_at").
+	if err := r.conn(ctx).Select("id, task_id, from_state, to_state, agent_id, agent_model_id, agent_effort_id, created_at").
 		Where("task_id IN ?", taskIDs).
 		Order("task_id asc, created_at asc, id asc").
 		Find(&rows).Error; err != nil {
@@ -63,8 +63,9 @@ func (r *repository) ListTaskHistories(ctx context.Context, taskIDs []int64) (ma
 }
 
 // ListLastTaskAgents returns, for each of the tasks whose history names an
-// agent, the ID of the agent behind the latest change that names one.
-func (r *repository) ListLastTaskAgents(ctx context.Context, taskIDs []int64) (map[int64]int64, error) {
+// agent, the latest change that names one, with only its agent, model and
+// reasoning level read.
+func (r *repository) ListLastTaskAgents(ctx context.Context, taskIDs []int64) (map[int64]model.TaskStateTransition, error) {
 	if len(taskIDs) == 0 {
 		return nil, nil
 	}
@@ -73,12 +74,12 @@ func (r *repository) ListLastTaskAgents(ctx context.Context, taskIDs []int64) (m
 		Where("task_id IN ? AND agent_id <> 0", taskIDs).
 		Group("task_id")
 	var rows []model.TaskStateTransition
-	if err := r.conn(ctx).Select("task_id, agent_id").Where("id IN (?)", latest).Find(&rows).Error; err != nil {
+	if err := r.conn(ctx).Select("task_id, agent_id, agent_model_id, agent_effort_id").Where("id IN (?)", latest).Find(&rows).Error; err != nil {
 		return nil, err
 	}
-	out := make(map[int64]int64, len(rows))
+	out := make(map[int64]model.TaskStateTransition, len(rows))
 	for _, row := range rows {
-		out[row.TaskID] = row.AgentID
+		out[row.TaskID] = row
 	}
 	return out, nil
 }
@@ -159,6 +160,7 @@ func recordTaskStateTransition(tx *gorm.DB, t model.Task, from, to model.TaskSta
 		ToState:       to,
 		AgentID:       agent.ID,
 		AgentModelID:  agent.ModelID,
+		AgentEffortID: agent.EffortID,
 		ByWorkspaceID: attribution.Workspace(tx.Statement.Context),
 		ByUserID:      attribution.Person(tx.Statement.Context),
 	}).Error; err != nil {

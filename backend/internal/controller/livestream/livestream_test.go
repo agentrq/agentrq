@@ -170,12 +170,12 @@ func TestForwardCRUDEvent(t *testing.T) {
 // stubLastAgents answers LastTaskAgents and MessageWriters from fixed maps,
 // or with err.
 type stubLastAgents struct {
-	names   map[int64]string
+	names   map[int64]entity.TaskAgent
 	writers map[int64]entity.TaskAgent
 	err     error
 }
 
-func (s stubLastAgents) LastTaskAgents(_ context.Context, _ []int64) (map[int64]string, error) {
+func (s stubLastAgents) LastTaskAgents(_ context.Context, _ []int64) (map[int64]entity.TaskAgent, error) {
 	return s.names, s.err
 }
 
@@ -279,15 +279,17 @@ func TestForwardCRUDEvent_NamesTheAgent(t *testing.T) {
 		}
 	}
 	repo := base.New(sqliteConn{db: db})
+	claude := entity.TaskAgent{Name: "claude-code", Model: "Opus", Effort: "High"}
 
 	for _, tc := range []struct {
 		name   string
 		agents LastTaskAgents
-		want   string
+		want   entity.TaskAgent
 	}{
-		{"named", stubLastAgents{names: map[int64]string{task: "claude-code"}}, "claude-code"},
-		{"lookup failed", stubLastAgents{err: errors.New("database unavailable")}, ""},
-		{"no namer", nil, ""},
+		{"named", stubLastAgents{names: map[int64]entity.TaskAgent{task: claude}}, claude},
+		{"no model or level", stubLastAgents{names: map[int64]entity.TaskAgent{task: {Name: "gemini-cli"}}}, entity.TaskAgent{Name: "gemini-cli"}},
+		{"lookup failed", stubLastAgents{err: errors.New("database unavailable")}, entity.TaskAgent{}},
+		{"no namer", nil, entity.TaskAgent{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			bus := eventbus.New()
@@ -298,18 +300,19 @@ func TestForwardCRUDEvent_NamesTheAgent(t *testing.T) {
 			select {
 			case line := <-ch:
 				var got struct {
-					Payload struct {
-						Agent *string `json:"agent"`
-					} `json:"payload"`
+					Payload map[string]any `json:"payload"`
 				}
 				if err := json.Unmarshal([]byte(strings.TrimSpace(strings.TrimPrefix(string(line), "data: "))), &got); err != nil {
 					t.Fatal(err)
 				}
-				if tc.want == "" && got.Payload.Agent != nil {
-					t.Fatalf("agent = %q, want the field left out so the page keeps its own", *got.Payload.Agent)
-				}
-				if tc.want != "" && (got.Payload.Agent == nil || *got.Payload.Agent != tc.want) {
-					t.Fatalf("agent = %v, want %q", got.Payload.Agent, tc.want)
+				for key, want := range map[string]string{"agent": tc.want.Name, "agentModel": tc.want.Model, "agentEffort": tc.want.Effort} {
+					v, ok := got.Payload[key]
+					if want == "" && ok {
+						t.Fatalf("%s = %v, want the field left out", key, v)
+					}
+					if want != "" && v != want {
+						t.Fatalf("%s = %v, want %q", key, v, want)
+					}
 				}
 			default:
 				t.Fatal("no event")

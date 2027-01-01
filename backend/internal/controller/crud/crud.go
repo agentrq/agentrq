@@ -451,9 +451,9 @@ type TaskController interface {
 	ListTasks(ctx context.Context, req entity.ListTasksRequest) (*entity.ListTasksResponse, error)
 	// ListTaskChanges answers the tasks that changed after req.Since.
 	ListTaskChanges(ctx context.Context, req entity.ListTaskChangesRequest) (*entity.ListTaskChangesResponse, error)
-	// LastTaskAgents names, by task ID, the agent behind each task's latest
-	// status change made by an agent. A task no agent has changed is left out.
-	LastTaskAgents(ctx context.Context, taskIDs []int64) (map[int64]string, error)
+	// LastTaskAgents names, by task ID, the agent, model and reasoning level
+	// behind each task's latest status change made by an agent. A task no agent has changed is left out.
+	LastTaskAgents(ctx context.Context, taskIDs []int64) (map[int64]entity.TaskAgent, error)
 	// MessageWriters names, by message ID, the agent, model and reasoning
 	// level that wrote each agent's message. A message no agent is recorded
 	// on is left out.

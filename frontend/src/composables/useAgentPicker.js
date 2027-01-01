@@ -91,6 +91,17 @@ export function messageWriter(workspace, message) {
 }
 
 /**
+ * Who a task's icon in a list stands for, as its tooltip says it: "Claude Code
+ * is working", or "worked" once the task is no longer ongoing, and under it
+ * the model and reasoning level it said it ran, "Opus 5.6 · High".
+ */
+export function taskAgentTip(workspace, task) {
+  if (!task.agent) return ''
+  const who = `${agentDisplayName(workspace, task.agent)} ${task.status === 'ongoing' ? 'is working' : 'worked'}`
+  return [who, [task.agentModel, task.agentEffort].filter(Boolean).join(' · ')].filter(Boolean).join('\n')
+}
+
+/**
  * A task's rail: the agents attached to the workspace first, by the id each
  * was started as and marked running, then those a launch offers, each once.
  * Any of them may be the task's, running or not.
