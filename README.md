@@ -231,11 +231,11 @@ AgentRQ follows a decoupled service-oriented architecture:
 - **Glassmorphism**: A sleek, premium design language with smooth transitions and real-time updates.
 - **Reactive State**: Synchronized with the backend via SSE events.
 
-### Desktop (Tauri)
-- **Same application, native shell**: the desktop app renders the *same* Vue components as the browser, so the two never diverge.
-- **Native notifications**: agent activity reaches you while the window is in the background, with a dock or taskbar badge.
+### Desktop (Rust / GPUI)
+- **Native app**: written in Rust and drawn with GPUI, in [agentrq/agentrq-desktop](https://github.com/agentrq/agentrq-desktop). Only attachment previews and the side panel browser use web content.
+- **Native notifications**: agent activity reaches you while the window is in the background, with an unread count on the Dock and a dot on the tray icon.
 - **Tray, global shortcut, deep links**: `Cmd/Ctrl+Shift+N` from anywhere, and `agentrq-tauri://` URLs that open the app at a specific task.
-- **Auto-updating**: checks in the background and installs on restart.
+- **Updates**: checks in the background, and installs a signed update when you choose **Update now**. The `.deb` is updated by installing the newer one.
 
 ## 💻 Desktop App
 
@@ -264,8 +264,8 @@ Or **[download the latest release →](https://github.com/agentrq/agentrq-deskto
 | iPhone and iPad | No download: add the web app to your Home Screen from Safari — see [AgentRQ on iPhone and iPad](docs/IPHONE.md) |
 
 A hand-downloaded build may warn on first launch on macOS and Windows; the
-install command above avoids it on macOS. Connecting to a server and troubleshooting are covered in the
-[Desktop Guide](docs/DESKTOP.md).
+install command above avoids it on macOS. Connecting to a server, upgrading from a version before 1.2.0
+(you sign in once again) and troubleshooting are covered in the [Desktop Guide](docs/DESKTOP.md).
 
 ## 🧭 Chrome Extension
 
