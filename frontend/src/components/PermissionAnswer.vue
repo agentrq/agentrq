@@ -9,7 +9,11 @@
   <!-- In a list, whose row names the tool: the answers at the end of its first line. -->
   <div v-if="named" class="min-w-0 flex flex-col gap-1.5 text-[11px] leading-4 text-gray-500 dark:text-zinc-400">
     <div class="flex items-start gap-2 min-w-0 pl-2 pr-1 rounded-md bg-gray-50 dark:bg-zinc-950 border border-gray-200 dark:border-zinc-800">
-      <pre class="flex-1 min-w-0 self-center py-1 pointer-coarse:py-2.5 supports-[text-box:trim-both_cap_alphabetic]:[text-box:trim-both_cap_alphabetic] supports-[text-box:trim-both_cap_alphabetic]:py-2 pointer-coarse:supports-[text-box:trim-both_cap_alphabetic]:py-3.5 font-mono whitespace-pre-wrap break-all text-gray-800 dark:text-zinc-300" :data-test="`${name}-input`"><CodeText v-if="main.text" :text="main.text" /><template v-else>{{ args.text ? '' : input.tool }}</template><template v-if="main.text && args.text">{{ '\n' }}</template><CodeText v-if="args.text" :text="args.text" /></pre>
+      <!-- Apart, so no line of a command reads as a setting beside it. -->
+      <div class="flex-1 min-w-0 self-center flex flex-col gap-1 py-1 pointer-coarse:py-2.5 supports-[text-box:trim-both_cap_alphabetic]:gap-2.5 supports-[text-box:trim-both_cap_alphabetic]:py-2 pointer-coarse:supports-[text-box:trim-both_cap_alphabetic]:py-3.5">
+        <pre v-if="main.text || !args.text" :class="LINES" class="text-gray-800 dark:text-zinc-300" :data-test="`${name}-input`"><CodeText v-if="main.text" :text="main.text" /><template v-else>{{ input.tool }}</template></pre>
+        <pre v-if="args.text" :class="LINES" :data-test="`${name}-args`"><CodeText :text="args.text" /></pre>
+      </div>
       <AnswerIcons :card="card?.id" :name="name" :allow="whole ? 'Allow' : ''" deny @allow="$emit('allow')" @deny="$emit('deny')" @open="$emit('open')" />
     </div>
     <p v-if="!whole" class="text-amber-700 dark:text-amber-500">{{ main.text || args.text ? 'This is not all of it. Open the task to read the rest.' : 'The agent did not send what it will do. Open the task to decide.' }}</p>
@@ -40,6 +44,7 @@ import { CHAT_DANGER_BUTTON, CHAT_PRIMARY_BUTTON, CHAT_SECONDARY_BUTTON } from '
 
 // Lines of an input a card in a column has room for.
 const ROWS = 4;
+const LINES = 'font-mono whitespace-pre-wrap break-all [text-box:trim-both_cap_alphabetic]';
 const CODE = 'font-mono bg-gray-50 text-gray-800 border border-gray-200 dark:bg-zinc-950 dark:text-zinc-300 dark:border-transparent p-2 rounded-sm whitespace-pre-wrap break-all';
 
 const props = defineProps({

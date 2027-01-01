@@ -129,14 +129,14 @@ describe('a task\'s row', () => {
 
 describe('what answers a task in a list', () => {
   const answer = (metadata) => mount(PermissionAnswer, { name: 'list', named: true, task: { id: 't1', messages: [{ id: 'm1', metadata: { type: 'permission_request', status: 'pending', toolName: 'Bash', ...metadata } }] } })
-  const box = (el) => el.querySelector('[data-test=list-input]').textContent
+  const box = (el) => ['input', 'args'].map((n) => el.querySelector(`[data-test=list-${n}]`)?.textContent ?? null)
   const offers = (el) => [...el.querySelectorAll('button')].map((b) => b.title)
 
   it('shows all that will run on the line its icons answer', () => {
     const el = answer({ inputPreview: JSON.stringify({ command: 'npm test', timeout: 5 }) })
-    expect(box(el)).toBe('npm test\ntimeout: 5')
+    expect(box(el)).toEqual(['npm test', 'timeout: 5'])
     expect(offers(el)).toEqual(['Allow', 'Deny', 'Review'])
-    expect(box(answer({ inputPreview: '{"depth":3,"wide":true}' }))).toBe('depth: 3\nwide: true')
+    expect(box(answer({ inputPreview: '{"depth":3,"wide":true}' }))).toEqual([null, 'depth: 3\nwide: true'])
     expect(answer({ inputPreview: '{"command":"ls"}', description: 'To see the files' }).textContent).toContain("The agent's own words: To see the files")
   })
 
@@ -145,7 +145,7 @@ describe('what answers a task in a list', () => {
     expect(offers(cut)).toEqual(['Deny', 'Review'])
     expect(cut.textContent).toContain('This is not all of it')
     const none = answer({ inputPreview: '' })
-    expect([box(none), offers(none)]).toEqual(['Bash', ['Deny', 'Review']])
+    expect([box(none), offers(none)]).toEqual([['Bash', null], ['Deny', 'Review']])
     expect(none.textContent).toContain('did not send what it will do')
   })
 
