@@ -326,3 +326,6 @@ are in agentrq-pro.
   written later, on the agent's own connection, which names nobody.
 - **Core keeps only the id.** Names are read from the accounts, and only for ids
   a task itself holds, so nobody is looked up by an id of their choosing.
+- **`addon.Budget` is only for a read that answers with what it has when its
+  time is up.** The query it stops is not reported, so around anything else it
+  hides a slow database. An earlier deadline around it, or within it, still is.

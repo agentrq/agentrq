@@ -103,6 +103,9 @@ func init() {
   `Build` runs in maintenance too, on a server that starts in it: it may only
   repeat what an earlier start of the same release wrote, so that nothing
   changes. `Start` runs once maintenance is over, before anybody is served.
+- `addon.Budget(ctx, d)` limits a read that answers with what it has once `d`
+  is up, such as a count for a preview. A query it stops is logged as a warning;
+  every other that times out is an error, and reported to Sentry when that is on.
 - `Host` gives:
   - `Config`, `DB` and `NextID` (ids unique across instances). `Config` reads
     the server's blocks too: the operator's terms are at `app.termsUrl` and
