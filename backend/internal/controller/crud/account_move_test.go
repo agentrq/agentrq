@@ -5,6 +5,7 @@
 package crud
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"path/filepath"
@@ -24,6 +25,7 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/data/rootaccount"
+	"github.com/agentrq/agentrq/backend/internal/data/writepass"
 	"github.com/agentrq/agentrq/backend/internal/repository/accounts"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/daemon/wire"
@@ -285,5 +287,158 @@ func TestAddOnMoveAccount(t *testing.T) {
 	}
 	if _, err := state(context.Background(), movingFrom); err == nil {
 		t.Error("with the database away it says nothing")
+	}
+}
+
+// failingMoves is a repository some of whose steps fail.
+type failingMoves struct {
+	base.Repository
+	keep, stop, move, release, read, list, follow error
+	panics                                        bool
+}
+
+func (r *failingMoves) KeepAccountMove(ctx context.Context, userID int64, holder string, until time.Time) error {
+	if r.panics {
+		panic("a bug")
+	}
+	return cmp.Or(r.keep, r.Repository.KeepAccountMove(ctx, userID, holder, until))
+}
+
+func (r *failingMoves) StopAccountAgents(ctx context.Context, userID int64) ([]model.AccountAgent, error) {
+	agents, err := r.Repository.StopAccountAgents(ctx, userID)
+	return agents, cmp.Or(r.stop, err)
+}
+
+func (r *failingMoves) MoveAccount(ctx context.Context, m model.AccountMoveRequest, quiet time.Time, check base.AccountCheck, used func(base.Tx, int64) (bool, error)) (model.MovedAccount, error) {
+	if r.move != nil {
+		return model.MovedAccount{}, r.move
+	}
+	return r.Repository.MoveAccount(ctx, m, quiet, check, used)
+}
+
+func (r *failingMoves) ReleaseAccountMove(ctx context.Context, userID int64, holder, why string) error {
+	if r.release != nil {
+		return r.release
+	}
+	return r.Repository.ReleaseAccountMove(ctx, userID, holder, why)
+}
+
+func (r *failingMoves) GetAccountMove(ctx context.Context, userID int64) (model.AccountMove, error) {
+	m, err := r.Repository.GetAccountMove(ctx, userID)
+	return m, cmp.Or(r.read, err)
+}
+
+func (r *failingMoves) ListFollowing(ctx context.Context) ([]int64, error) {
+	return []int64{movingFrom}, r.list
+}
+
+func (r *failingMoves) FollowAccountMove(ctx context.Context, userID int64) (bool, error) {
+	return true, cmp.Or(r.follow, func() error { _, err := r.Repository.FollowAccountMove(ctx, userID); return err }())
+}
+
+// Whatever goes wrong, the account is let go of, nothing has moved, and what the
+// person reads tells nothing of the server.
+func TestMoveAccount_SaysWhatWentWrong(t *testing.T) {
+	secret := errors.New("pq: password authentication failed")
+	for name, tc := range map[string]struct {
+		with failingMoves
+		want string
+	}{
+		"holding on":  {failingMoves{keep: secret}, "Something went wrong"},
+		"stopping":    {failingMoves{stop: secret}, "Something went wrong"},
+		"moving":      {failingMoves{move: secret}, "Something went wrong"},
+		"a panic":     {failingMoves{panics: true}, "Something went wrong"},
+		"the hold":    {failingMoves{move: base.ErrMoveLost}, entity.ErrMoveInterrupted.Message},
+		"saying so":   {failingMoves{move: secret, release: secret}, ""},
+		"an importer": {failingMoves{move: base.ErrImportRunning}, entity.ErrMoveImportRunning.Message},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newMoveEnv(t)
+			r := tc.with
+			r.Repository = e.c.repository
+			e.c.repository = &r
+			if err := e.move(); err != nil {
+				t.Fatal(err)
+			}
+			got := e.state(t)
+			if tc.want == "" {
+				if got.State != entity.AccountMoveStopping {
+					t.Errorf("it is %+v, want it held until that runs out", got)
+				}
+			} else if got.State != entity.AccountMoveFailed || !strings.HasPrefix(got.Why, tc.want) {
+				t.Errorf("it is %+v, want it failed with %q", got, tc.want)
+			}
+			if len(e.workspaces(t, movingFrom)) != 2 {
+				t.Error("something moved")
+			}
+		})
+	}
+	e := newMoveEnv(t)
+	r := &failingMoves{Repository: e.c.repository, read: secret, list: secret, follow: secret}
+	e.c.repository = r
+	if _, err := e.c.AccountMove(context.Background(), movingFrom); !errors.Is(err, secret) {
+		t.Errorf("a state that cannot be read: %v", err)
+	}
+	// Tried again at the next round, and not at all once the server stops.
+	e.c.followMoves(context.Background())
+	stopped, stop := context.WithCancel(context.Background())
+	stop()
+	e.c.followMoves(writepass.WithRounds(stopped, noRounds{}))
+}
+
+// noRounds is a server that is stopping.
+type noRounds struct{}
+
+func (noRounds) Begin(context.Context) (func(), bool) { return nil, false }
+
+// A server that stops before the move itself leaves it undone too, and a second
+// move in a row finds the job told already.
+func TestMoveAccount_StopsBetweenTheSteps(t *testing.T) {
+	e := newMoveEnv(t)
+	ctx := writepass.WithRounds(context.Background(), noRounds{})
+	e.c.movesRun.Store(&ctx)
+	if err := e.move(); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.state(t); got.Why != entity.ErrMoveInterrupted.Message {
+		t.Errorf("before the agents are asked it is %+v", got)
+	}
+	once := &firstRound{}
+	ctx = writepass.WithRounds(context.Background(), once)
+	e.c.movesRun.Store(&ctx)
+	if err := e.db.Model(&model.Session{}).Where("1 = 1").UpdateColumn("status", "exited").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := e.move(); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.state(t); got.Why != entity.ErrMoveInterrupted.Message || len(e.workspaces(t, movingFrom)) != 2 {
+		t.Errorf("once they have stopped it is %+v", got)
+	}
+	e.c.movesRun.Store(nil)
+	e.c.movesNotify <- struct{}{}
+	e.c.revokesGitLab(t, e.db)
+	if err := e.move(); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.state(t); got.State != entity.AccountMoveMoved {
+		t.Errorf("at last it is %+v", got)
+	}
+}
+
+// firstRound is a server that stops after one round of work.
+type firstRound struct{ begun bool }
+
+func (r *firstRound) Begin(context.Context) (func(), bool) {
+	first := !r.begun
+	r.begun = true
+	return func() {}, first
+}
+
+// revokesGitLab gives both accounts a connection: the one that moves ends.
+func (c *controller) revokesGitLab(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	if err := db.Create(&[]model.GitLabConnection{{ID: 91, UserID: movingFrom}, {ID: 92, UserID: movingTo}}).Error; err != nil {
+		t.Fatal(err)
 	}
 }

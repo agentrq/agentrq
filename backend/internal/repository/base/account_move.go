@@ -119,18 +119,27 @@ func movable(tx *gorm.DB, from, to int64) error {
 }
 
 // knownByAll refuses while a server holds a node number that did not say it
-// knows of an account's move. Only servers in cluster mode hold any.
+// knows of an account's move. Only servers in cluster mode hold any. Asked in
+// SQL, as GORM's HasColumn takes an error for a no.
 func knownByAll(tx *gorm.DB) error {
-	table := model.ClusterNodeLease{}.TableName()
-	if tx.Name() != "postgres" || !tx.Migrator().HasColumn(table, "moves_token") {
+	if tx.Name() != "postgres" {
 		return nil
 	}
-	var older int64
-	if err := tx.Raw("SELECT COUNT(*) FROM cluster_node_leases WHERE released_at IS NULL AND expires_at > now() AND moves_token IS DISTINCT FROM token").
-		Scan(&older).Error; err != nil {
+	var leases struct{ Held, Said bool }
+	if err := tx.Raw("SELECT to_regclass('cluster_node_leases') IS NOT NULL AS held, " +
+		"EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('cluster_node_leases') AND attname = 'moves_token' AND NOT attisdropped) AS said").
+		Scan(&leases).Error; err != nil || !leases.Held {
 		return err
 	}
-	if older > 0 {
+	older := tx.Raw("SELECT COUNT(*) FROM cluster_node_leases WHERE released_at IS NULL AND expires_at > now()")
+	if leases.Said {
+		older = tx.Raw("SELECT COUNT(*) FROM cluster_node_leases WHERE released_at IS NULL AND expires_at > now() AND moves_token IS DISTINCT FROM token")
+	}
+	var n int64
+	if err := older.Scan(&n).Error; err != nil {
+		return err
+	}
+	if n > 0 {
 		return ErrOlderServer
 	}
 	return nil
