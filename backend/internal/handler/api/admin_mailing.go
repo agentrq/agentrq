@@ -61,12 +61,12 @@ func (h *handler) getAdminMailings() fiber.Handler {
 	}
 }
 
-func (h *handler) previewMailing(_ context.Context, c fiber.Ctx) ([]byte, error) {
+func (h *handler) previewMailing(ctx context.Context, c fiber.Ctx) ([]byte, error) {
 	rq := mapper.FromHTTPRequestToMailingTextEntity(c)
 	if rq == nil {
 		return nil, nil
 	}
-	preview, err := h.mailing.Preview(*rq)
+	preview, err := h.mailing.Preview(ctx, adminID(c), *rq)
 	if err != nil {
 		return nil, err
 	}

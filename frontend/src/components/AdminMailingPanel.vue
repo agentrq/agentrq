@@ -45,6 +45,7 @@
           <span :class="LABEL">Text</span>
           <textarea v-model="draft.body" data-test="mailing-body" rows="8" :class="FIELD" />
           <span data-test="mailing-marks" :class="HELP">## Heading, - list item, **bold**, [label](https://…) for a link, or for a button when it is alone in its paragraph. An empty line starts a new paragraph.</span>
+          <span data-test="mailing-name-help" :class="HELP">{{ NAME_HELP }}</span>
         </label>
 
         <div class="flex flex-wrap items-center gap-3">
@@ -56,22 +57,28 @@
         </div>
 
         <div v-if="shown" data-test="mailing-preview" class="flex flex-col gap-2 rounded-lg border border-gray-200 dark:border-zinc-800 p-3">
-          <p class="text-xs/5 text-gray-900 dark:text-zinc-100 break-words"><span class="font-bold">Subject:</span> {{ shown.subject }}</p>
-          <SegmentedControl v-model="width" chat class="self-start" aria-label="Width of the preview" :options="WIDTHS" />
+          <p data-test="mailing-shown-subject" class="text-xs/5 text-gray-900 dark:text-zinc-100 break-words"><span class="font-bold">Subject:</span> {{ email.subject }}</p>
+          <div class="flex flex-wrap gap-2">
+            <SegmentedControl v-model="width" chat aria-label="Width of the preview" :options="WIDTHS" />
+            <SegmentedControl v-if="shown.name" v-model="nameless" chat aria-label="Who the preview is for" :options="NAMES" />
+          </div>
+          <p v-if="shown.withoutName && !shown.name" data-test="mailing-no-own-name" class="text-xs/5 text-quiet">
+            There is no first name to show for you, so this is the email to an account without one.
+          </p>
           <!-- As wide as there, whatever the page is: an email lays itself out by its width. -->
           <div class="overflow-x-auto">
             <!-- Sandboxed with no allowance: the email runs nothing and opens nothing here. -->
-            <iframe data-test="mailing-html" title="The email as people will see it" sandbox="" :srcdoc="shown.html" :width="width" class="block box-content h-[36rem] max-w-none mx-auto rounded-lg border border-gray-200 dark:border-zinc-700 bg-white" />
+            <iframe data-test="mailing-html" title="The email as people will see it" sandbox="" :srcdoc="email.html" :width="width" class="block box-content h-[36rem] max-w-none mx-auto rounded-lg border border-gray-200 dark:border-zinc-700 bg-white" />
           </div>
           <details>
             <summary class="cursor-pointer text-xs/5 text-quiet">Plain text version</summary>
-            <pre data-test="mailing-text" class="mt-2 whitespace-pre-wrap break-words font-mono text-[11px]/5 text-gray-700 dark:text-zinc-300">{{ shown.text }}</pre>
+            <pre data-test="mailing-text" class="mt-2 whitespace-pre-wrap break-words font-mono text-[11px]/5 text-gray-700 dark:text-zinc-300">{{ email.text }}</pre>
           </details>
         </div>
 
         <div v-if="tested" data-test="mailing-tested" class="flex flex-col items-start gap-3">
           <p role="status" class="text-xs/5 text-gray-700 dark:text-zinc-300 break-words">
-            The test went to {{ tested.sentTo }}. Read it, then send it. It goes to {{ people(tested.recipients) }}.
+            The test went to {{ tested.sentTo }}. Read it, then send it. It goes to {{ people(tested.recipients) }}.<span v-if="namelessWords" data-test="mailing-nameless">{{ ` ${namelessWords}` }}</span>
           </p>
           <div v-if="confirming" data-test="mailing-confirm" role="alertdialog" aria-labelledby="mailing-confirm-words"
             class="flex flex-col gap-3 p-3 rounded-lg bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30">
@@ -131,6 +138,8 @@ const KINDS = { terms: 'Changed terms', security: 'Security', change: 'Change to
 const REFRESH_MS = 5000
 // The email is at most 600 px wide, with its page around it on a computer.
 const WIDTHS = [{ value: 680, label: 'Computer', test: 'mailing-computer' }, { value: 390, label: 'Phone', test: 'mailing-phone' }]
+const NAMES = [{ value: false, label: 'Your name', test: 'mailing-named' }, { value: true, label: 'No name', test: 'mailing-unnamed' }]
+const NAME_HELP = '{{name}} is the recipient’s first name, in the subject too. Accounts without a clear one get the text without it: “Hi {{name}},” becomes “Hi,”.'
 
 // The page holds the text, so it stays while another tab of it is open.
 const props = defineProps({ draft: { type: Object, required: true } })
@@ -142,6 +151,8 @@ const error = ref('')
 const busy = ref(false)
 const shown = ref(null)
 const width = ref(WIDTHS[0].value)
+// Whether the preview is the one for an account without a name.
+const nameless = ref(false)
 const tested = ref(null)
 const confirming = ref(false)
 const to = ref('')
@@ -157,6 +168,15 @@ watch(() => [props.draft.kind, props.draft.subject, props.draft.body], () => {
   shown.value = tested.value = null
   confirming.value = false
   error.value = ''
+})
+
+const email = computed(() => (nameless.value && shown.value.withoutName) || shown.value)
+const namelessWords = computed(() => {
+  const { withoutName: n, recipients } = tested.value
+  // Not said of a text with no name in it, nor of an email to nobody.
+  if (n === undefined || !recipients) return ''
+  if (!n) return 'All of them have a first name to use.'
+  return `${n} of them ${n === 1 ? 'gets' : 'get'} it without a name.`
 })
 
 const people = (n) => (n === 1 ? '1 account' : `${n} accounts`)
@@ -233,7 +253,9 @@ async function askOfText(request) {
 
 async function preview() {
   const answer = await askOfText(previewAdminMailing)
-  if (answer) shown.value = answer
+  if (!answer) return
+  shown.value = answer
+  nameless.value = false
 }
 
 async function test() {

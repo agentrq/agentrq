@@ -92,7 +92,9 @@ func TestAFailedQueryFailsTheCall(t *testing.T) {
 		every("take a slot", func() error { _, _, err := r.TakeSlot(bg); return err })
 		every("pause", func() error { return r.Pause(bg, time.Second) })
 		every("claim", func() error { _, err := r.Claim(bg); return err })
-		every("address", func() error { _, err := r.Address(bg, 100); return err })
+		every("recipient", func() error { _, _, err := r.Recipient(bg, 100); return err })
+		every("name at", func() error { _, err := r.NameAt(bg, "a100@example.com"); return err })
+		every("each name", func() error { return r.EachName(bg, "terms", func(string) {}) })
 		every("finish", func() error { return r.Finish(bg, claim, model.DeliverySent, 0) })
 		every("drop", func() error { return r.Drop(bg, claim) })
 		// Nothing left to send: it is marked done, and that can fail too.

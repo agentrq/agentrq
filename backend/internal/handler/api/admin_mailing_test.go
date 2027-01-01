@@ -33,14 +33,24 @@ func (f *fakeMailing) Overview(context.Context, int64) (entity.MailingOverview, 
 	}}, f.err
 }
 
-func (f *fakeMailing) Preview(rq entity.MailingText) (entity.MailingPreview, error) {
+func (f *fakeMailing) Preview(_ context.Context, adminID int64, rq entity.MailingText) (entity.MailingPreview, error) {
 	f.asked = append(f.asked, rq)
+	if adminID != entity.SuperAdminID {
+		return entity.MailingPreview{}, errors.New("not the asking admin")
+	}
+	if rq.Subject == mailing.Placeholder {
+		return entity.MailingPreview{Subject: "Ada", Name: "Ada", WithoutName: &entity.MailingPreview{Subject: "-"}}, f.err
+	}
 	return entity.MailingPreview{Subject: rq.Subject, Text: rq.Body, HTML: "<p>h</p>"}, f.err
 }
 
 func (f *fakeMailing) Test(_ context.Context, rq entity.TestMailingRequest) (entity.TestedMailing, error) {
 	f.asked = append(f.asked, rq)
-	return entity.TestedMailing{ID: 42, SentTo: "ada@example.com", Recipients: 3}, f.err
+	out := entity.TestedMailing{ID: 42, SentTo: "ada@example.com", Recipients: 3}
+	if rq.Mail.Subject == mailing.Placeholder {
+		out.WithoutName = new(int64)
+	}
+	return out, f.err
 }
 
 func (f *fakeMailing) Send(_ context.Context, adminID, id int64) (entity.Mailing, error) {
@@ -105,6 +115,15 @@ func TestAdminMailingRoutes(t *testing.T) {
 	for i := range want {
 		if fake.asked[i] != want[i] {
 			t.Errorf("asked %+v, want %+v", fake.asked[i], want[i])
+		}
+	}
+	// None without a name is said too, and not said of a text with no name in it.
+	for path, want := range map[string]string{
+		"/preview": `{"subject":"Ada","text":"","html":"","withoutName":{"subject":"-","text":"","html":""},"name":"Ada"}`,
+		"/test":    `{"id":"` + id + `","sentTo":"ada@example.com","recipients":3,"withoutName":0}`,
+	} {
+		if code, body := call(http.MethodPost, path, `{"kind":"terms","subject":"{{name}}","body":"b"}`); code != http.StatusOK || body != want {
+			t.Errorf("%s of a text with a name: %d %s", path, code, body)
 		}
 	}
 	for _, path := range []string{"/preview", "/test", "/rate"} {

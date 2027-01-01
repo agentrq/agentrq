@@ -73,6 +73,11 @@ func TestAFailedQuery(t *testing.T) {
 				}
 			}
 		}
+		every("preview with a name", func() error { _, err := c.Preview(bg, adminID, named); return err })
+		every("test with a name", func() error {
+			_, err := c.Test(bg, entity.TestMailingRequest{AdminID: adminID, Mail: named})
+			return err
+		})
 		var id int64
 		every("test", func() error {
 			tested, err := c.Test(bg, entity.TestMailingRequest{AdminID: adminID, Mail: text})

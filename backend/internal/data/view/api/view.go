@@ -1321,13 +1321,19 @@ type (
 		Subject string `json:"subject"`
 		Text    string `json:"text"`
 		HTML    string `json:"html"`
+		// WithoutName is the email to an account without a name, only for a
+		// text that has one in it. Name is the admin's own first name.
+		WithoutName *AdminMailingPreview `json:"withoutName,omitempty"`
+		Name        string               `json:"name,omitempty"`
 	}
 
 	// AdminMailingTested is a test that went out: id sends its text to all.
+	// WithoutName is how many have no name, only for a text that has one in it.
 	AdminMailingTested struct {
-		ID         string `json:"id"`
-		SentTo     string `json:"sentTo"`
-		Recipients int64  `json:"recipients"`
+		ID          string `json:"id"`
+		SentTo      string `json:"sentTo"`
+		Recipients  int64  `json:"recipients"`
+		WithoutName *int64 `json:"withoutName,omitempty"`
 	}
 
 	// AdminMailing is a mailing and how its emails stand.

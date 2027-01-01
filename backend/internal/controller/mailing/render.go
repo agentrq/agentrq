@@ -20,23 +20,25 @@ const (
 	_newsFooter = "You get this email because you asked for news about new features. "
 )
 
-// render is the email of a subject and body, in plain text and in HTML. Both
-// are made from one reading, so they say the same. The only links are the ones
-// written there and unsubscribe, which news has and a service email, given "",
-// has not.
-func render(subject, body, unsubscribe string) (text, html string) {
-	email := mailhtml.Email{Subject: subject, Footer: mailhtml.Line{{Text: _footer}}}
+// render is the email of a subject and body to somebody called name, "" for no
+// name: its subject, its plain text and its HTML. Both are made from one
+// reading, so they say the same. The only links are the ones written there and
+// unsubscribe, which news has and a service email, given "", has not.
+func render(subject, body, name, unsubscribe string) (title, text, html string) {
+	title = filledText(subject, name)
+	email := mailhtml.Email{Subject: title, Footer: mailhtml.Line{{Text: _footer}}}
 	if unsubscribe != "" {
 		email.Footer = mailhtml.Line{{Text: _newsFooter}, {Text: "Unsubscribe", Href: unsubscribe}}
 	}
 	var said strings.Builder
-	email.Blocks = read(body, &said)
-	return said.String() + "\n-- \n" + plain(email.Footer) + "\n", mailhtml.Render(email)
+	email.Blocks = read(body, name, &said)
+	return title, said.String() + "\n-- \n" + plain(email.Footer) + "\n", mailhtml.Render(email)
 }
 
 // read is the blocks of body, whose plain text it writes to said, line for
-// line. What is not one of the few marks an admin may use stays as written.
-func read(body string, said *strings.Builder) []mailhtml.Block {
+// line, with name in the placeholder's place. What is not one of the few marks
+// an admin may use stays as written.
+func read(body, name string, said *strings.Builder) []mailhtml.Block {
 	var blocks []mailhtml.Block
 	// open is whether the last block goes on in the next line.
 	open := false
@@ -63,23 +65,24 @@ func read(body string, said *strings.Builder) []mailhtml.Block {
 				said.WriteString("\n")
 			}
 			open = false
-			add(mailhtml.Heading, inline(strings.TrimSpace(heading), false))
+			add(mailhtml.Heading, filled(inline(strings.TrimSpace(heading), false), name))
 			open = false
 			said.WriteString(plain(blocks[len(blocks)-1].Lines[0]) + "\n")
 			continue
 		}
 		if item, ok := strings.CutPrefix(words, "- "); ok {
-			spans := inline(strings.TrimSpace(item), false)
+			spans := filled(inline(strings.TrimSpace(item), false), name)
 			add(mailhtml.List, spans)
 			said.WriteString("- " + plain(spans) + "\n")
 			continue
 		}
 		if link, n := labelled(words); n == len(words) && blank(i-1) && blank(i+1) {
-			add(mailhtml.Button, mailhtml.Line{link})
-			said.WriteString(plain(mailhtml.Line{link}) + "\n")
+			button := filled(mailhtml.Line{link}, name)
+			add(mailhtml.Button, button)
+			said.WriteString(plain(button) + "\n")
 			continue
 		}
-		spans := inline(line, false)
+		spans := filled(inline(line, false), name)
 		add(mailhtml.Paragraph, spans)
 		said.WriteString(plain(spans) + "\n")
 	}

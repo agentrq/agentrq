@@ -134,6 +134,43 @@ describe('the email to all accounts', () => {
     expect(p.find('mailing-html').getAttribute('width')).toBe('680')
   })
 
+  it('shows the email with and without a name, and says who gets none', async () => {
+    const withoutName = { subject: 'New terms', text: 'Hi,', html: '<p>Hi,</p>' }
+    const named = { subject: 'New terms, Ada', text: 'Hi Ada,', html: '<p>Hi Ada,</p>', name: 'Ada', withoutName }
+    serve({
+      [LIST]: [[page(), 200]], [PREVIEW]: [[named, 200], [named, 200], [{ ...withoutName, withoutName }, 200], [shown, 200]],
+      [TEST]: [[{ ...tested, withoutName: 1 }, 200], [{ ...tested, withoutName: 2 }, 200], [{ ...tested, withoutName: 0 }, 200], [tested, 200]],
+    })
+    const p = await mount()
+    expect(p.text('mailing-name-help')).toBe('{{name}} is the recipient’s first name, in the subject too. Accounts without a clear one get the text without it: “Hi {{name}},” becomes “Hi,”.')
+    await p.write()
+    await p.click('mailing-test')
+    expect(p.text('mailing-shown-subject')).toBe('Subject: New terms, Ada')
+    expect(p.find('mailing-html').getAttribute('srcdoc')).toBe(named.html)
+    expect(p.text('mailing-nameless')).toBe('1 of them gets it without a name.')
+    expect(p.text('mailing-tested')).toContain('It goes to 3 accounts. 1 of them')
+    await p.click('mailing-unnamed')
+    expect(p.text('mailing-shown-subject')).toBe('Subject: New terms')
+    expect(p.find('mailing-html').getAttribute('srcdoc')).toBe(withoutName.html)
+    expect(p.text('mailing-text')).toBe('Hi,')
+    expect(p.find('mailing-no-own-name')).toBeNull()
+
+    // A new preview starts with the name again.
+    await p.click('mailing-test')
+    expect(p.text('mailing-text')).toBe('Hi Ada,')
+    expect(p.text('mailing-nameless')).toBe('2 of them get it without a name.')
+
+    // An admin without a name sees the only one there is, and is told so.
+    await p.click('mailing-test')
+    expect(p.find('mailing-unnamed')).toBeNull()
+    expect(p.text('mailing-no-own-name')).toContain('no first name to show for you')
+    expect(p.text('mailing-nameless')).toBe('All of them have a first name to use.')
+
+    // A text with no name in it says none of this.
+    await p.click('mailing-test')
+    for (const name of ['mailing-unnamed', 'mailing-no-own-name', 'mailing-nameless']) expect(p.find(name)).toBeNull()
+  })
+
   it('drops an answer about a text changed while it was asked', async () => {
     serve({ [LIST]: [[page(), 200]], [TEST]: [[tested, 200]] })
     const p = await mount()

@@ -51,6 +51,12 @@ type Repository interface {
 	// to, and Subscribers how many news would.
 	Recipients(ctx context.Context) (int64, error)
 	Subscribers(ctx context.Context) (int64, error)
+	// EachName calls f with the full name, "" for none, of every account a
+	// mailing of kind started now would go to.
+	EachName(ctx context.Context, kind string, f func(name string)) error
+	// NameAt is the full name of the account with this email address, in any
+	// case; ErrNotFound where there is none.
+	NameAt(ctx context.Context, email string) (string, error)
 	// WantsNews is whether the account says yes to news now.
 	WantsNews(ctx context.Context, userID int64) (bool, error)
 	// EndNews takes the account's yes back; ended is false where it had none.
@@ -78,9 +84,9 @@ type Repository interface {
 
 	// Claim claims a due row for this instance, nil when there is none.
 	Claim(ctx context.Context) (*model.MailingClaim, error)
-	// Address is the account's email address now; ErrNotFound for one
-	// deleted.
-	Address(ctx context.Context, userID int64) (string, error)
+	// Recipient is the account's email address and full name now; ErrNotFound
+	// for one deleted.
+	Recipient(ctx context.Context, userID int64) (email, name string, err error)
 	// Finish writes what became of a claimed row, and its counts as c has
 	// them. An open one is claimed again after delay.
 	Finish(ctx context.Context, c model.MailingClaim, state string, delay time.Duration) error
@@ -465,12 +471,41 @@ func (r *repository) Claim(ctx context.Context) (*model.MailingClaim, error) {
 	return nil, nil
 }
 
-func (r *repository) Address(ctx context.Context, userID int64) (string, error) {
+func (r *repository) Recipient(ctx context.Context, userID int64) (string, string, error) {
 	a, err := r.accounts().Get(r.conn(ctx), userID)
+	if errors.Is(err, addon.ErrNotFound) {
+		return "", "", ErrNotFound
+	}
+	return a.Email, a.Name, err
+}
+
+func (r *repository) NameAt(ctx context.Context, email string) (string, error) {
+	a, err := r.accounts().ByEmailFold(r.conn(ctx), email)
 	if errors.Is(err, addon.ErrNotFound) {
 		return "", ErrNotFound
 	}
-	return a.Email, err
+	return a.Name, err
+}
+
+func (r *repository) EachName(ctx context.Context, kind string, f func(name string)) error {
+	db := r.conn(ctx)
+	for after := int64(0); ; {
+		ids, err := r.recipients(db, kind, after)
+		if err != nil || len(ids) == 0 {
+			return err
+		}
+		accounts, err := r.accounts().List(db, ids)
+		if err != nil {
+			return err
+		}
+		for _, a := range accounts {
+			f(a.Name)
+		}
+		if len(ids) < pageSize {
+			return nil
+		}
+		after = ids[len(ids)-1]
+	}
 }
 
 // claimed is c's row, while it is this claim's.
