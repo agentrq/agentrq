@@ -176,13 +176,9 @@ func TestStreamable_AWorkspaceTokenReachesItsServer(t *testing.T) {
 // server directly and answered with an empty 200.
 func TestStreamable_ACustomChannelNotificationIsHandedToTheServer(t *testing.T) {
 	mux, lookups := streamRouter(t, streamTokens, &accessCrud{allowed: true})
-	body := `{"jsonrpc":"2.0","method":"notifications/claude/channel/permission_request","params":{"request_id":"r1","tool_name":"Bash"}}`
-	req := streamRequest(http.MethodPost, "/mcp/workspace", body)
-	req.Header.Set("Authorization", "Bearer "+mintWorkspaceToken(t, streamWorkspaceID, "access"))
-	req.Header.Set("Mcp-Session-Id", "session-1")
-
-	w := httptest.NewRecorder()
-	mux.ServeHTTP(w, req)
+	token := mintWorkspaceToken(t, streamWorkspaceID, "access")
+	session := serveStatic(mux, "http://localhost/mcp/workspace", token, initializeBody).Header().Get("Mcp-Session-Id")
+	w := askOn(mux, token, session)
 
 	if w.Code != http.StatusOK {
 		t.Fatalf("notification answered %d: %s", w.Code, w.Body.String())
@@ -195,5 +191,27 @@ func TestStreamable_ACustomChannelNotificationIsHandedToTheServer(t *testing.T) 
 	}
 	if lookups.Load() == 0 {
 		t.Error("the workspace server never looked for the request's task; the notification did not reach it")
+	}
+}
+
+func askOn(mux http.Handler, token, session string) *httptest.ResponseRecorder {
+	req := streamRequest(http.MethodPost, "/mcp/workspace", `{"jsonrpc":"2.0","method":"notifications/claude/channel/permission_request","params":{"request_id":"r1","tool_name":"Bash"}}`)
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Mcp-Session-Id", session)
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, req)
+	return w
+}
+
+// A permission request on a session that is no longer held is asked, and its
+// agent is told 404, so that it starts a new session and hears the answer.
+func TestStreamable_APermissionRequestOnAClosedSessionIsAskedAndTold404(t *testing.T) {
+	mux, lookups := streamRouter(t, streamTokens, &accessCrud{allowed: true})
+	w := askOn(mux, mintWorkspaceToken(t, streamWorkspaceID, "access"), "session-1")
+	if w.Code != http.StatusNotFound {
+		t.Errorf("answered %d %s, want 404", w.Code, w.Body)
+	}
+	if lookups.Load() == 0 {
+		t.Error("the request did not reach the workspace server")
 	}
 }

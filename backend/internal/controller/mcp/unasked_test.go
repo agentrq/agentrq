@@ -431,7 +431,7 @@ func TestAnUncheckedRequestSentAgainIsAnswered(t *testing.T) {
 	for name, first := range map[string]func(c *cards){
 		"its refusal is held": func(c *cards) { c.ps.RefuseUnchecked(ctx, "mcp", askMessage(t, bash("1", "ls"))) },
 		"it was never asked": func(c *cards) {
-			call, _, _, _ := c.ps.fileCall("mcp", 42, bash("1", "ls"), false)
+			call, _, _, _ := c.ps.fileCall(context.Background(), "mcp", 42, bash("1", "ls"), false)
 			call.unlock()
 		},
 	} {

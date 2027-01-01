@@ -124,6 +124,10 @@ type StreamableHTTPOptions struct {
 	// is rebuilt from its id: its client reopened its push stream after a
 	// restart, a redeploy or an eviction. r is the request that reopened it.
 	OnResume func(r *http.Request, session *ServerSession)
+	// OnSessionGone, when set, runs as a POST is told 404 for a session minted
+	// here that is no longer held and that its client did not delete: a client
+	// told so starts a new session. r is that POST.
+	OnSessionGone func(r *http.Request, sessionID string, info SessionInfo)
 }
 
 // SessionInfo is what a stateful session's id records about it: enough to
@@ -379,6 +383,9 @@ func (h *StreamableHTTPHandler) lookup(w http.ResponseWriter, req *http.Request,
 		return sess, true
 	}
 	if h.opts.SessionIDs == nil || deleted || req.Method != http.MethodGet {
+		if req.Method == http.MethodPost {
+			h.toldGone(req, id)
+		}
 		http.Error(w, "session not found", http.StatusNotFound)
 		return nil, false
 	}
@@ -401,6 +408,20 @@ func (h *StreamableHTTPHandler) lookup(w http.ResponseWriter, req *http.Request,
 		h.opts.OnResume(req, sess.session)
 	}
 	return sess, true
+}
+
+// toldGone runs OnSessionGone for a POST about to be told that its session id
+// is no more.
+func (h *StreamableHTTPHandler) toldGone(req *http.Request, id string) {
+	if h.opts.SessionIDs == nil || h.opts.OnSessionGone == nil {
+		return
+	}
+	h.mu.Lock()
+	deleted := h.ended.has(id)
+	h.mu.Unlock()
+	if info, err := h.opts.SessionIDs.Resolve(req.Context(), id); err == nil && !deleted {
+		h.opts.OnSessionGone(req, id, info)
+	}
 }
 
 // resume rebuilds a session from what its id records: initialized, speaking
@@ -727,6 +748,7 @@ func (h *StreamableHTTPHandler) servePOST(w http.ResponseWriter, req *http.Reque
 	if len(p.calls) == 0 {
 		for _, msg := range messages {
 			if sess.isClosed() {
+				h.toldGone(req, sess.sessionID())
 				http.Error(w, "session is closing", http.StatusNotFound)
 				return
 			}

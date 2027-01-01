@@ -213,6 +213,9 @@ type WorkspaceServer struct {
 	handsMu   sync.Mutex
 	handNotes handNotes // through noteHands and hands alone
 
+	goneMu sync.Mutex
+	gone   map[lostID]*goneSession
+
 	// The chat message standing for a plan or for a task's usage counters, so
 	// each revision rewrites that message instead of appending another one.
 	agentTelemetryMessagesMu sync.RWMutex
@@ -748,8 +751,12 @@ func NewWorkspaceServer(
 				ps.openStreams.Add(delta)
 			}
 		},
-		OnResume: func(r *http.Request, _ *mcp.ServerSession) {
+		OnResume: func(r *http.Request, sess *mcp.ServerSession) {
+			ps.sessionBack(sess.ID())
 			ps.emitTelemetry(r.Context(), ActionMCPReconnect, "reconnect", clientIdentityFromHTTPRequest(r))
+		},
+		OnSessionGone: func(r *http.Request, sessID string, info mcp.SessionInfo) {
+			ps.sessionGone(r.Context(), sessID, info)
 		},
 	}
 	if tokenSvc != nil {
@@ -3003,6 +3010,11 @@ func (ps *WorkspaceServer) notificationMiddleware(next mcp.MethodHandler) mcp.Me
 		if method == "initialize" && err == nil {
 			ps.emitTelemetry(ctx, ActionMCPInitialize, "initialize", clientIdentityFromRequest(req))
 		}
+		if method == "notifications/initialized" && err == nil {
+			if sess, ok := req.GetSession().(*mcp.ServerSession); ok {
+				ps.sessionStarted(ctx, sess.ID(), clientInfoFrom(sess.InitializeParams()))
+			}
+		}
 		return res, err
 	}
 }
@@ -3041,8 +3053,9 @@ func (ps *WorkspaceServer) requestTask(ctx context.Context, sessID string, p age
 		return id
 	}
 	// Asked again, it stays on the card it has.
+	now := ps.sessionNow(ctx, sessID)
 	for _, c := range ps.callsWhere(func(c *permissionCall) bool {
-		return c.session == sessID && c.p.RequestID == p.RequestID && c.p.SameCall(p) && c.taskID != 0
+		return (c.session == sessID || c.session == now) && c.p.RequestID == p.RequestID && c.p.SameCall(p) && c.taskID != 0
 	}) {
 		id, _ = ps.cardPlace(c)
 		return id
