@@ -41,6 +41,7 @@ case "$url" in
 	;;
 *)
 	echo "DOWNLOAD $url" >> "$LOG"
+	[ -z "$OPENED_MEANWHILE" ] || : > "$RUNNING"
 	if [ -n "$MOCK_INSTALL" ]; then
 		[ -n "$out" ] && : > "$out"
 		exit 0
@@ -54,9 +55,12 @@ const NATIVE_ICONS = 'src/native/bundle/icons';
 const OLD_ICONS = 'src/tauri/src-tauri/icons';
 
 // The Mac tools: attaching an image puts an app holding the download in it,
-// and clearing quarantine leaves a file behind to look for.
+// and clearing quarantine leaves a file behind to look for. The app runs while
+// the file $RUNNING exists. An Info.plist value is a file named Info-<key>.
 const MAC_TOOLS = {
-  pgrep: 'exit 1',
+  pgrep: '[ -f "$RUNNING" ]',
+  osascript: 'rm -f "$RUNNING"',
+  defaults: 'cat "$2-$3"',
   hdiutil: '[ "$1" = detach ]',
   diskutil: `[ "$2" = attach ] || exit 0
 while [ $# -gt 0 ] && [ "$1" != --mountPoint ]; do shift; done
@@ -69,7 +73,7 @@ case "$3" in */.AgentRQ.app.incoming.*) : > "$3/cleared" ;; esac`,
 
 // `digests` maps an asset name to the digest GitHub lists for it.
 // `pathTail` replaces /usr/bin:/bin after the fakes.
-function run({ arch, names, args = [], osName = 'Linux', env = {}, digests = {}, pathTail = '/usr/bin:/bin' }) {
+function run({ arch, names, args = [], osName = 'Linux', env = {}, digests = {}, pathTail = '/usr/bin:/bin', running = false, cwd }) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'install-'));
   const bin = path.join(root, 'bin');
   fs.mkdirSync(bin);
@@ -85,8 +89,11 @@ function run({ arch, names, args = [], osName = 'Linux', env = {}, digests = {},
   fs.writeFileSync(releaseFile, JSON.stringify({ tag_name: TAG, assets }));
   const log = path.join(root, 'log');
   fs.writeFileSync(log, '');
+  const runningFile = path.join(root, 'running');
+  if (running) fs.writeFileSync(runningFile, '');
   const r = spawnSync('sh', [SCRIPT, ...args], {
-    env: { HOME: path.join(root, 'home'), PATH: `${bin}:${pathTail}`, RELEASE: releaseFile, LOG: log, TMPDIR: root, ICONS_AT: NATIVE_ICONS, ...env },
+    env: { HOME: path.join(root, 'home'), PATH: `${bin}:${pathTail}`, RELEASE: releaseFile, LOG: log, TMPDIR: root, ICONS_AT: NATIVE_ICONS, RUNNING: runningFile, ...env },
+    cwd,
     encoding: 'utf8',
   });
   const lines = fs.readFileSync(log, 'utf8').split('\n').filter(Boolean);
@@ -132,6 +139,39 @@ test('macOS arm64: picks Tauri\'s default aarch64 name', () => {
   assert.deepEqual(downloads, [`DOWNLOAD ${DOWNLOAD}/AgentRQ.Tauri_1.2.3_aarch64.dmg`]);
 });
 
+// Names without "Tauri", as releases after v1.2.0 have them, among the files
+// that come with them.
+const PLAIN = ['latest-tauri.json', ...['arm64', 'x64'].flatMap((a) => ['dmg', 'app.tar.gz', 'AppImage', 'AppImage.sig', 'deb'].map((ext) => `AgentRQ-1.2.3-${a}.${ext}`)), 'AgentRQ-1.2.3-x64.exe'];
+
+for (const [osName, arch, want, machine] of [
+  ['Linux', 'x86_64', 'AgentRQ-1.2.3-x64.AppImage', 'Linux x64'],
+  ['Linux', 'aarch64', 'AgentRQ-1.2.3-arm64.AppImage', 'Linux ARM64'],
+  ['Darwin', 'x86_64', 'AgentRQ-1.2.3-x64.dmg', 'Intel Mac'],
+  ['Darwin', 'arm64', 'AgentRQ-1.2.3-arm64.dmg', 'Apple Silicon'],
+]) {
+  for (const order of ['as listed', 'reversed']) {
+    test(`${machine}: picks the build named without Tauri (${order})`, () => {
+      const names = order === 'reversed' ? [...PLAIN].reverse() : PLAIN;
+      const { downloads } = run({ arch, names, osName });
+      assert.deepEqual(downloads, [`DOWNLOAD ${DOWNLOAD}/${want}`]);
+    });
+  }
+  test(`${machine}: says what it downloads in words, whatever the file is called`, () => {
+    for (const names of [PLAIN, [...MAC, ...RENAMED]]) {
+      const { r } = run({ arch, names, osName });
+      assert.match(r.stdout, new RegExp(`^Downloading AgentRQ 1\\.2\\.3 for ${machine}\\.\\.\\.$`, 'm'));
+      assert.doesNotMatch(r.stdout, /\.dmg|\.AppImage|Tauri/);
+    }
+  });
+}
+
+test('the discontinued app is never taken for a build an old release lacks', () => {
+  const { r, downloads } = run({ arch: 'arm64', names: ['AgentRQ-1.2.3-arm64.dmg', 'AgentRQ-Tauri-1.2.3-x64.dmg'], osName: 'Darwin' });
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /has no macOS arm64 disk image/);
+  assert.deepEqual(downloads, []);
+});
+
 test('asks agentrq-desktop for its releases, with or without --tauri', () => {
   for (const args of [[], ['--tauri']]) {
     const { r, apis } = run({ arch: 'x86_64', names: RENAMED, args });
@@ -159,7 +199,7 @@ test('--help lists every option and asks GitHub for nothing', () => {
 });
 
 test('a release with no app assets is refused', () => {
-  const { r, downloads } = run({ arch: 'x86_64', names: ELECTRON });
+  const { r, downloads } = run({ arch: 'x86_64', names: ['latest-tauri.json', 'agentrq-desktop_1.2.3_amd64.deb'] });
   assert.notEqual(r.status, 0);
   assert.match(r.stderr, /release v1\.2\.3 has no downloadable assets/);
   assert.deepEqual(downloads, []);
@@ -208,7 +248,7 @@ test('another asset\'s digest is never read as this one\'s', () => {
   // that carried it over would refuse the download.
   const { r, root } = run({ arch: 'x86_64', names: ['AgentRQ-Tauri-1.2.3-arm64.AppImage', X64], env: { MOCK_INSTALL: '1' }, digests: { 'AgentRQ-Tauri-1.2.3-arm64.AppImage': `sha256:${'0'.repeat(64)}` } });
   assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stdout, /GitHub lists no checksum for AgentRQ-Tauri-1\.2\.3-x64\.AppImage; skipping verification\./);
+  assert.match(r.stdout, /GitHub lists no checksum for this download; skipping verification\./);
   assert.ok(installed(root));
 });
 
@@ -316,6 +356,75 @@ for (const [arch, name] of [['arm64', 'AgentRQ-Tauri-1.2.3-arm64.dmg'], ['x86_64
     assert.deepEqual(fs.readdirSync(dest), ['AgentRQ.app']);
   });
 }
+
+const DMG = 'AgentRQ-Tauri-1.2.3-arm64.dmg';
+const mac = (extra = {}) => run({ arch: 'arm64', names: MAC, osName: 'Darwin', digests: { [DMG]: `sha256:${EMPTY_SHA256}` }, ...extra, env: { MOCK_INSTALL: '1', ...extra.env } });
+const emptyDir = (name = 'Mac Applications ') => fs.mkdtempSync(path.join(os.tmpdir(), name));
+
+test('macOS: a running app is refused before the download', () => {
+  const dest = emptyDir();
+  const { r, downloads } = mac({ args: ['--dir', dest], running: true });
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /AgentRQ is running\. Quit it/);
+  assert.deepEqual(downloads, []);
+});
+
+test('macOS: an app opened during the download is refused too', () => {
+  const dest = emptyDir();
+  const { r, downloads } = mac({ args: ['--dir', dest], env: { OPENED_MEANWHILE: '1' } });
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /AgentRQ is running\. Quit it/);
+  assert.equal(downloads.length, 1);
+  assert.deepEqual(fs.readdirSync(dest), []);
+});
+
+test('macOS: --quit closes a running app and installs', () => {
+  const dest = emptyDir();
+  const { r } = mac({ args: ['--dir', dest, '--quit'], running: true });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /Quitting AgentRQ\.\.\./);
+  assert.deepEqual(fs.readdirSync(dest), ['AgentRQ.app']);
+});
+
+function macCopy(dir) {
+  const contents = path.join(dir, 'AgentRQ.app', 'Contents');
+  fs.mkdirSync(contents, { recursive: true });
+  fs.writeFileSync(path.join(contents, 'Info-CFBundleIdentifier'), 'com.agentrq.desktop.tauri\n');
+  fs.writeFileSync(path.join(contents, 'Info-CFBundleShortVersionString'), '1.2.3\n');
+}
+
+test('macOS: --dir looks for an installed copy only in that folder', () => {
+  const home = emptyDir('home-');
+  macCopy(path.join(home, 'Applications'));
+  const dest = emptyDir();
+  const first = mac({ args: ['--dir', dest], env: { HOME: home } });
+  assert.equal(first.r.status, 0, first.r.stderr);
+  assert.equal(first.downloads.length, 1);
+  macCopy(dest);
+  const second = mac({ args: ['--dir', dest], env: { HOME: home } });
+  assert.match(second.r.stdout, /already installed/);
+  assert.deepEqual(second.downloads, []);
+});
+
+test('macOS: after --dir, the launch and update lines name that folder', () => {
+  const dest = path.join(emptyDir(), "it's here");
+  const { r } = mac({ args: ['--dir', dest] });
+  assert.equal(r.status, 0, r.stderr);
+  const line = (start) => r.stdout.split('\n').find((l) => l.trim().startsWith(start)).trim().slice(start.length);
+  // What a shell makes of the printed words, since the path needs quoting.
+  const words = (text) => spawnSync('sh', ['-c', `printf '%s\\n' ${text}`], { encoding: 'utf8' }).stdout.split('\n').slice(0, -1);
+  assert.deepEqual(words(line('Launch it with: open ')), [path.join(dest, 'AgentRQ.app')]);
+  assert.deepEqual(words(line('curl -fsSL https://agentrq.com/install.sh | sh ')), ['-s', '--', '--dir', dest]);
+});
+
+test('Linux: a relative --dir is absolute in the launcher entry and the update line', () => {
+  const cwd = fs.realpathSync(emptyDir('cwd-'));
+  const { r, root } = install(VERIFIED, { args: ['--dir', 'apps'], cwd });
+  assert.equal(r.status, 0, r.stderr);
+  const entry = fs.readFileSync(path.join(root, 'home', '.local', 'share', 'applications', 'agentrq-tauri.desktop'), 'utf8');
+  assert.ok(entry.includes(`Exec=${cwd}/apps/agentrq-tauri %u\n`));
+  assert.ok(r.stdout.endsWith(`| sh -s -- --dir '${cwd}/apps'\n`), r.stdout);
+});
 
 test('Windows is pointed at install.ps1', () => {
   const { r, apis } = run({ arch: 'x86_64', names: RENAMED, osName: 'MINGW64_NT-10.0' });

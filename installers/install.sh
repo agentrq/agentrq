@@ -140,6 +140,19 @@ done
 
 command -v curl >/dev/null 2>&1 || die "curl is required"
 
+# One argument, quoted for a command line the person can paste.
+quoted() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
+
+if [ -n "$INSTALL_DIR" ]; then
+	# Absolute, since the launcher entry and the commands printed at the end
+	# are used from other folders.
+	case "$INSTALL_DIR" in
+	/*) ;;
+	*) INSTALL_DIR="$PWD/$INSTALL_DIR" ;;
+	esac
+	UPDATE_CMD="$UPDATE_CMD -s -- --dir $(quoted "$INSTALL_DIR")"
+fi
+
 # ---------------------------------------------------------------- the machine
 
 os="$(uname -s)"
@@ -161,6 +174,13 @@ case "$arch" in
 arm64 | aarch64) arch="arm64" ;;
 x86_64 | amd64 | x64) arch="x64" ;;
 *) die "unsupported architecture: $arch. See $RELEASES_PAGE" ;;
+esac
+
+case "$platform-$arch" in
+mac-arm64) machine="Apple Silicon" ;;
+mac-x64) machine="Intel Mac" ;;
+linux-arm64) machine="Linux ARM64" ;;
+*) machine="Linux x64" ;;
 esac
 
 # --------------------------------------------------------------- the release
@@ -202,9 +222,16 @@ version="${tag#v}"
 assets="$(printf '%s' "$release" |
 	grep -o '"browser_download_url": *"[^"]*"' |
 	sed 's/^[^:]*: *"//; s/"$//' || true)"
-# Assets are named AgentRQ-Tauri-<version>-<arm64|x64>.<ext>; Tauri's own
-# defaults (aarch64, x86_64, amd64) are matched too.
-assets="$(printf '%s\n' "$assets" | grep -i 'tauri' || true)"
+# Assets are named AgentRQ-<version>-<arm64|x64>.<ext>, and up to v1.2.0
+# AgentRQ-Tauri-<version>-...; Tauri's own defaults (aarch64, x86_64, amd64)
+# are matched too. A release with any Tauri name is an old one, where the plain
+# name is the discontinued Electron app, so there only the Tauri names count.
+tauri_assets="$(printf '%s\n' "$assets" | grep -i '/AgentRQ[-.]Tauri[-_][^/]*$' || true)"
+if [ -n "$tauri_assets" ]; then
+	assets="$tauri_assets"
+else
+	assets="$(printf '%s\n' "$assets" | grep -i '/AgentRQ-[0-9][^/]*$' || true)"
+fi
 [ -n "$assets" ] || die "release $tag has no downloadable assets"
 
 if [ "$arch" = "arm64" ]; then
@@ -261,7 +288,8 @@ if [ -z "$FORCE" ]; then
 	installed=""
 	if [ "$platform" = "mac" ]; then
 		probe="${INSTALL_DIR:-/Applications}/$APP_BUNDLE"
-		[ -d "$probe" ] || probe="$HOME/Applications/$APP_BUNDLE"
+		# A copy elsewhere says nothing about the folder asked for.
+		[ -n "$INSTALL_DIR" ] || [ -d "$probe" ] || probe="$HOME/Applications/$APP_BUNDLE"
 		# AgentRQ.app may be the discontinued Electron app, which shares
 		# version numbers with this one: only this app's bundle id counts.
 		if [ -d "$probe" ] && [ "$(defaults read "$probe/Contents/Info" \
@@ -289,18 +317,34 @@ if [ -z "$FORCE" ]; then
 	fi
 fi
 
+# Replacing the bundle under a running app leaves it in a state where the
+# window still works but every later launch is broken, which is a confusing
+# thing to discover hours afterwards.
+# Either bundle: the old one is removed below.
+app_running() {
+	pgrep -f "/$APP_BUNDLE/Contents/MacOS/" >/dev/null 2>&1 ||
+		pgrep -f "/$OLD_BUNDLE/Contents/MacOS/" >/dev/null 2>&1
+}
+refuse_running() {
+	die "$APP_PRODUCT is running. Quit it and run this again, or pass --quit to have the installer close it."
+}
+# Before the download, so nobody waits for one that is then refused.
+if [ "$platform" = "mac" ] && [ -z "$QUIT" ] && app_running; then
+	refuse_running
+fi
+
 # ----------------------------------------------------------------- download
 
 TMPDIR_="$(mktemp -d "${TMPDIR:-/tmp}/agentrq.XXXXXX")"
 download="$TMPDIR_/$filename"
 
-say "Downloading $filename..."
+say "Downloading $APP_PRODUCT $version for $machine..."
 curl -fL --progress-bar -o "$download" "$asset" </dev/null ||
 	die "download failed: $asset"
 
 actual="$(sha256_of "$download")"
 if [ -z "$expected" ]; then
-	note "GitHub lists no checksum for $filename; skipping verification."
+	note "GitHub lists no checksum for this download; skipping verification."
 elif [ -z "$actual" ]; then
 	note "No SHA-256 tool found; skipping checksum verification."
 elif [ "$actual" != "$expected" ]; then
@@ -327,16 +371,9 @@ if [ "$platform" = "mac" ]; then
 
 	app="$dest_dir/$APP_BUNDLE"
 
-	# Replacing the bundle under a running app leaves it in a state where the
-	# window still works but every later launch is broken, which is a confusing
-	# thing to discover hours afterwards.
-	# Either bundle: the old one is removed below.
-	app_running() {
-		pgrep -f "/$APP_BUNDLE/Contents/MacOS/" >/dev/null 2>&1 ||
-			pgrep -f "/$OLD_BUNDLE/Contents/MacOS/" >/dev/null 2>&1
-	}
+	# Again: it may have been opened during the download.
 	if app_running; then
-		[ -n "$QUIT" ] || die "$APP_PRODUCT is running. Quit it and run this again, or pass --quit to have the installer close it."
+		[ -n "$QUIT" ] || refuse_running
 		say "Quitting $APP_PRODUCT..."
 		# By id for this app under either name; by name for an Electron
 		# AgentRQ.app this install replaces.
@@ -394,7 +431,12 @@ if [ "$platform" = "mac" ]; then
 
 	say ""
 	say "$APP_PRODUCT $version installed to $app"
-	note "Launch it with: open -a $APP_PRODUCT"
+	if [ -n "$INSTALL_DIR" ]; then
+		# By name, macOS may open a copy in another folder.
+		note "Launch it with: open $(quoted "$app")"
+	else
+		note "Launch it with: open -a $APP_PRODUCT"
+	fi
 else
 	bindir="${INSTALL_DIR:-$HOME/.local/bin}"
 	mkdir -p "$bindir"
