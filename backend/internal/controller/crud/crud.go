@@ -156,6 +156,10 @@ type (
 		// SlackLinks ends the tokens of the Slack links a deletion takes;
 		// nil ends none.
 		SlackLinks slacklinks.Controller
+		// News asks an add-on who gets news too; nil goes by the settings.
+		News News
+		// NewsToAll is whether whoever never chose gets news.
+		NewsToAll bool
 	}
 
 	// AccountIDs is the part of the accountids controller this one reads.
@@ -229,6 +233,8 @@ type (
 		headcount  headcount
 		region     string
 		signUpsOff bool
+		news       News
+		newsToAll  bool
 
 		skillStorage  storage.Service
 		panoStorage   storage.Service
@@ -355,6 +361,8 @@ func New(p Params) Controller {
 		license:          p.License,
 		region:           p.Region,
 		signUpsOff:       p.SignUpsOff,
+		news:             p.News,
+		newsToAll:        p.NewsToAll,
 		accountDeleted:   p.AccountDeleted,
 		accountEmptied:   p.AccountEmptied,
 		accountIDs:       p.AccountIDs,

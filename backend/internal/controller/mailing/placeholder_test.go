@@ -94,7 +94,7 @@ func TestAPlaceholderThatCannotBeFilledInIsRefused(t *testing.T) {
 // would never let through.
 func TestRenderFillsInTheNameAsText(t *testing.T) {
 	body := "Hi {{name}},\n\n## For {{name}}\n- Item, {{name}}\n\n[Open it, {{name}}](https://example.com/app)\n\nBye"
-	title, text, html := render("News, {{name}}", body, "Zoë", "")
+	title, text, html := render("News, {{name}}", body, "Zoë", nil)
 	for _, want := range []string{"Hi Zoë,\n", "For Zoë\n", "- Item, Zoë\n", "Open it, Zoë: https://example.com/app\n"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("no %q in\n%s", want, text)
@@ -108,17 +108,17 @@ func TestRenderFillsInTheNameAsText(t *testing.T) {
 	if title != "News, Zoë" {
 		t.Error(title)
 	}
-	title, text, html = render("News, {{name}}", body, "", "")
+	title, text, html = render("News, {{name}}", body, "", nil)
 	if title != "News" || !strings.HasPrefix(text, "Hi,\n\nFor\n- Item\n\nOpen it: https://example.com/app\n\nBye\n") || !strings.Contains(html, ">Hi,</p>") {
 		t.Errorf("%q\n%s\n%s", title, text, html)
 	}
 
 	tags := func(html string) int { return strings.Count(html, "<") }
-	_, plainText, plainHTML := render("S {{name}}", body, "Maria", "")
+	_, plainText, plainHTML := render("S {{name}}", body, "Maria", nil)
 	for _, name := range []string{
 		"**bold**", "## big", "- item", "[x](https://evil.example)", "https://evil.example", "<img src=x>", "</p><h1>", "{{name}}", "a](https://evil.example)", "&lt;b&gt;",
 	} {
-		_, text, html := render("S {{name}}", body, name, "")
+		_, text, html := render("S {{name}}", body, name, nil)
 		if tags(html) != tags(plainHTML) || strings.Contains(html, `href="https://evil.example`) {
 			t.Errorf("%q changes the email:\n%s", name, html)
 		}

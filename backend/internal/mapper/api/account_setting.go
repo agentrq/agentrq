@@ -44,7 +44,7 @@ func FromHTTPRequestToDeleteAccountRequestEntity(c fiber.Ctx) *entity.DeleteAcco
 }
 
 func FromAccountSettingsResponseEntityToHTTPResponse(rs *entity.AccountSettingsResponse) []byte {
-	payload, _ := json.Marshal(view.AccountSettingsResponse{Settings: accountSettingsView(rs.Settings)})
+	payload, _ := json.Marshal(view.AccountSettingsResponse{Settings: accountSettingsView(rs.Settings), NewsToAll: rs.NewsToAll})
 	return payload
 }
 

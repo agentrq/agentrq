@@ -38,10 +38,9 @@ func usesName(rq entity.MailingText) bool {
 // misplaced is why the placeholders of a text cannot be filled in for
 // everyone, "" where they can.
 func misplaced(rq entity.MailingText) string {
-	// Neither may have a NUL, so no two halves join to another placeholder.
 	for _, text := range []string{rq.Subject, rq.Body} {
-		if found := unknown.FindString(strings.ReplaceAll(text, Placeholder, "\x00")); found != "" {
-			return found + " is not known. The only placeholder is " + Placeholder + ", the recipient's first name."
+		if why := unknownIn(text); why != "" {
+			return why
 		}
 	}
 	lines := []mailhtml.Line{{{Text: rq.Subject}}}
@@ -52,6 +51,15 @@ func misplaced(rq entity.MailingText) string {
 		if why := misplacedIn(line); why != "" {
 			return why
 		}
+	}
+	return ""
+}
+
+// unknownIn is why text has a placeholder that is not known, "" without one.
+func unknownIn(text string) string {
+	// A NUL, which is in no placeholder, so no two halves join to another one.
+	if found := unknown.FindString(strings.ReplaceAll(text, Placeholder, "\x00")); found != "" {
+		return found + " is not known. The only placeholder is " + Placeholder + ", the recipient's first name."
 	}
 	return ""
 }
@@ -106,6 +114,27 @@ func filled(line mailhtml.Line, name string) mailhtml.Line {
 // filledText is filled for a text of one line with no marks.
 func filledText(text, name string) string {
 	return filled(mailhtml.Line{{Text: text}}, name)[0].Text
+}
+
+// FillIn is text, plain and with no marks, with the first name of full in its
+// placeholders. Its error says to who wrote the text why they can't be filled
+// in, whatever the name.
+func FillIn(text, full string) (string, error) {
+	why := unknownIn(text)
+	name := firstName(full)
+	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
+	for i, line := range lines {
+		words := strings.TrimLeft(line, " \t")
+		spans := mailhtml.Addresses(words)
+		if why == "" {
+			why = misplacedIn(spans)
+		}
+		lines[i] = line[:len(line)-len(words)] + spoken(filled(spans, name))
+	}
+	if why != "" {
+		return "", &entity.MailingError{Message: why}
+	}
+	return strings.Join(lines, "\n"), nil
 }
 
 // closeUp takes the gap and the comma of a name that is not there from the end

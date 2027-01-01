@@ -11,10 +11,13 @@ import "time"
 const MailingNews = "news"
 
 // NewsSettings is the group of account settings that says whether an account
-// is sent news, and NewsWanted what its stored object holds where it is.
+// is sent news. Its stored object holds NewsWanted where the person said yes,
+// NewsRefused where they said no, and neither, or is not there, where they
+// never chose.
 const (
 	NewsSettings = "email_settings"
 	NewsWanted   = `"news":"on"`
+	NewsRefused  = `"news":"off"`
 )
 
 // Mailing is an email an admin writes to the accounts. Until it is started

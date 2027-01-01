@@ -83,6 +83,11 @@
  *   after the login page's own, given `config`, `redirect` (where to go after,
  *   checked, or null), `region` (the id signed up in, or undefined) and
  *   `signUp`.
+ * - `signUpNote`: a component drawn on those pages under the buttons and the
+ *   terms, where going on may create an account, for a line on what that
+ *   means. It is no way to sign in. Drawn whether the add-on is on or off, as
+ *   nobody is signed in to ask: it asks the add-on's PublicRoutes itself, and
+ *   draws nothing unless they say so.
  * - `adminConfig`: `{ features, titles, order, sections, help, lists,
  *   callbacks }` for the server config's blocks: `features` are listed under
  *   Features, `titles[block]` names a block whose key does not read as a name,
@@ -272,6 +277,11 @@ export function panoDocParts(addOns) {
 export function signInOffers(config, all = registeredAddOns()) {
   if (!config) return []
   return all.filter((a) => a.signIn?.offered(config)).map((a) => ({ name: a.name, component: a.signIn.component }))
+}
+
+/** Their lines on what signing up means: every bundled add-on's. */
+export function signUpNotes(all = registeredAddOns()) {
+  return all.flatMap((a) => a.signUpNote ?? [])
 }
 
 /** Their config blocks for the admin pages: every bundled add-on's. */

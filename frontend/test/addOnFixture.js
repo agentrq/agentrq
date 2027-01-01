@@ -58,6 +58,9 @@ export const BoardSignIn = defineComponent({
   }, 'Continue with Boards'),
 })
 
+// What it says of signing up.
+export const BoardNote = defineComponent({ setup: () => () => h('p', { 'data-test': 'board-note' }, 'Boards may write to you.') })
+
 // Its page among the operator's.
 export const BoardAdmin = defineComponent({ setup: () => () => h('p', { 'data-test': 'board-admin' }, 'Boards') })
 
@@ -68,6 +71,7 @@ export const boards = {
   name: 'boards',
   accounts: async () => [...boardAccounts],
   signIn: { offered: (config) => !!config.boards, component: BoardSignIn },
+  signUpNote: BoardNote,
   api: {
     listBoards: (teamId) => Promise.resolve({ teamId, boards: [] }),
   },

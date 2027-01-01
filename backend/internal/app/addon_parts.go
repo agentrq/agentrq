@@ -42,6 +42,9 @@ func checkAddOnParts(name string, p addon.Parts, before []builtAddOn) error {
 	if err := checkAddOnClosed(name, p.ClosedAccounts, before); err != nil {
 		return err
 	}
+	if err := checkAddOnNews(name, p.News, before); err != nil {
+		return err
+	}
 	for _, b := range before {
 		if p.Accounts != nil && b.parts.Accounts != nil {
 			return fmt.Errorf("add-on %s: %s keeps the accounts already", name, b.name)

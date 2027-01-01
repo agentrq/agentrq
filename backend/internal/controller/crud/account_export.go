@@ -89,7 +89,11 @@ func (c *controller) ExportAccountData(ctx context.Context, req entity.ExportAcc
 	defer bigwork.Lighter()()
 	now := time.Now().UTC()
 	x := &accountExport{c: c, uid: uid, now: now, write: write}
-	settings, err := c.repository.ListAccountSettings(ctx, person)
+	rows, err := c.repository.ListAccountSettings(ctx, person)
+	if err != nil {
+		return nil, err
+	}
+	settings, err := c.settingsOf(ctx, person, rows)
 	if err != nil {
 		return nil, err
 	}
@@ -99,7 +103,7 @@ func (c *controller) ExportAccountData(ctx context.Context, req entity.ExportAcc
 		ExportedAt:       now,
 		Profile:          entity.AccountExportProfile{ID: person, Email: req.Email, Name: req.Name},
 		OrganizationName: req.OrganizationName,
-		Settings:         accountSettingsOf(settings),
+		Settings:         settings,
 	}); err != nil {
 		return nil, err
 	}

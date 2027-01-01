@@ -12,6 +12,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 
 	"gorm.io/gorm"
@@ -57,12 +58,19 @@ type Repository interface {
 	// NameAt is the full name of the account with this email address, in any
 	// case; ErrNotFound where there is none.
 	NameAt(ctx context.Context, email string) (string, error)
-	// WantsNews is whether the account says yes to news now.
+	// WantsNews is whether news goes to the account now.
 	WantsNews(ctx context.Context, userID int64) (bool, error)
-	// EndNews takes the account's yes back; ended is false where it had none.
+	// ListRefused are the accounts whose person said no to news here.
+	ListRefused(ctx context.Context) ([]int64, error)
+	// ChoseNews tells the add-on that asks them too, if any, what the
+	// account's person chose: before it is saved.
+	ChoseNews(ctx context.Context, userID int64, on, byLink bool) error
+	// EndNews saves the account's no; ended is false where it had said so, or
+	// there is no such account.
 	EndNews(ctx context.Context, userID int64) (ended bool, err error)
 	// Start writes a row for every account the draft's kind goes to and marks
-	// the admin's draft started, once: ErrNotFound, ErrStarted or ErrNobody.
+	// the admin's draft started, once: ErrNotFound, ErrStarted, ErrNobody or
+	// ErrNotReady. The last two leave the draft as it was.
 	Start(ctx context.Context, id, adminID int64) (model.Mailing, error)
 	// Stop ends a started mailing's sending: its open rows stay unsent.
 	Stop(ctx context.Context, id int64) error
@@ -97,11 +105,13 @@ type Repository interface {
 type repository struct {
 	db       dbconn.DBConn
 	accounts func() addon.Accounts
+	news     *addon.News
 }
 
-// New returns the repository on db, reading the accounts from accounts.
-func New(db dbconn.DBConn, accounts func() addon.Accounts) Repository {
-	return &repository{db: db, accounts: accounts}
+// New returns the repository on db, reading the accounts from accounts. news is
+// the add-on's that asks people about news too, or nil.
+func New(db dbconn.DBConn, accounts func() addon.Accounts, news *addon.News) Repository {
+	return &repository{db: db, accounts: accounts, news: news}
 }
 
 func (r *repository) conn(ctx context.Context) *gorm.DB {
@@ -146,35 +156,104 @@ func (r *repository) Recipients(ctx context.Context) (int64, error) {
 	return r.accounts().Count(r.conn(ctx))
 }
 
-// subscribed is the rows of the accounts that say yes to news.
-func subscribed(db *gorm.DB) *gorm.DB {
-	return db.Model(&model.AccountSetting{}).Where("name = ? AND value LIKE ?", model.NewsSettings, "%"+model.NewsWanted+"%")
+// chosen is the rows of the accounts whose news setting is saying.
+func chosen(db *gorm.DB, saying string) *gorm.DB {
+	return db.Model(&model.AccountSetting{}).Where("name = ? AND value LIKE ?", model.NewsSettings, "%"+saying+"%")
 }
 
-func (r *repository) Subscribers(ctx context.Context) (int64, error) {
-	var n int64
-	err := subscribed(r.conn(ctx)).Count(&n).Error
+// toAll is whether news goes to everybody who has not said no.
+func (r *repository) toAll() bool { return r.news != nil && r.news.Everybody }
+
+// willing are those of ids who have not said no, neither in their settings nor
+// to the add-on that asks them.
+func (r *repository) willing(tx *gorm.DB, ids []int64) ([]int64, error) {
+	if r.news == nil || len(ids) == 0 {
+		return ids, nil
+	}
+	var no []int64
+	if err := chosen(tx, model.NewsRefused).Where("user_id IN ?", ids).Pluck("user_id", &no).Error; err != nil {
+		return nil, err
+	}
+	accounts, err := r.accounts().List(tx, ids)
+	if err != nil {
+		return nil, err
+	}
+	people := make([]addon.User, len(accounts))
+	there := make(map[int64]bool, len(accounts))
+	for i, a := range accounts {
+		people[i], there[a.ID] = addon.User{ID: a.ID, Name: a.Name, Email: a.Email}, true
+	}
+	refused, err := r.news.Refused(tx, people)
+	for _, id := range append(no, refused...) {
+		there[id] = false
+	}
+	return slices.DeleteFunc(ids, func(id int64) bool { return !there[id] }), err
+}
+
+func (r *repository) Subscribers(ctx context.Context) (n int64, err error) {
+	err = r.each(r.conn(ctx), model.MailingNews, func(ids []int64) error {
+		n += int64(len(ids))
+		return nil
+	})
 	return n, err
 }
 
 func (r *repository) WantsNews(ctx context.Context, userID int64) (bool, error) {
-	var n int64
-	err := subscribed(r.conn(ctx)).Where("user_id = ?", userID).Count(&n).Error
-	return n > 0, err
+	db := r.conn(ctx)
+	if r.toAll() {
+		left, err := r.willing(db, []int64{userID})
+		return len(left) > 0, err
+	}
+	var yes []int64
+	if err := chosen(db, model.NewsWanted).Where("user_id = ?", userID).Pluck("user_id", &yes).Error; err != nil {
+		return false, err
+	}
+	left, err := r.willing(db, yes)
+	return len(left) > 0, err
 }
 
-// EndNews only ever changes a row that is there: none is written for an
-// account that never said yes, or is deleted.
+func (r *repository) ListRefused(ctx context.Context) (ids []int64, err error) {
+	err = chosen(r.conn(ctx), model.NewsRefused).Order("user_id").Pluck("user_id", &ids).Error
+	return ids, err
+}
+
+func (r *repository) ChoseNews(ctx context.Context, userID int64, on, byLink bool) error {
+	if r.news == nil {
+		return nil
+	}
+	a, err := r.accounts().Get(r.conn(ctx), userID)
+	if errors.Is(err, addon.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return r.news.Chose(ctx, addon.User{ID: a.ID, Name: a.Name, Email: a.Email}, on, byLink)
+}
+
+// EndNews writes the no of somebody who never chose too: news may go to them
+// one day, or had come to them while it went to everybody.
 func (r *repository) EndNews(ctx context.Context, userID int64) (bool, error) {
 	ended := false
 	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		if _, err := r.accounts().Get(tx, userID); err != nil {
+			if errors.Is(err, addon.ErrNotFound) {
+				return nil
+			}
+			return err
+		}
 		var rows []model.AccountSetting
-		if err := subscribed(tx).Where("user_id = ?", userID).Find(&rows).Error; err != nil || len(rows) == 0 {
+		if err := tx.Where("user_id = ? AND name = ?", userID, model.NewsSettings).Find(&rows).Error; err != nil {
 			return err
 		}
 		fields := map[string]any{}
-		if err := json.Unmarshal([]byte(rows[0].Value), &fields); err != nil {
-			return err
+		if len(rows) > 0 {
+			if err := json.Unmarshal([]byte(rows[0].Value), &fields); err != nil {
+				return err
+			}
+		}
+		if fields["news"] == "off" {
+			return nil
 		}
 		fields["news"] = "off"
 		value, err := json.Marshal(fields)
@@ -182,20 +261,47 @@ func (r *repository) EndNews(ctx context.Context, userID int64) (bool, error) {
 			return err
 		}
 		ended = true
-		return tx.Model(&model.AccountSetting{}).Where("user_id = ? AND name = ?", userID, model.NewsSettings).
-			UpdateColumns(map[string]any{"value": string(value), "updated_at": time.Now()}).Error
+		return tx.Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "user_id"}, {Name: "name"}},
+			DoUpdates: clause.AssignmentColumns([]string{"value", "updated_at"}),
+		}).Create(&model.AccountSetting{UserID: userID, Name: model.NewsSettings, Value: string(value), UpdatedAt: time.Now()}).Error
 	})
 	return ended && err == nil, err
 }
 
-// recipients are the ids of up to pageSize accounts above after that a mailing
-// of kind goes to, ascending.
-func (r *repository) recipients(tx *gorm.DB, kind string, after int64) ([]int64, error) {
-	if kind != model.MailingNews {
+// each calls f with the ids of the accounts that a mailing of kind goes to,
+// ascending, up to pageSize at a time.
+func (r *repository) each(tx *gorm.DB, kind string, f func(ids []int64) error) error {
+	for after := int64(0); ; {
+		ids, err := r.page(tx, kind, after)
+		if err != nil || len(ids) == 0 {
+			return err
+		}
+		// Kept before some are left out: the next page begins after the last.
+		last, full := ids[len(ids)-1], len(ids) == pageSize
+		if kind == model.MailingNews {
+			if ids, err = r.willing(tx, ids); err != nil {
+				return err
+			}
+		}
+		if len(ids) > 0 {
+			if err := f(ids); err != nil {
+				return err
+			}
+		}
+		if !full {
+			return nil
+		}
+		after = last
+	}
+}
+
+// page are up to pageSize accounts above after that a mailing of kind may go to.
+func (r *repository) page(tx *gorm.DB, kind string, after int64) (ids []int64, err error) {
+	if kind != model.MailingNews || r.toAll() {
 		return r.accounts().IDs(tx, after, pageSize)
 	}
-	var ids []int64
-	err := subscribed(tx).Where("user_id > ?", after).Order("user_id").Limit(pageSize).Pluck("user_id", &ids).Error
+	err = chosen(tx, model.NewsWanted).Where("user_id > ?", after).Order("user_id").Limit(pageSize).Pluck("user_id", &ids).Error
 	return ids, err
 }
 
@@ -222,26 +328,19 @@ func (r *repository) Start(ctx context.Context, id, adminID int64) (model.Mailin
 		if m, err = get(tx, id); err != nil {
 			return err
 		}
-		var total, after int64
-		for {
-			ids, err := r.recipients(tx, m.Kind, after)
-			if err != nil {
-				return err
+		if m.Kind == model.MailingNews && r.news != nil && r.news.Lacks != "" {
+			return ErrNotReady
+		}
+		var total int64
+		if err := r.each(tx, m.Kind, func(ids []int64) error {
+			rows := make([]model.MailingDelivery, len(ids))
+			for i, userID := range ids {
+				rows[i] = model.MailingDelivery{MailingID: id, UserID: userID, State: model.DeliveryOpen}
 			}
-			if len(ids) > 0 {
-				rows := make([]model.MailingDelivery, len(ids))
-				for i, userID := range ids {
-					rows[i] = model.MailingDelivery{MailingID: id, UserID: userID, State: model.DeliveryOpen}
-				}
-				if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&rows).Error; err != nil {
-					return err
-				}
-				total += int64(len(ids))
-				after = ids[len(ids)-1]
-			}
-			if len(ids) < pageSize {
-				break
-			}
+			total += int64(len(ids))
+			return tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&rows).Error
+		}); err != nil {
+			return err
 		}
 		if total == 0 {
 			return ErrNobody
@@ -489,23 +588,13 @@ func (r *repository) NameAt(ctx context.Context, email string) (string, error) {
 
 func (r *repository) EachName(ctx context.Context, kind string, f func(name string)) error {
 	db := r.conn(ctx)
-	for after := int64(0); ; {
-		ids, err := r.recipients(db, kind, after)
-		if err != nil || len(ids) == 0 {
-			return err
-		}
+	return r.each(db, kind, func(ids []int64) error {
 		accounts, err := r.accounts().List(db, ids)
-		if err != nil {
-			return err
-		}
 		for _, a := range accounts {
 			f(a.Name)
 		}
-		if len(ids) < pageSize {
-			return nil
-		}
-		after = ids[len(ids)-1]
-	}
+		return err
+	})
 }
 
 // claimed is c's row, while it is this claim's.

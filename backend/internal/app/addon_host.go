@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -26,6 +27,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/closedaccounts"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	"github.com/agentrq/agentrq/backend/internal/controller/livestream"
+	"github.com/agentrq/agentrq/backend/internal/controller/mailing"
 	"github.com/agentrq/agentrq/backend/internal/controller/telemetry"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
@@ -41,6 +43,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	"github.com/agentrq/agentrq/backend/internal/service/hosts"
 	"github.com/agentrq/agentrq/backend/internal/service/license"
+	"github.com/agentrq/agentrq/backend/internal/service/mailhtml"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 	"github.com/agentrq/agentrq/backend/internal/service/security"
@@ -93,8 +96,12 @@ type addOnServices struct {
 	pubsub addOnPubSub
 	// mailer sends email; nil when the server sends none.
 	mailer smtp.Service
+	// baseURL is the app's own address: a link to it is an email's button.
+	baseURL string
 	// names names the agents changes are put down to.
 	names addOnAgentNames
+	// news is who refused the admin's news.
+	news addOnNewsRepo
 	// accounts is where the accounts are kept.
 	accounts func() addon.Accounts
 	// storageDir holds each add-on's DataDir.
@@ -232,6 +239,11 @@ func (s *addOnServices) host(a addon.AddOn) (addon.Host, error) {
 		Email:       s.email,
 		Mail:        s.mail,
 		MailOn:      func() bool { return s.mailer != nil },
+		SendMail:    s.sendMail,
+		MailPage:    func(m addon.Mail) string { return mailhtml.InPage(s.mailHTML(m)) },
+		MailText:    mailing.FillIn,
+		NewsRefused: func(ctx context.Context) ([]int64, error) { return s.news.ListRefused(ctx) },
+		RefuseNews:  s.refuseNews,
 		Users:       reads.Users,
 		UserByEmail: reads.UserByEmail,
 		LockUser: func(tx *gorm.DB, userID int64) error {
@@ -592,6 +604,47 @@ func (s *addOnServices) mail(ctx context.Context, to, subject, body string) erro
 		return addon.ErrMailOff
 	}
 	return s.mailer.Send(ctx, smtp.SendRequest{To: []string{to}, Subject: subject, Body: body})
+}
+
+// sendMail sends m; addon.ErrMailOff when the server sends no email.
+func (s *addOnServices) sendMail(ctx context.Context, m addon.Mail) error {
+	if s.mailer == nil {
+		return addon.ErrMailOff
+	}
+	text := m.Body
+	if footer := mailFooter(m); len(footer) > 0 {
+		text = strings.TrimRight(text, "\r\n") + "\n\n-- \n"
+		for _, span := range footer {
+			text += strings.TrimSpace(span.Text)
+			if span.Href != "" {
+				text += ": " + span.Href
+			}
+			text += "\n"
+		}
+	}
+	err := s.mailer.Send(ctx, smtp.SendRequest{
+		To: []string{m.To}, Subject: m.Subject, Body: text, HTML: s.mailHTML(m), DeliverTo: m.DeliverTo, ReplyTo: m.ReplyTo, Unsubscribe: m.Unsubscribe,
+	})
+	if err != nil && smtp.OutcomeOf(err) == smtp.Unclear {
+		return fmt.Errorf("%w: %w", addon.ErrMailUnclear, err)
+	}
+	return err
+}
+
+func (s *addOnServices) mailHTML(m addon.Mail) string {
+	return mailhtml.OfText(m.Subject, m.Body, s.baseURL, mailFooter(m)...)
+}
+
+// mailFooter is m's footer, its words and then its link; none for neither.
+func mailFooter(m addon.Mail) mailhtml.Line {
+	var out mailhtml.Line
+	if m.Footer != "" {
+		out = append(out, mailhtml.Span{Text: m.Footer + " "})
+	}
+	if m.Unsubscribe != "" {
+		out = append(out, mailhtml.Span{Text: "Unsubscribe", Href: m.Unsubscribe})
+	}
+	return out
 }
 
 // seal encrypts a secret with the server's key, its nonce in front.

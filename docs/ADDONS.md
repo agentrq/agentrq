@@ -144,6 +144,14 @@ func init() {
   - `Email`, a plain text email to an account, when the server sends email.
   - `Mail`, a plain text email to any address, which says whether it went
     (`ErrMailOff` when the server sends none); `MailOn` says whether it does.
+  - `SendMail`, such an email with more to it: a footer, an address that
+    answers go to, and an unsubscribe link with the headers for one click.
+    With `DeliverTo` it is a copy: it goes there, and still names `To`.
+    `MailPage` is how it looks, for a preview. After `ErrMailUnclear` it may
+    have gone out all the same. `MailText` fills in `{{name}}` with a first
+    name, as the server's own emails do, and refuses any other placeholder.
+  - `NewsRefused`, the accounts whose person said no to the admin's news, and
+    `RefuseNews`, which says so for one: see [Who gets news](#who-gets-news).
   - `Users` and `UserByEmail` (ignoring case), accounts' names, addresses and
     pictures (a picture an add-on reads from a table of accounts itself is passed through
     `storedlink.Read`, `backend/storedlink`, before it is answered); `LockUser`, an account's row held until a transaction ends;
@@ -706,6 +714,11 @@ button can only follow what the server says of itself. `component` is
 given that `config`, `redirect` (where to go after, already checked, or null),
 `region` (the id of the region signed up in, if any) and `signUp`.
 
+`signUpNote` is a component drawn under those buttons and the terms, where
+going on may create an account: a quiet line about what signing up means. It is
+no way to sign in. It is drawn whether the add-on is on or off, so it asks a
+route of the add-on's `PublicRoutes`, and draws nothing unless that says so.
+
 The signed-in user (`/auth/user`) carries both lists: `addons`, the add-ons
 the server has on, and `linkedAddons`, every add-on it has, on or off. The
 web bundle cannot tell which a server has (the desktop app bundles every
@@ -954,6 +967,34 @@ and its routes are:
   `account.data_file.export`, `account.data_file.import.approve` and
   `account.data_file.import`, and `account.import.file.store` and `.delete` for
   the upload.
+
+### Who gets news
+
+An admin's email about what is new goes only to who turned it on in their
+settings. An add-on that writes to the same people has them choose once for
+both, with `Parts.News`. One add-on may.
+
+- `Everybody` turns the default around: news goes to everybody who has not said
+  no, and the settings say so. Whoever turned it off before, there or with the
+  link of a news email, stays out: the server keeps that apart from never
+  having chosen.
+- `Sender` ends each news email, such as a company and its postal address.
+  `Everybody` needs it.
+- `Lacks` says why no news may be started yet, such as which setting is missing.
+  The admin reads it where they write the email; one that is under way goes on.
+- `Refused` are those of up to 500 people who said no to the add-on. It is asked
+  as the emails are counted, listed and sent, and decides beside the setting,
+  also with `Everybody` off.
+- `Chose` hears a choice made in the settings or with the link of a news email,
+  before it is saved.
+
+An add-on that writes to people whose account is closed adds
+`account_settings:update` to `ClosedAccounts.Open`. With `Everybody` they see the
+switch too, and without that route they could not use it.
+
+Call `Host.RefuseNews` when somebody says no to the add-on itself, so that it
+holds while the add-on is off too, and read `Host.NewsRefused` before the add-on
+writes to anybody.
 
 ### Closing an account
 

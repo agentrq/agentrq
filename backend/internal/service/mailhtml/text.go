@@ -20,9 +20,10 @@ const (
 // shown whole. Its words may be an agent's or another person's, so no mark in
 // them means anything: only web addresses become links, and the last paragraph
 // that is just "Label: address", with an address of the app at baseURL, a
-// button. The server writes its own link after the words of others.
-func OfText(subject, body, baseURL string) string {
-	email := Email{Subject: strings.TrimPrefix(subject, "["+Name+"] ")}
+// button. The server writes its own link after the words of others. footer is
+// small, under it.
+func OfText(subject, body, baseURL string, footer ...Span) string {
+	email := Email{Subject: strings.TrimPrefix(subject, "["+Name+"] "), Footer: footer}
 	button := -1
 	open := false
 	for _, line := range strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n") {
@@ -35,7 +36,7 @@ func OfText(subject, body, baseURL string) string {
 			open = true
 		}
 		last := &email.Blocks[len(email.Blocks)-1]
-		last.Lines = append(last.Lines, addresses(line))
+		last.Lines = append(last.Lines, Addresses(line))
 	}
 	for i, b := range email.Blocks {
 		if len(b.Lines) == 1 && isAppLink(b.Lines[0], baseURL) {
@@ -66,9 +67,9 @@ func label(line Line) string {
 	return strings.Trim(strings.TrimSuffix(line[0].Text, ": "), " \t\u00a0")
 }
 
-// addresses splits a line at its web addresses. Its indent stays, which HTML
+// Addresses splits a line at its web addresses. Its indent stays, which HTML
 // would drop.
-func addresses(line string) Line {
+func Addresses(line string) Line {
 	words := strings.TrimLeft(line, " \t")
 	indent := strings.ReplaceAll(line[:len(line)-len(words)], "\t", "    ")
 	line = strings.ReplaceAll(indent, " ", "\u00a0") + words

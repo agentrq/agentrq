@@ -101,8 +101,13 @@ type (
 		// go to, NewsRecipients how many a news one would.
 		Recipients     int64
 		NewsRecipients int64
-		PerMinute      int
-		Mailings       []Mailing
+		// NewsToAll is whether those are all who have not said no, in place of
+		// those who said yes.
+		NewsToAll bool
+		// NewsLacks is why no news can be started, "" for nothing.
+		NewsLacks string
+		PerMinute int
+		Mailings  []Mailing
 	}
 
 	// MailingClaim is an email this instance is to send now.

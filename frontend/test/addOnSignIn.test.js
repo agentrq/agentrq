@@ -17,9 +17,9 @@ vi.mock('../addons/index.js', async () => {
 const route = { query: {} }
 vi.mock('vue-router', () => ({ useRoute: () => route, useRouter: () => ({ push: vi.fn() }) }))
 
-const { signInOffers } = await import('../src/addons')
+const { signInOffers, signUpNotes } = await import('../src/addons')
 const { default: LoginView } = await import('../src/views/LoginView.vue')
-const { BoardSignIn } = await import('./addOnFixture')
+const { BoardNote, BoardSignIn } = await import('./addOnFixture')
 
 setActivePinia(createPinia())
 
@@ -99,5 +99,45 @@ describe('an add-on on the login page', () => {
   it('leaves the page saying there is no way in without it', async () => {
     const el = await mount(none)
     expect(el.querySelector('[data-test="no-sign-in"]')).not.toBeNull()
+  })
+})
+
+describe("an add-on's line on what signing up means", () => {
+  const note = (el) => el.querySelector('[data-test="board-note"]')
+  const github = { ...none, githubLoginEnabled: true }
+  const US = { id: 'us', name: 'United States', appUrl: 'https://us.app.test' }
+  const regions = { regions: [US], region: 'us' }
+
+  it('is every bundled add-on\'s', () => {
+    expect(signUpNotes()).toEqual([BoardNote])
+    expect(signUpNotes([])).toEqual([])
+  })
+
+  it.each([
+    ['signing up', github, { signUp: true }, {}],
+    ['signing in, where that makes an account too', github, {}, {}],
+    ['signing up in a region', { ...github, ...regions }, { signUp: true }, { region: 'us' }],
+    ['signing up once invited', { ...github, signUpsOff: true, ...regions }, { signUp: true }, { region: 'us' }],
+  ])('is drawn when %s', async (_, config, props, query) => {
+    expect(note(await mount(config, { props, query }))).not.toBeNull()
+  })
+
+  it('stands under the buttons and the terms, above the root token', async () => {
+    const el = await mount({ ...github, rootLoginEnabled: true, termsUrl: 'https://example.com/terms' })
+    const order = [...el.querySelectorAll('a[href*="/auth/"], [data-test="terms-line"], [data-test="board-note"], input[type=password]')].map((n) => n.dataset.test ?? n.getAttribute('href') ?? 'token')
+    expect(order).toEqual(['/api/v1/auth/github/login', 'terms-line', 'board-note', 'token'])
+  })
+
+  it.each([
+    ['the admins sign in', github, { admin: true }, {}],
+    ['a region\'s accounts sign in', { ...github, ...regions }, {}, {}],
+    ['sign-ups are closed', { ...github, signUpsOff: true }, {}, {}],
+    ['a region is chosen first', { ...github, ...regions }, { signUp: true }, {}],
+    // It is no way to sign in.
+    ['nobody but root can sign in', none, {}, {}],
+  ])('is not drawn when %s', async (_, config, props, query) => {
+    const el = await mount(config, { props, query })
+    expect(note(el)).toBeNull()
+    if (config === none) expect(el.querySelector('[data-test="no-sign-in"]')).not.toBeNull()
   })
 })

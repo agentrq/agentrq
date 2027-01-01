@@ -108,6 +108,11 @@ type Params struct {
 	// KeptOut is whether an account is closed or cannot sign in, so no news
 	// goes to it.
 	KeptOut func(ctx context.Context, userID int64) bool
+	// NewsToAll is whether news goes to everybody who has not said no.
+	NewsToAll bool
+	// NewsSender ends each news email, "" for nobody named, and NewsLacks is
+	// why no news may be started, "" for nothing.
+	NewsSender, NewsLacks string
 }
 
 type controller struct {
@@ -119,6 +124,9 @@ type controller struct {
 	// unsubscribeAt is the address of an unsubscribe link, but for its token.
 	unsubscribeAt string
 	keptOut       func(ctx context.Context, userID int64) bool
+	newsToAll     bool
+	newsSender    string
+	newsLacks     string
 	// wake ends the wait for something to send.
 	wake chan struct{}
 }
@@ -128,7 +136,7 @@ func New(p Params) Controller {
 	return &controller{
 		mail: p.Mail, repo: p.Repository, nextID: p.NextID, setUp: p.SetUp, wake: make(chan struct{}, 1),
 		secret: p.Secret, unsubscribeAt: strings.TrimSuffix(p.BaseURL, "/") + UnsubscribePath + "?token=",
-		keptOut: p.KeptOut,
+		keptOut: p.KeptOut, newsToAll: p.NewsToAll, newsSender: p.NewsSender, newsLacks: p.NewsLacks,
 	}
 }
 
@@ -171,7 +179,7 @@ func (c *controller) Preview(ctx context.Context, adminID int64, rq entity.Maili
 		link = c.unsubscribeAt + "…"
 	}
 	to := func(name string) entity.MailingPreview {
-		subject, text, html := render(rq.Subject, rq.Body, name, link)
+		subject, text, html := render(rq.Subject, rq.Body, name, c.footer(link))
 		return entity.MailingPreview{Subject: subject, Text: text, HTML: mailhtml.InPage(html)}
 	}
 	if !usesName(rq) {
@@ -208,7 +216,7 @@ func (c *controller) Overview(ctx context.Context, adminID int64) (entity.Mailin
 	if err != nil {
 		return entity.MailingOverview{}, err
 	}
-	out := entity.MailingOverview{SetUp: status.SetUp, TestAddress: status.TestAddress}
+	out := entity.MailingOverview{SetUp: status.SetUp, TestAddress: status.TestAddress, NewsToAll: c.newsToAll, NewsLacks: c.newsLacks}
 	if out.Recipients, err = c.repo.Recipients(ctx); err != nil {
 		return out, err
 	}
@@ -257,7 +265,7 @@ func (c *controller) Test(ctx context.Context, rq entity.TestMailingRequest) (en
 			return entity.TestedMailing{}, err
 		}
 	}
-	if err := c.mail.Send(ctx, message(to, text, name, link)); err != nil {
+	if err := c.mail.Send(ctx, c.message(to, text, name, link)); err != nil {
 		return entity.TestedMailing{}, &entity.MailingError{Message: "The test email did not go out: " + err.Error()}
 	}
 	out := entity.TestedMailing{ID: c.nextID(), SentTo: to}
@@ -299,7 +307,12 @@ func (c *controller) Send(ctx context.Context, adminID, id int64) (entity.Mailin
 		return entity.Mailing{}, &entity.MailingError{Message: "Send yourself a test of this text first."}
 	case errors.Is(err, mailings.ErrStarted):
 		return entity.Mailing{}, &entity.MailingError{Message: "This email is being sent already."}
+	case errors.Is(err, mailings.ErrNotReady):
+		return entity.Mailing{}, &entity.MailingError{Message: c.newsLacks}
 	case errors.Is(err, mailings.ErrNobody) && m.Kind == entity.MailingNews:
+		if c.newsToAll {
+			return entity.Mailing{}, &entity.MailingError{Message: "Everybody has said no to news."}
+		}
 		return entity.Mailing{}, &entity.MailingError{Message: "Nobody has said yes to news yet."}
 	case errors.Is(err, mailings.ErrNobody):
 		return entity.Mailing{}, &entity.MailingError{Message: "There is no account to send this to."}
@@ -342,8 +355,8 @@ func (c *controller) SetRate(ctx context.Context, perMinute int) error {
 
 // message is the email of mail to to, called name; news carries the
 // unsubscribe link.
-func message(to string, mail entity.MailingText, name, unsubscribe string) smtp.SendRequest {
-	subject, text, html := render(mail.Subject, mail.Body, name, unsubscribe)
+func (c *controller) message(to string, mail entity.MailingText, name, unsubscribe string) smtp.SendRequest {
+	subject, text, html := render(mail.Subject, mail.Body, name, c.footer(unsubscribe))
 	return smtp.SendRequest{To: []string{to}, Subject: subject, Body: text, HTML: html, Unsubscribe: unsubscribe}
 }
 
@@ -356,6 +369,9 @@ func (c *controller) Unsubscribe(ctx context.Context, token string) error {
 	userID, ok := security.NewsAccount(c.secret, token)
 	if !ok {
 		return entity.ErrNotFound
+	}
+	if err := c.repo.ChoseNews(ctx, userID, false, true); err != nil {
+		return err
 	}
 	ended, err := c.repo.EndNews(ctx, userID)
 	if err == nil && ended {
@@ -481,7 +497,7 @@ func (c *controller) send(ctx context.Context, claim entity.MailingClaim) {
 	if text.Kind == entity.MailingNews {
 		link = c.unsubscribeAt + security.NewsToken(c.secret, claim.UserID)
 	}
-	err = c.mail.Send(ctx, message(to.Address, text, firstName(fullName), link))
+	err = c.mail.Send(ctx, c.message(to.Address, text, firstName(fullName), link))
 	if err == nil {
 		finish(entity.EmailSent, 0)
 		return
