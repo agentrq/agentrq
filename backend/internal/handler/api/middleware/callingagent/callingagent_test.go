@@ -49,7 +49,7 @@ func found(tokens auth.TokenService, target, header string) (agent Agent, ok boo
 	if header != "" {
 		r.Header.Set("Authorization", header)
 	}
-	Middleware(tokens)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { agent, ok = Of(r) })).ServeHTTP(httptest.NewRecorder(), r)
+	Middleware(tokens, []string{"mcp.example.com"})(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { agent, ok = Of(r) })).ServeHTTP(httptest.NewRecorder(), r)
 	return agent, ok
 }
 
@@ -148,6 +148,42 @@ func TestARevokedTokenStillNamesItsAgent(t *testing.T) {
 	}
 	if _, err := s.ValidateAgentToken(context.Background(), token); err == nil {
 		t.Error("the token is not revoked")
+	}
+}
+
+// Only where an endpoint reads it does a token count for an agent: on any other
+// URL it would lift its address's limit from what it has nothing to do with.
+func TestATokenCountsOnlyWhereItIsRead(t *testing.T) {
+	s := service("mcp", nil)
+	token := minter(t)(s.CreateMCPToken(alice, "", api, "access"))
+	for target, want := range map[string]bool{
+		"http://app.example.com/mcp":                                true,
+		"http://app.example.com/mcp/workspace":                      true,
+		"http://app.example.com/mcp/workspace/":                     true,
+		"http://app.example.com/api/acp/v1":                         true,
+		"http://mcp.example.com/":                                   true,
+		"http://mcp.example.com":                                    true,
+		"http://MCP.example.com:8443/":                              true,
+		"http://mcp.example.com/mcp/workspace":                      true,
+		"http://mcp.example.com/oauth2/register":                    false,
+		"http://app.example.com/":                                   false,
+		"http://app.example.com/mcp/workspace/oauth2/register":      false,
+		"http://app.example.com/mcp/workspace/oauth2/token":         false,
+		"http://app.example.com/api/v1/auth/root":                   false,
+		"http://app.example.com/storage/skills/x":                   false,
+		"http://app.example.com/mcp?x=" + strings.Repeat("a", 8192): false,
+	} {
+		name := target[:min(len(target), 60)]
+		if _, ok := found(s, target, "Bearer "+token); ok != want {
+			t.Errorf("%s with the header: an agent %v, want %v", name, ok, want)
+		}
+		sep := "?"
+		if strings.Contains(target, "?") {
+			sep = "&"
+		}
+		if _, ok := found(s, target+sep+"token="+token, ""); ok != want {
+			t.Errorf("%s with the query: an agent %v, want %v", name, ok, want)
+		}
 	}
 }
 

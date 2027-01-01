@@ -1423,9 +1423,10 @@ func New(cfg Config) (*App, error) {
 	}, tokenSvc, addOnSvc.authn)(finalRouter)
 	floodGuard := ddos.New(cfg.Ddos.Enabled, cfg.Ddos.MaxRequestsPerSecond, cfg.Ddos.BlockDuration)
 	finalRouter = floodGuard(finalRouter)
-	// With the rate limiter off, agents stay in the flood guard's count.
-	if cfg.Ratelimit.Enabled {
-		finalRouter = callingagent.Middleware(tokenSvc)(finalRouter)
+	// Where the rate limiter limits nobody, as with a window of zero, agents
+	// stay in the flood guard's count.
+	if cfg.Ratelimit.Enabled && cfg.Ratelimit.Window > 0 {
+		finalRouter = callingagent.Middleware(tokenSvc, deployment.CoreMCPHosts())(finalRouter)
 	}
 	finalRouter = clients.Middleware(finalRouter)
 	// Cluster mode only: off, there is no listener, set or middleware.

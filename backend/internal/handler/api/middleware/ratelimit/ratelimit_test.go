@@ -60,7 +60,7 @@ func browser(user string) map[string]string {
 }
 
 func handler(enabled bool, limits Limits, next http.HandlerFunc) http.Handler {
-	return callingagent.Middleware(tokenSvc)(New(enabled, limits, tokenSvc, auth.NewAuthenticator(tokenSvc))(next))
+	return callingagent.Middleware(tokenSvc, nil)(New(enabled, limits, tokenSvc, auth.NewAuthenticator(tokenSvc))(next))
 }
 
 func answersOK(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }
@@ -77,7 +77,7 @@ func newHandler(perIP, perUser int) http.Handler {
 }
 
 func serve(h http.Handler, remote string, headers map[string]string) *httptest.ResponseRecorder {
-	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r := httptest.NewRequest(http.MethodGet, "/mcp/workspace", nil)
 	r.RemoteAddr = remote
 	for k, v := range headers {
 		r.Header.Set(k, v)
@@ -339,6 +339,7 @@ func TestUnsetAgentLimitsFollowTheUsers(t *testing.T) {
 	for _, tc := range []struct{ set, want Limits }{
 		{Limits{PerUser: 600}, Limits{PerUser: 600, PerAgent: 600, PerUserAgents: 3000}},
 		{Limits{PerUser: 5000, PerAgent: 10}, Limits{PerUser: 5000, PerAgent: 10, PerUserAgents: 25000}},
+		{Limits{PerUser: 600, PerAgent: 10000}, Limits{PerUser: 600, PerAgent: 10000, PerUserAgents: 10000}},
 		{Limits{PerUser: 60, PerUserAgents: 60}, Limits{PerUser: 60, PerAgent: 60, PerUserAgents: 60}},
 		{Limits{PerUser: 0}, Limits{}},
 		{Limits{PerUser: math.MaxInt}, Limits{PerUser: math.MaxInt, PerAgent: math.MaxInt, PerUserAgents: math.MaxInt}},

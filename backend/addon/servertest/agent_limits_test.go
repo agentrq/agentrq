@@ -79,17 +79,39 @@ func TestAClientIDIsNoAgentToken(t *testing.T) {
 	}
 }
 
-// With the rate limiter off nothing else limits an agent, so the flood guard
-// goes on counting it.
-func TestTheFloodGuardCountsAgentsWithoutTheRateLimiter(t *testing.T) {
-	s := start(t, Options{Config: map[string]string{"ddos": "{enabled: true, maxRequestsPerSecond: 1, blockDuration: 1h}"}})
-	token, err := s.tokens.CreateMCPToken(b62(alice), "", b62(987654321), "access")
+// A good agent token added to a URL that reads none leaves its address's limit
+// in place.
+func TestAnAgentTokenLiftsNoLimitElsewhere(t *testing.T) {
+	s := start(t, Options{Config: map[string]string{
+		"ratelimit": "{enabled: true, maxPerIP: 2, maxPerUser: 100, window: 1h}",
+	}})
+	token, err := s.tokens.CreateMCPToken(b62(alice), "", b62(api), "access")
 	s.must(err)
-	limited := false
-	for range 50 {
-		limited = limited || mcpStatus(s, token, false) == http.StatusTooManyRequests
+	for i, limited := range []bool{false, false, true} {
+		r := httptest.NewRequest(http.MethodPost, "http://localhost/mcp/workspace/oauth2/register?token="+token, strings.NewReader("{}"))
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, r)
+		if (w.Code == http.StatusTooManyRequests) != limited {
+			t.Errorf("request %d: got %d, limited should be %v", i+1, w.Code, limited)
+		}
 	}
-	if !limited {
-		t.Error("50 requests of an agent at once: none was blocked")
+}
+
+// Where the rate limiter limits nobody, nothing else limits an agent, so the
+// flood guard goes on counting it.
+func TestTheFloodGuardCountsAgentsWithoutTheRateLimiter(t *testing.T) {
+	for name, limiter := range map[string]string{"off": "{enabled: false}", "with no window": "{enabled: true, maxPerIP: 100, maxPerUser: 100, window: 0s}"} {
+		t.Run(name, func(t *testing.T) {
+			s := start(t, Options{Config: map[string]string{"ratelimit": limiter, "ddos": "{enabled: true, maxRequestsPerSecond: 1, blockDuration: 1h}"}})
+			token, err := s.tokens.CreateMCPToken(b62(alice), "", b62(987654321), "access")
+			s.must(err)
+			limited := false
+			for range 50 {
+				limited = limited || mcpStatus(s, token, false) == http.StatusTooManyRequests
+			}
+			if !limited {
+				t.Error("50 requests of an agent at once: none was blocked")
+			}
+		})
 	}
 }

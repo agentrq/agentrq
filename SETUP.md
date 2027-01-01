@@ -409,7 +409,7 @@ docker logs --tail 100 agentrq
 | `AGENTRQ_RATELIMIT_MAX_PER_IP` | No | `1200` | Max requests per window per IP. Requests with a valid agent token are left out |
 | `AGENTRQ_RATELIMIT_MAX_PER_USER` | No | `600` | Max requests per window per signed-in user, their agents left out |
 | `AGENTRQ_RATELIMIT_MAX_PER_AGENT` | No | `0` | Max requests per window per agent (one user's in one workspace). `0` is the limit per user |
-| `AGENTRQ_RATELIMIT_MAX_PER_USER_AGENTS` | No | `0` | Max requests per window for all agents of one user together. `0` is 5 times the limit per user. See [request limits](docs/SETUP_PRODUCTION.md#request-limits) |
+| `AGENTRQ_RATELIMIT_MAX_PER_USER_AGENTS` | No | `0` | Max requests per window for all agents of one user together. `0` is 5 times the limit per user, or the limit per agent if that is more. See [request limits](docs/SETUP_PRODUCTION.md#request-limits) |
 | `AGENTRQ_RATELIMIT_WINDOW` | No | `60s` | Rate limit window duration |
 | `AGENTRQ_TRUSTED_PROXIES` | No | *(empty)* | Proxies whose client-address header is believed, as comma-separated CIDRs or addresses. Empty believes none, and every client is the address that connected |
 | `AGENTRQ_CLIENT_IP_HEADER` | No | `X-Real-IP` | The header a trusted proxy names the client in: `X-Real-IP`, `X-Forwarded-For` (read from the right) or `CF-Connecting-IP` |

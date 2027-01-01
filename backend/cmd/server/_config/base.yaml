@@ -148,9 +148,10 @@ ddos:
 # Per client address, and per signed-in user, in each window. Requests with a
 # valid agent token count towards neither, but per agent (one user's in one
 # workspace) and for all agents of one user together. At 0, maxPerAgent is
-# maxPerUser, and maxPerUserAgents is 5 times maxPerUser. If you lowered
-# maxPerUser to protect a small server: one user's browser and agents together
-# may send up to 6 times that number; set maxPerUserAgents to bring it down.
+# maxPerUser, and maxPerUserAgents is 5 times maxPerUser, or maxPerAgent if that
+# is more. If you lowered maxPerUser to protect a small server: one user's
+# browser and agents together may send up to 6 times that number; set
+# maxPerUserAgents to bring it down.
 ratelimit:
   enabled: ${AGENTRQ_RATELIMIT_ENABLED:true}
   maxPerIP: ${AGENTRQ_RATELIMIT_MAX_PER_IP:1200}

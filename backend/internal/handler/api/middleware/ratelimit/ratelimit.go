@@ -27,7 +27,8 @@ type Limits struct {
 	// PerAgent is one person's agent in one workspace. Zero is PerUser.
 	PerAgent int
 	// PerUserAgents is all agents of one person together, which is what stops
-	// somebody who makes many workspaces. Zero is agentsOfUser times PerUser.
+	// somebody who makes many workspaces. Zero is agentsOfUser times PerUser,
+	// or PerAgent when that is more.
 	PerUserAgents int
 	Window        time.Duration
 }
@@ -43,7 +44,7 @@ func (l Limits) filled() Limits {
 	if l.PerUserAgents <= 0 {
 		l.PerUserAgents = math.MaxInt
 		if l.PerUser <= math.MaxInt/agentsOfUser {
-			l.PerUserAgents = l.PerUser * agentsOfUser
+			l.PerUserAgents = max(l.PerUser*agentsOfUser, l.PerAgent)
 		}
 	}
 	return l

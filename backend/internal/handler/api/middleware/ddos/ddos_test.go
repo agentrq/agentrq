@@ -18,7 +18,7 @@ import (
 )
 
 func serve(h http.Handler, remote string, headers map[string]string) int {
-	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r := httptest.NewRequest(http.MethodGet, "/mcp/workspace", nil)
 	r.RemoteAddr = remote
 	for k, v := range headers {
 		r.Header.Set(k, v)
@@ -180,7 +180,7 @@ func TestAgentsAreLeftToTheRateLimiter(t *testing.T) {
 		t.Fatal(err)
 	}
 	agent := map[string]string{"Authorization": "Bearer " + token}
-	h := callingagent.Middleware(tokens)(newHandler(3))
+	h := callingagent.Middleware(tokens, nil)(newHandler(3))
 	send := func(name string, headers map[string]string, want int) {
 		t.Helper()
 		if code := serve(h, "203.0.113.7:4000", headers); code != want {
