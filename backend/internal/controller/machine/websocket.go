@@ -9,6 +9,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"strconv"
 	"sync"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq/backend/audit"
+	"github.com/agentrq/agentrq/backend/internal/service/clusterauth"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 	"github.com/agentrq/agentrq/daemon/wire"
 )
@@ -84,6 +86,9 @@ type Handler struct {
 	// DecodeID turns a base62 id header into its numeric form, for the header
 	// cross-check. Injected so this package does not depend on the id scheme.
 	DecodeID func(string) int64
+	// Stamped is the account the cluster proxy brought the connect here for,
+	// and false for one that no trusted proxy stamped. Optional.
+	Stamped func(*http.Request) (int64, bool)
 	// OnFrame handles a frame from the daemon. Returning an error ends the
 	// connection.
 	OnFrame func(ctx context.Context, s *Session, f wire.Frame) error
@@ -153,6 +158,18 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	if named := r.Header.Get("X-AgentRQ-User-Id"); named != "" {
 		id.NamesFormer = h.DecodeID(named) != id.UserID
+	}
+
+	// Its account moved, and agentrqd names the one it left: this server serves
+	// that one, and the machine's pages may be another's. A proxy that can bring
+	// it there is told where; any other has it stay, as before.
+	if h.Stamped != nil && r.Header.Get(clusterauth.HeaderFollowsMoves) == "1" {
+		if stamped, ok := h.Stamped(r); ok && stamped != id.UserID {
+			connectLine(refuseConnect(r, "account_moved"), id).Msg("machine connection sent on")
+			w.Header().Set(clusterauth.HeaderMovedTo, strconv.FormatInt(id.UserID, 10))
+			http.Error(w, "account moved", http.StatusMisdirectedRequest)
+			return
+		}
 	}
 
 	// This server says when it takes a machine, so a daemon can wait to hear it.

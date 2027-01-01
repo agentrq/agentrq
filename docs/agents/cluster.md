@@ -238,8 +238,13 @@ serves, and the signed calls it accepts.
   handler, as the proxy answers it: served here, the machine would register
   on an instance its owner's pages never reach. Off, it is served as before.
 - **A moved machine names its old account until agentrqd has stored the new
-  one**, so the proxy may bring it to the old account's instance. An agentrqd
-  older than the `accountMoved` message stays there until it is updated.
+  one**, so the proxy may bring it to the old account's instance. To a proxy
+  that sends `X-AgentRQ-Cluster-Follows-Moves: 1`, that instance answers `421`
+  with the machine's account, decimal, in `X-AgentRQ-Cluster-Moved-To`, before
+  the upgrade, and the proxy takes the connect there. It compares the trusted
+  stamp, never `X-AgentRQ-User-Id`: that still names the old account where the
+  proxy brought it on. Without such a proxy, an agentrqd older than the
+  `accountMoved` message stays until it is updated.
 - **Node leases** (`controller/nodelease` on `repository/nodelease`; `app`
   only claims before `idgen.New`, starts, and releases at shutdown), on
   Postgres only: every host runs the same config, so `idgen.node`

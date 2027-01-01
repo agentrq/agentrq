@@ -73,6 +73,7 @@ import (
 	handlerapi "github.com/agentrq/agentrq/backend/internal/handler/api"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/callingagent"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/clientip"
+	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/clusteraccount"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/ddos"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/leasegate"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/licenselock"
@@ -1361,8 +1362,12 @@ func New(cfg Config) (*App, error) {
 		// agentrqd sends the account id it was enrolled with, root's former
 		// one included.
 		DecodeID: func(s string) int64 { return accountIDs.Current(monoflake.IDFromBase62(s).Int64()) },
-		OnFrame:  daemonFrames(machineRelay, sessionEnds{crudCtrl, acpV1Hub.SessionEnded}, toAccount, newRestarter(cfg, crudCtrl, launcher, closed.Closed), terminalTexts),
-		Gone:     func(machineID int64) { terminalTexts.Disconnected(machineID) },
+		Stamped: func(r *http.Request) (int64, bool) {
+			stamped, ok := clusteraccount.Stamped(r)
+			return accountIDs.Current(stamped), ok
+		},
+		OnFrame: daemonFrames(machineRelay, sessionEnds{crudCtrl, acpV1Hub.SessionEnded}, toAccount, newRestarter(cfg, crudCtrl, launcher, closed.Closed), terminalTexts),
+		Gone:    func(machineID int64) { terminalTexts.Disconnected(machineID) },
 	}))
 
 	// The browser's terminal socket, on the mux for the same hijacking reason.

@@ -529,7 +529,9 @@ type Host struct {
 	//
 	// allowed is required, and runs first inside two transactions: the one that
 	// holds the account, and the one that moves it. Hold the rows that say the
-	// person may, and answer an error if they no longer do.
+	// person may, and answer an error if they no longer do. The second runs
+	// after MoveAccount has answered: use the context of tx, as a request's has
+	// ended by then.
 	//
 	// An account that is not there is ErrNotFound. Root's, one that is moving
 	// already, and one with an import or an export running are a *Refusal.
