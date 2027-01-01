@@ -21,6 +21,7 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
+	"github.com/agentrq/agentrq/backend/internal/service/eventinstruction"
 )
 
 var moveTo = testUserID + 1
@@ -33,10 +34,14 @@ func TestMoveWorkspace(t *testing.T) {
 	links := linkedWorkspaces(testUserID)
 	e.c.slackLinks = links
 	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(3), testUserID).Return(model.Workspace{ID: 3, UserID: testUserID, Name: "app"}, nil)
-	e.repo.EXPECT().MoveWorkspace(gomock.Any(), int64(3), testUserID, moveTo, gomock.Any()).DoAndReturn(
-		func(_ context.Context, _, _, _ int64, check base.AccountCheck) (model.MovedWorkspace, error) {
+	e.repo.EXPECT().MoveWorkspace(gomock.Any(), int64(3), testUserID, moveTo, gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, _, _, _ int64, check base.AccountCheck, body func(int64, string) string) (model.MovedWorkspace, error) {
 			if check(nil) != errDBDown {
 				t.Error("the add-on's check was not passed on")
+			}
+			publish := eventinstruction.Build(eventinstruction.Params{EventName: "done", TaskID: monoflake.ID(9).String()})
+			if got := body(9, "Do it."+publish); got != "Do it." {
+				t.Errorf("a task that publishes an event left behind says %q", got)
 			}
 			return model.MovedWorkspace{WorkspaceIDs: []int64{3, 4}, SlackLinks: []model.SlackWorkspaceLink{{WorkspaceID: 3}}}, nil
 		})
@@ -77,6 +82,7 @@ func TestMoveWorkspace_Refused(t *testing.T) {
 		"the supervisor":    {w: model.Workspace{Name: model.SupervisorWorkspaceName}, to: moveTo, refusal: entity.ErrMoveSupervisor.Message},
 		"to its own":        {w: own, to: testUserID, refusal: entity.ErrMoveSameAccount.Message},
 		"its agent runs":    {w: own, to: moveTo, moveErr: base.ErrAgentRunning, refusal: entity.ErrMoveAgentRunning.Message},
+		"its tasks wait":    {w: own, to: moveTo, moveErr: base.ErrTasksWait, refusal: entity.ErrMoveTasksWait.Message},
 		"the check says no": {w: own, to: moveTo, moveErr: notTheirs, want: notTheirs},
 		"the database down": {w: own, to: moveTo, moveErr: errDBDown, want: errDBDown},
 	} {
@@ -84,8 +90,8 @@ func TestMoveWorkspace_Refused(t *testing.T) {
 			e := newDeletionEnv(t)
 			e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(3), testUserID).Return(c.w, c.readErr)
 			if c.moveErr != nil {
-				e.repo.EXPECT().MoveWorkspace(gomock.Any(), int64(3), testUserID, c.to, gomock.Any()).DoAndReturn(
-					func(_ context.Context, _, _, _ int64, check base.AccountCheck) (model.MovedWorkspace, error) {
+				e.repo.EXPECT().MoveWorkspace(gomock.Any(), int64(3), testUserID, c.to, gomock.Any(), gomock.Any()).DoAndReturn(
+					func(_ context.Context, _, _, _ int64, check base.AccountCheck, body func(int64, string) string) (model.MovedWorkspace, error) {
 						return model.MovedWorkspace{}, errors.Join(check(nil), c.moveErr)
 					})
 			}

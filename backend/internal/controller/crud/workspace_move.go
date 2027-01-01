@@ -14,6 +14,7 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	modelMapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
+	"github.com/agentrq/agentrq/backend/internal/service/eventinstruction"
 )
 
 // MoveWorkspace gives a workspace of from's, with its forks, to the account
@@ -35,11 +36,15 @@ func (c *controller) MoveWorkspace(ctx context.Context, id, from, to int64, by s
 	case from == to:
 		return entity.ErrMoveSameAccount
 	}
-	moved, err := c.repository.MoveWorkspace(ctx, id, from, to, allowed)
-	if errors.Is(err, base.ErrAgentRunning) {
+	moved, err := c.repository.MoveWorkspace(ctx, id, from, to, allowed, func(taskID int64, body string) string {
+		return eventinstruction.Without(body, monoflake.ID(taskID).String())
+	})
+	switch {
+	case errors.Is(err, base.ErrAgentRunning):
 		return entity.ErrMoveAgentRunning
-	}
-	if err != nil {
+	case errors.Is(err, base.ErrTasksWait):
+		return entity.ErrMoveTasksWait
+	case err != nil:
 		return err
 	}
 	auditedFor(ctx, audit.WorkspaceMove, from).Str("addon", by).Str("workspace_id", monoflake.ID(id).String()).

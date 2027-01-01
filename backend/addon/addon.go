@@ -444,17 +444,20 @@ type Host struct {
 	// account toUserID, under the same ids: its tasks with their messages and
 	// files, its memory, presets and statistics go with it. What it was joined
 	// to there stays behind: machines, skills, Pano docs, event triggers and
-	// workflow steps, its Slack channel, Git Sync and shared websites. Add-ons
-	// hear of it by Hooks.WorkspaceMoved. The server does not ask whether the
-	// person may: the add-on does, for both accounts.
+	// workflow steps, its Slack channel, Git Sync, shared websites and the
+	// browsers it notifies. A task an agent was at is not started any more, and
+	// its questions are closed. Add-ons hear of it by Hooks.WorkspaceMoved. The
+	// server does not ask whether the person may: the add-on does, for both
+	// accounts.
 	//
 	// allowed is required and runs first inside the same transaction: hold the
 	// rows that say so, and answer an error if they no longer do. Nothing
 	// moves then, and the error is returned.
 	//
 	// A workspace that is not fromUserID's, or an account that is not there, is
-	// ErrNotFound. A fork alone, the supervisor's and one whose agent still runs
-	// are a *Refusal.
+	// ErrNotFound. A fork alone, the supervisor's, one whose agent still runs and
+	// one with an open task that waits on another workspace's, or holds one
+	// back, are a *Refusal.
 	MoveWorkspace func(ctx context.Context, workspaceID, fromUserID, toUserID int64, allowed func(tx *gorm.DB) error) error
 	// AccountContents counts what EmptyAccount would delete now, changing
 	// nothing: rows by table name, and "files". A kind with none is left out,

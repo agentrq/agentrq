@@ -54,7 +54,7 @@ func TestEventBus(t *testing.T) {
 // the stored events after it still get through.
 func TestPublishTransientLeavesRoom(t *testing.T) {
 	bus := New()
-	ws := bus.Subscribe(7, "", "")
+	ws := bus.Subscribe(7, "u1", "u1")
 	user := bus.Subscribe(0, "u1", "u1")
 	for i := 0; i < 100; i++ {
 		bus.PublishTransient(7, "u1", Event{Type: "agent.draft"})
@@ -111,8 +111,8 @@ func TestForwardOnlyWhatHasNoStreamHere(t *testing.T) {
 	if !bus.Forwarding() {
 		t.Fatal("Forward set no forwarder")
 	}
-	ws := bus.Subscribe(7, "", "")
-	defer bus.Unsubscribe(7, "", ws)
+	ws := bus.Subscribe(7, "u1", "u1")
+	defer bus.Unsubscribe(7, "u1", ws)
 	bus.Publish(7, "u1", Event{Type: "task.updated", Payload: map[string]int{"n": 1}, Scope: "t"})
 	bus.PublishTransient(7, "u1", Event{Type: "agent.draft"})
 	bus.Publish(7, "", Event{Type: "workspace.only"})
@@ -124,7 +124,7 @@ func TestForwardOnlyWhatHasNoStreamHere(t *testing.T) {
 	if len(got) != 1 || got[0] != want[0] {
 		t.Fatalf("forwarded %+v", got)
 	}
-	if len(ws) != 4 || len(user) != 1 {
+	if len(ws) != 3 || len(user) != 1 {
 		t.Errorf("local subscribers got %d and %d events", len(ws), len(user))
 	}
 }
@@ -134,8 +134,8 @@ func TestForwardOnlyWhatHasNoStreamHere(t *testing.T) {
 func TestDeliverIsLocalOnly(t *testing.T) {
 	bus := New()
 	bus.Forward(funcForwarder(func(int64, string, []byte) { t.Error("a delivered event was forwarded") }))
-	ws := bus.Subscribe(7, "", "")
-	defer bus.Unsubscribe(7, "", ws)
+	ws := bus.Subscribe(7, "u1", "u1")
+	defer bus.Unsubscribe(7, "u1", ws)
 	user := bus.Subscribe(0, "u1", "u1")
 	defer bus.Unsubscribe(0, "u1", user)
 
@@ -145,7 +145,7 @@ func TestDeliverIsLocalOnly(t *testing.T) {
 	if got := string(<-user); got != "data: {\"type\":\"x\"}\n\n" {
 		t.Errorf("user got %q", got)
 	}
-	if len(ws) != 2 {
+	if len(ws) != 1 {
 		t.Errorf("workspace got %d events", len(ws))
 	}
 }
@@ -179,10 +179,10 @@ func TestCloseUserEndsTheirStreamsAlone(t *testing.T) {
 		}
 		b.Unsubscribe(workspace, "u", ch) // as its handler does on the way out
 	}
-	b.Publish(7, "u", Event{})
+	b.Publish(7, "v", Event{})
 	b.Publish(0, "v", Event{})
-	if b.UserSubscribed("u") || !b.UserSubscribed("v") || len(other) != 1 || len(beside) != 1 {
-		t.Errorf("another user's streams got %d and %d events, want one each", len(other), len(beside))
+	if b.UserSubscribed("u") || !b.UserSubscribed("v") || len(other) != 2 || len(beside) != 1 {
+		t.Errorf("another user's streams got %d and %d events, want 2 and 1", len(other), len(beside))
 	}
 }
 
@@ -283,4 +283,20 @@ func TestCloseUserDropsTheEmptiedLists(t *testing.T) {
 		t.Error("another account's stream is gone")
 	}
 	b.Unsubscribe(2, "v", other)
+}
+
+// A stream opened before the workspace was moved to another account is still
+// the last one's: what happens there since is not for it.
+func TestAWorkspacesStreamIsItsAccountsAlone(t *testing.T) {
+	b := New()
+	before, after := b.Subscribe(1, "old", "old"), b.Subscribe(1, "new", "new")
+	b.Publish(1, "new", Event{Type: "task.created"})
+	b.Deliver(1, "new", []byte(`{}`))
+	if len(before) != 0 || len(after) != 2 {
+		t.Errorf("%d events to the account it left and %d to its own, want 0 and 2", len(before), len(after))
+	}
+	b.Publish(1, "", Event{Type: "task.created"})
+	if len(before) != 1 || len(after) != 3 {
+		t.Error("an event of no account's did not reach both")
+	}
 }

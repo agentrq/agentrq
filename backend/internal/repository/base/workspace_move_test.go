@@ -6,8 +6,10 @@ package base
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -31,6 +33,8 @@ var keptByMove = map[string]string{
 const mvTo = rsUser + 1
 
 func allowed(*gorm.DB) error { return nil }
+
+func asItWas(_ int64, body string) string { return body }
 
 // forEachMoveDB is forEachResetDB, its rows one account's, and a second
 // account to move to.
@@ -77,7 +81,7 @@ func TestMoveWorkspace_EveryRowFollowsOrStaysOnPurpose(t *testing.T) {
 		got, err := r.MoveWorkspace(context.Background(), rsOld, rsUser, mvTo, func(tx *gorm.DB) error {
 			asked = countRows(tx, &model.Workspace{}, "id = ? AND user_id = ?", rsOld, rsUser) == 1
 			return nil
-		})
+		}, asItWas)
 		if err != nil || !asked {
 			t.Fatalf("moved: %v, the check asked before anything did: %v", err, asked)
 		}
@@ -123,19 +127,20 @@ func TestMoveWorkspace_WhatHangsOnItsTasks(t *testing.T) {
 		mustCreate(t, db,
 			&model.Task{ID: 500, WorkspaceID: rsFork, UserID: rsUser, UpdatedAt: past, AgentNoteID: oldNote, CreatedByWorkspaceID: rsOther, ParentID: 1,
 				TriggerID: 5, EventID: 6, WorkflowID: 7, WorkflowDepth: 2, CompletionTriggerType: 2, Attachments: datatypes.JSON(`[{"id":"flat1"}]`)},
-			&model.Task{ID: 600, WorkspaceID: rsOther, UserID: rsUser, AgentNoteID: oldNote, EventID: 6},
-			&model.Message{ID: 1, TaskID: 500, UserID: rsUser, ByUserID: rsUser, Attachments: datatypes.JSON(`[{"id":"flat2"}]`)},
+			&model.Task{ID: 600, WorkspaceID: rsOther, UserID: rsUser, Status: "completed", AgentNoteID: oldNote, EventID: 6, Attachments: datatypes.JSON(`[{"id":"flat4"}]`)},
+			&model.Message{ID: 1, TaskID: 500, UserID: rsUser, ByUserID: rsUser, Attachments: datatypes.JSON(`[{"id":"flat2"},{"id":"flat4"}]`)},
 			&model.Message{ID: 2, TaskID: 600, UserID: rsUser},
 			&model.TaskAgentSession{ID: 500}, &model.TaskAgentSession{ID: 600},
 			&model.TaskBlocker{TaskID: 500, BlockerID: 1, UserID: rsUser},
 			&model.TaskBlocker{TaskID: 500, BlockerID: 600, UserID: rsUser},
 			&model.TaskBlocker{TaskID: 600, BlockerID: 1, UserID: rsUser},
 			&model.AgentNote{ID: oldNote, UserID: rsUser, Text: "note"},
-			&model.FlatAttachment{ID: "flat1", UserID: rsUser}, &model.FlatAttachment{ID: "flat2", UserID: rsUser}, &model.FlatAttachment{ID: "flat3", UserID: rsUser},
+			&model.FlatAttachment{ID: "flat1", UserID: rsUser}, &model.FlatAttachment{ID: "flat2", UserID: rsUser}, &model.FlatAttachment{ID: "flat3", UserID: rsUser}, &model.FlatAttachment{ID: "flat4", UserID: rsUser},
+			&model.AccountImportFile{ID: 1, UserID: rsUser, TaskID: 500, SourceID: "a"}, &model.AccountImportFile{ID: 2, UserID: rsUser, TaskID: 600, SourceID: "a"},
 			&model.WorkspaceIDReset{OldID: 81, NewID: 82, UserID: rsUser, ResetAt: past}, &model.WorkspaceIDReset{OldID: 82, NewID: rsOld, UserID: rsUser, ResetAt: past},
 			&model.WorkspaceIDReset{OldID: 83, NewID: rsOther, UserID: rsUser, ResetAt: past},
 		)
-		if _, err := r.MoveWorkspace(context.Background(), rsOld, rsUser, mvTo, allowed); err != nil {
+		if _, err := r.MoveWorkspace(context.Background(), rsOld, rsUser, mvTo, allowed, asItWas); err != nil {
 			t.Fatal(err)
 		}
 		var moved, stayed model.Task
@@ -157,7 +162,10 @@ func TestMoveWorkspace_WhatHangsOnItsTasks(t *testing.T) {
 			"the blocker's account":                  countRows(db, &model.TaskBlocker{}, "task_id = 500 AND blocker_id = 1 AND user_id = ?", mvTo),
 			"the old account's note":                 countRows(db, &model.AgentNote{}, "id = ? AND user_id = ?", oldNote, rsUser),
 			"the new account's note":                 countRows(db, &model.AgentNote{}, "id = ? AND user_id = ? AND text = 'note'", newNote, mvTo),
-			"the older file no task of theirs names": countRows(db, &model.FlatAttachment{}, "user_id = ?", rsUser),
+			"the older file no task of theirs names": countRows(db, &model.FlatAttachment{}, "id = 'flat3' AND user_id = ?", rsUser),
+			"the older file a task that stays names": countRows(db, &model.FlatAttachment{}, "id = 'flat4' AND user_id = ?", rsUser),
+			"the file still on its way":              countRows(db, &model.AccountImportFile{}, "id = 1 AND user_id = ?", mvTo),
+			"the one on its way to another task":     countRows(db, &model.AccountImportFile{}, "id = 2 AND user_id = ?", rsUser),
 			"the other workspace's id reset":         countRows(db, &model.WorkspaceIDReset{}, "old_id = 83 AND user_id = ?", rsUser),
 		} {
 			if got != 1 {
@@ -177,7 +185,7 @@ func TestMoveWorkspace_WhatHangsOnItsTasks(t *testing.T) {
 // rollups are added up, not refused.
 func TestMoveWorkspace_AddsUpItsStatistics(t *testing.T) {
 	forEachMoveDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
-		if _, err := r.MoveWorkspace(context.Background(), rsOld, rsUser, mvTo, allowed); err != nil {
+		if _, err := r.MoveWorkspace(context.Background(), rsOld, rsUser, mvTo, allowed, asItWas); err != nil {
 			t.Fatal(err)
 		}
 		one := tasklatency.Stats{}
@@ -205,7 +213,7 @@ func TestMoveWorkspace_AddsUpItsStatistics(t *testing.T) {
 				}
 			}
 		}
-		if _, err := r.MoveWorkspace(context.Background(), rsOld, mvTo, rsUser, allowed); err != nil {
+		if _, err := r.MoveWorkspace(context.Background(), rsOld, mvTo, rsUser, allowed, asItWas); err != nil {
 			t.Fatal(err)
 		}
 		for table, want := range map[string]int64{
@@ -238,21 +246,21 @@ func TestMoveWorkspace_Refused(t *testing.T) {
 			"to an account not there":  {rsOld, rsUser, rsUser + 9, allowed, ErrNotFound},
 			"one the check has not in": {rsOld, rsUser, mvTo, func(*gorm.DB) error { return no }, no},
 		} {
-			if _, err := r.MoveWorkspace(ctx, c.id, c.from, c.to, c.check); !errors.Is(err, c.want) {
+			if _, err := r.MoveWorkspace(ctx, c.id, c.from, c.to, c.check, asItWas); !errors.Is(err, c.want) {
 				t.Errorf("%s: %v, want %v", name, err, c.want)
 			}
 		}
 		// A fork's agent counts, a sign-in does not.
 		mustCreate(t, db, &model.Session{ID: 900, UserID: rsUser, WorkspaceID: rsFork, Status: "away", Kind: "claude-code"},
 			&model.Session{ID: 901, UserID: rsUser, WorkspaceID: rsOld, Status: "running", Kind: model.SessionKindACPLogin})
-		if _, err := r.MoveWorkspace(ctx, rsOld, rsUser, mvTo, allowed); !errors.Is(err, ErrAgentRunning) {
+		if _, err := r.MoveWorkspace(ctx, rsOld, rsUser, mvTo, allowed, asItWas); !errors.Is(err, ErrAgentRunning) {
 			t.Errorf("with an agent running: %v", err)
 		}
 		if n := countRows(db, &model.Workspace{}, "user_id = ?", mvTo) + countRows(db, &model.Task{}, "user_id = ?", mvTo); n != 0 {
 			t.Errorf("%d rows moved by what was refused", n)
 		}
 		db.Model(&model.Session{}).Where("id = 900").UpdateColumn("status", "exited")
-		if _, err := r.MoveWorkspace(ctx, rsOld, rsUser, mvTo, allowed); err != nil {
+		if _, err := r.MoveWorkspace(ctx, rsOld, rsUser, mvTo, allowed, asItWas); err != nil {
 			t.Errorf("with the agent stopped: %v", err)
 		}
 	})
@@ -265,12 +273,12 @@ func TestMoveWorkspace_Hooks(t *testing.T) {
 	db, _ := hooked(t, rec)
 	r := keptByAddOn(t, db)
 	mustCreate(t, db, &model.User{ID: 20, Email: "b@example.com"}, &model.Workspace{ID: 102, UserID: 10, Name: "fork", ForkOfID: 100})
-	if _, err := r.MoveWorkspace(context.Background(), 100, 10, 20, allowed); !errors.Is(err, errHook) || countRows(db, &model.Workspace{}, "user_id = 20") != 0 {
+	if _, err := r.MoveWorkspace(context.Background(), 100, 10, 20, allowed, asItWas); !errors.Is(err, errHook) || countRows(db, &model.Workspace{}, "user_id = 20") != 0 {
 		t.Errorf("a hook that fails: %v", err)
 	}
 	rec.fail = ""
 	rec.took()
-	if _, err := r.MoveWorkspace(context.Background(), 100, 10, 20, allowed); err != nil {
+	if _, err := r.MoveWorkspace(context.Background(), 100, 10, 20, allowed, asItWas); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := rec.took(), "WorkspaceMoved 100 10 20; WorkspaceMoved 102 10 20; after WorkspaceMoved; after WorkspaceMoved"; got != want {
@@ -286,7 +294,9 @@ func TestMoveWorkspace_AnyStatementFails(t *testing.T) {
 		mustCreate(t, db,
 			&model.Task{ID: 500, UserID: rsUser, WorkspaceID: rsOld, AgentNoteID: note, Attachments: datatypes.JSON(`[{"id":"flat1"}]`)},
 			&model.AgentNote{ID: note, UserID: rsUser, Text: "note"}, &model.FlatAttachment{ID: "flat1", UserID: rsUser},
-			&model.WorkspaceIDReset{OldID: 81, NewID: rsOld, UserID: rsUser})
+			&model.WorkspaceIDReset{OldID: 81, NewID: rsOld, UserID: rsUser},
+			&model.Task{ID: 501, UserID: rsUser, WorkspaceID: rsOld, Status: "ongoing", Assignee: "agent", EventID: 6, Body: "work"},
+			&model.Message{ID: 1, TaskID: 501, UserID: rsUser, Metadata: datatypes.JSON(`{"type":"permission_request","status":"pending"}`)})
 		left := -1
 		count := func(tx *gorm.DB) {
 			if tx.DryRun {
@@ -307,7 +317,7 @@ func TestMoveWorkspace_AnyStatementFails(t *testing.T) {
 		}
 		for n := 0; ; n++ {
 			left = n
-			_, err := r.MoveWorkspace(context.Background(), rsOld, rsUser, mvTo, allowed)
+			_, err := r.MoveWorkspace(context.Background(), rsOld, rsUser, mvTo, allowed, func(int64, string) string { return "" })
 			reached := left < 0
 			left = -1
 			if err == nil {
@@ -319,6 +329,147 @@ func TestMoveWorkspace_AnyStatementFails(t *testing.T) {
 			if !errors.Is(err, refused) || countRows(db, &model.Workspace{}, "id = ? AND user_id = ?", rsOld, rsUser) != 1 {
 				t.Fatalf("statement %d failing: %v", n, err)
 			}
+		}
+	})
+}
+
+// What the old account's agent was at waits for the new one's: an ongoing task
+// starts over, its questions are closed, and it publishes no event that stayed.
+// A finished task is as it was.
+func TestMoveWorkspace_ItsTasksStartOver(t *testing.T) {
+	card := func(status string) datatypes.JSON {
+		return datatypes.JSON(`{"type":"permission_request","status":"` + status + `"}`)
+	}
+	forEachMoveDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		mustCreate(t, db,
+			&model.Task{ID: 500, WorkspaceID: rsFork, UserID: rsUser, Assignee: "agent", Status: "ongoing", EventID: 6, Body: "work, publish"},
+			&model.Task{ID: 501, WorkspaceID: rsOld, UserID: rsUser, Assignee: "human", Status: "ongoing", Body: "mine, publish"},
+			&model.Task{ID: 502, WorkspaceID: rsOld, UserID: rsUser, Assignee: "agent", Status: "completed", WorkflowID: 7, Body: "done, publish"},
+			&model.Task{ID: 503, WorkspaceID: rsOld, UserID: rsUser, Assignee: "agent", Status: "notstarted", WorkflowID: 7, Body: "plain"},
+			&model.Task{ID: 600, WorkspaceID: rsOther, UserID: rsUser, Assignee: "agent", Status: "ongoing", EventID: 6, Body: "work, publish"},
+			&model.Message{ID: 1, TaskID: 500, UserID: rsUser, Metadata: card("pending")}, &model.Message{ID: 2, TaskID: 502, UserID: rsUser, Metadata: card("allow")},
+			&model.Message{ID: 3, TaskID: 600, UserID: rsUser, Metadata: card("pending")},
+			&model.ToolCall{ID: 9001, TaskID: 500, WorkspaceID: rsFork, Status: "pending"}, &model.ToolCall{ID: 9002, TaskID: 600, WorkspaceID: rsOther, Status: "pending"},
+		)
+		strip := func(_ int64, body string) string { return strings.TrimSuffix(body, ", publish") }
+		if _, err := r.MoveWorkspace(context.Background(), rsOld, rsUser, mvTo, allowed, strip); err != nil {
+			t.Fatal(err)
+		}
+		for id, want := range map[int64]string{500: "notstarted work", 501: "ongoing mine, publish", 502: "completed done, publish", 503: "notstarted plain", 600: "ongoing work, publish"} {
+			var task model.Task
+			db.Take(&task, id)
+			if got := task.Status + " " + task.Body; got != want {
+				t.Errorf("task %d is %q, want %q", id, got, want)
+			}
+		}
+		for what, n := range map[string]int64{
+			"its move back to not started": countRows(db, &model.TaskStateTransition{}, "task_id = 500 AND user_id = ? AND to_state = ?", mvTo, model.TaskStateNotStarted),
+			"its tool call":                countRows(db, &model.ToolCall{}, "id = 9001 AND status = 'cancelled'"),
+			"the other workspace's":        countRows(db, &model.ToolCall{}, "id = 9002 AND status = 'pending'"),
+		} {
+			if n != 1 {
+				t.Errorf("%s: %d rows, want 1", what, n)
+			}
+		}
+		for id, want := range map[int64]string{1: "cancelled", 2: "allow", 3: "pending"} {
+			var m model.Message
+			db.Take(&m, id)
+			var is struct{ Status string }
+			if err := json.Unmarshal(m.Metadata, &is); err != nil || is.Status != want {
+				t.Errorf("card %d is %q, want %q: %v", id, is.Status, want, err)
+			}
+		}
+	})
+}
+
+// A link between two open tasks would be lost, and one of them started before
+// its time.
+func TestMoveWorkspace_RefusedWhileTasksWaitOnEachOther(t *testing.T) {
+	forEachMoveDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		mustCreate(t, db, &model.Task{ID: 500, WorkspaceID: rsFork, UserID: rsUser, Status: "notstarted"}, &model.Task{ID: 501, WorkspaceID: rsOld, UserID: rsUser, Status: "notstarted"},
+			&model.Task{ID: 600, WorkspaceID: rsOther, UserID: rsUser, Status: "notstarted"}, &model.TaskBlocker{TaskID: 500, BlockerID: 501, UserID: rsUser})
+		move := func() error {
+			_, err := r.MoveWorkspace(context.Background(), rsOld, rsUser, mvTo, allowed, asItWas)
+			return err
+		}
+		for _, link := range []model.TaskBlocker{{TaskID: 500, BlockerID: 600, UserID: rsUser}, {TaskID: 600, BlockerID: 501, UserID: rsUser}} {
+			mustCreate(t, db, &link)
+			if err := move(); !errors.Is(err, ErrTasksWait) {
+				t.Errorf("with %d waiting on %d: %v", link.TaskID, link.BlockerID, err)
+			}
+			db.Where("task_id = ? AND blocker_id = ?", link.TaskID, link.BlockerID).Delete(&model.TaskBlocker{})
+		}
+		if err := move(); err != nil || countRows(db, &model.TaskBlocker{}, "1 = 1") != 1 {
+			t.Errorf("with a link of its own alone: %v", err)
+		}
+	})
+}
+
+// What was read before a move and is written after it is refused, not put in
+// the moved workspace under the account it left.
+func TestMovedMeanwhile(t *testing.T) {
+	forEachMoveDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		ctx := context.Background()
+		mustCreate(t, db, &model.Task{ID: 500, WorkspaceID: rsOld, UserID: rsUser, Status: "cron"}, &model.Task{ID: 600, WorkspaceID: rsOther, UserID: rsUser, Status: "notstarted"})
+		if _, err := r.MoveWorkspace(ctx, rsOld, rsUser, mvTo, allowed, asItWas); err != nil {
+			t.Fatal(err)
+		}
+		for what, write := range map[string]func() error{
+			"a new task": func() error {
+				_, err := r.CreateTask(ctx, model.Task{ID: 700, WorkspaceID: rsOld, UserID: rsUser, Status: "notstarted"})
+				return err
+			},
+			"a scheduled run": func() error {
+				_, err := r.SystemCreateCronRun(ctx, model.Task{ID: 700, WorkspaceID: rsOld, UserID: rsUser, ParentID: 500, Status: "notstarted"})
+				return err
+			},
+			"a task moved into it": func() error {
+				_, err := r.UpdateTask(ctx, model.Task{ID: 600, WorkspaceID: rsOld, UserID: rsUser}, "WorkspaceID")
+				return err
+			},
+			"an agent": func() error {
+				_, err := r.CreateSession(ctx, model.Session{ID: 700, WorkspaceID: rsOld, UserID: rsUser, Status: "starting"}, false)
+				return err
+			},
+		} {
+			if err := write(); !errors.Is(err, ErrNotFound) {
+				t.Errorf("%s: %v, want ErrNotFound", what, err)
+			}
+		}
+		if n := countRows(db, &model.Task{}, "workspace_id = ? AND user_id = ?", rsOld, rsUser) + countRows(db, &model.Session{}, "id = 700"); n != 0 {
+			t.Errorf("%d rows were written", n)
+		}
+		if _, err := r.CreateTask(ctx, model.Task{ID: 701, WorkspaceID: rsOld, UserID: mvTo, Status: "notstarted"}); err != nil {
+			t.Errorf("a new task of its account's: %v", err)
+		}
+	})
+}
+
+// A finished task that just came with its workspace is kept as long as one
+// finished now.
+func TestMoveWorkspace_KeepsItsFinishedTasks(t *testing.T) {
+	forEachMoveDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		ctx, now := context.Background(), time.Now()
+		mustCreate(t, db, &model.Task{ID: 500, WorkspaceID: rsOld, UserID: rsUser, Status: "completed"})
+		db.Model(&model.Task{}).Where("id = 500").UpdateColumn("updated_at", now.AddDate(-1, 0, 0))
+		if _, err := r.MoveWorkspace(ctx, rsOld, rsUser, mvTo, allowed, asItWas); err != nil {
+			t.Fatal(err)
+		}
+		listed := func(before time.Time) bool {
+			var ids []int64
+			if err := finishedTasks(db, mvTo, before).Pluck("tasks.id", &ids).Error; err != nil {
+				t.Fatal(err)
+			}
+			return slices.Contains(ids, 500)
+		}
+		held := func(before time.Time) error {
+			return db.Transaction(func(tx *gorm.DB) error { return heldFinishedTask(tx, rsOld, 500, mvTo, before) })
+		}
+		if before := now.Add(-time.Hour); listed(before) || !errors.Is(held(before), ErrNotFound) {
+			t.Error("a task that came an hour ago at most is taken for one left alone since")
+		}
+		if before := now.Add(time.Hour); !listed(before) || held(before) != nil {
+			t.Error("the task is never cleaned up again")
 		}
 	})
 }

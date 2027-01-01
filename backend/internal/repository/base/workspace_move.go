@@ -7,6 +7,7 @@ package base
 import (
 	"context"
 	"slices"
+	"time"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -19,31 +20,37 @@ import (
 // still run: its token names the account the workspace would leave.
 const ErrAgentRunning err = "an agent of the workspace is still running"
 
+// ErrTasksWait refuses one whose tasks wait on, or hold back, another
+// workspace's: without the link a task would start before its time.
+const ErrTasksWait err = "a task of the workspace waits on another workspace's, or holds one back"
+
 // movedRows are the tables whose rows follow a workspace to another account:
 // user_id is set where workspace_id is the workspace's. A test fails on a
 // table naming a workspace that is neither here, in leftRows nor in
 // keptByMove.
 var movedRows = []any{
 	&model.Task{}, &model.TaskStateTransition{}, &model.TaskLatency{}, &model.Telemetry{},
-	&model.Memory{}, &model.Preset{}, &model.PushSubscription{},
+	&model.Memory{}, &model.Preset{},
 }
 
 // leftRows are the tables whose rows join a workspace to something its old
-// account keeps, a machine, a skill, a doc, an event or a connection: a move
-// deletes them.
+// account keeps, a machine, a skill, a doc, an event, a connection or the
+// browsers it notifies, whoever's they are: a move deletes them.
 var leftRows = []any{
 	&model.WorkspaceSkill{}, &model.EventTrigger{}, &model.WorkflowStep{}, &model.PanoDocTask{},
 	&model.ForkFolder{}, &model.SiteShare{}, &model.SiteShareEnd{},
-	&model.SlackTaskThread{}, &model.SlackWorkspaceLink{}, &model.WorkspaceGitSync{},
+	&model.SlackTaskThread{}, &model.SlackWorkspaceLink{}, &model.WorkspaceGitSync{}, &model.PushSubscription{},
 }
 
 // MoveWorkspace gives a workspace and its forks, with all that is theirs, to
 // another account, in one transaction that check is asked in first. Every id
 // stays, so files and links do too. What joins them to something the old
 // account keeps goes (leftRows). It is ErrNotFound for a workspace that is not
-// from's or an account that is not there, and ErrAgentRunning while an agent
-// of one of them may run.
-func (r *repository) MoveWorkspace(ctx context.Context, id, from, to int64, check AccountCheck) (model.MovedWorkspace, error) {
+// from's or an account that is not there, ErrAgentRunning while an agent of one
+// of them may run, and ErrTasksWait while a task of theirs and another's wait
+// on each other. body is the text a task not finished yet has once it publishes
+// no event.
+func (r *repository) MoveWorkspace(ctx context.Context, id, from, to int64, check AccountCheck, body func(taskID int64, body string) string) (model.MovedWorkspace, error) {
 	var out model.MovedWorkspace
 	err := r.change(ctx, func(tx *gorm.DB) error {
 		if err := accounts.Share(tx); err != nil {
@@ -60,7 +67,7 @@ func (r *repository) MoveWorkspace(ctx context.Context, id, from, to int64, chec
 			return err
 		}
 		var err error
-		out, err = moveWorkspace(tx, id, from, to)
+		out, err = moveWorkspace(tx, id, from, to, body)
 		return err
 	})
 	if err != nil {
@@ -69,7 +76,7 @@ func (r *repository) MoveWorkspace(ctx context.Context, id, from, to int64, chec
 	return out, nil
 }
 
-func moveWorkspace(tx *gorm.DB, id, from, to int64) (model.MovedWorkspace, error) {
+func moveWorkspace(tx *gorm.DB, id, from, to int64, body func(taskID int64, body string) string) (model.MovedWorkspace, error) {
 	out := model.MovedWorkspace{WorkspaceIDs: []int64{id}}
 	// The parent is held first, as a new fork and a merge take them.
 	if _, err := lockWorkspace(tx, id, from); err != nil {
@@ -91,6 +98,15 @@ func moveWorkspace(tx *gorm.DB, id, from, to int64) (model.MovedWorkspace, error
 	if running > 0 {
 		return out, ErrAgentRunning
 	}
+	var waiting int64
+	if err := tx.Table("task_blockers AS b").Joins("JOIN tasks AS t ON t.id = b.task_id").Joins("JOIN tasks AS w ON w.id = b.blocker_id").
+		Where("(t.workspace_id IN ?) <> (w.workspace_id IN ?) AND t.status NOT IN ? AND w.status <> 'completed'", ids, ids, finishedStatuses).
+		Count(&waiting).Error; err != nil {
+		return out, err
+	}
+	if waiting > 0 {
+		return out, ErrTasksWait
+	}
 	if err := tx.Where("workspace_id IN ?", ids).Find(&out.SlackLinks).Error; err != nil {
 		return out, err
 	}
@@ -108,7 +124,8 @@ func moveWorkspace(tx *gorm.DB, id, from, to int64) (model.MovedWorkspace, error
 	}
 
 	// UpdateColumn leaves updated_at alone, so nothing reorders.
-	if err := tx.Model(&model.Workspace{}).Where("id IN ?", ids).UpdateColumn("user_id", to).Error; err != nil {
+	if err := tx.Model(&model.Workspace{}).Where("id IN ?", ids).
+		UpdateColumns(map[string]any{"user_id": to, "moved_at": time.Now().UTC()}).Error; err != nil {
 		return out, err
 	}
 	for _, m := range movedRows {
@@ -128,6 +145,13 @@ func moveWorkspace(tx *gorm.DB, id, from, to int64) (model.MovedWorkspace, error
 		return out, err
 	}
 	if err := moveBlockers(tx, tasks, to); err != nil {
+		return out, err
+	}
+	// Those an import is still fetching arrive where their task is.
+	if err := tx.Model(&model.AccountImportFile{}).Where("task_id IN (?)", tasks).UpdateColumn("user_id", to).Error; err != nil {
+		return out, err
+	}
+	if err := forgetEvents(tx, ids, body); err != nil {
 		return out, err
 	}
 	// The event or workflow a task came of, or ends in, stays behind.
@@ -156,7 +180,85 @@ func moveWorkspace(tx *gorm.DB, id, from, to int64) (model.MovedWorkspace, error
 			return out, err
 		}
 	}
-	return out, nil
+	// After the hooks: an issue a task worked on does not follow its restart.
+	return out, restartTasks(tx, ids)
+}
+
+// forgetEvents takes the word to publish an event that stays behind out of the
+// tasks still to be worked on: an event of the new account may have its name.
+func forgetEvents(tx *gorm.DB, ids []int64, body func(taskID int64, body string) string) error {
+	var tasks []model.Task
+	if err := tx.Select("id", "body").Where("workspace_id IN ? AND (event_id <> 0 OR workflow_id <> 0) AND status NOT IN ?", ids, finishedStatuses).
+		Find(&tasks).Error; err != nil {
+		return err
+	}
+	for _, t := range tasks {
+		if now := body(t.ID, t.Body); now != t.Body {
+			if err := tx.Model(&model.Task{}).Where("id = ?", t.ID).UpdateColumn("body", now).Error; err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// restartTasks has the tasks the old account's agent was at wait for the new
+// one's, as a task moved by itself does: nothing of them waits on a person, and
+// an ongoing one is not started.
+func restartTasks(tx *gorm.DB, ids []int64) error {
+	open := func() *gorm.DB {
+		return tx.Model(&model.Task{}).Where("workspace_id IN ? AND status NOT IN ?", ids, finishedStatuses)
+	}
+	var asking []int64
+	if err := tx.Model(&model.Message{}).Where("task_id IN (?)", open().Select("id")).Where(waitingCardClause(tx)).
+		Distinct().Order("task_id").Pluck("task_id", &asking).Error; err != nil {
+		return err
+	}
+	for _, id := range asking {
+		if _, err := closeWaitingCards(tx, id, cardMovedAway); err != nil {
+			return err
+		}
+		if err := syncNeedsInput(tx, id); err != nil {
+			return err
+		}
+	}
+	if err := tx.Model(&model.ToolCall{}).Where("task_id IN (?) AND status = ?", open().Select("id"), "pending").
+		UpdateColumn("status", "cancelled").Error; err != nil {
+		return err
+	}
+	var ongoing []model.Task
+	if err := open().Where("status = ? AND assignee = ?", "ongoing", "agent").Order("id").Find(&ongoing).Error; err != nil {
+		return err
+	}
+	for _, t := range ongoing {
+		from, err := currentTaskState(tx, t.ID, t.Status)
+		if err != nil {
+			return err
+		}
+		t.Status, t.UpdatedAt = "notstarted", time.Now()
+		if err := tx.Model(&model.Task{}).Where("id = ?", t.ID).UpdateColumns(map[string]any{"status": t.Status, "updated_at": t.UpdatedAt}).Error; err != nil {
+			return err
+		}
+		if err := recordTaskStateTransition(tx, t, from, model.TaskStateFromStatus(t.Status)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ownedStill is ErrNotFound when the workspace is another account's by now: it
+// was moved since the caller read it. To be asked once the row that names the
+// two is written: a move under way is waited for, and one that comes after
+// finds the row. A workspace that is not there is not asked about.
+func ownedStill(tx *gorm.DB, id, userID int64) error {
+	var owner []int64
+	if err := tx.Model(&model.Workspace{}).Clauses(clause.Locking{Strength: "KEY SHARE"}).Where("id = ?", id).Pluck("user_id", &owner).Error; err != nil {
+		return err
+	}
+	if len(owner) > 0 && owner[0] != userID {
+		return ErrNotFound
+	}
+	return nil
 }
 
 // moveBlockers gives what the moved tasks wait for to their new account. A
@@ -193,7 +295,8 @@ func moveAgentNotes(tx *gorm.DB, ids []int64, from, to int64) error {
 }
 
 // moveFlatAttachments gives the new account the files of older releases that
-// the workspaces' tasks name, each read by its account alone.
+// the workspaces' tasks name, each read by its account alone. One that a task
+// left behind names too stays readable there.
 func moveFlatAttachments(tx *gorm.DB, ids []int64, from, to int64) error {
 	var flat []string
 	if err := tx.Model(&model.FlatAttachment{}).Where("user_id = ?", from).Pluck("id", &flat).Error; err != nil || len(flat) == 0 {
@@ -213,6 +316,16 @@ func moveFlatAttachments(tx *gorm.DB, ids []int64, from, to int64) error {
 		named[f.ID] = true
 	}
 	flat = slices.DeleteFunc(flat, func(id string) bool { return !named[id] })
+	if len(flat) == 0 {
+		return nil
+	}
+	left, err := listFiles(tx, from, func(q *gorm.DB) *gorm.DB { return q.Where("tasks.workspace_id NOT IN ?", ids) })
+	if err != nil {
+		return err
+	}
+	flat = slices.DeleteFunc(flat, func(id string) bool {
+		return slices.ContainsFunc(left, func(f model.TaskAttachment) bool { return f.ID == id })
+	})
 	for some := range slices.Chunk(flat, fileNamerBatch) {
 		if err := tx.Model(&model.FlatAttachment{}).Where("id IN ?", some).UpdateColumn("user_id", to).Error; err != nil {
 			return err

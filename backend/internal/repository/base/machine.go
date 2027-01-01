@@ -321,7 +321,10 @@ func (r *repository) ReleaseMachine(ctx context.Context, id int64, instanceID st
 // ended, which, like a sign-in, runs none.
 func (r *repository) CreateSession(ctx context.Context, s model.Session, again bool) (model.Session, error) {
 	err := r.change(ctx, func(tx *gorm.DB) error {
-		if err := tx.Create(&s).Error; err != nil || again || s.Kind == model.SessionKindACPLogin {
+		if err := tx.Create(&s).Error; err != nil {
+			return err
+		}
+		if err := ownedStill(tx, s.WorkspaceID, s.UserID); err != nil || again || s.Kind == model.SessionKindACPLogin {
 			return err
 		}
 		return Hooks().AgentStarting(tx, addon.AgentSession{ID: s.ID, UserID: s.UserID, WorkspaceID: s.WorkspaceID, MachineID: s.MachineID})

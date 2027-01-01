@@ -55,6 +55,10 @@ func appendFiles(out []model.TaskAttachment, taskID, parentID int64, column []by
 // workspace's deletion has more than a statement may bind.
 const fileNamerBatch = 500
 
+// AnyAccount is, where an account is asked for, the tasks of every one: a run
+// and its schedule are of two when the workspace of one was moved to another.
+const AnyAccount int64 = 0
+
 // ListTaskFiles reads the files that the account's tasks ids, and their
 // messages, name.
 func (r *repository) ListTaskFiles(ctx context.Context, userID int64, ids []int64) ([]model.TaskAttachment, error) {
@@ -91,15 +95,25 @@ type fileRow struct {
 }
 
 func (r *repository) listFiles(ctx context.Context, userID int64, of func(*gorm.DB) *gorm.DB) ([]model.TaskAttachment, error) {
+	return listFiles(r.conn(ctx), userID, of)
+}
+
+func listFiles(db *gorm.DB, userID int64, of func(*gorm.DB) *gorm.DB) ([]model.TaskAttachment, error) {
+	theirs := func(q *gorm.DB) *gorm.DB {
+		if userID != AnyAccount {
+			q = q.Where("tasks.user_id = ?", userID)
+		}
+		return of(q)
+	}
 	var ofTasks, ofMessages []fileRow
-	if err := of(r.conn(ctx).Model(&model.Task{}).Select("id AS task_id, parent_id, attachments").
-		Where("user_id = ? AND attachments IS NOT NULL", userID)).
+	if err := theirs(db.Model(&model.Task{}).Select("id AS task_id, parent_id, attachments").
+		Where("attachments IS NOT NULL")).
 		Find(&ofTasks).Error; err != nil {
 		return nil, err
 	}
-	if err := of(r.conn(ctx).Model(&model.Message{}).Select("messages.task_id, tasks.parent_id, messages.attachments").
+	if err := theirs(db.Model(&model.Message{}).Select("messages.task_id, tasks.parent_id, messages.attachments").
 		Joins("JOIN tasks ON tasks.id = messages.task_id").
-		Where("tasks.user_id = ? AND messages.attachments IS NOT NULL", userID)).
+		Where("messages.attachments IS NOT NULL")).
 		Find(&ofMessages).Error; err != nil {
 		return nil, err
 	}

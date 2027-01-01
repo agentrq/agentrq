@@ -12,6 +12,7 @@ import (
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	modelMapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
 )
 
@@ -37,11 +38,11 @@ func (c *controller) deleteNamedFiles(ctx context.Context, userID, contentID int
 	// reading all its runs.
 	for _, namers := range []func(owners []int64) ([]entity.TaskFile, error){
 		func(owners []int64) ([]entity.TaskFile, error) {
-			files, err := c.repository.ListTaskFiles(ctx, userID, owners)
+			files, err := c.repository.ListTaskFiles(ctx, base.AnyAccount, owners)
 			return modelMapper.FromTaskAttachmentModelsToTaskFileEntities(files), err
 		},
 		func(owners []int64) ([]entity.TaskFile, error) {
-			files, err := c.repository.ListRunFiles(ctx, userID, owners)
+			files, err := c.repository.ListRunFiles(ctx, base.AnyAccount, owners)
 			return modelMapper.FromTaskAttachmentModelsToTaskFileEntities(files), err
 		},
 		func([]int64) ([]entity.TaskFile, error) {

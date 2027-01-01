@@ -41,6 +41,7 @@ var dynamicSQL = map[string]string{
 	"syncNeedsInput:pendingRequestClause(tx)":            "pendingRequestClause, a per-database constant",
 	"TasksAwaitingAPerson:pendingRequestClause(db)":      "pendingRequestClause, a per-database constant",
 	"closeWaitingCards:waitingCardClause(tx)":            "waitingCardClause, a per-database constant",
+	"restartTasks:waitingCardClause(tx)":                 "waitingCardClause, a per-database constant",
 	"AnswerCard:setAnsweredExpr(tx)":                     "setAnsweredExpr, a per-database constant",
 	"listTasks:awaitingReplyClause(r.conn(ctx))":         "awaitingReplyClause, a per-database constant",
 	"listTasks:lastOrPendingCardClause(r.conn(ctx))":     "lastOrPendingCardClause, a per-database constant",

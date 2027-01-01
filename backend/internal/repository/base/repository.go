@@ -87,7 +87,7 @@ type Repository interface {
 	// one transaction.
 	ResetWorkspaceID(ctx context.Context, oldID, newID, userID int64) ([]model.TaskAttachment, error)
 	// MoveWorkspace gives a workspace and its forks to another account.
-	MoveWorkspace(ctx context.Context, id, from, to int64, check AccountCheck) (model.MovedWorkspace, error)
+	MoveWorkspace(ctx context.Context, id, from, to int64, check AccountCheck, body func(taskID int64, body string) string) (model.MovedWorkspace, error)
 	// ListForks lists a parent's forks; CountForks counts them.
 	ListForks(ctx context.Context, parentID, userID int64) ([]model.Workspace, error)
 	CountForks(ctx context.Context, parentID, userID int64) (int64, error)
@@ -1608,6 +1608,9 @@ func createTask(tx *gorm.DB, t *model.Task) error {
 	if err := tx.Omit(clause.Associations).Create(t).Error; err != nil {
 		return err
 	}
+	if err := ownedStill(tx, t.WorkspaceID, t.UserID); err != nil {
+		return err
+	}
 	if err := namePeople(tx, t); err != nil {
 		return err
 	}
@@ -2168,6 +2171,9 @@ func (r *repository) updateTask(ctx context.Context, t model.Task, columns []str
 			}
 		}
 		if prev.WorkspaceID != res.WorkspaceID {
+			if err := ownedStill(tx, res.WorkspaceID, res.UserID); err != nil {
+				return err
+			}
 			// A moved task takes its history with it.
 			if err := tx.Model(&model.TaskStateTransition{}).
 				Where("task_id = ?", t.ID).
@@ -2918,6 +2924,10 @@ func (r *repository) SystemCreateCronRun(ctx context.Context, t model.Task) (boo
 		var parent model.Task
 		if err := tx.Clauses(clause.Locking{Strength: "KEY SHARE"}).Select("id").
 			Where("id = ? AND status = ?", t.ParentID, "cron").Take(&parent).Error; err != nil {
+			return err
+		}
+		// An error, not a run made elsewhere: the next tick makes it there.
+		if err := ownedStill(tx, t.WorkspaceID, t.UserID); err != nil {
 			return err
 		}
 		created = true

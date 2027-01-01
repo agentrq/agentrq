@@ -95,3 +95,23 @@ func TestInFindsOnlyTheTasksOwnInstruction(t *testing.T) {
 		t.Error("another task's instruction was taken for its own")
 	}
 }
+
+// Without takes out the whole of the task's own instruction and nothing else.
+func TestWithout(t *testing.T) {
+	own := Build(Params{EventName: "done", TaskID: "t1"})
+	guided := Build(Params{EventName: "done", TaskID: "t1", PayloadGuidelines: "say what\nchanged"})
+	others := Build(Params{EventName: "done", TaskID: "t2"})
+	for name, c := range map[string]struct{ body, want string }{
+		"none":                       {"Do it.", "Do it."},
+		"its own":                    {"Do it." + own, "Do it."},
+		"with guidelines":            {"Do it." + guided, "Do it."},
+		"another task's":             {"Do it." + others, "Do it." + others},
+		"behind another task's":      {"Do it." + others + own, "Do it." + others},
+		"text behind it":             {"Do it." + own + "\n\nThen rest.", "Do it.\n\nThen rest."},
+		"text behind its guidelines": {"Do it." + guided + "\n\nThen rest.", "Do it.\n\nThen rest."},
+	} {
+		if got := Without(c.body, "t1"); got != c.want {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+	}
+}

@@ -4074,6 +4074,7 @@ var (
 	ErrMoveSupervisor   = &MoveError{Message: "The supervisor workspace cannot be moved: every account has its own"}
 	ErrMoveSameAccount  = &MoveError{Message: "The workspace is there already"}
 	ErrMoveAgentRunning = &MoveError{Message: "An agent is still running in this workspace or in a fork of it. Stop it first, then move the workspace"}
+	ErrMoveTasksWait    = &MoveError{Message: "An open task in this workspace waits on a task in another workspace, or the other way around. Finish one of them or remove that link first, then move the workspace"}
 )
 
 // MoveError is why a workspace cannot be moved, in the sentence a person sees.

@@ -261,11 +261,15 @@ func init() {
     stay, and so do its tasks with their messages and files, its memory,
     presets and statistics. What it was joined to in the account it leaves
     does not come along: machines, skills, Pano docs, event triggers and
-    workflow steps, its Slack channel, Git Sync, shared websites. The
+    workflow steps, its Slack channel, Git Sync, shared websites, and the
+    browsers it notifies, where each person turns that on again. A task an
+    agent was at is not started any more, its questions are closed, and it
+    publishes no event once done. The
     server does not ask whether the person may: you do, in the check you give
     it, which runs inside the same transaction before anything moves. Hold the
-    rows that say so there. A fork alone, the supervisor and a workspace whose
-    agent still runs are refused with an `*addon.Refusal`.
+    rows that say so there. A fork alone, the supervisor, a workspace whose
+    agent still runs and one with an open task that waits on another
+    workspace's, or holds one back, are refused with an `*addon.Refusal`.
   - `AccountContents`, what `EmptyAccount` would delete now, counted by table
     name, with `files`. It changes nothing, and counts nothing an add-on
     keeps.

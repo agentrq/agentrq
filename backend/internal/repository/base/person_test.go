@@ -25,7 +25,7 @@ func TestTheRowsSayWhichPerson(t *testing.T) {
 			if err := db.Migrator().DropTable(&model.TaskStateTransition{}, &model.Message{}, &model.Task{}); err != nil {
 				t.Fatal(err)
 			}
-			if err := db.AutoMigrate(&model.Task{}, &model.Message{}, &model.TaskStateTransition{}, &model.AccountLeaver{}, &model.AccountDeletion{}); err != nil {
+			if err := db.AutoMigrate(&model.Workspace{}, &model.Task{}, &model.Message{}, &model.TaskStateTransition{}, &model.AccountLeaver{}, &model.AccountDeletion{}); err != nil {
 				t.Fatal(err)
 			}
 			asAda, asBo := attribution.WithPerson(background, ada), attribution.WithPerson(background, bo)

@@ -34,6 +34,8 @@ type (
 		// ForkOfID is the workspace this one is a fork of; zero when it is
 		// not a fork. Forks are one level deep.
 		ForkOfID int64 `gorm:"index:idx_workspaces_fork_of_id;default:0"`
+		// MovedAt is when it last came from another account; nil for never.
+		MovedAt *time.Time
 	}
 
 	// Task hosts a task created by a human or an agent within a workspace

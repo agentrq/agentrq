@@ -239,7 +239,11 @@ func (b *Bus) deliver(workspaceID int64, userID string, data []byte, transient b
 	// Send to specific workspace subscribers
 	if workspaceID != 0 {
 		for _, s := range b.workspaceSubs[workspaceID] {
-			send(s.ch, line, transient)
+			// One opened before the workspace was moved to another account is
+			// still the last one's.
+			if userID == "" || s.userID == userID {
+				send(s.ch, line, transient)
+			}
 		}
 	}
 
