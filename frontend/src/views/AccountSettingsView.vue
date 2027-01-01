@@ -41,6 +41,7 @@
             <div v-else-if="tab === 'notifications'" data-test="settings-notifications" class="space-y-8 animate-in fade-in slide-in-from-bottom-2 duration-300">
               <!-- A closed account is sent no news, and may not save settings. -->
               <NewsEmailSwitch v-if="!closedAccount" />
+              <component :is="part" v-for="(part, i) in addOnNotifications" :key="i" />
               <ToastSilence />
             </div>
 
@@ -124,7 +125,7 @@
 <script setup>
 import { computed, inject, onMounted, ref, shallowRef } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { accountSettingsTabs, addOnsOn, deletionDialog, keptAtDeletion } from '../addons';
+import { accountSettingsTabs, addOnsOn, deletionDialog, keptAtDeletion, notificationSettings } from '../addons';
 import { deleteAccount, fetchUser, getGitHubConnection, getGitLabConnection } from '../api';
 import DeleteModal from '../components/DeleteModal.vue';
 import ExportData from '../components/ExportData.vue';
@@ -177,6 +178,7 @@ const inWords = new Intl.ListFormat('en', { type: 'conjunction' });
 const connectionsOffered = ref(null);
 // null until the server says which add-ons are on.
 const addOnTabs = shallowRef(null);
+const addOnNotifications = shallowRef([]);
 const addOnsKeep = ref('');
 const confirmDialog = shallowRef(DeleteModal);
 // The other accounts they work on: theirs to leave, not to delete. One with a
@@ -224,6 +226,7 @@ onMounted(async () => {
   // deleted once it is there, and by then its dialog has to be the right one.
   const on = addOnsOn(me);
   addOnTabs.value = accountSettingsTabs(on);
+  addOnNotifications.value = notificationSettings(on);
   addOnsKeep.value = keptAtDeletion(on);
   confirmDialog.value = deletionDialog(on) ?? DeleteModal;
   user.value = me;
