@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/mustafaturan/monoflake"
 	"gorm.io/gorm"
 
@@ -550,11 +551,46 @@ func TestMoveAccount_ForgetsTheBrowsersOfOthers(t *testing.T) {
 		holdMove(t, r)
 		req := amRequest
 		req.OnePerson = false
-		if _, err := r.MoveAccount(context.Background(), req, time.Now(), allowed, nobodyUsed); err != nil {
-			t.Fatal(err)
-		}
+		failEach(t, db, func() error {
+			_, err := r.MoveAccount(context.Background(), req, time.Now(), allowed, nobodyUsed)
+			return err
+		}, func(int) {})
 		if n := countRows(db, &model.PushSubscription{}, "user_id IN ?", []int64{amFrom, amTo}); n != 0 {
 			t.Errorf("%d browsers are still told", n)
+		}
+	})
+}
+
+// Who may is asked once all has moved, so that the rows that say it are held for
+// a moment only, and a transaction that another got in the way of begins again.
+func TestMoveAccount_AsksLastAndBeginsAgain(t *testing.T) {
+	forEachAccountMoveDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		holdMove(t, r)
+		asked := 0
+		clash := func(tx *gorm.DB) error {
+			asked++
+			if here := accountRowsOf(tx, &model.Workspace{}, amFrom); here != 0 {
+				t.Errorf("asked while %d workspaces are still there", here)
+			}
+			return &pgconn.PgError{Code: map[bool]string{true: "40P01", false: "55P03"}[asked%2 == 0]}
+		}
+		if _, err := r.MoveAccount(context.Background(), amRequest, time.Now(), clash, nobodyUsed); !clashed(err) && !heldByAnother(err) || asked != moveAttempts {
+			t.Errorf("asked %d times: %v", asked, err)
+		}
+		if here := accountRowsOf(db, &model.Workspace{}, amFrom); here == 0 {
+			t.Error("the workspaces have moved")
+		}
+		asked = 0
+		if _, err := r.MoveAccount(context.Background(), amRequest, time.Now(), func(tx *gorm.DB) error {
+			if asked == 2 {
+				return nil
+			}
+			return clash(tx)
+		}, nobodyUsed); err != nil || asked != 2 {
+			t.Errorf("begun again %d times: %v", asked, err)
+		}
+		if here := accountRowsOf(db, &model.Workspace{}, amFrom); here != 0 {
+			t.Errorf("%d workspaces stayed", here)
 		}
 	})
 }

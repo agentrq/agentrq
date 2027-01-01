@@ -224,13 +224,26 @@ func (r *repository) StopAccountAgents(ctx context.Context, userID int64) ([]mod
 // last heard of at the latest to be taken for one that is away: an agent on any
 // other is ErrAgentRunning. used is whether an add-on keeps something on a
 // supervisor that looks as if nobody had used it.
-func (r *repository) MoveAccount(ctx context.Context, m model.AccountMoveRequest, quietSince time.Time, check AccountCheck, used func(tx Tx, workspaceID int64) (bool, error)) (model.MovedAccount, error) {
+//
+// check is asked last: what it holds, others need too, and it is then held for a
+// moment only, and after the workspaces, as an agent's start holds them. A move
+// another transaction got in the way of begins again.
+func (r *repository) MoveAccount(ctx context.Context, m model.AccountMoveRequest, quietSince time.Time, check AccountCheck, used func(tx Tx, workspaceID int64) (bool, error)) (out model.MovedAccount, err error) {
+	for range moveAttempts {
+		if out, err = r.moveAccountOnce(ctx, m, quietSince, check, used); !writtenMeanwhile(err) && !heldByAnother(err) {
+			break
+		}
+	}
+	return out, err
+}
+
+// moveAttempts is how often a move that others get in the way of is begun.
+const moveAttempts = 5
+
+func (r *repository) moveAccountOnce(ctx context.Context, m model.AccountMoveRequest, quietSince time.Time, check AccountCheck, used func(tx Tx, workspaceID int64) (bool, error)) (model.MovedAccount, error) {
 	var out model.MovedAccount
 	err := r.change(ctx, func(tx *gorm.DB) error {
 		if err := r.lockBoth(tx, m.UserID, m.ToUserID); err != nil {
-			return err
-		}
-		if err := check(tx); err != nil {
 			return err
 		}
 		now := time.Now().UTC()
@@ -246,8 +259,10 @@ func (r *repository) MoveAccount(ctx context.Context, m model.AccountMoveRequest
 			return err
 		}
 		var err error
-		out, err = moveAccount(tx, m, now, quietSince, used)
-		return err
+		if out, err = moveAccount(tx, m, now, quietSince, used); err != nil {
+			return err
+		}
+		return check(tx)
 	})
 	if err != nil {
 		return model.MovedAccount{}, err
@@ -470,8 +485,8 @@ func moveMachines(tx *gorm.DB, out *model.MovedAccount, from, to int64) error {
 }
 
 // rekeyMovedNotes files the notes the account's tasks were handed with under the
-// other account, whose id is part of a note's own. A task is found by its id, as
-// no index has its note.
+// other account, whose id is part of a note's own. Those tasks move with it, so
+// that each is written once: it is most of what the move's transaction takes.
 func rekeyMovedNotes(tx *gorm.DB, from, to int64) error {
 	var notes []model.AgentNote
 	if err := tx.Where("user_id = ?", from).Order("id").Find(&notes).Error; err != nil || len(notes) == 0 {
@@ -486,20 +501,21 @@ func rekeyMovedNotes(tx *gorm.DB, from, to int64) error {
 		return err
 	}
 	var tasks []model.Task
-	if err := tx.Select("id", "agent_note_id").Where("user_id = ? AND agent_note_id <> 0", from).Order("id").Find(&tasks).Error; err != nil {
+	if err := tx.Unscoped().Select("id", "agent_note_id").Where("user_id = ? AND agent_note_id <> 0", from).Order("id").Find(&tasks).Error; err != nil {
 		return err
 	}
-	with := make(map[int64][]int64, len(notes))
-	for _, t := range tasks {
-		if id, ok := now[t.AgentNoteID]; ok {
-			with[id] = append(with[id], t.ID)
+	tasks = slices.DeleteFunc(tasks, func(t model.Task) bool { return now[t.AgentNoteID] == 0 })
+	// By the tasks' ids: SQLite has no index for the notes' here, and would read
+	// all of them for each task. Larger statements take longer in all.
+	for some := range slices.Chunk(tasks, 500) {
+		pairs := make([]any, 0, 2*len(some)+1)
+		for _, t := range some {
+			pairs = append(pairs, t.ID, now[t.AgentNoteID])
 		}
-	}
-	for id, all := range with {
-		for some := range slices.Chunk(all, 1000) {
-			if err := tx.Model(&model.Task{}).Where("id IN ?", some).UpdateColumn("agent_note_id", id).Error; err != nil {
-				return err
-			}
+		values := strings.Repeat(", (CAST(? AS BIGINT), CAST(? AS BIGINT))", len(some))[2:]
+		if err := tx.Exec("WITH has(task, note) AS (VALUES "+values+") UPDATE tasks SET user_id = ?, agent_note_id = has.note FROM has WHERE tasks.id = has.task",
+			append(pairs, to)...).Error; err != nil {
+			return err
 		}
 	}
 	return tx.Where("user_id = ?", from).Delete(&model.AgentNote{}).Error
