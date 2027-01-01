@@ -1,4 +1,4 @@
-// Copyright 2026 Contextual, Inc. https://agentrq.com
+// Copyright 2027 Contextual, Inc. https://agentrq.com
 // This notice may not be modified or removed.
 
 // Upload the packaged extension to the Chrome Web Store and submit it for
