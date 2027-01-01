@@ -12,7 +12,7 @@
             data-testid="task-links-toggle">
       <svg class="w-3.5 h-3.5 shrink-0 text-gray-500 dark:text-zinc-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" :d="LINK_ICON" /></svg>
       <span v-if="!folded" class="text-[10px] font-semibold text-gray-800 dark:text-zinc-200 shrink-0">Links</span>
-      <span class="text-[9px] font-semibold text-gray-500 dark:text-zinc-400 shrink-0" data-testid="task-links-count">{{ total || '' }}</span>
+      <span v-if="total" class="text-[9px] font-semibold text-gray-500 dark:text-zinc-400 shrink-0" data-testid="task-links-count">{{ total }}</span>
       <span v-if="!pinned" class="text-[11px] text-gray-600 dark:text-zinc-400 truncate min-w-0" data-testid="task-links-summary">· {{ summary }}</span>
       <span v-if="!folded" class="flex-1"></span>
       <svg v-if="!folded" class="w-3 h-3 shrink-0 text-gray-400 dark:text-zinc-500 transition-transform" :class="expanded ? 'rotate-180' : ''" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" /></svg>
@@ -56,11 +56,11 @@
  * changed here.
  *
  * Pinned, it is a small note over the conversation's corner, open until folded
- * to just its icon and count.
+ * to just its icon and count, and folded while it has nothing to list.
  * Otherwise it is a one-line bar under the plan that opens to the list, for a
  * view too narrow to have room beside the conversation.
  */
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { linkPaths, useAddOns } from '../addons';
 import { useServerOrigins } from '../composables/useServerOrigins';
 import { blockedByLabel, mayChangeWaits } from '../composables/useTaskBlockers';
@@ -84,7 +84,7 @@ const emit = defineEmits(['follow', 'changed', 'stale']);
 
 const chip = 'max-w-full px-1.5 py-0.5 rounded border border-gray-200 dark:border-zinc-700 text-[11px] text-gray-700 dark:text-zinc-300 hover:border-gray-400 dark:hover:border-zinc-500 hover:text-gray-900 dark:hover:text-zinc-100 transition-colors';
 
-const expanded = ref(props.pinned);
+const expanded = ref(false);
 const folded = computed(() => props.pinned && !expanded.value);
 
 // Links to this server are what make a task or Pano link: at any of its
@@ -96,6 +96,9 @@ const origin = useServerOrigins();
 const addOns = useAddOns();
 const links = computed(() => taskLinks(props.task, { origin: origin.value, taskId: props.taskId, panoDocs: props.panoDocs, linkPaths: linkPaths(addOns.value), linked: [...props.blockedBy, ...props.blocks].map((t) => t.id) }));
 const total = computed(() => links.value.total + props.blockedBy.length + props.blocks.length);
+// Open over the conversation only for something to show: empty, it would cover
+// the buttons of the messages under it.
+watch(total, (now, before) => { if (props.pinned && now && !before) expanded.value = true; }, { immediate: true });
 // With nothing to list it still is where a task is made to wait.
 const waits = computed(() => !props.readOnly && mayChangeWaits(props.task));
 const summary = computed(() => {

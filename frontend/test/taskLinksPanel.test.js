@@ -375,10 +375,25 @@ describe('TaskLinksPanel', () => {
     expect(state.followed).toBe(1)
   })
 
+  it('pinned with nothing to list, is folded to its icon until there is something, and then stays open', async () => {
+    const { q, state } = mount({ status: 'notstarted' }, { pinned: true })
+    await settle()
+    expect(q('task-links-body')).toBeNull()
+    expect(q('task-links-toggle').textContent.trim()).toBe('')
+    expect(q('task-links-toggle').getAttribute('title')).toBe('Links')
+    state.linked = { blockedBy: [{ id: 't2', workspaceId: 'w1', title: 'Login', status: 'ongoing' }] }
+    await settle()
+    expect(q('task-links-body')).not.toBeNull()
+    // Taking the last one away leaves the place to add another.
+    state.linked = { blockedBy: [] }
+    await settle()
+    expect(q('task-links-body')).not.toBeNull()
+  })
+
   it('is there with no links while the task may still be made to wait, unless it is only read', async () => {
     const { q, el, state } = mount({ status: 'notstarted' })
     await settle()
-    expect(q('task-links-count').textContent).toBe('')
+    expect(q('task-links-count')).toBeNull()
     expect(q('task-links-summary').textContent).toBe('· None yet')
     q('task-links-toggle').click()
     await settle()
