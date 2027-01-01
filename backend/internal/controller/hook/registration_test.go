@@ -128,7 +128,7 @@ func regSetup(t *testing.T, allowUserHooks bool) regFixture {
 
 func regSetupOn(t *testing.T, f fixture, allowUserHooks bool) regFixture {
 	t.Helper()
-	if err := f.repo.db.AutoMigrate(&model.Workspace{}, &model.HookDelivery{}, &model.HookDeliveryKey{}, &model.Task{}, &model.TaskStateTransition{}); err != nil {
+	if err := f.repo.db.AutoMigrate(&model.Workspace{}, &model.MergedWorkspace{}, &model.HookDelivery{}, &model.HookDeliveryKey{}, &model.Task{}, &model.TaskStateTransition{}); err != nil {
 		t.Fatal(err)
 	}
 	ev, pub, fire := &events{}, &publisher{}, &firer{}

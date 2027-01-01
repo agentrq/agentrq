@@ -20,7 +20,7 @@ import (
 func revokeDB(t *testing.T, name string) (*gorm.DB, Repository) {
 	t.Helper()
 	db := deleteTaskDB(t)
-	if err := db.AutoMigrate(&model.Workspace{}, &model.Skill{}, &model.SkillFile{}, &model.WorkspaceSkill{}, &model.SiteShare{}, &model.ForkFolder{}, &model.Preset{}, &model.WorkspaceGitSync{}, &model.Memory{}, &model.PushSubscription{}, &model.SiteShareEnd{}, &model.AgentNote{}, &model.RevokedWorkspace{}); err != nil {
+	if err := db.AutoMigrate(&model.Workspace{}, &model.MergedWorkspace{}, &model.Skill{}, &model.SkillFile{}, &model.WorkspaceSkill{}, &model.SiteShare{}, &model.ForkFolder{}, &model.Preset{}, &model.WorkspaceGitSync{}, &model.Memory{}, &model.PushSubscription{}, &model.SiteShareEnd{}, &model.AgentNote{}, &model.RevokedWorkspace{}); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 	now := time.Now()
@@ -136,7 +136,7 @@ func TestDeleteWorkspace_FailsWhenTheRevocationCannotBeWritten(t *testing.T) {
 // A reset that cannot read which workspace it is fails.
 func TestResetWorkspaceID_FailsWhenTheRevocationCannotBeChecked(t *testing.T) {
 	forEachResetDB(t, func(t *testing.T, db *gorm.DB, repo Repository) {
-		if err := db.Migrator().DropTable(&model.Workspace{}); err != nil {
+		if err := db.Migrator().DropTable(&model.Workspace{}, &model.MergedWorkspace{}); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := repo.ResetWorkspaceID(context.Background(), rsOld, rsNew, rsUser); err == nil {

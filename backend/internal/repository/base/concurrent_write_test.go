@@ -439,7 +439,7 @@ func TestANamedWriteThatFailsIsPassedOn(t *testing.T) {
 		if _, err := r.UpdateMachine(ctx, model.Machine{ID: 1, UserID: cwUser}, "TokenHash"); !errors.Is(err, errColumn) {
 			t.Errorf("a column it may not write = %v", err)
 		}
-		cwOK(t, db.Migrator().DropTable(&model.Event{}, &model.EventTrigger{}, &model.Workflow{}, &model.Workspace{}))
+		cwOK(t, db.Migrator().DropTable(&model.Event{}, &model.EventTrigger{}, &model.Workflow{}, &model.Workspace{}, &model.MergedWorkspace{}))
 		if _, err := r.UpdateEventTrigger(ctx, 1, cwUser, model.EventTrigger{}, "Title"); err == nil || errors.Is(err, ErrNotFound) {
 			t.Errorf("trigger update with no table = %v", err)
 		}

@@ -98,6 +98,7 @@ func expectExportReads(e *machineTelemetryEnv) {
 func expectLinkReads(e *machineTelemetryEnv) {
 	e.repo.EXPECT().ExportTaskBlockers(gomock.Any(), testUserID).Return(nil, nil).AnyTimes()
 	e.repo.EXPECT().ExportPanoDocTasks(gomock.Any(), testUserID).Return(nil, nil).AnyTimes()
+	e.repo.EXPECT().ListMergedWorkspaces(gomock.Any(), testUserID).Return(nil, nil).AnyTimes()
 }
 
 // expectEventReads takes the first n of an export's reads of events and

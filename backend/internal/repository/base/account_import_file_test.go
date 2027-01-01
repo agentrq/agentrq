@@ -20,7 +20,7 @@ import (
 func forEachImportFileDB(t *testing.T, fn func(t *testing.T, db *gorm.DB, r Repository)) {
 	t.Helper()
 	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
-		if err := db.AutoMigrate(&model.AccountImportFile{}, &model.AccountImportJob{}, &model.AccountMove{}, &model.DeletedFile{}, &model.PanoDoc{}, &model.PanoFile{}, &model.Task{}, &model.Message{}, &model.Workspace{}); err != nil {
+		if err := db.AutoMigrate(&model.AccountImportFile{}, &model.AccountImportJob{}, &model.AccountMove{}, &model.DeletedFile{}, &model.PanoDoc{}, &model.PanoFile{}, &model.Task{}, &model.Message{}, &model.Workspace{}, &model.MergedWorkspace{}); err != nil {
 			t.Fatal(err)
 		}
 		fn(t, db, r)

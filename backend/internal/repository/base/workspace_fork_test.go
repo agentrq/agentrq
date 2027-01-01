@@ -35,7 +35,7 @@ func forkDB(t *testing.T) (*gorm.DB, Repository) {
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
-	if err := db.AutoMigrate(&model.Workspace{}, &model.Task{}, &model.Message{}, &model.ToolCall{},
+	if err := db.AutoMigrate(&model.Workspace{}, &model.MergedWorkspace{}, &model.Task{}, &model.Message{}, &model.ToolCall{},
 		&model.SlackTaskThread{}, &model.SlackWorkspaceLink{}, &model.EventTrigger{}, &model.WorkflowStep{}, &model.TaskStateTransition{},
 		&model.TaskLatency{}, &model.Skill{}, &model.SkillFile{}, &model.WorkspaceSkill{}, &model.SiteShare{}, &model.ForkFolder{}, &model.AgentNote{}, &model.PanoDoc{}, &model.PanoDocTask{}, &model.TaskBlocker{}, &model.TaskPlan{}, &model.TaskAgentSession{}, &model.Preset{}, &model.WorkspaceGitSync{}, &model.Memory{}, &model.PushSubscription{}, &model.SiteShareEnd{}, &model.RevokedWorkspace{},
 		&model.Telemetry{}, &model.HourlyTelemetry{}, &model.DailyTelemetry{}, &model.MonthlyTelemetry{},
@@ -515,7 +515,7 @@ func TestUpdateWorkspace_ReturnsAFailedForksUpdateOrSave(t *testing.T) {
 	if _, err := repo.UpdateWorkspace(context.Background(), parent); err == nil || err.Error() != "updating the forks failed" {
 		t.Fatalf("UpdateWorkspace returned %v, want the forks update's error", err)
 	}
-	if err := db.Migrator().DropTable(&model.Workspace{}); err != nil {
+	if err := db.Migrator().DropTable(&model.Workspace{}, &model.MergedWorkspace{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := repo.UpdateWorkspace(context.Background(), parent); err == nil {

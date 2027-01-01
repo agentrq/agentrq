@@ -266,7 +266,7 @@ func TestOnlyRootSignsInWithoutTheAddOn(t *testing.T) {
 // counted.
 func TestUnusedAccountsSaysAFailedCount(t *testing.T) {
 	db := newTestApp(t).db
-	if err := db.Conn(context.Background()).Migrator().DropTable(&model.Workspace{}); err != nil {
+	if err := db.Conn(context.Background()).Migrator().DropTable(&model.Workspace{}, &model.MergedWorkspace{}); err != nil {
 		t.Fatal(err)
 	}
 	log := captureLog(t)

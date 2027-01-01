@@ -110,7 +110,12 @@ func mayMove(*gorm.DB) error { return nil }
 func unusedSupervisor(base.Tx, int64) (bool, error) { return false, nil }
 
 func (e *moveEnv) move() error {
-	return e.c.MoveAccount(context.Background(), entity.MoveAccountRequest{UserID: movingFrom, ToUserID: movingTo, SupervisorName: "supervisor (Acme)", By: "test"}, mayMove, MoveAsks{Used: unusedSupervisor})
+	req := entity.MoveAccountRequest{UserID: movingFrom, ToUserID: movingTo, SupervisorName: "supervisor (Acme)", By: "test"}
+	var err error
+	if req.Merges, err = e.c.AccountMerges(context.Background(), movingFrom, movingTo, nil); err != nil {
+		return err
+	}
+	return e.c.MoveAccount(context.Background(), req, mayMove, MoveAsks{Used: unusedSupervisor})
 }
 
 func (e *moveEnv) state(t *testing.T) entity.AccountMove {
@@ -169,8 +174,8 @@ func TestMoveAccount_StopsTheAgentsThenMovesAll(t *testing.T) {
 	}
 }
 
-// A used supervisor stays under its new name, and its agents' tools end.
-func TestMoveAccount_KeepsASupervisorThatWasUsed(t *testing.T) {
+// A used supervisor is merged into the one that moves.
+func TestMoveAccount_MergesASupervisorThatWasUsed(t *testing.T) {
 	e := newMoveEnv(t)
 	if err := e.db.Create(&model.Task{ID: 9, WorkspaceID: 3, UserID: movingTo, Title: "theirs"}).Error; err != nil {
 		t.Fatal(err)
@@ -178,10 +183,9 @@ func TestMoveAccount_KeepsASupervisorThatWasUsed(t *testing.T) {
 	if err := e.move(); err != nil {
 		t.Fatal(err)
 	}
-	var name string
-	e.db.Model(&model.Workspace{}).Where("id = 3").Pluck("name", &name)
-	if name != "supervisor (Acme)" {
-		t.Errorf("the used one is called %q", name)
+	var task model.Task
+	if err := e.db.Take(&task, 9).Error; err != nil || task.WorkspaceID != 2 {
+		t.Errorf("its task is %+v: %v", task, err)
 	}
 }
 
@@ -282,7 +286,15 @@ func TestAddOnMoveAccount(t *testing.T) {
 	if err := move(context.Background(), addon.AccountMove{FromUserID: movingFrom, ToUserID: movingFrom}, mayMove); !errors.As(err, &refusal) {
 		t.Errorf("to itself: %v, want a refusal", err)
 	}
-	if err := move(context.Background(), addon.AccountMove{FromUserID: movingFrom, ToUserID: movingTo, SupervisorName: "supervisor (Acme)"}, mayMove); err != nil {
+	m := addon.AccountMove{FromUserID: movingFrom, ToUserID: movingTo, SupervisorName: "supervisor (Acme)"}
+	if err := move(context.Background(), m, mayMove); !errors.As(err, &refusal) {
+		t.Errorf("with a list nobody saw: %v, want a refusal", err)
+	}
+	var err error
+	if m.Merges, err = AddOnAccountMerges(of)(context.Background(), m); err != nil || len(m.Merges) != 1 || m.Merges[0].OtherID != 3 {
+		t.Fatalf("the list is %+v: %v", m.Merges, err)
+	}
+	if err := move(context.Background(), m, mayMove); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := state(context.Background(), movingFrom); err != nil || got.State != addon.AccountMoveMoved || got.ToUserID != movingTo {

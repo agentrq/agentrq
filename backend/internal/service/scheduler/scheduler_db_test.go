@@ -93,7 +93,7 @@ func openDB(t *testing.T, d gorm.Dialector, sqlLogs *bytes.Buffer) *gorm.DB {
 	return db
 }
 
-var taskTables = []any{&model.Workspace{}, &model.Task{}, &model.TaskStateTransition{}, &model.TaskLatency{}}
+var taskTables = []any{&model.Workspace{}, &model.MergedWorkspace{}, &model.Task{}, &model.TaskStateTransition{}, &model.TaskLatency{}}
 
 // freshDB empties the task tables and migrates them as the app does.
 func freshDB(t *testing.T, d dialect) *gorm.DB {

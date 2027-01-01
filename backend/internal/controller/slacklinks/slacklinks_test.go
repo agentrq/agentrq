@@ -105,7 +105,7 @@ func open(t *testing.T, d gorm.Dialector) *gorm.DB {
 func eachDB(t *testing.T, test func(t *testing.T, db *gorm.DB, repo base.Repository)) {
 	t.Helper()
 	run := func(t *testing.T, db *gorm.DB) {
-		if err := db.AutoMigrate(&model.Workspace{}, &model.SlackWorkspaceLink{}); err != nil {
+		if err := db.AutoMigrate(&model.Workspace{}, &model.MergedWorkspace{}, &model.SlackWorkspaceLink{}); err != nil {
 			t.Fatalf("migrate: %v", err)
 		}
 		test(t, db, base.New(conn{db}))

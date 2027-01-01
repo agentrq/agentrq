@@ -33,7 +33,7 @@ func newTwoAccountController(t *testing.T) *controller {
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
-	if err := db.AutoMigrate(&model.Workspace{}, &model.Event{}, &model.EventTrigger{}, &model.Workflow{}, &model.WorkflowStep{}, &model.Task{}, &model.TaskStateTransition{}); err != nil {
+	if err := db.AutoMigrate(&model.Workspace{}, &model.MergedWorkspace{}, &model.Event{}, &model.EventTrigger{}, &model.Workflow{}, &model.WorkflowStep{}, &model.Task{}, &model.TaskStateTransition{}); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 	other := testUserID + 1

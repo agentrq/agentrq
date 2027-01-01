@@ -21,7 +21,7 @@ func workspaceDB(t *testing.T) *gorm.DB {
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
-	if err := db.AutoMigrate(&model.Workspace{}, &model.TaskStateTransition{}, &model.TaskLatency{}); err != nil {
+	if err := db.AutoMigrate(&model.Workspace{}, &model.MergedWorkspace{}, &model.TaskStateTransition{}, &model.TaskLatency{}); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 	now := time.Now()
@@ -101,7 +101,7 @@ func TestAMissingWorkspaceIsNotAnError(t *testing.T) {
 func TestWorkspaceNamesReportsAFailure(t *testing.T) {
 	// A database with no workspaces table at all: the query cannot run.
 	db := memoryDB(t)
-	if err := db.Migrator().DropTable(&model.Workspace{}); err != nil {
+	if err := db.Migrator().DropTable(&model.Workspace{}, &model.MergedWorkspace{}); err != nil {
 		t.Fatal(err)
 	}
 	repo := New(&mockDB{db: db})

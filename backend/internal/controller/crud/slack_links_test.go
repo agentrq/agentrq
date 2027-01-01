@@ -49,6 +49,7 @@ func TestDeleteWorkspaceEndsItsSlackTokenFirst(t *testing.T) {
 	e.controller.(*controller).slackLinks = links
 	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
 	e.repo.EXPECT().CountForks(gomock.Any(), int64(1), testUserID).Return(int64(0), nil)
+	e.repo.EXPECT().ListWorkspaceIDResets(gomock.Any(), gomock.Any()).Return(nil, nil)
 	e.repo.EXPECT().DeleteWorkspace(gomock.Any(), int64(1), testUserID).DoAndReturn(func(context.Context, int64, int64) ([]model.TaskAttachment, error) {
 		if !slices.Equal(links.ended, []int64{1}) {
 			t.Errorf("ended %v before the workspace was deleted", links.ended)

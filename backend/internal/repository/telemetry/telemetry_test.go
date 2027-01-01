@@ -30,7 +30,7 @@ func TestForkParents(t *testing.T) {
 	if _, err := r.ForkParents(t.Context(), []int64{1}); err == nil {
 		t.Error("no error with no workspaces table")
 	}
-	if err := db.AutoMigrate(&model.Workspace{}); err != nil {
+	if err := db.AutoMigrate(&model.Workspace{}, &model.MergedWorkspace{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Create(&[]model.Workspace{{ID: 1, Name: "a"}, {ID: 2, Name: "a-fork", ForkOfID: 1}, {ID: 3, Name: "a-fork2", ForkOfID: 1}}).Error; err != nil {

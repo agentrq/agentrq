@@ -49,7 +49,7 @@ func TestRefreshWaitingTasks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = db.AutoMigrate(&model.Workspace{}, &model.Task{}, &model.TaskBlocker{}, &model.Message{})
+	err = db.AutoMigrate(&model.Workspace{}, &model.MergedWorkspace{}, &model.Task{}, &model.TaskBlocker{}, &model.Message{})
 	const other = memParent + 1
 	for _, row := range []any{
 		&model.Workspace{ID: memParent, UserID: memUser}, &model.Workspace{ID: other, UserID: memUser},

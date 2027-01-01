@@ -25,7 +25,7 @@ func memoryDB(t *testing.T) *gorm.DB {
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
-	if err := db.AutoMigrate(&model.Workspace{}, &model.Memory{}); err != nil {
+	if err := db.AutoMigrate(&model.Workspace{}, &model.MergedWorkspace{}, &model.Memory{}); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 	for _, id := range []int64{memWorkspaceID, memOtherWSID} {
@@ -197,7 +197,7 @@ func TestSaveMemory_ReportsAnUpdateThatFailed(t *testing.T) {
 // One whose workspace cannot be read is a failure, not a workspace gone.
 func TestSaveMemory_ReportsAWorkspaceItCannotHold(t *testing.T) {
 	db := memoryDB(t)
-	if err := db.Migrator().DropTable(&model.Workspace{}); err != nil {
+	if err := db.Migrator().DropTable(&model.Workspace{}, &model.MergedWorkspace{}); err != nil {
 		t.Fatal(err)
 	}
 	_, err := New(&mockDB{db: db}).SaveMemory(context.Background(), memory(1, memUserID, memWorkspaceID, "memory.md", "x"))

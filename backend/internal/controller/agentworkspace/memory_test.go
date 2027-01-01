@@ -59,7 +59,7 @@ func TestAForksMemoryIsItsParents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.Workspace{}, &model.Memory{}); err != nil {
+	if err := db.AutoMigrate(&model.Workspace{}, &model.MergedWorkspace{}, &model.Memory{}); err != nil {
 		t.Fatal(err)
 	}
 	for _, w := range []model.Workspace{
@@ -190,7 +190,7 @@ func TestASharedMemoryIsTheAddOnsIndexOfPeers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.Workspace{}, &model.Memory{}); err != nil {
+	if err := db.AutoMigrate(&model.Workspace{}, &model.MergedWorkspace{}, &model.Memory{}); err != nil {
 		t.Fatal(err)
 	}
 	const dave, daveAPI = int64(1004), int64(34)
@@ -298,7 +298,7 @@ func TestWorkspaceMemoryTellsTheGitSync(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.Workspace{}, &model.Memory{}); err != nil {
+	if err := db.AutoMigrate(&model.Workspace{}, &model.MergedWorkspace{}, &model.Memory{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Create(&model.Workspace{ID: memParent, UserID: memUser, Name: "api"}).Error; err != nil {

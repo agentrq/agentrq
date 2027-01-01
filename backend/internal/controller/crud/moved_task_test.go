@@ -48,7 +48,7 @@ func TestAMoveRestartsByTheTaskAsItIsWritten(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := db.AutoMigrate(&model.Workspace{}, &model.Task{}, &model.Message{}, &model.ToolCall{}, &model.TaskStateTransition{},
+			if err := db.AutoMigrate(&model.Workspace{}, &model.MergedWorkspace{}, &model.Task{}, &model.Message{}, &model.ToolCall{}, &model.TaskStateTransition{},
 				&model.TaskLatency{}, &model.SlackTaskThread{}, &model.TaskAgentSession{}, &model.PanoDocTask{}); err != nil {
 				t.Fatal(err)
 			}

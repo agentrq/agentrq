@@ -59,7 +59,7 @@ func TestIsSupervisorWorkspace(t *testing.T) {
 		t.Error("a renamed supervisor or its fork still is one")
 	}
 
-	if err := db.Migrator().DropTable(&model.Workspace{}); err != nil {
+	if err := db.Migrator().DropTable(&model.Workspace{}, &model.MergedWorkspace{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := repo.IsSupervisorWorkspace(context.Background(), sup, wfUser); err == nil {

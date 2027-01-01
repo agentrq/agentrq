@@ -83,6 +83,7 @@ func TestWorkspaceWrites_PassOnFailures(t *testing.T) {
 		e := newTestController(t)
 		e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(model.Workspace{ID: 1, UserID: testUserID}, nil)
 		e.repo.EXPECT().CountForks(gomock.Any(), int64(1), testUserID).Return(int64(0), nil)
+		e.repo.EXPECT().ListWorkspaceIDResets(gomock.Any(), gomock.Any()).Return(nil, nil)
 		e.repo.EXPECT().DeleteWorkspace(gomock.Any(), int64(1), testUserID).Return(nil, errDBDown)
 		// No storage expectation: a workspace still in the database keeps its files.
 		wantErrIs(t, "DeleteWorkspace", e.controller.DeleteWorkspace(ctx, entity.DeleteWorkspaceRequest{ID: 1, UserID: testUserIDStr}), errDBDown)

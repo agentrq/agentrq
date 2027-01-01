@@ -120,7 +120,7 @@ func TestClaimSlackWorkspaceLinkAtOnce(t *testing.T) {
 func TestClaimSlackWorkspaceLinkThatCannotBeRead(t *testing.T) {
 	db, r := crudDB(t)
 	mustCreate(t, db, &model.Workspace{ID: 1, UserID: 100})
-	if err := db.Migrator().DropTable(&model.Workspace{}); err != nil {
+	if err := db.Migrator().DropTable(&model.Workspace{}, &model.MergedWorkspace{}); err != nil {
 		t.Fatal(err)
 	}
 	if ok, err := r.ClaimSlackWorkspaceChannel(context.Background(), 1, "C1", "ops", false); ok || !errors.Is(err, ErrNotFound) {

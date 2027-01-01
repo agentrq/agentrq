@@ -85,7 +85,7 @@ func newSkillEnv(t *testing.T) *skillEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.Workspace{}, &model.Skill{}, &model.SkillFile{}, &model.SkillShare{}, &model.WorkspaceSkill{}, &model.GitHubInstallation{}, &model.GitLabConnection{}); err != nil {
+	if err := db.AutoMigrate(&model.Workspace{}, &model.MergedWorkspace{}, &model.Skill{}, &model.SkillFile{}, &model.SkillShare{}, &model.WorkspaceSkill{}, &model.GitHubInstallation{}, &model.GitLabConnection{}); err != nil {
 		t.Fatal(err)
 	}
 	for _, ws := range []model.Workspace{

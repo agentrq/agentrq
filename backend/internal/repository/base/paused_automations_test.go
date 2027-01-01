@@ -532,7 +532,7 @@ func TestAFailureWhileWritingAutomationsChangesNothing(t *testing.T) {
 func TestWhatSomebodyWhoLeftMayReachIsFound(t *testing.T) {
 	automationDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
 		ctx := t.Context()
-		if err := db.AutoMigrate(&model.Workspace{}, &model.SlackWorkspaceLink{}); err != nil {
+		if err := db.AutoMigrate(&model.Workspace{}, &model.MergedWorkspace{}, &model.SlackWorkspaceLink{}); err != nil {
 			t.Fatal(err)
 		}
 		left := func(want bool) {

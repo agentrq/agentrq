@@ -54,6 +54,7 @@ func newMachineTelemetryEnv(t *testing.T) *machineTelemetryEnv {
 		}).AnyTimes()
 
 	repo.EXPECT().AgentTokenNumber(gomock.Any(), gomock.Any()).Return(int64(0), nil).AnyTimes()
+	repo.EXPECT().MergedWorkspaceIDs(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, nil).AnyTimes()
 
 	repo.EXPECT().EndAccountExport(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
 	if AccountMaxExportsPerDay == 0 {

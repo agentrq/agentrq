@@ -627,7 +627,7 @@ func TestListMarkedTaskAgentTurns(t *testing.T) {
 // seedOpenWorkspace makes the task's workspace, not archived.
 func seedOpenWorkspace(t *testing.T, db *gorm.DB) {
 	t.Helper()
-	if err := db.AutoMigrate(&model.Workspace{}); err != nil {
+	if err := db.AutoMigrate(&model.Workspace{}, &model.MergedWorkspace{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Where("id = ?", dtWorkspaceID).Delete(&model.Workspace{}).Error; err != nil {
