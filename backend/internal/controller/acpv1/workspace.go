@@ -118,6 +118,9 @@ type Workspace interface {
 	AnswerNow(ctx context.Context, linkID, requestID string) (behavior string, ok bool)
 	AgentHasAnswer(ctx context.Context, linkID, requestID string)
 	AgentLeftRequest(ctx context.Context, linkID, requestID string)
+	// TurnMoves records that a turn is cut off by this server going away, or
+	// letting the account go: should nobody take it over, its task says so.
+	TurnMoves(ctx context.Context, t agentlink.CutTurn)
 	// LeaveTurn lets go of a turn that goes on elsewhere, before the detach.
 	LeaveTurn(linkID string, taskID int64)
 	// CloseCutTurn closes the cards of a cut turn nobody takes over, and with

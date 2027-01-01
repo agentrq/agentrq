@@ -496,6 +496,8 @@ func (e *engineV1) tellCut(cause error, cut map[int64]*session, leaving *session
 		note = noteProcessExited
 	case errors.Is(cause, errBridgeBye), errors.Is(cause, errGatewayGone):
 		note = noteGatewayShutDown
+	case errors.Is(cause, errServerShutdown):
+		note = noteRestarted
 	}
 	// A released account's turns go on at its new owner, which carries them
 	// on: no note says the connection was lost. The footer still ends the
@@ -505,6 +507,9 @@ func (e *engineV1) tellCut(cause error, cut map[int64]*session, leaving *session
 	var wait time.Duration
 	if leaving == nil {
 		slowed, wait = e.slowCarryOn(errors.Is(cause, errProcessExited))
+		if slowed != 0 && !e.ws.TaskOngoing(e.ctx, slowed) {
+			slowed = 0 // nothing carries on a task its agent has closed
+		}
 	}
 	for taskID, s := range cut {
 		e.endDraft(s)
@@ -515,15 +520,26 @@ func (e *engineV1) tellCut(cause error, cut map[int64]*session, leaving *session
 			e.note(taskID, note+carriesOnIn(wait))
 		case !released:
 			e.note(taskID, note)
+		default:
+			e.turnMoves(s)
 		}
 		e.postTurnEnd(taskID, s)
 	}
 	if leaving != nil {
 		e.endDraft(leaving)
+		if released || errors.Is(cause, errServerShutdown) {
+			e.turnMoves(leaving)
+		}
 		e.ws.LeaveTurn(e.linkID, leaving.taskID)
 	}
 	for _, requestID := range e.settlePermissions("") {
 		e.ws.ClosePermissionRequest(context.Background(), requestID)
+	}
+}
+
+func (e *engineV1) turnMoves(s *session) {
+	if t := e.turnOf(s); t != nil {
+		e.ws.TurnMoves(context.Background(), *t)
 	}
 }
 

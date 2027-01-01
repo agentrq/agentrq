@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -359,13 +360,143 @@ func TestCloseLeftTurns(t *testing.T) {
 			m.ps.CloseLeftTurns(ctx)
 			want := []string(nil)
 			if c.tells {
-				want = []string{"11: " + noteTurnLost}
+				want = []string{"11: " + noteTurnCut}
 			}
 			if !slices.Equal(told, want) {
 				t.Fatalf("told %q, want %q", told, want)
 			}
 		})
 	}
+
+	// takenOver is a footer whose turn was taken over, after seconds into it.
+	started := newMoving(t).turn.StartedAt
+	takenOver := func(f string, after int) string {
+		at := started.Add(time.Duration(after) * time.Second)
+		return strings.TrimSuffix(f, "}") + `,"takenOverAt":"` + at.Format(time.RFC3339Nano) + `"}`
+	}
+	// What the task is told is what the server that had the turn left on its
+	// footer: another server may be the one that looks.
+	ended := strings.Replace(footer, `"2026-12-25T06:00:00Z"`, `null`, 1)
+	for name, c := range map[string]struct {
+		footers []string
+		note    int  // seconds into the turn a note said why the agent stopped
+		moves   bool // the server that had it recorded that it goes away
+		later   bool // the turn was taken over since
+		alone   bool // not in cluster mode
+		want    string
+	}{
+		"told already, its gateway stopped":    {footers: []string{ended}, note: 30},
+		"whose footer ended without a word":    {footers: []string{ended}, want: noteTurnCut},
+		"after one that was told":              {footers: []string{ended}, note: -30, want: noteTurnCut},
+		"told of, then taken over and killed":  {footers: []string{footer}, note: 30, want: noteTurnCut},
+		"whose server moved":                   {footers: []string{footer}, moves: true, want: noteTurnMoved},
+		"whose server moved, its footer ended": {footers: []string{ended}, moves: true, want: noteTurnMoved},
+		"moved, with a later footer":           {footers: []string{footer, ended}, moves: true, want: noteTurnMoved},
+		"whose only server restarted":          {footers: []string{footer}, moves: true, alone: true, want: noteTurnRestarted},
+		"whose server was killed":              {footers: []string{footer}, want: noteTurnCut},
+		"killed on the server it moved to":     {footers: []string{footer}, moves: true, later: true, want: noteTurnCut},
+		"taken over after its note":            {footers: []string{takenOver(ended, 40)}, note: 30, want: noteTurnCut},
+		"taken over, then told again":          {footers: []string{takenOver(ended, 20)}, note: 30},
+		"told on the server it moved to":       {footers: []string{ended}, note: 30, moves: true, later: true},
+	} {
+		t.Run("a turn "+name, func(t *testing.T) {
+			first, second := newMoving(t), newMoving(t)
+			first.turn.StartedAt = started
+			second.ps.routed = !c.alone
+			for i, f := range c.footers {
+				first.says(int64(2+i), i, "agent", f)
+			}
+			if c.note != 0 {
+				first.says(9, c.note, "agent", `{}`)
+				first.msgs[len(first.msgs)-1].Text = "⚠️ The agent stopped: its gateway was shut down."
+			}
+			if c.moves {
+				first.ps.agentTelemetryMessages[agentTelemetryMessageKey(42, agentTelemetryKindUsage)] = 2
+				first.ps.TurnMoves(ctx, first.turn)
+			}
+			// The second server has the same database.
+			second.msgs, second.turn = first.msgs, first.turn
+			if c.later {
+				second.turn.CarryOns++
+			}
+			running := second.turn
+			second.store.running = &running
+			second.store.marked = []agentlink.MarkedTurn{{Turn: second.turn, AgentID: 11}}
+			read := second.ps.getTask
+			second.ps.getTask = func(ctx context.Context, id int64) (entity.Task, error) {
+				task, err := read(ctx, id)
+				task.Status, task.Assignee = "completed", "agent"
+				return task, err
+			}
+			second.ps.CloseLeftTurns(ctx)
+			second.ps.CloseLeftTurns(ctx)
+			var told []string
+			for _, m := range second.postedMessages() {
+				told = append(told, m.text)
+			}
+			if got := strings.Join(told, "|"); got != c.want {
+				t.Fatalf("told %q, want %q", got, c.want)
+			}
+			if second.store.running != nil {
+				t.Error("the turn is still marked as running")
+			}
+		})
+	}
+
+	t.Run("one whose look was cut short is told at the next", func(t *testing.T) {
+		m := newMoving(t)
+		m.says(2, 0, "agent", footer)
+		m.store.marked = []agentlink.MarkedTurn{{Turn: m.turn, AgentID: 11}}
+		read := m.ps.getTask
+		m.ps.getTask = func(ctx context.Context, id int64) (entity.Task, error) {
+			task, err := read(ctx, id)
+			task.Status, task.Assignee = "completed", "agent"
+			return task, err
+		}
+		m.store.claimErr = errNoDatabase
+		m.ps.CloseLeftTurns(ctx)
+		if m.card(t, 2)["turnStartedAt"] != nil || len(m.postedMessages()) != 0 {
+			t.Fatalf("the footer is %v, told %+v; want it ended, and nothing said", m.card(t, 2), m.postedMessages())
+		}
+		m.store.claimErr = nil
+		m.ps.CloseLeftTurns(ctx)
+		if told := m.postedMessages(); len(told) != 1 || told[0].text != noteTurnCut {
+			t.Fatalf("told %+v, want the note once", told)
+		}
+	})
+
+	t.Run("two agents that start together tell it once", func(t *testing.T) {
+		m := newMoving(t)
+		m.says(2, 0, "agent", footer)
+		m.store.marked = []agentlink.MarkedTurn{{Turn: m.turn, AgentID: 11}}
+		read, write := m.ps.getTask, m.ps.updateMessageMetadata
+		m.ps.getTask = func(ctx context.Context, id int64) (entity.Task, error) {
+			task, err := read(ctx, id)
+			task.Status, task.Assignee = "completed", "agent"
+			return task, err
+		}
+		other := make(chan struct{})
+		var once sync.Once
+		m.ps.updateMessageMetadata = func(ctx context.Context, taskID, id int64, metadata any) error {
+			err := write(ctx, taskID, id, metadata)
+			once.Do(func() { // the footer is closed: the other looks now
+				go func() {
+					defer close(other)
+					m.ps.CloseLeftTurns(ctx)
+				}()
+				select {
+				case <-other:
+				case <-time.After(100 * time.Millisecond): // it waits its turn
+				}
+			})
+			return err
+		}
+		m.ps.CloseLeftTurns(ctx)
+		<-other
+		if told := m.postedMessages(); len(told) != 1 || told[0].text != noteTurnCut {
+			t.Fatalf("told %+v, want the note once", told)
+		}
+	})
 
 	t.Run("one that cannot be read is left", func(t *testing.T) {
 		m := newMoving(t)
@@ -379,6 +510,25 @@ func TestCloseLeftTurns(t *testing.T) {
 		m.ps.SetAgentSessions(nil)
 		m.ps.CloseLeftTurns(ctx)
 	})
+}
+
+// A move is recorded on the turn's own footer, or nowhere.
+func TestTurnMovesWithoutItsFooter(t *testing.T) {
+	ctx := context.Background()
+	m := newMoving(t)
+	m.says(2, 0, "agent", footer)
+	m.ps.TurnMoves(ctx, m.turn) // no footer known here
+	m.ps.agentTelemetryMessages[agentTelemetryMessageKey(42, agentTelemetryKindUsage)] = 2
+	m.writeErr = errNoDatabase
+	m.ps.TurnMoves(ctx, m.turn)
+	if md := m.card(t, 2); md[messageMetadataMoved] != nil {
+		t.Fatalf("the footer is %v", md)
+	}
+	m.writeErr = nil
+	m.ps.TurnMoves(ctx, m.turn)
+	if md := m.card(t, 2); md[messageMetadataMoved] != turnMark(m.turn) || md["turnStartedAt"] == nil {
+		t.Fatalf("the footer is %v, want it running, and the turn that moves", md)
+	}
 }
 
 // Closing a turn a native agent left does not touch what an MCP agent, on the

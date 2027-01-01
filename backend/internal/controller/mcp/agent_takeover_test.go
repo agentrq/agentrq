@@ -130,7 +130,7 @@ func TestTakeOverTurn(t *testing.T) {
 		if want := []agentlink.TelemetryReport{{Kind: "thought", Text: "Hm."}, {Kind: "notice", Text: "Slow"}}; fmt.Sprint(taken.Said) != fmt.Sprint(want) {
 			t.Errorf("said %+v, want %+v", taken.Said, want)
 		}
-		if md := m.card(t, 2); md["turnStartedAt"] == nil || md["sessionEnded"] != false {
+		if md := m.card(t, 2); md["turnStartedAt"] == nil || md["takenOverAt"] != md["turnStartedAt"] || md["sessionEnded"] != false {
 			t.Errorf("the footer is %v, want it running", md)
 		}
 		m.ps.HandleAgentTelemetry(ctx, "acp1:new", agentlink.TelemetryReport{TaskID: task42ID, Kind: "usage", Data: map[string]any{}})

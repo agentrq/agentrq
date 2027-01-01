@@ -745,9 +745,11 @@ func TestTurnLeftToAnotherConnection(t *testing.T) {
 		end   func(*Hub)
 		mark  func(*recorder)
 		left  bool
+		moves bool // recorded as cut off by its server
 	}{
-		"a server going away":                      {end: func(h *Hub) { h.CloseAll("bye") }, left: true},
-		"an account moving":                        {end: func(h *Hub) { h.CloseAccount("user-1", "moved") }, left: true},
+		"a server going away":                      {end: func(h *Hub) { h.CloseAll("bye") }, left: true, moves: true},
+		"an account moving":                        {end: func(h *Hub) { h.CloseAccount("user-1", "moved") }, left: true, moves: true},
+		"a bridge started over":                    {end: endAll(errReplaced), left: true},
 		"an older bridge's turn is cut as ever":    {end: func(h *Hub) { h.CloseAll("bye") }, older: true},
 		"a bridge lost for good":                   {end: endAll(errGraceExpired)},
 		"a member removed":                         {end: endAll(errAccessEnded)},
@@ -767,9 +769,37 @@ func TestTurnLeftToAnotherConnection(t *testing.T) {
 				if quiet != c.left {
 					t.Fatalf("left quietly: %v, want %v (replies %q, footers %d, cards closed %q, left %v)", quiet, c.left, rec.replies, rec.ends(42), rec.closed, rec.left)
 				}
+				if moves := slices.Equal(rec.moved, []int64{42}); moves != c.moves {
+					t.Errorf("recorded as moving: %v, want %v", rec.moved, c.moves)
+				}
 			})
 		})
 	}
+
+	t.Run("an older bridge's turn is told of the restart", func(t *testing.T) {
+		rec := &recorder{}
+		a := askingMidTurn(t, rec, false)
+		a.hub.CloseAll("bye")
+		rec.gone(t)
+		rec.read(func() {
+			if !slices.Equal(rec.replies, []string{"42|" + noteRestarted}) || rec.ends(42) != 1 {
+				t.Fatalf("replies %q, footers %d; want the restart, and its end", rec.replies, rec.ends(42))
+			}
+		})
+	})
+
+	// Its footer ends here and no note says why, so what does is recorded.
+	t.Run("an older bridge's turn is recorded as the account moves", func(t *testing.T) {
+		rec := &recorder{}
+		a := askingMidTurn(t, rec, false)
+		a.hub.CloseAccount("user-1", "moved")
+		rec.gone(t)
+		rec.read(func() {
+			if len(rec.replies) != 0 || rec.ends(42) != 1 || !slices.Equal(rec.moved, []int64{42}) {
+				t.Fatalf("replies %q, footers %d, moved %v; want its end, and the move on record", rec.replies, rec.ends(42), rec.moved)
+			}
+		})
+	})
 
 	t.Run("a turn stopped here ends here", func(t *testing.T) {
 		rec := &recorder{}

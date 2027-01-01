@@ -9,11 +9,16 @@ import (
 	"fmt"
 	"net/http"
 	"path"
+	"slices"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/mustafaturan/monoflake"
 
+	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
+	"github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
@@ -140,4 +145,90 @@ func (r *stopRig) status() string {
 	}
 	r.call(http.MethodGet, r.path, nil, http.StatusOK, &got)
 	return got.Task.Status
+}
+
+// A turn that nobody takes over in a task its agent completed is told of once,
+// and for what it was: the agent's own server may be there still.
+func TestATaskIsToldOnceWhyItsTurnStopped(t *testing.T) {
+	const (
+		stopped   = "⚠️ The agent stopped: its gateway was shut down."
+		moved     = "⚠️ The agent stopped: AgentRQ moved to another server, and this turn was cut off. Reply to have it go on."
+		restarted = "⚠️ The agent stopped: AgentRQ restarted, and this turn was cut off. Reply to have it go on."
+	)
+	for name, c := range map[string]struct {
+		routed bool
+		cut    func(r *stopRig, stop func())
+		want   string
+	}{
+		"its gateway was stopped": {cut: func(r *stopRig, _ func()) {
+			r.agent.write(`{"agentrqBridge":"bye"}`)
+			r.eventuallyTold(stopped)
+		}, want: stopped},
+		"its account moved": {routed: true, cut: func(r *stopRig, _ func()) {
+			r.app.acpV1Hub.CloseAccount(monoflake.ID(stopUser).String(), "the account moved")
+		}, want: moved},
+		"its server restarted": {cut: func(_ *stopRig, stop func()) { stop() }, want: restarted},
+	} {
+		t.Run(name, func(t *testing.T) {
+			onBothDatabases(t, func(t *testing.T) {
+				cfg := testConfig(t, keepingAccounts(t), signingIn(t))
+				serve := func() (*App, func()) {
+					a, err := New(cfg)
+					if err != nil {
+						t.Fatalf("New failed: %v", err)
+					}
+					if c.routed {
+						a.questions.(*mcp.Manager).SetRouted()
+					}
+					stop := sync.OnceFunc(func() {
+						ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+						defer cancel()
+						if err := a.Shutdown(ctx); err != nil {
+							t.Errorf("Shutdown returned %v", err)
+						}
+					})
+					t.Cleanup(stop)
+					return a, stop
+				}
+				first, stop := serve()
+				r, _ := workingRigOn(t, first, func(t *testing.T, a *App) *bridgeAgent { return connectMovingAgent(t, a, `{"agentrqBridge":"turn"}`) })
+				r.agentSets("completed")
+				c.cut(r, stop)
+
+				r.app, _ = serve()
+				here := r.app.questions.(*mcp.Manager).Get(stopWorkspace, monoflake.ID(stopUser).String())
+				here.CloseLeftTurns(t.Context())
+				here.CloseLeftTurns(t.Context())
+				if got := r.notes(); !slices.Equal(got, []string{c.want}) {
+					t.Errorf("the task says %q, want %q", got, c.want)
+				}
+			})
+		})
+	}
+}
+
+// notes are the notes the task has on why its agent stopped.
+func (r *stopRig) notes() (notes []string) {
+	r.t.Helper()
+	var got struct {
+		Task struct {
+			Messages []stopMessage `json:"messages"`
+		} `json:"task"`
+	}
+	r.call(http.MethodGet, r.path, nil, http.StatusOK, &got)
+	for _, m := range got.Task.Messages {
+		if strings.HasPrefix(m.Text, agentlink.NotePrefix) {
+			notes = append(notes, m.Text)
+		}
+	}
+	return notes
+}
+
+func (r *stopRig) eventuallyTold(note string) {
+	r.t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); !slices.Contains(r.notes(), note); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			r.t.Fatalf("the task says %q, want %q", r.notes(), note)
+		}
+	}
 }

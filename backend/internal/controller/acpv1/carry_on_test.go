@@ -212,6 +212,30 @@ func TestCarryOnAfterEveryCut(t *testing.T) {
 		})
 	})
 
+	t.Run("one whose task the agent closed is promised nothing", func(t *testing.T) {
+		for name, c := range map[string]struct {
+			cut     func(*agent)
+			replies []string
+			moved   []int64
+		}{
+			"its agent exits":   {cut: func(a *agent) { a.control(`{"agentrqBridge":"exit","code":1}`) }, replies: []string{"42|" + noteProcessExited}},
+			"its account moves": {cut: func(a *agent) { a.hub.CloseAccount("user-1", "moved") }, moved: []int64{42}},
+		} {
+			t.Run(name, func(t *testing.T) {
+				rec := &recorder{cut: []agentlink.CutTurn{{TaskID: 42, CarryOns: quickCarryOns, CarriedOnAt: time.Now().Add(-2 * time.Hour)}}, kept: keptOld()}
+				a, _ := carriedOn(t, rec)
+				rec.read(func() { rec.movedOn = true })
+				c.cut(a)
+				rec.wait(t, func() bool { return len(rec.detached) == 1 })
+				rec.read(func() {
+					if !slices.Equal(rec.replies, c.replies) || !slices.Equal(rec.moved, c.moved) {
+						t.Fatalf("the human read %q, and %v moved; want %q and %v", rec.replies, rec.moved, c.replies, c.moved)
+					}
+				})
+			})
+		}
+	})
+
 	t.Run("a message meanwhile goes on with the task, and nothing is carried on after it", func(t *testing.T) {
 		shrink(t, &carryOnWaits, []time.Duration{200 * time.Millisecond})
 		rec := &recorder{cut: []agentlink.CutTurn{{TaskID: 42, CarryOns: quickCarryOns, CarriedOnAt: time.Now()}}, kept: keptOld()}
@@ -353,7 +377,7 @@ func TestCarryOnWhenTheTaskCannotBeRead(t *testing.T) {
 // The workspace leaves notes out of what an agent carrying on is given, and
 // knows them by their first words.
 func TestNotesStartTheSame(t *testing.T) {
-	for _, n := range []string{noteRefusal, noteMaxTokens, noteMaxTurnRequests, noteUnknownPrefix, noteProcessExited, noteConnectionLost,
+	for _, n := range []string{noteRefusal, noteMaxTokens, noteMaxTurnRequests, noteUnknownPrefix, noteProcessExited, noteConnectionLost, noteRestarted,
 		noteGatewayShutDown, noteErrorPrefix, noteLoggedOut, noteSessionEnded, noteMoved} {
 		if !strings.HasPrefix(n, agentlink.NotePrefix) {
 			t.Errorf("%q does not start with %q", n, agentlink.NotePrefix)
