@@ -25,9 +25,9 @@ const settle = () => new Promise((r) => setTimeout(r, 10))
 const answer = (news) => ({ settings: { display: { timeFormat: 'browser' }, email: { news } } })
 let app
 
-async function mount() {
+async function mount(props) {
   const el = document.body.appendChild(document.createElement('div'))
-  app = createApp(NewsEmailSwitch)
+  app = createApp(NewsEmailSwitch, props)
   app.mount(el)
   await settle()
   return { el, toggle: () => el.querySelector('[role=switch]') }
@@ -63,6 +63,18 @@ describe('NewsEmailSwitch', () => {
     expect(el.textContent).toContain('News, tips and questions about AgentRQ')
     expect(el.textContent).toContain('On until you turn it off.')
     expect(el.textContent).not.toContain('Off unless')
+  })
+
+  it('shows to a closed account only where its team writes to it too', async () => {
+    fetchAccountSettings.mockResolvedValue({ ...answer('off'), newsToAll: true })
+    updateAccountSettings.mockResolvedValue({ ...answer('on'), newsToAll: true })
+    const { toggle } = await mount({ closed: true })
+    toggle().click()
+    await settle()
+    expect(toggle().getAttribute('aria-checked')).toBe('true')
+    app.unmount()
+    fetchAccountSettings.mockResolvedValue(answer('off'))
+    expect((await mount({ closed: true })).toggle()).toBeNull()
   })
 
   it('stays where it was when the save is refused', async () => {
