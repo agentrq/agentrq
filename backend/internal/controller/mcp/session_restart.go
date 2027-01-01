@@ -233,7 +233,7 @@ func (ps *WorkspaceServer) moveRequests(lost []lostID, to string) {
 		// Not as another asking: one under way here still goes on.
 		if moves(call.session, call) {
 			call.wasOn = append(call.wasOn, on[call.session])
-			call.session = to
+			call.session, call.replacedAt = to, 0 // nothing else is asked there under its id
 		}
 	}
 	for _, v := range ps.unheard {

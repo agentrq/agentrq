@@ -77,7 +77,7 @@ func (ps *WorkspaceServer) RefuseUnchecked(ctx context.Context, sessionID string
 		return false
 	}
 	ctx = context.WithoutCancel(ctx)
-	ps.forgetLastAnswer(sessionID, msg.Params.RequestID)
+	ps.forgetLastAnswer(sessionID, msg.Params)
 	// Only its own, on the same task: a sender who cannot be checked is shown
 	// to be nobody else.
 	taskID := cmp.Or(monoflake.IDFromBase62(msg.Params.TaskID).Int64(), ps.lastTaskOf(sessionID))

@@ -158,8 +158,6 @@ func (ps *WorkspaceServer) fileCall(ctx context.Context, session string, taskID 
 	})
 	if late {
 		session = now
-		// It is asked anew. Not one being given now: a Stop has to find that.
-		ps.unheard = slices.DeleteFunc(ps.unheard, func(v *unheardVerdict) bool { return lastAnswer(v) && v.call.end != callOpen })
 	}
 	for _, c := range ps.calls {
 		switch {
@@ -177,6 +175,7 @@ func (ps *WorkspaceServer) fileCall(ctx context.Context, session string, taskID 
 		ps.calls = append(ps.calls, call)
 		filed = true
 	}
+	ps.leaveLastAnswer(session, p.RequestID, func(c *permissionCall) bool { return c == call })
 	if call.taskID == 0 {
 		call.taskID = taskID
 	}
@@ -258,9 +257,35 @@ func (ps *WorkspaceServer) endIfAnswered(c *permissionCall, asks int) bool {
 	return true
 }
 
-func (ps *WorkspaceServer) forgetLastAnswer(sessionID, requestID string) {
-	ps.forgetVerdicts(func(v *unheardVerdict) bool {
-		return v.sessID == sessionID && v.requestID == requestID && v.id == ""
+// forgetLastAnswer is leaveLastAnswer for a request that is not filed yet. What
+// else waits under its id is not answered from here on.
+func (ps *WorkspaceServer) forgetLastAnswer(sessionID string, p agentlink.PermissionRequest) {
+	ps.confirmingMu.Lock()
+	defer ps.confirmingMu.Unlock()
+	ps.callsMu.Lock()
+	defer ps.callsMu.Unlock()
+	for _, c := range ps.calls {
+		if c.session == sessionID && c.p.RequestID == p.RequestID && !c.p.SameCall(p) {
+			c.replacedAt = c.asks
+		}
+	}
+	ps.leaveLastAnswer(sessionID, p.RequestID, func(c *permissionCall) bool { return c.p.SameCall(p) })
+}
+
+// leaveLastAnswer forgets the answers under the id of a request a session makes,
+// which would take them for its own. One being given stays listed for a Stop to
+// find, and is not sent unless its call is the one that same picks. Under
+// confirmingMu and callsMu.
+func (ps *WorkspaceServer) leaveLastAnswer(sessionID, requestID string, same func(*permissionCall) bool) {
+	ps.unheard = slices.DeleteFunc(ps.unheard, func(v *unheardVerdict) bool {
+		if v.sessID != sessionID || v.requestID != requestID || v.id != "" {
+			return false
+		}
+		if v.call == nil || v.call.end != callOpen {
+			return true
+		}
+		v.void = v.void || !same(v.call)
+		return false
 	})
 }
 
@@ -273,7 +298,7 @@ func (ps *WorkspaceServer) forgetLastAnswer(sessionID, requestID string) {
 func (ps *WorkspaceServer) relayPermissionRequest(ctx context.Context, sessionID string, p agentlink.PermissionRequest, client clientIdentity) {
 	// Another request may have the id now, and must not get the last one's answer.
 	// A native agent's says which answer it has, and may have the last one yet.
-	ps.forgetLastAnswer(sessionID, p.RequestID)
+	ps.forgetLastAnswer(sessionID, p)
 	taskID := ps.requestTask(ctx, sessionID, p)
 	for ps.fileAndAsk(ctx, sessionID, taskID, p, client) {
 		zlog.Info().Str("request_id", p.RequestID).Msg("a permission request was closed as it was asked again; asking anew")
@@ -1163,11 +1188,17 @@ func (ps *WorkspaceServer) refuseIfOpen(ctx context.Context, call *permissionCal
 func (ps *WorkspaceServer) closeCall(ctx context.Context, call *permissionCall) {
 	call.lock(nil)
 	defer call.unlock()
+	ps.forgetVerdicts(func(v *unheardVerdict) bool { return v.void && v.call == call })
 	if call.end != callOpen {
 		return
 	}
 	if taskID, cardID := ps.cardPlace(call); cardID != 0 && ps.updateMessageMetadata != nil {
-		_ = ps.patchMessage(ctx, taskID, cardID, map[string]any{"status": "cancelled"})
+		update := map[string]any{"status": "cancelled"}
+		if call.marked { // with an answer that was not sent: no server is to tell it
+			update[messageMetadataHeld], update[messageMetadataAnswered] = nil, nil
+			maps.Copy(update, byNobody)
+		}
+		_ = ps.patchMessage(ctx, taskID, cardID, update)
 	}
 	if call.row != 0 {
 		ps.markRow(ctx, call.row, "cancelled")

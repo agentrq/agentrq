@@ -50,6 +50,7 @@ type unheardVerdict struct {
 	held     bool               // its card says that it is kept
 	told     bool               // the agent has it; listed until its card says so
 	left     bool               // the agent withdrew its request before it had it
+	void     bool               // its session asked something else under its id: never written
 	why      string             // what became of its task, where its card does not say so
 	sess     *mcp.ServerSession // where it was written last
 	stream   uint64
@@ -74,6 +75,9 @@ type confirmingLink interface{ Reaches() bool }
 // says it, and has an MCP client asked whether it has it. An allow whose task
 // is closed by then goes out as a no.
 func (ps *WorkspaceServer) tellVerdict(ctx context.Context, sessID string, call *permissionCall, behavior string) bool {
+	if call.lost != "" {
+		behavior, call.answer = "deny", entity.PermissionVerdict{Behavior: "deny"} // refused as it was given before
+	}
 	v := &unheardVerdict{sessID: sessID, requestID: call.p.RequestID, call: call, row: call.row, given: behavior, at: call.answeredAt, card: call.answer.Behavior, closings: call.closings, sess: ps.mcpSession(sessID)}
 	v.taskID, v.cardID = ps.cardPlace(call)
 	if v.cardID != 0 {
@@ -109,6 +113,12 @@ func (ps *WorkspaceServer) tellVerdict(ctx context.Context, sessID string, call 
 	if lost == "" && saved && confirms {
 		lost = ps.stoppedSince(ctx, v, call)
 	}
+	if saved && lost == "" && !ps.askedOver(v) {
+		ps.allowAlways(ctx, call) // before the agent goes on, and asks for the next like it
+		if confirms {
+			lost = ps.stoppedSince(ctx, v, call) // as the rule was saved
+		}
+	}
 	if lost != "" {
 		call.lost = lost
 		ps.confirmingMu.Lock()
@@ -118,14 +128,20 @@ func (ps *WorkspaceServer) tellVerdict(ctx context.Context, sessID string, call 
 	if call.lost != "" {
 		behavior = "deny"
 	}
-	if saved {
-		ps.allowAlways(ctx, call) // before the agent goes on, and asks for the next like it
-	}
-	told = saved && ps.deliverVerdict(ctx, sessID, p, behavior)
+	told = saved && !ps.askedOver(v) && ps.deliverVerdict(ctx, sessID, p, behavior)
 	if told && !native && confirms {
 		ps.confirm(v.sess, sent{stream: stream, verdict: v})
 	}
 	return told
+}
+
+// askedOver reports whether the agent would take v for the answer to what it
+// asked under its id since.
+func (ps *WorkspaceServer) askedOver(v *unheardVerdict) bool {
+	ps.confirmingMu.Lock()
+	void := v.void
+	ps.confirmingMu.Unlock()
+	return void || ps.replaced(v.call)
 }
 
 // stoppedSince has the card of an answer just written on it be its answer's to
@@ -216,7 +232,7 @@ func (ps *WorkspaceServer) tellUnheard(ctx context.Context, sessID string) {
 	ps.confirmingMu.Lock()
 	var lost []*unheardVerdict
 	for _, v := range ps.unheard {
-		if v.sessID == sessID && !v.told && (v.sess != sess || v.stream != stream) {
+		if v.sessID == sessID && !v.told && !v.void && (v.sess != sess || v.stream != stream) {
 			v.sess, v.stream = sess, stream
 			lost = append(lost, v)
 		}
@@ -285,7 +301,7 @@ func (ps *WorkspaceServer) answerNow(ctx context.Context, v *unheardVerdict) (st
 		v.behavior, v.why = v.refusal(), why
 	}
 	v.wrote = v.behavior
-	return v.behavior, ps.waitsUnheard(v), nil
+	return v.behavior, ps.waitsUnheard(v) && !v.void, nil
 }
 
 // How often, and how long apart, a task is read before a native agent is told

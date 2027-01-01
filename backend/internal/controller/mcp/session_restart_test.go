@@ -435,39 +435,209 @@ func TestALateRequestLeavesANewerOneUnderItsIDAlone(t *testing.T) {
 	}
 }
 
-// A Stop wins over an allow whose card is being written, also when a late copy
-// of the request arrives in between.
-func TestAStopWinsOverALateCopy(t *testing.T) {
-	r := newWaitingRig(t)
-	cs := newClosing(t)
-	from, ctx := cs.ps, withToken(tokenOf("", 1))
-	r.ps.getTask, r.ps.reply = from.getTask, from.reply
-	r.ps.recordToolCall, r.ps.updateToolCallStatus, r.ps.idgen = from.recordToolCall, from.updateToolCallStatus, from.idgen
-	cs.ps = r.ps
-	p := inTask(bash("req-1", "ls"), 42)
-	var once sync.Once
-	r.ps.updateMessageMetadata = func(c context.Context, taskID, messageID int64, metadata any) error {
-		once.Do(func() {
-			call := callNamed(r.ps, "req-1")
-			go r.ps.relayPermissionRequest(ctx, "old", p, clientIdentity{})
-			for _, asks := r.ps.waitsOn(call); asks < 2; _, asks = r.ps.waitsOn(call) {
-				time.Sleep(time.Millisecond)
+// wantOnlyHeard is wantHeard for answers that no other may follow, "" for none.
+func (c *client) wantOnlyHeard(t *testing.T, want string) {
+	t.Helper()
+	c.wantHeard(t, strings.Fields(want)...)
+	settle()
+	c.wantHeard(t, strings.Fields(want)...)
+}
+
+// A Stop wins over an allow that is being given, whatever is asked under its id
+// in between, and an allow is never heard for another command.
+func TestAStopWinsOverARepeatedRequest(t *testing.T) {
+	for name, c := range map[string]struct {
+		lost   bool     // asked on the session that the agent lost
+		ruled  bool     // as the rule of an "allow always" is saved, not as the card is written
+		asks   []string // the commands asked under the id meanwhile
+		goesOn bool     // no Stop
+		want   string   // what the agent hears, "" for nothing
+	}{
+		"a late copy":                             {lost: true, asks: []string{"ls"}, want: "req-1=deny"},
+		"a copy":                                  {asks: []string{"ls"}, want: "req-1=deny"},
+		"a copy, and no Stop":                     {asks: []string{"ls"}, goesOn: true, want: "req-1=allow"},
+		"another command":                         {asks: []string{"pwd"}},
+		"another command, and no Stop":            {asks: []string{"pwd"}, goesOn: true},
+		"another and a copy":                      {asks: []string{"pwd", "ls"}, want: "req-1=deny"},
+		"another and a copy, and no Stop":         {asks: []string{"pwd", "ls"}, goesOn: true, want: "req-1=allow"},
+		"nothing, as its rule is saved":           {ruled: true, want: "req-1=deny"},
+		"a copy, as its rule is saved":            {ruled: true, asks: []string{"ls"}, want: "req-1=deny"},
+		"another command as its rule is saved":    {ruled: true, asks: []string{"pwd"}, goesOn: true},
+		"another and a copy as its rule is saved": {ruled: true, asks: []string{"pwd", "ls"}, want: "req-1=deny"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newWaitingRig(t)
+			cs := newClosing(t)
+			from, ctx := cs.ps, withToken(tokenOf("", 1))
+			r.ps.getTask, r.ps.reply = from.getTask, from.reply
+			r.ps.recordToolCall, r.ps.updateToolCallStatus, r.ps.idgen = from.recordToolCall, from.updateToolCallStatus, from.idgen
+			cs.ps = r.ps
+			on := r.session
+			if c.lost {
+				on = "old"
 			}
-			r.ps.refuseUnheard(ctx, 42)
+			var once sync.Once
+			var asked sync.WaitGroup
+			meanwhile := func() {
+				call := callNamed(r.ps, "req-1")
+				for _, command := range c.asks {
+					_, before := r.ps.waitsOn(call)
+					asked.Go(func() {
+						r.ps.relayPermissionRequest(ctx, on, inTask(bash("req-1", command), 42), clientIdentity{})
+					})
+					filed := func() bool {
+						if command != "ls" {
+							return len(r.ps.callsWhere(func(o *permissionCall) bool { return o.p.SameCall(bash("", command)) })) > 0
+						}
+						_, asks := r.ps.waitsOn(call)
+						return asks > before
+					}
+					for !filed() {
+						time.Sleep(time.Millisecond)
+					}
+				}
+				if !c.goesOn {
+					r.ps.refuseUnheard(ctx, 42)
+				}
+			}
+			behavior := "allow"
+			if c.ruled {
+				behavior = "allow_always"
+				r.ps.updateMessageMetadata = from.updateMessageMetadata
+				r.ps.allowTool = func(_ context.Context, rule string) ([]string, error) {
+					once.Do(meanwhile)
+					return []string{rule}, nil
+				}
+			} else {
+				r.ps.updateMessageMetadata = func(mc context.Context, taskID, messageID int64, metadata any) error {
+					once.Do(meanwhile)
+					return from.updateMessageMetadata(mc, taskID, messageID, metadata)
+				}
+			}
+			got, _ := r.connect(t, true)
+			time.Sleep(100 * time.Millisecond) // it has answered the opening ping
+			cs.ask(r.session, inTask(bash("req-1", "ls"), 42))
+			r.ps.gone = map[lostID]*goneSession{{"old", agentKey(ctx)}: {next: r.session, moved: true}}
+			_ = r.ps.SendPermissionVerdict(ctx, entity.PermissionVerdict{TaskID: 42, CardID: cs.msgs[42][0].ID, RequestID: "req-1", Behavior: behavior})
+			asked.Wait()
+			got.wantOnlyHeard(t, c.want)
+			cs.mu.Lock()
+			defer cs.mu.Unlock()
+			if card := cardOf(cs.msgs[42][0]); c.want == "" && (card.Held || card.Status != "cancelled") {
+				t.Errorf("the card of the answer that was not sent says %+v", card)
+			}
 		})
-		return from.updateMessageMetadata(c, taskID, messageID, metadata)
 	}
+}
+
+// An answer that the agent may not have is not for what it asks under its id
+// since. One being given is kept for a Stop to find, and not written when it is
+// for something else, known before the request is filed.
+func TestWhichAnswersARequestLeaves(t *testing.T) {
+	p := agentlink.PermissionRequest{RequestID: "1", ToolName: "Bash"}
+	waits := &permissionCall{session: "s", p: p, taskID: 42}
+	another := &permissionCall{session: "s", p: agentlink.PermissionRequest{RequestID: "1", ToolName: "Write"}, taskID: 42}
+	for name, c := range map[string]struct {
+		calls      []*permissionCall
+		answer     *unheardVerdict
+		kept, void bool
+	}{
+		"the same, being answered":        {[]*permissionCall{waits}, &unheardVerdict{call: waits}, true, false},
+		"the same, answered":              {nil, &unheardVerdict{call: &permissionCall{p: p, taskID: 42, end: callAnswered}}, false, false},
+		"another command, being answered": {[]*permissionCall{another}, &unheardVerdict{call: another}, true, true},
+		"a question's":                    {nil, &unheardVerdict{}, false, false},
+		"a native agent's":                {nil, &unheardVerdict{id: "answer:1", call: &permissionCall{p: p, end: callAnswered}}, true, false},
+	} {
+		for when, ask := range map[string]func(*WorkspaceServer){
+			"as it comes":    func(ps *WorkspaceServer) { ps.forgetLastAnswer("s", p) },
+			"as it is filed": func(ps *WorkspaceServer) { ps.fileCall(context.Background(), "s", 42, p, false) },
+		} {
+			v := c.answer
+			v.sessID, v.requestID, v.void = "s", "1", false
+			ps := &WorkspaceServer{calls: slices.Clone(c.calls), unheard: []*unheardVerdict{v}}
+			was := callOpen
+			if v.call != nil {
+				v.call.asks, was = 1, v.call.end
+			}
+			ask(ps)
+			if kept := len(ps.unheard) == 1; kept != c.kept || v.void != c.void {
+				t.Errorf("%s, %s: kept %t, void %t, want %t and %t", name, when, kept, v.void, c.kept, c.void)
+			}
+			if v.call != nil && ps.replaced(v.call) != c.void {
+				t.Errorf("%s, %s: may be answered %t", name, when, c.void)
+			}
+			// It is listed no longer than its call is being answered.
+			if v.call != nil && v.id == "" {
+				v.call.busy = make(chan struct{}, 1)
+				ps.closeCall(context.Background(), v.call)
+				if kept := len(ps.unheard) == 1; kept != (c.kept && !c.void) {
+					t.Errorf("%s, %s: kept %t once its call was closed", name, when, kept)
+				}
+				v.call.end, v.call.replacedAt = was, 0
+			}
+		}
+	}
+}
+
+// Kept for its session's next stream, a refused answer is a no however often it
+// is given, and one the agent would take for another command's is not written.
+func TestWhatTheNextStreamHears(t *testing.T) {
+	for name, c := range map[string]struct {
+		lost  string
+		void  bool
+		comes bool // another command, as the answer is read again
+		want  string
+	}{
+		"an allow":                       {want: "req-1=allow"},
+		"an allow refused before":        {lost: taskStopped, want: "req-1=deny"},
+		"an allow for something it left": {void: true},
+		"an allow as it asks another":    {comes: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newWaitingRig(t)
+			r.ps.getTask = newClosing(t).ps.getTask
+			first, leave := r.connect(t, true)
+			time.Sleep(100 * time.Millisecond) // it has answered the opening ping
+			first.setAnswers(false)
+			call := &permissionCall{session: r.session, p: bash("req-1", "ls"), lost: c.lost, answer: entity.PermissionVerdict{Behavior: "allow"}, answeredAt: time.Now()}
+			if !r.ps.tellVerdict(context.Background(), r.session, call, "allow") {
+				t.Fatal("not told")
+			}
+			if refused := call.answer.Behavior == "deny"; refused != (c.lost != "") {
+				t.Errorf("its card is to say %q", call.answer.Behavior)
+			}
+			r.ps.unheardWhere(func(v *unheardVerdict) bool { v.void = c.void; return false })
+			time.Sleep(400 * time.Millisecond) // the ping is over
+			leave()
+			settle()
+			r.ps.confirmTimeout = 5 * time.Second // this client answers, however loaded the machine
+			r.ps.checkArchived = func(context.Context) (bool, time.Time, error) {
+				if c.comes {
+					r.ps.forgetLastAnswer(r.session, bash("req-1", "pwd"))
+				}
+				return false, time.Time{}, nil
+			}
+			got, _ := r.connect(t, true)
+			got.wantOnlyHeard(t, c.want)
+		})
+	}
+}
+
+// Another command that came under the id, and is yet to be filed, does not get
+// the answer that is on its way.
+func TestAnAnswerAsAnotherCommandComes(t *testing.T) {
+	r := newWaitingRig(t)
 	got, _ := r.connect(t, true)
 	time.Sleep(100 * time.Millisecond) // it has answered the opening ping
-	cs.ask(r.session, p)
-	r.ps.gone = map[lostID]*goneSession{{"old", agentKey(ctx)}: {next: r.session, moved: true}}
-	_ = r.ps.SendPermissionVerdict(ctx, entity.PermissionVerdict{TaskID: 42, CardID: cs.msgs[42][0].ID, RequestID: "req-1", Behavior: "allow"})
-	time.Sleep(200 * time.Millisecond)
-	got.mu.Lock()
-	defer got.mu.Unlock()
-	if len(got.heard) == 0 || slices.Contains(got.heard, "req-1=allow") {
-		t.Errorf("heard %q after the Stop, want a no", got.heard)
+	call := &permissionCall{session: r.session, taskID: 42, cardID: 701, p: bash("req-1", "ls"), answer: entity.PermissionVerdict{Behavior: "allow"}, answeredAt: time.Now()}
+	r.ps.updateMessageMetadata = func(context.Context, int64, int64, any) error {
+		r.ps.forgetLastAnswer(r.session, bash("req-1", "pwd"))
+		return nil
 	}
+	if r.ps.tellVerdict(context.Background(), r.session, call, "allow") || r.ps.unheardLen() != 0 {
+		t.Errorf("told, or %d answers kept", r.ps.unheardLen())
+	}
+	got.wantOnlyHeard(t, "")
 }
 
 // A late copy stays on the task its request is shown on, though the lost
@@ -580,7 +750,12 @@ func TestWhatASessionThatReplacesLostOnesTakesOver(t *testing.T) {
 		{sessID: "old", requestID: "2", call: call("", "k", "2", "")}, {sessID: "old", requestID: "5", call: call("", "other", "5", "")},
 		{sessID: "old", requestID: "6"},
 	}
+	// Another command came under its id on the session it leaves, not filed yet.
+	r.ps.calls[0].asks, r.ps.calls[0].replacedAt = 1, 1
 	r.ps.moveRequests([]lostID{{"old", "k"}, {"older", "k"}}, "new")
+	if r.ps.replaced(r.ps.calls[0]) {
+		t.Error("a request that moved cannot be answered")
+	}
 	var asked, missed []string
 	for _, c := range r.ps.calls {
 		asked = append(asked, c.session)
