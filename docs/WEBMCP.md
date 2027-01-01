@@ -82,7 +82,8 @@ The API also requires a secure context, so it will not appear on a plain `http:/
 page. Serve AgentRQ over HTTPS, or use `http://localhost`, which browsers treat
 as secure.
 
-This works the same way in the desktop app, which runs the same interface.
+The desktop app offers no WebMCP tools: it draws its own screens instead of showing
+this web app. Open AgentRQ in a browser to use them.
 
 ## Signing out
 
@@ -171,13 +172,12 @@ enforces it — it drives every tool against a recording stub and asserts that
 every exported API function was reached. Add a function to `api.js` without
 adding a tool and that test fails, which is the intent.
 
-Verify the whole path in a real browser with:
+Run the WebMCP tests with:
 
 ```bash
-cd desktop && npm run verify:webmcp
+cd frontend && npx vitest run webmcp
 ```
 
-It needs no backend: it installs a stub `document.modelContext` exactly as a
-supporting browser would, answers the API itself so each tool call is
-observable, and checks registration, invocation, navigation, annotations and
-withdrawal on sign-out.
+They need no backend and no browser with WebMCP: a stub `modelContext` stands in
+for it. They check registration, invocation, navigation, annotations and withdrawal
+on sign-out.

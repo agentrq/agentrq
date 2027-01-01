@@ -72,8 +72,8 @@ The popup frames your server's own web app, so everything the web app does
 works here, with the same session as your browser tabs.
 
 The web app is not bundled into the extension because it would then run on the
-extension's own origin, where the `at` sign-in cookie never goes: the problem
-the desktop app needs its `app://` proxy for.
+extension's own origin, where the `at` sign-in cookie never goes, so it would
+always be signed out.
 
 **Why it asks to read app.agentrq.com.** Inside the popup the app is a frame in
 an extension page, and Chrome sends it the sign-in cookie only when the

@@ -32,6 +32,5 @@ tool is added; don't trust it, count `createToolCatalogue(...)`'s length.
   (`composables/useWebMCPChanges.js`), unless SSE already keeps it current:
   otherwise an agent's change stays invisible until the person leaves the page.
   Reload quietly, without the loading state, and never over unsaved input.
-- User-facing documentation is `docs/WEBMCP.md`; `cd desktop && npm run
-  verify:webmcp` drives the whole path in a real browser with no backend.
+- User-facing documentation is `docs/WEBMCP.md`. The desktop app has no WebMCP.
 
