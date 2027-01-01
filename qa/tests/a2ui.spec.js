@@ -152,7 +152,7 @@ test('an invalid A2UI card is refused with the validator\'s message and posts no
   expect(await messageCount(page, workspace.id, task.id), 'messages in the task').toBe(before)
 
   await page.goto(`/workspaces/${workspace.id}/tasks/${task.id}`)
-  await expect(page.getByText(task.title).first(), 'the task').toBeVisible()
+  await expect(page.getByText(task.title).filter({ visible: true }).first(), 'the task').toBeVisible()
   await expect(page.locator('[data-test="a2ui-surface"]'), 'a card in the thread').toHaveCount(0)
   await expect(page.getByText('Build passed.'), 'the refused reply\'s text').toHaveCount(0)
   await setTaskStatus(page, workspace.id, task.id, 'completed')

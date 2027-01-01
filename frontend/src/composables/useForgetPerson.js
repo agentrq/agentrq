@@ -42,6 +42,7 @@ export const UNSENT_PREFIX = 'agentrq:queued:'
 export const PERSON_KEYS = [
   'agentrq.toastSilence',
   'agentrq:sidebarCollapsedForks',
+  'agentrq:tasksFoldedSections',
   'agentrq:lastAcpGateway',
   'agentrq:lastClaudeCode',
   'agentrq:lastLaunch',

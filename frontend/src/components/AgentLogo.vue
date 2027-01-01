@@ -26,7 +26,8 @@ const props = defineProps({
 })
 
 const icon = computed(() => agentIconFor(props.name))
-// Black on a transparent ground: inverted on the dark theme, or they vanish.
+// Black, so inverted on the dark theme, or they vanish; one has a white ground,
+// which is black then and blended away.
 // Read only where an image is drawn.
 const mono = computed(() => /(codex-cli|opencode|cursor)[^/]*\.png/.test(icon.value.src))
 const square = computed(() => /(^|[^a-z])(kilo|opencode)([^a-z]|$)/i.test(props.name))
@@ -38,7 +39,7 @@ const badge = computed(() => Math.max(9, Math.round(props.size * 0.6)))
 <template>
   <span class="relative inline-flex shrink-0" :style="{ width: `${size}px`, height: `${size}px` }" aria-hidden="true" data-test="agent-logo">
     <span v-if="icon?.svg" class="inline-flex w-full h-full text-gray-700 dark:text-zinc-300 [&>svg]:w-full [&>svg]:h-full" :style="glyph" v-html="icon.svg"></span>
-    <img v-else-if="icon" :src="icon.src" alt="" class="w-full h-full object-contain" :class="mono && 'opacity-80 dark:invert'" :style="glyph" />
+    <img v-else-if="icon" :src="icon.src" alt="" class="w-full h-full object-contain" :class="mono && 'opacity-80 dark:invert dark:mix-blend-screen'" :style="glyph" />
     <span v-else class="w-full h-full rounded-[4px] bg-gray-200 dark:bg-zinc-700 text-gray-600 dark:text-zinc-300 font-bold flex items-center justify-center"
           :style="{ fontSize: `${Math.round(size * 0.55)}px` }">{{ initial }}</span>
     <span v-if="terminal" data-test="agent-logo-terminal"

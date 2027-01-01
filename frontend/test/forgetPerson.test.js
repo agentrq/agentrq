@@ -36,7 +36,7 @@ import { refusal } from '../src/utils/pageAccount'
 const LAPSED = 'agentrq-push-lapsed'
 const DROP = 'agentrq-push-drop'
 const QUEUED = `${UNSENT_PREFIX}w1:t1`
-const PERSONS = ['agentrq.toastSilence', 'agentrq:sidebarCollapsedForks', 'agentrq:lastLaunch', 'auto_title_w1', 'agentrq.cardPins.t1']
+const PERSONS = ['agentrq.toastSilence', 'agentrq:sidebarCollapsedForks', 'agentrq:tasksFoldedSections', 'agentrq:lastLaunch', 'auto_title_w1', 'agentrq.cardPins.t1']
 const BROWSERS = ['theme', 'stt_lang_w1', 'agentrq:tasks:view', 'local_cache_w1', 'local_cache_days_w1', 'iosHomeScreenHintShown', 'someone-elses-app']
 
 function fill() {
@@ -685,7 +685,7 @@ describe('every storage key is somebody\'s', () => {
     'composables/useCacheRetention.js': ['local_cache_days_w'],
     'composables/useCacheStorage.js': ['local_cache_w'],
     'composables/useCardPins.js': ['agentrq.cardPins.t'],
-    'composables/useFoldedRows.js': ['agentrq:sidebarCollapsedForks'],
+    'composables/useFoldedRows.js': ['agentrq:sidebarCollapsedForks', 'agentrq:tasksFoldedSections'],
     'composables/useForgetPerson.js': ['agentrq:side-panel', OWNER_KEY, SIGNED_IN_KEY, SEEN_KEY],
     'composables/useLostAccount.js': ['agentrq:lostAccount'],
     'composables/useOrganizationName.js': ['agentrq:organizationName'],

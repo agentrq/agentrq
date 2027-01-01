@@ -220,3 +220,6 @@ export const CARD_ROWS = 14;
 
 /** Whether that card folds some of the input away. */
 export const foldedOnCard = (input) => [input.main, input.args].some((text) => !cutInput(text, CARD_ROWS).whole);
+
+/** Whether a tool's name fits beside its task's title in a list, whole. A longer one is written in the box its Allow is in. */
+export const fitsInRow = (tool) => tool.length <= 16;
