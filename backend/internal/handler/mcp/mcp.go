@@ -387,7 +387,7 @@ func (h *handler) serveWorkspace(w http.ResponseWriter, r *http.Request, workspa
 			sessionID := r.Header.Get("Mcp-Session-Id")
 			zlog.Debug().Str("session_id", svclog.Mark(sessionID)).Str("method", method).Msg("Handling custom channel notification")
 			srv.HandleCustomNotification(ctx, sessionID, body)
-			if sessionID == "" || srv.Connected(sessionID) {
+			if sessionID == "" || srv.Reopened(ctx, sessionID) {
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusOK)
 				return

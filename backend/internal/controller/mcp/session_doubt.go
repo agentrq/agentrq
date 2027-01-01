@@ -31,8 +31,9 @@ func (ps *WorkspaceServer) SetTasksInHand(read tasksInHandFunc) { ps.tasksInHand
 
 // eachAllows reports whether every task that a session's command, asked for at
 // asked and shown on t, may be for allows it. Leave none out: another's setting
-// would approve its commands. What cannot be read allows nothing.
-func (ps *WorkspaceServer) eachAllows(ctx context.Context, sessID string, t entity.Task, asked time.Time) bool {
+// would approve its commands. What cannot be read allows nothing. wasOn are the
+// tasks that sessions it was asked on before were on.
+func (ps *WorkspaceServer) eachAllows(ctx context.Context, sessID string, t entity.Task, asked time.Time, wasOn ...int64) bool {
 	agent := ps.sessionClient(sessID)
 	if agent == nil || ps.tasksInHand == nil || !ps.runsAgent(agent, t.ChosenAgentID) || !isOpen(t) && t.Status != "notstarted" {
 		return false
@@ -40,6 +41,7 @@ func (ps *WorkspaceServer) eachAllows(ctx context.Context, sessID string, t enti
 	since := asked.Add(-leftoverFor)
 	// Before the list: a task set ongoing since is in that already.
 	on, _ := ps.mappedTask(sessID)
+	wasOn = append(wasOn, on)
 	tasks, err := ps.tasksInHand(ctx, ps.agentIDs(agent), since, asked)
 	if err != nil {
 		return false
@@ -77,7 +79,7 @@ func (ps *WorkspaceServer) eachAllows(ctx context.Context, sessID string, t enti
 		late, givenAt := !o.UpdatedAt.Before(since), given[o.ID]
 		wasIts, read := reads[o.ID]
 		read = read || since.Before(hands.readsFrom) // or it may have been
-		if o.ID == t.ID || late && (o.TakenUp || o.ID == on || !givenAt.IsZero() || wasIts) {
+		if o.ID == t.ID || late && (o.TakenUp || slices.Contains(wasOn, o.ID) || !givenAt.IsZero() || wasIts) {
 			return true // whatever became of it: closed, handed on, moved
 		}
 		if !its(o) {

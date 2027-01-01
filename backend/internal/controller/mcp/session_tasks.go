@@ -177,14 +177,14 @@ func (ps *WorkspaceServer) idle(ctx context.Context, sessID string, t entity.Tas
 // it (eachAllows), else a guess would approve one task's commands by another's
 // setting. Never for one the human has taken over: its commands are theirs to
 // approve.
-func (ps *WorkspaceServer) allowsAll(ctx context.Context, sessID string, p agentlink.PermissionRequest, t entity.Task, asked time.Time) bool {
+func (ps *WorkspaceServer) allowsAll(ctx context.Context, sessID string, p agentlink.PermissionRequest, t entity.Task, asked time.Time, wasOn ...int64) bool {
 	if !t.AllowAllCommands || t.Assignee == "human" || ps.AccountClosed() {
 		return false
 	}
 	if p.TaskID != "" {
 		return monoflake.IDFromBase62(p.TaskID).Int64() == t.ID && !isClosed(t) && ps.notAnothers(sessID, t)
 	}
-	return ps.eachAllows(ctx, sessID, t, asked)
+	return ps.eachAllows(ctx, sessID, t, asked, wasOn...)
 }
 
 // waitedForHuman reports whether a command's card waited while the human had the

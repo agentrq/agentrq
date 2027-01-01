@@ -214,7 +214,7 @@ type WorkspaceServer struct {
 	handNotes handNotes // through noteHands and hands alone
 
 	goneMu sync.Mutex
-	gone   map[string]*goneSession // by session id
+	gone   map[lostID]*goneSession
 
 	// The chat message standing for a plan or for a task's usage counters, so
 	// each revision rewrites that message instead of appending another one.

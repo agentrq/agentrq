@@ -95,7 +95,10 @@ sends says that it is the same agent: only what was asked with the same token
 moves, never by the session id, and only if one session of that token started
 within `restartWithin` of the 404, or another agent gets the answer. Not at
 once: Claude Code opens its stream before it listens for answers, and drops one
-that comes in between (`restartSettle`).
+that comes in between (`restartSettle`). A permission request on a session
+not held waits for its client to reopen it before the 404 (`Reopened`): after a
+deploy it may come before the push stream. What moved is still judged by the
+task the lost session was on (`wasOn`).
 
 The minute ping closes a session it cannot reach, except one whose client
 never opened a push stream: a ping cannot reach that client at all, and a

@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -847,6 +848,34 @@ func TestStreamableNotificationsAndBatches(t *testing.T) {
 			t.Fatalf("answered %d %q", w.Code, w.Body.String())
 		}
 	})
+}
+
+// Every POST told that its session is no more is reported, also one that the
+// session closed under, but not one on a session its client deleted.
+func TestStreamableReportsASessionGone(t *testing.T) {
+	srv, ids := shServer(nil), newSHIDs()
+	var gone []string
+	h := shHandler(srv, &StreamableHTTPOptions{SessionIDs: ids, OnSessionGone: func(_ *http.Request, id string, info SessionInfo) {
+		gone = append(gone, id+" "+info.ClientName)
+	}})
+	note := `{"jsonrpc":"2.0","method":"notifications/initialized"}`
+	id := shInitialize(t, h, "2025-11-25", "c")
+	h.mu.Lock()
+	sess := h.sessions[id]
+	h.mu.Unlock()
+	_ = sess.session.Close()
+	h.servePOST(httptest.NewRecorder(), shReq(http.MethodPost, note), srv, sess)
+	shDo(h, shReq(http.MethodPost, note, "Mcp-Session-Id", id))
+	deleted := shInitialize(t, h, "2025-11-25", "c")
+	shDo(h, shReq(http.MethodDelete, "", "Mcp-Session-Id", deleted))
+	for _, id := range []string{deleted, "unknown"} {
+		if w := shDo(h, shReq(http.MethodPost, note, "Mcp-Session-Id", id)); w.Code != http.StatusNotFound {
+			t.Errorf("%s answered %d, want 404", id, w.Code)
+		}
+	}
+	if want := []string{id + " c", id + " c"}; !slices.Equal(gone, want) {
+		t.Errorf("reported %v, want %v", gone, want)
+	}
 }
 
 // A request with no session runs on one of its own that does not outlive

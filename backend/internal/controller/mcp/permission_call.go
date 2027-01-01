@@ -68,7 +68,10 @@ type permissionCall struct {
 	cardID  int64  // its card's message id, 0 for none
 	session string // the connection waiting for the answer
 	key     string // agentKey of who asked last
-	asks    int    // how often it was asked, the last time by session
+	// wasOn are the tasks the lost sessions it was asked on were on: see
+	// eachAllows.
+	wasOn []int64
+	asks  int // how often it was asked, the last time by session
 	// replacedAt is asks as its connection asked something else under its id.
 	replacedAt int
 	end        callEnd
@@ -134,9 +137,24 @@ func (ps *WorkspaceServer) outstandingCalls(taskID int64) []*permissionCall {
 // from this one's.
 // With own, only a call of this same session is taken for it: one whose
 // sender could not be checked must not get another's card.
+// One that comes late on a lost session is filed for the one that replaced it,
+// under the locks that what waits moves under, or it is left behind; not when
+// that one asked something else under its id, which would get its answer.
 func (ps *WorkspaceServer) fileCall(ctx context.Context, session string, taskID int64, p agentlink.PermissionRequest, own bool) (call *permissionCall, ask int, filed bool, older []*permissionCall) {
+	on, _ := ps.mappedTask(session)
+	ps.confirmingMu.Lock()
+	defer ps.confirmingMu.Unlock()
 	ps.callsMu.Lock()
 	defer ps.callsMu.Unlock()
+	now := ps.sessionNow(ctx, session)
+	late := now != session && !slices.ContainsFunc(ps.calls, func(c *permissionCall) bool {
+		return c.session == now && c.p.RequestID == p.RequestID && !c.p.SameCall(p)
+	}) && !slices.ContainsFunc(ps.unheard, func(v *unheardVerdict) bool {
+		return v.sessID == now && v.requestID == p.RequestID && (v.call == nil || !v.call.p.SameCall(p))
+	})
+	if late {
+		session = now
+	}
 	for _, c := range ps.calls {
 		switch {
 		case c.p.RequestID != p.RequestID:
@@ -156,7 +174,13 @@ func (ps *WorkspaceServer) fileCall(ctx context.Context, session string, taskID 
 	if call.taskID == 0 {
 		call.taskID = taskID
 	}
-	call.session, call.key = session, agentKey(ctx)
+	call.session = session
+	if key := agentKey(ctx); key != "" { // none for a sender not checked
+		call.key = key
+	}
+	if late {
+		call.wasOn = append(call.wasOn, on)
+	}
 	call.asks++
 	return call, call.asks, filed, older
 }
@@ -237,7 +261,6 @@ func (ps *WorkspaceServer) forgetLastAnswer(sessionID, requestID string) {
 // The same request arriving again means that the agent reconnected while it
 // waits, not that it wants to ask twice.
 func (ps *WorkspaceServer) relayPermissionRequest(ctx context.Context, sessionID string, p agentlink.PermissionRequest, client clientIdentity) {
-	sessionID = ps.sessionNow(ctx, sessionID)
 	// Another request may have the id now, and must not get the last one's answer.
 	// A native agent's says which answer it has, and may have the last one yet.
 	ps.forgetLastAnswer(sessionID, p.RequestID)
@@ -1166,7 +1189,10 @@ func (ps *WorkspaceServer) recheckAllowAll(ctx context.Context, call *permission
 // allowsAllCall is allowsAll for a call already filed.
 func (ps *WorkspaceServer) allowsAllCall(ctx context.Context, call *permissionCall, t entity.Task) bool {
 	session, _ := ps.waitsOn(call)
-	return ps.allowsAll(ctx, session, call.p, t, call.askedAt(t))
+	ps.callsMu.Lock()
+	wasOn := slices.Clone(call.wasOn)
+	ps.callsMu.Unlock()
+	return ps.allowsAll(ctx, session, call.p, t, call.askedAt(t), wasOn...)
 }
 
 // RecheckRequests is recheckAllowAll for every call that names no task: a change

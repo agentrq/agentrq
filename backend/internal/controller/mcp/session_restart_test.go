@@ -52,9 +52,9 @@ type restartRig struct {
 
 func newRestartRig(t *testing.T, allowAll bool) *restartRig {
 	t.Helper()
-	settle, within := restartSettle, restartWithin
-	restartSettle, restartWithin = 50*time.Millisecond, 200*time.Millisecond
-	t.Cleanup(func() { restartSettle, restartWithin = settle, within }) // after the server is closed
+	settle, within, reopen := restartSettle, restartWithin, reopenWithin
+	restartSettle, restartWithin, reopenWithin = 50*time.Millisecond, 200*time.Millisecond, 300*time.Millisecond
+	t.Cleanup(func() { restartSettle, restartWithin, reopenWithin = settle, within, reopen }) // after the server is closed
 	r := &restartRig{t: t, token: tokenOf("", 1), task: entity.Task{ID: 42, WorkspaceID: 1, Status: "ongoing", Assignee: "agent", AllowAllCommands: allowAll}}
 	bus := mock_pubsub.NewMockService(gomock.NewController(t))
 	bus.EXPECT().Publish(gomock.Any(), gomock.Any()).AnyTimes()
@@ -261,7 +261,7 @@ func TestANewSessionIsToldOnceItsClientListens(t *testing.T) {
 	}
 	wantAnswer(t, r.answers(now), "abcde allow")
 
-	r.ps.gone = map[string]*goneSession{"lost": {next: "new"}}
+	r.ps.gone = map[lostID]*goneSession{{"lost", "k"}: {next: "new"}}
 	r.ps.Close()
 	if r.ps.takeOverLost(context.Background(), "new") {
 		t.Fatal("taken over on a closed server")
@@ -355,11 +355,118 @@ func TestNamingAnothersSessionTakesNothingOfIt(t *testing.T) {
 	wantNoAnswer(t, got)
 }
 
+// Another's 404 for the same session id does not stand in its client's way.
+func TestAnothers404DoesNotBlockTheHandOver(t *testing.T) {
+	r := newRestartRig(t, true)
+	old := r.start(claude)
+	r.ask(old, "abcde")
+	r.ps.sessionGone(withToken(tokenOf("member", 1)), old, mcp.SessionInfo{ClientName: claude})
+	r.lose(old)
+	wantAnswer(t, r.answers(r.start(claude)), "abcde allow")
+}
+
+// What moves is still judged by the task its session was on, which a person has
+// taken over since.
+func TestAMovedRequestIsStillInDoubt(t *testing.T) {
+	r := newRestartRig(t, true)
+	r.ps.SetTasksInHand(func(context.Context, []int64, time.Time, time.Time) ([]entity.TaskInHand, error) {
+		return []entity.TaskInHand{
+			{ID: 42, WorkspaceID: 1, Status: "ongoing", Assignee: "agent", AllowAllCommands: true},
+			{ID: 43, WorkspaceID: 1, Status: "ongoing", Assignee: "human", UpdatedAt: time.Now()},
+		}, nil
+	})
+	old := r.start(claude)
+	r.ask(old, "early")
+	r.ps.sessionTasks = map[string]int64{old: 43}
+	r.lose(old)
+	now := r.start(claude)
+	got := r.answers(now)
+	wantNoAnswer(t, got)
+	if r.ps.askedBy("early") != now {
+		t.Fatal("the request did not move")
+	}
+	// One that comes late is shown on that task, and in the same doubt.
+	r.ask(old, "later")
+	wantNoAnswer(t, got)
+	if call := callNamed(r.ps, "later"); call.session != now || call.taskID != 43 || !slices.Equal(call.wasOn, []int64{43}) {
+		t.Errorf("filed for %q on task %d, was on %v", call.session, call.taskID, call.wasOn)
+	}
+}
+
+// A late request stays on the lost session when the new one asked something
+// else under its id, open or answered: that one would get its answer.
+func TestALateRequestLeavesANewerOneUnderItsIDAlone(t *testing.T) {
+	ctx, key := withToken(tokenOf("", 1)), agentKey(withToken(tokenOf("", 1)))
+	late := agentlink.PermissionRequest{RequestID: "1", ToolName: "Bash"}
+	newer := &permissionCall{session: "new", p: agentlink.PermissionRequest{RequestID: "1", ToolName: "Write"}}
+	for name, c := range map[string]struct {
+		ps   *WorkspaceServer
+		want string
+	}{
+		"nothing":              {&WorkspaceServer{}, "new"},
+		"open":                 {&WorkspaceServer{calls: []*permissionCall{newer}}, "old"},
+		"answered":             {&WorkspaceServer{unheard: []*unheardVerdict{{sessID: "new", requestID: "1", call: newer}}}, "old"},
+		"answered, not known":  {&WorkspaceServer{unheard: []*unheardVerdict{{sessID: "new", requestID: "1"}}}, "old"},
+		"the same, answered":   {&WorkspaceServer{unheard: []*unheardVerdict{{sessID: "new", requestID: "1", call: &permissionCall{p: late}}}}, "new"},
+		"answered for another": {&WorkspaceServer{unheard: []*unheardVerdict{{sessID: "another", requestID: "1", call: newer}}}, "new"},
+	} {
+		c.ps.gone = map[lostID]*goneSession{{"old", key}: {next: "new", moved: true}}
+		call, _, _, older := c.ps.fileCall(ctx, "old", 0, late, false)
+		if call.session != c.want || len(older) != 0 || call.key != key {
+			t.Errorf("%s: filed for %q, closing %d, want %q", name, call.session, len(older), c.want)
+		}
+		// A sender who could not be checked does not change whose it is.
+		if again, _, _, _ := c.ps.fileCall(context.Background(), call.session, 0, late, true); again != call || call.key != key {
+			t.Errorf("%s: an unchecked asking changed whose it is", name)
+		}
+	}
+}
+
+// After a restart a request may come before its client's push stream: it is
+// only told 404 when the session is not reopened.
+func TestReopened(t *testing.T) {
+	r := newRestartRig(t, true)
+	ctx, old := context.Background(), r.start(claude)
+	if !r.ps.Reopened(ctx, old) {
+		t.Fatal("a session that is held is not")
+	}
+	r.lose(old)
+	if r.ps.Reopened(ctx, old) {
+		t.Fatal("a session nobody reopened is held")
+	}
+	if at := time.Now(); r.ps.Reopened(ctx, "no session") || time.Since(at) > reopenWithin/2 {
+		t.Error("waited for an id that is no session's")
+	}
+	ended, cancel := context.WithCancel(ctx)
+	time.AfterFunc(20*time.Millisecond, cancel)
+	if r.ps.Reopened(ended, old) {
+		t.Error("held for a request that ended")
+	}
+	reopenWithin = 10 * time.Second
+	back := make(chan bool)
+	go func() { back <- r.ps.Reopened(ctx, old) }()
+	time.Sleep(20 * time.Millisecond)
+	r.answers(old)
+	if !<-back {
+		t.Error("its client reopened it, and it is not held")
+	}
+	another := r.start(claude)
+	r.lose(another)
+	r.ps.Close()
+	if r.ps.Reopened(ctx, another) {
+		t.Error("held by a closed server")
+	}
+	if (&WorkspaceServer{mcpServer: r.ps.mcpServer}).Reopened(ctx, another) {
+		t.Error("held by a server that signs no sessions")
+	}
+}
+
 // A session takes over the open requests and the answers that may have been
-// missed, each asked with its own token, but nothing under an id it asked
-// something else under: that answer would allow another command. The tasks the
-// lost session was on stay behind, so its own commands are not judged by them.
-func TestWhatASessionThatReplacesALostOneTakesOver(t *testing.T) {
+// missed of all it replaces, each asked with its own token, but nothing under an
+// id two commands were asked under: the answer to one would allow the other. The
+// tasks the lost sessions were on stay behind, so its own commands are not
+// judged by them.
+func TestWhatASessionThatReplacesLostOnesTakesOver(t *testing.T) {
 	r := newRestartRig(t, false)
 	r.ps.sessionTasks = map[string]int64{"old": 42}
 	call := func(session, key, requestID, tool string) *permissionCall {
@@ -367,17 +474,14 @@ func TestWhatASessionThatReplacesALostOneTakesOver(t *testing.T) {
 	}
 	r.ps.calls = []*permissionCall{
 		call("old", "k", "1", "Bash"), call("old", "k", "2", "Bash"), call("old", "other", "3", "Bash"), call("new", "k", "2", "Write"),
+		call("old", "k", "7", "Bash"), call("older", "k", "7", "Write"), call("older", "k", "8", "Bash"), call("another", "k", "1", "Bash"),
 	}
 	r.ps.unheard = []*unheardVerdict{
 		{sessID: "old", requestID: "4", call: call("", "k", "4", "")}, {sessID: "another", requestID: "4", call: call("", "k", "4", "")},
 		{sessID: "old", requestID: "2", call: call("", "k", "2", "")}, {sessID: "old", requestID: "5", call: call("", "other", "5", "")},
 		{sessID: "old", requestID: "6"},
 	}
-	r.ps.moveRequests("old", "new", "")
-	if r.ps.calls[0].session != "old" {
-		t.Fatal("moved with no token to tell by")
-	}
-	r.ps.moveRequests("old", "new", "k")
+	r.ps.moveRequests([]lostID{{"old", "k"}, {"older", "k"}}, "new")
 	var asked, missed []string
 	for _, c := range r.ps.calls {
 		asked = append(asked, c.session)
@@ -385,7 +489,7 @@ func TestWhatASessionThatReplacesALostOneTakesOver(t *testing.T) {
 	for _, v := range r.ps.unheard {
 		missed = append(missed, v.sessID)
 	}
-	if !slices.Equal(asked, []string{"new", "old", "old", "new"}) {
+	if !slices.Equal(asked, []string{"new", "old", "old", "new", "old", "older", "new", "another"}) {
 		t.Errorf("the requests are of %v", asked)
 	}
 	if !slices.Equal(missed, []string{"new", "another", "old", "old", "old"}) {
@@ -400,20 +504,21 @@ func TestWhatASessionThatReplacesALostOneTakesOver(t *testing.T) {
 // not noted.
 func TestLostSessionsAreForgotten(t *testing.T) {
 	ps, ctx := &WorkspaceServer{}, withToken(tokenOf("", 1))
+	old, next := lostID{"old", agentKey(ctx)}, lostID{"new", agentKey(ctx)}
 	ps.sessionGone(context.Background(), "unknown", mcp.SessionInfo{ClientName: claude})
 	ps.sessionGone(ctx, "old", mcp.SessionInfo{ClientName: claude})
 	ps.sessionStarted(ctx, "unnamed", nil)
-	if len(ps.gone) != 1 || ps.gone["old"].next != "" {
+	if len(ps.gone) != 1 || ps.gone[old].next != "" {
 		t.Fatalf("noted %v", ps.gone)
 	}
-	at := ps.gone["old"].at
+	at := ps.gone[old].at
 	ps.sessionGone(ctx, "old", mcp.SessionInfo{ClientName: claude})
-	if ps.gone["old"].at != at {
+	if ps.gone[old].at != at {
 		t.Error("a second 404 counts as another loss")
 	}
-	ps.gone["old"].at = at.Add(-reconnectGrace - time.Second)
+	ps.gone[old].at = at.Add(-reconnectGrace - time.Second)
 	ps.sessionGone(ctx, "new", mcp.SessionInfo{ClientName: claude})
-	if len(ps.gone) != 1 || ps.gone["new"] == nil {
+	if len(ps.gone) != 1 || ps.gone[next] == nil {
 		t.Errorf("kept %v", ps.gone)
 	}
 }

@@ -7,11 +7,14 @@ package mcp
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
+	"github.com/mustafaturan/monoflake"
 )
 
 // A client told 404 starts a new session: it is still the same agent, which
@@ -29,9 +32,17 @@ var restartWithin = 5 * time.Second
 // drops one that comes in between. A test may shorten it.
 var restartSettle = 2 * time.Second
 
+// reopenWithin is how long a permission request on a session not held waits for
+// its client to reopen it: after a restart the request may come first, and a
+// session carried on leaves no doubt whose it is. A test may shorten it.
+var reopenWithin = 3 * time.Second
+
+// lostID is a session, and the agentKey of a request told that it is no more:
+// anybody of the account can name a session in a request.
+type lostID struct{ session, key string }
+
 // goneSession is a session whose client was told 404.
 type goneSession struct {
-	key    string // agentKey of the request told so
 	client string
 	at     time.Time
 	next   string // the session it started instead, "" until it has
@@ -52,31 +63,57 @@ func agentKey(ctx context.Context) string {
 
 // sessionGone notes that a session's client was told that it is no more.
 func (ps *WorkspaceServer) sessionGone(ctx context.Context, sessID string, info mcp.SessionInfo) {
-	key := agentKey(ctx)
-	if key == "" {
+	id := lostID{sessID, agentKey(ctx)}
+	if id.key == "" {
 		return
 	}
 	ps.goneMu.Lock()
 	defer ps.goneMu.Unlock()
-	for id, g := range ps.gone {
-		if time.Since(g.at) > reconnectGrace {
-			delete(ps.gone, id)
-		}
-	}
-	if ps.gone[sessID] != nil {
+	maps.DeleteFunc(ps.gone, func(_ lostID, g *goneSession) bool { return time.Since(g.at) > reconnectGrace })
+	if ps.gone[id] != nil {
 		return
 	}
 	if ps.gone == nil {
-		ps.gone = map[string]*goneSession{}
+		ps.gone = map[lostID]*goneSession{}
 	}
-	ps.gone[sessID] = &goneSession{key: key, client: info.ClientName, at: time.Now()}
+	ps.gone[id] = &goneSession{client: info.ClientName, at: time.Now()}
 }
 
-// sessionBack forgets that a session was lost: its client reopened it.
+// sessionBack forgets that a session was lost: its client reopened it. Should
+// that client start a new one all the same, what it asked stays where it is.
 func (ps *WorkspaceServer) sessionBack(sessID string) {
 	ps.goneMu.Lock()
 	defer ps.goneMu.Unlock()
-	delete(ps.gone, sessID)
+	maps.DeleteFunc(ps.gone, func(id lostID, _ *goneSession) bool { return id.session == sessID })
+}
+
+// Reopened reports whether a session is held here, once its client had the time
+// to reopen it.
+func (ps *WorkspaceServer) Reopened(ctx context.Context, sessID string) bool {
+	if ps.Connected(sessID) {
+		return true
+	}
+	if ps.tokenSvc == nil {
+		return false
+	}
+	if _, err := ps.tokenSvc.ValidateMCPSessionToken(ctx, sessID, ps.userID, monoflake.ID(ps.workspaceID).String()); err != nil {
+		return false // no session of this server's, so nobody reopens it
+	}
+	late := time.After(reopenWithin)
+	again := time.NewTicker(50 * time.Millisecond)
+	defer again.Stop()
+	for !ps.Connected(sessID) {
+		select {
+		case <-again.C:
+		case <-late:
+			return false
+		case <-ctx.Done():
+			return false
+		case <-ps.done:
+			return false
+		}
+	}
+	return true
 }
 
 // sessionStarted notes which lost session a new one replaces.
@@ -89,30 +126,27 @@ func (ps *WorkspaceServer) sessionStarted(ctx context.Context, sessID string, cl
 	defer ps.goneMu.Unlock()
 	var lost []string
 	for id, g := range ps.gone {
-		if g.key != key || g.client != client.Name || time.Since(g.at) > restartWithin || g.moved {
+		if id.key != key || g.client != client.Name || time.Since(g.at) > restartWithin || g.moved {
 			continue
 		}
 		switch {
 		case g.next == "":
-			lost = append(lost, id)
-		case ps.gone[g.next] == nil:
+			lost = append(lost, id.session)
+		case ps.gone[lostID{g.next, key}] == nil:
 			g.unsure = true // two started, and either may be its client's
 		}
 	}
-	for _, id := range lost {
-		ps.gone[id].next, ps.gone[id].unsure = sessID, len(lost) > 1
-		for _, g := range ps.gone {
-			// One lost again before it took anything over passes that on.
-			if g.next == id && !g.moved {
-				g.next, g.unsure = sessID, g.unsure || len(lost) > 1
-			}
+	for id, g := range ps.gone {
+		// One lost again before it took anything over passes that on.
+		if id.key == key && !g.moved && (slices.Contains(lost, id.session) || g.next != "" && slices.Contains(lost, g.next)) {
+			g.next, g.unsure = sessID, g.unsure || len(lost) > 1
 		}
 	}
 }
 
 // replaces lists the lost sessions whose waiting requests a session is yet to
 // take over, and how long it has to wait for that.
-func (ps *WorkspaceServer) replaces(sessID string) (lost []string, wait time.Duration) {
+func (ps *WorkspaceServer) replaces(sessID string) (lost []lostID, wait time.Duration) {
 	ps.goneMu.Lock()
 	defer ps.goneMu.Unlock()
 	for id, g := range ps.gone {
@@ -139,47 +173,66 @@ func (ps *WorkspaceServer) takeOverLost(stream context.Context, sessID string) b
 		return false
 	}
 	lost, _ = ps.replaces(sessID)
-	for _, from := range lost {
-		if ps.Connected(from) {
-			ps.sessionBack(from) // as it was told that it is gone
-			continue
+	for _, id := range lost {
+		if ps.Connected(id.session) {
+			ps.sessionBack(id.session) // as it was told that it is gone
 		}
-		key := ""
-		ps.goneMu.Lock()
-		if g := ps.gone[from]; g != nil {
-			g.moved, key = true, g.key
-		}
-		ps.goneMu.Unlock()
-		ps.moveRequests(from, sessID, key)
 	}
+	ps.goneMu.Lock()
+	lost = slices.DeleteFunc(lost, func(id lostID) bool { return ps.gone[id] == nil })
+	for _, id := range lost {
+		ps.gone[id].moved = true // before the move, see fileCall
+	}
+	ps.goneMu.Unlock()
+	ps.moveRequests(lost, sessID)
 	return true
 }
 
-// moveRequests has a session wait for what another asked with the token key, and
-// for the answers that one may have missed. What was asked with another token
-// stays, as anybody of the account can name a session in a request. So do the
-// tasks the other was on: the new session's own commands are not judged by them.
-func (ps *WorkspaceServer) moveRequests(from, to, key string) {
-	if key == "" {
-		return
+// moveRequests has a session wait for what was asked on lost ones, and for the
+// answers those may have missed, each with the token it was asked with. The
+// tasks they were on stay behind: the new session's own commands are not judged
+// by them, and what moves still is.
+func (ps *WorkspaceServer) moveRequests(lost []lostID, to string) {
+	on := map[string]int64{}
+	for _, id := range lost {
+		on[id.session], _ = ps.mappedTask(id.session)
 	}
 	ps.confirmingMu.Lock()
 	defer ps.confirmingMu.Unlock()
 	ps.callsMu.Lock()
 	defer ps.callsMu.Unlock()
-	// An id asked again since is another command's: it must not get the answer.
-	again := map[string]bool{}
+	// Two commands asked under one id stay where they are: the answer to one
+	// would allow the other.
+	asked := map[string]*permissionCall{}
+	twice := map[string]bool{}
+	note := func(session string, call *permissionCall) {
+		if _, left := on[session]; !left && session != to {
+			return
+		}
+		id := call.p.RequestID
+		twice[id] = twice[id] || asked[id] != nil && asked[id] != call
+		asked[id] = call
+	}
 	for _, call := range ps.calls {
-		again[call.p.RequestID] = again[call.p.RequestID] || call.session == to
+		note(call.session, call)
+	}
+	for _, v := range ps.unheard {
+		if v.call != nil {
+			note(v.sessID, v.call)
+		}
+	}
+	moves := func(session string, call *permissionCall) bool {
+		return slices.Contains(lost, lostID{session, call.key}) && !twice[call.p.RequestID]
 	}
 	for _, call := range ps.calls {
 		// Not as another asking: one under way here still goes on.
-		if call.session == from && call.key == key && !again[call.p.RequestID] {
+		if moves(call.session, call) {
+			call.wasOn = append(call.wasOn, on[call.session])
 			call.session = to
 		}
 	}
 	for _, v := range ps.unheard {
-		if v.sessID == from && v.call != nil && v.call.key == key && !again[v.requestID] {
+		if v.call != nil && moves(v.sessID, v.call) {
 			v.sessID = to
 		}
 	}
@@ -191,7 +244,7 @@ func (ps *WorkspaceServer) sessionNow(ctx context.Context, sessID string) string
 	key := agentKey(ctx)
 	ps.goneMu.Lock()
 	defer ps.goneMu.Unlock()
-	for g := ps.gone[sessID]; g != nil && g.moved && g.key == key; g = ps.gone[sessID] {
+	for g := ps.gone[lostID{sessID, key}]; g != nil && g.moved; g = ps.gone[lostID{sessID, key}] {
 		sessID = g.next
 	}
 	return sessID
