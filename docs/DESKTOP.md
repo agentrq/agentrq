@@ -299,6 +299,12 @@ It should not — saved positions are checked against your current displays. If 
 happens, quit the app, delete its window state file from the data directory
 above, and relaunch.
 
+**A task an extension set up still runs.**
+The app no longer has extensions. What one set up on your server stays there and
+keeps running: a scheduled task, or an event's trigger. Uninstall your
+extensions before you update from a version that has them, or delete the task in
+its workspace and the trigger on the **Events** page.
+
 **Starting over.**
 Quit the app and delete its data directory. That clears the server URL, the
 session, mute settings and window position. It does not touch anything on your
