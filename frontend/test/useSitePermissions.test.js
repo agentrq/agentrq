@@ -12,10 +12,6 @@ describe('siteLabel', () => {
     expect(siteLabel('http://localhost:8080')).toBe('localhost:8080')
   })
 
-  it('names an Extension page by its Extension', () => {
-    expect(siteLabel('agentrq-ext://notes')).toBe('The notes extension')
-  })
-
   it('falls back to what it was given', () => {
     expect(siteLabel('not a url')).toBe('not a url')
     expect(siteLabel('about:blank')).toBe('about:blank')

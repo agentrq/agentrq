@@ -94,7 +94,7 @@ describe('noticeLinesFor', () => {
 
   // Published under their own licences, where the line would be false.
   it('leaves it off everything published separately', () => {
-    for (const path of ['cli/agentrq-ws/bin/agentrq-ws.js', 'plugins/chrome/popup.js', 'examples/extensions/digest/index.js', 'a.js', undefined]) {
+    for (const path of ['cli/agentrq-ws/bin/agentrq-ws.js', 'plugins/chrome/popup.js', 'a.js', undefined]) {
       expect(noticeLinesFor(path), path).toEqual(NOTICE_LINES)
     }
   })

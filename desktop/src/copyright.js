@@ -55,9 +55,9 @@ const thisYear = (line) => {
 
 /**
  * The licence line, on the AGPL parts of the repository. The daemon, the
- * installers and the built-in hooks are Apache-2.0 and carry that line instead. The CLI, the plugins
- * and the examples are published under their own licences with no line, and
- * either line in one of them would be false.
+ * installers and the built-in hooks are Apache-2.0 and carry that line instead. The CLI and the
+ * plugins are published under their own licences with no line, and either line
+ * in one of them would be false.
  */
 export const SPDX = 'SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial'
 export const SPDX_APACHE = 'SPDX-License-Identifier: Apache-2.0'

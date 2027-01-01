@@ -60,8 +60,6 @@ install:
 	@echo "Installing Dependencies..."
 	@cd backend && go mod download
 	@cd frontend && npm install
-	@# desktop/'s tests import from frontend/src, so the frontend's
-	@# dependencies have to be in place before this.
 	@cd desktop && npm install
 	@make hooks
 

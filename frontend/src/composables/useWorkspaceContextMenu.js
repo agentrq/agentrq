@@ -8,7 +8,7 @@ import { canFork, inactiveForks, isFork, mergeBlockedReason, parentName } from '
 /**
  * What a right-click on a sidebar workspace offers.
  *
- * The same shape as `useTaskContextMenu`, so `ContextMenu.vue` draws both. A
+ * The same shape as `TASK_MENU_ITEMS`, so `ContextMenu.vue` draws both. A
  * workspace offers Fork, and Merge forks once it has some; a fork offers a new task of its own, its agent's
  * terminal or a start of it, and Merge instead of Fork, because a fork cannot have forks of its
  * own and merging is the only way out of one. An archived workspace offers none

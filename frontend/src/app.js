@@ -103,14 +103,6 @@ export const routes = [
   { path: '/events/hooks/:id', component: () => import('./views/HookRegistrationView.vue'), meta: { remount: true } },
   { path: '/events/:id', component: () => import('./views/EventDetailView.vue'), meta: { remount: true } },
 
-  // Desktop-only in practice — the view renders nothing without the bridge, and
-  // the sidebar entry is hidden in the browser. The route lives here all the
-  // same, because this is the only route table and the desktop build mounts it.
-  { path: '/extensions', component: () => import('./desktop/ExtensionsView.vue') },
-  // A page an extension contributed. Addressed by owner and id, which is what
-  // the `ui` registry's owner scope already guarantees is unique.
-  { path: '/extensions/:name/:pageId', component: () => import('./desktop/ExtensionPageView.vue') },
-
   // Machines belong to the account rather than to a workspace, which is why
   // these sit beside /events rather than under /workspaces/:id.
   { path: '/machines', component: () => import('./views/MachinesView.vue') },

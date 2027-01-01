@@ -63,8 +63,6 @@ describe('routes', () => {
       '/events/:id',
       // Desktop-only in practice, but it lives in the one route table like
       // everything else — the desktop build mounts exactly this list.
-      '/extensions',
-      '/extensions/:name/:pageId',
       '/machines',
       '/machines/:id',
       '/pano',

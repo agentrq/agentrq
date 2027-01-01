@@ -22,7 +22,7 @@ index: the detail lives in `docs/agents/`, one note per subsystem.
 - `backend/` — Go backend (Fiber HTTP, GORM, MCP server)
 - `backend/addon` — the public API of **add-ons**, features an admin turns on, each in a repository of its own (Teams, Projects and Webhooks: [agentrq/agentrq-pro](https://github.com/agentrq/agentrq-pro)) and registered here and in `frontend/src/addons.js` (see [the note](docs/agents/addons.md))
 - `frontend/` — Vue3 frontend, and the single source of UI for **both** the web and desktop builds
-- `desktop/` — the code the desktop app (agentrq/agentrq-desktop, Tauri) builds from here: its renderer entry, the `window.agentrq` bridge contract and the extension host
+- `desktop/` — the code the desktop app (agentrq/agentrq-desktop, Tauri) builds from here: its renderer entry and the `window.agentrq` bridge contract
 - `daemon/` — `agentrqd`, which runs agents on somebody's machine. A **separate Go module**, wired in with a `replace` directive, and **Apache-2.0**: it must never import the AGPL `backend/`
 - `wasm-hooks/` — the built-in event hooks (WebAssembly, built for `wasip1`) and the Go SDK for writing one. A **separate Go module** and **Apache-2.0**, like `daemon/`. Not `hooks/`: a root folder by that name would ship inside the Gemini extension
 - `installers/` — the desktop and `agentrqd` install scripts (Apache-2.0); agentrq.com serves agentrq-landing's copy of each
@@ -43,8 +43,8 @@ Each line says what the note will stop you getting wrong.
 - **The desktop app lives in
   [agentrq/agentrq-desktop](https://github.com/agentrq/agentrq-desktop)**, with
   its notes. It pins this repository and builds `frontend/`,
-  `desktop/src/renderer`, `desktop/src/contract.js` and `desktop/src/main/extensions`
-  as they are, so a change there can break it; CI here cannot tell you.
+  `desktop/src/renderer` and `desktop/src/contract.js` as they are, so a change
+  there can break it; CI here cannot tell you.
 - **[Machines and the daemon](docs/agents/machines-and-daemon.md)** — `daemon/`,
   the machines pages, terminals. Why a reconnect must not kill the agents and a
   shutdown must; why the browser names no session; why the terminal socket
@@ -61,7 +61,7 @@ Each line says what the note will stop you getting wrong.
 - **[CoreMCP, and the supervisor workspace](docs/agents/coremcp-and-supervisor.md)**
   — `backend/internal/handler/coremcp/`, the account-wide server every account's
   auto-created "supervisor" workspace talks to. A new tool there is a change in
-  five places, all of them tested; a new resource or prompt is invisible
+  four places, all of them tested; a new resource or prompt is invisible
   to all of them and needs its own test instead.
 - **[WebMCP](docs/agents/webmcp.md)** — the tool catalogue mirrors
   `frontend/src/api.js` function for function, and a test fails when it stops

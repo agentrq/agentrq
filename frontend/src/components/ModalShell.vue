@@ -34,7 +34,7 @@ const props = defineProps({
   as: { type: String, default: 'div' },
   danger: Boolean,
   teleport: Boolean,
-  // A longer read, as an extension's install: 32rem rather than 28.
+  // A longer read, as a dialog with a second way out: 32rem rather than 28.
   wide: Boolean,
   // A form with much to fill in, as an issue report: 32rem, 48rem on a large screen.
   large: Boolean,

@@ -22,6 +22,8 @@ const ours = /^(?!.*[\\/](?:node_modules[\\/]|SessionTerminal))/
 const groups = [
   { name: 'terminal', test: /[\\/]node_modules[\\/]@xterm[\\/]/ },
   { name: 'app', tags: ['$initial'] },
+  // Read by the sign-in page and by a task's: in the group below, a task would bring the sign-in page.
+  { name: 'secret-fields', test: /[\\/]src[\\/]utils[\\/]secretFields\.js$/ },
   { name: 'sentry', test: /[\\/]node_modules[\\/]@sentry/ },
   { name: 'login', test: views('LoginView|LicenseLockedView') },
   { name: 'home', test: views('WorkspaceView|TaskListView') },

@@ -559,40 +559,6 @@
                   <component :is="tab.component" v-if="activeTab === tab.id && workspace" :workspace-id="workspaceId" :is-fork="isFork" @changed="addOnTabChanged" />
                 </template>
 
-                <!-- An extension's own tab.
-                     Never a component from the extension and never its markup:
-                     it returns the same node vocabulary everything else does,
-                     drawn with this application's controls. It cannot look like
-                     somebody else's software sitting inside this one, which is
-                     the only version of "an extension cannot break the design"
-                     that is a fact rather than a request. -->
-                <div v-if="isExtensionTab(activeTab)" class="space-y-6 animate-in fade-in slide-in-from-bottom-2 duration-300">
-                  <!-- Named, always. Once an extension can draw inputs, a tab
-                       can look like AgentRQ asking you for something. -->
-                  <div class="flex items-baseline justify-between gap-3 pb-4 border-b border-gray-100 dark:border-zinc-800">
-                    <h2 class="text-sm font-black text-gray-900 dark:text-white truncate">
-                      {{ extensionTabs.panel.value?.title || activeExtensionTab?.label }}
-                    </h2>
-                    <span class="shrink-0 text-[10px] font-bold uppercase tracking-wider text-gray-400 dark:text-zinc-500">
-                      {{ activeExtensionTab?.owner }} extension
-                    </span>
-                  </div>
-
-                  <p v-if="extensionTabs.error.value" class="text-[11px] text-amber-700 dark:text-amber-400">
-                    {{ extensionTabs.error.value }}
-                  </p>
-
-                  <div v-if="extensionTabs.panel.value" class="flex flex-col gap-3">
-                    <ExtensionNode v-for="(node, i) in extensionTabs.panel.value.nodes" :key="i" :node="node"
-                                   :values="extensionTabs.values"
-                                   @input="extensionTabs.setValue" @submit="extensionTabs.submit"
-                                   @action="extensionTabs.submit" />
-                  </div>
-                  <p v-else-if="!extensionTabs.error.value" class="text-[11px] text-gray-400 dark:text-zinc-500">
-                    Loading…
-                  </p>
-                </div>
-
               </div>
 
               <!-- Action Bar Footer -->
@@ -710,12 +676,6 @@ import FieldClash from '../components/FieldClash.vue';
 import { useEventBus } from '../useEventBus';
 import { ACTIONS_MESSAGE } from '../utils/adminRegions';
 import { goToField } from '../utils/forms';
-import {
-  entryForTab,
-  isExtensionTab,
-  useExtensionSettingsTabs,
-} from '../composables/useExtensionSettingsTabs';
-import ExtensionNode from '../components/ExtensionNode.vue';
 import { WHISPER_LANGUAGES } from '../utils/whisperLanguages';
 import { browserLanguageName } from '../composables/useNativeDictation';
 
@@ -762,25 +722,6 @@ const showActionBar = computed(() =>
   shouldShowSettingsActionBar(activeTab.value, workspace.value)
 );
 
-watch(activeTab, (tab) => {
-  // Drawn when the tab is opened, and again every time it is reopened. An
-  // extension's settings are its own state and can change underneath this
-  // screen — another window, its own background work — so a cached panel would
-  // be showing something that stopped being true.
-  if (isExtensionTab(tab)) extensionTabs.open(entryForTab(extensionTabs.entries.value, tab));
-  else extensionTabs.dismiss();
-});
-
-/**
- * The tabs extensions contribute here, for this workspace.
- *
- * Desktop only: with no bridge the list is empty and the divider never appears,
- * so the browser build is unchanged rather than showing an empty section.
- */
-const extensionTabs = useExtensionSettingsTabs();
-const activeExtensionTab = computed(() =>
-  extensionTabs.tabs.value.find((tab) => tab.id === activeTab.value) ?? null,
-);
 const fileInput = ref(null);
 const iconError = ref('');
 const showArchiveConfirm = ref(false);
@@ -953,9 +894,6 @@ const navItems = [
   { id: 'storage', label: 'Local Storage', icon: 'M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4m0 5c0 2.21-3.582 4-8 4s-8-1.79-8-4' }
 ];
 
-// Extensions follow a divider, always below the built-in tabs, so nothing the
-// application owns moves when something is installed.
-const EXTENSION_ICON = 'M11 4a2 2 0 114 0v1a1 1 0 001 1h3a1 1 0 011 1v3a1 1 0 01-1 1h-1a2 2 0 100 4h1a1 1 0 011 1v3a1 1 0 01-1 1h-3a1 1 0 01-1-1v-1a2 2 0 10-4 0v1a1 1 0 01-1 1H7a1 1 0 01-1-1v-3a1 1 0 00-1-1H4a2 2 0 110-4h1a1 1 0 001-1V7a1 1 0 011-1h3a1 1 0 001-1V4z';
 // Git Sync is offered only once an admin has set up GitHub or GitLab.
 const canGitSync = ref(false);
 const offerGitSync = () => gitHosts().then((h) => { canGitSync.value = h.github || h.gitlab; });
@@ -967,7 +905,6 @@ const addOnTabs = computed(() => workspaceSettingsTabs(addOns.value));
 const textNotices = computed(() => workspaceTextNotices(addOns.value));
 const sidebarTabs = computed(() => [
   ...withAddOnTabs(navItems, addOnTabs.value).filter((t) => t.id !== 'git' || canGitSync.value),
-  ...extensionTabs.tabs.value.map((tab, i) => ({ id: tab.id, label: tab.label, icon: EXTENSION_ICON, divider: i === 0 })),
   DANGER_TAB,
 ]);
 
@@ -1394,17 +1331,8 @@ async function clearLocalData({ quiet = false } = {}) {
 
 // The page is kept when the route moves to another workspace's settings, as a
 // fork's link to its parent's does.
-watch(workspaceId, async (id) => {
-  if (!id) return;
-  load();
-  // An extension's tab was drawn for the workspace just left: it is drawn again
-  // for this one, or left where this one has no such tab.
-  extensionTabs.dismiss();
-  await extensionTabs.load(id);
-  if (workspaceId.value !== id || !isExtensionTab(activeTab.value)) return;
-  const entry = entryForTab(extensionTabs.entries.value, activeTab.value);
-  if (entry) extensionTabs.open(entry);
-  else activeTab.value = 'general';
+watch(workspaceId, (id) => {
+  if (id) load();
 });
 
 onUnmounted(() => {
@@ -1415,8 +1343,6 @@ onUnmounted(() => {
 onMounted(() => {
   connect();
   load();
-  // After `load`, which is what resolves the workspace this screen is for.
-  extensionTabs.load(workspaceId.value);
   refreshLocalUsage();
   // Asked once, and the answer does not change what the app does — a cache that
   // gets evicted behaves exactly like one that was never written.

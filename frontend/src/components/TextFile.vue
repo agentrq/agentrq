@@ -27,7 +27,6 @@ const props = defineProps({
   src: { type: String, required: true },
   // What textFileKind says of it: markdown, csv, json, code or text.
   kind: { type: String, required: true },
-  workspaceId: { type: String, default: '' },
 })
 const emit = defineEmits(['too-large'])
 
@@ -73,7 +72,7 @@ load()
       <template v-if="text !== null">
         <pre v-if="view === 'source'" data-test="text-source" :class="PAGE" class="font-mono text-[13px] leading-relaxed whitespace-pre-wrap break-words">{{ text }}</pre>
         <!-- A file's lines are often wrapped by hand: a single newline is a space in it. -->
-        <MarkdownBody v-else-if="kind === 'markdown'" :text="text" :workspace-id="workspaceId" :breaks="false" :class="PAGE" class="text-[15px]" />
+        <MarkdownBody v-else-if="kind === 'markdown'" :text="text" :breaks="false" :class="PAGE" class="text-[15px]" />
         <!-- Lines stay whole, as their indentation means something: a long one scrolls the page
              sideways, whose scrollbar is in view and not below the last line. -->
         <pre v-else-if="kind !== 'csv'" data-test="text-code" class="rich-code w-max min-w-full !overflow-visible [tab-size:4]"><span class="rich-gutter" aria-hidden="true">{{ gutter }}</span><code>{{ code }}</code></pre>

@@ -14,7 +14,6 @@ import { describe, it, expect, afterEach } from 'vitest'
 import { createApp, h, nextTick } from 'vue'
 import { resolve } from 'node:path'
 import DeleteModal from '../src/components/DeleteModal.vue'
-import ExtensionNode from '../src/components/ExtensionNode.vue'
 import { BUTTON_ROW, CANCEL_BUTTON, DANGER_BUTTON, PRIMARY_BUTTON } from '../src/utils/formStyles'
 import { expectButtonRow } from './buttonRow'
 import { oddCancels, primariesNotLast, vueSources } from './formRules'
@@ -63,13 +62,5 @@ describe('the rows', () => {
   it('a delete dialog with a gentler way out keeps the confirm last', async () => {
     await mount(DeleteModal, { show: true, alternativeLabel: 'Archive instead' })
     expectButtonRow(document.querySelector('[data-test=modal-actions]'), { labels: ['Cancel', 'Archive instead', 'Delete'], primary: DANGER_BUTTON })
-  })
-
-  it('an extension\'s form submits from its right', async () => {
-    const el = await mount(ExtensionNode, { node: { type: 'form', action: 'save', submit: 'Save rules', children: [] }, values: {} })
-    const submit = el.querySelector('[data-test=extension-form-submit]')
-    expect(submit.className).toContain('self-end')
-    expect(submit.className).not.toContain('self-start')
-    expect(submit.className).toContain(PRIMARY_BUTTON)
   })
 })

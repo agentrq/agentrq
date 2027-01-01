@@ -113,7 +113,7 @@ async function copyLink() {
       <p v-if="gone" role="alert" class="p-8 text-sm font-bold text-white">File no longer available</p>
       <img v-else-if="isInlineImage(attachment)" :src="src" class="w-full h-full object-scale-down" @error="checkGone()" />
       <!-- Before the video: browsers send a TypeScript file as one. -->
-      <TextFile v-else-if="textKind && !tooLarge" :key="src" :src="src" :kind="textKind" :workspace-id="route.params.id" class="w-full h-full" @too-large="tooLarge = true" />
+      <TextFile v-else-if="textKind && !tooLarge" :key="src" :src="src" :kind="textKind" class="w-full h-full" @too-large="tooLarge = true" />
       <video v-else-if="media === 'video' && !unplayable" controls autoplay playsinline :src="src" class="w-full h-full" @error="cannotPlay()" />
       <div v-else-if="media === 'audio' && !unplayable" class="p-16 flex flex-col items-center gap-6">
         <div class="w-20 h-20 rounded-full bg-gray-900 dark:bg-white flex items-center justify-center shadow-lg">

@@ -56,11 +56,8 @@ describe('the window.agentrq contract', () => {
 
   it('cannot be changed by whoever reads it', () => {
     expect(Object.isFrozen(agentrq)).toBe(true)
-    expect(Object.isFrozen(agentrq.extensions)).toBe(true)
     expect(Object.isFrozen(agentrq.profiles.rename)).toBe(true)
     expect(Object.isFrozen(agentrq.profiles.rename.params)).toBe(true)
-    expect(Object.isFrozen(agentrq.extensions.entries.optional)).toBe(true)
-    expect(Object.isFrozen(agentrq.extensions.installLocal.options)).toBe(true)
   })
 })
 
@@ -68,26 +65,5 @@ describe('payloadOf', () => {
   it('keys positional arguments by their names, and sends nothing for none', () => {
     expect(payloadOf(agentrq.profiles.rename, ['p1', 'Work'])).toEqual({ id: 'p1', label: 'Work' })
     expect(payloadOf(agentrq.connection.get, [])).toEqual({})
-  })
-
-  it('fills an optional argument that was not given, and keeps one that was, null included', () => {
-    expect(payloadOf(agentrq.extensions.entries, ['task-menu'])).toEqual({ surface: 'task-menu', context: {} })
-    expect(payloadOf(agentrq.extensions.entries, ['page', { id: 't1' }])).toEqual({ surface: 'page', context: { id: 't1' } })
-    expect(payloadOf(agentrq.extensions.invoke, ['x', null])).toEqual({ target: 'x', context: null })
-  })
-
-  it('hands out a fresh default each time', () => {
-    const first = payloadOf(agentrq.extensions.entries, ['page'])
-    first.context.mutated = true
-    expect(payloadOf(agentrq.extensions.entries, ['page']).context).toEqual({})
-  })
-
-  it('spreads an options object into the payload, defaulting what it leaves out', () => {
-    expect(payloadOf(agentrq.extensions.installLocal, ['/x'])).toEqual({ path: '/x', grant: null, config: null })
-    expect(payloadOf(agentrq.extensions.installFromCatalogue, ['a/b', { grant: { tools: true } }])).toEqual({
-      fullName: 'a/b',
-      grant: { tools: true },
-      config: null,
-    })
   })
 })

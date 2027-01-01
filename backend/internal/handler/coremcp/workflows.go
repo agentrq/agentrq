@@ -21,12 +21,9 @@ import (
 // reachable one at a time; the graph they form was REST-only, which meant the
 // UI could show somebody a workflow that nothing else could build or take apart.
 //
-// The extension host is the caller that made that gap matter. An extension runs
-// on the desktop, so it is not running at three in the morning — it does not
-// need to be, as long as it can *configure* something that is. Standing work
-// outlives the process that set it up only if it can be created, revised and
-// removed through one API, and reconciliation in particular needs all three:
-// leaving a workflow behind on uninstall is worse than never creating it.
+// Standing work outlives whatever set it up only if it can be created, revised
+// and removed through one API, and keeping it in step with a description of it
+// needs all three.
 //
 // Each handler is a thin wrapper over the same controller method the REST API
 // calls, so an agent gets no path the UI does not have and no validation the UI
@@ -39,9 +36,8 @@ import (
 // `createWorkflowStep` and `deleteWorkflowStep` edit one node at a time, which
 // is what an agent adding a branch to an existing workflow wants.
 // `replaceWorkflowFromText` writes the whole graph from the indented document
-// the UI's text mode uses, which is what anything *declarative* wants — an
-// extension reconciling what it declared against what exists compares two
-// documents rather than diffing a graph node by node.
+// the UI's text mode uses, which is what anything *declarative* wants: it
+// compares two documents rather than diffing a graph node by node.
 //
 // Both go through the same controller and therefore the same rules; neither is a
 // shortcut past the other.

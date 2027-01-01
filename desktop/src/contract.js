@@ -12,9 +12,7 @@
  *
  * A member is one of three kinds:
  * - a **call** invokes `command` with one object, whose keys are `params`
- *   taken positionally, then each of `optional` (a positional parameter with a
- *   default), then each of `options` (fields of a trailing options object, with
- *   their defaults). Its arity is the number of `params`.
+ *   taken positionally.
  * - an **event** subscribes its one callback to `event` and returns an
  *   unsubscribe. Only the event's payload reaches the callback. With `initial`,
  *   it also invokes that command once and delivers its answer.
@@ -25,19 +23,9 @@
  * can make, never a handle to a shell object.
  */
 
-const call = (command, params = [], { optional, options } = {}) =>
-  Object.freeze({
-    kind: 'call',
-    command,
-    params: Object.freeze(params),
-    ...(optional && { optional: Object.freeze(optional) }),
-    ...(options && { options }),
-  })
+const call = (command, params = []) => Object.freeze({ kind: 'call', command, params: Object.freeze(params) })
 const event = (name, more = {}) => Object.freeze({ kind: 'event', event: name, ...more })
 const value = (type) => Object.freeze({ kind: 'value', type })
-
-/** Every install takes what the user agreed to as an options object. */
-const AGREED = Object.freeze({ grant: null, config: null })
 
 function freeze(tree) {
   for (const member of Object.values(tree)) {
@@ -179,121 +167,6 @@ export const agentrq = freeze({
     onNavigate: event('agentrq:navigate'),
   },
 
-  extensions: {
-    /**
-     * What is already known — the cached catalogue, and what is installed.
-     *
-     * Never searches. GitHub answers ten searches a minute unauthenticated, and
-     * spending that on somebody opening a screen would leave nothing for the
-     * person who actually asked.
-     *
-     * @returns {Promise<{index: object, installed: string[]}>}
-     */
-    state: call('extensions_state'),
-
-    /** Go and look again. A deliberate act, from a button. */
-    refresh: call('extensions_refresh'),
-
-    /**
-     * Pick a folder and read what is in it. Installs nothing.
-     *
-     * Two steps, because a grant is a question: this answers what the extension
-     * is and what it would be allowed to reach, and the screen that follows asks
-     * before anything is written. A single call would have to install first and
-     * ask afterwards, which is not a permission.
-     *
-     * @returns {Promise<{ok: boolean, cancelled?: boolean, reason?: string, path?: string, manifest?: object, compatible?: boolean, reasons?: string[], shortcutProblems?: string[]}>}
-     */
-    chooseFolder: call('extensions_choose_folder'),
-
-    /** Install what `chooseFolder` found, with what the user agreed to. */
-    installLocal: call('extensions_install_local', ['path'], { options: AGREED }),
-
-    /**
-     * Install a catalogue entry, named rather than described.
-     *
-     * Only the repository name crosses: the shell resolves it against its own
-     * index, so what gets downloaded is decided by what this app discovered,
-     * never by what the page says it discovered.
-     */
-    installFromCatalogue: call('extensions_install_catalogue', ['fullName'], { options: AGREED }),
-
-    /** Remove it, its settings, its grant and anything it scheduled. */
-    uninstall: call('extensions_uninstall', ['name']),
-
-    /** Stop it without removing it — including whatever it had scheduled. */
-    setEnabled: call('extensions_set_enabled', ['name', 'enabled']),
-
-    /** Save its settings and reload it, so it sees them. */
-    configure: call('extensions_configure', ['name', 'values']),
-
-    /**
-     * Change what it may answer when an agent asks permission to run something.
-     *
-     * `none`, `deny` or `decide`, never above what its manifest asked for. This
-     * is the switch that makes consent to be asked revocable without an
-     * uninstall — an extension refusing every tool call has to be stoppable by
-     * somebody who does not yet know it is the cause.
-     */
-    setHookConsent: call('extensions_set_hook_consent', ['name', 'level']),
-
-    /**
-     * Whether account-wide tools can be used.
-     *
-     * The supervisor needs an OAuth authorisation the app does not hold until
-     * somebody gives it — so this is a question the Extensions screen asks, and
-     * `authorize` is the button that answers it.
-     */
-    supervisor: call('extensions_supervisor'),
-
-    /** Ask the user to authorise account-wide access. Opens a window. */
-    authorize: call('extensions_authorize'),
-
-    /** Give it back. The next account-wide call asks again. */
-    deauthorize: call('extensions_deauthorize'),
-
-    /**
-     * What extensions contribute has changed underneath the app.
-     *
-     * The host disables an extension after three failures, and nothing about
-     * that involves a navigation — so a sidebar row and the key it holds would
-     * otherwise stay until the user happened to leave the Extensions screen.
-     */
-    onChanged: event('agentrq:extensions:changed'),
-
-    /**
-     * What extensions contribute to one surface, for this context.
-     *
-     * The context goes *out* rather than the entries coming *in*: an entry's
-     * `when(task)` is a function in the extension host, and a function cannot
-     * cross. Sending the task is what lets a menu row decide whether it belongs
-     * on this particular task instead of every one of them.
-     *
-     * **`context` must already be a plain object.** A Vue reactive task is a
-     * Proxy, which does not cross a process boundary, so the caller flattens it.
-     *
-     * `surface` is `page`, `workspace-action` or `task-menu`.
-     *
-     * @returns {Promise<Array<{owner: string, id: string, label: string, order: number}>>}
-     */
-    entries: call('extensions_entries', ['surface'], { optional: { context: {} } }),
-
-    /**
-     * The code for a drawer, named by format.
-     *
-     * Answers with text, which the page hands to a sandboxed frame to run —
-     * never to itself. Only a format crosses, so the page cannot name a file.
-     */
-    drawer: call('extensions_drawer', ['format']),
-
-    /**
-     * Run one, and get back what it wants drawn.
-     *
-     * @returns {Promise<{ok: boolean, view?: object|null, reason?: string}>}
-     */
-    invoke: call('extensions_invoke', ['target'], { optional: { context: {} } }),
-  },
-
   updates: {
     /** @returns {Promise<{status: string, detail: string, version: string, enabled: boolean}>} */
     get: call('update_get'),
@@ -324,12 +197,10 @@ export const agentrq = freeze({
     guest: value('string'),
     /** The View menu's Side Panel item, and its Cmd/Ctrl+\ accelerator. */
     onToggle: event('agentrq:side-panel:toggle'),
-    /** An Extension asking for the panel to show one of its pages, or a web page: its URL. */
+    /** The shell asking for the panel to show a web page: its URL. */
     onOpen: event('agentrq:side-panel:open'),
     /** Cmd/Ctrl+F pressed while the page in the panel has focus. */
     onFind: event('agentrq:side-panel:find'),
-    /** @returns {Promise<Array<{ owner: string, extension: string, id: string, label: string, url: string }>>} */
-    pages: call('side_panel_pages'),
     /** "Open in browser": the ordinary link rule decides what leaves. */
     openExternal: call('side_panel_open_external', ['url']),
     /** A page in the panel asking for a permission: `{ id, guestId, origin, permissions }`. */
@@ -378,16 +249,5 @@ export function members(tree = agentrq, prefix = '') {
 
 /** The object a call sends its command, for the arguments it was given. */
 export function payloadOf(member, args) {
-  const payload = {}
-  member.params.forEach((name, i) => (payload[name] = args[i]))
-  let next = member.params.length
-  // A default applies, as in a JS signature, only to what was not given.
-  const given = (value, fallback) => (value === undefined ? structuredClone(fallback) : value)
-  for (const [name, fallback] of Object.entries(member.optional ?? {})) {
-    payload[name] = given(args[next++], fallback)
-  }
-  for (const [name, fallback] of Object.entries(member.options ?? {})) {
-    payload[name] = given(args[next]?.[name], fallback)
-  }
-  return payload
+  return Object.fromEntries(member.params.map((name, i) => [name, args[i]]))
 }

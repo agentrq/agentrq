@@ -3,13 +3,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 /**
- * Splitting a message body so an extension can draw part of it.
- *
- * Until now a message went straight from `renderMarkdown` into `v-html`, and
- * nothing was consulted on the way — so a ```mermaid fence was a code block and
- * no extension could make it anything else. This is the seam that changes: a
- * body becomes a list of runs, and a run whose fence language somebody claimed
- * is handed to them instead of being rendered as code.
+ * Splitting a message body so part of it can be drawn: a body becomes a list
+ * of runs, and a fence in one of the languages asked for is a run of its own
+ * instead of being rendered as code.
  *
  * ## Splitting rather than post-processing the HTML
  *
@@ -26,7 +22,7 @@
  * lets a fence contain backticks — a diagram with a label in code ticks is not
  * exotic.
  *
- * An unclosed fence is deliberately **not** claimed. A message still being
+ * An unclosed fence is deliberately **not** taken. A message still being
  * streamed in ends mid-fence constantly, and drawing a half-written diagram
  * that flickers into shape is worse than showing the text until it is finished.
  */
@@ -35,16 +31,16 @@
 const FENCE = /^([ \t]{0,3})(`{3,})[ \t]*([A-Za-z0-9_+-]*)[ \t]*$/;
 
 /**
- * Splits a body into markdown runs and claimed fenced blocks.
+ * Splits a body into markdown runs and the fences in `languages`. Every message
+ * goes through it, so one with no fence at all (most of them) is not split.
  *
  * @param {string} text
- * @param {string[]} languages  Lowercased languages somebody has claimed.
+ * @param {string[]} languages  The fence languages to take out.
  * @returns {Array<{type: 'markdown', text: string} | {type: 'block', language: string, source: string, fence: string}>}
  */
-export function splitFences(text, languages = []) {
+export function splitFences(text, languages) {
   const body = String(text ?? '');
-  const claimed = new Set(languages.map((language) => String(language).toLowerCase()));
-  if (claimed.size === 0 || !body) return body ? [{ type: 'markdown', text: body }] : [];
+  if (!body.includes('```')) return body ? [{ type: 'markdown', text: body }] : [];
 
   const lines = body.split('\n');
   const segments = [];
@@ -57,7 +53,7 @@ export function splitFences(text, languages = []) {
 
   for (let i = 0; i < lines.length; i += 1) {
     const opener = FENCE.exec(lines[i]);
-    if (!opener || !claimed.has(opener[3].toLowerCase())) {
+    if (!opener || !languages.includes(opener[3].toLowerCase())) {
       run.push(lines[i]);
       continue;
     }
@@ -100,14 +96,4 @@ function stripIndent(line, width) {
   let cut = 0;
   while (cut < width && (line[cut] === ' ' || line[cut] === '\t')) cut += 1;
   return line.slice(cut);
-}
-
-/**
- * Whether a body holds anything worth asking an extension about.
- *
- * Every message is checked, so this has to be cheap and is: a body with no
- * backticks at all — most of them — never reaches the splitter.
- */
-export function mayHaveBlocks(text, languages = []) {
-  return languages.length > 0 && String(text ?? '').includes('```');
 }

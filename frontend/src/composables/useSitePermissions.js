@@ -6,7 +6,7 @@
  * The words for the desktop side panel's permission questions and its Site
  * permissions list.
  *
- * The main process decides and remembers (`desktop/src/main/side-panel/`);
+ * The desktop app decides and remembers;
  * this only says it. Kept as plain functions so what a person reads before
  * letting a site use their camera is tested word for word.
  */
@@ -29,17 +29,10 @@ export const PERMISSIONS = {
   'speaker-selection': { name: 'Speakers', ask: 'choose your speakers' },
 };
 
-const EXTENSION_PROTOCOL = 'agentrq-ext:';
-
-/**
- * Who is asking, the way a person would say it: the site's host, or the
- * Extension by name for one of an Extension's own pages.
- */
+/** Who is asking, the way a person would say it: the site's host. */
 export function siteLabel(origin) {
   try {
-    const url = new URL(String(origin ?? ''));
-    if (url.protocol === EXTENSION_PROTOCOL) return `The ${url.host} extension`;
-    return url.host || String(origin);
+    return new URL(String(origin ?? '')).host || String(origin);
   } catch {
     return String(origin ?? '');
   }

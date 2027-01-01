@@ -3,10 +3,8 @@
 > Read before changing anything under `desktop/` — or any frontend code, since the desktop app renders all of it. The app itself is in [agentrq/agentrq-desktop](https://github.com/agentrq/agentrq-desktop), with its own notes; user-facing docs are [`docs/DESKTOP.md`](../DESKTOP.md).
 
 The desktop app (Tauri) lives in agentrq-desktop, which pins this repository and
-builds from it: `frontend/`, the renderer entry in `desktop/src/renderer`, the
-bridge contract in `desktop/src/contract.js`, and the extension host in
-`desktop/src/main/extensions` and `desktop/src/main/side-panel`. **CI here cannot
-see it break**: a change to any of those reaches the app when agentrq-desktop
+builds from it: `frontend/`, the renderer entry in `desktop/src/renderer` and the
+bridge contract in `desktop/src/contract.js`. **CI here cannot see it break**: a change to any of those reaches the app when agentrq-desktop
 moves its pin, which it does by itself on each release here, and fails there.
 A release that changes `desktop/` code waits there for a review, since it may
 need porting to Tauri. No workflow here runs `desktop/`'s tests

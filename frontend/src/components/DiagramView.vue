@@ -19,11 +19,10 @@
 
   <!-- The drawing, and only the drawing. Everything around it is the block's,
        which is what keeps a diagram looking like every other block on the page. -->
-  <div v-else-if="frame" class="px-4 py-3 overflow-x-auto custom-scrollbar">
-    <DrawerFrame :key="frame" :src="frame" :url="url" :source="source" :wide="wide" :light="light" @failed="$emit('failed', $event)" />
+  <div v-else class="px-4 py-3 overflow-x-auto custom-scrollbar">
+    <!-- A frame per source, so a late answer about the last one is not taken for this one's. -->
+    <DrawerFrame :key="`${frame} ${source}`" :src="frame" :source="source" :wide="wide" :light="light" @failed="$emit('failed', $event)" />
   </div>
-
-  <p v-else class="px-3 py-2.5 text-[11px] text-gray-400 dark:text-zinc-500">Drawing…</p>
 </template>
 
 <script setup>
@@ -40,8 +39,7 @@ const props = defineProps({
   view: { type: String, required: true },
   source: { type: String, required: true },
   error: { type: String, default: '' },
-  frame: { type: String, default: '' },
-  url: { type: String, default: '' },
+  frame: { type: String, required: true },
   wide: Boolean,
   light: Boolean,
 });

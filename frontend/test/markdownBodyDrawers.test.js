@@ -2,12 +2,11 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
-import { createApp, h, nextTick } from 'vue';
+import { afterEach, describe, it, expect } from 'vitest';
+import { createApp, h, nextTick, ref } from 'vue';
 import { createPinia } from 'pinia';
 
 import MarkdownBody from '../src/components/MarkdownBody.vue';
-import { resetRenderers } from '../src/composables/useExtensionRenderers';
 
 const fence = (language, body) => ['```' + language, body, '```'].join('\n');
 
@@ -17,26 +16,20 @@ let el;
 async function mount(text) {
   el = document.createElement('div');
   document.body.appendChild(el);
-  app = createApp({ render: () => h(MarkdownBody, { text, workspaceId: 'ws1' }) });
+  app = createApp({ render: () => h(MarkdownBody, { text: typeof text === 'function' ? text() : text }) });
   app.use(createPinia());
   app.mount(el);
   await new Promise((resolve) => setTimeout(resolve, 30));
   await nextTick();
 }
 
-beforeEach(() => {
-  resetRenderers();
-});
-
 afterEach(() => {
   app?.unmount();
   el?.remove();
-  delete window.agentrq;
 });
 
 describe('a message body with mermaid and math in it', () => {
-  // On the web: no extensions bridge at all.
-  it('draws both in sandboxed frames of their own, without any extension', async () => {
+  it('draws both in sandboxed frames of their own', async () => {
     await mount(['Before.', fence('mermaid', 'graph TD;\n  A-->B;'), 'Between.', fence('math', 'a^2+b^2=c^2'), 'After.'].join('\n\n'));
 
     const frames = [...el.querySelectorAll('iframe')];
@@ -104,24 +97,43 @@ describe('a message body with mermaid and math in it', () => {
     expect(el.querySelector('pre code').textContent).toContain('securityLevel');
   });
 
-  // An installed mermaid extension is not consulted; other languages still are.
-  it('asks no extension about mermaid, and still asks about the rest', async () => {
-    const invoke = vi.fn(async () => ({ ok: true, view: { nodes: [{ type: 'text', value: 'drawn by the extension' }] } }));
-    window.agentrq = {
-      extensions: {
-        entries: vi.fn(async () => [
-          { owner: 'mermaid-agentrq', id: 'mermaid', language: 'mermaid' },
-          { owner: 'vega-agentrq', id: 'vega', language: 'vega' },
-        ]),
-        invoke,
-      },
-    };
+  it('leaves a fence in any other language as code', async () => {
+    await mount([fence('mermaid', 'graph TD;'), fence('vega', '{"a": 1}')].join('\n\n'));
 
-    await mount([fence('mermaid', 'graph TD;'), fence('vega', '{}')].join('\n\n'));
+    expect([...el.querySelectorAll('iframe')].map((frame) => frame.getAttribute('src'))).toEqual(['/drawers/mermaid.html']);
+    expect(el.querySelector('pre code').textContent).toContain('"a": 1');
+  });
 
-    expect(invoke).toHaveBeenCalledTimes(1);
-    expect(invoke.mock.calls[0][1]).toMatchObject({ language: 'vega' });
-    expect(el.querySelector('iframe').getAttribute('src')).toBe('/drawers/mermaid.html');
-    expect(el.textContent).toContain('drawn by the extension');
+  it('says why a drawing failed, shows its source, and draws the next one', async () => {
+    const text = ref(fence('math', '\\frac{a'));
+    await mount(() => text.value);
+
+    const frame = el.querySelector('iframe');
+    window.dispatchEvent(new MessageEvent('message', { source: frame.contentWindow, data: { type: 'failed', reason: 'Expected a brace' } }));
+    await nextTick();
+    expect(el.querySelector('iframe')).toBeNull();
+    expect(el.textContent).toContain('Expected a brace');
+    expect(el.textContent).toContain('\\frac{a');
+
+    text.value = fence('math', '\\frac{a}{b}');
+    await nextTick();
+    await nextTick();
+    expect(el.textContent).not.toContain('Expected a brace');
+    expect(el.querySelector('iframe').getAttribute('src')).toBe('/drawers/math.html');
+  });
+
+  it('takes no late answer about the last source for the new one', async () => {
+    const text = ref(fence('math', '\\frac{a'));
+    await mount(() => text.value);
+    const last = el.querySelector('iframe').contentWindow;
+
+    text.value = fence('math', '\\frac{a}{b}');
+    await nextTick();
+    await nextTick();
+    window.dispatchEvent(new MessageEvent('message', { source: last, data: { type: 'failed', reason: 'Expected a brace' } }));
+    await nextTick();
+
+    expect(el.textContent).not.toContain('Expected a brace');
+    expect(el.querySelector('iframe')).not.toBeNull();
   });
 });

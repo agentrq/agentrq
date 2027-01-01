@@ -81,11 +81,10 @@ the per-workspace server) — the supervisor builds the wiring, the workers fire
 it.
 
 The workflow tools are the same wiring named and drawn as one graph. They exist
-on MCP rather than REST alone because *reconciliation* needs them: a desktop
-extension declares the standing work it wants, and the host creates what is
-missing, revises what has drifted and removes what the extension dropped. All
-three are needed, and the third is the one that makes an uninstall clean — the
-tools mirror the REST surface one-to-one for exactly that reason.
+on MCP rather than REST alone because *reconciliation* needs them: an agent that
+keeps standing work in step with a description of it creates what is missing,
+revises what has drifted and removes what was dropped. All three are needed, so
+the tools mirror the REST surface one-to-one.
 `workflows.replaceFromText` is the declarative half of the pair: two documents
 compare where a graph would have to be diffed node by node.
 

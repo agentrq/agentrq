@@ -21,7 +21,7 @@
  */
 import { computed, defineComponent, h } from 'vue';
 
-import ExtensionNode from './ExtensionNode.vue';
+import DiagramBlock from './DiagramBlock.vue';
 import { renderMarkdown } from '../utils/markdown';
 import { splitFences } from '../utils/markdownBlocks';
 import { BUILT_IN_DRAWERS, builtInBlock } from '../drawers/builtIn';
@@ -36,8 +36,8 @@ const DraftBlock = defineComponent({
   props: { text: { type: String, required: true } },
   setup(blockProps) {
     return () => h('div', splitFences(blockProps.text, BUILT_IN_DRAWERS).map((segment) => {
-      const node = segment.type === 'block' && builtInBlock(segment.language, segment.source);
-      if (node) return h(ExtensionNode, { node });
+      const diagram = segment.type === 'block' && builtInBlock(segment.language, segment.source);
+      if (diagram) return h(DiagramBlock, { format: diagram.format, source: diagram.source });
       return h('div', { innerHTML: renderMarkdown(segment.type === 'block' ? segment.fence : segment.text) });
     }));
   },

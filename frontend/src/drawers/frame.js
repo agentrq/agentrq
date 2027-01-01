@@ -5,8 +5,7 @@
 /**
  * What runs inside a built-in drawer's frame: receive, draw, measure, report.
  *
- * The same messages as an extension's drawer frame (`ready`, then `draw` in and
- * `drawn` or `failed` out), so `DrawerFrame.vue` hosts either one unchanged.
+ * It posts `ready`, then takes `draw` and answers `drawn` or `failed`.
  * Only the page that framed this document is listened to.
  */
 export function serveDrawer(draw, { win = window, doc = document } = {}) {
