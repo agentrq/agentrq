@@ -165,6 +165,38 @@ export function mergeBlockedReason(fork) {
   return n > 0 ? unfinishedLabel(n) : '';
 }
 
+/**
+ * A workspace's forks that can go: the agent offline and no task unfinished.
+ * A fork whose agent is online is left out even when idle, as a merge stops it.
+ */
+export function inactiveForks(parent, workspaces = []) {
+  return workspaces
+    .filter((w) => isFork(w) && String(w.forkOfId) === String(parent?.id) && !w.agentConnected && !mergeBlockedReason(w))
+    .sort(byName);
+}
+
+const countOf = (n, one) => `${n} ${n === 1 ? one : `${one}s`}`;
+
+/** What the confirmation of Merge forks says will happen. */
+export function mergeForksConfirmMessage(forks, parent, deleteFolders = false) {
+  const one = forks.length === 1;
+  const moves = `${countOf(forks.length, 'inactive fork')} ${one ? 'is' : 'are'} removed, and ${one ? 'its' : 'their'} tasks move back to ${parent}.`;
+  if (!forks.some((f) => f.workingDirectory)) return moves;
+  return `${moves} ${deleteFolders
+    ? 'Folders on the machines are deleted with any uncommitted changes, and their git branches are kept. A folder that cannot be deleted now is left as it is.'
+    : 'Folders on the machines are left as they are.'}`;
+}
+
+/** The toast after Merge forks. */
+export function mergedForksMessage({ merged, movedTasks }, parent) {
+  return `Merged ${countOf(merged, 'fork')} into ${parent}: ${countOf(movedTasks, 'task')} moved back`;
+}
+
+/** The toast beside it, as a toast cuts a longer text: the folders it could not delete. */
+export function keptFoldersMessage(n) {
+  return `${countOf(n, 'folder')} could not be deleted and ${n === 1 ? 'was' : 'were'} kept`;
+}
+
 /** What the merge confirmation says will happen. */
 export function mergeConfirmMessage(fork, parent, deleteFolder = false) {
   const n = fork?.taskCount;
@@ -193,7 +225,7 @@ export function mergedMessage(movedTasks, parent) {
  * @param {object} deps
  * @param {{ push: Function }} deps.router
  * @param {{ fetchWorkspaces: Function, workspaces: Array }} deps.store
- * @param {{ notifySuccess: Function, notifyError: Function }} deps.toasts
+ * @param {{ notifySuccess: Function, notifyInfo: Function, notifyError: Function }} deps.toasts
  */
 export function useForkActions({
   router,
@@ -207,6 +239,8 @@ export function useForkActions({
     forking: null,
     forkName: '',
     merging: null,
+    // The parent whose inactive forks are being merged, and those forks.
+    mergingForks: null,
     busy: false,
   });
 
@@ -286,5 +320,66 @@ export function useForkActions({
     }
   }
 
-  return { state, startFork, cancelFork, confirmFork, startMerge, cancelMerge, confirmMerge };
+  /** Opens the confirmation of Merge forks, unless none of them is inactive. */
+  function startMergeForks(parent) {
+    const forks = inactiveForks(parent, store.workspaces);
+    if (forks.length) state.mergingForks = { parent, forks };
+  }
+
+  function cancelMergeForks() {
+    state.mergingForks = null;
+  }
+
+  /**
+   * Merges one fork, its folder deleted only if it can be: a refusal is tried
+   * again with the folder kept, and one for another reason is refused again.
+   */
+  async function mergeOne(fork, deleteFolder) {
+    try {
+      return { ...(await mergeFork(fork.id, { deleteFolder })), keptFolder: false };
+    } catch (err) {
+      if (!deleteFolder || err.status !== 409) throw err;
+      return { ...(await mergeFork(fork.id, { deleteFolder: false })), keptFolder: true };
+    }
+  }
+
+  /**
+   * Merges the confirmed forks one after another, then goes to the parent. One
+   * that fails stops no other and is named, as is one whose agent came online
+   * or that was given a task while the dialog was open: it is not merged.
+   */
+  async function confirmMergeForks(deleteFolders = false) {
+    if (!state.mergingForks || state.busy) return null;
+    const { parent, forks } = state.mergingForks;
+    state.busy = true;
+    const done = { merged: 0, movedTasks: 0, keptFolders: 0 };
+    const failed = [];
+    try {
+      for (const fork of forks) {
+        try {
+          if (!inactiveForks(parent, store.workspaces).some((f) => f.id === fork.id)) throw new Error('it is no longer inactive');
+          const res = await mergeOne(fork, deleteFolders && !!fork.workingDirectory);
+          done.merged += 1;
+          done.movedTasks += Number(res.movedTasks) || 0;
+          if (res.keptFolder) done.keptFolders += 1;
+        } catch (err) {
+          failed.push(`${fork.name}: ${err.message}`);
+        }
+      }
+      state.mergingForks = null;
+      if (done.merged) toasts.notifySuccess(mergedForksMessage(done, parent.name));
+      if (done.keptFolders) toasts.notifyInfo(keptFoldersMessage(done.keptFolders));
+      if (failed.length) toasts.notifyError(`${countOf(failed.length, 'fork')} not merged. ${failed.join('; ')}`);
+      await store.fetchWorkspaces();
+      if (done.merged) router.push(`/workspaces/${parent.id}`);
+      return { ...done, failed };
+    } finally {
+      state.busy = false;
+    }
+  }
+
+  return {
+    state, startFork, cancelFork, confirmFork, startMerge, cancelMerge, confirmMerge,
+    startMergeForks, cancelMergeForks, confirmMergeForks,
+  };
 }
