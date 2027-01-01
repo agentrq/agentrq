@@ -15,6 +15,8 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 	"gorm.io/gorm/utils"
+
+	"github.com/agentrq/agentrq/backend/internal/repository/budget"
 )
 
 const (
@@ -26,7 +28,8 @@ const (
 // Logger writes GORM's log through zlog, at GORM's default level. A lookup
 // that finds no row is not logged: it is an expected outcome, which the
 // repository returns as ErrNotFound. A failed query is also reported to
-// Sentry, when it is on, unless its caller cancelled it.
+// Sentry, when it is on, unless its caller cancelled it or planned its end
+// (budget.With).
 var Logger logger.Interface = gormLogger{level: logger.Warn}
 
 type gormLogger struct {
@@ -90,6 +93,11 @@ func (l gormLogger) Trace(ctx context.Context, begin time.Time, fc func() (strin
 	switch {
 	case err != nil && l.level >= logger.Error && retried(ctx, err):
 		ev, msg = zlog.Debug().Err(err), "query failed, tried again"
+	case err != nil && budget.Stopped(ctx, err):
+		if l.level < logger.Warn {
+			return
+		}
+		ev, msg = zlog.Warn().Err(err), "query stopped, its planned time was up"
 	// A refused statement was never sent: the lapse is logged once, by the
 	// node lease.
 	case err != nil && l.level >= logger.Error && !errors.Is(err, gorm.ErrRecordNotFound) && !errors.Is(err, ErrRefused):
