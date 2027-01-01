@@ -5,20 +5,22 @@
 -->
 
 <template>
-  <section v-if="links.total" class="border border-gray-200 dark:border-zinc-700 rounded-sm bg-white dark:bg-zinc-900 overflow-hidden min-w-0"
+  <section v-if="total || waits" class="border border-gray-200 dark:border-zinc-700 rounded-sm bg-white dark:bg-zinc-900 overflow-hidden min-w-0"
            :class="pinned ? ['flex-col', folded ? '' : 'w-52'] : 'w-full'" data-testid="task-links" data-message-links :data-pinned="pinned || null">
     <button type="button" @click="expanded = !expanded" :aria-expanded="expanded" :title="folded ? 'Links' : null"
             class="w-full shrink-0 flex items-center gap-2 px-3 py-1.5 text-left bg-gray-50 dark:bg-zinc-800/80 hover:bg-gray-100 dark:hover:bg-zinc-800 transition-colors min-w-0"
             data-testid="task-links-toggle">
       <svg class="w-3.5 h-3.5 shrink-0 text-gray-500 dark:text-zinc-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" :d="LINK_ICON" /></svg>
       <span v-if="!folded" class="text-[10px] font-semibold text-gray-800 dark:text-zinc-200 shrink-0">Links</span>
-      <span class="text-[9px] font-semibold text-gray-500 dark:text-zinc-400 shrink-0" data-testid="task-links-count">{{ links.total }}</span>
+      <span class="text-[9px] font-semibold text-gray-500 dark:text-zinc-400 shrink-0" data-testid="task-links-count">{{ total || '' }}</span>
       <span v-if="!pinned" class="text-[11px] text-gray-600 dark:text-zinc-400 truncate min-w-0" data-testid="task-links-summary">· {{ summary }}</span>
       <span v-if="!folded" class="flex-1"></span>
       <svg v-if="!folded" class="w-3 h-3 shrink-0 text-gray-400 dark:text-zinc-500 transition-transform" :class="expanded ? 'rotate-180' : ''" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" /></svg>
     </button>
 
     <div v-if="expanded" class="p-3 overflow-y-auto flex flex-col gap-2 min-w-0" :class="pinned ? 'min-h-0' : 'max-h-[45vh]'" data-testid="task-links-body">
+      <TaskBlockers :task="task" :workspace-id="workspaceId" :blocked-by="blockedBy" :blocks="blocks" :read-only="readOnly" :pinned="pinned"
+                    @changed="(res) => emit('changed', res)" @stale="emit('stale')" @follow="emit('follow')" />
       <div v-for="group in links.groups" :key="group.kind" class="min-w-0" :data-testid="`task-links-${group.kind}`">
         <span class="text-[9px] font-semibold uppercase tracking-wider text-gray-400 dark:text-zinc-500">{{ group.label }}</span>
         <ul class="mt-1 flex gap-1.5 min-w-0" :class="pinned ? 'flex-col' : 'flex-wrap'">
@@ -50,7 +52,8 @@
  * messages (with Slack's mark), an add-on's pages (with the app's mark), Pano
  * docs, other tasks and the rest, so none has to be dug out of a long
  * conversation. The Pano docs linked to the task are listed too, mentioned or
- * not.
+ * not. First come the tasks it waits on and those that need it, which are
+ * changed here.
  *
  * Pinned, it is a small note over the conversation's corner, open until folded
  * to just its icon and count.
@@ -60,7 +63,9 @@
 import { computed, ref } from 'vue';
 import { linkPaths, useAddOns } from '../addons';
 import { useServerOrigins } from '../composables/useServerOrigins';
+import { blockedByLabel, mayChangeWaits } from '../composables/useTaskBlockers';
 import { LINK_ICON, LINK_MARKS as MARKS, taskLinks } from '../composables/useTaskLinks';
+import TaskBlockers from './TaskBlockers.vue';
 
 const props = defineProps({
   task: { type: Object, required: true },
@@ -68,9 +73,14 @@ const props = defineProps({
   pinned: { type: Boolean, default: false },
   // The Pano docs linked to the task, which the conversation may never name.
   panoDocs: { type: Array, default: () => [] },
+  // TaskBlockers' own.
+  workspaceId: { type: String, default: '' },
+  blockedBy: { type: Array, default: () => [] },
+  blocks: { type: Array, default: () => [] },
+  readOnly: { type: Boolean, default: false },
 });
 
-const emit = defineEmits(['follow']);
+const emit = defineEmits(['follow', 'changed', 'stale']);
 
 const chip = 'max-w-full px-1.5 py-0.5 rounded border border-gray-200 dark:border-zinc-700 text-[11px] text-gray-700 dark:text-zinc-300 hover:border-gray-400 dark:hover:border-zinc-500 hover:text-gray-900 dark:hover:text-zinc-100 transition-colors';
 
@@ -84,6 +94,18 @@ const origin = useServerOrigins();
 
 // The add-ons that are on may serve pages of their own it lists, such as an issue.
 const addOns = useAddOns();
-const links = computed(() => taskLinks(props.task, { origin: origin.value, taskId: props.taskId, panoDocs: props.panoDocs, linkPaths: linkPaths(addOns.value) }));
-const summary = computed(() => links.value.groups.flatMap((g) => g.links.map((l) => l.label)).join(' · '));
+const links = computed(() => taskLinks(props.task, { origin: origin.value, taskId: props.taskId, panoDocs: props.panoDocs, linkPaths: linkPaths(addOns.value), linked: [...props.blockedBy, ...props.blocks].map((t) => t.id) }));
+const total = computed(() => links.value.total + props.blockedBy.length + props.blocks.length);
+// With nothing to list it still is where a task is made to wait.
+const waits = computed(() => !props.readOnly && mayChangeWaits(props.task));
+const summary = computed(() => {
+  const { task, blockedBy, blocks } = props;
+  const label = blockedBy.length ? blockedByLabel(task, blockedBy) : '';
+  return [
+    // Only "Waiting on 2" has its number already.
+    label && (/\d$/.test(label) ? label : `${label} ${blockedBy.length}`),
+    blocks.length && `Needed by ${blocks.length}`,
+    ...links.value.groups.flatMap((g) => g.links.map((l) => l.label)),
+  ].filter(Boolean).join(' · ') || 'None yet';
+});
 </script>

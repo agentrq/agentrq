@@ -293,14 +293,15 @@ export function classifyLink(link, origin, linkPaths = []) {
 /**
  * A task's links, grouped and de-duplicated, each in the order it first
  * appears, under the first title any mention of it gives. A link to the task
- * itself is left out. The Pano docs linked to the task come first among its
- * Pano links, by their title, whether or not the conversation mentions them.
+ * itself, or to one of `linked`, the tasks listed apart, is left out. The Pano
+ * docs linked to the task come first among its Pano links, by their title,
+ * whether or not the conversation mentions them.
  *
  * @param {{ body?: string, messages?: Array<{ text?: string }> }} task
- * @param {{ origin: string|string[], taskId?: string, panoDocs?: Array<{ id: string, title: string }>, linkPaths?: Array<{ kind: string, pattern: RegExp }> }} context
+ * @param {{ origin: string|string[], taskId?: string, panoDocs?: Array<{ id: string, title: string }>, linkPaths?: Array<{ kind: string, pattern: RegExp }>, linked?: string[] }} context
  * @returns {{ total: number, groups: Array<{ kind: string, label: string, links: object[] }> }}
  */
-export function taskLinks(task, { origin, taskId, panoDocs = [], linkPaths = [] }) {
+export function taskLinks(task, { origin, taskId, panoDocs = [], linkPaths = [], linked = [] }) {
   const links = [...linksInText(task?.body), ...(task?.messages || []).flatMap(messageLinks)];
   // Each listed link by kind and key, and whether its label is a title.
   const seen = new Map();
@@ -313,7 +314,7 @@ export function taskLinks(task, { origin, taskId, panoDocs = [], linkPaths = [] 
   }
   for (const link of links) {
     const found = classifyLink(link, origin, linkPaths);
-    if (!found || (found.kind === 'task' && found.taskId === taskId)) continue;
+    if (!found || (found.kind === 'task' && (found.taskId === taskId || linked.includes(found.taskId)))) continue;
     const titled = Boolean(readableText(link));
     const listed = seen.get(`${found.kind} ${found.key}`);
     if (listed) {
