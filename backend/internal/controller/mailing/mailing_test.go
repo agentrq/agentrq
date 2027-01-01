@@ -144,10 +144,14 @@ func (w *world) server(setUp bool) *controller {
 		Admins:   appadmins.New(conn{w.db}),
 	})
 	repo := mailings.New(conn{w.db}, func() addon.Accounts { return addontest.Accounts{} }, w.news)
+	var asked addon.News
+	if w.news != nil {
+		asked = *w.news
+	}
 	return New(Params{
 		Mail: sender, Repository: repo, NextID: func() int64 { return w.ids.Add(1) }, SetUp: setUp,
 		Secret: "secret", BaseURL: "https://agentrq.example.com",
-		KeptOut: func(context.Context, int64) bool { return false }, NewsToAll: w.news != nil && w.news.Everybody,
+		KeptOut: func(context.Context, int64) bool { return false }, NewsToAll: asked.Everybody, NewsSender: asked.Sender, NewsLacks: asked.Lacks,
 	}).(*controller)
 }
 

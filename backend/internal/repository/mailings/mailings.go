@@ -69,7 +69,8 @@ type Repository interface {
 	// there is no such account.
 	EndNews(ctx context.Context, userID int64) (ended bool, err error)
 	// Start writes a row for every account the draft's kind goes to and marks
-	// the admin's draft started, once: ErrNotFound, ErrStarted or ErrNobody.
+	// the admin's draft started, once: ErrNotFound, ErrStarted, ErrNobody or
+	// ErrNotReady. The last two leave the draft as it was.
 	Start(ctx context.Context, id, adminID int64) (model.Mailing, error)
 	// Stop ends a started mailing's sending: its open rows stay unsent.
 	Stop(ctx context.Context, id int64) error
@@ -326,6 +327,9 @@ func (r *repository) Start(ctx context.Context, id, adminID int64) (model.Mailin
 		var err error
 		if m, err = get(tx, id); err != nil {
 			return err
+		}
+		if m.Kind == model.MailingNews && r.news != nil && r.news.Lacks != "" {
+			return ErrNotReady
 		}
 		var total int64
 		if err := r.each(tx, m.Kind, func(ids []int64) error {

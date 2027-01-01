@@ -753,7 +753,10 @@ func New(cfg Config) (*App, error) {
 	// One at a time on a server: an account's export, or the file of an import.
 	bigWork := bigwork.New(1)
 	askedNews := addOnNews(addOns)
-	newsToAll := askedNews != nil && askedNews.Everybody
+	var newsIs addon.News
+	if askedNews != nil {
+		newsIs = *askedNews
+	}
 	mailingsRepo := mailingsrepo.New(db, kept.Store, askedNews)
 	var news crud.News
 	if askedNews != nil {
@@ -761,7 +764,7 @@ func New(cfg Config) (*App, error) {
 	}
 	crudCtrl := crud.New(crud.Params{
 		News:             news,
-		NewsToAll:        newsToAll,
+		NewsToAll:        newsIs.Everybody,
 		BigWork:          bigWork,
 		Turns:            turns,
 		SlackLinks:       slackLinks,
@@ -1002,7 +1005,9 @@ func New(cfg Config) (*App, error) {
 	mailingCtrl := mailing.New(mailing.Params{
 		Mail:       mailCtrl,
 		Repository: mailingsRepo,
-		NewsToAll:  newsToAll,
+		NewsToAll:  newsIs.Everybody,
+		NewsSender: newsIs.Sender,
+		NewsLacks:  newsIs.Lacks,
 		NextID:     ids.NextID,
 		SetUp:      mailSetUp,
 		Secret:     cfg.Auth.APIJWTSecret,

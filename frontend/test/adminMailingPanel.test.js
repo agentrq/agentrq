@@ -191,6 +191,20 @@ describe('the email to all accounts', () => {
     expect(p.text('mailing-ask')).toBe('Send to everyone who has not said no…')
   })
 
+  it('sends no news while a setting is missing, and says which', async () => {
+    serve({ [LIST]: [[page({ newsRecipients: 2, newsToAll: true, newsLacks: 'Set the postal address.' }), 200]], [TEST]: [[tested, 200]] })
+    const p = await mount()
+    expect(p.find('mailing').textContent).toContain('News about features goes to everyone who has not said no.')
+    await p.write()
+    expect(p.find('mailing-news-lacks')).toBeNull()
+    await p.click('mailing-test')
+    expect(p.find('mailing-ask').disabled).toBe(false)
+    await p.type('mailing-kind', 'news')
+    expect(p.text('mailing-news-lacks')).toBe('Set the postal address.')
+    await p.click('mailing-test')
+    expect(p.find('mailing-ask').disabled).toBe(true)
+  })
+
   it('sends news to those who asked for it, and says how many that is', async () => {
     const seen = serve({
       [LIST]: [[page({ newsRecipients: 2 }), 200]], [PREVIEW]: [[shown, 200]],

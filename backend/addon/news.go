@@ -18,6 +18,12 @@ type News struct {
 	// only who said yes gets any. The settings page then says so. It is read
 	// as the server starts.
 	Everybody bool
+	// Sender is who news is from, such as a company and its postal address, in
+	// one line at its end. Everybody needs it: these people never asked.
+	Sender string
+	// Lacks is why no news may be sent yet, such as a setting that is missing,
+	// said to the admin; empty for nothing. Other emails still go.
+	Lacks string
 	// Refused are those of people, at most 500, who said no to the add-on, as
 	// with a link of its own: no news goes to them, whatever the server knows.
 	// It is asked again as each email goes out. It reads through db alone,

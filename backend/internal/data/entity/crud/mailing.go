@@ -104,6 +104,8 @@ type (
 		// NewsToAll is whether those are all who have not said no, in place of
 		// those who said yes.
 		NewsToAll bool
+		// NewsLacks is why no news can be started, "" for nothing.
+		NewsLacks string
 		PerMinute int
 		Mailings  []Mailing
 	}

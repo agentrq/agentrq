@@ -183,6 +183,32 @@ func TestNewsToAllButWhoSaidNo(t *testing.T) {
 	})
 }
 
+// News that lacks something is not started: nobody is written down for it, and
+// the draft can be started later.
+func TestNewsIsNotReady(t *testing.T) {
+	forEachDB(t, []int64{10}, func(t *testing.T, db *gorm.DB, _ Repository) {
+		ctx := context.Background()
+		forNews(t, db, nil)
+		a := asking(true)
+		a.Lacks = "an address"
+		r := a.on(db)
+		if err := r.Draft(ctx, model.Mailing{ID: 1, AdminID: 7, Kind: model.MailingNews, Subject: "s", Body: "b"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.Start(ctx, 1, 7); !errors.Is(err, ErrNotReady) {
+			t.Fatal(err)
+		}
+		var rows int64
+		if err := db.Model(&model.MailingDelivery{}).Count(&rows).Error; err != nil || rows != 0 {
+			t.Fatal(rows, err)
+		}
+		a.Lacks = ""
+		if m, err := r.Start(ctx, 1, 7); err != nil || m.Recipients != 1 {
+			t.Fatalf("%+v, %v", m, err)
+		}
+	})
+}
+
 // A page of which everybody said no does not end the reading.
 func TestNewsGoesOnAfterAPageOfNo(t *testing.T) {
 	var ids []int64

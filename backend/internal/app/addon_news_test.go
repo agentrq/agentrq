@@ -17,7 +17,9 @@ import (
 
 func TestCheckAddOnNews(t *testing.T) {
 	refused := func(*gorm.DB, []addon.User) ([]int64, error) { return nil, nil }
-	whole := &addon.News{Refused: refused, Chose: func(context.Context, addon.User, bool, bool) error { return nil }}
+	chose := func(context.Context, addon.User, bool, bool) error { return nil }
+	noSender := "add-on shop: News to everybody needs a Sender, in one line"
+	whole := &addon.News{Refused: refused, Chose: chose}
 	other := []builtAddOn{{name: "none"}, {name: "first", parts: addon.Parts{News: whole}}}
 	for name, c := range map[string]struct {
 		news   *addon.News
@@ -27,6 +29,9 @@ func TestCheckAddOnNews(t *testing.T) {
 		"none, after one":   {before: other},
 		"whole":             {news: whole, before: other[:1]},
 		"not whole":         {news: &addon.News{Refused: refused}, want: "add-on shop: News needs Refused and Chose"},
+		"to everybody":      {news: &addon.News{Refused: refused, Chose: chose, Everybody: true, Sender: "Example Ltd, 1 Main St"}},
+		"from nobody":       {news: &addon.News{Refused: refused, Chose: chose, Everybody: true, Sender: " "}, want: noSender},
+		"two lines":         {news: &addon.News{Refused: refused, Chose: chose, Sender: "Example Ltd\n1 Main St"}, want: noSender},
 		"a second one does": {news: whole, before: other, want: "add-on shop: first has its part in the news already"},
 	} {
 		err := checkAddOnParts("shop", addon.Parts{News: c.news}, c.before)

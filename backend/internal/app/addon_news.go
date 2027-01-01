@@ -7,6 +7,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/agentrq/agentrq/backend/addon"
 )
@@ -24,6 +25,9 @@ func checkAddOnNews(name string, n *addon.News, before []builtAddOn) error {
 	}
 	if n.Refused == nil || n.Chose == nil {
 		return fmt.Errorf("add-on %s: News needs Refused and Chose", name)
+	}
+	if n.Everybody && strings.TrimSpace(n.Sender) == "" || strings.ContainsAny(n.Sender, "\r\n") {
+		return fmt.Errorf("add-on %s: News to everybody needs a Sender, in one line", name)
 	}
 	for _, b := range before {
 		if b.parts.News != nil {

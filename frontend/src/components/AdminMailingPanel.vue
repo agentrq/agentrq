@@ -11,7 +11,7 @@
       <h3 id="mailing-heading" class="text-sm font-bold text-gray-900 dark:text-white">Email to accounts</h3>
       <p class="mt-1 text-xs/5 text-quiet">
         Changed terms, security and changes to the service go to every account and cannot be unsubscribed from. Use them only for what everyone must know.
-        News about features goes only to those who turned it on in their settings.
+        {{ page?.newsToAll ? 'News about features goes to everyone who has not said no.' : 'News about features goes only to those who turned it on in their settings.' }}
       </p>
     </div>
 
@@ -36,6 +36,7 @@
         <p v-if="news" data-test="mailing-news-count" class="-mt-2 text-xs/5 text-quiet">
           {{ page.newsToAll ? `News goes to ${people(page.newsRecipients)}: all but those who said no` : `${people(page.newsRecipients)} asked for news` }}. Closed ones and ones that cannot sign in are left out. Each email carries an unsubscribe link.
         </p>
+        <p v-if="news && page.newsLacks" data-test="mailing-news-lacks" role="note" class="-mt-2 text-xs/5 font-bold text-ink">{{ page.newsLacks }}</p>
         <label class="flex flex-col gap-1.5">
           <span :class="LABEL">Subject</span>
           <!-- Enter would save the config this panel sits in. -->
@@ -90,7 +91,7 @@
               <button type="button" data-test="mailing-send" :disabled="busy" :class="PRIMARY_BUTTON" @click="send">Send to {{ people(tested.recipients) }}</button>
             </div>
           </div>
-          <button v-else type="button" data-test="mailing-ask" :disabled="busy || !tested.recipients" :class="PRIMARY_BUTTON" @click="confirming = true">
+          <button v-else type="button" data-test="mailing-ask" :disabled="busy || !tested.recipients || (news && !!page.newsLacks)" :class="PRIMARY_BUTTON" @click="confirming = true">
             Send to {{ news && !page.newsToAll ? 'subscribers' : news ? 'everyone who has not said no' : 'everyone' }}…
           </button>
         </div>

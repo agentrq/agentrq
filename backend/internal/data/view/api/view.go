@@ -1359,10 +1359,12 @@ type (
 		Recipients  int64  `json:"recipients"`
 		// NewsRecipients is how many accounts news goes to: those who said
 		// yes or, with NewsToAll, all who have not said no.
-		NewsRecipients int64          `json:"newsRecipients"`
-		NewsToAll      bool           `json:"newsToAll,omitempty"`
-		PerMinute      int            `json:"perMinute"`
-		Mailings       []AdminMailing `json:"mailings"`
+		NewsRecipients int64 `json:"newsRecipients"`
+		NewsToAll      bool  `json:"newsToAll,omitempty"`
+		// NewsLacks is why no news can be started, such as a missing setting.
+		NewsLacks string         `json:"newsLacks,omitempty"`
+		PerMinute int            `json:"perMinute"`
+		Mailings  []AdminMailing `json:"mailings"`
 	}
 
 	AdminMailingRate struct {

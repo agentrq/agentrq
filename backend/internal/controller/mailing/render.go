@@ -31,6 +31,9 @@ func (c *controller) footer(unsubscribe string) mailhtml.Line {
 	if c.newsToAll {
 		why = _newsToAllFooter
 	}
+	if c.newsSender != "" {
+		why = strings.TrimSuffix(c.newsSender, ".") + ". " + why
+	}
 	return mailhtml.Line{{Text: why}, {Text: "Unsubscribe", Href: unsubscribe}}
 }
 

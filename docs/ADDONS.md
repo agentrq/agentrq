@@ -961,6 +961,10 @@ both, with `Parts.News`. One add-on may.
   no, and the settings say so. Whoever turned it off before, there or with the
   link of a news email, stays out: the server keeps that apart from never
   having chosen.
+- `Sender` ends each news email, such as a company and its postal address.
+  `Everybody` needs it.
+- `Lacks` says why no news may be started yet, such as which setting is missing.
+  The admin reads it where they write the email; one that is under way goes on.
 - `Refused` are those of up to 500 people who said no to the add-on. It is asked
   as the emails are counted, listed and sent, and decides beside the setting,
   also with `Everybody` off.

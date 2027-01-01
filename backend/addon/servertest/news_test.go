@@ -29,6 +29,7 @@ func TestTheNewsSwitch(t *testing.T) {
 			}
 			return addon.Parts{News: &addon.News{
 				Everybody: true,
+				Sender:    "Example Ltd, 1 Main St",
 				Refused:   func(*gorm.DB, []addon.User) ([]int64, error) { return nil, nil },
 				Chose:     func(_ context.Context, _ addon.User, on, _ bool) error { heard = append(heard, on); return nil },
 			}}, nil

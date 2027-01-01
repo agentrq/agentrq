@@ -29,6 +29,7 @@ func TestNewsToAll(t *testing.T) {
 		var fails error
 		w.news = &addon.News{
 			Everybody: true,
+			Sender:    "Example Ltd., 1 Main St.",
 			Refused:   func(*gorm.DB, []addon.User) ([]int64, error) { return no, fails },
 			Chose: func(_ context.Context, p addon.User, on, byLink bool) error {
 				if fails == nil && !on && byLink {
@@ -50,7 +51,7 @@ func TestNewsToAll(t *testing.T) {
 		if got := w.mails.Recipients(); !slices.Equal(got, []string{address(100), address(102)}) {
 			t.Fatal(got)
 		}
-		if _, text := parsed(t, w.mails.Messages()[0]); !strings.Contains(text, _newsToAllFooter+"Unsubscribe: ") || strings.Contains(text, "asked for") {
+		if _, text := parsed(t, w.mails.Messages()[0]); !strings.Contains(text, "\n-- \nExample Ltd., 1 Main St. "+_newsToAllFooter+"Unsubscribe: ") || strings.Contains(text, "asked for") {
 			t.Fatal(text)
 		}
 		// What the add-on could not take is not said to be done.
@@ -72,6 +73,44 @@ func TestNewsToAll(t *testing.T) {
 		var refused *entity.MailingError
 		if !errors.As(err, &refused) || refused.Message != "Everybody has said no to news." {
 			t.Fatal(err)
+		}
+	})
+}
+
+// News that lacks something is not started, and can be once it does not. Other
+// emails go, and name no sender.
+func TestNewsThatLacksSomething(t *testing.T) {
+	forEachWorld(t, 1, func(t *testing.T, w *world) {
+		no := func(*gorm.DB, []addon.User) ([]int64, error) { return nil, nil }
+		w.news = &addon.News{Everybody: true, Sender: "Example Ltd, 1 Main St", Lacks: "Set the postal address.", Refused: no}
+		c := w.server(true)
+		if o, err := c.Overview(bg, adminID); err != nil || o.NewsLacks != "Set the postal address." {
+			t.Fatalf("%+v, %v", o, err)
+		}
+		shown, err := c.Preview(bg, adminID, text)
+		if err != nil || strings.Contains(shown.Text, "Example Ltd") {
+			t.Fatal(shown.Text, err)
+		}
+		terms, err := c.Test(bg, entity.TestMailingRequest{AdminID: adminID, Mail: text})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.Send(bg, adminID, terms.ID); err != nil {
+			t.Fatal(err)
+		}
+		tested, err := c.Test(bg, entity.TestMailingRequest{AdminID: adminID, Mail: news})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = c.Send(bg, adminID, tested.ID)
+		var refused *entity.MailingError
+		if !errors.As(err, &refused) || refused.Message != "Set the postal address." {
+			t.Fatal(err)
+		}
+		// The address is set, and the server started again.
+		w.news.Lacks = ""
+		if m, err := w.server(true).Send(bg, adminID, tested.ID); err != nil || m.Recipients != 1 {
+			t.Fatalf("%+v, %v", m, err)
 		}
 	})
 }

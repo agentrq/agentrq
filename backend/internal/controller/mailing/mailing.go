@@ -110,6 +110,9 @@ type Params struct {
 	KeptOut func(ctx context.Context, userID int64) bool
 	// NewsToAll is whether news goes to everybody who has not said no.
 	NewsToAll bool
+	// NewsSender ends each news email, "" for nobody named, and NewsLacks is
+	// why no news may be started, "" for nothing.
+	NewsSender, NewsLacks string
 }
 
 type controller struct {
@@ -122,6 +125,8 @@ type controller struct {
 	unsubscribeAt string
 	keptOut       func(ctx context.Context, userID int64) bool
 	newsToAll     bool
+	newsSender    string
+	newsLacks     string
 	// wake ends the wait for something to send.
 	wake chan struct{}
 }
@@ -131,7 +136,7 @@ func New(p Params) Controller {
 	return &controller{
 		mail: p.Mail, repo: p.Repository, nextID: p.NextID, setUp: p.SetUp, wake: make(chan struct{}, 1),
 		secret: p.Secret, unsubscribeAt: strings.TrimSuffix(p.BaseURL, "/") + UnsubscribePath + "?token=",
-		keptOut: p.KeptOut, newsToAll: p.NewsToAll,
+		keptOut: p.KeptOut, newsToAll: p.NewsToAll, newsSender: p.NewsSender, newsLacks: p.NewsLacks,
 	}
 }
 
@@ -211,7 +216,7 @@ func (c *controller) Overview(ctx context.Context, adminID int64) (entity.Mailin
 	if err != nil {
 		return entity.MailingOverview{}, err
 	}
-	out := entity.MailingOverview{SetUp: status.SetUp, TestAddress: status.TestAddress, NewsToAll: c.newsToAll}
+	out := entity.MailingOverview{SetUp: status.SetUp, TestAddress: status.TestAddress, NewsToAll: c.newsToAll, NewsLacks: c.newsLacks}
 	if out.Recipients, err = c.repo.Recipients(ctx); err != nil {
 		return out, err
 	}
@@ -302,6 +307,8 @@ func (c *controller) Send(ctx context.Context, adminID, id int64) (entity.Mailin
 		return entity.Mailing{}, &entity.MailingError{Message: "Send yourself a test of this text first."}
 	case errors.Is(err, mailings.ErrStarted):
 		return entity.Mailing{}, &entity.MailingError{Message: "This email is being sent already."}
+	case errors.Is(err, mailings.ErrNotReady):
+		return entity.Mailing{}, &entity.MailingError{Message: c.newsLacks}
 	case errors.Is(err, mailings.ErrNobody) && m.Kind == entity.MailingNews:
 		if c.newsToAll {
 			return entity.Mailing{}, &entity.MailingError{Message: "Everybody has said no to news."}
