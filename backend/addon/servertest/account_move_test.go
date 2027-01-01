@@ -99,16 +99,21 @@ func TestAnAddOnMovesAnAccount(t *testing.T) {
 			if status, body := s.Call(alice, "POST", "/workspaces", `{"workspace":{"name":"anew"}}`); status >= 300 {
 				t.Errorf("Alice cannot start anew: %d %s", status, body)
 			}
-			r := httptest.NewRequest(http.MethodPost, "http://localhost/mcp/workspace", strings.NewReader(`{"jsonrpc":"2.0","id":99,"method":"tools/list"}`))
-			r.Header.Set("Content-Type", "application/json")
-			r.Header.Set("Accept", "application/json, text/event-stream")
-			r.Header.Set("Authorization", "Bearer "+agent.token)
-			r.Header.Set("Mcp-Session-Id", agent.session)
-			w := httptest.NewRecorder()
-			s.ServeHTTP(w, r)
-			if w.Code == http.StatusOK {
-				t.Errorf("Alice's agent is still answered: %s", w.Body)
+			if status := stillAnswered(s, agent); status != http.StatusUnauthorized {
+				t.Errorf("Alice's agent is answered %d", status)
 			}
 		})
 	}
+}
+
+// stillAnswered is what s answers an agent that connected before.
+func stillAnswered(s *Server, agent *Agent) int {
+	r := httptest.NewRequest(http.MethodPost, "http://localhost/mcp/workspace", strings.NewReader(`{"jsonrpc":"2.0","id":99,"method":"tools/list"}`))
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Accept", "application/json, text/event-stream")
+	r.Header.Set("Authorization", "Bearer "+agent.token)
+	r.Header.Set("Mcp-Session-Id", agent.session)
+	w := httptest.NewRecorder()
+	s.ServeHTTP(w, r)
+	return w.Code
 }
