@@ -496,6 +496,50 @@ func TestMoveAccount_IsAllOrNothing(t *testing.T) {
 	})
 }
 
+// What asks whether an account is moving says so when it cannot know, and does
+// nothing.
+func TestMoveAccount_WhatAsksBesideIt(t *testing.T) {
+	forEachAccountMoveDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		ctx := context.Background()
+		busy := time.Now().Add(time.Hour)
+		failEach(t, db, func() error {
+			return r.RecordAccountExport(ctx, model.AccountExport{ID: 90, UserID: amTo, CreatedAt: time.Now(), BusyUntil: &busy})
+		}, func(n int) {
+			if kept := countRows(db, &model.AccountExport{}, "id = ?", 90); kept != 0 {
+				t.Errorf("statement %d failed, and the export is kept", n)
+			}
+		})
+		failEach(t, db, func() error { return r.EndAccountExport(ctx, 90) }, func(int) {})
+		if over := countRows(db, &model.AccountExport{}, "id = ? AND busy_until IS NULL", 90); over != 1 {
+			t.Error("an export that has ended keeps its account from moving")
+		}
+		failEach(t, db, func() error {
+			_, _, err := r.ReplaceSession(ctx, 91, "a", model.Session{ID: 92, UserID: amTo})
+			return err
+		}, func(int) {})
+	})
+}
+
+// What both accounts counted of one workspace in the same hour is one sum.
+func TestMoveAccount_AddsLatenciesBothHave(t *testing.T) {
+	forEachAccountMoveDB(t, func(t *testing.T, db *gorm.DB, _ Repository) {
+		row := func(userID int64) model.TaskLatencyRollup {
+			return model.TaskLatencyRollup{PeriodStart: 3600, UserID: userID, WorkspaceID: 95, Metric: 1, Count: 2, Sum: 10, Min: 4, Max: 6}
+		}
+		there := row(amTo)
+		if err := db.Table(hourlyTaskLatencies).Create(&there).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := addTaskLatencyRollups(db, hourlyTaskLatencies, []model.TaskLatencyRollup{row(amFrom)}, amTo); err != nil {
+			t.Fatal(err)
+		}
+		var got model.TaskLatencyRollup
+		if err := db.Table(hourlyTaskLatencies).Where("user_id = ? AND workspace_id = ?", amTo, 95).Take(&got).Error; err != nil || got.Count != 4 || got.Sum != 20 {
+			t.Errorf("the sum is %+v: %v", got, err)
+		}
+	})
+}
+
 func TestMoveAccount_AnswersWhatAChecksSays(t *testing.T) {
 	db, _ := crudDB(t)
 	migrateAll(t, db)
