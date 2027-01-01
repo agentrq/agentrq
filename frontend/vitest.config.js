@@ -90,6 +90,7 @@ export default defineConfig({
         'src/composables/usePanelGuest.js',
         'src/composables/useIssueReport.js',
         'src/utils/githubIssue.js',
+        'src/components/InstallAppModal.vue',
         'src/components/ReportIssueModal.vue',
         'src/components/AdminLicensePanel.vue',
         'src/components/LicenseStatusNote.vue',
