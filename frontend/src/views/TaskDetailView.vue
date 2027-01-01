@@ -186,11 +186,11 @@
                      description would squeeze the conversation below it to a sliver
                      where new messages arrive out of sight. -->
                 <div data-test="task-description-body" class="max-h-[30vh] overflow-y-auto">
-                  <MarkdownBody v-if="!isTaskBodyRaw" :text="stripNote(task.body)" :workspace-id="workspaceId" class="text-[13px] text-gray-800 dark:text-zinc-200" />
+                  <MarkdownBody v-if="!isTaskBodyRaw" :text="stripNote(task.body)" class="text-[13px] text-gray-800 dark:text-zinc-200" />
                   <div v-else class="text-[13px] font-medium text-gray-800 dark:text-zinc-200 leading-relaxed whitespace-pre-wrap break-words">{{ stripNote(task.body) }}</div>
                   <div v-if="agentNote" data-test="task-agent-note" class="mt-3 pt-2 border-t border-gray-100 dark:border-zinc-800/60">
                     <div class="text-[9px] font-semibold text-gray-400 dark:text-zinc-500 uppercase tracking-wider mb-1">Self-learning loop{{ agentNote.sent ? '' : ' · not sent yet' }}</div>
-                    <MarkdownBody v-if="!isTaskBodyRaw" :text="agentNote.text" :workspace-id="workspaceId" class="text-[13px] text-gray-500 dark:text-zinc-400" />
+                    <MarkdownBody v-if="!isTaskBodyRaw" :text="agentNote.text" class="text-[13px] text-gray-500 dark:text-zinc-400" />
                     <div v-else class="text-[13px] text-gray-500 dark:text-zinc-400 leading-relaxed whitespace-pre-wrap break-words">{{ agentNote.text }}</div>
                   </div>
                 </div>
@@ -207,7 +207,7 @@
           <WaitingOnLabel v-if="inMode" class="mb-1" :task="task" />
 
           <!-- The progress card the person pinned: here, out of the scrolling conversation, and still updated in place -->
-          <A2uiPinnedCard v-for="m in [cardPins.pinnedCard(task.messages)].filter(Boolean)" :key="m.id" class="mb-1" :message="m" :workspace-id="workspaceId"
+          <A2uiPinnedCard v-for="m in [cardPins.pinnedCard(task.messages)].filter(Boolean)" :key="m.id" class="mb-1" :message="m"
                           :collapsed="cardPins.isCollapsed('pinned:' + m.id)" @toggle="cardPins.toggleCollapsed('pinned:' + m.id)" @unpin="cardPins.togglePin(m.id)"
                           :read-only="cardReadOnly(m)" :busy="cardsSending.has(m.id)" @action="sendCardAction(m, $event)" />
 
@@ -366,13 +366,13 @@
                </div>
                <!-- A card the agent drew, or its question drawn as one, under its text unless the card shows it (folded: the card alone); the raw toggle shows the text alone. -->
                <A2uiSurface v-if="isCardMetadata(m.metadata) && !rawMessages.has(m.id)" :metadata="m.metadata" :text="m.text"
-                            :attachments="m.attachments" :workspace-id="workspaceId" :card-id="m.id" class="text-[13px] text-gray-800 dark:text-zinc-200"
+                            :attachments="m.attachments" :card-id="m.id" class="text-[13px] text-gray-800 dark:text-zinc-200"
                             :read-only="cardReadOnly(m)" :busy="cardsSending.has(m.id)" @action="sendCardAction(m, $event)"
                             :with-text="!(isProgressCard(m) && cardPins.isCollapsed(m.id))"
                             :class="isProgressCard(m) && cardPins.isCollapsed(m.id) ? FOLDED_CARD : ''" :data-collapsed="isProgressCard(m) && cardPins.isCollapsed(m.id) ? 'true' : undefined" data-quote-source />
                <!-- A permission request's text is its description, which its card shows as the agent's words. -->
                <template v-else-if="m.metadata?.type === 'permission_request'" />
-               <MarkdownBody v-else-if="!rawMessages.has(m.id)" :text="m.text" :workspace-id="workspaceId" class="text-[13px] text-gray-800 dark:text-zinc-200" data-quote-source />
+               <MarkdownBody v-else-if="!rawMessages.has(m.id)" :text="m.text" class="text-[13px] text-gray-800 dark:text-zinc-200" data-quote-source />
                <div v-else data-quote-source class="text-[13px] font-medium text-gray-800 dark:text-zinc-200 leading-relaxed whitespace-pre-wrap break-words">{{ m.text }}</div>
 
                <!-- Permission Request (agent message) -->
@@ -690,7 +690,7 @@
                    <span class="text-gray-400 dark:text-zinc-500" title="Slack"><svg viewBox="0 0 127 127" class="w-3 h-3" fill="currentColor"><path d="M27.2 80c0 7.3-5.9 13.2-13.2 13.2C6.7 93.2.8 87.3.8 80c0-7.3 5.9-13.2 13.2-13.2h13.2V80zm6.6 0c0-7.3 5.9-13.2 13.2-13.2 7.3 0 13.2 5.9 13.2 13.2v33c0 7.3-5.9 13.2-13.2 13.2-7.3 0-13.2-5.9-13.2-13.2V80zM47 27.2c-7.3 0-13.2-5.9-13.2-13.2C33.8 6.7 39.7.8 47 .8c7.3 0 13.2 5.9 13.2 13.2V27.2H47zm0 6.6c7.3 0 13.2 5.9 13.2 13.2 0 7.3-5.9 13.2-13.2 13.2H14c-7.3 0-13.2-5.9-13.2-13.2 0-7.3 5.9-13.2 13.2-13.2h33zM99.8 47c0-7.3 5.9-13.2 13.2-13.2 7.3 0 13.2 5.9 13.2 13.2 0 7.3-5.9 13.2-13.2 13.2H99.8V47zm-6.6 0c0 7.3-5.9 13.2-13.2 13.2-7.3 0-13.2-5.9-13.2-13.2V14c0-7.3 5.9-13.2 13.2-13.2 7.3 0 13.2 5.9 13.2 13.2v33zM80 99.8c7.3 0 13.2 5.9 13.2 13.2 0 7.3-5.9 13.2-13.2 13.2-7.3 0-13.2-5.9-13.2-13.2V99.8H80zm0-6.6c-7.3 0-13.2-5.9-13.2-13.2 0-7.3 5.9-13.2 13.2-13.2h33c7.3 0 13.2 5.9 13.2 13.2 0 7.3-5.9 13.2-13.2 13.2H80z"/></svg></span>
                  </div>
                </div>
-               <MarkdownBody v-if="!rawMessages.has(m.id)" :text="m.text" :workspace-id="workspaceId" class="text-[13px] text-gray-800 dark:text-zinc-200" />
+               <MarkdownBody v-if="!rawMessages.has(m.id)" :text="m.text" class="text-[13px] text-gray-800 dark:text-zinc-200" />
                <div v-else class="text-[13px] font-medium leading-relaxed whitespace-pre-wrap text-right break-words text-gray-800 dark:text-zinc-200">{{ m.text }}</div>
                <NotDeliveredRow v-if="notDelivered(m)" :working="agentWorking" :can-send="canSendHeld" :busy="sendingHeld !== null" @send="sendHeld(m)" />
                <!-- Attachments on slack message -->
@@ -764,7 +764,7 @@
                          rows="3"
                          dir="auto"
                          class="w-full @min-[40rem]:min-w-[340px] text-[13px] font-medium leading-relaxed bg-white dark:bg-zinc-900 border border-gray-300 dark:border-zinc-600 rounded-sm px-2 py-1.5 text-gray-900 dark:text-zinc-100 outline-none focus:border-gray-900 dark:focus:border-white resize-none custom-scrollbar"></textarea>
-               <MarkdownBody v-else-if="!rawMessages.has(m.id)" :text="m.text" :workspace-id="workspaceId" class="text-[13px] text-gray-800 dark:text-zinc-200" />
+               <MarkdownBody v-else-if="!rawMessages.has(m.id)" :text="m.text" class="text-[13px] text-gray-800 dark:text-zinc-200" />
                <div v-else dir="auto" class="text-[13px] font-medium leading-relaxed whitespace-pre-wrap break-words">{{ m.text }}</div>
                <!-- Cancel / Send Now controls on the pending message -->
                <div v-if="m._pending" class="flex items-center gap-2 mt-3 pt-3 border-t border-dashed border-gray-300 dark:border-zinc-600 justify-end">

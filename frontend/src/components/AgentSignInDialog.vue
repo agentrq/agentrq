@@ -17,7 +17,7 @@ import SegmentedControl from './SegmentedControl.vue'
 import CopyField from './CopyField.vue'
 import { useAgentSignIn, wayLabel } from '../composables/useAgentSignIn'
 import { useEventBus } from '../useEventBus'
-import { safeHref } from '../composables/useExtensionView'
+import { safeHref } from '../utils/safeHref'
 import { noAutofill } from '../utils/secretFields'
 import { CANCEL_BUTTON, COMPACT_SECONDARY_BUTTON, ERROR, FIELD, HELP, LABEL, PRIMARY_BUTTON } from '../utils/formStyles'
 

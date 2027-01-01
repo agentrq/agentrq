@@ -7,7 +7,7 @@
 <template>
   <iframe ref="frame"
           :sandbox="FRAME_SANDBOX"
-          :src="frameUrl"
+          :src="src"
           :style="{ height: `${height}px` }"
           class="block w-full border-0 bg-transparent [color-scheme:light]"
           referrerpolicy="no-referrer"
@@ -16,13 +16,13 @@
 
 <script setup>
 /**
- * An extension's drawer, running where it cannot reach anything.
+ * A diagram's drawer, running where it cannot reach anything.
  *
  * The sandbox is the whole security story and it is one attribute:
  * `allow-scripts` with **no** `allow-same-origin` gives the document an opaque
  * origin — no access to this page, no bridge, no cookies, no storage. Adding
- * `allow-same-origin` would make it same-origin with `app://` and hand a
- * stranger's code the machine through the bridge. See `useDrawerFrame.js`.
+ * `allow-same-origin` would make it same-origin with the app and hand what it
+ * draws from a message the session and the bridge. See `useDrawerFrame.js`.
  *
  * This component is deliberately thin. The rules — what the frame document
  * contains, which messages are believed, the timeout — are in that module,
@@ -32,15 +32,13 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { storeToRefs } from 'pinia';
 
-import { drawerFrameUrl, DRAW_TIMEOUT_MS, FRAME_SANDBOX, readFrameMessage } from '../composables/useDrawerFrame';
+import { DRAW_TIMEOUT_MS, FRAME_SANDBOX, readFrameMessage } from '../composables/useDrawerFrame';
 import { useThemeStore } from '../stores/themeStore';
 
 const props = defineProps({
-  /** The drawer an extension's frame imports; a built-in frame carries its own. */
-  url: { type: String, default: '' },
   source: { type: String, required: true },
-  /** The document to frame: an extension's drawer frame unless named. */
-  src: { type: String, default: '' },
+  /** The document to frame. */
+  src: { type: String, required: true },
   /** In the dialog that opens it to read: the drawer draws it larger. */
   wide: Boolean,
   /** On paper that stays light in the dark theme, a Pano doc's: drawn light. */
@@ -55,7 +53,6 @@ const isDark = computed(() => appDark.value && !props.light);
 
 const frame = ref(null);
 const height = ref(1);
-const frameUrl = props.src || drawerFrameUrl();
 
 // The element's `[color-scheme:light]` holds whatever the theme: a frame whose
 // scheme differs from its element's is painted opaque, a white box in the dark.
@@ -88,7 +85,6 @@ function draw() {
   frame.value.contentWindow.postMessage(
     {
       type: 'draw',
-      url: props.url,
       source: props.source,
       theme: isDark.value ? 'dark' : 'light',
       wide: props.wide,
@@ -126,5 +122,5 @@ onBeforeUnmount(() => {
   window.removeEventListener('message', onMessage);
 });
 
-watch(() => [props.url, props.source, isDark.value], draw);
+watch(() => [props.source, isDark.value], draw);
 </script>

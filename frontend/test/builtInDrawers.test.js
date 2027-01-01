@@ -17,11 +17,11 @@ import {
   BUILT_IN_DRAWERS,
   FRAME_CSP,
   MAX_MERMAID_LINES,
+  MAX_SOURCE,
   builtInBlock,
   frameDocument,
   isBuiltInDrawer,
 } from '../src/drawers/builtIn';
-import { MAX_SOURCE } from '../src/composables/useExtensionView';
 import { serveDrawer } from '../src/drawers/frame';
 import { configFor, draw as drawMermaid } from '../src/drawers/mermaid';
 import {
@@ -45,9 +45,9 @@ describe('the built-in formats', () => {
 });
 
 describe('builtInBlock', () => {
-  it('turns a fence into a diagram node of its format', () => {
-    expect(builtInBlock('mermaid', 'graph TD;\n A-->B;')).toEqual({ type: 'diagram', format: 'mermaid', source: 'graph TD;\n A-->B;', label: '' });
-    expect(builtInBlock('MATH', 'a^2+b^2=c^2')).toEqual({ type: 'diagram', format: 'math', source: 'a^2+b^2=c^2', label: '' });
+  it('says what to draw for a fence, its format in lower case', () => {
+    expect(builtInBlock('mermaid', 'graph TD;\n A-->B;')).toEqual({ format: 'mermaid', source: 'graph TD;\n A-->B;' });
+    expect(builtInBlock('MATH', 'a^2+b^2=c^2')).toEqual({ format: 'math', source: 'a^2+b^2=c^2' });
   });
 
   // Each refusal leaves the code block, which is what somebody needs to fix it.

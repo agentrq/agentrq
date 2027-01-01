@@ -34,7 +34,6 @@ const props = defineProps({
   text: { type: String, default: '' },
   /** The message's attachments: a bucket link is drawn only when it is one of them. */
   attachments: { type: Array, default: () => [] },
-  workspaceId: { type: String, default: '' },
   /** Nothing may be answered here: a closed workspace, a teammate's task, a question nobody waits for. */
   readOnly: Boolean,
   /** A click is on its way. */
@@ -88,8 +87,8 @@ const ctx = computed(() => surface.value && surfaceContext(surface.value, {
 <template>
   <div v-if="surface" class="a2ui-surface @container/a2ui min-w-0 max-w-full" data-test="a2ui-surface" :data-surface-id="surface.surfaceId"
        :data-answered="ui.answered ? 'true' : undefined">
-    <MarkdownBody v-if="showText" :text="text" :workspace-id="workspaceId" class="mb-3" data-test="card-message-text" />
+    <MarkdownBody v-if="showText" :text="text" class="mb-3" data-test="card-message-text" />
     <A2uiNode :id="surface.rootId" :ctx="ctx" />
   </div>
-  <MarkdownBody v-else :text="text" :workspace-id="workspaceId" />
+  <MarkdownBody v-else :text="text" />
 </template>

@@ -13,14 +13,15 @@
  * classic `<script src>` rather than a module (a module needs a CORS header no
  * server here sends), and why fonts travel inside the script as `data:` URIs.
  */
-import { MAX_SOURCE } from '../composables/useExtensionView.js';
-
-/** The fence languages drawn without any extension. */
+/** The fence languages that are drawn. */
 export const BUILT_IN_DRAWERS = Object.freeze(['mermaid', 'math']);
 
 export function isBuiltInDrawer(format) {
   return BUILT_IN_DRAWERS.includes(String(format ?? '').toLowerCase());
 }
+
+/** How many characters are worth drawing: the drawer parses them while the message is read. */
+export const MAX_SOURCE = 20000;
 
 /** How long a mermaid diagram may be: its parser runs while the message is read. */
 export const MAX_MERMAID_LINES = 400;
@@ -29,7 +30,7 @@ export const MAX_MERMAID_LINES = 400;
 const INIT_DIRECTIVE = /%%\s*\{\s*init\s*:/i;
 
 /**
- * The diagram node a claimed fence becomes, or null to leave it a code block:
+ * What `DiagramBlock` draws for a fence, or null to leave it a code block:
  * empty, too long, or asking to reconfigure mermaid. The text is what somebody
  * needs to see what is wrong, so a refusal is never an error.
  */
@@ -38,7 +39,7 @@ export function builtInBlock(language, source) {
   const text = String(source ?? '');
   if (!isBuiltInDrawer(format) || !text.trim() || text.length > MAX_SOURCE) return null;
   if (format === 'mermaid' && (INIT_DIRECTIVE.test(text) || text.split('\n').length > MAX_MERMAID_LINES)) return null;
-  return { type: 'diagram', format, source: text, label: '' };
+  return { format, source: text };
 }
 
 /**

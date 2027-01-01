@@ -7,7 +7,7 @@
 <script setup>
 /**
  * Text: markdown without images; caption or body. In a Pano doc, in the note's ink.
- * A ```math fence is drawn as a message's is; no extension is asked about a card.
+ * A ```math fence is drawn as a message's is.
  */
 import { computed } from 'vue'
 
@@ -28,7 +28,7 @@ const parts = computed(() => splitFences(displayText(resolveValue(props.c.text, 
        :class="ctx.pano ? (c.variant === 'caption' ? `text-[11px] ${ctx.pano.muted}` : 'text-[14px]')
          : c.variant === 'caption' ? 'text-[11px] text-gray-500 dark:text-zinc-400' : 'text-[13px] text-gray-800 dark:text-zinc-200'">
     <template v-for="(p, i) in parts" :key="i">
-      <DiagramBlock v-if="p.type === 'diagram'" :format="p.format" :source="p.source" />
+      <DiagramBlock v-if="p.format" :format="p.format" :source="p.source" />
       <div v-else v-html="p.html"></div>
     </template>
   </div>

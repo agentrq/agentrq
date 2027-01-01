@@ -8,9 +8,7 @@
   <figure class="rich-block my-2" data-test="diagram-block">
 
     <figcaption class="rich-head">
-      <span class="rich-lang" data-test="diagram-label">{{ label || format }}</span>
-      <!-- The controls belong to the block rather than to whoever drew it, so
-           every diagram behaves the same and an extension gets them free. -->
+      <span class="rich-lang" data-test="diagram-label">{{ format }}</span>
       <div class="rich-actions">
         <SegmentedControl v-model="view" block :options="VIEWS" />
         <!-- Copied by the app's own delegated handler, as a code block's is. -->
@@ -26,14 +24,14 @@
       </div>
     </figcaption>
 
-    <DiagramView :view="view" :source="source" :error="error" :frame="frame" :url="url" :light="light" @failed="onFailed" />
+    <DiagramView :view="view" :source="source" :error="error" :frame="frame" :light="light" @failed="onFailed" />
 
     <!-- On the body: a message is clipped and contained, and a dialog inside it
          would be too. -->
-    <ModalShell :show="expanded" panel full teleport :title="label || format" data-test="diagram-expanded" @close="expanded = false">
+    <ModalShell :show="expanded" panel full teleport :title="format" data-test="diagram-expanded" @close="expanded = false">
       <div class="max-h-[78vh] overflow-auto p-5">
         <div class="rich-block">
-          <DiagramView :view="view" :source="source" :error="error" :frame="frame" :url="url" wide @failed="onFailed" />
+          <DiagramView :view="view" :source="source" :error="error" :frame="frame" wide @failed="onFailed" />
         </div>
       </div>
     </ModalShell>
@@ -45,24 +43,16 @@
 /**
  * A diagram, and the text it was drawn from.
  *
- * **Nothing is drawn here.** The extension that claimed the fence supplies the
- * code, and it runs in a sandboxed frame with an opaque origin — see
- * `useDrawerFrame.js`. This component decides what the block shows and never
- * touches the drawing itself.
- *
- * That is why there is no `v-html` in this file any more. There used to be: the
- * host drew mermaid itself, turned it into an `<svg>` string, and put it in the
- * page behind a sanitiser. The frame replaces that entirely — markup produced
- * from an extension's source now stays inside a document that can reach
- * nothing, so there is no sanitiser to get right and no third-party markup on a
- * privileged origin at all.
+ * **Nothing is drawn here.** The drawer runs in a sandboxed frame with an
+ * opaque origin — see `useDrawerFrame.js` — so the markup it makes from a
+ * message never reaches this page. This component decides what the block shows.
  */
-import { ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 
 import DiagramView from './DiagramView.vue';
 import ModalShell from './ModalShell.vue';
 import SegmentedControl from './SegmentedControl.vue';
-import { createDrawerSource } from '../composables/useDrawerFrame';
+import { builtInFrameUrl } from '../composables/useDrawerFrame';
 
 const VIEWS = [
   { value: 'preview', label: 'Preview', test: 'diagram-view-preview' },
@@ -72,50 +62,23 @@ const VIEWS = [
 const props = defineProps({
   format: { type: String, required: true },
   source: { type: String, required: true },
-  label: { type: String, default: '' },
   /** In a Pano doc, whose paper stays light in the dark theme. Its dialog does not. */
   light: Boolean,
 });
 
-const drawers = createDrawerSource();
-
-/** Where the frame imports the drawer from. The page never holds the code. */
-const url = ref('');
-/** The document the drawing happens in; empty until a drawer is found. */
-const frame = ref('');
+/** The document the drawing happens in. */
+const frame = computed(() => builtInFrameUrl(props.format));
 const error = ref('');
 /** Preview draws it; Code shows what it was drawn from. */
 const view = ref('preview');
 /** Opened to read, in a dialog as wide as the screen. */
 const expanded = ref(false);
 
-/** Which lookup is the current one, so a slow answer cannot land on a new source. */
-let finding = 0;
-
-async function find() {
-  const token = (finding += 1);
-  url.value = '';
-  frame.value = '';
-  error.value = '';
-
-  const found = await drawers.find(props.format);
-  if (token !== finding) return;
-
-  if (found.ok) {
-    url.value = found.url;
-    frame.value = found.frame;
-  }
-  // Said rather than left blank: a format nothing draws is the commonest reason
-  // a block does not become a picture, and the reader is owed the sentence.
-  else error.value = found.reason || `Nothing installed draws ${props.format}.`;
-}
-
 /** A drawer that threw, or never answered. The source is still worth showing. */
 function onFailed(reason) {
-  frame.value = '';
-  error.value = reason || 'This could not be drawn.';
+  error.value = reason;
 }
 
-// The format is watched as well as the source: it decides which drawer runs.
-watch(() => [props.format, props.source], find, { immediate: true });
+// Another source may draw where the last one did not.
+watch(() => [props.format, props.source], () => { error.value = ''; });
 </script>
