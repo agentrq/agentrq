@@ -5,7 +5,6 @@
 import { describe, it, expect } from 'vitest'
 
 import { buildTaskGroups, groupByDay, groupByNeed, groupByWorkspace, lastMessageOf, pendingOnHuman } from '../src/composables/useTaskGroups'
-import { plainLine } from '../src/utils/plainLine'
 
 const task = (props) => ({ id: Math.random().toString(36).slice(2), messages: [], ...props })
 const titles = (groups) => groups.map((g) => g.title)
@@ -203,10 +202,5 @@ describe('the sections of a task list', () => {
     // The newest is the agent's usage: the last word the page knew stays.
     const known = { by: 'agent', text: 'On it' }
     expect(lastMessageOf({ lastMessage: known, messages: [m('900 tokens', { metadata: { type: 'usage' } })] })).toEqual(known)
-  })
-
-  it('writes markdown as one line of words', () => {
-    expect(plainLine('## Done\n\n- **PR** [#12](https://x.test/12)\n```sh\nmake `it`\n```\n> ~~no~~')).toBe('Done PR #12 make it no')
-    expect([plainLine(), plainLine('a_b * c')]).toEqual(['', 'a_b * c'])
   })
 })

@@ -47,23 +47,18 @@ describe('a task\'s row', () => {
   const when = (more, props) => text(row(more, props).querySelector('[data-test=task-when]'))
   const card = { sender: 'agent', createdAt: ago(1), metadata: { type: 'permission_request', status: 'pending', toolName: 'Bash', inputPreview: JSON.stringify({ command: 'rm  *' }) } }
 
-  it('says the last word, whose it is where that tells something, and the task itself until there is one', () => {
-    expect(said()).toBe('Do it')
-    expect(said({ lastMessage: { by: 'agent', text: '# Done\n- **all** of it', at: ago(2) } })).toBe('Done all of it')
-    expect(said({ lastMessage: { by: 'human', text: 'Go on', at: ago(2) } })).toBe('You:Go on')
-    expect(said({ lastMessage: { by: 'human', text: 'Go on', at: ago(2) } }, { owner: { userId: 'U1', name: 'Sam' } })).toBe('Go on')
-    expect(said({ lastMessage: { by: 'agent', text: 'Which one?', at: ago(2), asks: true } })).toBe('Asks you:Which one?')
-    expect(said({ status: 'rejected' })).toBe('Rejected:Do it')
-    expect(said({ status: 'notstarted', assignee: 'human' })).toBe('For you:Do it')
-  })
-
-  it('says on a phone what the task needs, and none of what was written', () => {
-    const phone = (more) => said(more, { narrow: true })
-    expect(phone({ messages: [card] })).toBe('Asks to use Bash')
-    expect(phone({ lastMessage: { by: 'agent', text: 'Which one?', at: ago(2), asks: true } })).toBe('Asks you')
-    expect(phone({ status: 'rejected' })).toBe('Rejected')
-    expect(phone({ lastMessage: { by: 'human', text: 'Go on', at: ago(2) } })).toBe('')
-    expect(phone({ status: 'cron', cronSchedule: '0 9 * * *' })).not.toBe('')
+  it('says what the task needs of the person, and none of what was written', () => {
+    for (const props of [{}, { narrow: true }, { column: true }]) {
+      const says = (more) => said(more, props)
+      expect(says({ lastMessage: { by: 'human', text: 'Go on', at: ago(2) } })).toBe('')
+      expect(says({ lastMessage: { by: 'agent', text: 'Which one?', at: ago(2), asks: true } })).toBe('Asks you')
+      expect(says({ status: 'notstarted', assignee: 'human' })).toBe('For you')
+      expect(says({ status: 'rejected' })).toBe('Rejected')
+      expect(says({ messages: [card] })).toBe('Asks to use Bash')
+      expect(says({ messages: [{ ...card, metadata: { type: 'permission_request', status: 'pending' } }] })).toBe('Asks to use a tool')
+    }
+    const asking = { sender: 'agent', text: 'Pick a name', createdAt: new Date().toISOString(), metadata: { type: 'elicitation_request', status: 'pending', expiresAt: '2999-01-01T00:00:00Z' } }
+    expect(said({ messages: [asking] })).toBe('Asks you')
   })
 
   it('starts where its workspace does on a phone, and under its name elsewhere', () => {
@@ -71,20 +66,10 @@ describe('a task\'s row', () => {
     expect([{ narrow: true }, { column: true }, {}].map(indented)).toEqual([false, true, true])
   })
 
-  it('shows a command as it was sent, and only names the tool over its answer', () => {
-    expect(said({ messages: [card] })).toBe('Asks to use Bash:rm *')
-    expect(said({ messages: [card] }, {}, { answer: () => h('button', 'Allow') })).toBe('Asks to use Bash')
-    expect(said({ messages: [{ ...card, metadata: { type: 'permission_request', status: 'pending' } }] })).toBe('Asks to use a tool')
-    const asking = { sender: 'agent', text: 'Pick a name', createdAt: new Date().toISOString(), metadata: { type: 'elicitation_request', status: 'pending', expiresAt: '2999-01-01T00:00:00Z' } }
-    expect(said({ messages: [asking] })).toBe('Asks you:Pick a name')
-  })
-
-  it('tells when the last word was, else when it changed or was made, in fewer letters in two lines', () => {
+  it('tells when the last word was, else when it changed or was made', () => {
     vi.useFakeTimers({ now: NOW })
-    expect(when({ lastMessage: { by: 'agent', text: 'x', at: ago(5) } })).toBe('5m ago')
-    expect(when({ lastMessage: { by: 'agent', text: 'x', at: ago(5) } }, { narrow: true })).toBe('5m')
-    expect(when({ lastMessage: { by: 'agent', text: 'x', at: ago(5) } }, { column: true })).toBe('5m')
-    expect([when(), when({ status: 'notstarted' })]).toEqual(['30m ago', '1h ago'])
+    expect(when({ lastMessage: { by: 'agent', text: 'x', at: ago(5) } })).toBe('5m')
+    expect([when(), when({ status: 'notstarted' })]).toEqual(['30m', '1h'])
   })
 
   it('says how often a schedule runs and when next, and marks a paused task', () => {

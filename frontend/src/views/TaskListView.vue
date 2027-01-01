@@ -87,11 +87,11 @@
         <div v-else class="space-y-4 pb-20 @min-[48rem]:pb-0 overflow-y-auto custom-scrollbar px-4">
           <ListGroup v-for="grp in shownGroups" :key="grp.id" :label="grp.title" :count="grp.tasks.length" :hint="grp.hint" sticky quiet-fold caps :bare="titledByPage(grp)" class="-mx-2"
                      :folded="isFolded(grp.id)" @update:folded="toggleFold(grp.id)">
-            <template v-if="grp.tone" #icon><span class="size-5 shrink-0 flex items-center justify-center"><SidebarTaskMark :tone="grp.tone" /></span></template>
+            <template v-if="grp.tone" #icon><span class="size-5 shrink-0 flex items-center" :class="!isMobile && 'justify-center'"><SidebarTaskMark :tone="grp.tone" /></span></template>
             <template v-for="(part, n) in partsOf(grp)" :key="part.id">
               <!-- In a section of several workspaces: whose the tasks under it are. -->
               <div v-if="!ofOneWorkspace" class="group/ws flex items-center gap-2 h-7 min-w-0 pr-2 text-xs font-medium text-gray-600 dark:text-zinc-300" :class="[indented(grp) ? 'pl-9' : 'pl-2', n > 0 && 'mt-1']" data-test="section-workspace">
-                <span class="size-5 shrink-0 flex items-center justify-center">
+                <span class="size-5 shrink-0 flex items-center" :class="!isMobile && 'justify-center'">
                   <AgentLogo v-if="part.workspace?.agentClient?.name" :name="part.workspace.agentClient.name" :size="16" :class="part.workspace.agentConnected ? '' : 'grayscale opacity-60'" />
                   <svg v-else class="size-4 text-gray-400 dark:text-zinc-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" :d="WORKSPACE_ICON" /></svg>
                 </span>

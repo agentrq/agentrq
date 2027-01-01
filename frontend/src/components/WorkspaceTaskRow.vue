@@ -5,8 +5,7 @@
 -->
 
 <!-- A task under its workspace, in a section that says how it stands: its
-     title under the workspace's name, then the last word said in it, as a
-     mailbox shows a message's opening. -->
+     title, what it needs of the person, its fork and its time. -->
 <template>
   <TaskSwipeRow :row-key="task.id" :enabled="narrow && actions.length > 0" :actions="actions"
                 @action="(key, e) => emit('action', key, e)" class="rounded-md">
@@ -19,7 +18,7 @@
 
         <div class="relative flex-1 min-w-0 flex items-baseline gap-2.5">
           <h3 class="min-w-0 truncate text-[13px] leading-5 font-medium text-gray-800 dark:text-zinc-100" :class="!small && said && 'shrink-0 max-w-[60%]'" :title="task.title">{{ task.title }}</h3>
-          <p v-if="!small && (lead || said)" class="flex-1 min-w-0 truncate text-xs leading-4 text-gray-500 dark:text-zinc-400" data-test="task-said" :title="said"><span v-if="lead" class="mr-1" :class="leadClass">{{ lead }}</span>{{ said }}</p>
+          <p v-if="!small && said" class="flex-1 min-w-0 truncate text-xs leading-4" :class="saidClass" data-test="task-said" :title="said">{{ said }}</p>
           <!-- Over the end of that line, so nothing in the row moves as they show. -->
           <div v-if="!narrow && actions.length" class="absolute right-0 inset-y-0 flex items-center gap-0.5 pl-3 bg-gray-50 dark:bg-[#1f1f22] opacity-0 group-hover:opacity-100 focus-within:opacity-100">
             <button v-for="a in actions" :key="a.key" type="button" :title="ROW_ACTION_TITLES[a.key]" :aria-label="ROW_ACTION_TITLES[a.key]" @click.stop="emit('action', a.key, $event)"
@@ -36,15 +35,15 @@
         <span v-if="!small && forks" data-test="task-fork" :title="fork && `In the fork ${fork}`" class="w-40 shrink-0 flex items-baseline gap-1.5 text-xs leading-4 text-gray-500 dark:text-zinc-400"><template v-if="fork"><ForkIcon class="size-3 shrink-0 self-center text-gray-400 dark:text-zinc-500" /><span class="truncate">{{ fork }}</span></template></span>
         <!-- What answers it where nothing more is to be read. -->
         <div v-if="$slots.quick && !small" class="shrink-0 self-center -my-1" @click.stop><slot name="quick" /></div>
-        <span :class="small ? '' : 'w-16'" class="shrink-0 text-right text-[11px] leading-4 tabular-nums text-gray-500 dark:text-zinc-400" :title="whenTip" data-test="task-when">{{ when }}</span>
+        <span :class="!small && (isSchedule ? 'w-16' : 'w-9')" class="shrink-0 text-right text-[11px] leading-4 tabular-nums text-gray-500 dark:text-zinc-400" :title="whenTip" data-test="task-when">{{ when }}</span>
       </div>
 
-      <!-- The second line: where it is, then what it needs; a narrow column has room for the last word. -->
-      <div v-if="small && (fork || lead || said || task.waitingOn || $slots.quick)" :class="!narrow && 'pl-7'" class="min-w-0 flex items-center gap-1.5 text-[11px] leading-4 text-gray-500 dark:text-zinc-400">
+      <!-- The second line: where it is, then what it needs. -->
+      <div v-if="small && (fork || said || task.waitingOn || $slots.quick)" :class="!narrow && 'pl-7'" class="min-w-0 flex items-center gap-1.5 text-[11px] leading-4 text-gray-500 dark:text-zinc-400">
         <span v-if="fork" data-test="task-fork" :title="`In the fork ${fork}`" class="shrink-0 max-w-[45%] flex items-center gap-1"><ForkIcon class="size-3 shrink-0" /><span class="truncate">{{ fork }}</span></span>
-        <span v-if="fork && (lead || said)" aria-hidden="true">·</span>
+        <span v-if="fork && said" aria-hidden="true">·</span>
         <WaitingOnLabel :task="task" class="shrink-0" />
-        <span v-if="lead || said" class="min-w-0 truncate" data-test="task-said"><span v-if="lead" class="mr-1" :class="leadClass">{{ lead }}</span>{{ said }}</span>
+        <span v-if="said" class="min-w-0 truncate" :class="saidClass" data-test="task-said">{{ said }}</span>
         <span v-if="$slots.quick" class="ml-auto -mr-1 -my-2.5 shrink-0" @click.stop><slot name="quick" /></span>
       </div>
 
@@ -55,7 +54,7 @@
 </template>
 
 <script setup>
-import { computed, useSlots } from 'vue';
+import { computed } from 'vue';
 import ForkIcon from './ForkIcon.vue';
 import OwnerAvatar from './OwnerAvatar.vue';
 import TaskSwipeRow from './TaskSwipeRow.vue';
@@ -69,7 +68,6 @@ import { PAUSED_LABEL, listedAs } from '../composables/useTaskStatusStyle';
 import { withClock } from '../composables/useTimeFormat';
 import { readToolInput } from '../composables/useToolInput';
 import { waitsOnPerson } from '../composables/useWaiting';
-import { plainLine } from '../utils/plainLine';
 
 const props = defineProps({
   task: { type: Object, required: true },
@@ -96,36 +94,20 @@ const asked = computed(() => {
   const card = pendingCard(props.task);
   return card ? readToolInput(card.metadata) : null;
 });
-// The answer under the row shows the whole command, so the row only names the tool.
-const slots = useSlots();
-const said = computed(() => {
-  if (asked.value && slots.answer) return '';
-  if (isSchedule.value) return cadence(props.task.cronSchedule);
-  // A phone says what the task needs, and leaves what was written to its page.
-  if (props.narrow) return '';
-  // As it was sent: a command's * and ` are its own, not markdown.
-  if (asked.value) return asked.value.main.replace(/\s+/g, ' ');
-  return plainLine(last.value?.text || props.task.body);
-});
-// What kind of word it is, where that tells something: one that needs the person, or their own.
+// A row says only what its task needs of the person; what was written is on its page.
 const needs = computed(() => {
-  if (asked.value) return `Asks to use ${asked.value.tool || 'a tool'}${asked.value.main && !slots.answer ? ':' : ''}`;
-  if (waitsOnPerson(props.task)) return props.task.status === 'notstarted' ? 'For you:' : 'Asks you:';
-  return asksPerson(props.task) ? 'Asks you:' : '';
+  if (asked.value) return `Asks to use ${asked.value.tool || 'a tool'}`;
+  if (waitsOnPerson(props.task)) return props.task.status === 'notstarted' ? 'For you' : 'Asks you';
+  return asksPerson(props.task) ? 'Asks you' : '';
 });
 const refused = computed(() => props.task.status === 'rejected');
-const lead = computed(() => {
-  const word = needs.value || (refused.value ? 'Rejected:' : '');
-  if (props.narrow) return word.replace(/:$/, '');
-  return word || (!isSchedule.value && !props.owner && last.value?.by === 'human' ? 'You:' : '');
-});
-const leadClass = computed(() => (refused.value ? 'font-medium text-red-600 dark:text-red-400' : needs.value ? 'font-medium text-amber-700 dark:text-amber-400' : 'text-gray-700 dark:text-zinc-300'));
+const said = computed(() => needs.value || (refused.value ? 'Rejected' : isSchedule.value ? cadence(props.task.cronSchedule) : ''));
+const saidClass = computed(() => (refused.value ? 'font-medium text-red-600 dark:text-red-400' : needs.value ? 'font-medium text-amber-700 dark:text-amber-400' : 'text-gray-500 dark:text-zinc-400'));
 
 const at = computed(() => last.value?.at || (props.task.status === 'notstarted' ? props.task.createdAt : props.task.updatedAt));
 const when = computed(() => {
   if (isSchedule.value) return getNextRunLabel(props.task.cronSchedule, props.task.missedAt).replace(/^In /, 'in ');
-  const ago = shortAgo(at.value);
-  return small.value ? ago.replace(' ago', '') : ago;
+  return shortAgo(at.value).replace(' ago', '');
 });
 const full = (iso) => new Date(iso).toLocaleString(undefined, withClock({ month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }));
 const whenTip = computed(() => (isSchedule.value

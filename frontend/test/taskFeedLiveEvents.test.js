@@ -80,19 +80,18 @@ describe('A task that waits on others, on the task list', () => {
 })
 
 describe('A reply that arrives while the list is open', () => {
-  it('is what the row says, and stays when a later event carries only telemetry', async () => {
+  it('that asks is what the row says, and stays when a later event carries only telemetry', async () => {
     const at = '2026-10-04T20:00:00Z'
     const live = (messages) => ({ type: 'task.updated', payload: { id: 't3', workspaceId: 'p1', title: 'Ship', status: 'ongoing', assignee: 'agent', createdAt: at, updatedAt: at, messages } })
     const { props } = await mountFeed({ isAgentConnected: true })
     const said = () => [...document.body.querySelectorAll('[data-test=workspace-task]')].map((n) => n.textContent.replace(/\s+/g, ' ')).join()
     props.liveEvents.push(live([{ sender: 'agent', text: 'Which **branch**?', createdAt: at }, { sender: 'agent', text: '900 tokens', createdAt: at, metadata: { type: 'usage' } }]))
     await settle()
-    expect(said()).toContain('Asks you:Which branch?')
+    expect(said()).toContain('Asks you')
     expect(document.body.querySelector('[data-test=list-group-name]').textContent).toBe('Needs you')
     props.liveEvents.push(live([{ sender: 'agent', text: '950 tokens', createdAt: at, metadata: { type: 'usage' } }]))
     await settle()
-    expect(said()).toContain('Which branch?')
-    expect(said()).not.toContain('tokens')
+    expect(said()).toContain('Asks you')
   })
 })
 
