@@ -88,10 +88,9 @@ describe('panelWidth', () => {
 })
 
 describe('normaliseAddress', () => {
-  it('keeps a full web or Extension address', () => {
+  it('keeps a full web address', () => {
     expect(normaliseAddress('https://example.com/docs')).toBe('https://example.com/docs')
     expect(normaliseAddress('  http://example.com  ')).toBe('http://example.com/')
-    expect(normaliseAddress('agentrq-ext://notes/panel/index.html')).toBe('agentrq-ext://notes/panel/index.html')
   })
 
   it('gives a bare host https, as a browser would', () => {
@@ -117,14 +116,14 @@ describe('normaliseAddress', () => {
     expect(normaliseAddress('two words')).toBe('')
     expect(normaliseAddress('https://')).toBe('')
     expect(normaliseAddress('https://[bad')).toBe('')
-    expect(normaliseAddress('agentrq-ext://')).toBe('')
   })
 })
 
 describe('isPanelUrl', () => {
   it('accepts what the panel shows and nothing else', () => {
     expect(isPanelUrl('https://example.com')).toBe(true)
-    expect(isPanelUrl('agentrq-ext://notes/panel/index.html')).toBe(true)
+    // What an older app may have remembered: a page of an extension.
+    expect(isPanelUrl('agentrq-ext://notes/panel/index.html')).toBe(false)
     expect(isPanelUrl('javascript:alert(1)')).toBe(false)
     expect(isPanelUrl('file:///etc/passwd')).toBe(false)
     expect(isPanelUrl('')).toBe(false)

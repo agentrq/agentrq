@@ -298,8 +298,6 @@ describe('the navigate tool\'s map of the interface', () => {
     '/pano/chat/ws1/t1',
     '/pano/p1/chat/ws1/t1',
     '/sessions/s1',
-    '/extensions',
-    '/extensions/acme/home',
     '/settings?tab=presets',
   ];
   const router = createRouter({ history: createMemoryHistory(), routes });
@@ -325,7 +323,7 @@ describe('the navigate tool\'s map of the interface', () => {
     const { description } = navigateTool(ctx);
 
     for (const word of ['board', 'analytics', 'settings', 'instances', 'edit', 'new', 'events', 'workflows',
-      'machines', 'sessions', 'extensions', 'notstarted', 'pending', 'ongoing', 'completed', 'scheduled',
+      'machines', 'sessions', 'notstarted', 'pending', 'ongoing', 'completed', 'scheduled',
       '?filter=', '?tab=', 'memories', 'danger', 'analytics', 'settings', 'pano']) {
       expect(description).toContain(word);
     }

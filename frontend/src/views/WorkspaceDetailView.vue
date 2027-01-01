@@ -100,19 +100,6 @@
             <ToolbarIconButton v-else-if="isMobile && !isAgentConnected && !workspace?.archivedAt" data-test="workspace-start-agent"
                                icon="terminal" tone="off" label="Start an agent" @click="openStartAgent" />
             <ToolbarIconButton v-if="!workspace?.archivedAt" icon="settings" label="Workspace Settings" @click="router.push(`/workspaces/${workspaceId}/settings`)" />
-            <!-- What extensions offer for this workspace. After our own items
-                 and behind a divider, so installing something never shuffles
-                 the button somebody's hand already knows. -->
-            <template v-if="extensionActions.length > 0">
-              <ToolbarDivider />
-              <button v-for="action in extensionActions" :key="`${action.owner}:${action.id}`"
-                      @click="runExtensionAction(action)"
-                      class="h-8 px-2.5 text-[10px] font-bold uppercase tracking-wider text-gray-500 dark:text-zinc-400 hover:text-black dark:hover:text-white hover:bg-gray-100 dark:hover:bg-zinc-800 bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-lg transition-all shadow-sm flex items-center"
-                      :title="`${action.label} — ${action.owner}`">
-                {{ action.label }}
-              </button>
-            </template>
-
             <ToolbarDivider />
             <PageActionButton v-if="!workspace?.archivedAt" @click="router.push(`/workspaces/${workspaceId}/tasks/new`)"
                               title="New Task" aria-label="New Task">
@@ -246,9 +233,6 @@
     </div>
       </div>
     </template>
-    <ExtensionViewPanel v-if="extensionPanel" :view="extensionPanel" :values="extensionSurfaces.values"
-                      @action="onExtensionAction" @input="extensionSurfaces.setValue"
-                      @submit="extensionSurfaces.submit" @close="extensionSurfaces.dismiss" />
   </div>
 
   <!-- Modals -->
@@ -262,7 +246,6 @@ import { workspaceDot } from '../composables/useWorkspaceOverview';
 import { useRoute, useRouter } from 'vue-router';
 import { getWorkspace, fetchTasks, archiveWorkspace, unarchiveWorkspace, updateWorkspace, deleteWorkspace } from '../api';
 import { useEventBus } from '../useEventBus';
-import { useToasts } from '../composables/useToasts';
 import { useTooltipStore } from '../stores/tooltipStore';
 import { useViewport } from '../composables/useViewport';
 import { useNarrowLayout } from '../composables/useNarrowLayout';
@@ -270,14 +253,12 @@ import { useWorkspaceStore } from '../stores/workspaceStore';
 import { useFormat } from '../composables/useFormat';
 import { shortcutHint, usesCommandKey } from '../composables/useKeyboardShortcuts';
 import { usePlatformStore } from '../stores/platformStore';
-import { useExtensionPages } from '../composables/useExtensionPages';
 import { useWorkspaceTerminal } from '../composables/useWorkspaceTerminal';
 import NoAnswer from '../components/NoAnswer.vue';
 import { usePageMode } from '../composables/usePageMode';
 import { SERVER_AWAY, useServerWait } from '../composables/useServerWait';
 import { skillsTabPath } from '../composables/useSkills';
 import { listWorkspaceId } from '../composables/useWorkspaceForks';
-import ExtensionViewPanel from '../components/ExtensionViewPanel.vue';
 import AgentOfflineNotice from '../components/AgentOfflineNotice.vue';
 import TaskFeed from '../components/TaskFeed.vue';
 import TaskViewSwitcher from '../components/TaskViewSwitcher.vue';
@@ -294,7 +275,6 @@ const { toKebabCase } = useFormat();
 
 const route = useRoute();
 const router = useRouter();
-const { notifySuccess, notifyError } = useToasts();
 // A phone's layout on a phone, and beside the desktop side panel. The board
 // only follows the window: it is a page of its own, not a squeezed one.
 const { isMobile: isMobileWindow } = useViewport();
@@ -450,54 +430,6 @@ watch([forkPage, isAgentConnected, loading, parentsTab], ([onForkPage, connected
   const { start: _start, ...query } = route.query;
   router.replace(link({ path: listPath.value, query }));
 }, { immediate: true });
-
-/**
- * What extensions offer for this workspace.
- *
- * Asked per workspace, because a `when` on a header action gets to decide about
- * *this* one — and re-asked when the workspace changes, since the same
- * component serves every one of them.
- */
-const { actions: extensionActions, load: loadExtensionActions, surfaces: extensionSurfaces } = useExtensionPages();
-const extensionPanel = extensionSurfaces.panel;
-
-function runExtensionAction(action) {
-  extensionSurfaces.invoke(
-    { owner: action.owner, id: action.id, surface: 'workspace-action' },
-    { workspaceId: workspaceId.value },
-  );
-}
-
-/**
- * A button inside the panel, handed back to whatever drew it.
- *
- * The panel carries the owner and id of the entry that produced it, so the
- * action goes to the same one. It is never interpreted here — it is a string
- * the extension chose, passed back verbatim as `normaliseNode` documents.
- */
-function onExtensionAction(action) {
-  const panel = extensionPanel.value;
-  if (!panel) return;
-  extensionSurfaces.invoke(
-    { owner: panel.owner, id: panel.id, surface: 'workspace-action' },
-    { workspaceId: workspaceId.value, action },
-  );
-}
-
-watch(
-  workspaceId,
-  (id) => {
-    if (id) loadExtensionActions({ workspaceId: id });
-  },
-  { immediate: true },
-);
-
-// A refusal the extension could not draw around — a narrowed grant, a `run`
-// that threw. Silence here is indistinguishable from a button that does
-// nothing, which is the failure this whole surface is most likely to have.
-watch(extensionSurfaces.error, (reason) => {
-  if (reason) notifyError(reason);
-});
 
 onMounted(() => {
   load();

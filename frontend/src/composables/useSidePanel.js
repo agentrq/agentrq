@@ -43,7 +43,7 @@ export function panelWidth(width, available = Infinity) {
 }
 
 /** The schemes a panel may show, and therefore the only ones restored. */
-const PANEL_PROTOCOLS = new Set(['http:', 'https:', 'agentrq-ext:']);
+const PANEL_PROTOCOLS = new Set(['http:', 'https:']);
 
 /** Hosts that are only ever served over plain http in practice. */
 const LOCAL_HOST_RE = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i;
@@ -79,7 +79,7 @@ export function normaliseAddress(text) {
 
   let candidate = typed;
   if (SCHEME_RE.test(typed)) {
-    if (!/^(https?|agentrq-ext):\/\//i.test(typed)) return '';
+    if (!/^https?:\/\//i.test(typed)) return '';
   } else {
     candidate = `${LOCAL_HOST_RE.test(typed) ? 'http' : 'https'}://${typed}`;
   }

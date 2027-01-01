@@ -246,7 +246,7 @@ describe('SidePanel', () => {
   })
 
   it('offers no browser for a page that is not on the web', async () => {
-    const { bridge } = mount({ url: 'agentrq-ext://notes/panel/index.html' })
+    const { bridge } = mount({ url: 'about:blank' })
     expect($('[data-side-panel-external]').disabled).toBe(true)
     // Disabled buttons still dispatch a programmatic click in jsdom.
     $('[data-side-panel-external]').click()
@@ -695,7 +695,7 @@ describe('SidePanel', () => {
     it('lists what every site was answered, and takes a decision back', async () => {
       const { bridge } = permissionBridge([
         { origin: 'https://meet.example', permissions: [{ permission: 'camera', decision: 'allow' }, { permission: 'microphone', decision: 'block' }] },
-        { origin: 'agentrq-ext://notes', permissions: [{ permission: 'notifications', decision: 'allow' }] },
+        { origin: 'https://notes.example', permissions: [{ permission: 'notifications', decision: 'allow' }] },
       ])
       mount({ url: 'https://elsewhere.example/', bridge })
       await settle()
@@ -704,7 +704,7 @@ describe('SidePanel', () => {
       await click('[data-side-panel-permissions-toggle]')
       await settle()
       const list = $('[data-site-permissions]')
-      expect([...list.querySelectorAll('[data-site] p')].map((p) => p.textContent.trim())).toEqual(['meet.example', 'The notes extension'])
+      expect([...list.querySelectorAll('[data-site] p')].map((p) => p.textContent.trim())).toEqual(['meet.example', 'notes.example'])
       expect(list.querySelector('[data-site-permission]').textContent).toContain('Camera')
       expect(list.querySelector('[data-site-permission]').textContent).toContain('Allowed')
       expect(list.querySelectorAll('[data-site-permission]')[1].textContent).toContain('Blocked')
@@ -762,46 +762,4 @@ describe('SidePanel', () => {
       expect($('[data-site-permissions-empty]')).not.toBeNull()
     })
   })
-
-  describe('extension pages', () => {
-    const PAGES = [
-      { owner: 'notes', extension: 'Notes', id: 'board', label: 'Board', url: 'agentrq-ext://notes/panel/index.html' },
-      { owner: 'digest', extension: 'Digest', id: 'today', label: 'Today', url: 'agentrq-ext://digest/panel/today.html' },
-    ]
-    const settle = () => new Promise((r) => setTimeout(r, 0))
-
-    it('lists the installed extensions’ pages and opens one', async () => {
-      mount({ bridge: { pages: async () => PAGES } })
-      await settle()
-      await click('[data-side-panel-pages-toggle]')
-      const items = [...el.querySelectorAll('[data-side-panel-page]')]
-      expect(items.map((item) => [...item.querySelectorAll('span')].map((span) => span.textContent.trim()))).toEqual([['Board', 'Notes'], ['Today', 'Digest']])
-
-      items[1].click()
-      await nextTick()
-      expect(guests[0].url).toBe('agentrq-ext://digest/panel/today.html')
-      expect($('[data-side-panel-pages]')).toBeNull()
-      // Named beside the address, by the name it was installed as.
-      expect($('[data-side-panel-extension]').textContent.trim()).toBe('Digest')
-    })
-
-    it('offers no menu when nothing installed has a page', async () => {
-      mount({ bridge: { pages: async () => [] } })
-      await settle()
-      expect($('[data-side-panel-pages-toggle]')).toBeNull()
-    })
-
-    it('names an extension page even when its extension is not in the list', async () => {
-      mount({ url: 'agentrq-ext://gone/panel/index.html', bridge: {} })
-      await settle()
-      expect($('[data-side-panel-extension]').textContent.trim()).toBe('gone')
-    })
-
-    it('names nothing for a web page', async () => {
-      mount({ url: 'https://example.com/', bridge: { pages: async () => PAGES } })
-      await settle()
-      expect($('[data-side-panel-extension]')).toBeNull()
-    })
-  })
 })
-

@@ -35,16 +35,12 @@
       :show="contextMenu.show"
       :x="contextMenu.x"
       :y="contextMenu.y"
-      :items="contextMenuItems"
+      :items="TASK_MENU_ITEMS"
       @close="closeContextMenu"
       @select="onContextMenuSelect"
     />
 
     <SpinUpPopover :spin="spinUp" @done="onSpinUpDone" />
-
-    <ExtensionViewPanel v-if="extensions.panel.value" :view="extensions.panel.value" :values="extensions.values"
-                       @action="onExtensionAction" @input="extensions.setValue"
-                       @submit="extensions.submit" @close="extensions.dismiss" />
 
     <!-- Action Bar moved to parent for better layout consistency -->
 
@@ -87,9 +83,7 @@ import { answerPendingPermission, pendingCard } from '../composables/usePendingP
 import { waitsOnPerson } from '../composables/useWaiting';
 import { useCron } from '../composables/useCron';
 import { listedAs } from '../composables/useTaskStatusStyle';
-import { menuItemsFor, parseSelection } from '../composables/useTaskContextMenu';
-import { useExtensionSurfaces } from '../composables/useExtensionSurfaces';
-import ExtensionViewPanel from './ExtensionViewPanel.vue';
+import { TASK_MENU_ITEMS } from '../utils/taskMenuItems';
 import DeleteModal from './DeleteModal.vue';
 import MoveTaskModal from './MoveTaskModal.vue';
 import { orderForStep } from '../composables/useKanbanOrder';
@@ -185,27 +179,6 @@ const taskToMoveId = ref(null);
 const taskToMoveTitle = ref('');
 
 const contextMenu = ref({ show: false, x: 0, y: 0, task: null });
-
-// One list, shared with the board. It used to be written inline here and again
-// in KanbanBoardView, which meant an item added to one and not the other made
-// right-click do different things on two views of the same task.
-// Fetched when the menu opens rather than held: one bridge call on a gesture
-// somebody just made, and an extension enabled a moment ago is on the next
-// right-click instead of after a reload.
-const extensionItems = ref([]);
-const contextMenuItems = computed(() => menuItemsFor(contextMenu.value.task, extensionItems.value));
-
-const extensions = useExtensionSurfaces();
-
-// Said out loud. `invoke` records a refusal and draws no panel, so without this
-// a menu item that failed — a grant the user narrowed, an extension that threw
-// — is indistinguishable from a click that did nothing at all.
-watch(
-  () => extensions.error.value,
-  (reason) => {
-    if (reason) notifyError(reason);
-  },
-);
 
 const ongoingTasks = ref([]);
 const notStartedTasks = ref([]);
@@ -564,39 +537,8 @@ async function onDeleteConfirm() {
   }
 }
 
-/** Which right-click the rows on screen belong to. */
-let contextMenuRequest = 0;
-
-async function openContextMenu(event, task) {
+function openContextMenu(event, task) {
   contextMenu.value = { show: true, x: event.clientX, y: event.clientY, task };
-  // Cleared first. The rows still held were decided for the *previous* task, so
-  // leaving them up means a row whose `when(task)` said no about this one is on
-  // screen and clickable until the bridge answers.
-  extensionItems.value = [];
-
-  const request = (contextMenuRequest += 1);
-  // The built-in items are already on screen; the extension rows arrive when
-  // the main process has run each one's `when(task)`. A bridge that is slow or
-  // broken costs nothing here, because `entriesFor` answers with an empty list
-  // rather than throwing — right-click must keep working regardless.
-  const entries = await extensions.entriesFor('task-menu', task);
-  // A second right-click while this was in flight owns the menu now, and a slow
-  // answer for the task before it must not land on top of the new one.
-  if (request === contextMenuRequest) extensionItems.value = entries;
-}
-
-/**
- * A button inside an extension's panel, handed back to whoever drew it.
- *
- * The action is never interpreted here — the entry that produced the view is
- * asked again with the action alongside the task, which is what makes a button
- * in the vocabulary mean anything at all.
- */
-function onExtensionAction(action) {
-  const panel = extensions.panel.value;
-  const task = contextMenu.value.task;
-  if (!panel || !task) return;
-  extensions.invoke({ owner: panel.owner, id: panel.id, surface: 'task-menu' }, { ...task, action });
 }
 
 function closeContextMenu() {
@@ -606,14 +548,6 @@ function closeContextMenu() {
 function onContextMenuSelect(key) {
   const task = contextMenu.value.task;
   if (!task) return;
-
-  // Namespaced on the way in, so a built-in and an extension entry can never be
-  // confused however an author names theirs.
-  const parsed = parseSelection(key);
-  if (parsed.kind === 'extension') {
-    extensions.invoke({ owner: parsed.owner, id: parsed.id, surface: 'task-menu' }, task);
-    return;
-  }
 
   if (key === 'move') {
     triggerMove(task);

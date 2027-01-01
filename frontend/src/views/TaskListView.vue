@@ -30,14 +30,10 @@
       :show="contextMenu.show"
       :x="contextMenu.x"
       :y="contextMenu.y"
-      :items="contextMenuItems"
+      :items="TASK_MENU_ITEMS"
       @close="closeContextMenu"
       @select="onContextMenuSelect"
     />
-
-    <ExtensionViewPanel v-if="extensions.panel.value" :view="extensions.panel.value" :values="extensions.values"
-                       @action="onExtensionAction" @input="extensions.setValue"
-                       @submit="extensions.submit" @close="extensions.dismiss" />
 
     <!-- Global Header, not over an open task, as on a workspace's page. -->
     <!-- A page mode's title stands above its controls on a phone, as a
@@ -155,15 +151,13 @@ import LoadMoreButton from '../components/LoadMoreButton.vue';
 import DeleteModal from '../components/DeleteModal.vue';
 import MoveTaskModal from '../components/MoveTaskModal.vue';
 import ContextMenu from '../components/ContextMenu.vue';
-import ExtensionViewPanel from '../components/ExtensionViewPanel.vue';
 import NewTaskButton from '../components/NewTaskButton.vue';
 import { canEditTask, canDeleteTask, canMoveTask, swipeActions, taskEditPath, withoutTask } from '../composables/useTaskRowActions';
 import SidebarTaskMark from '../components/SidebarTaskMark.vue';
 import WorkspaceTaskRow from '../components/WorkspaceTaskRow.vue';
 import { useFoldedRows } from '../composables/useFoldedRows';
 import { WORKSPACE_ICON } from '../utils/icons';
-import { menuItemsFor, parseSelection } from '../composables/useTaskContextMenu';
-import { useExtensionSurfaces } from '../composables/useExtensionSurfaces';
+import { TASK_MENU_ITEMS } from '../utils/taskMenuItems';
 import { cacheTasks, sharedCache } from '../composables/useCachedTasks';
 import { readAllCachedTasks, shouldPaintCache } from '../composables/useCachedReads';
 import TaskViewSwitcher from '../components/TaskViewSwitcher.vue';
@@ -324,24 +318,10 @@ const onMoveConfirm = async (destinationWorkspaceId) => {
 };
 
 const contextMenu = ref({ show: false, x: 0, y: 0, task: null });
-const extensionItems = ref([]);
-const contextMenuItems = computed(() => menuItemsFor(contextMenu.value.task, extensionItems.value));
-const extensions = useExtensionSurfaces();
 
-watch(() => extensions.error.value, (reason) => {
-  if (reason) notifyError(reason);
-});
-
-// Mirrors TaskFeed's: see there for why the extension rows are cleared first
-// and why a late answer for an earlier right-click is dropped.
-let contextMenuRequest = 0;
-const openContextMenu = async (event, task) => {
+const openContextMenu = (event, task) => {
   if (readOnly.value || isArchived(task)) return;
   contextMenu.value = { show: true, x: event.clientX, y: event.clientY, task };
-  extensionItems.value = [];
-  const request = (contextMenuRequest += 1);
-  const entries = await extensions.entriesFor('task-menu', task);
-  if (request === contextMenuRequest) extensionItems.value = entries;
 };
 
 const closeContextMenu = () => {
@@ -351,19 +331,7 @@ const closeContextMenu = () => {
 const onContextMenuSelect = (key) => {
   const task = contextMenu.value.task;
   if (!task) return;
-  const parsed = parseSelection(key);
-  if (parsed.kind === 'extension') {
-    extensions.invoke({ owner: parsed.owner, id: parsed.id, surface: 'task-menu' }, task);
-    return;
-  }
   if (key === 'move') taskToMove.value = task;
-};
-
-const onExtensionAction = (action) => {
-  const panel = extensions.panel.value;
-  const task = contextMenu.value.task;
-  if (!panel || !task) return;
-  extensions.invoke({ owner: panel.owner, id: panel.id, surface: 'task-menu' }, { ...task, action });
 };
 
 const getWorkspaceName = (workspaceId) => (inMode.value
