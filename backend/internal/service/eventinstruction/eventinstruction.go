@@ -74,8 +74,10 @@ func Build(p Params) string {
 }
 
 const (
-	opening   = "\n\n[On completion, before marking this task completed: call workspace {action: \"publishEvent\", payload: "
-	explained = "\nCopy name and taskId exactly as written above — taskId is what tells the server which run this continues." +
+	opening = "\n\n[On completion, before marking this task completed: call workspace {action: \"publishEvent\", payload: "
+	// oldOpening is how the instruction began until October 2026.
+	oldOpening = "\n\n[On completion, before marking this task completed: call publishEvent("
+	explained  = "\nCopy name and taskId exactly as written above — taskId is what tells the server which run this continues." +
 		"\nWrite the payload yourself. faq is optional: question/answer pairs covering what subscribers are likely to ask —" +
 		" tasks triggered by this event can render both."
 	guidelines = "\nPayload guidelines: "
@@ -85,6 +87,13 @@ const (
 // event to publish any more. What a person wrote behind it stays, and so does
 // what guidelines say after an empty line, as the two read the same.
 func Without(body, taskID string) string {
+	for _, opening := range []string{opening, oldOpening} {
+		body = without(body, taskID, opening)
+	}
+	return body
+}
+
+func without(body, taskID, opening string) string {
 	for from := 0; ; {
 		i := strings.Index(body[from:], opening)
 		if i < 0 {

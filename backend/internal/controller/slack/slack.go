@@ -644,6 +644,7 @@ func (c *controller) ConnectWorkspace(ctx context.Context, req entity.ConnectSla
 		return fmt.Errorf("slack: failed to read the workspace link: %w", err)
 	}
 
+	link.OwnerID = ws.UserID
 	old := link
 	moved := link.TeamID != in.TeamID
 	link.AccessToken = encToken

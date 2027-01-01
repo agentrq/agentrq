@@ -151,6 +151,7 @@ func TestProcessEvent_SingleTrigger(t *testing.T) {
 
 	trigger := model.EventTrigger{
 		ID:          1,
+		UserID:      100,
 		EventID:     42,
 		WorkspaceID: 10,
 		Title:       "Fix {{EVENT_SUBJECT}} ({{EVENT_PAYLOAD}})",
@@ -222,8 +223,8 @@ func TestProcessEvent_MultipleWorkspaces(t *testing.T) {
 	c, mockRepo, mockPubSub, mockIDGen := newTestController(t)
 
 	triggers := []model.EventTrigger{
-		{ID: 1, EventID: 42, WorkspaceID: 10, Title: "Task in ws10", Assignee: "agent"},
-		{ID: 2, EventID: 42, WorkspaceID: 20, Title: "Task in ws20", Assignee: "human"},
+		{ID: 1, UserID: 100, EventID: 42, WorkspaceID: 10, Title: "Task in ws10", Assignee: "agent"},
+		{ID: 2, UserID: 100, EventID: 42, WorkspaceID: 20, Title: "Task in ws20", Assignee: "human"},
 	}
 
 	mockRepo.EXPECT().
@@ -235,7 +236,7 @@ func TestProcessEvent_MultipleWorkspaces(t *testing.T) {
 		Return(model.Workspace{ID: 10, UserID: 100}, nil)
 	mockRepo.EXPECT().
 		SystemGetWorkspace(gomock.Any(), int64(20)).
-		Return(model.Workspace{ID: 20, UserID: 200}, nil)
+		Return(model.Workspace{ID: 20, UserID: 100}, nil)
 
 	mockIDGen.EXPECT().NextID().Return(int64(111)).Times(1)
 	mockIDGen.EXPECT().NextID().Return(int64(222)).Times(1)
@@ -257,6 +258,7 @@ func TestProcessEvent_EmptyTitleSkipped(t *testing.T) {
 
 	trigger := model.EventTrigger{
 		ID:          1,
+		UserID:      100,
 		EventID:     42,
 		WorkspaceID: 10,
 		Title:       "  ", // whitespace-only title is treated as empty
@@ -279,7 +281,7 @@ func TestProcessEvent_WorkspaceNotFound(t *testing.T) {
 	c, mockRepo, _, _ := newTestController(t)
 
 	trigger := model.EventTrigger{
-		ID: 1, EventID: 42, WorkspaceID: 99, Title: "My task", Assignee: "agent",
+		ID: 1, UserID: 100, EventID: 42, WorkspaceID: 99, Title: "My task", Assignee: "agent",
 	}
 
 	mockRepo.EXPECT().
@@ -302,6 +304,7 @@ func TestProcessEvent_WithCronSchedule(t *testing.T) {
 
 	trigger := model.EventTrigger{
 		ID:           1,
+		UserID:       100,
 		EventID:      42,
 		WorkspaceID:  10,
 		Title:        "Recurring check",
@@ -347,13 +350,13 @@ func TestProcessEvent_WorkflowRunsStepsAndGlobalTriggers(t *testing.T) {
 	mockRepo.EXPECT().
 		SystemListWorkflowStepsByEvent(gomock.Any(), int64(7), int64(42)).
 		Return([]model.WorkflowStep{
-			{ID: 1, WorkflowID: 7, EventID: 42, WorkspaceID: 10, Title: "workflow step", Assignee: "agent", MadeForUserID: 5, ChangedForUserID: 6},
+			{ID: 1, WorkflowID: 7, UserID: 100, EventID: 42, WorkspaceID: 10, Title: "workflow step", Assignee: "agent", MadeForUserID: 5, ChangedForUserID: 6},
 		}, nil)
 
 	mockRepo.EXPECT().
 		SystemListEventTriggersByEventID(gomock.Any(), int64(42)).
 		Return([]model.EventTrigger{
-			{ID: 2, EventID: 42, WorkspaceID: 20, Title: "global subscriber", Assignee: "agent", MadeForUserID: 7, ChangedForUserID: 8},
+			{ID: 2, UserID: 100, EventID: 42, WorkspaceID: 20, Title: "global subscriber", Assignee: "agent", MadeForUserID: 7, ChangedForUserID: 8},
 		}, nil)
 
 	mockRepo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(10)).Return(model.Workspace{ID: 10, UserID: 100}, nil)
@@ -412,7 +415,7 @@ func TestProcessEvent_NoWorkflowSkipsWorkflowLookup(t *testing.T) {
 	mockRepo.EXPECT().
 		SystemListEventTriggersByEventID(gomock.Any(), int64(42)).
 		Return([]model.EventTrigger{
-			{ID: 1, EventID: 42, WorkspaceID: 10, Title: "global only", Assignee: "agent"},
+			{ID: 1, UserID: 100, EventID: 42, WorkspaceID: 10, Title: "global only", Assignee: "agent"},
 		}, nil)
 	mockRepo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(10)).Return(model.Workspace{ID: 10, UserID: 100}, nil)
 	mockIDGen.EXPECT().NextID().Return(int64(1))
@@ -432,7 +435,7 @@ func TestProcessEvent_WorkflowDepthLimit(t *testing.T) {
 	mockRepo.EXPECT().
 		SystemListEventTriggersByEventID(gomock.Any(), int64(42)).
 		Return([]model.EventTrigger{
-			{ID: 1, EventID: 42, WorkspaceID: 10, Title: "global still runs", Assignee: "agent"},
+			{ID: 1, UserID: 100, EventID: 42, WorkspaceID: 10, Title: "global still runs", Assignee: "agent"},
 		}, nil)
 	mockRepo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(10)).Return(model.Workspace{ID: 10, UserID: 100}, nil)
 	mockIDGen.EXPECT().NextID().Return(int64(1))
@@ -457,12 +460,12 @@ func TestProcessEvent_TasksInheritWorkspaceClearContextDefault(t *testing.T) {
 			mockRepo.EXPECT().
 				SystemListWorkflowStepsByEvent(gomock.Any(), int64(7), int64(42)).
 				Return([]model.WorkflowStep{
-					{ID: 1, WorkflowID: 7, EventID: 42, WorkspaceID: 10, Title: "workflow step", Assignee: "agent"},
+					{ID: 1, WorkflowID: 7, UserID: 100, EventID: 42, WorkspaceID: 10, Title: "workflow step", Assignee: "agent"},
 				}, nil)
 			mockRepo.EXPECT().
 				SystemListEventTriggersByEventID(gomock.Any(), int64(42)).
 				Return([]model.EventTrigger{
-					{ID: 2, EventID: 42, WorkspaceID: 20, Title: "global subscriber", Assignee: "agent"},
+					{ID: 2, UserID: 100, EventID: 42, WorkspaceID: 20, Title: "global subscriber", Assignee: "agent"},
 				}, nil)
 
 			mockRepo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(10)).
@@ -506,13 +509,13 @@ func TestProcessEvent_ArchivedTargetsAreSkipped(t *testing.T) {
 	mockRepo.EXPECT().
 		SystemListWorkflowStepsByEvent(gomock.Any(), int64(7), int64(42)).
 		Return([]model.WorkflowStep{
-			{ID: 1, WorkflowID: 7, EventID: 42, WorkspaceID: 10, Title: "archived step", Assignee: "agent"},
-			{ID: 2, WorkflowID: 7, EventID: 42, WorkspaceID: 30, Title: "live step", Assignee: "agent"},
+			{ID: 1, WorkflowID: 7, UserID: 100, EventID: 42, WorkspaceID: 10, Title: "archived step", Assignee: "agent"},
+			{ID: 2, WorkflowID: 7, UserID: 100, EventID: 42, WorkspaceID: 30, Title: "live step", Assignee: "agent"},
 		}, nil)
 	mockRepo.EXPECT().
 		SystemListEventTriggersByEventID(gomock.Any(), int64(42)).
 		Return([]model.EventTrigger{
-			{ID: 3, EventID: 42, WorkspaceID: 20, Title: "archived trigger", Assignee: "agent"},
+			{ID: 3, UserID: 100, EventID: 42, WorkspaceID: 20, Title: "archived trigger", Assignee: "agent"},
 		}, nil)
 
 	mockRepo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(10)).Return(model.Workspace{ID: 10, UserID: 100, ArchivedAt: &archived}, nil)
@@ -545,11 +548,24 @@ func TestProcessEvent_ForkTargetsAreSkipped(t *testing.T) {
 
 	mockRepo.EXPECT().
 		SystemListWorkflowStepsByEvent(gomock.Any(), int64(7), int64(42)).
-		Return([]model.WorkflowStep{{ID: 1, WorkflowID: 7, EventID: 42, WorkspaceID: 10, Title: "fork step", Assignee: "agent"}}, nil)
+		Return([]model.WorkflowStep{{ID: 1, WorkflowID: 7, UserID: 100, EventID: 42, WorkspaceID: 10, Title: "fork step", Assignee: "agent"}}, nil)
 	mockRepo.EXPECT().
 		SystemListEventTriggersByEventID(gomock.Any(), int64(42)).
-		Return([]model.EventTrigger{{ID: 3, EventID: 42, WorkspaceID: 10, Title: "fork trigger", Assignee: "agent"}}, nil)
+		Return([]model.EventTrigger{{ID: 3, UserID: 100, EventID: 42, WorkspaceID: 10, Title: "fork trigger", Assignee: "agent"}}, nil)
 	mockRepo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(10)).Return(model.Workspace{ID: 10, UserID: 100, ForkOfID: 9}, nil).Times(2)
+
+	// No CreateTask call expected.
+	publish(t, c, entity.EventPublishedPayload{EventID: 42, Name: "code_changed", WorkflowID: 7})
+}
+
+// One read as its workspace was moved to another account makes no task there.
+func TestProcessEvent_AnotherAccountsTargetsAreSkipped(t *testing.T) {
+	c, mockRepo, _, _ := newTestController(t)
+	mockRepo.EXPECT().SystemListWorkflowStepsByEvent(gomock.Any(), int64(7), int64(42)).
+		Return([]model.WorkflowStep{{ID: 1, WorkflowID: 7, UserID: 100, EventID: 42, WorkspaceID: 10, Title: "step", Assignee: "agent"}}, nil)
+	mockRepo.EXPECT().SystemListEventTriggersByEventID(gomock.Any(), int64(42)).
+		Return([]model.EventTrigger{{ID: 3, UserID: 100, EventID: 42, WorkspaceID: 10, Title: "trigger", Assignee: "agent"}}, nil)
+	mockRepo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(10)).Return(model.Workspace{ID: 10, UserID: 200}, nil).Times(2)
 
 	// No CreateTask call expected.
 	publish(t, c, entity.EventPublishedPayload{EventID: 42, Name: "code_changed", WorkflowID: 7})
@@ -560,7 +576,7 @@ func TestProcessEvent_WorkflowStepWorkspaceNotFound(t *testing.T) {
 
 	mockRepo.EXPECT().
 		SystemListWorkflowStepsByEvent(gomock.Any(), int64(7), int64(42)).
-		Return([]model.WorkflowStep{{ID: 1, WorkflowID: 7, EventID: 42, WorkspaceID: 99, Title: "step"}}, nil)
+		Return([]model.WorkflowStep{{ID: 1, WorkflowID: 7, UserID: 100, EventID: 42, WorkspaceID: 99, Title: "step"}}, nil)
 	mockRepo.EXPECT().SystemListEventTriggersByEventID(gomock.Any(), int64(42)).Return(nil, nil)
 	mockRepo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(99)).Return(model.Workspace{}, base.ErrNotFound)
 

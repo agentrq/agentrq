@@ -98,7 +98,7 @@ func TestMoveWorkspace_EveryRowFollowsOrStaysOnPurpose(t *testing.T) {
 			where, want := "workspace_id = ?", int64(1)
 			args := []any{rsOld}
 			switch {
-			case anyOf(leftRows, m):
+			case anyOf(leftRows, m), name == "PanoDocTask": // which goes with its task
 				want = 0
 			case anyOf(movedRows, m), anyOf(rollups, m):
 				where, args = where+" AND user_id = ?", append(args, mvTo)
@@ -131,6 +131,8 @@ func TestMoveWorkspace_WhatHangsOnItsTasks(t *testing.T) {
 			&model.Message{ID: 1, TaskID: 500, UserID: rsUser, ByUserID: rsUser, Attachments: datatypes.JSON(`[{"id":"flat2"},{"id":"flat4"}]`)},
 			&model.Message{ID: 2, TaskID: 600, UserID: rsUser},
 			&model.TaskAgentSession{ID: 500}, &model.TaskAgentSession{ID: 600},
+			// Each made in the other workspace, before its task was moved.
+			&model.PanoDocTask{ID: 9001, DocID: 9, TaskID: 500, WorkspaceID: rsOther, UserID: rsUser}, &model.PanoDocTask{ID: 9002, DocID: 9, TaskID: 600, WorkspaceID: rsFork, UserID: rsUser},
 			&model.TaskBlocker{TaskID: 500, BlockerID: 1, UserID: rsUser},
 			&model.TaskBlocker{TaskID: 500, BlockerID: 600, UserID: rsUser},
 			&model.TaskBlocker{TaskID: 600, BlockerID: 1, UserID: rsUser},
@@ -157,6 +159,7 @@ func TestMoveWorkspace_WhatHangsOnItsTasks(t *testing.T) {
 		for what, got := range map[string]int64{
 			"the moved message, its writer kept":     countRows(db, &model.Message{}, "id = 1 AND user_id = ? AND by_user_id = ?", mvTo, rsUser),
 			"the message that stayed":                countRows(db, &model.Message{}, "id = 2 AND user_id = ?", rsUser),
+			"the doc's link to the task that stayed": countRows(db, &model.PanoDocTask{}, "doc_id = 9"),
 			"the agent session that stayed":          countRows(db, &model.TaskAgentSession{}, "1 = 1"),
 			"the blocker among the moved":            countRows(db, &model.TaskBlocker{}, "1 = 1"),
 			"the blocker's account":                  countRows(db, &model.TaskBlocker{}, "task_id = 500 AND blocker_id = 1 AND user_id = ?", mvTo),
@@ -335,7 +338,7 @@ func TestMoveWorkspace_AnyStatementFails(t *testing.T) {
 
 // What the old account's agent was at waits for the new one's: an ongoing task
 // starts over, its questions are closed, and it publishes no event that stayed.
-// A finished task is as it was.
+// A finished task stays so, without the event too.
 func TestMoveWorkspace_ItsTasksStartOver(t *testing.T) {
 	card := func(status string) datatypes.JSON {
 		return datatypes.JSON(`{"type":"permission_request","status":"` + status + `"}`)
@@ -355,7 +358,7 @@ func TestMoveWorkspace_ItsTasksStartOver(t *testing.T) {
 		if _, err := r.MoveWorkspace(context.Background(), rsOld, rsUser, mvTo, allowed, strip); err != nil {
 			t.Fatal(err)
 		}
-		for id, want := range map[int64]string{500: "notstarted work", 501: "ongoing mine, publish", 502: "completed done, publish", 503: "notstarted plain", 600: "ongoing work, publish"} {
+		for id, want := range map[int64]string{500: "notstarted work", 501: "ongoing mine, publish", 502: "completed done", 503: "notstarted plain", 600: "ongoing work, publish"} {
 			var task model.Task
 			db.Take(&task, id)
 			if got := task.Status + " " + task.Body; got != want {
@@ -410,7 +413,8 @@ func TestMoveWorkspace_RefusedWhileTasksWaitOnEachOther(t *testing.T) {
 func TestMovedMeanwhile(t *testing.T) {
 	forEachMoveDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
 		ctx := context.Background()
-		mustCreate(t, db, &model.Task{ID: 500, WorkspaceID: rsOld, UserID: rsUser, Status: "cron"}, &model.Task{ID: 600, WorkspaceID: rsOther, UserID: rsUser, Status: "notstarted"})
+		mustCreate(t, db, &model.Task{ID: 500, WorkspaceID: rsOld, UserID: rsUser, Status: "cron"}, &model.Task{ID: 600, WorkspaceID: rsOther, UserID: rsUser, Status: "notstarted"},
+			&model.Task{ID: 501, WorkspaceID: rsOld, UserID: rsUser, Status: "notstarted"})
 		if _, err := r.MoveWorkspace(ctx, rsOld, rsUser, mvTo, allowed, asItWas); err != nil {
 			t.Fatal(err)
 		}
@@ -427,6 +431,38 @@ func TestMovedMeanwhile(t *testing.T) {
 				_, err := r.UpdateTask(ctx, model.Task{ID: 600, WorkspaceID: rsOld, UserID: rsUser}, "WorkspaceID")
 				return err
 			},
+			"a task that waits on one of it": func() error {
+				_, err := r.CreateTask(ctx, model.Task{ID: 700, WorkspaceID: rsOther, UserID: rsUser, Status: "notstarted", BlockerTaskIDs: []int64{501}})
+				return err
+			},
+			"a link to one of it": func() error {
+				return r.ChangeTaskBlockers(ctx, model.Task{ID: 600, WorkspaceID: rsOther, UserID: rsUser, Status: "notstarted"}, []int64{501}, nil, 9)
+			},
+			"a change of its task": func() error {
+				_, err := r.UpdateTask(ctx, model.Task{ID: 501, UserID: rsUser, Title: "theirs"}, "Title")
+				return err
+			},
+			"a message": func() error {
+				return r.CreateMessage(ctx, model.Message{ID: 700, TaskID: 501, UserID: rsUser, Sender: "agent", Text: "theirs"})
+			},
+			"a person's message": func() error {
+				_, err := r.PostMessage(ctx, model.Message{ID: 700, TaskID: 501, UserID: rsUser}, model.Task{ID: 501, UserID: rsUser, Status: "ongoing"}, "Status")
+				return err
+			},
+			"a preset": func() error {
+				_, err := r.CreatePreset(ctx, model.Preset{ID: 700, WorkspaceID: rsOld, UserID: rsUser, Name: "theirs"})
+				return err
+			},
+			"a browser to notify": func() error {
+				return r.SavePushSubscription(ctx, model.PushSubscription{ID: 700, WorkspaceID: rsOld, UserID: rsUser, Endpoint: "https://push.example/theirs"})
+			},
+			"a git sync": func() error {
+				return r.SaveWorkspaceGitSync(ctx, model.WorkspaceGitSync{WorkspaceID: rsOld, UserID: rsUser, Repo: "theirs"})
+			},
+			"a Slack link": func() error {
+				_, err := r.ClaimSlackWorkspaceLink(ctx, model.SlackWorkspaceLink{WorkspaceID: rsOld, OwnerID: rsUser, TeamID: "T9", SlackChannelID: "C9"})
+				return err
+			},
 			"an agent": func() error {
 				_, err := r.CreateSession(ctx, model.Session{ID: 700, WorkspaceID: rsOld, UserID: rsUser, Status: "starting"}, false)
 				return err
@@ -436,7 +472,9 @@ func TestMovedMeanwhile(t *testing.T) {
 				t.Errorf("%s: %v, want ErrNotFound", what, err)
 			}
 		}
-		if n := countRows(db, &model.Task{}, "workspace_id = ? AND user_id = ?", rsOld, rsUser) + countRows(db, &model.Session{}, "id = 700"); n != 0 {
+		if n := countRows(db, &model.Task{}, "workspace_id = ? AND user_id = ?", rsOld, rsUser) + countRows(db, &model.Session{}, "id = 700") + countRows(db, &model.Task{}, "id = 700 OR title = 'theirs'") +
+			countRows(db, &model.Message{}, "id = 700") + countRows(db, &model.Preset{}, "id = 700") + countRows(db, &model.PushSubscription{}, "id = 700") +
+			countRows(db, &model.WorkspaceGitSync{}, "repo = 'theirs'") + countRows(db, &model.SlackWorkspaceLink{}, "team_id = 'T9'") + countRows(db, &model.TaskBlocker{}, "blocker_id = 501"); n != 0 {
 			t.Errorf("%d rows were written", n)
 		}
 		if _, err := r.CreateTask(ctx, model.Task{ID: 701, WorkspaceID: rsOld, UserID: mvTo, Status: "notstarted"}); err != nil {
@@ -446,7 +484,7 @@ func TestMovedMeanwhile(t *testing.T) {
 		if err := db.Callback().Query().Before("gorm:query").Register("test:down", func(tx *gorm.DB) { _ = tx.AddError(down) }); err != nil {
 			t.Fatal(err)
 		}
-		if err := ownedStill(db, rsOld, mvTo); !errors.Is(err, down) {
+		if err := ownedStill(db, mvTo, rsOld); !errors.Is(err, down) {
 			t.Errorf("whose it is not read: %v", err)
 		}
 	})
@@ -478,6 +516,51 @@ func TestMoveWorkspace_KeepsItsFinishedTasks(t *testing.T) {
 		}
 		if before := now.Add(time.Hour); !listed(before) || held(before) != nil {
 			t.Error("the task is never cleaned up again")
+		}
+	})
+}
+
+// A schedule and a run that a move left in two accounts name one file: neither
+// account's end takes it from the other, and a deletion in one finds the other.
+func TestMoveWorkspace_AFileOfTwoAccounts(t *testing.T) {
+	forEachMoveDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		ctx := context.Background()
+		shared := datatypes.JSON(`[{"id":"both"}]`)
+		mustCreate(t, db,
+			&model.Task{ID: 500, WorkspaceID: rsOther, UserID: rsUser, Status: "cron", Attachments: shared},
+			&model.Task{ID: 501, WorkspaceID: rsOld, UserID: rsUser, ParentID: 500, Status: "completed", Attachments: shared},
+			&model.Task{ID: 502, WorkspaceID: rsOld, UserID: rsUser, ParentID: 499, Status: "completed", Attachments: datatypes.JSON(`[{"id":"stranded"}]`)},
+			&model.Message{ID: 1, TaskID: 501, UserID: rsUser, Attachments: datatypes.JSON(`[{"id":"own"}]`)})
+		stranded := func(userID int64) int {
+			files, err := r.ListStrandedRunFiles(ctx, userID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return len(files)
+		}
+		if stranded(rsUser) != 1 || stranded(mvTo) != 0 {
+			t.Error("another account's runs are read with no workspace moved")
+		}
+		if _, err := r.MoveWorkspace(ctx, rsOld, rsUser, mvTo, allowed, asItWas); err != nil {
+			t.Fatal(err)
+		}
+		if stranded(rsUser) != 1 || stranded(mvTo) != 1 {
+			t.Error("a run that moved does not keep its file")
+		}
+		for userID, own := range map[int64]bool{rsUser: false, mvTo: true} {
+			keys, _, err := accountFiles(db, userID, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			all := strings.Join(keys[model.FileStoreAttachments], " ")
+			if strings.Contains(all, "both") || strings.Contains(all, "own") != own {
+				t.Errorf("the end of %d removes %q", userID, all)
+			}
+		}
+		db.Delete(&model.Message{}, 1)
+		db.Delete(&model.Task{}, 501)
+		if keys, _, err := accountFiles(db, rsUser, nil); err != nil || !strings.Contains(strings.Join(keys[model.FileStoreAttachments], " "), "both") {
+			t.Errorf("the last to name the file does not take it: %v, %v", keys, err)
 		}
 	})
 }

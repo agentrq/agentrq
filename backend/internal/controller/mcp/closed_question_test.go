@@ -286,6 +286,33 @@ func TestADeletedWorkspaceAnswersWhatWaits(t *testing.T) {
 	}
 }
 
+// The first to ask for a workspace's server after a move may come before the
+// word of it: no request of the new account's runs on the old one's server.
+func TestManager_AMovedWorkspaceGetsAServerOfItsAccount(t *testing.T) {
+	c := newClosing(t)
+	m := serversOf(c.ps)
+	m.newFn = func(_ int64, userID string) *WorkspaceServer { return &WorkspaceServer{userID: userID} }
+	if m.Get(100, c.ps.userID) != c.ps || m.Get(7, "other") != nil {
+		t.Fatal("a server of the account's own is replaced")
+	}
+	one := attachLink(c.ps, "one")
+	c.ask("one", bash("r", "ls"))
+	answer := c.question(t, 43)
+	c.waited(t, 702)
+	now := m.Get(100, "other")
+	if now == c.ps || now.userID != "other" || m.Get(100, "other") != now {
+		t.Error("the new account does not have a server of its own")
+	}
+	got(t, answer, "cancel")
+	for range 400 {
+		if len(c.ps.callsWhere(func(*permissionCall) bool { return true })) == 0 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	wantSent(t, one, "r=deny")
+}
+
 // The close found the card, but no question waiting on it yet.
 func TestAQuestionWhoseTaskGoesAsItIsAskedIsCancelled(t *testing.T) {
 	for name, goes := range map[string]func(*closing){

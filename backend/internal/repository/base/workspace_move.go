@@ -37,7 +37,7 @@ var movedRows = []any{
 // account keeps, a machine, a skill, a doc, an event, a connection or the
 // browsers it notifies, whoever's they are: a move deletes them.
 var leftRows = []any{
-	&model.WorkspaceSkill{}, &model.EventTrigger{}, &model.WorkflowStep{}, &model.PanoDocTask{},
+	&model.WorkspaceSkill{}, &model.EventTrigger{}, &model.WorkflowStep{},
 	&model.ForkFolder{}, &model.SiteShare{}, &model.SiteShareEnd{},
 	&model.SlackTaskThread{}, &model.SlackWorkspaceLink{}, &model.WorkspaceGitSync{}, &model.PushSubscription{},
 }
@@ -48,8 +48,7 @@ var leftRows = []any{
 // account keeps goes (leftRows). It is ErrNotFound for a workspace that is not
 // from's or an account that is not there, ErrAgentRunning while an agent of one
 // of them may run, and ErrTasksWait while a task of theirs and another's wait
-// on each other. body is the text a task not finished yet has once it publishes
-// no event.
+// on each other. body is the text a task has once it publishes no event.
 func (r *repository) MoveWorkspace(ctx context.Context, id, from, to int64, check AccountCheck, body func(taskID int64, body string) string) (model.MovedWorkspace, error) {
 	var out model.MovedWorkspace
 	err := r.change(ctx, func(tx *gorm.DB) error {
@@ -147,6 +146,11 @@ func moveWorkspace(tx *gorm.DB, id, from, to int64, body func(taskID int64, body
 	if err := moveBlockers(tx, tasks, to); err != nil {
 		return out, err
 	}
+	// By the task: the workspace such a link names is the one it was made in,
+	// which the task may have left.
+	if err := tx.Where("task_id IN (?)", tasks).Delete(&model.PanoDocTask{}).Error; err != nil {
+		return out, err
+	}
 	// Those an import is still fetching arrive where their task is.
 	if err := tx.Model(&model.AccountImportFile{}).Where("task_id IN (?)", tasks).UpdateColumn("user_id", to).Error; err != nil {
 		return out, err
@@ -185,10 +189,11 @@ func moveWorkspace(tx *gorm.DB, id, from, to int64, body func(taskID int64, body
 }
 
 // forgetEvents takes the word to publish an event that stays behind out of the
-// tasks still to be worked on: an event of the new account may have its name.
+// tasks: an event of the new account may have its name. Out of the finished ones
+// too, which an answer starts again.
 func forgetEvents(tx *gorm.DB, ids []int64, body func(taskID int64, body string) string) error {
 	var tasks []model.Task
-	if err := tx.Select("id", "body").Where("workspace_id IN ? AND (event_id <> 0 OR workflow_id <> 0) AND status NOT IN ?", ids, finishedStatuses).
+	if err := tx.Select("id", "body").Where("workspace_id IN ? AND (event_id <> 0 OR workflow_id <> 0)", ids).
 		Find(&tasks).Error; err != nil {
 		return err
 	}
@@ -246,16 +251,30 @@ func restartTasks(tx *gorm.DB, ids []int64) error {
 	return nil
 }
 
-// ownedStill is ErrNotFound when the workspace is another account's by now: it
-// was moved since the caller read it. To be asked once the row that names the
-// two is written: a move under way is waited for, and one that comes after
-// finds the row. A workspace that is not there is not asked about.
-func ownedStill(tx *gorm.DB, id, userID int64) error {
-	var owner []int64
-	if err := tx.Model(&model.Workspace{}).Clauses(clause.Locking{Strength: "KEY SHARE"}).Where("id = ?", id).Pluck("user_id", &owner).Error; err != nil {
+// ownedStill is ErrNotFound when the workspace, or one that a task of tasks is
+// in, is another account's by now: it was moved since the caller read it. It is
+// asked before tx writes what names the two and holds them until tx ends: a
+// move under way is waited for, and one that comes after finds what was
+// written. What is not there is not asked about.
+func ownedStill(tx *gorm.DB, userID, workspaceID int64, tasks ...int64) error {
+	if tx.Name() == "sqlite" {
+		// The one writer first: a transaction that reads before it writes is
+		// refused while another writes.
+		if err := tx.Model(&model.Workspace{}).Where("1 = 0").UpdateColumn("user_id", 0).Error; err != nil {
+			return err
+		}
+	}
+	q := tx.Model(&model.Workspace{}).Clauses(clause.Locking{Strength: "KEY SHARE"})
+	if len(tasks) == 0 {
+		q = q.Where("id = ?", workspaceID)
+	} else {
+		q = q.Where("id = ? OR id IN (SELECT workspace_id FROM tasks WHERE id IN ?)", workspaceID, tasks)
+	}
+	var owners []int64
+	if err := q.Order("id").Pluck("user_id", &owners).Error; err != nil {
 		return err
 	}
-	if len(owner) > 0 && owner[0] != userID {
+	if slices.ContainsFunc(owners, func(owner int64) bool { return owner != userID }) {
 		return ErrNotFound
 	}
 	return nil

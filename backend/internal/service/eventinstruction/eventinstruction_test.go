@@ -108,6 +108,7 @@ func TestWithout(t *testing.T) {
 		"another task's":             {"Do it." + others, "Do it." + others},
 		"behind another task's":      {"Do it." + others + own, "Do it." + others},
 		"text behind it":             {"Do it." + own + "\n\nThen rest.", "Do it.\n\nThen rest."},
+		"of an older release":        {"Do it." + strings.NewReplacer(opening, oldOpening, "}]", ")]").Replace(guided) + "\n\nThen rest.", "Do it.\n\nThen rest."},
 		"text behind its guidelines": {"Do it." + guided + "\n\nThen rest.", "Do it.\n\nThen rest."},
 	} {
 		if got := Without(c.body, "t1"); got != c.want {

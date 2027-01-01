@@ -294,7 +294,7 @@ func (c *controller) prepareSteps(ctx context.Context, ev entity.EventPublishedP
 			UserID: monoflake.ID(step.UserID).String()}
 		// A step makes its task as a trigger does.
 		task, ok, err := c.triggeredTask(audit.ContextWithClient(ctx, client), model.EventTrigger{
-			ID: step.ID, EventID: step.EventID, WorkspaceID: step.WorkspaceID, EmitEventID: step.EmitEventID,
+			ID: step.ID, UserID: step.UserID, EventID: step.EventID, WorkspaceID: step.WorkspaceID, EmitEventID: step.EmitEventID,
 			Title: step.Title, Body: step.Body, Assignee: step.Assignee, AllowAllCommands: step.AllowAllCommands,
 			MadeForUserID: step.MadeForUserID, ChangedForUserID: step.ChangedForUserID,
 		}, "stepID", ev, faqText)
@@ -333,6 +333,10 @@ func (c *controller) triggeredTask(ctx context.Context, trigger model.EventTrigg
 	ws, ok, err := c.targetWorkspace(ctx, trigger.WorkspaceID, kind, trigger.ID)
 	if !ok {
 		return entity.Task{}, false, err
+	}
+	if ws.UserID != trigger.UserID {
+		zlog.Info().Int64("workspaceID", ws.ID).Int64(kind, trigger.ID).Msg("[event-consumer] workspace is another account's, skipping")
+		return entity.Task{}, false, nil
 	}
 
 	// The ID is claimed before the body is built so the instruction can tell the

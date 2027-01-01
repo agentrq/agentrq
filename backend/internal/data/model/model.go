@@ -1034,7 +1034,10 @@ type (
 	// SlackWorkspaceLink stores the Slack channel assigned to a workspace.
 	// One row per workspace; upserted whenever the channel is changed.
 	SlackWorkspaceLink struct {
-		WorkspaceID      int64   `gorm:"primaryKey;autoIncrement:false"`
+		WorkspaceID int64 `gorm:"primaryKey;autoIncrement:false"`
+		// OwnerID is the account whose workspace it must still be for the link to
+		// be claimed. Not stored.
+		OwnerID          int64   `gorm:"-"`
 		SlackChannelID   string  `gorm:"type:varchar(32)"`
 		SlackChannelName string  `gorm:"type:varchar(80)"`
 		AccessToken      string  `gorm:"type:text"`

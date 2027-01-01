@@ -243,7 +243,7 @@ type Repository interface {
 	ImportsWithFilesOver(ctx context.Context) ([]int64, error)
 	FailAccountImportFile(ctx context.Context, f model.AccountImportFile, reason string, now time.Time) (bool, error)
 	ExpectFile(ctx context.Context, store, key string, until time.Time) error
-	TaskWorkspace(ctx context.Context, taskID, userID int64) (model.Workspace, error)
+	TaskWorkspace(ctx context.Context, taskID int64) (model.Workspace, error)
 	AddImportedFile(ctx context.Context, in ImportedFile, now time.Time) error
 	AccountImportFilesSize(ctx context.Context, userID int64, since time.Time) (int64, error)
 	CountAccountImportFiles(ctx context.Context, jobID int64) ([]model.AccountImportFileCount, error)
@@ -1603,12 +1603,12 @@ func attributeTask(ctx context.Context, t *model.Task) {
 // createTask writes a new task's row, whose work it is and its first state in
 // tx.
 func createTask(tx *gorm.DB, t *model.Task) error {
+	if err := ownedStill(tx, t.UserID, t.WorkspaceID, t.BlockerTaskIDs...); err != nil {
+		return err
+	}
 	// Only the task row: a task copied from a loaded one must not take that
 	// task's messages and tool calls (#921).
 	if err := tx.Omit(clause.Associations).Create(t).Error; err != nil {
-		return err
-	}
-	if err := ownedStill(tx, t.WorkspaceID, t.UserID); err != nil {
 		return err
 	}
 	if err := namePeople(tx, t); err != nil {
@@ -2108,6 +2108,11 @@ func (r *repository) updateTask(ctx context.Context, t model.Task, columns []str
 				return err
 			}
 		}
+		// Moved to another account since the caller read it. The server itself may
+		// name none.
+		if t.UserID != 0 && prev.UserID != t.UserID {
+			return ErrNotFound
+		}
 		// After allow, which says why a closed task takes no answer.
 		if err := asRead(tx, t, prev); err != nil {
 			return err
@@ -2171,7 +2176,7 @@ func (r *repository) updateTask(ctx context.Context, t model.Task, columns []str
 			}
 		}
 		if prev.WorkspaceID != res.WorkspaceID {
-			if err := ownedStill(tx, res.WorkspaceID, res.UserID); err != nil {
+			if err := ownedStill(tx, res.UserID, res.WorkspaceID); err != nil {
 				return err
 			}
 			// A moved task takes its history with it.
@@ -2321,11 +2326,11 @@ func deleteTask(tx *gorm.DB, workspaceID, taskID, userID int64) ([]model.TaskAtt
 // names, likewise.
 func (r *repository) CreateMessage(ctx context.Context, m model.Message) error {
 	attributeMessage(ctx, &m)
-	if !hasRequestStatus(m.Metadata) {
-		return r.conn(ctx).Create(&m).Error
-	}
 	return r.change(ctx, func(tx *gorm.DB) error {
-		if err := tx.Create(&m).Error; err != nil {
+		if err := ownedStill(tx, m.UserID, 0, m.TaskID); err != nil {
+			return err
+		}
+		if err := tx.Create(&m).Error; err != nil || !hasRequestStatus(m.Metadata) {
 			return err
 		}
 		return syncNeedsInput(tx, m.TaskID)
@@ -2913,6 +2918,10 @@ func (r *repository) CheckTaskOwner(ctx context.Context, taskID, userID int64) e
 func (r *repository) SystemCreateCronRun(ctx context.Context, t model.Task) (bool, error) {
 	created := false
 	err := r.change(ctx, func(tx *gorm.DB) error {
+		// An error, not a run made elsewhere: the next tick makes it there.
+		if err := ownedStill(tx, t.UserID, t.WorkspaceID); err != nil {
+			return err
+		}
 		res := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&t)
 		if res.Error != nil || res.RowsAffected == 0 {
 			return res.Error
@@ -2924,10 +2933,6 @@ func (r *repository) SystemCreateCronRun(ctx context.Context, t model.Task) (boo
 		var parent model.Task
 		if err := tx.Clauses(clause.Locking{Strength: "KEY SHARE"}).Select("id").
 			Where("id = ? AND status = ?", t.ParentID, "cron").Take(&parent).Error; err != nil {
-			return err
-		}
-		// An error, not a run made elsewhere: the next tick makes it there.
-		if err := ownedStill(tx, t.WorkspaceID, t.UserID); err != nil {
 			return err
 		}
 		created = true
@@ -2943,14 +2948,14 @@ func (r *repository) SystemCreateCronRun(ctx context.Context, t model.Task) (boo
 // SystemStartOneTimeTask turns a one-time cron template into its own run: it
 // becomes notstarted with no schedule, keeping its ID, and takes t's timestamps
 // and, when it differs, body. read is the task as the scheduler read it: only
-// one still in cron, on that schedule, is changed, so a time given to it since
+// one still in cron, on that schedule and its account's, is changed, so a time given to it since
 // is kept, and of several backend instances exactly one gets true. A body to be
 // written goes only over the one it was made from.
 func (r *repository) SystemStartOneTimeTask(ctx context.Context, t, read model.Task) (bool, error) {
 	started := false
 	err := r.change(ctx, func(tx *gorm.DB) error {
 		q := tx.Model(&model.Task{}).
-			Where("id = ? AND status = ? AND cron_schedule = ?", t.ID, "cron", read.CronSchedule)
+			Where("id = ? AND user_id = ? AND status = ? AND cron_schedule = ?", t.ID, read.UserID, "cron", read.CronSchedule)
 		columns := map[string]any{
 			"status":        "notstarted",
 			"cron_schedule": "",
@@ -3456,6 +3461,9 @@ func (r *repository) ClaimSlackWorkspaceLink(ctx context.Context, link model.Sla
 		if taken, err := slackChannelTaken(tx, link, false); taken || err != nil {
 			return false, err
 		}
+		if err := ownedStill(tx, link.OwnerID, link.WorkspaceID); err != nil {
+			return false, err
+		}
 		return true, tx.Save(&link).Error
 	})
 }
@@ -3812,11 +3820,16 @@ func (r *repository) ListTaskPreviews(ctx context.Context, userID int64, perWork
 // ── Push Subscriptions ──────────────────────────────────────────────────────────
 
 func (r *repository) SavePushSubscription(ctx context.Context, sub model.PushSubscription) error {
-	// A browser that subscribes again has its row replaced, id included.
-	return r.conn(ctx).Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: "workspace_id"}, {Name: "endpoint"}},
-		DoUpdates: clause.AssignmentColumns([]string{"id", "user_id", "p256dh", "auth", "user_agent", "types"}),
-	}).Create(&sub).Error
+	return r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := ownedStill(tx, sub.UserID, sub.WorkspaceID); err != nil {
+			return err
+		}
+		// A browser that subscribes again has its row replaced, id included.
+		return tx.Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "workspace_id"}, {Name: "endpoint"}},
+			DoUpdates: clause.AssignmentColumns([]string{"id", "user_id", "p256dh", "auth", "user_agent", "types"}),
+		}).Create(&sub).Error
+	})
 }
 
 func (r *repository) DeletePushSubscription(ctx context.Context, userID int64, endpoint string) error {

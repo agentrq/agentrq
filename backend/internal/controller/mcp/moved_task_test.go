@@ -91,7 +91,7 @@ func TestEndingAMovedTasksTurn(t *testing.T) {
 		one := attachLink(c.ps, "one")
 		one.hasTask = map[int64]bool{42: true}
 		for range 2 {
-			if serversOf(c.ps).EndMovedTurn(ctx, 100, "", 42) {
+			if serversOf(c.ps).EndMovedTurn(ctx, 100, c.ps.userID, 42) {
 				t.Error("the agent was stopped, not left on the task")
 			}
 		}
@@ -107,14 +107,14 @@ func TestEndingAMovedTasksTurn(t *testing.T) {
 		movedOut(c)
 		withMCPSession(t, c.ps)
 		c.ps.agentConnections.Store(1)
-		if !serversOf(c.ps).EndMovedTurn(ctx, 100, "", 42) {
+		if !serversOf(c.ps).EndMovedTurn(ctx, 100, c.ps.userID, 42) {
 			t.Error("its turn goes on, and nothing said so")
 		}
 	})
 	t.Run("nobody connected", func(t *testing.T) {
 		c := newCards(t)
 		movedOut(c)
-		if serversOf(c.ps).EndMovedTurn(ctx, 100, "", 42) {
+		if serversOf(c.ps).EndMovedTurn(ctx, 100, c.ps.userID, 42) {
 			t.Error("nobody is on the task")
 		}
 	})
@@ -211,7 +211,7 @@ func TestAMovedTurnIsEndedThoughItsTaskCannotBeRead(t *testing.T) {
 	takes(c.ps, "rejected", errors.New("away"))
 	one := attachLink(c.ps, "one")
 	one.hasTask = map[int64]bool{42: true}
-	if serversOf(c.ps).EndMovedTurn(context.Background(), 100, "", 42) {
+	if serversOf(c.ps).EndMovedTurn(context.Background(), 100, c.ps.userID, 42) {
 		t.Error("the agent was stopped, not left on the task")
 	}
 	wantStops(t, one, 42)

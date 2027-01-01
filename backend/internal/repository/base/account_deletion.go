@@ -496,6 +496,10 @@ func accountFiles(tx *gorm.DB, userID int64, workspaces []model.Workspace) (map[
 		Joins("JOIN tasks ON tasks.id = messages.task_id").Where("tasks.user_id = ?", userID).Scan(&ofMessages).Error; err != nil {
 		return nil, 0, err
 	}
+	shared, err := filesOthersName(tx, userID)
+	if err != nil {
+		return nil, 0, err
+	}
 	for _, rw := range append(ofTasks, ofMessages...) {
 		var atts []storedAttachment
 		if json.Unmarshal([]byte(rw.Attachments), &atts) != nil {
@@ -506,6 +510,9 @@ func accountFiles(tx *gorm.DB, userID int64, workspaces []model.Workspace) (map[
 			ws = c
 		}
 		for _, a := range atts {
+			if shared[a.ID] {
+				continue
+			}
 			attached[a.ID] = true
 			// A run names its schedule's files, which may be all that is
 			// left naming them.

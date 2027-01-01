@@ -31,7 +31,7 @@ func slackLinks(t *testing.T, db *gorm.DB, links ...model.SlackWorkspaceLink) {
 
 func TestClaimSlackWorkspaceLink(t *testing.T) {
 	link := func(ws int64, team, channel string) model.SlackWorkspaceLink {
-		return model.SlackWorkspaceLink{WorkspaceID: ws, TeamID: team, SlackChannelID: channel}
+		return model.SlackWorkspaceLink{WorkspaceID: ws, OwnerID: map[int64]int64{1: 100, 2: 100, 3: 200}[ws], TeamID: team, SlackChannelID: channel}
 	}
 	inOrg := func(l model.SlackWorkspaceLink) model.SlackWorkspaceLink { l.EnterpriseID = new("E1"); return l }
 	noOrg := func(l model.SlackWorkspaceLink) model.SlackWorkspaceLink { l.EnterpriseID = new(""); return l }
@@ -103,7 +103,7 @@ func TestClaimSlackWorkspaceLinkAtOnce(t *testing.T) {
 				go func() {
 					defer wg.Done()
 					var err error
-					if got[i], err = r.ClaimSlackWorkspaceLink(context.Background(), model.SlackWorkspaceLink{WorkspaceID: ws, TeamID: "T1", SlackChannelID: "C1"}); err != nil {
+					if got[i], err = r.ClaimSlackWorkspaceLink(context.Background(), model.SlackWorkspaceLink{WorkspaceID: ws, OwnerID: map[int64]int64{1: 100, 3: 200}[ws], TeamID: "T1", SlackChannelID: "C1"}); err != nil {
 						t.Error(err)
 					}
 				}()

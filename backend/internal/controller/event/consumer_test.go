@@ -30,7 +30,7 @@ func TestNew_WiresDependencies(t *testing.T) {
 // task is still created, just without the instruction.
 func TestProcessEvent_TriggerChainsToAnotherEvent(t *testing.T) {
 	trigger := model.EventTrigger{
-		ID: 1, EventID: 42, WorkspaceID: 10, EmitEventID: 77,
+		ID: 1, UserID: 100, EventID: 42, WorkspaceID: 10, EmitEventID: 77,
 		Title: "Review", Body: "Look at {{EVENT_PAYLOAD}}", Assignee: "agent",
 	}
 
@@ -89,7 +89,7 @@ func TestProcessEvent_TriggerChainsToAnotherEvent(t *testing.T) {
 func TestProcessEvent_WorkflowStepEmptyTitleSkipped(t *testing.T) {
 	c, mockRepo, _, _ := newTestController(t)
 	mockRepo.EXPECT().SystemListWorkflowStepsByEvent(gomock.Any(), int64(7), int64(42)).
-		Return([]model.WorkflowStep{{ID: 1, WorkflowID: 7, EventID: 42, WorkspaceID: 10, Title: "   "}}, nil)
+		Return([]model.WorkflowStep{{ID: 1, WorkflowID: 7, UserID: 100, EventID: 42, WorkspaceID: 10, Title: "   "}}, nil)
 	mockRepo.EXPECT().SystemListEventTriggersByEventID(gomock.Any(), int64(42)).Return(nil, nil)
 
 	// No workspace lookup or CreateTask expected.
@@ -100,7 +100,7 @@ func TestProcessEvent_WorkflowStepEmptyTitleSkipped(t *testing.T) {
 // named for the task so the run stays identifiable.
 func TestProcessEvent_WorkflowStepChainsToNextEvent(t *testing.T) {
 	step := model.WorkflowStep{
-		ID: 1, WorkflowID: 7, EventID: 42, WorkspaceID: 10, EmitEventID: 88,
+		ID: 1, WorkflowID: 7, UserID: 100, EventID: 42, WorkspaceID: 10, EmitEventID: 88,
 		Title: "Build", Body: "Build {{EVENT_PAYLOAD}}", Assignee: "agent",
 	}
 

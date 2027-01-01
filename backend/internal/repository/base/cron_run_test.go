@@ -128,7 +128,7 @@ func TestSystemCreateCronRun(t *testing.T) {
 func TestSystemStartOneTimeTask(t *testing.T) {
 	ctx := context.Background()
 	// read is the template as the scheduler reads it, before it is started.
-	read := model.Task{ID: 1, CronSchedule: "0 9 1 1 *", Body: "once"}
+	read := model.Task{ID: 1, UserID: 1, CronSchedule: "0 9 1 1 *", Body: "once"}
 	seed := func(t *testing.T, repo Repository) model.Task {
 		t.Helper()
 		tmpl, err := repo.CreateTask(ctx, model.Task{ID: 1, UserID: 1, WorkspaceID: 10, Status: "cron", CronSchedule: "0 9 1 1 *", Body: "once"})
@@ -167,7 +167,7 @@ func TestSystemStartOneTimeTask(t *testing.T) {
 	// A schedule or a body written since the template was read is not written
 	// over, and nothing starts.
 	t.Run("ChangedSinceRead", func(t *testing.T) {
-		for column, value := range map[string]string{"cron_schedule": "0 10 1 1 *", "body": "edited"} {
+		for column, value := range map[string]any{"cron_schedule": "0 10 1 1 *", "body": "edited", "user_id": 2} {
 			db, repo := cronRunRepo(t, &model.Workspace{}, &model.Task{}, &model.TaskStateTransition{}, &model.TaskLatency{})
 			tmpl := seed(t, repo)
 			if err := db.Model(&model.Task{ID: 1}).Update(column, value).Error; err != nil {
