@@ -54,6 +54,8 @@ describe('a task\'s row', () => {
       expect(says({ lastMessage: { by: 'agent', text: 'Which one?', at: ago(2), asks: true } })).toBe('Asks you')
       expect(says({ status: 'notstarted', assignee: 'human' })).toBe('For you')
       expect(says({ status: 'rejected' })).toBe('Rejected')
+      const asked = { by: 'agent', text: 'Anything else?', at: ago(2), asks: true }
+      expect([says({ status: 'completed', lastMessage: asked }), says({ status: 'rejected', lastMessage: asked })]).toEqual(['', 'Rejected'])
       expect(says({ messages: [card] })).toBe('Asks to use Bash')
       expect(says({ messages: [{ ...card, metadata: { type: 'permission_request', status: 'pending' } }] })).toBe('Asks to use a tool')
     }
@@ -81,7 +83,10 @@ describe('a task\'s row', () => {
     expect(said(nightly)).not.toContain('Do it')
     expect(row(nightly).querySelector('[data-test=task-when]').title).toContain('Runs next')
     expect(said({ status: 'cron', cronSchedule: '0 9 31 12 *' })).toMatch(/^Once, /)
-    expect(text(row({ ...nightly, status: 'paused' }).querySelector('[data-test=task-paused]'))).toBe('Paused')
+    const paused = row({ ...nightly, status: 'paused' })
+    expect(text(paused.querySelector('[data-test=task-paused]'))).toBe('Paused')
+    const next = paused.querySelector('[data-test=task-when]')
+    expect([text(next), next.title]).toEqual(['', ''])
   })
 
   it('keeps room for its buttons before the pointer is on it, and hides them on a phone', () => {
@@ -90,6 +95,8 @@ describe('a task\'s row', () => {
       const buttons = row({}, props).querySelector('[title="Delete Task"]').parentElement
       expect(buttons.className).toContain('opacity-0')
       expect(buttons.className).not.toMatch(/\bhidden\b/)
+      // Nor takes a tap meant for the row while nobody sees it.
+      expect(buttons.className.split(' ')).toEqual(expect.arrayContaining(['pointer-events-none', 'group-hover:pointer-events-auto']))
     }
     expect(row({}, { actions, narrow: true }).querySelector('[title="Delete Task"]')).toBe(null)
   })
@@ -131,6 +138,17 @@ describe('what answers a task in a list', () => {
     expect(offers(el)).toEqual(['Allow', 'Deny', 'Review'])
     expect(box(answer({ inputPreview: '{"depth":3,"wide":true}' }))).toEqual([null, 'depth: 3\nwide: true'])
     expect(answer({ inputPreview: '{"command":"ls"}', description: 'To see the files' }).textContent).toContain("The agent's own words: To see the files")
+  })
+
+  it('never offers Allow beside a tool\'s name that is cut', () => {
+    const long = 'mcp__production_database__delete_all_records'
+    const named = (toolName) => answer({ toolName, inputPreview: '{"id":3}' }).querySelector('[data-test=list-tool]')?.textContent
+    expect([named(long), named('NotebookEdit')]).toEqual([long, undefined])
+    const classes = (toolName, props) => mount(WorkspaceTaskRow, { task: { id: 't1', title: 'Ship it', status: 'ongoing', messages: [{ id: 'm1', metadata: { type: 'permission_request', status: 'pending', toolName } }] }, ...props }).querySelector('[data-test=task-said]').className.split(' ')
+    for (const props of [{}, { narrow: true }]) {
+      expect(classes('NotebookEdit', props)).toContain('shrink-0')
+      expect(classes(long, props)).not.toContain('shrink-0')
+    }
   })
 
   it('has no Allow for what it cannot show whole, and says so', () => {

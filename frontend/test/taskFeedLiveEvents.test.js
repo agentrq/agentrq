@@ -80,6 +80,22 @@ describe('A task that waits on others, on the task list', () => {
 })
 
 describe('A reply that arrives while the list is open', () => {
+  it('that says nothing leaves the question the list came with', async () => {
+    const at = '2026-10-04T20:00:00Z'
+    const asked = { id: 't4', workspaceId: 'p1', title: 'Branch', status: 'ongoing', assignee: 'agent', createdAt: at, updatedAt: at }
+    server.tasks = [{ ...asked, messages: [{ id: 'm1', sender: 'agent', text: 'Which branch?', createdAt: at }] }]
+    try {
+      const { props } = await mountFeed({ isAgentConnected: true })
+      const said = () => document.body.querySelector('[data-test=task-said]')?.textContent
+      expect(said()).toBe('Asks you')
+      props.liveEvents.push({ type: 'task.updated', payload: asked })
+      await settle()
+      expect(said()).toBe('Asks you')
+    } finally {
+      server.tasks = []
+    }
+  })
+
   it('that asks is what the row says, and stays when a later event carries only telemetry', async () => {
     const at = '2026-10-04T20:00:00Z'
     const live = (messages) => ({ type: 'task.updated', payload: { id: 't3', workspaceId: 'p1', title: 'Ship', status: 'ongoing', assignee: 'agent', createdAt: at, updatedAt: at, messages } })

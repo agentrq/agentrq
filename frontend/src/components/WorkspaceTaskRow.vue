@@ -14,10 +14,10 @@
       <!-- Every text stands on the title's line of writing, whatever its size; what is drawn is centred. -->
       <div class="flex items-baseline gap-2 min-w-0">
         <div class="relative flex-1 min-w-0 flex items-baseline gap-2.5">
-          <h3 class="min-w-0 truncate text-[13px] leading-5 font-medium text-gray-800 dark:text-zinc-100" :class="!small && said && 'shrink-0 max-w-[60%]'" :title="task.title">{{ task.title }}</h3>
-          <p v-if="!small && said" class="flex-1 min-w-0 truncate text-xs leading-4" :class="saidClass" data-test="task-said" :title="said">{{ said }}</p>
-          <!-- Over the end of that line, so nothing in the row moves as they show. -->
-          <div v-if="!narrow && actions.length" class="absolute right-0 inset-y-0 flex items-center gap-0.5 pl-3 bg-gray-50 dark:bg-[#1f1f22] opacity-0 group-hover:opacity-100 focus-within:opacity-100">
+          <h3 class="min-w-0 truncate text-[13px] leading-5 font-medium text-gray-800 dark:text-zinc-100" :class="!small && said && !named && 'shrink-0 max-w-[60%]'" :title="task.title">{{ task.title }}</h3>
+          <p v-if="!small && said" class="truncate text-xs leading-4" :class="[saidClass, named ? 'shrink-0' : 'flex-1 min-w-0']" data-test="task-said" :title="said">{{ said }}</p>
+          <!-- Over the end of that line, so nothing in the row moves as they show; until then a tap is the row's. -->
+          <div v-if="!narrow && actions.length" class="absolute right-0 inset-y-0 flex items-center gap-0.5 pl-3 bg-gray-50 dark:bg-[#1f1f22] opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-within:opacity-100 focus-within:pointer-events-auto">
             <button v-for="a in actions" :key="a.key" type="button" :title="ROW_ACTION_TITLES[a.key]" :aria-label="ROW_ACTION_TITLES[a.key]" @click.stop="emit('action', a.key, $event)"
                     :class="a.key === 'delete' ? 'hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-500/10' : 'hover:text-gray-900 dark:hover:text-zinc-50 hover:bg-gray-200 dark:hover:bg-zinc-700'"
                     class="text-gray-500 p-1 rounded-md">
@@ -26,7 +26,7 @@
           </div>
         </div>
 
-        <span v-if="task.status === 'paused'" class="shrink-0 text-[11px] leading-4 text-orange-600 dark:text-orange-400" data-test="task-paused">{{ PAUSED_LABEL }}</span>
+        <span v-if="isPaused" class="shrink-0 text-[11px] leading-4 text-orange-600 dark:text-orange-400" data-test="task-paused">{{ PAUSED_LABEL }}</span>
         <WaitingOnLabel v-if="!small" :task="task" class="shrink-0 items-baseline! *:[svg]:self-center" />
         <OwnerAvatar v-if="owner" :owner="owner" :label="!small" :class="!small && 'w-32'" class="shrink-0 self-center" data-test="task-owner" />
         <span v-if="!small && forks" data-test="task-fork" :title="fork && `In the fork ${fork}`" class="w-40 shrink-0 flex items-baseline gap-1.5 text-xs leading-4 text-gray-500 dark:text-zinc-400"><template v-if="fork"><ForkIcon class="size-3 shrink-0 self-center text-gray-400 dark:text-zinc-500" /><span class="truncate">{{ fork }}</span></template></span>
@@ -41,8 +41,8 @@
       <div v-if="small && (place || said || task.waitingOn || $slots.quick)" class="min-w-0 flex items-center gap-1.5 text-[11px] leading-4 text-gray-500 dark:text-zinc-400">
         <span v-if="place" data-test="task-fork" :title="`In the fork ${fork}`" class="shrink-0 max-w-[45%] flex items-center gap-1"><ForkIcon class="size-3 shrink-0" /><span class="truncate">{{ fork }}</span></span>
         <span v-if="place && said" aria-hidden="true">·</span>
-        <WaitingOnLabel :task="task" class="shrink-0" />
-        <span v-if="said" class="min-w-0 truncate" :class="saidClass" data-test="task-said">{{ said }}</span>
+        <WaitingOnLabel v-if="!named" :task="task" class="shrink-0" />
+        <span v-if="said" class="truncate" :class="[saidClass, named ? 'shrink-0' : 'min-w-0']" data-test="task-said">{{ said }}</span>
         <span v-if="$slots.quick" class="ml-auto -mr-1 -my-2.5 shrink-0" @click.stop><slot name="quick" /></span>
       </div>
 
@@ -66,7 +66,7 @@ import { ROW_ACTION_ICONS, ROW_ACTION_TITLES } from '../composables/useTaskRowAc
 import { pendingCard } from '../composables/usePendingPermission';
 import { PAUSED_LABEL, listedAs } from '../composables/useTaskStatusStyle';
 import { withClock } from '../composables/useTimeFormat';
-import { readToolInput } from '../composables/useToolInput';
+import { fitsInRow, readToolInput } from '../composables/useToolInput';
 import { waitsOnPerson } from '../composables/useWaiting';
 
 const props = defineProps({
@@ -89,6 +89,7 @@ const small = computed(() => props.narrow || props.column);
 // A phone's row is one line, unless it needs the person: its fork is on its page.
 const place = computed(() => (props.column ? props.fork : ''));
 const isSchedule = computed(() => listedAs(props.task) === 'cron');
+const isPaused = computed(() => props.task.status === 'paused');
 const last = computed(() => lastMessageOf(props.task));
 const cadence = (cron) => (isOneTime(cron) ? `Once, ${getNextRunDateTime(cron)}` : formatCron(cron));
 // A command waiting for the person's answer, which the task's own page takes.
@@ -96,6 +97,8 @@ const asked = computed(() => {
   const card = pendingCard(props.task);
   return card ? readToolInput(card.metadata) : null;
 });
+// Never cut: an Allow may be under it.
+const named = computed(() => !!asked.value && fitsInRow(asked.value.tool || ''));
 // A row says only what its task needs of the person; what was written is on its page.
 const needs = computed(() => {
   if (asked.value) return `Asks to use ${asked.value.tool || 'a tool'}`;
@@ -108,11 +111,13 @@ const saidClass = computed(() => (refused.value ? 'font-medium text-red-600 dark
 
 const at = computed(() => last.value?.at || (props.task.status === 'notstarted' ? props.task.createdAt : props.task.updatedAt));
 const when = computed(() => {
+  // A paused schedule has no next run.
+  if (isSchedule.value && isPaused.value) return '';
   if (isSchedule.value) return getNextRunLabel(props.task.cronSchedule, props.task.missedAt).replace(/^In /, 'in ');
   return shortAgo(at.value).replace(' ago', '');
 });
 const full = (iso) => new Date(iso).toLocaleString(undefined, withClock({ month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }));
 const whenTip = computed(() => (isSchedule.value
-  ? `Runs next ${getNextRunDateTime(props.task.cronSchedule, props.task.missedAt)}`
+  ? (isPaused.value ? '' : `Runs next ${getNextRunDateTime(props.task.cronSchedule, props.task.missedAt)}`)
   : `${last.value ? 'Last message' : 'Changed'} ${full(at.value)}, made ${full(props.task.createdAt)}`));
 </script>

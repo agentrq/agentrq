@@ -182,8 +182,8 @@ export function lastMessageOf(task) {
   return { by: m.sender, text: m.text, at: m.createdAt, asks: m.sender === 'agent' && !m.metadata?.type && /\?\s*$/.test(m.text || '') };
 }
 
-/** Whether the task's agent ended its last message on a question to the person. */
-export const asksPerson = (task) => !!lastMessageOf(task)?.asks && !waitsOnPerson(task);
+/** Whether the agent of a task not finished ended its last message on a question to the person. */
+export const asksPerson = (task) => !finished(task) && !!lastMessageOf(task)?.asks && !waitsOnPerson(task);
 
 /**
  * Soonest first. Without a way to read the next run time the original order is

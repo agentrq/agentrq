@@ -103,7 +103,7 @@
               </div>
               <WorkspaceTaskRow v-for="task in part.tasks" :key="task.id" :task="task" :narrow="isMobile" :fork="forkName(task.workspaceId)" :forks="!inMode && !!part.forks?.length"
                                 :owner="inMode ? task.owner : null"
-                                :actions="readOnly ? [] : swipeActions(task, isArchived(task), { reorder: canReorder(part, task) })"
+                                :actions="readOnly ? [] : swipeActions(task, isArchived(task), { reorder: canReorder(grp, part, task) })"
                                 @open="openTask(task)" @menu="openContextMenu($event, task)" @action="(key) => onSwipeAction(key, part.tasks, task)">
                 <template v-if="filterType === 'pending' && !readOnly && isAgentConnected(task.workspaceId) && asksToRun(task)" #answer>
                   <PermissionAnswer :task="task" name="list" named @allow="handleAction(task, 'allow')" @deny="handleAction(task, 'deny')" @open="openTask(task)" />
@@ -208,7 +208,7 @@ function openSearch() {
 
 // Setup Global Event Bus
 const { connect, disconnect, events, isConnected } = useEventBus();
-useStreamReconnect(isConnected, () => refresh());
+useStreamReconnect(isConnected, () => readAgain());
 
 watch(events, (newEvents) => {
   if (newEvents.length === 0) return;
@@ -419,11 +419,14 @@ const handleAction = async (task, action) => {
   }
 };
 
+// Each workspace, a fork too, has a queue of its own.
+const queueOf = (list, task) => list.filter((t) => String(t.workspaceId) === String(task.workspaceId));
+
 // A lone task has nowhere to move, so it gets no up/down buttons.
-const canReorder = (grp, task) => filterType.value === 'notstarted' && !isArchived(task) && grp.tasks.length > 1;
+const canReorder = (grp, part, task) => filterType.value === 'notstarted' && grp.id === 'notstarted' && !isArchived(task) && queueOf(part.tasks, task).length > 1;
 
 const reorderTask = async (groupTasks, task, direction) => {
-  const newOrder = orderForStep(groupTasks, task, direction);
+  const newOrder = orderForStep(queueOf(groupTasks, task), task, direction);
   if (newOrder === null) return;
 
   try {
@@ -487,10 +490,21 @@ const fetchInitial = async () => {
 
 // The list read again under the rows on screen, all the pages that were open:
 // every task event asks for it, and a list that empties each time cannot be read.
-const refresh = async () => {
+// One under way is finished first, then run once more: started over each time,
+// it would never end while agents are busy. Not `coalesce`: an abandoned read
+// never settles, and would hold every later one.
+let refreshing = 0;
+let refreshDue = false;
+const refresh = () => {
+  if (refreshing && refreshing === generation) refreshDue = true;
+  else readAgain();
+};
+
+const readAgain = async () => {
   if (firstPageDue || tasks.value.length === 0) return fetchInitial();
   abandon();
-  const gen = (generation += 1);
+  const gen = refreshing = (generation += 1);
+  refreshDue = false;
   loadingMore.value = false;
   const open = tasks.value.length;
   const rows = [];
@@ -512,6 +526,9 @@ const refresh = async () => {
     if (pageMode.lost(err)) return pageMode.leave();
     console.error('Failed to refresh tasks:', err);
   }
+  if (gen !== generation) return;
+  refreshing = 0;
+  if (refreshDue) readAgain();
 };
 
 const fetchNext = async () => {

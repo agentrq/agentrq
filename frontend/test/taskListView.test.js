@@ -284,40 +284,46 @@ describe('the sidebar task list', () => {
     expect(button(el, 'Load More')).toBeUndefined()
   })
 
-  // One piece of activity arrives as a burst of events, each a refresh of its own.
-  it('shows each task once when refreshes overlap', async () => {
+  // One piece of activity arrives as a burst of events: started over at each,
+  // a refresh would never end while agents are busy.
+  it('finishes a refresh under way, then reads once more for all that came meanwhile', async () => {
     const el = await mount(TaskListView)
     const answers = []
     fetchGlobalTasks.mockImplementation(() => new Promise((r) => answers.push(r)))
 
-    busEvents.value = [...busEvents.value, { type: 'reply.received' }]
-    await settle()
-    busEvents.value = [...busEvents.value, { type: 'task.updated' }]
-    await settle()
-    expect(answers).toHaveLength(2)
+    for (const type of ['reply.received', 'task.updated', 'task.deleted']) {
+      busEvents.value = [...busEvents.value, { type }]
+      await settle()
+    }
+    expect(answers).toHaveLength(1)
 
     answers[0]({ tasks: pages[0] })
     await settle()
-    answers[1]({ tasks: pages[0] })
-    await settle()
     expect(rows(el)).toHaveLength(10)
+    answers[1]({ tasks: [task('fresh')] })
+    await settle()
+    expect(rows(el)).toEqual(['task fresh'])
+    expect(answers).toHaveLength(2)
   })
 
-  it('drops an older refresh that answers after a newer one', async () => {
+  it('drops a refresh that answers after another list was opened, and refreshes that one', async () => {
     const el = await mount(TaskListView)
     const answers = []
     fetchGlobalTasks.mockImplementation(() => new Promise((r) => answers.push(r)))
 
     busEvents.value = [...busEvents.value, { type: 'task.updated' }]
     await settle()
-    busEvents.value = [...busEvents.value, { type: 'task.deleted' }]
+    route.params = { filter: 'active' }
     await settle()
-
     answers[1]({ tasks: [task('fresh')] })
     await settle()
     answers[0]({ tasks: pages[0] })
     await settle()
     expect(rows(el)).toEqual(['task fresh'])
+
+    busEvents.value = [...busEvents.value, { type: 'task.updated' }]
+    await settle()
+    expect(answers).toHaveLength(3)
   })
 
   it('asks the server once when a newer refresh starts during the cache read', async () => {
@@ -392,21 +398,19 @@ describe('the sidebar task list, when the stream reconnects', () => {
     expect(rows(el)).toContain('task cron-run')
   })
 
-  // A live event while the re-read is in flight starts a newer read: the
-  // re-read's older answer, arriving last, is dropped rather than shown.
-  it('keeps the read a live event started over a re-read still in flight', async () => {
+  // The stream went away again under a read: what it missed is read anew, and
+  // the older answer, arriving last, is dropped rather than shown.
+  it('starts over a re-read still in flight', async () => {
     const el = await mount(TaskListView)
     busConnected.value = true
     await settle()
 
     const answers = []
     fetchGlobalTasks.mockImplementation(() => new Promise((r) => answers.push(r)))
-    busConnected.value = false
-    await settle()
-    busConnected.value = true
-    await settle()
-    busEvents.value = [...busEvents.value, { type: 'task.created' }]
-    await settle()
+    for (const on of [false, true, false, true]) {
+      busConnected.value = on
+      await settle()
+    }
     expect(answers).toHaveLength(2)
 
     answers[1]({ tasks: [task('cron-run'), ...pages[0]] })
@@ -639,6 +643,29 @@ describe('Move Up and Move Down', () => {
       })
     })
   }
+})
+
+describe('Move Up and Move Down on the list of every workspace', () => {
+  const places = (el) => [...el.querySelectorAll('[title="Move Up"]')].map((b) => b.closest('.group').querySelector('h3').textContent.trim())
+
+  it('offers them in the queue only, not among the tasks that need you', async () => {
+    pages = [['a', 'b'].map((id, i) => ({ ...task(id), assignee: 'human', sortOrder: i })).concat(['c', 'd'].map((id, i) => ({ ...task(id), sortOrder: i })))]
+    expect(places(await mount(TaskListView))).toEqual(['task c', 'task d'])
+  })
+
+  it('moves a task among its own workspace\'s, not its fork\'s', async () => {
+    WORKSPACES.push({ id: 'f1', name: 'Fork', parentId: 'w1' })
+    try {
+      pages = [[{ ...task('a'), sortOrder: 10 }, { ...task('x', 'f1'), sortOrder: 15 }, { ...task('b'), sortOrder: 20 }]]
+      const el = await mount(TaskListView)
+      expect(places(el)).toEqual(['task a', 'task b'])
+      rowOf(el, 'task b').querySelector('[title="Move Up"]').click()
+      await settle()
+      expect(updateTaskOrder).toHaveBeenCalledWith('w1', 'b', 9)
+    } finally {
+      WORKSPACES.pop()
+    }
+  })
 })
 
 describe('Move Up and Move Down on a workspace task list', () => {

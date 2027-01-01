@@ -6,11 +6,12 @@
 <template>
   <!-- A task's permission request on a board or a list: what will run beside the
        button that allows it. One that does not fit has no Allow here. -->
-  <!-- In a list, whose row names the tool: the answers at the end of its first line. -->
+  <!-- In a list, whose row names a tool with a short name: the answers at the end of its first line. -->
   <div v-if="named" class="min-w-0 flex flex-col gap-1.5 text-[11px] leading-4 text-gray-500 dark:text-zinc-400">
     <div class="flex items-start gap-2 min-w-0 pl-2 pr-1 rounded-md bg-gray-50 dark:bg-zinc-950 border border-gray-200 dark:border-zinc-800">
       <!-- Apart, so no line of a command reads as a setting beside it. -->
       <div class="flex-1 min-w-0 self-center flex flex-col gap-1 py-1 pointer-coarse:py-2.5 supports-[text-box:trim-both_cap_alphabetic]:gap-2.5 supports-[text-box:trim-both_cap_alphabetic]:py-2 pointer-coarse:supports-[text-box:trim-both_cap_alphabetic]:py-3.5">
+        <p v-if="(main.text || args.text) && !fitsInRow(input.tool)" class="font-semibold break-words text-gray-700 dark:text-zinc-200 [text-box:trim-both_cap_alphabetic]" :data-test="`${name}-tool`">{{ input.tool }}</p>
         <pre v-if="main.text || !args.text" :class="LINES" class="text-gray-800 dark:text-zinc-300" :data-test="`${name}-input`"><CodeText v-if="main.text" :text="main.text" /><template v-else>{{ input.tool }}</template></pre>
         <pre v-if="args.text" :class="LINES" :data-test="`${name}-args`"><CodeText :text="args.text" /></pre>
       </div>
@@ -39,7 +40,7 @@ import AnswerIcons from './AnswerIcons.vue';
 import CodeText from './CodeText';
 import { pendingCard } from '../composables/usePendingPermission';
 import { vSettled } from '../composables/useSettledAnswer';
-import { cutInput, readToolInput } from '../composables/useToolInput';
+import { cutInput, fitsInRow, readToolInput } from '../composables/useToolInput';
 import { CHAT_DANGER_BUTTON, CHAT_PRIMARY_BUTTON, CHAT_SECONDARY_BUTTON } from '../utils/formStyles';
 
 // Lines of an input a card in a column has room for.
@@ -49,7 +50,7 @@ const CODE = 'font-mono bg-gray-50 text-gray-800 border border-gray-200 dark:bg-
 
 const props = defineProps({
   task: { type: Object, required: true },
-  // In a list: the row above already names the tool.
+  // In a list: the row above names the tool, unless its name is long.
   named: { type: Boolean, default: false },
   // The place it is in, for its data-test names.
   name: { type: String, required: true },

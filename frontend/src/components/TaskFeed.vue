@@ -413,8 +413,8 @@ watch(() => props.liveEvents.length, (newLen, oldLen) => {
         const shown = [...ongoingTasks.value, ...notStartedTasks.value, ...scheduledTasks.value].find(x => String(x.id) === String(t.id));
         if (t.waitingOn === undefined && shown?.waitingOn !== undefined) t = { ...t, waitingOn: shown.waitingOn };
 
-        // An event carries the messages, not the list's last one.
-        t = { ...t, lastMessage: lastMessageOf(t) || lists().flatMap(l => l.value).find(x => String(x.id) === String(t.id))?.lastMessage };
+        // One with no message of its own keeps the last the list had.
+        t = { ...t, lastMessage: lastMessageOf(t) || lastMessageOf(lists().flatMap(l => l.value).find(x => String(x.id) === String(t.id)) || {}) };
 
         ongoingTasks.value = ongoingTasks.value.filter(x => String(x.id) !== String(t.id));
         notStartedTasks.value = notStartedTasks.value.filter(x => String(x.id) !== String(t.id));
