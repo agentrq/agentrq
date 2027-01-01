@@ -1118,6 +1118,18 @@ func TestTheHelloIsAnsweredWithTheAccountAMachineWasMovedTo(t *testing.T) {
 	}
 }
 
+// A connection that breaks as the machine is told its account costs nothing but
+// that: it is told at the next one.
+func TestAMovedMachineThatCannotBeToldStaysConnected(t *testing.T) {
+	session, conn := limitSession(t)
+	session.Identity.NamesFormer = true
+	conn.err = errors.New("gone")
+	handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), &recordedState{}, nil, nil, nil)
+	if err := handle(context.Background(), session, mustControl(t, wire.OpHello, wire.Hello{Version: "1.3.0", Capabilities: []string{wire.CapabilityAccountMoved}})); err != nil {
+		t.Errorf("the hello ends the connection: %v", err)
+	}
+}
+
 // A heartbeat records the caps the daemon reports, and one that shows a limit
 // other than the server's is answered with the server's: how a daemon whose
 // socket another instance holds hears a changed cap. A daemon that reports
