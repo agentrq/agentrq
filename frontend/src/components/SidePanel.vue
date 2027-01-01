@@ -6,7 +6,7 @@
 
 <template>
   <aside ref="asideRef" data-side-panel :data-full="panel.state.full || undefined"
-         :class="['relative h-full min-h-0 flex pb-4 pr-4', flushTop ? '' : 'pt-4', panel.state.full ? 'flex-1 min-w-0' : 'shrink-0']"
+         :class="['relative h-full min-h-0 flex pb-4 pr-4', flushTop ? '' : 'pt-[9px]', panel.state.full ? 'flex-1 min-w-0' : 'shrink-0']"
          :style="panel.state.full ? null : { width: `${width}px` }"
          @keydown="onKeydown">
 
@@ -129,7 +129,7 @@ import ResizeHandle from './ResizeHandle.vue'
 const props = defineProps({
   /** Test seam: the shell's bridge. */
   bridge: { type: Object, default: () => globalThis.window?.agentrq?.sidePanel },
-  /** Starts at the title bar's edge, as the page does under its workspace tabs. */
+  /** Starts at the title bar's edge, as the page does on the macOS desktop. */
   flushTop: { type: Boolean, default: false },
 })
 

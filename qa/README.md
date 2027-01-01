@@ -64,6 +64,7 @@ server built with the add-on in). The specs import `lib/` from here.
 | `escape.spec.js` | Escape closes the attachment preview, and the new task form even while typing in it. With the task finder open over the form, the first Escape closes only the finder. |
 | `analytics.spec.js` | A workspace's stats and task latency answer for every range and aggregate, and the cards show the server's numbers. The account's Performance tab loads. |
 | `forks.spec.js` | Fork a workspace from the sidebar menu. Merge is refused while a task is unfinished, both in the menu and by the server (409). Then the fork merges, and its task moves to the parent. |
+| `sidebar-line.spec.js` | The arrow that folds the sidebar, the logo and the name are on one line with a task's back arrow and title, in a browser, zoomed, and on the macOS desktop, where the page starts at one height with and without workspace tabs. |
 | `workspaces.spec.js` | A workspace created, renamed and deleted through the API, and a fork made and merged that way (in `forks.spec.js`), change the open page's sidebar without a reload. |
 | `tasks.spec.js` | Dragging a card into Done completes the task. Deleting from the task list removes the row. A delete the server refuses (the task was deleted elsewhere) is reported. |
 | `admins.spec.js` | The superadmin sets the OIDC provider (a stand-in the test runs) and adds an admin, who signs in with it, sees the Admins page read-only and is refused adding one (403). Someone on no list is refused. Deleted, the admin is signed out at once and cannot sign in again. |
