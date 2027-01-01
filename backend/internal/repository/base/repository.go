@@ -88,6 +88,7 @@ type Repository interface {
 	ResetWorkspaceID(ctx context.Context, oldID, newID, userID int64) ([]model.TaskAttachment, error)
 	// The steps of an account's move to another: see account_move.go.
 	HoldAccountMove(ctx context.Context, m model.AccountMoveRequest, until time.Time, check AccountCheck) error
+	AccountMerges(ctx context.Context, from, to int64, apart model.MergesApart) ([]model.WorkspaceMerge, error)
 	KeepAccountMove(ctx context.Context, userID int64, holder string, until time.Time) error
 	ReleaseAccountMove(ctx context.Context, userID int64, holder, why string) error
 	StopAccountAgents(ctx context.Context, userID int64) ([]model.AccountAgent, error)

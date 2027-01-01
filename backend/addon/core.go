@@ -99,6 +99,18 @@ type Hooks struct {
 	// what they belong to, such as their memberships, stays. WorkspaceMoved
 	// does not run for the workspaces that go along.
 	AccountMoved func(tx *gorm.DB, fromUserID, toUserID int64) error
+	// WorkspaceMerged gives the add-on's rows of the workspace otherID to
+	// workspaceID, which takes it in, both userID's by now. It follows
+	// AccountMoved, once per merge, a workspace before its forks, when the
+	// server's own rows name workspaceID and before otherID's row is deleted;
+	// WorkspaceDeleting and WorkspaceDeleted run for otherID after it, and must
+	// find nothing left. Where both have a row and only one may be, keep
+	// workspaceID's. TaskMoved does not run for the tasks that are taken in.
+	//
+	// An add-on that follows a workspace's id, move or end and has no
+	// WorkspaceMerged keeps every merge from being made: its rows would be left
+	// behind, or deleted with otherID.
+	WorkspaceMerged func(tx *gorm.DB, userID, workspaceID, otherID int64) error
 	// AccountEmptied deletes what the add-on keeps that the account userID
 	// owns, as Host.EmptyAccount empties it at at. The account stays, so keep
 	// what says who the person is and what they belong to, such as their

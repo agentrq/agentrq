@@ -4,7 +4,11 @@
 
 package model
 
-import "time"
+import (
+	"time"
+
+	"gorm.io/gorm"
+)
 
 // AccountMove is everything of the account UserID on its way to the account
 // ToUserID. Until MovedAt it only holds the account, whose agents are being
@@ -34,7 +38,25 @@ type AccountMoveRequest struct {
 	// EventRenamed is the body of the task taskID once the event it publishes
 	// goes by another name.
 	EventRenamed func(body, taskID, name, payloadGuidelines string) string
+	// Merges are the workspaces the person agreed to have merged, and Apart is
+	// asked for those that are not to be; nil for none.
+	Merges []WorkspaceMerge
+	Apart  MergesApart
 }
+
+// WorkspaceMerge is two workspaces of one name that an account's move makes
+// one: WorkspaceID, which moves, takes in OtherID. ForkOfID is the WorkspaceID
+// of the merge these two are forks in, 0 for no forks. AllowsAll is whether
+// allow-all then holds for the other's tasks, which it did not.
+type WorkspaceMerge struct {
+	WorkspaceID, OtherID int64
+	Name                 string
+	ForkOfID             int64
+	AllowsAll            bool
+}
+
+// MergesApart answers which of merges are not to be made, by WorkspaceID.
+type MergesApart = func(tx *gorm.DB, merges []WorkspaceMerge) ([]int64, error)
 
 // MovedAccount is what an account's move leaves to do outside the database.
 type MovedAccount struct {

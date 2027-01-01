@@ -15,6 +15,7 @@ import (
 func FromMoveAccountRequestEntityToAccountMoveRequestModel(req entity.MoveAccountRequest, holder string) model.AccountMoveRequest {
 	return model.AccountMoveRequest{
 		UserID: req.UserID, ToUserID: req.ToUserID, OnePerson: req.OnePerson, Holder: holder, SupervisorName: req.SupervisorName,
+		Merges: fromWorkspaceMergeEntitiesToModels(req.Merges),
 		EventRenamed: func(body, taskID, name, payloadGuidelines string) string {
 			if !eventinstruction.In(body, taskID) {
 				return body
@@ -29,4 +30,20 @@ func FromMovedAccountModelToMovedAccountEntity(m model.MovedAccount) entity.Move
 		WorkspaceIDs: m.WorkspaceIDs, MachineIDs: m.MachineIDs,
 		DeletedWorkspaceID: m.DeletedWorkspaceID, RenamedWorkspaceID: m.RenamedWorkspaceID, Renamed: len(m.Renamed),
 	}
+}
+
+func fromWorkspaceMergeEntitiesToModels(merges []entity.WorkspaceMerge) []model.WorkspaceMerge {
+	out := make([]model.WorkspaceMerge, len(merges))
+	for i, m := range merges {
+		out[i] = model.WorkspaceMerge(m)
+	}
+	return out
+}
+
+func FromWorkspaceMergeModelsToWorkspaceMergeEntities(merges []model.WorkspaceMerge) []entity.WorkspaceMerge {
+	out := make([]entity.WorkspaceMerge, len(merges))
+	for i, m := range merges {
+		out[i] = entity.WorkspaceMerge(m)
+	}
+	return out
 }

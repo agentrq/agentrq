@@ -167,6 +167,13 @@ func (r *repository) HoldAccountMove(ctx context.Context, m model.AccountMoveReq
 		if err := movable(tx, m.UserID, m.ToUserID); err != nil {
 			return err
 		}
+		var workspaces []model.Workspace
+		if err := tx.Where("user_id IN ?", []int64{m.UserID, m.ToUserID}).Order("id").Find(&workspaces).Error; err != nil {
+			return err
+		}
+		if err := agreedMerges(tx, workspaces, m); err != nil {
+			return err
+		}
 		return tx.Create(&model.AccountMove{UserID: m.UserID, ToUserID: m.ToUserID, StartedAt: time.Now().UTC(), Holder: m.Holder, HeldUntil: until.UTC()}).Error
 	})
 }

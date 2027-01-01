@@ -21,6 +21,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/addonread"
 	"github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/data/rootaccount"
 	"github.com/agentrq/agentrq/backend/internal/data/writepass"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
@@ -32,14 +33,23 @@ import (
 type AccountMoveController interface {
 	// MoveAccount begins it, and answers once nothing keeps it from going on:
 	// the agents are then stopped, and all moved, in the background.
-	MoveAccount(ctx context.Context, req entity.MoveAccountRequest, allowed base.AccountCheck, used SupervisorUsed) error
+	MoveAccount(ctx context.Context, req entity.MoveAccountRequest, allowed base.AccountCheck, asks MoveAsks) error
 	AccountMove(ctx context.Context, userID int64) (entity.AccountMove, error)
+	// AccountMerges are the workspaces that a move of from to to would merge.
+	AccountMerges(ctx context.Context, from, to int64, apart base.MergesApart) ([]entity.WorkspaceMerge, error)
 	// StartAccountMoves runs them until ctx ends, and what other servers left.
 	StartAccountMoves(ctx context.Context)
 }
 
 // SupervisorUsed is whether an add-on keeps something on a workspace.
 type SupervisorUsed = func(tx base.Tx, workspaceID int64) (bool, error)
+
+// MoveAsks is what a move asks the add-on that began it: whether it keeps
+// something on a supervisor, and which workspaces not to merge, nil for none.
+type MoveAsks struct {
+	Used  SupervisorUsed
+	Apart base.MergesApart
+}
 
 // moveTimes are how long the steps of a move take; a test has its own.
 type moveTimes struct {
@@ -53,9 +63,20 @@ type moveTimes struct {
 
 var defaultMoveTimes = moveTimes{hold: time.Minute, stop: 3 * time.Minute, ask: time.Second, follow: 30 * time.Second}
 
-func (c *controller) MoveAccount(ctx context.Context, req entity.MoveAccountRequest, allowed base.AccountCheck, used SupervisorUsed) error {
+func (c *controller) AccountMerges(ctx context.Context, from, to int64, apart base.MergesApart) ([]entity.WorkspaceMerge, error) {
+	if from <= 0 || to <= 0 {
+		return nil, errInvalidAccount
+	}
+	merges, err := c.repository.AccountMerges(ctx, from, to, apart)
+	if err != nil {
+		return nil, whyNotMoved(err)
+	}
+	return mapper.FromWorkspaceMergeModelsToWorkspaceMergeEntities(merges), nil
+}
+
+func (c *controller) MoveAccount(ctx context.Context, req entity.MoveAccountRequest, allowed base.AccountCheck, asks MoveAsks) error {
 	switch {
-	case allowed == nil || used == nil:
+	case allowed == nil || asks.Used == nil:
 		return errNoCheck
 	case req.UserID <= 0 || req.ToUserID <= 0:
 		return errInvalidAccount
@@ -69,11 +90,12 @@ func (c *controller) MoveAccount(ctx context.Context, req entity.MoveAccountRequ
 		return errSupervisorName
 	}
 	m := mapper.FromMoveAccountRequestEntityToAccountMoveRequestModel(req, rand.Text())
+	m.Apart = asks.Apart
 	if err := c.repository.HoldAccountMove(ctx, m, time.Now().Add(c.moveTimes.hold), allowed); err != nil {
 		return whyNotMoved(err)
 	}
 	auditedFor(ctx, audit.AccountMoveStart, m.UserID).Str("addon", req.By).Str("to_account_id", monoflake.ID(m.ToUserID).String()).Msg("account move started")
-	c.detach(func() { c.moveAccount(context.WithoutCancel(ctx), req, m.Holder, allowed, used) })
+	c.detach(func() { c.moveAccount(context.WithoutCancel(ctx), req, m, allowed, asks.Used) })
 	return nil
 }
 
@@ -81,6 +103,7 @@ func (c *controller) MoveAccount(ctx context.Context, req entity.MoveAccountRequ
 func whyNotMoved(err error) error {
 	for from, to := range map[error]error{
 		base.ErrImportRunning: entity.ErrMoveImportRunning, base.ErrExportRunning: entity.ErrMoveExportRunning,
+		base.ErrMergesChanged: entity.ErrMergesChanged, base.ErrMergeNotKnown: entity.ErrMergeNotKnown,
 		base.ErrOlderServer: entity.ErrMoveOlderServer, base.ErrMoveLost: entity.ErrMoveInterrupted,
 	} {
 		if errors.Is(err, from) {
@@ -97,9 +120,8 @@ const (
 
 // moveAccount stops the agents of a held account and moves it. One that fails
 // has moved nothing, and its row says why.
-func (c *controller) moveAccount(ctx context.Context, req entity.MoveAccountRequest, holder string, allowed base.AccountCheck, used SupervisorUsed) {
+func (c *controller) moveAccount(ctx context.Context, req entity.MoveAccountRequest, m model.AccountMoveRequest, allowed base.AccountCheck, used SupervisorUsed) {
 	defer recovery.Log("accounts: moving an account")
-	m := mapper.FromMoveAccountRequestEntityToAccountMoveRequestModel(req, holder)
 	var failed error = errMoveDidNotEnd // what a panic leaves
 	defer func() {
 		if failed == nil {
@@ -115,7 +137,7 @@ func (c *controller) moveAccount(ctx context.Context, req entity.MoveAccountRequ
 			zlog.Warn().Err(err).Str("user_id", monoflake.ID(m.UserID).String()).Msg("Could not say why an account was not moved")
 		}
 	}()
-	if failed = c.stopForMove(ctx, m.UserID, holder); failed != nil {
+	if failed = c.stopForMove(ctx, m.UserID, m.Holder); failed != nil {
 		return
 	}
 	end, ok := writepass.Begin(c.movesCtx(ctx))
@@ -307,8 +329,30 @@ func AddOnMoveAccount(c func() AccountMoveController, by string) func(context.Co
 			used = func(base.Tx, int64) (bool, error) { return false, nil }
 		}
 		return asAddOn(allowed, func(check base.AccountCheck) error {
-			return c().MoveAccount(ctx, entity.MoveAccountRequest{UserID: m.FromUserID, ToUserID: m.ToUserID, SupervisorName: m.SupervisorName, OnePerson: m.OnePerson, By: by}, check, used)
+			return c().MoveAccount(ctx, entity.MoveAccountRequest{UserID: m.FromUserID, ToUserID: m.ToUserID, SupervisorName: m.SupervisorName, OnePerson: m.OnePerson, By: by,
+				Merges: addonread.FromAddOnMergesToEntities(m.Merges)}, check, MoveAsks{Used: used, Apart: apartOf(m)})
 		})
+	}
+}
+
+// apartOf is the add-on's Apart, asked of the merges as it knows them.
+func apartOf(m addon.AccountMove) base.MergesApart {
+	if m.Apart == nil {
+		return nil
+	}
+	return func(tx base.Tx, merges []model.WorkspaceMerge) ([]int64, error) {
+		return m.Apart(tx, addonread.FromEntityMergesToAddOn(mapper.FromWorkspaceMergeModelsToWorkspaceMergeEntities(merges)))
+	}
+}
+
+// AddOnAccountMerges is Host.AccountMerges, of the controller c answers.
+func AddOnAccountMerges(c func() AccountMoveController) func(context.Context, addon.AccountMove) ([]addon.WorkspaceMerge, error) {
+	return func(ctx context.Context, m addon.AccountMove) ([]addon.WorkspaceMerge, error) {
+		merges, err := c().AccountMerges(ctx, m.FromUserID, m.ToUserID, apartOf(m))
+		if err != nil {
+			return nil, addonread.Error(err)
+		}
+		return addonread.FromEntityMergesToAddOn(merges), nil
 	}
 }
 
