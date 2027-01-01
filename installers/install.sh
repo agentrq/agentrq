@@ -224,14 +224,15 @@ assets="$(printf '%s' "$release" |
 	sed 's/^[^:]*: *"//; s/"$//' || true)"
 # Assets are named AgentRQ-<version>-<arm64|x64>.<ext>, and up to v1.2.0
 # AgentRQ-Tauri-<version>-...; Tauri's own defaults (aarch64, x86_64, amd64)
-# are matched too. A release with any Tauri name is an old one, where the plain
-# name is the discontinued Electron app, so there only the Tauri names count.
+# are matched too. Releases after v1.2.0 may carry both, for the sake of older
+# apps' updates, and the plain name comes first. Up to v1.2.0 the plain name can
+# be the discontinued Electron app, so there any Tauri name rules it out.
 tauri_assets="$(printf '%s\n' "$assets" | grep -i '/AgentRQ[-.]Tauri[-_][^/]*$' || true)"
-if [ -n "$tauri_assets" ]; then
-	assets="$tauri_assets"
-else
-	assets="$(printf '%s\n' "$assets" | grep -i '/AgentRQ-[0-9][^/]*$' || true)"
-fi
+plain_assets="$(printf '%s\n' "$assets" | grep -i '/AgentRQ-[0-9][^/]*$' || true)"
+case "$version" in
+0.* | 1.[01].* | 1.2.0 | 1.2.0-*) assets="${tauri_assets:-$plain_assets}" ;;
+*) assets="$(printf '%s\n%s\n' "$plain_assets" "$tauri_assets" | grep . || true)" ;;
+esac
 [ -n "$assets" ] || die "release $tag has no downloadable assets"
 
 if [ "$arch" = "arm64" ]; then

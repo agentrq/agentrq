@@ -122,10 +122,14 @@ variable first:
     if (-not $tag) { Die "no published release found at $apiUrl" }
     $version = $tag -replace '^v', ''
 
-    # A release with any Tauri name is an old one, where the plain name is the
-    # discontinued Electron app, so there only the Tauri names count.
-    $named = @($release.assets | Where-Object { $_.name -match '^AgentRQ[-.]Tauri[-_]' })
-    if (-not $named) { $named = @($release.assets | Where-Object { $_.name -match '^AgentRQ-[0-9]' }) }
+    # Releases after v1.2.0 may carry both names, for the sake of older apps'
+    # updates, and the plain one comes first. Up to v1.2.0 the plain name can be
+    # the discontinued Electron app, so there any Tauri name rules it out.
+    $tauri = @($release.assets | Where-Object { $_.name -match '^AgentRQ[-.]Tauri[-_]' })
+    $plain = @($release.assets | Where-Object { $_.name -match '^AgentRQ-[0-9]' })
+    if ($version -notmatch '^(0\.|1\.[01]\.|1\.2\.0($|-))') { $named = $plain + $tauri }
+    elseif ($tauri) { $named = $tauri }
+    else { $named = $plain }
 
     $asset = $null
     foreach ($pattern in $patterns) {

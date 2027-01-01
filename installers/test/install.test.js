@@ -73,7 +73,7 @@ case "$3" in */.AgentRQ.app.incoming.*) : > "$3/cleared" ;; esac`,
 
 // `digests` maps an asset name to the digest GitHub lists for it.
 // `pathTail` replaces /usr/bin:/bin after the fakes.
-function run({ arch, names, args = [], osName = 'Linux', env = {}, digests = {}, pathTail = '/usr/bin:/bin', running = false, cwd }) {
+function run({ arch, names, args = [], osName = 'Linux', env = {}, digests = {}, pathTail = '/usr/bin:/bin', running = false, cwd, tag = TAG }) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'install-'));
   const bin = path.join(root, 'bin');
   fs.mkdirSync(bin);
@@ -84,9 +84,9 @@ function run({ arch, names, args = [], osName = 'Linux', env = {}, digests = {},
     for (const [name, body] of Object.entries(MAC_TOOLS)) fs.writeFileSync(path.join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
   }
   // The members in GitHub's order: content_type, then digest, then the URL.
-  const assets = names.map((n) => ({ name: n, uploader: { login: 'x', url: 'https://api.github.com/users/x' }, content_type: 'application/octet-stream', digest: digests[n] ?? null, browser_download_url: `${DOWNLOAD}/${n}` }));
+  const assets = names.map((n) => ({ name: n, uploader: { login: 'x', url: 'https://api.github.com/users/x' }, content_type: 'application/octet-stream', digest: digests[n] ?? null, browser_download_url: `${DOWNLOAD.replace(TAG, tag)}/${n}` }));
   const releaseFile = path.join(root, 'release.json');
-  fs.writeFileSync(releaseFile, JSON.stringify({ tag_name: TAG, assets }));
+  fs.writeFileSync(releaseFile, JSON.stringify({ tag_name: tag, assets }));
   const log = path.join(root, 'log');
   fs.writeFileSync(log, '');
   const runningFile = path.join(root, 'running');
@@ -107,22 +107,30 @@ const ELECTRON = ['AgentRQ-1.2.3.AppImage', 'AgentRQ-1.2.3-arm64.AppImage', 'age
 const RENAMED = ['AgentRQ-Tauri-1.2.3-x64.AppImage', 'AgentRQ-Tauri-1.2.3-arm64.AppImage', 'AgentRQ-Tauri-1.2.3-x64.deb'];
 const DEFAULTS = ['AgentRQ.Tauri_1.2.3_amd64.AppImage', 'AgentRQ.Tauri_1.2.3_aarch64.AppImage'];
 
+// The last release with the discontinued app, and a file of it.
+const OLD_TAG = 'v0.19.25';
+const old = (name) => name.replace('1.2.3', '0.19.25');
+const OLD_DOWNLOAD = DOWNLOAD.replace(TAG, OLD_TAG);
+
 for (const [label, names, x64, arm64] of [
   ['release', RENAMED, 'AgentRQ-Tauri-1.2.3-x64.AppImage', 'AgentRQ-Tauri-1.2.3-arm64.AppImage'],
   ["Tauri's default", DEFAULTS, 'AgentRQ.Tauri_1.2.3_amd64.AppImage', 'AgentRQ.Tauri_1.2.3_aarch64.AppImage'],
 ]) {
   for (const [arch, want] of [['x86_64', x64], ['aarch64', arm64]]) {
-    for (const order of ['as listed', 'reversed', 'after Electron assets']) {
+    for (const order of ['as listed', 'reversed']) {
       test(`Linux ${arch}: picks the ${label} AppImage (${order})`, () => {
-        const list = order === 'reversed' ? [...names].reverse() : order === 'after Electron assets' ? [...ELECTRON, ...names] : names;
-        const { downloads } = run({ arch, names: list });
+        const { downloads } = run({ arch, names: order === 'reversed' ? [...names].reverse() : names });
         assert.deepEqual(downloads, [`DOWNLOAD ${DOWNLOAD}/${want}`]);
       });
     }
+    test(`Linux ${arch}: picks the ${label} AppImage beside the discontinued app's`, () => {
+      const { downloads } = run({ arch, names: [...ELECTRON, ...names].map(old), tag: OLD_TAG });
+      assert.deepEqual(downloads, [`DOWNLOAD ${OLD_DOWNLOAD}/${old(want)}`]);
+    });
   }
 }
 
-const MAC = ['AgentRQ-1.2.3-arm64.dmg', 'AgentRQ-Tauri-1.2.3-arm64.dmg', 'AgentRQ-Tauri-1.2.3-x64.dmg'];
+const MAC = ['AgentRQ-Tauri-1.2.3-arm64.dmg', 'AgentRQ-Tauri-1.2.3-x64.dmg'];
 
 for (const [arch, want] of [['arm64', 'AgentRQ-Tauri-1.2.3-arm64.dmg'], ['x86_64', 'AgentRQ-Tauri-1.2.3-x64.dmg']]) {
   for (const order of ['as listed', 'reversed']) {
@@ -130,6 +138,11 @@ for (const [arch, want] of [['arm64', 'AgentRQ-Tauri-1.2.3-arm64.dmg'], ['x86_64
       const names = order === 'reversed' ? [...MAC].reverse() : MAC;
       const { downloads } = run({ arch, names, osName: 'Darwin' });
       assert.deepEqual(downloads, [`DOWNLOAD ${DOWNLOAD}/${want}`]);
+    });
+    test(`macOS ${arch}: never picks the discontinued app's disk image (${order})`, () => {
+      const names = ['AgentRQ-1.2.3-arm64.dmg', 'AgentRQ-1.2.3-x64.dmg', ...MAC].map(old);
+      const { downloads } = run({ arch, names: order === 'reversed' ? names.reverse() : names, osName: 'Darwin', tag: OLD_TAG });
+      assert.deepEqual(downloads, [`DOWNLOAD ${OLD_DOWNLOAD}/${old(want)}`]);
     });
   }
 }
@@ -165,8 +178,20 @@ for (const [osName, arch, want, machine] of [
   });
 }
 
+// Where the order changes: 1.2.0 takes updates only under the Tauri name, so the
+// releases after it carry both.
+for (const [tag, first] of [['v0.38.0', 'Tauri-'], ['v1.1.9', 'Tauri-'], ['v1.2.0', 'Tauri-'], ['v1.2.1', ''], ['v1.10.0', ''], ['v2.0.0', '']]) {
+  test(`${tag} with both names: takes AgentRQ-${first}<version>`, () => {
+    const file = (prefix) => `AgentRQ-${prefix}${tag.slice(1)}-arm64.dmg`;
+    for (const names of [[file(''), file('Tauri-')], [file('Tauri-'), file('')]]) {
+      const { downloads } = run({ arch: 'arm64', names, osName: 'Darwin', tag });
+      assert.deepEqual(downloads, [`DOWNLOAD ${DOWNLOAD.replace(TAG, tag)}/${file(first)}`]);
+    }
+  });
+}
+
 test('the discontinued app is never taken for a build an old release lacks', () => {
-  const { r, downloads } = run({ arch: 'arm64', names: ['AgentRQ-1.2.3-arm64.dmg', 'AgentRQ-Tauri-1.2.3-x64.dmg'], osName: 'Darwin' });
+  const { r, downloads } = run({ arch: 'arm64', names: ['AgentRQ-1.2.3-arm64.dmg', 'AgentRQ-Tauri-1.2.3-x64.dmg'].map(old), osName: 'Darwin', tag: OLD_TAG });
   assert.notEqual(r.status, 0);
   assert.match(r.stderr, /has no macOS arm64 disk image/);
   assert.deepEqual(downloads, []);
