@@ -90,9 +90,11 @@ its push stream) rebuilds a session the process does not hold; a POST stays
 deaf after a long deploy instead of starting over. A permission request on a
 session not held is asked and then told 404 too: told OK, its agent waits on a
 closed session. Claude Code never asks again on the new session but takes the
-answer there, so what waits moves with it (`session_restart.go`), only when one
-client of that name lost its session, or another agent could get the answer.
-Not at once: it opens its stream before it listens for answers, and drops one
+answer there, so what waits moves with it (`session_restart.go`). Nothing it
+sends says that it is the same agent: only what was asked with the same token
+moves, never by the session id, and only if one session of that token started
+within `restartWithin` of the 404, or another agent gets the answer. Not at
+once: Claude Code opens its stream before it listens for answers, and drops one
 that comes in between (`restartSettle`).
 
 The minute ping closes a session it cannot reach, except one whose client

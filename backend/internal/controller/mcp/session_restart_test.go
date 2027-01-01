@@ -24,15 +24,26 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
 	mock_pubsub "github.com/agentrq/agentrq/backend/internal/service/mocks/pubsub"
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/golang/mock/gomock"
 )
+
+// tokenOf is an agent's token, made for member, at a time of its own.
+func tokenOf(member string, minute int) *auth.Claims {
+	return &auth.Claims{Member: member, RegisteredClaims: jwt.RegisteredClaims{Subject: "user", ExpiresAt: jwt.NewNumericDate(time.Unix(int64(4e9+60*minute), 0))}}
+}
+
+func withToken(token *auth.Claims) context.Context {
+	return context.WithValue(context.Background(), auth.CtxKeyMCPClaims, token)
+}
 
 // restartRig is a workspace server over HTTP with one ongoing task, and what an
 // agent of it does.
 type restartRig struct {
-	t   *testing.T
-	ps  *WorkspaceServer
-	url string
+	t     *testing.T
+	ps    *WorkspaceServer
+	url   string
+	token *auth.Claims // what its agent presents
 
 	mu    sync.Mutex
 	task  entity.Task
@@ -41,10 +52,10 @@ type restartRig struct {
 
 func newRestartRig(t *testing.T, allowAll bool) *restartRig {
 	t.Helper()
-	settle := restartSettle
-	restartSettle = 50 * time.Millisecond
-	t.Cleanup(func() { restartSettle = settle }) // after the server is closed
-	r := &restartRig{t: t, task: entity.Task{ID: 42, WorkspaceID: 1, Status: "ongoing", Assignee: "agent", AllowAllCommands: allowAll}}
+	settle, within := restartSettle, restartWithin
+	restartSettle, restartWithin = 50*time.Millisecond, 200*time.Millisecond
+	t.Cleanup(func() { restartSettle, restartWithin = settle, within }) // after the server is closed
+	r := &restartRig{t: t, token: tokenOf("", 1), task: entity.Task{ID: 42, WorkspaceID: 1, Status: "ongoing", Assignee: "agent", AllowAllCommands: allowAll}}
 	bus := mock_pubsub.NewMockService(gomock.NewController(t))
 	bus.EXPECT().Publish(gomock.Any(), gomock.Any()).AnyTimes()
 	read := func(context.Context, int64) (entity.Task, error) {
@@ -75,7 +86,11 @@ func newRestartRig(t *testing.T, allowAll bool) *restartRig {
 		task, _ := read(nil, 0)
 		return []entity.TaskInHand{{ID: task.ID, WorkspaceID: 1, Status: task.Status, Assignee: task.Assignee, AllowAllCommands: task.AllowAllCommands}}, nil
 	})
-	srv := httptest.NewServer(r.ps.Handler())
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		var token auth.Claims
+		_ = json.Unmarshal([]byte(req.Header.Get("X-Claims")), &token)
+		r.ps.Handler().ServeHTTP(w, req.WithContext(context.WithValue(req.Context(), auth.CtxKeyMCPClaims, &token)))
+	}))
 	t.Cleanup(srv.Close)
 	t.Cleanup(r.ps.Close)
 	r.url = srv.URL
@@ -87,6 +102,8 @@ func (r *restartRig) send(ctx context.Context, method, session, body string) *ht
 	req, _ := http.NewRequestWithContext(ctx, method, r.url, strings.NewReader(body))
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	req.Header.Set("Content-Type", "application/json")
+	token, _ := json.Marshal(r.token)
+	req.Header.Set("X-Claims", string(token))
 	if method == http.MethodGet {
 		req.Header.Set("Accept", "text/event-stream")
 	}
@@ -143,7 +160,7 @@ func (r *restartRig) answers(session string) <-chan string {
 
 // ask is a permission request as the MCP handler passes it on.
 func (r *restartRig) ask(session, requestID string) {
-	r.ps.HandleCustomNotification(context.Background(), session, permissionRequestJSON(requestID))
+	r.ps.HandleCustomNotification(withToken(r.token), session, permissionRequestJSON(requestID))
 }
 
 // lose closes a session as a failed ping does, and has its client hear so.
@@ -176,7 +193,7 @@ func wantNoAnswer(t *testing.T, got <-chan string) {
 	select {
 	case answer := <-got:
 		t.Fatalf("the agent was told %q, want nothing", answer)
-	case <-time.After(300 * time.Millisecond):
+	case <-time.After(500 * time.Millisecond):
 	}
 }
 
@@ -225,53 +242,73 @@ func TestARequestThatComesLateOnALostSession(t *testing.T) {
 	wantNoAnswer(t, got)
 }
 
-// A new session is told nothing at first, when its client would drop it, and
-// one whose stream ends meanwhile takes over on its next.
+// A new session is told nothing at first, when its client would drop it and
+// another may still start, and one whose stream ends meanwhile takes over on its
+// next.
 func TestANewSessionIsToldOnceItsClientListens(t *testing.T) {
 	r := newRestartRig(t, true)
 	old := r.start(claude)
 	r.ask(old, "abcde")
 	r.lose(old)
-	restartSettle = time.Minute
 	now := r.start(claude)
 	ended, cancel := context.WithCancel(context.Background())
 	cancel()
 	if r.ps.streamOpened(ended, now); r.ps.askedBy("abcde") != old {
 		t.Fatal("taken over on a stream that had ended")
 	}
-	restartSettle = 50 * time.Millisecond
+	if _, wait := r.ps.replaces(now); wait <= restartSettle || wait > restartWithin {
+		t.Fatalf("it waits %v, want until no other may start", wait)
+	}
 	wantAnswer(t, r.answers(now), "abcde allow")
 
 	r.ps.gone = map[string]*goneSession{"lost": {next: "new"}}
-	restartSettle = time.Minute
 	r.ps.Close()
 	if r.ps.takeOverLost(context.Background(), "new") {
 		t.Fatal("taken over on a closed server")
 	}
 }
 
-// Nobody can say whose the new session is: of another client, or of either of
-// two that lost theirs. Nor is one that lost its session long ago the one back.
+// Unless it is certain that the new session is the same agent, the question
+// stays where it is: nobody is told that it is allowed.
 func TestAnotherSessionTakesNothingOver(t *testing.T) {
-	for name, tc := range map[string]struct {
-		starts string
-		then   func(r *restartRig, old string)
-	}{
-		"another client": {"codex", func(*restartRig, string) {}},
-		"one of two": {claude, func(r *restartRig, _ string) {
-			r.ps.sessionGone("another", mcp.SessionInfo{ClientName: claude})
-		}},
-		"too late": {claude, func(r *restartRig, old string) {
-			r.ps.gone[old].at = time.Now().Add(-reconnectGrace - time.Second)
-		}},
+	start := func(name string) func(*restartRig, string) []string {
+		return func(r *restartRig, _ string) []string { return []string{r.start(name)} }
+	}
+	for name, then := range map[string]func(r *restartRig, old string) (started []string){
+		"another client": start("codex"),
+		"another member's agent": func(r *restartRig, _ string) []string {
+			r.token = tokenOf("member", 1)
+			return []string{r.start(claude)}
+		},
+		"another launch": func(r *restartRig, _ string) []string {
+			r.token = tokenOf("", 2)
+			return []string{r.start(claude)}
+		},
+		"no token to tell by": func(r *restartRig, _ string) []string {
+			r.token = &auth.Claims{}
+			return []string{r.start(claude)}
+		},
+		"a newcomer with its token, and then itself": func(r *restartRig, _ string) []string {
+			return []string{r.start(claude), r.start(claude)}
+		},
+		"either of two that lost theirs": func(r *restartRig, _ string) []string {
+			another := r.start(claude)
+			r.lose(another)
+			return []string{r.start(claude), r.start(claude)}
+		},
+		"too late": func(r *restartRig, _ string) []string {
+			time.Sleep(restartWithin)
+			return []string{r.start(claude)}
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newRestartRig(t, true)
 			old := r.start(claude)
 			r.ask(old, "abcde")
 			r.lose(old)
-			tc.then(r, old)
-			wantNoAnswer(t, r.answers(r.start(tc.starts)))
+			for _, session := range then(r, old) {
+				wantNoAnswer(t, r.answers(session))
+			}
 			if got := r.ps.askedBy("abcde"); got != old {
 				t.Errorf("the request moved to %q", got)
 			}
@@ -279,71 +316,103 @@ func TestAnotherSessionTakesNothingOver(t *testing.T) {
 	}
 }
 
-// Everything a session holds goes with it: its task, what it was given and the
-// answers it may have missed. Another session's stays, and so does what has an
-// id the new session asked something else under: that one's answer would allow
-// another command.
-func TestWhatASessionThatReplacesALostOneTakesOver(t *testing.T) {
-	r := newRestartRig(t, false)
-	r.ps.sessionTasks = map[string]int64{"old": 42}
-	r.ps.noteHands(func(n *handNotes) { n.given = []givenTask{{id: 42, sessID: "old"}, {id: 43, sessID: "another"}} })
-	r.ps.unheard = []*unheardVerdict{{sessID: "old", requestID: "1"}, {sessID: "another", requestID: "1"}, {sessID: "old", requestID: "2"}}
-	fileID(r.ps, "old", 42, 700, "3")
-	r.ps.calls = append(r.ps.calls,
-		&permissionCall{session: "old", p: agentlink.PermissionRequest{RequestID: "2", ToolName: "Bash"}},
-		&permissionCall{session: "new", p: agentlink.PermissionRequest{RequestID: "2", ToolName: "Write"}})
-	r.ps.sessionGone("old", mcp.SessionInfo{ClientName: claude})
-	r.ps.sessionStarted("unnamed", nil)
-	r.ps.sessionStarted("new", &agentlink.ClientInfo{Name: claude})
-	if got := r.ps.sessionNow("old"); got != "old" {
-		t.Errorf("on %q before the client listens", got)
-	}
-	if !r.ps.takeOverLost(context.Background(), "new") || r.ps.sessionNow("old") != "new" {
-		t.Fatal("not taken over")
-	}
+// A session its client reopened is not lost: it keeps its requests, before and
+// after another took them over, and what it asks is its own.
+func TestALostSessionThatIsBackKeepsItsRequests(t *testing.T) {
+	r := newRestartRig(t, true)
+	old := r.start(claude)
+	r.ask(old, "abcde")
+	r.lose(old)
+	another := r.answers(r.start(claude))
+	wantAnswer(t, r.answers(old), "abcde allow")
+	wantNoAnswer(t, another)
 
-	if on, _ := r.ps.mappedTask("new"); on != 42 {
-		t.Errorf("the new session is on %d, want 42", on)
-	}
-	if _, ok := r.ps.mappedTask("old"); ok {
-		t.Error("the lost session is still on its task")
-	}
-	if given := r.ps.hands().given; given[0].sessID != "new" || given[1].sessID != "another" {
-		t.Errorf("given to %q and %q", given[0].sessID, given[1].sessID)
-	}
-	var missed, asked []string
-	for _, v := range r.ps.unheard {
-		missed = append(missed, v.sessID)
-	}
-	for _, c := range r.ps.calls {
-		asked = append(asked, c.session)
-	}
-	if !slices.Equal(missed, []string{"new", "another", "old"}) {
-		t.Errorf("the missed answers are of %v", missed)
-	}
-	if !slices.Equal(asked, []string{"new", "old", "new"}) {
-		t.Errorf("the requests are of %v", asked)
-	}
-
-	// The task a session took up itself stays its own.
-	r.ps.sessionTasks = map[string]int64{"old": 42, "new": 55}
-	r.ps.moveSessionState("old", "new")
-	if on, _ := r.ps.mappedTask("new"); on != 55 {
-		t.Errorf("the new session is on %d, want 55", on)
+	// Told 404 as it was being reopened, it is on the list and held.
+	r.ps.sessionGone(withToken(r.token), old, mcp.SessionInfo{ClientName: claude})
+	now := r.start(claude)
+	if !r.ps.takeOverLost(context.Background(), now) || r.ps.sessionNow(withToken(r.token), old) != old || len(r.ps.gone) != 0 {
+		t.Errorf("a session that is held was taken over: %v", r.ps.gone)
 	}
 }
 
-// Lost sessions are forgotten after a while.
+// A session id is no credential: who names another's session in a request of
+// their own, and is told 404, gets their own request back and not the other's.
+func TestNamingAnothersSessionTakesNothingOfIt(t *testing.T) {
+	r := newRestartRig(t, true)
+	old := r.start(claude)
+	r.ask(old, "abcde")
+	r.token = tokenOf("member", 1)
+	r.ask(old, "other")
+	r.lose(old)
+	got := r.answers(r.start(claude))
+	wantAnswer(t, got, "other allow")
+	wantNoAnswer(t, got)
+	if r.ps.askedBy("abcde") != old {
+		t.Error("the other's request moved")
+	}
+	r.token = tokenOf("", 1)
+	r.ask(old, "later")
+	wantNoAnswer(t, got)
+}
+
+// A session takes over the open requests and the answers that may have been
+// missed, each asked with its own token, but nothing under an id it asked
+// something else under: that answer would allow another command. The tasks the
+// lost session was on stay behind, so its own commands are not judged by them.
+func TestWhatASessionThatReplacesALostOneTakesOver(t *testing.T) {
+	r := newRestartRig(t, false)
+	r.ps.sessionTasks = map[string]int64{"old": 42}
+	call := func(session, key, requestID, tool string) *permissionCall {
+		return &permissionCall{session: session, key: key, p: agentlink.PermissionRequest{RequestID: requestID, ToolName: tool}}
+	}
+	r.ps.calls = []*permissionCall{
+		call("old", "k", "1", "Bash"), call("old", "k", "2", "Bash"), call("old", "other", "3", "Bash"), call("new", "k", "2", "Write"),
+	}
+	r.ps.unheard = []*unheardVerdict{
+		{sessID: "old", requestID: "4", call: call("", "k", "4", "")}, {sessID: "another", requestID: "4", call: call("", "k", "4", "")},
+		{sessID: "old", requestID: "2", call: call("", "k", "2", "")}, {sessID: "old", requestID: "5", call: call("", "other", "5", "")},
+		{sessID: "old", requestID: "6"},
+	}
+	r.ps.moveRequests("old", "new", "")
+	if r.ps.calls[0].session != "old" {
+		t.Fatal("moved with no token to tell by")
+	}
+	r.ps.moveRequests("old", "new", "k")
+	var asked, missed []string
+	for _, c := range r.ps.calls {
+		asked = append(asked, c.session)
+	}
+	for _, v := range r.ps.unheard {
+		missed = append(missed, v.sessID)
+	}
+	if !slices.Equal(asked, []string{"new", "old", "old", "new"}) {
+		t.Errorf("the requests are of %v", asked)
+	}
+	if !slices.Equal(missed, []string{"new", "another", "old", "old", "old"}) {
+		t.Errorf("the missed answers are of %v", missed)
+	}
+	if on, ok := r.ps.mappedTask("new"); ok {
+		t.Errorf("the new session was put on task %d", on)
+	}
+}
+
+// Lost sessions are forgotten after a while, and one nobody can be told by is
+// not noted.
 func TestLostSessionsAreForgotten(t *testing.T) {
-	ps := &WorkspaceServer{}
-	ps.sessionGone("old", mcp.SessionInfo{ClientName: claude})
+	ps, ctx := &WorkspaceServer{}, withToken(tokenOf("", 1))
+	ps.sessionGone(context.Background(), "unknown", mcp.SessionInfo{ClientName: claude})
+	ps.sessionGone(ctx, "old", mcp.SessionInfo{ClientName: claude})
+	ps.sessionStarted(ctx, "unnamed", nil)
+	if len(ps.gone) != 1 || ps.gone["old"].next != "" {
+		t.Fatalf("noted %v", ps.gone)
+	}
 	at := ps.gone["old"].at
-	ps.sessionGone("old", mcp.SessionInfo{ClientName: claude})
+	ps.sessionGone(ctx, "old", mcp.SessionInfo{ClientName: claude})
 	if ps.gone["old"].at != at {
 		t.Error("a second 404 counts as another loss")
 	}
 	ps.gone["old"].at = at.Add(-reconnectGrace - time.Second)
-	ps.sessionGone("new", mcp.SessionInfo{ClientName: claude})
+	ps.sessionGone(ctx, "new", mcp.SessionInfo{ClientName: claude})
 	if len(ps.gone) != 1 || ps.gone["new"] == nil {
 		t.Errorf("kept %v", ps.gone)
 	}

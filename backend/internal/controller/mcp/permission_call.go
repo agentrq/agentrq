@@ -67,6 +67,7 @@ type permissionCall struct {
 	taskID  int64
 	cardID  int64  // its card's message id, 0 for none
 	session string // the connection waiting for the answer
+	key     string // agentKey of who asked last
 	asks    int    // how often it was asked, the last time by session
 	// replacedAt is asks as its connection asked something else under its id.
 	replacedAt int
@@ -133,7 +134,7 @@ func (ps *WorkspaceServer) outstandingCalls(taskID int64) []*permissionCall {
 // from this one's.
 // With own, only a call of this same session is taken for it: one whose
 // sender could not be checked must not get another's card.
-func (ps *WorkspaceServer) fileCall(session string, taskID int64, p agentlink.PermissionRequest, own bool) (call *permissionCall, ask int, filed bool, older []*permissionCall) {
+func (ps *WorkspaceServer) fileCall(ctx context.Context, session string, taskID int64, p agentlink.PermissionRequest, own bool) (call *permissionCall, ask int, filed bool, older []*permissionCall) {
 	ps.callsMu.Lock()
 	defer ps.callsMu.Unlock()
 	for _, c := range ps.calls {
@@ -155,7 +156,7 @@ func (ps *WorkspaceServer) fileCall(session string, taskID int64, p agentlink.Pe
 	if call.taskID == 0 {
 		call.taskID = taskID
 	}
-	call.session = session
+	call.session, call.key = session, agentKey(ctx)
 	call.asks++
 	return call, call.asks, filed, older
 }
@@ -236,7 +237,7 @@ func (ps *WorkspaceServer) forgetLastAnswer(sessionID, requestID string) {
 // The same request arriving again means that the agent reconnected while it
 // waits, not that it wants to ask twice.
 func (ps *WorkspaceServer) relayPermissionRequest(ctx context.Context, sessionID string, p agentlink.PermissionRequest, client clientIdentity) {
-	sessionID = ps.sessionNow(sessionID)
+	sessionID = ps.sessionNow(ctx, sessionID)
 	// Another request may have the id now, and must not get the last one's answer.
 	// A native agent's says which answer it has, and may have the last one yet.
 	ps.forgetLastAnswer(sessionID, p.RequestID)
@@ -249,7 +250,7 @@ func (ps *WorkspaceServer) relayPermissionRequest(ctx context.Context, sessionID
 // fileAndAsk handles one asking; true when the call it asked again was closed
 // meanwhile, and it is a new question now.
 func (ps *WorkspaceServer) fileAndAsk(ctx context.Context, sessionID string, taskID int64, p agentlink.PermissionRequest, client clientIdentity) (anew bool) {
-	call, ask, filed, older := ps.fileCall(sessionID, taskID, p, false)
+	call, ask, filed, older := ps.fileCall(ctx, sessionID, taskID, p, false)
 	asked, anew := ps.askFiled(ctx, call, ask, filed, older, client)
 	if asked {
 		// For a switch to allow-all made on another server meanwhile.

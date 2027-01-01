@@ -5,6 +5,8 @@
 package mcp
 
 import (
+	"context"
+
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 )
@@ -12,7 +14,7 @@ import (
 // fileAsked files a call as session asked it, on a card already posted (0 for
 // none).
 func fileAsked(ps *WorkspaceServer, session string, taskID, cardID int64, p agentlink.PermissionRequest) *permissionCall {
-	call, _, _, _ := ps.fileCall(session, taskID, p, false)
+	call, _, _, _ := ps.fileCall(context.Background(), session, taskID, p, false)
 	ps.placeCall(call, taskID, cardID)
 	call.unlock()
 	return call

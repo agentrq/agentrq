@@ -751,10 +751,13 @@ func NewWorkspaceServer(
 				ps.openStreams.Add(delta)
 			}
 		},
-		OnResume: func(r *http.Request, _ *mcp.ServerSession) {
+		OnResume: func(r *http.Request, sess *mcp.ServerSession) {
+			ps.sessionBack(sess.ID())
 			ps.emitTelemetry(r.Context(), ActionMCPReconnect, "reconnect", clientIdentityFromHTTPRequest(r))
 		},
-		OnSessionGone: ps.sessionGone,
+		OnSessionGone: func(r *http.Request, sessID string, info mcp.SessionInfo) {
+			ps.sessionGone(r.Context(), sessID, info)
+		},
 	}
 	if tokenSvc != nil {
 		// A session's id is a signed record of its handshake, so a client
@@ -3009,7 +3012,7 @@ func (ps *WorkspaceServer) notificationMiddleware(next mcp.MethodHandler) mcp.Me
 		}
 		if method == "notifications/initialized" && err == nil {
 			if sess, ok := req.GetSession().(*mcp.ServerSession); ok {
-				ps.sessionStarted(sess.ID(), clientInfoFrom(sess.InitializeParams()))
+				ps.sessionStarted(ctx, sess.ID(), clientInfoFrom(sess.InitializeParams()))
 			}
 		}
 		return res, err
