@@ -47,7 +47,7 @@ describe('the content box inside the card', () => {
   // 8px here plus each row's own px-2 keeps the sidebar's rows 16px from the
   // screen and from the card, expanded or not; the phone drawer keeps p-4.
   it('pads the expanded sidebar as the collapsed one on a wide window', () => {
-    expect(read('App.vue')).toContain(`<div :class="[isCollapsed ? 'px-2 py-4' : 'p-4 md:px-2']"`)
+    expect(read('App.vue')).toContain(`<div :class="[isCollapsed ? 'px-2 py-4' : 'p-4 md:px-2', isMacDesktop ? 'md:pt-[7px]' : '']"`)
   })
 
   // 8px here plus each column's px-2 puts the cards on the title's 16px edge.

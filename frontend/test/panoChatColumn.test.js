@@ -102,10 +102,10 @@ describe('the Pano chat card', () => {
     expect(localStorage.getItem(PANO_CHAT_WIDTH_KEY)).toBe('544');
   });
 
-  it('keeps its top level with the page: flush under the title bar\'s tabs, spaced otherwise', async () => {
-    expect((await mount()).aside.classList).toContain('md:pt-4');
+  it('keeps its top level with the page: flush under the macOS title bar, spaced otherwise', async () => {
+    expect((await mount()).aside.classList).toContain('md:pt-[9px]');
     const { aside } = await mount({ flushTop: true });
-    expect(aside.classList).not.toContain('md:pt-4');
+    expect(aside.classList).not.toContain('md:pt-[9px]');
     expect(aside.classList).toContain('md:pb-4');
   });
 

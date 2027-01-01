@@ -294,7 +294,7 @@ describe('the name of the account worked on', () => {
     expect(inMenuButton().textContent.trim()).toBe('Grace Hopper')
     await openMenu()
     await vi.waitFor(() => expect(tickedNames()).toEqual(['Grace Hopper']))
-    expect(el.querySelector('main').classList).toContain('md:pt-4')
+    expect(el.querySelector('main').classList).toContain('md:pt-[9px]')
     expect(el.querySelector('#app').getAttribute('style')).toBeNull()
     expect(el.querySelector('[aria-label="Grace Hopper, switch account"]')).toBeNull()
   })
