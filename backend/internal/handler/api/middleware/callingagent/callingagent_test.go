@@ -44,13 +44,16 @@ func service(mcpSecret string, members auth.Members) auth.TokenService {
 }
 
 // routes are as the server registers them.
-func routes() *http.ServeMux {
+func routes() func(*http.Request) string {
 	mux := http.NewServeMux()
 	for _, pattern := range []string{"/", "/mcp", "/mcp/{workspaceID}", "/mcp/workspace", "/mcp/workspace/{$}", "/mcp/workspace/oauth2/register", "/mcp/workspace/oauth2/token", "/api/acp/v1", "/auth.md",
 		"mcp.example.com/", "mcp.example.com/mcp/workspace", "mcp.example.com/mcp/{workspaceID}", "mcp.example.com/oauth2/register"} {
 		mux.Handle(pattern, http.NotFoundHandler())
 	}
-	return mux
+	return func(r *http.Request) string {
+		_, pattern := mux.Handler(r)
+		return pattern
+	}
 }
 
 // found is the agent the handlers behind Middleware are told of.
@@ -196,9 +199,32 @@ func TestATokenCountsOnlyWhereItIsRead(t *testing.T) {
 		if strings.Contains(target, "?") {
 			sep = "&"
 		}
-		if _, ok := found(s, target+sep+"token="+token, ""); ok != want {
+		// The ACP endpoint reads the header alone.
+		if _, ok := found(s, target+sep+"token="+token, ""); ok != (want && !strings.Contains(target, "/acp/")) {
 			t.Errorf("%s with the query: an agent %v, want %v", name, ok, want)
 		}
+	}
+}
+
+func TestTheACPEndpointReadsOnlyTheHeader(t *testing.T) {
+	s := service("mcp", nil)
+	token := minter(t)(s.CreateMCPToken(alice, "", api, "access"))
+	if _, ok := found(s, "/api/acp/v1?token=made-up", "Bearer "+token); !ok {
+		t.Error("a token in the query hides the header's")
+	}
+	if _, ok := found(s, "/api/acp/v1?token="+token, "Bearer made-up"); ok {
+		t.Error("a token the endpoint does not read counts for an agent")
+	}
+}
+
+func TestWhatAThrottleSaysAndCountsAnAgentAs(t *testing.T) {
+	if got, want := Refusal("this agent", "7"), "Too many requests from this agent. Nothing was done. Wait 7 seconds, then send the same call again."; got != want {
+		t.Errorf("an agent is told %q, want %q", got, want)
+	}
+	// Teammates' agents may share a workspace, and one person has several.
+	keys := map[string]bool{Agent{alice, api}.Key(): true, Agent{bob, api}.Key(): true, Agent{alice, ""}.Key(): true}
+	if len(keys) != 3 {
+		t.Errorf("three agents are counted as %v", keys)
 	}
 }
 

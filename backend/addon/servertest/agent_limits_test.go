@@ -38,7 +38,8 @@ func mcpStatus(s *Server, token string, inQuery bool) int {
 func TestARevokedAgentTokenIsLimitedAsAnyOther(t *testing.T) {
 	s := start(t, Options{Config: map[string]string{
 		"ratelimit": "{enabled: true, maxPerIP: 1, maxPerUser: 100, maxPerAgent: 2, maxPerUserAgents: 3, window: 1h}",
-		"ddos":      "{enabled: true, maxRequestsPerSecond: 1, blockDuration: 1h}",
+		// Fewer than all requests here, and no fewer than one agent's.
+		"ddos": "{enabled: true, maxRequestsPerSecond: 4, blockDuration: 1h}",
 	}})
 	token := func(workspace int64) string {
 		token, err := s.tokens.CreateMCPToken(b62(alice), "", b62(workspace), "access")
@@ -84,18 +85,26 @@ func TestAClientIDIsNoAgentToken(t *testing.T) {
 // A good agent token added to a URL that reads none leaves its address's limit
 // in place.
 func TestAnAgentTokenLiftsNoLimitElsewhere(t *testing.T) {
-	s := start(t, Options{Config: map[string]string{
-		"ratelimit": "{enabled: true, maxPerIP: 2, maxPerUser: 100, window: 1h}",
-	}})
-	token, err := s.tokens.CreateMCPToken(b62(alice), "", b62(api), "access")
-	s.must(err)
-	for i, limited := range []bool{false, false, true} {
-		r := httptest.NewRequest(http.MethodPost, "http://localhost/mcp/workspace/oauth2/register?token="+token, strings.NewReader("{}"))
-		w := httptest.NewRecorder()
-		s.ServeHTTP(w, r)
-		if (w.Code == http.StatusTooManyRequests) != limited {
-			t.Errorf("request %d: got %d, limited should be %v", i+1, w.Code, limited)
-		}
+	for name, target := range map[string]string{
+		"a client registration": "https://example.com/mcp/workspace/oauth2/register",
+		// Served before the mux, whose route there would be CoreMCP.
+		"a public file of the MCP host": "https://mcp.example.com/storage/skills/x",
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := start(t, Options{Config: map[string]string{
+				"app":       "{domain: example.com, baseUrl: 'https://example.com'}",
+				"ratelimit": "{enabled: true, maxPerIP: 2, maxPerUser: 100, window: 1h}",
+			}})
+			token, err := s.tokens.CreateMCPToken(b62(alice), "", b62(api), "access")
+			s.must(err)
+			for i, limited := range []bool{false, false, true} {
+				w := httptest.NewRecorder()
+				s.ServeHTTP(w, httptest.NewRequest(http.MethodPost, target+"?token="+token, strings.NewReader("{}")))
+				if (w.Code == http.StatusTooManyRequests) != limited {
+					t.Errorf("request %d: got %d, limited should be %v", i+1, w.Code, limited)
+				}
+			}
+		})
 	}
 }
 

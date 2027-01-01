@@ -1424,9 +1424,9 @@ func New(cfg Config) (*App, error) {
 	floodGuard := ddos.New(cfg.Ddos.Enabled, cfg.Ddos.MaxRequestsPerSecond, cfg.Ddos.BlockDuration)
 	finalRouter = floodGuard(finalRouter)
 	// Where the rate limiter limits nobody, as with a window of zero, agents
-	// stay in the flood guard's count.
+	// stay in the flood guard's count of their address.
 	if cfg.Ratelimit.Enabled && cfg.Ratelimit.Window > 0 {
-		finalRouter = callingagent.Middleware(tokenSvc, mux, deployment.CoreMCPHosts())(finalRouter)
+		finalRouter = callingagent.Middleware(tokenSvc, routeOf(mux), deployment.CoreMCPHosts())(finalRouter)
 	}
 	finalRouter = clients.Middleware(finalRouter)
 	// Cluster mode only: off, there is no listener, set or middleware.
@@ -2068,14 +2068,29 @@ func startTaskAgents(ctx context.Context, repo base.Repository) (taskagent.Contr
 // it. The mux answers a path holding '..' or '//' with a redirect to its
 // cleaned form, and the public file route refuses such a path outright.
 func publicFilesFirst(mux, fiber http.Handler) http.Handler {
-	prefix := handlerapi.PublicFilesPrefix + "/"
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.EscapedPath(), prefix) {
+		if isPublicFile(r) {
 			fiber.ServeHTTP(w, r)
 			return
 		}
 		mux.ServeHTTP(w, r)
 	})
+}
+
+func isPublicFile(r *http.Request) bool {
+	return strings.HasPrefix(r.URL.EscapedPath(), handlerapi.PublicFilesPrefix+"/")
+}
+
+// routeOf answers the mux's pattern a request goes to, "" for a public file,
+// which the mux never sees.
+func routeOf(mux *http.ServeMux) func(*http.Request) string {
+	return func(r *http.Request) string {
+		if isPublicFile(r) {
+			return ""
+		}
+		_, pattern := mux.Handler(r)
+		return pattern
+	}
 }
 
 // migratedModels is every table AutoMigrate keeps in step with its model.

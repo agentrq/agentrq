@@ -78,11 +78,8 @@ func says(text string) func(string) string {
 	return func(string) string { return text }
 }
 
-// tellsAgent is for a model to read, which its MCP client passes the answer to.
 func tellsAgent(whose string) func(string) string {
-	return func(wait string) string {
-		return "Too many requests from " + whose + ". Nothing was done. Wait " + wait + " seconds, then send the same call again."
-	}
+	return func(wait string) string { return callingagent.Refusal(whose, wait) }
 }
 
 // New limits what each client sends. It knows an agent only behind
@@ -129,7 +126,7 @@ func New(enabled bool, limits Limits, tokenSvc auth.TokenService, authn auth.Aut
 		if agent, ok := callingagent.Of(r); ok {
 			return []limit{
 				// By person too: teammates' agents may share a workspace.
-				{name: "Agent", key: "agent:" + agent.Person + ":" + agent.Workspace, max: limits.PerAgent, refusal: tellsAgent("this agent")},
+				{name: "Agent", key: agent.Key(), max: limits.PerAgent, refusal: tellsAgent("this agent")},
 				{name: "Agents", key: "agents:" + agent.Person, max: limits.PerUserAgents, refusal: tellsAgent("all of this person's agents together")},
 			}
 		}

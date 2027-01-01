@@ -23,7 +23,10 @@ const maxToken = 4096
 // CoreMCP also takes whatever no other route of its own hosts does. Anywhere
 // else a token earns nothing: added to a sign-in or a file's URL, it would lift
 // the limit of its address.
-var endpoints = []string{"/mcp", "/mcp/workspace", "/mcp/workspace/{$}", "/api/acp/v1"}
+var endpoints = []string{"/mcp", "/mcp/workspace", "/mcp/workspace/{$}", acpEndpoint}
+
+// acpEndpoint reads the token from the header alone.
+const acpEndpoint = "/api/acp/v1"
 
 // Agent is who a request's agent token was made for, and its workspace, both in
 // base62. Workspace is empty for a supervisor token that names none.
@@ -34,12 +37,15 @@ type Agent struct {
 
 type ctxKey struct{}
 
+// Key names a among the clients a throttle counts.
+func (a Agent) Key() string { return "agent:" + a.Person + ":" + a.Workspace }
+
 // Middleware reads each request's agent token once, for Of. It reads no
 // database and asks no add-on, so a token may name an agent here and still be
 // refused by the endpoint. Only for a server whose rate limiter runs: nothing
-// else limits the agents the flood guard then lets by. mux is
-// asked where a request goes, and mcpHosts are hosts.Deployment.CoreMCPHosts.
-func Middleware(tokens auth.TokenService, mux *http.ServeMux, mcpHosts []string) func(http.Handler) http.Handler {
+// else limits all agents of one person. route answers the mux's pattern a
+// request goes to, and mcpHosts are hosts.Deployment.CoreMCPHosts.
+func Middleware(tokens auth.TokenService, route func(*http.Request) string, mcpHosts []string) func(http.Handler) http.Handler {
 	patterns := slices.Clone(endpoints)
 	for _, host := range mcpHosts {
 		patterns = append(patterns, host+"/")
@@ -47,15 +53,13 @@ func Middleware(tokens auth.TokenService, mux *http.ServeMux, mcpHosts []string)
 			patterns = append(patterns, host+e)
 		}
 	}
-	reads := func(r *http.Request) bool {
-		_, pattern := mux.Handler(r)
-		return slices.Contains(patterns, pattern)
-	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if token := presented(r); token != "" && reads(r) {
-				if a, ok := read(tokens, token); ok {
-					r = r.WithContext(context.WithValue(r.Context(), ctxKey{}, a))
+			if r.URL.RawQuery != "" || r.Header.Get("Authorization") != "" {
+				if pattern := route(r); slices.Contains(patterns, pattern) {
+					if a, ok := read(tokens, presented(r, strings.HasSuffix(pattern, acpEndpoint))); ok {
+						r = r.WithContext(context.WithValue(r.Context(), ctxKey{}, a))
+					}
 				}
 			}
 			next.ServeHTTP(w, r)
@@ -69,13 +73,20 @@ func Of(r *http.Request) (Agent, bool) {
 	return a, ok
 }
 
-// presented is the token the MCP endpoints would read, in their order. A query
-// too long for a token is not parsed for one, and names nobody.
-func presented(r *http.Request) string {
-	if len(r.URL.RawQuery) > 2*maxToken {
-		return ""
-	}
-	if r.URL.RawQuery != "" {
+// Refusal is what an agent over a limit is told. A model reads it: its MCP
+// client passes the answer on. wait is in seconds.
+func Refusal(whose, wait string) string {
+	return "Too many requests from " + whose + ". Nothing was done. Wait " + wait + " seconds, then send the same call again."
+}
+
+// presented is the token the endpoint would read: MCP's the query's before the
+// header's. A query too long for a token is not parsed for one, and names
+// nobody.
+func presented(r *http.Request, headerOnly bool) string {
+	if !headerOnly && r.URL.RawQuery != "" {
+		if len(r.URL.RawQuery) > 2*maxToken {
+			return ""
+		}
 		if token := r.URL.Query().Get("token"); token != "" {
 			return token
 		}
@@ -87,7 +98,7 @@ func presented(r *http.Request) string {
 }
 
 func read(tokens auth.TokenService, token string) (Agent, bool) {
-	if len(token) > maxToken {
+	if token == "" || len(token) > maxToken {
 		return Agent{}, false
 	}
 	claims, err := tokens.AgentClaimsUnasked(token)

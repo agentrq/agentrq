@@ -138,8 +138,8 @@ webPush:
 
 # Per client address: past maxRequestsPerSecond in one second, every request is
 # refused for blockDuration. A first visit to the web app, with its service
-# worker's precache, is about 35 requests in under a second. Requests with a
-# valid agent token are left out while the rate limit below is on.
+# worker's precache, is about 35 requests in under a second. While the rate
+# limit below is on, each agent with a valid token is counted on its own.
 ddos:
   enabled: ${AGENTRQ_DDOS_ENABLED:true}
   maxRequestsPerSecond: ${AGENTRQ_DDOS_MAX_REQ_PER_SEC:200}

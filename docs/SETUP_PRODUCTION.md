@@ -961,7 +961,7 @@ Each instance counts the requests it receives itself, in windows of `AGENTRQ_RAT
 | `AGENTRQ_RATELIMIT_MAX_PER_USER` | `600` | One signed-in user's browsers. Their agents are left out. |
 | `AGENTRQ_RATELIMIT_MAX_PER_AGENT` | `0` | One agent: one user's in one workspace. `0` is the limit per user. |
 | `AGENTRQ_RATELIMIT_MAX_PER_USER_AGENTS` | `0` | All agents of one user together, however many workspaces they make. `0` is 5 times the limit per user, or the limit per agent if that is more. |
-| `AGENTRQ_DDOS_MAX_REQ_PER_SEC` | `200` | One address in one second, which is then blocked for `AGENTRQ_DDOS_BLOCK_DURATION` (`1m`). Requests with a valid agent token are left out while rate limiting is on. |
+| `AGENTRQ_DDOS_MAX_REQ_PER_SEC` | `200` | One address in one second, which is then blocked for `AGENTRQ_DDOS_BLOCK_DURATION` (`1m`). While rate limiting is on, each agent with a valid token is counted, and blocked, on its own. |
 
 A made-up or expired token, or one of another server, counts towards its address in both. So does any token on a URL that is not one of the agents' MCP or ACP endpoints.
 

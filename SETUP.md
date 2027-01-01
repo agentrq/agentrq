@@ -403,7 +403,7 @@ docker logs --tail 100 agentrq
 | `AGENTRQ_WEBPUSH_VAPID_PRIVATE_KEY` | No | — | VAPID private key for Web Push (keep secret) |
 | `AGENTRQ_WEBPUSH_SUBSCRIBER` | No | `mailto:hi@example.com` | Contact URI sent to push services (required by VAPID spec) |
 | `AGENTRQ_DDOS_ENABLED` | No | `true` | Enable DDoS protection |
-| `AGENTRQ_DDOS_MAX_REQ_PER_SEC` | No | `200` | Max requests per second per address before blocking. Requests with a valid agent token are left out while rate limiting is on |
+| `AGENTRQ_DDOS_MAX_REQ_PER_SEC` | No | `200` | Max requests per second per address before blocking. While rate limiting is on, each agent with a valid token is counted on its own |
 | `AGENTRQ_DDOS_BLOCK_DURATION` | No | `1m` | How long to block offending IPs |
 | `AGENTRQ_RATELIMIT_ENABLED` | No | `true` | Enable rate limiting |
 | `AGENTRQ_RATELIMIT_MAX_PER_IP` | No | `1200` | Max requests per window per IP. Requests with a valid agent token are left out |

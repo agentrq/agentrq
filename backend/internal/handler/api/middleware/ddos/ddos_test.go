@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -170,32 +171,45 @@ func TestRetryAfterRoundsUpToAWholeSecond(t *testing.T) {
 	}
 }
 
-// Agents of one machine may all start in the same second: with a valid token
-// they neither get their address blocked nor wait out its block, and a made-up
-// token does both.
-func TestAgentsAreLeftToTheRateLimiter(t *testing.T) {
+// Agents of one machine may all start in the same second: each with a valid
+// token is counted on its own, so they neither get their address blocked nor
+// wait out its block. One that goes over by itself is blocked alone.
+func TestAgentsAreCountedEachOnTheirOwn(t *testing.T) {
 	tokens := auth.NewTokenService(auth.TokenConfig{APISecret: "api", MCPSecret: "mcp"})
-	token, err := tokens.CreateMCPToken(monoflake.ID(1).String(), "", monoflake.ID(2).String(), "access")
-	if err != nil {
-		t.Fatal(err)
+	route := func(*http.Request) string { return "/mcp/workspace" }
+	h := callingagent.Middleware(tokens, route, nil)(newHandler(3))
+	agent := func(workspace int64, suffix string) map[string]string {
+		token, err := tokens.CreateMCPToken(monoflake.ID(1).String(), "", monoflake.ID(workspace).String(), "access")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return map[string]string{"Authorization": "Bearer " + token + suffix}
 	}
-	agent := map[string]string{"Authorization": "Bearer " + token}
-	mux := http.NewServeMux()
-	mux.Handle("/mcp/workspace", http.NotFoundHandler())
-	h := callingagent.Middleware(tokens, mux, nil)(newHandler(3))
 	send := func(name string, headers map[string]string, want int) {
 		t.Helper()
 		if code := serve(h, "203.0.113.7:4000", headers); code != want {
 			t.Errorf("%s: got %d, want %d", name, code, want)
 		}
 	}
-	for range 20 {
-		send("an agent", agent, http.StatusOK)
+	for workspace := range int64(20) {
+		send("one of 20 agents", agent(workspace+1, ""), http.StatusOK)
 	}
 	for range 3 {
-		send("a made-up token", map[string]string{"Authorization": "Bearer " + token + "x"}, http.StatusOK)
+		send("a made-up token", agent(1, "x"), http.StatusOK)
 	}
-	send("a made-up token over the rate", map[string]string{"Authorization": "Bearer " + token + "x"}, http.StatusTooManyRequests)
+	send("a made-up token over the rate", agent(1, "x"), http.StatusTooManyRequests)
 	send("a browser while blocked", nil, http.StatusTooManyRequests)
-	send("an agent while blocked", agent, http.StatusOK)
+	for range 2 {
+		send("an agent while its address is blocked", agent(1, ""), http.StatusOK)
+	}
+	send("the agent over the rate", agent(1, ""), http.StatusTooManyRequests)
+	send("another agent beside it", agent(2, ""), http.StatusOK)
+
+	r := httptest.NewRequest(http.MethodPost, "/mcp/workspace", nil)
+	r.Header.Set("Authorization", agent(1, "")["Authorization"])
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if want := "Too many requests from this agent. Nothing was done. Wait 60 seconds, then send the same call again."; w.Code != http.StatusTooManyRequests || !strings.Contains(w.Body.String(), want) {
+		t.Errorf("the blocked agent is told %d %s", w.Code, w.Body)
+	}
 }
