@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -613,9 +614,13 @@ func (s *addOnServices) sendMail(ctx context.Context, m addon.Mail) error {
 			text += "\n"
 		}
 	}
-	return s.mailer.Send(ctx, smtp.SendRequest{
+	err := s.mailer.Send(ctx, smtp.SendRequest{
 		To: []string{m.To}, Subject: m.Subject, Body: text, HTML: s.mailHTML(m), ReplyTo: m.ReplyTo, Unsubscribe: m.Unsubscribe,
 	})
+	if err != nil && smtp.OutcomeOf(err) == smtp.Unclear {
+		return fmt.Errorf("%w: %w", addon.ErrMailUnclear, err)
+	}
+	return err
 }
 
 func (s *addOnServices) mailHTML(m addon.Mail) string {

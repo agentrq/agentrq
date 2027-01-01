@@ -146,7 +146,8 @@ func init() {
     (`ErrMailOff` when the server sends none); `MailOn` says whether it does.
   - `SendMail`, such an email with more to it: a footer, an address that
     answers go to, and an unsubscribe link with the headers for one click.
-    `MailPage` is how it looks, for a preview.
+    `MailPage` is how it looks, for a preview. After `ErrMailUnclear` it may
+    have gone out all the same.
   - `Users` and `UserByEmail` (ignoring case), accounts' names, addresses and
     pictures (a picture an add-on reads from a table of accounts itself is passed through
     `storedlink.Read`, `backend/storedlink`, before it is answered); `LockUser`, an account's row held until a transaction ends;

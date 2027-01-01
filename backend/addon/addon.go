@@ -286,7 +286,8 @@ type Host struct {
 	MailOn func() bool
 	// SendMail is Mail for an email with more to it, and MailPage is how that
 	// one looks, as an HTML document for a sandboxed frame: "" for one too
-	// long, which goes as text alone.
+	// long, which goes as text alone. An error of SendMail's that is
+	// ErrMailUnclear leaves open whether it went.
 	SendMail func(ctx context.Context, m Mail) error
 	MailPage func(m Mail) string
 	// Users reads accounts by id; one that is not there is left out.

@@ -537,8 +537,16 @@ func TestAddOnSendMail(t *testing.T) {
 		t.Errorf("sent %+v, %v", m.sent, err)
 	}
 	m.err = errors.New("smtp down")
-	if err := h.SendMail(ctx, letter); !errors.Is(err, m.err) {
-		t.Errorf("smtp down = %v", err)
+	if err := h.SendMail(ctx, letter); !errors.Is(err, m.err) || !errors.Is(err, addon.ErrMailUnclear) {
+		t.Errorf("nobody knows whether it went = %v", err)
+	}
+	// Nothing listens there, so it did not go.
+	on.mailer = smtp.New(smtp.Config{Enabled: true, Host: "127.0.0.1", Port: 1, Username: "u", Password: "p", From: "no-reply@example.com"})
+	if h, err = on.host(addon.AddOn{Name: "shop"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.SendMail(ctx, letter); err == nil || errors.Is(err, addon.ErrMailUnclear) {
+		t.Errorf("no mail server = %v", err)
 	}
 }
 

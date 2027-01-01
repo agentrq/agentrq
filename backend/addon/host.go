@@ -131,6 +131,11 @@ type Files interface {
 // ErrMailOff is what Host.Mail answers when the server sends no email.
 const ErrMailOff err = "the server sends no email"
 
+// ErrMailUnclear is in what Host.SendMail answers when the email may have gone
+// out all the same, such as when the connection was lost at its end: sent
+// again, it may come twice. After any other error it did not go.
+const ErrMailUnclear err = "the email may have gone out"
+
 // Mail is an email Host.SendMail sends to one address and Host.MailPage shows.
 type Mail struct {
 	To, Subject string
