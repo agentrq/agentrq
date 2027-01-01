@@ -55,7 +55,7 @@
 
         <ListGroup v-for="grp in displayGroups" :key="grp.id" :label="grp.title" :count="grp.tasks.length" :hint="grp.hint" sticky quiet-fold caps class="-mx-2"
                    :folded="isFolded(grp.id)" @update:folded="toggleFold(grp.id)">
-          <template v-if="grp.tone" #icon><span class="size-5 shrink-0 flex items-center" :class="!narrow && 'justify-center'"><SidebarTaskMark :tone="grp.tone" /></span></template>
+          <template v-if="grp.tone" #icon><span class="size-5 shrink-0 flex items-center"><SidebarTaskMark :tone="grp.tone" /></span></template>
           <WorkspaceTaskRow v-for="t in grp.tasks" :key="t.id" :task="t" :narrow="narrow" :column="!wide" :fork="forkName(t)" :forks="forkIds.length > 0"
                             :actions="swipeActions(t, isArchived, { reorder: canReorder(grp, t), spinUp: canSpinUp(t, workspaceStore.getWorkspace(workspaceOf(t))) })"
                             @open="openTask(t)" @menu="openContextMenu($event, t)" @action="(key, e) => onSwipeAction(key, e, t)">

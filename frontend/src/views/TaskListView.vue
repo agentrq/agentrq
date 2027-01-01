@@ -87,11 +87,11 @@
         <div v-else class="space-y-4 pb-20 @min-[48rem]:pb-0 overflow-y-auto custom-scrollbar px-4">
           <ListGroup v-for="grp in shownGroups" :key="grp.id" :label="grp.title" :count="grp.tasks.length" :hint="grp.hint" sticky quiet-fold caps :bare="titledByPage(grp)" class="-mx-2"
                      :folded="isFolded(grp.id)" @update:folded="toggleFold(grp.id)">
-            <template v-if="grp.tone" #icon><span class="size-5 shrink-0 flex items-center" :class="!isMobile && 'justify-center'"><SidebarTaskMark :tone="grp.tone" /></span></template>
+            <template v-if="grp.tone" #icon><span class="size-5 shrink-0 flex items-center"><SidebarTaskMark :tone="grp.tone" /></span></template>
             <template v-for="(part, n) in partsOf(grp)" :key="part.id">
               <!-- In a section of several workspaces: whose the tasks under it are. -->
-              <div v-if="!ofOneWorkspace" class="group/ws flex items-center gap-2 h-7 min-w-0 pr-2 text-xs font-medium text-gray-600 dark:text-zinc-300" :class="[indented(grp) ? 'pl-9' : 'pl-2', n > 0 && 'mt-1']" data-test="section-workspace">
-                <span class="size-5 shrink-0 flex items-center" :class="!isMobile && 'justify-center'">
+              <div v-if="!ofOneWorkspace" class="group/ws flex items-center gap-2 h-7 min-w-0 px-2 text-xs font-medium text-gray-600 dark:text-zinc-300" :class="n > 0 && 'mt-1'" data-test="section-workspace">
+                <span class="size-5 shrink-0 flex items-center">
                   <!-- Not an agent's: each of its forks may run another. -->
                   <svg class="size-4 text-gray-400 dark:text-zinc-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" :d="WORKSPACE_ICON" /></svg>
                 </span>
@@ -101,7 +101,7 @@
                   <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 5v14M5 12h14" /></svg>
                 </button>
               </div>
-              <WorkspaceTaskRow v-for="task in part.tasks" :key="task.id" :task="task" :narrow="isMobile" :fork="forkName(task.workspaceId)" :forks="!inMode && !!part.forks?.length" :class="indented(grp) && 'ml-7'"
+              <WorkspaceTaskRow v-for="task in part.tasks" :key="task.id" :task="task" :narrow="isMobile" :fork="forkName(task.workspaceId)" :forks="!inMode && !!part.forks?.length"
                                 :owner="inMode ? task.owner : null"
                                 :actions="readOnly ? [] : swipeActions(task, isArchived(task), { reorder: canReorder(part, task) })"
                                 @open="openTask(task)" @menu="openContextMenu($event, task)" @action="(key) => onSwipeAction(key, part.tasks, task)">
@@ -272,9 +272,6 @@ const partsOf = (grp) => groupByWorkspace([grp], listedWorkspaces.value);
 // The one section of a page that is about nothing else needs no name of its own.
 const ONLY_SECTION = { pending: 'needs', notstarted: 'notstarted', scheduled: 'cron' };
 const titledByPage = (grp) => shownGroups.value.length === 1 && ONLY_SECTION[filterType.value] === grp.id;
-
-// Under a header with a mark, a step in; a phone has no room for one.
-const indented = (grp) => !isMobile.value && !!grp.tone && !titledByPage(grp);
 
 const isArchived = (task) => !!workspaceStore.getWorkspace(task.workspaceId)?.archivedAt;
 

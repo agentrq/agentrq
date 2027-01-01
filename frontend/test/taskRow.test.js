@@ -69,11 +69,6 @@ describe('a task\'s row', () => {
     expect(row({}, { narrow: true, fork: 'one' }).querySelector('[data-test=task-fork], [data-test=task-said]')).toBe(null)
   })
 
-  it('starts where its workspace does on a phone, and under its name elsewhere', () => {
-    const indented = (props) => !!row({ messages: [card] }, props, { answer: () => h('i') }).querySelector('[data-test=task-indent], .pl-7')
-    expect([{ narrow: true }, { column: true }, {}].map(indented)).toEqual([false, true, true])
-  })
-
   it('tells when the last word was, else when it changed or was made', () => {
     vi.useFakeTimers({ now: NOW })
     expect(when({ lastMessage: { by: 'agent', text: 'x', at: ago(5) } })).toBe('5m')
