@@ -532,6 +532,15 @@ func TestAddOnSendMail(t *testing.T) {
 		t.Errorf("the page is\n%s", page)
 	}
 
+	// A copy for somebody else still says who the email is to.
+	if err := h.SendMail(ctx, addon.Mail{To: "ada@example.com", DeliverTo: "copies@example.com", Subject: "s", Body: "b"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.sent[1]; !slices.Equal(got.To, []string{"ada@example.com"}) || got.DeliverTo != "copies@example.com" || strings.Contains(got.Body+got.HTML, "copies") {
+		t.Errorf("the copy is %+v", got)
+	}
+	m.sent = m.sent[:1]
+
 	// One with nothing more to it is as Mail sends it.
 	if err := h.SendMail(ctx, addon.Mail{To: "ada@example.com", Subject: "s", Body: "b\n"}); err != nil || m.sent[1].Body != "b\n" {
 		t.Errorf("sent %+v, %v", m.sent, err)
@@ -547,6 +556,19 @@ func TestAddOnSendMail(t *testing.T) {
 	}
 	if err := h.SendMail(ctx, letter); err == nil || errors.Is(err, addon.ErrMailUnclear) {
 		t.Errorf("no mail server = %v", err)
+	}
+}
+
+func TestAddOnMailText(t *testing.T) {
+	h, err := (&addOnServices{storageDir: t.TempDir(), repo: &fakeAddOnRepo{}}).host(addon.AddOn{Name: "shop"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := h.MailText("Hi {{name}},", "Ada Lovelace"); got != "Hi Ada," || err != nil {
+		t.Errorf("%q, %v", got, err)
+	}
+	if got, err := h.MailText("Hi {{email}},", "Ada Lovelace"); got != "" || err == nil {
+		t.Errorf("%q, %v", got, err)
 	}
 }
 

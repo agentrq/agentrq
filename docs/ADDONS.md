@@ -146,8 +146,10 @@ func init() {
     (`ErrMailOff` when the server sends none); `MailOn` says whether it does.
   - `SendMail`, such an email with more to it: a footer, an address that
     answers go to, and an unsubscribe link with the headers for one click.
+    With `DeliverTo` it is a copy: it goes there, and still names `To`.
     `MailPage` is how it looks, for a preview. After `ErrMailUnclear` it may
-    have gone out all the same.
+    have gone out all the same. `MailText` fills in `{{name}}` with a first
+    name, as the server's own emails do, and refuses any other placeholder.
   - `Users` and `UserByEmail` (ignoring case), accounts' names, addresses and
     pictures (a picture an add-on reads from a table of accounts itself is passed through
     `storedlink.Read`, `backend/storedlink`, before it is answered); `LockUser`, an account's row held until a transaction ends;
@@ -692,6 +694,11 @@ add to that answer yet, nor serve a route to someone signed out, so for now a
 button can only follow what the server says of itself. `component` is
 given that `config`, `redirect` (where to go after, already checked, or null),
 `region` (the id of the region signed up in, if any) and `signUp`.
+
+`signUpNote` is a component drawn under those buttons and the terms, where
+going on may create an account: a quiet line about what signing up means. It is
+no way to sign in. It is drawn whether the add-on is on or off, so it asks a
+route of the add-on's `PublicRoutes`, and draws nothing unless that says so.
 
 The signed-in user (`/auth/user`) carries both lists: `addons`, the add-ons
 the server has on, and `linkedAddons`, every add-on it has, on or off. The

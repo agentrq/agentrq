@@ -36,7 +36,7 @@ func OfText(subject, body, baseURL string, footer ...Span) string {
 			open = true
 		}
 		last := &email.Blocks[len(email.Blocks)-1]
-		last.Lines = append(last.Lines, addresses(line))
+		last.Lines = append(last.Lines, Addresses(line))
 	}
 	for i, b := range email.Blocks {
 		if len(b.Lines) == 1 && isAppLink(b.Lines[0], baseURL) {
@@ -67,9 +67,9 @@ func label(line Line) string {
 	return strings.Trim(strings.TrimSuffix(line[0].Text, ": "), " \t\u00a0")
 }
 
-// addresses splits a line at its web addresses. Its indent stays, which HTML
+// Addresses splits a line at its web addresses. Its indent stays, which HTML
 // would drop.
-func addresses(line string) Line {
+func Addresses(line string) Line {
 	words := strings.TrimLeft(line, " \t")
 	indent := strings.ReplaceAll(line[:len(line)-len(words)], "\t", "    ")
 	line = strings.ReplaceAll(indent, " ", "\u00a0") + words

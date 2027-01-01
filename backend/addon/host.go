@@ -139,6 +139,10 @@ const ErrMailUnclear err = "the email may have gone out"
 // Mail is an email Host.SendMail sends to one address and Host.MailPage shows.
 type Mail struct {
 	To, Subject string
+	// DeliverTo is the one address it goes to in To's place, "" for To: a copy
+	// for somebody else, whose header still names To. The email does not say it.
+	// Leave Unsubscribe out of a copy: it would take off whoever To is.
+	DeliverTo string
 	// Body is plain text, which gets the look of the server's emails: its web
 	// addresses are links, and the last paragraph that is only
 	// "Label: address", with an address of the app, is a button.

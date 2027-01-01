@@ -290,6 +290,11 @@ type Host struct {
 	// ErrMailUnclear leaves open whether it went.
 	SendMail func(ctx context.Context, m Mail) error
 	MailPage func(m Mail) string
+	// MailText is text, a subject or a body, with the first name of fullName in
+	// each {{name}}, as in the server's own emails to accounts: in doubt there is
+	// none, and "Hi {{name}}," is "Hi,". Its error is a sentence for who wrote
+	// text, such as of another {{...}}, and the same whatever the name.
+	MailText func(text, fullName string) (string, error)
 	// Users reads accounts by id; one that is not there is left out.
 	// UserByEmail finds the account with an address, ignoring case;
 	// ErrNotFound when there is none.

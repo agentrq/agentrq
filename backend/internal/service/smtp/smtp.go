@@ -50,6 +50,9 @@ type (
 		// Unsubscribe, when set, is the address that takes the recipient off
 		// what this was sent to them by, with one POST and no sign-in.
 		Unsubscribe string
+		// DeliverTo, when set, is the one address it goes to in To's place,
+		// which its header still names.
+		DeliverTo string
 		// ReplyTo, when set, is the address an answer goes to.
 		ReplyTo string
 	}
@@ -117,6 +120,14 @@ func (s *service) Send(ctx context.Context, req SendRequest) error {
 		} else {
 			toAddrs = append(toAddrs, t)
 		}
+	}
+
+	if req.DeliverTo != "" {
+		parsed, err := mail.ParseAddress(req.DeliverTo)
+		if err != nil {
+			return &stageError{err: fmt.Errorf("the address to deliver to is not an email address")}
+		}
+		toAddrs = []string{parsed.Address}
 	}
 
 	return s.deliver(ctx, addr, s.cfg.Port == 465, auth, fromAddr, toAddrs, msg)

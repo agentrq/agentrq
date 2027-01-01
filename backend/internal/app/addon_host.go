@@ -27,6 +27,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/closedaccounts"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	"github.com/agentrq/agentrq/backend/internal/controller/livestream"
+	"github.com/agentrq/agentrq/backend/internal/controller/mailing"
 	"github.com/agentrq/agentrq/backend/internal/controller/telemetry"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
@@ -238,6 +239,7 @@ func (s *addOnServices) host(a addon.AddOn) (addon.Host, error) {
 		MailOn:      func() bool { return s.mailer != nil },
 		SendMail:    s.sendMail,
 		MailPage:    func(m addon.Mail) string { return mailhtml.InPage(s.mailHTML(m)) },
+		MailText:    mailing.FillIn,
 		Users:       reads.Users,
 		UserByEmail: reads.UserByEmail,
 		LockUser: func(tx *gorm.DB, userID int64) error {
@@ -615,7 +617,7 @@ func (s *addOnServices) sendMail(ctx context.Context, m addon.Mail) error {
 		}
 	}
 	err := s.mailer.Send(ctx, smtp.SendRequest{
-		To: []string{m.To}, Subject: m.Subject, Body: text, HTML: s.mailHTML(m), ReplyTo: m.ReplyTo, Unsubscribe: m.Unsubscribe,
+		To: []string{m.To}, Subject: m.Subject, Body: text, HTML: s.mailHTML(m), DeliverTo: m.DeliverTo, ReplyTo: m.ReplyTo, Unsubscribe: m.Unsubscribe,
 	})
 	if err != nil && smtp.OutcomeOf(err) == smtp.Unclear {
 		return fmt.Errorf("%w: %w", addon.ErrMailUnclear, err)

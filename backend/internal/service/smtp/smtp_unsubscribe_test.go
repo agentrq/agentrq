@@ -54,3 +54,27 @@ func TestAnAnswerGoesToTheReplyAddress(t *testing.T) {
 		}
 	}
 }
+
+func TestACopyGoesToOneAddressAndNamesAnother(t *testing.T) {
+	catcher := smtptest.New(t)
+	s := smtp.New(smtp.Config{Enabled: true, Host: "127.0.0.1", Port: catcher.Port(), Username: "u", Password: "p", From: "a@example.com"})
+	rq := smtp.SendRequest{To: []string{"b@example.com"}, DeliverTo: "Copies <copies@example.com>", Subject: "s", Body: "b", HTML: "<p>b</p>"}
+	if err := s.Send(context.Background(), rq); err != nil {
+		t.Fatal(err)
+	}
+	got := catcher.Messages()
+	if len(got) != 1 || !strings.Contains(got[0].To, "copies@example.com") || strings.Contains(got[0].To, "b@example.com") {
+		t.Fatalf("sent %+v", got)
+	}
+	if !strings.Contains(got[0].Data, "\nTo: b@example.com\n") || strings.Contains(got[0].Data, "copies") || strings.Contains(got[0].Data, "List-Unsubscribe") {
+		t.Errorf("the copy is\n%s", got[0].Data)
+	}
+
+	// More than one address, or none, and nothing is sent.
+	for _, bad := range []string{"copies@example.com\r\nRCPT TO:<c@example.com>", "copies", "c@example.com, d@example.com"} {
+		rq.DeliverTo = bad
+		if err := s.Send(context.Background(), rq); err == nil || strings.Contains(err.Error(), "example.com") || len(catcher.Messages()) != 1 {
+			t.Errorf("%q: %v, %d sent", bad, err, len(catcher.Messages()))
+		}
+	}
+}
