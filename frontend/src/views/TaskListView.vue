@@ -92,8 +92,8 @@
               <!-- In a section of several workspaces: whose the tasks under it are. -->
               <div v-if="!ofOneWorkspace" class="group/ws flex items-center gap-2 h-7 min-w-0 pr-2 text-xs font-medium text-gray-600 dark:text-zinc-300" :class="[indented(grp) ? 'pl-9' : 'pl-2', n > 0 && 'mt-1']" data-test="section-workspace">
                 <span class="size-5 shrink-0 flex items-center" :class="!isMobile && 'justify-center'">
-                  <AgentLogo v-if="part.workspace?.agentClient?.name" :name="part.workspace.agentClient.name" :size="16" :class="part.workspace.agentConnected ? '' : 'grayscale opacity-60'" />
-                  <svg v-else class="size-4 text-gray-400 dark:text-zinc-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" :d="WORKSPACE_ICON" /></svg>
+                  <!-- Not an agent's: each of its forks may run another. -->
+                  <svg class="size-4 text-gray-400 dark:text-zinc-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" :d="WORKSPACE_ICON" /></svg>
                 </span>
                 <span class="min-w-0 truncate [text-box:trim-both_cap_alphabetic] py-1 -my-1">{{ part.workspace?.name || getWorkspaceName(part.id) }}</span>
                 <button v-if="part.workspace && !inMode && !part.workspace.archivedAt" type="button" :title="`New task in ${part.workspace.name}`" :aria-label="`New task in ${part.workspace.name}`" @click="router.push(`/workspaces/${part.id}/tasks/new`)" data-test="group-new-task"
@@ -158,7 +158,6 @@ import ContextMenu from '../components/ContextMenu.vue';
 import ExtensionViewPanel from '../components/ExtensionViewPanel.vue';
 import NewTaskButton from '../components/NewTaskButton.vue';
 import { canEditTask, canDeleteTask, canMoveTask, swipeActions, taskEditPath, withoutTask } from '../composables/useTaskRowActions';
-import AgentLogo from '../components/AgentLogo.vue';
 import SidebarTaskMark from '../components/SidebarTaskMark.vue';
 import WorkspaceTaskRow from '../components/WorkspaceTaskRow.vue';
 import { useFoldedRows } from '../composables/useFoldedRows';
