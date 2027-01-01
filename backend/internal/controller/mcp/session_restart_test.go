@@ -557,14 +557,11 @@ func TestWhichAnswersARequestLeaves(t *testing.T) {
 			ps := &WorkspaceServer{calls: slices.Clone(c.calls), unheard: []*unheardVerdict{v}}
 			was := callOpen
 			if v.call != nil {
-				v.call.asks, was = 1, v.call.end
+				was = v.call.end
 			}
 			ask(ps)
 			if kept := len(ps.unheard) == 1; kept != c.kept || v.void != c.void {
 				t.Errorf("%s, %s: kept %t, void %t, want %t and %t", name, when, kept, v.void, c.kept, c.void)
-			}
-			if v.call != nil && ps.replaced(v.call) != c.void {
-				t.Errorf("%s, %s: may be answered %t", name, when, c.void)
 			}
 			// It is listed no longer than its call is being answered.
 			if v.call != nil && v.id == "" {
@@ -638,40 +635,6 @@ func TestAnAnswerAsAnotherCommandComes(t *testing.T) {
 		t.Errorf("told, or %d answers kept", r.ps.unheardLen())
 	}
 	got.wantOnlyHeard(t, "")
-}
-
-// A command that comes late under the id of one that waits closes that one,
-// whether its session's requests move before it is filed or after.
-func TestALateCommandClosesTheOneItReplaces(t *testing.T) {
-	for name, moves := range map[string]bool{"moved as it is filed": true, "not moved yet": false} {
-		t.Run(name, func(t *testing.T) {
-			c := newCards(t)
-			ctx := withToken(tokenOf("", 1))
-			old := lostID{"old", agentKey(ctx)}
-			c.ask("old", inTask(bash("r", "ls"), 42))
-			ls := callNamed(c.ps, "r")
-			ls.key = old.key
-			// An answer to it is on its way.
-			c.ps.unheard = []*unheardVerdict{{sessID: "old", requestID: "r", call: ls}}
-			c.ps.gone = map[lostID]*goneSession{old: {next: "new", moved: true}}
-			p := inTask(bash("r", "pwd"), 42)
-			replaced := c.ps.forgetLastAnswer("old", p)
-			if !c.ps.replaced(ls) {
-				t.Error("the older one can be answered")
-			}
-			if moves {
-				c.ps.moveRequests([]lostID{old}, "new")
-			}
-			c.ps.fileAndAsk(ctx, "old", 42, p, replaced, clientIdentity{})
-			c.want(t, 42, "cancelled pending")
-			if pwd := callNamed(c.ps, "r"); pwd == nil || pwd.p.InputPreview != "pwd" || pwd.session != "new" || c.ps.replaced(pwd) {
-				t.Errorf("%+v waits", pwd)
-			}
-			if c.ps.unheardLen() != 0 {
-				t.Error("the answer to the older one is still listed")
-			}
-		})
-	}
 }
 
 // A late copy stays on the task its request is shown on, though the lost

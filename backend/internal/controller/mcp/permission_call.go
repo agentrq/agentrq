@@ -152,9 +152,9 @@ func (ps *WorkspaceServer) fileCall(ctx context.Context, session string, taskID 
 	now := ps.sessionNow(ctx, session)
 	lastAnswer := func(v *unheardVerdict) bool { return v.sessID == now && v.requestID == p.RequestID }
 	late := now != session && !slices.ContainsFunc(ps.calls, func(c *permissionCall) bool {
-		return c.session == now && c.p.RequestID == p.RequestID && !same(c) && !c.isReplaced()
+		return c.session == now && c.p.RequestID == p.RequestID && !same(c)
 	}) && !slices.ContainsFunc(ps.unheard, func(v *unheardVerdict) bool {
-		return lastAnswer(v) && !v.void && (v.call == nil || !same(v.call))
+		return lastAnswer(v) && (v.call == nil || !same(v.call))
 	})
 	if late {
 		session = now
@@ -207,11 +207,8 @@ func (ps *WorkspaceServer) waitsOn(c *permissionCall) (session string, asks int)
 func (ps *WorkspaceServer) replaced(c *permissionCall) bool {
 	ps.callsMu.Lock()
 	defer ps.callsMu.Unlock()
-	return c.isReplaced()
+	return c.replacedAt != 0 && c.replacedAt == c.asks
 }
-
-// isReplaced is replaced under callsMu.
-func (c *permissionCall) isReplaced() bool { return c.replacedAt != 0 && c.replacedAt == c.asks }
 
 // cardPlace is a call's task and card, 0 for one it has not.
 func (ps *WorkspaceServer) cardPlace(c *permissionCall) (taskID, cardID int64) {
@@ -260,22 +257,13 @@ func (ps *WorkspaceServer) endIfAnswered(c *permissionCall, asks int) bool {
 	return true
 }
 
-// forgetLastAnswer is leaveLastAnswer for a request that is not filed yet. What
-// else waits under its id is not answered from here on, and is the caller's to
-// close: it may be on another session by the time the request is filed.
-func (ps *WorkspaceServer) forgetLastAnswer(sessionID string, p agentlink.PermissionRequest) (replaced []*permissionCall) {
+// forgetLastAnswer is leaveLastAnswer for a request that is not filed yet.
+func (ps *WorkspaceServer) forgetLastAnswer(sessionID string, p agentlink.PermissionRequest) {
 	ps.confirmingMu.Lock()
 	defer ps.confirmingMu.Unlock()
 	ps.callsMu.Lock()
 	defer ps.callsMu.Unlock()
-	for _, c := range ps.calls {
-		if c.session == sessionID && c.p.RequestID == p.RequestID && !c.p.SameCall(p) {
-			c.replacedAt = c.asks
-			replaced = append(replaced, c)
-		}
-	}
 	ps.leaveLastAnswer(sessionID, p.RequestID, func(c *permissionCall) bool { return c.p.SameCall(p) })
-	return replaced
 }
 
 // leaveLastAnswer forgets the answers under the id of a request a session makes,
@@ -304,19 +292,18 @@ func (ps *WorkspaceServer) leaveLastAnswer(sessionID, requestID string, same fun
 func (ps *WorkspaceServer) relayPermissionRequest(ctx context.Context, sessionID string, p agentlink.PermissionRequest, client clientIdentity) {
 	// Another request may have the id now, and must not get the last one's answer.
 	// A native agent's says which answer it has, and may have the last one yet.
-	replaced := ps.forgetLastAnswer(sessionID, p)
+	ps.forgetLastAnswer(sessionID, p)
 	taskID := ps.requestTask(ctx, sessionID, p)
-	for ps.fileAndAsk(ctx, sessionID, taskID, p, replaced, client) {
+	for ps.fileAndAsk(ctx, sessionID, taskID, p, client) {
 		zlog.Info().Str("request_id", p.RequestID).Msg("a permission request was closed as it was asked again; asking anew")
 	}
 }
 
 // fileAndAsk handles one asking; true when the call it asked again was closed
-// meanwhile, and it is a new question now. replaced are calls to close with the
-// older ones.
-func (ps *WorkspaceServer) fileAndAsk(ctx context.Context, sessionID string, taskID int64, p agentlink.PermissionRequest, replaced []*permissionCall, client clientIdentity) (anew bool) {
+// meanwhile, and it is a new question now.
+func (ps *WorkspaceServer) fileAndAsk(ctx context.Context, sessionID string, taskID int64, p agentlink.PermissionRequest, client clientIdentity) (anew bool) {
 	call, ask, filed, older := ps.fileCall(ctx, sessionID, taskID, p, false)
-	asked, anew := ps.askFiled(ctx, call, ask, filed, append(older, replaced...), client)
+	asked, anew := ps.askFiled(ctx, call, ask, filed, older, client)
 	if asked {
 		// For a switch to allow-all made on another server meanwhile.
 		ps.recheckAllowAll(ctx, call)

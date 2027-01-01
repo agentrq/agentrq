@@ -232,7 +232,7 @@ func (ps *WorkspaceServer) tellUnheard(ctx context.Context, sessID string) {
 	ps.confirmingMu.Lock()
 	var lost []*unheardVerdict
 	for _, v := range ps.unheard {
-		if v.sessID == sessID && !v.told && !v.void && (v.sess != sess || v.stream != stream) {
+		if v.sessID == sessID && !v.told && (v.sess != sess || v.stream != stream) {
 			v.sess, v.stream = sess, stream
 			lost = append(lost, v)
 		}
