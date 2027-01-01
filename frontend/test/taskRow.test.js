@@ -61,6 +61,14 @@ describe('a task\'s row', () => {
     expect(said({ messages: [asking] })).toBe('Asks you')
   })
 
+  it('shows its own agent, in a place kept for it, and a phone has one line for what needs nobody', () => {
+    const agent = (more, props) => row(more, props).querySelector('[data-test=task-agent]')
+    expect(agent({ agent: 'claude-code' }).title).toBe('claude-code')
+    expect(agent({ agent: 'claude-code' }, { narrow: true }).querySelector('[data-test=agent-logo]')).not.toBe(null)
+    expect(agent().childElementCount).toBe(0)
+    expect(row({}, { narrow: true, fork: 'one' }).querySelector('[data-test=task-fork], [data-test=task-said]')).toBe(null)
+  })
+
   it('starts where its workspace does on a phone, and under its name elsewhere', () => {
     const indented = (props) => !!row({ messages: [card] }, props, { answer: () => h('i') }).querySelector('[data-test=task-indent], .pl-7')
     expect([{ narrow: true }, { column: true }, {}].map(indented)).toEqual([false, true, true])
@@ -101,7 +109,7 @@ describe('a task\'s row', () => {
   it('names its fork in a column kept for it, and under the title in two lines', () => {
     const fork = (props) => row({}, props).querySelector('[data-test=task-fork]')
     expect([fork(), text(fork({ forks: true }))]).toEqual([null, ''])
-    for (const props of [{ forks: true, fork: 'one' }, { fork: 'one', narrow: true }]) {
+    for (const props of [{ forks: true, fork: 'one' }, { fork: 'one', column: true }]) {
       expect([text(fork(props)), !!fork(props).querySelector('svg')]).toEqual(['one', true])
     }
   })

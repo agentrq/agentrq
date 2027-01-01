@@ -35,13 +35,15 @@
         <span v-if="!small && forks" data-test="task-fork" :title="fork && `In the fork ${fork}`" class="w-40 shrink-0 flex items-baseline gap-1.5 text-xs leading-4 text-gray-500 dark:text-zinc-400"><template v-if="fork"><ForkIcon class="size-3 shrink-0 self-center text-gray-400 dark:text-zinc-500" /><span class="truncate">{{ fork }}</span></template></span>
         <!-- What answers it where nothing more is to be read. -->
         <div v-if="$slots.quick && !small" class="shrink-0 self-center -my-1" @click.stop><slot name="quick" /></div>
-        <span :class="!small && (isSchedule ? 'w-16' : 'w-9')" class="shrink-0 text-right text-[11px] leading-4 tabular-nums text-gray-500 dark:text-zinc-400" :title="whenTip" data-test="task-when">{{ when }}</span>
+        <!-- Its own: each fork may run another. Kept when empty, so the times and icons are columns. -->
+        <span class="w-4 shrink-0 self-center flex justify-center" :title="task.agent" data-test="task-agent"><AgentLogo v-if="task.agent" :name="task.agent" :size="14" /></span>
+        <span :class="small ? !isSchedule && 'w-7' : isSchedule ? 'w-16' : 'w-9'" class="shrink-0 text-right text-[11px] leading-4 tabular-nums text-gray-500 dark:text-zinc-400" :title="whenTip" data-test="task-when">{{ when }}</span>
       </div>
 
-      <!-- The second line: where it is, then what it needs. -->
-      <div v-if="small && (fork || said || task.waitingOn || $slots.quick)" :class="!narrow && 'pl-7'" class="min-w-0 flex items-center gap-1.5 text-[11px] leading-4 text-gray-500 dark:text-zinc-400">
-        <span v-if="fork" data-test="task-fork" :title="`In the fork ${fork}`" class="shrink-0 max-w-[45%] flex items-center gap-1"><ForkIcon class="size-3 shrink-0" /><span class="truncate">{{ fork }}</span></span>
-        <span v-if="fork && said" aria-hidden="true">·</span>
+      <!-- The second line, where there is something for it: what it needs, in a column its fork too. -->
+      <div v-if="small && (place || said || task.waitingOn || $slots.quick)" :class="!narrow && 'pl-7'" class="min-w-0 flex items-center gap-1.5 text-[11px] leading-4 text-gray-500 dark:text-zinc-400">
+        <span v-if="place" data-test="task-fork" :title="`In the fork ${fork}`" class="shrink-0 max-w-[45%] flex items-center gap-1"><ForkIcon class="size-3 shrink-0" /><span class="truncate">{{ fork }}</span></span>
+        <span v-if="place && said" aria-hidden="true">·</span>
         <WaitingOnLabel :task="task" class="shrink-0" />
         <span v-if="said" class="min-w-0 truncate" :class="saidClass" data-test="task-said">{{ said }}</span>
         <span v-if="$slots.quick" class="ml-auto -mr-1 -my-2.5 shrink-0" @click.stop><slot name="quick" /></span>
@@ -55,6 +57,7 @@
 
 <script setup>
 import { computed } from 'vue';
+import AgentLogo from './AgentLogo.vue';
 import ForkIcon from './ForkIcon.vue';
 import OwnerAvatar from './OwnerAvatar.vue';
 import TaskSwipeRow from './TaskSwipeRow.vue';
@@ -72,7 +75,7 @@ import { waitsOnPerson } from '../composables/useWaiting';
 const props = defineProps({
   task: { type: Object, required: true },
   actions: { type: Array, default: () => [] },
-  /** A phone: two lines, its buttons behind a swipe. */
+  /** A phone: its buttons behind a swipe. */
   narrow: { type: Boolean, default: false },
   /** A column beside another pane: two lines, its buttons on hover. */
   column: { type: Boolean, default: false },
@@ -86,6 +89,8 @@ const emit = defineEmits(['open', 'menu', 'action']);
 const { formatCron, getNextRunLabel, getNextRunDateTime } = useCron();
 
 const small = computed(() => props.narrow || props.column);
+// A phone's row is one line, unless it needs the person: its fork is on its page.
+const place = computed(() => (props.column ? props.fork : ''));
 const isSchedule = computed(() => listedAs(props.task) === 'cron');
 const last = computed(() => lastMessageOf(props.task));
 const cadence = (cron) => (isOneTime(cron) ? `Once, ${getNextRunDateTime(cron)}` : formatCron(cron));
