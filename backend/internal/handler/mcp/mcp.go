@@ -387,9 +387,13 @@ func (h *handler) serveWorkspace(w http.ResponseWriter, r *http.Request, workspa
 			sessionID := r.Header.Get("Mcp-Session-Id")
 			zlog.Debug().Str("session_id", svclog.Mark(sessionID)).Str("method", method).Msg("Handling custom channel notification")
 			srv.HandleCustomNotification(ctx, sessionID, body)
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusOK)
-			return
+			if sessionID == "" || srv.Connected(sessionID) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusOK)
+				return
+			}
+			// Asked all the same, and told 404 below as any other POST: told OK,
+			// its agent would wait on a closed session for an answer.
 		}
 	}
 	srv.Handler().ServeHTTP(w, r.WithContext(ctx))

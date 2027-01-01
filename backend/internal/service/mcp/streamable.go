@@ -124,6 +124,10 @@ type StreamableHTTPOptions struct {
 	// is rebuilt from its id: its client reopened its push stream after a
 	// restart, a redeploy or an eviction. r is the request that reopened it.
 	OnResume func(r *http.Request, session *ServerSession)
+	// OnSessionGone, when set, runs as a POST is told 404 for a session minted
+	// here that is no longer held and that its client did not delete: a client
+	// told so starts a new session.
+	OnSessionGone func(sessionID string, info SessionInfo)
 }
 
 // SessionInfo is what a stateful session's id records about it: enough to
@@ -379,6 +383,11 @@ func (h *StreamableHTTPHandler) lookup(w http.ResponseWriter, req *http.Request,
 		return sess, true
 	}
 	if h.opts.SessionIDs == nil || deleted || req.Method != http.MethodGet {
+		if h.opts.SessionIDs != nil && !deleted && req.Method == http.MethodPost && h.opts.OnSessionGone != nil {
+			if info, err := h.opts.SessionIDs.Resolve(req.Context(), id); err == nil {
+				h.opts.OnSessionGone(id, info)
+			}
+		}
 		http.Error(w, "session not found", http.StatusNotFound)
 		return nil, false
 	}

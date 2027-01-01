@@ -236,6 +236,7 @@ func (ps *WorkspaceServer) forgetLastAnswer(sessionID, requestID string) {
 // The same request arriving again means that the agent reconnected while it
 // waits, not that it wants to ask twice.
 func (ps *WorkspaceServer) relayPermissionRequest(ctx context.Context, sessionID string, p agentlink.PermissionRequest, client clientIdentity) {
+	sessionID = ps.sessionNow(sessionID)
 	// Another request may have the id now, and must not get the last one's answer.
 	// A native agent's says which answer it has, and may have the last one yet.
 	ps.forgetLastAnswer(sessionID, p.RequestID)
@@ -1180,6 +1181,9 @@ func (ps *WorkspaceServer) RecheckRequests(ctx context.Context) {
 // its session id and never asks again; and the calls it made before the stream
 // was back, when its agent was not known yet and so no allow-all could answer.
 func (ps *WorkspaceServer) streamOpened(stream context.Context, sessID string) {
+	if !ps.takeOverLost(stream, sessID) {
+		return
+	}
 	// An answer is settled whole even when the stream drops again: cut between
 	// telling the agent and closing the card, the card would stay open for good.
 	ctx := context.WithoutCancel(stream)

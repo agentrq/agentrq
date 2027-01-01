@@ -213,6 +213,9 @@ type WorkspaceServer struct {
 	handsMu   sync.Mutex
 	handNotes handNotes // through noteHands and hands alone
 
+	goneMu sync.Mutex
+	gone   map[string]*goneSession // by session id
+
 	// The chat message standing for a plan or for a task's usage counters, so
 	// each revision rewrites that message instead of appending another one.
 	agentTelemetryMessagesMu sync.RWMutex
@@ -751,6 +754,7 @@ func NewWorkspaceServer(
 		OnResume: func(r *http.Request, _ *mcp.ServerSession) {
 			ps.emitTelemetry(r.Context(), ActionMCPReconnect, "reconnect", clientIdentityFromHTTPRequest(r))
 		},
+		OnSessionGone: ps.sessionGone,
 	}
 	if tokenSvc != nil {
 		// A session's id is a signed record of its handshake, so a client
@@ -3002,6 +3006,11 @@ func (ps *WorkspaceServer) notificationMiddleware(next mcp.MethodHandler) mcp.Me
 		res, err := next(ctx, method, req)
 		if method == "initialize" && err == nil {
 			ps.emitTelemetry(ctx, ActionMCPInitialize, "initialize", clientIdentityFromRequest(req))
+		}
+		if method == "notifications/initialized" && err == nil {
+			if sess, ok := req.GetSession().(*mcp.ServerSession); ok {
+				ps.sessionStarted(sess.ID(), clientInfoFrom(sess.InitializeParams()))
+			}
 		}
 		return res, err
 	}

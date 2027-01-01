@@ -87,7 +87,13 @@ The workspace server's `Mcp-Session-Id` is a JWT holding only the handshake:
 never put anything that grants access in it. Only a GET (the client reopening
 its push stream) rebuilds a session the process does not hold; a POST stays
 404, or Claude Code, whose push stream gives up after about 2.5 s, carries on
-deaf after a long deploy instead of starting over.
+deaf after a long deploy instead of starting over. A permission request on a
+session not held is asked and then told 404 too: told OK, its agent waits on a
+closed session. Claude Code never asks again on the new session but takes the
+answer there, so what waits moves with it (`session_restart.go`), only when one
+client of that name lost its session, or another agent could get the answer.
+Not at once: it opens its stream before it listens for answers, and drops one
+that comes in between (`restartSettle`).
 
 The minute ping closes a session it cannot reach, except one whose client
 never opened a push stream: a ping cannot reach that client at all, and a
