@@ -331,6 +331,7 @@ func cmdServe(ctx context.Context, args []string) error {
 			Version:   version,
 		}, &dialer{proxy: via}, sup, log.With("profile", p.ID))
 		l.KeepToken = func(token string) error { return keepToken(st, p.ID, l.Identity.Token, token) }
+		l.KeepAccount = func(userID string) error { return keepAccount(st, p, userID) }
 		l.Metrics = collector.Snapshot
 		l.Pending = pending
 		l.Restarter, l.Updater = remoteControl(st.dir, log.With("profile", p.ID), sup, *manifestURL, via)
@@ -690,6 +691,35 @@ func keepToken(st *store, profile, was, token string) error {
 	defer unlock()
 	return replaceToken(st.tokens, profile, was, token)
 }
+
+// keepAccount stores the account was's machine is in now. Enrolled again
+// meanwhile, the profile is that enrolment's, and stays.
+func keepAccount(st *store, was config.Profile, userID string) error {
+	unlock, err := lockState(st.dir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	f, err := st.load()
+	if err != nil {
+		return err
+	}
+	p, err := f.Find(was.ID)
+	if err != nil {
+		return err
+	}
+	if p.MachineID != was.MachineID || p.ServerURL != was.ServerURL {
+		return errEnrolledAgain
+	}
+	p.UserID = userID
+	if f, err = f.Replace(p); err != nil {
+		return err
+	}
+	return st.save(f)
+}
+
+// errEnrolledAgain is a profile that is another machine's since.
+var errEnrolledAgain = errors.New("this profile was enrolled again; restart to use that")
 
 // replaceToken stores token for profile in place of was. Enrolled again
 // meanwhile, the stored one is that enrolment's, and stays. A token that could
