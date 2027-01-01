@@ -62,6 +62,8 @@ var dynamicSQL = map[string]string{
 	"mergeTaskLatencyRollups:from":                       "latency table constants from its two callers",
 	"writeTaskLatencyRollups:table":                      "latency table constants from every caller",
 	"moveTaskLatencyRollups:table":                       "the three latency table constants",
+	"giveTaskLatencyRollups:table":                       "the three latency table constants",
+	"moveRollups:table":                                  "the rollup table names in telemetryRollupTables",
 }
 
 // TestSQLTextIsConstant fails when SQL text reaching GORM is not a
