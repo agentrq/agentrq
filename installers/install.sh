@@ -32,7 +32,7 @@
 #
 # Flags (pipe them through as: curl -fsSL ... | sh -s -- --quit)
 #
-#   --version <tag>   install a specific release, e.g. v0.5.0
+#   --version <tag>   install a specific release, e.g. v0.19.4
 #   --dir <path>      install location (default /Applications, ~/.local/bin)
 #   --quit            on macOS, quit a running AgentRQ instead of refusing
 #   --force           reinstall even when the current version already matches
@@ -87,6 +87,11 @@ Usage: install.sh [--version <tag>] [--dir <path>] [--quit] [--force]
 
   curl -fsSL https://agentrq.com/install.sh | sh
   curl -fsSL https://agentrq.com/install.sh | sh -s -- --quit
+
+  --version <tag>   install a specific release, e.g. v0.19.4
+  --dir <path>      install location (default /Applications, ~/.local/bin)
+  --quit            on macOS, quit a running AgentRQ instead of refusing
+  --force           reinstall even when the current version already matches
 EOF
 }
 
@@ -105,7 +110,7 @@ trap cleanup EXIT INT TERM
 while [ $# -gt 0 ]; do
 	case "$1" in
 	--version)
-		[ $# -ge 2 ] || die "--version needs a tag, e.g. --version v0.5.0"
+		[ $# -ge 2 ] || die "--version needs a tag, e.g. --version v0.19.4"
 		VERSION="$2"
 		shift 2
 		;;
@@ -161,7 +166,10 @@ esac
 # --------------------------------------------------------------- the release
 
 if [ -n "$VERSION" ]; then
-	api_url="$API/tags/$VERSION"
+	case "$VERSION" in
+	v*) api_url="$API/tags/$VERSION" ;;
+	*) api_url="$API/tags/v$VERSION" ;;
+	esac
 else
 	api_url="$API/latest"
 fi
@@ -218,6 +226,35 @@ fi
 
 filename="${asset##*/}"
 
+# The builds are not always signed, so the checksum is the only integrity
+# signal between the release and the disk. GitHub records each asset's SHA-256
+# as "sha256:<hex>", which install.ps1 checks too. Best effort by design -- a
+# missing digest or a machine without a tool to compute one warns rather than
+# blocks.
+#
+# One JSON member per line. An asset lists "content_type", then "digest", then
+# "browser_download_url", so resetting at "content_type" keeps one asset's
+# digest from being read as the next one's.
+expected="$(printf '%s' "$release" | tr ',{}' '\n\n\n' | awk -v want="$asset" '
+	/"content_type":/ { digest = "" }
+	/"digest": *"sha256:/ { digest = $0; sub(/.*"sha256:/, "", digest); sub(/".*/, "", digest) }
+	/"browser_download_url":/ {
+		url = $0; sub(/^[^:]*: *"/, "", url); sub(/".*/, "", url)
+		if (url == want) { print tolower(digest); exit }
+	}
+' || true)"
+
+# Prints nothing when the machine has no tool for it.
+sha256_of() {
+	if command -v sha256sum >/dev/null 2>&1; then
+		sha256sum "$1" | awk '{ print $1 }'
+	elif command -v shasum >/dev/null 2>&1; then
+		shasum -a 256 "$1" | awk '{ print $1 }'
+	elif command -v openssl >/dev/null 2>&1; then
+		openssl dgst -sha256 "$1" | awk '{ print $NF }'
+	fi
+}
+
 # ------------------------------------------------------- already up to date?
 
 if [ -z "$FORCE" ]; then
@@ -233,11 +270,15 @@ if [ -z "$FORCE" ]; then
 				CFBundleShortVersionString 2>/dev/null || true)"
 		fi
 	else
-		# An AppImage does not report its version without being run, so the
-		# installer records what it wrote alongside the binary.
-		marker="${INSTALL_DIR:-$HOME/.local/bin}/$MARKER_FILE"
-		if [ -f "$marker" ]; then
-			installed="$(cat "$marker" 2>/dev/null || true)"
+		# The marker alone is not proof: the app's own updater replaces the
+		# AppImage and leaves the marker, which would skip going back to the
+		# version it names.
+		bindir="${INSTALL_DIR:-$HOME/.local/bin}"
+		target="$bindir/$BIN_NAME"
+		if [ -f "$target" ] && [ -x "$target" ] && [ -n "$expected" ] &&
+			[ "$(cat "$bindir/$MARKER_FILE" 2>/dev/null || true)" = "$version" ] &&
+			[ "$(sha256_of "$target")" = "$expected" ]; then
+			installed="$version"
 		fi
 	fi
 
@@ -257,33 +298,7 @@ say "Downloading $filename..."
 curl -fL --progress-bar -o "$download" "$asset" </dev/null ||
 	die "download failed: $asset"
 
-# The builds are not always signed, so the checksum is the only integrity
-# signal between the release and the disk. GitHub records each asset's SHA-256
-# as "sha256:<hex>", which install.ps1 checks too. Best effort by design -- a
-# missing digest or a machine without a tool to compute one warns rather than
-# blocks.
-#
-# One JSON member per line. An asset lists "content_type", then "digest", then
-# "browser_download_url", so resetting at "content_type" keeps one asset's
-# digest from being read as the next one's.
-expected="$(printf '%s' "$release" | tr ',{}' '\n\n\n' | awk -v want="$asset" '
-	/"content_type":/ { digest = "" }
-	/"digest": *"sha256:/ { digest = $0; sub(/.*"sha256:/, "", digest); sub(/".*/, "", digest) }
-	/"browser_download_url":/ {
-		url = $0; sub(/^[^:]*: *"/, "", url); sub(/".*/, "", url)
-		if (url == want) { print digest; exit }
-	}
-' || true)"
-
-actual=""
-if command -v sha256sum >/dev/null 2>&1; then
-	actual="$(sha256sum "$download" | awk '{ print $1 }')"
-elif command -v shasum >/dev/null 2>&1; then
-	actual="$(shasum -a 256 "$download" | awk '{ print $1 }')"
-elif command -v openssl >/dev/null 2>&1; then
-	actual="$(openssl dgst -sha256 "$download" | awk '{ print $NF }')"
-fi
-
+actual="$(sha256_of "$download")"
 if [ -z "$expected" ]; then
 	note "GitHub lists no checksum for $filename; skipping verification."
 elif [ -z "$actual" ]; then
@@ -405,16 +420,18 @@ else
 	# never a reason to fail an install that has already succeeded.
 	icons_dir="$HOME/.local/share/icons/hicolor"
 	icon_ok=""
-	# Each entry is <size>=<path in the repository>.
-	for icon in 512x512=src/tauri/src-tauri/icons/icon.png 256x256=src/tauri/src-tauri/icons/128x128@2x.png; do
+	# Each entry is <size>=<file>.
+	for icon in 512x512=icon.png 256x256=128x128@2x.png; do
 		size="${icon%%=*}"
 		src_icon="${icon#*=}"
+		icon_file="$icons_dir/$size/apps/$BIN_NAME.png"
+		# Releases before v1.2.0 keep the icons in the second folder.
 		if mkdir -p "$icons_dir/$size/apps" 2>/dev/null &&
-			curl -fsL -o "$icons_dir/$size/apps/$BIN_NAME.png" \
-				"$RAW/$tag/$src_icon" </dev/null; then
+			{ curl -fsL -o "$icon_file" "$RAW/$tag/src/native/bundle/icons/$src_icon" </dev/null ||
+				curl -fsL -o "$icon_file" "$RAW/$tag/src/tauri/src-tauri/icons/$src_icon" </dev/null; }; then
 			icon_ok=1
 		else
-			rm -f "$icons_dir/$size/apps/$BIN_NAME.png"
+			rm -f "$icon_file"
 		fi
 	done
 	if [ -n "$icon_ok" ]; then
@@ -433,7 +450,7 @@ else
 [Desktop Entry]
 Type=Application
 Name=$APP_PRODUCT
-Comment=Task manager and orchestrator for AI agents
+Comment=Task orchestration for coding agents
 Exec=$target %u
 Icon=$BIN_NAME
 Terminal=false
