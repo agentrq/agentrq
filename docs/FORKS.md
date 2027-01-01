@@ -52,6 +52,8 @@ The folder is at `~/.agentrq/forks/<fork id>` on that machine (`agentrqd serve -
 
 Cursor and Gemini work only in folders you have trusted, and a fork's folder is a new one to them. If you have trusted the parent's folder, `agentrqd` trusts the fork's too each time it starts the fork, and says so in the fork's terminal. If you have not, open the agent once in the parent's folder, choose to trust it, and start the fork again. A fork whose folder was made while the parent had another folder is not trusted this way: remove the fork's folder so it is made again, or open the agent once in it and trust it.
 
+Claude Code asks whether you trust a folder in its terminal. In a fork's folder `agentrqd` answers yes for you, as it does with the development-channels warning, and it approves the servers in the fork's `.mcp.json` by name, so the agent starts without waiting for anybody. An MCP server you turned off in Claude Code stays off. When the fork is a git worktree, Claude Code's yes is for the whole repository, so the parent's folder counts as trusted too. In any folder that is not a fork's, the question is still yours.
+
 To run a fork, the machine needs `agentrqd` 0.9.3 or newer, the first release that makes fork folders. On an older one, the launch is refused with "update agentrqd on this machine to run a fork (it needs 0.9.3 or newer)". If the parent's repository commits its own `.mcp.json` with an AgentRQ workspace entry, a worktree would inherit that entry and point the fork's agent at the parent, so that launch is refused too, with a message naming the file.
 
 ## Merging a fork back
