@@ -14,7 +14,8 @@
          class="group relative cursor-pointer rounded-md px-2 py-1 min-h-8 flex flex-col justify-center hover:bg-gray-50 dark:hover:bg-zinc-800/50">
       <!-- Every text stands on the title's line of writing, whatever its size; what is drawn is centred. -->
       <div class="flex items-baseline gap-2 min-w-0">
-        <span class="w-5 shrink-0" />
+        <!-- Under its workspace's name; a phone has no width for that, and starts where the workspace does. -->
+        <span v-if="!narrow" class="w-5 shrink-0" data-test="task-indent" />
 
         <div class="relative flex-1 min-w-0 flex items-baseline gap-2.5">
           <h3 class="min-w-0 truncate text-[13px] leading-5 font-medium text-gray-800 dark:text-zinc-100" :class="!small && said && 'shrink-0 max-w-[60%]'" :title="task.title">{{ task.title }}</h3>
@@ -39,7 +40,7 @@
       </div>
 
       <!-- The second line: where it is, then what it needs; a narrow column has room for the last word. -->
-      <div v-if="small && (fork || lead || said || task.waitingOn || $slots.quick)" class="pl-7 min-w-0 flex items-center gap-1.5 text-[11px] leading-4 text-gray-500 dark:text-zinc-400">
+      <div v-if="small && (fork || lead || said || task.waitingOn || $slots.quick)" :class="!narrow && 'pl-7'" class="min-w-0 flex items-center gap-1.5 text-[11px] leading-4 text-gray-500 dark:text-zinc-400">
         <span v-if="fork" data-test="task-fork" :title="`In the fork ${fork}`" class="shrink-0 max-w-[45%] flex items-center gap-1"><ForkIcon class="size-3 shrink-0" /><span class="truncate">{{ fork }}</span></span>
         <span v-if="fork && (lead || said)" aria-hidden="true">·</span>
         <WaitingOnLabel :task="task" class="shrink-0" />
@@ -48,7 +49,7 @@
       </div>
 
       <!-- What answers it, where the person already is. -->
-      <div v-if="$slots.answer" class="pt-1 pb-1 pl-7" @click.stop><slot name="answer" /></div>
+      <div v-if="$slots.answer" :class="!narrow && 'pl-7'" class="pt-1 pb-1" @click.stop><slot name="answer" /></div>
     </div>
   </TaskSwipeRow>
 </template>

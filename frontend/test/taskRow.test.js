@@ -66,6 +66,11 @@ describe('a task\'s row', () => {
     expect(phone({ status: 'cron', cronSchedule: '0 9 * * *' })).not.toBe('')
   })
 
+  it('starts where its workspace does on a phone, and under its name elsewhere', () => {
+    const indented = (props) => !!row({ messages: [card] }, props, { answer: () => h('i') }).querySelector('[data-test=task-indent], .pl-7')
+    expect([{ narrow: true }, { column: true }, {}].map(indented)).toEqual([false, true, true])
+  })
+
   it('shows a command as it was sent, and only names the tool over its answer', () => {
     expect(said({ messages: [card] })).toBe('Asks to use Bash:rm *')
     expect(said({ messages: [card] }, {}, { answer: () => h('button', 'Allow') })).toBe('Asks to use Bash')
