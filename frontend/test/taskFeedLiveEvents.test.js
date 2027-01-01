@@ -17,11 +17,10 @@ vi.mock('vue-router', () => ({
   useRoute: () => ({ params: {}, query: {} }),
 }))
 
-const server = vi.hoisted(() => ({ tasks: [], countReads: 0 }))
+const server = vi.hoisted(() => ({ tasks: [] }))
 vi.mock('../src/api', async (importOriginal) => ({
   ...(await importOriginal()),
   fetchTasks: () => Promise.resolve({ tasks: server.tasks }),
-  fetchTaskCounts: () => { server.countReads++; return Promise.resolve({}) },
   fetchWorkspaces: () => Promise.resolve({ workspaces: [] }),
   recordTelemetry: () => {},
 }))
@@ -80,6 +79,23 @@ describe('A task that waits on others, on the task list', () => {
   })
 })
 
+describe('A reply that arrives while the list is open', () => {
+  it('is what the row says, and stays when a later event carries only telemetry', async () => {
+    const at = '2026-10-04T20:00:00Z'
+    const live = (messages) => ({ type: 'task.updated', payload: { id: 't3', workspaceId: 'p1', title: 'Ship', status: 'ongoing', assignee: 'agent', createdAt: at, updatedAt: at, messages } })
+    const { props } = await mountFeed({ isAgentConnected: true })
+    const said = () => [...document.body.querySelectorAll('[data-test=workspace-task]')].map((n) => n.textContent.replace(/\s+/g, ' ')).join()
+    props.liveEvents.push(live([{ sender: 'agent', text: 'Which **branch**?', createdAt: at }, { sender: 'agent', text: '900 tokens', createdAt: at, metadata: { type: 'usage' } }]))
+    await settle()
+    expect(said()).toContain('Asks you:Which branch?')
+    expect(document.body.querySelector('[data-test=list-group-name]').textContent).toBe('Needs you')
+    props.liveEvents.push(live([{ sender: 'agent', text: '950 tokens', createdAt: at, metadata: { type: 'usage' } }]))
+    await settle()
+    expect(said()).toContain('Which branch?')
+    expect(said()).not.toContain('tokens')
+  })
+})
+
 describe('Pending on Me of a workspace', () => {
   // Answering a card changes the message and not the task, so the event of it
   // carries the time the one before did.
@@ -95,18 +111,16 @@ describe('Pending on Me of a workspace', () => {
     expect(titles()).not.toContain('Which region?')
   })
 
-  it('drops a question whose deadline passes, and counts again', async () => {
+  it('drops a question whose deadline passes', async () => {
     vi.useFakeTimers()
     server.tasks = [asking('pending', new Date(Date.now() + 60_000).toISOString())]
     const mounting = mountFeed({ filter: 'pending' })
     await vi.advanceTimersByTimeAsync(100)
     const { titles } = await mounting
     expect(titles()).toContain('Which region?')
-    const reads = server.countReads
 
     await vi.advanceTimersByTimeAsync(62_000)
     expect(titles()).not.toContain('Which region?')
-    expect(server.countReads).toBeGreaterThan(reads)
   })
 })
 

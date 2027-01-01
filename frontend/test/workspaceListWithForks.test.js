@@ -75,11 +75,10 @@ describe("a workspace's page", () => {
   it('lists its own tasks and its forks\', each marked and opened in its own workspace', async () => {
     await open('/workspaces/p1')
     expect(api.fetchTasks).toHaveBeenCalledWith('p1', expect.objectContaining({ withForks: true }))
-    expect(api.fetchTaskCounts).toHaveBeenCalledWith('p1', { withForks: true })
     expect(streams.every((ws) => ws === undefined)).toBe(true)
     expect(shown('[data-test=workspace-list]')).toBe(true)
     expect($('[data-test=workspace-empty-pane]').parentElement.style.display).toBe('none')
-    expect(row('Task own').querySelector('[data-test=task-fork]')).toBe(null)
+    expect(row('Task own').querySelector('[data-test=task-fork]').textContent).toBe('')
     expect(row('Task a').querySelector('[data-test=task-fork]').title).toBe('In the fork one')
     row('Task a').click()
     expect(router.push).toHaveBeenLastCalledWith({ path: '/workspaces/f1/tasks/a', query: {} })
@@ -117,7 +116,7 @@ describe("a workspace's page", () => {
   it('opens a task\'s menu, and keeps one the server names no workspace for as its own', async () => {
     await open('/workspaces/p1')
     await live({ type: 'task.created', payload: task('bare', undefined, 'notstarted', { updatedAt: '2026-12-02T10:00:00Z' }) })
-    expect(row('Task bare').querySelector('[data-test=task-fork]')).toBe(null)
+    expect(row('Task bare').querySelector('[data-test=task-fork]').textContent).toBe('')
     row('Task bare').click()
     expect(router.push).toHaveBeenLastCalledWith({ path: '/workspaces/p1/tasks/bare', query: {} })
     row('Task a').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))

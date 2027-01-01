@@ -4,7 +4,8 @@
 
 import { describe, it, expect } from 'vitest'
 
-import { buildTaskGroups, pendingOnHuman } from '../src/composables/useTaskGroups'
+import { buildTaskGroups, groupByDay, groupByNeed, groupByWorkspace, lastMessageOf, pendingOnHuman } from '../src/composables/useTaskGroups'
+import { plainLine } from '../src/utils/plainLine'
 
 const task = (props) => ({ id: Math.random().toString(36).slice(2), messages: [], ...props })
 const titles = (groups) => groups.map((g) => g.title)
@@ -155,5 +156,57 @@ describe('pendingOnHuman', () => {
 
   it('copes with a task that has no messages', () => {
     expect(pendingOnHuman([task({ status: 'ongoing', messages: undefined })])).toEqual([])
+  })
+})
+
+describe('the sections of a task list', () => {
+  const at = (m) => `2026-12-30T12:${String(m).padStart(2, '0')}:00Z`
+  const t = (id, status, more = {}) => ({ id, status, assignee: 'agent', workspaceId: 'w1', updatedAt: at(0), ...more })
+  const ids = (sections) => Object.fromEntries(sections.map((s) => [s.id, s.tasks.map((x) => x.id)]))
+
+  it('puts each task in the one section that says what it needs, the latest word first', () => {
+    const tasks = [
+      t('old', 'ongoing'), t('new', 'ongoing', { lastMessage: { at: at(9) } }), t('off', 'ongoing', { workspaceId: 'w2' }), t('held', 'blocked'),
+      t('asks', 'ongoing', { lastMessage: { at: at(1), asks: true } }), t('mine', 'notstarted', { assignee: 'human' }),
+      t('queued', 'notstarted'), t('nightly', 'cron'), t('undated', 'ongoing', { updatedAt: undefined }),
+    ]
+    expect(ids(groupByNeed([{ tasks }], (x) => x.workspaceId === 'w1'))).toEqual({
+      needs: ['asks', 'mine'], stuck: ['off', 'held'], ongoing: ['new', 'old', 'undated'], notstarted: ['queued'], cron: ['nightly'],
+    })
+    expect(ids(groupByNeed([{ tasks: [t('a', 'ongoing'), t('odd', 'unheard-of')] }]))).toEqual({ ongoing: ['a'] })
+  })
+
+  it('lists finished tasks by the day they ended, the latest first', () => {
+    const now = new Date(2026, 11, 30, 12)
+    const ended = (id, days, hour = 9) => t(id, 'completed', { updatedAt: new Date(2026, 11, 30 - days, hour).toISOString() })
+    const tasks = [t('undated', 'completed', { updatedAt: undefined }), ended('e', 7), ended('a', 0), ended('w', 6), ended('b', 0, 10), ended('y', 1, 23)]
+    expect(ids(groupByDay([{ tasks }], now))).toEqual({ today: ['b', 'a'], yesterday: ['y'], week: ['w'], earlier: ['e', 'undated'] })
+    expect(groupByDay([], now)).toEqual([])
+    expect(groupByDay([{ tasks: [t('x', 'completed', { updatedAt: new Date().toISOString() })] }])[0].id).toBe('today')
+  })
+
+  it('puts a fork\'s tasks under its parent, and a workspace it does not know last', () => {
+    const workspaces = [{ id: 'w1', name: 'ops' }, { id: 'f1', name: 'ops-one', forkOfId: 'w1' }, { id: 'w3', name: 'empty' }]
+    const groups = groupByWorkspace([{ tasks: [t('gone', 'ongoing', { workspaceId: 'x' }), t('fork', 'ongoing', { workspaceId: 'f1' }), t('own', 'ongoing', { lastMessage: { asks: true } }), t('mine', 'notstarted', { assignee: 'human' })] }], workspaces)
+    expect(ids(groups)).toEqual({ w1: ['mine', 'own', 'fork'], x: ['gone'] })
+    expect(groups[1].workspace).toBe(null)
+    const done = [t('first', 'completed'), t('last', 'rejected', { updatedAt: at(5) })]
+    expect(ids(groupByWorkspace([{ tasks: done }]))).toEqual({ w1: ['last', 'first'] })
+  })
+
+  it('reads a live task\'s last word from its messages, past what the agent reports of itself', () => {
+    const m = (text, more = {}) => ({ sender: 'agent', text, createdAt: at(1), ...more })
+    expect(lastMessageOf({ messages: [m('Which one? \n'), m('900 tokens', { metadata: { type: 'usage' } })] })).toEqual({ by: 'agent', text: 'Which one? \n', at: at(1), asks: true })
+    expect(lastMessageOf({ messages: [m('Pick?', { metadata: { type: 'elicitation_request' } })] }).asks).toBe(false)
+    expect(lastMessageOf({ messages: [m(undefined)] }).asks).toBe(false)
+    expect([lastMessageOf({}), lastMessageOf({ messages: [] })]).toEqual([null, null])
+    // The newest is the agent's usage: the last word the page knew stays.
+    const known = { by: 'agent', text: 'On it' }
+    expect(lastMessageOf({ lastMessage: known, messages: [m('900 tokens', { metadata: { type: 'usage' } })] })).toEqual(known)
+  })
+
+  it('writes markdown as one line of words', () => {
+    expect(plainLine('## Done\n\n- **PR** [#12](https://x.test/12)\n```sh\nmake `it`\n```\n> ~~no~~')).toBe('Done PR #12 make it no')
+    expect([plainLine(), plainLine('a_b * c')]).toEqual(['', 'a_b * c'])
   })
 })

@@ -252,7 +252,7 @@ describe('what a page waits for beside its content', () => {
   })
 
   it('keeps the button of a newer load more when an older one ends', async () => {
-    const page = (n) => ({ tasks: Array.from({ length: 10 }, (_, i) => ({ ...TASK, id: `${n}-${i}` })) })
+    const page = (n) => ({ tasks: Array.from({ length: 50 }, (_, i) => ({ ...TASK, id: `${n}-${i}` })) })
     const late = []
     api.fetchGlobalTasks.mockImplementation(({ offset }) => (offset === 0 ? Promise.resolve(page(0)) : new Promise((resolve) => { late.push(() => resolve(page(offset))) })))
     await open('list', PAGES.list.at)
@@ -313,7 +313,8 @@ describe('an answer that comes late', () => {
     const promise = new Promise((resolve, reject) => { settle = { resolve, reject } })
     return { promise, ...settle }
   }
-  const page = (id) => ({ tasks: Array.from({ length: 10 }, (_, i) => ({ ...TASK, id: `${id}-${i}`, title: `${id} task ${i}` })) })
+  // A full page of the board's columns, and of the lists.
+  const page = (id, length = 50) => ({ tasks: Array.from({ length }, (_, i) => ({ ...TASK, id: `${id}-${i}`, title: `${id} task ${i}` })) })
   const more = () => [...el.querySelectorAll('button')].find((b) => /load/i.test(b.textContent))
 
   it('never shows the task left again under the address of the one gone back to', async () => {
@@ -334,7 +335,7 @@ describe('an answer that comes late', () => {
     ['feed', 'fulfilled'], ['feed', 'rejected'], ['board', 'fulfilled'], ['board', 'rejected'],
   ])('leaves no page of the workspace before in the %s (%s)', async (name, outcome) => {
     const late = later()
-    api.fetchTasks.mockImplementation((id, { offset }) => (offset ? late.promise : Promise.resolve(page(id))))
+    api.fetchTasks.mockImplementation((id, { offset }) => (offset ? late.promise : Promise.resolve(page(id, name === 'board' ? 10 : 50))))
     const props = reactive({ workspaceId: 'w1' })
     await open(name, PAGES.board.at, { props: name === 'feed' ? props : {} })
     more().click()
@@ -447,19 +448,6 @@ describe('a task that cannot be read', () => {
 })
 
 describe('beside what is on screen', () => {
-  it('writes the counts during a burst of events that outpaces their read', async () => {
-    let n = 0
-    api.fetchTaskCounts.mockImplementation(() => new Promise((resolve) => { setTimeout(() => resolve({ ongoing: (n += 1) + 40 }), 300) }))
-    const props = reactive({ workspaceId: 'w1', liveEvents: [] })
-    await open('feed', { path: '/workspaces/w1' }, { props })
-    for (let i = 0; i < 5; i += 1) {
-      props.liveEvents = [...props.liveEvents, { type: 'task.updated', payload: { ...TASK, id: `e${i}`, updatedAt: `2026-12-02T00:00:0${i}Z` } }]
-      await pass(200)
-    }
-    expect(el.textContent).toMatch(/4[1-9]/)
-    api.fetchTaskCounts.mockImplementation(async () => { if (failure) throw failure; return { notstarted: 1 } })
-  })
-
   it('drags no card on the board of every workspace before its workspace is known', async () => {
     api.fetchWorkspaces.mockImplementationOnce(async () => { throw Object.assign(new Error('Failed'), { status: 500 }) })
     await open('board', { path: '/kanban' })

@@ -50,10 +50,11 @@ const WORKSPACES = [
 ]
 
 let pages = []
+// As many rows as the server answers at once, so that there is a page after it.
+const fullPage = (first) => [...first, ...Array.from({ length: 50 - first.length }, (_, i) => task(`z${i}`))]
 const byPage = async ({ offset }) => ({ tasks: pages[offset === 0 ? 0 : 1] || [] })
 const fetchGlobalTasks = vi.fn(byPage)
 let fetchTasksPages = []
-let notStartedCount = 12
 const fetchTasks = vi.fn(async () => ({ tasks: fetchTasksPages.shift() || [] }))
 const deleteTask = vi.fn(async () => ({}))
 const moveTask = vi.fn(async () => ({}))
@@ -68,7 +69,6 @@ vi.mock('../src/api', async (importOriginal) => ({
   fetchGlobalTasks: (...a) => fetchGlobalTasks(...a),
   fetchWorkspaces: async () => ({ workspaces: WORKSPACES }),
   fetchTasks: (...a) => fetchTasks(...a),
-  fetchTaskCounts: async () => ({ notstarted: notStartedCount }),
   deleteTask: (...a) => deleteTask(...a),
   moveTask: (...a) => moveTask(...a),
   updateTaskOrder: (...a) => updateTaskOrder(...a),
@@ -110,7 +110,6 @@ beforeEach(() => {
   document.body.innerHTML = ''
   localStorage.clear()
   vi.clearAllMocks()
-  notStartedCount = 12
   route.params = { filter: 'notstarted' }
   route.query = {}
   route.path = '/tasks/notstarted'
@@ -155,9 +154,10 @@ describe('the sidebar task list', () => {
     try {
       pages = [[task('f0', 'w4'), task('a0')]]
       const el = await mount(TaskListView)
-      const says = (title) => { const n = rowOf(el, title).querySelector('[data-test=task-workspace]'); return [n.textContent.trim(), !!n.querySelector('svg')] }
-      expect(says('task f0')).toEqual(['Ops-one', true])
-      expect(says('task a0')).toEqual(['Ops', false])
+      const says = (title) => { const n = rowOf(el, title).querySelector('[data-test=task-fork]'); return [n.textContent.trim(), !!n.querySelector('svg')] }
+      expect([...el.querySelectorAll('[data-test=section-workspace]')].map((n) => n.textContent.trim())).toEqual(['Ops'])
+      expect(says('task f0')).toEqual(['one', true])
+      expect(says('task a0')).toEqual(['', false])
     } finally {
       WORKSPACES.pop()
     }
@@ -269,17 +269,18 @@ describe('the sidebar task list', () => {
 
   it('loads more without blanking the rows already shown', async () => {
     let release
+    pages[0] = fullPage(pages[0])
     const el = await mount(TaskListView)
     fetchGlobalTasks.mockImplementationOnce(() => new Promise((r) => { release = r }))
     button(el, 'Load More').click()
     await settle()
 
-    expect(rows(el)).toHaveLength(10)
+    expect(rows(el)).toHaveLength(50)
     expect(button(el, 'Loading…')).not.toBeUndefined()
 
     release({ tasks: pages[1] })
     await settle()
-    expect(rows(el)).toHaveLength(12)
+    expect(rows(el)).toHaveLength(52)
     expect(button(el, 'Load More')).toBeUndefined()
   })
 
@@ -320,13 +321,11 @@ describe('the sidebar task list', () => {
   })
 
   it('asks the server once when a newer refresh starts during the cache read', async () => {
-    await mount(TaskListView)
     let releaseCache
     readAllCachedTasks.mockImplementationOnce(() => new Promise((r) => { releaseCache = r }))
-    fetchGlobalTasks.mockClear()
+    await mount(TaskListView)
+    expect(fetchGlobalTasks).not.toHaveBeenCalled()
 
-    busEvents.value = [...busEvents.value, { type: 'task.updated' }]
-    await settle()
     busEvents.value = [...busEvents.value, { type: 'reply.received' }]
     await settle()
     releaseCache([])
@@ -336,6 +335,7 @@ describe('the sidebar task list', () => {
   })
 
   it('drops a load more that answers after a refresh began', async () => {
+    pages[0] = fullPage(pages[0])
     const el = await mount(TaskListView)
     const answers = []
     fetchGlobalTasks.mockImplementation(() => new Promise((r) => answers.push(r)))
@@ -349,7 +349,27 @@ describe('the sidebar task list', () => {
     await settle()
     answers[0]({ tasks: pages[1] })
     await settle()
-    expect(rows(el)).toHaveLength(10)
+    expect(rows(el)).toHaveLength(50)
+  })
+
+  it('reads every open page again in place, without emptying the list', async () => {
+    pages[0] = fullPage(pages[0])
+    const el = await mount(TaskListView)
+    button(el, 'Load More').click()
+    await settle()
+    const answers = []
+    fetchGlobalTasks.mockImplementation(({ offset }) => new Promise((r) => answers.push([offset, r])))
+
+    busEvents.value = [...busEvents.value, { type: 'task.updated' }]
+    await settle()
+    expect(rows(el)).toHaveLength(52)
+    answers[0][1]({ tasks: pages[0] })
+    await settle()
+    answers[1][1]({ tasks: [task('b1')] })
+    await settle()
+    expect(answers.map(([offset]) => offset)).toEqual([0, 50])
+    expect(rows(el)).toHaveLength(51)
+    expect(rows(el)).not.toContain('task b0')
   })
 })
 
@@ -398,15 +418,15 @@ describe('the sidebar task list, when the stream reconnects', () => {
 })
 
 describe('a workspace task list', () => {
-  it('uses the same load more, one per group', async () => {
-    fetchTasksPages = [Array.from({ length: 10 }, (_, i) => task(`n${i}`)), [task('n10')]]
+  it('uses the same load more', async () => {
+    fetchTasksPages = [Array.from({ length: 50 }, (_, i) => task(`n${i}`)), [task('n50')]]
     const el = await mount(TaskFeed, { workspaceId: 'w1', filter: 'notstarted' })
-    expect(rows(el)).toHaveLength(10)
+    expect(rows(el)).toHaveLength(50)
 
     button(el, 'Load More').click()
     await settle()
-    expect(fetchTasks).toHaveBeenLastCalledWith('w1', { status: 'notstarted', limit: 10, offset: 10, withForks: true })
-    expect(rows(el)).toHaveLength(11)
+    expect(fetchTasks).toHaveBeenLastCalledWith('w1', { status: 'notstarted', limit: 50, offset: 50, withForks: true })
+    expect(rows(el)).toHaveLength(51)
     expect(button(el, 'Load More')).toBeUndefined()
   })
 
@@ -495,7 +515,7 @@ describe('Assign to agent, Deny and Allow', () => {
     const view = views['the sidebar list']
     view.serve([handed('h1')])
     const el = await view.mount()
-    ;[...rowOf(el, 'task h1').querySelectorAll('button')].find((b) => b.textContent.trim() === 'Review').click()
+    ;[...rowOf(el, 'task h1').querySelectorAll('button')].find((b) => b.title === 'Review').click()
     expect(JSON.stringify(push.mock.lastCall)).toContain('/h1')
   })
 
@@ -505,7 +525,7 @@ describe('Assign to agent, Deny and Allow', () => {
         view.serve([handed('h1')])
         const el = await view.mount()
         const btn = rowOf(el, 'task h1').querySelector(view.allow)
-        expect(btn.textContent.trim()).toBe('Assign to agent')
+        expect(btn.getAttribute('aria-label')).toBe('Assign to agent')
         btn.click()
         await settle()
         expect(updateTaskAssignee).toHaveBeenCalledWith('w1', 'h1', 'agent')
@@ -515,7 +535,7 @@ describe('Assign to agent, Deny and Allow', () => {
       it('rejects it on Deny', async () => {
         view.serve([handed('h1')])
         const el = await view.mount()
-        ;[...rowOf(el, 'task h1').querySelectorAll('button')].find((b) => b.textContent.trim() === 'Deny').click()
+        ;[...rowOf(el, 'task h1').querySelectorAll('button')].find((b) => b.title === 'Deny').click()
         await settle()
         expect(respondToTask).toHaveBeenCalledWith('w1', 'h1', 'reject')
         expect(updateTaskStatus).not.toHaveBeenCalled()
@@ -526,7 +546,7 @@ describe('Assign to agent, Deny and Allow', () => {
         view.serve([asking('p1')])
         const el = await view.mount()
         const btn = rowOf(el, 'task p1').querySelector(view.allow)
-        expect(btn.textContent.trim()).toBe('Allow')
+        expect(btn.getAttribute('aria-label')).toBe('Allow')
         expect(rowOf(el, 'task p1').querySelector(view.allow.replace('allow', 'input')).textContent).toBe('npm test')
         btn.click()
         await settle()
@@ -602,7 +622,6 @@ describe('Move Up and Move Down', () => {
       it('offers no Move Up or Move Down to a lone task', async () => {
         pages = [[{ ...task('a'), sortOrder: 10 }]]
         fetchTasksPages = [[{ ...task('a'), sortOrder: 10 }]]
-        notStartedCount = 1
         const el = await (name === 'the sidebar task list'
           ? mount(TaskListView)
           : mount(TaskFeed, { workspaceId: 'w1', filter: 'notstarted' }))
@@ -625,15 +644,8 @@ describe('Move Up and Move Down', () => {
 describe('Move Up and Move Down on a workspace task list', () => {
   const open = () => mount(TaskFeed, { workspaceId: 'w1', filter: 'notstarted' })
 
-  it('offers them to the one task loaded when more wait on the next page', async () => {
+  it('offers them to no task that is alone', async () => {
     fetchTasksPages = [[{ ...task('a'), sortOrder: 10 }]]
-    const el = await open()
-    expect(rowOf(el, 'task a').querySelector('[title="Move Up"]')).not.toBeNull()
-  })
-
-  it('counts the loaded tasks when the server sends no count', async () => {
-    fetchTasksPages = [[{ ...task('a'), sortOrder: 10 }]]
-    notStartedCount = undefined
     const el = await open()
     expect(rowOf(el, 'task a').querySelector('[title="Move Up"]')).toBeNull()
   })

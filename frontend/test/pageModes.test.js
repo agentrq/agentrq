@@ -169,7 +169,7 @@ describe('the task list in a page mode', () => {
     route.query = { room: '2' }
     const el = await mount(TaskListView)
     expect(demo.loadWorkspaces).toHaveBeenCalled()
-    expect(demo.listTasks).toHaveBeenCalledWith('k1', expect.objectContaining({ limit: 10, offset: 0 }), route.query)
+    expect(demo.listTasks).toHaveBeenCalledWith('k1', expect.objectContaining({ limit: 50, offset: 0 }), route.query)
     expect(fetchGlobalTasks).not.toHaveBeenCalled()
     expect(el.querySelector('h1').textContent).toBe('Room 2')
     expect(el.querySelector('[data-test="demo-actions"]')).not.toBeNull()

@@ -84,45 +84,40 @@
              nothing shared: its own words on how it fills up. -->
         <component :is="mode.parts.empty" v-else-if="modeIsEmpty" :mode-key="modeKey" />
 
-        <div v-else class="space-y-6 pb-20 @min-[48rem]:pb-0 overflow-y-auto custom-scrollbar px-4">
-          <div v-for="grp in displayGroups" :key="grp.title" class="mb-4 @min-[48rem]:last:mb-0">
-            <div class="flex items-center gap-3" :class="isMobile ? 'mb-1.5' : 'mb-3'">
-              <h3 class="text-[10px] font-semibold text-gray-500 dark:text-zinc-400 uppercase tracking-widest">{{ grp.title }}</h3>
-              <span :class="COUNT_BADGE">{{ grp.tasks.length }}</span>
-            </div>
-            
-            <div v-if="grp.tasks.length === 0" class="py-4 px-4 border border-dashed border-gray-200 dark:border-zinc-800 rounded-xl text-[11px] text-gray-500 dark:text-zinc-500 font-medium">
-              No {{ grp.title.toLowerCase() }} tasks found.
-            </div>
-
-            <div v-else>
-              <TaskRow v-for="task in grp.tasks" :key="task.id" :task="task" :wide="!isMobile" :narrow="isMobile" :workspace="ofOneWorkspace ? '' : getWorkspaceName(task.workspaceId)" :fork="forkName(task.workspaceId)"
-                       :owner="inMode ? task.owner : null"
-                       :actions="readOnly ? [] : swipeActions(task, isArchived(task), { reorder: canReorder(grp, task) })"
-                       @open="openTask(task)" @menu="openContextMenu($event, task)" @action="(key) => onSwipeAction(key, grp.tasks, task)">
-                <template v-if="filterType === 'pending' && !readOnly && isAgentConnected(task.workspaceId)" #answer>
-                  <PermissionAnswer v-if="asksToRun(task)" :task="task" name="list" @allow="handleAction(task, 'allow')" @deny="handleAction(task, 'deny')">
-                    <button data-test="list-open" data-not-an-answer @click="openTask(task)" :class="REVIEW">Review</button>
-                  </PermissionAnswer>
-                  <div v-else v-settled="task.id" class="flex flex-wrap gap-2">
-                    <template v-if="requiresAllowDeny(task)">
-                      <button @click="handleAction(task, 'allow')" data-test="list-allow" :class="CHAT_PRIMARY_BUTTON">
-                        Assign to agent
-                      </button>
-                      <button @click="handleAction(task, 'deny')" :class="CHAT_DANGER_BUTTON">
-                        Deny
-                      </button>
-                    </template>
-                    <button data-not-an-answer @click="openTask(task)" :class="REVIEW">Review</button>
-                  </div>
+        <div v-else class="space-y-4 pb-20 @min-[48rem]:pb-0 overflow-y-auto custom-scrollbar px-4">
+          <ListGroup v-for="grp in shownGroups" :key="grp.id" :label="grp.title" :count="grp.tasks.length" :hint="grp.hint" sticky quiet-fold caps :bare="titledByPage(grp)" class="-mx-2"
+                     :folded="isFolded(grp.id)" @update:folded="toggleFold(grp.id)">
+            <template v-if="grp.tone" #icon><span class="size-5 shrink-0 flex items-center justify-center"><SidebarTaskMark :tone="grp.tone" /></span></template>
+            <template v-for="(part, n) in partsOf(grp)" :key="part.id">
+              <!-- In a section of several workspaces: whose the tasks under it are. -->
+              <div v-if="!ofOneWorkspace" class="group/ws flex items-center gap-2 h-7 min-w-0 pr-2 text-xs font-medium text-gray-600 dark:text-zinc-300" :class="[indented(grp) ? 'pl-9' : 'pl-2', n > 0 && 'mt-1']" data-test="section-workspace">
+                <span class="size-5 shrink-0 rounded-full flex items-center justify-center bg-white dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700">
+                  <AgentLogo v-if="part.workspace?.agentClient?.name" :name="part.workspace.agentClient.name" :size="12" :class="part.workspace.agentConnected ? '' : 'grayscale opacity-60'" />
+                  <svg v-else class="size-3 text-gray-400 dark:text-zinc-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" :d="WORKSPACE_ICON" /></svg>
+                </span>
+                <span class="min-w-0 truncate [text-box:trim-both_cap_alphabetic] py-1 -my-1">{{ part.workspace?.name || getWorkspaceName(part.id) }}</span>
+                <button v-if="part.workspace && !inMode && !part.workspace.archivedAt" type="button" :title="`New task in ${part.workspace.name}`" :aria-label="`New task in ${part.workspace.name}`" @click="router.push(`/workspaces/${part.id}/tasks/new`)" data-test="group-new-task"
+                        class="ml-auto -mr-1.5 shrink-0 p-1.5 rounded-md pointer-fine:opacity-0 group-hover/ws:opacity-100 focus-visible:opacity-100 text-gray-400 dark:text-zinc-500 hover:text-gray-900 dark:hover:text-zinc-50 hover:bg-gray-100 dark:hover:bg-zinc-800">
+                  <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 5v14M5 12h14" /></svg>
+                </button>
+              </div>
+              <WorkspaceTaskRow v-for="task in part.tasks" :key="task.id" :task="task" :narrow="isMobile" :fork="forkName(task.workspaceId)" :forks="!inMode && !!part.forks?.length" :class="indented(grp) && 'ml-7'"
+                                :owner="inMode ? task.owner : null"
+                                :actions="readOnly ? [] : swipeActions(task, isArchived(task), { reorder: canReorder(part, task) })"
+                                @open="openTask(task)" @menu="openContextMenu($event, task)" @action="(key) => onSwipeAction(key, part.tasks, task)">
+                <template v-if="filterType === 'pending' && !readOnly && isAgentConnected(task.workspaceId) && asksToRun(task)" #answer>
+                  <PermissionAnswer :task="task" name="list" named @allow="handleAction(task, 'allow')" @deny="handleAction(task, 'deny')" @open="openTask(task)" />
                 </template>
-              </TaskRow>
-            </div>
+                <template v-else-if="filterType === 'pending' && !readOnly && isAgentConnected(task.workspaceId)" #quick>
+                  <AnswerIcons :card="String(task.id)" name="list" :allow="requiresAllowDeny(task) ? 'Assign to agent' : ''" :deny="requiresAllowDeny(task)" @allow="handleAction(task, 'allow')" @deny="handleAction(task, 'deny')" @open="openTask(task)" />
+                </template>
+              </WorkspaceTaskRow>
+            </template>
+          </ListGroup>
 
-            <!-- One page runs across every group, so the button closes the last one. -->
-            <LoadMoreButton v-if="hasMore && tasks.length > 0 && grp === displayGroups[displayGroups.length - 1]" class="mt-2"
-                            :loading="loadingMore" @click="loadMore" />
-          </div>
+          <p v-if="!shownGroups.length" class="py-16 text-center text-xs text-gray-500 dark:text-zinc-400" data-test="task-list-empty">{{ emptyStateLabel }}</p>
+
+          <LoadMoreButton v-if="hasMore && tasks.length > 0" :loading="loadingMore" @click="loadMore" />
         </div>
         </div>
       
@@ -136,19 +131,18 @@
 
 <script setup>
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
-import { CHAT_DANGER_BUTTON, CHAT_PRIMARY_BUTTON, COUNT_BADGE } from '../utils/formStyles';
 import { useRoute, useRouter } from 'vue-router';
 import { fetchGlobalTasks, updateTaskAssignee, updateTaskStatus, updateTaskOrder, deleteTask, moveTask, respondToTask } from '../api';
 import { moveNotice } from '../utils/moveNotice';
+import AnswerIcons from '../components/AnswerIcons.vue';
 import PermissionAnswer from '../components/PermissionAnswer.vue';
 import { answerPendingPermission, pendingCard } from '../composables/usePendingPermission';
-import { vSettled } from '../composables/useSettledAnswer';
 import { useToasts } from '../composables/useToasts';
 import { useCron } from '../composables/useCron';
-import { isFork } from '../composables/useWorkspaceForks';
-import { buildTaskGroups, pendingOnHuman } from '../composables/useTaskGroups';
+import { forkShortName, isFork } from '../composables/useWorkspaceForks';
+import { buildTaskGroups, groupByDay, groupByNeed, groupByWorkspace } from '../composables/useTaskGroups';
 import { orderForStep } from '../composables/useKanbanOrder';
-import { PAUSED_LABEL, listedAs, taskDotClass } from '../composables/useTaskStatusStyle';
+import { listedAs } from '../composables/useTaskStatusStyle';
 import { useEventBus } from '../useEventBus';
 import { useStreamReconnect } from '../composables/useStreamReconnect';
 import { useWorkspaceStore } from '../stores/workspaceStore';
@@ -156,6 +150,7 @@ import { useViewport } from '../composables/useViewport';
 import { useNarrowLayout } from '../composables/useNarrowLayout';
 import LoadingState from '../components/LoadingState.vue';
 import { SERVER_AWAY, useServerWait } from '../composables/useServerWait';
+import ListGroup from '../components/ListGroup.vue';
 import LoadMoreButton from '../components/LoadMoreButton.vue';
 import DeleteModal from '../components/DeleteModal.vue';
 import MoveTaskModal from '../components/MoveTaskModal.vue';
@@ -163,7 +158,11 @@ import ContextMenu from '../components/ContextMenu.vue';
 import ExtensionViewPanel from '../components/ExtensionViewPanel.vue';
 import NewTaskButton from '../components/NewTaskButton.vue';
 import { canEditTask, canDeleteTask, canMoveTask, swipeActions, taskEditPath, withoutTask } from '../composables/useTaskRowActions';
-import TaskRow from '../components/TaskRow.vue';
+import AgentLogo from '../components/AgentLogo.vue';
+import SidebarTaskMark from '../components/SidebarTaskMark.vue';
+import WorkspaceTaskRow from '../components/WorkspaceTaskRow.vue';
+import { useFoldedRows } from '../composables/useFoldedRows';
+import { WORKSPACE_ICON } from '../utils/icons';
 import { menuItemsFor, parseSelection } from '../composables/useTaskContextMenu';
 import { useExtensionSurfaces } from '../composables/useExtensionSurfaces';
 import { cacheTasks, sharedCache } from '../composables/useCachedTasks';
@@ -173,7 +172,7 @@ import ToolbarDivider from '../components/ToolbarDivider.vue';
 import ToolbarIconButton from '../components/ToolbarIconButton.vue';
 import { usePageMode } from '../composables/usePageMode';
 
-const { getNextRunLabel, getNextRunDateTime, getNextRunDate } = useCron();
+const { getNextRunDate } = useCron();
 const route = useRoute();
 const router = useRouter();
 const { notifySuccess, notifyError } = useToasts();
@@ -198,7 +197,8 @@ const workspaceStore = useWorkspaceStore();
 const loading = ref(false);
 const loadingMore = ref(false);
 const offset = ref(0);
-const limit = 10;
+// The most the server answers at once: a group counts only what is loaded.
+const limit = 50;
 const hasMore = ref(true);
 const showMobileFilters = ref(false);
 
@@ -209,7 +209,7 @@ function openSearch() {
 
 // Setup Global Event Bus
 const { connect, disconnect, events, isConnected } = useEventBus();
-useStreamReconnect(isConnected, () => fetchInitial());
+useStreamReconnect(isConnected, () => refresh());
 
 watch(events, (newEvents) => {
   if (newEvents.length === 0) return;
@@ -221,7 +221,7 @@ watch(events, (newEvents) => {
   // Refresh list on relevant task events
   if (['task.created', 'task.updated', 'status.updated', 'task.deleted', 'reply.received', 'respond.ack'].includes(event.type)) {
      // For global list, we refresh to keep it simple
-     fetchInitial();
+     refresh();
   }
 }, { deep: true });
 
@@ -262,9 +262,20 @@ const displayGroups = computed(() =>
   buildTaskGroups(tasks.value, filterType.value, { nextRunAt: getNextRunDate })
 );
 
-const activeTaskCount = computed(() => tasks.value.filter(t => t.status !== 'cron').length);
-const scheduledCount = computed(() => tasks.value.filter(t => t.status === 'cron').length);
-const pendingInputCount = computed(() => pendingOnHuman(tasks.value).length);
+const { isFolded, toggleFold } = useFoldedRows('agentrq:tasksFoldedSections');
+const shownGroups = computed(() => (filterType.value === 'completed'
+  ? groupByDay(displayGroups.value)
+  : groupByNeed(displayGroups.value, (t) => inMode.value || isAgentConnected(t.workspaceId))));
+
+const listedWorkspaces = computed(() => (inMode.value ? modeWorkspaces.value : workspaceStore.workspaces));
+const partsOf = (grp) => groupByWorkspace([grp], listedWorkspaces.value);
+
+// The one section of a page that is about nothing else needs no name of its own.
+const ONLY_SECTION = { pending: 'needs', notstarted: 'notstarted', scheduled: 'cron' };
+const titledByPage = (grp) => shownGroups.value.length === 1 && ONLY_SECTION[filterType.value] === grp.id;
+
+// Under a header with a mark, a step in; a phone has no room for one.
+const indented = (grp) => !isMobile.value && !!grp.tone && !titledByPage(grp);
 
 const isArchived = (task) => !!workspaceStore.getWorkspace(task.workspaceId)?.archivedAt;
 
@@ -359,9 +370,6 @@ const onExtensionAction = (action) => {
   extensions.invoke({ owner: panel.owner, id: panel.id, surface: 'task-menu' }, { ...task, action });
 };
 
-// Opens a task that waits on you, beside its answers.
-const REVIEW = 'px-2.5 py-1.5 bg-white dark:bg-zinc-800 text-gray-700 dark:text-zinc-200 border border-gray-100 dark:border-zinc-700 rounded-lg text-[9px] font-black uppercase tracking-widest hover:bg-gray-50 dark:hover:bg-zinc-700 transition-all shadow-sm';
-
 const getWorkspaceName = (workspaceId) => (inMode.value
   ? modeWorkspaces.value.find((w) => String(w.id) === String(workspaceId))?.name
   : workspaceStore.getWorkspace(workspaceId)?.name) || '...';
@@ -370,17 +378,10 @@ const ofOneWorkspace = computed(() => inMode.value && modeWorkspaces.value.some(
 // A fork's task is named by its fork, with the fork mark.
 const forkName = (workspaceId) => {
   const ws = inMode.value ? null : workspaceStore.getWorkspace(workspaceId);
-  return isFork(ws) ? ws.name : '';
+  return isFork(ws) ? forkShortName(ws, workspaceStore.getWorkspace(ws.forkOfId)) : '';
 };
 
 const isAgentConnected = (workspaceId) => workspaceStore.isAgentConnected(workspaceId);
-
-const getLastMessageText = (task) => {
-  if (!task.messages || task.messages.length === 0) return 'No message content available.';
-  const last = task.messages[task.messages.length - 1];
-  return last.text || 'No message content available.';
-};
-
 
 // A task waiting on the human to hand it over: its Allow assigns it to the agent.
 const isHumanNotStarted = (t) => t?.status === 'notstarted' && t?.assignee === 'human';
@@ -488,6 +489,35 @@ const fetchInitial = async () => {
   }
 };
 
+// The list read again under the rows on screen, all the pages that were open:
+// every task event asks for it, and a list that empties each time cannot be read.
+const refresh = async () => {
+  if (firstPageDue || tasks.value.length === 0) return fetchInitial();
+  abandon();
+  const gen = (generation += 1);
+  loadingMore.value = false;
+  const open = tasks.value.length;
+  const rows = [];
+  let more = true;
+  try {
+    while (more && rows.length < Math.max(open, 1)) {
+      const params = { ...getBackendParams(filterType.value), limit, offset: rows.length };
+      const list = () => (inMode.value ? pageMode.listTasks(params) : fetchGlobalTasks(params));
+      const page = (await read(list)).tasks || [];
+      if (gen !== generation) return;
+      rows.push(...page);
+      more = page.length === limit;
+    }
+    tasks.value = rows;
+    offset.value = rows.length;
+    hasMore.value = more;
+    if (!inMode.value) cacheTasks(sharedCache(), rows);
+  } catch (err) {
+    if (pageMode.lost(err)) return pageMode.leave();
+    console.error('Failed to refresh tasks:', err);
+  }
+};
+
 const fetchNext = async () => {
   const params = getBackendParams(filterType.value);
   params.limit = limit;
@@ -552,50 +582,6 @@ const openTask = (task) => {
   } else {
     router.push(link({ path: `/tasks/${filterType.value}/${task.workspaceId}/${task.id}`, query }));
   }
-};
-
-const headerIconPath = computed(() => {
-  switch (filterType.value) {
-    case 'scheduled':
-      return 'M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z';
-    case 'pending':
-      return 'M10 9v6m4-6v6m7-3a9 9 0 11-18 0 9 9 0 0118 0z';
-    case 'notstarted':
-      return 'M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2';
-    case 'ongoing':
-      return 'M13 10V3L4 14h7v7l9-11h-7z';
-    case 'completed':
-      return 'M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z';
-    default:
-      return 'M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z';
-  }
-});
-
-const headerIconClass = computed(() => {
-  return 'text-gray-700 dark:text-zinc-400';
-});
-
-const getTaskBgStyle = (t) => {
-  const isSelected = String(selectedTaskId.value) === String(t.id);
-  if (isSelected) {
-    if (t.status === 'ongoing') return 'bg-yellow-50 dark:bg-yellow-900/10 border-l-yellow-400 dark:border-l-yellow-500 shadow-sm';
-    if (t.status === 'blocked') return 'bg-red-50 dark:bg-red-900/10 border-l-red-400 dark:border-l-red-500 shadow-sm';
-    if (t.status === 'completed') return 'bg-gray-50 dark:bg-zinc-900 border-l-gray-900 dark:border-l-zinc-100 shadow-sm';
-    if (t.status === 'cron') return 'bg-sky-50 dark:bg-sky-900/10 border-l-sky-400 dark:border-l-sky-500 shadow-sm';
-    return 'bg-white dark:bg-zinc-800 border-l-gray-400 dark:border-l-gray-500 shadow-sm';
-  }
-  
-  if (t.status === 'ongoing') return 'bg-yellow-50/50 dark:bg-yellow-900/5 hover:bg-yellow-50 dark:hover:bg-yellow-900/20';
-  if (t.status === 'blocked') return 'bg-red-50/50 dark:bg-red-900/5 hover:bg-red-50 dark:hover:bg-red-900/20';
-  if (t.status === 'completed') return 'bg-gray-50/50 dark:bg-zinc-900/5 hover:bg-gray-100 dark:hover:bg-zinc-800/80';
-  if (t.status === 'cron') return 'bg-sky-50/50 dark:bg-sky-900/5 hover:bg-sky-50 dark:hover:bg-sky-900/20';
-  return 'bg-white/40 dark:bg-zinc-900/30 hover:bg-white dark:hover:bg-zinc-900/80';
-};
-
-const getTaskLabel = (status) => {
-  if (status === 'cron') return 'Scheduled';
-  if (status === 'notstarted') return 'Not Started';
-  return status;
 };
 
 watch(() => [route.params.filter, modeKey.value, JSON.stringify(modeFilters.value)], (now, before) => {

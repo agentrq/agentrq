@@ -12,7 +12,7 @@
 -->
 <script setup>
 defineProps({
-  /** 'ongoing' | 'stalled' | 'blocked' | 'pending' | 'notstarted' | 'completed' | 'idle' */
+  /** 'ongoing' | 'stalled' | 'blocked' | 'pending' | 'notstarted' | 'completed' | 'cron' | 'idle' */
   tone: { type: String, required: true },
 })
 
@@ -23,6 +23,7 @@ const LABEL = {
   pending: 'Waiting on you',
   notstarted: 'Not started',
   completed: 'Completed',
+  cron: 'Scheduled',
   idle: 'No current task',
 }
 const COLOR = {
@@ -32,6 +33,7 @@ const COLOR = {
   pending: 'text-yellow-500 dark:text-yellow-400',
   notstarted: 'text-gray-400 dark:text-zinc-500',
   completed: 'text-green-500',
+  cron: 'text-cyan-500 dark:text-cyan-400',
   idle: 'text-gray-400 dark:text-zinc-600',
 }
 </script>
@@ -47,6 +49,10 @@ const COLOR = {
     <template v-else-if="tone === 'completed'">
       <circle cx="8" cy="8" r="6" class="opacity-40" />
       <path d="M5.5 8.2l1.8 1.8 3.4-3.8" stroke-linecap="round" stroke-linejoin="round" />
+    </template>
+    <template v-else-if="tone === 'cron'">
+      <circle cx="8" cy="8" r="6" stroke-width="1.5" />
+      <path d="M8 4.8V8l2 1.4" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
     </template>
     <template v-else>
       <circle cx="8" cy="8" r="6" class="opacity-40" />
