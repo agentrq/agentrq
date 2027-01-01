@@ -13,18 +13,14 @@ launch sends both URLs (`URLs.CoreMCPURL()` and `URLs.WorkspaceMCPURL()` in
 coremcp addition needs; nothing per-workspace has to change for it to be
 reachable.
 
-**Adding or renaming a *tool*** here means updating `SUPERVISOR_TOOLS`
-(`desktop/src/main/extensions/servers.js`), which
-`desktop/test/extensions/servers.test.js` regex-compares against every non-test
-`.go` file in this package, so a mismatch fails `npm test`. The Claude and
+**Adding or renaming a *tool*** here means a table row in the Claude and
 Cursor plugin docs (`plugins/{claude,cursor}/agentrq/README.md` and its `SKILL.md`) and the
-Gemini extension's `plugins/gemini/README.md` need a table row too —
-`plugin_docs_test.go` checks those. So does `setupTools` (`setup.go`), the
+Gemini extension's `plugins/gemini/README.md`, which `plugin_docs_test.go`
+checks. It also goes in `setupTools` (`setup.go`), the
 list a browser opening `/mcp` sees; `TestSetupPage_ListsEveryTool` checks it. And
 `acpv1.AccountTools`, which a supervisor's ACP agent runs without asking;
 `TestAccountToolsMatchTheServer` (in acpv1) checks it.
-A new *action* on a tool goes in `SUPERVISOR_ACTIONS`
-beside it, and in `newerActions` (`action_tools_test.go`) with its telemetry name.
+A new *action* on a tool goes in `newerActions` (`action_tools_test.go`) with its telemetry name.
 It is also a command in agentrq-core, in
 [agentrq/agentrq-cli](https://github.com/agentrq/agentrq-cli), which no test
 here sees.

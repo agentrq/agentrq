@@ -428,10 +428,8 @@ type UpdateScheduledTaskParams struct {
 // DeleteTaskParams removes a task outright, attachments and messages with it.
 //
 // The supervisor could already create a scheduled task and revise it, but not
-// retire one — which is only a gap until something has to *reconcile*. An
-// extension that declares a nightly task, and is then uninstalled, has to be
-// able to leave nothing behind; without this it could only abandon the schedule
-// and hope somebody noticed.
+// retire one: whatever set up a nightly task has to be able to leave nothing
+// behind, rather than abandon the schedule and hope somebody noticed.
 type DeleteTaskParams struct {
 	WorkspaceID string `json:"workspaceId" jsonschema:"The workspace's ID (base62)."`
 	TaskID      string `json:"taskId" jsonschema:"The task's ID (base62)."`
