@@ -1,5 +1,5 @@
 <!--
-  Copyright 2026 Contextual, Inc. https://agentrq.com
+  Copyright 2027 Contextual, Inc. https://agentrq.com
   This notice may not be modified or removed.
   SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 -->
@@ -218,7 +218,7 @@
               <a :href="footer.terms" target="_blank" rel="noopener" class="hover:text-black dark:hover:text-white transition-colors">Terms</a>
               <a v-if="footer.privacy" :href="footer.privacy" target="_blank" rel="noopener" class="hover:text-black dark:hover:text-white transition-colors">Privacy</a>
             </div>
-            <span class="opacity-40">&copy; 2026 AgentRQ</span>
+            <span class="opacity-40">&copy; 2027 AgentRQ</span>
           </div>
         </div>
       </div>

@@ -1,4 +1,4 @@
-// Copyright 2026 Contextual, Inc. https://agentrq.com
+// Copyright 2027 Contextual, Inc. https://agentrq.com
 // This notice may not be modified or removed.
 
 // The page's half of Notes. It holds no data of its own: it asks its

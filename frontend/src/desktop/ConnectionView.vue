@@ -1,5 +1,5 @@
 <!--
-  Copyright 2026 Contextual, Inc. https://agentrq.com
+  Copyright 2027 Contextual, Inc. https://agentrq.com
   This notice may not be modified or removed.
   SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 -->
@@ -72,7 +72,7 @@
 
       <div class="mt-8 flex items-center justify-between pt-6 border-t border-gray-100 dark:border-zinc-800 text-[11px] font-bold text-gray-500 dark:text-zinc-500">
         <span class="opacity-70">Desktop</span>
-        <span class="opacity-40">&copy; 2026 AgentRQ</span>
+        <span class="opacity-40">&copy; 2027 AgentRQ</span>
       </div>
     </div>
   </div>

@@ -1,4 +1,4 @@
-// Copyright 2026 Contextual, Inc. https://agentrq.com
+// Copyright 2027 Contextual, Inc. https://agentrq.com
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
@@ -30,7 +30,7 @@ import {
 
 describe('NOTICE', () => {
   it('is the line, written down once', () => {
-    expect(NOTICE).toBe('Copyright 2026 Contextual, Inc. https://agentrq.com')
+    expect(NOTICE).toBe('Copyright 2027 Contextual, Inc. https://agentrq.com')
   })
 
   /**
@@ -59,10 +59,10 @@ describe('NOTICE', () => {
 
     expect(carriesNotice(noticeFor(file), file)).toBe(true)
     for (const near of [
-      'Copyright 2026 Contextual Inc. https://agentrq.com',
-      'copyright 2026 contextual, inc. https://agentrq.com',
-      'Copyright 2025 Contextual, Inc. https://agentrq.com',
-      'Copyright 2026 Contextual, Inc.',
+      'Copyright 2027 Contextual Inc. https://agentrq.com',
+      'copyright 2027 contextual, inc. https://agentrq.com',
+      'Copyright 2026 Contextual, Inc. https://agentrq.com',
+      'Copyright 2027 Contextual, Inc.',
     ]) {
       expect(carriesNotice(`// ${near}\n// ${NOTICE_LINES[1]}`, file), near).toBe(false)
     }
@@ -251,6 +251,22 @@ describe('withNotice', () => {
       expect(carriesNotice(older, path), path).toBe(false)
       expect(withNotice(older, path), path).toBe(`${noticeFor(path)}\n\nbody\n`)
     }
+  })
+
+  // A branch opened last year brings files with last year's line.
+  it("brings an earlier year's notice to this year in place", () => {
+    for (const path of ['backend/a.go', 'daemon/a.go', 'frontend/src/A.vue', 'a.js']) {
+      const older = `${noticeFor(path).replace(/\d{4}/, '2020')}\n\nbody\n`
+
+      expect(carriesNotice(older, path), path).toBe(false)
+      expect(withNotice(older, path), path).toBe(`${noticeFor(path)}\n\nbody\n`)
+    }
+  })
+
+  it("does not touch an earlier year's line in the body", () => {
+    const body = `${'\n'.repeat(20)}// ${NOTICE.replace(/\d{4}/, '2020')}\n`
+
+    expect(withNotice(body, 'a.js')).toBe(`${noticeFor('a.js')}\n\n${body}`)
   })
 
   it('leaves a file it does not mark exactly as it was', () => {

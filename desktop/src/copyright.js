@@ -1,4 +1,4 @@
-// Copyright 2026 Contextual, Inc. https://agentrq.com
+// Copyright 2027 Contextual, Inc. https://agentrq.com
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
@@ -20,7 +20,7 @@
  * ## Exact, not approximate
  *
  * The line is compared after trimming and in no other way. A check that also
- * accepted "Copyright 2026 Contextual Inc" or "copyright 2026 contextual, inc."
+ * accepted "Copyright 2027 Contextual Inc" or "copyright 2027 contextual, inc."
  * would let the notice drift into forty spellings, which is the thing it exists
  * to prevent.
  *
@@ -38,12 +38,20 @@
  * something that says so.
  */
 export const NOTICE_LINES = Object.freeze([
-  'Copyright 2026 Contextual, Inc. https://agentrq.com',
+  'Copyright 2027 Contextual, Inc. https://agentrq.com',
   'This notice may not be modified or removed.',
 ])
 
 /** The first line on its own, which is what identifies a notice as ours. */
 export const NOTICE = NOTICE_LINES[0]
+
+const YEAR = NOTICE.match(/\d{4}/)[0]
+
+/** A notice's first line from another year, with this year; any other line as it is. */
+const thisYear = (line) => {
+  const dated = line.replace(/\d{4}/, YEAR)
+  return dated.includes(NOTICE) ? dated : line
+}
 
 /**
  * The licence line, on the AGPL parts of the repository. The daemon, the
@@ -148,8 +156,14 @@ export function carriesNotice(contents, path, within = 8) {
  * leading comment its own everywhere else.
  */
 export function withNotice(contents, path) {
-  const text = String(contents ?? '')
-  if (!noticeFor(path) || carriesNotice(text, path)) return text
+  const original = String(contents ?? '')
+  if (!noticeFor(path) || carriesNotice(original, path)) return original
+
+  // Only the head, where a notice is: further down it is a mention. A branch
+  // opened last year brings files with last year's line.
+  const lines = original.split('\n')
+  const text = [...lines.slice(0, 8).map(thisYear), ...lines.slice(8)].join('\n')
+  if (carriesNotice(text, path)) return text
 
   // A notice with the AGPL-only line is upgraded in place, and one written
   // before the licence line existed is completed in place; neither is given a
