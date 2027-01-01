@@ -563,7 +563,7 @@ cp .env .env.backup
 ### 5. Network Security
 
 - The server ends TLS itself and needs nothing in front. A load balancer or CDN is optional, and then see [Behind a load balancer or proxy](#behind-a-load-balancer-or-proxy)
-- Rate limiting is on by default: 1200 requests per minute per address, 600 per user
+- Rate limiting is on by default: 1200 requests per minute per address, 600 per user and 600 per agent (see [Request limits](#request-limits))
 - DDoS protection is on by default: more than 200 requests in a second blocks an address for a minute
 - Behind a proxy, set `AGENTRQ_TRUSTED_PROXIES` (see [Client addresses](#client-addresses))
 - Use firewall rules to restrict non-HTTP(S) traffic
@@ -950,6 +950,26 @@ reverse proxy in front all the same, it must:
   included, they answer `403 Forbidden: invalid Host header`. That stops a web
   page from reaching a server that only listens on localhost by DNS rebinding.
   With no domain set, only `localhost` is served over loopback.
+
+### Request limits
+
+Each instance counts the requests it receives itself, in windows of `AGENTRQ_RATELIMIT_WINDOW` (`60s`). Past a limit it answers `429` with a `Retry-After`, before it does any work.
+
+| Variable | Default | What it limits |
+|---|---|---|
+| `AGENTRQ_RATELIMIT_MAX_PER_IP` | `1200` | One address. Requests with a valid agent token are left out, so the agents on one machine do not use it up. |
+| `AGENTRQ_RATELIMIT_MAX_PER_USER` | `600` | One signed-in user's browsers. Their agents are left out. |
+| `AGENTRQ_RATELIMIT_MAX_PER_AGENT` | `0` | One agent: one user's in one workspace. `0` is the limit per user. |
+| `AGENTRQ_RATELIMIT_MAX_PER_USER_AGENTS` | `0` | All agents of one user together, however many workspaces they make. `0` is 5 times the limit per user, or the limit per agent if that is more. |
+| `AGENTRQ_DDOS_MAX_REQ_PER_SEC` | `200` | One address in one second, which is then blocked for `AGENTRQ_DDOS_BLOCK_DURATION` (`1m`). While rate limiting is on, each agent with a valid token is counted, and blocked, on its own. |
+
+A made-up or expired token, or one of another server, counts towards its address in both. So does any token on a URL that is not one of the agents' MCP or ACP endpoints.
+
+The limits on agents are per user, so several users' agents at one address may together send several times as much as one user's. On a server where anybody may sign up, limit each address at a proxy or firewall in front if that is too much.
+
+If you lowered `AGENTRQ_RATELIMIT_MAX_PER_USER` to protect a small server: one user's browser and agents together may now send up to 6 times that number. Set `AGENTRQ_RATELIMIT_MAX_PER_USER_AGENTS` to bring it down.
+
+These settings are stored in the database at the first start. On a server that has run before, change them on `/admin/config`.
 
 ### Client addresses
 

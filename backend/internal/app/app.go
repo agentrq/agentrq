@@ -71,6 +71,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/data/writepass"
 	handlerapi "github.com/agentrq/agentrq/backend/internal/handler/api"
+	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/callingagent"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/clientip"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/ddos"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/leasegate"
@@ -205,10 +206,13 @@ type (
 			BlockDuration        time.Duration `yaml:"blockDuration"`
 		} `yaml:"ddos"`
 		Ratelimit struct {
-			Enabled    bool          `yaml:"enabled"`
-			MaxPerIP   int           `yaml:"maxPerIP"`
-			MaxPerUser int           `yaml:"maxPerUser"`
-			Window     time.Duration `yaml:"window"`
+			Enabled    bool `yaml:"enabled"`
+			MaxPerIP   int  `yaml:"maxPerIP"`
+			MaxPerUser int  `yaml:"maxPerUser"`
+			// Zero follows MaxPerUser, for these two.
+			MaxPerAgent      int           `yaml:"maxPerAgent"`
+			MaxPerUserAgents int           `yaml:"maxPerUserAgents"`
+			Window           time.Duration `yaml:"window"`
 		} `yaml:"ratelimit"`
 		// The proxies whose client-address header is believed, and that header.
 		Network struct {
@@ -1412,9 +1416,18 @@ func New(cfg Config) (*App, error) {
 	finalRouter = maintenancegate.New(complete, deployment.CoreMCPHosts(), tokenSvc.MintedMCPSession)(finalRouter)
 	// By the server's own check, never the add-on's: this runs on every request,
 	// static files too, and only asks whose it is.
-	finalRouter = ratelimit.New(cfg.Ratelimit.Enabled, cfg.Ratelimit.MaxPerIP, cfg.Ratelimit.MaxPerUser, cfg.Ratelimit.Window, tokenSvc, addOnSvc.authn)(finalRouter)
+	finalRouter = ratelimit.New(cfg.Ratelimit.Enabled, ratelimit.Limits{
+		PerIP: cfg.Ratelimit.MaxPerIP, PerUser: cfg.Ratelimit.MaxPerUser,
+		PerAgent: cfg.Ratelimit.MaxPerAgent, PerUserAgents: cfg.Ratelimit.MaxPerUserAgents,
+		Window: cfg.Ratelimit.Window,
+	}, tokenSvc, addOnSvc.authn)(finalRouter)
 	floodGuard := ddos.New(cfg.Ddos.Enabled, cfg.Ddos.MaxRequestsPerSecond, cfg.Ddos.BlockDuration)
 	finalRouter = floodGuard(finalRouter)
+	// Where the rate limiter limits nobody, as with a window of zero, agents
+	// stay in the flood guard's count of their address.
+	if cfg.Ratelimit.Enabled && cfg.Ratelimit.Window > 0 {
+		finalRouter = callingagent.Middleware(tokenSvc, routeOf(mux), deployment.CoreMCPHosts())(finalRouter)
+	}
 	finalRouter = clients.Middleware(finalRouter)
 	// Cluster mode only: off, there is no listener, set or middleware.
 	if cfg.Cluster.Enabled {
@@ -2055,14 +2068,29 @@ func startTaskAgents(ctx context.Context, repo base.Repository) (taskagent.Contr
 // it. The mux answers a path holding '..' or '//' with a redirect to its
 // cleaned form, and the public file route refuses such a path outright.
 func publicFilesFirst(mux, fiber http.Handler) http.Handler {
-	prefix := handlerapi.PublicFilesPrefix + "/"
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.EscapedPath(), prefix) {
+		if isPublicFile(r) {
 			fiber.ServeHTTP(w, r)
 			return
 		}
 		mux.ServeHTTP(w, r)
 	})
+}
+
+func isPublicFile(r *http.Request) bool {
+	return strings.HasPrefix(r.URL.EscapedPath(), handlerapi.PublicFilesPrefix+"/")
+}
+
+// routeOf answers the mux's pattern a request goes to, "" for a public file,
+// which the mux never sees.
+func routeOf(mux *http.ServeMux) func(*http.Request) string {
+	return func(r *http.Request) string {
+		if isPublicFile(r) {
+			return ""
+		}
+		_, pattern := mux.Handler(r)
+		return pattern
+	}
 }
 
 // migratedModels is every table AutoMigrate keeps in step with its model.

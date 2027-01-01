@@ -70,13 +70,15 @@ export const CONFIG_HELP = {
 
   ddos: { help: 'Blocks a client address that sends too many requests in one second.', more: `The settings apply on every instance. ${PER_INSTANCE}` },
   'ddos.enabled': 'Turns the guard on for every instance.',
-  'ddos.maxRequestsPerSecond': { help: 'What one client address may send to one instance.', more: 'A first visit to the web app is about 35 requests, so keep it well above that.', unit: 'requests a second' },
+  'ddos.maxRequestsPerSecond': { help: 'What one client address may send to one instance.', more: 'A first visit to the web app is about 35 requests, so keep it well above that. While the rate limit is on, each agent with a valid token is counted on its own.', unit: 'requests a second' },
   'ddos.blockDuration': { help: 'How long an instance refuses a client after it goes over, such as 1m.', more: 'Other instances keep serving that client.', short: true },
 
-  ratelimit: { help: 'Limits the requests of each client address and each signed-in user in a window of time.', more: `The settings apply on every instance. ${PER_INSTANCE}` },
+  ratelimit: { help: 'Limits the requests of each client address, each signed-in user and each agent in a window of time.', more: `The settings apply on every instance. ${PER_INSTANCE}` },
   'ratelimit.enabled': 'Turns the limits on for every instance.',
-  'ratelimit.maxPerIP': { help: 'What one address may send to one instance. The agents on one machine share its address.', unit: 'requests a window' },
-  'ratelimit.maxPerUser': { help: 'What one signed-in user may send to one instance.', unit: 'requests a window' },
+  'ratelimit.maxPerIP': { help: 'What one address may send to one instance. Its agents are left out.', unit: 'requests a window' },
+  'ratelimit.maxPerUser': { help: 'What one signed-in user may send to one instance. Their agents are left out.', unit: 'requests a window' },
+  'ratelimit.maxPerAgent': { help: 'What one agent, one user\'s in one workspace, may send to one instance.', unit: 'requests a window', empty: 'As the limit per user' },
+  'ratelimit.maxPerUserAgents': { help: 'What all agents of one user together may send to one instance.', more: 'With a low limit per user, set this too: one user\'s browser and agents together may otherwise send 6 times that.', unit: 'requests a window', empty: '5 times the limit per user' },
   'ratelimit.window': { help: 'How long each window is, such as 60s.', short: true },
 
   smtp: 'The mail server email is sent through, such as team invitations.',

@@ -97,6 +97,8 @@ AGENTRQ_DDOS_BLOCK_DURATION=1m
 AGENTRQ_RATELIMIT_ENABLED=true
 AGENTRQ_RATELIMIT_MAX_PER_IP=1200
 AGENTRQ_RATELIMIT_MAX_PER_USER=600
+AGENTRQ_RATELIMIT_MAX_PER_AGENT=0
+AGENTRQ_RATELIMIT_MAX_PER_USER_AGENTS=0
 AGENTRQ_RATELIMIT_WINDOW=60s
 AGENTRQ_TRUSTED_PROXIES=
 AGENTRQ_CLIENT_IP_HEADER=X-Real-IP
@@ -401,11 +403,13 @@ docker logs --tail 100 agentrq
 | `AGENTRQ_WEBPUSH_VAPID_PRIVATE_KEY` | No | — | VAPID private key for Web Push (keep secret) |
 | `AGENTRQ_WEBPUSH_SUBSCRIBER` | No | `mailto:hi@example.com` | Contact URI sent to push services (required by VAPID spec) |
 | `AGENTRQ_DDOS_ENABLED` | No | `true` | Enable DDoS protection |
-| `AGENTRQ_DDOS_MAX_REQ_PER_SEC` | No | `200` | Max requests per second per address before blocking |
+| `AGENTRQ_DDOS_MAX_REQ_PER_SEC` | No | `200` | Max requests per second per address before blocking. While rate limiting is on, each agent with a valid token is counted on its own |
 | `AGENTRQ_DDOS_BLOCK_DURATION` | No | `1m` | How long to block offending IPs |
 | `AGENTRQ_RATELIMIT_ENABLED` | No | `true` | Enable rate limiting |
-| `AGENTRQ_RATELIMIT_MAX_PER_IP` | No | `1200` | Max requests per window per IP |
-| `AGENTRQ_RATELIMIT_MAX_PER_USER` | No | `600` | Max requests per window per user |
+| `AGENTRQ_RATELIMIT_MAX_PER_IP` | No | `1200` | Max requests per window per IP. Requests with a valid agent token are left out |
+| `AGENTRQ_RATELIMIT_MAX_PER_USER` | No | `600` | Max requests per window per signed-in user, their agents left out |
+| `AGENTRQ_RATELIMIT_MAX_PER_AGENT` | No | `0` | Max requests per window per agent (one user's in one workspace). `0` is the limit per user |
+| `AGENTRQ_RATELIMIT_MAX_PER_USER_AGENTS` | No | `0` | Max requests per window for all agents of one user together. `0` is 5 times the limit per user, or the limit per agent if that is more. See [request limits](docs/SETUP_PRODUCTION.md#request-limits) |
 | `AGENTRQ_RATELIMIT_WINDOW` | No | `60s` | Rate limit window duration |
 | `AGENTRQ_TRUSTED_PROXIES` | No | *(empty)* | Proxies whose client-address header is believed, as comma-separated CIDRs or addresses. Empty believes none, and every client is the address that connected |
 | `AGENTRQ_CLIENT_IP_HEADER` | No | `X-Real-IP` | The header a trusted proxy names the client in: `X-Real-IP`, `X-Forwarded-For` (read from the right) or `CF-Connecting-IP` |

@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/callingagent"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/clientip"
 	zlog "github.com/rs/zerolog/log"
 )
@@ -43,9 +44,9 @@ func New(enabled bool, maxRequestsPerSecond int, blockDuration time.Duration) fu
 		for range ticker.C {
 			mu.Lock()
 			now := time.Now()
-			for ip, info := range clients {
+			for client, info := range clients {
 				if now.After(info.blockedUntil) && now.Sub(info.windowStart) > time.Minute {
-					delete(clients, ip)
+					delete(clients, client)
 				}
 			}
 			mu.Unlock()
@@ -54,33 +55,31 @@ func New(enabled bool, maxRequestsPerSecond int, blockDuration time.Duration) fu
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			ip := clientip.FromRequest(r)
+			client, kind, what, blocked := clientip.FromRequest(r), "ip", "IP", says("too many requests, you are temporarily blocked")
+			// Each agent on its own: many share an address, and may all start
+			// in the same second.
+			if agent, ok := callingagent.Of(r); ok {
+				client, kind, what = agent.Key(), "agent", "agent"
+				blocked = func(wait string) string { return callingagent.Refusal("this agent", wait) }
+			}
 
 			now := time.Now()
 
 			mu.Lock()
-			info, exists := clients[ip]
+			info, exists := clients[client]
 			if !exists {
 				info = &ipInfo{
 					requestCount: 0,
 					windowStart:  now,
 				}
-				clients[ip] = info
+				clients[client] = info
 			}
 
 			// Check if currently blocked
 			if now.Before(info.blockedUntil) {
 				mu.Unlock()
-				zlog.Warn().Str("ip", ip).Msg("[middleware/ddos] blocked request intercepted")
-				w.Header().Set("Retry-After", retryAfter(info.blockedUntil.Sub(now)))
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(http.StatusTooManyRequests)
-				_ = json.NewEncoder(w).Encode(map[string]any{
-					"error": map[string]any{
-						"message": "too many requests, you are temporarily blocked",
-						"code":    http.StatusTooManyRequests,
-					},
-				})
+				zlog.Warn().Str(kind, client).Msg("[middleware/ddos] blocked request intercepted")
+				refuse(w, retryAfter(info.blockedUntil.Sub(now)), blocked)
 				return
 			}
 
@@ -95,18 +94,10 @@ func New(enabled bool, maxRequestsPerSecond int, blockDuration time.Duration) fu
 				info.blockedUntil = now.Add(blockDuration)
 				mu.Unlock()
 				zlog.Warn().
-					Str("ip", ip).
+					Str(kind, client).
 					Int("requestCount", info.requestCount).
-					Msg("[middleware/ddos] IP blocked due to exceeding request rate limit")
-				w.Header().Set("Retry-After", retryAfter(blockDuration))
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(http.StatusTooManyRequests)
-				_ = json.NewEncoder(w).Encode(map[string]any{
-					"error": map[string]any{
-						"message": "too many requests, you are temporarily blocked",
-						"code":    http.StatusTooManyRequests,
-					},
-				})
+					Msg("[middleware/ddos] " + what + " blocked due to exceeding request rate limit")
+				refuse(w, retryAfter(blockDuration), blocked)
 				return
 			}
 
@@ -114,6 +105,23 @@ func New(enabled bool, maxRequestsPerSecond int, blockDuration time.Duration) fu
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+func says(text string) func(string) string {
+	return func(string) string { return text }
+}
+
+// refuse answers with message, which is given how long to wait in seconds.
+func refuse(w http.ResponseWriter, wait string, message func(wait string) string) {
+	w.Header().Set("Retry-After", wait)
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusTooManyRequests)
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"error": map[string]any{
+			"message": message(wait),
+			"code":    http.StatusTooManyRequests,
+		},
+	})
 }
 
 // retryAfter is the Retry-After value for a client that may try again in d:
