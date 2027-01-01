@@ -95,8 +95,8 @@ describe('a task\'s row', () => {
       const buttons = row({}, props).querySelector('[title="Delete Task"]').parentElement
       expect(buttons.className).toContain('opacity-0')
       expect(buttons.className).not.toMatch(/\bhidden\b/)
-      // Nor takes a tap meant for the row while nobody sees it.
-      expect(buttons.className.split(' ')).toEqual(expect.arrayContaining(['pointer-events-none', 'group-hover:pointer-events-auto']))
+      // Where nothing hovers they never show, and take no tap meant for the row.
+      expect(buttons.className.split(' ')).toContain('pointer-coarse:pointer-events-none')
     }
     expect(row({}, { actions, narrow: true }).querySelector('[title="Delete Task"]')).toBe(null)
   })

@@ -16,8 +16,8 @@
         <div class="relative flex-1 min-w-0 flex items-baseline gap-2.5">
           <h3 class="min-w-0 truncate text-[13px] leading-5 font-medium text-gray-800 dark:text-zinc-100" :class="!small && said && !named && 'shrink-0 max-w-[60%]'" :title="task.title">{{ task.title }}</h3>
           <p v-if="!small && said" class="truncate text-xs leading-4" :class="[saidClass, named ? 'shrink-0' : 'flex-1 min-w-0']" data-test="task-said" :title="said">{{ said }}</p>
-          <!-- Over the end of that line, so nothing in the row moves as they show; until then a tap is the row's. -->
-          <div v-if="!narrow && actions.length" class="absolute right-0 inset-y-0 flex items-center gap-0.5 pl-3 bg-gray-50 dark:bg-[#1f1f22] opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-within:opacity-100 focus-within:pointer-events-auto">
+          <!-- Over the end of that line, so nothing in the row moves as they show. A tablet never shows them: a tap is the row's. -->
+          <div v-if="!narrow && actions.length" class="absolute right-0 inset-y-0 flex items-center gap-0.5 pl-3 bg-gray-50 dark:bg-[#1f1f22] opacity-0 pointer-coarse:pointer-events-none group-hover:opacity-100 focus-within:opacity-100">
             <button v-for="a in actions" :key="a.key" type="button" :title="ROW_ACTION_TITLES[a.key]" :aria-label="ROW_ACTION_TITLES[a.key]" @click.stop="emit('action', a.key, $event)"
                     :class="a.key === 'delete' ? 'hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-500/10' : 'hover:text-gray-900 dark:hover:text-zinc-50 hover:bg-gray-200 dark:hover:bg-zinc-700'"
                     class="text-gray-500 p-1 rounded-md">
