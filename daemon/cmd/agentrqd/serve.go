@@ -712,9 +712,7 @@ func keepAccount(st *store, was config.Profile, userID string) error {
 		return errEnrolledAgain
 	}
 	p.UserID = userID
-	if f, err = f.Replace(p); err != nil {
-		return err
-	}
+	f, _ = f.Replace(p) // there: it was just found
 	return st.save(f)
 }
 

@@ -442,3 +442,15 @@ func (c *controller) revokesGitLab(t *testing.T, db *gorm.DB) {
 		t.Fatal(err)
 	}
 }
+
+// An export whose end cannot be recorded is still a file the person has: the
+// account is only held for longer.
+func TestAnExportWhoseEndIsNotRecordedIsNoFailure(t *testing.T) {
+	e := newMoveEnv(t)
+	if err := e.db.Migrator().DropTable(&model.AccountExport{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.c.uncounted(context.Background(), 1, 5, nil); err != nil {
+		t.Errorf("the export fails: %v", err)
+	}
+}

@@ -57,7 +57,7 @@ type RenamedRow struct {
 
 // AccountAgent is an agent that may still run on a machine of an account.
 type AccountAgent struct {
-	SessionID, WorkspaceID, MachineID int64
-	MachineName                       string
-	LastSeenAt                        *time.Time
+	SessionID, MachineID int64
+	MachineName          string
+	LastSeenAt           *time.Time
 }

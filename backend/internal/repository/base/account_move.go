@@ -215,7 +215,7 @@ func (r *repository) StopAccountAgents(ctx context.Context, userID int64) ([]mod
 	}
 	agents := []model.AccountAgent{}
 	err := db.Table("sessions AS s").Joins("LEFT JOIN machines AS m ON m.id = s.machine_id").
-		Select("s.id AS session_id, s.workspace_id, s.machine_id, COALESCE(m.name, '') AS machine_name, m.last_seen_at").
+		Select("s.id AS session_id, s.machine_id, COALESCE(m.name, '') AS machine_name, m.last_seen_at").
 		Where("s.user_id = ? AND s.status IN ? AND s.ended_at IS NULL", userID, liveSessions).Order("s.id").Scan(&agents).Error
 	return agents, err
 }
