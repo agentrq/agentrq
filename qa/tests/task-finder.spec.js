@@ -11,7 +11,8 @@ test('the task finder names the workspace of each row, beside its ID', async ({ 
   // A title search answers from the tasks this device has saved, and a task is
   // saved when it is opened.
   await page.goto(`/workspaces/${workspace.id}/tasks/${task.id}`)
-  await expect(page.getByText(task.title).first(), 'the opened task').toBeVisible()
+  // The list hidden behind it holds the title too, and may be there first.
+  await expect(page.getByText(task.title).filter({ visible: true }).first(), 'the opened task').toBeVisible()
   await page.goto(`/workspaces/${workspace.id}`)
 
   await page.keyboard.press('Control+k')

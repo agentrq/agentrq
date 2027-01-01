@@ -11,10 +11,14 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { createApp, h } from 'vue'
 import { createPinia } from 'pinia'
+import AnswerIcons from '../src/components/AnswerIcons.vue'
 import ItemPicker from '../src/components/ItemPicker.vue'
 import SidebarTaskRow from '../src/components/SidebarTaskRow.vue'
 import SidebarWorkspaceRow from '../src/components/SidebarWorkspaceRow.vue'
-import TaskRow from '../src/components/TaskRow.vue'
+import ListGroup from '../src/components/ListGroup.vue'
+import PermissionAnswer from '../src/components/PermissionAnswer.vue'
+import SidebarTaskMark from '../src/components/SidebarTaskMark.vue'
+import WorkspaceTaskRow from '../src/components/WorkspaceTaskRow.vue'
 import { fetchTaskCounts, fetchTasks } from '../src/api'
 
 let app
@@ -30,58 +34,165 @@ function mount(component, props = {}, slots = {}) {
   return el
 }
 afterEach(() => { app?.unmount(); app = null; document.body.innerHTML = ''; vi.useRealTimers(); vi.unstubAllGlobals() })
+// Vue drops a click that lands in the millisecond its row was mounted in.
+const mounted = () => new Promise((resolve) => setTimeout(resolve, 2))
 const text = (n) => n.textContent.replace(/\s+/g, ' ').trim()
 
 describe('a task\'s row', () => {
   const NOW = new Date('2026-12-30T12:00:00Z')
-  const made = (minutes, more = {}) => ({ id: 't1', title: 'Ship it', status: 'ongoing', assignee: 'agent', createdAt: new Date(NOW - minutes * 60000).toISOString(), ...more })
-  const says = (task, props) => text(mount(TaskRow, { task, ...props }).querySelector('.tabular-nums'))
+  const ago = (minutes) => new Date(NOW - minutes * 60000).toISOString()
+  const made = (more = {}) => ({ id: 't1', title: 'Ship it', status: 'ongoing', assignee: 'agent', body: 'Do **it**', createdAt: ago(90), updatedAt: ago(30), ...more })
+  const row = (more, props, slots) => mount(WorkspaceTaskRow, { task: made(more), ...props }, slots)
+  const said = (more, props, slots) => { const n = row(more, props, slots).querySelector('[data-test=task-said]'); return n ? text(n) : '' }
+  const when = (more, props) => text(row(more, props).querySelector('[data-test=task-when]'))
+  const card = { sender: 'agent', createdAt: ago(1), metadata: { type: 'permission_request', status: 'pending', toolName: 'Bash', inputPreview: JSON.stringify({ command: 'rm  *' }) } }
 
-  it('says how long ago the task was made, in fewer letters on a phone', () => {
-    vi.useFakeTimers({ now: NOW })
-    for (const [minutes, wide, narrow] of [[0, 'Just now', 'now'], [5, '5m ago', '5m'], [180, '3h ago', '3h'], [3 * 1440, '3d ago', '3d']]) {
-      expect(says(made(minutes), { wide: true })).toBe(wide)
-      expect(says(made(minutes), { narrow: true })).toBe(narrow)
+  it('says what the task needs of the person, and none of what was written', () => {
+    for (const props of [{}, { narrow: true }, { column: true }]) {
+      const says = (more) => said(more, props)
+      expect(says({ lastMessage: { by: 'human', text: 'Go on', at: ago(2) } })).toBe('')
+      expect(says({ lastMessage: { by: 'agent', text: 'Which one?', at: ago(2), asks: true } })).toBe('Asks you')
+      expect(says({ status: 'notstarted', assignee: 'human' })).toBe('For you')
+      expect(says({ status: 'rejected' })).toBe('Rejected')
+      const asked = { by: 'agent', text: 'Anything else?', at: ago(2), asks: true }
+      expect([says({ status: 'completed', lastMessage: asked }), says({ status: 'rejected', lastMessage: asked })]).toEqual(['', 'Rejected'])
+      expect(says({ messages: [card] })).toBe('Asks to use Bash')
+      expect(says({ messages: [{ ...card, metadata: { type: 'permission_request', status: 'pending' } }] })).toBe('Asks to use a tool')
     }
-    const day = (d) => new Date(d).toLocaleDateString([], { month: 'short', day: 'numeric' })
-    const old = made(8 * 1440)
-    expect(says(old, { wide: true })).toBe(day(old.createdAt))
-    const nightly = made(5, { status: 'cron', cronSchedule: '0 0 * * *' })
-    expect(says(nightly, { wide: true })).toBe(day(nightly.createdAt))
-    expect([says(made(0, { createdAt: undefined })), says(made(0, { createdAt: 'soon' }))]).toEqual(['', ''])
+    const asking = { sender: 'agent', text: 'Pick a name', createdAt: new Date().toISOString(), metadata: { type: 'elicitation_request', status: 'pending', expiresAt: '2999-01-01T00:00:00Z' } }
+    expect(said({ messages: [asking] })).toBe('Asks you')
   })
 
-  it('keeps room for its buttons before the pointer is on it, so that an Allow never moves from under it', () => {
-    const el = mount(TaskRow, { task: made(5), wide: true, actions: [{ key: 'edit' }, { key: 'delete' }] }, { answer: () => h('button', 'Allow') })
-    const buttons = el.querySelector('[title="Delete Task"]').parentElement
-    expect(buttons.className).toContain('opacity-0')
-    expect(buttons.className).not.toMatch(/\bhidden\b/)
+  it('shows its own agent, in a place kept for it, and a phone has one line for what needs nobody', () => {
+    const agent = (more, props) => row(more, props).querySelector('[data-test=task-agent]')
+    expect(agent({ agent: 'claude-code' }).title).toBe('claude-code')
+    expect(agent({ agent: 'claude-code' }, { narrow: true }).querySelector('[data-test=agent-logo]')).not.toBe(null)
+    expect(agent().childElementCount).toBe(0)
+    expect(row({}, { narrow: true, fork: 'one' }).querySelector('[data-test=task-fork], [data-test=task-said]')).toBe(null)
+  })
+
+  it('tells when the last word was, else when it changed or was made', () => {
+    vi.useFakeTimers({ now: NOW })
+    expect(when({ lastMessage: { by: 'agent', text: 'x', at: ago(5) } })).toBe('5m')
+    expect([when(), when({ status: 'notstarted' })]).toEqual(['30m', '1h'])
+  })
+
+  it('says how often a schedule runs and when next, and marks a paused task', () => {
+    vi.useFakeTimers({ now: NOW })
+    const nightly = { status: 'cron', cronSchedule: '0 0 * * *' }
+    expect(said(nightly)).not.toContain('Do it')
+    expect(row(nightly).querySelector('[data-test=task-when]').title).toContain('Runs next')
+    expect(said({ status: 'cron', cronSchedule: '0 9 31 12 *' })).toMatch(/^Once, /)
+    const paused = row({ ...nightly, status: 'paused' })
+    expect(text(paused.querySelector('[data-test=task-paused]'))).toBe('Paused')
+    const next = paused.querySelector('[data-test=task-when]')
+    expect([text(next), next.title]).toEqual(['', ''])
+  })
+
+  it('keeps room for its buttons before the pointer is on it, and hides them on a phone', () => {
+    const actions = [{ key: 'up' }, { key: 'delete' }]
+    for (const props of [{ actions }, { actions, column: true }]) {
+      const buttons = row({}, props).querySelector('[title="Delete Task"]').parentElement
+      expect(buttons.className).toContain('opacity-0')
+      expect(buttons.className).not.toMatch(/\bhidden\b/)
+      // Where nothing hovers they never show, and take no tap meant for the row.
+      expect(buttons.className.split(' ')).toContain('pointer-coarse:pointer-events-none')
+    }
+    expect(row({}, { actions, narrow: true }).querySelector('[title="Delete Task"]')).toBe(null)
   })
 
   it('names a teammate where there is room, and shows their face where there is not', () => {
     const owner = { userId: 'U1', name: 'Sam' }
-    expect(text(mount(TaskRow, { task: made(5), owner, wide: true }).querySelector('[data-test=task-owner]'))).toContain('Sam')
-    expect(text(mount(TaskRow, { task: made(5), owner }).querySelector('[data-test=task-owner]'))).toBe('S')
-    expect(mount(TaskRow, { task: made(5) }).querySelector('[data-test=task-owner]')).toBe(null)
+    expect(text(row({}, { owner }).querySelector('[data-test=task-owner]'))).toContain('Sam')
+    expect(text(row({}, { owner, narrow: true }).querySelector('[data-test=task-owner]'))).toBe('S')
+    expect(row().querySelector('[data-test=task-owner]')).toBe(null)
   })
 
-  const place = (props) => mount(TaskRow, { task: made(5), ...props }).querySelector('[data-test=task-workspace], [data-test=task-fork]')
-  const marked = (n) => [n.dataset.test, text(n), !!n.querySelector('svg circle')]
-
-  it('says its workspace under the title on a phone, and in its own column on a wide list, a fork marked', () => {
-    expect(marked(place({ workspace: 'ops' }))).toEqual(['task-workspace', 'ops', false])
-    expect(marked(place({ workspace: 'ops-one', fork: 'ops-one' }))).toEqual(['task-workspace', 'ops-one', true])
-    expect(place({ workspace: 'ops', wide: true }).className).toContain('w-40')
-    expect(marked(place({ workspace: 'ops-one', fork: 'ops-one', wide: true }))).toEqual(['task-workspace', 'ops-one', true])
+  it('names its fork in a column kept for it, and under the title in two lines', () => {
+    const fork = (props) => row({}, props).querySelector('[data-test=task-fork]')
+    expect([fork(), text(fork({ forks: true }))]).toEqual([null, ''])
+    for (const props of [{ forks: true, fork: 'one' }, { fork: 'one', column: true }]) {
+      expect([text(fork(props)), !!fork(props).querySelector('svg')]).toEqual(['one', true])
+    }
   })
 
-  it('names the fork on its parent\'s list, and draws who the task is on', () => {
-    expect(marked(place({ fork: 'one' }))).toEqual(['task-fork', 'one', true])
-    expect(marked(place({ fork: 'one', wide: true }))).toEqual(['task-fork', 'one', true])
-    expect(place({ wide: true })).toBe(null)
-    const on = (assignee) => mount(TaskRow, { task: made(5, { assignee }), wide: true }).querySelector('[data-test=task-assignee]')
-    expect([on('agent').title, !!on('agent').querySelector('rect')]).toEqual(['Agent', true])
-    expect([on('human').title, !!on('human').querySelector('rect')]).toEqual(['Human', false])
+  it('opens, and opens its menu', async () => {
+    const onOpen = vi.fn(), onMenu = vi.fn()
+    const el = row({}, { onOpen, onMenu }).querySelector('[data-test=workspace-task]')
+    vi.useRealTimers()
+    await mounted()
+    el.click()
+    el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+    expect([onOpen.mock.calls.length, onMenu.mock.calls.length]).toEqual([1, 1])
+  })
+})
+
+describe('what answers a task in a list', () => {
+  const answer = (metadata) => mount(PermissionAnswer, { name: 'list', named: true, task: { id: 't1', messages: [{ id: 'm1', metadata: { type: 'permission_request', status: 'pending', toolName: 'Bash', ...metadata } }] } })
+  const box = (el) => ['input', 'args'].map((n) => el.querySelector(`[data-test=list-${n}]`)?.textContent ?? null)
+  const offers = (el) => [...el.querySelectorAll('button')].map((b) => b.title)
+
+  it('shows all that will run on the line its icons answer', () => {
+    const el = answer({ inputPreview: JSON.stringify({ command: 'npm test', timeout: 5 }) })
+    expect(box(el)).toEqual(['npm test', 'timeout: 5'])
+    expect(offers(el)).toEqual(['Allow', 'Deny', 'Review'])
+    expect(box(answer({ inputPreview: '{"depth":3,"wide":true}' }))).toEqual([null, 'depth: 3\nwide: true'])
+    expect(answer({ inputPreview: '{"command":"ls"}', description: 'To see the files' }).textContent).toContain("The agent's own words: To see the files")
+  })
+
+  it('never offers Allow beside a tool\'s name that is cut', () => {
+    const long = 'mcp__production_database__delete_all_records'
+    const named = (toolName) => answer({ toolName, inputPreview: '{"id":3}' }).querySelector('[data-test=list-tool]')?.textContent
+    expect([named(long), named('NotebookEdit')]).toEqual([long, undefined])
+    const classes = (toolName, props) => mount(WorkspaceTaskRow, { task: { id: 't1', title: 'Ship it', status: 'ongoing', messages: [{ id: 'm1', metadata: { type: 'permission_request', status: 'pending', toolName } }] }, ...props }).querySelector('[data-test=task-said]').className.split(' ')
+    for (const props of [{}, { narrow: true }]) {
+      expect(classes('NotebookEdit', props)).toContain('shrink-0')
+      expect(classes(long, props)).not.toContain('shrink-0')
+    }
+  })
+
+  it('has no Allow for what it cannot show whole, and says so', () => {
+    const cut = answer({ inputPreview: '{"command":"npm …' })
+    expect(offers(cut)).toEqual(['Deny', 'Review'])
+    expect(cut.textContent).toContain('This is not all of it')
+    const none = answer({ inputPreview: '' })
+    expect([box(none), offers(none)]).toEqual([['Bash', null], ['Deny', 'Review']])
+    expect(none.textContent).toContain('did not send what it will do')
+  })
+
+  it('only opens a question, on the task\'s line, and under its title in two lines', async () => {
+    const onOpen = vi.fn()
+    for (const props of [{}, { narrow: true }]) {
+      const el = mount(WorkspaceTaskRow, { task: { id: 't1', title: 'Ship it', status: 'ongoing' }, ...props }, { quick: () => h(AnswerIcons, { name: 'list', onOpen }) })
+      expect(offers(el)).toEqual(['Review'])
+      await mounted()
+      el.querySelector('[data-test=list-open]').click()
+    }
+    expect(onOpen).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('a group\'s header', () => {
+  const group = (props) => mount(ListGroup, { label: 'Working', count: 2, ...props }, { default: () => 'its rows' })
+
+  it('is in small capitals with its count in a pill on a task list only', () => {
+    const look = (props) => ['name', 'count'].map((n) => mount(ListGroup, { label: 'Working', count: 2, ...props }).querySelector(`[data-test=list-group-${n}]`).className)
+    const [name, count] = look({ caps: true })
+    expect([name.includes('uppercase'), count.includes('rounded-full')]).toEqual([true, true])
+    expect(look({}).some((c) => /uppercase|rounded-full/.test(c))).toBe(false)
+  })
+
+  it('shows its arrow only while folded where it is quiet, and nothing but the rows where the page names it', () => {
+    expect(group({ quietFold: true }).querySelector('[data-test=list-group-folded]')).toBe(null)
+    const folded = group({ quietFold: true, folded: true })
+    expect([!!folded.querySelector('[data-test=list-group-folded]'), folded.textContent.includes('its rows')]).toEqual([true, false])
+    const bare = group({ bare: true, folded: true })
+    expect([bare.querySelector('button'), bare.querySelector('section').getAttribute('aria-label'), bare.textContent.trim()]).toEqual([null, 'Working', 'its rows'])
+    expect(group({ sticky: true }).querySelector('.sticky')).not.toBe(null)
+  })
+
+  it('draws a schedule\'s mark', () => {
+    expect(mount(SidebarTaskMark, { tone: 'cron' }).querySelector('svg').getAttribute('aria-label')).toBe('Scheduled')
   })
 })
 

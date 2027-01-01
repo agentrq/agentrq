@@ -50,40 +50,25 @@
 
     <!-- Single List Area -->
     <div class="flex-1 overflow-y-auto pb-20 md:pb-0 custom-scrollbar relative px-4">
-      <div class="space-y-6">
-        <div v-for="grp in displayGroups" :key="grp.title" class="mb-4 md:last:mb-0">
-          <div class="flex items-center gap-3" :class="wide ? 'mb-3' : 'mb-1.5'">
-            <h3 class="text-[10px] font-semibold text-gray-500 dark:text-zinc-400 uppercase tracking-widest">{{ grp.title }}</h3>
-            <span :class="COUNT_BADGE">{{ grp.totalCount !== undefined ? grp.totalCount : grp.tasks.length }}</span>
-          </div>
-          
-          <div v-if="grp.tasks.length === 0" class="py-4 px-4 border border-dashed border-gray-200 dark:border-zinc-800 rounded-xl text-[11px] text-gray-500 dark:text-zinc-500 font-medium">
-            {{ waiting ? SERVER_AWAY : `No ${grp.title.toLowerCase()} tasks found.` }}
-          </div>
+      <div class="space-y-4">
+        <p v-if="!displayGroups.length && (waiting || !loadingTasks)" class="py-16 text-center text-xs text-gray-500 dark:text-zinc-400" data-test="task-list-empty">{{ waiting ? SERVER_AWAY : EMPTY[filter] }}</p>
 
-          <div v-else>
-            <TaskRow v-for="t in grp.tasks" :key="t.id" :task="t" :wide="wide" :narrow="narrow" :selected="String(selectedTaskId) === String(t.id)"
-                     :fork="forkName(t)"
-                     :actions="swipeActions(t, isArchived, { reorder: canReorder(grp, t), spinUp: canSpinUp(t, workspaceStore.getWorkspace(workspaceOf(t))) })"
-                     @open="openTask(t)" @menu="openContextMenu($event, t)" @action="(key, e) => onSwipeAction(key, e, t)">
-              <template v-if="grp.title === 'Action Required' && requiresAllowDeny(t) && agentIsOn(t)" #answer>
-                <PermissionAnswer v-if="asksToRun(t)" :task="t" name="feed" @allow="handleAction(t, 'allow')" @deny="handleAction(t, 'deny')" @open="openTask(t)" />
-                <div v-else v-settled="t.id" class="flex flex-wrap gap-2">
-                  <button @click="handleAction(t, 'allow')" data-test="feed-allow" :class="CHAT_PRIMARY_BUTTON">
-                    Assign to agent
-                  </button>
-                  <button @click="handleAction(t, 'deny')" :class="CHAT_DANGER_BUTTON">
-                    Deny
-                  </button>
-                </div>
-              </template>
-            </TaskRow>
-          </div>
+        <ListGroup v-for="grp in displayGroups" :key="grp.id" :label="grp.title" :count="grp.tasks.length" :hint="grp.hint" sticky quiet-fold caps class="-mx-2"
+                   :folded="isFolded(grp.id)" @update:folded="toggleFold(grp.id)">
+          <template v-if="grp.tone" #icon><span class="size-5 shrink-0 flex items-center"><SidebarTaskMark :tone="grp.tone" /></span></template>
+          <WorkspaceTaskRow v-for="t in grp.tasks" :key="t.id" :task="t" :narrow="narrow" :column="!wide" :fork="forkName(t)" :forks="forkIds.length > 0"
+                            :actions="swipeActions(t, isArchived, { reorder: canReorder(grp, t), spinUp: canSpinUp(t, workspaceStore.getWorkspace(workspaceOf(t))) })"
+                            @open="openTask(t)" @menu="openContextMenu($event, t)" @action="(key, e) => onSwipeAction(key, e, t)">
+            <template v-if="filter === 'pending' && agentIsOn(t) && asksToRun(t)" #answer>
+              <PermissionAnswer :task="t" name="feed" named @allow="handleAction(t, 'allow')" @deny="handleAction(t, 'deny')" @open="openTask(t)" />
+            </template>
+            <template v-else-if="filter === 'pending' && agentIsOn(t)" #quick>
+              <AnswerIcons :card="String(t.id)" name="feed" :allow="requiresAllowDeny(t) ? 'Assign to agent' : ''" :deny="requiresAllowDeny(t)" @allow="handleAction(t, 'allow')" @deny="handleAction(t, 'deny')" @open="openTask(t)" />
+            </template>
+          </WorkspaceTaskRow>
+        </ListGroup>
 
-          <LoadMoreButton v-if="grp.hasMore" class="mt-2"
-                          :loading="loadingMore === grp.category"
-                          @click="loadMoreGroup(grp.category)" />
-        </div>
+        <LoadMoreButton v-if="moreCategories.length" :loading="loadingMore" @click="loadMore" />
       </div>
     </div>
     
@@ -93,17 +78,15 @@
 
 <script setup>
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
-import { CHAT_DANGER_BUTTON, CHAT_PRIMARY_BUTTON, COUNT_BADGE } from '../utils/formStyles';
 import { useRouter } from 'vue-router';
-import cronParser from 'cron-parser';
-import { deleteTask, respondToTask, updateTaskOrder, updateTaskStatus, updateTaskAssignee, moveTask, fetchTasks, fetchTaskCounts } from '../api';
+import { deleteTask, respondToTask, updateTaskOrder, updateTaskStatus, updateTaskAssignee, moveTask, fetchTasks } from '../api';
 import { moveNotice } from '../utils/moveNotice';
+import AnswerIcons from './AnswerIcons.vue';
 import PermissionAnswer from './PermissionAnswer.vue';
 import { answerPendingPermission, pendingCard } from '../composables/usePendingPermission';
-import { vSettled } from '../composables/useSettledAnswer';
-import { expiries, waitsOnPerson } from '../composables/useWaiting';
+import { waitsOnPerson } from '../composables/useWaiting';
 import { useCron } from '../composables/useCron';
-import { PAUSED_LABEL, listedAs, taskDotClass } from '../composables/useTaskStatusStyle';
+import { listedAs } from '../composables/useTaskStatusStyle';
 import { menuItemsFor, parseSelection } from '../composables/useTaskContextMenu';
 import { useExtensionSurfaces } from '../composables/useExtensionSurfaces';
 import ExtensionViewPanel from './ExtensionViewPanel.vue';
@@ -113,50 +96,21 @@ import { orderForStep } from '../composables/useKanbanOrder';
 import ContextMenu from './ContextMenu.vue';
 import LoadMoreButton from './LoadMoreButton.vue';
 import { canEditTask, canDeleteTask, canMoveTask, swipeActions, taskEditPath } from '../composables/useTaskRowActions';
-import TaskRow from './TaskRow.vue';
+import ListGroup from './ListGroup.vue';
+import SidebarTaskMark from './SidebarTaskMark.vue';
+import WorkspaceTaskRow from './WorkspaceTaskRow.vue';
+import { useFoldedRows } from '../composables/useFoldedRows';
+import { buildTaskGroups, groupByDay, groupByNeed, lastMessageOf } from '../composables/useTaskGroups';
 import { useToasts } from '../composables/useToasts';
 import { canSpinUp, useSpinUp } from '../composables/useSpinUp';
 import { useWorkspaceStore } from '../stores/workspaceStore';
 import SpinUpPopover from './SpinUpPopover.vue';
 import { SERVER_AWAY, useServerWait } from '../composables/useServerWait';
 import { forkShortName } from '../composables/useWorkspaceForks';
-import { coalesce } from '../composables/useWorkspaceOverview';
 
-const { formatCron, getNextRunLabel, getNextRunDate } = useCron();
-
-const counts = ref({
-  ongoing: 0,
-  notstarted: 0,
-  scheduled: 0,
-  pending: 0,
-  completed: 0
-});
+const { getNextRunDate } = useCron();
 
 const { read, abandon, waiting } = useServerWait();
-const { read: readCounts } = useServerWait();
-
-// Once for a burst of events and once more after it: a read dropped for the
-// next would leave the counts as they were for as long as the burst lasts.
-const loadCounts = coalesce(async () => {
-  let of;
-  try {
-    const data = await readCounts(() => {
-      of = props.workspaceId;
-      return fetchTaskCounts(of, { withForks: true });
-    });
-    if (of !== props.workspaceId) return;
-    counts.value = {
-      ongoing: data.ongoing || 0,
-      notstarted: data.notstarted || 0,
-      scheduled: data.scheduled || 0,
-      pending: data.pending || 0,
-      completed: data.completed || 0
-    };
-  } catch (err) {
-    console.error('Failed to load task counts', err);
-  }
-});
-
 const props = defineProps({
   workspaceId: { type: [String, Number], required: true },
   initialTasks: { type: Array, default: () => [] },
@@ -204,7 +158,6 @@ function onMoved(taskId, workspaceId) {
       : list.value.filter(x => String(x.id) !== String(taskId));
   }
   emitUpdatedTasks();
-  loadCounts();
 }
 
 function onSwipeAction(key, event, task) {
@@ -273,9 +226,9 @@ const pendingHasMore = ref(false);
 const completedHasMore = ref(false);
 
 const loadingTasks = ref(false);
-// The category whose next page is on its way, so only its button spins.
-const loadingMore = ref(null);
-const PAGE_SIZE = 10;
+const loadingMore = ref(false);
+// The most the server answers at once: a section counts only what is loaded.
+const PAGE_SIZE = 50;
 
 // Which list this is: an answer to a page of the one before is not for it.
 let shownList = 0;
@@ -343,13 +296,19 @@ async function fetchGroup(category, isLoadMore = false) {
   }
 }
 
-async function loadMoreGroup(category) {
+// Each status is paged by itself, and one section can hold several.
+const SHOWN = { active: ['ongoing', 'notstarted', 'scheduled'], ongoing: ['ongoing'], notstarted: ['notstarted'], scheduled: ['scheduled'], pending: ['pending'], completed: ['completed'] };
+const moreCategories = computed(() => {
+  const more = { ongoing: ongoingHasMore, notstarted: notStartedHasMore, scheduled: scheduledHasMore, pending: pendingHasMore, completed: completedHasMore };
+  return (SHOWN[props.filter] || []).filter((c) => more[c].value);
+});
+async function loadMore() {
   if (loadingMore.value) return;
-  loadingMore.value = category;
+  loadingMore.value = true;
   try {
-    await fetchGroup(category, true);
+    await Promise.all(moreCategories.value.map((c) => fetchGroup(c, true)));
   } finally {
-    loadingMore.value = null;
+    loadingMore.value = false;
   }
 }
 
@@ -392,7 +351,6 @@ function emitUpdatedTasks() {
 
 onMounted(() => {
   loadAllForFilter();
-  loadCounts();
 });
 
 watch(() => props.filter, () => {
@@ -406,7 +364,6 @@ watch(() => props.workspaceId, () => {
   pendingTasks.value = [];
   completedTasks.value = [];
   loadAllForFilter();
-  loadCounts();
 });
 
 // A fork merged back is gone, and its tasks are the workspace's.
@@ -414,12 +371,7 @@ const forkIds = computed(() => workspaceStore.workspaces.filter(w => String(w.fo
 watch(forkIds, (now, before) => {
   if (!before.some(id => !now.includes(id))) return;
   loadAllForFilter();
-  loadCounts();
 });
-
-// A question's deadline passed: the list drops it by itself, the count is the
-// server's.
-watch(expiries, () => loadCounts());
 
 watch(() => props.liveEvents.length, (newLen, oldLen) => {
   if (newLen > oldLen) {
@@ -432,7 +384,6 @@ watch(() => props.liveEvents.length, (newLen, oldLen) => {
         scheduledTasks.value = scheduledTasks.value.filter(x => String(x.id) !== String(id));
         pendingTasks.value = pendingTasks.value.filter(x => String(x.id) !== String(id));
         completedTasks.value = completedTasks.value.filter(x => String(x.id) !== String(id));
-        loadCounts();
         emitUpdatedTasks();
         return;
       }
@@ -462,6 +413,9 @@ watch(() => props.liveEvents.length, (newLen, oldLen) => {
         const shown = [...ongoingTasks.value, ...notStartedTasks.value, ...scheduledTasks.value].find(x => String(x.id) === String(t.id));
         if (t.waitingOn === undefined && shown?.waitingOn !== undefined) t = { ...t, waitingOn: shown.waitingOn };
 
+        // One with no message of its own keeps the last the list had.
+        t = { ...t, lastMessage: lastMessageOf(t) || lastMessageOf(lists().flatMap(l => l.value).find(x => String(x.id) === String(t.id)) || {}) };
+
         ongoingTasks.value = ongoingTasks.value.filter(x => String(x.id) !== String(t.id));
         notStartedTasks.value = notStartedTasks.value.filter(x => String(x.id) !== String(t.id));
         scheduledTasks.value = scheduledTasks.value.filter(x => String(x.id) !== String(t.id));
@@ -481,8 +435,6 @@ watch(() => props.liveEvents.length, (newLen, oldLen) => {
         if (waitsOnPerson(t)) {
           pendingTasks.value.push(t);
         }
-
-        loadCounts();
         emitUpdatedTasks();
       }
     });
@@ -533,113 +485,25 @@ const handleAction = async (task, action) => {
   }
 };
 
+const { isFolded, toggleFold } = useFoldedRows('agentrq:tasksFoldedSections');
+const EMPTY = {
+  active: 'No active tasks found (includes not started and ongoing).', notstarted: 'No tasks waiting to start.', pending: 'No tasks pending your attention.',
+  ongoing: 'No tasks currently in progress.', completed: 'No completed tasks found.', scheduled: 'No scheduled tasks configured.',
+};
+// The sections of every workspace's list, the workspace's last finished tasks after them.
 const displayGroups = computed(() => {
   const f = props.filter;
-
-  if (f === 'scheduled') {
-    const cronTasks = [...scheduledTasks.value].sort((a,b) => getTaskOrder(a) - getTaskOrder(b));
-    if (cronTasks.length === 0) return [{ title: 'Scheduled', tasks: [], hasMore: scheduledHasMore.value, category: 'scheduled' }];
-    
-    const categories = [
-      { label: 'Every 15 mins', values: ['*/15 * * * *'] },
-      { label: 'Every 30 mins', values: ['*/30 * * * *'] },
-      { label: 'Hourly', values: ['0 * * * *'] },
-      { label: 'Daily', values: ['0 0 * * *'] },
-      { label: 'Weekly', values: ['0 0 * * 0'] },
-      { label: 'Monthly', values: ['0 0 1 * *'] },
-    ];
-
-    const grps = [];
-    const handledIds = new Set();
-
-    categories.forEach(cat => {
-      const matched = cronTasks.filter(t => cat.values.includes(t.cronSchedule));
-      if (matched.length > 0) {
-        grps.push({ title: cat.label, tasks: matched, hasMore: false });
-        matched.forEach(t => handledIds.add(t.id));
-      }
-    });
-
-    const other = cronTasks.filter(t => !handledIds.has(t.id));
-    if (other.length > 0) grps.push({ title: 'Other', tasks: other, hasMore: false });
-
-    if (grps.length > 0) {
-      grps[grps.length - 1].hasMore = scheduledHasMore.value;
-      grps[grps.length - 1].category = 'scheduled';
-    }
-
-    return grps;
-  }
-
-  const groups = [];
-  if (f === 'active' || f === 'ongoing') {
-    groups.push({ 
-      title: 'Ongoing', 
-      tasks: [...ongoingTasks.value].sort((a,b) => getTaskOrder(b) - getTaskOrder(a)),
-      hasMore: ongoingHasMore.value,
-      category: 'ongoing',
-      totalCount: counts.value.ongoing
-    });
-  }
-  if (f === 'active' || f === 'notstarted') {
-    groups.push({
-      title: 'Not Started',
-      tasks: [...notStartedTasks.value].sort((a,b) => getTaskOrder(a) - getTaskOrder(b)),
-      hasMore: notStartedHasMore.value,
-      category: 'notstarted',
-      totalCount: counts.value.notstarted
-    });
-  }
-
-  if (f === 'active') {
-    const sortedCron = [...scheduledTasks.value].sort((a, b) => {
-      const aTime = getNextRunDate(a.cronSchedule, a.missedAt).getTime();
-      const bTime = getNextRunDate(b.cronSchedule, b.missedAt).getTime();
-      return aTime - bTime;
-    });
-    groups.push({ 
-      title: 'Scheduled', 
-      tasks: sortedCron,
-      hasMore: scheduledHasMore.value,
-      category: 'scheduled',
-      totalCount: counts.value.scheduled
-    });
-
-    const sortedCompleted = [...completedTasks.value]
-      .sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt))
-      .slice(0, 3);
-    if (sortedCompleted.length > 0) {
-      groups.push({
-        title: 'Recently Completed',
-        tasks: sortedCompleted,
-        hasMore: false,
-        category: 'completed',
-        totalCount: counts.value.completed
-      });
-    }
-  }
-
-  if (f === 'pending') {
-    groups.push({ 
-      title: 'Action Required', 
-      tasks: pendingTasks.value.filter(waitsOnPerson).sort((a,b) => getTaskOrder(b) - getTaskOrder(a)),
-      hasMore: pendingHasMore.value,
-      category: 'pending',
-      totalCount: counts.value.pending
-    });
-  }
-
-  if (f === 'completed') {
-    groups.push({
-      title: 'Completed',
-      tasks: [...completedTasks.value].sort((a,b) => getTaskOrder(b) - getTaskOrder(a)),
-      hasMore: completedHasMore.value,
-      category: 'completed',
-      totalCount: counts.value.completed
-    });
-  }
-
-  return groups;
+  const loaded = {
+    ongoing: ongoingTasks.value, scheduled: scheduledTasks.value, pending: pendingTasks.value, completed: completedTasks.value,
+    notstarted: [...notStartedTasks.value].sort((a, b) => getTaskOrder(a) - getTaskOrder(b)),
+  };
+  const groups = buildTaskGroups((SHOWN[f] || []).flatMap((c) => loaded[c]), f, { nextRunAt: getNextRunDate });
+  if (f === 'completed') return groupByDay(groups);
+  const recent = f === 'active' ? [...completedTasks.value].sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt)).slice(0, 3) : [];
+  return [
+    ...groupByNeed(groups, agentIsOn),
+    ...(recent.length ? [{ id: 'recent', title: 'Recently completed', tone: 'completed', hint: '', tasks: recent }] : []),
+  ];
 });
 
 function startCreate() {
@@ -791,13 +655,11 @@ const queueOf = (grp, task) => grp.tasks.filter(x => workspaceOf(x) === workspac
 
 // A lone task has nowhere to move, so it gets no up/down buttons.
 function canReorder(grp, task) {
-  // The count is of every workspace on the list, so it tells of this one's only without forks.
-  const more = grp.hasMore || (forkIds.value.length === 0 && grp.totalCount > 1);
-  return !props.isArchived && task.status === 'notstarted' && grp.title === 'Not Started' && (more || queueOf(grp, task).length > 1);
+  return !props.isArchived && task.status === 'notstarted' && grp.id === 'notstarted' && queueOf(grp, task).length > 1;
 }
 
 async function reorderTask(task, direction) {
-  const group = displayGroups.value.find(g => g.title === 'Not Started');
+  const group = displayGroups.value.find(g => g.id === 'notstarted');
   if (!group) return;
   const newOrder = orderForStep(queueOf(group, task), task, direction);
   if (newOrder === null) return;
