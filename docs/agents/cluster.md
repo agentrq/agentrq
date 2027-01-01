@@ -243,8 +243,12 @@ serves, and the signed calls it accepts.
   with the machine's account, decimal, in `X-AgentRQ-Cluster-Moved-To`, before
   the upgrade, and the proxy takes the connect there. It compares the trusted
   stamp, never `X-AgentRQ-User-Id`: that still names the old account where the
-  proxy brought it on. Without such a proxy, an agentrqd older than the
-  `accountMoved` message stays until it is updated.
+  proxy brought it on. Without such a proxy, the instance takes the connect.
+  Unless the machine's account is in its owned set too, it sends
+  `accountMoved` after the hello and ends the connection, without the machine
+  ever showing as online there: nobody could start an agent on it. An agentrqd
+  older than that message tries again, after up to a minute each time, until
+  it is updated.
 - **Node leases** (`controller/nodelease` on `repository/nodelease`; `app`
   only claims before `idgen.New`, starts, and releases at shutdown), on
   Postgres only: every host runs the same config, so `idgen.node`

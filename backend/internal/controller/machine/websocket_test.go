@@ -7,6 +7,7 @@ package machine
 import (
 	"context"
 	"database/sql/driver"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -16,7 +17,9 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/mustafaturan/monoflake"
 
+	"github.com/agentrq/agentrq/backend/internal/service/clusterauth"
 	"github.com/agentrq/agentrq/daemon/wire"
 )
 
@@ -482,6 +485,94 @@ func TestAMovedMachineIsLetInUnderItsFormerAccount(t *testing.T) {
 		}
 		_ = ws.Close()
 	}
+}
+
+// A machine brought here for the account it left, by a proxy that cannot bring it
+// on, is told its account and goes: its pages are another server's, so it is
+// never online here. Where they are here too, it stays.
+func TestAMovedMachineServedElsewhereIsToldAndLetGo(t *testing.T) {
+	hello := func(capabilities ...string) []byte {
+		body, _ := json.Marshal(wire.Hello{Capabilities: capabilities})
+		f, err := wire.ControlFrame(wire.Control{Op: wire.OpHello, Body: body})
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := f.Encode()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	heartbeat, _ := AccountMovedFrame("x").Encode()
+	serve := func(t *testing.T, here bool) (*Registry, *websocket.Conn) {
+		t.Helper()
+		registry := NewRegistry("pod-a")
+		h := testHandler(&liveAuth{token: "good", identity: Identity{MachineID: 7, UserID: 42, FormerUserID: 41}}, registry, nil)
+		h.Stamped = func(*http.Request) (int64, bool) { return 41, true }
+		h.Serves = func(userID int64) bool { return here && userID == 42 }
+		ws, _, err := dial(t, newServer(t, h), http.Header{"Authorization": {"Bearer good"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = ws.SetReadDeadline(time.Now().Add(5 * time.Second))
+		return registry, ws
+	}
+	send := func(t *testing.T, ws *websocket.Conn, typ int, b []byte) {
+		t.Helper()
+		if err := ws.WriteMessage(typ, b); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("one that can keep the account", func(t *testing.T) {
+		registry, ws := serve(t, false)
+		// None of these is a hello.
+		send(t, ws, websocket.TextMessage, []byte("hello"))
+		send(t, ws, websocket.BinaryMessage, []byte{1})
+		send(t, ws, websocket.BinaryMessage, heartbeat)
+		send(t, ws, websocket.BinaryMessage, hello(wire.CapabilityAccountMoved))
+		_, b, err := ws.ReadMessage()
+		if err != nil {
+			t.Fatal(err)
+		}
+		f, err := wire.Decode(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c, err := wire.ParseControl(f); err != nil || c.Op != wire.OpAccountMoved || !strings.Contains(string(c.Body), monoflake.ID(42).String()) {
+			t.Errorf("it is told %+v: %v", c, err)
+		}
+		if n := registry.Count(); n != 0 {
+			t.Errorf("%d machines are online", n)
+		}
+	})
+	t.Run("one too old to", func(t *testing.T) {
+		registry, ws := serve(t, false)
+		send(t, ws, websocket.BinaryMessage, hello())
+		// Not "going away", after which agentrqd is back at once.
+		if _, _, err := ws.ReadMessage(); !websocket.IsCloseError(err, websocket.CloseTryAgainLater) {
+			t.Errorf("it is let go with %v", err)
+		}
+		if n := registry.Count(); n != 0 {
+			t.Errorf("%d machines are online", n)
+		}
+	})
+	t.Run("by a proxy that can bring it on", func(t *testing.T) {
+		h := testHandler(&liveAuth{token: "good", identity: Identity{MachineID: 7, UserID: 42, FormerUserID: 41}}, NewRegistry("pod-a"), nil)
+		h.Stamped = func(*http.Request) (int64, bool) { return 41, true }
+		_, resp, err := dial(t, newServer(t, h), http.Header{"Authorization": {"Bearer good"}, clusterauth.HeaderFollowsMoves: {"1"}})
+		if err == nil || resp.StatusCode != http.StatusMisdirectedRequest || resp.Header.Get(clusterauth.HeaderMovedTo) != "42" {
+			t.Errorf("it is answered %+v: %v", resp, err)
+		}
+	})
+	t.Run("whose pages are here", func(t *testing.T) {
+		registry, _ := serve(t, true)
+		for end := time.Now().Add(5 * time.Second); registry.Count() != 1; time.Sleep(time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatal("it is not online")
+			}
+		}
+	})
 }
 
 func TestAccountMovedFrame(t *testing.T) {

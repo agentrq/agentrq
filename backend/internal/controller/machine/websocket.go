@@ -6,9 +6,11 @@ package machine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -68,6 +70,9 @@ const (
 	// writeWait bounds a single write. A daemon on a bad connection must not
 	// hold a goroutine forever.
 	writeWait = 10 * time.Second
+	// tellWait is how long a machine whose account is served elsewhere has to
+	// say hello, hear its account and go.
+	tellWait = 10 * time.Second
 	// pongWait is how long to wait for a daemon to answer a ping before the
 	// connection is considered dead.
 	pongWait = 2 * HeartbeatInterval
@@ -89,6 +94,9 @@ type Handler struct {
 	// Stamped is the account the cluster proxy brought the connect here for,
 	// and false for one that no trusted proxy stamped. Optional.
 	Stamped func(*http.Request) (int64, bool)
+	// Serves reports whether this server is the one that serves the account's
+	// pages. Asked only of a connect Stamped knows; needed with it.
+	Serves func(userID int64) bool
 	// OnFrame handles a frame from the daemon. Returning an error ends the
 	// connection.
 	OnFrame func(ctx context.Context, s *Session, f wire.Frame) error
@@ -162,13 +170,18 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	// Its account moved, and agentrqd names the one it left: this server serves
 	// that one, and the machine's pages may be another's. A proxy that can bring
-	// it there is told where; any other has it stay, as before.
-	if h.Stamped != nil && r.Header.Get(clusterauth.HeaderFollowsMoves) == "1" {
+	// it there is told where. Behind any other it is told itself, and stays only
+	// if its pages are here: they would show it online, and could not use it.
+	elsewhere := false
+	if h.Stamped != nil {
 		if stamped, ok := h.Stamped(r); ok && stamped != id.UserID {
-			connectLine(refuseConnect(r, "account_moved"), id).Msg("machine connection sent on")
-			w.Header().Set(clusterauth.HeaderMovedTo, strconv.FormatInt(id.UserID, 10))
-			http.Error(w, "account moved", http.StatusMisdirectedRequest)
-			return
+			if r.Header.Get(clusterauth.HeaderFollowsMoves) == "1" {
+				connectLine(refuseConnect(r, "account_moved"), id).Msg("machine connection sent on")
+				w.Header().Set(clusterauth.HeaderMovedTo, strconv.FormatInt(id.UserID, 10))
+				http.Error(w, "account moved", http.StatusMisdirectedRequest)
+				return
+			}
+			elsewhere = !h.Serves(id.UserID)
 		}
 	}
 
@@ -176,6 +189,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ws, err := upgrader.Upgrade(w, r, http.Header{wire.AcceptsHeader: {"1"}})
 	if err != nil {
 		// Upgrade has already written its own response.
+		return
+	}
+	if elsewhere {
+		connectLine(refuseConnect(r, "account_elsewhere"), id).Msg("machine connection told its account and closed")
+		tellAccount(&wsConn{ws: ws}, id)
 		return
 	}
 
@@ -195,6 +213,51 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	connectLine(audit.RequestSuccess(r, audit.MachineConnect, audit.ActorMachine, audit.RequestSourceAPI), id).Msg("machine connected")
 	h.run(session, ws, conn)
 	connectLine(audit.RequestSuccess(r, audit.MachineDisconnect, audit.ActorMachine, audit.RequestSourceAPI), id).Msg("machine disconnected")
+}
+
+// tellAccount tells a machine the account it is in now and ends the connection,
+// which was never the machine's: nothing shows it online. An agentrqd too old to
+// keep the account tries again, and waits longer each time, as no ping of its
+// was answered and it is not told the server is going away.
+func tellAccount(conn *wsConn, id Identity) {
+	defer func() { _ = conn.Close() }()
+	ws := conn.ws
+	ws.SetReadLimit(maxFrame)
+	_ = ws.SetReadDeadline(time.Now().Add(tellWait))
+	for {
+		typ, data, err := ws.ReadMessage()
+		// It has closed its end, or did not in time.
+		if err != nil {
+			return
+		}
+		hello, ok := helloIn(typ, data)
+		if !ok {
+			continue
+		}
+		// A write that fails is seen by the next read.
+		if slices.Contains(hello.Capabilities, wire.CapabilityAccountMoved) {
+			_ = conn.Send(AccountMovedFrame(monoflake.ID(id.UserID).String()))
+			continue
+		}
+		_ = ws.SetWriteDeadline(time.Now().Add(writeWait))
+		_ = ws.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseTryAgainLater, "account moved"))
+	}
+}
+
+// helloIn is the hello a message carries, and false for any other message.
+func helloIn(typ int, data []byte) (hello wire.Hello, ok bool) {
+	if typ != websocket.BinaryMessage {
+		return hello, false
+	}
+	f, err := wire.Decode(data)
+	if err != nil {
+		return hello, false
+	}
+	c, err := wire.ParseControl(f)
+	if err != nil || c.Op != wire.OpHello {
+		return hello, false
+	}
+	return hello, json.Unmarshal(c.Body, &hello) == nil
 }
 
 // refuseConnect starts the line of a refused agentrqd connection. reason is a

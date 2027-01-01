@@ -1366,6 +1366,7 @@ func New(cfg Config) (*App, error) {
 			stamped, ok := clusteraccount.Stamped(r)
 			return accountIDs.Current(stamped), ok
 		},
+		Serves:  func(userID int64) bool { return cluster != nil && cluster.owned.Owns(userID) },
 		OnFrame: daemonFrames(machineRelay, sessionEnds{crudCtrl, acpV1Hub.SessionEnded}, toAccount, newRestarter(cfg, crudCtrl, launcher, closed.Closed), terminalTexts),
 		Gone:    func(machineID int64) { terminalTexts.Disconnected(machineID) },
 	}))
