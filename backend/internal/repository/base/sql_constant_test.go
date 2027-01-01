@@ -65,6 +65,7 @@ var dynamicSQL = map[string]string{
 	"moveTaskLatencyRollups:table":                       "the three latency table constants",
 	"giveTaskLatencyRollups:table":                       "the three latency table constants",
 	"addTaskLatencyRollups:table":                        "latency table constants from its caller",
+	"rekeyMovedNotes:values":                             "the ? placeholders of two values a task, repeated",
 	"followRows:id":                                      "rowID, a per-database constant",
 	"followRows:where":                                   "a condition its callers pass as a literal",
 	"FollowAccountMove:table":                            "the rollup table names in telemetryRollupTables, and the three latency table constants",
