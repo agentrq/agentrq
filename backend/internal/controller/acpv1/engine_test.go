@@ -111,6 +111,7 @@ type recorder struct {
 	heldVerdict  string                        // and the answer held on it
 	keysAsked    []string                      // what TakenRequest was asked for
 	takenAsks    []agentlink.PermissionRequest // as TakenRequest was asked for them
+	moved        []int64                       // tasks whose turn TurnMoves recorded
 	leftClosed   int                           // times CloseLeftTurns was called
 	unmovable    bool                          // no turn is listed: a person took the tasks from the agent
 	agentClosed  bool                          // CutAgentTurns lists nothing: the agent completed the tasks
@@ -589,6 +590,12 @@ func (r *recorder) AgentLeftRequest(_ context.Context, _, requestID string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.leftRequests = append(r.leftRequests, requestID)
+}
+
+func (r *recorder) TurnMoves(_ context.Context, t agentlink.CutTurn) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.moved = append(r.moved, t.TaskID)
 }
 
 func (r *recorder) LeaveTurn(_ string, taskID int64) {

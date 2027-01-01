@@ -46,6 +46,8 @@ type cardMetadata struct {
 	ExpiresAt     time.Time      `json:"expiresAt"`
 	Content       map[string]any `json:"content"`
 	TurnStartedAt string         `json:"turnStartedAt"`
+	MovedTurn     string         `json:"movedTurn"`
+	TakenOverAt   time.Time      `json:"takenOverAt"`
 	Held          bool           `json:"heldForAgent"`
 	Expired       bool           `json:"expired"`
 	AskedAgain    bool           `json:"askedAgain"`
@@ -497,7 +499,8 @@ func (ps *WorkspaceServer) adoptFooter(ctx context.Context, linkID string, t age
 	if cardOf(footer).TurnStartedAt != "" || ps.updateMessageMetadata == nil {
 		return
 	}
-	update := map[string]any{MessageMetadataTurnStartedAt: nowFunc().UTC().Format(time.RFC3339Nano), MessageMetadataSessionEnded: false}
+	now := nowFunc().UTC().Format(time.RFC3339Nano)
+	update := map[string]any{MessageMetadataTurnStartedAt: now, messageMetadataTakenOver: now, MessageMetadataSessionEnded: false}
 	if err := ps.updateMessageMetadata(ctx, t.TaskID, footer.ID, update); err != nil {
 		zlog.Warn().Err(err).Int64("task_id", t.TaskID).Msg("could not mark a turn taken over as running")
 	}
@@ -521,6 +524,35 @@ func (ps *WorkspaceServer) LeaveTurn(linkID string, taskID int64) {
 	ps.agentTelemetryMessagesMu.Lock()
 	delete(ps.agentTelemetryMessages, key)
 	ps.agentTelemetryMessagesMu.Unlock()
+}
+
+// messageMetadataMoved is the turn a server handed on as it went away or let
+// the account go, as turnMark names it: on the turn's footer, for whoever finds
+// that nobody took the turn over.
+const messageMetadataMoved = "movedTurn"
+
+// messageMetadataTakenOver is when a turn was taken over whose footer had
+// ended: a note from before is on how it was lost then.
+const messageMetadataTakenOver = "takenOverAt"
+
+// turnMark names a turn as its holder has it: carried on or taken over, it is
+// another.
+func turnMark(t agentlink.CutTurn) string { return fmt.Sprintf("%s.%d", t.Token(), t.CarryOns) }
+
+// TurnMoves records that the turn t is cut off by its server going away, or
+// letting the account go. Called before LeaveTurn, which lets go of the footer.
+func (ps *WorkspaceServer) TurnMoves(ctx context.Context, t agentlink.CutTurn) {
+	ps.agentTelemetryMessagesMu.RLock()
+	footer, known := ps.agentTelemetryMessages[agentTelemetryMessageKey(t.TaskID, agentTelemetryKindUsage)]
+	ps.agentTelemetryMessagesMu.RUnlock()
+	if !known || ps.updateMessageMetadata == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, sessionEndedUpdateTimeout)
+	defer cancel()
+	if err := ps.updateMessageMetadata(ctx, t.TaskID, footer, map[string]any{messageMetadataMoved: turnMark(t)}); err != nil {
+		zlog.Warn().Err(err).Int64("task_id", t.TaskID).Msg("could not record that a turn moves to another server")
+	}
 }
 
 // HolderOfTurn is who the task's turn is marked as run by, as t's runner asks.
@@ -625,21 +657,59 @@ func (ps *WorkspaceServer) CloseLeftTurns(ctx context.Context) {
 	}
 }
 
-// noteTurnLost is posted for a turn nobody took over in a task its agent had
-// closed or blocked: no carry-on finishes what it was saying.
-const noteTurnLost = "⚠️ The agent stopped: AgentRQ moved to another server, and this turn was cut off. Reply to have it go on."
+// The notes posted for a turn nobody took over in a task its agent had closed or
+// blocked: no carry-on finishes what it was saying. A server that was killed
+// records nothing, so its turns get noteTurnCut.
+const (
+	noteTurnMoved     = "⚠️ The agent stopped: AgentRQ moved to another server, and this turn was cut off. Reply to have it go on."
+	noteTurnRestarted = "⚠️ The agent stopped: AgentRQ restarted, and this turn was cut off. Reply to have it go on."
+	noteTurnCut       = "⚠️ The agent stopped: its connection to AgentRQ was lost, and this turn was cut off. Reply to have it go on."
+)
 
-// tellTurnLost says that a turn of the task was cut off, unless somebody took
-// the task from its agent: they ended it.
+// lostTurnNote is what the task is still to be told of its cut turn t, "" for
+// nothing: it has a note from the turn on why the agent stopped. An ended footer
+// alone is no such word, as CloseCutTurn and a message skipped behind the turn
+// end it too; nor is a note from before the turn was taken over.
+func (ps *WorkspaceServer) lostTurnNote(t agentlink.CutTurn, task entity.Task) string {
+	moved, ended, noted, since := false, false, time.Time{}, t.Since()
+	for _, m := range oldestFirst(task) {
+		if c := cardOf(m); c.Type == MessageTypeAgentUsage {
+			moved = moved || c.MovedTurn == turnMark(t)
+			ended = c.TurnStartedAt == ""
+			if c.TakenOverAt.After(since) {
+				since = c.TakenOverAt
+			}
+		}
+		if m.Sender == "agent" && m.CreatedAt.After(noted) && strings.HasPrefix(m.Text, agentlink.NotePrefix+"stopped") {
+			noted = m.CreatedAt
+		}
+	}
+	switch {
+	case moved && ps.routed:
+		return noteTurnMoved
+	case moved:
+		return noteTurnRestarted
+	case ended && !noted.Before(since):
+		return ""
+	}
+	return noteTurnCut
+}
+
+// tellTurnLost says that a turn of the task was cut off, unless the task says
+// so already, or somebody took it from its agent: they ended it.
 func (ps *WorkspaceServer) tellTurnLost(ctx context.Context, m agentlink.MarkedTurn, t entity.Task) {
 	if t.Status == "notstarted" {
 		return // it is offered whole again
+	}
+	note := ps.lostTurnNote(m.Turn, t)
+	if note == "" {
+		return
 	}
 	if closing, _ := ps.takenBy(ctx, t.ID); closing != 0 {
 		return
 	}
 	ctx = entity.WithTaskAgent(ctx, entity.TaskAgent{ID: m.AgentID})
-	if _, err := ps.reply(ctx, monoflake.ID(t.ID).String(), noteTurnLost, nil, nil); err != nil {
+	if _, err := ps.reply(ctx, monoflake.ID(t.ID).String(), note, nil, nil); err != nil {
 		zlog.Warn().Err(err).Int64("task_id", t.ID).Msg("could not say that a turn was cut off")
 	}
 }

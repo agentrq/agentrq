@@ -24,6 +24,7 @@ const (
 	noteProcessExited   = "⚠️ The agent stopped: its process exited."
 	noteConnectionLost  = "⚠️ The agent stopped: the connection to its machine was lost."
 	noteGatewayShutDown = "⚠️ The agent stopped: its gateway was shut down."
+	noteRestarted       = "⚠️ The agent stopped: AgentRQ restarted."
 	noteErrorPrefix     = "⚠️ The agent hit an error: "
 	noteReplyToRestart  = "\n\nReply to start the agent again." // follows an error
 	noteLoggedOut       = "⚠️ The agent logged out: its next session asks for a login again."
