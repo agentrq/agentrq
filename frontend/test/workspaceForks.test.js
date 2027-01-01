@@ -5,6 +5,10 @@
 import { describe, it, expect, vi } from 'vitest';
 
 import {
+  inactiveForks,
+  mergeForksConfirmMessage,
+  mergedForksMessage,
+  keptFoldersMessage,
   MAX_WORKSPACE_NAME,
   canFork,
   defaultForkName,
@@ -181,7 +185,7 @@ describe('merge wording', () => {
 function setup(over = {}) {
   const router = { push: vi.fn() };
   const store = { workspaces: [parent, fork], fetchWorkspaces: vi.fn(() => Promise.resolve()) };
-  const toasts = { notifySuccess: vi.fn(), notifyError: vi.fn() };
+  const toasts = { notifySuccess: vi.fn(), notifyInfo: vi.fn(), notifyError: vi.fn() };
   const deps = {
     forkWorkspace: vi.fn(() => Promise.resolve({ workspace: { id: 'f9', name: 'ops fork' } })),
     mergeFork: vi.fn(() => Promise.resolve({ parentId: 'p1', movedTasks: 2 })),
@@ -329,5 +333,108 @@ describe('useForkActions: merging', () => {
     expect(deps.mergeFork).not.toHaveBeenCalled();
     actions.cancelMerge();
     expect(actions.state.merging).toBe(null);
+  });
+});
+
+describe('merging the inactive forks of a workspace', () => {
+  const f = (id, over = {}) => ({ id, name: `ops-${id}`, forkOfId: 'p1', ...over });
+
+  it('takes the forks that are offline with nothing unfinished, by name', () => {
+    const list = [parent, f('f10'), f('f2'), f('on', { agentConnected: true }), f('busy', { unfinishedTasks: 1 }), f('other', { forkOfId: 'p2' })];
+    expect(inactiveForks(parent, list).map((w) => w.id)).toEqual(['f2', 'f10']);
+    expect(inactiveForks(parent)).toEqual([]);
+    expect(inactiveForks(null, list)).toEqual([]);
+  });
+
+  it('says what happens to the tasks and the folders', () => {
+    const dir = { workingDirectory: '/f' };
+    expect(mergeForksConfirmMessage([f('a')], 'ops')).toBe('1 inactive fork is removed, and its tasks move back to ops.');
+    expect(mergeForksConfirmMessage([f('a', dir), f('b')], 'ops')).toBe(
+      '2 inactive forks are removed, and their tasks move back to ops. Folders on the machines are left as they are.');
+    expect(mergeForksConfirmMessage([f('a', dir)], 'ops', true)).toMatch(/deleted with any uncommitted changes, and their git branches are kept\. A folder that cannot be deleted now is left as it is\.$/);
+  });
+
+  it('says what was merged, and how many folders were kept', () => {
+    expect(mergedForksMessage({ merged: 1, movedTasks: 1 }, 'ops')).toBe('Merged 1 fork into ops: 1 task moved back');
+    expect(mergedForksMessage({ merged: 2, movedTasks: 0 }, 'ops')).toBe('Merged 2 forks into ops: 0 tasks moved back');
+    expect(keptFoldersMessage(1)).toBe('1 folder could not be deleted and was kept');
+    expect(keptFoldersMessage(2)).toBe('2 folders could not be deleted and were kept');
+  });
+
+  function open(forks, over) {
+    const all = setup(over);
+    all.store.workspaces = [parent, ...forks];
+    all.actions.startMergeForks(parent);
+    return all;
+  }
+  const refusal = (message, status) => Object.assign(new Error(message), { status });
+
+  it('opens on the inactive forks only, not at all without one, and cancels', () => {
+    const { actions } = open([f('a'), f('b', { agentConnected: true })]);
+    expect(actions.state.mergingForks.forks.map((w) => w.id)).toEqual(['a']);
+    actions.cancelMergeForks();
+    expect(actions.state.mergingForks).toBe(null);
+    expect(open([f('b', { agentConnected: true })]).actions.state.mergingForks).toBe(null);
+  });
+
+  it('merges each, keeps the folders unless told, and goes to the parent', async () => {
+    const { actions, deps, toasts, router, store } = open([f('a', { workingDirectory: '/a' }), f('b')]);
+    expect(await actions.confirmMergeForks()).toEqual({ merged: 2, movedTasks: 4, keptFolders: 0, failed: [] });
+    expect(deps.mergeFork.mock.calls).toEqual([['a', { deleteFolder: false }], ['b', { deleteFolder: false }]]);
+    expect(toasts.notifySuccess).toHaveBeenCalledWith('Merged 2 forks into ops: 4 tasks moved back');
+    expect(toasts.notifyInfo).not.toHaveBeenCalled();
+    expect(toasts.notifyError).not.toHaveBeenCalled();
+    expect(store.fetchWorkspaces).toHaveBeenCalledTimes(1);
+    expect(router.push).toHaveBeenCalledExactlyOnceWith('/workspaces/p1');
+    expect(actions.state).toMatchObject({ mergingForks: null, busy: false });
+  });
+
+  it('merges without deleting a folder that cannot be deleted, and asks for none where there is none', async () => {
+    const mergeFork = vi.fn(async (id, { deleteFolder }) => {
+      if (id === 'a' && deleteFolder) throw refusal('its machine is offline', 409);
+      return { parentId: 'p1' };
+    });
+    const { actions, toasts } = open([f('a', { workingDirectory: '/a' }), f('b', { workingDirectory: '/b' }), f('c')], { mergeFork });
+    await actions.confirmMergeForks(true);
+    expect(mergeFork.mock.calls).toEqual([
+      ['a', { deleteFolder: true }], ['a', { deleteFolder: false }], ['b', { deleteFolder: true }], ['c', { deleteFolder: false }],
+    ]);
+    expect(toasts.notifySuccess).toHaveBeenCalledWith('Merged 3 forks into ops: 0 tasks moved back');
+    expect(toasts.notifyInfo).toHaveBeenCalledExactlyOnceWith('1 folder could not be deleted and was kept');
+  });
+
+  it('names each fork that failed and still merges the rest', async () => {
+    const mergeFork = vi.fn(async (id) => {
+      if (id === 'a') throw refusal('1 task in this fork is not finished', 409);
+      if (id === 'b') throw refusal('Failed to merge fork', 500);
+      return { movedTasks: 1 };
+    });
+    const dir = { workingDirectory: '/x' };
+    const { actions, toasts, router } = open([f('a', dir), f('b', dir), f('c', dir)], { mergeFork });
+    await actions.confirmMergeForks(true);
+    expect(mergeFork.mock.calls.map(([id]) => id)).toEqual(['a', 'a', 'b', 'c']);
+    expect(toasts.notifyError).toHaveBeenCalledWith(
+      '2 forks not merged. ops-a: 1 task in this fork is not finished; ops-b: Failed to merge fork');
+    expect(router.push).toHaveBeenCalledWith('/workspaces/p1');
+  });
+
+  it('leaves a fork whose agent came online since, and stays put when none was merged', async () => {
+    const { actions, deps, toasts, router, store } = open([f('a')]);
+    store.workspaces = [parent, f('a', { agentConnected: true })];
+    await actions.confirmMergeForks();
+    expect(deps.mergeFork).not.toHaveBeenCalled();
+    expect(toasts.notifyError).toHaveBeenCalledWith('1 fork not merged. ops-a: it is no longer inactive');
+    expect(toasts.notifySuccess).not.toHaveBeenCalled();
+    expect(router.push).not.toHaveBeenCalled();
+  });
+
+  it('does nothing without a dialog open, or while busy', async () => {
+    const { actions, deps } = open([f('a')]);
+    actions.state.busy = true;
+    expect(await actions.confirmMergeForks()).toBe(null);
+    actions.state.busy = false;
+    actions.cancelMergeForks();
+    expect(await actions.confirmMergeForks()).toBe(null);
+    expect(deps.mergeFork).not.toHaveBeenCalled();
   });
 });

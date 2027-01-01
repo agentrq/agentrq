@@ -3,13 +3,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 import { computed, reactive } from 'vue';
-import { canFork, isFork, mergeBlockedReason, parentName } from './useWorkspaceForks';
+import { canFork, inactiveForks, isFork, mergeBlockedReason, parentName } from './useWorkspaceForks';
 
 /**
  * What a right-click on a sidebar workspace offers.
  *
  * The same shape as `useTaskContextMenu`, so `ContextMenu.vue` draws both. A
- * workspace offers Fork; a fork offers a new task of its own, its agent's
+ * workspace offers Fork, and Merge forks once it has some; a fork offers a new task of its own, its agent's
  * terminal or a start of it, and Merge instead of Fork, because a fork cannot have forks of its
  * own and merging is the only way out of one. An archived workspace offers none
  * of them, so its menu is empty and never opens.
@@ -24,7 +24,8 @@ export const BUILT_IN_ITEMS = [{ key: 'fork', label: 'Fork workspace' }];
  * Merge is listed even while blocked, disabled with the reason beside it: a
  * menu that silently lacked it would leave somebody looking for the way out.
  * The terminal likewise, but Start agent takes its place while the fork's agent
- * is offline and has none; `terminal` is its `{ to, loading }`.
+ * is offline and has none; `terminal` is its `{ to, loading }`. Merge forks is
+ * disabled the same way while no fork is inactive.
  */
 export function workspaceMenuItems(ws, workspaces = [], { to = '', loading = false } = {}) {
   if (isFork(ws)) {
@@ -39,7 +40,15 @@ export function workspaceMenuItems(ws, workspaces = [], { to = '', loading = fal
       detail: reason,
     }];
   }
-  return canFork(ws) ? [...BUILT_IN_ITEMS] : [];
+  if (!canFork(ws)) return [];
+  if (!workspaces.some((w) => isFork(w) && String(w.forkOfId) === String(ws.id))) return [...BUILT_IN_ITEMS];
+  const none = inactiveForks(ws, workspaces).length === 0;
+  return [...BUILT_IN_ITEMS, {
+    key: 'mergeForks',
+    label: 'Merge forks',
+    disabled: none,
+    detail: none ? 'Every fork is online or has unfinished tasks' : '',
+  }];
 }
 
 /**

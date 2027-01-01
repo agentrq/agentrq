@@ -24,6 +24,14 @@ describe('workspaceMenuItems', () => {
     expect(BUILT_IN_ITEMS).toEqual([{ key: 'fork', label: 'Fork workspace' }]);
   });
 
+  it('offers Merge forks on a workspace with forks, disabled with the reason while none is inactive', () => {
+    expect(workspaceMenuItems(parent, [parent, fork])).toEqual([...BUILT_IN_ITEMS, { key: 'mergeForks', label: 'Merge forks', disabled: false, detail: '' }]);
+    const none = { key: 'mergeForks', label: 'Merge forks', disabled: true, detail: 'Every fork is online or has unfinished tasks' };
+    expect(workspaceMenuItems(parent, [parent, { ...fork, agentConnected: true }])[1]).toEqual(none);
+    expect(workspaceMenuItems(parent, [parent, { ...fork, unfinishedTasks: 1 }])[1]).toEqual(none);
+    expect(workspaceMenuItems({ id: 'w1', name: 'web' }, [parent, fork])).toEqual(BUILT_IN_ITEMS);
+  });
+
   it('offers a new task, and Merge instead of Fork, on a fork, named for the parent', () => {
     expect(workspaceMenuItems(fork)).toEqual([NEW_TASK, START, { key: 'merge', label: 'Merge into ops', disabled: false, detail: '' }]);
   });

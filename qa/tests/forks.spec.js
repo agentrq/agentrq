@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 import { test, expect } from '../lib/fixtures.js'
-import { forkWorkspace, getTask, mergeFork, nextResponse, setTaskStatus, unique, watchTraffic } from '../lib/app.js'
+import { createTask, forkWorkspace, getTask, mergeFork, nextResponse, setTaskStatus, unique, watchTraffic } from '../lib/app.js'
 
 // Opens the sidebar if it is folded to icons, so the workspace rows show.
 async function openSidebar(page) {
@@ -123,5 +123,42 @@ test('a fork made and merged outside the page appears and disappears in its side
   await mergeFork(page, fork.id)
   await expect(row, 'the merged fork leaves the sidebar without a reload').toHaveCount(0)
 
+  traffic.expectClean()
+})
+
+// Merge forks, in the parent's own menu, takes the forks with nothing
+// unfinished and leaves the others.
+test('a workspace\'s inactive forks merge back together from its menu, and a fork with an unfinished task stays', async ({ page, workspace: parent }) => {
+  // Three forks, at two workspaces a minute.
+  test.setTimeout(240_000)
+  const traffic = watchTraffic(page)
+  const done = await forkWorkspace(page, parent.id, unique('bulk-done'))
+  const empty = await forkWorkspace(page, parent.id, unique('bulk-empty'))
+  const busy = await forkWorkspace(page, parent.id, unique('bulk-busy'))
+  const finished = await createTask(page, done.id, 'finished in a fork', 'completed', { assignee: 'human' })
+  const open = await createTask(page, busy.id, 'still open in a fork', 'ongoing', { assignee: 'human' })
+  await page.goto(`/workspaces/${parent.id}`)
+  await openSidebar(page)
+
+  await openRowMenu(page, parent.name)
+  const item = page.getByRole('menuitem', { name: 'Merge forks' })
+  await expect(item, 'Merge forks is offered while a fork is inactive').toBeEnabled()
+  await item.click()
+  await expect(page.getByTestId('merge-forks-list').getByRole('listitem'), 'only the inactive forks are listed').toHaveText([done.name, empty.name])
+  await page.getByRole('button', { name: 'Merge', exact: true }).click()
+  await expect(page.getByText(`Merged 2 forks into ${parent.name}: 1 task moved back`)).toBeVisible()
+
+  const row = (name) => page.locator('[data-test="sidebar-fork"]').filter({ has: page.getByRole('button', { name: `${name} actions`, exact: true }) })
+  await expect(row(done.name)).toHaveCount(0)
+  await expect(row(empty.name)).toHaveCount(0)
+  await expect(row(busy.name), 'the fork with an unfinished task is left').toBeVisible()
+  expect((await getTask(page, parent.id, finished.id)).status(), 'the merged fork\'s task, read from the parent').toBe(200)
+
+  await openRowMenu(page, parent.name)
+  await expect(item, 'greyed out with no inactive fork left').toBeDisabled()
+  await page.keyboard.press('Escape')
+
+  await setTaskStatus(page, busy.id, open.id, 'completed')
+  await mergeFork(page, busy.id)
   traffic.expectClean()
 })
