@@ -45,8 +45,13 @@ export const NOTICE_LINES = Object.freeze([
 /** The first line on its own, which is what identifies a notice as ours. */
 export const NOTICE = NOTICE_LINES[0]
 
-/** The first line with any year; `--fix` brings an earlier one to this year's in place. */
-const ANY_YEAR = new RegExp(NOTICE.replace(/[.]/g, '\\.').replace(/\d{4}/, '\\d{4}'))
+const YEAR = NOTICE.match(/\d{4}/)[0]
+
+/** A notice's first line from another year, with this year; any other line as it is. */
+const thisYear = (line) => {
+  const dated = line.replace(/\d{4}/, YEAR)
+  return dated.includes(NOTICE) ? dated : line
+}
 
 /**
  * The licence line, on the AGPL parts of the repository. The daemon, the
@@ -157,7 +162,7 @@ export function withNotice(contents, path) {
   // Only the head, where a notice is: further down it is a mention. A branch
   // opened last year brings files with last year's line.
   const lines = original.split('\n')
-  const text = [...lines.slice(0, 8).map((line) => line.replace(ANY_YEAR, NOTICE)), ...lines.slice(8)].join('\n')
+  const text = [...lines.slice(0, 8).map(thisYear), ...lines.slice(8)].join('\n')
   if (carriesNotice(text, path)) return text
 
   // A notice with the AGPL-only line is upgraded in place, and one written
