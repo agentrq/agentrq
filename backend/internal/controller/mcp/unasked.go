@@ -77,12 +77,12 @@ func (ps *WorkspaceServer) RefuseUnchecked(ctx context.Context, sessionID string
 		return false
 	}
 	ctx = context.WithoutCancel(ctx)
-	ps.forgetLastAnswer(sessionID, msg.Params)
+	replaced := ps.forgetLastAnswer(sessionID, msg.Params)
 	// Only its own, on the same task: a sender who cannot be checked is shown
 	// to be nobody else.
 	taskID := cmp.Or(monoflake.IDFromBase62(msg.Params.TaskID).Int64(), ps.lastTaskOf(sessionID))
 	call, _, filed, older := ps.fileCall(ctx, sessionID, taskID, msg.Params, true)
-	for _, c := range older {
+	for _, c := range append(older, replaced...) {
 		ps.closeCall(ctx, c) // of another command or task under this id
 	}
 	if !filed {

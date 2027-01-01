@@ -640,6 +640,40 @@ func TestAnAnswerAsAnotherCommandComes(t *testing.T) {
 	got.wantOnlyHeard(t, "")
 }
 
+// A command that comes late under the id of one that waits closes that one,
+// whether its session's requests move before it is filed or after.
+func TestALateCommandClosesTheOneItReplaces(t *testing.T) {
+	for name, moves := range map[string]bool{"moved as it is filed": true, "not moved yet": false} {
+		t.Run(name, func(t *testing.T) {
+			c := newCards(t)
+			ctx := withToken(tokenOf("", 1))
+			old := lostID{"old", agentKey(ctx)}
+			c.ask("old", inTask(bash("r", "ls"), 42))
+			ls := callNamed(c.ps, "r")
+			ls.key = old.key
+			// An answer to it is on its way.
+			c.ps.unheard = []*unheardVerdict{{sessID: "old", requestID: "r", call: ls}}
+			c.ps.gone = map[lostID]*goneSession{old: {next: "new", moved: true}}
+			p := inTask(bash("r", "pwd"), 42)
+			replaced := c.ps.forgetLastAnswer("old", p)
+			if !c.ps.replaced(ls) {
+				t.Error("the older one can be answered")
+			}
+			if moves {
+				c.ps.moveRequests([]lostID{old}, "new")
+			}
+			c.ps.fileAndAsk(ctx, "old", 42, p, replaced, clientIdentity{})
+			c.want(t, 42, "cancelled pending")
+			if pwd := callNamed(c.ps, "r"); pwd == nil || pwd.p.InputPreview != "pwd" || pwd.session != "new" || c.ps.replaced(pwd) {
+				t.Errorf("%+v waits", pwd)
+			}
+			if c.ps.unheardLen() != 0 {
+				t.Error("the answer to the older one is still listed")
+			}
+		})
+	}
+}
+
 // A late copy stays on the task its request is shown on, though the lost
 // session's own goes on by now.
 func TestALateCopyStaysOnItsCard(t *testing.T) {
@@ -750,12 +784,7 @@ func TestWhatASessionThatReplacesLostOnesTakesOver(t *testing.T) {
 		{sessID: "old", requestID: "2", call: call("", "k", "2", "")}, {sessID: "old", requestID: "5", call: call("", "other", "5", "")},
 		{sessID: "old", requestID: "6"},
 	}
-	// Another command came under its id on the session it leaves, not filed yet.
-	r.ps.calls[0].asks, r.ps.calls[0].replacedAt = 1, 1
 	r.ps.moveRequests([]lostID{{"old", "k"}, {"older", "k"}}, "new")
-	if r.ps.replaced(r.ps.calls[0]) {
-		t.Error("a request that moved cannot be answered")
-	}
 	var asked, missed []string
 	for _, c := range r.ps.calls {
 		asked = append(asked, c.session)
