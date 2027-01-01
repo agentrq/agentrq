@@ -110,7 +110,7 @@ func mayMove(*gorm.DB) error { return nil }
 func unusedSupervisor(base.Tx, int64) (bool, error) { return false, nil }
 
 func (e *moveEnv) move() error {
-	return e.c.MoveAccount(context.Background(), entity.MoveAccountRequest{UserID: movingFrom, ToUserID: movingTo, SupervisorName: "supervisor (Acme)", By: "test"}, mayMove, unusedSupervisor)
+	return e.c.MoveAccount(context.Background(), entity.MoveAccountRequest{UserID: movingFrom, ToUserID: movingTo, SupervisorName: "supervisor (Acme)", By: "test"}, mayMove, MoveAsks{Used: unusedSupervisor})
 }
 
 func (e *moveEnv) state(t *testing.T) entity.AccountMove {
@@ -215,7 +215,7 @@ func TestMoveAccount_IsRefusedBeforeAnythingStops(t *testing.T) {
 	e := newMoveEnv(t)
 	no := errors.New("no")
 	ask := func(from, to int64, allowed base.AccountCheck) error {
-		return e.c.MoveAccount(context.Background(), entity.MoveAccountRequest{UserID: from, ToUserID: to, SupervisorName: "old"}, allowed, unusedSupervisor)
+		return e.c.MoveAccount(context.Background(), entity.MoveAccountRequest{UserID: from, ToUserID: to, SupervisorName: "old"}, allowed, MoveAsks{Used: unusedSupervisor})
 	}
 	for name, tc := range map[string]struct {
 		got, want error
@@ -234,7 +234,7 @@ func TestMoveAccount_IsRefusedBeforeAnythingStops(t *testing.T) {
 	}
 	for _, name := range []string{"", " ", strings.Repeat("é", maxWorkspaceNameRunes+1), " supervisor"} {
 		req := entity.MoveAccountRequest{UserID: movingFrom, ToUserID: movingTo, SupervisorName: name}
-		if err := e.c.MoveAccount(context.Background(), req, mayMove, unusedSupervisor); !errors.Is(err, errSupervisorName) {
+		if err := e.c.MoveAccount(context.Background(), req, mayMove, MoveAsks{Used: unusedSupervisor}); !errors.Is(err, errSupervisorName) {
 			t.Errorf("with the other supervisor called %q: %v", name, err)
 		}
 	}
@@ -310,8 +310,8 @@ func (r *failingMoves) KeepAccountMove(ctx context.Context, userID int64, holder
 	return cmp.Or(r.keep, r.Repository.KeepAccountMove(ctx, userID, holder, until))
 }
 
-func (r *failingMoves) StopAccountAgents(ctx context.Context, userID int64) ([]model.AccountAgent, error) {
-	agents, err := r.Repository.StopAccountAgents(ctx, userID)
+func (r *failingMoves) StopAccountAgents(ctx context.Context, userID int64, also []int64) ([]model.AccountAgent, error) {
+	agents, err := r.Repository.StopAccountAgents(ctx, userID, also)
 	return agents, cmp.Or(r.stop, err)
 }
 

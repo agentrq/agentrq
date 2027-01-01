@@ -42,6 +42,8 @@ type AccountMoveRequest struct {
 	// asked for those that are not to be; nil for none.
 	Merges []WorkspaceMerge
 	Apart  MergesApart
+	// NextID makes the id of a memory.
+	NextID func() int64
 }
 
 // WorkspaceMerge is two workspaces of one name that an account's move makes
@@ -67,6 +69,10 @@ type MovedAccount struct {
 	RenamedWorkspaceID int64
 	// Renamed are the rows whose name the other account had too.
 	Renamed []RenamedRow
+	// Merged are the workspaces that took another in, and SlackLinks the links
+	// of those taken in that ended.
+	Merged     []WorkspaceMerge
+	SlackLinks []SlackWorkspaceLink
 	// GitLab is the connection the account left, where the other has its own.
 	GitLab *GitLabConnection
 }

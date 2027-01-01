@@ -42,3 +42,14 @@ func Owner(ctx context.Context, repo base.Repository) func(string) int64 {
 		return owner
 	}
 }
+
+// Merged are the workspaces merged into one, none when that cannot be read.
+func Merged(ctx context.Context, repo base.Repository) func(int64) []int64 {
+	return func(workspaceID int64) []int64 {
+		ids, err := repo.MergedWorkspaceIDs(ctx, 0, workspaceID)
+		if err != nil {
+			zlog.Error().Err(err).Msg("Could not read which workspaces were merged into one")
+		}
+		return ids
+	}
+}

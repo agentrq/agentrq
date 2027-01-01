@@ -218,6 +218,15 @@ func LoadAttachment(svc Service, userID, workspaceID int64, a AttachmentRef) ([]
 	if OwnsFlat(svc, userID, a.ID) {
 		return svc.LoadRaw(a.ID)
 	}
+	if s, ok := svc.(interface{ Merged(int64) []int64 }); ok && a.Link == "" && NoFile(failed) {
+		for _, other := range s.Merged(workspaceID) {
+			for _, key := range a.Keys(other) {
+				if data, err := svc.LoadRaw(key); err == nil {
+					return data, nil
+				}
+			}
+		}
+	}
 	return nil, failed
 }
 

@@ -18,6 +18,7 @@ var (
 	ErrMoveImportRunning = &MoveError{Message: "An import is still running in one of the two accounts. Wait for it to end, then move"}
 	ErrMoveExportRunning = &MoveError{Message: "An export is still being written in one of the two accounts. Wait for it to end, then move"}
 	ErrMoveOlderServer   = &MoveError{Message: "AgentRQ is being updated. Try again in a few minutes"}
+	ErrMoveAgentStarted  = &MoveError{Message: "An agent was started while the others were being stopped, so nothing was moved. Try again"}
 	ErrMergesChanged     = &MoveError{Message: "The workspaces that would be merged have changed since you looked. Look at the new list, then move"}
 	ErrMergeNotKnown     = &MoveError{Message: "Something on this server cannot merge workspaces yet, so nothing can be moved. Ask whoever runs it to update AgentRQ"}
 	ErrMoveInterrupted   = &MoveError{Message: "The move was interrupted before anything was moved. Start it again"}
@@ -55,6 +56,8 @@ type MovedAccount struct {
 	// DeletedWorkspaceID is the other account's supervisor nobody had used, and
 	// RenamedWorkspaceID the one that was; 0 for none.
 	DeletedWorkspaceID, RenamedWorkspaceID int64
+	// Merged are the workspaces that took another in.
+	Merged []WorkspaceMerge
 	// Renamed is how many things go by another name, as both had one of it.
 	Renamed int
 }

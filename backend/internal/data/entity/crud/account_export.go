@@ -101,8 +101,20 @@ type (
 		TaskBlockers []AccountExportTaskBlocker
 		PanoDocTasks []AccountExportPanoDocTask
 		Tasks        []AccountExportTask
+		// MergedWorkspaces are only written: an import leaves them out.
+		MergedWorkspaces []AccountExportMergedWorkspace
 		// Sections are the add-ons', by name.
 		Sections map[string]AccountExportSection
+	}
+
+	// AccountExportMergedWorkspace is a workspace merged into another when an
+	// account was moved. Taken is JSON.
+	AccountExportMergedWorkspace struct {
+		ID, WorkspaceID               int64
+		Name                          string
+		MergedAt                      time.Time
+		Description, OtherDescription string
+		Taken                         string
 	}
 
 	// AccountExported is how an export ended.

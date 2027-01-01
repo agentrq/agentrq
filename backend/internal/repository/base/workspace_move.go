@@ -30,7 +30,7 @@ const ErrTasksWait err = "a task of the workspace waits on another workspace's, 
 // keptByMove.
 var movedRows = []any{
 	&model.Task{}, &model.TaskStateTransition{}, &model.TaskLatency{}, &model.Telemetry{},
-	&model.Memory{}, &model.Preset{},
+	&model.Memory{}, &model.Preset{}, &model.MergedWorkspace{},
 }
 
 // leftRows are the tables whose rows join a workspace to something its old
@@ -277,7 +277,16 @@ func ownedStill(tx *gorm.DB, userID, workspaceID int64, tasks ...int64) error {
 	if slices.ContainsFunc(owners, func(owner int64) bool { return owner != userID }) {
 		return ErrNotFound
 	}
-	return nil
+	if len(owners) > 0 {
+		return nil
+	}
+	// Merged into another since: what was written would be in none.
+	var merged int64
+	err := tx.Model(&model.MergedWorkspace{}).Where("other_id = ?", workspaceID).Count(&merged).Error
+	if err == nil && merged > 0 {
+		err = ErrNotFound
+	}
+	return err
 }
 
 // moveBlockers gives what the moved tasks wait for to their new account. A

@@ -243,6 +243,9 @@ type (
 		// TeamTexts also reads the missions and notes of the team
 		// workspaces it is shared into, for the workspace's own page.
 		TeamTexts bool
+		// FollowMerge answers the workspace that took this one in, when there
+		// is none of this id any more: a link to it leads there.
+		FollowMerge bool
 	}
 
 	GetWorkspaceResponse struct {

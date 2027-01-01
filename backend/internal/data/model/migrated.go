@@ -34,6 +34,7 @@ func Migrated() []any {
 		&AgentTokenNumber{},
 		&AccountLeaver{},
 		&AccountMove{},
+		&MergedWorkspace{},
 		&RootAccount{},
 		&DeletedFile{},
 		&FlatAttachment{},

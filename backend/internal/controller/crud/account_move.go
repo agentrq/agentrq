@@ -90,7 +90,7 @@ func (c *controller) MoveAccount(ctx context.Context, req entity.MoveAccountRequ
 		return errSupervisorName
 	}
 	m := mapper.FromMoveAccountRequestEntityToAccountMoveRequestModel(req, rand.Text())
-	m.Apart = asks.Apart
+	m.Apart, m.NextID = asks.Apart, c.idgen.NextID
 	if err := c.repository.HoldAccountMove(ctx, m, time.Now().Add(c.moveTimes.hold), allowed); err != nil {
 		return whyNotMoved(err)
 	}
@@ -103,6 +103,7 @@ func (c *controller) MoveAccount(ctx context.Context, req entity.MoveAccountRequ
 func whyNotMoved(err error) error {
 	for from, to := range map[error]error{
 		base.ErrImportRunning: entity.ErrMoveImportRunning, base.ErrExportRunning: entity.ErrMoveExportRunning,
+		base.ErrAgentRunning:  entity.ErrMoveAgentStarted,
 		base.ErrMergesChanged: entity.ErrMergesChanged, base.ErrMergeNotKnown: entity.ErrMergeNotKnown,
 		base.ErrOlderServer: entity.ErrMoveOlderServer, base.ErrMoveLost: entity.ErrMoveInterrupted,
 	} {
@@ -137,7 +138,7 @@ func (c *controller) moveAccount(ctx context.Context, req entity.MoveAccountRequ
 			zlog.Warn().Err(err).Str("user_id", monoflake.ID(m.UserID).String()).Msg("Could not say why an account was not moved")
 		}
 	}()
-	if failed = c.stopForMove(ctx, m.UserID, m.Holder); failed != nil {
+	if failed = c.stopForMove(ctx, m); failed != nil {
 		return
 	}
 	end, ok := writepass.Begin(c.movesCtx(ctx))
@@ -152,6 +153,12 @@ func (c *controller) moveAccount(ctx context.Context, req entity.MoveAccountRequ
 	}
 	if moved.GitLab != nil {
 		c.revokeGitLab(ctx, *moved.GitLab)
+	}
+	// Once the links are gone, so a token that a link which stays shares is kept.
+	if c.slackLinks != nil {
+		for _, l := range moved.SlackLinks {
+			c.slackLinks.EndReplaced(ctx, mapper.FromSlackWorkspaceLinkModelToSlackLinkEntity(l))
+		}
 	}
 	c.tellAccountMoved(ctx, req, mapper.FromMovedAccountModelToMovedAccountEntity(moved))
 	select {
@@ -168,22 +175,26 @@ func (c *controller) movesCtx(ctx context.Context) context.Context {
 	return ctx
 }
 
-// stopForMove asks the agents of the account to stop until none runs on a
+// stopForMove asks the agents of the account, and of the workspaces it takes in, to stop until none runs on a
 // machine that is there, and holds the account meanwhile. What one that is away
 // was running is stopped once it is back: its row goes along, marked.
-func (c *controller) stopForMove(ctx context.Context, userID int64, holder string) error {
+func (c *controller) stopForMove(ctx context.Context, m model.AccountMoveRequest) error {
 	jobs := c.movesCtx(ctx)
+	var takenIn []int64
+	for _, p := range m.Merges {
+		takenIn = append(takenIn, p.OtherID)
+	}
 	asked := map[int64]bool{}
 	for until := time.Now().Add(c.moveTimes.stop); ; {
 		end, ok := writepass.Begin(jobs)
 		if !ok {
 			return base.ErrMoveLost
 		}
-		if err := c.repository.KeepAccountMove(ctx, userID, holder, time.Now().Add(c.moveTimes.hold)); err != nil {
+		if err := c.repository.KeepAccountMove(ctx, m.UserID, m.Holder, time.Now().Add(c.moveTimes.hold)); err != nil {
 			end()
 			return err
 		}
-		agents, err := c.repository.StopAccountAgents(ctx, userID)
+		agents, err := c.repository.StopAccountAgents(ctx, m.UserID, takenIn)
 		end()
 		if err != nil {
 			return err
@@ -221,7 +232,7 @@ func (c *controller) stopForMove(ctx context.Context, userID int64, holder strin
 // that was left. It has moved already.
 func (c *controller) tellAccountMoved(ctx context.Context, m entity.MoveAccountRequest, moved entity.MovedAccount) {
 	auditedFor(ctx, audit.AccountMove, m.UserID).Str("addon", m.By).Str("to_account_id", monoflake.ID(m.ToUserID).String()).
-		Int("workspaces", len(moved.WorkspaceIDs)).Int("machines", len(moved.MachineIDs)).Int("renamed", moved.Renamed).
+		Int("workspaces", len(moved.WorkspaceIDs)).Int("machines", len(moved.MachineIDs)).Int("renamed", moved.Renamed).Int("merged", len(moved.Merged)).
 		Str("deleted_workspace_id", idOrNone(moved.DeletedWorkspaceID)).Str("renamed_workspace_id", idOrNone(moved.RenamedWorkspaceID)).
 		Msg("account moved to another")
 	// A connection made for the account that was left ends by itself at its next
@@ -246,6 +257,11 @@ func (c *controller) tellAccountMoved(ctx context.Context, m entity.MoveAccountR
 	for _, id := range moved.WorkspaceIDs {
 		tell(entity.ActionWorkspaceMove, id, m.UserID)
 		tell(entity.ActionWorkspaceMove, id, m.ToUserID)
+	}
+	for _, p := range moved.Merged {
+		auditedFor(ctx, audit.WorkspaceMerge, m.ToUserID).Str("addon", m.By).Str("workspace_id", monoflake.ID(p.WorkspaceID).String()).
+			Str("merged_workspace_id", monoflake.ID(p.OtherID).String()).Msg("workspace merged into another")
+		tell(entity.ActionWorkspaceDelete, p.OtherID, m.ToUserID)
 	}
 	if moved.DeletedWorkspaceID != 0 {
 		tell(entity.ActionWorkspaceDelete, moved.DeletedWorkspaceID, m.ToUserID)

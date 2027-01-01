@@ -29,6 +29,7 @@ func FromMovedAccountModelToMovedAccountEntity(m model.MovedAccount) entity.Move
 	return entity.MovedAccount{
 		WorkspaceIDs: m.WorkspaceIDs, MachineIDs: m.MachineIDs,
 		DeletedWorkspaceID: m.DeletedWorkspaceID, RenamedWorkspaceID: m.RenamedWorkspaceID, Renamed: len(m.Renamed),
+		Merged: FromWorkspaceMergeModelsToWorkspaceMergeEntities(m.Merged),
 	}
 }
 
@@ -44,6 +45,17 @@ func FromWorkspaceMergeModelsToWorkspaceMergeEntities(merges []model.WorkspaceMe
 	out := make([]entity.WorkspaceMerge, len(merges))
 	for i, m := range merges {
 		out[i] = entity.WorkspaceMerge(m)
+	}
+	return out
+}
+
+func FromMergedWorkspaceModelsToAccountExport(merged []model.MergedWorkspace) []entity.AccountExportMergedWorkspace {
+	out := make([]entity.AccountExportMergedWorkspace, len(merged))
+	for i, m := range merged {
+		out[i] = entity.AccountExportMergedWorkspace{
+			ID: m.OtherID, WorkspaceID: m.WorkspaceID, Name: m.Name, MergedAt: m.MergedAt,
+			Description: m.Description, OtherDescription: m.OtherDescription, Taken: m.Taken,
+		}
 	}
 	return out
 }

@@ -103,10 +103,18 @@ export async function createWorkspace(name, description, icon = '', selfLearning
   return res.json();
 }
 
+let openMerged = null;
+/** Has `open(id, into)` open the page of a workspace at the one it was merged into. */
+export function onMergedWorkspace(open) { openMerged = open; }
+
 export async function getWorkspace(id) {
   const res = await apiFetch(`${API_BASE_URL}/workspaces/${id}`);
   if (!res.ok) throw readError(res, 'Failed to fetch workspace');
-  return res.json();
+  const body = await res.json();
+  // Before it is answered: what is read next is read of the page's own.
+  const into = body.workspace?.id;
+  if (into && String(into) !== String(id)) await openMerged?.(String(id), String(into));
+  return body;
 }
 
 // The server's answer as an Error, its own message when it gave one. Every

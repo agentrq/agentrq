@@ -128,7 +128,9 @@ const (
 	WorkspaceDelete  Action = "workspace.delete"
 	WorkspaceArchive Action = "workspace.archive"
 	// WorkspaceMove is a workspace given to another account of its person's.
-	WorkspaceMove      Action = "workspace.move"
+	WorkspaceMove Action = "workspace.move"
+	// WorkspaceMerge is a workspace taken in by another of its name.
+	WorkspaceMerge     Action = "workspace.merge"
 	WorkspaceUnarchive Action = "workspace.unarchive"
 )
 

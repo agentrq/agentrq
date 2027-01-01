@@ -19,7 +19,7 @@ import './style.css'
 import '@fontsource-variable/inter'
 
 import App from './App.vue'
-import { BASE_PATH, fetchUser, forgetUser } from './api'
+import { BASE_PATH, fetchUser, forgetUser, onMergedWorkspace } from './api'
 import { alreadySignedOut, forgetPerson, noteSignedIn, watchOtherTabs } from './composables/useForgetPerson'
 import { reopenStreams } from './useEventBus'
 import { leaveLostAccount, sayLostAccount } from './composables/useLostAccount'
@@ -361,6 +361,13 @@ export function createAgentRQApp({ history, platform = 'web', os = '' } = {}) {
   router.afterEach((to, _from, failure) => {
     if (failure) return
     for (const part of shellParts()) part.visited?.(to)
+  })
+
+  // A link to a workspace that was merged into another leads there.
+  onMergedWorkspace((id, into) => {
+    const { path, query, hash } = router.currentRoute.value
+    const now = path.split('/').map((part) => (part === id ? into : part)).join('/')
+    if (now !== path) return router.replace({ path: now, query, hash })
   })
 
   // A call refused by the lock mid-session: the locked page, from any other
