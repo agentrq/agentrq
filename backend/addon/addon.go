@@ -284,6 +284,22 @@ type Host struct {
 	// sends no email. MailOn says whether it does.
 	Mail   func(ctx context.Context, to, subject, body string) error
 	MailOn func() bool
+	// SendMail is Mail for an email with more to it, and MailPage is how that
+	// one looks, as an HTML document for a sandboxed frame: "" for one too
+	// long, which goes as text alone. An error of SendMail's that is
+	// ErrMailUnclear leaves open whether it went.
+	SendMail func(ctx context.Context, m Mail) error
+	MailPage func(m Mail) string
+	// MailText is text, a subject or a body, with the first name of fullName in
+	// each {{name}}, as in the server's own emails to accounts: in doubt there is
+	// none, and "Hi {{name}}," is "Hi,". Its error is a sentence for who wrote
+	// text, such as of another {{...}}, and the same whatever the name.
+	MailText func(text, fullName string) (string, error)
+	// NewsRefused are the accounts whose person said no to news, in their
+	// settings or with the link in one; whoever never chose is not among them.
+	// RefuseNews says so for a person, as one who told the add-on.
+	NewsRefused func(ctx context.Context) ([]int64, error)
+	RefuseNews  func(ctx context.Context, personID int64) error
 	// Users reads accounts by id; one that is not there is left out.
 	// UserByEmail finds the account with an address, ignoring case;
 	// ErrNotFound when there is none.
@@ -543,6 +559,10 @@ type Parts struct {
 	// ClosedAccounts says which accounts are closed; nil closes none. One
 	// add-on's alone: the server refuses to start with two.
 	ClosedAccounts *ClosedAccounts
+	// News asks people about the emails on what is new in place of the server,
+	// or beside it; nil leaves it to their settings, off until turned on. One
+	// add-on's alone: the server refuses to start with two.
+	News *News
 	// Start begins the add-on's background work, until ctx ends. A server that
 	// starts in maintenance mode calls it once that is over; see Round for the
 	// work itself.

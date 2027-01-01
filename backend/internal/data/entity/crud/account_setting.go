@@ -55,6 +55,8 @@ type (
 	// the account's value or its default.
 	AccountSettingsResponse struct {
 		Settings AccountSettings
+		// NewsToAll is whether whoever never chose gets news.
+		NewsToAll bool
 	}
 )
 

@@ -41,6 +41,40 @@ type AccountSettingsController interface {
 	UpdateAccountSettings(ctx context.Context, req entity.UpdateAccountSettingsRequest) (*entity.AccountSettingsResponse, error)
 }
 
+// News is who gets news where an add-on has a part in it.
+type News interface {
+	// WantsNews is whether news goes to the account now.
+	WantsNews(ctx context.Context, userID int64) (bool, error)
+	// ChoseNews tells the add-on what the account's person chose, before it is
+	// saved here.
+	ChoseNews(ctx context.Context, userID int64, on, byLink bool) error
+}
+
+// settingsOf is accountSettingsOf, with what an add-on knows of news.
+func (c *controller) settingsOf(ctx context.Context, userID int64, rows []model.AccountSetting) (entity.AccountSettings, error) {
+	settings := accountSettingsOf(rows)
+	if c.news == nil {
+		return settings, nil
+	}
+	wants, err := c.news.WantsNews(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	settings[entity.SettingsEmail][entity.SettingNews] = entity.NewsOff
+	if wants {
+		settings[entity.SettingsEmail][entity.SettingNews] = entity.NewsOn
+	}
+	return settings, nil
+}
+
+func (c *controller) settingsResponse(ctx context.Context, userID int64, rows []model.AccountSetting) (*entity.AccountSettingsResponse, error) {
+	settings, err := c.settingsOf(ctx, userID, rows)
+	if err != nil {
+		return nil, err
+	}
+	return &entity.AccountSettingsResponse{Settings: settings, NewsToAll: c.newsToAll}, nil
+}
+
 func (c *controller) GetAccountSettings(ctx context.Context, req entity.GetAccountSettingsRequest) (*entity.AccountSettingsResponse, error) {
 	uid := monoflake.IDFromBase62(req.UserID).Int64()
 	if uid == 0 {
@@ -50,7 +84,7 @@ func (c *controller) GetAccountSettings(ctx context.Context, req entity.GetAccou
 	if err != nil {
 		return nil, err
 	}
-	return &entity.AccountSettingsResponse{Settings: accountSettingsOf(rows)}, nil
+	return c.settingsResponse(ctx, uid, rows)
 }
 
 // UpdateAccountSettings saves the fields it is sent, each into its group's
@@ -91,6 +125,11 @@ func (c *controller) UpdateAccountSettings(ctx context.Context, req entity.Updat
 		for field, value := range req.Settings[group] {
 			fields[field] = value
 		}
+		if news := req.Settings[group][entity.SettingNews]; c.news != nil && group == entity.SettingsEmail && news != "" {
+			if err := c.news.ChoseNews(ctx, uid, news == entity.NewsOn, false); err != nil {
+				return nil, err
+			}
+		}
 		value, _ := json.Marshal(fields)
 		row := model.AccountSetting{UserID: uid, Name: group, Value: string(value)}
 		if err := c.repository.SaveAccountSetting(ctx, row); err != nil {
@@ -111,7 +150,7 @@ func (c *controller) UpdateAccountSettings(ctx context.Context, req entity.Updat
 			Actor:        entity.ActorHuman,
 		})
 	}
-	return &entity.AccountSettingsResponse{Settings: accountSettingsOf(rows)}, nil
+	return c.settingsResponse(ctx, uid, rows)
 }
 
 // storedFields is the group's stored object, or an empty one when the account

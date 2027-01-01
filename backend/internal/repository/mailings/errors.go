@@ -15,4 +15,6 @@ const (
 	ErrStarted err = "mailing: started already"
 	// ErrNobody is for a mailing with no account to go to.
 	ErrNobody err = "mailing: there is no account to send to"
+	// ErrNotReady is for news while the add-on's part in it lacks something.
+	ErrNotReady err = "mailing: news lacks something"
 )

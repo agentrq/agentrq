@@ -34,6 +34,7 @@ import (
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
+	"github.com/agentrq/agentrq/backend/internal/service/mailhtml"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 	"github.com/agentrq/agentrq/backend/internal/service/smtp"
@@ -488,6 +489,86 @@ func TestAddOnMail(t *testing.T) {
 	m.err = errors.New("smtp down")
 	if err := h.Mail(ctx, "new@example.com", "s", "b"); !errors.Is(err, m.err) {
 		t.Errorf("smtp down = %v", err)
+	}
+}
+
+// SendMail says everything twice, in the text and in the HTML, and MailPage is
+// that HTML.
+func TestAddOnSendMail(t *testing.T) {
+	ctx := context.Background()
+	h, err := (&addOnServices{storageDir: t.TempDir(), repo: &fakeAddOnRepo{}}).host(addon.AddOn{Name: "shop"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.SendMail(ctx, addon.Mail{To: "ada@example.com"}); !errors.Is(err, addon.ErrMailOff) {
+		t.Errorf("no mailer = %v", err)
+	}
+	m := &fakeMailer{}
+	on := &addOnServices{storageDir: t.TempDir(), repo: &fakeAddOnRepo{}, mailer: m, baseURL: "https://app.example.com"}
+	if h, err = on.host(addon.AddOn{Name: "shop"}); err != nil {
+		t.Fatal(err)
+	}
+	letter := addon.Mail{
+		To: "ada@example.com", Subject: "Hello", Body: "Hi Ada,\n\nPlans: https://app.example.com/billing\n",
+		Footer: "Example Ltd, 1 Example Street.", ReplyTo: "help@example.com", Unsubscribe: "https://app.example.com/u?token=x",
+	}
+	if err := h.SendMail(ctx, letter); err != nil || len(m.sent) != 1 {
+		t.Fatalf("sent %+v, %v", m.sent, err)
+	}
+	got := m.sent[0]
+	if want := "Hi Ada,\n\nPlans: https://app.example.com/billing\n\n-- \nExample Ltd, 1 Example Street.\nUnsubscribe: https://app.example.com/u?token=x\n"; got.Body != want {
+		t.Errorf("the text is %q, want %q", got.Body, want)
+	}
+	if !slices.Equal(got.To, []string{"ada@example.com"}) || got.Subject != "Hello" || got.ReplyTo != letter.ReplyTo || got.Unsubscribe != letter.Unsubscribe {
+		t.Errorf("sent %+v", got)
+	}
+	for _, want := range []string{`class="button"`, "Example Ltd, 1 Example Street. <a href=\"https://app.example.com/u?token=x\""} {
+		if !strings.Contains(got.HTML, want) {
+			t.Errorf("no %q in\n%s", want, got.HTML)
+		}
+	}
+	// A page has the icon in it, and is the same but for that.
+	if page := h.MailPage(letter); page != mailhtml.InPage(got.HTML) || page == got.HTML {
+		t.Errorf("the page is\n%s", page)
+	}
+
+	// A copy for somebody else still says who the email is to.
+	if err := h.SendMail(ctx, addon.Mail{To: "ada@example.com", DeliverTo: "copies@example.com", Subject: "s", Body: "b"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.sent[1]; !slices.Equal(got.To, []string{"ada@example.com"}) || got.DeliverTo != "copies@example.com" || strings.Contains(got.Body+got.HTML, "copies") {
+		t.Errorf("the copy is %+v", got)
+	}
+	m.sent = m.sent[:1]
+
+	// One with nothing more to it is as Mail sends it.
+	if err := h.SendMail(ctx, addon.Mail{To: "ada@example.com", Subject: "s", Body: "b\n"}); err != nil || m.sent[1].Body != "b\n" {
+		t.Errorf("sent %+v, %v", m.sent, err)
+	}
+	m.err = errors.New("smtp down")
+	if err := h.SendMail(ctx, letter); !errors.Is(err, m.err) || !errors.Is(err, addon.ErrMailUnclear) {
+		t.Errorf("nobody knows whether it went = %v", err)
+	}
+	// Nothing listens there, so it did not go.
+	on.mailer = smtp.New(smtp.Config{Enabled: true, Host: "127.0.0.1", Port: 1, Username: "u", Password: "p", From: "no-reply@example.com"})
+	if h, err = on.host(addon.AddOn{Name: "shop"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.SendMail(ctx, letter); err == nil || errors.Is(err, addon.ErrMailUnclear) {
+		t.Errorf("no mail server = %v", err)
+	}
+}
+
+func TestAddOnMailText(t *testing.T) {
+	h, err := (&addOnServices{storageDir: t.TempDir(), repo: &fakeAddOnRepo{}}).host(addon.AddOn{Name: "shop"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := h.MailText("Hi {{name}},", "Ada Lovelace"); got != "Hi Ada," || err != nil {
+		t.Errorf("%q, %v", got, err)
+	}
+	if got, err := h.MailText("Hi {{email}},", "Ada Lovelace"); got != "" || err == nil {
+		t.Errorf("%q, %v", got, err)
 	}
 }
 

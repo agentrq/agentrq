@@ -20,8 +20,8 @@ var unsubscribeTemplate = template.Must(template.New("unsubscribe").Parse(unsubs
 type unsubscribePage struct{ Heading, Words, Button string }
 
 var unsubscribePages = map[entity.UnsubscribeState]unsubscribePage{
-	entity.UnsubscribeAsk:      {"Unsubscribe from news?", "You will get no more emails about new features. Service emails, about terms and security, still come.", "Unsubscribe"},
-	entity.UnsubscribeDone:     {"You are unsubscribed", "You will get no more news about new features. You can turn it on again in Settings.", ""},
+	entity.UnsubscribeAsk:      {"Unsubscribe from news?", "You will get no more news, tips or questions from the team behind this server. Service emails, about terms and security, still come.", "Unsubscribe"},
+	entity.UnsubscribeDone:     {"You are unsubscribed", "You will get no more news, tips or questions from the team behind this server. You can turn it on again in Settings.", ""},
 	entity.UnsubscribeFailed:   {"That did not work", "You are still subscribed. Please try again.", "Try again"},
 	entity.UnsubscribeTestLink: {"This is a test email", "In the email people get, this link unsubscribes them.", ""},
 	entity.UnsubscribeBadLink:  {"This link does not work", "It may have been cut off. Open it again from the email, or turn news off in Settings.", ""},

@@ -50,6 +50,11 @@ type (
 		// Unsubscribe, when set, is the address that takes the recipient off
 		// what this was sent to them by, with one POST and no sign-in.
 		Unsubscribe string
+		// DeliverTo, when set, is the one address it goes to in To's place,
+		// which its header still names.
+		DeliverTo string
+		// ReplyTo, when set, is the address an answer goes to.
+		ReplyTo string
 	}
 
 	// Image is shown by an HTML message at cid:ID.
@@ -87,6 +92,14 @@ func (s *service) Send(ctx context.Context, req SendRequest) error {
 		// Both, or a mail program offers no button of its own (RFC 8058).
 		head += fmt.Sprintf("List-Unsubscribe: <%s>\r\nList-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n", req.Unsubscribe)
 	}
+	if req.ReplyTo != "" {
+		// Written anew from what was read, it cannot end the header.
+		replyTo, err := mail.ParseAddress(req.ReplyTo)
+		if err != nil {
+			return &stageError{err: fmt.Errorf("the reply address is not an email address")}
+		}
+		head += fmt.Sprintf("Reply-To: %s\r\n", replyTo)
+	}
 	msg := []byte(head + "Content-Type: text/plain; charset=UTF-8\r\n\r\n" + req.Body)
 	if req.HTML != "" {
 		msg = alternative(head, req)
@@ -107,6 +120,14 @@ func (s *service) Send(ctx context.Context, req SendRequest) error {
 		} else {
 			toAddrs = append(toAddrs, t)
 		}
+	}
+
+	if req.DeliverTo != "" {
+		parsed, err := mail.ParseAddress(req.DeliverTo)
+		if err != nil {
+			return &stageError{err: fmt.Errorf("the address to deliver to is not an email address")}
+		}
+		toAddrs = []string{parsed.Address}
 	}
 
 	return s.deliver(ctx, addr, s.cfg.Port == 465, auth, fromAddr, toAddrs, msg)

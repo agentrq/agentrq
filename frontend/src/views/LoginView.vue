@@ -161,6 +161,9 @@
             <component :is="s.component" v-for="s in addOnSignIns" :key="s.name" :config="authConfig" :redirect="redirect" :region="signUpRegion?.id" :sign-up="signUp" />
 
             <TermsLine v-if="!admin && anyProvider" :config="authConfig" />
+            <template v-if="mayCreate">
+              <component :is="note" v-for="(note, i) in signUpNotes()" :key="i" />
+            </template>
 
             <a v-if="admin && adminOidc" data-test="admin-oidc-login" :href="ADMIN_OIDC_LOGIN_URL"
               class="w-full py-4 px-6 bg-white dark:bg-zinc-800 text-gray-700 dark:text-zinc-200 font-bold rounded-2xl border border-gray-200 dark:border-zinc-700 hover:bg-gray-50 dark:hover:bg-zinc-700 flex items-center justify-center gap-3 transform active:scale-[0.98] transition-all shadow-sm">
@@ -232,7 +235,7 @@ import { SERVER_AWAY, serverIsAway, useServerWait } from '../composables/useServ
 import { useRoute, useRouter } from 'vue-router'
 import { watchForMaintenance } from '../utils/maintenance'
 import { ADMIN_OIDC_LOGIN_URL, API_BASE_URL, BASE_PATH, adminLogin, fetchAdminSignIn } from '../api'
-import { signInOffers } from '../addons'
+import { signInOffers, signUpNotes } from '../addons'
 import { usePlatformStore } from '../stores/platformStore'
 import RegionChooser from '../components/RegionChooser.vue'
 import SignUpsOff from '../components/SignUpsOff.vue'
@@ -312,6 +315,9 @@ const signUpTitle = computed(() => (signUpsOff.value ? 'Sign-ups are closed' : '
 // as someone invited does.
 const signUpShut = computed(() => props.signUp && signUpsOff.value && !signUpRegion.value)
 const noNewAccounts = computed(() => (props.signUp ? signUpsOff.value : !props.admin && route.query.error === SIGN_UPS_OFF))
+// Going on may make an account: on the sign-up page, and where the server has no
+// regions, whose sign-in page makes one too.
+const mayCreate = computed(() => !props.admin && anyProvider.value && (props.signUp || (!regions.value.current && !signUpsOff.value)))
 const pickedRegion = ref('')
 const regionError = ref('')
 // Why the desktop app could not move to another region, as its shell says.

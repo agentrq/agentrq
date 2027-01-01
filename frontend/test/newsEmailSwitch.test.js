@@ -56,6 +56,15 @@ describe('NewsEmailSwitch', () => {
     expect(toggle().getAttribute('aria-checked')).toBe('false')
   })
 
+  it('says that it is on until turned off, where the server sends to all', async () => {
+    fetchAccountSettings.mockResolvedValue({ ...answer('on'), newsToAll: true })
+    const { el, toggle } = await mount()
+    expect(toggle().getAttribute('aria-checked')).toBe('true')
+    expect(el.textContent).toContain('News, tips and questions about AgentRQ')
+    expect(el.textContent).toContain('On until you turn it off.')
+    expect(el.textContent).not.toContain('Off unless')
+  })
+
   it('stays where it was when the save is refused', async () => {
     fetchAccountSettings.mockResolvedValue(answer('off'))
     updateAccountSettings.mockRejectedValue(new Error('refused'))

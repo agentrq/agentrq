@@ -261,6 +261,10 @@ func TestExportAccountData_StopsAtTheFirstFailedRead(t *testing.T) {
 		{"settings", func(e *machineTelemetryEnv) {
 			e.repo.EXPECT().ListAccountSettings(gomock.Any(), testUserID).Return(nil, failed)
 		}},
+		{"news", func(e *machineTelemetryEnv) {
+			e.repo.EXPECT().ListAccountSettings(gomock.Any(), testUserID).Return(nil, nil)
+			e.controller.(*controller).news = &newsAsked{wantsErr: failed}
+		}},
 		{"presets", func(e *machineTelemetryEnv) {
 			e.repo.EXPECT().ListAccountSettings(gomock.Any(), testUserID).Return(nil, nil)
 			e.repo.EXPECT().ExportPresets(gomock.Any(), testUserID).Return(nil, failed)
