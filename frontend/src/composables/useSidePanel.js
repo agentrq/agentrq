@@ -85,8 +85,7 @@ export function normaliseAddress(text) {
   }
 
   try {
-    const url = new URL(candidate);
-    return url.host ? url.href : '';
+    return new URL(candidate).href;
   } catch {
     return '';
   }

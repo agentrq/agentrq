@@ -121,4 +121,19 @@ describe('a message body with mermaid and math in it', () => {
     expect(el.textContent).not.toContain('Expected a brace');
     expect(el.querySelector('iframe').getAttribute('src')).toBe('/drawers/math.html');
   });
+
+  it('takes no late answer about the last source for the new one', async () => {
+    const text = ref(fence('math', '\\frac{a'));
+    await mount(() => text.value);
+    const last = el.querySelector('iframe').contentWindow;
+
+    text.value = fence('math', '\\frac{a}{b}');
+    await nextTick();
+    await nextTick();
+    window.dispatchEvent(new MessageEvent('message', { source: last, data: { type: 'failed', reason: 'Expected a brace' } }));
+    await nextTick();
+
+    expect(el.textContent).not.toContain('Expected a brace');
+    expect(el.querySelector('iframe')).not.toBeNull();
+  });
 });
