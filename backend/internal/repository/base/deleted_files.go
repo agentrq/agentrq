@@ -55,6 +55,10 @@ func appendFiles(out []model.TaskAttachment, taskID, parentID int64, column []by
 // workspace's deletion has more than a statement may bind.
 const fileNamerBatch = 500
 
+// AnyAccount is, where an account is asked for, the tasks of every one: a run
+// and its schedule are of two when the workspace of one was moved to another.
+const AnyAccount int64 = 0
+
 // ListTaskFiles reads the files that the account's tasks ids, and their
 // messages, name.
 func (r *repository) ListTaskFiles(ctx context.Context, userID int64, ids []int64) ([]model.TaskAttachment, error) {
@@ -91,15 +95,25 @@ type fileRow struct {
 }
 
 func (r *repository) listFiles(ctx context.Context, userID int64, of func(*gorm.DB) *gorm.DB) ([]model.TaskAttachment, error) {
+	return listFiles(r.conn(ctx), userID, of)
+}
+
+func listFiles(db *gorm.DB, userID int64, of func(*gorm.DB) *gorm.DB) ([]model.TaskAttachment, error) {
+	theirs := func(q *gorm.DB) *gorm.DB {
+		if userID != AnyAccount {
+			q = q.Where("tasks.user_id = ?", userID)
+		}
+		return of(q)
+	}
 	var ofTasks, ofMessages []fileRow
-	if err := of(r.conn(ctx).Model(&model.Task{}).Select("id AS task_id, parent_id, attachments").
-		Where("user_id = ? AND attachments IS NOT NULL", userID)).
+	if err := theirs(db.Model(&model.Task{}).Select("id AS task_id, parent_id, attachments").
+		Where("attachments IS NOT NULL")).
 		Find(&ofTasks).Error; err != nil {
 		return nil, err
 	}
-	if err := of(r.conn(ctx).Model(&model.Message{}).Select("messages.task_id, tasks.parent_id, messages.attachments").
+	if err := theirs(db.Model(&model.Message{}).Select("messages.task_id, tasks.parent_id, messages.attachments").
 		Joins("JOIN tasks ON tasks.id = messages.task_id").
-		Where("tasks.user_id = ? AND messages.attachments IS NOT NULL", userID)).
+		Where("messages.attachments IS NOT NULL")).
 		Find(&ofMessages).Error; err != nil {
 		return nil, err
 	}
@@ -116,14 +130,32 @@ func filesOf(rows []fileRow) []model.TaskAttachment {
 
 // ListStrandedRunFiles reads the files that the account's tasks whose parent
 // is gone name. A run made a schedule itself hands its own schedule's files
-// on, so with both gone only this finds who still names them.
+// on, so with both gone only this finds who still names them. Every
+// account's count once a workspace was moved: it may have taken either away.
 func (r *repository) ListStrandedRunFiles(ctx context.Context, userID int64) ([]model.TaskAttachment, error) {
 	var rows []fileRow
 	if err := r.conn(ctx).Model(&model.Task{}).Select("id AS task_id, parent_id, attachments").
-		Where("user_id = ? AND parent_id <> 0 AND attachments IS NOT NULL", userID).
+		Where("(user_id = ? OR EXISTS (?)) AND parent_id <> 0 AND attachments IS NOT NULL", userID,
+			r.conn(ctx).Model(&model.Workspace{}).Select("1").Where("moved_at IS NOT NULL")).
 		Where("NOT EXISTS (SELECT 1 FROM tasks AS parents WHERE parents.id = tasks.parent_id)").
 		Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	return filesOf(rows), nil
+}
+
+// filesOthersName are the files that tasks of other accounts name too: of a
+// schedule and its runs, a workspace moved may have left one behind.
+func filesOthersName(tx *gorm.DB, userID int64) (map[string]bool, error) {
+	files, err := listFiles(tx, AnyAccount, func(q *gorm.DB) *gorm.DB {
+		return q.Where("tasks.user_id <> ?", userID).
+			Where("tasks.id IN (SELECT parent_id FROM tasks AS mine WHERE mine.user_id = ? AND mine.parent_id <> 0)"+
+				" OR tasks.parent_id IN (SELECT parent_id FROM tasks AS mine WHERE mine.user_id = ? AND mine.parent_id <> 0)"+
+				" OR tasks.parent_id IN (SELECT id FROM tasks AS mine WHERE mine.user_id = ?)", userID, userID, userID)
+	})
+	named := make(map[string]bool, len(files))
+	for _, f := range files {
+		named[f.ID] = true
+	}
+	return named, err
 }

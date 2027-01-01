@@ -260,10 +260,11 @@ func (r *repository) FailAccountImportFile(ctx context.Context, f model.AccountI
 	return ok && err == nil, err
 }
 
-// followers are the files of runs that wait for f, their schedule's.
+// followers are the files of runs that wait for f, their schedule's, in
+// whichever account a move took them to.
 func followers(tx *gorm.DB, f model.AccountImportFile) *gorm.DB {
-	return tx.Model(&model.AccountImportFile{}).Where("user_id = ? AND follows_task_id = ? AND source_id = ? AND status = ?",
-		f.UserID, cmp.Or(f.TaskID, -1), f.SourceID, model.AccountImportFileWaiting)
+	return tx.Model(&model.AccountImportFile{}).Where("follows_task_id = ? AND source_id = ? AND status = ?",
+		cmp.Or(f.TaskID, -1), f.SourceID, model.AccountImportFileWaiting)
 }
 
 // HostGaveNoAnswer has the account's files at f's host that were tried as often
@@ -285,7 +286,8 @@ func (r *repository) HostGaveNoAnswer(ctx context.Context, f model.AccountImport
 		}
 		// Those that follow one given up here.
 		first := tx.Table("account_import_files AS first").Select("1").Where("first.task_id = account_import_files.follows_task_id AND first.message_id = 0 AND first.doc_id = 0 AND first.source_id = account_import_files.source_id AND first.status = ?", model.AccountImportFileWaiting)
-		return waiting().Where("follows_task_id <> 0 AND NOT EXISTS (?)", first).Updates(set).Error
+		return tx.Model(&model.AccountImportFile{}).Where("host = ? AND status = ? AND follows_task_id <> 0 AND NOT EXISTS (?)", f.Host, model.AccountImportFileWaiting, first).
+			Where("user_id = ? OR follows_task_id IN (?)", f.UserID, tx.Model(&model.Task{}).Select("id").Where("user_id = ?", f.UserID)).Updates(set).Error
 	})
 }
 
@@ -300,11 +302,11 @@ func (r *repository) ExpectFile(ctx context.Context, store, key string, until ti
 	return keepFiles(r.conn(ctx), until, map[string][]string{store: {key}})
 }
 
-// TaskWorkspace is the workspace one of an account's tasks is in, its ids alone.
-func (r *repository) TaskWorkspace(ctx context.Context, taskID, userID int64) (model.Workspace, error) {
+// TaskWorkspace is the workspace a task is in, its ids alone.
+func (r *repository) TaskWorkspace(ctx context.Context, taskID int64) (model.Workspace, error) {
 	var w model.Workspace
-	in := r.conn(ctx).Model(&model.Task{}).Select("workspace_id").Where("id = ? AND user_id = ?", taskID, userID)
-	err := r.conn(ctx).Select("id", "fork_of_id").Where("id = (?) AND user_id = ?", in, userID).Take(&w).Error
+	in := r.conn(ctx).Model(&model.Task{}).Select("workspace_id").Where("id = ?", taskID)
+	err := r.conn(ctx).Select("id", "fork_of_id").Where("id = (?)", in).Take(&w).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return w, ErrNotFound
 	}
@@ -326,6 +328,10 @@ func (r *repository) AddImportedFile(ctx context.Context, in ImportedFile, now t
 		}
 		if !ok {
 			return ErrImportFileTaken
+		}
+		// Its task may have moved to another account since it was claimed.
+		if err := tx.Model(&model.AccountImportFile{}).Where("id = ?", f.ID).Pluck("user_id", &f.UserID).Error; err != nil {
+			return err
 		}
 		res := tx.Where("store = ? AND storage_key = ? AND created_at > ?", in.Store, in.Key, now).Delete(&model.DeletedFile{})
 		if res.Error != nil {

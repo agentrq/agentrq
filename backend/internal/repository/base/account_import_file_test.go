@@ -151,16 +151,16 @@ func TestAddImportedFile(t *testing.T) {
 		mustCreate(t, db,
 			&model.Workspace{ID: 3, UserID: 1, Name: "Site (fork)", ForkOfID: 2},
 			&model.Task{ID: 5, UserID: 1, WorkspaceID: 3, UpdatedAt: dbT0, Attachments: []byte(`[{"id":"x","filename":"here.png"}]`)},
-			&model.Task{ID: 6, UserID: 2, WorkspaceID: 9},
+			&model.Task{ID: 6, UserID: 2, WorkspaceID: 9}, // a workspace that is gone
 			&model.Message{ID: 50, TaskID: 5, UserID: 1, Text: "see"},
 			&model.PanoDoc{ID: 8, UserID: 1, Title: "Plan", ExpiresAt: dbT0.Add(time.Hour)},
 			&model.PanoFile{ID: 80, DocID: 8, Filename: "c.png", Linked: true},
 		)
-		if w, err := r.TaskWorkspace(ctx, 5, 1); err != nil || w.ContentID() != 2 {
+		if w, err := r.TaskWorkspace(ctx, 5); err != nil || w.ContentID() != 2 {
 			t.Errorf("the task's workspace is %+v, %v", w, err)
 		}
-		if _, err := r.TaskWorkspace(ctx, 6, 1); !errors.Is(err, ErrNotFound) {
-			t.Errorf("another account's task: %v", err)
+		if _, err := r.TaskWorkspace(ctx, 6); !errors.Is(err, ErrNotFound) {
+			t.Errorf("a task of no workspace: %v", err)
 		}
 		add := func(f model.AccountImportFile, pano *model.PanoFile, expect bool) error {
 			t.Helper()
@@ -304,6 +304,33 @@ func TestAccountImportFiles_ThoseThatFollow(t *testing.T) {
 		}
 		if countRows(db, &model.AccountImportFile{}, "id = 2 AND status = ? AND size = 0", model.AccountImportFileDone) != 1 || countRows(db, &model.AccountImportFile{}, "id = 3 AND status = ? AND follows_task_id = 0", model.AccountImportFileWaiting) != 1 {
 			t.Error("the run has no file, or a task no longer under the schedule does not get its own")
+		}
+		// A move took the task, or the run alone, to another account as the file
+		// was fetched: each still gets it.
+		for what, moved := range map[string][]int64{"all of them": {5, 6, 7}, "the run": {6}} {
+			f := begin()
+			db.Model(&model.Task{}).Where("1 = 1").Updates(map[string]any{"user_id": 1, "workspace_id": 3, "attachments": nil})
+			db.Model(&model.Task{}).Where("id IN ?", moved).UpdateColumn("user_id", 2)
+			db.Model(&model.AccountImportFile{}).Where("task_id IN ?", moved).UpdateColumn("user_id", 2)
+			if len(moved) == 1 {
+				db.Model(&model.Task{}).Where("id = 6").UpdateColumn("workspace_id", 4)
+			}
+			if err := r.ExpectFile(ctx, model.FileStoreAttachments, "k", dbT0.Add(time.Hour)); err != nil {
+				t.Fatal(err)
+			}
+			if err := r.AddImportedFile(ctx, ImportedFile{File: f, Attachment: []byte(`{"id":"new"}`), Store: model.FileStoreAttachments, Key: "k", Size: 4}, dbT0); err != nil {
+				t.Errorf("%s moved: %v", what, err)
+			}
+			if countRows(db, &model.AccountImportFile{}, "id = 1 AND status = ?", model.AccountImportFileDone) != 1 || countRows(db, &model.AccountImportFile{}, "id = 2 AND (status = ? OR follows_task_id = 0)", model.AccountImportFileDone) != 1 {
+				t.Errorf("%s moved: the run waits for a file that came", what)
+			}
+			if f = begin(); len(moved) == 1 {
+				db.Model(&model.AccountImportFile{}).Where("id = 2").UpdateColumn("user_id", 2)
+				f.Attempts = 1
+				if err := r.HostGaveNoAnswer(ctx, f, 0, dbT0, "unreachable", dbT0); err != nil || countRows(db, &model.AccountImportFile{}, "id = 2 AND status = ?", model.AccountImportFileFailed) != 1 {
+					t.Errorf("a run that moved waits for a host given up: %v", err)
+				}
+			}
 		}
 		if ok, err := r.FailAccountImportFile(ctx, begin(), "gone", dbT0); !ok || err != nil || countRows(db, &model.AccountImportFile{}, "status = ?", model.AccountImportFileFailed) != 3 {
 			t.Errorf("not all given up: %v, %v", ok, err)
@@ -513,7 +540,7 @@ func TestAccountImportFiles_EveryStatementFailure(t *testing.T) {
 			return r.HostGaveNoAnswer(ctx, claimed(1, 1), 0, dbT0, "gone", dbT0)
 		},
 		"a workspace": func(_ *gorm.DB, r Repository) error {
-			_, err := r.TaskWorkspace(ctx, 5, 1)
+			_, err := r.TaskWorkspace(ctx, 5)
 			return err
 		},
 		"a stop": func(_ *gorm.DB, r Repository) error {

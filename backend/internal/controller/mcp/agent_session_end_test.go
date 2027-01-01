@@ -183,8 +183,8 @@ func sessionEndServer(t *testing.T) (*WorkspaceServer, chan []byte) {
 		agentMode:     make(map[string]agentlink.ModeSnapshot),
 		agentCommands: make(map[string]agentlink.CommandsSnapshot),
 	}
-	sub := ps.bus.Subscribe(ps.workspaceID, "", "")
-	t.Cleanup(func() { ps.bus.Unsubscribe(ps.workspaceID, "", sub) })
+	sub := ps.bus.Subscribe(ps.workspaceID, ps.userID, ps.userID)
+	t.Cleanup(func() { ps.bus.Unsubscribe(ps.workspaceID, ps.userID, sub) })
 	return ps, sub
 }
 

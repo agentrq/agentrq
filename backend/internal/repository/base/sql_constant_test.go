@@ -41,6 +41,7 @@ var dynamicSQL = map[string]string{
 	"syncNeedsInput:pendingRequestClause(tx)":            "pendingRequestClause, a per-database constant",
 	"TasksAwaitingAPerson:pendingRequestClause(db)":      "pendingRequestClause, a per-database constant",
 	"closeWaitingCards:waitingCardClause(tx)":            "waitingCardClause, a per-database constant",
+	"restartTasks:waitingCardClause(tx)":                 "waitingCardClause, a per-database constant",
 	"AnswerCard:setAnsweredExpr(tx)":                     "setAnsweredExpr, a per-database constant",
 	"listTasks:awaitingReplyClause(r.conn(ctx))":         "awaitingReplyClause, a per-database constant",
 	"listTasks:lastOrPendingCardClause(r.conn(ctx))":     "lastOrPendingCardClause, a per-database constant",
@@ -62,6 +63,8 @@ var dynamicSQL = map[string]string{
 	"mergeTaskLatencyRollups:from":                       "latency table constants from its two callers",
 	"writeTaskLatencyRollups:table":                      "latency table constants from every caller",
 	"moveTaskLatencyRollups:table":                       "the three latency table constants",
+	"giveTaskLatencyRollups:table":                       "the three latency table constants",
+	"moveRollups:table":                                  "the rollup table names in telemetryRollupTables",
 }
 
 // TestSQLTextIsConstant fails when SQL text reaching GORM is not a

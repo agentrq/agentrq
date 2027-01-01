@@ -79,6 +79,7 @@ func TestActionString(t *testing.T) {
 		{ActionSiteUnshare, "site_unshare"},
 		{ActionWorkspaceForkCreate, "workspace_fork_create"},
 		{ActionWorkspaceForkMerge, "workspace_fork_merge"},
+		{ActionWorkspaceMove, "workspace_move"},
 		{ActionUISpinUp, "ui_spin_up"},
 		{ActionMachineRestart, "machine_restart"},
 		{ActionMachineUpdate, "machine_update"},

@@ -121,7 +121,7 @@ func TestEndingTurns(t *testing.T) {
 		c := newCards(t)
 		takes(c.ps, "", nil)
 		one := attachLink(c.ps, "one")
-		serversOf(c.ps).EndTurn(ctx, 100, "", 42)
+		serversOf(c.ps).EndTurn(ctx, 100, c.ps.userID, 42)
 		c.ps.taken = nil
 		c.ps.EndTakenTurn(ctx, 42)
 		wantStops(t, one)
@@ -135,7 +135,7 @@ func TestEndingTurns(t *testing.T) {
 		c.ask("one", bash("r", "ls"))
 		takes(c.ps, "rejected", nil)
 		c.close(42, "rejected")
-		serversOf(c.ps).EndTurn(ctx, 100, "", 42)
+		serversOf(c.ps).EndTurn(ctx, 100, c.ps.userID, 42)
 		wantSent(t, one, "r=deny")
 		wantStops(t, one, 42)
 		c.want(t, 42, "deny")
@@ -150,7 +150,7 @@ func TestEndingTurns(t *testing.T) {
 			c.ps.agentSessions = &fakeSessions{fail: readErr, marked: []agentlink.MarkedTurn{{Turn: agentlink.CutTurn{TaskID: 60}}}}
 			one := attachLink(c.ps, "one")
 			one.queued = []int64{50, 60}
-			serversOf(c.ps).EndWorkspaceTurns(ctx, 100, "")
+			serversOf(c.ps).EndWorkspaceTurns(ctx, 100, c.ps.userID)
 			wantStops(t, one, 43, 50, 60)
 		}
 	})
@@ -214,7 +214,7 @@ func TestEndingTurns(t *testing.T) {
 		c.ask(session, bash("r", "ls"))
 		c.want(t, 42, "pending")
 		calls := c.ps.outstandingCalls(42)
-		serversOf(c.ps).EndWorkspaceTurns(ctx, 100, "")
+		serversOf(c.ps).EndWorkspaceTurns(ctx, 100, c.ps.userID)
 		for end := time.Now().Add(5 * time.Second); !strings.Contains(log.String(), "no person denied it") && time.Now().Before(end); {
 			time.Sleep(time.Millisecond)
 		}

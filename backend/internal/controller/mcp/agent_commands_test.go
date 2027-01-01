@@ -35,8 +35,8 @@ func connectedCommandsServer(t *testing.T) (*WorkspaceServer, string, chan []byt
 	sessionID := connectedServer(t, ps, "acp-gateway")
 	streamFor(ps, sessionID)
 
-	ch := ps.bus.Subscribe(ps.workspaceID, "", "")
-	t.Cleanup(func() { ps.bus.Unsubscribe(ps.workspaceID, "", ch) })
+	ch := ps.bus.Subscribe(ps.workspaceID, ps.userID, ps.userID)
+	t.Cleanup(func() { ps.bus.Unsubscribe(ps.workspaceID, ps.userID, ch) })
 	return ps, sessionID, ch
 }
 

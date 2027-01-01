@@ -86,6 +86,12 @@ type Hooks struct {
 	// and again in the days after and monthly, for what a request under way wrote
 	// behind the first: it must find nothing to do then, not fail.
 	AccountDeleted func(tx *gorm.DB, userID int64, at time.Time) error
+	// WorkspaceMoved follows a workspace to another account, by
+	// Host.MoveWorkspace, once the server's own rows name that one: give it
+	// the add-on's rows of the workspace, and delete those that join it to
+	// something the account it left keeps, such as a team. Each fork that moves
+	// with its parent runs it too, after the parent.
+	WorkspaceMoved func(tx *gorm.DB, workspaceID, fromUserID, toUserID int64) error
 	// AccountEmptied deletes what the add-on keeps that the account userID
 	// owns, as Host.EmptyAccount empties it at at. The account stays, so keep
 	// what says who the person is and what they belong to, such as their

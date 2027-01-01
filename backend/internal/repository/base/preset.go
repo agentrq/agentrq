@@ -30,12 +30,18 @@ func (r *repository) ListPresets(ctx context.Context, userID, workspaceID int64)
 // preset by that name. The unique index decides, so two saves at once cannot
 // both get in.
 func (r *repository) CreatePreset(ctx context.Context, p model.Preset) (model.Preset, error) {
-	res := r.conn(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&p)
-	if res.Error != nil {
-		return model.Preset{}, res.Error
-	}
-	if res.RowsAffected == 0 {
-		return model.Preset{}, ErrPresetExists
+	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := ownedStill(tx, p.UserID, p.WorkspaceID); err != nil {
+			return err
+		}
+		res := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&p)
+		if res.Error == nil && res.RowsAffected == 0 {
+			return ErrPresetExists
+		}
+		return res.Error
+	})
+	if err != nil {
+		return model.Preset{}, err
 	}
 	return p, nil
 }

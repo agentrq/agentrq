@@ -29,8 +29,8 @@ func statusServer(t *testing.T, before string) (*WorkspaceServer, chan []byte) {
 
 	const workspaceID int64 = 100
 	bus := eventbus.New()
-	sub := bus.Subscribe(workspaceID, "", "")
-	t.Cleanup(func() { bus.Unsubscribe(workspaceID, "", sub) })
+	sub := bus.Subscribe(workspaceID, monoflake.ID(15264777).String(), monoflake.ID(15264777).String())
+	t.Cleanup(func() { bus.Unsubscribe(workspaceID, monoflake.ID(15264777).String(), sub) })
 
 	ps := &WorkspaceServer{
 		workspaceID: workspaceID,

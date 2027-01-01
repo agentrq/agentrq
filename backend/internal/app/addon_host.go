@@ -250,6 +250,7 @@ func (s *addOnServices) host(a addon.AddOn) (addon.Host, error) {
 		Skills:            crud.AddOnSkillRules(),
 		ImportSkills:      crud.AddOnSkillImport(func() crud.AddOnSkillImporter { return s.workspaces }),
 		EmptyAccount:      crud.AddOnEmptyAccount(func() crud.AccountDeletionController { return s.workspaces }, a.Name),
+		MoveWorkspace:     crud.AddOnMoveWorkspace(func() crud.WorkspaceController { return s.workspaces }, a.Name),
 		AccountContents:   crud.AddOnAccountContents(func() crud.AccountDeletionController { return s.workspaces }),
 		AccountSkills:     crud.AddOnAccountSkills(func() crud.AddOnAccountSkiller { return s.workspaces }, s.nextID),
 		WorkspaceIDResets: s.workspaceIDResets,

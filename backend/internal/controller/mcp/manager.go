@@ -145,15 +145,25 @@ func (m *Manager) Get(workspaceID int64, userID string) *WorkspaceServer {
 	m.mu.RLock()
 	srv, ok := m.servers[workspaceID]
 	m.mu.RUnlock()
-	if ok {
+	if ok && srv.serves(userID) {
 		return srv
 	}
 
+	// left is the server of the account a move took the workspace from.
+	var left *WorkspaceServer
 	m.mu.Lock()
-	defer m.mu.Unlock()
+	defer func() {
+		m.mu.Unlock()
+		if left != nil {
+			left.end()
+		}
+	}()
 	// double-check after acquiring write lock
 	if srv, ok = m.servers[workspaceID]; ok {
-		return srv
+		if srv.serves(userID) {
+			return srv
+		}
+		left = srv
 	}
 	srv = m.newFn(workspaceID, userID)
 	if srv != nil {
@@ -170,6 +180,12 @@ func (m *Manager) Get(workspaceID int64, userID string) *WorkspaceServer {
 	m.servers[workspaceID] = srv
 	m.up.Store(workspaceID, srv)
 	return srv
+}
+
+// serves reports whether ps works for the account userID; none to run works
+// for any.
+func (ps *WorkspaceServer) serves(userID string) bool {
+	return ps == nil || ps.userID == userID
 }
 
 // Running is the workspace's server if one is up, nil otherwise: unlike Get it
@@ -298,15 +314,18 @@ func (m *Manager) take(workspaceID int64) *WorkspaceServer {
 // nobody can answer what waits here any more, so its agent is told no. Not for
 // one that only got a new id, whose cards wait for its agent to come back.
 func (m *Manager) Delete(workspaceID int64) {
-	srv := m.take(workspaceID)
-	if srv == nil {
-		return
+	if srv := m.take(workspaceID); srv != nil {
+		srv.end()
 	}
+}
+
+// end closes a server whose workspace is its account's no more, as Delete says.
+func (ps *WorkspaceServer) end() {
 	// Before the close, which tells an agent to ask again.
-	srv.cancelQuestions(func(askedQuestion) bool { return true })
-	srv.Close()
+	ps.cancelQuestions(func(askedQuestion) bool { return true })
+	ps.Close()
 	recovery.Go("mcp: refusing for a deleted workspace", func() {
-		srv.refuse(context.Background(), false, func(*permissionCall) bool { return true })
+		ps.refuse(context.Background(), false, func(*permissionCall) bool { return true })
 	})
 }
 

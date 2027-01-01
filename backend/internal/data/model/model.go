@@ -34,6 +34,8 @@ type (
 		// ForkOfID is the workspace this one is a fork of; zero when it is
 		// not a fork. Forks are one level deep.
 		ForkOfID int64 `gorm:"index:idx_workspaces_fork_of_id;default:0"`
+		// MovedAt is when it last came from another account; nil for never.
+		MovedAt *time.Time
 	}
 
 	// Task hosts a task created by a human or an agent within a workspace
@@ -1032,7 +1034,10 @@ type (
 	// SlackWorkspaceLink stores the Slack channel assigned to a workspace.
 	// One row per workspace; upserted whenever the channel is changed.
 	SlackWorkspaceLink struct {
-		WorkspaceID      int64   `gorm:"primaryKey;autoIncrement:false"`
+		WorkspaceID int64 `gorm:"primaryKey;autoIncrement:false"`
+		// OwnerID is the account whose workspace it must still be for the link to
+		// be claimed. Not stored.
+		OwnerID          int64   `gorm:"-"`
 		SlackChannelID   string  `gorm:"type:varchar(32)"`
 		SlackChannelName string  `gorm:"type:varchar(80)"`
 		AccessToken      string  `gorm:"type:text"`

@@ -36,7 +36,8 @@ func RefuseClosedTaskRequests(ctx context.Context, repo base.Repository, servers
 	switch {
 	case ev.Action == entity.ActionTaskDelete:
 		servers.RefuseTaskRequests(ctx, ev.ResourceID)
-	case ev.Action == entity.ActionWorkspaceDelete:
+	// Moved, its agents work for the account it left.
+	case ev.Action == entity.ActionWorkspaceDelete, ev.Action == entity.ActionWorkspaceMove:
 		servers.Delete(ev.WorkspaceID)
 	case ev.Action == entity.ActionMessageUpdate && servers.HoldsCard(ev.ResourceID):
 		refuseCard(ctx, repo, servers, ev.ResourceID)

@@ -466,7 +466,7 @@ func TestDeleteFinishedTask_IsAllOrNothing(t *testing.T) {
 	for _, read := range []struct {
 		table string
 		nth   int
-	}{{"tasks", 1}, {"messages", 1}, {"messages", 2}, {"tool_calls", 1}, {"tool_calls", 2}, {"task_plans", 1}, {"task_plans", 2}, {"pano_doc_tasks", 1}, {"tasks", 2}, {"pano_docs", 1}, {"pano_comments", 1}} {
+	}{{"tasks", 1}, {"messages", 1}, {"messages", 2}, {"tool_calls", 1}, {"tool_calls", 2}, {"task_plans", 1}, {"task_plans", 2}, {"workspaces", 1}, {"pano_doc_tasks", 1}, {"tasks", 2}, {"tasks", 3}, {"pano_docs", 1}, {"pano_comments", 1}} {
 		name, reads := "fail_"+read.table, 0
 		failing := func(tx *gorm.DB) {
 			if tx.Statement.Table != read.table {

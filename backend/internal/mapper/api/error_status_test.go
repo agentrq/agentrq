@@ -30,6 +30,7 @@ func TestFromErrorToHTTPResponse(t *testing.T) {
 		{"an unfinished fork", entity.NewForkError(entity.ErrForkUnfinished, "tasks are open"), http.StatusConflict, "tasks are open"},
 		{"a fork that cannot be deleted", entity.NewForkError(entity.ErrForkNoDelete, "merge it"), http.StatusConflict, "merge it"},
 		{"a fork whose agent runs", entity.NewForkError(entity.ErrForkAgentRunning, "stop it"), http.StatusConflict, "stop it"},
+		{"a workspace whose agent runs, moved", fmt.Errorf("move: %w", entity.ErrMoveAgentRunning), http.StatusConflict, entity.ErrMoveAgentRunning.Message},
 		{"any other fork refusal", entity.NewForkError(errors.New("other"), "never"), http.StatusUnprocessableEntity, "never"},
 		{"any other launch refusal", entity.NewLaunchError(errors.New("other"), "no"), http.StatusUnprocessableEntity, "no"},
 		{"a file too large", fmt.Errorf("reply: %w", &entity.AttachmentTooLargeError{Name: "a.pdf", Size: 5 << 20}), http.StatusRequestEntityTooLarge, (&entity.AttachmentTooLargeError{Name: "a.pdf", Size: 5 << 20}).Error()},

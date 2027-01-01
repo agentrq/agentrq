@@ -377,8 +377,9 @@ type liveEvents struct {
 
 func recordLiveEvents(t *testing.T, a *App) *liveEvents {
 	t.Helper()
-	ch := a.bus.Subscribe(pinWorkspaceID, "", "")
-	t.Cleanup(func() { a.bus.Unsubscribe(pinWorkspaceID, "", ch) })
+	account := monoflake.ID(pinUserID).String()
+	ch := a.bus.Subscribe(pinWorkspaceID, account, account)
+	t.Cleanup(func() { a.bus.Unsubscribe(pinWorkspaceID, account, ch) })
 	return &liveEvents{ch: ch}
 }
 

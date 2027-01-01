@@ -321,6 +321,9 @@ func (r *repository) ReleaseMachine(ctx context.Context, id int64, instanceID st
 // ended, which, like a sign-in, runs none.
 func (r *repository) CreateSession(ctx context.Context, s model.Session, again bool) (model.Session, error) {
 	err := r.change(ctx, func(tx *gorm.DB) error {
+		if err := ownedStill(tx, s.UserID, s.WorkspaceID); err != nil {
+			return err
+		}
 		if err := tx.Create(&s).Error; err != nil || again || s.Kind == model.SessionKindACPLogin {
 			return err
 		}

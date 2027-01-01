@@ -46,7 +46,7 @@ func TestANotificationIsAppliedOnlyByItsOwnerAndOnlyOnce(t *testing.T) {
 	admitNow(n, testEventAccount)
 	user := monoflake.ID(testEventAccount).String()
 	ch := n.bus.Subscribe(0, user, user)
-	ws := n.bus.Subscribe(7, "", "")
+	ws := n.bus.Subscribe(7, user, user)
 
 	n.receive(notice("a", "agentrq-other", testEventAccount, `{"type":"x"}`))
 	if got := receive(t, ch); got != "data: {\"type\":\"x\"}\n\n" {
@@ -129,8 +129,9 @@ func TestOnlyACRUDEventForAnAccountOwnedElsewhereIsSent(t *testing.T) {
 	n.offerCRUD(entity.CRUDEvent{Action: entity.ActionMessageCreate, UserID: account, ResourceType: entity.ResourceMessage, ResourceID: 1})
 	n.offerCRUD(entity.CRUDEvent{Action: entity.ActionTaskUpdate, UserID: account, ResourceType: entity.ResourceTask, ResourceID: 1})
 	n.offerCRUD(entity.CRUDEvent{Action: entity.ActionWorkspaceDelete, UserID: account, ResourceType: entity.ResourceWorkspace, ResourceID: 1})
+	n.offerCRUD(entity.CRUDEvent{Action: entity.ActionWorkspaceMove, UserID: account, ResourceType: entity.ResourceWorkspace, ResourceID: 1})
 	q := n.queues[queueOf(account)]
-	if len(q) != 3 {
+	if len(q) != 4 {
 		t.Fatalf("queued %d", len(q))
 	}
 	first, second := <-q, <-q

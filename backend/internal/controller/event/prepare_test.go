@@ -63,7 +63,7 @@ func TestPrepareFailsOnAStepItCannotRead(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			c, repo, _, _ := newTestController(t)
 			repo.EXPECT().SystemListWorkflowStepsByEvent(gomock.Any(), int64(7), int64(42)).
-				Return([]model.WorkflowStep{{ID: 1, WorkflowID: 7, EventID: 42, WorkspaceID: 20, Title: "t"}}, tc.list)
+				Return([]model.WorkflowStep{{ID: 1, WorkflowID: 7, UserID: 100, EventID: 42, WorkspaceID: 20, Title: "t"}}, tc.list)
 			repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(20)).Return(model.Workspace{}, tc.workspace).MaxTimes(1)
 			if works, err := c.Prepare(context.Background(), entity.EventPublishedPayload{EventID: 42, WorkflowID: 7}); !errors.Is(err, errRead) || works != nil {
 				t.Errorf("works %v, err %v", works, err)

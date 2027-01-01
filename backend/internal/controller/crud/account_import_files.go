@@ -270,7 +270,8 @@ func (c *controller) AddImportedFile(ctx context.Context, f entity.AccountImport
 		}
 		return c.repository.AddImportedFile(ctx, in, time.Now().UTC())
 	}
-	w, err := c.repository.TaskWorkspace(ctx, f.TaskID, f.UserID)
+	// Whichever account it is in by now: whose it is, is asked as it is added.
+	w, err := c.repository.TaskWorkspace(ctx, f.TaskID)
 	if err != nil {
 		return err
 	}

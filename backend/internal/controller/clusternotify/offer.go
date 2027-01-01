@@ -34,7 +34,7 @@ func RevokesMachine(ev entity.CRUDEvent) bool {
 // offerCRUD sends revocations everywhere and other changes to the owner.
 func (c *controller) offerCRUD(ev entity.CRUDEvent) {
 	defer recovery.Log("[cluster] sending a change on")
-	read := ev.ResourceType == entity.ResourceTask || ev.ResourceType == entity.ResourceMessage || ev.Action == entity.ActionWorkspaceDelete
+	read := ev.ResourceType == entity.ResourceTask || ev.ResourceType == entity.ResourceMessage || ev.Action == entity.ActionWorkspaceDelete || ev.Action == entity.ActionWorkspaceMove
 	if ev.UserID <= 0 || (!RevokesMachine(ev) && (!read || c.owned.Owns(ev.UserID))) {
 		return
 	}

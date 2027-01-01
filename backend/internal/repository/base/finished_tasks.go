@@ -37,7 +37,8 @@ const waitedOn = "tasks.status = 'rejected' AND EXISTS (SELECT 1 FROM task_block
 // item by the task's status, one with a task under it as long as that does, and
 // a rejected one as long as an unfinished task waits on it.
 // An account's import touches all it has: its tasks come in with their old
-// dates, and would be gone a day later.
+// dates, and would be gone a day later. So does a workspace's move to another
+// account, which may keep them for less long.
 func finishedTasks(db *gorm.DB, userID int64, before time.Time) *gorm.DB {
 	// SQLite compares times as text, which holds only in the zone they were
 	// written in: the server's own.
@@ -49,6 +50,7 @@ func finishedTasks(db *gorm.DB, userID int64, before time.Time) *gorm.DB {
 		// A plan's time is written in UTC, unlike the others.
 		Where("NOT EXISTS (SELECT 1 FROM task_plans p WHERE p.id = tasks.id AND p.updated_at >= ?)", before.UTC()).
 		Where("NOT EXISTS (SELECT 1 FROM account_imports i WHERE i.user_id = tasks.user_id AND i.imported_at >= ?)", before.UTC()).
+		Where("NOT EXISTS (SELECT 1 FROM workspaces w WHERE w.id = tasks.workspace_id AND w.moved_at >= ?)", before.UTC()).
 		Where("NOT EXISTS (SELECT 1 FROM pano_doc_tasks d WHERE d.task_id = tasks.id)").
 		Where("NOT EXISTS (" + under + ")").
 		Where("NOT (" + waitedOn + ")")
@@ -184,6 +186,13 @@ func heldFinishedTask(tx *gorm.DB, workspaceID, taskID, userID int64, before tim
 	var imported model.AccountImport
 	if err := tx.Select("user_id", "imported_at").Where("user_id = ?", userID).Limit(1).Find(&imported).Error; err != nil {
 		return err
+	}
+	var in model.Workspace
+	if err := tx.Select("id", "moved_at").Where("id = ?", workspaceID).Limit(1).Find(&in).Error; err != nil {
+		return err
+	}
+	if in.MovedAt != nil {
+		touched = append(touched, *in.MovedAt)
 	}
 	var docs, subs, holds int64
 	if err := tx.Model(&model.PanoDocTask{}).Where("task_id = ?", taskID).Count(&docs).Error; err != nil {

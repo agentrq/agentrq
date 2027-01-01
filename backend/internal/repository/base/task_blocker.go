@@ -60,6 +60,10 @@ func (r *repository) ChangeTaskBlockers(ctx context.Context, t model.Task, add, 
 		if err := lockBlockers(tx, t.UserID); err != nil {
 			return err
 		}
+		// A blocker moved to another account would hold this one back for good.
+		if err := ownedStill(tx, t.UserID, t.WorkspaceID, add...); err != nil {
+			return err
+		}
 		var stored model.Task
 		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id", "status").
 			Where("id = ? AND workspace_id = ? AND user_id = ?", t.ID, t.WorkspaceID, t.UserID).Take(&stored).Error

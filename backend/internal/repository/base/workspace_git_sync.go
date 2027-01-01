@@ -29,10 +29,15 @@ func (r *repository) GetWorkspaceGitSync(ctx context.Context, userID, workspaceI
 // SaveWorkspaceGitSync makes row the workspace's git sync, in place of any it
 // had, and forgets the last push: a new target is pushed whole.
 func (r *repository) SaveWorkspaceGitSync(ctx context.Context, row model.WorkspaceGitSync) error {
-	return r.conn(ctx).Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: "workspace_id"}},
-		DoUpdates: clause.AssignmentColumns([]string{"updated_at", "user_id", "provider", "repo", "branch", "digest", "last_synced_at", "last_commit", "last_url", "last_error"}),
-	}).Create(&row).Error
+	return r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := ownedStill(tx, row.UserID, row.WorkspaceID); err != nil {
+			return err
+		}
+		return tx.Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "workspace_id"}},
+			DoUpdates: clause.AssignmentColumns([]string{"updated_at", "user_id", "provider", "repo", "branch", "digest", "last_synced_at", "last_commit", "last_url", "last_error"}),
+		}).Create(&row).Error
+	})
 }
 
 // ListWorkspaceGitSyncs returns the git syncs a change of the account's can

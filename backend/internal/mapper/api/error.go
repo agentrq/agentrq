@@ -104,6 +104,7 @@ func FromErrorToStatus(err error) (int, string) {
 	msg := "internal server error"
 
 	var forkErr *entity.ForkError
+	var moveErr *entity.MoveError
 	var launchErr *entity.LaunchError
 	var panoErr *entity.PanoError
 	var hookErr *entity.HookError
@@ -189,6 +190,9 @@ func FromErrorToStatus(err error) (int, string) {
 	} else if errors.As(err, &forkErr) {
 		code = forkErrorStatus(forkErr.Kind)
 		msg = forkErr.Message
+	} else if errors.As(err, &moveErr) {
+		code = http.StatusConflict
+		msg = moveErr.Message
 	} else if errors.As(err, &launchErr) {
 		code = launchErrorStatus(launchErr.Kind)
 		msg = launchErr.Message

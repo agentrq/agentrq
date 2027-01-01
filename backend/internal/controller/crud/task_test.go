@@ -1569,8 +1569,8 @@ func TestDeleteTask_Success(t *testing.T) {
 // expectNobodyNames has nothing left name the files kept under the tasks
 // owners.
 func expectNobodyNames(repo *mock_repo.MockRepository, owners ...int64) {
-	repo.EXPECT().ListTaskFiles(gomock.Any(), testUserID, owners).Return(nil, nil)
-	repo.EXPECT().ListRunFiles(gomock.Any(), testUserID, owners).Return(nil, nil)
+	repo.EXPECT().ListTaskFiles(gomock.Any(), base.AnyAccount, owners).Return(nil, nil)
+	repo.EXPECT().ListRunFiles(gomock.Any(), base.AnyAccount, owners).Return(nil, nil)
 	repo.EXPECT().ListStrandedRunFiles(gomock.Any(), testUserID).Return(nil, nil)
 }
 
@@ -1631,9 +1631,9 @@ func TestDeleteTask_AScheduleSharedFlatFile(t *testing.T) {
 			for i, r := range tc.reads {
 				switch i {
 				case 0:
-					e.repo.EXPECT().ListTaskFiles(gomock.Any(), testUserID, tc.owners).Return(r.files, r.err)
+					e.repo.EXPECT().ListTaskFiles(gomock.Any(), base.AnyAccount, tc.owners).Return(r.files, r.err)
 				case 1:
-					e.repo.EXPECT().ListRunFiles(gomock.Any(), testUserID, tc.owners).Return(r.files, r.err)
+					e.repo.EXPECT().ListRunFiles(gomock.Any(), base.AnyAccount, tc.owners).Return(r.files, r.err)
 				case 2:
 					e.repo.EXPECT().ListStrandedRunFiles(gomock.Any(), testUserID).Return(r.files, r.err)
 				case 3:
