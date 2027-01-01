@@ -284,9 +284,10 @@ share one address, with their person's browser. It takes only a token with an
 agent's audience, as an OAuth client id is signed with the same key and anybody
 may register one. It reads no database and asks no add-on, since it runs before
 the flood guard can block. It runs only with the rate limiter on, or nothing
-would limit an agent, and only on the paths that read an agent's token: on any
+would limit an agent, and only on the routes that read an agent's token: on any
 other URL an added `?token=` would lift its address's limit. A new agent
-endpoint joins its list. An agent is keyed by person and workspace: by workspace
+endpoint joins its list. CoreMCP answers every free path of its own hosts, so
+it asks the mux rather than compare paths. An agent is keyed by person and workspace: by workspace
 alone, teammates' agents there would share what each had.
 
 ## `/mcp/workspace` is one URL for every workspace

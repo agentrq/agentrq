@@ -1426,7 +1426,7 @@ func New(cfg Config) (*App, error) {
 	// Where the rate limiter limits nobody, as with a window of zero, agents
 	// stay in the flood guard's count.
 	if cfg.Ratelimit.Enabled && cfg.Ratelimit.Window > 0 {
-		finalRouter = callingagent.Middleware(tokenSvc, deployment.CoreMCPHosts())(finalRouter)
+		finalRouter = callingagent.Middleware(tokenSvc, mux, deployment.CoreMCPHosts())(finalRouter)
 	}
 	finalRouter = clients.Middleware(finalRouter)
 	// Cluster mode only: off, there is no listener, set or middleware.

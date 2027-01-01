@@ -59,8 +59,13 @@ func browser(user string) map[string]string {
 	return map[string]string{"Cookie": "at=" + must(tokenSvc.CreateToken(user, user, "", "", ""))}
 }
 
+// mux knows the one endpoint these tests send agents to.
+var mux = http.NewServeMux()
+
+func init() { mux.Handle("/mcp/workspace", http.NotFoundHandler()) }
+
 func handler(enabled bool, limits Limits, next http.HandlerFunc) http.Handler {
-	return callingagent.Middleware(tokenSvc, nil)(New(enabled, limits, tokenSvc, auth.NewAuthenticator(tokenSvc))(next))
+	return callingagent.Middleware(tokenSvc, mux, nil)(New(enabled, limits, tokenSvc, auth.NewAuthenticator(tokenSvc))(next))
 }
 
 func answersOK(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }

@@ -180,7 +180,9 @@ func TestAgentsAreLeftToTheRateLimiter(t *testing.T) {
 		t.Fatal(err)
 	}
 	agent := map[string]string{"Authorization": "Bearer " + token}
-	h := callingagent.Middleware(tokens, nil)(newHandler(3))
+	mux := http.NewServeMux()
+	mux.Handle("/mcp/workspace", http.NotFoundHandler())
+	h := callingagent.Middleware(tokens, mux, nil)(newHandler(3))
 	send := func(name string, headers map[string]string, want int) {
 		t.Helper()
 		if code := serve(h, "203.0.113.7:4000", headers); code != want {

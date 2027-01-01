@@ -965,6 +965,8 @@ Each instance counts the requests it receives itself, in windows of `AGENTRQ_RAT
 
 A made-up or expired token, or one of another server, counts towards its address in both. So does any token on a URL that is not one of the agents' MCP or ACP endpoints.
 
+The limits on agents are per user, so several users' agents at one address may together send several times as much as one user's. On a server where anybody may sign up, limit each address at a proxy or firewall in front if that is too much.
+
 If you lowered `AGENTRQ_RATELIMIT_MAX_PER_USER` to protect a small server: one user's browser and agents together may now send up to 6 times that number. Set `AGENTRQ_RATELIMIT_MAX_PER_USER_AGENTS` to bring it down.
 
 These settings are stored in the database at the first start. On a server that has run before, change them on `/admin/config`.

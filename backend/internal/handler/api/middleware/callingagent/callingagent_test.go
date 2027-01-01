@@ -43,13 +43,23 @@ func service(mcpSecret string, members auth.Members) auth.TokenService {
 	return auth.NewTokenService(auth.TokenConfig{APISecret: "api", MCPSecret: mcpSecret, Members: members, Numbers: number{}})
 }
 
+// routes are as the server registers them.
+func routes() *http.ServeMux {
+	mux := http.NewServeMux()
+	for _, pattern := range []string{"/", "/mcp", "/mcp/{workspaceID}", "/mcp/workspace", "/mcp/workspace/{$}", "/mcp/workspace/oauth2/register", "/mcp/workspace/oauth2/token", "/api/acp/v1", "/auth.md",
+		"mcp.example.com/", "mcp.example.com/mcp/workspace", "mcp.example.com/mcp/{workspaceID}", "mcp.example.com/oauth2/register"} {
+		mux.Handle(pattern, http.NotFoundHandler())
+	}
+	return mux
+}
+
 // found is the agent the handlers behind Middleware are told of.
 func found(tokens auth.TokenService, target, header string) (agent Agent, ok bool) {
 	r := httptest.NewRequest(http.MethodPost, target, nil)
 	if header != "" {
 		r.Header.Set("Authorization", header)
 	}
-	Middleware(tokens, []string{"mcp.example.com"})(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { agent, ok = Of(r) })).ServeHTTP(httptest.NewRecorder(), r)
+	Middleware(tokens, routes(), []string{"mcp.example.com"})(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { agent, ok = Of(r) })).ServeHTTP(httptest.NewRecorder(), r)
 	return agent, ok
 }
 
@@ -163,7 +173,12 @@ func TestATokenCountsOnlyWhereItIsRead(t *testing.T) {
 		"http://app.example.com/api/acp/v1":                         true,
 		"http://mcp.example.com/":                                   true,
 		"http://mcp.example.com":                                    true,
-		"http://MCP.example.com:8443/":                              true,
+		"http://mcp.example.com/mcp/":                               true,
+		"http://mcp.example.com/mcp":                                true,
+		"http://mcp.example.com/any/path":                           true,
+		"http://mcp.example.com/mcp/0abc":                           false,
+		"http://app.example.com/mcp/0abc":                           false,
+		"http://mcp.example.com:8443/":                              true,
 		"http://mcp.example.com/mcp/workspace":                      true,
 		"http://mcp.example.com/oauth2/register":                    false,
 		"http://app.example.com/":                                   false,
@@ -196,8 +211,12 @@ func BenchmarkMiddleware(b *testing.B) {
 	for name, token := range map[string]string{"good": good, "forged": good[:len(good)-4] + "AAAA", "longest": good + strings.Repeat("A", maxToken-len(good))} {
 		b.Run(name, func(b *testing.B) {
 			b.ReportAllocs()
+			h := Middleware(s, routes(), nil)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+			r := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+			r.Header.Set("Authorization", "Bearer "+token)
+			w := httptest.NewRecorder()
 			for b.Loop() {
-				found(s, "/mcp", "Bearer "+token)
+				h.ServeHTTP(w, r)
 			}
 		})
 	}

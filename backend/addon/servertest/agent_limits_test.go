@@ -10,6 +10,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/agentrq/agentrq/backend/internal/service/auth"
 )
 
 // mcpStatus is what the workspace MCP server answers a request with token, in
@@ -113,5 +115,34 @@ func TestTheFloodGuardCountsAgentsWithoutTheRateLimiter(t *testing.T) {
 				t.Error("50 requests of an agent at once: none was blocked")
 			}
 		})
+	}
+}
+
+// CoreMCP answers on every free path of its own host, so a supervisor token is
+// an agent's on each, and its address keeps its limit.
+func TestASupervisorAgentIsLimitedOnEveryPathOfItsHost(t *testing.T) {
+	s := start(t, Options{Config: map[string]string{
+		"app":       "{domain: example.com, baseUrl: 'https://example.com'}",
+		"ratelimit": "{enabled: true, maxPerIP: 1, maxPerUser: 100, maxPerAgent: 3, window: 1h}",
+	}})
+	token, err := s.tokens.CreateSupervisorToken(b62(alice), "", auth.SupervisorResource, "access")
+	s.must(err)
+	for i, step := range []struct {
+		path    string
+		limited bool
+	}{{"/mcp", false}, {"/mcp/", false}, {"/any", false}, {"/mcp/", true}} {
+		r := httptest.NewRequest(http.MethodPost, "https://mcp.example.com"+step.path, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}`))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Accept", "application/json, text/event-stream")
+		r.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, r)
+		want := http.StatusOK
+		if step.limited {
+			want = http.StatusTooManyRequests
+		}
+		if w.Code != want {
+			t.Errorf("request %d to %s: got %d %s, want %d", i+1, step.path, w.Code, w.Body, want)
+		}
 	}
 }
