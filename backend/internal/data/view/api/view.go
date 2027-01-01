@@ -1063,6 +1063,8 @@ type (
 
 	AccountSettingsResponse struct {
 		Settings AccountSettings `json:"settings"`
+		// NewsToAll says that news goes to whoever has not turned it off.
+		NewsToAll bool `json:"newsToAll,omitempty"`
 	}
 
 	GetMemoryResponse struct {
@@ -1355,8 +1357,10 @@ type (
 		SetUp       bool   `json:"setUp"`
 		TestAddress string `json:"testAddress,omitempty"`
 		Recipients  int64  `json:"recipients"`
-		// NewsRecipients is how many accounts said yes to news.
+		// NewsRecipients is how many accounts news goes to: those who said
+		// yes or, with NewsToAll, all who have not said no.
 		NewsRecipients int64          `json:"newsRecipients"`
+		NewsToAll      bool           `json:"newsToAll,omitempty"`
 		PerMinute      int            `json:"perMinute"`
 		Mailings       []AdminMailing `json:"mailings"`
 	}

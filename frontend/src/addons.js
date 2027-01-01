@@ -23,9 +23,6 @@
  *   in the account's settings, after the built-in tab `after` names or else
  *   after every built-in one, the Danger Zone always last. In `?tab=` it is
  *   `addon-<name>-<id>`.
- * - `notificationSettings`: a component drawn in the account's settings, under
- *   Notifications, after the built-in email switch: for a setting that belongs
- *   there, where a tab of its own would hide it.
  * - `keptAtDeletion`: one sentence, about what the add-on still keeps once an
  *   account, or everything it holds, is deleted. Wherever a person is asked to
  *   confirm such a deletion reads it (see `keptAtDeletion`).
@@ -172,11 +169,6 @@ export function workspaceSettingsTabs(addOns) {
 /** The account's settings tabs from the add-ons that are on, each id the add-on's own. */
 export function accountSettingsTabs(addOns) {
   return addOns.flatMap((a) => (a.accountSettingsTabs ?? []).map((t) => ({ ...t, id: addOnTabId(a, t) })))
-}
-
-/** Their parts of the account's Notifications settings. */
-export function notificationSettings(addOns) {
-  return addOns.flatMap((a) => a.notificationSettings ?? [])
 }
 
 /** What the add-ons that are on keep at a deletion, sentence after sentence; '' for nothing. */

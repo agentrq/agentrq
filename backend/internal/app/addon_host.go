@@ -100,6 +100,8 @@ type addOnServices struct {
 	baseURL string
 	// names names the agents changes are put down to.
 	names addOnAgentNames
+	// news is who refused the admin's news.
+	news addOnNewsRepo
 	// accounts is where the accounts are kept.
 	accounts func() addon.Accounts
 	// storageDir holds each add-on's DataDir.
@@ -240,6 +242,8 @@ func (s *addOnServices) host(a addon.AddOn) (addon.Host, error) {
 		SendMail:    s.sendMail,
 		MailPage:    func(m addon.Mail) string { return mailhtml.InPage(s.mailHTML(m)) },
 		MailText:    mailing.FillIn,
+		NewsRefused: func(ctx context.Context) ([]int64, error) { return s.news.ListRefused(ctx) },
+		RefuseNews:  s.refuseNews,
 		Users:       reads.Users,
 		UserByEmail: reads.UserByEmail,
 		LockUser: func(tx *gorm.DB, userID int64) error {

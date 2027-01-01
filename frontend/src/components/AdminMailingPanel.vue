@@ -34,7 +34,7 @@
           </select>
         </label>
         <p v-if="news" data-test="mailing-news-count" class="-mt-2 text-xs/5 text-quiet">
-          {{ people(page.newsRecipients) }} asked for news. Closed ones and ones that cannot sign in are left out. Each email carries an unsubscribe link.
+          {{ page.newsToAll ? `News goes to ${people(page.newsRecipients)}: all but those who said no` : `${people(page.newsRecipients)} asked for news` }}. Closed ones and ones that cannot sign in are left out. Each email carries an unsubscribe link.
         </p>
         <label class="flex flex-col gap-1.5">
           <span :class="LABEL">Subject</span>
@@ -91,7 +91,7 @@
             </div>
           </div>
           <button v-else type="button" data-test="mailing-ask" :disabled="busy || !tested.recipients" :class="PRIMARY_BUTTON" @click="confirming = true">
-            Send to {{ news ? 'subscribers' : 'everyone' }}…
+            Send to {{ news && !page.newsToAll ? 'subscribers' : news ? 'everyone who has not said no' : 'everyone' }}…
           </button>
         </div>
 

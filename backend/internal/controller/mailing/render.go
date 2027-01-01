@@ -16,20 +16,34 @@ import (
 // The footers say why the email came: a service one cannot be switched off,
 // news can, at the link after it.
 const (
-	_footer     = "You get this email because you have an account on this server. It is a service message and goes to every account."
-	_newsFooter = "You get this email because you asked for news about new features. "
+	_footer          = "You get this email because you have an account on this server. It is a service message and goes to every account."
+	_newsFooter      = "You get this email because you asked for news about new features. "
+	_newsToAllFooter = "You get this email because you have an account on this server. "
 )
+
+// footer is that of an email which unsubscribe ends; nil for a service email,
+// given "".
+func (c *controller) footer(unsubscribe string) mailhtml.Line {
+	if unsubscribe == "" {
+		return nil
+	}
+	why := _newsFooter
+	if c.newsToAll {
+		why = _newsToAllFooter
+	}
+	return mailhtml.Line{{Text: why}, {Text: "Unsubscribe", Href: unsubscribe}}
+}
 
 // render is the email of a subject and body to somebody called name, "" for no
 // name: its subject, its plain text and its HTML. Both are made from one
 // reading, so they say the same. The only links are the ones written there and
-// unsubscribe, which news has and a service email, given "", has not.
-func render(subject, body, name, unsubscribe string) (title, text, html string) {
+// footer's: news has one of its own, and nil is a service email's.
+func render(subject, body, name string, footer mailhtml.Line) (title, text, html string) {
 	title = filledText(subject, name)
-	email := mailhtml.Email{Subject: title, Footer: mailhtml.Line{{Text: _footer}}}
-	if unsubscribe != "" {
-		email.Footer = mailhtml.Line{{Text: _newsFooter}, {Text: "Unsubscribe", Href: unsubscribe}}
+	if footer == nil {
+		footer = mailhtml.Line{{Text: _footer}}
 	}
+	email := mailhtml.Email{Subject: title, Footer: footer}
 	var said strings.Builder
 	email.Blocks = read(body, name, &said)
 	return title, said.String() + "\n-- \n" + plain(email.Footer) + "\n", mailhtml.Render(email)

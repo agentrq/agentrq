@@ -79,6 +79,8 @@ type world struct {
 	db    *gorm.DB
 	mails *smtptest.Catcher
 	ids   atomic.Int64
+	// news is an add-on's part in it.
+	news *addon.News
 }
 
 func address(id int64) string { return fmt.Sprintf("person%d@example.com", id) }
@@ -141,11 +143,11 @@ func (w *world) server(setUp bool) *controller {
 		Failures: mailfailures.New(conn{w.db}),
 		Admins:   appadmins.New(conn{w.db}),
 	})
-	repo := mailings.New(conn{w.db}, func() addon.Accounts { return addontest.Accounts{} })
+	repo := mailings.New(conn{w.db}, func() addon.Accounts { return addontest.Accounts{} }, w.news)
 	return New(Params{
 		Mail: sender, Repository: repo, NextID: func() int64 { return w.ids.Add(1) }, SetUp: setUp,
 		Secret: "secret", BaseURL: "https://agentrq.example.com",
-		KeptOut: func(context.Context, int64) bool { return false },
+		KeptOut: func(context.Context, int64) bool { return false }, NewsToAll: w.news != nil && w.news.Everybody,
 	}).(*controller)
 }
 

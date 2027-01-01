@@ -673,6 +673,7 @@ func New(cfg Config) (*App, error) {
 		cfg: cfg, deployment: deployment, db: db.Conn, nextID: ids.NextID, repo: repo, pubsub: pubsubSvc, bus: bus, names: taskAgentCtrl,
 		mailer: smtpMailer(cfg.SMTP, mailCtrl), baseURL: cfg.App.BaseURL, storageDir: cfg.Storage.StorageDir, tokenKey: cfg.Auth.SecretsEncryptionKey, otherKey: cfg.Auth.SecretsEncryptionOtherKey,
 		accounts: kept.Store,
+		news:     mailingsrepo.New(db, kept.Store, nil),
 		numbers:  numbers,
 		authn:    auth.NewAuthenticator(tokenSvc),
 	}
@@ -751,7 +752,16 @@ func New(cfg Config) (*App, error) {
 	var onEmptied func(userID int64, workspaceIDs []int64)
 	// One at a time on a server: an account's export, or the file of an import.
 	bigWork := bigwork.New(1)
+	askedNews := addOnNews(addOns)
+	newsToAll := askedNews != nil && askedNews.Everybody
+	mailingsRepo := mailingsrepo.New(db, kept.Store, askedNews)
+	var news crud.News
+	if askedNews != nil {
+		news = mailingsRepo
+	}
 	crudCtrl := crud.New(crud.Params{
+		News:             news,
+		NewsToAll:        newsToAll,
 		BigWork:          bigWork,
 		Turns:            turns,
 		SlackLinks:       slackLinks,
@@ -991,7 +1001,8 @@ func New(cfg Config) (*App, error) {
 	// email goes.
 	mailingCtrl := mailing.New(mailing.Params{
 		Mail:       mailCtrl,
-		Repository: mailingsrepo.New(db, kept.Store),
+		Repository: mailingsRepo,
+		NewsToAll:  newsToAll,
 		NextID:     ids.NextID,
 		SetUp:      mailSetUp,
 		Secret:     cfg.Auth.APIJWTSecret,

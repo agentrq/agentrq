@@ -99,18 +99,6 @@ describe('an add-on\'s account settings tab', () => {
     expect([page.picked(), page.drawn()]).toEqual([['Notes'], ['Notes']])
   })
 
-  it('adds to Notifications, after the email switch, while it is on', async () => {
-    setRegisteredAddOns([{ name: 'notes', notificationSettings: panel('Notes by email') }, { name: 'off', notificationSettings: panel('Off') }, { name: 'plain' }])
-    fetchUser.mockResolvedValue({ id: 'u1', addons: ['notes', 'plain'] })
-    const page = await mount('notifications')
-    expect(page.drawn()).toEqual(['Notes by email'])
-    const order = [...page.el.querySelectorAll('[data-test=news-email], [data-test=panel], [data-test=toast-silence]')].map((n) => n.dataset.test)
-    expect(order.slice(0, 2)).toEqual(['news-email', 'panel'])
-    page.el.querySelector('[data-test=settings-tab-general]').click()
-    await settle()
-    expect(page.drawn()).toEqual([])
-  })
-
   it('says what the add-ons that are on keep when the account is deleted, and then no "only"', async () => {
     const said = async () => {
       const page = await mount('danger')

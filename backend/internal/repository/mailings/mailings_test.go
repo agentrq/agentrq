@@ -69,7 +69,7 @@ func forEachDB(t *testing.T, ids []int64, fn func(t *testing.T, db *gorm.DB, r R
 				t.Fatal(err)
 			}
 		}
-		t.Run(name, func(t *testing.T) { fn(t, db, New(conn{db}, func() addon.Accounts { return store })) })
+		t.Run(name, func(t *testing.T) { fn(t, db, New(conn{db}, func() addon.Accounts { return store }, nil)) })
 	}
 }
 
@@ -202,7 +202,7 @@ func TestEachRowIsClaimedOnceByTwoServers(t *testing.T) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				other := New(conn{db}, func() addon.Accounts { return addontest.Accounts{} })
+				other := New(conn{db}, func() addon.Accounts { return addontest.Accounts{} }, nil)
 				for {
 					c, err := other.Claim(bg)
 					if err != nil {
@@ -353,7 +353,7 @@ func TestTheRateIsSharedByEveryServer(t *testing.T) {
 		if n, err := r.PerMinute(bg); err != nil || n != DefaultPerMinute {
 			t.Errorf("default rate: %d, %v", n, err)
 		}
-		other := New(conn{db}, func() addon.Accounts { return addontest.Accounts{} })
+		other := New(conn{db}, func() addon.Accounts { return addontest.Accounts{} }, nil)
 		ok, _, err := r.TakeSlot(bg)
 		if err != nil || !ok {
 			t.Fatalf("the first slot: %v, %v", ok, err)
@@ -400,7 +400,7 @@ func TestTheRateIsSharedByEveryServer(t *testing.T) {
 
 func TestAFailingDatabaseIsAnError(t *testing.T) {
 	db := open(t, sqlite.Open("file:"+filepath.Join(t.TempDir(), "empty.db")))
-	r := New(conn{db}, func() addon.Accounts { return addontest.Accounts{} })
+	r := New(conn{db}, func() addon.Accounts { return addontest.Accounts{} }, nil)
 	c := model.MailingClaim{MailingID: 1, UserID: 2}
 	_, start := r.Start(bg, 1, 1)
 	_, get := r.Get(bg, 1)

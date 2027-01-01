@@ -5,6 +5,9 @@
 
 - **News goes only to a saved yes**, asked again as each email goes out, and
   never to a closed or kept-out account. A service email has no unsubscribe.
+  With an add-on's `News.Everybody` it goes to all but a saved no.
+- **A setting never saved is no "no"**: nothing may write `"news":"off"` for
+  somebody who did not choose it, or they are out for good.
 - **Opening an unsubscribe link only asks**, as mail scanners open links.
 - **Every account but a deleted one gets a service email**, a closed one and one that cannot
   sign in too: what it says binds them. So it asks neither `closed.Closed` nor

@@ -150,6 +150,8 @@ func init() {
     `MailPage` is how it looks, for a preview. After `ErrMailUnclear` it may
     have gone out all the same. `MailText` fills in `{{name}}` with a first
     name, as the server's own emails do, and refuses any other placeholder.
+  - `NewsRefused`, the accounts whose person said no to the admin's news, and
+    `RefuseNews`, which says so for one: see [Who gets news](#who-gets-news).
   - `Users` and `UserByEmail` (ignoring case), accounts' names, addresses and
     pictures (a picture an add-on reads from a table of accounts itself is passed through
     `storedlink.Read`, `backend/storedlink`, before it is answered); `LockUser`, an account's row held until a transaction ends;
@@ -679,8 +681,7 @@ the component given `workspaceId` and `isFork`, and its address in `?tab=`
 `addon-<name>-<id>`, or `id` itself with `keepId`), an account settings tab
 (`accountSettingsTabs`, each `{ id, label, icon, component, after? }`, drawn
 after the built-in tab `after` names, or else after every one of them but the
-Danger Zone, and `addon-<name>-<id>` in `?tab=`), a part of the account's
-Notifications settings (`notificationSettings`, a component), pages, parts of the app's
+Danger Zone, and `addon-<name>-<id>` in `?tab=`), pages, parts of the app's
 shell, page modes, its REST calls and the WebMCP tools that mirror them, and
 more. The app shows an add-on only when the server has it on: while it is
 off, a page of it shows what an unknown path does, and none of its parts are
@@ -949,6 +950,26 @@ and its routes are:
   `account.data_file.export`, `account.data_file.import.approve` and
   `account.data_file.import`, and `account.import.file.store` and `.delete` for
   the upload.
+
+### Who gets news
+
+An admin's email about what is new goes only to who turned it on in their
+settings. An add-on that writes to the same people has them choose once for
+both, with `Parts.News`. One add-on may.
+
+- `Everybody` turns the default around: news goes to everybody who has not said
+  no, and the settings say so. Whoever turned it off before, there or with the
+  link of a news email, stays out: the server keeps that apart from never
+  having chosen.
+- `Refused` are those of up to 500 people who said no to the add-on. It is asked
+  as the emails are counted, listed and sent, and decides beside the setting,
+  also with `Everybody` off.
+- `Chose` hears a choice made in the settings or with the link of a news email,
+  before it is saved.
+
+Call `Host.RefuseNews` when somebody says no to the add-on itself, so that it
+holds while the add-on is off too, and read `Host.NewsRefused` before the add-on
+writes to anybody.
 
 ### Closing an account
 
