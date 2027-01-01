@@ -7,7 +7,7 @@
 <!-- Whether the account is emailed news: off until turned on or, where the server
      says newsToAll, on until turned off, for all that its team writes. -->
 <template>
-  <section data-test="news-email" class="min-w-0 space-y-2">
+  <section v-if="!closed || toAll" data-test="news-email" class="min-w-0 space-y-2">
     <h2 :class="LABEL">{{ toAll ? 'Emails from our team' : 'Email' }}</h2>
     <label class="flex items-center justify-between gap-4 p-4 bg-gray-50 dark:bg-zinc-800/50 rounded-sm cursor-pointer">
       <span id="news-email-name" class="text-xs font-bold text-gray-700 dark:text-zinc-200">{{ toAll ? 'News, tips and questions about AgentRQ' : 'News about new features' }}</span>
@@ -28,6 +28,9 @@ import { useToasts } from '../composables/useToasts'
 import { ERROR, HELP, LABEL } from '../utils/formStyles'
 import ToggleSwitch from './ToggleSwitch.vue'
 
+// A closed account is sent no news and may save no settings. Where the switch is
+// for the team's emails too, which it does get, the add-on leaves the saving open.
+defineProps({ closed: { type: Boolean, default: false } })
 const { notifyError } = useToasts()
 const { read: reading, waiting } = useServerWait()
 const on = ref(false)

@@ -39,8 +39,7 @@
             </div>
 
             <div v-else-if="tab === 'notifications'" data-test="settings-notifications" class="space-y-8 animate-in fade-in slide-in-from-bottom-2 duration-300">
-              <!-- A closed account is sent no news, and may not save settings. -->
-              <NewsEmailSwitch v-if="!closedAccount" />
+              <NewsEmailSwitch :closed="!!closedAccount" />
               <ToastSilence />
             </div>
 
