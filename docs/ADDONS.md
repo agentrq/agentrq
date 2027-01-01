@@ -971,6 +971,10 @@ both, with `Parts.News`. One add-on may.
 - `Chose` hears a choice made in the settings or with the link of a news email,
   before it is saved.
 
+An add-on that writes to people whose account is closed adds
+`account_settings:update` to `ClosedAccounts.Open`. With `Everybody` they see the
+switch too, and without that route they could not use it.
+
 Call `Host.RefuseNews` when somebody says no to the add-on itself, so that it
 holds while the add-on is off too, and read `Host.NewsRefused` before the add-on
 writes to anybody.
