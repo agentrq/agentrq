@@ -215,7 +215,7 @@ func TestMoveAccount_IsRefusedBeforeAnythingStops(t *testing.T) {
 	e := newMoveEnv(t)
 	no := errors.New("no")
 	ask := func(from, to int64, allowed base.AccountCheck) error {
-		return e.c.MoveAccount(context.Background(), entity.MoveAccountRequest{UserID: from, ToUserID: to}, allowed, unusedSupervisor)
+		return e.c.MoveAccount(context.Background(), entity.MoveAccountRequest{UserID: from, ToUserID: to, SupervisorName: "old"}, allowed, unusedSupervisor)
 	}
 	for name, tc := range map[string]struct {
 		got, want error
@@ -230,6 +230,12 @@ func TestMoveAccount_IsRefusedBeforeAnythingStops(t *testing.T) {
 	} {
 		if !errors.Is(tc.got, tc.want) {
 			t.Errorf("%s: %v, want %v", name, tc.got, tc.want)
+		}
+	}
+	for _, name := range []string{"", " ", strings.Repeat("é", maxWorkspaceNameRunes+1), " supervisor"} {
+		req := entity.MoveAccountRequest{UserID: movingFrom, ToUserID: movingTo, SupervisorName: name}
+		if err := e.c.MoveAccount(context.Background(), req, mayMove, unusedSupervisor); !errors.Is(err, errSupervisorName) {
+			t.Errorf("with the other supervisor called %q: %v", name, err)
 		}
 	}
 	if err := e.db.Create(&model.AccountImportJob{ID: 1, UserID: movingFrom, Status: model.AccountImportRunning}).Error; err != nil {
@@ -276,7 +282,7 @@ func TestAddOnMoveAccount(t *testing.T) {
 	if err := move(context.Background(), addon.AccountMove{FromUserID: movingFrom, ToUserID: movingFrom}, mayMove); !errors.As(err, &refusal) {
 		t.Errorf("to itself: %v, want a refusal", err)
 	}
-	if err := move(context.Background(), addon.AccountMove{FromUserID: movingFrom, ToUserID: movingTo}, mayMove); err != nil {
+	if err := move(context.Background(), addon.AccountMove{FromUserID: movingFrom, ToUserID: movingTo, SupervisorName: "supervisor (Acme)"}, mayMove); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := state(context.Background(), movingFrom); err != nil || got.State != addon.AccountMoveMoved || got.ToUserID != movingTo {
@@ -443,14 +449,16 @@ func (c *controller) revokesGitLab(t *testing.T, db *gorm.DB) {
 	}
 }
 
-// An export whose end cannot be recorded is still a file the person has: the
-// account is only held for longer.
+// An export whose end cannot be recorded is still a file the person has, with a
+// cap and without: the account is only held for longer.
 func TestAnExportWhoseEndIsNotRecordedIsNoFailure(t *testing.T) {
 	e := newMoveEnv(t)
 	if err := e.db.Migrator().DropTable(&model.AccountExport{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.c.uncounted(context.Background(), 1, 5, nil); err != nil {
-		t.Errorf("the export fails: %v", err)
+	for _, limit := range []int{0, 5} {
+		if err := e.c.uncounted(context.Background(), 1, limit, nil); err != nil {
+			t.Errorf("with a cap of %d the export fails: %v", limit, err)
+		}
 	}
 }

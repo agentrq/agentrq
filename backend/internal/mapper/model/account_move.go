@@ -14,7 +14,7 @@ import (
 // carries it out.
 func FromMoveAccountRequestEntityToAccountMoveRequestModel(req entity.MoveAccountRequest, holder string) model.AccountMoveRequest {
 	return model.AccountMoveRequest{
-		UserID: req.UserID, ToUserID: req.ToUserID, Holder: holder, SupervisorName: req.SupervisorName,
+		UserID: req.UserID, ToUserID: req.ToUserID, OnePerson: req.OnePerson, Holder: holder, SupervisorName: req.SupervisorName,
 		EventRenamed: func(body, taskID, name, payloadGuidelines string) string {
 			if !eventinstruction.In(body, taskID) {
 				return body

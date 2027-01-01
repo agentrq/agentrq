@@ -102,7 +102,7 @@ func (r *repository) DeleteAccount(ctx context.Context, userID int64, at time.Ti
 			return err
 		}
 		// Its agents are being stopped, and all it has is about to go.
-		if err := stopping(tx, userID); err != nil {
+		if err := heldForMove(tx, userID); err != nil {
 			return err
 		}
 		// The row is the only one that names the picture.

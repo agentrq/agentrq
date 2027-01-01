@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
@@ -63,6 +64,10 @@ func (c *controller) MoveAccount(ctx context.Context, req entity.MoveAccountRequ
 	case req.UserID == req.ToUserID:
 		return entity.ErrMoveToItself
 	}
+	req.SupervisorName = strings.TrimSpace(req.SupervisorName)
+	if n := utf8.RuneCountInString(req.SupervisorName); n == 0 || n > maxWorkspaceNameRunes || req.SupervisorName == entity.SupervisorWorkspaceName {
+		return errSupervisorName
+	}
 	m := mapper.FromMoveAccountRequestEntityToAccountMoveRequestModel(req, rand.Text())
 	if err := c.repository.HoldAccountMove(ctx, m, time.Now().Add(c.moveTimes.hold), allowed); err != nil {
 		return whyNotMoved(err)
@@ -85,7 +90,10 @@ func whyNotMoved(err error) error {
 	return err
 }
 
-const errMoveDidNotEnd err = "the move did not end"
+const (
+	errMoveDidNotEnd  err = "the move did not end"
+	errSupervisorName err = "the other supervisor needs a name of its own, of at most 128 characters"
+)
 
 // moveAccount stops the agents of a held account and moves it. One that fails
 // has moved nothing, and its row says why.
@@ -299,7 +307,7 @@ func AddOnMoveAccount(c func() AccountMoveController, by string) func(context.Co
 			used = func(base.Tx, int64) (bool, error) { return false, nil }
 		}
 		return asAddOn(allowed, func(check base.AccountCheck) error {
-			return c().MoveAccount(ctx, entity.MoveAccountRequest{UserID: m.FromUserID, ToUserID: m.ToUserID, SupervisorName: m.SupervisorName, By: by}, check, used)
+			return c().MoveAccount(ctx, entity.MoveAccountRequest{UserID: m.FromUserID, ToUserID: m.ToUserID, SupervisorName: m.SupervisorName, OnePerson: m.OnePerson, By: by}, check, used)
 		})
 	}
 }

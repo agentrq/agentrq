@@ -48,8 +48,8 @@ var (
 		&model.Hook{}, &model.HookRegistration{}, &model.HookDelivery{},
 		&model.GitHubInstallation{}, &model.GitLabConnection{}, &model.WorkspaceGitSync{},
 		&model.SiteShare{}, &model.SiteShareEnd{}, &model.SiteBrowser{}, &model.PushSubscription{},
-		&model.Session{}, &model.ForkFolder{}, &model.AgentNote{}, &model.FlatAttachment{},
-		&model.AccountSetting{}, &model.AccountImport{}, &model.AccountImportFile{}, &model.WorkspaceIDReset{},
+		&model.Session{}, &model.ForkFolder{}, &model.FlatAttachment{},
+		&model.AccountImport{}, &model.AccountImportFile{}, &model.WorkspaceIDReset{},
 	}
 	// followingRows only repeat the account beside a task or a workspace, and
 	// are by far the most. They follow in batches: see FollowAccountMove.
@@ -58,37 +58,37 @@ var (
 		&model.HourlyTelemetry{}, &model.DailyTelemetry{}, &model.MonthlyTelemetry{},
 		&model.HourlyTaskLatency{}, &model.DailyTaskLatency{}, &model.MonthlyTaskLatency{},
 	}
-	// stayingRows are about the account itself, not about what is in it.
+	// stayingRows are about the account itself or its person, not about what is
+	// in it.
 	stayingRows = []any{
 		&model.AccountMove{}, &model.AccountDeletion{}, &model.AgentTokenNumber{}, &model.AccountLeaver{},
-		&model.AccountExport{}, &model.AccountImportJob{}, &model.MailingDelivery{},
+		&model.AccountExport{}, &model.AccountImportJob{}, &model.MailingDelivery{}, &model.AccountSetting{},
 	}
 	// ownRows have a step of their own.
-	ownRows = []any{&model.Machine{}, &model.EnrolmentCode{}}
+	ownRows = []any{&model.Machine{}, &model.EnrolmentCode{}, &model.AgentNote{}}
 )
 
 // stopping refuses what would start an agent for an account whose agents are being
 // stopped.
 func stopping(db *gorm.DB, userID int64) error {
-	return refuseMoving(db.Where("moved_at IS NULL"), userID)
+	return refuseMoving(db.Where("moved_at IS NULL AND user_id = ?", userID))
 }
 
-// moving refuses what would read or write a whole account that is on its way.
-func moving(db *gorm.DB, userID int64) error { return refuseMoving(db, userID) }
+// heldForMove refuses to delete an account while the agents of one are stopped for a
+// move that takes from it or gives to it: the move would then end in nothing.
+func heldForMove(db *gorm.DB, userID int64) error {
+	return refuseMoving(db.Where("moved_at IS NULL AND (user_id = ? OR to_user_id = ?)", userID, userID))
+}
 
-// settled refuses to empty an account that a move gives to or takes from.
+// settled refuses what reads, writes or empties a whole account, until no move
+// takes from it or gives to it any more.
 func settled(db *gorm.DB, userID int64) error {
-	var n int64
-	err := db.Model(&model.AccountMove{}).Where("(user_id = ? OR to_user_id = ?) AND (moved_at IS NOT NULL OR held_until > ?)", userID, userID, time.Now().UTC()).Count(&n).Error
-	if err == nil && n > 0 {
-		err = ErrAccountMoving
-	}
-	return err
+	return refuseMoving(db.Where("(user_id = ? OR to_user_id = ?)", userID, userID))
 }
 
-func refuseMoving(db *gorm.DB, userID int64) error {
+func refuseMoving(moves *gorm.DB) error {
 	var n int64
-	err := db.Model(&model.AccountMove{}).Where("user_id = ? AND (moved_at IS NOT NULL OR held_until > ?)", userID, time.Now().UTC()).Count(&n).Error
+	err := moves.Model(&model.AccountMove{}).Where("(moved_at IS NOT NULL OR held_until > ?)", time.Now().UTC()).Count(&n).Error
 	if err == nil && n > 0 {
 		err = ErrAccountMoving
 	}
@@ -154,17 +154,15 @@ func (r *repository) HoldAccountMove(ctx context.Context, m model.AccountMoveReq
 		if err := check(tx); err != nil {
 			return err
 		}
-		// One that ended by itself, its server gone.
-		if err := tx.Where("moved_at IS NULL AND held_until <= ?", time.Now().UTC()).Delete(&model.AccountMove{}).Error; err != nil {
-			return err
+		for _, id := range []int64{m.UserID, m.ToUserID} {
+			if err := settled(tx, id); err != nil {
+				return err
+			}
 		}
-		var others int64
-		both := []int64{m.UserID, m.ToUserID}
-		if err := tx.Model(&model.AccountMove{}).Where("user_id IN ? OR to_user_id IN ?", both, both).Count(&others).Error; err != nil {
+		// Its last one failed, or ended by itself with its server. Another
+		// account's still says why.
+		if err := tx.Where("user_id = ?", m.UserID).Delete(&model.AccountMove{}).Error; err != nil {
 			return err
-		}
-		if others > 0 {
-			return ErrAccountMoving
 		}
 		if err := movable(tx, m.UserID, m.ToUserID); err != nil {
 			return err
@@ -301,6 +299,19 @@ func moveAccount(tx *gorm.DB, m model.AccountMoveRequest, now, quietSince time.T
 		return out, err
 	}
 	if err := moveMachines(tx, &out, from, to); err != nil {
+		return out, err
+	}
+	if err := rekeyMovedNotes(tx, from, to); err != nil {
+		return out, err
+	}
+	// A browser's row does not say whose it is.
+	if !m.OnePerson {
+		if err := tx.Where("user_id = ?", from).Delete(&model.PushSubscription{}).Error; err != nil {
+			return out, err
+		}
+	}
+	// The last push wrote under the name of the account it was then.
+	if err := tx.Model(&model.WorkspaceGitSync{}).Where("user_id = ? AND former_user_id = 0", from).UpdateColumn("former_user_id", from).Error; err != nil {
 		return out, err
 	}
 	for _, row := range accountRows {
@@ -458,6 +469,42 @@ func moveMachines(tx *gorm.DB, out *model.MovedAccount, from, to int64) error {
 	return tx.Where("user_id = ? AND used_at IS NULL", from).Delete(&model.EnrolmentCode{}).Error
 }
 
+// rekeyMovedNotes files the notes the account's tasks were handed with under the
+// other account, whose id is part of a note's own. A task is found by its id, as
+// no index has its note.
+func rekeyMovedNotes(tx *gorm.DB, from, to int64) error {
+	var notes []model.AgentNote
+	if err := tx.Where("user_id = ?", from).Order("id").Find(&notes).Error; err != nil || len(notes) == 0 {
+		return err
+	}
+	now := make(map[int64]int64, len(notes))
+	for i, n := range notes {
+		now[n.ID] = model.AgentNoteID(to, n.Text)
+		notes[i].ID, notes[i].UserID = now[n.ID], to
+	}
+	if err := tx.Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(notes, 500).Error; err != nil {
+		return err
+	}
+	var tasks []model.Task
+	if err := tx.Select("id", "agent_note_id").Where("user_id = ? AND agent_note_id <> 0", from).Order("id").Find(&tasks).Error; err != nil {
+		return err
+	}
+	with := make(map[int64][]int64, len(notes))
+	for _, t := range tasks {
+		if id, ok := now[t.AgentNoteID]; ok {
+			with[id] = append(with[id], t.ID)
+		}
+	}
+	for id, all := range with {
+		for some := range slices.Chunk(all, 1000) {
+			if err := tx.Model(&model.Task{}).Where("id IN ?", some).UpdateColumn("agent_note_id", id).Error; err != nil {
+				return err
+			}
+		}
+	}
+	return tx.Where("user_id = ?", from).Delete(&model.AgentNote{}).Error
+}
+
 // followBatch is how many rows follow in one transaction.
 var followBatch = 5000
 
@@ -566,11 +613,18 @@ func (r *repository) GetAccountMove(ctx context.Context, userID int64) (model.Ac
 	return m, err
 }
 
+// namesOf are the accounts that rows of userID's may name: it, and one whose
+// rows are still following a move to it.
+func namesOf(db *gorm.DB, userID int64) ([]int64, error) {
+	var from []int64
+	err := db.Model(&model.AccountMove{}).Where("to_user_id = ? AND moved_at IS NOT NULL", userID).Pluck("user_id", &from).Error
+	return append(from, userID), err
+}
+
 // settleMoves has what is to be deleted with an account be its own first: a
-// row that has not followed yet names the account it left. It refuses one whose
-// agents are being stopped for a move.
+// row that has not followed yet names the account it left.
 func (r *repository) settleMoves(ctx context.Context, userID int64) error {
-	if err := stopping(r.conn(ctx), userID); err != nil {
+	if err := heldForMove(r.conn(ctx), userID); err != nil {
 		return err
 	}
 	var from []int64

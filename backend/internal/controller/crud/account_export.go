@@ -357,11 +357,12 @@ const exportBusy = time.Hour
 func (c *controller) uncounted(ctx context.Context, counted int64, limit int, failed error) error {
 	left := ctx.Err() != nil
 	ctx = context.WithoutCancel(ctx)
+	end := c.repository.EndAccountExport
 	if limit <= 0 || (failed != nil && !left) {
-		return errors.Join(failed, c.repository.ForgetAccountExport(ctx, counted))
+		end = c.repository.ForgetAccountExport
 	}
-	if err := c.repository.EndAccountExport(ctx, counted); err != nil {
-		// The file is written: the account is only held for longer.
+	if err := end(ctx, counted); err != nil {
+		// The file is as it is: the account is only held for longer.
 		zlog.Warn().Err(err).Msg("Could not record that an export ended")
 	}
 	return failed
@@ -381,13 +382,12 @@ func (c *controller) countExport(ctx context.Context, of base.FileOf, limit int,
 		return id, nil
 	}
 	times, err := c.repository.ListAccountExportsSince(ctx, of, now.Add(-exportWindow))
-	if err != nil {
-		return 0, err
-	}
-	if len(times) <= limit {
+	if err == nil && len(times) <= limit {
 		return id, nil
 	}
-	if err := c.repository.ForgetAccountExport(ctx, id); err != nil {
+	// Even when the person has left: no move of the account would begin while it
+	// is there.
+	if err := errors.Join(err, c.repository.ForgetAccountExport(context.WithoutCancel(ctx), id)); err != nil {
 		return 0, err
 	}
 	// This one is the newest. Of the others, a slot frees when all but

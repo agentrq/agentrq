@@ -344,7 +344,9 @@ func (r *repository) AddImportedFile(ctx context.Context, in ImportedFile, now t
 		case f.DocID != 0:
 			err = addImportedPanoFile(tx, f.UserID, *in.Pano, in.PanoMost, now)
 		case f.MessageID != 0:
-			err = appendAttachment(tx.Model(&model.Message{}).Where("id = ? AND task_id = ? AND user_id = ?", f.MessageID, f.TaskID, f.UserID), in.Attachment)
+			// By its task, as a message may follow an account that moved only later.
+			task := tx.Model(&model.Task{}).Select("id").Where("id = ? AND user_id = ?", f.TaskID, f.UserID)
+			err = appendAttachment(tx.Model(&model.Message{}).Where("id = ? AND task_id = (?)", f.MessageID, task), in.Attachment)
 		default:
 			err = appendAttachment(tx.Model(&model.Task{}).Where("id = ? AND user_id = ?", f.TaskID, f.UserID), in.Attachment)
 		}

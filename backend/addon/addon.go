@@ -137,7 +137,12 @@ type AccountMove struct {
 	FromUserID, ToUserID int64
 	// SupervisorName is what the supervisor ToUserID has is called from then
 	// on. One nobody ever used is deleted instead.
+	// It is required, and not the name of a supervisor.
 	SupervisorName string
+	// OnePerson is whether nobody but the person who moves it works on either
+	// account: the browsers that are told of its tasks come along then. Without
+	// it they are forgotten, as they may be somebody else's.
+	OnePerson bool
 	// SupervisorUsed is whether the add-on, or another that is asked through
 	// it, keeps something on that supervisor: it is not deleted then. Nil is
 	// no.
@@ -510,8 +515,9 @@ type Host struct {
 	// ones, forks and the supervisor too, its machines, skills, Pano docs,
 	// events, workflows, hooks, presets, Git Sync, Slack channels and shared
 	// websites. The account it leaves stays, and is empty. Two things of one
-	// name are both kept, one under another name; of a setting or a GitLab
-	// connection, which an account has one of, the other account's stays.
+	// name are both kept, one under another name; of a GitLab connection, which
+	// an account has one of, the other account's stays. What the person chose
+	// for themselves is theirs, and stays.
 	// Add-ons hear of it by Hooks.AccountMoved, in the same transaction. The
 	// server does not ask whether the person may: the add-on does, for both
 	// accounts.

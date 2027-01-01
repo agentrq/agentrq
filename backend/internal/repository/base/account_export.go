@@ -30,7 +30,7 @@ func (r *repository) RecordAccountExport(ctx context.Context, e model.AccountExp
 		if err := r.lockAccount(tx, e.UserID); err != nil && !errors.Is(err, ErrNoAccount) {
 			return err
 		}
-		if err := moving(tx, e.UserID); err != nil {
+		if err := settled(tx, e.UserID); err != nil {
 			return err
 		}
 		return tx.Create(&e).Error

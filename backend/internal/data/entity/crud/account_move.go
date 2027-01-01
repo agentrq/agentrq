@@ -27,6 +27,9 @@ var (
 type MoveAccountRequest struct {
 	UserID, ToUserID int64
 	SupervisorName   string
+	// OnePerson is whether nobody else works on either account: the browsers
+	// that are told of its tasks come along then, and are forgotten otherwise.
+	OnePerson bool
 	// By is the add-on that asks.
 	By string
 }

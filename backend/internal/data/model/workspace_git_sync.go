@@ -14,11 +14,15 @@ import "time"
 // Digest is the fingerprint of what the last push sent, so a sync whose
 // skills and memory have not changed reads nothing more and pushes nothing.
 type WorkspaceGitSync struct {
-	ID           int64 `gorm:"primaryKey;autoIncrement:false"`
-	CreatedAt    time.Time
-	UpdatedAt    time.Time
-	UserID       int64  `gorm:"index:idx_workspace_git_syncs_user_id"`
-	WorkspaceID  int64  `gorm:"uniqueIndex:uk_workspace_git_syncs_workspace_id"`
+	ID          int64 `gorm:"primaryKey;autoIncrement:false"`
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+	UserID      int64 `gorm:"index:idx_workspace_git_syncs_user_id"`
+	WorkspaceID int64 `gorm:"uniqueIndex:uk_workspace_git_syncs_workspace_id"`
+	// FormerUserID is the account that pushed last, when the workspace has moved
+	// to another since: the next push removes the folders named after it. 0 for
+	// none.
+	FormerUserID int64  `gorm:"not null;default:0"`
 	Provider     string `gorm:"type:varchar(16)"`
 	Repo         string `gorm:"type:varchar(255)"`
 	Branch       string `gorm:"type:varchar(100)"`

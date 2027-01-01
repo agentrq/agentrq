@@ -15,8 +15,17 @@
   locks them, or two moves deadlock.
 - **Nothing starts an agent without asking `stopping`** in its own
   transaction. Checked before it, an agent starts on a machine that is moving.
-- **Deleting, emptying, exporting and importing ask too**, and the first two
-  have the rest follow first, or the rows of one account go with the other.
+- **Deleting, emptying, exporting and importing ask too**, for the account
+  all goes to as well, and the first two have the rest follow first, or the
+  rows of one account go with the other.
+- **Until all has followed, a row may name the account it left**: read a
+  message by its task, never by `user_id` alone (`namesOf`).
+- **An account's settings are its person's and stay; the browsers that are
+  told name nobody**, so they go along only if the add-on says that one person
+  has both accounts (`OnePerson`).
+- **A Git Sync writes in folders named after its account.**
+  `former_user_id` names the one that pushed last, whose folders the next push
+  removes.
 - **What follows is what names nothing the old account has**, never simply its
   rows: its person goes on working there.
 - **An agent's machine that is away does not hold up the move.** Its session

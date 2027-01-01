@@ -1408,10 +1408,14 @@ func (r *repository) ResetWorkspaceID(ctx context.Context, oldID, newID, userID 
 			return err
 		}
 		// What its agent wrote, in any workspace's tasks.
-		if err := tx.Model(&model.Message{}).Where("user_id = ? AND by_workspace_id = ?", userID, oldID).UpdateColumn("by_workspace_id", newID).Error; err != nil {
+		named, err := namesOf(tx, userID)
+		if err != nil {
 			return err
 		}
-		if err := tx.Model(&model.TaskStateTransition{}).Where("user_id = ? AND by_workspace_id = ?", userID, oldID).UpdateColumn("by_workspace_id", newID).Error; err != nil {
+		if err := tx.Model(&model.Message{}).Where("user_id IN ? AND by_workspace_id = ?", named, oldID).UpdateColumn("by_workspace_id", newID).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(&model.TaskStateTransition{}).Where("user_id IN ? AND by_workspace_id = ?", named, oldID).UpdateColumn("by_workspace_id", newID).Error; err != nil {
 			return err
 		}
 		if err := runHooks(hooks.workspaceIDReset, func(f func(*gorm.DB, int64, int64, int64) error) error {

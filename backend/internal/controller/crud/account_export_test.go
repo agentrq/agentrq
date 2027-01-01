@@ -407,6 +407,7 @@ func TestExportAccountData_ACountThatFailsIsNoDownload(t *testing.T) {
 		{"counting", func(e *machineTelemetryEnv) {
 			e.repo.EXPECT().RecordAccountExport(gomock.Any(), gomock.Any()).Return(nil)
 			e.repo.EXPECT().ListAccountExportsSince(gomock.Any(), base.FileOf{UserID: testUserID, Kind: "account"}, gomock.Any()).Return(nil, failed)
+			e.repo.EXPECT().ForgetAccountExport(gomock.Any(), int64(77)).Return(nil)
 		}},
 		{"forgetting a refused one", func(e *machineTelemetryEnv) {
 			e.repo.EXPECT().RecordAccountExport(gomock.Any(), gomock.Any()).Return(nil)

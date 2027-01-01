@@ -27,7 +27,7 @@ const (
 
 func nobodyUsed(Tx, int64) (bool, error) { return false, nil }
 
-var amRequest = model.AccountMoveRequest{UserID: amFrom, ToUserID: amTo, Holder: "run", SupervisorName: "supervisor-old",
+var amRequest = model.AccountMoveRequest{UserID: amFrom, ToUserID: amTo, OnePerson: true, Holder: "run", SupervisorName: "supervisor-old",
 	EventRenamed: func(body, taskID, name, payloadGuidelines string) string {
 		return strings.Replace(body, "publish a of "+taskID, "publish "+name+" of "+taskID+payloadGuidelines, 1)
 	}}
@@ -98,7 +98,7 @@ func TestMoveAccount_EveryTableHasItsPlace(t *testing.T) {
 				if name == "AccountMove" || name == "AccountDeletion" { // there is none
 					continue
 				}
-				goes := anyOf(accountRows, m) || name == "Machine" || followed && anyOf(followingRows, m)
+				goes := anyOf(accountRows, m) || name == "Machine" || name == "AgentNote" || followed && anyOf(followingRows, m)
 				from, to := accountRowsOf(db, m, amFrom), accountRowsOf(db, m, amTo)
 				if name == "EnrolmentCode" {
 					if to != 0 {
@@ -132,7 +132,7 @@ func TestMoveAccount_NamesBothHave(t *testing.T) {
 	forEachAccountMoveDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
 		mustCreate(t, db,
 			&model.Event{ID: 1, UserID: amTo, Name: "a"}, &model.Skill{ID: 1, UserID: amTo, Name: "a", WorkspaceID: amFrom, TeamWorkspaceID: amFrom},
-			&model.AccountSetting{UserID: amTo, Name: "a", Value: "theirs"}, &model.GitLabConnection{UserID: amTo})
+			&model.GitLabConnection{UserID: amTo})
 		if err := db.Model(&model.Task{}).Where("user_id = ?", amFrom).UpdateColumns(map[string]any{"event_id": amFrom, "body": "do it"}).Error; err != nil {
 			t.Fatal(err)
 		}
@@ -150,9 +150,6 @@ func TestMoveAccount_NamesBothHave(t *testing.T) {
 		}
 		if len(got.Renamed) != 2 || got.GitLab == nil {
 			t.Errorf("answered %+v, want two renamed and the GitLab connection that was left", got)
-		}
-		if n := countRows(db, &model.AccountSetting{}, "user_id = ? AND value = ?", amTo, "theirs"); n != 1 {
-			t.Error("the setting the other account had is gone")
 		}
 	})
 }
@@ -275,21 +272,18 @@ func TestMoveAccount_KeepsTheAccountFromEndingMeanwhile(t *testing.T) {
 	forEachAccountMoveDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
 		ctx, now := context.Background(), time.Now().UTC()
 		holdMove(t, r)
-		_, emptied := r.EmptyAccount(ctx, amFrom, now, allowed)
-		_, imported := r.CreateAccountImportJob(ctx, model.AccountImportJob{ID: 1, UserID: amFrom, Kind: "account", CreatedAt: now})
-		for what, err := range map[string]error{
-			"deleted":  r.DeleteAccount(ctx, amFrom, now),
-			"emptied":  emptied,
-			"exported": r.RecordAccountExport(ctx, model.AccountExport{ID: 1, UserID: amFrom, CreatedAt: now}),
-			"imported": imported,
-		} {
-			if !errors.Is(err, ErrAccountMoving) {
-				t.Errorf("%s while it is held: %v", what, err)
-			}
-		}
 		for _, id := range []int64{amFrom, amTo} {
-			if err := settled(db, id); !errors.Is(err, ErrAccountMoving) {
-				t.Errorf("account %d is settled: %v", id, err)
+			_, emptied := r.EmptyAccount(ctx, id, now, allowed)
+			_, imported := r.CreateAccountImportJob(ctx, model.AccountImportJob{ID: 1, UserID: id, Kind: "account", CreatedAt: now})
+			for what, err := range map[string]error{
+				"deleted":  r.DeleteAccount(ctx, id, now),
+				"emptied":  emptied,
+				"exported": r.RecordAccountExport(ctx, model.AccountExport{ID: 1, UserID: id, CreatedAt: now}),
+				"imported": imported,
+			} {
+				if !errors.Is(err, ErrAccountMoving) {
+					t.Errorf("account %d %s while it is held: %v", id, what, err)
+				}
 			}
 		}
 		if _, err := r.MoveAccount(ctx, amRequest, now, allowed, nobodyUsed); err != nil {
@@ -522,4 +516,147 @@ func TestMoveAccount_AnswersWhatAChecksSays(t *testing.T) {
 	if _, err := r.FollowAccountMove(stopped, amFrom); !errors.Is(err, context.Canceled) {
 		t.Errorf("with the server stopping: %v", err)
 	}
+}
+
+// Why a move failed is there until the account's next one, whoever else moves.
+func TestHoldAccountMove_LeavesWhyAnotherFailed(t *testing.T) {
+	forEachAccountMoveDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		ctx := context.Background()
+		holdMove(t, r)
+		if err := r.ReleaseAccountMove(ctx, amFrom, "run", "an agent did not stop"); err != nil {
+			t.Fatal(err)
+		}
+		other := amRequest
+		other.UserID = amOther
+		if err := r.HoldAccountMove(ctx, other, time.Now().Add(time.Minute), allowed); err != nil {
+			t.Fatalf("another account's move to the same one: %v", err)
+		}
+		if m, err := r.GetAccountMove(ctx, amFrom); err != nil || m.Failed != "an agent did not stop" {
+			t.Errorf("the first one's reason is %q: %v", m.Failed, err)
+		}
+		if err := r.ReleaseAccountMove(ctx, amOther, "run", ""); err != nil {
+			t.Fatal(err)
+		}
+		holdMove(t, r)
+		if m, err := r.GetAccountMove(ctx, amFrom); err != nil || m.Failed != "" {
+			t.Errorf("once it is tried again it says %q: %v", m.Failed, err)
+		}
+	})
+}
+
+// Somebody else may work on the account, whose browser a row does not name.
+func TestMoveAccount_ForgetsTheBrowsersOfOthers(t *testing.T) {
+	forEachAccountMoveDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		holdMove(t, r)
+		req := amRequest
+		req.OnePerson = false
+		if _, err := r.MoveAccount(context.Background(), req, time.Now(), allowed, nobodyUsed); err != nil {
+			t.Fatal(err)
+		}
+		if n := countRows(db, &model.PushSubscription{}, "user_id IN ?", []int64{amFrom, amTo}); n != 0 {
+			t.Errorf("%d browsers are still told", n)
+		}
+	})
+}
+
+// A note's id is made of its account's: what either account writes afterwards
+// is another note, and one both wrote is one.
+func TestMoveAccount_FilesTheNotesUnderTheOtherAccount(t *testing.T) {
+	forEachAccountMoveDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		note := func(userID int64, text string) int64 {
+			id := model.AgentNoteID(userID, text)
+			mustCreate(t, db, &model.AgentNote{ID: id, UserID: userID, Text: text})
+			return id
+		}
+		if err := db.Where("user_id = ?", amFrom).Delete(&model.AgentNote{}).Error; err != nil {
+			t.Fatal(err)
+		}
+		mine, both := note(amFrom, "mine"), note(amFrom, "both")
+		note(amTo, "both")
+		mustCreate(t, db, &model.Task{ID: 11, UserID: amFrom, WorkspaceID: amFrom, AgentNoteID: mine}, &model.Task{ID: 12, UserID: amFrom, WorkspaceID: amFrom, AgentNoteID: both},
+			&model.Task{ID: 13, UserID: amFrom, WorkspaceID: amFrom, AgentNoteID: 99})
+		holdMove(t, r)
+		if _, err := r.MoveAccount(context.Background(), amRequest, time.Now(), allowed, nobodyUsed); err != nil {
+			t.Fatal(err)
+		}
+		var got []int64
+		db.Model(&model.Task{}).Where("id IN ?", []int64{11, 12, 13}).Order("id").Pluck("agent_note_id", &got)
+		if want := []int64{model.AgentNoteID(amTo, "mine"), model.AgentNoteID(amTo, "both"), 99}; !slices.Equal(got, want) {
+			t.Errorf("the tasks name the notes %v, want %v", got, want)
+		}
+		if from, to := accountRowsOf(db, &model.AgentNote{}, amFrom), accountRowsOf(db, &model.AgentNote{}, amTo); from != 0 || to != 2 {
+			t.Errorf("%d notes stayed and %d are there, want 0 and 2", from, to)
+		}
+	})
+}
+
+// A sync knows whose folders it pushed last until it has pushed under its new
+// account, also when it moved twice.
+func TestMoveAccount_ASyncKnowsTheAccountItPushedFor(t *testing.T) {
+	forEachAccountMoveDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		ctx := context.Background()
+		if err := db.Model(&model.WorkspaceGitSync{}).Where("user_id = ?", amFrom).UpdateColumn("former_user_id", 5).Error; err != nil {
+			t.Fatal(err)
+		}
+		holdMove(t, r)
+		if _, err := r.MoveAccount(ctx, amRequest, time.Now(), allowed, nobodyUsed); err != nil {
+			t.Fatal(err)
+		}
+		read := func() (row model.WorkspaceGitSync) {
+			t.Helper()
+			if err := db.Where("user_id = ?", amTo).Take(&row).Error; err != nil {
+				t.Fatal(err)
+			}
+			return row
+		}
+		row := read()
+		if row.FormerUserID != 5 {
+			t.Errorf("moved twice, it pushed last for %d, want 5", row.FormerUserID)
+		}
+		before := row
+		before.UserID, before.LastError = amFrom, ""
+		failed := row
+		failed.LastError = "no"
+		for _, push := range []model.WorkspaceGitSync{before, failed} {
+			if err := r.RecordWorkspaceGitSync(ctx, push); err != nil || read().FormerUserID != 5 {
+				t.Errorf("a push begun before the move, or one that failed, forgets it: %v", err)
+			}
+		}
+		row.LastError = ""
+		if err := r.RecordWorkspaceGitSync(ctx, row); err != nil || read().FormerUserID != 0 {
+			t.Errorf("after a push it still names %d: %v", read().FormerUserID, err)
+		}
+	})
+}
+
+// A file of an import that is fetched, and a workspace's new id, while the
+// messages are still on their way.
+func TestMoveAccount_WhatHappensWhileTheRestFollows(t *testing.T) {
+	forEachAccountMoveDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		ctx, now := context.Background(), time.Now().UTC()
+		const msg, file = int64(21), int64(22)
+		if err := db.Where("1 = 1").Delete(&model.WorkspaceIDReset{}).Error; err != nil {
+			t.Fatal(err)
+		}
+		mustCreate(t, db, &model.Task{ID: 20, UserID: amFrom, WorkspaceID: amFrom}, &model.Message{ID: msg, UserID: amFrom, TaskID: 20, ByWorkspaceID: amFrom},
+			&model.AccountImportFile{ID: file, UserID: amFrom, TaskID: 20, MessageID: msg, Status: model.AccountImportFileWaiting, Attempts: 1},
+			&model.DeletedFile{Store: "attachments", StorageKey: "k", CreatedAt: now.Add(time.Hour)})
+		holdMove(t, r)
+		if _, err := r.MoveAccount(ctx, amRequest, now, allowed, nobodyUsed); err != nil {
+			t.Fatal(err)
+		}
+		var f model.AccountImportFile
+		if err := db.Where("id = ?", file).Take(&f).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := r.AddImportedFile(ctx, ImportedFile{File: f, Store: "attachments", Key: "k", Attachment: []byte(`{"id":"x"}`)}, now); err != nil {
+			t.Errorf("a file that is fetched meanwhile: %v", err)
+		}
+		if _, err := r.ResetWorkspaceID(ctx, amFrom, 4242, amTo); err != nil {
+			t.Fatalf("a new id for the workspace: %v", err)
+		}
+		if n := countRows(db, &model.Message{}, "id = ? AND by_workspace_id = ?", msg, 4242); n != 1 {
+			t.Error("what its agent wrote names the id it had")
+		}
+	})
 }

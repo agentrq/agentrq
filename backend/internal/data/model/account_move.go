@@ -26,6 +26,7 @@ type AccountMove struct {
 // AccountMoveRequest is what a move is asked to do.
 type AccountMoveRequest struct {
 	UserID, ToUserID int64
+	OnePerson        bool
 	Holder           string
 	// SupervisorName is what the supervisor ToUserID had is called from now
 	// on, if it was ever used.

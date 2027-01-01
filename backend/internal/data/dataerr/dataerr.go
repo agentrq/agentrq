@@ -36,7 +36,7 @@ const ErrTaskPaused err = "the task is paused, since the person it was from left
 
 // ErrAccountMoving is a change of an account that is on its way to another one:
 // base.ErrAccountMoving and entity.ErrAccountMoving.
-const ErrAccountMoving err = "everything in this account is being moved to another organization: try again when that is done"
+const ErrAccountMoving err = "everything you have is being moved from or to this organization: try again when that is done"
 
 // ErrMaintenance is a write refused as the server is in maintenance mode:
 // entity.ErrMaintenance and dbconn's refusal.
