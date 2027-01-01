@@ -237,6 +237,9 @@ serves, and the signed calls it accepts.
 - **A daemon connect without `X-AgentRQ-User-Id` is 401**, before the
   handler, as the proxy answers it: served here, the machine would register
   on an instance its owner's pages never reach. Off, it is served as before.
+- **A moved machine names its old account until agentrqd has stored the new
+  one**, so the proxy may bring it to the old account's instance. An agentrqd
+  older than the `accountMoved` message stays there until it is updated.
 - **Node leases** (`controller/nodelease` on `repository/nodelease`; `app`
   only claims before `idgen.New`, starts, and releases at shutdown), on
   Postgres only: every host runs the same config, so `idgen.node`

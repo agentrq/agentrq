@@ -472,6 +472,10 @@ agentrqd starts saved agents only on `accepted`, from a server whose upgrade ans
 
 A token agentrqd could not store is reported only when the old one is surely what is stored, or the server gives up a token a power cut can bring back.
 
+## A moved machine is told its account, and its agents are not started again
+
+A machine whose account was moved keeps its token. Until it is told (`accountMoved`, sent only to an agentrqd that lists the capability, and only when it named another account) it goes on naming the old account, and that must be let in: the token alone says whose it is. agentrqd then stores the new id and connects again, as the cluster proxy routes by it. It stores it in the profile itself, never by enrolling: an enrolment under another account deletes the profile's custom agents and keys.
+
 ## The terminal must never size itself
 
 The fit addon reads the host element's box and sets the terminal's rows to
