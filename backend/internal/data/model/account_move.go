@@ -1,0 +1,60 @@
+// Copyright 2027 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package model
+
+import "time"
+
+// AccountMove is everything of the account UserID on its way to the account
+// ToUserID. Until MovedAt it only holds the account, whose agents are being
+// stopped, and ends by itself at HeldUntil. From then on all is the other
+// account's, and the row stays until the rows that only repeat the account
+// beside a task, such as messages, have followed.
+type AccountMove struct {
+	UserID    int64     `gorm:"primaryKey;autoIncrement:false"`
+	ToUserID  int64     `gorm:"not null;index:idx_account_moves_to_user_id"`
+	StartedAt time.Time `gorm:"not null"`
+	// Holder is the one run that holds it: another's finds it gone.
+	Holder    string    `gorm:"type:varchar(32);not null"`
+	HeldUntil time.Time `gorm:"not null"`
+	MovedAt   *time.Time
+	// Failed is why the last one moved nothing, once it ended.
+	Failed string `gorm:"type:text"`
+}
+
+// AccountMoveRequest is what a move is asked to do.
+type AccountMoveRequest struct {
+	UserID, ToUserID int64
+	Holder           string
+	// SupervisorName is what the supervisor ToUserID had is called from now
+	// on, if it was ever used.
+	SupervisorName string
+}
+
+// MovedAccount is what an account's move leaves to do outside the database.
+type MovedAccount struct {
+	WorkspaceIDs, MachineIDs []int64
+	// DeletedWorkspaceID is the supervisor nobody had used; 0 for none.
+	DeletedWorkspaceID int64
+	// RenamedWorkspaceID is the one that was.
+	RenamedWorkspaceID int64
+	// Renamed are the rows whose name the other account had too.
+	Renamed []RenamedRow
+	// GitLab is the connection the account left, where the other has its own.
+	GitLab *GitLabConnection
+}
+
+// RenamedRow is a row that goes by another name now.
+type RenamedRow struct {
+	Table    string
+	ID       int64
+	From, To string
+}
+
+// AccountAgent is an agent that may still run on a machine of an account.
+type AccountAgent struct {
+	SessionID, WorkspaceID, MachineID int64
+	MachineName                       string
+	LastSeenAt                        *time.Time
+}

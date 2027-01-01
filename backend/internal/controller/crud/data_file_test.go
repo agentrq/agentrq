@@ -80,7 +80,7 @@ func (r *fileRec) kind() addon.DataFile {
 func newFileEnv(t *testing.T) (*importEnv, *fileRec) {
 	t.Helper()
 	e := newImportEnv(t, true, "")
-	if err := e.db.AutoMigrate(&model.AccountExport{}, &model.AccountImportJob{}); err != nil {
+	if err := e.db.AutoMigrate(&model.AccountExport{}, &model.AccountImportJob{}, &model.AccountMove{}); err != nil {
 		t.Fatal(err)
 	}
 	r := &fileRec{out: addon.DataFileResult{

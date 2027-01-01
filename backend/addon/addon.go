@@ -132,6 +132,36 @@ type Config interface {
 // PausedWorkPath is the web app's page of an account's paused work.
 const PausedWorkPath = "/tasks/paused"
 
+// AccountMove is everything of an account on its way to another.
+type AccountMove struct {
+	FromUserID, ToUserID int64
+	// SupervisorName is what the supervisor ToUserID has is called from then
+	// on. One nobody ever used is deleted instead.
+	SupervisorName string
+	// SupervisorUsed is whether the add-on, or another that is asked through
+	// it, keeps something on that supervisor: it is not deleted then. Nil is
+	// no.
+	SupervisorUsed func(tx *gorm.DB, workspaceID int64) (bool, error)
+}
+
+// The states of an account's move: its agents are being stopped and nothing
+// has moved; all has, while its older statistics follow; or nothing did. None
+// is no move, or one that is over.
+const (
+	AccountMoveNone     = ""
+	AccountMoveStopping = "stopping"
+	AccountMoveMoved    = "moved"
+	AccountMoveFailed   = "failed"
+)
+
+// AccountMoveStatus is how far an account's move is.
+type AccountMoveStatus struct {
+	State    string
+	ToUserID int64
+	// Why is the sentence a person reads, of one that failed.
+	Why string
+}
+
 // MemberLeft is somebody who no longer works on an account.
 type MemberLeft struct {
 	// AccountID is the account, and PersonID who left it.
@@ -459,6 +489,31 @@ type Host struct {
 	// one with an open task that waits on another workspace's, or holds one
 	// back, are a *Refusal.
 	MoveWorkspace func(ctx context.Context, workspaceID, fromUserID, toUserID int64, allowed func(tx *gorm.DB) error) error
+	// MoveAccount gives everything of the account m.FromUserID to the account
+	// m.ToUserID, under the same ids: every workspace with all in it, archived
+	// ones, forks and the supervisor too, its machines, skills, Pano docs,
+	// events, workflows, hooks, presets, Git Sync, Slack channels and shared
+	// websites. The account it leaves stays, and is empty. Two things of one
+	// name are both kept, one under another name; of a setting or a GitLab
+	// connection, which an account has one of, the other account's stays.
+	// Add-ons hear of it by Hooks.AccountMoved, in the same transaction. The
+	// server does not ask whether the person may: the add-on does, for both
+	// accounts.
+	//
+	// It answers once nothing keeps the move from going on. In the background
+	// the server then stops the account's agents, starts none of its meanwhile,
+	// and moves all at once or, when one does not stop, nothing: AccountMoved
+	// says which.
+	//
+	// allowed is required, and runs first inside two transactions: the one that
+	// holds the account, and the one that moves it. Hold the rows that say the
+	// person may, and answer an error if they no longer do.
+	//
+	// An account that is not there is ErrNotFound. Root's, one that is moving
+	// already, and one with an import or an export running are a *Refusal.
+	MoveAccount func(ctx context.Context, m AccountMove, allowed func(tx *gorm.DB) error) error
+	// AccountMove is how far the latest move from an account is.
+	AccountMove func(ctx context.Context, userID int64) (AccountMoveStatus, error)
 	// AccountContents counts what EmptyAccount would delete now, changing
 	// nothing: rows by table name, and "files". A kind with none is left out,
 	// and what add-ons keep is not counted.

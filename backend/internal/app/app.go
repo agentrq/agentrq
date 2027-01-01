@@ -1394,6 +1394,7 @@ func New(cfg Config) (*App, error) {
 
 	onEmptied = closeEmptied(acpV1Hub, mcpManager, siteHub, machineRelay)
 	crudCtrl.StartAccountDeletions(jobsCtx)
+	crudCtrl.StartAccountMoves(jobsCtx)
 	jobs = append(jobs, deletedAccounts.Start(jobsCtx, deletedaccounts.Work{
 		Clear: crudCtrl.ClearDeletedAccount, RemoveFiles: crudCtrl.RemoveDeletedFiles, EraseAdmins: appAdmins.EraseDeleted,
 		Close: closeAccount(acpV1Hub, mcpManager, siteHub, machineRelay, bus),

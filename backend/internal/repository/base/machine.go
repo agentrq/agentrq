@@ -324,6 +324,9 @@ func (r *repository) CreateSession(ctx context.Context, s model.Session, again b
 		if err := ownedStill(tx, s.UserID, s.WorkspaceID); err != nil {
 			return err
 		}
+		if err := stopping(tx, s.UserID); err != nil {
+			return err
+		}
 		if err := tx.Create(&s).Error; err != nil || again || s.Kind == model.SessionKindACPLogin {
 			return err
 		}
@@ -384,6 +387,9 @@ func (r *repository) ReplaceSession(ctx context.Context, old int64, holder strin
 	for range 3 {
 		replaced = false
 		err = r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+			if err := stopping(tx, s.UserID); err != nil {
+				return err
+			}
 			// Still ended under this mark, not yet run out, and in the workspace
 			// the new one is made for.
 			res := tx.Where("id = ? AND user_id = ? AND workspace_id = ? AND restart_claim = ? AND stop_asked = ? AND ended_at IS NOT NULL AND restart_at IS NULL AND restart_until > ?",

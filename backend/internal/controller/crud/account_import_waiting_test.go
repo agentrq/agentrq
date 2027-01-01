@@ -53,7 +53,7 @@ func TestImportAccountData_ATaskThatWaitedDoesNotStart(t *testing.T) {
 	}
 	wait(impUser, other.ID, 1, 2)
 
-	exported, err := exportWhole(New(Params{Repository: r}), entity.ExportAccountDataRequest{UserID: monoflake.ID(heldFirst).String(), PersonID: monoflake.ID(heldFirst).String()})
+	exported, err := exportWhole(New(Params{Repository: r, IDGen: &seqIDGen{n: 95000}}), entity.ExportAccountDataRequest{UserID: monoflake.ID(heldFirst).String(), PersonID: monoflake.ID(heldFirst).String()})
 	if err != nil {
 		t.Fatal(err)
 	}

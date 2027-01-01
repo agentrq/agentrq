@@ -1084,6 +1084,40 @@ func TestTheHelloIsAnsweredWithTheSessionLimit(t *testing.T) {
 	}
 }
 
+// A daemon that names the account its machine left is told the one it is in, if
+// it can keep it, and another is told nothing.
+func TestTheHelloIsAnsweredWithTheAccountAMachineWasMovedTo(t *testing.T) {
+	for name, tc := range map[string]struct {
+		former bool
+		caps   []string
+		want   int
+	}{
+		"moved":               {true, []string{wire.CapabilityAccountMoved}, 1},
+		"moved, and older":    {true, nil, 0},
+		"where it always was": {false, []string{wire.CapabilityAccountMoved}, 0},
+	} {
+		session, conn := limitSession(t)
+		session.Identity.NamesFormer = tc.former
+		handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), &recordedState{}, nil, nil, nil)
+		if err := handle(context.Background(), session, mustControl(t, wire.OpHello, wire.Hello{Version: "1.3.0", Capabilities: tc.caps})); err != nil {
+			t.Fatal(err)
+		}
+		told := 0
+		for _, f := range conn.got {
+			if c, err := wire.ParseControl(f); err == nil && c.Op == wire.OpAccountMoved {
+				var body wire.AccountMoved
+				if err := json.Unmarshal(c.Body, &body); err != nil || body.UserID != monoflake.ID(session.Identity.UserID).String() {
+					t.Errorf("%s: told %s: %v", name, c.Body, err)
+				}
+				told++
+			}
+		}
+		if told != tc.want {
+			t.Errorf("%s: told %d times, want %d", name, told, tc.want)
+		}
+	}
+}
+
 // A heartbeat records the caps the daemon reports, and one that shows a limit
 // other than the server's is answered with the server's: how a daemon whose
 // socket another instance holds hears a changed cap. A daemon that reports

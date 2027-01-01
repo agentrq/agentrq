@@ -1,0 +1,54 @@
+// Copyright 2027 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package crud
+
+import (
+	"github.com/agentrq/agentrq/backend/internal/data/dataerr"
+)
+
+// ErrAccountMoving is a change of an account that is on its way to another.
+const ErrAccountMoving = dataerr.ErrAccountMoving
+
+// Why everything of an account cannot be moved to another.
+var (
+	ErrMoveRoot          = &MoveError{Message: "The root account belongs to the server and cannot be moved"}
+	ErrMoveToItself      = &MoveError{Message: "Everything is there already"}
+	ErrMoveImportRunning = &MoveError{Message: "An import is still running in one of the two accounts. Wait for it to end, then move"}
+	ErrMoveExportRunning = &MoveError{Message: "An export is still being written in one of the two accounts. Wait for it to end, then move"}
+	ErrMoveOlderServer   = &MoveError{Message: "AgentRQ is being updated. Try again in a few minutes"}
+	ErrMoveInterrupted   = &MoveError{Message: "The move was interrupted before anything was moved. Start it again"}
+)
+
+// MoveAccountRequest is everything of the account UserID to be given to the
+// account ToUserID. SupervisorName is what the supervisor that one has is
+// called from then on, if it was ever used.
+type MoveAccountRequest struct {
+	UserID, ToUserID int64
+	SupervisorName   string
+	// By is the add-on that asks.
+	By string
+}
+
+// AccountMoveState is how far an account's move is.
+type AccountMoveState string
+
+const (
+	// AccountMoveNone is no move, or one that ended.
+	AccountMoveNone AccountMoveState = ""
+	// AccountMoveStopping is its agents being stopped; nothing has moved.
+	AccountMoveStopping AccountMoveState = "stopping"
+	// AccountMoveMoved is all moved, while its older statistics follow.
+	AccountMoveMoved AccountMoveState = "moved"
+	// AccountMoveFailed is nothing moved, for the reason given.
+	AccountMoveFailed AccountMoveState = "failed"
+)
+
+// AccountMove is an account's latest move.
+type AccountMove struct {
+	State    AccountMoveState
+	ToUserID int64
+	// Why is the sentence a person reads, of one that failed.
+	Why string
+}

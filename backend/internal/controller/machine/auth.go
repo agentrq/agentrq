@@ -91,7 +91,7 @@ func (a StoreAuthenticator) AuthenticateMachine(ctx context.Context, token strin
 		}
 	}
 
-	return Identity{MachineID: m.ID, UserID: m.UserID, TokenHash: HashSecret(token)}, nil
+	return Identity{MachineID: m.ID, UserID: m.UserID, FormerUserID: m.FormerUserID, TokenHash: HashSecret(token)}, nil
 }
 
 // Connect is Authenticator.Connect.

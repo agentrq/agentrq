@@ -188,6 +188,7 @@ type (
 		AccountImportController
 		DataFileController
 		AccountDeletionController
+		AccountMoveController
 		PausedTaskController
 		SkillController
 		GitHubController
@@ -287,6 +288,10 @@ type (
 		filesNotify   chan struct{}
 		// detach runs work a request does not wait for; a test waits.
 		detach func(func())
+		// movesRun is what the moves of accounts run under, once started.
+		movesRun    atomic.Pointer[context.Context]
+		movesNotify chan struct{}
+		moveTimes   moveTimes
 	}
 
 	// MemoryPeers lists the workspaces whose memory userID's workspace
@@ -336,6 +341,8 @@ func New(p Params) Controller {
 		turns:            p.Turns,
 		gitSync:          p.GitSync,
 		queue:            p.Queue,
+		movesNotify:      make(chan struct{}, 1),
+		moveTimes:        defaultMoveTimes,
 		gitSyncOnJoin:    p.GitSyncRetryOnJoin,
 		closed:           p.Closed,
 		gitSyncNotify:    make(chan struct{}, 1),

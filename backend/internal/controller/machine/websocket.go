@@ -151,6 +151,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if named := r.Header.Get("X-AgentRQ-User-Id"); named != "" {
+		id.NamesFormer = h.DecodeID(named) != id.UserID
+	}
+
 	// This server says when it takes a machine, so a daemon can wait to hear it.
 	ws, err := upgrader.Upgrade(w, r, http.Header{wire.AcceptsHeader: {"1"}})
 	if err != nil {
