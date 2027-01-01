@@ -14,6 +14,7 @@ import (
 	"math/rand"
 	"net/http"
 	"os"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -46,9 +47,12 @@ type Link struct {
 	Dialer   Dialer
 	// KeepToken stores the token the server replaces Identity's with; nil,
 	// this daemon keeps the one it has.
-	KeepToken  func(token string) error
-	Supervisor *supervisor.Supervisor
-	Log        *slog.Logger
+	KeepToken func(token string) error
+	// KeepAccount stores the account the server says the machine is in now;
+	// nil, this daemon goes on naming the one it has.
+	KeepAccount func(userID string) error
+	Supervisor  *supervisor.Supervisor
+	Log         *slog.Logger
 
 	// Rand is the jitter source, injected so backoff can be tested.
 	Rand func() float64
@@ -435,6 +439,8 @@ func (l *Link) dispatch(ctx context.Context, conn *Conn, f wire.Frame) {
 		l.sessionLimit(c)
 	case wire.OpRenewToken:
 		l.renewToken(conn, c)
+	case wire.OpAccountMoved:
+		l.accountMoved(conn, c)
 	case wire.OpInterruptSession:
 		// Its own goroutine: a program that reads nothing lets the terminal
 		// fill, and the write waits.
@@ -685,6 +691,9 @@ func (l *Link) capabilities() []string {
 	if l.KeepToken != nil {
 		caps = append(caps, wire.CapabilityRenewToken)
 	}
+	if l.KeepAccount != nil {
+		caps = append(caps, wire.CapabilityAccountMoved)
+	}
 	return caps
 }
 
@@ -711,6 +720,29 @@ func (l *Link) renewToken(conn *Conn, c wire.Control) {
 	}
 	l.Identity.Token = req.Token
 	l.Log.Info("the server replaced this machine's token; connecting again with it")
+	_ = conn.Close()
+}
+
+// accountID is what an account's id looks like: it goes into a header.
+var accountID = regexp.MustCompile(`^[0-9A-Za-z]{1,32}$`)
+
+// accountMoved keeps the account the machine is in now and connects again naming
+// it. Its token, its sessions and its agents stay.
+func (l *Link) accountMoved(conn *Conn, c wire.Control) {
+	var req wire.AccountMoved
+	if err := json.Unmarshal(c.Body, &req); err != nil || !accountID.MatchString(req.UserID) || l.KeepAccount == nil {
+		l.Log.Warn("unreadable account from the server")
+		return
+	}
+	if req.UserID == l.Identity.UserID {
+		return
+	}
+	if err := l.KeepAccount(req.UserID); err != nil {
+		l.Log.Error("could not keep the account this machine was moved to; asked again at the next connection", "error", err)
+		return
+	}
+	l.Identity.UserID = req.UserID
+	l.Log.Info("this machine was moved to another account; connecting again")
 	_ = conn.Close()
 }
 
