@@ -45,7 +45,7 @@ Options go after a `--`:
 | Option | Effect |
 |---|---|
 | `--quit` | Quit a running AgentRQ instead of refusing to overwrite it |
-| `--version v0.5.0` | Install a specific release rather than the newest |
+| `--version v0.19.4` | Install a specific release rather than the newest |
 | `--dir <path>` | Install somewhere other than the default |
 | `--force` | Reinstall even if that version is already installed |
 
@@ -72,7 +72,7 @@ variables, set first:
 | Variable | Effect |
 |---|---|
 | `$env:AGENTRQ_QUIT = '1'` | Close a running AgentRQ instead of refusing to install over it |
-| `$env:AGENTRQ_VERSION = 'v0.5.0'` | Install a specific release rather than the newest |
+| `$env:AGENTRQ_VERSION = 'v0.19.4'` | Install a specific release rather than the newest |
 | `$env:AGENTRQ_FORCE = '1'` | Reinstall even if that version is already installed |
 
 ```powershell

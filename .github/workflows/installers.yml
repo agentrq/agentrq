@@ -77,6 +77,17 @@ jobs:
       - name: Test
         run: node --test installers/test/
 
+      # The fakes cannot tell when a file moves in agentrq-desktop, as the
+      # icons did.
+      - name: Install the latest release, twice
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          sh installers/install.sh | tee first.txt
+          if grep -q 'Could not fetch the application icon' first.txt; then exit 1; fi
+          sh installers/install.sh | tee second.txt
+          grep -q 'already installed' second.txt
+
   # install.ps1 installs the real latest release, the way the docs run it
   # (irm | iex in Windows PowerShell 5.1), then runs again in PowerShell 7 to
   # prove the "already installed" check.

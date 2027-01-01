@@ -72,7 +72,8 @@ variable first:
         return
     }
 
-    # One setup program per architecture: AgentRQ-Tauri-<version>-<arch>.exe.
+    # One setup program per architecture: AgentRQ-<version>-<arch>.exe, and up
+    # to v1.2.0 AgentRQ-Tauri-<version>-<arch>.exe.
     $repo = 'agentrq/agentrq-desktop'
     $product = 'AgentRQ'
     $processName = 'agentrq-tauri'
@@ -121,13 +122,23 @@ variable first:
     if (-not $tag) { Die "no published release found at $apiUrl" }
     $version = $tag -replace '^v', ''
 
+    # Releases after v1.2.0 may carry both names, for the sake of older apps'
+    # updates, and the plain one comes first. Up to v1.2.0 the plain name can be
+    # the discontinued Electron app, so there any Tauri name rules it out.
+    $tauri = @($release.assets | Where-Object { $_.name -match '^AgentRQ[-.]Tauri[-_]' })
+    $plain = @($release.assets | Where-Object { $_.name -match '^AgentRQ-[0-9]' })
+    if ($version -notmatch '^(0\.|1\.[01]\.|1\.2\.0($|-))') { $named = $plain + $tauri }
+    elseif ($tauri) { $named = $tauri }
+    else { $named = $plain }
+
     $asset = $null
     foreach ($pattern in $patterns) {
-        $asset = $release.assets | Where-Object { $_.name -match $pattern } | Select-Object -First 1
+        $asset = $named | Where-Object { $_.name -match $pattern } | Select-Object -First 1
         if ($asset) { break }
     }
     if (-not $asset) { Die "release $tag has no Windows setup program for $product. See $releasesPage" }
     $filename = $asset.name
+    $machine = if ($filename -match '-arm64\.exe$') { 'Windows on Arm' } else { 'Windows x64' }
 
     # --------------------------------------------------- already up to date?
 
@@ -161,7 +172,7 @@ variable first:
 
     try {
         $downloadPath = Join-Path $tmpDir $filename
-        Say "Downloading $filename..."
+        Say "Downloading $product $version for $machine..."
         try {
             Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $downloadPath -UseBasicParsing
         }
@@ -179,7 +190,7 @@ variable first:
             Note 'Checksum verified.'
         }
         else {
-            Note "GitHub lists no checksum for $filename; skipping verification."
+            Note "GitHub lists no checksum for this download; skipping verification."
         }
 
         # ------------------------------------------------------------ install

@@ -32,7 +32,7 @@
 #
 # Flags (pipe them through as: curl -fsSL ... | sh -s -- --quit)
 #
-#   --version <tag>   install a specific release, e.g. v0.5.0
+#   --version <tag>   install a specific release, e.g. v0.19.4
 #   --dir <path>      install location (default /Applications, ~/.local/bin)
 #   --quit            on macOS, quit a running AgentRQ instead of refusing
 #   --force           reinstall even when the current version already matches
@@ -87,6 +87,11 @@ Usage: install.sh [--version <tag>] [--dir <path>] [--quit] [--force]
 
   curl -fsSL https://agentrq.com/install.sh | sh
   curl -fsSL https://agentrq.com/install.sh | sh -s -- --quit
+
+  --version <tag>   install a specific release, e.g. v0.19.4
+  --dir <path>      install location (default /Applications, ~/.local/bin)
+  --quit            on macOS, quit a running AgentRQ instead of refusing
+  --force           reinstall even when the current version already matches
 EOF
 }
 
@@ -105,7 +110,7 @@ trap cleanup EXIT INT TERM
 while [ $# -gt 0 ]; do
 	case "$1" in
 	--version)
-		[ $# -ge 2 ] || die "--version needs a tag, e.g. --version v0.5.0"
+		[ $# -ge 2 ] || die "--version needs a tag, e.g. --version v0.19.4"
 		VERSION="$2"
 		shift 2
 		;;
@@ -135,6 +140,19 @@ done
 
 command -v curl >/dev/null 2>&1 || die "curl is required"
 
+# One argument, quoted for a command line the person can paste.
+quoted() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
+
+if [ -n "$INSTALL_DIR" ]; then
+	# Absolute, since the launcher entry and the commands printed at the end
+	# are used from other folders.
+	case "$INSTALL_DIR" in
+	/*) ;;
+	*) INSTALL_DIR="$PWD/$INSTALL_DIR" ;;
+	esac
+	UPDATE_CMD="$UPDATE_CMD -s -- --dir $(quoted "$INSTALL_DIR")"
+fi
+
 # ---------------------------------------------------------------- the machine
 
 os="$(uname -s)"
@@ -158,10 +176,20 @@ x86_64 | amd64 | x64) arch="x64" ;;
 *) die "unsupported architecture: $arch. See $RELEASES_PAGE" ;;
 esac
 
+case "$platform-$arch" in
+mac-arm64) machine="Apple Silicon" ;;
+mac-x64) machine="Intel Mac" ;;
+linux-arm64) machine="Linux ARM64" ;;
+*) machine="Linux x64" ;;
+esac
+
 # --------------------------------------------------------------- the release
 
 if [ -n "$VERSION" ]; then
-	api_url="$API/tags/$VERSION"
+	case "$VERSION" in
+	v*) api_url="$API/tags/$VERSION" ;;
+	*) api_url="$API/tags/v$VERSION" ;;
+	esac
 else
 	api_url="$API/latest"
 fi
@@ -194,9 +222,17 @@ version="${tag#v}"
 assets="$(printf '%s' "$release" |
 	grep -o '"browser_download_url": *"[^"]*"' |
 	sed 's/^[^:]*: *"//; s/"$//' || true)"
-# Assets are named AgentRQ-Tauri-<version>-<arm64|x64>.<ext>; Tauri's own
-# defaults (aarch64, x86_64, amd64) are matched too.
-assets="$(printf '%s\n' "$assets" | grep -i 'tauri' || true)"
+# Assets are named AgentRQ-<version>-<arm64|x64>.<ext>, and up to v1.2.0
+# AgentRQ-Tauri-<version>-...; Tauri's own defaults (aarch64, x86_64, amd64)
+# are matched too. Releases after v1.2.0 may carry both, for the sake of older
+# apps' updates, and the plain name comes first. Up to v1.2.0 the plain name can
+# be the discontinued Electron app, so there any Tauri name rules it out.
+tauri_assets="$(printf '%s\n' "$assets" | grep -i '/AgentRQ[-.]Tauri[-_][^/]*$' || true)"
+plain_assets="$(printf '%s\n' "$assets" | grep -i '/AgentRQ-[0-9][^/]*$' || true)"
+case "$version" in
+0.* | 1.[01].* | 1.2.0 | 1.2.0-*) assets="${tauri_assets:-$plain_assets}" ;;
+*) assets="$(printf '%s\n%s\n' "$plain_assets" "$tauri_assets" | grep . || true)" ;;
+esac
 [ -n "$assets" ] || die "release $tag has no downloadable assets"
 
 if [ "$arch" = "arm64" ]; then
@@ -218,45 +254,6 @@ fi
 
 filename="${asset##*/}"
 
-# ------------------------------------------------------- already up to date?
-
-if [ -z "$FORCE" ]; then
-	installed=""
-	if [ "$platform" = "mac" ]; then
-		probe="${INSTALL_DIR:-/Applications}/$APP_BUNDLE"
-		[ -d "$probe" ] || probe="$HOME/Applications/$APP_BUNDLE"
-		# AgentRQ.app may be the discontinued Electron app, which shares
-		# version numbers with this one: only this app's bundle id counts.
-		if [ -d "$probe" ] && [ "$(defaults read "$probe/Contents/Info" \
-			CFBundleIdentifier 2>/dev/null || true)" = "$BUNDLE_ID" ]; then
-			installed="$(defaults read "$probe/Contents/Info" \
-				CFBundleShortVersionString 2>/dev/null || true)"
-		fi
-	else
-		# An AppImage does not report its version without being run, so the
-		# installer records what it wrote alongside the binary.
-		marker="${INSTALL_DIR:-$HOME/.local/bin}/$MARKER_FILE"
-		if [ -f "$marker" ]; then
-			installed="$(cat "$marker" 2>/dev/null || true)"
-		fi
-	fi
-
-	if [ -n "$installed" ] && [ "$installed" = "$version" ]; then
-		say "$APP_PRODUCT $version is already installed. Nothing to do."
-		note "Reinstall anyway with --force."
-		exit 0
-	fi
-fi
-
-# ----------------------------------------------------------------- download
-
-TMPDIR_="$(mktemp -d "${TMPDIR:-/tmp}/agentrq.XXXXXX")"
-download="$TMPDIR_/$filename"
-
-say "Downloading $filename..."
-curl -fL --progress-bar -o "$download" "$asset" </dev/null ||
-	die "download failed: $asset"
-
 # The builds are not always signed, so the checksum is the only integrity
 # signal between the release and the disk. GitHub records each asset's SHA-256
 # as "sha256:<hex>", which install.ps1 checks too. Best effort by design -- a
@@ -271,21 +268,84 @@ expected="$(printf '%s' "$release" | tr ',{}' '\n\n\n' | awk -v want="$asset" '
 	/"digest": *"sha256:/ { digest = $0; sub(/.*"sha256:/, "", digest); sub(/".*/, "", digest) }
 	/"browser_download_url":/ {
 		url = $0; sub(/^[^:]*: *"/, "", url); sub(/".*/, "", url)
-		if (url == want) { print digest; exit }
+		if (url == want) { print tolower(digest); exit }
 	}
 ' || true)"
 
-actual=""
-if command -v sha256sum >/dev/null 2>&1; then
-	actual="$(sha256sum "$download" | awk '{ print $1 }')"
-elif command -v shasum >/dev/null 2>&1; then
-	actual="$(shasum -a 256 "$download" | awk '{ print $1 }')"
-elif command -v openssl >/dev/null 2>&1; then
-	actual="$(openssl dgst -sha256 "$download" | awk '{ print $NF }')"
+# Prints nothing when the machine has no tool for it.
+sha256_of() {
+	if command -v sha256sum >/dev/null 2>&1; then
+		sha256sum "$1" | awk '{ print $1 }'
+	elif command -v shasum >/dev/null 2>&1; then
+		shasum -a 256 "$1" | awk '{ print $1 }'
+	elif command -v openssl >/dev/null 2>&1; then
+		openssl dgst -sha256 "$1" | awk '{ print $NF }'
+	fi
+}
+
+# ------------------------------------------------------- already up to date?
+
+if [ -z "$FORCE" ]; then
+	installed=""
+	if [ "$platform" = "mac" ]; then
+		probe="${INSTALL_DIR:-/Applications}/$APP_BUNDLE"
+		# A copy elsewhere says nothing about the folder asked for.
+		[ -n "$INSTALL_DIR" ] || [ -d "$probe" ] || probe="$HOME/Applications/$APP_BUNDLE"
+		# AgentRQ.app may be the discontinued Electron app, which shares
+		# version numbers with this one: only this app's bundle id counts.
+		if [ -d "$probe" ] && [ "$(defaults read "$probe/Contents/Info" \
+			CFBundleIdentifier 2>/dev/null || true)" = "$BUNDLE_ID" ]; then
+			installed="$(defaults read "$probe/Contents/Info" \
+				CFBundleShortVersionString 2>/dev/null || true)"
+		fi
+	else
+		# The marker alone is not proof: the app's own updater replaces the
+		# AppImage and leaves the marker, which would skip going back to the
+		# version it names.
+		bindir="${INSTALL_DIR:-$HOME/.local/bin}"
+		target="$bindir/$BIN_NAME"
+		if [ -f "$target" ] && [ -x "$target" ] && [ -n "$expected" ] &&
+			[ "$(cat "$bindir/$MARKER_FILE" 2>/dev/null || true)" = "$version" ] &&
+			[ "$(sha256_of "$target")" = "$expected" ]; then
+			installed="$version"
+		fi
+	fi
+
+	if [ -n "$installed" ] && [ "$installed" = "$version" ]; then
+		say "$APP_PRODUCT $version is already installed. Nothing to do."
+		note "Reinstall anyway with --force."
+		exit 0
+	fi
 fi
 
+# Replacing the bundle under a running app leaves it in a state where the
+# window still works but every later launch is broken, which is a confusing
+# thing to discover hours afterwards.
+# Either bundle: the old one is removed below.
+app_running() {
+	pgrep -f "/$APP_BUNDLE/Contents/MacOS/" >/dev/null 2>&1 ||
+		pgrep -f "/$OLD_BUNDLE/Contents/MacOS/" >/dev/null 2>&1
+}
+refuse_running() {
+	die "$APP_PRODUCT is running. Quit it and run this again, or pass --quit to have the installer close it."
+}
+# Before the download, so nobody waits for one that is then refused.
+if [ "$platform" = "mac" ] && [ -z "$QUIT" ] && app_running; then
+	refuse_running
+fi
+
+# ----------------------------------------------------------------- download
+
+TMPDIR_="$(mktemp -d "${TMPDIR:-/tmp}/agentrq.XXXXXX")"
+download="$TMPDIR_/$filename"
+
+say "Downloading $APP_PRODUCT $version for $machine..."
+curl -fL --progress-bar -o "$download" "$asset" </dev/null ||
+	die "download failed: $asset"
+
+actual="$(sha256_of "$download")"
 if [ -z "$expected" ]; then
-	note "GitHub lists no checksum for $filename; skipping verification."
+	note "GitHub lists no checksum for this download; skipping verification."
 elif [ -z "$actual" ]; then
 	note "No SHA-256 tool found; skipping checksum verification."
 elif [ "$actual" != "$expected" ]; then
@@ -312,16 +372,9 @@ if [ "$platform" = "mac" ]; then
 
 	app="$dest_dir/$APP_BUNDLE"
 
-	# Replacing the bundle under a running app leaves it in a state where the
-	# window still works but every later launch is broken, which is a confusing
-	# thing to discover hours afterwards.
-	# Either bundle: the old one is removed below.
-	app_running() {
-		pgrep -f "/$APP_BUNDLE/Contents/MacOS/" >/dev/null 2>&1 ||
-			pgrep -f "/$OLD_BUNDLE/Contents/MacOS/" >/dev/null 2>&1
-	}
+	# Again: it may have been opened during the download.
 	if app_running; then
-		[ -n "$QUIT" ] || die "$APP_PRODUCT is running. Quit it and run this again, or pass --quit to have the installer close it."
+		[ -n "$QUIT" ] || refuse_running
 		say "Quitting $APP_PRODUCT..."
 		# By id for this app under either name; by name for an Electron
 		# AgentRQ.app this install replaces.
@@ -379,7 +432,12 @@ if [ "$platform" = "mac" ]; then
 
 	say ""
 	say "$APP_PRODUCT $version installed to $app"
-	note "Launch it with: open -a $APP_PRODUCT"
+	if [ -n "$INSTALL_DIR" ]; then
+		# By name, macOS may open a copy in another folder.
+		note "Launch it with: open $(quoted "$app")"
+	else
+		note "Launch it with: open -a $APP_PRODUCT"
+	fi
 else
 	bindir="${INSTALL_DIR:-$HOME/.local/bin}"
 	mkdir -p "$bindir"
@@ -405,16 +463,18 @@ else
 	# never a reason to fail an install that has already succeeded.
 	icons_dir="$HOME/.local/share/icons/hicolor"
 	icon_ok=""
-	# Each entry is <size>=<path in the repository>.
-	for icon in 512x512=src/tauri/src-tauri/icons/icon.png 256x256=src/tauri/src-tauri/icons/128x128@2x.png; do
+	# Each entry is <size>=<file>.
+	for icon in 512x512=icon.png 256x256=128x128@2x.png; do
 		size="${icon%%=*}"
 		src_icon="${icon#*=}"
+		icon_file="$icons_dir/$size/apps/$BIN_NAME.png"
+		# Releases before v1.2.0 keep the icons in the second folder.
 		if mkdir -p "$icons_dir/$size/apps" 2>/dev/null &&
-			curl -fsL -o "$icons_dir/$size/apps/$BIN_NAME.png" \
-				"$RAW/$tag/$src_icon" </dev/null; then
+			{ curl -fsL -o "$icon_file" "$RAW/$tag/src/native/bundle/icons/$src_icon" </dev/null ||
+				curl -fsL -o "$icon_file" "$RAW/$tag/src/tauri/src-tauri/icons/$src_icon" </dev/null; }; then
 			icon_ok=1
 		else
-			rm -f "$icons_dir/$size/apps/$BIN_NAME.png"
+			rm -f "$icon_file"
 		fi
 	done
 	if [ -n "$icon_ok" ]; then
@@ -433,7 +493,7 @@ else
 [Desktop Entry]
 Type=Application
 Name=$APP_PRODUCT
-Comment=Task manager and orchestrator for AI agents
+Comment=Task orchestration for coding agents
 Exec=$target %u
 Icon=$BIN_NAME
 Terminal=false
