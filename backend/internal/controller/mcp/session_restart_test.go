@@ -401,6 +401,7 @@ func TestALateRequestLeavesANewerOneUnderItsIDAlone(t *testing.T) {
 	late := agentlink.PermissionRequest{RequestID: "1", ToolName: "Bash"}
 	another := &permissionCall{session: "new", p: agentlink.PermissionRequest{RequestID: "1", ToolName: "Write"}}
 	elsewhere := &permissionCall{session: "new", p: late, taskID: 43}
+	waits := &permissionCall{session: "new", p: late, taskID: 42}
 	answered := func(session string, call *permissionCall) *WorkspaceServer {
 		return &WorkspaceServer{unheard: []*unheardVerdict{{sessID: session, requestID: "1", call: call}}}
 	}
@@ -418,7 +419,8 @@ func TestALateRequestLeavesANewerOneUnderItsIDAlone(t *testing.T) {
 		"another command, answered":          {answered("new", another), "old", 1},
 		"the same on another task, answered": {answered("new", elsewhere), "old", 1},
 		"not known, answered":                {answered("new", nil), "old", 1},
-		"the same, answered":                 {answered("new", &permissionCall{p: late, taskID: 42}), "new", 0},
+		"the same, answered":                 {answered("new", &permissionCall{p: late, taskID: 42, end: callAnswered}), "new", 0},
+		"the same, being answered":           {&WorkspaceServer{calls: []*permissionCall{waits}, unheard: []*unheardVerdict{{sessID: "new", requestID: "1", call: waits}}}, "new", 1},
 		"another session's, answered":        {answered("another", another), "new", 1},
 	} {
 		c.ps.gone = map[lostID]*goneSession{{"old", key}: {next: "new", moved: true}}
@@ -429,6 +431,75 @@ func TestALateRequestLeavesANewerOneUnderItsIDAlone(t *testing.T) {
 		// A sender who could not be checked does not change whose it is.
 		if again, _, _, _ := c.ps.fileCall(context.Background(), call.session, 42, late, true); again != call || call.key != key {
 			t.Errorf("%s: an unchecked asking changed whose it is", name)
+		}
+	}
+}
+
+// A Stop wins over an allow whose card is being written, also when a late copy
+// of the request arrives in between.
+func TestAStopWinsOverALateCopy(t *testing.T) {
+	r := newWaitingRig(t)
+	cs := newClosing(t)
+	from, ctx := cs.ps, withToken(tokenOf("", 1))
+	r.ps.getTask, r.ps.reply = from.getTask, from.reply
+	r.ps.recordToolCall, r.ps.updateToolCallStatus, r.ps.idgen = from.recordToolCall, from.updateToolCallStatus, from.idgen
+	cs.ps = r.ps
+	p := inTask(bash("req-1", "ls"), 42)
+	var once sync.Once
+	r.ps.updateMessageMetadata = func(c context.Context, taskID, messageID int64, metadata any) error {
+		once.Do(func() {
+			call := callNamed(r.ps, "req-1")
+			go r.ps.relayPermissionRequest(ctx, "old", p, clientIdentity{})
+			for _, asks := r.ps.waitsOn(call); asks < 2; _, asks = r.ps.waitsOn(call) {
+				time.Sleep(time.Millisecond)
+			}
+			r.ps.refuseUnheard(ctx, 42)
+		})
+		return from.updateMessageMetadata(c, taskID, messageID, metadata)
+	}
+	got, _ := r.connect(t, true)
+	time.Sleep(100 * time.Millisecond) // it has answered the opening ping
+	cs.ask(r.session, p)
+	r.ps.gone = map[lostID]*goneSession{{"old", agentKey(ctx)}: {next: r.session, moved: true}}
+	_ = r.ps.SendPermissionVerdict(ctx, entity.PermissionVerdict{TaskID: 42, CardID: cs.msgs[42][0].ID, RequestID: "req-1", Behavior: "allow"})
+	time.Sleep(200 * time.Millisecond)
+	got.mu.Lock()
+	defer got.mu.Unlock()
+	if len(got.heard) == 0 || slices.Contains(got.heard, "req-1=allow") {
+		t.Errorf("heard %q after the Stop, want a no", got.heard)
+	}
+}
+
+// A late copy stays on the task its request is shown on, though the lost
+// session's own goes on by now.
+func TestALateCopyStaysOnItsCard(t *testing.T) {
+	b := pushable(t, namedTask(taskA, "ongoing", claude), namedTask(taskB, "notstarted", claude))
+	ctx, p := withToken(tokenOf("", 1)), bash("req-1", "ls")
+	b.ps.sessionTasks = map[string]int64{"old": taskA}
+	b.ps.gone = map[lostID]*goneSession{{"old", agentKey(ctx)}: {next: "new", moved: true}}
+	call := fileAsked(b.ps, "new", taskB, 701, p)
+	got := b.ps.requestTask(ctx, "old", p)
+	if got != taskB {
+		t.Errorf("shown on %d, want %d", got, taskB)
+	}
+	if again, _, filed, _ := b.ps.fileCall(ctx, "old", got, p, false); filed || again != call {
+		t.Error("asked on a second card")
+	}
+}
+
+// A client that started over too late to be told apart has its session: a later
+// 404 of the one it lost gives nothing to another that starts.
+func TestAClientThatStartedOverTooLateIsNotReplaced(t *testing.T) {
+	ps, ctx := &WorkspaceServer{}, withToken(tokenOf("", 1))
+	info, client := mcp.SessionInfo{ClientName: claude}, &agentlink.ClientInfo{Name: claude}
+	ps.sessionGone(ctx, "old", info)
+	ps.gone[lostID{"old", agentKey(ctx)}].at = time.Now().Add(-restartWithin - time.Second)
+	ps.sessionStarted(ctx, "its own", client)
+	ps.sessionGone(ctx, "old", info) // of a request still in flight
+	ps.sessionStarted(ctx, "another", client)
+	for _, session := range []string{"its own", "another"} {
+		if lost, _ := ps.replaces(session); len(lost) != 0 {
+			t.Errorf("%s takes over %v", session, lost)
 		}
 	}
 }

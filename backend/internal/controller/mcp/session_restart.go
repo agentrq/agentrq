@@ -46,7 +46,7 @@ type goneSession struct {
 	client string
 	at     time.Time
 	next   string // the session it started instead, "" until it has
-	unsure bool   // which one that is
+	unsure bool   // which one that is, or it may have started too late
 	moved  bool   // what waited for it is next's by now
 }
 
@@ -71,7 +71,7 @@ func (ps *WorkspaceServer) sessionGone(ctx context.Context, sessID string, info 
 	defer ps.goneMu.Unlock()
 	maps.DeleteFunc(ps.gone, func(_ lostID, g *goneSession) bool { return time.Since(g.at) > reconnectGrace })
 	if g := ps.gone[id]; g != nil {
-		if g.next == "" {
+		if g.next == "" && !g.unsure {
 			g.at = time.Now() // its client did not start over the last time
 		}
 		return
@@ -129,10 +129,12 @@ func (ps *WorkspaceServer) sessionStarted(ctx context.Context, sessID string, cl
 	defer ps.goneMu.Unlock()
 	var lost []string
 	for id, g := range ps.gone {
-		if id.key != key || g.client != client.Name || time.Since(g.at) > restartWithin || g.moved {
+		if id.key != key || g.client != client.Name || g.moved {
 			continue
 		}
 		switch {
+		case time.Since(g.at) > restartWithin:
+			g.unsure = g.unsure || g.next == ""
 		case g.next == "":
 			lost = append(lost, id.session)
 		case ps.gone[lostID{g.next, key}] == nil:

@@ -3053,8 +3053,9 @@ func (ps *WorkspaceServer) requestTask(ctx context.Context, sessID string, p age
 		return id
 	}
 	// Asked again, it stays on the card it has.
+	now := ps.sessionNow(ctx, sessID)
 	for _, c := range ps.callsWhere(func(c *permissionCall) bool {
-		return c.session == sessID && c.p.RequestID == p.RequestID && c.p.SameCall(p) && c.taskID != 0
+		return (c.session == sessID || c.session == now) && c.p.RequestID == p.RequestID && c.p.SameCall(p) && c.taskID != 0
 	}) {
 		id, _ = ps.cardPlace(c)
 		return id

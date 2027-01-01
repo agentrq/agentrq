@@ -158,7 +158,8 @@ func (ps *WorkspaceServer) fileCall(ctx context.Context, session string, taskID 
 	})
 	if late {
 		session = now
-		ps.unheard = slices.DeleteFunc(ps.unheard, lastAnswer) // it is asked anew
+		// It is asked anew. Not one being given now: a Stop has to find that.
+		ps.unheard = slices.DeleteFunc(ps.unheard, func(v *unheardVerdict) bool { return lastAnswer(v) && v.call.end != callOpen })
 	}
 	for _, c := range ps.calls {
 		switch {
