@@ -52,10 +52,11 @@ func TestRefuseClosedTaskRequests(t *testing.T) {
 		{Action: entity.ActionTaskDelete, ResourceID: 41},
 		{Action: entity.ActionWorkspaceUpdate, WorkspaceID: 31},
 		{Action: entity.ActionWorkspaceDelete, WorkspaceID: 32},
+		{Action: entity.ActionWorkspaceMove, WorkspaceID: 33},
 	} {
 		RefuseClosedTaskRequests(context.Background(), repo, servers, event)
 	}
-	want := []string{`card 51 {"taskClosed":"rejected"}`, "task 41", "workspace 32"}
+	want := []string{`card 51 {"taskClosed":"rejected"}`, "task 41", "workspace 32", "workspace 33"}
 	if !slices.Equal(servers.told, want) {
 		t.Errorf("told %q, want %q", servers.told, want)
 	}

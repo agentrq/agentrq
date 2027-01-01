@@ -408,6 +408,7 @@ type WorkspaceController interface {
 	ListWorkspaces(ctx context.Context, req entity.ListWorkspacesRequest) (*entity.ListWorkspacesResponse, error)
 	ArchiveWorkspace(ctx context.Context, req entity.ArchiveWorkspaceRequest) error
 	ResetWorkspaceID(ctx context.Context, req entity.ResetWorkspaceIDRequest) (*entity.ResetWorkspaceIDResponse, error)
+	MoveWorkspace(ctx context.Context, id, from, to int64, by string, allowed base.AccountCheck) error
 	UnarchiveWorkspace(ctx context.Context, req entity.UnarchiveWorkspaceRequest) error
 	UpdateWorkspace(ctx context.Context, req entity.UpdateWorkspaceRequest) (*entity.UpdateWorkspaceResponse, error)
 	AllowWorkspaceTool(ctx context.Context, req entity.AllowWorkspaceToolRequest) ([]string, error)

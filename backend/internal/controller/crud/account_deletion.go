@@ -33,8 +33,9 @@ import (
 // errInvalidAccount is a request naming no account.
 const errInvalidAccount err = "invalid account"
 
-// errNoCheck is emptying an account without saying whether it is still due.
-const errNoCheck err = "no check that the account is still to be emptied"
+// errNoCheck is an account emptied, or a workspace moved, without the check
+// that it still may be.
+const errNoCheck err = "no check that this may still be done"
 
 // errNoFileStore keeps a deleted account's file for a server that has its
 // store: this one runs without it.
@@ -393,24 +394,36 @@ func (c *controller) CountAccountData(ctx context.Context, userID int64) (map[st
 // answers.
 func AddOnEmptyAccount(c func() AccountDeletionController, by string) func(context.Context, int64, base.AccountCheck) error {
 	return func(ctx context.Context, userID int64, stillDue base.AccountCheck) error {
-		// The check's own error goes back as the add-on gave it.
-		var refused error
-		check := stillDue
-		if stillDue != nil {
-			check = func(tx base.Tx) error {
-				refused = stillDue(tx)
-				return refused
-			}
-		}
-		err := c().EmptyAccount(ctx, userID, by, check)
-		switch {
-		case err == nil:
-			return nil
-		case refused != nil && errors.Is(err, refused):
-			return err
-		}
-		return addonread.Error(err)
+		return asAddOn(stillDue, func(check base.AccountCheck) error { return c().EmptyAccount(ctx, userID, by, check) })
 	}
+}
+
+// AddOnMoveWorkspace is Host.MoveWorkspace, as AddOnEmptyAccount is the other.
+func AddOnMoveWorkspace(c func() WorkspaceController, by string) func(ctx context.Context, workspaceID, from, to int64, allowed base.AccountCheck) error {
+	return func(ctx context.Context, workspaceID, from, to int64, allowed base.AccountCheck) error {
+		return asAddOn(allowed, func(check base.AccountCheck) error { return c().MoveWorkspace(ctx, workspaceID, from, to, by, check) })
+	}
+}
+
+// asAddOn runs do with an add-on's check, and answers its error as an add-on
+// reads one; the check's own goes back as the add-on gave it.
+func asAddOn(asked base.AccountCheck, do func(check base.AccountCheck) error) error {
+	var refused error
+	check := asked
+	if asked != nil {
+		check = func(tx base.Tx) error {
+			refused = asked(tx)
+			return refused
+		}
+	}
+	err := do(check)
+	switch {
+	case err == nil:
+		return nil
+	case refused != nil && errors.Is(err, refused):
+		return err
+	}
+	return addonread.Error(err)
 }
 
 // AddOnAccountContents is Host.AccountContents, of the controller c answers.

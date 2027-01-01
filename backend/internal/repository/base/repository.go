@@ -86,6 +86,8 @@ type Repository interface {
 	// ResetWorkspaceID moves a workspace and every row naming it to newID, in
 	// one transaction.
 	ResetWorkspaceID(ctx context.Context, oldID, newID, userID int64) ([]model.TaskAttachment, error)
+	// MoveWorkspace gives a workspace and its forks to another account.
+	MoveWorkspace(ctx context.Context, id, from, to int64, check AccountCheck) (model.MovedWorkspace, error)
 	// ListForks lists a parent's forks; CountForks counts them.
 	ListForks(ctx context.Context, parentID, userID int64) ([]model.Workspace, error)
 	CountForks(ctx context.Context, parentID, userID int64) (int64, error)

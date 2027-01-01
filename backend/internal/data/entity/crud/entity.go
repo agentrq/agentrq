@@ -2581,6 +2581,9 @@ const (
 	// ActionTaskBlockersUpdate is a change of what a task waits on, by a
 	// person or an agent, a new task's first ones included.
 	ActionTaskBlockersUpdate Action = 181
+	// A workspace moved to another account. Told to the account it left and to
+	// the one it is in; an add-on that moves it counts it, so it is not.
+	ActionWorkspaceMove Action = 182
 )
 
 // HookReceiveOutcomes are how a request to a hook URL ends: the sub-actions
@@ -2940,6 +2943,8 @@ func (a Action) String() string {
 		return "account_import"
 	case ActionTaskBlockersUpdate:
 		return "task_blockers_update"
+	case ActionWorkspaceMove:
+		return "workspace_move"
 	case ActionAccountDelete:
 		return "account_delete"
 	case ActionUISessionRestart:
@@ -4062,6 +4067,19 @@ const (
 	// ErrSlackConnectFailed is Slack refusing, or not answering.
 	ErrSlackConnectFailed err = "Slack did not finish the connection. Choose Add to Slack to try again."
 )
+
+// Why a workspace's move to another account was refused.
+var (
+	ErrMoveFork         = &MoveError{Message: "A fork moves with the workspace it was made from. Move that one"}
+	ErrMoveSupervisor   = &MoveError{Message: "The supervisor workspace cannot be moved: every account has its own"}
+	ErrMoveSameAccount  = &MoveError{Message: "The workspace is there already"}
+	ErrMoveAgentRunning = &MoveError{Message: "An agent is still running in this workspace or in a fork of it. Stop it first, then move the workspace"}
+)
+
+// MoveError is why a workspace cannot be moved, in the sentence a person sees.
+type MoveError struct{ Message string }
+
+func (e *MoveError) Error() string { return e.Message }
 
 // ForkError is one of the Err* kinds above with the sentence a person sees.
 type ForkError struct {

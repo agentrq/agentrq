@@ -120,9 +120,11 @@ const (
 	AccountDelete Action = "account.delete"
 	// AccountDataDelete is everything an account owned deleted, the account
 	// kept.
-	AccountDataDelete  Action = "account.data.delete"
-	WorkspaceDelete    Action = "workspace.delete"
-	WorkspaceArchive   Action = "workspace.archive"
+	AccountDataDelete Action = "account.data.delete"
+	WorkspaceDelete   Action = "workspace.delete"
+	WorkspaceArchive  Action = "workspace.archive"
+	// WorkspaceMove is a workspace given to another account of its person's.
+	WorkspaceMove      Action = "workspace.move"
 	WorkspaceUnarchive Action = "workspace.unarchive"
 )
 

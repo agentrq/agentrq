@@ -256,6 +256,16 @@ func init() {
     `*addon.Refusal`. On SQLite nothing else is written while it runs, and a
     write that waits more than 5 seconds fails: empty large accounts when
     the server is quiet.
+  - `MoveWorkspace`, which gives a workspace and its forks to another
+    account, for an add-on in which one person works on several. Its ids
+    stay, and so do its tasks with their messages and files, its memory,
+    presets and statistics. What it was joined to in the account it leaves
+    does not come along: machines, skills, Pano docs, event triggers and
+    workflow steps, its Slack channel, Git Sync, shared websites. The
+    server does not ask whether the person may: you do, in the check you give
+    it, which runs inside the same transaction before anything moves. Hold the
+    rows that say so there. A fork alone, the supervisor and a workspace whose
+    agent still runs are refused with an `*addon.Refusal`.
   - `AccountContents`, what `EmptyAccount` would delete now, counted by table
     name, with `files`. It changes nothing, and counts nothing an add-on
     keeps.
@@ -305,6 +315,9 @@ func init() {
   what the add-on keeps that the account owns, and keep who the person is
   and what they belong to. `AccountDeleted` does not run then, so an add-on
   with rows of an account's needs both.
+  `WorkspaceMoved` follows `Host.MoveWorkspace`, inside its change, for the
+  workspace and then each fork: give the add-on's rows of it to the new
+  account, and delete those that join it to something that stays.
   `AccountCreated` follows a sign-up, with the new account.
   `ObjectCreated` follows a new workspace (a fork too), machine, Pano doc,
   skill, event, workflow, hook or hook registration, with its type, id and

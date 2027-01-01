@@ -252,6 +252,44 @@ func moveTaskLatencyRollups(tx *gorm.DB, fromID, toID int64) error {
 	return nil
 }
 
+// giveTaskLatencyRollups makes a workspace's latency rollups an account's,
+// inside tx, the rows that differ in their account alone merged.
+func giveTaskLatencyRollups(tx *gorm.DB, workspaceID, to int64) error {
+	for _, table := range []string{hourlyTaskLatencies, dailyTaskLatencies, monthlyTaskLatencies} {
+		var rows []model.TaskLatencyRollup
+		if err := tx.Table(table).Where("workspace_id = ?", workspaceID).Find(&rows).Error; err != nil {
+			return err
+		}
+		type key struct {
+			periodStart int64
+			metric      uint8
+		}
+		stats := make(map[key]*tasklatency.Stats, len(rows))
+		for _, row := range rows {
+			s := tasklatency.Decode(row.Count, row.Sum, row.Min, row.Max, row.Histogram)
+			if k := (key{row.PeriodStart, row.Metric}); stats[k] != nil {
+				stats[k].Merge(s)
+			} else {
+				stats[k] = &s
+			}
+		}
+		moved := make([]model.TaskLatencyRollup, 0, len(stats))
+		for k, s := range stats {
+			moved = append(moved, model.TaskLatencyRollup{
+				PeriodStart: k.periodStart, UserID: to, WorkspaceID: workspaceID, Metric: k.metric,
+				Count: s.Count, Sum: s.Sum, Min: s.Min, Max: s.Max, Histogram: tasklatency.EncodeHist(s.Hist),
+			})
+		}
+		if err := tx.Exec("DELETE FROM "+table+" WHERE workspace_id = ?", workspaceID).Error; err != nil {
+			return err
+		}
+		if err := writeTaskLatencyRollups(tx, table, moved, true); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // backfillBatch is how many tasks the backfill reads at a time.
 var backfillBatch = 500
 
