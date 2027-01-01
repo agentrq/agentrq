@@ -9,8 +9,6 @@ parts it takes from here:
 |---|---|
 | `src/renderer/` | The renderer entry: the same `createAgentRQApp` from `frontend/src/app.js` that the browser runs |
 | `src/contract.js` | The `window.agentrq` contract: each member, the command it invokes or the event it listens to, and the payload keys. The app's bridge is tested against it member for member |
-| `src/main/extensions/`, `src/main/side-panel/` | The extension host and the side panel's bridge, run by the app's extension host |
-| `test/examples/` | Tests of the example extensions in `../examples/extensions/` |
 | `src/copyright.js`, `scripts/copyright.mjs` | The repository-wide copyright check (`Copyright` workflow) |
 | `src/version.js`, `scripts/check-versions.mjs` | The check that desktop, frontend and backend versions agree |
 
@@ -20,8 +18,7 @@ tests, so run them before pushing a change to this folder. See
 [`docs/agents/desktop.md`](../docs/agents/desktop.md).
 
 ```bash
-cd frontend && npm install      # some tests import from frontend/src
-cd ../desktop && npm install
+cd desktop && npm install
 npm run test:coverage           # keep it at 100%
 npm run check:versions          # desktop, frontend and backend must agree
 ```

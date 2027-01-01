@@ -3,7 +3,7 @@
   "private": true,
   "version": "1.2.0",
   "license": "AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial",
-  "description": "Code the AgentRQ desktop app (agentrq/agentrq-desktop) builds from this repository: its renderer entry, the bridge it implements, and the extension host",
+  "description": "Code the AgentRQ desktop app (agentrq/agentrq-desktop) builds from this repository: its renderer entry and the bridge it implements",
   "type": "module",
   "scripts": {
     "test": "vitest run",

@@ -14,9 +14,6 @@ on:
       - 'plugins/claude/**'
       - 'backend/internal/handler/coremcp/**'
       - 'backend/internal/controller/mcp/**'
-      # The extension host's list of the servers' tools is checked here too.
-      - 'desktop/src/main/extensions/servers.js'
-      - 'desktop/test/extensions/servers.test.js'
       - '.github/workflows/plugin-claude.yml'
   pull_request:
     paths:
@@ -24,9 +21,6 @@ on:
       - 'plugins/claude/**'
       - 'backend/internal/handler/coremcp/**'
       - 'backend/internal/controller/mcp/**'
-      # The extension host's list of the servers' tools is checked here too.
-      - 'desktop/src/main/extensions/servers.js'
-      - 'desktop/test/extensions/servers.test.js'
       - '.github/workflows/plugin-claude.yml'
   workflow_dispatch:
 
@@ -159,12 +153,3 @@ jobs:
       - name: Check plugin docs against the MCP servers
         working-directory: backend
         run: go test ./internal/handler/coremcp/ -run 'TestPluginDocs|TestClaudePluginManifest' -v
-
-      - name: Set up Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '26'
-
-      - name: Check the desktop extensions' tool list against the MCP servers
-        working-directory: desktop
-        run: npm ci && npx vitest run test/extensions/servers.test.js
