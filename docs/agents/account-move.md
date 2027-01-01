@@ -20,7 +20,8 @@
 - **What follows is what names nothing the old account has**, never simply its
   rows: its person goes on working there.
 - **An agent's machine that is away does not hold up the move.** Its session
-  goes along marked to stop, and is stopped at the machine's next connection.
+  goes along marked to stop (`stop_asked`), and the machine is told so whenever
+  it names it, which is also how one on another server is told.
 - **A machine keeps its token, as that names no account.** Its old connection
   asks for it under the old account at each heartbeat, finds none and closes,
   on whichever server it is. `machines.former_user_id` lets an agentrqd connect

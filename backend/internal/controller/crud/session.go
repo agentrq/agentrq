@@ -528,6 +528,11 @@ func (c *controller) ReconcileSessions(ctx context.Context, req entity.Reconcile
 			c.emitSessionWake(ctx, model.Session{ID: id, MachineID: req.MachineID, UserID: req.UserID}, entity.ActionMachineSessionRefuse)
 			continue
 		}
+		if ok && s.StopAsked && s.EndedAt == nil {
+			// Asked while the machine was away, or on another server.
+			out.Stop = append(out.Stop, id)
+			continue
+		}
 		if !ok || s.Status != machinerules.SessionAway {
 			continue
 		}

@@ -195,8 +195,13 @@ func (c *controller) tellAccountMoved(ctx context.Context, m entity.MoveAccountR
 		Str("deleted_workspace_id", idOrNone(moved.DeletedWorkspaceID)).Str("renamed_workspace_id", idOrNone(moved.RenamedWorkspaceID)).
 		Msg("account moved to another")
 	// A connection made for the account that was left ends by itself at its next
-	// heartbeat, on whichever server it is; here at once.
-	machine.StopAll(c.machines, nil, moved.MachineIDs)
+	// heartbeat, on whichever server it is; here at once, as its agents have
+	// stopped, and a later drop would end the connection made since.
+	if c.machines != nil {
+		for _, id := range moved.MachineIDs {
+			c.machines.Drop(id)
+		}
+	}
 	if c.machineGone != nil {
 		for _, id := range moved.MachineIDs {
 			c.machineGone(id)

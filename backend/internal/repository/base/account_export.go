@@ -6,6 +6,7 @@ package base
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"gorm.io/gorm"
@@ -25,7 +26,8 @@ func (r *repository) RecordAccountExport(ctx context.Context, e model.AccountExp
 		if err := accounts.Share(tx); err != nil {
 			return err
 		}
-		if err := r.lockAccount(tx, e.UserID); err != nil {
+		// One that is not there is not moved either.
+		if err := r.lockAccount(tx, e.UserID); err != nil && !errors.Is(err, ErrNoAccount) {
 			return err
 		}
 		if err := moving(tx, e.UserID); err != nil {
