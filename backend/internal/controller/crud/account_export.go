@@ -21,6 +21,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/idgen"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
 	"github.com/mustafaturan/monoflake"
+	zlog "github.com/rs/zerolog/log"
 )
 
 // AccountMaxExportsPerDay is account.maxExportsPerDay: how many times one
@@ -79,7 +80,7 @@ func (c *controller) ExportAccountData(ctx context.Context, req entity.ExportAcc
 	if err != nil {
 		return nil, err
 	}
-	defer func() { failed = c.uncounted(ctx, counted, failed) }()
+	defer func() { failed = c.uncounted(ctx, counted, AccountMaxExportsPerDay, failed) }()
 	leave, ok := c.bigWork.Take(ctx, exportWait)
 	if !ok {
 		return nil, entity.ErrAccountExportBusy
@@ -347,26 +348,37 @@ func dropLater(e *entity.AccountExport) {
 	e.PanoDocTasks = slices.DeleteFunc(e.PanoDocTasks, func(l entity.AccountExportPanoDocTask) bool { return later(l.DocID) || later(l.TaskID) })
 }
 
-// uncounted forgets the export counted when it failed, and is failed. One
-// nobody waited for stays counted: the server did its work.
-func (c *controller) uncounted(ctx context.Context, counted int64, failed error) error {
-	if failed == nil || ctx.Err() != nil || counted == 0 {
-		return failed
+// exportBusy is how long an account is not moved for an export whose server
+// died at it.
+const exportBusy = time.Hour
+
+// uncounted ends a download countExport kept, of a file whose cap is limit: one
+// that failed counts only if the person left it, and none does without a cap.
+func (c *controller) uncounted(ctx context.Context, counted int64, limit int, failed error) error {
+	left := ctx.Err() != nil
+	ctx = context.WithoutCancel(ctx)
+	if limit <= 0 || (failed != nil && !left) {
+		return errors.Join(failed, c.repository.ForgetAccountExport(ctx, counted))
 	}
-	return errors.Join(failed, c.repository.ForgetAccountExport(ctx, counted))
+	if err := c.repository.EndAccountExport(ctx, counted); err != nil {
+		// The file is written: the account is only held for longer.
+		zlog.Warn().Err(err).Msg("Could not record that an export ended")
+	}
+	return failed
 }
 
-// countExport keeps this download of a file and refuses it when it is past
-// limit, the most in exportWindow; 0 is no cap. Kept first and counted after, so two downloads at once cannot both
-// slip under it; a refused one is forgotten again. It answers its id, 0 when
-// nothing is counted.
+// countExport keeps this download of a file, for a move of the account to wait
+// for, and refuses it when it is past limit, the most in
+// exportWindow; 0 is no cap. Kept first and counted after, so two downloads at
+// once cannot both slip under it; a refused one is forgotten again. It answers
+// its id.
 func (c *controller) countExport(ctx context.Context, of base.FileOf, limit int, now time.Time) (int64, error) {
-	if limit <= 0 {
-		return 0, nil
-	}
-	id := c.idgen.NextID()
-	if err := c.repository.RecordAccountExport(ctx, model.AccountExport{ID: id, UserID: of.UserID, Kind: of.Kind, ThingID: of.ThingID, CreatedAt: now}); err != nil {
+	id, until := c.idgen.NextID(), now.Add(exportBusy)
+	if err := c.repository.RecordAccountExport(ctx, model.AccountExport{ID: id, UserID: of.UserID, Kind: of.Kind, ThingID: of.ThingID, CreatedAt: now, BusyUntil: &until}); err != nil {
 		return 0, err
+	}
+	if limit <= 0 {
+		return id, nil
 	}
 	times, err := c.repository.ListAccountExportsSince(ctx, of, now.Add(-exportWindow))
 	if err != nil {

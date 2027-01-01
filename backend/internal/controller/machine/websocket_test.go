@@ -448,3 +448,45 @@ func TestRecheckPingsTheDaemon(t *testing.T) {
 		}
 	}
 }
+
+// A machine that was moved still names the account it was enrolled with: it is
+// let in, and its session knows, so that it can be told.
+func TestAMovedMachineIsLetInUnderItsFormerAccount(t *testing.T) {
+	ids := map[string]int64{"m7": 7, "u42": 42, "u43": 43}
+	for named, former := range map[string]bool{"u42": false, "u43": true} {
+		auth := &liveAuth{token: "good", identity: Identity{MachineID: 7, UserID: 42, FormerUserID: 41}}
+		names := make(chan bool, 1)
+		h := testHandler(auth, NewRegistry("pod-a"), func(_ context.Context, s *Session, _ wire.Frame) error {
+			names <- s.Identity.NamesFormer
+			return nil
+		})
+		h.DecodeID = func(s string) int64 { return ids[s] }
+		ws, _, err := dial(t, newServer(t, h), http.Header{"Authorization": {"Bearer good"}, "X-AgentRQ-Machine-Id": {"m7"}, "X-AgentRQ-User-Id": {named}})
+		if err != nil {
+			t.Fatalf("one that names %s: %v", named, err)
+		}
+		b, err := AccountMovedFrame("x").Encode()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := ws.WriteMessage(websocket.BinaryMessage, b); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case got := <-names:
+			if got != former {
+				t.Errorf("one that names %s is told its account: %v", named, got)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("no frame arrived")
+		}
+		_ = ws.Close()
+	}
+}
+
+func TestAccountMovedFrame(t *testing.T) {
+	c, err := wire.ParseControl(AccountMovedFrame("abc"))
+	if err != nil || c.Op != wire.OpAccountMoved || string(c.Body) != `{"userId":"abc"}` {
+		t.Errorf("the frame is %+v: %v", c, err)
+	}
+}

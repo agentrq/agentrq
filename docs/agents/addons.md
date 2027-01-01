@@ -177,7 +177,8 @@ are in agentrq-pro.
   needs `AccountEmptied` too.
 - **An add-on with rows on a workspace needs a `WorkspaceMoved` hook**: the
   workspace's account changes under the same id, so a row that says whose it is,
-  or joins it to something of the old account's, is wrong from then on.
+  or joins it to something of the old account's, is wrong from then on. It
+  needs `AccountMoved` for the same reason: a whole account's move runs only that.
 - **`addon/servertest` starts the released server in a test**, not one put
   together for it: what it changes goes through `app.Config.InTest` and is
   only what paces people (write limits, the Git Sync wait, how soon an add-on is asked

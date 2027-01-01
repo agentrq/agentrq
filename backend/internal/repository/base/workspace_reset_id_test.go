@@ -357,7 +357,7 @@ func TestResetWorkspaceID_CoversEveryColumnNamingAWorkspace(t *testing.T) {
 	}
 	// Rows a query reads out of the tables, never stored: the tables they
 	// come from are the ones the reset moves.
-	queryResults := map[string]bool{"TaskLatencyRollup": true, "WorkspaceStatsRow": true, "AccountImportHeld": true}
+	queryResults := map[string]bool{"TaskLatencyRollup": true, "WorkspaceStatsRow": true, "AccountImportHeld": true, "MovedAccount": true}
 	var found []string
 	for _, name := range pkg.Scope().Names() {
 		st, ok := pkg.Scope().Lookup(name).Type().Underlying().(*types.Struct)

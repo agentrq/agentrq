@@ -6,19 +6,40 @@ package base
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/accounts"
 )
 
 // The reads an account's data export is made of: everything the account
 // owns, in an order that does not change between two exports.
 
-// RecordAccountExport keeps one download of the account's data, to count.
+// RecordAccountExport keeps one download of the account's data, to count, and
+// so that the account is not moved to another while the file is written: one
+// that is moving is ErrAccountMoving.
 func (r *repository) RecordAccountExport(ctx context.Context, e model.AccountExport) error {
-	return r.conn(ctx).Create(&e).Error
+	return r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := accounts.Share(tx); err != nil {
+			return err
+		}
+		// One that is not there is not moved either.
+		if err := r.lockAccount(tx, e.UserID); err != nil && !errors.Is(err, ErrNoAccount) {
+			return err
+		}
+		if err := moving(tx, e.UserID); err != nil {
+			return err
+		}
+		return tx.Create(&e).Error
+	})
+}
+
+// EndAccountExport says the file of a download is written, or given up.
+func (r *repository) EndAccountExport(ctx context.Context, id int64) error {
+	return r.conn(ctx).Model(&model.AccountExport{}).Where("id = ?", id).UpdateColumn("busy_until", nil).Error
 }
 
 // ForgetAccountExport removes a download RecordAccountExport kept, one that

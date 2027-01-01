@@ -494,6 +494,9 @@ func TestExportAccountData_WaitsForItsTurn(t *testing.T) {
 	}
 	leave()
 	noExportCap(t)
+	e.idgen.EXPECT().NextID().Return(int64(78))
+	e.repo.EXPECT().RecordAccountExport(gomock.Any(), gomock.Any()).Return(nil)
+	e.repo.EXPECT().ForgetAccountExport(gomock.Any(), int64(78)).Return(nil)
 	expectExportReads(e)
 	e.repo.EXPECT().ExportTasks(gomock.Any(), testUserID, int64(0), exportTaskPage).Return(nil, nil)
 	if _, err := exportWhole(e.controller, exportRequest()); err != nil {

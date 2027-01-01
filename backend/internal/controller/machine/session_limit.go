@@ -30,6 +30,14 @@ func SendSessionLimit(r *Registry, machineID int64, limit int) error {
 	return r.Send(machineID, SessionLimitFrame(limit))
 }
 
+// AccountMovedFrame tells the daemon the account its machine is in now, by its
+// base62 id.
+func AccountMovedFrame(userID string) wire.Frame {
+	body, _ := json.Marshal(wire.AccountMoved{UserID: userID})
+	frame, _ := wire.ControlFrame(wire.Control{Op: wire.OpAccountMoved, Body: body})
+	return frame
+}
+
 // RenewTokenFrame hands the daemon its new token.
 func RenewTokenFrame(token string) wire.Frame {
 	body, _ := json.Marshal(wire.RenewToken{Token: token})

@@ -44,9 +44,13 @@ const (
 	token text NOT NULL,
 	expires_at timestamptz NOT NULL,
 	released_at timestamptz,
-	pinned boolean NOT NULL DEFAULT false
+	pinned boolean NOT NULL DEFAULT false,
+	moves_token text
 )`
-	sqlLock = `SELECT pg_advisory_xact_lock($1)`
+	// moves_token is the token of a holder that knows of an account's move. An
+	// older one leaves the column as it was, and so it differs from its token.
+	sqlMovesToken = `ALTER TABLE cluster_node_leases ADD COLUMN IF NOT EXISTS moves_token text`
+	sqlLock       = `SELECT pg_advisory_xact_lock($1)`
 	// In one row: this holder's own number, not pinned, one that lapsed
 	// first, the most recent, and whether it is live; and a free number,
 	// one never held first, then the one lapsed longest, past the
@@ -63,10 +67,11 @@ const (
 SELECT (SELECT node FROM own), (SELECT live FROM own), (SELECT n FROM free)`
 	// The one write that takes a number, and its guard: never a live lease,
 	// and another holder's only after its quarantine.
-	sqlTake = `INSERT INTO cluster_node_leases (node, holder, token, expires_at, released_at, pinned)
-VALUES ($1, $2, $3, now() + make_interval(secs => $4), NULL, $5)
+	sqlTake = `INSERT INTO cluster_node_leases (node, holder, token, expires_at, released_at, pinned, moves_token)
+VALUES ($1, $2, $3, now() + make_interval(secs => $4), NULL, $5, $3)
 ON CONFLICT (node) DO UPDATE SET holder = EXCLUDED.holder, token = EXCLUDED.token,
-	expires_at = EXCLUDED.expires_at, released_at = NULL, pinned = EXCLUDED.pinned
+	expires_at = EXCLUDED.expires_at, released_at = NULL, pinned = EXCLUDED.pinned,
+	moves_token = EXCLUDED.moves_token
 WHERE cluster_node_leases.expires_at <= now()
 	AND (cluster_node_leases.holder = EXCLUDED.holder OR cluster_node_leases.expires_at <= now() - make_interval(secs => $6))
 RETURNING node`
@@ -127,14 +132,18 @@ func Open(conn *gorm.DB) (Repository, error) {
 	return New(db), nil
 }
 
-// Migrate creates the lease table when it is missing, as AutoMigrate does:
+// Migrate creates the lease table, or its latest column, when it is missing, as AutoMigrate does:
 // CREATE TABLE IF NOT EXISTS needs CREATE on the schema even when the table
 // is there.
 func Migrate(conn *gorm.DB) error {
-	if conn.Migrator().HasTable(model.ClusterNodeLease{}.TableName()) {
+	table := model.ClusterNodeLease{}.TableName()
+	if !conn.Migrator().HasTable(table) {
+		return conn.Exec(sqlTable).Error
+	}
+	if conn.Migrator().HasColumn(table, "moves_token") {
 		return nil
 	}
-	return conn.Exec(sqlTable).Error
+	return conn.Exec(sqlMovesToken).Error
 }
 
 func (r *repository) Claim(ctx context.Context, fn func(Tx) error) error {

@@ -260,7 +260,7 @@ func newEnv(t *testing.T) *env {
 			_ = c.Close()
 		}
 	})
-	if err := errors.Join(db.AutoMigrate(&model.AccountImportJob{}, &model.DeletedFile{}), addontest.Accounts{}.Migrate(db),
+	if err := errors.Join(db.AutoMigrate(&model.AccountImportJob{}, &model.DeletedFile{}, &model.AccountMove{}), addontest.Accounts{}.Migrate(db),
 		addontest.Accounts{}.Create(db, addon.Account{ID: account, Email: "ada@example.com"})); err != nil {
 		t.Fatal(err)
 	}
