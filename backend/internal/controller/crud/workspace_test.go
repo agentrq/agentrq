@@ -477,7 +477,7 @@ func TestUpdateWorkspace_Archived_Fails(t *testing.T) {
 		Workspace: entity.Workspace{ID: 1, Name: "new"},
 	})
 
-	if err == nil || err.Error() != "cannot update archived workspace" {
+	if !errors.Is(err, entity.ErrWorkspaceArchived) {
 		t.Fatalf("expected archived error, got %v", err)
 	}
 }

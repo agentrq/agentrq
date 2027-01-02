@@ -103,6 +103,13 @@ func TestFromWaitingMessageToHTTPResponse(t *testing.T) {
 	}
 }
 
+// A change in an archived workspace is refused with the reason, not a 500.
+func TestFromErrorToStatus_AnArchivedWorkspace(t *testing.T) {
+	if code, msg := FromErrorToStatus(entity.ErrWorkspaceArchived); code != http.StatusConflict || msg != "workspace is archived and read-only" {
+		t.Fatalf("= %d %q", code, msg)
+	}
+}
+
 // A refused schedule is 400, with why it was refused.
 func TestFromErrorToStatus_ARefusedSchedule(t *testing.T) {
 	for _, err := range []error{schedule.ValidateCronSyntax("TZ="), schedule.ValidateCronGranularity("* * * * *"), schedule.ErrMissing} {
