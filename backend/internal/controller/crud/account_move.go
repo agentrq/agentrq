@@ -21,7 +21,6 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/addonread"
 	"github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/data/rootaccount"
 	"github.com/agentrq/agentrq/backend/internal/data/writepass"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
@@ -89,13 +88,12 @@ func (c *controller) MoveAccount(ctx context.Context, req entity.MoveAccountRequ
 	if n := utf8.RuneCountInString(req.SupervisorName); n == 0 || n > maxWorkspaceNameRunes || req.SupervisorName == entity.SupervisorWorkspaceName {
 		return errSupervisorName
 	}
-	m := mapper.FromMoveAccountRequestEntityToAccountMoveRequestModel(req, rand.Text())
-	m.Apart, m.NextID = asks.Apart, c.idgen.NextID
+	m := mapper.FromMoveAccountRequestEntityToAccountMoveRequestModel(req, rand.Text(), asks.Apart, c.idgen.NextID)
 	if err := c.repository.HoldAccountMove(ctx, m, time.Now().Add(c.moveTimes.hold), allowed); err != nil {
 		return whyNotMoved(err)
 	}
 	auditedFor(ctx, audit.AccountMoveStart, m.UserID).Str("addon", req.By).Str("to_account_id", monoflake.ID(m.ToUserID).String()).Msg("account move started")
-	c.detach(func() { c.moveAccount(context.WithoutCancel(ctx), req, m, allowed, asks.Used) })
+	c.detach(func() { c.moveAccount(context.WithoutCancel(ctx), req, m.Holder, allowed, asks) })
 	return nil
 }
 
@@ -121,7 +119,8 @@ const (
 
 // moveAccount stops the agents of a held account and moves it. One that fails
 // has moved nothing, and its row says why.
-func (c *controller) moveAccount(ctx context.Context, req entity.MoveAccountRequest, m model.AccountMoveRequest, allowed base.AccountCheck, used SupervisorUsed) {
+func (c *controller) moveAccount(ctx context.Context, req entity.MoveAccountRequest, holder string, allowed base.AccountCheck, asks MoveAsks) {
+	m := mapper.FromMoveAccountRequestEntityToAccountMoveRequestModel(req, holder, asks.Apart, c.idgen.NextID)
 	defer recovery.Log("accounts: moving an account")
 	var failed error = errMoveDidNotEnd // what a panic leaves
 	defer func() {
@@ -138,7 +137,7 @@ func (c *controller) moveAccount(ctx context.Context, req entity.MoveAccountRequ
 			zlog.Warn().Err(err).Str("user_id", monoflake.ID(m.UserID).String()).Msg("Could not say why an account was not moved")
 		}
 	}()
-	if failed = c.stopForMove(ctx, m); failed != nil {
+	if failed = c.stopForMove(ctx, req, holder); failed != nil {
 		return
 	}
 	end, ok := writepass.Begin(c.movesCtx(ctx))
@@ -146,7 +145,7 @@ func (c *controller) moveAccount(ctx context.Context, req entity.MoveAccountRequ
 		failed = base.ErrMoveLost
 		return
 	}
-	moved, err := c.repository.MoveAccount(ctx, m, time.Now().Add(-machine.OnlineThreshold), allowed, used)
+	moved, err := c.repository.MoveAccount(ctx, m, time.Now().Add(-machine.OnlineThreshold), allowed, asks.Used)
 	end()
 	if failed = err; err != nil {
 		return
@@ -175,13 +174,14 @@ func (c *controller) movesCtx(ctx context.Context) context.Context {
 	return ctx
 }
 
-// stopForMove asks the agents of the account, and of the workspaces it takes in, to stop until none runs on a
-// machine that is there, and holds the account meanwhile. What one that is away
-// was running is stopped once it is back: its row goes along, marked.
-func (c *controller) stopForMove(ctx context.Context, m model.AccountMoveRequest) error {
+// stopForMove asks the agents of the account, and of the workspaces it takes
+// in, to stop until none runs on a machine that is there, and holds the account
+// meanwhile. What one that is away was running is stopped once it is back: its
+// row goes along, marked.
+func (c *controller) stopForMove(ctx context.Context, req entity.MoveAccountRequest, holder string) error {
 	jobs := c.movesCtx(ctx)
 	var takenIn []int64
-	for _, p := range m.Merges {
+	for _, p := range req.Merges {
 		takenIn = append(takenIn, p.OtherID)
 	}
 	asked := map[int64]bool{}
@@ -190,11 +190,11 @@ func (c *controller) stopForMove(ctx context.Context, m model.AccountMoveRequest
 		if !ok {
 			return base.ErrMoveLost
 		}
-		if err := c.repository.KeepAccountMove(ctx, m.UserID, m.Holder, time.Now().Add(c.moveTimes.hold)); err != nil {
+		if err := c.repository.KeepAccountMove(ctx, req.UserID, holder, time.Now().Add(c.moveTimes.hold)); err != nil {
 			end()
 			return err
 		}
-		agents, err := c.repository.StopAccountAgents(ctx, m.UserID, takenIn)
+		agents, err := c.repository.StopAccountAgents(ctx, req.UserID, takenIn)
 		end()
 		if err != nil {
 			return err
@@ -356,9 +356,9 @@ func apartOf(m addon.AccountMove) base.MergesApart {
 	if m.Apart == nil {
 		return nil
 	}
-	return func(tx base.Tx, merges []model.WorkspaceMerge) ([]int64, error) {
-		return m.Apart(tx, addonread.FromEntityMergesToAddOn(mapper.FromWorkspaceMergeModelsToWorkspaceMergeEntities(merges)))
-	}
+	return mapper.FromMergesApartOfEntitiesToMergesApartModel(func(tx base.Tx, merges []entity.WorkspaceMerge) ([]int64, error) {
+		return m.Apart(tx, addonread.FromEntityMergesToAddOn(merges))
+	})
 }
 
 // AddOnAccountMerges is Host.AccountMerges, of the controller c answers.

@@ -11,11 +11,11 @@ import (
 )
 
 // FromMoveAccountRequestEntityToAccountMoveRequestModel is req as the run holder
-// carries it out.
-func FromMoveAccountRequestEntityToAccountMoveRequestModel(req entity.MoveAccountRequest, holder string) model.AccountMoveRequest {
+// carries it out. apart says what not to merge, and nextID makes ids.
+func FromMoveAccountRequestEntityToAccountMoveRequestModel(req entity.MoveAccountRequest, holder string, apart model.MergesApart, nextID func() int64) model.AccountMoveRequest {
 	return model.AccountMoveRequest{
 		UserID: req.UserID, ToUserID: req.ToUserID, OnePerson: req.OnePerson, Holder: holder, SupervisorName: req.SupervisorName,
-		Merges: fromWorkspaceMergeEntitiesToModels(req.Merges),
+		Merges: fromWorkspaceMergeEntitiesToModels(req.Merges), Apart: apart, NextID: nextID,
 		EventRenamed: func(body, taskID, name, payloadGuidelines string) string {
 			if !eventinstruction.In(body, taskID) {
 				return body
@@ -47,6 +47,13 @@ func FromWorkspaceMergeModelsToWorkspaceMergeEntities(merges []model.WorkspaceMe
 		out[i] = entity.WorkspaceMerge(m)
 	}
 	return out
+}
+
+// FromMergesApartOfEntitiesToMergesApartModel is apart as the repository asks it.
+func FromMergesApartOfEntitiesToMergesApartModel[Tx any](apart func(Tx, []entity.WorkspaceMerge) ([]int64, error)) func(Tx, []model.WorkspaceMerge) ([]int64, error) {
+	return func(tx Tx, merges []model.WorkspaceMerge) ([]int64, error) {
+		return apart(tx, FromWorkspaceMergeModelsToWorkspaceMergeEntities(merges))
+	}
 }
 
 func FromMergedWorkspaceModelsToAccountExport(merged []model.MergedWorkspace) []entity.AccountExportMergedWorkspace {

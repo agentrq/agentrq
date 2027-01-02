@@ -14,7 +14,7 @@ import (
 )
 
 func TestAMoveRenamesTheEventATaskPublishes(t *testing.T) {
-	m := FromMoveAccountRequestEntityToAccountMoveRequestModel(entity.MoveAccountRequest{UserID: 1, ToUserID: 2, SupervisorName: "old", By: "x"}, "run")
+	m := FromMoveAccountRequestEntityToAccountMoveRequestModel(entity.MoveAccountRequest{UserID: 1, ToUserID: 2, SupervisorName: "old", By: "x"}, "run", nil, nil)
 	if m.UserID != 1 || m.ToUserID != 2 || m.Holder != "run" || m.SupervisorName != "old" {
 		t.Errorf("the request is %+v", m)
 	}
