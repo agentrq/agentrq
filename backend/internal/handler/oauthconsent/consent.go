@@ -73,6 +73,9 @@ type Request struct {
 	// first unless it names another.
 	Levels   []Level
 	Selected string
+	// Actions, when set, are what the app asks to do, each for the person to
+	// allow or not, in place of Access. It excludes Levels and PickWorkspace.
+	Actions []ActionGroup
 	// PickWorkspace has the person choose one of Workspaces for the app to
 	// work in, along with Access. It excludes Levels. With no Workspaces
 	// there is nothing to allow, and the page says so.
@@ -86,8 +89,8 @@ type Request struct {
 	// such as "team".
 	Find []string
 	// Issue mints the authorization code once the person allows the app, for
-	// what they chose: the level, or the workspace's ID; "" when the page
-	// offers neither.
+	// what they chose: the level, the workspace's ID, or the actions' values
+	// with a space between; "" when the page offers none of them.
 	Issue func(choice string) (string, error)
 	// Decided is told what the person chose, after the redirect is written.
 	Decided func(allowed bool, choice string)
@@ -138,6 +141,37 @@ func chosenLevel(req Request, posted string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// ActionGroup is the actions on one kind of thing, such as tasks.
+type ActionGroup struct {
+	Name    string
+	Actions []Action
+}
+
+// Action is one thing an app may be allowed to do.
+type Action struct {
+	// Value is what the form posts as action. It has no space.
+	Value string
+	Label string
+	// Warning is what allowing it can lead to; "" for most.
+	Warning string
+	// Checked is whether it is ticked when the page opens.
+	Checked bool
+}
+
+// chosenActions is the actions a POST chose, in the page's order; false when
+// it chose none, or one that was not offered.
+func chosenActions(req Request, posted []string) (string, bool) {
+	var chosen []string
+	for _, g := range req.Actions {
+		for _, a := range g.Actions {
+			if slices.Contains(posted, a.Value) {
+				chosen = append(chosen, a.Value)
+			}
+		}
+	}
+	return strings.Join(chosen, " "), len(chosen) > 0 && len(chosen) == len(posted)
 }
 
 const (
@@ -201,6 +235,12 @@ func Serve(w http.ResponseWriter, r *http.Request, tokens auth.TokenService, req
 			if !ok {
 				http.Error(w, "choose the access to allow", http.StatusBadRequest)
 				return
+			}
+			if len(req.Actions) > 0 {
+				if choice, ok = chosenActions(req, r.PostForm["action"]); !ok {
+					http.Error(w, "Choose at least one thing the app can do. Go back and choose again.", http.StatusBadRequest)
+					return
+				}
 			}
 			if req.PickWorkspace {
 				posted := r.PostForm.Get("workspace")
@@ -300,6 +340,9 @@ type page struct {
 	Destination string
 	Access      string
 	Levels      []pageLevel
+	// Folded closes each group of Actions until the person opens it.
+	Actions []pageActions
+	Folded  bool
 	// Pick shows the workspace picker, and Filter its search field, which
 	// FindText names.
 	Pick             bool
@@ -324,6 +367,16 @@ type pageWorkspace struct {
 	Workspace
 	Checked bool
 }
+
+// pageActions is a group of actions as the page shows it.
+type pageActions struct {
+	ActionGroup
+	Checked int
+}
+
+// foldFrom is how many actions it takes for their groups to be folded: more
+// than a phone shows at once.
+const foldFrom = 9
 
 // filterFrom is how many workspaces it takes for the picker to have a search
 // field: more than its list shows without scrolling.
@@ -360,6 +413,18 @@ func newPage(req Request, token string) page {
 			p.Workspaces = append(p.Workspaces, pageWorkspace{Workspace: ws, Checked: len(req.Workspaces) == 1})
 		}
 	}
+	actions := 0
+	for _, g := range req.Actions {
+		shown := pageActions{ActionGroup: g}
+		for _, a := range g.Actions {
+			actions++
+			if a.Checked {
+				shown.Checked++
+			}
+		}
+		p.Actions = append(p.Actions, shown)
+	}
+	p.Folded = actions >= foldFrom
 	for _, l := range req.Levels {
 		p.Levels = append(p.Levels, pageLevel{Level: l, Checked: l.Value == req.Selected})
 	}

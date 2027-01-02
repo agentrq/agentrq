@@ -112,6 +112,25 @@ h1 { margin: 0 0 8px; font-size: 24px; line-height: 1.25; font-weight: 900; lett
 .none { margin: 0; padding: 12px 8px; font-size: 13px; line-height: 1.5; color: var(--muted); }
 .box > .none { padding: 12px 16px; }
 .none a { color: var(--text); font-weight: 600; }
+.group + .group { border-top: 1px solid var(--row-border); }
+.group { padding: 8px; }
+.group h2, .group summary { display: flex; align-items: center; gap: 12px; margin: 0; padding: 0 8px; font-size: 14px; line-height: 1.35; font-weight: 700; color: var(--text); }
+.group h2 { padding-top: 6px; padding-bottom: 4px; }
+.group summary { min-height: 44px; border-radius: 10px; cursor: pointer; list-style: none; }
+.group summary::-webkit-details-marker { display: none; }
+.group summary:hover { background: var(--card); }
+.group summary:focus-visible { outline: 2px solid var(--muted); outline-offset: -2px; }
+.group summary svg { width: 16px; height: 16px; flex: none; color: var(--muted); transition: transform 0.15s; }
+.group[open] summary svg { transform: rotate(90deg); }
+.group summary small { margin-left: auto; font-size: 12px; font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums; }
+.act { display: flex; gap: 12px; align-items: flex-start; min-height: 44px; padding: 12px 8px; border-radius: 10px; cursor: pointer; }
+.act:hover { background: var(--card); }
+.act:has(input:focus-visible) { box-shadow: inset 0 0 0 2px var(--muted); }
+.act input { width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--primary); flex: none; outline: none; }
+.act span { font-size: 14px; line-height: 20px; color: var(--text); overflow-wrap: anywhere; }
+.act small { display: block; font-size: 12px; line-height: 1.5; color: var(--muted); }
+.allow:disabled { opacity: 0.4; cursor: not-allowed; }
+@media (prefers-reduced-motion: reduce) { .group summary svg, button { transition: none; } }
 .actions { display: flex; gap: 12px; }
 button {
   flex: 1; padding: 16px 24px; border-radius: 16px; font: inherit; font-size: 15px; font-weight: 700; cursor: pointer;
@@ -147,7 +166,7 @@ button:focus-visible { outline: 3px solid var(--muted); outline-offset: 2px; }
 
   <dl class="rows">
     {{if .OrganizationName}}<div class="row"><dt>Organization</dt><dd data-test="consent-organization">{{.OrganizationName}}</dd></div>{{end}}
-    {{if not .Levels}}<div class="row"><dt>It will be able to</dt><dd data-test="consent-access">{{.Access}}</dd></div>{{end}}
+    {{if not (or .Levels .Actions)}}<div class="row"><dt>It will be able to</dt><dd data-test="consent-access">{{.Access}}</dd></div>{{end}}
     <div class="row"><dt>Sends you back to</dt><dd data-test="consent-destination">{{.Destination}}</dd></div>
     {{if .Email}}<div class="row"><dt>Signed in as</dt><dd data-test="consent-account">{{.Email}}</dd></div>{{end}}
   </dl>
@@ -159,6 +178,21 @@ button:focus-visible { outline: 3px solid var(--muted); outline-offset: 2px; }
       {{range .Levels}}
       <label class="level"><input type="radio" name="access" value="{{.Value}}"{{if .Checked}} checked{{end}} data-test="consent-level-{{.Value}}"><span><strong>{{.Label}}</strong><small>{{.Access}}</small></span></label>
       {{end}}
+    </fieldset>
+    {{end}}
+    {{if .Actions}}
+    <fieldset class="picker" data-test="consent-actions">
+      <legend>Choose what it can do</legend>
+      <div class="box">
+      {{range .Actions}}
+        {{if $.Folded}}<details class="group" data-test="consent-group"><summary><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4l4 4-4 4" /></svg>{{.Name}}<small>{{.Checked}} of {{len .Actions}}</small></summary>
+        {{else}}<div class="group" data-test="consent-group"><h2>{{.Name}}</h2>{{end}}
+        {{range .Actions}}
+        <label class="act" data-test="consent-action"><input type="checkbox" name="action" value="{{.Value}}"{{if .Checked}} checked{{end}}><span>{{.Label}}{{if .Warning}}<small>{{.Warning}}</small>{{end}}</span></label>
+        {{end}}
+        {{if $.Folded}}</details>{{else}}</div>{{end}}
+      {{end}}
+      </div>
     </fieldset>
     {{end}}
     {{if .Pick}}
@@ -187,6 +221,24 @@ button:focus-visible { outline: 3px solid var(--muted); outline-offset: 2px; }
     </div>
   </form>
 </main>
+{{if .Actions}}
+<script nonce="{{.Nonce}}">
+(function () {
+  var form = document.querySelector('form')
+  // Nothing ticked is nothing to allow. The server refuses it too.
+  function count() {
+    form.querySelectorAll('.group').forEach(function (group) {
+      var said = group.querySelector('summary small')
+      if (said) said.textContent = group.querySelectorAll('input:checked').length + ' of ' + group.querySelectorAll('input').length
+    })
+    form.querySelector('.allow').disabled = !form.querySelector('.group input:checked')
+  }
+  form.addEventListener('change', count)
+  window.addEventListener('pageshow', count)
+  count()
+})()
+</script>
+{{end}}
 {{if .Workspaces}}
 <script nonce="{{.Nonce}}">
 (function () {
