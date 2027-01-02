@@ -138,10 +138,11 @@ describe('forgetPerson', () => {
   it('counts the messages still queued', () => {
     localStorage.setItem(`${UNSENT_PREFIX}w1:t1`, JSON.stringify([{ id: 1 }, { id: 2 }]))
     localStorage.setItem(`${UNSENT_PREFIX}w1:t2`, JSON.stringify([{ id: 1 }]))
+    localStorage.setItem(`${UNSENT_PREFIX}w1:t2:k1`, JSON.stringify({ id: 2, key: 'k1' }))
     localStorage.setItem(`${UNSENT_PREFIX}w1:t3`, 'not json')
     localStorage.setItem(`${UNSENT_PREFIX}w1:t4`, '{}')
     localStorage.setItem('theme', 'dark')
-    expect(countUnsent()).toBe(3)
+    expect(countUnsent()).toBe(4)
     expect(countUnsent(null)).toBe(0)
   })
 
@@ -537,7 +538,7 @@ describe('watchOtherTabs', () => {
     await settle()
 
     expect(countUnsent()).toBe(kept)
-    expect(!!localStorage.getItem(QUEUED)).toBe(!!kept)
+    expect(Object.keys(localStorage).filter((k) => k.startsWith(UNSENT_PREFIX))).toHaveLength(kept)
     stop()
   })
 

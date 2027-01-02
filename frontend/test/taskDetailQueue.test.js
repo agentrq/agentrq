@@ -807,7 +807,7 @@ describe('when the turn ends', () => {
     const { send, click, buttonsSaying } = await mount()
     await send('first thought')
     await click('Edit')
-    const key = 'agentrq:queued:ws1:t1'
+    const key = Object.keys(localStorage).find((k) => k.startsWith('agentrq:queued:ws1:t1:'))
     localStorage.removeItem(key)
     window.dispatchEvent(new StorageEvent('storage', { key }))
     await settle()
@@ -836,7 +836,7 @@ describe('when the turn ends', () => {
     respondToTask.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject }))
     const { send, text } = await mount()
     await send('right away')
-    expect(localStorage.getItem('agentrq:queued:ws1:t1')).toContain('right away')
+    expect(Object.entries(localStorage).filter(([k]) => k.startsWith('agentrq:queued:ws1:t1:')).join()).toContain('right away')
     expect(text()).not.toContain('right away')
 
     fail(new Error('no answer from the server in time'))

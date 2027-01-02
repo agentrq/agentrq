@@ -273,7 +273,7 @@ describe('what a page waits for beside its content', () => {
     const working = { ...TASK, status: 'ongoing', assignee: 'agent', messages: [{ id: 'm1', sender: 'human', text: 'go on', createdAt: '2026-12-01T00:00:00Z' }] }
     api.getWorkspace.mockResolvedValueOnce({ workspace: { ...WORKSPACE, agentConnected: true, agentSupportsStop: true } })
     api.getTask.mockResolvedValueOnce({ task: working })
-    localStorage.setItem('agentrq:queued:w1:t2', JSON.stringify([{ id: 'q1', text: 'for later', atts: [] }]))
+    localStorage.setItem('agentrq:queued:w1:t2', JSON.stringify([{ id: 1, text: 'for later', atts: [] }]))
     await open('task', PAGES.task.at)
     expect(el.textContent).toContain('go on')
     failure = away()
@@ -281,7 +281,7 @@ describe('what a page waits for beside its content', () => {
     await pass(10)
     expect(el.textContent).not.toContain('go on')
     expect(api.respondToTask).not.toHaveBeenCalled()
-    expect(localStorage.getItem('agentrq:queued:w1:t2')).toContain('for later')
+    expect(Object.entries(localStorage).filter(([k]) => k.startsWith('agentrq:queued:w1:t2:')).join()).toContain('for later')
   })
 
   it('offers Git Sync in the settings', async () => {
@@ -392,7 +392,7 @@ describe('a task that cannot be read', () => {
     const ended = { ...running, messages: [...running.messages, message(2, { sender: 'agent' })] }
     api.getWorkspace.mockImplementation(async () => ({ workspace: { ...WORKSPACE, agentConnected: true, agentSupportsStop: true } }))
     cache.tasks = [running]
-    localStorage.setItem('agentrq:queued:w1:t2', JSON.stringify([{ id: 'q1', text: 'first', atts: [] }, { id: 'q2', text: 'second', atts: [] }]))
+    localStorage.setItem('agentrq:queued:w1:t2', JSON.stringify([{ id: 1, text: 'first', atts: [] }, { id: 2, text: 'second', atts: [] }]))
     await open('task', PAGES.task.at)
     let answer
     api.getTask.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve }))

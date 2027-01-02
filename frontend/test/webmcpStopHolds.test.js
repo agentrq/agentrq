@@ -20,7 +20,7 @@ describe("the site tool's stop", () => {
     navigate: vi.fn(),
     currentPage: () => ({ path: '/', params: {}, query: {} }),
   }).find((t) => t.name === 'stopTask');
-  const held = () => JSON.parse(localStorage.getItem(KEY))[0].held;
+  const held = () => JSON.parse(localStorage.getItem(Object.keys(localStorage).find((k) => k.startsWith(`${KEY}:`)))).held;
 
   beforeEach(() => {
     localStorage.clear();

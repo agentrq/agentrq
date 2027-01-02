@@ -22,7 +22,7 @@ import { GITLAB_RETURN_KEY } from '../utils/gitlabConnect'
 import { forgetEverything, tellShellToForgetAll } from './useCacheStorage'
 import { cachedUsers, cacheUser, destroyCache } from './useLocalCache'
 import { ARRIVED_KEY, ORGANIZATION_KEY } from '../utils/organizationKeys'
-import { countUnsaved, forgetUnsaved, isUnsaved } from './useQueuedMessages'
+import { countUnsaved, forgetUnsaved } from './useQueuedMessages'
 import { SIDE_PANEL_STORAGE_KEY } from './useSidePanel'
 export { ACCOUNT_KEY, OWNER_KEY }
 /** Who is signed in: what the other tabs watch. */
@@ -163,9 +163,13 @@ async function lapsePushSubscription({ serviceWorker, caches }) {
 /** How many queued messages are waiting to be sent: signing out deletes them. */
 export function countUnsent(storage = globalThis.localStorage) {
   const stored = attempt(() => Object.keys(storage)
-    .filter((key) => key.startsWith(UNSENT_PREFIX) && !isUnsaved(key))
-    .reduce((n, key) => n + (attempt(() => JSON.parse(storage.getItem(key)).length) || 0), 0))
-  return countUnsaved(storage) + (stored ?? 0)
+    .filter((key) => key.startsWith(UNSENT_PREFIX))
+    .reduce((n, key) => n + (attempt(() => {
+      const kept = JSON.parse(storage.getItem(key))
+      // A list is from an earlier release.
+      return Array.isArray(kept) ? kept.length : Number(Boolean(kept.key))
+    }) ?? 0), 0))
+  return countUnsaved() + (stored ?? 0)
 }
 
 /** Whether this browser still records somebody as signed in. */
