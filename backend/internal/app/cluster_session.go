@@ -12,6 +12,7 @@ import (
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/clusteraccount"
 	"github.com/agentrq/agentrq/backend/internal/handler/internalapi"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
@@ -20,7 +21,7 @@ import (
 )
 
 // sessionHome runs an API request of a session on another account only on the
-// instance the proxy sends that account's requests to: a proxy that goes by the
+// instance the proxy sends that account's requests to, and so an app's: a proxy that goes by the
 // person would have this one work on an account it does not hold. Signing out
 // and renewing the session run anywhere, or nobody could leave such a session.
 func sessionHome(tokens auth.TokenService, next http.Handler) http.Handler {
@@ -43,7 +44,8 @@ func sessionHome(tokens auth.TokenService, next http.Handler) http.Handler {
 }
 
 // sessionAccountOf is the other account r is for, "" with none: its terminal
-// ticket's, which the terminal prefers, or else its session cookie's.
+// ticket's, which the terminal prefers, an app's token's, which the API does,
+// or else its session cookie's.
 func sessionAccountOf(tokens auth.TokenService, r *http.Request) string {
 	// A segment of base62 is told apart by its letters' case, so the path is
 	// matched folded and read as sent.
@@ -57,6 +59,10 @@ func sessionAccountOf(tokens auth.TokenService, r *http.Request) string {
 			}
 			return claims.Account
 		}
+	}
+	// Its own account too: the proxy knows it by nothing else in the request.
+	if token := auth.AppToken(r.Header.Get("Authorization")); token != "" {
+		return monoflake.ID(addon.AppTokenAccount(token)).String()
 	}
 	// The server's own check: whether they may is asked where it is served.
 	who, err := auth.NewAuthenticator(tokens).Authenticate(r.Context(), auth.SessionCookie(tokens, auth.CookieValues(r, "at")))

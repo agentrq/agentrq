@@ -20,13 +20,14 @@ import (
 )
 
 const (
-	appToken    = addon.AppTokenPrefix + "test"
 	appVerifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
 	appBack     = "https://dashboard.example.com/callback"
 	shop        = 4200201 // a workspace the app is not let into
 	shopFork    = 4200202
 	apiFork     = 4200203
 )
+
+var appToken = addon.NewAppToken(alice, "test")
 
 // letIn is an add-on's side of Apps, holding one grant.
 type letIn struct {
@@ -133,7 +134,7 @@ func TestAnAppUsesTheAPIAsThePerson(t *testing.T) {
 	if s.letAppIn() != appToken {
 		t.Fatal("not the add-on's token")
 	}
-	g.refuse(nil, nil)
+	g.refuse(func(r addon.AuthzRequest) bool { return r.App != nil && r.ObjectID == shop }, nil)
 
 	// Every request is asked about with the app, reading who it is for too.
 	tasks := "/workspaces/" + b62(api) + "/tasks"

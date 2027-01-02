@@ -11,6 +11,7 @@
 package oauthconsent
 
 import (
+	"cmp"
 	"crypto/rand"
 	"errors"
 	"html/template"
@@ -442,7 +443,7 @@ func newPage(req Request, token string) page {
 		ClientName:  req.Client.Name,
 		Named:       req.Client.Name != "",
 		Kind:        req.Client.Kind,
-		Destination: destination(req.RedirectURI),
+		Destination: Destination(req.RedirectURI),
 		Access:      req.Access,
 		Email:       req.Email,
 		Token:       token,
@@ -494,9 +495,22 @@ func newPage(req Request, token string) page {
 	return p
 }
 
-// destination says where the code will go, in the words the page uses. The
+// ShownName is what the page calls a client: its name, or with none the host
+// its metadata document is at.
+func ShownName(c Client) string {
+	if c.Name == "" && c.Kind == ClientMetadataDocument {
+		if u, err := url.Parse(c.ID); err == nil {
+			if host, ok := displayHost(u); ok {
+				return host
+			}
+		}
+	}
+	return cmp.Or(c.Name, "An unnamed app")
+}
+
+// Destination says where the code will go, in the words the page uses. The
 // address has passed CheckRedirectURI.
-func destination(redirectURI string) string {
+func Destination(redirectURI string) string {
 	u, _ := url.Parse(redirectURI)
 	switch {
 	case !u.IsAbs():

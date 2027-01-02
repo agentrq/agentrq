@@ -37,7 +37,8 @@ func NewApps(a *addon.Authn, checker *authz.Checker, authn auth.Authenticator, a
 		if errors.Is(err, addon.ErrNotSignedIn) {
 			return auth.Identity{}, err
 		}
-		if err == nil && app.UserID == rootaccount.ID {
+		// The instance was chosen by the account the token names.
+		if err == nil && (app.UserID == rootaccount.ID || app.AccountID != addon.AppTokenAccount(token)) {
 			return auth.Identity{}, addon.ErrNotSignedIn
 		}
 		if err != nil {

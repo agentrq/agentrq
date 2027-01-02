@@ -13,6 +13,7 @@ import (
 
 	"github.com/mustafaturan/monoflake"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/clusteraccount"
 	"github.com/agentrq/agentrq/backend/internal/service/clusterauth"
 )
@@ -37,25 +38,32 @@ func TestSessionHome(t *testing.T) {
 		sessionHome(tokens, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })))
 	for name, tc := range map[string]struct {
 		path, token string
+		app         string
 		stamped     int64
 		want        int
 	}{
-		"the own account, stamped or not":         {"/api/v1/workspaces", own, 0, http.StatusNoContent},
-		"sent to the account's instance":          {"/api/v1/workspaces", other, 9, http.StatusNoContent},
-		"sent by the person":                      {"/api/v1/workspaces", other, 5, http.StatusServiceUnavailable},
-		"not stamped":                             {"/api/v1/workspaces", other, 0, http.StatusServiceUnavailable},
-		"in another letter case":                  {"/API/v1/Workspaces", other, 5, http.StatusServiceUnavailable},
-		"a terminal ticket, sent by its account":  {"/api/v1/sessions/" + session + "/terminal?ticket=" + ticket, "", 9, http.StatusNoContent},
-		"a terminal ticket, sent by its person":   {"/api/v1/sessions/" + session + "/terminal?ticket=" + ticket, "", 5, http.StatusServiceUnavailable},
-		"a terminal ticket, not stamped":          {"/API/v1/sessions/" + session + "/Terminal?ticket=" + ticket, "", 0, http.StatusServiceUnavailable},
-		"a ticket of one's own, stamped anywhere": {"/api/v1/sessions/" + session + "/terminal?ticket=" + mine, "", 3, http.StatusNoContent},
-		"renewing and signing out":                {"/api/v1/auth/refresh", other, 5, http.StatusNoContent},
-		"the web app's pages":                     {"/workspaces", other, 5, http.StatusNoContent},
-		"nobody signed in, stamped for none":      {"/api/v1/workspaces", "", 0, http.StatusNoContent},
+		"the own account, stamped or not":         {"/api/v1/workspaces", own, "", 0, http.StatusNoContent},
+		"sent to the account's instance":          {"/api/v1/workspaces", other, "", 9, http.StatusNoContent},
+		"sent by the person":                      {"/api/v1/workspaces", other, "", 5, http.StatusServiceUnavailable},
+		"not stamped":                             {"/api/v1/workspaces", other, "", 0, http.StatusServiceUnavailable},
+		"in another letter case":                  {"/API/v1/Workspaces", other, "", 5, http.StatusServiceUnavailable},
+		"a terminal ticket, sent by its account":  {"/api/v1/sessions/" + session + "/terminal?ticket=" + ticket, "", "", 9, http.StatusNoContent},
+		"a terminal ticket, sent by its person":   {"/api/v1/sessions/" + session + "/terminal?ticket=" + ticket, "", "", 5, http.StatusServiceUnavailable},
+		"a terminal ticket, not stamped":          {"/API/v1/sessions/" + session + "/Terminal?ticket=" + ticket, "", "", 0, http.StatusServiceUnavailable},
+		"a ticket of one's own, stamped anywhere": {"/api/v1/sessions/" + session + "/terminal?ticket=" + mine, "", "", 3, http.StatusNoContent},
+		"renewing and signing out":                {"/api/v1/auth/refresh", other, "", 5, http.StatusNoContent},
+		"the web app's pages":                     {"/workspaces", other, "", 5, http.StatusNoContent},
+		"nobody signed in, stamped for none":      {"/api/v1/workspaces", "", "", 0, http.StatusNoContent},
+		"an app, sent to its account's instance":  {"/api/v1/workspaces", "", addon.NewAppToken(9, "s"), 9, http.StatusNoContent},
+		"an app, sent by a cookie beside it":      {"/api/v1/workspaces", own, addon.NewAppToken(9, "s"), 5, http.StatusServiceUnavailable},
+		"an app, not stamped":                     {"/api/v1/workspaces", "", addon.NewAppToken(9, "s"), 0, http.StatusServiceUnavailable},
 	} {
 		r := httptest.NewRequest(http.MethodGet, tc.path, nil)
 		if tc.token != "" {
 			r.AddCookie(&http.Cookie{Name: "at", Value: tc.token})
+		}
+		if tc.app != "" {
+			r.Header.Set("Authorization", "Bearer "+tc.app)
 		}
 		if tc.stamped != 0 {
 			r.Header.Set(clusterauth.HeaderAccount, strconv.FormatInt(tc.stamped, 10))

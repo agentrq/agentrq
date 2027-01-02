@@ -203,8 +203,8 @@ area they belong to — while adding a route, or a single API call.
   403: with the database away a person is told they may not, and an agent's
   client stops trying.
 - **REST routes go on Fiber**, under `/api/v1`. The stdlib `mux` in `app.go` is
-  only for SSE and the WebSockets (daemon, terminal, browser,
-  native ACP), and it **takes precedence for
+  only for SSE, the WebSockets (daemon, terminal, browser,
+  native ACP) and OAuth's endpoints, and it **takes precedence for
   exact path matches** — so registering a Fiber route there as well does not
   duplicate it, it silently shadows the handler and hangs the request.
 - **The live stream is subscribed to only through `useEventBus`**, where one

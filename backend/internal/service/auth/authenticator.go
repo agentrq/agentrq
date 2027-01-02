@@ -124,6 +124,16 @@ type Authenticator interface {
 	Watch(ctx context.Context, who func(ctx context.Context) (Identity, error)) <-chan struct{}
 }
 
+// AppToken is the access token of an app in an Authorization header, "" with
+// none. Any other is not read: a proxy in front may add one for itself.
+func AppToken(header string) string {
+	scheme, token, _ := strings.Cut(header, " ")
+	if !strings.EqualFold(scheme, "Bearer") || addon.AppTokenAccount(token) == 0 {
+		return ""
+	}
+	return token
+}
+
 // SessionCookie is the token to read of values, the `at` cookies a request
 // carries: see OwnCookie. It says nothing of who that is, or whether it holds:
 // ask an Authenticator.

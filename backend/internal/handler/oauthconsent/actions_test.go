@@ -120,3 +120,20 @@ func TestAnAppsConsentIsAudited(t *testing.T) {
 	})
 	checkLine(t, line, map[string]any{"request_source": "api", "access": "task:read ws-b"})
 }
+
+func TestShownName(t *testing.T) {
+	for want, c := range map[string]Client{
+		"Dashboard":        {Name: "Dashboard", ID: "https://dash.example.com/c.json", Kind: ClientMetadataDocument},
+		"dash.example.com": {ID: "https://dash.example.com/c.json", Kind: ClientMetadataDocument},
+		"An unnamed app":   {ID: "https://dash.example.com/c.json", Kind: ClientRegistered},
+	} {
+		if got := ShownName(c); got != want {
+			t.Errorf("%+v is called %q, want %q", c, got, want)
+		}
+	}
+	for _, id := range []string{"http://[::1", "https:///c.json"} {
+		if got := ShownName(Client{ID: id, Kind: ClientMetadataDocument}); got != "An unnamed app" {
+			t.Errorf("%q is called %q", id, got)
+		}
+	}
+}

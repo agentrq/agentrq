@@ -4,11 +4,33 @@
 
 package addon
 
-import "context"
+import (
+	"context"
+	"strings"
+
+	"github.com/mustafaturan/monoflake"
+)
 
 // AppTokenPrefix starts every access token of Apps: the REST API reads no
 // other Authorization header, which a proxy in front may add for itself.
 const AppTokenPrefix = "arq_app_"
+
+// NewAppToken is an access token for accountID holding secret. It names the
+// account, for a proxy to send a request to the instance that holds it.
+func NewAppToken(accountID int64, secret string) string {
+	return AppTokenPrefix + monoflake.ID(accountID).String() + "_" + secret
+}
+
+// AppTokenAccount is the account an access token names, which proves nothing
+// until Apps.Authenticate has answered; 0 for any other token.
+func AppTokenAccount(token string) int64 {
+	rest, ok := strings.CutPrefix(token, AppTokenPrefix)
+	account, secret, _ := strings.Cut(rest, "_")
+	if !ok || secret == "" {
+		return 0
+	}
+	return monoflake.IDFromBase62(account).Int64()
+}
 
 // ErrAppRefused is what Apps answers for a code or a refresh token that does
 // not hold: unknown, used, expired, another client's, or of ended access.
@@ -62,9 +84,10 @@ type AppAction struct {
 type AppGrant struct {
 	UserID, AccountID int64
 	ClientID          string
-	// ClientName is what the page called it. Host is where its answer goes.
-	ClientName string
-	Host       string
+	// ClientName is what the page called it. Destination is where its answer
+	// goes, in the page's words: mostly a host.
+	ClientName  string
+	Destination string
 	// RedirectURI and CodeChallenge, an S256 one, are for Redeem to check.
 	RedirectURI   string
 	CodeChallenge string
@@ -82,7 +105,7 @@ type AppRedemption struct {
 // AppTokens are the tokens an app gets.
 type AppTokens struct {
 	UserID, AppID int64
-	// Access starts with AppTokenPrefix.
+	// Access is a NewAppToken of the grant's account.
 	Access, Refresh string
 	// ExpiresIn is how long Access holds, in seconds.
 	ExpiresIn int

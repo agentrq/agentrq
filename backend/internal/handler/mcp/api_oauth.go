@@ -5,12 +5,10 @@
 package mcp
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/url"
 	"slices"
 	"strings"
 
@@ -37,6 +35,7 @@ const apiResource = "api"
 const (
 	errAppClient    = "invalid_client: register the app first, with its redirect_uris"
 	errAppChallenge = "invalid_request: code_challenge is required"
+	errAppRedirect  = "invalid_request: redirect_uri is required"
 	errAppRoot      = "Apps cannot connect to the root account. Sign in as a person."
 )
 
@@ -113,6 +112,12 @@ func (h *handler) apiAuthorize(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, errAppClient, http.StatusBadRequest)
 		return
 	}
+	// The token request must name the same one, or none if this names none: the
+	// add-on could not tell which.
+	if r.URL.Query().Get("redirect_uri") == "" {
+		http.Error(w, errAppRedirect, http.StatusBadRequest)
+		return
+	}
 	if codeChallenge == "" {
 		http.Error(w, errAppChallenge, http.StatusBadRequest)
 		return
@@ -135,7 +140,7 @@ func (h *handler) apiAuthorize(w http.ResponseWriter, r *http.Request) {
 	req.IssueFor = func(scopes, workspaces []string) (string, error) {
 		g := addon.AppGrant{
 			UserID: monoflake.IDFromBase62(req.PersonID).Int64(), AccountID: account,
-			ClientID: req.Client.ID, ClientName: cmp.Or(req.Client.Name, "An unnamed app"), Host: redirectHost(req.RedirectURI),
+			ClientID: req.Client.ID, ClientName: oauthconsent.ShownName(req.Client), Destination: oauthconsent.Destination(req.RedirectURI),
 			RedirectURI: req.RedirectURI, CodeChallenge: codeChallenge, Scopes: scopes,
 		}
 		for _, id := range workspaces {
@@ -151,16 +156,6 @@ func (h *handler) apiAuthorize(w http.ResponseWriter, r *http.Request) {
 		h.crud.RecordOAuthConsent(r.Context(), entity.RecordOAuthConsentRequest{UserID: account, Allowed: allowed})
 	}
 	oauthconsent.Serve(w, r, h.tokenSvc, req)
-}
-
-// redirectHost is where an app's answer goes, as its person can tell it by: a
-// host, or an app's own scheme.
-func redirectHost(redirectURI string) string {
-	u, err := url.Parse(redirectURI)
-	if err != nil {
-		return ""
-	}
-	return cmp.Or(u.Host, u.Scheme)
 }
 
 // apiToken redeems a code or a refresh token. What does not hold is a 400

@@ -5,9 +5,9 @@
 package api
 
 import (
+	"context"
 	"net/http"
 	"slices"
-	"strings"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
@@ -15,20 +15,24 @@ import (
 	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
+	"github.com/agentrq/agentrq/backend/internal/service/auth"
+	"github.com/agentrq/agentrq/backend/internal/service/authz"
 )
 
-// appToken is the access token of an app in the request's Authorization, "" with
-// none, or on a server that lets no app in. Any other Authorization is not
-// read: a proxy in front may add one for itself.
+// The scopes an app is asked about besides its route's own.
+const (
+	_taskRead     = "task:read"
+	_taskMove     = "task:move"
+	_taskAllowAll = "task_allow_all:update"
+)
+
+// appToken is the access token of an app in the request, "" with none, or on a
+// server that lets no app in.
 func (h *handler) appToken(c fiber.Ctx) string {
 	if h.appAuthn == nil {
 		return ""
 	}
-	scheme, token, _ := strings.Cut(c.Get(fiber.HeaderAuthorization), " ")
-	if !strings.EqualFold(scheme, "Bearer") || !strings.HasPrefix(token, addon.AppTokenPrefix) {
-		return ""
-	}
-	return token
+	return auth.AppToken(c.Get(fiber.HeaderAuthorization))
 }
 
 // unauthorized answers a request nobody is signed in for. Where apps are let
@@ -69,7 +73,28 @@ func refuseAppLink(c fiber.Ctx) error {
 	return c.Status(http.StatusForbidden).Send(mapper.FromMessageToHTTPResponse("an app cannot link a task to other tasks, events, workflows or docs", http.StatusForbidden))
 }
 
-// linkedForApp is what of linked is in a workspace the app was let into.
-func linkedForApp(app *addon.App, linked []entity.TaskBlocker) []entity.TaskBlocker {
-	return slices.DeleteFunc(linked, func(t entity.TaskBlocker) bool { return !slices.Contains(app.WorkspaceIDs, t.WorkspaceID) })
+// refusedToApp answers an app that would do what scope names to workspaceID
+// besides what its route is asked about, unless it may, and reports whether it
+// did. A person is asked about by the route alone.
+func (h *handler) refusedToApp(ctx context.Context, c fiber.Ctx, scope string, workspaceID int64) (bool, error) {
+	if appOf(c) == nil {
+		return false, nil
+	}
+	if _, err := h.authz.Allow(ctx, SignedIn(c), scope, authz.Object{Type: addon.ObjectWorkspace, ID: workspaceID}); err != nil {
+		return true, scopeRefused(c, scope, err)
+	}
+	return false, nil
+}
+
+// linkedForApp is what of linked the app may read. No answer about a workspace
+// is no yes.
+func (h *handler) linkedForApp(ctx context.Context, c fiber.Ctx, linked []entity.TaskBlocker) []entity.TaskBlocker {
+	may := map[int64]bool{}
+	return slices.DeleteFunc(linked, func(t entity.TaskBlocker) bool {
+		if _, asked := may[t.WorkspaceID]; !asked {
+			_, err := h.authz.Allow(ctx, SignedIn(c), _taskRead, authz.Object{Type: addon.ObjectWorkspace, ID: t.WorkspaceID})
+			may[t.WorkspaceID] = err == nil
+		}
+		return !may[t.WorkspaceID]
+	})
 }

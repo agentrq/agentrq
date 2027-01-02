@@ -4509,9 +4509,11 @@ paths:
     get:
       tags: [Streaming]
       summary: Server-sent events across every workspace
+      security:
+        - sessionCookie: []
       description: |
-        Long-lived `text/event-stream`. Authenticated by the `at` cookie like
-        every other route.
+        Long-lived `text/event-stream`. Authenticated by the `at` cookie; an
+        app's token is not taken.
 
         Event types: `task.created`, `task.updated`, `task.deleted`
         (`{id, workspaceId}`, the workspace the task left),
@@ -4540,6 +4542,8 @@ paths:
     get:
       tags: [Streaming]
       summary: Server-sent events for one workspace
+      security:
+        - sessionCookie: []
       description: |
         The same stream as `/events/stream`, narrowed to one workspace. Also
         served by the standard-library mux, which takes exact path matches

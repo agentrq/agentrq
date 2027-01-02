@@ -240,6 +240,12 @@ button:focus-visible { outline: 3px solid var(--muted); outline-offset: 2px; }
       Boolean(inWorkspace && !where.querySelector('input[name="workspace"]:checked'))
   }
   form.addEventListener('change', count)
+  // Enter in a form presses its first button, which is Deny.
+  form.querySelector('[data-test="consent-actions"]').addEventListener('keydown', function (e) {
+    if (e.key !== 'Enter' || e.target.tagName !== 'INPUT') return
+    e.preventDefault()
+    form.querySelector('.allow').focus()
+  })
   window.addEventListener('pageshow', count)
   count()
 })()

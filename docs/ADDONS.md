@@ -724,8 +724,9 @@ function answers.
   and no other list.
 - **An app is asked about on every route**, `auth_user:read` too. Root lets none
   in.
-- An access token starts with `addon.AppTokenPrefix` and is sent as
-  `Authorization: Bearer`. Any other such header is not read. A cookie sent
+- An access token is an `addon.NewAppToken` and is sent as
+  `Authorization: Bearer`. It names the account, by which a proxy in front of
+  several instances sends the request to the one that holds it. Any other such header is not read. A cookie sent
   beside one does not count.
 - An app registers itself at `/api/v1/oauth2/register` and must use PKCE. Its
   metadata is at `/.well-known/oauth-protected-resource/api/v1` and
@@ -733,6 +734,10 @@ function answers.
 - `Authenticate` runs on every request of an app, so access that ended is over
   at the next one. The person is then asked about as for a session: an app is
   out with them.
+- The live event streams take a session only, no app's token.
+- Turning on a task's "allow all commands" is asked about as
+  `task_allow_all:update`, in a new task or a schedule too, and moving a task
+  as `task:move` in both workspaces.
 - An app cannot link a task to another task, an event, a workflow or a doc, as
   those may be outside its workspaces.
 

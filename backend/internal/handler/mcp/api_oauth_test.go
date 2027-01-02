@@ -146,7 +146,7 @@ func TestAnAppIsAllowedWhatThePersonChose(t *testing.T) {
 		t.Fatalf("allowing answered %d to %s: %s", w.Code, loc, w.Body)
 	}
 	g := k.grant
-	if g.ClientID != client || g.ClientName != "Dashboard" || g.Host != "dashboard.example.com" || g.RedirectURI != appRedirect || g.CodeChallenge != pkceChallenge ||
+	if g.ClientID != client || g.ClientName != "Dashboard" || g.Destination != "dashboard.example.com" || g.RedirectURI != appRedirect || g.CodeChallenge != pkceChallenge ||
 		!slices.Equal(g.Scopes, []string{"task:read"}) || !slices.Equal(g.WorkspaceIDs, []int64{pickB}) || b62(g.UserID) != crud.listedFor || g.AccountID != g.UserID {
 		t.Errorf("kept %+v", g)
 	}
@@ -220,6 +220,10 @@ func TestWhoMayNotConnectToTheAPI(t *testing.T) {
 		t.Errorf("no PKCE answered %d", got)
 	}
 	q = appQuery(client, "")
+	q.Del("redirect_uri")
+	if got := code(mux, q); got != http.StatusBadRequest {
+		t.Errorf("no redirect_uri answered %d", got)
+	}
 	q.Set("redirect_uri", "https://elsewhere.example.com/")
 	if got := code(mux, q); got != http.StatusBadRequest {
 		t.Errorf("another redirect_uri answered %d", got)
@@ -264,13 +268,5 @@ func TestTheAPIsTokens(t *testing.T) {
 	}
 	if w := apiGet(mux, apiPath+"/oauth2/token"); w.Code != http.StatusMethodNotAllowed {
 		t.Errorf("a GET answered %d", w.Code)
-	}
-}
-
-func TestRedirectHost(t *testing.T) {
-	for uri, want := range map[string]string{appRedirect: "dashboard.example.com", "cursor:/callback": "cursor", "http://[::1": ""} {
-		if got := redirectHost(uri); got != want {
-			t.Errorf("redirectHost(%q) = %q, want %q", uri, got, want)
-		}
 	}
 }
