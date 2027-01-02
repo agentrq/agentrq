@@ -3,7 +3,7 @@
     text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif}</style>
 <rect class="bg" width="800" height="260" rx="8"/>
 <text class="t1" x="56" y="24" font-size="15" font-weight="600">Docker pulls per day</text>
-<text class="t2" x="56" y="42" font-size="12">agentrq/agentrq · 399,459 pulls in total by 2026-12-31</text>
+<text class="t2" x="56" y="42" font-size="12">agentrq/agentrq · 405,752 pulls in total by 2027-01-01</text>
 <line class="grid" x1="56" x2="784" y1="185" y2="185"/>
 <text class="t2" x="48" y="189" font-size="11" text-anchor="end">2,500</text>
 <line class="grid" x1="56" x2="784" y1="142" y2="142"/>
@@ -12,26 +12,27 @@
 <text class="t2" x="48" y="103" font-size="11" text-anchor="end">7,500</text>
 <line class="grid" x1="56" x2="784" y1="56" y2="56"/>
 <text class="t2" x="48" y="60" font-size="11" text-anchor="end">10,000</text>
-<path class="bar" d="M64.22222222222223,228V142.8868a4,4 0 0 1 4,-4h16a4,4 0 0 1 4,4V228Z"><title>2026-12-14: 5,181 pulls</title></path>
-<path class="bar" d="M104.66666666666666,228V214.3012a4,4 0 0 1 4,-4h16a4,4 0 0 1 4,4V228Z"><title>2026-12-15: 1,029 pulls</title></path>
-<path class="bar" d="M145.11111111111111,228V222.1444a4,4 0 0 1 4,-4h16a4,4 0 0 1 4,4V228Z"><title>2026-12-16: 573 pulls</title></path>
-<path class="bar" d="M185.55555555555554,228V183.9776a4,4 0 0 1 4,-4h16a4,4 0 0 1 4,4V228Z"><title>2026-12-17: 2,792 pulls</title></path>
-<path class="bar" d="M226,228V171.9892a4,4 0 0 1 4,-4h16a4,4 0 0 1 4,4V228Z"><title>2026-12-18: 3,489 pulls</title></path>
-<path class="bar" d="M266.44444444444446,228V198.6148a4,4 0 0 1 4,-4h16a4,4 0 0 1 4,4V228Z"><title>2026-12-19: 1,941 pulls</title></path>
-<path class="bar" d="M306.88888888888886,228V186.6436a4,4 0 0 1 4,-4h16a4,4 0 0 1 4,4V228Z"><title>2026-12-20: 2,637 pulls</title></path>
-<path class="bar" d="M347.3333333333333,228V194.16a4,4 0 0 1 4,-4h16a4,4 0 0 1 4,4V228Z"><title>2026-12-21: 2,200 pulls</title></path>
-<path class="bar" d="M387.77777777777777,228V226.8056a4,4 0 0 1 4,-4h16a4,4 0 0 1 4,4V228Z"><title>2026-12-22: 302 pulls</title></path>
-<path class="bar" d="M428.22222222222223,228V217.3628a4,4 0 0 1 4,-4h16a4,4 0 0 1 4,4V228Z"><title>2026-12-23: 851 pulls</title></path>
-<path class="bar" d="M468.6666666666667,228V208.4876a4,4 0 0 1 4,-4h16a4,4 0 0 1 4,4V228Z"><title>2026-12-24: 1,367 pulls</title></path>
-<path class="bar" d="M509.1111111111111,228V169.8908a4,4 0 0 1 4,-4h16a4,4 0 0 1 4,4V228Z"><title>2026-12-25: 3,611 pulls</title></path>
-<path class="bar" d="M549.5555555555554,228V95.518a4,4 0 0 1 4,-4h16a4,4 0 0 1 4,4V228Z"><title>2026-12-26: 7,935 pulls</title></path>
-<path class="bar" d="M589.9999999999999,228V119.426a4,4 0 0 1 4,-4h16a4,4 0 0 1 4,4V228Z"><title>2026-12-27: 6,545 pulls</title></path>
-<path class="bar" d="M630.4444444444443,228V175.5668a4,4 0 0 1 4,-4h16a4,4 0 0 1 4,4V228Z"><title>2026-12-28: 3,281 pulls</title></path>
-<path class="bar" d="M670.8888888888888,228V182.75639999999999a4,4 0 0 1 4,-4h16a4,4 0 0 1 4,4V228Z"><title>2026-12-29: 2,863 pulls</title></path>
-<path class="bar" d="M711.3333333333333,228V86.62560000000002a4,4 0 0 1 4,-4h16a4,4 0 0 1 4,4V228Z"><title>2026-12-30: 8,452 pulls</title></path>
-<path class="bar" d="M751.7777777777777,228V157.438a4,4 0 0 1 4,-4h16a4,4 0 0 1 4,4V228Z"><title>2026-12-31: 4,335 pulls</title></path>
+<path class="bar" d="M63.15789473684211,228V142.8868a4,4 0 0 1 4,-4h16a4,4 0 0 1 4,4V228Z"><title>2026-12-14: 5,181 pulls</title></path>
+<path class="bar" d="M101.47368421052633,228V214.3012a4,4 0 0 1 4,-4h16a4,4 0 0 1 4,4V228Z"><title>2026-12-15: 1,029 pulls</title></path>
+<path class="bar" d="M139.78947368421055,228V222.1444a4,4 0 0 1 4,-4h16a4,4 0 0 1 4,4V228Z"><title>2026-12-16: 573 pulls</title></path>
+<path class="bar" d="M178.10526315789474,228V183.9776a4,4 0 0 1 4,-4h16a4,4 0 0 1 4,4V228Z"><title>2026-12-17: 2,792 pulls</title></path>
+<path class="bar" d="M216.42105263157896,228V171.9892a4,4 0 0 1 4,-4h16a4,4 0 0 1 4,4V228Z"><title>2026-12-18: 3,489 pulls</title></path>
+<path class="bar" d="M254.73684210526318,228V198.6148a4,4 0 0 1 4,-4h16a4,4 0 0 1 4,4V228Z"><title>2026-12-19: 1,941 pulls</title></path>
+<path class="bar" d="M293.05263157894734,228V186.6436a4,4 0 0 1 4,-4h16a4,4 0 0 1 4,4V228Z"><title>2026-12-20: 2,637 pulls</title></path>
+<path class="bar" d="M331.36842105263156,228V194.16a4,4 0 0 1 4,-4h16a4,4 0 0 1 4,4V228Z"><title>2026-12-21: 2,200 pulls</title></path>
+<path class="bar" d="M369.6842105263158,228V226.8056a4,4 0 0 1 4,-4h16a4,4 0 0 1 4,4V228Z"><title>2026-12-22: 302 pulls</title></path>
+<path class="bar" d="M408,228V217.3628a4,4 0 0 1 4,-4h16a4,4 0 0 1 4,4V228Z"><title>2026-12-23: 851 pulls</title></path>
+<path class="bar" d="M446.3157894736842,228V208.4876a4,4 0 0 1 4,-4h16a4,4 0 0 1 4,4V228Z"><title>2026-12-24: 1,367 pulls</title></path>
+<path class="bar" d="M484.63157894736844,228V169.8908a4,4 0 0 1 4,-4h16a4,4 0 0 1 4,4V228Z"><title>2026-12-25: 3,611 pulls</title></path>
+<path class="bar" d="M522.9473684210526,228V95.518a4,4 0 0 1 4,-4h16a4,4 0 0 1 4,4V228Z"><title>2026-12-26: 7,935 pulls</title></path>
+<path class="bar" d="M561.2631578947369,228V119.426a4,4 0 0 1 4,-4h16a4,4 0 0 1 4,4V228Z"><title>2026-12-27: 6,545 pulls</title></path>
+<path class="bar" d="M599.578947368421,228V175.5668a4,4 0 0 1 4,-4h16a4,4 0 0 1 4,4V228Z"><title>2026-12-28: 3,281 pulls</title></path>
+<path class="bar" d="M637.8947368421053,228V182.75639999999999a4,4 0 0 1 4,-4h16a4,4 0 0 1 4,4V228Z"><title>2026-12-29: 2,863 pulls</title></path>
+<path class="bar" d="M676.2105263157895,228V86.62560000000002a4,4 0 0 1 4,-4h16a4,4 0 0 1 4,4V228Z"><title>2026-12-30: 8,452 pulls</title></path>
+<path class="bar" d="M714.5263157894736,228V157.438a4,4 0 0 1 4,-4h16a4,4 0 0 1 4,4V228Z"><title>2026-12-31: 4,335 pulls</title></path>
+<path class="bar" d="M752.8421052631579,228V123.7604a4,4 0 0 1 4,-4h16a4,4 0 0 1 4,4V228Z"><title>2027-01-01: 6,293 pulls</title></path>
 <line class="base" x1="56" x2="784" y1="228" y2="228"/>
 <text class="t2" x="56" y="246" font-size="11">2026-12-14</text>
-<text class="t2" x="763.7777777777777" y="246" font-size="11" text-anchor="end">2026-12-31</text>
-<text class="t1" x="784" y="42" font-size="12" font-weight="600" text-anchor="end">4,335 on 2026-12-31</text>
+<text class="t2" x="764.8421052631579" y="246" font-size="11" text-anchor="end">2027-01-01</text>
+<text class="t1" x="784" y="42" font-size="12" font-weight="600" text-anchor="end">6,293 on 2027-01-01</text>
 </svg>
