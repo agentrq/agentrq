@@ -5,9 +5,11 @@
 package audit
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/rs/zerolog"
@@ -65,5 +67,19 @@ func TestALineFromContextAllocatesNothing(t *testing.T) {
 	})
 	if allocs != 0 {
 		t.Errorf("a line from ctx allocates %v times, want 0", allocs)
+	}
+}
+
+// An app's line names it beside the person who let it in.
+func TestAnAppsLineNamesIt(t *testing.T) {
+	for _, app := range []string{"", "9"} {
+		var buf bytes.Buffer
+		old := log.Logger
+		log.Logger = zerolog.New(&buf)
+		SuccessFromContext(ContextWithClient(context.Background(), Client{Actor: ActorUser, UserID: "5", AppID: app}), AuthAccessDecide).Msg("")
+		log.Logger = old
+		if named := strings.Contains(buf.String(), `"app_id":"9"`); named != (app != "") || !strings.Contains(buf.String(), `"user_id":"5"`) {
+			t.Errorf("for the app %q the line is %s", app, buf.String())
+		}
 	}
 }
