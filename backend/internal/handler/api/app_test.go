@@ -230,3 +230,41 @@ func TestAnAppLinksNoTask(t *testing.T) {
 		t.Errorf("blockers: %d", code)
 	}
 }
+
+func (*appTasks) CheckWorkspaceAccess(context.Context, int64, string) (bool, error) { return true, nil }
+
+// "Always allow" outlives the answer, and the app: it takes what changing the
+// workspace's settings takes.
+func TestAnAppAlwaysAllowsOnlyAsItMayChangeTheWorkspace(t *testing.T) {
+	var asked []addon.AuthzRequest
+	may := false
+	h := &handler{crud: &appTasks{}, mcpManager: &fakeMCPManager{}, authz: authz.New(&addon.Authz{Check: func(_ context.Context, r addon.AuthzRequest) (bool, error) {
+		asked = append(asked, r)
+		return may, nil
+	}}, 0)}
+	var who auth.Identity
+	app := fiber.New()
+	app.Use(func(c fiber.Ctx) error {
+		c.Locals(_localIdentity, who)
+		return c.Next()
+	})
+	app.Post("/workspaces/:id/tasks/:taskID/permission", h.sendPermissionVerdict())
+	for _, tc := range []struct {
+		app      *addon.App
+		behavior string
+		may      bool
+		asked    int
+		code     int
+	}{
+		{&addon.App{ID: 9}, "allow_always", false, 1, http.StatusForbidden},
+		{&addon.App{ID: 9}, "allow_always", true, 1, http.StatusNotFound}, // no agent is there
+		{&addon.App{ID: 9}, "allow", false, 0, http.StatusNotFound},
+		{nil, "allow_always", false, 0, http.StatusNotFound},
+	} {
+		who, may, asked = auth.Identity{PersonID: monoflake.ID(5).String(), App: tc.app}, tc.may, nil
+		code, got := send(t, app, http.MethodPost, "/workspaces/00000000001/tasks/00000000009/permission", `{"requestId":"r","behavior":"`+tc.behavior+`"}`)
+		if code != tc.code || len(asked) != tc.asked || tc.asked == 1 && (asked[0].Scope != "workspace:update" || asked[0].ObjectID != 1) {
+			t.Errorf("%+v: %d %s, asked %+v", tc, code, got, asked)
+		}
+	}
+}

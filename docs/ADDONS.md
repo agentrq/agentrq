@@ -728,6 +728,8 @@ function answers.
   `Authorization: Bearer`. It names the account, by which a proxy in front of
   several instances sends the request to the one that holds it. Any other such header is not read. A cookie sent
   beside one does not count.
+- **Each `Allow` is a connection of its own**: one client can be on several
+  devices or sites of a person's, so a new one does not end another.
 - An app registers itself at `/api/v1/oauth2/register` and must use PKCE. Its
   metadata is at `/.well-known/oauth-protected-resource/api/v1` and
   `/.well-known/oauth-authorization-server/api/v1`.
@@ -737,7 +739,8 @@ function answers.
 - The live event streams take a session only, no app's token.
 - Turning on a task's "allow all commands" is asked about as
   `task_allow_all:update`, in a new task or a schedule too, and moving a task
-  as `task:move` in both workspaces.
+  as `task:move` in both workspaces. Answering an agent with "always allow" is
+  asked about as `workspace:update`, since the workspace keeps that rule.
 - An app cannot link a task to another task, an event, a workflow or a doc, as
   those may be outside its workspaces.
 

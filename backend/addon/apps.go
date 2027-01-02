@@ -47,8 +47,8 @@ const ErrAppRefused err = "the app's code or token does not hold"
 type Apps struct {
 	// Actions are what an app may be allowed, in the consent page's order.
 	Actions []AppActionGroup
-	// Allow keeps what a person allowed, in place of what they allowed that
-	// client before, and answers the authorization code.
+	// Allow keeps what a person allowed, beside what they allowed that client
+	// before, and answers the authorization code.
 	Allow func(ctx context.Context, g AppGrant) (code string, err error)
 	// Redeem answers the first tokens, once, for a code; ErrAppRefused.
 	Redeem func(ctx context.Context, r AppRedemption) (AppTokens, error)

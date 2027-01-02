@@ -1201,6 +1201,12 @@ func (h *handler) sendPermissionVerdict() fiber.Handler {
 		if ok, err := h.crud.CheckWorkspaceAccess(ctx, workspaceID, userID); err != nil || !ok {
 			return notChecked(c, err, "forbidden")
 		}
+		// It answers this request, and is a setting of the workspace from then on.
+		if verdict.Behavior == "allow_always" {
+			if refused, err := h.refusedToApp(ctx, c, "workspace:update", workspaceID); refused {
+				return err
+			}
+		}
 
 		srv := h.mcpManager.Get(workspaceID, userID)
 		if srv == nil {
