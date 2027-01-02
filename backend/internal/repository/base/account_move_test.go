@@ -758,7 +758,7 @@ func TestMoveAccount_WhatHappensWhileTheRestFollows(t *testing.T) {
 
 func TestMoveAccount_SkillTitlesAcrossBatches(t *testing.T) {
 	forEachAccountMoveDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
-		mustCreate(t, db, &model.Skill{ID: 1, UserID: amFrom, Name: "release"}, &model.Skill{ID: 2, UserID: amTo, Name: "release"})
+		mustCreate(t, db, &model.Skill{ID: 1, UserID: amFrom, Name: "release", Description: "/release " + strings.Repeat("界", 1015)}, &model.Skill{ID: 2, UserID: amTo, Name: "release"})
 		tasks := make([]model.Task, 257)
 		for i := range tasks {
 			tasks[i] = model.Task{ID: int64(i + 1), UserID: amFrom, WorkspaceID: amFrom, Status: "notstarted", Title: "/release 1.5"}
@@ -781,6 +781,10 @@ func TestMoveAccount_SkillTitlesAcrossBatches(t *testing.T) {
 			if err := db.Take(&task, id).Error; err != nil || task.Title != want {
 				t.Errorf("task %d title %q, want %q: %v", id, task.Title, want, err)
 			}
+		}
+		var moved model.Skill
+		if err := db.Take(&moved, 1).Error; err != nil || moved.Description != "/release-2 "+strings.Repeat("界", 1013) {
+			t.Errorf("a full description is %q: %v", moved.Description, err)
 		}
 		for _, m := range []any{&model.EventTrigger{}, &model.WorkflowStep{}} {
 			if countRows(db, m, "workspace_id = ? AND title = ?", amFrom, "skill://release-2") != 1 {

@@ -9,6 +9,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/agentrq/agentrq/backend/internal/data/column"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
 
@@ -113,7 +114,7 @@ func renameMovedSkills(tx *gorm.DB, from int64, out model.MovedAccount, workspac
 	for _, s := range skills {
 		r := in(skillWorkspace(s))
 		if text := r.in(s.Description); text != s.Description {
-			if err := tx.Model(&s).UpdateColumn("description", text).Error; err != nil {
+			if err := tx.Model(&s).UpdateColumn("description", column.Fit(text, 1024)).Error; err != nil {
 				return err
 			}
 		}
