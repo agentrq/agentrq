@@ -431,7 +431,7 @@
                 Settings
               </router-link>
 
-              <button v-if="platformStore.isWeb && canInstall" @click="installApp" role="menuitem" class="group/install w-full flex items-center gap-2.5 px-[3px] py-1.5 rounded-lg text-[13px] text-gray-700 dark:text-zinc-200 hover:bg-gray-100 dark:hover:bg-zinc-800 transition-colors">
+              <button v-if="platformStore.isWeb && (installOs || canInstall)" @click="installApp" role="menuitem" class="group/install w-full flex items-center gap-2.5 px-[3px] py-1.5 rounded-lg text-[13px] text-gray-700 dark:text-zinc-200 hover:bg-gray-100 dark:hover:bg-zinc-800 transition-colors">
                 <svg class="w-4 h-4 shrink-0 text-gray-400 dark:text-zinc-500 group-hover/install:text-gray-600 dark:group-hover/install:text-zinc-300" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75">
                   <path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3" />
                 </svg>
@@ -538,6 +538,7 @@
     <WorkspaceSwitcher :show="overlay === 'new-task'" for-new-task :overview="taskOverview" @close="closeOverlay()" />
     <MachineSwitcher :show="overlay === 'machines'" :current-machine-id="currentMachineId(route)" @close="closeOverlay()" />
     <ShortcutsHelp :show="overlay === 'help'" :mac="isMacKeyboard" @close="closeOverlay()" />
+    <InstallAppModal :show="overlay === 'install'" :os="installOs" @close="closeOverlay()" />
     <ReportIssueModal :show="overlay === 'report-issue'" :version="appVersion" :platform="platformStore.platform"
                       @sent="recordUiAction(TELEMETRY_UI_ISSUE_REPORT, route)" @close="closeOverlay()" />
     </template>
@@ -606,7 +607,7 @@ import { useWorkspaceStore } from './stores/workspaceStore'
 import { useFormat } from './composables/useFormat'
 import { usePushNotifications } from './composables/usePushNotifications'
 import { offerHomeScreen } from './utils/iosHomeScreen'
-import { canInstall, promptInstall } from './utils/installPrompt'
+import { canInstall, desktopInstallOs, promptInstall } from './utils/installPrompt'
 import { followLaunchShortcut } from './utils/launchShortcut'
 import { toastFor, createPresenceToasts } from './composables/useStreamToasts'
 import { isToastSilenced } from './composables/useToastSilence'
@@ -643,6 +644,7 @@ import { cacheUser } from './composables/useLocalCache'
 import { SWEEP_INTERVAL_MS, sweepIfDue, whenIdle } from './composables/useCacheRetention'
 import CommandPalette from './components/CommandPalette.vue'
 import ShortcutsHelp from './components/ShortcutsHelp.vue'
+import InstallAppModal from './components/InstallAppModal.vue'
 import ReportIssueModal from './components/ReportIssueModal.vue'
 import WorkspaceSwitcher from './components/WorkspaceSwitcher.vue'
 import MachineSwitcher from './components/MachineSwitcher.vue'
@@ -1306,9 +1308,12 @@ let webmcp = null
 /** Whose registration is under way, by `personEpoch`. */
 let offeringFor = null
 
+const installOs = desktopInstallOs()
+
 function installApp() {
   isUserMenuOpen.value = false
-  promptInstall()
+  if (installOs) openOverlay('install')
+  else promptInstall()
 }
 
 // With `accountGone` there is nobody left to be signed in, whatever the answer.
