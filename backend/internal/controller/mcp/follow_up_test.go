@@ -86,18 +86,18 @@ func TestHandleGetTaskPutsTheFollowUpsFirst(t *testing.T) {
 func TestFollowUpBlockIsEmptyWithoutFollowUps(t *testing.T) {
 	ps := pushServer(t)
 	plain := entity.Task{ID: 7, Messages: storedMessages([]model.Message{{ID: 1, Sender: "human", Text: "Thanks!"}})}
-	if got := ps.followUpBlock(context.Background(), plain); got != "" {
+	if got, _ := ps.followUpBlock(context.Background(), plain); got != "" {
 		t.Errorf("followUpBlock = %q, want none", got)
 	}
 	// Nothing to read the messages with, or a read that fails: no block,
 	// and the task is still handed over.
-	if got := ps.followUpBlock(context.Background(), entity.Task{ID: 7}); got != "" {
+	if got, _ := ps.followUpBlock(context.Background(), entity.Task{ID: 7}); got != "" {
 		t.Errorf("followUpBlock with no reader = %q, want none", got)
 	}
 	ps.getTask = func(context.Context, int64) (entity.Task, error) {
 		return entity.Task{}, errors.New("database unavailable")
 	}
-	if got := ps.followUpBlock(context.Background(), entity.Task{ID: 7}); got != "" {
+	if got, _ := ps.followUpBlock(context.Background(), entity.Task{ID: 7}); got != "" {
 		t.Errorf("followUpBlock after a failed read = %q, want none", got)
 	}
 }

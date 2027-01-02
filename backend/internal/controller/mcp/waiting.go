@@ -328,6 +328,9 @@ func (ps *WorkspaceServer) handOver(ctx context.Context, t entity.Task, with int
 	if t.Status == "notstarted" || t.Status == "cron" || t.Status == "paused" {
 		return false // offered whole, once it is its turn
 	}
+	if ps.leaving.has(t.ID) {
+		return false
+	}
 	carriesOn, unread := ps.waitsToCarryOn(ctx, t.ID)
 	if _, held := ps.linkHolding(t.ID); held || carriesOn || ps.awaitsItsAgent(t) {
 		return false // they are queued behind its turn, or carried on with it

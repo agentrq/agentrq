@@ -56,6 +56,14 @@ Claude Code asks whether you trust a folder in its terminal. In a fork's folder 
 
 To run a fork, the machine needs `agentrqd` 0.9.3 or newer, the first release that makes fork folders. On an older one, the launch is refused with "update agentrqd on this machine to run a fork (it needs 0.9.3 or newer)". If the parent's repository commits its own `.mcp.json` with an AgentRQ workspace entry, a worktree would inherit that entry and point the fork's agent at the parent, so that launch is refused too, with a message naming the file.
 
+## Writing in a finished or blocked task while the agent is busy
+
+An agent works on one task at a time. When you write in a completed, rejected or blocked task while its agent is on another one, AgentRQ gives the task a fork of its own: it forks the workspace, starts the same agent there, on the same machine and with the same model and settings, and moves the task into the fork. The agent gets the task, with your message, as soon as it connects. The task that was already under way carries on. An open task page follows the task into the fork. The same goes for a button on a card and a reply from Slack.
+
+The fork is named after the task. If the task is in a fork already, the new one is made from the same parent. Nothing is forked while the task's own agent is free, for example in a workspace that runs several.
+
+When a fork cannot run, none is made, and the task waits its turn as **not started** in the workspace it is in. That is so when the agent was started outside AgentRQ, its machine is offline or runs an `agentrqd` older than 0.9.3, the workspace has no working directory, or a limit on new workspaces or running agents is reached.
+
 ## Merging a fork back
 
 Right-click the fork and choose **Merge into `<parent>`**. A merge:

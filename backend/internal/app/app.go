@@ -37,6 +37,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/agentworkspace"
 	"github.com/agentrq/agentrq/backend/internal/controller/appadmin"
 	"github.com/agentrq/agentrq/backend/internal/controller/appconfig"
+	"github.com/agentrq/agentrq/backend/internal/controller/autofork"
 	"github.com/agentrq/agentrq/backend/internal/controller/claudeterminal"
 	"github.com/agentrq/agentrq/backend/internal/controller/clusteraccounts"
 	"github.com/agentrq/agentrq/backend/internal/controller/clusterstatus"
@@ -979,7 +980,11 @@ func New(cfg Config) (*App, error) {
 
 	mcpManager.StartWaitingCheck(appCtx, agenttask.WaitedOn(repo))
 
+	// Its launcher and merger are built below, before anything is served.
+	taskForks := &autofork.Forker{Crud: crudCtrl, Servers: mcpManager, Bus: bus,
+		View: func(t entity.Task) any { return mapper.FromTaskEntityToEventView(t) }}
 	slackCtrl := slackctrl.New(slackctrl.Params{
+		TaskForks:     taskForks,
 		Repository:    noticerepo.New(repo),
 		SlackSvc:      slackSvc,
 		Crud:          crudCtrl,
@@ -1156,6 +1161,7 @@ func New(cfg Config) (*App, error) {
 	// One agent launch for REST and CoreMCP, so both keep every gate.
 	launcher = newLauncher(cfg, deployment, crudCtrl, mcpManager, machineRegistry, tokenSvc)
 	launcher.Number = numbers.Read
+	taskForks.Launcher, taskForks.Merger = launcher, forkMerger
 
 	// Both authorization endpoints share one metadata cache and fetch budget.
 	cimd := auth.NewCIMDResolver()
@@ -1233,6 +1239,7 @@ func New(cfg Config) (*App, error) {
 		EventBus:          bus,
 		ForkMerger:        forkMerger,
 		Launcher:          launcher,
+		TaskForks:         taskForks,
 		ACPModeAsks:       acpv1.ModeAsks,
 		BaseURL:           deployment.AppURL(),
 		Deployment:        deployment,

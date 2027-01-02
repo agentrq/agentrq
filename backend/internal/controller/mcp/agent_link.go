@@ -127,6 +127,22 @@ func (ps *WorkspaceServer) RunsTask(taskID int64) bool {
 	return !ok || r.Runs(taskID)
 }
 
+// MachineSessionOf is the machine session agentrqd started the attached agent
+// of this name as, 0 when that is not known. An agent added by its own command
+// reports its program, where its session has the id it was added under.
+func (ps *WorkspaceServer) MachineSessionOf(agent string) int64 {
+	for _, l := range ps.agentLinks() {
+		info := ps.reportedAgent(l.ID())
+		if info == nil || info.Agent != agent && info.Name != agent {
+			continue
+		}
+		if s, ok := l.(interface{ MachineSession() int64 }); ok && s.MachineSession() != 0 {
+			return s.MachineSession()
+		}
+	}
+	return 0
+}
+
 // refreshConnected publishes agent.connected when the combined answer — any
 // MCP stream, or any link — changes, and only then. Holding connectedMu while
 // recomputing is what keeps a stream ending and a link attaching at the same

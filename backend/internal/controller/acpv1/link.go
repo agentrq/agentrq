@@ -20,6 +20,10 @@ func (l *link) ID() string { return l.e.linkID }
 
 func (l *link) Token() string { return l.e.c.Token() }
 
+// MachineSession is the machine session agentrqd started the agent as, 0 when
+// it did not, or the bridge does not say.
+func (l *link) MachineSession() int64 { return l.e.c.Meta().session }
+
 func (l *link) DeliverTask(ctx context.Context, taskID int64, content string, attachments ...agentlink.Attachment) {
 	brief, offer := agentlink.TaskOfferOf(ctx)
 	l.e.q.queue(delivery{taskID: taskID, content: content, command: agentlink.TypedOf(ctx),

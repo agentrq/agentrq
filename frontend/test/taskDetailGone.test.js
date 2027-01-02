@@ -13,15 +13,21 @@ import { createApp, h, reactive, ref } from 'vue'
 import { createPinia } from 'pinia'
 
 const route = reactive({ path: '/workspaces/ws1/tasks/t1', params: { id: 'ws1', taskId: 't1' }, query: {} })
+const replace = vi.fn(({ path }) => {
+  route.path = path
+  route.params = { ...route.params, id: path.split('/')[2] }
+})
 vi.mock('vue-router', () => ({
   useRoute: () => route,
-  useRouter: () => ({ push: vi.fn(), back: vi.fn() }),
+  useRouter: () => ({ push: vi.fn(), back: vi.fn(), replace }),
 }))
 
 const events = ref([])
 const isConnected = ref(false)
+// The account's stream, which names no workspace.
+const heard = new Set()
 vi.mock('../src/useEventBus', () => ({
-  useEventBus: () => ({ connect() {}, disconnect() {}, onEvent: () => () => {}, events, isConnected }),
+  useEventBus: (workspaceId) => ({ connect() {}, disconnect() {}, onEvent: (fn) => { if (!workspaceId) heard.add(fn) }, events, isConnected }),
 }))
 
 vi.mock('../src/composables/useSpeechToText', () => ({
@@ -47,13 +53,15 @@ const card = { id: 'm1', sender: 'agent', text: '', createdAt, metadata: { type:
 const task = () => ({ id: 't1', title: 'Run it', status: 'ongoing', assignee: 'agent', body: 'b', createdAt, messages: [card], toolCalls: [] })
 const getTask = vi.fn(() => Promise.resolve({ task: task() }))
 
+const respondToTask = vi.fn()
+
 vi.mock('../src/api', () => ({
   getWorkspace: () => Promise.resolve({ workspace: { id: 'ws1', name: 'Ops', agentConnected: true } }),
   getTask: (...args) => getTask(...args),
   fetchUser: () => Promise.resolve({ id: 'u1', name: 'Dev' }),
   fetchTasks: () => Promise.resolve({ tasks: [] }),
   forkTask: vi.fn(),
-  respondToTask: vi.fn(),
+  respondToTask: (...args) => respondToTask(...args),
   getAttachmentUrl: () => '',
   getWorkspaceToken: vi.fn(),
   archiveWorkspace: vi.fn(),
@@ -74,6 +82,7 @@ vi.mock('../src/api', () => ({
 
 const { default: TaskDetailView } = await import('../src/views/TaskDetailView.vue')
 const { addPageModes } = await import('../src/pageModes')
+const { useToasts } = await import('../src/composables/useToasts')
 
 // A mode that shows other people's tasks under /shared/<key>.
 const read = vi.fn(() => Promise.resolve({ task: { ...task(), workspaceId: 'ws1' } }))
@@ -119,6 +128,9 @@ async function publish(type, payload) {
 
 beforeEach(() => {
   while (mounted.length) mounted.pop().unmount()
+  heard.clear()
+  replace.mockClear()
+  respondToTask.mockReset()
   document.body.innerHTML = ''
   localStorage.clear()
   events.value = []
@@ -201,6 +213,73 @@ describe('TaskDetailView when its task leaves the workspace', () => {
     await settle()
 
     expect(getTask).toHaveBeenCalledTimes(1)
+  })
+
+  describe('followed to where it went', () => {
+    const created = (payload) => {
+      for (const fn of [...heard]) fn({ type: 'task.created', payload })
+      return settle()
+    }
+    const forked = { ...task(), workspaceId: 'ws2' }
+
+    it('opens it there, and reads it once more', async () => {
+      const el = await mount()
+      await publish('task.deleted', { id: 't1', workspaceId: 'ws1' })
+      await created(forked)
+
+      expect(replace.mock.calls).toEqual([[{ path: '/workspaces/ws2/tasks/t1', query: {} }]])
+      expect(getTask.mock.calls.filter(([ws]) => ws === 'ws2')).toHaveLength(1)
+      expect(gone(el)).toBeNull()
+      expect(allow(el)).toBeTruthy()
+    })
+
+    it('stays there when the workspace it left says so late', async () => {
+      const el = await mount()
+      await created(forked)
+      await publish('task.deleted', { id: 't1', workspaceId: 'ws1' })
+
+      expect(getTask).toHaveBeenLastCalledWith('ws2', 't1')
+      expect(gone(el)).toBeNull()
+    })
+
+    it('goes nowhere for another task, nor for one made where it is', async () => {
+      await mount()
+      await created({ ...forked, id: 't2' })
+      await created({ ...forked, workspaceId: 'ws1' })
+
+      expect(replace).not.toHaveBeenCalled()
+    })
+
+    it('takes the messages still queued along', async () => {
+      const held = [{ id: 1, key: 'k1', text: 'and the docs', atts: [], refused: true, held: true }]
+      localStorage.setItem('agentrq:queued:ws1:t1', JSON.stringify(held))
+      await mount()
+      await created(forked)
+
+      expect(localStorage.getItem('agentrq:queued:ws1:t1')).toBeNull()
+      expect(JSON.parse(localStorage.getItem('agentrq:queued:ws2:t1'))).toEqual(held)
+    })
+
+    it('goes with the message that had it forked, and says why', async () => {
+      getTask.mockResolvedValueOnce({ task: { ...task(), status: 'completed', messages: [] } })
+      respondToTask.mockResolvedValue({ task: forked })
+      const el = await mount()
+      const box = el.querySelector('textarea')
+      box.value = 'one more thing'
+      box.dispatchEvent(new Event('input'))
+      await settle()
+      el.querySelector('form').dispatchEvent(new Event('submit'))
+      await settle()
+      const now = [...el.querySelectorAll('button')].find((b) => /send now/i.test(b.textContent + (b.getAttribute('aria-label') || '') + (b.title || '')))
+      now?.click()
+      await settle()
+
+      expect(respondToTask).toHaveBeenCalledTimes(1)
+      expect(replace).toHaveBeenCalledTimes(1)
+      expect(getTask).toHaveBeenLastCalledWith('ws2', 't1')
+      expect(useToasts().toasts.value.map((t) => t.message).join()).toContain('in a fork of its own')
+      expect(localStorage.getItem('agentrq:queued:ws1:t1')).toBeNull()
+    })
   })
 
   it('asks a page mode what became of the task', async () => {

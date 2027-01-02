@@ -98,6 +98,8 @@ type (
 		// Launcher starts an agent on a machine; CoreMCP's launchAgent runs
 		// the same one.
 		Launcher agentLauncher
+		// TaskForks gives a task written in a fork when its agent is busy.
+		TaskForks taskForker
 		// ACPModeAsks says whether a session mode an agent lists, by its id
 		// and name, still asks before a tool runs: the native ACP engine's
 		// rule, which only app may import. Nil keeps every mode.
@@ -189,6 +191,12 @@ type (
 		Merge(ctx context.Context, rq entity.MergeForkRequest) (*entity.MergeForkResponse, error)
 	}
 
+	// taskForker is autofork.Forker, which REST and Slack share.
+	taskForker interface {
+		Arriving(taskID int64) (arrived func())
+		Take(ctx context.Context, userID string, t entity.Task, resumed bool) (entity.Task, bool)
+	}
+
 	handler struct {
 		crud     crud.Controller
 		tokenSvc auth.TokenService
@@ -213,6 +221,7 @@ type (
 		bus              *eventbus.Bus
 		forks            forkMerger
 		launcher         agentLauncher
+		taskForks        taskForker
 		acpModeAsks      func(id, name string) bool
 		baseURL          string
 		deployment       hosts.Deployment
@@ -294,6 +303,7 @@ func New(p Params) (Handler, error) {
 		bus:              p.EventBus,
 		forks:            p.ForkMerger,
 		launcher:         p.Launcher,
+		taskForks:        p.TaskForks,
 		acpModeAsks:      p.ACPModeAsks,
 		baseURL:          p.BaseURL,
 		deployment:       p.Deployment,

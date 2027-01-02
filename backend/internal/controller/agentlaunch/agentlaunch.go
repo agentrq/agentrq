@@ -148,6 +148,9 @@ type (
 		Rows       uint16
 		// startedFor is why an ended session is started again, as logged.
 		startedFor string
+		// checkFork only refuses what a launch in a new fork of the workspace
+		// would: nothing is made or started.
+		checkFork bool
 	}
 
 	// StopRequest names the workspace whose agent to stop, and which agent
@@ -191,6 +194,13 @@ func (l *Launcher) launch(ctx context.Context, rq Request, wanted func() error, 
 		return nil, err
 	}
 
+	if rq.checkFork {
+		if ws.Workspace.ForkOfID != 0 {
+			return nil, entity.NewForkError(entity.ErrForkOfFork, "a fork cannot be forked")
+		}
+		ws.Workspace.ForkOfID = workspaceID // as the fork's own row would say
+	}
+
 	// Which agent, as a launch, the picker and a task name it. With several
 	// agents allowed, every check below is about this one; else about any.
 	agent := entity.SessionAgent(rq.Kind, rq.Agent)
@@ -203,16 +213,19 @@ func (l *Launcher) launch(ctx context.Context, rq Request, wanted func() error, 
 	// launches at once would both pass them. A supervisor can send parallel
 	// calls, which makes that easy to hit. Held per workspace (and agent) on
 	// this instance; a launch on another instance still relies on the row.
-	if !l.claim(key) {
-		if old != nil {
-			return nil, busy(entity.NotRestartable)
+	// A check for a fork starts nothing in the workspace it asks about.
+	if !rq.checkFork {
+		if !l.claim(key) {
+			if old != nil {
+				return nil, busy(entity.NotRestartable)
+			}
+			return nil, busy("this workspace already has " + agentWord(key.agent) + " starting")
 		}
-		return nil, busy("this workspace already has " + agentWord(key.agent) + " starting")
+		defer l.release(key)
 	}
-	defer l.release(key)
 
 	// A restart adds no agent: the one it replaces is what is there.
-	if old == nil {
+	if old == nil && !rq.checkFork {
 		if err := l.vacant(ctx, rq, workspaceID, key.agent); err != nil {
 			return nil, err
 		}
@@ -344,7 +357,7 @@ func (l *Launcher) launch(ctx context.Context, rq Request, wanted func() error, 
 		Rows:            rq.Rows,
 	}
 
-	if old != nil && old.check {
+	if rq.checkFork || old != nil && old.check {
 		return nil, nil
 	}
 

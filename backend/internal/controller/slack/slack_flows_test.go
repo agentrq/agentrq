@@ -1182,6 +1182,72 @@ func TestHandleSlackEventTellsTheAgentItReopenedTheTask(t *testing.T) {
 	}
 }
 
+// A reply whose task moves as it comes in is posted where the task went, and
+// one whose task is gone is tried no further.
+func TestHandleSlackEventFollowsATaskThatMoves(t *testing.T) {
+	down := errors.New("down")
+	for name, tc := range map[string]struct {
+		threads []model.SlackTaskThread // as read again
+		readErr error
+		want    error
+	}{
+		"written a moment later": {threads: []model.SlackTaskThread{{TaskID: 9, WorkspaceID: 42}, {TaskID: 9, WorkspaceID: 43, SlackChannelID: "C1"}}},
+		"gone":                   {threads: slices.Repeat([]model.SlackTaskThread{{TaskID: 9, WorkspaceID: 42}}, movedLooks), want: base.ErrNotFound},
+		"not read":               {threads: make([]model.SlackTaskThread, 1), readErr: down, want: base.ErrNotFound},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFlowFixture(t)
+			f.crud.replyToTaskFunc = func(_ context.Context, req entity.ReplyToTaskRequest) (*entity.ReplyToTaskResponse, error) {
+				if req.WorkspaceID == 42 {
+					return nil, base.ErrNotFound
+				}
+				return &entity.ReplyToTaskResponse{Task: entity.Task{ID: 9, WorkspaceID: req.WorkspaceID}}, nil
+			}
+			f.expectMentionThread(authorizedLink(t, 42), nil)
+			f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(model.Workspace{ID: 42, UserID: 100}, nil)
+			for _, th := range tc.threads {
+				f.repo.EXPECT().GetSlackTaskThreadByChannel(gomock.Any(), "C1", "1.1").Return(th, tc.readErr)
+			}
+			if err := f.controller().HandleSlackEvent(context.Background(), mention("go on", "1.1")); !errors.Is(err, tc.want) {
+				t.Errorf("err = %v, want %v", err, tc.want)
+			}
+			if pushed := f.mcp.pushed != ""; pushed != (tc.want == nil) {
+				t.Errorf("pushed %q", f.mcp.pushed)
+			}
+		})
+	}
+}
+
+// takesTasks is a fork for every task, or for none.
+type takesTasks bool
+
+func (takesTasks) Arriving(int64) func() { return func() {} }
+
+func (f takesTasks) Take(_ context.Context, _ string, t entity.Task, _ bool) (entity.Task, bool) {
+	return t, bool(f)
+}
+
+// A reply that goes with its task to a fork is not pushed to the busy agent,
+// whether it resumed the task or came right after the one that did.
+func TestHandleSlackEventLeavesAForkedTaskToItsFork(t *testing.T) {
+	for i, taken := range []bool{true, false, true, false} {
+		f := newFlowFixture(t)
+		f.crud.replyToTaskFunc = func(context.Context, entity.ReplyToTaskRequest) (*entity.ReplyToTaskResponse, error) {
+			return &entity.ReplyToTaskResponse{Resumed: i < 2}, nil
+		}
+		f.expectMentionThread(authorizedLink(t, 42), nil)
+		f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(model.Workspace{ID: 42, UserID: 100}, nil)
+		c := f.controller()
+		c.taskForks = takesTasks(taken)
+		if err := c.HandleSlackEvent(context.Background(), mention("go on", "1.1")); err != nil {
+			t.Fatal(err)
+		}
+		if pushed := f.mcp.pushed != ""; pushed == taken {
+			t.Errorf("taken %v, pushed %q", taken, f.mcp.pushed)
+		}
+	}
+}
+
 func TestHandleSlackEventTellsTheAgentAboutTheFilesItSaved(t *testing.T) {
 	f := newFlowFixture(t)
 	f.slack.files = map[string]string{"https://files.slack.com/shot": "png"}

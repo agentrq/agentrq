@@ -69,6 +69,36 @@ func TestManager_AgentSnapshots(t *testing.T) {
 	}
 }
 
+// startedLink is a link whose bridge said which machine session it is.
+type startedLink struct {
+	*fakeLink
+	session int64
+}
+
+func (l startedLink) MachineSession() int64 { return l.session }
+
+// An agent added by its own command is known by the session it was started as:
+// neither name it goes by is the id it was added under.
+func TestMachineSessionOf(t *testing.T) {
+	ps := pushServer(t)
+	m := NewManager(func(int64, string) *WorkspaceServer { return ps })
+	if got := m.MachineSessionOf(1, "npx"); got != 0 {
+		t.Errorf("with no server: %d", got)
+	}
+	m.Get(1, "user")
+	ps.agentIdentities = map[string]agentlink.ClientInfo{
+		"acp1:a": {Agent: "codex-acp", Name: "codex"}, "acp1:b": {Agent: "npx", Name: "my agent"}, "acp1:c": {Agent: "gemini", Name: "gemini"}}
+	ps.AttachAgentLink(&fakeLink{id: "acp1:unnamed"})
+	ps.AttachAgentLink(startedLink{&fakeLink{id: "acp1:a"}, 7})
+	ps.AttachAgentLink(startedLink{&fakeLink{id: "acp1:b"}, 8})
+	ps.AttachAgentLink(startedLink{&fakeLink{id: "acp1:c"}, 0})
+	for agent, want := range map[string]int64{"codex-acp": 7, "npx": 8, "my agent": 8, "gemini": 0, "claude-code": 0} {
+		if got := m.MachineSessionOf(1, agent); got != want {
+			t.Errorf("MachineSessionOf(%q) = %d, want %d", agent, got, want)
+		}
+	}
+}
+
 func TestAction_String(t *testing.T) {
 	for action, want := range map[Action]string{
 		ActionMCPToolCall:          "tool_call",
