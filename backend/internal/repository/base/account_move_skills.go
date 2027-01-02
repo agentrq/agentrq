@@ -13,7 +13,7 @@ import (
 )
 
 // Give each side its own names before a merge puts their texts together.
-func renameMovedSkills(tx *gorm.DB, m model.AccountMoveRequest, out model.MovedAccount, workspaces []model.Workspace) error {
+func renameMovedSkills(tx *gorm.DB, from int64, out model.MovedAccount, workspaces []model.Workspace) error {
 	changed := map[int64]model.RenamedRow{}
 	for _, row := range out.Renamed {
 		if row.Table == "skills" {
@@ -24,7 +24,7 @@ func renameMovedSkills(tx *gorm.DB, m model.AccountMoveRequest, out model.MovedA
 		return nil
 	}
 	var skills []model.Skill
-	if err := tx.Where("user_id = ?", m.UserID).Find(&skills).Error; err != nil {
+	if err := tx.Where("user_id = ?", from).Find(&skills).Error; err != nil {
 		return err
 	}
 	names := map[int64]renames{0: {skills: map[string]string{}}}
@@ -65,7 +65,7 @@ func renameMovedSkills(tx *gorm.DB, m model.AccountMoveRequest, out model.MovedA
 	}
 	for i := range workspaces {
 		w := &workspaces[i]
-		if w.UserID != m.UserID {
+		if w.UserID != from {
 			continue
 		}
 		r := in(w.ID)
@@ -73,15 +73,23 @@ func renameMovedSkills(tx *gorm.DB, m model.AccountMoveRequest, out model.MovedA
 		if w.ForkOfID == 0 {
 			note = r.in(note)
 		}
-		if description != w.Description || note != w.SelfLearningLoopNote {
-			w.Description, w.SelfLearningLoopNote = description, note
-			if err := tx.Model(w).UpdateColumns(map[string]any{"description": description, "self_learning_loop_note": note}).Error; err != nil {
+		set := map[string]any{}
+		if description != w.Description {
+			w.Description = description
+			set["description"] = description
+		}
+		if note != w.SelfLearningLoopNote {
+			w.SelfLearningLoopNote = note
+			set["self_learning_loop_note"] = note
+		}
+		if len(set) > 0 {
+			if err := tx.Model(w).UpdateColumns(set).Error; err != nil {
 				return err
 			}
 		}
 	}
 	var memories []model.Memory
-	if err := tx.Where("user_id = ? AND workspace_id IN ? AND content LIKE ?", m.UserID, out.WorkspaceIDs, "%/%").Find(&memories).Error; err != nil {
+	if err := tx.Where("user_id = ? AND workspace_id IN ? AND content LIKE ?", from, out.WorkspaceIDs, "%/%").Find(&memories).Error; err != nil {
 		return err
 	}
 	for _, v := range memories {
@@ -92,7 +100,7 @@ func renameMovedSkills(tx *gorm.DB, m model.AccountMoveRequest, out model.MovedA
 		}
 	}
 	var presets []model.Preset
-	if err := tx.Where("user_id = ? AND body LIKE ?", m.UserID, "%/%").Find(&presets).Error; err != nil {
+	if err := tx.Where("user_id = ? AND body LIKE ?", from, "%/%").Find(&presets).Error; err != nil {
 		return err
 	}
 	for _, p := range presets {
@@ -104,39 +112,11 @@ func renameMovedSkills(tx *gorm.DB, m model.AccountMoveRequest, out model.MovedA
 	}
 	for _, s := range skills {
 		r := in(skillWorkspace(s))
-		if len(r.skills) == 0 {
-			continue
+		if text := r.in(s.Description); text != s.Description {
+			if err := tx.Model(&s).UpdateColumn("description", text).Error; err != nil {
+				return err
+			}
 		}
-		_, renamed := changed[s.ID]
-		if err := r.inSkill(tx, m, s, renamed); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (r renames) inSkill(tx *gorm.DB, m model.AccountMoveRequest, s model.Skill, renamed bool) error {
-	var files []model.SkillFile
-	if err := tx.Where("skill_id = ?", s.ID).Find(&files).Error; err != nil {
-		return err
-	}
-	size := s.TotalBytes
-	for _, f := range files {
-		id, n := f.StorageID, f.SizeBytes
-		if err := m.RewriteSkill(s, &f, renamed, r.in); err != nil {
-			return err
-		}
-		if f.StorageID == id {
-			continue
-		}
-		size += f.SizeBytes - n
-		f.Version++
-		if err := tx.Model(&f).Select("StorageID", "SizeBytes", "SHA256", "Version").Updates(&f).Error; err != nil {
-			return err
-		}
-	}
-	if text := r.in(s.Description); text != s.Description || size != s.TotalBytes {
-		return tx.Model(&s).UpdateColumns(map[string]any{"description": text, "total_bytes": size}).Error
 	}
 	return nil
 }

@@ -38,7 +38,6 @@ func allApart(_ *gorm.DB, merges []model.WorkspaceMerge) ([]int64, error) {
 }
 
 var amRequest = model.AccountMoveRequest{UserID: amFrom, ToUserID: amTo, OnePerson: true, Holder: "run", SupervisorName: "supervisor-old", Apart: allApart,
-	RewriteSkill: func(model.Skill, *model.SkillFile, bool, func(string) string) error { return nil },
 	EventRenamed: func(body, taskID, name, payloadGuidelines string) string {
 		return strings.Replace(body, "publish a of "+taskID, "publish "+name+" of "+taskID+payloadGuidelines, 1)
 	}}
@@ -148,16 +147,6 @@ func TestMoveAccount_NamesBothHave(t *testing.T) {
 			t.Fatal(err)
 		}
 		holdMove(t, r)
-		failed := amRequest
-		failed.RewriteSkill = func(model.Skill, *model.SkillFile, bool, func(string) string) error { return errInjected }
-		failed.FinishSkills = func(committed bool) {
-			if committed {
-				t.Fatal("committed after a failed skill write")
-			}
-		}
-		if _, err := r.MoveAccount(context.Background(), failed, time.Now(), allowed, nobodyUsed); !errors.Is(err, errInjected) {
-			t.Fatal(err)
-		}
 		got, err := r.MoveAccount(context.Background(), amRequest, time.Now(), allowed, nobodyUsed)
 		if err != nil {
 			t.Fatal(err)
@@ -460,7 +449,13 @@ func TestMoveAccount_IsAllOrNothing(t *testing.T) {
 		ctx, now := context.Background(), time.Now().UTC().Truncate(time.Second)
 		id := monoflake.ID(70).String()
 		mustCreate(t, db,
-			&model.Workspace{ID: 60, UserID: amFrom, Name: model.SupervisorWorkspaceName},
+			&model.Skill{ID: 1, UserID: amFrom, Name: "ship", Description: "/ship"},
+			&model.Skill{ID: 2, UserID: amTo, Name: "ship"},
+			&model.Skill{ID: 3, UserID: amTo, Name: "a", WorkspaceID: amFrom, TeamWorkspaceID: amFrom},
+			&model.Memory{ID: 1, UserID: amFrom, WorkspaceID: amFrom, Name: "read.md", Content: "/ship"},
+			&model.Preset{ID: 1, UserID: amFrom, Body: "/ship"},
+			&model.Task{ID: 71, UserID: amFrom, WorkspaceID: 60, Title: "/ship", Status: "notstarted"},
+			&model.Workspace{ID: 60, UserID: amFrom, Name: model.SupervisorWorkspaceName, Description: "/ship", SelfLearningLoopNote: "/ship"},
 			&model.Workspace{ID: 61, UserID: amTo, Name: model.SupervisorWorkspaceName, CreatedAt: now, UpdatedAt: now},
 			&model.Workspace{ID: 62, UserID: amTo, Name: model.SupervisorWorkspaceName, CreatedAt: now, UpdatedAt: now.Add(time.Minute)},
 			&model.Event{ID: 1, UserID: amTo, Name: "a"}, &model.GitLabConnection{UserID: amTo}, &model.AgentTokenNumber{UserID: amTo, Number: 4},
@@ -761,41 +756,36 @@ func TestMoveAccount_WhatHappensWhileTheRestFollows(t *testing.T) {
 	})
 }
 
-func TestMoveAccount_RollBackSkillNames(t *testing.T) {
-	forEachAccountMoveDB(t, func(t *testing.T, db *gorm.DB, _ Repository) {
-		const body = "/ship /local"
-		mustCreate(t, db, &model.Skill{ID: 1, UserID: amFrom, Name: "ship-2", Description: body}, &model.SkillFile{ID: 1, SkillID: 1, StorageID: "old"},
-			&model.Workspace{ID: 2, UserID: amFrom, Description: body}, &model.Preset{ID: 1, UserID: amFrom, Body: body},
-			&model.Memory{ID: 1, UserID: amFrom, WorkspaceID: 2, Content: body}, &model.Task{ID: 1, UserID: amFrom, WorkspaceID: 2, Body: body, Status: "notstarted"})
-		out := model.MovedAccount{WorkspaceIDs: []int64{amFrom, 2}, Renamed: []model.RenamedRow{{Table: "skills", ID: 1, From: "ship", To: "ship-2"}, {Table: "skills", ID: amFrom, From: "local", To: "a"}}}
-		m := amRequest
-		m.RewriteSkill = func(_ model.Skill, f *model.SkillFile, _ bool, _ func(string) string) error {
-			if f.ID == 1 {
-				f.StorageID = "new"
-				f.SizeBytes++
-			}
-			return nil
+func TestMoveAccount_SkillTitlesAcrossBatches(t *testing.T) {
+	forEachAccountMoveDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		mustCreate(t, db, &model.Skill{ID: 1, UserID: amFrom, Name: "release"}, &model.Skill{ID: 2, UserID: amTo, Name: "release"})
+		tasks := make([]model.Task, 257)
+		for i := range tasks {
+			tasks[i] = model.Task{ID: int64(i + 1), UserID: amFrom, WorkspaceID: amFrom, Status: "notstarted", Title: "/release 1.5"}
 		}
-		run := func() error {
-			return db.Transaction(func(tx *gorm.DB) error {
-				return renameMovedSkills(tx, m, out, []model.Workspace{{ID: 2, UserID: amFrom, Description: body}})
-			})
-		}
-		rewrite := m.RewriteSkill
-		m.RewriteSkill = func(model.Skill, *model.SkillFile, bool, func(string) string) error { return errInjected }
-		if err := run(); !errors.Is(err, errInjected) {
+		tasks[256].Title = "/release " + strings.Repeat("界", 246)
+		if err := db.CreateInBatches(tasks, 20).Error; err != nil {
 			t.Fatal(err)
 		}
-		m.RewriteSkill = rewrite
-		out.Renamed = out.Renamed[1:]
-		if err := run(); err != nil {
+		for _, m := range []any{&model.EventTrigger{}, &model.WorkflowStep{}} {
+			if err := db.Model(m).Where("workspace_id = ?", amFrom).UpdateColumn("title", "skill://release").Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		holdMove(t, r)
+		if _, err := r.MoveAccount(context.Background(), amRequest, time.Now(), allowed, nobodyUsed); err != nil {
 			t.Fatal(err)
 		}
-		out.Renamed = append(out.Renamed, model.RenamedRow{Table: "skills", ID: 1, From: "ship", To: "ship-2"})
-		failEach(t, db, run, func(int) {
-			if countRows(db, &model.Task{}, "id = ? AND body = ?", 1, body) != 1 {
-				t.Fatal("task changed on rollback")
+		for id, want := range map[int]string{1: "/release-2 1.5", 257: "/release-2 " + strings.Repeat("界", 244)} {
+			var task model.Task
+			if err := db.Take(&task, id).Error; err != nil || task.Title != want {
+				t.Errorf("task %d title %q, want %q: %v", id, task.Title, want, err)
 			}
-		})
+		}
+		for _, m := range []any{&model.EventTrigger{}, &model.WorkflowStep{}} {
+			if countRows(db, m, "workspace_id = ? AND title = ?", amFrom, "skill://release-2") != 1 {
+				t.Errorf("%T title unchanged", m)
+			}
+		}
 	})
 }

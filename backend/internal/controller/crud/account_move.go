@@ -145,7 +145,6 @@ func (c *controller) moveAccount(ctx context.Context, req entity.MoveAccountRequ
 		failed = base.ErrMoveLost
 		return
 	}
-	c.moveSkillFiles(&m)
 	moved, err := c.repository.MoveAccount(ctx, m, time.Now().Add(-machine.OnlineThreshold), allowed, asks.Used)
 	end()
 	if failed = err; err != nil {
