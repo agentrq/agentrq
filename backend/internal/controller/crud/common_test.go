@@ -44,8 +44,6 @@ func newTestController(t *testing.T) *testEnv {
 	// Default expectation for PubSub Publish since it's called on almost every write
 	psSvc.EXPECT().Publish(gomock.Any(), gomock.Any()).Return(&pubsub.PublishResponse{}, nil).AnyTimes()
 
-	repo.EXPECT().MergedWorkspaceIDs(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, nil).AnyTimes()
-
 	c := New(Params{
 		IDGen:      idgen,
 		Repository: repo,

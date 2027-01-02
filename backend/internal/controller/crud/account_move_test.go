@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/glebarez/sqlite"
+	"github.com/mustafaturan/monoflake"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
@@ -177,7 +178,11 @@ func TestMoveAccount_StopsTheAgentsThenMovesAll(t *testing.T) {
 // A used supervisor is merged into the one that moves.
 func TestMoveAccount_MergesASupervisorThatWasUsed(t *testing.T) {
 	e := newMoveEnv(t)
-	if err := e.db.Create(&model.Task{ID: 9, WorkspaceID: 3, UserID: movingTo, Title: "theirs"}).Error; err != nil {
+	links := &endedLinks{}
+	e.c.slackLinks = links
+	if err := errors.Join(e.db.Create(&model.Task{ID: 9, WorkspaceID: 3, UserID: movingTo, Title: "theirs"}).Error,
+		e.db.Create(&model.SlackWorkspaceLink{WorkspaceID: 2, SlackChannelID: "C2"}).Error,
+		e.db.Create(&model.SlackWorkspaceLink{WorkspaceID: 3, SlackChannelID: "C3"}).Error); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.move(); err != nil {
@@ -186,6 +191,50 @@ func TestMoveAccount_MergesASupervisorThatWasUsed(t *testing.T) {
 	var task model.Task
 	if err := e.db.Take(&task, 9).Error; err != nil || task.WorkspaceID != 2 {
 		t.Errorf("its task is %+v: %v", task, err)
+	}
+	if !slices.Equal(links.replaced, []int64{3}) {
+		t.Errorf("the Slack links of %v were ended, want only the one that lost its own", links.replaced)
+	}
+	if !slices.ContainsFunc(*e.events, func(ev entity.CRUDEvent) bool {
+		return ev.Action == entity.ActionWorkspaceDelete && ev.WorkspaceID == 3 && ev.UserID == movingTo
+	}) {
+		t.Errorf("nobody was told that it is gone: %+v", *e.events)
+	}
+	// A link to the one that is gone leads to the other, and only a page asks so.
+	get := func(userID int64, follow bool) (int64, error) {
+		rs, err := e.c.GetWorkspace(context.Background(), entity.GetWorkspaceRequest{ID: 3, UserID: monoflake.ID(userID).String(), FollowMerge: follow})
+		if err != nil {
+			return 0, err
+		}
+		return rs.Workspace.ID, nil
+	}
+	if id, err := get(movingTo, true); err != nil || id != 2 {
+		t.Errorf("its link leads to %d: %v", id, err)
+	}
+	for name, ask := range map[string]func() (int64, error){
+		"somebody else's": func() (int64, error) { return get(movingFrom, true) },
+		"no page":         func() (int64, error) { return get(movingTo, false) },
+	} {
+		if _, err := ask(); !errors.Is(err, base.ErrNotFound) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// Nobody is asked about the agents of a workspace that takes no part.
+func TestMoveAccount_StopsTheAgentsOfWhatItTakesIn(t *testing.T) {
+	e := newMoveEnv(t)
+	if err := errors.Join(
+		e.db.Create(&model.Workspace{ID: 6, UserID: movingTo, Name: "app"}).Error,
+		e.db.Create(&model.Session{ID: 7, UserID: movingTo, WorkspaceID: 6, MachineID: 4, Status: "running"}).Error,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.move(); err != nil {
+		t.Fatal(err)
+	}
+	if e.conn.kills == 0 || !slices.Equal(e.workspaces(t, movingTo), []int64{1, 2}) {
+		t.Errorf("told %d times to stop, and the workspaces are %v", e.conn.kills, e.workspaces(t, movingTo))
 	}
 }
 
@@ -287,11 +336,23 @@ func TestAddOnMoveAccount(t *testing.T) {
 		t.Errorf("to itself: %v, want a refusal", err)
 	}
 	m := addon.AccountMove{FromUserID: movingFrom, ToUserID: movingTo, SupervisorName: "supervisor (Acme)"}
+	merges := AddOnAccountMerges(of)
+	if _, err := merges(context.Background(), addon.AccountMove{ToUserID: movingTo}); err == nil {
+		t.Error("the merges of no account are listed")
+	}
+	if _, err := merges(context.Background(), addon.AccountMove{FromUserID: movingFrom, ToUserID: 99}); !errors.Is(err, base.ErrNotFound) {
+		t.Errorf("with an account that is not there: %v", err)
+	}
+	apart := m
+	apart.Apart = func(_ *gorm.DB, all []addon.WorkspaceMerge) ([]int64, error) { return []int64{all[0].WorkspaceID}, nil }
+	if got, err := merges(context.Background(), apart); err != nil || len(got) != 0 {
+		t.Errorf("with the two kept apart: %+v, %v", got, err)
+	}
 	if err := move(context.Background(), m, mayMove); !errors.As(err, &refusal) {
 		t.Errorf("with a list nobody saw: %v, want a refusal", err)
 	}
 	var err error
-	if m.Merges, err = AddOnAccountMerges(of)(context.Background(), m); err != nil || len(m.Merges) != 1 || m.Merges[0].OtherID != 3 {
+	if m.Merges, err = merges(context.Background(), m); err != nil || len(m.Merges) != 1 || m.Merges[0].OtherID != 3 {
 		t.Fatalf("the list is %+v: %v", m.Merges, err)
 	}
 	if err := move(context.Background(), m, mayMove); err != nil {
@@ -368,6 +429,7 @@ func TestMoveAccount_SaysWhatWentWrong(t *testing.T) {
 		"a panic":     {failingMoves{panics: true}, "Something went wrong"},
 		"the hold":    {failingMoves{move: base.ErrMoveLost}, entity.ErrMoveInterrupted.Message},
 		"saying so":   {failingMoves{move: secret, release: secret}, ""},
+		"an agent":    {failingMoves{move: base.ErrAgentRunning}, entity.ErrMoveAgentStarted.Message},
 		"an importer": {failingMoves{move: base.ErrImportRunning}, entity.ErrMoveImportRunning.Message},
 	} {
 		t.Run(name, func(t *testing.T) {

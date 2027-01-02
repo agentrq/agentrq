@@ -5,6 +5,7 @@
 package base
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -268,6 +269,14 @@ func checkMerged(t *testing.T, db *gorm.DB, r Repository, before map[string]int6
 	if err != nil || len(records) != 3 {
 		t.Fatalf("%d records: %v", len(records), err)
 	}
+	// An add-on that wrote under the other's id meanwhile finds where it went.
+	resets, err := r.ListWorkspaceIDResets(ctx, records[0].MergedAt)
+	if err != nil || len(resets) != 3 || resets[0].OldID != mgThere || resets[0].NewID != mgHere || resets[0].UserID != amTo {
+		t.Errorf("the id resets are %+v: %v", resets, err)
+	}
+	if resets, err := r.ListWorkspaceIDResets(ctx, time.Now().Add(time.Hour)); err != nil || len(resets) != 0 {
+		t.Errorf("later there are %+v: %v", resets, err)
+	}
 	var taken model.MergedContents
 	if err := json.Unmarshal([]byte(records[0].Taken), &taken); err != nil || records[0].OtherDescription != "of b" || records[0].Description != "of a" ||
 		len(taken.Tasks) != 4 || !slices.Equal(taken.EndedSchedules, []string{b62(mgThere*10 + 1)}) ||
@@ -286,6 +295,9 @@ func TestMergeWorkspaces_IsAllOrNothing(t *testing.T) {
 	forEachDB(t, func(t *testing.T, db *gorm.DB, _ Repository) {
 		r := seedMerge(t, db)
 		ctx := context.Background()
+		if err := db.Model(&model.Workspace{}).Where("id = ?", mgHereSup).UpdateColumn("archived_at", dbT0).Error; err != nil {
+			t.Fatal(err)
+		}
 		before, m := rowsKept(db), mergeRequest(t, r)
 		failEach(t, db, func() error { _, err := r.AccountMerges(ctx, amFrom, amTo, m.Apart); return err }, func(int) {})
 		failEach(t, db, func() error { return r.HoldAccountMove(ctx, m, time.Now().Add(time.Hour), allowed) }, func(int) {})
@@ -301,15 +313,25 @@ func TestMergeWorkspaces_IsAllOrNothing(t *testing.T) {
 				}
 			}
 		})
+		// Undone each time, so every one of its statements has its turn to fail.
+		undone := errors.New("undone")
+		failEach(t, db, func() error {
+			err := db.Transaction(func(tx *gorm.DB) error {
+				// A savepoint that fails says nothing, and none is made outside a test.
+				tx = tx.Session(&gorm.Session{DisableNestedTransaction: true})
+				return cmp.Or(NewWithAccounts(&mockDB{db: tx}, func() addon.Accounts { return keptAccounts }).(*repository).followMerges(ctx, amFrom), undone)
+			})
+			if errors.Is(err, undone) {
+				return nil
+			}
+			return err
+		}, func(int) {})
 		failEach(t, db, func() error { return r.(*repository).settleMoves(ctx, amFrom) }, func(int) {})
 		checkMerged(t, db, r, before)
 		failEach(t, db, func() error { _, err := r.MergedInto(ctx, mgThere, amTo); return err }, func(int) {})
 		failEach(t, db, func() error { _, err := r.ListMergedWorkspaces(ctx, amTo); return err }, func(int) {})
-		failEach(t, db, func() error { _, err := r.MergedWorkspaceIDs(ctx, amTo, 0); return err }, func(int) {})
-		if ids, err := r.MergedWorkspaceIDs(ctx, amTo, 0); err != nil || !slices.Equal(ids, []int64{mgThere, mgThereFork, mgThereSup}) {
-			t.Errorf("merged into the account's: %v, %v", ids, err)
-		}
-		if ids, err := r.MergedWorkspaceIDs(ctx, 0, mgHere); err != nil || !slices.Equal(ids, []int64{mgThere}) {
+		failEach(t, db, func() error { _, err := r.ListWorkspaceIDResets(ctx, time.Time{}); return err }, func(int) {})
+		if ids, err := r.MergedWorkspaceIDs(ctx, mgHere); err != nil || !slices.Equal(ids, []int64{mgThere}) {
 			t.Errorf("merged into the one: %v, %v", ids, err)
 		}
 	})
@@ -395,9 +417,14 @@ func TestMergeWorkspaces_OnlyWhatWasAgreed(t *testing.T) {
 	if err := move(); !errors.Is(err, ErrMergeNotKnown) {
 		t.Errorf("with an add-on that knows no merge: %v", err)
 	}
-	SetHooks([]addon.Hooks{{WorkspaceMoved: moved, WorkspaceMerged: func(*gorm.DB, int64, int64, int64) error { return no }}})
-	if err := move(); !errors.Is(err, no) {
-		t.Errorf("with an add-on that refuses: %v", err)
+	for name, h := range map[string]addon.Hooks{
+		"the merge": {WorkspaceMerged: func(*gorm.DB, int64, int64, int64) error { return no }},
+		"the move":  {AccountMoved: func(*gorm.DB, int64, int64) error { return no }},
+	} {
+		SetHooks([]addon.Hooks{h})
+		if err := move(); !errors.Is(err, no) {
+			t.Errorf("with an add-on that refuses %s: %v", name, err)
+		}
 	}
 	var told [][3]int64
 	SetHooks([]addon.Hooks{{WorkspaceMoved: moved, WorkspaceMerged: func(tx *gorm.DB, userID, workspaceID, otherID int64) error {
@@ -577,5 +604,10 @@ func TestMergeWorkspaces_RefusesALateTask(t *testing.T) {
 	runMerge(t, r)
 	if _, err := r.CreateTask(context.Background(), model.Task{ID: 1, UserID: amTo, WorkspaceID: mgThere, Title: "late", Status: "notstarted"}); !errors.Is(err, ErrNotFound) {
 		t.Errorf("a late task: %v", err)
+	}
+	// The scheduler read the schedule before the merge, and makes its run after.
+	run := model.Task{ID: 2, UserID: amTo, WorkspaceID: mgThere, ParentID: mgThere*10 + 2, Title: "late", Status: "notstarted"}
+	if made, err := r.SystemCreateCronRun(context.Background(), run); made || !errors.Is(err, ErrNotFound) || countRows(db, &model.Task{}, "id = 2") != 0 {
+		t.Errorf("a late run was made: %v, %v", made, err)
 	}
 }

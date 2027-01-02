@@ -73,6 +73,7 @@ func TestExportAccountData_IsOfOneAccountWithThePersonsSettings(t *testing.T) {
 					&model.Workspace{ID: id, UserID: account, Name: fmt.Sprintf("workspace of %d", account)},
 					&model.Task{ID: id, WorkspaceID: id, UserID: account, Title: fmt.Sprintf("task of %d", account)},
 					&model.Preset{ID: id, UserID: account, WorkspaceID: id, Name: fmt.Sprintf("preset of %d", account)},
+					&model.MergedWorkspace{OtherID: 10 + id, WorkspaceID: id, UserID: account, OtherDescription: "was another", Taken: `{"tasks":["a"]}`},
 				)
 			}
 			for _, r := range rows {
@@ -107,6 +108,9 @@ func TestExportAccountData_IsOfOneAccountWithThePersonsSettings(t *testing.T) {
 					len(rs.Tasks) != 1 || rs.Tasks[0].Title != fmt.Sprintf("task of %d", account) ||
 					len(rs.Presets) != 1 || rs.Presets[0].Name != fmt.Sprintf("preset of %d", account) {
 					t.Errorf("of %d: %+v, %+v, %+v", account, rs.Workspaces, rs.Tasks, rs.Presets)
+				}
+				if m := rs.MergedWorkspaces; len(m) != 1 || m[0].ID != 10+m[0].WorkspaceID || m[0].WorkspaceID != rs.Workspaces[0].ID || m[0].OtherDescription != "was another" || m[0].Taken != `{"tasks":["a"]}` {
+					t.Errorf("of %d: what was merged is %+v", account, m)
 				}
 			}
 		})
