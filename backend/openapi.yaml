@@ -5230,6 +5230,14 @@ components:
                 properties:
                   tasks: { type: array, items: { type: string } }
                   endedSchedules: { type: array, items: { type: string } }
+                  skills:
+                    type: array
+                    description: Those that got another name.
+                    items:
+                      type: object
+                      properties:
+                        from: { type: string }
+                        to: { type: string }
                   memories:
                     type: array
                     items:

@@ -7,6 +7,7 @@ package base
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -25,14 +26,80 @@ const (
 	indexMaxBytes = 16 << 10
 )
 
-// memoryLink is a link to another memory, its name with or without the ending.
-var memoryLink = regexp.MustCompile(`memory://([A-Za-z0-9-]+)(\.md)?`)
+// renames are the memories and skills of a merged workspace that got another
+// name, as what it says of them is to have it too.
+type renames struct{ memories, skills map[string]string }
+
+// renamable is a link to a memory, its name with or without the ending, or a
+// skill by its link or as /name.
+var renamable = regexp.MustCompile(`memory://[A-Za-z0-9-]+(\.md)?|skill://[A-Za-z0-9-]+|/[a-z0-9-]+`)
+
+// in is text with the new names.
+func (r renames) in(text string) string {
+	var b strings.Builder
+	done := 0
+	for _, at := range renamable.FindAllStringIndex(text, -1) {
+		found, to := text[at[0]:at[1]], ""
+		if name, ok := strings.CutPrefix(found, "memory://"); ok {
+			if to = r.memories[strings.ToLower(strings.TrimSuffix(name, ".md"))+".md"]; to != "" {
+				to = "memory://" + to
+			}
+		} else if name, ok := strings.CutPrefix(found, "skill://"); ok {
+			if to = r.skills[strings.ToLower(name)]; to != "" {
+				to = "skill://" + to
+			}
+		} else if to = r.skills[found[1:]]; to != "" && aWord(text, at[0], at[1]) {
+			to = "/" + to
+		} else {
+			to = ""
+		}
+		if to != "" {
+			b.WriteString(text[done:at[0]] + to)
+			done = at[1]
+		}
+	}
+	return b.String() + text[done:]
+}
+
+// aWord is whether text[from:to] stands by itself, so is no part of a path.
+func aWord(text string, from, to int) bool {
+	after := strings.TrimLeft(text[to:], ".,;:!?)\"'`*")
+	return (from == 0 || strings.ContainsRune(" \t\n(\"'`*", rune(text[from-1]))) && (after == "" || strings.ContainsRune(" \t\r\n", rune(after[0])))
+}
+
+// inTasks gives the new names to what the workspace is still to do.
+func (r renames) inTasks(tx *gorm.DB, workspaceID int64) error {
+	if len(r.memories)+len(r.skills) == 0 {
+		return nil
+	}
+	for _, m := range []any{&model.Task{}, &model.EventTrigger{}, &model.WorkflowStep{}} {
+		q := tx.Model(freshModel(m)).Select("id", "body").Where("workspace_id = ? AND body LIKE ?", workspaceID, "%/%")
+		if _, ok := m.(*model.Task); ok {
+			q = q.Where("status NOT IN ?", finishedStatuses)
+		}
+		var rows []struct {
+			ID   int64
+			Body string
+		}
+		if err := q.Order("id").Find(&rows).Error; err != nil {
+			return inTable(tx, m, err)
+		}
+		for _, row := range rows {
+			if body := r.in(row.Body); body != row.Body {
+				if err := tx.Model(freshModel(m)).Where("id = ?", row.ID).UpdateColumn("body", body).Error; err != nil {
+					return inTable(tx, m, err)
+				}
+			}
+		}
+	}
+	return nil
+}
 
 // mergeMemories gives w the memories of other, each under its name or, where w
 // has one of that name, under one that says it was merged, and saves what the
-// settings of other said. memory.md then has both indexes, or a link to the
+// settings of other said, adding to names what each is called now. memory.md then has both indexes, or a link to the
 // second where both are too long for one. A fork's memories are its parent's.
-func mergeMemories(tx *gorm.DB, w, other model.Workspace, nextID func() int64, now time.Time) ([]model.MergedMemory, error) {
+func mergeMemories(tx *gorm.DB, w, other model.Workspace, names renames, nextID func() int64, now time.Time) ([]model.MergedName, error) {
 	content := w.ContentID()
 	var mine, theirs []model.Memory
 	if err := tx.Where("workspace_id = ?", content).Find(&mine).Error; err != nil {
@@ -41,51 +108,43 @@ func mergeMemories(tx *gorm.DB, w, other model.Workspace, nextID func() int64, n
 	if err := tx.Where("workspace_id = ?", other.ID).Order("name").Find(&theirs).Error; err != nil {
 		return nil, err
 	}
-	names, held := map[string]bool{}, map[string]bool{}
+	used, held := map[string]bool{}, map[string]bool{}
 	index := model.Memory{UserID: w.UserID, WorkspaceID: content, Name: memoryIndex}
 	for _, m := range mine {
-		names[m.Name], held[m.Name] = true, true
+		used[m.Name], held[m.Name] = true, true
 		if m.Name == memoryIndex {
 			index = m
 		}
 	}
 	for _, m := range theirs {
-		names[m.Name] = true
+		used[m.Name] = true
 	}
 	free := func(name string) string {
 		to := name
-		for n := 1; names[to]; n++ {
+		for n := 1; used[to]; n++ {
 			suffix := "-merged.md"
 			if n > 1 {
 				suffix = fmt.Sprintf("-merged-%d.md", n)
 			}
 			to = strings.TrimRight(column.Fit(strings.TrimSuffix(name, ".md"), 32-len(suffix)), "-") + suffix
 		}
-		names[to] = true
+		used[to] = true
 		return to
 	}
-	renamed := map[string]string{}
+	renamed := names.memories
 	for _, m := range theirs {
 		// The index is joined to w's if it can be: a link to it is one to both.
 		if held[m.Name] && m.Name != memoryIndex {
 			renamed[m.Name] = free(m.Name)
 		}
 	}
-	relink := func(text string) string {
-		return memoryLink.ReplaceAllStringFunc(text, func(link string) string {
-			if to := renamed[strings.ToLower(strings.TrimSuffix(strings.TrimPrefix(link, "memory://"), ".md"))+".md"]; to != "" {
-				return "memory://" + to
-			}
-			return link
-		})
-	}
-	out, add := []model.MergedMemory{}, ""
+	out, add := []model.MergedName{}, ""
 	for _, m := range theirs {
 		if m.Name != memoryIndex || !held[memoryIndex] {
 			continue
 		}
 		heading := "\n\n## From the workspace merged into this one\n\n"
-		if text := relink(m.Content); len(index.Content)+len(heading)+len(text) <= indexMaxBytes {
+		if text := names.in(m.Content); len(index.Content)+len(heading)+len(text) <= indexMaxBytes {
 			add = heading + text
 			continue
 		}
@@ -93,11 +152,11 @@ func mergeMemories(tx *gorm.DB, w, other model.Workspace, nextID func() int64, n
 		add = "\n\n- [Index of the workspace merged into this one](memory://" + renamed[memoryIndex] + ")\n"
 	}
 	for _, m := range theirs {
-		to, text := m.Name, relink(m.Content)
+		to, text := m.Name, names.in(m.Content)
 		if renamed[to] != "" {
 			to = renamed[to]
 		}
-		out = append(out, model.MergedMemory{From: m.Name, To: to})
+		out = append(out, model.MergedName{From: m.Name, To: to})
 		if to == memoryIndex && held[memoryIndex] {
 			if err := tx.Where("id = ?", m.ID).Delete(&model.Memory{}).Error; err != nil {
 				return nil, err
@@ -119,7 +178,7 @@ func mergeMemories(tx *gorm.DB, w, other model.Workspace, nextID func() int64, n
 			return nil, err
 		}
 	}
-	if text := settingsLost(w, other, now); text != "" {
+	if text := settingsLost(w, other, names, now); text != "" {
 		name := free("settings-merged.md")
 		if err := tx.Create(&model.Memory{ID: nextID(), CreatedAt: now, UpdatedAt: now, UserID: w.UserID, WorkspaceID: content, Name: name, Content: text, Version: 1}).Error; err != nil {
 			return nil, err
@@ -140,11 +199,11 @@ func mergeMemories(tx *gorm.DB, w, other model.Workspace, nextID func() int64, n
 
 // settingsLost is what the settings of other said that those of w do not, "" for
 // nothing. A fork's note is its parent's.
-func settingsLost(w, other model.Workspace, now time.Time) string {
+func settingsLost(w, other model.Workspace, names renames, now time.Time) string {
 	var b strings.Builder
 	part := func(title, text, mine string) {
 		if strings.TrimSpace(text) != "" && text != mine {
-			fmt.Fprintf(&b, "\n## %s\n\n%s\n", title, text)
+			fmt.Fprintf(&b, "\n## %s\n\n%s\n", title, names.in(text))
 		}
 	}
 	part("Description", other.Description, w.Description)
@@ -152,6 +211,12 @@ func settingsLost(w, other model.Workspace, now time.Time) string {
 		part("Self-learning note", other.SelfLearningLoopNote, w.SelfLearningLoopNote)
 	}
 	part("Folder on its machine", other.WorkingDirectory, w.WorkingDirectory)
+	var skills []string
+	for from, to := range names.skills {
+		skills = append(skills, "- "+from+" is "+to+" here\n")
+	}
+	slices.Sort(skills)
+	part("Skills that got another name", strings.Join(skills, ""), "")
 	if b.Len() == 0 {
 		return ""
 	}

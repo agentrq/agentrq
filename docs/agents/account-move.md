@@ -53,3 +53,7 @@
   its row goes only with the workspace it names.
 - **What follows a merge asks for the workspace as it writes**: that one may be
   given a new id, or be deleted, before all has followed.
+- **A memory or skill that gets another name gets it in all that is still to
+  run** (`renames.inTasks`). Otherwise a schedule loads the other project's.
+- **What waits in an archived workspace is paused when it is merged with one in
+  use**, or a schedule nobody thinks of any more runs again.

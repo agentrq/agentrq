@@ -31,14 +31,16 @@ type MergedWorkspace struct {
 type MergedContents struct {
 	// Tasks are its tasks and schedules, and EndedSchedules those of them that
 	// the other had exactly alike. Ids are the API's.
-	Tasks          []string       `json:"tasks"`
-	EndedSchedules []string       `json:"endedSchedules"`
-	Memories       []MergedMemory `json:"memories"`
+	Tasks          []string `json:"tasks"`
+	EndedSchedules []string `json:"endedSchedules"`
+	// Skills are those that got another name.
+	Skills   []MergedName `json:"skills"`
+	Memories []MergedName `json:"memories"`
 }
 
-// MergedMemory is a memory and the name it has now, which is memory.md for an
-// index that was written into the other's.
-type MergedMemory struct {
+// MergedName is a skill or a memory and the name it has now, which is memory.md
+// for an index that was written into the other's.
+type MergedName struct {
 	From string `json:"from"`
 	To   string `json:"to"`
 }

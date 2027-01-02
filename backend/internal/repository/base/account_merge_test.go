@@ -32,6 +32,13 @@ const (
 	mgApartHere, mgApartThere         = int64(120), int64(220)
 )
 
+// mgSays names a memory and a skill that both workspaces have, and what only
+// looks like them; mgSaysNow is that of the one taken in.
+const (
+	mgSays    = "/fix by memory://notes, skill://fix/a.md (/fix), not /app/fix, /fix/b or /fixed. /fix."
+	mgSaysNow = "/fix-2 by memory://notes-merged.md, skill://fix-2/a.md (/fix-2), not /app/fix, /fix/b or /fixed. /fix-2."
+)
+
 // seedMerge has two accounts with a workspace "site", forked, a supervisor and
 // a shared one each, and in every one of them what a workspace has.
 func seedMerge(t *testing.T, db *gorm.DB) Repository {
@@ -70,15 +77,15 @@ func seedMerge(t *testing.T, db *gorm.DB) Repository {
 			&model.Task{ID: own, UserID: w.UserID, WorkspaceID: w.ID, Title: "t", Status: "ongoing", Assignee: "agent", CreatedByWorkspaceID: w.ID, CreatedAt: dbT0, UpdatedAt: dbT0,
 				Attachments: datatypes.JSON(`[{"id":"f","url":"/storage/artifacts/w-` + b62(content) + `/` + b62(own) + `/f"}]`)},
 			&model.Task{ID: own + 1, UserID: w.UserID, WorkspaceID: w.ID, Title: "every day", Body: "go", Status: "cron", CronSchedule: "0 9 * * *", Assignee: "agent"},
-			&model.Task{ID: own + 2, UserID: w.UserID, WorkspaceID: w.ID, Title: "of " + b62(w.ID), Status: "cron", CronSchedule: "0 9 * * *", Assignee: "agent"},
+			&model.Task{ID: own + 2, UserID: w.UserID, WorkspaceID: w.ID, Title: "of " + b62(w.ID), Body: mgSays, Status: "cron", CronSchedule: "0 9 * * *", Assignee: "agent"},
 			&model.Task{ID: own + 3, UserID: w.UserID, WorkspaceID: w.ID, Title: "every day", Status: "notstarted", Assignee: "agent", ParentID: own + 1, CreatedAt: dbT0},
 			&model.Message{ID: next(), TaskID: own, UserID: w.UserID, ByWorkspaceID: w.ID, Text: "hi"},
 			&model.ToolCall{ID: next(), TaskID: own, WorkspaceID: w.ID},
 			&model.TaskStateTransition{ID: next(), TaskID: own, WorkspaceID: w.ID, UserID: w.UserID, ByWorkspaceID: w.ID, ToState: model.TaskStateOngoing},
 			&model.TaskLatency{TaskID: own, WorkspaceID: w.ID, UserID: w.UserID},
 			&model.TaskAgentSession{ID: own},
-			&model.EventTrigger{ID: next(), UserID: w.UserID, WorkspaceID: w.ID, EventID: event, Title: "T"},
-			&model.WorkflowStep{ID: next(), UserID: w.UserID, WorkspaceID: w.ID, WorkflowID: event, EventID: event, Title: "S"},
+			&model.EventTrigger{ID: next(), UserID: w.UserID, WorkspaceID: w.ID, EventID: event, Title: "T", Body: mgSays},
+			&model.WorkflowStep{ID: next(), UserID: w.UserID, WorkspaceID: w.ID, WorkflowID: event, EventID: event, Title: "S", Body: mgSays},
 			&model.PanoDocTask{ID: next(), DocID: 1, TaskID: own, WorkspaceID: w.ID, UserID: w.UserID},
 			&model.Session{ID: next(), UserID: w.UserID, WorkspaceID: w.ID, MachineID: machine, Status: "exited"},
 			&model.PushSubscription{ID: next(), UserID: w.UserID, WorkspaceID: w.ID, Endpoint: "browser"},
@@ -94,6 +101,7 @@ func seedMerge(t *testing.T, db *gorm.DB) Repository {
 			&model.Memory{ID: next(), UserID: w.UserID, WorkspaceID: w.ID, Name: "m" + strings.ToLower(b62(w.ID)) + ".md", Content: "memory://notes", Version: 1},
 			&model.Preset{ID: next(), UserID: w.UserID, WorkspaceID: w.ID, Name: "review", Body: b62(w.ID)},
 			&model.WorkspaceSkill{ID: next(), UserID: w.UserID, WorkspaceID: w.ID, SkillID: skill},
+			&model.Skill{ID: next(), UserID: w.UserID, WorkspaceID: w.ID, Name: "fix"},
 			&model.ForkFolder{UserID: w.UserID, WorkspaceID: w.ID, MachineID: machine},
 			&model.SiteShare{ID: next(), UserID: w.UserID, WorkspaceID: w.ID, Origin: "https://" + b62(w.ID)},
 			&model.SlackWorkspaceLink{WorkspaceID: w.ID, SlackChannelID: "C" + b62(w.ID), AccessToken: "t" + b62(w.ID)},
@@ -167,7 +175,7 @@ func TestMergeWorkspaces(t *testing.T) {
 			t.Fatalf("the list is %+v, want %+v", got, want)
 		}
 		out := runMerge(t, r)
-		if !slices.Equal(out.Merged, want) || len(out.SlackLinks) != 2 || out.DeletedWorkspaceID != 0 || out.RenamedWorkspaceID != 0 {
+		if !slices.Equal(out.Merged, want) || len(out.SlackLinks) != 2 || !slices.Equal(out.Forks, []int64{mgThereFork, mgThereOnly}) || out.DeletedWorkspaceID != 0 || out.RenamedWorkspaceID != 0 {
 			t.Errorf("answered %+v", out)
 		}
 		checkMerged(t, db, r, before)
@@ -227,6 +235,19 @@ func checkMerged(t *testing.T, db *gorm.DB, r Repository, before map[string]int6
 		t.Errorf("the workspace is %+v, and the other's fork %+v", site, fork)
 	}
 
+	// Its folder is on the other's machine.
+	if fork.MadeFromDirectory != "/b" {
+		t.Errorf("the other's fork is made from %q", fork.MadeFromDirectory)
+	}
+	// What is still to do names the memory and the skill it named.
+	for what, m := range map[string]any{"task": &model.Task{}, "trigger": &model.EventTrigger{}, "step": &model.WorkflowStep{}} {
+		for body, want := range map[string]int64{mgSays: 1, mgSaysNow: 1} {
+			if n := countRows(db, m, "workspace_id = ? AND body = ?", mgHere, body); n != want {
+				t.Errorf("%d rows of a %s say %q, want %d", n, what, body, want)
+			}
+		}
+	}
+
 	memories := map[string]string{}
 	var all []model.Memory
 	db.Where("workspace_id = ?", mgHere).Find(&all)
@@ -243,7 +264,7 @@ func checkMerged(t *testing.T, db *gorm.DB, r Repository, before map[string]int6
 		memories["m"+strings.ToLower(b62(mgThere))+".md"] != "memory://notes-merged.md" {
 		t.Errorf("the memories are %v", memories)
 	}
-	for _, say := range []string{"of b", "note b", "/b"} {
+	for _, say := range []string{"of b", "note b", "/b", "- fix is fix-2 here"} {
 		if !strings.Contains(memories["settings-merged.md"], say) {
 			t.Errorf("the other's settings are kept as %q, without %q", memories["settings-merged.md"], say)
 		}
@@ -279,8 +300,8 @@ func checkMerged(t *testing.T, db *gorm.DB, r Repository, before map[string]int6
 	}
 	var taken model.MergedContents
 	if err := json.Unmarshal([]byte(records[0].Taken), &taken); err != nil || records[0].OtherDescription != "of b" || records[0].Description != "of a" ||
-		len(taken.Tasks) != 4 || !slices.Equal(taken.EndedSchedules, []string{b62(mgThere*10 + 1)}) ||
-		!slices.Contains(taken.Memories, model.MergedMemory{From: "notes.md", To: "notes-merged.md"}) {
+		len(taken.Tasks) != 4 || !slices.Equal(taken.Skills, []model.MergedName{{From: "fix", To: "fix-2"}}) || !slices.Equal(taken.EndedSchedules, []string{b62(mgThere*10 + 1)}) ||
+		!slices.Contains(taken.Memories, model.MergedName{From: "notes.md", To: "notes-merged.md"}) {
 		t.Errorf("the record is %+v, %+v: %v", records[0], taken, err)
 	}
 }
@@ -523,7 +544,7 @@ func TestMergeMemories(t *testing.T) {
 			for name, text := range tc.theirs {
 				mustCreate(t, db, &model.Memory{ID: next(), UserID: 1, WorkspaceID: other.ID, Name: name, Content: text, Version: 1})
 			}
-			moved, err := mergeMemories(db, w, other, next, now)
+			moved, err := mergeMemories(db, w, other, renames{memories: map[string]string{}}, next, now)
 			if err != nil || len(moved) != len(tc.theirs) {
 				t.Fatalf("moved %+v: %v", moved, err)
 			}
@@ -546,7 +567,7 @@ func TestMergeMemories(t *testing.T) {
 	}
 	// Settings alone make an index too.
 	w, other := model.Workspace{ID: 2000, UserID: 1}, model.Workspace{ID: 2001, UserID: 1, Name: "site", Description: "theirs"}
-	if _, err := mergeMemories(db, w, other, next, now); err != nil {
+	if _, err := mergeMemories(db, w, other, renames{memories: map[string]string{}}, next, now); err != nil {
 		t.Fatal(err)
 	}
 	var index model.Memory
@@ -605,9 +626,98 @@ func TestMergeWorkspaces_RefusesALateTask(t *testing.T) {
 	if _, err := r.CreateTask(context.Background(), model.Task{ID: 1, UserID: amTo, WorkspaceID: mgThere, Title: "late", Status: "notstarted"}); !errors.Is(err, ErrNotFound) {
 		t.Errorf("a late task: %v", err)
 	}
+	// One that waits for a task which is in the other workspace by now.
+	late := model.Task{ID: 3, UserID: amTo, WorkspaceID: mgThere, Title: "late", Status: "notstarted", BlockerTaskIDs: []int64{mgThere * 10}}
+	if _, err := r.CreateTask(context.Background(), late); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a late task that waits: %v", err)
+	}
 	// The scheduler read the schedule before the merge, and makes its run after.
 	run := model.Task{ID: 2, UserID: amTo, WorkspaceID: mgThere, ParentID: mgThere*10 + 2, Title: "late", Status: "notstarted"}
 	if made, err := r.SystemCreateCronRun(context.Background(), run); made || !errors.Is(err, ErrNotFound) || countRows(db, &model.Task{}, "id = 2") != 0 {
 		t.Errorf("a late run was made: %v, %v", made, err)
+	}
+}
+
+// An archived workspace's schedules and waiting tasks don't start because the
+// other is in use, whichever of the two it is.
+func TestMergeWorkspaces_PausesWhatAnArchivedOneHad(t *testing.T) {
+	waiting := []string{"cron", "notstarted"}
+	for _, archived := range []int64{mgHere, mgThere} {
+		db, _ := crudDB(t)
+		r := seedMerge(t, db)
+		// Only the one of this round is archived.
+		if err := db.Model(&model.Workspace{}).Where("id IN ?", []int64{mgHere, mgThere}).UpdateColumn("archived_at", nil).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Model(&model.Workspace{}).Where("id = ?", archived).UpdateColumn("archived_at", time.Now()).Error; err != nil {
+			t.Fatal(err)
+		}
+		var ids []int64
+		if err := db.Model(&model.Task{}).Where("workspace_id = ? AND (status = 'cron' OR status IN ? AND assignee = ?)", archived, []string{"notstarted", "ongoing"}, "agent").Pluck("id", &ids).Error; err != nil {
+			t.Fatal(err)
+		}
+		other := countRows(db, &model.Task{}, "workspace_id = ? AND status = ?", mgHere+mgThere-archived, "cron")
+		runMerge(t, r)
+		if n := countRows(db, &model.Task{}, "id IN ? AND status IN ?", ids, waiting); len(ids) == 0 || n != 0 {
+			t.Errorf("%d archived: %d of %d still wait to run", archived, n, len(ids))
+		}
+		if n := countRows(db, &model.Task{}, "id IN ? AND status = ?", ids, pausedStatus); n == 0 {
+			t.Errorf("%d archived: nothing is paused", archived)
+		}
+		if n := countRows(db, &model.Task{}, "workspace_id = ? AND status = ?", mgHere, "cron"); n != other {
+			t.Errorf("%d archived: %d schedules run, want the %d of the one in use", archived, n, other)
+		}
+	}
+}
+
+func TestAllowsMore(t *testing.T) {
+	tools := func(all bool, list string) model.Workspace {
+		return model.Workspace{AllowAllCommands: all, AutoAllowedTools: []byte(list)}
+	}
+	for i, tc := range []struct {
+		w, other model.Workspace
+		want     bool
+	}{
+		{tools(true, ""), tools(false, ""), true},
+		{tools(true, ""), tools(true, ""), false},
+		{tools(false, `["Bash"]`), tools(true, ""), false},
+		{tools(false, `["Bash","Read"]`), tools(false, `["Read"]`), true},
+		{tools(false, `["Read"]`), tools(false, `["Bash","Read"]`), false},
+		{tools(false, ""), tools(false, ""), false},
+	} {
+		if got := allowsMore(tc.w, tc.other); got != tc.want {
+			t.Errorf("%d: %v", i, got)
+		}
+	}
+}
+
+// What the other's agent was at is not ended, though the schedule it is of is.
+func TestMergeWorkspaces_KeepsARunUnderWay(t *testing.T) {
+	db, _ := crudDB(t)
+	r := seedMerge(t, db)
+	run := mgThere*10 + 3
+	if err := db.Model(&model.Task{}).Where("id = ?", run).UpdateColumn("status", "ongoing").Error; err != nil {
+		t.Fatal(err)
+	}
+	runMerge(t, r)
+	if countRows(db, &model.Task{}, "id = ? AND status = ?", run, "notstarted") != 1 {
+		t.Error("the run under way does not wait for the agent")
+	}
+}
+
+// Once a fork is merged into its parent, what was merged into the fork before is
+// in the parent.
+func TestMergeWorkspaces_ThenItsFork(t *testing.T) {
+	db, _ := crudDB(t)
+	r := seedMerge(t, db)
+	runMerge(t, r)
+	if err := db.Model(&model.Task{}).Where("workspace_id = ?", mgHereFork).UpdateColumn("status", "completed").Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.MergeForkIntoParent(context.Background(), mgHereFork, mgHere); err != nil {
+		t.Fatal(err)
+	}
+	if into, err := r.MergedInto(context.Background(), mgThereFork, amTo); err != nil || into != mgHere {
+		t.Errorf("the fork's id leads to %d: %v", into, err)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"maps"
 	"slices"
 	"time"
 
@@ -129,7 +130,6 @@ func sameNamed(workspaces []model.Workspace, from, to int64) []model.WorkspaceMe
 	return out
 }
 
-func archived(w model.Workspace) int {
 // allowsMore is whether w's agent runs something without asking that other's
 // asks for.
 func allowsMore(w, other model.Workspace) bool {
@@ -143,6 +143,7 @@ func allowsMore(w, other model.Workspace) bool {
 	return slices.ContainsFunc(mine, func(tool string) bool { return !slices.Contains(theirs, tool) })
 }
 
+func archived(w model.Workspace) int {
 	if w.ArchivedAt != nil {
 		return 1
 	}
@@ -202,12 +203,12 @@ func mergeWorkspace(tx *gorm.DB, out *model.MovedAccount, w, other model.Workspa
 	if err := restartTasks(tx, []int64{other.ID}); err != nil {
 		return err
 	}
-	var tasks []int64
 	if inUse && other.ArchivedAt != nil {
 		if err := pauseWaiting(tx, other.ID, now); err != nil {
 			return err
 		}
 	}
+	var tasks []int64
 	if err := tx.Model(&model.Task{}).Where("workspace_id = ?", other.ID).Order("id").Pluck("id", &tasks).Error; err != nil {
 		return err
 	}
@@ -217,13 +218,6 @@ func mergeWorkspace(tx *gorm.DB, out *model.MovedAccount, w, other model.Workspa
 	if err := tx.Where("id IN (?)", tx.Model(&model.Task{}).Select("id").Where("workspace_id = ?", other.ID)).Delete(&model.TaskAgentSession{}).Error; err != nil {
 		return err
 	}
-	ended, err := endSchedulesAlike(tx, w.ID, other.ID, now)
-	if err != nil {
-		return err
-	}
-	for _, id := range ended {
-		taken.EndedSchedules = append(taken.EndedSchedules, monoflake.ID(id).String())
-	}
 	if err := keepOneConnection(tx, out, w.ID, other.ID); err != nil {
 		return err
 	}
@@ -232,15 +226,27 @@ func mergeWorkspace(tx *gorm.DB, out *model.MovedAccount, w, other model.Workspa
 			return err
 		}
 	}
+	renamed := renames{memories: map[string]string{}, skills: map[string]string{}}
 	for _, k := range takenKeys {
+		to := map[string]string{}
 		switch k.model.(type) {
-		case *model.Preset, *model.Skill:
-			if err := k.freeInWorkspace(tx, w.ID, other.ID); err != nil {
-				return inTable(tx, k.model, err)
-			}
+		case *model.Preset:
+		case *model.Skill:
+			to = renamed.skills
+		default:
+			continue
+		}
+		if err := k.freeInWorkspace(tx, w.ID, other.ID, to); err != nil {
+			return inTable(tx, k.model, err)
 		}
 	}
-	if taken.Memories, err = mergeMemories(tx, w, other, m.NextID, now); err != nil {
+	for _, from := range slices.Sorted(maps.Keys(renamed.skills)) {
+		taken.Skills = append(taken.Skills, model.MergedName{From: from, To: renamed.skills[from]})
+	}
+	if taken.Memories, err = mergeMemories(tx, w, other, renamed, m.NextID, now); err != nil {
+		return err
+	}
+	if err := renamed.inTasks(tx, other.ID); err != nil {
 		return err
 	}
 	for _, t := range workspaceIDTables {
@@ -336,7 +342,7 @@ func (k takenKey) freeInWorkspace(tx *gorm.DB, w, other int64, renamed map[strin
 		for n := 2; names[to]; n++ {
 			to = k.numbered(row.Name, n)
 		}
-		names[to] = true
+		names[to], renamed[row.Name] = true, to
 		if err := tx.Model(freshModel(k.model)).Where("id = ?", row.ID).UpdateColumn("name", to).Error; err != nil {
 			return err
 		}
