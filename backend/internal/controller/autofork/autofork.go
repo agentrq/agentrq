@@ -41,6 +41,9 @@ const (
 	defaultRemember  = time.Minute
 	undoTries        = 10
 	defaultUndoPause = time.Minute
+
+	// Well past the longest a fork is without its task while it is made.
+	leftAfter = 2 * time.Minute
 )
 
 // err is an error known by its text alone.
@@ -58,6 +61,7 @@ type (
 		GetWorkspace(ctx context.Context, req entity.GetWorkspaceRequest) (*entity.GetWorkspaceResponse, error)
 		ActiveSessionsForWorkspace(ctx context.Context, req entity.ActiveSessionRequest) (*entity.ActiveSessionsResponse, error)
 		ForkWorkspace(ctx context.Context, req entity.ForkWorkspaceRequest) (*entity.ForkWorkspaceResponse, error)
+		ForksWithoutTheirTask(ctx context.Context, before time.Time) ([]entity.Workspace, error)
 		MoveTask(ctx context.Context, req entity.MoveTaskRequest) (*entity.MoveTaskResponse, error)
 		UpdateTaskStatus(ctx context.Context, req entity.UpdateTaskStatusRequest) (*entity.UpdateTaskStatusResponse, error)
 	}
@@ -267,7 +271,7 @@ func (f *Forker) fork(ctx, limited context.Context, userID string, t entity.Task
 	if err := f.Launcher.CheckInFork(limited, userID, monoflake.ID(parentID).String(), s); err != nil {
 		return t, err
 	}
-	made, err := f.Crud.ForkWorkspace(limited, entity.ForkWorkspaceRequest{UserID: userID, WorkspaceID: parentID, Name: crud.KebabName(t.Title)})
+	made, err := f.Crud.ForkWorkspace(limited, entity.ForkWorkspaceRequest{UserID: userID, WorkspaceID: parentID, Name: crud.KebabName(t.Title), AwaitsTask: true})
 	if err != nil {
 		return t, err
 	}
@@ -316,7 +320,7 @@ func (f *Forker) undo(ctx context.Context, userID string, forkID int64) {
 	for left := undoTries; ; left-- {
 		// The last one leaves the folder: its machine may be away.
 		_, err := f.Merger.Merge(ctx, entity.MergeForkRequest{UserID: userID, WorkspaceID: forkID, DeleteFolder: left > 1})
-		if err == nil {
+		if err == nil || errors.Is(err, base.ErrNotFound) { // TakeBackLeft was first
 			return
 		}
 		if left == 1 {
@@ -324,6 +328,31 @@ func (f *Forker) undo(ctx context.Context, userID string, forkID int64) {
 			return
 		}
 		time.Sleep(pause)
+	}
+}
+
+// TakeBackLeft takes back the forks that never got their task, as when the
+// server was killed while it made them. One whose machine is away stays until
+// that is back: nothing else would find its agent and folder again.
+func (f *Forker) TakeBackLeft(ctx context.Context) {
+	forks, err := f.Crud.ForksWithoutTheirTask(ctx, time.Now().Add(-leftAfter))
+	if err != nil {
+		zlog.Warn().Err(err).Msg("[autofork] could not look for forks left empty")
+		return
+	}
+	for _, w := range forks {
+		if ctx.Err() != nil {
+			return
+		}
+		log := zlog.With().Int64("workspace_id", w.ID).Logger()
+		// Half a merge would leave the folder with nothing that names it.
+		rq := entity.MergeForkRequest{UserID: monoflake.ID(w.UserID).String(), WorkspaceID: w.ID, DeleteFolder: true}
+		switch _, err := f.Merger.Merge(context.WithoutCancel(ctx), rq); {
+		case err == nil:
+			log.Info().Msg("[autofork] took back a fork that never got its task")
+		case !errors.Is(err, base.ErrNotFound): // else another server was first
+			log.Debug().Err(err).Msg("[autofork] a fork that never got its task is not taken back yet")
+		}
 	}
 }
 

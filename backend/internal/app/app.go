@@ -1162,6 +1162,7 @@ func New(cfg Config) (*App, error) {
 	launcher = newLauncher(cfg, deployment, crudCtrl, mcpManager, machineRegistry, tokenSvc)
 	launcher.Number = numbers.Read
 	taskForks.Launcher, taskForks.Merger = launcher, forkMerger
+	jobs = append(jobs, startForkSweep(jobsCtx, taskForks, forkSweepInterval, forkSweepJitter))
 
 	// Both authorization endpoints share one metadata cache and fetch budget.
 	cimd := auth.NewCIMDResolver()

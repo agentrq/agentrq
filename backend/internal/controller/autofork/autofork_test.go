@@ -66,10 +66,16 @@ type fake struct {
 	left        *agentlink.CutTurn
 	closed      *agentlink.CutTurn
 
-	moved    bool          // the task is in the fork, whatever moveErr says
-	holds    int           // how often the task is held now
-	launches chan struct{} // the launch waits for it, or for its context
-	merges   []bool        // whether each merge deletes the folder
+	moved    bool               // the task is in the fork, whatever moveErr says
+	holds    int                // how often the task is held now
+	launches chan struct{}      // the launch waits for it, or for its context
+	merges   []bool             // whether each merge deletes the folder
+	awaits   bool               // the fork was asked for as one made for a task
+	empty    []entity.Workspace // the forks left without their task
+	emptyErr error
+	before   time.Time // the forks left were asked for as made before it
+	mergeOf  []entity.MergeForkRequest
+	merging  func()
 }
 
 func (f *fake) HoldTask(int64, string, int64) func() {
@@ -126,8 +132,13 @@ func (f *fake) ActiveSessionsForWorkspace(_ context.Context, req entity.ActiveSe
 
 func (f *fake) ForkWorkspace(_ context.Context, req entity.ForkWorkspaceRequest) (*entity.ForkWorkspaceResponse, error) {
 	f.step("fork " + monoflake.ID(req.WorkspaceID).String())
-	f.name = req.Name
+	f.name, f.awaits = req.Name, req.AwaitsTask
 	return &entity.ForkWorkspaceResponse{Workspace: entity.Workspace{ID: newFork}}, f.forkErr
+}
+
+func (f *fake) ForksWithoutTheirTask(_ context.Context, before time.Time) ([]entity.Workspace, error) {
+	f.before = before
+	return f.empty, f.emptyErr
 }
 
 func (f *fake) MoveTask(_ context.Context, req entity.MoveTaskRequest) (*entity.MoveTaskResponse, error) {
@@ -173,7 +184,10 @@ func (f *fake) LaunchInFork(ctx context.Context, _, fork string, s entity.Sessio
 func (f *fake) Merge(_ context.Context, rq entity.MergeForkRequest) (*entity.MergeForkResponse, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.merges = append(f.merges, rq.DeleteFolder)
+	f.merges, f.mergeOf = append(f.merges, rq.DeleteFolder), append(f.mergeOf, rq)
+	if f.merging != nil {
+		f.merging()
+	}
 	return &entity.MergeForkResponse{}, f.mergeErr
 }
 
@@ -259,6 +273,9 @@ func TestTake_ForksForABusyAgent(t *testing.T) {
 		t.Fatalf("Take = %+v, %v; want the task in the fork", got, taken)
 	}
 	wantSteps(t, f, "check "+id(parentID)+" s1", "fork "+id(parentID), "launch "+id(newFork)+" s1", "move")
+	if !f.awaits {
+		t.Error("the fork is not marked as made for a task: killed here, a server would leave it for good")
+	}
 	if f.name != "fix-the-poller" || f.askedFor != "claude-code" || f.closed != f.left {
 		t.Errorf("name %q, agent %q, closed %v", f.name, f.askedFor, f.closed)
 	}
@@ -587,6 +604,64 @@ func TestUndo_DefaultPause(t *testing.T) {
 	fk := forker(f)
 	fk.UndoPause = 0
 	fk.undo(context.Background(), userID, newFork)
+	wantMerges(t, f, true)
+}
+
+// Taken back by TakeBackLeft meanwhile, a fork is not tried for again.
+func TestUndo_AForkAlreadyGone(t *testing.T) {
+	f := busyAgent()
+	f.mergeErr = base.ErrNotFound
+	log := logged(t)
+	forker(f).undo(context.Background(), userID, newFork)
+	wantMerges(t, f, true)
+	if log.Len() != 0 {
+		t.Errorf("logged %q", log)
+	}
+}
+
+// Every fork left without its task is taken back with its folder, by its own
+// account; one that cannot be yet is left for the next time.
+func TestTakeBackLeft(t *testing.T) {
+	two := []entity.Workspace{{ID: newFork, UserID: 100}, {ID: 31, UserID: 101}}
+	all := []entity.MergeForkRequest{{UserID: userID, WorkspaceID: newFork, DeleteFolder: true}, {UserID: id(101), WorkspaceID: 31, DeleteFolder: true}}
+	for name, tc := range map[string]struct {
+		change func(*fake)
+		want   []entity.MergeForkRequest
+		log    string
+	}{
+		"taken back":             {func(*fake) {}, all, "took back a fork"},
+		"the machine is away":    {func(f *fake) { f.mergeErr = errDown }, all, "not taken back yet"},
+		"another server's":       {func(f *fake) { f.mergeErr = base.ErrNotFound }, all, ""},
+		"the forks are not read": {func(f *fake) { f.emptyErr = errDown }, nil, "could not look"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := busyAgent()
+			f.empty = two
+			tc.change(f)
+			log := logged(t)
+			start := time.Now()
+			forker(f).TakeBackLeft(context.Background())
+			if !slices.Equal(f.mergeOf, tc.want) {
+				t.Errorf("merged %+v, want %+v", f.mergeOf, tc.want)
+			}
+			if got := log.String(); !strings.Contains(got, tc.log) || tc.log == "" && got != "" {
+				t.Errorf("logged %q, want %q", got, tc.log)
+			}
+			// One still being made is none that was left.
+			if age := start.Sub(f.before); age < defaultForkLimit+2*writeLimit || age > leftAfter {
+				t.Errorf("asked for forks %v old", age)
+			}
+		})
+	}
+}
+
+// A server that stops ends the merge it is in, and begins no other.
+func TestTakeBackLeft_AServerThatStops(t *testing.T) {
+	f := busyAgent()
+	f.empty = []entity.Workspace{{ID: newFork, UserID: 100}, {ID: 31, UserID: 100}}
+	ctx, stop := context.WithCancel(context.Background())
+	f.merging = stop
+	forker(f).TakeBackLeft(ctx)
 	wantMerges(t, f, true)
 }
 
