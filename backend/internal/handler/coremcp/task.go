@@ -90,7 +90,7 @@ func (s *WorkspaceServer) taskActions() []mcpevent.ToolAction {
 			WithExample(`{"workspaceId": "0ZzhYQG2qtl", "taskId": "0kGogHmaqvZ", "messagesSince": "2026-10-26T09:00:00Z"}`).
 			ReadOnly(),
 		mcpevent.NewToolAction("messages", "Read a task's conversation: its text messages, oldest first, with the task's status and updatedAt.", s.handleTaskMessages).
-			WithDetails("Each message has its id, createdAt, sender (human or agent), text and attachment names; an agent's question to the human is one. Tool calls, permission requests and the agent's thoughts, usage and notices are left out. limit (default 5, at most 100) keeps the newest. since, a message id or an RFC3339 time, keeps the messages after it: pass the id of the last one you read to poll for news. before, the same, keeps those before it: pass the id of the oldest you have to page back. total says how many matched, hasMore whether the limit left older ones out. maxChars cuts each text to that many characters, marking the cut, to skim.").
+			WithDetails("Each message has its id, createdAt, sender (human or agent), text and attachment names; an agent's question to the human is one. ui: true marks one the human saw as a card, its text saying the same in short. Tool calls, permission requests, the agent's thoughts, usage and notices, and the line that marks a hand-off to another agent are left out. limit (default 5, at most 100) keeps the newest. since, a message id or an RFC3339 time, keeps the messages after it: pass the id of the last one you read to poll for news. before, the same, keeps those before it: pass the id of the oldest you have to page back. total says how many matched, hasMore whether the limit left older ones out. maxChars cuts each text to that many characters, marking the cut, to skim.").
 			WithExample(`{"workspaceId": "0ZzhYQG2qtl", "taskId": "0kGogHmaqvZ", "since": "0kGoh3Xr2Pa", "maxChars": 500}`).
 			ReadOnly(),
 		mcpevent.NewToolAction("changes", "List the tasks that changed after a time: a status change or new messages, one short line each.", s.handleTaskChanges).
@@ -349,14 +349,16 @@ func withoutCards(msgs []entity.Message) []entity.Message {
 }
 
 // textMessages keeps what was said in a task's thread, oldest first: plain
-// messages, and an agent's questions to the human. The rest is the agent at
-// work: permission requests, thoughts, usage and notices.
+// messages, those with a card, and an agent's questions to the human. The rest
+// is the agent at work, permission requests, thoughts, usage and notices, and
+// the line that marks a hand-off. pgConversation in the repository is the same
+// rule in SQL.
 func textMessages(msgs []entity.Message) []entity.Message {
 	var out []entity.Message
 	for _, m := range msgs {
 		meta, _ := m.Metadata.(map[string]any)
 		switch meta["type"] {
-		case nil, "", "elicitation_request":
+		case nil, "", mcpevent.MessageTypeA2UI, "elicitation_request":
 			out = append(out, m)
 		}
 	}
@@ -386,7 +388,7 @@ func cardWaits(t entity.Task, now time.Time, types ...string) bool {
 // replyState answers whether a task awaits a reply, from its status and its
 // messages, or any subset of them holding its pending requests and its
 // conversation's newest message: yes while it waits for a person on a card, or
-// when that newest message is a plain agent message ending in "?".
+// when that newest message is an agent's, no elicitation, ending in "?".
 // awaitingReplyClause in the repository is the same rule in SQL; now is the
 // time a list was filtered at.
 func replyState(t entity.Task, now time.Time) entity.TaskReplyState {

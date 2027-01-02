@@ -15,24 +15,24 @@ import (
 // card (data/card's rule), or when the newest message of its conversation is a
 // plain agent message ending in "?", trailing spaces, tabs and line breaks
 // aside. The conversation is what the supervisor's messages action reads:
-// plain messages and elicitations, never the agent's thoughts, usage or
-// notices. coremcp's replyState is the same rule in Go, over the messages
-// awaitingReplyMessages loads.
+// plain messages, those with a card (a2ui) and elicitations, never the
+// agent's thoughts, usage or notices. coremcp's replyState is the same rule in
+// Go, over the messages awaitingReplyMessages loads.
 const (
 	pgAwaitingReply = "((tasks.status NOT IN ('completed', 'rejected') AND EXISTS (SELECT 1 FROM messages WHERE messages.task_id = tasks.id AND " + pgPendingCard + "))" +
 		" OR EXISTS (SELECT 1 FROM messages q WHERE q.id = (SELECT MAX(c.id) FROM messages c WHERE c.task_id = tasks.id AND " + pgConversation + ")" +
-		" AND q.sender = 'agent' AND COALESCE(q.metadata->>'type', '') = ''" +
+		" AND q.sender = 'agent' AND COALESCE(q.metadata->>'type', '') IN ('', 'a2ui')" +
 		" AND RTRIM(q.text, ' ' || chr(9) || chr(10) || chr(13)) LIKE ?))"
 	sqliteAwaitingReply = "((tasks.status NOT IN ('completed', 'rejected') AND EXISTS (SELECT 1 FROM messages WHERE messages.task_id = tasks.id AND " + sqlitePendingCard + "))" +
 		" OR EXISTS (SELECT 1 FROM messages q WHERE q.id = (SELECT MAX(c.id) FROM messages c WHERE c.task_id = tasks.id AND " + sqliteConversation + ")" +
-		" AND q.sender = 'agent' AND COALESCE(CASE WHEN json_valid(q.metadata) THEN json_extract(q.metadata, '$.type') END, '') = ''" +
+		" AND q.sender = 'agent' AND COALESCE(CASE WHEN json_valid(q.metadata) THEN json_extract(q.metadata, '$.type') END, '') IN ('', 'a2ui')" +
 		" AND RTRIM(q.text, char(32, 9, 10, 13)) LIKE ?))"
 
 	// endsWithQuestionMark is the LIKE pattern for the clauses' one value.
 	endsWithQuestionMark = "%?"
 
-	pgConversation     = "COALESCE(c.metadata->>'type', '') IN ('', 'elicitation_request')"
-	sqliteConversation = "COALESCE(CASE WHEN json_valid(c.metadata) THEN json_extract(c.metadata, '$.type') END, '') IN ('', 'elicitation_request')"
+	pgConversation     = "COALESCE(c.metadata->>'type', '') IN ('', 'a2ui', 'elicitation_request')"
+	sqliteConversation = "COALESCE(CASE WHEN json_valid(c.metadata) THEN json_extract(c.metadata, '$.type') END, '') IN ('', 'a2ui', 'elicitation_request')"
 
 	pgReplyMessages     = "((" + pgPendingRequest + ") OR id IN (SELECT MAX(c.id) FROM messages c WHERE c.task_id IN ? AND " + pgConversation + " GROUP BY c.task_id))"
 	sqliteReplyMessages = "((" + sqlitePendingRequest + ") OR id IN (SELECT MAX(c.id) FROM messages c WHERE c.task_id IN ? AND " + sqliteConversation + " GROUP BY c.task_id))"

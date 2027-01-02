@@ -650,6 +650,8 @@ type (
 		Sender      string    `json:"sender"`
 		Text        string    `json:"text"`
 		Attachments []string  `json:"attachments,omitempty"`
+		// UI says the human saw it drawn as a card, text being its fallback.
+		UI bool `json:"ui,omitempty"`
 	}
 
 	TaskStateTransition struct {

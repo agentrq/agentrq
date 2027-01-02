@@ -65,6 +65,14 @@ func TestReplyState(t *testing.T) {
 			message(0, "agent", "Run git push", map[string]any{"type": "permission_request", "status": "pending"}),
 		}},
 		{name: "no messages"},
+		{name: "a reply with a card that asks", awaiting: true, lastBy: "agent", msgs: []entity.Message{
+			message(0, "human", "Fix the build.", nil),
+			message(1, "agent", "Fixed. Release it?", map[string]any{"type": "a2ui", "surfaceId": "s"}),
+		}},
+		{name: "a reply with a card after a question", lastBy: "agent", msgs: []entity.Message{
+			message(0, "agent", "Which branch?", nil),
+			message(1, "agent", "Never mind, it is merged.", map[string]any{"type": "a2ui", "surfaceId": "s"}),
+		}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
