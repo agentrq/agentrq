@@ -21,7 +21,7 @@ func exportDB(t *testing.T) (*gorm.DB, Repository) {
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
-	if err := db.AutoMigrate(&model.AccountExport{}, &model.Workspace{}, &model.Preset{}, &model.WorkspaceGitSync{}, &model.Memory{}, &model.PanoDoc{}, &model.PanoFile{}, &model.Task{}, &model.Message{}); err != nil {
+	if err := db.AutoMigrate(&model.AccountExport{}, &model.AccountMove{}, &model.Workspace{}, &model.Preset{}, &model.WorkspaceGitSync{}, &model.Memory{}, &model.PanoDoc{}, &model.PanoFile{}, &model.Task{}, &model.Message{}); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 	return db, New(&mockDB{db: db})
@@ -143,7 +143,9 @@ func TestExportMessages_OldestFirstWithinEachTask(t *testing.T) {
 }
 
 func TestAccountExports_RecordListAndForget(t *testing.T) {
-	_, repo := exportDB(t)
+	db, _ := exportDB(t)
+	repo := keptByAddOn(t, db)
+	mustCreate(t, db, &model.User{ID: memUserID, Email: "a@example.com"}, &model.User{ID: memOtherUserID, Email: "b@example.com"})
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
 	for _, e := range []model.AccountExport{

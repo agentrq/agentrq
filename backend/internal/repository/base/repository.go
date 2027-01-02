@@ -86,6 +86,15 @@ type Repository interface {
 	// ResetWorkspaceID moves a workspace and every row naming it to newID, in
 	// one transaction.
 	ResetWorkspaceID(ctx context.Context, oldID, newID, userID int64) ([]model.TaskAttachment, error)
+	// The steps of an account's move to another: see account_move.go.
+	HoldAccountMove(ctx context.Context, m model.AccountMoveRequest, until time.Time, check AccountCheck) error
+	KeepAccountMove(ctx context.Context, userID int64, holder string, until time.Time) error
+	ReleaseAccountMove(ctx context.Context, userID int64, holder, why string) error
+	StopAccountAgents(ctx context.Context, userID int64) ([]model.AccountAgent, error)
+	MoveAccount(ctx context.Context, m model.AccountMoveRequest, quietSince time.Time, check AccountCheck, used func(tx Tx, workspaceID int64) (bool, error)) (model.MovedAccount, error)
+	FollowAccountMove(ctx context.Context, userID int64) (done bool, err error)
+	ListFollowing(ctx context.Context) ([]int64, error)
+	GetAccountMove(ctx context.Context, userID int64) (model.AccountMove, error)
 	// MoveWorkspace gives a workspace and its forks to another account.
 	MoveWorkspace(ctx context.Context, id, from, to int64, check AccountCheck, body func(taskID int64, body string) string) (model.MovedWorkspace, error)
 	// ListForks lists a parent's forks; CountForks counts them.
@@ -214,6 +223,7 @@ type Repository interface {
 	// order; tasks a page at a time. Each download is kept to count them.
 	RecordAccountExport(ctx context.Context, e model.AccountExport) error
 	ForgetAccountExport(ctx context.Context, id int64) error
+	EndAccountExport(ctx context.Context, id int64) error
 	ListAccountExportsSince(ctx context.Context, of FileOf, since time.Time) ([]time.Time, error)
 	ExportPresets(ctx context.Context, userID int64) ([]model.Preset, error)
 	ExportMemories(ctx context.Context, userID, afterWorkspace int64, afterName string, limit int) ([]model.Memory, error)
@@ -1398,10 +1408,14 @@ func (r *repository) ResetWorkspaceID(ctx context.Context, oldID, newID, userID 
 			return err
 		}
 		// What its agent wrote, in any workspace's tasks.
-		if err := tx.Model(&model.Message{}).Where("user_id = ? AND by_workspace_id = ?", userID, oldID).UpdateColumn("by_workspace_id", newID).Error; err != nil {
+		named, err := namesOf(tx, userID)
+		if err != nil {
 			return err
 		}
-		if err := tx.Model(&model.TaskStateTransition{}).Where("user_id = ? AND by_workspace_id = ?", userID, oldID).UpdateColumn("by_workspace_id", newID).Error; err != nil {
+		if err := tx.Model(&model.Message{}).Where("user_id IN ? AND by_workspace_id = ?", named, oldID).UpdateColumn("by_workspace_id", newID).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(&model.TaskStateTransition{}).Where("user_id IN ? AND by_workspace_id = ?", named, oldID).UpdateColumn("by_workspace_id", newID).Error; err != nil {
 			return err
 		}
 		if err := runHooks(hooks.workspaceIDReset, func(f func(*gorm.DB, int64, int64, int64) error) error {

@@ -153,6 +153,14 @@ func TestHeaderMismatchIsRefused(t *testing.T) {
 	if err := CheckIdentityHeaders(id, "m7", "u43", decode); !errors.Is(err, ErrHeaderMismatch) {
 		t.Errorf("user mismatch error = %v, want ErrHeaderMismatch", err)
 	}
+	moved := id
+	moved.FormerUserID = 43
+	if err := CheckIdentityHeaders(moved, "m7", "u43", decode); err != nil {
+		t.Errorf("a moved machine that names the account it was in: %v", err)
+	}
+	if err := CheckIdentityHeaders(moved, "m9", "u43", decode); !errors.Is(err, ErrHeaderMismatch) {
+		t.Errorf("a moved machine that names another machine: %v", err)
+	}
 }
 
 // An older daemon that predates the headers is not an attacker, and refusing it

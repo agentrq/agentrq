@@ -63,6 +63,9 @@ const (
 	// OpRenewToken hands the daemon a new machine token: see
 	// [CapabilityRenewToken].
 	OpRenewToken Op = "renewToken" // backend → daemon
+	// OpAccountMoved tells the daemon the account its machine is in now: see
+	// [CapabilityAccountMoved].
+	OpAccountMoved Op = "accountMoved" // backend → daemon
 	// OpTokenNotKept says the token an [OpRenewToken] carried could not be
 	// stored: the machine goes on with the one it has.
 	OpTokenNotKept Op = "tokenNotKept" // daemon → backend
@@ -175,6 +178,12 @@ const CapabilityInterrupt = "interrupt"
 // carries and connects again with it.
 const CapabilityRenewToken = "renewToken"
 
+// CapabilityAccountMoved is a daemon that stores the account an
+// [OpAccountMoved] carries and connects again naming it. One without it goes on
+// naming the account the machine left, which a server takes, and a proxy before
+// several servers may send to the wrong one.
+const CapabilityAccountMoved = "accountMoved"
+
 // CapabilityAwaitsAccept is a daemon that starts saved agents again only on
 // [OpAccepted], from a server whose answer to its connecting carries
 // [AcceptsHeader]. One without it sends no [OpAccepted], and the daemon goes
@@ -272,6 +281,11 @@ type StopResult struct {
 // RenewToken is the payload of [OpRenewToken].
 type RenewToken struct {
 	Token string `json:"token"`
+}
+
+// AccountMoved is the payload of [OpAccountMoved].
+type AccountMoved struct {
+	UserID string `json:"userId"`
 }
 
 // SessionLimit is the payload of [OpSessionLimit]. 0 is no cap.

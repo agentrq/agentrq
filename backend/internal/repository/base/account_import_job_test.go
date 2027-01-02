@@ -25,7 +25,7 @@ import (
 func forEachImportJobDB(t *testing.T, fn func(t *testing.T, db *gorm.DB, r Repository)) {
 	t.Helper()
 	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
-		if err := db.AutoMigrate(&model.AccountImportJob{}, &model.DeletedFile{}); err != nil {
+		if err := db.AutoMigrate(&model.AccountImportJob{}, &model.DeletedFile{}, &model.AccountMove{}); err != nil {
 			t.Fatal(err)
 		}
 		fn(t, db, r)

@@ -34,6 +34,10 @@ const ErrNoSignUp err = "only the root account can sign in to this server"
 // starting it again makes: base.ErrTaskPaused and entity.ErrTaskPaused.
 const ErrTaskPaused err = "the task is paused, since the person it was from left: an admin of the account starts it again"
 
+// ErrAccountMoving is a change of an account that is on its way to another one:
+// base.ErrAccountMoving and entity.ErrAccountMoving.
+const ErrAccountMoving err = "everything you have is being moved from or to this organization: try again when that is done"
+
 // ErrMaintenance is a write refused as the server is in maintenance mode:
 // entity.ErrMaintenance and dbconn's refusal.
 const ErrMaintenance err = "AgentRQ is in maintenance mode: nothing was saved, try again when it is over"

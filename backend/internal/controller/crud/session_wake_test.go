@@ -5,9 +5,12 @@
 package crud
 
 import (
+	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/golang/mock/gomock"
 	"github.com/mustafaturan/monoflake"
@@ -195,5 +198,25 @@ func TestReconcileSessionsStopsAnUnknownSessionOnlyWhenScoped(t *testing.T) {
 		if ev.Action != entity.ActionMachineSessionRefuse || ev.ResourceID != 3 || ev.UserID != 77 || ev.WorkspaceID != 0 {
 			t.Errorf("scoped: refusal = %+v", ev)
 		}
+	}
+}
+
+// An agent asked to stop while its machine was away, or connected to another
+// server, is stopped once a machine names it here, whatever agentrqd it runs.
+func TestReconcileSessionsStopsWhatWasAskedToStop(t *testing.T) {
+	e := newMoveEnv(t)
+	ended := time.Now().UTC()
+	if err := errors.Join(
+		e.db.Model(&model.Session{}).Where("id = 5").UpdateColumn("stop_asked", true).Error,
+		e.db.Create(&[]model.Session{
+			{ID: 6, UserID: movingFrom, WorkspaceID: 1, MachineID: 4, Status: "away", StopAsked: true},
+			{ID: 7, UserID: movingFrom, WorkspaceID: 1, MachineID: 4, Status: "running", StopAsked: true, EndedAt: &ended},
+			{ID: 8, UserID: movingFrom, WorkspaceID: 1, MachineID: 4, Status: "running"},
+		}).Error); err != nil {
+		t.Fatal(err)
+	}
+	got, err := e.c.ReconcileSessions(context.Background(), entity.ReconcileSessionsRequest{MachineID: 4, UserID: movingFrom, Running: []int64{5, 6, 7, 8}})
+	if err != nil || !slices.Equal(got.Stop, []int64{5, 6}) || len(got.Resumed) != 0 {
+		t.Errorf("it is told to stop %v and takes back %v: %v, want 5 and 6 stopped", got.Stop, got.Resumed, err)
 	}
 }

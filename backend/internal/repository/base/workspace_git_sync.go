@@ -84,12 +84,17 @@ func hasFailedGitSync(db *gorm.DB, m any, userID int64) (bool, error) {
 
 // RecordWorkspaceGitSync stores how a push of the sync went: its digest,
 // time, commit, link and error. A sync deleted or replaced meanwhile, which
-// a new ID shows, is left alone.
+// a new ID shows, is left alone. One that went well has removed what a former
+// account's pushes wrote, unless the sync moved to another meanwhile.
 func (r *repository) RecordWorkspaceGitSync(ctx context.Context, row model.WorkspaceGitSync) error {
-	return r.conn(ctx).Model(&model.WorkspaceGitSync{}).Where("id = ?", row.ID).Updates(map[string]any{
+	set := map[string]any{
 		"digest": row.Digest, "last_synced_at": row.LastSyncedAt, "last_commit": row.LastCommit,
 		"last_url": row.LastURL, "last_error": row.LastError,
-	}).Error
+	}
+	if row.LastError == "" {
+		set["former_user_id"] = gorm.Expr("CASE WHEN user_id = ? THEN 0 ELSE former_user_id END", row.UserID)
+	}
+	return r.conn(ctx).Model(&model.WorkspaceGitSync{}).Where("id = ?", row.ID).Updates(set).Error
 }
 
 // DeleteWorkspaceGitSync stops a workspace's git sync, or returns

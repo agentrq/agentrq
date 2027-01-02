@@ -348,6 +348,9 @@ type (
 		// an add-on's kind is of, 0 for none.
 		Kind    string `gorm:"size:32;not null;default:account"`
 		ThingID int64  `gorm:"not null;default:0;index:idx_account_exports_thing_id,where:thing_id <> 0"`
+		// BusyUntil is set while the file is being written: when a server that
+		// died at it is no longer waited for.
+		BusyUntil *time.Time
 	}
 
 	// AccountImport is the last import into an account: the export time of
@@ -858,6 +861,9 @@ type (
 		ContestedAt   *time.Time
 		// ConfirmedAt is when the account's person last let RenewFrom in.
 		ConfirmedAt *time.Time
+		// FormerUserID is the account it came from, which its daemon may still
+		// name as its own; 0 for none.
+		FormerUserID int64 `gorm:"not null;default:0"`
 		// TokenNotKeptAt is when the machine said it could not store the token
 		// it was sent: said on its page until it is confirmed again.
 		TokenNotKeptAt *time.Time

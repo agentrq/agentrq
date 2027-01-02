@@ -18,8 +18,9 @@ pseudo-terminals, and streams them to the browser.
 - **`terminalSocketUrl` and `serverOrigin` are the only absolute URLs in the
   frontend**, and they are a deliberate exception to the
   no-absolute-API-URLs rule in [`AGENTS.md`](../../AGENTS.md) rather than an
-  oversight: the desktop app's proxy forwards `/api` but not WebSockets, so a
-  relative URL would resolve to the app's own origin and never open. Both ask the shell where the server is. Nothing else should.
+  oversight: a socket takes a `ws`/`wss` address, and the server's own address is
+  needed for what leaves the page, like the command that enrols a machine, and to
+  recognise links to this server. Nothing else should.
 - **The socket authenticates with a ticket, not the `at` cookie**, and the
   section below says why. A ticket lasts a minute, so it is fetched per
   connection attempt and never cached.
@@ -302,32 +303,15 @@ right for one user and silently never starts for everyone else;
 The detected platform picks which tab opens and nothing else: you are usually
 setting up a machine other than the one you are browsing from.
 
-## The terminal socket cannot use the cookie, and that is what broke the desktop app
+## The terminal socket takes a ticket, not the cookie
 
-For its whole life before this was fixed, the desktop terminal said
-"Connecting" and stopped. The browser's worked. Two separate things made that
-happen, and neither of them is visible anywhere near the terminal code.
-
-**The policy refused the socket.** The desktop app's content security policy
-emitted `connect-src 'self' <model hosts>`, and `'self'` is the `app://`
-origin. The socket is deliberately addressed absolutely, at the configured
-server — so Chromium refused it. The way it refuses is the part worth
-remembering: `new WebSocket()` **throws**, synchronously, rather than opening a
-socket that then fails. So the policy now carries the configured server's
-ws/wss origin, built per request because the server changes when somebody
-switches profile — a policy captured at startup would work until the first
-switch and then not, which is harder to diagnose than never working. Only the
-socket origin goes in, never the server's `https` origin: nothing in the
-renderer may address the server directly, and that is the whole point of the
-`app://` proxy.
-
-**Behind that, there was no credential.** The `at` cookie is `SameSite=Lax`, so
-a browser withholds it from a cross-site request — which is what a WebSocket
-from an `app://` page to the server is. Every other call escapes this by being
-relative and getting forwarded by the main process, where the cookie jar lives;
-this one cannot be forwarded at all. So the socket takes a **ticket**: a
-one-minute JWT from `POST /api/v1/sessions/:id/terminal/ticket`, a perfectly
-ordinary cookie-authenticated route that *is* forwarded like everything else.
+The `at` cookie is `SameSite=Lax`, so a browser withholds it from a cross-site
+request, and a WebSocket is one whenever the page is not the server's own. That
+was the desktop app up to v0.38.0, whose page was `app://`: its terminal said
+"Connecting" and stopped. So the socket takes a **ticket**: a one-minute JWT from
+`POST /api/v1/sessions/:id/terminal/ticket`, an ordinary cookie-authenticated
+route. The web app and the native desktop app both connect with one, and so do
+older desktop apps people still have installed, so it stays.
 
 Three things about the ticket are decisions rather than details:
 
@@ -471,6 +455,10 @@ A machine's token is readable by its agents, so whoever left may still have it. 
 agentrqd starts saved agents only on `accepted`, from a server whose upgrade answer says it sends one; nothing may wait for it from an older server. Its own restart keeps those still waiting; a stop drops them, as it drops running agents.
 
 A token agentrqd could not store is reported only when the old one is surely what is stored, or the server gives up a token a power cut can bring back.
+
+## A moved machine is told its account, and its agents are not started again
+
+A machine whose account was moved keeps its token. Until it is told (`accountMoved`, sent only to an agentrqd that lists the capability, and only when it named another account) it goes on naming the old account, and that must be let in: the token alone says whose it is. agentrqd then stores the new id and connects again, as the cluster proxy routes by it. It stores it in the profile itself, never by enrolling: an enrolment under another account deletes the profile's custom agents and keys.
 
 ## The terminal must never size itself
 

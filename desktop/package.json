@@ -3,7 +3,7 @@
   "private": true,
   "version": "1.3.0",
   "license": "AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial",
-  "description": "Code the AgentRQ desktop app (agentrq/agentrq-desktop) builds from this repository: its renderer entry and the bridge it implements",
+  "description": "What the native AgentRQ desktop app (agentrq/agentrq-desktop) is compared with: the bridge contract and start page of the webview app before it. Also the version and copyright checks",
   "type": "module",
   "scripts": {
     "test": "vitest run",

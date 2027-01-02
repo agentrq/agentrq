@@ -6,6 +6,9 @@ package crud
 
 import (
 	"fmt"
+	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/addon/addontest"
+	"github.com/agentrq/agentrq/backend/internal/repository/accounts"
 	"os"
 	"path/filepath"
 	"testing"
@@ -58,7 +61,7 @@ func TestExportAccountData_IsOfOneAccountWithThePersonsSettings(t *testing.T) {
 	const person, other = int64(5), int64(9)
 	for name, db := range exportDatabases(t) {
 		t.Run(name, func(t *testing.T) {
-			if err := db.AutoMigrate(&model.AccountSetting{}, &model.Preset{}, &model.Workspace{}, &model.WorkspaceGitSync{}, &model.Memory{}, &model.PanoDoc{}, &model.Event{}, &model.EventTrigger{}, &model.Workflow{}, &model.WorkflowStep{}, &model.Skill{}, &model.SkillFile{}, &model.WorkspaceSkill{}, &model.Task{}, &model.Message{}, &model.TaskBlocker{}, &model.PanoDocTask{}); err != nil {
+			if err := db.AutoMigrate(&model.AccountMove{}, &model.AccountExport{}, &model.AccountSetting{}, &model.Preset{}, &model.Workspace{}, &model.WorkspaceGitSync{}, &model.Memory{}, &model.PanoDoc{}, &model.Event{}, &model.EventTrigger{}, &model.Workflow{}, &model.WorkflowStep{}, &model.Skill{}, &model.SkillFile{}, &model.WorkspaceSkill{}, &model.Task{}, &model.Message{}, &model.TaskBlocker{}, &model.PanoDocTask{}); err != nil {
 				t.Fatal(err)
 			}
 			row := displayRow(`{"timeFormat":"24h"}`)
@@ -77,7 +80,15 @@ func TestExportAccountData_IsOfOneAccountWithThePersonsSettings(t *testing.T) {
 					t.Fatalf("create %T: %v", r, err)
 				}
 			}
-			c := New(Params{Repository: base.New(gormConn{db: db})})
+			if err := (addontest.Accounts{}).Migrate(db); err != nil {
+				t.Fatal(err)
+			}
+			for _, id := range []int64{person, other} {
+				if err := (addontest.Accounts{}).Create(db, addon.Account{ID: id, Email: fmt.Sprintf("%d@example.com", id)}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			c := New(Params{Repository: base.NewWithAccounts(gormConn{db: db}, func() addon.Accounts { return accounts.WithRoot(addontest.Accounts{}) }), IDGen: &seqIDGen{n: 77}})
 			for account, organization := range map[int64]string{person: "", other: "Engine Works"} {
 				rs, err := exportWhole(c, entity.ExportAccountDataRequest{
 					UserID: monoflake.ID(account).String(), PersonID: monoflake.ID(person).String(),
