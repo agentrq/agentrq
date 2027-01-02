@@ -254,6 +254,12 @@ are in agentrq-pro.
 - **A yes of `Authz` only narrows**: the queries still hold each person to their
   own, which is why one that does not run asks nothing.
 
+## The shell is drawn before the first page
+
+Until the first page's files have loaded the router still says `/`. What the
+shell shows goes by `useAddressRoute`, and it draws an add-on's part through
+`ShellPart`; by `useRoute` a team's page has your own menu on a slow connection.
+
 ## Working on another account
 
 - **A session on another account than its person's is asked of `Authn.WorksOn`

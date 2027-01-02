@@ -46,6 +46,7 @@ export default defineConfig({
         'src/addons.js',
         'src/components/AccountList.vue',
         'src/composables/useAccountList.js',
+        'src/composables/useAddressRoute.js',
         'src/addOnRegistry.js',
         'src/pageModes.js',
         'addons/**/*.{js,vue}',
