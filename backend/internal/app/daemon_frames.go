@@ -121,6 +121,12 @@ func daemonFrames(relay *machine.Relay, rec daemonRecorder, notify notifier, aga
 			sendSessionLimit(ctx, rec, s.Identity, s.Send, nil)
 			reconcile(ctx, rec, s.Identity, s.HasCapability(wire.CapabilityProfileSessions), s.Send, notify, again, hello.Sessions)
 			announceVersion(notify, s.Identity, hello.Version)
+			// Last, as it connects again with it.
+			if s.Identity.NamesFormer && s.HasCapability(wire.CapabilityAccountMoved) {
+				if err := s.Send(machine.AccountMovedFrame(monoflake.ID(s.Identity.UserID).String())); err != nil {
+					zlog.Warn().Err(err).Int64("machine_id", s.Identity.MachineID).Msg("[machine] could not tell the machine its account; told at its next connection")
+				}
+			}
 			return nil
 		case wire.OpTokenNotKept:
 			return tokenNotKept(ctx, rec, s, notify)

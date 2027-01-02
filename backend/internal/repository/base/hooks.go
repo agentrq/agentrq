@@ -29,6 +29,7 @@ type hookSet struct {
 	workspaceDeleted  []func(*gorm.DB, int64) error
 	workspaceIDReset  []func(*gorm.DB, int64, int64, int64) error
 	workspaceMoved    []func(*gorm.DB, int64, int64, int64) error
+	accountMoved      []func(*gorm.DB, int64, int64) error
 	accountIDReset    []func(*gorm.DB, int64, int64) error
 	panoDocDeleted    []func(*gorm.DB, int64) error
 	accountDeleting   []func(*gorm.DB, int64, string, time.Time) error
@@ -60,6 +61,7 @@ func hookSetOf(all []addon.Hooks) hookSet {
 		s.workspaceDeleted = withHook(s.workspaceDeleted, h.WorkspaceDeleted)
 		s.workspaceIDReset = withHook(s.workspaceIDReset, h.WorkspaceIDReset)
 		s.workspaceMoved = withHook(s.workspaceMoved, h.WorkspaceMoved)
+		s.accountMoved = withHook(s.accountMoved, h.AccountMoved)
 		s.accountIDReset = withHook(s.accountIDReset, h.AccountIDReset)
 		s.panoDocDeleted = withHook(s.panoDocDeleted, h.PanoDocDeleted)
 		s.accountDeleting = withHook(s.accountDeleting, h.AccountDeleting)
@@ -105,6 +107,9 @@ func Hooks() addon.Hooks {
 			return runHooks(hooks.workspaceMoved, func(f func(*gorm.DB, int64, int64, int64) error) error {
 				return f(tx, workspaceID, fromUserID, toUserID)
 			})
+		},
+		AccountMoved: func(tx *gorm.DB, fromUserID, toUserID int64) error {
+			return runHooks(hooks.accountMoved, func(f func(*gorm.DB, int64, int64) error) error { return f(tx, fromUserID, toUserID) })
 		},
 		AccountIDReset: func(tx *gorm.DB, oldID, newID int64) error {
 			return runHooks(hooks.accountIDReset, func(f func(*gorm.DB, int64, int64) error) error { return f(tx, oldID, newID) })

@@ -78,7 +78,7 @@ func (s sessions) report(id int64, again bool) {
 
 func onSessions(t *testing.T, fn func(t *testing.T, s sessions)) {
 	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
-		if err := db.AutoMigrate(&model.Session{}, &model.Machine{}); err != nil {
+		if err := db.AutoMigrate(&model.Session{}, &model.Machine{}, &model.AccountMove{}); err != nil {
 			t.Fatal(err)
 		}
 		fn(t, sessions{t, db, r})

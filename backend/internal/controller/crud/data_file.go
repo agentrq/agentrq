@@ -103,7 +103,7 @@ func (c *controller) ExportDataFile(ctx context.Context, req entity.DataFileRequ
 	if err != nil {
 		return nil, err
 	}
-	defer func() { failed = c.uncounted(ctx, counted, failed) }()
+	defer func() { failed = c.uncounted(ctx, counted, d.PerDay, failed) }()
 	leave, ok := c.bigWork.Take(ctx, exportWait)
 	if !ok {
 		return nil, entity.ErrAccountExportBusy

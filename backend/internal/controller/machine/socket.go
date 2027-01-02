@@ -47,6 +47,10 @@ type Authenticator interface {
 type Identity struct {
 	MachineID int64
 	UserID    int64
+	// FormerUserID is the account the machine came from; 0 for none.
+	FormerUserID int64
+	// NamesFormer is whether its daemon still says that one.
+	NamesFormer bool
 	// From is the address the daemon connects from.
 	From string
 	// TokenHash is of the token it came in with.
@@ -90,7 +94,9 @@ func CheckIdentityHeaders(id Identity, machineHeader, userHeader string, decode 
 	if machineHeader != "" && decode(machineHeader) != id.MachineID {
 		return fmt.Errorf("%w: machine id", ErrHeaderMismatch)
 	}
-	if userHeader != "" && decode(userHeader) != id.UserID {
+	// A machine that came from another account names one it was in before, maybe
+	// not the last, until it is told.
+	if userHeader != "" && id.FormerUserID == 0 && decode(userHeader) != id.UserID {
 		return fmt.Errorf("%w: user id", ErrHeaderMismatch)
 	}
 	return nil

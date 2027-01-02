@@ -29,6 +29,15 @@ const (
 	HeaderSignature = "X-AgentRQ-Cluster-Signature"
 )
 
+// The headers of an agentrqd connect that comes through the cluster proxy. They
+// are not signed: only what a trusted proxy's address sent is believed.
+const (
+	// HeaderFollowsMoves is "1" from a proxy that takes a connect answered
+	// 421 to the account HeaderMovedTo names, in decimal.
+	HeaderFollowsMoves = "X-AgentRQ-Cluster-Follows-Moves"
+	HeaderMovedTo      = "X-AgentRQ-Cluster-Moved-To"
+)
+
 const (
 	// Protocol is the version this instance signs its calls with.
 	Protocol = "1"

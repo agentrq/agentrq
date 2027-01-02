@@ -17,7 +17,9 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/daemonaccount"
 	"github.com/agentrq/agentrq/backend/internal/repository/dbconn"
+	"github.com/agentrq/agentrq/backend/internal/service/clusterauth"
 	"github.com/agentrq/agentrq/backend/internal/service/clustermetrics"
+	"github.com/mustafaturan/monoflake"
 )
 
 const testDaemonToken = "cluster-test-machine-token"
@@ -49,6 +51,53 @@ func daemonConnect(t *testing.T, a *App, account string) (int, string) {
 	rec := httptest.NewRecorder()
 	a.server.(http.Handler).ServeHTTP(rec, req)
 	return rec.Code, rec.Body.String()
+}
+
+// A machine whose account moved, and whose agentrqd still names the one it
+// left, is sent on by the instance of that one, only for a trusted proxy that
+// says it follows. Where the stamp is the machine's account it is served.
+func TestAMovedMachineIsSentOn(t *testing.T) {
+	var db dbconn.DBConn
+	on := clusterOn(t, "127.0.0.1:0")
+	a := newTestApp(t, func(cfg *Config) {
+		on(cfg)
+		db = cfg.DB
+	})
+	const left, now = int64(4001), int64(4002)
+	m := model.Machine{ID: 9002, UserID: now, FormerUserID: left, Enabled: true, TokenHash: machine.HashSecret("moved-machine-token")}
+	if err := db.Conn(context.Background()).Create(&m).Error; err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		peer, token, follows, stamp string
+		status                      int
+		to                          string
+	}{
+		"to the account it left":          {"127.0.0.1", "moved-machine-token", "1", "4001", http.StatusMisdirectedRequest, "4002"},
+		"brought on":                      {"127.0.0.1", "moved-machine-token", "1", "4002", http.StatusBadRequest, ""},
+		"by a proxy that does not follow": {"127.0.0.1", "moved-machine-token", "", "4001", http.StatusBadRequest, ""},
+		"with no stamp":                   {"127.0.0.1", "moved-machine-token", "1", "", http.StatusBadRequest, ""},
+		"by somebody who is no proxy":     {"203.0.113.9", "moved-machine-token", "1", "4001", http.StatusBadRequest, ""},
+		"with a token that is not any's":  {"127.0.0.1", "another", "1", "4001", http.StatusUnauthorized, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "http://localhost/api/v1/daemon/connect", nil)
+			req.RemoteAddr = c.peer + ":40000"
+			req.Header.Set("Authorization", "Bearer "+c.token)
+			req.Header.Set(daemonaccount.Header, monoflake.ID(left).String())
+			for header, value := range map[string]string{clusterauth.HeaderFollowsMoves: c.follows, clusterauth.HeaderAccount: c.stamp} {
+				if value != "" {
+					req.Header.Set(header, value)
+				}
+			}
+			rec := httptest.NewRecorder()
+			a.server.(http.Handler).ServeHTTP(rec, req)
+			// This request asks for no upgrade, so one that is served ends in a 400.
+			if got := rec.Header().Get(clusterauth.HeaderMovedTo); rec.Code != c.status || got != c.to {
+				t.Errorf("answered %d to %q: %s", rec.Code, got, rec.Body)
+			}
+		})
+	}
 }
 
 // scrapeMetrics reads /metrics.

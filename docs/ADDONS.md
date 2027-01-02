@@ -278,6 +278,18 @@ func init() {
     rows that say so there. A fork alone, the supervisor, a workspace whose
     agent still runs and one with an open task that waits on another
     workspace's, or holds one back, are refused with an `*addon.Refusal`.
+  - `MoveAccount`, which gives everything of an account to another: its
+    workspaces, archived ones, forks and the supervisor too, its machines,
+    skills, Pano docs, events, workflows, hooks, presets, Git Sync, Slack
+    channels and shared websites. The ids stay, and the account it leaves
+    stays too, empty. It answers once nothing keeps the move from going on;
+    then the server stops the account's agents, starts none meanwhile, and
+    moves all or, when an agent does not stop, nothing. `AccountMove` says
+    how far it is. No agent is started again: tell the person so. Of two
+    things with one name both are kept, one under another name. You give it
+    the same kind of check as `MoveWorkspace`; it runs twice, before the
+    agents are stopped and with the move. Root's account, one that is moving
+    and one with an import or export running are an `*addon.Refusal`.
   - `AccountContents`, what `EmptyAccount` would delete now, counted by table
     name, with `files`. It changes nothing, and counts nothing an add-on
     keeps.
@@ -330,6 +342,11 @@ func init() {
   `WorkspaceMoved` follows `Host.MoveWorkspace`, inside its change, for the
   workspace and then each fork: give the add-on's rows of it to the new
   account, and delete those that join it to something that stays.
+  `AccountMoved` follows `Host.MoveAccount`, inside its change: give the
+  add-on's rows the account owns to the other one, delete those that join
+  them to what other people keep, and leave who the person is and what they
+  belong to. `WorkspaceMoved` does not run then, so an add-on with rows on a
+  workspace needs both.
   `AccountCreated` follows a sign-up, with the new account.
   `ObjectCreated` follows a new workspace (a fork too), machine, Pano doc,
   skill, event, workflow, hook or hook registration, with its type, id and

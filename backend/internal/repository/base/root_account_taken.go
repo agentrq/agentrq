@@ -51,6 +51,7 @@ var takenKeys = []takenKey{
 	{model: &model.MailingDelivery{}, by: []string{"mailing_id"}},
 	{model: &model.AgentTokenNumber{}},
 	{model: &model.AccountLeaver{}, by: []string{"member_user_id"}},
+	{model: &model.AccountMove{}},
 	{model: &model.GitLabConnection{}},
 	{model: &model.GitHubInstallation{}, by: []string{"installation_id"}},
 	{model: &model.SiteShare{}, by: []string{"origin"}},
@@ -68,7 +69,7 @@ var takenKeys = []takenKey{
 // once it has newID's id. An error names the table.
 func freeTakenKeys(tx *gorm.DB, oldID, newID int64) error {
 	for _, k := range takenKeys {
-		if err := k.free(tx, oldID, newID); err != nil {
+		if _, err := k.free(tx, oldID, newID); err != nil {
 			return inTable(tx, k.model, err)
 		}
 	}
@@ -102,10 +103,11 @@ func tableName(tx *gorm.DB, m any) string {
 	return stmt.Schema.Table
 }
 
-func (k takenKey) free(tx *gorm.DB, oldID, newID int64) error {
+// free is what it does for one table, and answers the rows it renamed.
+func (k takenKey) free(tx *gorm.DB, oldID, newID int64) (renamed []model.RenamedRow, err error) {
 	var rows []map[string]any
 	if err := tx.Unscoped().Model(freshModel(k.model)).Where(map[string]any{"user_id": oldID}).Find(&rows).Error; err != nil {
-		return err
+		return nil, err
 	}
 	for _, row := range rows {
 		same := map[string]any{}
@@ -124,7 +126,7 @@ func (k takenKey) free(tx *gorm.DB, oldID, newID int64) error {
 		}
 		held, err := taken([]int64{newID}, row["name"])
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if !held {
 			continue
@@ -133,7 +135,7 @@ func (k takenKey) free(tx *gorm.DB, oldID, newID int64) error {
 			where := maps.Clone(same)
 			where["user_id"] = oldID
 			if err := tx.Unscoped().Where(where).Delete(freshModel(k.model)).Error; err != nil {
-				return err
+				return nil, err
 			}
 			tellDropped(tx, k.model, same)
 			continue
@@ -143,7 +145,7 @@ func (k takenKey) free(tx *gorm.DB, oldID, newID int64) error {
 		for n := 2; held; n++ {
 			to = k.numbered(from, n)
 			if held, err = taken([]int64{oldID, newID}, to); err != nil {
-				return err
+				return nil, err
 			}
 		}
 		id := row["id"]
@@ -152,31 +154,33 @@ func (k takenKey) free(tx *gorm.DB, oldID, newID int64) error {
 			where["user_id"], where["name"] = newID, from
 			var ids []int64
 			if err := tx.Unscoped().Model(freshModel(k.model)).Where(where).Pluck("id", &ids).Error; err != nil {
-				return err
+				return nil, err
 			}
 			id = ids[0]
 		}
 		if err := tx.Unscoped().Model(freshModel(k.model)).Where(map[string]any{"id": id}).UpdateColumn("name", to).Error; err != nil {
-			return err
+			return nil, err
 		}
 		tellRenamed(tx, k.model, id, from, to)
+		rowID, _ := id.(int64)
+		renamed = append(renamed, model.RenamedRow{Table: tableName(tx, k.model), ID: rowID, From: from, To: to})
 	}
-	return nil
+	return renamed, nil
 }
 
-// tellRenamed and tellDropped log what the move did to one of root's rows,
+// tellRenamed and tellDropped log what a move did to one of the rows,
 // once it is committed. They name a row by its key alone, never its contents.
 func tellRenamed(tx *gorm.DB, m, id any, from, to string) {
 	table := tableName(tx, m)
 	addon.AfterCommit(tx, func(context.Context) {
-		zlog.Info().Str("table", table).Interface("id", id).Str("from", from).Str("to", to).Msg("migrate: both of root's ids had a row of one name; one is renamed")
+		zlog.Info().Str("table", table).Interface("id", id).Str("from", from).Str("to", to).Msg("both accounts had a row of one name; one is renamed")
 	})
 }
 
 func tellDropped(tx *gorm.DB, m any, key map[string]any) {
 	table := tableName(tx, m)
 	addon.AfterCommit(tx, func(context.Context) {
-		zlog.Info().Str("table", table).Fields(key).Msg("migrate: both of root's ids had a row of one key; one is dropped")
+		zlog.Info().Str("table", table).Fields(key).Msg("both accounts had a row of one key; one is dropped")
 	})
 }
 

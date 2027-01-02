@@ -419,6 +419,12 @@ func TestGitSync_TeamMemory(t *testing.T) {
 		!slices.Equal(snap.Own, []string{".agentrq/skills/" + monoflake.ID(skUser).String(), mine}) {
 		t.Fatalf("memory %+v, own %v, legacy %q", snap.Memory, snap.Own, snap.Legacy)
 	}
+	// What was pushed for the account it was in before is the sync's own too, and
+	// so goes, rather than being taken for an add-on's.
+	moved, _, err := e.c.gitSnapshot(e.ctx, model.WorkspaceGitSync{UserID: skUser, WorkspaceID: skWS, FormerUserID: 4}, func(string) bool { return false })
+	if err != nil || !slices.Equal(moved.Own[2:], []string{".agentrq/skills/" + monoflake.ID(4).String(), at(4, skWS)}) {
+		t.Errorf("once it has moved its own folders are %v: %v", moved.Own, err)
+	}
 
 	// The teammate's memory changes: their queued change pushes the sync,
 	// which the add-on says their change reaches.
