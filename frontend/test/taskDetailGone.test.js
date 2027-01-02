@@ -256,8 +256,8 @@ describe('TaskDetailView when its task leaves the workspace', () => {
       await mount()
       await created(forked)
 
-      expect(localStorage.getItem('agentrq:queued:ws1:t1')).toBeNull()
-      expect(JSON.parse(localStorage.getItem('agentrq:queued:ws2:t1'))).toEqual(held)
+      expect(Object.keys(localStorage).join()).not.toContain('agentrq:queued:ws1:t1')
+      expect(JSON.parse(localStorage.getItem('agentrq:queued:ws2:t1:k1'))).toMatchObject(held[0])
     })
 
     it('goes with the message that had it forked, and says why', async () => {
@@ -278,7 +278,7 @@ describe('TaskDetailView when its task leaves the workspace', () => {
       expect(replace).toHaveBeenCalledTimes(1)
       expect(getTask).toHaveBeenLastCalledWith('ws2', 't1')
       expect(useToasts().toasts.value.map((t) => t.message).join()).toContain('in a fork of its own')
-      expect(localStorage.getItem('agentrq:queued:ws1:t1')).toBeNull()
+      expect(Object.keys(localStorage).join()).not.toContain('agentrq:queued:ws1:t1')
     })
   })
 

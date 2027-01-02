@@ -38,13 +38,15 @@ import { lastShown, personEpoch, stillTheirs } from '../utils/personState';
  *   try (`arrived`).
  * - **They arrive as written.** One sent at once goes behind any still unsent,
  *   or "no, don't" reaches the agent before what it takes back.
+ * - **Each has a storage key of its own.** Tabs see each other's writes late, so
+ *   a list they share is written back without what another has just added.
  * - **A Stop holds what is here.** The turn it ends would otherwise send the
  *   first at once; each waits for its own Send Now.
  */
 
 const KEY_PREFIX = 'agentrq:queued';
 
-/** Where one task's queue is kept, or null when no task is open. */
+/** What the storage keys of one task's queue start with, or null when no task is open. */
 export function queueStorageKey(workspaceId, taskId) {
   if (!workspaceId || !taskId) return null;
   return `${KEY_PREFIX}:${workspaceId}:${taskId}`;
@@ -76,26 +78,14 @@ const LANDED = { direct: undefined, overdueAt: undefined };
 // large, not valid.
 const REFUSED = [400, 413, 422];
 
-// Queues storage would not take: attachments are carried as base64, so one can
-// be larger than the quota allows. Kept here they still outlive their page.
-// They stay when only the session ended, as the ones in storage do, and go with
-// those: see forgetStorage. Each with the keys of what of it storage did take.
+// Queue → what of it storage would not take, by key: attachments are carried as
+// base64, so one can be larger than the quota allows. Kept here they still
+// outlive their page. They stay when only the session ended, as the ones in
+// storage do, and go with those: see forgetStorage.
 const unsaved = new Map();
 
-/** A queue held in memory, with what another tab has since done in storage. */
-function heldNow(held, storage, key) {
-  try {
-    return merged(held, JSON.parse(storage.getItem(key)) ?? []);
-  } catch {
-    return held.items;
-  }
-}
-
-/** How many messages are in the queues held in memory. */
-export const countUnsaved = (storage = globalThis.localStorage) => [...unsaved]
-  .reduce((n, [key, held]) => n + heldNow(held, storage, key).length, 0);
-/** Whether memory, not storage, has all of a queue. */
-export const isUnsaved = (key) => unsaved.has(key);
+/** How many messages are held in memory, and not in storage. */
+export const countUnsaved = () => [...unsaved.values()].reduce((n, held) => n + held.size, 0);
 
 export const forgetUnsaved = () => unsaved.clear();
 
@@ -110,25 +100,15 @@ const alike = (item, messages) => messages.filter(
   (m) => m.sender === 'human' && signature(m.text, m.attachments) === signature(item.text, item.atts),
 ).length;
 
-/**
- * A queue only partly in storage is still every tab's: what another has added,
- * edited, moved or removed there counts. By id, which an edit keeps.
- */
-function merged({ items, stored }, there) {
-  const rank = new Map(items.map((m, i) => [m.id, i]));
-  const theirs = new Map(there.map((m) => [m.id, m]));
-  // A queue is only ever reordered by a move to the front: what storage has
-  // ahead of the run still in this queue's order was moved there.
-  const shared = there.filter((m) => rank.has(m.id));
-  let from = shared.length - 1;
-  while (from > 0 && rank.get(shared[from - 1].id) < rank.get(shared[from].id)) from -= 1;
-  const moved = shared.slice(0, Math.max(from, 0));
-  const gone = new Set(moved.map((m) => m.id));
-  return [
-    ...moved,
-    ...items.filter((m) => !gone.has(m.id)).flatMap((m) => (theirs.has(m.id) ? [theirs.get(m.id)] : stored.has(m.key) ? [] : [m])),
-    ...there.filter((m) => !rank.has(m.id)),
-  ];
+// Where a message stands: by when it was written, until it is moved.
+const place = (m) => m.order ?? m.id;
+
+function parsed(json) {
+  try {
+    return JSON.parse(json);
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -150,24 +130,35 @@ export function useQueuedMessages({ target, storage = globalThis.localStorage, o
   const writer = lastShown.person;
   const signedOutElsewhere = () => !stillTheirs(writer, storage);
 
+  // Every read is defended rather than trusted: a private window can refuse
+  // storage outright, and anything on disk may predate the current shape.
   function read(key) {
     if (!key) return [];
-    const held = unsaved.get(key);
-    if (held) return heldNow(held, storage, key);
-    // Every read is defended rather than trusted: a private window can refuse
-    // storage outright, and anything on disk may predate the current shape.
+    let stored = [];
     try {
-      const parsed = JSON.parse(storage.getItem(key));
-      if (!Array.isArray(parsed)) return [];
-      if (parsed.every((m) => m.key)) return parsed;
-      // Queued by a page from before messages had keys. Written back, so that
-      // it keeps the one it gets.
-      const keyed = parsed.map((m) => ({ ...m, key: m.key || randomHex() }));
-      write(key, keyed);
-      return keyed;
+      splitList(key);
+      stored = Object.keys(storage).filter((k) => k.startsWith(`${key}:`))
+        .map((k) => parsed(storage.getItem(k))).filter((m) => m?.key);
     } catch {
-      return [];
+      // What is in memory is all there is.
     }
+    const held = unsaved.get(key) ?? new Map();
+    return [...stored.filter((m) => !held.has(m.key)), ...held.values()].sort((a, b) => place(a) - place(b));
+  }
+
+  /** Give each message of a list an earlier release kept a key of its own. */
+  function splitList(key) {
+    const list = parsed(storage.getItem(key));
+    if (!Array.isArray(list)) return;
+    // First, as storage may not have room for both.
+    storage.removeItem(key);
+    let before = Infinity;
+    const items = list.map((m) => ({ ...m, key: m.key || randomHex() })).reverse().map((m) => {
+      before = Math.min(m.id, before - 1);
+      return { ...m, order: before };
+    });
+    // One there already is newer than the list's.
+    write(key, [], items.filter((m) => storage.getItem(`${key}:${m.key}`) === null));
   }
 
   // Once the server has shown a key, only the key says a message has arrived:
@@ -181,31 +172,33 @@ export function useQueuedMessages({ target, storage = globalThis.localStorage, o
     return item.alike !== undefined && alike(item, messages) > item.alike;
   }
 
-  function store(key, items) {
+  function store(slot, item) {
     try {
-      if (items.length === 0) storage.removeItem(key);
-      else storage.setItem(key, JSON.stringify(items));
+      if (item) storage.setItem(slot, JSON.stringify(item));
+      else storage.removeItem(slot);
       return true;
     } catch {
       return false;
     }
   }
 
-  function write(key, items) {
-    if (store(key, items)) {
-      unsaved.delete(key);
-      return;
+  /** Write what changed of a queue, and leave the rest alone. */
+  function write(key, before, after) {
+    const held = new Map(unsaved.get(key));
+    const left = new Set(after.map((m) => m.key));
+    for (const m of before.filter((b) => !left.has(b.key))) {
+      store(`${key}:${m.key}`);
+      held.delete(m.key);
     }
-    // What does fit still outlives a reload, the largest left out first. Never
-    // the copy from before, which would bring back what was edited or deleted.
-    const size = (m) => JSON.stringify(m).length;
-    let fits = items;
-    do {
-      const largest = fits.reduce((a, b) => (size(b) >= size(a) ? b : a), fits[0]);
-      fits = fits.filter((m) => m !== largest);
-    } while (!store(key, fits) && fits.length > 0);
-    if (items.length === 0) unsaved.delete(key);
-    else unsaved.set(key, { items, stored: new Set(fits.map((m) => m.key)) });
+    for (const m of after.filter((a) => held.has(a.key) || !before.includes(a))) {
+      held.delete(m.key);
+      if (store(`${key}:${m.key}`, m)) continue;
+      // Never the copy from before, which would bring back what was changed.
+      store(`${key}:${m.key}`);
+      held.set(m.key, m);
+    }
+    if (held.size) unsaved.set(key, held);
+    else unsaved.delete(key);
   }
 
   /** Change a queue as it is now: another tab, or the last person's sign-out, may have been at it. */
@@ -214,7 +207,7 @@ export function useQueuedMessages({ target, storage = globalThis.localStorage, o
     const before = read(key);
     const after = change(before);
     if (after === before) return;
-    write(key, after);
+    write(key, before, after);
     changed(key);
   }
 
@@ -257,7 +250,7 @@ export function useQueuedMessages({ target, storage = globalThis.localStorage, o
   );
 
   const refresh = (key) => { if (key === loadedKey) show(read(key)); };
-  const onStorage = (event) => { if (event.key) refresh(event.key); };
+  const onStorage = (event) => { if (event.key?.startsWith(loadedKey)) refresh(loadedKey); };
   listeners.add(refresh);
   globalThis.addEventListener('storage', onStorage);
   if (getCurrentScope()) {
@@ -269,9 +262,10 @@ export function useQueuedMessages({ target, storage = globalThis.localStorage, o
   }
 
   // Past the highest id there, so that no two of a queue share one, and never
-  // that of one that has left: a page may still be editing it.
+  // that of one that has left: a page may still be editing it. The fraction tells
+  // it from one another tab writes at that moment.
   const message = (items, { text, atts = [] }) => ({
-    id: items.reduce((high, m) => Math.max(high, m.id + 1), Date.now()), key: randomHex(), text, atts,
+    id: items.reduce((high, m) => Math.max(high, m.id + 1), Date.now()) + Math.random(), key: randomHex(), text, atts,
   });
 
   /** Hold a message rather than sending it. */
@@ -293,7 +287,7 @@ export function useQueuedMessages({ target, storage = globalThis.localStorage, o
     update(loadedKey, (items) => items.flatMap((m) => {
       if (m.id !== id || m.text === text) return [m];
       if (!text.trim() && m.atts.length === 0) return [];
-      return [{ id, key: randomHex(), text, atts: m.atts, ...(m.held && HELD) }];
+      return [{ id, order: m.order, key: randomHex(), text, atts: m.atts, ...(m.held && HELD) }];
     }));
   }
 
@@ -313,7 +307,7 @@ export function useQueuedMessages({ target, storage = globalThis.localStorage, o
   function promote(id) {
     update(loadedKey, (items) => {
       const chosen = items.find((m) => m.id === id);
-      return chosen ? [{ ...chosen, refused: undefined, held: undefined }, ...items.filter((m) => m.id !== id)] : items;
+      return chosen ? [{ ...chosen, order: place(items[0]) - 1, refused: undefined, held: undefined }, ...items.filter((m) => m.id !== id)] : items;
     });
   }
 

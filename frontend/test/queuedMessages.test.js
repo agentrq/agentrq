@@ -15,13 +15,24 @@ import { forgetPersonState, lastShown } from '../src/utils/personState'
 
 /** A localStorage stand-in that can be inspected, and made to fail. */
 function fakeStorage(initial = {}) {
-  const data = new Map(Object.entries(initial))
-  return {
-    getItem: (k) => (data.has(k) ? data.get(k) : null),
-    setItem: (k, v) => data.set(k, String(v)),
-    removeItem: (k) => data.delete(k),
-    data,
-  }
+  // Its keys are its own properties, as the browser's are.
+  const method = (value) => ({ value, writable: true })
+  return Object.defineProperties({ ...initial }, {
+    getItem: method(function (k) { return Object.hasOwn(this, k) ? this[k] : null }),
+    setItem: method(function (k, v) { this[k] = String(v) }),
+    removeItem: method(function (k) { delete this[k] }),
+    data: { get() { return new Map(Object.entries(this)) } },
+  })
+}
+
+/** What a storage has of a queue, in the order it goes. */
+const kept = (from, key = KEY_A) => Object.keys(from).filter((k) => k.startsWith(`${key}:`))
+  .map((k) => JSON.parse(from[k])).sort((a, b) => (a.order ?? a.id) - (b.order ?? b.id))
+
+/** Another tab's writes: what it leaves of the queue, in place of what was there. */
+function theyLeave(to, items, key = KEY_A) {
+  for (const k of Object.keys(to)) if (k.startsWith(`${key}:`)) delete to[k]
+  for (const m of items) to[`${key}:${m.key}`] = JSON.stringify(m)
 }
 
 const TASK_A = { workspaceId: 'ws1', taskId: 'task-a' }
@@ -77,7 +88,8 @@ describe('queueing', () => {
 
   it('writes the queue to storage under its own task key', () => {
     queue.enqueue({ text: 'first' })
-    expect(JSON.parse(storage.getItem(KEY_A))).toHaveLength(1)
+    expect(texts()).toEqual(['first'])
+    expect(storage.data.size).toBe(1)
   })
 })
 
@@ -92,7 +104,7 @@ describe('editing a queued message', () => {
   it('persists the rewritten text', () => {
     queue.enqueue({ text: 'first' })
     queue.edit(queue.queued.value[0].id, 'rewritten')
-    expect(JSON.parse(storage.getItem(KEY_A))[0].text).toBe('rewritten')
+    expect(texts()[0]).toBe('rewritten')
   })
 
   it('ignores an id that is not queued', () => {
@@ -125,7 +137,7 @@ describe('removing a queued message', () => {
   it('forgets the stored copy once the last one is removed', () => {
     queue.enqueue({ text: 'first' })
     queue.remove(queue.queued.value[0].id)
-    expect(storage.getItem(KEY_A)).toBeNull()
+    expect(stored()).toEqual([])
   })
 })
 
@@ -143,7 +155,7 @@ describe('moving a queued message to the front', () => {
     queue.enqueue({ text: 'first' })
     queue.enqueue({ text: 'second' })
     queue.promote(queue.queued.value[1].id)
-    expect(JSON.parse(storage.getItem(KEY_A)).map((m) => m.text)).toEqual(['second', 'first'])
+    expect(texts()).toEqual(['second', 'first'])
   })
 
   it('ignores an id that is not queued', () => {
@@ -222,7 +234,7 @@ function held() {
   return { answer, ...settle }
 }
 const human = (text, more = {}) => ({ id: text, sender: 'human', text, ...more })
-const stored = (key = KEY_A) => JSON.parse(storage.getItem(key)) ?? []
+const stored = (key) => kept(storage, key)
 const texts = (key) => stored(key).map((m) => m.text)
 
 describe('sending', () => {
@@ -405,7 +417,7 @@ describe('sending', () => {
 
   it('sends nothing another tab has sent or deleted meanwhile', async () => {
     queue.enqueue({ text: 'first' })
-    storage.removeItem(KEY_A)
+    theyLeave(storage, [])
     expect(await sendNext([])).toEqual({})
     expect(post).not.toHaveBeenCalled()
   })
@@ -418,7 +430,7 @@ describe('sending', () => {
       const sent = sendNext([])
       await nextTick()
       forgetPersonState({ gone: true })
-      storage.removeItem(KEY_A)
+      theyLeave(storage, [])
       waiting[end](end === 'resolve' ? { task: {} } : new Error('signed out'))
       expect(await sent).toEqual({})
       expect(storage.data.size).toBe(0)
@@ -460,7 +472,7 @@ describe('a tab whose copy is late', () => {
     queue.enqueue({ text: 'mine' })
     const { item, target: to } = queue.next()
     // Written by the other tab, its storage event not yet here.
-    storage.setItem(KEY_A, JSON.stringify(stored().map((m) => ({ ...m, held: true, refused: true }))))
+    theyLeave(storage, stored().map((m) => ({ ...m, held: true, refused: true })))
     const post = vi.fn()
 
     expect(await queue.send(item, to, { post, messages: [] })).toEqual({})
@@ -592,8 +604,8 @@ describe('a message rewritten', () => {
 
 describe('a message another tab is sending', () => {
   const underWay = () => queue.queued.value.map((m) => queue.underWay(m))
-  const theirs = (fields) => storage.setItem(KEY_A, JSON.stringify([{ id: 1, key: 'k1', text: 'first', atts: [], tried: true, ...fields }]))
-  const tell = () => window.dispatchEvent(new StorageEvent('storage', { key: KEY_A }))
+  const theirs = (fields) => theyLeave(storage, [{ id: 1, key: 'k1', text: 'first', atts: [], tried: true, ...fields }])
+  const tell = () => window.dispatchEvent(new StorageEvent('storage', { key: `${KEY_A}:k1` }))
   beforeEach(() => vi.useFakeTimers())
   afterEach(() => vi.useRealTimers())
 
@@ -655,11 +667,12 @@ describe('two pages with one queue', () => {
 
   it('follow what another tab writes', () => {
     queue.enqueue({ text: 'first' })
-    storage.setItem(KEY_A, '[]')
+    const [{ key }] = stored()
+    theyLeave(storage, [])
     window.dispatchEvent(new StorageEvent('storage', { key: 'theme' }))
     window.dispatchEvent(new StorageEvent('storage', { key: null }))
     expect(queue.queued.value).toHaveLength(1)
-    window.dispatchEvent(new StorageEvent('storage', { key: KEY_A }))
+    window.dispatchEvent(new StorageEvent('storage', { key: `${KEY_A}:${key}` }))
     expect(queue.queued.value).toEqual([])
   })
 })
@@ -684,6 +697,28 @@ describe('surviving a reload', () => {
     const { key } = useQueuedMessages({ target: () => TASK_A, storage }).queued.value[0]
     expect(key).toBeTruthy()
     expect(useQueuedMessages({ target: () => TASK_A, storage }).queued.value[0].key).toBe(key)
+  })
+
+  // One list, as an earlier release kept it, with its second moved to the front.
+  it('takes over the queue an earlier release left, in its order', () => {
+    const list = [{ id: 20, key: 'k2', text: 'moved up', atts: [] }, { id: 10, key: 'k1', text: 'first', atts: [] }, { id: 30, key: 'k3', text: 'last', atts: [], held: true, refused: true }]
+    storage.setItem(KEY_A, JSON.stringify(list))
+    const reopened = useQueuedMessages({ target: () => TASK_A, storage })
+    reopened.enqueue({ text: 'new' })
+    expect(reopened.queued.value.map((m) => m.text)).toEqual(['moved up', 'first', 'last', 'new'])
+    expect(reopened.queued.value[2]).toMatchObject(list[2])
+    expect(storage.getItem(KEY_A)).toBeNull()
+  })
+
+  // A tab of that release still open writes its list again, with its copy of
+  // what has changed here since.
+  it('takes what such a tab adds, and not its older copy of the rest', () => {
+    queue.enqueue({ text: 'first' })
+    const [first] = stored()
+    queue.hold()
+    storage.setItem(KEY_A, JSON.stringify([first, { id: first.id + 1, key: 'k2', text: 'theirs', atts: [] }]))
+    window.dispatchEvent(new StorageEvent('storage', { key: KEY_A }))
+    expect(queue.queued.value.map((m) => [m.text, !!m.held])).toEqual([['first', true], ['theirs', false]])
   })
 
   it('reads a queue it cannot parse as an empty one', () => {
@@ -731,52 +766,50 @@ describe('a storage that will not cooperate', () => {
     const setItem = small.setItem
     small.setItem = (key, value) => {
       if (value.length > 300) throw new Error('QuotaExceededError')
-      setItem(key, value)
+      setItem.call(small, key, value)
     }
-    const kept = () => (JSON.parse(small.getItem(KEY_A)) ?? []).map((m) => m.text)
-    return { small, kept, setItem, page: useQueuedMessages({ target: () => TASK_A, storage: small }) }
+    return { small, page: useQueuedMessages({ target: () => TASK_A, storage: small }) }
   }
   const big = { text: 'big', atts: [{ filename: 'c', data: 'x'.repeat(300) }] }
   const shown = (page) => page.queued.value.map((m) => m.text)
 
   // Another tab's changes go to storage alone: this one's copy must not undo them.
   it('takes what another tab queued, changed or removed in a queue only partly stored', () => {
-    const { small, kept, setItem, page } = nearlyFull()
+    const { small, page } = nearlyFull()
     page.enqueue({ text: 'sent there' })
     page.enqueue({ text: 'edited there' })
     page.enqueue(big)
 
     // What the other tab writes: it saw only what was stored.
-    const [, second] = JSON.parse(small.getItem(KEY_A))
-    setItem(KEY_A, JSON.stringify([{ ...second, key: 'k2', text: 'edited' }, { id: 9, key: 'k3', text: 'run tests', atts: [] }]))
+    const [, second] = kept(small)
+    theyLeave(small, [{ ...second, key: 'k2', text: 'edited' }, { id: Date.now() + 9, key: 'k3', text: 'run tests', atts: [] }])
     page.enqueue({ text: 'here' })
 
     // The edit stays in its place, before what was written after it.
     expect(shown(page)).toEqual(['edited', 'big', 'run tests', 'here'])
-    expect(kept()).toEqual(['edited', 'run tests', 'here'])
-    expect(countUnsaved(small)).toBe(4)
+    expect(kept(small).map((m) => m.text)).toEqual(['edited', 'run tests', 'here'])
+    expect(countUnsaved()).toBe(1)
   })
 
-  it('takes a move another tab made, and counts what it sees', () => {
-    const { small, setItem, page } = nearlyFull()
+  it('takes a move another tab made', () => {
+    const { small, page } = nearlyFull()
     page.enqueue({ text: 'x' })
     page.enqueue({ text: 'y' })
     page.enqueue(big)
-    const [x, y] = JSON.parse(small.getItem(KEY_A))
-    setItem(KEY_A, JSON.stringify([y, x]))
-    expect(countUnsaved(small)).toBe(3)
+    const [x, y] = kept(small)
+    theyLeave(small, [x, { ...y, order: x.id - 1 }])
     page.enqueue({ text: 'here' })
     expect(shown(page)).toEqual(['y', 'x', 'big', 'here'])
   })
 
   // Nothing but the one moved passes what only this tab holds.
   it('moves only what another tab moved, past a message storage did not take', () => {
-    const { small, setItem, page } = nearlyFull()
+    const { small, page } = nearlyFull()
     page.enqueue({ text: 'x' })
     page.enqueue(big)
     page.enqueue({ text: 'y' })
-    const [x, y] = JSON.parse(small.getItem(KEY_A))
-    setItem(KEY_A, JSON.stringify([y, x]))
+    const [x, y] = kept(small)
+    theyLeave(small, [x, { ...y, order: x.id - 1 }])
     page.enqueue({ text: 'here' })
     expect(shown(page)).toEqual(['y', 'x', 'big', 'here'])
   })
@@ -784,7 +817,7 @@ describe('a storage that will not cooperate', () => {
   it('keeps its own copy where storage cannot be read', () => {
     const { small, page } = nearlyFull()
     page.enqueue(big)
-    small.getItem = () => {
+    small.getItem = small.setItem = () => {
       throw new Error('SecurityError')
     }
     page.enqueue({ text: 'after' })
@@ -830,23 +863,36 @@ describe('a storage that will not cooperate', () => {
     const setItem = small.setItem
     small.setItem = (key, value) => {
       if (value.length > 300) throw new Error('QuotaExceededError')
-      setItem(key, value)
+      setItem.call(small, key, value)
     }
     const page = useQueuedMessages({ target: () => TASK_A, storage: small })
-    const kept = () => (JSON.parse(small.getItem(KEY_A)) ?? []).map((m) => m.text)
+    const there = () => kept(small).map((m) => m.text)
     page.enqueue({ text: 'first', atts: [{ filename: 'a', data: 'x'.repeat(100) }] })
-    page.enqueue({ text: 'as big', atts: [{ filename: 'b', data: 'x'.repeat(99) }] })
-    // Which was stored alone before, and outlives a reload as it did.
-    expect(kept()).toEqual(['first'])
     page.enqueue({ text: 'big', atts: [{ filename: 'c', data: 'x'.repeat(300) }] })
-    expect(kept()).toEqual(['first'])
-    page.remove(page.queued.value[0].id)
-    expect(kept()).toEqual(['as big'])
-    page.remove(page.queued.value[0].id)
-    expect(kept()).toEqual([])
-    expect(page.queued.value.map((m) => m.text)).toEqual(['big'])
     page.enqueue({ text: 'after it' })
-    expect(kept()).toEqual(['after it'])
+    expect(there()).toEqual(['first', 'after it'])
+    expect(shown(page)).toEqual(['first', 'big', 'after it'])
+
+    page.edit(page.queued.value[0].id, 'y'.repeat(300))
+    expect(there()).toEqual(['after it'])
+    expect(countUnsaved()).toBe(2)
+  })
+
+  it('stores what it held in memory once there is room', () => {
+    let room = false
+    const small = fakeStorage()
+    const setItem = small.setItem
+    small.setItem = function (key, value) {
+      if (!room) throw new Error('QuotaExceededError')
+      setItem.call(this, key, value)
+    }
+    const page = useQueuedMessages({ target: () => TASK_A, storage: small })
+    page.enqueue({ text: 'first' })
+    expect(countUnsaved()).toBe(1)
+    room = true
+    page.enqueue({ text: 'second' })
+    expect(kept(small).map((m) => m.text)).toEqual(['first', 'second'])
+    expect(countUnsaved()).toBe(0)
   })
 
   it.each([['nobody', null], ['somebody else', 'bob']])('stores and sends nothing of a page whose browser is %s\'s by now', async (_, owner) => {
@@ -857,14 +903,14 @@ describe('a storage that will not cooperate', () => {
     expect(texts()).toEqual(['queued'])
     const { item: next, target: to } = page.next()
 
-    storage.removeItem(KEY_A)
+    theyLeave(storage, [])
     if (owner) storage.setItem('agentrq:owner', owner)
     else storage.removeItem('agentrq:owner')
     const post = vi.fn()
     expect(page.put(TASK_A, { text: 'was waiting' })).toBeUndefined()
     expect(await page.send(next, to, { post, messages: [] })).toEqual({})
     expect(post).not.toHaveBeenCalled()
-    expect(storage.getItem(KEY_A)).toBeNull()
+    expect(stored()).toEqual([])
     expect(countUnsaved()).toBe(0)
   })
 
@@ -901,14 +947,14 @@ describe('a storage that will not cooperate', () => {
 
 describe('a task moved to another workspace', () => {
   const MOVED = { workspaceId: 'ws2', taskId: 'task-a' }
-  const at = (to) => JSON.parse(storage.getItem(queueStorageKey(to.workspaceId, to.taskId)))?.map((m) => m.text) ?? null
+  const at = (to) => texts(queueStorageKey(to.workspaceId, to.taskId))
 
   it('takes what waits along, behind what is queued there', () => {
-    storage.setItem(queueStorageKey('ws2', 'task-a'), JSON.stringify([{ id: 1, key: 'k', text: 'there', atts: [] }]))
+    theyLeave(storage, [{ id: 1, key: 'k', text: 'there', atts: [] }], queueStorageKey('ws2', 'task-a'))
     queue.enqueue({ text: 'one' })
     queue.enqueue({ text: 'two' })
     queue.carry(MOVED)
-    expect(at(TASK_A)).toBeNull()
+    expect(at(TASK_A)).toEqual([])
     expect(at(MOVED)).toEqual(['there', 'one', 'two'])
   })
 
@@ -922,7 +968,7 @@ describe('a task moved to another workspace', () => {
     expect(at(MOVED)).toEqual(['waiting'])
     answer({ task: {} })
     await sent
-    expect(at(TASK_A)).toBeNull()
+    expect(at(TASK_A)).toEqual([])
   })
 
   it('takes one whose send fails after the move along too', async () => {
@@ -932,7 +978,7 @@ describe('a task moved to another workspace', () => {
     queue.carry(MOVED)
     fail(Object.assign(new Error('not found'), { status: 404 }))
     expect((await sent).error.message).toBe('not found')
-    expect(at(TASK_A)).toBeNull()
+    expect(at(TASK_A)).toEqual([])
     expect(at(MOVED)).toEqual(['going'])
   })
 
@@ -940,10 +986,10 @@ describe('a task moved to another workspace', () => {
     queue.enqueue({ text: 'one' })
     const [one] = queue.queued.value
     // That tab wrote both queues; this one has not heard of it yet.
-    storage.setItem(queueStorageKey('ws2', 'task-a'), JSON.stringify([one]))
+    theyLeave(storage, [one], queueStorageKey('ws2', 'task-a'))
     queue.carry(MOVED)
     expect(at(MOVED)).toEqual(['one'])
-    storage.removeItem(queueStorageKey(TASK_A.workspaceId, TASK_A.taskId))
+    theyLeave(storage, [])
     queue.carry(MOVED)
     expect(at(MOVED)).toEqual(['one'])
   })

@@ -18,6 +18,10 @@ too, or a failed send loses it. An answer can be lost and browsers repeat a
 POST, so never send a message again under another `clientKey` or answer a known
 one with an error. Queued messages go in the order written.
 
+**Each queued message has a `localStorage` key of its own**, never a list they
+share: tabs see each other's writes late, so one that wrote a list back dropped
+the message another tab had just added.
+
 Which makes "when does a turn end" load-bearing — it is also when the next
 queued message is sent — and the obvious answer is wrong. **A reply does not
 end a turn.** The server's own instructions tell agents to report progress with
