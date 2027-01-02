@@ -41,9 +41,10 @@ Vue code**: only attachment previews and the side panel browser are webviews.
   browser fails, on purpose: it is what stops login CSRF. The app signs in
   inside its side panel for that reason. It also finishes at the address it
   started from (`hosts.SignInOrigin`).
-- **`agentrq-tauri` stays**: the link scheme `agentrq-tauri://`, the command, and
-  the bundle id `com.agentrq.desktop.tauri`. Links, scripts and updates of
-  installed apps depend on them.
+- **`agentrq-tauri` stays**: the command, the bundle id
+  `com.agentrq.desktop.tauri`, and the link scheme `agentrq-tauri://` beside
+  `agentrq://`, which is the one to write. Links, scripts and updates of installed
+  apps depend on them.
 
 ## In the frontend
 

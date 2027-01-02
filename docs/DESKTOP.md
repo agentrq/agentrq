@@ -165,16 +165,17 @@ a shortcut to create a task.
 **Global shortcut.** `Cmd/Ctrl+Shift+N` creates a task from anywhere, even when
 the app is not focused.
 
-**Deep links.** `agentrq-tauri://` URLs open the app at a specific place:
+**Deep links.** `agentrq://` URLs open the app at a specific place:
 
 ```
-agentrq-tauri://workspaces/<workspaceId>
-agentrq-tauri://workspaces/<workspaceId>/tasks/<taskId>
-agentrq-tauri://events
-agentrq-tauri://workflows
+agentrq://workspaces/<workspaceId>
+agentrq://workspaces/<workspaceId>/tasks/<taskId>
+agentrq://events
+agentrq://workflows
 ```
 
-Useful in a Slack message, a calendar invite, or a script.
+Useful in a Slack message, a calendar invite, or a script. Older links, which start
+with `agentrq-tauri://`, keep working.
 
 **Links to AgentRQ.** A full link to a page of your own server, such as a task,
 a Pano doc or a project, opens that page in the app.
@@ -304,10 +305,11 @@ AgentRQ**, Windows **Settings → System → Notifications**. Then check the
 workspace is not muted under **Workspace Settings → Notifications**. Remember
 that only agent activity notifies.
 
-**`agentrq-tauri://` links do nothing.**
-The app registers the scheme when it first runs, so launch it once. On Linux
-you may need `update-desktop-database`. If another application has claimed the
-scheme, the operating system will prefer that one.
+**`agentrq://` links do nothing.**
+They need version 1.3.0 or later. The app registers the scheme when it first
+runs, so launch it once. On Linux you may need `update-desktop-database`. If
+another application has claimed the scheme, the operating system will prefer that
+one.
 
 **Dictation does not work.**
 It needs microphone permission — macOS asks the first time; grant it under

@@ -326,7 +326,7 @@ test('Linux: writes the launcher entry for the app, with the icons from the rele
     'Icon=agentrq-tauri',
     'Terminal=false',
     'Categories=Development;',
-    'MimeType=x-scheme-handler/agentrq-tauri;',
+    'MimeType=x-scheme-handler/agentrq;x-scheme-handler/agentrq-tauri;',
     'StartupWMClass=agentrq-tauri',
     '',
   ].join('\n');
