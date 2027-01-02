@@ -453,6 +453,22 @@ func TestLaunch_AForkRunsInAFolderMadeFromItsParents(t *testing.T) {
 	}
 }
 
+// Its parent took in the one it is of, whose folder is on another machine.
+func TestLaunch_AForkOfAMergedWorkspaceKeepsWhereItIsMadeFrom(t *testing.T) {
+	l, crud, c := launcher(wire.CapabilityFork)
+	crud.workspace = entity.Workspace{ID: 2, Name: "api-fork", ForkOfID: 1, MadeFromDirectory: "/home/b/api"}
+	crud.parent = entity.Workspace{ID: 1, Name: "api", WorkingDirectory: "/srv/api"}
+	rq := request("claude-code")
+	rq.WorkspaceID = monoflake.ID(2).String()
+
+	if _, err := l.Launch(context.Background(), rq); err != nil {
+		t.Fatal(err)
+	}
+	if start := c.start(t); start.Dir != "/home/b/api" || start.Fork == nil || start.Fork.From != "/home/b/api" {
+		t.Errorf("start = %+v fork = %+v", start, start.Fork)
+	}
+}
+
 func TestLaunch_ClaudeCodeCarriesItsModelAndEffort(t *testing.T) {
 	l, _, c := launcher(wire.CapabilityClaudeOptions)
 	rq := request("claude-code")

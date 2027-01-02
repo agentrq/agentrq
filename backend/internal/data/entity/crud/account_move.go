@@ -58,6 +58,8 @@ type MovedAccount struct {
 	DeletedWorkspaceID, RenamedWorkspaceID int64
 	// Merged are the workspaces that took another in.
 	Merged []WorkspaceMerge
+	// Forks are those of a workspace taken in, which have another parent now.
+	Forks []int64
 	// Renamed is how many things go by another name, as both had one of it.
 	Renamed int
 }

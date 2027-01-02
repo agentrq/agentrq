@@ -221,7 +221,16 @@ func mergeWorkspace(tx *gorm.DB, out *model.MovedAccount, w, other model.Workspa
 	if err := moveWorkspaceID(tx, w.UserID, other.ID, w.ID); err != nil {
 		return err
 	}
-	// A fork goes by its parent's settings.
+	// A fork goes by its parent's settings, but what it has of the other's folder
+	// is on that one's machine.
+	var ids []int64
+	if err := tx.Model(&model.Workspace{}).Where("fork_of_id = ?", other.ID).Order("id").Pluck("id", &ids).Error; err != nil {
+		return err
+	}
+	out.Forks = append(out.Forks, ids...)
+	if err := tx.Model(&model.Workspace{}).Where("fork_of_id = ? AND made_from_directory = ''", other.ID).UpdateColumn("made_from_directory", other.WorkingDirectory).Error; err != nil {
+		return err
+	}
 	forks := w.ForkSettings()
 	forks["fork_of_id"] = w.ID
 	if err := tx.Model(&model.Workspace{}).Where("fork_of_id = ?", other.ID).UpdateColumns(forks).Error; err != nil {

@@ -226,6 +226,7 @@ func TestMoveAccount_StopsTheAgentsOfWhatItTakesIn(t *testing.T) {
 	e := newMoveEnv(t)
 	if err := errors.Join(
 		e.db.Create(&model.Workspace{ID: 6, UserID: movingTo, Name: "app"}).Error,
+		e.db.Create(&model.Workspace{ID: 8, UserID: movingTo, Name: "theirs", ForkOfID: 6}).Error,
 		e.db.Create(&model.Session{ID: 7, UserID: movingTo, WorkspaceID: 6, MachineID: 4, Status: "running"}).Error,
 	); err != nil {
 		t.Fatal(err)
@@ -233,8 +234,11 @@ func TestMoveAccount_StopsTheAgentsOfWhatItTakesIn(t *testing.T) {
 	if err := e.move(); err != nil {
 		t.Fatal(err)
 	}
-	if e.conn.kills == 0 || !slices.Equal(e.workspaces(t, movingTo), []int64{1, 2}) {
+	if e.conn.kills == 0 || !slices.Equal(e.workspaces(t, movingTo), []int64{1, 2, 8}) {
 		t.Errorf("told %d times to stop, and the workspaces are %v", e.conn.kills, e.workspaces(t, movingTo))
+	}
+	if !slices.ContainsFunc(*e.events, func(ev entity.CRUDEvent) bool { return ev.Action == entity.ActionWorkspaceMove && ev.WorkspaceID == 8 }) {
+		t.Error("what serves the other's fork is not told of its new parent")
 	}
 }
 

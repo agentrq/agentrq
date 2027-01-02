@@ -88,7 +88,9 @@ type (
 		SelfLearningLoopNote  string
 		InputSendDelaySeconds int
 		WorkingDirectory      string
-		Slack                 *SlackConfig
+		// MadeFromDirectory is the folder a fork is made from, "" for its parent's.
+		MadeFromDirectory string
+		Slack             *SlackConfig
 		// ForkOfID is the parent of a workspace fork, zero on any other
 		// workspace. ForkOf, ForkCount and UnfinishedTasks are read for the
 		// interface, not stored: the parent's name, how many forks a parent

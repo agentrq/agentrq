@@ -29,7 +29,7 @@ func FromMovedAccountModelToMovedAccountEntity(m model.MovedAccount) entity.Move
 	return entity.MovedAccount{
 		WorkspaceIDs: m.WorkspaceIDs, MachineIDs: m.MachineIDs,
 		DeletedWorkspaceID: m.DeletedWorkspaceID, RenamedWorkspaceID: m.RenamedWorkspaceID, Renamed: len(m.Renamed),
-		Merged: FromWorkspaceMergeModelsToWorkspaceMergeEntities(m.Merged),
+		Merged: FromWorkspaceMergeModelsToWorkspaceMergeEntities(m.Merged), Forks: m.Forks,
 	}
 }
 

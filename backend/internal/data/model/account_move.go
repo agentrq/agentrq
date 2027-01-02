@@ -71,7 +71,9 @@ type MovedAccount struct {
 	Renamed []RenamedRow
 	// Merged are the workspaces that took another in, and SlackLinks the links
 	// of those taken in that ended.
-	Merged     []WorkspaceMerge
+	Merged []WorkspaceMerge
+	// Forks are those of a workspace taken in, which have another parent now.
+	Forks      []int64
 	SlackLinks []SlackWorkspaceLink
 	// GitLab is the connection the account left, where the other has its own.
 	GitLab *GitLabConnection

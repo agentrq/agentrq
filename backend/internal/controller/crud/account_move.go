@@ -263,6 +263,10 @@ func (c *controller) tellAccountMoved(ctx context.Context, m entity.MoveAccountR
 			Str("merged_workspace_id", monoflake.ID(p.OtherID).String()).Msg("workspace merged into another")
 		tell(entity.ActionWorkspaceDelete, p.OtherID, m.ToUserID)
 	}
+	// What an agent there works with read the parent once, as it connected.
+	for _, id := range moved.Forks {
+		tell(entity.ActionWorkspaceMove, id, m.ToUserID)
+	}
 	if moved.DeletedWorkspaceID != 0 {
 		tell(entity.ActionWorkspaceDelete, moved.DeletedWorkspaceID, m.ToUserID)
 	}
