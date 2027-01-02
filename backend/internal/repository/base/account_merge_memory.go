@@ -81,15 +81,17 @@ func (r renames) inTasks(tx *gorm.DB, workspaceIDs []int64) error {
 			ID   int64
 			Body string
 		}
-		if err := q.Order("id").Find(&rows).Error; err != nil {
-			return inTable(tx, m, err)
-		}
-		for _, row := range rows {
-			if body := r.in(row.Body); body != row.Body {
-				if err := tx.Model(freshModel(m)).Where("id = ?", row.ID).UpdateColumn("body", body).Error; err != nil {
-					return inTable(tx, m, err)
+		if err := q.FindInBatches(&rows, 256, func(_ *gorm.DB, _ int) error {
+			for _, row := range rows {
+				if body := r.in(row.Body); body != row.Body {
+					if err := tx.Model(freshModel(m)).Where("id = ?", row.ID).UpdateColumn("body", body).Error; err != nil {
+						return err
+					}
 				}
 			}
+			return nil
+		}).Error; err != nil {
+			return inTable(tx, m, err)
 		}
 	}
 	return nil

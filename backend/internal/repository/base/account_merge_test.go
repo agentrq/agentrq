@@ -723,3 +723,57 @@ func TestMergeWorkspaces_ThenItsFork(t *testing.T) {
 		t.Errorf("the fork's id leads to %d: %v", into, err)
 	}
 }
+
+func TestMoveAccount_RenamedSkills(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, _ Repository) {
+		r := seedMerge(t, db)
+		const before = "/release skill://release/a.md /usr/release /local /team"
+		const after = "/release-2 skill://release-2/a.md /usr/release /local /team"
+		const scoped = after + "-2"
+		mustCreate(t, db,
+			&model.Workspace{ID: 121, UserID: amFrom, Name: "child", ForkOfID: mgApartHere},
+			&model.Task{ID: 1210, WorkspaceID: 121, UserID: amFrom, Status: "notstarted"},
+			&model.Task{ID: 1234, WorkspaceID: mgHere, UserID: amFrom, Status: "completed"},
+			&model.Skill{ID: 3, UserID: amFrom, Name: "release"},
+			&model.Skill{ID: 4, UserID: amTo, Name: "release"},
+			&model.Skill{ID: 5, UserID: amFrom, Name: "local", WorkspaceID: mgHere},
+			&model.Skill{ID: 6, UserID: amTo, Name: "local", WorkspaceID: mgHere},
+			&model.Skill{ID: 7, UserID: amFrom, Name: "team", TeamWorkspaceID: mgApartHere},
+			&model.Skill{ID: 8, UserID: amTo, Name: "team", TeamWorkspaceID: mgApartHere},
+			&model.Preset{ID: 1, UserID: amFrom, Name: "account"})
+		for m, col := range map[any]string{&model.Workspace{}: "description", &model.Task{}: "body", &model.Message{}: "text", &model.EventTrigger{}: "body", &model.WorkflowStep{}: "body", &model.Memory{}: "content", &model.Preset{}: "body", &model.Skill{}: "description"} {
+			if err := db.Model(m).Where("id > 0").UpdateColumn(col, before).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := db.Model(&model.Workspace{}).Where("id > 0").UpdateColumn("self_learning_loop_note", before).Error; err != nil {
+			t.Fatal(err)
+		}
+		runMerge(t, r)
+		check := func(m any, col, where string, id int64, want string) {
+			t.Helper()
+			var got string
+			if err := db.Model(m).Select(col).Where(where, id).Take(&got).Error; err != nil || got != want {
+				t.Errorf("%T %d %s = %q, %v, want %q", m, id, col, got, err, want)
+			}
+		}
+		local := strings.Replace(after, "/local", "/local-2", 1)
+		for id, want := range map[int64]string{mgHere: local, mgHereFork: after, mgHereOnly: after, mgApartHere: scoped, 121: after, mgThere: before, mgThereFork: before, mgThereOnly: before, mgApartThere: before} {
+			check(&model.Task{}, "body", "id = ?", id*10, want)
+		}
+		check(&model.Task{}, "body", "id = ?", 1234, before)
+		check(&model.Task{}, "body", "id = ?", mgHere*10+2, local)
+		check(&model.Message{}, "text", "task_id = ?", mgHere*10, before)
+		check(&model.Skill{}, "description", "id = ?", 1, after)
+		check(&model.Skill{}, "description", "id = ?", 2, before)
+		check(&model.Preset{}, "body", "id = ?", 1, after)
+		check(&model.Memory{}, "content", "workspace_id = ? AND name = 'notes.md'", mgHere, local)
+		check(&model.Memory{}, "content", "workspace_id = ? AND name = 'notes-merged.md'", mgHere, before)
+		for _, col := range []string{"description", "self_learning_loop_note"} {
+			check(&model.Workspace{}, col, "id = ?", mgHere, local)
+		}
+		for _, m := range []any{&model.EventTrigger{}, &model.WorkflowStep{}, &model.Preset{}} {
+			check(m, "body", "workspace_id = ?", mgApartHere, scoped)
+		}
+	})
+}
