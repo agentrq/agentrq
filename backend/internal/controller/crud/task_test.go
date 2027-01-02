@@ -1759,6 +1759,25 @@ func TestGetAttachment_Success(t *testing.T) {
 	}
 }
 
+// A card keeps naming a workspace that was merged into another.
+func TestGetAttachment_OfAMergedWorkspace(t *testing.T) {
+	get := func(e *testEnv) error {
+		_, err := e.controller.GetAttachment(context.Background(), entity.GetAttachmentRequest{WorkspaceID: 1, TaskID: 10, AttachmentID: "a", UserID: testUserIDStr, LinkOnly: true})
+		return err
+	}
+	e := newTestController(t)
+	e.repo.EXPECT().GetTask(gomock.Any(), int64(1), int64(10), testUserID).Return(model.Task{}, base.ErrNotFound).Times(2)
+	e.repo.EXPECT().MergedInto(gomock.Any(), int64(1), testUserID).Return(int64(2), nil)
+	e.repo.EXPECT().GetTask(gomock.Any(), int64(2), int64(10), testUserID).Return(model.Task{ID: 10, WorkspaceID: 2, UserID: testUserID, Attachments: datatypes.JSON(`[{"id":"a","url":"https://l/a"}]`)}, nil)
+	if err := get(e); err != nil {
+		t.Errorf("err = %v", err)
+	}
+	e.repo.EXPECT().MergedInto(gomock.Any(), int64(1), testUserID).Return(int64(0), base.ErrNotFound)
+	if err := get(e); !errors.Is(err, base.ErrNotFound) {
+		t.Errorf("of one that was not: %v", err)
+	}
+}
+
 func TestGetAttachment_SuccessMessageAttachment(t *testing.T) {
 	e := newTestController(t)
 
@@ -1791,6 +1810,7 @@ func TestGetAttachment_TaskNotFound(t *testing.T) {
 	e := newTestController(t)
 
 	e.repo.EXPECT().GetTask(gomock.Any(), int64(1), int64(10), testUserID).Return(model.Task{}, base.ErrNotFound)
+	e.repo.EXPECT().MergedInto(gomock.Any(), int64(1), testUserID).Return(int64(0), base.ErrNotFound)
 
 	_, err := e.controller.GetAttachment(context.Background(), entity.GetAttachmentRequest{
 		WorkspaceID:  1,
