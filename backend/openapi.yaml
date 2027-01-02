@@ -429,6 +429,7 @@ paths:
                 type: object
                 properties:
                   workspace: { $ref: '#/components/schemas/Workspace' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/InvalidPayload' }
     delete:
       tags: [Workspaces]
@@ -2681,6 +2682,7 @@ paths:
               schema: { $ref: '#/components/schemas/TaskEnvelope' }
         '404': { $ref: '#/components/responses/NotFound' }
         '400': { $ref: '#/components/responses/InvalidSchedule' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '413': { $ref: '#/components/responses/FilesTooLarge' }
         '422': { $ref: '#/components/responses/InvalidPayload' }
         '429': { $ref: '#/components/responses/RateLimited' }
@@ -2734,6 +2736,7 @@ paths:
       responses:
         '204': { description: Deleted }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/InvalidPayload' }
 
   /workspaces/{id}/tasks/{taskID}/tool-calls:
@@ -2857,6 +2860,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/TaskEnvelope' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '413': { $ref: '#/components/responses/FilesTooLarge' }
         '422': { $ref: '#/components/responses/InvalidPayload' }
         '429': { $ref: '#/components/responses/RateLimited' }
@@ -2889,6 +2893,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/TaskEnvelope' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/InvalidPayload' }
         '429': { $ref: '#/components/responses/RateLimited' }
 
@@ -2926,6 +2931,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/TaskEnvelope' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '413': { $ref: '#/components/responses/FilesTooLarge' }
         '422': { $ref: '#/components/responses/InvalidPayload' }
         '429': { $ref: '#/components/responses/RateLimited' }
@@ -2954,6 +2960,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/TaskEnvelope' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/InvalidPayload' }
 
   /workspaces/{id}/tasks/{taskID}/order:
@@ -2980,6 +2987,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/TaskEnvelope' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/InvalidPayload' }
 
   /workspaces/{id}/tasks/{taskID}/assignee:
@@ -3006,6 +3014,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/TaskEnvelope' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/InvalidPayload' }
 
   /workspaces/{id}/tasks/{taskID}/title:
@@ -3036,7 +3045,7 @@ paths:
               schema: { $ref: '#/components/schemas/TaskEnvelope' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: The task is more than 7 days old
+          description: The task is more than 7 days old, or its workspace is archived
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -3085,7 +3094,7 @@ paths:
                     items: { $ref: '#/components/schemas/TaskBlocker' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: The task has started, or tasks would wait on each other
+          description: The task has started, tasks would wait on each other, or the workspace is archived
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -3131,6 +3140,7 @@ paths:
                         description: >-
                           Sent as true when the agent the task left cannot be
                           stopped, and may still be in a turn on it.
+        '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/InvalidPayload' }
 
   /workspaces/{id}/tasks/{taskID}/handoff:
@@ -3165,7 +3175,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/TaskEnvelope' }
         '409':
-          description: The task is already that agent's.
+          description: The task is already that agent's, or its workspace is archived.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -3196,6 +3206,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/TaskEnvelope' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/InvalidPayload' }
 
   /workspaces/{id}/tasks/{taskID}/scheduled:
@@ -3231,7 +3242,7 @@ paths:
               schema: { $ref: '#/components/schemas/TaskEnvelope' }
         '400': { $ref: '#/components/responses/InvalidSchedule' }
         '422': { $ref: '#/components/responses/InvalidPayload' }
-        '409': { description: 'The task is neither scheduled nor not started.', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: 'The task is neither scheduled nor not started, or its workspace is archived.', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
 
   /workspaces/{id}/tasks/{taskID}/permission:
     parameters:
@@ -3381,7 +3392,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
         '409':
-          description: The card is already answered
+          description: The card is already answered, or the workspace is archived
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -3511,7 +3522,8 @@ paths:
         '409':
           description: |
             The task is assigned to a person, or was reassigned, moved or
-            closed meanwhile. The message keeps its mark.
+            closed meanwhile, or its workspace is archived. The message keeps
+            its mark.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SimpleError' }
@@ -4642,6 +4654,13 @@ components:
         A file is larger than storage.attachmentMaxMb, 4 MB unless it is set,
         or the files are too large together. Nothing is stored. The message
         says which file, its size and the limit.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    Conflict:
+      description: >-
+        The workspace is archived and read-only, or the task's state does not
+        allow the change; the message says which.
       content:
         application/json:
           schema: { $ref: '#/components/schemas/ErrorResponse' }

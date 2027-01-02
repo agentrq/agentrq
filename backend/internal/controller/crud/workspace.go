@@ -592,7 +592,7 @@ func (c *controller) UpdateWorkspace(ctx context.Context, req entity.UpdateWorks
 		return nil, err
 	}
 	if m.ArchivedAt != nil {
-		return nil, fmt.Errorf("cannot update archived workspace")
+		return nil, entity.ErrWorkspaceArchived
 	}
 	before := m
 
