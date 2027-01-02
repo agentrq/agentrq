@@ -372,6 +372,9 @@ func (idMCP) Agents(int64) []agentlink.AgentState              { return nil }
 // idWorkspaceServer is a workspace with nothing to tell.
 type idWorkspaceServer struct{ workspaceServer }
 
+func (idWorkspaceServer) Brief(ctx context.Context, _ entity.Task) (context.Context, string, []entity.Attachment) {
+	return ctx, "", nil
+}
 func (idWorkspaceServer) AgentTaskBody(_ context.Context, _, _ int64, body string) string {
 	return body
 }

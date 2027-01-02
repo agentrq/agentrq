@@ -124,11 +124,15 @@ type fakeWorkspaceServer struct {
 	notifiedAttachments []entity.Attachment
 	notifiedMessages    []int64
 	notifiedOffer       bool
+	notifiedBrief       string
 
 	// notes are the workspace's notes AgentTaskBody appends; handedOver
 	// records each task it was asked for, with the note id it was given.
 	notes      string
 	handedOver [][2]int64
+
+	// brief is what was written with a task, as Brief answers it.
+	brief string
 
 	// archivedAt is the last UpdateArchivedAt value; archivedAtCalls counts them.
 	archivedAt      *time.Time
@@ -213,7 +217,14 @@ func (f *fakeWorkspaceServer) SendChannelNotification(ctx context.Context, taskI
 	f.notifiedContent = content
 	f.notifiedAttachments = attachments
 	f.notifiedMessages = agentlink.MessagesOf(ctx)
-	_, f.notifiedOffer = agentlink.TaskOfferOf(ctx)
+	f.notifiedBrief, f.notifiedOffer = agentlink.TaskOfferOf(ctx)
+}
+
+func (f *fakeWorkspaceServer) Brief(ctx context.Context, t entity.Task) (context.Context, string, []entity.Attachment) {
+	if f.brief == "" {
+		return ctx, "", nil
+	}
+	return agentlink.WithMessages(ctx, 9), "\n" + f.brief, []entity.Attachment{{ID: "note-file"}}
 }
 
 func (f *fakeWorkspaceServer) AgentTaskBody(ctx context.Context, taskID, agentNoteID int64, body string) string {

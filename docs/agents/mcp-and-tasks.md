@@ -621,7 +621,8 @@ delivery path must too, or the agent takes a guessed title for the brief.
 The supervisor's `task.followUp` is a human message marked `{"followUp":true}`
 (never a `type`, which drops it from the conversation). The poller's push and
 `task get` put every follow-up after the task's ID, before its body; a new
-delivery path must too, or a reopened task is redone from its body alone.
+delivery path must too, through `Brief`, or a reopened task is redone from its
+body alone, and one handed to another agent without the note written with it.
 
 So do the person's messages since the agent's last word (`newMessagesIn`), when a
 task is to be started again: without them in the first hand-over the agent does

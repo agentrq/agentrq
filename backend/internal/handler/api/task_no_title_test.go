@@ -17,7 +17,7 @@ import (
 func TestTaskPushContent(t *testing.T) {
 	id := monoflake.ID(42).String()
 	for _, title := range []string{"Fix the flake", entity.UntitledTaskTitle} {
-		if got := taskPushContent(entity.Task{ID: 42, Title: title, Body: "Only on CI."}); got != "[Task "+id+"]"+taskinstruction.Start(id)+"\nOnly on CI." {
+		if got := taskPushContent(entity.Task{ID: 42, Title: title, Body: "Only on CI."}, ""); got != "[Task "+id+"]"+taskinstruction.Start(id)+"\nOnly on CI." {
 			t.Errorf("title %q: got %q", title, got)
 		}
 	}

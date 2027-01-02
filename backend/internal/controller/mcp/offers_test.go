@@ -102,6 +102,29 @@ func TestAMessageAfterTheOfferFollowsIt(t *testing.T) {
 	wantPushes(t, c.got, []string{"whole", "text-3."}, []string{"text-4."}, []string{"text-5."})
 }
 
+// A handler's push of a whole task holds what the poller's offer does, files
+// and all, and counts as one: its messages come neither after it nor again.
+func TestAHandlersPushHoldsWhatAnOfferDoes(t *testing.T) {
+	r := offerRig(t)
+	r.rows.set(func() {
+		r.rows.messages = append(r.rows.messages, entity.Message{ID: 4, TaskID: waitedTask, Sender: "human", Text: "text-4.",
+			Attachments: storedAttachments(`[{"id":"a1","filename":"trace.log","mimeType":"text/plain"}]`)})
+	})
+	c, stop := r.connect(t, true)
+	defer stop()
+	time.Sleep(50 * time.Millisecond)
+	ctx, block, files := r.ps.Brief(context.Background(), entity.Task{ID: waitedTask, WorkspaceID: 1, Assignee: "agent", Status: "notstarted"})
+	if len(files) != 1 || files[0].ID != "a1" || !slices.Equal(agentlink.MessagesOf(ctx), []int64{3}) {
+		t.Fatalf("files %v, messages %v", files, agentlink.MessagesOf(ctx))
+	}
+	r.ps.SendChannelNotification(ctx, waitedTask, "[Task]"+block+"\nDetails: The first request.", files...)
+	r.push(3)
+	r.push(4)
+	r.ps.OfferNextTask(context.Background())
+	wantPushes(t, c.got, []string{"whole", "text-3.", "text-4."})
+	r.rows.waitsFor(t)
+}
+
 // Taken up before the message's turn came, the task is not offered again.
 func TestAMessageToATaskJustTakenUp(t *testing.T) {
 	r := offerRig(t)

@@ -73,6 +73,9 @@ type (
 		// HasRoomForFork is HasRoomFor for a fork of the task, before the
 		// fork exists: it goes to the task's agent.
 		HasRoomForFork(ctx context.Context, sourceID int64) bool
+		// Brief is what was written with a task, to go before its body, with
+		// those messages' files. The push that holds it goes under briefed.
+		Brief(ctx context.Context, t entity.Task) (briefed context.Context, block string, files []entity.Attachment)
 		// AgentTaskBody is a task's body with the workspace's notes, which
 		// go with the task only when it is handed to the agent, and records
 		// which notes those were.
