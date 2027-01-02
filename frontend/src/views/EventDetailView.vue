@@ -334,12 +334,14 @@ const SECTION_HELP = 'text-xs text-gray-500 dark:text-zinc-400 mt-0.5'
 
     <!-- Header: the name, the tabs, then the event's own actions. On a phone
          the tabs take a row of their own under the name. -->
-    <div class="w-full px-4 py-2 mb-6 shrink-0 flex flex-wrap items-center gap-x-4 gap-y-3">
+    <!-- The tabs are 39px tall, so the row starts 3.5px higher to be centred
+         where other pages' 32px row is. -->
+    <div class="w-full px-4 py-2 md:pt-[4.5px] mb-6 shrink-0 flex flex-wrap items-center gap-x-4 gap-y-3">
       <div v-if="loadingEvent" class="flex-1 basis-0 min-w-0"><div class="h-8 w-64 max-w-full bg-gray-100 dark:bg-zinc-800 animate-pulse rounded-lg"></div></div>
       <h1 v-else class="min-w-0 flex-1 basis-0 text-lg md:text-2xl font-black text-gray-800 dark:text-zinc-200 tracking-tight leading-tight truncate">
         <RouterLink to="/events" class="opacity-50 hover:opacity-100 transition-opacity">Events</RouterLink>
         <span class="mx-1.5 text-gray-300 dark:text-zinc-700 font-medium" aria-hidden="true">/</span>
-        <span class="font-mono" data-test="event-name">{{ event?.name }}</span>
+        <span class="font-mono md:leading-none" data-test="event-name">{{ event?.name }}</span>
       </h1>
       <div class="order-last basis-full md:order-none md:basis-auto">
         <SegmentedControl uppercase aria-label="View" :options="TABS" v-model="tab" />

@@ -197,18 +197,21 @@ const heading = 'text-[11px] font-bold text-gray-500 dark:text-zinc-400 uppercas
       This registration could not be loaded. <RouterLink to="/events/hooks" class="underline">Back to hooks</RouterLink>
     </div>
     <template v-else>
-      <!-- Header: the name, the tabs, then the registration's own controls. On
-           a phone the name takes the first row, and the tabs and controls share
-           the second. -->
+      <!-- Header: the name, the tabs, then the registration's own controls.
+           Under 1024px, where all of it leaves the name no room, the name takes
+           the first row, and the tabs and controls share the second. -->
       <div class="w-full px-4 py-2 mb-4 shrink-0 flex flex-wrap items-start gap-x-4 gap-y-3">
-        <div class="min-w-0 basis-full md:basis-0 md:flex-1">
-          <p class="text-[11px] text-gray-400 dark:text-zinc-500">
-            <RouterLink to="/events" class="hover:underline">Events</RouterLink> /
-            <RouterLink to="/events/hooks" class="hover:underline">Hooks</RouterLink>
-          </p>
-          <div class="flex items-center gap-2 min-w-0">
-            <HookIcon :name="reg.hookName" :icon="hook?.icon" />
-            <h1 data-test="reg-title" class="text-lg md:text-2xl font-black text-gray-800 dark:text-zinc-200 truncate leading-tight">{{ reg.name }}</h1>
+        <div class="min-w-0 basis-full lg:basis-0 lg:flex-1">
+          <div class="flex flex-col md:flex-row md:items-center md:gap-2 min-w-0">
+            <p class="text-[11px] text-gray-400 dark:text-zinc-500 md:shrink-0">
+              <RouterLink to="/events" class="hover:underline">Events</RouterLink> /
+              <RouterLink to="/events/hooks" class="hover:underline">Hooks</RouterLink>
+              <span class="hidden md:inline" aria-hidden="true"> /</span>
+            </p>
+            <div class="flex items-center gap-2 min-w-0">
+              <HookIcon :name="reg.hookName" :icon="hook?.icon" />
+              <h1 data-test="reg-title" class="text-lg md:text-2xl font-black text-gray-800 dark:text-zinc-200 truncate leading-tight">{{ reg.name }}</h1>
+            </div>
           </div>
           <p class="text-xs text-gray-500 dark:text-zinc-400 mt-0.5">
             <span class="font-mono">{{ reg.hookName }}</span><template v-if="hook">{{ ` ${hook.version} · ${hook.builtIn ? 'built-in' : 'yours'}` }}</template>
@@ -216,10 +219,11 @@ const heading = 'text-[11px] font-bold text-gray-500 dark:text-zinc-400 uppercas
             <span v-if="!reg.hookAvailable" class="text-red-600 dark:text-red-400"> · its hook is gone or turned off</span>
           </p>
         </div>
-        <div>
+        <!-- 39px tall, so 3.5px higher to be centred beside the title. -->
+        <div class="lg:relative lg:-top-[3.5px]">
           <SegmentedControl uppercase aria-label="View" :options="TABS" v-model="tab" />
         </div>
-        <div class="flex items-center gap-2 shrink-0 pt-1 ml-auto md:ml-0">
+        <div class="flex items-center gap-2 shrink-0 pt-1 lg:pt-0 ml-auto lg:ml-0">
           <span id="reg-enabled-label" class="hidden sm:inline text-[11px] font-bold text-gray-600 dark:text-zinc-300">{{ reg.enabled ? 'Receiving' : 'Off' }}</span>
           <ToggleSwitch data-test="reg-enabled" :model-value="reg.enabled" :disabled="busy" aria-label="Receive requests"
             @update:model-value="toggle" />

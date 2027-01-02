@@ -19,9 +19,11 @@
           What people who left had set up. What you start again is yours from then on.
         </p>
       </div>
-      <button v-if="waitingCount > 1" type="button" :class="PRIMARY_BUTTON" :disabled="starting" data-test="start-all" @click="startAll">
-        Start all {{ waitingCount }}
-      </button>
+      <div v-if="waitingCount > 1" class="shrink-0 md:h-8 md:flex md:items-center">
+        <button type="button" :class="PRIMARY_BUTTON" :disabled="starting" data-test="start-all" @click="startAll">
+          Start all {{ waitingCount }}
+        </button>
+      </div>
     </div>
 
     <LoadingState v-if="loading" :label="waiting ? SERVER_AWAY : 'Loading paused work…'" />

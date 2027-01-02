@@ -18,8 +18,9 @@ const classesOf = (source, marker) => {
 describe('the content box inside the card', () => {
   const area = classesOf(read('App.vue'), 'data-terminal-launch-area')
 
-  it('adds no side padding of its own on a wide window, and 8px above, 16px below', () => {
-    expect(area).toEqual(expect.arrayContaining(['md:px-0', 'md:pt-2', 'md:pb-4']))
+  it('adds no side padding of its own on a wide window, and 2.5px above, 16px below', () => {
+    // With a page's own py-2, its 32px title row is on the line of the sidebar's arrow.
+    expect(area).toEqual(expect.arrayContaining(['md:px-0', 'md:pt-[2.5px]', 'md:pb-4']))
     expect(area.filter((c) => /^md:p[xlr]?-/.test(c) && c !== 'md:px-0')).toEqual([])
   })
 
@@ -34,14 +35,13 @@ describe('the content box inside the card', () => {
 
   // Every page's header row is 32px, its buttons' height, centred on one line;
   // a 36px close button set the form bars 2px lower. Phones keep 36px.
-  // The task form measures its own width (taskFormLayout.test.js), so its
-  // breakpoint is the container's.
-  it.each([
-    ['views/TaskFormView.vue', '@min-[48rem]:p-1.5'],
-    ['views/WorkspaceFormView.vue', 'md:p-1.5'],
-  ])("%s: the bar's close button is 32px on a wide window", (file, wide) => {
-    const button = classesOf(read(file), `p-2 ${wide} text-gray-500`)
-    expect(button).toEqual(expect.arrayContaining(['p-2', wide]))
+  it.each(['views/TaskFormView.vue', 'views/WorkspaceFormView.vue'])("%s: the bar's close button is 32px on a wide window", (file) => {
+    const button = classesOf(read(file), 'p-2 md:p-1.5 text-gray-500')
+    expect(button).toEqual(expect.arrayContaining(['p-2', 'md:p-1.5']))
+  })
+
+  it.each(['components/PanoChatColumn.vue', 'components/AdminLayout.vue'])('%s: starts as far down as the content box', (file) => {
+    expect(read(file)).toContain('md:px-4 md:pt-[2.5px] md:pb-4')
   })
 
   // 8px here plus each row's own px-2 keeps the sidebar's rows 16px from the

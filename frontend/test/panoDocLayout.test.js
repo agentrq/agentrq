@@ -28,8 +28,10 @@ describe('Pano layout', () => {
     expect(template(doc)).toContain('class="grid @min-[64rem]:grid-cols-[minmax(0,1fr)_340px]"')
   })
 
-  it('asks no breakpoint of the window, but for the board chat box that follows the window-wide chat column', () => {
-    expect(template(doc).match(/(?<=[\s"'])(sm|md|lg|xl|2xl):[\w[\]-]+/g)).toBeNull()
-    expect(template(board).match(/(?<=[\s"'])(sm|md|lg|xl|2xl):[\w[\]-]+/g)).toEqual(['lg:block'])
+  // The title row is on the line of the sidebar's arrow, which stands beside
+  // the page from a window's width on, however narrow the page is.
+  it('asks no breakpoint of the window, but for the title row beside the sidebar and the board chat box that follows the window-wide chat column', () => {
+    expect(template(doc).match(/(?<=[\s"'])(sm|md|lg|xl|2xl):[\w.[\]-]+/g)).toEqual(['md:pt-1.5', 'md:min-h-[50px]'])
+    expect(template(board).match(/(?<=[\s"'])(sm|md|lg|xl|2xl):[\w@.[\]:-]+/g)).toEqual(['md:@max-[48rem]:mt-[3.75px]', 'lg:block'])
   })
 })

@@ -65,7 +65,8 @@ onUnmounted(() => {
       :width="width" edge="right" @resize="(w) => chatWidth.set(w, room)" @reset="chatWidth.reset()" />
 
     <div class="h-full overflow-y-auto min-w-0 md:rounded-sm scroll-smooth page-surface md:border border-gray-200 dark:border-zinc-800 no-scrollbar">
-      <div class="px-2 pt-4 pb-6 md:p-4 h-full flex flex-col">
+      <!-- The top is the page's own (App.vue), so both titles are on one line. -->
+      <div class="px-2 pt-4 pb-6 md:px-4 md:pt-[2.5px] md:pb-4 h-full flex flex-col">
         <router-view name="chat" class="grow flex flex-col min-h-0 min-w-0" />
       </div>
     </div>

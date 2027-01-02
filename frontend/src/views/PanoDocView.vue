@@ -359,7 +359,8 @@ const trash = 'm14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022
 
 <template>
   <div class="@container flex flex-col h-full w-full overflow-y-auto custom-scrollbar">
-    <div class="w-full px-4 py-2 mb-4 shrink-0 flex flex-row items-center justify-between gap-4">
+    <!-- As tall with no buttons, in a new note, as with them: 36px. -->
+    <div class="w-full px-4 py-2 md:pt-1.5 md:min-h-[50px] mb-4 shrink-0 flex flex-row items-center justify-between gap-4">
       <router-link to="/pano" class="text-[10px] font-black uppercase tracking-widest text-gray-500 dark:text-zinc-400 hover:text-gray-800 dark:hover:text-zinc-100">← Pano</router-link>
       <div v-if="doc && !editing" class="flex shrink-0 items-center gap-2">
         <!-- Only where the side column is beside the doc: narrower, it is below it already. -->

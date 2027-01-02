@@ -44,7 +44,7 @@
         <!-- A page mode's list may be titled by its own, as a team
              workspace's is by its name, as a workspace's own page is, with no
              agent dot: its members' agents are many. -->
-        <h1 class="text-lg @min-[48rem]:text-2xl font-black text-gray-800 dark:text-zinc-200 truncate leading-tight" :class="{ 'tracking-tight': modeTitle }">{{ modeTitle || title }}</h1>
+        <h1 class="text-lg @min-[48rem]:text-2xl font-black text-gray-800 dark:text-zinc-200 truncate leading-tight md:@max-[48rem]:mt-[3.75px]" :class="{ 'tracking-tight': modeTitle }">{{ modeTitle || title }}</h1>
       </div>
 
       <!-- A page mode's controls stand where the list's own do. -->

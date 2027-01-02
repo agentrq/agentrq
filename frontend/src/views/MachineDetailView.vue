@@ -396,15 +396,18 @@ function confirmSession() {
   <div class="flex flex-col h-full w-full overflow-y-auto custom-scrollbar">
     <div class="w-full px-4 py-2 mb-6 shrink-0 flex flex-row items-start justify-between gap-4">
       <div class="flex flex-col min-w-0 flex-1">
-        <button
-          @click="router.push('/machines')"
-          class="text-[11px] font-black uppercase tracking-widest text-gray-400 dark:text-zinc-500 hover:text-gray-600 dark:hover:text-zinc-300 text-left"
-        >
-          ← Machines
-        </button>
-        <h1 class="text-lg md:text-2xl font-black text-gray-800 dark:text-zinc-200 truncate leading-tight">
-          {{ machine?.name || machine?.hostname || 'Machine' }}
-        </h1>
+        <!-- On a wide window the way back stands beside the name, as a task's does. -->
+        <div class="flex flex-col md:flex-row md:items-center md:gap-3 min-w-0">
+          <button
+            @click="router.push('/machines')"
+            class="text-[11px] font-black uppercase tracking-widest text-gray-400 dark:text-zinc-500 hover:text-gray-600 dark:hover:text-zinc-300 text-left md:shrink-0"
+          >
+            ← Machines
+          </button>
+          <h1 class="text-lg md:text-2xl font-black text-gray-800 dark:text-zinc-200 truncate leading-tight">
+            {{ machine?.name || machine?.hostname || 'Machine' }}
+          </h1>
+        </div>
         <p v-if="machine" class="text-xs text-gray-500 dark:text-zinc-400 mt-0.5">
           {{ machine.os }}/{{ machine.arch }} ·
           <span :class="{ 'text-red-600 dark:text-red-400 font-bold': outdated }"

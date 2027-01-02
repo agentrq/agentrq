@@ -72,12 +72,14 @@
       </button>
     </nav>
 
-    <main class="grow min-w-0 min-h-0 flex flex-col md:py-4 md:pr-4">
+    <!-- The tops are App.vue's, so a page's title is on the line of the
+         sidebar's arrow here too. -->
+    <main class="grow min-w-0 min-h-0 flex flex-col md:pt-[9px] md:pb-4 md:pr-4">
       <!-- The page scrolls inside its surface, as the app's own pages do; a
            fill page scrolls its own parts, keeping its header and actions put. -->
       <div data-test="admin-surface" :class="['h-full min-w-0 min-h-0 md:rounded-sm page-surface md:border border-gray-200 dark:border-zinc-800 no-scrollbar', fill ? 'overflow-hidden' : 'overflow-y-auto']">
         <!-- Phones keep clear of the floating Menu button at the bottom. -->
-        <div :class="['px-2 pt-4 md:p-4 h-full min-h-0 flex flex-col', fill ? 'pb-14' : 'pb-6']">
+        <div :class="['px-2 pt-4 md:px-4 md:pt-[2.5px] md:pb-4 h-full min-h-0 flex flex-col', fill ? 'pb-14' : 'pb-6']">
           <!-- A licensed edition whose key does not hold, or with more accounts
                than it allows, on every admin page. -->
           <div v-if="!licenseShown && (licenseProblem || overLicense(license))" data-test="admin-license-banner" class="px-4 mb-4 shrink-0">
