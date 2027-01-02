@@ -57,3 +57,12 @@ func TestCodeVerifierMatches(t *testing.T) {
 		})
 	}
 }
+
+func TestChallengeOf(t *testing.T) {
+	if got, ok := ChallengeOf("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"); !ok || got != "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM" {
+		t.Errorf("the challenge of RFC 7636's verifier is %q, %v", got, ok)
+	}
+	if got, ok := ChallengeOf("short"); ok || got != "" {
+		t.Errorf("a short verifier has the challenge %q", got)
+	}
+}

@@ -107,6 +107,9 @@ func (h *handler) createTask() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
+		if t := rq.Task; appOf(c) != nil && (len(t.BlockerTaskIDs) > 0 || t.EventID != 0 || t.WorkflowID != 0 || rq.PanoDocID != 0) {
+			return refuseAppLink(c)
+		}
 		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
@@ -306,6 +309,10 @@ func (h *handler) getTask() fiber.Handler {
 		}
 		if d := h.mcpManager.AgentDraft(rq.WorkspaceID, rq.TaskID); d != nil {
 			rs.AgentDraft = &entity.AgentDraft{Turn: d.Turn, Text: d.Text, Thought: d.Thought}
+		}
+		if app := appOf(c); app != nil {
+			rs.PanoDocs = nil
+			rs.BlockedBy, rs.Blocks = linkedForApp(app, rs.BlockedBy), linkedForApp(app, rs.Blocks)
 		}
 		c.Status(http.StatusOK)
 		return c.Send(mapper.FromGetTaskResponseEntityToHTTPResponse(rs))

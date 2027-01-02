@@ -14,6 +14,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 )
 
 // appToken is the access token of an app in the request's Authorization, "" with
@@ -59,4 +60,16 @@ func seenByApp(app *addon.App, workspaces []entity.Workspace) []entity.Workspace
 	return slices.DeleteFunc(workspaces, func(w entity.Workspace) bool {
 		return !slices.Contains(app.WorkspaceIDs, w.ID) && (w.ForkOfID == 0 || !slices.Contains(app.WorkspaceIDs, w.ForkOfID))
 	})
+}
+
+// refuseAppLink answers an app that would link a task to something its path
+// does not name, and which may be outside the workspaces it was let into.
+func refuseAppLink(c fiber.Ctx) error {
+	c.Set(_headerContentType, _mimeJSON)
+	return c.Status(http.StatusForbidden).Send(mapper.FromMessageToHTTPResponse("an app cannot link a task to other tasks, events, workflows or docs", http.StatusForbidden))
+}
+
+// linkedForApp is what of linked is in a workspace the app was let into.
+func linkedForApp(app *addon.App, linked []entity.TaskBlocker) []entity.TaskBlocker {
+	return slices.DeleteFunc(linked, func(t entity.TaskBlocker) bool { return !slices.Contains(app.WorkspaceIDs, t.WorkspaceID) })
 }

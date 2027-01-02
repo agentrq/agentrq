@@ -597,6 +597,12 @@ A signed-out person goes to the app's `/login` (`oauthconsent.LoginURL`), never
 a provider's login route: that one provider would be their only way in, which
 locks out GitHub and root-token accounts.
 
+The REST API's OAuth (`handler/mcp/api_oauth.go`) is there only with an add-on's
+`Authn.Apps` and one that decides. Its clients must register and must send
+PKCE: unlike the two servers above it has no older clients to keep. A new field
+of a task that names something else goes in `refuseAppLink`'s check, or an app
+reaches outside the workspaces it was let into.
+
 `/auth.md` (`handler/authmd`) describes both servers' OAuth for agents; change
 it with any endpoint, grant or scope. It has no `agent_auth` block, and the
 metadata has none either, until agents can really self-register: advertising

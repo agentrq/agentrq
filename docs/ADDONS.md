@@ -708,6 +708,34 @@ func callback(c fiber.Ctx) error {
 - `h.SignIn.End(c)` signs a person out from a route of the add-on's. It does so
   for any request, another site's too, so check first that the person asked.
 
+#### Letting other apps in
+
+`Authn.Apps` lets other apps use the REST API as a person, with OAuth, to do
+only what that person ticks, in only the workspaces they choose. The server has
+the protocol and the consent page; the add-on keeps what was allowed, and makes
+and checks the codes and tokens. `backend/addon/apps.go` says what each
+function answers.
+
+- **It needs an add-on with `Parts.Authz` too**, which holds an app to what it
+  was allowed: `AuthzRequest.App` has its scopes and workspaces. Without one no
+  app gets in. That check must refuse every route an app was not allowed by
+  name, and a route that names no object unless what it answers is safe to show:
+  the server narrows `GET /workspaces` to the app's workspaces and their forks,
+  and no other list.
+- **An app is asked about on every route**, `auth_user:read` too. Root lets none
+  in.
+- An access token starts with `addon.AppTokenPrefix` and is sent as
+  `Authorization: Bearer`. Any other such header is not read. A cookie sent
+  beside one does not count.
+- An app registers itself at `/api/v1/oauth2/register` and must use PKCE. Its
+  metadata is at `/.well-known/oauth-protected-resource/api/v1` and
+  `/.well-known/oauth-authorization-server/api/v1`.
+- `Authenticate` runs on every request of an app, so access that ended is over
+  at the next one. The person is then asked about as for a session: an app is
+  out with them.
+- An app cannot link a task to another task, an event, a workflow or a doc, as
+  those may be outside its workspaces.
+
 The web app side is an object, `{ name, ...slots }`, `name` the server
 add-on's. Its slots are listed in `frontend/src/addons.js`: a workspace
 settings tab (`workspaceSettingsTabs`, each `{ id, label, icon, component }`,

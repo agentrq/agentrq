@@ -14,6 +14,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/data/rootaccount"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/authz"
 )
@@ -36,6 +37,9 @@ func NewApps(a *addon.Authn, checker *authz.Checker, authn auth.Authenticator, a
 		if errors.Is(err, addon.ErrNotSignedIn) {
 			return auth.Identity{}, err
 		}
+		if err == nil && app.UserID == rootaccount.ID {
+			return auth.Identity{}, addon.ErrNotSignedIn
+		}
 		if err != nil {
 			return auth.Identity{}, fmt.Errorf("%w: %w", auth.ErrUnavailable, err)
 		}
@@ -45,9 +49,6 @@ func NewApps(a *addon.Authn, checker *authz.Checker, authn auth.Authenticator, a
 		}
 		if err != nil {
 			return auth.Identity{}, fmt.Errorf("%w: %w", auth.ErrUnavailable, err)
-		}
-		if who.IsRoot() {
-			return auth.Identity{}, addon.ErrNotSignedIn
 		}
 		if app.AccountID != app.UserID {
 			who.Account = monoflake.ID(app.AccountID).String()

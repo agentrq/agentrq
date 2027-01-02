@@ -2176,6 +2176,10 @@ func (h *handler) enrichWorkspaceSlack(ctx context.Context, ws *entity.Workspace
 	}
 	cfg, err := h.slackCtrl.GetWorkspaceSlackConfig(ctx, ws.ID, userID)
 	if err == nil && cfg != nil {
+		// An app would add the workspace to a Slack of its own with it.
+		if client, _ := audit.ClientFromContext(ctx); client.AppID != "" {
+			cfg.AuthURL = ""
+		}
 		ws.Slack = cfg
 	}
 }
