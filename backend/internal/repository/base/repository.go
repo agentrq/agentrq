@@ -1071,6 +1071,10 @@ func (r *repository) MergeForkIntoParent(ctx context.Context, forkID, parentID i
 		if err := moveStatistics(tx, forkID, parentID); err != nil {
 			return err
 		}
+		// What was merged into the fork is in its parent too.
+		if err := tx.Model(&model.MergedWorkspace{}).Where("workspace_id = ?", forkID).UpdateColumn("workspace_id", parentID).Error; err != nil {
+			return err
+		}
 		// No task of the fork's is left, so there is no file to remove.
 		_, err = deleteWorkspaceRows(tx, forkID, fork.UserID)
 		return err
