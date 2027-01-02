@@ -21,7 +21,7 @@ func cronRunRepo(t *testing.T, tables ...any) (*gorm.DB, Repository) {
 	if err != nil {
 		t.Fatalf("open database: %v", err)
 	}
-	if err := db.AutoMigrate(tables...); err != nil {
+	if err := db.AutoMigrate(append(tables, &model.MergedWorkspace{})...); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 	return db, New(&mockDB{db: db})

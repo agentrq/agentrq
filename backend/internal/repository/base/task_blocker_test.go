@@ -337,7 +337,7 @@ func TestBlockerStatementsThatFail(t *testing.T) {
 		statements int // on SQLite, which takes no lock
 		call       func(ctx context.Context, r Repository) error
 	}{
-		{"change", 6, func(ctx context.Context, r Repository) error {
+		{"change", 7, func(ctx context.Context, r Repository) error {
 			return r.ChangeTaskBlockers(ctx, notStarted(1), []int64{3}, []int64{2}, 20)
 		}},
 		{"list both ways", 2, func(ctx context.Context, r Repository) error {

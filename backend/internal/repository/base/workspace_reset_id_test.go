@@ -85,6 +85,9 @@ func seedNaming(t *testing.T, db *gorm.DB, workspaceID, first int64) {
 		if fork := row.Elem().FieldByName("ForkWorkspaceID"); fork.IsValid() {
 			fork.SetInt(workspaceID)
 		}
+		if other := row.Elem().FieldByName("OtherID"); other.IsValid() {
+			other.SetInt(first) // one that was merged into it
+		}
 		if origin := row.Elem().FieldByName("Origin"); origin.IsValid() {
 			origin.SetString(fmt.Sprint("https://", workspaceID, ".example")) // one share a site
 		}
@@ -357,7 +360,7 @@ func TestResetWorkspaceID_CoversEveryColumnNamingAWorkspace(t *testing.T) {
 	}
 	// Rows a query reads out of the tables, never stored: the tables they
 	// come from are the ones the reset moves.
-	queryResults := map[string]bool{"TaskLatencyRollup": true, "WorkspaceStatsRow": true, "AccountImportHeld": true, "MovedAccount": true}
+	queryResults := map[string]bool{"TaskLatencyRollup": true, "WorkspaceStatsRow": true, "AccountImportHeld": true, "MovedAccount": true, "WorkspaceMerge": true}
 	var found []string
 	for _, name := range pkg.Scope().Names() {
 		st, ok := pkg.Scope().Lookup(name).Type().Underlying().(*types.Struct)

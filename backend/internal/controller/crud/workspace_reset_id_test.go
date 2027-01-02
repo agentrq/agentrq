@@ -58,6 +58,7 @@ func newResetEnv(t *testing.T) *resetEnv {
 			return &pubsub.PublishResponse{}, nil
 		}).AnyTimes()
 	idgen.EXPECT().NextID().Return(resetNewID).AnyTimes()
+	repo.EXPECT().MergedWorkspaceIDs(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, nil).AnyTimes()
 	return &resetEnv{
 		controller: New(Params{IDGen: idgen, Repository: repo, Storage: stor, PubSub: psSvc}),
 		repo:       repo,
@@ -530,6 +531,7 @@ func TestDeleteTask_UnderFormerIDsOnlyItsOwnFiles(t *testing.T) {
 	repo := mock_repo.NewMockRepository(ctrl)
 	ps := mock_pubsub.NewMockService(ctrl)
 	ps.EXPECT().Publish(gomock.Any(), gomock.Any()).Return(&pubsub.PublishResponse{}, nil).AnyTimes()
+	repo.EXPECT().MergedWorkspaceIDs(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, nil).AnyTimes()
 	// Ids a client wrote, naming the other task's file from this one's folder.
 	other := monoflake.ID(3).String()
 	files2 := []model.TaskAttachment{{TaskID: 2, ID: "a1"}, {TaskID: 2, ID: "../" + other + "/theirs"}, {TaskID: 2, ID: "theirs"}}

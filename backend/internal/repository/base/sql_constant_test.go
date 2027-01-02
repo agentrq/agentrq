@@ -35,6 +35,8 @@ var sqlTextArg = map[string]int{
 // placeholder. A fragment is a non-constant operand of a + or of
 // fmt.Sprintf, or the whole argument when it is neither.
 var dynamicSQL = map[string]string{
+	"mergeWorkspace:same":                                "a statement of onceInWorkspace, all constants",
+	"followMerge:id":                                     "rowID, a per-database constant",
 	"listTasks:orderBy":                                  "the per-database sort order, and an ORDER BY picked from constants by the status filter",
 	"GetNextTask:sortExpr":                               "the per-database sort order",
 	"ListTaskPreviews:queueExpr":                         "the per-database sort order",

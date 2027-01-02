@@ -30,8 +30,10 @@ func TestAMoveRenamesTheEventATaskPublishes(t *testing.T) {
 }
 
 func TestFromMovedAccountModelToMovedAccountEntity(t *testing.T) {
-	got := FromMovedAccountModelToMovedAccountEntity(model.MovedAccount{WorkspaceIDs: []int64{1}, MachineIDs: []int64{2}, DeletedWorkspaceID: 3, RenamedWorkspaceID: 4, Renamed: []model.RenamedRow{{}, {}}})
-	if want := (entity.MovedAccount{WorkspaceIDs: []int64{1}, MachineIDs: []int64{2}, DeletedWorkspaceID: 3, RenamedWorkspaceID: 4, Renamed: 2}); !reflect.DeepEqual(got, want) {
+	got := FromMovedAccountModelToMovedAccountEntity(model.MovedAccount{WorkspaceIDs: []int64{1}, MachineIDs: []int64{2}, DeletedWorkspaceID: 3, RenamedWorkspaceID: 4, Renamed: []model.RenamedRow{{}, {}},
+		Merged: []model.WorkspaceMerge{{WorkspaceID: 5, OtherID: 6, Name: "site", ForkOfID: 7, AllowsAll: true}}})
+	if want := (entity.MovedAccount{WorkspaceIDs: []int64{1}, MachineIDs: []int64{2}, DeletedWorkspaceID: 3, RenamedWorkspaceID: 4, Renamed: 2,
+		Merged: []entity.WorkspaceMerge{{WorkspaceID: 5, OtherID: 6, Name: "site", ForkOfID: 7, AllowsAll: true}}}); !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v, want %+v", got, want)
 	}
 }

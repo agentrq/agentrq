@@ -24,14 +24,12 @@ import (
 // The rows are gone and committed before this reads what is left: of two
 // deletions that name one file, the later one sees the earlier and removes it.
 func (c *controller) deleteNamedFiles(ctx context.Context, userID, contentID int64, gone []entity.TaskFile) {
-	if len(gone) > 0 {
-		c.deleteFilesUnder(ctx, userID, c.fileIDs(context.WithoutCancel(ctx), userID, contentID), gone)
-	}
+	c.deleteFilesUnder(ctx, userID, contentID, func() []int64 { return c.fileIDs(context.WithoutCancel(ctx), userID, contentID) }, gone)
 }
 
-// deleteFilesUnder is deleteNamedFiles of files kept under ids, the workspace's
-// own first.
-func (c *controller) deleteFilesUnder(ctx context.Context, userID int64, ids []int64, gone []entity.TaskFile) {
+// deleteFilesUnder is deleteNamedFiles of files kept under one of ids, which is
+// asked only once a file is to go.
+func (c *controller) deleteFilesUnder(ctx context.Context, userID, contentID int64, ids func() []int64, gone []entity.TaskFile) {
 	if len(gone) == 0 {
 		return
 	}
@@ -68,7 +66,7 @@ func (c *controller) deleteFilesUnder(ctx context.Context, userID int64, ids []i
 	} {
 		named, err := namers(fileOwners(gone))
 		if err != nil {
-			zlog.Warn().Err(err).Int64("workspaceID", ids[0]).Msg("could not read what still names the deleted files: they stay")
+			zlog.Warn().Err(err).Int64("workspaceID", contentID).Msg("could not read what still names the deleted files: they stay")
 			return
 		}
 		if gone = unnamed(gone, named); len(gone) == 0 {
@@ -76,8 +74,9 @@ func (c *controller) deleteFilesUnder(ctx context.Context, userID int64, ids []i
 		}
 	}
 
+	under := ids()
 	for _, f := range gone {
-		storage.DeleteAttachmentRef(c.storage, ids, modelMapper.FromTaskFileEntityToStorageAttachmentRef(f), flat[f.ID])
+		storage.DeleteAttachmentRef(c.storage, under, modelMapper.FromTaskFileEntityToStorageAttachmentRef(f), flat[f.ID])
 	}
 }
 

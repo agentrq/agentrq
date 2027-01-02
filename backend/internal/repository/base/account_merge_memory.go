@@ -66,7 +66,8 @@ func mergeMemories(tx *gorm.DB, w, other model.Workspace, nextID func() int64, n
 	}
 	renamed := map[string]string{}
 	for _, m := range theirs {
-		if held[m.Name] {
+		// The index is joined to w's if it can be: a link to it is one to both.
+		if held[m.Name] && m.Name != memoryIndex {
 			renamed[m.Name] = free(m.Name)
 		}
 	}
@@ -84,7 +85,6 @@ func mergeMemories(tx *gorm.DB, w, other model.Workspace, nextID func() int64, n
 			continue
 		}
 		heading := "\n\n## From the workspace merged into this one\n\n"
-		delete(renamed, memoryIndex) // for now: a link to the index is one to both
 		if text := relink(m.Content); len(index.Content)+len(heading)+len(text) <= indexMaxBytes {
 			add = heading + text
 			continue

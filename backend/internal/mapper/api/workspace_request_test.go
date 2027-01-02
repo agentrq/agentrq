@@ -64,7 +64,7 @@ func TestFromHTTPRequestToUpdateWorkspaceRequestEntity(t *testing.T) {
 func TestFromHTTPRequestToWorkspaceIDRequestEntities(t *testing.T) {
 	ws := "/workspaces/" + b62(20)
 	checkRequest(t, "/workspaces/:id", FromHTTPRequestToGetWorkspaceRequestEntity, []requestCase[entity.GetWorkspaceRequest]{
-		{"a workspace", ws, ``, &entity.GetWorkspaceRequest{ID: 20, TeamTexts: true}},
+		{"a workspace", ws, ``, &entity.GetWorkspaceRequest{ID: 20, TeamTexts: true, FollowMerge: true}},
 		{"workspace 0", "/workspaces/0", ``, nil},
 	})
 	checkRequest(t, "/workspaces/:id", FromHTTPRequestToDeleteWorkspaceRequestEntity, []requestCase[entity.DeleteWorkspaceRequest]{

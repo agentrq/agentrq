@@ -236,7 +236,7 @@ func (c *controller) DeleteWorkspace(ctx context.Context, req entity.DeleteWorks
 		ResourceID:   req.ID,
 		Actor:        entity.ActorHuman,
 	})
-	c.deleteFilesUnder(ctx, uid, kept, modelMapper.FromTaskAttachmentModelsToTaskFileEntities(files))
+	c.deleteFilesUnder(ctx, uid, req.ID, func() []int64 { return kept }, modelMapper.FromTaskAttachmentModelsToTaskFileEntities(files))
 	return nil
 }
 
