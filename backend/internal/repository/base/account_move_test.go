@@ -449,7 +449,13 @@ func TestMoveAccount_IsAllOrNothing(t *testing.T) {
 		ctx, now := context.Background(), time.Now().UTC().Truncate(time.Second)
 		id := monoflake.ID(70).String()
 		mustCreate(t, db,
-			&model.Workspace{ID: 60, UserID: amFrom, Name: model.SupervisorWorkspaceName},
+			&model.Skill{ID: 1, UserID: amFrom, Name: "ship", Description: "/ship"},
+			&model.Skill{ID: 2, UserID: amTo, Name: "ship"},
+			&model.Skill{ID: 3, UserID: amTo, Name: "a", WorkspaceID: amFrom, TeamWorkspaceID: amFrom},
+			&model.Memory{ID: 1, UserID: amFrom, WorkspaceID: amFrom, Name: "read.md", Content: "/ship"},
+			&model.Preset{ID: 1, UserID: amFrom, Body: "/ship"},
+			&model.Task{ID: 71, UserID: amFrom, WorkspaceID: 60, Title: "/ship", Status: "notstarted"},
+			&model.Workspace{ID: 60, UserID: amFrom, Name: model.SupervisorWorkspaceName, Description: "/ship", SelfLearningLoopNote: "/ship"},
 			&model.Workspace{ID: 61, UserID: amTo, Name: model.SupervisorWorkspaceName, CreatedAt: now, UpdatedAt: now},
 			&model.Workspace{ID: 62, UserID: amTo, Name: model.SupervisorWorkspaceName, CreatedAt: now, UpdatedAt: now.Add(time.Minute)},
 			&model.Event{ID: 1, UserID: amTo, Name: "a"}, &model.GitLabConnection{UserID: amTo}, &model.AgentTokenNumber{UserID: amTo, Number: 4},
@@ -746,6 +752,44 @@ func TestMoveAccount_WhatHappensWhileTheRestFollows(t *testing.T) {
 		}
 		if n := countRows(db, &model.Message{}, "id = ? AND by_workspace_id = ?", msg, 4242); n != 1 {
 			t.Error("what its agent wrote names the id it had")
+		}
+	})
+}
+
+func TestMoveAccount_SkillTitlesAcrossBatches(t *testing.T) {
+	forEachAccountMoveDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		mustCreate(t, db, &model.Skill{ID: 1, UserID: amFrom, Name: "release", Description: "/release " + strings.Repeat("界", 1015)}, &model.Skill{ID: 2, UserID: amTo, Name: "release"})
+		tasks := make([]model.Task, 257)
+		for i := range tasks {
+			tasks[i] = model.Task{ID: int64(i + 1), UserID: amFrom, WorkspaceID: amFrom, Status: "notstarted", Title: "/release 1.5"}
+		}
+		tasks[256].Title = "/release " + strings.Repeat("界", 246)
+		if err := db.CreateInBatches(tasks, 20).Error; err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range []any{&model.EventTrigger{}, &model.WorkflowStep{}} {
+			if err := db.Model(m).Where("workspace_id = ?", amFrom).UpdateColumn("title", "skill://release").Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		holdMove(t, r)
+		if _, err := r.MoveAccount(context.Background(), amRequest, time.Now(), allowed, nobodyUsed); err != nil {
+			t.Fatal(err)
+		}
+		for id, want := range map[int]string{1: "/release-2 1.5", 257: "/release-2 " + strings.Repeat("界", 244)} {
+			var task model.Task
+			if err := db.Take(&task, id).Error; err != nil || task.Title != want {
+				t.Errorf("task %d title %q, want %q: %v", id, task.Title, want, err)
+			}
+		}
+		var moved model.Skill
+		if err := db.Take(&moved, 1).Error; err != nil || moved.Description != "/release-2 "+strings.Repeat("界", 1013) {
+			t.Errorf("a full description is %q: %v", moved.Description, err)
+		}
+		for _, m := range []any{&model.EventTrigger{}, &model.WorkflowStep{}} {
+			if countRows(db, m, "workspace_id = ? AND title = ?", amFrom, "skill://release-2") != 1 {
+				t.Errorf("%T title unchanged", m)
+			}
 		}
 	})
 }

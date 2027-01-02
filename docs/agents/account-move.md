@@ -57,3 +57,4 @@
   run** (`renames.inTasks`). Otherwise a schedule loads the other project's.
 - **What waits in an archived workspace is paused when it is merged with one in
   use**, or a schedule nobody thinks of any more runs again.
+- Rewrite account skill names on the moving side before merging, or both sides load the same skill.

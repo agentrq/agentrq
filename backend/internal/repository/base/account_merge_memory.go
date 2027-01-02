@@ -73,23 +73,32 @@ func (r renames) inTasks(tx *gorm.DB, workspaceIDs []int64) error {
 		return nil
 	}
 	for _, m := range []any{&model.Task{}, &model.EventTrigger{}, &model.WorkflowStep{}} {
-		q := tx.Model(freshModel(m)).Select("id", "body").Where("workspace_id IN ? AND body LIKE ?", workspaceIDs, "%/%")
+		q := tx.Model(freshModel(m)).Select("id", "title", "body").Where("workspace_id IN ? AND (title LIKE ? OR body LIKE ?)", workspaceIDs, "%/%", "%/%")
 		if _, ok := m.(*model.Task); ok {
 			q = q.Where("status NOT IN ?", finishedStatuses)
 		}
 		var rows []struct {
-			ID   int64
-			Body string
+			ID          int64
+			Title, Body string
 		}
-		if err := q.Order("id").Find(&rows).Error; err != nil {
-			return inTable(tx, m, err)
-		}
-		for _, row := range rows {
-			if body := r.in(row.Body); body != row.Body {
-				if err := tx.Model(freshModel(m)).Where("id = ?", row.ID).UpdateColumn("body", body).Error; err != nil {
-					return inTable(tx, m, err)
+		if err := q.FindInBatches(&rows, 256, func(_ *gorm.DB, _ int) error {
+			for _, row := range rows {
+				set := map[string]any{}
+				if title := r.in(row.Title); title != row.Title {
+					set["title"] = column.Fit(title, 255)
+				}
+				if body := r.in(row.Body); body != row.Body {
+					set["body"] = body
+				}
+				if len(set) > 0 {
+					if err := tx.Model(freshModel(m)).Where("id = ?", row.ID).UpdateColumns(set).Error; err != nil {
+						return err
+					}
 				}
 			}
+			return nil
+		}).Error; err != nil {
+			return inTable(tx, m, err)
 		}
 	}
 	return nil

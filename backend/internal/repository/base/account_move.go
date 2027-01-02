@@ -328,6 +328,9 @@ func moveAccount(tx *gorm.DB, m model.AccountMoveRequest, now, quietSince time.T
 	if err := renameInTasks(tx, m, out.Renamed); err != nil {
 		return out, err
 	}
+	if err := renameMovedSkills(tx, from, out, workspaces); err != nil {
+		return out, err
+	}
 	if err := moveMachines(tx, &out, from, to); err != nil {
 		return out, err
 	}
