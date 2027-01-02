@@ -151,6 +151,7 @@ func (l *Link) Restore(ctx context.Context, conn *Conn, s restore.Session) {
 		}
 		pump := l.streams.add(s.ID, cols, rows, tty, conn)
 		announce(pump, sess.Notices(), l.Log)
+		go l.trustForkFolder(sess, pump.Screen, devChannelWait)
 		go l.confirmDevChannel(sess, pump.Screen, devChannelWait)
 	}
 }

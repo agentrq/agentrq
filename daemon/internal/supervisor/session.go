@@ -305,6 +305,20 @@ func (s *Supervisor) forks() (string, error) {
 	return filepath.Join(home, ".agentrq", "forks"), nil
 }
 
+// InFork reports whether dir is a fork's folder, or inside one, and dir with
+// its links resolved. Told by its path: a session restored after a restart is
+// no longer known to be a fork's.
+func (s *Supervisor) InFork(dir string) (real string, ok bool) {
+	forks, err := s.forks()
+	if err != nil {
+		return "", false
+	}
+	real = realPath(dir)
+	rel, err := filepath.Rel(realPath(forks), real)
+	id, _, _ := strings.Cut(rel, string(filepath.Separator))
+	return real, err == nil && workspaceID.MatchString(id)
+}
+
 // workspaceDir decides whether a folder is one this daemon will write into,
 // and returns the path it will use.
 //
@@ -594,7 +608,11 @@ func (s *Supervisor) Start(ctx context.Context, profile string, req Request) (*S
 		for _, srv := range servers {
 			names = append(names, srv.Name)
 		}
-		if _, err := WriteClaudeSettings(req.Dir, names...); err != nil {
+		write := WriteClaudeSettings
+		if req.Fork != nil {
+			write = WriteForkClaudeSettings
+		}
+		if _, err := write(req.Dir, names...); err != nil {
 			release()
 			return nil, err
 		}

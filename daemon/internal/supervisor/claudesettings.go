@@ -8,8 +8,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 )
 
 // Where claude-code reads per-project settings that are not checked in.
@@ -40,6 +42,24 @@ var ErrForeignSettings = errors.New("supervisor: .claude/settings.local.json is 
 // added stay, keys this does not know about stay, and one that cannot be
 // parsed is an error rather than something to overwrite.
 func WriteClaudeSettings(dir string, serverNames ...string) (string, error) {
+	return writeClaudeSettings(dir, serverNames, nil)
+}
+
+// WriteForkClaudeSettings is [WriteClaudeSettings] for a fork's folder, where
+// every server in its .mcp.json is approved by name as well. In a worktree
+// Claude Code reads the main checkout's settings too, and an
+// enableAllProjectMcpServers of false there wins over the fork's true, while
+// the lists of names add up. Only starting them is approved, not their tools,
+// and one the person disabled stays so.
+func WriteForkClaudeSettings(dir string, serverNames ...string) (string, error) {
+	cfg, _, err := readMCPConfig(filepath.Join(dir, MCPConfigName))
+	if err != nil {
+		return "", err
+	}
+	return writeClaudeSettings(dir, serverNames, slices.Sorted(maps.Keys(cfg.Servers)))
+}
+
+func writeClaudeSettings(dir string, serverNames, enabled []string) (string, error) {
 	if len(serverNames) == 0 {
 		return "", ErrMissingParam
 	}
@@ -71,6 +91,7 @@ func WriteClaudeSettings(dir string, serverNames ...string) (string, error) {
 	}
 	settings.Permissions.Allow = union(settings.Permissions.Allow, allow)
 	settings.EnabledMcpjsonServers = union(settings.EnabledMcpjsonServers, serverNames)
+	settings.EnabledMcpjsonServers = union(settings.EnabledMcpjsonServers, enabled)
 	settings.EnableAllProjectMcpServers = true
 
 	body, err := json.MarshalIndent(settings, "", "  ")
