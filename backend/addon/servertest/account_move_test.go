@@ -24,6 +24,7 @@ import (
 // workspaces and their tasks, the one it left is empty and still works, and the
 // agent connected to it there is refused.
 func TestAnAddOnMovesAnAccount(t *testing.T) {
+	const bobsAPI = int64(4242)
 	for _, onPostgres := range []bool{false, true} {
 		t.Run(fmt.Sprintf("postgres=%v", onPostgres), func(t *testing.T) {
 			var heard []string
@@ -31,6 +32,10 @@ func TestAnAddOnMovesAnAccount(t *testing.T) {
 				Name: "mover", Block: "mover", Defaults: []byte("enabled: false\n"),
 				Hooks: addon.Hooks{
 					WorkspaceMoved: func(*gorm.DB, int64, int64, int64) error { heard = append(heard, "a workspace"); return nil },
+					WorkspaceMerged: func(_ *gorm.DB, userID, workspaceID, otherID int64) error {
+						heard = append(heard, fmt.Sprint(userID == bob, workspaceID == api, otherID == bobsAPI))
+						return nil
+					},
 					AccountMoved: func(tx *gorm.DB, from, to int64) error {
 						var left int64
 						err := tx.Table("workspaces").Where("user_id = ?", from).Count(&left).Error
@@ -48,6 +53,12 @@ func TestAnAddOnMovesAnAccount(t *testing.T) {
 			status, body := s.Call(alice, "POST", tasks, `{"task":{"createdBy":"human","assignee":"human","title":"Ship it","body":"b"}}`)
 			var made taskAnswer
 			if err := json.Unmarshal([]byte(body), &made); err != nil || made.Task.ID == "" {
+				t.Fatalf("%d %s", status, body)
+			}
+			s.AddWorkspace(bobsAPI, bob, "api")
+			status, body = s.Call(bob, "POST", "/workspaces/"+b62(bobsAPI)+"/tasks", `{"task":{"createdBy":"human","assignee":"human","title":"Bob's own","body":"b"}}`)
+			var bobs taskAnswer
+			if err := json.Unmarshal([]byte(body), &bobs); err != nil || bobs.Task.ID == "" {
 				t.Fatalf("%d %s", status, body)
 			}
 			agent := s.Agent(alice, api)
@@ -68,6 +79,15 @@ func TestAnAddOnMovesAnAccount(t *testing.T) {
 				t.Errorf("after what was refused it is %+v: %v, and heard %v", got, err, heard)
 			}
 
+			// Both have a workspace of one name, so the person is to see that first.
+			if err := host.MoveAccount(ctx, move, yes); !errors.As(err, &refusal) || refusal.Status != http.StatusConflict {
+				t.Errorf("with a merge nobody saw: %v", err)
+			}
+			merges, err := host.AccountMerges(ctx, move)
+			if err != nil || len(merges) != 1 || merges[0] != (addon.WorkspaceMerge{WorkspaceID: api, OtherID: bobsAPI, Name: "api"}) {
+				t.Fatalf("the merges are %+v: %v", merges, err)
+			}
+			move.Merges = merges
 			if err := host.MoveAccount(ctx, move, yes); err != nil {
 				t.Fatal(err)
 			}
@@ -81,8 +101,17 @@ func TestAnAddOnMovesAnAccount(t *testing.T) {
 					break
 				}
 			}
-			if len(heard) != 1 || heard[0] != "true true 0" {
+			if len(heard) != 2 || heard[0] != "true true 0" || heard[1] != "true true true" {
 				t.Errorf("heard %v", heard)
+			}
+			if status, body := s.Call(bob, "GET", tasks+"/"+bobs.Task.ID, ""); status != http.StatusOK || !strings.Contains(body, "Bob's own") {
+				t.Errorf("Bob reads a task of Bob's in the merged workspace as %d %s", status, body)
+			}
+			if status, body := s.Call(bob, "GET", "/workspaces/"+b62(bobsAPI), ""); status != http.StatusOK || !strings.Contains(body, b62(api)) {
+				t.Errorf("the link to the one that is gone answers %d %s", status, body)
+			}
+			if resets, err := host.WorkspaceIDResets(ctx, time.Time{}); err != nil || len(resets) != 1 || resets[0].OldID != bobsAPI || resets[0].NewID != api || resets[0].UserID != bob {
+				t.Errorf("the id resets are %+v: %v", resets, err)
 			}
 			if status, body := s.Call(bob, "GET", tasks+"/"+made.Task.ID, ""); status != http.StatusOK || !strings.Contains(body, "Ship it") {
 				t.Errorf("Bob reads %d %s", status, body)

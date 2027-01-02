@@ -107,7 +107,7 @@ func (c *controller) ExportAccountData(ctx context.Context, req entity.ExportAcc
 	}); err != nil {
 		return nil, err
 	}
-	for _, step := range []func(context.Context) error{x.presets, x.workspaces, x.memories, x.panoDocs, x.events, x.skills, x.tasks, x.links, x.sections} {
+	for _, step := range []func(context.Context) error{x.presets, x.workspaces, x.memories, x.panoDocs, x.events, x.skills, x.tasks, x.links, x.merged, x.sections} {
 		if err := step(ctx); err != nil {
 			return nil, err
 		}
@@ -288,6 +288,15 @@ func (x *accountExport) links(ctx context.Context) error {
 		return err
 	}
 	return x.part(mapper.FromLinkModelsToAccountExport(blockers, docs))
+}
+
+// merged are the workspaces merged into the account's.
+func (x *accountExport) merged(ctx context.Context) error {
+	merged, err := x.c.repository.ListMergedWorkspaces(ctx, x.uid)
+	if err != nil {
+		return err
+	}
+	return x.part(entity.AccountExport{MergedWorkspaces: mapper.FromMergedWorkspaceModelsToAccountExport(merged)})
 }
 
 // exportEvents adds the account's events, their triggers and its workflows.

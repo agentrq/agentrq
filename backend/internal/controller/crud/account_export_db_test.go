@@ -61,7 +61,7 @@ func TestExportAccountData_IsOfOneAccountWithThePersonsSettings(t *testing.T) {
 	const person, other = int64(5), int64(9)
 	for name, db := range exportDatabases(t) {
 		t.Run(name, func(t *testing.T) {
-			if err := db.AutoMigrate(&model.AccountMove{}, &model.AccountExport{}, &model.AccountSetting{}, &model.Preset{}, &model.Workspace{}, &model.WorkspaceGitSync{}, &model.Memory{}, &model.PanoDoc{}, &model.Event{}, &model.EventTrigger{}, &model.Workflow{}, &model.WorkflowStep{}, &model.Skill{}, &model.SkillFile{}, &model.WorkspaceSkill{}, &model.Task{}, &model.Message{}, &model.TaskBlocker{}, &model.PanoDocTask{}); err != nil {
+			if err := db.AutoMigrate(&model.AccountMove{}, &model.AccountExport{}, &model.AccountSetting{}, &model.Preset{}, &model.Workspace{}, &model.MergedWorkspace{}, &model.WorkspaceGitSync{}, &model.Memory{}, &model.PanoDoc{}, &model.Event{}, &model.EventTrigger{}, &model.Workflow{}, &model.WorkflowStep{}, &model.Skill{}, &model.SkillFile{}, &model.WorkspaceSkill{}, &model.Task{}, &model.Message{}, &model.TaskBlocker{}, &model.PanoDocTask{}); err != nil {
 				t.Fatal(err)
 			}
 			row := displayRow(`{"timeFormat":"24h"}`)
@@ -73,6 +73,7 @@ func TestExportAccountData_IsOfOneAccountWithThePersonsSettings(t *testing.T) {
 					&model.Workspace{ID: id, UserID: account, Name: fmt.Sprintf("workspace of %d", account)},
 					&model.Task{ID: id, WorkspaceID: id, UserID: account, Title: fmt.Sprintf("task of %d", account)},
 					&model.Preset{ID: id, UserID: account, WorkspaceID: id, Name: fmt.Sprintf("preset of %d", account)},
+					&model.MergedWorkspace{OtherID: 10 + id, WorkspaceID: id, UserID: account, OtherDescription: "was another", Taken: `{"tasks":["a"]}`},
 				)
 			}
 			for _, r := range rows {
@@ -107,6 +108,9 @@ func TestExportAccountData_IsOfOneAccountWithThePersonsSettings(t *testing.T) {
 					len(rs.Tasks) != 1 || rs.Tasks[0].Title != fmt.Sprintf("task of %d", account) ||
 					len(rs.Presets) != 1 || rs.Presets[0].Name != fmt.Sprintf("preset of %d", account) {
 					t.Errorf("of %d: %+v, %+v, %+v", account, rs.Workspaces, rs.Tasks, rs.Presets)
+				}
+				if m := rs.MergedWorkspaces; len(m) != 1 || m[0].ID != 10+m[0].WorkspaceID || m[0].WorkspaceID != rs.Workspaces[0].ID || m[0].OtherDescription != "was another" || m[0].Taken != `{"tasks":["a"]}` {
+					t.Errorf("of %d: what was merged is %+v", account, m)
 				}
 			}
 		})

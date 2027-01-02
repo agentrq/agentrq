@@ -177,7 +177,7 @@ func newForkTaskEnv(t *testing.T) *forkTaskEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.Workspace{}, &model.Preset{}, &model.WorkspaceGitSync{}, &model.Memory{}, &model.PushSubscription{}, &model.SiteShareEnd{}, &model.Task{}, &model.TaskBlocker{}, &model.Message{}, &model.ToolCall{}, &model.TaskPlan{}, &model.TaskAgentSession{},
+	if err := db.AutoMigrate(&model.Workspace{}, &model.MergedWorkspace{}, &model.Preset{}, &model.WorkspaceGitSync{}, &model.Memory{}, &model.PushSubscription{}, &model.SiteShareEnd{}, &model.Task{}, &model.TaskBlocker{}, &model.Message{}, &model.ToolCall{}, &model.TaskPlan{}, &model.TaskAgentSession{},
 		&model.SlackTaskThread{}, &model.SlackWorkspaceLink{}, &model.EventTrigger{}, &model.WorkflowStep{}, &model.TaskStateTransition{},
 		&model.TaskLatency{}, &model.Skill{}, &model.SkillFile{}, &model.WorkspaceSkill{}, &model.SiteShare{}, &model.ForkFolder{}, &model.AgentNote{}, &model.PanoDoc{}, &model.PanoDocTask{},
 		&model.Telemetry{}, &model.HourlyTelemetry{}, &model.DailyTelemetry{}, &model.MonthlyTelemetry{},

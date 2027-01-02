@@ -51,7 +51,7 @@ func TestPersonSetsAllowAll(t *testing.T) {
 		}
 	}
 
-	if err := db.Migrator().DropTable(&model.Workspace{}); err != nil {
+	if err := db.Migrator().DropTable(&model.Workspace{}, &model.MergedWorkspace{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := repo.PersonSetsAllowAll(ctx, sup, wfUser); err == nil {

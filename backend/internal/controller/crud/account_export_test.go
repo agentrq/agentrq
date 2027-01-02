@@ -54,6 +54,7 @@ func joined(whole, part *entity.AccountExport) {
 	whole.SkillWorkspaces = append(whole.SkillWorkspaces, part.SkillWorkspaces...)
 	whole.TaskBlockers = append(whole.TaskBlockers, part.TaskBlockers...)
 	whole.PanoDocTasks = append(whole.PanoDocTasks, part.PanoDocTasks...)
+	whole.MergedWorkspaces = append(whole.MergedWorkspaces, part.MergedWorkspaces...)
 	whole.Tasks = append(whole.Tasks, part.Tasks...)
 	for name, s := range part.Sections {
 		if whole.Sections == nil {
@@ -98,6 +99,7 @@ func expectExportReads(e *machineTelemetryEnv) {
 func expectLinkReads(e *machineTelemetryEnv) {
 	e.repo.EXPECT().ExportTaskBlockers(gomock.Any(), testUserID).Return(nil, nil).AnyTimes()
 	e.repo.EXPECT().ExportPanoDocTasks(gomock.Any(), testUserID).Return(nil, nil).AnyTimes()
+	e.repo.EXPECT().ListMergedWorkspaces(gomock.Any(), testUserID).Return(nil, nil).AnyTimes()
 }
 
 // expectEventReads takes the first n of an export's reads of events and
@@ -640,5 +642,15 @@ func TestExportAccountData_ListsAttachments(t *testing.T) {
 				t.Errorf("noted %+v", rs.Notes)
 			}
 		})
+	}
+}
+
+// What was merged is part of the file, so one that cannot be read fails it.
+func TestExportAccountData_MergesThatCannotBeRead(t *testing.T) {
+	e := newMachineTelemetryEnv(t)
+	e.repo.EXPECT().ListMergedWorkspaces(gomock.Any(), testUserID).Return(nil, errDBDown)
+	x := &accountExport{c: e.controller.(*controller), uid: testUserID}
+	if err := x.merged(context.Background()); !errors.Is(err, errDBDown) {
+		t.Errorf("err = %v", err)
 	}
 }

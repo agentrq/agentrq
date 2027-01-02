@@ -19,7 +19,7 @@ import (
 // statusTasks makes a workspace of its own with a task of each status.
 func statusTasks(t *testing.T, db *gorm.DB, ws int64, statuses ...string) []model.Task {
 	t.Helper()
-	if err := db.AutoMigrate(&model.Workspace{}, &model.Task{}, &model.Message{}, &model.ToolCall{}, &model.TaskStateTransition{}, &model.TaskLatency{}); err != nil {
+	if err := db.AutoMigrate(&model.Workspace{}, &model.MergedWorkspace{}, &model.Task{}, &model.Message{}, &model.ToolCall{}, &model.TaskStateTransition{}, &model.TaskLatency{}); err != nil {
 		t.Fatal(err)
 	}
 	tasks := make([]model.Task, len(statuses))

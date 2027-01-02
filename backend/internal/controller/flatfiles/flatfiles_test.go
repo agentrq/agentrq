@@ -50,4 +50,11 @@ func TestClaim(t *testing.T) {
 	if a, b := owner("a"), owner("b"); a != 7 || b != 0 {
 		t.Errorf("owners %d and %d, want 7 and nobody", a, b)
 	}
+
+	repo.EXPECT().MergedWorkspaceIDs(ctx, int64(1)).Return([]int64{2}, nil)
+	repo.EXPECT().MergedWorkspaceIDs(ctx, int64(3)).Return(nil, errDown)
+	merged := Merged(ctx, repo)
+	if a, b := merged(1), merged(3); len(a) != 1 || a[0] != 2 || b != nil {
+		t.Errorf("merged %v and %v, want 2 and none", a, b)
+	}
 }

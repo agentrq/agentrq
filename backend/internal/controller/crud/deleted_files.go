@@ -24,6 +24,12 @@ import (
 // The rows are gone and committed before this reads what is left: of two
 // deletions that name one file, the later one sees the earlier and removes it.
 func (c *controller) deleteNamedFiles(ctx context.Context, userID, contentID int64, gone []entity.TaskFile) {
+	c.deleteFilesUnder(ctx, userID, contentID, func() []int64 { return c.fileIDs(context.WithoutCancel(ctx), userID, contentID) }, gone)
+}
+
+// deleteFilesUnder is deleteNamedFiles of files kept under one of ids, which is
+// asked only once a file is to go.
+func (c *controller) deleteFilesUnder(ctx context.Context, userID, contentID int64, ids func() []int64, gone []entity.TaskFile) {
 	if len(gone) == 0 {
 		return
 	}
@@ -68,9 +74,9 @@ func (c *controller) deleteNamedFiles(ctx context.Context, userID, contentID int
 		}
 	}
 
-	ids := c.fileIDs(ctx, userID, contentID)
+	under := ids()
 	for _, f := range gone {
-		storage.DeleteAttachmentRef(c.storage, ids, modelMapper.FromTaskFileEntityToStorageAttachmentRef(f), flat[f.ID])
+		storage.DeleteAttachmentRef(c.storage, under, modelMapper.FromTaskFileEntityToStorageAttachmentRef(f), flat[f.ID])
 	}
 }
 

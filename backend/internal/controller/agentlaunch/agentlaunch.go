@@ -589,6 +589,9 @@ func (l *Launcher) root(ctx context.Context, ws *entity.GetWorkspaceResponse, us
 func folder(ws, root entity.Workspace) (string, *wire.ForkSpec, error) {
 	dir := root.WorkingDirectory
 	if ws.ForkOfID != 0 {
+		if ws.MadeFromDirectory != "" {
+			dir = ws.MadeFromDirectory
+		}
 		if dir == "" {
 			return "", nil, entity.NewLaunchError(entity.ErrLaunchNoFolder,
 				"set "+root.Name+"'s working directory before launching an agent in its fork")

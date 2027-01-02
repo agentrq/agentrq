@@ -30,6 +30,7 @@ type hookSet struct {
 	workspaceIDReset  []func(*gorm.DB, int64, int64, int64) error
 	workspaceMoved    []func(*gorm.DB, int64, int64, int64) error
 	accountMoved      []func(*gorm.DB, int64, int64) error
+	workspaceMerged   []func(*gorm.DB, int64, int64, int64) error
 	accountIDReset    []func(*gorm.DB, int64, int64) error
 	panoDocDeleted    []func(*gorm.DB, int64) error
 	accountDeleting   []func(*gorm.DB, int64, string, time.Time) error
@@ -38,6 +39,9 @@ type hookSet struct {
 	accountCreated    []func(*gorm.DB, addon.Account) error
 	objectCreated     []func(*gorm.DB, addon.Object) error
 	agentStarting     []func(*gorm.DB, addon.AgentSession) error
+	// keepsApart is whether an add-on with rows on workspaces has no
+	// WorkspaceMerged, so that no two can be merged.
+	keepsApart bool
 }
 
 var hooks hookSet
@@ -62,6 +66,9 @@ func hookSetOf(all []addon.Hooks) hookSet {
 		s.workspaceIDReset = withHook(s.workspaceIDReset, h.WorkspaceIDReset)
 		s.workspaceMoved = withHook(s.workspaceMoved, h.WorkspaceMoved)
 		s.accountMoved = withHook(s.accountMoved, h.AccountMoved)
+		s.workspaceMerged = withHook(s.workspaceMerged, h.WorkspaceMerged)
+		s.keepsApart = s.keepsApart || h.WorkspaceMerged == nil && (h.WorkspaceIDReset != nil || h.WorkspaceMoved != nil ||
+			h.WorkspaceArchived != nil || h.WorkspaceDeleting != nil || h.WorkspaceDeleted != nil)
 		s.accountIDReset = withHook(s.accountIDReset, h.AccountIDReset)
 		s.panoDocDeleted = withHook(s.panoDocDeleted, h.PanoDocDeleted)
 		s.accountDeleting = withHook(s.accountDeleting, h.AccountDeleting)
@@ -110,6 +117,11 @@ func Hooks() addon.Hooks {
 		},
 		AccountMoved: func(tx *gorm.DB, fromUserID, toUserID int64) error {
 			return runHooks(hooks.accountMoved, func(f func(*gorm.DB, int64, int64) error) error { return f(tx, fromUserID, toUserID) })
+		},
+		WorkspaceMerged: func(tx *gorm.DB, userID, workspaceID, otherID int64) error {
+			return runHooks(hooks.workspaceMerged, func(f func(*gorm.DB, int64, int64, int64) error) error {
+				return f(tx, userID, workspaceID, otherID)
+			})
 		},
 		AccountIDReset: func(tx *gorm.DB, oldID, newID int64) error {
 			return runHooks(hooks.accountIDReset, func(f func(*gorm.DB, int64, int64) error) error { return f(tx, oldID, newID) })

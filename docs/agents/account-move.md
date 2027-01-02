@@ -41,3 +41,19 @@
   there is made with the other server stopped.
 - **Errors a person reads are an `entity.MoveError`.** Any other is logged, and
   the person is told only that nothing moved.
+- **Two workspaces of one name become one in the move's transaction**
+  (`account_merge.go`). The one that moves keeps its id and settings, as agents
+  and links name it. A new table that has something once in each workspace needs
+  a line in `onceInWorkspace`, or the merge fails on its key.
+- **The list of merges is made again inside the move** and compared with the
+  one the person saw. Otherwise a rename in between merges two that nobody
+  agreed to, and no merge can be undone.
+- **Nothing but `merged_workspaces` knows where a merged id went.** Old links,
+  files kept under it, and what an add-on wrote meanwhile are found by it, so
+  its row goes only with the workspace it names.
+- **What follows a merge asks for the workspace as it writes**: that one may be
+  given a new id, or be deleted, before all has followed.
+- **A memory or skill that gets another name gets it in all that is still to
+  run** (`renames.inTasks`). Otherwise a schedule loads the other project's.
+- **What waits in an archived workspace is paused when it is merged with one in
+  use**, or a schedule nobody thinks of any more runs again.

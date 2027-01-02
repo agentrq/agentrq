@@ -27,6 +27,7 @@ func FromWorkspaceModelToWorkspaceEntity(m model.Workspace) entity.Workspace {
 		SelfLearningLoopNote:  m.SelfLearningLoopNote,
 		InputSendDelaySeconds: m.InputSendDelaySeconds,
 		WorkingDirectory:      m.WorkingDirectory,
+		MadeFromDirectory:     m.MadeFromDirectory,
 		ForkOfID:              m.ForkOfID,
 	}
 	if len(m.AutoAllowedTools) > 0 {

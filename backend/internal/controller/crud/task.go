@@ -1432,6 +1432,13 @@ func (c *controller) GetAttachment(ctx context.Context, req entity.GetAttachment
 
 	// Load task with messages — also verifies the user owns the task (GetTask filters by user_id).
 	t, err := c.repository.GetTask(ctx, req.WorkspaceID, req.TaskID, uid)
+	if errors.Is(err, base.ErrNotFound) {
+		// A card's address keeps naming a workspace that was merged into another.
+		var into int64
+		if into, err = c.repository.MergedInto(ctx, req.WorkspaceID, uid); err == nil {
+			t, err = c.repository.GetTask(ctx, into, req.TaskID, uid)
+		}
+	}
 	if err != nil {
 		return nil, err
 	}

@@ -39,7 +39,7 @@ var userIDTables = []any{
 	&model.SiteShare{}, &model.SiteShareEnd{}, &model.SiteBrowser{}, &model.EnrolmentCode{}, &model.Session{}, &model.ForkFolder{}, &model.Machine{},
 	&model.WorkspaceIDReset{}, &model.HookDelivery{}, &model.HookRegistration{}, &model.Hook{}, &model.AgentNote{},
 	&model.Telemetry{}, &model.HourlyTelemetry{}, &model.DailyTelemetry{}, &model.MonthlyTelemetry{},
-	&model.AgentTokenNumber{}, &model.AccountLeaver{}, &model.AccountMove{},
+	&model.AgentTokenNumber{}, &model.AccountLeaver{}, &model.AccountMove{}, &model.MergedWorkspace{},
 }
 
 // childRows are the tables whose rows name their account through another row,
@@ -501,6 +501,11 @@ func accountFiles(tx *gorm.DB, userID int64, workspaces []model.Workspace) (map[
 	if err := tx.Model(&model.WorkspaceIDReset{}).Where("user_id = ?", userID).Pluck("old_id", &former).Error; err != nil {
 		return nil, 0, err
 	}
+	var merged []int64
+	if err := tx.Model(&model.MergedWorkspace{}).Where("user_id = ?", userID).Pluck("other_id", &merged).Error; err != nil {
+		return nil, 0, err
+	}
+	former = append(former, merged...)
 	if err := tx.Model(&model.Task{}).Select("id AS task_id, parent_id, workspace_id, attachments").
 		Where("user_id = ?", userID).Scan(&ofTasks).Error; err != nil {
 		return nil, 0, err

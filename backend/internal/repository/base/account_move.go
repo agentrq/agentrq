@@ -49,7 +49,7 @@ var (
 		&model.GitHubInstallation{}, &model.GitLabConnection{}, &model.WorkspaceGitSync{},
 		&model.SiteShare{}, &model.SiteShareEnd{}, &model.SiteBrowser{}, &model.PushSubscription{},
 		&model.Session{}, &model.ForkFolder{}, &model.FlatAttachment{},
-		&model.AccountImport{}, &model.AccountImportFile{}, &model.WorkspaceIDReset{},
+		&model.AccountImport{}, &model.AccountImportFile{}, &model.WorkspaceIDReset{}, &model.MergedWorkspace{},
 	}
 	// followingRows only repeat the account beside a task or a workspace, and
 	// are by far the most. They follow in batches: see FollowAccountMove.
@@ -167,6 +167,13 @@ func (r *repository) HoldAccountMove(ctx context.Context, m model.AccountMoveReq
 		if err := movable(tx, m.UserID, m.ToUserID); err != nil {
 			return err
 		}
+		var workspaces []model.Workspace
+		if err := tx.Where("user_id IN ?", []int64{m.UserID, m.ToUserID}).Order("id").Find(&workspaces).Error; err != nil {
+			return err
+		}
+		if err := agreedMerges(tx, workspaces, m); err != nil {
+			return err
+		}
 		return tx.Create(&model.AccountMove{UserID: m.UserID, ToUserID: m.ToUserID, StartedAt: time.Now().UTC(), Holder: m.Holder, HeldUntil: until.UTC()}).Error
 	})
 }
@@ -203,18 +210,19 @@ func (r *repository) ReleaseAccountMove(ctx context.Context, userID int64, holde
 		UpdateColumns(map[string]any{"held_until": time.Now().UTC(), "failed": why}).Error
 }
 
-// StopAccountAgents marks every agent of the account as one to stop, which its
-// machine is told at its next heartbeat at the latest, and answers them.
-func (r *repository) StopAccountAgents(ctx context.Context, userID int64) ([]model.AccountAgent, error) {
+// StopAccountAgents marks every agent of the account, and of the workspaces also
+// names, as one to stop, which its machine is told at its next heartbeat at the
+// latest, and answers them.
+func (r *repository) StopAccountAgents(ctx context.Context, userID int64, also []int64) ([]model.AccountAgent, error) {
 	db := r.conn(ctx)
-	if err := db.Model(&model.Session{}).Where("user_id = ? AND (stop_asked = ? OR restart_at IS NOT NULL)", userID, false).
+	if err := db.Model(&model.Session{}).Where("(user_id = ? OR workspace_id IN ?) AND (stop_asked = ? OR restart_at IS NOT NULL)", userID, also, false).
 		UpdateColumns(map[string]any{"stop_asked": true, "restart_at": nil}).Error; err != nil {
 		return nil, err
 	}
 	agents := []model.AccountAgent{}
 	err := db.Table("sessions AS s").Joins("LEFT JOIN machines AS m ON m.id = s.machine_id").
 		Select("s.id AS session_id, s.machine_id, COALESCE(m.name, '') AS machine_name, m.last_seen_at").
-		Where("s.user_id = ? AND s.status IN ? AND s.ended_at IS NULL", userID, liveSessions).Order("s.id").Scan(&agents).Error
+		Where("(s.user_id = ? OR s.workspace_id IN ?) AND s.status IN ? AND s.ended_at IS NULL", userID, also, liveSessions).Order("s.id").Scan(&agents).Error
 	return agents, err
 }
 
@@ -278,6 +286,13 @@ func moveAccount(tx *gorm.DB, m model.AccountMoveRequest, now, quietSince time.T
 	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("user_id IN ?", []int64{from, to}).Order("id").Find(&workspaces).Error; err != nil {
 		return out, err
 	}
+	if err := agreedMerges(tx, workspaces, m); err != nil {
+		return out, err
+	}
+	var takenIn []int64
+	for _, w := range m.Merges {
+		takenIn = append(takenIn, w.OtherID)
+	}
 	for _, w := range workspaces {
 		if w.UserID == from {
 			out.WorkspaceIDs = append(out.WorkspaceIDs, w.ID)
@@ -285,7 +300,7 @@ func moveAccount(tx *gorm.DB, m model.AccountMoveRequest, now, quietSince time.T
 	}
 	var running int64
 	if err := tx.Table("sessions AS s").Joins("JOIN machines AS m ON m.id = s.machine_id").
-		Where("s.user_id = ? AND s.status IN ? AND s.ended_at IS NULL AND m.last_seen_at > ?", from, liveSessions, quietSince.UTC()).
+		Where("(s.user_id = ? OR s.workspace_id IN ?) AND s.status IN ? AND s.ended_at IS NULL AND m.last_seen_at > ?", from, takenIn, liveSessions, quietSince.UTC()).
 		Count(&running).Error; err != nil {
 		return out, err
 	}
@@ -339,16 +354,19 @@ func moveAccount(tx *gorm.DB, m model.AccountMoveRequest, now, quietSince time.T
 			return out, err
 		}
 	}
-	return out, Hooks().AccountMoved(tx, from, to)
+	if err := Hooks().AccountMoved(tx, from, to); err != nil {
+		return out, err
+	}
+	return out, mergeWorkspaces(tx, &out, workspaces, m, now)
 }
 
 func holds(tables []any, m any) bool {
 	return slices.ContainsFunc(tables, func(t any) bool { return fmt.Sprintf("%T", t) == fmt.Sprintf("%T", m) })
 }
 
-// settleSupervisors leaves the account it goes to one supervisor: the one that
-// comes along. Its own goes if nobody ever used it, and is an ordinary
-// workspace otherwise.
+// settleSupervisors leaves the account it goes to one supervisor where the two
+// are not merged: the one that comes along. Its own goes if nobody ever used
+// it, and is an ordinary workspace otherwise.
 func settleSupervisors(tx *gorm.DB, out *model.MovedAccount, workspaces []model.Workspace, m model.AccountMoveRequest, used func(Tx, int64) (bool, error)) error {
 	of := func(userID int64) int {
 		return slices.IndexFunc(workspaces, func(w model.Workspace) bool { return w.UserID == userID && w.IsSupervisor() })
@@ -357,7 +375,8 @@ func settleSupervisors(tx *gorm.DB, out *model.MovedAccount, workspaces []model.
 		return nil
 	}
 	for _, w := range workspaces {
-		if w.UserID != m.ToUserID || !w.IsSupervisor() {
+		if w.UserID != m.ToUserID || !w.IsSupervisor() ||
+			slices.ContainsFunc(m.Merges, func(p model.WorkspaceMerge) bool { return p.OtherID == w.ID }) {
 			continue
 		}
 		unused, err := neverUsed(tx, w, workspaces)
@@ -559,6 +578,9 @@ func (r *repository) FollowAccountMove(ctx context.Context, userID int64) (done 
 				return false, err
 			}
 		}
+	}
+	if err := r.followMerges(ctx, userID); err != nil {
+		return false, err
 	}
 	err = db.Where("user_id = ? AND moved_at IS NOT NULL", userID).Delete(&model.AccountMove{}).Error
 	return err == nil, err

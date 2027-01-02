@@ -30,7 +30,7 @@ import (
 // SQLite, and on Postgres too when AGENTRQ_TEST_POSTGRES_DSN names a
 // throwaway database: their tables are dropped and recreated.
 
-var accountImportTables = []any{&model.Event{}, &model.EventTrigger{}, &model.Workflow{}, &model.WorkflowStep{}, &model.Skill{}, &model.SkillFile{}, &model.WorkspaceSkill{}, &model.AccountLeaver{}, &model.AccountDeletion{}, &model.Workspace{}, &model.Task{}, &model.Message{}, &model.Memory{}, &model.Preset{}, &model.PanoDoc{}, &model.AccountSetting{}, &model.TaskStateTransition{}, &model.AccountImport{}, &model.AccountImportJob{}, &model.ToolCall{}, &model.TaskPlan{}, &model.PanoDocTask{}, &model.TaskBlocker{}, &model.SlackTaskThread{}, &model.TaskAgentSession{}}
+var accountImportTables = []any{&model.Event{}, &model.EventTrigger{}, &model.Workflow{}, &model.WorkflowStep{}, &model.Skill{}, &model.SkillFile{}, &model.WorkspaceSkill{}, &model.AccountLeaver{}, &model.AccountDeletion{}, &model.Workspace{}, &model.MergedWorkspace{}, &model.Task{}, &model.Message{}, &model.Memory{}, &model.Preset{}, &model.PanoDoc{}, &model.AccountSetting{}, &model.TaskStateTransition{}, &model.AccountImport{}, &model.AccountImportJob{}, &model.ToolCall{}, &model.TaskPlan{}, &model.PanoDocTask{}, &model.TaskBlocker{}, &model.SlackTaskThread{}, &model.TaskAgentSession{}}
 
 type accountImportDB struct {
 	name string

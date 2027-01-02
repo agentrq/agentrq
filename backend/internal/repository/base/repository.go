@@ -88,9 +88,14 @@ type Repository interface {
 	ResetWorkspaceID(ctx context.Context, oldID, newID, userID int64) ([]model.TaskAttachment, error)
 	// The steps of an account's move to another: see account_move.go.
 	HoldAccountMove(ctx context.Context, m model.AccountMoveRequest, until time.Time, check AccountCheck) error
+	AccountMerges(ctx context.Context, from, to int64, apart model.MergesApart) ([]model.WorkspaceMerge, error)
+	// MergedInto is the workspace of userID's that took the workspace id in.
+	MergedInto(ctx context.Context, id, userID int64) (int64, error)
+	ListMergedWorkspaces(ctx context.Context, userID int64) ([]model.MergedWorkspace, error)
+	MergedWorkspaceIDs(ctx context.Context, workspaceID int64) ([]int64, error)
 	KeepAccountMove(ctx context.Context, userID int64, holder string, until time.Time) error
 	ReleaseAccountMove(ctx context.Context, userID int64, holder, why string) error
-	StopAccountAgents(ctx context.Context, userID int64) ([]model.AccountAgent, error)
+	StopAccountAgents(ctx context.Context, userID int64, also []int64) ([]model.AccountAgent, error)
 	MoveAccount(ctx context.Context, m model.AccountMoveRequest, quietSince time.Time, check AccountCheck, used func(tx Tx, workspaceID int64) (bool, error)) (model.MovedAccount, error)
 	FollowAccountMove(ctx context.Context, userID int64) (done bool, err error)
 	ListFollowing(ctx context.Context) ([]int64, error)
@@ -1066,6 +1071,10 @@ func (r *repository) MergeForkIntoParent(ctx context.Context, forkID, parentID i
 		if err := moveStatistics(tx, forkID, parentID); err != nil {
 			return err
 		}
+		// What was merged into the fork is in its parent too.
+		if err := tx.Model(&model.MergedWorkspace{}).Where("workspace_id = ?", forkID).UpdateColumn("workspace_id", parentID).Error; err != nil {
+			return err
+		}
 		// No task of the fork's is left, so there is no file to remove.
 		_, err = deleteWorkspaceRows(tx, forkID, fork.UserID)
 		return err
@@ -1232,7 +1241,7 @@ func deleteWorkspaceRows(tx *gorm.DB, id int64, userID int64) ([]model.TaskAttac
 	if err := tx.Where("workspace_id = ?", id).Delete(&model.WorkspaceGitSync{}).Error; err != nil {
 		return nil, err
 	}
-	for _, m := range []any{&model.Memory{}, &model.PushSubscription{}, &model.SiteShareEnd{}} {
+	for _, m := range []any{&model.Memory{}, &model.PushSubscription{}, &model.SiteShareEnd{}, &model.MergedWorkspace{}} {
 		if err := tx.Where("workspace_id = ?", id).Delete(m).Error; err != nil {
 			return nil, err
 		}
@@ -1322,12 +1331,25 @@ func revokeSupervisorID(tx *gorm.DB, id, userID int64) error {
 }
 
 // ListWorkspaceIDResets lists the workspace id resets since since, oldest
-// first. SQLite compares times as text, and these are stored in UTC, so since
+// first, with each workspace merged into another as one whose id became the
+// other's: what was written under it meanwhile is found the same way. SQLite compares times as text, and these are stored in UTC, so since
 // is read in it.
 func (r *repository) ListWorkspaceIDResets(ctx context.Context, since time.Time) ([]model.WorkspaceIDReset, error) {
 	out := []model.WorkspaceIDReset{}
-	err := r.conn(ctx).Where("reset_at >= ?", since.UTC()).Order("reset_at asc, old_id asc").Find(&out).Error
-	return out, err
+	if err := r.conn(ctx).Where("reset_at >= ?", since.UTC()).Find(&out).Error; err != nil {
+		return nil, err
+	}
+	var merged []model.MergedWorkspace
+	if err := r.conn(ctx).Select("other_id", "workspace_id", "user_id", "merged_at").Where("merged_at >= ?", since.UTC()).Find(&merged).Error; err != nil {
+		return nil, err
+	}
+	for _, m := range merged {
+		out = append(out, model.WorkspaceIDReset{OldID: m.OtherID, NewID: m.WorkspaceID, UserID: m.UserID, ResetAt: m.MergedAt})
+	}
+	slices.SortFunc(out, func(a, b model.WorkspaceIDReset) int {
+		return cmp.Or(a.ResetAt.Compare(b.ResetAt), cmp.Compare(a.OldID, b.OldID))
+	})
+	return out, nil
 }
 
 // ListAccountIDResets lists the account id resets since since, oldest first.
@@ -1347,6 +1369,7 @@ var workspaceIDTables = []any{
 	&model.SiteShare{}, &model.SiteShareEnd{}, &model.SlackWorkspaceLink{}, &model.SlackTaskThread{}, &model.PushSubscription{},
 	&model.Preset{}, &model.WorkspaceGitSync{},
 	&model.Telemetry{}, &model.HourlyTelemetry{}, &model.DailyTelemetry{}, &model.MonthlyTelemetry{},
+	&model.MergedWorkspace{},
 }
 
 // freshModel is a new, empty model of m's type: UpdateColumn writes the new
@@ -1385,26 +1408,7 @@ func (r *repository) ResetWorkspaceID(ctx context.Context, oldID, newID, userID 
 				return err
 			}
 		}
-		if err := tx.Model(&model.SiteShare{}).Where("fork_workspace_id = ?", oldID).UpdateColumn("fork_workspace_id", newID).Error; err != nil {
-			return err
-		}
-		if err := tx.Model(&model.SkillShare{}).Where("target_workspace_id = ?", oldID).UpdateColumn("target_workspace_id", newID).Error; err != nil {
-			return err
-		}
-		if err := tx.Model(&model.PanoDoc{}).Where("created_by_workspace_id = ?", oldID).UpdateColumn("created_by_workspace_id", newID).Error; err != nil {
-			return err
-		}
-		if err := tx.Model(&model.PanoDoc{}).Where("updated_by_workspace_id = ?", oldID).UpdateColumn("updated_by_workspace_id", newID).Error; err != nil {
-			return err
-		}
-		// A Pano item whose task link names the old id loses its assignee.
-		if err := movePanoTaskLinks(tx, userID, oldID, newID, "", ""); err != nil {
-			return err
-		}
-		if err := moveImportPlace(tx, userID, oldID, newID); err != nil {
-			return err
-		}
-		if err := tx.Model(&model.Task{}).Where("created_by_workspace_id = ?", oldID).UpdateColumn("created_by_workspace_id", newID).Error; err != nil {
+		if err := moveWorkspaceID(tx, userID, oldID, newID); err != nil {
 			return err
 		}
 		// What its agent wrote, in any workspace's tasks.
@@ -1455,6 +1459,31 @@ func (r *repository) ResetWorkspaceID(ctx context.Context, oldID, newID, userID 
 		return nil, err
 	}
 	return files, nil
+}
+
+// moveWorkspaceID has what names a workspace beside its rows, in the small
+// tables, name newID instead.
+func moveWorkspaceID(tx *gorm.DB, userID, oldID, newID int64) error {
+	if err := tx.Model(&model.SiteShare{}).Where("fork_workspace_id = ?", oldID).UpdateColumn("fork_workspace_id", newID).Error; err != nil {
+		return err
+	}
+	if err := tx.Model(&model.SkillShare{}).Where("target_workspace_id = ?", oldID).UpdateColumn("target_workspace_id", newID).Error; err != nil {
+		return err
+	}
+	if err := tx.Model(&model.PanoDoc{}).Where("created_by_workspace_id = ?", oldID).UpdateColumn("created_by_workspace_id", newID).Error; err != nil {
+		return err
+	}
+	if err := tx.Model(&model.PanoDoc{}).Where("updated_by_workspace_id = ?", oldID).UpdateColumn("updated_by_workspace_id", newID).Error; err != nil {
+		return err
+	}
+	// A Pano item whose task link names the old id loses its assignee.
+	if err := movePanoTaskLinks(tx, userID, oldID, newID, "", ""); err != nil {
+		return err
+	}
+	if err := moveImportPlace(tx, userID, oldID, newID); err != nil {
+		return err
+	}
+	return tx.Model(&model.Task{}).Where("created_by_workspace_id = ?", oldID).UpdateColumn("created_by_workspace_id", newID).Error
 }
 
 // moveAttachmentLinks moves the file links in the rows listed reads of m's

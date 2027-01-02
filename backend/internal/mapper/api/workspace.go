@@ -137,7 +137,7 @@ func FromHTTPRequestToGetWorkspaceRequestEntity(c fiber.Ctx) *entity.GetWorkspac
 	if id == 0 {
 		return nil
 	}
-	return &entity.GetWorkspaceRequest{ID: id, TeamTexts: true}
+	return &entity.GetWorkspaceRequest{ID: id, TeamTexts: true, FollowMerge: true}
 }
 
 func FromHTTPRequestToDeleteWorkspaceRequestEntity(c fiber.Ctx) *entity.DeleteWorkspaceRequest {

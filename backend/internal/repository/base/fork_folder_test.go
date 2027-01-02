@@ -21,7 +21,7 @@ func forkFolderDB(t *testing.T) *gorm.DB {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.Workspace{}, &model.Session{}, &model.AccountMove{}, &model.ForkFolder{}, &model.Preset{}, &model.WorkspaceGitSync{}, &model.PanoDocTask{}, &model.Machine{}); err != nil {
+	if err := db.AutoMigrate(&model.Workspace{}, &model.MergedWorkspace{}, &model.Session{}, &model.AccountMove{}, &model.ForkFolder{}, &model.Preset{}, &model.WorkspaceGitSync{}, &model.PanoDocTask{}, &model.Machine{}); err != nil {
 		t.Fatal(err)
 	}
 	return db

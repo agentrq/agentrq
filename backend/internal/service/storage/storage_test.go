@@ -222,6 +222,36 @@ func TestLocalAttachments(t *testing.T) {
 	}
 }
 
+// A file with no link of a workspace that was merged is still under that one's
+// id, and only such a file is looked for there.
+func TestAttachment_OfAMergedWorkspace(t *testing.T) {
+	s, err := NewNestedPublic(t.TempDir(), "https://files.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Save(AttachmentKey(50, 63, "a1"), base64.StdEncoding.EncodeToString([]byte("theirs"))); err != nil {
+		t.Fatal(err)
+	}
+	store := WithFlatOwners(s, s, nil)
+	read := func(ref AttachmentRef) string {
+		raw, _ := LoadAttachment(store, 7, 62, ref)
+		return string(raw)
+	}
+	plain := AttachmentRef{TaskID: 63, ID: "a1"}
+	if got := read(plain); got != "" {
+		t.Errorf("with nothing that says what was merged it reads %q", got)
+	}
+	FindMerged(store, func(id int64) []int64 { return map[int64][]int64{62: {40, 50}}[id] })
+	if got := read(plain); got != "theirs" {
+		t.Errorf("it reads %q", got)
+	}
+	linked, other := plain, plain
+	linked.Link, other.ID = "https://files.example/"+AttachmentKey(62, 63, "a1"), "a2"
+	if a, b := read(linked), read(other); a != "" || b != "" {
+		t.Errorf("one with a link reads %q, one that is not there %q", a, b)
+	}
+}
+
 // The flat store is the storage directory, where the SQLite database lives by
 // default. An attachment kept without data keeps the id its caller gave it,
 // so an id naming the database must neither read nor delete it.

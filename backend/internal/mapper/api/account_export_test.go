@@ -55,9 +55,10 @@ func TestAccountExportResponse(t *testing.T) {
 			Files:    []entity.AccountExportFile{{ID: "t", Name: "a.png", Type: "image/png", URL: "https://files.example/t"}},
 			Messages: []entity.AccountExportMessage{{Sender: "agent", Text: "done", CreatedAt: at, Files: []entity.AccountExportFile{{ID: "m"}}}},
 		}},
-		TaskBlockers: []entity.AccountExportTaskBlocker{{TaskID: 10, BlockerID: 9}},
-		PanoDocTasks: []entity.AccountExportPanoDocTask{{DocID: 4, TaskID: 10, Unticked: true}},
-		Sections:     map[string]entity.AccountExportSection{"teams": {Version: 2, Data: json.RawMessage(`{"teams":[]}`)}},
+		TaskBlockers:     []entity.AccountExportTaskBlocker{{TaskID: 10, BlockerID: 9}},
+		PanoDocTasks:     []entity.AccountExportPanoDocTask{{DocID: 4, TaskID: 10, Unticked: true}},
+		MergedWorkspaces: []entity.AccountExportMergedWorkspace{{ID: 8, WorkspaceID: 7, Name: "Site", MergedAt: at, Description: "d", OtherDescription: "o", Taken: `{"tasks":["a"]}`}},
+		Sections:         map[string]entity.AccountExportSection{"teams": {Version: 2, Data: json.RawMessage(`{"teams":[]}`)}},
 	})
 	assertCamelCase(t, raw)
 	checkResponse(t, raw, view.AccountExport{
@@ -67,11 +68,12 @@ func TestAccountExportResponse(t *testing.T) {
 			Profile:    view.AccountExportProfile{ID: id(5), Email: "ada@example.com", Name: "Ada"},
 			Settings:   view.AccountSettings{Display: view.DisplaySettings{TimeFormat: "24h"}, Email: view.EmailSettings{News: "on"}},
 		},
-		Presets:      []view.AccountExportPreset{{WorkspaceID: "", Name: "review", Body: "b", CreatedAt: at}},
-		Workspaces:   []view.AccountExportWorkspace{{ID: id(7), Name: "Site", Description: "d", Icon: "i", WorkingDirectory: "/w", SelfLearningLoopNote: "n", ForkOfID: id(3), CreatedAt: at, ArchivedAt: &archived}},
-		Memories:     []view.AccountExportMemory{{WorkspaceID: id(7), Name: "memory.md", Content: "# m", UpdatedAt: at}},
-		TaskBlockers: []view.AccountExportTaskBlocker{{TaskID: id(10), BlockerID: id(9)}},
-		PanoDocTasks: []view.AccountExportPanoDocTask{{DocID: id(4), TaskID: id(10), Unticked: true}},
+		Presets:          []view.AccountExportPreset{{WorkspaceID: "", Name: "review", Body: "b", CreatedAt: at}},
+		Workspaces:       []view.AccountExportWorkspace{{ID: id(7), Name: "Site", Description: "d", Icon: "i", WorkingDirectory: "/w", SelfLearningLoopNote: "n", ForkOfID: id(3), CreatedAt: at, ArchivedAt: &archived}},
+		Memories:         []view.AccountExportMemory{{WorkspaceID: id(7), Name: "memory.md", Content: "# m", UpdatedAt: at}},
+		TaskBlockers:     []view.AccountExportTaskBlocker{{TaskID: id(10), BlockerID: id(9)}},
+		PanoDocTasks:     []view.AccountExportPanoDocTask{{DocID: id(4), TaskID: id(10), Unticked: true}},
+		MergedWorkspaces: []view.AccountExportMergedWorkspace{{ID: id(8), WorkspaceID: id(7), Name: "Site", MergedAt: at, Description: "d", OtherDescription: "o", Taken: json.RawMessage(`{"tasks":["a"]}`)}},
 		PanoDocs: []view.AccountExportListedDoc{{AccountExportPanoDoc: view.AccountExportPanoDoc{ID: id(4), Title: "Plan", Markdown: "# p", CreatedAt: at, UpdatedAt: at, Color: "blue", TTLDays: 30},
 			Files: []view.AccountExportFile{{ID: "f", Name: "c.pdf", Type: "application/pdf", Size: 3, Linked: true}}}},
 		Tasks: []view.AccountExportListedTask{{AccountExportTask: view.AccountExportTask{

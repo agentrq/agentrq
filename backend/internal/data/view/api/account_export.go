@@ -36,9 +36,25 @@ type (
 		// What waits for what, and the tasks of each doc, came after v0.36.0.
 		TaskBlockers []AccountExportTaskBlocker `json:"taskBlockers"`
 		PanoDocTasks []AccountExportPanoDocTask `json:"panoDocTasks"`
+		// The workspaces merged into others came after v1.3.0. An import reads
+		// past them: what they name is under new ids there.
+		MergedWorkspaces []AccountExportMergedWorkspace `json:"mergedWorkspaces"`
 		// Sections are what the server's add-ons keep of the account, by the
 		// add-on's name; {} on a server with none.
 		Sections map[string]AccountExportSection `json:"sections"`
+	}
+
+	// AccountExportMergedWorkspace is a workspace merged into workspaceId when
+	// an account was moved: what came of it, and what it was described as.
+	AccountExportMergedWorkspace struct {
+		ID               string    `json:"id"`
+		WorkspaceID      string    `json:"workspaceId"`
+		Name             string    `json:"name"`
+		MergedAt         time.Time `json:"mergedAt"`
+		Description      string    `json:"description"`
+		OtherDescription string    `json:"otherDescription"`
+		// Taken is the tasks, ended schedules and memories that came of it.
+		Taken json.RawMessage `json:"taken"`
 	}
 
 	// AccountExportTaskBlocker is a task that waits until another is completed.

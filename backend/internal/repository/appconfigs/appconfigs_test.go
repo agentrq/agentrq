@@ -369,7 +369,7 @@ func TestUnused(t *testing.T) {
 		if _, err := New(gormConn{db}).Unused(ctx); err == nil {
 			t.Fatal("no error where the workspaces can't be read")
 		}
-		if err := db.AutoMigrate(&model.Workspace{}); err != nil {
+		if err := db.AutoMigrate(&model.Workspace{}, &model.MergedWorkspace{}); err != nil {
 			t.Fatal(err)
 		}
 		if unused, err := New(gormConn{db}).Unused(ctx); err != nil || !unused {

@@ -22,6 +22,7 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	modelMapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	svclog "github.com/agentrq/agentrq/backend/internal/service/log"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
 	"github.com/mustafaturan/monoflake"
@@ -123,6 +124,12 @@ func (c *controller) CreateWorkspace(ctx context.Context, req entity.CreateWorks
 func (c *controller) GetWorkspace(ctx context.Context, req entity.GetWorkspaceRequest) (*entity.GetWorkspaceResponse, error) {
 	uid := monoflake.IDFromBase62(req.UserID).Int64()
 	m, err := c.repository.GetWorkspace(ctx, req.ID, uid)
+	if req.FollowMerge && errors.Is(err, base.ErrNotFound) {
+		var into int64
+		if into, err = c.repository.MergedInto(ctx, req.ID, uid); err == nil {
+			m, err = c.repository.GetWorkspace(ctx, into, uid)
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -215,6 +222,8 @@ func (c *controller) DeleteWorkspace(ctx context.Context, req entity.DeleteWorks
 	}
 
 	c.endSlackToken(ctx, req.ID)
+	// Read while it is there to say what was merged into it.
+	kept := c.fileIDs(ctx, uid, req.ID)
 	files, err := c.repository.DeleteWorkspace(ctx, req.ID, uid)
 	if err != nil {
 		return err
@@ -227,13 +236,14 @@ func (c *controller) DeleteWorkspace(ctx context.Context, req entity.DeleteWorks
 		ResourceID:   req.ID,
 		Actor:        entity.ActorHuman,
 	})
-	c.deleteNamedFiles(ctx, uid, req.ID, modelMapper.FromTaskAttachmentModelsToTaskFileEntities(files))
+	c.deleteFilesUnder(ctx, uid, req.ID, func() []int64 { return kept }, modelMapper.FromTaskAttachmentModelsToTaskFileEntities(files))
 	return nil
 }
 
-// fileIDs are the ids a file of the workspace may be kept under: its own, and
+// fileIDs are the ids a file of the workspace may be kept under: its own,
 // every former one of the user's, as an id reset told to skip a file leaves it
-// there and its task may have moved since.
+// there and its task may have moved since, and those of the workspaces merged
+// into one of theirs, whose files stay where they were.
 func (c *controller) fileIDs(ctx context.Context, userID, workspaceID int64) []int64 {
 	ids := []int64{workspaceID}
 	resets, err := c.repository.ListWorkspaceIDResets(ctx, time.Time{})

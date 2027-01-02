@@ -465,7 +465,7 @@ func TestTasksWithForks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.Workspace{}, &model.Task{}, &model.Message{}); err != nil {
+	if err := db.AutoMigrate(&model.Workspace{}, &model.MergedWorkspace{}, &model.Task{}, &model.Message{}); err != nil {
 		t.Fatal(err)
 	}
 	for _, w := range []model.Workspace{
@@ -976,7 +976,7 @@ func TestRepository_GetDetailedUserStats(t *testing.T) {
 		t.Fatalf("failed to connect database: %v", err)
 	}
 
-	_ = db.AutoMigrate(&model.Telemetry{}, &model.Workspace{}, &model.TaskStateTransition{}, &model.TaskLatency{})
+	_ = db.AutoMigrate(&model.Telemetry{}, &model.Workspace{}, &model.MergedWorkspace{}, &model.TaskStateTransition{}, &model.TaskLatency{})
 	repo := New(&mockDB{db: db})
 
 	ctx := context.Background()

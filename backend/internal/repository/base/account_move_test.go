@@ -28,7 +28,16 @@ const (
 
 func nobodyUsed(Tx, int64) (bool, error) { return false, nil }
 
-var amRequest = model.AccountMoveRequest{UserID: amFrom, ToUserID: amTo, OnePerson: true, Holder: "run", SupervisorName: "supervisor-old",
+// allApart merges nothing: what these tests are of came before the merge.
+func allApart(_ *gorm.DB, merges []model.WorkspaceMerge) ([]int64, error) {
+	var ids []int64
+	for _, p := range merges {
+		ids = append(ids, p.WorkspaceID)
+	}
+	return ids, nil
+}
+
+var amRequest = model.AccountMoveRequest{UserID: amFrom, ToUserID: amTo, OnePerson: true, Holder: "run", SupervisorName: "supervisor-old", Apart: allApart,
 	EventRenamed: func(body, taskID, name, payloadGuidelines string) string {
 		return strings.Replace(body, "publish a of "+taskID, "publish "+name+" of "+taskID+payloadGuidelines, 1)
 	}}
@@ -199,7 +208,7 @@ func TestMoveAccount_Refuses(t *testing.T) {
 		// An agent on a machine that is there, then on one that is away.
 		set(&model.Session{}, "user_id = ?", amFrom, "status", "running")
 		set(&model.Machine{}, "user_id = ?", amFrom, "last_seen_at", time.Now().UTC())
-		agents, err := r.StopAccountAgents(ctx, amFrom)
+		agents, err := r.StopAccountAgents(ctx, amFrom, nil)
 		if err != nil || len(agents) != 1 || agents[0].MachineName != "a" || countRows(db, &model.Session{}, "user_id = ? AND stop_asked = ?", amFrom, true) != 1 {
 			t.Errorf("agents to stop %+v: %v", agents, err)
 		}
@@ -462,7 +471,7 @@ func TestMoveAccount_IsAllOrNothing(t *testing.T) {
 		failEach(t, db, func() error {
 			return r.HoldAccountMove(ctx, amRequest, time.Now().Add(time.Hour), allowed)
 		}, same("the hold", everyRow(t, db)))
-		if got := failEach(t, db, func() error { _, err := r.StopAccountAgents(ctx, amFrom); return err }, func(int) {}); got != 2 {
+		if got := failEach(t, db, func() error { _, err := r.StopAccountAgents(ctx, amFrom, nil); return err }, func(int) {}); got != 2 {
 			t.Errorf("the agents are asked to stop in %d statements", got)
 		}
 		failEach(t, db, func() error { _, err := r.GetAccountMove(ctx, amFrom); return err }, func(int) {})

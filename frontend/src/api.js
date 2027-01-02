@@ -21,6 +21,7 @@ import { watchForClosed } from './utils/closedAccount';
 import { watchForNoAccount } from './utils/noAccount';
 import { onForgetPerson, sessionEnded } from './utils/personState';
 import { tooManyAttempts } from './utils/tooManyAttempts';
+import { leadToMerged } from './utils/mergedWorkspace';
 
 /**
  * Every call in this module goes through here rather than through fetch.
@@ -106,7 +107,10 @@ export async function createWorkspace(name, description, icon = '', selfLearning
 export async function getWorkspace(id) {
   const res = await apiFetch(`${API_BASE_URL}/workspaces/${id}`);
   if (!res.ok) throw readError(res, 'Failed to fetch workspace');
-  return res.json();
+  const body = await res.json();
+  const into = body.workspace?.id;
+  if (into && String(into) !== String(id)) await leadToMerged(String(id), String(into));
+  return body;
 }
 
 // The server's answer as an Error, its own message when it gave one. Every

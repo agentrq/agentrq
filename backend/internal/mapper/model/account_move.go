@@ -11,10 +11,11 @@ import (
 )
 
 // FromMoveAccountRequestEntityToAccountMoveRequestModel is req as the run holder
-// carries it out.
-func FromMoveAccountRequestEntityToAccountMoveRequestModel(req entity.MoveAccountRequest, holder string) model.AccountMoveRequest {
+// carries it out. apart says what not to merge, and nextID makes ids.
+func FromMoveAccountRequestEntityToAccountMoveRequestModel(req entity.MoveAccountRequest, holder string, apart model.MergesApart, nextID func() int64) model.AccountMoveRequest {
 	return model.AccountMoveRequest{
 		UserID: req.UserID, ToUserID: req.ToUserID, OnePerson: req.OnePerson, Holder: holder, SupervisorName: req.SupervisorName,
+		Merges: fromWorkspaceMergeEntitiesToModels(req.Merges), Apart: apart, NextID: nextID,
 		EventRenamed: func(body, taskID, name, payloadGuidelines string) string {
 			if !eventinstruction.In(body, taskID) {
 				return body
@@ -28,5 +29,40 @@ func FromMovedAccountModelToMovedAccountEntity(m model.MovedAccount) entity.Move
 	return entity.MovedAccount{
 		WorkspaceIDs: m.WorkspaceIDs, MachineIDs: m.MachineIDs,
 		DeletedWorkspaceID: m.DeletedWorkspaceID, RenamedWorkspaceID: m.RenamedWorkspaceID, Renamed: len(m.Renamed),
+		Merged: FromWorkspaceMergeModelsToWorkspaceMergeEntities(m.Merged), Forks: m.Forks,
 	}
+}
+
+func fromWorkspaceMergeEntitiesToModels(merges []entity.WorkspaceMerge) []model.WorkspaceMerge {
+	out := make([]model.WorkspaceMerge, len(merges))
+	for i, m := range merges {
+		out[i] = model.WorkspaceMerge(m)
+	}
+	return out
+}
+
+func FromWorkspaceMergeModelsToWorkspaceMergeEntities(merges []model.WorkspaceMerge) []entity.WorkspaceMerge {
+	out := make([]entity.WorkspaceMerge, len(merges))
+	for i, m := range merges {
+		out[i] = entity.WorkspaceMerge(m)
+	}
+	return out
+}
+
+// FromMergesApartOfEntitiesToMergesApartModel is apart as the repository asks it.
+func FromMergesApartOfEntitiesToMergesApartModel[Tx any](apart func(Tx, []entity.WorkspaceMerge) ([]int64, error)) func(Tx, []model.WorkspaceMerge) ([]int64, error) {
+	return func(tx Tx, merges []model.WorkspaceMerge) ([]int64, error) {
+		return apart(tx, FromWorkspaceMergeModelsToWorkspaceMergeEntities(merges))
+	}
+}
+
+func FromMergedWorkspaceModelsToAccountExport(merged []model.MergedWorkspace) []entity.AccountExportMergedWorkspace {
+	out := make([]entity.AccountExportMergedWorkspace, len(merged))
+	for i, m := range merged {
+		out[i] = entity.AccountExportMergedWorkspace{
+			ID: m.OtherID, WorkspaceID: m.WorkspaceID, Name: m.Name, MergedAt: m.MergedAt,
+			Description: m.Description, OtherDescription: m.OtherDescription, Taken: m.Taken,
+		}
+	}
+	return out
 }

@@ -31,6 +31,9 @@ type (
 		SelfLearningLoopNote  string `gorm:"type:text"`
 		InputSendDelaySeconds int    `gorm:"default:0"`
 		WorkingDirectory      string `gorm:"type:text"`
+		// MadeFromDirectory is the folder a fork was made from, where that is not
+		// its parent's: the one of a workspace merged into that.
+		MadeFromDirectory string `gorm:"type:text;not null;default:''"`
 		// ForkOfID is the workspace this one is a fork of; zero when it is
 		// not a fork. Forks are one level deep.
 		ForkOfID int64 `gorm:"index:idx_workspaces_fork_of_id;default:0"`

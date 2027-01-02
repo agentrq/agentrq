@@ -22,6 +22,7 @@ import App from './App.vue'
 import { BASE_PATH, fetchUser, forgetUser } from './api'
 import { alreadySignedOut, forgetPerson, noteSignedIn, watchOtherTabs } from './composables/useForgetPerson'
 import { reopenStreams } from './useEventBus'
+import { onMergedWorkspace, openMerged } from './utils/mergedWorkspace'
 import { leaveLostAccount, sayLostAccount } from './composables/useLostAccount'
 import { forgetPersonState, onSessionEnded, personEpoch } from './utils/personState'
 import { usePlatformStore } from './stores/platformStore'
@@ -362,6 +363,9 @@ export function createAgentRQApp({ history, platform = 'web', os = '' } = {}) {
     if (failure) return
     for (const part of shellParts()) part.visited?.(to)
   })
+
+  // A link to a workspace that was merged into another leads there.
+  onMergedWorkspace(openMerged(router))
 
   // A call refused by the lock mid-session: the locked page, from any other
   // but the admin's, where a new key is saved.

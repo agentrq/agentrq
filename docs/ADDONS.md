@@ -220,7 +220,8 @@ func init() {
     `*Refusal`; `GitRepositories`, the repositories an account's own
     connections can push to, which a sync's page offers.
   - `WorkspaceIDResets`, the workspace id resets since a time, which the
-    server logs: an add-on that was not there for a reset, so whose
+    server logs, and the merges of an account's move, whose `NewID` may have
+    rows of yours already: an add-on that was not there for a reset, so whose
     `WorkspaceIDReset` hook did not run, moves its rows by them.
   - `Count`, one of the add-on's `Telemetry` actions, counted as the server's
     `addon` action under `<name>.<action>`, and stored under the id the
@@ -290,6 +291,16 @@ func init() {
     the same kind of check as `MoveWorkspace`; it runs twice, before the
     agents are stopped and with the move. Root's account, one that is moving
     and one with an import or export running are an `*addon.Refusal`.
+  - `AccountMerges`, which workspaces `MoveAccount` would merge. Two of one
+    name, one in each account, become one: the one that moves keeps its id and
+    its settings, and takes in the other's tasks, schedules, triggers,
+    memories, skills and forks. Show the list before the person says yes, with
+    those whose `AllowsAll` is set (the one that stays runs commands without
+    asking that the other asks for), and that it cannot be undone. Then pass it
+    on as `AccountMove.Merges`. It is made again with the move, and if it
+    differs nothing moves: `AccountMove` says so, and you show the new one.
+    `AccountMove.Apart`, for both calls, names those to leave as two, such as
+    a workspace shared with a team, whose members would see the other's tasks.
   - `AccountContents`, what `EmptyAccount` would delete now, counted by table
     name, with `files`. It changes nothing, and counts nothing an add-on
     keeps.
@@ -347,6 +358,12 @@ func init() {
   them to what other people keep, and leave who the person is and what they
   belong to. `WorkspaceMoved` does not run then, so an add-on with rows on a
   workspace needs both.
+  `WorkspaceMerged` follows it for each two workspaces that became one: give
+  the add-on's rows of the other one to the one that stays. The server merges
+  nothing while an add-on follows a workspace by `WorkspaceIDReset`,
+  `WorkspaceMoved`, `WorkspaceArchived`, `WorkspaceDeleting` or
+  `WorkspaceDeleted` and has no `WorkspaceMerged`: one that keeps no rows on
+  workspaces sets one that does nothing.
   `AccountCreated` follows a sign-up, with the new account.
   `ObjectCreated` follows a new workspace (a fork too), machine, Pano doc,
   skill, event, workflow, hook or hook registration, with its type, id and

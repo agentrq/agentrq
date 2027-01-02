@@ -25,7 +25,7 @@ import (
 func publishRepos(t *testing.T) map[string]*repository {
 	t.Helper()
 	repos := deliveryRepos(t)
-	tables := []any{&model.Workspace{}, &model.Task{}, &model.Message{}, &model.ToolCall{}, &model.TaskStateTransition{}}
+	tables := []any{&model.Workspace{}, &model.MergedWorkspace{}, &model.Task{}, &model.Message{}, &model.ToolCall{}, &model.TaskStateTransition{}}
 	for _, r := range repos {
 		db := r.db.Conn(context.Background())
 		if err := db.Migrator().DropTable(tables...); err != nil {

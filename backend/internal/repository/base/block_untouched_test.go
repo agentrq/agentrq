@@ -134,7 +134,7 @@ func TestBlockUntouchedTask(t *testing.T) {
 			if _, blocked, err := r.BlockUntouchedTask(ctx, 1, task(nil), 9, since, nil); err == nil || blocked {
 				t.Errorf("with messages unread: blocked %v, %v", blocked, err)
 			}
-			if err := db.Migrator().DropTable(&model.Workspace{}); err != nil {
+			if err := db.Migrator().DropTable(&model.Workspace{}, &model.MergedWorkspace{}); err != nil {
 				t.Fatal(err)
 			}
 			if _, blocked, err := r.BlockUntouchedTask(ctx, 1, task(nil), 9, since, nil); err == nil || blocked {
@@ -151,10 +151,10 @@ func TestEmptyMessageField(t *testing.T) {
 	for name, r := range editRepos(t) {
 		t.Run(name, func(t *testing.T) {
 			db := r.conn(ctx)
-			if err := db.Migrator().DropTable(&model.Workspace{}); err != nil {
+			if err := db.Migrator().DropTable(&model.Workspace{}, &model.MergedWorkspace{}); err != nil {
 				t.Fatal(err)
 			}
-			if err := db.AutoMigrate(&model.Workspace{}); err != nil {
+			if err := db.AutoMigrate(&model.Workspace{}, &model.MergedWorkspace{}); err != nil {
 				t.Fatal(err)
 			}
 			if err := db.Where("1 = 1").Delete(&model.Message{}).Error; err != nil {

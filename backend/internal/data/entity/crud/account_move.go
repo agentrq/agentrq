@@ -18,6 +18,9 @@ var (
 	ErrMoveImportRunning = &MoveError{Message: "An import is still running in one of the two accounts. Wait for it to end, then move"}
 	ErrMoveExportRunning = &MoveError{Message: "An export is still being written in one of the two accounts. Wait for it to end, then move"}
 	ErrMoveOlderServer   = &MoveError{Message: "AgentRQ is being updated. Try again in a few minutes"}
+	ErrMoveAgentStarted  = &MoveError{Message: "An agent was started while the others were being stopped, so nothing was moved. Try again"}
+	ErrMergesChanged     = &MoveError{Message: "The workspaces that would be merged have changed since you looked. Look at the new list, then move"}
+	ErrMergeNotKnown     = &MoveError{Message: "Something on this server cannot merge workspaces yet, so nothing can be moved. Ask whoever runs it to update AgentRQ"}
 	ErrMoveInterrupted   = &MoveError{Message: "The move was interrupted before anything was moved. Start it again"}
 )
 
@@ -32,6 +35,19 @@ type MoveAccountRequest struct {
 	OnePerson bool
 	// By is the add-on that asks.
 	By string
+	// Merges are the workspaces the person agreed to have merged.
+	Merges []WorkspaceMerge
+}
+
+// WorkspaceMerge is two workspaces of one name that an account's move makes
+// one: WorkspaceID, which moves, takes in OtherID.
+type WorkspaceMerge struct {
+	WorkspaceID, OtherID int64
+	Name                 string
+	// ForkOfID is the WorkspaceID of the merge these two are forks in.
+	ForkOfID int64
+	// AllowsAll is whether allow-all then holds for the other's tasks too.
+	AllowsAll bool
 }
 
 // MovedAccount is what moved of an account, for what is not in the database.
@@ -40,6 +56,10 @@ type MovedAccount struct {
 	// DeletedWorkspaceID is the other account's supervisor nobody had used, and
 	// RenamedWorkspaceID the one that was; 0 for none.
 	DeletedWorkspaceID, RenamedWorkspaceID int64
+	// Merged are the workspaces that took another in.
+	Merged []WorkspaceMerge
+	// Forks are those of a workspace taken in, which have another parent now.
+	Forks []int64
 	// Renamed is how many things go by another name, as both had one of it.
 	Renamed int
 }

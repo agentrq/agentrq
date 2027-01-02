@@ -20,7 +20,7 @@ func TestWorkspaceGitSyncs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.Workspace{}, &model.WorkspaceGitSync{}); err != nil {
+	if err := db.AutoMigrate(&model.Workspace{}, &model.MergedWorkspace{}, &model.WorkspaceGitSync{}); err != nil {
 		t.Fatal(err)
 	}
 	repo := New(&mockDB{db: db})

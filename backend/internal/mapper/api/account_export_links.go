@@ -5,6 +5,7 @@
 package api
 
 import (
+	"encoding/json"
 	"math"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -19,6 +20,13 @@ func exportLinksView(out *view.AccountExport, rs *entity.AccountExport) {
 	}
 	for i, l := range rs.PanoDocTasks {
 		out.PanoDocTasks[i] = view.AccountExportPanoDocTask{DocID: exportID(l.DocID), TaskID: exportID(l.TaskID), Unticked: l.Unticked}
+	}
+	out.MergedWorkspaces = make([]view.AccountExportMergedWorkspace, len(rs.MergedWorkspaces))
+	for i, m := range rs.MergedWorkspaces {
+		out.MergedWorkspaces[i] = view.AccountExportMergedWorkspace{
+			ID: exportID(m.ID), WorkspaceID: exportID(m.WorkspaceID), Name: m.Name, MergedAt: m.MergedAt,
+			Description: m.Description, OtherDescription: m.OtherDescription, Taken: json.RawMessage(m.Taken),
+		}
 	}
 }
 

@@ -88,7 +88,9 @@ type (
 		SelfLearningLoopNote  string
 		InputSendDelaySeconds int
 		WorkingDirectory      string
-		Slack                 *SlackConfig
+		// MadeFromDirectory is the folder a fork is made from, "" for its parent's.
+		MadeFromDirectory string
+		Slack             *SlackConfig
 		// ForkOfID is the parent of a workspace fork, zero on any other
 		// workspace. ForkOf, ForkCount and UnfinishedTasks are read for the
 		// interface, not stored: the parent's name, how many forks a parent
@@ -243,6 +245,9 @@ type (
 		// TeamTexts also reads the missions and notes of the team
 		// workspaces it is shared into, for the workspace's own page.
 		TeamTexts bool
+		// FollowMerge answers the workspace that took this one in, when there
+		// is none of this id any more: a link to it leads there.
+		FollowMerge bool
 	}
 
 	GetWorkspaceResponse struct {

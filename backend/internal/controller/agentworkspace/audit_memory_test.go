@@ -29,7 +29,7 @@ func TestMemoryWritesAreAudited(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.Workspace{}, &model.Memory{}); err != nil {
+	if err := db.AutoMigrate(&model.Workspace{}, &model.MergedWorkspace{}, &model.Memory{}); err != nil {
 		t.Fatal(err)
 	}
 	for _, w := range []model.Workspace{

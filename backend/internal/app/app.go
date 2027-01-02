@@ -526,7 +526,7 @@ func New(cfg Config) (*App, error) {
 	// Local files are read publicly through the public file routes; see handlerapi.
 	filesURL := cfg.App.BaseURL + handlerapi.PublicFilesPrefix
 	moveBucketLinks(cfg.ConfigSvc, filesURL)
-	storageSvc, err := newAttachmentStorage(cfg.ConfigSvc, cfg.Storage.StorageDir, filesURL+"/"+handlerapi.PublicFilesArtifacts, flatfiles.Owner(appCtx, repo))
+	storageSvc, err := newAttachmentStorage(cfg.ConfigSvc, cfg.Storage.StorageDir, filesURL+"/"+handlerapi.PublicFilesArtifacts, flatfiles.Owner(appCtx, repo), flatfiles.Merged(appCtx, repo))
 	if err != nil {
 		return nil, fmt.Errorf("storage: %w", err)
 	}

@@ -194,7 +194,7 @@ func TestRootAccount(t *testing.T) {
 // where nothing says, when a start finds it has a workspace, once.
 func TestRecordRoot(t *testing.T) {
 	eachDB(t, func(t *testing.T, db *gorm.DB) {
-		must(t, db.AutoMigrate(&model.User{}, &model.Workspace{}, &model.RootAccount{}))
+		must(t, db.AutoMigrate(&model.User{}, &model.Workspace{}, &model.MergedWorkspace{}, &model.RootAccount{}))
 		at := func() time.Time {
 			t.Helper()
 			must(t, RecordRoot(db))
@@ -270,7 +270,7 @@ func TestANewDatabaseHasNoUsersTable(t *testing.T) {
 	eachDB(t, func(t *testing.T, db *gorm.DB) {
 		for range 2 {
 			must(t, Upgrade(db))
-			must(t, db.AutoMigrate(&model.Workspace{}, &model.AccountDeletion{}, &model.RootAccount{}))
+			must(t, db.AutoMigrate(&model.Workspace{}, &model.MergedWorkspace{}, &model.AccountDeletion{}, &model.RootAccount{}))
 		}
 		if s, err := Choose(db, nil); err != nil || s != RootOnly() {
 			t.Errorf("the store: %#v, %v", s, err)
@@ -320,7 +320,7 @@ func TestAnEarlierDatabaseKeepsItsUsers(t *testing.T) {
 				t.Errorf("%s: anyone here = %v, %v", when, got, err)
 			}
 		}
-		must(t, db.AutoMigrate(&model.User{}, &model.Workspace{}, &model.ServerRegion{}, &model.AccountDeletion{}, &model.RootAccount{}))
+		must(t, db.AutoMigrate(&model.User{}, &model.Workspace{}, &model.MergedWorkspace{}, &model.ServerRegion{}, &model.AccountDeletion{}, &model.RootAccount{}))
 		anyone("an empty table", false)
 		// Root signed in since the upgrade, and has a workspace only.
 		must(t, db.Create(&model.Workspace{ID: 7, UserID: 1}).Error)
@@ -663,7 +663,7 @@ func TestHoldAndItsWaiters(t *testing.T) {
 		if db.Name() != "postgres" {
 			t.Skip("SQLite has one writer at a time")
 		}
-		must(t, db.AutoMigrate(&model.User{}, &model.ServerRegion{}, &model.AccountDeletion{}, &model.Workspace{}))
+		must(t, db.AutoMigrate(&model.User{}, &model.ServerRegion{}, &model.AccountDeletion{}, &model.Workspace{}, &model.MergedWorkspace{}))
 		must(t, oldRow(db, addon.Account{ID: 5, Email: "ada@example.com"}))
 		notYet := func(what string, done chan error) {
 			t.Helper()
@@ -736,7 +736,7 @@ func TestHoldAndItsWaiters(t *testing.T) {
 // it up.
 func TestAnyBesideAWrite(t *testing.T) {
 	eachDB(t, func(t *testing.T, db *gorm.DB) {
-		must(t, db.AutoMigrate(&model.User{}, &model.Workspace{}))
+		must(t, db.AutoMigrate(&model.User{}, &model.Workspace{}, &model.MergedWorkspace{}))
 		must(t, db.Transaction(func(tx *gorm.DB) error {
 			if err := oldRow(tx, addon.Account{ID: 5, Email: "ada@example.com"}); err != nil {
 				return err

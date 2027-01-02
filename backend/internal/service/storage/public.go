@@ -88,6 +88,22 @@ func WithFlatOwners(primary, fallback Service, owner func(id string) int64) Serv
 type fallbackService struct {
 	primary, fallback Service
 	flatOwner         func(id string) int64
+	merged            func(workspaceID int64) []int64
+}
+
+// FindMerged has a file with no link looked for under the workspaces merged into
+// its own too, which merged answers: theirs stay where they are. Call it before
+// svc, one of WithFlatOwners, is used.
+func FindMerged(svc Service, merged func(workspaceID int64) []int64) {
+	svc.(*fallbackService).merged = merged
+}
+
+// Merged are the workspaces merged into workspaceID.
+func (s *fallbackService) Merged(workspaceID int64) []int64 {
+	if s.merged == nil {
+		return nil
+	}
+	return s.merged(workspaceID)
 }
 
 // OwnsFlat reports whether the file kept flat under id is the account's.

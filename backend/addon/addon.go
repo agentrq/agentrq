@@ -147,6 +147,35 @@ type AccountMove struct {
 	// it, keeps something on that supervisor: it is not deleted then. Nil is
 	// no.
 	SupervisorUsed func(tx *gorm.DB, workspaceID int64) (bool, error)
+	// Merges is the list of Host.AccountMerges the person said yes to. It is
+	// made again as the move begins and inside the change that moves all: if it
+	// differs by then, nothing moves, and the person is to see the new one.
+	Merges []WorkspaceMerge
+	// Apart answers those of merges, by WorkspaceID, that are not to be: both
+	// workspaces stay as they are then, and so do their forks. Say why on the
+	// page. It reads through tx alone, and is asked each time the list is made.
+	// Nil keeps none apart.
+	Apart func(tx *gorm.DB, merges []WorkspaceMerge) ([]int64, error)
+}
+
+// WorkspaceMerge is two workspaces of one name, one in each account, that
+// Host.MoveAccount makes one: the one that moves keeps its id and its settings
+// and takes in all that is in the other, which is then gone. Names are the same
+// when every letter is, case too. Of several with one name in an account, one is
+// merged: one that is not archived first, then the oldest. What waits in an
+// archived one is paused when the other is in use.
+type WorkspaceMerge struct {
+	// WorkspaceID moves and stays, and OtherID, in the account it goes to, is
+	// taken in.
+	WorkspaceID, OtherID int64
+	Name                 string
+	// ForkOfID is the WorkspaceID of the merge these two are forks in; 0 for
+	// two that are no forks.
+	ForkOfID int64
+	// AllowsAll is whether the one that stays lets its agent run commands
+	// without asking, all of them or by its always allowed tools, that the
+	// other asks for: it then holds for the other's tasks too. Tell the person.
+	AllowsAll bool
 }
 
 // The states of an account's move: its agents are being stopped and nothing
@@ -447,7 +476,9 @@ type Host struct {
 	GitRepositories func(ctx context.Context, userID int64) []GitRepository
 	// WorkspaceIDResets are the workspace id resets since since, oldest
 	// first, which the server logs: an add-on that was not there for one,
-	// whose WorkspaceIDReset hook did not run, moves its rows by them.
+	// whose WorkspaceIDReset hook did not run, moves its rows by them. A
+	// workspace that an account's move merged into another is one too, whose
+	// NewID the add-on may have rows of already.
 	WorkspaceIDResets func(ctx context.Context, since time.Time) ([]WorkspaceIDReset, error)
 	// AccountIDResets are the account id resets since since, oldest first:
 	// an add-on that was not there for one, whose AccountIDReset hook did
@@ -533,9 +564,17 @@ type Host struct {
 	// no longer do. The second runs after MoveAccount has answered: use the
 	// context of tx, as a request's has ended by then.
 	//
+	// Two workspaces of one name are merged, as m.Merges says.
+	//
 	// An account that is not there is ErrNotFound. Root's, one that is moving
-	// already, and one with an import or an export running are a *Refusal.
+	// already, one with an import or an export running, and one whose merges are
+	// no longer m.Merges are a *Refusal.
 	MoveAccount func(ctx context.Context, m AccountMove, allowed func(tx *gorm.DB) error) error
+	// AccountMerges are the workspaces that MoveAccount would merge for m now,
+	// each before its forks; it changes nothing. Of m it reads the accounts and
+	// Apart. It is a *Refusal while another add-on keeps rows on workspaces and
+	// has no Hooks.WorkspaceMerged.
+	AccountMerges func(ctx context.Context, m AccountMove) ([]WorkspaceMerge, error)
 	// AccountMove is how far the latest move from an account is.
 	AccountMove func(ctx context.Context, userID int64) (AccountMoveStatus, error)
 	// AccountContents counts what EmptyAccount would delete now, changing
