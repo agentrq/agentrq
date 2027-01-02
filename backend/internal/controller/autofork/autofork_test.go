@@ -163,7 +163,7 @@ func busyAgent() *fake {
 }
 
 func forker(f *fake) *Forker {
-	return &Forker{Crud: f, Launcher: f, Merger: f, Servers: f, Bus: eventbus.New(),
+	return &Forker{Crud: f, Launcher: f, Merger: f, Servers: f, Bus: eventbus.New(), View: func(t entity.Task) any { return t },
 		ReadyWait: 5 * time.Second, ReadyPoll: time.Millisecond, Settle: time.Millisecond}
 }
 

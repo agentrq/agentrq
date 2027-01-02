@@ -981,7 +981,8 @@ func New(cfg Config) (*App, error) {
 	mcpManager.StartWaitingCheck(appCtx, agenttask.WaitedOn(repo))
 
 	// Its launcher and merger are built below, before anything is served.
-	taskForks := &autofork.Forker{Crud: crudCtrl, Servers: mcpManager, Bus: bus}
+	taskForks := &autofork.Forker{Crud: crudCtrl, Servers: mcpManager, Bus: bus,
+		View: func(t entity.Task) any { return mapper.FromEntityTaskToView(t) }}
 	slackCtrl := slackctrl.New(slackctrl.Params{
 		TaskForks:     taskForks,
 		Repository:    noticerepo.New(repo),

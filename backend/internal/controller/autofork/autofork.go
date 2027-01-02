@@ -20,7 +20,6 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
@@ -73,6 +72,8 @@ type (
 		Merger   Merger
 		Servers  Servers
 		Bus      *eventbus.Bus
+		// View is the handlers' view of a task, which its events carry.
+		View func(entity.Task) any
 
 		ReadyWait, ReadyPoll, Settle time.Duration
 
@@ -187,7 +188,7 @@ func (f *Forker) fork(ctx context.Context, userID string, t entity.Task, s entit
 		Type:    "task.deleted",
 		Payload: map[string]string{"id": monoflake.ID(t.ID).String(), "workspaceId": monoflake.ID(t.WorkspaceID).String()},
 	})
-	f.Bus.Publish(forkID, userID, eventbus.Event{Type: "task.created", Payload: mapper.FromEntityTaskToView(rs.Task)})
+	f.Bus.Publish(forkID, userID, eventbus.Event{Type: "task.created", Payload: f.View(rs.Task)})
 
 	recovery.Go("autofork: offering the task to the fork's agent", func() { f.offerOnceReady(ctx, userID, forkID) })
 	return rs.Task, nil
@@ -218,7 +219,7 @@ func (f *Forker) queue(ctx context.Context, userID string, t entity.Task) (entit
 		return t, false
 	}
 	t.Status = rs.Task.Status // the write's answer has no messages
-	f.Bus.Publish(t.WorkspaceID, userID, eventbus.Event{Type: "status.updated", Payload: mapper.FromEntityTaskToView(rs.Task)})
+	f.Bus.Publish(t.WorkspaceID, userID, eventbus.Event{Type: "status.updated", Payload: f.View(rs.Task)})
 	return t, true
 }
 
