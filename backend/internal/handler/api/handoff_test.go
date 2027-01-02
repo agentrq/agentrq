@@ -22,6 +22,7 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	"github.com/agentrq/agentrq/backend/internal/service/signedin"
+	"github.com/agentrq/agentrq/backend/internal/service/taskinstruction"
 )
 
 // mockCrudHandOff answers HandOffTask and the handler's room check.
@@ -99,6 +100,25 @@ func TestHandOffTask_StopsTheOldTurnAndOffersTheTask(t *testing.T) {
 	}
 	if err := json.Unmarshal([]byte(body), &got); err != nil || got.Task.Status != "notstarted" || got.Task.ChosenAgent != "codex-acp" {
 		t.Errorf("answered %s, want the task, not started, for codex-acp", body)
+	}
+}
+
+// What was written with the hand-off is in the first push, before the body and
+// with its files: the new agent would otherwise start on the old work.
+func TestHandOffTask_TheFirstPushCarriesTheNote(t *testing.T) {
+	srv := &fakeWorkspaceServer{room: true, brief: "Only the error path is left."}
+	handOff(t, &mockCrudHandOff{}, &fakeMCPManager{server: srv}, `{"agent":"codex-acp","text":"Only the error path is left."}`)
+
+	id := monoflake.ID(48).String()
+	if want := "[Task " + id + "]" + taskinstruction.Start(id) + "\nOnly the error path is left.\nDetails:\nReview the poller"; srv.notifiedContent != want {
+		t.Errorf("pushed %q, want %q", srv.notifiedContent, want)
+	}
+	if !slices.Equal(srv.notifiedMessages, []int64{9}) || len(srv.notifiedAttachments) != 1 || srv.notifiedAttachments[0].ID != "note-file" {
+		t.Errorf("pushed as messages %v with files %v, want the note's own", srv.notifiedMessages, srv.notifiedAttachments)
+	}
+	// As the poller words it, or a native agent takes its offer for a second task.
+	if want := "\nOnly the error path is left.Review the poller"; !srv.notifiedOffer || srv.notifiedBrief != want {
+		t.Errorf("offered as %q, want %q", srv.notifiedBrief, want)
 	}
 }
 

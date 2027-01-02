@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 )
@@ -51,6 +52,17 @@ func (ps *WorkspaceServer) followUpBlock(ctx context.Context, t entity.Task) (bl
 	ps.given(context.WithoutCancel(ctx), t.ID, waitingIn(followUps))
 	news, worked := newMessagesIn(msgs)
 	return followUpText(followUps) + newMessagesText(news, worked), news
+}
+
+// Brief is what goes before a task's body when an agent is handed it, and the
+// files of the messages in it. What carries it is sent under the ctx returned,
+// which says that the agent has those messages.
+func (ps *WorkspaceServer) Brief(ctx context.Context, t entity.Task) (_ context.Context, block string, files []entity.Attachment) {
+	block, news := ps.followUpBlock(ctx, t)
+	for _, m := range news {
+		files = append(files, m.Attachments...)
+	}
+	return offering(agentlink.WithMessages(ctx, waitingIn(news)...), news), block, files
 }
 
 // newMessagesIn is the person's messages the agent has not answered, the

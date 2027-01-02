@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -195,11 +196,15 @@ func (h *handler) agentHasRoom(ctx context.Context, workspaceID int64, userID st
 	return srv != nil && srv.HasRoomFor(ctx, skipID)
 }
 
-// taskPushContent is the line an agent is handed a task with: its ID and body.
+// taskPushContent is the line an agent is handed a task with: its ID, what
+// Brief has go first, and its body.
 // The title is left out, since a browser's local model may have written it.
-func taskPushContent(t entity.Task) string {
+func taskPushContent(t entity.Task, brief string) string {
 	id := monoflake.ID(t.ID).String()
-	return "[Task " + id + "]" + taskinstruction.Start(id) + "\n" + t.Body
+	if brief != "" {
+		brief += "\nDetails:" // or the body reads as more of it
+	}
+	return "[Task " + id + "]" + taskinstruction.Start(id) + brief + "\n" + t.Body
 }
 
 // reassignedTaskContent tells the agent a task is now its own, by its ID.
@@ -218,7 +223,9 @@ func (h *handler) pushTaskToAgent(ctx context.Context, userID string, t entity.T
 	srv := h.mcpManager.Get(t.WorkspaceID, userID)
 	pushed := t
 	pushed.Body = srv.AgentTaskBody(ctx, t.ID, t.AgentNoteID, t.Body)
-	content := taskPushContent(pushed)
+	// Without what was written with it, a task handed on is done over.
+	ctx, brief, files := srv.Brief(ctx, t)
+	content := taskPushContent(pushed, brief)
 	if atts := formatAttachments(t.Attachments); atts != "" {
 		content += "\n" + atts
 	}
@@ -251,9 +258,9 @@ func (h *handler) pushTaskToAgent(ctx context.Context, userID string, t entity.T
 	// half that must not repeat, and prepareTerminalFor remembers it.
 	srv.PrepareTerminalForTask(ctx, t.ID, t.ClearContext)
 	if whole {
-		ctx = agentlink.WithTaskOffer(ctx, t.Body)
+		ctx = agentlink.WithTaskOffer(ctx, brief+t.Body)
 	}
-	srv.SendChannelNotification(ctx, t.ID, content, t.Attachments...)
+	srv.SendChannelNotification(ctx, t.ID, content, slices.Concat(t.Attachments, files)...)
 }
 
 func (h *handler) listTasks() fiber.Handler {

@@ -1752,7 +1752,7 @@ func (ps *WorkspaceServer) offerNext(tasks TaskLister, only int64) int64 {
 		// The ID is part of the push because a task body can instruct the
 		// agent to quote it back when publishing an event, and this path
 		// is how workflow-step tasks are delivered.
-		followUps, news := ps.followUpBlock(context.Background(), nextTask)
+		ctx, followUps, files := ps.Brief(context.Background(), nextTask)
 		msg := "Next assigned task:\n" + taskIDLine(nextTask) + taskinstruction.Start(monoflake.ID(nextTask.ID).String()) +
 			followUps +
 			"\nDetails: " + ps.AgentTaskBody(context.Background(), nextTask.ID, nextTask.AgentNoteID, nextTask.Body)
@@ -1760,12 +1760,7 @@ func (ps *WorkspaceServer) offerNext(tasks TaskLister, only int64) int64 {
 			msg += "\n" + atts
 		}
 		step, whole := ps.eventStep(context.Background(), nextTask)
-		ctx := agentlink.WithMessages(context.Background(), waitingIn(news)...)
-		files := slices.Clone(nextTask.Attachments)
-		for _, m := range news {
-			files = append(files, m.Attachments...)
-		}
-		ctx = offering(ctx, news)
+		files = slices.Concat(nextTask.Attachments, files)
 		if whole {
 			ctx = agentlink.WithTaskOffer(ctx, followUps+nextTask.Body)
 		}
