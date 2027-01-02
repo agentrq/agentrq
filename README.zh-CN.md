@@ -134,7 +134,7 @@ AgentRQ 采用前后端分离和 MCP 服务层组合的架构。
 
 - 原生应用：使用 Rust 编写，界面由 GPUI 绘制，代码位于 [agentrq/agentrq-desktop](https://github.com/agentrq/agentrq-desktop)。只有附件预览和侧边栏浏览器使用网页内容。
 - 系统级通知：窗口在后台时也能收到 Agent 的动态；macOS 在 Dock 上显示未读数，托盘图标显示未读圆点。
-- 托盘图标、全局快捷键（`Cmd/Ctrl+Shift+N` 新建任务）、`agentrq-tauri://` 深链接。
+- 托盘图标、全局快捷键（`Cmd/Ctrl+Shift+N` 新建任务）、深链接（点击链接即可在应用中打开指定任务）。
 - 更新：后台检查新版本，点击 **Update now** 后下载、校验签名并安装。`.deb` 需手动安装新版本。
 
 更多设计细节见 [ARCHITECTURE.md](ARCHITECTURE.md)。
