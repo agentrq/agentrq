@@ -476,14 +476,20 @@ func (c *controller) storeSkillFile(s model.Skill, path string, content []byte, 
 
 // storeSkillBlob writes content to a fresh blob of skill s and points f at it.
 func (c *controller) storeSkillBlob(s model.Skill, f *model.SkillFile, content []byte) error {
-	sum := sha256.Sum256(content)
-	f.SizeBytes, f.SHA256 = len(content), hex.EncodeToString(sum[:])
-	f.StorageID = skillStorageID(s, c.idgen.NextID())
+	id := skillStorageID(s, c.idgen.NextID())
+	sum, err := c.saveSkillBlob(id, content)
+	f.SizeBytes, f.SHA256, f.StorageID = len(content), sum, id
+	return err
+}
+
+// saveSkillBlob writes content to the blob id, and answers its SHA-256.
+func (c *controller) saveSkillBlob(id string, content []byte) (string, error) {
 	// Served as plain text wherever it is public, so a skill file never renders as a page.
-	if _, err := storage.SaveBlob(c.skillStorage, f.StorageID, base64.StdEncoding.EncodeToString(content), skillContentType); err != nil {
-		return fmt.Errorf("store skill file: %w", err)
+	if _, err := storage.SaveBlob(c.skillStorage, id, base64.StdEncoding.EncodeToString(content), skillContentType); err != nil {
+		return "", fmt.Errorf("store skill file: %w", err)
 	}
-	return nil
+	sum := sha256.Sum256(content)
+	return hex.EncodeToString(sum[:]), nil
 }
 
 const skillContentType = "text/plain; charset=utf-8"
@@ -492,8 +498,18 @@ const skillContentType = "text/plain; charset=utf-8"
 // The team skills, which the server's skills table held once, are the Teams
 // add-on's, and kept in its own store. The blob id is fresh on every write,
 // because a replace stores the new blob before the old one is purged.
-func skillStorageID(s model.Skill, blobID int64) string {
-	return "u-" + monoflake.ID(s.UserID).String() + "/skill-" + monoflake.ID(s.ID).String() + "/" + monoflake.ID(blobID).String()
+func skillStorageID(s model.Skill, blobID int64) string { return skillKey(s.UserID, s.ID, blobID) }
+
+func skillKey(userID, skillID, blobID int64) string {
+	return "u-" + monoflake.ID(userID).String() + "/skill-" + monoflake.ID(skillID).String() + "/" + monoflake.ID(blobID).String()
+}
+
+// removeReplaced removes a skill file's former blob, which is in deleted_files:
+// the daily job does if this fails.
+func (c *controller) removeReplaced(ctx context.Context, id string) {
+	if storage.Remove(c.skillStorage, id) == nil {
+		_ = c.repository.ForgetDeletedFile(ctx, model.DeletedFile{Store: model.FileStoreSkills, StorageKey: id})
+	}
 }
 
 // DeleteSkill deletes a skill from the account. Asked from a workspace, it

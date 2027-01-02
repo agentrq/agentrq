@@ -99,6 +99,11 @@ type Repository interface {
 	MoveAccount(ctx context.Context, m model.AccountMoveRequest, quietSince time.Time, check AccountCheck, used func(tx Tx, workspaceID int64) (bool, error)) (model.MovedAccount, error)
 	FollowAccountMove(ctx context.Context, userID int64) (done bool, err error)
 	ListFollowing(ctx context.Context) ([]int64, error)
+	// The files of the skills that came with a moved account: see MovedSkill.
+	ListMovedSkills(ctx context.Context) ([]model.MovedSkill, error)
+	NextMovedSkillFile(ctx context.Context, skillID int64) (model.SkillFile, error)
+	SaveMovedSkillFile(ctx context.Context, read, now model.SkillFile) error
+	EndMovedSkills(ctx context.Context, userID int64, skillIDs []int64) error
 	GetAccountMove(ctx context.Context, userID int64) (model.AccountMove, error)
 	// MoveWorkspace gives a workspace and its forks to another account.
 	MoveWorkspace(ctx context.Context, id, from, to int64, check AccountCheck, body func(taskID int64, body string) string) (model.MovedWorkspace, error)

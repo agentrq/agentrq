@@ -310,6 +310,7 @@ func (c *controller) StartAccountMoves(ctx context.Context) {
 		defer recovery.Log("accounts: following the moves")
 		for {
 			c.followMoves(ctx)
+			c.followSkillFiles(ctx)
 			select {
 			case <-ctx.Done():
 				return

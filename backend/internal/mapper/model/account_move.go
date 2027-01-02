@@ -66,3 +66,19 @@ func FromMergedWorkspaceModelsToAccountExport(merged []model.MergedWorkspace) []
 	}
 	return out
 }
+
+func FromMovedSkillModelsToMovedSkillEntities(moved []model.MovedSkill) []entity.MovedSkill {
+	out := make([]entity.MovedSkill, len(moved))
+	for i, m := range moved {
+		out[i] = entity.MovedSkill{SkillID: m.SkillID, UserID: m.UserID, Name: m.Name, FormerName: m.FormerName}
+	}
+	return out
+}
+
+func FromSkillFileModelToMovedSkillFileEntity(f model.SkillFile) entity.MovedSkillFile {
+	return entity.MovedSkillFile{ID: f.ID, SkillID: f.SkillID, Version: f.Version, Path: f.Path, StorageID: f.StorageID, SHA256: f.SHA256, SizeBytes: f.SizeBytes}
+}
+
+func FromMovedSkillFileEntityToSkillFileModel(f entity.MovedSkillFile) model.SkillFile {
+	return model.SkillFile{ID: f.ID, SkillID: f.SkillID, Version: f.Version, Path: f.Path, StorageID: f.StorageID, SHA256: f.SHA256, SizeBytes: f.SizeBytes}
+}

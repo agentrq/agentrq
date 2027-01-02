@@ -58,3 +58,14 @@
 - **What waits in an archived workspace is paused when it is merged with one in
   use**, or a schedule nobody thinks of any more runs again.
 - Rewrite account skill names on the moving side before merging, or both sides load the same skill.
+- **The files of skills get the new names after the commit, never in it**
+  (`moved_skills`, `controller/crud/account_move_skills.go`): read from storage
+  there, they would hold both accounts, and one missing file would fail the move.
+- **A file and the mark that it is done change in one transaction, and only if
+  the file is still the one that was read.** Otherwise a restart does it twice,
+  or somebody's edit is lost.
+- **After an unsure commit no skill file is deleted**: the new one may be in use.
+  Its key is made from the old one's, so the next try writes the same file.
+- **A skill file that cannot be read or gets too long stays as it is**, with a
+  line in the log. No move of either account starts before all are done, as
+  skills renamed twice would mix their names.

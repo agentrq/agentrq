@@ -46,7 +46,7 @@ var otherIDs = map[string]string{
 	"slack_channel_id": "a Slack channel", "bot_user_id": "a Slack user", "code_id": "an OAuth code",
 	"job_id": "an account's import job", "thing_id": "what an add-on's file is of, such as a team",
 	"call_id": "a tool call", "session_id": "an agent's session", "installation_id": "a GitHub App installation",
-	"skill_id": "a skill", "linked_skill_id": "a skill", "storage_id": "a file's key, which stays", "doc_id": "a Pano doc",
+	"skill_id": "a skill", "done_file_id": "a skill's file", "linked_skill_id": "a skill", "storage_id": "a file's key, which stays", "doc_id": "a Pano doc",
 	"browser_id": "a browser", "instance_id": "a server instance", "machine_id": "a machine",
 	"old_id": "the record of a reset", "new_id": "the record of a reset", "hook_id": "a hook",
 	"registration_id": "a hook registration", "connection_id": "a browser's connection",

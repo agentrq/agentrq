@@ -85,3 +85,19 @@ type AccountMove struct {
 	// Why is the sentence a person reads, of one that failed.
 	Why string
 }
+
+// MovedSkill is a skill that came with an account's move to UserID, whose files
+// may still name the skills that came too as they were called before.
+type MovedSkill struct {
+	SkillID, UserID int64
+	Name            string
+	// FormerName is what it was called before; "" for one that kept its name.
+	FormerName string
+}
+
+// MovedSkillFile is a file of one. Its content is in storage.
+type MovedSkillFile struct {
+	ID, SkillID, Version    int64
+	Path, StorageID, SHA256 string
+	SizeBytes               int
+}

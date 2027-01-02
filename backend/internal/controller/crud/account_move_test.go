@@ -83,6 +83,11 @@ func newMoveEnv(t *testing.T) *moveEnv {
 			_ = conns.Close()
 		}
 	})
+	return newMoveEnvOn(t, db)
+}
+
+func newMoveEnvOn(t *testing.T, db *gorm.DB) *moveEnv {
+	t.Helper()
 	now := time.Now().UTC()
 	if err := errors.Join(db.AutoMigrate(model.Migrated()...), (addontest.Accounts{}).Migrate(db),
 		(addontest.Accounts{}).Create(db, addon.Account{ID: movingFrom, Email: "a@example.com"}),
