@@ -171,6 +171,8 @@ type (
 		Uploads *Uploads
 		// Sentry is where the web app reports its errors; zero, nowhere.
 		Sentry Sentry
+		// Version is the build the server runs, as its log names it.
+		Version string
 	}
 
 	Handler interface{}
@@ -256,6 +258,7 @@ type (
 		exports          *exportFiles
 		uploads          *Uploads
 		sentry           sentryRelay
+		version          string
 	}
 )
 
@@ -335,6 +338,7 @@ func New(p Params) (Handler, error) {
 		exports:          newExportFiles(),
 		uploads:          p.Uploads,
 		sentry:           newSentryRelay(p.Sentry),
+		version:          p.Version,
 	}
 	var err error
 	if h.redirectHosts, err = redirectHosts(h.redirectDomains); err != nil {
@@ -384,6 +388,7 @@ func New(p Params) (Handler, error) {
 func (h *handler) registerSignedInRoutes() error {
 	h.registerProtectedAuthRoutes()
 	h.registerSentryRoutes()
+	h.registerVersionRoutes()
 
 	if err := h.registerWorkspaceRoutes(); err != nil {
 		return err

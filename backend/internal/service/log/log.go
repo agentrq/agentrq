@@ -29,7 +29,7 @@ func Setup(cfg config.Service, licensed bool) {
 	zerolog.DurationFieldUnit = time.Millisecond
 	fields := zerolog.New(os.Stderr).With().
 		Timestamp().
-		Dict("service", zerolog.Dict().Str("name", cfg.AppShortName()).Str("version", serviceVersion(cfg.Version(), licensed))).
+		Dict("service", zerolog.Dict().Str("name", cfg.AppShortName()).Str("version", ServiceVersion(cfg.Version(), licensed))).
 		Dict("deployment", zerolog.Dict().Dict("environment", zerolog.Dict().Str("name", cfg.Env())))
 	log.Logger = fields.Logger()
 	RouteLibraryLogs()
@@ -39,11 +39,11 @@ func Setup(cfg config.Service, licensed bool) {
 // short form does.
 const shortCommit = 7
 
-// serviceVersion is service.version: the releases the server runs
-// (config.Running), and the agentrq commit it was built from when there is
-// one, so one field says exactly what is running: v0.3.5-0.27.13-1a2b3c4 under
-// agentrq-pro, v0.27.13-1a2b3c4 without.
-func serviceVersion(version string, licensed bool) string {
+// ServiceVersion is service.version, and what GET /api/v1/version answers: the
+// releases the server runs (config.Running), and the agentrq commit it was
+// built from when there is one, so one field says exactly what is running:
+// v0.3.5-0.27.13-1a2b3c4 under agentrq-pro, v0.27.13-1a2b3c4 without.
+func ServiceVersion(version string, licensed bool) string {
 	v := config.Running(version, licensed)
 	if c := config.Commit; c != "" {
 		v += "-" + c[:min(len(c), shortCommit)]

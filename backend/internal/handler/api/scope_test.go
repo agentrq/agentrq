@@ -65,6 +65,7 @@ var routeScopes = map[string]string{
 	"GET /stats/latency":               "stats_latency:read",
 	"POST /telemetry":                  "telemetry:create",
 	"GET /sentry":                      "sentry:read",
+	"GET /version":                     "version:read",
 	"POST /sentry":                     "sentry:create",
 	"POST /browser/ticket":             "browser_ticket:create",
 	"GET /push/vapid-public-key":       "push_key:read",

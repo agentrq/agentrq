@@ -668,6 +668,7 @@ var idCases = map[string]idCase{
 	"GET /push/subscription":                      {uses: usesAccount, query: `?workspaceId={W}&endpoint=e`},
 	"GET /push/vapid-public-key":                  {uses: usesNeither},
 	"GET /sentry":                                 {uses: usesNeither},
+	"GET /version":                                {uses: usesNeither},
 	"GET /sessions/:id":                           {uses: usesAccount},
 	"GET /skills":                                 {uses: usesAccount},
 	"GET /skills/:name":                           {uses: usesAccount},
