@@ -193,7 +193,8 @@ type (
 
 	// taskForker is autofork.Forker, which REST and Slack share.
 	taskForker interface {
-		Take(ctx context.Context, userID string, t entity.Task) (entity.Task, bool)
+		Arriving(taskID int64) (arrived func())
+		Take(ctx context.Context, userID string, t entity.Task, resumed bool) (entity.Task, bool)
 	}
 
 	handler struct {

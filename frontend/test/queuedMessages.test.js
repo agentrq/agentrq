@@ -925,6 +925,29 @@ describe('a task moved to another workspace', () => {
     expect(at(TASK_A)).toBeNull()
   })
 
+  it('takes one whose send fails after the move along too', async () => {
+    const item = queue.put(TASK_A, { text: 'going' })
+    let fail
+    const sent = queue.send(item, TASK_A, { post: () => new Promise((_, reject) => { fail = reject }), messages: [] })
+    queue.carry(MOVED)
+    fail(Object.assign(new Error('not found'), { status: 404 }))
+    expect((await sent).error.message).toBe('not found')
+    expect(at(TASK_A)).toBeNull()
+    expect(at(MOVED)).toEqual(['going'])
+  })
+
+  it('does not take along what another tab has taken already', () => {
+    queue.enqueue({ text: 'one' })
+    const [one] = queue.queued.value
+    // That tab wrote both queues; this one has not heard of it yet.
+    storage.setItem(queueStorageKey('ws2', 'task-a'), JSON.stringify([one]))
+    queue.carry(MOVED)
+    expect(at(MOVED)).toEqual(['one'])
+    storage.removeItem(queueStorageKey(TASK_A.workspaceId, TASK_A.taskId))
+    queue.carry(MOVED)
+    expect(at(MOVED)).toEqual(['one'])
+  })
+
   it('writes nothing with nothing waiting', () => {
     queue.carry(MOVED)
     expect(storage.data.size).toBe(0)

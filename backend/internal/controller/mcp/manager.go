@@ -589,6 +589,15 @@ func (m *Manager) HasRoomFor(ctx context.Context, workspaceID int64, userID stri
 	return srv == nil || srv.HasRoomFor(ctx, taskID)
 }
 
+// HoldTask is WorkspaceServer.HoldTask.
+func (m *Manager) HoldTask(workspaceID int64, userID string, taskID int64) (release func()) {
+	srv := m.Get(workspaceID, userID)
+	if srv == nil {
+		return func() {}
+	}
+	return srv.HoldTask(taskID)
+}
+
 // OfferNextTask is WorkspaceServer.OfferNextTask.
 func (m *Manager) OfferNextTask(ctx context.Context, workspaceID int64, userID string) {
 	if srv := m.Get(workspaceID, userID); srv != nil {

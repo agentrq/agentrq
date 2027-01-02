@@ -982,7 +982,7 @@ func New(cfg Config) (*App, error) {
 
 	// Its launcher and merger are built below, before anything is served.
 	taskForks := &autofork.Forker{Crud: crudCtrl, Servers: mcpManager, Bus: bus,
-		View: func(t entity.Task) any { return mapper.FromEntityTaskToView(t) }}
+		View: func(t entity.Task) any { return mapper.FromTaskEntityToEventView(t) }}
 	slackCtrl := slackctrl.New(slackctrl.Params{
 		TaskForks:     taskForks,
 		Repository:    noticerepo.New(repo),

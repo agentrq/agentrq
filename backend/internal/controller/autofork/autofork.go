@@ -31,6 +31,16 @@ const (
 	defaultReadyPoll = 2 * time.Second
 	// Claude Code drops what is pushed just as its stream opens.
 	defaultSettle = 3 * time.Second
+
+	// The person's page waits 30 seconds for its answer, and a write to a
+	// machine that hangs takes 10 of them.
+	defaultForkLimit = 10 * time.Second
+	writeLimit       = 3 * time.Second
+	followMargin     = 10 * time.Second
+
+	defaultRemember  = time.Minute
+	undoTries        = 10
+	defaultUndoPause = time.Minute
 )
 
 type (
@@ -63,59 +73,130 @@ type (
 		HasRoomFor(ctx context.Context, workspaceID int64, userID string, taskID int64) bool
 		OfferNextTask(ctx context.Context, workspaceID int64, userID string)
 		CloseMovedTurn(ctx context.Context, from, to int64, userID string, t *agentlink.CutTurn)
+		HoldTask(workspaceID int64, userID string, taskID int64) (release func())
 	}
 
 	// Forker makes the forks. The waits default when zero.
+	//
+	// What it knows of tasks on their way is this process's: one server has an
+	// account's requests, its agents and its machines at a time, in a cluster too.
 	Forker struct {
 		Crud     Crud
 		Launcher Launcher
 		Merger   Merger
 		Servers  Servers
 		Bus      *eventbus.Bus
-		// View is the handlers' view of a task, which its events carry.
+		// View is the live events' view of a task.
 		View func(entity.Task) any
 
 		ReadyWait, ReadyPoll, Settle time.Duration
+		// ForkLimit is how long the person's request waits for a fork.
+		ForkLimit time.Duration
+		// UndoPause is between two tries to take a fork back.
+		UndoPause time.Duration
+		// Remember is how long a fork made is known of, for a message stored
+		// while it was made.
+		Remember time.Duration
 
-		mu     sync.Mutex
-		taking map[int64]struct{} // tasks on their way
+		mu    sync.Mutex
+		tasks map[int64]*visit
+	}
+
+	// visit is a task somebody writes in.
+	visit struct {
+		arriving int           // messages being stored
+		run      *run          // the last Take that resumed it, nil for none lately
+		changed  chan struct{} // closed at each change of these
+	}
+
+	// run is one Take of a resumed task; task and taken are set once done closes.
+	run struct {
+		done  chan struct{}
+		task  entity.Task
+		taken bool
 	}
 )
+
+// Arriving says that a message to the task is about to be stored. Call it
+// before, and what it returns once Take has answered, or ahead of Take for a
+// message that did not resume the task: two sent at once would otherwise pass
+// each other between the store and Take.
+func (f *Forker) Arriving(taskID int64) (arrived func()) {
+	if f == nil {
+		return func() {}
+	}
+	f.change(taskID, func(v *visit) { v.arriving++ })
+	return sync.OnceFunc(func() { f.change(taskID, func(v *visit) { v.arriving-- }) })
+}
 
 // Take finds the task a person's message just resumed an agent that is free
 // for it, when its own is busy with another task: the same agent, in a new
 // fork on the same machine. Where none can run, the task waits its turn in its
-// workspace. It reports whether it did either, and the task as it is now; the
-// caller then pushes nothing, as the message goes with the task.
-func (f *Forker) Take(ctx context.Context, userID string, t entity.Task) (entity.Task, bool) {
-	if f == nil || t.Assignee != "agent" || t.Status != "ongoing" {
+// workspace. A message that resumed nothing goes along with one that did, or
+// waits with its queued task. It reports whether the message goes with the
+// task, so that the caller pushes nothing, and the task as it is now.
+func (f *Forker) Take(ctx context.Context, userID string, t entity.Task, resumed bool) (got entity.Task, taken bool) {
+	if f == nil || t.Assignee != "agent" {
 		return t, false
 	}
 	// Half of it done is worse than who asked having gone.
 	ctx = context.WithoutCancel(ctx)
-	if !f.claim(t.ID) {
-		return t, true // another message's, which takes this one along
+	if resumed && t.Status == "ongoing" {
+		if r := f.claim(t.ID); r != nil {
+			got = t
+			defer func() { f.finish(t.ID, r, got, taken) }()
+			// Nor may the server hand over what waits on it meanwhile.
+			defer f.Servers.HoldTask(t.WorkspaceID, userID, t.ID)()
+			return f.give(ctx, userID, t)
+		}
 	}
-	defer f.release(t.ID)
+	return f.follow(ctx, userID, t)
+}
 
+// follow is Take for a message to a task another message resumed, or that is
+// queued.
+func (f *Forker) follow(ctx context.Context, userID string, t entity.Task) (entity.Task, bool) {
+	wait, cancel := context.WithTimeout(ctx, f.forkLimit()+followMargin)
+	defer cancel()
+	if r, over := f.another(wait, t.ID); !over {
+		return t, true // it is stored, and goes along
+	} else if r != nil {
+		now, err := f.Crud.GetTask(ctx, entity.GetTaskRequest{WorkspaceID: t.WorkspaceID, TaskID: t.ID, UserID: userID})
+		switch {
+		case errors.Is(err, base.ErrNotFound) && r.taken:
+			return r.task, true
+		case errors.Is(err, base.ErrNotFound):
+			return t, true
+		case err == nil:
+			t = now.Task
+		}
+	}
+	// Offered whole once it is its turn.
+	return t, t.Status == "notstarted" && !f.Servers.HasRoomFor(ctx, t.WorkspaceID, userID, t.ID)
+}
+
+// give is Take for the message that resumed the task.
+func (f *Forker) give(ctx context.Context, userID string, t entity.Task) (entity.Task, bool) {
+	limited, cancel := context.WithTimeout(ctx, f.forkLimit())
+	defer cancel()
 	// Another message may have moved it since this one was stored.
-	now, err := f.Crud.GetTask(ctx, entity.GetTaskRequest{WorkspaceID: t.WorkspaceID, TaskID: t.ID, UserID: userID})
+	now, err := f.Crud.GetTask(limited, entity.GetTaskRequest{WorkspaceID: t.WorkspaceID, TaskID: t.ID, UserID: userID})
 	if errors.Is(err, base.ErrNotFound) {
 		return t, true
 	}
-	if err != nil || now.Task.Status != "ongoing" || !f.busy(ctx, userID, t) {
+	if err != nil || now.Task.Status != "ongoing" || !f.busy(limited, userID, t) {
 		return t, false
 	}
 	t = now.Task
 
-	session, ok := f.session(ctx, userID, t)
+	session, ok := f.session(limited, userID, t)
 	if !ok && t.ChosenAgent != "" && !f.Servers.IsAgentConnectedAs(t.WorkspaceID, t.ChosenAgent) {
 		// Its agent is gone, and queued it would wait for that one for good:
 		// the push gives an ongoing task to one still here.
 		return t, false
 	}
 	if ok {
-		moved, err := f.fork(ctx, userID, t, session)
+		moved, err := f.fork(ctx, limited, userID, t, session)
 		if err == nil {
 			return moved, true
 		}
@@ -149,9 +230,10 @@ func (f *Forker) session(ctx context.Context, userID string, t entity.Task) (ent
 }
 
 // fork makes the fork, starts the agent and moves the task, in that order: a
-// launch that is refused must not leave the task where no agent runs.
-func (f *Forker) fork(ctx context.Context, userID string, t entity.Task, s entity.SessionView) (entity.Task, error) {
-	ws, err := f.Crud.GetWorkspace(ctx, entity.GetWorkspaceRequest{ID: t.WorkspaceID, UserID: userID})
+// launch that is refused must not leave the task where no agent runs. Only what
+// comes before the move is limited: the move is to be over, one way or the other.
+func (f *Forker) fork(ctx, limited context.Context, userID string, t entity.Task, s entity.SessionView) (entity.Task, error) {
+	ws, err := f.Crud.GetWorkspace(limited, entity.GetWorkspaceRequest{ID: t.WorkspaceID, UserID: userID})
 	if err != nil {
 		return t, err
 	}
@@ -159,27 +241,33 @@ func (f *Forker) fork(ctx context.Context, userID string, t entity.Task, s entit
 	if ws.Workspace.ForkOfID != 0 {
 		parentID = ws.Workspace.ForkOfID // a fork cannot be forked
 	}
-	if err := f.Launcher.CheckInFork(ctx, userID, monoflake.ID(parentID).String(), s); err != nil {
+	if err := f.Launcher.CheckInFork(limited, userID, monoflake.ID(parentID).String(), s); err != nil {
 		return t, err
 	}
-	made, err := f.Crud.ForkWorkspace(ctx, entity.ForkWorkspaceRequest{UserID: userID, WorkspaceID: parentID, Name: crud.KebabName(t.Title)})
+	made, err := f.Crud.ForkWorkspace(limited, entity.ForkWorkspaceRequest{UserID: userID, WorkspaceID: parentID, Name: crud.KebabName(t.Title)})
 	if err != nil {
 		return t, err
 	}
 	forkID := made.Workspace.ID
-	undo := func() {
-		if _, err := f.Merger.Merge(ctx, entity.MergeForkRequest{UserID: userID, WorkspaceID: forkID}); err != nil {
-			zlog.Warn().Err(err).Int64("workspace_id", forkID).Msg("[autofork] a fork made for a task is left empty")
-		}
-	}
-	if _, err := f.Launcher.LaunchInFork(ctx, userID, monoflake.ID(forkID).String(), s); err != nil {
+	undo := func() { recovery.Go("autofork: taking a fork back", func() { f.undo(ctx, userID, forkID) }) }
+	if _, err := f.Launcher.LaunchInFork(limited, userID, monoflake.ID(forkID).String(), s); err != nil {
 		undo()
 		return t, err
 	}
-	rs, err := f.Crud.MoveTask(ctx, entity.MoveTaskRequest{WorkspaceID: t.WorkspaceID, TaskID: t.ID, DestinationWorkspaceID: forkID, UserID: userID})
+	moving, cancel := context.WithTimeout(ctx, writeLimit)
+	defer cancel()
+	rs, err := f.Crud.MoveTask(moving, entity.MoveTaskRequest{WorkspaceID: t.WorkspaceID, TaskID: t.ID, DestinationWorkspaceID: forkID, UserID: userID})
 	if err != nil {
-		undo()
-		return t, err
+		// It may have failed past the move itself.
+		reading, cancel := context.WithTimeout(ctx, writeLimit)
+		defer cancel()
+		there, lost := f.Crud.GetTask(reading, entity.GetTaskRequest{WorkspaceID: forkID, TaskID: t.ID, UserID: userID})
+		if lost != nil {
+			undo()
+			return t, err
+		}
+		zlog.Error().Err(err).Int64("task_id", t.ID).Int64("workspace_id", forkID).Msg("[autofork] the task moved, but not all that goes with it")
+		rs = &entity.MoveTaskResponse{Task: there.Task}
 	}
 	f.Servers.CloseMovedTurn(ctx, t.WorkspaceID, forkID, userID, rs.LeftTurn)
 
@@ -192,6 +280,28 @@ func (f *Forker) fork(ctx context.Context, userID string, t entity.Task, s entit
 
 	recovery.Go("autofork: offering the task to the fork's agent", func() { f.offerOnceReady(ctx, userID, forkID) })
 	return rs.Task, nil
+}
+
+// undo takes back a fork that came to nothing, with its folder, which nothing
+// else would find again. Its agent may still be checking the repository out,
+// and is not stopped until it has.
+func (f *Forker) undo(ctx context.Context, userID string, forkID int64) {
+	pause := f.UndoPause
+	if pause == 0 {
+		pause = defaultUndoPause
+	}
+	for left := undoTries; ; left-- {
+		// The last one leaves the folder: its machine may be away.
+		_, err := f.Merger.Merge(ctx, entity.MergeForkRequest{UserID: userID, WorkspaceID: forkID, DeleteFolder: left > 1})
+		if err == nil {
+			return
+		}
+		if left == 1 {
+			zlog.Warn().Err(err).Int64("workspace_id", forkID).Msg("[autofork] a fork made for a task is left empty")
+			return
+		}
+		time.Sleep(pause)
+	}
 }
 
 // offerOnceReady gives the fork's agent its task as it connects. The queue
@@ -211,9 +321,14 @@ func (f *Forker) offerOnceReady(ctx context.Context, userID string, forkID int64
 }
 
 // queue puts the task back among those not started, which are offered one at a
-// time.
+// time. One somebody has closed or deleted meanwhile stays as it is.
 func (f *Forker) queue(ctx context.Context, userID string, t entity.Task) (entity.Task, bool) {
+	ctx, cancel := context.WithTimeout(entity.WithStatusFrom(ctx, "ongoing"), writeLimit)
+	defer cancel()
 	rs, err := f.Crud.UpdateTaskStatus(ctx, entity.UpdateTaskStatusRequest{WorkspaceID: t.WorkspaceID, TaskID: t.ID, Status: "notstarted", UserID: userID})
+	if errors.Is(err, base.ErrNotFound) {
+		return t, true
+	}
 	if err != nil {
 		zlog.Warn().Err(err).Int64("task_id", t.ID).Msg("[autofork] could not queue the task: its busy agent is told")
 		return t, false
@@ -223,21 +338,96 @@ func (f *Forker) queue(ctx context.Context, userID string, t entity.Task) (entit
 	return t, true
 }
 
-func (f *Forker) claim(taskID int64) bool {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if _, taken := f.taking[taskID]; taken {
-		return false
+func (f *Forker) forkLimit() time.Duration {
+	if f.ForkLimit == 0 {
+		return defaultForkLimit
 	}
-	if f.taking == nil {
-		f.taking = map[int64]struct{}{}
-	}
-	f.taking[taskID] = struct{}{}
-	return true
+	return f.ForkLimit
 }
 
-func (f *Forker) release(taskID int64) {
+// change changes what is known of a task, and wakes who waits for that.
+func (f *Forker) change(taskID int64, fn func(*visit)) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	delete(f.taking, taskID)
+	v := f.tasks[taskID]
+	if v == nil {
+		v = &visit{changed: make(chan struct{})}
+		if f.tasks == nil {
+			f.tasks = map[int64]*visit{}
+		}
+		f.tasks[taskID] = v
+	}
+	fn(v)
+	close(v.changed)
+	v.changed = make(chan struct{})
+	if v.arriving == 0 && v.run == nil {
+		delete(f.tasks, taskID)
+	}
+}
+
+// claim starts a run for the task, nil while another is at it.
+func (f *Forker) claim(taskID int64) (r *run) {
+	f.change(taskID, func(v *visit) {
+		if v.run != nil && !v.run.over() {
+			return
+		}
+		r = &run{done: make(chan struct{})}
+		v.run = r
+	})
+	return r
+}
+
+// finish ends a run. It is remembered a while for the messages stored during
+// it, whose Take comes after.
+func (f *Forker) finish(taskID int64, r *run, t entity.Task, taken bool) {
+	r.task, r.taken = t, taken
+	close(r.done)
+	keep := f.Remember
+	if keep == 0 {
+		keep = defaultRemember
+	}
+	time.AfterFunc(keep, func() {
+		defer recovery.Log("autofork: forgetting a fork made")
+		f.change(taskID, func(v *visit) {
+			if v.run == r {
+				v.run = nil
+			}
+		})
+	})
+}
+
+// another is the task's latest run once it is over, nil for none lately. It
+// waits for one under way, and for messages being stored, which may start one:
+// not over when ctx ends first.
+func (f *Forker) another(ctx context.Context, taskID int64) (r *run, over bool) {
+	for {
+		f.mu.Lock()
+		v := f.tasks[taskID]
+		if v == nil {
+			f.mu.Unlock()
+			return nil, true
+		}
+		r, changed, arriving := v.run, v.changed, v.arriving
+		f.mu.Unlock()
+		switch {
+		case r != nil && !r.over():
+			changed = r.done
+		case arriving == 0:
+			return r, true
+		}
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			return nil, false
+		}
+	}
+}
+
+func (r *run) over() bool {
+	select {
+	case <-r.done:
+		return true
+	default:
+		return false
+	}
 }

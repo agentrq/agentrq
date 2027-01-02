@@ -373,12 +373,22 @@ export function useQueuedMessages({ target, storage = globalThis.localStorage, o
     return items.find((m) => !stuck(m));
   }
 
+  /** Move what `goes` from one queue to another, unless another tab has. */
+  function relocate(from, to, goes) {
+    const moving = read(from).filter(goes);
+    if (!moving.length) return;
+    update(from, (items) => items.filter((m) => !goes(m)));
+    update(to, (items) => [...items, ...moving.filter((m) => !items.some((o) => o.key === m.key))]);
+  }
+
+  // Queue → that of where its task has moved, for a send that ends after.
+  const movedOn = new Map();
+
   /** Take what is not on its way along to where its task has moved. */
   function carry(to) {
-    const moving = queued.value.filter((m) => !underWay(m));
-    if (!moving.length) return;
-    update(loadedKey, (items) => items.filter((m) => !moving.some((o) => o.key === m.key)));
-    update(queueStorageKey(to.workspaceId, to.taskId), (items) => [...items, ...moving]);
+    const key = queueStorageKey(to.workspaceId, to.taskId);
+    movedOn.set(loadedKey, key);
+    relocate(loadedKey, key, (m) => !underWay(m));
   }
 
   /** Drop what the thread shows has arrived. */
@@ -441,6 +451,8 @@ export function useQueuedMessages({ target, storage = globalThis.localStorage, o
       if (!has(key, item)) return {};
       const refused = REFUSED.includes(error.status);
       update(key, patch(item.key, { ...LANDED, refused }));
+      // Its task has moved meanwhile: kept where the page shows it.
+      if (movedOn.has(key)) relocate(key, movedOn.get(key), (m) => m.key === item.key);
       return left() ? {} : { error, next: refused };
     } finally {
       sending.delete(item.key);

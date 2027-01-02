@@ -837,6 +837,8 @@ type (
 
 	SendHeldMessageResponse struct {
 		Task Task
+		// Resumed says it put a blocked, completed or rejected one back.
+		Resumed bool
 	}
 
 	RespondToTaskResponse struct {

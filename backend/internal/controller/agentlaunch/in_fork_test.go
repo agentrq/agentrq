@@ -24,6 +24,12 @@ func TestCheckInFork_StartsNothing(t *testing.T) {
 	l, crud, c := launcher(wire.CapabilityFork)
 	l.Agents = fakeAgents{connected: true, as: []string{"claude-code"}}
 	crud.active = &runningHere
+	// Nor does it wait for, or hold up, a launch there.
+	if key := (launchKey{workspaceID: 1, agent: "claude-code"}); !entity.SeveralAgents {
+		l.claim(launchKey{workspaceID: 1})
+	} else {
+		l.claim(key)
+	}
 	if err := l.CheckInFork(context.Background(), "user-1", workspace1, runningHere); err != nil {
 		t.Fatal(err)
 	}

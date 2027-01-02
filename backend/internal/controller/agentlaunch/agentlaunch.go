@@ -213,13 +213,16 @@ func (l *Launcher) launch(ctx context.Context, rq Request, wanted func() error, 
 	// launches at once would both pass them. A supervisor can send parallel
 	// calls, which makes that easy to hit. Held per workspace (and agent) on
 	// this instance; a launch on another instance still relies on the row.
-	if !l.claim(key) {
-		if old != nil {
-			return nil, busy(entity.NotRestartable)
+	// A check for a fork starts nothing in the workspace it asks about.
+	if !rq.checkFork {
+		if !l.claim(key) {
+			if old != nil {
+				return nil, busy(entity.NotRestartable)
+			}
+			return nil, busy("this workspace already has " + agentWord(key.agent) + " starting")
 		}
-		return nil, busy("this workspace already has " + agentWord(key.agent) + " starting")
+		defer l.release(key)
 	}
-	defer l.release(key)
 
 	// A restart adds no agent: the one it replaces is what is there.
 	if old == nil && !rq.checkFork {

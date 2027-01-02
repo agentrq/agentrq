@@ -385,6 +385,8 @@ func (h *handler) respondToTask() fiber.Handler {
 		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
+		arrived := h.arriving(rq.TaskID)
+		defer arrived()
 		rs, err := h.crud.RespondToTask(ctx, *rq)
 		if err != nil {
 			zlog.Error().Err(err).Msg("Failed to respond to task")
@@ -400,15 +402,16 @@ func (h *handler) respondToTask() fiber.Handler {
 			return c.Send(mapper.FromRespondToTaskResponseEntityToHTTPResponse(rs))
 		}
 
-		if t, taken := h.forkedOff(ctx, rq.UserID, rs.Task, rs.Resumed); taken {
-			rs.Task = t
+		t, taken := h.forkedOff(ctx, rq.UserID, rs.Task, rs.Resumed, arrived)
+		rs.Task = t
+		if taken && t.WorkspaceID != rq.WorkspaceID {
 			return c.Status(http.StatusOK).Send(mapper.FromRespondToTaskResponseEntityToHTTPResponse(rs))
 		}
 
 		// A bare rejection starts no agent on the task it just ended, as one
 		// from Slack starts none. Words or files sent with it are passed on, and
 		// so is the answer to a task an agent gave a person.
-		if rq.Action != "reject" || rq.Text != "" || len(rq.Attachments) > 0 || rs.Task.Assignee == "human" {
+		if !taken && (rq.Action != "reject" || rq.Text != "" || len(rq.Attachments) > 0 || rs.Task.Assignee == "human") {
 			// Notify LLM of the human's response via MCP channel
 			srv := h.mcpManager.Get(rq.WorkspaceID, rq.UserID)
 			content := fmt.Sprintf("[Response to task %s] action=%s", monoflake.ID(rq.TaskID).String(), rq.Action)
@@ -433,14 +436,25 @@ func (h *handler) respondToTask() fiber.Handler {
 	}
 }
 
-// forkedOff gives a task a message just resumed a fork of its own, or a place
-// in the queue, when its agent is on another: see autofork.Forker.Take, which
-// also tells the open pages.
-func (h *handler) forkedOff(ctx context.Context, userID string, t entity.Task, resumed bool) (entity.Task, bool) {
-	if !resumed || h.taskForks == nil {
+// arriving is autofork.Forker.Arriving: what it returns is for forkedOff, and
+// to be called once the request is done.
+func (h *handler) arriving(taskID int64) func() {
+	if h.taskForks == nil {
+		return func() {}
+	}
+	return h.taskForks.Arriving(taskID)
+}
+
+// forkedOff is autofork.Forker.Take: a message it takes is pushed to nobody
+// here. It tells the pages where a moved task has gone.
+func (h *handler) forkedOff(ctx context.Context, userID string, t entity.Task, resumed bool, arrived func()) (entity.Task, bool) {
+	if h.taskForks == nil {
 		return t, false
 	}
-	return h.taskForks.Take(ctx, userID, t)
+	if !resumed {
+		arrived()
+	}
+	return h.taskForks.Take(ctx, userID, t, resumed)
 }
 
 // forkTask copies a conversation, up to one of its messages, into a new task.
@@ -553,6 +567,8 @@ func (h *handler) replyToTask() fiber.Handler {
 		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
+		arrived := h.arriving(rq.TaskID)
+		defer arrived()
 		rs, err := h.crud.ReplyToTask(ctx, *rq)
 		if err != nil {
 			zlog.Error().Err(err).Msg("Failed to reply to task")
@@ -562,15 +578,18 @@ func (h *handler) replyToTask() fiber.Handler {
 			return c.Send(e)
 		}
 
-		if t, taken := h.forkedOff(ctx, rq.UserID, rs.Task, rs.Resumed); taken {
-			rs.Task = t
+		t, taken := h.forkedOff(ctx, rq.UserID, rs.Task, rs.Resumed, arrived)
+		rs.Task = t
+		if taken && t.WorkspaceID != rq.WorkspaceID {
 			return c.Status(http.StatusOK).Send(mapper.FromReplyToTaskResponseEntityToHTTPResponse(rs))
 		}
 
 		// Notify LLM of the human's reply via MCP channel
-		srv := h.mcpManager.Get(rq.WorkspaceID, rq.UserID)
-		content := replyChannelContent(rq.TaskID, rq.Text, rq.Attachments, h.mcpManager.AgentCommands(rq.WorkspaceID)) + reopenedNotice(rs.Reopened)
-		srv.SendChannelNotification(agentlink.WithMessages(ctx, rs.MessageID), rq.TaskID, content, rq.Attachments...)
+		if !taken {
+			srv := h.mcpManager.Get(rq.WorkspaceID, rq.UserID)
+			content := replyChannelContent(rq.TaskID, rq.Text, rq.Attachments, h.mcpManager.AgentCommands(rq.WorkspaceID)) + reopenedNotice(rs.Reopened)
+			srv.SendChannelNotification(agentlink.WithMessages(ctx, rs.MessageID), rq.TaskID, content, rq.Attachments...)
+		}
 
 		// Push reply.received SSE event to human subscribers
 		h.bus.Publish(rq.WorkspaceID, rq.UserID, eventbus.Event{
@@ -599,6 +618,8 @@ func (h *handler) sendHeldMessage() fiber.Handler {
 		if ok, err := h.crud.CheckWorkspaceAccess(ctx, rq.WorkspaceID, rq.UserID); err != nil || !ok {
 			return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "forbidden"})
 		}
+		arrived := h.arriving(rq.TaskID)
+		defer arrived()
 		rs, err := h.crud.SendHeldMessage(ctx, *rq)
 		if err != nil {
 			e, status := mapper.FromErrorToHTTPResponse(err)
@@ -606,7 +627,10 @@ func (h *handler) sendHeldMessage() fiber.Handler {
 			return c.Send(e)
 		}
 		// The one way a waiting message goes: it is read again there.
-		h.mcpManager.Get(rq.WorkspaceID, rq.UserID).HandOverSoon()
+		t, taken := h.forkedOff(ctx, rq.UserID, rs.Task, rs.Resumed, arrived)
+		if rs.Task = t; !taken {
+			h.mcpManager.Get(rq.WorkspaceID, rq.UserID).HandOverSoon()
+		}
 
 		c.Status(http.StatusOK)
 		return c.Send(mapper.FromSendHeldMessageResponseEntityToHTTPResponse(rs))
@@ -626,6 +650,8 @@ func (h *handler) sendA2uiAction() fiber.Handler {
 		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
+		arrived := h.arriving(rq.TaskID)
+		defer arrived()
 		rs, err := h.crud.SendA2uiAction(ctx, *rq)
 		if err != nil {
 			e, status := mapper.FromErrorToHTTPResponse(err)
@@ -633,13 +659,16 @@ func (h *handler) sendA2uiAction() fiber.Handler {
 			return c.Send(e)
 		}
 
-		if t, taken := h.forkedOff(ctx, rq.UserID, rs.Task, rs.Resumed); taken {
-			rs.Task = t
+		t, taken := h.forkedOff(ctx, rq.UserID, rs.Task, rs.Resumed, arrived)
+		rs.Task = t
+		if taken && t.WorkspaceID != rq.WorkspaceID {
 			return c.Status(http.StatusOK).Send(mapper.FromSendA2uiActionResponseEntityToHTTPResponse(rs))
 		}
 
-		srv := h.mcpManager.Get(rq.WorkspaceID, rq.UserID)
-		srv.SendChannelNotification(agentlink.WithMessages(ctx, rs.MessageID), rq.TaskID, a2uiActionChannelContent(rq, rs.Text)+reopenedNotice(rs.Reopened))
+		if !taken {
+			srv := h.mcpManager.Get(rq.WorkspaceID, rq.UserID)
+			srv.SendChannelNotification(agentlink.WithMessages(ctx, rs.MessageID), rq.TaskID, a2uiActionChannelContent(rq, rs.Text)+reopenedNotice(rs.Reopened))
+		}
 
 		h.bus.Publish(rq.WorkspaceID, rq.UserID, eventbus.Event{
 			Type:    "reply.received",

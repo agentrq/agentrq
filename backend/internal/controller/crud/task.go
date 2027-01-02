@@ -827,6 +827,7 @@ func (c *controller) SendHeldMessage(ctx context.Context, req entity.SendHeldMes
 	case err != nil:
 		return nil, err
 	default:
+		rs.Resumed = restartedByMessage(was)
 		for _, action := range []entity.Action{entity.ActionTaskUpdate, entity.ActionMessageSendHeld} {
 			c.emitEvent(ctx, entity.CRUDEvent{
 				Action:        action,

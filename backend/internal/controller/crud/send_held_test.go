@@ -68,7 +68,7 @@ func TestSendHeldMessage(t *testing.T) {
 				Return(reopened, nil)
 			e.repo.EXPECT().GetTask(gomock.Any(), int64(1), int64(10), testUserID).Return(reopened, nil)
 		})
-		if err != nil || rs.Task.Status != "ongoing" {
+		if err != nil || rs.Task.Status != "ongoing" || !rs.Resumed {
 			t.Fatalf("got %+v, %v", rs, err)
 		}
 		if len(events) != 2 || events[0].Action != entity.ActionTaskUpdate || !events[0].StatusChanged ||
@@ -84,7 +84,7 @@ func TestSendHeldMessage(t *testing.T) {
 				Return(model.Task{}, base.ErrNotFound)
 			e.repo.EXPECT().GetTask(gomock.Any(), int64(1), int64(10), testUserID).Return(task, nil)
 		})
-		if err != nil || rs.Task.Status != "completed" || len(events) != 0 {
+		if err != nil || rs.Task.Status != "completed" || rs.Resumed || len(events) != 0 {
 			t.Fatalf("got %+v, %v, %+v", rs, err, events)
 		}
 	})

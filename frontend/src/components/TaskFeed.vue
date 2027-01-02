@@ -77,6 +77,7 @@ import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
 import { useRouter } from 'vue-router';
 import { deleteTask, respondToTask, updateTaskOrder, updateTaskStatus, updateTaskAssignee, moveTask, fetchTasks } from '../api';
 import { moveNotice } from '../utils/moveNotice';
+import { movedByHand } from '../movedByHand';
 import AnswerIcons from './AnswerIcons.vue';
 import PermissionAnswer from './PermissionAnswer.vue';
 import { answerPendingPermission, pendingCard } from '../composables/usePendingPermission';
@@ -570,16 +571,18 @@ function closeMoveModal() {
 async function onMoveConfirm(destinationWorkspaceId) {
   const taskId = taskToMoveId.value;
   if (!taskId) return;
+  movedByHand.add(String(taskId));
   try {
     const moved = await moveTask(actedOnWorkspaceId.value, taskId, destinationWorkspaceId);
     onMoved(taskId, destinationWorkspaceId);
     notifySuccess(moveNotice(moved));
     if (String(props.selectedTaskId) === String(taskId)) {
-      router.push(`/workspaces/${props.workspaceId}`);
+      await router.push(`/workspaces/${props.workspaceId}`);
     }
   } catch (err) {
     notifyError('Move Error: ' + err.message);
   } finally {
+    movedByHand.delete(String(taskId));
     closeMoveModal();
   }
 }

@@ -1144,6 +1144,7 @@ import { useQueuedMessages, stopRefused } from '../composables/useQueuedMessages
 import { useWaitingMessages } from '../composables/useWaitingMessages';
 import { scrollToBottom as scrollContainerToBottom, shouldScrollOnViewChange } from '../composables/useChatScroll';
 import { useEventBus } from '../useEventBus';
+import { movedByHand } from '../movedByHand';
 import { useWorkspaceStore } from '../stores/workspaceStore';
 import { stripMode } from '../pageModes';
 import { TOOLBAR_ICONS } from '../utils/toolbarIcons';
@@ -2861,7 +2862,7 @@ watch(() => task.value?.status, (status, previous) => {
 const { connect: connectLinked, onEvent: onLinkedEvent } = useEventBus(undefined, { buffer: false });
 onLinkedEvent((ev) => {
   // Moved while open: only the workspace it went to says where it is.
-  if (!inMode.value && ev.type === 'task.created' && ev.payload?.id === taskId.value && openIn(ev.payload.workspaceId)) return;
+  if (!inMode.value && ev.type === 'task.created' && ev.payload?.id === taskId.value && !movedByHand.has(taskId.value) && openIn(ev.payload.workspaceId)) return;
   if (!task.value || inMode.value) return;
   if (mayChangeLinks(ev, taskId.value, [...blockedBy.value, ...blocks.value].map((t) => t.id))) readAround();
 });

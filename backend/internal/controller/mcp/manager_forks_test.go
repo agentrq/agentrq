@@ -20,6 +20,7 @@ func TestManager_ForATaskGivenAFork(t *testing.T) {
 	if !none.HasRoomFor(ctx, 1, "u", 42) {
 		t.Error("no server, no room")
 	}
+	none.HoldTask(1, "u", 42)()
 	none.OfferNextTask(ctx, 1, "u")
 	none.CloseMovedTurn(ctx, 1, 2, "u", nil)
 	none.CloseMovedTurn(ctx, 1, 2, "u", &agentlink.CutTurn{TaskID: 42})
@@ -33,6 +34,11 @@ func TestManager_ForATaskGivenAFork(t *testing.T) {
 		t.Error("room beside another ongoing task")
 	}
 	busy.OfferNextTask(ctx, 1, "u") // no poller yet: nothing to offer from
+	release := busy.HoldTask(1, "u", 42)
+	if !busy.Get(1, "u").leaving.has(42) {
+		t.Error("the task is not held in its workspace")
+	}
+	release()
 }
 
 // A turn cut off as its task moved is closed where the task now is, but for

@@ -57,6 +57,22 @@ type fake struct {
 	name      string
 	left      *agentlink.CutTurn
 	closed    *agentlink.CutTurn
+
+	moved    bool          // the task is in the fork, whatever moveErr says
+	holds    int           // how often the task is held now
+	launches chan struct{} // the launch waits for it, or for its context
+	merges   []bool        // whether each merge deletes the folder
+}
+
+func (f *fake) HoldTask(int64, string, int64) func() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.holds++
+	return func() {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.holds--
+	}
 }
 
 func (f *fake) step(s string) {
@@ -65,11 +81,20 @@ func (f *fake) step(s string) {
 	f.steps = append(f.steps, s)
 }
 
-func (f *fake) GetTask(context.Context, entity.GetTaskRequest) (*entity.GetTaskResponse, error) {
+func (f *fake) GetTask(_ context.Context, req entity.GetTaskRequest) (*entity.GetTaskResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if f.taskErr != nil {
 		return nil, f.taskErr
 	}
-	return &entity.GetTaskResponse{Task: f.task}, nil
+	t := f.task
+	if f.moved {
+		t.WorkspaceID, t.Status = newFork, "notstarted"
+	}
+	if req.WorkspaceID != t.WorkspaceID {
+		return nil, base.ErrNotFound
+	}
+	return &entity.GetTaskResponse{Task: t}, nil
 }
 
 func (f *fake) ListTasks(_ context.Context, req entity.ListTasksRequest) (*entity.ListTasksResponse, error) {
@@ -99,16 +124,22 @@ func (f *fake) MoveTask(_ context.Context, req entity.MoveTaskRequest) (*entity.
 	if f.moveErr != nil {
 		return nil, f.moveErr
 	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.moved = true
 	moved := f.task
 	moved.WorkspaceID, moved.Status = req.DestinationWorkspaceID, "notstarted"
 	return &entity.MoveTaskResponse{Task: moved, LeftTurn: f.left, Restarted: true}, nil
 }
 
-func (f *fake) UpdateTaskStatus(_ context.Context, req entity.UpdateTaskStatusRequest) (*entity.UpdateTaskStatusResponse, error) {
+func (f *fake) UpdateTaskStatus(ctx context.Context, req entity.UpdateTaskStatusRequest) (*entity.UpdateTaskStatusResponse, error) {
 	f.step("status " + req.Status)
-	t := f.task
-	t.Status = req.Status
-	return &entity.UpdateTaskStatusResponse{Task: t}, f.statusErr
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.statusErr == nil && f.task.Status == entity.GetStatusFrom(ctx) {
+		f.task.Status = req.Status
+	}
+	return &entity.UpdateTaskStatusResponse{Task: f.task}, f.statusErr
 }
 
 func (f *fake) CheckInFork(_ context.Context, _, parent string, s entity.SessionView) error {
@@ -116,13 +147,22 @@ func (f *fake) CheckInFork(_ context.Context, _, parent string, s entity.Session
 	return f.checkErr
 }
 
-func (f *fake) LaunchInFork(_ context.Context, _, fork string, s entity.SessionView) (*entity.CreateSessionResponse, error) {
+func (f *fake) LaunchInFork(ctx context.Context, _, fork string, s entity.SessionView) (*entity.CreateSessionResponse, error) {
 	f.step("launch " + fork + " " + s.ID)
+	if f.launches != nil {
+		select {
+		case <-f.launches:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
 	return &entity.CreateSessionResponse{}, f.launchErr
 }
 
 func (f *fake) Merge(_ context.Context, rq entity.MergeForkRequest) (*entity.MergeForkResponse, error) {
-	f.step("merge " + monoflake.ID(rq.WorkspaceID).String())
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.merges = append(f.merges, rq.DeleteFolder)
 	return &entity.MergeForkResponse{}, f.mergeErr
 }
 
@@ -164,7 +204,7 @@ func busyAgent() *fake {
 
 func forker(f *fake) *Forker {
 	return &Forker{Crud: f, Launcher: f, Merger: f, Servers: f, Bus: eventbus.New(), View: func(t entity.Task) any { return t },
-		ReadyWait: 5 * time.Second, ReadyPoll: time.Millisecond, Settle: time.Millisecond}
+		ReadyWait: 5 * time.Second, ReadyPoll: time.Millisecond, Settle: time.Millisecond, UndoPause: time.Millisecond}
 }
 
 func wantSteps(t *testing.T, f *fake, want ...string) {
@@ -201,7 +241,7 @@ func TestTake_ForksForABusyAgent(t *testing.T) {
 	fk := forker(f)
 	left, came := fk.Bus.Subscribe(parentID, userID, userID), fk.Bus.Subscribe(newFork, userID, userID)
 
-	got, taken := fk.Take(context.Background(), userID, f.task)
+	got, taken := fk.Take(context.Background(), userID, f.task, true)
 	if !taken || got.WorkspaceID != newFork || got.Status != "notstarted" {
 		t.Fatalf("Take = %+v, %v; want the task in the fork", got, taken)
 	}
@@ -233,7 +273,7 @@ func TestTake_FromAForkForksTheParent(t *testing.T) {
 	f := busyAgent()
 	f.task.WorkspaceID = forkID
 	f.workspace = entity.Workspace{ID: forkID, ForkOfID: parentID}
-	if _, taken := forker(f).Take(context.Background(), userID, f.task); !taken {
+	if _, taken := forker(f).Take(context.Background(), userID, f.task, true); !taken {
 		t.Fatal("not taken")
 	}
 	wantSteps(t, f, "check "+id(parentID)+" s1", "fork "+id(parentID), "launch "+id(newFork)+" s1", "move")
@@ -255,13 +295,13 @@ func TestTake_LeavesTheRestAlone(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := busyAgent()
 			change(f)
-			if _, taken := forker(f).Take(context.Background(), userID, f.task); taken {
+			if _, taken := forker(f).Take(context.Background(), userID, f.task, true); taken {
 				t.Error("taken")
 			}
 			wantSteps(t, f)
 		})
 	}
-	if _, taken := (*Forker)(nil).Take(context.Background(), userID, busyAgent().task); taken {
+	if _, taken := (*Forker)(nil).Take(context.Background(), userID, busyAgent().task, true); taken {
 		t.Error("taken by no forker")
 	}
 }
@@ -271,34 +311,277 @@ func TestTake_ATaskClosedMeanwhile(t *testing.T) {
 	f := busyAgent()
 	was := f.task
 	f.task.Status = "completed"
-	if _, taken := forker(f).Take(context.Background(), userID, was); taken {
+	if _, taken := forker(f).Take(context.Background(), userID, was, true); taken {
 		t.Error("taken")
 	}
 	wantSteps(t, f)
 }
 
-// A second message neither forks again nor reaches the busy agent, while the
-// first is at it or once the task has gone.
-func TestTake_ASecondMessageGoesWithTheFirst(t *testing.T) {
+// wantMerges waits for the merges made in the background: with the folder, but
+// for the last try.
+func wantMerges(t *testing.T, f *fake, want ...bool) {
+	t.Helper()
+	var got []bool
+	for range 1000 {
+		f.mu.Lock()
+		got = slices.Clone(f.merges)
+		f.mu.Unlock()
+		if len(got) >= len(want) {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("merges %v, want %v", got, want)
+	}
+}
+
+func atLaunch(t *testing.T, f *fake) {
+	t.Helper()
+	for range 5000 {
+		f.mu.Lock()
+		n, holds := len(f.steps), f.holds
+		f.mu.Unlock()
+		if n == 3 {
+			if holds != 1 {
+				t.Error("the workspace may push on the task while its fork is made")
+			}
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatal("no launch")
+}
+
+// Two messages at once: the second, which finds the task ongoing, reaches no
+// busy agent. It waits for the fork and is answered where the task went.
+func TestTake_TwoMessagesAtOnce(t *testing.T) {
+	for name, second := range map[string]func(fk *Forker, f *fake, launched chan struct{}) (entity.Task, bool){
+		"stored before the first asks": func(fk *Forker, f *fake, launched chan struct{}) (entity.Task, bool) {
+			close(launched)
+			return fk.Take(context.Background(), userID, f.task, false)
+		},
+		"stored while the fork is made": func(fk *Forker, f *fake, launched chan struct{}) (entity.Task, bool) {
+			was := f.task
+			atLaunch(t, f)
+			time.AfterFunc(5*time.Millisecond, func() { close(launched) })
+			return fk.Take(context.Background(), userID, was, false)
+		},
+		"that resumed it too": func(fk *Forker, f *fake, launched chan struct{}) (entity.Task, bool) {
+			was := f.task
+			atLaunch(t, f)
+			close(launched)
+			return fk.Take(context.Background(), userID, was, true)
+		},
+		"asking once the first is done": func(fk *Forker, f *fake, launched chan struct{}) (entity.Task, bool) {
+			was := f.task
+			close(launched)
+			<-f.offered
+			f.offered <- 0
+			return fk.Take(context.Background(), userID, was, false)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := busyAgent()
+			f.launches = make(chan struct{})
+			fk := forker(f)
+			arrived := fk.Arriving(taskID)
+			first := make(chan bool)
+			go func() {
+				defer arrived()
+				if name == "stored before the first asks" {
+					time.Sleep(10 * time.Millisecond) // storing it takes a while
+				}
+				_, taken := fk.Take(context.Background(), userID, f.task, true)
+				first <- taken
+			}()
+			type answer struct {
+				t     entity.Task
+				taken bool
+			}
+			other := make(chan answer)
+			go func() {
+				got, taken := second(fk, f, f.launches)
+				other <- answer{got, taken}
+			}()
+			if !<-first {
+				t.Error("the first was pushed")
+			}
+			if a := <-other; !a.taken || a.t.WorkspaceID != newFork {
+				t.Errorf("the second: %+v, want it with the task in the fork", a)
+			}
+			wantSteps(t, f, "check "+id(parentID)+" s1", "fork "+id(parentID), "launch "+id(newFork)+" s1", "move")
+			if f.holds != 0 {
+				t.Error("still held")
+			}
+		})
+	}
+}
+
+// What a message that resumed nothing finds.
+func TestTake_AMessageThatResumedNothing(t *testing.T) {
+	ask := func(f *fake, change func(*Forker)) (entity.Task, bool) {
+		fk := forker(f)
+		if change != nil {
+			change(fk)
+		}
+		was := f.task
+		was.Status = "ongoing"
+		if f.task.Status == "notstarted" {
+			was = f.task
+		}
+		return fk.Take(context.Background(), userID, was, false)
+	}
+	over := func(taken bool) func(*Forker) {
+		return func(fk *Forker) { fk.finish(taskID, fk.claim(taskID), entity.Task{WorkspaceID: newFork}, taken) }
+	}
+	for name, tc := range map[string]struct {
+		change func(*fake)
+		run    func(*Forker)
+		taken  bool
+	}{
+		"its own agent is on the task":           {nil, nil, false},
+		"queued, and the agent is busy":          {func(f *fake) { f.task.Status = "notstarted" }, nil, true},
+		"queued, and the agent is free":          {func(f *fake) { f.task.Status, f.room = "notstarted", true }, nil, false},
+		"the run before it pushed":               {nil, over(false), false},
+		"the run before it queued the task":      {func(f *fake) { f.task.Status = "notstarted" }, over(true), true},
+		"the task has gone with a run":           {func(f *fake) { f.taskErr = base.ErrNotFound }, over(true), true},
+		"the task has gone, but not with a run":  {func(f *fake) { f.taskErr = base.ErrNotFound }, over(false), true},
+		"the task is not read after a run":       {func(f *fake) { f.taskErr = errDown }, over(true), false},
+		"a run that does not end, and its limit": {nil, func(fk *Forker) { fk.ForkLimit = -followMargin; fk.claim(taskID) }, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := busyAgent()
+			if tc.change != nil {
+				tc.change(f)
+			}
+			if _, taken := ask(f, tc.run); taken != tc.taken {
+				t.Errorf("taken %v, want %v", taken, tc.taken)
+			}
+			wantSteps(t, f)
+		})
+	}
+}
+
+// A machine that hangs does not hold the person's answer: the task is queued
+// by then, and the fork taken back later.
+func TestTake_AHangingMachine(t *testing.T) {
+	f := busyAgent()
+	f.launches = make(chan struct{})
+	fk := forker(f)
+	fk.ForkLimit = 20 * time.Millisecond
+	start := time.Now()
+	got, taken := fk.Take(context.Background(), userID, f.task, true)
+	if !taken || got.Status != "notstarted" || got.WorkspaceID != parentID {
+		t.Errorf("Take = %+v, %v; want it queued where it is", got, taken)
+	}
+	if d := time.Since(start); d > 2*time.Second {
+		t.Errorf("answered after %v", d)
+	}
+	wantMerges(t, f, true)
+}
+
+// A move that failed only after the task had moved is one that worked.
+func TestTake_AMoveThatFailedLate(t *testing.T) {
 	f := busyAgent()
 	fk := forker(f)
-	fk.claim(taskID)
-	if _, taken := fk.Take(context.Background(), userID, f.task); !taken {
-		t.Error("pushed while the task is on its way")
+	was := f.task
+	f.moveErr = errDown
+	fk.Launcher = movesAtLaunch{f}
+	came := fk.Bus.Subscribe(newFork, userID, userID)
+	got, taken := fk.Take(context.Background(), userID, was, true)
+	if !taken || got.WorkspaceID != newFork {
+		t.Errorf("Take = %+v, %v; want the task in the fork", got, taken)
 	}
-	fk.release(taskID)
+	if <-f.offered != newFork || !slices.Equal(events(came), []string{"task.created"}) {
+		t.Error("the fork's agent or its page is not told")
+	}
+	wantMerges(t, f)
+}
+
+// movesAtLaunch has the task in the fork by the time the move answers.
+type movesAtLaunch struct{ *fake }
+
+func (m movesAtLaunch) LaunchInFork(ctx context.Context, u, fork string, s entity.SessionView) (*entity.CreateSessionResponse, error) {
+	m.mu.Lock()
+	m.moved = true
+	m.mu.Unlock()
+	return m.fake.LaunchInFork(ctx, u, fork, s)
+}
+
+// A task closed or deleted while its fork was tried is not reopened.
+func TestQueue_ATaskNoLongerOngoing(t *testing.T) {
+	f := busyAgent()
+	was := f.task
+	f.task.Status = "completed"
+	if got, taken := forker(f).queue(context.Background(), userID, was); !taken || got.Status != "completed" {
+		t.Errorf("queue = %+v, %v", got, taken)
+	}
+	f.statusErr = base.ErrNotFound
+	if _, taken := forker(f).queue(context.Background(), userID, was); !taken {
+		t.Error("pushed for a task that has gone")
+	}
+}
+
+// What is known of a task is forgotten once nobody writes in it.
+func TestArriving_IsForgotten(t *testing.T) {
+	(*Forker)(nil).Arriving(taskID)()
+	fk := forker(busyAgent())
+	arrived := fk.Arriving(taskID)
+	if len(fk.tasks) != 1 {
+		t.Error("not noted")
+	}
+	arrived()
+	arrived()
+	if len(fk.tasks) != 0 {
+		t.Error("kept")
+	}
+
+	fk.Remember = time.Millisecond
+	fk.finish(taskID, fk.claim(taskID), entity.Task{}, true)
+	later := fk.claim(taskID) // its end is not that of the one before
+	time.Sleep(20 * time.Millisecond)
+	if fk.tasks[taskID].run != later {
+		t.Error("a run under way is forgotten")
+	}
+	fk.finish(taskID, later, entity.Task{}, true)
+	for range 1000 {
+		fk.mu.Lock()
+		n := len(fk.tasks)
+		fk.mu.Unlock()
+		if n == 0 {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Error("a run that is over is kept")
+}
+
+// The waits for a fork default too, and the message that finds its task gone
+// goes with it.
+func TestTake_ATaskMovedSinceItWasResumed(t *testing.T) {
+	f := busyAgent()
+	was := f.task
 	f.taskErr = base.ErrNotFound
-	if _, taken := fk.Take(context.Background(), userID, f.task); !taken {
+	if _, taken := forker(f).Take(context.Background(), userID, was, true); !taken {
 		t.Error("pushed for a task that has gone")
 	}
 	wantSteps(t, f)
+}
+
+func TestUndo_DefaultPause(t *testing.T) {
+	f := busyAgent()
+	fk := forker(f)
+	fk.UndoPause = 0
+	fk.undo(context.Background(), userID, newFork)
+	wantMerges(t, f, true)
 }
 
 // Where no fork can run the task waits its turn, and what was made for it is
 // taken back.
 func TestTake_QueuesWithoutAFork(t *testing.T) {
 	check, fork, launch := "check "+id(parentID)+" s1", "fork "+id(parentID), "launch "+id(newFork)+" s1"
-	merge, queued := "merge "+id(newFork), "status notstarted"
+	queued := "status notstarted"
 	for name, tc := range map[string]struct {
 		change func(*fake)
 		want   []string
@@ -308,20 +591,28 @@ func TestTake_QueuesWithoutAFork(t *testing.T) {
 		"the workspace is not read": {func(f *fake) { f.wsErr = errDown }, []string{queued}},
 		"a fork could not run":      {func(f *fake) { f.checkErr = errDown }, []string{check, queued}},
 		"no fork is made":           {func(f *fake) { f.forkErr = errDown }, []string{check, fork, queued}},
-		"the launch is refused":     {func(f *fake) { f.launchErr = errDown }, []string{check, fork, launch, merge, queued}},
-		"the move fails":            {func(f *fake) { f.moveErr = errDown }, []string{check, fork, launch, "move", merge, queued}},
-		"the fork is left":          {func(f *fake) { f.launchErr, f.mergeErr = errDown, errDown }, []string{check, fork, launch, merge, queued}},
+		"the launch is refused":     {func(f *fake) { f.launchErr = errDown }, []string{check, fork, launch, queued}},
+		"the move fails":            {func(f *fake) { f.moveErr = errDown }, []string{check, fork, launch, "move", queued}},
+		"the fork is left":          {func(f *fake) { f.launchErr, f.mergeErr = errDown, errDown }, []string{check, fork, launch, queued}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := busyAgent()
 			tc.change(f)
 			fk := forker(f)
 			told := fk.Bus.Subscribe(parentID, userID, userID)
-			got, taken := fk.Take(context.Background(), userID, f.task)
+			got, taken := fk.Take(context.Background(), userID, f.task, true)
 			if !taken || got.Status != "notstarted" || got.WorkspaceID != parentID {
 				t.Errorf("Take = %+v, %v; want it queued where it is", got, taken)
 			}
 			wantSteps(t, f, tc.want...)
+			var merges []bool
+			if slices.Contains(tc.want, launch) {
+				merges = []bool{true}
+			}
+			if f.mergeErr != nil {
+				merges = append(slices.Repeat([]bool{true}, undoTries-1), false)
+			}
+			wantMerges(t, f, merges...)
 			if e := events(told); !slices.Equal(e, []string{"status.updated"}) {
 				t.Errorf("events %v", e)
 			}
@@ -333,7 +624,7 @@ func TestTake_QueuesWithoutAFork(t *testing.T) {
 func TestTake_PushesWhenItCannotQueue(t *testing.T) {
 	f := busyAgent()
 	f.checkErr, f.statusErr = errDown, errDown
-	if got, taken := forker(f).Take(context.Background(), userID, f.task); taken || got.Status != "ongoing" {
+	if got, taken := forker(f).Take(context.Background(), userID, f.task, true); taken || got.Status != "ongoing" {
 		t.Errorf("Take = %+v, %v; want it left as it was", got, taken)
 	}
 }

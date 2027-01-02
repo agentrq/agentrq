@@ -57,7 +57,8 @@ type CRUDRespondToTask interface {
 
 // TaskForker is autofork.Forker.
 type TaskForker interface {
-	Take(ctx context.Context, userID string, t entity.Task) (entity.Task, bool)
+	Arriving(taskID int64) (arrived func())
+	Take(ctx context.Context, userID string, t entity.Task, resumed bool) (entity.Task, bool)
 }
 
 // Params holds constructor dependencies for the Slack controller.
@@ -848,13 +849,18 @@ func (c *controller) HandleSlackEvent(ctx context.Context, payload SlackEventPay
 		SlackUser:   ev.User,
 		Attachments: attachments,
 	}
-	resp, err := c.crud.ReplyToTask(ctx, reply)
+	arrived := func() {}
+	if c.taskForks != nil {
+		arrived = c.taskForks.Arriving(thread.TaskID)
+	}
+	defer func() { arrived() }()
+	resp, err := c.replyWhereItIs(ctx, &thread, ev.ThreadTS, reply)
 	if errors.Is(err, entity.ErrAttachmentNotStored) {
 		// The words arrive all the same, as with a file that was left out.
 		text = strings.TrimSpace(text + "\n[The files of this message could not be stored]")
 		attachments = nil
 		reply.Text, reply.Attachments = text, nil
-		resp, err = c.crud.ReplyToTask(ctx, reply)
+		resp, err = c.replyWhereItIs(ctx, &thread, ev.ThreadTS, reply)
 	}
 	if err != nil {
 		zlog.Error().Err(err).Int64("taskID", thread.TaskID).Msg("[slack] failed to reply to task from Slack")
@@ -863,8 +869,11 @@ func (c *controller) HandleSlackEvent(ctx context.Context, payload SlackEventPay
 
 	// With its agent on another task, it goes to a fork or waits its turn.
 	taken := false
-	if resp.Resumed && c.taskForks != nil {
-		_, taken = c.taskForks.Take(ctx, ownerID, resp.Task)
+	if c.taskForks != nil {
+		if !resp.Resumed {
+			arrived()
+		}
+		_, taken = c.taskForks.Take(ctx, ownerID, resp.Task, resp.Resumed)
 	}
 	if c.mcp != nil && !taken {
 		content := fmt.Sprintf("[Reply to task %s] %s", monoflake.ID(thread.TaskID).String(), text)
@@ -883,6 +892,32 @@ func (c *controller) HandleSlackEvent(ctx context.Context, payload SlackEventPay
 		c.askToReconnect(ctx, thread, link.WorkspaceID, decryptedToken)
 	}
 	return nil
+}
+
+// How often, and how far apart, a thread is read again for where its task went.
+const (
+	movedLooks = 5
+	movedPause = 100 * time.Millisecond
+)
+
+// replyWhereItIs posts a reply in the thread's task. One that has moved since
+// the thread was read, as to a fork of its own, is followed: nobody in Slack
+// would send the words again. The thread is written just after its task.
+func (c *controller) replyWhereItIs(ctx context.Context, thread *model.SlackTaskThread, threadTS string, reply entity.ReplyToTaskRequest) (*entity.ReplyToTaskResponse, error) {
+	reply.WorkspaceID = thread.WorkspaceID
+	resp, err := c.crud.ReplyToTask(ctx, reply)
+	for look := 0; errors.Is(err, base.ErrNotFound) && look < movedLooks; look++ {
+		time.Sleep(movedPause)
+		now, readErr := c.repo.GetSlackTaskThreadByChannel(ctx, thread.SlackChannelID, threadTS)
+		if readErr != nil {
+			return nil, err
+		}
+		if now.WorkspaceID != thread.WorkspaceID {
+			*thread, reply.WorkspaceID = now, now.WorkspaceID
+			return c.crud.ReplyToTask(ctx, reply)
+		}
+	}
+	return resp, err
 }
 
 // HandleSlashCommand creates a new AgentRQ task inside the workspace the command's own Slack team connected to the channel.

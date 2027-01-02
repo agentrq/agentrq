@@ -114,6 +114,7 @@ type TaskPlanStore interface {
 
 // WorkspaceServer is a per-workspace MCP server that exposes the Claude Channels protocol.
 type WorkspaceServer struct {
+	leaving            leaving
 	workspaceID        int64
 	contentWorkspaceID int64
 	userID             string
@@ -869,6 +870,9 @@ func (ps *WorkspaceServer) IsAgentConnected() bool {
 // that matters — the poller — keeps offering the task until the agent takes it
 // and moves it to ongoing, rather than deciding from here whether it landed.
 func (ps *WorkspaceServer) SendChannelNotification(ctx context.Context, taskID int64, content string, attachments ...entity.Attachment) {
+	if ps.leaving.has(taskID) {
+		return
+	}
 	ps.awaitEnding()
 	if ps.handOverWith(ctx, taskID) {
 		return
