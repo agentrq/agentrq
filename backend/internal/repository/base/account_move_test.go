@@ -52,7 +52,7 @@ func forEachAccountMoveDB(t *testing.T, fn func(t *testing.T, db *gorm.DB, r Rep
 		seedAccount(t, db, amFrom, "a")
 		seedAccount(t, db, amOther, "c")
 		mustCreate(t, db, &model.User{ID: amTo, Email: "b", Name: "b"})
-		for _, m := range []any{&model.AccountMove{}, &model.AccountDeletion{}} {
+		for _, m := range []any{&model.AccountMove{}, &model.AccountDeletion{}, &model.MovedSkill{}} {
 			if err := db.Where("1 = 1").Delete(m).Error; err != nil {
 				t.Fatal(err)
 			}
@@ -105,7 +105,7 @@ func TestMoveAccount_EveryTableHasItsPlace(t *testing.T) {
 					t.Errorf("%s names an account and is in %d of the groups of a move, want 1", name, groups)
 					continue
 				}
-				if name == "AccountMove" || name == "AccountDeletion" { // there is none
+				if name == "AccountMove" || name == "AccountDeletion" || name == "MovedSkill" { // there is none
 					continue
 				}
 				goes := anyOf(accountRows, m) || name == "Machine" || name == "AgentNote" || followed && anyOf(followingRows, m)

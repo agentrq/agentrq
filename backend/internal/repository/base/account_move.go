@@ -65,7 +65,7 @@ var (
 		&model.AccountExport{}, &model.AccountImportJob{}, &model.MailingDelivery{}, &model.AccountSetting{},
 	}
 	// ownRows have a step of their own.
-	ownRows = []any{&model.Machine{}, &model.EnrolmentCode{}, &model.AgentNote{}}
+	ownRows = []any{&model.Machine{}, &model.EnrolmentCode{}, &model.AgentNote{}, &model.MovedSkill{}}
 )
 
 // stopping refuses what would start an agent for an account whose agents are being
@@ -112,6 +112,13 @@ func movable(tx *gorm.DB, from, to int64) error {
 		}
 		if active > 0 {
 			return ErrExportRunning
+		}
+		// Skills renamed again would mix their names with those still to be written.
+		if err := tx.Model(&model.MovedSkill{}).Where("user_id = ?", id).Count(&active).Error; err != nil {
+			return err
+		}
+		if active > 0 {
+			return ErrAccountMoving
 		}
 	}
 	return knownByAll(tx)
@@ -328,7 +335,7 @@ func moveAccount(tx *gorm.DB, m model.AccountMoveRequest, now, quietSince time.T
 	if err := renameInTasks(tx, m, out.Renamed); err != nil {
 		return out, err
 	}
-	if err := renameMovedSkills(tx, from, out, workspaces); err != nil {
+	if err := renameMovedSkills(tx, from, to, out, workspaces); err != nil {
 		return out, err
 	}
 	if err := moveMachines(tx, &out, from, to); err != nil {

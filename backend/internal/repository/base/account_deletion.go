@@ -39,7 +39,7 @@ var userIDTables = []any{
 	&model.SiteShare{}, &model.SiteShareEnd{}, &model.SiteBrowser{}, &model.EnrolmentCode{}, &model.Session{}, &model.ForkFolder{}, &model.Machine{},
 	&model.WorkspaceIDReset{}, &model.HookDelivery{}, &model.HookRegistration{}, &model.Hook{}, &model.AgentNote{},
 	&model.Telemetry{}, &model.HourlyTelemetry{}, &model.DailyTelemetry{}, &model.MonthlyTelemetry{},
-	&model.AgentTokenNumber{}, &model.AccountLeaver{}, &model.AccountMove{}, &model.MergedWorkspace{},
+	&model.AgentTokenNumber{}, &model.AccountLeaver{}, &model.AccountMove{}, &model.MergedWorkspace{}, &model.MovedSkill{},
 }
 
 // childRows are the tables whose rows name their account through another row,
