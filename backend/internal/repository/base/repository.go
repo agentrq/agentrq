@@ -92,7 +92,7 @@ type Repository interface {
 	// MergedInto is the workspace of userID's that took the workspace id in.
 	MergedInto(ctx context.Context, id, userID int64) (int64, error)
 	ListMergedWorkspaces(ctx context.Context, userID int64) ([]model.MergedWorkspace, error)
-	MergedWorkspaceIDs(ctx context.Context, userID, workspaceID int64) ([]int64, error)
+	MergedWorkspaceIDs(ctx context.Context, workspaceID int64) ([]int64, error)
 	KeepAccountMove(ctx context.Context, userID int64, holder string, until time.Time) error
 	ReleaseAccountMove(ctx context.Context, userID int64, holder, why string) error
 	StopAccountAgents(ctx context.Context, userID int64, also []int64) ([]model.AccountAgent, error)
@@ -1327,12 +1327,25 @@ func revokeSupervisorID(tx *gorm.DB, id, userID int64) error {
 }
 
 // ListWorkspaceIDResets lists the workspace id resets since since, oldest
-// first. SQLite compares times as text, and these are stored in UTC, so since
+// first, with each workspace merged into another as one whose id became the
+// other's: what was written under it meanwhile is found the same way. SQLite compares times as text, and these are stored in UTC, so since
 // is read in it.
 func (r *repository) ListWorkspaceIDResets(ctx context.Context, since time.Time) ([]model.WorkspaceIDReset, error) {
 	out := []model.WorkspaceIDReset{}
-	err := r.conn(ctx).Where("reset_at >= ?", since.UTC()).Order("reset_at asc, old_id asc").Find(&out).Error
-	return out, err
+	if err := r.conn(ctx).Where("reset_at >= ?", since.UTC()).Find(&out).Error; err != nil {
+		return nil, err
+	}
+	var merged []model.MergedWorkspace
+	if err := r.conn(ctx).Select("other_id", "workspace_id", "user_id", "merged_at").Where("merged_at >= ?", since.UTC()).Find(&merged).Error; err != nil {
+		return nil, err
+	}
+	for _, m := range merged {
+		out = append(out, model.WorkspaceIDReset{OldID: m.OtherID, NewID: m.WorkspaceID, UserID: m.UserID, ResetAt: m.MergedAt})
+	}
+	slices.SortFunc(out, func(a, b model.WorkspaceIDReset) int {
+		return cmp.Or(a.ResetAt.Compare(b.ResetAt), cmp.Compare(a.OldID, b.OldID))
+	})
+	return out, nil
 }
 
 // ListAccountIDResets lists the account id resets since since, oldest first.
@@ -2957,13 +2970,9 @@ func (r *repository) SystemCreateCronRun(ctx context.Context, t model.Task) (boo
 		// scheduled, has no run. Read after the insert: a SQLite transaction
 		// that reads before it writes is refused while another writes.
 		var parent model.Task
-		if err := tx.Clauses(clause.Locking{Strength: "KEY SHARE"}).Select("id", "workspace_id").
+		if err := tx.Clauses(clause.Locking{Strength: "KEY SHARE"}).Select("id").
 			Where("id = ? AND status = ?", t.ParentID, "cron").Take(&parent).Error; err != nil {
 			return err
-		}
-		// Its workspace was merged since it was read.
-		if parent.WorkspaceID != t.WorkspaceID {
-			return ErrNotFound
 		}
 		created = true
 		return recordTaskStateTransition(tx, t, model.TaskStateNone, model.TaskStateFromStatus(t.Status))

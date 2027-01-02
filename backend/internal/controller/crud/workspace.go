@@ -255,11 +255,7 @@ func (c *controller) fileIDs(ctx context.Context, userID, workspaceID int64) []i
 			ids = append(ids, r.OldID)
 		}
 	}
-	merged, err := c.repository.MergedWorkspaceIDs(ctx, userID, 0)
-	if err != nil {
-		zlog.Warn().Err(err).Int64("workspaceID", workspaceID).Msg("could not read the merged workspaces: a file of one may stay")
-	}
-	return append(ids, merged...)
+	return ids
 }
 
 // ResetWorkspaceID gives a workspace a new id, the one way to revoke its MCP

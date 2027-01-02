@@ -475,7 +475,9 @@ type Host struct {
 	GitRepositories func(ctx context.Context, userID int64) []GitRepository
 	// WorkspaceIDResets are the workspace id resets since since, oldest
 	// first, which the server logs: an add-on that was not there for one,
-	// whose WorkspaceIDReset hook did not run, moves its rows by them.
+	// whose WorkspaceIDReset hook did not run, moves its rows by them. A
+	// workspace that an account's move merged into another is one too, whose
+	// NewID the add-on may have rows of already.
 	WorkspaceIDResets func(ctx context.Context, since time.Time) ([]WorkspaceIDReset, error)
 	// AccountIDResets are the account id resets since since, oldest first:
 	// an add-on that was not there for one, whose AccountIDReset hook did

@@ -220,7 +220,8 @@ func init() {
     `*Refusal`; `GitRepositories`, the repositories an account's own
     connections can push to, which a sync's page offers.
   - `WorkspaceIDResets`, the workspace id resets since a time, which the
-    server logs: an add-on that was not there for a reset, so whose
+    server logs, and the merges of an account's move, whose `NewID` may have
+    rows of yours already: an add-on that was not there for a reset, so whose
     `WorkspaceIDReset` hook did not run, moves its rows by them.
   - `Count`, one of the add-on's `Telemetry` actions, counted as the server's
     `addon` action under `<name>.<action>`, and stored under the id the

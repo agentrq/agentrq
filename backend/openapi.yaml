@@ -5219,12 +5219,12 @@ components:
           items:
             type: object
             properties:
-              id: { type: string, description: The workspace that was taken in, which is gone. }
+              id: { type: string, description: "The workspace that was taken in, which is gone." }
               workspaceId: { type: string }
               name: { type: string }
               mergedAt: { type: string, format: date-time }
               description: { type: string }
-              otherDescription: { type: string, description: What the one that was taken in was described as. }
+              otherDescription: { type: string, description: "What the one that was taken in was described as." }
               taken:
                 type: object
                 properties:

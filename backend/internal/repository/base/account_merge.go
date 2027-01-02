@@ -486,15 +486,10 @@ func (r *repository) ListMergedWorkspaces(ctx context.Context, userID int64) ([]
 	return out, err
 }
 
-// MergedWorkspaceIDs are the ids of those merged into the account's workspaces,
-// or into the one workspaceID where userID is 0. A file of theirs is kept under
-// them.
-func (r *repository) MergedWorkspaceIDs(ctx context.Context, userID, workspaceID int64) ([]int64, error) {
-	q := r.conn(ctx).Model(&model.MergedWorkspace{}).Where("user_id = ?", userID)
-	if userID == 0 {
-		q = r.conn(ctx).Model(&model.MergedWorkspace{}).Where("workspace_id = ?", workspaceID)
-	}
+// MergedWorkspaceIDs are the ids of those merged into the workspace, under which
+// a file of theirs is kept.
+func (r *repository) MergedWorkspaceIDs(ctx context.Context, workspaceID int64) ([]int64, error) {
 	ids := []int64{}
-	err := q.Order("other_id").Pluck("other_id", &ids).Error
+	err := r.conn(ctx).Model(&model.MergedWorkspace{}).Where("workspace_id = ?", workspaceID).Order("other_id").Pluck("other_id", &ids).Error
 	return ids, err
 }
