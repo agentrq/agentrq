@@ -104,6 +104,39 @@ func TestForkWorkspace_CopiesTheParent(t *testing.T) {
 	}
 }
 
+// Only a fork asked for as one made for a task is marked as such, and the marked
+// are what is listed as left.
+func TestForkWorkspace_MadeForATask(t *testing.T) {
+	for _, awaits := range []bool{false, true} {
+		env := newMachineTelemetryEnv(t)
+		env.repo.EXPECT().GetWorkspace(gomock.Any(), fkParent, testUserID).Return(parentWorkspace(), nil)
+		env.idgen.EXPECT().NextID().Return(fkFork)
+		env.repo.EXPECT().CreateWorkspace(gomock.Any(), gomock.Any()).DoAndReturn(
+			func(_ context.Context, m model.Workspace) (model.Workspace, error) {
+				if m.AwaitsTask != awaits {
+					t.Errorf("stored with AwaitsTask %v, want %v", m.AwaitsTask, awaits)
+				}
+				return m, nil
+			})
+		if _, err := env.controller.ForkWorkspace(context.Background(), entity.ForkWorkspaceRequest{UserID: testUserIDStr, WorkspaceID: fkParent, AwaitsTask: awaits}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestForksWithoutTheirTask(t *testing.T) {
+	env, before := newMachineTelemetryEnv(t), time.Now()
+	env.repo.EXPECT().ListForksAwaitingTask(gomock.Any(), before).Return([]model.Workspace{{ID: fkFork, UserID: testUserID, ForkOfID: fkParent}}, nil)
+	if got, err := env.controller.ForksWithoutTheirTask(context.Background(), before); err != nil || len(got) != 1 || got[0].ID != fkFork || got[0].UserID != testUserID {
+		t.Errorf("answered %+v, %v", got, err)
+	}
+	errDB := errors.New("database unavailable")
+	env.repo.EXPECT().ListForksAwaitingTask(gomock.Any(), before).Return(nil, errDB)
+	if _, err := env.controller.ForksWithoutTheirTask(context.Background(), before); !errors.Is(err, errDB) {
+		t.Errorf("error %v, want %v", err, errDB)
+	}
+}
+
 func TestForkWorkspace_TakesTheGivenName(t *testing.T) {
 	env := newMachineTelemetryEnv(t)
 	env.repo.EXPECT().GetWorkspace(gomock.Any(), fkParent, testUserID).Return(parentWorkspace(), nil)

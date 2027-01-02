@@ -60,6 +60,7 @@ func (c *controller) ForkWorkspace(ctx context.Context, req entity.ForkWorkspace
 	m.Name = name
 	m.WorkingDirectory = ""
 	m.ForkOfID = parent.ID
+	m.AwaitsTask = req.AwaitsTask
 
 	created, err := c.repository.CreateWorkspace(ctx, m)
 	if errors.Is(err, base.ErrWorkspaceArchived) {
@@ -81,6 +82,20 @@ func (c *controller) ForkWorkspace(ctx context.Context, req entity.ForkWorkspace
 	w := modelMapper.FromWorkspaceModelToWorkspaceEntity(created)
 	w.ForkOf = &entity.WorkspaceRef{ID: parent.ID, Name: parent.Name}
 	return &entity.ForkWorkspaceResponse{Workspace: w}, nil
+}
+
+// ForksWithoutTheirTask lists the forks made for a task before a time that
+// never got it, of every account.
+func (c *controller) ForksWithoutTheirTask(ctx context.Context, before time.Time) ([]entity.Workspace, error) {
+	rows, err := c.repository.ListForksAwaitingTask(ctx, before)
+	if err != nil {
+		return nil, err
+	}
+	forks := make([]entity.Workspace, len(rows))
+	for i, m := range rows {
+		forks[i] = modelMapper.FromWorkspaceModelToWorkspaceEntity(m)
+	}
+	return forks, nil
 }
 
 // notKebab is what kebab-case turns into a single hyphen, as the web app's

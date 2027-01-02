@@ -109,6 +109,9 @@ type Repository interface {
 	MoveWorkspace(ctx context.Context, id, from, to int64, check AccountCheck, body func(taskID int64, body string) string) (model.MovedWorkspace, error)
 	// ListForks lists a parent's forks; CountForks counts them.
 	ListForks(ctx context.Context, parentID, userID int64) ([]model.Workspace, error)
+	// ListForksAwaitingTask lists every account's forks made for a task before
+	// a time, that never got it and hold no other.
+	ListForksAwaitingTask(ctx context.Context, before time.Time) ([]model.Workspace, error)
 	CountForks(ctx context.Context, parentID, userID int64) (int64, error)
 	// CountUnfinishedTasks counts, per workspace, the tasks that would keep
 	// a fork from merging. Workspaces with none are absent from the map.
@@ -961,6 +964,15 @@ func (r *repository) SetWorkingDirectory(ctx context.Context, id, userID int64, 
 	return r.conn(ctx).Model(&model.Workspace{}).
 		Where("id = ? AND user_id = ?", id, userID).
 		Updates(map[string]any{"working_directory": dir, "updated_at": time.Now()}).Error
+}
+
+func (r *repository) ListForksAwaitingTask(ctx context.Context, before time.Time) ([]model.Workspace, error) {
+	var forks []model.Workspace
+	err := r.conn(ctx).Where("fork_of_id <> 0 AND awaits_task = ?", true).
+		Where("NOT EXISTS (SELECT 1 FROM tasks WHERE tasks.workspace_id = workspaces.id)").
+		Order("id").Find(&forks).Error
+	// Compared here: SQLite compares times as text, whatever their zones.
+	return slices.DeleteFunc(forks, func(w model.Workspace) bool { return !w.CreatedAt.Before(before) }), err
 }
 
 func (r *repository) ListForks(ctx context.Context, parentID, userID int64) ([]model.Workspace, error) {
@@ -2225,6 +2237,11 @@ func (r *repository) updateTask(ctx context.Context, t model.Task, columns []str
 		}
 		if prev.WorkspaceID != res.WorkspaceID {
 			if err := ownedStill(tx, res.UserID, res.WorkspaceID); err != nil {
+				return err
+			}
+			// A fork made for it is one like any other from here on.
+			if err := tx.Model(&model.Workspace{}).Where("id = ? AND awaits_task = ?", res.WorkspaceID, true).
+				UpdateColumn("awaits_task", false).Error; err != nil {
 				return err
 			}
 			// A moved task takes its history with it.

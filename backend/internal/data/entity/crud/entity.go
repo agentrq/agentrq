@@ -350,6 +350,9 @@ type (
 		WorkspaceID int64
 		// Name is optional; blank means "<parent>-fork".
 		Name string
+		// AwaitsTask marks a fork made for a task that is moved there next. One
+		// that never gets it is taken back.
+		AwaitsTask bool
 	}
 
 	ForkWorkspaceResponse struct {

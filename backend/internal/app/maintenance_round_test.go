@@ -15,4 +15,5 @@ import (
 func TestNoRoundAsTheServerStopsInMaintenance(t *testing.T) {
 	writepasstest.NoRound(t, func(ctx context.Context) { sweepMachines(ctx, nil) })
 	writepasstest.NoRound(t, func(ctx context.Context) { sweepPano(ctx, nil) })
+	writepasstest.NoRound(t, func(ctx context.Context) { sweepForks(ctx, nil) })
 }

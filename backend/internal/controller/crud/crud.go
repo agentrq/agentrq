@@ -428,6 +428,9 @@ type WorkspaceController interface {
 	UpdateWorkspace(ctx context.Context, req entity.UpdateWorkspaceRequest) (*entity.UpdateWorkspaceResponse, error)
 	AllowWorkspaceTool(ctx context.Context, req entity.AllowWorkspaceToolRequest) ([]string, error)
 	ForkWorkspace(ctx context.Context, req entity.ForkWorkspaceRequest) (*entity.ForkWorkspaceResponse, error)
+	// ForksWithoutTheirTask lists every account's forks that were made for a task
+	// before a time and never got it.
+	ForksWithoutTheirTask(ctx context.Context, before time.Time) ([]entity.Workspace, error)
 	CheckForkMerge(ctx context.Context, req entity.MergeForkRequest) error
 	MergeFork(ctx context.Context, req entity.MergeForkRequest) (*entity.MergeForkResponse, error)
 	RecordForkDirectory(ctx context.Context, req entity.RecordForkDirectoryRequest) error

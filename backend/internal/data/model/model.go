@@ -37,6 +37,9 @@ type (
 		// ForkOfID is the workspace this one is a fork of; zero when it is
 		// not a fork. Forks are one level deep.
 		ForkOfID int64 `gorm:"index:idx_workspaces_fork_of_id;default:0"`
+		// AwaitsTask is set on a fork the server made by itself for a task, until
+		// that task is in it. A fork a person made never has it.
+		AwaitsTask bool `gorm:"not null;default:false"`
 		// MovedAt is when it last came from another account; nil for never.
 		MovedAt *time.Time
 	}
