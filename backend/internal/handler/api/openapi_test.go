@@ -64,6 +64,7 @@ func registeredRoutes(t *testing.T) map[string]bool {
 
 	h.registerPublicAuthRoutes()
 	h.registerSentryRoutes()
+	h.registerVersionRoutes()
 	h.registerProtectedAuthRoutes()
 	if err := h.registerWorkspaceRoutes(); err != nil {
 		t.Fatalf("registerWorkspaceRoutes: %v", err)

@@ -1255,6 +1255,7 @@ func New(cfg Config) (*App, error) {
 		SignUpURL:         cfg.Account.SignUpURL,
 		PrivacyURL:        cfg.App.PrivacyURL,
 		Sentry:            frontendSentry(cfg.SentryFrontend, cfg.ConfigSvc),
+		Version:           svclog.ServiceVersion(cfg.ConfigSvc.Version(), licensed),
 		Router:            apiGroup,
 		Root:              fiberApp,
 		SlackCtrl:         slackCtrl,

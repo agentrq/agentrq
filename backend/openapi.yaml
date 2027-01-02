@@ -43,6 +43,7 @@ tags:
   - name: Telemetry
   - name: Browser
   - name: Streaming
+  - name: Server
 
 paths:
   # ── Auth ────────────────────────────────────────────────────────────────────
@@ -4472,6 +4473,33 @@ paths:
         '400': { description: 'Bad browser id, or not a WebSocket upgrade' }
         '401': { description: Missing or invalid ticket }
 
+  # ── Server ──────────────────────────────────────────────────────────────────
+  /version:
+    get:
+      tags: [Server]
+      summary: Which build the server runs
+      description: |
+        One value for the whole server, the same as `service.version` in its
+        log. It changes only when the server restarts.
+
+        **Ask at most once per hour.** The answer may be kept that long, as its
+        `Cache-Control` says.
+      responses:
+        '200':
+          description: OK
+          headers:
+            Cache-Control:
+              required: true
+              schema: { type: string, enum: ['private, max-age=3600'] }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ServerVersion' }
+        '401':
+          description: Not authenticated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SimpleError' }
+
   # ── Streaming ───────────────────────────────────────────────────────────────
   /events/stream:
     get:
@@ -4754,6 +4782,15 @@ components:
         are live; each operation above names which one it returns.
       properties:
         error: { type: string }
+
+    ServerVersion:
+      type: object
+      required: [version]
+      properties:
+        version:
+          type: string
+          description: The agentrq-pro release when the server runs licensed under one, AgentRQ's version, and the short commit it was built from, joined by hyphens with one leading `v`. The first and the last are left out when there is none, as in `v0.27.13-1a2b3c4` without agentrq-pro.
+          example: v0.3.5-0.27.13-1a2b3c4
 
     AuthenticatedUser:
       type: object
