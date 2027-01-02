@@ -270,14 +270,18 @@ func ownedStill(tx *gorm.DB, userID, workspaceID int64, tasks ...int64) error {
 	} else {
 		q = q.Where("id = ? OR id IN (SELECT workspace_id FROM tasks WHERE id IN ?)", workspaceID, tasks)
 	}
-	var owners []int64
-	if err := q.Order("id").Pluck("user_id", &owners).Error; err != nil {
+	var held []model.Workspace
+	if err := q.Select("id", "user_id").Order("id").Find(&held).Error; err != nil {
 		return err
 	}
-	if slices.ContainsFunc(owners, func(owner int64) bool { return owner != userID }) {
-		return ErrNotFound
+	there := false
+	for _, w := range held {
+		if w.UserID != userID {
+			return ErrNotFound
+		}
+		there = there || w.ID == workspaceID
 	}
-	if len(owners) > 0 {
+	if there {
 		return nil
 	}
 	// Merged into another since: what was written would be in none.
