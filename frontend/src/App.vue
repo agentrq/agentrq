@@ -147,7 +147,7 @@
         </div>
 
         <!-- The shell parts' switches, such as Me | Team; see shellParts.js. -->
-        <component :is="part.switcher" v-for="part in switchers" :key="part.name"
+        <ShellPart :is="part.switcher" v-for="part in switchers" :key="part.name"
                    class="px-2 mt-3" :collapsed="isCollapsed && !isMobileMenuOpen" />
         <!-- On a server without teams, core's own Me | Team, its Team side a
              note on AgentRQ Pro; see proEntries.js. -->
@@ -157,8 +157,8 @@
           <!-- A closed account can use none of these: each would send it to
                the add-on's page. A page mode's own sidebar, such as a team's,
                takes yours' place. -->
-          <template v-if="closedAccount" />
-          <component :is="modeParts.sidebar" v-else-if="modeParts.sidebar" :expanded="!isCollapsed || isMobileMenuOpen" :show-tooltip="showTooltip" :hide-tooltip="hideTooltip" />
+          <template v-if="closedAccount || menuUnknown" />
+          <ShellPart :is="modeParts.sidebar" v-else-if="modeParts.sidebar" :expanded="!isCollapsed || isMobileMenuOpen" :show-tooltip="showTooltip" :hide-tooltip="hideTooltip" />
           <template v-else>
           <div v-if="!isCollapsed || isMobileMenuOpen" class="p-2 border-gray-200/50 dark:border-zinc-600/50">
             <span class="text-[11px] font-medium text-gray-500 dark:text-zinc-400">Overview</span>
@@ -510,7 +510,7 @@
             <component :is="Component" :key="pageKey(page)" class="grow flex flex-col min-h-0 min-w-0" />
           </router-view>
         </div>
-        <component :is="modeParts.bar" v-if="modeParts.bar" />
+        <ShellPart :is="modeParts.bar" v-if="modeParts.bar" />
       </div>
     </main>
 
@@ -619,6 +619,7 @@ import ProProjectsRow from './components/ProProjectsRow.vue'
 import ProTeamSwitch from './components/ProTeamSwitch.vue'
 import { PROJECTS_ENTRY, TEAMS_ENTRY, proEntryShown } from './proEntries'
 import { usePageMode } from './composables/usePageMode'
+import { ShellPart, useAddressRoute } from './composables/useAddressRoute'
 import { stripMode } from './pageModes'
 import { shellPartsOn, shellSignInPaths } from './shellParts'
 import { MACHINE_ICON, WORKSPACE_ICON } from './utils/icons'
@@ -1430,7 +1431,8 @@ function stopShell() {
 
 // The page mode on screen (pageModes.js), such as a team's, and the shell
 // parts (shellParts.js) of the add-ons that are on and of core's own code.
-const { mode: pageMode, inMode, readOnly: modeReadOnly, link: modeLink, workspaces: modeWorkspaces } = usePageMode()
+const { address, undecided } = useAddressRoute()
+const { mode: pageMode, inMode, readOnly: modeReadOnly, link: modeLink, workspaces: modeWorkspaces } = usePageMode(address)
 const partsOn = computed(() => shellPartsOn((user.value?.addons) || []))
 // The mode's own parts, while its add-on is on: off, its pages show the
 // not-found page, as an unknown path does, and the shell stays your own.
@@ -1438,6 +1440,10 @@ const modeParts = computed(() => {
   const mode = pageMode.value
   return mode && (!mode.addOn || (user.value?.addons || []).includes(mode.addOn)) ? (mode.parts || {}) : {}
 })
+// No menu yet, as yours would lead out of the team: on a page of an add-on's
+// mode until the user is read, who says whether that add-on is on, and on the
+// home page until it is known where it leads.
+const menuUnknown = computed(() => undecided.value || (!user.value && !!pageMode.value?.addOn))
 // None for a closed account: what they switch to is refused it.
 const switchers = computed(() => (closedAccount.value ? [] : partsOn.value.filter((p) => p.switcher)))
 // The Pro entries, on a server that has no such add-on, on or off.

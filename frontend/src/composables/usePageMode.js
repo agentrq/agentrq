@@ -14,10 +14,10 @@ function location(to) {
 
 /**
  * The page mode on screen (see pageModes.js): null out of every mode, where
- * a page is your own work's. The mode's reads are bound to its key.
+ * a page is your own work's. The mode's reads are bound to its key. `route`
+ * is the shell's (useAddressRoute), which is drawn before the first page.
  */
-export function usePageMode() {
-  const route = useRoute();
+export function usePageMode(route = useRoute()) {
   // Each mode's setup, now: a page's setup is the only time it may run.
   const used = Object.fromEntries(pageModes().map((m) => [m.name, m.use ? m.use() : {}]));
   const at = computed(() => pageModeAt(route.path));
