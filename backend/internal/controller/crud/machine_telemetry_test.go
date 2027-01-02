@@ -55,6 +55,14 @@ func newMachineTelemetryEnv(t *testing.T) *machineTelemetryEnv {
 
 	repo.EXPECT().AgentTokenNumber(gomock.Any(), gomock.Any()).Return(int64(0), nil).AnyTimes()
 
+	repo.EXPECT().EndAccountExport(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+	if AccountMaxExportsPerDay == 0 {
+		// Kept while the file is written, and forgotten: nothing is counted.
+		idgen.EXPECT().NextID().Return(int64(77)).AnyTimes()
+		repo.EXPECT().RecordAccountExport(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+		repo.EXPECT().ForgetAccountExport(gomock.Any(), int64(77)).Return(nil).AnyTimes()
+	}
+
 	return &machineTelemetryEnv{
 		controller: New(Params{IDGen: idgen, Repository: repo, PubSub: psSvc}),
 		repo:       repo,

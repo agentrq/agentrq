@@ -39,7 +39,7 @@ var userIDTables = []any{
 	&model.SiteShare{}, &model.SiteShareEnd{}, &model.SiteBrowser{}, &model.EnrolmentCode{}, &model.Session{}, &model.ForkFolder{}, &model.Machine{},
 	&model.WorkspaceIDReset{}, &model.HookDelivery{}, &model.HookRegistration{}, &model.Hook{}, &model.AgentNote{},
 	&model.Telemetry{}, &model.HourlyTelemetry{}, &model.DailyTelemetry{}, &model.MonthlyTelemetry{},
-	&model.AgentTokenNumber{}, &model.AccountLeaver{},
+	&model.AgentTokenNumber{}, &model.AccountLeaver{}, &model.AccountMove{},
 }
 
 // childRows are the tables whose rows name their account through another row,
@@ -101,6 +101,10 @@ func (r *repository) DeleteAccount(ctx context.Context, userID int64, at time.Ti
 		if err != nil {
 			return err
 		}
+		// Its agents are being stopped, and all it has is about to go.
+		if err := heldForMove(tx, userID); err != nil {
+			return err
+		}
 		// The row is the only one that names the picture.
 		if err := keepFiles(tx, at, map[string][]string{model.FileStoreAvatars: {storage.AvatarKey(u.ID, u.Picture)}}); err != nil {
 			return err
@@ -144,6 +148,9 @@ func (r *repository) ClearDeletedAccount(ctx context.Context, userID int64, at t
 		return model.DeletedAccount{}, err
 	}
 	deleted.ClearedAt = &at
+	if err := r.settleMoves(ctx, userID); err != nil {
+		return model.DeletedAccount{}, err
+	}
 	return r.clearing(ctx, userID, func(tx *gorm.DB) (model.DeletedAccount, error) {
 		// Held by its write, so two at once do not lock each other's rows.
 		if err := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "user_id"}}, DoUpdates: clause.AssignmentColumns([]string{"cleared_at"})}).
@@ -169,12 +176,18 @@ func (r *repository) ClearDeletedAccount(ctx context.Context, userID int64, at t
 // it deletes what was written since. It is ErrNotFound for an account that is
 // not there or deleted, and touches nothing.
 func (r *repository) EmptyAccount(ctx context.Context, userID int64, at time.Time, stillDue AccountCheck) (model.DeletedAccount, error) {
+	if err := r.settleMoves(ctx, userID); err != nil {
+		return model.DeletedAccount{}, err
+	}
 	return r.clearing(ctx, userID, func(tx *gorm.DB) (model.DeletedAccount, error) {
 		// Held, so it is not deleted meanwhile.
 		if err := r.accounts().Lock(tx, userID); err != nil {
 			return model.DeletedAccount{}, err
 		}
 		if _, err := r.accounts().Get(tx, userID); err != nil {
+			return model.DeletedAccount{}, err
+		}
+		if err := settled(tx, userID); err != nil {
 			return model.DeletedAccount{}, err
 		}
 		if err := stillDue(tx); err != nil {

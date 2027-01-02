@@ -344,3 +344,42 @@ func TestPGFailures(t *testing.T) {
 		}
 	})
 }
+
+// A table of an older release gets the column, and a holder that knows of an
+// account's move is told from one that does not: whichever took the number last.
+func TestPGMigrateSaysWhoKnowsOfAMove(t *testing.T) {
+	db, repo := migrated(t)
+	exec(t, db, "ALTER TABLE cluster_node_leases DROP COLUMN moves_token")
+	older := "INSERT INTO cluster_node_leases (node, holder, token, expires_at) VALUES (7, 'h', ?, now() - interval '1 day') " +
+		"ON CONFLICT (node) DO UPDATE SET token = EXCLUDED.token, expires_at = EXCLUDED.expires_at"
+	exec(t, db, older, "one")
+	for range 2 {
+		if err := Migrate(db); err != nil {
+			t.Fatal(err)
+		}
+	}
+	knows := func() (knows bool) {
+		t.Helper()
+		if err := db.Raw("SELECT moves_token IS NOT DISTINCT FROM token FROM cluster_node_leases WHERE node = 7").Scan(&knows).Error; err != nil {
+			t.Fatal(err)
+		}
+		return knows
+	}
+	if knows() {
+		t.Error("an older holder is taken for one that knows")
+	}
+	inClaim(t, repo, func(tx Tx) error {
+		got, err := tx.Take(context.Background(), lease(7, "h"), time.Minute, time.Minute)
+		if !got {
+			t.Error("the number was not taken")
+		}
+		return err
+	})
+	if !knows() {
+		t.Error("a holder that knows is taken for an older one")
+	}
+	exec(t, db, older, "two")
+	if knows() {
+		t.Error("an older one that took the number since is taken for one that knows")
+	}
+}

@@ -200,6 +200,28 @@ func writeTaskLatencyRollups(db *gorm.DB, table string, rows []model.TaskLatency
 	return db.Table(table).Clauses(conflict).CreateInBatches(&rows, 500).Error
 }
 
+// addTaskLatencyRollups adds rows, another account's, to what table has of
+// the account to for the same period, workspace and metric.
+func addTaskLatencyRollups(tx *gorm.DB, table string, rows []model.TaskLatencyRollup, to int64) error {
+	sums := make([]model.TaskLatencyRollup, 0, len(rows))
+	for _, row := range rows {
+		stats := tasklatency.Decode(row.Count, row.Sum, row.Min, row.Max, row.Histogram)
+		var into []model.TaskLatencyRollup
+		if err := tx.Table(table).Where("period_start = ? AND user_id = ? AND workspace_id = ? AND metric = ?", row.PeriodStart, to, row.WorkspaceID, row.Metric).
+			Find(&into).Error; err != nil {
+			return err
+		}
+		for _, has := range into {
+			stats.Merge(tasklatency.Decode(has.Count, has.Sum, has.Min, has.Max, has.Histogram))
+		}
+		sums = append(sums, model.TaskLatencyRollup{
+			PeriodStart: row.PeriodStart, UserID: to, WorkspaceID: row.WorkspaceID, Metric: row.Metric,
+			Count: stats.Count, Sum: stats.Sum, Min: stats.Min, Max: stats.Max, Histogram: tasklatency.EncodeHist(stats.Hist),
+		})
+	}
+	return writeTaskLatencyRollups(tx, table, sums, true)
+}
+
 // moveTaskLatencyRollups gives a workspace's latency rollups to another,
 // inside tx. Each row is merged into the other's row for the same period,
 // user and metric, since the workspace is part of the unique key and a

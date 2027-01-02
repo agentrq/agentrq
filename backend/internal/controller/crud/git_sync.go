@@ -862,6 +862,10 @@ func (c *controller) gitSnapshot(ctx context.Context, row model.WorkspaceGitSync
 	// gitLegacyBy's, which now gives what the server pushed before add-ons
 	// took part.
 	snap.Own, snap.Legacy = []string{ownSkills, ownMemory}, c.gitLegacyBy
+	if row.FormerUserID != 0 {
+		former := c.AccountName(row.FormerUserID)
+		snap.Own = append(snap.Own, gitsync.Folder+"/skills/"+former, gitMemoryDir(former, row.WorkspaceID))
+	}
 	return snap, digest, err
 }
 

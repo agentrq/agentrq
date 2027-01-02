@@ -45,6 +45,9 @@ func (r *repository) CreateAccountImportJob(ctx context.Context, j model.Account
 		if err := r.lockAccount(tx, j.UserID); err != nil {
 			return err
 		}
+		if err := settled(tx, j.UserID); err != nil {
+			return err
+		}
 		active, err := hasAccountImportJob(tx, FileOf{UserID: j.UserID, Kind: j.Kind, ThingID: j.ThingID})
 		if err != nil || active {
 			return err

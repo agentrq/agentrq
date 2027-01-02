@@ -234,7 +234,7 @@ AgentRQ follows a decoupled service-oriented architecture:
 ### Desktop (Rust / GPUI)
 - **Native app**: written in Rust and drawn with GPUI, in [agentrq/agentrq-desktop](https://github.com/agentrq/agentrq-desktop). Only attachment previews and the side panel browser use web content.
 - **Native notifications**: agent activity reaches you while the window is in the background, with an unread count on the Dock and a dot on the tray icon.
-- **Tray, global shortcut, deep links**: `Cmd/Ctrl+Shift+N` from anywhere, and `agentrq-tauri://` URLs that open the app at a specific task.
+- **Tray, global shortcut, deep links**: `Cmd/Ctrl+Shift+N` from anywhere, and links that open the app at a specific task.
 - **Updates**: checks in the background, and installs a signed update when you choose **Update now**. The `.deb` is updated by installing the newer one.
 
 ## 💻 Desktop App

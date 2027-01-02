@@ -116,6 +116,9 @@ Each line says what the note will stop you getting wrong.
   why, why a new table must be cleared with its account, why the server never
   makes or drops an earlier release's `users` table, and what stops a deleted
   account's tokens.
+- **[Moving an account](docs/agents/account-move.md)** — everything of one
+  account given to another. Why it is three steps, which list a new table
+  goes in, and why nothing may start an agent without asking it.
 - **[Importing an account's data](docs/agents/account-import.md)** — read
   before changing the export's shape too. Why the file is never believed, why
   its body never reaches Fiber, what holds an import within a small server's

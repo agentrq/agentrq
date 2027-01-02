@@ -97,7 +97,7 @@ func TestStaleSessions(t *testing.T) {
 func TestStaleSessionsAfterTheEncryptionKeyChanged(t *testing.T) {
 	forEachDB(t, func(t *testing.T, db *gorm.DB, repo Repository) {
 		ctx := context.Background()
-		if err := db.AutoMigrate(&model.Session{}); err != nil {
+		if err := db.AutoMigrate(&model.Session{}, &model.AccountMove{}); err != nil {
 			t.Fatal(err)
 		}
 		now := time.Now().UTC()
@@ -141,7 +141,7 @@ func TestStaleSessionsAfterTheEncryptionKeyChanged(t *testing.T) {
 func TestStaleSessionsAfterTheEncryptionKeyAndTheSecretChanged(t *testing.T) {
 	forEachDB(t, func(t *testing.T, db *gorm.DB, repo Repository) {
 		ctx := context.Background()
-		if err := db.AutoMigrate(&model.Session{}); err != nil {
+		if err := db.AutoMigrate(&model.Session{}, &model.AccountMove{}); err != nil {
 			t.Fatal(err)
 		}
 		var rows []model.Session
@@ -243,7 +243,7 @@ func TestClaimRestart(t *testing.T) {
 
 func claimRestart(t *testing.T, db *gorm.DB, repo Repository) {
 	ctx := context.Background()
-	if err := db.AutoMigrate(&model.Session{}); err != nil {
+	if err := db.AutoMigrate(&model.Session{}, &model.AccountMove{}); err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()

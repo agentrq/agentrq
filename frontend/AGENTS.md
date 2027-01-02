@@ -60,12 +60,13 @@ This document outlines the core design principles and UI patterns to ensure cons
 
 - **One route table**: routes, the auth guard, the `v-click-outside` directive and the pinia
   setup all live in `src/app.js`, exported as `createAgentRQApp({ history, platform })`.
-  `src/main.js` (browser) and `desktop/src/renderer/main.js` are thin bootstraps that call it.
-- **Never add a route anywhere else.** The desktop app mounts this same table, so a second
-  copy would silently let the two builds drift apart. Add the route in `src/app.js` and both
-  applications get it.
-- **Platform-specific behavior**: read `usePlatformStore()` (`platform`, `isDesktop`, `isWeb`)
-  rather than sniffing the user agent or probing for `window.agentrq`. That store is the
-  supported seam for an affordance only one build can offer.
+  `src/main.js` is a thin bootstrap that calls it.
+- **Never add a route anywhere else.** The desktop app is native Rust and runs none of this
+  code, but its tests compare its own routes with this table, so a route added elsewhere is
+  one nobody there learns of.
+- **`usePlatformStore().isDesktop` is true in no current app.** It is left from the desktop
+  app that ran this code, and the native one is still compared with it. Build nothing new on
+  it: a desktop feature goes in agentrq/agentrq-desktop
+  (see [the desktop note](../docs/agents/desktop.md)).
 - **Browser-only concerns** — the base path the backend injects, the service worker — belong
-  in `src/main.js`, not in the shared factory. The desktop build has its own answers for both.
+  in `src/main.js`, not in the shared factory, which agentrq-desktop's comparisons start too.

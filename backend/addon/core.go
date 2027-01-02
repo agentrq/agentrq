@@ -92,6 +92,13 @@ type Hooks struct {
 	// something the account it left keeps, such as a team. Each fork that moves
 	// with its parent runs it too, after the parent.
 	WorkspaceMoved func(tx *gorm.DB, workspaceID, fromUserID, toUserID int64) error
+	// AccountMoved follows everything of an account to another, once the
+	// server's own rows name that one: give it the add-on's rows the account
+	// owns, and delete those that join them to something other people of the
+	// account it left keep, such as a team. What says who the person is and
+	// what they belong to, such as their memberships, stays. WorkspaceMoved
+	// does not run for the workspaces that go along.
+	AccountMoved func(tx *gorm.DB, fromUserID, toUserID int64) error
 	// AccountEmptied deletes what the add-on keeps that the account userID
 	// owns, as Host.EmptyAccount empties it at at. The account stays, so keep
 	// what says who the person is and what they belong to, such as their
