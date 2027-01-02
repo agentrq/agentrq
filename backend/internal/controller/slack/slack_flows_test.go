@@ -1182,6 +1182,33 @@ func TestHandleSlackEventTellsTheAgentItReopenedTheTask(t *testing.T) {
 	}
 }
 
+// takesTasks is a fork for every task, or for none.
+type takesTasks bool
+
+func (f takesTasks) Take(_ context.Context, _ string, t entity.Task) (entity.Task, bool) {
+	return t, bool(f)
+}
+
+// A reply that resumed a task given a fork is not pushed to the busy agent.
+func TestHandleSlackEventLeavesAForkedTaskToItsFork(t *testing.T) {
+	for _, taken := range []bool{true, false} {
+		f := newFlowFixture(t)
+		f.crud.replyToTaskFunc = func(context.Context, entity.ReplyToTaskRequest) (*entity.ReplyToTaskResponse, error) {
+			return &entity.ReplyToTaskResponse{Resumed: true}, nil
+		}
+		f.expectMentionThread(authorizedLink(t, 42), nil)
+		f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(model.Workspace{ID: 42, UserID: 100}, nil)
+		c := f.controller()
+		c.taskForks = takesTasks(taken)
+		if err := c.HandleSlackEvent(context.Background(), mention("go on", "1.1")); err != nil {
+			t.Fatal(err)
+		}
+		if pushed := f.mcp.pushed != ""; pushed == taken {
+			t.Errorf("taken %v, pushed %q", taken, f.mcp.pushed)
+		}
+	}
+}
+
 func TestHandleSlackEventTellsTheAgentAboutTheFilesItSaved(t *testing.T) {
 	f := newFlowFixture(t)
 	f.slack.files = map[string]string{"https://files.slack.com/shot": "png"}

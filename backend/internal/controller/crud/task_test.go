@@ -1311,13 +1311,16 @@ func TestReplyToTask_Success(t *testing.T) {
 // A task assigned to the human keeps any status: it changes only by hand.
 // A text response with nothing in it posts no message and changes nothing.
 func TestMessage_ResumesTheTask(t *testing.T) {
-	// Each says whether the message reopened the task.
+	// Each says whether the message reopened the task, and sets whether it
+	// resumed it.
+	resumed := false
 	send := map[string]func(c Controller, text string) (bool, error){
 		"reply": func(c Controller, text string) (bool, error) {
 			rs, err := c.ReplyToTask(context.Background(), entity.ReplyToTaskRequest{WorkspaceID: 1, TaskID: 10, Text: text, UserID: testUserIDStr})
 			if err != nil {
 				return false, err
 			}
+			resumed = rs.Resumed
 			return rs.Reopened, nil
 		},
 		"respond": func(c Controller, text string) (bool, error) {
@@ -1325,6 +1328,7 @@ func TestMessage_ResumesTheTask(t *testing.T) {
 			if err != nil {
 				return false, err
 			}
+			resumed = rs.Resumed
 			return rs.Reopened, nil
 		},
 	}
@@ -1385,6 +1389,9 @@ func TestMessage_ResumesTheTask(t *testing.T) {
 					}
 					if reopened != (byAgent && from == "completed") {
 						t.Errorf("reopened = %v, want it only for the agent's completed task", reopened)
+					}
+					if resumed != (from != want) {
+						t.Errorf("resumed = %v, want it only for a task put back to ongoing", resumed)
 					}
 				})
 			}

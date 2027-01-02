@@ -91,14 +91,22 @@ var notKebab = regexp.MustCompile(`[^a-z0-9]+`)
 // kebab-case, like every workspace name, cut so it still fits.
 func forkName(parent string) string {
 	const suffix = "-fork"
-	base := strings.Trim(notKebab.ReplaceAllString(strings.ToLower(parent), "-"), "-")
-	if keep := maxWorkspaceNameRunes - len(suffix); len(base) > keep {
-		base = strings.TrimRight(base[:keep], "-") // ASCII only, so bytes are runes
-	}
+	base := kebabName(parent, maxWorkspaceNameRunes-len(suffix))
 	if base == "" {
 		return "fork"
 	}
 	return base + suffix
+}
+
+// KebabName is a name as a workspace may have it, blank when nothing is left.
+func KebabName(name string) string { return kebabName(name, maxWorkspaceNameRunes) }
+
+func kebabName(name string, keep int) string {
+	kebab := strings.Trim(notKebab.ReplaceAllString(strings.ToLower(name), "-"), "-")
+	if len(kebab) > keep {
+		kebab = strings.TrimRight(kebab[:keep], "-") // ASCII only, so bytes are runes
+	}
+	return kebab
 }
 
 // MergeFork moves every task of a fork back into its parent and removes the

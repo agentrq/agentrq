@@ -35,6 +35,8 @@ type (
 		Text string
 		// Reopened says the reply put a completed task back to ongoing.
 		Reopened bool
+		// Resumed says it put a blocked, completed or rejected one back.
+		Resumed bool
 	}
 )
 

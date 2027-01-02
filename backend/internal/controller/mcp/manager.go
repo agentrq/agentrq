@@ -583,6 +583,33 @@ func (m *Manager) IsAgentConnectedAs(workspaceID int64, agent string) bool {
 	return false
 }
 
+// HasRoomFor is WorkspaceServer.HasRoomFor; a workspace with no server has room.
+func (m *Manager) HasRoomFor(ctx context.Context, workspaceID int64, userID string, taskID int64) bool {
+	srv := m.Get(workspaceID, userID)
+	return srv == nil || srv.HasRoomFor(ctx, taskID)
+}
+
+// OfferNextTask is WorkspaceServer.OfferNextTask.
+func (m *Manager) OfferNextTask(ctx context.Context, workspaceID int64, userID string) {
+	if srv := m.Get(workspaceID, userID); srv != nil {
+		srv.OfferNextTask(ctx)
+	}
+}
+
+// CloseMovedTurn closes what a turn between two connections left open on a
+// task moved from one workspace to another, nil for none. One an agent is
+// still on is its own to end.
+func (m *Manager) CloseMovedTurn(ctx context.Context, from, to int64, userID string, t *agentlink.CutTurn) {
+	if t == nil {
+		return
+	}
+	left, now := m.Get(from, userID), m.Get(to, userID)
+	if now == nil || left != nil && left.RunsTask(t.TaskID) {
+		return
+	}
+	now.CloseCutTurn(ctx, *t, true)
+}
+
 // Agents lists every agent attached to the workspace, none when no server
 // runs for it.
 func (m *Manager) Agents(workspaceID int64) []agentlink.AgentState {

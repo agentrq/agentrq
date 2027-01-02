@@ -373,6 +373,14 @@ export function useQueuedMessages({ target, storage = globalThis.localStorage, o
     return items.find((m) => !stuck(m));
   }
 
+  /** Take what is not on its way along to where its task has moved. */
+  function carry(to) {
+    const moving = queued.value.filter((m) => !underWay(m));
+    if (!moving.length) return;
+    update(loadedKey, (items) => items.filter((m) => !moving.some((o) => o.key === m.key)));
+    update(queueStorageKey(to.workspaceId, to.taskId), (items) => [...items, ...moving]);
+  }
+
   /** Drop what the thread shows has arrived. */
   function settle(to, messages) {
     if (!messages) return;
@@ -439,7 +447,7 @@ export function useQueuedMessages({ target, storage = globalThis.localStorage, o
     }
   }
 
-  return { queued, underWay, enqueue, edit, remove, promote, hold, next, put, settle, send };
+  return { queued, underWay, enqueue, edit, remove, promote, hold, next, put, carry, settle, send };
 }
 
 /** Whether a failed Stop says nothing was stopped: with the answer lost, or a

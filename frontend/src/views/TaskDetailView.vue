@@ -1429,6 +1429,7 @@ const {
   hold: holdQueued,
   next: nextQueued,
   put: putMessage,
+  carry: carryQueued,
   settle: settleQueue,
   send: sendMessage,
 } = useQueuedMessages({
@@ -2352,11 +2353,19 @@ async function load({ again = false, catchUp = false } = {}) {
 // by its id alone, so one you moved is opened where it is now.
 async function followMove() {
   if (!pageMode.inMode.value) return;
-  const { path, query } = route;
+  const { path } = route;
   const moved = await pageMode.getTask(taskId.value).catch(() => null);
-  const to = moved?.task.workspaceId;
-  if (!to || to === workspaceId.value || route.path !== path) return;
-  router.replace({ path: path.replace(`/${workspaceId.value}/`, `/${to}/`), query });
+  if (route.path === path) openIn(moved?.task.workspaceId);
+}
+
+// The task on screen, opened in the workspace it has moved to.
+let movedTo = '';
+function openIn(to) {
+  if (!to || to === workspaceId.value) return false;
+  movedTo = to;
+  carryQueued({ workspaceId: to, taskId: taskId.value });
+  router.replace({ path: route.path.replace(`/${workspaceId.value}/`, `/${to}/`), query: route.query });
+  return true;
 }
 
 // Your workspaces came in after the task was read: read it as yours. Not for
@@ -2369,7 +2378,7 @@ watch(inMode, () => {
 });
 
 // A task moved to another workspace is opened there under the same id.
-watch(workspaceId, () => { if (gone.value) load(); });
+watch(workspaceId, () => { if (gone.value || movedTo === workspaceId.value) load(); });
 
 // Automatically reload task when route param changes (important for nested routes)
 watch(() => route.params.taskId, (newTaskId, oldTaskId) => {
@@ -2625,6 +2634,11 @@ async function deliverMessage(item, to) {
   // assigned: the answer was built before a turn that ended at once revised
   // its footer, and assigning it put the working banner back (#1350).
   if (!viewing()) return;
+  if (answer?.workspaceId && answer.workspaceId !== to.workspaceId) {
+    notifySuccess('The agent is on another task, so this one goes on in a fork of its own.');
+    openIn(answer.workspaceId);
+    return;
+  }
   if (answer) task.value = applyTaskUpdate(task.value, answer);
   // With no turn running there is no turn's end to send the next one.
   if (next && !agentWorking.value) await sendNextQueued();
@@ -2846,6 +2860,8 @@ watch(() => task.value?.status, (status, previous) => {
 // The account's stream: a task linked to this one may be in any workspace.
 const { connect: connectLinked, onEvent: onLinkedEvent } = useEventBus(undefined, { buffer: false });
 onLinkedEvent((ev) => {
+  // Moved while open: only the workspace it went to says where it is.
+  if (!inMode.value && ev.type === 'task.created' && ev.payload?.id === taskId.value && openIn(ev.payload.workspaceId)) return;
   if (!task.value || inMode.value) return;
   if (mayChangeLinks(ev, taskId.value, [...blockedBy.value, ...blocks.value].map((t) => t.id))) readAround();
 });
@@ -2859,7 +2875,8 @@ watch(events, (evts) => {
   if (!last) return;
 
   // Deleted or moved while open, or gone from the team: no other event says so.
-  if (last.type === 'task.deleted' && last.payload?.id === taskId.value) {
+  // One from the workspace it was just followed out of is late.
+  if (last.type === 'task.deleted' && last.payload?.id === taskId.value && (last.payload.workspaceId ?? workspaceId.value) === workspaceId.value) {
     if (inMode.value) load();
     else {
       // A read sent before it would bring the task back.

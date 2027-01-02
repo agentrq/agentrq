@@ -848,6 +848,8 @@ type (
 		Duplicate bool
 		// Reopened says the reply put a completed task back to ongoing.
 		Reopened bool
+		// Resumed says it put a blocked, completed or rejected one back.
+		Resumed bool
 	}
 
 	// ForkTaskRequest copies a task's conversation, from its first message up
@@ -970,6 +972,8 @@ type (
 		MessageID int64
 		// Reopened says the reply put a completed task back to ongoing.
 		Reopened bool
+		// Resumed says it put a blocked, completed or rejected one back.
+		Resumed bool
 	}
 
 	FollowUpTaskRequest struct {

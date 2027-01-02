@@ -641,3 +641,16 @@ func TestForkWorkspace_ParentArchivedMeanwhile(t *testing.T) {
 		t.Errorf("fork = %v, want the fork refusal", err)
 	}
 }
+
+// A fork made for a task is named after its title, as a workspace may be.
+func TestKebabName(t *testing.T) {
+	for name, want := range map[string]string{
+		"Fix the Poller!":          "fix-the-poller",
+		"  ---  ":                  "",
+		strings.Repeat("ab ", 100): strings.TrimRight(strings.Repeat("ab-", 100)[:maxWorkspaceNameRunes], "-"),
+	} {
+		if got := KebabName(name); got != want {
+			t.Errorf("KebabName(%q) = %q, want %q", name, got, want)
+		}
+	}
+}

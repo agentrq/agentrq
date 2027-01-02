@@ -898,3 +898,35 @@ describe('a storage that will not cooperate', () => {
     expect(blocked.queued.value).toEqual([])
   })
 })
+
+describe('a task moved to another workspace', () => {
+  const MOVED = { workspaceId: 'ws2', taskId: 'task-a' }
+  const at = (to) => JSON.parse(storage.getItem(queueStorageKey(to.workspaceId, to.taskId)))?.map((m) => m.text) ?? null
+
+  it('takes what waits along, behind what is queued there', () => {
+    storage.setItem(queueStorageKey('ws2', 'task-a'), JSON.stringify([{ id: 1, key: 'k', text: 'there', atts: [] }]))
+    queue.enqueue({ text: 'one' })
+    queue.enqueue({ text: 'two' })
+    queue.carry(MOVED)
+    expect(at(TASK_A)).toBeNull()
+    expect(at(MOVED)).toEqual(['there', 'one', 'two'])
+  })
+
+  it('leaves the message on its way to whoever is sending it', async () => {
+    const item = queue.put(TASK_A, { text: 'going' })
+    let answer
+    const sent = queue.send(item, TASK_A, { post: () => new Promise((resolve) => { answer = resolve }), messages: [] })
+    queue.enqueue({ text: 'waiting' })
+    queue.carry(MOVED)
+    expect(at(TASK_A)).toEqual(['going'])
+    expect(at(MOVED)).toEqual(['waiting'])
+    answer({ task: {} })
+    await sent
+    expect(at(TASK_A)).toBeNull()
+  })
+
+  it('writes nothing with nothing waiting', () => {
+    queue.carry(MOVED)
+    expect(storage.data.size).toBe(0)
+  })
+})

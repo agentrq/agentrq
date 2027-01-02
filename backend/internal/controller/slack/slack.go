@@ -55,12 +55,18 @@ type CRUDRespondToTask interface {
 	CreateTask(ctx context.Context, req entity.CreateTaskRequest) (*entity.CreateTaskResponse, error)
 }
 
+// TaskForker is autofork.Forker.
+type TaskForker interface {
+	Take(ctx context.Context, userID string, t entity.Task) (entity.Task, bool)
+}
+
 // Params holds constructor dependencies for the Slack controller.
 type Params struct {
 	Repository base.Repository
 	SlackSvc   slacksvc.Service
 	Crud       CRUDRespondToTask
 	MCPManager MCPManager
+	TaskForks  TaskForker
 	PubSub     pubsub.Service
 	TokenSvc   auth.TokenService
 	TokenKey   string
@@ -176,17 +182,18 @@ type SlackBlockAction struct {
 }
 
 type controller struct {
-	closed   func(userID int64) *entity.AccountClosed
-	links    slacklinks.Controller
-	repo     base.Repository
-	slack    slacksvc.Service
-	crud     CRUDRespondToTask
-	mcp      MCPManager
-	pubsub   pubsub.Service
-	tokenSvc auth.TokenService
-	tokenKey string
-	otherKey string
-	baseURL  string
+	closed    func(userID int64) *entity.AccountClosed
+	links     slacklinks.Controller
+	repo      base.Repository
+	slack     slacksvc.Service
+	crud      CRUDRespondToTask
+	mcp       MCPManager
+	taskForks TaskForker
+	pubsub    pubsub.Service
+	tokenSvc  auth.TokenService
+	tokenKey  string
+	otherKey  string
+	baseURL   string
 	// telling are the posts to Slack under way.
 	telling sync.WaitGroup
 	// threads holds, by task id, a channel that closes once the task's thread
@@ -203,17 +210,18 @@ func (c *controller) keys() security.Keys {
 // New creates a new Slack controller.
 func New(p Params) Controller {
 	return &controller{
-		closed:   p.Closed,
-		links:    slacklinks.New(slacklinks.Params{Repository: p.Repository, SlackSvc: p.SlackSvc, TokenKey: p.TokenKey, TokenOtherKey: p.TokenOtherKey}),
-		repo:     p.Repository,
-		slack:    p.SlackSvc,
-		crud:     p.Crud,
-		mcp:      p.MCPManager,
-		pubsub:   p.PubSub,
-		tokenSvc: p.TokenSvc,
-		tokenKey: p.TokenKey,
-		otherKey: p.TokenOtherKey,
-		baseURL:  p.BaseURL,
+		closed:    p.Closed,
+		links:     slacklinks.New(slacklinks.Params{Repository: p.Repository, SlackSvc: p.SlackSvc, TokenKey: p.TokenKey, TokenOtherKey: p.TokenOtherKey}),
+		repo:      p.Repository,
+		slack:     p.SlackSvc,
+		crud:      p.Crud,
+		mcp:       p.MCPManager,
+		taskForks: p.TaskForks,
+		pubsub:    p.PubSub,
+		tokenSvc:  p.TokenSvc,
+		tokenKey:  p.TokenKey,
+		otherKey:  p.TokenOtherKey,
+		baseURL:   p.BaseURL,
 	}
 }
 
@@ -853,7 +861,12 @@ func (c *controller) HandleSlackEvent(ctx context.Context, payload SlackEventPay
 		return err
 	}
 
-	if c.mcp != nil {
+	// With its agent on another task, it goes to a fork or waits its turn.
+	taken := false
+	if resp.Resumed && c.taskForks != nil {
+		_, taken = c.taskForks.Take(ctx, ownerID, resp.Task)
+	}
+	if c.mcp != nil && !taken {
 		content := fmt.Sprintf("[Reply to task %s] %s", monoflake.ID(thread.TaskID).String(), text)
 		// ReplyToTask saved the files and wrote their IDs into attachments.
 		if atts := formatSlackAttachments(attachments); atts != "" {

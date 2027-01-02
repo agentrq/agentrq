@@ -400,6 +400,11 @@ func (h *handler) respondToTask() fiber.Handler {
 			return c.Send(mapper.FromRespondToTaskResponseEntityToHTTPResponse(rs))
 		}
 
+		if t, taken := h.forkedOff(ctx, rq.UserID, rs.Task, rs.Resumed); taken {
+			rs.Task = t
+			return c.Status(http.StatusOK).Send(mapper.FromRespondToTaskResponseEntityToHTTPResponse(rs))
+		}
+
 		// A bare rejection starts no agent on the task it just ended, as one
 		// from Slack starts none. Words or files sent with it are passed on, and
 		// so is the answer to a task an agent gave a person.
@@ -426,6 +431,16 @@ func (h *handler) respondToTask() fiber.Handler {
 		c.Status(http.StatusOK)
 		return c.Send(mapper.FromRespondToTaskResponseEntityToHTTPResponse(rs))
 	}
+}
+
+// forkedOff gives a task a message just resumed a fork of its own, or a place
+// in the queue, when its agent is on another: see autofork.Forker.Take, which
+// also tells the open pages.
+func (h *handler) forkedOff(ctx context.Context, userID string, t entity.Task, resumed bool) (entity.Task, bool) {
+	if !resumed || h.taskForks == nil {
+		return t, false
+	}
+	return h.taskForks.Take(ctx, userID, t)
 }
 
 // forkTask copies a conversation, up to one of its messages, into a new task.
@@ -547,6 +562,11 @@ func (h *handler) replyToTask() fiber.Handler {
 			return c.Send(e)
 		}
 
+		if t, taken := h.forkedOff(ctx, rq.UserID, rs.Task, rs.Resumed); taken {
+			rs.Task = t
+			return c.Status(http.StatusOK).Send(mapper.FromReplyToTaskResponseEntityToHTTPResponse(rs))
+		}
+
 		// Notify LLM of the human's reply via MCP channel
 		srv := h.mcpManager.Get(rq.WorkspaceID, rq.UserID)
 		content := replyChannelContent(rq.TaskID, rq.Text, rq.Attachments, h.mcpManager.AgentCommands(rq.WorkspaceID)) + reopenedNotice(rs.Reopened)
@@ -611,6 +631,11 @@ func (h *handler) sendA2uiAction() fiber.Handler {
 			e, status := mapper.FromErrorToHTTPResponse(err)
 			c.Status(status)
 			return c.Send(e)
+		}
+
+		if t, taken := h.forkedOff(ctx, rq.UserID, rs.Task, rs.Resumed); taken {
+			rs.Task = t
+			return c.Status(http.StatusOK).Send(mapper.FromSendA2uiActionResponseEntityToHTTPResponse(rs))
 		}
 
 		srv := h.mcpManager.Get(rq.WorkspaceID, rq.UserID)

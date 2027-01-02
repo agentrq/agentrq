@@ -175,7 +175,7 @@ func TestSendA2uiAction_ReopensACompletedTask(t *testing.T) {
 	if !got.reply.WaitsForAgent {
 		t.Error("the answer does not wait for the agent")
 	}
-	if !rs.Reopened {
+	if !rs.Reopened || !rs.Resumed {
 		t.Errorf("response = %+v, want the completed task reported reopened", rs)
 	}
 }
@@ -202,7 +202,7 @@ func TestSendA2uiAction_LeavesAHumansTaskAlone(t *testing.T) {
 	if got.reply.WaitsForAgent {
 		t.Error("the answer waits for an agent the task does not have")
 	}
-	if rs.Reopened {
+	if rs.Reopened || rs.Resumed {
 		t.Errorf("response = %+v, want the task not reported reopened", rs)
 	}
 }

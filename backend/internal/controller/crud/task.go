@@ -601,6 +601,12 @@ func reopenedByMessage(m model.Task) bool {
 	return m.Status == "completed" && m.Assignee != "human"
 }
 
+// restartedByMessage says whether a message posted to m, as it was before the
+// message, puts it back to ongoing.
+func restartedByMessage(m model.Task) bool {
+	return m.Assignee != "human" && (m.Status == "blocked" || m.Status == "completed" || m.Status == "rejected")
+}
+
 func (c *controller) RespondToTask(ctx context.Context, req entity.RespondToTaskRequest) (*entity.RespondToTaskResponse, error) {
 	uid := monoflake.IDFromBase62(req.UserID).Int64()
 	w, err := c.ensureActiveWorkspace(ctx, req.WorkspaceID, req.UserID)
@@ -633,7 +639,7 @@ func (c *controller) RespondToTask(ctx context.Context, req entity.RespondToTask
 	createMsg := false
 	msgText := req.Text
 	msgSender := "human"
-	reopened := false
+	reopened, resumed := false, false
 	// What an approval or a rejection is counted as, once it is made.
 	var decided entity.Action
 	decision := false
@@ -706,7 +712,7 @@ func (c *controller) RespondToTask(ctx context.Context, req entity.RespondToTask
 			return []string{"Status"}, nil
 		case msg != nil:
 			msg.WaitsForAgent = !req.BySupervisor && waitsForAgent(*next)
-			reopened = reopenedByMessage(*next)
+			reopened, resumed = reopenedByMessage(*next), restartedByMessage(*next)
 			return resumedByMessage(next), nil
 		}
 		return nil, nil
@@ -785,7 +791,7 @@ func (c *controller) RespondToTask(ctx context.Context, req entity.RespondToTask
 
 	// Fetch latest state with messages
 	uid = monoflake.IDFromBase62(req.UserID).Int64()
-	rs := &entity.RespondToTaskResponse{Reopened: reopened}
+	rs := &entity.RespondToTaskResponse{Reopened: reopened, Resumed: resumed}
 	if msg != nil {
 		rs.MessageID = msg.ID
 	}
@@ -1264,16 +1270,16 @@ func (c *controller) ReplyToTask(ctx context.Context, req entity.ReplyToTaskRequ
 		c.unsaveIfTaskGone(ctx, req.TaskID, uid, req.Attachments, unsave)
 		return nil, err
 	}
-	t, reopened, err := c.humanMessagePosted(ctx, req.WorkspaceID, m, msg)
+	t, reopened, resumed, err := c.humanMessagePosted(ctx, req.WorkspaceID, m, msg)
 	if err != nil {
 		return nil, err
 	}
-	return &entity.ReplyToTaskResponse{Task: t, MessageID: msg.ID, Reopened: reopened}, nil
+	return &entity.ReplyToTaskResponse{Task: t, MessageID: msg.ID, Reopened: reopened, Resumed: resumed}, nil
 }
 
 // humanMessagePosted announces the person's stored message and resumes its
-// task, saying whether that reopened it.
-func (c *controller) humanMessagePosted(ctx context.Context, workspaceID int64, m model.Task, msg model.Message) (t entity.Task, reopened bool, err error) {
+// task, saying whether that reopened it, and whether it was not ongoing.
+func (c *controller) humanMessagePosted(ctx context.Context, workspaceID int64, m model.Task, msg model.Message) (t entity.Task, reopened, resumed bool, err error) {
 	c.heardMessage(ctx, m, msg)
 	c.emitEvent(ctx, entity.CRUDEvent{
 		Action:       entity.ActionMessageCreate,
@@ -1286,13 +1292,13 @@ func (c *controller) humanMessagePosted(ctx context.Context, workspaceID int64, 
 
 	updated, err := c.asItStands(ctx, m, func(next *model.Task) ([]string, error) {
 		next.UpdatedAt = time.Now()
-		reopened = reopenedByMessage(*next)
+		reopened, resumed = reopenedByMessage(*next), restartedByMessage(*next)
 		return resumedByMessage(next), nil
 	}, func(next model.Task, columns []string) (model.Task, error) {
 		return c.repository.UpdateTask(ctx, next, columns...)
 	})
 	if err != nil {
-		return entity.Task{}, false, err
+		return entity.Task{}, false, false, err
 	}
 	c.emitEvent(ctx, entity.CRUDEvent{
 		Action:        entity.ActionTaskUpdate,
@@ -1307,9 +1313,9 @@ func (c *controller) humanMessagePosted(ctx context.Context, workspaceID int64, 
 	// Fetch latest state with messages
 	latest, err := c.repository.GetTask(ctx, workspaceID, m.ID, msg.UserID)
 	if err != nil {
-		return modelMapper.FromTaskModelToTaskEntity(updated), reopened, nil
+		return modelMapper.FromTaskModelToTaskEntity(updated), reopened, resumed, nil
 	}
-	return modelMapper.FromTaskModelToTaskEntity(latest), reopened, nil
+	return modelMapper.FromTaskModelToTaskEntity(latest), reopened, resumed, nil
 }
 
 func (c *controller) deleteTask(ctx context.Context, req entity.DeleteTaskRequest) (*entity.DeleteTaskResponse, error) {
