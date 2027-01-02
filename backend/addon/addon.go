@@ -162,7 +162,8 @@ type AccountMove struct {
 // Host.MoveAccount makes one: the one that moves keeps its id and its settings
 // and takes in all that is in the other, which is then gone. Names are the same
 // when every letter is, case too. Of several with one name in an account, one is
-// merged: one that is not archived first, then the oldest.
+// merged: one that is not archived first, then the oldest. What waits in an
+// archived one is paused when the other is in use.
 type WorkspaceMerge struct {
 	// WorkspaceID moves and stays, and OtherID, in the account it goes to, is
 	// taken in.
@@ -171,9 +172,9 @@ type WorkspaceMerge struct {
 	// ForkOfID is the WorkspaceID of the merge these two are forks in; 0 for
 	// two that are no forks.
 	ForkOfID int64
-	// AllowsAll is whether the one that stays lets its agent run every command
-	// without asking and the other does not: it then holds for the other's
-	// tasks too. Tell the person.
+	// AllowsAll is whether the one that stays lets its agent run commands
+	// without asking, all of them or by its always allowed tools, that the
+	// other asks for: it then holds for the other's tasks too. Tell the person.
 	AllowsAll bool
 }
 

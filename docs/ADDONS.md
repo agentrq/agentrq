@@ -295,7 +295,8 @@ func init() {
     name, one in each account, become one: the one that moves keeps its id and
     its settings, and takes in the other's tasks, schedules, triggers,
     memories, skills and forks. Show the list before the person says yes, with
-    those whose `AllowsAll` is set, and that it cannot be undone. Then pass it
+    those whose `AllowsAll` is set (the one that stays runs commands without
+    asking that the other asks for), and that it cannot be undone. Then pass it
     on as `AccountMove.Merges`. It is made again with the move, and if it
     differs nothing moves: `AccountMove` says so, and you show the new one.
     `AccountMove.Apart`, for both calls, names those to leave as two, such as

@@ -117,7 +117,7 @@ func sameNamed(workspaces []model.Workspace, from, to int64) []model.WorkspaceMe
 			}
 			delete(others, w.Name)
 			out = append(out, model.WorkspaceMerge{
-				WorkspaceID: w.ID, OtherID: other.ID, Name: w.Name, ForkOfID: parent, AllowsAll: w.AllowAllCommands && !other.AllowAllCommands,
+				WorkspaceID: w.ID, OtherID: other.ID, Name: w.Name, ForkOfID: parent, AllowsAll: allowsMore(w, other),
 			})
 		}
 		return out
@@ -130,6 +130,19 @@ func sameNamed(workspaces []model.Workspace, from, to int64) []model.WorkspaceMe
 }
 
 func archived(w model.Workspace) int {
+// allowsMore is whether w's agent runs something without asking that other's
+// asks for.
+func allowsMore(w, other model.Workspace) bool {
+	if w.AllowAllCommands || other.AllowAllCommands {
+		return !other.AllowAllCommands
+	}
+	var mine, theirs []string
+	// One that can't be read allows nothing.
+	_ = json.Unmarshal(w.AutoAllowedTools, &mine)
+	_ = json.Unmarshal(other.AutoAllowedTools, &theirs)
+	return slices.ContainsFunc(mine, func(tool string) bool { return !slices.Contains(theirs, tool) })
+}
+
 	if w.ArchivedAt != nil {
 		return 1
 	}
@@ -169,12 +182,32 @@ func mergeWorkspace(tx *gorm.DB, out *model.MovedAccount, w, other model.Workspa
 		OtherID: other.ID, WorkspaceID: w.ID, UserID: w.UserID, FromUserID: m.UserID, Following: true, MergedAt: now,
 		Name: w.Name, Description: w.Description, OtherDescription: other.Description,
 	}
-	taken := model.MergedContents{Tasks: []string{}, EndedSchedules: []string{}, Memories: []model.MergedMemory{}}
+	taken := model.MergedContents{Tasks: []string{}, EndedSchedules: []string{}, Skills: []model.MergedName{}, Memories: []model.MergedName{}}
+	// What waits in an archived one doesn't start because the other is in use.
+	inUse := w.ArchivedAt == nil || other.ArchivedAt == nil
+	if inUse && w.ArchivedAt != nil {
+		if err := pauseWaiting(tx, w.ID, now); err != nil {
+			return err
+		}
+	}
+	// While what its agent was at is still ongoing: that is not ended.
+	ended, err := endSchedulesAlike(tx, w.ID, other.ID, now)
+	if err != nil {
+		return err
+	}
+	for _, id := range ended {
+		taken.EndedSchedules = append(taken.EndedSchedules, monoflake.ID(id).String())
+	}
 	// Its agent is stopped, and w's works in another folder.
 	if err := restartTasks(tx, []int64{other.ID}); err != nil {
 		return err
 	}
 	var tasks []int64
+	if inUse && other.ArchivedAt != nil {
+		if err := pauseWaiting(tx, other.ID, now); err != nil {
+			return err
+		}
+	}
 	if err := tx.Model(&model.Task{}).Where("workspace_id = ?", other.ID).Order("id").Pluck("id", &tasks).Error; err != nil {
 		return err
 	}
@@ -265,8 +298,24 @@ var onceInWorkspace = []string{
 		"s.user_id = site_share_ends.user_id AND s.origin = site_share_ends.origin AND s.browser_id = site_share_ends.browser_id)",
 }
 
-// freeInWorkspace renames the rows of other whose name one of w's has.
-func (k takenKey) freeInWorkspace(tx *gorm.DB, w, other int64) error {
+// pauseWaiting pauses a workspace's schedules and its agent's tasks not begun.
+func pauseWaiting(tx *gorm.DB, workspaceID int64, now time.Time) error {
+	var tasks []model.Task
+	if err := tx.Where("workspace_id = ?", workspaceID).Where(tx.Where("status = ?", "cron").Or("status = ? AND assignee = ?", "notstarted", "agent")).
+		Order("id").Find(&tasks).Error; err != nil {
+		return err
+	}
+	for _, t := range tasks {
+		if err := pauseTask(tx, &t, now); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// freeInWorkspace renames the rows of other whose name one of w's has, and says
+// in renamed what each is called now.
+func (k takenKey) freeInWorkspace(tx *gorm.DB, w, other int64, renamed map[string]string) error {
 	var rows []struct {
 		ID, WorkspaceID int64
 		Name            string

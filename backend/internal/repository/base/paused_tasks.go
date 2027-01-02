@@ -64,21 +64,25 @@ func PauseTasksOf(tx *gorm.DB, accountID, personID int64, at time.Time) ([]model
 			return nil, err
 		}
 		for _, t := range tasks {
-			from, err := currentTaskState(tx, t.ID, t.Status)
-			if err != nil {
-				return nil, err
-			}
-			t.Status, t.UpdatedAt = pausedStatus, at
-			if err := tx.Model(&model.Task{ID: t.ID}).Select("Status", "UpdatedAt").Updates(&t).Error; err != nil {
-				return nil, err
-			}
-			if err := recordTaskStateTransition(tx, t, from, model.TaskStateFromStatus(pausedStatus)); err != nil {
+			if err := pauseTask(tx, &t, at); err != nil {
 				return nil, err
 			}
 			paused = append(paused, t)
 		}
 	}
 	return paused, pauseAutomationsOf(tx, accountID, personID, at)
+}
+
+func pauseTask(tx *gorm.DB, t *model.Task, at time.Time) error {
+	from, err := currentTaskState(tx, t.ID, t.Status)
+	if err != nil {
+		return err
+	}
+	t.Status, t.UpdatedAt = pausedStatus, at
+	if err := tx.Model(&model.Task{ID: t.ID}).Select("Status", "UpdatedAt").Updates(t).Error; err != nil {
+		return err
+	}
+	return recordTaskStateTransition(tx, *t, from, model.TaskStateFromStatus(pausedStatus))
 }
 
 // people are whose work something is: who made it and who changed it last; 0
