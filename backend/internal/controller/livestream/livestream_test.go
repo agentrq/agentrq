@@ -167,6 +167,43 @@ func TestForwardCRUDEvent(t *testing.T) {
 	}
 }
 
+// Two messages stored at the same moment: both events carry the whole task, so
+// each says which of them it is about. A change that is no message names none.
+func TestForwardCRUDEvent_NamesItsMessage(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open("file::memory:"), &gorm.Config{TranslateError: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&model.Workspace{}, &model.MergedWorkspace{}, &model.Task{}, &model.Message{}, &model.ToolCall{}, &model.TaskPlan{}, &model.TaskAgentSession{}); err != nil {
+		t.Fatal(err)
+	}
+	const task, read, bash = int64(401), int64(501), int64(502)
+	for _, row := range []any{
+		&model.Workspace{ID: memParent, UserID: memUser, Name: "parent"},
+		&model.Task{ID: task, WorkspaceID: memParent, UserID: memUser, Title: "a task", Status: "ongoing"},
+		&model.Message{ID: read, TaskID: task, UserID: memUser, Sender: "agent", Text: "Read"},
+		&model.Message{ID: bash, TaskID: task, UserID: memUser, Sender: "agent", Text: "Bash"},
+	} {
+		if err := db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	repo := base.New(sqliteConn{db: db})
+	for _, tc := range []struct {
+		ev   entity.CRUDEvent
+		want string
+	}{
+		{entity.CRUDEvent{ResourceType: entity.ResourceMessage, Action: entity.ActionMessageCreate, ResourceID: read}, monoflake.ID(read).String()},
+		{entity.CRUDEvent{ResourceType: entity.ResourceMessage, Action: entity.ActionMessageCreate, ResourceID: bash}, monoflake.ID(bash).String()},
+		{entity.CRUDEvent{ResourceType: entity.ResourceTask, Action: entity.ActionTaskUpdate, ResourceID: task}, ""},
+	} {
+		evt, _, err := TaskEvent(context.Background(), repo, nil, tc.ev)
+		if err != nil || evt.MessageID != tc.want {
+			t.Errorf("%s names message %q, %v; want %q", evt.Type, evt.MessageID, err, tc.want)
+		}
+	}
+}
+
 // stubLastAgents answers LastTaskAgents and MessageWriters from fixed maps,
 // or with err.
 type stubLastAgents struct {

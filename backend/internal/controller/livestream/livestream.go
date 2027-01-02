@@ -52,7 +52,7 @@ func ForwardCRUDEvent(ctx context.Context, repo base.Repository, agents LastTask
 // merge moves one, its workspace is no longer the event's.
 func TaskEvent(ctx context.Context, repo TaskReader, agents LastTaskAgents, ev entity.CRUDEvent) (eventbus.Event, int64, error) {
 	var taskID int64
-	var eventType string
+	var eventType, messageID string
 
 	switch ev.ResourceType {
 	case entity.ResourceTask:
@@ -78,7 +78,7 @@ func TaskEvent(ctx context.Context, repo TaskReader, agents LastTaskAgents, ev e
 		if err != nil {
 			return eventbus.Event{}, 0, err
 		}
-		taskID, eventType = msg.TaskID, "reply.received"
+		taskID, eventType, messageID = msg.TaskID, "reply.received", monoflake.ID(msg.ID).String()
 	default:
 		return eventbus.Event{}, 0, nil
 	}
@@ -93,7 +93,7 @@ func TaskEvent(ctx context.Context, repo TaskReader, agents LastTaskAgents, ev e
 	by := lastTaskAgent(ctx, agents, taskID)
 	v.Agent, v.AgentModel, v.AgentEffort = by.Name, by.Model, by.Effort
 	agenttask.NameMessages(ctx, agents, t.Messages, v.Messages)
-	return eventbus.Event{Type: eventType, Payload: v}, t.WorkspaceID, nil
+	return eventbus.Event{Type: eventType, Payload: v, MessageID: messageID}, t.WorkspaceID, nil
 }
 
 // TaskReader is what TaskEvent reads of the repository.

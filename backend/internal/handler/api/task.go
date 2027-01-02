@@ -600,8 +600,9 @@ func (h *handler) replyToTask() fiber.Handler {
 
 		// Push reply.received SSE event to human subscribers
 		h.bus.Publish(rq.WorkspaceID, rq.UserID, eventbus.Event{
-			Type:    "reply.received",
-			Payload: mapper.FromEntityTaskToView(rs.Task),
+			Type:      "reply.received",
+			Payload:   mapper.FromEntityTaskToView(rs.Task),
+			MessageID: monoflake.ID(rs.MessageID).String(),
 		})
 
 		c.Status(http.StatusOK)
@@ -678,8 +679,9 @@ func (h *handler) sendA2uiAction() fiber.Handler {
 		}
 
 		h.bus.Publish(rq.WorkspaceID, rq.UserID, eventbus.Event{
-			Type:    "reply.received",
-			Payload: mapper.FromEntityTaskToView(rs.Task),
+			Type:      "reply.received",
+			Payload:   mapper.FromEntityTaskToView(rs.Task),
+			MessageID: monoflake.ID(rs.MessageID).String(),
 		})
 
 		c.Status(http.StatusOK)

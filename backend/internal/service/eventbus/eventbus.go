@@ -17,6 +17,9 @@ import (
 type Event struct {
 	Type    string `json:"type"` // "task.created" | "reply.received" | "respond.ack"
 	Payload any    `json:"payload"`
+	// MessageID is the message a reply.received is about. The payload is the
+	// whole task, read later: its last message may be a newer one.
+	MessageID string `json:"messageId,omitempty"`
 	// Scope is the group an event is shown in on the user's own account
 	// stream, such as the team a teammate's task event belongs to. Its JSON
 	// name stays teamId: pages read it, and in cluster mode instances of

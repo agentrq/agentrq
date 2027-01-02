@@ -69,8 +69,8 @@ func TestSendA2uiAction_DeliversTheClickToTheAgent(t *testing.T) {
 	if srv.notifiedTaskID != 2 || srv.notifiedContent != want || !slices.Equal(srv.notifiedMessages, []int64{600}) {
 		t.Errorf("agent told %d %q of messages %v\nwant %q of 600", srv.notifiedTaskID, srv.notifiedContent, srv.notifiedMessages, want)
 	}
-	if got := errPathEventType(t, ch); got != "reply.received" {
-		t.Errorf("event = %q, want reply.received", got)
+	if got, want := string(<-ch), `"type":"reply.received"`; !strings.Contains(got, want) || !strings.Contains(got, `"messageId":"`+monoflake.ID(600).String()+`"}`) {
+		t.Errorf("event = %s, want %s of message 600", got, want)
 	}
 }
 
