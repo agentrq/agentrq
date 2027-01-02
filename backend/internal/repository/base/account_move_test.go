@@ -38,6 +38,7 @@ func allApart(_ *gorm.DB, merges []model.WorkspaceMerge) ([]int64, error) {
 }
 
 var amRequest = model.AccountMoveRequest{UserID: amFrom, ToUserID: amTo, OnePerson: true, Holder: "run", SupervisorName: "supervisor-old", Apart: allApart,
+	RewriteSkill: func(model.Skill, *model.SkillFile, bool, func(string) string) error { return nil },
 	EventRenamed: func(body, taskID, name, payloadGuidelines string) string {
 		return strings.Replace(body, "publish a of "+taskID, "publish "+name+" of "+taskID+payloadGuidelines, 1)
 	}}
@@ -147,6 +148,16 @@ func TestMoveAccount_NamesBothHave(t *testing.T) {
 			t.Fatal(err)
 		}
 		holdMove(t, r)
+		failed := amRequest
+		failed.RewriteSkill = func(model.Skill, *model.SkillFile, bool, func(string) string) error { return errInjected }
+		failed.FinishSkills = func(committed bool) {
+			if committed {
+				t.Fatal("committed after a failed skill write")
+			}
+		}
+		if _, err := r.MoveAccount(context.Background(), failed, time.Now(), allowed, nobodyUsed); !errors.Is(err, errInjected) {
+			t.Fatal(err)
+		}
 		got, err := r.MoveAccount(context.Background(), amRequest, time.Now(), allowed, nobodyUsed)
 		if err != nil {
 			t.Fatal(err)
@@ -747,5 +758,44 @@ func TestMoveAccount_WhatHappensWhileTheRestFollows(t *testing.T) {
 		if n := countRows(db, &model.Message{}, "id = ? AND by_workspace_id = ?", msg, 4242); n != 1 {
 			t.Error("what its agent wrote names the id it had")
 		}
+	})
+}
+
+func TestMoveAccount_RollBackSkillNames(t *testing.T) {
+	forEachAccountMoveDB(t, func(t *testing.T, db *gorm.DB, _ Repository) {
+		const body = "/ship /local"
+		mustCreate(t, db, &model.Skill{ID: 1, UserID: amFrom, Name: "ship-2", Description: body}, &model.SkillFile{ID: 1, SkillID: 1, StorageID: "old"},
+			&model.Workspace{ID: 2, UserID: amFrom, Description: body}, &model.Preset{ID: 1, UserID: amFrom, Body: body},
+			&model.Memory{ID: 1, UserID: amFrom, WorkspaceID: 2, Content: body}, &model.Task{ID: 1, UserID: amFrom, WorkspaceID: 2, Body: body, Status: "notstarted"})
+		out := model.MovedAccount{WorkspaceIDs: []int64{amFrom, 2}, Renamed: []model.RenamedRow{{Table: "skills", ID: 1, From: "ship", To: "ship-2"}, {Table: "skills", ID: amFrom, From: "local", To: "a"}}}
+		m := amRequest
+		m.RewriteSkill = func(_ model.Skill, f *model.SkillFile, _ bool, _ func(string) string) error {
+			if f.ID == 1 {
+				f.StorageID = "new"
+				f.SizeBytes++
+			}
+			return nil
+		}
+		run := func() error {
+			return db.Transaction(func(tx *gorm.DB) error {
+				return renameMovedSkills(tx, m, out, []model.Workspace{{ID: 2, UserID: amFrom, Description: body}})
+			})
+		}
+		rewrite := m.RewriteSkill
+		m.RewriteSkill = func(model.Skill, *model.SkillFile, bool, func(string) string) error { return errInjected }
+		if err := run(); !errors.Is(err, errInjected) {
+			t.Fatal(err)
+		}
+		m.RewriteSkill = rewrite
+		out.Renamed = out.Renamed[1:]
+		if err := run(); err != nil {
+			t.Fatal(err)
+		}
+		out.Renamed = append(out.Renamed, model.RenamedRow{Table: "skills", ID: 1, From: "ship", To: "ship-2"})
+		failEach(t, db, run, func(int) {
+			if countRows(db, &model.Task{}, "id = ? AND body = ?", 1, body) != 1 {
+				t.Fatal("task changed on rollback")
+			}
+		})
 	})
 }

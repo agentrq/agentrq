@@ -38,6 +38,10 @@ type AccountMoveRequest struct {
 	// EventRenamed is the body of the task taskID once the event it publishes
 	// goes by another name.
 	EventRenamed func(body, taskID, name, payloadGuidelines string) string
+	// RewriteSkill writes a replacement blob only if its text changes.
+	RewriteSkill func(s Skill, file *SkillFile, renamed bool, rewrite func(string) string) error
+	// FinishSkills discards unused blobs after each attempt, including retries.
+	FinishSkills func(committed bool)
 	// Merges are the workspaces the person agreed to have merged, and Apart is
 	// asked for those that are not to be; nil for none.
 	Merges []WorkspaceMerge

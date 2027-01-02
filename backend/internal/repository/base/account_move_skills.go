@@ -5,6 +5,8 @@
 package base
 
 import (
+	"maps"
+
 	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq/backend/internal/data/model"
@@ -37,11 +39,9 @@ func renameMovedSkills(tx *gorm.DB, m model.AccountMoveRequest, out model.MovedA
 	}
 	for id, r := range names {
 		if id != 0 {
-			for from, to := range names[0].skills {
-				if r.skills[from] == "" {
-					r.skills[from] = to
-				}
-			}
+			local := maps.Clone(names[0].skills)
+			maps.Copy(local, r.skills)
+			names[id] = renames{skills: local}
 		}
 	}
 	in := func(id int64) renames {
@@ -69,7 +69,10 @@ func renameMovedSkills(tx *gorm.DB, m model.AccountMoveRequest, out model.MovedA
 			continue
 		}
 		r := in(w.ID)
-		description, note := r.in(w.Description), r.in(w.SelfLearningLoopNote)
+		description, note := r.in(w.Description), w.SelfLearningLoopNote
+		if w.ForkOfID == 0 {
+			note = r.in(note)
+		}
 		if description != w.Description || note != w.SelfLearningLoopNote {
 			w.Description, w.SelfLearningLoopNote = description, note
 			if err := tx.Model(w).UpdateColumns(map[string]any{"description": description, "self_learning_loop_note": note}).Error; err != nil {
@@ -101,11 +104,39 @@ func renameMovedSkills(tx *gorm.DB, m model.AccountMoveRequest, out model.MovedA
 	}
 	for _, s := range skills {
 		r := in(skillWorkspace(s))
-		if text := r.in(s.Description); text != s.Description {
-			if err := tx.Model(&s).UpdateColumn("description", text).Error; err != nil {
-				return err
-			}
+		if len(r.skills) == 0 {
+			continue
 		}
+		_, renamed := changed[s.ID]
+		if err := r.inSkill(tx, m, s, renamed); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (r renames) inSkill(tx *gorm.DB, m model.AccountMoveRequest, s model.Skill, renamed bool) error {
+	var files []model.SkillFile
+	if err := tx.Where("skill_id = ?", s.ID).Find(&files).Error; err != nil {
+		return err
+	}
+	size := s.TotalBytes
+	for _, f := range files {
+		id, n := f.StorageID, f.SizeBytes
+		if err := m.RewriteSkill(s, &f, renamed, r.in); err != nil {
+			return err
+		}
+		if f.StorageID == id {
+			continue
+		}
+		size += f.SizeBytes - n
+		f.Version++
+		if err := tx.Model(&f).Select("StorageID", "SizeBytes", "SHA256", "Version").Updates(&f).Error; err != nil {
+			return err
+		}
+	}
+	if text := r.in(s.Description); text != s.Description || size != s.TotalBytes {
+		return tx.Model(&s).UpdateColumns(map[string]any{"description": text, "total_bytes": size}).Error
 	}
 	return nil
 }

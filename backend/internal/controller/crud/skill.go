@@ -879,3 +879,43 @@ func auditSkill(ctx context.Context, action audit.Action, scope int64, s model.S
 	}
 	return e
 }
+
+// A retry starts with the old blobs too. Only a commit lets them go.
+func (c *controller) moveSkillFiles(m *model.AccountMoveRequest) {
+	var old, written []string
+	m.RewriteSkill = func(s model.Skill, f *model.SkillFile, renamed bool, rewrite func(string) string) error {
+		raw, err := c.skillStorage.LoadRaw(f.StorageID)
+		if err != nil {
+			return err
+		}
+		text := rewrite(string(raw))
+		if renamed && f.Path == skill.FileName {
+			named, err := skill.WithName([]byte(text), s.Name)
+			if err != nil {
+				return err
+			}
+			text = string(named)
+		}
+		if text == string(raw) {
+			return nil
+		}
+		if err := skill.CheckContent(f.Path, []byte(text)); err != nil {
+			return err
+		}
+		old = append(old, f.StorageID)
+		s.UserID = m.ToUserID
+		if err := c.storeSkillBlob(s, f, []byte(text)); err != nil {
+			return err
+		}
+		written = append(written, f.StorageID)
+		return nil
+	}
+	m.FinishSkills = func(committed bool) {
+		if committed {
+			c.purge(old)
+		} else {
+			c.purge(written)
+		}
+		old, written = nil, nil
+	}
+}

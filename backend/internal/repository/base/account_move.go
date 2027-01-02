@@ -238,7 +238,11 @@ func (r *repository) StopAccountAgents(ctx context.Context, userID int64, also [
 // another transaction got in the way of begins again.
 func (r *repository) MoveAccount(ctx context.Context, m model.AccountMoveRequest, quietSince time.Time, check AccountCheck, used func(tx Tx, workspaceID int64) (bool, error)) (out model.MovedAccount, err error) {
 	for range moveAttempts {
-		if out, err = r.moveAccountOnce(ctx, m, quietSince, check, used); !writtenMeanwhile(err) && !heldByAnother(err) {
+		out, err = r.moveAccountOnce(ctx, m, quietSince, check, used)
+		if m.FinishSkills != nil {
+			m.FinishSkills(err == nil)
+		}
+		if !writtenMeanwhile(err) && !heldByAnother(err) {
 			break
 		}
 	}
@@ -325,10 +329,10 @@ func moveAccount(tx *gorm.DB, m model.AccountMoveRequest, now, quietSince time.T
 		}
 		out.Renamed = append(out.Renamed, renamed...)
 	}
-	if err := renameMovedSkills(tx, m, out, workspaces); err != nil {
+	if err := renameInTasks(tx, m, out.Renamed); err != nil {
 		return out, err
 	}
-	if err := renameInTasks(tx, m, out.Renamed); err != nil {
+	if err := renameMovedSkills(tx, m, out, workspaces); err != nil {
 		return out, err
 	}
 	if err := moveMachines(tx, &out, from, to); err != nil {
@@ -455,7 +459,7 @@ func renameInTasks(tx *gorm.DB, m model.AccountMoveRequest, renamed []model.Rena
 			return err
 		}
 		var tasks []model.Task
-		if err := tx.Select("id", "body").Where("user_id = ? AND event_id = ?", m.UserID, e.ID).Find(&tasks).Error; err != nil {
+		if err := tx.Select("id", "body").Where("user_id = ? AND event_id = ? AND status NOT IN ?", m.UserID, e.ID, finishedStatuses).Find(&tasks).Error; err != nil {
 			return err
 		}
 		for _, t := range tasks {
