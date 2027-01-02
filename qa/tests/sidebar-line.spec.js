@@ -242,6 +242,8 @@ for (const zoom of [0.8, 1.25, 1.5]) {
 test('the phone\'s drawer keeps its own padding', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/tasks/active')
+  // Not before the page is there: its arrival closes the drawer.
+  await expect(page.getByRole('heading', { name: 'Active Tasks' })).toBeVisible()
   await page.getByRole('button', { name: 'Menu' }).click()
   await expect(logo(page)).toBeVisible()
   // 16px of padding, 4px around the logo and half of its 32px.
