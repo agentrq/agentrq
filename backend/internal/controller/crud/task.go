@@ -477,7 +477,7 @@ func (c *controller) taskListResponse(ctx context.Context, ms []model.Task, forC
 	if err != nil {
 		return nil, err
 	}
-	lastAgent := make(map[int64]int64)
+	last := make(map[int64]model.TaskStateTransition)
 	for i := range tasks {
 		rows := histories[tasks[i].ID]
 		if t := model.TaskListTimingOf(rows, model.TaskStateFromStatus(tasks[i].Status)); t != nil {
@@ -485,17 +485,18 @@ func (c *controller) taskListResponse(ctx context.Context, ms []model.Task, forC
 		}
 		for j := len(rows) - 1; j >= 0; j-- {
 			if rows[j].AgentID != 0 {
-				lastAgent[tasks[i].ID] = rows[j].AgentID
+				last[tasks[i].ID] = rows[j]
 				break
 			}
 		}
 	}
-	agents, err := c.nameTaskAgents(ctx, lastAgent)
+	agents, err := c.nameTaskAgents(ctx, last)
 	if err != nil {
 		return nil, err
 	}
 	for i := range tasks {
-		tasks[i].Agent = agents[tasks[i].ID]
+		a := agents[tasks[i].ID]
+		tasks[i].Agent, tasks[i].AgentModel, tasks[i].AgentEffort = a.Name, a.Model, a.Effort
 	}
 	return &entity.ListTasksResponse{Tasks: tasks}, nil
 }
@@ -546,7 +547,7 @@ func (c *controller) ListTaskChanges(ctx context.Context, req entity.ListTaskCha
 	return res, nil
 }
 
-func (c *controller) LastTaskAgents(ctx context.Context, taskIDs []int64) (map[int64]string, error) {
+func (c *controller) LastTaskAgents(ctx context.Context, taskIDs []int64) (map[int64]entity.TaskAgent, error) {
 	if c.taskAgents == nil {
 		return nil, nil
 	}
@@ -557,27 +558,14 @@ func (c *controller) LastTaskAgents(ctx context.Context, taskIDs []int64) (map[i
 	return c.nameTaskAgents(ctx, byTask)
 }
 
-// nameTaskAgents names the agent ID each task maps to, leaving out the
-// unnamed; the namer is not asked when there is none.
-func (c *controller) nameTaskAgents(ctx context.Context, byTask map[int64]int64) (map[int64]string, error) {
-	if c.taskAgents == nil || len(byTask) == 0 {
-		return nil, nil
+// nameTaskAgents names the agent, model and reasoning level of the change
+// each task maps to, leaving out the unnamed.
+func (c *controller) nameTaskAgents(ctx context.Context, byTask map[int64]model.TaskStateTransition) (map[int64]entity.TaskAgent, error) {
+	ids := make(map[int64]entity.TaskAgent, len(byTask))
+	for taskID, r := range byTask {
+		ids[taskID] = entity.TaskAgent{ID: r.AgentID, ModelID: r.AgentModelID, EffortID: r.AgentEffortID}
 	}
-	agentIDs := make([]int64, 0, len(byTask))
-	for _, id := range byTask {
-		agentIDs = append(agentIDs, id)
-	}
-	names, _, err := c.taskAgents.Names(ctx, agentIDs, nil)
-	if err != nil {
-		return nil, err
-	}
-	out := make(map[int64]string, len(byTask))
-	for taskID, id := range byTask {
-		if name := names[id]; name != "" {
-			out[taskID] = name
-		}
-	}
-	return out, nil
+	return c.nameAgents(ctx, ids)
 }
 
 // resumedByMessage puts a task a message was posted to back to ongoing, even

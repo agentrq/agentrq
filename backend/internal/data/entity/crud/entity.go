@@ -540,9 +540,12 @@ type (
 		ChosenModelID  int64
 		ChosenEffortID int64
 		ChosenModeID   int64
-		// Agent names the agent behind the task's latest status change made
-		// by one; filled only when the listing asks for it.
-		Agent string
+		// Agent, AgentModel and AgentEffort name the agent behind the task's
+		// latest status change made by one, and the model and reasoning level
+		// it ran; filled only when the listing asks for them.
+		Agent       string
+		AgentModel  string
+		AgentEffort string
 		// Timing is what the task's card shows, filled with Agent; nil when
 		// the task has no history.
 		Timing *TaskListTiming

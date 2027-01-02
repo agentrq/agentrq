@@ -214,6 +214,7 @@ var (
 		ToolCalls:     []entity.ToolCall{{ID: 5, CreatedAt: at, TaskID: 101, WorkspaceID: 20, ToolName: "Bash", Description: "list", InputPreview: "ls", Status: "allowed"}},
 		ToolCallCount: 3, CronSchedule: "@daily", ParentID: 100, SortOrder: 1.5, AllowAllCommands: true, ClearContext: true,
 		EventID: 10, WorkflowID: 5, WorkflowDepth: 2, CompletionTriggerType: 2, CreatedByWorkspaceID: 30,
+		Agent: "claude-code", AgentModel: "Opus 5.6", AgentEffort: "High",
 		ChosenAgent: "claude-acp", ChosenModel: "opus", ChosenEffort: "high", ChosenAgentID: 1, ChosenModelID: 2, ChosenEffortID: 3}
 	fullTaskView = view.Task{ID: b62(101), CreatedAt: at, UpdatedAt: at.Add(1), WorkspaceID: b62(20), CreatedBy: "human", Assignee: "agent",
 		Status: "ongoing", Title: "Ship", Body: "b", Response: "allow", ReplyText: "ok",
@@ -224,6 +225,7 @@ var (
 		ToolCalls:     []view.ToolCall{{ID: b62(5), CreatedAt: at, TaskID: b62(101), ToolName: "Bash", Description: "list", InputPreview: "ls", Status: "allowed"}},
 		ToolCallCount: 3, CronSchedule: "@daily", ParentID: b62(100), SortOrder: 1.5, AllowAllCommands: true, ClearContext: true,
 		EventID: b62(10), WorkflowID: b62(5), CompletionTriggerType: 2, CreatedByWorkspaceID: b62(30),
+		Agent: "claude-code", AgentModel: "Opus 5.6", AgentEffort: "High",
 		ChosenAgent: "claude-acp", ChosenModel: "opus", ChosenEffort: "high"}
 	// bareTask has only an id; the view leaves out every optional field.
 	bareTask     = entity.Task{ID: 102}

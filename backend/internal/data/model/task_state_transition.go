@@ -66,10 +66,12 @@ type TaskStateTransition struct {
 	FromState   TaskState
 	ToState     TaskState
 	// AgentID is the Agent that made the change, as it named itself, and
-	// AgentModelID the AgentModel it was running; 0 when a person or the
-	// server made it, or the agent never said.
-	AgentID      int64 `gorm:"not null;default:0"`
-	AgentModelID int64 `gorm:"not null;default:0"`
+	// AgentModelID the AgentModel it was running and AgentEffortID its
+	// AgentEffort; 0 when a person or the server made it, or the agent never
+	// said.
+	AgentID       int64 `gorm:"not null;default:0"`
+	AgentModelID  int64 `gorm:"not null;default:0"`
+	AgentEffortID int64 `gorm:"not null;default:0"`
 	// ByWorkspaceID is the workspace whose agent made the change, as on a
 	// Message; 0 for a person or the server.
 	ByWorkspaceID int64 `gorm:"not null;default:0"`

@@ -19,6 +19,7 @@ import ListGroup from '../src/components/ListGroup.vue'
 import PermissionAnswer from '../src/components/PermissionAnswer.vue'
 import SidebarTaskMark from '../src/components/SidebarTaskMark.vue'
 import WorkspaceTaskRow from '../src/components/WorkspaceTaskRow.vue'
+import { useTooltipStore } from '../src/stores/tooltipStore'
 import { fetchTaskCounts, fetchTasks } from '../src/api'
 
 let app
@@ -65,10 +66,30 @@ describe('a task\'s row', () => {
 
   it('shows its own agent, in a place kept for it, and a phone has one line for what needs nobody', () => {
     const agent = (more, props) => row(more, props).querySelector('[data-test=task-agent]')
-    expect(agent({ agent: 'claude-code' }).title).toBe('claude-code')
+    expect(agent({ agent: 'claude-code' }).getAttribute('aria-label')).toBe('claude-code')
     expect(agent({ agent: 'claude-code' }, { narrow: true }).querySelector('[data-test=agent-logo]')).not.toBe(null)
     expect(agent().childElementCount).toBe(0)
     expect(row({}, { narrow: true, fork: 'one' }).querySelector('[data-test=task-fork], [data-test=task-said]')).toBe(null)
+  })
+
+  it('tells on hover who works on it, and hides that with the row', () => {
+    const over = (el, type, pointerType = 'mouse') => el.dispatchEvent(Object.assign(new Event(type), { pointerType }))
+    const icon = () => row({ agent: 'claude-code', agentModel: 'Opus 5.6', agentEffort: 'High' }).querySelector('[data-test=agent-logo]')
+    const tapped = icon()
+    const tip = useTooltipStore()
+    over(tapped, 'pointerenter', 'touch')
+    over(tapped, 'pointerleave', 'touch')
+    expect(tip.visible).toBe(false)
+    const pointed = icon()
+    const shown = useTooltipStore()
+    over(pointed, 'pointerenter')
+    expect([shown.visible, shown.text]).toEqual([true, 'Claude Code is working\nOpus 5.6 · High'])
+    over(pointed, 'pointerleave')
+    expect(shown.visible).toBe(false)
+    over(pointed, 'pointerenter')
+    app.unmount()
+    app = null
+    expect(shown.visible).toBe(false)
   })
 
   it('tells when the last word was, else when it changed or was made', () => {

@@ -90,7 +90,8 @@ func TaskEvent(ctx context.Context, repo TaskReader, agents LastTaskAgents, ev e
 	task := modelMapper.FromTaskModelToTaskEntity(t)
 	task.WaitingOn = waitingOn(ctx, repo, task)
 	v := mapper.FromTaskEntityToEventView(task)
-	v.Agent = lastTaskAgent(ctx, agents, taskID)
+	by := lastTaskAgent(ctx, agents, taskID)
+	v.Agent, v.AgentModel, v.AgentEffort = by.Name, by.Model, by.Effort
 	agenttask.NameMessages(ctx, agents, t.Messages, v.Messages)
 	return eventbus.Event{Type: eventType, Payload: v}, t.WorkspaceID, nil
 }
@@ -120,20 +121,20 @@ func waitingOn(ctx context.Context, repo TaskReader, t entity.Task) *int {
 // LastTaskAgents is the part of the crud controller that names the agent a
 // task's card shows, and the one behind each of its replies.
 type LastTaskAgents interface {
-	LastTaskAgents(ctx context.Context, taskIDs []int64) (map[int64]string, error)
+	LastTaskAgents(ctx context.Context, taskIDs []int64) (map[int64]entity.TaskAgent, error)
 	MessageWriters(ctx context.Context, msgs []model.Message) (map[int64]entity.TaskAgent, error)
 }
 
 // lastTaskAgent names the agent behind the task's latest change made by one,
 // so the card names an agent as soon as one picks the task up. A failed
 // lookup leaves it out, and the page keeps the name it already had.
-func lastTaskAgent(ctx context.Context, agents LastTaskAgents, taskID int64) string {
+func lastTaskAgent(ctx context.Context, agents LastTaskAgents, taskID int64) entity.TaskAgent {
 	if agents == nil {
-		return ""
+		return entity.TaskAgent{}
 	}
 	names, err := agents.LastTaskAgents(ctx, []int64{taskID})
 	if err != nil {
-		return ""
+		return entity.TaskAgent{}
 	}
 	return names[taskID]
 }

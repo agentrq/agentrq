@@ -19,7 +19,7 @@ const { startTaskAgent, useTaskAgentStart } = await import('../src/composables/u
 const { default: TaskAgentWaiting } = await import('../src/components/TaskAgentWaiting.vue')
 const { loadAcpRegistry, resetAcpRegistry } = await import('../src/composables/useAcpRegistry')
 const { rememberLaunchChoice } = await import('../src/composables/useAgentLaunch')
-const { isAgentAttached, attachedAgents, agentTitle, agentDisplayName, messageWriter } = await import('../src/composables/useAgentPicker')
+const { isAgentAttached, attachedAgents, agentTitle, agentDisplayName, messageWriter, taskAgentTip } = await import('../src/composables/useAgentPicker')
 
 const settle = () => new Promise((r) => setTimeout(r, 0))
 const WS = { id: 'ws1', agents: [{ agent: 'codex-acp', name: 'codex', title: 'Codex' }] }
@@ -64,6 +64,15 @@ describe('the agents attached', () => {
     expect(messageWriter(ws, { sender: 'agent' })).toBe('Agent')
     expect(messageWriter(ws, { agent: 'codex', agentModel: 'GPT-5', agentEffort: 'High' })).toBe('Codex · GPT-5 · High')
     expect(messageWriter(ws, { agent: 'claude-code' })).toBe('Claude Code')
+  })
+
+  it('says of a list icon who is working or worked, and on what', () => {
+    const ran = { agent: 'claude-code', agentModel: 'Opus 5.6', agentEffort: 'High' }
+    expect(taskAgentTip(null, { ...ran, status: 'ongoing' })).toBe('Claude Code is working\nOpus 5.6 · High')
+    for (const status of ['completed', 'blocked', 'rejected']) expect(taskAgentTip(null, { ...ran, status })).toBe('Claude Code worked\nOpus 5.6 · High')
+    expect(taskAgentTip(null, { agent: 'claude-code', agentModel: 'Opus 5.6', status: 'ongoing' })).toBe('Claude Code is working\nOpus 5.6')
+    expect(taskAgentTip(null, { agent: 'gemini-cli', status: 'completed' })).toBe('gemini-cli worked')
+    expect(taskAgentTip(null, { status: 'ongoing' })).toBe('')
   })
 })
 
