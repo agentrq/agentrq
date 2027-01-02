@@ -45,4 +45,8 @@ type AuthzRequest struct {
 	// for.
 	ObjectType ObjectType
 	ObjectID   int64
+	// App is the app that asks for the person, which may do only what it was
+	// allowed; nil for the person. Every route is asked about then, reading who is
+	// signed in too.
+	App *App
 }

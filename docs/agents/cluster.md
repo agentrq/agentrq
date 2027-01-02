@@ -184,6 +184,9 @@ serves, and the signed calls it accepts.
   command, a channel the command's Slack team has not linked). An unreadable body is `400 cluster_slack_invalid`; a
   failed or late lookup (500 ms) is a bare `503`, **never `""`**, which
   would send it to any instance.
+- **An app's request goes by the account its token names**
+  (`addon.AppTokenAccount`), never by a cookie beside it: `sessionHome` answers
+  one stamped otherwise, or not at all, with a `503`.
 - **On the public `/slack/events`, `/commands`, `/interactions`**,
   `handlerslack.Owner` (cluster mode's `Params.Wrap`) runs a request only if
   its account is the `X-AgentRQ-Account` a *trusted* proxy stamped, read

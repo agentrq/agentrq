@@ -254,7 +254,7 @@ func TestDestination(t *testing.T) {
 		"cursor://anysphere.cursor/oauth": "the app that opens cursor: links",
 		"/settings/callback":              "this AgentRQ server",
 	} {
-		if got := destination(redirectURI); got != want {
+		if got := Destination(redirectURI); got != want {
 			t.Errorf("destination(%q) returned %q, want %q", redirectURI, got, want)
 		}
 	}

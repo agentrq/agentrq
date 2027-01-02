@@ -23,6 +23,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	mcpctrl "github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/clientip"
 	"github.com/agentrq/agentrq/backend/internal/handler/oauthconsent"
@@ -96,11 +97,14 @@ type Params struct {
 	Mux        *http.ServeMux
 	// Closed are the closed accounts, which let no app in; nil, none.
 	Closed oauthconsent.Closed
+	// Apps lets apps use the REST API as a person; nil lets none.
+	Apps *addon.Apps
 }
 
 type Handler interface{}
 
 type handler struct {
+	apps       *addon.Apps
 	closed     oauthconsent.Closed
 	mcpManager *mcpctrl.Manager
 	crud       crud.Controller
@@ -141,12 +145,14 @@ func New(p Params) (Handler, error) {
 		authz:      p.Authz,
 		cimd:       cimd,
 		closed:     p.Closed,
+		apps:       p.Apps,
 		baseURL:    p.BaseURL,
 		deployment: p.Deployment,
 	}
 
 	h.mountStatic(p.Mux, p.CoreMCPHosts)
 	h.mountStaticOAuth(p.Mux, p.CoreMCPHosts)
+	h.mountAPIOAuth(p.Mux)
 	mountGone(p.Mux, p.CoreMCPHosts)
 
 	return h, nil
@@ -446,7 +452,7 @@ func isPingAnswer(body []byte) bool {
 }
 
 // writeProtectedResource answers with id's RFC 9728 metadata.
-func writeProtectedResource(w http.ResponseWriter, id oauthIdentity) {
+func writeProtectedResource(w http.ResponseWriter, id oauthIdentity, scopes ...string) {
 	json.NewEncoder(w).Encode(map[string]interface{}{
 		"resource": id.resource,
 		// RFC 9728 §2: "authorization_servers" is an ARRAY of issuer
@@ -456,12 +462,12 @@ func writeProtectedResource(w http.ResponseWriter, id oauthIdentity) {
 		// .../.well-known/oauth-authorization-server/.well-known/oauth-authorization-server.
 		"authorization_servers":    []string{id.issuer},
 		"bearer_methods_supported": []string{"header"},
-		"scopes_supported":         []string{oauthScope},
+		"scopes_supported":         scopes,
 	})
 }
 
 // writeServerMetadata answers with id's RFC 8414 metadata.
-func (h *handler) writeServerMetadata(w http.ResponseWriter, id oauthIdentity) {
+func (h *handler) writeServerMetadata(w http.ResponseWriter, id oauthIdentity, scopes ...string) {
 	// The OAuth endpoints hang off the issuer, which carries the path.
 	metadata := map[string]interface{}{
 		"issuer":                   id.issuer,
@@ -469,7 +475,7 @@ func (h *handler) writeServerMetadata(w http.ResponseWriter, id oauthIdentity) {
 		"token_endpoint":           id.issuer + "/oauth2/token",
 		"registration_endpoint":    id.issuer + "/oauth2/register",
 		"response_types_supported": []string{"code"},
-		"scopes_supported":         []string{oauthScope},
+		"scopes_supported":         scopes,
 		// Deliberately no client_credentials: every token here is bound to
 		// a specific user's workspace access, and that grant has no user to
 		// bind one to. Clients are also all public (see below), so there

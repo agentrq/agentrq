@@ -20,6 +20,7 @@
 - **A signed-in person's line has `user_id` (the person) and `account_id`
   (whose things they work on).** They differ when an add-on lets several
   people work in one account.
+  An app's line has `app_id` too: the person let it in, and did not do this.
 - **An audited change gets a line of its own, never its row.** Write it in
   the **controller**, after the write succeeds, so REST, both MCP servers
   and add-ons share one line: `audit.SuccessFromContext(ctx, action)`.

@@ -31,7 +31,8 @@ import (
 )
 
 // notAsked are the scopes no add-on is asked about: reading who is signed in
-// works whatever it would answer. Signing out is public, behind no check.
+// works whatever it would answer. Signing out is public, behind no check. An
+// app is asked about those too.
 var notAsked = map[string]bool{"auth_user:read": true}
 
 // kindSession marks a path that names a session, which is asked about as its
@@ -81,7 +82,7 @@ func (h *handler) authzMiddleware() fiber.Handler {
 		// fallback, outside the API, has no name. Root is never asked about, so
 		// nothing is looked up for them either.
 		route := c.Endpoint()
-		if route == nil || route.Name == "" || notAsked[route.Name] || SignedIn(c).IsRoot() {
+		if route == nil || route.Name == "" || appOf(c) == nil && (notAsked[route.Name] || SignedIn(c).IsRoot()) {
 			return c.Next()
 		}
 		ctx, cancel := newContext(c)

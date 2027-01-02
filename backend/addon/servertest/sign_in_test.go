@@ -75,6 +75,8 @@ type signer struct {
 	startsIn func(ctx context.Context, personID int64) (int64, error)
 	// noAccount is for those with none of their own, nil where all have one.
 	noAccount *addon.NoAccount
+	// apps lets apps in, nil for none.
+	apps *addon.Apps
 	// unlicensed is one that is on but does not run.
 	unlicensed bool
 	// push is told of each push notification sent to pushHost.
@@ -128,7 +130,7 @@ func (g *signer) addOn() addon.AddOn {
 		}
 		g.host = h
 		return addon.Parts{
-			Authn: &addon.Authn{Routes: g.routes, Authenticate: g.authenticate, WorksOn: g.worksOn, Shared: g.shared, StartsIn: g.startsIn, NoAccount: g.noAccount, LoginPage: func(context.Context) addon.LoginPage {
+			Authn: &addon.Authn{Routes: g.routes, Authenticate: g.authenticate, WorksOn: g.worksOn, Shared: g.shared, StartsIn: g.startsIn, NoAccount: g.noAccount, Apps: g.apps, LoginPage: func(context.Context) addon.LoginPage {
 				return addon.LoginPage{Google: true, Providers: []addon.LoginProvider{{ID: "acme", Name: "Acme"}}}
 			}},
 			ReservedSeats: func(context.Context, time.Time) ([]string, error) { return g.invited, nil },

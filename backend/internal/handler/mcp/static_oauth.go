@@ -52,14 +52,14 @@ func (h *handler) staticIdentity(r *http.Request) oauthIdentity {
 func (h *handler) staticProtectedResourceHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		writeProtectedResource(w, h.staticIdentity(r))
+		writeProtectedResource(w, h.staticIdentity(r), oauthScope)
 	})
 }
 
 func (h *handler) staticMetadataHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		h.writeServerMetadata(w, h.staticIdentity(r))
+		h.writeServerMetadata(w, h.staticIdentity(r), oauthScope)
 	})
 }
 

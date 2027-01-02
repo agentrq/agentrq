@@ -88,6 +88,8 @@ type Authn struct {
 	// read each time the page opens. ctx ends after 5 s: answer what there is
 	// then, since root signs in on the same page.
 	LoginPage func(ctx context.Context) LoginPage
+	// Apps lets other apps use the REST API as a person; nil lets none.
+	Apps *Apps
 }
 
 // NoAccount is what a person with no account of their own to work in still

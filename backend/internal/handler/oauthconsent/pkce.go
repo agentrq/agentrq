@@ -54,6 +54,15 @@ func CodeVerifierMatches(challenge, verifier string) bool {
 	if !codeVerifier.MatchString(verifier) {
 		return false
 	}
+	made, _ := ChallengeOf(verifier)
+	return subtle.ConstantTimeCompare([]byte(made), []byte(challenge)) == 1
+}
+
+// ChallengeOf is the S256 code_challenge of verifier, false when it is none.
+func ChallengeOf(verifier string) (string, bool) {
+	if !codeVerifier.MatchString(verifier) {
+		return "", false
+	}
 	sum := sha256.Sum256([]byte(verifier))
-	return subtle.ConstantTimeCompare([]byte(base64.RawURLEncoding.EncodeToString(sum[:])), []byte(challenge)) == 1
+	return base64.RawURLEncoding.EncodeToString(sum[:]), true
 }

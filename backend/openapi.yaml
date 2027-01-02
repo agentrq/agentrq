@@ -8,9 +8,13 @@ info:
     ## Authentication
 
     Every route except those under `/auth` requires the `at` session cookie,
-    set by one of the login flows. There is no bearer-token path: the frontend
-    and the desktop app both address the API with same-origin relative URLs and
-    let the cookie ride along.
+    set by one of the login flows. The frontend and the desktop app both address
+    the API with same-origin relative URLs and let the cookie ride along.
+
+    Where add-ons let other apps in, an app sends an OAuth access token as
+    `Authorization: Bearer` instead. It gets one with the authorization code
+    grant and PKCE, as `/.well-known/oauth-authorization-server/api/v1` on the
+    web app's host describes, and may do only what the person allowed it.
 
     ## Conventions
 
@@ -4505,9 +4509,11 @@ paths:
     get:
       tags: [Streaming]
       summary: Server-sent events across every workspace
+      security:
+        - sessionCookie: []
       description: |
-        Long-lived `text/event-stream`. Authenticated by the `at` cookie like
-        every other route.
+        Long-lived `text/event-stream`. Authenticated by the `at` cookie; an
+        app's token is not taken.
 
         Event types: `task.created`, `task.updated`, `task.deleted`
         (`{id, workspaceId}`, the workspace the task left),
@@ -4536,6 +4542,8 @@ paths:
     get:
       tags: [Streaming]
       summary: Server-sent events for one workspace
+      security:
+        - sessionCookie: []
       description: |
         The same stream as `/events/stream`, narrowed to one workspace. Also
         served by the standard-library mux, which takes exact path matches
@@ -4583,6 +4591,12 @@ components:
       description: >-
         Access token cookie, set by signing in. Without an add-on that signs
         people in, only the root account's session is accepted.
+    appToken:
+      type: http
+      scheme: bearer
+      description: >-
+        An app's access token, for what a person allowed it. Accepted only where
+        add-ons let other apps in.
   parameters:
 
     GitSyncRepositories:
@@ -6425,3 +6439,4 @@ components:
 
 security:
   - sessionCookie: []
+  - appToken: []

@@ -107,9 +107,17 @@ func (h *handler) createTask() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
+		if t := rq.Task; appOf(c) != nil && (len(t.BlockerTaskIDs) > 0 || t.EventID != 0 || t.WorkflowID != 0 || rq.PanoDocID != 0) {
+			return refuseAppLink(c)
+		}
 		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
+		if rq.Task.AllowAllCommands {
+			if refused, err := h.refusedToApp(ctx, c, _taskAllowAll, rq.Task.WorkspaceID); refused {
+				return err
+			}
+		}
 		rs, err := h.crud.CreateTask(ctx, *rq)
 		if err != nil {
 			zlog.Error().Err(err).Msg("Failed to fetch attachment")
@@ -306,6 +314,10 @@ func (h *handler) getTask() fiber.Handler {
 		}
 		if d := h.mcpManager.AgentDraft(rq.WorkspaceID, rq.TaskID); d != nil {
 			rs.AgentDraft = &entity.AgentDraft{Turn: d.Turn, Text: d.Text, Thought: d.Thought}
+		}
+		if appOf(c) != nil {
+			rs.PanoDocs = nil
+			rs.BlockedBy, rs.Blocks = h.linkedForApp(ctx, c, rs.BlockedBy), h.linkedForApp(ctx, c, rs.Blocks)
 		}
 		c.Status(http.StatusOK)
 		return c.Send(mapper.FromGetTaskResponseEntityToHTTPResponse(rs))
@@ -887,6 +899,9 @@ func (h *handler) moveTask() fiber.Handler {
 		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
+		if refused, err := h.refusedToApp(ctx, c, _taskMove, rq.DestinationWorkspaceID); refused {
+			return err
+		}
 		rs, err := h.crud.MoveTask(ctx, *rq)
 		if err != nil {
 			zlog.Error().Err(err).Msg("Failed to move task")
@@ -1186,6 +1201,12 @@ func (h *handler) sendPermissionVerdict() fiber.Handler {
 		if ok, err := h.crud.CheckWorkspaceAccess(ctx, workspaceID, userID); err != nil || !ok {
 			return notChecked(c, err, "forbidden")
 		}
+		// It answers this request, and is a setting of the workspace from then on.
+		if verdict.Behavior == "allow_always" {
+			if refused, err := h.refusedToApp(ctx, c, "workspace:update", workspaceID); refused {
+				return err
+			}
+		}
 
 		srv := h.mcpManager.Get(workspaceID, userID)
 		if srv == nil {
@@ -1368,6 +1389,11 @@ func (h *handler) updateScheduledTask() fiber.Handler {
 		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
+		if rq.AllowAllCommands {
+			if refused, err := h.refusedToApp(ctx, c, _taskAllowAll, rq.WorkspaceID); refused {
+				return err
+			}
+		}
 		rs, err := h.crud.UpdateScheduledTask(ctx, *rq)
 		if err != nil {
 			zlog.Error().Err(err).Msg("Failed to update scheduled task")

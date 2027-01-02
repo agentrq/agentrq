@@ -18,6 +18,9 @@ import (
 func (h *handler) updateBlockerTaskIDs() fiber.Handler {
 	return func(c fiber.Ctx) error {
 		c.Set(_headerContentType, _mimeJSON)
+		if appOf(c) != nil {
+			return refuseAppLink(c)
+		}
 		rq := mapper.FromHTTPRequestToUpdateBlockerTaskIDsRequestEntity(c)
 		if rq == nil {
 			return c.Status(http.StatusUnprocessableEntity).Send(_invalidPayload)

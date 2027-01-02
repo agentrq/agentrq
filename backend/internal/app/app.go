@@ -1194,6 +1194,8 @@ func New(cfg Config) (*App, error) {
 		return nil, fmt.Errorf("coremcp handler: %w", err)
 	}
 
+	apps, appAuthn := access.NewApps(signInAddOn, checker, authn, crudCtrl)
+
 	// MCP Handler
 	if _, err := handlermcp.New(handlermcp.Params{
 		CIMD:         cimd,
@@ -1207,6 +1209,7 @@ func New(cfg Config) (*App, error) {
 		Deployment:   deployment,
 		Mux:          mux,
 		Closed:       consentClosed(closed),
+		Apps:         apps,
 	}); err != nil {
 		return nil, fmt.Errorf("mcp handler: %w", err)
 	}
@@ -1233,6 +1236,7 @@ func New(cfg Config) (*App, error) {
 		NoProviders:       noProviders,
 		AddOnSignInOff:    signInOff,
 		Authz:             checker,
+		AppAuthn:          appAuthn,
 		Closed:            closedGate,
 		MCPManager:        mcpManager,
 		MachineRegistry:   machineRegistry,

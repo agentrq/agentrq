@@ -11,6 +11,7 @@
 package oauthconsent
 
 import (
+	"cmp"
 	"crypto/rand"
 	"errors"
 	"html/template"
@@ -73,6 +74,12 @@ type Request struct {
 	// first unless it names another.
 	Levels   []Level
 	Selected string
+	// Actions, when set, are what the app asks to do, each for the person to
+	// allow or not, in place of Access, and IssueFor mints the code in place
+	// of Issue. Unless every group is of the Account, the person chooses too
+	// in which of Workspaces. It excludes Levels and PickWorkspace.
+	Actions  []ActionGroup
+	IssueFor func(actions, workspaceIDs []string) (string, error)
 	// PickWorkspace has the person choose one of Workspaces for the app to
 	// work in, along with Access. It excludes Levels. With no Workspaces
 	// there is nothing to allow, and the page says so.
@@ -138,6 +145,68 @@ func chosenLevel(req Request, posted string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// ActionGroup is the actions on one kind of thing, such as tasks.
+type ActionGroup struct {
+	Name string
+	// Account says they reach the whole account, whichever workspaces are
+	// chosen, and the page does.
+	Account bool
+	Actions []Action
+}
+
+// Action is one thing an app may be allowed to do.
+type Action struct {
+	// Value is what the form posts as action. It has no space.
+	Value string
+	Label string
+	// Warning is what allowing it can lead to; "" for most.
+	Warning string
+	// Checked is whether it is ticked when the page opens.
+	Checked bool
+}
+
+// chosenActions is the actions a POST chose, in the page's order, and whether
+// any is done in a workspace. It is none when the POST names one that was not
+// offered.
+func chosenActions(req Request, posted []string) (chosen []string, inWorkspace bool) {
+	for _, g := range req.Actions {
+		for _, a := range g.Actions {
+			if slices.Contains(posted, a.Value) {
+				chosen = append(chosen, a.Value)
+				inWorkspace = inWorkspace || !g.Account
+			}
+		}
+	}
+	if len(chosen) != len(posted) {
+		return nil, false
+	}
+	return chosen, inWorkspace
+}
+
+// issueFor mints the code for what a POST chose of Actions and Workspaces, and
+// answers the choice for the audit log; a refusal is the text for the person.
+func issueFor(req Request, form url.Values) (code, choice, refusal string, err error) {
+	actions, inWorkspace := chosenActions(req, form["action"])
+	if len(actions) == 0 {
+		return "", "", "Choose what the app can do. Go back and choose again.", nil
+	}
+	var workspaces []string
+	if inWorkspace {
+		for _, posted := range form["workspace"] {
+			id, ok := chosenWorkspace(req, posted)
+			if !ok {
+				return "", "", "", ErrWorkspaceRefused
+			}
+			workspaces = append(workspaces, id)
+		}
+		if len(workspaces) == 0 {
+			return "", "", "Choose the workspaces the app can work in. Go back and choose again.", nil
+		}
+	}
+	code, err = req.IssueFor(actions, workspaces)
+	return code, strings.Join(append(actions, workspaces...), " "), "", err
 }
 
 const (
@@ -220,7 +289,17 @@ func Serve(w http.ResponseWriter, r *http.Request, tokens auth.TokenService, req
 					return
 				}
 			}
-			code, err := req.Issue(choice)
+			var code, refusal string
+			var err error
+			if len(req.Actions) > 0 {
+				code, choice, refusal, err = issueFor(req, r.PostForm)
+			} else {
+				code, err = req.Issue(choice)
+			}
+			if refusal != "" {
+				http.Error(w, refusal, http.StatusBadRequest)
+				return
+			}
 			if err != nil {
 				answerNo(w, req, err)
 				return
@@ -257,8 +336,11 @@ func answerNo(w http.ResponseWriter, req Request, err error) {
 
 // via is the server req asks access to, for its audit lines.
 func via(req Request) string {
-	if req.Resource == auth.SupervisorResource {
+	switch {
+	case req.Resource == auth.SupervisorResource:
 		return audit.RequestSourceCoreMCP
+	case len(req.Actions) > 0:
+		return audit.RequestSourceAPI
 	}
 	return audit.RequestSourceMCP
 }
@@ -300,6 +382,11 @@ type page struct {
 	Destination string
 	Access      string
 	Levels      []pageLevel
+	// Folded closes each group of Actions until the person opens it.
+	Actions []pageActions
+	Folded  bool
+	// Several lets the person choose more than one workspace.
+	Several bool
 	// Pick shows the workspace picker, and Filter its search field, which
 	// FindText names.
 	Pick             bool
@@ -325,6 +412,16 @@ type pageWorkspace struct {
 	Checked bool
 }
 
+// pageActions is a group of actions as the page shows it.
+type pageActions struct {
+	ActionGroup
+	Checked int
+}
+
+// foldFrom is how many actions it takes for their groups to be folded: more
+// than a phone shows at once.
+const foldFrom = 9
+
 // filterFrom is how many workspaces it takes for the picker to have a search
 // field: more than its list shows without scrolling.
 const filterFrom = 6
@@ -346,12 +443,13 @@ func newPage(req Request, token string) page {
 		ClientName:  req.Client.Name,
 		Named:       req.Client.Name != "",
 		Kind:        req.Client.Kind,
-		Destination: destination(req.RedirectURI),
+		Destination: Destination(req.RedirectURI),
 		Access:      req.Access,
 		Email:       req.Email,
 		Token:       token,
 	}
-	if req.PickWorkspace {
+	p.Several = slices.ContainsFunc(req.Actions, func(g ActionGroup) bool { return !g.Account })
+	if req.PickWorkspace || p.Several {
 		p.Pick, p.Filter, p.AppURL = true, len(req.Workspaces) >= filterFrom, req.BaseURL
 		p.FindText = findText(req.Find)
 		for _, ws := range req.Workspaces {
@@ -360,6 +458,18 @@ func newPage(req Request, token string) page {
 			p.Workspaces = append(p.Workspaces, pageWorkspace{Workspace: ws, Checked: len(req.Workspaces) == 1})
 		}
 	}
+	actions := 0
+	for _, g := range req.Actions {
+		shown := pageActions{ActionGroup: g}
+		for _, a := range g.Actions {
+			actions++
+			if a.Checked {
+				shown.Checked++
+			}
+		}
+		p.Actions = append(p.Actions, shown)
+	}
+	p.Folded = actions >= foldFrom
 	for _, l := range req.Levels {
 		p.Levels = append(p.Levels, pageLevel{Level: l, Checked: l.Value == req.Selected})
 	}
@@ -385,9 +495,22 @@ func newPage(req Request, token string) page {
 	return p
 }
 
-// destination says where the code will go, in the words the page uses. The
+// ShownName is what the page calls a client: its name, or with none the host
+// its metadata document is at.
+func ShownName(c Client) string {
+	if c.Name == "" && c.Kind == ClientMetadataDocument {
+		if u, err := url.Parse(c.ID); err == nil {
+			if host, ok := displayHost(u); ok {
+				return host
+			}
+		}
+	}
+	return cmp.Or(c.Name, "An unnamed app")
+}
+
+// Destination says where the code will go, in the words the page uses. The
 // address has passed CheckRedirectURI.
-func destination(redirectURI string) string {
+func Destination(redirectURI string) string {
 	u, _ := url.Parse(redirectURI)
 	switch {
 	case !u.IsAbs():

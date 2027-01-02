@@ -25,6 +25,9 @@ type Client struct {
 	// AccountID is the account whose things they work on, base62, written as
 	// account_id; "" when there is none, as for an admin.
 	AccountID string
+	// AppID is the app that asks for the person, base62, written as app_id;
+	// "" for the person.
+	AppID string
 	// IP is the client's address, as the trusted-proxy middleware resolved
 	// it; UserAgent the one it gave.
 	IP        string
@@ -96,6 +99,9 @@ func withClient(e *zerolog.Event, c Client) *zerolog.Event {
 	}
 	if c.AccountID != "" {
 		e = e.Str("account_id", c.AccountID)
+	}
+	if c.AppID != "" {
+		e = e.Str("app_id", c.AppID)
 	}
 	if c.IP != "" {
 		e = e.Str("ip", c.IP)

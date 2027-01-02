@@ -96,6 +96,6 @@ func auditClient(c fiber.Ctx) audit.Client {
 		actor = audit.ActorUser
 	}
 	userID := signedin.PersonID(c)
-	return audit.Client{Actor: actor, RequestSource: audit.RequestSourceAPI, UserID: userID, AccountID: signedin.AccountID(c),
+	return audit.Client{Actor: actor, RequestSource: audit.RequestSourceAPI, UserID: userID, AccountID: signedin.AccountID(c), AppID: appID(c),
 		IP: c.RequestCtx().RemoteIP().String(), UserAgent: strings.Clone(audit.TrimUserAgent(c.Get(fiber.HeaderUserAgent)))}
 }
