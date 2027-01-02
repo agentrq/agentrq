@@ -239,11 +239,13 @@ func checkMerged(t *testing.T, db *gorm.DB, r Repository, before map[string]int6
 	if fork.MadeFromDirectory != "/b" {
 		t.Errorf("the other's fork is made from %q", fork.MadeFromDirectory)
 	}
-	// What is still to do names the memory and the skill it named.
+	// What is still to do names the memory and the skill it named, in the forks
+	// too: in the one merged with its like, and in the one that is only w's now.
 	for what, m := range map[string]any{"task": &model.Task{}, "trigger": &model.EventTrigger{}, "step": &model.WorkflowStep{}} {
-		for body, want := range map[string]int64{mgSays: 1, mgSaysNow: 1} {
-			if n := countRows(db, m, "workspace_id = ? AND body = ?", mgHere, body); n != want {
-				t.Errorf("%d rows of a %s say %q, want %d", n, what, body, want)
+		for id, want := range map[int64][2]int64{mgHere: {1, 1}, mgHereFork: {1, 1}, mgHereOnly: {1, 0}, mgThereOnly: {0, 1}} {
+			old, now := countRows(db, m, "workspace_id = ? AND body = ?", id, mgSays), countRows(db, m, "workspace_id = ? AND body = ?", id, mgSaysNow)
+			if old != want[0] || now != want[1] {
+				t.Errorf("%d rows of a %s in %d have the old names and %d the new, want %v", old, what, id, now, want)
 			}
 		}
 	}

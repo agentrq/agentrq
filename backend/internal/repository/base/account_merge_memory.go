@@ -67,13 +67,13 @@ func aWord(text string, from, to int) bool {
 	return (from == 0 || strings.ContainsRune(" \t\n(\"'`*", rune(text[from-1]))) && (after == "" || strings.ContainsRune(" \t\r\n", rune(after[0])))
 }
 
-// inTasks gives the new names to what the workspace is still to do.
-func (r renames) inTasks(tx *gorm.DB, workspaceID int64) error {
+// inTasks gives the new names to what the workspaces are still to do.
+func (r renames) inTasks(tx *gorm.DB, workspaceIDs []int64) error {
 	if len(r.memories)+len(r.skills) == 0 {
 		return nil
 	}
 	for _, m := range []any{&model.Task{}, &model.EventTrigger{}, &model.WorkflowStep{}} {
-		q := tx.Model(freshModel(m)).Select("id", "body").Where("workspace_id = ? AND body LIKE ?", workspaceID, "%/%")
+		q := tx.Model(freshModel(m)).Select("id", "body").Where("workspace_id IN ? AND body LIKE ?", workspaceIDs, "%/%")
 		if _, ok := m.(*model.Task); ok {
 			q = q.Where("status NOT IN ?", finishedStatuses)
 		}

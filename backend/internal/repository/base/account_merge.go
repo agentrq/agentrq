@@ -246,7 +246,13 @@ func mergeWorkspace(tx *gorm.DB, out *model.MovedAccount, w, other model.Workspa
 	if taken.Memories, err = mergeMemories(tx, w, other, renamed, m.NextID, now); err != nil {
 		return err
 	}
-	if err := renamed.inTasks(tx, other.ID); err != nil {
+	var ids []int64
+	if err := tx.Model(&model.Workspace{}).Where("fork_of_id = ?", other.ID).Order("id").Pluck("id", &ids).Error; err != nil {
+		return err
+	}
+	out.Forks = append(out.Forks, ids...)
+	// Its forks go by its memories and skills too, and are merged after it.
+	if err := renamed.inTasks(tx, append(ids, other.ID)); err != nil {
 		return err
 	}
 	for _, t := range workspaceIDTables {
@@ -262,11 +268,6 @@ func mergeWorkspace(tx *gorm.DB, out *model.MovedAccount, w, other model.Workspa
 	}
 	// A fork goes by its parent's settings, but what it has of the other's folder
 	// is on that one's machine.
-	var ids []int64
-	if err := tx.Model(&model.Workspace{}).Where("fork_of_id = ?", other.ID).Order("id").Pluck("id", &ids).Error; err != nil {
-		return err
-	}
-	out.Forks = append(out.Forks, ids...)
 	if err := tx.Model(&model.Workspace{}).Where("fork_of_id = ? AND made_from_directory = ''", other.ID).UpdateColumn("made_from_directory", other.WorkingDirectory).Error; err != nil {
 		return err
 	}
