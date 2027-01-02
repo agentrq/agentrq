@@ -22,6 +22,11 @@ one with an error. Queued messages go in the order written.
 share: tabs see each other's writes late, so one that wrote a list back dropped
 the message another tab had just added.
 
+**A message counting down for the send delay is in the queue too, held**, or
+closing its tab loses it. Opened again, the task shows it and waits for Send
+Now: the person may have closed the tab to take it back. It keeps one key from
+the start, so two tabs cannot send it twice.
+
 Which makes "when does a turn end" load-bearing — it is also when the next
 queued message is sent — and the obvious answer is wrong. **A reply does not
 end a turn.** The server's own instructions tell agents to report progress with

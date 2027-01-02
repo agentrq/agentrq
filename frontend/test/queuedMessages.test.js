@@ -654,6 +654,98 @@ describe('a message another tab is sending', () => {
   })
 })
 
+describe('a message counting down for the send delay', () => {
+  const written = { text: 'wait', atts: [{ filename: 'a.png' }] }
+  const post = vi.fn(() => Promise.resolve({ task: {} }))
+  beforeEach(() => {
+    vi.useFakeTimers()
+    post.mockClear()
+  })
+  afterEach(() => vi.useRealTimers())
+
+  it('is stored from the start, and holds up no other', () => {
+    const key = queue.countDown(TASK_A, written, 5)
+    expect(stored()).toEqual([expect.objectContaining({ ...written, key, held: 'counting', refused: true })])
+    queue.enqueue({ text: 'second' })
+    expect(queue.next().item.text).toBe('second')
+    expect(queue.put(TASK_A, { text: 'third' }).text).toBe('second')
+  })
+
+  it('goes at the end, under the key it had', async () => {
+    const key = queue.countDown(TASK_A, written, 5)
+    const item = queue.put(TASK_A, written, key)
+    expect(item).toMatchObject({ ...written, key, direct: true })
+    await queue.send(item, TASK_A, { post, messages: [] })
+    expect(post).toHaveBeenCalledOnce()
+    expect(stored()).toEqual([])
+  })
+
+  it('goes behind what is still to be sent', () => {
+    queue.enqueue({ text: 'first' })
+    const key = queue.countDown(TASK_A, written, 5)
+    expect(queue.put(TASK_A, written, key).text).toBe('first')
+  })
+
+  it('leaves the queue when it is taken back', () => {
+    const key = queue.countDown(TASK_A, written, 5)
+    expect(queue.takeBack(TASK_A, key)).toBe(true)
+    expect(stored()).toEqual([])
+  })
+
+  it('waits for the person once its tab is closed, and never goes by itself', () => {
+    const key = queue.countDown(TASK_A, written, 5)
+    window.dispatchEvent(new Event('pagehide'))
+    expect(stored()).toEqual([{ id: expect.any(Number), key, ...written, held: true, refused: true }])
+    // Brought back by the browser, the page leaves it alone too.
+    expect(queue.put(TASK_A, written, key)).toBeNull()
+
+    const reopened = useQueuedMessages({ target: () => TASK_A, storage })
+    expect(reopened.queued.value).toHaveLength(1)
+    expect(reopened.underWay(reopened.queued.value[0])).toBe(false)
+    expect(reopened.next()).toBeNull()
+    reopened.promote(reopened.queued.value[0].id)
+    expect(reopened.next().item).toMatchObject({ ...written, key })
+  })
+
+  it('waits for the person too when its tab died without a word, a moment after its end', () => {
+    theyLeave(storage, [{ id: 1, key: 'k1', ...written, held: 'counting', refused: true, direct: true, overdueAt: Date.now() + 10000 }])
+    const other = useQueuedMessages({ target: () => TASK_A, storage })
+    expect(other.underWay(other.queued.value[0])).toBe(true)
+    vi.advanceTimersByTime(10000)
+    expect(other.underWay(other.queued.value[0])).toBe(false)
+    expect(other.next()).toBeNull()
+  })
+
+  // A tab the browser froze: by the time it goes on, its countdown is overdue.
+  it.each([
+    ['sent', () => []],
+    ['rewritten', ([m]) => [{ ...m, key: 'k2', text: 'better', held: true }]],
+    ['moved to the front', ([m]) => [{ ...m, held: undefined, refused: undefined }]],
+  ])('is left alone once another tab has %s it', (_, change) => {
+    const key = queue.countDown(TASK_A, written, 5)
+    const theirs = change(stored())
+    theyLeave(storage, theirs)
+    const left = stored()
+    window.dispatchEvent(new Event('pagehide'))
+    expect(queue.takeBack(TASK_A, key)).toBe(false)
+    expect(queue.put(TASK_A, written, key)).toBeNull()
+    expect(stored()).toEqual(left)
+  })
+
+  it('is given back once its writer has signed out elsewhere', () => {
+    lastShown.person = 'u1'
+    lastShown.ownerKept = true
+    storage.setItem('agentrq:owner', 'u1')
+    const mine = useQueuedMessages({ target: () => TASK_A, storage })
+    const key = mine.countDown(TASK_A, written, 5)
+    theyLeave(storage, [])
+    storage.removeItem('agentrq:owner')
+    expect(mine.put(TASK_A, written, key)).toBeUndefined()
+    expect(mine.takeBack(TASK_A, key)).toBe(true)
+    expect(stored()).toEqual([])
+  })
+})
+
 describe('two pages with one queue', () => {
   it('each show what the other did, until they are closed', () => {
     const scope = effectScope()

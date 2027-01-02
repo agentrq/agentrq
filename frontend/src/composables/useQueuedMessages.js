@@ -42,6 +42,8 @@ import { lastShown, personEpoch, stillTheirs } from '../utils/personState';
  *   a list they share is written back without what another has just added.
  * - **A Stop holds what is here.** The turn it ends would otherwise send the
  *   first at once; each waits for its own Send Now.
+ * - **One counting down for the send delay is here too, held.** Its tab closed
+ *   before the end, it waits for the person, who may have wanted it back.
  */
 
 const KEY_PREFIX = 'agentrq:queued';
@@ -73,6 +75,13 @@ const stuck = (m) => m.refused || m.held;
 
 // No longer on its way, and queued like any other.
 const LANDED = { direct: undefined, overdueAt: undefined };
+
+// `held` of one a tab is counting down for. Anything done to it elsewhere
+// changes that, and the tab then leaves it alone.
+const COUNTING = 'counting';
+
+// How long after its end a countdown is taken to have died with its tab.
+const COUNTDOWN_GRACE_MS = 5000;
 
 // What the server will refuse again however often it is sent: malformed, too
 // large, not valid.
@@ -233,6 +242,8 @@ export function useQueuedMessages({ target, storage = globalThis.localStorage, o
 
   /** Whether a message is on its way, from this tab or, but for `here`, another. */
   const underWay = (m, { here } = {}) => sending.has(m.key) || (!here && now.value < m.overdueAt);
+  // One counting down holds up no other.
+  const beingSent = (m) => m.held !== COUNTING && underWay(m);
 
   function load() {
     loadedTarget = target();
@@ -346,24 +357,64 @@ export function useQueuedMessages({ target, storage = globalThis.localStorage, o
   function next() {
     const items = queued.value;
     const item = items.find((m) => !stuck(m));
-    if (!item || items.some((m) => underWay(m))) return null;
+    if (!item || items.some(beingSent)) return null;
     return { item, target: loadedTarget };
+  }
+
+  const countingHere = (key, counted) => read(key).some((m) => m.key === counted && m.held === COUNTING);
+
+  /**
+   * Keep a message while its send delay runs. To other tabs it is on its way.
+   *
+   * @returns {string} its key, for `put` at the end or `takeBack` before it
+   */
+  function countDown(to, written, seconds) {
+    const key = queueStorageKey(to.workspaceId, to.taskId);
+    const item = {
+      ...message(read(key), written), ...HELD, held: COUNTING, direct: true, overdueAt: Date.now() + seconds * 1000 + COUNTDOWN_GRACE_MS,
+    };
+    sending.set(item.key, () => {
+      sending.delete(item.key);
+      if (countingHere(key, item.key)) update(key, patch(item.key, { ...LANDED, ...HELD }));
+    });
+    update(key, (items) => [...items, item]);
+    return item.key;
+  }
+
+  /** Take back one counting down. @returns {boolean} false when another tab has seen to it */
+  function takeBack(to, counted) {
+    const key = queueStorageKey(to.workspaceId, to.taskId);
+    sending.delete(counted);
+    if (signedOutElsewhere()) return true;
+    if (!countingHere(key, counted)) return false;
+    update(key, without(counted));
+    return true;
   }
 
   /**
    * A message to send at once.
    *
+   * @param {object} to
+   * @param {object} written
+   * @param {string} [counted]  its key, when its send delay has just ended
    * @returns {object | null | undefined} the one to send now: this one, or the
-   *   first its task has still to send; null while one is on its way; undefined
-   *   when it could not be queued
+   *   first its task has still to send; null while one is on its way, or when
+   *   another tab has seen to it; undefined when it could not be queued
    */
-  function put(to, written) {
+  function put(to, written, counted) {
     const key = queueStorageKey(to.workspaceId, to.taskId);
-    const item = { ...message(read(key), written), direct: true };
-    update(key, (items) => [...items, item]);
+    const item = counted ? { key: counted } : { ...message(read(key), written), direct: true };
+    if (counted) {
+      sending.delete(counted);
+      if (!signedOutElsewhere() && !countingHere(key, counted)) return null;
+      // Under the key it has had since: should two tabs send it, the server takes one.
+      update(key, patch(counted, { ...LANDED, direct: true, held: undefined, refused: undefined }));
+    } else {
+      update(key, (items) => [...items, item]);
+    }
     const items = read(key);
     if (!has(key, item)) return undefined;
-    if (items.some((m) => underWay(m))) return null;
+    if (items.some(beingSent)) return null;
     return items.find((m) => !stuck(m));
   }
 
@@ -453,7 +504,7 @@ export function useQueuedMessages({ target, storage = globalThis.localStorage, o
     }
   }
 
-  return { queued, underWay, enqueue, edit, remove, promote, hold, next, put, carry, settle, send };
+  return { queued, underWay, enqueue, edit, remove, promote, hold, next, countDown, takeBack, put, carry, settle, send };
 }
 
 /** Whether a failed Stop says nothing was stopped: with the answer lost, or a
