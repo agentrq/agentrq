@@ -995,7 +995,12 @@ func (h *handler) authMiddleware() fiber.Handler {
 		// An app that names itself is asked about as one, whatever cookie
 		// comes along.
 		authenticate, tokenStr := access.AppAuthenticator(authn.Authenticate), h.accessToken(c)
-		if token := h.appToken(c); token != "" {
+		if token := auth.AppToken(c.Get(fiber.HeaderAuthorization)); token != "" {
+			if h.appAuthn == nil {
+				// Not served by the cookie: a proxy sent it to the instance of
+				// the token's account.
+				return h.unauthorized(c)
+			}
 			authenticate, tokenStr = h.appAuthn, token
 		}
 		if tokenStr == "" {

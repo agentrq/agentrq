@@ -15,7 +15,6 @@ import (
 	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
-	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/authz"
 )
 
@@ -25,15 +24,6 @@ const (
 	_taskMove     = "task:move"
 	_taskAllowAll = "task_allow_all:update"
 )
-
-// appToken is the access token of an app in the request, "" with none, or on a
-// server that lets no app in.
-func (h *handler) appToken(c fiber.Ctx) string {
-	if h.appAuthn == nil {
-		return ""
-	}
-	return auth.AppToken(c.Get(fiber.HeaderAuthorization))
-}
 
 // unauthorized answers a request nobody is signed in for. Where apps are let
 // in it says where one reads how (RFC 9728 §5.1).

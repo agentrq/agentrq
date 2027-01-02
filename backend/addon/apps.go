@@ -15,6 +15,9 @@ import (
 // other Authorization header, which a proxy in front may add for itself.
 const AppTokenPrefix = "arq_app_"
 
+// base62Width is the most characters an id has in base62.
+const base62Width = 11
+
 // NewAppToken is an access token for accountID holding secret. It names the
 // account, for a proxy to send a request to the instance that holds it.
 func NewAppToken(accountID int64, secret string) string {
@@ -29,7 +32,12 @@ func AppTokenAccount(token string) int64 {
 	if !ok || secret == "" {
 		return 0
 	}
-	return monoflake.IDFromBase62(account).Int64()
+	id := monoflake.IDFromBase62(account).Int64()
+	// IDFromBase62 reads any text as some number, and a proxy only an id.
+	if id <= 0 || len(account) > base62Width || strings.TrimLeft(monoflake.ID(id).String(), "0") != strings.TrimLeft(account, "0") {
+		return 0
+	}
+	return id
 }
 
 // ErrAppRefused is what Apps answers for a code or a refresh token that does

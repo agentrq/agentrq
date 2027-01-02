@@ -268,3 +268,29 @@ func TestAnAppAlwaysAllowsOnlyAsItMayChangeTheWorkspace(t *testing.T) {
 		}
 	}
 }
+
+// Where no app is let in, a session beside an app's token does not answer for
+// it: in a cluster the request is at the instance of the token's account.
+func TestASessionDoesNotAnswerForAnApp(t *testing.T) {
+	tokens := auth.NewTokenService(auth.TokenConfig{APISecret: "app-test-secret", MCPSecret: "app-test-secret"})
+	person := monoflake.ID(6).String()
+	session, err := tokens.CreateToken(person, person, "a@example.com", "A", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &handler{tokenSvc: tokens}
+	app := fiber.New()
+	app.Get("/", h.authMiddleware(), func(fiber.Ctx) error { return nil })
+	for header, want := range map[string]int{
+		"": http.StatusOK, "Bearer else": http.StatusOK,
+		"Bearer " + addon.NewAppToken(5, "made-up"): http.StatusUnauthorized,
+	} {
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r.Header.Set("Authorization", header)
+		r.AddCookie(&http.Cookie{Name: "at", Value: session})
+		res, err := app.Test(r)
+		if err != nil || res.StatusCode != want {
+			t.Errorf("%q: %+v, %v; want %d", header, res, err, want)
+		}
+	}
+}
