@@ -106,3 +106,33 @@ describe('a message written in one tab while another changes the queue', () => {
     expect(two.texts()).toEqual(left)
   })
 })
+
+describe('a message counting down in one tab', () => {
+  it('is on its way to the other, which neither sends it nor waits for it', () => {
+    one.queue.countDown(TASK, { text: 'wait' }, 5)
+    settle()
+    expect(two.queue.underWay(two.queue.queued.value[0])).toBe(true)
+    two.queue.enqueue({ text: 'second' })
+    expect(two.queue.next().item.text).toBe('second')
+  })
+
+  it('goes under one key when both send it before either hears of the other', async () => {
+    vi.useFakeTimers()
+    const counted = one.queue.countDown(TASK, { text: 'wait' }, 5)
+    settle()
+    // The first tab was frozen past its countdown.
+    vi.advanceTimersByTime(60_000)
+    two.queue.promote(two.queue.queued.value[0].id)
+    vi.useRealTimers()
+    const keys = []
+    const post = (_, item) => { keys.push(item.key); return Promise.resolve({ task: {} }) }
+    await Promise.all([
+      one.queue.send(one.queue.put(TASK, { text: 'wait' }, counted), TASK, { post, messages: [] }),
+      two.queue.send(two.queue.next().item, TASK, { post, messages: [] }),
+    ])
+    settle()
+    expect(keys).toEqual([counted, counted])
+    expect(one.texts()).toEqual([])
+    expect(two.texts()).toEqual([])
+  })
+})

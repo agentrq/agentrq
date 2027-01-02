@@ -1413,8 +1413,12 @@ const {
   pending: pendingSend,
   start: holdMessage,
   flush: flushHeldMessage,
-  cancel: takeBackHeldMessage,
-} = usePendingSend({ deliver: (held) => deliverReply(held.text, held.atts, held.target) });
+  cancel: cancelCountdown,
+  stop: stopCountdown,
+} = usePendingSend({ deliver: (held) => deliverReply(held.text, held.atts, held.target, held.key) });
+// A page the browser brings back must not count on: the queue shows the message.
+window.addEventListener('pagehide', stopCountdown);
+onUnmounted(() => window.removeEventListener('pagehide', stopCountdown));
 
 // Messages written while the agent is mid-turn. They stay in the browser —
 // nothing is pushed — and leave one at a time, one per turn, which is what
@@ -1429,6 +1433,8 @@ const {
   promote: promoteQueuedMessage,
   hold: holdQueued,
   next: nextQueued,
+  countDown: keepCountingDown,
+  takeBack: takeBackCounted,
   put: putMessage,
   carry: carryQueued,
   settle: settleQueue,
@@ -2188,7 +2194,7 @@ watch([agentWorking, () => task.value?.id], ([working, id], [wasWorking, was]) =
   if (wasWorking && !working && id === was && id === taskId.value && !answering) sendNextQueued();
   if (!wasWorking && working && pendingSend.value) {
     const held = takeBackHeldMessage();
-    queueMessage({ text: held.text, atts: held.atts });
+    if (held) queueMessage({ text: held.text, atts: held.atts });
   }
 });
 
@@ -2596,8 +2602,8 @@ const toggleYOLO = async () => {
 // `target` is where the message was written, never whatever is showing when it
 // finally goes. It is in that task's queue until the server has it, so a send
 // that fails, wherever the person is by then, leaves it there.
-async function deliverReply(text, atts, target) {
-  const head = putMessage(target, { text, atts });
+async function deliverReply(text, atts, target, key) {
+  const head = putMessage(target, { text, atts }, key);
   if (head) return deliverMessage(head, target);
   // Not queued: the browser no longer says it is this person's, which clearing
   // its storage by hand does too. Given back rather than dropped.
@@ -2712,7 +2718,8 @@ async function dispatchReply(text, atts) {
     return;
   }
 
-  holdMessage({ text, atts, seconds: delaySeconds, target });
+  const key = keepCountingDown(target, { text, atts }, delaySeconds);
+  holdMessage({ text, atts, seconds: delaySeconds, target, key });
 }
 
 // A comment on a plan step is a message to the agent quoting the step, sent the
@@ -2800,6 +2807,12 @@ async function sendHeld(m) {
 
 function sendPendingNow() {
   flushHeldMessage();
+}
+
+// Nothing when another tab has sent, changed or deleted it meanwhile.
+function takeBackHeldMessage() {
+  const held = cancelCountdown();
+  return held && takeBackCounted(held.target, held.key) ? held : null;
 }
 
 function cancelPendingSend() {

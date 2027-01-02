@@ -23,6 +23,9 @@ import { ref } from 'vue';
  * nothing left to catch — but the message was still asked for, and dropping it
  * silently is how people lose work they thought they had sent.
  *
+ * The text is kept in the task's queue meanwhile, under `key`, for a tab closed
+ * before the end: see `countDown` in useQueuedMessages.
+ *
  * Timers are injected so the whole state machine can be tested without waiting.
  *
  * @param {object} deps
@@ -31,7 +34,7 @@ import { ref } from 'vue';
  * @param {typeof clearInterval} [deps.clearTimer]
  */
 export function usePendingSend({ deliver, setTimer = setInterval, clearTimer = clearInterval }) {
-  /** @type {import('vue').Ref<null | {text: string, atts: Array, secondsLeft: number, target: object, timerId: any}>} */
+  /** @type {import('vue').Ref<null | {text: string, atts: Array, secondsLeft: number, target: object, key?: string, timerId: any}>} */
   const pending = ref(null);
 
   function discard() {
@@ -44,10 +47,10 @@ export function usePendingSend({ deliver, setTimer = setInterval, clearTimer = c
    * Any message already being held is delivered first, so one can never
    * silently replace another.
    */
-  function start({ text, atts, seconds, target }) {
+  function start({ text, atts, seconds, target, key }) {
     flush();
 
-    pending.value = { text, atts, secondsLeft: seconds, target, timerId: null };
+    pending.value = { text, atts, secondsLeft: seconds, target, key, timerId: null };
     pending.value.timerId = setTimer(() => {
       if (!pending.value) return;
       pending.value.secondsLeft -= 1;
@@ -81,7 +84,7 @@ export function usePendingSend({ deliver, setTimer = setInterval, clearTimer = c
     return held;
   }
 
-  /** Stop the countdown without delivering. Teardown only. */
+  /** Stop the countdown without delivering: the page is going, and the queue has the message. */
   function stop() {
     discard();
   }

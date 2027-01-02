@@ -1145,3 +1145,75 @@ describe('stopping with messages queued', () => {
     expect(respondToTask.mock.calls.map((c) => c[3])).toEqual(['first thought'])
   })
 })
+
+// Kept only in the page, a message still counting down went with its tab.
+describe('a message held for the send delay', () => {
+  const stored = () => Object.keys(localStorage).filter((k) => k.startsWith('agentrq:queued:')).map((k) => JSON.parse(localStorage.getItem(k)))
+  const count = (page, words) => page.text().split(words).length - 1
+  const sendDelayed = async () => {
+    workspace = { ...WORKSPACE, agentEndsTurns: true, inputSendDelaySeconds: 5 }
+    opening = [fromHuman('h1'), usageFooter('u1')]
+    const page = await mount()
+    await page.send('wait, no')
+    return page
+  }
+
+  it('is stored at once, and shown once', async () => {
+    const page = await sendDelayed()
+    expect(stored()).toEqual([expect.objectContaining({ text: 'wait, no', held: 'counting' })])
+    expect(count(page, 'wait, no')).toBe(1)
+    expect(page.text()).toMatch(/Sending in 5s/)
+  })
+
+  it('is sent once by Send Now, and no longer stored', async () => {
+    const page = await sendDelayed()
+    const [{ key }] = stored()
+    await page.click('Send Now')
+    expect(respondToTask.mock.calls).toEqual([['ws1', 't1', 'text', 'wait, no', [], key]])
+    expect(stored()).toEqual([])
+  })
+
+  it('goes back into the box on Cancel, and is no longer stored', async () => {
+    const page = await sendDelayed()
+    await page.click('Cancel')
+    expect(page.composer().value).toBe('wait, no')
+    expect(stored()).toEqual([])
+    expect(respondToTask).not.toHaveBeenCalled()
+  })
+
+  it('is there when the task is opened again after its tab was closed, and goes by Send Now alone', async () => {
+    const closed = await sendDelayed()
+    window.dispatchEvent(new Event('pagehide'))
+    await settle()
+    // The page itself counts no further, should the browser bring it back.
+    expect(closed.text()).not.toMatch(/Sending in/)
+    expect(count(closed, 'wait, no')).toBe(1)
+    mounted.pop().unmount()
+
+    const page = await mount()
+    expect(page.text()).toContain('wait, no')
+    expect(page.text()).toContain('Not delivered · Send Now sends it')
+    expect(respondToTask).not.toHaveBeenCalled()
+
+    await page.click('Send Now')
+    expect(respondToTask).toHaveBeenCalledTimes(1)
+    expect(stored()).toEqual([])
+  })
+
+  it('is not given back on Cancel once another tab has sent it', async () => {
+    const page = await sendDelayed()
+    for (const key of Object.keys(localStorage)) if (key.startsWith('agentrq:queued:')) localStorage.removeItem(key)
+    await page.click('Cancel')
+    expect(page.composer().value).toBe('')
+    expect(page.text()).not.toMatch(/Sending in/)
+  })
+
+  it('is not queued by a turn that starts once another tab has sent it', async () => {
+    const page = await sendDelayed()
+    for (const key of Object.keys(localStorage)) if (key.startsWith('agentrq:queued:')) localStorage.removeItem(key)
+    events.value = [...events.value, { type: 'task.updated', payload: { ...workingTask(), messages: [fromHuman('h1')] } }]
+    await settle()
+    expect(page.text()).not.toMatch(/Sending in/)
+    expect(stored()).toEqual([])
+  })
+})
