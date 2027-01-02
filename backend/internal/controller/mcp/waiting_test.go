@@ -1428,7 +1428,7 @@ func TestNewMessagesIn(t *testing.T) {
 		msgs []entity.Message
 		want []int64
 	}{
-		"no agent has worked on it":       {[]entity.Message{human(1)}, nil},
+		"no agent has worked on it":       {[]entity.Message{human(1)}, []int64{1}},
 		"closed without a word":           {[]entity.Message{human(1), with(human(2), waits)}, []int64{1, 2}},
 		"in any order":                    {[]entity.Message{human(4), human(3), agent(2, ""), human(1)}, []int64{3, 4}},
 		"the agent's usage is no answer":  {[]entity.Message{agent(1, ""), human(2), agent(3, `{"type":"agent_usage"}`)}, []int64{2}},
@@ -1440,8 +1440,12 @@ func TestNewMessagesIn(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			var got []int64
-			for _, m := range newMessagesIn(tc.msgs) {
+			news, worked := newMessagesIn(tc.msgs)
+			for _, m := range news {
 				got = append(got, m.ID)
+			}
+			if worked == (name == "no agent has worked on it") {
+				t.Errorf("worked = %v", worked)
 			}
 			if !slices.Equal(got, tc.want) {
 				t.Errorf("got %v, want %v", got, tc.want)
@@ -1456,7 +1460,7 @@ func TestNewMessagesTextLeavesTheOldestOut(t *testing.T) {
 	for id := range int64(carryOnMessages + 2) {
 		news = append(news, entity.Message{ID: id + 1, Sender: "human", Text: fmt.Sprintf("text-%d.", id+1)})
 	}
-	got := newMessagesText(news)
+	got := newMessagesText(news, true)
 	if !strings.Contains(got, "2 older ones are left out") || strings.Contains(got, "text-2.") || !strings.Contains(got, "text-3.") || !strings.Contains(got, "text-12.") {
 		t.Errorf("text = %q", got)
 	}

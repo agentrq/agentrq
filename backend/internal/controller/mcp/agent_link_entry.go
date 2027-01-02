@@ -204,6 +204,7 @@ func (ps *WorkspaceServer) MarkTaskOngoing(ctx context.Context, linkID string, t
 	}
 	// Still ongoing: a person may have rejected it since it was read.
 	if updated.Status == "ongoing" {
+		ps.offerOver(taskID)
 		ps.nameTaskAgent(ctx, taskID, 0, ps.reportedAgent(linkID))
 	}
 	return nil

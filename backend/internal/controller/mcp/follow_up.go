@@ -22,6 +22,9 @@ import (
 // context, would otherwise redo the body and never see what was asked next.
 const followUpHeader = "Follow-up from supervisor (do this; the original task is below for context):"
 
+// addedMessagesHeader opens what a person wrote in a task nobody has started.
+const addedMessagesHeader = "The person has added these messages to the task since%s. Work the details below with them in mind:"
+
 // newMessagesHeader opens what a person wrote since the agent last did, for
 // the same reason: without it a finished task is done a second time.
 const newMessagesHeader = "This task was worked on before. What to do now is in the person's new messages here%s: " +
@@ -46,32 +49,29 @@ func (ps *WorkspaceServer) followUpBlock(ctx context.Context, t entity.Task) (bl
 	}
 	// One sent again waits: offered with its task, it is not handed over too.
 	ps.given(context.WithoutCancel(ctx), t.ID, waitingIn(followUps))
-	news = newMessagesIn(msgs)
-	return followUpText(followUps) + newMessagesText(news), news
+	news, worked := newMessagesIn(msgs)
+	return followUpText(followUps) + newMessagesText(news, worked), news
 }
 
 // newMessagesIn is the person's messages the agent has not answered, the
 // oldest first: those that wait, and, as one sent to a queued task does not
 // and an offer is repeated, all since the agent's last word or a follow-up.
-// None for a task no agent has worked on, which is to be done as it stands.
-func newMessagesIn(msgs []entity.Message) (news []entity.Message) {
+// It reports whether an agent has worked on the task before.
+func newMessagesIn(msgs []entity.Message) (news []entity.Message, worked bool) {
 	msgs = slices.SortedFunc(slices.Values(msgs), func(a, b entity.Message) int { return cmp.Compare(a.ID, b.ID) })
-	last, worked := -1, false
+	last := -1
 	for i, m := range msgs {
 		worked = worked || m.Sender == "agent" || m.WaitsForAgent
 		if m.Sender == "agent" && inConversation(m) || crud.IsFollowUp(m) {
 			last = i
 		}
 	}
-	if !worked {
-		return nil
-	}
 	for i, m := range msgs {
 		if m.Sender == "human" && !m.NotDelivered && !crud.IsFollowUp(m) && !isHandOff(m) && (i > last || m.WaitsForAgent) {
 			news = append(news, m)
 		}
 	}
-	return news
+	return news, worked
 }
 
 // isHandOff is whether a message is the divider of a hand-off, which the
@@ -83,7 +83,7 @@ func isHandOff(m entity.Message) bool {
 	return json.Unmarshal(m.MetadataJSON, &meta) == nil && meta.Type == crud.MessageTypeAgentHandoff
 }
 
-func newMessagesText(news []entity.Message) string {
+func newMessagesText(news []entity.Message, worked bool) string {
 	if len(news) == 0 {
 		return ""
 	}
@@ -92,7 +92,11 @@ func newMessagesText(news []entity.Message) string {
 		news = news[n:]
 		left = fmt.Sprintf(" (%d older ones are left out: read the task's conversation for them)", n)
 	}
-	return "\n" + fmt.Sprintf(newMessagesHeader, left) + "\n" + promptMessages(news)
+	header := addedMessagesHeader
+	if worked {
+		header = newMessagesHeader
+	}
+	return "\n" + fmt.Sprintf(header, left) + "\n" + promptMessages(news)
 }
 
 // followUpsIn is the follow-ups among msgs, the oldest first.

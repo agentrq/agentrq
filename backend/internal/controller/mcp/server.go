@@ -281,6 +281,16 @@ type WorkspaceServer struct {
 	// goroutine. pollTasks is the lister StartPoller was given.
 	pollMu    sync.Mutex
 	pollTasks TaskLister
+
+	// offers is the last offer of each task not started, and early the
+	// messages to such tasks that are to come with one (offers.go).
+	offersMu sync.Mutex
+	offers   map[int64]offer
+	early    []early
+	// offerAgain is how soon a task may be offered to the same agent again,
+	// and streamSettle how long a stream is open before one goes out on it.
+	offerAgain, streamSettle time.Duration
+	streamedAt               time.Time // when a push stream last opened
 	// toolNames is what this server's tools/list answers, kept once read.
 	toolNamesMu sync.Mutex
 	toolNames   map[string]struct{}
@@ -899,6 +909,10 @@ func (ps *WorkspaceServer) SendChannelNotification(ctx context.Context, taskID i
 	if t.Status == "notstarted" && ps.waitsOnTask(ctx, taskID) {
 		return
 	}
+	if id := messageOf(ctx); id != 0 && t.Status == "notstarted" {
+		ps.offerInstead(early{ctx: ctx, taskID: taskID, id: id, content: content, attachments: attachments})
+		return
+	}
 	agentID := t.ChosenAgentID
 	switch {
 	case agentID == 0 && t.Status == "notstarted":
@@ -912,6 +926,9 @@ func (ps *WorkspaceServer) SendChannelNotification(ctx context.Context, taskID i
 	// MCP server to reach. Exactly one, so two native agents never run the
 	// same task (an MCP gateway is still broadcast to, as before).
 	if link := ps.pickLinkFor(taskID, agentID); link != nil && stillWanted(ctx) {
+		if t.Status == "notstarted" {
+			ps.noteOffer(ctx, taskID, link.ID(), 0)
+		}
 		link.DeliverTask(ctx, taskID, content, ps.linkAttachments(taskID, attachments)...)
 	}
 
@@ -962,6 +979,7 @@ func (ps *WorkspaceServer) SendChannelNotification(ctx context.Context, taskID i
 			if t.Status == "notstarted" {
 				t.ChosenAgentID = agentID
 				ps.noteGiven(sessID, t)
+				ps.noteOffer(ctx, taskID, sessID, stream)
 			}
 		}
 	}
@@ -995,12 +1013,16 @@ func (ps *WorkspaceServer) removeStreamingSession(sessID string) {
 
 // setStreamToken records the token a session's stream presented.
 func (ps *WorkspaceServer) setStreamToken(sessID, token string) {
+	agents := !ps.isLinkToken(token) // not a native agent's, for its tools
 	ps.streamingMu.Lock()
 	defer ps.streamingMu.Unlock()
 	if ps.streamTokens == nil {
 		ps.streamTokens = make(map[string]string)
 	}
 	ps.streamTokens[sessID] = token
+	if agents {
+		ps.streamedAt = time.Now()
+	}
 }
 
 // isStreaming reports whether a session still has a stream open as an agent.
@@ -1562,7 +1584,11 @@ var pollInterval = 60 * time.Second
 func (ps *WorkspaceServer) StartPoller(tasks TaskLister) {
 	ps.pollMu.Lock()
 	ps.pollTasks = tasks
+	ps.offerAgain = pollInterval / 2
 	ps.pollMu.Unlock()
+	ps.streamingMu.Lock()
+	ps.streamSettle = pollInterval / 20 // three seconds
+	ps.streamingMu.Unlock()
 	go func() {
 		ticker := time.NewTicker(pollInterval)
 		defer ticker.Stop()
@@ -1572,6 +1598,7 @@ func (ps *WorkspaceServer) StartPoller(tasks TaskLister) {
 				return
 			case <-ticker.C:
 			}
+			ps.settled()
 			ps.pollOnce(tasks)
 		}
 	}()
@@ -1582,6 +1609,11 @@ func (ps *WorkspaceServer) StartPoller(tasks TaskLister) {
 // or 0 for a tick that offered none.
 func (ps *WorkspaceServer) pollOnce(tasks TaskLister) int64 {
 	defer recovery.Log("mcp: offering the next task")
+	return ps.look(func() int64 { return ps.offerNext(tasks, 0) })
+}
+
+// look runs give, one at a time, unless nothing may be offered here now.
+func (ps *WorkspaceServer) look(give func() int64) int64 {
 	if ps.looks != nil {
 		ps.looks.underWay.RLock()
 		defer ps.looks.underWay.RUnlock()
@@ -1599,7 +1631,12 @@ func (ps *WorkspaceServer) pollOnce(tasks TaskLister) int64 {
 		return 0
 	}
 	ps.sendRefusalChecks(context.Background())
+	return give()
+}
 
+// offerNext is pollOnce's offer, of the one task only names unless it is 0.
+// Called by look.
+func (ps *WorkspaceServer) offerNext(tasks TaskLister, only int64) int64 {
 	// Ask only how many of the agent's own tasks are ongoing — a COUNT, not a
 	// row fetch. Every tick needs this number and nothing else about those
 	// tasks, so there is no reason to hydrate a body, a response or an
@@ -1663,18 +1700,18 @@ func (ps *WorkspaceServer) pollOnce(tasks TaskLister) int64 {
 	}
 	ps.reconcilePreparedTaskIDs(notStartedIDs)
 
-	// A task a link already has a turn for is in the agent's hands, though not
-	// ongoing until its session opens: offered again, the agent runs it twice,
+	// A task a link already has a turn for, or that has just been offered, is in
+	// the agent's hands, though not ongoing until its session opens: offered again, the agent runs it twice,
 	// and the second turn has no message to show the person it is working.
 	// It holds the lane of the agent holding it, as an ongoing task does:
 	// never every lane, as one naming no agent would among several.
 	pendingTasks = slices.DeleteFunc(pendingTasks, func(t entity.Task) bool {
-		l, ok := ps.linkHolding(t.ID)
-		if !ok {
+		to := ps.offeredTo(t.ID)
+		if to == "" {
 			return false
 		}
 		if t.ChosenAgentID == 0 && ps.agentSessions != nil {
-			if name := launchName(ps.reportedAgent(l.ID())); name != "" {
+			if name := launchName(ps.sessionClient(to)); name != "" {
 				t.ChosenAgentID = ps.agentSessions.AgentID(name)
 			}
 		}
@@ -1688,7 +1725,7 @@ func (ps *WorkspaceServer) pollOnce(tasks TaskLister) int64 {
 	// a free lane.
 	pendingTasks = slices.DeleteFunc(pendingTasks, func(t entity.Task) bool {
 		_, ok := ps.roomFor(t.ChosenAgentID, ongoing)
-		return !ok
+		return !ok || only != 0 && t.ID != only
 	})
 
 	if len(pendingTasks) > 0 {
@@ -1728,6 +1765,7 @@ func (ps *WorkspaceServer) pollOnce(tasks TaskLister) int64 {
 		for _, m := range news {
 			files = append(files, m.Attachments...)
 		}
+		ctx = offering(ctx, news)
 		if whole {
 			ctx = agentlink.WithTaskOffer(ctx, followUps+nextTask.Body)
 		}
@@ -1978,6 +2016,7 @@ func (ps *WorkspaceServer) handleUpdateTaskStatus(ctx context.Context, req *mcp.
 	}
 	// What was stored: the status may have been sent in capitals.
 	if updated.Status == "ongoing" {
+		ps.offerOver(taskID)
 		ps.nameTaskAgent(ctx, taskID, 0, ps.callerInfo(req))
 		ps.takeUp(req, updated)
 	} else {
@@ -2816,6 +2855,7 @@ func (ps *WorkspaceServer) handleGetTask(ctx context.Context, req *mcp.CallToolR
 	sb.WriteString(details)
 	if params.TaskID == "" {
 		ps.given(ctx, task.ID, waitingIn(news))
+		ps.noteOffer(offering(ctx, news), task.ID, sessionIDOf(req), ps.pushStreamOf(sessionIDOf(req)))
 	}
 
 	if params.IncludeConversation {

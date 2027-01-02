@@ -629,6 +629,13 @@ the finished task again before they arrive. They go by the conversation, not onl
 by what waits: one sent to a queued task never waits, and an offer is repeated
 after the first has been confirmed.
 
+**A message to a task not started is never pushed alone** (`offers.go`, from
+`SendChannelNotification`, so for every path). Its agent would know nothing else
+of the task, and get the rest in the middle of its work. The whole task is offered
+in its place, at once if the agent is free; only once the agent has that offer
+does a message follow it by itself. A push of a whole task carries no
+`WithMessages`, or `offering` beside it, or it is taken for such a message.
+
 ## A not started task comes with the steps to start it
 
 Every hand-off of a not started task (the pushes, the reassign push, Slack and

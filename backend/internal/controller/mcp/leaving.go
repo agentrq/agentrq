@@ -22,6 +22,7 @@ func (l *leaving) has(taskID int64) bool {
 // HoldTask has nothing of the task pushed or handed over until it is released:
 // its agent here is on another, and its messages go where it goes.
 func (ps *WorkspaceServer) HoldTask(taskID int64) (release func()) {
+	ps.offerOver(taskID)
 	l := &ps.leaving
 	l.mu.Lock()
 	defer l.mu.Unlock()
