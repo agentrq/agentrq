@@ -101,8 +101,9 @@ h1 { margin: 0 0 8px; font-size: 24px; line-height: 1.25; font-weight: 900; lett
 .list.filtered { height: 252px; }
 .ws { display: flex; gap: 12px; align-items: center; min-height: 44px; padding: 10px 8px; border-radius: 10px; cursor: pointer; }
 .ws:hover { background: var(--card); }
-.ws:has(input:checked) { background: var(--card); box-shadow: inset 0 0 0 1px var(--text); }
+.ws:has([type=radio]:checked) { background: var(--card); box-shadow: inset 0 0 0 1px var(--text); }
 .ws:has(input:focus-visible) { box-shadow: inset 0 0 0 2px var(--muted); }
+.ws [type=checkbox] { width: 16px; height: 16px; }
 .ws input { margin: 0; accent-color: var(--primary); flex: none; outline: none; }
 .ws small { overflow-x: clip; text-overflow: ellipsis; white-space: nowrap; text-box: trim-both cap alphabetic; }
 /* Wrapped, not cut: two names may differ only at the end. */
@@ -127,6 +128,7 @@ h1 { margin: 0 0 8px; font-size: 24px; line-height: 1.25; font-weight: 900; lett
 .act:hover { background: var(--card); }
 .act:has(input:focus-visible) { box-shadow: inset 0 0 0 2px var(--muted); }
 .act input { width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--primary); flex: none; outline: none; }
+.note { margin: 0; padding: 0 8px 4px; font-size: 12px; line-height: 1.5; color: var(--muted); }
 .act span { font-size: 14px; line-height: 20px; color: var(--text); overflow-wrap: anywhere; }
 .act small { display: block; font-size: 12px; line-height: 1.5; color: var(--muted); }
 .allow:disabled { opacity: 0.4; cursor: not-allowed; }
@@ -185,8 +187,9 @@ button:focus-visible { outline: 3px solid var(--muted); outline-offset: 2px; }
       <legend>Choose what it can do</legend>
       <div class="box">
       {{range .Actions}}
-        {{if $.Folded}}<details class="group" data-test="consent-group"><summary><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4l4 4-4 4" /></svg>{{.Name}}<small>{{.Checked}} of {{len .Actions}}</small></summary>
-        {{else}}<div class="group" data-test="consent-group"><h2>{{.Name}}</h2>{{end}}
+        {{if $.Folded}}<details class="group"{{if .Account}} data-account{{end}} data-test="consent-group"><summary><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4l4 4-4 4" /></svg>{{.Name}}<small>{{.Checked}} of {{len .Actions}}</small></summary>
+        {{else}}<div class="group"{{if .Account}} data-account{{end}} data-test="consent-group"><h2>{{.Name}}</h2>{{end}}
+        {{if .Account}}<p class="note">In your whole account, whichever workspaces you choose.</p>{{end}}
         {{range .Actions}}
         <label class="act" data-test="consent-action"><input type="checkbox" name="action" value="{{.Value}}"{{if .Checked}} checked{{end}}><span>{{.Label}}{{if .Warning}}<small>{{.Warning}}</small>{{end}}</span></label>
         {{end}}
@@ -197,13 +200,13 @@ button:focus-visible { outline: 3px solid var(--muted); outline-offset: 2px; }
     {{end}}
     {{if .Pick}}
     <fieldset class="picker" data-test="consent-workspaces">
-      <legend>Choose the workspace</legend>
+      <legend>{{if .Several}}Choose the workspaces it can use{{else}}Choose the workspace{{end}}</legend>
       <div class="box">
       {{if .Workspaces}}
         {{if .Filter}}<label class="find" hidden><input type="search" placeholder="{{.FindText}}" aria-label="{{.FindText}}" autocomplete="off" data-test="consent-find"></label>{{end}}
         <div class="list">
         {{range .Workspaces}}
-        <label class="ws" title="{{.Name}}{{if .ShowID}} · {{.ID}}{{end}}{{if .Labels}} · {{.Labels}}{{end}}" data-test="consent-workspace"><input type="radio" name="workspace" value="{{.ID}}" required{{if .Checked}} checked{{end}}><strong>{{.Name}}</strong>{{if or .Labels .ShowID}}<small>{{if .ShowID}}{{.ID}}{{if .Labels}} · {{end}}{{end}}{{.Labels}}</small>{{end}}</label>
+        <label class="ws" title="{{.Name}}{{if .ShowID}} · {{.ID}}{{end}}{{if .Labels}} · {{.Labels}}{{end}}" data-test="consent-workspace">{{if $.Several}}<input type="checkbox" name="workspace" value="{{.ID}}"{{if .Checked}} checked{{end}}>{{else}}<input type="radio" name="workspace" value="{{.ID}}" required{{if .Checked}} checked{{end}}>{{end}}<strong>{{.Name}}</strong>{{if or .Labels .ShowID}}<small>{{if .ShowID}}{{.ID}}{{if .Labels}} · {{end}}{{end}}{{.Labels}}</small>{{end}}</label>
         {{end}}
         <p class="none" role="status" hidden data-test="consent-no-match">No workspace matches.</p>
         </div>
@@ -217,7 +220,7 @@ button:focus-visible { outline: 3px solid var(--muted); outline-offset: 2px; }
     <input type="hidden" name="consent" value="{{.Token}}">
     <div class="actions">
       <button type="submit" name="decision" value="deny" class="deny" formnovalidate data-test="consent-deny">Deny</button>
-      {{if or .Workspaces (not .Pick)}}<button type="submit" name="decision" value="allow" class="allow" data-test="consent-allow">Allow</button>{{end}}
+      {{if or .Workspaces (not .Pick) .Several}}<button type="submit" name="decision" value="allow" class="allow" data-test="consent-allow">Allow</button>{{end}}
     </div>
   </form>
 </main>
@@ -225,13 +228,16 @@ button:focus-visible { outline: 3px solid var(--muted); outline-offset: 2px; }
 <script nonce="{{.Nonce}}">
 (function () {
   var form = document.querySelector('form')
+  var where = form.querySelector('[data-test="consent-workspaces"]')
   // Nothing ticked is nothing to allow. The server refuses it too.
   function count() {
     form.querySelectorAll('.group').forEach(function (group) {
       var said = group.querySelector('summary small')
       if (said) said.textContent = group.querySelectorAll('input:checked').length + ' of ' + group.querySelectorAll('input').length
     })
-    form.querySelector('.allow').disabled = !form.querySelector('.group input:checked')
+    var inWorkspace = form.querySelector('.group:not([data-account]) input:checked')
+    form.querySelector('.allow').disabled = !form.querySelector('.group input:checked') ||
+      Boolean(inWorkspace && !where.querySelector('input[name="workspace"]:checked'))
   }
   form.addEventListener('change', count)
   window.addEventListener('pageshow', count)

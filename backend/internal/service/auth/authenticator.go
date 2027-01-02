@@ -62,6 +62,8 @@ type Identity struct {
 	Email         string
 	Name          string
 	Picture       string
+	// App is the app that asks for the person; nil for the person.
+	App *addon.App
 }
 
 // AccountID is the account whose things the person works on.
@@ -96,8 +98,8 @@ func (i Identity) Claims() *Claims {
 const ErrUnavailable err = "cannot tell who is signed in right now, try again"
 
 const (
-	// askWait bounds each question to the add-on.
-	askWait = 10 * time.Second
+	// AskWait bounds each question to the add-on.
+	AskWait = 10 * time.Second
 	// askGrace is the add-on's to answer in once its ctx has ended.
 	askGrace = 500 * time.Millisecond
 	// recheckEvery is how often Watch asks, unless told.
@@ -248,7 +250,7 @@ func (a addOnAuthenticator) askAbout(ctx context.Context, who Identity, token st
 	// A copy: Fiber reuses a cookie's memory after the request, and an add-on
 	// that kept the token, in a cache say, would find another's in its place.
 	token = strings.Clone(token)
-	theirs, err := AskAddOn(ctx, askWait, func(ctx context.Context) (Identity, error) { return a.ask(ctx, token) })
+	theirs, err := AskAddOn(ctx, AskWait, func(ctx context.Context) (Identity, error) { return a.ask(ctx, token) })
 	switch {
 	case errors.Is(err, addon.ErrNotSignedIn):
 		return Identity{}, err
@@ -272,7 +274,7 @@ func (a addOnAuthenticator) onAccount(ctx context.Context, who Identity) (Identi
 		if who.IsRoot() || who.ForItsAccount || a.noAccount == nil {
 			return who, nil
 		}
-		none, err := AskAddOn(ctx, askWait, func(ctx context.Context) (bool, error) { return a.noAccount(ctx, who.PersonID) })
+		none, err := AskAddOn(ctx, AskWait, func(ctx context.Context) (bool, error) { return a.noAccount(ctx, who.PersonID) })
 		if err != nil {
 			return Identity{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
 		}
@@ -284,7 +286,7 @@ func (a addOnAuthenticator) onAccount(ctx context.Context, who Identity) (Identi
 	if who.IsRoot() || a.worksOn == nil {
 		return Identity{}, ErrAccountNotAllowed
 	}
-	may, err := AskAddOn(ctx, askWait, func(ctx context.Context) (bool, error) { return a.worksOn(ctx, who.PersonID, who.Account) })
+	may, err := AskAddOn(ctx, AskWait, func(ctx context.Context) (bool, error) { return a.worksOn(ctx, who.PersonID, who.Account) })
 	if err != nil {
 		return Identity{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}

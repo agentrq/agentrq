@@ -139,7 +139,7 @@ func TestTheAddOnFailing(t *testing.T) {
 		"another account": {Identity{PersonID: "0000000000C"}, nil, true},
 	} {
 		a := NewAddOnAuthenticator(tokens, 0, func(ctx context.Context, _ string) (Identity, error) {
-			if by, ok := ctx.Deadline(); !ok || time.Until(by) > askWait {
+			if by, ok := ctx.Deadline(); !ok || time.Until(by) > AskWait {
 				t.Errorf("%s: asked with no time limit", name)
 			}
 			return tc.answer, tc.err

@@ -90,9 +90,10 @@ func (c *Checker) Ask(ctx context.Context, r addon.AuthzRequest) (bool, error) {
 // Allow asks whether who may do what scope names to each of the objects, or
 // once, about no object, when there are none. It answers the object refused
 // with ErrForbidden. Root is never asked about, as with signing in: an add-on
-// that fails could otherwise lock out the one who turns it off.
+// that fails could otherwise lock out the one who turns it off. An app is
+// always asked about.
 func (c *Checker) Allow(ctx context.Context, who auth.Identity, scope string, objects ...Object) (Object, error) {
-	if c == nil || who.IsRoot() {
+	if c == nil || who.IsRoot() && who.App == nil {
 		return Object{}, nil
 	}
 	if len(objects) == 0 {
@@ -102,7 +103,7 @@ func (c *Checker) Allow(ctx context.Context, who auth.Identity, scope string, ob
 		ok, err := c.Ask(ctx, addon.AuthzRequest{
 			UserID: monoflake.IDFromBase62(who.PersonID).Int64(), AccountID: monoflake.IDFromBase62(who.AccountID()).Int64(),
 			OrganizationID: who.OrganizationID,
-			Scope:          scope, ObjectType: o.Type, ObjectID: o.ID,
+			Scope:          scope, ObjectType: o.Type, ObjectID: o.ID, App: who.App,
 		})
 		if err != nil {
 			return o, err

@@ -80,6 +80,9 @@ type (
 		// nil without one.
 		Authz      *authz.Checker
 		MCPManager *mcpctrl.Manager
+		// AppAuthn says who an app's access token stands for; nil lets no app
+		// in.
+		AppAuthn access.AppAuthenticator
 		// ClusterStatus is cluster mode as it is in effect here, for the
 		// admin; nil unless cluster mode is on, when its route is absent.
 		ClusterStatus clusterstatus.Controller
@@ -212,6 +215,7 @@ type (
 		startsIn         func(ctx context.Context, personID string) (string, error)
 		noProviders      bool
 		authz            *authz.Checker
+		appAuthn         access.AppAuthenticator
 		closed           ClosedAccounts
 		addOnRoutes      map[string]bool // "GET /api/v1/..." of the add-ons' own
 		mcpManager       mcpManager
@@ -296,6 +300,7 @@ func New(p Params) (Handler, error) {
 		startsIn:         access.StartsIn(p.AddOnAuthn),
 		noProviders:      p.NoProviders,
 		authz:            p.Authz,
+		appAuthn:         p.AppAuthn,
 		closed:           p.Closed,
 		mcpManager:       liveMCPManager{p.MCPManager},
 		clusterStatus:    p.ClusterStatus,
@@ -987,12 +992,17 @@ func (h *handler) getAuthenticatedUser() fiber.Handler {
 func (h *handler) authMiddleware() fiber.Handler {
 	authn := auth.AuthenticatorOr(h.authn, h.tokenSvc)
 	return func(c fiber.Ctx) error {
-		tokenStr := h.accessToken(c)
+		// An app that names itself is asked about as one, whatever cookie
+		// comes along.
+		authenticate, tokenStr := access.AppAuthenticator(authn.Authenticate), h.accessToken(c)
+		if token := h.appToken(c); token != "" {
+			authenticate, tokenStr = h.appAuthn, token
+		}
 		if tokenStr == "" {
-			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "unauthorized"})
+			return h.unauthorized(c)
 		}
 
-		who, err := authn.Authenticate(c.Context(), tokenStr)
+		who, err := authenticate(c.Context(), tokenStr)
 		if errors.Is(err, auth.ErrOtherRegion) {
 			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": err.Error()})
 		}
@@ -1009,21 +1019,21 @@ func (h *handler) authMiddleware() fiber.Handler {
 			return refuseAccount(c, fiber.StatusForbidden, reason)
 		}
 		if err != nil && !none {
-			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "unauthorized"})
+			return h.unauthorized(c)
 		}
-		if !pageMayAsk(c, who) {
+		if who.App == nil && !pageMayAsk(c, who) {
 			c.Set(auth.PageAccountHeader, who.AccountID())
 			return refuseAccount(c, fiber.StatusConflict, auth.ErrPageAccount.Error())
 		}
 
 		// A picture saved at a bucket that is private now reads at the server.
 		who.Picture = storedlink.Read(who.Picture)
+		c.Locals(_localIdentity, who)
 		signedin.Set(c, who.PersonID, who.AccountID())
 		c.Locals("user_email", who.Email)
 		c.Locals("user_name", who.Name)
 		c.Locals("user_picture", who.Picture)
 		c.Locals("claims", who.Claims())
-		c.Locals(_localIdentity, who)
 		if none {
 			c.Locals(_localNoAccount, h.addOnAuthn.NoAccount)
 		}
@@ -1578,6 +1588,7 @@ func (h *handler) listWorkspaces() fiber.Handler {
 			c.Status(status)
 			return c.Send(e)
 		}
+		rs.Workspaces = seenByApp(appOf(c), rs.Workspaces)
 		for i := range rs.Workspaces {
 			rs.Workspaces[i].AgentConnected = h.mcpManager.IsAgentConnected(rs.Workspaces[i].ID)
 			rs.Workspaces[i].AgentSupportsStop = h.mcpManager.SupportsStop(rs.Workspaces[i].ID)

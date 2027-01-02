@@ -74,8 +74,11 @@ type Request struct {
 	Levels   []Level
 	Selected string
 	// Actions, when set, are what the app asks to do, each for the person to
-	// allow or not, in place of Access. It excludes Levels and PickWorkspace.
-	Actions []ActionGroup
+	// allow or not, in place of Access, and IssueFor mints the code in place
+	// of Issue. Unless every group is of the Account, the person chooses too
+	// in which of Workspaces. It excludes Levels and PickWorkspace.
+	Actions  []ActionGroup
+	IssueFor func(actions, workspaceIDs []string) (string, error)
 	// PickWorkspace has the person choose one of Workspaces for the app to
 	// work in, along with Access. It excludes Levels. With no Workspaces
 	// there is nothing to allow, and the page says so.
@@ -89,8 +92,8 @@ type Request struct {
 	// such as "team".
 	Find []string
 	// Issue mints the authorization code once the person allows the app, for
-	// what they chose: the level, the workspace's ID, or the actions' values
-	// with a space between; "" when the page offers none of them.
+	// what they chose: the level, or the workspace's ID; "" when the page
+	// offers neither.
 	Issue func(choice string) (string, error)
 	// Decided is told what the person chose, after the redirect is written.
 	Decided func(allowed bool, choice string)
@@ -145,7 +148,10 @@ func chosenLevel(req Request, posted string) (string, bool) {
 
 // ActionGroup is the actions on one kind of thing, such as tasks.
 type ActionGroup struct {
-	Name    string
+	Name string
+	// Account says they reach the whole account, whichever workspaces are
+	// chosen, and the page does.
+	Account bool
 	Actions []Action
 }
 
@@ -160,18 +166,46 @@ type Action struct {
 	Checked bool
 }
 
-// chosenActions is the actions a POST chose, in the page's order; false when
-// it chose none, or one that was not offered.
-func chosenActions(req Request, posted []string) (string, bool) {
-	var chosen []string
+// chosenActions is the actions a POST chose, in the page's order, and whether
+// any is done in a workspace. It is none when the POST names one that was not
+// offered.
+func chosenActions(req Request, posted []string) (chosen []string, inWorkspace bool) {
 	for _, g := range req.Actions {
 		for _, a := range g.Actions {
 			if slices.Contains(posted, a.Value) {
 				chosen = append(chosen, a.Value)
+				inWorkspace = inWorkspace || !g.Account
 			}
 		}
 	}
-	return strings.Join(chosen, " "), len(chosen) > 0 && len(chosen) == len(posted)
+	if len(chosen) != len(posted) {
+		return nil, false
+	}
+	return chosen, inWorkspace
+}
+
+// issueFor mints the code for what a POST chose of Actions and Workspaces, and
+// answers the choice for the audit log; a refusal is the text for the person.
+func issueFor(req Request, form url.Values) (code, choice, refusal string, err error) {
+	actions, inWorkspace := chosenActions(req, form["action"])
+	if len(actions) == 0 {
+		return "", "", "Choose what the app can do. Go back and choose again.", nil
+	}
+	var workspaces []string
+	if inWorkspace {
+		for _, posted := range form["workspace"] {
+			id, ok := chosenWorkspace(req, posted)
+			if !ok {
+				return "", "", "", ErrWorkspaceRefused
+			}
+			workspaces = append(workspaces, id)
+		}
+		if len(workspaces) == 0 {
+			return "", "", "Choose the workspaces the app can work in. Go back and choose again.", nil
+		}
+	}
+	code, err = req.IssueFor(actions, workspaces)
+	return code, strings.Join(append(actions, workspaces...), " "), "", err
 }
 
 const (
@@ -236,12 +270,6 @@ func Serve(w http.ResponseWriter, r *http.Request, tokens auth.TokenService, req
 				http.Error(w, "choose the access to allow", http.StatusBadRequest)
 				return
 			}
-			if len(req.Actions) > 0 {
-				if choice, ok = chosenActions(req, r.PostForm["action"]); !ok {
-					http.Error(w, "Choose at least one thing the app can do. Go back and choose again.", http.StatusBadRequest)
-					return
-				}
-			}
 			if req.PickWorkspace {
 				posted := r.PostForm.Get("workspace")
 				asked := req.MayPick != nil && posted != ""
@@ -260,7 +288,17 @@ func Serve(w http.ResponseWriter, r *http.Request, tokens auth.TokenService, req
 					return
 				}
 			}
-			code, err := req.Issue(choice)
+			var code, refusal string
+			var err error
+			if len(req.Actions) > 0 {
+				code, choice, refusal, err = issueFor(req, r.PostForm)
+			} else {
+				code, err = req.Issue(choice)
+			}
+			if refusal != "" {
+				http.Error(w, refusal, http.StatusBadRequest)
+				return
+			}
 			if err != nil {
 				answerNo(w, req, err)
 				return
@@ -297,8 +335,11 @@ func answerNo(w http.ResponseWriter, req Request, err error) {
 
 // via is the server req asks access to, for its audit lines.
 func via(req Request) string {
-	if req.Resource == auth.SupervisorResource {
+	switch {
+	case req.Resource == auth.SupervisorResource:
 		return audit.RequestSourceCoreMCP
+	case len(req.Actions) > 0:
+		return audit.RequestSourceAPI
 	}
 	return audit.RequestSourceMCP
 }
@@ -343,6 +384,8 @@ type page struct {
 	// Folded closes each group of Actions until the person opens it.
 	Actions []pageActions
 	Folded  bool
+	// Several lets the person choose more than one workspace.
+	Several bool
 	// Pick shows the workspace picker, and Filter its search field, which
 	// FindText names.
 	Pick             bool
@@ -404,7 +447,8 @@ func newPage(req Request, token string) page {
 		Email:       req.Email,
 		Token:       token,
 	}
-	if req.PickWorkspace {
+	p.Several = slices.ContainsFunc(req.Actions, func(g ActionGroup) bool { return !g.Account })
+	if req.PickWorkspace || p.Several {
 		p.Pick, p.Filter, p.AppURL = true, len(req.Workspaces) >= filterFrom, req.BaseURL
 		p.FindText = findText(req.Find)
 		for _, ws := range req.Workspaces {
