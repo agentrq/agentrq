@@ -19,9 +19,10 @@ import './style.css'
 import '@fontsource-variable/inter'
 
 import App from './App.vue'
-import { BASE_PATH, fetchUser, forgetUser, onMergedWorkspace } from './api'
+import { BASE_PATH, fetchUser, forgetUser } from './api'
 import { alreadySignedOut, forgetPerson, noteSignedIn, watchOtherTabs } from './composables/useForgetPerson'
 import { reopenStreams } from './useEventBus'
+import { onMergedWorkspace, openMerged } from './utils/mergedWorkspace'
 import { leaveLostAccount, sayLostAccount } from './composables/useLostAccount'
 import { forgetPersonState, onSessionEnded, personEpoch } from './utils/personState'
 import { usePlatformStore } from './stores/platformStore'
@@ -364,11 +365,7 @@ export function createAgentRQApp({ history, platform = 'web', os = '' } = {}) {
   })
 
   // A link to a workspace that was merged into another leads there.
-  onMergedWorkspace((id, into) => {
-    const { path, query, hash } = router.currentRoute.value
-    const now = path.split('/').map((part) => (part === id ? into : part)).join('/')
-    if (now !== path) return router.replace({ path: now, query, hash })
-  })
+  onMergedWorkspace(openMerged(router))
 
   // A call refused by the lock mid-session: the locked page, from any other
   // but the admin's, where a new key is saved.

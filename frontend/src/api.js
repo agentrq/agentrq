@@ -21,6 +21,7 @@ import { watchForClosed } from './utils/closedAccount';
 import { watchForNoAccount } from './utils/noAccount';
 import { onForgetPerson, sessionEnded } from './utils/personState';
 import { tooManyAttempts } from './utils/tooManyAttempts';
+import { leadToMerged } from './utils/mergedWorkspace';
 
 /**
  * Every call in this module goes through here rather than through fetch.
@@ -103,17 +104,12 @@ export async function createWorkspace(name, description, icon = '', selfLearning
   return res.json();
 }
 
-let openMerged = null;
-/** Has `open(id, into)` open the page of a workspace at the one it was merged into. */
-export function onMergedWorkspace(open) { openMerged = open; }
-
 export async function getWorkspace(id) {
   const res = await apiFetch(`${API_BASE_URL}/workspaces/${id}`);
   if (!res.ok) throw readError(res, 'Failed to fetch workspace');
   const body = await res.json();
-  // Before it is answered: what is read next is read of the page's own.
   const into = body.workspace?.id;
-  if (into && String(into) !== String(id)) await openMerged?.(String(id), String(into));
+  if (into && String(into) !== String(id)) await leadToMerged(String(id), String(into));
   return body;
 }
 
