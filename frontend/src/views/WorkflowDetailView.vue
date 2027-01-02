@@ -1021,7 +1021,8 @@ onWebMCPChange(async () => {
 <template>
   <div class="flex flex-col h-full w-full overflow-y-auto custom-scrollbar">
     <!-- Header: the name, the tabs, then the workflow's own actions, as on
-         an event's page. On a phone the tabs take a row of their own.
+         an event's page. Under 1024px, where they leave the name no room, the
+         tabs take a row of their own.
          leading-none: a second font makes the title's box taller than its line. -->
     <div class="w-full px-4 py-2 mb-6 shrink-0 flex flex-wrap items-start gap-x-4 gap-y-3">
       <div class="min-w-0 flex-1 basis-0">
@@ -1034,7 +1035,7 @@ onWebMCPChange(async () => {
       </div>
       <button v-if="mode === 'graph' && hasManualLayout" type="button" data-test="layout-reset" @click="resetLayout" class="hidden lg:inline-flex" :class="CANCEL_BUTTON">Reset Layout</button>
       <!-- 39px tall, so 3.5px higher to be centred beside the title. -->
-      <div class="order-last basis-full md:order-none md:basis-auto md:relative md:-top-[3.5px]">
+      <div class="order-last basis-full lg:order-none lg:basis-auto lg:relative lg:-top-[3.5px]">
         <SegmentedControl uppercase :options="MODES" :model-value="mode" @update:model-value="switchMode" aria-label="View" />
       </div>
       <DetailActions v-if="workflow" edit-label="Edit workflow" edit-test="workflow-edit" delete-label="Delete workflow" delete-test="workflow-delete"

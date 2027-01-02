@@ -83,14 +83,27 @@ function titledPages(workspace, { event, workflow, note, task, scheduled, fork }
     [own, 2], [`/workspaces/${fork.id}`, 2], [`${own}/board`, 2], [`${own}/analytics`, 2], [`${own}/settings`, 2],
     [`${own}/tasks/${task.id}`, 3], [`${own}/tasks/${scheduled.id}/instances`, 2],
     ['/tasks/active', 2], ['/tasks/pending', 2], ['/tasks/scheduled', 2], ['/tasks/completed', 2], ['/tasks/paused', 1], ['/kanban', 2],
-    ['/analytics', 1], ['/events', 2], [`/events/${event.id}`, 6], ['/events/hooks', 2], ['/events/hooks/new', 2], ['/events/hooks/r1', 2],
-    ['/workflows', 2], [`/workflows/${workflow.id}`, 6], ['/machines', 2], ['/machines/m1', 2], ['/sessions/s1', 4],
+    ['/analytics', 1], ['/events', 2], [`/events/${event.id}`, 3], ['/events/hooks', 2], ['/events/hooks/new', 2], ['/events/hooks/r1', 2],
+    ['/workflows', 2], [`/workflows/${workflow.id}`, 3], ['/machines', 2], ['/machines/m1', 2], ['/sessions/s1', 4],
     ['/pano', 1], [`/pano/${note.id}`, 3, 'a[href="/pano"]'], ['/pano/new', 1, 'a[href="/pano"]'],
     ['/settings', 1], ['/workspaces/new', 2, crumb], [`${own}/tasks/new`, 3, crumb], [`${own}/tasks/${task.id}/edit`, 3, crumb],
     // A chat beside the page: two titles, and a page as narrow as a phone's.
     [`${own}/board/chat/${task.id}`, 5], [`/pano/chat/${workspace.id}/${task.id}`, 4],
   ]
 }
+
+// The tabs of these two make way for the name, where it was cut off.
+test('a workflow\'s and an event\'s name are whole on the narrowest window with a sidebar', async ({ page, workspace }) => {
+  const { event, workflow } = await seed(page, workspace)
+  await page.setViewportSize({ width: 768, height: 900 })
+  for (const [path, name] of [[`/workflows/${workflow.id}`, workflow.name], [`/events/${event.id}`, event.name]]) {
+    await page.goto(path)
+    await openSidebar(page)
+    const title = page.locator('#app > main h1').filter({ hasText: name })
+    await expect(title).toBeVisible()
+    expect(await title.evaluate((el) => el.scrollWidth - el.clientWidth), `what is cut off ${name}`).toBeLessThanOrEqual(0)
+  }
+})
 
 // What of the title row is off the line of the sidebar's arrow, and how many
 // parts are on it. A part is of that row when the line crosses it; the title
@@ -229,6 +242,8 @@ for (const zoom of [0.8, 1.25, 1.5]) {
 test('the phone\'s drawer keeps its own padding', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/tasks/active')
+  // Not before the page is there: its arrival closes the drawer.
+  await expect(page.getByRole('heading', { name: 'Active Tasks' })).toBeVisible()
   await page.getByRole('button', { name: 'Menu' }).click()
   await expect(logo(page)).toBeVisible()
   // 16px of padding, 4px around the logo and half of its 32px.
