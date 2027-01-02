@@ -43,6 +43,13 @@ const (
 	defaultUndoPause = time.Minute
 )
 
+// err is an error known by its text alone.
+type err string
+
+func (e err) Error() string { return string(e) }
+
+const errNoSession err = "no machine runs a session of the task's agent"
+
 type (
 	// Crud is the part of crud.Controller an automatic fork uses.
 	Crud interface {
@@ -70,6 +77,7 @@ type (
 	Servers interface {
 		IsAgentConnected(workspaceID int64) bool
 		IsAgentConnectedAs(workspaceID int64, agent string) bool
+		MachineSessionOf(workspaceID int64, agent string) int64
 		HasRoomFor(ctx context.Context, workspaceID int64, userID string, taskID int64) bool
 		OfferNextTask(ctx context.Context, workspaceID int64, userID string)
 		CloseMovedTurn(ctx context.Context, from, to int64, userID string, t *agentlink.CutTurn)
@@ -189,20 +197,21 @@ func (f *Forker) give(ctx context.Context, userID string, t entity.Task) (entity
 	}
 	t = now.Task
 
-	session, ok := f.session(limited, userID, t)
-	if !ok && t.ChosenAgent != "" && !f.Servers.IsAgentConnectedAs(t.WorkspaceID, t.ChosenAgent) {
+	log := zlog.With().Int64("task_id", t.ID).Int64("workspace_id", t.WorkspaceID).Str("agent", t.ChosenAgent).Logger()
+	session, err := f.session(limited, userID, t)
+	if err != nil && t.ChosenAgent != "" && !f.Servers.IsAgentConnectedAs(t.WorkspaceID, t.ChosenAgent) {
 		// Its agent is gone, and queued it would wait for that one for good:
 		// the push gives an ongoing task to one still here.
+		log.Warn().Err(err).Msg("[autofork] no fork for the task: its agent is not here, so another has the message")
 		return t, false
 	}
-	if ok {
-		moved, err := f.fork(ctx, limited, userID, t, session)
-		if err == nil {
+	if err == nil {
+		var moved entity.Task
+		if moved, err = f.fork(ctx, limited, userID, t, session); err == nil {
 			return moved, true
 		}
-		zlog.Warn().Err(err).Int64("task_id", t.ID).Int64("workspace_id", t.WorkspaceID).
-			Msg("[autofork] no fork for the task: it waits its turn")
 	}
+	log.Warn().Err(err).Msg("[autofork] no fork for the task: it waits its turn")
 	return f.queue(ctx, userID, t)
 }
 
@@ -218,15 +227,29 @@ func (f *Forker) busy(ctx context.Context, userID string, t entity.Task) bool {
 }
 
 // session is the running session of the task's agent, or of the workspace's
-// newest for a task that names none.
-func (f *Forker) session(ctx context.Context, userID string, t entity.Task) (entity.SessionView, bool) {
-	rs, err := f.Crud.ActiveSessionsForWorkspace(ctx, entity.ActiveSessionRequest{
-		UserID: userID, WorkspaceID: monoflake.ID(t.WorkspaceID).String(), Agent: t.ChosenAgent,
-	})
-	if err != nil || len(rs.Sessions) == 0 {
-		return entity.SessionView{}, false
+// newest for a task that names none. The task may name its agent as it reports
+// itself, which is not always what its session calls it.
+func (f *Forker) session(ctx context.Context, userID string, t entity.Task) (entity.SessionView, error) {
+	rq := entity.ActiveSessionRequest{UserID: userID, WorkspaceID: monoflake.ID(t.WorkspaceID).String(), Agent: t.ChosenAgent}
+	rs, err := f.Crud.ActiveSessionsForWorkspace(ctx, rq)
+	if err != nil {
+		return entity.SessionView{}, err
 	}
-	return rs.Sessions[0], true
+	if len(rs.Sessions) > 0 {
+		return rs.Sessions[0], nil
+	}
+	if started := f.Servers.MachineSessionOf(t.WorkspaceID, t.ChosenAgent); t.ChosenAgent != "" && started != 0 {
+		rq.Agent = ""
+		if rs, err = f.Crud.ActiveSessionsForWorkspace(ctx, rq); err != nil {
+			return entity.SessionView{}, err
+		}
+		for _, s := range rs.Sessions {
+			if s.ID == monoflake.ID(started).String() {
+				return s, nil
+			}
+		}
+	}
+	return entity.SessionView{}, errNoSession
 }
 
 // fork makes the fork, starts the agent and moves the task, in that order: a

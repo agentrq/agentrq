@@ -5,6 +5,7 @@
 package autofork
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"regexp"
@@ -15,6 +16,8 @@ import (
 	"time"
 
 	"github.com/mustafaturan/monoflake"
+	"github.com/rs/zerolog"
+	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -50,13 +53,18 @@ type fake struct {
 
 	checkErr, forkErr, launchErr, moveErr, mergeErr, statusErr error
 
-	room      bool
-	named     bool
-	connected chan struct{} // closed once the fork's agent is there
-	offered   chan int64
-	name      string
-	left      *agentlink.CutTurn
-	closed    *agentlink.CutTurn
+	room    bool
+	named   bool
+	started int64                // the machine session the agent's link names
+	byID    []entity.SessionView // found only when asked for no agent
+	allErr  error                // what that is answered with
+
+	sessionsErr error
+	connected   chan struct{} // closed once the fork's agent is there
+	offered     chan int64
+	name        string
+	left        *agentlink.CutTurn
+	closed      *agentlink.CutTurn
 
 	moved    bool          // the task is in the fork, whatever moveErr says
 	holds    int           // how often the task is held now
@@ -109,8 +117,11 @@ func (f *fake) GetWorkspace(context.Context, entity.GetWorkspaceRequest) (*entit
 }
 
 func (f *fake) ActiveSessionsForWorkspace(_ context.Context, req entity.ActiveSessionRequest) (*entity.ActiveSessionsResponse, error) {
+	if req.Agent == "" && f.started != 0 {
+		return &entity.ActiveSessionsResponse{Sessions: f.byID}, f.allErr
+	}
 	f.askedFor = req.Agent
-	return &entity.ActiveSessionsResponse{Sessions: f.sessions}, nil
+	return &entity.ActiveSessionsResponse{Sessions: f.sessions}, f.sessionsErr
 }
 
 func (f *fake) ForkWorkspace(_ context.Context, req entity.ForkWorkspaceRequest) (*entity.ForkWorkspaceResponse, error) {
@@ -176,6 +187,8 @@ func (f *fake) IsAgentConnected(int64) bool {
 }
 
 func (f *fake) IsAgentConnectedAs(int64, string) bool { return f.named }
+
+func (f *fake) MachineSessionOf(int64, string) int64 { return f.started }
 
 func (f *fake) HasRoomFor(context.Context, int64, string, int64) bool { return f.room }
 
@@ -615,6 +628,70 @@ func TestTake_QueuesWithoutAFork(t *testing.T) {
 			wantMerges(t, f, merges...)
 			if e := events(told); !slices.Equal(e, []string{"status.updated"}) {
 				t.Errorf("events %v", e)
+			}
+		})
+	}
+}
+
+// logged collects what is logged until the test ends.
+func logged(t *testing.T) *bytes.Buffer {
+	var buf bytes.Buffer
+	old := zlog.Logger
+	zlog.Logger = zerolog.New(&buf)
+	t.Cleanup(func() { zlog.Logger = old })
+	return &buf
+}
+
+// An agent added by its own command reports its program, and its task names
+// it so; its session has the id it was added under.
+func TestTake_AnAgentThatReportsAnotherName(t *testing.T) {
+	const session = 77
+	named := func() *fake {
+		f := busyAgent()
+		f.task.ChosenAgent, f.named, f.started = "npx", true, session
+		f.byID, f.sessions = []entity.SessionView{{ID: "s1", Agent: "codex-acp"}, {ID: id(session), Agent: "my-agent"}}, nil
+		return f
+	}
+	f := named()
+	if got, taken := forker(f).Take(context.Background(), userID, f.task, true); !taken || got.WorkspaceID != newFork {
+		t.Errorf("Take = %+v, %v; want it in the fork", got, taken)
+	}
+	wantSteps(t, f, "check "+id(parentID)+" "+id(session), "fork "+id(parentID), "launch "+id(newFork)+" "+id(session), "move")
+	<-f.offered
+
+	for name, change := range map[string]func(*fake){
+		"its session has ended":     func(f *fake) { f.byID = f.byID[:1] },
+		"the sessions are not read": func(f *fake) { f.allErr = errDown },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := named()
+			change(f)
+			if got, taken := forker(f).Take(context.Background(), userID, f.task, true); !taken || got.Status != "notstarted" {
+				t.Errorf("Take = %+v, %v; want it queued", got, taken)
+			}
+			wantSteps(t, f, "status notstarted")
+		})
+	}
+}
+
+// No fork is made in silence.
+func TestTake_SaysWhyThereIsNoFork(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change func(*fake)
+		want   string
+	}{
+		"no session":        {func(f *fake) { f.sessions, f.named = nil, true }, errNoSession.Error()},
+		"its agent is gone": {func(f *fake) { f.sessions = nil }, "its agent is not here"},
+		"sessions not read": {func(f *fake) { f.sessionsErr, f.named = errDown, true }, errDown.Error()},
+		"a fork cannot run": {func(f *fake) { f.checkErr = errDown }, errDown.Error()},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := busyAgent()
+			tc.change(f)
+			log := logged(t)
+			forker(f).Take(context.Background(), userID, f.task, true)
+			if got := log.String(); !strings.Contains(got, "no fork for the task") || !strings.Contains(got, tc.want) || !strings.Contains(got, `"agent":"claude-code"`) {
+				t.Errorf("logged %q, want why: %q", got, tc.want)
 			}
 		})
 	}

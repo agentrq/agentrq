@@ -623,6 +623,12 @@ The supervisor's `task.followUp` is a human message marked `{"followUp":true}`
 `task get` put every follow-up after the task's ID, before its body; a new
 delivery path must too, or a reopened task is redone from its body alone.
 
+So do the person's messages since the agent's last word (`newMessagesIn`), when a
+task is to be started again: without them in the first hand-over the agent does
+the finished task again before they arrive. They go by the conversation, not only
+by what waits: one sent to a queued task never waits, and an offer is repeated
+after the first has been confirmed.
+
 ## A not started task comes with the steps to start it
 
 Every hand-off of a not started task (the pushes, the reassign push, Slack and

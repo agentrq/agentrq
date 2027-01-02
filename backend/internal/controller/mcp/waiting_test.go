@@ -1236,7 +1236,8 @@ func TestAHeldFollowUpIsInNoPrompt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, got := range map[string]string{"a carry-on": carry, "an offer": r.ps.followUpBlock(context.Background(), task)} {
+	offer, _ := r.ps.followUpBlock(context.Background(), task)
+	for name, got := range map[string]string{"a carry-on": carry, "an offer": offer} {
 		if strings.Contains(got, "held-follow-up") || !strings.Contains(got, "told-follow-up") {
 			t.Errorf("%s holds:\n%s", name, got)
 		}
@@ -1332,5 +1333,131 @@ func TestAClosedAccountsMessagesWait(t *testing.T) {
 	r.ps.HandOver(context.Background(), r.rows.tasks)
 	if len(l.tasks) != 1 || !strings.Contains(l.tasks[0], "text-1.") {
 		t.Fatalf("once open: %q", l.tasks)
+	}
+}
+
+// offersItsConversation makes the rig's task one that was done, and is to be
+// started again for what a person wrote since.
+func (r *waitingRig) offersItsConversation(since ...entity.Message) listTasksFunc {
+	task := entity.Task{ID: waitedTask, WorkspaceID: 1, Assignee: "agent", Status: "notstarted", Body: "The first request."}
+	r.rows.set(func() {
+		r.rows.messages = append([]entity.Message{{ID: 1, TaskID: waitedTask, Sender: "human", Text: "an-old-answer"}, {ID: 2, TaskID: waitedTask, Sender: "agent", Text: "Done."}}, since...)
+	})
+	r.ps.getTask = func(_ context.Context, id int64) (entity.Task, error) {
+		t := task
+		t.Messages = r.rows.all(id)
+		return t, nil
+	}
+	return pendingTaskRepo(task)
+}
+
+// The agent is told what to do now with the task, not some seconds after it:
+// until then it would do the finished task again. What it was told does not
+// come again once the task is ongoing, and an offer repeated still says it.
+func TestTheFirstHandOverHoldsTheNewMessages(t *testing.T) {
+	r := newWaitingRig(t)
+	c, stop := r.connect(t, true)
+	defer stop()
+	tasks := r.offersItsConversation(
+		entity.Message{ID: 3, TaskID: waitedTask, Sender: "human", Text: "now-this.", WaitsForAgent: true},
+		entity.Message{ID: 4, TaskID: waitedTask, Sender: "human", Text: "while-queued."}) // it does not wait: the task was queued
+	for n := 1; n <= 2; n++ {
+		if got := r.ps.pollOnce(tasks); got != waitedTask {
+			t.Fatalf("offered %d", got)
+		}
+		push := c.waitPushes(t, n)[n-1]
+		news, context, ok := strings.Cut(push, "\nDetails: ")
+		if !ok || !strings.Contains(news, fmt.Sprintf(newMessagesHeader, "")) || !strings.Contains(news, "now-this.") || !strings.Contains(news, "while-queued.") ||
+			strings.Contains(push, "an-old-answer") || !strings.Contains(context, "The first request.") {
+			t.Errorf("offer %d = %q", n, push)
+		}
+		r.rows.waitsFor(t)
+	}
+
+	ongoing := entity.Task{ID: waitedTask, WorkspaceID: 1, Assignee: "agent", Status: "ongoing"}
+	r.ps.getTask = func(context.Context, int64) (entity.Task, error) { return ongoing, nil }
+	r.ps.HandOver(context.Background(), []entity.Task{ongoing})
+	time.Sleep(50 * time.Millisecond)
+	if got := c.got(); len(got) != 2 {
+		t.Errorf("handed over again: %q", got[2:])
+	}
+}
+
+// A native agent is told too, with the files, and has the messages once its
+// turn starts, not before.
+func TestANativeOfferHoldsTheNewMessages(t *testing.T) {
+	r := newWaitingRig(t)
+	l := attachLink(r.ps, "acp1:a")
+	time.Sleep(60 * time.Millisecond)
+	tasks := r.offersItsConversation(entity.Message{ID: 3, TaskID: waitedTask, Sender: "human", Text: "now-this.", WaitsForAgent: true,
+		Attachments: storedAttachments(`[{"id":"a1","filename":"trace.log","mimeType":"text/plain"}]`)})
+	r.ps.pollOnce(tasks)
+	if got := l.got(); len(got) != 1 || !strings.Contains(got[0], "now-this.") || !strings.Contains(got[0], "trace.log") || !slices.Equal(l.messages[0], []int64{3}) {
+		t.Fatalf("offered %q holding %v", got, l.messages)
+	}
+	r.rows.waitsFor(t, 3)
+}
+
+// An agent that asks for its next task is told the same.
+func TestTheNextTaskHoldsTheNewMessages(t *testing.T) {
+	r := newWaitingRig(t)
+	r.offersItsConversation(entity.Message{ID: 3, TaskID: waitedTask, Sender: "human", Text: "now-this.", WaitsForAgent: true})
+	r.ps.getNextTask = func(ctx context.Context, _ []string) (entity.Task, error) {
+		next, err := r.ps.getTask(ctx, waitedTask)
+		next.Messages = nil
+		return next, err
+	}
+	res, _, err := r.ps.handleGetTask(context.Background(), nil, GetTaskParams{})
+	if err != nil || res.IsError {
+		t.Fatalf("get: %v %+v", err, res)
+	}
+	if text := res.Content[0].(*mcp.TextContent).Text; !strings.Contains(text, "now-this.") {
+		t.Errorf("the next task is %q", text)
+	}
+	r.rows.waitsFor(t)
+}
+
+func TestNewMessagesIn(t *testing.T) {
+	human := func(id int64) entity.Message { return entity.Message{ID: id, Sender: "human"} }
+	agent := func(id int64, meta string) entity.Message {
+		return entity.Message{ID: id, Sender: "agent", MetadataJSON: []byte(meta)}
+	}
+	with := func(m entity.Message, change func(*entity.Message)) entity.Message { change(&m); return m }
+	waits := func(m *entity.Message) { m.WaitsForAgent = true }
+	for name, tc := range map[string]struct {
+		msgs []entity.Message
+		want []int64
+	}{
+		"no agent has worked on it":       {[]entity.Message{human(1)}, nil},
+		"closed without a word":           {[]entity.Message{human(1), with(human(2), waits)}, []int64{1, 2}},
+		"in any order":                    {[]entity.Message{human(4), human(3), agent(2, ""), human(1)}, []int64{3, 4}},
+		"the agent's usage is no answer":  {[]entity.Message{agent(1, ""), human(2), agent(3, `{"type":"agent_usage"}`)}, []int64{2}},
+		"one waits from before an answer": {[]entity.Message{with(human(1), waits), agent(2, "")}, []int64{1}},
+		"answered":                        {[]entity.Message{human(1), agent(2, "")}, nil},
+		"held by a Stop":                  {[]entity.Message{agent(1, ""), with(human(2), func(m *entity.Message) { m.NotDelivered = true })}, nil},
+		"a hand-off's divider":            {[]entity.Message{agent(1, ""), with(human(2), func(m *entity.Message) { m.MetadataJSON = []byte(`{"type":"agent_handoff"}`) })}, nil},
+		"a follow-up, told by itself":     {[]entity.Message{agent(1, ""), human(2), with(human(3), func(m *entity.Message) { m.MetadataJSON = []byte(`{"followUp":true}`) })}, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var got []int64
+			for _, m := range newMessagesIn(tc.msgs) {
+				got = append(got, m.ID)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("got %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// Only the newest are told, and that there are more.
+func TestNewMessagesTextLeavesTheOldestOut(t *testing.T) {
+	var news []entity.Message
+	for id := range int64(carryOnMessages + 2) {
+		news = append(news, entity.Message{ID: id + 1, Sender: "human", Text: fmt.Sprintf("text-%d.", id+1)})
+	}
+	got := newMessagesText(news)
+	if !strings.Contains(got, "2 older ones are left out") || strings.Contains(got, "text-2.") || !strings.Contains(got, "text-3.") || !strings.Contains(got, "text-12.") {
+		t.Errorf("text = %q", got)
 	}
 }

@@ -248,7 +248,8 @@ func (ps *WorkspaceServer) CarryOnTask(ctx context.Context, taskID int64) (strin
 		left = fmt.Sprintf(" (%d older ones are left out: read them if you do not remember them)", all-len(newest))
 	}
 	ps.given(ctx, taskID, waitingIn(t.Messages)) // those left out too: it is told of them
-	return taskIDLine(t) + ps.taskDetails(ctx, t) + "\n\nNewest messages" + left + ":\n" + promptMessages(newest), nil
+	details, _ := ps.taskDetails(ctx, t)
+	return taskIDLine(t) + details + "\n\nNewest messages" + left + ":\n" + promptMessages(newest), nil
 }
 
 // promptMessages is messages as JSON for a prompt, the long ones cut.

@@ -1715,7 +1715,7 @@ func (ps *WorkspaceServer) pollOnce(tasks TaskLister) int64 {
 		// The ID is part of the push because a task body can instruct the
 		// agent to quote it back when publishing an event, and this path
 		// is how workflow-step tasks are delivered.
-		followUps := ps.followUpBlock(context.Background(), nextTask)
+		followUps, news := ps.followUpBlock(context.Background(), nextTask)
 		msg := "Next assigned task:\n" + taskIDLine(nextTask) + taskinstruction.Start(monoflake.ID(nextTask.ID).String()) +
 			followUps +
 			"\nDetails: " + ps.AgentTaskBody(context.Background(), nextTask.ID, nextTask.AgentNoteID, nextTask.Body)
@@ -1723,7 +1723,11 @@ func (ps *WorkspaceServer) pollOnce(tasks TaskLister) int64 {
 			msg += "\n" + atts
 		}
 		step, whole := ps.eventStep(context.Background(), nextTask)
-		ctx := context.Background()
+		ctx := agentlink.WithMessages(context.Background(), waitingIn(news)...)
+		files := slices.Clone(nextTask.Attachments)
+		for _, m := range news {
+			files = append(files, m.Attachments...)
+		}
 		if whole {
 			ctx = agentlink.WithTaskOffer(ctx, followUps+nextTask.Body)
 		}
@@ -1735,7 +1739,7 @@ func (ps *WorkspaceServer) pollOnce(tasks TaskLister) int64 {
 				return 0
 			}
 		}
-		ps.SendChannelNotification(ctx, nextTask.ID, msg+step, nextTask.Attachments...)
+		ps.SendChannelNotification(ctx, nextTask.ID, msg+step, files...)
 		// Closed as it was on its way, its ending over before there was
 		// anything to stop.
 		if closing, _ := ps.takenBy(ctx, nextTask.ID); closing > 0 {
@@ -2808,7 +2812,11 @@ func (ps *WorkspaceServer) handleGetTask(ctx context.Context, req *mcp.CallToolR
 	if params.TaskID == "" {
 		sb.WriteString(taskinstruction.Start(monoflake.ID(task.ID).String()))
 	}
-	sb.WriteString(ps.taskDetails(ctx, task))
+	details, news := ps.taskDetails(ctx, task)
+	sb.WriteString(details)
+	if params.TaskID == "" {
+		ps.given(ctx, task.ID, waitingIn(news))
+	}
 
 	if params.IncludeConversation {
 		sb.WriteString("\n\nConversation:\n")
@@ -2825,9 +2833,10 @@ func (ps *WorkspaceServer) handleGetTask(ctx context.Context, req *mcp.CallToolR
 }
 
 // taskDetails is a task as get answers it, after its ID and before its
-// conversation.
-func (ps *WorkspaceServer) taskDetails(ctx context.Context, task entity.Task) string {
-	return ps.taskText(ctx, task, ps.followUpBlock(ctx, task), ps.getTaskBody(ctx, task))
+// conversation, and the messages it holds that are new to the agent.
+func (ps *WorkspaceServer) taskDetails(ctx context.Context, task entity.Task) (string, []entity.Message) {
+	followUps, news := ps.followUpBlock(ctx, task)
+	return ps.taskText(ctx, task, followUps, ps.getTaskBody(ctx, task)), news
 }
 
 // taskText is taskDetails with the follow-ups and body to show, for a reader

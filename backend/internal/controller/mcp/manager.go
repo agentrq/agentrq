@@ -583,6 +583,17 @@ func (m *Manager) IsAgentConnectedAs(workspaceID int64, agent string) bool {
 	return false
 }
 
+// MachineSessionOf is WorkspaceServer.MachineSessionOf.
+func (m *Manager) MachineSessionOf(workspaceID int64, agent string) int64 {
+	m.mu.RLock()
+	srv := m.servers[workspaceID]
+	m.mu.RUnlock()
+	if srv == nil {
+		return 0
+	}
+	return srv.MachineSessionOf(agent)
+}
+
 // HasRoomFor is WorkspaceServer.HasRoomFor; a workspace with no server has room.
 func (m *Manager) HasRoomFor(ctx context.Context, workspaceID int64, userID string, taskID int64) bool {
 	srv := m.Get(workspaceID, userID)

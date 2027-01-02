@@ -196,6 +196,13 @@ func TestTurnQueue(t *testing.T) {
 	})
 }
 
+func TestLinkMachineSession(t *testing.T) {
+	l := &link{e: &engineV1{c: newConnection("A", 100, "user-1", bridgeMeta{session: 7})}}
+	if got := l.MachineSession(); got != 7 {
+		t.Errorf("MachineSession = %d, want 7", got)
+	}
+}
+
 // Archiving a workspace stops every turn its links hold.
 func TestLinkTasks(t *testing.T) {
 	s := newStarts()
