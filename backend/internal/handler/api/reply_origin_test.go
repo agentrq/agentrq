@@ -29,7 +29,21 @@ type mockCrudRecordsOrigin struct {
 
 func (m *mockCrudRecordsOrigin) ReplyToTask(ctx context.Context, req entity.ReplyToTaskRequest) (*entity.ReplyToTaskResponse, error) {
 	m.origins = append(m.origins, entity.GetOrigin(ctx))
-	return &entity.ReplyToTaskResponse{Task: entity.Task{ID: req.TaskID}}, nil
+	return &entity.ReplyToTaskResponse{Task: entity.Task{ID: req.TaskID}, MessageID: 600}, nil
+}
+
+// The pages are told which message the reply is: the task may hold a newer one.
+func TestReplyToTask_TellsThePagesWhichMessage(t *testing.T) {
+	bus := eventbus.New()
+	ch := bus.Subscribe(1, errPathUser, errPathUser)
+	app := errPathTaskApp(&handler{crud: &mockCrudRecordsOrigin{}, mcpManager: &fakeMCPManager{server: &fakeWorkspaceServer{}}, bus: bus})
+	resp, body := errPathDo(t, app, http.MethodPost, "/workspaces/"+errPathWorkspace+"/tasks/"+errPathTask+"/reply", `{"reply":{"text":"hi"}}`)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d %s, want 200", resp.StatusCode, body)
+	}
+	if got := string(<-ch); !strings.Contains(got, `"type":"reply.received"`) || !strings.Contains(got, `"messageId":"`+monoflake.ID(600).String()+`"}`) {
+		t.Errorf("event = %s, want a reply.received of message 600", got)
+	}
 }
 
 // Replies from Slack skip the per-person limit; nothing an API client sends

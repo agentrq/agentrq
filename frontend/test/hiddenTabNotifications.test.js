@@ -77,6 +77,19 @@ describe('systemNotificationFor', () => {
     expect(systemNotificationFor({ ...moved, payload: { ...moved.payload, title: '' } }).title).toBe('AgentRQ');
   });
 
+  // Each waits for an answer of its own, so neither the other request nor a
+  // later reply may take its place.
+  it('keeps the notification of each permission request apart', () => {
+    const ask = (id, toolName) => ({ id, sender: 'agent', metadata: { type: 'permission_request', toolName } });
+    const messages = [ask('m1', 'Read'), ask('m2', 'Bash')];
+    const shown = ['m1', 'm2'].map((messageId) => systemNotificationFor({ ...reply({ messages }), messageId }));
+    expect(shown.map((n) => [n.tag, n.body])).toEqual([
+      ['agentrq-m1', 'Permission required: Read'],
+      ['agentrq-m2', 'Permission required: Bash'],
+    ]);
+    expect(systemNotificationFor(reply()).tag).toBe('agentrq-t1');
+  });
+
   it('says nothing the toast would not', () => {
     expect(systemNotificationFor(reply({ messages: [{ id: 'm1', sender: 'human', text: 'any news?' }] }))).toBeNull();
     expect(systemNotificationFor({ type: 'agent.connected', payload: {} })).toBeNull();

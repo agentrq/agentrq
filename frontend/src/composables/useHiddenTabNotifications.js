@@ -49,8 +49,9 @@ export function systemNotificationFor(event, { workspaceName = () => '', basePat
   return {
     title: toast.title || workspace || 'AgentRQ',
     body: workspace && toast.title ? `${workspace}: ${toast.message}` : toast.message,
-    // One per task: a newer reply replaces the last rather than piling up.
-    tag: `agentrq-${toast.taskId || toast.workspaceId || toast.kind}`,
+    // One per task: a newer reply replaces the last rather than piling up. A
+    // permission request has its own, as each one waits for an answer.
+    tag: `agentrq-${toast.messageId || toast.taskId || toast.workspaceId || toast.kind}`,
     url: notificationUrl(toast, basePath),
     workspaceId: toast.workspaceId,
   };

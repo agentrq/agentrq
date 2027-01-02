@@ -16,8 +16,8 @@
  * `reply.received` is published for **every** new message on a task, whoever
  * wrote it: the central forwarder maps a message create to it without looking
  * at who. So the type alone cannot tell "the agent answered" from "I just sent
- * that". The payload carries the messages, so the last one's `sender` can, and
- * does.
+ * that". The payload carries the messages, so the `sender` of the one the event
+ * is about can, and does.
  *
  * That is also the whole of the bug this file was written for. The old branch
  * notified for a permission request and for the agent's own "Status updated
@@ -33,6 +33,16 @@ export function lastMessage(task) {
   const messages = task?.messages;
   if (!Array.isArray(messages) || messages.length === 0) return null;
   return messages[messages.length - 1] ?? null;
+}
+
+/**
+ * The message a `reply.received` is about, or null. Never simply the last one:
+ * of two stored at the same moment, both events end with the newer. A server
+ * that does not say which yet leaves only the last.
+ */
+export function messageOf({ messageId, payload }) {
+  if (!messageId) return lastMessage(payload);
+  return payload.messages?.find((m) => m?.id === messageId) ?? null;
 }
 
 /** Whether a message is an agent asking to use a tool, still unanswered. */
@@ -83,7 +93,7 @@ export function snippet(text) {
  * a caller can build a link without a special case — empty string means "no
  * task to link to", the same falsy sentinel a route param would reject anyway.
  *
- * @returns {{ tone: 'success'|'info'|'warning'|'error', kind: string, title: string, message: string, from?: string, to?: string, taskId: string, workspaceId: string }|null}
+ * @returns {{ tone: 'success'|'info'|'warning'|'error', kind: string, title: string, message: string, from?: string, to?: string, taskId: string, workspaceId: string, messageId?: string }|null}
  */
 export function toastFor(event, { platform = 'web', openTaskId = '' } = {}) {
   const payload = event?.payload;
@@ -149,7 +159,7 @@ export function toastFor(event, { platform = 'web', openTaskId = '' } = {}) {
 
   if (event.type !== 'reply.received') return null;
 
-  const message = lastMessage(task);
+  const message = messageOf(event);
   // Your own message, echoing back off the stream you are subscribed to.
   if (message?.sender !== 'agent') return null;
 
@@ -163,6 +173,7 @@ export function toastFor(event, { platform = 'web', openTaskId = '' } = {}) {
       message: `Permission required: ${message.metadata.toolName || message.metadata.tool_name}`,
       taskId,
       workspaceId,
+      messageId: message.id,
     };
   }
 

@@ -4,7 +4,7 @@
 
 import { afterEach, describe, it, expect, vi } from 'vitest';
 
-import { createPresenceToasts, isOpenPermissionRequest, lastMessage, snippet, toastFor } from '../src/composables/useStreamToasts';
+import { createPresenceToasts, isOpenPermissionRequest, lastMessage, messageOf, snippet, toastFor } from '../src/composables/useStreamToasts';
 
 /**
  * What the live stream is worth interrupting somebody for.
@@ -39,6 +39,58 @@ describe('lastMessage', () => {
   // a message or null — holds rather than handing back undefined.
   it('answers null for a message that is not there', () => {
     expect(lastMessage({ messages: [from('agent'), null] })).toBeNull();
+  });
+});
+
+describe('messageOf', () => {
+  const messages = [{ id: 'm1' }, null, { id: 'm2' }];
+
+  it('is the message the event names, not the last one', () => {
+    expect(messageOf({ messageId: 'm1', payload: { messages } })).toEqual({ id: 'm1' });
+  });
+
+  it('is the last one when the server names none', () => {
+    expect(messageOf({ payload: { messages } })).toEqual({ id: 'm2' });
+  });
+
+  it('is nothing when the one named did not come along', () => {
+    expect(messageOf({ messageId: 'm9', payload: { messages } })).toBeNull();
+    expect(messageOf({ messageId: 'm1', payload: {} })).toBeNull();
+  });
+});
+
+// Parallel tool calls: every request is stored before the first event is built,
+// so each event carries them all.
+describe('permission requests made at the same moment', () => {
+  const ask = (id, toolName, status) => from('agent', { id, metadata: { type: 'permission_request', toolName, status } });
+  const about = (messageId, messages) => ({ ...reply(messages), messageId });
+  const said = (events) => events.map((e) => toastFor(e)).map((t) => t && `${t.messageId} ${t.message}`);
+  const [read, bash, edit] = [ask('m1', 'Read'), ask('m2', 'Bash'), ask('m3', 'Edit')];
+
+  it('announces each of two once, in either order', () => {
+    const asked = [read, bash];
+    expect(said([about('m1', asked), about('m2', asked)])).toEqual(['m1 Permission required: Read', 'm2 Permission required: Bash']);
+    expect(said([about('m2', asked), about('m1', asked)])).toEqual(['m2 Permission required: Bash', 'm1 Permission required: Read']);
+  });
+
+  it('announces each of three once', () => {
+    const asked = [read, bash, edit];
+    expect(said(['m1', 'm2', 'm3'].map((id) => about(id, asked)))).toEqual([
+      'm1 Permission required: Read', 'm2 Permission required: Bash', 'm3 Permission required: Edit',
+    ]);
+  });
+
+  it('announces the one still open when the other is answered first', () => {
+    expect(said([about('m2', [ask('m1', 'Read', 'allow'), bash])])).toEqual(['m2 Permission required: Bash']);
+    expect(said([about('m1', [read, ask('m2', 'Bash', 'deny')])])).toEqual(['m1 Permission required: Read']);
+  });
+
+  // Nothing is remembered between events, so a page that reconnects, or opens
+  // on an old task, has no old request to catch up on.
+  it('says nothing of a request already waiting when something else arrives', () => {
+    const later = from('agent', { id: 'm4', text: 'Meanwhile, the docs are done.' });
+    expect(said([about('m4', [read, bash, later])])).toEqual(['undefined Meanwhile, the docs are done.']);
+    expect(said([about('m5', [read, from('human', { id: 'm5' }), bash])])).toEqual([null]);
   });
 });
 
