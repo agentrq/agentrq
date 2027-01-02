@@ -151,52 +151,55 @@ function confirmAction() {
        drops its own px-4 there to stay on the terminal's edge. A phone keeps
        the terminal as wide as it can be. useLaunchTerminalSize counts it. -->
   <div class="flex flex-col h-full min-h-0 gap-3 pb-6 md:pb-0 md:px-4">
-    <div class="shrink-0 px-4 md:px-0 pt-2 flex items-center justify-between gap-4">
+    <div class="shrink-0 px-4 md:px-0 pt-2 flex items-center md:items-start justify-between gap-4">
       <div class="min-w-0">
         <!-- Both ways out, because a terminal is reached from either: from the
              machine that is running it, and from the workspace it is working
              in. Arriving from one and being offered only the other is how
              somebody loses their place. -->
-        <!-- The machine's link is named after it, which is also how the page
-             says where this terminal is running. -->
-        <div class="flex items-center gap-2 min-w-0">
-          <button
-            @click="router.push(machineHref)"
-            class="min-w-0 truncate text-[11px] font-black uppercase tracking-widest text-gray-400 dark:text-zinc-500 hover:text-gray-600 dark:hover:text-zinc-300"
-            :title="`Running on ${machineLabel}`"
-          >
-            ← {{ machineLabel }}
-          </button>
-          <!-- Only when the heading cannot carry the link itself. A session
-               can have a workspace id while its heading is the kind — naming
-               is best-effort on the server — and dropping this outright would
-               lose the way out in exactly that case. -->
-          <template v-if="workspaceHref && !titleIsWorkspaceName">
-            <span class="text-gray-300 dark:text-zinc-700 text-[11px]">·</span>
+        <!-- On a wide window the ways out stand beside the name, as a task's does. -->
+        <div class="min-w-0 md:h-8 md:flex md:items-center md:gap-3">
+          <!-- The machine's link is named after it, which is also how the page
+               says where this terminal is running. -->
+          <div class="flex items-center gap-2 min-w-0 md:shrink-0 md:max-w-[50%]">
             <button
-              @click="router.push(workspaceHref)"
-              class="text-[11px] font-black uppercase tracking-widest text-gray-400 dark:text-zinc-500 hover:text-gray-600 dark:hover:text-zinc-300 truncate"
+              @click="router.push(machineHref)"
+              class="min-w-0 truncate text-[11px] font-black uppercase tracking-widest text-gray-400 dark:text-zinc-500 hover:text-gray-600 dark:hover:text-zinc-300"
+              :title="`Running on ${machineLabel}`"
             >
-              Workspace
+              ← {{ machineLabel }}
             </button>
-          </template>
-        </div>
-        <!-- The heading is the link when it is the workspace's own name: the
-             name is already on screen, and a second control saying "Workspace"
-             beside it was two things for one destination. -->
-        <h1
-          class="text-lg md:text-xl font-black tracking-tight text-gray-900 dark:text-zinc-100 truncate"
-        >
-          <button
-            v-if="workspaceHref && titleIsWorkspaceName"
-            @click="router.push(workspaceHref)"
-            class="max-w-full truncate hover:underline underline-offset-4 decoration-2 decoration-gray-300 dark:decoration-zinc-600 transition-all"
-            :title="`Open ${title}`"
+            <!-- Only when the heading cannot carry the link itself. A session
+                 can have a workspace id while its heading is the kind — naming
+                 is best-effort on the server — and dropping this outright would
+                 lose the way out in exactly that case. -->
+            <template v-if="workspaceHref && !titleIsWorkspaceName">
+              <span class="text-gray-300 dark:text-zinc-700 text-[11px]">·</span>
+              <button
+                @click="router.push(workspaceHref)"
+                class="text-[11px] font-black uppercase tracking-widest text-gray-400 dark:text-zinc-500 hover:text-gray-600 dark:hover:text-zinc-300 truncate"
+              >
+                Workspace
+              </button>
+            </template>
+          </div>
+          <!-- The heading is the link when it is the workspace's own name: the
+               name is already on screen, and a second control saying "Workspace"
+               beside it was two things for one destination. -->
+          <h1
+            class="text-lg md:text-xl font-black tracking-tight text-gray-900 dark:text-zinc-100 truncate"
           >
-            {{ title }}
-          </button>
-          <template v-else>{{ title }}</template>
-        </h1>
+            <button
+              v-if="workspaceHref && titleIsWorkspaceName"
+              @click="router.push(workspaceHref)"
+              class="max-w-full truncate hover:underline underline-offset-4 decoration-2 decoration-gray-300 dark:decoration-zinc-600 transition-all"
+              :title="`Open ${title}`"
+            >
+              {{ title }}
+            </button>
+            <template v-else>{{ title }}</template>
+          </h1>
+        </div>
         <p v-if="subtitle" class="text-[11px] text-gray-500 dark:text-zinc-400 truncate">
           {{ subtitle }}
         </p>
@@ -206,7 +209,7 @@ function confirmAction() {
            they open: the arrow restarts, the square stops. What the
            restart says stays on screen after the old session has ended: it is
            what says another one is on its way. -->
-      <div class="shrink-0 flex items-center gap-2">
+      <div class="shrink-0 flex items-center gap-2 md:h-8">
         <button
           v-if="restarting || (!ended && !loading && canRestart(session))"
           :disabled="Boolean(restarting)"

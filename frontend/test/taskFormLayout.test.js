@@ -23,8 +23,11 @@ describe('TaskFormView layout', () => {
     expect(template).toMatch(/<template>\s*(<!--[\s\S]*?-->\s*)?<div class="@container /)
   })
 
-  it('asks no breakpoint of the window', () => {
-    for (const t of [template, toolsTemplate]) expect(t.match(/(?<=[\s"'])(sm|md|lg|xl|2xl):[\w[\]-]+/g)).toBeNull()
+  // The close button is on the line of the sidebar's arrow, which stands beside
+  // the form from a window's width on, however narrow the form is.
+  it('asks no breakpoint of the window, but for the close button beside the sidebar', () => {
+    expect(template.match(/(?<=[\s"'])(sm|md|lg|xl|2xl):[\w.[\]-]+/g)).toEqual(['md:p-1.5'])
+    expect(toolsTemplate.match(/(?<=[\s"'])(sm|md|lg|xl|2xl):[\w.[\]-]+/g)).toBeNull()
   })
 
   it('shows one assignee button until the form has room for the Agent/Human switcher', () => {

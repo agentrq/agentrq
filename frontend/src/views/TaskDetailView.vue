@@ -19,7 +19,8 @@
        @drop="onDrop">
 
     <!-- Main Header Section (Matching KeywordInbox Design) -->
-    <div class="px-1.5 @min-[48rem]:px-4 pt-1 pb-1 shrink-0">
+    <!-- A 28px row, which the window's padding puts where other pages' 32px one is. -->
+    <div class="px-1.5 @min-[48rem]:px-4 pt-1 md:pt-[9.5px] pb-1 shrink-0">
       <div class="flex flex-col gap-1">
         <!-- Title & Status Row -->
         <div class="flex items-start justify-between gap-2">

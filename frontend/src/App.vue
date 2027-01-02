@@ -490,17 +490,22 @@
          open workspace's tab joins it, and with no tabs too, so the page does
          not jump between the two; the Pano chat and the side panel follow, so
          their tops stay level with the page's. Elsewhere all three start 9px
-         down, which puts a task's back arrow on the line of the sidebar's. -->
+         down. With the 2.5px inside the card, every page's title row is then
+         on the line of the sidebar's arrow. -->
     <main v-else :class="['grow min-w-0 p-0 md:pb-4 md:pr-4 h-full min-h-0', isMacDesktop ? '' : 'md:pt-[9px]', 'flex-col relative bg-white md:bg-zinc-100 dark:bg-zinc-950', showSidePanel && sidePanel.state.full ? 'hidden' : panoChatOpen ? 'hidden lg:flex' : 'flex']">
       <div class="h-full overflow-y-auto min-w-0 md:rounded-sm scroll-smooth page-surface md:border border-gray-200 dark:border-zinc-800 no-scrollbar flex flex-col">
         <PageAccountBanner />
         <LicenseGraceBanner />
         <ClosedAccountBanner />
+        <!-- On a wide window the title row of every page, an add-on's too, is
+             placed here: 32px tall behind 8px of its own, its buttons are half
+             a pixel under the line of the sidebar's arrow and its 30px title
+             half a pixel over it. -->
         <!-- Never unmounted by a route change — router-view is swapped inside
              it — so its size is also the size a page navigated to next is
              about to get. useLaunchTerminalSize.js reads it before a launch
              navigates to the terminal that has not been created yet. -->
-        <div data-terminal-launch-area class="px-2 pt-4 pb-6 md:px-0 md:pt-2 md:pb-4 flex-1 min-h-0 flex flex-col">
+        <div data-terminal-launch-area class="px-2 pt-4 pb-6 md:px-0 md:pt-[2.5px] md:pb-4 flex-1 min-h-0 flex flex-col">
           <router-view v-slot="{ Component, route: page }">
             <component :is="Component" :key="pageKey(page)" class="grow flex flex-col min-h-0 min-w-0" />
           </router-view>

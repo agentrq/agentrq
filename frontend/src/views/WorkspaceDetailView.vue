@@ -25,8 +25,9 @@
       <div class="w-full px-4 py-2 mb-6 shrink-0 flex flex-col @min-[40rem]:flex-row @min-[40rem]:items-start justify-between gap-3 @min-[40rem]:gap-4"
            :class="selectedTaskId && (isFullPane ? 'hidden @min-[40rem]:flex' : 'hidden')" data-test="workspace-header">
         
-        <!-- Title Row -->
-        <div class="flex items-center gap-3 min-w-0 flex-1">
+        <!-- Title Row. In a narrow page on a wide window the small title is
+             moved down to where the large one's line is, the sidebar arrow's. -->
+        <div class="flex items-center gap-3 min-w-0 flex-1 md:@max-[48rem]:mt-[3.75px]">
           <!-- Agent Status Heartbeat -->
           <div class="flex items-center justify-center shrink-0 cursor-help"
                @mouseenter="tooltipStore.show($event, statusDot.label, 'bottom')"

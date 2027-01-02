@@ -51,11 +51,14 @@ async function create(fields) {
 <template>
   <div class="flex flex-col h-full w-full overflow-y-auto custom-scrollbar">
     <div class="w-full px-4 py-2 mb-4 shrink-0">
-      <p class="text-[11px] text-gray-400 dark:text-zinc-500">
-        <RouterLink to="/events" class="hover:underline">Events</RouterLink> /
-        <RouterLink to="/events/hooks" class="hover:underline">Hooks</RouterLink>
-      </p>
-      <h1 class="text-lg md:text-2xl font-black text-gray-800 dark:text-zinc-200 leading-tight">New registration</h1>
+      <div class="flex flex-col md:flex-row md:items-center md:gap-2">
+        <p class="text-[11px] text-gray-400 dark:text-zinc-500 md:shrink-0">
+          <RouterLink to="/events" class="hover:underline">Events</RouterLink> /
+          <RouterLink to="/events/hooks" class="hover:underline">Hooks</RouterLink>
+          <span class="hidden md:inline" aria-hidden="true"> /</span>
+        </p>
+        <h1 class="text-lg md:text-2xl font-black text-gray-800 dark:text-zinc-200 leading-tight">New registration</h1>
+      </div>
       <p class="text-xs text-gray-500 dark:text-zinc-400 mt-0.5">Pick a hook, fill in its inputs, and map its events to yours.</p>
     </div>
     <div class="px-4 pb-10">

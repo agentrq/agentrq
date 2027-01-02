@@ -174,7 +174,7 @@ const action = 'p-1 rounded-sm opacity-60 hover:opacity-100 hover:bg-black/10 tr
   <div class="flex-1 min-h-0 overflow-y-auto custom-scrollbar">
     <div class="w-full px-4 py-2 mb-4 shrink-0 flex flex-row items-start justify-between gap-4">
       <div class="flex flex-col min-w-0 flex-1">
-        <h1 class="text-lg @min-[48rem]:text-2xl font-black text-gray-800 dark:text-zinc-200 truncate leading-tight">Pano</h1>
+        <h1 class="text-lg @min-[48rem]:text-2xl font-black text-gray-800 dark:text-zinc-200 truncate leading-tight md:@max-[48rem]:mt-[3.75px]">Pano</h1>
         <p class="text-xs text-gray-500 dark:text-zinc-400 mt-0.5">
           Docs every workspace's agents share. An agent posts one and passes its id to the agents that need it.
         </p>
