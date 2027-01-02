@@ -881,6 +881,7 @@ func (s *WorkspaceServer) handleTaskMessages(ctx context.Context, req *mcp.CallT
 		msgs = msgs[len(msgs)-limit:]
 	}
 	truncateMessages(msgs, args.MaxChars)
+	msgs = withoutCards(msgs)
 	return textResponse(string(apiMapper.FromTaskEntityToTaskMessagesMCPResponse(res.Task, msgs, total))), nil, nil
 }
 

@@ -109,7 +109,10 @@ supervisor invisible until a reload — which is how forks and task deletes were
 
 **`awaitingReply` is one rule written twice**: `replyState` in Go for the
 fields, `awaitingReplyClause` in SQL for the filter, so paging holds. Change
-both, and the shared cases in both tests, or list and filter disagree. Its
+both, and the shared cases in both tests, or list and filter disagree. What
+counts as conversation is such a rule too (`textMessages`, `pgConversation`,
+`sqliteConversation`): a type missing there, as a card's `a2ui` was, makes the
+agent's report look unwritten to the supervisor. Its
 card half is [waiting for a person](mcp-and-tasks.md#waiting-for-a-person).
 
 **`task.changes` orders by change time in SQL (`pgTaskChangedAt`) and sets a

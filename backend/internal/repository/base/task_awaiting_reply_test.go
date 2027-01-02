@@ -64,6 +64,14 @@ var awaitingReplyCases = []struct {
 		{Sender: "agent", Text: "Run git push?", Metadata: datatypes.JSON(`{"type":"permission_request","status":"allow"}`)},
 	}},
 	{name: "no messages"},
+	{name: "a reply with a card that asks", awaiting: true, msgs: []model.Message{
+		{Sender: "human", Text: "Fix the build."},
+		{Sender: "agent", Text: "Fixed. Release it?", Metadata: datatypes.JSON(`{"type":"a2ui","surfaceId":"s"}`)},
+	}},
+	{name: "a reply with a card after a question", msgs: []model.Message{
+		{Sender: "agent", Text: "Which branch?"},
+		{Sender: "agent", Text: "Never mind, it is merged.", Metadata: datatypes.JSON(`{"type":"a2ui","surfaceId":"s"}`)},
+	}},
 }
 
 // seedAwaitingReply creates one task per case, IDs 1 up, and a task of
@@ -116,12 +124,12 @@ func TestListTasks_AwaitingReply(t *testing.T) {
 				t.Errorf("tasks awaiting a reply = %v, want %v", got, want)
 			}
 
-			page, err := repo.ListTasks(context.Background(), TaskFilter{AwaitingReply: true, Status: []string{"ongoing"}, Limit: 2, Offset: 3}, arUserID)
+			page, err := repo.ListTasks(context.Background(), TaskFilter{AwaitingReply: true, Status: []string{"ongoing"}, Limit: 2, Offset: 4}, arUserID)
 			if err != nil {
 				t.Fatalf("list a page: %v", err)
 			}
 			if len(page) != 1 {
-				t.Errorf("the second page of 2 has %d tasks, want the 4th and last one", len(page))
+				t.Errorf("the third page of 2 has %d tasks, want the 5th and last one", len(page))
 			}
 		})
 	}

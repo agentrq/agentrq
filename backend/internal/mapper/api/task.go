@@ -313,11 +313,13 @@ func FromTaskEntityToTaskResourceMCPResponse(t entity.Task, msgs []entity.Messag
 func fromMessageEntitiesToTaskMessageViews(msgs []entity.Message) []view.TaskMessage {
 	out := make([]view.TaskMessage, len(msgs))
 	for i, m := range msgs {
+		meta, _ := m.Metadata.(map[string]any)
 		out[i] = view.TaskMessage{
 			ID:        monoflake.ID(m.ID).String(),
 			CreatedAt: m.CreatedAt,
 			Sender:    m.Sender,
 			Text:      m.Text,
+			UI:        meta["ui"] == true,
 		}
 		for _, a := range m.Attachments {
 			out[i].Attachments = append(out[i].Attachments, a.Filename)
