@@ -1,7 +1,7 @@
 {
   "name": "agentrq-desktop",
   "private": true,
-  "version": "1.5.0",
+  "version": "1.5.1",
   "license": "AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial",
   "description": "What the native AgentRQ desktop app (agentrq/agentrq-desktop) is compared with: the bridge contract and start page of the webview app before it. Also the version and copyright checks",
   "type": "module",
