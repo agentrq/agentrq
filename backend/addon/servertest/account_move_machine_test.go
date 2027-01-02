@@ -44,6 +44,7 @@ func connectMachine(t *testing.T, url string, capabilities ...string) *movedMach
 	m := &movedMachine{t: t, ws: ws, told: make(chan wire.Control, 64), gone: make(chan struct{})}
 	go func() {
 		defer close(m.gone)
+		defer close(m.told)
 		for {
 			_, b, err := ws.ReadMessage()
 			if err != nil {
@@ -77,17 +78,19 @@ func (m *movedMachine) say(op wire.Op, body any) {
 	_ = m.ws.WriteMessage(websocket.BinaryMessage, b)
 }
 
-// hears waits for op, and answers what came with it.
+// hears waits for op, and answers what came with it, also when the connection
+// was closed right after.
 func (m *movedMachine) hears(op wire.Op) string {
 	m.t.Helper()
 	for timeout := time.After(10 * time.Second); ; {
 		select {
-		case c := <-m.told:
+		case c, open := <-m.told:
+			if !open {
+				m.t.Fatalf("it closed before %q came", op)
+			}
 			if c.Op == op {
 				return string(c.Body)
 			}
-		case <-m.gone:
-			m.t.Fatalf("it closed before %q came", op)
 		case <-timeout:
 			m.t.Fatalf("%q never came", op)
 		}
@@ -143,7 +146,10 @@ func TestAMachineGoesWithItsAccount(t *testing.T) {
 					return err == nil && got.State == addon.AccountMoveNone
 				})
 
+				// Heard once it is registered: the page says online before that,
+				// and it would replace the one that connects last.
 				back := connectMachine(t, srv.URL)
+				back.hears(wire.OpSessionLimit)
 				if away {
 					back.hears(wire.OpKillSession)
 					back.say(wire.OpSessionState, wire.SessionState{SessionID: uint64(sessionID), State: "exited"})
